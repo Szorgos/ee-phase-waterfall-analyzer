@@ -2998,6 +2998,94 @@ button.aq-res-step-btn:disabled {
   font-size: 11px;
 }
 
+/* Részletes korrekció: két kártya egymás mellett, indoklás, óvatossági lista */
+.aq-res-choices-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.aq-res-why {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-ink);
+}
+.aq-res-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1100px) {
+  .aq-res-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.aq-res-choice[data-picked] {
+  border-color: var(--color-accent);
+}
+.aq-res-choice .aq-res-card-head {
+  justify-content: flex-start;
+  align-items: center;
+}
+.aq-res-choice .aq-res-card-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.aq-res-badge {
+  padding: 1px 8px;
+  border: 1px solid var(--color-accent);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.aq-res-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.aq-res-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.aq-res-facts dt {
+  color: var(--color-ink-muted);
+}
+.aq-res-facts dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin: 0;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.aq-res-card-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+.aq-res-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+.aq-res-caution {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 12px;
+  color: var(--color-ink);
+}
+
 /* G4-2: Zenetár – állapotsor, darabszám a lapokon, albumok a részletekkel egymás mellett */
 .aq-lib-count {
   margin-inline-start: 5px;

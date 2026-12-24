@@ -6716,7 +6716,9 @@ static void testBridgeDetailedCorrection() {
     CHECK(d->obj.size() == 11 && freqs.size() > 400 && left.size() == freqs.size() && simple.size() == freqs.size() && arr("filter_right_dbs").size() == freqs.size() &&
               arr("simple_right_dbs").size() == freqs.size() && d->get("guard_zones") && d->get("guard_zones")->arr.empty() && d->get("skipped_dips"),
           "RK.10 pontosan a 11 egyeztetett mező, közös rácson (%zu mező)", d->obj.size());
-    CHECK(!verdict.empty() && verdict[0].stringOr("") == "detailed", "RK.11 három egyforma hely, 60 Hz-es csúcs: a Részletes ajánlott (%.300s)", full.c_str() + full.find("\"loo_points\""));
+    // Egyetlen harang alakú csúcsot az Egyszerű is teljesen kivesz: a kettő egyforma, ezért az Egyszerű az ajánlott
+    CHECK(verdict.size() == 2 && verdict[0].stringOr("") == "simple" && verdict[1].stringOr("") == "not_better",
+          "RK.11 három egyforma hely, 60 Hz-es csúcs: egyformán jók, az Egyszerű ajánlott (%.300s)", full.c_str() + full.find("\"loo_points\""));
     CHECK(loo.size() == 4 && loo[0].get("point_id")->num == 0.0, "RK.11 az összes pont együtt és 3 kihagyott pont (%zu)", loo.size());
     for (size_t i = 0; i < loo.size(); ++i) {
         const auto &n = loo[i].get("none")->arr, &x = loo[i].get("detailed")->arr, &e = loo[i].get("simple")->arr;
@@ -8086,6 +8088,8 @@ static void testBridgeIrCurveK39() {
     cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
     cb.setIr = [&](IrData&& x) { std::lock_guard<std::mutex> lk(mu); ir = std::move(x); };
     cb.getIr = [&] { std::lock_guard<std::mutex> lk(mu); return ir; };
+    std::atomic<bool> irFailed{false};
+    cb.irFailed = [&] { return irFailed.load(); };
 
     {   // Szűrő-hozzáférés nélküli motor: nincs képesség, és a kérésre nincs válasz (de a kapcsolat él)
         BridgeCallbacks old = cb;
@@ -8127,6 +8131,20 @@ static void testBridgeIrCurveK39() {
     };
     const auto zero = [](double) { return 0.0; };
     constexpr double kPi = 3.14159265358979323846;
+
+    // A szűrő a háttérben készül: ha nem sikerül, a kliensek kérés nélkül kapnak állapotot, state.ir.failed mezővel
+    setIr(mono({ 1.0f }, 48000, "hibás"));
+    wsSendText(s2, R"({"type":"get_state"})");
+    std::string pushed = wsWaitFor(s2, "hibás", 5000);   // a csatlakozáskori állapot még szűrő nélküli
+    CHECK(!pushed.empty() && pushed.find("\"failed\"") == std::string::npos, "jó szűrőnél nincs state.ir.failed");
+    irFailed = true;
+    pushed = wsWaitFor(s2, "\"failed\":true", 5000);
+    CHECK(!pushed.empty() && pushed.find("\"reason\":\"ir\"") != std::string::npos, "sikertelen szűrő: state.ir.failed magától megérkezik (%zu: %s)",
+          pushed.size(), pushed.substr(0, 60).c_str());
+    irFailed = false;
+    pushed = wsWaitFor(s2, "\"reason\":\"ir\"", 5000);
+    CHECK(!pushed.empty() && pushed.find("\"failed\"") == std::string::npos, "a hiba elmúltát is jelzi (%zu)", pushed.size());
+    setIr(IrData{});
 
     // Nincs betöltött szűrő
     IrCurveReply r = ask(s);

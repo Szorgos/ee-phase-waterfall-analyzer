@@ -13,15 +13,27 @@ import {
   roomFilterCounts,
 } from "@/dsp/roomMath";
 import { triggerTextDownload } from "@/dsp/presets";
+import { buildDetailedView, parseGuardZones } from "@/dsp/detailedCorrection";
 import { buildRoomResultView, resultSides, sideDeviation, type ResultSide, type RoomResultView } from "@/dsp/roomResultView";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
+import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { hasRoomVerifyCap, useToolsStore } from "@/store/toolsStore";
 import { CHANNEL_TOKENS, type SeriesPaint } from "@/theme/chartSeries";
 import { useMeasureStore } from "@/views/measure/measureStore";
+import {
+  CautionList,
+  CorrectionCards,
+  guardLayer,
+  ListenTrialBar,
+  useDetailedCap,
+} from "@/views/measure/CorrectionCards";
+import { fmtDb } from "@/views/measure/roomFormat";
 import type { T } from "@/views/measure/useMeasureModel";
+
+export { fmtDb };
 
 const COLOR: Record<"left" | "right" | "target", { colorIndex: number; paint: SeriesPaint }> = {
   left: { colorIndex: 0, paint: { token: CHANNEL_TOKENS.left } },
@@ -207,6 +219,8 @@ export function RoomListenBar({ t }: { t: T }) {
       <span className="aq-res-listen-note" role="status" data-testid="res-listen-note">
         {!applied
           ? t("res.listen.needApply")
+          : room.appliedDetailed
+            ? t("res.listen.trial")
           : Math.abs(deltaDb) >= 1.0
             ? t(deltaDb < 0 ? "rw.abQuieterNotice" : "rw.abLouderNotice", { db: fmtDb(Math.abs(deltaDb), lang) })
             : t("res.listen.sameLevel")}
@@ -215,13 +229,10 @@ export function RoomListenBar({ t }: { t: T }) {
   );
 }
 
-/** Egy tizedes, a felület nyelve szerinti tizedesjellel (magyarul vessző, angolul pont). */
-export const fmtDb = (v: number, lang: string) =>
-  v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
 /**
  * G4-1: a Mérés „Eredmény” oldala. Fent a lépéssor és a korrekció ára, alatta Előtte / Utána két egyforma grafikon
- * közös skálával, alattuk a meghallgatás, legalul a javaslat kártyája. A beállítás (cél, szűrők, hangerő-tartalék,
+ * közös skálával, alattuk a meghallgatás, legalul a javaslat kártyája. „room_detailed” képességű motornál két kártya van
+ * (Egyszerű, Részletes); a számok és az „Utána” görbe a kiválasztotté. A beállítás (cél, szűrők, hangerő-tartalék,
  * alkalmazás, mentés) az oldalsó panelen marad; ez az oldal döntéshez kellő adatot mutat, új számítás nélkül.
  */
 export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }) {
@@ -240,12 +251,25 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
 
   const result = room.result;
   const active = useMemo(() => (result ? activeRoomResult(result, room.bandOff) : null), [result, room.bandOff]);
-  const view = useMemo(() => (active ? buildRoomResultView(active, room.eqMode === "split") : null), [active, room.eqMode]);
+  const simpleView = useMemo(() => (active ? buildRoomResultView(active, room.eqMode === "split") : null), [active, room.eqMode]);
+  // Két kártya csak „room_detailed” motornál; telefonos mérésből nincs korrekció, ott a kártya a korábbi
+  const twoCards = useDetailedCap() && result !== null && !seriesUsesPhoneMic(result);
+  const detailed = useDetailedStore((s) => s.result);
+  const choice = useDetailedStore((s) => effectiveChoice(s, room));
+  const detailedOn = twoCards && detailed !== null && choice === "detailed";
+  const view = useMemo(
+    () => (simpleView && detailedOn && detailed ? (buildDetailedView(simpleView, detailed) ?? simpleView) : simpleView),
+    [simpleView, detailedOn, detailed]
+  );
+  // A két grafikon a védett sávokat a mérésből kapja (a motor csak akkor küldi, ha van ilyen)
+  const zones = useMemo(() => parseGuardZones(result?.guard_zones), [result]);
+  const guardLabel = t("res.guardLabel");
+  const layers = useMemo(() => guardLayer(zones, guardLabel), [zones, guardLabel]);
   const range = useMemo(() => (view ? commonRange(view) : null), [view]);
   const axes: ChartAxes = { kind: "logFreq", domain: X_DOMAIN, yRange: range ?? [-30, 20], yUnit: "dB" };
   const shown = useChartView(RANGE_ID, axes);
 
-  if (!result || !active || !view || !range) {
+  if (!result || !active || !simpleView || !view || !range) {
     return (
       <div className="flex flex-col gap-3 h-full min-h-0" data-testid="res-page">
         <StepRow t={t} />
@@ -260,7 +284,12 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const dev = sideDeviation(view, side);
   const filters = roomFilterCounts(result, room.eqMode, room.bandOff);
   const phoneSeries = seriesUsesPhoneMic(result);
-  const preampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
+  const simplePreampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
+  const preampDb = detailedOn ? -detailed.gainCostDb : simplePreampDb;
+  const openDetails = () => {
+    setEqOpen(true);
+    setInspectorOpen(true);
+  };
   const yAxis: YAxisSpec = { title: t("chart.axis.level"), unit: "dB", range, decimals: 1 };
   const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: X_DOMAIN };
   const series = { before: sideSeries(view, side, "before", t), after: sideSeries(view, side, "after", t) };
@@ -297,6 +326,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         imageRequest={imageAsk[part]}
         exportName={`aqulify_room_${part}`}
         exportNote={part === "after" ? t("res.afterNote") : undefined}
+        layers={layers}
         wheelZoom={wheelZoom}
         heightClass="h-[230px]"
       />
@@ -319,7 +349,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         )}
         <p className="aq-res-cost" data-testid="res-cost">
           <strong>{preampDb < -0.05 ? t("res.cost", { db: fmtDb(Math.abs(preampDb), lang) }) : t("res.costNone")}</strong>
-          <span>{t(preampDb < -0.05 ? "res.costHint" : "res.costNoneHint")}</span>
+          <span>{t(detailedOn ? "res.det.costHint" : preampDb < -0.05 ? "res.costHint" : "res.costNoneHint")}</span>
         </p>
         {sides.length > 0 && (
           <div className="aq-seg" role="group" aria-label={t("res.side.label")} data-testid="res-side">
@@ -411,9 +441,19 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         {t("res.sameScale")}
       </p>
 
-      <RoomListenBar t={t} />
+      {twoCards && (
+        <CorrectionCards
+          t={t}
+          simpleView={simpleView}
+          simpleCostDb={Math.max(0, -simplePreampDb)}
+          simpleFilters={filters}
+          onDetails={openDetails}
+        />
+      )}
+      {twoCards && detailed ? <ListenTrialBar t={t} /> : <RoomListenBar t={t} />}
+      <CautionList t={t} zones={zones} result={result} detailedDips={detailedOn ? detailed.skippedDips : null} />
 
-      <section className="aq-res-card" data-testid="res-card-simple">
+      {!twoCards && <section className="aq-res-card" data-testid="res-card-simple">
         <div className="aq-res-card-head">
           <h3 className="aq-res-card-title">{t("res.simple.title")}</h3>
           <span className="aq-res-card-sub" data-testid="res-simple-filters">
@@ -423,16 +463,13 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         <button
           type="button"
           className="aq-btn aq-res-details-btn"
-          onClick={() => {
-            setEqOpen(true);
-            setInspectorOpen(true);
-          }}
+          onClick={openDetails}
           data-testid="btn-res-details"
         >
           <SlidersHorizontal size={13} aria-hidden="true" />
           <span>{t("res.simple.details")}</span>
         </button>
-      </section>
+      </section>}
     </div>
   );
 }

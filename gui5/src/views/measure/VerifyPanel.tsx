@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CheckCircle2, ClipboardCheck, Sliders } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
+import { ROOM_DETAILED_CAP } from "@/dsp/detailedCorrection";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
@@ -223,6 +224,8 @@ export function VerifyPanel({ t }: { t: T }) {
   const skipped = res.refine_skipped_dips ?? [];
   // L4: összeg-mérésből nincs finomítás (a motor channel_mismatch-csel áll le; a felület sem kínál fel ilyet)
   const hasProposal = !sum && phoneKey === null && typeof res.refine_round === "number" && !stop;
+  // Bekapcsolt Convolverrel mért kör: a motor nem küld kört és finomítást (a korrekció nem az EQ-n szól)
+  const viaConvolver = !sum && phoneKey === null && !finite(round) && caps.includes(ROOM_DETAILED_CAP);
 
   return (
     <div className="flex flex-col gap-2.5 text-[12px]" data-testid="verify-panel">
@@ -245,6 +248,11 @@ export function VerifyPanel({ t }: { t: T }) {
         </p>
       )}
 
+      {viaConvolver && (
+        <p className="m-0 text-ink-muted" data-testid="verify-convolver">
+          {t("verify.detailedNoRefine")}
+        </p>
+      )}
       {phoneKey && (
         <p className="m-0 text-ink" role="status" data-testid="verify-phone">
           {t(phoneKey)}

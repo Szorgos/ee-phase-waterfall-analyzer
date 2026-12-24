@@ -32,6 +32,7 @@
 
 #include "vst2_abi.hpp"
 #include "aether_chain.hpp"
+#include "ir_param_gate.hpp"
 #include "../common/win_shared.hpp"
 
 using namespace ee_analyzer;
@@ -156,12 +157,12 @@ private:
                 if (chain_.magicDiag(d)) st->magicDiag.write(d);
             }
             const uint32_t seq = st->ir.seq.load(std::memory_order_acquire);
-            if (seq == 0 || seq == lastIrSeq_ || (seq & 1u)) return;
+            if (seq == 0 || seq == lastIrSeq_.load(std::memory_order_relaxed) || (seq & 1u)) return;
             IrData ir;
             uint32_t readSeq = 0;
             if (win::readIrBlock(st->ir, ir, readSeq)) {
-                lastIrSeq_ = readSeq;
                 chain_.submitIr(std::move(ir));
+                lastIrSeq_.store(readSeq, std::memory_order_release);   // az átadás után: a hangszál ebből tudja, hogy a láncban van
             }
         });
     }
@@ -219,16 +220,9 @@ private:
 
         // GUI-ból érkező új beállítások (nem blokkoló)
         if (st && remote_.load(std::memory_order_relaxed)) {
-            const uint32_t seq = st->params.currentSeq();
-            if (seq != appliedSeq_ && (seq & 1u) == 0) {
-                ParamData pd;
-                uint32_t readSeq = 0;
-                if (st->params.tryRead(pd, readSeq)) {
-                    current_ = pd;
-                    chain_.applyParamsRT(current_);
-                    appliedSeq_ = readSeq;
-                }
-            }
+            // A beállítás várhat a hozzá tartozó szűrőre, amelyet a lánc háttérszála vesz át (ir_param_gate.hpp)
+            irGate_.poll(st->params, st->ir.seq, lastIrSeq_, current_, appliedSeq_, static_cast<size_t>(n), sampleRate_,
+                         [this](const ParamData& d) { chain_.applyParamsRT(d); });
         }
 
         if (!bypass_.load(std::memory_order_relaxed)) {
@@ -358,7 +352,8 @@ private:
     [[maybe_unused]] vst2::HostCallback host_;
     AetherChain chain_;
     ParamData current_{};
-    uint32_t lastIrSeq_ = 0;
+    std::atomic<uint32_t> lastIrSeq_{0};   // a láncnak átadott legutóbbi szűrő (írja: a lánc háttérszála)
+    IrParamGate irGate_;                   // csak a hangszál
     uint64_t loggedCallSizeChanges_ = 0, callSizeLogMs_ = 0;   // csak a lánc háttérszála (bezáráskor a close)
     uint32_t appliedSeq_ = 0;
     win::SharedMapping mapping_;

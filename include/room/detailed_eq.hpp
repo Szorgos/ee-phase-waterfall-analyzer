@@ -120,6 +120,7 @@ enum DetailedReason : uint32_t {
     kDetailedNoGain = 1u << 5,          // a kihagyott pontokon nem javít eleget, vagy középen és magasan ront
     kDetailedPeaksRemain = 1u << 6,     // a zúgó csúcsokból jóval többet hagy meg, mint az Egyszerű
     kDetailedHasDips = 1u << 7,         // mély kioltás van a görbében: azt egyik korrekció sem javítja
+    kDetailedNotBetter = 1u << 8,       // jó volna, de a kihagyott pontokon a mélyben nem ad többet az Egyszerűnél
 };
 
 /** Az ajánlás küszöbei. */
@@ -130,6 +131,7 @@ constexpr double kDetailedMinGainDb = 0.5;          // a mélyben legalább enny
 constexpr double kDetailedMaxMidLossDb = 0.1;       // középen és magasan legfeljebb ennyi romlás
 constexpr double kDetailedMaxPeakExcessDb = 0.5;    // a csúcsokból legfeljebb ennyivel maradhat több, mint az Egyszerűnél
 constexpr double kDetailedSimpleMinGainDb = 0.3;    // az Egyszerű legalább ennyit csökkentsen a csúcsokon
+constexpr double kDetailedMinAdvantageDb = 0.2;     // a mélyben, a kihagyott pontokon ennyivel legyen jobb az Egyszerűnél
 
 /** Egy oldal korrekciója a detailedGrid() rácsán. */
 struct DetailedCurve {
@@ -517,8 +519,15 @@ inline void detailedAdvise(DetailedResult& r) {
     const DetailedCompare& h = r.heldOut;
     if (h.none.bass - h.detailed.bass < kDetailedMinGainDb || h.detailed.mid - h.none.mid > kDetailedMaxMidLossDb) r.reasons |= kDetailedNoGain;
     if (h.detailed.peaks - h.simple.peaks > kDetailedMaxPeakExcessDb) r.reasons |= kDetailedPeaksRemain;
-    if (!(r.reasons & (kDetailedNoGain | kDetailedPeaksRemain))) r.advice = DetailedAdvice::Detailed;
-    else if (h.none.peaks - h.simple.peaks >= kDetailedSimpleMinGainDb) r.advice = DetailedAdvice::Simple;
+    if (!(r.reasons & (kDetailedNoGain | kDetailedPeaksRemain))) {
+        // Ha a kettő arrébb ülve egyforma (vagy az Egyszerű a jobb), az egyszerűbb megoldás az ajánlott. A tűrés: a határon
+        // álló, pontosan 0,2 dB-es előny ne a lebegőpontos kerekítésen múljon
+        if (h.simple.bass - h.detailed.bass >= kDetailedMinAdvantageDb - 1e-9) r.advice = DetailedAdvice::Detailed;
+        else {
+            r.reasons |= kDetailedNotBetter;
+            r.advice = DetailedAdvice::Simple;
+        }
+    } else if (h.none.peaks - h.simple.peaks >= kDetailedSimpleMinGainDb) r.advice = DetailedAdvice::Simple;
 }
 
 /**

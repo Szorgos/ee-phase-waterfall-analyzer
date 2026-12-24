@@ -15,10 +15,12 @@
 #include <vector>
 
 #include "aether_chain.hpp"
+#include "ir_param_gate.hpp"
 #include "chain_player_dsp.hpp"
 #include "ebur128.h"
 #include "pcm_convert.hpp"
 #include <chrono>
+#include <functional>
 #include <bit>
 #include <ctime>
 #include <thread>
@@ -1630,6 +1632,292 @@ static void testConvolverToggle() {
     const size_t from = 4800;   // az átúsztatás (5 ms le, 5 ms fel) után
     CHECK(std::equal(L.begin() + from, L.end(), L0.begin() + from) && std::equal(R.begin() + from, R.end(), R0.begin() + from),
           "konvolver kikapcsolva: a jel azonnal, bit-pontosan érintetlen (nincs utánhangzás)");
+}
+
+/**
+ * Hallásvédelem: szűrőváltás közben a kimenet soha nem hangosabb a váltás előtti és utáni szint nagyobbikánál. A régi
+ * szűrő nem szólalhat meg az újhoz szánt erősítéssel, a nyers jel sem a szűrőhöz szánttal, és a közben elavult szűrő sem.
+ */
+static void testConvolverSwitchLevel() {
+    std::printf("[10b] Konvolver: szűrőváltás közben nincs hangos átmenet (±20 dB-es szűrők, ellentétes erősítéssel)\n");
+    const double sr = 48000.0;
+    constexpr size_t kBlk = 480;
+    const auto gainIr = [](float g, const char* name) {
+        IrData ir;
+        ir.sampleRate = 48000;
+        ir.name = name;
+        ir.left.assign(24000, 0.0f);   // fél másodperc: a példány elkészítése nem pillanatszerű
+        ir.left[0] = g;
+        return ir;
+    };
+    const auto params = [](bool on, float outDb, int autogain = 0) {
+        ParamData d = transparentParams();
+        d.set(kFlagConvolver, on);
+        d.convAutogain = autogain;
+        d.convOutputGainDb = outDb;
+        return d;
+    };
+    double phase = 0.0, loudest = 0.0;
+    // 1 kHz-es, −26 dBFS-es szinusz; a visszaadott érték a blokk csúcsa a bemenethez képest
+    const auto block = [&](AetherChain& c) {
+        std::vector<float> l(kBlk), r(kBlk);
+        for (size_t i = 0; i < kBlk; ++i) {
+            l[i] = r[i] = static_cast<float>(0.05 * std::sin(phase));
+            phase = std::fmod(phase + 2 * kPi * 1000.0 / sr, 2 * kPi);
+        }
+        c.process(l.data(), r.data(), kBlk);
+        float pk = 0.0f;
+        for (size_t i = 0; i < kBlk; ++i) pk = std::max({ pk, std::fabs(l[i]), std::fabs(r[i]) });
+        return static_cast<double>(pk) / 0.05;
+    };
+    struct Case {
+        const char* name;
+        std::function<void(AetherChain&)> before, change;
+        double levelBefore, levelAfter;   // a bemenethez képest (dB)
+    };
+    const Case cases[] = {
+        { "halk szűrő +20 dB-lel -> 0 dB-es szűrő", [&](AetherChain& c) { c.submitIr(gainIr(0.1f, "halk")); c.applyParamsRT(params(true, 20.0f)); },
+          [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f)); }, 0.0, -3.1 },
+        { "0 dB-es szűrő -> halk szűrő +20 dB-lel", [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f)); },
+          [&](AetherChain& c) { c.submitIr(gainIr(0.1f, "halk")); c.applyParamsRT(params(true, 20.0f)); }, -3.1, 0.0 },
+        { "hangos szűrő -20 dB-lel -> 0 dB-es szűrő", [&](AetherChain& c) { c.submitIr(gainIr(10.0f, "hangos")); c.applyParamsRT(params(true, -20.0f)); },
+          [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f)); }, 0.0, -3.1 },
+        { "hangos szűrő automatikus szinttel -> 0 dB-es szűrő nélküle", [&](AetherChain& c) { c.submitIr(gainIr(10.0f, "hangos")); c.applyParamsRT(params(true, 0.0f, 1)); },
+          [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f, 0)); }, 0.0, -3.1 },
+        { "bekapcsolás: halk szűrő +20 dB-lel", [&](AetherChain& c) { c.submitIr(gainIr(0.1f, "halk")); c.applyParamsRT(params(false, 20.0f)); },
+          [&](AetherChain& c) { c.applyParamsRT(params(true, 20.0f)); }, 0.0, 0.0 },
+        { "bekapcsolás: 20 dB-t halkító szűrő (a nyers jel sem szól közben)",
+          [&](AetherChain& c) { ParamData d = params(false, 0.0f); d.set(kFlagEq, true); d.preampDb = -20.0f; c.submitIr(gainIr(0.1f, "halk")); c.applyParamsRT(d); },
+          [&](AetherChain& c) { c.applyParamsRT(params(true, 0.0f)); }, -20.0, -20.0 },
+        { "két gyors váltás: a közben elavult, hangos szűrő nem szólal meg", [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "elso")); c.applyParamsRT(params(true, 0.0f)); },
+          [&](AetherChain& c) {
+              c.submitIr(gainIr(10.0f, "hangos"));
+              std::this_thread::sleep_for(std::chrono::milliseconds(1));
+              c.submitIr(gainIr(0.5f, "utolso"));
+          }, -3.1, -6.0 },
+        // A motorban a szűrő közvetlenül érkezik, a beállítás a hangszálon át, egy blokkal később: a háttérszál közben a
+        // régi beállítással is elkészítheti az új szűrőt
+        { "a szűrő megelőzi a beállítását: hangos szűrő, utána az automatikus szintje", [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f)); },
+          [&](AetherChain& c) {
+              c.submitIr(gainIr(10.0f, "hangos"));
+              c.waitIdle();
+              c.applyParamsRT(params(true, 0.0f, 1));
+          }, -3.1, 0.0 },
+        { "ugyanez, amikor a hívó a beállítást még a szűrő előtt olvasta", [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f)); },
+          [&](AetherChain& c) {
+              c.submitIr(gainIr(10.0f, "hangos"));
+              c.waitIdle();
+              loudest = std::max(loudest, block(c));
+              c.applyParamsRT(params(true, 0.0f, 1));
+          }, -3.1, 0.0 },
+        { "kikapcsolás és hangos szűrő visszatöltése egyszerre", [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f)); },
+          [&](AetherChain& c) {
+              c.submitIr(gainIr(10.0f, "hangos"));
+              c.waitIdle();
+              c.applyParamsRT(params(false, 0.0f));
+          }, -3.1, 0.0 },
+        { "oda-vissza állított automatikus szint a csere közben (a visszaadott példány helyett új készül)",
+          [&](AetherChain& c) { c.submitIr(gainIr(0.7f, "uj")); c.applyParamsRT(params(true, 0.0f, 1)); },
+          [&](AetherChain& c) {
+              c.submitIr(gainIr(10.0f, "hangos"));
+              c.waitIdle();
+              c.applyParamsRT(params(true, -20.0f, 0));
+              loudest = std::max(loudest, block(c));
+              loudest = std::max(loudest, block(c));
+              c.applyParamsRT(params(true, 0.0f, 1));
+          }, 0.0, 0.0 },
+    };
+    const int rounds = 4;   // a háttérszál üteméhez képest máshol induljon a váltás
+    for (const Case& cs : cases) {
+        double worst = 0.0, levelBefore = 0.0, levelAfter = 0.0;
+        for (int round = 0; round < rounds; ++round) {
+            const auto owner = makeChain();
+            AetherChain& c = *owner;
+            c.setSampleRate(sr);
+            c.startWorker();
+            const auto settle = [&] {
+                for (int i = 0; i < 400; ++i) {
+                    block(c);
+                    std::this_thread::sleep_for(std::chrono::microseconds(200));
+                    if (i > 20 && c.waitIdle()) break;
+                }
+                double pk = 0.0;
+                for (int i = 0; i < 30; ++i) pk = std::max(pk, block(c) * (i > 15 ? 1.0 : 0.0));
+                return pk;
+            };
+            cs.before(c);
+            levelBefore = settle();
+            std::this_thread::sleep_for(std::chrono::milliseconds(3 * round));
+            loudest = 0.0;
+            cs.change(c);
+            double pk = loudest;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+            while (std::chrono::steady_clock::now() < end) {
+                pk = std::max(pk, block(c));
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+            }
+            levelAfter = settle();
+            worst = std::max({ worst, pk, levelAfter });
+        }
+        const auto db = [](double v) { return 20.0 * std::log10(std::max(v, 1e-9)); };
+        std::printf("   -> %s: előtte %.1f, váltás közben legfeljebb %.1f, utána %.1f dB\n", cs.name, db(levelBefore), db(worst), db(levelAfter));
+        CHECK(std::abs(db(levelBefore) - cs.levelBefore) < 0.3 && std::abs(db(levelAfter) - cs.levelAfter) < 0.3,
+              "%s: a váltás előtti és utáni szint a várt (%.1f és %.1f dB)", cs.name, db(levelBefore), db(levelAfter));
+        CHECK(db(worst) <= std::max(db(levelBefore), db(levelAfter)) + 1.0, "%s: a váltás közbeni csúcs %.1f dB", cs.name, db(worst));
+    }
+
+    // Ha a szűrőből nem készül példány, a jel konvolver nélkül megy tovább, és a kimeneti erősítés csak halkíthat
+    const auto owner = makeChain();
+    AetherChain& c = *owner;
+    c.setSampleRate(sr);
+    c.startWorker();
+    c.setConvolverBuildFailForTest(true);
+    c.submitIr(gainIr(0.1f, "hibas"));
+    c.applyParamsRT(params(true, 20.0f));
+    std::vector<float> l(kBlk, 0.05f), r(kBlk, 0.05f);
+    c.process(l.data(), r.data(), kBlk);
+    c.waitIdle();
+    float last = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        std::fill(l.begin(), l.end(), 0.05f);
+        std::fill(r.begin(), r.end(), 0.05f);
+        c.process(l.data(), r.data(), kBlk);
+        last = l[kBlk - 1];
+    }
+    CHECK(std::abs(last - 0.05f) < 1e-6f, "el nem készült szűrőnél a nyers jel szól, erősítés nélkül (%.4f)", last);
+    CHECK(c.convolverBuildFailed(), "az el nem készült szűrő hibája látszik");
+
+    // Érvénytelen szűrő (nincs mintavétele): a várakozás véges, a nyers jel jön, erősítés nélkül, és a hiba látszik
+    const auto runUntil = [&](AetherChain& ch, const std::function<bool()>& done) {
+        for (int i = 0; i < 4000 && !done(); ++i) { block(ch); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        for (int i = 0; i < 30; ++i) block(ch);
+        return block(ch);
+    };
+    for (const bool hadFilter : { false, true }) {
+        const auto o = makeChain();
+        AetherChain& v = *o;
+        v.setSampleRate(sr);
+        v.startWorker();
+        v.applyParamsRT(params(true, 20.0f));
+        if (hadFilter) {
+            v.submitIr(gainIr(0.1f, "halk"));
+            CHECK(std::abs(runUntil(v, [&] { return v.convolverActive(); }) - 1.0) < 0.02, "érvénytelen szűrő előtt: a halk szűrő szól");
+        }
+        IrData bad = gainIr(10.0f, "hibas");
+        bad.sampleRate = 0;
+        v.submitIr(bad);
+        const double after = runUntil(v, [&] { return v.convolverBuildFailed() && !v.convolverActive(); });
+        CHECK(v.convolverBuildFailed() && std::abs(after - 1.0) < 0.02, "érvénytelen szűrő (%s): nem néma, a nyers jel szól erősítés nélkül (%.3f), a hiba látszik",
+              hadFilter ? "előtte másik szólt" : "ez az első", after);
+        v.submitIr(gainIr(0.05f, "jo"));
+        const double good = runUntil(v, [&] { return v.convolverActive() && !v.convolverBuildFailed(); });
+        CHECK(!v.convolverBuildFailed() && std::abs(good - 0.5) < 0.02, "utána a jó szűrő megszólal, a hiba megszűnik (%.3f)", good);
+    }
+
+    // Kattanás: a legnagyobb lépés két minta között. A szinusz magától legfeljebb `slope`-ot lép
+    {
+        const double slope = 0.05 * 2 * kPi * 1000.0 / sr;
+        const auto o = makeChain();
+        AetherChain& v = *o;
+        v.setSampleRate(sr);
+        v.startWorker();
+        float prev = 0.0f;
+        double worst = 0.0, ph = 0.0;
+        const auto blk = [&] {
+            std::vector<float> a(kBlk), b(kBlk);
+            for (size_t i = 0; i < kBlk; ++i) {
+                a[i] = b[i] = static_cast<float>(0.05 * std::sin(ph));
+                ph = std::fmod(ph + 2 * kPi * 997.0 / sr, 2 * kPi);
+            }
+            v.process(a.data(), b.data(), kBlk);
+            for (float x : a) { worst = std::max(worst, std::fabs(static_cast<double>(x) - prev)); prev = x; }
+        };
+        const auto loop = [&](const std::function<bool()>& done) {
+            for (int i = 0; i < 4000 && !done(); ++i) { blk(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+            for (int i = 0; i < 40; ++i) blk();
+        };
+        v.applyParamsRT(params(true, 0.0f));
+        loop([] { return true; });
+        worst = 0.0;
+        // Az első szűrő megszólalásáig mérünk: a nyers jel csendbe úszik. (Az üres példány indulása külön kérdés: a
+        // késleltetése után a jel közepén kezd; ez minden szűrőcserénél így volt eddig is.)
+        v.submitIr(gainIr(0.7f, "elso"));
+        double toSilence = 0.0;
+        float quietest = 1.0f;
+        for (int i = 0; i < 4000 && !v.convolverActive(); ++i) {
+            toSilence = worst;
+            blk();
+            quietest = std::min(quietest, std::fabs(prev));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(v.convolverActive() && quietest < 1e-3f && toSilence < 1.3 * slope,
+              "bekapcsolt, üres konvolver: az első szűrő betöltésekor a nyers jel kattanás nélkül úszik csendbe (legnagyobb lépés: a szinuszé %.2f-szorosa)", toSilence / slope);
+        for (int i = 0; i < 40; ++i) blk();
+        worst = 0.0;
+        for (const float g : { -36.0f, 0.0f, -20.0f, 0.0f }) { v.applyParamsRT(params(true, g)); loop([] { return true; }); }
+        CHECK(worst < 1.3 * slope, "erősítés váltása: nincs kattanás (%.2f)", worst / slope);
+    }
+
+    // Windows-plugin: a beállítást a hangszál olvassa, a szűrőt a háttérszál, amely egy hosszú építés alatt nem néz rá.
+    // Ugyanaz a lépés (IrParamGate::poll), mint a pluginban; a háttérszál elakadását itt a `taken` késleltetése adja.
+    std::printf("[10c] Windows-plugin: a beállítás megvárja a szűrőjét (IrParamGate)\n");
+    struct Shared {
+        ParamBlock paramBlock;
+        std::atomic<uint32_t> irSeq{0}, taken{0};
+    };
+    const auto pluginSwitch = [&](bool irArrives, bool ordered) {
+        const auto sh = std::make_unique<Shared>();
+        const auto o = makeChain();
+        AetherChain& v = *o;
+        v.setSampleRate(sr);
+        v.startWorker();
+        IrParamGate gate;
+        ParamData cur = params(true, 0.0f);
+        uint32_t applied = 0;
+        v.applyParamsRT(cur);
+        v.submitIr(gainIr(0.7f, "mienk"));
+        sh->irSeq = 2;
+        sh->taken = 2;
+        const auto step = [&] {
+            if (ordered) gate.poll(sh->paramBlock, sh->irSeq, sh->taken, cur, applied, kBlk, sr, [&](const ParamData& d) { v.applyParamsRT(d); });
+            else if (sh->paramBlock.currentSeq() != applied && sh->paramBlock.tryRead(cur, applied)) v.applyParamsRT(cur);
+            return block(v);
+        };
+        for (int i = 0; i < 4000 && !v.convolverActive(); ++i) { step(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        for (int i = 0; i < 30; ++i) step();
+        // A felhasználó halk szűrője a közös blokkban, utána a +20 dB-es beállítása; a háttérszál még nem vette át
+        sh->irSeq = 4;
+        sh->paramBlock.write(params(true, 20.0f));
+        double pk = 0.0;
+        const int blocks = irArrives ? 40 : static_cast<int>(3.5 * sr / kBlk);   // 0,4 s, illetve a határidőn túl
+        for (int i = 0; i < blocks; ++i) pk = std::max(pk, step());
+        const double waiting = pk;
+        v.submitIr(gainIr(0.1f, "felhasznaloe"));
+        sh->taken = 4;
+        double level = 0.0;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        while (std::chrono::steady_clock::now() < end) { level = step(); pk = std::max(pk, level); std::this_thread::sleep_for(std::chrono::microseconds(500)); }
+        return std::array<double, 4>{ waiting, pk, level, static_cast<double>(cur.convOutputGainDb) };
+    };
+    auto r1 = pluginSwitch(true, true);
+    CHECK(r1[0] < 0.72 && r1[1] < 1.05 && std::abs(r1[2] - 1.0) < 0.02 && r1[3] == 20.0,
+          "a szűrőre váró beállítás nem szól a régi szűrővel (várakozás közben %.2f, legfeljebb %.2f, utána %.2f)", r1[0], r1[1], r1[2]);
+    r1 = pluginSwitch(false, true);
+    CHECK(r1[0] < 0.72 && r1[1] < 1.05 && std::abs(r1[2] - 1.0) < 0.02 && r1[3] == 20.0,
+          "ha a szűrő 3 mp-ig sem jön, a beállítás erősítés nélkül lép életbe, a szűrő után teljesen (%.2f, %.2f, %.2f)", r1[0], r1[1], r1[2]);
+    r1 = pluginSwitch(true, false);
+    CHECK(r1[0] > 5.0, "ellenpróba: a sorrendőr nélkül a régi szűrő +20 dB-lel szólna (%.2f)", r1[0]);
+
+    using A = IrParamGate::Action;
+    IrParamGate g1;
+    CHECK(g1.update(true, 0, 0, 480, sr) == A::Full && g1.update(false, 2, 2, 480, sr) == A::None, "függő szűrő nélkül a beállítás azonnal él");
+    CHECK(g1.update(true, 3, 2, 480, sr) == A::Hold && g1.update(true, 4, 2, 480, sr) == A::Hold && g1.update(true, 4, 4, 480, sr) == A::Full,
+          "íródó, majd kész szűrőre is vár; az átvétel után él");
+    int held = 0;
+    while (held < 1000 && g1.update(true, 5, 4, 480, sr) == A::Hold) ++held;   // félbeszakadt írás
+    CHECK(held == 300 && g1.reduced(), "félbeszakadt írásnál a várakozás 3 mp (%d blokk)", held);
+    CHECK(g1.update(true, 5, 4, 480, sr) == A::Safe && g1.update(true, 8, 4, 480, sr) == A::Hold && g1.update(false, 8, 8, 480, sr) == A::Full && !g1.reduced(),
+          "utána csökkentve azonnal; új szűrőnél újra vár; az átvételkor a teljes beállítás jön");
 }
 
 namespace k17test {
@@ -7992,6 +8280,11 @@ int main(int argc, char** argv) {
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "valtas") == 0) {   // csak a szűrőváltás szintjének tesztje (célzott futtatás)
+        testConvolverSwitchLevel();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "k17") == 0) {   // csak a konvolver rátaváltásának tesztje (célzott futtatás)
         testConvolverRateChange();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
@@ -8031,6 +8324,7 @@ int main(int argc, char** argv) {
     testMonoBass();
     testSubsonicBeforeBass();
     testConvolverToggle();
+    testConvolverSwitchLevel();
     testConvolverRateChange();
     testTrueStereoRates();
     testConvolverHelperPriority();

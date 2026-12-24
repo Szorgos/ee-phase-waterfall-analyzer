@@ -213,6 +213,8 @@ export interface IrMetadata {
   channels: number;
   frames: number;
   preview?: number[];
+  /** A betöltött szűrőből nem készült konvolver, a jel nélküle megy tovább (csak hibánál van jelen). */
+  failed?: boolean;
 }
 
 /** Az élő út / lejátszó futó modulmódjai (state.quality.live.modes, player.modes). */
@@ -1042,6 +1044,27 @@ export type MeasurementIrChannel = "left" | "right" | "mono";
 /** R3a: a mért IR változata a mentésnél / letöltésnél (csak `state.caps` „room_phase” esetén küldhető) */
 export type MeasurementIrVariant = "min_phase";
 
+/** Részletes korrekció (caps „room_detailed”): a két szűrőfájl változata; a mentésre a motor "channel": "both"-szal felel */
+export type DetailedIrVariant = "detailed" | "simple";
+export interface DetailedIrSavedMessage {
+  type: "measurement_ir_saved";
+  variant: DetailedIrVariant;
+  id: string;
+  sr: number;
+  frames: number;
+  existed: boolean;
+}
+
+/** Brumm-védelem: ahol a javaslat nem változtat (`measurement_result`: csak ha van; Részletes válasz: üres is lehet) */
+export interface GuardZone {
+  lo_hz: number;
+  hi_hz: number;
+  /** A hálózati vonal (50, 60, 100 … Hz); összevont sávnál a legalsó */
+  line_hz?: number;
+  /** Ma csak "hum"; ismeretlen ok sávja is kirajzolandó */
+  reason?: string;
+}
+
 /** R0: a mért IR a motor IR-tárába került (az `ir_select` ezzel az azonosítóval tölti a konvolverbe) */
 export interface MeasurementIrSavedMessage {
   type: "measurement_ir_saved";
@@ -1084,6 +1107,7 @@ export interface MeasurementResultMessage {
   recomputed?: boolean;
   points: MeasurementPointSummary[];
   skipped_dips?: number[];
+  guard_zones?: GuardZone[];
   freqs: number[];
   measured_dbs: number[];
   /** J4a: opcionális simítatlan mért görbe ugyanazon a `freqs`-rácson, a `measured_dbs`-szel azonos 0 dB-es igazítással */
@@ -1889,6 +1913,19 @@ export type ClientMessage =
       band_lo?: number;
       band_hi?: number;
       cycles?: number;
+    }
+  | {
+      /** Részletes korrekció (`state.caps` „room_detailed”); válasz: `analysis_result` `detailed` objektummal */
+      type: "analysis_request";
+      kind: "detailed_correction";
+      req: string;
+      point_ids?: number[];
+    }
+  | {
+      /** Részletes korrekció: a kliens utolsó „detailed_correction” válaszának szűrőfájlja a Convolver tárába */
+      type: "measurement_ir_save";
+      variant: DetailedIrVariant;
+      name: string;
     }
   | {
       /**

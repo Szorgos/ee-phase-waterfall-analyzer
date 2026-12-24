@@ -1,6 +1,8 @@
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useBassJointStore } from "@/store/bassJointStore";
+import { startDetailedCorrection, useDetailedStore } from "@/store/detailedStore";
+import { convolverDisconnected, convolverIngest } from "@/store/roomConvolver";
 import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -89,6 +91,7 @@ export function getLastEqResponse(): EqResponseMessage | null {
 
 let cleanupRoomPersist: (() => void) | null = null;
 let cleanupPageLeave: (() => void) | null = null;
+let cleanupDetailed: (() => void) | null = null;
 
 export function startEngineSession(): () => void {
   if (wsClient) {
@@ -104,6 +107,8 @@ export function startEngineSession(): () => void {
       else spectrumGate.disconnected();
       // A cél a motoré: kapcsolat nélkül nem tudjuk, ezért nem is mutatjuk.
       if (phase !== "connected") {
+        convolverDisconnected();
+        useDetailedStore.getState().onDisconnected();
         useStreamerStore.getState().reset();
         usePlayerStore.getState().markAlbumsStale();
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
@@ -136,6 +141,8 @@ export function startEngineSession(): () => void {
       usePlayerStore.getState().ingestServerMessage(msg);
       useToolsStore.getState().ingestServerMessage(msg);
       useBassJointStore.getState().ingestServerMessage(msg);
+      convolverIngest(msg);
+      useDetailedStore.getState().ingestServerMessage(msg);
       useMicStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
       // Utómérés, újratöltés: a fő zóna első állapota után (a dspStore már a motor láncát tartja) a tárolt
@@ -155,6 +162,7 @@ export function startEngineSession(): () => void {
 
   cleanupPageLeave = bindPageLeaveFlush();
   cleanupRoomPersist = startRoomAppliedPersistence();
+  cleanupDetailed = startDetailedCorrection();
   wsClient.start();
 
   cleanupLifecycle = bindNativeLifecycle({
@@ -206,6 +214,10 @@ export function stopEngineSession(): void {
   if (cleanupPageLeave) {
     cleanupPageLeave();
     cleanupPageLeave = null;
+  }
+  if (cleanupDetailed) {
+    cleanupDetailed();
+    cleanupDetailed = null;
   }
   if (cleanupRoomPersist) {
     cleanupRoomPersist();

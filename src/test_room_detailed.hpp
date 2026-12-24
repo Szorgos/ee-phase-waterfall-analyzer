@@ -520,6 +520,13 @@ static void adviceRules() {
     CHECK(rule(n, s, { 1.6, 3.6, 3.9, 2.2 }) == std::pair(DetailedAdvice::Simple, uint32_t{ kDetailedNoGain }), "0,3 dB javulás kevés: Egyszerű");
     CHECK(rule(n, s, { 1.6, 2.5, 3.0, 2.7 }) == std::pair(DetailedAdvice::Simple, uint32_t{ kDetailedNoGain }), "középen ront: Egyszerű");
     CHECK(rule(n, s, { 2.2, 2.0, 3.0, 2.2 }) == std::pair(DetailedAdvice::Simple, uint32_t{ kDetailedPeaksRemain }), "a zúgó csúcsok nagy része megmaradna: Egyszerű");
+    // Csak akkor a Részletes, ha arrébb ülve az Egyszerűnél is jobb (a mélyben, legalább 0,2 dB-lel). A 2,6 → 0,7 és 0,7 dB
+    // az élő próba szimulált szobája: a kettő egyforma, tehát Egyszerű
+    const auto bass = [&](double simple, double det) { return rule({ 2.4, 1.0, 2.6, 1.0 }, { 0.6, 0.4, simple, 1.0 }, { 0.6, 0.4, det, 0.9 }); };
+    CHECK(bass(0.7, 0.7) == std::pair(DetailedAdvice::Simple, uint32_t{ kDetailedNotBetter }), "arrébb ülve egyforma: Egyszerű");
+    CHECK(bass(0.7, 0.51) == std::pair(DetailedAdvice::Simple, uint32_t{ kDetailedNotBetter }), "0,19 dB előny: Egyszerű");
+    CHECK(bass(0.7, 0.5) == std::pair(DetailedAdvice::Detailed, 0u) && bass(0.7, 0.49) == std::pair(DetailedAdvice::Detailed, 0u), "0,20 és 0,21 dB előny: Részletes");
+    CHECK(bass(0.5, 0.9) == std::pair(DetailedAdvice::Simple, uint32_t{ kDetailedNotBetter }), "az Egyszerű a jobb: Egyszerű");
     CHECK(rule(n, n, n) == std::pair(DetailedAdvice::None, uint32_t{ kDetailedNoGain }), "egyik sem javít: nincs ajánlás");
     for (uint32_t why : { kDetailedNoData, kDetailedPhoneMic, kDetailedNoisy, kDetailedAlreadyClose })
         CHECK(rule(n, s, { 1.6, 2.5, 3.0, 2.2 }, why) == std::pair(DetailedAdvice::None, why), "kizáró ok (0x%x): nincs ajánlás", why);
@@ -635,8 +642,10 @@ static void fromMeasurement() {
             CHECK(std::abs(want - got) < 0.8, "%s, %.0f Hz: %.2f dB (várt kb. %.2f)", k == 0 ? "bal" : "jobb", f, got, want);
         }
     }
-    CHECK(r.advice == DetailedAdvice::Detailed && r.heldOut.detailed.bass < 0.6 && r.heldOut.none.bass > 1.5, "három egyforma hely: Részletes (%.2f → %.2f dB)",
-          r.heldOut.none.bass, r.heldOut.detailed.bass);
+    // Az ajánlás a kihagyásos számokból, a két korrekció különbsége szerint
+    const bool better = r.heldOut.simple.bass - r.heldOut.detailed.bass >= kDetailedMinAdvantageDb;
+    CHECK(r.advice == (better ? DetailedAdvice::Detailed : DetailedAdvice::Simple) && r.heldOut.detailed.bass < 0.6 && r.heldOut.none.bass > 1.5,
+          "három egyforma hely: mindkettő javít (%.2f → Egyszerű %.2f, Részletes %.2f dB)", r.heldOut.none.bass, r.heldOut.simple.bass, r.heldOut.detailed.bass);
     std::printf("   -> a mélyben %.2f → %.2f dB; a teljes számítás 3 pontból %.0f ms\n", r.heldOut.none.bass, r.heldOut.detailed.bass, ms);
 }
 
