@@ -13,7 +13,7 @@
  *    a céltól mért eltérés (RMS, dB): [zúgó csúcsok, gödrök, mély együtt (45–300 Hz), 300 Hz – 8 kHz]. A point_id 0 a
  *    számításban részt vett összes pont együtt: ez túl szép, csak a megmaradó haszon arányához kell.
  *    kDetailedMinPoints-nál kevesebb pontnál üres;
- *  - guard_zones: a védett sávok, {lo_hz, hi_hz, line_hz}; skipped_dips: a kihagyott kioltások (Hz);
+ *  - guard_zones: a védett sávok (guardZonesJson, mint a measurement_result-ban; üres is lehet); skipped_dips: a kihagyott kioltások (Hz);
  *  - gain_cost_db: ennyivel halkabb a "detailed" szűrőfájl; level_match_db: szintigazítás nélkül a Részletes ennyivel
  *    lenne hangosabb az Egyszerűnél (negatív: halkabb);
  *  - verdict: az első elem az ajánlás (none | simple | detailed), a többi az oka (detailedReasonNames).
@@ -100,17 +100,7 @@ inline std::string detailedResultJson(const DetailedResult& r, const std::vector
         fold(0, r.own);
         for (const DetailedFold& f : r.folds) fold(f.pointId, f.err);
     }
-    o += "],\"guard_zones\":[";
-    for (size_t i = 0; i < guard.size(); ++i) {
-        o += i ? ",{\"lo_hz\":" : "{\"lo_hz\":";
-        num(guard[i].loHz, 1);
-        o += ",\"hi_hz\":";
-        num(guard[i].hiHz, 1);
-        o += ",\"line_hz\":";
-        num(guard[i].lineHz, 0);
-        o += '}';
-    }
-    o += "],";
+    o += "],\"guard_zones\":" + guardZonesJson(guard) + ",";   // ugyanaz az alak, mint a measurement_result-ban
     // A két oldal kioltásai együtt; ami 1/6 oktávon belül van, az a kiírásban egy
     std::vector<double> dips;
     for (const auto& c : r.curve)

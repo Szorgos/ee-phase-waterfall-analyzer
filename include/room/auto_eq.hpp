@@ -138,8 +138,9 @@ inline std::vector<GuardBand> mergeGuards(std::vector<GuardBand> g) {
 }
 
 /**
- * A védett sávok a felületnek, a `guard_zones` mező értéke: [{"lo_hz":45.60,"hi_hz":54.20,"reason":"hum"}], növekvő
- * sorrendben. Üres listánál a hívó a mezőt ki sem küldi.
+ * A védett sávok a felületnek, a `guard_zones` mező értéke: [{"lo_hz":45.60,"hi_hz":54.20,"line_hz":50,"reason":"hum"}],
+ * növekvő sorrendben; összevont sávnál a line_hz a legalsó vonal. Ugyanezt küldi a mérési eredmény (üres listánál a mező
+ * ki sem megy) és a Részletes korrekció válasza (detailed_json.hpp; ott üres is lehet).
  */
 inline std::string guardZonesJson(const std::vector<GuardBand>& guard) {
     std::ostringstream o;
@@ -147,7 +148,8 @@ inline std::string guardZonesJson(const std::vector<GuardBand>& guard) {
     o.precision(2);
     o << '[';
     for (size_t i = 0; i < guard.size(); ++i)
-        o << (i ? "," : "") << "{\"lo_hz\":" << guard[i].loHz << ",\"hi_hz\":" << guard[i].hiHz << ",\"reason\":\"hum\"}";
+        o << (i ? "," : "") << "{\"lo_hz\":" << guard[i].loHz << ",\"hi_hz\":" << guard[i].hiHz
+          << ",\"line_hz\":" << static_cast<int>(std::lround(guard[i].lineHz)) << ",\"reason\":\"hum\"}";
     o << ']';
     return o.str();
 }
