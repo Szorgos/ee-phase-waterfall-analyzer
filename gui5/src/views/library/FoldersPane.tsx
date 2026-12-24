@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import {
   ArrowLeft,
+  CornerDownRight,
   Folder,
   ListEnd,
   ListStart,
@@ -15,9 +16,35 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 
+/** A mappa dobozában álló lemezgerincek legnagyobb száma (dísz: a darabszámot a mellette álló szöveg mondja meg). */
+const MAX_SPINES = 7;
+
 /**
- * Mappák böngésző alnézet (F-053):
- * Mappahierarchia bejárása, felfelé navigáció, mappa / szám lejátszása és sorba tétele.
+ * A lemezgerincek rajza egy mappához: a darabszámból (legfeljebb hét gerinc) és a mappa azonosítójából adódik, így
+ * ugyanaz a mappa mindig ugyanúgy néz ki. Csak dísz, adatot nem közöl: a magasságok egy szűk sávban szórnak (polcon
+ * álló lemezek, nem mért értékek), és a rajz a képernyőolvasó elől rejtve van.
+ */
+export function folderSpines(id: string, tracks: number | undefined): Array<{ height: number; tone: 0 | 1 | 2 }> {
+  if (typeof tracks !== "number" || tracks <= 0) return [];
+  let seed = 2166136261;
+  for (const ch of id) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  return Array.from({ length: Math.min(MAX_SPINES, Math.floor(tracks)) }, () => {
+    const height = 30 + Math.round(next() * 16);
+    const r = next();
+    return { height, tone: r > 0.86 ? 2 : r > 0.68 ? 1 : 0 };
+  });
+}
+
+/**
+ * Mappák alnézet (F-053), az elfogadott rajz szerint (zenetar-mappak, 2026-12-24):
+ * - balra a mappa tartalma egy kártyában: fent az almappák dobozai, alattuk elválasztva a mappa számai;
+ * - jobbra a megnyitott mappa kártyája: „Vissza”, a mappa neve, az útja (csak kijelzés), a telt „Lejátszás” és a
+ *   „Keverve”. A gyökérben nincs megnyitott mappa, ott a tartalom a teljes szélességet kapja.
+ * A műveletek és az üzenetek ugyanazok, mint eddig: megnyitás, lejátszás, keverve, következőként, a sor végére.
  */
 export function FoldersPane() {
   const lang = useAppStore((s) => s.lang);
@@ -29,6 +56,10 @@ export function FoldersPane() {
   const goFolderUp = usePlayerStore((s) => s.goFolderUp);
   const queuePlaySource = usePlayerStore((s) => s.queuePlaySource);
   const queueAddSource = usePlayerStore((s) => s.queueAddSource);
+  // A szóló szám kiemelése, ugyanúgy, mint az album kártyáján (a sor elemei a zenetári szám azonosítóját viszik)
+  const playingTrackId = usePlayerStore((s) =>
+    s.media.available && s.queueIndex >= 0 ? (s.queueItems[s.queueIndex]?.id ?? null) : null
+  );
   const showToast = useSystemStore((s) => s.showToast);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -42,173 +73,204 @@ export function FoldersPane() {
   const folders = currentFolder?.folders ?? [];
   const tracks = currentFolder?.tracks ?? [];
   const hasParent = folderTrail.length > 0;
+  const folderId = currentFolder?.id ?? "";
+  const folderName = currentFolder?.name || t("lib.folders");
+  const open = hasParent || Boolean(folderId);
+
+  const queued = () => showToast(t("lib.queued"), "ok");
 
   return (
-    <div className="flex flex-col gap-3" data-testid="folders-pane">
-      {/* Morzsamenü + mappaműveletek */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 aq-zt-kartya">
-        <div className="flex items-center gap-2 min-w-0">
-          {hasParent && (
-            <button
-              type="button"
-              className="aq-btn h-[28px] text-[12px]"
-              onClick={goFolderUp}
-              data-testid="btn-folder-up"
-            >
-              <ArrowLeft size={13} aria-hidden="true" />
-              <span>{t("lib.back")}</span>
-            </button>
-          )}
-          <span className="text-[13px] font-medium text-ink truncate">
-            {currentFolder?.name || t("lib.folders")}
-          </span>
-        </div>
+    <div className="aq-zt-ket aq-zt-mappak" data-open={open ? "true" : "false"} data-testid="folders-pane">
+      <div className="aq-zt-kartya aq-zt-fal">
+        {folders.length === 0 && tracks.length === 0 ? (
+          <p className="aq-zt-ures">{t("lib.folderEmpty")}</p>
+        ) : (
+          <>
+            {folders.length > 0 && (
+              <div className="aq-zt-mracs">
+                {folders.map((f) => {
+                  const entries: ActionMenuEntry[] = [
+                    {
+                      id: "play",
+                      label: t("lib.play"),
+                      icon: <Play size={13} />,
+                      onSelect: () => queuePlaySource("folder", { id: f.id }),
+                    },
+                    {
+                      id: "shuffle",
+                      label: t("lib.shuffle"),
+                      icon: <Shuffle size={13} />,
+                      onSelect: () => queuePlaySource("folder", { id: f.id, shuffle: true }),
+                    },
+                    {
+                      id: "next",
+                      label: t("lib.playNext"),
+                      icon: <ListStart size={13} />,
+                      onSelect: () => {
+                        queueAddSource(true, "folder", { id: f.id });
+                        queued();
+                      },
+                    },
+                    {
+                      id: "last",
+                      label: t("lib.playLast"),
+                      icon: <ListEnd size={13} />,
+                      onSelect: () => {
+                        queueAddSource(false, "folder", { id: f.id });
+                        queued();
+                      },
+                    },
+                  ];
+                  return (
+                    <div key={f.id} className="aq-zt-mcsempe aq-zt-ramutato">
+                      <button
+                        type="button"
+                        className="aq-zt-mcsempe-fo"
+                        title={f.name}
+                        onClick={() => openFolder(f.id, f.name)}
+                      >
+                        <span className="aq-zt-mforma" aria-hidden="true">
+                          <span className="aq-zt-gerincek">
+                            {folderSpines(f.id, f.tracks).map((g, i) => (
+                              <i key={i} data-tone={g.tone || undefined} style={{ height: g.height }} />
+                            ))}
+                          </span>
+                        </span>
+                        <span className="aq-zt-mnev">{f.name}</span>
+                        {typeof f.tracks === "number" && (
+                          <span className="aq-zt-mdb">
+                            <Music size={11} aria-hidden="true" />
+                            {t("lib.tracks", { n: f.tracks })}
+                          </span>
+                        )}
+                      </button>
+                      <span className="aq-zt-mcsempe-menu aq-zt-rejtett">
+                        <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
-        {currentFolder?.id && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[28px] text-[12px]"
-              onClick={() => queuePlaySource("folder", { id: currentFolder.id })}
-            >
-              <Play size={12} aria-hidden="true" />
-              <span>{t("lib.play")}</span>
-            </button>
-            <button
-              type="button"
-              className="aq-btn h-[28px] text-[12px]"
-              onClick={() => queuePlaySource("folder", { id: currentFolder.id, shuffle: true })}
-            >
-              <Shuffle size={12} aria-hidden="true" />
-              <span>{t("lib.shuffle")}</span>
-            </button>
-          </div>
+            {folders.length > 0 && tracks.length > 0 && <div className="aq-zt-valaszto" role="separator" />}
+
+            {tracks.length > 0 && (
+              <div className="aq-zt-szamlista aq-zt-hosszu">
+                {tracks.map((tr) => {
+                  const play = () => queuePlaySource("folder", { id: folderId, start: tr.id });
+                  const entries: ActionMenuEntry[] = [
+                    { id: "play", label: t("lib.play"), icon: <Play size={13} />, onSelect: play },
+                    {
+                      id: "next",
+                      label: t("lib.playNext"),
+                      icon: <ListStart size={13} />,
+                      onSelect: () => {
+                        queueAddSource(true, "tracks", { ids: [tr.id] });
+                        queued();
+                      },
+                    },
+                    {
+                      id: "last",
+                      label: t("lib.playLast"),
+                      icon: <ListEnd size={13} />,
+                      onSelect: () => {
+                        queueAddSource(false, "tracks", { ids: [tr.id] });
+                        queued();
+                      },
+                    },
+                  ];
+                  const playing = tr.id === playingTrackId;
+                  const sub = [tr.artist, tr.album].filter(Boolean).join(" — ");
+                  return (
+                    <div key={tr.id} className="aq-zt-szam aq-zt-szam-nagy" data-playing={playing ? "true" : undefined}>
+                      <button
+                        type="button"
+                        className="aq-zt-szam-fo"
+                        aria-current={playing ? "true" : undefined}
+                        onClick={play}
+                      >
+                        <span className="aq-zt-szam-n">
+                          <Music size={14} aria-hidden="true" />
+                        </span>
+                        <span className="aq-zt-szam-cim">
+                          <span>{tr.title}</span>
+                          {sub && <small>{sub}</small>}
+                        </span>
+                      </button>
+                      {/* ismeretlen hossznál a hely üresen megmarad, hogy az oszlop ne csússzon el */}
+                      <span className="aq-zt-szam-hossz">
+                        {typeof tr.duration === "number" ? formatDuration(tr.duration) : ""}
+                      </span>
+                      <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      {/* Üres mappa */}
-      {folders.length === 0 && tracks.length === 0 ? (
-        <div className="py-12 text-center text-[13px] text-ink-muted">{t("lib.folderEmpty")}</div>
-      ) : (
-        <div className="aq-zt-kartya overflow-hidden">
-          {/* Almappák */}
-          {folders.map((f) => {
-            const entries: ActionMenuEntry[] = [
-              {
-                id: "play",
-                label: t("lib.play"),
-                icon: <Play size={13} />,
-                onSelect: () => queuePlaySource("folder", { id: f.id }),
-              },
-              {
-                id: "shuffle",
-                label: t("lib.shuffle"),
-                icon: <Shuffle size={13} />,
-                onSelect: () => queuePlaySource("folder", { id: f.id, shuffle: true }),
-              },
-              {
-                id: "next",
-                label: t("lib.playNext"),
-                icon: <ListStart size={13} />,
-                onSelect: () => {
-                  queueAddSource(true, "folder", { id: f.id });
-                  showToast(t("lib.queued"), "ok");
-                },
-              },
-              {
-                id: "last",
-                label: t("lib.playLast"),
-                icon: <ListEnd size={13} />,
-                onSelect: () => {
-                  queueAddSource(false, "folder", { id: f.id });
-                  showToast(t("lib.queued"), "ok");
-                },
-              },
-            ];
-            return (
-              <div
-                key={f.id}
-                className="flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer text-inherit"
-                  onClick={() => openFolder(f.id, f.name)}
-                >
-                  <Folder size={15} className="text-accent shrink-0" aria-hidden="true" />
-                  <span className="truncate font-medium text-ink">{f.name}</span>
-                  {typeof f.tracks === "number" && (
-                    <span className="font-mono text-[11px] text-ink-subtle shrink-0">
-                      ({t("lib.tracks", { n: f.tracks })})
-                    </span>
-                  )}
-                </button>
-                <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
-              </div>
-            );
-          })}
+      {open && (
+        <section className="aq-zt-kartya aq-zt-album aq-zt-mkartya" aria-label={folderName}>
+          <div className="aq-zt-album-fej">
+            {hasParent && (
+              <button type="button" className="aq-btn aq-btn-ghost aq-zt-vissza" onClick={goFolderUp} data-testid="btn-folder-up">
+                <ArrowLeft size={13} aria-hidden="true" />
+                <span>{t("lib.back")}</span>
+              </button>
+            )}
+          </div>
 
-          {/* Számok a mappában */}
-          {tracks.map((tr) => {
-            const entries: ActionMenuEntry[] = [
-              {
-                id: "play",
-                label: t("lib.play"),
-                icon: <Play size={13} />,
-                onSelect: () =>
-                  queuePlaySource("folder", { id: currentFolder?.id ?? "", start: tr.id }),
-              },
-              {
-                id: "next",
-                label: t("lib.playNext"),
-                icon: <ListStart size={13} />,
-                onSelect: () => {
-                  queueAddSource(true, "tracks", { ids: [tr.id] });
-                  showToast(t("lib.queued"), "ok");
-                },
-              },
-              {
-                id: "last",
-                label: t("lib.playLast"),
-                icon: <ListEnd size={13} />,
-                onSelect: () => {
-                  queueAddSource(false, "tracks", { ids: [tr.id] });
-                  showToast(t("lib.queued"), "ok");
-                },
-              },
-            ];
-            return (
+          {/* A nyitott mappa rajza: dísz */}
+          <div className="aq-zt-mnyitott" aria-hidden="true">
+            <i data-resz="hat" />
+            <i data-resz="lap" />
+            <i data-resz="lap" />
+            <i data-resz="elol" />
+          </div>
+          <h2 className="aq-zt-album-cim">{folderName}</h2>
+
+          {/* A mappa útja: csak kijelzés (a visszalépés a „Vissza” gombbal megy, szintenként) */}
+          <div className="aq-zt-ut">
+            <div>
+              <Folder size={13} aria-hidden="true" />
+              <span>{t("lib.folders")}</span>
+            </div>
+            {folderTrail.map((step, i) => (
               <div
-                key={tr.id}
-                className="flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
+                key={`${step.id}-${i}`}
+                data-itt={i === folderTrail.length - 1 ? "true" : undefined}
+                style={{ paddingInlineStart: Math.min(i + 1, 6) * 14 }}
               >
-                <button
-                  type="button"
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer text-inherit"
-                  onClick={() =>
-                    queuePlaySource("folder", { id: currentFolder?.id ?? "", start: tr.id })
-                  }
-                >
-                  <Music size={14} className="text-ink-muted shrink-0" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-ink">{tr.title}</div>
-                    {(tr.artist || tr.album) && (
-                      <div className="truncate text-[11px] text-ink-muted">
-                        {[tr.artist, tr.album].filter(Boolean).join(" — ")}
-                      </div>
-                    )}
-                  </div>
-                </button>
-                {typeof tr.duration === "number" && (
-                  <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-                    {formatDuration(tr.duration)}
-                  </span>
-                )}
-                <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
+                <CornerDownRight size={13} aria-hidden="true" />
+                <span>{step.name}</span>
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+
+          {folderId && (
+            <div className="aq-zt-album-gombok">
+              <button
+                type="button"
+                className="aq-btn aq-btn-primary aq-zt-lejatszas"
+                onClick={() => queuePlaySource("folder", { id: folderId })}
+              >
+                <Play size={13} aria-hidden="true" />
+                <span>{t("lib.play")}</span>
+              </button>
+              <button
+                type="button"
+                className="aq-btn"
+                onClick={() => queuePlaySource("folder", { id: folderId, shuffle: true })}
+              >
+                <Shuffle size={13} aria-hidden="true" />
+                <span>{t("lib.shuffle")}</span>
+              </button>
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

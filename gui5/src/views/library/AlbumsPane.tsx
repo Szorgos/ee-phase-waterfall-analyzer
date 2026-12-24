@@ -32,7 +32,7 @@ export function albumMonogram(title: string): string {
 }
 
 /** Borító: a kép, vagy ha nincs, a cím kezdőbetűi halk alapon. Díszítő elem, a cím mindig mellette áll. */
-function Cover({ src, title, className }: { src: string | undefined; title: string; className?: string }) {
+export function Cover({ src, title, className }: { src: string | null | undefined; title: string; className?: string }) {
   return (
     <span className={`aq-zt-borito${className ? ` ${className}` : ""}`}>
       {src ? (

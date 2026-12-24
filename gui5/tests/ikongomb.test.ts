@@ -113,7 +113,9 @@ describe("ikongombok: az .aq-btn + p-0 belső margó nélkül", () => {
       p0 += (code.match(/"[^"]*\baq-btn\b[^"]*\sp-0\b[^"]*"/g) ?? []).length;
     }
     expect(hits).toEqual([]);
-    // 2026-12-18-án 22 szövegkonstans (az ActionMenu alapértékével és a PointList ⋯ gombjával) + a RadioPane sablonja
-    expect(p0).toBeGreaterThanOrEqual(22);
+    // 2026-12-18-án 22 szövegkonstans volt (az ActionMenu alapértékével és a PointList ⋯ gombjával) + a RadioPane
+    // sablonja. 2026-12-24: a Zenetár Mappák, Listák, Sor és Rádió fülének sorműveletei a nézet saját stílusából
+    // kapják a méretüket (zenetar.css, .aq-zt-muv), nem a p-0-ból; azóta 13 maradt.
+    expect(p0).toBeGreaterThanOrEqual(13);
   });
 });

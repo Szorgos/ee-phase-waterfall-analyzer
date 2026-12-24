@@ -25,9 +25,16 @@ When you are not listening to one album from start to finish, but want to decide
    or album.
 2. Open the queue with the [Play queue](ui:np.queue) button on the player bar.
 3. Click a track to jump to it.
-4. Reorder with [Move up](ui:lib.moveUp) and [Move down](ui:lib.moveDown), and remove with [Remove](ui:lib.remove).
+4. Reorder with [Move up](ui:lib.moveUp) and [Move down](ui:lib.moveDown), and remove with [Remove](ui:lib.remove). In the
+   Library's [Queue](ui:lib.queue) section these appear when you point at a track with the mouse, or move to it with the
+   keyboard.
 5. With [Shuffle](ui:np.shuffle) and the repeat button you choose: off, the whole queue, or this track.
 6. To keep it: in the Library's [Queue](ui:lib.queue) section, [Save as playlist](ui:lib.saveAsList).
+
+In the Library's [Queue](ui:lib.queue) section a strip above the list shows the whole queue. Each track is one piece, and a
+longer track is wider. What has already played is filled in; the track playing now is highlighted. If a track's length is
+not known, its piece is striped. With a long queue the pieces touch, and below the strip you see which track is playing
+out of how many.
 
 ## What will you hear?
 If the tracks have the same sample rate (the number of sound samples per second), there is no gap between them. If they

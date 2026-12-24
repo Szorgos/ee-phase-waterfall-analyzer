@@ -167,11 +167,21 @@ interface NezetTerulet extends Terulet {
 
 const POPUP = ".aq-dialog-popup";
 const MEGEROSITO = "[role=alertdialog]";
+const MENU = ".aq-menu-popup";
 
-function zenetar(tab: LibrarySubTab, player: object = {}, reszlet: "toolbar" | "stage" = "stage"): () => ReactNode {
+function zenetar(tab: LibrarySubTab, player: object = {}, reszlet: "toolbar" | "stage" | "both" = "stage"): () => ReactNode {
   return () => {
     alap({ player: { libTab: tab, ...player } });
     const s = buildLibraryViewSlots();
+    // "both": a felső sor és a színpad együtt (a Rádió „Új állomás” gombja fent áll, az ablaka a színpadon nyílik)
+    if (reszlet === "both") {
+      return (
+        <>
+          {s.toolbar}
+          {s.stage}
+        </>
+      );
+    }
     return reszlet === "toolbar" ? s.toolbar : s.stage;
   };
 }
@@ -215,9 +225,14 @@ const ZENETAR: NezetTerulet[] = [
   { fajl: "zenetar", nev: "Zenetár – sor", felallit: zenetar("queue") },
   { fajl: "zenetar", nev: "Zenetár – rádió", felallit: zenetar("radio", RADIO_ALLAPOT) },
   { fajl: "zenetar", nev: "Rádió – katalógus keresés", felallit: zenetar("radio", { ...RADIO_ALLAPOT, radioCatalog: true }), csak: /^(input|button\[submit\])/, elotolt: "jazz" },
-  { fajl: "zenetar", nev: "Rádió – új állomás ablak", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["btn-radio-add"], belul: POPUP, elotolt: ["Radio Three", "https://radio.example/three"] },
-  { fajl: "zenetar", nev: "Rádió – szerkesztés ablak", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["button[button]:Cím módosítása"], belul: POPUP },
-  { fajl: "zenetar", nev: "Rádió – törlés megerősítése", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["button[button]:Törlés"], belul: MEGEROSITO },
+  // A Rádió „Új állomás” és „Leállítás” gombja a nézet felső sorában áll; a sorrend, a cím módosítása és a törlés az
+  // állomás csempéjének „Továbbiak” menüjében (a menü pontjai: div[role=menuitem], a kulcsuk „div:<felirat>”)
+  { fajl: "zenetar", nev: "Zenetár – rádió eszköztára", felallit: zenetar("radio", RADIO_ALLAPOT, "both"), csak: /^btn-radio-(add|stop)$/ },
+  { fajl: "zenetar", nev: "Rádió – az első állomás menüje", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["button[button]:Továbbiak"], belul: MENU },
+  { fajl: "zenetar", nev: "Rádió – az utolsó állomás menüje", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["button[button]:Továbbiak#1"], belul: MENU },
+  { fajl: "zenetar", nev: "Rádió – új állomás ablak", felallit: zenetar("radio", RADIO_ALLAPOT, "both"), nyit: ["btn-radio-add"], belul: POPUP, elotolt: ["Radio Three", "https://radio.example/three"] },
+  { fajl: "zenetar", nev: "Rádió – szerkesztés ablak", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["button[button]:Továbbiak", "div:Cím módosítása"], belul: POPUP },
+  { fajl: "zenetar", nev: "Rádió – törlés megerősítése", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["button[button]:Továbbiak", "div:Törlés"], belul: MEGEROSITO },
   { fajl: "zenetar", nev: "Rádió – katalógus hozzájárulás", felallit: zenetar("radio", RADIO_ALLAPOT), nyit: ["btn-radio-catalog-toggle"], belul: MEGEROSITO },
   { fajl: "zenetar", nev: "Lejátszási lista – új lista ablak", felallit: zenetar("lists", { playlists: PLAYLISTS }), nyit: ["btn-playlist-new"], belul: POPUP, elotolt: "New List" },
   { fajl: "zenetar", nev: "Lejátszási lista – új okos lista ablak", felallit: zenetar("lists", { playlists: PLAYLISTS }), nyit: ["btn-playlist-new-smart"], belul: POPUP, elotolt: "Smart List" },
@@ -692,13 +707,15 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: a javított hibák és a döntések", ()
     }
   });
 
-  it("rádiótörlés: kuka → megerősítés → radio_remove {id}; a motor frissített listája után a sor eltűnik", () => {
+  it("rádiótörlés: Továbbiak → Törlés → megerősítés → radio_remove {id}; a motor frissített listája után a csempe eltűnik", () => {
     mount(egy("rádiótörlés", zenetar("radio", RADIO_ALLAPOT)));
     try {
       const sor = testid("radio-row-r1")!;
       expect(sor).not.toBeNull();
-      const kuka = sor.querySelector('button[aria-label="Törlés"]')!;
-      expect(kuka).not.toBeNull();
+      // A törlés a csempe „Továbbiak” menüjében van (az elfogadott rajz szerint), a menü pontja nyitja a megerősítést
+      click(sor.querySelector('button[aria-label="Továbbiak"]')!);
+      const kuka = Array.from(document.querySelectorAll(`${MENU} [role=menuitem]`)).find((m) => m.textContent?.trim() === "Törlés")!;
+      expect(kuka).toBeDefined();
       click(kuka);
       // Csak a megerősítés után megy ki üzenet
       expect(sent.filter((m) => m.type === "radio_remove")).toEqual([]);

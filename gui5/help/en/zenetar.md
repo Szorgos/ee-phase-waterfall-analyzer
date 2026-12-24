@@ -22,17 +22,20 @@ If you have music as files on the computer, on an external drive or on network s
 
 ## The tabs
 - [Albums](ui:lib.albums) – with covers. This is the easiest way to browse.
-- [Folders](ui:lib.folders) – the way they are on the drive. Good when the files have few details.
-- [Playlists](ui:lib.lists) – your own playlists.
-- [Queue](ui:lib.queue) – the tracks that play next.
-- [Radio](ui:lib.radio) – internet stations.
+- [Folders](ui:lib.folders) – the way they are on the drive. Good when the files have few details. Click a folder and it
+  opens; on the right you see its name and where you are. [Back](ui:lib.back) takes you one level up.
+- [Playlists](ui:lib.lists) – your own playlists. Smart playlists are at the top, yours below them. The one you click opens
+  on the right.
+- [Queue](ui:lib.queue) – the tracks that play next. A strip above the list shows the whole queue.
+- [Radio](ui:lib.radio) – internet stations, one tile for each.
 
 ## Steps
 1. Open the [Library](ui:view.library) page.
 2. Click an album. Its tracks appear next to it. The [Play](ui:lib.play) button starts it and replaces the current queue.
 3. If you don't want to interrupt the music, press [Add to queue](ui:lib.playLast). Below it there is also
    [Play next](ui:lib.playNext): that plays it after the current track.
-4. On the [Queue](ui:lib.queue) tab you can reorder or clear the queue.
+4. On the [Queue](ui:lib.queue) tab you can reorder or clear the queue. The reorder buttons appear when you point at a
+   track with the mouse, or move to it with the keyboard.
 5. If you like the selection, press [Save as playlist](ui:lib.saveAsList).
 
 You can add a new folder in the [Music folders](ui:lib.roots) window.

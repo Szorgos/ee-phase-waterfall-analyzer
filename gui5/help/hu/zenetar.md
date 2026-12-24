@@ -22,17 +22,20 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
 
 ## A lapok
 - [Albumok](ui:lib.albums) – borítókkal. Ezzel a legkönnyebb böngészni.
-- [Mappák](ui:lib.folders) – ahogy a lemezen vannak. Akkor jó, ha a fájlok adatai hiányosak.
-- [Listák](ui:lib.lists) – a saját listáid.
-- [Sor](ui:lib.queue) – a most következő számok.
-- [Rádió](ui:lib.radio) – internetes adók.
+- [Mappák](ui:lib.folders) – ahogy a lemezen vannak. Akkor jó, ha a fájlok adatai hiányosak. Kattints egy mappára, és
+  megnyílik; jobbra látod a nevét és azt, hogy hol jársz. A [Vissza](ui:lib.back) gomb egy szinttel feljebb visz.
+- [Listák](ui:lib.lists) – a saját listáid. Fent az okos listák állnak, alattuk a tieid. Amelyikre kattintasz, az jobbra
+  megnyílik.
+- [Sor](ui:lib.queue) – a most következő számok. A lista fölött egy szalag mutatja az egész sort.
+- [Rádió](ui:lib.radio) – internetes adók, állomásonként egy csempén.
 
 ## Lépések
 1. Nyisd meg a [Zenetár](ui:view.library) lapot.
 2. Kattints egy albumra. Mellette megjelennek a számai. A [Lejátszás](ui:lib.play) gomb elindítja, és lecseréli a mostani sort.
 3. Ha a mostani zenét nem akarod megszakítani, az [A sor végére](ui:lib.playLast) gombot nyomd meg. Alatta a
    [Következőként](ui:lib.playNext) gomb is ott van: azzal a mostani szám után jön.
-4. A [Sor](ui:lib.queue) lapon átrendezheted vagy kiürítheted a sort.
+4. A [Sor](ui:lib.queue) lapon átrendezheted vagy kiürítheted a sort. A rendező gombok akkor jelennek meg, amikor az
+   egérrel egy számra mutatsz, vagy billentyűzettel rálépsz.
 5. Ha tetszik az összeállítás, nyomd meg a [Mentés listaként](ui:lib.saveAsList) gombot.
 
 Új mappát a [Zenei mappák](ui:lib.roots) ablakban adhatsz hozzá.
