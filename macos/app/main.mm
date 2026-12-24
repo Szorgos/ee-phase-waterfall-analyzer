@@ -987,6 +987,7 @@ struct Core {
         c->engine.chain.submitIr(std::move(ir));
     };
     cb.getIr = [c]() { return c->engine.chain.irCopy(); };
+    cb.irFailed = [c]() { return c->engine.chain.convolverBuildFailed(); };
     cb.loadLibraryIr = linux_store::loadLibraryIr;
     cb.saveLibraryIr = linux_store::saveLibraryIr;
     cb.removeLibraryIr = linux_store::removeLibraryIr;

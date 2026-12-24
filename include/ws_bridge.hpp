@@ -98,6 +98,8 @@ struct BridgeCallbacks {
     std::function<void(IrData&&)> setIr;
     /** A betöltött IR adatai (név, mintavétel, előnézet) az állapotüzenethez. */
     std::function<IrData()> getIr;
+    /** Igaz, ha a betöltött szűrőből nem készült konvolver (state.ir.failed); opcionális, a fő láncé. */
+    std::function<bool()> irFailed;
     /**
      * IR-tár (az IR-profilok impulzusválaszai azonosítóval, az ir.bin formátumában) olvasása / mentése / törlése
      * (opcionális). Az azonosítót a híd ellenőrzi (isValidIrId), így fájlnévként használható.
@@ -1088,6 +1090,11 @@ private:
                             lastLiveCapSig_ = std::move(sig);
                             if (!clients_.empty()) broadcast(buildStateMessage("sync"));
                         }
+                    }
+                    // A szűrő a háttérben készül: ha nem sikerül, az csak a betöltés utáni állapot után derül ki
+                    if (const bool failed = cb_.irFailed && cb_.irFailed(); failed != lastIrFailed_) {
+                        lastIrFailed_ = failed;
+                        broadcast(buildStateMessage("ir"));
                     }
                     pollLoadAdvisor();
                     const std::string status = buildStatusMessage();
@@ -4349,8 +4356,9 @@ public:
                 s += "null";
             } else {
                 s += "{\"name\":\"" + jsonEscape(ir.name) + "\",\"id\":\"" + jsonEscape(zoned ? activeIrIds_[zone] : activeIrId_) + "\",\"sr\":" + std::to_string(ir.sampleRate) +
-                     ",\"channels\":" + std::to_string(ir.channels()) + ",\"frames\":" + std::to_string(ir.frames()) +
-                     ",\"preview\":[";
+                     ",\"channels\":" + std::to_string(ir.channels()) + ",\"frames\":" + std::to_string(ir.frames());
+                if (!zoned && cb_.irFailed && cb_.irFailed()) s += ",\"failed\":true";   // csak hibánál van jelen
+                s += ",\"preview\":[";
                 const auto pv = ir.preview(400);
                 for (size_t i = 0; i < pv.size(); ++i) { if (i) s += ','; appendFloat(s, pv[i], 3); }
                 s += "]}";
@@ -4451,6 +4459,7 @@ private:
     bool syncPending_ = false, syncPresets_ = false;
     const Client* syncSource_ = nullptr;
     std::string lastLiveCapSig_;        // az élő korlát utoljára látott döntése (M1b; csak a híd szála)
+    bool lastIrFailed_ = false;                    // a kliensekkel közölt state.ir.failed
     uint64_t loadAdvisorRequester_ = 0; // a legutóbbi load_advisor_apply küldőjének sorszáma (0: nincs; csak a híd szála)
     std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nem IR-profilból jött)
     std::array<std::string, multiout::kMaxOutputs> activeIrIds_{};   // a 2–4. kimenet IR-profiljai

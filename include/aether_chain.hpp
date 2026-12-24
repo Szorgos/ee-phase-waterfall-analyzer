@@ -164,6 +164,7 @@ public:
     void submitIr(IrData ir) {
         std::lock_guard<std::mutex> lk(irMutex_);
         ir_ = std::move(ir);
+        irEmpty_.store(ir_.empty(), std::memory_order_relaxed);
         irVersion_.fetch_add(1);
     }
 
@@ -435,6 +436,8 @@ public:
             processChunk(L + off, R + off, m);
             off += m;
         }
+        irSeen_ = irVersion_.load(std::memory_order_acquire);   // a hívó a következő beállítást már ezután olvassa
+        irSeenValid_ = true;
     }
 
     /** Limiter erősítéscsökkentés dB-ben (negatív szám, 0 = nincs csillapítás). */
@@ -504,6 +507,10 @@ public:
     }
     bool isLoudnessClipping() const { return current_.has(kFlagLoudness) && loudness_.isClipping(); }
     bool convolverActive() const { return irStage_.active != nullptr; }
+    /** Bármely szálról: a most betöltött szűrőből nem készült konvolver (érvénytelen, vagy nem indult el); a jel nyersen megy. */
+    bool convolverBuildFailed() const {
+        return !irEmpty_.load(std::memory_order_relaxed) && convGaveUp_.load(std::memory_order_relaxed) == irVersion_.load() + 1;
+    }
     /** T4: FIR- és konvolver-segédszál leállások halmozott száma (átmenetenként egyszer nő; nem nullázódik). */
     uint64_t helperStops() const noexcept { return monoBass_.helperStops() + convHelperStops_.load(); }
     /** T4 reteszelt állapot (J4): jelenleg is IIR-tartalékon fut-e a FIR-rész, vagy leállt-e a futó konvolver. */
@@ -562,12 +569,24 @@ public:
     }
 
 private:
+    /** Miből készült egy példány: a betöltött szűrő és a kernelébe épített beállítások. */
+    struct ConvBuild {
+        uint64_t irVersion = 0;
+        int32_t width = -1, autogain = -1;
+        bool sameParams(const ParamData& d) const { return width == d.convIrWidth && autogain == d.convAutogain; }
+    };
     struct Update {
         ee::ZitaInstance* inst = nullptr; // nullptr = a konvolver kikapcsolása
         ee::ZitaInstance* old = nullptr;  // a valós idejű szál ide teszi a lecserélt példányt
         uint32_t sr = 0;                  // ezen a mintavételen szólhat a példány (kikapcsolásnál nem számít)
         bool sizeOnly = false;            // csak a hívásméret változott: a futó példány jó, a csere ráér (warming)
         Update* dropped = nullptr;        // egy félbemaradt warming: a példányával együtt törlendő
+        ConvBuild built{};                // miből készült (kikapcsolásnál nem számít)
+    };
+    /** A konvolver szintjei. A szűrővel együtt váltanak: a régi szűrő soha nem szól az újhoz szánt erősítéssel. */
+    struct ConvGains {
+        float in = 1.0f, out = 1.0f, dry = 0.0f, wet = 1.0f;
+        bool same(const ConvGains& o) const { return in == o.in && out == o.out && dry == o.dry && wet == o.wet; }
     };
     struct Stage {
         std::atomic<Update*> pending{nullptr};
@@ -822,10 +841,10 @@ private:
         if (stageOutside_.load(std::memory_order_relaxed)) publishStage(eff);
         else limiter_.update(eff);
         outStage_.update(eff);
-        convIn_ = ee::dbToGain(d.convInputGainDb);
-        convOut_ = ee::dbToGain(d.convOutputGainDb);
-        convDry_ = d.convDryDb <= -100.0f ? 0.0f : ee::dbToGain(d.convDryDb);
-        convWet_ = d.convWetDb <= -100.0f ? 0.0f : ee::dbToGain(d.convWetDb);
+        convWant_.in = ee::dbToGain(d.convInputGainDb);
+        convWant_.out = ee::dbToGain(d.convOutputGainDb);
+        convWant_.dry = d.convDryDb <= -100.0f ? 0.0f : ee::dbToGain(d.convDryDb);
+        convWant_.wet = d.convWetDb <= -100.0f ? 0.0f : ee::dbToGain(d.convWetDb);
     }
 
     /** A beállítás a hatásos ditherrel (a limiter és a kimeneti dither ezt kapja). */
@@ -879,24 +898,44 @@ private:
         }
     }
 
-    /** EasyEffects Convolver::process egy példányra (ready ág). */
-    void convolverPath(ee::ZitaInstance* inst, float* L, float* R, size_t m) {
+    /**
+     * EasyEffects Convolver::process egy példányra (ready ág). Szűrő nélkül (!ready ág) a kimeneti erősítés csak halkíthat:
+     * a felhasználó egy halk szűrőhöz állított nagy erősítése a nyers jelet nem emelheti. `from`: az előző blokk szintjei;
+     * ha eltérnek, a váltás a blokk alatt egyenletes (nincs lépcső, így kattanás sem).
+     */
+    void convolverPath(ee::ZitaInstance* inst, const ConvGains& g, float* L, float* R, size_t m, const ConvGains* from = nullptr) {
         if (!inst || inst->failed()) { // nincs kész példány: !ready ág
-            for (size_t i = 0; i < m; ++i) { L[i] *= convOut_; R[i] *= convOut_; }
+            const float out = std::min(g.out, 1.0f);
+            for (size_t i = 0; i < m; ++i) { L[i] *= out; R[i] *= out; }
             return;
         }
-        if (convIn_ != 1.0f)
-            for (size_t i = 0; i < m; ++i) { L[i] *= convIn_; R[i] *= convIn_; }
+        if (from && !from->same(g)) {
+            const float inv = 1.0f / static_cast<float>(m);
+            const auto at = [inv](float a, float b, size_t i) { return a + (b - a) * (static_cast<float>(i) + 1.0f) * inv; };
+            for (size_t i = 0; i < m; ++i) { const float v = at(from->in, g.in, i); L[i] *= v; R[i] *= v; }
+            std::memcpy(dryL_.data(), L, m * sizeof(float));
+            std::memcpy(dryR_.data(), R, m * sizeof(float));
+            inst->process(L, R, m);
+            convFailed_.store(inst->failed(), std::memory_order_relaxed);
+            for (size_t i = 0; i < m; ++i) {
+                const float wet = at(from->wet * from->out, g.wet * g.out, i), dry = at(from->dry * from->out, g.dry * g.out, i);
+                L[i] = (wet * L[i]) + (dry * dryL_[i]);
+                R[i] = (wet * R[i]) + (dry * dryR_[i]);
+            }
+            return;
+        }
+        if (g.in != 1.0f)
+            for (size_t i = 0; i < m; ++i) { L[i] *= g.in; R[i] *= g.in; }
         std::memcpy(dryL_.data(), L, m * sizeof(float));
         std::memcpy(dryR_.data(), R, m * sizeof(float));
         inst->process(L, R, m); // sikertelen hívásnál a puffer a bemenet marad (EasyEffects-ben is)
         convFailed_.store(inst->failed(), std::memory_order_relaxed);
         for (size_t i = 0; i < m; ++i) {
-            L[i] = (convWet_ * L[i]) + (convDry_ * dryL_[i]);
-            R[i] = (convWet_ * R[i]) + (convDry_ * dryR_[i]);
+            L[i] = (g.wet * L[i]) + (g.dry * dryL_[i]);
+            R[i] = (g.wet * R[i]) + (g.dry * dryR_[i]);
         }
-        if (convOut_ != 1.0f)
-            for (size_t i = 0; i < m; ++i) { L[i] *= convOut_; R[i] *= convOut_; }
+        if (g.out != 1.0f)
+            for (size_t i = 0; i < m; ++i) { L[i] *= g.out; R[i] *= g.out; }
     }
 
     /** A futó példány cseréje; a késleltetését a többi szál is látja. */
@@ -914,9 +953,9 @@ private:
         Update* u = st.warming;
         std::memcpy(bL_.data(), L, m * sizeof(float));
         std::memcpy(bR_.data(), R, m * sizeof(float));
-        convolverPath(u->inst, bL_.data(), bR_.data(), m);
+        convolverPath(u->inst, convUse_, bL_.data(), bR_.data(), m);
         const bool ready = !u->inst->failed();
-        convolverPath(st.active, L, R, m);
+        convolverPath(st.active, convUse_, L, R, m);
         if (!ready) return;   // a háttérszál a leállt példány helyett újat ad
         if (st.warmLeft > 0) {
             st.warmLeft -= std::min(st.warmLeft, m);
@@ -941,13 +980,35 @@ private:
      * Konvolver fokozat: ha van új példány, egy blokknyi keresztúsztatással cserél (csak a hívásméret változásánál: lásd
      * runWarming). Kikapcsolva (on = false) a jel érintetlen: az utánhangzás nem szól tovább, a példányt a munkaszál
      * cseréli le a háttérben.
+     *
+     * Szűrőváltás: amíg a most betöltött szűrő el nem készül, a régi szól a régi szintjeivel, utána a kettő egyszerre vált.
+     * A szűrő közvetlenül érkezik, a beállítás viszont a hangszálon át, tehát később: a háttérszál az új szűrőt még a régi
+     * beállítással (például automatikus szint nélkül) is elkészítheti. Ezért csak olyan példány szólalhat meg, amely a
+     * legutóbb betöltött szűrőből és a legfrissebb beállítással készült, és amelynek a betöltése óta a hívó már átadhatta a
+     * beállítást (irSeen_). Modulváltás leúsztatása közben nincs csere. Bekapcsoláskor, amíg az első példány készül, csend
+     * van: a nyers jel az előzőnél sokkal hangosabb lehetne.
      */
     void runConvolver(float* L, float* R, size_t m, bool on) {
         Stage& st = irStage_;
         Update* u = nullptr;
-        if (st.retired.load(std::memory_order_acquire) == nullptr) {
+        const uint64_t irNow = irVersion_.load(std::memory_order_acquire);
+        const ParamData& latest = fade_ == Fade::Out ? pending_ : current_;
+        const bool mayTake = !irSeenValid_ || (irNow == irSeen_ && fade_ != Fade::Out);
+        if (mayTake && st.retired.load(std::memory_order_acquire) == nullptr) {
             u = st.pending.exchange(nullptr, std::memory_order_acq_rel);
         }
+        if (u && u->inst && (u->built.irVersion != irNow || !u->built.sameParams(latest))) {   // elavult: a háttérszál újat készít
+            u->old = u->inst;
+            u->inst = nullptr;
+            st.retired.store(u, std::memory_order_release);
+            u = nullptr;
+        }
+        const bool gaveUp = convGaveUp_.load(std::memory_order_relaxed) == irNow + 1;
+        const ConvGains oldGains = convUse_;
+        if (st.active && convBuilt_.irVersion == irNow && (convBuilt_.sameParams(latest) || gaveUp)) convUse_ = convWant_;
+        // Bekapcsolva, de a szűrő még készül (nem üres, és a háttérszál nem adta fel)
+        const bool building = !st.active && workerRunning_.load(std::memory_order_relaxed) &&
+                              !irEmpty_.load(std::memory_order_relaxed) && !gaveUp;
         const auto restartWarming = [&st, this] {
             st.warmLeft = st.warming->inst->settleSamples();
             st.mixPos = 0;
@@ -972,10 +1033,31 @@ private:
                 } else if (st.warming) {
                     runWarming(L, R, m);
                 } else {
-                    convolverPath(st.active, L, R, m);
+                    convolverPath(st.active, convUse_, L, R, m, &oldGains);
                 }
-            } else if (st.warming) {
-                restartWarming();   // kikapcsolva nem kap jelet: a töltődés elölről kezdődik
+                rawPlaying_ = false;
+            } else if (on) {
+                if (building) {
+                    // Az első szűrő betöltésekor eddig a nyers jel szólt: egy blokk alatt úszik csendbe
+                    if (rawPlaying_) {
+                        const float out = std::min(convWant_.out, 1.0f), inv = 1.0f / static_cast<float>(m);
+                        for (size_t i = 0; i < m; ++i) {
+                            const float v = out * (1.0f - (static_cast<float>(i) + 1.0f) * inv);
+                            L[i] *= v;
+                            R[i] *= v;
+                        }
+                    } else {
+                        std::memset(L, 0, m * sizeof(float));
+                        std::memset(R, 0, m * sizeof(float));
+                    }
+                    rawPlaying_ = false;
+                } else {
+                    convolverPath(nullptr, convWant_, L, R, m);
+                    rawPlaying_ = true;
+                }
+            } else {
+                if (st.warming) restartWarming();   // kikapcsolva nem kap jelet: a töltődés elölről kezdődik
+                rawPlaying_ = false;                // bekapcsoláskor a kimenet a néma pillanatból indul
             }
             return;
         }
@@ -989,12 +1071,18 @@ private:
         // A közben elkészült, de már nem erre a rátára való példány nem szólhat: átvesszük (a lecserélt így szabadul
         // fel), de a csend a helyes példányig tart; azt a háttérszál a ráta változása miatt mindenképp megépíti.
         const bool stale = newInst && u->sr != sampleRate_.load(std::memory_order_relaxed);
+        if (newInst) {
+            convBuilt_ = u->built;
+            convUse_ = convWant_;
+        }
         convRate_ = u->sr;
         convHold_.store(stale);   // különben az új (még nem használt) példány üres
         if (stale && on) {
             std::memset(L, 0, m * sizeof(float));
             std::memset(R, 0, m * sizeof(float));
         }
+        const bool wasRaw = rawPlaying_;
+        rawPlaying_ = on && !newInst;
         if (!on || stale) {
             setActiveConvolver(newInst);
             u->old = oldInst;
@@ -1005,13 +1093,13 @@ private:
         std::memcpy(aR_.data(), R, m * sizeof(float));
         std::memcpy(bL_.data(), L, m * sizeof(float));
         std::memcpy(bR_.data(), R, m * sizeof(float));
-        if (hold) {
+        if (hold || (!oldInst && newInst && !wasRaw && !irEmpty_.load(std::memory_order_relaxed))) {   // eddig csend volt
             std::memset(aL_.data(), 0, m * sizeof(float));
             std::memset(aR_.data(), 0, m * sizeof(float));
-        } else if (oldInst) {
-            convolverPath(oldInst, aL_.data(), aR_.data(), m);
+        } else {
+            convolverPath(oldInst, oldInst ? oldGains : convWant_, aL_.data(), aR_.data(), m);
         }
-        if (newInst) convolverPath(newInst, bL_.data(), bR_.data(), m);
+        convolverPath(newInst, newInst ? convUse_ : convWant_, bL_.data(), bR_.data(), m);
         const float inv = 1.0f / static_cast<float>(m);
         for (size_t i = 0; i < m; ++i) {
             const float t = (static_cast<float>(i) + 1.0f) * inv;
@@ -1152,8 +1240,9 @@ private:
     };
 
     /** sizeOnly: ugyanaz a kernel, csak a tartós hívásméret más. */
-    void publish(ee::ZitaInstance* inst, uint32_t sr = 0, bool sizeOnly = false) {
+    void publish(ee::ZitaInstance* inst, uint32_t sr, bool sizeOnly, const ConvBuild& built) {
         Update* u = new Update{inst, nullptr, sr, sizeOnly};
+        u->built = built;
         Update* stale = irStage_.pending.exchange(nullptr, std::memory_order_acq_rel);
         // Ha az előzőt a valós idejű szál még nem vette át, annak az oka (IR, ürítés, ráta) erre is érvényes
         if (stale && !stale->sizeOnly) u->sizeOnly = false;
@@ -1164,8 +1253,13 @@ private:
         }
     }
 
-    void freeRetired() {
-        deleteRetired(irStage_.retired.exchange(nullptr, std::memory_order_acq_rel));
+    /** A visszaadott csere törlése. Igaz, ha épp a legutóbb közzétett példány szűnt meg (elavultként jött vissza). */
+    bool freeRetired(const ee::ZitaInstance*& published) {
+        Update* r = irStage_.retired.exchange(nullptr, std::memory_order_acq_rel);
+        const bool lost = r && published && r->old == published;
+        if (lost) published = nullptr;
+        deleteRetired(r);
+        return lost;
     }
 
     /** A valós idejű szál által visszaadott csere: a régi példány és az esetleg félbemaradt warming törlése. */
@@ -1188,11 +1282,13 @@ private:
         bool published = false;
         const ee::ZitaInstance* publishedInst = nullptr;
         uint32_t publishedSr = 0;
+        uint64_t publishedIr = 0;
+        bool returned = false;   // a hangszál a közzétett példányt elavultként visszaadta: újat kell készíteni
         while (workerRunning_) {
             hb.beat("dsp: loop");
             workerIdle_ = false;
             if (tick_) tick_();
-            freeRetired();
+            if (freeRetired(publishedInst)) returned = true;
             magic_.analyze();   // csak az új mintákat dolgozza fel (kikapcsolva nincs új minta)
 
             ParamData d;
@@ -1296,10 +1392,11 @@ private:
                     rebuild = true;
                     sizeOnly = false;
                 }
-                if (published && publishedInst && publishedInst->failed()) {
+                if (returned || (published && publishedInst && publishedInst->failed())) {
                     rebuild = true;
                     sizeOnly = false;
                 }
+                returned = false;
                 if (rebuild && quantum != 0) {
                     bool ready = false;
                     if (kernel.valid()) {
@@ -1309,28 +1406,34 @@ private:
                         ready = !convFailForTest_.load(std::memory_order_relaxed) && inst->init(kernel, quantum);
                         if (ready) {
                             convFailed_.store(false, std::memory_order_relaxed);
-                            publish(inst, kernel.rate, sizeOnly);
+                            publish(inst, kernel.rate, sizeOnly, ConvBuild{ irVer, want.width, want.autogain });
                             publishedInst = inst;
                             publishedSr = kernel.rate;
+                            publishedIr = irVer;
                             published = true;
                         } else {
                             delete inst;
                         }
-                        builtQuantum = quantum; // sikertelen építésnél ugyanarra a méretre nem próbálkozunk újra
                     }
+                    // A hangszál ebből tudja, hogy erre a szűrőre nem érdemes várni (irVer + 1, hogy a 0 „soha” legyen);
+                    // az érvénytelen szűrőre (nincs mintavétele, üres az átmintavételezés után) sem
+                    convGaveUp_.store(ready ? 0 : irVer + 1, std::memory_order_relaxed);
+                    builtQuantum = quantum; // sikertelen építésnél ugyanarra a méretre nem próbálkozunk újra
                     // Az új példány nem épült fel, a feldolgozó szál viszont erre vár, csendben (convHold_): a tartást
                     // fel kell oldani, különben a lánc néma maradna. A jel ilyenkor konvolver nélkül megy tovább, mint
                     // amikor már az első példány sem készül el. (Ürítéskor a tartás a számláló előtt áll be, ezért itt
                     // látszik; rátaváltáskor a közzétett példány rátája mutatja.)
-                    if (!ready && published && (convHold_.load() || publishedSr != sr)) {
-                        publish(nullptr);
+                    // Ugyanígy, ha a most betöltött szűrőből nem készült példány: az előző szűrő a hozzá képest már
+                    // megváltozott beállítással nem maradhat.
+                    if (!ready && published && (convHold_.load() || publishedSr != sr || publishedIr != irVer)) {
+                        publish(nullptr, 0, false, ConvBuild{});
                         published = false;
                         publishedInst = nullptr;
                     }
                 }
             } else if (published) {
                 convFailed_.store(false, std::memory_order_relaxed);
-                publish(nullptr);
+                publish(nullptr, 0, false, ConvBuild{});
                 published = false;
                 publishedInst = nullptr;
                 lastIr = IrKey{};
@@ -1393,7 +1496,14 @@ private:
     bool eqWasReset_ = false;           // a legutóbbi váltásnál újraindult-e az EQ (üres késleltető vonal)
     bool loudnessWasReset_ = false;     // a legutóbbi váltásnál újraindult-e a Loudness
     float preampCur_ = 1.0f, preampTarget_ = 1.0f, preampStep_ = 0.0f;
-    float convIn_ = 1.0f, convOut_ = 1.0f, convDry_ = 0.0f, convWet_ = 1.0f;
+    ConvGains convWant_;                    // a beállítás szerinti szintek
+    ConvGains convUse_;                     // a szóló szűrő szintjei (szűrőváltáskor az új szűrővel együtt frissülnek)
+    ConvBuild convBuilt_;                   // miből készült a szóló példány (csak a hangszál)
+    uint64_t irSeen_ = 0;                   // a legutóbbi process végén betöltött szűrő: az azóta adott beállítás legalább ilyen friss
+    bool irSeenValid_ = false;              // volt-e már process
+    bool rawPlaying_ = false;               // bekapcsolt konvolvernél a legutóbbi blokk szűrő nélkül (nyersen) szólt
+    std::atomic<bool> irEmpty_{true};
+    std::atomic<uint64_t> convGaveUp_{0};   // irVersion + 1, ha abból a szűrőből nem készült példány; 0: nincs ilyen
     float outGainCur_ = 1.0f;           // a kimeneti hangerő pillanatnyi értéke (setOutputGain)
     // Kimeneti fokozat (több kimenet): a limiter előtti szorzó, és keresztváltóban az utaknak átadott beállítás
     float postCur_ = 1.0f, postTo_ = 1.0f, postStep_ = 0.0f;

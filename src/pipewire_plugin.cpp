@@ -1166,6 +1166,7 @@ int main(int argc, char* argv[]) {
         node.chain.submitIr(std::move(ir));
     };
     cb.getIr = [&]() { return node.chain.irCopy(); };
+    cb.irFailed = [&]() { return node.chain.convolverBuildFailed(); };
     cb.loadLibraryIr = linux_store::loadLibraryIr;
     cb.saveLibraryIr = linux_store::saveLibraryIr;
     cb.removeLibraryIr = linux_store::removeLibraryIr;
