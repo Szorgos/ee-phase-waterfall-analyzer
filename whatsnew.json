@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.4.0",
+      "date": "2026-12-24",
+      "notes": {
+        "hu": [
+          "Áttekinthetőbb program: a felület új, egységes kinézetet kapott. A Zenetár, a Hangzás, az Eszközök és a Beállítások is átlátható kártyákból áll, a megszokott funkcióid megmaradtak.",
+          "Lásd, hogyan szól a szobád: a mérés után képen nézheted meg, mi zaj és mi zengés, és elforgathatod a lecsengés térbeli rajzát. A Szobarajzon mikrofon nélkül is kipróbálhatod, merre mozdulhat a mély hang.",
+          "Választhatsz a korrekciók közül: a szobaméréshez az Egyszerű mellett Részletes korrekció is készülhet, és mindkettőt meghallgathatod, mielőtt döntesz (kísérleti).",
+          "Segítség helyben: a beépített súgóban saját szavaiddal is kereshetsz, internet nélkül. A kiadás biztonsági javítást is tartalmaz a felület és a motor kapcsolatában."
+        ],
+        "en": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "es": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "fr": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "zh": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "de": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "it": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "nl": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "pl": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "ru": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "pt": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "ro": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "el": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "tr": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "fi": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "da": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "nb": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "sv": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "he": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "ja": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "ko": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "cs": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ],
+        "uk": [
+          "A clearer program: the interface has a new, consistent look. Library, Sound, Tools and Settings are now built from tidy cards, and the features you are used to are still there.",
+          "See how your room sounds: after a measurement, pictures show what is noise and what is ringing, and you can rotate a 3D view of the decay. With the Room plan you can try, even without a microphone, how the bass may change.",
+          "Choose between corrections: besides the Simple one, room measurement can also prepare a Detailed correction, and you can listen to both before you decide (experimental).",
+          "Help right in the program: search the built-in help in your own words, without internet. This release also contains a security fix in the connection between the interface and the engine."
+        ]
+      }
+    },
+    {
       "version": "5.3.0",
       "date": "2026-12-23",
       "notes": {

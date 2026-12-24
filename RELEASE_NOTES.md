@@ -1,3 +1,76 @@
+### Újdonságok (5.4.0)
+
+**Letöltés (5.4.0):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.4.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/Aqulify-Setup-5.4.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/Aqulify-Setup-5.4.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.4.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/Aqulify-5.4.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/Aqulify-5.4.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.4.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/Aqulify-Linux-5.4.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/Aqulify-Linux-5.4.0.tar.gz.sha256))
+- Fedora: [aqulify-5.4.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/aqulify-5.4.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.4.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/aqulify_5.4.0-1_amd64.deb) · Arch: [aqulify-5.4.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/aqulify-5.4.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.4.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/aqulify_5.4.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.4.0/aqulify_5.4.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Ez a kiadás új kinézetet ad a programnak, és képeken is megmutatja, mi történik a hanggal a szobádban. Az 5.3.0 óta mintegy 65 változtatás került bele (az összefésüléseket, a teszteket és az újraépített fájlokat nem számolva). Köszönjük a visszajelzéseket, sokat segítettek. Az Android-alkalmazás nem változott (1.8.0).
+
+**Új kinézet**
+- **Egységes felület:** minden nézet kerek kártyákból áll, egyforma térközökkel. A felső sáv szöveges füleket kapott, a lejátszósáv pedig egy sorba rendeződött. A keskeny ablakhoz is igazodik.
+- **Most szól:** a borító, a cím és az előadó került előtérbe. A borító színe finoman megjelenik a háttérben. A jelút és a hangfeldolgozás kapcsolói egy kinyitható sávban vannak, és itt is válthatsz a „Feldolgozott” és az „Eredeti” között.
+- **Zenetár:** az albumok fala mellett rögtön látszik a megnyitott album. Kereshetsz a betöltött albumok között, és rács vagy lista nézetet választhatsz. A Mappák, a Listák, a Sor és a Rádió is ugyanezt a rendet követi.
+- **Eszközök:** elöl a szobamérés áll a legutóbbi mérés kis képével, mellette a mentett profiljaid listája keresővel.
+- **Beállítások:** öt csoport, mindegyik alatt a mostani állapottal. A gyakori beállítások elöl vannak, a ritkábbak a „További beállítások” alatt nyílnak ki, és kereshetsz is köztük.
+
+**Hangzás**
+- **Sávtáblázat:** az EQ sávjait a grafikon alatt, soronként is szerkesztheted. A táblázat magassága húzással állítható.
+- **Egysoros EQ-fejléc:** a legfontosabb kapcsolók egy sorban vannak, a ritkábbak két menüben: „További beállítások” és „Nézet”.
+- **Csúszkák a kiválasztott sávhoz:** a frekvencia, az erősítés és a szélesség csúszkával is állítható.
+- **Látszik, mi szól:** egy állapotsor kiírja, melyik modul és melyik profil működik. Az „Eredeti” és a „Feldolgozott” között egyetlen kapcsolóval válthatsz.
+- **Gyorsváltó:** egy kattintással válthatsz a hangfalas és a fejhallgatós profilod között. Ha sok profilod van, keresni is tudsz köztük.
+- **A célgörbe a profillal vált:** minden profil megjegyzi a saját célját.
+- **A Convolver egy képen:** a betöltött szűrő görbéje mellett a cél-, a mért és a várható görbe is látszik. Az utóbbi kettőhöz szobamérés kell, a célt te választod. A várható görbe számítás, nem visszamérés.
+- **Nem marad kétség, mi szól:** a profilválasztó kiírja, ha nem az aktív profil szól, és felajánlja a mentést.
+- **Állandó skála a 3D vízesésen:** az élő vízesés mindig 0 Hz és 24 kHz között mutatja a zenét, bárhogyan állítod a görbe nézetét.
+- **Egyenletesebb késleltetésgörbe:** a grafikonon a késleltetés vonala már nem lépcsős.
+
+**Szobamérés (kísérleti)**
+- **Négy oldal, egyértelmű feladattal:** Eredmény, Elemzés, Lecsengés és Szobarajz. Az Eredmény oldalon egymás mellett látszik az „Előtte” és az „Utána”, és hogy mennyivel lehet halkabb a zene a korrekció miatt. Az „Utána” számított görbe.
+- **Részletes korrekció:** legalább három mérési pontból az Egyszerű mellett egy finomabb, szűrőfájlos változat is készülhet. A program kiírja, melyiket ajánlja és miért. Ha arrébb ülve a Részletes nem ad többet, az Egyszerűt javasolja.
+- **Meghallgatás döntés előtt:** az Eredeti, az Egyszerű és a Részletes között közel azonos hangerőn válthatsz. Ha a próba egy el nem mentett szűrőt írna felül, a program előre szól, és mentést kínál.
+- **Spektrogram:** egy képen látszik, melyik hang mikor és milyen erősen szól a mérésben.
+- **Zaj vagy zengés:** a program külön listázza a szoba zengő hangjait és az állandó zajokat, például a hálózati brummot. Ha egy érték bizonytalan, ezt írja ki szám helyett.
+- **Forgatható vízesés:** a hangok elhalkulását térben is megnézheted, három rajzmódban.
+- **Ajánlott lecsengés:** a mért utózengést nyilvános ajánlásokkal vetheted össze. Ezek kiindulópontok, nem kötelező célok.
+- **Állítható tartomány:** a mérési grafikonokon megadhatod a frekvencia, a szint és az idő határait.
+- **Óvatosabb javaslat brumm mellett:** ha a brumm nem vonható ki a mérésből, a program azon a környéken nem tesz szűrőt.
+- **Hasznosabb hibaüzenet:** túl zajos mérésnél, ha becsülhető, megmondja, mennyivel hangosabban érdemes mérni. Nagy bal–jobb különbségnél is szól.
+
+**Szobarajz**
+- **Mikrofon nélkül is kipróbálhatod:** add meg a szoba méreteit, húzd a helyükre a hangfalakat és a hallgatót, és a program kiszámolja a mély hangok görbéjét.
+- **Nyílás a falon:** legfeljebb két átjárót vagy hiányzó falszakaszt is megadhatsz.
+- **Hangerőtérkép és hullámmozgás:** kiválasztasz egy mély hangot, és a rajzon látod, hol lehet hangosabb vagy halkabb.
+- **Számítás, nem mérés:** a görbe számított, a valódi szobádtól eltérhet. A program üres, téglalap alakú szobával számol, és nem ismeri a bútorokat vagy a hangfalad saját hangját. Ha már mértél, a mért görbét is mellé teszi.
+
+**Súgó**
+- **Segítség a programban:** 69 cikk magyarul és angolul, internet nélkül is. A kereső a hétköznapi megfogalmazást és az elírást is kezeli.
+- **A cikkből a megfelelő helyre:** sok cikk tetején gomb visz a kapcsolódó nézethez.
+- **Másolás az AI-mnak:** ha saját AI-asszisztenst használsz, a program összerakja neki a kérdésedet, a hozzá illő cikkeket és a program állapotának rövid összefoglalóját. Előbb megnézheted, és te illeszted be. Az Aqulify nem küldi el sehová.
+- **Mérőmikrofon választása:** külön cikk segít, mire érdemes figyelni.
+
+**Megbízhatóság**
+- **Folyamatosabb Convolver:** megszűnt a rövid kihagyás, amely bizonyos hangkártya-beállításoknál fordulhatott elő.
+- **Szelídebb szűrőváltás:** új szűrő betöltésekor a Convolver nem szól hangosabban, mint a váltás előtt vagy után. Ezt automatikus tesztekkel ellenőriztük.
+- **Négycsatornás szűrők:** akkor is működnek, ha a fájl mintavételi frekvenciája eltér a kimenetétől. Eddig ilyenkor a szűrő kimaradt.
+- **Élesebb borítók:** ha a borító javítása egyszer nem sikerül, a program újrapróbálja, így a kép nem marad homályos.
+- **Windows:** a csendes frissítés után értesítést kapsz, ha a gépet újra kell indítani.
+- **Biztonsági javítás a felület és a motor kapcsolatában.** Mindenkinek javasoljuk a frissítést.
+
+**Jó tudni**
+- **Pár gomb máshová került.** Ha valamit nem találsz, a „?” gomb nyitja a súgót. Az „Inspektor” új neve „Oldalsó panel”.
+- **A célgörbéd:** a frissítés előtt beállított cél az akkor aktív profilodhoz kerül. A többi profilhoz külön választhatsz célt.
+- **Részletes korrekció:** legalább három mérési pont kell hozzá, és a Convolvert használja. Telefonos mérésből nem készül.
+- **Nyelvek:** az új feliratok és a súgó magyarul és angolul készültek el, a többi nyelven egyelőre angolul jelennek meg.
+- **Telefonos alkalmazás:** az 1.8.0-s verziót használd. A 2026 novembere előtti, próbaidős alkalmazás az 5.4.0-hoz már nem csatlakozik.
+
+Ha kipróbálod, örülünk a visszajelzésnek.
+
 ### Újdonságok (5.3.0)
 
 **Letöltés (5.3.0):**
