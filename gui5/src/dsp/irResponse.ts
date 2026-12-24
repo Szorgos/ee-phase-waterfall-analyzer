@@ -79,3 +79,62 @@ export function irResponseCurve(ir: DecodedIr, side: IrSide, grid: readonly numb
   perIr.set(key, curve);
   return curve;
 }
+
+/**
+ * A motor `ir_curve` válasza: a ténylegesen szóló szűrő nagyságmenete (legfeljebb 241 ponton), oldalanként.
+ * A nevek a motor üzenetének mezői.
+ */
+export interface EngineIrCurve {
+  name: string;
+  sr: number;
+  channels: number;
+  freqs: number[];
+  left_dbs: number[];
+  right_dbs: number[];
+}
+
+/** Az `ir_curve` üzenet ellenőrzése; hibás vagy hiányos adatnál null (akkor a felület a saját útját használja). */
+export function parseEngineIrCurve(raw: unknown): EngineIrCurve | null {
+  const m = raw as Partial<EngineIrCurve> | null;
+  if (!m || typeof m.name !== "string") return null;
+  const nums = (a: unknown): a is number[] => Array.isArray(a) && a.every((v) => typeof v === "number" && Number.isFinite(v));
+  if (!nums(m.freqs) || !nums(m.left_dbs) || !nums(m.right_dbs)) return null;
+  const n = m.freqs.length;
+  if (n < 2 || n > 1024 || m.left_dbs.length !== n || m.right_dbs.length !== n) return null;
+  for (let i = 1; i < n; i++) if (!(m.freqs[i]! > m.freqs[i - 1]!) || !(m.freqs[i - 1]! > 0)) return null;
+  const sr = Number(m.sr);
+  const channels = Number(m.channels);
+  if (!(sr > 0) || !(channels > 0)) return null;
+  return { name: m.name, sr, channels, freqs: m.freqs, left_dbs: m.left_dbs, right_dbs: m.right_dbs };
+}
+
+/**
+ * A motor görbéje a kért rácson (a frekvencia logaritmusa szerint lineárisan közelítve; a görbe szélein túl a
+ * szélső érték). „both”: a két oldal dB-átlaga, mint a felület saját számításánál.
+ */
+export function engineIrCurveOnGrid(curve: EngineIrCurve, side: IrSide, grid: readonly number[]): FrCurve {
+  const lf = curve.freqs.map((f) => Math.log(f));
+  const n = lf.length;
+  const at = (ys: readonly number[], f: number): number => {
+    const x = Math.log(Math.max(1e-6, f));
+    if (x <= lf[0]!) return ys[0]!;
+    if (x >= lf[n - 1]!) return ys[n - 1]!;
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (lf[mid]! <= x) lo = mid;
+      else hi = mid;
+    }
+    const k = (x - lf[lo]!) / (lf[hi]! - lf[lo]!);
+    return ys[lo]! + (ys[hi]! - ys[lo]!) * k;
+  };
+  const db = grid.map((f) =>
+    side === "L"
+      ? at(curve.left_dbs, f)
+      : side === "R"
+        ? at(curve.right_dbs, f)
+        : (at(curve.left_dbs, f) + at(curve.right_dbs, f)) / 2
+  );
+  return { freq: grid.slice(), db };
+}

@@ -672,6 +672,20 @@ export interface IrMissingMessage {
   id: string;
 }
 
+/**
+ * Caps „ir_curve”: a ténylegesen szóló szűrő nagyságmenete (válasz az `ir_curve_get` kérésre), legfeljebb 241 ponton.
+ * A felület a `parseEngineIrCurve`-vel ellenőrzi; hibás adatnál a saját számítását használja.
+ */
+export interface IrCurveMessage {
+  type: "ir_curve";
+  name: string;
+  sr: number;
+  channels: number;
+  freqs: number[];
+  left_dbs: number[];
+  right_dbs: number[];
+}
+
 /** A motor elutasított egy AEIR keretet (pl. 3 vagy 5+ csatornás IR); az előző IR marad. */
 export interface IrErrorMessage {
   type: "ir_error";
@@ -1571,6 +1585,7 @@ export type ServerMessage =
   | WayEqErrorMessage
   | IrStoredMessage
   | IrMissingMessage
+  | IrCurveMessage
   | IrErrorMessage
   | AudioOptsMessage
   | AutoProfileConfigMessage
@@ -1843,6 +1858,8 @@ export type ClientMessage =
       variant?: MeasurementIrVariant;
     }
   | { type: "measurement_ir_get"; point_id: number; channel: MeasurementIrChannel; variant?: MeasurementIrVariant }
+  /** Caps „ir_curve”: a ténylegesen szóló szűrő nagyságmenetének kérése (válasz: `ir_curve`). */
+  | { type: "ir_curve_get" }
   | { type: "measurement_response_get"; point_id: number; channel: MeasurementIrChannel }
   | {
       /** R1: elemzés a megtartott IR-ből; a válasz `analysis_result` (csak a kérőnek) */

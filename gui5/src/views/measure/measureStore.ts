@@ -40,7 +40,14 @@ export interface MeasurePrefs {
   commonBandHi: CommonBandHi;
 }
 
+/** G4-1: a Mérés nézet oldalai: az eredmény (döntés), az elemző nézetek és a szobarajz. */
+export type MeasurePage = "result" | "analysis" | "plan";
+export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "plan"];
+
 export interface MeasureState extends MeasurePrefs {
+  /** A látható oldal (a munkamenetben; az Eszközök kártyájáról nyitva az Eredmény). */
+  page: MeasurePage;
+  setPage: (page: MeasurePage) => void;
   selectedPointId: number | null;
   hiddenPoints: Record<number, true>;
   names: Record<number, string>;
@@ -135,6 +142,8 @@ function writePrefs(s: MeasurePrefs): void {
 
 export const useMeasureStore = create<MeasureState>((set, get) => ({
   ...readMeasurePrefs(),
+  page: "analysis",
+  setPage: (page) => set({ page }),
   selectedPointId: null,
   hiddenPoints: {},
   names: {},

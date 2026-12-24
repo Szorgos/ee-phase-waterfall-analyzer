@@ -8,6 +8,11 @@
    "fajta": "gomb",
    "uzenet": null
   },
+  "btn-tool-room-new": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a mérés ablakát nyitja az első lépésnél"
+  },
   "btn-tool-compare": {
    "fajta": "gomb",
    "uzenet": null

@@ -11,6 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { HelpLink } from "@/help/HelpLink";
+import { updatedText } from "@/dsp/storedMeasurement";
 import { translate } from "@/i18n";
 import { useAppStore, type ToolsPage } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -52,6 +53,11 @@ function ToolsStage() {
   const autoProfile = useToolsStore((s) => s.autoProfile);
   const burnRunning = useToolsStore((s) => s.burnIn.running);
   const roomPoints = useToolsStore((s) => s.room.points.length);
+  const roomHasResult = useToolsStore((s) => !!s.room.result);
+  const roomApplied = useToolsStore((s) => s.room.applied);
+  const roomResultAt = useToolsStore((s) => s.room.resultAt);
+  const setRoomStep = useToolsStore((s) => s.setRoomStep);
+  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   const compareCount = useCompareStore((s) => s.items.length);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -79,10 +85,10 @@ function ToolsStage() {
         <p className="m-0 text-[12px] text-ink-muted">{t("tools.subtitle")}</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <div className="aq-tools-grid">
         {/* 1. AutoEq & Profil Importáló (F-061, F-062) */}
         <section
-          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
+          className="aq-tool-card-main flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
           data-testid="tool-card-autoeq"
         >
           <div className="flex flex-col gap-2">
@@ -113,7 +119,7 @@ function ToolsStage() {
 
         {/* 2. Szobakorrekció (F-063 – F-067) */}
         <section
-          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
+          className="aq-tool-card-main aq-tool-card-first flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
           data-testid="tool-card-room"
         >
           <div className="flex flex-col gap-2">
@@ -128,6 +134,14 @@ function ToolsStage() {
               {t("meas.cardTitle")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("meas.cardDesc")}</p>
+            {/* G4-1: a legutóbbi mérés és hogy hol tart (a tárolt mérésből; kapcsolat nélkül is látszik) */}
+            <p className="m-0 text-[12px] text-ink" data-testid="tool-room-state">
+              {roomHasResult
+                ? t(roomApplied ? "tools.roomStateApplied" : "tools.roomStateMeasured", {
+                    time: updatedText(roomResultAt, Date.now(), lang) ?? "–",
+                  })
+                : t("tools.roomStateNone")}
+            </p>
             <HelpLink topic="tool.room" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
@@ -139,7 +153,21 @@ function ToolsStage() {
               data-testid="btn-tool-room"
             >
               <Activity size={13} aria-hidden="true" />
-              <span>{t("meas.cardOpen")}</span>
+              <span>{t(roomHasResult ? "tools.roomContinue" : "meas.cardOpen")}</span>
+            </button>
+            <button
+              type="button"
+              className="aq-btn aq-tool-btn-second"
+              disabled={offline}
+              aria-disabled={offline || undefined}
+              onClick={() => {
+                setRoomVerifyMode(false);
+                setRoomStep(1);
+                openModal("roomCorrection");
+              }}
+              data-testid="btn-tool-room-new"
+            >
+              <span>{t("tools.roomNew")}</span>
             </button>
           </div>
         </section>

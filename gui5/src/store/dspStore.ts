@@ -89,7 +89,13 @@ import {
   slotsFromProfileTarget,
   type ProfileTarget,
 } from "@/dsp/profileTarget";
-import { irResponseCurve } from "@/dsp/irResponse";
+import {
+  engineIrCurveOnGrid,
+  irResponseCurve,
+  parseEngineIrCurve,
+  type EngineIrCurve,
+  type IrSide,
+} from "@/dsp/irResponse";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   registerTargetOverlayChangeHook,
@@ -461,6 +467,8 @@ export interface DspState {
   crossfeedPresetPrev: CrossfeedParams | null;
   convolver: ConvolverParams;
   ir: IrMetadata | null;
+  /** A motor által küldött szűrőgörbe (caps „ir_curve”); csak akkor érvényes, ha a mostani `ir`-hez tartozik. */
+  irCurve: EngineIrCurve | null;
   irMissingId: string | null;
   limiter: LimiterParams;
   limiterGr: number;
@@ -923,6 +931,33 @@ export function heldIrIfLive(meta: IrMetadata | null): DecodedIr | null {
   return meta && heldIr && irMatchesEngine(heldIr, meta) ? heldIr : null;
 }
 
+/** A motorképesség neve: a motor elküldi a ténylegesen szóló szűrő nagyságmenetét (`ir_curve_get` → `ir_curve`). */
+export const IR_CURVE_CAP = "ir_curve";
+
+/** A motor görbéje, ha a most betöltött szűrőhöz tartozik (név, mintavétel, csatornaszám). */
+export function engineIrCurveIfLive(meta: IrMetadata | null, curve: EngineIrCurve | null): EngineIrCurve | null {
+  return meta && curve && curve.name === meta.name && curve.sr === meta.sr && curve.channels === meta.channels
+    ? curve
+    : null;
+}
+
+/**
+ * A Convolverben szóló szűrő nagyságmenete a várható görbéhez. Ha a motor elküldte a görbét, az számít (a ténylegesen
+ * szóló szűrőből készül); különben a felületen meglévő mintákból számolunk; ha egyik sincs, null.
+ */
+export function liveFilterResponse(
+  convolverOn: boolean,
+  ir: IrMetadata | null,
+  irCurve: EngineIrCurve | null,
+  side: IrSide
+): ((grid: readonly number[]) => ReturnType<typeof irResponseCurve>) | null {
+  if (!convolverOn || !ir) return null;
+  const fromEngine = engineIrCurveIfLive(ir, irCurve);
+  if (fromEngine) return (grid) => engineIrCurveOnGrid(fromEngine, side, grid);
+  const held = heldIrIfLive(ir);
+  return held ? (grid) => irResponseCurve(held, side, grid) : null;
+}
+
 /** A tárba írás (`ir_stored`) visszajelzésére váró IR-profilok; a profil csak a sikeres válasz után készül el. */
 interface PendingIrProfile {
   name: string;
@@ -1167,6 +1202,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   crossfeedPresetPrev: null,
   convolver: { ...DEFAULT_CONVOLVER },
   ir: null,
+  irCurve: null,
   irMissingId: null,
   limiter: { ...DEFAULT_LIMITER },
   limiterGr: 0,
@@ -1534,6 +1570,12 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
 
+    if (msg.type === "ir_curve") {
+      const curve = parseEngineIrCurve(msg);
+      if (curve) set({ irCurve: curve });
+      return;
+    }
+
     if (msg.type === "ir_missing") {
       const id = String((msg as { id?: string }).id ?? "");
       set((s) => ({
@@ -1718,7 +1760,6 @@ export const useDspStore = create<DspState>((set, get) => ({
     // J4 + J1: a látható célsáv (és várható görbe) terjedelmét is bevonjuk az `eqView.ts` módosítása nélkül
     const ovState = useTargetOverlayStore.getState();
     if (ovState.slots.some(Boolean)) {
-      const liveIr = s.modules.convolver ? heldIrIfLive(s.ir) : null;
       const overlay = computeEqTargetOverlay({
         slots: ovState.slots,
         activeSlot: ovState.activeSlot,
@@ -1734,9 +1775,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         eqActiveChannel: activeR ? "R" : "L",
         eqEnabled: s.modules.eq,
         sampleRate: sr,
-        filterResponse: liveIr
-          ? (grid) => irResponseCurve(liveIr, split ? (activeR ? "R" : "L") : "both", grid)
-          : null,
+        filterResponse: liveFilterResponse(s.modules.convolver, s.ir, s.irCurve, split ? (activeR ? "R" : "L") : "both"),
       });
       const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2);
       if (ovExt) {
@@ -2761,4 +2800,18 @@ useTargetOverlayStore.subscribe((o, prev) => {
 // J4 + J1: ha a célsáv beállításai változnak és az Auto skálaigazítás aktív, a nézet igazodjon
 registerTargetOverlayChangeHook(() => {
   useDspStore.getState().autoFitEqView();
+});
+
+// G4-1: a ténylegesen szóló szűrő görbéjének kérése a motortól (caps „ir_curve”). Szűrőnként egyszer kérjük; ha a
+// motor nem tudja, vagy nem válaszol, a felület a saját mintáiból számol (`liveFilterResponse`).
+let irCurveAskedFor: string | null = null;
+useDspStore.subscribe((s) => {
+  if (!s.hasEngineState || !s.ir || !s.modules.convolver || !s.caps.includes(IR_CURVE_CAP)) {
+    if (!s.hasEngineState) irCurveAskedFor = null;
+    return;
+  }
+  const key = `${s.ir.name}|${s.ir.sr}|${s.ir.channels}|${s.ir.frames}`;
+  if (irCurveAskedFor === key || engineIrCurveIfLive(s.ir, s.irCurve)) return;
+  irCurveAskedFor = key;
+  sendEngineMessage({ type: "ir_curve_get" });
 });

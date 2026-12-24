@@ -15,14 +15,13 @@ import {
 } from "@/dsp/eqTargetOverlay";
 import { EQ_ZOOM_MAX, fitDbView, isCurveOutOfView, visibleUBounds } from "@/dsp/eqView";
 import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
-import { irResponseCurve } from "@/dsp/irResponse";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import {
   EQ_BAND_PALETTE,
   EQ_BAND_UNDO_TOAST_TAG,
-  heldIrIfLive,
   liveEqMode,
+  liveFilterResponse,
   useDspStore,
 } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -120,7 +119,12 @@ export function EqSpectrumCanvas({
   // G3e: Convolver mellett a várható görbe a betöltött szűrő számított nagyságmenetével készül
   const convOn = useDspStore((s) => s.modules.convolver);
   const irMeta = useDspStore((s) => s.ir);
-  const filterIr = useMemo(() => (convOn ? heldIrIfLive(irMeta) : null), [convOn, irMeta]);
+  const irCurve = useDspStore((s) => s.irCurve);
+  const filterSide = eqSplit ? eqActiveChannel : "both";
+  const filterIr = useMemo(
+    () => liveFilterResponse(convOn, irMeta, irCurve, filterSide),
+    [convOn, irMeta, irCurve, filterSide]
+  );
   const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
   const remoteCurves = useTargetOverlayStore((s) => s.remoteCurves);
   const loadOwnHeadphoneMeasurement = useTargetOverlayStore((s) => s.loadOwnHeadphoneMeasurement);
@@ -157,9 +161,7 @@ export function EqSpectrumCanvas({
       eqActiveChannel,
       eqEnabled: eqOn,
       sampleRate,
-      filterResponse: filterIr
-        ? (grid) => irResponseCurve(filterIr, eqSplit ? eqActiveChannel : "both", grid)
-        : null,
+      filterResponse: filterIr,
     });
   }, [
     filterIr,
