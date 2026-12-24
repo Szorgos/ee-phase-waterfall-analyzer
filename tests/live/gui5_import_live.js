@@ -149,7 +149,8 @@ const dbRange = (page) => page.getAttribute('[data-testid="select-eq-db-range"]'
   );
   await wait(700);
   await page.click("#tab-sound");
-  await page.waitForSelector('[data-testid="select-eq-db-range"]', { timeout: 5000 });
+  // A dB-skála választója a zárt „Nézet” menüben van; a teszt csak a data-range attribútumát olvassa
+  await page.waitForSelector('[data-testid="select-eq-db-range"]', { state: "attached", timeout: 5000 });
 
   // 1. A régi felület tesztfájlja: a fájl -6,2 dB-es preampja kevés a görbecsúcshoz, -8,5 dB kell (gui_import_live.js)
   console.log("5.0 import: kevés preamp a fájlban");

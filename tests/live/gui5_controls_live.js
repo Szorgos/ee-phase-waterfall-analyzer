@@ -94,6 +94,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check(String(st.eqMode) === v, `EQ mód: ${name} (motor: ${st.eqMode})`);
   }
 
+  // A Decramp a „További beállítások” lenyíló menüben van: előbb ki kell nyitni, a végén Esc zárja
+  await page.click('[data-testid="btn-eq-more-menu"]');
+  await page.waitForSelector('[data-testid="select-decramp"]', { state: "visible", timeout: 5000 });
   const decrampOpts = await page.$$eval('[data-testid="select-decramp"] option', (os) =>
     os.map((o) => o.value)
   );
@@ -105,6 +108,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check(String(st.decramp) === dVal, `Decramp: ${dVal} (motor: ${st.decramp})`);
   await page.selectOption('[data-testid="select-decramp"]', decrampOpts[0]);
   await wait(250);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('[data-testid="eq-more-menu"]', { state: "hidden", timeout: 5000 });
 
   // 4. Előerősítés (Preamp)
   // A gépelt érték Enterre (vagy a mező elhagyásakor) kerül a motorba, félig beírt értéket nem küld

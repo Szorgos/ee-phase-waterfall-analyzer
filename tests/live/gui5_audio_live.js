@@ -79,6 +79,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check((await page.inputValue('[data-testid="ups-rule-select"]')) === "1", "felmintavételezés ×2 beállítva");
 
   // Haladó szűrő: érvénytelen passband >= stopband inline hiba (R16)
+  // A haladó szűrő gombja a „További beállítások” lenyitható részben van: előbb azt kell kinyitni
+  await page.click('.aq-set-more:has([data-testid="btn-ups-advanced-toggle"]) > [data-testid="settings-more"]');
   await page.click('[data-testid="btn-ups-advanced-toggle"]');
   await page.waitForSelector('[data-testid="ups-passband-input"]', { timeout: 3000 });
   await page.fill('[data-testid="ups-passband-input"]', "105");
