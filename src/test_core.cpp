@@ -844,6 +844,23 @@ static void wsSendText(net::socket_t s, const std::string& text) {
     ::send(s, f.data(), static_cast<int>(f.size()), 0);
 }
 
+/** Egy port lefoglalása a próba idejére, ahogy egy idegen program tenné; ha már foglalt, úgy is jó. */
+struct PortBlocker {
+    net::socket_t s = ::socket(AF_INET, SOCK_STREAM, 0);
+    explicit PortBlocker(int port) {
+        if (s == net::kInvalidSocket) return;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(static_cast<uint16_t>(port));
+        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        (void)::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+        (void)::listen(s, 1);
+    }
+    ~PortBlocker() { if (s != net::kInvalidSocket) net::closeSocket(s); }
+    PortBlocker(const PortBlocker&) = delete;
+    PortBlocker& operator=(const PortBlocker&) = delete;
+};
+
 static void testEngineQuit() {
     std::printf("[11] Motor leállítása az ablak bezárásakor (engine_quit): a saját gép igen, a távirányító nem\n");
     std::atomic<int> quits{ 0 };
@@ -969,6 +986,16 @@ static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms)
         if (r == 0) break;
     }
     return "";
+}
+
+/** A híd tényleges hálózati portja (get_remote), ha a hálózati elérés a mentett beállításból indult vagy más kapcsolta be. */
+static int liveRemotePort(int localPort, int requested) {
+    net::socket_t s = wsConnectLive(localPort, "/", nullptr, 3000);
+    if (s == net::kInvalidSocket) return requested;
+    wsSendText(s, "{\"type\":\"get_remote\"}");
+    const int port = remotePortOf(wsWaitFor(s, "\"type\":\"remote\"", 3000), requested);
+    net::closeSocket(s);
+    return port;
 }
 
 /**
@@ -1669,9 +1696,10 @@ static void testPairCli() {
             CHECK(txt.find("most bekapcsoltam") != std::string::npos, "jelzi, hogy a hálózati elérést bekapcsolta");
             CHECK(saved.find("\"enabled\":true") != std::string::npos, "a hálózati elérés bekapcsolva és elmentve");
             // A kiírt kóddal a telefon párosodhat a hálózati porton (kódos párosítás)
+            const int remPort = liveRemotePort(28910, 28911);
             std::string resp;
             for (int i = 0; i < 20 && resp.empty(); ++i) {
-                resp = wsHandshakeLive(28911, "/?pair=" + code + "&client=aqulify_remote&tier=paid&name=PairCli");
+                resp = wsHandshakeLive(remPort, "/?pair=" + code + "&client=aqulify_remote&tier=paid&name=PairCli");
                 if (resp.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             CHECK(resp.rfind("HTTP/1.1 101", 0) == 0, "a kiírt kóddal a párosítás elfogadva (101)");
@@ -1837,10 +1865,11 @@ static void testBridgeCloseDrain() {
     // --- Ami továbbra is eldobandó ---
     // A helyi kliens két üzenete egyszerre érkezik: az elsőnél a híd szála áll (közben a telefon állít és bont), a második
     // visszavonja a párosítást, tehát mire a telefon sorra kerül, az üzenete már egy kizárt eszközé.
+    const int remPort = liveRemotePort(28940, 28941);
     for (const bool line : { false, true }) {
         net::socket_t local = wsConnectLive(28940, "/");
         net::socket_t phone = line ? lineClient() : net::kInvalidSocket;
-        if (!line) phone = wsConnectLive(28941, "/?token=" + token + "&client=aqulify_remote&name=Teszt");
+        if (!line) phone = wsConnectLive(remPort, "/?token=" + token + "&client=aqulify_remote&name=Teszt");
         const char* kind = line ? "soros" : "hálózati";
         CHECK(local != net::kInvalidSocket && phone != net::kInvalidSocket, "visszavonás: a helyi és a %s kliens csatlakozik", kind);
         if (local == net::kInvalidSocket || phone == net::kInvalidSocket) break;
@@ -2213,12 +2242,12 @@ static void testBridgeStreamers() {
         if (failUdn) throw std::runtime_error("proba");
         return "uuid:00000000-0000-0000-0000-000000000000";
     };
-    WebSocketBridge bridge(47902);
+    WebSocketBridge bridge(28952);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul a 47902-es porton");
+    CHECK(started, "a híd elindul a 28952-es porton");
     if (!started) return;
-    net::socket_t s = wsConnectLive(47902, "/");
-    CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik a 47902-es portra");
+    net::socket_t s = wsConnectLive(28952, "/");
+    CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik a 28952-es portra");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
 
     wsSendText(s, "{\"type\":\"discover_streamers\",\"timeoutMs\":1}");   // 1000 ms-ra emelve
@@ -2234,8 +2263,11 @@ static void testBridgeStreamers() {
     CHECK(bad == "{\"type\":\"streamers\",\"devices\":[],\"error\":\"failed\"}", "hiba esetén is van válasz: failed");
     failUdn = false;
 
-    wsSendText(s, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47922}");
-    wsWaitFor(s, "\"enabled\":true", 2000);
+    // A kért port foglalt: a híd a következő szabadon figyel, a távoli kliens a jelentett portra csatlakozik
+    const PortBlocker blocked(28960);
+    wsSendText(s, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28960}");
+    const int remPort = remotePortOf(wsWaitFor(s, "\"enabled\":true", 2000), 28960);
+    CHECK(remPort > 28960 && remPort < 28960 + kRemotePortCount, "foglalt port: a híd a következő szabadon figyel, és ezt jelenti (%d)", remPort);
     wsSendText(s, "{\"type\":\"remote_new_code\"}");
     std::string code;
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
@@ -2243,7 +2275,7 @@ static void testBridgeStreamers() {
         code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
     CHECK(code.size() == 6, "párosító kód lekérve");
     if (code.size() == 6) {
-        net::socket_t r = wsConnectLive(47922, "/?pair=" + code + "&client=aqulify_desktop&name=StreamerGuest");
+        net::socket_t r = wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_desktop&name=StreamerGuest");
         CHECK(r != net::kInvalidSocket, "távoli kliens csatlakozik");
         if (r != net::kInvalidSocket) {
             wsWaitFor(r, "\"type\":\"paired\"", 2000);
@@ -4014,12 +4046,12 @@ static void testBridgeSetMonoModes() {
     cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
     cb.monoRuntime = [&](int, const ParamData&) { std::lock_guard<std::mutex> lk(mu); return rt; };
 
-    WebSocketBridge bridge(47903);
+    WebSocketBridge bridge(28953);
     const bool started = bridge.start(cb);
-    CHECK(started, "set_mono: a híd elindul a 47903-as porton");
+    CHECK(started, "set_mono: a híd elindul a 28953-as porton");
     if (!started) return;
     std::string first;
-    net::socket_t s = wsConnectLive(47903, "/", &first);
+    net::socket_t s = wsConnectLive(28953, "/", &first);
     CHECK(s != net::kInvalidSocket, "set_mono: helyi kliens csatlakozik");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
     (void)wsWaitFor(s, "\"modules\"", 2000);
@@ -4063,7 +4095,7 @@ static void testBridgeSetMonoModes() {
 
     auto state = [&] {
         std::string msg;
-        net::socket_t c = wsConnectLive(47903, "/", &msg);
+        net::socket_t c = wsConnectLive(28953, "/", &msg);
         if (msg.find("\"monoBass\"") == std::string::npos) msg = wsWaitFor(c, "\"monoBass\"", 2000);
         net::closeSocket(c);
         const size_t a = msg.find("\"monoBass\":{");
@@ -4071,7 +4103,7 @@ static void testBridgeSetMonoModes() {
     };
     {   // S2: a state.caps mindig jelzi az 1 Hz-es mélyvágást (a felület ehhez köti a köztes értékeket)
         std::string full;
-        net::socket_t c = wsConnectLive(47903, "/", &full);
+        net::socket_t c = wsConnectLive(28953, "/", &full);
         if (full.find("\"caps\"") == std::string::npos) full = wsWaitFor(c, "\"caps\"", 2000);
         net::closeSocket(c);
         const size_t ca = full.find("\"caps\":[");
@@ -4212,12 +4244,12 @@ static void testBridgeQualityTier() {
     cb.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); ++optSets; };
     cb.liveCap = true;
 
-    WebSocketBridge bridge(47904);
+    WebSocketBridge bridge(28954);
     const bool started = bridge.start(cb);
-    CHECK(started, "quality: a híd elindul a 47904-es porton");
+    CHECK(started, "quality: a híd elindul a 28954-es porton");
     if (!started) return;
     std::string first;
-    net::socket_t s = wsConnectLive(47904, "/", &first);
+    net::socket_t s = wsConnectLive(28954, "/", &first);
     CHECK(s != net::kInvalidSocket, "quality: helyi kliens csatlakozik");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
@@ -4315,7 +4347,7 @@ static void testBridgeQualityTier() {
     {
         // A fő lánc visszaállító helye üres maradt
         std::string msg;
-        net::socket_t c = wsConnectLive(47904, "/", &msg);
+        net::socket_t c = wsConnectLive(28954, "/", &msg);
         if (msg.find("\"type\":\"state\"") == std::string::npos) msg = wsWaitFor(c, "\"type\":\"state\"", 2000);
         net::closeSocket(c);
         q = qualityObj(msg);
@@ -4348,7 +4380,7 @@ static void testBridgeQualityTier() {
             opts.upsampleTaps = 4096;
         }
         std::string msgCustom;
-        net::socket_t cCustom = wsConnectLive(47904, "/", &msgCustom);
+        net::socket_t cCustom = wsConnectLive(28954, "/", &msgCustom);
         if (msgCustom.find("\"type\":\"state\"") == std::string::npos) msgCustom = wsWaitFor(cCustom, "\"type\":\"state\"", 2000);
         net::closeSocket(cCustom);
         q = qualityObj(msgCustom);
@@ -4408,9 +4440,9 @@ static void testBridgeQualityTier() {
         manual.upsampleStopbandBegin = 1.051234; manual.upsamplePrecision = 24; manual.upsamplePhase = 33.333333;
         manual.upsampleSystemAudio = true;
         { std::lock_guard<std::mutex> lk(mu); opts = manual; cur = orig; }
-        WebSocketBridge bridgeF(47910);
-        if (!bridgeF.start(cbF)) { CHECK(false, "quality: a híd elindul a 47910-es porton"); return; }
-        net::socket_t sF = wsConnectLive(47910, "/", &first);
+        WebSocketBridge bridgeF(28950);
+        if (!bridgeF.start(cbF)) { CHECK(false, "quality: a híd elindul a 28950-es porton"); return; }
+        net::socket_t sF = wsConnectLive(28950, "/", &first);
         if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(sF, "\"type\":\"state\"", 2000);
         CHECK(qualityObj(first).find("\"live_upsample_cap\"") != std::string::npos, "kézi szűrő: a rendszerhang szűrőjének nincs korlátja (jelzi)");
         for (const char* tier : { "best", "balanced", "best", "low" }) {
@@ -4458,9 +4490,9 @@ static void testBridgeQualityTier() {
         cbNoD.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(optsNoD) + ",\"caps\":{}}"; };
         cbNoD.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); optsNoD = audioopt::fromJson(v, optsNoD); };
         cbNoD.liveCap = true;
-        WebSocketBridge bridgeNoD(47909);
-        if (!bridgeNoD.start(cbNoD)) { CHECK(false, "quality H3: a híd elindul a 47909-es porton"); return; }
-        net::socket_t sN = wsConnectLive(47909, "/", &first);
+        WebSocketBridge bridgeNoD(28959);
+        if (!bridgeNoD.start(cbNoD)) { CHECK(false, "quality H3: a híd elindul a 28959-es porton"); return; }
+        net::socket_t sN = wsConnectLive(28959, "/", &first);
         if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(sN, "\"type\":\"state\"", 2000);
         wsSendText(sN, R"({"type":"set_quality_tier","tier":"best"})");
         (void)wsWaitForAll(sN, { "\"reason\":\"sync\"" }, 3000);
@@ -4488,9 +4520,9 @@ static void testBridgeQualityTier() {
     liveq::applyTier(best, liveq::kTierBest);
     cb2.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return best; };
     cb2.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); best = p; };
-    WebSocketBridge bridge2(47905);
-    if (!bridge2.start(cb2)) { CHECK(false, "quality: a második híd elindul a 47905-ös porton"); return; }
-    net::socket_t s2 = wsConnectLive(47905, "/", &first);
+    WebSocketBridge bridge2(28955);
+    if (!bridge2.start(cb2)) { CHECK(false, "quality: a második híd elindul a 28955-ös porton"); return; }
+    net::socket_t s2 = wsConnectLive(28955, "/", &first);
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
     q = qualityObj(first);
     CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"overrides\":[]") != std::string::npos &&
@@ -4519,9 +4551,9 @@ static void testBridgeQualityTier() {
     cb3.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(excl) + ",\"caps\":{}}"; };
     cb3.liveCap = true;
     cb3.playerLongFilter = true;
-    WebSocketBridge bridge3(47908);
-    if (!bridge3.start(cb3)) { CHECK(false, "quality: a harmadik híd elindul a 47908-as porton"); return; }
-    net::socket_t s3 = wsConnectLive(47908, "/", &first);
+    WebSocketBridge bridge3(28958);
+    if (!bridge3.start(cb3)) { CHECK(false, "quality: a harmadik híd elindul a 28958-as porton"); return; }
+    net::socket_t s3 = wsConnectLive(28958, "/", &first);
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s3, "\"type\":\"state\"", 2000);
     q = qualityObj(first);
     {
@@ -4976,12 +5008,12 @@ static void testBridgeLiveCap() {
     cb.liveCapActive = [&] { std::lock_guard<std::mutex> lk(mu); return capOn; };
     cb.liveCapStatus = [&] { std::lock_guard<std::mutex> lk(mu); return status; };
 
-    WebSocketBridge bridge(47906);
+    WebSocketBridge bridge(28956);
     const bool started = bridge.start(cb);
-    CHECK(started, "liveCap: a híd elindul a 47906-os porton");
+    CHECK(started, "liveCap: a híd elindul a 28956-os porton");
     if (!started) return;
     std::string first;
-    net::socket_t s = wsConnectLive(47906, "/", &first);
+    net::socket_t s = wsConnectLive(28956, "/", &first);
     CHECK(s != net::kInvalidSocket, "liveCap: helyi kliens csatlakozik");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
@@ -5054,9 +5086,9 @@ static void testBridgeLiveCap() {
         std::lock_guard<std::mutex> lk(mu);
         opts.liveCapMode = 0;
     }
-    WebSocketBridge bridge2(47907);
-    if (!bridge2.start(cb2)) { CHECK(false, "liveCap: a második híd elindul a 47907-es porton"); return; }
-    net::socket_t s2 = wsConnectLive(47907, "/", &first);
+    WebSocketBridge bridge2(28957);
+    if (!bridge2.start(cb2)) { CHECK(false, "liveCap: a második híd elindul a 28957-es porton"); return; }
+    net::socket_t s2 = wsConnectLive(28957, "/", &first);
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
     q = qualityObj(first);
     CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":false,\"reason\":\"no_detection\",\"detection\":false,\"sources\":[]}") !=
