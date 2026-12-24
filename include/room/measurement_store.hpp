@@ -107,6 +107,7 @@ constexpr size_t kIrHeader = 16;
 constexpr uint32_t kIrRate = 48000;
 constexpr size_t kMaxCurvePoints = 20000;
 constexpr int kMaxPointId = 1000000000;
+constexpr size_t kMaxNoiseLines = 200;   // az állandó zajok listája pontonként
 
 inline fs::path pathFromUtf8(const std::string& s) {
     return fs::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
@@ -292,10 +293,49 @@ inline std::string irJson(const std::string& file, const IrFile& f, const Stored
     return o + "}";
 }
 
+/**
+ * A mérőjel előtti csend elemzése. A frekvenciái a pont "raw" görbéjéi, ezért csak az értékek íródnak. A sigmaDb és a
+ * reason nem mentődik (senki nem olvassa vissza); az inIr a zengéslista számításakor dől el.
+ */
+inline void noiseJson(std::string& o, const NoiseProfile& n) {
+    const auto& [ok, reason, c, sigmaDb, windowMs, segments, resolutionHz, trustLowHz, uncertain, lines, linesChecked, floorHz,
+                 floorPow] = n;
+    (void)ok; (void)reason; (void)sigmaDb; (void)floorHz;
+    key(o, "noise");
+    o += '{';
+    field(o, "window_ms", windowMs);
+    field(o, "segments", segments);
+    field(o, "resolution_hz", resolutionHz);
+    field(o, "trust_low_hz", trustLowHz);
+    field(o, "uncertain", uncertain);
+    field(o, "lines_checked", linesChecked);
+    key(o, "db");
+    o += '[';
+    for (size_t i = 0; i < c.size(); ++i) { if (i) o += ','; num(o, c[i].magDb); }
+    o += ']';
+    key(o, "floor");
+    o += '[';
+    for (size_t i = 0; i < floorPow.size(); ++i) { if (i) o += ','; num(o, static_cast<float>(floorPow[i])); }
+    o += ']';
+    key(o, "lines");
+    o += '[';
+    for (size_t i = 0; i < std::min(lines.size(), kMaxNoiseLines); ++i) {
+        const auto& [hz, hzErr, lineDb, irAmp, mainsHz, harmonic, before, after, inIr, lineUncertain] = lines[i];
+        (void)inIr;
+        if (i) o += ',';
+        o += '[';
+        for (double v : { hz, hzErr, lineDb, irAmp }) { num(o, v); o += ','; }
+        for (int v : { mainsHz, harmonic, static_cast<int>(before), static_cast<int>(after) }) { num(o, v); o += ','; }
+        num(o, lineUncertain ? 1 : 0);
+        o += ']';
+    }
+    o += "]}";
+}
+
 /** Egy pont; az irList a kész "irs" tömb tartalma (a fájlokat a tár ismeri). */
 inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
     const auto& [id, channel, rawResponse, rawLeft, rawRight, snrDb, peakLevelDbfs, lr, lrBass, irs, hasIr, chainPreampDb, chain, hasChain,
-                 meta, phoneMic, hum, humBands] = p;
+                 meta, phoneMic, hum, humBands, noise] = p;
     (void)phoneMic;   // K30: betöltéskor a mic_id-ből (isPhoneMicId)
     const auto& [lrValid, lrDelayMs, lrPolarityDiffers] = lr;
     const auto& [bassValid, bassJNormal, bassJInverted, bassLevel] = lrBass;
@@ -345,6 +385,8 @@ inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
         }
         o += "]}";
     }
+    // Csak ha van zajelemzés (keepIr mérés): nélküle a fájl bitre a régi. A régi program a mezőt átugorja.
+    if (noise.ok && noise.curve.size() == rawResponse.size() && noise.floorPow.size() == rawResponse.size()) noiseJson(o, noise);
     if (!irList.empty()) {
         key(o, "irs");
         o += '[' + irList + ']';
@@ -501,6 +543,53 @@ inline bool readPointHum(const Value& v, StoredPoint& p) {
     return true;
 }
 
+/**
+ * A csend elemzése. Hiányzó mező (régi mentés, vagy keepIr nélküli mérés): ok = false. A hibás is kimarad: a pont a
+ * görbéjével zajgörbe nélkül is ép, a mérés nem veszhet el miatta.
+ */
+inline NoiseProfile readNoise(const Value& v, const std::vector<FreqPoint>& raw) {
+    const Value* o = v.get("noise");
+    if (!o || o->type != Value::Type::Object) return {};
+    NoiseProfile n;
+    const Value* db = o->get("db");
+    const Value* fl = o->get("floor");
+    const Value* ls = o->get("lines");
+    auto arr = [](const Value* a) { return a && a->type == Value::Type::Array; };
+    if (!getNum(*o, "window_ms", 1.0, 1e5, n.windowMs) || !getInt(*o, "segments", 1, 1e6, n.segments) ||
+        !getNum(*o, "resolution_hz", 0.0, 1e5, n.resolutionHz) || !getNum(*o, "trust_low_hz", 0.0, 1e5, n.trustLowHz) ||
+        !getBool(*o, "uncertain", n.uncertain) || !getBool(*o, "lines_checked", n.linesChecked) || !arr(db) || !arr(fl) || !arr(ls) ||
+        db->arr.size() != raw.size() || fl->arr.size() != raw.size() || ls->arr.size() > kMaxNoiseLines)
+        return {};
+    auto number = [](const Value& x, double lo, double hi) {
+        return x.type == Value::Type::Number && std::isfinite(x.num) && x.num >= lo && x.num <= hi;
+    };
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (!number(db->arr[i], -1e4, 1e4) || !number(fl->arr[i], 0.0, 1e30)) return {};
+        n.curve.push_back({ raw[i].freq, static_cast<float>(db->arr[i].num), 0.0f });
+        n.floorHz.push_back(raw[i].freq);
+        n.floorPow.push_back(static_cast<float>(fl->arr[i].num));
+    }
+    for (const Value& l : ls->arr) {
+        static constexpr double kHi[9] = { 1e5, 1e5, 1e4, 1e30, 60, 1e4, 2, 2, 1 };
+        if (l.type != Value::Type::Array || l.arr.size() != 9) return {};
+        for (size_t i = 0; i < 9; ++i)
+            if (!number(l.arr[i], 0.0, kHi[i]) || (i >= 4 && l.arr[i].num != std::floor(l.arr[i].num))) return {};
+        SteadyNoise s;
+        s.hz = l.arr[0].num;
+        s.hzErr = l.arr[1].num;
+        s.lineDb = l.arr[2].num;
+        s.irAmp = l.arr[3].num;
+        s.mainsHz = static_cast<int>(l.arr[4].num);
+        s.harmonic = static_cast<int>(l.arr[5].num);
+        s.before = static_cast<Seen>(static_cast<int>(l.arr[6].num));
+        s.after = static_cast<Seen>(static_cast<int>(l.arr[7].num));
+        s.uncertain = l.arr[8].num != 0.0;
+        n.lines.push_back(s);
+    }
+    n.ok = true;
+    return n;
+}
+
 inline bool readPoint(const Value& v, StoredPoint& p) {
     if (v.type != Value::Type::Object || !getInt(v, "id", 1, kMaxPointId, p.id) || !getStr(v, "channel", 32, p.channel) ||
         !getCurve(v, "raw", p.rawResponse) || p.rawResponse.empty() || !getCurve(v, "raw_l", p.rawLeft) ||
@@ -526,6 +615,7 @@ inline bool readPoint(const Value& v, StoredPoint& p) {
         !getStr(v, "output_name", 400, p.meta.outputName) || !getInt(v, "algo", 0, 1e6, p.meta.algo) || !readPointHum(v, p))
         return false;
     p.phoneMic = isPhoneMicId(p.meta.micId);
+    p.noise = readNoise(v, p.rawResponse);
     return true;
 }
 
