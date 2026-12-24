@@ -22,7 +22,7 @@ ismert típust, és a mérésből javítást számoltak. Ezt a javítást hívju
 Fejhallgatóhoz és fülhallgatóhoz. Hangfalhoz nem való, ott a szoba is számít: ahhoz a szobamérés kell.
 
 ## Lépések
-1. Nyisd meg az [Eszközök](ui:nav.tools) lapot, és az első kártyán nyomd meg a
+1. Nyisd meg az [Eszközök](ui:nav.tools) lapot, és az [AutoEq & Profil Importáló](ui:imp.title) résznél nyomd meg a
    [Keresés és importálás](ui:tools.btnAutoEq) gombot.
 2. Maradj az [AutoEq Fejhallgató Kereső (8 850+ modell)](ui:imp.tabOnline) fülön.
 3. Írd be a típust, például csak a számát vagy a nevének egy részét.
@@ -34,6 +34,9 @@ Fejhallgatóhoz és fülhallgatóhoz. Hangfalhoz nem való, ott a szoba is szám
 
 Ha a típusod nincs meg, próbáld az [OPRA EQ-adatbázis](ui:imp.tabOpra) fület. Ezt az adatbázist egyszer le kell tölteni,
 kb. 12,6 MB.
+
+A betöltött profilok az [Eszközök](ui:nav.tools) lapon is megjelennek, egy listában. A [Profil keresése…](ui:preset.searchPh) mezővel szűrheted,
+az [Alkalmaz](ui:bj.apply) gombbal pedig visszakapcsolhatsz egy korábbit.
 
 ## Mit hallasz tőle?
 Kiegyensúlyozottabb hangot: a túl erős tartományok visszahúzódnak, a gyengék előrébb jönnek. Elsőre szokatlan lehet.

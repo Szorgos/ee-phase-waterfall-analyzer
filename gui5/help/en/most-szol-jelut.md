@@ -38,8 +38,7 @@ seems to play in the wrong place.
 ## Common mistakes
 - **You think that anything not bit-perfect is bad.** If you turn on the EQ, the sound changes on purpose. That is its job.
 - **You use a Bluetooth device.** Bluetooth compresses the sound. The signal path says so separately.
-- **There is no cover.** On the [Settings](ui:nav.settings) → [General](ui:dev.tabGeneral) tab you can turn on
-  [Search for cover art online](ui:covsrch.toggle).
+- **There is no cover.** On the [Settings](ui:nav.settings) → [General](ui:dev.tabGeneral) tab under [More settings](ui:set.more) you can turn on [Search for cover art online](ui:covsrch.toggle).
 
 ## Limits
 - When searching for a cover, the artist, album and title go to an open internet database. If you don't want this, leave it

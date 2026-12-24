@@ -15,7 +15,7 @@ checked: 8362dfa
 
 ## Mire jó?
 A mérés megmutatja, mit tesz a szoba. A beállításokkal megadod, milyen hangzást szeretnél, és a program ehhez számol
-javítószűrőket (EQ, azaz hangszínszabályzó sávokat). Ez a [Szobakorrekció (EQ)](ui:meas.eqTitle) rész.
+javítószűrőket (EQ, azaz hangszínszabályzó sávokat). Ez az oldalsó panelen a [Szobakorrekció (EQ)](ui:meas.eqTitle) rész.
 
 ## Mikor használd?
 A mérés után, ha a javaslat túl vastag, túl vékony vagy nem tetszik.
@@ -27,14 +27,14 @@ A mérés után, ha a javaslat túl vastag, túl vékony vagy nem tetszik.
 3. A [Hangerő-tartalék (Headroom)](ui:rw.headroom) azt a hely, amit a program az emelésnek hagy.
 4. A [Javasolt szűrők](ui:rw.filtersTitle) listájában egyenként ki-be kapcsolhatod a sávokat.
 5. Nyomd meg a [Korrekció alkalmazása](ui:room.applyBtn) gombot.
-6. Hasonlítsd össze az [Eredmény](ui:meas.page.result) oldalon, a grafikonok alatt az [Eredeti](ui:res.listen.original) és a [Korrigált](ui:res.listen.corrected) gombbal. Ha nem tetszik: [Visszavonás](ui:room.undoBtn).
+6. Hasonlítsd össze az [Eredmény](ui:meas.page.result) oldalon az [Eredeti](ui:res.listen.original) és a [Korrigált](ui:res.listen.corrected) gombbal. Ha nem tetszik: [Visszavonás](ui:room.undoBtn).
 7. Ha jó: [Mentés profilként](ui:room.saveProfileBtn).
 
 A [Haladó részletek ▼](ui:rw.advancedToggle) alatt más célgörbét, simítást és töréspontot (a mélyek és magasak határa)
 is választhatsz.
 
 ## Mit hallasz tőle?
-Kevesebb dübörgést és egyenletesebb mélyet. Az A/B gombbal hallod a különbséget.
+Kevesebb dübörgést és egyenletesebb mélyet. A [Hallgasd meg](ui:res.listen.title) résznél hallod a különbséget.
 
 ## Gyakori hibák
 - **Elvesznek a saját EQ-sávjaid.** Az alkalmazás lecseréli őket, ezért előbb mentsd profilba.

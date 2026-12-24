@@ -15,7 +15,7 @@ checked: 8362dfa
 
 ## What is it for?
 The measurement shows what the room does. With the settings you say how you want it to sound, and the program calculates
-correcting filters (EQ, or equaliser bands) for it. This is the [Room correction (EQ)](ui:meas.eqTitle) section.
+correcting filters (EQ, or equaliser bands) for it. This is the [Room correction (EQ)](ui:meas.eqTitle) section in the side panel.
 
 ## When to use it
 After a measurement, if the suggestion sounds too thick, too thin or you do not like it.
@@ -27,14 +27,14 @@ After a measurement, if the suggestion sounds too thick, too thin or you do not 
 3. [Headroom Margin](ui:rw.headroom) is the room the program leaves for boosting.
 4. In the [Suggested filters](ui:rw.filtersTitle) list you can switch bands on and off one by one.
 5. Press [Apply Correction](ui:room.applyBtn).
-6. Compare on the [Result](ui:meas.page.result) page, below the charts, with the [Original](ui:res.listen.original) and [Corrected](ui:res.listen.corrected) buttons. If you don't like it: [Undo](ui:room.undoBtn).
+6. Compare on the [Result](ui:meas.page.result) page with the [Original](ui:res.listen.original) and [Corrected](ui:res.listen.corrected) buttons. If you don't like it: [Undo](ui:room.undoBtn).
 7. If it is good: [Save as Profile](ui:room.saveProfileBtn).
 
 Under [Advanced details ▼](ui:rw.advancedToggle) you can also choose another target curve, smoothing and knee frequency
 (the border between bass and treble).
 
 ## What will you hear?
-Less booming and more even bass. The A/B button lets you hear the difference.
+Less booming and more even bass. Under [Listen](ui:res.listen.title) you can hear the difference.
 
 ## Common mistakes
 - **Your own EQ bands disappear.** Applying replaces them, so save them to a profile first.

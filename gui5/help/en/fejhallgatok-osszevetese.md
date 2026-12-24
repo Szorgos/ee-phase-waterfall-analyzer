@@ -21,7 +21,7 @@ which one has treble that stands out.
 Before buying, or if you want to understand why your two headphones sound different.
 
 ## Steps
-1. On the [Tools](ui:nav.tools) page, on the [Headphone comparison](ui:hpc.cardTitle) card, press
+1. On the [Tools](ui:nav.tools) page, under [Headphone comparison](ui:hpc.cardTitle), press
    [Open comparison](ui:hpc.cardOpen).
 2. In the [Model catalog](ui:hpc.catalogTitle) section, search for the first model and click it.
 3. Add the second one, and a third if you like.

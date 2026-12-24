@@ -48,5 +48,5 @@ szünet lehet.
 ## Korlátok
 - A sorban legfeljebb 10000 elem lehet.
 - A hangerő a lejátszósávon vagy az egér görgőjével állítható.
-- A [ReplayGain](ui:ao.replayGain) (a számok hangerejét kiegyenlítő beállítás) a Beépített lejátszó beállításaiban van.
+- A [ReplayGain](ui:ao.replayGain) (a számok hangerejét kiegyenlítő beállítás) helye: [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer).
   [Ki (bitpontos)](ui:ao.rgOff) állásban nem változtat a hangerőn.

@@ -18,13 +18,15 @@ Mérés után ezen az oldalon döntheted el, kéred-e a korrekciót. A program i
 megnyitod a mérést.
 
 ## Mit látsz rajta?
-- **Öt lépés felül:** hol tartasz a mérésben. Egy lépésre kattintva a mérés ablakának az a része nyílik meg. A Korrekció
-  lépés maga ez az oldal.
+- [A mérés lépései](ui:res.steps) az oldalsó panelen: hol tartasz a mérésben. Egy lépésre kattintva a mérés ablakának az a része nyílik meg.
 - [Átlagos eltérés a céltól](ui:res.dev): két szám dB-ben, előtte és utána. Lent olvashatod, mit jelentenek.
 - [A korrekció ára:](ui:res.cost) ennyivel halkul a zene, hogy a kiemelések ne torzítsanak. A
   [Hangerő-tartalék (Headroom)](ui:rw.headroom) csúszkával állítható.
 - [Előtte](ui:res.before): amit a mikrofon mért.
 - [Utána (számított)](ui:res.after): ugyanez a görbe, a bekapcsolt javasolt szűrőkkel kiszámolva.
+- **Javaslatkártyák:** az [Egyszerű](ui:res.card.simple) szűrőket tesz az EQ-ba, a [Részletes](ui:res.card.detailed) szűrőfájlt tölt a
+  Convolverbe. Ha a motorod csak az egyiket ismeri, egy kártya látszik. Amelyiket a program ajánlja, azon
+  [Ajánlott](ui:res.card.recommended) jelzés állhat.
 
 ## Mit jelent az átlagos eltérés?
 Azt, hogy a görbe átlagosan hány dB-lel tér el a célgörbétől. A felfelé és a lefelé eltérés egyformán számít. A mély és a
@@ -39,15 +41,14 @@ hatását. A valóság ettől eltérhet. Hogy mi lett belőle, azt az [Ellenőrz
 
 ## Lépések
 1. Nézd meg a két számot és a két görbét. Ha mindkét hangfalat mérted, oldalanként is megnézheted őket.
-2. Nyomd meg a [Részletek és alkalmazás](ui:res.simple.details) gombot.
-3. Az oldalsó panelen nyomd meg a [Korrekció alkalmazása](ui:room.applyBtn) gombot.
-4. A [Hallgasd meg](ui:res.listen.title) sorban váltogass az [Eredeti](ui:res.listen.original) és a
-   [Korrigált](ui:res.listen.corrected) között.
+2. Ha két kártyát látsz, válassz: [Ezt választom](ui:res.card.pick). Ha nem tudod, melyik kell, maradj az ajánlottnál.
+3. Nyomd meg a [Részletek és alkalmazás](ui:res.simple.details) gombot. Kinyílik az oldalsó panel, ott az alkalmazás gombja.
+4. A [Hallgasd meg](ui:res.listen.title) résznél hallgasd meg a különbséget.
 
 ## Gyakori hibák
 - **Csak a számot nézed.** Két egyforma szám mögött egészen más görbe állhat. A széles púpok számítanak a legtöbbet.
 - **A hangosabbat hallod jobbnak.** Ha a két állás hangereje eltér, a program kiírja. Állítsd egyformára a hangerőt.
-- **Nem lehet váltani a két hang között.** Ehhez előbb alkalmazni kell a korrekciót.
+- **Nem lehet váltani a két hang között.** Ha a váltó nem megy, előbb alkalmazd a korrekciót.
 
 ## Korlátok
 - Telefonos mérésből nem készül korrekció.

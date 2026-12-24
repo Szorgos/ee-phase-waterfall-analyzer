@@ -21,14 +21,14 @@ checked: 15b7bf5
 1. Ha a program felül könnyítést ajánl, nyomd meg az [Átállítás](ui:la2.apply) gombot. Ha nem tetszik az eredmény,
    vissza tudod vonni.
 2. Zárd be a gépet terhelő programokat, például a játékot vagy a videóvágót.
-3. Az [Eszközök](ui:nav.tools) lapon nyisd meg a [Hangminőség](ui:sq.title) kártyát, és válaszd a
+3. Az [Eszközök](ui:nav.tools) lapon nyisd meg a [Hangminőség](ui:sq.title) ablakát, és válaszd a
    [Kis gépigény](ui:sq.tierLow) fokozatot.
 4. **Linuxon és macOS-en:** a [Beállítások](ui:nav.settings) → [Hangkimenet](ui:dev.tabOutput) lapon emeld a
    [Pufferméret](ui:ao.buffer) értékét. A **puffer** előre elkészített hangtartalék: nagyobb pufferrel ritkább az akadás, de
    nő a késés. Windowson ezt a rendszer szabja meg.
 5. Ha a zene külső lemezről vagy hálózatról jön, próbáld ki egy, a gépen lévő fájllal. Ha az jó, a beolvasás lassú.
    Számváltáskor segíthet a [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon a
-   [Következő szám átmásolása előre](ui:ao.preload). A már szóló szám akadozásán nem segít.
+   [Következő szám átmásolása előre](ui:ao.preload) (a [További beállítások](ui:set.more) alatt). A már szóló szám akadozásán nem segít.
 
 ## Ha torz
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és válaszd az [Equalizer](ui:mod.eq) modult.
@@ -47,7 +47,7 @@ Ha a jó okot találtad meg, a hiba azonnal vagy néhány másodperc múlva megs
   Kapcsold ki őket egyesével.
 - **Bluetooth.** A rádiós kapcsolat is kihagyhat. Próbáld ki vezetékkel.
 - **Hangos zaj DSD-fájlnál.** Azonnal halkíts. Kapcsold ki a [Beállítások](ui:nav.settings) →
-  [Lejátszó](ui:dev.tabPlayer) lapon a [DSD natívan (natív DSD vagy DoP)](ui:ao.dsdDop) lehetőséget: a készüléked
+  [Lejátszó](ui:dev.tabPlayer) lapon a [DSD natívan (natív DSD vagy DoP)](ui:ao.dsdDop) lehetőséget (a [További beállítások](ui:set.more) alatt): a készüléked
   valószínűleg nem ismeri ezt a módot. A **DSD** egy különleges, nagy felbontású zenei formátum.
 
 ## Korlátok

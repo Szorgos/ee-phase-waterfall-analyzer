@@ -19,13 +19,16 @@ After a measurement, this page helps you decide whether you want the correction.
 the measurement from the [Tools](ui:nav.tools) page.
 
 ## What do you see?
-- **Five steps at the top:** how far you are with the measurement. Clicking a step opens that part of the measurement
-  window. The Correction step is this page itself.
+- [Measurement steps](ui:res.steps) in the side panel: how far you are with the measurement. Clicking a step opens that part of the
+  measurement window.
 - [Average deviation from the target](ui:res.dev): two numbers in dB, before and after. See below what they mean.
 - [Cost of the correction:](ui:res.cost) how much quieter the music gets, so that the boosts do not distort. You can
   change it with the [Headroom Margin](ui:rw.headroom) slider.
 - [Before](ui:res.before): what the microphone measured.
 - [After (calculated)](ui:res.after): the same curve, calculated with the suggested filters that are switched on.
+- **Suggestion cards:** [Simple](ui:res.card.simple) puts filters into the EQ, [Detailed](ui:res.card.detailed) loads a filter file into the
+  Convolver. If your engine only knows one of them, you see one card. The one the program recommends may carry the
+  [Recommended](ui:res.card.recommended) mark.
 
 ## What does the average deviation mean?
 It tells how many dB the curve is away from the target curve on average. Deviations up and down count the same. Low and
@@ -41,15 +44,14 @@ adds the effect of the filters to the measured curve. Reality can differ. A
 
 ## Steps
 1. Look at the two numbers and the two curves. If you measured both speakers, you can look at each side separately.
-2. Press [Details and apply](ui:res.simple.details).
-3. In the side panel press [Apply Correction](ui:room.applyBtn).
-4. In the [Listen](ui:res.listen.title) row switch between [Original](ui:res.listen.original) and
-   [Corrected](ui:res.listen.corrected).
+2. If you see two cards, choose one with [Choose this](ui:res.card.pick). If you don't know which you need, stay with the recommended one.
+3. Press [Details and apply](ui:res.simple.details). The side panel opens, and the apply button is there.
+4. Under [Listen](ui:res.listen.title) listen to the difference.
 
 ## Common mistakes
 - **You look only at the number.** Very different curves can give the same number. Wide humps matter the most.
 - **The louder one seems better.** If the two have different volume, the program tells you. Make them equally loud.
-- **You cannot switch between the two sounds.** Apply the correction first.
+- **You cannot switch between the two sounds.** If the switch does not work, apply the correction first.
 
 ## Limits
 - No correction is made from a phone measurement.

@@ -21,7 +21,7 @@ profilt, így nem kell rá gondolnod.
 Ha legalább két hangeszközt használsz, és mindkettőhöz van profilod.
 
 ## Lépések
-1. Az [Eszközök](ui:nav.tools) lapon, az [Auto Profil](ui:profile.autoSwitch) kártyán nyomd meg a
+1. Az [Eszközök](ui:nav.tools) lapon, az [Auto Profil](ui:profile.autoSwitch) résznél nyomd meg a
    [Szabályok beállítása](ui:tools.btnAutoProfile) gombot.
 2. Kapcsold be az automatikus váltást.
 3. Válassz profilt az eszközök fajtái szerint: fejhallgató, hangszóró, külső USB DAC, Bluetooth.

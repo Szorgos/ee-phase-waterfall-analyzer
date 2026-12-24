@@ -23,7 +23,7 @@ a görbéket és a modulok ki-be kapcsolását nem változtatja (a Legjobb kivé
 - [Legjobb](ui:sq.tierBest): zenehallgatáshoz, ha a gép bírja.
 
 ## Lépések
-1. Az [Eszközök](ui:nav.tools) lapon a [Hangminőség](ui:sq.title) kártyán nyomd meg a [Megnyitás](ui:sq.openBtn) gombot.
+1. Az [Eszközök](ui:nav.tools) lapon a [Hangminőség](ui:sq.title) résznél nyomd meg a [Megnyitás](ui:sq.openBtn) gombot.
 2. A [Fokozat](ui:sq.tierLabel) sorban válaszd ki a neked valót.
 3. Nézd meg a [Késleltetés](ui:sq.latencySection) részt.
 4. Ha nem vált be: [Visszaállítás az előző fokozatra](ui:sq.undoBtn).

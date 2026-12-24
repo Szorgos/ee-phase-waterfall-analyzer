@@ -7,7 +7,7 @@ order: 1
 platforms: [linux, pi, windows, macos]
 keywords: [measurement, curve, frequency response, phase, waterfall, spectrogram, ringing, hum, decay]
 phrases: [what does the curve mean, I do not understand the measurement, is my result good, read the graph after measuring]
-related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
+related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio, zaj-zenges, lecsenges-ajanlas, grafikon-tartomany]
 checked: 15b7bf5
 ---
 
@@ -31,20 +31,20 @@ After a room measurement, if you want to understand why you got this correction,
 - [Waterfall](ui:meas.view.csd) – where a long ridge remains, that sound hums in the room for a long time. Drag the picture to
   turn it.
 - [Noise or ringing](ui:meas.view.noise) – what comes from the room, and what is a steady noise, such as mains hum.
+- [Spectrogram](ui:meas.view.spectrogram) – time and pitch in one picture: what rings long, and what is noise.
+- [Noise or ringing](ui:meas.view.noise) – a list of the ringing notes and the steady noises.
 - [Reverberation times](ui:meas.view.acoustics) – how long the sound takes to fade, band by band. Above it,
   [Recommended decay](ui:decay.title) tells you whether the room is dry, pleasant or echoey.
 
 ## How much decay is good?
-A dead room is not good, and neither is an echoey one. At home, an average between 0.2 and 0.5 seconds is recommended. For
-studios the program uses the volume of the room; it takes this from the [Room plan](ui:meas.page.plan), or you can enter it.
-
-Sources of the numbers: EBU Tech 3276 (1998), ITU-R BS.1116-3 (2015), and an article by Floyd Toole (Acoustics Today, 2013).
-This is a recommendation; your taste may differ. EQ does not shorten the echo of the room; for that you need a carpet,
-curtains, a bookcase or sound absorbers.
+At home, an average between 0.2 and 0.5 seconds is recommended. A dead room is not good, and neither is an echoey one. The
+article **How much decay is good?** explains why, and where the numbers come from.
 
 ## Steps
 1. On the [Tools](ui:nav.tools) page, press [Open measurement](ui:meas.cardOpen).
 2. Choose the [Analysis](ui:meas.page.analysis) page at the top, then a view above the graph. Start with [Frequency response](ui:meas.view.response).
+   The [Spectrogram](ui:meas.view.spectrogram), the [Waterfall](ui:meas.view.csd), [Noise or ringing](ui:meas.view.noise) and the
+   [Reverberation times](ui:meas.view.acoustics) are on the [Decay](ui:meas.page.decay) page.
 3. Look at the **bass**, below 300 Hz. A wide hump is a boomy sound, a deep valley is a missing one.
 4. Move the cursor to a point: the program shows the frequency and the level. A click locks the cursor.
 5. If the curve is too hairy, choose a stronger [Smoothing](ui:meas.smooth.label) value. This only smooths the picture.

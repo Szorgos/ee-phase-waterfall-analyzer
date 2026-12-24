@@ -7,7 +7,7 @@ order: 7.5
 platforms: [linux, pi, windows, macos]
 keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry]
 phrases: [where should I put my speakers, speaker placed in a corner, open passage in the wall, where should I sit in the room, room dimensions]
-related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa]
+related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
 
@@ -42,6 +42,22 @@ the bass of the two speakers can differ; you can read this below the [Not symmet
 ## If you have already measured
 The measured curve is drawn over the calculated one. The program aligns its level to the calculated curve, so compare their
 shape, not their height. A phone measurement is not drawn, because a phone can cut off the low notes.
+
+## Why does the calculation differ from the measurement?
+The program calculates with an empty rectangular room whose walls are all alike. Your room is different:
+
+- **Furniture.** A sofa, a bed and a full bookshelf may absorb some of the bass too. The program uses the same absorption for every
+  room, so in reality the peaks can be higher or flatter.
+- **Doors, windows, light walls.** These may let some of the bass through. It also matters whether the door was open during the
+  measurement.
+- **Slanted walls, alcoves, beams.** They may reflect the sound from elsewhere, so a peak can move to another note.
+- **The direction of the speaker.** In the calculation, the speaker plays equally in every direction. A real one is close to
+  this at the lowest notes, but higher up it plays more and more towards the front, so there it matters which way it faces.
+  The program does not know the sound of your own speaker either.
+- **Inexact dimensions.** Even ten centimetres can move the valleys.
+
+If the peaks are at about the same notes, the plan describes your room well. If not, check the dimensions, the positions and the
+openings. If the two contradict each other, trust the measurement.
 
 ## What is it not for?
 - **It is not a measurement.** The curve is [Calculated, not measured](ui:roomplan.notMeasured). No correction is made from

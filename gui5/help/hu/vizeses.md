@@ -7,7 +7,7 @@ order: 19
 platforms: [linux, pi, windows, macos]
 keywords: [vízesés, spektrum, 3D, látvány, videokártya]
 phrases: [háromdimenziós látvány, mozgó kép a zenéhez, színes hegyek]
-related: [grafikon-kezelese, analog-nezet, torz-vagy-recseg]
+related: [grafikon-kezelese, analog-nezet, torz-vagy-recseg, meres-vizeses]
 checked: 15b7bf5
 ---
 

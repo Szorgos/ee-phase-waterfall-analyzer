@@ -23,7 +23,7 @@ Use direct, so-called native playback if you have DSD files (.dsf or .dff) and t
 ## Steps
 1. Turn on exclusive mode on the [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer) tab. On Windows, ASIO works too.
 2. **Turn down the volume** on the amplifier.
-3. Turn on [DSD natively (native DSD or DoP)](ui:ao.dsdDop), and read the warning.
+3. Turn on [DSD natively (native DSD or DoP)](ui:ao.dsdDop) (under [More settings](ui:set.more)), and read the warning.
 4. Start a DSD file. If you hear music, all is well.
 5. If you hear loud noise, stop it at once and turn the option off. The DAC does not know this format.
 

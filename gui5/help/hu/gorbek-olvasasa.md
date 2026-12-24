@@ -7,7 +7,7 @@ order: 1
 platforms: [linux, pi, windows, macos]
 keywords: [mérés, görbe, frekvenciamenet, fázis, vízesés, spektrogram, zengés, brumm, lecsengés]
 phrases: [mit jelent a görbe, nem értem a mérést, mit mutat a grafikon mérés után, jó-e az eredményem]
-related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
+related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio, zaj-zenges, lecsenges-ajanlas, grafikon-tartomany]
 checked: 15b7bf5
 ---
 
@@ -30,19 +30,20 @@ Szobamérés után, ha érteni szeretnéd, miért ezt a javítást kaptad, vagy 
 - [Spektrogram](ui:meas.view.spectrogram) – ahol a szín sokáig megmarad, az a hang sokáig búg a szobában.
 - [Vízesés](ui:meas.view.csd) – ahol hosszú gerinc marad, az a hang sokáig búg a szobában. A képet húzással forgathatod.
 - [Zaj vagy zengés](ui:meas.view.noise) – mi jön a szobától, és mi állandó zaj, például hálózati brumm.
+- [Spektrogram](ui:meas.view.spectrogram) – idő és hangmagasság egy képen: mi cseng sokáig, és mi zaj.
+- [Zaj vagy zengés](ui:meas.view.noise) – a zengő hangok és az állandó zajok listája.
 - [Utózengési idők](ui:meas.view.acoustics) – mennyi idő alatt halkul el a hang, sávonként. Fölötte az
   [Ajánlott lecsengés](ui:decay.title) megmondja, hogy a szoba száraz, kellemes vagy visszhangos.
 
 ## Mekkora lecsengés jó?
-A néma szoba sem jó, a visszhangos sem. Otthon 0,2 és 0,5 másodperc közötti átlag az ajánlás. A stúdiókra a szoba
-térfogatából számol a program; ezt a [Szobarajz](ui:meas.page.plan) méreteiből veszi, vagy beírhatod.
-
-A számok forrása: EBU Tech 3276 (1998), ITU-R BS.1116-3 (2015), és Floyd Toole cikke (Acoustics Today, 2013). Ez ajánlás, az
-ízlésed eltérhet. Az EQ a szoba visszhangját nem rövidíti meg; ahhoz szőnyeg, függöny, könyvespolc vagy hangelnyelő kell.
+Otthon 0,2 és 0,5 másodperc közötti átlag az ajánlás. A néma szoba sem jó, a visszhangos sem. Hogy miért, és honnan vannak a
+számok, azt a **Mennyi lecsengés a jó?** cikkben olvashatod.
 
 ## Lépések
 1. Az [Eszközök](ui:nav.tools) lapon nyomd meg a [Mérés megnyitása](ui:meas.cardOpen) gombot.
 2. Felül válaszd az [Elemzés](ui:meas.page.analysis) oldalt, majd egy nézetet a grafikon fölött. Kezdd a [Frekvenciamenet](ui:meas.view.response) nézettel.
+   A [Spektrogram](ui:meas.view.spectrogram), a [Vízesés](ui:meas.view.csd), a [Zaj vagy zengés](ui:meas.view.noise) és az [Utózengési idők](ui:meas.view.acoustics) a
+   [Lecsengés](ui:meas.page.decay) oldalon van.
 3. Nézd a **mély** részt, 300 Hz alatt. A széles púp dübörgő hang, a mély völgy hiányzó hang.
 4. Vidd a kurzort egy pontra: a program kiírja a frekvenciát és a szintet. Kattintásra a kurzor rögzül.
 5. Ha túl szőrös a görbe, válassz erősebb [Simítás](ui:meas.smooth.label) értéket. Ez csak a képet simítja.

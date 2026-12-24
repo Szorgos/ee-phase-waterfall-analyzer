@@ -7,7 +7,7 @@ order: 8
 platforms: [linux, pi, windows, macos]
 keywords: [brumm, zaj, mérés, mikrofon, hálózat, jel-zaj]
 phrases: [búg a mikrofon, zúg a mikrofon, morgás mérés közben, zajos a szoba méréskor]
-related: [elso-szobameres, mikrofon-kalibracio, ellenorzo-meres]
+related: [elso-szobameres, mikrofon-kalibracio, ellenorzo-meres, zaj-zenges]
 checked: 8362dfa
 ---
 

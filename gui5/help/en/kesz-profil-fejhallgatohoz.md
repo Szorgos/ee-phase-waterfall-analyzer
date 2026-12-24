@@ -22,7 +22,8 @@ sets the equaliser (the **EQ**) for you.
 For headphones and earphones. It is not meant for speakers, where the room matters too: those need a room measurement.
 
 ## Steps
-1. Open the [Tools](ui:nav.tools) tab and press [Search & import](ui:tools.btnAutoEq) on the first card.
+1. Open the [Tools](ui:nav.tools) tab and, under [AutoEq & Profile Importer](ui:imp.title), press
+   [Search & import](ui:tools.btnAutoEq).
 2. Stay on the [AutoEq Headphone Search (8,850+ models)](ui:imp.tabOnline) tab.
 3. Type the model, for example just its number or part of its name.
 4. One model can have several results, because several people have measured it. Below each row you can see who did. If you
@@ -33,6 +34,9 @@ For headphones and earphones. It is not meant for speakers, where the room matte
 
 If your model is not there, try the [OPRA EQ database](ui:imp.tabOpra) tab. This database has to be downloaded once,
 about 12.6 MB.
+
+Loaded profiles also appear in a list on the [Tools](ui:nav.tools) page. Filter it with [Find a profile…](ui:preset.searchPh), and switch back to an earlier one with
+[Apply](ui:bj.apply).
 
 ## What will you hear?
 A more balanced sound: ranges that were too strong step back, weak ones come forward. It may feel unusual at first. Listen

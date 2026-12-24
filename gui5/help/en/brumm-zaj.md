@@ -7,7 +7,7 @@ order: 8
 platforms: [linux, pi, windows, macos]
 keywords: [hum, noise, measurement, microphone, mains, signal-to-noise]
 phrases: [microphone hums, buzzing during measurement, noisy room when measuring, mains hum]
-related: [elso-szobameres, mikrofon-kalibracio, ellenorzo-meres]
+related: [elso-szobameres, mikrofon-kalibracio, ellenorzo-meres, zaj-zenges]
 checked: 8362dfa
 ---
 

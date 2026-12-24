@@ -39,9 +39,9 @@ function labelOk(written: string, label: string | undefined): boolean {
 }
 
 describe("súgócikkek", () => {
-  it("mindkét nyelven ugyanaz a 65 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
+  it("mindkét nyelven ugyanaz a 69 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
     const [hu, en] = LANGS.map(helpArticles) as [ReturnType<typeof helpArticles>, ReturnType<typeof helpArticles>];
-    expect(hu.length).toBe(65);
+    expect(hu.length).toBe(69);
     const shape = (list: typeof hu) =>
       list.map((a) => ({
         id: a.id,
@@ -123,6 +123,17 @@ describe("súgócikkek", () => {
         const text = blocksText(a.blocks, (_k, v) => v);
         expect(text, a.id).not.toMatch(/\*\*|\]\(|^#|\bui:/m);
       }
+    }
+  });
+
+  it("ideiglenes [gombnév] csak a fejlécben „pending” jelölésű cikkben áll, a két nyelven ugyanannyi", () => {
+    // A jelölés értéke a készülő nézet neve. Véglegesítéskor a név helyére [felirat](ui:kulcs) kerül, és a sor törlődik.
+    const pendingOf = (l: HelpLang, id: string) => /^pending: (.+)$/m.exec(rawOf(l, id).split("\n---\n")[0]!)?.[1] ?? null;
+    const names = (l: HelpLang, id: string) => rawOf(l, id).split("\n---\n")[1]!.match(/\[[^\]]+\](?!\()/g) ?? [];
+    for (const { id } of helpArticles("hu")) {
+      expect(pendingOf("en", id), id).toBe(pendingOf("hu", id));
+      expect(names("en", id).length, id).toBe(names("hu", id).length);
+      for (const l of LANGS) expect(names(l, id).length > 0, `${l}/${id}`).toBe(pendingOf(l, id) !== null);
     }
   });
 

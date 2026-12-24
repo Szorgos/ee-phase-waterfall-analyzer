@@ -39,7 +39,7 @@ nem. A kimeneti késleltetés és a fázissimítás is bekerül. A profil néha 
 Innentől a program betölti ezt a profilt, amikor a hang erre az eszközre vált. Az ablaknak nem kell nyitva lennie.
 
 Általánosabb szabályt is megadhatsz, például „minden Bluetooth-eszközhöz”. Ezt az [Eszközök](ui:nav.tools) lapon, az
-[Auto Profil](ui:profile.autoSwitch) kártyán a [Szabályok beállítása](ui:tools.btnAutoProfile) gombbal éred el. Ha egy
+[Auto Profil](ui:profile.autoSwitch) résznél a [Szabályok beállítása](ui:tools.btnAutoProfile) gombbal éred el. Ha egy
 eszköznek saját profilja van, az az erősebb.
 
 ## Mit hallasz tőle?

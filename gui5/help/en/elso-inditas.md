@@ -40,11 +40,14 @@ If you are seeing the program for the first time, or cannot find something in it
 - [Tools](ui:nav.tools): headphone profile search, room measurement, remote control.
 - [Settings](ui:nav.settings): sound device, player, appearance, updates.
 
-You can also switch with the keyboard: Alt+1 to Alt+5. The [Tools](ui:nav.tools) page opens where you last left it; the
-[Tools](ui:nav.tools) button at the top left takes you back to the cards.
+If you cannot find a setting, type its name into the [Search settings](ui:set.search) field on the [Settings](ui:nav.settings) page. The ones you
+need less often are under [More settings](ui:set.more).
 
-In a small window the panel on the right, for example the list of sound modules, is hidden. The
-[Inspector](ui:ui5.inspectorToggle) button at the top brings it up.
+You can also switch with the keyboard: Alt+1 to Alt+5. The [Tools](ui:nav.tools) page opens where you last left it; the
+[Tools](ui:nav.tools) button at the top left takes you back to the full list.
+
+The **side panel** at the edge of the window holds the detailed settings, for example the list of sound modules. In a
+small window it is hidden. The [Inspector](ui:ui5.inspectorToggle) button at the top brings it up.
 
 ## What will you hear?
 By default nothing changes until you turn something on. To begin with, a headphone profile makes the biggest difference.

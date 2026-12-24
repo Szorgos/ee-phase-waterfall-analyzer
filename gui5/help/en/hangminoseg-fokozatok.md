@@ -23,7 +23,7 @@ not change levels, curves or which modules are on (except Best, see below).
 - [Best](ui:sq.tierBest): for listening to music, if your computer can cope.
 
 ## Steps
-1. On the [Tools](ui:nav.tools) tab, press [Open](ui:sq.openBtn) on the [Sound Quality](ui:sq.title) card.
+1. On the [Tools](ui:nav.tools) tab, press [Open](ui:sq.openBtn) next to [Sound Quality](ui:sq.title).
 2. In the [Tier](ui:sq.tierLabel) row, choose the one that suits you.
 3. Look at the [Latency](ui:sq.latencySection) section.
 4. If it does not suit you: [Revert to previous tier](ui:sq.undoBtn).

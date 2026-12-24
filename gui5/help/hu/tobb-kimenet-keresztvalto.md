@@ -31,7 +31,8 @@ Linux, Raspberry Pi vagy macOS, és legalább két kimeneti eszköz. Windowson e
 1. A [Hangzás](ui:view.sound) lapon a modulok között nyisd meg a [Kimenetek](ui:mo.tab) modult.
 2. Válassz [Üzemmód](ui:mo.mode) beállítást: [Független zónák](ui:mo.modeZones) vagy
    [Aktív keresztváltó](ui:mo.modeXover).
-3. Állítsd be a [Kimenetek száma](ui:mo.count) értéket. Az 1. kimenet a Kimenet menüben választott eszköz.
+3. Állítsd be a [Kimenetek száma](ui:mo.count) értéket. Az 1. kimenet az az eszköz, amelyet a
+   [Beállítások](ui:nav.settings) → [Eszköz](ui:dev.tabDevice) lapon választottál.
 4. A többi kimenetnél a [Hangkártya](ui:mo.device) listából válassz eszközt, és kapcsold be.
 5. **Keresztváltónál:** válaszd ki a [Meredekség](ui:mo.slope) értékét, és add meg a
    [Vágási pontok (Hz)](ui:mo.xover) mezőket.

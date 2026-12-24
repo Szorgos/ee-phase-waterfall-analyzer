@@ -45,7 +45,7 @@ Your own music, with the sound settings you have turned on.
   in the file system on Linux and Raspberry Pi.
 - **The external drive goes to sleep or the network is slow, and the music stops between tracks.** On the
   [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer) tab turn on
-  [Copy the next track in advance](ui:ao.preload). The program copies the next track in the queue to the computer while the
+  [Copy the next track in advance](ui:ao.preload) (under [More settings](ui:set.more)). The program copies the next track in the queue to the computer while the
   current one plays. The first track you start plays from its original place, and files over 400 MB are not copied.
 
 ## Limits

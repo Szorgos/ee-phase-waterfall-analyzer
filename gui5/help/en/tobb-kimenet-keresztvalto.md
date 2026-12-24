@@ -30,7 +30,8 @@ Linux, Raspberry Pi or macOS, and at least two output devices. This feature is n
 ## Steps
 1. On the [Sound](ui:view.sound) tab, open the [Outputs](ui:mo.tab) module in the module list.
 2. Choose the [Mode](ui:mo.mode): [Independent zones](ui:mo.modeZones) or [Active crossover](ui:mo.modeXover).
-3. Set the [Number of outputs](ui:mo.count). Output 1 is the device chosen in the Output menu.
+3. Set the [Number of outputs](ui:mo.count). Output 1 is the device you chose under
+   [Settings](ui:nav.settings) → [Device](ui:dev.tabDevice).
 4. For the other outputs, pick a device in the [Sound card](ui:mo.device) list and switch it on.
 5. **Crossover:** choose the [Slope](ui:mo.slope) and fill in [Crossover points (Hz)](ui:mo.xover).
 6. You can adjust each output: [Gain](ui:mo.gain), [Delay](ui:mo.delay) and [Invert polarity](ui:mo.invert).

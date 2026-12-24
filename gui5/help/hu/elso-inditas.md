@@ -40,11 +40,14 @@ Ha most látod először a programot, vagy nem találsz benne valamit.
 - [Eszközök](ui:nav.tools): fejhallgató-profil keresése, szobamérés, távirányító.
 - [Beállítások](ui:nav.settings): hangeszköz, lejátszó, megjelenés, frissítés.
 
-Billentyűvel is válthatsz: Alt+1-től Alt+5-ig. Az [Eszközök](ui:nav.tools) lap ott nyílik meg, ahol legutóbb jártál; a
-kártyákhoz a bal felső [Eszközök](ui:nav.tools) gomb visz vissza.
+Ha egy beállítást nem találsz, írd be a nevét a [Beállítások](ui:nav.settings) lapon a [Keresés a beállítások között](ui:set.search) mezőbe. A ritkábban
+használtak a [További beállítások](ui:set.more) alatt vannak.
 
-Kis ablakban a jobb oldali sáv, például a hangmodulok listája, elrejtőzik. Ilyenkor a felső
-[Inspektor](ui:ui5.inspectorToggle) gomb hozza elő.
+Billentyűvel is válthatsz: Alt+1-től Alt+5-ig. Az [Eszközök](ui:nav.tools) lap ott nyílik meg, ahol legutóbb jártál; a
+teljes listához a bal felső [Eszközök](ui:nav.tools) gomb visz vissza.
+
+Az ablak szélén álló **oldalsó panelen** vannak a részletes beállítások, például a hangmodulok listája. Kis ablakban
+elrejtőzik. Ilyenkor a felső [Inspektor](ui:ui5.inspectorToggle) gomb hozza elő.
 
 ## Mit hallasz tőle?
 Alapállapotban semmit, amíg be nem kapcsolsz valamit. Kezdésnek egy fejhallgató-profil adja a legtöbbet.

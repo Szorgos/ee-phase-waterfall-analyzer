@@ -21,7 +21,7 @@ profile, so you don't have to think about it.
 If you use at least two sound devices and have a profile for each.
 
 ## Steps
-1. On the [Tools](ui:nav.tools) page, on the [Auto Profile](ui:profile.autoSwitch) card, press
+1. On the [Tools](ui:nav.tools) page, under [Auto Profile](ui:profile.autoSwitch), press
    [Configure rules](ui:tools.btnAutoProfile).
 2. Turn on automatic switching.
 3. Choose a profile for each kind of device: headphones, speakers, external USB DAC, Bluetooth.

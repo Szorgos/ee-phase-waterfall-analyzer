@@ -7,7 +7,7 @@ order: 7.5
 platforms: [linux, pi, windows, macos]
 keywords: [szobarajz, alaprajz, hangfalak helye, sarok, nyílás, átjáró, szimmetria]
 phrases: [hova tegyem a hangfalakat, sarokba tett hangfal, nyitott átjáró a falon, hová üljek a szobában, szoba méretei]
-related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa]
+related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
 
@@ -41,6 +41,21 @@ hangfal mélyhangja eltérhet; ezt a [Nem szimmetrikus](ui:roomplan.symOff) feli
 ## Ha már mértél is
 A számított görbére rákerül a mért görbe. A szintjét a program a számítotthoz igazítja, ezért az alakjukat vesd össze, ne a
 magasságukat. A telefonos mérés nem kerül rá, mert a telefon a mély hangokat levághatja.
+
+## Miért tér el a számítás a méréstől?
+A program üres, téglalap alakú szobával számol, amelynek minden fala egyforma. A te szobád más:
+
+- **Bútor.** A kanapé, az ágy és a teli könyvespolc a mély hangból is elnyelhet. A program minden szobánál ugyanakkora elnyeléssel
+  számol, ezért a kiugrások a valóságban magasabbak vagy laposabbak is lehetnek.
+- **Ajtó, ablak, könnyű fal.** Ezek a mély hang egy részét átengedhetik. Az is számít, hogy méréskor nyitva volt-e az ajtó.
+- **Ferde fal, beugró, gerenda.** Máshonnan verhetik vissza a hangot, így egy-egy kiugrás másik hangra kerülhet.
+- **A hangfal iránya.** A számításban a hangfal minden irányba egyformán szól. A valódi a legmélyebb hangoknál közel ilyen,
+  feljebb viszont egyre inkább előrefelé sugároz, ezért ott már számít, merre fordítod. A hangfalad saját
+  hangját sem ismeri a program.
+- **Pontatlan méret.** Tíz centi eltérés is elmozdíthatja a völgyeket.
+
+Ha a kiugrások nagyjából ugyanazokon a hangokon vannak, a rajz jól írja le a szobádat. Ha nem, nézd át a méreteket, a helyeket
+és a nyílásokat. Ha a kettő ellentmond egymásnak, a mérésnek higgy.
 
 ## Mire nem jó?
 - **Nem mérés.** A görbe [Számított, nem mért](ui:roomplan.notMeasured). Korrekció nem készül belőle.

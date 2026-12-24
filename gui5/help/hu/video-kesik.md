@@ -21,7 +21,7 @@ zavar, mert nincs mihez képest késnie. Videónál viszont a hang lemaradhat a 
 Ha filmnél, játéknál vagy hívásnál a hang később jön, mint a kép.
 
 ## Lépések
-1. Nyisd meg az [Eszközök](ui:nav.tools) lapot, és a [Hangminőség](ui:sq.title) kártyán nyomd meg a
+1. Nyisd meg az [Eszközök](ui:nav.tools) lapot, és a [Hangminőség](ui:sq.title) résznél nyomd meg a
    [Megnyitás](ui:sq.openBtn) gombot.
 2. **Linuxon, Raspberry Pi-n és macOS-en:** az [Élő korlát](ui:sq.cap.title) sorban válaszd a
    [Mindig rövid](ui:sq.cap.mode.short) gombot.

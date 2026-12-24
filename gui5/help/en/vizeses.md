@@ -7,7 +7,7 @@ order: 19
 platforms: [linux, pi, windows, macos]
 keywords: [waterfall, spectrum, 3D, visual, graphics card]
 phrases: [three dimensional view, moving picture of the music, colourful mountains]
-related: [grafikon-kezelese, analog-nezet, torz-vagy-recseg]
+related: [grafikon-kezelese, analog-nezet, torz-vagy-recseg, meres-vizeses]
 checked: 15b7bf5
 ---
 

@@ -21,7 +21,7 @@ matter, because there is nothing to lag behind. With video, however, the sound c
 If the sound comes later than the picture in films, games or calls.
 
 ## Steps
-1. Open the [Tools](ui:nav.tools) tab and press [Open](ui:sq.openBtn) on the [Sound Quality](ui:sq.title) card.
+1. Open the [Tools](ui:nav.tools) tab and press [Open](ui:sq.openBtn) next to [Sound Quality](ui:sq.title).
 2. **On Linux, Raspberry Pi and macOS:** in the [Live latency cap](ui:sq.cap.title) row choose
    [Always short](ui:sq.cap.mode.short).
 3. **On Windows** this row is missing. Choose the [Low load](ui:sq.tierLow) tier instead.

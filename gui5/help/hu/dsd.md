@@ -26,7 +26,7 @@ DSD.
 1. Kapcsold be a kizárólagos módot a [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon. Windowson az ASIO
    is jó.
 2. **Vedd lejjebb a hangerőt** az erősítőn.
-3. Kapcsold be a [DSD natívan (natív DSD vagy DoP)](ui:ao.dsdDop) lehetőséget, és olvasd el a figyelmeztetést.
+3. Kapcsold be a [DSD natívan (natív DSD vagy DoP)](ui:ao.dsdDop) lehetőséget (a [További beállítások](ui:set.more) alatt), és olvasd el a figyelmeztetést.
 4. Indíts el egy DSD-fájlt. Ha zenét hallasz, rendben van.
 5. Ha hangos zajt hallasz, azonnal állítsd le, és kapcsold ki a lehetőséget. A DAC nem ismeri ezt a formát.
 

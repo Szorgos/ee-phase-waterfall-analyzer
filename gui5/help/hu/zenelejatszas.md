@@ -44,7 +44,7 @@ A saját zenéidet, a bekapcsolt hangbeállításokkal együtt.
   Linuxon és Raspberry Pi-n a rendszer fájlkezelésében felcsatolva.
 - **Elalszik a külső lemez, vagy lassú a hálózat, és számváltáskor megakad a zene.** Kapcsold be a
   [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon a
-  [Következő szám átmásolása előre](ui:ao.preload) lehetőséget. A program a sor következő számát a mostani alatt a gépre
+  [Következő szám átmásolása előre](ui:ao.preload) lehetőséget (a [További beállítások](ui:set.more) alatt). A program a sor következő számát a mostani alatt a gépre
   másolja. Az elsőként indított szám az eredeti helyéről szól, és 400 MB-nál nagyobb fájlt nem másol.
 
 ## Korlátok

@@ -23,7 +23,7 @@ fixes.
 1. If the program offers an easier setting at the top, press [Apply](ui:la2.apply). If you don't like the result, you can
    undo it.
 2. Close programs that load the computer, such as a game or a video editor.
-3. On the [Tools](ui:nav.tools) tab open the [Sound Quality](ui:sq.title) card and choose the
+3. On the [Tools](ui:nav.tools) tab open the [Sound Quality](ui:sq.title) window and choose the
    [Low load](ui:sq.tierLow) tier.
 4. **On Linux and macOS:** on the [Settings](ui:nav.settings) → [Audio output](ui:dev.tabOutput) tab raise the
    [Buffer size](ui:ao.buffer). The **buffer** is sound prepared in advance: a larger one means fewer dropouts but more delay.
@@ -31,7 +31,7 @@ fixes.
 5. If the music comes from an external drive or the network, try a file stored on the computer. If that is fine, reading the
    file is too slow.
    For gaps between tracks, on the [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer) tab
-   [Copy the next track in advance](ui:ao.preload) can help. It does not help a track that is already playing.
+   [Copy the next track in advance](ui:ao.preload) (under [More settings](ui:set.more)) can help. It does not help a track that is already playing.
 
 ## If it is distorted
 1. Open the [Sound](ui:view.sound) tab and select the [Equalizer](ui:mod.eq) module.
@@ -50,7 +50,7 @@ Once you have found the right cause, the problem disappears at once or within a 
   one by one.
 - **Bluetooth.** The radio connection can drop out too. Try a cable.
 - **Loud noise with a DSD file.** Turn the volume down at once. On the [Settings](ui:nav.settings) →
-  [Player](ui:dev.tabPlayer) tab turn off [DSD natively (native DSD or DoP)](ui:ao.dsdDop): your device probably does not
+  [Player](ui:dev.tabPlayer) tab turn off [DSD natively (native DSD or DoP)](ui:ao.dsdDop) (under [More settings](ui:set.more)): your device probably does not
   support this mode. **DSD** is a special high-resolution music format.
 
 ## Limits

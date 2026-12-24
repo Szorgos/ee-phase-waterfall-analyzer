@@ -49,5 +49,5 @@ differ, there may be a short gap.
 ## Limits
 - The queue holds at most 10,000 items.
 - Volume is set on the player bar or with the mouse wheel.
-- [ReplayGain](ui:ao.replayGain) (evens out loudness between tracks) is in the Built-in player settings. Set to
+- [ReplayGain](ui:ao.replayGain) (evens out loudness between tracks) is under [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer). Set to
   [Off (bit-perfect)](ui:ao.rgOff) it does not change the volume.

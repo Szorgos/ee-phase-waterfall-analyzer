@@ -40,8 +40,8 @@ you:
 From now on the program loads this profile when the sound switches to this device. The window does not have to be open.
 
 You can also set a more general rule, such as “for every Bluetooth device”. You will find it on the
-[Tools](ui:nav.tools) tab, on the [Auto Profile](ui:profile.autoSwitch) card, under
-[Configure rules](ui:tools.btnAutoProfile). If a device has its own profile, that one wins.
+[Tools](ui:nav.tools) tab, under [Auto Profile](ui:profile.autoSwitch), with the
+[Configure rules](ui:tools.btnAutoProfile) button. If a device has its own profile, that one wins.
 
 ## What will you hear?
 When it switches, the tone changes in a moment, because the other profile is now playing.

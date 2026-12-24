@@ -38,8 +38,7 @@ A **bitpontos** azt jelenti, hogy a program egyetlen számot sem változtat meg 
 ## Gyakori hibák
 - **Azt hiszed, hogy ami nem bitpontos, az rossz.** Ha bekapcsolod az EQ-t, a hang szándékosan változik. Ez a dolga.
 - **Bluetooth-eszközt használsz.** A Bluetooth tömöríti a hangot. A jelút ezt külön kiírja.
-- **Nincs borító.** A [Beállítások](ui:nav.settings) → [Általános](ui:dev.tabGeneral) lapon bekapcsolhatod a
-  [Borítókép keresése az interneten](ui:covsrch.toggle) lehetőséget.
+- **Nincs borító.** A [Beállítások](ui:nav.settings) → [Általános](ui:dev.tabGeneral) lapon, a [További beállítások](ui:set.more) részben bekapcsolhatod a [Borítókép keresése az interneten](ui:covsrch.toggle) lehetőséget.
 
 ## Korlátok
 - A borító keresésekor az előadó, az album és a cím kimegy egy nyílt internetes adatbázisba. Ha ezt nem szeretnéd, hagyd

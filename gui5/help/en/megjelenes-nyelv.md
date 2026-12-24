@@ -24,10 +24,12 @@ language.
 1. Open the [Settings](ui:nav.settings) → [General](ui:dev.tabGeneral) tab.
 2. Choose a look from the [Theme](ui:ui5.themeFamily) list. The top one follows the dark or light setting of your computer.
 3. Choose a language from the [Language](ui:ui5.language) list.
-4. If the picture is jerky, set [Graphics](ui:pref.gfx) to [Low graphics](ui:pref.gfxLow).
+4. If the picture is jerky, open [More settings](ui:set.more) and set [Graphics](ui:pref.gfx) to [Low graphics](ui:pref.gfxLow).
 5. In the [Sidebar position](ui:dock.title) row you can decide where the panel with the settings goes: right, left or bottom.
 
 ## Other useful settings here
+These are under [More settings](ui:set.more).
+
 - [When closing the window:](ui:close.setting) – whether the program stops when you close the window, or keeps playing in the
   background.
 - [Level meter in player bar](ui:pref.playerLevelMeter) – a small level meter in the bottom bar.

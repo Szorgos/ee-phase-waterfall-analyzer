@@ -41,7 +41,7 @@ Bluetooth-mikrofon nem használható. A laptop beépített mikrofonja csak táj�
 8. Az eredménynél nézd meg a javaslatot, majd nyomd meg a [Korrekció alkalmazása](ui:room.applyBtn) gombot. Ha
    kalibrációs fájl nélkül mértél, előbb nyomd meg a [Hangzást megőrző cél (ajánlott)](ui:rw.preserveRecBtn) gombot: ez
    a kiugró csúcsokat és a két hangfal eltérését javítja, a hangszínt nem állítja be.
-9. Hallgass ismert zenét, és váltogass az [Eredmény](ui:meas.page.result) oldalon, a grafikonok alatt az [Eredeti](ui:res.listen.original) és a [Korrigált](ui:res.listen.corrected) gombbal. Ha nem tetszik:
+9. Hallgass ismert zenét, és váltogass az [Eredmény](ui:meas.page.result) oldalon az [Eredeti](ui:res.listen.original) és a [Korrigált](ui:res.listen.corrected) gombbal. Ha nem tetszik:
    [Visszavonás](ui:room.undoBtn).
 
 Ha a mérőhang túl hangos, az [Azonnali leállítás](ui:rw.emergencyStop) gomb megállítja.

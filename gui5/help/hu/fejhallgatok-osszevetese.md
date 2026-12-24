@@ -21,7 +21,7 @@ kiugró a magasa.
 Vásárlás előtt, vagy ha érteni szeretnéd, miért szól másképp a két fejhallgatód.
 
 ## Lépések
-1. Az [Eszközök](ui:nav.tools) lapon, a [Fejhallgatók összevetése](ui:hpc.cardTitle) kártyán nyomd meg az
+1. Az [Eszközök](ui:nav.tools) lapon, a [Fejhallgatók összevetése](ui:hpc.cardTitle) résznél nyomd meg az
    [Összevetés megnyitása](ui:hpc.cardOpen) gombot.
 2. A [Modell-katalógus](ui:hpc.catalogTitle) részben keress rá az első típusra, és kattints rá.
 3. Add hozzá a másodikat, és ha akarod, a harmadikat.

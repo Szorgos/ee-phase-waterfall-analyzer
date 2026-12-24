@@ -23,10 +23,12 @@ Az első indításkor, vagy ha szaggat a kép, sötétben zavar a világos ablak
 1. Nyisd meg a [Beállítások](ui:nav.settings) → [Általános](ui:dev.tabGeneral) lapot.
 2. A [Téma](ui:ui5.themeFamily) listából válassz kinézetet. A legfelső sor a géped sötét vagy világos beállítását követi.
 3. A [Nyelv](ui:ui5.language) listából válassz nyelvet.
-4. Ha szaggat a kép, a [Grafika](ui:pref.gfx) sorban válaszd az [Alacsony grafika](ui:pref.gfxLow) értéket.
+4. Ha szaggat a kép, nyisd ki a [További beállítások](ui:set.more) részt, és a [Grafika](ui:pref.gfx) sorban válaszd az [Alacsony grafika](ui:pref.gfxLow) értéket.
 5. Az [Oldalsáv helye](ui:dock.title) sorban eldöntheted, hol legyen a beállításokat tartalmazó sáv: jobbra, balra vagy alul.
 
 ## Más hasznos beállítás ugyanitt
+Ezek a [További beállítások](ui:set.more) részben vannak.
+
 - [Ablak bezárásakor:](ui:close.setting) – az ablak bezárásakor leálljon-e a program, vagy szóljon tovább a háttérben.
 - [Szintcsík a lejátszósávban](ui:pref.playerLevelMeter) – kis kivezérlésmérő a lenti sávban.
 - [Gombstílus](ui:pref.btnStyle) – a gombok fémesek vagy simák legyenek.

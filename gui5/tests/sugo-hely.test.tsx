@@ -17,7 +17,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { useMeasureStore } from "@/views/measure/measureStore";
+import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
 import * as wsSession from "@/ws/session";
 import type { EngineStatusMessage } from "@/ws/protocol";
@@ -91,7 +91,9 @@ describe("a cikk helye", () => {
       } else if (place.at === "stage") expect([app.activeView, dsp.stageMode]).toEqual(["sound", place.id]);
       else if (place.at === "library") expect([app.activeView, usePlayerStore.getState().libTab]).toEqual(["library", place.id]);
       else if (place.at === "measure") {
-        expect([app.activeView, app.toolsPage, useMeasureStore.getState().page]).toEqual(["tools", "measure", place.id]);
+        // Oldal nélkül megadott hely: a lecsengés nézetei. Amint van külön oldaluk, oda kell nyílniuk, addig az Elemzésre
+        const decayPage = MEASURE_PAGES.find((p) => !["result", "analysis", "plan"].includes(p)) ?? "analysis";
+        expect([app.activeView, app.toolsPage, useMeasureStore.getState().page]).toEqual(["tools", "measure", place.id ?? decayPage]);
         if (place.view) expect(useMeasureStore.getState().view).toBe(place.view);
       } else if (place.at === "tool") expect(app.activeView).toBe("tools");
       else if (place.at === "compare") expect([app.activeView, app.toolsPage]).toEqual(["tools", "compare"]);

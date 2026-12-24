@@ -20,6 +20,8 @@ export type HelpPlace =
   | { at: "library"; id: LibrarySubTab }
   | { at: "settings"; id: SettingsTabId }
   | { at: "measure"; id: MeasurePage; view?: MeasureViewId }
+  // Oldal nélkül: a nézet oldalát az `openMeasureView` dönti el (a lecsengés nézetei a Lecsengés oldalon vannak)
+  | { at: "measure"; id?: undefined; view: MeasureViewId }
   | { at: "tool"; id: ToolDialog }
   | { at: "compare" }
   | { at: "sound" }
@@ -75,6 +77,10 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   "melyik-mikrofon": { at: "measure", id: "result" },
   "mikrofon-kalibracio": { at: "measure", id: "result" },
   "gorbek-olvasasa": { at: "measure", id: "analysis" },
+  "zaj-zenges": { at: "measure", view: "spectrogram" },
+  "meres-vizeses": { at: "measure", view: "csd" },
+  "lecsenges-ajanlas": { at: "measure", view: "acoustics" },
+  "grafikon-tartomany": { at: "measure", id: "analysis" },
   fazissimitas: { at: "measure", id: "analysis", view: "excess_common" },
   szobarajz: { at: "measure", id: "plan" },
   "fejhallgatok-osszevetese": { at: "compare" },

@@ -5,7 +5,8 @@ Egy cikk egy fájl: `hu/<azonosító>.md` és ugyanazzal a névvel `en/<azonosí
 
 **Fejléc:** `id` (= fájlnév), `title`, `lang`, `group` (`kezdo`, `hangzas`, `meres`, `zene`, `eszkozok`, `beallitasok`,
 `szojegyzek`), `order`, `platforms`, `keywords`, `phrases` (hétköznapi kifejezések a keresőnek, vesszővel elválasztva),
-`related`, `checked` (melyik állapothoz lett ellenőrizve).
+`related`, `checked` (melyik állapothoz lett ellenőrizve). `pending`: egy készülő nézet neve, ha a
+cikkben még ideiglenes `[gombnév]` áll; véglegesítéskor törlendő.
 
 **Szöveg:** `##` cím, bekezdés, `-` és `1.` lista, `**félkövér**`. Más jelölés és nyers HTML nincs. Belső megjegyzés sem
 lehet benne, mert a cikk a programmal együtt nyilvános.
