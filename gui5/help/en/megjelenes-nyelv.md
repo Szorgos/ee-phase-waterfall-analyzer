@@ -1,11 +1,11 @@
 ---
 id: megjelenes-nyelv
-title: "Appearance, language and sidebar"
+title: "Appearance, language and side panel"
 lang: en
 group: beallitasok
 order: 7
 platforms: [linux, pi, windows, macos]
-keywords: [theme, dark, light, language, graphics, sidebar]
+keywords: [theme, dark, light, language, graphics, side panel, sidebar]
 phrases: [dark mode, switch to another language, change colours, screen too bright, slow animation]
 related: [terhelesjelzo, pi-kis-kijelzo, frissites-hibabejelentes]
 checked: 15b7bf5
@@ -25,7 +25,7 @@ language.
 2. Choose a look from the [Theme](ui:ui5.themeFamily) list. The top one follows the dark or light setting of your computer.
 3. Choose a language from the [Language](ui:ui5.language) list.
 4. If the picture is jerky, open [More settings](ui:set.more) and set [Graphics](ui:pref.gfx) to [Low graphics](ui:pref.gfxLow).
-5. In the [Sidebar position](ui:dock.title) row you can decide where the panel with the settings goes: right, left or bottom.
+5. In the [Side panel position](ui:dock.title) row you can decide where the panel with the settings goes: right, left or bottom.
 
 ## Other useful settings here
 These are under [More settings](ui:set.more).

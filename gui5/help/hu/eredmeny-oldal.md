@@ -43,6 +43,7 @@ hatását. A valóság ettől eltérhet. Hogy mi lett belőle, azt az [Ellenőrz
 1. Nézd meg a két számot és a két görbét. Ha mindkét hangfalat mérted, oldalanként is megnézheted őket.
 2. Ha két kártyát látsz, válassz: [Ezt választom](ui:res.card.pick). Ha nem tudod, melyik kell, maradj az ajánlottnál.
 3. Nyomd meg a [Részletek és alkalmazás](ui:res.simple.details) gombot. Kinyílik az oldalsó panel, ott az alkalmazás gombja.
+   A [Korrekció alkalmazása](ui:room.applyBtn) gomb a [Hallgasd meg](ui:res.listen.title) kártyáról is elérhető.
 4. A [Hallgasd meg](ui:res.listen.title) résznél hallgasd meg a különbséget.
 
 ## Gyakori hibák

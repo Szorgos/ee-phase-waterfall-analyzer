@@ -46,6 +46,7 @@ adds the effect of the filters to the measured curve. Reality can differ. A
 1. Look at the two numbers and the two curves. If you measured both speakers, you can look at each side separately.
 2. If you see two cards, choose one with [Choose this](ui:res.card.pick). If you don't know which you need, stay with the recommended one.
 3. Press [Details and apply](ui:res.simple.details). The side panel opens, and the apply button is there.
+   [Apply Correction](ui:room.applyBtn) is also available from the [Listen](ui:res.listen.title) card.
 4. Under [Listen](ui:res.listen.title) listen to the difference.
 
 ## Common mistakes

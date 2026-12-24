@@ -47,7 +47,7 @@ You can also switch with the keyboard: Alt+1 to Alt+5. The [Tools](ui:nav.tools)
 [Tools](ui:nav.tools) button at the top left takes you back to the full list.
 
 The **side panel** at the edge of the window holds the detailed settings, for example the list of sound modules. In a
-small window it is hidden. The [Inspector](ui:ui5.inspectorToggle) button at the top brings it up.
+small window it is hidden. The [Side panel](ui:ui5.inspectorToggle) button at the top brings it up.
 
 ## What will you hear?
 By default nothing changes until you turn something on. To begin with, a headphone profile makes the biggest difference.

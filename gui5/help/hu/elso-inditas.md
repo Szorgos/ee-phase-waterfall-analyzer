@@ -47,7 +47,7 @@ Billentyűvel is válthatsz: Alt+1-től Alt+5-ig. Az [Eszközök](ui:nav.tools) 
 teljes listához a bal felső [Eszközök](ui:nav.tools) gomb visz vissza.
 
 Az ablak szélén álló **oldalsó panelen** vannak a részletes beállítások, például a hangmodulok listája. Kis ablakban
-elrejtőzik. Ilyenkor a felső [Inspektor](ui:ui5.inspectorToggle) gomb hozza elő.
+elrejtőzik. Ilyenkor a felső [Oldalsó panel](ui:ui5.inspectorToggle) gomb hozza elő.
 
 ## Mit hallasz tőle?
 Alapállapotban semmit, amíg be nem kapcsolsz valamit. Kezdésnek egy fejhallgató-profil adja a legtöbbet.

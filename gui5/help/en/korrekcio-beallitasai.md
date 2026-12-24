@@ -26,7 +26,7 @@ After a measurement, if the suggestion sounds too thick, too thin or you do not 
 2. Shape the target curve (the sound you want) with the [Bass](ui:rw.bass) and [Treble](ui:rw.treble) sliders.
 3. [Headroom Margin](ui:rw.headroom) is the room the program leaves for boosting.
 4. In the [Suggested filters](ui:rw.filtersTitle) list you can switch bands on and off one by one.
-5. Press [Apply Correction](ui:room.applyBtn).
+5. Press [Apply Correction](ui:room.applyBtn); it is also available from the [Listen](ui:res.listen.title) card.
 6. Compare on the [Result](ui:meas.page.result) page with the [Original](ui:res.listen.original) and [Corrected](ui:res.listen.corrected) buttons. If you don't like it: [Undo](ui:room.undoBtn).
 7. If it is good: [Save as Profile](ui:room.saveProfileBtn).
 
