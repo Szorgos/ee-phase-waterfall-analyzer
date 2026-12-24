@@ -71,6 +71,18 @@ describe("EQ-grafikon: a futó mód rajzolódik (fázis és késés)", () => {
     }
   });
 
+  it("P8: a késés vonala folytonos (a rácspontoknál sem ugrik), és a rácspontok között is változik", () => {
+    const freqs = FIX.freq!;
+    const at = (f: number) => evalDisplayPoint(FIX, COMP, f, SR, "L", 0).delayMs;
+    for (let i = 1; i < freqs.length - 1; i++) {
+      expect(Math.abs(at(freqs[i]! * (1 + 1e-7)) - at(freqs[i]! * (1 - 1e-7)))).toBeLessThan(1e-3);
+    }
+    // a 100 Hz-es sáv közelében meredek: a két rácspont közötti negyedek nem lehetnek egyformák (régen lépcső volt)
+    const k = freqs.findIndex((f) => f > 80);
+    const q = (x: number) => at(freqs[k]! * Math.pow(freqs[k + 1]! / freqs[k]!, x));
+    expect(Math.abs(q(0.75) - q(0.25))).toBeGreaterThan(1e-4);
+  });
+
   it("válasz nélkül a helyi számítás a futó módot követi (IIR-ben a helyi fázis, különben 0)", () => {
     expect(maxAbsPhase(null, 0)).toBeGreaterThan(10);
     expect(maxAbsPhase(null, 1)).toBe(0);

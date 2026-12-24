@@ -322,9 +322,12 @@ export function evalEngineResponseAt(
   let phaseDeg = p0 + (p1 - p0) * t;
   phaseDeg = ((((phaseDeg + 180) % 360) + 360) % 360) - 180;
 
-  const df = Math.max(1e-3, f1 - f0);
-  const dp = unwrapDeltaDeg(phases[hi]! - phases[lo]!);
-  const delayMs = (-(dp / 360) / df) * 1000 + latMs;
+  // A késés a fázis meredeksége. Két rácspont között ez állandó volna, és a vonal lépcsősnek látszana (P8); ezért a
+  // rácspontokban a két szomszédos szakasz átlaga áll, közöttük pedig egyenletesen megy át egyikből a másikba.
+  const segment = (k: number) =>
+    (-(unwrapDeltaDeg(phases[k + 1]! - phases[k]!) / 360) / Math.max(1e-3, freqs[k + 1]! - freqs[k]!)) * 1000;
+  const node = (k: number) => (segment(Math.max(0, k - 1)) + segment(Math.min(n - 2, k))) / 2;
+  const delayMs = node(lo) + (node(hi) - node(lo)) * t + latMs;
   return { magDb, phaseDeg, delayMs };
 }
 
