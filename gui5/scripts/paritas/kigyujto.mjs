@@ -24,11 +24,13 @@
  *        [--zene <mappa>] [--nezet sound,cover] [--testids <testids.json>] [--kepek] [--csak-kepek]
  *        [--kep-nezet cover]   (a képekből csak ez a nézet, 1440 px-en, a panel jobbra)
  *        [--kep-js <fájl>]     (a képek és a mérés előtt a lapon lefuttatott előkészítő kód)
+ *        [--keret sound,cover,library,tools,settings] (a --csak-kepek mellett: a közös keret őrzése – rések, sarkok, közös élek; keret.txt, lelet esetén hibával zár)
  *        [--meres cover,sound] (a --csak-kepek mellett; több nézet vesszővel; ismeretlen nézetnél az egész lap: levágott felirat és vízszintes túlcsordulás, meres.txt)
  *        [--kep-lang en]       (a képek és a mérés nyelve; alap: hu)
  *        [--kep-meret 1180x820] (a --kep-nezet képeinek mérete; alap: 1440x900)
  *        [--kep-iras igen] (csak a --csak-kepek mellett: a set_* üzenetek eljutnak az elszigetelt motorhoz)
  *        [--kep-temak studio-dark,obsidian-light] (a képek témái; alap: studio-dark,studio-light)
+ *        [--melyseg 5]         (hány megnyomás mélyen járja be a megnyíló részeket; alap: 4)
  *        [--max <megnyomás egységenként>] [--chrome <program>] [--profil <mappa>]
  */
 import { spawn } from "node:child_process";
@@ -55,7 +57,7 @@ const KEP_LANG = arg("kep-lang") ?? "hu";
 const KEP_IRAS = arg("kep-iras") === "igen" && process.argv.includes("--csak-kepek");
 const KEP_MERET = (arg("kep-meret") ?? "1440x900").split("x").map(Number);
 const MAX = Number(arg("max", "1200"));
-const MAX_MELYSEG = 4;
+const MAX_MELYSEG = Number(arg("melyseg", "4"));
 /** Biztonsági időkorlát egységenként (a megnyomások korlátja az elsődleges, mert az nem függ a gép terhelésétől). */
 const IDO_MS = Number(arg("ido-perc", "45")) * 60000;
 const CHROME = arg("chrome", process.env.CHROME || "google-chrome");
@@ -785,6 +787,137 @@ async function meres(nezetek) {
   await meret(1440, 900);
 }
 
+// ------------------------------------------------------------------ keret-őr (K1)
+
+/**
+ * A lapon fut: a közös keret szabályai (K1, az A terv szerint). Felület = háttérrel rendelkező, legalább 160×40 px-es,
+ * legkülső elem (a beágyazottakat nem nézi). Két szomszédos felület közt a rés 12 px (± 1), a sarkuk azonos, és
+ * szögletes felület nem fut neki lekerekítettnek. Az ablak teljes szélességét kitöltő sáv (felső sáv, lejátszósáv)
+ * szögletes maradhat, de a rés ott is 12 px. A színpad oszlopa és az oldalsó panel fent és lent egy magasságban áll.
+ */
+function keretKod() {
+  const ki = [];
+  const RES = 12;
+  const vw = innerWidth;
+  const vh = innerHeight;
+  const alfa = (c) => {
+    if (!c || c === "transparent") return 0;
+    const m = c.match(/rgba?\(([^)]+)\)/);
+    if (!m) return 1;
+    const p = m[1].split(/[,/ ]+/).filter(Boolean);
+    return p.length >= 4 ? parseFloat(p[3]) : 1;
+  };
+  const nev = (el) => el.getAttribute("data-testid") || `${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(" ").filter(Boolean).slice(0, 2).join(".")}`;
+  const shell = document.querySelector(".e2-shell");
+  if (!shell) return ["nincs meg: .e2-shell"];
+  const fel = [];
+  const jar = (el, vago) => {
+    for (const ch of el.children) {
+      const cs = getComputedStyle(ch);
+      if (cs.display === "none" || cs.visibility === "hidden" || ch.classList.contains("e2-atmo")) continue;
+      // a felső sáv és a lejátszósáv az ablak teljes szélességű sávja: egy felület, a belsejét nem nézzük
+      if (ch.classList.contains("e2-topbar") || ch.classList.contains("e2-playerbar")) {
+        const s = ch.getBoundingClientRect();
+        fel.push({ nev: nev(ch), r: s, w: s.width, h: s.height, sarok: 0, sav: true });
+        continue;
+      }
+      let r = ch.getBoundingClientRect();
+      let v = vago;
+      if (cs.display !== "contents") {
+        if (!r.width || !r.height) continue;
+        // csak a látható rész számít (görgető doboz levágja)
+        r = { left: Math.max(r.left, v.left), right: Math.min(r.right, v.right), top: Math.max(r.top, v.top), bottom: Math.min(r.bottom, v.bottom) };
+        if (r.right - r.left < 1 || r.bottom - r.top < 1) continue;
+        const w = r.right - r.left;
+        const h = r.bottom - r.top;
+        const hatter = alfa(cs.backgroundColor) > 0.5 || cs.backgroundImage !== "none";
+        if (hatter && w >= 160 && h >= 40 && w * h < vw * vh * 0.9) {
+          fel.push({ nev: nev(ch), r, w, h, sarok: parseFloat(cs.borderTopLeftRadius) || 0, sav: r.left <= 0.5 && r.right >= vw - 0.5 });
+          continue;
+        }
+        if (cs.overflowX !== "visible" || cs.overflowY !== "visible") v = r;
+      }
+      jar(ch, v);
+    }
+  };
+  jar(shell, { left: 0, right: vw, top: 0, bottom: vh });
+  const fed = (a1, a2, b1, b2) => Math.min(a2, b2) - Math.max(a1, b1);
+  const gorgeto = (() => {
+    const st = document.querySelector(".e2-stage");
+    return st ? st.offsetWidth - st.clientWidth : 0;
+  })();
+  for (let i = 0; i < fel.length; i++) {
+    const a = fel[i];
+    for (let j = i + 1; j < fel.length; j++) {
+      const b = fel[j];
+      const fugg = fed(a.r.top, a.r.bottom, b.r.top, b.r.bottom);
+      const viz = fed(a.r.left, a.r.right, b.r.left, b.r.right);
+      let res = null;
+      let irany = "";
+      if (fugg >= 24 && viz <= 1) {
+        res = Math.max(a.r.left, b.r.left) - Math.min(a.r.right, b.r.right);
+        irany = "egymás mellett";
+      } else if (viz >= 24 && fugg <= 1) {
+        res = Math.max(a.r.top, b.r.top) - Math.min(a.r.bottom, b.r.bottom);
+        irany = "egymás alatt";
+      } else if (fugg > 1 && viz > 1) {
+        ki.push(`${a.nev} és ${b.nev}: két felület fedi egymást (${Math.round(viz)}×${Math.round(fugg)} px)`);
+        continue;
+      }
+      if (res === null || res >= 40) continue;
+      if (Math.abs(res - RES) > 1) ki.push(`${a.nev} és ${b.nev} (${irany}): a rés ${res.toFixed(1)} px, nem ${RES}`);
+      if (!a.sav && !b.sav && Math.abs(a.sarok - b.sarok) > 0.5) ki.push(`${a.nev} és ${b.nev} (${irany}): eltérő sarok (${a.sarok} és ${b.sarok} px)`);
+      if ((a.sarok === 0) !== (b.sarok === 0) && res < RES - 1) ki.push(`${a.nev} és ${b.nev} (${irany}): szögletes felület fut neki lekerekítettnek (rés ${res.toFixed(1)} px)`);
+    }
+  }
+  // az ablak széle: a bal szélső és a jobb szélső kártya 12 px-re áll tőle (görgetősáv mellett annyival beljebb)
+  const kartya = fel.filter((x) => !x.sav);
+  if (kartya.length) {
+    const bal = kartya.reduce((m, x) => (x.r.left < m.r.left ? x : m));
+    const jobb = kartya.reduce((m, x) => (x.r.right > m.r.right ? x : m));
+    // a középre zárt, keskeny tartalom (Eszközök, Beállítások) két oldalt egyforma távolságra áll: az nem a keret hibája
+    const kozepen = Math.abs(bal.r.left - (vw - jobb.r.right)) <= 1 + gorgeto && bal.r.left > RES + 1;
+    if (kozepen) ki.push(`megjegyzés: a tartalom középre zárt, a két szélén ${bal.r.left.toFixed(0)} px`);
+    else if (Math.abs(bal.r.left - RES) > 1) ki.push(`${bal.nev}: az ablak bal szélétől ${bal.r.left.toFixed(1)} px, nem ${RES}`);
+    const j = vw - jobb.r.right;
+    if (!kozepen && Math.abs(j - RES) > 1 && Math.abs(j - RES - gorgeto) > 1) ki.push(`${jobb.nev}: az ablak jobb szélétől ${j.toFixed(1)} px, nem ${RES}`);
+  }
+  const oszlop = document.querySelector(".e2-stage-col")?.getBoundingClientRect();
+  const panel = document.querySelector(".e2-inspector");
+  if (oszlop && panel && getComputedStyle(panel).position !== "absolute" && document.documentElement.getAttribute("data-dock") !== "bottom") {
+    const p = panel.getBoundingClientRect();
+    if (Math.abs(p.top - oszlop.top) > 1) ki.push(`a színpad és az oldalsó panel nem egy magasságban kezdődik (${oszlop.top.toFixed(1)} és ${p.top.toFixed(1)} px)`);
+    if (Math.abs(p.bottom - oszlop.bottom) > 1) ki.push(`a színpad és az oldalsó panel nem egy magasságban végződik (${oszlop.bottom.toFixed(1)} és ${p.bottom.toFixed(1)} px)`);
+    const kartyak = fel.filter((x) => x.r.left >= p.left - 1 && x.r.right <= p.right + 1 && x.r.top >= p.top - 1);
+    if (kartyak.length && Math.abs(Math.min(...kartyak.map((x) => x.r.top)) - p.top) > 1) ki.push("az oldalsó panel első kártyája nem a panel tetején kezdődik");
+    if (kartyak.length && Math.abs(Math.max(...kartyak.map((x) => x.r.bottom)) - p.bottom) > 1) ki.push("az oldalsó panel utolsó kártyája nem a panel aljáig ér");
+  }
+  ki.push(`adat: ${fel.length} felület: ${fel.map((x) => `${x.nev} ${Math.round(x.w)}×${Math.round(x.h)} r${x.sarok}`).join("; ")}`);
+  return ki;
+}
+
+/** --keret <nézetek>: 1440×900, mindhárom panelhely, sötét és világos téma; lelet esetén a futás hibával zár. */
+async function keret(nezetek) {
+  const sorok = [];
+  for (const nezet of nezetek.split(","))
+    for (const hely of HELYEK) {
+      for (const tema of ["studio-dark", "studio-light"]) {
+        await meret(1440, 900);
+        await betolt(nezet, hely, tema);
+        await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
+        if (KEP_JS) await ev(KEP_JS);
+        await var_(900);
+        const lelet = await ev(`(${keretKod.toString()})()`);
+        for (const l of lelet) sorok.push(`${nezet}\t${hely}\t${tema}\t${l}`);
+      }
+    }
+  const hibas = sorok.filter((s) => !/\t(adat|megjegyzés): /.test(s));
+  fs.writeFileSync(path.join(KI, "keret.txt"), `# forrás: ${FORRAS}\n${sorok.join("\n")}\n`);
+  naplo(`  keret-őr: keret.txt (${hibas.length} lelet)`);
+  await meret(1440, 900);
+  if (hibas.length) throw new Error(`keret-őr: ${hibas.length} lelet (keret.txt)`);
+}
+
 // ------------------------------------------------------------------ fő
 
 function kiir(egysegek, motor, bongeszo) {
@@ -859,7 +992,8 @@ function kiir(egysegek, motor, bongeszo) {
   }
   if (flag("kepek") || flag("csak-kepek")) {
     try {
-      if (arg("meres")) await meres(arg("meres"));
+      if (arg("keret")) await keret(arg("keret"));
+      else if (arg("meres")) await meres(arg("meres"));
       else await kepek();
     } catch (e) {
       hiba++;

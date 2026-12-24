@@ -25,6 +25,7 @@ import {
   LiveSpectrumCanvas,
 } from "./sound/ModuleStageCanvas";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
+import { SoundStatusRow } from "./sound/SoundStatusRow";
 import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
 import { WaterfallCanvas } from "./sound/WaterfallCanvas";
 import { AutogainPanel } from "./sound/modules/AutogainPanel";
@@ -67,6 +68,7 @@ function EqStageCard() {
       <TargetDownloadNotice />
       <CompareCurves cursor={cursor} />
       <EqBandTable />
+      <SoundStatusRow />
     </Card>
   );
 }
@@ -80,6 +82,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <WaterfallCanvas />
+        <SoundStatusRow />
       </Card>
     );
   }
@@ -88,6 +91,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <AnalogStage />
+        <SoundStatusRow />
       </Card>
     );
   }
@@ -100,6 +104,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <ConvolverIrCanvas />
+        <SoundStatusRow />
       </Card>
     );
   }
@@ -108,6 +113,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <LimiterMetersCanvas />
+        <SoundStatusRow />
       </Card>
     );
   }
@@ -116,6 +122,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <BassMetersCanvas />
+        <SoundStatusRow />
       </Card>
     );
   }
@@ -123,6 +130,7 @@ function SoundStage() {
   return (
     <Card as="section" className="aq-sound-stage-card">
       <LiveSpectrumCanvas />
+      <SoundStatusRow />
     </Card>
   );
 }

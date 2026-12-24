@@ -1289,3 +1289,193 @@
     max-width: none;
   }
 }
+
+/* ==========================================================================
+ * K1 – közös keret az elfogadott A terv szerint (2026-12-24). A mérce az A terv két képe.
+ * 1. Nincs fejléccsík: a nézet eszközsora háttér és vonal nélkül áll az ablak hátterén, a kártyákkal egy vonalban.
+ * 2. Egyforma rés (--frame-gap, 12 px): a kártyák közt, az ablakszélnél, a felső sáv alatt, a lejátszósáv fölött,
+ *    és a színpad meg az oldalsó panel közt, mindhárom panelhelynél.
+ * 3. A színpad oszlopa és az oldalsó panel egy magasságban kezdődik és végződik.
+ * 4. Az oldalsó panel (jobbra és balra) önálló kártyákból áll; nincs közös doboz és „INSPEKTOR” fejléc. A helyválasztó
+ *    gomb az első kártya jobb felső sarkában áll. Alul és fiókként a panel egy kártya marad (ott a tartalom több
+ *    oszlopba rendeződik, illetve a fiók az ablak szélére simul).
+ * Őrzi: gui5/scripts/paritas/kigyujto.mjs --keret (futó felületen, mind az öt nézet, három panelhely).
+ * ========================================================================== */
+.e2-shell {
+  --frame-gap: 12px;
+}
+
+.e2-body {
+  padding: var(--frame-gap);
+  gap: var(--frame-gap);
+}
+
+.e2-toolbar {
+  padding: 0 0 var(--frame-gap);
+  background-color: transparent;
+  border-bottom: 0;
+}
+
+/* A kártyák a színpad széléig érnek; az 1 px-es perem a kártyák élvonalának kell (a görgető doboz levágná) */
+.e2-stage {
+  width: auto;
+  align-self: stretch;
+  margin: -1px;
+  padding: 1px;
+}
+
+@media (min-width: 1180px) {
+  /* a régi, helyenkénti margók (jobbra, balra, alul) helyett a törzs rése ad távolságot */
+  .e2-shell[data-drawer-low="false"] .e2-body > .e2-inspector {
+    margin: 0 !important;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer-low="false"] .e2-body[data-has-inspector="true"] {
+    grid-template-rows: minmax(240px, 1fr) var(--inspector-h);
+  }
+
+  .e2-shell[data-drawer-low="false"] .e2-insp-resizer:not(.e2-insp-resizer-h) {
+    inset-block: var(--frame-gap);
+    inset-inline-end: calc(var(--inspector-w) + var(--frame-gap) + 2px);
+  }
+
+  .e2-shell[data-drawer-low="false"] .e2-insp-resizer[data-edge="start"]:not(.e2-insp-resizer-h) {
+    inset-inline-start: calc(var(--inspector-w) + var(--frame-gap) + 2px);
+    inset-inline-end: auto;
+  }
+
+  .e2-shell[data-drawer-low="false"] .e2-insp-resizer-h {
+    inset-inline: var(--frame-gap);
+    inset-block-end: calc(var(--inspector-h) + var(--frame-gap) + 2px);
+  }
+
+  /* Jobbra és balra: a panel kártyák oszlopa */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector {
+    position: relative;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-header {
+    position: absolute;
+    inset-block-start: 9px;
+    inset-inline-end: 9px;
+    z-index: 2;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+
+  /* A panel neve itt nem látszik (az elérhető neve az <aside> aria-label-je); fiókban és alul megmarad */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-header > span {
+    display: none;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content {
+    gap: var(--frame-gap);
+    scrollbar-gutter: auto;
+    border-radius: var(--r-card);
+    /* a kártyák élvonalának (lásd .e2-stage) */
+    margin: -1px;
+    padding: 1px;
+  }
+
+  /* Burkolók, amelyeknek a gyerekei a kártyák */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .e2-sound-insp,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content [data-testid="meas-inspector"] {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    gap: var(--frame-gap);
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .e2-sound-header-bar {
+    display: contents;
+  }
+
+  /* Hangzás: a minőség kártyája fölül, alatta a lánc kártyája; a lánc címe a kártyája első sorában áll (közös rácscella) */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .e2-sound-insp {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp [data-testid="sound-quality-card"] {
+    grid-row: 1;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp .e2-chain-head,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]),
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp [data-testid="sound-quality-card"],
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > * {
+    padding: 12px;
+    border: var(--stroke) solid var(--card-edge);
+    border-radius: var(--r-card);
+    background-color: var(--card-bg);
+  }
+
+  /* Az utolsó kártya a panel aljáig ér: a színpad és a panel alul is egy magasságban végződik */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):last-of-type,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :last-child {
+    flex-grow: 1;
+  }
+
+  /* DSP-lánc: a cím és a darabszám a lánc kártyájának első sora */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp .e2-chain-head {
+    position: relative;
+    z-index: 1;
+    align-self: start;
+    margin: 0;
+    padding: 12px 13px 0;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec {
+    padding-top: 40px;
+  }
+
+  /* Az első kártya első sora helyet hagy a helyválasztó gombnak */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp [data-testid="sound-quality-card"] > :first-child,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :first-child > :first-child,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > .e2-queue-panel > :first-child,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > :first-child:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]) > :first-child {
+    padding-inline-end: 30px;
+  }
+
+  /* A súgó hivatkozása a panel jobb alsó sarkában álló kis címke (a kártyák így a panel aljáig érnek) */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link {
+    position: absolute;
+    inset-block-end: 10px;
+    inset-inline-end: 12px;
+    z-index: 2;
+    padding: 2px 8px;
+    border: var(--stroke) solid var(--card-edge);
+    border-radius: 999px;
+    background-color: var(--card-bg);
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]):last-of-type,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :last-child {
+    padding-bottom: 40px;
+  }
+
+  /* a kártyákat összefogó burkoló maga nem kártya: kitölti a panelt, saját margó és belső nélkül */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > .e2-sound-insp,
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > [data-testid="meas-inspector"] {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+}

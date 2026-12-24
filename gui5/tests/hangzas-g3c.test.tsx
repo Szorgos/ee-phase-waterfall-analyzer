@@ -249,9 +249,22 @@ describe("G3c: állapotsor", () => {
 });
 
 describe("G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló", () => {
+  it("K1: az állapotsor nem az eszközsor része (a görbe kártyájának alsó sora lett)", () => {
+    render(<ProfileToolbar />);
+    expect(q("sound-status-now")).toBeNull();
+    expect(q("ab-scope-note")).toBeNull();
+    expect(q("btn-eq-ab-original")).not.toBeNull();
+  });
+
   it("csak Convolver mellett a Convolverre hat (set_conv_compare), és nem szürke", () => {
     useDspStore.setState({ modules: { ...useDspStore.getState().modules, eq: false, convolver: true } });
-    render(<ProfileToolbar />);
+    // K1: az állapotsor (benne a „mire hat” megjegyzés) a görbe kártyájának alsó sora, nem az eszközsor része
+    render(
+      <>
+        <ProfileToolbar />
+        <SoundStatusRow />
+      </>
+    );
     const orig = q<HTMLButtonElement>("btn-eq-ab-original")!;
     expect(orig.disabled).toBe(false);
     act(() => orig.click());
