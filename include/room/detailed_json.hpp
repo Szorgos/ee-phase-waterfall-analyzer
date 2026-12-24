@@ -49,7 +49,7 @@ inline const std::vector<std::pair<uint32_t, const char*>>& detailedReasonNames(
     static const std::vector<std::pair<uint32_t, const char*>> n{
         { kDetailedPhoneMic, "phone_mic" },       { kDetailedNoisy, "noisy" },   { kDetailedTooFewPoints, "too_few_points" },
         { kDetailedAlreadyClose, "already_close" }, { kDetailedNoGain, "no_gain" }, { kDetailedPeaksRemain, "peaks_remain" },
-        { kDetailedHasDips, "has_dips" },
+        { kDetailedNotBetter, "not_better" },     { kDetailedHasDips, "has_dips" },
     };
     return n;
 }

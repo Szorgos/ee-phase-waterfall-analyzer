@@ -6716,7 +6716,9 @@ static void testBridgeDetailedCorrection() {
     CHECK(d->obj.size() == 11 && freqs.size() > 400 && left.size() == freqs.size() && simple.size() == freqs.size() && arr("filter_right_dbs").size() == freqs.size() &&
               arr("simple_right_dbs").size() == freqs.size() && d->get("guard_zones") && d->get("guard_zones")->arr.empty() && d->get("skipped_dips"),
           "RK.10 pontosan a 11 egyeztetett mező, közös rácson (%zu mező)", d->obj.size());
-    CHECK(!verdict.empty() && verdict[0].stringOr("") == "detailed", "RK.11 három egyforma hely, 60 Hz-es csúcs: a Részletes ajánlott (%.300s)", full.c_str() + full.find("\"loo_points\""));
+    // Egyetlen harang alakú csúcsot az Egyszerű is teljesen kivesz: a kettő egyforma, ezért az Egyszerű az ajánlott
+    CHECK(verdict.size() == 2 && verdict[0].stringOr("") == "simple" && verdict[1].stringOr("") == "not_better",
+          "RK.11 három egyforma hely, 60 Hz-es csúcs: egyformán jók, az Egyszerű ajánlott (%.300s)", full.c_str() + full.find("\"loo_points\""));
     CHECK(loo.size() == 4 && loo[0].get("point_id")->num == 0.0, "RK.11 az összes pont együtt és 3 kihagyott pont (%zu)", loo.size());
     for (size_t i = 0; i < loo.size(); ++i) {
         const auto &n = loo[i].get("none")->arr, &x = loo[i].get("detailed")->arr, &e = loo[i].get("simple")->arr;
