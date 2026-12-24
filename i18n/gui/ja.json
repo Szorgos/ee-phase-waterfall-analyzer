@@ -1122,7 +1122,7 @@
   "st.noProfile": "no active profile",
   "st.autosave": "changes are saved here",
   "st.filterUnsaved": "the filter now playing is not saved to a profile",
-  "st.filterOfOther": "the filter of the profile \"{name}\" is playing now",
+  "st.filterOfOther": "the profile \"{name}\" is playing now",
   "st.eqUnsaved": "the Equalizer settings are not saved to a profile",
   "preset.modifiedName": "(modified) {name}",
   "preset.savePlaying": "Save to a profile",

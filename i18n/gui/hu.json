@@ -1124,7 +1124,7 @@
   "st.noProfile": "nincs aktív profil",
   "st.autosave": "a módosítás ide mentődik",
   "st.filterUnsaved": "a szóló szűrő nincs profilba mentve",
-  "st.filterOfOther": "most a(z) „{name}” profil szűrője szól",
+  "st.filterOfOther": "most a(z) „{name}” profil szól",
   "st.eqUnsaved": "az Equalizer beállítása nincs profilba mentve",
   "preset.modifiedName": "(módosítva) {name}",
   "preset.savePlaying": "Mentés profilba",

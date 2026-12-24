@@ -85,7 +85,7 @@ export function ProfileToolbar() {
   const activePreset = presetsDoc.active;
   // P15: ha nem az aktív profil szól, a választó kimondja, és mellette ott a mentés
   const profile = useProfileChoice();
-  const unsaved = profile.mismatch !== null && profile.mismatch.owner === null;
+  const unsaved = profile.mismatch?.unsaved === true;
   const playingIrName = useDspStore((s) => s.ir?.name);
 
   // G3d: kereső a profillistában. A találatok a választóban maradnak; az aktív profil akkor is, ha nem találat.

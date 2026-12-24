@@ -7,6 +7,10 @@
   "btn-stage-waterfall": {"fajta":"valaszto","uzenet":null},
   "btn-stage-analog": {"fajta":"valaszto","uzenet":null}
  },
+ "Eszköztár – nem az aktív profil szól": {
+  "select-preset": {"fajta":"lista","uzenet":null},
+  "btn-preset-save-playing": {"fajta":"gomb","uzenet":null}
+ },
  "Eszköztár – zónagombok": {
   "btn-zone-0": {"fajta":"valaszto","uzenet":"set_edit_zone","mezo":"zone","ertek":0},
   "btn-zone-1": {"fajta":"valaszto","uzenet":"set_edit_zone","mezo":"zone","ertek":1}

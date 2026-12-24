@@ -1248,17 +1248,63 @@ describe("P15: a profilválasztó és az állapotsor azt mondja, ami szól", () 
     expect(e.ir).toBe(USER);
   });
 
-  it("a döntés: azonosító, annak hiányában név és méret; EQ-profil és zóna", async () => {
+  it("a döntés szűrőnél: azonosító, annak hiányában név és méret; zóna szerkesztésekor nincs jelzés", async () => {
     await applied();
     const base = useDspStore.getState();
     const ir = { id: "", name: "Sajat", sr: 48000, channels: 2, frames: 10 };
     expect(profileMismatch({ ...base, ir })).toBeNull();
-    expect(profileMismatch({ ...base, ir: { ...ir, frames: 11 } })).toEqual({ playing: "ir", owner: null });
+    expect(profileMismatch({ ...base, ir: { ...ir, frames: 11 } })).toEqual({ playing: "ir", owner: null, unsaved: true });
     expect(profileMismatch({ ...base, editZone: 1 })).toBeNull();
-    const modules = { ...base.modules, convolver: false, eq: true };
-    expect(profileMismatch({ ...base, modules })).toEqual({ playing: "eq", owner: null }); // szűrőprofil, de az EQ szól
-    const presets = { ...base.presetsDoc.presets, Eq: { kind: "manual" as const, bands: [], preamp: 0 } };
-    expect(profileMismatch({ ...base, modules, presetsDoc: { version: 1, active: "Eq", presets } })).toBeNull();
-    expect(profileMismatch({ ...base, ir, presetsDoc: { version: 1, active: "Eq", presets } })).toEqual({ playing: "ir", owner: "Sajat" });
   });
+});
+
+describe("P15: rendes profilváltásnál nincs téves jelzés és kérdés", () => {
+  const band = (freq: number) => ({ type: 1, mode: 0, slope: 0, freq, gain: 3, q: 1, width: 1 });
+  const FILTER = { id: "1111222233334444", name: "idegen.wav", sr: 48000, channels: 2, frames: 99 };
+  const presets = {
+    Eq: { kind: "manual" as const, bands: [band(100)], preamp: 0 },
+    Eq2: { kind: "manual" as const, bands: [band(500)], preamp: -2 },
+    Szuro: { kind: "ir" as const, bands: [], preamp: 0, ir: { id: "aaaabbbbccccdddd", name: "sajat.wav", sr: 48000, ch: 2, frames: 10 } },
+  };
+  const OWN = { id: "aaaabbbbccccdddd", name: "sajat.wav", sr: 48000, channels: 2, frames: 10 };
+  type Row = [nev: string, active: string | null, eq: boolean, conv: boolean, ir: typeof FILTER | null, bands: ReturnType<typeof band>[], vart: "nincs" | "jelez" | "kerdez"];
+  const rows: Row[] = [
+    ["EQ-profil, bekapcsolt EQ", "Eq", true, false, null, [band(100)], "nincs"],
+    ["EQ-profil, bekapcsolt EQ, még nem mentett sávmozgatás", "Eq", true, false, null, [band(120)], "nincs"],
+    ["EQ-profil, bekapcsolt EQ, betöltött, de kikapcsolt szűrő", "Eq", true, false, FILTER, [band(100)], "nincs"],
+    ["EQ-profil, kikapcsolt EQ, betöltött, de kikapcsolt szűrő", "Eq", false, false, FILTER, [band(100)], "nincs"],
+    ["EQ-profil, EQ és Convolver egyszerre", "Eq", true, true, FILTER, [band(100)], "nincs"],
+    ["profil nélküli indulás, semmi nem szól", null, false, false, null, [], "nincs"],
+    ["profil nélküli indulás, szűrő szól", null, false, true, FILTER, [], "nincs"],
+    ["az aktív profil már nem létezik", "Torolt", true, false, null, [band(100)], "nincs"],
+    ["szűrőprofil, a saját szűrője szól", "Szuro", false, true, OWN, [band(100)], "nincs"],
+    ["szűrőprofil, minden kikapcsolva", "Szuro", false, false, OWN, [band(100)], "nincs"],
+    ["szűrőprofil, az EQ szól egy mentett profil sávjaival", "Szuro", true, false, OWN, [band(500)], "jelez"],
+    ["szűrőprofil, az EQ be van kapcsolva, de nincs sáv", "Szuro", true, false, OWN, [], "jelez"],
+    ["EQ-profil, de egy másik profil szűrője szól", "Eq", false, true, OWN, [band(100)], "jelez"],
+    ["szűrőprofil, az EQ szól nem mentett sávokkal", "Szuro", true, false, OWN, [band(77)], "kerdez"],
+    ["EQ-profil, de nem mentett szűrő szól", "Eq", false, true, FILTER, [band(100)], "kerdez"],
+  ];
+  for (const [nev, active, eq, conv, ir, bands, vart] of rows) {
+    it(`${nev}: ${vart}`, () => {
+      const cur = useDspStore.getState();
+      act(() =>
+        useDspStore.setState({ presetsDoc: { version: 1, active, presets }, modules: { ...cur.modules, eq, convolver: conv }, ir, bands, bandsR: [], eqSplit: false })
+      );
+      const m = profileMismatch(useDspStore.getState());
+      expect(m === null ? "nincs" : m.unsaved ? "kerdez" : "jelez").toBe(vart);
+
+      act(() => root.render(<ProfileToolbar />));
+      const select = q("select-preset") as unknown as HTMLSelectElement;
+      expect(select.selectedOptions[0]!.textContent!.includes("(módosítva)")).toBe(vart !== "nincs");
+      expect(q("btn-preset-save-playing") !== null).toBe(vart === "kerdez");
+      // Egy másik profil kiválasztása: kérdés csak akkor, ha tényleg elveszne valami
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "Eq2");
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(document.querySelector('[role="alertdialog"]') !== null).toBe(vart === "kerdez");
+      expect(useDspStore.getState().presetsDoc.active).toBe(vart === "kerdez" ? active : "Eq2");
+    });
+  }
 });

@@ -124,6 +124,13 @@ export const MEGEROSITO = "[role=alertdialog]";
 
 export const TERULETEK: HangTerulet[] = [
   { nev: "Eszköztár", mit: "eszkoztar" },
+  {
+    // P15: EQ-profil az aktív, de egy profilba nem mentett szűrő szól (a motorban az EQ ilyenkor ki van kapcsolva)
+    nev: "Eszköztár – nem az aktív profil szól",
+    mit: "eszkoztar",
+    allapot: { modules: Object.fromEntries(MODULOK.map((m) => [m, m !== "eq"])) },
+    csak: /^(select-preset|btn-preset-save-playing)$/,
+  },
   { nev: "Eszköztár – zónagombok", mit: "eszkoztar", allapot: { multiout: multiout("zones") }, csak: /^btn-zone-/ },
   { nev: "Eszköztár – profilmenü", mit: "eszkoztar", nyit: ["btn-preset-more"], belul: ".aq-popover-panel" },
   {

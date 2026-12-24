@@ -33,7 +33,7 @@ export function useProfileChoice(): {
     modifiedOption: mismatch && <option value={MODIFIED}>{t("preset.modifiedName", { name: active! })}</option>,
     choose: (name) => {
       if (!name || name === MODIFIED) return;
-      if (mismatch && mismatch.owner === null) setAsked(name);
+      if (mismatch?.unsaved) setAsked(name);
       else selectPreset(name);
     },
     dialog: (

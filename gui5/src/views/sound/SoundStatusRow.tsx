@@ -71,7 +71,9 @@ export function SoundStatusRow() {
   const profileNote = mismatch
     ? mismatch.owner !== null
       ? t("st.filterOfOther", { name: mismatch.owner })
-      : t(mismatch.playing === "ir" ? "st.filterUnsaved" : "st.eqUnsaved")
+      : mismatch.unsaved
+        ? t(mismatch.playing === "ir" ? "st.filterUnsaved" : "st.eqUnsaved")
+        : null
     : editZone > 0
       ? t("st.zoneNote")
       : irProfile
