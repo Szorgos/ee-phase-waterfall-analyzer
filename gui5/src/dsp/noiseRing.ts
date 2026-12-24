@@ -31,9 +31,12 @@ export const DECAY_BANDS: Readonly<Record<DecayBandId, DecayBand>> = {
   full: { fMin: 20, fMax: 20000 },
 };
 
+/** A Spektrogram alap időtartománya (ms), egyben a leghosszabb kérhető. */
+export const SPECTROGRAM_RANGE_MS = 1000;
+
 /** A Spektrogram nézet kérése egy sávra: 240 frekvencia × 125 idő, ez a motor cellakorlátja (30 000). */
-export function spectrogramRequest(band: DecayBand | undefined) {
-  return band ? { range_ms: 1000, slices: 125, points: 240, f_min: band.fMin, f_max: band.fMax } : SPECTROGRAM_REQUEST;
+export function spectrogramRequest(band: DecayBand | undefined, rangeMs = SPECTROGRAM_RANGE_MS) {
+  return band ? { range_ms: rangeMs, slices: 125, points: 240, f_min: band.fMin, f_max: band.fMax } : SPECTROGRAM_REQUEST;
 }
 
 /**
@@ -43,9 +46,6 @@ export function spectrogramRequest(band: DecayBand | undefined) {
 export function csdRequest(band: DecayBand | undefined) {
   return band ? { slices: 120, points: 240, f_min: band.fMin, f_max: band.fMax } : {};
 }
-
-/** Melyik tengely fekszik a képen: az idő, vagy a frekvencia (ekkor az idő felfelé megy). */
-export type SpectrogramAxis = "time" | "freq";
 
 /** Ennél kisebb többlettel (dB) a legnagyobb szint az állandó zajé: ott a „hol a legerősebb” idejének nincs értelme. */
 const PEAK_OVER_NOISE_DB = 3;
@@ -103,10 +103,22 @@ export function isMains(n: RoomSteadyNoise): boolean {
   return typeof n.mains_hz === "number" && n.mains_hz > 0;
 }
 
-/** A kép egy cellája: az időpont sorszáma (−1: a mérés előtti csend oszlopa) és a frekvenciáé. */
+/** A kép egy cellája: az időpont sorszáma (−1: a mérés előtti csend sávja) és a frekvenciáé. */
 export interface SpectrogramCell {
   ti: number;
   fi: number;
+}
+
+/** A látható cellák sorszáma (első, utolsó) időben és frekvenciában: a kurzor ezen belül mozog. */
+export interface CellBounds {
+  t: readonly [number, number];
+  f: readonly [number, number];
+}
+
+/** A cella a látható részbe szorítva; a csend sávja (−1) mindig látszik. */
+export function clampCell(c: SpectrogramCell, b: CellBounds): SpectrogramCell {
+  const ti = c.ti < 0 ? c.ti : Math.max(b.t[0], Math.min(b.t[1], c.ti));
+  return { ti, fi: Math.max(b.f[0], Math.min(b.f[1], c.fi)) };
 }
 
 /** Használható-e a válasz: a tömbök mérete egyezik, és van mit rajzolni. */
@@ -176,51 +188,34 @@ export function defaultCell(s: AnalysisSpectrogramResult, r: AnalysisResonancesR
 }
 
 /**
- * Kurzorlépés billentyűvel; a nyíl mindig a képen látható irányba lép, a Home / End a fekvő tengely két vége. A csend sávja
- * (−1) csak akkor lépés, ha van adata. `null`: a billentyű nem lép.
+ * Kurzorlépés billentyűvel, a kép irányai szerint: ← → frekvencia, ↓ későbbi, ↑ korábbi idő, Home / End a frekvencia két vége.
+ * A csend sávja (−1, legfelül) csak akkor lépés, ha van adata. `b`: a látható cellák (alapból az egész kép). `null`: a billentyű nem lép.
  */
 export function stepCell(
   s: AnalysisSpectrogramResult,
   c: SpectrogramCell,
   key: string,
   big: boolean,
-  axis: SpectrogramAxis = "time"
+  b: CellBounds = { t: [0, s.t_ms.length - 1], f: [0, s.f.length - 1] }
 ): SpectrogramCell | null {
-  const minT = hasSilence(s) ? -1 : 0;
   const d = big ? 10 : 1;
-  const t = (v: number) => Math.max(minT, Math.min(s.t_ms.length - 1, v));
-  const f = (v: number) => Math.max(0, Math.min(s.f.length - 1, v));
-  if (axis === "freq") {
-    switch (key) {
-      case "ArrowRight":
-        return { ...c, fi: f(c.fi + d) };
-      case "ArrowLeft":
-        return { ...c, fi: f(c.fi - d) };
-      case "ArrowUp":
-        return { ...c, ti: t(c.ti + d) };
-      case "ArrowDown":
-        return { ...c, ti: t(c.ti - d) };
-      case "Home":
-        return { ...c, fi: 0 };
-      case "End":
-        return { ...c, fi: s.f.length - 1 };
-      default:
-        return null;
-    }
-  }
+  // A csend sávja a legfelső látható sor fölött áll: onnan egy lépés az első látható időpont
+  const from = c.ti < 0 ? b.t[0] - 1 : c.ti;
+  const t = (v: number) => (v < b.t[0] ? (hasSilence(s) ? -1 : b.t[0]) : Math.min(b.t[1], v));
+  const f = (v: number) => Math.max(b.f[0], Math.min(b.f[1], v));
   switch (key) {
     case "ArrowRight":
-      return { ...c, ti: t(c.ti + d) };
-    case "ArrowLeft":
-      return { ...c, ti: t(c.ti - d) };
-    case "ArrowUp":
       return { ...c, fi: f(c.fi + d) };
-    case "ArrowDown":
+    case "ArrowLeft":
       return { ...c, fi: f(c.fi - d) };
+    case "ArrowDown":
+      return { ...c, ti: t(from + d) };
+    case "ArrowUp":
+      return { ...c, ti: t(from - d) };
     case "Home":
-      return { ...c, ti: minT };
+      return { ...c, fi: b.f[0] };
     case "End":
-      return { ...c, ti: s.t_ms.length - 1 };
+      return { ...c, fi: b.f[1] };
     default:
       return null;
   }

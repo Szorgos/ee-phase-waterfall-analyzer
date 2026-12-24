@@ -35,6 +35,7 @@ import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
 import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { ResultPage } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
+import { blockedKey } from "@/views/measure/requestState";
 import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
@@ -438,8 +439,8 @@ function ViewBody({
     );
   }
 
-  if (view === "spectrogram") return <SpectrogramView model={model} state={state} t={t} />;
-  if (view === "noise") return <NoiseRingView model={model} state={state} t={t} />;
+  if (view === "spectrogram") return <SpectrogramView />;
+  if (view === "noise") return <NoiseRingView />;
   if (view === "etc") return <EtcMulti model={model} results={results} state={state} stem={stem} wheelZoom={wheelZoom} t={t} />;
 
   const first = results[0];
@@ -724,16 +725,7 @@ function AnalysisStage() {
   const lastAt = Math.max(0, ...entries.map((e) => e?.at ?? 0));
 
   // Mi akadályozza a nézetet? (a szöveg a tényleges okot mondja)
-  let blocked: string | null = null;
-  if (view !== "response" && total === 0)
-    blocked = !model.anyIr
-      ? loadedFromFile
-        ? "room.an.noIrLoaded"
-        : "room.an.noIr"
-      : MULTI_POINT[view]
-        ? "meas.noVisible"
-        : "room.an.noIr";
-  else if (view !== "response" && !connected && !anyResult) blocked = "room.an.offline";
+  const blocked = view === "response" ? null : blockedKey(model, MULTI_POINT[view], loadedFromFile);
 
   const retry = () => retryFailed(model);
   const firstErr = errors[0]?.error ?? null;

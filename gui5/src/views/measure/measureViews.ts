@@ -7,7 +7,7 @@ import {
   type PhaseCurve,
 } from "@/dsp/roomAnalysis";
 import { EXCESS_COMMON_CAP } from "@/dsp/excessCommon";
-import { DECAY_BANDS, ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP, type DecayBandId } from "@/dsp/noiseRing";
+import { DECAY_BANDS, ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP, type DecayBand, type DecayBandId } from "@/dsp/noiseRing";
 import type { AnalysisBands, AnalysisKind, MeasurementIrChannel, MeasurementPointSummary } from "@/ws/protocol";
 
 /**
@@ -119,8 +119,8 @@ export interface ViewParams {
   windowMs: number;
   cycles: number;
   bands: AnalysisBands;
-  /** A Spektrogram nézet sávja (a két gyorsgomb); nélküle a teljes. */
-  specBand?: DecayBandId;
+  /** A Spektrogram beállított tartományához tartozó kérés; nélküle a teljes sáv. */
+  spec?: { band: DecayBand; rangeMs: number };
   /** A Vízesés sávja. */
   csdBand?: DecayBandId;
 }
@@ -136,7 +136,7 @@ export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions 
   if (view === "fdw") return { cycles: p.cycles };
   if (view === "phase" || view === "group_delay") return { windowMs: p.windowMs };
   if (view === "csd") return { band: DECAY_BANDS[p.csdBand ?? "full"] };
-  if (view === "spectrogram") return { band: DECAY_BANDS[p.specBand ?? "full"] };
+  if (view === "spectrogram") return p.spec ?? { band: DECAY_BANDS.full };
   return {};
 }
 

@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
-import type { ChartState } from "@/components/chart/MeasureChart";
 import { decayTimeText, hzText, isMains, levelText, noiseHzText, ROOM_SPECTROGRAM_CAP } from "@/dsp/noiseRing";
 import { useAppStore } from "@/store/appStore";
 import type { AnalysisResonancesResult, RoomResonance, RoomSteadyNoise } from "@/ws/protocol";
 import { useMeasureStore } from "@/views/measure/measureStore";
-import { requestState } from "@/views/measure/requestState";
+import { requestState, useOuterState } from "@/views/measure/requestState";
 import { SpectrogramPlot } from "@/views/measure/SpectrogramPlot";
-import type { MeasureModel, T } from "@/views/measure/useMeasureModel";
+import { isViewAvailable } from "@/views/measure/measureViews";
+import { useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
+import { useMeasureModel, useT, type T } from "@/views/measure/useMeasureModel";
 
 const CELL = "px-2 py-1 text-right font-mono tabular-nums whitespace-nowrap";
 const HEAD = "px-2 py-1 font-normal align-bottom";
@@ -83,9 +84,14 @@ function NoiseRow({ n, lang, t }: { n: RoomSteadyNoise; lang: string; t: T }) {
 /**
  * „Zaj vagy zengés” (a motor `room_resonances` képességével): fent a szoba zengései és az állandó zajok listája, alatta
  * egy mondat a teendőről, és ha a motor tudja (`room_spectrogram`), az idő–frekvencia kép. Bizonytalan zengésnél a
- * lecsengési idő helyén szó áll, nem szám. A kérést a Mérés nézet automatikus elemzése küldi, csak a nyitott nézethez.
+ * lecsengési idő helyén szó áll, nem szám. Önálló összetevő: a kijelölt pontot a Mérés nézet tárolójából veszi, az adatát maga
+ * kéri, ezért bármelyik oldalra betehető. Ha a motor nem tudja, nem rajzol semmit.
  */
-export function NoiseRingView({ model, state, t }: { model: MeasureModel; state: ChartState; t: T }) {
+export function NoiseRingView() {
+  const t = useT();
+  const model = useMeasureModel("noise");
+  useAutoAnalysis(model);
+  const state = useOuterState(model, t);
   const lang = useAppStore((s) => s.lang);
   const scale = useMeasureStore((m) => m.heatScale);
   const list = requestState(model, "resonances", state, t);
@@ -94,6 +100,7 @@ export function NoiseRingView({ model, state, t }: { model: MeasureModel; state:
   const spectrogram = spec.entry?.result?.kind === "spectrogram" ? spec.entry.result : null;
   const ls = list.state;
 
+  if (!isViewAvailable("noise", model.caps)) return null;
   return (
     <div className="flex flex-col gap-2 flex-1 min-h-0 overflow-auto" data-testid="noise-view">
       {res && ls.kind !== "blocked" ? (

@@ -28,11 +28,14 @@ export interface AnalysisOptions {
   cycles?: number;
   /** Spektrogram és vízesés: a kért frekvenciasáv; nélküle a fajta alapkérése megy */
   band?: DecayBand;
+  /** Spektrogram: a kért idő a hang megérkezésétől (ms); csak sávval együtt */
+  rangeMs?: number;
 }
 
 /**
  * Egy elemzés azonosítója a tárolóban: `<pont>:<csatorna>:<fajta>` (utózengésnél `acoustics-octave|third`,
- * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`, sávra kért spektrogramnál és vízesésnél `<fajta>-b<alsó>-<felső>`).
+ * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`, sávra kért spektrogramnál és vízesésnél `<fajta>-b<alsó>-<felső>`, a
+ * spektrogramnál a kért idővel: `…-t<ms>`).
  */
 export function analysisKey(
   pointId: number,
@@ -45,7 +48,7 @@ export function analysisKey(
   if (kind === "acoustics") part = `acoustics-${bands}`;
   else if (isPhaseKind(kind)) part = `${kind}-w${opts.windowMs ?? 0}`;
   else if (kind === "fdw") part = `fdw-c${opts.cycles ?? FDW_DEFAULT_CYCLES}`;
-  else if ((kind === "spectrogram" || kind === "csd") && opts.band) part = `${kind}-b${opts.band.fMin}-${opts.band.fMax}`;
+  else if ((kind === "spectrogram" || kind === "csd") && opts.band) part = `${kind}-b${opts.band.fMin}-${opts.band.fMax}${opts.rangeMs ? `-t${opts.rangeMs}` : ""}`;
   return `${pointId}:${channel}:${part}`;
 }
 

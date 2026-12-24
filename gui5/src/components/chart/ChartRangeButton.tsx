@@ -137,7 +137,7 @@ export function ChartRangeButton({
     for (const axis of ["x", "y", "t"] as const) if (ranges[axis]) next = withAxisRange(axes, next, axis, ranges[axis]);
     if (next) setZoom(chartId, next);
   };
-  const presets = axes.kind === "logFreq" && isWideBand(axes.domain!);
+  const presets = !axes.xFixed && axes.kind === "logFreq" && isWideBand(axes.domain!);
   const btn = "aq-btn aq-chart-range-btn";
   return (
     <Popover.Root>
@@ -151,7 +151,9 @@ export function ChartRangeButton({
             aria-label={t("chart.range.title")}
             data-testid={`${testId}-range-panel`}
           >
-            <AxisFields axes={axes} axis="x" range={view.x} title={xTitle} onChange={(x) => set({ x })} t={t} testId={testId} />
+            {!axes.xFixed && (
+              <AxisFields axes={axes} axis="x" range={view.x} title={xTitle} onChange={(x) => set({ x })} t={t} testId={testId} />
+            )}
             {!axes.yFixed && (
               <AxisFields axes={axes} axis="y" range={view.y} title={yTitle} onChange={(y) => set({ y })} t={t} testId={testId} />
             )}

@@ -1,4 +1,6 @@
 import { useCallback } from "react";
+import { useChartView } from "@/components/chart/ChartRangeButton";
+import type { Range } from "@/components/chart/chartRange";
 import { translate } from "@/i18n";
 import type { RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import { useAppStore } from "@/store/appStore";
@@ -16,6 +18,7 @@ import {
   type ViewParams,
   type ViewRequest,
 } from "@/views/measure/measureViews";
+import { SPECTROGRAM_CHART_ID, spectrogramAsk, spectrogramAxes, windowOfView } from "@/views/measure/spectrogramRange";
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -64,15 +67,20 @@ export interface MeasureModel {
   anyIr: boolean;
 }
 
-/** A Mérés nézet közös, származtatott állapota (eszköztár, színpad, inspektor és az automatikus elemzés). */
-export function useMeasureModel(): MeasureModel {
+/**
+ * A Mérés nézet közös, származtatott állapota (eszköztár, színpad, inspektor és az automatikus elemzés). `only`: egy önálló nézet
+ * saját modellje, függetlenül attól, mi látszik a színpadon; `specX`: a Spektrogram frekvenciatartománya, ha azt a fölötte álló
+ * grafikon adja.
+ */
+export function useMeasureModel(only?: MeasureViewId, specX?: Range): MeasureModel {
   const t = useT();
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   const caps = useDspStore((s) => s.caps);
   const room = useToolsStore((s) => s.room);
   const m = useMeasureStore();
 
-  const view = resolveView(m.view, caps);
+  const view = only ?? resolveView(m.view, caps);
+  const specView = useChartView(SPECTROGRAM_CHART_ID, spectrogramAxes(specX));
   const points = room.points;
   const channels = channelsFor(room.result?.channel);
   const channel = m.channel && channels.includes(m.channel) ? m.channel : channels[0]!;
@@ -89,7 +97,7 @@ export function useMeasureModel(): MeasureModel {
     windowMs: m.windowMs,
     cycles: m.cycles,
     bands: m.bands,
-    specBand: m.specBand,
+    spec: spectrogramAsk(windowOfView(specView)),
     csdBand: m.csdBand,
   };
   const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params, caps) : [];

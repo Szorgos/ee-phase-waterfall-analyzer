@@ -196,10 +196,10 @@ describe("Szín", () => {
     deliver(DENSE);
     const g = grads();
     expect(g).toHaveLength(120);
-    const lut = heatColors("multi", { bg: DARK["--surface-0"], strong: DARK["--ink"], series: [DARK["--series-1"]] }, 24);
+    const lut = (scale: "tea" | "multi") => heatColors(scale, { bg: DARK["--surface-0"] }, 24);
     for (const x of g) {
       expect(x.y0).toBeGreaterThan(x.y1);
-      expect(x.stops.map((s) => s[1])).toEqual(lut);
+      expect(x.stops.map((s) => s[1])).toEqual(lut("tea"));
     }
     // a szeletek vonala ritkítva: nem sötétíti be a felületet
     const lines = ops.filter((o) => o.op === "stroke" && o.n === 240).length;
@@ -208,6 +208,13 @@ describe("Szín", () => {
     // felsorolás nincs, de a kurzorsor és az eszközök megvannak
     expect(q("room-csd-canvas-legend-s0")).toBeNull();
     for (const id of ["cursor-x", "table-toggle", "export", "image"]) expect(q(`room-csd-canvas-${id}`), id).not.toBeNull();
+    // ugyanaz a két skála választható, mint a spektrogramon; „Szín: idő” mellett nincs szerepe, ezért nem is látszik
+    ops = [];
+    click(q("heat-scale-multi"));
+    expect(readMeasurePrefs().heatScale).toBe("multi");
+    expect(grads()[0]!.stops.map((s) => s[1])).toEqual(lut("multi"));
+    click(q("csd-color-time"));
+    expect(q("heat-scale-tea")).toBeNull();
   });
 
   it("„Szín: idő”: a korábbi sárga → piros → kék vonalak, háttérszínű takarással és jelmagyarázattal", () => {

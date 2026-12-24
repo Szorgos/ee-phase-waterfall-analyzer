@@ -8,9 +8,13 @@ export const HEAT_SCALE_W = 54;
 /** A színskála mélysége: a legnagyobb értéktől (0 dB) ennyi fér bele; ami halkabb, a skála alsó színe. */
 export const HEAT_RANGE_DB = 60;
 
+/** A skála két vége (dB). */
+export type HeatRange = readonly [number, number];
+const HEAT_RANGE: HeatRange = [-HEAT_RANGE_DB, 0];
+
 /** Az érték helye a skálán: 0 = az alja, 1 = a legerősebb. */
-export function heatPosition(db: number): number {
-  return Math.max(0, Math.min(1, 1 + db / HEAT_RANGE_DB));
+export function heatPosition(db: number, [lo, hi]: HeatRange = HEAT_RANGE): number {
+  return Math.max(0, Math.min(1, (db - lo) / (hi - lo)));
 }
 
 export function heatColorAt(lut: readonly string[], db: number): string {
@@ -41,6 +45,34 @@ export function drawHeatScale(ctx: CanvasRenderingContext2D, lut: readonly strin
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   ctx.fillText("dB", x + w / 2, t - 5);
+  ctx.restore();
+}
+
+/**
+ * Fekvő színskála a kép fölött, a jobb szélhez (`right`) igazítva, a két végén a szinttel: „−60 dB ▬▬▬ 0 dB”. Így a jobb margó
+ * szabad marad, és a kép frekvenciatengelye egybeesik a fölötte álló görbéével.
+ */
+export function drawHeatScaleRow(ctx: CanvasRenderingContext2D, lut: readonly string[], c: ChartColors, right: number, y: number, [lo, hi]: HeatRange = HEAT_RANGE) {
+  const text = (db: number) => `${Math.round(db * 10) / 10}`.replace("-", "−") + " dB";
+  const w = 96;
+  const h = 8;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([]);
+  ctx.font = "10px monospace";
+  ctx.fillStyle = c.text;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text(hi), right, y);
+  const x = right - ctx.measureText(text(hi)).width - 6 - w;
+  ctx.fillText(text(lo), x - 6, y);
+  lut.forEach((color, i) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.floor(x + (w * i) / lut.length), y - h / 2, Math.ceil(w / lut.length) + 1, h);
+  });
+  ctx.strokeStyle = c.grid;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(Math.floor(x) + 0.5, y - h / 2 - 0.5, w, h + 1);
   ctx.restore();
 }
 
@@ -82,6 +114,26 @@ export function outlinedPath(ctx: CanvasRenderingContext2D, c: ChartColors, widt
   ctx.restore();
 }
 
+/** Halk, szaggatott függőleges vonal: a szöveg és a háttér színe felváltva, ezért világos és sötét cellák fölött is látszik. */
+export function quietDash(ctx: CanvasRenderingContext2D, c: ChartColors, x: number, y0: number, y1: number) {
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.6;
+  ctx.setLineDash([3, 3]);
+  for (const [color, offset] of [
+    [c.strong, 0],
+    [c.bg, 3],
+  ] as const) {
+    ctx.strokeStyle = color;
+    ctx.lineDashOffset = offset;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x) + 0.5, y0);
+    ctx.lineTo(Math.round(x) + 0.5, y1);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Felirat a háttér színű mezőn (a cellák fölött is olvasható). A visszatérés: a mező bal és jobb széle. */
 export function labelChip(ctx: CanvasRenderingContext2D, c: ChartColors, text: string, x: number, y: number, align: "left" | "right" | "center"): [number, number] {
   ctx.save();
@@ -91,7 +143,11 @@ export function labelChip(ctx: CanvasRenderingContext2D, c: ChartColors, text: s
   const l = align === "left" ? x : align === "right" ? x - w : x - w / 2;
   ctx.globalAlpha = 0.85;
   ctx.fillStyle = c.bg;
-  ctx.fillRect(l, y - 7, w, 14);
+  if (typeof ctx.roundRect === "function") {
+    ctx.beginPath();
+    ctx.roundRect(l, y - 7, w, 14, 4);
+    ctx.fill();
+  } else ctx.fillRect(l, y - 7, w, 14);
   ctx.globalAlpha = 1;
   ctx.fillStyle = c.strong;
   ctx.textAlign = "left";
@@ -111,7 +167,8 @@ export function drawCells(
   ny: number,
   valueAt: (ix: number, iy: number) => number | null | undefined,
   lut: readonly string[],
-  rect: { x: number; y: number; w: number; h: number }
+  rect: { x: number; y: number; w: number; h: number },
+  range: HeatRange = HEAT_RANGE
 ) {
   if (nx < 1 || ny < 1) return;
   const off = document.createElement("canvas");
@@ -125,7 +182,7 @@ export function drawCells(
     for (let ix = 0; ix < nx; ix++) {
       const v = valueAt(ix, iy);
       if (typeof v !== "number" || !Number.isFinite(v)) continue;
-      const [r, g, b] = rgb[Math.round(heatPosition(v) * (rgb.length - 1))]!;
+      const [r, g, b] = rgb[Math.round(heatPosition(v, range) * (rgb.length - 1))]!;
       const p = ((ny - 1 - iy) * nx + ix) * 4;
       img.data[p] = r;
       img.data[p + 1] = g;

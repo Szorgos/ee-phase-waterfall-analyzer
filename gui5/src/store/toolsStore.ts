@@ -1206,6 +1206,21 @@ function restoreBurnModules(saved: Partial<Record<DspModuleId, boolean>>): void 
   }
 }
 
+/** Ennyi beállított tartomány spektrogramja marad meg (egy kép 30 000 cella); a „Mély” és a „Teljes” közti váltás így azonnali. */
+const SPECTROGRAM_KEEP = 6;
+
+/** A legrégebbi, sávra kért spektrogramok nélkül: az állítható tartomány miatt különben minden beállítás képe megmaradna. */
+function withoutOldSpectrograms(analysis: Record<string, RoomAnalysisEntry>, keep: string): Record<string, RoomAnalysisEntry> {
+  const old = Object.entries(analysis)
+    .filter(([k, e]) => k !== keep && k.includes(":spectrogram-b") && e.status !== "pending")
+    .sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0))
+    .slice(SPECTROGRAM_KEEP - 1);
+  if (old.length === 0) return analysis;
+  const next = { ...analysis };
+  for (const [k] of old) delete next[k];
+  return next;
+}
+
 export const useToolsStore = create<ToolsState>((set, get) => ({
   autoProfile: readAutoProfileStorage(),
   room: DEFAULT_ROOM,
@@ -2144,7 +2159,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       ...(kind === "acoustics" ? { bands } : {}),
       ...(isPhaseKind(kind) && (opts.windowMs ?? 0) > 0 ? { window_ms: opts.windowMs } : {}),
       ...(kind === "fdw" && opts.cycles !== undefined ? { cycles: opts.cycles } : {}),
-      ...(kind === "spectrogram" ? spectrogramRequest(opts.band) : {}),
+      ...(kind === "spectrogram" ? spectrogramRequest(opts.band, opts.rangeMs) : {}),
       ...(kind === "csd" ? csdRequest(opts.band) : {}),
     });
     if (!sent) {
@@ -2175,7 +2190,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         analysis: {
-          ...prev.room.analysis,
+          ...(kind === "spectrogram" && opts.band ? withoutOldSpectrograms(prev.room.analysis, key) : prev.room.analysis),
           [key]: { req, status: "pending", result: cur?.result ?? null, error: null, at: cur?.at },
         },
       },

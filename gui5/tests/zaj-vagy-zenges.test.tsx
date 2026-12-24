@@ -41,7 +41,6 @@ import {
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { heatColors } from "@/theme/heatRamp";
 import { viewRequests } from "@/views/measure/measureViews";
 import { click, enableView, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
 
@@ -186,8 +185,18 @@ describe("A két lista", () => {
       if (r.reliable) expect(m[i]![2]).toBe(`${r.t60_s!.toFixed(1).replace(".", ",")} s`);
       else expect(m[i]![2]).toBe("bizonytalan");
     });
-    expect(q("noise-advice")?.textContent).toContain("fotel");
-    expect(q("noise-advice")?.textContent).toContain("forrását");
+    const advice = q("noise-advice")!.textContent!;
+    for (const w of ["hangelnyelő", "korrekció", "forrását"]) expect(advice, w).toContain(w);
+  });
+
+  it("helyet nem javasolunk a hangfalnak vagy a fotelnek, a nézetben és a súgójában sem", () => {
+    const placement = /fotel|hangfal|áthelyez|arrébb|chair|speaker|\bmov(e|ing)\b/i;
+    for (const lang of ["hu", "en"]) {
+      const dict = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../i18n/gui", `${lang}.json`), "utf8")) as Record<string, string>;
+      const texts = Object.entries(dict).filter(([k]) => k.startsWith("noise.") || k === "meas.help.noise");
+      expect(texts.length).toBeGreaterThan(20);
+      for (const [k, v] of texts) expect(v, `${lang} ${k}`).not.toMatch(placement);
+    }
   });
 
   it("bizonytalan zengés: a motor száma nem jelenik meg, akkor sem, ha küld", () => {
@@ -259,17 +268,19 @@ describe("A kép", () => {
     expect(text()).toContain(hzText(SPEC.f[c.fi]!, "hu"));
   });
 
-  it("billentyűzet: idő és frekvencia; a bal szél a mérés előtti csend", () => {
+  it("billentyűzet: ← → frekvencia, ↓ ↑ idő; legfelül a mérés előtti csend", () => {
     open();
     const c = defaultCell(SPEC, RES);
-    key("ArrowRight");
+    key("ArrowDown");
     expect(text()).toContain(db(SPEC.db[c.ti + 1]![c.fi]!));
-    key("ArrowUp", true);
+    key("ArrowRight", true);
     expect(text()).toContain(db(SPEC.db[c.ti + 1]![c.fi + 10]!));
-    key("Home");
-    expect(text()).toBe(`Csend a mérés előtt · ${hzText(SPEC.f[c.fi + 10]!, "hu")} · ${db(SPEC.noise_db![c.fi + 10]!)}`);
-    key("End");
+    for (let i = 0; i < 13; i++) key("ArrowDown", true);
     expect(text()).toContain(`${Math.round(SPEC.t_ms[SPEC.t_ms.length - 1]!)} ms`);
+    for (let i = 0; i < 13; i++) key("ArrowUp", true);
+    expect(text()).toBe(`${hzText(SPEC.f[c.fi + 10]!, "hu")} · Csend a mérés előtt · ${db(SPEC.noise_db![c.fi + 10]!)}`);
+    key("End");
+    expect(text()).toContain(hzText(SPEC.f[SPEC.f.length - 1]!, "hu"));
     expect(q("room-spectrogram-wrap")?.getAttribute("data-locked")).toBe("true");
     key("Escape");
     expect(q("room-spectrogram-wrap")?.getAttribute("data-locked")).toBe("false");
@@ -281,17 +292,18 @@ describe("A kép", () => {
     expect(SPEC.db[0]![fi]).toBeNull();
     expect(SPEC.t_ms[0]!).toBeLessThan(0);
     key("Home");
-    key("ArrowRight");
-    for (let i = 0; i < 12; i++) key("ArrowDown", true);
+    for (let i = 0; i < 13; i++) key("ArrowUp", true);
+    key("ArrowDown");
     expect(text()).toContain("a hang előtt");
     expect(text()).toContain("nem dönthető el");
     expect(text()).not.toContain("dB");
   });
 
-  it("csend adata nélkül (régi mérés) a bal szél a kép első időpontja, és felirat szól róla", () => {
+  it("csend adata nélkül (régi mérés) a legfelső sor a kép első időpontja, és felirat szól róla", () => {
     const { noise_db: _n, ...old } = SPEC;
     open(old as AnalysisSpectrogramResult);
-    key("Home");
+    for (let i = 0; i < 13; i++) key("ArrowUp", true);
+    expect(q("room-spectrogram-wrap")?.getAttribute("data-cell")).toMatch(/^0,/);
     expect(text()).not.toContain("Csend");
     expect(q("room-spectrogram-note")?.textContent).toContain("nincs meg a mérés előtti csend");
   });
@@ -299,27 +311,6 @@ describe("A kép", () => {
   it("hibás méretű válaszból nem rajzol", () => {
     open({ ...SPEC, db: SPEC.db.slice(1) });
     expect(q("room-spectrogram")).toBeNull();
-  });
-
-  it("az egyszínű skála világossága végig egy irányba változik, sötét és világos témán is (szürkeárnyalatban is olvasható)", () => {
-    const lum = (h: string) => {
-      const n = parseInt(h.slice(1), 16);
-      return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
-    };
-    const css = fs.readFileSync(path.resolve(__dirname, "../src/styles/tokens.css"), "utf8");
-    const all = (name: string) => [...css.matchAll(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "gi"))].map((m) => m[1]!);
-    const bgs = all("--surface-0");
-    const inks = all("--ink");
-    const s1 = all("--series-1");
-    expect(bgs.length).toBeGreaterThanOrEqual(2);
-    expect(inks).toHaveLength(bgs.length);
-    for (let i = 0; i < bgs.length; i++) {
-      const dark = lum(bgs[i]!) < lum(inks[i]!);
-      const mid = s1.filter((c) => (dark ? lum(c) > 110 : lum(c) <= 130))[0] ?? s1[0]!;
-      const l = heatColors("mono", { bg: bgs[i]!, strong: inks[i]!, series: [mid] }).map(lum);
-      for (let k = 1; k < l.length; k++) expect(dark ? l[k]! - l[k - 1]! : l[k - 1]! - l[k]!, `${bgs[i]} ${k}`).toBeGreaterThan(-0.6);
-      expect(Math.abs(l[l.length - 1]! - l[0]!)).toBeGreaterThan(120);
-    }
   });
 });
 
@@ -390,8 +381,8 @@ describe("Számok és feliratok", () => {
     expect(nearestIndex([20, 40, 80], 56, true)).toBe(1);
     const last = { ti: SPEC.t_ms.length - 1, fi: SPEC.f.length - 1 };
     expect(stepCell(SPEC, last, "ArrowRight", true)).toEqual(last);
-    expect(stepCell(SPEC, last, "ArrowUp", false)).toEqual(last);
-    expect(stepCell(SPEC, { ti: -1, fi: 0 }, "ArrowLeft", false)).toEqual({ ti: -1, fi: 0 });
+    expect(stepCell(SPEC, last, "ArrowDown", false)).toEqual(last);
+    for (const k of ["ArrowLeft", "ArrowUp"]) expect(stepCell(SPEC, { ti: -1, fi: 0 }, k, false), k).toEqual({ ti: -1, fi: 0 });
     expect(stepCell(SPEC, last, "Tab", false)).toBeNull();
     expect(cellValue(SPEC, { ti: -1, fi: 3 })).toBe(SPEC.noise_db![3]);
   });

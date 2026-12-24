@@ -2,11 +2,12 @@ import type { ChartState } from "@/components/chart/MeasureChart";
 import { CsdPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { useAppStore } from "@/store/appStore";
 import { DecayBandButtons } from "@/views/measure/DecayBandButtons";
+import { HeatScaleButtons } from "@/views/measure/HeatScaleButtons";
 import { CSD_COLORS, useMeasureStore } from "@/views/measure/measureStore";
 import type { MeasureModel, T } from "@/views/measure/useMeasureModel";
 
 /**
- * Vízesés nézet: eszközsor (tartomány, „Szín: szint / idő”) és a kép egy kártyán. A motor annyi szeletet és frekvenciát ad,
+ * Vízesés nézet: eszközsor (tartomány, „Szín: szint / idő”, szintnél a skála) és a kép egy kártyán. A motor annyi szeletet és frekvenciát ad,
  * amennyit tud (a régebbi 30 × 200-at): a kép azt rajzolja, ami megjött.
  */
 export function WaterfallView({
@@ -39,6 +40,7 @@ export function WaterfallView({
               </button>
             ))}
           </div>
+          {m.csdColor === "level" && <HeatScaleButtons t={t} />}
         </div>
       </div>
       <CsdPlot

@@ -49,8 +49,6 @@ export interface MeasurePrefs {
   decayRef: DecayRef;
   /** A szoba kézzel beírt térfogata (m³); a beállított szobarajz ezt megelőzi. */
   roomVolume: number | null;
-  /** A Spektrogram sávja (Mély / Teljes). */
-  specBand: DecayBandId;
   /** „Hol a legerősebb” vonal a Spektrogramon. */
   specPeaks: boolean;
   /** A Vízesés sávja és színe. */
@@ -111,11 +109,10 @@ const DEFAULT_PREFS: MeasurePrefs = {
   commonBandHi: 500,
   decayRef: "home",
   roomVolume: null,
-  specBand: "full",
   specPeaks: true,
   csdBand: "full",
   csdColor: "level",
-  heatScale: "multi",
+  heatScale: "tea",
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -146,7 +143,6 @@ export function readMeasurePrefs(): MeasurePrefs {
         typeof o.roomVolume === "number" && o.roomVolume >= ROOM_VOLUME_M3[0] && o.roomVolume <= ROOM_VOLUME_M3[1]
           ? o.roomVolume
           : null,
-      specBand: Object.keys(DECAY_BANDS).includes(o.specBand as string) ? (o.specBand as DecayBandId) : DEFAULT_PREFS.specBand,
       specPeaks: bool(o.specPeaks, DEFAULT_PREFS.specPeaks),
       csdBand: Object.keys(DECAY_BANDS).includes(o.csdBand as string) ? (o.csdBand as DecayBandId) : DEFAULT_PREFS.csdBand,
       csdColor: o.csdColor === "time" ? "time" : "level",
@@ -174,7 +170,6 @@ function writePrefs(s: MeasurePrefs): void {
     commonBandHi: s.commonBandHi,
     decayRef: s.decayRef,
     roomVolume: s.roomVolume,
-    specBand: s.specBand,
     specPeaks: s.specPeaks,
     csdBand: s.csdBand,
     csdColor: s.csdColor,

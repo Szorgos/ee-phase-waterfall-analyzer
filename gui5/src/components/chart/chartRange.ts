@@ -26,6 +26,8 @@ export interface ChartAxes {
   yUnit: string;
   /** Rögzített értelmű függőleges tengely (±180°-os fázis): nem állítható. */
   yFixed?: boolean;
+  /** A frekvenciatartományt a fölötte álló grafikon adja (`domain`): itt nem állítható. */
+  xFixed?: boolean;
   /** Külön időtengely (ms), ha a grafikonnak van. */
   time?: Range;
 }
@@ -58,7 +60,11 @@ const same = (a: Range, b: Range) => a[0] === b[0] && a[1] === b[1];
 
 /** A látható tartományok a mentett állapotból. */
 export function resolveChartView(axes: ChartAxes, saved: ChartZoomState | undefined): ChartView {
-  const st = saved && axes.yFixed ? { ...saved, y: null, fullY: undefined } : saved;
+  const st = saved && {
+    ...saved,
+    ...(axes.yFixed ? { y: null, fullY: undefined } : {}),
+    ...(axes.xFixed ? { x: null, fullX: undefined } : {}),
+  };
   const fullX = axes.domain && union(axes.domain, st?.fullX);
   const fullY = union(axes.yRange, st?.fullY);
   const z = resolveChartZoom(fullX, fullY, st, axes.kind);
@@ -84,7 +90,7 @@ export function resolveChartView(axes: ChartAxes, saved: ChartZoomState | undefi
 export function axisLimits(axes: ChartAxes, axis: RangeAxis): Range | null {
   if (axis === "t") return axes.time ?? null;
   if (axis === "x") {
-    if (!axes.domain) return null;
+    if (!axes.domain || axes.xFixed) return null;
     // A csak mély hangokra számolt grafikonon (pl. szobarajz) a sávon kívül nincs mit mutatni
     return axes.kind === "logFreq" && isWideBand(axes.domain)
       ? union(axes.domain, [RANGE_BASS_HZ[0], RANGE_FULL_HZ[1]])

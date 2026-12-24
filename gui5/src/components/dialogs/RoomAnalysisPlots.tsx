@@ -209,7 +209,7 @@ export function CsdPlot({
   seriesLabel,
   colorIndex,
   colorBy = "time",
-  scale = "multi",
+  scale = "tea",
   lang = "hu",
   state,
   exportName,
