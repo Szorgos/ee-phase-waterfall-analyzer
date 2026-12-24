@@ -158,6 +158,11 @@ export function ConvolverPanel() {
             {t("cv.missingFiles", { files: irMissingId })}
           </div>
         )}
+        {ir?.failed && (
+          <div data-testid="cv-build-failed" role="alert" className="text-[11px] text-warn-text rounded-sm border border-border bg-surface-2 px-2 py-1.5">
+            {t("cv.buildFailed")}
+          </div>
+        )}
       </div>
 
       {/* 6 Convolver paraméter */}

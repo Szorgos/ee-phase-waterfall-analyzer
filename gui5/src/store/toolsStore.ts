@@ -81,6 +81,13 @@ import {
   withoutPhoneCorrection,
 } from "@/dsp/storedMeasurement";
 import { clearRoomFilters, loadRoomFilters, pointsFromMeasurement, saveRoomFilters } from "@/store/roomFiltersPersist";
+import {
+  deleteIrIfUnused,
+  NEUTRAL_CONVOLVER,
+  switchConvolver,
+  takeConvolver,
+  type ConvolverSnapshot,
+} from "@/store/roomConvolver";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
@@ -125,6 +132,17 @@ export interface RoomPreApplySnapshot {
   delayR: number;
   invertL: boolean;
   invertR: boolean;
+  /** A Convolver az alkalmazás előtt (beállítás, szűrő, be volt-e kapcsolva); régebbi mentésben nincs. */
+  conv?: ConvolverSnapshot;
+}
+
+/** Részletes korrekció: a Convolverbe töltött, tárba mentett szűrőfájl. */
+export interface AppliedDetailed {
+  id: string;
+  name: string;
+  sr: number;
+  frames: number;
+  gainCostDb: number;
 }
 
 /**
@@ -380,6 +398,8 @@ export interface RoomCorrectionState {
   appliedBands: EqBandPayload[] | null;
   abOriginal: boolean;
   preApplySnapshot: RoomPreApplySnapshot | null;
+  /** Ha a Részletes korrekció az alkalmazott: a szűrőfájlja; `null`: az Egyszerű (EQ-szűrők) vagy semmi. */
+  appliedDetailed: AppliedDetailed | null;
 
   // U3: ellenőrző mérés és finomító kör
   /**
@@ -701,6 +721,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   appliedBands: null,
   abOriginal: false,
   preApplySnapshot: null,
+  appliedDetailed: null,
 
   verifyMode: false,
   verifyRunning: false,
@@ -742,7 +763,33 @@ function takeRoomSnapshot(limiterAutoOn: boolean): RoomPreApplySnapshot {
     delayR: dsp.outstage.delayR,
     invertL: dsp.outstage.invertL,
     invertR: dsp.outstage.invertR,
+    conv: takeConvolver(),
   };
+}
+
+/** A futó „Hallgasd meg” próba lezárása (detailedStore): mérés, alkalmazás és visszavonás előtt a próba előtti lánc áll vissza. */
+let endRoomTrial: () => Promise<void> | null = () => null;
+export function registerRoomTrialEnder(end: () => Promise<void> | null): void {
+  endRoomTrial = end;
+}
+/** `run` azonnal, vagy ha próba fut, a lánc teljes visszaállása után. `true`: halasztva. */
+function afterRoomTrial(run: () => void): boolean {
+  const ending = endRoomTrial();
+  if (!ending) return false;
+  void ending.then(run);
+  return true;
+}
+
+/** Részletes után: a Convolver a felhasználó beállítását és szűrőjét kapja vissza, utána a szűrőfájlunk törölhető. */
+function restoreUserConvolver(snap: RoomPreApplySnapshot, on: boolean, oursId: string): void {
+  const c = snap.conv;
+  if (!c) {
+    useDspStore.getState().setModuleEnabled("convolver", false);
+    return;
+  }
+  void switchConvolver({ params: c.params, irId: c.ir?.id ?? null, on, compare: c.compare, ours: false }).then(() =>
+    deleteIrIfUnused(oursId, [c.ir?.id])
+  );
 }
 
 /** A pillanatkép visszaírása a motorba (az alapkorrekció és a finomító körök visszavonása is ezt használja). */
@@ -992,6 +1039,8 @@ export interface ToolsState {
     filtersOff?: unknown
   ) => void;
   applyRoomCorrection: (preampDb: number) => void;
+  /** Részletes korrekció: a tárba mentett szűrőfájl a Convolverbe, semleges beállítással; a visszavonás mindent visszaad. */
+  applyRoomDetailed: (ir: AppliedDetailed) => Promise<boolean>;
   /**
    * U3: a finomító kör javaslatának alkalmazása (`refine_bands*` változatlanul, a mode / slope / width is). Az
    * előerősítés a motoré és a „Tartalék” képlet kisebbike (D3); a késleltetés és a polaritás a felhasználó mostani
@@ -1512,6 +1561,13 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       return;
     }
 
+    // Részletes korrekció: a két szűrőfájl mentése a detailedStore dolga (abból nem készül profil)
+    if (
+      (msg.type === "measurement_ir_saved" || msg.type === "measurement_error") &&
+      ["detailed", "simple"].includes(String((msg as { variant?: unknown }).variant ?? ""))
+    )
+      return;
+
     if (msg.type === "measurement_ir_saved") {
       const m = msg as MeasurementIrSavedMessage;
       const variant = m.variant === "min_phase" ? m.variant : undefined;
@@ -1624,6 +1680,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     ) {
       // Az elemzés hibája nem a mérés hibája: a mérés eredménye megmarad, a hiba az elemzés mellett jelenik meg.
       const m = msg as MeasurementErrorMessage;
+      if (m.step_id === "analysis_detailed_correction") return; // detailedStore
       const code = m.error || "ERROR";
       if (m.req) {
         const key = analysisReqs.get(m.req);
@@ -1865,6 +1922,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   },
 
   startLevelCheck: () => {
+    if (afterRoomTrial(() => get().startLevelCheck())) return;
     const r = get().room;
     sendEngineMessage({
       type: "start_level_check",
@@ -1884,6 +1942,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   },
 
   startMeasurement: (opts) => {
+    if (afterRoomTrial(() => get().startMeasurement(opts))) return;
     const r = get().room;
     const sum = opts?.sum === true;
     const verify = opts?.verify === true || sum;
@@ -2371,6 +2430,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     // Minden javasolt szűrő kikapcsolva: nincs mit alkalmazni (a javaslat nélküli eredmény útja változatlan)
     const counts = roomFilterCounts(r.result, r.eqMode, r.bandOff);
     if (counts.total > 0 && counts.on === 0) return;
+    if (afterRoomTrial(() => get().applyRoomCorrection(preampDb))) return;
     // Csak a bekapcsolt szűrők mennek a motornak
     const res = activeRoomResult(r.result, r.bandOff);
     const dsp = useDspStore.getState();
@@ -2425,6 +2485,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         bands: res.bands ?? [],
       });
     }
+    // A Részletes után a Convolver csak az új EQ életbe lépése után kapcsol ki: közben a nyers jel nem szólal meg
+    if (r.appliedDetailed) restoreUserConvolver(snapshot, false, r.appliedDetailed.id);
 
     const sentBands = (useSplit ? [...(res.bands_left ?? []), ...(res.bands_right ?? [])] : (res.bands ?? [])).map(
       measurementBandToEqPayload
@@ -2438,6 +2500,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         appliedBands: ch === "both" ? sentBands : [...(prev.room.appliedBands ?? []), ...sentBands],
         appliedBandOff: r.bandOff,
         abOriginal: false,
+        appliedDetailed: null,
         preApplySnapshot: snapshot,
         // Új alapkorrekció: a korábbi finomító körök visszavonási pontjai már nem erre a láncra vonatkoznak
         refineUndo: [],
@@ -2500,11 +2563,43 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   toggleRoomAbCompare: () => {
     const r = get().room;
     const nextOriginal = !r.abOriginal;
-    useDspStore.getState().setModuleCompare("eq", nextOriginal);
+    useDspStore.getState().setModuleCompare(r.appliedDetailed ? "conv" : "eq", nextOriginal);
     set((prev) => ({ room: { ...prev.room, abOriginal: nextOriginal } }));
   },
 
+  applyRoomDetailed: async (ir) => {
+    const r = get().room;
+    if (!r.result || seriesUsesPhoneMic(r.result)) return false; // K30
+    const before = r.preApplySnapshot ?? takeRoomSnapshot(false);
+    // Régebbi (Convolver nélküli) pillanatkép: a mostani Convolver a visszaállítandó, ha nem már a Részletes szól
+    const snapshot: RoomPreApplySnapshot = before.conv || r.appliedDetailed ? before : { ...before, conv: takeConvolver() };
+    const now = takeConvolver();
+    const eqOn = useDspStore.getState().modules.eq;
+    // Az „IR szélesség”, a „Száraz” és az automatikus szint elrontaná a korrekciót és a szintjét
+    const ok = await switchConvolver({ params: NEUTRAL_CONVOLVER, irId: ir.id, on: true, ours: true });
+    if (!ok) {
+      // A motor nem igazolta vissza a szűrőt: vissza az előző állapotra (ez is a halkabb úton megy)
+      await switchConvolver({ params: now.params, irId: now.ir?.id ?? null, on: now.on, eqOn, compare: now.compare, ours: false });
+      return false;
+    }
+    if (r.appliedDetailed && r.appliedDetailed.id !== ir.id) deleteIrIfUnused(r.appliedDetailed.id, [snapshot.conv?.ir?.id]);
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        applied: true,
+        appliedDetailed: ir,
+        appliedPreampDb: null,
+        abOriginal: false,
+        preApplySnapshot: snapshot,
+        refineUndo: [],
+        refineAppliedRound: null,
+      },
+    }));
+    return true;
+  },
+
   undoRoomCorrection: () => {
+    if (afterRoomTrial(() => get().undoRoomCorrection())) return;
     const r = get().room;
     // D4: előbb a legutóbbi finomító kör lép vissza (a kör előtti láncra), utána az alapkorrekció
     const top = r.refineUndo[r.refineUndo.length - 1];
@@ -2528,11 +2623,19 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
     const snap = r.preApplySnapshot;
     if (!snap) return;
-    restoreRoomSnapshot(snap, r.abOriginal);
+    // Az Egyszerű után a felhasználó Convolvere előbb kapcsol be, mint ahogy a szunnyadó EQ-jának sávjai visszakerülnek
+    if (!r.appliedDetailed && snap.conv?.on && !useDspStore.getState().modules.convolver) {
+      useDspStore.getState().setModuleEnabled("convolver", true);
+      if (snap.conv.compare) useDspStore.getState().setModuleCompare("conv", true);
+    }
+    // Előbb az EQ (a sávjai és a kapcsolója), utána a Convolver: így egyik lépés sem hangosabb a két végállapotnál
+    restoreRoomSnapshot(snap, r.abOriginal && !r.appliedDetailed);
+    if (r.appliedDetailed) restoreUserConvolver(snap, snap.conv?.on ?? false, r.appliedDetailed.id);
     set((prev) => ({
       room: {
         ...prev.room,
         applied: false,
+        appliedDetailed: null,
         appliedPreampDb: null,
         appliedBands: null,
         abOriginal: false,

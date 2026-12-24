@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
-import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
+import { detailedSelectable } from "@/dsp/detailedCorrection";
+import { saveCurrentRoomAsProfile, saveDetailedRoomAsProfile } from "@/dsp/importApply";
+import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
+import { fmtDb } from "@/views/measure/roomFormat";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { roomAppliedKey, useRoomPrimary } from "@/views/measure/roomPrimary";
 import { triggerTextDownload } from "@/dsp/presets";
@@ -134,6 +137,12 @@ export function CorrectionPanel({ t }: { t: T }) {
   const [saveProfileOpen, setSaveProfileOpen] = useState(false);
   const primary = useRoomPrimary();
   const setProfileSavedKey = useMeasureStore((s) => s.setProfileSavedKey);
+  // Részletes korrekció: a gombok a kiválasztott kártyáéi
+  const detailedChosen = useDetailedStore((s) => effectiveChoice(s, room)) === "detailed";
+  const detailedReady = useDetailedStore((s) => detailedSelectable(s.result) && !s.busy);
+  const detailedError = useDetailedStore((s) => (s.listening === null ? s.actionError : null));
+  const applyDetailed = useDetailedStore((s) => s.apply);
+  const appliedDetailed = room.applied ? room.appliedDetailed : null;
 
   const result = room.result;
   if (!result) return <p className="m-0 text-[12px] text-ink-muted">{t("meas.eqNoResult")}</p>;
@@ -181,7 +190,7 @@ export function CorrectionPanel({ t }: { t: T }) {
 
   return (
     <div className="flex flex-col gap-3 text-[12px]" data-testid="meas-eq">
-      {hasSplitOption && (
+      {hasSplitOption && !detailedChosen && (
         <div className="flex flex-col gap-1.5">
           <span className="text-ink-muted" data-testid="room-mode-label">
             {t("rw.modeLabel")}
@@ -279,7 +288,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             data-testid="room-treble-slider"
           />
         </label>
-        <label className="flex flex-col gap-1">
+        {!detailedChosen && <label className="flex flex-col gap-1">
           <span className="flex justify-between">
             <span className="text-ink-muted">{t("rw.headroom")}</span>
             <span className="font-mono tabular-nums">{room.headroomDb.toFixed(1)} dB</span>
@@ -294,10 +303,10 @@ export function CorrectionPanel({ t }: { t: T }) {
             onChange={(e) => updateRoomTune({ headroomDb: Number(e.target.value) }, false)}
             data-testid="room-headroom-slider"
           />
-        </label>
+        </label>}
       </div>
 
-      {!phoneSeries && (
+      {!phoneSeries && !detailedChosen && (
         <SuggestedFilters
           t={t}
           lang={lang}
@@ -318,9 +327,14 @@ export function CorrectionPanel({ t }: { t: T }) {
           role={allOff || phoneKey ? "status" : undefined}
           data-testid="room-apply-help"
         >
-          {t(phoneKey ?? (allOff ? "rw.filtersAllOff" : "rw.applyHelp"))}
+          {t(phoneKey ?? (detailedChosen ? "rw.det.help" : allOff ? "rw.filtersAllOff" : "rw.applyHelp"))}
         </p>
-        {losesOwnBands && !allOff && !phoneSeries && (
+        {detailedChosen && detailedError && (
+          <p className="m-0 text-[11px] text-warn" role="alert" data-testid="room-detailed-error">
+            {t(`res.listen.err.${detailedError}`)}
+          </p>
+        )}
+        {losesOwnBands && !allOff && !phoneSeries && !detailedChosen && (
           <div
             className="flex items-center gap-2 p-2 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
             role="status"
@@ -334,13 +348,13 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className={`aq-btn ${primary === "apply" ? "aq-btn-primary" : ""} h-[30px] text-[12px]`}
-            disabled={allOff || phoneSeries}
+            disabled={phoneSeries || (detailedChosen ? !detailedReady : allOff)}
             aria-describedby="room-apply-help"
-            onClick={() => applyRoomCorrection(computedPreampDb)}
+            onClick={() => (detailedChosen ? void applyDetailed() : applyRoomCorrection(computedPreampDb))}
             data-testid="btn-room-apply"
           >
             <CheckCircle2 size={13} aria-hidden="true" />
-            <span>{t("room.applyBtn")}</span>
+            <span>{t(detailedChosen ? "rw.det.applyBtn" : "room.applyBtn")}</span>
           </button>
           {/* G4-1b: az eredeti / korrigált váltás egy helyen van, az Eredmény oldalon a grafikonok alatt (RoomListenBar) */}
           <button
@@ -370,7 +384,9 @@ export function CorrectionPanel({ t }: { t: T }) {
         {room.applied && (
           <div className="rounded-sm border border-ok/60 bg-ok/15 p-2 text-ink flex flex-col gap-1" role="status">
             <span>
-              {(room.appliedPreampDb ?? 0) === 0
+              {appliedDetailed
+                ? t("rw.det.applied", { db: fmtDb(appliedDetailed.gainCostDb, lang) })
+                : (room.appliedPreampDb ?? 0) === 0
                 ? t("rw.appliedCutOnly")
                 : t("rw.appliedWithPreamp", { preamp: (room.appliedPreampDb ?? 0).toFixed(1) })}
             </span>
@@ -384,7 +400,11 @@ export function CorrectionPanel({ t }: { t: T }) {
       <div className="flex flex-col gap-1.5 border-t border-border pt-2" data-testid="room-verify-entry">
         {verifyCap ? (
           <>
-            {!eqOn ? (
+            {appliedDetailed ? (
+              <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-detailed">
+                {t("verify.detailedNoRefine")}
+              </p>
+            ) : !eqOn ? (
               <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-eq-off">
                 {t("verify.eqOff")}
               </p>
@@ -498,7 +518,7 @@ export function CorrectionPanel({ t }: { t: T }) {
         initialValue={t("rw.defaultProfileName")}
         confirmLabel={t("lib.save")}
         onSubmit={(name) => {
-          const saved = saveCurrentRoomAsProfile(name);
+          const saved = appliedDetailed ? saveDetailedRoomAsProfile(name, appliedDetailed) : saveCurrentRoomAsProfile(name);
           setProfileSavedKey(roomAppliedKey(useToolsStore.getState().room));
           showToast(t("lib.saved", { name: saved }), "ok");
         }}

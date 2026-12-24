@@ -579,6 +579,22 @@ export async function importSingleIrPreset(file: File): Promise<{ ok: boolean; d
   return { ok: true, name };
 }
 
+/** A Részletes korrekció mentése profilként: a tárban lévő szűrőfájl (`"ir"` profil), a mérés szobai céljával. */
+export function saveDetailedRoomAsProfile(profileName: string, ir: { id: string; name: string; sr: number; frames: number }): string {
+  flushPendingPresetEdits(); // a mentés után az IR-profil az aktív
+  const room = readRoomMeasurementSnapshot();
+  const target = room?.result ? roomMeasurementTarget(room) : null;
+  const { savedName } = savePresetDocEntry(profileName, {
+    kind: "ir",
+    bands: [],
+    preamp: 0,
+    eqMode: useDspStore.getState().eqMode,
+    ...(target ? { target } : {}),
+    ir: { id: ir.id, name: ir.name, sr: ir.sr, ch: 2, frames: ir.frames },
+  });
+  return savedName;
+}
+
 /** Szobakorrekció eredményének mentése `"room"` profilként (F-067, L21206–21212) */
 export function saveCurrentRoomAsProfile(profileName: string): string {
   const dsp = useDspStore.getState();

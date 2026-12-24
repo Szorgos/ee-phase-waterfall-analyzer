@@ -13,6 +13,7 @@ import { bandsSignature } from "@/dsp/presets";
 import { useDspStore } from "@/store/dspStore";
 import {
   useToolsStore,
+  type AppliedDetailed,
   type RoomCorrectionState,
   type RoomEqMode,
   type RoomPreApplySnapshot,
@@ -38,6 +39,8 @@ interface SavedRoomApplied {
   refineUndo: RoomRefineUndoEntry[];
   refineAppliedRound: number | null;
   eqMode: RoomEqMode;
+  /** Részletes korrekció: a Convolverbe töltött szűrőfájl; ekkor ez az ujjlenyomat, nem az EQ. */
+  detailed?: AppliedDetailed | null;
   /** Az alkalmazott korrekció sávjai; régebbi mentésben nincs. */
   appliedBands?: EqBandPayload[] | null;
 }
@@ -50,6 +53,15 @@ export function chainFingerprint(d: ChainLike): string {
     d.eqSplit ? bandsSignature(d.bandsR) : "",
     d.preamp.toFixed(2),
   ].join("|");
+}
+
+/** A Részletes korrekció él-e a motorban: a Convolver be van kapcsolva, és ez a szűrő van benne. */
+export function detailedIsLive(
+  d: { modules: { convolver: boolean }; ir: { id?: string; name: string } | null },
+  applied: AppliedDetailed
+): boolean {
+  if (!d.modules.convolver || !d.ir) return false;
+  return d.ir.id ? d.ir.id === applied.id : d.ir.name === applied.name;
 }
 
 function isSnapshot(x: unknown): x is RoomPreApplySnapshot {
@@ -98,7 +110,8 @@ function savedFrom(room: RoomCorrectionState, chain: ChainLike): SavedRoomApplie
   if (!room.applied || (room.preApplySnapshot === null && room.refineUndo.length === 0)) return null;
   return {
     v: 1,
-    chain: chainFingerprint(chain),
+    chain: room.appliedDetailed ? `IR|${room.appliedDetailed.id}` : chainFingerprint(chain),
+    detailed: room.appliedDetailed,
     appliedPreampDb: room.appliedPreampDb,
     preApplySnapshot: room.preApplySnapshot,
     refineUndo: room.refineUndo,
@@ -130,11 +143,14 @@ export function restoreRoomAppliedIfChainMatches(): boolean {
   const room = useToolsStore.getState().room;
   let restored = false;
   // Ha a munkamenetben már alkalmaztak (pl. a `state` előtt), az az érvényes, nem a tárolt
-  if (saved && !room.applied && saved.chain === chainFingerprint(useDspStore.getState())) {
+  const dsp = useDspStore.getState();
+  const matches = saved && (saved.detailed ? detailedIsLive(dsp, saved.detailed) : saved.chain === chainFingerprint(dsp));
+  if (saved && !room.applied && matches) {
     useToolsStore.setState((prev) => ({
       room: {
         ...prev.room,
         applied: true,
+        appliedDetailed: saved.detailed ?? null,
         appliedPreampDb: saved.appliedPreampDb,
         abOriginal: false,
         preApplySnapshot: saved.preApplySnapshot,
@@ -160,6 +176,7 @@ export function startRoomAppliedPersistence(): () => void {
     if (
       prevRoom &&
       prevRoom.applied === r.applied &&
+      prevRoom.appliedDetailed === r.appliedDetailed &&
       prevRoom.appliedPreampDb === r.appliedPreampDb &&
       prevRoom.preApplySnapshot === r.preApplySnapshot &&
       prevRoom.refineUndo === r.refineUndo &&
