@@ -2932,3 +2932,71 @@ button.aq-res-step-btn:disabled {
   font-variant-numeric: tabular-nums;
   color: var(--color-ink);
 }
+
+/* G4-1c: az Eredmény oldal fő száma fent, és a két grafikon közös sora */
+.aq-res-top {
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 10px 28px;
+}
+.aq-res-top .aq-seg {
+  margin-inline-start: auto;
+}
+.aq-res-top .aq-res-dev-num {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.aq-res-cost {
+  flex: 1 1 260px;
+  max-width: 520px;
+}
+.aq-res-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 11px;
+  color: var(--color-ink-muted);
+}
+.aq-res-cursor {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--color-ink);
+}
+.aq-res-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  flex: 1 1 auto;
+}
+.aq-res-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.aq-res-legend-item input {
+  accent-color: var(--color-accent);
+}
+.aq-res-swatch {
+  width: 22px;
+  border-top: 2px solid currentColor;
+}
+.aq-res-swatch[data-kind="corrected"] {
+  border-top-style: dotted;
+}
+.aq-res-swatch[data-kind="target"] {
+  border-top-style: dashed;
+}
+.aq-res-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.aq-btn.aq-res-tool-btn {
+  height: 24px;
+  padding-inline: 8px;
+  font-size: 11px;
+}

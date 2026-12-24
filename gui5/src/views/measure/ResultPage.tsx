@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronRight, Ear, SlidersHorizontal } from "lucide-react";
 import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
-import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
+import { buildExportText, formatX, type ChartSeries, type YAxisSpec } from "@/components/chart/chartModel";
+import { isSeriesHidden, useChartPrefs } from "@/components/chart/chartPrefs";
 import { hasRoomVerifyCurve } from "@/components/dialogs/RoomCurveCanvas";
 import {
   activeRoomResult,
@@ -9,6 +10,7 @@ import {
   computeRoomPreampDb,
   roomFilterCounts,
 } from "@/dsp/roomMath";
+import { triggerTextDownload } from "@/dsp/presets";
 import { buildRoomResultView, resultSides, sideDeviation, type ResultSide, type RoomResultView } from "@/dsp/roomResultView";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
@@ -24,6 +26,11 @@ const COLOR: Record<"left" | "right" | "target", { colorIndex: number; paint: Se
   right: { colorIndex: 1, paint: { token: CHANNEL_TOKENS.right } },
   target: { colorIndex: 5, paint: { token: CHANNEL_TOKENS.target } },
 };
+
+/** A két grafikon azonosítója (a rejtett görbék és a táblázat-nézet ezen a néven tárolódik). */
+const CHART_ID = { before: "res-before-canvas", after: "res-after-canvas" } as const;
+const tokenOf = (seriesId: string): string =>
+  seriesId === "target" ? CHANNEL_TOKENS.target : seriesId.endsWith("-r") ? CHANNEL_TOKENS.right : CHANNEL_TOKENS.left;
 
 type StepId = "mic" | "level" | "measure" | "correct" | "verify";
 const STEPS: readonly StepId[] = ["mic", "level", "measure", "correct", "verify"];
@@ -218,6 +225,13 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const setEqOpen = useMeasureStore((s) => s.setEqOpen);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
   const [side, setSide] = useState<ResultSide>("both");
+  // G4-1c: a két grafikonnak egy közös kurzora, eszközsora és jelmagyarázata van
+  const [cursor, setCursor] = useState(1000);
+  const [imageAsk, setImageAsk] = useState({ before: 0, after: 0 });
+  const hidden = useChartPrefs((s) => s.hidden);
+  const tables = useChartPrefs((s) => s.table);
+  const setTable = useChartPrefs((s) => s.setTable);
+  const toggleHidden = useChartPrefs((s) => s.toggleHidden);
 
   const result = room.result;
   const active = useMemo(() => (result ? activeRoomResult(result, room.bandOff) : null), [result, room.bandOff]);
@@ -242,15 +256,33 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const preampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
   const yAxis: YAxisSpec = { title: t("chart.axis.level"), unit: "dB", range, decimals: 1 };
   const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: [20, 20000] as [number, number] };
+  const series = { before: sideSeries(view, side, "before", t), after: sideSeries(view, side, "after", t) };
+  const target = series.before.find((s) => s.id === "target")!;
+  const own = (part: "before" | "after") => series[part].filter((s) => s.id !== "target");
+  const legendItems: Array<{ s: ChartSeries; charts: string[] }> = [
+    ...own("before").map((s) => ({ s, charts: [CHART_ID.before] })),
+    ...own("after").map((s) => ({ s, charts: [CHART_ID.after] })),
+    { s: target, charts: [CHART_ID.before, CHART_ID.after] },
+  ];
+  const tableOn = (tables[CHART_ID.before] ?? false) || (tables[CHART_ID.after] ?? false);
+  const exportBoth = () =>
+    triggerTextDownload(
+      "aqulify_room_before_after.txt",
+      buildExportText([...own("before"), ...own("after"), target], "logFreq", xAxis.title, yAxis.title, t("res.afterNote"))
+    );
   const chart = (part: "before" | "after") => (
     <div className="aq-res-chart" data-testid={`res-chart-${part}`}>
       <h3 className="aq-res-chart-title">{t(`res.${part}`)}</h3>
       <MeasureChart
-        testId={`res-${part}-canvas`}
+        testId={CHART_ID[part]}
         label={t(`res.${part}`)}
         xAxis={xAxis}
         yAxis={yAxis}
-        series={sideSeries(view, side, part, t)}
+        series={series[part]}
+        legend={false}
+        cursor={cursor}
+        onCursorChange={setCursor}
+        imageRequest={imageAsk[part]}
         exportName={`aqulify_room_${part}`}
         exportNote={part === "after" ? t("res.afterNote") : undefined}
         wheelZoom={wheelZoom}
@@ -264,6 +296,15 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
       <StepRow t={t} />
 
       <div className="aq-res-top">
+        {dev && (
+          <p className="aq-res-dev" data-testid="res-deviation">
+            <span className="aq-res-dev-label">{t("res.dev")}</span>
+            <span className="aq-res-dev-num">
+              {fmtDb(dev.before, lang)} dB <ChevronRight size={18} aria-hidden="true" /> <b>{fmtDb(dev.after, lang)} dB</b>
+            </span>
+            <span className="aq-res-hint">{t("res.devHint", { lo: Math.round(view.bandLo) })}</span>
+          </p>
+        )}
         <p className="aq-res-cost" data-testid="res-cost">
           <strong>{preampDb < -0.05 ? t("res.cost", { db: fmtDb(Math.abs(preampDb), lang) }) : t("res.costNone")}</strong>
           <span>{t(preampDb < -0.05 ? "res.costHint" : "res.costNoneHint")}</span>
@@ -289,6 +330,61 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         {chart("before")}
         {chart("after")}
       </div>
+      <div className="aq-res-tools" data-testid="res-tools">
+        <span className="aq-res-cursor" data-testid="res-cursor">
+          {t("chart.cursor", { x: formatX(cursor, "logFreq", lang) })}
+        </span>
+        <div className="aq-res-legend" role="group" aria-label={t("res.legend")} data-testid="res-legend">
+          {legendItems.map(({ s, charts }) => {
+            const off = charts.every((c) => isSeriesHidden(hidden, c, s.id));
+            return (
+              <label key={s.id} className="aq-res-legend-item">
+                <input
+                  type="checkbox"
+                  checked={!off}
+                  onChange={() => charts.forEach((c) => isSeriesHidden(hidden, c, s.id) === off && toggleHidden(c, s.id))}
+                  data-testid={`res-legend-${s.id}`}
+                />
+                <span
+                  className="aq-res-swatch"
+                  data-kind={s.kind}
+                  style={{ borderTopColor: `var(${tokenOf(s.id)})` }}
+                  aria-hidden="true"
+                />
+                <span>{s.label}</span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="aq-res-actions">
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost aq-res-tool-btn"
+            aria-pressed={tableOn}
+            onClick={() => {
+              setTable(CHART_ID.before, !tableOn);
+              setTable(CHART_ID.after, !tableOn);
+            }}
+            data-testid="btn-res-table"
+          >
+            {t("chart.table")}
+          </button>
+          <button type="button" className="aq-btn aq-btn-ghost aq-res-tool-btn" onClick={exportBoth} data-testid="btn-res-export">
+            {t("chart.export")}
+          </button>
+          {(["before", "after"] as const).map((part) => (
+            <button
+              key={part}
+              type="button"
+              className="aq-btn aq-btn-ghost aq-res-tool-btn"
+              onClick={() => setImageAsk((a) => ({ ...a, [part]: a[part] + 1 }))}
+              data-testid={`btn-res-image-${part}`}
+            >
+              {t("chart.image")}: {t(`res.${part}`)}
+            </button>
+          ))}
+        </div>
+      </div>
       {sides.length > 0 && side === "both" && (
         <p className="aq-res-hint" data-testid="res-both-legend">
           {t("res.bothLegend")}
@@ -304,15 +400,6 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
             {phoneSeries ? t("res.simple.phone") : t("res.simple.filters", { on: filters.on, total: filters.total })}
           </span>
         </div>
-        {dev && (
-          <p className="aq-res-dev" data-testid="res-deviation">
-            <span className="aq-res-dev-label">{t("res.dev")}</span>
-            <span className="aq-res-dev-num">
-              {fmtDb(dev.before, lang)} dB <ChevronRight size={14} aria-hidden="true" /> <b>{fmtDb(dev.after, lang)} dB</b>
-            </span>
-            <span className="aq-res-hint">{t("res.devHint", { lo: Math.round(view.bandLo) })}</span>
-          </p>
-        )}
         <button
           type="button"
           className="aq-btn aq-res-details-btn"

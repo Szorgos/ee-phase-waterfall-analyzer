@@ -38,6 +38,7 @@ import {
   engineIrCurveIfLive,
   holdIrForProfile,
   IR_CURVE_CAP,
+  IR_CURVE_REPLY_MS,
   IR_CURVE_SETTLE_MS,
   liveFilterResponse,
   useDspStore,
@@ -50,6 +51,8 @@ import { useMeasureStore } from "@/views/measure/measureStore";
 import { openMeasureView } from "@/views/measure/navigation";
 import { commonRange, fmtDb } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
+import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
+import { isSeriesHidden, useChartPrefs } from "@/components/chart/chartPrefs";
 import { click, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
 const INITIAL_TOOLS = useToolsStore.getState();
@@ -208,7 +211,37 @@ describe("G4-1: a Mérés oldalai", () => {
     expect(q("res-deviation")!.textContent).toContain("1,0 dB");
     expect(q("res-deviation")!.textContent).not.toBe(both);
     expect(q("res-simple-filters")!.textContent).toContain("szűrő bekapcsolva");
-    // A tizedesjel a felület nyelve szerinti: magyarul vessző, angolul pont
+    // G4-1c: a fő szám fent áll, a hangerő-ár mellett (nem a kártyában), és a két grafikonnak egy közös sora van
+    expect(q("res-deviation")!.closest(".aq-res-top")).not.toBeNull();
+    expect(q("res-card-simple")!.contains(q("res-deviation"))).toBe(false);
+    for (const part of ["before", "after"]) {
+      expect(q(`res-${part}-canvas-table-toggle`)).toBeNull();
+      expect(q(`res-${part}-canvas-export`)).toBeNull();
+      expect(q(`res-${part}-canvas-legend`)).toBeNull();
+    }
+    expect(container.querySelectorAll('[data-testid="res-tools"]').length).toBe(1);
+    expect(q("res-page")!.textContent).not.toContain("1/48");
+    expect(q("res-cursor")!.textContent).toContain("1,00 kHz");
+    // Közös jelmagyarázat: a görbe kapcsolója a saját grafikonjára hat, a célé mindkettőre
+    const hiddenNow = () => useChartPrefs.getState().hidden;
+    click(q("res-legend-target"));
+    expect(isSeriesHidden(hiddenNow(), "res-before-canvas", "target")).toBe(true);
+    expect(isSeriesHidden(hiddenNow(), "res-after-canvas", "target")).toBe(true);
+    click(q("res-legend-target"));
+    expect(isSeriesHidden(hiddenNow(), "res-after-canvas", "target")).toBe(false);
+    click(q("res-legend-after-r"));
+    expect(isSeriesHidden(hiddenNow(), "res-after-canvas", "after-r")).toBe(true);
+    expect(isSeriesHidden(hiddenNow(), "res-before-canvas", "before-r")).toBe(false);
+    click(q("res-legend-after-r"));
+    // Közös eszközsor: a Táblázat mindkét grafikont váltja, a Kép a megnevezett grafikon képablakát nyitja
+    click(q("btn-res-table"));
+    expect(q("res-before-canvas-table")).not.toBeNull();
+    expect(q("res-after-canvas-table")).not.toBeNull();
+    click(q("btn-res-table"));
+    expect(q("res-before-canvas-table")).toBeNull();
+    expect(q("btn-res-export")).not.toBeNull();
+    expect(q("btn-res-image-before")!.textContent).toBe("Kép: Előtte");
+    expect(q("btn-res-image-after")!.textContent).toBe("Kép: Utána (számított)");    // A tizedesjel a felület nyelve szerinti: magyarul vessző, angolul pont
     expect(fmtDb(4.25, "hu")).toBe("4,3");
     expect(fmtDb(4.25, "en")).toBe("4.3");
     act(() => useAppStore.setState({ lang: "en" }));
@@ -216,8 +249,23 @@ describe("G4-1: a Mérés oldalai", () => {
     expect(q("res-deviation")!.textContent).not.toContain("1,0 dB");
   });
 
-  it("a lépés gombja a mérés ablakának megfelelő lépését nyitja; kapcsolat nélkül le van tiltva, okkal", () => {
+  it("G4-1c: az elemző fülek csak az Elemzés oldalon látszanak", () => {
     load(lrResult());
+    act(() => useMeasureStore.setState({ page: "analysis" }));
+    act(() => root.render(<MeasureToolbar />));
+    expect(q("meas-groups") ?? q("meas-view-select")).not.toBeNull();
+    for (const page of ["result", "plan"] as const) {
+      act(() => useMeasureStore.setState({ page }));
+      expect(q("meas-groups")).toBeNull();
+      expect(q("meas-views")).toBeNull();
+      expect(q("meas-view-select")).toBeNull();
+      expect(q("meas-back")).not.toBeNull();
+    }
+    act(() => useMeasureStore.setState({ page: "analysis" }));
+    expect(q("meas-groups") ?? q("meas-view-select")).not.toBeNull();
+  });
+
+  it("a lépés gombja a mérés ablakának megfelelő lépését nyitja; kapcsolat nélkül le van tiltva, okkal", () => {    load(lrResult());
     act(() => useMeasureStore.setState({ page: "result" }));
     act(() => root.render(<MeasureStage />));
     click(q("btn-res-step-level"));
@@ -419,7 +467,22 @@ describe("G4-1: a motor szűrőgörbéje (ir_curve)", () => {
       act(() => useDspStore.setState({ preamp: -2 }));
       act(() => void vi.advanceTimersByTime(5000));
       expect(gets()).toBe(start + 3);
-    } finally {
+
+      // Időkorlát: ha az újrakérésre nem jön válasz, a jelölés „a görbe a korábbi beállításé” lesz; a válasz törli
+      act(() => useDspStore.setState({ convolver: { ...useDspStore.getState().convolver, irWidth: 50 } }));
+      act(() => void vi.advanceTimersByTime(IR_CURVE_SETTLE_MS + 10));
+      expect(gets()).toBe(start + 4);
+      expect(useDspStore.getState().irCurveStale).toBe(true);
+      expect(useDspStore.getState().irCurveOutdated).toBe(false);
+      act(() => void vi.advanceTimersByTime(IR_CURVE_REPLY_MS - 100));
+      expect(useDspStore.getState().irCurveOutdated).toBe(false);
+      act(() => void vi.advanceTimersByTime(200));
+      expect(useDspStore.getState().irCurveOutdated).toBe(true);
+      expect(useDspStore.getState().irCurve?.name).toBe("harmadik.wav");
+      expect(gets()).toBe(start + 4);
+      act(() => useDspStore.getState().ingestServerMessage({ ...msg, name: "harmadik.wav" } as never));
+      expect(useDspStore.getState().irCurveStale).toBe(false);
+      expect(useDspStore.getState().irCurveOutdated).toBe(false);    } finally {
       vi.useRealTimers();
     }
   });

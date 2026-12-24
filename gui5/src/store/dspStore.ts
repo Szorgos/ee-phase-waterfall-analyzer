@@ -471,6 +471,8 @@ export interface DspState {
   irCurve: EngineIrCurve | null;
   /** Igaz, amíg a megjelenített motoros görbe egy beállítás változása miatt már nem a mostani, és az új úton van. */
   irCurveStale: boolean;
+  /** Igaz, ha az újrakérésre a motor az időkorláton belül nem válaszolt: a látható görbe a korábbi beállításé. */
+  irCurveOutdated: boolean;
   irMissingId: string | null;
   limiter: LimiterParams;
   limiterGr: number;
@@ -1206,6 +1208,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   ir: null,
   irCurve: null,
   irCurveStale: false,
+  irCurveOutdated: false,
   irMissingId: null,
   limiter: { ...DEFAULT_LIMITER },
   limiterGr: 0,
@@ -1575,7 +1578,10 @@ export const useDspStore = create<DspState>((set, get) => ({
 
     if (msg.type === "ir_curve") {
       const curve = parseEngineIrCurve(msg);
-      if (curve) set({ irCurve: curve, irCurveStale: false });
+      if (curve) {
+          clearIrCurveReplyTimer();
+          set({ irCurve: curve, irCurveStale: false, irCurveOutdated: false });
+        }
       return;
     }
 
@@ -2812,6 +2818,14 @@ let irCurveFilterKey: string | null = null;
 let irCurveTimer: ReturnType<typeof setTimeout> | null = null;
 /** Ennyi nyugalom után kérjük újra a görbét, ha csak egy beállítás változott (csúszkahúzásnál csak a végén). */
 export const IR_CURVE_SETTLE_MS = 400;
+/** Ennyi ideig várunk az újrakért görbére; utána a felirat azt mondja, hogy a görbe a korábbi beállításé. */
+export const IR_CURVE_REPLY_MS = 5000;
+let irCurveReplyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearIrCurveReplyTimer(): void {
+  if (irCurveReplyTimer !== null) clearTimeout(irCurveReplyTimer);
+  irCurveReplyTimer = null;
+}
 
 function clearIrCurveTimer(): void {
   if (irCurveTimer !== null) clearTimeout(irCurveTimer);
@@ -2819,7 +2833,9 @@ function clearIrCurveTimer(): void {
 }
 
 function setIrCurveStale(stale: boolean): void {
-  if (useDspStore.getState().irCurveStale !== stale) useDspStore.setState({ irCurveStale: stale });
+  const s = useDspStore.getState();
+  // Új várakozás vagy a jelölés törlése: a „korábbi beállításé” állapot is megszűnik
+  if (s.irCurveStale !== stale || s.irCurveOutdated) useDspStore.setState({ irCurveStale: stale, irCurveOutdated: false });
 }
 
 /**
@@ -2862,7 +2878,13 @@ function syncIrCurveRequest(): void {
     if (!now.hasEngineState || !now.ir || !now.modules.convolver || !now.caps.includes(IR_CURVE_CAP)) return;
     irCurveAskedFor = `${irCurveFilterKey}|${useAppStore.getState().sampleRate ?? 0}|${now.convolver.irWidth}|${now.convolver.autogain}`;
     sendEngineMessage({ type: "ir_curve_get" });
+    clearIrCurveReplyTimer();
+    irCurveReplyTimer = setTimeout(() => {
+      irCurveReplyTimer = null;
+      if (useDspStore.getState().irCurveStale) useDspStore.setState({ irCurveOutdated: true });
+    }, IR_CURVE_REPLY_MS);
   }, IR_CURVE_SETTLE_MS);
+  clearIrCurveReplyTimer();
   setIrCurveStale(true);
 }
 useDspStore.subscribe(syncIrCurveRequest);

@@ -33,6 +33,7 @@ export function MeasureToolbar() {
   const lang = useAppStore((s) => s.lang);
   const phoneQuery = useMediaQuery(PHONE_QUERY);
   const model = useMeasureModel();
+  const analysisPage = useMeasureStore((s) => s.page) === "analysis";
   const rootRef = useRef<HTMLDivElement | null>(null);
   // Az eszköztár mindig egy sorban marad (F4). 0: szöveges „Eszközök” gomb + két szint; 1: ikonos vissza gomb + két
   // szint; 2: a két szint egy csoportosított lenyílóban. A szint a valódi szélességből jön (nyelvfüggő), nem becslésből.
@@ -139,7 +140,10 @@ export function MeasureToolbar() {
         </h1>
       </nav>
 
-      {compact ? (
+      {/* G4-1c: az elemző nézetek választója csak az Elemzés oldalon kell; az Eredmény és a Szobarajz oldalon nem áll */}
+      {!analysisPage ? (
+        <span className="flex-1" aria-hidden="true" />
+      ) : compact ? (
         <select
           className="aq-select flex-1 min-w-0"
           aria-label={t("meas.viewLabel")}

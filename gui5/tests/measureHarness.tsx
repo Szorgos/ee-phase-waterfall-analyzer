@@ -37,6 +37,8 @@ export function resetMeasure(view: MeasureViewId = "response"): void {
   useMeasureStore.setState({
     ...readMeasurePrefs(),
     view,
+    // az oldal is tesztenként az alapállapotból indul (egy korábbi teszt az Eredmény oldalra válthat)
+    page: "analysis",
     selectedPointId: null,
     hiddenPoints: {},
     names: {},

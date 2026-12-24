@@ -34,6 +34,8 @@ Ha egy sávot pontosan akarsz beállítani, vagy két profilt szeretnél egymás
 - **Ctrl + Shift + görgő:** függőleges nagyítás. **Alt + görgő:** mozgatás fel és le.
 - **Nyilak:** a kijelölt sáv finom állítása. Fel és le a hangerő, balra és jobbra a hangmagasság.
 - **Shift + fel vagy le:** szélesség. **Delete:** a sáv törlése. **Home:** teljes nézet.
+- **A mérés grafikonjain:** a balra és a jobbra nyíl a kurzort lépteti 1/48 oktávval, Shifttel 1/3 oktávval. A Home és az
+  End a grafikon szélére visz. Kattintás rögzíti a kurzort, újabb kattintás vagy az Esc feloldja.
 
 ## Amit még megmutathatsz
 - [Késleltetés (ms)](ui:eq.delayBtn) és [Fázis (°)](ui:eq.phaseBtn): mit tesz az EQ a hangok időzítésével. Haladóknak való.

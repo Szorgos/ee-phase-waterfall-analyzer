@@ -34,6 +34,8 @@ When you want to set a band precisely, or see two profiles side by side.
 - **Ctrl + Shift + wheel:** zoom vertically. **Alt + wheel:** move up and down.
 - **Arrow keys:** fine-tune the selected band. Up and down for loudness, left and right for pitch.
 - **Shift + up or down:** width. **Delete:** remove the band. **Home:** full view.
+- **On the measurement graphs:** the left and right arrows move the cursor by 1/48 octave, with Shift by 1/3 octave. Home
+  and End jump to the edge of the graph. A click locks the cursor; another click or Esc releases it.
 
 ## What else can it show?
 - [Delay (ms)](ui:eq.delayBtn) and [Phase (°)](ui:eq.phaseBtn): what the EQ does to the timing of sounds. For advanced users.
