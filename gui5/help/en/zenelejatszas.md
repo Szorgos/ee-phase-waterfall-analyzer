@@ -25,11 +25,11 @@ music app, you don't need this: the program handles their sound without any extr
 2. Press [Browse folder…](ui:library.btnBrowseFolder) and choose the folder. If you don't see this button, use
    [Browse…](ui:library.browseBtn).
 3. Press [Save](ui:library.btnSave). The program goes through the folder; with a large collection this takes a while.
-4. On the [Albums](ui:lib.albums) tab click an album, then [Play album](ui:lib.playAlbum). If you prefer to look by
+4. On the [Albums](ui:lib.albums) tab click an album, then [Play](ui:lib.play) next to it. If you prefer to look by
    folder, choose the [Folders](ui:lib.folders) tab.
 5. Use the bar at the bottom of the window to pause, skip and set the volume.
 
-To hear something else after an album, open it and choose [Add to queue](ui:lib.playLast). The **queue** is the list of
+To hear something else after an album, click the next one and press [Add to queue](ui:lib.playLast). The **queue** is the list of
 tracks that come next.
 
 ## What will you hear?

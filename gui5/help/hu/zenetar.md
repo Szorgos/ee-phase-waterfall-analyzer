@@ -29,9 +29,9 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
 
 ## Lépések
 1. Nyisd meg a [Zenetár](ui:view.library) lapot.
-2. Kattints egy albumra, majd az [Album lejátszása](ui:lib.playAlbum) gombra. Ez lecseréli a mostani sort.
-3. Ha a mostani zenét nem akarod megszakítani, válaszd a [Következőként](ui:lib.playNext) vagy
-   [A sor végére](ui:lib.playLast) pontot.
+2. Kattints egy albumra. Mellette megjelennek a számai. A [Lejátszás](ui:lib.play) gomb elindítja, és lecseréli a mostani sort.
+3. Ha a mostani zenét nem akarod megszakítani, az [A sor végére](ui:lib.playLast) gombot nyomd meg. Alatta a
+   [Következőként](ui:lib.playNext) gomb is ott van: azzal a mostani szám után jön.
 4. A [Sor](ui:lib.queue) lapon átrendezheted vagy kiürítheted a sort.
 5. Ha tetszik az összeállítás, nyomd meg a [Mentés listaként](ui:lib.saveAsList) gombot.
 

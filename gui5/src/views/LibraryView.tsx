@@ -14,11 +14,12 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type LibrarySubTab } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { ViewSlots } from "@/types/layout";
-import { AlbumsPane } from "./library/AlbumsPane";
+import { AlbumsPane, AlbumTools } from "./library/AlbumsPane";
 import { FoldersPane } from "./library/FoldersPane";
 import { PlaylistsPane } from "./library/PlaylistsPane";
 import { QueueFullPane } from "./library/QueueFullPane";
 import { RadioPane } from "./library/RadioPane";
+import "@/styles/views/zenetar.css";
 
 const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof Disc3 }> = [
   { id: "albums", labelKey: "lib.albums", icon: Disc3 },
@@ -28,14 +29,21 @@ const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof
   { id: "radio", labelKey: "lib.radio", icon: Radio },
 ];
 
+/**
+ * A Zenetár felső sora az elfogadott terv szerint (asztal-A-zenetar-5): balra az öt alnézet füle a darabszámmal,
+ * jobbra az alnézet eszközei (Albumok: kereső és rács / lista), a „Zenei mappák…” gomb és a súgó; alatta egy halk
+ * sorban a zenetár állapota. Nincs külön csík és doboz: a sor a kártyák fölött, a háttéren áll.
+ */
 function LibraryToolbar() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const libTab = usePlayerStore((s) => s.libTab);
   const setLibTab = usePlayerStore((s) => s.setLibTab);
   const albumCount = usePlayerStore((s) => s.libraryInfo.albums);
   const listCount = usePlayerStore((s) => s.playlists.length);
   const radioCount = usePlayerStore((s) => s.radioItems.length);
   const queueCount = usePlayerStore((s) => s.queueCount);
+  const openModal = useSystemStore((s) => s.openModal);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   // Darabszám csak ott áll, ahol van mit számolni: a listák és az állomások száma a betöltött adatból jön, ezért a
@@ -48,73 +56,89 @@ function LibraryToolbar() {
   };
 
   return (
-    <div className="flex flex-col gap-2 w-full">
-    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-      {/* 5 alnézet fül az eszközsorban */}
-      <div className="aq-seg aq-seg-phone-icons" role="tablist" aria-label={t("view.library")}>
-        {SUBTABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = libTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-active={active ? "true" : "false"}
-              onClick={() => setLibTab(tab.id)}
-              title={t(tab.labelKey)}
-              data-testid={`lib-subtab-${tab.id}`}
-            >
-              <Icon size={13} aria-hidden="true" />
-              <span>{t(tab.labelKey)}</span>
-              {counts[tab.id] !== undefined && (
-                <small className="aq-lib-count" data-testid={`lib-count-${tab.id}`}>
-                  {counts[tab.id]}
-                </small>
-              )}
-            </button>
-          );
-        })}
-      </div>
+    <div className="aq-zt-fejlec">
+      <div className="aq-zt-fejlec-sor">
+        {/* 5 alnézet fül */}
+        <div className="aq-seg aq-seg-phone-icons aq-zt-fulek" role="tablist" aria-label={t("view.library")}>
+          {SUBTABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = libTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-active={active ? "true" : "false"}
+                onClick={() => setLibTab(tab.id)}
+                title={t(tab.labelKey)}
+                data-testid={`lib-subtab-${tab.id}`}
+              >
+                <Icon size={13} aria-hidden="true" />
+                <span>{t(tab.labelKey)}</span>
+                {counts[tab.id] !== undefined && (
+                  <small className="aq-lib-count" data-testid={`lib-count-${tab.id}`}>
+                    {counts[tab.id]}
+                  </small>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-      <HelpLink topic={`library.${libTab}`} short />
-    </div>
-    <LibraryStatus />
+        <div className="aq-zt-eszkozok">
+          {libTab === "albums" && <AlbumTools />}
+          <button
+            type="button"
+            className="aq-btn"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onClick={() => openModal("libraryRoots")}
+            title={t("library.btnTitle")}
+            data-testid="btn-open-library-roots"
+          >
+            <FolderCog size={13} aria-hidden="true" />
+            <span>{t("lib.roots")}…</span>
+          </button>
+          <HelpLink topic={`library.${libTab}`} short />
+        </div>
+      </div>
+      <LibraryStatus />
     </div>
   );
 }
 
 /**
- * G4-2: a zenetár állapota egy helyen, a lapok alatt: méret, zenei mappák, bejárás, és a „Zenei mappák” gomb.
- * A hiba szóval áll a mappák cellájában; a hibák száma gomb, a mappák ablakát nyitja (mint eddig a jelvény).
+ * A zenetár állapota egy halk sorban a fülek alatt: méret, zenei mappák, és ha fut, a bejárás. A három adat neve
+ * (Zenetár, Zenei mappák, Bejárás) a képernyőolvasónak megmarad; a szemnek a szöveg maga mondja meg, miről szól.
+ * A hiba szóval áll; a hibák száma gomb, a mappák ablakát nyitja. Amíg nem fut bejárás, az a rész nem látszik.
  */
 function LibraryStatus() {
   const lang = useAppStore((s) => s.lang);
-  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const info = usePlayerStore((s) => s.libraryInfo);
   const openModal = useSystemStore((s) => s.openModal);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const roots = info.roots.length;
+  const rootsState = roots === 0 && info.errorCount === 0 ? "none" : info.errorCount > 0 ? "error" : "ok";
 
   return (
-    <div className="aq-lib-status" data-testid="lib-status">
-      <div>
-        <span className="aq-lib-status-k">{t("view.library")}</span>
+    <div className="aq-zt-allapot" data-testid="lib-status">
+      <span>
+        <span className="sr-only">{t("view.library")}: </span>
         <b data-testid="lib-status-size">{t("lib.stats", { tracks: info.tracks, albums: info.albums })}</b>
-      </div>
-      <div>
-        <span className="aq-lib-status-k">{t("lib.roots")}</span>
+      </span>
+      <span data-state={rootsState}>
+        <span className="sr-only">{t("lib.roots")}: </span>
         <b data-testid="lib-status-roots" data-error={info.errorCount > 0 ? "true" : undefined}>
-          {roots === 0 && info.errorCount === 0
+          {rootsState === "none"
             ? t("lib.status.rootsNone")
-            : info.errorCount > 0
+            : rootsState === "error"
               ? t("lib.status.rootsErr", { n: roots })
               : t("lib.status.rootsOk", { n: roots })}
           {info.errorCount > 0 && (
             <button
               type="button"
-              className="aq-btn aq-lib-err-btn"
+              className="aq-btn aq-zt-hiba-gomb"
               onClick={() => openModal("libraryRoots")}
               title={t("lib.libErrGeneric")}
             >
@@ -123,31 +147,18 @@ function LibraryStatus() {
             </button>
           )}
         </b>
-      </div>
-      <div>
-        <span className="aq-lib-status-k">{t("lib.status.scan")}</span>
+      </span>
+      <span className={info.scanning ? undefined : "sr-only"}>
+        <span className="sr-only">{t("lib.status.scan")}: </span>
         <b data-testid="lib-status-scan">
           {info.scanning && <RefreshCw size={12} className="animate-spin text-accent" aria-hidden="true" />}
           {info.scanning ? `${t("library.scanningText")} (${info.scanned})` : t("lib.status.scanIdle")}
         </b>
-      </div>
-      <div className="aq-lib-status-end">
-        <button
-          type="button"
-          className="aq-btn aq-lib-roots-btn"
-          disabled={offline}
-          aria-disabled={offline || undefined}
-          onClick={() => openModal("libraryRoots")}
-          title={t("library.btnTitle")}
-          data-testid="btn-open-library-roots"
-        >
-          <FolderCog size={13} aria-hidden="true" />
-          <span>{t("lib.roots")}…</span>
-        </button>
-      </div>
+      </span>
     </div>
   );
 }
+
 function LibraryStage() {
   const libTab = usePlayerStore((s) => s.libTab);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
@@ -171,7 +182,8 @@ function LibraryStage() {
     <fieldset
       disabled={offline}
       aria-disabled={offline || undefined}
-      className="border-0 p-0 m-0 min-w-0 disabled:opacity-65"
+      className="aq-zt-szinpad border-0 p-0 m-0 min-w-0 disabled:opacity-65"
+      data-tab={libTab}
     >
       {pane}
     </fieldset>
@@ -180,7 +192,7 @@ function LibraryStage() {
 
 /**
  * Zenetár & Rádió munkaterület (F-051 – F-059):
- * Teljes szélességű színpad (inspektor nélkül), az alnézet-sáv az eszközsorban.
+ * Teljes szélességű színpad (oldalsó panel nélkül), az alnézet-sáv a nézet felső sorában.
  */
 export function buildLibraryViewSlots(): ViewSlots {
   return {

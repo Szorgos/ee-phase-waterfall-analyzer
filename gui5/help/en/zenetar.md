@@ -29,8 +29,9 @@ If you have music as files on the computer, on an external drive or on network s
 
 ## Steps
 1. Open the [Library](ui:view.library) page.
-2. Click an album, then [Play album](ui:lib.playAlbum). This replaces the current queue.
-3. If you don't want to interrupt the music, choose [Play next](ui:lib.playNext) or [Add to queue](ui:lib.playLast).
+2. Click an album. Its tracks appear next to it. The [Play](ui:lib.play) button starts it and replaces the current queue.
+3. If you don't want to interrupt the music, press [Add to queue](ui:lib.playLast). Below it there is also
+   [Play next](ui:lib.playNext): that plays it after the current track.
 4. On the [Queue](ui:lib.queue) tab you can reorder or clear the queue.
 5. If you like the selection, press [Save as playlist](ui:lib.saveAsList).
 

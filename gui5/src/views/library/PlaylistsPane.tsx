@@ -132,7 +132,7 @@ export function PlaylistsPane() {
     const isSmart = Boolean(currentPlaylist.smart);
     return (
       <div className="flex flex-col gap-3" data-testid="playlist-detail-view">
-        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md border border-border bg-surface-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 aq-zt-kartya">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -202,7 +202,7 @@ export function PlaylistsPane() {
         {currentPlaylist.items.length === 0 ? (
           <div className="py-10 text-center text-[13px] text-ink-muted">{t("lib.noLists")}</div>
         ) : (
-          <div className="rounded-md border border-border bg-surface-1 overflow-hidden">
+          <div className="aq-zt-kartya overflow-hidden">
             {currentPlaylist.items.map((item, idx) => (
               <div
                 key={`${item.id}-${idx}`}
@@ -311,7 +311,7 @@ export function PlaylistsPane() {
       {playlists.length === 0 ? (
         <div className="py-12 text-center text-[13px] text-ink-muted">{t("lib.noLists")}</div>
       ) : (
-        <div className="rounded-md border border-border bg-surface-1 overflow-hidden">
+        <div className="aq-zt-kartya overflow-hidden">
           {playlists.map((pl) => {
             const entries: ActionMenuEntry[] = [
               {

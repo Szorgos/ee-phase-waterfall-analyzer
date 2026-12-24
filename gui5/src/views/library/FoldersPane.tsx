@@ -46,7 +46,7 @@ export function FoldersPane() {
   return (
     <div className="flex flex-col gap-3" data-testid="folders-pane">
       {/* Morzsamenü + mappaműveletek */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md border border-border bg-surface-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 aq-zt-kartya">
         <div className="flex items-center gap-2 min-w-0">
           {hasParent && (
             <button
@@ -90,7 +90,7 @@ export function FoldersPane() {
       {folders.length === 0 && tracks.length === 0 ? (
         <div className="py-12 text-center text-[13px] text-ink-muted">{t("lib.folderEmpty")}</div>
       ) : (
-        <div className="rounded-md border border-border bg-surface-1 overflow-hidden">
+        <div className="aq-zt-kartya overflow-hidden">
           {/* Almappák */}
           {folders.map((f) => {
             const entries: ActionMenuEntry[] = [

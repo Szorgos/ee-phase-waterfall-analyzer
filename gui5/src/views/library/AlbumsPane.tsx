@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Disc3,
   ListEnd,
   ListPlus,
   ListStart,
   Play,
+  Search,
   Shuffle,
 } from "lucide-react";
 import { Dialog } from "@base-ui/react/dialog";
@@ -15,16 +15,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-
-type AlbumListMode = "grid" | "list";
-const ALBUM_MODE_KEY = "aqulify_lib_album_view";
-function readAlbumMode(): AlbumListMode {
-  try {
-    return localStorage.getItem(ALBUM_MODE_KEY) === "list" ? "list" : "grid";
-  } catch {
-    return "grid";
-  }
-}
+import { useAlbumViewStore } from "./albumViewStore";
 
 interface AddToListTarget {
   source: "album" | "tracks";
@@ -32,10 +23,70 @@ interface AddToListTarget {
   ids?: string[];
 }
 
+/** Borító nélküli album jele: a cím első két szavának kezdőbetűje (egy szónál az első két betű). */
+export function albumMonogram(title: string): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  const first = (w: string | undefined) => (w ? (Array.from(w)[0] ?? "") : "");
+  const letters = words.length >= 2 ? first(words[0]) + first(words[1]) : Array.from(words[0] ?? "").slice(0, 2).join("");
+  return letters.toLocaleUpperCase();
+}
+
+/** Borító: a kép, vagy ha nincs, a cím kezdőbetűi halk alapon. Díszítő elem, a cím mindig mellette áll. */
+function Cover({ src, title, className }: { src: string | undefined; title: string; className?: string }) {
+  return (
+    <span className={`aq-zt-borito${className ? ` ${className}` : ""}`}>
+      {src ? (
+        <img src={src} alt="" loading="lazy" />
+      ) : (
+        // A betűjel stílusból jelenik meg (attribútumból), így nem kerül a gomb szövegébe és elérhető nevébe
+        <span className="aq-zt-monogram" aria-hidden="true" data-jel={albumMonogram(title)} />
+      )}
+    </span>
+  );
+}
+
 /**
- * Albumok alnézet (F-052):
- * - Lapozott albumrács (limit: 60), lusta `library_art` kérés max 4 párhuzamosan
- * - Album részletnézet: borító, év, számok, lejátszás, keverve, sorhoz adás, listához adás
+ * Az Albumok alnézet eszközei a nézet felső sorában: keresés a betöltött albumok között (a motornak nincs kereső
+ * üzenete, ezért a felirat ezt mondja), és rács / lista váltó.
+ */
+export function AlbumTools() {
+  const lang = useAppStore((s) => s.lang);
+  const query = useAlbumViewStore((s) => s.query);
+  const mode = useAlbumViewStore((s) => s.mode);
+  const setQuery = useAlbumViewStore((s) => s.setQuery);
+  const pickMode = useAlbumViewStore((s) => s.pickMode);
+  const t = (key: string) => translate(lang, key);
+
+  return (
+    <>
+      <label className="aq-zt-kereso">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("lib.search")}
+          aria-label={t("lib.search")}
+          data-testid="lib-album-search"
+        />
+      </label>
+      <div className="aq-seg" role="group" aria-label={t("lib.viewLabel")}>
+        {(["grid", "list"] as const).map((m) => (
+          <button key={m} type="button" aria-pressed={mode === m} onClick={() => pickMode(m)} data-testid={`btn-lib-view-${m}`}>
+            {t(m === "grid" ? "lib.viewGrid" : "lib.viewList")}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Albumok alnézet (F-052), az elfogadott terv szerint (asztal-A-zenetar-5):
+ * - balra az albumok fala egy kártyában (lapozva, limit: 60; lusta `library_art` kérés, legfeljebb 4 egyszerre),
+ * - jobbra a megnyitott album kártyája: borító, cím, előadó, a telt „Lejátszás” és mellette „A sor végére”, alattuk
+ *   halkan a ritkább műveletek, majd a számok. Keskeny ablakban az album kártyája a fal helyére kerül; a „Vissza”
+ *   mindkét esetben bezárja.
  */
 export function AlbumsPane() {
   const lang = useAppStore((s) => s.lang);
@@ -62,12 +113,18 @@ export function AlbumsPane() {
   const addToPlaylist = usePlayerStore((s) => s.addToPlaylist);
   const showToast = useSystemStore((s) => s.showToast);
 
+  const query = useAlbumViewStore((s) => s.query);
+  const mode = useAlbumViewStore((s) => s.mode);
+
   const [addTarget, setAddTarget] = useState<AddToListTarget | null>(null);
-  const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<AlbumListMode>(readAlbumMode);
   const initialRequestedRef = useRef(false);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // A keresett szöveg az alnézet megnyitásakor üres, a megjelenítés a tárolt választás (festés előtt, villanás nélkül)
+  useLayoutEffect(() => {
+    useAlbumViewStore.getState().reset();
+  }, []);
 
   // Első oldal betöltése csatlakozáskor (pontosan egyszer, üres zenetárnál ne ismételje végtelenítve)
   useEffect(() => {
@@ -116,6 +173,11 @@ export function AlbumsPane() {
     setAddTarget(null);
   };
 
+  const queueAlbum = (id: string, next: boolean) => {
+    queueAddSource(next, "album", { id });
+    showToast(t("lib.queued"), "ok");
+  };
+
   /** Az album menüje: ugyanaz a rácsban és a listában. */
   const albumMenu = (alb: { id: string }): ActionMenuEntry[] => {
     const menuEntries: ActionMenuEntry[] = [
@@ -135,19 +197,13 @@ export function AlbumsPane() {
         id: "next",
         label: t("lib.playNext"),
         icon: <ListStart size={13} />,
-        onSelect: () => {
-          queueAddSource(true, "album", { id: alb.id });
-          showToast(t("lib.queued"), "ok");
-        },
+        onSelect: () => queueAlbum(alb.id, true),
       },
       {
         id: "last",
         label: t("lib.playLast"),
         icon: <ListEnd size={13} />,
-        onSelect: () => {
-          queueAddSource(false, "album", { id: alb.id });
-          showToast(t("lib.queued"), "ok");
-        },
+        onSelect: () => queueAlbum(alb.id, false),
       },
     ];
     if (editablePlaylists.length > 0) {
@@ -167,300 +223,224 @@ export function AlbumsPane() {
   const shown = needle
     ? albums.filter((a) => `${a.title} ${a.artist ?? ""}`.toLocaleLowerCase(lang).includes(needle))
     : albums;
-  const pickMode = (m: AlbumListMode) => {
-    setMode(m);
-    try {
-      localStorage.setItem(ALBUM_MODE_KEY, m);
-    } catch {
-      // a választás e nélkül is érvényes erre az alkalomra
-    }
-  };
 
-  // Album részletei: széles ablakban a rács mellett, keskenyben a rács helyén (a „Vissza” mindkettőben bezárja)
+  const artistOf = (a: { artist?: string; various?: boolean }) => (a.various ? t("lib.various") : a.artist || "");
+
+  // A megnyitott album kártyája: széles ablakban a fal mellett, keskenyben a fal helyén
   const detail = currentAlbum
     ? (() => {
-    const albArt = artCache[currentAlbum.id];
-    return (
-      <div className="aq-lib-detail flex flex-col gap-4" data-testid="album-detail-view">        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="aq-btn h-[28px] text-[12px]"
-            onClick={closeAlbum}
-            data-testid="btn-album-back"
-          >
-            <ArrowLeft size={13} aria-hidden="true" />
-            <span>{t("lib.back")}</span>
-          </button>
-        </div>
+        const albumId = currentAlbum.id;
+        const albumArtist = artistOf(currentAlbum);
 
-        <div className="flex flex-col sm:flex-row items-start gap-4 p-4 rounded-md border border-border bg-surface-1">
-          <div className="w-36 h-36 rounded-md border border-border bg-surface-2 flex items-center justify-center overflow-hidden shrink-0">
-            {albArt ? (
-              <img src={albArt} alt={currentAlbum.title} className="w-full h-full object-cover" />
-            ) : (
-              <Disc3 size={42} className="text-ink-muted opacity-50" aria-hidden="true" />
-            )}
-          </div>
-          <div className="flex flex-col gap-2 min-w-0 flex-1">
-            <h2 className="m-0 text-[18px] font-semibold text-ink">{currentAlbum.title}</h2>
-            <div className="text-[13px] text-ink-muted">
-              {currentAlbum.various ? t("lib.various") : currentAlbum.artist || ""}
-              {currentAlbum.year ? ` · ${currentAlbum.year}` : ""}
-              {` · ${t("lib.tracks", { n: currentAlbum.tracks.length })}`}
+        return (
+          <section className="aq-zt-kartya aq-zt-album" data-testid="album-detail-view" aria-label={currentAlbum.title}>
+            <div className="aq-zt-album-fej">
+              <button type="button" className="aq-btn aq-btn-ghost aq-zt-vissza" onClick={closeAlbum} data-testid="btn-album-back">
+                <ArrowLeft size={13} aria-hidden="true" />
+                <span>{t("lib.back")}</span>
+              </button>
             </div>
-            <div className="flex flex-wrap items-center gap-2 mt-2">
+
+            <Cover src={artCache[albumId]} title={currentAlbum.title} className="aq-zt-borito-nagy" />
+            <h2 className="aq-zt-album-cim">{currentAlbum.title}</h2>
+            {albumArtist && <div className="aq-zt-album-eloado">{albumArtist}</div>}
+            {currentAlbum.year ? <div className="aq-zt-album-adat">{currentAlbum.year}</div> : null}
+
+            <div className="aq-zt-album-gombok">
               <button
                 type="button"
-                className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-                onClick={() => queuePlaySource("album", { id: currentAlbum.id })}
+                className="aq-btn aq-btn-primary aq-zt-lejatszas"
+                onClick={() => queuePlaySource("album", { id: albumId })}
+                title={t("lib.playAlbum")}
                 data-testid="btn-album-play"
               >
                 <Play size={13} aria-hidden="true" />
-                <span>{t("lib.playAlbum")}</span>
+                <span>{t("lib.play")}</span>
               </button>
+              <button type="button" className="aq-btn" onClick={() => queueAlbum(albumId, false)}>
+                {t("lib.playLast")}
+              </button>
+            </div>
+            {/* A ritkább műveletek halkan, felirattal: egy kattintásra maradnak, de nem versenyeznek a telt gombbal */}
+            <div className="aq-zt-album-tobbi">
               <button
                 type="button"
-                className="aq-btn h-[30px] text-[12px]"
-                onClick={() => queuePlaySource("album", { id: currentAlbum.id, shuffle: true })}
+                className="aq-btn aq-btn-ghost"
+                onClick={() => queuePlaySource("album", { id: albumId, shuffle: true })}
               >
                 <Shuffle size={13} aria-hidden="true" />
                 <span>{t("lib.shuffle")}</span>
               </button>
-              <button
-                type="button"
-                className="aq-btn h-[30px] text-[12px]"
-                onClick={() => {
-                  queueAddSource(true, "album", { id: currentAlbum.id });
-                  showToast(t("lib.queued"), "ok");
-                }}
-              >
+              <button type="button" className="aq-btn aq-btn-ghost" onClick={() => queueAlbum(albumId, true)}>
                 <ListStart size={13} aria-hidden="true" />
                 <span>{t("lib.playNext")}</span>
-              </button>
-              <button
-                type="button"
-                className="aq-btn h-[30px] text-[12px]"
-                onClick={() => {
-                  queueAddSource(false, "album", { id: currentAlbum.id });
-                  showToast(t("lib.queued"), "ok");
-                }}
-              >
-                <ListEnd size={13} aria-hidden="true" />
-                <span>{t("lib.playLast")}</span>
               </button>
               {editablePlaylists.length > 0 && (
                 <button
                   type="button"
-                  className="aq-btn h-[30px] text-[12px]"
-                  onClick={() => setAddTarget({ source: "album", id: currentAlbum.id })}
+                  className="aq-btn aq-btn-ghost"
+                  onClick={() => setAddTarget({ source: "album", id: albumId })}
                 >
                   <ListPlus size={13} aria-hidden="true" />
                   <span>{t("lib.addToList")}</span>
                 </button>
               )}
             </div>
-          </div>
-        </div>
 
-        {/* Számok listája */}
-        <div className="rounded-md border border-border bg-surface-1 overflow-hidden">
-          {currentAlbum.tracks.map((tr, i) => {
-            const entries: ActionMenuEntry[] = [
-              {
-                id: "play",
-                label: t("lib.play"),
-                icon: <Play size={13} />,
-                onSelect: () =>
-                  queuePlaySource("album", { id: currentAlbum.id, start: tr.id }),
-              },
-              {
-                id: "next",
-                label: t("lib.playNext"),
-                icon: <ListStart size={13} />,
-                onSelect: () => {
-                  queueAddSource(true, "tracks", { ids: [tr.id] });
-                  showToast(t("lib.queued"), "ok");
-                },
-              },
-              {
-                id: "last",
-                label: t("lib.playLast"),
-                icon: <ListEnd size={13} />,
-                onSelect: () => {
-                  queueAddSource(false, "tracks", { ids: [tr.id] });
-                  showToast(t("lib.queued"), "ok");
-                },
-              },
-            ];
-            if (editablePlaylists.length > 0) {
-              entries.push({
-                id: "list",
-                label: t("lib.addToList"),
-                icon: <ListPlus size={13} />,
-                separatorBefore: true,
-                onSelect: () => setAddTarget({ source: "tracks", ids: [tr.id] }),
-              });
-            }
+            <div className="aq-zt-szamlista-cim">{t("lib.tracks", { n: currentAlbum.tracks.length })}</div>
+            <div className="aq-zt-szamlista">
+              {currentAlbum.tracks.map((tr, i) => {
+                const entries: ActionMenuEntry[] = [
+                  {
+                    id: "play",
+                    label: t("lib.play"),
+                    icon: <Play size={13} />,
+                    onSelect: () => queuePlaySource("album", { id: albumId, start: tr.id }),
+                  },
+                  {
+                    id: "next",
+                    label: t("lib.playNext"),
+                    icon: <ListStart size={13} />,
+                    onSelect: () => {
+                      queueAddSource(true, "tracks", { ids: [tr.id] });
+                      showToast(t("lib.queued"), "ok");
+                    },
+                  },
+                  {
+                    id: "last",
+                    label: t("lib.playLast"),
+                    icon: <ListEnd size={13} />,
+                    onSelect: () => {
+                      queueAddSource(false, "tracks", { ids: [tr.id] });
+                      showToast(t("lib.queued"), "ok");
+                    },
+                  },
+                ];
+                if (editablePlaylists.length > 0) {
+                  entries.push({
+                    id: "list",
+                    label: t("lib.addToList"),
+                    icon: <ListPlus size={13} />,
+                    separatorBefore: true,
+                    onSelect: () => setAddTarget({ source: "tracks", ids: [tr.id] }),
+                  });
+                }
+                // Az előadó csak ott áll a számnál, ahol más, mint az albumé (egy adat egyszer)
+                const trackArtist = tr.artist && tr.artist !== currentAlbum.artist ? tr.artist : "";
 
-            return (
-              <div
-                key={tr.id}
-                className="flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-3 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer text-inherit"
-                  onClick={() =>
-                    queuePlaySource("album", { id: currentAlbum.id, start: tr.id })
-                  }
-                >
-                  <span className="w-6 font-mono text-[11px] text-ink-subtle tabular-nums text-end shrink-0">
-                    {tr.track ?? i + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-ink">{tr.title}</div>
-                    {tr.artist && (
-                      <div className="truncate text-[11px] text-ink-muted">{tr.artist}</div>
-                    )}
+                return (
+                  <div key={tr.id} className="aq-zt-szam">
+                    <button
+                      type="button"
+                      className="aq-zt-szam-fo"
+                      onClick={() => queuePlaySource("album", { id: albumId, start: tr.id })}
+                    >
+                      <span className="aq-zt-szam-n">{tr.track ?? i + 1}</span>
+                      <span className="aq-zt-szam-cim">
+                        <span>{tr.title}</span>
+                        {trackArtist && <small>{trackArtist}</small>}
+                      </span>
+                      <span className="aq-zt-szam-hossz">
+                        {typeof tr.duration === "number" ? formatDuration(tr.duration) : ""}
+                      </span>
+                    </button>
+                    <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
                   </div>
-                </button>
-                <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-                  {typeof tr.duration === "number" ? formatDuration(tr.duration) : ""}
-                </span>
-                <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
-              </div>
-            );
-          })}
-        </div>
-
-      </div>
-    );
+                );
+              })}
+            </div>
+          </section>
+        );
       })()
     : null;
 
   return (
-    <div className="aq-lib-split" data-open={currentAlbum ? "true" : "false"}>
-    <div className="aq-lib-main flex flex-col gap-3" data-testid="albums-grid-view">
-      <div className="aq-lib-tools">
-        <input
-          type="search"
-          className="aq-text-input aq-lib-search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t("lib.search")}
-          aria-label={t("lib.search")}
-          data-testid="lib-album-search"
-        />
-        <span className="aq-lib-note" data-testid="lib-album-loaded">
-          {t("lib.loaded", { n: albums.length, total: Math.max(albumsTotal, albums.length) })}
-        </span>
-        <div className="aq-seg" role="group" aria-label={t("lib.viewLabel")}>
-          {(["grid", "list"] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => pickMode(m)} data-testid={`btn-lib-view-${m}`}>
-              {t(m === "grid" ? "lib.viewGrid" : "lib.viewList")}
-            </button>
-          ))}
-        </div>
-      </div>
-      {albums.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center text-ink-muted text-[13px] gap-2">
-          <Disc3 size={36} className="opacity-40" aria-hidden="true" />
-          <span>{albumsLoading ? t("lib.loading") : t("lib.noAlbums")}</span>
-        </div>
-      ) : shown.length === 0 ? (
-        <p className="aq-lib-note m-0 py-8 text-center" data-testid="lib-album-nomatch">
-          {t("lib.searchNone")}
-        </p>
-      ) : mode === "list" ? (
-        <div className="rounded-md border border-border bg-surface-1 overflow-hidden" data-testid="albums-list">
-          {shown.map((alb) => {
-            const img = artCache[alb.id];
-            return (
+    <div className="aq-zt-ket" data-open={currentAlbum ? "true" : "false"}>
+      <div className="aq-zt-kartya aq-zt-fal" data-testid="albums-grid-view">
+        {albums.length === 0 ? (
+          <div className="aq-zt-ures">{albumsLoading ? t("lib.loading") : t("lib.noAlbums")}</div>
+        ) : shown.length === 0 ? (
+          <p className="aq-zt-ures" data-testid="lib-album-nomatch">
+            {t("lib.searchNone")}
+          </p>
+        ) : mode === "list" ? (
+          <div className="aq-zt-sorok" data-testid="albums-list">
+            {shown.map((alb) => (
               <div
                 key={alb.id}
-                className="aq-lib-row"
-                data-selected={currentAlbum?.id === alb.id ? "true" : undefined}
-                data-testid={`album-card-${alb.id}`}
-              >
-                <button type="button" className="aq-lib-row-main" onClick={() => openAlbum(alb.id)}>
-                  <span className="aq-lib-row-cover">
-                    {img ? (
-                      <img src={img} alt="" className="w-full h-full object-cover" loading="lazy" />
-                    ) : (
-                      <Disc3 size={16} className="text-ink-muted opacity-40" aria-hidden="true" />
-                    )}
-                  </span>
-                  <span className="truncate font-medium text-ink">{alb.title}</span>
-                  <span className="truncate text-ink-muted">{alb.various ? t("lib.various") : alb.artist || ""}</span>
-                </button>
-                <ActionMenu ariaLabel={t("lib.more")} entries={albumMenu(alb)} />
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="aq-lib-grid">
-          {shown.map((alb) => {
-            const img = artCache[alb.id];
-            const menuEntries = albumMenu(alb);
-            return (
-              <div
-                key={alb.id}
-                className="group relative flex flex-col rounded-md border border-border bg-surface-1 hover:border-border-strong overflow-hidden transition-colors aq-lib-card"
+                className="aq-zt-sor"
                 data-selected={currentAlbum?.id === alb.id ? "true" : undefined}
                 data-testid={`album-card-${alb.id}`}
               >
                 <button
                   type="button"
-                  className="flex flex-col text-start bg-transparent border-0 p-0 cursor-pointer text-inherit w-full"
+                  className="aq-zt-sor-fo"
+                  aria-current={currentAlbum?.id === alb.id ? "true" : undefined}
                   onClick={() => openAlbum(alb.id)}
                 >
-                  <div className="aspect-square w-full bg-surface-2 flex items-center justify-center overflow-hidden border-b border-border">
-                    {img ? (
-                      <img src={img} alt={alb.title} className="w-full h-full object-cover" loading="lazy" />
-                    ) : (
-                      <Disc3 size={34} className="text-ink-muted opacity-40" aria-hidden="true" />
-                    )}
-                  </div>
-                  <div className="p-2.5 pe-8 min-w-0">
-                    <div className="text-[12px] font-medium text-ink truncate">{alb.title}</div>
-                    <div className="text-[11px] text-ink-muted truncate mt-0.5">
-                      {alb.various ? t("lib.various") : alb.artist || ""}
-                    </div>
-                  </div>
+                  <Cover src={artCache[alb.id]} title={alb.title} className="aq-zt-borito-kis" />
+                  <span className="aq-zt-sor-cim">{alb.title}</span>
+                  <span className="aq-zt-sor-eloado">{artistOf(alb)}</span>
                 </button>
-                <div className="absolute bottom-1.5 end-1.5">
-                  <ActionMenu ariaLabel={t("lib.more")} entries={menuEntries} />
+                <ActionMenu ariaLabel={t("lib.more")} entries={albumMenu(alb)} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="aq-zt-racs">
+            {shown.map((alb) => (
+              <div
+                key={alb.id}
+                className="aq-zt-csempe"
+                data-selected={currentAlbum?.id === alb.id ? "true" : undefined}
+                data-testid={`album-card-${alb.id}`}
+              >
+                <button
+                  type="button"
+                  className="aq-zt-csempe-fo"
+                  aria-current={currentAlbum?.id === alb.id ? "true" : undefined}
+                  onClick={() => openAlbum(alb.id)}
+                >
+                  <Cover src={artCache[alb.id]} title={alb.title} />
+                  <span className="aq-zt-csempe-cim">{alb.title}</span>
+                  <span className="aq-zt-csempe-eloado">{artistOf(alb)}</span>
+                </button>
+                <div className="aq-zt-csempe-menu">
+                  <ActionMenu ariaLabel={t("lib.more")} entries={albumMenu(alb)} />
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
 
-      {albums.length < albumsTotal && (
-        <div className="flex justify-center pt-2">
-          <button
-            type="button"
-            className="aq-btn"
-            disabled={albumsLoading}
-            onClick={() => loadAlbums(albums.length, true)}
-            data-testid="btn-albums-load-more"
-          >
-            {albumsLoading ? t("lib.loading") : t("lib.more")}
-          </button>
-        </div>
-      )}
+        {albums.length > 0 && (
+          <div className="aq-zt-fal-lab">
+            <span data-testid="lib-album-loaded">
+              {t("lib.loaded", { n: albums.length, total: Math.max(albumsTotal, albums.length) })}
+            </span>
+            {albums.length < albumsTotal && (
+              <button
+                type="button"
+                className="aq-btn"
+                disabled={albumsLoading}
+                onClick={() => loadAlbums(albums.length, true)}
+                data-testid="btn-albums-load-more"
+              >
+                {albumsLoading ? t("lib.loading") : t("lib.more")}
+              </button>
+            )}
+          </div>
+        )}
 
-      <PlaylistChooserDialog
-        open={addTarget !== null}
-        onClose={() => setAddTarget(null)}
-        playlists={editablePlaylists}
-        title={t("lib.chooseList")}
-        onPick={handleChoosePlaylist}
-      />
-    </div>
-    {detail}
+        <PlaylistChooserDialog
+          open={addTarget !== null}
+          onClose={() => setAddTarget(null)}
+          playlists={editablePlaylists}
+          title={t("lib.chooseList")}
+          onPick={handleChoosePlaylist}
+        />
+      </div>
+      {detail}
     </div>
   );
 }
