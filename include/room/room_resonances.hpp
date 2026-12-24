@@ -5,7 +5,8 @@
  *        és a mérés előtti csend zajgörbéje a mért görbe frekvenciarácsán.
  *
  * Tisztán számoló függvények (foglalnak): csak a mérés utáni háttérszálról hívandók, a valós idejű szálról soha.
- * A mérésbe és a felületbe még nincs bekötve.
+ * A mérés a csend elemzését (NoiseProfile) a ponttal együtt őrzi meg (stored_point.hpp); a zengéslista kérésre készül
+ * (room_analysis.hpp, "resonances").
  *
  * Alapelv (tankönyvi teremakusztika és módusanalízis):
  *  - A szoba egy sajátmódusa a gerjesztés után lecsengő szinusz: e^(−d·t)·cos(ω·t + φ), T60 = ln(1000) / d.
@@ -870,7 +871,7 @@ inline NoiseProfile computeNoiseProfile(const std::vector<float>& before, const 
         std::vector<double> nb;
         for (size_t j = i > 8 ? i - 8 : 0; j < std::min(grid.size(), i + 9); ++j) nb.push_back(dens[j]);
         out.floorHz.push_back(grid[i].freq);
-        out.floorPow.push_back(medianOf(std::move(nb)));
+        out.floorPow.push_back(static_cast<float>(medianOf(std::move(nb))));   // float: a mentett mérésből bitre ugyanez jön vissza
     }
 
     // 3. Állandó vonalak a mélyben: a teljes csendből (jobb felbontás), a mérőjel utáni csendben megerősítve

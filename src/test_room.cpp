@@ -9631,6 +9631,145 @@ static void timing() {
         }
 }
 
+/**
+ * A bekötés a mérésvezénylőn át: a csend elemzése a ponttal él (mentésben is), a "resonances" válasz és a noise_dbs.
+ * A 37 Hz-es zengés egy csengő szűrő: a pólusának csillapítása π·f / (Q·A), ahol A = 10^(dB/40).
+ */
+static void session() {
+    std::printf("[Zengés 9] A mérésvezénylőben: resonances válasz, noise_dbs, mentés\n");
+    namespace js = ee_analyzer::json;
+    FakeWorld w;
+    w.roomL.delayMs = w.roomR.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    // 5 kHz fölött mindkét hangfal 60 dB-lel halkabb: ott a mért görbe csak zaj, így a zajgörbének egyeznie kell vele. Egy
+    // zajminta pontonként több dB-t szór: a széles sáv (9–19 kHz, 26 pont) átlaga már tized dB-ekre pontos.
+    const std::vector<AutoEqBand> room = { { 1, 37.0f, 12.0f, 6.0f }, { 3, 5000.0f, -30.0f, 0.71f }, { 3, 5000.0f, -30.0f, 0.71f } };
+    w.roomL.acousticFilters = w.roomR.acousticFilters = room;
+    w.gainR = 2.0f;
+    w.stationaryNoise = 0.001f;
+    w.humAmp = 0.002;
+    const std::string store = testTempDir() + "/zenges";
+    auto deps = [&] {
+        SessionDeps d = fakeDeps(w);
+        d.storeDir = store;
+        return d;
+    };
+    auto s = std::make_unique<MeasurementSession>(deps());
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "both";
+    cfg.targetType = "flat";
+    cfg.keepIr = true;
+    std::string err;
+    auto measure = [&](const MeasureConfig& c, bool append) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        CHECK(s->startMeasurement(c, "mic1", err, append), "mérés indul (%s)", err.c_str());
+        const std::string r = waitFor(w, *s, "measurement_result", 40.0);
+        while (s->busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(!r.empty(), "eredmény érkezett (%s)", waitFor(w, *s, "measurement_error", 0.1).c_str());
+        js::Value v;
+        CHECK(js::parse(r, v), "az eredmény érvényes JSON");
+        return r;
+    };
+    auto recompute = [&](const MeasureConfig& c) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        CHECK(s->recompute(c, err), "újraszámolás (%s)", err.c_str());
+        return waitFor(w, *s, "measurement_result", 5.0);
+    };
+    auto meanDb = [](const std::string& r, const char* key, double lo, double hi) {
+        const auto f = jsonArr(r, "freqs"), d = jsonArr(r, key);
+        double p = 0.0;
+        int n = 0;
+        for (size_t i = 0; i < f.size() && i < d.size(); ++i)
+            if (f[i] >= lo && f[i] <= hi) { p += std::pow(10.0, d[i] / 10.0); ++n; }
+        return n ? 10.0 * std::log10(p / n) : NAN;
+    };
+    auto answer = [&](int id, const char* ch, bool withNoise = true) {
+        StoredIr ir;
+        NoiseProfile np;
+        CHECK(s->getIr(id, ch, ir, &np), "a pont IR-je megvan (%d, %s)", id, ch);
+        AnalysisRequest rq;
+        rq.kind = "resonances";
+        const std::string j = analysisResultJson(rq, id, ch, "z1", ir.ir, ir.peak, MeasurementSession::kRate, {}, ir.sweepSec, withNoise ? &np : nullptr);
+        js::Value v;
+        CHECK(js::parse(j, v) && v.get("items") && v.get("noises"), "resonances: érvényes JSON: %.200s", j.c_str());
+        return std::make_pair(j, v);
+    };
+    auto numOf = [](const js::Value& o, const char* k) { return o.get(k) ? o.get(k)->numberOr(NAN) : NAN; };
+    auto at = [&](const js::Value& list, double hz, double tol) -> const js::Value* {
+        for (const auto& e : list.arr) if (std::fabs(numOf(e, "hz") - hz) <= tol) return &e;
+        return nullptr;
+    };
+    constexpr int kId = 1;
+
+    const std::string r1 = measure(cfg, false);
+    CHECK(jsonArr(r1, "noise_dbs").size() == jsonArr(r1, "freqs").size() && jsonArr(r1, "freqs").size() > 200, "noise_dbs a freqs rácsán");
+    const double nz = meanDb(r1, "noise_dbs", 9000, 19000), ms = meanDb(r1, "measured_dbs", 9000, 19000);
+    const double hum = meanDb(r1, "noise_dbs", 48.5, 51.5), side = meanDb(r1, "noise_dbs", 66, 74);
+    std::printf("   -> 9–19 kHz: zajgörbe %.1f dB, a mért görbe (csak zaj) %.1f dB; 50 Hz %.1f dB, 70 Hz %.1f dB\n", nz, ms, hum, side);
+    CHECK(std::fabs(nz - ms) < 2.0, "a zajgörbe a mért görbe skáláján van (%.2f / %.2f dB)", nz, ms);
+    CHECK(hum > side + 6.0, "a brumm látszik a zajgörbén (%.1f / %.1f dB)", hum, side);
+
+    const double t60 = 2.0 * std::log(1000.0) * 6.0 * std::pow(10.0, 12.0 / 40.0) / (2.0 * M_PI * 37.0);
+    for (const char* ch : { "left", "right" }) {
+        const auto [j, v] = answer(kId, ch);
+        if (std::string(ch) == "left") std::printf("   -> %s\n", j.c_str());
+        CHECK(j.rfind("{\"type\":\"analysis_result\",\"kind\":\"resonances\",\"point_id\":1,\"channel\":\"" + std::string(ch) + "\",\"req\":\"z1\",\"sr\":48000,\"window_ms\":", 0) == 0,
+              "a válasz fejléce");
+        const js::Value* m = at(*v.get("items"), 37.0, 1.0);
+        CHECK(m && std::fabs(numOf(*m, "hz") - 37.0) < 0.5 && std::fabs(numOf(*m, "t60_s") / t60 - 1.0) < 0.15, "%s: 37 Hz, T60 %.2f s (várt %.2f)", ch,
+              m ? numOf(*m, "t60_s") : 0.0, t60);
+        for (const char* k : { "hz_err", "level_db", "t60_err_s", "snr_db", "reliable", "flags" }) CHECK(m->get(k), "zengés: %s mező", k);
+        const js::Value* h = at(*v.get("noises"), 50.0, 0.3);
+        CHECK(h && numOf(*h, "mains_hz") == 50.0 && numOf(*h, "harmonic") == 1.0 && h->get("before")->stringOr("") == "yes" && h->get("after")->stringOr("") == "yes" &&
+                  h->get("uncertain") && !h->get("uncertain")->b,
+              "%s: az 50 Hz biztos állandó zaj", ch);
+        CHECK(at(*v.get("noises"), 100.0, 0.3), "%s: a 100 Hz-es felharmonikus is", ch);
+        CHECK(!at(*v.get("items"), 50.0, 1.5) && !at(*v.get("items"), 100.0, 1.5), "%s: a brumm nem zengés", ch);
+    }
+    // A csend adata nélkül (régi mentés): az 1 s-os mérőjel rövid előrészéből nem dönthető el, hogy előtte is szólt-e
+    const auto bare = answer(kId, "left", false);
+    if (const js::Value* h = at(*bare.second.get("noises"), 50.0, 0.5))
+        CHECK(h->get("before")->stringOr("") != "yes" && h->get("uncertain")->b, "a csend adata nélkül bizonytalan");
+
+    // Mentés és visszatöltés: betűre ugyanaz az eredmény és a zengéslista
+    CHECK(s->waitSaved(5000), "mentve");
+    const std::string b1 = recompute(cfg), l1 = answer(kId, "left").first;
+    s.reset();
+    s = std::make_unique<MeasurementSession>(deps());
+    CHECK(s->waitSaved(5000) && s->pointCount() == 1, "visszatöltve");
+    CHECK(persist::without(recompute(cfg), ",\"restored\":true") == persist::without(b1, ",\"restored\":true"), "a visszatöltött eredmény betűre azonos");
+    CHECK(answer(kId, "left").first == l1, "a visszatöltött zengéslista betűre azonos");
+
+    // Kivont brumm: a zajgörbében és a zajlistában sincs (a mért görbében sem maradt)
+    MeasureConfig rem = cfg;
+    rem.removeHum = true;
+    { std::lock_guard<std::mutex> lk(w.mu); w.humAmp = 0.01; }
+    const std::string r2 = measure(rem, true);
+    CHECK(r2.find("\"hum_removed\":true") != std::string::npos && jsonArr(r2, "noise_dbs").size() == jsonArr(r2, "freqs").size(), "két pont: van zajgörbe, a brumm kivonva");
+    CHECK(!at(*answer(2, "left").second.get("noises"), 50.0, 1.0), "kivont brumm: nincs a zajok között");
+
+    // A régi kliens (keep_ir nélkül): nincs új mező, és a vegyes sorozatnak sincs zajgörbéje
+    MeasureConfig old = cfg;
+    old.keepIr = false;
+    CHECK(measure(old, true).find("noise_dbs") == std::string::npos, "egy zajelemzés nélküli pont mellett nincs zajgörbe");
+    CHECK(measure(old, false).find("noise_dbs") == std::string::npos, "keep_ir nélkül nincs zajgörbe");
+    CHECK(s->waitSaved(5000) && persist::slurp(store + "/session.json").find("\"noise\"") == std::string::npos, "keep_ir nélkül a mentésben sincs");
+
+    // Rövid csend: a nem megbízható pontok helyén null
+    {
+        StoredPoint p;
+        p.rawResponse = grid240();
+        p.noise.ok = true;
+        p.noise.curve = p.rawResponse;
+        p.noise.trustLowHz = 40.0;
+        const auto q = MeasurementSession::noiseOnGrid({ p }, p.rawResponse, 6, 3.0f);
+        bool good = q.size() == 240;
+        for (size_t i = 0; good && i < q.size(); ++i) good = p.rawResponse[i].freq < 40.0f ? std::isnan(q[i]) : std::fabs(q[i] + 3.0f) < 1e-3f;
+        CHECK(good, "a megbízhatósági határ alatt nincs érték");
+    }
+}
+
 static void all() {
     knownModes();
     sampleRates();
@@ -9640,6 +9779,7 @@ static void all() {
     badInput();
     noiseCurve();
     preRollSpread();
+    session();
 }
 
 }  // namespace zenges
@@ -10183,9 +10323,10 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: az M1 szakasz sikeres\n");
         return 0;
     }
-    // "test_room zenges": a szoba zengései, az állandó zajok és a zajgörbe ("zenges ido": processzoridő, nem teszt)
+    // "test_room zenges": a szoba zengései, az állandó zajok és a zajgörbe ("zenges ido": processzoridő, nem teszt; "zenges munkamenet": csak a bekötés)
     if (argc > 1 && std::string(argv[1]) == "zenges") {
         if (argc > 2 && std::string(argv[2]) == "ido") { zenges::timing(); return 0; }
+        if (argc > 2 && std::string(argv[2]) == "munkamenet") { zenges::session(); std::printf("\nSIKER: a zengés bekötése sikeres\n"); return 0; }
         zenges::all();
         std::printf("\nSIKER: a zengés szakasz sikeres\n");
         return 0;

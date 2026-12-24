@@ -73,7 +73,7 @@ static bool same(const StoredIr& a, const StoredIr& b) {
            bits(peak, b.peak) && bits(sweep, b.sweepSec) && pre == b.pre;
 }
 static const char* diff(const StoredPoint& a, const StoredPoint& b) {
-    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone, hum, humBands] = a;
+    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone, hum, humBands, noise] = a;
     const auto& [lv, ld, lp] = lr;
     const auto& [bv, bn, bi, bl] = lrBass;
     const auto& [at, mid, mname, cal, out, algo, restored] = meta;
@@ -85,6 +85,23 @@ static const char* diff(const StoredPoint& a, const StoredPoint& b) {
     for (size_t i = 0; i < humBands.size(); ++i) {
         const auto& [lo, hi, line] = humBands[i];
         if (!bits(lo, b.humBands[i].loHz) || !bits(hi, b.humBands[i].hiHz) || !bits(line, b.humBands[i].lineHz)) return "humBands";
+    }
+    {
+        const auto& [ok, reason, curveN, sigma, win, segs, res, trust, unc, lines, checked, fHz, fPow] = noise;
+        const NoiseProfile& n = b.noise;
+        (void)reason; (void)sigma;   // nem mentődik
+        if (ok != n.ok) return "noise.ok";
+        if (ok && (!same(curveN, n.curve) || !bits(win, n.windowMs) || segs != n.segments || !bits(res, n.resolutionHz) || !bits(trust, n.trustLowHz) ||
+                   unc != n.uncertain || checked != n.linesChecked || fHz != n.floorHz || fPow != n.floorPow || lines.size() != n.lines.size()))
+            return "noise";
+        for (size_t i = 0; ok && i < lines.size(); ++i) {
+            const auto& [hz, he, db, amp, mains, harm, bef, aft, inIr, u] = lines[i];
+            const SteadyNoise& m = n.lines[i];
+            (void)inIr;   // a zengéslista számolja
+            if (!bits(hz, m.hz) || !bits(he, m.hzErr) || !bits(db, m.lineDb) || !bits(amp, m.irAmp) || mains != m.mainsHz || harm != m.harmonic ||
+                bef != m.before || aft != m.after || u != m.uncertain)
+                return "noise.lines";
+        }
     }
     if (id != b.id) return "id";
     if (ch != b.channel) return "channel";
@@ -183,6 +200,25 @@ static StoredPoint point(int id, bool verify, size_t irSamples = 4000) {
     p.meta = { 1700000000LL + id, "usb-\"mic\"\\1", "Mérő mikrofon Ő", std::string(64, 'a'), "Külső DAC", 0, false };
     return p;
 }
+/** A csend elemzése a pont "raw" görbéjének rácsán, minden mentett mező kitöltve. */
+static NoiseProfile noiseFor(const std::vector<FreqPoint>& raw) {
+    Rng r{ 777 };
+    NoiseProfile n;
+    n.ok = true;
+    for (const auto& p : raw) {
+        n.curve.push_back({ p.freq, r.f(-90, -20), 0.0f });
+        n.floorHz.push_back(p.freq);
+        n.floorPow.push_back(static_cast<float>(1e-12 * r.f(0.1f, 9.0f)));
+    }
+    n.windowMs = 400.0 / 3.0;
+    n.segments = 3;
+    n.resolutionHz = 10.0 / 3.0;
+    n.trustLowHz = 30.0 + 0.1;
+    n.uncertain = n.linesChecked = true;
+    n.lines.push_back({ 49.97 + 0.1 + 0.2, 0.05, 31.0 / 3.0, 1.0 / 7e5, 50, 1, Seen::Yes, Seen::Yes, false, false });
+    n.lines.push_back({ 87.3, 0.4, 13.0, 1e-7, 0, 0, Seen::Yes, Seen::No, false, true });
+    return n;
+}
 static MeasState fullState() {
     Rng r{ 99 };
     MeasState s;
@@ -202,6 +238,8 @@ static MeasState fullState() {
     s.points[1].hum = { 60, NAN, true, false };              // kivont brumm: sáv nélkül
     s.verifyPoints[0].hum = { 50, 1.5, false, false };
     s.verifyPoints[0].humBands = { { 47.0f, 53.0f, 50.0f } };
+    s.points[0].noise = noiseFor(s.points[0].rawResponse);
+    s.verifyPoints[1].noise = noiseFor(s.verifyPoints[1].rawResponse);
     s.points[2].lr = {};
     s.points[2].lrBass = {};
     s.points[2].irs.clear();
@@ -269,6 +307,33 @@ static void roundTrip() {
     CHECK(loadAll(dir, b) == SaveState::Saved, "betöltés");
     const char* d = diff(a, b);
     CHECK(!d, "eltérő mező: %s", d);
+    CHECK(b.points[0].noise.ok && b.points[0].noise.lines.size() == 2 && !b.points[1].noise.ok, "a csend elemzése visszajön, ahol volt");
+    {
+        // Régi mentés (a mező nélkül) és hibás zajelemzés: a mérés betöltődik, a pont zajgörbe nélkül ép
+        const std::string text = slurp(dir / "session.json");
+        const size_t at = text.find(",\"noise\":{"), end = text.find("]]}", at) + 3;
+        CHECK(at != std::string::npos && end > at + 100, "a lista tartalmazza a zajelemzést");
+        const std::string field = text.substr(at, end - at);
+        auto put = [&](const std::string& to) { std::string t = text; return t.replace(at, field.size(), to); };
+        auto sub = [&](const std::string& from, const std::string& to) {
+            std::string f = field;
+            const size_t p = f.find(from);
+            CHECK(p != std::string::npos, "a teszt mintája megvan: %s", from.c_str());
+            return put(f.replace(p, from.size(), to));
+        };
+        const std::string bad[] = { put(""), put(",\"noise\":7"), put(",\"noise\":{}"), sub("\"db\":[", "\"db\":[1,"),
+                                    sub("\"floor\":[", "\"floor\":[-1,"), sub("\"segments\":3", "\"segments\":0.5"),
+                                    sub("\"lines\":[[", "\"lines\":[[1],["), sub(",50,1,2,2,", ",50,1,3,2,"), sub("\"uncertain\":true", "\"uncertain\":1") };
+        for (const std::string& t : bad) {
+            const fs::path d2 = newDir("zaj");
+            spit(d2 / "session.json", t);
+            MeasState s2;
+            MeasurementStore st2(u8(d2), {});
+            CHECK(st2.load(s2) == SaveState::Saved && s2.points.size() == 3 && !s2.points[0].noise.ok && s2.verifyPoints[1].noise.ok &&
+                      same(s2.points[0].rawResponse, a.points[0].rawResponse),
+                  "zajelemzés nélkül vagy hibással is ép a mérés");
+        }
+    }
     CHECK(b.points[0].meta.restored && b.verifyPoints[1].meta.restored, "a visszatöltött pontok jelöltek");
     const std::set<std::string> want{ "session.json", "p1-left.ir", "p1-right.ir", "p2-left.ir", "p2-right.ir", "p4-mono.ir",
                                       "p5-left.ir", "p5-right.ir", "p6-left.ir", "p6-right.ir" };

@@ -5351,6 +5351,7 @@ static void testBridgeMeasureVerifyU1() {
     const std::string st0 = first + wsWaitFor(s, "\"modules\"", 2000);
     CHECK(st0.find("\"modules\"") != std::string::npos && st0.find("\"room_verify\"") != std::string::npos,
           "U3-0: state.caps: room_verify (van mérő)");
+    CHECK(st0.find("\"room_resonances\"") != std::string::npos, "state.caps: room_resonances (van mérő)");
 
     auto plays = [&] { std::lock_guard<std::mutex> lk(mu); return atPlay.size(); };
     auto waitUntil = [](const std::function<bool()>& f, int ms) {
@@ -5396,6 +5397,7 @@ static void testBridgeMeasureVerifyU1() {
     wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20})");
     const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
     CHECK(!r0.empty() && r0.find("verify") == std::string::npos, "U1.4: korrekció nélküli eredmény, verify mező nélkül");
+    CHECK(r0.find("noise_dbs") == std::string::npos, "U1.4: keep_ir nélkül (régi kliens) nincs noise_dbs");
     CHECK(waitUntil(isUser, 2000), "U1.4: utána a felhasználó beállítása");
     CHECK(waitMeasureIdle(s), "U1.4: a mérés munkaszála befejeződött");
     const ParamData ver = aqulify::room::measureBypassParams(user, aqulify::room::MeasureBypass::Verify);
@@ -6007,6 +6009,18 @@ static void testBridgeVerifyIrF0() {
     CHECK(ar.find("\"kind\":\"etc\"") != std::string::npos && ar.find("\"point_id\":" + std::to_string(v1)) != std::string::npos &&
               ar.find("\"req\":\"f0\"") != std::string::npos,
           "F0a.5: analysis_request (etc) az ellenőrző pontra: analysis_result");
+
+    // resonances: a zengések és az állandó zajok listája; nem létező pontnál a szokásos hiba
+    CHECK(r0.find("\"noise_dbs\":[") != std::string::npos, "keep_ir mérésnél a measurement_result-ban noise_dbs");
+    wsSendText(s, "{\"type\":\"analysis_request\",\"point_id\":" + std::to_string(p1) + R"(,"channel":"left","kind":"resonances","req":"z"})");
+    const std::string zr = wsWaitFor(s, "\"analysis_result\"", 10000);
+    json::Value zv;
+    CHECK(json::parse(zr, zv) && zv.get("kind") && zv.get("kind")->stringOr("") == "resonances" && zv.get("items") && zv.get("noises") && zv.get("window_ms") &&
+              zr.find("\"req\":\"z\"") != std::string::npos,
+          "analysis_request resonances: analysis_result (%.200s)", zr.c_str());
+    wsSendText(s, R"({"type":"analysis_request","point_id":999,"channel":"left","kind":"resonances"})");
+    const std::string ze = wsWaitFor(s, "\"measurement_error\"", 3000);
+    CHECK(ze.find("\"analysis_resonances\"") != std::string::npos && ze.find("\"IR_NOT_FOUND\"") != std::string::npos, "resonances: ismeretlen pont: IR_NOT_FOUND");
 
     // Nem létező azonosító: a régi IR_NOT_FOUND
     wsSendText(s, R"({"type":"measurement_response_get","point_id":999,"channel":"left"})");

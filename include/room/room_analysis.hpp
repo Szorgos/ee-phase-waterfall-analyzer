@@ -5,6 +5,7 @@
  *
  * kind: "acoustics" (EDT/T20/T30, C50/C80/D50/Ts sávonként és szélessávban), "etc", "step", "csd";
  * R3a (phase_analysis.hpp): "phase", "group_delay", "min_phase", "excess" (opcionális window_ms), "fdw" (cycles).
+ * "resonances" (room_resonances.hpp): a szoba zengései és az állandó zajok.
  * A motor csak számot és kódot küld, kész mondatot nem (a felület fordít). Érvénytelen értéknél null.
  * Háttérszálon hívandó (ws_bridge: az elemző munkaszál); a valós idejű szálhoz nem nyúl.
  */
@@ -13,6 +14,7 @@
 #include "ir_views.hpp"
 #include "phase_analysis.hpp"
 #include "room_acoustics.hpp"
+#include "room_resonances.hpp"
 #include "smoothing.hpp"
 
 #include <algorithm>
@@ -26,7 +28,7 @@
 namespace aqulify::room {
 
 struct AnalysisRequest {
-    std::string kind;          // "acoustics" | "etc" | "step" | "csd" | R3a: "phase" | "group_delay" | "min_phase" | "excess" | "fdw"
+    std::string kind;          // "acoustics" | "etc" | "step" | "csd" | R3a: "phase" | "group_delay" | "min_phase" | "excess" | "fdw" | "resonances"
     bool third = false;        // acoustics: harmadoktáv (különben oktáv)
     double lenMs = 0.0;        // etc / step: az ablak hossza a fő csúcs után (0: alapérték)
     CsdParams csd;
@@ -59,7 +61,7 @@ constexpr int kCsdMaxSlices = 30;
 constexpr int kCsdMaxPoints = 200;
 
 inline bool isAnalysisKind(const std::string& k) {
-    return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw" ||
+    return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw" || k == "resonances" ||
            k == "excess_common" || k == "bass_joint";   // bass_joint: Basszus-összhang L2 (bass_joint_json.hpp)
 }
 
@@ -122,16 +124,58 @@ inline void bandJson(std::ostringstream& o, const BandAcoustics& b, bool withBan
     }
     o << ",\"filter_limited\":" << (b.filterLimited ? "true" : "false") << '}';
 }
+
+/** A "resonances" válasz mezői: a zengések (items) és az állandó zajok (noises), frekvencia szerint. */
+inline void resonancesJson(std::ostringstream& o, const ResonanceResult& r) {
+    auto field = [&o](const char* key, double v, int prec) {
+        o << ",\"" << key << "\":";
+        num(o, v, prec);
+    };
+    auto seen = [](Seen s) { return s == Seen::Yes ? "yes" : (s == Seen::No ? "no" : "unknown"); };
+    field("window_ms", r.windowMs, 1);
+    field("pre_ms", r.preMs, 1);
+    field("pre_min_hz", r.preMinHz, 1);   // ez alatt a hang előtti részből nem dönthető el, volt-e ott zaj
+    o << ",\"items\":[";
+    for (size_t i = 0; i < r.items.size(); ++i) {
+        const Resonance& x = r.items[i];
+        o << (i ? ",{\"hz\":" : "{\"hz\":");
+        num(o, x.hz, 2);
+        field("hz_err", x.hzErr, 2);
+        field("level_db", x.levelDb, 1);
+        field("t60_s", x.t60Sec, 3);        // null: a lecsengési ideje nem határozható meg
+        field("t60_err_s", x.t60ErrSec, 3);
+        field("snr_db", x.snrDb, 1);
+        o << ",\"reliable\":" << (x.reliable ? "true" : "false") << ",\"flags\":[";
+        const auto names = resonanceFlagNames(x.flags);
+        for (size_t k = 0; k < names.size(); ++k) o << (k ? ",\"" : "\"") << names[k] << '"';
+        o << "]}";
+    }
+    o << "],\"noises\":[";
+    for (size_t i = 0; i < r.noises.size(); ++i) {
+        const SteadyNoise& x = r.noises[i];
+        o << (i ? ",{\"hz\":" : "{\"hz\":");
+        num(o, x.hz, 2);
+        field("hz_err", x.hzErr, 2);
+        // Hálózati eredetnél 50 vagy 60 és a felharmonikus sorszáma (1: az alap); másnál null
+        if (x.mainsHz > 0) o << ",\"mains_hz\":" << x.mainsHz << ",\"harmonic\":" << x.harmonic;
+        else o << ",\"mains_hz\":null,\"harmonic\":null";
+        o << ",\"before\":\"" << seen(x.before) << "\",\"after\":\"" << seen(x.after) << "\",\"uncertain\":"
+          << (x.uncertain ? "true" : "false") << '}';
+    }
+    o << ']';
+}
 }  // namespace detail
 
 /**
  * Az "analysis_result" JSON-ja, vagy üres szöveg, ha az elemzés nem készülhetett el (ANALYSIS_FAILED).
  * req: a kérés saját azonosítója (a hívó tisztítja; üres: nem kerül bele).
  * sweepSec: a pont mérőjelének hossza (R3a: a minimálfázis érvényes sávjához; 0: a teljes sweep-sáv).
+ * noise: a pont mérés előtti csendjének elemzése ("resonances"); nélküle az állandó zaj csak az IR-ből ismerhető fel.
  */
 inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, const std::string& channel,
                                       const std::string& req, const std::vector<float>& ir, double peak, uint32_t sr,
-                                      const std::vector<FreqPoint>& micCal = {}, double sweepSec = 0.0) {
+                                      const std::vector<FreqPoint>& micCal = {}, double sweepSec = 0.0,
+                                      const NoiseProfile* noise = nullptr) {
     if (!isAnalysisKind(rq.kind) || ir.empty() || sr == 0) return {};
     std::ostringstream o;
     o << "{\"type\":\"analysis_result\",\"kind\":\"" << rq.kind << "\",\"point_id\":" << pointId << ",\"channel\":\""
@@ -152,6 +196,15 @@ inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, co
             detail::bandJson(o, a.bands[i], true);
         }
         o << "]}";
+        return o.str();
+    }
+    if (rq.kind == "resonances") {
+        ResonanceParams p;
+        p.micCal = micCal;
+        const ResonanceResult r = computeResonances(ir, peak, sr, noise && noise->ok ? noise : nullptr, p);
+        if (!r.ok) return {};
+        detail::resonancesJson(o, r);
+        o << '}';
         return o.str();
     }
     if (rq.kind == "etc" || rq.kind == "step") {

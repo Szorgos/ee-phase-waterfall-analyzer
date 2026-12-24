@@ -679,14 +679,18 @@ public:
     /**
      * Egy pont megtartott IR-je ("left" / "right" / "mono"); false: nincs ilyen pont, vagy az IR-je nincs meg.
      * F0a: az ellenőrző pontoké is (az azonosító a két listában közös számlálóból jön, így egyértelmű).
+     * noise: ha kell, a pont csendjének elemzése is (ok = false, ha nincs), ugyanazon zár alatt.
      */
-    bool getIr(int pointId, const std::string& channel, StoredIr& out) const {
+    bool getIr(int pointId, const std::string& channel, StoredIr& out, NoiseProfile* noise = nullptr) const {
         std::lock_guard<std::mutex> lk(pointsMu_);
         for (const auto* list : { &points_, &verifyPoints_ }) {
             for (const auto& p : *list) {
                 if (p.id != pointId) continue;
                 for (const auto& s : p.irs) {
-                    if (s.channel == channel && !s.ir.empty()) { out = s; return true; }
+                    if (s.channel != channel || s.ir.empty()) continue;
+                    out = s;
+                    if (noise) *noise = p.noise;
+                    return true;
                 }
                 return false;
             }
@@ -966,6 +970,7 @@ private:
         c.phoneMic = p.phoneMic;
         c.hum = p.hum;
         c.humBands = p.humBands;
+        c.noise = p.noise;
         c.hasIr = std::any_of(p.irs.begin(), p.irs.end(), [](const StoredIr& s) { return !s.ir.empty(); });
         return c;
     }
@@ -1507,6 +1512,7 @@ private:
         hum::Fit humA, humB;   // egycsatornás: humA (E + F); "both": humA a bal (E + K), humB a jobb (K + F) szakaszhoz
         std::vector<double> humLinesA, humLinesB;   // a brummvonalak amplitúdója ugyanezekben a szakaszokban
         double humF0 = 0.0;
+        hum::Window quietBefore, quietAfter;   // a zengések zajelemzéséhez: a mérőjel előtti és utáni csend
         {
             const size_t w08 = static_cast<size_t>(0.8 * kRate);
             const size_t prevEnd = pilotFrames > 0 ? p1 + pilotFrames : warmNoise;
@@ -1519,6 +1525,8 @@ private:
             const hum::Window wE = win(std::max(eMin, eEnd > w08 ? eEnd - w08 : 0), eEnd);
             const size_t fMin = atPlay + signalEnd + static_cast<size_t>(0.5 * kRate);
             const hum::Window wF = win(std::max(fMin, rec.size() > w08 ? rec.size() - w08 : 0), rec.size());
+            quietBefore = wE;
+            quietAfter = wF;
             const hum::Detection det = hum::detect(rec, wE, kRate);
             if (det.mainsHz != 0) {
                 const hum::NoiseSplit ns = hum::splitNoise(rec, hum::Window{ nStart, nCount }, det.localHz, kRate);
@@ -1572,6 +1580,34 @@ private:
             return static_cast<float>(h);
         };
 
+        // A csend elemzése (zajgörbe, állandó vonalak) a ponthoz, a mért görbe rácsán és 0 dB-jén (refDb). A megtartott
+        // impulzusválaszhoz tartozik: keepIr nélkül (régi kliens) nem készül, és az eredmény bitre a régi. Ha a brumm ki lett
+        // vonva, a csendből is kivonjuk: így az elemzés arról szól, ami a kiértékelt felvételben maradt.
+        std::vector<float> silenceB, silenceA;
+        if (cfg.keepIr) {
+            auto cut = [&](const hum::Window& q) {
+                const auto b = rec.begin() + static_cast<std::ptrdiff_t>(q.start);
+                return std::vector<float>(b, b + static_cast<std::ptrdiff_t>(q.count));
+            };
+            silenceB = cut(quietBefore);
+            silenceA = cut(quietAfter);
+        }
+        auto addNoise = [&](StoredPoint& p, float refDb) {
+            if (!cfg.keepIr) return;
+            if (aux.hum.removed) {
+                hum::subtract(silenceB, quietBefore.start, humA);
+                hum::subtract(silenceA, quietAfter.start, both ? humB : humA);
+            }
+            // Ugyanaz az inverz szűrő és ablak, mint az analyzeRecording-ban (az összeg-mérés halkítása ott sincs benne)
+            const float refAmp = static_cast<float>(std::pow(10.0, std::clamp(cfg.levelDb, -60.0f, -6.0f) / 20.0));
+            NoiseProfileParams np;
+            np.preMs = deconvPreMs(cfg.durationSec, cfg.startFreq, cfg.endFreq, 5.0);
+            np.refDb = refDb;
+            p.noise = computeNoiseProfile(silenceB, silenceA, kRate,
+                                          generateInverseFilter(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, refAmp),
+                                          p.rawResponse, cfg.micCal, np);
+        };
+
         // A kiértékelés a bemelegítő zaj utáni csend felénél kezdődik (a fájl szerint): a sweep előtt így
         // kWarmupGapSec / 2 + kLeadSec csend marad. Ami előtte van (a mikrofon indulása, a kimenet megnyitásának
         // kattanása, a bemelegítés), az nem kerül a szint- és zajellenőrzésbe és a dekonvolúcióba. Bemelegítés nélkül
@@ -1622,6 +1658,7 @@ private:
             if (!inPlace(res, sweepAt)) return;
             addHumBands(pt, rec, humLinesA);
             pt.rawResponse = std::move(res.rawResponse);
+            addNoise(pt, res.midbandLevelDb);
             pt.snrDb = res.snrDb;
             pt.peakLevelDbfs = res.peakLevelDbfs;
             if (cfg.keepIr && !res.longIr.empty())
@@ -1675,6 +1712,7 @@ private:
             for (auto& p : pt.rawRight) p.magDb += offR;
             // Bal + jobb egyesítése teljesítményátlaggal (energiában)
             pt.rawResponse = powerAveragePositions({ pt.rawLeft, pt.rawRight });
+            addNoise(pt, commonMid);
             pt.snrDb = std::min(rl.snrDb, rr.snrDb);
             pt.peakLevelDbfs = std::max(rl.peakLevelDbfs, rr.peakLevelDbfs);
             if (cfg.keepIr) {
@@ -1886,6 +1924,8 @@ private:
             pR = &avgR;
         }
 
+        const std::vector<float> noiseDbs = noiseOnGrid(pts, avg.smoothedResponse, cfg.smoothingFraction, refDb);
+
         LrCompare lr{};
         const LrCompare* pLr = nullptr;
         if (allHaveLr && !pts.empty()) {
@@ -1934,7 +1974,7 @@ private:
             }
         }
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
-                        lrBass.valid ? &lrBass : nullptr));
+                        lrBass.valid ? &lrBass : nullptr, noiseDbs));
         return true;
     }
 
@@ -2011,6 +2051,31 @@ private:
         return powerAveragePositions({ normalized(l), normalized(r) });
     }
 
+public:
+    /**
+     * A mérés előtti csend zajgörbéje a mért görbe rácsán és skáláján (measurement_result "noise_dbs"): ennyi zaj van a
+     * mért görbében. Ugyanúgy készül, mint a mért görbe: pontonként simítás, a pontok teljesítményátlaga, refDb levonva.
+     * NaN: ott nem megbízható (túl rövid volt a csend). Üres, ha bármelyik pontnak nincs zajelemzése: a hiányos átlag
+     * más pontokról szólna, mint a mért görbe.
+     */
+    static std::vector<float> noiseOnGrid(const std::vector<StoredPoint>& pts, const std::vector<FreqPoint>& grid, int smoothing,
+                                          float refDb) {
+        std::vector<std::vector<FreqPoint>> curves;
+        double trustLow = 0.0;
+        for (const auto& p : pts) {
+            if (!p.noise.ok || p.noise.curve.size() != grid.size()) return {};
+            curves.push_back(smoothSpectrum(p.noise.curve, smoothing));
+            trustLow = std::max(trustLow, p.noise.trustLowHz);
+        }
+        const std::vector<FreqPoint> avg = powerAveragePositions(curves);
+        if (avg.size() != grid.size()) return {};
+        std::vector<float> out;
+        out.reserve(avg.size());
+        for (const auto& p : avg) out.push_back(static_cast<double>(p.freq) < trustLow ? NAN : p.magDb - refDb);
+        return out;
+    }
+
+private:
     /** Teljesítményátlag és 300 Hz – 3 kHz 0 dB-re igazítás (mint a korrekció nélküli görbénél). */
     static std::vector<FreqPoint> averageNormalized(const std::vector<std::vector<FreqPoint>>& curves) {
         std::vector<FreqPoint> a = powerAveragePositions(curves);
@@ -2566,7 +2631,7 @@ private:
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
                            const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
                            const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr,
-                           const LrBassCheck* lrBass = nullptr) {
+                           const LrBassCheck* lrBass = nullptr, const std::vector<float>& noiseDbs = {}) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -2599,6 +2664,16 @@ private:
         // measured_dbs-t adja); csak egyező hossznál megy ki.
         if (r.rawResponse.size() == r.smoothedResponse.size()) {
             appendCurve(o, "measured_raw_dbs", r.rawResponse);
+        }
+        // A mérés előtti csend zajgörbéje a freqs rácsán; csak keepIr mérésnél (nélküle az eredmény bitre a régi)
+        if (!noiseDbs.empty() && noiseDbs.size() == r.smoothedResponse.size()) {
+            o << ",\"noise_dbs\":[";
+            for (size_t i = 0; i < noiseDbs.size(); ++i) {
+                o << (i ? "," : "");
+                if (std::isfinite(noiseDbs[i])) o << noiseDbs[i];
+                else o << "null";
+            }
+            o << ']';
         }
         appendCurve(o, "target_dbs", r.targetCurve);
         if (rl && rr) {

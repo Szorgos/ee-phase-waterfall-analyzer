@@ -4151,6 +4151,7 @@ public:
             caps += ",\"room_phase\"";
             caps += ",\"room_phase_common\"";   // B1: többpontos közös többletfázis (analysis_request excess_common)
             caps += ",\"bass_joint\"";          // Basszus-összhang L2 (analysis_request bass_joint)
+            caps += ",\"room_resonances\"";     // analysis_request resonances; measurement_result noise_dbs
             // U3: ellenőrző mérés (start_measurement "verify": true, verify_* / refine_* mezők). A régebbi motor a
             // "verify" mezőt nem ismeri, és nyers mérésként a nyers pontokat cserélné le; a felület ezért csak ennél kér ilyet.
             caps += ",\"room_verify\"";
@@ -4798,6 +4799,7 @@ private:
         std::string irName;
         // Basszus-összhang L2 ("bass_joint"): a páros-számítás és az optimalizálás bemenete (nem üres: ez a feladat)
         std::shared_ptr<aqulify::room::BassJointJob> bass;
+        aqulify::room::NoiseProfile noise;   // resonances: a pont mérés előtti csendjének elemzése
     };
     /** A munkaszálon elkészült minimálfázisú IR, amit a híd szála ment el vagy küld el a kérőnek. */
     struct MinPhaseIrDone {
@@ -5221,7 +5223,7 @@ private:
             }
             if (!enqueueAnalysisJob(std::move(job))) fail("BUSY");
             return;
-        } else {   // csd
+        } else if (kind == "csd") {
             auto& c = job.rq.csd;
             c.startMs = std::clamp(num(msg, "start_ms", 0.0), -20.0, 1000.0);
             c.rangeMs = std::clamp(num(msg, "range_ms", 300.0), 0.0, 2000.0);
@@ -5231,9 +5233,9 @@ private:
             c.fMax = std::clamp(num(msg, "f_max", 20000.0), 10.0, 20000.0);
             c.points = static_cast<int>(std::clamp(num(msg, "points", 200.0), 10.0, double(aqulify::room::kCsdMaxPoints)));
             if (!(c.fMax >= 1.5 * c.fMin)) { fail("INVALID_PARAMS"); return; }
-        }
+        }   // resonances: nincs saját mezője
         aqulify::room::MeasurementSession::StoredIr s;
-        if (!measure_->getIr(pointId, ch, s)) { fail("IR_NOT_FOUND"); return; }
+        if (!measure_->getIr(pointId, ch, s, kind == "resonances" ? &job.noise : nullptr)) { fail("IR_NOT_FOUND"); return; }
         job.sock = cur_->sock;
         job.pointId = pointId;
         job.channel = ch;
@@ -5398,7 +5400,7 @@ private:
         }
         std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
                                                             aqulify::room::MeasurementSession::kRate, job.micCal,
-                                                            job.sweepSec);
+                                                            job.sweepSec, &job.noise);
         if (res.empty())
             res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
         return res;

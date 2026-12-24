@@ -16,6 +16,7 @@
 #include "alignment_analysis.hpp"
 #include "mic_raw_state.hpp"
 #include "refine_eq.hpp"
+#include "room_resonances.hpp"
 #include "smoothing.hpp"
 
 namespace aqulify::room {
@@ -82,6 +83,9 @@ struct StoredPoint {
     bool phoneMic = false;       // K30: telefonos mikrofonnal készült (nem mentődik külön: a tár a mic_id-ből tudja)
     HumReport hum{};                 // a pont saját brummja (a régi mentésekben nincs: hz = 0)
     std::vector<GuardBand> humBands; // a brumm hatássávjai (hum::affectedBands); üres: nincs érdemi hatás, vagy ki lett vonva
+    // A mérőjel előtti csend elemzése, csak keepIr mérésnél (a régi mentésekben nincs: ok = false). "both" mérésnél egy
+    // van belőle: a csend közös, a skálája a rawResponse / rawLeft / rawRight közös 0 dB-je. Kivont brumm nélkül értendő.
+    NoiseProfile noise{};
 };
 
 /** K30: telefonos bemenet-e ("remote:<mic_key>", mint RemoteMicHub::isRemoteInput). */
