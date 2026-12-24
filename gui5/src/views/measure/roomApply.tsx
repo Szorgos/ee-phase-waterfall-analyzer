@@ -1,10 +1,13 @@
-import { AlertTriangle, CheckCircle2, RotateCcw } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
 import { detailedSelectable } from "@/dsp/detailedCorrection";
 import { activeRoomResult, computeRoomPreampDb, ownEqBands, roomFilterCounts } from "@/dsp/roomMath";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
-import { useDspStore } from "@/store/dspStore";
+import { useAppStore } from "@/store/appStore";
+import { saveLoadedIrAsProfile, useDspStore } from "@/store/dspStore";
 import { useInspectorDockStore } from "@/store/inspectorDockStore";
+import { convolverBlock, type ConvolverBlock } from "@/store/roomConvolver";
 import { roomUndoTarget, useToolsStore } from "@/store/toolsStore";
 import { useRoomPrimary } from "@/views/measure/roomPrimary";
 import type { T } from "@/views/measure/useMeasureModel";
@@ -27,6 +30,10 @@ export function useRoomApply() {
   // Alkalmazás közben a visszavonás összeakadna vele
   const detailedBusy = useDetailedStore((s) => s.busy);
   const applyDetailed = useDetailedStore((s) => s.apply);
+  // A Convolverben lévő szűrő elveszne: a Részletes addig nem alkalmazható, és a felület már előre mondja, miért
+  const ir = useDspStore((s) => s.ir);
+  const irBlock = useMemo(() => convolverBlock(ir), [ir]);
+  const detailedBlocked = detailedChosen ? irBlock : null;
   const undoTarget = roomUndoTarget(room);
   const result = room.result;
 
@@ -52,13 +59,15 @@ export function useRoomApply() {
     primary,
     detailedChosen,
     phoneSeries,
+    /** A Convolver el nem mentett szűrője miatt nem alkalmazható (csak a kiválasztott Részletesnél). */
+    detailedBlocked,
     allOff,
     preampDb,
     undoTarget,
-    canApply: Boolean(result) && !(phoneSeries || (detailedChosen ? !detailedReady : allOff)),
+    canApply: Boolean(result) && !(phoneSeries || (detailedChosen ? !detailedReady || detailedBlocked !== null : allOff)),
     canUndo: undoTarget !== null && !detailedBusy,
     /** Az alkalmazás gombja alatti magyarázat kulcsa (telefonos sorozat, részletes korrekció, minden szűrő kikapcsolva). */
-    helpKey: phoneKey ?? (detailedChosen ? "rw.det.help" : allOff ? "rw.filtersAllOff" : "rw.applyHelp"),
+    helpKey: phoneKey ?? (detailedBlocked ? `res.listen.err.${detailedBlocked}` : detailedChosen ? "rw.det.help" : allOff ? "rw.filtersAllOff" : "rw.applyHelp"),
     /** Figyelmeztetés kell: az alkalmazás a felhasználó saját EQ-sávjait is lecserélné. */
     warnOwnBands: losesOwnBands && !allOff && !phoneSeries && !detailedChosen,
     applyLabelKey: detailedChosen ? "rw.det.applyBtn" : "room.applyBtn",
@@ -88,7 +97,8 @@ export function RoomApplyRow({ t }: { t: T }) {
           <span>{t("rw.applyReplacesBands")}</span>
         </p>
       )}
-      {!a.canApply && (
+      {/* Az el nem mentett szűrő okát és a mentés gombját ugyanez a kártya már a három állás alatt mutatja */}
+      {!a.canApply && !a.detailedBlocked && (
         <p className="aq-res-apply-note" role="status" id="res-apply-help" data-testid="res-apply-help">
           {t(a.helpKey)}
         </p>
@@ -98,7 +108,7 @@ export function RoomApplyRow({ t }: { t: T }) {
           type="button"
           className={`aq-btn ${a.primary === "apply" && panelHidden ? "aq-btn-primary" : ""}`}
           disabled={!a.canApply}
-          aria-describedby={a.canApply ? undefined : "res-apply-help"}
+          aria-describedby={a.canApply ? undefined : a.detailedBlocked ? "res-listen-note" : "res-apply-help"}
           onClick={a.apply}
           data-testid="btn-res-apply"
         >
@@ -114,5 +124,43 @@ export function RoomApplyRow({ t }: { t: T }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** A Convolver el nem mentett szűrőjének megoldása egy kattintással: mentés profilba, vagy ha itt nincs meg az adata, a Convolver. */
+export function UnsavedIrFix({ t, block, id }: { t: T; block: ConvolverBlock; id: string }) {
+  const [saving, setSaving] = useState(false);
+  const connected = useAppStore((s) => s.connectionPhase === "connected");
+  const setActiveView = useAppStore((s) => s.setActiveView);
+  const setSelectedModule = useDspStore((s) => s.setSelectedModule);
+  if (block === "unsavedIrNoData")
+    return (
+      <button
+        type="button"
+        className="aq-btn self-start"
+        onClick={() => {
+          setSelectedModule("convolver");
+          setActiveView("sound");
+        }}
+        data-testid={`${id}-open`}
+      >
+        <SlidersHorizontal size={13} aria-hidden="true" />
+        <span>{t("res.listen.openConvolver")}</span>
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      className="aq-btn self-start"
+      disabled={saving || !connected}
+      onClick={() => {
+        setSaving(true);
+        void saveLoadedIrAsProfile().then(() => setSaving(false));
+      }}
+      data-testid={`${id}-save`}
+    >
+      <Save size={13} aria-hidden="true" />
+      <span>{t("res.listen.saveIr")}</span>
+    </button>
   );
 }

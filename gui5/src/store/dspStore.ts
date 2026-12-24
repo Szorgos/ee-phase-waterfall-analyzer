@@ -62,6 +62,7 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+import { ROOM_DETAILED_CAP } from "@/dsp/detailedCorrection";
 import { computePreampGuard, type LinearKernel } from "@/dsp/eqMath";
 import { decrampFactor } from "@/utils/upsampleStatus";
 import {
@@ -969,6 +970,7 @@ interface PendingIrProfile {
   /** A mentéskor aktív profil: ha közben másikra váltottak, az marad az aktív */
   activeBefore: string | null;
   timer: ReturnType<typeof setTimeout>;
+  done?: (ok: boolean) => void;
 }
 let pendingIrProfiles: PendingIrProfile[] = [];
 const IR_STORE_TIMEOUT_MS = 20000;
@@ -993,6 +995,7 @@ function settleIrProfiles(id: string, ok: boolean): void {
     clearTimeout(p.timer);
     if (ok) storeIrProfile(p.name, p.entry, p.activeBefore);
     else irProfileToast("preset.irSaveFailed", p.name);
+    p.done?.(ok);
   }
 }
 
@@ -1001,15 +1004,18 @@ function settleIrProfiles(id: string, ok: boolean): void {
  * Az EQ ilyenkor biztosan ki van kapcsolva (a két modul kizárja egymást), ezért a sávok és a preamp nem kerülnek bele.
  * A késleltetés és a fázissimítás igen: azokat a betöltés IR-profilnál is alkalmazza.
  */
-function saveIrProfileAs(name: string, meta: IrMetadata): void {
+function saveIrProfileAs(name: string, meta: IrMetadata, done?: (ok: boolean) => void): void {
   flushPendingPresetEdits(); // innentől az IR-profil az aktív
   const s = useDspStore.getState();
-  // A betöltött IR azonosítója csak akkor biztos, ha profil hivatkozik rá: a törölt profil IR-je tovább szól, de a
-  // tárból már kikerült (`ir_delete`)
-  const stored = Boolean(meta.id) && Object.values(s.presetsDoc.presets).some((p) => p.ir?.id === meta.id);
+  // A régebbi motornál a betöltött IR azonosítója csak akkor biztos, ha profil hivatkozik rá: a törölt profil IR-je tovább
+  // szól, de a tárból már kikerült (`ir_delete`). A Részletes korrekciót ismerő motor ilyenkor az azonosítót is törli
+  const stored =
+    Boolean(meta.id) &&
+    (s.caps.includes(ROOM_DETAILED_CAP) || Object.values(s.presetsDoc.presets).some((p) => p.ir?.id === meta.id));
   const data = !stored && heldIr && irMatchesEngine(heldIr, meta) ? heldIr : null;
   if (!stored && !data) {
     irProfileToast("preset.irSaveNoData", name);
+    done?.(false);
     return;
   }
   const id = data ? computeIrContentId(data.sr, data.channels) : meta.id!;
@@ -1029,11 +1035,22 @@ function saveIrProfileAs(name: string, meta: IrMetadata): void {
   const activeBefore = s.presetsDoc.active;
   if (!data) {
     storeIrProfile(name, entry, activeBefore);
+    done?.(true);
     return;
   }
   const timer = setTimeout(() => settleIrProfiles(id, false), IR_STORE_TIMEOUT_MS);
-  pendingIrProfiles.push({ name, entry, activeBefore, timer });
+  pendingIrProfiles.push({ name, entry, activeBefore, timer, done });
   if (!sendEngineBinary(buildAeisFrame(id, data))) settleIrProfiles(id, false);
+}
+
+/**
+ * A betöltött szűrő mentése profilként, a fájl nevével, bekapcsolt és kikapcsolt Convolvernél is (kikapcsoltnál az aktív
+ * profil marad). `false`: nem készült el, az okát üzenet mondja.
+ */
+export function saveLoadedIrAsProfile(): Promise<boolean> {
+  const meta = useDspStore.getState().ir;
+  if (!meta) return Promise.resolve(false);
+  return new Promise((resolve) => saveIrProfileAs(meta.name.replace(/\.(wav|irs)$/i, "") || "IR", meta, resolve));
 }
 
 /** A profildokumentum a store sávjaival, preampjával és fázissimításával; null, ha nincs változás. */

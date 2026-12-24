@@ -742,6 +742,7 @@ public:
             (void)measure_->restoredConfig(lastMeasureConfig_);   // a kalibráció nélkül az elemzések csendben mást adnának
             if (!calDir.empty()) micCal_ = std::make_unique<aqulify::room::MicCalStore>(calDir);   // K2: kalibrációtár
         }
+        identifyStoredIr();
         streamerCancel_ = false;
         running_ = true;
         thread_ = std::thread(&WebSocketBridge::run, this);
@@ -2505,6 +2506,11 @@ private:
             if (!ok) std::cout << "[WS Bridge] Az IR nem menthető a tárba (" << data.size() << " bájt).\n";
             sendText("{\"type\":\"ir_stored\",\"id\":\"" + jsonEscape(isValidIrId(id) ? id : "") + "\",\"ok\":" +
                      (ok ? "true" : "false") + "}");
+            // Az eddig csak betöltött szűrő került a tárba (mentés profilba): mostantól azonosítóval visszatölthető
+            if (ok && activeIrId_.empty() && cb_.getIr && encodeIrFile(cb_.getIr()) == encodeIrFile(ir)) {
+                activeIrId_ = id;
+                broadcast(buildStateMessage("ir"));
+            }
             return;
         }
         if (!parseIrMessage(data, ir, kBridgeMaxIrFrames)) {
@@ -2522,9 +2528,23 @@ private:
             sendText(buildStateMessage("ir", false, zone));
             return;
         }
-        activeIrId_.clear();
+        activeIrId_ = irContentId(ir);   // ha bitre ugyanez a szűrő már a tárban van, az azonosítója is ismert
+        if (!cb_.loadLibraryIr || cb_.loadLibraryIr(activeIrId_) != encodeIrFile(ir)) activeIrId_.clear();
         if (cb_.setIr) cb_.setIr(std::move(ir));
         broadcast(buildStateMessage("ir"));   // mindenki (a küldő is) az új IR-t látja
+    }
+
+    /**
+     * A mentett beállítással visszatöltött szűrő (ir.bin) azonosítója: a motor újraindításakor elveszett, így a felület a
+     * profilból való szűrőt is el nem mentettnek látta. Ha a szűrő nincs a tárban, most bekerül, hogy visszatölthető
+     * legyen: a mintái újraindítás után már egyik felületen sincsenek meg.
+     */
+    void identifyStoredIr() {
+        activeIrId_.clear();
+        if (!cb_.getIr || !cb_.loadLibraryIr || !cb_.saveLibraryIr) return;
+        const IrData ir = cb_.getIr();
+        bool wrote = false;
+        if (!ir.empty()) activeIrId_ = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
     }
 
     /** A küldő kliens éppen szerkesztett kimenete (0: a fő lánc; zónák nélküli motornál mindig 0). */
@@ -3569,6 +3589,7 @@ private:
         }
         if ((type == "restore_choice" || type == "restore_mode") && !remote) {
             if (cb_.restoreRequest) cb_.restoreRequest(type, msg);
+            if (type == "restore_choice" && activeIrId_.empty()) identifyStoredIr();   // a mentett szűrő most töltődött vissza
             if (cb_.restoreStatus) {
                 const std::string r = cb_.restoreStatus();
                 if (!r.empty()) sendText(r);
@@ -3597,8 +3618,15 @@ private:
             const json::Value* idV = msg.get("id");
             const std::string id = idV ? idV->stringOr("") : "";
             if (type == "ir_delete") {
-                // A betöltött IR marad (a konvolver tovább szól vele), csak a tárból törlődik
-                if (isValidIrId(id) && cb_.removeLibraryIr) cb_.removeLibraryIr(id);
+                // A betöltött IR marad (a konvolver tovább szól vele), csak a tárból törlődik. Az azonosítója is megszűnik:
+                // a state.ir.id csak akkor van kitöltve, ha a szűrő a tárból visszatölthető
+                if (isValidIrId(id) && cb_.removeLibraryIr) {
+                    cb_.removeLibraryIr(id);
+                    if (id == activeIrId_) {
+                        activeIrId_.clear();
+                        broadcast(buildStateMessage("ir"));
+                    }
+                }
             } else if (!selectLibraryIr(id, msg.get("zone") ? std::clamp(static_cast<int>(num(msg, "zone", 0.0)), 0, multiout::kMaxOutputs - 1) : editZone())) {
                 sendText("{\"type\":\"ir_missing\",\"id\":\"" + jsonEscape(isValidIrId(id) ? id : "") + "\"}");
             }
@@ -4461,7 +4489,7 @@ private:
     std::string lastLiveCapSig_;        // az élő korlát utoljára látott döntése (M1b; csak a híd szála)
     bool lastIrFailed_ = false;                    // a kliensekkel közölt state.ir.failed
     uint64_t loadAdvisorRequester_ = 0; // a legutóbbi load_advisor_apply küldőjének sorszáma (0: nincs; csak a híd szála)
-    std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nem IR-profilból jött)
+    std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nincs a tárban)
     std::array<std::string, multiout::kMaxOutputs> activeIrIds_{};   // a 2–4. kimenet IR-profiljai
     clock::time_point lastChange_{};
     // hálózati elérés

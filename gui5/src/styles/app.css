@@ -3056,6 +3056,10 @@ button.aq-res-step-btn:disabled {
   font-size: 11px;
   color: var(--color-ink-muted);
 }
+/* Csak a programból kap fókuszt (sikertelen próba után): szöveg, nem vezérlő */
+.aq-res-listen-note:focus-visible {
+  outline: none;
+}
 .aq-res-card {
   display: flex;
   flex-direction: column;
