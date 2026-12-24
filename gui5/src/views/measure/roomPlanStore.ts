@@ -87,6 +87,15 @@ export function planOpenings({ room, openings }: Pick<RoomPlan, "room" | "openin
   });
 }
 
+/**
+ * A szoba térfogata (m³), ha a felhasználó beállította a méreteket. Az alapméret nem valódi adat, ezért arra `null`.
+ */
+export function planVolume(room: RoomSize): number | null {
+  const d = DEFAULT_ROOM_PLAN.room;
+  if (room.width === d.width && room.depth === d.depth && room.height === d.height) return null;
+  return room.width * room.depth * room.height;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const within = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
 

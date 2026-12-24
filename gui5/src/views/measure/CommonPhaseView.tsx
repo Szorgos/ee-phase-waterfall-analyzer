@@ -5,7 +5,7 @@ import { composeUnder, drawHelperLine } from "@/components/chart/phaseSmoothLaye
 import { helperLineMs, PHASE_SMOOTH_CAP, previewGdMs, psViewBand } from "@/dsp/phaseSmooth";
 import { useDspStore } from "@/store/dspStore";
 import { highlightSpans, phaseSmoothHighlightLayer } from "@/views/measure/phaseSmoothHighlight";
-import { MeasureChart, type ChartLayers, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
+import { MeasureChart, rangeNote, type ChartLayers, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { HALF_STEP, statusStrip, type StripSegment } from "@/components/chart/statusStrip";
 import { robustRange } from "@/dsp/roomAnalysis";
@@ -306,7 +306,8 @@ export function commonExportText(
   note: string,
   pointNos: (ids: readonly number[]) => Array<number | null>,
   t: T,
-  lang: string
+  lang: string,
+  range: [number, number] | null = null
 ): string {
   const num = (v: number | null | undefined, d: number) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "nan");
   const head = [
@@ -318,7 +319,8 @@ export function commonExportText(
     t("phase.common.col.state"),
     t("phase.common.col.reason"),
   ].join("\t");
-  const lines = res.freq.map((f, i) => {
+  const lines = res.freq.flatMap((f, i) => {
+    if (range && (f < range[0] || f > range[1])) return [];
     const c = cls.points[i]!;
     const r = res.coherence[i];
     const gd = res.excess_gd_ms[i];
@@ -340,7 +342,8 @@ export function commonExportText(
       why ?? "",
     ].join("\t");
   });
-  return [`# ${note}`, head, ...lines].join("\n") + "\n";
+  const rangeText = range && rangeNote(range, "logFreq", lang, t);
+  return [`# ${rangeText ? `${note} · ${rangeText}` : note}`, head, ...lines].join("\n") + "\n";
 }
 
 /** Az export első sora és a kép lábléce (terv 3.3). */
@@ -720,7 +723,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
           cursorStatus={status}
           exportName={`aqulify_room_excess_common_${res?.channel ?? model.channel}`}
           exportNote={note}
-          exportText={res && derived && note ? () => commonExportText(res, derived.cls, note, pointNos, t, lang) : undefined}
+          exportText={res && derived && note ? (range) => commonExportText(res, derived.cls, note, pointNos, t, lang, range) : undefined}
           imageTitle={t("meas.view.excess_common")}
           wheelZoom={wheelZoom}
           {...MAIN_FILL}

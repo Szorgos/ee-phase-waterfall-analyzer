@@ -5,6 +5,8 @@ import { triggerTextDownload } from "@/dsp/presets";
 import { formatNote } from "@/dsp/musicNote";
 import { paintChart } from "@/components/chart/bandStrip";
 import { ChartImageDialog, type ChartImageSource } from "@/components/chart/ChartImageDialog";
+import { ChartRangeButton, useChartView } from "@/components/chart/ChartRangeButton";
+import { clipSeries, type ChartAxes } from "@/components/chart/chartRange";
 import { CursorSettings } from "@/components/chart/CursorSettings";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useAppStore } from "@/store/appStore";
@@ -18,7 +20,6 @@ import {
   panXRange,
   panYRange,
   resetChartZoom,
-  resolveChartZoom,
   zoomXRange,
   zoomYRange,
   type ChartZoomState,
@@ -72,7 +73,7 @@ export interface ChartColors {
 }
 
 /** B2b: a rajzolt rétegek (javítható sáv, sávcsík, küszöb) felületi tokenjei; beégetett szín nincs (R20). */
-export const UI_TOKENS = ["--accent", "--accent-soft", "--warn", "--warn-text", "--ink-muted", "--danger"] as const;
+export const UI_TOKENS = ["--accent", "--accent-soft", "--warn", "--warn-text", "--ink-muted", "--danger", "--ok"] as const;
 
 /**
  * A rajzfelület a keret szegélyén BELÜLI terület: a vásznak `absolute inset-0`-val ezt töltik ki. A
@@ -410,6 +411,14 @@ function fillBand(
   ctx.restore();
 }
 
+/** A beállított vízszintes tartomány az export megjegyzésében: „Tartomány: 10,0 Hz – 200 Hz”. */
+export const rangeNote = (
+  range: [number, number],
+  kind: XAxisSpec["kind"],
+  lang: string,
+  t: (key: string, vars?: Record<string, string | number>) => string
+) => t("chart.range.note", { range: `${formatX(range[0], kind, lang)} – ${formatX(range[1], kind, lang)}` });
+
 /** A kurzorérték képernyőolvasónak legfeljebb ennyi ms-onként frissül (R20: legfeljebb 4/s). */
 const STATUS_THROTTLE_MS = 250;
 
@@ -422,6 +431,7 @@ const STATUS_THROTTLE_MS = 250;
  */
 export function MeasureChart({
   testId,
+  rangeId = testId,
   label,
   xAxis,
   yAxis,
@@ -447,6 +457,8 @@ export function MeasureChart({
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
   testId: string;
+  /** A látható tartomány azonosítója: azonos értékkel két grafikon közös tartományt mutat (alap: `testId`). */
+  rangeId?: string;
   /** A grafikon neve (képernyőolvasó). */
   label: string;
   xAxis: XAxisSpec;
@@ -480,8 +492,11 @@ export function MeasureChart({
   cursorStatus?: (x: number) => string | null;
   /** Ha a szám változik, megnyílik a grafikon képablaka (közös eszközsorhoz, ahol a grafikon saját sora nem látszik). */
   imageRequest?: number;
-  /** B2b: saját szövegexport (ha a görbék oszlopain túl más is kell, pl. állapot és ok soronként). */
-  exportText?: () => string;
+  /**
+   * B2b: saját szövegexport (ha a görbék oszlopain túl más is kell, pl. állapot és ok soronként). A `range` a beállított
+   * vízszintes tartomány, vagy `null`, ha a teljes látszik.
+   */
+  exportText?: (range: [number, number] | null) => string;
 }) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -489,7 +504,7 @@ export function MeasureChart({
   const toggleHidden = useChartPrefs((s) => s.toggleHidden);
   const tableOn = useChartPrefs((s) => s.table[testId] ?? false);
   const setTable = useChartPrefs((s) => s.setTable);
-  const savedZoom = useChartPrefs((s) => s.zoom[testId]);
+  const savedZoom = useChartPrefs((s) => s.zoom[rangeId]);
   const setZoom = useChartPrefs((s) => s.setZoom);
   const isHidden = (id: string) =>
     series.length > 1 && isSeriesHidden(hiddenMap, testId, id, series.find((s) => s.id === id)?.defaultHidden);
@@ -500,34 +515,31 @@ export function MeasureChart({
   const canZoom = !painter;
   // B3: a csomagolt (±180°-os) fázison a függőleges tengely értelme rögzített, ott csak X nagyít.
   const yZoomable = canZoom && !series.some((s) => s.wrap);
-  const resolvedZoom = useMemo(
-    () =>
-      canZoom
-        ? resolveChartZoom(
-            domain,
-            yAxis.range,
-            yZoomable || !savedZoom ? savedZoom : { x: savedZoom.x, y: null },
-            xAxis.kind
-          )
-        : { x: null, y: null, isZoomed: false },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canZoom, yZoomable, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], savedZoom, xAxis.kind]
-  );
-  const viewDomain = resolvedZoom.x ?? domain;
-  const isZoomed = resolvedZoom.isZoomed;
+  const axes: ChartAxes = { kind: xAxis.kind, domain, yRange: yAxis.range, yUnit: yAxis.unit, yFixed: !yZoomable };
+  const view = useChartView(rangeId, axes);
+  // A görgő és a húzás a teljes tartományon belül mozog; ez a „Tartomány” ablakból az alapnál szélesebb is lehet
+  const { fullX, fullY } = view;
+  const viewDomain = canZoom ? view.x : domain;
+  const xSet = canZoom && view.xSet;
+  const ySet = canZoom && view.ySet;
+  const isZoomed = xSet || ySet;
   const effectiveYAxis: YAxisSpec = useMemo(
-    () => (resolvedZoom.y ? { ...yAxis, range: resolvedZoom.y, ticks: undefined } : yAxis),
-    [yAxis, resolvedZoom.y]
+    () => (ySet ? { ...yAxis, range: view.y, ticks: undefined } : yAxis),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [yAxis, ySet, view.y[0], view.y[1]]
   );
   // J3 javítókör: szinkron frissülő nagyítási ref, hogy az egy képkockába eső görgő- és csippentésesemények
   // ne a legutóbbi render elavult állapotából számoljanak.
-  const zoomRef = useRef<ChartZoomState>({ x: resolvedZoom.x, y: resolvedZoom.y });
-  zoomRef.current = { x: resolvedZoom.x, y: resolvedZoom.y };
-  const commitZoom = (next: ChartZoomState) => {
-    zoomRef.current = next;
-    setZoom(testId, next);
+  const zoomRef = useRef<ChartZoomState>(resetChartZoom());
+  zoomRef.current = { ...savedZoom, x: view.zoomX, y: yZoomable ? view.zoomY : (savedZoom?.y ?? null) };
+  const commitZoom = (next: Pick<ChartZoomState, "x" | "y">) => {
+    zoomRef.current = { ...zoomRef.current, x: next.x, y: next.y };
+    setZoom(rangeId, zoomRef.current);
   };
-  const resetZoom = () => commitZoom(resetChartZoom());
+  const resetZoom = () => {
+    zoomRef.current = resetChartZoom();
+    setZoom(rangeId, null);
+  };
 
   const hasData = domain !== null && series.some((s) => s.y.some((v) => typeof v === "number"));
   const stateBox = state.kind === "empty" || state.kind === "error" || state.kind === "blocked";
@@ -598,7 +610,7 @@ export function MeasureChart({
 
   const paint =
     painter ??
-    xyPainter(xAxis, effectiveYAxis, markers, shadeBelow, resolvedZoom.x !== null, resolvedZoom.y !== null, layers?.under);
+    xyPainter(xAxis, effectiveYAxis, markers, shadeBelow, xSet, ySet, layers?.under);
   const topStrip = !painter ? (layers?.strip ?? null) : null;
   const hiddenSig = series.map((s) => (isHidden(s.id) ? "0" : "1")).join("");
 
@@ -656,8 +668,8 @@ export function MeasureChart({
     painter,
     bandsOn,
     lang,
-    resolvedZoom.x !== null,
-    resolvedZoom.y !== null,
+    xSet,
+    ySet,
     layers,
   ]);
 
@@ -666,8 +678,8 @@ export function MeasureChart({
     canZoom,
     yZoomable,
     wheelZoom,
-    domain,
-    yRange: yAxis.range,
+    domain: fullX,
+    yRange: fullY,
     axisKind: xAxis.kind,
     commitZoom,
     hideBubble: () => {},
@@ -676,8 +688,8 @@ export function MeasureChart({
     canZoom,
     yZoomable,
     wheelZoom,
-    domain,
-    yRange: yAxis.range,
+    domain: fullX,
+    yRange: fullY,
     axisKind: xAxis.kind,
     commitZoom,
     hideBubble: () => setWheelHide(true),
@@ -881,7 +893,7 @@ export function MeasureChart({
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") {
       const d = mouseDragRef.current;
-      if (d && d.id === e.pointerId && canZoom && domain) {
+      if (d && d.id === e.pointerId && canZoom && fullX) {
         const dx = e.clientX - d.x0;
         const dy = e.clientY - d.y0;
         // B3: nagyítva a 4 px-nél nagyobb húzás eltolja a képet (mindkét irányba); kisebb mozgás kattintás marad.
@@ -891,8 +903,8 @@ export function MeasureChart({
         }
         if (d.moved) {
           const { plot } = plotRect();
-          const nextX = panXRange(domain, d.start.x, -dx / Math.max(1, plot.w), xAxis.kind);
-          const nextY = yZoomable ? panYRange(yAxis.range, d.start.y, dy / Math.max(1, plot.h)) : zoomRef.current.y;
+          const nextX = panXRange(fullX, d.start.x, -dx / Math.max(1, plot.w), xAxis.kind);
+          const nextY = yZoomable ? panYRange(fullY, d.start.y, dy / Math.max(1, plot.h)) : zoomRef.current.y;
           commitZoom({ x: nextX, y: nextY });
           return;
         }
@@ -908,7 +920,7 @@ export function MeasureChart({
     }
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (canZoom && domain && pointersRef.current.size >= 2 && pinchRef.current) {
+    if (canZoom && fullX && pointersRef.current.size >= 2 && pinchRef.current) {
       const pts = [...pointersRef.current.values()];
       const p1 = pts[0]!;
       const p2 = pts[1]!;
@@ -918,8 +930,8 @@ export function MeasureChart({
         // B3: mindkét tengelyt nagyítja a két ujj közepe körül (a csomagolt fázison csak X-et).
         const pr = pinchRef.current;
         const factor = dist / pr.startDist;
-        const nextX = zoomXRange(domain, pr.startX, pr.startFrac, factor, xAxis.kind);
-        const nextY = yZoomable ? zoomYRange(yAxis.range, pr.startY, pr.startFracY, factor) : zoomRef.current.y;
+        const nextX = zoomXRange(fullX, pr.startX, pr.startFrac, factor, xAxis.kind);
+        const nextY = yZoomable ? zoomYRange(fullY, pr.startY, pr.startFracY, factor) : zoomRef.current.y;
         commitZoom({ x: nextX, y: nextY });
       }
       return;
@@ -1059,11 +1071,15 @@ export function MeasureChart({
   const descId = useId();
   const visibleWithData = visible.filter((s) => s.y.length > 0);
   const description = t("chart.desc", { n: visibleWithData.length });
+  // A beállított tartomány a táblázatban és a szövegexportban is érvényes; a fájl első sora kiírja
+  const cut = canZoom ? view.cut : null;
+  const tableSeries = cut ? clipSeries(visibleWithData, cut) : visibleWithData;
   const doExport = () => {
     if (!exportName) return;
+    const note = [exportNote, cut && rangeNote(cut, xAxis.kind, lang, t)].filter(Boolean).join(" · ") || undefined;
     triggerTextDownload(
       `${exportName}.txt`,
-      exportText ? exportText() : buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title, exportNote)
+      exportText ? exportText(cut) : buildExportText(tableSeries, xAxis.kind, xAxis.title, yAxis.title, note)
     );
   };
 
@@ -1102,6 +1118,17 @@ export function MeasureChart({
         >
           {t("zoom.fullView")}
         </button>
+      )}
+      {canZoom && (
+        <ChartRangeButton
+          chartId={rangeId}
+          testId={testId}
+          axes={axes}
+          xTitle={xAxis.title}
+          yTitle={yAxis.title}
+          series={visibleWithData}
+          t={t}
+        />
       )}
       <button
         type="button"
@@ -1272,7 +1299,7 @@ export function MeasureChart({
       </div>
     );
   } else if (tableOn) {
-    const tbl = buildTable(visibleWithData, xAxis.kind);
+    const tbl = buildTable(tableSeries, xAxis.kind);
     body = (
       <div className={`${frameCls} overflow-auto`} data-testid={`${testId}-wrap`}>
         <table className="w-full text-[11px] border-collapse" data-testid={`${testId}-table`}>

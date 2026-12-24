@@ -19,6 +19,7 @@ import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
+import { Card } from "@/components/ui/Card";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import {
@@ -28,6 +29,7 @@ import {
   RoomCurveCanvas,
 } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
+import { DecayAdviceCard } from "@/views/measure/DecayAdviceCard";
 import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
 import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
 import { ResultPage } from "@/views/measure/ResultPage";
@@ -470,7 +472,14 @@ function ViewBody({
     );
   if (view === "acoustics") {
     if (res && res.kind === "acoustics")
-      return <AcousticsTable result={res} caption={`${t("meas.view.acoustics")} · ${seriesLabel}`} t={t} />;
+      return (
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 p-0.5">
+          <DecayAdviceCard result={res} colorIndex={colorIndex} t={t} />
+          <Card className="shrink-0">
+            <AcousticsTable result={res} caption={`${t("meas.view.acoustics")} · ${seriesLabel}`} t={t} />
+          </Card>
+        </div>
+      );
     // Számolás, hiba vagy üres állapot: ugyanaz a keret, mint a grafikonoknál
     return (
       <MeasureChart

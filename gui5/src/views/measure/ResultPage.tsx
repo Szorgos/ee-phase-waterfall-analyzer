@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronRight, Ear, SlidersHorizontal } from "lucide-react";
-import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
+import { ChartRangeButton, useChartView } from "@/components/chart/ChartRangeButton";
+import { clipSeries, type ChartAxes } from "@/components/chart/chartRange";
+import { MeasureChart, rangeNote, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import { buildExportText, formatX, type ChartSeries, type YAxisSpec } from "@/components/chart/chartModel";
 import { isSeriesHidden, useChartPrefs } from "@/components/chart/chartPrefs";
 import { hasRoomVerifyCurve } from "@/components/dialogs/RoomCurveCanvas";
@@ -29,6 +31,9 @@ const COLOR: Record<"left" | "right" | "target", { colorIndex: number; paint: Se
 
 /** A két grafikon azonosítója (a rejtett görbék és a táblázat-nézet ezen a néven tárolódik). */
 const CHART_ID = { before: "res-before-canvas", after: "res-after-canvas" } as const;
+/** A két grafikon tartománya közös: egy görgetés vagy beállítás mindkettőt állítja. */
+const RANGE_ID = "res-charts";
+const X_DOMAIN: [number, number] = [20, 20000];
 const tokenOf = (seriesId: string): string =>
   seriesId === "target" ? CHANNEL_TOKENS.target : seriesId.endsWith("-r") ? CHANNEL_TOKENS.right : CHANNEL_TOKENS.left;
 
@@ -237,6 +242,8 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const active = useMemo(() => (result ? activeRoomResult(result, room.bandOff) : null), [result, room.bandOff]);
   const view = useMemo(() => (active ? buildRoomResultView(active, room.eqMode === "split") : null), [active, room.eqMode]);
   const range = useMemo(() => (view ? commonRange(view) : null), [view]);
+  const axes: ChartAxes = { kind: "logFreq", domain: X_DOMAIN, yRange: range ?? [-30, 20], yUnit: "dB" };
+  const shown = useChartView(RANGE_ID, axes);
 
   if (!result || !active || !view || !range) {
     return (
@@ -255,7 +262,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const phoneSeries = seriesUsesPhoneMic(result);
   const preampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
   const yAxis: YAxisSpec = { title: t("chart.axis.level"), unit: "dB", range, decimals: 1 };
-  const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: [20, 20000] as [number, number] };
+  const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: X_DOMAIN };
   const series = { before: sideSeries(view, side, "before", t), after: sideSeries(view, side, "after", t) };
   const target = series.before.find((s) => s.id === "target")!;
   const own = (part: "before" | "after") => series[part].filter((s) => s.id !== "target");
@@ -265,16 +272,21 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
     { s: target, charts: [CHART_ID.before, CHART_ID.after] },
   ];
   const tableOn = (tables[CHART_ID.before] ?? false) || (tables[CHART_ID.after] ?? false);
-  const exportBoth = () =>
+  const exportBoth = () => {
+    const all = [...own("before"), ...own("after"), target];
+    const { cut } = shown;
+    const note = t("res.afterNote") + (cut ? ` · ${rangeNote(cut, "logFreq", lang, t)}` : "");
     triggerTextDownload(
       "aqulify_room_before_after.txt",
-      buildExportText([...own("before"), ...own("after"), target], "logFreq", xAxis.title, yAxis.title, t("res.afterNote"))
+      buildExportText(cut ? clipSeries(all, cut) : all, "logFreq", xAxis.title, yAxis.title, note)
     );
+  };
   const chart = (part: "before" | "after") => (
     <div className="aq-res-chart" data-testid={`res-chart-${part}`}>
       <h3 className="aq-res-chart-title">{t(`res.${part}`)}</h3>
       <MeasureChart
         testId={CHART_ID[part]}
+        rangeId={RANGE_ID}
         label={t(`res.${part}`)}
         xAxis={xAxis}
         yAxis={yAxis}
@@ -357,6 +369,16 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
           })}
         </div>
         <div className="aq-res-actions">
+          <ChartRangeButton
+            chartId={RANGE_ID}
+            testId="res"
+            axes={axes}
+            xTitle={xAxis.title}
+            yTitle={yAxis.title}
+            series={legendItems.flatMap(({ s, charts }) => (charts.every((c) => isSeriesHidden(hidden, c, s.id)) ? [] : [s]))}
+            className="aq-btn aq-btn-ghost aq-res-tool-btn"
+            t={t}
+          />
           <button
             type="button"
             className="aq-btn aq-btn-ghost aq-res-tool-btn"

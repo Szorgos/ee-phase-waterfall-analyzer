@@ -15,6 +15,13 @@ export const CHART_PAN_STEP = 0.08;
 export interface ChartZoomState {
   x: [number, number] | null;
   y: [number, number] | null;
+  /** Külön időtengely (ms) a spektrogramon és a vízesésen. */
+  t?: [number, number] | null;
+  /** Az alapnál szélesebbre állított teljes tartomány (`chartRange.ts`); a görgő ezen belül nagyít. */
+  fullX?: [number, number];
+  fullY?: [number, number];
+  /** A „Tartomány” ablakban beállított állapot: a böngésző tárában is megmarad. */
+  keep?: boolean;
 }
 
 export const EMPTY_CHART_ZOOM: ChartZoomState = { x: null, y: null };
@@ -66,7 +73,9 @@ export function clampRangeToBounds(
     c0 = clamp(mid - span / 2, f0, f1 - span);
     c1 = c0 + span;
   }
-  return [fromSpace(c0, log), fromSpace(c1, log)];
+  // A nem szorított határ pontosan a megadott szám marad (a log10 oda-vissza 200 helyett 200,00000000000003-at adna)
+  const exact = (u: number) => [...current, ...full].find((v) => toSpace(v, log) === u) ?? fromSpace(u, log);
+  return [exact(c0), exact(c1)];
 }
 
 /**

@@ -48,7 +48,7 @@ export function AcousticsTable({ result, caption, t }: { result: AnalysisAcousti
   const onset = fixedOrNull(result.onset_ms, 1);
   return (
     <div className="flex flex-col gap-1.5 text-[12px] min-h-0" data-testid="room-an-acoustics">
-      <div className="overflow-auto rounded-sm border border-border min-h-0">
+      <div className="overflow-auto rounded-(--r-ctl) border border-border min-h-0">
         <table className="w-full border-collapse min-w-[520px]">
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-surface-1 text-ink-muted sticky top-0">

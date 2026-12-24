@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { FDW_CYCLES, FDW_DEFAULT_CYCLES, PHASE_WINDOWS_MS } from "@/dsp/roomAnalysis";
+import { ROOM_VOLUME_M3, type DecayRef } from "@/dsp/decayAdvice";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
 import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
@@ -38,6 +39,10 @@ export interface MeasurePrefs {
   commonMode: CommonMode;
   /** B2c: a vizsgált sáv felső határa (Hz; alap 500). Az alsó határ (50 Hz) nem állítható. */
   commonBandHi: CommonBandHi;
+  /** Az ajánlott lecsengés viszonyítása: otthoni zenehallgatás vagy stúdió. */
+  decayRef: DecayRef;
+  /** A szoba kézzel beírt térfogata (m³); a beállított szobarajz ezt megelőzi. */
+  roomVolume: number | null;
 }
 
 /** G4-1: a Mérés nézet oldalai: az eredmény (döntés), az elemző nézetek és a szobarajz. */
@@ -89,6 +94,8 @@ const DEFAULT_PREFS: MeasurePrefs = {
   displaySmoothing: "var",
   commonMode: "gd",
   commonBandHi: 500,
+  decayRef: "home",
+  roomVolume: null,
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -114,6 +121,11 @@ export function readMeasurePrefs(): MeasurePrefs {
         : DEFAULT_PREFS.displaySmoothing,
       commonMode: o.commonMode === "phase" ? "phase" : "gd",
       commonBandHi: COMMON_BAND_HI.includes(o.commonBandHi as CommonBandHi) ? (o.commonBandHi as CommonBandHi) : 500,
+      decayRef: o.decayRef === "studio" ? "studio" : "home",
+      roomVolume:
+        typeof o.roomVolume === "number" && o.roomVolume >= ROOM_VOLUME_M3[0] && o.roomVolume <= ROOM_VOLUME_M3[1]
+          ? o.roomVolume
+          : null,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -135,6 +147,8 @@ function writePrefs(s: MeasurePrefs): void {
     displaySmoothing: s.displaySmoothing,
     commonMode: s.commonMode,
     commonBandHi: s.commonBandHi,
+    decayRef: s.decayRef,
+    roomVolume: s.roomVolume,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
