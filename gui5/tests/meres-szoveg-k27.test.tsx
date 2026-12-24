@@ -38,6 +38,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { MeasureStage } from "@/views/measure/MeasureStage";
+import { RoomListenBar } from "@/views/measure/ResultPage";
 import { VerifyPanel } from "@/views/measure/VerifyPanel";
 import { click, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
@@ -114,6 +115,7 @@ const renderPanel = () =>
       <>
         <MeasureStage />
         <CorrectionPanel t={tt} />
+        <RoomListenBar t={tt} />
       </>
     )
   );
@@ -191,7 +193,15 @@ describe("K27/4: telefonos mikrofonnal mért sorozat", () => {
     expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(false);
     ingest(result([LAPTOP, PHONE], { bands: [] }));
     expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(false);
-    expect((q("btn-room-ab") as HTMLButtonElement).disabled).toBe(false);
+    // G4-1b: az eredeti / korrigált váltás az Eredmény oldal „Hallgasd meg” sávjába került; a panelen már nincs
+    expect(q("btn-room-ab")).toBeNull();
+    expect((q("btn-res-listen-original") as HTMLButtonElement).disabled).toBe(false);
+    expect((q("btn-res-listen-corrected") as HTMLButtonElement).disabled).toBe(false);
+    click(q("btn-res-listen-original"));
+    expect(useToolsStore.getState().room.abOriginal).toBe(true);
+    expect(q("btn-res-listen-original")!.textContent).toBe(tt("res.listen.original"));
+    click(q("btn-res-listen-corrected"));
+    expect(useToolsStore.getState().room.abOriginal).toBe(false);
     expect((q("btn-room-save-profile") as HTMLButtonElement).disabled).toBe(true);
   });
 

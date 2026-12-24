@@ -150,8 +150,17 @@ export function commonRange(view: RoomResultView): [number, number] {
 }
 
 /** „Hallgasd meg”: váltás az eredeti és a korrigált hang között (ugyanaz a kapcsoló, mint a panel A/B gombja). */
-function ListenBar({ t, deltaDb }: { t: T; deltaDb: number }) {
-  const applied = useToolsStore((s) => s.room.applied);
+export function RoomListenBar({ t }: { t: T }) {
+  const lang = useAppStore((s) => s.lang);
+  const room = useToolsStore((s) => s.room);
+  const applied = room.applied;
+  // A szintkülönbség becslése az alkalmazáskor bekapcsolt szűrőkkel és az akkori hangerő-tartalékkal
+  const deltaDb = useMemo(() => {
+    if (!room.result) return 0;
+    const preamp =
+      room.appliedPreampDb ?? computeRoomPreampDb(activeRoomResult(room.result, room.bandOff), room.eqMode, room.headroomDb);
+    return computeRoomAbMidbandDeltaDb(activeRoomResult(room.result, room.appliedBandOff), room.eqMode, preamp);
+  }, [room.result, room.bandOff, room.appliedBandOff, room.eqMode, room.headroomDb, room.appliedPreampDb]);
   const abOriginal = useToolsStore((s) => s.room.abOriginal);
   const toggle = useToolsStore((s) => s.toggleRoomAbCompare);
   const pick = (original: boolean) => {
@@ -187,14 +196,16 @@ function ListenBar({ t, deltaDb }: { t: T; deltaDb: number }) {
         {!applied
           ? t("res.listen.needApply")
           : Math.abs(deltaDb) >= 1.0
-            ? t(deltaDb < 0 ? "rw.abQuieterNotice" : "rw.abLouderNotice", { db: Math.abs(deltaDb).toFixed(1) })
+            ? t(deltaDb < 0 ? "rw.abQuieterNotice" : "rw.abLouderNotice", { db: fmtDb(Math.abs(deltaDb), lang) })
             : t("res.listen.sameLevel")}
       </span>
     </section>
   );
 }
 
-const fmt = (v: number) => v.toFixed(1).replace(".", ",");
+/** Egy tizedes, a felület nyelve szerinti tizedesjellel (magyarul vessző, angolul pont). */
+export const fmtDb = (v: number, lang: string) =>
+  v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 /**
  * G4-1: a Mérés „Eredmény” oldala. Fent a lépéssor és a korrekció ára, alatta Előtte / Utána két egyforma grafikon
@@ -229,11 +240,6 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const filters = roomFilterCounts(result, room.eqMode, room.bandOff);
   const phoneSeries = seriesUsesPhoneMic(result);
   const preampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
-  const deltaDb = computeRoomAbMidbandDeltaDb(
-    activeRoomResult(result, room.appliedBandOff),
-    room.eqMode,
-    room.appliedPreampDb ?? preampDb
-  );
   const yAxis: YAxisSpec = { title: t("chart.axis.level"), unit: "dB", range, decimals: 1 };
   const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: [20, 20000] as [number, number] };
   const chart = (part: "before" | "after") => (
@@ -259,8 +265,8 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
 
       <div className="aq-res-top">
         <p className="aq-res-cost" data-testid="res-cost">
-          <strong>{preampDb < -0.05 ? t("res.cost", { db: fmt(Math.abs(preampDb)) }) : t("res.costNone")}</strong>
-          <span>{t("res.costHint")}</span>
+          <strong>{preampDb < -0.05 ? t("res.cost", { db: fmtDb(Math.abs(preampDb), lang) }) : t("res.costNone")}</strong>
+          <span>{t(preampDb < -0.05 ? "res.costHint" : "res.costNoneHint")}</span>
         </p>
         {sides.length > 0 && (
           <div className="aq-seg" role="group" aria-label={t("res.side.label")} data-testid="res-side">
@@ -289,7 +295,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         </p>
       )}
 
-      <ListenBar t={t} deltaDb={deltaDb} />
+      <RoomListenBar t={t} />
 
       <section className="aq-res-card" data-testid="res-card-simple">
         <div className="aq-res-card-head">
@@ -302,7 +308,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
           <p className="aq-res-dev" data-testid="res-deviation">
             <span className="aq-res-dev-label">{t("res.dev")}</span>
             <span className="aq-res-dev-num">
-              {fmt(dev.before)} dB <ChevronRight size={14} aria-hidden="true" /> <b>{fmt(dev.after)} dB</b>
+              {fmtDb(dev.before, lang)} dB <ChevronRight size={14} aria-hidden="true" /> <b>{fmtDb(dev.after, lang)} dB</b>
             </span>
             <span className="aq-res-hint">{t("res.devHint", { lo: Math.round(view.bandLo) })}</span>
           </p>

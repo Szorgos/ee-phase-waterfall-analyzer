@@ -469,6 +469,8 @@ export interface DspState {
   ir: IrMetadata | null;
   /** A motor által küldött szűrőgörbe (caps „ir_curve”); csak akkor érvényes, ha a mostani `ir`-hez tartozik. */
   irCurve: EngineIrCurve | null;
+  /** Igaz, amíg a megjelenített motoros görbe egy beállítás változása miatt már nem a mostani, és az új úton van. */
+  irCurveStale: boolean;
   irMissingId: string | null;
   limiter: LimiterParams;
   limiterGr: number;
@@ -1203,6 +1205,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   convolver: { ...DEFAULT_CONVOLVER },
   ir: null,
   irCurve: null,
+  irCurveStale: false,
   irMissingId: null,
   limiter: { ...DEFAULT_LIMITER },
   limiterGr: 0,
@@ -1572,7 +1575,7 @@ export const useDspStore = create<DspState>((set, get) => ({
 
     if (msg.type === "ir_curve") {
       const curve = parseEngineIrCurve(msg);
-      if (curve) set({ irCurve: curve });
+      if (curve) set({ irCurve: curve, irCurveStale: false });
       return;
     }
 
@@ -2802,16 +2805,67 @@ registerTargetOverlayChangeHook(() => {
   useDspStore.getState().autoFitEqView();
 });
 
-// G4-1: a ténylegesen szóló szűrő görbéjének kérése a motortól (caps „ir_curve”). Szűrőnként egyszer kérjük; ha a
-// motor nem tudja, vagy nem válaszol, a felület a saját mintáiból számol (`liveFilterResponse`).
+// G4-1: a ténylegesen szóló szűrő görbéjének kérése a motortól (caps „ir_curve”). Ha a motor nem tudja, vagy nem
+// válaszol, a felület a saját mintáiból számol (`liveFilterResponse`).
 let irCurveAskedFor: string | null = null;
-useDspStore.subscribe((s) => {
+let irCurveFilterKey: string | null = null;
+let irCurveTimer: ReturnType<typeof setTimeout> | null = null;
+/** Ennyi nyugalom után kérjük újra a görbét, ha csak egy beállítás változott (csúszkahúzásnál csak a végén). */
+export const IR_CURVE_SETTLE_MS = 400;
+
+function clearIrCurveTimer(): void {
+  if (irCurveTimer !== null) clearTimeout(irCurveTimer);
+  irCurveTimer = null;
+}
+
+function setIrCurveStale(stale: boolean): void {
+  if (useDspStore.getState().irCurveStale !== stale) useDspStore.setState({ irCurveStale: stale });
+}
+
+/**
+ * A motor nem szól, ha a szűrő görbéje a kimenet rátája, a Convolver szélessége vagy automatikus szintje miatt
+ * változik, és a görbe azonosítói (name, sr, channels) ilyenkor ugyanazok maradnak. Ezért a kérés kulcsában ezek is
+ * benne vannak. Másik szűrőnél azonnal kérünk; beállítás változásánál a nyugalom után, és a régi görbe addig
+ * „frissítés” jelöléssel látszik (`irCurveStale`).
+ */
+function syncIrCurveRequest(): void {
+  const s = useDspStore.getState();
   if (!s.hasEngineState || !s.ir || !s.modules.convolver || !s.caps.includes(IR_CURVE_CAP)) {
-    if (!s.hasEngineState) irCurveAskedFor = null;
+    clearIrCurveTimer();
+    if (!s.hasEngineState) {
+      irCurveAskedFor = null;
+      irCurveFilterKey = null;
+    }
     return;
   }
-  const key = `${s.ir.name}|${s.ir.sr}|${s.ir.channels}|${s.ir.frames}`;
-  if (irCurveAskedFor === key || engineIrCurveIfLive(s.ir, s.irCurve)) return;
-  irCurveAskedFor = key;
-  sendEngineMessage({ type: "ir_curve_get" });
+  const filterKey = `${s.ir.name}|${s.ir.sr}|${s.ir.channels}|${s.ir.frames}`;
+  const key = `${filterKey}|${useAppStore.getState().sampleRate ?? 0}|${s.convolver.irWidth}|${s.convolver.autogain}`;
+  if (irCurveAskedFor === key) {
+    // Visszaállt arra, amire a görbét kértük (pl. a csúszka visszahúzva): nincs mit frissíteni
+    if (irCurveTimer !== null) {
+      clearIrCurveTimer();
+      setIrCurveStale(false);
+    }
+    return;
+  }
+  if (irCurveFilterKey !== filterKey) {
+    clearIrCurveTimer();
+    irCurveFilterKey = filterKey;
+    irCurveAskedFor = key;
+    sendEngineMessage({ type: "ir_curve_get" });
+    return;
+  }
+  clearIrCurveTimer();
+  irCurveTimer = setTimeout(() => {
+    irCurveTimer = null;
+    const now = useDspStore.getState();
+    if (!now.hasEngineState || !now.ir || !now.modules.convolver || !now.caps.includes(IR_CURVE_CAP)) return;
+    irCurveAskedFor = `${irCurveFilterKey}|${useAppStore.getState().sampleRate ?? 0}|${now.convolver.irWidth}|${now.convolver.autogain}`;
+    sendEngineMessage({ type: "ir_curve_get" });
+  }, IR_CURVE_SETTLE_MS);
+  setIrCurveStale(true);
+}
+useDspStore.subscribe(syncIrCurveRequest);
+useAppStore.subscribe((s, prev) => {
+  if (s.sampleRate !== prev.sampleRate) syncIrCurveRequest();
 });

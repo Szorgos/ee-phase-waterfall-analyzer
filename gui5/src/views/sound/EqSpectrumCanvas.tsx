@@ -120,6 +120,7 @@ export function EqSpectrumCanvas({
   const convOn = useDspStore((s) => s.modules.convolver);
   const irMeta = useDspStore((s) => s.ir);
   const irCurve = useDspStore((s) => s.irCurve);
+  const irCurveStale = useDspStore((s) => s.irCurveStale);
   const filterSide = eqSplit ? eqActiveChannel : "both";
   const filterIr = useMemo(
     () => liveFilterResponse(convOn, irMeta, irCurve, filterSide),
@@ -1313,6 +1314,11 @@ export function EqSpectrumCanvas({
                 ? t("eqTarget.expectedConvNoData")
                 : t("eqTarget.expectedBadge")}
           </span>
+          {targetOverlay.expectedSource === "filter" && irCurveStale && (
+            <span className="text-ink-subtle" data-testid="eq-target-expected-refresh">
+              · {t("eqTarget.expectedConvRefresh")}
+            </span>
+          )}
           {targetOverlay.measurementSource === "headphone" && ownHeadphone && (
             <span className="text-ink-subtle truncate max-w-[180px]" title={ownHeadphone.name}>
               · {ownHeadphone.name}

@@ -300,7 +300,7 @@ export function RoomCorrectionDialog() {
       loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing, raw.filters_off);
       // F3: a betöltött mérés a Mérés nézet Frekvenciamenet nézetében látszik (a korrekció ott állítható)
       closeModal();
-      openMeasureView("response");
+      openMeasureView("response", undefined, "result");
     } catch {
       showToast(t("rw.invalidSession"), "error");
     }
@@ -309,7 +309,7 @@ export function RoomCorrectionDialog() {
   const viewResult = () => {
     const done = room.measureDone;
     closeModal();
-    openMeasureView("response", done?.pointId);
+    openMeasureView("response", done?.pointId, "result");
   };
 
   const micUnavailable =
@@ -476,7 +476,7 @@ export function RoomCorrectionDialog() {
   };
   const viewVerifyResult = () => {
     closeModal();
-    openMeasureView("response");
+    openMeasureView("response", undefined, "result");
   };
 
   const done = !verifyMode && room.measureDone && !room.sweepRunning ? room.measureDone : null;

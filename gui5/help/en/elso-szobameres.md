@@ -41,7 +41,7 @@ A Bluetooth microphone cannot be used. A laptop's built-in microphone gives only
 8. Look at the suggestion in the result, then press [Apply Correction](ui:room.applyBtn). If you measured without a
    calibration file, first press [Sound-keeping target (recommended)](ui:rw.preserveRecBtn): it corrects the strong
    peaks and the difference between the two speakers, and does not set the tone.
-9. Play music you know well and switch with the [A/B](ui:room.abBtn) button. If you don't like it:
+9. Play music you know well and switch on the [Result](ui:meas.page.result) page, below the charts, with the [Original](ui:res.listen.original) and [Corrected](ui:res.listen.corrected) buttons. If you don't like it:
    [Undo](ui:room.undoBtn).
 
 If the test sound is too loud, the [Emergency stop](ui:rw.emergencyStop) button stops it.

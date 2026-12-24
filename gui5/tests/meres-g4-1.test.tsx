@@ -38,6 +38,7 @@ import {
   engineIrCurveIfLive,
   holdIrForProfile,
   IR_CURVE_CAP,
+  IR_CURVE_SETTLE_MS,
   liveFilterResponse,
   useDspStore,
 } from "@/store/dspStore";
@@ -47,7 +48,7 @@ import { buildToolsViewSlots } from "@/views/ToolsView";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { openMeasureView } from "@/views/measure/navigation";
-import { commonRange } from "@/views/measure/ResultPage";
+import { commonRange, fmtDb } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
 import { click, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
@@ -163,6 +164,11 @@ describe("G4-1: a Mérés oldalai", () => {
     expect(useAppStore.getState().toolsPage).toBe("measure");
     act(() => openMeasureView("response"));
     expect(useMeasureStore.getState().page).toBe("analysis");
+    // A mérés ablaka („Eredmény megnézése”, mérés betöltése) az Eredmény oldalra visz, a nézet előre kiválasztva
+    act(() => openMeasureView("response", 3, "result"));
+    expect(useMeasureStore.getState().page).toBe("result");
+    expect(useMeasureStore.getState().view).toBe("response");
+    expect(useMeasureStore.getState().selectedPointId).toBe(3);
   });
 
   it("az Elemzés oldal a meglévő színpad; a fülekkel az Eredmény és a Szobarajz elérhető", () => {
@@ -188,6 +194,10 @@ describe("G4-1: a Mérés oldalai", () => {
     expect(q("res-step-correct")!.textContent).toContain("még nincs alkalmazva");
     expect(q("res-step-verify")!.textContent).toContain("még nincs visszamérve");
     expect(q("res-cost")!.textContent).toMatch(/A korrekció (ára: \d+,\d dB hangerő|nem csökkenti a hangerőt)/);
+    // A magyarázat az állapothoz tartozik: ha nincs ára, nem állítja, hogy halkabb a lejátszás
+    const cost = q("res-cost")!.textContent!;
+    expect(cost.includes(cost.includes("nem csökkenti") ? "csak vágnak" : "ennyivel halkabb")).toBe(true);
+    expect(cost.includes("csak vágnak") && cost.includes("ennyivel halkabb")).toBe(false);
     expect(q("res-before-canvas")).not.toBeNull();
     expect(q("res-after-canvas")).not.toBeNull();
     expect(q("res-both-legend")!.textContent).toContain("Kék vonal: bal");
@@ -198,6 +208,12 @@ describe("G4-1: a Mérés oldalai", () => {
     expect(q("res-deviation")!.textContent).toContain("1,0 dB");
     expect(q("res-deviation")!.textContent).not.toBe(both);
     expect(q("res-simple-filters")!.textContent).toContain("szűrő bekapcsolva");
+    // A tizedesjel a felület nyelve szerinti: magyarul vessző, angolul pont
+    expect(fmtDb(4.25, "hu")).toBe("4,3");
+    expect(fmtDb(4.25, "en")).toBe("4.3");
+    act(() => useAppStore.setState({ lang: "en" }));
+    expect(q("res-deviation")!.textContent).toContain("1.0 dB");
+    expect(q("res-deviation")!.textContent).not.toContain("1,0 dB");
   });
 
   it("a lépés gombja a mérés ablakának megfelelő lépését nyitja; kapcsolat nélkül le van tiltva, okkal", () => {
@@ -314,6 +330,11 @@ describe("G4-1: a motor szűrőgörbéje (ir_curve)", () => {
     expect(engineIrCurveIfLive(meta, c)).toBe(c);
     expect(engineIrCurveIfLive({ ...meta, name: "masik.wav" }, c)).toBeNull();
     expect(engineIrCurveIfLive({ ...meta, sr: 44100 }, c)).toBeNull();
+    // Az `sr` a szűrőfájl mintavétele (mint a state.ir.sr), nem a kimeneté: ha a kimenet 96 kHz-en megy, a 48 kHz-es
+    // szűrő görbéje ugyanúgy érvényes
+    act(() => useAppStore.setState({ sampleRate: 96000 }));
+    expect(engineIrCurveIfLive(meta, c)).toBe(c);
+    expect(liveFilterResponse(true, meta, c, "L")!([20])!.db[0]).toBeCloseTo(-6, 6);
     expect(liveFilterResponse(true, meta, c, "R")!([20])!.db[0]).toBeCloseTo(-2, 6);
     expect(liveFilterResponse(false, meta, c, "R")).toBeNull();
     expect(liveFilterResponse(true, meta, null, "R")).toBeNull();
@@ -338,5 +359,68 @@ describe("G4-1: a motor szűrőgörbéje (ir_curve)", () => {
     // Másik szűrő: új kérés
     act(() => useDspStore.setState({ ir: { ...meta, name: "masik.wav" } as never }));
     expect(sent.filter((m) => m.type === "ir_curve_get").length).toBe(2);
+  });
+
+  it("a görbét újra kéri, ha változik a kimenet rátája, a Convolver szélessége vagy automatikus szintje: mindegyikre pontosan egyszer", () => {
+    vi.useFakeTimers();
+    try {
+      const gets = () => sent.filter((m) => m.type === "ir_curve_get").length;
+      act(() => useAppStore.setState({ sampleRate: 48000 }));
+      act(() =>
+        useDspStore.setState({
+          hasEngineState: true,
+          caps: [IR_CURVE_CAP],
+          modules: { ...useDspStore.getState().modules, convolver: true },
+          convolver: { ...useDspStore.getState().convolver, irWidth: 100, autogain: true },
+          ir: { ...meta, name: "harmadik.wav" } as never,
+        })
+      );
+      const start = gets();
+      act(() => useDspStore.getState().ingestServerMessage({ ...msg, name: "harmadik.wav" } as never));
+      expect(useDspStore.getState().irCurveStale).toBe(false);
+
+      // 1. A kimenet rátája: a régi görbe megmarad „frissítés” jelöléssel, a kérés a nyugalom után megy ki, egyszer
+      act(() => useAppStore.setState({ sampleRate: 96000 }));
+      expect(gets()).toBe(start);
+      expect(useDspStore.getState().irCurveStale).toBe(true);
+      expect(useDspStore.getState().irCurve?.name).toBe("harmadik.wav");
+      act(() => void vi.advanceTimersByTime(IR_CURVE_SETTLE_MS + 10));
+      expect(gets()).toBe(start + 1);
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(gets()).toBe(start + 1);
+      act(() => useDspStore.getState().ingestServerMessage({ ...msg, name: "harmadik.wav" } as never));
+      expect(useDspStore.getState().irCurveStale).toBe(false);
+
+      // 2. A szélesség csúszkája: húzás közben nincs kérés, csak a végén egy
+      for (const w of [95, 90, 80, 70]) {
+        act(() => useDspStore.setState({ convolver: { ...useDspStore.getState().convolver, irWidth: w } }));
+        act(() => void vi.advanceTimersByTime(IR_CURVE_SETTLE_MS / 4));
+      }
+      expect(gets()).toBe(start + 1);
+      expect(useDspStore.getState().irCurveStale).toBe(true);
+      act(() => void vi.advanceTimersByTime(IR_CURVE_SETTLE_MS + 10));
+      expect(gets()).toBe(start + 2);
+      act(() => useDspStore.getState().ingestServerMessage({ ...msg, name: "harmadik.wav" } as never));
+
+      // 3. Az automatikus szint kapcsolója
+      act(() => useDspStore.setState({ convolver: { ...useDspStore.getState().convolver, autogain: false } }));
+      act(() => void vi.advanceTimersByTime(IR_CURVE_SETTLE_MS + 10));
+      expect(gets()).toBe(start + 3);
+      act(() => useDspStore.getState().ingestServerMessage({ ...msg, name: "harmadik.wav" } as never));
+
+      // Ha a beállítás a nyugalom előtt visszaáll, nincs kérés, és a jelölés is eltűnik
+      act(() => useDspStore.setState({ convolver: { ...useDspStore.getState().convolver, irWidth: 60 } }));
+      expect(useDspStore.getState().irCurveStale).toBe(true);
+      act(() => useDspStore.setState({ convolver: { ...useDspStore.getState().convolver, irWidth: 70 } }));
+      expect(useDspStore.getState().irCurveStale).toBe(false);
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(gets()).toBe(start + 3);
+      // Más, a görbét nem érintő változás nem kér
+      act(() => useDspStore.setState({ preamp: -2 }));
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(gets()).toBe(start + 3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -216,6 +216,8 @@ describe("F3: a 3 lépéses mérődialógus", () => {
     expect(useAppStore.getState().toolsPage).toBe("measure");
     expect(useMeasureStore.getState().view).toBe("response");
     expect(useMeasureStore.getState().selectedPointId).toBe(7);
+    // G4-1b: a mérés után az Eredmény oldal nyílik (az Elemzés onnan egy kattintás, a Frekvenciamenet előre kiválasztva)
+    expect(useMeasureStore.getState().page).toBe("result");
   });
 
   it("„Még egy pont”: hozzáfűzés, a Kész sor eltűnik, az indítógomb újra ott van", async () => {

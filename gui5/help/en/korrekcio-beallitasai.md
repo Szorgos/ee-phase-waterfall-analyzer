@@ -27,7 +27,7 @@ After a measurement, if the suggestion sounds too thick, too thin or you do not 
 3. [Headroom Margin](ui:rw.headroom) is the room the program leaves for boosting.
 4. In the [Suggested filters](ui:rw.filtersTitle) list you can switch bands on and off one by one.
 5. Press [Apply Correction](ui:room.applyBtn).
-6. Compare with the [A/B](ui:room.abBtn) button. If you don't like it: [Undo](ui:room.undoBtn).
+6. Compare on the [Result](ui:meas.page.result) page, below the charts, with the [Original](ui:res.listen.original) and [Corrected](ui:res.listen.corrected) buttons. If you don't like it: [Undo](ui:room.undoBtn).
 7. If it is good: [Save as Profile](ui:room.saveProfileBtn).
 
 Under [Advanced details ▼](ui:rw.advancedToggle) you can also choose another target curve, smoothing and knee frequency
