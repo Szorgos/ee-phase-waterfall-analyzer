@@ -140,6 +140,7 @@ export function CorrectionPanel({ t }: { t: T }) {
   // Részletes korrekció: a gombok a kiválasztott kártyáéi
   const detailedChosen = useDetailedStore((s) => effectiveChoice(s, room)) === "detailed";
   const detailedReady = useDetailedStore((s) => detailedSelectable(s.result) && !s.busy);
+  const detailedBusy = useDetailedStore((s) => s.busy); // alkalmazás közben a visszavonás összeakadna vele
   const detailedError = useDetailedStore((s) => (s.listening === null ? s.actionError : null));
   const applyDetailed = useDetailedStore((s) => s.apply);
   const appliedDetailed = room.applied ? room.appliedDetailed : null;
@@ -360,7 +361,7 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
-            disabled={undoTarget === null}
+            disabled={undoTarget === null || detailedBusy}
             onClick={undoRoomCorrection}
             data-testid="btn-room-undo"
           >
