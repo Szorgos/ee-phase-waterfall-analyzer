@@ -120,17 +120,30 @@ describe("Kérés: csak képességgel, és csak a nyitott nézetben", () => {
     resetMeasure("noise");
     renderMeasure(root);
     expect(q("meas-stage")?.getAttribute("data-view")).toBe("response");
-    click(q("meas-group-decay"));
+    expect(reqs()).toHaveLength(0);
+    // a Lecsengés oldal az „Egymás mellett” elrendezéssel nyílik, a „Zaj vagy zengés” füle nélkül
+    click(q("btn-meas-page-decay"));
+    expect(q("meas-decay")).not.toBeNull();
     expect(q("meas-view-noise")).toBeNull();
+    expect(q("meas-view-spectrogram")).toBeNull();
+    click(q("meas-view-csd"));
+    expect(q("meas-stage")?.getAttribute("data-view")).toBe("csd");
     expect(reqs().map((r) => r.kind)).toEqual(["csd"]);
   });
 
-  it("más nézetben nem megy ki; megnyitva előbb a lista, a válasza után a kép kérése", () => {
+  it("a Frekvenciamenet alatt csak a görbe saját spektrogramja kér; a „Zaj vagy zengés” listája ott nem megy ki", () => {
+    // A terv képe: a görbe alatt a spektrogram áll, közös frekvenciatengellyel (a kérése a görbe tartományával megy)
     resetMeasure("response");
     renderMeasure(root);
-    expect(reqs()).toHaveLength(0);
+    expect(reqs().map((r) => r.kind)).toEqual(["spectrogram"]);
+    expect(lastReq()).toMatchObject({ point_id: POINT, channel: "left", f_min: 20, f_max: 20000 });
+    expect(q("noise-modes")).toBeNull();
+  });
+
+  it("más nézetben nem megy ki; megnyitva előbb a lista, a válasza után a kép kérése", () => {
+    resetMeasure("etc");
+    renderMeasure(root);
     const go = (view: "etc" | "noise") => act(() => useMeasureStore.getState().setView(view));
-    go("etc");
     expect(reqs().map((r) => r.kind)).toEqual(["etc"]);
     fail("etc", "ANALYSIS_FAILED");
     sent.length = 0;
@@ -321,6 +334,8 @@ describe("Zajgörbe a mért görbe alatt", () => {
     resetMeasure("response");
     renderMeasure(root);
     const range = () => q("room-curve-canvas-wrap")!.getAttribute("data-y-range");
+    // a görbe alatti spektrogram a nézet megnyitásakor kér; a zajgörbe kapcsolása ehhez nem tesz hozzá
+    const before = reqs().length;
     expect(range()).toBe(ROOM_CURVE_RANGE_DB.join(","));
     expect(legendBox().checked).toBe(false);
     act(() => legendBox().click());
@@ -330,7 +345,7 @@ describe("Zajgörbe a mért görbe alatt", () => {
     expect(want[0]).toBeLessThan(-30);
     act(() => legendBox().click());
     expect(range()).toBe(ROOM_CURVE_RANGE_DB.join(","));
-    expect(reqs()).toHaveLength(0);
+    expect(reqs()).toHaveLength(before);
   });
 
   it("noise_dbs nélkül (régi motor, vegyes sorozat) vagy hibás hossznál nincs a listán", () => {

@@ -147,6 +147,41 @@
       "nezet": "sound",
       "ok": "G2: az Auto Preamp gomb eddig kétszer szerepelt a Hangzás nézetben (a fejlécben és az EQ-panelben); egy maradt, a Preamp mezője mellett.",
       "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "button #meas-group-freq",
+      "uj": "button #btn-meas-page-analysis",
+      "nezet": "tools",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "button #meas-group-time",
+      "uj": "button #btn-meas-page-analysis",
+      "nezet": "tools",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "button #meas-group-decay",
+      "uj": "button #btn-meas-page-decay",
+      "nezet": "tools",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "button #meas-group-reverb",
+      "uj": "button #btn-meas-page-decay",
+      "nezet": "tools",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "elem #meas-groups",
+      "uj": "elem #meas-views",
+      "nezet": "tools",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
     }
   ],
   "testids": [
@@ -168,7 +203,19 @@
       "ok": "G2: a túlvezérlés-figyelmeztető ikon a megmaradt egyetlen Auto gombon látszik.",
       "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
     },
-    {"regi":"btn-room-ab","uj":"btn-res-listen-original","ok":"G4-1b: a szobakorrekció eredeti / korrigált váltása az oldalsó panel A/B gombjáról az Eredmény oldal „Hallgasd meg” sávjába került (két gomb: Eredeti, Korrigált); a működés ugyanaz (toggleRoomAbCompare), a meres-szoveg-k27 teszt az új helyen ellenőrzi.","dontes":"2026-12-24, a Munkafelügyelő a G4-1-ről (turbó mód): az A/B gomb az oldalsó panelről kerüljön le, a meghallgatás egy helyen, a grafikonok alatt legyen."}
+    {"regi":"btn-room-ab","uj":"btn-res-listen-original","ok":"G4-1b: a szobakorrekció eredeti / korrigált váltása az oldalsó panel A/B gombjáról az Eredmény oldal „Hallgasd meg” sávjába került (két gomb: Eredeti, Korrigált); a működés ugyanaz (toggleRoomAbCompare), a meres-szoveg-k27 teszt az új helyen ellenőrzi.","dontes":"2026-12-24, a Munkafelügyelő a G4-1-ről (turbó mód): az A/B gomb az oldalsó panelről kerüljön le, a meghallgatás egy helyen, a grafikonok alatt legyen."},
+    {
+      "regi": "meas-group-*",
+      "uj": "btn-meas-page-*",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "meas-groups",
+      "uj": "meas-views",
+      "ok": "A terv négy oldala: a nézetcsoportok választója (Frekvencia, Idő, Lecsengés, Utózengés) megszűnt, a helyét a fejlécsor oldalválasztója vette át. Az Elemzés oldal a frekvencia- és az időtartomány nézeteit, a Lecsengés oldal a lecsengés és az utózengés nézeteit adja egy-egy fülsorban (meas-views); minden nézet elérhető maradt (meres-negy-oldal teszt).",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    }
   ],
   "i18n": [
     {
@@ -189,7 +236,13 @@
       "ok": "5.3.0 (504c41b, telefonos szobamérés): a Basszus-összhang kapujának szövege megmaradt, de a kulcs sablonból áll össze (BassJointPanel.tsx), mert harmadik ok is lett (phone); a statikus gyűjtő a sablont nem látja. A szöveget a basszus-osszhang-l3 teszt ellenőrzi.",
       "dontes": "2026-12-23, a Munkafelügyelő az 5.3.0 beolvasztásánál: az áthelyezési listába okkal felvenni, a védelem ne gyengüljön."
     },
-    {"regi":"room.abBtn","uj":"res.listen.title","ok":"G4-1b: a szobakorrekció eredeti / korrigált váltása az oldalsó panel A/B gombjáról az Eredmény oldal „Hallgasd meg” sávjába került (két gomb: Eredeti, Korrigált); a működés ugyanaz (toggleRoomAbCompare), a meres-szoveg-k27 teszt az új helyen ellenőrzi.","dontes":"2026-12-24, a Munkafelügyelő a G4-1-ről (turbó mód): az A/B gomb az oldalsó panelről kerüljön le, a meghallgatás egy helyen, a grafikonok alatt legyen."}
+    {"regi":"room.abBtn","uj":"res.listen.title","ok":"G4-1b: a szobakorrekció eredeti / korrigált váltása az oldalsó panel A/B gombjáról az Eredmény oldal „Hallgasd meg” sávjába került (két gomb: Eredeti, Korrigált); a működés ugyanaz (toggleRoomAbCompare), a meres-szoveg-k27 teszt az új helyen ellenőrzi.","dontes":"2026-12-24, a Munkafelügyelő a G4-1-ről (turbó mód): az A/B gomb az oldalsó panelről kerüljön le, a meghallgatás egy helyen, a grafikonok alatt legyen."},
+    {
+      "regi": "meas.groupLabel",
+      "uj": "meas.page.label",
+      "ok": "A terv négy oldala: a nézetcsoportok választója megszűnt, ezért a hozzáférhető neve (Nézetcsoport) sem kell; a helyét a fejlécsor oldalválasztója vette át, annak neve a meas.page.label. A csoportok neve (meas.group.*) a telefonos lenyílóban megmaradt.",
+      "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    }
   ],
   "uzenetek": []
 }

@@ -72,6 +72,8 @@ export function hasRoomVerifyCurve(result: MeasurementResultMessage | null | und
 export const ROOM_CURVE_RANGE_DB: [number, number] = [-30, 20];
 
 const CHART_ID = "room-curve-canvas";
+/** A Frekvenciamenet grafikonjának azonosítója: az alá tett kép (Spektrogram) ebből veszi a közös frekvenciatartományt. */
+export const ROOM_CURVE_CHART_ID = CHART_ID;
 
 /** Van-e kirajzolható zajgörbe (a mérés előtti csendből, a `freqs` rácsán). */
 export function hasRoomNoiseCurve(result: MeasurementResultMessage): boolean {

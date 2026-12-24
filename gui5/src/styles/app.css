@@ -7,6 +7,7 @@
 @import "./pi-shell.css";
 @import "./views/settings.css";
 @import "./views/tools.css";
+@import "./views/meres.css";
 
 /* Tailwind v4 téma-leképezés a DESIGN.md 10. pontja szerint */
 @theme {

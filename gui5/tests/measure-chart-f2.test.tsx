@@ -341,10 +341,10 @@ describe("F2 (F3): a rajzolók a Mérés nézetben", () => {
 
     act(() => q(`room-phase-canvas-toggle-p${POINT}-min`)!.click());
     expect(q(`room-phase-canvas-value-p${POINT}-min`)?.textContent).toBe("(rejtve)");
-    click("meas-group-time");
+    click("btn-meas-page-decay");
     expect(q("room-phase-canvas")).toBeNull();
-    click("meas-group-freq");
-    // a csoport a legutóbbi nézetére tér vissza
+    click("btn-meas-page-analysis");
+    // az oldal a legutóbbi nézetére tér vissza
     expect(q("meas-view-phase")?.getAttribute("aria-pressed")).toBe("true");
     expect((q(`room-phase-canvas-toggle-p${POINT}-min`) as HTMLInputElement).checked).toBe(false);
     // tengelycím a vásznon belül: a vászon fölötti egységsor megszűnt

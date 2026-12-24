@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { MeasureChart, type ChartLayers, type ChartState } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { NumberField } from "@/components/NumberField";
@@ -44,6 +44,8 @@ export interface RoomPlanViewProps {
   /** A mély lecsengési ideje (s), ha mérésből ismert; különben a feltételezett 0,5 s. */
   t60?: number;
   className?: string;
+  /** Megjegyzés a mélyhang-görbe alá (a Mérés oldalán: rajta van-e a tárolt mérés görbéje). */
+  curveNote?: ReactNode;
 }
 
 /** Ekkora szoba (m³) fölött, nyílással pedig mindig, húzás közben gyorsabb, közelítő görbe készül; elengedéskor mindig a teljes jön. */
@@ -124,7 +126,7 @@ const meters = (v: number) => v.toFixed(2);
  * mélyhang-görbe. Önálló: minden állapotát maga őrzi (a böngésző tárában), a motornak nem küld semmit.
  * A modell csak a letett helyekkel számol, helyet nem keres és nem javasol.
  */
-export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: RoomPlanViewProps) {
+export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curveNote }: RoomPlanViewProps) {
   const t = useT();
   const lang = useAppStore((s) => s.lang);
   const room = useRoomPlanStore((s) => s.room);
@@ -214,14 +216,14 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
   const placeName = (place: RoomPlace) => t(PLACE_LABEL_KEY[place]);
 
   return (
-    <div className={`flex flex-col gap-3 text-[13px] ${className}`} data-testid="room-plan">
-      <Card aria-label={t("roomplan.title")}>
+    <div className={`aq-roomplan text-[13px] ${className}`} data-testid="room-plan">
+      {/* A terv elrendezése: balra a rajz nagy kártyája, jobbra a mélyhang-görbe és a méretek kártyája */}
+      <Card aria-label={t("roomplan.title")} className="aq-roomplan-draw">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
           <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.title")}</h2>
           <span className="text-[12px] text-ink-muted">{t("roomplan.dragHint")}</span>
         </div>
-        <div className="flex flex-wrap gap-4">
-          <div className="flex-[1_1_380px] min-w-0 self-start rounded-(--r-ctl) bg-surface-0">
+          <div className="aq-roomplan-canvas min-w-0 rounded-(--r-ctl) bg-surface-0">
             <RoomMapSwitch mode={map} onMode={setMap} t={t} />
             <RoomFieldStage view={field} mode={map} layout={layout} playing={playing}>
               <RoomPlanDrawing
@@ -250,7 +252,9 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
             )}
             <p className="m-0 px-3 pb-2.5 text-center text-[12px] text-ink-muted">{t("roomplan.facingNote")}</p>
           </div>
-          <div className="flex-[1_1_360px] min-w-0 flex flex-col gap-3">
+      </Card>
+
+      <Card aria-label={t("roomplan.sizes")} className="aq-roomplan-set">
             <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5 min-w-0">
               <legend className="p-0 mb-1.5 font-semibold text-ink">{t("roomplan.sizes")}</legend>
               {SIZE_ROWS.map(({ field, key }) => {
@@ -384,11 +388,9 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
                 ))
               )}
             </div>
-          </div>
-        </div>
       </Card>
 
-      <Card aria-label={t("roomplan.curveTitle")}>
+      <Card aria-label={t("roomplan.curveTitle")} className="aq-roomplan-curve">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
           <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.curveTitle")}</h2>
           <strong
@@ -421,10 +423,11 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
           state={state}
           layers={layers}
           onPick={pick}
-          heightClass="h-[280px]"
+          heightClass="h-[240px]"
           exportName="aqulify-room-plan"
           exportNote={t("roomplan.notMeasured")}
         />
+        {curveNote}
       </Card>
     </div>
   );

@@ -31,7 +31,7 @@ import { useMeasureStore } from "@/views/measure/measureStore";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
-import { clickAsync, choose, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
+import { click, clickAsync, choose, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
 const FREQS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 
@@ -184,49 +184,35 @@ describe("F4: az inspektor összegzése", () => {
 describe("F4: keskeny és telefonos elrendezés", () => {
   beforeEach(() => ingest(result([{ id: 1, snr_db: 40 }, { id: 2, snr_db: 35 }])));
 
-  it("asztali szélességen kétszintű választó van, lenyíló nincs", () => {
+  it("asztali szélességen az oldalválasztó és a nézetek füle látszik, lenyíló nincs", () => {
     renderView();
-    expect(q("meas-groups")).not.toBeNull();
+    expect(q("btn-meas-page-analysis")).not.toBeNull();
+    expect(q("meas-views")).not.toBeNull();
     expect(q("meas-view-select")).toBeNull();
     expect(q("meas-sheet-open")).toBeNull();
+    expect(q("meas-back")?.textContent?.trim()).toBe("Eszközök");
   });
 
-  /** Az eszköztár mért szélességei szintenként (a jsdom nem rendez): `need[szint]` px-et kérne, `avail` px van. */
-  function mockToolbarWidths(need: Record<string, number>, avail: number) {
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.dataset.testid === "meas-toolbar" ? (need[this.dataset.level ?? "0"] ?? 0) : 0;
-    });
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.dataset.testid === "meas-toolbar" ? avail : 0;
-    });
-  }
-
-  it("ha a szöveges változat nem fér el, az ikonos vissza gombbal marad a kétszintű választó (egy sor)", () => {
-    mockToolbarWidths({ "0": 1100, "1": 780 }, 800);
+  it("telefonon a nézetek egy csoportosított lenyílóba kerülnek; a választás a nézetet váltja", () => {
+    // A terv eszköztára nem szintez (ha nem fér el, tördel); a lenyíló a telefonos elrendezésé maradt, az oldal nézeteivel
+    mockMedia(["(max-width: 767px)"]);
     renderView();
-    expect(q("meas-toolbar")?.dataset.level).toBe("1");
-    expect(q("meas-groups")).not.toBeNull();
-    expect(q("meas-view-select")).toBeNull();
-    expect(q("meas-back")?.getAttribute("aria-label")).toBe("Eszközök");
-    expect(q("meas-back")?.textContent?.trim()).toBe("");
-  });
-
-  it("ha az ikonos változat sem fér el, a két szint egy csoportosított lenyílóba kerül; a választás a nézetet váltja", () => {
-    mockToolbarWidths({ "0": 1300, "1": 1200 }, 800);
-    renderView();
-    expect(q("meas-toolbar")?.dataset.level).toBe("2");
-    expect(q("meas-groups")).toBeNull();
+    expect(q("meas-views")).toBeNull();
     const sel = q("meas-view-select") as HTMLSelectElement;
     expect(sel).not.toBeNull();
     expect(sel.value).toBe("response");
-    const groups = [...sel.querySelectorAll("optgroup")].map((g) => g.label);
-    expect(groups).toEqual(["Frekvencia", "Idő", "Lecsengés", "Utózengés"]);
+    expect([...sel.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["Frekvencia", "Idő"]);
     choose(sel, "phase");
     expect(useMeasureStore.getState().view).toBe("phase");
     expect((q("meas-view-select") as HTMLSelectElement).value).toBe("phase");
-    // nem 768 alatt: nincs alsó fiók gomb, az „Új mérés…” felirata látszik
-    expect(q("meas-sheet-open")).toBeNull();
-    expect(q("btn-meas-new")?.textContent).toContain("Új mérés");
+    // a Lecsengés oldalon a lenyíló elöl az „Egymás mellett” elrendezést adja, utána az oldal nézeteit
+    click(q("btn-meas-page-decay"));
+    const dec = q("meas-view-select") as HTMLSelectElement;
+    expect([...dec.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["Lecsengés", "Utózengés"]);
+    expect(dec.querySelector("option")?.textContent).toBe("Egymás mellett");
+    choose(dec, "acoustics");
+    expect(useMeasureStore.getState().view).toBe("acoustics");
+    expect(useMeasureStore.getState().decaySplit).toBe(false);
   });
 
   it("telefonon az „Új mérés…” csak ikon (hozzáférhető névvel), és az alsó fiók nyitógombja kapcsolja az inspektort", async () => {

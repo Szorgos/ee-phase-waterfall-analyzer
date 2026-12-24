@@ -118,28 +118,35 @@ describe("F3: eszköztár", () => {
     expect(q("meas-empty")).not.toBeNull();
     expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-meas-new"]);
     expect(q("btn-meas-empty-new")?.classList.contains("aq-btn-primary")).toBe(false);
-    expect(q("meas-group-freq")?.getAttribute("aria-pressed")).toBe("true");
-    expect(q("meas-group-time")?.getAttribute("aria-pressed")).toBe("false");
+    expect(q("btn-meas-page-analysis")?.getAttribute("aria-pressed")).toBe("true");
+    expect(q("btn-meas-page-decay")?.getAttribute("aria-pressed")).toBe("false");
     expect(q("meas-view-response")?.getAttribute("aria-pressed")).toBe("true");
+    expect(q("meas-view-etc")?.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("nyílbillentyű a csoportsoron: a következő csoport választódik és fókuszt kap; End az utolsó", () => {
+  it("nyílbillentyű a nézetek során: a következő nézet választódik és fókuszt kap; End az utolsó", () => {
     ingest(result([{ id: 1, snr_db: 40 }]));
     renderView();
-    const groups = q("meas-groups")!;
+    // A terv négy oldala: a korábbi csoportsor helyén az Elemzés oldal egy sorban adja a frekvencia- és az időnézeteket
+    const views = () => q("meas-views")!;
     act(() => {
-      q("meas-group-freq")!.focus();
-      groups.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      q("meas-view-response")!.focus();
+      views().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
-    expect(q("meas-group-time")?.getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(q("meas-group-time"));
-    expect(useMeasureStore.getState().view).toBe("etc");
+    expect(q("meas-view-phase")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(q("meas-view-phase"));
+    expect(useMeasureStore.getState().view).toBe("phase");
     act(() => {
-      groups.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+      views().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     });
-    expect(q("meas-group-reverb")?.getAttribute("aria-pressed")).toBe("true");
-    // egynézetes csoportnál nincs második sor
-    expect(q("meas-views")).toBeNull();
+    expect(q("meas-view-step")?.getAttribute("aria-pressed")).toBe("true");
+    expect(useMeasureStore.getState().view).toBe("step");
+    // a lecsengés nézetei a saját oldalukon vannak
+    expect(q("meas-view-csd")).toBeNull();
+    click(q("btn-meas-page-decay"));
+    expect(q("meas-view-csd")).not.toBeNull();
+    expect(q("meas-view-acoustics")).not.toBeNull();
+    expect(q("meas-view-step")).toBeNull();
   });
 
   it("kapcsolat nélkül az „Új mérés…” tiltott, a színpad felirata szól", () => {
@@ -332,7 +339,6 @@ describe("F3: inspektor", () => {
     expect(q("meas-sec-eq-toggle")?.textContent).toContain("nincs alkalmazva");
     expect(q("meas-sec-settings")).toBeNull();
     click(q("meas-view-step"));
-    click(q("meas-group-freq"));
     click(q("meas-view-phase"));
     expect(q("meas-sec-settings")).not.toBeNull();
   });

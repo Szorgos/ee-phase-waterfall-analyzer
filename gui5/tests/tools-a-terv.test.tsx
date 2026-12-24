@@ -217,7 +217,8 @@ describe("Eszközök nyitólapja az elfogadott terv szerint", () => {
     expect(qa("tool-room-state").length).toBe(1);
     expect(q("tool-room-state")!.textContent).toBe("Még nincs mérés.");
     expect(q("tool-card-room")!.textContent).not.toContain("Előtte");
-    const roomBadge = () => q("tool-card-room")!.querySelector(".aq-tools-badge");
+    // a pontok számának jelvénye (az eltérés jelvényét a meres-negy-oldal teszt nézi)
+    const roomBadge = () => q("tool-card-room")!.querySelector(".aq-tools-badge:not([data-testid])");
     expect(roomBadge()!.textContent).toBe("Nincs mérés");
 
     const result = roomResult();

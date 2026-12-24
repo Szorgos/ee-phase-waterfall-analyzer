@@ -233,9 +233,12 @@ describe("R1 (F3): az elemzések a Mérés nézetben, a valódi komponensekkel �
     useDspStore.setState({ caps: ["library"] });
     resetMeasure("acoustics");
     renderMeasure(root);
-    expect(q("meas-group-freq")).not.toBeNull();
-    expect(q("meas-group-time")).toBeNull();
-    expect(q("meas-group-reverb")).toBeNull();
+    expect(q("meas-view-response")).not.toBeNull();
+    expect(q("meas-view-etc")).toBeNull();
+    expect(q("meas-view-step")).toBeNull();
+    // a Lecsengés oldal (vízesés, utózengés) gombja sem látszik, és a tárolt oldal az Elemzésre esik vissza
+    expect(q("btn-meas-page-decay")).toBeNull();
+    expect(q("btn-meas-page-analysis")?.getAttribute("aria-pressed")).toBe("true");
     expect(q("meas-stage")?.getAttribute("data-view")).toBe("response");
     expect(reqs()).toHaveLength(0);
   });
@@ -311,8 +314,7 @@ describe("R1 (F3): az elemzések a Mérés nézetben, a valódi komponensekkel �
     resetMeasure("response");
     renderMeasure(root);
     expect(reqs()).toHaveLength(0);
-    click(q("meas-group-time"));
-    expect(q("meas-group-time")?.getAttribute("aria-pressed")).toBe("true");
+    click(q("meas-view-etc"));
     expect(q("meas-view-etc")?.getAttribute("aria-pressed")).toBe("true");
     expect(lastReq().kind).toBe("etc");
     deliver(ETC);
@@ -324,7 +326,9 @@ describe("R1 (F3): az elemzések a Mérés nézetben, a valódi komponensekkel �
     deliver(STEP);
     expect(q("room-step-canvas")).not.toBeNull();
 
-    click(q("meas-group-decay"));
+    click(q("btn-meas-page-decay"));
+    click(q("meas-view-csd"));
+    expect(q("btn-meas-page-decay")?.getAttribute("aria-pressed")).toBe("true");
     expect(lastReq().kind).toBe("csd");
     deliver(CSD);
     expect(q("room-csd-canvas")).not.toBeNull();

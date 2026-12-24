@@ -1,11 +1,10 @@
 import { useMemo, useState } from "react";
-import { Check, ChevronRight, Ear, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, Ear, SlidersHorizontal } from "lucide-react";
 import { ChartRangeButton, useChartView } from "@/components/chart/ChartRangeButton";
 import { clipSeries, type ChartAxes } from "@/components/chart/chartRange";
 import { MeasureChart, rangeNote, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import { buildExportText, formatX, type ChartSeries, type YAxisSpec } from "@/components/chart/chartModel";
 import { isSeriesHidden, useChartPrefs } from "@/components/chart/chartPrefs";
-import { hasRoomVerifyCurve } from "@/components/dialogs/RoomCurveCanvas";
 import {
   activeRoomResult,
   computeRoomAbMidbandDeltaDb,
@@ -18,9 +17,7 @@ import { buildRoomResultView, resultSides, sideDeviation, type ResultSide, type 
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
-import { useDspStore } from "@/store/dspStore";
-import { useSystemStore } from "@/store/systemStore";
-import { hasRoomVerifyCap, useToolsStore } from "@/store/toolsStore";
+import { useToolsStore } from "@/store/toolsStore";
 import { CHANNEL_TOKENS, type SeriesPaint } from "@/theme/chartSeries";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import {
@@ -48,91 +45,6 @@ const RANGE_ID = "res-charts";
 const X_DOMAIN: [number, number] = [20, 20000];
 const tokenOf = (seriesId: string): string =>
   seriesId === "target" ? CHANNEL_TOKENS.target : seriesId.endsWith("-r") ? CHANNEL_TOKENS.right : CHANNEL_TOKENS.left;
-
-type StepId = "mic" | "level" | "measure" | "correct" | "verify";
-const STEPS: readonly StepId[] = ["mic", "level", "measure", "correct", "verify"];
-
-/**
- * A mérés öt lépése felirattal. A kész lépésnél az eredménye is olvasható; a lépés gombja a mérés ablakának megfelelő
- * lépését nyitja (a „Korrekció” maga ez az oldal). Az állapot a tárolt mérésből jön, nem külön nyilvántartásból.
- */
-function StepRow({ t }: { t: T }) {
-  const openModal = useSystemStore((s) => s.openModal);
-  const setRoomStep = useToolsStore((s) => s.setRoomStep);
-  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
-  const result = useToolsStore((s) => s.room.result);
-  const pointCount = useToolsStore((s) => s.room.points.length);
-  const applied = useToolsStore((s) => s.room.applied);
-  const sweepRunning = useToolsStore((s) => s.room.sweepRunning);
-  const connected = useAppStore((s) => s.connectionPhase === "connected");
-  const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
-
-  const measured = !!result || pointCount > 0;
-  const verified = hasRoomVerifyCurve(result);
-  const done: Record<StepId, boolean> = { mic: measured, level: measured, measure: measured, correct: applied, verify: verified };
-  const note: Record<StepId, string | null> = {
-    mic: !result || result.restored ? null : t(result.cal_file || result.cal_id ? "res.step.micCal" : "res.step.micNoCal"),
-    level: null,
-    measure: pointCount > 0 ? t("res.step.points", { n: pointCount }) : null,
-    correct: measured ? t(applied ? "res.step.applied" : "res.step.notApplied") : null,
-    verify: measured ? t(verified ? "res.step.verified" : "res.step.notVerified") : null,
-  };
-  const open = (id: StepId) => {
-    if (id === "verify") setRoomVerifyMode(true);
-    else {
-      setRoomVerifyMode(false);
-      setRoomStep(id === "mic" ? 1 : id === "level" ? 2 : 3);
-    }
-    openModal("roomCorrection");
-  };
-  const disabledWhy = (id: StepId): string | null => {
-    if (id === "correct") return null;
-    if (!connected) return t("res.step.offline");
-    if (sweepRunning) return t("res.step.busy");
-    if (id === "verify" && !verifyCap) return t("res.step.noVerify");
-    return null;
-  };
-
-  return (
-    <ol className="aq-res-steps" aria-label={t("res.steps")} data-testid="res-steps">
-      {STEPS.map((id, i) => {
-        const why = disabledWhy(id);
-        const inner = (
-          <>
-            <span className="aq-res-step-no" aria-hidden="true">
-              {done[id] ? <Check size={12} /> : i + 1}
-            </span>
-            <span className="aq-res-step-text">
-              <span className="aq-res-step-name">{t(`res.step.${id}`)}</span>
-              {note[id] && <span className="aq-res-step-note">{note[id]}</span>}
-            </span>
-          </>
-        );
-        return (
-          <li key={id} className="aq-res-step" data-done={done[id] || undefined} data-testid={`res-step-${id}`}>
-            {id === "correct" ? (
-              <span className="aq-res-step-btn" aria-current="step">
-                {inner}
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="aq-res-step-btn"
-                disabled={why !== null}
-                title={why ?? undefined}
-                onClick={() => open(id)}
-                data-testid={`btn-res-step-${id}`}
-              >
-                {inner}
-              </button>
-            )}
-            {i < STEPS.length - 1 && <ChevronRight size={14} className="aq-res-step-sep" aria-hidden="true" />}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
 
 function sideSeries(view: RoomResultView, side: ResultSide, part: "before" | "after", t: T): ChartSeries[] {
   const kind: ChartSeries["kind"] = part === "before" ? "measured" : "corrected";
@@ -230,8 +142,8 @@ export function RoomListenBar({ t }: { t: T }) {
 }
 
 /**
- * G4-1: a Mérés „Eredmény” oldala. Fent a lépéssor és a korrekció ára, alatta Előtte / Utána két egyforma grafikon
- * közös skálával, alattuk a meghallgatás, legalul a javaslat kártyája. „room_detailed” képességű motornál két kártya van
+ * A Mérés „Eredmény” oldala (A terv). Felső kártya: az átlagos eltérés nagy száma és a korrekció ára, alatta Előtte /
+ * Utána két egyforma grafikon közös skálával. Alsó sor: a javaslat kártyái, mellettük a meghallgatás. „room_detailed” képességű motornál két kártya van
  * (Egyszerű, Részletes); a számok és az „Utána” görbe a kiválasztotté. A beállítás (cél, szűrők, hangerő-tartalék,
  * alkalmazás, mentés) az oldalsó panelen marad; ez az oldal döntéshez kellő adatot mutat, új számítás nélkül.
  */
@@ -271,11 +183,12 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
 
   if (!result || !active || !simpleView || !view || !range) {
     return (
-      <div className="flex flex-col gap-3 h-full min-h-0" data-testid="res-page">
-        <StepRow t={t} />
-        <p className="m-0 text-[12px] text-ink-muted" data-testid="res-empty">
-          {t("res.empty")}
-        </p>
+      <div className="aq-res-page" data-testid="res-page">
+        <section className="aq-card aq-res-main" data-empty="true">
+          <p className="aq-res-empty" data-testid="res-empty">
+            {t("res.empty")}
+          </p>
+        </section>
       </div>
     );
   }
@@ -312,7 +225,14 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   };
   const chart = (part: "before" | "after") => (
     <div className="aq-res-chart" data-testid={`res-chart-${part}`}>
-      <h3 className="aq-res-chart-title">{t(`res.${part}`)}</h3>
+      <div className="aq-res-chart-head">
+        <h3 className="aq-res-chart-title">{t(`res.${part}`)}</h3>
+        {dev && (
+          <span className="aq-res-chart-avg" data-part={part} data-testid={`res-avg-${part}`}>
+            {t("res.chartAvg", { db: fmtDb(dev[part], lang) })}
+          </span>
+        )}
+      </div>
       <MeasureChart
         testId={CHART_ID[part]}
         rangeId={RANGE_ID}
@@ -328,21 +248,22 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         exportNote={part === "after" ? t("res.afterNote") : undefined}
         layers={layers}
         wheelZoom={wheelZoom}
-        heightClass="h-[230px]"
+        heightClass="flex-1 min-h-[190px]"
+        className="flex-1 min-h-0"
       />
     </div>
   );
 
   return (
     <div className="aq-res-page" data-testid="res-page" lang={lang}>
-      <StepRow t={t} />
-
+      <section className="aq-card aq-res-main">
       <div className="aq-res-top">
         {dev && (
           <p className="aq-res-dev" data-testid="res-deviation">
             <span className="aq-res-dev-label">{t("res.dev")}</span>
             <span className="aq-res-dev-num">
-              {fmtDb(dev.before, lang)} dB <ChevronRight size={18} aria-hidden="true" /> <b>{fmtDb(dev.after, lang)} dB</b>
+              {fmtDb(dev.before, lang)} dB <ArrowRight size={18} className="rtl:rotate-180" aria-hidden="true" />{" "}
+              <b>{fmtDb(dev.after, lang)} dB</b>
             </span>
             <span className="aq-res-hint">{t("res.devHint", { lo: Math.round(view.bandLo) })}</span>
           </p>
@@ -440,7 +361,10 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
       <p className="aq-res-hint" data-testid="res-scale-note">
         {t("res.sameScale")}
       </p>
+      </section>
 
+      {/* A terv alsó sora: a javaslat kártyái, mellettük a meghallgatás */}
+      <div className="aq-res-bottom" data-two={twoCards || undefined}>
       {twoCards && (
         <CorrectionCards
           t={t}
@@ -450,9 +374,6 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
           onDetails={openDetails}
         />
       )}
-      {twoCards && detailed ? <ListenTrialBar t={t} /> : <RoomListenBar t={t} />}
-      <CautionList t={t} zones={zones} result={result} detailedDips={detailedOn ? detailed.skippedDips : null} />
-
       {!twoCards && <section className="aq-res-card" data-testid="res-card-simple">
         <div className="aq-res-card-head">
           <h3 className="aq-res-card-title">{t("res.simple.title")}</h3>
@@ -470,6 +391,9 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
           <span>{t("res.simple.details")}</span>
         </button>
       </section>}
+      {twoCards && detailed ? <ListenTrialBar t={t} /> : <RoomListenBar t={t} />}
+      </div>
+      <CautionList t={t} zones={zones} result={result} detailedDips={detailedOn ? detailed.skippedDips : null} />
     </div>
   );
 }

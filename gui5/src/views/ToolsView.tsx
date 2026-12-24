@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight, Download, Headphones, Radio, Search } from "lucide-react";
 import { HelpLink } from "@/help/HelpLink";
 import { HelpMenu } from "@/help/HelpMenu";
-import { buildRoomResultView, type RoomResultView } from "@/dsp/roomResultView";
+import { buildRoomResultView, sideDeviation, type RoomResultView } from "@/dsp/roomResultView";
 import { updatedText } from "@/dsp/storedMeasurement";
 import type { HelpTopic } from "@/help/topics";
 import { translate } from "@/i18n";
@@ -14,14 +14,15 @@ import { tierLabel } from "./sound/SoundQualityCard";
 import type { ViewSlots } from "@/types/layout";
 import { buildMeasureViewSlots } from "@/views/measure/MeasureView";
 import { openMeasureView } from "@/views/measure/navigation";
+import { fmtDb } from "@/views/measure/roomFormat";
 import { buildCompareViewSlots, openCompareView } from "@/views/tools/compare/CompareView";
 import { useCompareStore } from "@/views/tools/compare/compareStore";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
-function Badge({ text, active }: { text: string; active?: boolean }) {
+function Badge({ text, active, title, testId }: { text: string; active?: boolean; title?: string; testId?: string }) {
   return (
-    <span className="aq-tools-badge" data-active={active ? "true" : "false"} title={text}>
+    <span className="aq-tools-badge" data-active={active ? "true" : "false"} title={title ?? text} data-testid={testId}>
       {text}
     </span>
   );
@@ -194,6 +195,8 @@ function ToolsStage() {
     () => (roomResult ? buildRoomResultView(roomResult, roomEqMode === "split") : null),
     [roomResult, roomEqMode]
   );
+  // A terv jelvénye („4,1 → 1,3 dB”): csak tárolt mérésből, ugyanabból a számításból, mint az Eredmény oldal fő száma
+  const roomDev = useMemo(() => (roomView ? sideDeviation(roomView, "both") : null), [roomView]);
   const roomStateText = roomHasResult
     ? t(roomApplied ? "tools.roomStateApplied" : "tools.roomStateMeasured", {
         time: updatedText(roomResultAt, Date.now(), lang) ?? "–",
@@ -233,6 +236,14 @@ function ToolsStage() {
                 <Badge
                   text={roomPointCount > 0 ? t("meas.cardBadgePoints", { n: roomPointCount }) : t("meas.cardBadge")}
                   active={roomPointCount > 0}
+                />
+              )}
+              {roomDev && (
+                <Badge
+                  text={t("tools.roomDevBadge", { before: fmtDb(roomDev.before, lang), after: fmtDb(roomDev.after, lang) })}
+                  title={t("tools.roomDevTitle", { before: fmtDb(roomDev.before, lang), after: fmtDb(roomDev.after, lang) })}
+                  active
+                  testId="tool-room-dev"
                 />
               )}
             </div>

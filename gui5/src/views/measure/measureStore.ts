@@ -5,7 +5,7 @@ import { CAMERA_HOME, clampCamera, type WaterfallCamera } from "@/dsp/waterfall3
 import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
-import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
+import { ALL_VIEWS, isViewAvailable, pageOfView, pageViews, type MeasureViewId } from "@/views/measure/measureViews";
 import { WATERFALL_STYLES, type WaterfallStyle } from "@/views/measure/waterfallScene";
 
 const STORAGE_KEY = "aqulify_measure_view";
@@ -58,15 +58,36 @@ export interface MeasurePrefs {
   csdCamera: WaterfallCamera;
   /** A szintet mutató színskála: a spektrogramokon és a vízesésen közös. */
   heatScale: HeatScale;
+  /** A Lecsengés oldalon a spektrogram és a vízesés egymás mellett látszik (alap), nem egyetlen nézet. */
+  decaySplit: boolean;
 }
 
-/** G4-1: a Mérés nézet oldalai: az eredmény (döntés), az elemző nézetek és a szobarajz. */
-export type MeasurePage = "result" | "analysis" | "plan";
-export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "plan"];
+/** A Mérés nézet négy oldala (A terv): az eredmény (döntés), az elemző nézetek, a lecsengés és a szobarajz. */
+export type MeasurePage = "result" | "analysis" | "decay" | "plan";
+export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "decay", "plan"];
+
+/**
+ * A ténylegesen látható oldal: a Lecsengés csak akkor létezik, ha a motor legalább egy nézetét tudja (régi motornál az
+ * oldal gombja sem látszik, és a tárolt választás az Elemzésre esik vissza).
+ */
+export function visiblePages(caps: readonly string[]): MeasurePage[] {
+  return MEASURE_PAGES.filter((p) => p !== "decay" || pageViews("decay", caps).length > 0);
+}
+export function effectivePage(page: MeasurePage, caps: readonly string[], single?: MeasureViewId): MeasurePage {
+  if (!visiblePages(caps).includes(page)) return "analysis";
+  // Egyetlen nézetre állított Lecsengés oldal, de a tárolt nézetet ez a motor nem tudja: a Frekvenciamenet nyílik
+  if (page === "decay" && single !== undefined && !isViewAvailable(single, caps)) return "analysis";
+  return page;
+}
+/** Az oldal a tárolóból, a motor képességeivel feloldva (a fejlécsor és a színpad ugyanazt látja). */
+export function useEffectivePage(caps: readonly string[]): MeasurePage {
+  return useMeasureStore((s) => effectivePage(s.page, caps, s.decaySplit ? undefined : s.view));
+}
 
 export interface MeasureState extends MeasurePrefs {
   /** A látható oldal (a munkamenetben; az Eszközök kártyájáról nyitva az Eredmény). */
   page: MeasurePage;
+  /** Oldalváltás; az Elemzés és a Lecsengés oldal a saját, legutóbb nézett nézetével nyílik. */
   setPage: (page: MeasurePage) => void;
   /** Az az alkalmazott korrekció (`roomAppliedKey`), amelyet a felhasználó profilba mentett; másiknál újra felkínáljuk. */
   profileSavedKey: string | null;
@@ -116,6 +137,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
   csdColor: "time",
   csdCamera: CAMERA_HOME,
   heatScale: "tea",
+  decaySplit: true,
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -151,6 +173,7 @@ export function readMeasurePrefs(): MeasurePrefs {
       csdColor: o.csdColor === "level" ? "level" : "time",
       csdCamera: clampCamera(o.csdCamera as Partial<WaterfallCamera> | null | undefined),
       heatScale: HEAT_SCALES.includes(o.heatScale as HeatScale) ? (o.heatScale as HeatScale) : DEFAULT_PREFS.heatScale,
+      decaySplit: bool(o.decaySplit, DEFAULT_PREFS.decaySplit),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -179,6 +202,7 @@ function writePrefs(s: MeasurePrefs): void {
     csdColor: s.csdColor,
     csdCamera: s.csdCamera,
     heatScale: s.heatScale,
+    decaySplit: s.decaySplit,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
@@ -187,10 +211,23 @@ function writePrefs(s: MeasurePrefs): void {
   }
 }
 
+/** Az oldalanként legutóbb nézett nézet (a munkamenetben): oldalváltáskor ide tér vissza. */
+const lastView: Record<"analysis" | "decay", MeasureViewId> = { analysis: "response", decay: "spectrogram" };
+
+const initialPrefs = readMeasurePrefs();
+lastView[pageOfView(initialPrefs.view)] = initialPrefs.view;
+
 export const useMeasureStore = create<MeasureState>((set, get) => ({
-  ...readMeasurePrefs(),
-  page: "analysis",
-  setPage: (page) => set({ page }),
+  ...initialPrefs,
+  page: pageOfView(initialPrefs.view),
+  setPage: (page) => {
+    // a mostani nézet az oldalán megjegyződik (akkor is, ha nem a választóval állt be)
+    lastView[pageOfView(get().view)] = get().view;
+    if ((page === "analysis" || page === "decay") && pageOfView(get().view) !== page) {
+      set({ page, view: lastView[page] });
+      writePrefs(get());
+    } else set({ page });
+  },
   profileSavedKey: null,
   setProfileSavedKey: (profileSavedKey) => set({ profileSavedKey }),
   selectedPointId: null,
@@ -203,7 +240,10 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   bassJointOpen: false,
 
   setView: (view) => {
-    set({ view });
+    // A nézet az oldalát is hozza; a Lecsengés oldalon egy nézet választása az „Egymás mellett” elrendezést váltja
+    const page = pageOfView(view);
+    lastView[page] = view;
+    set(page === "decay" ? { view, page, decaySplit: false } : { view, page });
     writePrefs(get());
   },
   setPref: (key, value) => {

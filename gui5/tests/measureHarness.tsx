@@ -12,7 +12,7 @@ import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { readMeasurePrefs, useMeasureStore } from "@/views/measure/measureStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
-import type { MeasureViewId } from "@/views/measure/measureViews";
+import { pageOfView, type MeasureViewId } from "@/views/measure/measureViews";
 
 export function loadI18nAndRo(): void {
   const code = fs.readFileSync(path.resolve(process.cwd(), "../gui_i18n.js"), "utf8");
@@ -38,7 +38,9 @@ export function resetMeasure(view: MeasureViewId = "response"): void {
     ...readMeasurePrefs(),
     view,
     // az oldal is tesztenként az alapállapotból indul (egy korábbi teszt az Eredmény oldalra válthat)
-    page: "analysis",
+    page: pageOfView(view),
+    // a Lecsengés oldalon a megadott nézet nyílik (nem az „Egymás mellett” elrendezés)
+    decaySplit: false,
     profileSavedKey: null,
     selectedPointId: null,
     hiddenPoints: {},

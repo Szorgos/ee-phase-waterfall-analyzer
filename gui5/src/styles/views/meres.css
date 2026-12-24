@@ -1,0 +1,411 @@
+/* ==========================================================================
+ * Mérés (Eszközök › Mérés) – az elfogadott A terv négy oldala: Eredmény, Elemzés, Lecsengés, Szobarajz.
+ * A fejlécsor (vissza, név, lépések, oldalválasztó, „Új mérés…”) nem kártya; alatta minden felület kerek kártya, a
+ * keret résével (--frame-gap). Kártya nem áll kártyában: a spektrogram és a vízesés a saját kártyáját hozza.
+ * ========================================================================== */
+
+/* --- Fejlécsor ---------------------------------------------------------- */
+.aq-meas-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.aq-meas-bar-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.aq-btn.aq-meas-back {
+  height: 28px;
+  padding-inline: 6px;
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+
+.aq-meas-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.aq-meas-bar-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.aq-btn.aq-meas-new {
+  height: 30px;
+  padding-inline: 12px;
+  font-size: 12px;
+  flex: none;
+}
+
+/* A mérés öt lépése: pipa a kész lépésnél, a soron következő kiemelve */
+.aq-meas-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aq-meas-step {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.aq-meas-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+button.aq-meas-step-btn {
+  cursor: pointer;
+}
+
+button.aq-meas-step-btn:hover:not(:disabled) {
+  background: var(--color-surface-2);
+  color: var(--color-ink);
+}
+
+button.aq-meas-step-btn:disabled {
+  cursor: default;
+}
+
+button.aq-meas-step-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.aq-meas-step[data-done] .aq-meas-step-btn {
+  color: var(--color-ink);
+}
+
+.aq-meas-step[data-next] .aq-meas-step-btn {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.aq-meas-step-check {
+  color: var(--ok);
+  flex: none;
+}
+
+.aq-meas-step-sep {
+  color: var(--color-ink-muted);
+  flex: none;
+}
+
+/* --- Színpad ------------------------------------------------------------ */
+/* A színpad maga görget, ha a kártyák nem férnek el; az 1 px-es perem a kártyák élvonalának kell */
+.aq-meas {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  margin: -1px;
+  padding: 1px;
+  overflow-y: auto;
+}
+
+/* A kártyák kitöltik a helyet, de a tartalmuknál kisebbre nem nyomódnak össze */
+.aq-meas-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--frame-gap, 12px);
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* Az Eredmény és a Szobarajz oldal görgethet; az 1 px-es perem a kártyák élvonalának kell */
+.aq-meas-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+.aq-meas-page > * {
+  flex: 1 0 auto;
+}
+
+.aq-meas-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aq-meas-card[data-part="main"] {
+  flex: 1 0 auto;
+  min-height: 420px;
+}
+
+.aq-meas-card[data-part="head"] {
+  flex: none;
+  padding-block: 10px;
+}
+
+.aq-meas-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  flex: none;
+  min-width: 0;
+}
+
+.aq-meas-h {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.aq-meas-meta {
+  font-size: 11px;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.aq-meas-status {
+  min-height: 18px;
+  font-size: 11px;
+  flex: none;
+}
+
+.aq-meas-status:empty {
+  min-height: 0;
+}
+
+/* A nézetek fülei: a feliratuk szélességével, nem egyforma oszlopokkal */
+.aq-seg.aq-meas-tabs {
+  grid-auto-columns: auto;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* Lecsengés: spektrogram és vízesés egymás mellett */
+.aq-meas-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--frame-gap, 12px);
+  flex: 1 0 auto;
+  min-height: 440px;
+}
+
+.aq-meas-pair > * {
+  min-height: 0;
+}
+
+@container (max-width: 860px) {
+  .aq-meas-pair {
+    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+  }
+
+  .aq-meas-pair > * {
+    min-height: 340px;
+  }
+}
+
+@media (max-width: 767px) {
+  .aq-meas,
+  .aq-meas-col {
+    height: auto;
+    flex: none;
+  }
+
+  .aq-meas {
+    overflow: visible;
+  }
+}
+
+/* --- Eredmény ----------------------------------------------------------- */
+.aq-meas-page .aq-res-page {
+  gap: var(--frame-gap, 12px);
+}
+
+.aq-res-page .aq-res-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 0 auto;
+}
+
+.aq-res-page .aq-res-main[data-empty] {
+  flex: none;
+}
+
+.aq-res-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+
+/* A fő szám egy sorban: „Átlagos eltérés a céltól: 4,1 dB → 1,3 dB” */
+.aq-res-page .aq-res-dev {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.aq-res-page .aq-res-dev-num {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.aq-res-page .aq-res-dev-num > b {
+  color: var(--ok);
+}
+
+.aq-res-page .aq-res-dev > .aq-res-hint {
+  flex-basis: 100%;
+}
+
+.aq-res-page .aq-res-charts {
+  flex: 1 0 auto;
+  grid-auto-rows: minmax(250px, 1fr);
+}
+
+.aq-res-page .aq-res-chart {
+  min-height: 0;
+}
+
+.aq-res-chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aq-res-chart-avg {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.aq-res-chart-avg[data-part="after"] {
+  color: var(--ok);
+}
+
+/* Alsó sor: a javaslat kártyái, mellettük a meghallgatás */
+.aq-res-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  gap: var(--frame-gap, 12px);
+  align-items: stretch;
+}
+
+.aq-res-bottom[data-two] {
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+}
+
+@container (max-width: 860px) {
+  .aq-res-bottom,
+  .aq-res-bottom[data-two] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.aq-res-page .aq-res-choices-wrap,
+.aq-res-page .aq-res-choices {
+  gap: var(--frame-gap, 12px);
+}
+
+.aq-res-page .aq-res-choices {
+  flex: 1 1 auto;
+}
+
+.aq-res-page .aq-res-card,
+.aq-res-page .aq-res-listen {
+  border: 0;
+  border-radius: var(--r-card);
+  background: var(--card-bg);
+  box-shadow: var(--shadow-card);
+  padding: var(--pad-card);
+}
+
+:root[data-theme$="-light"] .aq-res-page .aq-res-card,
+:root[data-theme$="-light"] .aq-res-page .aq-res-listen {
+  border: var(--stroke) solid var(--card-edge);
+}
+
+/* A kiválasztott javaslat: a kártya éle a kiemelő színnel (a terv „Kiválasztva” kártyája) */
+.aq-res-page .aq-res-choice[data-picked] {
+  box-shadow:
+    0 0 0 1.5px var(--color-accent),
+    var(--shadow-card);
+}
+
+.aq-res-page .aq-res-listen {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.aq-res-page .aq-res-listen-note {
+  flex: none;
+}
+
+/* --- Szobarajz ---------------------------------------------------------- */
+.aq-roomplan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(400px, 440px);
+  grid-template-areas:
+    "draw curve"
+    "draw set";
+  gap: var(--frame-gap, 12px);
+  align-items: start;
+}
+
+.aq-roomplan-draw {
+  grid-area: draw;
+}
+
+.aq-roomplan-curve {
+  grid-area: curve;
+}
+
+.aq-roomplan-set {
+  grid-area: set;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@container (max-width: 900px) {
+  .aq-roomplan {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "draw"
+      "curve"
+      "set";
+  }
+}

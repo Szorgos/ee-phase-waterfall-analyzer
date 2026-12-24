@@ -92,6 +92,31 @@ export function groupOf(view: MeasureViewId): MeasureGroupId {
   return MEASURE_GROUPS.find((g) => g.views.includes(view))?.id ?? "freq";
 }
 
+/**
+ * A terv négy oldala közül kettő elemző nézeteket mutat: az „Elemzés” a frekvencia- és az időtartomány nézeteit, a
+ * „Lecsengés” a vízesést, a spektrogramot, a „Zaj vagy zengés” listát és az utózengési időket. A korábbi nézetcsoport
+ * választó helyét ez a két oldal vette át: minden nézet elérhető maradt.
+ */
+export type ViewPage = "analysis" | "decay";
+export const PAGE_GROUPS: Readonly<Record<ViewPage, readonly MeasureGroupId[]>> = {
+  analysis: ["freq", "time"],
+  decay: ["decay", "reverb"],
+};
+/** A Lecsengés oldal sorrendje a terv szerint: előbb a spektrogram, utána a vízesés. */
+const DECAY_ORDER: readonly MeasureViewId[] = ["spectrogram", "csd", "noise", "acoustics"];
+
+export function pageOfView(view: MeasureViewId): ViewPage {
+  return PAGE_GROUPS.decay.includes(groupOf(view)) ? "decay" : "analysis";
+}
+
+/** Az oldal elérhető nézetei (a motor képességei szerint), a megjelenítés sorrendjében. */
+export function pageViews(page: ViewPage, caps: readonly string[]): MeasureViewId[] {
+  const views = availableGroups(caps)
+    .filter((g) => PAGE_GROUPS[page].includes(g.id))
+    .flatMap((g) => g.views);
+  return page === "decay" ? [...views].sort((a, b) => DECAY_ORDER.indexOf(a) - DECAY_ORDER.indexOf(b)) : views;
+}
+
 /** Egy elemzési kérés egy pont egy görbéjéhez. */
 export interface ViewRequest {
   pointId: number;

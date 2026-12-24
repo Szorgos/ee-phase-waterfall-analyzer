@@ -121,6 +121,7 @@ const SETTINGS_LABELS: Record<SettingsTabId, string> = {
 const MEASURE_LABELS: Record<MeasurePage, string> = {
   result: "meas.page.result",
   analysis: "meas.page.analysis",
+  decay: "meas.page.decay",
   plan: "meas.page.plan",
 };
 const TOOL_LABELS: Record<ToolDialog, string> = {

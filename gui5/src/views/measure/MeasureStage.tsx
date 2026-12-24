@@ -13,11 +13,14 @@ import {
 } from "@/dsp/roomSmoothing";
 import { phoneNoticeKey, updatedText } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { lrBassFields, roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
 import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
+import { useChartView } from "@/components/chart/ChartRangeButton";
+import type { ChartAxes, Range } from "@/components/chart/chartRange";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { Card } from "@/components/ui/Card";
 import { FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
@@ -25,20 +28,22 @@ import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import {
   hasRoomRawCurves,
   hasRoomVerifyCurve,
+  ROOM_CURVE_CHART_ID,
   ROOM_CURVE_RANGE_DB,
   RoomCurveCanvas,
 } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { DecayAdviceCard } from "@/views/measure/DecayAdviceCard";
 import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
-import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
+import { useEffectivePage, useMeasureStore } from "@/views/measure/measureStore";
+import { MeasureViewTabs } from "@/views/measure/MeasureViewTabs";
 import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { ResultPage } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
 import { blockedKey } from "@/views/measure/requestState";
 import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
-import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
+import { clockText, MULTI_POINT, pageOfView, type ViewPage } from "@/views/measure/measureViews";
 import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
 import { Waterfall3D } from "@/views/measure/Waterfall3D";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
@@ -54,7 +59,7 @@ const RANGE_MIN_HZ = 20;
  * „Frissítve” sorra (J4 élő próba, H2).
  */
 const FILL = {
-  heightClass: "flex-1 min-h-[240px] max-md:flex-none max-md:h-[260px]",
+  heightClass: "flex-1 min-h-[200px] max-md:flex-none max-md:h-[260px]",
   className: "flex-1 min-h-0 max-md:flex-none",
 } as const;
 
@@ -651,14 +656,19 @@ function ResponseSummary({ t }: { t: T }) {
   );
 }
 
-/** Még nincs pont: rövid magyarázat és (másodlagos) gomb az első méréshez. */
-function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
+/** Még nincs pont: az oldal nézetválasztója, rövid magyarázat és (másodlagos) gomb az első méréshez. */
+function EmptyStage({ model, page, split = false, t }: { model: MeasureModel; page: ViewPage; split?: boolean; t: T }) {
   const openModal = useSystemStore((s) => s.openModal);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
   const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   return (
-    <div className="flex-1 flex items-center justify-center p-6" data-testid="meas-empty">
-      <div className="flex flex-col items-center gap-2 text-center max-w-[52ch]">
+    <div className="aq-meas-col">
+    <section className="aq-card aq-meas-card" data-part="main">
+      <header className="aq-meas-head">
+        <MeasureViewTabs page={page} model={model} split={split} t={t} />
+      </header>
+      <div className="flex-1 flex items-center justify-center p-6" data-testid="meas-empty">
+        <div className="flex flex-col items-center gap-2 text-center max-w-[52ch]">
         <h2 className="m-0 text-[15px] font-semibold text-ink">{t("meas.emptyTitle")}</h2>
         <p className="m-0 text-[12px] text-ink-muted">{t(model.connected ? "meas.emptyText" : "room.an.offline")}</p>
         <StoredMeasurementNotice t={t} />
@@ -676,7 +686,9 @@ function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
             {t("meas.emptyStart")}
           </button>
         )}
+        </div>
       </div>
+    </section>
     </div>
   );
 }
@@ -686,7 +698,7 @@ function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
  * szabad helyen (jelmagyarázattal és kurzorértékkel), alatta az állapotsor („Számolás…”, „Kész · frissítve hh:mm”,
  * hiba „Újra” gombbal). Az elemzéseket a felület magától kéri (egyszerre egyet).
  */
-function AnalysisStage() {
+function AnalysisStage({ page }: { page: ViewPage }) {
   const t = useT();
   const model = useMeasureModel();
   useAutoAnalysis(model);
@@ -713,7 +725,7 @@ function AnalysisStage() {
   // B2b: a Közös fázis nézet állapota (az adatsorhoz; a törzs ugyanezt használja)
   const commonState = useCommonPhaseState(model);
 
-  if (model.points.length === 0 && !result) return <EmptyStage model={model} t={t} />;
+  if (model.points.length === 0 && !result) return <EmptyStage model={model} page={page} t={t} />;
 
   const total = requests.length;
   const okCount = entries.filter((e) => e?.status === "ok").length;
@@ -773,11 +785,15 @@ function AnalysisStage() {
     );
   }
 
-  return (
-    <div className="flex flex-col h-full min-h-0 gap-2" data-testid="meas-stage" data-view={view}>
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 shrink-0">
-        <h2 className="m-0 text-[14px] font-semibold text-ink">{t(`meas.view.${view}`)}</h2>
-        <span className="text-[11px] text-ink-muted tabular-nums" data-testid="meas-meta">
+  // A vízesés, a spektrogram és az utózengés saját kártyát hoz: ezeknél a fejléc külön, keskeny kártya (kártya nem áll kártyában)
+  const ownCards = view === "csd" || view === "spectrogram" || view === "noise" || view === "acoustics";
+
+  const head = (
+    <>
+      <header className="aq-meas-head">
+        <MeasureViewTabs page={page} model={model} t={t} />
+        <h2 className="sr-only">{t(`meas.view.${view}`)}</h2>
+        <span className="aq-meas-meta" data-testid="meas-meta">
           {common ? commonMetaText(model, commonState, t) : metaText(model, t)}
         </span>
         <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
@@ -794,7 +810,7 @@ function AnalysisStage() {
 
       {!connected && !common && (anyResult || (view === "response" && result)) && (
         <div
-          className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm border border-border bg-surface-1 text-[11px] text-ink-muted shrink-0"
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-(--r-ctl) border border-border bg-surface-1 text-[11px] text-ink-muted shrink-0"
           role="status"
           data-testid="meas-offline"
         >
@@ -804,8 +820,11 @@ function AnalysisStage() {
       )}
 
       <StoredMeasurementNotice t={t} />
+    </>
+  );
 
-      {view === "response" ? (
+  const body =
+      view === "response" ? (
         <>
           <ResponseSummary t={t} />
           {result && activeResult ? (
@@ -840,51 +859,124 @@ function AnalysisStage() {
         <CommonPhaseBody model={model} wheelZoom={wheelZoom} t={t} />
       ) : (
         <ViewBody model={model} state={state} wheelZoom={wheelZoom} t={t} />
+      );
+
+  const foot = !common && (
+    <>
+      <ViewNote model={model} t={t} />
+      <div className="aq-meas-status" role="status" aria-live="polite" data-testid="meas-status">
+        {status}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="aq-meas-col" data-testid="meas-stage" data-view={view}>
+      {ownCards ? (
+        <>
+          <section className="aq-card aq-meas-card" data-part="head">
+            {head}
+            {foot}
+          </section>
+          {view === "noise" ? <section className="aq-card aq-meas-card" data-part="main">{body}</section> : body}
+        </>
+      ) : (
+        <>
+          <section className="aq-card aq-meas-card" data-part="main">
+            {head}
+            {body}
+            {foot}
+          </section>
+          {/* A terv „kifolyt tea” képe: a görbe alatt a spektrogram, közös frekvenciatengellyel */}
+          {view === "response" && result && model.anyIr && <ResponseSpectrogram />}
+        </>
       )}
-
-      {!common && <ViewNote model={model} t={t} />}
-
-      {!common && (
-        <div className="min-h-[20px] text-[11px] shrink-0" role="status" aria-live="polite" data-testid="meas-status">
-          {status}
-        </div>
-      )}
-
       {phone && <SheetButton model={model} t={t} />}
     </div>
   );
 }
 
+const RESPONSE_FULL: Range = [20, 20000];
+const RESPONSE_AXES: ChartAxes = { kind: "logFreq", domain: RESPONSE_FULL, yRange: ROOM_CURVE_RANGE_DB, yUnit: "dB" };
+
+/** A Frekvenciamenet alatti spektrogram: a frekvenciatartományát a fölötte álló görbe grafikonja adja (nagyítás, „Tartomány”). */
+function ResponseSpectrogram() {
+  const x = useChartView(ROOM_CURVE_CHART_ID, RESPONSE_AXES).x ?? RESPONSE_FULL;
+  const lo = x[0];
+  const hi = x[1];
+  const range = useMemo<Range>(() => [lo, hi], [lo, hi]);
+  return <SpectrogramView xRange={range} />;
+}
+
 /**
- * G4-1: a Mérés színpada három oldallal. „Eredmény”: lépéssor, Előtte / Utána, meghallgatás, javaslat. „Elemzés”: a
- * meglévő elemző nézetek, változatlanul. „Szobarajz”: a szoba rajza a számított mélyhang-görbével.
+ * A Lecsengés oldal (A terv): alapból a spektrogram és a forgatható vízesés egymás mellett, alattuk az ajánlott
+ * lecsengés kártyája; a fejléc választójával egy-egy nézet (a „Zaj vagy zengés” és az utózengési idők is) teljes
+ * szélességben nyílik. A három összetevő önálló: mindegyik maga kéri az adatát, a motor egyszerre egyet számol.
+ */
+function DecayPage() {
+  const t = useT();
+  const model = useMeasureModel();
+  const result = useToolsStore((s) => s.room.result);
+  const decaySplit = useMeasureStore((s) => s.decaySplit);
+  // Egy nézet csak akkor nyílik, ha a motor tudja (különben a modell a Frekvenciamenetre esne vissza)
+  if (!decaySplit && pageOfView(model.view) === "decay") return <AnalysisStage page="decay" />;
+  if (model.points.length === 0 && !result) return <EmptyStage model={model} page="decay" split={decaySplit} t={t} />;
+  return <DecaySplit model={model} t={t} />;
+}
+
+function DecaySplit({ model, t }: { model: MeasureModel; t: T }) {
+  const phone = useMediaQuery(PHONE_QUERY);
+  const acoustics = useMeasureModel("acoustics");
+  useAutoAnalysis(acoustics);
+  const at = acoustics.entries.findIndex((e) => e?.result?.kind === "acoustics");
+  const res = at >= 0 ? acoustics.entries[at]!.result : null;
+  return (
+    <div className="aq-meas-col" data-testid="meas-decay">
+      <section className="aq-card aq-meas-card" data-part="head">
+        <header className="aq-meas-head">
+          <h2 className="aq-meas-h">{t("meas.decay.title")}</h2>
+          <span className="aq-meas-meta" data-testid="meas-meta">
+            {metaText(model, t)}
+          </span>
+          <div className="ms-auto flex min-w-0">
+            <MeasureViewTabs page="decay" model={model} split t={t} />
+          </div>
+        </header>
+        <StoredMeasurementNotice t={t} />
+      </section>
+      <div className="aq-meas-pair">
+        <SpectrogramView />
+        <Waterfall3D wheelZoom={phone ? "ctrl" : "plain"} />
+      </div>
+      {res && res.kind === "acoustics" && (
+        <DecayAdviceCard result={res} colorIndex={acoustics.requests[at]?.index ?? 0} t={t} />
+      )}
+      {phone && <SheetButton model={model} t={t} />}
+    </div>
+  );
+}
+
+
+/**
+ * A Mérés színpada négy oldallal (A terv; az oldalválasztó és a lépéssor a fejlécsorban van). „Eredmény”: Előtte /
+ * Utána, javaslat, meghallgatás. „Elemzés”: a frekvencia- és az időtartomány nézetei, a Frekvenciamenet alatt a
+ * spektrogrammal. „Lecsengés”: spektrogram, vízesés, „Zaj vagy zengés”, utózengési idők. „Szobarajz”: a szoba rajza a
+ * számított mélyhang-görbével.
  */
 export function MeasureStage() {
   const t = useT();
-  const page = useMeasureStore((s) => s.page);
-  const setPage = useMeasureStore((s) => s.setPage);
+  const caps = useDspStore((s) => s.caps);
+  const page = useEffectivePage(caps);
+
   const phone = useMediaQuery(PHONE_QUERY);
   return (
-    <div className="flex flex-col h-full min-h-0 gap-2" data-testid="meas-pages" data-page={page}>
-      <div className="aq-seg self-start shrink-0" role="group" aria-label={t("meas.page.label")}>
-        {MEASURE_PAGES.map((p) => (
-          <button
-            key={p}
-            type="button"
-            aria-pressed={page === p}
-            onClick={() => setPage(p)}
-            data-testid={`btn-meas-page-${p}`}
-          >
-            {t(`meas.page.${p}`)}
-          </button>
-        ))}
-      </div>
+    <div className="aq-meas" data-testid="meas-pages" data-page={page}>
       {page === "analysis" ? (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <AnalysisStage />
-        </div>
+        <AnalysisStage page="analysis" />
+      ) : page === "decay" ? (
+        <DecayPage />
       ) : (
-        <div className="flex-1 min-h-0 overflow-auto" data-testid={`meas-page-${page}`}>
+        <div className="aq-meas-page" data-testid={`meas-page-${page}`}>
           {page === "result" ? <ResultPage t={t} wheelZoom={phone ? "ctrl" : "plain"} /> : <RoomPlanPage t={t} />}
         </div>
       )}

@@ -21,11 +21,15 @@ export function RoomPlanPage({ t }: { t: T }) {
     [result, phone, t]
   );
   return (
-    <div className="flex flex-col gap-2" data-testid="meas-plan">
-      <p className="m-0 text-[11px] text-ink-muted" data-testid="meas-plan-note">
-        {t(phone ? "res.plan.phone" : measured ? "res.plan.withMeasured" : "res.plan.noMeasured")}
-      </p>
-      <RoomPlanView measured={measured} />
+    <div data-testid="meas-plan">
+      <RoomPlanView
+        measured={measured}
+        curveNote={
+          <p className="m-0 mt-2 text-[11px] text-ink-muted" data-testid="meas-plan-note">
+            {t(phone ? "res.plan.phone" : measured ? "res.plan.withMeasured" : "res.plan.noMeasured")}
+          </p>
+        }
+      />
     </div>
   );
 }

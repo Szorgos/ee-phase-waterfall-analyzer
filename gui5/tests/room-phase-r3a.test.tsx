@@ -313,7 +313,7 @@ describe("R3a (F3): a Mérés nézet a valódi komponensekkel, a motor valódi v
     expect(q("meas-stage")?.getAttribute("data-view")).toBe("response");
     expect(q("meas-view-phase")).toBeNull();
     expect(q("meas-view-fdw")).toBeNull();
-    expect(q("meas-group-time")).not.toBeNull();
+    expect(q("meas-view-etc")).not.toBeNull();
     await clickAsync(q(`meas-point-menu-${POINT}`));
     expect(q(`btn-room-ir-wav-${POINT}-left`)).not.toBeNull();
     expect(q(`btn-room-ir-wav-min_phase-${POINT}-left`)).toBeNull();

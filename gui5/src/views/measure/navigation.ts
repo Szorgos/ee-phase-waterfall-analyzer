@@ -13,7 +13,8 @@ export function openMeasureView(view?: MeasureViewId, pointId?: number, page?: M
   if (app.activeView !== "tools") app.setActiveView("tools");
   app.setToolsPage("measure");
   const m = useMeasureStore.getState();
-  m.setPage(page ?? (view ? "analysis" : "result"));
+  // A nézet a saját oldalát is hozza (Elemzés vagy Lecsengés); a kért oldal ezt felülírja
   if (view) m.setView(view);
+  if (page ?? !view) m.setPage(page ?? "result");
   if (pointId !== undefined) m.selectPoint(pointId);
 }

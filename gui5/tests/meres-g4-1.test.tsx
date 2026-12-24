@@ -85,6 +85,14 @@ function lrResult(over: Partial<MeasurementResultMessage> = {}): MeasurementResu
   } as MeasurementResultMessage;
 }
 
+/** A Mérés nézet fejlécsora (lépések, oldalválasztó) és színpada együtt, ahogy az alkalmazásban. */
+const View = () => (
+  <>
+    <MeasureToolbar />
+    <MeasureStage />
+  </>
+);
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -176,7 +184,7 @@ describe("G4-1: a Mérés oldalai", () => {
 
   it("az Elemzés oldal a meglévő színpad; a fülekkel az Eredmény és a Szobarajz elérhető", () => {
     load(lrResult());
-    act(() => root.render(<MeasureStage />));
+    act(() => root.render(<View />));
     expect(q("meas-stage")).not.toBeNull();
     expect(q("btn-meas-page-analysis")!.getAttribute("aria-pressed")).toBe("true");
     click(q("btn-meas-page-result"));
@@ -191,7 +199,7 @@ describe("G4-1: a Mérés oldalai", () => {
     load(lrResult());
     setRoom({ eqMode: "split" });
     act(() => useMeasureStore.setState({ page: "result" }));
-    act(() => root.render(<MeasureStage />));
+    act(() => root.render(<View />));
     expect(q("res-step-measure")!.hasAttribute("data-done")).toBe(true);
     expect(q("res-step-correct")!.hasAttribute("data-done")).toBe(false);
     expect(q("res-step-correct")!.textContent).toContain("még nincs alkalmazva");
@@ -254,22 +262,21 @@ describe("G4-1: a Mérés oldalai", () => {
   it("G4-1c: az elemző fülek csak az Elemzés oldalon látszanak", () => {
     load(lrResult());
     act(() => useMeasureStore.setState({ page: "analysis" }));
-    act(() => root.render(<MeasureToolbar />));
-    expect(q("meas-groups") ?? q("meas-view-select")).not.toBeNull();
+    act(() => root.render(<View />));
+    expect(q("meas-views") ?? q("meas-view-select")).not.toBeNull();
     for (const page of ["result", "plan"] as const) {
       act(() => useMeasureStore.setState({ page }));
-      expect(q("meas-groups")).toBeNull();
       expect(q("meas-views")).toBeNull();
       expect(q("meas-view-select")).toBeNull();
       expect(q("meas-back")).not.toBeNull();
     }
     act(() => useMeasureStore.setState({ page: "analysis" }));
-    expect(q("meas-groups") ?? q("meas-view-select")).not.toBeNull();
+    expect(q("meas-views") ?? q("meas-view-select")).not.toBeNull();
   });
 
   it("a lépés gombja a mérés ablakának megfelelő lépését nyitja; kapcsolat nélkül le van tiltva, okkal", () => {    load(lrResult());
     act(() => useMeasureStore.setState({ page: "result" }));
-    act(() => root.render(<MeasureStage />));
+    act(() => root.render(<View />));
     click(q("btn-res-step-level"));
     expect(useToolsStore.getState().room.step).toBe(2);
     expect(useToolsStore.getState().room.verifyMode).toBe(false);
@@ -283,7 +290,7 @@ describe("G4-1: a Mérés oldalai", () => {
   it("meghallgatás: alkalmazás előtt le van tiltva és megmondja, miért; utána vált az eredeti és a korrigált között", () => {
     load(lrResult());
     act(() => useMeasureStore.setState({ page: "result" }));
-    act(() => root.render(<MeasureStage />));
+    act(() => root.render(<View />));
     expect((q("btn-res-listen-original") as HTMLButtonElement).disabled).toBe(true);
     expect(q("res-listen-note")!.textContent).toContain("előbb alkalmazd");
     setRoom({ applied: true, abOriginal: false });
@@ -300,7 +307,7 @@ describe("G4-1: a Mérés oldalai", () => {
 
   it("mérés nélkül az Eredmény oldal ezt mondja, és a lépéssor ott van", () => {
     act(() => useMeasureStore.setState({ page: "result" }));
-    act(() => root.render(<MeasureStage />));
+    act(() => root.render(<View />));
     expect(q("res-empty")!.textContent).toContain("Még nincs mérés");
     expect(q("btn-res-step-mic")).not.toBeNull();
   });
