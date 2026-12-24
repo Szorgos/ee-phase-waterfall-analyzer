@@ -700,9 +700,9 @@
 /* ---- Mappák: a mappák fala és a megnyitott mappa kártyája ---- */
 
 .aq-zt-mappak {
-  --zt-mappa: color-mix(in oklab, var(--accent) 7%, color-mix(in oklab, var(--ink) 8%, var(--card-bg)));
-  --zt-mappa-ful: color-mix(in oklab, var(--accent) 9%, color-mix(in oklab, var(--ink) 15%, var(--card-bg)));
-  --zt-mappa-el: color-mix(in oklab, var(--accent) 10%, color-mix(in oklab, var(--ink) 24%, var(--card-bg)));
+  --zt-mappa: var(--surface-3);
+  --zt-mappa-ful: color-mix(in srgb, var(--border-strong) 10%, var(--border));
+  --zt-mappa-el: color-mix(in srgb, var(--border-strong) 25%, var(--border));
 }
 
 .aq-zt-mappak > .aq-zt-fal {
@@ -1394,7 +1394,7 @@
 /* ---- Sor: egy széles kártya, időszalaggal ---- */
 
 .aq-zt-sorkartya {
-  --zt-csik: color-mix(in oklab, var(--ink) 11%, var(--surface-2));
+  --zt-csik: color-mix(in srgb, var(--border) 25%, var(--surface-3));
   container-type: inline-size;
   display: flex;
   flex: 1 1 auto;
