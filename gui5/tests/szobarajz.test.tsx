@@ -565,7 +565,7 @@ describe("próba 540a: P5–P7", () => {
   });
 
   it.each([
-    ["sarokba állított példa: mindkét hangfal a jobb elülső sarok közelében, a hallgató mellettük", { width: 5, depth: 4, height: 2.65 }, [4.1, 0.29], [4.71, 0.95], [3.79, 1.19]],
+    ["mindkét hangfal a jobb elülső sarok közelében, a hallgató mellettük", { width: 5.1, depth: 4.08, height: 2.7 }, [4.18, 0.3], [4.8, 0.97], [3.87, 1.21]],
     ["két hangfal fél méterre egymástól, a hallgató közvetlenül mögöttük", { width: 4, depth: 5, height: 2.6 }, [1.75, 0.7], [2.25, 0.7], [2, 1.2]],
     ["minden a bal hátsó sarokban", { width: 4, depth: 5, height: 2.6 }, [0.3, 4.2], [0.9, 4.6], [0.5, 4.75]],
   ] as const)("P6: közel álló jeleknél a feliratok nem fedik egymást és a másik jelét (%s)", (_n, room, l, r, h) => {
