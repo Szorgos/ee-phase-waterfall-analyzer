@@ -28,7 +28,16 @@ After a room measurement, if you want to understand why you got this correction,
 - [Energy–time](ui:meas.view.etc) – the spikes are reflections. The further right they are, the later they arrive.
 - [Step response](ui:meas.view.step) – how the speaker follows a sudden sound.
 - [Waterfall](ui:meas.view.csd) – where a long ridge remains, that sound hums in the room for a long time.
-- [Reverberation times](ui:meas.view.acoustics) – how long the sound takes to fade, band by band.
+- [Reverberation times](ui:meas.view.acoustics) – how long the sound takes to fade, band by band. Above it,
+  [Recommended decay](ui:decay.title) tells you whether the room is dry, pleasant or echoey.
+
+## How much decay is good?
+A dead room is not good, and neither is an echoey one. At home, an average between 0.2 and 0.5 seconds is recommended. For
+studios the program uses the volume of the room; it takes this from the [Room plan](ui:meas.page.plan), or you can enter it.
+
+Sources of the numbers: EBU Tech 3276 (1998), ITU-R BS.1116-3 (2015), and an article by Floyd Toole (Acoustics Today, 2013).
+This is a recommendation; your taste may differ. EQ does not shorten the echo of the room; for that you need a carpet,
+curtains, a bookcase or sound absorbers.
 
 ## Steps
 1. On the [Tools](ui:nav.tools) page, press [Open measurement](ui:meas.cardOpen).

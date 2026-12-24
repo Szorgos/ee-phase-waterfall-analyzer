@@ -1496,6 +1496,11 @@ textarea.aq-text-input {
   white-space: normal;
 }
 
+/* Ajánlott lecsengés: a grafikon kerete a kártya belső sarkához igazodik */
+.aq-decay-chart > [data-testid$="-wrap"] {
+  border-radius: var(--r-ctl);
+}
+
 /* Base UI Menu (F-057 kontextus- és műveletmenü) */
 .aq-menu-popup {
   z-index: var(--z-popover);

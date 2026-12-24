@@ -28,7 +28,15 @@ Szobamérés után, ha érteni szeretnéd, miért ezt a javítást kaptad, vagy 
 - [Energia–idő](ui:meas.view.etc) – a tüskék visszaverődések. Minél jobbra vannak, annál később érkeznek.
 - [Lépésválasz](ui:meas.view.step) – hogyan követi a hangfal a hirtelen hangot.
 - [Vízesés](ui:meas.view.csd) – ahol hosszú gerinc marad, az a hang sokáig búg a szobában.
-- [Utózengési idők](ui:meas.view.acoustics) – mennyi idő alatt halkul el a hang, sávonként.
+- [Utózengési idők](ui:meas.view.acoustics) – mennyi idő alatt halkul el a hang, sávonként. Fölötte az
+  [Ajánlott lecsengés](ui:decay.title) megmondja, hogy a szoba száraz, kellemes vagy visszhangos.
+
+## Mekkora lecsengés jó?
+A néma szoba sem jó, a visszhangos sem. Otthon 0,2 és 0,5 másodperc közötti átlag az ajánlás. A stúdiókra a szoba
+térfogatából számol a program; ezt a [Szobarajz](ui:meas.page.plan) méreteiből veszi, vagy beírhatod.
+
+A számok forrása: EBU Tech 3276 (1998), ITU-R BS.1116-3 (2015), és Floyd Toole cikke (Acoustics Today, 2013). Ez ajánlás, az
+ízlésed eltérhet. Az EQ a szoba visszhangját nem rövidíti meg; ahhoz szőnyeg, függöny, könyvespolc vagy hangelnyelő kell.
 
 ## Lépések
 1. Az [Eszközök](ui:nav.tools) lapon nyomd meg a [Mérés megnyitása](ui:meas.cardOpen) gombot.
