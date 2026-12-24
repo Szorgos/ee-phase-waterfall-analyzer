@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { FDW_CYCLES, FDW_DEFAULT_CYCLES, PHASE_WINDOWS_MS } from "@/dsp/roomAnalysis";
 import { ROOM_VOLUME_M3, type DecayRef } from "@/dsp/decayAdvice";
+import { DECAY_BANDS, type DecayBandId } from "@/dsp/noiseRing";
+import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
 import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
@@ -43,6 +45,12 @@ export interface MeasurePrefs {
   decayRef: DecayRef;
   /** A szoba kézzel beírt térfogata (m³); a beállított szobarajz ezt megelőzi. */
   roomVolume: number | null;
+  /** A Spektrogram sávja (Mély / Teljes). */
+  specBand: DecayBandId;
+  /** „Hol a legerősebb” vonal a Spektrogramon. */
+  specPeaks: boolean;
+  /** A szintet mutató színskála: minden spektrogramon közös. */
+  heatScale: HeatScale;
 }
 
 /** G4-1: a Mérés nézet oldalai: az eredmény (döntés), az elemző nézetek és a szobarajz. */
@@ -96,6 +104,9 @@ const DEFAULT_PREFS: MeasurePrefs = {
   commonBandHi: 500,
   decayRef: "home",
   roomVolume: null,
+  specBand: "full",
+  specPeaks: true,
+  heatScale: "multi",
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -126,6 +137,9 @@ export function readMeasurePrefs(): MeasurePrefs {
         typeof o.roomVolume === "number" && o.roomVolume >= ROOM_VOLUME_M3[0] && o.roomVolume <= ROOM_VOLUME_M3[1]
           ? o.roomVolume
           : null,
+      specBand: Object.keys(DECAY_BANDS).includes(o.specBand as string) ? (o.specBand as DecayBandId) : DEFAULT_PREFS.specBand,
+      specPeaks: bool(o.specPeaks, DEFAULT_PREFS.specPeaks),
+      heatScale: HEAT_SCALES.includes(o.heatScale as HeatScale) ? (o.heatScale as HeatScale) : DEFAULT_PREFS.heatScale,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -149,6 +163,9 @@ function writePrefs(s: MeasurePrefs): void {
     commonBandHi: s.commonBandHi,
     decayRef: s.decayRef,
     roomVolume: s.roomVolume,
+    specBand: s.specBand,
+    specPeaks: s.specPeaks,
+    heatScale: s.heatScale,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));

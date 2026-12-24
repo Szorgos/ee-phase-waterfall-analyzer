@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import type { ChartState } from "@/components/chart/MeasureChart";
-import type { RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import { decayTimeText, hzText, isMains, levelText, noiseHzText, ROOM_SPECTROGRAM_CAP } from "@/dsp/noiseRing";
 import { useAppStore } from "@/store/appStore";
 import type { AnalysisResonancesResult, RoomResonance, RoomSteadyNoise } from "@/ws/protocol";
+import { useMeasureStore } from "@/views/measure/measureStore";
+import { requestState } from "@/views/measure/requestState";
 import { SpectrogramPlot } from "@/views/measure/SpectrogramPlot";
-import { retryFailed } from "@/views/measure/useAutoAnalysis";
-import { analysisErrorText, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
+import type { MeasureModel, T } from "@/views/measure/useMeasureModel";
 
 const CELL = "px-2 py-1 text-right font-mono tabular-nums whitespace-nowrap";
 const HEAD = "px-2 py-1 font-normal align-bottom";
@@ -80,19 +80,6 @@ function NoiseRow({ n, lang, t }: { n: RoomSteadyNoise; lang: string; t: T }) {
   );
 }
 
-/** Egy kérés állapota: a nézet egészének akadálya (nincs IR, nincs kapcsolat) mindkettőre érvényes, a hiba és a számolás külön. */
-function stateOf(model: MeasureModel, kind: "resonances" | "spectrogram", outer: ChartState, t: T): { entry: RoomAnalysisEntry | undefined; state: ChartState } {
-  const i = model.requests.findIndex((r) => r.kind === kind);
-  const entry = i >= 0 ? model.entries[i] : undefined;
-  if (outer.kind === "blocked") return { entry, state: outer };
-  if (entry?.status === "error" && !entry.result)
-    return {
-      entry,
-      state: { kind: "error", text: analysisErrorText(t, entry.error ?? "ERROR"), onRetry: model.connected ? () => retryFailed(model) : undefined },
-    };
-  return { entry, state: entry?.status === "ok" ? { kind: "ready" } : { kind: "loading" } };
-}
-
 /**
  * „Zaj vagy zengés” (a motor `room_resonances` képességével): fent a szoba zengései és az állandó zajok listája, alatta
  * egy mondat a teendőről, és ha a motor tudja (`room_spectrogram`), az idő–frekvencia kép. Bizonytalan zengésnél a
@@ -100,8 +87,9 @@ function stateOf(model: MeasureModel, kind: "resonances" | "spectrogram", outer:
  */
 export function NoiseRingView({ model, state, t }: { model: MeasureModel; state: ChartState; t: T }) {
   const lang = useAppStore((s) => s.lang);
-  const list = stateOf(model, "resonances", state, t);
-  const spec = stateOf(model, "spectrogram", state, t);
+  const scale = useMeasureStore((m) => m.heatScale);
+  const list = requestState(model, "resonances", state, t);
+  const spec = requestState(model, "spectrogram", state, t);
   const res: AnalysisResonancesResult | null = list.entry?.result?.kind === "resonances" ? list.entry.result : null;
   const spectrogram = spec.entry?.result?.kind === "spectrogram" ? spec.entry.result : null;
   const ls = list.state;
@@ -154,7 +142,7 @@ export function NoiseRingView({ model, state, t }: { model: MeasureModel; state:
         )
       )}
       {model.caps.includes(ROOM_SPECTROGRAM_CAP) && (
-        <SpectrogramPlot result={spectrogram} resonances={res} state={spec.state} lang={lang} t={t} />
+        <SpectrogramPlot result={spectrogram} resonances={res} state={spec.state} scale={scale} lang={lang} t={t} />
       )}
     </div>
   );

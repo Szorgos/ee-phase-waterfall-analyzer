@@ -34,7 +34,6 @@ import {
   levelText,
   nearestIndex,
   noiseHzText,
-  rampPosition,
   SPECTROGRAM_REQUEST,
   spectrogramOk,
   stepCell,
@@ -42,7 +41,7 @@ import {
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { rampColors } from "@/views/measure/SpectrogramPlot";
+import { heatColors } from "@/theme/heatRamp";
 import { viewRequests } from "@/views/measure/measureViews";
 import { click, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
 
@@ -299,7 +298,7 @@ describe("A kép", () => {
     expect(q("room-spectrogram")).toBeNull();
   });
 
-  it("a színskála világossága végig egy irányba változik, sötét és világos témán is (szürkeárnyalatban is olvasható)", () => {
+  it("az egyszínű skála világossága végig egy irányba változik, sötét és világos témán is (szürkeárnyalatban is olvasható)", () => {
     const lum = (h: string) => {
       const n = parseInt(h.slice(1), 16);
       return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
@@ -314,11 +313,10 @@ describe("A kép", () => {
     for (let i = 0; i < bgs.length; i++) {
       const dark = lum(bgs[i]!) < lum(inks[i]!);
       const mid = s1.filter((c) => (dark ? lum(c) > 110 : lum(c) <= 130))[0] ?? s1[0]!;
-      const l = rampColors({ bg: bgs[i]!, strong: inks[i]!, series: [mid] } as never).map(lum);
+      const l = heatColors("mono", { bg: bgs[i]!, strong: inks[i]!, series: [mid] }).map(lum);
       for (let k = 1; k < l.length; k++) expect(dark ? l[k]! - l[k - 1]! : l[k - 1]! - l[k]!, `${bgs[i]} ${k}`).toBeGreaterThan(-0.6);
       expect(Math.abs(l[l.length - 1]! - l[0]!)).toBeGreaterThan(120);
     }
-    expect([rampPosition(0), rampPosition(-30), rampPosition(-60), rampPosition(-90)]).toEqual([1, 0.5, 0, 0]);
   });
 });
 

@@ -20,8 +20,48 @@ export const ROOM_SPECTROGRAM_CAP = "room_spectrogram";
  */
 export const SPECTROGRAM_REQUEST = { range_ms: 800, slices: 120, points: 120, f_min: 20, f_max: 500 } as const;
 
-/** A színskála mélysége: a kép legnagyobb értékétől (0 dB) ennyi fér a skálába; ami halkabb, a háttér színe. */
-export const SPECTROGRAM_RANGE_DB = 60;
+/** A Spektrogram és a Vízesés két gyorsgombja: a mély rész nagyban, illetve a teljes hangtartomány. */
+export type DecayBandId = "low" | "full";
+export interface DecayBand {
+  fMin: number;
+  fMax: number;
+}
+export const DECAY_BANDS: Readonly<Record<DecayBandId, DecayBand>> = {
+  low: { fMin: 10, fMax: 200 },
+  full: { fMin: 20, fMax: 20000 },
+};
+
+/** A Spektrogram nézet kérése egy sávra: 240 frekvencia × 125 idő, ez a motor cellakorlátja (30 000). */
+export function spectrogramRequest(band: DecayBand | undefined) {
+  return band ? { range_ms: 1000, slices: 125, points: 240, f_min: band.fMin, f_max: band.fMax } : SPECTROGRAM_REQUEST;
+}
+
+/** Melyik tengely fekszik a képen: az idő, vagy a frekvencia (ekkor az idő felfelé megy). */
+export type SpectrogramAxis = "time" | "freq";
+
+/** Ennél kisebb többlettel (dB) a legnagyobb szint az állandó zajé: ott a „hol a legerősebb” idejének nincs értelme. */
+const PEAK_OVER_NOISE_DB = 3;
+
+/**
+ * „Hol a legerősebb”: frekvenciánként a legnagyobb szint ideje a hang megérkezésétől (ms). `null`: nincs érték, vagy a
+ * legnagyobb szint is a mérés előtti csend zaja.
+ */
+export function peakTimes(s: AnalysisSpectrogramResult): Array<number | null> {
+  return s.f.map((_, k) => {
+    let best: number | null = null;
+    let at = -1;
+    s.t_ms.forEach((ms, i) => {
+      const v = ms >= 0 ? s.db[i]![k] : null;
+      if (typeof v === "number" && Number.isFinite(v) && (best === null || v > best)) {
+        best = v;
+        at = i;
+      }
+    });
+    if (best === null) return null;
+    const noise = s.noise_db?.[k];
+    return typeof noise === "number" && best < noise + PEAK_OVER_NOISE_DB ? null : s.t_ms[at]!;
+  });
+}
 
 const fmt = (lang: string, v: number, max: number, min = 0) =>
   new Intl.NumberFormat(lang || "en", { maximumFractionDigits: max, minimumFractionDigits: min, useGrouping: false }).format(v);
@@ -68,6 +108,15 @@ export function spectrogramOk(s: AnalysisSpectrogramResult | null | undefined): 
   );
 }
 
+/** A csend elemzése a mért görbe rácsán készül, ami 20 Hz-nél kezdődik: alatta a motor a legalsó értéket ismétli. */
+const SILENCE_MIN_HZ = 19.9;
+
+/** A kép adata, a csend 20 Hz alatti (nem mért) értékei nélkül: ott „nem dönthető el”. */
+export function cleanSpectrogram(s: AnalysisSpectrogramResult): AnalysisSpectrogramResult {
+  if (!hasSilence(s) || s.f[0]! >= SILENCE_MIN_HZ) return s;
+  return { ...s, noise_db: s.noise_db!.map((v, k) => (s.f[k]! < SILENCE_MIN_HZ ? null : v)) };
+}
+
 /** Megvan-e a mérés előtti csend szintje a kép skáláján (régebbi mérésnél hiányzik). */
 export function hasSilence(s: AnalysisSpectrogramResult): boolean {
   return Array.isArray(s.noise_db) && s.noise_db.length === s.f.length;
@@ -89,6 +138,23 @@ export function nearestIndex(xs: readonly number[], v: number, log = false): num
   return best;
 }
 
+/** Bizonytalan zengés csak akkor kap feliratot a képen, ha legalább ennyivel (dB) kiemelkedik. */
+const MARK_MIN_LEVEL_DB = 6;
+
+/**
+ * Ami a képen feliratot kap: a biztos állandó zajok, és a zengések közül a megbízhatók meg a nagyon kiemelkedők (ezek
+ * kérdőjellel). A többi a „Zaj vagy zengés” listájában van: egy gyenge, bizonytalan vonal felirata többet állítana, mint amit
+ * a mérés mutat.
+ */
+export function spectrogramMarks(r: AnalysisResonancesResult | null): Array<{ hz: number; noise: RoomSteadyNoise | null; sure: boolean }> {
+  if (!r) return [];
+  const modes = r.items.filter((x) => x.reliable || (x.level_db >= MARK_MIN_LEVEL_DB && !x.flags.includes("near_noise")));
+  return [
+    ...r.noises.filter((n) => !n.uncertain).map((n) => ({ hz: n.hz, noise: n, sure: true })),
+    ...modes.sort((a, b) => b.level_db - a.level_db).map((x) => ({ hz: x.hz, noise: null, sure: x.reliable })),
+  ];
+}
+
 /** A kurzor kezdőhelye: a legerősebb állandó zaj (ha nincs, a legkiugróbb zengés, különben 50 Hz) 400 ms-nál. */
 export function defaultCell(s: AnalysisSpectrogramResult, r: AnalysisResonancesResult | null): SpectrogramCell {
   const inRange = (hz: number) => hz >= s.f[0]! && hz <= s.f[s.f.length - 1]!;
@@ -101,12 +167,39 @@ export function defaultCell(s: AnalysisSpectrogramResult, r: AnalysisResonancesR
   return { ti, fi: at(loudest?.hz ?? mode?.hz ?? 50) };
 }
 
-/** Kurzorlépés billentyűvel; a csend oszlopa (−1) csak akkor lépés, ha van adata. `null`: a billentyű nem lép. */
-export function stepCell(s: AnalysisSpectrogramResult, c: SpectrogramCell, key: string, big: boolean): SpectrogramCell | null {
+/**
+ * Kurzorlépés billentyűvel; a nyíl mindig a képen látható irányba lép, a Home / End a fekvő tengely két vége. A csend sávja
+ * (−1) csak akkor lépés, ha van adata. `null`: a billentyű nem lép.
+ */
+export function stepCell(
+  s: AnalysisSpectrogramResult,
+  c: SpectrogramCell,
+  key: string,
+  big: boolean,
+  axis: SpectrogramAxis = "time"
+): SpectrogramCell | null {
   const minT = hasSilence(s) ? -1 : 0;
   const d = big ? 10 : 1;
   const t = (v: number) => Math.max(minT, Math.min(s.t_ms.length - 1, v));
   const f = (v: number) => Math.max(0, Math.min(s.f.length - 1, v));
+  if (axis === "freq") {
+    switch (key) {
+      case "ArrowRight":
+        return { ...c, fi: f(c.fi + d) };
+      case "ArrowLeft":
+        return { ...c, fi: f(c.fi - d) };
+      case "ArrowUp":
+        return { ...c, ti: t(c.ti + d) };
+      case "ArrowDown":
+        return { ...c, ti: t(c.ti - d) };
+      case "Home":
+        return { ...c, fi: 0 };
+      case "End":
+        return { ...c, fi: s.f.length - 1 };
+      default:
+        return null;
+    }
+  }
   switch (key) {
     case "ArrowRight":
       return { ...c, ti: t(c.ti + d) };
@@ -123,9 +216,4 @@ export function stepCell(s: AnalysisSpectrogramResult, c: SpectrogramCell, key: 
     default:
       return null;
   }
-}
-
-/** Az érték helye a színskálán: 0 = a skála alja (háttér), 1 = a legerősebb. */
-export function rampPosition(db: number): number {
-  return Math.max(0, Math.min(1, 1 + db / SPECTROGRAM_RANGE_DB));
 }

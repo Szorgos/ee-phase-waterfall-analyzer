@@ -7,7 +7,7 @@ import {
   type PhaseCurve,
 } from "@/dsp/roomAnalysis";
 import { EXCESS_COMMON_CAP } from "@/dsp/excessCommon";
-import { ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP } from "@/dsp/noiseRing";
+import { DECAY_BANDS, ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP, type DecayBandId } from "@/dsp/noiseRing";
 import type { AnalysisBands, AnalysisKind, MeasurementIrChannel, MeasurementPointSummary } from "@/ws/protocol";
 
 /**
@@ -26,6 +26,7 @@ export type MeasureViewId =
   | "etc"
   | "step"
   | "csd"
+  | "spectrogram"
   | "noise"
   | "acoustics";
 export type MeasureGroupId = "freq" | "time" | "decay" | "reverb";
@@ -33,7 +34,7 @@ export type MeasureGroupId = "freq" | "time" | "decay" | "reverb";
 export const MEASURE_GROUPS: ReadonlyArray<{ id: MeasureGroupId; views: readonly MeasureViewId[] }> = [
   { id: "freq", views: ["response", "phase", "group_delay", "fdw", "excess_common"] },
   { id: "time", views: ["etc", "step"] },
-  { id: "decay", views: ["csd", "noise"] },
+  { id: "decay", views: ["csd", "spectrogram", "noise"] },
   { id: "reverb", views: ["acoustics"] },
 ];
 
@@ -49,6 +50,7 @@ export const VIEW_CAP: Readonly<Record<MeasureViewId, string | null>> = {
   etc: ROOM_ANALYSIS_CAP,
   step: ROOM_ANALYSIS_CAP,
   csd: ROOM_ANALYSIS_CAP,
+  spectrogram: ROOM_SPECTROGRAM_CAP,
   noise: ROOM_RESONANCES_CAP,
   acoustics: ROOM_ANALYSIS_CAP,
 };
@@ -64,6 +66,7 @@ export const MULTI_POINT: Readonly<Record<MeasureViewId, boolean>> = {
   etc: true,
   step: false,
   csd: false,
+  spectrogram: false,
   noise: false,
   acoustics: false,
 };
@@ -109,6 +112,8 @@ export interface ViewParams {
   windowMs: number;
   cycles: number;
   bands: AnalysisBands;
+  /** A Spektrogram nézet sávja (a két gyorsgomb); nélküle a teljes. */
+  specBand?: DecayBandId;
 }
 
 /** A Fázis / Csoportkésleltetés nézet görbéi: a mért mindig, a minimál és a többlet a beállítás szerint. */
@@ -121,6 +126,7 @@ export function curvesFor(view: "phase" | "group_delay", p: ViewParams): PhaseCu
 export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions {
   if (view === "fdw") return { cycles: p.cycles };
   if (view === "phase" || view === "group_delay") return { windowMs: p.windowMs };
+  if (view === "spectrogram") return { band: DECAY_BANDS[p.specBand ?? "full"] };
   return {};
 }
 
@@ -128,7 +134,7 @@ export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions 
  * A nézet elemzési kérései: a többpontos nézeteknél minden látható, IR-rel rendelkező pont, az egypontosaknál a
  * kijelölt (ha annak nincs IR-je, az első IR-es). A Frekvenciamenetnek nincs kérése. A kulcs a tároló
  * `analysisKey`-e, így egy eredményt csak egyszer kér a felület (gyorsítótár). A „Zaj vagy zengés” nézet két elemzésből
- * áll: a lista mindig, a kép csak ha a motor tudja (`caps`).
+ * áll: a lista mindig, a kép csak ha a motor tudja (`caps`). A Spektrogram előbb a képet kéri, utána a feliratokhoz a listát.
  */
 export function viewRequests(
   view: MeasureViewId,
@@ -151,9 +157,11 @@ export function viewRequests(
         const kind = kindForCurve(view, curve);
         out.push({ pointId: pt.id, index, kind, curve, key: analysisKey(pt.id, p.channel, kind, p.bands, opts) });
       }
-    } else if (view === "noise") {
-      const kinds: AnalysisKind[] = ["resonances", ...(caps.includes(ROOM_SPECTROGRAM_CAP) ? (["spectrogram"] as const) : [])];
-      for (const kind of kinds) out.push({ pointId: pt.id, index, kind, key: analysisKey(pt.id, p.channel, kind) });
+    } else if (view === "noise" || view === "spectrogram") {
+      const list: AnalysisKind[] = caps.includes(ROOM_RESONANCES_CAP) ? ["resonances"] : [];
+      const image: AnalysisKind[] = caps.includes(ROOM_SPECTROGRAM_CAP) ? ["spectrogram"] : [];
+      for (const kind of view === "noise" ? [...list, ...image] : [...image, ...list])
+        out.push({ pointId: pt.id, index, kind, key: analysisKey(pt.id, p.channel, kind, p.bands, opts) });
     } else {
       const kind: AnalysisKind = view;
       out.push({ pointId: pt.id, index, kind, key: analysisKey(pt.id, p.channel, kind, p.bands, opts) });

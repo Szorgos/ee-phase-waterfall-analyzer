@@ -35,6 +35,7 @@ import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
 import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { ResultPage } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
+import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
@@ -436,6 +437,7 @@ function ViewBody({
     );
   }
 
+  if (view === "spectrogram") return <SpectrogramView model={model} state={state} t={t} />;
   if (view === "noise") return <NoiseRingView model={model} state={state} t={t} />;
   if (view === "etc") return <EtcMulti model={model} results={results} state={state} stem={stem} wheelZoom={wheelZoom} t={t} />;
 

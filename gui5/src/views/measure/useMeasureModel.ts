@@ -89,6 +89,7 @@ export function useMeasureModel(): MeasureModel {
     windowMs: m.windowMs,
     cycles: m.cycles,
     bands: m.bands,
+    specBand: m.specBand,
   };
   const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params, caps) : [];
   const entries = requests.map((r) => room.analysis[r.key]);

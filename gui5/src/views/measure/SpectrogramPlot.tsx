@@ -1,302 +1,75 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AlertTriangle, Loader2, RotateCcw } from "lucide-react";
-import { chartInnerBox, drawAxisTitles, PAD, readColors, uiColor, type ChartColors, type ChartState } from "@/components/chart/MeasureChart";
-import { formatMs, formatValue, freqTickLabel, niceTicks, tickLabel } from "@/components/chart/chartModel";
+import { ChartImageDialog, type ChartImageSource } from "@/components/chart/ChartImageDialog";
+import { outlinedPath } from "@/components/chart/heatParts";
+import { chartInnerBox, readColors, type ChartColors, type ChartState } from "@/components/chart/MeasureChart";
+import { formatMs, formatValue } from "@/components/chart/chartModel";
 import {
   cellValue,
+  cleanSpectrogram,
   defaultCell,
   hasSilence,
   hzText,
   isMains,
-  nearestIndex,
   noiseHzText,
-  rampPosition,
-  SPECTROGRAM_RANGE_DB,
+  peakTimes,
+  spectrogramMarks,
   spectrogramOk,
   stepCell,
+  type SpectrogramAxis,
   type SpectrogramCell,
 } from "@/dsp/noiseRing";
-import { mixHex } from "@/theme/chartSeries";
+import type { HeatScale } from "@/theme/heatRamp";
 import type { AnalysisResonancesResult, AnalysisSpectrogramResult } from "@/ws/protocol";
+import { layoutOf, paintSpectrogram, type SpectrogramLayout, type SpectrogramMark, type SpectrogramPaintOptions } from "@/views/measure/spectrogramPaint";
 import type { T } from "@/views/measure/useMeasureModel";
 
-const TEST_ID = "room-spectrogram";
-/** A mérés előtti csend oszlopa a kép bal szélén, és a rés utána. */
-const SILENCE_W = 30;
-const SILENCE_GAP = 8;
-/** A színskála oszlopa jobbra, a feliratával együtt. */
-const SCALE_W = 54;
-/** A kép fölötti sáv a szakaszok nevének („csend”, „a hang előtt”, „a hang megérkezik”). */
-const TOP = 26;
-const RAMP_STEPS = 64;
-const FREQ_LABELS = [20, 30, 50, 70, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 20000];
 const STATUS_THROTTLE_MS = 250;
 
 /**
- * A színskála a téma színeiből: háttér → `--series-1` → a szöveg színe. A világossága végig egy irányba változik
- * (sötét témán világosodik, világoson sötétedik), ezért szürkeárnyalatban és színtévesztéssel is olvasható.
- */
-export function rampColors(c: ChartColors): string[] {
-  const mid = c.series[0]!;
-  return Array.from({ length: RAMP_STEPS }, (_, i) => {
-    const p = i / (RAMP_STEPS - 1);
-    return p < 0.6 ? mixHex(c.bg, mid, p / 0.6) : mixHex(mid, c.strong, (p - 0.6) / 0.4);
-  });
-}
-
-interface Layout {
-  plot: { l: number; t: number; w: number; h: number };
-  /** A csend oszlopának bal széle; `null`: nincs ilyen adat. */
-  silenceX: number | null;
-  xOf: (tMs: number) => number;
-  yOf: (hz: number) => number;
-  cellAt: (px: number, py: number) => SpectrogramCell;
-  center: (c: SpectrogramCell) => [number, number];
-}
-
-function layoutOf(s: AnalysisSpectrogramResult, w: number, h: number): Layout {
-  const silence = hasSilence(s);
-  const l = PAD.l + (silence ? SILENCE_W + SILENCE_GAP : 0);
-  const plot = { l, t: TOP, w: Math.max(1, w - l - SCALE_W), h: Math.max(1, h - TOP - PAD.b) };
-  const t0 = s.t_ms[0]!;
-  const t1 = s.t_ms[s.t_ms.length - 1]!;
-  const f0 = Math.log(s.f[0]!);
-  const f1 = Math.log(s.f[s.f.length - 1]!);
-  const xOf = (t: number) => plot.l + ((t - t0) / (t1 - t0)) * plot.w;
-  const yOf = (f: number) => plot.t + ((f1 - Math.log(f)) / (f1 - f0)) * plot.h;
-  const silenceX = silence ? PAD.l : null;
-  return {
-    plot,
-    silenceX,
-    xOf,
-    yOf,
-    cellAt: (px, py) => {
-      const u = Math.max(0, Math.min(1, (py - plot.t) / plot.h));
-      const fi = nearestIndex(s.f, Math.exp(f1 - u * (f1 - f0)), true);
-      if (silenceX !== null && px < plot.l - SILENCE_GAP / 2) return { ti: -1, fi };
-      return { ti: nearestIndex(s.t_ms, t0 + ((px - plot.l) / plot.w) * (t1 - t0)), fi };
-    },
-    center: (c) => [c.ti < 0 ? PAD.l + SILENCE_W / 2 : xOf(s.t_ms[c.ti]!), yOf(s.f[c.fi]!)],
-  };
-}
-
-/** Ferde csíkozás: „nem dönthető el” (nem szín jelzi, hanem minta, hogy a halk résszel ne legyen összetéveszthető). */
-function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  ctx.strokeStyle = color;
-  ctx.globalAlpha = 0.45;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([]);
-  ctx.beginPath();
-  for (let i = -h; i < w; i += 7) {
-    ctx.moveTo(x + i, y + h);
-    ctx.lineTo(x + i + h, y);
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
-function paint(
-  ctx: CanvasRenderingContext2D,
-  s: AnalysisSpectrogramResult,
-  marks: ReadonlyArray<{ hz: number; text: string; noise: boolean }>,
-  w: number,
-  h: number,
-  c: ChartColors,
-  t: T
-): Layout {
-  const L = layoutOf(s, w, h);
-  const { plot } = L;
-  const ramp = rampColors(c);
-  const colorOf = (db: number) => ramp[Math.round(rampPosition(db) * (RAMP_STEPS - 1))]!;
-  const muted = uiColor(c, "--ink-muted");
-  ctx.fillStyle = c.bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // A cellák határa két rácspont közt félúton van; egész képpontra kerekítve, hogy ne maradjon köztük rés
-  const edges = (n: number, at: (i: number) => number, lo: number, hi: number) =>
-    Array.from({ length: n + 1 }, (_, i) => Math.round(i === 0 ? lo : i === n ? hi : (at(i - 1) + at(i)) / 2));
-  const xs = edges(s.t_ms.length, (i) => L.xOf(s.t_ms[i]!), plot.l, plot.l + plot.w);
-  const ys = edges(s.f.length, (i) => L.yOf(s.f[i]!), plot.t + plot.h, plot.t);
-  const column = (x0: number, x1: number, at: (fi: number) => number | null | undefined) => {
-    let unknownTo = -1;
-    for (let k = 0; k < s.f.length; k++) {
-      const v = at(k);
-      if (typeof v !== "number" || !Number.isFinite(v)) {
-        if (k === unknownTo + 1) unknownTo = k;
-        continue;
-      }
-      ctx.fillStyle = colorOf(v);
-      ctx.fillRect(x0, ys[k + 1]!, x1 - x0, ys[k]! - ys[k + 1]!);
-    }
-    return unknownTo;
-  };
-  let unknown = -1;
-  let unknownCols = 0;
-  s.db.forEach((row, i) => {
-    const u = column(xs[i]!, xs[i + 1]!, (k) => row[k]);
-    if (u >= 0) {
-      unknown = Math.max(unknown, u);
-      unknownCols = i + 1;
-    }
-  });
-  if (unknown >= 0) hatch(ctx, plot.l, ys[unknown + 1]!, xs[unknownCols]! - plot.l, ys[0]! - ys[unknown + 1]!, muted);
-  if (L.silenceX !== null) {
-    const u = column(L.silenceX, L.silenceX + SILENCE_W, (k) => s.noise_db![k]);
-    if (u >= 0) hatch(ctx, L.silenceX, ys[u + 1]!, SILENCE_W, ys[0]! - ys[u + 1]!, muted);
-  }
-
-  // Tengelyek: idő alul, frekvencia balra
-  ctx.font = "10px monospace";
-  ctx.fillStyle = c.text;
-  ctx.strokeStyle = c.grid;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([]);
-  ctx.textBaseline = "top";
-  ctx.textAlign = "center";
-  const tt = niceTicks(s.t_ms[0]!, s.t_ms[s.t_ms.length - 1]!, Math.max(3, Math.floor(plot.w / 90)));
-  for (const v of tt.ticks) {
-    const x = Math.round(L.xOf(v)) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(x, plot.t + plot.h);
-    ctx.lineTo(x, plot.t + plot.h + 4);
-    ctx.stroke();
-    ctx.fillText(tickLabel(v, tt.step), x, plot.t + plot.h + 5);
-  }
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  let lastY = Infinity;
-  for (const f of FREQ_LABELS) {
-    if (f < s.f[0]! * 0.999 || f > s.f[s.f.length - 1]! * 1.001) continue;
-    const y = Math.round(L.yOf(f)) + 0.5;
-    if (lastY - y < 13) continue;
-    lastY = y;
-    ctx.beginPath();
-    ctx.moveTo(PAD.l - 4, y);
-    ctx.lineTo(PAD.l, y);
-    ctx.stroke();
-    ctx.fillText(freqTickLabel(f), PAD.l - 6, y);
-  }
-  drawAxisTitles(ctx, c, w, h, t("chart.axis.time"), t("chart.axis.freq"));
-
-  // Szakaszok: a mérés előtti csend, a hang előtti rész és a megérkezés vonala
-  const x0 = Math.round(L.xOf(0)) + 0.5;
-  ctx.font = "10px Inter, system-ui, sans-serif";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = c.text;
-  if (L.silenceX !== null) {
-    ctx.strokeRect(L.silenceX + 0.5, plot.t + 0.5, SILENCE_W - 1, plot.h - 1);
-    ctx.textAlign = "center";
-    ctx.fillText(t("noise.spec.silenceShort"), L.silenceX + SILENCE_W / 2, plot.t - 6);
-  }
-  ctx.strokeRect(plot.l + 0.5, plot.t + 0.5, plot.w - 1, plot.h - 1);
-  if (x0 > plot.l + 2) {
-    // A felirat csak akkor fér a „hang előtti” rész fölé, ha az elég széles; a vonal és a megérkezés neve mindig ott van
-    const before = t("noise.spec.before");
-    if (ctx.measureText(before).width < x0 - plot.l - 6) {
-      ctx.textAlign = "center";
-      ctx.fillText(before, (plot.l + x0) / 2, plot.t - 6);
-    }
-    // Kettős vonal (háttér + szöveg színe): világos és sötét cellák fölött is látszik
-    for (const [color, width] of [
-      [c.bg, 4],
-      [c.strong, 2],
-    ] as const) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(x0, plot.t - 4);
-      ctx.lineTo(x0, plot.t + plot.h);
-      ctx.stroke();
-    }
-    ctx.fillStyle = c.strong;
-    ctx.textAlign = "left";
-    ctx.fillText(t("noise.spec.arrival"), x0 + 5, plot.t - 6);
-  }
-
-  // A listák sorai a képen, felirattal: így szín nélkül is látszik, melyik csík mi. Ami egymásra csúszna, kimarad.
-  ctx.font = "11px Inter, system-ui, sans-serif";
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  const taken: number[] = [];
-  const right = plot.l + plot.w;
-  for (const m of marks) {
-    if (m.hz < s.f[0]! || m.hz > s.f[s.f.length - 1]!) continue;
-    const y = L.yOf(m.hz);
-    if (taken.some((v) => Math.abs(v - y) < 14)) continue;
-    taken.push(y);
-    const tw = ctx.measureText(m.text).width;
-    ctx.fillStyle = c.bg;
-    ctx.globalAlpha = 0.85;
-    ctx.fillRect(right - tw - 24, y - 7, tw + 8, 14);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = c.strong;
-    ctx.fillText(m.text, right - 20, y + 0.5);
-    ctx.strokeStyle = c.strong;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash(m.noise ? [3, 2] : []);
-    ctx.beginPath();
-    ctx.moveTo(right - 14, y);
-    ctx.lineTo(right - 2, y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Színskála jobbra, dB-felirattal
-  const sx = w - SCALE_W + 14;
-  const sw = 10;
-  for (let i = 0; i < RAMP_STEPS; i++) {
-    const a = plot.t + plot.h * (1 - (i + 1) / RAMP_STEPS);
-    ctx.fillStyle = ramp[i]!;
-    ctx.fillRect(sx, Math.floor(a), sw, Math.ceil(plot.h / RAMP_STEPS) + 1);
-  }
-  ctx.strokeStyle = c.grid;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(sx + 0.5, plot.t + 0.5, sw, plot.h - 1);
-  ctx.font = "10px monospace";
-  ctx.fillStyle = c.text;
-  ctx.textAlign = "left";
-  for (let db = 0; db >= -SPECTROGRAM_RANGE_DB; db -= 20) {
-    const y = plot.t + plot.h * (1 - rampPosition(db));
-    ctx.fillText(db === 0 ? "0" : `−${-db}`, sx + sw + 4, Math.max(plot.t + 5, Math.min(plot.t + plot.h - 5, y)));
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillText("dB", sx + sw / 2, plot.t - 6);
-  return L;
-}
-
-/**
- * Az idő–frekvencia kép (a motor `spectrogram` válasza): balról jobbra az idő, alulról felfelé a frekvencia, a szín a
- * szint. A hang megérkezése előtti rész külön jelölt; balra a mérés előtti csend. A kurzor helye és értéke szövegként is
- * kiíródik (egér: követ, kattintás: rögzít; billentyűzet: nyilak). Csak a kapott adatból rajzol.
+ * Az idő–frekvencia kép (a motor `spectrogram` válasza), a szín a szint. `axis` „time”: balról jobbra az idő (a „Zaj vagy
+ * zengés” kisebb képe); „freq”: balról jobbra a frekvencia, felfelé az idő (a Spektrogram nézet). A hang megérkezése
+ * előtti rész és a mérés előtti csend külön jelölt. A kurzor helye és értéke szövegként is kiíródik (egér: követ,
+ * kattintás: rögzít; billentyűzet: nyilak). Csak a kapott adatból rajzol (`spectrogramPaint.ts`).
  */
 export function SpectrogramPlot({
   result,
   resonances,
   state,
+  axis = "time",
+  scale,
+  showPeaks = false,
+  testId = "room-spectrogram",
+  imageTitle,
+  exportName,
   lang,
   t,
 }: {
   result: AnalysisSpectrogramResult | null;
   resonances: AnalysisResonancesResult | null;
   state: ChartState;
+  axis?: SpectrogramAxis;
+  scale: HeatScale;
+  /** „Hol a legerősebb”: frekvenciánként a legnagyobb szint ideje, vonallal és a kurzor szövegében. */
+  showPeaks?: boolean;
+  testId?: string;
+  imageTitle?: string;
+  /** Ha meg van adva, van „Kép” gomb (a fájl neve kiterjesztés nélkül). */
+  exportName?: string;
   lang: string;
   t: T;
 }) {
-  const data = spectrogramOk(result) ? result : null;
+  const data = useMemo(() => (spectrogramOk(result) ? cleanSpectrogram(result) : null), [result]);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const overRef = useRef<HTMLCanvasElement | null>(null);
-  const layoutRef = useRef<Layout | null>(null);
+  const layoutRef = useRef<SpectrogramLayout | null>(null);
   const colorsRef = useRef<ChartColors | null>(null);
   const [gen, setGen] = useState(0);
   const [picked, setPicked] = useState<SpectrogramCell | null>(null);
   const [locked, setLocked] = useState(false);
   const [bubble, setBubble] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
 
   // Új képnél a kurzor az alaphelyére áll (a rács mérete is változhat)
   useEffect(() => {
@@ -305,19 +78,19 @@ export function SpectrogramPlot({
   }, [data]);
   const cell = data ? (picked && picked.ti < data.t_ms.length && picked.fi < data.f.length ? picked : defaultCell(data, resonances)) : null;
 
-  const marks = useMemo(
-    () => [
-      ...(resonances?.noises ?? []).map((n) => ({
-        hz: n.hz,
-        noise: true,
-        text: `${noiseHzText(n, lang)} · ${t(isMains(n) ? "noise.mains" : "noise.markNoise")}`,
+  const marks = useMemo<SpectrogramMark[]>(
+    () =>
+      spectrogramMarks(resonances).map((m) => ({
+        hz: m.hz,
+        noise: m.noise !== null,
+        text: m.noise
+          ? `${noiseHzText(m.noise, lang)} · ${t(isMains(m.noise) ? "noise.mains" : "noise.markNoise")}`
+          : `${hzText(m.hz, lang)} · ${t("noise.markMode")}${m.sure ? "" : "?"}`,
       })),
-      ...[...(resonances?.items ?? [])]
-        .sort((a, b) => b.level_db - a.level_db)
-        .map((r) => ({ hz: r.hz, noise: false, text: `${hzText(r.hz, lang)} · ${t("noise.markMode")}` })),
-    ],
     [resonances, lang, t]
   );
+  const peaks = useMemo(() => (data && showPeaks ? peakTimes(data) : null), [data, showPeaks]);
+  const opt = useMemo<SpectrogramPaintOptions>(() => ({ marks, scale, peaks, t }), [marks, scale, peaks, t]);
 
   const stateBox = state.kind === "empty" || state.kind === "error" || state.kind === "blocked";
   const loading = state.kind === "loading";
@@ -341,10 +114,10 @@ export function SpectrogramPlot({
       const ctx = base.getContext("2d");
       const colors = readColors();
       colorsRef.current = colors;
-      layoutRef.current = layoutOf(data, w, h);
+      layoutRef.current = layoutOf(data, w, h, axis);
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        layoutRef.current = paint(ctx, data, marks, w, h, colors, t);
+        paintSpectrogram(ctx, data, w, h, colors, axis, opt);
       }
       setGen((g) => g + 1);
     };
@@ -357,7 +130,7 @@ export function SpectrogramPlot({
       ro.disconnect();
       mo.disconnect();
     };
-  }, [shown, data, marks, t]);
+  }, [shown, data, axis, opt]);
 
   // Kurzorréteg: szálkereszt, hogy egérmozgásra ne kelljen a képet újrarajzolni
   useEffect(() => {
@@ -373,35 +146,30 @@ export function SpectrogramPlot({
     if (!cell || !picked) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const [x, y] = L.center(cell);
-    const left = L.silenceX ?? L.plot.l;
-    for (const [color, width] of [
-      [c.bg, 3],
-      [c.strong, 1],
-    ] as const) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.globalAlpha = width === 3 ? 0.5 : 1;
-      ctx.setLineDash(locked || width === 3 ? [] : [4, 3]);
-      ctx.beginPath();
+    const left = L.silence ? Math.min(L.silence.x, L.plot.l) : L.plot.l;
+    const low = Math.max(L.plot.t + L.plot.h, L.silence ? L.silence.y + L.silence.h : 0);
+    outlinedPath(ctx, c, 1, locked ? [] : [4, 3], () => {
       ctx.moveTo(Math.round(x) + 0.5, L.plot.t);
-      ctx.lineTo(Math.round(x) + 0.5, L.plot.t + L.plot.h);
+      ctx.lineTo(Math.round(x) + 0.5, low);
       ctx.moveTo(left, Math.round(y) + 0.5);
       ctx.lineTo(L.plot.l + L.plot.w, Math.round(y) + 0.5);
-      ctx.stroke();
-    }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, gen, cell?.ti, cell?.fi, picked !== null, locked]);
 
+  const msText = (v: number) => formatMs(v, lang).replace("-", "−");
   let cursorText = "";
   if (data && cell) {
     const v = cellValue(data, cell);
     const val = v === null ? t("noise.spec.unknown") : formatValue(v, { unit: "dB", decimals: 1 }, lang);
-    const ms = data.t_ms[cell.ti];
-    const when =
-      cell.ti < 0
-        ? t("noise.spec.silence")
-        : `${formatMs(ms!, lang).replace("-", "−")}${ms! < 0 ? ` (${t("noise.spec.before")})` : ""}`;
-    cursorText = `${when} · ${hzText(data.f[cell.fi]!, lang)} · ${val}`;
+    const at = data.t_ms[cell.ti];
+    const when = cell.ti < 0 ? t("noise.spec.silence") : `${msText(at!)}${at! < 0 ? ` (${t("noise.spec.before")})` : ""}`;
+    const hz = hzText(data.f[cell.fi]!, lang);
+    cursorText = `${axis === "freq" ? `${hz} · ${when}` : `${when} · ${hz}`} · ${val}`;
+    if (peaks) {
+      const p = peaks[cell.fi];
+      cursorText += ` · ${typeof p === "number" ? t("spec.peakAt", { ms: msText(p) }) : t("spec.peakNone")}`;
+    }
   }
 
   // Képernyőolvasó: legfeljebb 4 frissítés másodpercenként (R20)
@@ -435,7 +203,7 @@ export function SpectrogramPlot({
       e.stopPropagation();
       return;
     }
-    const next = stepCell(data, cell, e.key, e.shiftKey);
+    const next = stepCell(data, cell, e.key, e.shiftKey, axis);
     if (!next) return;
     e.preventDefault();
     setPicked(next);
@@ -443,13 +211,14 @@ export function SpectrogramPlot({
     setBubble(true);
   };
 
-  const frame = "relative w-full flex-1 min-h-[220px] max-md:flex-none max-md:h-[280px] rounded-sm border border-border bg-surface-0 overflow-hidden";
+  const label = t(axis === "freq" ? "spec.label" : "noise.spec.label");
+  const frame = `relative w-full flex-1 ${axis === "freq" ? "min-h-[260px] rounded-md" : "min-h-[220px] rounded-sm"} max-md:flex-none max-md:h-[280px] border border-border bg-surface-0 overflow-hidden`;
   if (!shown)
     return (
-      <div className={`${frame} flex items-center justify-center p-3`} data-testid={`${TEST_ID}-wrap`}>
+      <div className={`${frame} flex items-center justify-center p-3`} data-testid={`${testId}-wrap`}>
         <div
           className="flex flex-col items-center gap-2 text-center text-[12px] text-ink-muted max-w-[44ch]"
-          data-testid={`${TEST_ID}-state`}
+          data-testid={`${testId}-state`}
           data-state={stateBox ? state.kind : loading ? "loading" : "empty"}
         >
           {state.kind === "error" ? (
@@ -459,7 +228,7 @@ export function SpectrogramPlot({
                 {state.text}
               </span>
               {state.onRetry && (
-                <button type="button" className="aq-btn" onClick={state.onRetry} data-testid={`${TEST_ID}-retry`}>
+                <button type="button" className="aq-btn" onClick={state.onRetry} data-testid={`${testId}-retry`}>
                   <RotateCcw size={12} aria-hidden="true" />
                   <span>{t("chart.retry")}</span>
                 </button>
@@ -480,14 +249,30 @@ export function SpectrogramPlot({
   const L = layoutRef.current;
   const pos = L && cell ? L.center(cell) : null;
   const flip = !!L && !!pos && pos[0] > L.plot.l + L.plot.w * 0.6;
+  const ends = (v: readonly number[]): [number, number] => [v[0]!, v[v.length - 1]!];
+  const imageSource = (): ChartImageSource => ({
+    painter: (ctx, w, h, colors) => {
+      const p = paintSpectrogram(ctx, data!, w, h, colors, axis, opt);
+      return { plot: p.plot, xOf: axis === "freq" ? p.posF : p.posT, invX: (x) => x, point: () => null };
+    },
+    series: [],
+    domain: ends(axis === "freq" ? data!.f : data!.t_ms),
+    axisKind: axis === "freq" ? "logFreq" : "linTime",
+    yRange: [0, 1],
+    bandLabel: null,
+    title: imageTitle ?? label,
+    legend: null,
+    cursor: null,
+    exportNote: locked ? cursorText : null,
+  });
   return (
-    <div className="flex flex-col gap-1.5 flex-1 min-h-0 max-md:flex-none" data-testid={`${TEST_ID}-chart`}>
+    <div className="flex flex-col gap-1.5 flex-1 min-h-0 max-md:flex-none" data-testid={`${testId}-chart`}>
       <div
         ref={wrapRef}
         className={`${frame} cursor-crosshair touch-pan-y select-none`}
         tabIndex={0}
         role="group"
-        aria-label={t("noise.spec.label")}
+        aria-label={label}
         aria-busy={loading || undefined}
         onPointerMove={onPointerMove}
         onPointerDown={(e) => {
@@ -501,7 +286,7 @@ export function SpectrogramPlot({
           setLocked(!locked);
         }}
         onKeyDown={onKeyDown}
-        data-testid={`${TEST_ID}-wrap`}
+        data-testid={`${testId}-wrap`}
         data-cell={cell ? `${cell.ti},${cell.fi}` : undefined}
         data-locked={locked ? "true" : "false"}
       >
@@ -509,8 +294,8 @@ export function SpectrogramPlot({
           ref={baseRef}
           className={`absolute inset-0 w-full h-full block ${loading ? "opacity-40" : ""}`}
           role="img"
-          aria-label={t("noise.spec.label")}
-          data-testid={TEST_ID}
+          aria-label={label}
+          data-testid={testId}
         />
         <canvas ref={overRef} className="absolute inset-0 w-full h-full block pointer-events-none" aria-hidden="true" />
         {bubble && L && pos && (
@@ -521,25 +306,50 @@ export function SpectrogramPlot({
               ...(flip ? { right: `calc(100% - ${pos[0] - 10}px)` } : { left: pos[0] + 10 }),
               top: Math.max(L.plot.t + 2, Math.min(pos[1] + 10, L.plot.t + L.plot.h - 26)),
             }}
-            data-testid={`${TEST_ID}-bubble`}
+            data-testid={`${testId}-bubble`}
           >
             {cursorText}
           </div>
         )}
+        {loading && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-1 border border-border text-ink-muted text-[11px]">
+              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              {t("chart.loading")}
+            </span>
+          </div>
+        )}
       </div>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px] text-ink-muted shrink-0">
-        <span className="font-mono tabular-nums text-ink" data-testid={`${TEST_ID}-cursor`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-muted shrink-0">
+        <span className="font-mono tabular-nums text-ink" data-testid={`${testId}-cursor`}>
           {cursorText}
         </span>
-        <span>{t(locked ? "noise.spec.hintLocked" : "noise.spec.hint")}</span>
+        <span>{t(locked ? "noise.spec.hintLocked" : axis === "freq" ? "spec.hint" : "noise.spec.hint")}</span>
+        {exportName && (
+          <button type="button" className="aq-btn aq-btn-ghost ms-auto" onClick={() => setImageOpen(true)} data-testid={`${testId}-image`}>
+            {t("chart.image")}
+          </button>
+        )}
       </div>
-      <span className="sr-only" role="status" aria-live="polite" data-testid={`${TEST_ID}-live`}>
+      <span className="sr-only" role="status" aria-live="polite" data-testid={`${testId}-live`}>
         {live}
       </span>
-      <p className="m-0 text-[11px] text-ink-muted shrink-0" data-testid={`${TEST_ID}-note`}>
+      <p className="m-0 text-[11px] text-ink-muted shrink-0" data-testid={`${testId}-note`}>
         {t("noise.spec.note", { ms: Math.round(data!.win_ms[0] ?? 0) })}
         {!hasSilence(data!) && ` ${t("noise.spec.noSilence")}`}
       </p>
+      {exportName && imageOpen && (
+        <ChartImageDialog
+          open={imageOpen}
+          onOpenChange={setImageOpen}
+          source={imageSource}
+          fileName={`${exportName}.png`}
+          allowDbDecade={false}
+          lang={lang}
+          t={t}
+          testId={testId}
+        />
+      )}
     </div>
   );
 }

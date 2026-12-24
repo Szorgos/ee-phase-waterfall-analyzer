@@ -18,7 +18,7 @@ import {
   type LastSeenMic,
 } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
-import { SPECTROGRAM_REQUEST } from "@/dsp/noiseRing";
+import { spectrogramRequest } from "@/dsp/noiseRing";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import {
   EXCESS_COMMON_CAP,
@@ -2132,7 +2132,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       ...(kind === "acoustics" ? { bands } : {}),
       ...(isPhaseKind(kind) && (opts.windowMs ?? 0) > 0 ? { window_ms: opts.windowMs } : {}),
       ...(kind === "fdw" && opts.cycles !== undefined ? { cycles: opts.cycles } : {}),
-      ...(kind === "spectrogram" ? SPECTROGRAM_REQUEST : {}),
+      ...(kind === "spectrogram" ? spectrogramRequest(opts.band) : {}),
     });
     if (!sent) {
       set((prev) => ({
