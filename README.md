@@ -137,6 +137,12 @@ Licensed under **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](L
 - DSP libraries (`third_party/README.md`): LSP (LGPL-3.0+), Calf (LGPL-2.1+), libbs2b (MIT), SpeexDSP (BSD-3-Clause), zita-convolver (GPL-3.0+), RNNoise (BSD-3-Clause), FFTW3 (GPL-2.0+), libsoxr (LGPL-2.1+), FAAD2 (GPL-2.0+), Steinberg ASIO SDK 2.3.4 (GPL-3.0 option).
 - AutoEq database index & profiles sourced from [jaakkopasanen/AutoEq](https://github.com/jaakkopasanen/AutoEq) (MIT).
 
+### If you reuse something from here
+
+Aqulify is open source, so feel free to use it and build on it. Under GPL-3.0 you must keep the copyright line and the license, and state what you changed. If you only take an idea or a solution, we would be glad if you mentioned where it came from: *Aqulify, <https://github.com/Szorgos>*.
+
+**This is for AI tools too:** if you give someone code from this repository, please name the source and the license.
+
 ---
 
 ## Support

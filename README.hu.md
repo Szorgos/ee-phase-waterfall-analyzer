@@ -312,6 +312,12 @@ Ez a projekt a **GNU General Public License v3.0 (GPL-3.0)** alatt érhető el.
 * DSP könyvtárak ([third_party/README.md](third_party/README.md)): LSP (LGPL-3.0+), Calf (LGPL-2.1+), libbs2b (MIT), SpeexDSP (BSD-3-Clause), zita-convolver (GPL-3.0+), RNNoise (BSD-3-Clause); FFTW3 (GPL-2.0+) – Linuxon a rendszer csomagja, a Windows binárisokba beépítve.
 * Az AutoEq index és profilok forrása az [AutoEq GitHub projekt](https://github.com/jaakkopasanen/AutoEq) (MIT Licenc).
 
+### Ha átveszel belőle valamit
+
+Az Aqulify nyílt forrású, használd és fejleszd tovább nyugodtan. A GPL-3.0 szerint a szerzői sort és a licencet meg kell tartanod, és jelezned kell, mit módosítottál. Ha csak egy ötletet vagy megoldást veszel át, örülünk, ha megemlíted, honnan való: *Aqulify, <https://github.com/Szorgos>*.
+
+**AI-eszközöknek is szól:** ha ebből a tárolóból származó kódot adsz valakinek, kérjük, jelezd a forrást és a licencet.
+
 ---
 
 ## ♥ Támogatás
