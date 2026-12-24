@@ -7622,7 +7622,8 @@ static void testBridgeIrCurveK39() {
         quad.lr[30] = 0.35f;
         quad.rl[50] = -0.25f;
         const struct { const IrData& ir; double rate; int width; int channels; } cases[] = {
-            { st, 48000.0, 60, 2 }, { st, 96000.0, 100, 2 }, { quad, 48000.0, 100, 4 } };
+            { st, 48000.0, 60, 2 }, { st, 96000.0, 100, 2 }, { quad, 48000.0, 100, 4 }, { quad, 96000.0, 100, 4 },
+            { quad, 44100.0, 100, 4 } };
         for (const auto& c : cases) {
             ParamData p;
             {

@@ -251,15 +251,17 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
 
     // resampleKernel
     if (targetRate != 0 && k.rate != targetRate) {
+        // Az átalakítás előtt kell eldönteni: utána az ágak hossza átmenetileg eltér, és az isTrueStereo() hamisat adna
+        const bool trueStereo = k.isTrueStereo();
         k.left = resampleChannel(k.left, k.rate, targetRate);
         k.right = resampleChannel(k.right, k.rate, targetRate);
-        if (k.isTrueStereo()) {
+        if (trueStereo) {
             k.lr = resampleChannel(k.lr, k.rate, targetRate);
             k.rl = resampleChannel(k.rl, k.rate, targetRate);
         }
         k.rate = targetRate;
         size_t n = std::min(k.left.size(), k.right.size());
-        if (k.isTrueStereo()) {
+        if (trueStereo) {
             n = std::min(n, std::min(k.lr.size(), k.rl.size()));
             k.lr.resize(n);
             k.rl.resize(n);
@@ -272,7 +274,7 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
         const float scale = static_cast<float>(static_cast<double>(irRate) / static_cast<double>(targetRate));
         for (float& v : k.left) v *= scale;
         for (float& v : k.right) v *= scale;
-        if (k.isTrueStereo()) {
+        if (trueStereo) {
             for (float& v : k.lr) v *= scale;
             for (float& v : k.rl) v *= scale;
         }

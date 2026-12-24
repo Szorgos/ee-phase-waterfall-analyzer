@@ -7853,7 +7853,124 @@ static void testConvolverHelperPriority() {
 static void testConvolverHelperPriority() {}   // Linuxon és macOS-en a prioritás változatlan
 #endif
 
+/**
+ * K42: négycsatornás szűrő, ha a fájl és a kimenet mintavétele eltér. Az átalakítás után az áthallás-ágak a régi hosszukkal
+ * maradtak, a kernel érvénytelen lett, és a lánc a jelet szűrés nélkül engedte át. Itt a valódi lánc két impulzusválasza
+ * (bal, majd jobb bemenet) adja a négy ágat; mindegyiknek a szűrő saját átvitelét kell adnia, közös késleltetéssel.
+ */
+static void testTrueStereoRates() {
+    std::printf("\n[K42] Konvolver: négycsatornás szűrő eltérő mintavételű kimeneten\n");
+    struct Tap { size_t at; float v; };
+    const Tap taps[4][2] = { { { 100, 0.50f }, { 103, 0.20f } },     // LL
+                             { { 140, 0.30f }, { 151, -0.10f } },    // LR (bal bemenet -> jobb kimenet)
+                             { { 170, 0.25f }, { 171, 0.10f } },     // RL (jobb bemenet -> bal kimenet)
+                             { { 120, 0.40f }, { 131, -0.20f } } };  // RR
+    const char* names[4] = { "LL", "LR", "RL", "RR" };
+    const double freqs[] = { 50.0, 1000.0, 5000.0, 12000.0, 16000.0 };
+    constexpr size_t kBlk = 512;
+    const auto spectrum = [](const std::vector<float>& x, double f, double sr) {
+        std::complex<double> s = 0.0;
+        for (size_t n = 0; n < x.size(); ++n)
+            if (x[n] != 0.0f) s += double(x[n]) * std::polar(1.0, -2.0 * kPi * f * double(n) / sr);
+        return s;
+    };
+    for (const uint32_t from : { 44100u, 48000u, 96000u, 192000u }) {
+        IrData ir;
+        ir.sampleRate = from;
+        ir.name = "negy";
+        std::vector<float>* branch[4] = { &ir.left, &ir.lr, &ir.rl, &ir.right };
+        for (int b = 0; b < 4; ++b) {
+            branch[b]->assign(2048, 0.0f);
+            for (const Tap& t : taps[b]) (*branch[b])[t.at] = t.v;
+        }
+        double worst = 0.0;
+        std::string bad;
+        for (const uint32_t to : { 44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u }) {
+            // Ugyanez kétcsatornásan: az egyenes ágak bitre azonosak
+            const ee::ConvKernel k2 = ee::prepareConvKernel(ir.left, ir.right, from, to, 100, false);
+            const ee::ConvKernel k4 = ee::prepareConvKernel(ir.left, ir.right, from, to, 100, false, ir.lr, ir.rl);
+            if (!(k4.valid() && k4.isTrueStereo() && k4.rate == to && k4.left == k2.left && k4.right == k2.right))
+                bad += " kernel@" + std::to_string(to);
+
+            const auto owner = makeChain();
+            AetherChain& c = *owner;
+            c.setSampleRate(to);
+            c.startWorker();
+            ParamData p = transparentParams();
+            p.set(kFlagConvolver, true);
+            p.convAutogain = 0;
+            c.applyParamsRT(p);
+            c.submitIr(ir);
+            std::vector<float> L(kBlk), R(kBlk);
+            const auto block = [&](float inL, float inR) {
+                std::fill(L.begin(), L.end(), 0.0f);
+                std::fill(R.begin(), R.end(), 0.0f);
+                L[0] = inL;
+                R[0] = inR;
+                c.process(L.data(), R.data(), kBlk);
+            };
+            for (int i = 0; i < 300 && !(c.convolverActive() && !c.convolverRebuilding()); ++i) {
+                c.waitIdle();
+                block(0.0f, 0.0f);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            for (size_t n = 0; n < to / 5; n += kBlk) block(0.0f, 0.0f);   // az úsztatások vége
+
+            std::vector<float> out[4];
+            const size_t len = static_cast<size_t>(2048.0 * to / from) + 4096;
+            for (int side = 0; side < 2; ++side) {
+                for (size_t n = 0; n < len; n += kBlk) {
+                    const float x = n == 0 ? 0.5f : 0.0f;
+                    block(side ? 0.0f : x, side ? x : 0.0f);
+                    auto& toL = out[side ? 2 : 0];
+                    auto& toR = out[side ? 3 : 1];
+                    for (float v : L) toL.push_back(2.0f * v);
+                    for (float v : R) toR.push_back(2.0f * v);
+                }
+            }
+            c.stopWorker();
+            for (const double f : freqs) {
+                std::complex<double> common = 0.0;   // az LL ág aránya: csak a közös késleltetés forgatja
+                for (int b = 0; b < 4; ++b) {
+                    const std::complex<double> h = spectrum(*branch[b], f, from);
+                    const std::complex<double> q = spectrum(out[b], f, to) / h;
+                    if (b == 0) common = q;
+                    const double e = std::max(std::abs(std::abs(q) - 1.0), std::abs(q - common));
+                    worst = std::max(worst, e);
+                    if (e > 0.005 && bad.find(std::to_string(to) + names[b]) == std::string::npos)
+                        bad += " " + std::to_string(to) + names[b];
+                }
+            }
+        }
+        CHECK(bad.empty() && worst <= 0.005, "%u Hz-es fájl, 44,1–384 kHz-es kimenet: mind a négy ág helyes (legnagyobb eltérés %.5f)%s%s",
+              from, worst, bad.empty() ? "" : "; hibás:", bad.c_str());
+    }
+    // Automatikus szint és áthallás együtt, átalakítva is: a négy ág egymáshoz mért aránya marad
+    {
+        std::vector<float> h[4];
+        for (int b = 0; b < 4; ++b) {
+            h[b].assign(2048, 0.0f);
+            for (const Tap& t : taps[b]) h[b][t.at] = t.v;
+        }
+        const ee::ConvKernel raw = ee::prepareConvKernel(h[0], h[3], 48000, 96000, 100, false, h[1], h[2]);
+        const ee::ConvKernel k = ee::prepareConvKernel(h[0], h[3], 48000, 96000, 100, true, h[1], h[2]);
+        double worst = 1.0;
+        if (raw.valid() && k.valid() && k.isTrueStereo()) {
+            const double g = std::abs(spectrum(k.left, 1000.0, 96000) / spectrum(raw.left, 1000.0, 96000));
+            worst = 0.0;
+            for (const auto& [a, b] : { std::pair{ &k.lr, &raw.lr }, std::pair{ &k.rl, &raw.rl }, std::pair{ &k.right, &raw.right } })
+                worst = std::max(worst, std::abs(std::abs(spectrum(*a, 1000.0, 96000) / spectrum(*b, 1000.0, 96000)) / g - 1.0));
+        }
+        CHECK(worst < 1e-4, "automatikus szint 48 -> 96 kHz: a négy ág aránya marad (eltérés %.1e)", worst);
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "k42") == 0) {   // csak a négycsatornás szűrő más rátán (célzott futtatás)
+        testTrueStereoRates();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "k35") == 0) {   // csak a konvolver változó hívásmérete (célzott futtatás)
         testConvolverCallSize();
         testCallSizeCounter();
@@ -7915,6 +8032,7 @@ int main(int argc, char** argv) {
     testSubsonicBeforeBass();
     testConvolverToggle();
     testConvolverRateChange();
+    testTrueStereoRates();
     testConvolverHelperPriority();
     testConvolverCallSize();
     testCallSizeCounter();
