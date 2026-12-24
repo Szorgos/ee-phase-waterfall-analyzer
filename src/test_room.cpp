@@ -2834,6 +2834,111 @@ static void testR1Csd() {
     CHECK(std::fabs(cm.db[0][k100]) < 0.5, "a módus az első szelet csúcsa (%.2f dB)", cm.db[0][k100]);
 }
 
+/** A vízesés a gyorsítás (FftPlan) előtti alakjában, szeletenként fftRadix2-vel: az összevetés alapja. */
+static CsdView csdReference(const std::vector<float>& ir, double peakPos, uint32_t sr, const CsdParams& p) {
+    CsdView out;
+    const double fMax = std::min(p.fMax, 0.5 * sr * 0.999), rise = p.riseMs * 0.001 * sr, win = p.windowMs * 0.001 * sr, tail = 0.25 * win;
+    const size_t span = static_cast<size_t>(std::ceil(rise + win)) + 2;
+    size_t n = 1;
+    while (n < 2 * span) n <<= 1;
+    const double binHz = static_cast<double>(sr) / static_cast<double>(n);
+    const double half = std::pow(2.0, 0.5 / ((p.points - 1) / std::log2(fMax / p.fMin)));
+    for (int i = 0; i < p.points; ++i)
+        out.freq.push_back(static_cast<float>(p.fMin * std::pow(fMax / p.fMin, static_cast<double>(i) / (p.points - 1))));
+    double ref = -1e300;
+    for (int s = 0; s < p.slices; ++s) {
+        const double c = peakPos + (p.startMs + p.rangeMs * s / (p.slices - 1)) * 0.001 * sr;
+        std::vector<std::complex<double>> X(n);
+        const long first = static_cast<long>(std::ceil(c - rise));
+        for (size_t j = 0; j < span; ++j) {
+            const long idx = first + static_cast<long>(j);
+            if (idx < 0 || idx >= static_cast<long>(ir.size())) continue;
+            const double tau = static_cast<double>(idx) - c;
+            double w = 0.0;
+            if (tau >= -rise && tau < 0.0) w = 0.5 * (1.0 - std::cos(M_PI * (tau + rise) / rise));
+            else if (tau >= 0.0 && tau < win - tail) w = 1.0;
+            else if (tau >= 0.0 && tau < win) w = 0.5 * (1.0 + std::cos(M_PI * (tau - (win - tail)) / tail));
+            X[j] = ir[static_cast<size_t>(idx)] * w;
+        }
+        fftRadix2(X, false);
+        std::vector<float> mag;
+        for (float fq : out.freq) {
+            const double f = fq;
+            size_t k0 = static_cast<size_t>(std::ceil(f / half / binHz)), k1 = static_cast<size_t>(std::floor(f * half / binHz));
+            if (k1 >= n / 2) k1 = n / 2 - 1;
+            if (k0 > k1) k0 = k1 = std::min(n / 2 - 1, static_cast<size_t>(std::llround(f / binHz)));
+            double pw = 0.0;
+            for (size_t k = k0; k <= k1; ++k) pw += std::norm(X[k]);
+            pw /= static_cast<double>(k1 - k0 + 1);
+            mag.push_back(static_cast<float>(10.0 * std::log10(std::max(pw, 1e-300))));
+        }
+        if (s == 0) for (float m : mag) ref = std::max(ref, static_cast<double>(m));
+        for (float& m : mag) m = static_cast<float>(std::max(-150.0, m - ref));
+        out.db.push_back(std::move(mag));
+    }
+    return out;
+}
+
+static void testCsdDense() {
+    std::printf("[21b] Sűrű vízesés: a kimenet a régi számításéval azonos, 120 × 240 véges érték, szeletenként megszakítható\n");
+    // Összeszorzott-összeadott művelet (FMA) nélkül a két számítás bitre azonos; ahol a fordító összevonhat, 1–2 ulp az eltérés
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(__FMA__) && !defined(__AVX2__)
+    const double tol = 0.0;
+#else
+    const double tol = 3e-5;
+#endif
+    auto room = [](uint32_t sr) {   // közvetlen hang + lecsengő zaj + 38 Hz-es zengés, a hang előtt csend
+        std::mt19937 g(7);
+        std::vector<float> v(sr * 2, 0.0f);
+        const size_t p = sr / 10;
+        for (size_t i = p; i < v.size(); ++i) {
+            const double t = static_cast<double>(i - p) / sr, r = static_cast<double>(g()) / 4294967296.0 - 0.5;
+            v[i] = static_cast<float>(0.8 * r * std::exp(-14.0 * t) + 0.4 * std::sin(2.0 * M_PI * 38.0 * t) * std::exp(-5.0 * t) + 1e-5 * r);
+        }
+        v[p] = 1.0f;
+        return v;
+    };
+    struct Case { uint32_t sr; int slices, points; double windowMs, fMin, fMax; };
+    for (const Case& k : { Case{ 48000, 30, 200, 300.0, 20.0, 20000.0 }, Case{ 48000, 120, 240, 300.0, 10.0, 200.0 },
+                           Case{ 48000, 12, 60, 5.0, 100.0, 20000.0 }, Case{ 192000, 120, 240, 300.0, 20.0, 20000.0 } }) {
+        const std::vector<float> ir = room(k.sr);
+        CsdParams p;
+        p.slices = k.slices;
+        p.points = k.points;
+        p.windowMs = k.windowMs;
+        p.fMin = k.fMin;
+        p.fMax = k.fMax;
+        const CsdView c = computeCsd(ir, k.sr / 10 + 0.3, k.sr, p), o = csdReference(ir, k.sr / 10 + 0.3, k.sr, p);
+        bool shape = c.ok && c.db.size() == static_cast<size_t>(k.slices) && c.tMs.size() == c.db.size() && c.freq == o.freq, finite = true;
+        double worst = 0.0;
+        float lo = 0.0f;
+        for (size_t s = 0; shape && s < c.db.size(); ++s) {
+            shape = c.db[s].size() == static_cast<size_t>(k.points);
+            for (size_t i = 0; shape && i < c.db[s].size(); ++i) {
+                finite = finite && std::isfinite(c.db[s][i]);
+                worst = std::max(worst, std::fabs(static_cast<double>(c.db[s][i]) - o.db[s][i]));
+                lo = std::min(lo, c.db[s][i]);
+            }
+        }
+        CHECK(shape && finite && worst <= tol && lo < -20.0f, "%u Hz, %d × %d, ablak %.0f ms: helyes méret, véges, eltérés a régitől %.1e dB (határ %.0e), alja %.0f dB",
+              k.sr, k.slices, k.points, k.windowMs, worst, tol, lo);
+    }
+
+    // Megszakítás: az 5. szelet előtt kérjük, több szelet nem készül
+    const std::vector<float> ir = room(48000);
+    AnalysisRequest rq;
+    rq.kind = "csd";
+    rq.csd.slices = kCsdMaxSlices;
+    rq.csd.points = kCsdMaxPoints;
+    int asked = 0;
+    const std::string none = analysisResultJson(rq, 1, "left", "", ir, 4800.0, 48000, {}, 0.0, nullptr, [&] { return ++asked >= 5; });
+    CHECK(none.empty() && asked == 5, "megszakítás: nincs válasz, és az %d. kérdésnél abbamarad", asked);
+    const std::string js = analysisResultJson(rq, 1, "left", "", ir, 4800.0, 48000, {}, 0.0, nullptr, [] { return false; });
+    CHECK(js == analysisResultJson(rq, 1, "left", "", ir, 4800.0, 48000) && std::count(js.begin(), js.end(), '[') == 3 + kCsdMaxSlices &&
+              js.find("null") == std::string::npos,
+          "120 × 240 JSON: %zu bájt, null nélkül", js.size());
+}
+
 static void testR1SessionAndJson() {
     std::printf("[22] R1 a mérésvezénylőn át: mért IR (zengés mód) → analysis_result mind a 4 fajtára\n");
     FakeWorld w;
@@ -10725,6 +10830,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: az M1 szakasz sikeres\n");
         return 0;
     }
+    if (argc > 1 && std::string(argv[1]) == "csd") {   // "test_room csd": csak a vízesés
+        testR1Csd();
+        testCsdDense();
+        std::printf("\nSIKER: a vízesés szakasza sikeres\n");
+        return 0;
+    }
     // "test_room kep": az impulzusválasz idő–frekvencia képe ("kep ido": processzoridő, nem teszt)
     if (argc > 1 && std::string(argv[1]) == "kep") {
         if (argc > 2 && std::string(argv[2]) == "ido") { kep::timing(); return 0; }
@@ -10775,6 +10886,7 @@ int main(int argc, char** argv) {
     testR1Etc();
     testR1Step();
     testR1Csd();
+    testCsdDense();
     testR1SessionAndJson();
     testR3aDelayAndGroupDelay();
     testR3aMinPhaseBiquadAndAllpass();

@@ -24,6 +24,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace aqulify::room {
@@ -169,9 +170,10 @@ struct CsdParams {
  * lapos rész, az utolsó negyedben lecsengés), FFT (nullákkal legalább kétszeresre), a log-rács pontjain a
  * ±1/(2·ppo) oktávos sávba eső binek átlagos energiája, mikrofon-kalibrációval (ha van). A szint az első szelet
  * maximumához képest dB, alul −150 dB-re vágva.
+ * stop: szeletenként megkérdezett megszakítás (true: abbahagyja, ok = false).
  */
 inline CsdView computeCsd(const std::vector<float>& ir, double peakPos, uint32_t sr, const CsdParams& p,
-                          const std::vector<FreqPoint>& micCal = {}) {
+                          const std::vector<FreqPoint>& micCal = {}, const std::function<bool()>& stop = {}) {
     CsdView out;
     if (ir.empty() || sr == 0 || p.slices < 1 || p.points < 2 || p.windowMs <= 0.0 || p.fMin <= 0.0 ||
         p.fMax <= p.fMin)
@@ -191,7 +193,9 @@ inline CsdView computeCsd(const std::vector<float>& ir, double peakPos, uint32_t
     const double tail = 0.25 * win;
     double ref = 0.0;
     std::vector<std::complex<double>> X(n);
+    const FftPlan fft(n);
     for (int s = 0; s < p.slices; ++s) {
+        if (stop && stop()) return CsdView{};
         const double tk = p.startMs + (p.slices > 1 ? p.rangeMs * s / (p.slices - 1) : 0.0);
         const double c = peakPos + tk * 0.001 * sr;   // a szelet kezdőpontja (tört minta)
         std::fill(X.begin(), X.end(), std::complex<double>(0.0, 0.0));
@@ -208,7 +212,7 @@ inline CsdView computeCsd(const std::vector<float>& ir, double peakPos, uint32_t
             else w = 0.0;
             X[j] = ir[static_cast<size_t>(idx)] * w;
         }
-        fftRadix2(X, false);
+        fft.forward(X);
         std::vector<FreqPoint> mag;
         mag.reserve(out.freq.size());
         for (float fq : out.freq) {

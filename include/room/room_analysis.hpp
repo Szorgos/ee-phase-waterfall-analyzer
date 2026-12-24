@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -59,8 +60,10 @@ constexpr double kViewMinMs = 5.0;
 constexpr double kViewMaxMs = 2000.0;
 constexpr double kViewPreMs = 5.0;
 constexpr size_t kViewMaxPoints = 3000;
-constexpr int kCsdMaxSlices = 30;
-constexpr int kCsdMaxPoints = 200;
+// A vízesés mérete: alapból 30 × 200 (CsdParams), kérésre sűrűbb, legfeljebb annyi cella, mint a spektrogramé
+constexpr int kCsdMaxSlices = 120;
+constexpr int kCsdMaxPoints = 240;
+static_assert(kCsdMaxSlices * kCsdMaxPoints <= kSpecMaxCells);
 
 inline bool isAnalysisKind(const std::string& k) {
     return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw" ||
@@ -175,11 +178,12 @@ inline void resonancesJson(std::ostringstream& o, const ResonanceResult& r) {
  * req: a kérés saját azonosítója (a hívó tisztítja; üres: nem kerül bele).
  * sweepSec: a pont mérőjelének hossza (R3a: a minimálfázis érvényes sávjához; 0: a teljes sweep-sáv).
  * noise: a pont mérés előtti csendjének elemzése ("resonances", "spectrogram"); nélküle az állandó zaj csak az IR-ből ismerhető fel.
+ * stop: "csd": szeletenként megkérdezett megszakítás (true: üres válasz).
  */
 inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, const std::string& channel,
                                       const std::string& req, const std::vector<float>& ir, double peak, uint32_t sr,
                                       const std::vector<FreqPoint>& micCal = {}, double sweepSec = 0.0,
-                                      const NoiseProfile* noise = nullptr) {
+                                      const NoiseProfile* noise = nullptr, const std::function<bool()>& stop = {}) {
     if (!isAnalysisKind(rq.kind) || ir.empty() || sr == 0) return {};
     std::ostringstream o;
     o << "{\"type\":\"analysis_result\",\"kind\":\"" << rq.kind << "\",\"point_id\":" << pointId << ",\"channel\":\""
@@ -324,7 +328,7 @@ inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, co
         return o.str();
     }
     // csd
-    const CsdView c = computeCsd(ir, peak, sr, rq.csd, micCal);
+    const CsdView c = computeCsd(ir, peak, sr, rq.csd, micCal, stop);
     if (!c.ok) return {};
     o << ",\"window_ms\":";
     detail::num(o, c.windowMs, 2);

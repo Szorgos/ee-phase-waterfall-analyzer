@@ -953,8 +953,8 @@ static std::string wsReadText(net::socket_t s, int ms) {
     return "";
 }
 
-/** A szöveges keretek közül az első, amelyik tartalmazza a mintát (ms-en belül). */
-static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms) {
+/** A szöveges keretek közül az első, amelyik tartalmazza a mintát (ms-en belül). seen: minden addig érkezett szöveges keret. */
+static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms, std::vector<std::string>* seen = nullptr) {
 #ifdef _WIN32
     DWORD tv = 100;
 #else
@@ -983,6 +983,7 @@ static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms)
             if (buf.size() < off + len) break;
             std::string payload = buf.substr(off, len);
             buf.erase(0, off + len);
+            if (op == 1 && seen) seen->push_back(payload);
             if (op == 1 && payload.find(needle) != std::string::npos) return payload;
         }
         if (r == 0) break;
@@ -6069,6 +6070,49 @@ static void testBridgeVerifyIrF0() {
     CHECK(json::parse(k2, kw) && kw.get("db") && kw.get("db")->arr.size() * kw.get("f")->arr.size() <= 30000, "spectrogram: a méret korlátos (%zu bájt)", k2.size());
     wsSendText(s, sp + R"(,"f_min":500,"f_max":500})");
     CHECK(wsWaitFor(s, "\"measurement_error\"", 3000).find("\"INVALID_PARAMS\"") != std::string::npos, "spectrogram: fordított sáv: INVALID_PARAMS");
+
+    // Vízesés: mezők nélkül a régi méret; a túl nagy kérés a korláton (120 × 240)
+    auto csdReq = [](int point, const std::string& rest) {
+        return "{\"type\":\"analysis_request\",\"point_id\":" + std::to_string(point) + R"(,"channel":"left","kind":"csd")" + rest + "}";
+    };
+    auto csdSize = [](const std::string& j, size_t slices, size_t points) {
+        json::Value v;
+        if (!json::parse(j, v) || !v.get("db") || !v.get("t_ms") || !v.get("f")) return false;
+        bool ok = v.get("db")->arr.size() == slices && v.get("t_ms")->arr.size() == slices && v.get("f")->arr.size() == points;
+        for (const auto& row : v.get("db")->arr) {
+            ok = ok && row.arr.size() == points;
+            for (const auto& x : row.arr) ok = ok && x.type == json::Value::Type::Number && std::isfinite(x.num);
+        }
+        return ok;
+    };
+    wsSendText(s, csdReq(p1, ""));
+    CHECK(csdSize(wsWaitFor(s, "\"analysis_result\"", 15000), 30, 200), "csd mezők nélkül: 30 × 200, mint eddig");
+    wsSendText(s, csdReq(p1, R"(,"slices":1e9,"points":1e9)"));
+    const std::string dense = wsWaitFor(s, "\"analysis_result\"", 15000);
+    CHECK(csdSize(dense, 120, 240), "csd: a túl nagy kérés 120 × 240, minden érték véges (%zu bájt)", dense.size());
+    // Újabb kérés ugyanarra a pontra: a korábbi (futó és sorban álló) SUPERSEDED; más pont és más fajta kérése marad
+    {
+        WebSocketBridge::testAnalysisDelayMs.store(400);
+        const std::string big = R"(,"slices":120,"points":240)";
+        wsSendText(s, csdReq(p1, big + R"(,"req":"v1")"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));   // v1 már fut (a várakozásban)
+        wsSendText(s, csdReq(v1, R"(,"req":"masik")"));
+        wsSendText(s, "{\"type\":\"analysis_request\",\"point_id\":" + std::to_string(p1) + R"(,"channel":"left","kind":"etc","req":"etc"})");
+        wsSendText(s, csdReq(p1, big + R"(,"req":"v2")"));
+        wsSendText(s, csdReq(p1, big + R"(,"f_max":200,"req":"v3")"));
+        std::vector<std::string> seen;
+        (void)wsWaitFor(s, "\"req\":\"v3\"", 20000, &seen);
+        WebSocketBridge::testAnalysisDelayMs.store(0);
+        auto answers = [&](const std::string& req, const char* what) {   // a kérés összes válasza, és ebből a várt fajtájú
+            int all = 0, good = 0;
+            for (const auto& m : seen)
+                if (m.find("\"req\":\"" + req + "\"") != std::string::npos) { ++all; good += m.find(what) != std::string::npos; }
+            return all == 1 && good == 1;
+        };
+        CHECK(answers("v1", "\"SUPERSEDED\"") && answers("v2", "\"SUPERSEDED\""), "csd: a futó és a sorban álló régi kérés SUPERSEDED választ kap");
+        CHECK(answers("v3", "\"analysis_result\"") && answers("masik", "\"analysis_result\"") && answers("etc", "\"analysis_result\""),
+              "csd: az új kérés, a másik pont és a másik elemzés eredménye megjön");
+    }
 
     wsSendText(s, R"({"type":"analysis_request","point_id":999,"channel":"left","kind":"resonances"})");
     const std::string ze = wsWaitFor(s, "\"measurement_error\"", 3000);
