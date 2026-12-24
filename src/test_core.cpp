@@ -1771,6 +1771,23 @@ static void testBridgeCloseDrain() {
         net::closeSocket(s);
     };
     static const char kCloseFrame[] = { static_cast<char>(0x88), static_cast<char>(0x80), 0x12, 0x34, 0x56, 0x78 };
+    // Bontás az utolsó üzenet után. Linuxon azonnali. Windowson a szabályos sorrendben: a motor folyamatosan küld, és ha az
+    // adata már bezárt socketre ér, a Windows megszakítást (RST) küld, amely a túloldalon a még ki nem olvasott üzenetet is
+    // eldobja. Ez a rendszeré, nem a hídé, ezért ott előbb csak a küldést zárjuk le, és kivárjuk, amíg a motor bont.
+    auto closeAfterSend = [](net::socket_t s) {
+#ifdef _WIN32
+        ::shutdown(s, SD_SEND);
+        const DWORD tv = 100;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+        char rest[4096];
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < end) {
+            const int n = static_cast<int>(::recv(s, rest, sizeof(rest), 0));
+            if (n == 0 || (n < 0 && WSAGetLastError() != WSAETIMEDOUT)) break;
+        }
+#endif
+        net::closeSocket(s);
+    };
 
     enum class End { Fin, CloseFrame, Reset, Unread };
     auto rounds = [&](End how) {
@@ -1783,13 +1800,19 @@ static void testBridgeCloseDrain() {
             const float v = fresh();
             wsSendText(s, preampMsg(v));
             if (how == End::CloseFrame) ::send(s, kCloseFrame, static_cast<int>(sizeof(kCloseFrame)), 0);
-            if (how == End::Reset) reset(s); else net::closeSocket(s);
+            if (how == End::Reset) reset(s);
+            else if (how == End::Unread) net::closeSocket(s);
+            else closeAfterSend(s);
             if (!wasApplied(v, 1000)) ++lost;
         }
         return lost;
     };
     int lost = rounds(End::CloseFrame);
     CHECK(lost == 0, "állítás, zárókeret és azonnali bontás: %d/10 veszett el", lost);
+#ifdef _WIN32
+    lost = rounds(End::Fin);
+    CHECK(lost == 0, "állítás és szabályos bontás zárókeret nélkül: %d/10 veszett el", lost);
+#endif
 #ifdef __linux__
     // Megszakításkor (és kiolvasatlan adat melletti záráskor) RST megy; hogy a már fogadott adat ilyenkor olvasható-e,
     // azt a rendszer dönti el. Linuxon igen; máshol nem ígérjük.
@@ -1861,7 +1884,7 @@ static void testBridgeCloseDrain() {
         if (s == net::kInvalidSocket) { ++lost; continue; }
         const float v = fresh();
         rawSend(s, preampMsg(v) + "\n");
-        net::closeSocket(s);
+        closeAfterSend(s);
         if (!wasApplied(v, 1000)) ++lost;
     }
     CHECK(lost == 0, "soros kliens, állítás és azonnali bontás: %d/10 veszett el", lost);

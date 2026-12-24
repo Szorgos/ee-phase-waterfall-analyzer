@@ -389,13 +389,17 @@ int main() {
         });
 
         // Fő szál: gyors paraméter- és motorváltások (csúszkahúzás szimulációja, beleértve a #40-es stopband=1.15174 értéket)
-        int cfgOk = 0;
-        for (int i = 0; i < 16; ++i) {
+        // Legalább 16 átállítás, és addig folytatja, amíg közben elég állapotlekérdezés fut le: a Windows altatása durva (akár
+        // 15 ms), ott 16 átállítás alatt csak 26-29 fér bele
+        int cfgOk = 0, cfgs = 0;
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (int i = 0; i < 16 || (statusReads.load() <= 100 && std::chrono::steady_clock::now() < limit); ++i) {
+            ++cfgs;
             audioopt::AudioOptions o;
             o.upsampleEngine = (i % 2 == 0) ? 0 : 1;
             o.upsamplePhase = (i % 3 == 0) ? 50.0 : 25.0;
             o.upsamplePassbandEnd = 0.95;
-            o.upsampleStopbandBegin = (i == 5) ? 1.15174 : (1.00 + 0.03 * (i % 5));
+            o.upsampleStopbandBegin = (i % 16 == 5) ? 1.15174 : (1.00 + 0.03 * (i % 5));
             if (br.configure((i % 2 == 0) ? 44100 : 48000, 96000, o, nullptr, true) && br.start()) ++cfgOk;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
@@ -405,10 +409,10 @@ int main() {
         tPlay.join();
         tStatus.join();
         br.stop();
-        std::printf("         újrakonfigurálások: %d/16, párhuzamos status() hívások: %llu, hibás: %llu\n",
-                    cfgOk, static_cast<unsigned long long>(statusReads.load()),
+        std::printf("         újrakonfigurálások: %d/%d, párhuzamos status() hívások: %llu, hibás: %llu\n",
+                    cfgOk, cfgs, static_cast<unsigned long long>(statusReads.load()),
                     static_cast<unsigned long long>(badStatus.load()));
-        CHECK(cfgOk == 16 && statusReads.load() > 100 && badStatus.load() == 0 && !br.isRunning(),
+        CHECK(cfgOk == cfgs && cfgs >= 16 && statusReads.load() > 100 && badStatus.load() == 0 && !br.isRunning(),
               "párhuzamos configure/status/push/pull: összeomlás és NaN nélkül lefutott");
     }
 
