@@ -8,7 +8,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { buildCoverBackdrop } from "@/utils/coverBackdrop";
 import { COVER_SMALL_PX, coverKey, imageShortSide, searchCover, useCoverOnlineEnabled } from "@/utils/coverSearch";
-import { upscaleCover } from "@/utils/coverUpscale";
+import { UPSCALE_RETRY_MS, upscaleCover } from "@/utils/coverUpscale";
 import { currentGfx } from "@/utils/hostEnv";
 import { useNpDspOpen } from "@/views/nowplaying/DspCard";
 
@@ -55,16 +55,23 @@ export function CoverCard() {
   const onlineUrl = queryKey && onlineArt?.key === queryKey ? onlineArt.url : null;
   const artSrc = onlineUrl || localArt;
 
-  // Kis felbontású borító felskálázása
-  const [upscaledFor, setUpscaledFor] = useState<{ src: string; out: string } | null>(null);
+  // Kis felbontású borító felskálázása. Hiba után a tartalék-kép látszik, és amíg ez a borító van, újrapróbálja
+  const [upscaledFor, setUpscaledFor] = useState<{ src: string; out: string; soft: boolean } | null>(null);
   useEffect(() => {
     if (!artSrc) return;
     let alive = true;
-    void upscaleCover(artSrc).then((out) => {
-      if (alive && out) setUpscaledFor({ src: artSrc, out });
-    });
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run = () =>
+      void upscaleCover(artSrc).then(({ url, retry }) => {
+        if (!alive) return;
+        if (url) setUpscaledFor({ src: artSrc, out: url, soft: retry });
+        if (retry && tries < UPSCALE_RETRY_MS.length) timer = setTimeout(run, UPSCALE_RETRY_MS[tries++]);
+      });
+    run();
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [artSrc]);
   const upscaled = Boolean(artSrc && upscaledFor?.src === artSrc);
@@ -112,7 +119,7 @@ export function CoverCard() {
             src={shownArt}
             alt={media.album || media.title || ""}
             className="w-full h-full object-cover"
-            data-upscaled={upscaled ? "1" : undefined}
+            data-upscaled={upscaled ? (upscaledFor!.soft ? "2d" : "1") : undefined}
             onLoad={(e) => {
               const im = e.currentTarget;
               if (!artSrc || !im.naturalWidth || !im.naturalHeight) return;

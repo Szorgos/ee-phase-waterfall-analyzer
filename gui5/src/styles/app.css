@@ -819,8 +819,9 @@
   inset: 0;
   pointer-events: none;
   overflow: hidden;
-  /* G3b (A terv): a színpad tömör kártyának hat, a borító színe csak halvány árnyalat */
-  opacity: 0.1;
+  /* A szöveg alatt is ez az erősség: fehér és fekete borítóval, minden témán megmarad a 4,5:1 kontraszt.
+     A borító körül erősebb (lent, a méretkonténeres ágban) */
+  opacity: 0.14;
 }
 
 .aq-np-backdrop > img {
@@ -892,7 +893,8 @@
 .aq-np-album {
   font-size: 14px;
   line-height: 1.3;
-  color: var(--ink-subtle);
+  /* Nem --ink-subtle: az a színes háttéren már nem érné el a 4,5:1-et */
+  color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
 
@@ -926,21 +928,46 @@
     container-name: np-cover;
   }
 
-  .aq-np-cover-frame {
+  .aq-np-cover-frame,
+  .aq-np-backdrop {
     /* A borító a szélesség 56%-át kaphatja (legfeljebb 760 px), de a cím mellette legalább ~340 px-t kap */
     --np-cover-max-w: min(56cqw, calc(100cqw - 372px), 760px);
     --np-cover-max-h: max(120px, 100cqh);
     --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
-    width: calc(var(--np-cover-h) * var(--np-ar, 1));
+    --np-cover-fit-w: calc(var(--np-cover-h) * var(--np-ar, 1));
+  }
+
+  .aq-np-cover-frame {
+    width: var(--np-cover-fit-w);
     height: var(--np-cover-h);
     aspect-ratio: auto;
   }
 
+  /* A borítóból vett szín a borító körül erős, a cím felé csökken: a szövegnél 0,45 × 0,31 = 0,14 */
+  .aq-np-backdrop {
+    --np-fade-dir: to right;
+    --np-fade-size: var(--np-cover-fit-w);
+    --np-fade: linear-gradient(
+      var(--np-fade-dir),
+      #000 calc(var(--np-card-pad) + var(--np-fade-size) * 0.6),
+      rgb(0 0 0 / 0.31) calc(var(--np-card-pad) + var(--np-fade-size) + 12px)
+    );
+    opacity: 0.45;
+    -webkit-mask-image: var(--np-fade);
+    mask-image: var(--np-fade);
+  }
+
   /* Keskeny színpad: a borító fent, a cím alatta */
   @container np-cover (max-width: 619px) {
-    .aq-np-cover-frame {
+    .aq-np-cover-frame,
+    .aq-np-backdrop {
       --np-cover-max-w: 100cqw;
       --np-cover-max-h: max(120px, 52cqh);
+    }
+
+    .aq-np-backdrop {
+      --np-fade-dir: to bottom;
+      --np-fade-size: var(--np-cover-h);
     }
 
     .aq-np-info {

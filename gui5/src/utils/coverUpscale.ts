@@ -5,9 +5,10 @@
  *  1. EASU: élirány-követő, 12 mintás Lanczos-közelítés, a gyűrűződést a 2×2 szomszéd min/max értékére vágja;
  *  2. RCAS: kontrasztfüggő élesítés, ami nem lép túl a szomszédos képpontok tartományán.
  *
- * Új részletet nem talál ki: a kis felbontású képet kevésbé homályossá és kockássá teszi. Ha nincs WebGL,
- * a kép nem olvasható (más eredetű kép CORS nélkül) vagy bármi hiba történik, `null` jön vissza, és a felület
- * az eredeti képet mutatja.
+ * Új részletet nem talál ki: a kis felbontású képet kevésbé homályossá és kockássá teszi. Ha a WebGL nem elérhető vagy
+ * hibázik, lépésenkénti 2D nagyítás a tartalék, és az eredmény `retry` jelzést kap: a hiba lehet átmeneti (pl. a
+ * grafikus meghajtó újraindult), ezért nem ragadhat be. Ha a kép nem olvasható (más eredetű kép CORS nélkül), a
+ * felület az eredeti képet mutatja.
  */
 
 /** A felskálázott kép rövidebb oldalának célmérete (px). */
@@ -315,8 +316,8 @@ export function upscaleImageElement(img: HTMLImageElement | HTMLCanvasElement, p
     gl.uniform1f(gl.getUniformLocation(pR, "uSharp"), Math.pow(2, -sharpStops));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    if (gl.getError() !== gl.NO_ERROR) return null;
-    return canvas.toDataURL("image/jpeg", 0.92);
+    if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) return null;
+    return canvasToJpeg(canvas);
   } catch {
     return null;
   } finally {
@@ -326,7 +327,35 @@ export function upscaleImageElement(img: HTMLImageElement | HTMLCanvasElement, p
 
 function canvasToJpeg(c: HTMLCanvasElement): string | null {
   try {
-    return c.toDataURL("image/jpeg", 0.92);
+    const url = c.toDataURL("image/jpeg", 0.92);
+    return url.startsWith("data:image/") ? url : null; // üres vagy túl nagy vászonnál „data:,” jön
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tartalék WebGL nélkül: legfeljebb kétszeres lépésekben, jó minőségű simítással nagyít. Élesít nem, de a böngésző
+ * egylépéses nagyításánál simább, kevésbé kockás képet ad. `null`: a kép nem olvasható.
+ */
+export function upscaleStepwise(img: HTMLImageElement | HTMLCanvasElement, plan: UpscalePlan): string | null {
+  let cur: HTMLImageElement | HTMLCanvasElement = img;
+  let [w, h] = img instanceof HTMLImageElement ? [img.naturalWidth, img.naturalHeight] : [img.width, img.height];
+  try {
+    while (w < plan.outW || h < plan.outH) {
+      w = Math.min(plan.outW, w * 2);
+      h = Math.min(plan.outH, h * 2);
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d");
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(cur, 0, 0, w, h);
+      cur = c;
+    }
+    return cur instanceof HTMLCanvasElement ? canvasToJpeg(cur) : null;
   } catch {
     return null;
   }
@@ -361,35 +390,52 @@ function cropPillarbox(img: HTMLImageElement): HTMLCanvasElement | null {
   }
 }
 
-const cache = new Map<string, Promise<string | null>>();
+export interface UpscaledCover {
+  /** A mutatandó kép; `null`: az eredeti marad (nem kell nagyítani, vagy nem lehet). */
+  url: string | null;
+  /** Hiba miatt nem a teljes felskálázás eredménye (tartalék vagy semmi): érdemes később újrapróbálni. */
+  retry: boolean;
+}
+
+const cache = new Map<string, Promise<UpscaledCover>>();
+/** A legutóbbi tartalék-kép: az újrapróbálás csak a WebGL-t ismétli, a 2D nagyítást nem. */
+let lastSoft: { src: string; url: string | null } | null = null;
 const CACHE_MAX = 8;
+/** Hiba után ennyi idővel próbálkozik újra a nézet (ms), amíg ugyanaz a borító látszik. */
+export const UPSCALE_RETRY_MS: readonly number[] = [3000, 15000, 60000];
 
 /**
- * A borító forrásából felskálázott változatot ad (gyorsítótárazva), vagy `null`-t, ha nem kell vagy nem lehet.
- * Más eredetű képet `crossOrigin = "anonymous"`-szal tölt; ha a kiszolgáló nem engedi, `null` jön vissza.
+ * A borító forrásából felskálázott változatot ad. Csak a végleges eredmény marad a gyorsítótárban: hiba után a következő
+ * kérés újrapróbálja. Más eredetű képet `crossOrigin = "anonymous"`-szal tölt; ha a kiszolgáló nem engedi, nincs kép.
  */
-export function upscaleCover(src: string): Promise<string | null> {
+export function upscaleCover(src: string): Promise<UpscaledCover> {
   const hit = cache.get(src);
   if (hit) {
     cache.delete(src);
     cache.set(src, hit);
     return hit;
   }
-  const job = new Promise<string | null>((resolve) => {
-    if (typeof document === "undefined") return resolve(null);
+  const job = new Promise<UpscaledCover>((resolve) => {
+    if (typeof document === "undefined") return resolve({ url: null, retry: false });
     const img = new Image();
     if (!src.startsWith("data:") && !src.startsWith("blob:")) img.crossOrigin = "anonymous";
     img.onload = () => {
       const crop = cropPillarbox(img);
       const source = crop ?? img;
       const plan = crop ? planUpscale(crop.width, crop.height) : planUpscale(img.naturalWidth, img.naturalHeight);
-      if (plan) resolve(upscaleImageElement(source, plan) ?? (crop ? canvasToJpeg(crop) : null));
-      else resolve(crop ? canvasToJpeg(crop) : null);
+      if (!plan) return resolve({ url: crop ? canvasToJpeg(crop) : null, retry: false });
+      const sharp = upscaleImageElement(source, plan);
+      if (sharp) return resolve({ url: sharp, retry: false });
+      if (lastSoft?.src !== src) lastSoft = { src, url: upscaleStepwise(source, plan) ?? (crop ? canvasToJpeg(crop) : null) };
+      resolve({ url: lastSoft.url, retry: true });
     };
-    img.onerror = () => resolve(null);
+    img.onerror = () => resolve({ url: null, retry: true });
     img.src = src;
   });
   cache.set(src, job);
+  void job.then((r) => {
+    if (r.retry && cache.get(src) === job) cache.delete(src);
+  });
   while (cache.size > CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
