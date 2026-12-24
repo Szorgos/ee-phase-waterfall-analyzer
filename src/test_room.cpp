@@ -7458,6 +7458,14 @@ static void testK30PhoneViewOnly() {
     const std::string back = recompute();
     CHECK(has(back, "\"restored\":true") && !has(back, "\"remote_mic\""), "K30 visszatöltött eredmény");
     viewOnly(back, "visszatöltött vegyes sorozat");
+
+    // Brummos helyi pont: a helyi eredményben van védett sáv, a telefonossal vegyesben nincs (ott javaslat sincs)
+    { std::lock_guard<std::mutex> lk(w.mu); w.chainEq.clear(); w.humAmp = 0.015; }
+    CHECK(has(measure(false, false, false), "\"guard_zones\":[{"), "K30 brummos helyi mérés: van védett sáv");
+    { std::lock_guard<std::mutex> lk(w.mu); w.humAmp = 0.0; }
+    const std::string mixedHum = measure(true, true, false);
+    viewOnly(mixedHum, "brummos vegyes sorozat");
+    CHECK(!has(mixedHum, "guard_zones"), "K30 brummos vegyes sorozat: nincs védett sáv");
     std::printf("   -> K30 rendben\n");
 }
 
@@ -9392,11 +9400,25 @@ static void testHumGuardSession() {
             CHECK(eqAbsMax(bs, 48.5f, 51.5f) <= 1.05f, "%s: %s, 50 Hz-en %.2f dB", what, k, eqAbsMax(bs, 48.5f, 51.5f));
         }
         CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 125.0f, 135.0f) > 3.0f, "%s: a 130 Hz-es módust javítja", what);
-        CHECK(!has(r, "guard") && !has(r, "hum_bands"), "%s: nincs új mező", what);
+        // A grafikon sávja ugyanaz, mint a szövegé (az egész Hz-re kifelé kerekített)
+        ee_analyzer::json::Value j;
+        CHECK(ee_analyzer::json::Parser(r).parse(j), "%s: érvényes JSON", what);
+        const ee_analyzer::json::Value* zones = j.get("guard_zones");
+        CHECK(zones && !zones->arr.empty(), "%s: guard_zones", what);
+        double prev = 0.0;
+        bool found = false;
+        for (const auto& g : zones->arr) {
+            CHECK(g.obj.size() == 3 && g.get("lo_hz") && g.get("hi_hz") && g.get("reason"), "%s: a sáv három mezője", what);
+            const double lo = g.get("lo_hz")->num, hi = g.get("hi_hz")->num;
+            CHECK(g.get("reason")->str == "hum" && lo > prev && hi > lo, "%s: %.2f–%.2f Hz, ok: %s", what, lo, hi, g.get("reason")->str.c_str());
+            prev = hi;
+            if (lo < 50.0 && hi > 50.0) found = std::floor(lo) == z.loHz && std::ceil(hi) == z.hiHz;
+        }
+        CHECK(found, "%s: a guard_zones sávja a kiírt %.0f–%.0f Hz", what, z.loHz, z.hiHz);
         return z;
     };
     auto isFree = [&](const std::string& r, const char* what) {
-        CHECK(!has(r, "nem javítottunk: ott") && !has(r, "No correction around"), "%s: nincs védett sáv", what);
+        CHECK(!has(r, "nem javítottunk: ott") && !has(r, "No correction around") && !has(r, "guard"), "%s: nincs védett sáv", what);
         CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f) > 4.0f, "%s: az 50 Hz-es módust javítja (%.1f dB)", what, eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f));
     };
 
@@ -9471,6 +9493,7 @@ static void testHumGuardSession() {
     // Csak az ellenőrző mérés brummos: a javaslat szabad, a finomítás véd
     const std::string v2 = measure(0.015, false, false, true);
     refined(v2, "finomítás, brummos ellenőrzés");
+    CHECK(!has(v2, "guard_zones"), "csak az ellenőrző mérés brummos: a javaslatnak nincs védett sávja");
     CHECK(has(v2, "Az ellenőrző mérésben 50 Hz körül (") && has(v2, "a finomítás ott nem változtat") && has(v2, "verification measurement contains hum around 50 Hz ("),
           "az összefoglaló szól az ellenőrző mérés brummjáról");
 

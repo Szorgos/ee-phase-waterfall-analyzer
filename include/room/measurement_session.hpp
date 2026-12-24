@@ -1934,7 +1934,7 @@ private:
             }
         }
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
-                        lrBass.valid ? &lrBass : nullptr));
+                        lrBass.valid ? &lrBass : nullptr, anyPhonePoint(pts) ? nullptr : &guard.bands));
         return true;
     }
 
@@ -2566,7 +2566,7 @@ private:
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
                            const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
                            const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr,
-                           const LrBassCheck* lrBass = nullptr) {
+                           const LrBassCheck* lrBass = nullptr, const std::vector<GuardBand>* guard = nullptr) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -2644,6 +2644,9 @@ private:
         }
         if (persist_) appendPersist(o, cfg, pts, vb);   // N8: megőrzés nélkül az eredmény bitre a régi
         if (aux) appendMeasAux(o, *aux);   // S3 L3: csak Windows-mikrofonnál, ill. észlelt brummnál (különben bitre a régi)
+        // A brumm-védelem sávjai a grafikonhoz: ahol a javaslat nem változtat. Csak ha van ilyen (különben bitre a régi);
+        // telefonos ponttal nincs javaslat, ezért védett sáv sincs.
+        if (guard && !guard->empty()) o << ",\"guard_zones\":" << guardZonesJson(*guard);
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {
             const double diff = lr->delayMs;   // pozitív: a jobb hang később érkezik
