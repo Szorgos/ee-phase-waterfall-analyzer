@@ -25,11 +25,11 @@ hallgatsz, erre nincs szükséged: azoknak a hangját a program külön lépés 
 2. Nyomd meg a [Mappa tallózása…](ui:library.btnBrowseFolder) gombot, és válaszd ki a mappát. Ha ez a gomb nem látszik,
    használd a [Tallózás…](ui:library.browseBtn) gombot.
 3. Nyomd meg a [Mentés](ui:library.btnSave) gombot. A program végignézi a mappát; nagy gyűjteménynél ez eltart egy ideig.
-4. Az [Albumok](ui:lib.albums) fülön kattints egy albumra, majd az [Album lejátszása](ui:lib.playAlbum) gombra.
+4. Az [Albumok](ui:lib.albums) fülön kattints egy albumra, majd mellette a [Lejátszás](ui:lib.play) gombra.
    Ha inkább mappák szerint keresel, a [Mappák](ui:lib.folders) fület válaszd.
 5. A zenét az ablak alján lévő sávban állíthatod meg, léptetheted és hangosíthatod.
 
-Ha egy album után mást is hallgatnál, nyisd meg, és válaszd [A sor végére](ui:lib.playLast) lehetőséget. A **sor** a most
+Ha egy album után mást is hallgatnál, kattints a következőre, és nyomd meg az [A sor végére](ui:lib.playLast) gombot. A **sor** a most
 következő számok listája.
 
 ## Mit hallasz tőle?

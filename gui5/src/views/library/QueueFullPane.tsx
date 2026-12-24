@@ -52,7 +52,7 @@ export function QueueFullPane() {
 
   return (
     <div className="flex flex-col gap-3" data-testid="queue-full-pane">
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md border border-border bg-surface-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 aq-zt-kartya">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -104,7 +104,7 @@ export function QueueFullPane() {
       {queueItems.length === 0 ? (
         <div className="py-12 text-center text-[13px] text-ink-muted">{t("lib.queueEmpty")}</div>
       ) : (
-        <div className="rounded-md border border-border bg-surface-1 overflow-hidden">
+        <div className="aq-zt-kartya overflow-hidden">
           {queueItems.map((item, idx) => {
             const isCurrent = idx === queueIndex;
             return (

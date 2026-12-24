@@ -126,7 +126,7 @@ export function RadioPane() {
       </div>
 
       {streaming && (
-        <div className="rounded-md border border-border bg-surface-1 px-3 py-2 text-[12px] text-ink-muted" role="status" data-testid="radio-streamer-note">
+        <div className="aq-zt-kartya px-3 py-2 text-[12px] text-ink-muted" role="status" data-testid="radio-streamer-note">
           {t("streamer.radioBlocked")}
         </div>
       )}
@@ -134,7 +134,7 @@ export function RadioPane() {
       {/* Közösségi katalógus kereső (csak ha opt-in bekapcsolva) */}
       {radioCatalog && (
         <section
-          className="rounded-md border border-border bg-surface-1 p-3 flex flex-col gap-2.5"
+          className="aq-zt-kartya p-3 flex flex-col gap-2.5"
           data-testid="radio-catalog-search"
         >
           <form
@@ -214,12 +214,12 @@ export function RadioPane() {
 
       {/* Mentett állomások listája */}
       {radioItems.length === 0 ? (
-        <div className="rounded-md border border-border bg-surface-1 p-6 text-center text-[13px] text-ink-muted flex flex-col items-center gap-2">
+        <div className="aq-zt-kartya p-6 text-center text-[13px] text-ink-muted flex flex-col items-center gap-2">
           <Radio size={32} className="opacity-40" aria-hidden="true" />
           <p className="m-0 max-w-[520px]">{t("lib.radioEmpty")}</p>
         </div>
       ) : (
-        <div className="rounded-md border border-border bg-surface-1 overflow-hidden">
+        <div className="aq-zt-kartya overflow-hidden">
           {radioItems.map((st, idx) => {
             const isActive = st.id === activeStationId;
             const stText = isActive ? statusTextFor(radioStatus.state, radioStatus.error) : null;
