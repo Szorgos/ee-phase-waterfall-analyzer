@@ -4,7 +4,9 @@
  * @brief Részletes szobakorrekció: az egész sávban folyamatos korrekciós görbe, minimumfázisú impulzusválaszként.
  *
  * Nem valós idejű: munkaszálról hívandó (foglal, és több nagy FFT-t futtat), a hangszálhoz nem nyúl. A bemenet a
- * megtartott impulzusválaszú, korrekció nélküli „both” pontok (stored_point.hpp) másolata. A motorba még nincs
+both pontok (stored_point.hpp) másolata. A motorba még nincs
+ * bekötve: egyelőre csak a tesztek hívják.
+„both” pontok (stored_point.hpp) másolata. A motorba még nincs
  * bekötve: egyelőre csak a tesztek hívják.
  *
  * A számítás oldalanként:
@@ -16,6 +18,9 @@
  *  3. simítás: 300 Hz alatt 1/6, 1 kHz fölött 1/2 oktáv, közte átmenet;
  *  4. cél − mért, korlátokkal: emelés, vágás, kihagyott kioltások, a hangfal alsó határa, sávszélek, védett sávok;
  *  5. a két oldalra közös szinttartalék, majd minimumfázisú IR a valós kepsztrumból (phase_analysis.hpp).
+ *
+ * A meghallgatáshoz az Egyszerű javaslatból is IR készül. A kettő közül a hangosabb annyival halkabb, hogy becsülten
+ * egyforma hangosak legyenek (detailedLevelDb); a becslés a zene színképétől függően néhány tized dB-t tévedhet.
  *
  * Az IR 192 kHz-en készül: egy 48 kHz-es IR-t a konvolver nagyobb mintavételre alakítva a 24 kHz fölötti részt levágná.
  *
@@ -69,8 +74,8 @@ struct DetailedLimits {
     double headroomExtraDb = 0.1;    // a legnagyobb emelésen felüli tartalék
 };
 
-/** Védett sáv: alsó és felső határ (Hz). Ami benne mérve van (pl. hálózati brumm), a korrekciót nem befolyásolja. */
-using DetailedGuard = std::pair<float, float>;
+/** Védett sáv (smoothing.hpp). Ami benne mérve van (hálózati brumm), a korrekciót nem befolyásolja. */
+using DetailedGuard = GuardBand;
 
 inline const std::vector<double>& detailedGrid() {
     static const std::vector<double> g = phase_detail::logGrid(kDetailedLoHz, kDetailedHiHz, kDetailedPpo, 192000);
@@ -139,9 +144,13 @@ struct DetailedResult {
     bool ok = false;                    // van szűrő (az ajánlástól függetlenül)
     size_t points = 0;
     std::array<DetailedCurve, 2> curve; // bal, jobb
-    double preampDb = 0.0;              // közös szinttartalék; az IR már tartalmazza
+    double preampDb = 0.0;              // közös szintcsökkentés (szinttartalék és szintigazítás); az IR már tartalmazza
     uint32_t irRate = kDetailedIrRate;
     std::array<std::vector<float>, 2> ir;
+    std::array<std::vector<double>, 2> simple;   // az Egyszerű átvitele a rácson, szintcsökkentés nélkül
+    double simplePreampDb = 0.0;                 // mint a preampDb
+    std::array<std::vector<float>, 2> simpleIr;  // az Egyszerű minimumfázisú IR-je, a meghallgatáshoz
+    double levelMatchDb = 0.0;          // szintigazítás nélkül a Részletes ennyivel hangosabb (negatív: halkabb) az Egyszerűnél
     DetailedCompare own;                // a számításban részt vett pontokon: ez túl szép, magában nem írható ki
     std::vector<DetailedFold> folds;    // kDetailedMinPoints alatt üres
     DetailedCompare heldOut;            // a folds átlaga
@@ -205,7 +214,7 @@ inline std::vector<double> toGrid(const std::vector<FreqPoint>& c) {
 }
 
 inline bool guarded(double f, const std::vector<DetailedGuard>& guard) {
-    return std::any_of(guard.begin(), guard.end(), [f](const DetailedGuard& z) { return f >= z.first && f <= z.second; });
+    return std::any_of(guard.begin(), guard.end(), [f](const DetailedGuard& z) { return f >= z.loHz && f <= z.hiHz; });
 }
 
 /** A rács egybefüggő védett szakaszai: [első, utolsó] index. */
@@ -408,9 +417,13 @@ inline DetailedCurve detailedCurve(const std::vector<const std::vector<float>*>&
     return r;
 }
 
-/** Az Egyszerű korrekció (calculateAutoEq, a program mai javaslata) átvitele a saját rácson, oldalanként, mint a mérésnél. */
+/**
+ * Az Egyszerű korrekció (calculateAutoEq, a program mai javaslata) átvitele a saját rácson, oldalanként, mint a mérésnél
+ * (MeasurementManager::finalize). guard: a mérésvezénylő védett sávjai (növekvő, egymást nem átfedő).
+ */
 inline std::vector<double> detailedSimpleCurve(const std::vector<const std::vector<FreqPoint>*>& raws,
-                                               const std::vector<FreqPoint>& target, const MeasureConfig& cfg) {
+                                               const std::vector<FreqPoint>& target, const MeasureConfig& cfg,
+                                               const std::vector<DetailedGuard>& guard = {}) {
     const auto& g = detailedGrid();
     std::vector<double> out(g.size(), 0.0);
     std::vector<std::vector<FreqPoint>> raw, sm;
@@ -423,7 +436,7 @@ inline std::vector<double> detailedSimpleCurve(const std::vector<const std::vect
     for (auto& p : a) p.magDb -= ref;
     for (auto& p : ar) p.magDb -= ref;
     const AutoEqResult eq = calculateAutoEq(a, target, static_cast<uint32_t>(std::max(0, cfg.maxBands)), cfg.maxBoostDb,
-                                            cfg.maxCutDb, cfg.eqLimits, ar);
+                                            cfg.maxCutDb, cfg.eqLimits, ar, guard);
     for (const AutoEqBand& b : eq.bands)
         for (size_t i = 0; i < g.size(); ++i) out[i] += evalFilterDb(b, static_cast<float>(g[i]));
     return out;
@@ -476,6 +489,23 @@ inline std::vector<float> detailedIr(const std::vector<double>& curveDb, double 
     return h;
 }
 
+/**
+ * A korrekció utáni hang becsült hangossága (dB, csak összevetésre): rózsaszín zaj a szobában, az ITU-R BS.1770
+ * K-súlyozásának analóg alakjával, a két oldal együtt. room: a pontok átlagos teljesítménye oldalanként, a rácson.
+ */
+inline double detailedLevelDb(const std::array<std::vector<double>, 2>& room, const std::array<std::vector<double>, 2>& corr) {
+    const auto& g = detailedGrid();
+    const double vh = std::pow(10.0, 3.99984385397 / 20.0), vb = std::pow(vh, 0.499666774155);
+    double sum = 0.0;
+    for (size_t i = 0; i < g.size(); ++i) {   // a rács log-frekvencián egyenletes: egyenlő súly = rózsaszín zaj
+        const std::complex<double> h(0.0, g[i] / 38.1354709), s(0.0, g[i] / 1681.97445);
+        const std::complex<double> hp = h * h / (h * h + h / 0.500327037 + 1.0);
+        const std::complex<double> shelf = (vh * s * s + vb * s / 0.707175237 + 1.0) / (s * s + s / 0.707175237 + 1.0);
+        for (size_t k = 0; k < 2; ++k) sum += std::norm(hp * shelf) * room[k][i] * std::pow(10.0, corr[k][i] / 10.0);
+    }
+    return 10.0 * std::log10(std::max(sum / static_cast<double>(g.size()), 1e-30));
+}
+
 /** Az ajánlás a kész számokból. A bemenet az r mezői; a kizáró okokat (nincs adat, telefon, zaj) az r.reasons már tartalmazza. */
 inline void detailedAdvise(DetailedResult& r) {
     r.advice = DetailedAdvice::None;
@@ -498,7 +528,7 @@ inline void detailedAdvise(DetailedResult& r) {
  * @param pts    a korrekció nélküli pontok (detailedPoint); a hiányos pontok kimaradnak
  * @param target a célgörbe (buildTargetCurve)
  * @param cfg    a mérés beállítása: az Egyszerű ugyanezzel számol, mint a mérésvezénylő
- * @param guard  védett sávok (alsó, felső Hz), növekvő sorrend nem kell
+ * @param guard  védett sávok, növekvő és egymást nem átfedő (mergeGuards): az Egyszerű is ezt kapja
  * @param stop   ha true-t ad, a számítás megáll, és az eredmény ok = false
  */
 inline DetailedResult computeDetailedCorrection(const std::vector<DetailedPoint>& pts, const std::vector<FreqPoint>& target,
@@ -527,7 +557,7 @@ inline DetailedResult computeDetailedCorrection(const std::vector<DetailedPoint>
     const auto simple = [&](size_t side, size_t skip) {
         std::vector<const std::vector<FreqPoint>*> v;
         for (size_t i = 0; i < use.size(); ++i) if (i != skip) v.push_back(&use[i]->ch[side].simpleRaw);
-        return detailedSimpleCurve(v, target, cfg);
+        return detailedSimpleCurve(v, target, cfg, guard);
     };
     const std::vector<double> zero(detailedGrid().size(), 0.0);
     const auto compare = [&](const DetailedPoint& p, const std::array<std::vector<double>, 2>& s, const std::array<std::vector<double>, 2>& f) {
@@ -541,13 +571,15 @@ inline DetailedResult computeDetailedCorrection(const std::vector<DetailedPoint>
     };
 
     constexpr size_t kAll = std::numeric_limits<size_t>::max();
-    std::array<std::vector<double>, 2> sAll, fAll;
-    double top = 0.0, largest = 0.0;
+    std::array<std::vector<double>, 2>& sAll = r.simple;
+    std::array<std::vector<double>, 2> fAll;
+    double top = 0.0, simpleTop = 0.0, largest = 0.0;
     for (size_t k = 0; k < 2; ++k) {
         r.curve[k] = dense(k, kAll);
         fAll[k] = r.curve[k].db;
         sAll[k] = simple(k, kAll);
         for (double v : fAll[k]) { top = std::max(top, v); largest = std::max(largest, std::abs(v)); }
+        for (double v : sAll[k]) simpleTop = std::max(simpleTop, v);
         if (!r.curve[k].dipsHz.empty()) r.reasons |= kDetailedHasDips;
     }
     if (largest < kDetailedCloseDb) r.reasons |= kDetailedAlreadyClose;
@@ -569,10 +601,23 @@ inline DetailedResult computeDetailedCorrection(const std::vector<DetailedPoint>
     detailedAdvise(r);
 
     if (stop && stop()) return r;
+    std::array<std::vector<double>, 2> room;
+    for (size_t k = 0; k < 2; ++k) {
+        room[k].assign(detailedGrid().size(), 0.0);
+        for (const auto* p : use) {
+            std::vector<double> v(p->ch[k].db.begin(), p->ch[k].db.end());
+            d::bridge(v, d::guardRuns(guard));
+            for (size_t i = 0; i < v.size(); ++i) room[k][i] += w * std::pow(10.0, v[i] / 10.0);
+        }
+    }
     r.preampDb = -(top + lim.headroomExtraDb);
+    r.simplePreampDb = -(simpleTop + lim.headroomExtraDb);
+    r.levelMatchDb = (detailedLevelDb(room, fAll) + r.preampDb) - (detailedLevelDb(room, sAll) + r.simplePreampDb);
+    (r.levelMatchDb > 0.0 ? r.preampDb : r.simplePreampDb) -= std::abs(r.levelMatchDb);
     for (size_t k = 0; k < 2; ++k) {
         r.ir[k] = detailedIr(fAll[k], r.preampDb);
-        if (r.ir[k].empty() || (stop && stop())) { r.ir = {}; return r; }
+        r.simpleIr[k] = detailedIr(sAll[k], r.simplePreampDb);
+        if (r.ir[k].empty() || r.simpleIr[k].empty() || (stop && stop())) { r.ir = r.simpleIr = {}; return r; }
     }
     r.ok = true;
     return r;

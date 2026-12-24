@@ -770,6 +770,58 @@ public:
         return raws;
     }
 
+    /** Részletes korrekció (detailed_json.hpp): a számítás bemenete, a mérőtől független másolat. */
+    struct DetailedInput {
+        std::vector<StoredPoint> pts;     // a „both” pontok, megtartott IR-rel
+        bool phoneMic = false;            // telefonos mérés: nincs korrekció, a pts IR nélküli (K30)
+        std::vector<GuardBand> guard;     // a pontok ki nem vont brummja: ugyanaz, amit a javaslat is kerül
+        std::vector<FreqPoint> target;    // a javaslat célgörbéje
+        MeasureConfig cfg;
+    };
+
+    /**
+     * A Részletes korrekció bemenete a korrekció nélküli pontokból (ids üres: mind). Az IR-ek a zár alatt másolódnak.
+     * Hiba: false, és err = "NO_POINTS" | "BAD_POINT" (egy kért pont nincs meg, vagy nem „both”, vagy nincs meg mindkét
+     * IR-je; badPoint az azonosítója) | "IR_NOT_FOUND" (egyetlen pont sem használható). Kérés nélkül a nem használható
+     * pontok kimaradnak.
+     */
+    bool detailedInput(const std::vector<int>& ids, const MeasureConfig& cfg, DetailedInput& out, std::string& err, int& badPoint) const {
+        std::vector<StoredPoint> all;
+        out = {};
+        out.cfg = cfg;
+        badPoint = 0;
+        {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            if (points_.empty()) { err = "NO_POINTS"; return false; }
+            out.phoneMic = anyPhonePoint(points_);
+            for (int id : ids) {
+                if (std::none_of(points_.begin(), points_.end(), [id](const StoredPoint& p) { return p.id == id; })) {
+                    err = "BAD_POINT";
+                    badPoint = id;
+                    return false;
+                }
+            }
+            for (const auto& p : points_) {
+                all.push_back(withoutIrs(p));
+                const bool asked = std::find(ids.begin(), ids.end(), p.id) != ids.end();
+                if (!ids.empty() && !asked) continue;
+                if (out.phoneMic) { out.pts.push_back(all.back()); continue; }
+                const auto has = [&p](const char* ch) {
+                    return std::any_of(p.irs.begin(), p.irs.end(), [ch](const StoredIr& s) { return s.channel == ch && !s.ir.empty(); });
+                };
+                if (has("left") && has("right") && !p.rawLeft.empty() && !p.rawRight.empty()) out.pts.push_back(p);
+                else if (asked) { err = "BAD_POINT"; badPoint = p.id; return false; }
+            }
+        }
+        if (out.pts.empty()) { err = "IR_NOT_FOUND"; return false; }
+        if (out.phoneMic) return true;
+        // A cél és a védett sávok, ahogy a javaslat készül (recomputeAndPost); a cél mindig az összes pontból
+        out.guard = humGuard({ &out.pts }, cfg.smoothingFraction).bands;
+        out.target = buildTargetCurve(isPreserveTarget(cfg) ? bridgeGuards(preserveReference(all), humGuard({ &all }, cfg.smoothingFraction).bands)
+                                                            : out.pts.front().rawLeft, cfg);
+        return true;
+    }
+
     /** A nyers páros bemenetekből a BassPair-ek (állapot nélküli, bármely szálon hívható). */
     static std::vector<BassPairItem> computeBassPairs(const std::vector<BassPairRaw>& raws, const std::vector<FreqPoint>& micCal) {
         std::vector<BassPairItem> out;

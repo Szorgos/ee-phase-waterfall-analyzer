@@ -334,7 +334,8 @@ static void irAccuracy() {
     CHECK(r.ok && r.irRate == 192000 && r.ir[0].size() == 131072 && r.ir[1].size() == 131072, "192 kHz, 131 072 minta, két oldal");
     double top = 0.0;
     for (const auto& c : r.curve) for (double v : c.db) top = std::max(top, v);
-    CHECK(std::abs(r.preampDb + top + 0.1) < 1e-9 && top > 2.5, "a szinttartalék a legnagyobb emelés + 0,1 dB: %.2f dB", r.preampDb);
+    CHECK(std::abs(r.preampDb + top + 0.1 + std::max(r.levelMatchDb, 0.0)) < 1e-9 && top > 2.5,
+          "a szinttartalék a legnagyobb emelés + 0,1 dB, és a szintigazítás: %.2f dB", r.preampDb);
     for (size_t k = 0; k < 2; ++k) {
         const IrResp h(r.ir[k], r.irRate, 1u << 20);
         std::array<double, 4> e{};
@@ -366,6 +367,62 @@ static void irAccuracy() {
         for (size_t i = 0; i < detailedGrid().size(); ++i) e = std::max(e, std::abs(h.db(detailedGrid()[i]) - r.preampDb - r.curve[0].db[i]));
         std::printf("      hossz %.2f s: legnagyobb eltérés %.3f dB\n", static_cast<double>(n) / kDetailedIrRate, e);
     }
+}
+
+/** A meghallgatás két szűrőfájlja: az Egyszerű IR-je a javaslat görbéje, egyik sem emel 0 dB fölé, és a szintjük közel azonos. */
+static void listeningPair() {
+    std::printf("[D10] Részletes korrekció: az Egyszerű szűrőfájlja és a szintigazítás\n");
+    const std::array<std::vector<double>, 2> one{ std::vector<double>(detailedGrid().size(), 1.0), std::vector<double>(detailedGrid().size(), 1.0) };
+    const auto flatDb = [](double v) { return std::array<std::vector<double>, 2>{ std::vector<double>(detailedGrid().size(), v), std::vector<double>(detailedGrid().size(), v) }; };
+    CHECK(std::abs(detailedLevelDb(one, flatDb(-3.0)) - detailedLevelDb(one, flatDb(0.0)) + 3.0) < 1e-9, "3 dB-lel halkabb szűrő: 3 dB-lel kisebb szint");
+    MeasureConfig cfg;
+    cfg.smoothingFraction = -1;
+    const auto tgt = roomTarget(cfg);
+    bool louder = false, quieter = false;
+    for (uint32_t seed = 11; seed < 15; ++seed) {
+        const BoxRoom room(seed);
+        const auto pts = measure(room, 0, 3);
+        const DetailedResult r = computeDetailedCorrection(pts, tgt, cfg);
+        CHECK(r.ok, "a számítás kész");
+        double pw[2][2] = {};   // [Részletes / Egyszerű][súlyozatlan / 200 Hz alatt −6 dB-lel kevesebb mély]
+        std::array<std::vector<double>, 2> in2, fd, fs;   // a szoba és a két szűrőfájl mért átvitele
+        for (size_t k = 0; k < 2; ++k) {
+            const IrResp d(r.ir[k], r.irRate), s(r.simpleIr[k], r.irRate);
+            double e = 0.0;
+            for (size_t i = 0; i < detailedGrid().size(); ++i) {
+                const double f = detailedGrid()[i];
+                e = std::max(e, std::abs(s.db(f) - r.simplePreampDb - r.simple[k][i]));
+                double in = 0.0;
+                for (const auto& q : pts) in += std::pow(10.0, q.ch[k].db[i] / 10.0);
+                in2[k].push_back(in);
+                fd[k].push_back(d.db(f));
+                fs[k].push_back(s.db(f));
+                if (f < 40.0 || f > 16000.0) continue;
+                for (int j = 0; j < 2; ++j) {
+                    const double w = in * (j && f < 200.0 ? 0.25 : 1.0);
+                    pw[0][j] += w * std::pow(10.0, d.db(f) / 10.0);
+                    pw[1][j] += w * std::pow(10.0, s.db(f) / 10.0);
+                }
+            }
+            CHECK(e < 0.1 && s.maxDb() <= 0.0 && d.maxDb() <= 0.0, "az Egyszerű IR-je a javaslat görbéje (%.3f dB), és egyik sem emel 0 dB fölé", e);
+        }
+        const double a = 10.0 * std::log10(pw[0][0] / pw[1][0]), b = 10.0 * std::log10(pw[0][1] / pw[1][1]);
+        std::printf("   -> %u. szoba: igazítás %+.2f dB; utána a Részletes rózsaszín zajon %+.2f, kevesebb mélynél %+.2f dB-lel tér el\n", seed, r.levelMatchDb, a, b);
+        // A szabványos hangosság-súlyozással egyforma; más színképnél az eltérés elkerülhetetlen, de kicsi
+        const double kDiff = detailedLevelDb(in2, fd) - detailedLevelDb(in2, fs);
+        CHECK(std::abs(kDiff) < 0.05, "a két szűrőfájl becsült hangossága egyforma (%.3f dB)", kDiff);
+        CHECK(std::abs(a) < 1.0 && std::abs(b) < 0.5, "más színképnél is közel egyforma a szintjük");
+        louder = louder || r.levelMatchDb > 0.1;
+        quieter = quieter || r.levelMatchDb < -0.1;
+        double top = 0.0, simpleTop = 0.0;
+        for (size_t k = 0; k < 2; ++k) {
+            for (double v : r.curve[k].db) top = std::max(top, v);
+            for (double v : r.simple[k]) simpleTop = std::max(simpleTop, v);
+        }
+        // Mindig a hangosabb lesz halkabb: a másiknak csak a szinttartaléka van
+        CHECK(std::abs(std::max(r.preampDb + top, r.simplePreampDb + simpleTop) + 0.1) < 1e-9, "csak az egyik szűrő halkul (%.2f és %.2f dB)", r.preampDb, r.simplePreampDb);
+    }
+    CHECK(louder || quieter, "a szintigazításnak van dolga");
 }
 
 static void irRates() {
@@ -589,6 +646,7 @@ static void all() {
     guards();
     plainAverage();
     irAccuracy();
+    listeningPair();
     irRates();
     leaveOneOut();
     adviceRules();

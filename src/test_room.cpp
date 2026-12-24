@@ -16,6 +16,7 @@
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
 #include "room/bass_joint_json.hpp"
+#include "room/detailed_json.hpp"
 #include "room/alignment_analysis.hpp"
 #include "ee_dsp.hpp"
 #include "multi_output.hpp"
@@ -7408,6 +7409,16 @@ static void testK30PhoneViewOnly() {
         CHECK(jsonArr(r, "measured_dbs").size() == jsonArr(r, "freqs").size() && jsonArr(r, "measured_left_dbs").size() > 100, "K30 %s: a görbék megvannak", what);
         CHECK(!std::isnan(jsonNum(r, "lr_delay_ms")), "K30 %s: a bal–jobb késés megmarad", what);
         CHECK(sess->bassPairInputs({}).empty(), "K30 %s: nincs bemenet a basszus-javaslathoz", what);
+        // Részletes korrekció: a válasz megmondja, miért nincs, és szűrő sem készül
+        MeasurementSession::DetailedInput in;
+        DetailedIrs irs;
+        std::string e;
+        int bad = 0;
+        CHECK(sess->detailedInput({}, cfg, in, e, bad), "K30 %s: a kérés érvényes (%s)", what, e.c_str());
+        const std::string d = runDetailedJob(in, 0, "", "", nullptr, irs);
+        CHECK(has(d, "\"verdict\":[\"none\",\"phone_mic\"]") && has(d, "\"freqs\":[]") && has(d, "\"filter_left_dbs\":[]") && has(d, "\"loo_points\":[]") &&
+                  has(d, "\"gain_cost_db\":null") && irs.detailed[0].empty() && irs.simple[0].empty(),
+              "K30 %s: nincs részletes korrekció (%.300s)", what, d.c_str());
     };
 
     // Helyi sorozat: van javaslat
@@ -9356,6 +9367,7 @@ static void testHumGuardSession() {
     cfg.durationSec = 1.0f;
     cfg.channel = "both";
     cfg.targetType = "flat";
+    cfg.keepIr = true;   // a Részletes korrekció bemenete
     std::string err;
     auto has = [](const std::string& j, const char* t) { return j.find(t) != std::string::npos; };
     auto clear = [&] { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
@@ -9401,7 +9413,40 @@ static void testHumGuardSession() {
         CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f) > 4.0f, "%s: az 50 Hz-es módust javítja (%.1f dB)", what, eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f));
     };
 
-    isFree(measure(0.0, false), "brumm nélkül");
+    // Részletes korrekció ugyanebből az állapotból: az Egyszerű görbéje a kiírt javaslaté, a védett sáv is ugyanaz
+    auto sameSimple = [&](const std::string& r, const char* what, bool humPresent) {
+        MeasurementSession::DetailedInput in;
+        DetailedIrs irs;
+        std::string e;
+        int bad = 0;
+        CHECK(s->detailedInput({}, cfg, in, e, bad), "%s: a Részletes bemenete (%s)", what, e.c_str());
+        const std::string d = runDetailedJob(in, 0, "both", "", nullptr, irs);
+        const auto f = jsonArr(d, "freqs");
+        CHECK(f.size() == detailedGrid().size() && !irs.detailed[1].empty() && !irs.simple[1].empty(), "%s: van részletes korrekció", what);
+        double worst = 0.0;
+        for (const char* side : { "left", "right" }) {
+            const auto c = jsonArr(d, std::string("simple_") + side + "_dbs");
+            const auto bs = jsonBandArr(r, std::string("bands_") + side);
+            for (size_t i = 0; i < f.size(); ++i) worst = std::max(worst, std::fabs(c[i] - static_cast<double>(evalBandsAt(bs, static_cast<float>(f[i])))));
+        }
+        CHECK(worst < 0.1, "%s: az összevetés Egyszerűje a program javaslata (legnagyobb eltérés %.3f dB)", what, worst);
+        CHECK(in.guard.empty() != humPresent, "%s: %zu védett sáv (50 Hz és esetleg a felharmonikusai)", what, in.guard.size());
+        if (!humPresent) { CHECK(has(d, "\"guard_zones\":[]"), "%s: üres guard_zones", what); return; }
+        const GuardBand z = zoneOf(r);
+        CHECK(std::floor(in.guard[0].loHz) == z.loHz && std::ceil(in.guard[0].hiHz) == z.hiHz && jsonNum(d, "line_hz") == 50.0 &&
+                  std::fabs(jsonNum(d, "lo_hz") - in.guard[0].loHz) < 0.06 && std::fabs(jsonNum(d, "hi_hz") - in.guard[0].hiHz) < 0.06,
+              "%s: a guard_zones a kiírt sáv (%.1f–%.1f Hz)", what, in.guard[0].loHz, in.guard[0].hiHz);
+        const auto c = jsonArr(d, "filter_left_dbs");
+        double lo = 1e9, hi = -1e9;
+        for (size_t i = 0; i < f.size(); ++i)
+            if (f[i] > in.guard[0].loHz * 1.05 && f[i] < in.guard[0].hiHz / 1.05) { lo = std::min(lo, c[i]); hi = std::max(hi, c[i]); }
+        CHECK(hi - lo < 0.3 && lo > -4.0, "%s: a Részletes a sávban nem követi a brummot (%.2f … %.2f dB)", what, lo, hi);
+        std::printf("   -> %s: az Egyszerű eltérése a javaslattól %.3f dB; a Részletes a védett sávban %.2f … %.2f dB\n", what, worst, lo, hi);
+    };
+
+    const std::string clean = measure(0.0, false);
+    isFree(clean, "brumm nélkül");
+    sameSimple(clean, "brumm nélkül", false);
     isFree(measure(0.0008, false), "elhanyagolható brumm");
     // A határ közelében a hatás a brumm fázisától függ, de a kiírt hatás és a védelem mindig egybevág
     for (const double amp : { 0.0032, 0.0042 }) {
@@ -9424,16 +9469,21 @@ static void testHumGuardSession() {
     const std::string mixed = measure(0.0, true);
     CHECK(!has(mixed, "\"hum_hz\"") && jsonNum(mixed, "point_count") == 2.0, "a legutóbbi mérésben nincs brumm");
     isGuarded(mixed, "vegyes sorozat");
+    sameSimple(mixed, "vegyes sorozat", true);
 
     // Szélesebb simítás: szélesebb sáv
     cfg.smoothingFraction = 3;
-    const GuardBand z3 = isGuarded(recompute(), "1/3 oktávos simítás");
+    const std::string wide = recompute();
+    const GuardBand z3 = isGuarded(wide, "1/3 oktávos simítás");
+    sameSimple(wide, "1/3 oktávos simítás", true);
     CHECK(z3.loHz < z.loHz && z3.hiHz > z.hiHz, "1/3 oktávnál a sáv szélesebb (%.0f–%.0f Hz)", z3.loHz, z3.hiHz);
     cfg.smoothingFraction = 6;
 
     // Hangzást megőrző cél: a brumm a célba sem kerül
     cfg.targetType = "room_preserve";
-    CHECK(has(recompute(), "nem javítottunk: ott"), "megőrző célnál is véd");
+    const std::string kept = recompute();
+    CHECK(has(kept, "nem javítottunk: ott"), "megőrző célnál is véd");
+    sameSimple(kept, "megőrző cél", true);
     cfg.targetType = "flat";
 
     // Finomító kör brummmentes ellenőrzéssel: a korrekció nélküli pontok brummja akkor is véd

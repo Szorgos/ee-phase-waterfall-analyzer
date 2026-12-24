@@ -52,6 +52,7 @@
 #include "version_check.hpp"
 #include "multi_output_config.hpp"
 #include "room/bass_joint_json.hpp"
+#include "room/detailed_json.hpp"
 #include "room/measurement_session.hpp"
 #include "room/mic_cal_store.hpp"
 #include "room/room_analysis.hpp"
@@ -837,6 +838,7 @@ private:
         clock::time_point lastSpectrum{};
         clock::time_point lastOpenUrl{};
         uint64_t spectrumSeq = 0;
+        std::shared_ptr<const aqulify::room::DetailedIrs> detailedIrs;   // a kliensnek utoljára elküldött Részletes korrekció szűrői
         bool dead = false;
         const char* why = "";
         // A túloldal bontott (vagy a kapcsolat megszakadt): küldeni már nem lehet, de a megérkezett üzenetei még
@@ -4157,6 +4159,8 @@ public:
             // Basszus-összhang L4: start_measurement "channel": "sum" (csak "verify": true mellett). A régebbi motor
             // a "sum"-ot "both"-ként mérné, ezért a felület csak ennél küldi.
             caps += ",\"measure_sum\"";
+            // Részletes korrekció: analysis_request "detailed_correction", measurement_ir_save "variant": "detailed" / "simple"
+            caps += ",\"room_detailed\"";
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             if (measure_->persists()) caps += ",\"measurement_persist\"";   // N8: a mérések újraindítás után is megmaradnak
@@ -4629,6 +4633,7 @@ private:
         for (const auto& r : ready) {
             for (auto& c : clients_) {
                 if (c->sock == r.sock && !c->dead) {
+                    if (r.detailed) c->detailedIrs = r.detailed;
                     queueText(*c, r.json);
                 }
             }
@@ -4666,6 +4671,7 @@ private:
     struct AsyncPairResult {
         net::socket_t sock;
         std::string json;
+        std::shared_ptr<const aqulify::room::DetailedIrs> detailed{};   // a Részletes korrekció válaszához tartozó szűrők
     };
     std::mutex asyncPairMtx_;
     std::vector<AsyncPairResult> asyncPairResults_;   // egy kliensnek szóló, háttérben kész JSON (párosítás, R1-elemzés)
@@ -4798,6 +4804,9 @@ private:
         std::string irName;
         // Basszus-összhang L2 ("bass_joint"): a páros-számítás és az optimalizálás bemenete (nem üres: ez a feladat)
         std::shared_ptr<aqulify::room::BassJointJob> bass;
+        // Részletes korrekció ("detailed_correction"): a bemenet (nem üres: ez a feladat) és a kész szűrők
+        std::shared_ptr<aqulify::room::MeasurementSession::DetailedInput> detailed;
+        std::shared_ptr<aqulify::room::DetailedIrs> detailedIrs;
     };
     /** A munkaszálon elkészült minimálfázisú IR, amit a híd szála ment el vagy küld el a kérőnek. */
     struct MinPhaseIrDone {
@@ -5002,9 +5011,14 @@ private:
         // R3a: "variant": "min_phase" – a megtartott IR minimálfázisú változata (csak mentésnél és letöltésnél)
         const std::string variant = msg.get("variant") ? msg.get("variant")->stringOr("") : "";
         const bool minPhase = variant == "min_phase";
-        auto fail = [&](const char* code) { sendText(measurementIrErrorJson(step, code, pointId, ch, minPhase)); };
+        // Részletes korrekció: "variant": "detailed" | "simple" – a kliens utolsó detailed_correction válaszának szűrője
+        const bool detailed = type == "measurement_ir_save" && (variant == "detailed" || variant == "simple");
+        auto fail = [&](const char* code) {
+            sendText(measurementIrErrorJson(step, code, pointId, ch, minPhase || detailed ? variant : std::string()));
+        };
         if (remote && !curIsAdmin()) { fail("UNAUTHORIZED"); return; }
         if (!measure_) { fail("NOT_IMPLEMENTED"); return; }
+        if (detailed) { saveDetailedIr(msg, pointId, ch, variant); return; }
         if (!variant.empty() && (!minPhase || type == "measurement_response_get")) { fail("INVALID_PARAMS"); return; }
         if (ch != "left" && ch != "right" && ch != "mono") { fail("IR_NOT_FOUND"); return; }
         if (type == "measurement_response_get") {
@@ -5022,15 +5036,7 @@ private:
         // A soros (Bluetooth) kliens csak szöveget kaphat
         if (type == "measurement_ir_get" && cur_ && cur_->line) { fail("IR_BINARY_UNSUPPORTED"); return; }
         if (type == "measurement_ir_save" && (!cb_.loadLibraryIr || !cb_.saveLibraryIr)) { fail("NOT_IMPLEMENTED"); return; }
-        // A nevet a felület adja (fordítva); vezérlőkarakter nélkül, legfeljebb 120 bájt, UTF-8 karakterhatáron vágva
-        std::string name;
-        for (unsigned char c : (msg.get("name") ? msg.get("name")->stringOr("") : std::string()))
-            if (c >= 0x20 && c != 0x7f) name.push_back(static_cast<char>(c));
-        if (name.size() > 120) {
-            size_t cut = 120;
-            while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;
-            name.resize(cut);
-        }
+        const std::string name = measuredIrName(msg);
 
         if (minPhase) {
             // A minimálfázisú IR számolása (több nagy FFT) az elemző munkaszálon fut; a mentést / küldést utána a híd
@@ -5063,24 +5069,58 @@ private:
             return;
         }
         ir.name = name.empty() ? "aqmeas-" + std::to_string(pointId) + "-" + ch : name;
-        sendText(storeMeasuredIrJson(ir, pointId, ch, false));
+        sendText(storeMeasuredIrJson(ir, pointId, ch, ""));
     }
 
-    /** measurement_error egy IR-műveletre (R0; R3a-ban "variant": "min_phase"-zel, ha az volt a kérés). */
+    /** A mentett IR neve: a felület adja (fordítva); vezérlőkarakter nélkül, legfeljebb 120 bájt, UTF-8 karakterhatáron vágva. */
+    static std::string measuredIrName(const json::Value& msg) {
+        std::string name;
+        for (unsigned char c : (msg.get("name") ? msg.get("name")->stringOr("") : std::string()))
+            if (c >= 0x20 && c != 0x7f) name.push_back(static_cast<char>(c));
+        if (name.size() > 120) {
+            size_t cut = 120;
+            while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;
+            name.resize(cut);
+        }
+        return name;
+    }
+
+    /**
+     * Részletes korrekció: a kliens utolsó "detailed_correction" válaszához tartozó szűrő mentése (sztereó IR). Pontosan
+     * az kerül a tárba, amit a kliens lát: új számítás nincs. Hiba: IR_NOT_FOUND (nincs ilyen válasz: előbb kérni
+     * kell), NOT_ENOUGH_POINTS (a "detailed" ennyi pontból nem választható).
+     */
+    void saveDetailedIr(const json::Value& msg, int pointId, const std::string& ch, const std::string& variant) {
+        auto fail = [&](const char* code) { sendText(measurementIrErrorJson("ir_save", code, pointId, ch, variant)); };
+        if (!cb_.loadLibraryIr || !cb_.saveLibraryIr) { fail("NOT_IMPLEMENTED"); return; }
+        const auto irs = cur_ ? cur_->detailedIrs : nullptr;
+        if (!irs || irs->simple[0].empty()) { fail("IR_NOT_FOUND"); return; }
+        if (variant == "detailed" && !irs->enoughPoints) { fail("NOT_ENOUGH_POINTS"); return; }
+        const auto& src = variant == "detailed" ? irs->detailed : irs->simple;
+        IrData ir;
+        ir.sampleRate = irs->rate;
+        ir.left = src[0];
+        ir.right = src[1];
+        ir.name = measuredIrName(msg);
+        if (ir.name.empty()) ir.name = "aqmeas-" + variant;
+        sendText(storeMeasuredIrJson(ir, pointId, "both", variant));
+    }
+
+    /** measurement_error egy IR-műveletre (R0; a "variant" mezővel, ha a kérésben ismert változat volt). */
     static std::string measurementIrErrorJson(const std::string& step, const char* code, int pointId,
-                                              const std::string& ch, bool minPhase) {
+                                              const std::string& ch, const std::string& variant) {
         return "{\"type\":\"measurement_error\",\"step_id\":\"" + step + "\",\"error\":\"" + code +
                "\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + media::jsonEscape(ch) + "\"" +
-               (minPhase ? ",\"variant\":\"min_phase\"" : "") + ",\"message\":\"\"}";
+               (variant.empty() ? "" : ",\"variant\":\"" + variant + "\"") + ",\"message\":\"\"}";
     }
 
     /** IR mentése a konvolver tárába felülírás nélkül; a válasz (measurement_ir_saved vagy measurement_error) JSON-ja. */
-    std::string storeMeasuredIrJson(const IrData& ir, int pointId, const std::string& ch, bool minPhase) {
+    std::string storeMeasuredIrJson(const IrData& ir, int pointId, const std::string& ch, const std::string& variant) {
         bool wrote = false;
         const std::string id = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
-        if (id.empty()) return measurementIrErrorJson("ir_save", "IR_STORE_FAILED", pointId, ch, minPhase);
+        if (id.empty()) return measurementIrErrorJson("ir_save", "IR_STORE_FAILED", pointId, ch, variant);
         return "{\"type\":\"measurement_ir_saved\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + ch +
-               "\"" + (minPhase ? ",\"variant\":\"min_phase\"" : "") + ",\"id\":\"" + id + "\",\"sr\":" +
+               "\"" + (variant.empty() ? "" : ",\"variant\":\"" + variant + "\"") + ",\"id\":\"" + id + "\",\"sr\":" +
                std::to_string(ir.sampleRate) + ",\"frames\":" + std::to_string(ir.frames()) +
                ",\"existed\":" + (wrote ? "false" : "true") + "}";
     }
@@ -5112,7 +5152,7 @@ private:
                 if (c->sock == d.sock && !c->dead) target = c.get();
             if (!target) continue;
             if (d.ir.empty()) {
-                queueText(*target, measurementIrErrorJson(d.op, "ANALYSIS_FAILED", d.pointId, d.channel, true));
+                queueText(*target, measurementIrErrorJson(d.op, "ANALYSIS_FAILED", d.pointId, d.channel, "min_phase"));
                 continue;
             }
             IrData ir;
@@ -5123,7 +5163,7 @@ private:
                 queueFrame(*target, 0x2, encodeIrMessage(ir));
             } else {
                 ir.name = d.name.empty() ? "aqmeas-" + std::to_string(d.pointId) + "-" + d.channel + "-minphase" : d.name;
-                queueText(*target, storeMeasuredIrJson(ir, d.pointId, d.channel, true));
+                queueText(*target, storeMeasuredIrJson(ir, d.pointId, d.channel, "min_phase"));
             }
         }
     }
@@ -5162,6 +5202,7 @@ private:
         if (kind.empty()) { fail("INVALID_KIND"); return; }
         if (!measure_ || !cur_) { fail("NOT_IMPLEMENTED"); return; }
         if (kind == "bass_joint") { handleBassJointRequest(msg, pointId, ch, req, step); return; }
+        if (kind == "detailed_correction") { handleDetailedRequest(msg, pointId, ch, req, step); return; }
         if (ch != "left" && ch != "right" && ch != "mono") { fail("IR_NOT_FOUND"); return; }
 
         AnalysisJob job;
@@ -5326,6 +5367,45 @@ private:
         if (!enqueueAnalysisJob(std::move(aj))) fail("BUSY");
     }
 
+    /**
+     * Részletes korrekció: "analysis_request" kind "detailed_correction" {point_ids?} → "analysis_result" "detailed"
+     * objektummal (room/detailed_json.hpp). A cél, a simítás és a kalibráció a legutóbbi mérésé. A híd szála csak
+     * ellenőriz és másol. Hiba (measurement_error, step_id "analysis_detailed_correction"): INVALID_PARAMS (rossz
+     * point_ids), NO_POINTS | BAD_POINT (point_id: a hibás pont) | IR_NOT_FOUND (MeasurementSession::detailedInput),
+     * BUSY, ANALYSIS_FAILED.
+     */
+    void handleDetailedRequest(const json::Value& msg, int pointId, const std::string& ch, const std::string& req,
+                               const std::string& step) {
+        const std::string kind = "detailed_correction";
+        auto fail = [&](const char* code, int id) { sendText(analysisErrorJson(step, code, id, ch, kind, req)); };
+        std::vector<int> ids;
+        if (const json::Value* pids = msg.get("point_ids")) {
+            if (pids->type != json::Value::Type::Array) { fail("INVALID_PARAMS", pointId); return; }
+            for (const auto& e : pids->arr) {
+                if (e.type != json::Value::Type::Number || !std::isfinite(e.num) || e.num < 1.0 || e.num > 1e9) {
+                    fail("INVALID_PARAMS", pointId);
+                    return;
+                }
+                ids.push_back(static_cast<int>(e.num));
+            }
+        }
+        AnalysisJob job;
+        job.detailed = std::make_shared<aqulify::room::MeasurementSession::DetailedInput>();
+        std::string err;
+        int bad = 0;
+        if (!measure_->detailedInput(ids, lastMeasureConfig_, *job.detailed, err, bad)) {
+            fail(err.c_str(), bad ? bad : pointId);
+            return;
+        }
+        job.sock = cur_->sock;
+        job.pointId = pointId;
+        job.channel = ch;
+        job.req = req;
+        job.step = step;
+        job.rq.kind = kind;
+        if (!enqueueAnalysisJob(std::move(job))) fail("BUSY", pointId);
+    }
+
 public:
     /**
      * Csak a tesztekhez (test_core): ha > 0, az elemző munkaszál a következő feladat számítása előtt kivételt dob (és
@@ -5364,6 +5444,14 @@ private:
             if (res.empty())
                 res = analysisErrorJson(job.step, code.empty() ? "ANALYSIS_FAILED" : code.c_str(),
                                         badId ? badId : job.pointId, job.channel, job.rq.kind, job.req);
+            return res;
+        }
+        if (job.detailed) {   // Részletes korrekció
+            aqulify::room::DetailedIrs irs;
+            std::string res = aqulify::room::runDetailedJob(*job.detailed, job.pointId, job.channel, job.req,
+                                                            [this] { return !running_.load(); }, irs);
+            if (res.empty()) return analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
+            job.detailedIrs = std::make_shared<aqulify::room::DetailedIrs>(std::move(irs));
             return res;
         }
         if (!job.irOp.empty()) {   // R3a: minimálfázisú IR; a mentés / küldés a híd szálán
@@ -5462,7 +5550,7 @@ private:
             }
             if (!ok || res.empty()) continue;
             std::lock_guard<std::mutex> lk(asyncPairMtx_);
-            asyncPairResults_.push_back({ job.sock, std::move(res) });
+            asyncPairResults_.push_back({ job.sock, std::move(res), std::move(job.detailedIrs) });
         }
     }
 
