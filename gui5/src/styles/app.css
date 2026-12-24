@@ -5,6 +5,7 @@
 @import "./support.css";
 @import "./analog.css";
 @import "./pi-shell.css";
+@import "./views/settings.css";
 
 /* Tailwind v4 téma-leképezés a DESIGN.md 10. pontja szerint */
 @theme {

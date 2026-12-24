@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Disc3, FolderCog, ShieldAlert, Volume2 } from "lucide-react";
+import { FolderCog, ShieldAlert } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { Card } from "@/components/ui/Card";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { preloadStatusText } from "@/utils/preloadStatus";
+import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 
 /**
  * Az ASIO-hibakód lefordított oka (`ao.asioErr_<kód>`); ismeretlen kódnál általános
@@ -68,19 +68,23 @@ export function PlayerTab({
   const playerDisabled = readOnly || noPlayer;
   const asioPath = lastStatus?.path?.asio;
   const preloadText = preloadStatusText(lang, lastStatus?.preload);
+  const hasDop = caps.exclusive === true && caps.dop === true;
+  const rgPreamp = opts.rgPreamp ?? 0;
 
   return (
-    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-player">
-      {/* Beépített lejátszó: ReplayGain, preload, terhelés-tanácsadó, Zenei mappák (4b #14) */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Volume2 size={15} className="text-accent" aria-hidden="true" />
-            <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ao.playerTitle")}</h2>
+    <div className="aq-set-page" data-testid="settings-tab-player">
+      {/* Beépített lejátszó: zenei mappák, ReplayGain, kizárólagos mód */}
+      <SetCard title={t("ao.playerTitle")}>
+        {noPlayer && (
+          <div className="aq-set-note" data-testid="ao-player-unavailable">
+            {t("ao.noPlayerHint")}
           </div>
+        )}
+
+        <SetRow label={t("lib.roots")} hint={t("set.rootsHint")}>
           <button
             type="button"
-            className="aq-btn h-[28px] text-[12px]"
+            className="aq-btn"
             disabled={readOnly}
             aria-disabled={readOnly || undefined}
             onClick={() => openModal("libraryRoots")}
@@ -90,234 +94,211 @@ export function PlayerTab({
             <FolderCog size={13} aria-hidden="true" />
             <span>{t("lib.roots")}</span>
           </button>
-        </div>
+        </SetRow>
 
-        {noPlayer && (
-          <div className="text-[11px] text-ink-muted" data-testid="ao-player-unavailable">
-            {t("ao.noPlayerHint")}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ao.replayGain")}</span>
-            <select
-              className="aq-select w-full"
-              disabled={playerDisabled}
-              value={opts.replayGain ?? "off"}
-              onChange={(e) =>
-                updateAudioOpts({
-                  replayGain: e.target.value as "off" | "track" | "album",
-                })
-              }
-              data-testid="ao-rg-select"
-            >
-              <option value="off">{t("ao.rgOff")}</option>
-              <option value="track">{t("ao.rgTrack")}</option>
-              <option value="album">{t("ao.rgAlbum")}</option>
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <div className="flex items-center justify-between">
-              <span className="text-ink-muted">{t("ao.rgPreamp")}</span>
-              <span className="font-mono text-ink tabular-nums">
-                {(opts.rgPreamp ?? 0) > 0 ? `+${opts.rgPreamp}` : opts.rgPreamp ?? 0} dB
-              </span>
-            </div>
-            <input
-              type="range"
-              className="aq-range"
-              min={-15}
-              max={15}
-              step={0.5}
-              disabled={playerDisabled || opts.replayGain === "off"}
-              value={opts.rgPreamp ?? 0}
-              onChange={(e) => updateAudioOpts({ rgPreamp: Number(e.target.value) })}
-              data-testid="ao-rg-preamp"
-            />
-          </label>
-        </div>
-
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            disabled={playerDisabled || opts.replayGain === "off"}
-            checked={opts.rgClip !== false}
-            onChange={(e) => updateAudioOpts({ rgClip: e.target.checked })}
-            data-testid="ao-rg-clip"
-          />
-          <span>{t("ao.rgClip")}</span>
-        </label>
-
-        <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-border">
-          <input
-            type="checkbox"
-            className="mt-0.5"
+        <SetRow as="label" label={t("ao.replayGain")}>
+          <select
+            className="aq-select"
             disabled={playerDisabled}
-            checked={Boolean(opts.preload)}
-            onChange={(e) => updateAudioOpts({ preload: e.target.checked })}
-            data-testid="ao-preload"
-          />
-          <div>
-            <div className="font-medium text-ink">{t("ao.preload")}</div>
-            <div className="text-[11px] text-ink-muted">{t("ao.preloadHint")}</div>
-          </div>
-        </label>
-        {preloadText && !noPlayer && (
-          <div className="ps-6 text-[11px] text-ink" data-testid="ao-preload-status">
-            {preloadText}
-          </div>
-        )}
-      </Card>
+            value={opts.replayGain ?? "off"}
+            onChange={(e) =>
+              updateAudioOpts({
+                replayGain: e.target.value as "off" | "track" | "album",
+              })
+            }
+            data-testid="ao-rg-select"
+          >
+            <option value="off">{t("ao.rgOff")}</option>
+            <option value="track">{t("ao.rgTrack")}</option>
+            <option value="album">{t("ao.rgAlbum")}</option>
+          </select>
+        </SetRow>
 
-      {/* Kizárólagos mód, ASIO és Natív DSD / DoP */}
-      {caps.exclusive === true && (
-        <Card
-          className="flex flex-col gap-3 text-[12px]"
-          data-testid="section-exclusive"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Disc3 size={15} className="text-accent" aria-hidden="true" />
-              <h3 className="m-0 text-[14px] font-semibold text-ink">{t(exclTitleKey)}</h3>
-            </div>
-            {isRemote && (
-              <span
-                className="flex items-center gap-1 text-[11px] text-warn"
-                title={t("target.remoteForbiddenTooltip")}
-              >
-                <ShieldAlert size={13} aria-hidden="true" />
-                <span>{t("target.remoteForbiddenTooltip")}</span>
-              </span>
+        {/* Kizárólagos mód és ASIO */}
+        {caps.exclusive === true && (
+          <div className="aq-set-group" data-testid="section-exclusive">
+            <SetRow
+              as="label"
+              label={t(exclTitleKey)}
+              hint={
+                <>
+                  {t(exclHintKey)}
+                  {isRemote && (
+                    <span className="aq-set-warn" title={t("target.remoteForbiddenTooltip")}>
+                      <ShieldAlert size={13} aria-hidden="true" /> {t("target.remoteForbiddenTooltip")}
+                    </span>
+                  )}
+                </>
+              }
+            >
+              <SetSwitch
+                disabled={exclDisabled}
+                checked={Boolean(opts.exclusive)}
+                onChange={(e) => updateAudioOpts({ exclusive: e.target.checked })}
+                data-testid="ao-exclusive-chk"
+              />
+            </SetRow>
+
+            {opts.exclusive && (
+              <SetRow as="label" sub label={t("ao.exclVol")} hint={t("ao.exclVolHint")}>
+                <select
+                  className="aq-select"
+                  disabled={exclDisabled}
+                  value={opts.exclHwVolume ? "hw" : "digital"}
+                  onChange={(e) => updateAudioOpts({ exclHwVolume: e.target.value === "hw" })}
+                  data-testid="ao-excl-vol"
+                >
+                  <option value="digital">{t("ao.exclVolDigital")}</option>
+                  <option value="hw">{t("ao.exclVolHw")}</option>
+                </select>
+              </SetRow>
+            )}
+
+            {/* ASIO (Windows) */}
+            {caps.asio === true && (
+              <>
+                <SetRow
+                  as="label"
+                  label={t("ao.asio")}
+                  hint={
+                    <>
+                      {asioDrivers.length === 0 ? t("ao.asioNone") : t("ao.asioHint")}
+                      {asioPath?.active && (
+                        <span className="aq-set-state aq-set-ok">
+                          {t("ao.asioOn", {
+                            driver: asioPath.driver || "ASIO",
+                            format: asioPath.format || "PCM",
+                          })}
+                        </span>
+                      )}
+                      {asioPath?.fallback && asioPath.error && (
+                        <span className="aq-set-warn">
+                          {t("ao.asioFallback", {
+                            reason: asioErrorReason(lang, asioPath.error),
+                          })}
+                        </span>
+                      )}
+                      <span className="aq-set-credit">{t("ao.asioCredit")}</span>
+                    </>
+                  }
+                >
+                  <SetSwitch
+                    disabled={exclDisabled || asioDrivers.length === 0}
+                    checked={Boolean(opts.asio)}
+                    onChange={(e) => updateAudioOpts({ asio: e.target.checked })}
+                    data-testid="ao-asio-chk"
+                  />
+                </SetRow>
+
+                {asioDrivers.length > 0 && (
+                  <SetRow as="label" sub label={t("ao.asioDriver")}>
+                    <select
+                      className="aq-select"
+                      disabled={exclDisabled}
+                      value={opts.asioDriver ?? ""}
+                      onChange={(e) => updateAudioOpts({ asioDriver: e.target.value })}
+                      data-testid="ao-asio-driver"
+                    >
+                      <option value="">{t("ao.asioFirst")}</option>
+                      {asioDrivers.map((drv) => (
+                        <option key={drv.id} value={drv.id}>
+                          {drv.name || drv.id}
+                        </option>
+                      ))}
+                    </select>
+                  </SetRow>
+                )}
+              </>
             )}
           </div>
+        )}
+      </SetCard>
 
-          <label className="flex items-start gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              disabled={exclDisabled}
-              checked={Boolean(opts.exclusive)}
-              onChange={(e) => updateAudioOpts({ exclusive: e.target.checked })}
-              data-testid="ao-exclusive-chk"
+      {/* Ritkán kell: a ReplayGain finomítása, előre másolás, natív DSD */}
+      <div className="aq-card aq-set-card">
+        <SetMore count={hasDop ? 4 : 3}>
+          <SetRow as="label" label={t("ao.rgPreamp")}>
+            <span className="aq-set-slider">
+              <input
+                type="range"
+                className="aq-range"
+                min={-15}
+                max={15}
+                step={0.5}
+                disabled={playerDisabled || opts.replayGain === "off"}
+                value={rgPreamp}
+                onChange={(e) => updateAudioOpts({ rgPreamp: Number(e.target.value) })}
+                data-testid="ao-rg-preamp"
+              />
+              <b>{rgPreamp > 0 ? `+${rgPreamp}` : rgPreamp} dB</b>
+            </span>
+          </SetRow>
+
+          <SetRow as="label" label={t("ao.rgClip")}>
+            <SetSwitch
+              disabled={playerDisabled || opts.replayGain === "off"}
+              checked={opts.rgClip !== false}
+              onChange={(e) => updateAudioOpts({ rgClip: e.target.checked })}
+              data-testid="ao-rg-clip"
             />
-            <div>
-              <div className="font-medium text-ink">{t(exclTitleKey)}</div>
-              <div className="text-[11px] text-ink-muted">{t(exclHintKey)}</div>
-            </div>
-          </label>
+          </SetRow>
 
-          {opts.exclusive && (
-            <label className="flex flex-col gap-1 max-w-sm ps-6">
-              <span className="text-ink-muted">{t("ao.exclVol")}</span>
-              <select
-                className="aq-select w-full"
-                disabled={exclDisabled}
-                value={opts.exclHwVolume ? "hw" : "digital"}
-                onChange={(e) => updateAudioOpts({ exclHwVolume: e.target.value === "hw" })}
-                data-testid="ao-excl-vol"
-              >
-                <option value="digital">{t("ao.exclVolDigital")}</option>
-                <option value="hw">{t("ao.exclVolHw")}</option>
-              </select>
-              <span className="text-[11px] text-ink-muted">{t("ao.exclVolHint")}</span>
-            </label>
-          )}
-
-          {/* ASIO (Windows) */}
-          {caps.asio === true && (
-            <div className="flex flex-col gap-2 pt-2 border-t border-border">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  disabled={exclDisabled || asioDrivers.length === 0}
-                  checked={Boolean(opts.asio)}
-                  onChange={(e) => updateAudioOpts({ asio: e.target.checked })}
-                  data-testid="ao-asio-chk"
-                />
-                <div>
-                  <div className="font-medium text-ink">{t("ao.asio")}</div>
-                  <div className="text-[11px] text-ink-muted">
-                    {asioDrivers.length === 0 ? t("ao.asioNone") : t("ao.asioHint")}
-                  </div>
-                </div>
-              </label>
-
-              {asioDrivers.length > 0 && (
-                <label className="flex flex-col gap-1 max-w-sm ps-6">
-                  <span className="text-ink-muted">{t("ao.asioDriver")}</span>
-                  <select
-                    className="aq-select w-full"
-                    disabled={exclDisabled}
-                    value={opts.asioDriver ?? ""}
-                    onChange={(e) => updateAudioOpts({ asioDriver: e.target.value })}
-                    data-testid="ao-asio-driver"
-                  >
-                    <option value="">{t("ao.asioFirst")}</option>
-                    {asioDrivers.map((drv) => (
-                      <option key={drv.id} value={drv.id}>
-                        {drv.name || drv.id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {asioPath?.active && (
-                <div className="ps-6 font-mono text-[11px] text-ok">
-                  {t("ao.asioOn", {
-                    driver: asioPath.driver || "ASIO",
-                    format: asioPath.format || "PCM",
-                  })}
-                </div>
-              )}
-              {asioPath?.fallback && asioPath.error && (
-                <div className="ps-6 text-[11px] text-warn">
-                  {t("ao.asioFallback", {
-                    reason: asioErrorReason(lang, asioPath.error),
-                  })}
-                </div>
-              )}
-              <div className="ps-6 text-[10px] text-ink-subtle">{t("ao.asioCredit")}</div>
-            </div>
-          )}
+          <SetRow
+            as="label"
+            label={t("ao.preload")}
+            hint={
+              <>
+                {t("ao.preloadHint")}
+                {preloadText && !noPlayer && (
+                  <span className="aq-set-state" data-testid="ao-preload-status">
+                    {preloadText}
+                  </span>
+                )}
+              </>
+            }
+          >
+            <SetSwitch
+              disabled={playerDisabled}
+              checked={Boolean(opts.preload)}
+              onChange={(e) => updateAudioOpts({ preload: e.target.checked })}
+              data-testid="ao-preload"
+            />
+          </SetRow>
 
           {/* Natív DSD / DoP (R12 ConfirmDialog bekapcsoláskor) */}
-          {caps.dop === true && (
-            <div className="flex flex-col gap-1.5 pt-2 border-t border-border">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  disabled={exclDisabled || !dopAllowed}
-                  // Kizárólagos mód nélkül a DoP nem hat (a motor exclusive && dsdDop szerint kapuz): üresen látszik,
-                  // a mentett érték nem változik, és kizárólagos módban visszajön
-                  checked={dopAllowed && Boolean(opts.dsdDop)}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setDopConfirmOpen(true);
-                    } else {
-                      updateAudioOpts({ dsdDop: false });
-                    }
-                  }}
-                  data-testid="ao-dsd-dop-chk"
-                />
-                <div>
-                  <div className="font-medium text-ink">{t("ao.dsdDop")}</div>
-                  <div className="text-[11px] text-ink-muted">{t("ao.dsdDopHint")}</div>
+          {hasDop && (
+            <SetRow
+              as="label"
+              label={t("ao.dsdDop")}
+              hint={
+                <>
+                  {t("ao.dsdDopHint")}
                   {!dopAllowed && (
-                    <div className="text-[11px] text-ink-muted" data-testid="ao-dsd-dop-needs-exclusive">
+                    <span className="aq-set-state" data-testid="ao-dsd-dop-needs-exclusive">
                       {t("ao.dsdDopNeedsExclusive")}
-                    </div>
+                    </span>
                   )}
-                </div>
-              </label>
-            </div>
+                </>
+              }
+            >
+              <SetSwitch
+                disabled={exclDisabled || !dopAllowed}
+                // Kizárólagos mód nélkül a DoP nem hat (a motor exclusive && dsdDop szerint kapuz): üresen látszik,
+                // a mentett érték nem változik, és kizárólagos módban visszajön
+                checked={dopAllowed && Boolean(opts.dsdDop)}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setDopConfirmOpen(true);
+                  } else {
+                    updateAudioOpts({ dsdDop: false });
+                  }
+                }}
+                data-testid="ao-dsd-dop-chk"
+              />
+            </SetRow>
           )}
-        </Card>
-      )}
+        </SetMore>
+      </div>
 
       {/* R12: DSD DoP zaj-figyelmeztetés */}
       <ConfirmDialog

@@ -297,9 +297,12 @@ describe("Beállítások / Megjelenés kártyás elrendezése és paritás (terv
     try {
       await act(async () => root.render(<GeneralTab readOnly={false} isRemote={false} />));
 
-      // Kártyás elrendezés (.aq-card)
+      // Kártyás elrendezés (.aq-card) az elfogadott terv szerint: Megjelenés, Frissítések, Hibajelentés, és a ritkán
+      // kellő sorok kártyája; a beállítások a kártyákon sorokban állnak
       expect(q("settings-appearance-grid")).not.toBeNull();
-      expect(container.querySelectorAll(".aq-card").length).toBeGreaterThanOrEqual(8);
+      expect(q("settings-appearance-grid")!.classList.contains("aq-card")).toBe(true);
+      expect(container.querySelectorAll(".aq-card").length).toBe(4);
+      expect(container.querySelectorAll(".aq-card .aq-set-row").length).toBeGreaterThanOrEqual(16);
 
       for (const id of [
         "settings-theme-select",

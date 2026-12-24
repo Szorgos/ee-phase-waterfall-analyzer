@@ -79,8 +79,10 @@ describe("V3 kis javítókör – három felületi hiba és translate-visszaesé
     const checkCard = (expectedHeading: string, expectedLabel: string) => {
       const sel = container.querySelector<HTMLSelectElement>('[data-testid="settings-restore-mode"]')!;
       expect(sel).not.toBeNull();
-      const card = sel.closest(".aq-card")!;
-      const heading = card.querySelector("h3")!.textContent!.trim();
+      // Az elfogadott terv szerint a beállítás sora egy címes csoportban áll (a kártyán belül)
+      const card = sel.closest(".aq-set-group")!;
+      expect(card.closest(".aq-card")).not.toBeNull();
+      const heading = card.querySelector(":scope > h3")!.textContent!.trim();
       const fieldLabel = sel.closest("label")!.querySelector("span")!.textContent!.trim();
       expect(heading).toBe(expectedHeading);
       expect(fieldLabel).toBe(expectedLabel);

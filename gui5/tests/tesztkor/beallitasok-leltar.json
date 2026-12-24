@@ -45,6 +45,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "settings-more": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a ritkán kellő sorokat nyitja és csukja (További beállítások)"
   }
  },
  "Beállítások – output": {
@@ -106,6 +116,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "settings-more": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a ritkán kellő sorokat nyitja és csukja (További beállítások)"
   }
  },
  "Beállítások – player": {
@@ -154,6 +174,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "settings-more": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a ritkán kellő sorokat nyitja és csukja (További beállítások)"
   }
  },
  "Beállítások – rate": {
@@ -219,6 +249,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "settings-more": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a ritkán kellő sorokat nyitja és csukja (További beállítások)"
   }
  },
  "Beállítások – general": {
@@ -367,6 +407,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "settings-more": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a ritkán kellő sorokat nyitja és csukja (További beállítások)"
   }
  },
  "Beállítások – rate, haladó": {
@@ -462,6 +512,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "settings-more": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a ritkán kellő sorokat nyitja és csukja (További beállítások)"
   }
  },
  "Beállítások – output, hálózati lejátszók": {
