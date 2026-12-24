@@ -121,9 +121,22 @@ describe("Eszközsorok telefonméretben: a valódi nézetek", () => {
     expect(group!.getAttribute("role")).toBe("tablist");
   });
 
-  it("Beállítások: az 5 alfül telefonon ikonos, a feliratok megmaradnak", async () => {
+  it("Beállítások: az 5 csoport ikon nélküli lista, telefonon tördelhető, a feliratok megmaradnak", async () => {
     await renderView("settings");
-    expectIconsPhone(container.querySelector('[data-testid="settings-tablist"]'), 5);
+    const group = container.querySelector('[data-testid="settings-tablist"]');
+    expect(group, "a csoportlista megvan").not.toBeNull();
+    expect(group!.classList.contains("aq-set-nav")).toBe(true);
+    expect(group!.getAttribute("role")).toBe("tablist");
+    const buttons = [...group!.querySelectorAll(":scope > button")];
+    expect(buttons).toHaveLength(5);
+    for (const b of buttons) {
+      // a név látható szöveg (nem ikon mögé rejtett felirat), alatta az állapotsor
+      expect(b.querySelector(":scope > span")!.textContent!.trim().length).toBeGreaterThan(0);
+      expect(b.querySelector(":scope > small"), "állapotsor").not.toBeNull();
+      expect(b.querySelector(":scope > svg"), "ikon nincs").toBeNull();
+    }
+    // ikon nélküli listán az ikonos osztály a feliratot is elrejtené
+    expect(group!.classList.contains("aq-seg-phone-icons")).toBe(false);
   });
 
   it("Analóg színpad: a gépválasztó telefonon tördelhető (ikon nélküli váltó)", async () => {
@@ -153,6 +166,17 @@ describe("Eszközsorok telefonméretben: CSS-szerződés", () => {
     // szó közbeni törés nincs (csak végső esetben, a gombon belül)
     expect(phoneBlock).not.toMatch(/\.aq-seg-phone-wrap[^{]*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(phoneBlock).toMatch(/\.aq-seg-phone-wrap > button\s*\{[^}]*white-space:\s*normal/);
+  });
+
+  it("keskeny színpadon a Beállítások csoportjai sorba törnek: nincs oldalra gördülés, a név nem tűnik el", () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles/views/settings.css"), "utf8");
+    const narrow = /@container \(max-width: 760px\) \{[\s\S]*?\n\}/.exec(css)?.[0] ?? "";
+    expect(narrow.length, "a keskeny blokk megvan").toBeGreaterThan(0);
+    expect(narrow).toMatch(/\.aq-set-nav\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(narrow).not.toMatch(/overflow-x:\s*(auto|scroll)/);
+    // csak az állapotsor és a lábléc marad el, a csoport neve nem
+    expect(narrow).not.toMatch(/\.aq-set-nav > button > span[^{]*\{[^}]*display:\s*none/);
+    expect(narrow).not.toMatch(/\.aq-set-nav > button\s*\{[^}]*display:\s*none/);
   });
 
   it("a gyökéren nincs vízszintes overflow-tiltás (nem takarjuk el a tünetet)", () => {

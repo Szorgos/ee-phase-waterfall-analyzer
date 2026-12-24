@@ -1,12 +1,14 @@
-import { Network } from "lucide-react";
-import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { isControllable, streamerLabels } from "@/utils/streamers";
+import { SetRow } from "./SettingsRows";
 
-/** Beállítások → Hangkimenet: a helyi hálózaton felismert lejátszók; a vezérelhetőkre innen is át lehet váltani. */
+/**
+ * Beállítások → Hangkimenet, „Hálózat” kártya: a helyi hálózaton felismert lejátszók; a vezérelhetőkre innen is át
+ * lehet váltani. Sorokat ad vissza, a kártyát a hívó adja.
+ */
 export function StreamerList() {
   const lang = useAppStore((s) => s.lang);
   const { devices, loading, error, searched } = useSystemStore((s) => s.streamers);
@@ -27,34 +29,25 @@ export function StreamerList() {
           : "";
 
   return (
-    <Card
-      className="flex flex-col gap-3 text-[12px]"
-      data-testid="section-streamers"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Network size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ao.streamers")}</h3>
-        </div>
+    <div className="aq-set-group" data-testid="section-streamers">
+      <SetRow label={t("ao.streamers")} hint={t("streamer.help")}>
         <button
           type="button"
-          className="aq-btn h-[30px] min-w-[110px] text-[12px]"
+          className="aq-btn min-w-[110px]"
           disabled={loading}
           onClick={search}
           data-testid="btn-streamers-search"
         >
           {t("ao.streamersSearch")}
         </button>
-      </div>
+      </SetRow>
 
-      <div className="text-[11px] text-ink-muted">{t("streamer.help")}</div>
-
-      <div role="status" data-testid="streamers-status" className={status ? "text-ink-muted" : "sr-only"}>
+      <div role="status" data-testid="streamers-status" className={status ? "aq-set-note" : "sr-only"}>
         {status}
       </div>
 
       {devices.length > 0 && (
-        <ul className="m-0 p-0 list-none flex flex-col gap-2" data-testid="streamers-list">
+        <ul className="aq-set-list" data-testid="streamers-list">
           {devices.map((d) => {
             const addr = d.addrs.join(", ");
             const name = d.name || d.model || addr;
@@ -62,7 +55,7 @@ export function StreamerList() {
             return (
               <li
                 key={d.id}
-                className="rounded-sm border border-border bg-surface-0 p-2.5 flex flex-wrap items-center justify-between gap-2"
+                className="aq-set-list-item"
                 data-testid="streamer-row"
               >
                 <div className="min-w-0 flex-1 basis-48">
@@ -105,6 +98,6 @@ export function StreamerList() {
           })}
         </ul>
       )}
-    </Card>
+    </div>
   );
 }

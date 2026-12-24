@@ -1,25 +1,7 @@
 import { useState } from "react";
-import {
-  Activity,
-  Bug,
-  Download,
-  FileText,
-  Globe,
-  Image as ImageIcon,
-  LayoutPanelLeft,
-  Monitor,
-  Palette,
-  Power,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  Settings2,
-  Smartphone,
-  Tablet,
-} from "lucide-react";
+import { Bug, Download, FileText, Radio, RefreshCw, Smartphone } from "lucide-react";
 import { useReducedMotion } from "@/analog/useAnalogFeed";
 import { DisplayModeSettings, PiLayoutSettings } from "@/components/PiLayoutSettings";
-import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import {
@@ -43,6 +25,7 @@ import {
   writeUpdAuto,
 } from "@/utils/updateCheck";
 import { changeLanguageAndSync } from "@/ws/session";
+import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 
 /**
  * Beállítások → Általános fül (F-078, F-079 + Megjelenés/Nyelv/Béta):
@@ -128,129 +111,57 @@ export function GeneralTab({
   };
 
   return (
-    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-general">
-      {/* V3 4. lépés – Megjelenés kártyás (bento) elrendezés */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--gap-bento,12px)]" data-testid="settings-appearance-grid">
-        {/* Témacsalád, gombstílus és nyelv */}
-        <Card className="flex flex-col gap-3 text-[12px]">
-          <div className="flex items-center gap-2">
-            <Palette size={15} className="text-accent" aria-hidden="true" />
-            <h2 className="m-0 text-[14px] font-semibold text-ink">{t("pref.appearance")}</h2>
-          </div>
+    <div className="aq-set-page" data-testid="settings-tab-general">
+      {/* Megjelenés: téma, nyelv, grafika, az oldalsáv helye */}
+      <SetCard title={t("pref.appearance")} testId="settings-appearance-grid">
+        <SetRow as="label" label={t("ui5.themeFamily")}>
+          <select
+            id="ui5-theme-select"
+            className="aq-select"
+            value={themePref}
+            onChange={(e) => setThemePref(e.target.value as ThemePreference)}
+            data-testid="settings-theme-select"
+          >
+            <option value="system">{stripLeadingDecorativeSymbol(t("theme.system"))}</option>
+            <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupDark"))}>
+              {darkThemes.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {stripLeadingDecorativeSymbol(t(item.i18nKey))}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupLight"))}>
+              {lightThemes.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {stripLeadingDecorativeSymbol(t(item.i18nKey))}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </SetRow>
 
-          <div className="flex flex-col gap-3">
-            <label htmlFor="ui5-theme-select" className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("ui5.themeFamily")}</span>
-              <select
-                id="ui5-theme-select"
-                className="aq-select w-full"
-                value={themePref}
-                onChange={(e) => setThemePref(e.target.value as ThemePreference)}
-                data-testid="settings-theme-select"
-              >
-                <option value="system">{stripLeadingDecorativeSymbol(t("theme.system"))}</option>
-                <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupDark"))}>
-                  {darkThemes.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {stripLeadingDecorativeSymbol(t(item.i18nKey))}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupLight"))}>
-                  {lightThemes.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {stripLeadingDecorativeSymbol(t(item.i18nKey))}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </label>
-
-            <label htmlFor="ui5-btn-select" className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("pref.btnStyle")}</span>
-              <select
-                id="ui5-btn-select"
-                className="aq-select w-full"
-                value={buttonStyle}
-                onChange={(e) => setButtonStyle(e.target.value as ButtonStyle)}
-                data-testid="settings-btn-style"
-              >
-                <option value="metal">{t("pref.btnMetal")}</option>
-                <option value="flat">{t("pref.btnFlat")}</option>
-              </select>
-            </label>
-
-            <label htmlFor="ui5-lang-select" className="flex flex-col gap-1">
-              <span className="flex items-center gap-1.5 text-ink-muted">
-                <Globe size={13} aria-hidden="true" />
-                <span>{t("ui5.language")}</span>
-              </span>
-              <select
-                id="ui5-lang-select"
-                className="aq-select w-full"
-                value={lang}
-                onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
-                data-testid="settings-lang-select"
-              >
-                {LANG_LIST.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.nativeName}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </Card>
-
-        {/* Grafika és Mozgás csökkentése (R22) */}
-        <Card className="flex flex-col gap-3 text-[12px]">
-          <div className="flex items-center gap-2">
-            <Monitor size={15} className="text-accent" aria-hidden="true" />
-            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("pref.gfxAndMotion")}</h3>
-          </div>
-
-          {/* R22 – Alacsony grafika: kézi kapcsoló; a felirat a tényleges állapotot mondja (telepítői alapérték is) */}
-          <div className="flex flex-col gap-1.5" data-testid="settings-gfx">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-ink" id="settings-gfx-label">
-                {t("pref.gfx")}
-              </span>
-              <SegmentedControl<GfxMode>
-                ariaLabel={t("pref.gfx")}
-                value={gfxMode}
-                onChange={setGfxMode}
-                options={[
-                  { value: "full", label: t("pref.gfxFull"), testId: "settings-gfx-full" },
-                  { value: "low", label: t("pref.gfxLow"), testId: "settings-gfx-low" },
-                ]}
-              />
-            </div>
-            <div className="text-[11px] text-ink-muted" data-testid="settings-gfx-now">
-              {gfxSource === "installer"
-                ? t("pref.gfxNowInstaller", { mode: gfxModeName })
-                : t("pref.gfxNow", { mode: gfxModeName })}
-            </div>
-            <div className="text-[11px] text-ink-muted">{t("pref.gfxHint")}</div>
-          </div>
-
-          {/* Rendszer-beállítás: csak kiírja a tényleges prefers-reduced-motion állapotot (nem interaktív gomb) */}
-          <div className="flex flex-col gap-1 pt-2.5 border-t border-border">
-            <div className="font-medium text-ink">{t("pref.motion")}</div>
-            <div className="text-[11px] text-ink-muted" data-testid="settings-motion-now">
-              {reducedMotion ? t("pref.motionOn") : t("pref.motionOff")}
-            </div>
-            <div className="text-[11px] text-ink-muted">{t("pref.motionHint")}</div>
-          </div>
-        </Card>
+        <SetRow as="label" label={t("ui5.language")}>
+          <select
+            id="ui5-lang-select"
+            className="aq-select"
+            value={lang}
+            onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
+            data-testid="settings-lang-select"
+          >
+            {LANG_LIST.map((item) => (
+              <option key={item.code} value={item.code}>
+                {item.nativeName}
+              </option>
+            ))}
+          </select>
+        </SetRow>
 
         {/* Oldalsáv helye (V3 1b – közös beállítás minden nézetre) */}
-        <Card className="flex flex-col gap-3 text-[12px]" data-testid="settings-inspector-dock">
-          <div className="flex items-center gap-2">
-            <LayoutPanelLeft size={15} className="text-accent" aria-hidden="true" />
-            <h3 className="m-0 text-[14px] font-semibold text-ink" id="settings-inspector-dock-label">
-              {t("dock.title")}
-            </h3>
-          </div>
+        <SetRow
+          testId="settings-inspector-dock"
+          label={<span id="settings-inspector-dock-label">{t("dock.title")}</span>}
+          hint={<span data-testid="settings-inspector-dock-narrow-hint">{t("dock.narrowHint")}</span>}
+        >
           <SegmentedControl<InspectorDock>
             ariaLabel={t("dock.title")}
             value={dock}
@@ -261,163 +172,18 @@ export function GeneralTab({
               { value: "bottom", label: t("dock.bottom"), testId: "settings-inspector-dock-bottom" },
             ]}
           />
-          <div className="text-[11px] text-ink-muted" data-testid="settings-inspector-dock-narrow-hint">
-            {t("dock.narrowHint")}
-          </div>
-        </Card>
-
-        {/* Lejátszósáv-szintcsík (3c) és Online borítókeresés */}
-        <Card className="flex flex-col gap-3 text-[12px]">
-          <div className="flex items-center gap-2">
-            <Activity size={15} className="text-accent" aria-hidden="true" />
-            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("pref.playerExtras")}</h3>
-          </div>
-
-          {/* V3 3c: kompakt sztereó szintcsík a lejátszósávban (alapból ki, R5) */}
-          <label className="flex items-start gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={playerLevelMeter}
-              onChange={(e) => setPlayerLevelMeter(e.target.checked)}
-              data-testid="settings-player-level-meter"
-            />
-            <div>
-              <div className="font-medium text-ink">{t("pref.playerLevelMeter")}</div>
-              <div className="text-[11px] text-ink-muted">{t("pref.playerLevelMeterHint")}</div>
-            </div>
-          </label>
-
-          {/* Online borítókeresés (alapból KI): csak ez a felület kérdez, a motor nem */}
-          <label className="flex items-start gap-2.5 cursor-pointer pt-2.5 border-t border-border">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={coverOnline}
-              onChange={(e) => setCoverOnlineEnabled(e.target.checked)}
-              data-testid="settings-cover-online"
-            />
-            <div>
-              <div className="flex items-center gap-1.5 font-medium text-ink">
-                <ImageIcon size={13} className="text-ink-muted" aria-hidden="true" />
-                <span>{t("covsrch.toggle")}</span>
-              </div>
-              <div className="text-[11px] text-ink-muted">{t("covsrch.hint")}</div>
-            </div>
-          </label>
-        </Card>
-
-        {/* Kis kijelző (Pi) nézet: a nézet választása és az elrendezése (terv-pi-kis-kijelzo-2026-12-21) */}
-        <Card className="flex flex-col gap-3 text-[12px] md:col-span-2" data-testid="settings-pi">
-          <div className="flex items-center gap-2">
-            <Tablet size={15} className="text-accent" aria-hidden="true" />
-            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("pi.mode.title")}</h3>
-          </div>
-          <DisplayModeSettings />
-          <div className="pt-2.5 border-t border-border">
-            <PiLayoutSettings />
-          </div>
-        </Card>
-      </div>
-
-      {/* Indításkor (restore_mode) és ablak bezárásakor (F-078) */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <RotateCcw size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("restore.section")}</h3>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("restore.setting")}</span>
-            <select
-              className="aq-select w-full"
-              disabled={readOnly || isRemote}
-              value={restoreState.mode}
-              onChange={(e) =>
-                sendRestoreMode(
-                  e.target.value as "ask" | "always" | "never",
-                  restoreState.parts
-                )
-              }
-              data-testid="settings-restore-mode"
-            >
-              <option value="ask">{t("restore.optAsk")}</option>
-              <option value="always">{t("restore.optAlways")}</option>
-              <option value="never">{t("restore.optNever")}</option>
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <span className="flex items-center gap-1 text-ink-muted">
-              <Power size={12} aria-hidden="true" />
-              <span>{t("close.setting")}</span>
-            </span>
-            <select
-              className="aq-select w-full"
-              value={closePref}
-              onChange={(e) => setClosePref(e.target.value as CloseActionPref)}
-              data-testid="settings-close-action"
-            >
-              <option value="ask">{t("close.optAsk")}</option>
-              <option value="tray">{t("close.optTray")}</option>
-              <option value="quit">{t("close.optQuit")}</option>
-            </select>
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 pt-1">
-          <span className="text-ink-muted">{t("restore.partsSetting")}</span>
-          {(["chain", "multi", "audio"] as const).map((part) => (
-            <label key={part} className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                disabled={readOnly || isRemote}
-                checked={restoreState.parts[part]}
-                onChange={(e) =>
-                  sendRestoreMode(restoreState.mode, {
-                    ...restoreState.parts,
-                    [part]: e.target.checked,
-                  })
-                }
-              />
-              <span>{t(`restore.${part}`)}</span>
-            </label>
-          ))}
-        </div>
-      </Card>
+        </SetRow>
+      </SetCard>
 
       {/* Frissítések (F-078) */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Download size={15} className="text-accent" aria-hidden="true" />
-            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("upd.section")}</h3>
-          </div>
-          <span className="font-mono text-[11px] text-ink-subtle">
-            {engineVersion ? `v${engineVersion}` : ""}
-          </span>
-        </div>
-
-        <label className="flex items-start gap-2.5 cursor-pointer">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            disabled={isRemote}
-            checked={updAuto}
-            onChange={(e) => handleToggleUpdAuto(e.target.checked)}
-            data-testid="settings-update-auto"
-          />
-          <div>
-            <div className="font-medium text-ink">{t("upd.auto")}</div>
-            <div className="text-[11px] text-ink-muted">{t("upd.autoHint")}</div>
-          </div>
-        </label>
-
-        <div className="aq-eqbtns">
+      <SetCard
+        title={t("upd.section")}
+        aside={<span className="aq-set-value">{engineVersion ? `v${engineVersion}` : ""}</span>}
+      >
+        <SetRow label={t("upd.auto")} hint={t("upd.autoHint")}>
           <button
             type="button"
-            className="aq-btn h-[28px] text-[12px]"
+            className="aq-btn"
             disabled={offline || isRemote || updChecking}
             aria-disabled={offline || isRemote || updChecking || undefined}
             onClick={handleManualUpdateCheck}
@@ -426,46 +192,32 @@ export function GeneralTab({
             <RefreshCw size={12} aria-hidden="true" />
             <span>{updChecking ? t("upd.checking") : t("upd.checkNow")}</span>
           </button>
+          <SetSwitch
+            disabled={isRemote}
+            checked={updAuto}
+            onChange={(e) => handleToggleUpdAuto(e.target.checked)}
+            aria-label={t("upd.auto")}
+            data-testid="settings-update-auto"
+          />
+        </SetRow>
 
-          {updateAvail?.ver && (
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[28px] text-[12px]"
-              onClick={() => openModal("update")}
-            >
+        {updateAvail?.ver && (
+          <SetRow>
+            <button type="button" className="aq-btn aq-btn-primary" onClick={() => openModal("update")}>
               <Download size={12} aria-hidden="true" />
               <span>{t("upd.available", { ver: updateAvail.ver })}</span>
             </button>
-          )}
-        </div>
-      </Card>
+          </SetRow>
+        )}
+      </SetCard>
 
-      {/* Hibajelentés és napló (F-079) */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <Bug size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("er.section")}</h3>
-        </div>
-
-        <label className="flex items-start gap-2.5 cursor-pointer">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            disabled={readOnly}
-            checked={Boolean(audioOpts.errorReports)}
-            onChange={(e) => sendErrorReportToggle(e.target.checked)}
-            data-testid="settings-er-toggle"
-          />
-          <div>
-            <div className="font-medium text-ink">{t("er.setting")}</div>
-            <div className="text-[11px] text-ink-muted">{t("er.privacyShort")}</div>
-          </div>
-        </label>
-
-        <div className="aq-eqbtns">
+      {/* Hibajelentés (F-079) és távoli elérés */}
+      <SetCard
+        title={t("er.section")}
+        aside={
           <button
             type="button"
-            className="aq-btn h-[28px] text-[12px]"
+            className="aq-btn"
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={() => openErrorReport("manual")}
@@ -474,39 +226,31 @@ export function GeneralTab({
             <Bug size={12} aria-hidden="true" />
             <span>{t("er.reportBtn")}</span>
           </button>
+        }
+      >
+        <SetRow label={t("er.setting")} hint={t("er.privacyShort")}>
           <button
             type="button"
-            className="aq-btn h-[28px] text-[12px]"
+            className="aq-btn"
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={() => openErrorReport("previewOnly")}
           >
             <span>{t("er.whatSends")}</span>
           </button>
-          <button
-            type="button"
-            className="aq-btn h-[28px] text-[12px]"
-            disabled={offline}
-            aria-disabled={offline || undefined}
-            onClick={() => openErrorReport("log")}
-            data-testid="btn-settings-error-log"
-          >
-            <FileText size={12} aria-hidden="true" />
-            <span>{t("er.logBtn")}</span>
-          </button>
-        </div>
-      </Card>
+          <SetSwitch
+            disabled={readOnly}
+            checked={Boolean(audioOpts.errorReports)}
+            onChange={(e) => sendErrorReportToggle(e.target.checked)}
+            aria-label={t("er.setting")}
+            data-testid="settings-er-toggle"
+          />
+        </SetRow>
 
-      {/* Távirányító, Távoli gép és az 5.0-s felület */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <Settings2 size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.interfaceLabel")}</h3>
-        </div>
-        <div className="aq-eqbtns">
+        <SetRow label={t("set.remote")}>
           <button
             type="button"
-            className="aq-btn h-[30px] text-[12px]"
+            className="aq-btn"
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={() => openModal("remote")}
@@ -516,7 +260,7 @@ export function GeneralTab({
           </button>
           <button
             type="button"
-            className="aq-btn h-[30px] text-[12px]"
+            className="aq-btn"
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={() => openModal("targetPair")}
@@ -524,8 +268,161 @@ export function GeneralTab({
             <Radio size={13} aria-hidden="true" />
             <span>{t("target.modalTitle")}</span>
           </button>
-        </div>
-      </Card>
+        </SetRow>
+      </SetCard>
+
+      {/* Ritkán kell: gombstílus, lejátszósáv, kis kijelző, indítás és bezárás, napló */}
+      <div className="aq-card aq-set-card">
+        <SetMore count={11}>
+          <SetRow as="label" label={t("pref.btnStyle")}>
+            <select
+              id="ui5-btn-select"
+              className="aq-select"
+              value={buttonStyle}
+              onChange={(e) => setButtonStyle(e.target.value as ButtonStyle)}
+              data-testid="settings-btn-style"
+            >
+              <option value="metal">{t("pref.btnMetal")}</option>
+              <option value="flat">{t("pref.btnFlat")}</option>
+            </select>
+          </SetRow>
+
+          {/* Grafika és mozgás (R22): ritkán kell, ezért a lenyitható részben; a két sor együtt marad a régi címe alatt */}
+          <div className="aq-set-group">
+            <h3 className="aq-set-subhead">{t("pref.gfxAndMotion")}</h3>
+            {/* R22 – Alacsony grafika: kézi kapcsoló; a felirat a tényleges állapotot mondja (telepítői alapérték is) */}
+            <SetRow
+              testId="settings-gfx"
+              label={<span id="settings-gfx-label">{t("pref.gfx")}</span>}
+              hint={
+                <>
+                  <span data-testid="settings-gfx-now">
+                    {gfxSource === "installer"
+                      ? t("pref.gfxNowInstaller", { mode: gfxModeName })
+                      : t("pref.gfxNow", { mode: gfxModeName })}
+                  </span>
+                  <span>{t("pref.gfxHint")}</span>
+                </>
+              }
+            >
+              <SegmentedControl<GfxMode>
+                ariaLabel={t("pref.gfx")}
+                value={gfxMode}
+                onChange={setGfxMode}
+                options={[
+                  { value: "full", label: t("pref.gfxFull"), testId: "settings-gfx-full" },
+                  { value: "low", label: t("pref.gfxLow"), testId: "settings-gfx-low" },
+                ]}
+              />
+            </SetRow>
+
+            {/* Rendszer-beállítás: csak kiírja a tényleges prefers-reduced-motion állapotot (nem interaktív elem) */}
+            <SetRow label={t("pref.motion")} hint={t("pref.motionHint")}>
+              <span className="aq-set-value" data-testid="settings-motion-now">
+                {reducedMotion ? t("pref.motionOn") : t("pref.motionOff")}
+              </span>
+            </SetRow>
+          </div>
+
+          {/* Lejátszósáv-szintcsík (3c) és online borítókeresés */}
+          <div className="aq-set-group">
+            <h3 className="aq-set-subhead">{t("pref.playerExtras")}</h3>
+            {/* V3 3c: kompakt sztereó szintcsík a lejátszósávban (alapból ki, R5) */}
+            <SetRow as="label" label={t("pref.playerLevelMeter")} hint={t("pref.playerLevelMeterHint")}>
+              <SetSwitch
+                checked={playerLevelMeter}
+                onChange={(e) => setPlayerLevelMeter(e.target.checked)}
+                data-testid="settings-player-level-meter"
+              />
+            </SetRow>
+
+            {/* Online borítókeresés (alapból KI): csak ez a felület kérdez, a motor nem */}
+            <SetRow as="label" label={t("covsrch.toggle")} hint={t("covsrch.hint")}>
+              <SetSwitch
+                checked={coverOnline}
+                onChange={(e) => setCoverOnlineEnabled(e.target.checked)}
+                data-testid="settings-cover-online"
+              />
+            </SetRow>
+          </div>
+
+          {/* Kis kijelző (Pi) nézet: a nézet választása és az elrendezése (terv-pi-kis-kijelzo-2026-12-21) */}
+          <div className="aq-set-group" data-testid="settings-pi">
+            <h3 className="aq-set-subhead">{t("pi.mode.title")}</h3>
+            <div className="aq-set-row" data-wide="true">
+              <DisplayModeSettings />
+            </div>
+            <div className="aq-set-row" data-wide="true">
+              <PiLayoutSettings />
+            </div>
+          </div>
+
+          {/* Indításkor (restore_mode) és ablak bezárásakor (F-078) */}
+          <div className="aq-set-group">
+          <h3 className="aq-set-subhead">{t("restore.section")}</h3>
+          <SetRow as="label" label={t("restore.setting")}>
+            <select
+              className="aq-select"
+              disabled={readOnly || isRemote}
+              value={restoreState.mode}
+              onChange={(e) => sendRestoreMode(e.target.value as "ask" | "always" | "never", restoreState.parts)}
+              data-testid="settings-restore-mode"
+            >
+              <option value="ask">{t("restore.optAsk")}</option>
+              <option value="always">{t("restore.optAlways")}</option>
+              <option value="never">{t("restore.optNever")}</option>
+            </select>
+          </SetRow>
+
+          <SetRow sub label={t("restore.partsSetting")}>
+            {(["chain", "multi", "audio"] as const).map((part) => (
+              <label key={part} className="aq-set-inline">
+                <input
+                  type="checkbox"
+                  disabled={readOnly || isRemote}
+                  checked={restoreState.parts[part]}
+                  onChange={(e) =>
+                    sendRestoreMode(restoreState.mode, {
+                      ...restoreState.parts,
+                      [part]: e.target.checked,
+                    })
+                  }
+                />
+                <span>{t(`restore.${part}`)}</span>
+              </label>
+            ))}
+          </SetRow>
+
+          <SetRow as="label" label={t("close.setting")}>
+            <select
+              className="aq-select"
+              value={closePref}
+              onChange={(e) => setClosePref(e.target.value as CloseActionPref)}
+              data-testid="settings-close-action"
+            >
+              <option value="ask">{t("close.optAsk")}</option>
+              <option value="tray">{t("close.optTray")}</option>
+              <option value="quit">{t("close.optQuit")}</option>
+            </select>
+          </SetRow>
+          </div>
+
+          {/* Napló (F-079) */}
+          <SetRow label={t("er.section")}>
+            <button
+              type="button"
+              className="aq-btn"
+              disabled={offline}
+              aria-disabled={offline || undefined}
+              onClick={() => openErrorReport("log")}
+              data-testid="btn-settings-error-log"
+            >
+              <FileText size={12} aria-hidden="true" />
+              <span>{t("er.logBtn")}</span>
+            </button>
+          </SetRow>
+        </SetMore>
+      </div>
     </div>
   );
 }

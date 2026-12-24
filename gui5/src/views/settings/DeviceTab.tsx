@@ -1,17 +1,17 @@
-import { Headphones, Layers, SlidersHorizontal, Speaker } from "lucide-react";
+import { Layers, SlidersHorizontal } from "lucide-react";
 import { SignalPathCard } from "@/components/SignalPathCard";
-import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { sendEngineMessage } from "@/ws/session";
+import { SetCard, SetMore, SetRow } from "./SettingsRows";
 
 /**
- * Beállítások → Eszköz fül (F-072):
- * - Kimeneti eszköz (DAC) választó (`set_output_sink`)
- * - Fejhallgató-profil gyorsválasztó, EQ / Konvolver / Több kimenet / Zenei mappák ugrások
- * - Aktív jelút összefoglaló (F-005)
+ * Beállítások → Eszköz (F-072):
+ * - Kimeneti eszköz (DAC) választó (`set_output_sink`), fejhallgató-profil, több kimenet
+ * - Élő jelút (F-005)
+ * - Ritkán kell: ugrás a Hangzás nézetre (EQ, Konvolver)
  */
 export function DeviceTab({ offline = false }: { offline?: boolean }) {
   const lang = useAppStore((s) => s.lang);
@@ -43,17 +43,16 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
   };
 
   return (
-    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-device">
-      {/* Kimeneti eszköz (DAC) */}
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <Speaker size={15} className="text-accent" aria-hidden="true" />
-          <h2 className="m-0 text-[14px] font-semibold text-ink">{t("sink.label")}</h2>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="aq-set-page" data-testid="settings-tab-device">
+      <SetCard title={t("dev.tabDevice")}>
+        {/* Kimeneti eszköz (DAC) */}
+        <SetRow
+          as="label"
+          label={t("sink.label")}
+          hint={<span data-testid="settings-sink-hint">{t(sinkHintKey)}</span>}
+        >
           <select
-            className="aq-select flex-1 min-w-[240px]"
+            className="aq-select"
             disabled={offline}
             aria-disabled={offline || undefined}
             value={currentSink}
@@ -68,35 +67,12 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
               </option>
             ))}
           </select>
+        </SetRow>
 
-          <button
-            type="button"
-            className="aq-btn h-[30px] text-[12px]"
-            onClick={() => {
-              setSelectedModule("outputs");
-              setActiveView("sound");
-            }}
-          >
-            <Layers size={13} aria-hidden="true" />
-            <span>{t("dev.multiBtn")}</span>
-          </button>
-        </div>
-
-        <p className="m-0 text-[11px] text-ink-muted" data-testid="settings-sink-hint">
-          {t(sinkHintKey)}
-        </p>
-      </Card>
-
-      {/* Fejhallgató-profil és gyors műveletek */}
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <Headphones size={15} className="text-accent" aria-hidden="true" />
-          <h2 className="m-0 text-[14px] font-semibold text-ink">{t("dev.profileTitle")}</h2>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Fejhallgató-profil */}
+        <SetRow as="label" label={t("dev.profileTitle")} hint={t("dev.profileHint")}>
           <select
-            className="aq-select flex-1 min-w-[220px] max-w-[340px]"
+            className="aq-select"
             disabled={offline}
             aria-disabled={offline || undefined}
             value={presetsDoc.active ?? ""}
@@ -112,38 +88,53 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
               </option>
             ))}
           </select>
+        </SetRow>
 
-          <div className="aq-eqbtns">
+        {/* Több kimenet: a beállítása a Hangzás nézetben nyílik */}
+        <SetRow label={t("set.multiOut")} hint={t("set.multiOutHint")}>
           <button
             type="button"
-            className="aq-btn h-[30px] text-[12px]"
+            className="aq-btn"
             onClick={() => {
-              setSelectedModule("eq");
+              setSelectedModule("outputs");
               setActiveView("sound");
             }}
           >
-            <SlidersHorizontal size={13} aria-hidden="true" />
-            <span>{t("view.sound")}</span>
+            <Layers size={13} aria-hidden="true" />
+            <span>{t("dev.multiBtn")}</span>
           </button>
+        </SetRow>
+      </SetCard>
 
-          <button
-            type="button"
-            className="aq-btn h-[30px] text-[12px]"
-            onClick={() => {
-              setSelectedModule("convolver");
-              setActiveView("sound");
-            }}
-          >
-            <span>{t("dev.irBtn")}</span>
-          </button>
-          </div>
-        </div>
-
-        <p className="m-0 text-[11px] text-ink-muted">{t("dev.profileHint")}</p>
-      </Card>
-
-      {/* F-005: Aktív jelút */}
-      <SignalPathCard />
+      {/* F-005: élő jelút, alatta a ritkán kellő ugrások */}
+      <div className="aq-card aq-set-card aq-set-live">
+        <SignalPathCard />
+        <SetMore count={2}>
+          <SetRow label={t("set.shortcuts")}>
+            <button
+              type="button"
+              className="aq-btn"
+              onClick={() => {
+                setSelectedModule("eq");
+                setActiveView("sound");
+              }}
+            >
+              <SlidersHorizontal size={13} aria-hidden="true" />
+              <span>{t("view.sound")}</span>
+            </button>
+            <button
+              type="button"
+              className="aq-btn"
+              onClick={() => {
+                setSelectedModule("convolver");
+                setActiveView("sound");
+              }}
+            >
+              <span>{t("dev.irBtn")}</span>
+            </button>
+          </SetRow>
+        </SetMore>
+      </div>
     </div>
   );
 }

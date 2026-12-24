@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Cpu, Gauge, Waves } from "lucide-react";
-import { Card } from "@/components/ui/Card";
+import { AlertTriangle } from "lucide-react";
 import { LoadAdvisorCard } from "./LoadAdvisorCard";
+import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 import { EQ_DECRAMP_MODES } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -125,28 +125,26 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   const cores = lastStatus?.loadAdvisor?.cores ?? 0;
   const statusLines = upsampleStatusLines(lastStatus, liveUsesLinearFilter(opts, quality));
   const chainLines = upsampleChainLines(lastStatus, decramp);
+  const hasSystem = caps.systemUpsample === true;
+  const hasCore = affinity && cores > 0;
+  const moreCount = 7 + (hasSystem && virtualCables !== null ? 2 : 0) + (hasCore ? 1 : 0);
 
   return (
-    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-rate">
-      {/* Felmintavételezés szabály + kimeneti korlát */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <Waves size={15} className="text-accent" aria-hidden="true" />
-          <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ups.outTitle")}</h2>
-        </div>
-
-        <p className="m-0 text-[11px] text-ink-muted">{t("ups.outHint")}</p>
+    <div className="aq-set-page" data-testid="settings-tab-rate">
+      {/* Felmintavételezés a kimeneten: a hang útja, a szabály, a szűrő és a „Minden hang” */}
+      <SetCard title={t("ups.outTitle")}>
+        <p className="aq-set-note">{t("ups.outHint")}</p>
 
         {/* A hang útja: forrás → [szűrő] → DSP → DAC, egy sor a lejátszónak és egy a rendszerhangnak (L11) */}
-        <div className="flex flex-col gap-1 p-2.5 rounded-sm border border-border bg-surface-0" data-testid="ups-chain">
-          <span className="text-[11px] text-ink-subtle">{t("ups.chainTitle")}</span>
+        <div className="aq-set-path" data-testid="ups-chain">
+          <span className="aq-set-path-title">{t("ups.chainTitle")}</span>
           {chainLines.length === 0 ? (
-            <span className="text-[11px] text-ink-muted" data-testid="ups-chain-idle">
+            <span className="aq-set-path-idle" data-testid="ups-chain-idle">
               {t("ups.chainIdle")}
             </span>
           ) : (
             chainLines.map((c) => (
-              <div key={c.kind} className="font-mono text-[11px] text-ink" data-testid={`ups-chain-${c.kind}`}>
+              <div key={c.kind} className="aq-set-path-line" data-testid={`ups-chain-${c.kind}`}>
                 {c.kind === "player" ? t("dev.tabPlayer") : t("ups.chainLive")}: {t("ups.chainSrc")} {fmtKhz(c.src)}
                 {c.mid > 0 ? ` → ${t("ups.chainFilter")} ${fmtKhz(c.mid)}` : ""}
                 {` → ${t("ups.chainDsp")} ${fmtKhz(c.out)}`}
@@ -168,55 +166,32 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.rule")}</span>
-            <select
-              className="aq-select w-full"
-              disabled={readOnly}
-              value={rule}
-              onChange={(e) => updateAudioOpts({ upsampleRule: Number(e.target.value) })}
-              data-testid="ups-rule-select"
-            >
-              <option value={0}>{t("ups.ruleOff")}</option>
-              <option value={1}>{t("ups.ruleDoubleSync")}</option>
-              <option value={2}>{t("ups.ruleSync")}</option>
-              <option value={3}>{t("ups.ruleDacMax")}</option>
-              <option value={4}>{t("ups.ruleCustom")}</option>
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.maxRateCap")}</span>
-            <select
-              className="aq-select w-full"
-              disabled={readOnly || rule === 0}
-              value={opts.upsampleMaxRate ?? 0}
-              onChange={(e) => updateAudioOpts({ upsampleMaxRate: Number(e.target.value) })}
-              data-testid="ups-maxrate-select"
-            >
-              {MAX_RATES.map((r) => (
-                <option key={r} value={r}>
-                  {r === 0 ? t("ups.maxRateNone") : fmtKhz(r)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {rule === 3 && <div className="text-[11px] text-warn">{t("ups.syncWarnRule")}</div>}
+        <SetRow
+          as="label"
+          label={t("ups.rule")}
+          hint={rule === 3 ? <span className="aq-set-warn">{t("ups.syncWarnRule")}</span> : undefined}
+        >
+          <select
+            className="aq-select"
+            disabled={readOnly}
+            value={rule}
+            onChange={(e) => updateAudioOpts({ upsampleRule: Number(e.target.value) })}
+            data-testid="ups-rule-select"
+          >
+            <option value={0}>{t("ups.ruleOff")}</option>
+            <option value={1}>{t("ups.ruleDoubleSync")}</option>
+            <option value={2}>{t("ups.ruleSync")}</option>
+            <option value={3}>{t("ups.ruleDacMax")}</option>
+            <option value={4}>{t("ups.ruleCustom")}</option>
+          </select>
+        </SetRow>
 
         {/* Álló lejátszónál is: figyelmeztetés, ha a rendszer visszaalakíthatja a felmintavételezett hangot */}
         {showFollowRateWarn && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-sm border border-warn/40 bg-surface-0 text-[11px] text-warn"
-            role="status"
-            data-testid="ups-follow-rate-warn"
-          >
-            <div className="flex items-start gap-1.5">
-              <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{t("ups.followRateWarn")}</span>
-            </div>
+          <div className="aq-set-alert" role="status" data-testid="ups-follow-rate-warn">
+            <span>
+              <AlertTriangle size={14} aria-hidden="true" /> {t("ups.followRateWarn")}
+            </span>
             <button
               type="button"
               className="aq-btn"
@@ -231,18 +206,18 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
 
         {/* Egyéni táblázat (rule === 4) */}
         {rule === 4 && (
-          <div className="flex flex-col gap-2 p-3 rounded-sm border border-border bg-surface-0">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="aq-set-table">
+            <div className="aq-set-table-grid">
               {CUSTOM_SRC_RATES.map((src) => {
                 const tgt = customMap[String(src)] ?? src;
                 const asyncMark = tgt !== src && !isSyncRatio(src, tgt);
                 return (
-                  <label key={src} className="flex flex-col gap-1 text-[11px]">
-                    <span className="font-mono text-ink-muted">
+                  <label key={src}>
+                    <span>
                       {fmtKhz(src)} {asyncMark ? "⚠" : ""}
                     </span>
                     <select
-                      className="aq-select h-[28px] text-[11px]"
+                      className="aq-select"
                       disabled={readOnly}
                       value={tgt}
                       onChange={(e) => {
@@ -268,19 +243,53 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                 );
               })}
             </div>
-            {hasAsyncCustom && (
-              <div className="text-[11px] text-warn">{t("ups.syncWarnCustom")}</div>
-            )}
+            {hasAsyncCustom && <div className="aq-set-warn">{t("ups.syncWarnCustom")}</div>}
           </div>
+        )}
+
+        <SetRow as="label" label={t("ups.preset")}>
+          <select
+            className="aq-select"
+            disabled={readOnly}
+            value={opts.upsamplePreset ?? 1}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (v === 0 || v === 1 || v === 2 || v === 4) {
+                setFilterErr(null);
+                setTapsErr(null);
+                applyUpsamplePreset(v);
+              }
+            }}
+            data-testid="ups-preset-select"
+          >
+            <option value={0}>{t("ups.presetLinear")}</option>
+            <option value={1}>{t("ups.presetIntermediate")}</option>
+            <option value={2}>{t("ups.presetMinimum")}</option>
+            <option value={4}>{t("ups.presetReference")}</option>
+            {opts.upsamplePreset === 3 && <option value={3}>{t("ups.presetCustom")}</option>}
+          </select>
+        </SetRow>
+
+        {/* Minden hang (rendszerhang felmintavételezés) */}
+        {hasSystem && (
+          <SetRow
+            as="label"
+            testId="section-system-upsample"
+            label={t("ups.systemAudio")}
+            hint={t("ups.systemAudioHint")}
+          >
+            <SetSwitch
+              disabled={readOnly}
+              checked={Boolean(opts.upsampleSystemAudio)}
+              onChange={(e) => updateAudioOpts({ upsampleSystemAudio: e.target.checked })}
+              data-testid="ups-system-audio-chk"
+            />
+          </SetRow>
         )}
 
         {/* Állapotsor: mit csinál most a motor (a motor `upsample` / `liveUpsample` mezőiből, L11) */}
         {statusLines.length > 0 && (
-          <div
-            className="flex flex-col gap-0.5 font-mono text-[11px] text-ink-muted pt-1 border-t border-border"
-            role="status"
-            data-testid="ups-status"
-          >
+          <div className="aq-set-statuslines" role="status" data-testid="ups-status">
             {statusLines.map((line) => (
               <div
                 key={line.id}
@@ -294,20 +303,33 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
             ))}
           </div>
         )}
-      </Card>
+      </SetCard>
 
-      {/* Átalakító motor, szűrő előbeállítás és haladó szűrőparaméterek */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <Gauge size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ups.engine")}</h3>
-        </div>
+      {/* Terhelés kártya: állapot, mért tartalék ívmérőn, T4, könnyítések, kapcsoló */}
+      <LoadAdvisorCard readOnly={readOnly} />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.engine")}</span>
+      {/* Ritkán kell: korlát, átalakító motorok, fejtér, rendszerhang-bemenet, feldolgozás, haladó szűrő */}
+      <div className="aq-card aq-set-card">
+        <SetMore count={moreCount}>
+          <SetRow as="label" label={t("ups.maxRateCap")}>
             <select
-              className="aq-select w-full"
+              className="aq-select"
+              disabled={readOnly || rule === 0}
+              value={opts.upsampleMaxRate ?? 0}
+              onChange={(e) => updateAudioOpts({ upsampleMaxRate: Number(e.target.value) })}
+              data-testid="ups-maxrate-select"
+            >
+              {MAX_RATES.map((r) => (
+                <option key={r} value={r}>
+                  {r === 0 ? t("ups.maxRateNone") : fmtKhz(r)}
+                </option>
+              ))}
+            </select>
+          </SetRow>
+
+          <SetRow as="label" label={t("ups.engine")}>
+            <select
+              className="aq-select"
               disabled={readOnly}
               value={opts.upsampleEngine ?? 0}
               onChange={(e) => updateAudioOpts({ upsampleEngine: Number(e.target.value) })}
@@ -317,12 +339,11 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               <option value={1}>{t("ups.engineFft64")}</option>
               <option value={2}>{t("ups.engineFftDD")}</option>
             </select>
-          </label>
+          </SetRow>
 
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.downEngine")}</span>
+          <SetRow as="label" label={t("ups.downEngine")}>
             <select
-              className="aq-select w-full"
+              className="aq-select"
               disabled={readOnly}
               value={opts.downsampleEngine ?? -1}
               onChange={(e) => updateAudioOpts({ downsampleEngine: Number(e.target.value) })}
@@ -333,36 +354,11 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               <option value={1}>{t("ups.engineFft64")}</option>
               <option value={2}>{t("ups.engineFftDD")}</option>
             </select>
-          </label>
+          </SetRow>
 
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.preset")}</span>
+          <SetRow as="label" label={t("ups.headroom")}>
             <select
-              className="aq-select w-full"
-              disabled={readOnly}
-              value={opts.upsamplePreset ?? 1}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (v === 0 || v === 1 || v === 2 || v === 4) {
-                  setFilterErr(null);
-                  setTapsErr(null);
-                  applyUpsamplePreset(v);
-                }
-              }}
-              data-testid="ups-preset-select"
-            >
-              <option value={0}>{t("ups.presetLinear")}</option>
-              <option value={1}>{t("ups.presetIntermediate")}</option>
-              <option value={2}>{t("ups.presetMinimum")}</option>
-              <option value={4}>{t("ups.presetReference")}</option>
-              {opts.upsamplePreset === 3 && <option value={3}>{t("ups.presetCustom")}</option>}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.headroom")}</span>
-            <select
-              className="aq-select w-full"
+              className="aq-select"
               disabled={readOnly}
               value={opts.upsampleHeadroomDb ?? -1}
               onChange={(e) => updateAudioOpts({ upsampleHeadroomDb: Number(e.target.value) })}
@@ -373,15 +369,98 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               <option value={-3}>−3 dB</option>
               <option value={-6}>−6 dB</option>
             </select>
-          </label>
-        </div>
+          </SetRow>
 
-        {/* Haladó szűrőbeállítások */}
-        <div className="pt-1 border-t border-border">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {hasSystem && virtualCables !== null && (
+            <>
+              <SetRow as="label" label={t("ups.sysCapture")} hint={t("ups.systemAudio")}>
+                <select
+                  className="aq-select"
+                  disabled={readOnly}
+                  value={opts.systemCaptureDevice ?? ""}
+                  onChange={(e) => updateAudioOpts({ systemCaptureDevice: e.target.value })}
+                >
+                  <option value="">{t("ups.sysAuto")}</option>
+                  {virtualCables.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </SetRow>
+
+              <SetRow as="label" label={t("ups.sysCableRate")} hint={t("ups.systemAudio")}>
+                <select
+                  className="aq-select"
+                  disabled={readOnly}
+                  value={opts.systemCableRate ?? 48000}
+                  onChange={(e) => updateAudioOpts({ systemCableRate: Number(e.target.value) })}
+                >
+                  {CABLE_RATES.map((r) => (
+                    <option key={r} value={r}>
+                      {fmtKhz(r)}
+                    </option>
+                  ))}
+                </select>
+              </SetRow>
+            </>
+          )}
+
+          {/* Felmintavételezés feldolgozáshoz (DSP): Decramp, számítási szálak, dedikált mag */}
+          <SetRow as="label" label={t("ups.decrampLabel")} hint={t("ups.dspTitle")}>
+            <select
+              className="aq-select"
+              disabled={readOnly}
+              aria-disabled={readOnly || undefined}
+              value={decramp}
+              onChange={(e) => setDecramp(Number(e.target.value))}
+              data-testid="ups-decramp-select"
+            >
+              {EQ_DECRAMP_MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </SetRow>
+
+          <SetRow as="label" label={t("ups.threads")}>
+            <select
+              className="aq-select"
+              disabled={readOnly}
+              value={opts.upsampleThreads ?? 0}
+              onChange={(e) => updateAudioOpts({ upsampleThreads: Number(e.target.value) })}
+              data-testid="ups-threads-select"
+            >
+              <option value={0}>{t("ups.threadsAuto")}</option>
+              <option value={1}>{t("ups.threads1")}</option>
+              <option value={2}>{t("ups.threads2")}</option>
+            </select>
+          </SetRow>
+
+          {hasCore && (
+            <SetRow as="label" label={t("ups.core")}>
+              <select
+                className="aq-select"
+                disabled={readOnly}
+                value={opts.dedicatedCore ?? -1}
+                onChange={(e) => updateAudioOpts({ dedicatedCore: Number(e.target.value) })}
+              >
+                <option value={-1}>{t("ups.coreOff")}</option>
+                {Array.from({ length: cores }, (_, i) => (
+                  <option key={i} value={i}>
+                    {t("ups.coreN", { n: i + 1 })}
+                  </option>
+                ))}
+              </select>
+            </SetRow>
+          )}
+
+          {/* Haladó szűrőbeállítások és a súgó */}
+          <div className="aq-set-row aq-set-toggles">
             <button
               type="button"
-              className="aq-btn aq-btn-ghost h-[28px] text-[12px] px-1"
+              className="aq-btn aq-btn-ghost"
               onClick={() => setAdvOpen((v) => !v)}
               aria-expanded={advOpen}
               data-testid="btn-ups-advanced-toggle"
@@ -403,32 +482,28 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
           </div>
 
           {helpOpen && (
-            <div
-              className="flex flex-col gap-2 mt-2 p-3 rounded-sm border border-border bg-surface-0 text-[11px] text-ink-muted"
-              data-testid="ups-help-panel"
-            >
-              <p className="m-0">{t("ups.helpText")}</p>
+            <div className="aq-set-help" data-testid="ups-help-panel">
+              <p>{t("ups.helpText")}</p>
               <div>
-                <div className="font-medium text-ink">{t("ups.infoEngH")}</div>
-                <p className="m-0">{t("ups.infoEngP")}</p>
+                <b>{t("ups.infoEngH")}</b>
+                <p>{t("ups.infoEngP")}</p>
               </div>
               <div>
-                <div className="font-medium text-ink">{t("ups.infoPhaseH")}</div>
-                <p className="m-0">{t("ups.infoPhaseP")}</p>
+                <b>{t("ups.infoPhaseH")}</b>
+                <p>{t("ups.infoPhaseP")}</p>
               </div>
             </div>
           )}
 
           {advOpen && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2.5 p-3 rounded-sm border border-border bg-surface-0">
-              <label className="flex flex-col gap-1">
-                <span className="text-ink-muted">{t("ups.passband")}</span>
+            <div className="aq-set-group aq-set-adv">
+              <SetRow as="label" label={t("ups.passband")}>
                 <input
                   type="number"
                   step={0.1}
                   min={80}
                   max={99.7}
-                  className="aq-num-input w-full"
+                  className="aq-num-input"
                   disabled={readOnly}
                   aria-invalid={Boolean(filterErr)}
                   value={pbStr}
@@ -436,16 +511,21 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   onBlur={() => commitPassbandStopband(pbStr, sbStr)}
                   data-testid="ups-passband-input"
                 />
-              </label>
+              </SetRow>
 
-              <label className="flex flex-col gap-1">
-                <span className="text-ink-muted">{t("ups.stopband")}</span>
+              <SetRow
+                as="label"
+                label={t("ups.stopband")}
+                hint={
+                  isFftEngine ? <span data-testid="ups-stopband-fft-hint">{t("ups.stopbandFftHint")}</span> : undefined
+                }
+              >
                 <input
                   type="number"
                   step={1}
                   min={100}
                   max={150}
-                  className="aq-num-input w-full"
+                  className="aq-num-input"
                   disabled={readOnly || isFftEngine}
                   aria-invalid={Boolean(filterErr)}
                   value={isFftEngine ? "100" : sbStr}
@@ -453,22 +533,33 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   onBlur={() => commitPassbandStopband(pbStr, sbStr)}
                   data-testid="ups-stopband-input"
                 />
-                {isFftEngine && (
-                  <span className="text-[10px] text-ink-subtle" data-testid="ups-stopband-fft-hint">
-                    {t("ups.stopbandFftHint")}
-                  </span>
-                )}
-              </label>
+              </SetRow>
 
-              <label className="flex flex-col gap-1">
-                <span className="text-ink-muted">{t("ups.precision")}</span>
+              {/* R16: inline validációs hiba és stopband figyelmeztetés */}
+              {filterErr && (
+                <div className="aq-set-error" role="alert" data-testid="ups-filter-error">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>{filterErr}</span>
+                </div>
+              )}
+              {!filterErr && !isFftEngine && Number.isFinite(sbNum) && sbNum > 100 && Number.isFinite(pbNum) && (
+                <div className="aq-set-warn">{t("ups.stopbandWarn")}</div>
+              )}
+
+              <SetRow
+                as="label"
+                label={t("ups.precision")}
+                hint={
+                  isFftEngine && !isManualTaps ? (
+                    <span data-testid="ups-precision-fft-hint">{t("ups.precisionFftAutoHint")}</span>
+                  ) : undefined
+                }
+              >
                 <select
-                  className="aq-select w-full"
+                  className="aq-select"
                   disabled={readOnly || (isFftEngine && !isManualTaps)}
                   value={opts.upsamplePrecision ?? 28}
-                  onChange={(e) =>
-                    updateAudioOpts({ upsamplePreset: 3, upsamplePrecision: Number(e.target.value) })
-                  }
+                  onChange={(e) => updateAudioOpts({ upsamplePreset: 3, upsamplePrecision: Number(e.target.value) })}
                   data-testid="ups-precision-select"
                 >
                   <option value={20}>20 bit</option>
@@ -476,75 +567,69 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   <option value={28}>28 bit</option>
                   <option value={32}>32 bit</option>
                 </select>
-                {isFftEngine && !isManualTaps && (
-                  <span className="text-[10px] text-ink-subtle" data-testid="ups-precision-fft-hint">
-                    {t("ups.precisionFftAutoHint")}
-                  </span>
-                )}
-              </label>
+              </SetRow>
 
-              <label className="flex flex-col gap-1">
-                <div className="flex justify-between">
-                  <span className="text-ink-muted">{t("ups.phase")}</span>
-                  <span className="font-mono text-ink tabular-nums">{opts.upsamplePhase ?? 25}</span>
-                </div>
-                <input
-                  type="range"
-                  className="aq-range"
-                  min={0}
-                  max={50}
-                  step={1}
-                  disabled={readOnly}
-                  value={opts.upsamplePhase ?? 25}
-                  onChange={(e) =>
-                    updateAudioOpts({ upsamplePreset: 3, upsamplePhase: Number(e.target.value) })
-                  }
-                  data-testid="ups-phase-slider"
-                />
-                <span className="text-[10px] text-ink-subtle">{t("ups.phaseScale")}</span>
-              </label>
+              <SetRow as="label" label={t("ups.phase")} hint={t("ups.phaseScale")}>
+                <span className="aq-set-slider">
+                  <input
+                    type="range"
+                    className="aq-range"
+                    min={0}
+                    max={50}
+                    step={1}
+                    disabled={readOnly}
+                    value={opts.upsamplePhase ?? 25}
+                    onChange={(e) => updateAudioOpts({ upsamplePreset: 3, upsamplePhase: Number(e.target.value) })}
+                    data-testid="ups-phase-slider"
+                  />
+                  <b>{opts.upsamplePhase ?? 25}</b>
+                </span>
+              </SetRow>
 
               {/* Szűrőhossz (taps): csak FFT64 / FFT-DD motoron aktív, libsoxr-nél tiltva magyarázattal */}
-              {/* A mező a felette lévő számmezőkkel azonos, fél szélességű oszlopban; a hiba és a magyarázat teljes szélességű */}
-              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-border">
-                <div className="flex flex-col gap-1.5" data-testid="ups-taps-field">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-ink-muted">{t("ups.taps")}</span>
-                  <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-ink">
-                    <input
-                      type="checkbox"
-                      disabled={readOnly || !isFftEngine}
-                      checked={!isFftEngine || tapsAuto}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setTapsAuto(checked);
-                        setTapsErr(null);
-                        if (checked) {
-                          updateAudioOpts({ upsampleTaps: 0 });
-                        } else {
-                          const next = Number(tapsStr);
-                          const valid =
-                            Number.isInteger(next) && next >= UPSAMPLE_TAPS_MIN && next <= UPSAMPLE_TAPS_MAX
-                              ? next
-                              : 4096;
-                          setTapsStr(String(valid));
-                          updateAudioOpts({ upsamplePreset: 3, upsampleTaps: valid });
-                        }
-                      }}
-                      data-testid="ups-taps-auto-chk"
-                    />
-                    <span>{t("ups.tapsAuto")}</span>
-                  </label>
-                </div>
-
+              <SetRow
+                testId="ups-taps-field"
+                label={t("ups.taps")}
+                hint={
+                  <span data-testid={isFftEngine ? "ups-taps-fft-hint" : "ups-taps-soxr-hint"}>
+                    {isFftEngine ? t("ups.tapsFftHint") : t("ups.tapsSoxrHint")}
+                  </span>
+                }
+              >
+                <label className="aq-set-inline">
+                  <input
+                    type="checkbox"
+                    disabled={readOnly || !isFftEngine}
+                    checked={!isFftEngine || tapsAuto}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setTapsAuto(checked);
+                      setTapsErr(null);
+                      if (checked) {
+                        updateAudioOpts({ upsampleTaps: 0 });
+                      } else {
+                        const next = Number(tapsStr);
+                        const valid =
+                          Number.isInteger(next) && next >= UPSAMPLE_TAPS_MIN && next <= UPSAMPLE_TAPS_MAX
+                            ? next
+                            : 4096;
+                        setTapsStr(String(valid));
+                        updateAudioOpts({ upsamplePreset: 3, upsampleTaps: valid });
+                      }
+                    }}
+                    data-testid="ups-taps-auto-chk"
+                  />
+                  <span>{t("ups.tapsAuto")}</span>
+                </label>
                 <input
                   type="number"
                   step={1}
                   min={UPSAMPLE_TAPS_MIN}
                   max={UPSAMPLE_TAPS_MAX}
-                  className="aq-num-input w-full"
+                  className="aq-num-input"
                   disabled={readOnly || !isFftEngine || tapsAuto}
                   aria-invalid={Boolean(tapsErr)}
+                  aria-label={t("ups.taps")}
                   value={!isFftEngine || tapsAuto ? "" : tapsStr}
                   placeholder={!isFftEngine || tapsAuto ? t("ups.tapsAuto") : "4096"}
                   onChange={(e) => {
@@ -561,169 +646,18 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   }}
                   data-testid="ups-taps-input"
                 />
-                </div>
+              </SetRow>
 
-                {tapsErr && (
-                  <div
-                    className="sm:col-span-2 flex items-center gap-1.5 text-[12px] text-danger"
-                    role="alert"
-                    data-testid="ups-taps-error"
-                  >
-                    <AlertTriangle size={13} aria-hidden="true" />
-                    <span>{tapsErr}</span>
-                  </div>
-                )}
-
-                <span
-                  className="sm:col-span-2 text-[10px] text-ink-subtle"
-                  data-testid={isFftEngine ? "ups-taps-fft-hint" : "ups-taps-soxr-hint"}
-                >
-                  {isFftEngine ? t("ups.tapsFftHint") : t("ups.tapsSoxrHint")}
-                </span>
-              </div>
-
-              {/* R16: inline validációs hiba és stopband figyelmeztetés */}
-              {filterErr && (
-                <div
-                  className="sm:col-span-2 flex items-center gap-1.5 text-[12px] text-danger"
-                  role="alert"
-                  data-testid="ups-filter-error"
-                >
+              {tapsErr && (
+                <div className="aq-set-error" role="alert" data-testid="ups-taps-error">
                   <AlertTriangle size={13} aria-hidden="true" />
-                  <span>{filterErr}</span>
+                  <span>{tapsErr}</span>
                 </div>
               )}
-              {!filterErr && !isFftEngine && Number.isFinite(sbNum) && sbNum > 100 && Number.isFinite(pbNum) && (
-                <div className="sm:col-span-2 text-[11px] text-warn">{t("ups.stopbandWarn")}</div>
-              )}
             </div>
           )}
-        </div>
-      </Card>
-
-      {/* Minden hang (rendszerhang felmintavételezés) */}
-      {caps.systemUpsample === true && (
-        <Card
-          className="flex flex-col gap-3 text-[12px]"
-          data-testid="section-system-upsample"
-        >
-          <label className="flex items-start gap-2.5 cursor-pointer">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              disabled={readOnly}
-              checked={Boolean(opts.upsampleSystemAudio)}
-              onChange={(e) => updateAudioOpts({ upsampleSystemAudio: e.target.checked })}
-              data-testid="ups-system-audio-chk"
-            />
-            <div>
-              <div className="font-medium text-ink">{t("ups.systemAudio")}</div>
-              <div className="text-[11px] text-ink-muted">{t("ups.systemAudioHint")}</div>
-            </div>
-          </label>
-
-          {virtualCables !== null && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 ps-6">
-              <label className="flex flex-col gap-1">
-                <span className="text-ink-muted">{t("ups.sysCapture")}</span>
-                <select
-                  className="aq-select w-full"
-                  disabled={readOnly}
-                  value={opts.systemCaptureDevice ?? ""}
-                  onChange={(e) => updateAudioOpts({ systemCaptureDevice: e.target.value })}
-                >
-                  <option value="">{t("ups.sysAuto")}</option>
-                  {virtualCables.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-ink-muted">{t("ups.sysCableRate")}</span>
-                <select
-                  className="aq-select w-full"
-                  disabled={readOnly}
-                  value={opts.systemCableRate ?? 48000}
-                  onChange={(e) => updateAudioOpts({ systemCableRate: Number(e.target.value) })}
-                >
-                  {CABLE_RATES.map((r) => (
-                    <option key={r} value={r}>
-                      {fmtKhz(r)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {/* DSP Decramp + CPU szálak és dedikált mag */}
-      <Card className="flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <Cpu size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ups.dspTitle")}</h3>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.decrampLabel")}</span>
-            <select
-              className="aq-select w-full"
-              disabled={readOnly}
-              aria-disabled={readOnly || undefined}
-              value={decramp}
-              onChange={(e) => setDecramp(Number(e.target.value))}
-              data-testid="ups-decramp-select"
-            >
-              {EQ_DECRAMP_MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <span className="text-ink-muted">{t("ups.threads")}</span>
-            <select
-              className="aq-select w-full"
-              disabled={readOnly}
-              value={opts.upsampleThreads ?? 0}
-              onChange={(e) => updateAudioOpts({ upsampleThreads: Number(e.target.value) })}
-              data-testid="ups-threads-select"
-            >
-              <option value={0}>{t("ups.threadsAuto")}</option>
-              <option value={1}>{t("ups.threads1")}</option>
-              <option value={2}>{t("ups.threads2")}</option>
-            </select>
-          </label>
-
-          {affinity && cores > 0 && (
-            <label className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("ups.core")}</span>
-              <select
-                className="aq-select w-full"
-                disabled={readOnly}
-                value={opts.dedicatedCore ?? -1}
-                onChange={(e) => updateAudioOpts({ dedicatedCore: Number(e.target.value) })}
-              >
-                <option value={-1}>{t("ups.coreOff")}</option>
-                {Array.from({ length: cores }, (_, i) => (
-                  <option key={i} value={i}>
-                    {t("ups.coreN", { n: i + 1 })}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      </Card>
-      {/* Terhelés kártya: állapot, mért tartalék ívmérőn, T4, könnyítések, kapcsoló */}
-      <LoadAdvisorCard readOnly={readOnly} />
+        </SetMore>
+      </div>
     </div>
   );
 }

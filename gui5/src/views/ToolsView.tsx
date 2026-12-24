@@ -1,17 +1,9 @@
-import {
-  Activity,
-  AudioLines,
-  Download,
-  Gauge,
-  GitCompareArrows,
-  Headphones,
-  Radio,
-  Smartphone,
-  Sparkles,
-  Wrench,
-} from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronRight, Download, Headphones, Radio, Search } from "lucide-react";
 import { HelpLink } from "@/help/HelpLink";
+import { buildRoomResultView, type RoomResultView } from "@/dsp/roomResultView";
 import { updatedText } from "@/dsp/storedMeasurement";
+import type { HelpTopic } from "@/help/topics";
 import { translate } from "@/i18n";
 import { useAppStore, type ToolsPage } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -24,44 +16,165 @@ import { openMeasureView } from "@/views/measure/navigation";
 import { buildCompareViewSlots, openCompareView } from "@/views/tools/compare/CompareView";
 import { useCompareStore } from "@/views/tools/compare/compareStore";
 
+type T = (key: string, vars?: Record<string, string | number>) => string;
+
 function Badge({ text, active }: { text: string; active?: boolean }) {
   return (
-    <span
-      className={`px-2 py-0.5 rounded-sm font-mono text-[11px] border shrink-0 truncate max-w-[180px] ${
-        active
-          ? "border-accent/60 bg-accent/15 text-ink"
-          : "border-border bg-surface-2 text-ink-muted"
-      }`}
-      title={text}
-    >
+    <span className="aq-tools-badge" data-active={active ? "true" : "false"} title={text}>
       {text}
     </span>
   );
 }
 
+const CHART = { w: 560, h: 150, l: 34, r: 8, t: 10, b: 22 } as const;
+const F_LO = 20;
+const F_HI = 20000;
+const F_TICKS: ReadonlyArray<[number, string]> = [
+  [20, "20"],
+  [50, "50"],
+  [100, "100"],
+  [200, "200"],
+  [500, "500"],
+  [1000, "1k"],
+  [2000, "2k"],
+  [5000, "5k"],
+  [20000, "20k"],
+];
+
 /**
- * Eszközök munkaterület (F-060):
- * 6 kártya a színpadon élő állapotjelvényekkel (inspektor nélkül; a funkciók Base UI Dialogban nyílnak).
+ * A legutóbbi mérés kis képe a nyitólapon: az „Előtte” (mért) és az „Utána (számított)” görbe, ugyanabból az
+ * adatból, mint a Mérés „Eredmény” oldalán (`buildRoomResultView`). Csak nézni való: nincs rajta kurzor és állító.
+ */
+function RoomMiniChart({ view }: { view: RoomResultView }) {
+  const sides = view.single ? [view.single] : [view.left, view.right].filter((s) => s !== null);
+  const pw = CHART.w - CHART.l - CHART.r;
+  const ph = CHART.h - CHART.t - CHART.b;
+  const x = (f: number) => CHART.l + (Math.log10(f / F_LO) / Math.log10(F_HI / F_LO)) * pw;
+
+  // A függőleges tartomány a görbékhez igazodik (legalább ±12 dB, 6 dB-es lépésben, legfeljebb ±36 dB)
+  let peak = 0;
+  for (const s of sides) {
+    for (const ys of [s.before, s.after]) {
+      for (let i = 0; i < view.freqs.length; i++) {
+        const f = view.freqs[i]!;
+        const v = ys[i];
+        if (f >= F_LO && f <= F_HI && typeof v === "number" && Number.isFinite(v)) peak = Math.max(peak, Math.abs(v));
+      }
+    }
+  }
+  const range = Math.min(36, Math.max(12, Math.ceil(peak / 6) * 6));
+  const y = (db: number) => CHART.t + ((range - Math.max(-range, Math.min(range, db))) / (2 * range)) * ph;
+
+  const line = (ys: readonly number[]) => {
+    let d = "";
+    for (let i = 0; i < view.freqs.length; i++) {
+      const f = view.freqs[i]!;
+      const v = ys[i];
+      if (f < F_LO || f > F_HI || typeof v !== "number" || !Number.isFinite(v)) continue;
+      d += `${d ? "L" : "M"}${x(f).toFixed(1)} ${y(v).toFixed(1)}`;
+    }
+    return d;
+  };
+
+  return (
+    <svg className="aq-tools-chart-svg" viewBox={`0 0 ${CHART.w} ${CHART.h}`} aria-hidden="true" data-testid="tool-room-chart">
+      {F_TICKS.map(([f, label]) => (
+        <g key={f}>
+          <line className="aq-tools-chart-grid" x1={x(f)} x2={x(f)} y1={CHART.t} y2={CHART.t + ph} />
+          <text className="aq-tools-chart-tick" x={x(f)} y={CHART.h - 6} textAnchor="middle">
+            {label}
+          </text>
+        </g>
+      ))}
+      {[range, 0, -range].map((db) => (
+        <g key={db}>
+          <line
+            className="aq-tools-chart-grid"
+            data-zero={db === 0 ? "true" : undefined}
+            x1={CHART.l}
+            x2={CHART.l + pw}
+            y1={y(db)}
+            y2={y(db)}
+          />
+          <text className="aq-tools-chart-tick" x={CHART.l - 6} y={y(db) + 3} textAnchor="end">
+            {db > 0 ? `+${db}` : db}
+          </text>
+        </g>
+      ))}
+      {sides.map((s, i) => (
+        <path key={`b${i}`} className="aq-tools-chart-before" d={line(s.before)} data-series="before" />
+      ))}
+      {sides.map((s, i) => (
+        <path key={`a${i}`} className="aq-tools-chart-after" d={line(s.after)} data-series="after" />
+      ))}
+    </svg>
+  );
+}
+
+/** Egy további eszköz sora: balra a név, a leírás és a súgó, jobbra az állapot és a gombok. */
+function ToolRow({
+  testId,
+  title,
+  desc,
+  help,
+  status,
+  active,
+  children,
+}: {
+  testId: string;
+  title: string;
+  desc: string;
+  help: HelpTopic;
+  status: string;
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="aq-tools-row" data-testid={testId}>
+      <div className="aq-tools-row-text">
+        <div className="aq-tools-row-title">
+          <h3>{title}</h3>
+          <HelpLink topic={help} short />
+        </div>
+        <p>{desc}</p>
+      </div>
+      <span className="aq-tools-row-state" data-active={active ? "true" : "false"} title={status}>
+        {status}
+      </span>
+      <div className="aq-tools-row-ctl">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Eszközök nyitólapja (F-060) az elfogadott terv szerint (asztal-A-eszkozok-5.png): felül a mérés kártyája a
+ * legutóbbi mérés képével és a profilok kártyája (a mentett profilok keresővel és az importálóval), alatta a
+ * többi eszköz egy kártyán, soronként állapottal és gombbal. Oldalsó panel nincs; az eszközök ablakban vagy saját
+ * oldalon nyílnak.
  */
 function ToolsStage() {
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
-  const activePreset = useDspStore((s) => s.presetsDoc.active);
+  const presetsDoc = useDspStore((s) => s.presetsDoc);
+  const selectPreset = useDspStore((s) => s.selectPreset);
   const quality = useDspStore((s) => s.quality);
   const remoteState = useSystemStore((s) => s.remoteState);
   const openModal = useSystemStore((s) => s.openModal);
   const autoProfile = useToolsStore((s) => s.autoProfile);
   const burnRunning = useToolsStore((s) => s.burnIn.running);
   const roomPoints = useToolsStore((s) => s.room.points.length);
-  const roomHasResult = useToolsStore((s) => !!s.room.result);
+  const roomResult = useToolsStore((s) => s.room.result);
+  const roomEqMode = useToolsStore((s) => s.room.eqMode);
   const roomApplied = useToolsStore((s) => s.room.applied);
   const roomResultAt = useToolsStore((s) => s.room.resultAt);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
   const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   const compareCount = useCompareStore((s) => s.items.length);
+  const [query, setQuery] = useState("");
 
-  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const t: T = (key, vars) => translate(lang, key, vars);
 
+  const activePreset = presetsDoc.active;
   const autoEqBadgeText = activePreset
     ? activePreset.length > 24
       ? `${activePreset.slice(0, 23)}…`
@@ -75,287 +188,312 @@ function ToolsStage() {
       : t("tools.stateOn")
     : t("tools.stateOff");
 
+  const roomHasResult = !!roomResult;
+  // A jelvény a mérési pontok számát mondja: a folyamatban lévő mérését, vagy ha az nincs, a tárolt eredményét
+  const roomPointCount = roomPoints > 0 ? roomPoints : (roomResult?.point_count ?? 0);
+  const roomView = useMemo(
+    () => (roomResult ? buildRoomResultView(roomResult, roomEqMode === "split") : null),
+    [roomResult, roomEqMode]
+  );
+  const roomStateText = roomHasResult
+    ? t(roomApplied ? "tools.roomStateApplied" : "tools.roomStateMeasured", {
+        time: updatedText(roomResultAt, Date.now(), lang) ?? "–",
+      })
+    : t("tools.roomStateNone");
+
+  const presetNames = useMemo(() => Object.keys(presetsDoc.presets), [presetsDoc.presets]);
+  const needle = query.trim().toLocaleLowerCase(lang);
+  const shownPresets = needle ? presetNames.filter((n) => n.toLocaleLowerCase(lang).includes(needle)) : presetNames;
+  const presetMeta = (name: string): string => {
+    const p = presetsDoc.presets[name];
+    if (!p) return "";
+    if (p.ir) return p.ir.name ?? "";
+    const preamp = p.preamp ?? 0;
+    return `${t("eq.tableCount", { n: p.bands.length })} · ${t("canvas.preamp", { v: preamp.toFixed(1) })}`;
+  };
+
+  const moreCount = quality ? 5 : 4;
+
   return (
-    <div className="flex flex-col gap-4 w-full max-w-5xl mx-auto" data-testid="tools-workspace">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <Wrench size={16} className="text-accent" aria-hidden="true" />
-          <h1 className="m-0 text-[16px] font-semibold text-ink">{t("nav.tools")}</h1>
-        </div>
-        <p className="m-0 text-[12px] text-ink-muted">{t("tools.subtitle")}</p>
-      </div>
+    <div className="aq-tools" data-testid="tools-workspace">
+      <header className="aq-tools-head">
+        <h1>{t("nav.tools")}</h1>
+        <p>{t("tools.subtitle")}</p>
+      </header>
 
-      <div className="aq-tools-grid">
-        {/* 1. AutoEq & Profil Importáló (F-061, F-062) */}
-        <section
-          className="aq-tool-card-main flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-          data-testid="tool-card-autoeq"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Headphones size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge text={autoEqBadgeText} active={Boolean(activePreset)} />
-            </div>
-            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("imp.title")}
-            </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.autoEqDesc")}</p>
-            <HelpLink topic="tool.autoeq" short />
-          </div>
-          <div className="grid gap-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => openModal("importAutoEq")}
-              data-testid="btn-tool-autoeq"
-            >
-              <Download size={13} aria-hidden="true" />
-              <span>{t("tools.btnAutoEq")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 2. Szobakorrekció (F-063 – F-067) */}
-        <section
-          className="aq-tool-card-main aq-tool-card-first flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-          data-testid="tool-card-room"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Activity size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge
-                text={roomPoints > 0 ? t("meas.cardBadgePoints", { n: roomPoints }) : t("meas.cardBadge")}
-                active={roomPoints > 0}
-              />
-            </div>
-            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("meas.cardTitle")}
-            </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("meas.cardDesc")}</p>
-            {/* G4-1: a legutóbbi mérés és hogy hol tart (a tárolt mérésből; kapcsolat nélkül is látszik) */}
-            <p className="m-0 text-[12px] text-ink" data-testid="tool-room-state">
-              {roomHasResult
-                ? t(roomApplied ? "tools.roomStateApplied" : "tools.roomStateMeasured", {
-                    time: updatedText(roomResultAt, Date.now(), lang) ?? "–",
-                  })
-                : t("tools.roomStateNone")}
-            </p>
-            <HelpLink topic="tool.room" short />
-          </div>
-          <div className="grid gap-2 pt-2 border-t border-border">
-            {/* F3: a mérés és az elemzés az Eszközök › Mérés nézetben; kapcsolat nélkül is megnyitható (utolsó eredmény) */}
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
-              onClick={() => openMeasureView()}
-              data-testid="btn-tool-room"
-            >
-              <Activity size={13} aria-hidden="true" />
-              <span>{t(roomHasResult ? "tools.roomContinue" : "meas.cardOpen")}</span>
-            </button>
-            <button
-              type="button"
-              className="aq-btn aq-tool-btn-second"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => {
-                setRoomVerifyMode(false);
-                setRoomStep(1);
-                openModal("roomCorrection");
-              }}
-              data-testid="btn-tool-room-new"
-            >
-              <span>{t("tools.roomNew")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 2b. Fejhallgatók összevetése (J5) */}
-        <section
-          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-          data-testid="tool-card-compare"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <GitCompareArrows size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge
-                text={compareCount > 0 ? t("hpc.cardBadgeCount", { n: compareCount }) : t("hpc.cardBadge")}
-                active={compareCount > 0}
-              />
-            </div>
-            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("hpc.cardTitle")}
-            </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("hpc.cardDesc")}</p>
-            <HelpLink topic="tool.compare" short />
-          </div>
-          <div className="grid gap-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
-              onClick={() => openCompareView()}
-              data-testid="btn-tool-compare"
-            >
-              <GitCompareArrows size={13} aria-hidden="true" />
-              <span>{t("hpc.cardOpen")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 3. Telefonos távirányító & Távoli gép (F-080, F-070) */}
-        <section
-          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-          data-testid="tool-card-remote"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Smartphone size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge text={remoteBadgeText} active={Boolean(remoteState?.enabled)} />
-            </div>
-            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("remote.title")}
-            </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.remoteDesc")}</p>
-            <HelpLink topic="tool.remote" short />
-          </div>
-          <div className="grid gap-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => openModal("remote")}
-              data-testid="btn-tool-remote"
-            >
-              <Smartphone size={13} aria-hidden="true" />
-              <span>{t("tools.btnRemote")}</span>
-            </button>
-            <button
-              type="button"
-              className="aq-btn h-[32px] w-full justify-center text-[12px]"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => openModal("targetPair")}
-              data-testid="btn-tool-target-pair"
-            >
-              <Radio size={13} aria-hidden="true" />
-              <span>{t("target.addMachine")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 4. Burn-in (F-068) */}
-        <section
-          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-          data-testid="tool-card-burnin"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <AudioLines size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge
-                text={burnRunning ? t("tools.stateRunning") : t("tools.stateStandby")}
-                active={burnRunning}
-              />
-            </div>
-            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("burnin.title")}
-            </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.burnInDesc")}</p>
-            <HelpLink topic="tool.burnin" short />
-          </div>
-          <div className="grid gap-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              className="aq-btn h-[32px] w-full justify-center text-[12px]"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => openModal("burnIn")}
-              data-testid="btn-tool-burnin"
-            >
-              <AudioLines size={13} aria-hidden="true" />
-              <span>{t("tools.btnBurnIn")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 5. Automatikus profilváltó (F-069) */}
-        <section
-          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-          data-testid="tool-card-autoprofile"
-        >
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Sparkles size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge
-                text={autoProfile.enabled ? t("tools.stateOn") : t("tools.stateOff")}
-                active={autoProfile.enabled}
-              />
-            </div>
-            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("profile.autoSwitch")}
-            </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("profile.autoDesc")}</p>
-            <HelpLink topic="tool.autoprofile" short />
-          </div>
-          <div className="grid gap-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              className="aq-btn h-[32px] w-full justify-center text-[12px]"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => openModal("autoProfile")}
-              data-testid="btn-tool-autoprofile"
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>{t("tools.btnAutoProfile")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 6. Hangminőség (M6) – csak ha a motor küldi */}
-        {quality && (
-          <section
-            className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
-            data-testid="tool-card-soundquality"
-          >
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <Gauge size={16} className="text-accent shrink-0" aria-hidden="true" />
+      <div className="aq-tools-top">
+        {/* Mérés és szobakorrekció (F-063 – F-067): a legnagyobb kártya, a legutóbbi mérés képével */}
+        <section className="aq-card aq-tools-room" data-testid="tool-card-room">
+          <div className="aq-tools-card-head">
+            <div className="aq-tools-title">
+              <h2>{t("meas.cardTitle")}</h2>
+              {(roomPointCount > 0 || !roomHasResult) && (
                 <Badge
-                  text={tierLabel(quality.tier, t)}
-                  active={quality.tier !== "custom"}
+                  text={roomPointCount > 0 ? t("meas.cardBadgePoints", { n: roomPointCount }) : t("meas.cardBadge")}
+                  active={roomPointCount > 0}
                 />
-              </div>
-              <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-                {t("sq.title")}
-              </h2>
-              <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("sq.desc")}</p>
-            <HelpLink topic="tool.quality" short />
+              )}
             </div>
-            <div className="grid gap-2 pt-2 border-t border-border">
+            <div className="aq-tools-actions">
               <button
                 type="button"
-                className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
+                className="aq-btn"
                 disabled={offline}
                 aria-disabled={offline || undefined}
-                onClick={() => openModal("soundQuality")}
-                data-testid="btn-tool-soundquality"
+                onClick={() => {
+                  setRoomVerifyMode(false);
+                  setRoomStep(1);
+                  openModal("roomCorrection");
+                }}
+                data-testid="btn-tool-room-new"
               >
-                <Gauge size={13} aria-hidden="true" />
-                <span>{t("sq.openBtn")}</span>
+                <span>{t("tools.roomNew")}</span>
+              </button>
+              {/* F3: a mérés és az elemzés az Eszközök › Mérés nézetben; kapcsolat nélkül is megnyitható (utolsó eredmény) */}
+              <button
+                type="button"
+                className="aq-btn aq-btn-primary"
+                onClick={() => openMeasureView()}
+                data-testid="btn-tool-room"
+              >
+                <span>{t(roomHasResult ? "tools.roomContinue" : "meas.cardOpen")}</span>
+                <ChevronRight size={14} aria-hidden="true" />
               </button>
             </div>
-          </section>
-        )}
+          </div>
+          <p className="aq-tools-desc">{t("meas.cardDesc")}</p>
+
+          {/* G4-1: a legutóbbi mérés és hogy hol tart (a tárolt mérésből; kapcsolat nélkül is látszik) */}
+          <div className="aq-tools-chart" data-empty={roomView ? undefined : "true"}>
+            {roomView ? (
+              <RoomMiniChart view={roomView} />
+            ) : (
+              <p data-testid="tool-room-state">{roomStateText}</p>
+            )}
+          </div>
+          <div className="aq-tools-room-foot">
+            {roomView && (
+              <>
+                <span className="aq-tools-legend" data-series="before">
+                  {t("res.before")}
+                </span>
+                <span className="aq-tools-legend" data-series="after">
+                  {t("res.after")}
+                </span>
+                <p className="aq-tools-room-state" data-testid="tool-room-state">
+                  {roomStateText}
+                </p>
+              </>
+            )}
+            <HelpLink topic="tool.room" short />
+          </div>
+        </section>
+
+        {/* AutoEq & Profil Importáló (F-061, F-062): a mentett profilok keresővel, alul az importáló */}
+        <section className="aq-card aq-tools-profiles" data-testid="tool-card-autoeq">
+          <div className="aq-tools-card-head">
+            <div className="aq-tools-title">
+              <Headphones size={16} aria-hidden="true" />
+              <h2>{t("imp.title")}</h2>
+            </div>
+            <div className="aq-tools-actions">
+              <HelpLink topic="tool.autoeq" short />
+              {/* a lapon egy kiemelt gomb van (a mérés megnyitása); az importáló sima gomb */}
+              <button
+                type="button"
+                className="aq-btn"
+                disabled={offline}
+                aria-disabled={offline || undefined}
+                onClick={() => openModal("importAutoEq")}
+                data-testid="btn-tool-autoeq"
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>{t("tools.btnAutoEq")}</span>
+              </button>
+            </div>
+          </div>
+          <div className="aq-tools-desc-row">
+            <p className="aq-tools-desc">{t("tools.autoEqDesc")}</p>
+            <Badge text={autoEqBadgeText} active={Boolean(activePreset)} />
+          </div>
+
+          <label className="aq-tools-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("preset.searchPh")}
+              aria-label={t("preset.searchPh")}
+              data-testid="tool-profile-search"
+            />
+            <span className="aq-tools-count" data-testid="tool-profile-count">
+              {t("tools.profilesCount", { n: shownPresets.length })}
+            </span>
+          </label>
+
+          {shownPresets.length === 0 ? (
+            <p className="aq-tools-empty" data-testid="tool-profile-none">
+              {t(presetNames.length === 0 ? "tools.profilesNone" : "tools.profilesNoMatch")}
+            </p>
+          ) : (
+            <ul className="aq-tools-profile-list" data-testid="tool-profile-list">
+              {shownPresets.map((name) => {
+                const isActive = name === activePreset;
+                return (
+                  <li key={name} data-active={isActive ? "true" : "false"} data-testid="tool-profile-row">
+                    <span className="aq-tools-profile-text">
+                      <b title={name}>{name}</b>
+                      <small>{presetMeta(name)}</small>
+                    </span>
+                    {isActive ? (
+                      <span className="aq-tools-profile-active">{t("sig.active")}</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="aq-btn"
+                        disabled={offline}
+                        aria-disabled={offline || undefined}
+                        aria-label={`${t("bj.apply")}: ${name}`}
+                        onClick={() => selectPreset(name)}
+                        data-testid="btn-tool-profile-apply"
+                      >
+                        {t("bj.apply")}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       </div>
+
+      {/* A többi eszköz egy kártyán: soronként név, leírás, állapot és gomb */}
+      <section className="aq-card aq-tools-more" data-testid="tools-more">
+        <header className="aq-tools-more-head">
+          <h2>{t("tools.more")}</h2>
+          <span>{t("tools.moreCount", { n: moreCount })}</span>
+        </header>
+
+        {/* Fejhallgatók összevetése (J5) */}
+        <ToolRow
+          testId="tool-card-compare"
+          title={t("hpc.cardTitle")}
+          desc={t("hpc.cardDesc")}
+          help="tool.compare"
+          status={compareCount > 0 ? t("hpc.cardBadgeCount", { n: compareCount }) : t("hpc.cardBadge")}
+          active={compareCount > 0}
+        >
+          <button type="button" className="aq-btn" onClick={() => openCompareView()} data-testid="btn-tool-compare">
+            <span>{t("hpc.cardOpen")}</span>
+          </button>
+        </ToolRow>
+
+        {/* Telefonos távirányító & Távoli gép (F-080, F-070) */}
+        <ToolRow
+          testId="tool-card-remote"
+          title={t("remote.title")}
+          desc={t("tools.remoteDesc")}
+          help="tool.remote"
+          status={remoteBadgeText}
+          active={Boolean(remoteState?.enabled)}
+        >
+          <button
+            type="button"
+            className="aq-btn"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onClick={() => openModal("targetPair")}
+            data-testid="btn-tool-target-pair"
+          >
+            <Radio size={13} aria-hidden="true" />
+            <span>{t("target.addMachine")}</span>
+          </button>
+          <button
+            type="button"
+            className="aq-btn"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onClick={() => openModal("remote")}
+            data-testid="btn-tool-remote"
+          >
+            <span>{t("tools.btnRemote")}</span>
+          </button>
+        </ToolRow>
+
+        {/* Burn-in (F-068) */}
+        <ToolRow
+          testId="tool-card-burnin"
+          title={t("burnin.title")}
+          desc={t("tools.burnInDesc")}
+          help="tool.burnin"
+          status={burnRunning ? t("tools.stateRunning") : t("tools.stateStandby")}
+          active={burnRunning}
+        >
+          <button
+            type="button"
+            className="aq-btn"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onClick={() => openModal("burnIn")}
+            data-testid="btn-tool-burnin"
+          >
+            <span>{t("tools.btnBurnIn")}</span>
+          </button>
+        </ToolRow>
+
+        {/* Automatikus profilváltó (F-069) */}
+        <ToolRow
+          testId="tool-card-autoprofile"
+          title={t("profile.autoSwitch")}
+          desc={t("profile.autoDesc")}
+          help="tool.autoprofile"
+          status={autoProfile.enabled ? t("tools.stateOn") : t("tools.stateOff")}
+          active={autoProfile.enabled}
+        >
+          <button
+            type="button"
+            className="aq-btn"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onClick={() => openModal("autoProfile")}
+            data-testid="btn-tool-autoprofile"
+          >
+            <span>{t("tools.btnAutoProfile")}</span>
+          </button>
+        </ToolRow>
+
+        {/* Hangminőség (M6) – csak ha a motor küldi */}
+        {quality && (
+          <ToolRow
+            testId="tool-card-soundquality"
+            title={t("sq.title")}
+            desc={t("sq.desc")}
+            help="tool.quality"
+            status={tierLabel(quality.tier, t)}
+            active={quality.tier !== "custom"}
+          >
+            <button
+              type="button"
+              className="aq-btn"
+              disabled={offline}
+              aria-disabled={offline || undefined}
+              onClick={() => openModal("soundQuality")}
+              data-testid="btn-tool-soundquality"
+            >
+              <span>{t("sq.openBtn")}</span>
+            </button>
+          </ToolRow>
+        )}
+      </section>
     </div>
   );
 }
 
 /**
- * Eszközök munkaterület: 5 kártya a teljes színpadon, inspektor nélkül (az eszközök Base UI Dialogban nyílnak).
+ * Eszközök munkaterület: a nyitólap a teljes színpadon, oldalsó panel nélkül (az eszközök ablakban vagy saját
+ * oldalon nyílnak).
  */
 export function buildToolsViewSlots(page: ToolsPage = "cards"): ViewSlots {
   // F3: a „measure” oldal az Eszközök › Mérés nézet (eszköztár, színpad, inspektor)

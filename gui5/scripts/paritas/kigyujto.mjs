@@ -24,6 +24,7 @@
  *        [--zene <mappa>] [--nezet sound,cover] [--testids <testids.json>] [--kepek] [--csak-kepek]
  *        [--kep-nezet cover]   (a képekből csak ez a nézet, 1440 px-en, a panel jobbra)
  *        [--kep-js <fájl>]     (a képek és a mérés előtt a lapon lefuttatott előkészítő kód)
+ *        [--profilok <fájl>]   (kitalált profilok a képekhez: profil-dokumentum JSON-ban, az elszigetelt motor kapja meg)
  *        alnézetek a --kep-nezet és a --keret listájában: measure, measure-analysis, compare (kitalált méréssel), sound-eq (ötsávos görbe; --kep-iras igen kell hozzá)
  *        [--keret sound,cover,library,tools,settings] (a --csak-kepek mellett: a közös keret őrzése – rések, sarkok, közös élek; keret.txt, lelet esetén hibával zár)
  *        [--meres cover,sound] (a --csak-kepek mellett; több nézet vesszővel; ismeretlen nézetnél az egész lap: levágott felirat és vízszintes túlcsordulás, meres.txt)
@@ -53,6 +54,8 @@ const ZENE = arg("zene");
 const CSAK = arg("nezet") ? arg("nezet").split(",") : null;
 /** A képek és a mérés előtt a lapon lefuttatott előkészítő kód (fájlból), pl. egy összecsukott rész kinyitása. */
 const KEP_JS = arg("kep-js") ? fs.readFileSync(arg("kep-js"), "utf8") : null;
+/** Kitalált profilok a képekhez: a profil-dokumentum JSON-fájlja; az elszigetelt motor a lap betöltése előtt kapja meg. */
+const PROFILOK = arg("profilok") ? fs.readFileSync(arg("profilok"), "utf8") : null;
 const KEP_LANG = arg("kep-lang") ?? "hu";
 /** Csak a --csak-kepek módban: a `set_*` üzenetek eljutnak a motorhoz (a bejárás mindig csak olvas). */
 const KEP_IRAS = arg("kep-iras") === "igen" && process.argv.includes("--csak-kepek");
@@ -600,6 +603,13 @@ async function motorElokeszit() {
     info.verzio = String(st.version ?? st.engine ?? "a felület fejléce szerint");
     info.caps = Array.isArray(st.caps) ? st.caps.length : 0;
   }
+  if (PROFILOK) {
+    // Ugyanaz az üzenet, amivel a felület ment (`save_presets`); a lap az induló állapottal kapja vissza
+    const doc = JSON.parse(PROFILOK);
+    kuld({ type: "save_presets", data: JSON.stringify(doc) });
+    await var_(600);
+    info.profilok = `${Object.keys(doc.presets ?? {}).length} kitalált profil`;
+  }
   if (ZENE) {
     kuld({ type: "library_set_roots", roots: [ZENE] });
     // A bejárás végéig várunk: a `library` válasz `scanning` mezője hamis, és van felvett szám
@@ -639,7 +649,7 @@ async function motorElokeszit() {
       } else info.zene = `${lib.tracks} szám, de sem album, sem mappa nem kérdezhető le`;
     } else info.zene = "a zenetár üres maradt (a motor nem vette fel a mintafájlokat)";
   }
-  naplo(`Motor: verzió ${info.verzio}, ${info.caps} képesség; mintaadat: ${info.zene}; üzenettípusok: ${[...new Set(kapott.map((m) => m.type))].join(", ")}`);
+  naplo(`Motor: verzió ${info.verzio}, ${info.caps} képesség; mintaadat: ${info.zene}${info.profilok ? `, ${info.profilok}` : ""}; üzenettípusok: ${[...new Set(kapott.map((m) => m.type))].join(", ")}`);
   ws.close();
   return info;
 }
