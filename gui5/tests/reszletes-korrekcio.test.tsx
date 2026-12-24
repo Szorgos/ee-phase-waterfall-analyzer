@@ -152,7 +152,11 @@ import { resetDetailedForTests, startDetailedCorrection, TRIAL_ORPHAN_MS, TRIAL_
 import { holdIrForProfile, useDspStore } from "@/store/dspStore";
 import { CONV_PENDING_KEY, convolverDisconnected, convolverIngest, NEUTRAL_CONVOLVER, switchConvolver, switchTiming } from "@/store/roomConvolver";
 import { useToolsStore } from "@/store/toolsStore";
+import { profileMismatch } from "@/store/profileMatch";
+import { useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
+import { ProfileToolbar } from "@/views/sound/ProfileToolbar";
+import { SoundStatusRow } from "@/views/sound/SoundStatusRow";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { guardLayer } from "@/views/measure/CorrectionCards";
 import { roomAppliedKey } from "@/views/measure/roomPrimary";
@@ -1124,5 +1128,137 @@ describe("Részletes korrekció: védett sáv és kihagyott kioltás", () => {
     expect(rects[0]![0]).toBeCloseTo(10 + (100 * Math.log(43.02 / 20)) / Math.log(1000), 6);
     expect(rects[0]![2]).toBeCloseTo((100 * Math.log(57.61 / 43.02)) / Math.log(1000), 6);
     expect(texts).toEqual(["zúgás"]);
+  });
+});
+
+describe("P15: a profilválasztó és az állapotsor azt mondja, ami szól", () => {
+  const USER = "aaaabbbbccccdddd";
+  let host: HTMLDivElement;
+  let sound: Root;
+  const s = <T extends HTMLElement>(id: string) =>
+    host.querySelector<T>(`[data-testid="${id}"]`) ?? document.querySelector<T>(`[data-testid="${id}"]`);
+  const select = () => s<HTMLSelectElement>("select-preset")!;
+  const shown = () => select().selectedOptions[0]!.textContent;
+  const note = () => s("sound-status-profile-note")?.textContent ?? "";
+  const doc = () => useDspStore.getState().presetsDoc;
+  const pick = (name: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select(), name);
+      select().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  const dialogButton = (text: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button, [role="dialog"] button')].find((b) => b.textContent === text);
+  const state = (): Msg => ({
+    type: "state", reason: "full", modules: { eq: e.eq ? 1 : 0, convolver: e.conv ? 1 : 0 }, convolver: { ...e.params },
+    ir: { id: e.ir, name: "Szobakorrekció, részletes", sr: 192000, channels: 2, frames: 131072 },
+  });
+
+  /** A „Sajat” szűrőprofil szól, majd a Részletes korrekció kerül a helyére. */
+  const applied = async () => {
+    e.library.set(USER, "Sajat");
+    e.level.set(USER, 0);
+    Object.assign(e, { ir: USER, conv: true, eq: false });
+    act(() =>
+      useDspStore.setState({
+        ir: { id: USER, name: "Sajat", sr: 48000, channels: 2, frames: 10 },
+        presetsDoc: { ...readPresetsDocForTests(USER), active: "Sajat" },
+        modules: { ...useDspStore.getState().modules, eq: false, convolver: true },
+      })
+    );
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    sound = createRoot(host);
+    act(() => sound.render(<><ProfileToolbar /><SoundStatusRow /></>));
+    expect(shown()).toBe("Sajat");
+    expect(note()).toBe(""); // szűrőprofilba semmi nem mentődik magától: nem is állítja
+    await computed();
+    await clickAsync(q("btn-room-apply"));
+    await deliver();
+    expect(e.ir).toBe(DET_ID);
+  };
+  const expectModified = () => {
+    expect(shown()).toBe("(módosítva) Sajat");
+    expect(s("sound-status-profile")!.textContent).toContain("(módosítva) Sajat");
+    expect(note()).toBe("a szóló szűrő nincs profilba mentve");
+    expect(s("btn-preset-save-playing")).not.toBeNull();
+  };
+  afterEach(() => {
+    act(() => sound.unmount());
+    host.remove();
+  });
+
+  it("alkalmazás és újraindítás után is kimondja; a régi profilba semmi nem íródik", async () => {
+    const before = readPresetsDocForTests(USER).presets;
+    await applied();
+    expectModified();
+    // A most választott cél sem a régi profilé
+    act(() => useTargetOverlayStore.getState().setSlotTarget(0, "builtin:room_warm"));
+    expect(doc().presets).toEqual(before);
+    act(() => useDspStore.getState().resetEngineState());
+    e.out.push(state());
+    await deliver();
+    expectModified();
+    expect(doc().presets).toEqual(before);
+    expect(sentTypes()).not.toContain("save_presets");
+  });
+
+  it("a profil újraválasztása előbb kérdez; elvetve marad a korrekció, elfogadva a profil szűrője szól", async () => {
+    await applied();
+    e.sent.length = 0;
+    pick("Sajat");
+    expect(sentTypes()).not.toContain("ir_select");
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("nincs profilba mentve");
+    click(dialogButton("Mégse")!);
+    await deliver();
+    expect(e.ir).toBe(DET_ID);
+    expectModified();
+    pick("Sajat");
+    click(dialogButton("Profil betöltése")!);
+    await deliver();
+    expect(e.ir).toBe(USER);
+    expect(shown()).toBe("Sajat");
+    expect(s("btn-preset-save-playing")).toBeNull();
+  });
+
+  it("visszavonás után újra a profil szól, a jelzés eltűnik", async () => {
+    await applied();
+    await clickAsync(q("btn-room-undo"));
+    await deliver();
+    expect(e.ir).toBe(USER);
+    expect(shown()).toBe("Sajat");
+    expect(note()).toBe("");
+  });
+
+  it("a mentés új profilt készít, a régi tartalma marad", async () => {
+    const before = readPresetsDocForTests(USER).presets.Sajat;
+    await applied();
+    click(s("btn-preset-save-playing")!);
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    expect(input.value).toBe("Szobakorrekció, részletes");
+    act(() => input.closest("form")!.requestSubmit());
+    await deliver();
+    expect(doc().presets.Sajat).toEqual(before);
+    expect(doc().active).toBe("Szobakorrekció, részletes");
+    expect(doc().presets["Szobakorrekció, részletes"]!.ir!.id).toBe(DET_ID);
+    expect(shown()).toBe("Szobakorrekció, részletes");
+    // A régi profil most már kérdés nélkül betölthető: a korrekció megmarad a sajátjában
+    pick("Sajat");
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await deliver();
+    expect(e.ir).toBe(USER);
+  });
+
+  it("a döntés: azonosító, annak hiányában név és méret; EQ-profil és zóna", async () => {
+    await applied();
+    const base = useDspStore.getState();
+    const ir = { id: "", name: "Sajat", sr: 48000, channels: 2, frames: 10 };
+    expect(profileMismatch({ ...base, ir })).toBeNull();
+    expect(profileMismatch({ ...base, ir: { ...ir, frames: 11 } })).toEqual({ playing: "ir", owner: null });
+    expect(profileMismatch({ ...base, editZone: 1 })).toBeNull();
+    const modules = { ...base.modules, convolver: false, eq: true };
+    expect(profileMismatch({ ...base, modules })).toEqual({ playing: "eq", owner: null }); // szűrőprofil, de az EQ szól
+    const presets = { ...base.presetsDoc.presets, Eq: { kind: "manual" as const, bands: [], preamp: 0 } };
+    expect(profileMismatch({ ...base, modules, presetsDoc: { version: 1, active: "Eq", presets } })).toBeNull();
+    expect(profileMismatch({ ...base, ir, presetsDoc: { version: 1, active: "Eq", presets } })).toEqual({ playing: "ir", owner: "Sajat" });
   });
 });

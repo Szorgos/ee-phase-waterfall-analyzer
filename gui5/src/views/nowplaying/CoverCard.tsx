@@ -5,6 +5,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { useProfileMismatch } from "@/store/profileMatch";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { buildCoverBackdrop } from "@/utils/coverBackdrop";
 import { COVER_SMALL_PX, coverKey, imageShortSide, searchCover, useCoverOnlineEnabled } from "@/utils/coverSearch";
@@ -30,6 +31,7 @@ export function CoverCard() {
   const artCache = usePlayerStore((s) => s.artCache);
   const activePreset = useDspStore((s) => s.presetsDoc.active);
   const dspOpen = useNpDspOpen();
+  const mismatch = useProfileMismatch();
 
   const t =(key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -156,7 +158,7 @@ export function CoverCard() {
         )}
         {showPreset && (
           <div className="aq-np-preset" data-testid="np-preset">
-            {t("sig.presetPrefix", { name: activePreset! })}
+            {t("sig.presetPrefix", { name: mismatch ? t("preset.modifiedName", { name: activePreset! }) : activePreset! })}
           </div>
         )}
       <div className="aq-np-cover-meta">

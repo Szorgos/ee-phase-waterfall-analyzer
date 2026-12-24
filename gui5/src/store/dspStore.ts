@@ -62,6 +62,7 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+import { profileMismatch } from "@/store/profileMatch";
 import { ROOM_DETAILED_CAP } from "@/dsp/detailedCorrection";
 import { computePreampGuard, type LinearKernel } from "@/dsp/eqMath";
 import { decrampFactor } from "@/utils/upsampleStatus";
@@ -2794,6 +2795,7 @@ useDspStore.subscribe((s, prev) => {
   if (key === null || (!first && key === activeProfileTargetKey(prev))) return;
   const target = readProfileTarget(s.presetsDoc.presets[s.presetsDoc.active!]);
   if (first && !adoptionDone()) {
+    if (!target && profileMismatch(s)) return; // P15: nem az aktív profil szól, a mostani cél nem az övé; legközelebb
     markAdoptionDone();
     // Az első indulás az új mezővel: a korábban beállított cél az aktív profilé lesz
     if (!target) {
@@ -2819,7 +2821,8 @@ useTargetOverlayStore.subscribe((o, prev) => {
   if (applyingProfileTarget || (o.slots === prev.slots && o.activeSlot === prev.activeSlot)) return;
   const s = useDspStore.getState();
   const active = s.presetsDoc.active;
-  if (!s.hasEngineState || !active) return;
+  // P15: ha nem az aktív profil szól, a cél a most szóló hangoláshoz tartozik, a profil célja nem változhat miatta
+  if (!s.hasEngineState || !active || profileMismatch(s)) return;
   s.setActiveProfileTarget(overlayProfileTarget(readProfileTarget(s.presetsDoc.presets[active])));
 });
 

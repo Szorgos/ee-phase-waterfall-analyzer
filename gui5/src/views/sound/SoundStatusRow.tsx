@@ -6,6 +6,7 @@ import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useProfileMismatch } from "@/store/profileMatch";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { useTargetOverlayStore } from "@/store/targetOverlayStore";
 
@@ -29,6 +30,8 @@ export function SoundStatusRow() {
   const ir = useDspStore((s) => s.ir);
   const activeProfile = useDspStore((s) => s.presetsDoc.active);
   const editZone = useDspStore((s) => s.editZone);
+  const irProfile = useDspStore((s) => s.presetsDoc.active !== null && s.presetsDoc.presets[s.presetsDoc.active]?.kind === "ir");
+  const mismatch = useProfileMismatch();
   const profileTargetKind = useDspStore(
     (s) => readProfileTarget(s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined)?.kind ?? null
   );
@@ -63,6 +66,18 @@ export function SoundStatusRow() {
     else if (libLoaded && profileTargetKind) target = { name: t("st.targetMissing"), kind: profileTargetKind };
   }
   const kindKey = target?.kind === "room" ? "st.kindRoom" : target?.kind === "iem" ? "st.kindIem" : "st.kindHp";
+
+  // P15: a „ide mentődik” csak akkor igaz, ha az aktív profil szól; szűrőprofilba semmi nem mentődik magától
+  const profileNote = mismatch
+    ? mismatch.owner !== null
+      ? t("st.filterOfOther", { name: mismatch.owner })
+      : t(mismatch.playing === "ir" ? "st.filterUnsaved" : "st.eqUnsaved")
+    : editZone > 0
+      ? t("st.zoneNote")
+      : irProfile
+        ? null
+        : t("st.autosave");
+  const profileName = activeProfile && mismatch ? t("preset.modifiedName", { name: activeProfile }) : activeProfile;
 
   const convText = ir?.name ? t("st.conv", { name: ir.name }) : t("st.convNoIr");
   // P12: széles ablakban a sor egy sorban marad, a hosszú részek „…”-tal; a teljes szöveg a buborékban olvasható
@@ -122,10 +137,14 @@ export function SoundStatusRow() {
         <span className="aq-sound-status-val">
           {activeProfile ? (
             <>
-              <span className="aq-sound-status-name" title={activeProfile}>
-                {activeProfile}
+              <span className="aq-sound-status-name" title={profileName!}>
+                {profileName}
               </span>
-              <span className="aq-sound-status-muted">{editZone > 0 ? t("st.zoneNote") : t("st.autosave")}</span>
+              {profileNote && (
+                <span className="aq-sound-status-muted" title={profileNote} data-testid="sound-status-profile-note">
+                  {profileNote}
+                </span>
+              )}
             </>
           ) : (
             <span className="aq-sound-status-muted">{t("st.noProfile")}</span>

@@ -1,5 +1,6 @@
 import { Layers, SlidersHorizontal } from "lucide-react";
 import { SignalPathCard } from "@/components/SignalPathCard";
+import { useProfileChoice } from "@/components/useProfileChoice";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -21,7 +22,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
   const currentSink = useDspStore((s) => s.currentSink);
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
   const presetsDoc = useDspStore((s) => s.presetsDoc);
-  const selectPreset = useDspStore((s) => s.selectPreset);
+  const profile = useProfileChoice();
   const windows = useSystemStore((s) => s.lastStatus?.platform === "windows");
 
   // Ha név szerinti eszköz fut (nem a rendszer alapértelmezettje), a súgó sem beszélhet az alapértelmezettről.
@@ -44,6 +45,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
 
   return (
     <div className="aq-set-page" data-testid="settings-tab-device">
+      {profile.dialog}
       <SetCard title={t("dev.tabDevice")}>
         {/* Kimeneti eszköz (DAC) */}
         <SetRow
@@ -75,13 +77,12 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
             className="aq-select"
             disabled={offline}
             aria-disabled={offline || undefined}
-            value={presetsDoc.active ?? ""}
-            onChange={(e) => {
-              if (e.target.value) selectPreset(e.target.value);
-            }}
+            value={profile.value}
+            onChange={(e) => profile.choose(e.target.value)}
             aria-label={t("dev.profileTitle")}
           >
             {!presetsDoc.active && <option value="">—</option>}
+            {profile.modifiedOption}
             {presetNames.map((name) => (
               <option key={name} value={name}>
                 {name}

@@ -20,6 +20,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useProfileChoice } from "@/components/useProfileChoice";
 import { buildApoExport, triggerTextDownload } from "@/dsp/presets";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -46,7 +47,6 @@ export function ProfileToolbar() {
   const presetsDoc = useDspStore((s) => s.presetsDoc);
   const presetNotice = useDspStore((s) => s.presetNotice);
   const clearPresetNotice = useDspStore((s) => s.clearPresetNotice);
-  const selectPreset = useDspStore((s) => s.selectPreset);
   const savePresetAs = useDspStore((s) => s.savePresetAs);
   const renameActivePreset = useDspStore((s) => s.renameActivePreset);
   const deleteActivePreset = useDspStore((s) => s.deleteActivePreset);
@@ -83,6 +83,10 @@ export function ProfileToolbar() {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const presetNames = Object.keys(presetsDoc.presets);
   const activePreset = presetsDoc.active;
+  // P15: ha nem az aktív profil szól, a választó kimondja, és mellette ott a mentés
+  const profile = useProfileChoice();
+  const unsaved = profile.mismatch !== null && profile.mismatch.owner === null;
+  const playingIrName = useDspStore((s) => s.ir?.name);
 
   // G3d: kereső a profillistában. A találatok a választóban maradnak; az aktív profil akkor is, ha nem találat.
   const needle = query.trim().toLocaleLowerCase();
@@ -162,7 +166,7 @@ export function ProfileToolbar() {
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && needle && matches[0]) {
-                  selectPreset(matches[0]);
+                  profile.choose(matches[0]);
                   setQuery("");
                 } else if (e.key === "Escape" && query) {
                   e.stopPropagation();
@@ -182,23 +186,37 @@ export function ProfileToolbar() {
         {/* Profilválasztó (F-026) */}
         <select
           className="aq-select max-w-[220px] truncate"
-          value={activePreset ?? ""}
+          value={profile.value}
           disabled={offline}
           aria-disabled={offline || undefined}
-          onChange={(e) => {
-            if (e.target.value) selectPreset(e.target.value);
-          }}
+          onChange={(e) => profile.choose(e.target.value)}
           aria-label={t("preset.default")}
           title={activePreset ? t("preset.activeTitle", { name: activePreset }) : t("preset.barTitle")}
           data-testid="select-preset"
         >
           <option value="">{t("preset.default")}</option>
+          {profile.modifiedOption}
           {listed.map((name) => (
             <option key={name} value={name}>
               {name}
             </option>
           ))}
         </select>
+
+        {unsaved && (
+          <button
+            type="button"
+            className="aq-btn"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            title={t("preset.saveAs")}
+            onClick={() => setSaveDialogOpen(true)}
+            data-testid="btn-preset-save-playing"
+          >
+            <Save size={13} aria-hidden="true" />
+            <span>{t("preset.savePlaying")}</span>
+          </button>
+        )}
 
         {/* Profil „⋯” továbbiak menü (F-027) */}
         <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -338,11 +356,11 @@ export function ProfileToolbar() {
                   key={q.role}
                   type="button"
                   className="aq-btn"
-                  aria-pressed={exists && activePreset === q.name}
+                  aria-pressed={exists && activePreset === q.name && !profile.mismatch}
                   disabled={offline || !exists}
                   aria-disabled={offline || !exists || undefined}
                   title={exists ? t("quick.title", { name: q.name }) : t("quick.missing", { name: q.name })}
-                  onClick={() => selectPreset(q.name!)}
+                  onClick={() => profile.choose(q.name!)}
                   data-testid={`btn-quick-${q.role}`}
                 >
                   <Icon size={13} aria-hidden="true" />
@@ -469,7 +487,13 @@ export function ProfileToolbar() {
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
         title={t("preset.saveAs")}
-        initialValue={activePreset ? `${activePreset}${t("preset.copySuffix")}` : ""}
+        initialValue={
+          unsaved && profile.mismatch!.playing === "ir" && playingIrName
+            ? playingIrName.replace(/\.(wav|irs)$/i, "")
+            : activePreset
+              ? `${activePreset}${t("preset.copySuffix")}`
+              : ""
+        }
         onSubmit={(name) => savePresetAs(name)}
       />
 
@@ -496,6 +520,8 @@ export function ProfileToolbar() {
         danger
         onConfirm={() => deleteActivePreset()}
       />
+
+      {profile.dialog}
     </div>
   );
 }
