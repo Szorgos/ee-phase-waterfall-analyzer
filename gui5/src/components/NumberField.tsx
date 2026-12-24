@@ -33,6 +33,11 @@ export interface NumberFieldProps {
   format?: (value: number) => string;
   /** Érvényes (vagy blur/Enter esetén tartományra vágott) szám elkötelezése. */
   onChange: (value: number) => void;
+  /**
+   * A beírt szám kívül esett a tartományon, és a mező a határra vágta (blur vagy Enter). A hívó ezzel tudja kimondani
+   * a korlátot, hogy az átírás ne szó nélkül történjen. Az `onChange` után hívódik.
+   */
+  onLimit?: (typed: number, applied: number) => void;
   id?: string;
   className?: string;
   disabled?: boolean;
@@ -58,6 +63,7 @@ export function NumberField({
   step,
   format = defaultFormat,
   onChange,
+  onLimit,
   id,
   className = "aq-num-input",
   disabled,
@@ -106,6 +112,7 @@ export function NumberField({
     if (res.kind === "out") {
       lastCommittedRef.current = res.clamped;
       if (!Object.is(res.clamped, value)) onChange(res.clamped);
+      onLimit?.(res.value, res.clamped);
       if (keepFocus) {
         focusStartValueRef.current = res.clamped;
         setDraft(format(res.clamped));

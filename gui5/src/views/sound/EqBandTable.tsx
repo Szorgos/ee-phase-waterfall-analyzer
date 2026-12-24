@@ -1,4 +1,11 @@
-import { useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
 import { NumberField } from "@/components/NumberField";
 import { EQ_FILTER_TYPES, bandHasGain } from "@/dsp/eqMath";
@@ -18,6 +25,46 @@ function readOpen(): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * P2 (2026-12-24, a tulajdonos kérése: „Ide vízszintes átméretezhetőség kell, mint oldalt.”): a táblázat magassága
+ * a grafikon és a táblázat közti elválasztóval állítható. Csak megjelenítés; a motorhoz nem megy.
+ */
+export const EQ_BAND_TABLE_H_KEY = "aqulify_eq_band_table_h";
+/** Alapméret (a felhasználó nem állított): a tartalomhoz igazodik, legfeljebb ennyi (a CSS `max-height`-je). */
+export const EQ_BAND_TABLE_H_DEFAULT = 176;
+/** Legkisebb: a fejléc és két sor még látszik. */
+export const EQ_BAND_TABLE_H_MIN = 84;
+/** A grafikonnak legalább ennyi marad; a legnagyobb táblázatmagasság ebből adódik. */
+export const EQ_BAND_TABLE_CHART_MIN = 200;
+/** Legnagyobb, ha az elrendezés nem mérhető (pl. még nincs kirajzolva). */
+export const EQ_BAND_TABLE_H_MAX_FALLBACK = 480;
+const RESIZE_STEP = 16;
+const RESIZE_STEP_BIG = 64;
+
+function readHeight(): number | null {
+  try {
+    const raw = localStorage.getItem(EQ_BAND_TABLE_H_KEY);
+    if (raw === null) return null;
+    const v = Number.parseInt(raw, 10);
+    return Number.isFinite(v) && v >= EQ_BAND_TABLE_H_MIN ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeHeight(h: number | null) {
+  try {
+    if (h === null) localStorage.removeItem(EQ_BAND_TABLE_H_KEY);
+    else localStorage.setItem(EQ_BAND_TABLE_H_KEY, String(h));
+  } catch {
+    /* a tároló nem elérhető: a méret csak erre a munkamenetre szól */
+  }
+}
+
+export function clampBandTableHeight(h: number, max: number): number {
+  return Math.round(Math.min(Math.max(h, EQ_BAND_TABLE_H_MIN), Math.max(EQ_BAND_TABLE_H_MIN, max)));
 }
 
 /**
@@ -42,7 +89,119 @@ export function EqBandTable() {
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const [open, setOpen] = useState(readOpen);
 
+  // P2: a felhasználó által állított magasság (null = alapméret) és a húzás állapota
+  const [userH, setUserH] = useState<number | null>(readHeight);
+  const [limit, setLimit] = useState<number | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLFieldSetElement | null>(null);
+  const drag = useRef<{ y: number; h: number; max: number } | null>(null);
+  const frame = useRef<number | null>(null);
+  const pending = useRef<number | null>(null);
+
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  /** A táblázat mostani magassága (mérve; ha nincs elrendezés, a beállított vagy az alapméret). */
+  const currentHeight = (): number => {
+    const measured = bodyRef.current?.getBoundingClientRect().height ?? 0;
+    return measured > 0 ? Math.round(measured) : (userH ?? EQ_BAND_TABLE_H_DEFAULT);
+  };
+
+  /** A legnagyobb magasság: a táblázat addig nőhet, amíg a grafikonnak marad EQ_BAND_TABLE_CHART_MIN. */
+  const maxHeight = useCallback((): number => {
+    const body = bodyRef.current?.getBoundingClientRect().height ?? 0;
+    const card = sectionRef.current?.closest(".aq-sound-stage-card");
+    const chart =
+      card?.querySelector<HTMLElement>('[data-testid="eq-spectrum-canvas"]')?.parentElement?.getBoundingClientRect()
+        .height ?? 0;
+    if (!(body > 0) || !(chart > 0)) return EQ_BAND_TABLE_H_MAX_FALLBACK;
+    return Math.max(EQ_BAND_TABLE_H_MIN, Math.round(body + chart - EQ_BAND_TABLE_CHART_MIN));
+  }, []);
+
+  // Ha az ablak kisebb lett, a megjegyzett magasság a megjelenítésben a mostani legnagyobbra szorul
+  // (a megjegyzett érték megmarad, nagyobb ablakban visszajön).
+  useEffect(() => {
+    if (!open || userH === null) {
+      setLimit(null);
+      return;
+    }
+    const update = () => {
+      const max = maxHeight();
+      setLimit(max < userH ? max : null);
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [open, userH, maxHeight]);
+
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      document.documentElement.classList.remove("e2-resizing", "e2-resizing-y");
+    },
+    []
+  );
+
+  const applyHeight = (h: number | null, persist: boolean) => {
+    setUserH(h);
+    if (persist) storeHeight(h);
+  };
+
+  const onResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    drag.current = { y: e.clientY, h: currentHeight(), max: maxHeight() };
+    setResizing(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    document.documentElement.classList.add("e2-resizing", "e2-resizing-y");
+  };
+
+  const onResizePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    // felfelé húzva nő a táblázat (a grafikon rovására), lefelé húzva csökken
+    pending.current = clampBandTableHeight(d.h + (d.y - e.clientY), d.max);
+    // legfeljebb képkockánként egy átméretezés (a vászon ResizeObserverrel követi)
+    if (frame.current === null) {
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        if (pending.current !== null) applyHeight(pending.current, false);
+      });
+    }
+  };
+
+  const endResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    setResizing(false);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    document.documentElement.classList.remove("e2-resizing", "e2-resizing-y");
+    if (frame.current !== null) {
+      cancelAnimationFrame(frame.current);
+      frame.current = null;
+    }
+    if (pending.current !== null) applyHeight(pending.current, true);
+    pending.current = null;
+  };
+
+  const onResizeKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? RESIZE_STEP_BIG : RESIZE_STEP;
+    const max = maxHeight();
+    const cur = currentHeight();
+    let next: number | null | undefined;
+    if (e.key === "ArrowUp") next = cur + step;
+    else if (e.key === "ArrowDown") next = cur - step;
+    else if (e.key === "Home") next = EQ_BAND_TABLE_H_MIN;
+    else if (e.key === "End") next = max;
+    else if (e.key === "Enter") next = null;
+    if (next === undefined) return;
+    e.preventDefault();
+    applyHeight(next === null ? null : clampBandTableHeight(next, max), true);
+  };
+
+  const shownH = userH === null ? null : limit !== null ? Math.min(userH, limit) : userH;
+  const resizeLabel = t("eq.tableResize");
+  const resizeNow = shownH ?? EQ_BAND_TABLE_H_DEFAULT;
 
   const toggle = () => {
     const next = !open;
@@ -228,7 +387,32 @@ export function EqBandTable() {
   };
 
   return (
-    <section className="aq-eq-table" data-testid="eq-band-table" data-open={open}>
+    <section className="aq-eq-table" data-testid="eq-band-table" data-open={open} ref={sectionRef}>
+      {/* P2: vízszintes elválasztó a grafikon és a táblázat között, az oldalsó panel méretezőjének mintájára:
+          húzás, ↑ / ↓ (Shift: nagyobb lépés), Home / End, Enter vagy dupla kattintás: alapméret */}
+      {open && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={resizeLabel}
+          aria-controls="eq-band-table-body"
+          aria-valuemin={EQ_BAND_TABLE_H_MIN}
+          aria-valuemax={limit ?? EQ_BAND_TABLE_H_MAX_FALLBACK}
+          aria-valuenow={resizeNow}
+          aria-valuetext={shownH === null ? t("eq.tableResizeDefault") : `${shownH} px`}
+          title={resizeLabel}
+          tabIndex={0}
+          className="aq-eq-table-resizer"
+          data-active={resizing ? "true" : undefined}
+          data-testid="eq-band-table-resizer"
+          onPointerDown={onResizePointerDown}
+          onPointerMove={onResizePointerMove}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onDoubleClick={() => applyHeight(null, true)}
+          onKeyDown={onResizeKeyDown}
+        />
+      )}
       <div className="aq-eq-table-bar">
         <button
           type="button"
@@ -237,7 +421,13 @@ export function EqBandTable() {
           onClick={toggle}
           data-testid="btn-eq-band-table"
         >
-          {open ? <ChevronUp size={14} strokeWidth={1.8} aria-hidden="true" /> : <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />}
+          {/* A Sávtáblázat alulról nyílik felfelé (a sávja zárva a kártya alján ül): zárva felfelé, nyitva lefelé
+              mutat a nyíl, ahogy a Most szól jelút-során (P4) */}
+          {open ? (
+            <ChevronDown size={14} strokeWidth={1.8} data-dir="down" aria-hidden="true" />
+          ) : (
+            <ChevronUp size={14} strokeWidth={1.8} data-dir="up" aria-hidden="true" />
+          )}
           <span>{t("eq.table")}</span>
         </button>
         <span className="aq-eq-table-state" data-testid="eq-band-table-state">
@@ -263,7 +453,11 @@ export function EqBandTable() {
         <fieldset
           disabled={offline}
           aria-disabled={offline || undefined}
+          id="eq-band-table-body"
+          ref={bodyRef}
           className="aq-eq-table-body"
+          data-sized={shownH !== null || undefined}
+          style={shownH !== null ? { height: shownH } : undefined}
           data-dim={!eqOn || undefined}
           data-split={eqSplit || undefined}
         >

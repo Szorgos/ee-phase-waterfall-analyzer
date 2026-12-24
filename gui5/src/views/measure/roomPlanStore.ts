@@ -40,6 +40,8 @@ export interface RoomPlan {
 
 /** A „Sarokba” gomb ennyire teszi a hangfal közepét a két faltól (m). */
 export const CORNER_DISTANCE = 0.45;
+/** Ha mindkét hangfal ugyanahhoz a sarokhoz kerül, legalább ennyire állnak egymástól (m). */
+export const SAME_CORNER_MIN_GAP = 0.6;
 /** Az új nyílás szélessége (m). */
 const NEW_OPENING_WIDTH = 2;
 
@@ -170,6 +172,13 @@ interface RoomPlanState extends RoomPlan {
   removeOpening: (index: number) => void;
   /** A két hangfal tükrösen az elülső sarkokba, `CORNER_DISTANCE`-ra a két faltól; a magasságuk marad. */
   placeInCorners: () => void;
+  /**
+   * Mindkét hangfal ugyanahhoz az elülső sarokhoz (P7, 2026-12-24): a külső hangfal `CORNER_DISTANCE`-ra kerül a két
+   * faltól, a másik mellé az elülső fal mentén, a mostani távolságukat megtartva (legalább `SAME_CORNER_MIN_GAP`,
+   * legfeljebb addig, hogy a belső hangfal a középvonalig érjen). A magasságuk marad. Tükrösen ez nem lehetséges,
+   * ezért a tükrös mozgatás kikapcsol.
+   */
+  placeInCorner: (side: "left" | "right") => void;
 }
 
 const mirrored = (s: PlanSpot): PlanSpot => ({ ...s, dx: -s.dx });
@@ -228,6 +237,16 @@ export const useRoomPlanStore = create<RoomPlanState>((set, get) => {
       const dx = room.width / 2 - CORNER_DISTANCE;
       const at = (s: PlanSpot, x: number): PlanSpot => ({ dx: x, y: CORNER_DISTANCE, z: s.z });
       update({ spots: { ...spots, left: at(spots.left, -dx), right: at(spots.right, dx) } });
+    },
+    placeInCorner: (side) => {
+      const { room, spots } = get();
+      const now = planLayout({ room, spots });
+      const most = Math.max(SAME_CORNER_MIN_GAP, room.width / 2 - CORNER_DISTANCE);
+      const gap = cm(Math.min(Math.max(Math.abs(now.right.x - now.left.x), SAME_CORNER_MIN_GAP), most));
+      // a bal hangfal a bal oldalon marad: a bal sarokban ő a külső, a jobb sarokban a jobb hangfal
+      const leftX = side === "left" ? CORNER_DISTANCE : room.width - CORNER_DISTANCE - gap;
+      const at = (s: PlanSpot, x: number): PlanSpot => ({ dx: cm(x - room.width / 2), y: CORNER_DISTANCE, z: s.z });
+      update({ mirror: false, spots: { ...spots, left: at(spots.left, leftX), right: at(spots.right, leftX + gap) } });
     },
   };
 });

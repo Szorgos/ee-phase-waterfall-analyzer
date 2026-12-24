@@ -5,9 +5,7 @@
   "btn-toolbar-import": {"fajta":"gomb","uzenet":null},
   "btn-stage-curve": {"fajta":"valaszto","uzenet":null},
   "btn-stage-waterfall": {"fajta":"valaszto","uzenet":null},
-  "btn-stage-analog": {"fajta":"valaszto","uzenet":null},
-  "btn-eq-ab-processed": {"fajta":"valaszto","uzenet":"set_eq_compare","mezo":"compare","ertek":0},
-  "btn-eq-ab-original": {"fajta":"valaszto","uzenet":"set_eq_compare","mezo":"compare","ertek":1}
+  "btn-stage-analog": {"fajta":"valaszto","uzenet":null}
  },
  "Eszköztár – zónagombok": {
   "btn-zone-0": {"fajta":"valaszto","uzenet":"set_edit_zone","mezo":"zone","ertek":0},
@@ -46,6 +44,8 @@
   "btn-preamp-inc": {"fajta":"gomb","uzenet":"set_preamp"},
   "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","megj":"A küldött érték a beírttól eltérhet: a 4.x túlvezérlés-védelme a preampot a görbecsúcs alá viszi (eq-preamp-skala, b490f66). Az értéket a preampGuard.test.ts ellenőrzi."},
   "btn-auto-preamp": {"fajta":"gomb","uzenet":"set_preamp"},
+  "btn-eq-ab-processed": {"fajta":"valaszto","uzenet":"set_eq_compare","mezo":"compare","ertek":0,"megj":"P1 (2026-12-24, a tulajdonos: „ezeket tedd egy sorba”): a „Hallod” váltó az eszköztárból az EQ-fejléc sorába került; ahol nincs EQ-fejléc, az eszköztárban marad (proba-540a-hang.test.tsx)."},
+  "btn-eq-ab-original": {"fajta":"valaszto","uzenet":"set_eq_compare","mezo":"compare","ertek":1},
   "select-decramp": {"fajta":"lista","uzenet":"set_decramp","mezo":"val"},
   "btn-toggle-eq-curve": {"fajta":"kapcsolo","uzenet":null},
   "btn-toggle-delay": {"fajta":"kapcsolo","uzenet":null},

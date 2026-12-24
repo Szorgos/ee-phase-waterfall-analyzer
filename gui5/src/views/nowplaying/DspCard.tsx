@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, ChevronDown } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChevronUp } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { SignalPathCard, useSignalPath } from "@/components/SignalPathCard";
 import { useAppStore } from "@/store/appStore";
@@ -180,7 +180,8 @@ export function DspCard() {
         >
           {/* A felirat a tényleges műveletet mondja; a „DSP” a képernyőolvasónak szóló névben van */}
           <span>{toggleHint}</span>
-          <ChevronDown size={14} className="aq-np-dsp-chevron" aria-hidden="true" />
+          {/* A sor felfelé nyílik: zárva felfelé mutat, nyitva a CSS lefelé fordítja (P4) */}
+          <ChevronUp size={14} className="aq-np-dsp-chevron" data-dir={open ? "down" : "up"} aria-hidden="true" />
         </button>
       </div>
 

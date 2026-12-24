@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as roomField from "@/dsp/roomField";
 import * as roomOpening from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
+import { placeLabelSpots, planGeometry } from "@/views/measure/RoomPlanDrawing";
 import { longHex } from "@/views/measure/RoomPlanMap";
 import { alignMeasured, DRAFT_DRAG_VOLUME, RoomPlanView, type RoomPlanViewProps } from "@/views/measure/RoomPlanView";
 import {
@@ -17,6 +18,7 @@ import {
   planOpenings,
   readRoomPlan,
   ROOM_PLAN_STORAGE_KEY,
+  SAME_CORNER_MIN_GAP,
   useRoomPlanStore,
 } from "@/views/measure/roomPlanStore";
 import { click, loadI18nAndRo, q } from "./measureHarness";
@@ -474,5 +476,171 @@ describe("a rajz tárolása", () => {
   ])("hibás tárolt adat (%s): az alaprajz", (_n, raw) => {
     localStorage.setItem(ROOM_PLAN_STORAGE_KEY, raw);
     expect(readRoomPlan()).toEqual(DEFAULT_ROOM_PLAN);
+  });
+});
+
+/**
+ * A tulajdonos megjegyzései a win-proba-540a próbacsomagra (2026-12-24), Szobarajz: P5 a nyílás korlátjának
+ * kimondása, P6 a közel álló jelek feliratai, P7 mindkét hangfal ugyanahhoz a sarokhoz.
+ */
+describe("próba 540a: P5–P7", () => {
+  const openings = () => planOpenings(useRoomPlanStore.getState());
+  /** A nyílás táblázatbeli számmezője (a rajz fogantyúja ugyanezt az azonosítót viseli, ezért szűkítünk a mezőre). */
+  const field = (id: string) => host.querySelector<HTMLInputElement>(`input[data-testid="${id}"]`)!;
+  const type = (id: string, value: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(id), value);
+      field(id).dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  /** A mező elhagyása: a közös számmező ekkor vágja a határra a tartományon kívüli értéket. */
+  const blur = (id: string) =>
+    act(() => {
+      field(id).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+  const limit = () => q("room-plan-opening-limit")?.textContent ?? null;
+
+  it("P5: a nem elférő szélességnél a mező a határra áll, és kimondja a határt meg az okát; érvényes értékre eltűnik", () => {
+    render();
+    click(q("room-plan-opening-add"));
+    // jobb fal (5,00 m), a nyílás 1,50 m-nél kezdődik és 2,00 m széles
+    expect(openings()[0]).toMatchObject({ wall: "right", start: 1.5, width: 2 });
+    expect(limit()).toBeNull();
+    type("room-plan-opening-0-width", "4.2");
+    // gépelés közben még nincs átírás és nincs üzenet
+    expect(openings()[0]!.width).toBe(2);
+    expect(limit()).toBeNull();
+    blur("room-plan-opening-0-width");
+    expect(openings()[0]!.width).toBe(3.5);
+    expect(field("room-plan-opening-0-width").value).toBe("3.50");
+    expect(q("room-plan-opening-limit")!.getAttribute("role")).toBe("status");
+    expect(limit()).toBe(
+      "Nyílás: 4,20 m szélesen nem fér el. A fal 5,00 m hosszú, a nyílás 1,50 m-nél kezdődik, ezért legfeljebb 3,50 m széles lehet. Szélesebb nyíláshoz előbb a kezdetét állítsd kisebbre."
+    );
+    // érvényes érték: az üzenet eltűnik
+    type("room-plan-opening-0-width", "1.2");
+    expect(openings()[0]!.width).toBe(1.2);
+    expect(limit()).toBeNull();
+  });
+
+  it("P5: a kezdet, a magasság és a túl kicsi érték korlátja is szövegesen megjelenik", () => {
+    render();
+    click(q("room-plan-opening-add"));
+    type("room-plan-opening-0-start", "4.5");
+    blur("room-plan-opening-0-start");
+    expect(openings()[0]!.start).toBe(3);
+    expect(limit()).toBe(
+      "Nyílás: 4,50 m-nél nem kezdődhet. A fal 5,00 m hosszú, a nyílás 2,00 m széles, ezért legfeljebb 3,00 m-nél kezdődhet."
+    );
+    type("room-plan-opening-0-height", "9");
+    blur("room-plan-opening-0-height");
+    expect(openings()[0]!.height).toBe(2.6);
+    expect(limit()).toBe("Nyílás: 9,00 m magas nem lehet, mert a szoba belmagassága 2,60 m.");
+    type("room-plan-opening-0-width", "0.1");
+    blur("room-plan-opening-0-width");
+    expect(openings()[0]!.width).toBe(0.3);
+    expect(limit()).toBe("Nyílás: 0,10 m túl kevés, a legkisebb megadható érték 0,30 m.");
+    // a nyílás törlésével az üzenet is eltűnik
+    click(q("room-plan-opening-0-remove"));
+    expect(limit()).toBeNull();
+  });
+
+  const boxes = (lay: ReturnType<typeof layout>) => {
+    const spots = placeLabelSpots(lay, { left: "Bal hangfal", right: "Jobb hangfal", listener: "Hallgató" });
+    const { s, x0, y0 } = planGeometry(lay.room);
+    const mark = (p: "left" | "right" | "listener") => {
+      const px = x0 + lay[p].x * s;
+      const py = y0 + lay[p].y * s;
+      return [px - 15, py - 15, px + 15, py + 15];
+    };
+    return { spots, mark };
+  };
+  const hit = (a: readonly number[], b: readonly number[]) => a[0]! < b[2]! && b[0]! < a[2]! && a[1]! < b[3]! && b[1]! < a[3]!;
+  const PLACES = ["left", "right", "listener"] as const;
+
+  it("P6: alaphelyzetben minden felirat a jele alatt van középen, a hátsó falnál fölötte (ahogy eddig)", () => {
+    const { spots } = boxes(layout());
+    for (const p of PLACES) expect(spots[p], p).toMatchObject({ x: 0, y: 27, anchor: "middle" });
+    useRoomPlanStore.getState().movePlace("listener", { x: 2, y: 4.9, z: 1.1 });
+    expect(boxes(layout()).spots.listener).toMatchObject({ x: 0, y: -17, anchor: "middle" });
+  });
+
+  it.each([
+    ["sarokba állított példa: mindkét hangfal a jobb elülső sarok közelében, a hallgató mellettük", { width: 5, depth: 4, height: 2.65 }, [4.1, 0.29], [4.71, 0.95], [3.79, 1.19]],
+    ["két hangfal fél méterre egymástól, a hallgató közvetlenül mögöttük", { width: 4, depth: 5, height: 2.6 }, [1.75, 0.7], [2.25, 0.7], [2, 1.2]],
+    ["minden a bal hátsó sarokban", { width: 4, depth: 5, height: 2.6 }, [0.3, 4.2], [0.9, 4.6], [0.5, 4.75]],
+  ] as const)("P6: közel álló jeleknél a feliratok nem fedik egymást és a másik jelét (%s)", (_n, room, l, r, h) => {
+    const st = useRoomPlanStore.getState();
+    for (const f of ["width", "depth", "height"] as const) st.setSize(f, room[f]);
+    st.setMirror(false);
+    st.movePlace("left", { x: l[0], y: l[1], z: 0.95 });
+    st.movePlace("right", { x: r[0], y: r[1], z: 0.95 });
+    st.movePlace("listener", { x: h[0], y: h[1], z: 1.15 });
+    const lay = layout();
+    const { spots, mark } = boxes(lay);
+    for (const a of PLACES) {
+      for (const b of PLACES) {
+        if (a === b) continue;
+        expect(hit(spots[a].box, mark(b)), `${a} felirata ${b} jelén`).toBe(false);
+        if (a < b) expect(hit(spots[a].box, spots[b].box), `${a} és ${b} felirata`).toBe(false);
+      }
+    }
+    // a rajz ugyanezt a helyet használja
+    render();
+    for (const p of PLACES) {
+      const el = q(`room-plan-${p}-label`)!;
+      expect(Number(el.getAttribute("x"))).toBe(spots[p].x);
+      expect(Number(el.getAttribute("y"))).toBe(spots[p].y);
+      expect(el.getAttribute("text-anchor")).toBe(spots[p].anchor);
+    }
+    expect(q("room-plan-right-label")!.textContent).toBe("Jobb hangfal");
+  });
+
+  it("P7: „Mindkettő a jobb elülső sarokhoz”: a jobb hangfal a sarokban, a bal mellette; a tükrös mozgatás kikapcsol", () => {
+    render();
+    expect((q("room-plan-mirror") as HTMLInputElement).checked).toBe(true);
+    expect(q("room-plan-corner-right")!.textContent).toBe("Mindkettő a jobb elülső sarokhoz");
+    expect(q("room-plan-corner-left")!.textContent).toBe("Mindkettő a bal elülső sarokhoz");
+    expect(q("room-plan-corner-right")!.getAttribute("title")).toContain("A tükrös mozgatás kikapcsol.");
+    // a meglévő gomb és a felirata megmaradt
+    expect(q("room-plan-corners")!.textContent).toBe("Hangfalak a sarokba (0,45 m-re a falaktól)");
+    click(q("room-plan-corner-right"));
+    // 4 m széles szoba, a két hangfal 2 m-re volt egymástól: legfeljebb a középvonalig (1,55 m)
+    expect(layout().right).toEqual({ x: 3.55, y: 0.45, z: 0.9 });
+    expect(layout().left).toEqual({ x: 2, y: 0.45, z: 0.9 });
+    expect((q("room-plan-mirror") as HTMLInputElement).checked).toBe(false);
+    expect(useRoomPlanStore.getState().mirror).toBe(false);
+    // a hallgató nem mozdul, és a rajz el van mentve
+    expect(layout().listener).toEqual({ x: 2, y: 3.2, z: 1.1 });
+    expect(readRoomPlan().spots.right.dx).toBe(1.55);
+    expect(readRoomPlan().mirror).toBe(false);
+    // külön mozognak tovább
+    key("room-plan-left", "ArrowLeft");
+    expect(layout().left.x).toBe(1.95);
+    expect(layout().right.x).toBe(3.55);
+  });
+
+  it("P7: a bal sarokhoz a bal hangfal a külső; a mostani távolságuk megmarad, de legalább 0,6 m", () => {
+    render();
+    const st = useRoomPlanStore.getState();
+    st.setMirror(false);
+    st.movePlace("left", { x: 2.4, y: 1, z: 0.8 });
+    st.movePlace("right", { x: 3.2, y: 1.6, z: 1 });
+    click(q("room-plan-corner-left"));
+    expect(layout().left).toEqual({ x: 0.45, y: 0.45, z: 0.8 });
+    expect(layout().right).toEqual({ x: 1.25, y: 0.45, z: 1 });
+    click(q("room-plan-corner-right"));
+    expect(layout().right).toEqual({ x: 3.55, y: 0.45, z: 1 });
+    expect(layout().left).toEqual({ x: 2.75, y: 0.45, z: 0.8 });
+    // egymáson álló hangfalak: a legkisebb távolság
+    st.movePlace("left", { x: 2, y: 1, z: 0.8 });
+    st.movePlace("right", { x: 2.1, y: 1, z: 1 });
+    click(q("room-plan-corner-left"));
+    expect(SAME_CORNER_MIN_GAP).toBe(0.6);
+    expect(layout().left.x).toBe(0.45);
+    expect(layout().right.x).toBe(1.05);
+    // a „két sarokba” gomb továbbra is a két külön sarkot adja
+    click(q("room-plan-corners"));
+    expect(layout().left.x).toBe(0.45);
+    expect(layout().right.x).toBe(3.55);
   });
 });

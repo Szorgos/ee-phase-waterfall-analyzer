@@ -377,7 +377,7 @@ export function WayEqDialog() {
                               value={b.gain}
                               aria-invalid={gainBad}
                               onChange={(e) => updateBand(idx, { gain: Number(e.target.value) })}
-                              className={`aq-num-input w-[76px] ${gainBad ? "!border-danger" : ""}`}
+                              className={`aq-num-input w-[84px] ${gainBad ? "!border-danger" : ""}`}
                               data-testid={`wayeq-gain-${idx}`}
                             />
                           </td>
@@ -390,7 +390,7 @@ export function WayEqDialog() {
                               value={b.q}
                               aria-invalid={qBad}
                               onChange={(e) => updateBand(idx, { q: Number(e.target.value) })}
-                              className={`aq-num-input w-[68px] ${qBad ? "!border-danger" : ""}`}
+                              className={`aq-num-input w-[78px] ${qBad ? "!border-danger" : ""}`}
                               data-testid={`wayeq-q-${idx}`}
                             />
                           </td>

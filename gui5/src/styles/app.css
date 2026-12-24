@@ -1021,6 +1021,8 @@
   flex-shrink: 0;
 }
 
+/* P4 (2026-12-24): a sor az ablak alján van, és felfelé nyílik, ezért a nyíl zárva felfelé mutat (az ikon
+ * ChevronUp), nyitva lefelé (180 fokkal elforgatva): mindig arra, amerre a sor a kattintásra mozdul. */
 .aq-np-dsp-chevron {
   transition: transform 160ms var(--ease-out);
 }
@@ -1737,6 +1739,123 @@ textarea.aq-text-input {
   min-width: 0;
 }
 
+/* „Hallod: Feldolgozott / Eredeti” váltó (ListenSwitch). Az eszköztárban a megszokott méret; az EQ-fejléc sorában
+ * (P1, 2026-12-24) a sor többi vezérlőjével egy magasságú (24 px), a két szegmens a saját szövegéhez mért, hogy a
+ * fejléc 1440 px-es ablakban egy sorban maradjon. Ha semmi nem szól feldolgozva, halványabb (a gombok le vannak tiltva). */
+.aq-listen {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.aq-listen[data-active="false"] {
+  opacity: 0.55;
+}
+
+.aq-listen-label {
+  font-size: 11px;
+  color: var(--ink-subtle);
+  white-space: nowrap;
+}
+
+@media (max-width: 1023px) {
+  .aq-listen[data-place="toolbar"] .aq-listen-label {
+    display: none;
+  }
+}
+
+/* A fejléc két szegmentált váltója (a „Hallod” és külön bal / jobb szerkesztésnél a csatornaválasztó) egyforma,
+ * a sor 24 px-es vezérlőihez mért: 20 px-es gomb, 1 px belső margó, 1 px keret; a szegmensek a saját szövegükhöz
+ * igazodnak. Fémen a szegmens LED-jének hely kell, ott a megszokott méret marad. */
+:root:not([data-btn="metal"]) .aq-listen[data-place="eq-header"] .aq-seg,
+:root:not([data-btn="metal"]) .aq-eq-header-main > .aq-eq-ch-seg {
+  grid-auto-columns: auto;
+  padding: 1px;
+  gap: 1px;
+}
+
+:root:not([data-btn="metal"]) .aq-listen[data-place="eq-header"] .aq-seg > button,
+:root:not([data-btn="metal"]) .aq-eq-header-main > .aq-eq-ch-seg > button {
+  height: 20px;
+  padding: 0 8px;
+}
+
+/* Hogy a fejléc 1440 px-es ablakban is egy sorban maradjon (a tulajdonos kérése), a keskenyebb fejléc lépésenként
+ * tömörödik. A fejléc a saját belső szélességét nézi (a konténerlekérdezés a belső margó nélküli szélességgel
+ * számol), mert az oldalsó panel átméretezhető. Mérve (2026-12-24, magyar feliratokkal, fej nélküli Chrome):
+ * 1440 px-es ablakban, alap szélességű oldalsó panellel a belső szélesség 1038 px, 1500 px-esben 1098 px.
+ * 1. 1080 px alatt a „Hallod:” szó elmarad (a váltó neve a buboréksúgóban és a csoport hozzáférhető nevében megvan),
+ *    és a sor térközei kisebbek. Így 1038 px-en a sor 949 px (kikapcsolt Equalizerrel 1000 px).
+ * 2. Külön bal / jobb szerkesztésnél a sorban a csatornaválasztó is ott van. 1300 px alatt ezért a „További
+ *    beállítások” gombról elmarad a „: Külön B / J” toldat (a csatornaválasztó ugyanezt mutatja), a Preamp
+ *    forrásának címkéje (Kézi, Auto…) és a „dB” egység pedig csak a mező buboréksúgójában és a képernyőolvasónak
+ *    van meg. Kikapcsolt Equalizerrel („EQ: KI (Bypass)”) 1038 px-en ez sem elég: ott a menük a második sorba kerülnek. */
+.aq-eq-header {
+  container-type: inline-size;
+  container-name: eqhdr;
+}
+
+@container eqhdr (max-width: 1079px) {
+  .aq-listen[data-place="eq-header"] .aq-listen-label {
+    display: none;
+  }
+
+  .aq-eq-header-main {
+    gap: 6px;
+  }
+
+  .aq-eq-header-main > .aq-preamp {
+    gap: 4px;
+  }
+
+  .aq-eq-header-main .aq-preamp-origin {
+    margin-inline: 2px 0;
+  }
+
+  .aq-eq-header-main .aq-preamp-auto {
+    margin-inline-start: 4px;
+  }
+}
+
+@container eqhdr (max-width: 1299px) {
+  .aq-eq-header[data-split] .aq-listen[data-place="eq-header"] .aq-listen-label,
+  .aq-eq-header[data-split] .aq-eq-menu-state-split {
+    display: none;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-row1 {
+    column-gap: 8px;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-main {
+    gap: 6px;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-main > .aq-preamp {
+    position: relative;
+    gap: 4px;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-main .aq-preamp-auto {
+    margin-inline-start: 4px;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-main .aq-preamp-origin,
+  .aq-eq-header[data-split] .aq-eq-header-main .aq-preamp-unit {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .aq-eq-header-menus {
   display: flex;
   align-items: center;
@@ -1921,8 +2040,11 @@ textarea.aq-text-input {
   color: var(--ink);
 }
 
+/* P3 (2026-12-24): a mező a leghosszabb értékre van mérve. Hat karakter („-36.00”, „-24.00”) a mező saját
+ * betűjével, plusz a belső margó (2 × 7 px), a keret, a böngésző léptetőnyilai (kb. 16 px) és 4 px tartalék.
+ * A korábbi 64 px-ben csak négy és fél karakter fért el, a „-5.68” utolsó számjegye levágódott. */
 .aq-num-input.aq-preamp-input {
-  width: 64px;
+  width: calc(6ch + 36px);
   height: 24px;
   min-height: 24px;
   font-size: 12px;
@@ -2509,9 +2631,49 @@ textarea.aq-text-input {
 }
 
 .aq-eq-table {
+  position: relative;
   flex-shrink: 0;
   border-top: var(--stroke) solid var(--card-edge, var(--border));
   background-color: var(--card-bg);
+}
+
+/* P2 (2026-12-24): vízszintes elválasztó a grafikon és a Sávtáblázat között. Ugyanaz a rajz és viselkedés, mint az
+ * oldalsó panel méretezőjénél (.e2-insp-resizer-h): 8 px magas fogósáv a határvonalon, rámutatáskor és húzás közben
+ * 2 px-es kiemelt vonal, fókuszban keret. */
+.aq-eq-table-resizer {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: -4px;
+  height: 8px;
+  z-index: 2;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.aq-eq-table-resizer::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 3px;
+  height: 2px;
+  background-color: transparent;
+  transition: background-color 90ms ease;
+}
+
+.aq-eq-table-resizer:hover::after,
+.aq-eq-table-resizer[data-active="true"]::after {
+  background-color: var(--accent);
+}
+
+.aq-eq-table-resizer:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* A felhasználó által állított magasság: a táblázat pontosan ekkora (a tartalom görgethető), nem a tartalmához mért */
+.aq-eq-table-body[data-sized="true"] {
+  max-height: none;
 }
 
 .aq-eq-table-bar {
@@ -2619,7 +2781,9 @@ textarea.aq-text-input {
 .aq-eq-table-head,
 .aq-eq-table-row {
   display: grid;
-  grid-template-columns: 22px minmax(88px, 1.3fr) minmax(64px, 1fr) minmax(64px, 1fr) minmax(56px, 0.8fr) 22px;
+  /* P3: a számoszlopok legkisebb szélessége a leghosszabb értékre mérve (5–6 karakter és a léptetőnyilak):
+   * frekvencia „24000”, erősítés „-36.0”, Q „100.00” */
+  grid-template-columns: 22px minmax(88px, 1.3fr) minmax(72px, 1fr) minmax(72px, 1fr) minmax(78px, 0.8fr) 22px;
   align-items: center;
   gap: 6px;
 }

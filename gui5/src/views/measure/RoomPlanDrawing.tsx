@@ -54,6 +54,79 @@ type Grab =
 
 const isSideWall = (wall: RoomWall) => wall === "left" || wall === "right";
 
+/** Egy felirat helye a jeléhez képest (rajzegység), a szöveg igazításával és a rajzon elfoglalt dobozával. */
+export interface LabelSpot {
+  x: number;
+  y: number;
+  anchor: "middle" | "start" | "end";
+  /** bal, felső, jobb, alsó él a rajz egységeiben */
+  box: [number, number, number, number];
+}
+
+/** A jel (hangfal vagy hallgató) rajza ekkora sugarú körben fér el. */
+const MARK_R = 15;
+/** Egy felirat becsült fél szélessége a szövege hosszából (12 px-es félkövér betű). */
+const labelHalfW = (name: string) => Math.max(20, name.length * 3.6 + 3);
+const overlap = (a: readonly number[], b: readonly number[]) =>
+  a[0]! < b[2]! && b[0]! < a[2]! && a[1]! < b[3]! && b[1]! < a[3]!;
+
+/**
+ * A három felirat helye úgy, hogy közel álló hangfalaknál és hallgatónál se csússzanak egymásra, és ne takarják a
+ * másik jelét (P6, 2026-12-24). Alaphelyzetben minden felirat a jele alatt van, középre igazítva (a hátsó falnál
+ * fölötte), ahogy eddig; ütközéskor sorban ezek jönnek: alul kifelé tolva, fölül, fölül kifelé tolva, a jel mellett
+ * kívül, a jel mellett belül. A három feliratra együtt a legkisebb költségű ütközésmentes elrendezést választja.
+ */
+export function placeLabelSpots(layout: RoomLayout, names: Record<RoomPlace, string>): Record<RoomPlace, LabelSpot> {
+  const { s, x0, y0, x1, y1 } = planGeometry(layout.room);
+  const at = (place: RoomPlace): [number, number] => [x0 + layout[place].x * s, y0 + layout[place].y * s];
+  const marks = PLACES.map((place) => {
+    const [px, py] = at(place);
+    return { place, px, py, box: [px - MARK_R, py - MARK_R, px + MARK_R, py + MARK_R] as const };
+  });
+
+  const options = (place: RoomPlace): Array<LabelSpot & { cost: number }> => {
+    const [px, py] = at(place);
+    const hw = labelHalfW(names[place]);
+    // kifelé: a másik hangfaltól (a hallgatónál a közelebbi hangfaltól) távolodva
+    const others = marks.filter((m) => m.place !== place && (place === "listener" || m.place !== "listener"));
+    const near = others.reduce((a, b) => (Math.abs(b.px - px) < Math.abs(a.px - px) ? b : a));
+    const out = px < near.px || (px === near.px && place === "left") ? -1 : 1;
+    // középre igazítva a felirat a falnál álló jelnél is a szobán belül marad
+    const cx = Math.min(Math.max(0, x0 + LABEL_HALF_W - px), x1 - LABEL_HALF_W - px);
+    const nearBack = py + 34 > y1;
+    const raw: Array<[number, number, LabelSpot["anchor"], number]> = [
+      [cx, 27, "middle", nearBack ? 100 : 0],
+      [-out * 14, 27, out < 0 ? "end" : "start", nearBack ? 101 : 1],
+      [cx, -17, "middle", nearBack ? 0 : 3],
+      [-out * 14, -17, out < 0 ? "end" : "start", nearBack ? 1 : 4],
+      [out * 20, 4, out < 0 ? "end" : "start", 5],
+      [-out * 20, 4, out < 0 ? "start" : "end", 6],
+    ];
+    return raw.map(([x, y, anchor, base]) => {
+      const l = px + x - (anchor === "middle" ? hw : anchor === "end" ? 2 * hw : 0);
+      const box: LabelSpot["box"] = [l, py + y - 11, l + 2 * hw, py + y + 3];
+      // a szobán kívülre lógó felirat csak végső esetben
+      const outside = box[0] < x0 - 1 || box[2] > x1 + 1 || box[1] < y0 - 1 || box[3] > y1 + 1;
+      const onMark = marks.filter((m) => m.place !== place && overlap(box, m.box)).length;
+      return { x, y, anchor, box, cost: base + (outside ? 100 : 0) + onMark * 1000 };
+    });
+  };
+
+  const [L, R, H] = PLACES.map(options) as [ReturnType<typeof options>, ReturnType<typeof options>, ReturnType<typeof options>];
+  let best: { cost: number; pick: [LabelSpot, LabelSpot, LabelSpot] } | null = null;
+  for (const a of L) {
+    for (const b of R) {
+      for (const c of H) {
+        const clash = Number(overlap(a.box, b.box)) + Number(overlap(a.box, c.box)) + Number(overlap(b.box, c.box));
+        const cost = a.cost + b.cost + c.cost + clash * 1000;
+        if (!best || cost < best.cost) best = { cost, pick: [a, b, c] };
+      }
+    }
+  }
+  const strip = ({ x, y, anchor, box }: LabelSpot): LabelSpot => ({ x, y, anchor, box });
+  return { left: strip(best!.pick[0]), right: strip(best!.pick[1]), listener: strip(best!.pick[2]) };
+}
+
 /** A fal ép szakaszai (m), a nyílások nélkül. */
 function solidParts(length: number, openings: readonly RoomOpening[]): Array<[number, number]> {
   const parts: Array<[number, number]> = [];
@@ -182,6 +255,13 @@ export function RoomPlanDrawing({
   const toListener = (p: RoomPoint) =>
     Math.round((Math.atan2(layout.listener.y - p.y, layout.listener.x - p.x) * 180) / Math.PI - 90);
 
+  // P6: a három felirat helye együtt, hogy közel álló jeleknél se fedjék egymást
+  const labelSpots = placeLabelSpots(layout, {
+    left: t(PLACE_LABEL_KEY.left),
+    right: t(PLACE_LABEL_KEY.right),
+    listener: t(PLACE_LABEL_KEY.listener),
+  });
+
   const halo = overMap
     ? ({ stroke: "var(--surface-1)", strokeWidth: 4, strokeLinejoin: "round", paintOrder: "stroke" } as const)
     : {};
@@ -289,8 +369,9 @@ export function RoomPlanDrawing({
         const px = x0 + p.x * s;
         const py = y0 + p.y * s;
         const name = t(PLACE_LABEL_KEY[place]);
-        // A felirat a falnál álló jelnél is a szobán belül marad; a hátsó falnál a jel fölé kerül.
-        const labelX = Math.min(Math.max(0, x0 + LABEL_HALF_W - px), x1 - LABEL_HALF_W - px);
+        // A felirat a falnál álló jelnél is a szobán belül marad, a hátsó falnál a jel fölé kerül, és nem csúszik
+        // rá a másik két feliratra vagy jelre (placeLabelSpots).
+        const label = labelSpots[place];
         return (
           <g
             key={place}
@@ -315,9 +396,10 @@ export function RoomPlanDrawing({
               </g>
             )}
             <text
-              x={labelX}
-              y={py + 34 > y1 ? -17 : 27}
-              textAnchor="middle"
+              x={label.x}
+              y={label.y}
+              textAnchor={label.anchor}
+              data-testid={`room-plan-${place}-label`}
               fontSize={12}
               fontWeight={600}
               fill="var(--ink)"

@@ -10,6 +10,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
 import { EqTargetPopover } from "./EqTargetPopover";
+import { ListenSwitch } from "./ListenSwitch";
 import { PreampControl } from "./PreampControl";
 
 const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
@@ -109,9 +110,14 @@ export function EqHeaderControls() {
   if (eqExpanded) viewState.push(t("eq.viewBig"));
   const menuLabel = (name: string, state: string[]) =>
     state.length > 0 ? t("eq.menuState", { name, state: state.join(", ") }) : name;
+  // P1: ha a „További beállítások” gombon csak a „Külön B / J” állás áll, az a sorban lévő csatornaválasztóból is
+  // látszik; szűk fejlécben ez a toldat elmaradhat (CSS), hogy a fejléc egy sorban maradjon. A szöveg ugyanaz marad.
+  const moreName = t("eq.moreMenu");
+  const moreLabel = menuLabel(moreName, moreState);
+  const moreSplitOnly = eqSplit && moreState.length === 1 && moreLabel.startsWith(moreName);
 
   return (
-    <div className="aq-eq-header" data-testid="eq-header-controls">
+    <div className="aq-eq-header" data-split={eqSplit || undefined} data-testid="eq-header-controls">
       <div className="aq-eq-header-row1">
         <div className="aq-eq-header-main">
           <button
@@ -149,7 +155,7 @@ export function EqHeaderControls() {
 
           {/* Külön bal / jobb szerkesztésnél a csatornaválasztó a sorban marad: szerkesztés közben folyton kell */}
           {eqSplit && (
-            <div className="aq-seg" role="group" aria-label={t("eq.splitActive")}>
+            <div className="aq-seg aq-eq-ch-seg" role="group" aria-label={t("eq.splitActive")}>
               <button
                 type="button"
                 aria-pressed={eqActiveChannel === "L"}
@@ -168,6 +174,8 @@ export function EqHeaderControls() {
               </button>
             </div>
           )}
+          {/* P1: a „Hallod: Feldolgozott / Eredeti” váltó az EQ-fejléc sorában (a tulajdonos kérése) */}
+          <ListenSwitch place="eq-header" />
           <QualityNote id="eq" />
         </div>
 
@@ -179,7 +187,16 @@ export function EqHeaderControls() {
               data-on={moreState.length > 0 ? "true" : undefined}
               data-testid="btn-eq-more-menu"
             >
-              <span className="truncate">{menuLabel(t("eq.moreMenu"), moreState)}</span>
+              <span className="truncate">
+                {moreSplitOnly ? (
+                  <>
+                    {moreName}
+                    <span className="aq-eq-menu-state-split">{moreLabel.slice(moreName.length)}</span>
+                  </>
+                ) : (
+                  moreLabel
+                )}
+              </span>
               <ChevronDown size={13} aria-hidden="true" />
             </Popover.Trigger>
             <Popover.Portal keepMounted>

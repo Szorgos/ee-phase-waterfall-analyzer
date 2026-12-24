@@ -253,7 +253,11 @@ describe("G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló", () => {
     render(<ProfileToolbar />);
     expect(q("sound-status-now")).toBeNull();
     expect(q("ab-scope-note")).toBeNull();
+    // P1 (2026-12-24): ha a színpadon az EQ-fejléc látszik, a váltó annak a sorában van, nem az eszközsorban
+    expect(q("btn-eq-ab-original")).toBeNull();
+    render(<EqHeaderControls />);
     expect(q("btn-eq-ab-original")).not.toBeNull();
+    expect(q("sound-status-now")).toBeNull();
   });
 
   it("csak Convolver mellett a Convolverre hat (set_conv_compare), és nem szürke", () => {
@@ -261,7 +265,7 @@ describe("G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló", () => {
     // K1: az állapotsor (benne a „mire hat” megjegyzés) a görbe kártyájának alsó sora, nem az eszközsor része
     render(
       <>
-        <ProfileToolbar />
+        <EqHeaderControls />
         <SoundStatusRow />
       </>
     );
@@ -274,7 +278,7 @@ describe("G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló", () => {
 
   it("Equalizer és Convolver együtt: mindkettőre hat; ha egyik sem szól, le van tiltva", () => {
     useDspStore.setState({ modules: { ...useDspStore.getState().modules, eq: true, convolver: true } });
-    render(<ProfileToolbar />);
+    render(<EqHeaderControls />);
     act(() => q("btn-eq-ab-original")!.click());
     expect(sent.filter((m) => m.type.endsWith("_compare")).map((m) => m.type).sort()).toEqual([
       "set_conv_compare",

@@ -100,6 +100,7 @@ export function PreampControl({ className = "" }: { className?: string }) {
             if (e.key === "Escape") setDraft(null);
           }}
           className="aq-num-input aq-preamp-input"
+          title={originFull}
           data-testid="input-preamp"
         />
         <button

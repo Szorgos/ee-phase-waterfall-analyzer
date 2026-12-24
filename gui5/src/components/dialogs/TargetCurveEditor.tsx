@@ -677,7 +677,7 @@ export function TargetCurveEditor({
               <>
                 <input
                   type="number"
-                  className="aq-num-input w-[80px]"
+                  className="aq-num-input w-[92px]"
                   step={1}
                   min={1}
                   value={Number(pts.freq[selIdx]!.toFixed(1))}
@@ -691,7 +691,7 @@ export function TargetCurveEditor({
                 <span className="text-ink-subtle">Hz</span>
                 <input
                   type="number"
-                  className="aq-num-input w-[70px]"
+                  className="aq-num-input w-[84px]"
                   step={0.1}
                   value={Number(pts.db[selIdx]!.toFixed(2))}
                   aria-label={t("tgt.pointDb")}

@@ -180,6 +180,8 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     expect(q("cover-quick-card")!.getAttribute("data-open")).toBe("false");
     expect(q("btn-np-dsp-toggle")!.getAttribute("aria-expanded")).toBe("false");
     expect(q("btn-np-dsp-toggle")!.textContent).toBe("Kinyitás");
+    // P4 (2026-12-24): a sor az ablak alján van és felfelé nyílik, ezért zárva felfelé mutat a nyíl
+    expect(q("btn-np-dsp-toggle")!.querySelector("svg")!.getAttribute("data-dir")).toBe("up");
     expect(q("signal-path-card")).toBeNull();
     expect(q("np-path-line")).not.toBeNull();
     expect(q("np-dsp-state-badge")).not.toBeNull();
@@ -191,6 +193,8 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     // a gomb látható felirata a tényleges művelet (nyitva: Elrejtés), a „DSP” csak a képernyőolvasós névben van
     expect(q("btn-np-dsp-toggle")!.textContent).toBe("Elrejtés");
     expect(q("btn-np-dsp-toggle")!.getAttribute("aria-label")).toBe("DSP – Elrejtés");
+    // P4: nyitva lefelé mutat (arra csukódik)
+    expect(q("btn-np-dsp-toggle")!.querySelector("svg")!.getAttribute("data-dir")).toBe("down");
     expect(localStorage.getItem(STORAGE_NP_DSP_OPEN)).toBe("1");
     expect(q("signal-path-card")).not.toBeNull();
     for (const m of [...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES]) {

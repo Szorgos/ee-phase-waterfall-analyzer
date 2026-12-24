@@ -27,6 +27,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useQuickProfiles, type QuickRole } from "@/store/quickProfilesStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openMeasureView } from "@/views/measure/navigation";
+import { eqHeaderOnStage, ListenSwitch } from "@/views/sound/ListenSwitch";
 import { useToolsStore } from "@/store/toolsStore";
 import { assignedDeviceProfile, effectiveOutputSink } from "@/utils/sinkUtils";
 
@@ -54,17 +55,8 @@ export function ProfileToolbar() {
   const eqSplit = useDspStore((s) => s.eqSplit);
   const preamp = useDspStore((s) => s.preamp);
 
-  const eqOn = useDspStore((s) => s.modules.eq);
-  const eqCompare = useDspStore((s) => s.ab.eq);
-  // G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló, ami arra hat, ami éppen szól (Equalizer és / vagy Convolver)
-  const convOn = useDspStore((s) => s.modules.convolver);
-  const convCompare = useDspStore((s) => s.ab.conv);
-  const abTargets = [eqOn ? ("eq" as const) : null, convOn ? ("conv" as const) : null].filter(
-    (m): m is "eq" | "conv" => m !== null
-  );
-  const abActive = abTargets.length > 0;
-  const abOriginal = abActive && abTargets.every((m) => (m === "eq" ? eqCompare : convCompare));
-  const setModuleCompare = useDspStore((s) => s.setModuleCompare);
+  // P1: a „Hallod” váltó az EQ-fejléc sorában van, ha az látszik; különben itt, az eszköztárban
+  const selectedModule = useDspStore((s) => s.selectedModule);
 
   const multiout = useDspStore((s) => s.multiout);
   const editZone = useDspStore((s) => s.editZone);
@@ -418,24 +410,9 @@ export function ProfileToolbar() {
           ]}
         />
 
-        {/* A/B összehasonlító (F-026, R19 SegmentedControl); G3c: arra hat, ami szól, a meglévő
-            set_eq_compare / set_conv_compare üzenetekkel (modulonként azonos hangerőre igazít a motor) */}
-        <div
-          className={`flex items-center gap-1.5 ${!abActive ? "opacity-55" : ""}`}
-          title={abActive ? t("mt.abTitle") : t("ab.needAny")}
-        >
-          <span className="text-[11px] text-ink-subtle hidden lg:inline">{t("ab.hear")}</span>
-          <SegmentedControl
-            ariaLabel={t("mt.abTitle")}
-            value={abOriginal ? "original" : "processed"}
-            disabled={offline || !abActive}
-            onChange={(v) => abTargets.forEach((m) => setModuleCompare(m, v === "original"))}
-            options={[
-              { value: "processed", label: t("ab.processed"), testId: "btn-eq-ab-processed" },
-              { value: "original", label: t("ab.original"), testId: "btn-eq-ab-original" },
-            ]}
-          />
-        </div>
+        {/* A/B összehasonlító („Hallod: Feldolgozott / Eredeti”). P1: ha a színpadon az EQ-fejléc látszik, a váltó
+            annak a sorában van (EqHeaderControls); itt csak akkor, ha nincs EQ-fejléc */}
+        {!eqHeaderOnStage(stageMode, selectedModule) && <ListenSwitch place="toolbar" />}
       </div>
 
       {/* Zónaválasztó sáv (F-028, csak független zónák módban) */}

@@ -135,7 +135,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
   const wishes = useRoomPlanStore((s) => s.openings);
   const map = useRoomPlanStore((s) => s.map);
   const mapFreq = useRoomPlanStore((s) => s.mapFreq);
-  const { setMap, setMapFreq, setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners } =
+  const { setMap, setMapFreq, setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners, placeInCorner } =
     useRoomPlanStore.getState();
 
   // Ha a nézet húzás közben tűnik el, ne maradjon húzás (és mentés nélküli) állapotban.
@@ -332,14 +332,29 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
               />
               {t("roomplan.mirror")}
             </label>
-            <button
-              type="button"
-              className="aq-btn self-start"
-              onClick={placeInCorners}
-              data-testid="room-plan-corners"
-            >
-              {t("roomplan.corners", { m: CORNER_DISTANCE.toLocaleString(lang) })}
-            </button>
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("roomplan.cornerGroup")}>
+              <button
+                type="button"
+                className="aq-btn"
+                onClick={placeInCorners}
+                data-testid="room-plan-corners"
+              >
+                {t("roomplan.corners", { m: CORNER_DISTANCE.toLocaleString(lang) })}
+              </button>
+              {/* P7: mindkét hangfal ugyanahhoz az elülső sarokhoz (a külső a sarokban, a másik mellette) */}
+              {(["left", "right"] as const).map((side) => (
+                <button
+                  key={side}
+                  type="button"
+                  className="aq-btn"
+                  title={t("roomplan.cornerSameTitle", { m: CORNER_DISTANCE.toLocaleString(lang) })}
+                  onClick={() => placeInCorner(side)}
+                  data-testid={`room-plan-corner-${side}`}
+                >
+                  {t(side === "left" ? "roomplan.cornerLeft" : "roomplan.cornerRight")}
+                </button>
+              ))}
+            </div>
             <RoomPlanOpenings
               room={room}
               openings={openings}
@@ -347,6 +362,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
               onChange={updateOpening}
               onRemove={removeOpening}
               t={t}
+              lang={lang}
             />
             <div
               role="status"
