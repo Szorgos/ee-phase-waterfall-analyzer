@@ -1005,9 +1005,24 @@ private:
 
     void post(const std::string& s) { if (d_.post) d_.post(s); }
 
-    void postError(const std::string& step, const std::string& code, const std::string& msg) {
+    static constexpr float kSnrShownMinDb = -20.0f;   // ez alatt a felvételben nincs mérőjel, a szám nem jelent semmit
+
+    /** extra: további mezők, vesszővel kezdve (üresen az üzenet bitre a régi). */
+    void postError(const std::string& step, const std::string& code, const std::string& msg, const std::string& extra = {}) {
         post("{\"type\":\"measurement_error\",\"step_id\":" + jsonStr(step) + ",\"error\":" + jsonStr(code) +
-             ",\"message\":" + jsonStr(msg) + "}");
+             ",\"message\":" + jsonStr(msg) + extra + "}");
+    }
+
+    /** A kiértékelés hibája; zajhibánál a mért jel-zaj viszonnyal és azzal, hogy hány dB-lel hangosabb mérés kell. */
+    void postAnalysisError(const MeasureResult& r, const char* prefix = "") {
+        std::ostringstream o;
+        o.setf(std::ios::fixed);
+        o.precision(1);
+        if (r.errorCode == "NOISY_ROOM") {
+            if (r.snrDb > kSnrShownMinDb) appendNum(o, "snr_db", r.snrDb);
+            appendNum(o, "need_db", r.needDb);
+        }
+        postError("analysis", r.errorCode.empty() ? "ANALYSIS_FAILED" : r.errorCode, prefix + r.errorMessage, o.str());
     }
 
     std::string tempPath(const char* name) const {
@@ -1594,8 +1609,8 @@ private:
         if (delayLost) {   // K22: a szint- és zajellenőrzés adja a pontosabb okot (halk, túlvezérelt, zajos …)
             cfg.humRms = humIn(rec, sweepAt);
             const MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
-            const bool own = !res.success && !res.errorCode.empty();
-            postError("analysis", own ? res.errorCode : "NO_SIGNAL", own ? res.errorMessage : "A felvételben nem található a mérőjel.");
+            if (!res.success && !res.errorCode.empty()) postAnalysisError(res);
+            else postError("analysis", "NO_SIGNAL", "A felvételben nem található a mérőjel.");
             return;
         }
         // K22: a sweep a mért késés szerinti helyén érkezett-e (at: ott a kiértékelt szakaszban). Ha nem, a lejátszás
@@ -1616,7 +1631,7 @@ private:
             cfg.humRms = humIn(rec, sweepAt);
             MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
             if (!res.success) {
-                postError("analysis", res.errorCode.empty() ? "ANALYSIS_FAILED" : res.errorCode, res.errorMessage);
+                postAnalysisError(res);
                 return;
             }
             if (!inPlace(res, sweepAt)) return;
@@ -1647,14 +1662,14 @@ private:
             cfg.humRms = humIn(recL, sweepAt);
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
-                postError("analysis", rl.errorCode.empty() ? "ANALYSIS_FAILED" : rl.errorCode, "Bal csatorna: " + rl.errorMessage);
+                postAnalysisError(rl, "Bal csatorna: ");
                 return;
             }
             MeasureConfig cr = cfg;
             cr.noiseRms = 0.0f;   // a jobb szakasz elején a bal lecsengése szól: a zajszint a bal elejéről már ismert
             MeasureResult rr = mgr.analyzeRecording(cr, kRate, recR, progress);
             if (!rr.success) {
-                postError("analysis", rr.errorCode.empty() ? "ANALYSIS_FAILED" : rr.errorCode, "Jobb csatorna: " + rr.errorMessage);
+                postAnalysisError(rr, "Jobb csatorna: ");
                 return;
             }
             if (!inPlace(rl, sweepAt) || !inPlace(rr, secondAt - split)) return;
@@ -2450,6 +2465,8 @@ private:
         o << ']';
     }
 
+    static constexpr float kLrLevelWarnDb = 12.0f;   // ennél nagyobb bal–jobb szintkülönbségnél figyelmeztet
+
     /** Szám mező, csak ha véges (JSON-ban nincs NaN). */
     static void appendNum(std::ostringstream& o, const char* key, double v) {
         if (std::isfinite(v)) o << ",\"" << key << "\":" << v;
@@ -2669,6 +2686,15 @@ private:
             }
             hu += h.str();
             en += e.str();
+        }
+        // Ekkora különbséget a hangfalak elhelyezése már nem magyaráz (a szám a felületnek: lr_level_diff_db)
+        if (rl && rr && std::fabs(lrLevelDiffDb) > kLrLevelWarnDb) {
+            const std::string db = std::to_string(static_cast<int>(std::round(std::fabs(lrLevelDiffDb))));
+            const bool right = lrLevelDiffDb < 0.0f;   // a jobb a halkabb
+            hu += std::string("\n• Figyelem: a ") + (right ? "jobb" : "bal") + " hangszóró " + db + " dB-lel halkabb a " +
+                  (right ? "balnál" : "jobbnál") + ". Lehet, hogy nem szól rendesen, vagy rossz a bekötése.";
+            en += std::string("\n• Warning: the ") + (right ? "right" : "left") + " speaker is " + db + " dB quieter than the " +
+                  (right ? "left" : "right") + " one. It may not be playing properly, or its wiring may be wrong.";
         }
         // S5-2: csak megtartott IR-es "both" pontnál (nélküle az eredmény bitre a régi)
         if (lrBass) {
