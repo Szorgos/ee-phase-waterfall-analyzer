@@ -1814,6 +1814,55 @@ static void testConvolverSwitchLevel() {
         CHECK(!v.convolverBuildFailed() && std::abs(good - 0.5) < 0.02, "utána a jó szűrő megszólal, a hiba megszűnik (%.3f)", good);
     }
 
+    // Ha csak a már szóló szűrő újraépítése nem sikerül, a régi példány szól tovább: az állapot ilyenkor nem jelez hibát
+    {
+        const auto o = makeChain();
+        AetherChain& v = *o;
+        v.setSampleRate(sr);
+        v.startWorker();
+        v.applyParamsRT(params(true, 0.0f));
+        v.submitIr(gainIr(0.5f, "jo"));
+        runUntil(v, [&] { return v.convolverActive(); });
+        constexpr size_t kBig = 960;   // tartósan más blokkméret: a háttérszál erre új példányt épít
+        const auto bigBlocks = [&](int count) {
+            double pk = 0.0;
+            std::vector<float> a(kBig), b(kBig);
+            for (int k = 0; k < count; ++k) {
+                for (size_t i = 0; i < kBig; ++i) {
+                    a[i] = b[i] = static_cast<float>(0.05 * std::sin(phase));
+                    phase = std::fmod(phase + 2 * kPi * 1000.0 / sr, 2 * kPi);
+                }
+                v.process(a.data(), b.data(), kBig);
+                pk = 0.0;
+                for (float x : a) pk = std::max(pk, static_cast<double>(std::fabs(x)) / 0.05);
+            }
+            return pk;
+        };
+        // A blokkok, a háttérszál (sikertelen) építése, majd az eredmény átvétele a hangszálon
+        const auto rebuild = [&] { bigBlocks(40); const bool idle = v.waitIdle(); return idle ? bigBlocks(20) : -1.0; };
+        v.setConvolverBuildFailForTest(true);
+        double level = rebuild();
+        CHECK(v.convolverActive() && std::abs(level - 0.5) < 0.02 && !v.convolverBuildFailed(),
+              "blokkméret-váltás, sikertelen újraépítés: a régi példány szól (%.3f), és nincs hibajelzés", level);
+        ParamData narrow = params(true, 0.0f);
+        narrow.convIrWidth = 50;
+        v.applyParamsRT(narrow);
+        level = rebuild();
+        CHECK(v.convolverActive() && std::abs(level - 0.5) < 0.02 && !v.convolverBuildFailed(),
+              "szélesség váltása, sikertelen újraépítés: a régi példány szól (%.3f), és nincs hibajelzés", level);
+        v.applyParamsRT(params(false, 0.0f));
+        rebuild();
+        CHECK(!v.convolverActive() && !v.convolverBuildFailed(), "utána kikapcsolva sincs hibajelzés: a szűrőnek nincs baja");
+        v.setConvolverBuildFailForTest(false);
+        v.applyParamsRT(params(true, 0.0f));
+        level = runUntil(v, [&] { return v.convolverActive(); });
+        CHECK(!v.convolverBuildFailed() && std::abs(level - 0.5) < 0.02, "visszakapcsolva a szűrő megszólal (%.3f)", level);
+        v.setConvolverBuildFailForTest(true);
+        v.submitIr(gainIr(0.25f, "uj"));
+        level = runUntil(v, [&] { return v.convolverBuildFailed() && !v.convolverActive(); });
+        CHECK(v.convolverBuildFailed() && std::abs(level - 1.0) < 0.02, "az új szűrő sikertelen első építése viszont hiba (%.3f)", level);
+    }
+
     // Kattanás: a legnagyobb lépés két minta között. A szinusz magától legfeljebb `slope`-ot lép
     {
         const double slope = 0.05 * 2 * kPi * 1000.0 / sr;

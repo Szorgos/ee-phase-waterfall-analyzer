@@ -26,6 +26,8 @@ const e = vi.hoisted(() => ({
   confirmsIr: true,
   /** A mi szűrőnkből nem készül konvolver (state.ir.failed). */
   failsIr: false,
+  /** Ugyanez, de a hiba csak a végleges beállítás (vagy a bekapcsolás) utáni építésnél derül ki. */
+  failsLater: false,
   /** A szűrők nyers szintje (dB); ami nincs benne: a mi szűrőfájlunk, −3 dB. */
   level: new Map<string, number>(),
   /** A felhasználó szűrőjének szintje automatikus szinttel (dB); ami nincs benne: 0. */
@@ -48,6 +50,7 @@ const e = vi.hoisted(() => ({
 const audible = vi.hoisted(() => (s: typeof e): number => {
   const eq = s.eq ? s.eqDb : 0;
   if (!s.conv || !s.ir) return eq;
+  if (s.failsIr && !s.level.has(s.ir)) return eq + Math.min(0, s.params.outputGain!); // nem készült el: a nyers jel, erősítés nélkül
   const w = s.params.irWidth! / 100;
   const raw = (s.level.get(s.ir) ?? -3) + 20 * Math.log10(1 + Math.abs((1 - w) / (1 + w)));
   return eq + (s.params.autogain ? (s.autoLevel.get(s.ir) ?? 0) : raw) + s.params.inputGain! + s.params.wet! + s.params.outputGain!;
@@ -106,6 +109,10 @@ vi.mock("@/ws/session", () => {
       } else if (m.type === "apply_measurement") {
         e.eq = true;
       }
+      if (e.failsLater && e.conv && e.ir && !e.level.has(e.ir) && (m.type === "set_module_convolver" || m.type === "set_convolver")) {
+        e.failsIr = true;
+        state();
+      }
       e.loud.push(audible(e));
       return true;
     },
@@ -126,7 +133,7 @@ import { buildRoomResultView } from "@/dsp/roomResultView";
 import { useAppStore } from "@/store/appStore";
 import { resetDetailedForTests, startDetailedCorrection, TRIAL_ORPHAN_MS, TRIAL_STORAGE_KEY, useDetailedStore } from "@/store/detailedStore";
 import { useDspStore } from "@/store/dspStore";
-import { CONV_PENDING_KEY, convolverDisconnected, convolverIngest, switchTiming } from "@/store/roomConvolver";
+import { CONV_PENDING_KEY, convolverDisconnected, convolverIngest, NEUTRAL_CONVOLVER, switchConvolver, switchTiming } from "@/store/roomConvolver";
 import { useToolsStore } from "@/store/toolsStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { useMeasureStore } from "@/views/measure/measureStore";
@@ -209,13 +216,14 @@ beforeAll(() => {
   loadI18nAndRo();
   stop = startDetailedCorrection();
   switchTiming.settleMs = 0;
+  switchTiming.buildMs = 0;
 });
 afterAll(() => stop());
 
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  Object.assign(e, { eq: true, conv: false, convCompare: 0, eqCompare: 0, ir: null, online: true, answerSaves: true, confirmsIr: true, failsIr: false, fixture: FIX3 });
+  Object.assign(e, { eq: true, conv: false, convCompare: 0, eqCompare: 0, ir: null, online: true, answerSaves: true, confirmsIr: true, failsIr: false, failsLater: false, fixture: FIX3 });
   e.level = new Map();
   e.autoLevel = new Map();
   e.eqDb = 0;
@@ -843,6 +851,59 @@ describe("Hallásvédelem: szűrőváltás közben semmi nem hangosabb a két v�
     expect(useToolsStore.getState().room.applied).toBe(false);
     expect(q("room-detailed-error")!.textContent).toContain("nem igazolta vissza");
     expect(heard()).toEqual(before);
+  });
+
+  for (const c of [cases[0]!, cases[5]!]) {
+    it(`${c.on ? "szóló" : "kikapcsolt"} Convolver: ha csak a végleges beállítás utáni építés hibázik, a csere nem sikeres, és minden az eredeti`, async () => {
+      setUser(c);
+      const before = heard();
+      await computed();
+      const saved = switchTiming.buildMs;
+      switchTiming.buildMs = 200;
+      e.failsLater = true;
+      try {
+        e.loud.length = 0;
+        await clickAsync(q("btn-room-apply"));
+        await deliver();
+        await act(async () => void (await new Promise((r) => realTimeout(r, 300)))); // a visszaállítás építési ideje is letelik
+        await deliver();
+        // A hiba jelzéséig a motor a nyers jelet adja (0 dB): az EQ-s állapotnál ez lehet hangosabb, a nyers jelnél semmi
+        expect(Math.max(...e.loud)).toBeLessThanOrEqual(0.01);
+        expect(useDetailedStore.getState().busy).toBe(false);
+        expect(useToolsStore.getState().room.applied).toBe(false);
+        expect(q("room-detailed-error")).not.toBeNull();
+        expect(heard()).toEqual(before);
+      } finally {
+        switchTiming.buildMs = saved;
+      }
+    });
+  }
+
+  it("a csere eredménye: hiba nélkül igaz, későn jelzett hibánál, másik cserénél hamis; a kapcsolat elvesztésekor a szűrő marad", async () => {
+    const saved = switchTiming.buildMs;
+    switchTiming.buildMs = 100;
+    const run = async (during: () => void): Promise<boolean> => {
+      setUser(cases[5]!);
+      e.library.set(DET_ID, "Reszletes");
+      e.failsIr = false;
+      let got: boolean | undefined;
+      void switchConvolver({ params: NEUTRAL_CONVOLVER, irId: DET_ID, on: true, ours: true }).then((ok) => (got = ok));
+      await deliver();
+      expect(e.conv).toBe(true); // a végleges beállítás kiment, az eredmény még nem ismert
+      if (!e.failsLater) expect(got).toBeUndefined();
+      act(during);
+      await act(async () => void (await new Promise((r) => realTimeout(r, 150))));
+      return got!;
+    };
+    try {
+      expect(await run(() => {})).toBe(true);
+      expect(await run(() => convolverDisconnected())).toBe(true);
+      expect(await run(() => void switchConvolver({ params: NEUTRAL_CONVOLVER, irId: null, on: false, ours: false }))).toBe(false);
+      e.failsLater = true;
+      expect(await run(() => {})).toBe(false);
+    } finally {
+      switchTiming.buildMs = saved;
+    }
   });
 
   it("ha a felhasználó szűrője közben eltűnt a tárból, nem vár, és a mi szűrőnkre nem kerül a +20 dB", async () => {

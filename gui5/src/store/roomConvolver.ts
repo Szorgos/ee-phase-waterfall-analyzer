@@ -39,9 +39,11 @@ export const NEUTRAL_CONVOLVER: ConvolverParams = {
 export const CONV_PENDING_KEY = "aq5.convPending";
 /**
  * `timeoutMs`: ennyi ideig várunk arra, hogy a motor állapota az új szűrőt mutassa. `settleMs`: a végleges beállítás a
- * visszajelzés után ennyivel megy ki (a Windowsos plugin a szűrőt és a beállítást külön olvassa). A teszt rövidíti.
+ * visszajelzés után ennyivel megy ki (a Windowsos plugin a szűrőt és a beállítást külön olvassa). `buildMs`: a motor a
+ * szűrőt a háttérben építi meg, a bekapcsolás vagy a végleges beállítás után is, és csak a hibát jelzi (`ir.failed`,
+ * legfeljebb fél másodperccel az építés után): ennyi ideig figyeljük, mielőtt a csere sikeresnek számít. A teszt rövidíti.
  */
-export const switchTiming = { timeoutMs: 5000, settleMs: 150 };
+export const switchTiming = { timeoutMs: 5000, settleMs: 150, buildMs: 1500 };
 
 const GAINS = ["dry", "wet", "inputGain", "outputGain"] as const;
 const irIdOf = (ir: IrMetadata | null): string | null => (ir?.id ? ir.id : null);
@@ -85,10 +87,14 @@ interface Pending {
   /** Letelt a várakozás; a végleges beállítás akkor megy ki, ha a motor mégis válaszol. */
   late: boolean;
   seen: boolean;
+  /** A végleges beállítás kiment; már csak az derülhet ki, hogy a motorban elkészült-e a szűrő. */
+  building: boolean;
+  /** A hívó megvárja-e, hogy a szűrő elkészül-e. */
+  awaitBuild: boolean;
   timer: ReturnType<typeof setTimeout>;
   done: (ok: boolean) => void;
 }
-/** Folyamatban lévő csere: a végleges beállítás még nem ment ki. */
+/** Folyamatban lévő csere: a végleges beállítás még nem ment ki, vagy (`building`) az eredménye még nem ismert. */
 let pending: Pending | null = null;
 
 function writePending(p: { irId: string | null; stage: ConvolverParams; target: ConvolverParams } | null): void {
@@ -142,11 +148,14 @@ export interface ConvolverTarget {
   compare?: boolean;
   /** A mi szűrőfájlunk (0 dB fölé nem emel); különben a felhasználóé, a saját beállításával. */
   ours: boolean;
+  /** `false`: a hívónak elég, hogy a végleges beállítás kiment, az építés eredményét nem várja meg. */
+  awaitBuild?: boolean;
 }
 
 /**
- * A Convolver szűrőjének, beállításának és kapcsolójának cseréje. `true`: a végleges beállítás is életbe lépett. `false`:
- * a motor nem igazolta vissza az új szűrőt, vagy közben másik csere indult; ekkor a halkabb, köztes állapot marad.
+ * A Convolver szűrőjének, beállításának és kapcsolójának cseréje. `true`: a végleges beállítás is életbe lépett, és a motor
+ * `switchTiming.buildMs` ideig nem jelzett építési hibát. `false`: a motor nem igazolta vissza az új szűrőt, közben másik
+ * csere indult (ekkor a halkabb, köztes állapot marad), vagy a végleges beállítással nem készült el a szűrő.
  */
 export function switchConvolver(t: ConvolverTarget): Promise<boolean> {
   const cur = useDspStore.getState();
@@ -155,7 +164,7 @@ export function switchConvolver(t: ConvolverTarget): Promise<boolean> {
   const wasOn = cur.modules.convolver;
   const id = irIdOf(cur.ir);
   // Folyamatban lévő csere mellett nem tudni, melyik szűrő van a motorban: a kért szűrő mindenképp újra megy
-  const irChanges = pending !== null || id !== t.irId || (t.irId === null && cur.ir !== null);
+  const irChanges = (pending !== null && !pending.building) || id !== t.irId || (t.irId === null && cur.ir !== null);
   dropPending(false);
   writePending(null);
 
@@ -177,9 +186,12 @@ export function switchConvolver(t: ConvolverTarget): Promise<boolean> {
   }
   if (!sameParams(from, stage)) cur.setConvolver({ ...stage });
   if (wasOn && now().ab.conv !== compare) cur.setModuleCompare("conv", compare);
+  const awaitBuild = t.on && t.irId !== null && t.awaitBuild !== false; // szűrő nélkül nincs mit építeni
   if (!irChanges) {
     if (turnOn) turnConvolverOn(compare);
-    return Promise.resolve(true);
+    // Ugyanaz a szűrő: a motor csak bekapcsoláskor, illetve más szélességnél vagy automatikus szintnél építi újra
+    const rebuilds = turnOn || from.irWidth !== t.params.irWidth || from.autogain !== t.params.autogain;
+    if (!awaitBuild || !rebuilds) return Promise.resolve(!t.on || !now().ir?.failed);
   }
 
   return new Promise<boolean>((resolve) => {
@@ -193,6 +205,8 @@ export function switchConvolver(t: ConvolverTarget): Promise<boolean> {
       compare,
       late: false,
       seen: false,
+      building: false,
+      awaitBuild,
       done: resolve,
       timer: setTimeout(() => {
         // Nem jött meg az új szűrő: a halkabb állapot marad, hangosabbra csak a motor válasza után engedjük
@@ -202,6 +216,10 @@ export function switchConvolver(t: ConvolverTarget): Promise<boolean> {
       }, switchTiming.timeoutMs),
     };
     pending = mine;
+    if (!irChanges) {
+      watchBuild(mine);
+      return;
+    }
     if (!sameParams(stage, t.params)) writePending({ irId: t.irId, stage, target: t.params });
     if (!sendEngineMessage(t.irId ? { type: "ir_select", id: t.irId } : { type: "clear_ir" })) dropPending(false);
   });
@@ -214,15 +232,25 @@ function turnConvolverOn(compare: boolean): void {
   if (compare) d.setModuleCompare("conv", true);
 }
 
+/** A végleges beállítás kiment: a csere akkor sikeres, ha a motor az építés idejében nem jelez hibát (`convolverIngest`). */
+function watchBuild(p: Pending): void {
+  p.building = true;
+  p.seen = true;
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => {
+    if (pending === p) dropPending(!useDspStore.getState().ir?.failed);
+  }, switchTiming.buildMs);
+}
+
 function finishPending(p: Pending): void {
   if (pending !== p) return;
-  pending = null;
   const d = useDspStore.getState();
   // Késői válasznál, ha a felhasználó közben maga állított a beállításon, az övé marad
   if ((!p.late || sameParams(d.convolver, p.stage)) && !sameParams(d.convolver, p.target)) d.setConvolver({ ...p.target });
   if (p.turnOn && !p.late) turnConvolverOn(p.compare);
   writePending(null);
-  p.done(true);
+  if (p.awaitBuild && !p.late) watchBuild(p);
+  else dropPending(true);
 }
 
 /** A motor nem tudta betölteni a kért szűrőt: az előző van bent, az a saját beállításával szól tovább. */
@@ -256,7 +284,8 @@ export function convolverIngest(msg: ServerMessage): void {
   const p = pending;
   if (!p || irIdOf(d.ir) !== p.irId) return;
   if (d.ir?.failed) {
-    rejectPending(p, false); // a szűrőből nem készült konvolver: a halkabb beállítás marad, a hívó állít vissza
+    // A szűrőből nem készült konvolver: a hívó állít vissza (ha a végleges beállítás még nem ment ki, a halkabb marad)
+    rejectPending(p, false);
     return;
   }
   if (p.seen) return;
@@ -282,7 +311,8 @@ function resumeStored(): void {
 
 export function convolverDisconnected(): void {
   checkedStored = false;
-  dropPending(false);
+  // Építés közben a szűrő már a motorban van, a végleges beállítással: hiba nélkül a csere érvényes marad (visszavonható)
+  dropPending(pending?.building === true);
 }
 
 /** A tárból törli a szűrőfájlt, ha egyetlen profil sem hivatkozik rá, és a `keep` között sincs. */

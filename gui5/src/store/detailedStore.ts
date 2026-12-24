@@ -361,6 +361,7 @@ export const useDetailedStore = create<DetailedState>((set, get) => {
       }
       trialSeen = true; // a cserét a motor állapota igazolta vissza
       set({ busy: false, listening: s });
+      if (!trialIsLive(mine)) void finish(false); // amíg a szűrő elkészülését vártuk, más vette át a láncot: az övé marad
     },
 
     endListening: () => (trial ? finish(true) : null),

@@ -507,9 +507,14 @@ public:
     }
     bool isLoudnessClipping() const { return current_.has(kFlagLoudness) && loudness_.isClipping(); }
     bool convolverActive() const { return irStage_.active != nullptr; }
-    /** Bármely szálról: a most betöltött szűrőből nem készült konvolver (érvénytelen, vagy nem indult el); a jel nyersen megy. */
+    /**
+     * Bármely szálról: a most betöltött szűrő nem szól, mert nem készült belőle konvolver (érvénytelen, vagy nem indult el).
+     * Ha csak egy későbbi újraépítése nem sikerült (más blokkméret vagy beállítás), és a már futó példánya szól tovább, az nem hiba.
+     */
     bool convolverBuildFailed() const {
-        return !irEmpty_.load(std::memory_order_relaxed) && convGaveUp_.load(std::memory_order_relaxed) == irVersion_.load() + 1;
+        const uint64_t key = irVersion_.load() + 1;
+        return !irEmpty_.load(std::memory_order_relaxed) && convGaveUp_.load(std::memory_order_relaxed) == key &&
+               (convActiveIr_.load(std::memory_order_relaxed) != key || convFailed_.load(std::memory_order_relaxed));
     }
     /** T4: FIR- és konvolver-segédszál leállások halmozott száma (átmenetenként egyszer nő; nem nullázódik). */
     uint64_t helperStops() const noexcept { return monoBass_.helperStops() + convHelperStops_.load(); }
@@ -938,9 +943,10 @@ private:
             for (size_t i = 0; i < m; ++i) { L[i] *= g.out; R[i] *= g.out; }
     }
 
-    /** A futó példány cseréje; a késleltetését a többi szál is látja. */
+    /** A futó példány cseréje (a convBuilt_ frissítése után); a késleltetését és a szűrőjét a többi szál is látja. */
     void setActiveConvolver(ee::ZitaInstance* inst) {
         irStage_.active = inst;
+        convActiveIr_.store(inst ? convBuilt_.irVersion + 1 : 0, std::memory_order_relaxed);
         convLatency_.store(inst ? static_cast<uint32_t>(inst->latency()) : 0u, std::memory_order_relaxed);
     }
 
@@ -1433,6 +1439,7 @@ private:
                 }
             } else if (published) {
                 convFailed_.store(false, std::memory_order_relaxed);
+                convGaveUp_.store(0, std::memory_order_relaxed);   // a szűrő szólt, bekapcsoláskor újra épül: nem hibás
                 publish(nullptr, 0, false, ConvBuild{});
                 published = false;
                 publishedInst = nullptr;
@@ -1503,7 +1510,8 @@ private:
     bool irSeenValid_ = false;              // volt-e már process
     bool rawPlaying_ = false;               // bekapcsolt konvolvernél a legutóbbi blokk szűrő nélkül (nyersen) szólt
     std::atomic<bool> irEmpty_{true};
-    std::atomic<uint64_t> convGaveUp_{0};   // irVersion + 1, ha abból a szűrőből nem készült példány; 0: nincs ilyen
+    std::atomic<uint64_t> convGaveUp_{0};   // irVersion + 1, ha abból a szűrőből a legutóbbi építés nem sikerült; 0: nincs ilyen
+    std::atomic<uint64_t> convActiveIr_{0}; // a futó példány szűrője (irVersion + 1; 0: nincs példány); írja: a hangszál
     float outGainCur_ = 1.0f;           // a kimeneti hangerő pillanatnyi értéke (setOutputGain)
     // Kimeneti fokozat (több kimenet): a limiter előtti szorzó, és keresztváltóban az utaknak átadott beállítás
     float postCur_ = 1.0f, postTo_ = 1.0f, postStep_ = 0.0f;

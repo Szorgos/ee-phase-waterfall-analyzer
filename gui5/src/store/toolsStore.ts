@@ -788,7 +788,8 @@ function restoreUserConvolver(snap: RoomPreApplySnapshot, on: boolean, oursId: s
     useDspStore.getState().setModuleEnabled("convolver", false);
     return;
   }
-  void switchConvolver({ params: c.params, irId: c.ir?.id ?? null, on, compare: c.compare, ours: false }).then(() =>
+  // Az építést nem várja meg: egy közben indított új alkalmazás ugyanezt a fájlt használhatja, és azt nem törölheti
+  void switchConvolver({ params: c.params, irId: c.ir?.id ?? null, on, compare: c.compare, ours: false, awaitBuild: false }).then(() =>
     deleteIrIfUnused(oursId, [c.ir?.id])
   );
 }
