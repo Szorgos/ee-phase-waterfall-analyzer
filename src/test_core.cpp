@@ -8146,6 +8146,59 @@ static void testBridgeIrCurveK39() {
     CHECK(!pushed.empty() && pushed.find("\"failed\"") == std::string::npos, "a hiba elmúltát is jelzi (%zu)", pushed.size());
     setIr(IrData{});
 
+    // P9: state.ir.id pontosan akkor van kitöltve, ha a szűrő a tárból visszatölthető
+    {
+        std::map<std::string, std::string> library;
+        IrData loaded = mono({ 0.5f, 0.25f }, 48000, "betöltött");
+        BridgeCallbacks lib = cb;
+        lib.irFailed = nullptr;
+        lib.getIr = [&] { std::lock_guard<std::mutex> lk(mu); return loaded; };
+        lib.setIr = [&](IrData&& x) { std::lock_guard<std::mutex> lk(mu); loaded = std::move(x); };
+        lib.loadLibraryIr = [&](const std::string& id) { std::lock_guard<std::mutex> lk(mu); const auto it = library.find(id); return it == library.end() ? std::string() : it->second; };
+        lib.saveLibraryIr = [&](const std::string& id, const std::string& bytes) { std::lock_guard<std::mutex> lk(mu); library[id] = bytes; return true; };
+        lib.removeLibraryIr = [&](const std::string& id) { std::lock_guard<std::mutex> lk(mu); return library.erase(id) > 0; };
+        const std::string id = irContentId(loaded), bytes = encodeIrFile(loaded);
+        const auto stored = [&] { std::lock_guard<std::mutex> lk(mu); return library.size() == 1 && library[id] == bytes; };
+        const std::string withId = "\"name\":\"betöltött\",\"id\":\"" + id + "\"", noId = "\"name\":\"betöltött\",\"id\":\"\"";
+        const auto u32 = [](uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
+        const auto aeir = [&](const IrData& x) {
+            std::string m = "AEIR" + u32(1) + u32(x.sampleRate) + u32(1) + u32(static_cast<uint32_t>(x.left.size())) + u32(static_cast<uint32_t>(x.name.size())) + x.name;
+            m.append(reinterpret_cast<const char*>(x.left.data()), x.left.size() * 4);
+            return m;
+        };
+        const IrData same = loaded;
+        for (const bool inLibrary : { false, true }) {   // második kör: a motor újraindul, a szűrő már a tárban van
+            WebSocketBridge b(28947);
+            CHECK(b.start(lib), "P9: a híd elindul");
+            net::socket_t c = wsConnectLive(28947, "/", nullptr, 3000);
+            CHECK(!wsWaitFor(c, withId, 3000).empty() && stored(), "indulás után a visszatöltött szűrő azonosítója ismert (%s)",
+                  inLibrary ? "a tárban volt" : "most került a tárba");
+            if (inLibrary) {
+                wsSendText(c, "{\"type\":\"ir_delete\",\"id\":\"" + id + "\"}");
+                CHECK(!wsWaitFor(c, noId, 3000).empty(), "a tárból törölt, de még szóló szűrő azonosítója megszűnik");
+                wsSendBinary(c, aeir(same));
+                CHECK(!wsWaitFor(c, noId, 3000).empty(), "csak betöltött szűrő: nincs azonosító");
+                wsSendBinary(c, "AEIS" + u32(1) + u32(static_cast<uint32_t>(id.size())) + id + aeir(same));
+                CHECK(!wsWaitFor(c, withId, 3000).empty() && stored(), "mentés után a betöltött szűrő azonosítója újra megvan");
+                wsSendBinary(c, aeir(same));
+                CHECK(!wsWaitFor(c, withId, 3000).empty(), "a tárban meglévő szűrő közvetlen betöltésnél is azonosítót kap");
+            }
+            net::closeSocket(c);
+            b.stop();
+        }
+        // Az indításkori kérdés után visszaállított szűrő: a híd indulásakor még nincs betöltve
+        loaded = IrData{};
+        lib.restoreRequest = [&](const std::string&, const json::Value&) { std::lock_guard<std::mutex> lk(mu); loaded = same; };
+        WebSocketBridge b(28947);
+        CHECK(b.start(lib), "P9: a híd elindul");
+        net::socket_t c = wsConnectLive(28947, "/", nullptr, 3000);
+        CHECK(!wsWaitFor(c, "\"ir\":null", 3000).empty(), "a válaszig nincs betöltött szűrő");
+        wsSendText(c, R"({"type":"restore_choice","choice":"restore","parts":{"chain":true}})");
+        CHECK(!wsWaitFor(c, withId, 3000).empty() && stored(), "a kérdés után visszaállított szűrő azonosítója is ismert");
+        net::closeSocket(c);
+        b.stop();
+    }
+
     // Nincs betöltött szűrő
     IrCurveReply r = ask(s);
     CHECK(r.ok && r.freqs.empty() && r.left.empty() && r.right.empty() && r.channels == 0 && r.name.empty(),

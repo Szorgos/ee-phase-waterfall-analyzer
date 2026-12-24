@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Calculator, Check, ChevronRight, Ear, SlidersHorizontal, Square } from "lucide-react";
 import { uiColor, type ChartLayers } from "@/components/chart/MeasureChart";
 import {
@@ -17,9 +17,10 @@ import type { RoomResultView } from "@/dsp/roomResultView";
 import { useAppStore } from "@/store/appStore";
 import { useDetailedStore, type ListenState } from "@/store/detailedStore";
 import { useDspStore } from "@/store/dspStore";
+import { convolverBlock } from "@/store/roomConvolver";
 import { useToolsStore } from "@/store/toolsStore";
 import type { GuardZone, MeasurementResultMessage } from "@/ws/protocol";
-import { RoomApplyRow } from "@/views/measure/roomApply";
+import { RoomApplyRow, UnsavedIrFix } from "@/views/measure/roomApply";
 import { fmtDb } from "@/views/measure/roomFormat";
 import type { T } from "@/views/measure/useMeasureModel";
 
@@ -221,19 +222,30 @@ export function ListenTrialBar({ t }: { t: T }) {
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   useEffect(() => () => void useDetailedStore.getState().endListening(), []);
   const states: ListenState[] = ["original", "simple", "detailed"];
+  // A próba a Convolver szűrőjének helyére a sajátjait tölti: ha az nem tölthető vissza, a három állás előre le van tiltva
+  const ir = useDspStore((s) => s.ir);
+  const irBlock = useMemo(() => convolverBlock(ir), [ir]);
+  const block = listening === null && !busy ? irBlock : null;
+  // Sikertelen vagy letiltott állapotban a fókuszkeret se jelöljön meg egy állást: az okra kerül
+  const seg = useRef<HTMLDivElement>(null);
+  const note = useRef<HTMLSpanElement>(null);
+  const stopped = !busy && listening === null && (block !== null || actionError !== null);
+  useEffect(() => {
+    if (stopped && seg.current?.contains(document.activeElement)) note.current?.focus({ preventScroll: true });
+  }, [stopped]);
   return (
     <section className="aq-res-listen" aria-label={t("res.listen.title")} data-testid="res-listen">
       <span className="aq-res-listen-title">
         <Ear size={15} aria-hidden="true" />
         {t("res.listen.title")}
       </span>
-      <div className="aq-seg aq-res-listen-seg" role="group" aria-label={t("res.listen.title")}>
+      <div ref={seg} className="aq-seg aq-res-listen-seg" role="group" aria-label={t("res.listen.title")} aria-describedby="res-listen-note">
         {states.map((s) => (
           <button
             key={s}
             type="button"
             aria-pressed={listening === s}
-            disabled={busy || !connected || (s === "detailed" && !detailedSelectable(result))}
+            disabled={busy || !connected || block !== null || (s === "detailed" && !detailedSelectable(result))}
             onClick={() => void listen(s)}
             data-testid={`btn-res-listen-${s}`}
           >
@@ -247,17 +259,20 @@ export function ListenTrialBar({ t }: { t: T }) {
           <span>{t("res.listen.end")}</span>
         </button>
       )}
-      <span className="aq-res-listen-note" role="status" data-testid="res-listen-note">
+      <span ref={note} id="res-listen-note" className="aq-res-listen-note" role="status" tabIndex={-1} data-testid="res-listen-note">
         {t(
           busy
             ? "res.listen.preparing"
-            : actionError
-              ? `res.listen.err.${actionError}`
-              : listening !== null
-                ? "res.listen.trial"
-                : "res.listen.idle"
+            : block
+              ? `res.listen.err.${block}`
+              : actionError
+                ? `res.listen.err.${actionError}`
+                : listening !== null
+                  ? "res.listen.trial"
+                  : "res.listen.idle"
         )}
       </span>
+      {block && <UnsavedIrFix t={t} block={block} id="btn-res-listen-ir" />}
       <RoomApplyRow t={t} />
     </section>
   );

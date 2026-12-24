@@ -23,7 +23,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import {
-  convolverRestorable,
+  convolverBlock,
   deleteIrIfUnused,
   NEUTRAL_CONVOLVER,
   switchConvolver,
@@ -39,7 +39,7 @@ import { sendEngineMessage } from "@/ws/session";
 
 export type ListenState = "original" | "simple" | "detailed";
 /** A próba hibája vagy akadálya (`res.listen.err.*`). */
-export type DetailedActionError = "unsavedIr" | "saveFailed" | "switchFailed";
+export type DetailedActionError = "saveFailed" | "switchFailed";
 
 interface TrialRecord {
   v: 1;
@@ -299,10 +299,7 @@ export const useDetailedStore = create<DetailedState>((set, get) => {
     apply: async () => {
       if (get().busy || !detailedSelectable(get().result)) return false;
       await finish(true);
-      if (!convolverRestorable(ownIds())) {
-        set({ actionError: "unsavedIr" });
-        return false;
-      }
+      if (convolverBlock(useDspStore.getState().ir)) return false; // a gomb le van tiltva, okkal
       set({ busy: true, actionError: null });
       const at = basis;
       const f = await saveFile("detailed");
@@ -323,10 +320,7 @@ export const useDetailedStore = create<DetailedState>((set, get) => {
       if (s === "detailed" && !detailedSelectable(get().result)) return;
       const dsp = useDspStore.getState();
       if (!trial) {
-        if (!convolverRestorable(ownIds())) {
-          set({ actionError: "unsavedIr" });
-          return;
-        }
+        if (convolverBlock(dsp.ir)) return; // a három állás le van tiltva, okkal
         trial = {
           v: 1,
           owner: ownerId(),

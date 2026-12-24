@@ -13,7 +13,7 @@
  * Ha a visszajelzés elmarad, a halkabb köztes állapot marad; a végleges beállítás akkor megy ki, amikor a motor válaszol.
  * A motor a betöltés és a megszólalás közti időben a régi szűrőt a régi szintjeivel játssza (aether_chain.hpp).
  */
-import { useDspStore } from "@/store/dspStore";
+import { heldIrIfLive, useDspStore } from "@/store/dspStore";
 import type { ConvolverParams, IrMetadata, ServerMessage } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
@@ -128,14 +128,15 @@ export function takeConvolver(): ConvolverSnapshot {
 }
 
 /**
- * Visszatölthető-e a mostani szűrő, ha a helyére másik kerül: csak a tárban lévő (profilhoz tartozó vagy a korrekció
- * saját) szűrő az. A csak betöltött, el nem mentett szűrő elveszne, ezért addig nincs próba és alkalmazás.
+ * Miért nem tölthető vissza a mostani szűrő, ha a helyére másik kerül; `null`: visszatölthető. A motor csak akkor ad
+ * azonosítót, ha a szűrő a tárában van (`state.ir.id`), akár hivatkozik rá profil, akár nem. A csak betöltött szűrő
+ * elveszne, ezért addig nincs próba és alkalmazás: `unsavedIr`: innen menthető; `unsavedIrNoData`: másik felület töltötte
+ * be, a mintái itt nincsenek meg.
  */
-export function convolverRestorable(ownIds: readonly (string | undefined)[] = []): boolean {
-  const ir = useDspStore.getState().ir;
-  if (!ir) return true;
-  const id = irIdOf(ir);
-  return id !== null && (ownIds.includes(id) || profileUsesIr(id));
+export type ConvolverBlock = "unsavedIr" | "unsavedIrNoData";
+export function convolverBlock(ir: IrMetadata | null): ConvolverBlock | null {
+  if (!ir || irIdOf(ir) !== null) return null;
+  return heldIrIfLive(ir) ? "unsavedIr" : "unsavedIrNoData";
 }
 
 export interface ConvolverTarget {

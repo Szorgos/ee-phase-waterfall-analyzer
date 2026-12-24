@@ -6,7 +6,7 @@ import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
 import { fmtDb } from "@/views/measure/roomFormat";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { roomAppliedKey, useRoomPrimary } from "@/views/measure/roomPrimary";
-import { useRoomApply } from "@/views/measure/roomApply";
+import { UnsavedIrFix, useRoomApply } from "@/views/measure/roomApply";
 import { triggerTextDownload } from "@/dsp/presets";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import {
@@ -325,11 +325,12 @@ export function CorrectionPanel({ t }: { t: T }) {
         <p
           id="room-apply-help"
           className="m-0 text-[11px] text-ink-muted"
-          role={allOff || phoneKey ? "status" : undefined}
+          role={allOff || phoneKey || roomApply.detailedBlocked ? "status" : undefined}
           data-testid="room-apply-help"
         >
-          {t(phoneKey ?? (detailedChosen ? "rw.det.help" : allOff ? "rw.filtersAllOff" : "rw.applyHelp"))}
+          {t(roomApply.helpKey)}
         </p>
+        {roomApply.detailedBlocked && !phoneKey && <UnsavedIrFix t={t} block={roomApply.detailedBlocked} id="btn-room-ir" />}
         {detailedChosen && detailedError && (
           <p className="m-0 text-[11px] text-warn" role="alert" data-testid="room-detailed-error">
             {t(`res.listen.err.${detailedError}`)}

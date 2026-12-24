@@ -24,6 +24,8 @@ const e = vi.hoisted(() => ({
   online: true,
   answerSaves: true,
   confirmsIr: true,
+  /** A betöltött szűrő nincs a motor tárában: a state.ir.id üres. */
+  loadedOnly: false,
   /** A mi szűrőnkből nem készül konvolver (state.ir.failed). */
   failsIr: false,
   /** Ugyanez, de a hiba csak a végleges beállítás (vagy a bekapcsolás) utáni építésnél derül ki. */
@@ -64,7 +66,7 @@ vi.mock("@/ws/session", () => {
       reason: "ir",
       modules: { eq: e.eq ? 1 : 0, convolver: e.conv ? 1 : 0 },
       convolver: { ...e.params },
-      ir: e.ir ? { id: e.ir, name: e.library.get(e.ir) ?? "torolt", sr: 192000, channels: 2, frames: 131072, ...(e.failsIr && !e.level.has(e.ir) ? { failed: true } : {}) } : null,
+      ir: e.ir ? { id: e.loadedOnly ? "" : e.ir, name: e.library.get(e.ir) ?? "torolt", sr: 192000, channels: 2, frames: 131072, ...(e.failsIr && !e.level.has(e.ir) ? { failed: true } : {}) } : null,
     });
   return {
     subscribeSpectrum: () => () => {},
@@ -74,7 +76,20 @@ vi.mock("@/ws/session", () => {
     reconnectEngineNow: () => {},
     changeLanguageAndSync: () => {},
     changeTargetAndReconnect: () => {},
-    sendEngineBinary: () => true,
+    // Mentés a tárba (AEIS): ha a betöltött szűrő az, a motor mostantól azonosítóval ismeri
+    sendEngineBinary: (b: Uint8Array) => {
+      const id = new TextDecoder().decode(b.subarray(12, 12 + b[8]!));
+      e.sent.push({ type: "AEIS", id });
+      e.library.set(id, "Sajat.wav");
+      e.out.push({ type: "ir_stored", id, ok: true });
+      if (e.loadedOnly) {
+        e.level.set(id, e.level.get(e.ir!)!);
+        e.ir = id;
+        e.loadedOnly = false;
+        state();
+      }
+      return true;
+    },
     sendEngineMessage: (m: Msg) => {
       if (!e.online) return false;
       e.sent.push(m);
@@ -93,10 +108,12 @@ vi.mock("@/ws/session", () => {
       } else if (m.type === "ir_delete") e.library.delete(m.id as string);
       else if (m.type === "clear_ir") {
         e.ir = null;
+        e.loadedOnly = false;
         state();
       } else if (m.type === "ir_select") {
         if (e.library.has(m.id as string)) {
           e.ir = m.id as string;
+          e.loadedOnly = false;
           state();
         } else e.out.push({ type: "ir_missing", id: m.id });
       } else if (m.type === "analysis_request" && m.kind === "detailed_correction")
@@ -132,7 +149,7 @@ import { readPresetsDocForTests } from "./reszletesHarness";
 import { buildRoomResultView } from "@/dsp/roomResultView";
 import { useAppStore } from "@/store/appStore";
 import { resetDetailedForTests, startDetailedCorrection, TRIAL_ORPHAN_MS, TRIAL_STORAGE_KEY, useDetailedStore } from "@/store/detailedStore";
-import { useDspStore } from "@/store/dspStore";
+import { holdIrForProfile, useDspStore } from "@/store/dspStore";
 import { CONV_PENDING_KEY, convolverDisconnected, convolverIngest, NEUTRAL_CONVOLVER, switchConvolver, switchTiming } from "@/store/roomConvolver";
 import { useToolsStore } from "@/store/toolsStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
@@ -223,7 +240,7 @@ afterAll(() => stop());
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  Object.assign(e, { eq: true, conv: false, convCompare: 0, eqCompare: 0, ir: null, online: true, answerSaves: true, confirmsIr: true, failsIr: false, failsLater: false, fixture: FIX3 });
+  Object.assign(e, { eq: true, conv: false, convCompare: 0, eqCompare: 0, ir: null, online: true, answerSaves: true, confirmsIr: true, failsIr: false, failsLater: false, loadedOnly: false, fixture: FIX3 });
   e.level = new Map();
   e.autoLevel = new Map();
   e.eqDb = 0;
@@ -501,18 +518,6 @@ describe("Részletes korrekció: alkalmazás és visszavonás", () => {
       expect(sentTypes()).not.toContain(t);
   });
 
-  it("el nem mentett szűrő a Convolverben: nincs alkalmazás és próba, és megmondja, miért", async () => {
-    act(() => useDspStore.setState({ ir: { name: "csak-betoltve.wav", sr: 48000, channels: 2, frames: 10 } }));
-    await computed();
-    e.sent.length = 0;
-    await clickAsync(q("btn-room-apply"));
-    expect(q("room-detailed-error")!.textContent).toContain("el nem mentett szűrő");
-    await clickAsync(q("btn-res-listen-simple"));
-    expect(q("res-listen-note")!.textContent).toContain("el nem mentett szűrő");
-    expect(e.sent).toEqual([]);
-    expect(localStorage.getItem(TRIAL_STORAGE_KEY)).toBeNull();
-  });
-
   it("mentés profilként: szűrőprofil a mérés szobai céljával; utána a visszavonás a fájlt megtartja", async () => {
     await computed();
     await clickAsync(q("btn-room-apply"));
@@ -776,6 +781,95 @@ describe("Hallásvédelem: szűrőváltás közben semmi nem hangosabb a két v�
       expect([...e.library.keys()]).toEqual(c.level === null ? [] : [USER]);
     });
   }
+
+  const LISTEN = ["original", "simple", "detailed"].map((k) => `btn-res-listen-${k}`);
+  const disabled = (ids: string[]) => ids.map((id) => (q(id) as HTMLButtonElement).disabled);
+  const pressed = () => LISTEN.map((id) => q(id)!.getAttribute("aria-pressed"));
+  const irProfiles = () => Object.values(useDspStore.getState().presetsDoc.presets).filter((p) => p.kind === "ir");
+  /** A felhasználó szűrőjét egyetlen profil sem használja; `inLibrary: false`: a motor tárában sincs benne. */
+  const setUnsaved = (c: Case, inLibrary: boolean) => {
+    setUser(c);
+    act(() => useDspStore.setState({ presetsDoc: { version: 1, active: null, presets: {} } }));
+    if (inLibrary) return;
+    e.library.delete(USER);
+    e.loadedOnly = true;
+    act(() => useDspStore.setState({ ir: { id: "", name: "Sajat.wav", sr: 48000, channels: 2, frames: 10 } }));
+  };
+
+  for (const c of [cases[2]!, cases[4]!]) {
+    const conv = c.on ? "szóló" : "kikapcsolt";
+    it(`${conv} Convolver, profil nélküli, de a tárban lévő szűrő: próba és alkalmazás is megy, és visszaáll`, async () => {
+      setUnsaved(c, true);
+      const before = heard();
+      await computed();
+      expect(disabled(LISTEN)).toEqual([false, false, false]);
+      await quiet("próba indítása", () => clickAsync(q("btn-res-listen-simple")));
+      expect(e.ir).toBe(SIM_ID);
+      await quiet("Egyszerű → Részletes", () => clickAsync(q("btn-res-listen-detailed")));
+      await quiet("próba vége", () => clickAsync(q("btn-res-listen-end")));
+      expect(heard()).toEqual(before);
+      await quiet("alkalmazás", () => clickAsync(q("btn-room-apply")));
+      expect(e.ir).toBe(DET_ID);
+      await quiet("visszavonás", () => clickAsync(q("btn-room-undo")));
+      expect(heard()).toEqual(before);
+      expect([...e.library.keys()]).toEqual([USER]);
+    });
+
+    it(`${conv} Convolver, a tárban nem lévő szűrő: az akadály előre látszik, a mentés gombja megoldja`, async () => {
+      setUnsaved(c, false);
+      holdIrForProfile({ name: "Sajat.wav", sr: 48000, channels: [new Float32Array(10).fill(0.1), new Float32Array(10)], frames: 10 });
+      const before = heard();
+      await computed();
+      e.sent.length = 0;
+      expect(disabled([...LISTEN, "btn-room-apply", "btn-res-apply"])).toEqual([true, true, true, true, true]);
+      expect(pressed()).toEqual(["false", "false", "false"]);
+      expect(q("res-listen-note")!.textContent).toContain("el nem mentett szűrő");
+      expect(q("room-apply-help")!.textContent).toContain("el nem mentett szűrő");
+      act(() => void useDetailedStore.getState().listen("simple"));
+      expect(await useDetailedStore.getState().apply()).toBe(false);
+      expect(e.sent).toEqual([]);
+      expect(localStorage.getItem(TRIAL_STORAGE_KEY)).toBeNull();
+
+      await quiet("mentés", () => clickAsync(q("btn-res-listen-ir-save")));
+      const id = e.ir!;
+      expect(sentTypes().filter((x) => x === "AEIS" || x.startsWith("ir_"))).toEqual(["AEIS"]); // újratöltés nélkül
+      expect(irProfiles().map((p) => p.ir?.id)).toEqual([id]);
+      expect(heard()).toEqual({ ...before, ir: id });
+      expect(q("btn-res-listen-ir-save")).toBeNull();
+      expect(disabled([...LISTEN, "btn-room-apply"])).toEqual([false, false, false, false]);
+
+      await quiet("próba indítása", () => clickAsync(q("btn-res-listen-detailed")));
+      expect(e.ir).toBe(DET_ID);
+      await quiet("próba vége", () => clickAsync(q("btn-res-listen-end")));
+      expect(heard()).toEqual({ ...before, ir: id });
+      holdIrForProfile(null);
+    });
+  }
+
+  it("a tárban nem lévő szűrő, amelynek az adata itt nincs meg: a mentés helyett a Convolvert nyitja meg", async () => {
+    setUnsaved(cases[2]!, false);
+    holdIrForProfile(null);
+    await computed();
+    expect(disabled(LISTEN)).toEqual([true, true, true]);
+    expect(q("btn-res-listen-ir-save")).toBeNull();
+    expect(q("res-listen-note")!.textContent).toContain("másik felületről");
+    click(q("btn-res-listen-ir-open"));
+    expect(useDspStore.getState().selectedModule).toBe("convolver");
+    expect(useAppStore.getState().activeView).toBe("sound");
+  });
+
+  it("sikertelen próba után egyik állás sincs kiemelve, a fókuszkeret sem marad rajta", async () => {
+    setUser(cases[2]!);
+    await computed();
+    e.answerSaves = false;
+    (q("btn-res-listen-original") as HTMLButtonElement).focus();
+    await clickAsync(q("btn-res-listen-original"));
+    e.out.push({ type: "measurement_error", step_id: "ir_save", error: "IR_STORE_FAILED", point_id: 0, channel: "both", variant: "simple", message: "" });
+    await deliver();
+    expect(pressed()).toEqual(["false", "false", "false"]);
+    expect(q("res-listen-note")!.textContent).toContain("nem sikerült elkészíteni");
+    expect(document.activeElement).toBe(q("res-listen-note"));
+  });
 
   it("a sorrend: halkítás, kapcsoló, szűrő; a teljes beállítás csak a motor visszajelzése után", async () => {
     setUser(cases[2]!);
