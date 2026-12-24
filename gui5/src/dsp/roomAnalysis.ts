@@ -52,6 +52,15 @@ export function analysisKey(
   return `${pointId}:${channel}:${part}`;
 }
 
+/**
+ * Leváltja-e a motorban az új (`next`) kérés a futót (`running`): ugyanannak a pontnak és csatornának a vízesése, másik
+ * tartománnyal. A motor ilyenkor a régit abbahagyja (SUPERSEDED), ezért az új kérésnek nem kell megvárnia.
+ */
+export function replacesRunning(next: string, running: string): boolean {
+  const csdOf = (key: string) => /^(\d+:\w+:csd)(?:-|$)/.exec(key)?.[1];
+  return next !== running && csdOf(next) !== undefined && csdOf(next) === csdOf(running);
+}
+
 /** R3a: a fázis- és a csoportkésleltetés-nézet választható görbéi */
 export type PhaseCurve = "measured" | "min" | "excess";
 export const PHASE_CURVES: readonly PhaseCurve[] = ["measured", "min", "excess"];
