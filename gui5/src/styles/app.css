@@ -1467,6 +1467,35 @@ textarea.aq-text-input {
   box-shadow: var(--shadow-pop);
 }
 
+/* A mérési grafikonok „Tartomány” ablaka: kerek kártya, halk gombokkal */
+.aq-popover-panel.aq-chart-range {
+  border-radius: var(--r-card);
+  border-color: var(--card-edge);
+  background-color: var(--card-bg);
+  width: min(330px, calc(100vw - 16px));
+  max-height: var(--available-height);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--pad-card);
+  font-size: 12px;
+}
+.aq-chart-range-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.aq-btn.aq-chart-range-btn {
+  border-color: transparent;
+  background-color: var(--surface-2);
+  height: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
+  white-space: normal;
+}
+
 /* Base UI Menu (F-057 kontextus- és műveletmenü) */
 .aq-menu-popup {
   z-index: var(--z-popover);

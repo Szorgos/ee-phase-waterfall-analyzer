@@ -3486,5 +3486,19 @@
   "roomplan.mapWaveNote": "Shown in slow motion. Where nothing ever lights up, the sound cancels out.",
   "roomplan.mapPlay": "Play",
   "roomplan.mapPause": "Pause",
-  "roomplan.mapMark": "Map: {f} Hz"
+  "roomplan.mapMark": "Map: {f} Hz",
+  "chart.range": "Range",
+  "chart.range.title": "Chart range",
+  "chart.range.min": "Lowest",
+  "chart.range.max": "Highest",
+  "chart.range.bass": "Bass (10–200 Hz)",
+  "chart.range.full": "Full (20 Hz – 20 kHz)",
+  "chart.range.fit": "Fit to measurement",
+  "chart.range.reset": "Reset",
+  "chart.range.note": "Range: {range}",
+  "chart.range.err.number": "Enter a number.",
+  "chart.range.err.outside": "Enter a value between {min} and {max}.",
+  "chart.range.err.order": "The lowest value must be below the highest.",
+  "chart.range.err.narrow": "The two values are too close together.",
+  "chart.range.unchanged": "The chart has not changed."
 }
