@@ -182,7 +182,10 @@ describe("Mappák", () => {
     });
     expect(q("folders-pane")!.querySelectorAll(".aq-zt-mcsempe")).toHaveLength(300);
     const sorok = q("folders-pane")!.querySelectorAll(".aq-zt-szam");
-    expect(sorok).toHaveLength(400);
+    // 200 sor fölött csak a látható sorok épülnek fel; a lista hosszát minden sor közli (zenetar-hosszu-lista.test.tsx)
+    expect(sorok.length).toBeGreaterThan(7);
+    expect(sorok[0]!.getAttribute("aria-setsize")).toBe("400");
+    expect(sorok[7]!.getAttribute("aria-posinset")).toBe("8");
     expect(sorok[7]!.getAttribute("data-playing")).toBe("true");
     expect(sorok[7]!.querySelector("button")!.getAttribute("aria-current")).toBe("true");
     expect(q("folders-pane")!.querySelectorAll('[data-playing="true"]')).toHaveLength(1);
@@ -324,11 +327,19 @@ describe("Sor", () => {
 
     const sok = Array.from({ length: 500 }, (_, i) => ({ id: `s${i}`, title: `Szám ${i + 1}`, duration: i % 9 === 0 ? undefined : 120 + i }));
     act(() => usePlayerStore.setState({ queueItems: sok, queueCount: 500, queueIndex: 2 }));
-    expect(q("queue-strip")!.querySelectorAll(".aq-zt-szalag-csik > span")).toHaveLength(500);
+    // rés nélküli szalag: az elhangzottak, a szóló és a hátralévők egy-egy darab, a súlyuk a számaiké együtt
+    const suly = stripWeights(sok).map((w) => w.weight);
+    const ossz = (a: number, b: number) => suly.slice(a, b).reduce((x, y) => x + y, 0);
+    const darabok = [...q("queue-strip")!.querySelectorAll<HTMLElement>(".aq-zt-szalag-csik > span")];
+    expect(darabok.map((d) => d.getAttribute("data-state"))).toEqual(["past", "now", null]);
+    [ossz(0, 2), suly[2]!, ossz(3, 500)].forEach((s, i) => expect(Number(darabok[i]!.style.flexGrow)).toBeCloseTo(s, 3));
     expect(q("queue-strip")!.getAttribute("data-density")).toBe("dense");
     expect(q("queue-strip")!.querySelector(".aq-zt-szalag-szamok")).toBeNull();
     expect(q("queue-strip")!.querySelector(".aq-zt-szalag-hely")!.textContent).toBe("3 / 500");
-    expect(q("queue-full-pane")!.querySelectorAll(".aq-zt-ssor")).toHaveLength(500);
+    const hosszu = q("queue-full-pane")!.querySelectorAll(".aq-zt-ssor");
+    expect(hosszu.length).toBeGreaterThan(10);
+    expect(hosszu[2]!.getAttribute("data-state")).toBe("now");
+    expect([...hosszu].every((s) => s.getAttribute("aria-setsize") === "500")).toBe(true);
     expect(q("queue-full-pane")!.querySelector("h2")!.textContent).toBe("500 szám");
   });
 

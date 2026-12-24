@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 import {
   ArrowLeft,
   CornerDownRight,
@@ -11,10 +11,14 @@ import {
 } from "lucide-react";
 import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
 import { formatDuration } from "@/components/PlayerBar";
-import { translate } from "@/i18n";
+import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { usePlayerStore } from "@/store/playerStore";
+import { usePlayerStore, type QueueItem } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { LongList, rowAttrs, type RowSlot } from "./LongList";
+
+/** A számsor magassága (px), a zenetar.css szerint (.aq-zt-szam-nagy). */
+const ROW_H = 42;
 
 /** A mappa dobozában álló lemezgerincek legnagyobb száma (dísz: a darabszámot a mellette álló szöveg mondja meg). */
 const MAX_SPINES = 7;
@@ -38,6 +42,47 @@ export function folderSpines(id: string, tracks: number | undefined): Array<{ he
     return { height, tone: r > 0.86 ? 2 : r > 0.68 ? 1 : 0 };
   });
 }
+
+/** A mappa egy száma. Saját elem, hogy görgetéskor csak az újonnan látható sorok rajzolódjanak. */
+const FolderTrackRow = memo(function FolderTrackRow({
+  track: tr,
+  lang,
+  folderId,
+  playing,
+  ...slot
+}: RowSlot & { track: QueueItem; lang: LangCode; folderId: string; playing: boolean }) {
+  const queuePlaySource = usePlayerStore((s) => s.queuePlaySource);
+  const queueAddSource = usePlayerStore((s) => s.queueAddSource);
+  const showToast = useSystemStore((s) => s.showToast);
+  const t = (key: string) => translate(lang, key);
+  const play = () => queuePlaySource("folder", { id: folderId, start: tr.id });
+  const add = (next: boolean) => {
+    queueAddSource(next, "tracks", { ids: [tr.id] });
+    showToast(t("lib.queued"), "ok");
+  };
+  const entries: ActionMenuEntry[] = [
+    { id: "play", label: t("lib.play"), icon: <Play size={13} />, onSelect: play },
+    { id: "next", label: t("lib.playNext"), icon: <ListStart size={13} />, onSelect: () => add(true) },
+    { id: "last", label: t("lib.playLast"), icon: <ListEnd size={13} />, onSelect: () => add(false) },
+  ];
+  const sub = [tr.artist, tr.album].filter(Boolean).join(" — ");
+  return (
+    <div className="aq-zt-szam aq-zt-szam-nagy" data-playing={playing ? "true" : undefined} {...rowAttrs(slot)}>
+      <button type="button" className="aq-zt-szam-fo" aria-current={playing ? "true" : undefined} onClick={play}>
+        <span className="aq-zt-szam-n">
+          <Music size={14} aria-hidden="true" />
+        </span>
+        <span className="aq-zt-szam-cim">
+          <span>{tr.title}</span>
+          {sub && <small>{sub}</small>}
+        </span>
+      </button>
+      {/* ismeretlen hossznál a hely üresen megmarad, hogy az oszlop ne csússzon el */}
+      <span className="aq-zt-szam-hossz">{typeof tr.duration === "number" ? formatDuration(tr.duration) : ""}</span>
+      <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
+    </div>
+  );
+});
 
 /**
  * Mappák alnézet (F-053), az elfogadott rajz szerint (zenetar-mappak, 2026-12-24):
@@ -156,57 +201,18 @@ export function FoldersPane() {
             {folders.length > 0 && tracks.length > 0 && <div className="aq-zt-valaszto" role="separator" />}
 
             {tracks.length > 0 && (
-              <div className="aq-zt-szamlista aq-zt-hosszu">
-                {tracks.map((tr) => {
-                  const play = () => queuePlaySource("folder", { id: folderId, start: tr.id });
-                  const entries: ActionMenuEntry[] = [
-                    { id: "play", label: t("lib.play"), icon: <Play size={13} />, onSelect: play },
-                    {
-                      id: "next",
-                      label: t("lib.playNext"),
-                      icon: <ListStart size={13} />,
-                      onSelect: () => {
-                        queueAddSource(true, "tracks", { ids: [tr.id] });
-                        queued();
-                      },
-                    },
-                    {
-                      id: "last",
-                      label: t("lib.playLast"),
-                      icon: <ListEnd size={13} />,
-                      onSelect: () => {
-                        queueAddSource(false, "tracks", { ids: [tr.id] });
-                        queued();
-                      },
-                    },
-                  ];
-                  const playing = tr.id === playingTrackId;
-                  const sub = [tr.artist, tr.album].filter(Boolean).join(" — ");
-                  return (
-                    <div key={tr.id} className="aq-zt-szam aq-zt-szam-nagy" data-playing={playing ? "true" : undefined}>
-                      <button
-                        type="button"
-                        className="aq-zt-szam-fo"
-                        aria-current={playing ? "true" : undefined}
-                        onClick={play}
-                      >
-                        <span className="aq-zt-szam-n">
-                          <Music size={14} aria-hidden="true" />
-                        </span>
-                        <span className="aq-zt-szam-cim">
-                          <span>{tr.title}</span>
-                          {sub && <small>{sub}</small>}
-                        </span>
-                      </button>
-                      {/* ismeretlen hossznál a hely üresen megmarad, hogy az oszlop ne csússzon el */}
-                      <span className="aq-zt-szam-hossz">
-                        {typeof tr.duration === "number" ? formatDuration(tr.duration) : ""}
-                      </span>
-                      <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
-                    </div>
-                  );
-                })}
-              </div>
+              <LongList key={folderId} className="aq-zt-szamlista aq-zt-hosszu" items={tracks} rowHeight={ROW_H}>
+                {(tr, slot) => (
+                  <FolderTrackRow
+                    key={tr.id}
+                    {...slot}
+                    track={tr}
+                    lang={lang}
+                    folderId={folderId}
+                    playing={tr.id === playingTrackId}
+                  />
+                )}
+              </LongList>
             )}
           </>
         )}

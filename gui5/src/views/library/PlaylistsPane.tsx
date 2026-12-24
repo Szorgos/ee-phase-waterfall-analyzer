@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import {
   ArrowDown,
@@ -18,10 +18,14 @@ import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { formatDuration } from "@/components/PlayerBar";
 import { PromptDialog } from "@/components/PromptDialog";
-import { translate } from "@/i18n";
+import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { usePlayerStore, type PlaylistSummary } from "@/store/playerStore";
+import { usePlayerStore, type PlaylistSummary, type QueueItem } from "@/store/playerStore";
 import type { SmartPlaylistRules, SmartRuleCondition } from "@/ws/protocol";
+import { LongList, rowAttrs, type RowSlot } from "./LongList";
+
+/** A számtábla sorának magassága (px), a zenetar.css szerint (.aq-zt-tsor). */
+const ROW_H = 40;
 
 const TEXT_FIELDS = ["artist", "album", "title", "genre"] as const;
 const NUM_FIELDS = ["year", "duration", "plays"] as const;
@@ -59,6 +63,87 @@ function defaultRules(): SmartPlaylistRules {
     conditions: [{ field: "artist", op: "contains", value: "" }],
   };
 }
+
+/** A megnyitott lista egy sora. Saját elem, hogy görgetéskor csak az újonnan látható sorok rajzolódjanak. */
+const TrackRow = memo(function TrackRow({
+  item,
+  lang,
+  playlistId,
+  playing,
+  editable,
+  onPlay,
+  onMove,
+  onRemove,
+  ...slot
+}: RowSlot & {
+  item: Pick<QueueItem, "id" | "title" | "artist" | "duration">;
+  lang: LangCode;
+  playlistId: string;
+  playing: boolean;
+  editable: boolean;
+  onPlay: (source: "playlist", opts: { id: string; start: string }) => void;
+  onMove: (playlistId: string, from: number, to: number) => void;
+  onRemove: (playlistId: string, index: number) => void;
+}) {
+  const t = (key: string) => translate(lang, key);
+  const idx = slot.index;
+  return (
+    <div className="aq-zt-szam aq-zt-tsor aq-zt-ramutato" data-playing={playing ? "true" : undefined} {...rowAttrs(slot)}>
+      <button
+        type="button"
+        className="aq-zt-szam-fo"
+        aria-current={playing ? "true" : undefined}
+        onClick={() => onPlay("playlist", { id: playlistId, start: item.id })}
+      >
+        <span className="aq-zt-szam-n">{idx + 1}</span>
+        <span className="aq-zt-tcim">{item.title}</span>
+        <span className="aq-zt-teloado">{item.artist ?? ""}</span>
+      </button>
+      {editable && (
+        <div className="aq-zt-muv aq-zt-rejtett">
+          <button
+            type="button"
+            className="aq-btn"
+            data-muv="up"
+            disabled={idx === 0}
+            onClick={() => onMove(playlistId, idx, idx - 1)}
+            aria-label={t("lib.moveUp")}
+            title={t("lib.moveUp")}
+          >
+            <ArrowUp size={12} aria-hidden="true" />
+            <span aria-hidden="true">{t("lib.moveUp")}</span>
+          </button>
+          <button
+            type="button"
+            className="aq-btn"
+            data-muv="down"
+            disabled={idx === slot.size - 1}
+            onClick={() => onMove(playlistId, idx, idx + 1)}
+            aria-label={t("lib.moveDown")}
+            title={t("lib.moveDown")}
+          >
+            <ArrowDown size={12} aria-hidden="true" />
+            <span aria-hidden="true">{t("lib.moveDown")}</span>
+          </button>
+          <button
+            type="button"
+            className="aq-btn"
+            data-muv="remove"
+            onClick={() => onRemove(playlistId, idx)}
+            aria-label={t("lib.removeFromList")}
+            title={t("lib.removeFromList")}
+          >
+            <X size={12} aria-hidden="true" />
+            <span aria-hidden="true">{t("lib.removeFromList")}</span>
+          </button>
+        </div>
+      )}
+      <span className="aq-zt-szam-hossz">
+        {typeof item.duration === "number" ? formatDuration(item.duration) : ""}
+      </span>
+    </div>
+  );
+});
 
 /**
  * Lejátszási listák és okos listák alnézet (F-054), az elfogadott rajz szerint (zenetar-listak, 2026-12-24):
@@ -350,68 +435,22 @@ export function PlaylistsPane() {
                 {!isSmart && <span className="aq-zt-muv" />}
                 <span className="aq-zt-szam-hossz">{t("lib.s_duration")}</span>
               </div>
-              <div className="aq-zt-tabla aq-zt-hosszu">
-                {currentPlaylist.items.map((item, idx) => {
-                  const playing = item.id === playingTrackId;
-                  return (
-                    <div
-                      key={`${item.id}-${idx}`}
-                      className="aq-zt-szam aq-zt-tsor aq-zt-ramutato"
-                      data-playing={playing ? "true" : undefined}
-                    >
-                      <button
-                        type="button"
-                        className="aq-zt-szam-fo"
-                        aria-current={playing ? "true" : undefined}
-                        onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id, start: item.id })}
-                      >
-                        <span className="aq-zt-szam-n">{idx + 1}</span>
-                        <span className="aq-zt-tcim">{item.title}</span>
-                        <span className="aq-zt-teloado">{item.artist ?? ""}</span>
-                      </button>
-                      {!isSmart && (
-                        <div className="aq-zt-muv aq-zt-rejtett">
-                          <button
-                            type="button"
-                            className="aq-btn"
-                            disabled={idx === 0}
-                            onClick={() => moveInPlaylist(currentPlaylist.id, idx, idx - 1)}
-                            aria-label={t("lib.moveUp")}
-                            title={t("lib.moveUp")}
-                          >
-                            <ArrowUp size={12} aria-hidden="true" />
-                            <span aria-hidden="true">{t("lib.moveUp")}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="aq-btn"
-                            disabled={idx === currentPlaylist.items.length - 1}
-                            onClick={() => moveInPlaylist(currentPlaylist.id, idx, idx + 1)}
-                            aria-label={t("lib.moveDown")}
-                            title={t("lib.moveDown")}
-                          >
-                            <ArrowDown size={12} aria-hidden="true" />
-                            <span aria-hidden="true">{t("lib.moveDown")}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="aq-btn"
-                            onClick={() => removeFromPlaylist(currentPlaylist.id, idx)}
-                            aria-label={t("lib.removeFromList")}
-                            title={t("lib.removeFromList")}
-                          >
-                            <X size={12} aria-hidden="true" />
-                            <span aria-hidden="true">{t("lib.removeFromList")}</span>
-                          </button>
-                        </div>
-                      )}
-                      <span className="aq-zt-szam-hossz">
-                        {typeof item.duration === "number" ? formatDuration(item.duration) : ""}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              <LongList key={currentPlaylist.id} className="aq-zt-tabla aq-zt-hosszu" items={currentPlaylist.items} rowHeight={ROW_H}>
+                {(item, slot) => (
+                  <TrackRow
+                    key={`${item.id}-${slot.index}`}
+                    {...slot}
+                    item={item}
+                    lang={lang}
+                    playlistId={currentPlaylist.id}
+                    playing={item.id === playingTrackId}
+                    editable={!isSmart}
+                    onPlay={queuePlaySource}
+                    onMove={moveInPlaylist}
+                    onRemove={removeFromPlaylist}
+                  />
+                )}
+              </LongList>
             </>
           )}
         </section>
