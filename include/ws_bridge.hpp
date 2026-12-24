@@ -40,6 +40,7 @@
 #include "param_block.hpp"
 #include "mini_json.hpp"
 #include "ir_data.hpp"
+#include "ir_curve.hpp"
 #include "ee_dsp.hpp"
 #include "live_quality.hpp"
 #include "self_path.hpp"
@@ -1018,6 +1019,7 @@ private:
             reapAsync();
             drainOutbox();
             drainRemoteMic();
+            deliverIrCurves();
             hb.beat("bridge: autoProfile");
             pollAutoProfile();
 
@@ -3546,6 +3548,10 @@ private:
             }
             return;
         }
+        if (type == "ir_curve_get") {
+            if (hasIrCurve() && cur_) requestIrCurve(cur_->serial);
+            return;
+        }
         if (type == "ir_select" || type == "ir_delete") {
             const json::Value* idV = msg.get("id");
             const std::string id = idV ? idV->stringOr("") : "";
@@ -4170,6 +4176,11 @@ public:
         if (cb_.getParams && cb_.setParams) {   // S10-M2: közös fázissimítás (set_phase_smooth, state.phase_smooth)
             if (hasCap) caps += ",";
             caps += "\"phase_smooth\"";
+            hasCap = true;
+        }
+        if (hasIrCurve()) {   // K39: a betöltött szűrő görbéje kérhető (ir_curve_get -> ir_curve)
+            if (hasCap) caps += ",";
+            caps += "\"ir_curve\"";
             hasCap = true;
         }
         caps += "]";
@@ -4813,6 +4824,20 @@ private:
     bool analysisRunning_ = false;
     bool bassJointBusy_ = false;   // L2: egyszerre egy "bass_joint" számítás (sorban vagy futóban); analysisMu_ védi
 
+    /** Egy "ir_curve_get" kérés: ki kérte, és a kérés pillanatában érvényes beállítások (a híd szála olvassa ki). */
+    struct IrCurveRequest {
+        uint64_t serial = 0;
+        uint32_t rate = 48000;
+        int32_t width = 100;
+        bool autogain = false;
+    };
+    std::mutex irCurveMu_;
+    std::vector<IrCurveRequest> irCurveQueue_;                       // irCurveMu_ védi; kliensenként legfeljebb egy
+    std::vector<std::pair<uint64_t, std::string>> irCurveReady_;     // irCurveMu_ védi; a kész válaszok a címzettel
+    bool irCurveRunning_ = false;                                    // irCurveMu_ védi
+    IrCurveCache irCurveCache_;                                      // csak a munkaszál (egyszerre legfeljebb egy fut)
+    std::atomic<uint64_t> irCurvesComputed_{0};
+
     // Szobamérés és automatikus profilkezelés (E, H feladat)
     // Automatikus profilváltás (auto_profile.hpp): a beállítás, a legutóbb észlelt kimenet és a figyelés üteme
     autoprofile::Config autoProfile_;
@@ -4824,6 +4849,101 @@ private:
     std::unique_ptr<aqulify::room::MicCalStore> micCal_;           // K2: kalibrációtár (cb_.micCalDir; nélküle nincs)
     std::shared_ptr<aqulify::room::RemoteMicHub> remoteMic_;       // K2: telefonos mérőmikrofonok (a méréssel együtt él)
     std::unique_ptr<aqulify::room::MeasurementSession> measure_;   // a tagok közül utolsóként: elsőként szűnik meg
+
+    // ---------------------------------------------------------------- a betöltött szűrő görbéje (K39)
+
+public:
+    /** Csak a tesztekhez: ennyi görbe számolása futott le (a gyorsítótárból adott válasz nem számít). */
+    uint64_t testIrCurvesComputed() const { return irCurvesComputed_.load(); }
+
+private:
+    /** Van-e betöltöttszűrő-adat, amiből a görbe számolható (mindhárom motorban van). */
+    bool hasIrCurve() const { return cb_.getIr && cb_.getParams && cb_.sampleRate; }
+
+    /**
+     * "ir_curve_get": a számolás háttérszálon fut, a válasz ("ir_curve") csak a kérőnek megy. Ha a kliens előző kérése
+     * még a sorban áll, az új kérés beállításai lépnek a helyére (egy válasz jön). A lánc 384 kHz fölött nem dolgozik,
+     * ott a görbe a 384 kHz-es szűrőé.
+     */
+    void requestIrCurve(uint64_t serial) {
+        ParamData p = cb_.getParams();
+        sanitizeParams(p);   // a lánc is a határok közé vágott értékekkel építi a kernelt
+        const IrCurveRequest rq{ serial, std::min(qualityRate(), audioopt::kMaxDspRate), p.convIrWidth, p.convAutogain != 0 };
+        bool start = false;
+        {
+            std::lock_guard<std::mutex> lk(irCurveMu_);
+            auto it = std::find_if(irCurveQueue_.begin(), irCurveQueue_.end(), [&](const auto& q) { return q.serial == serial; });
+            if (it != irCurveQueue_.end()) *it = rq;
+            else irCurveQueue_.push_back(rq);
+            start = !irCurveRunning_;
+            irCurveRunning_ = true;
+        }
+        if (start) startAsync([this] { runIrCurveWorker(); });
+    }
+
+    void runIrCurveWorker() {
+        for (;;) {
+            IrCurveRequest rq;
+            {
+                std::lock_guard<std::mutex> lk(irCurveMu_);
+                if (irCurveQueue_.empty() || !running_) {
+                    irCurveQueue_.clear();
+                    irCurveRunning_ = false;
+                    return;
+                }
+                rq = irCurveQueue_.front();
+                irCurveQueue_.erase(irCurveQueue_.begin());
+            }
+            IrCurve failed;   // hiba esetén: a szűrő neve és csatornái, pontok nélkül (szűrő nélkül a csatornaszám 0)
+            std::string msg;
+            try {
+                const IrData ir = cb_.getIr();
+                failed.name = ir.name;
+                failed.channels = ir.channels();
+                failed.sampleRate = ir.empty() ? 0 : ir.sampleRate;
+                uint64_t computed = 0;
+                msg = irCurveJson(irCurveCache_.get(ir, rq.rate, rq.width, rq.autogain, computed));
+                irCurvesComputed_ += computed;
+            } catch (const std::exception& e) {
+                logWorkerException("a szűrő görbéje", e.what());
+                msg.clear();
+            } catch (...) {
+                logWorkerException("a szűrő görbéje", nullptr);
+                msg.clear();
+            }
+            if (msg.empty()) msg = irCurveJson(failed);
+            std::lock_guard<std::mutex> lk(irCurveMu_);
+            irCurveReady_.emplace_back(rq.serial, std::move(msg));
+        }
+    }
+
+    static std::string irCurveJson(const IrCurve& c) {
+        std::string s = "{\"type\":\"ir_curve\",\"name\":\"" + jsonEscape(c.name) + "\",\"sr\":" + std::to_string(c.sampleRate) +
+                        ",\"channels\":" + std::to_string(c.channels);
+        auto list = [&](const char* key, const std::vector<float>& v, int decimals) {
+            s += ",\"" + std::string(key) + "\":[";
+            for (size_t i = 0; i < v.size(); ++i) { if (i) s += ','; appendFloat(s, v[i], decimals); }
+            s += ']';
+        };
+        list("freqs", c.freqs, 2);
+        list("left_dbs", c.leftDb, 3);
+        list("right_dbs", c.rightDb, 3);
+        s += '}';
+        return s;
+    }
+
+    /** A kész görbék kiküldése a kérőknek (a híd szálán); a közben lecsatlakozott kérőé elvész. */
+    void deliverIrCurves() {
+        std::vector<std::pair<uint64_t, std::string>> ready;
+        {
+            std::lock_guard<std::mutex> lk(irCurveMu_);
+            if (irCurveReady_.empty()) return;
+            ready.swap(irCurveReady_);
+        }
+        for (const auto& r : ready)
+            for (auto& c : clients_)
+                if (c->serial == r.first && !c->dead) { queueText(*c, r.second); break; }
+    }
 
     /** K2: mic_cal_* üzenet. Olvasni bárki párosított kliens olvashat; írni csak helyi vagy admin (curIsAdmin). */
     void handleMicCal(const std::string& type, const json::Value& msg) {

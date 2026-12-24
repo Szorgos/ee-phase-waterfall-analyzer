@@ -10,7 +10,8 @@
  *     start_process(0, SCHED_FIFO), feldolgozás process() hívással (szinkron mód); eltérés: Windowson a segédszálak
  *     prioritása a legnagyobb (convolverBasePriority)
  *   - Convolver::setup / process: blokkméret = a hoszt blokkja, ha kettő hatványa; különben az alatta lévő
- *     kettőhatvány (legalább 64), FIFO-val
+ *     kettőhatvány (legalább 64), FIFO-val. Eltérés: a kezdeti késleltetés rögtön elég nagy (az EasyEffects-é bizonyos
+ *     blokkméreteknél később, csend beszúrásával nőtt meg), és a hívások mérete menet közben változhat (Impl::pushEarly)
  * A zita-convolver forrása az Ardour projekt hordozható (Windows-on is futó) változata (third_party/zita-convolver).
  */
 #include "ee_dsp.hpp"
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <numeric>
 #include <thread>
 
 #include <pthread.h>
@@ -175,6 +177,9 @@ struct Fifo {
     void pop(float* p, size_t n) {
         for (size_t i = 0; i < n && size > 0; ++i) { p[i] = buf[head]; head = (head + 1) % buf.size(); --size; }
     }
+    void pushZeros(size_t n) {
+        for (size_t i = 0; i < n && size < buf.size(); ++i) { buf[(head + size) % buf.size()] = 0.0f; ++size; }
+    }
 };
 
 /**
@@ -246,15 +251,17 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
 
     // resampleKernel
     if (targetRate != 0 && k.rate != targetRate) {
+        // Az átalakítás előtt kell eldönteni: utána az ágak hossza átmenetileg eltér, és az isTrueStereo() hamisat adna
+        const bool trueStereo = k.isTrueStereo();
         k.left = resampleChannel(k.left, k.rate, targetRate);
         k.right = resampleChannel(k.right, k.rate, targetRate);
-        if (k.isTrueStereo()) {
+        if (trueStereo) {
             k.lr = resampleChannel(k.lr, k.rate, targetRate);
             k.rl = resampleChannel(k.rl, k.rate, targetRate);
         }
         k.rate = targetRate;
         size_t n = std::min(k.left.size(), k.right.size());
-        if (k.isTrueStereo()) {
+        if (trueStereo) {
             n = std::min(n, std::min(k.lr.size(), k.rl.size()));
             k.lr.resize(n);
             k.rl.resize(n);
@@ -267,7 +274,7 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
         const float scale = static_cast<float>(static_cast<double>(irRate) / static_cast<double>(targetRate));
         for (float& v : k.left) v *= scale;
         for (float& v : k.right) v *= scale;
-        if (k.isTrueStereo()) {
+        if (trueStereo) {
             for (float& v : k.lr) v *= scale;
             for (float& v : k.rl) v *= scale;
         }
@@ -338,12 +345,29 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
     return k;
 }
 
+namespace {
+
+/** A zita blokkmérete a hoszt blokkméretéhez: maga a méret, ha kettőhatvány, különben az alatta lévő; legalább 64. */
+uint32_t blockFor(uint32_t quantum) {
+    uint32_t b = quantum;
+    while ((b & (b - 1U)) != 0U && b > 2) b--;
+    return std::max<uint32_t>(b, 64); // zita does not work with less than 64
+}
+
+constexpr size_t kMaxCall = 8192;   // egy lépésben feldolgozott legnagyobb hívás (a lánc kChunk értéke); a nagyobb több lépés
+
+} // namespace
+
 struct ZitaInstance::Impl {
     ArdourZita::Convproc* conv = nullptr;
     uint32_t blocksize = 0;
     uint32_t channels = 2;       // initFir: 1 vagy 2
-    bool direct = true;          // n_samples_is_power_of_2 (és a blokk egyezik)
-    Fifo inL, inR, outL, outR;
+    bool fixed = false;          // initFir: csak a quantum méretű hívás, FIFO nélkül
+    size_t latency = 0;          // ennyi csenddel indul a kimenet
+    size_t tail = 0;             // a kernel hossza
+    size_t fill = 0;             // a megkezdett blokk beérkezett mintái (dataL / dataR elején)
+    size_t early = 0;            // ebből ennyinek a kimenete már kiment (pushEarly)
+    Fifo outL, outR;
     std::vector<float> dataL, dataR;
 
     ~Impl() { destroy(); }
@@ -359,6 +383,15 @@ struct ZitaInstance::Impl {
         }
     }
 
+    /** Üres ki- és bemenet, a kezdeti csenddel. */
+    void restart() {
+        fill = early = 0;
+        outL.clear();
+        outR.clear();
+        outL.pushZeros(latency);
+        outR.pushZeros(latency);
+    }
+
     bool zitaProcess(float* L, float* R) {
         if (!conv || conv->state() != ArdourZita::Convproc::ST_PROC) return false;
         std::memcpy(conv->inpdata(0), L, blocksize * sizeof(float));
@@ -366,6 +399,42 @@ struct ZitaInstance::Impl {
         if (conv->process() != 0 && conv->state() != ArdourZita::Convproc::ST_PROC) return false;
         std::memcpy(L, conv->outdata(0), blocksize * sizeof(float));
         if (channels > 1) std::memcpy(R, conv->outdata(1), blocksize * sizeof(float));
+        return true;
+    }
+
+    /**
+     * A megkezdett blokk következő `need` kimeneti mintája a FIFO-ba, a blokk vége előtt (early .. early + need). A zita
+     * az eddig beérkezett mintákkal számol, és az állapota nem lép tovább: a teljes blokk később a szokásos módon fut le.
+     */
+    bool pushEarly(size_t need) {
+        if (!conv || conv->state() != ArdourZita::Convproc::ST_PROC || early + need > fill) return false;
+        std::memcpy(conv->inpdata(0), dataL.data(), fill * sizeof(float));
+        std::memcpy(conv->inpdata(1), dataR.data(), fill * sizeof(float));
+        if (!conv->partial(static_cast<uint32_t>(fill))) return false;
+        outL.push(conv->outdata(0) + early, need);
+        outR.push(conv->outdata(1) + early, need);
+        early += need;
+        return true;
+    }
+
+    /** Folyam-feldolgozás: n <= kMaxCall minta be, n minta ki, összesen `latency` mintával késleltetve. */
+    bool stream(float* L, float* R, size_t n) {
+        for (size_t i = 0; i < n;) {
+            const size_t c = std::min(n - i, blocksize - fill);
+            std::memcpy(dataL.data() + fill, L + i, c * sizeof(float));
+            std::memcpy(dataR.data() + fill, R + i, c * sizeof(float));
+            fill += c;
+            i += c;
+            if (fill < blocksize) break;
+            if (!zitaProcess(dataL.data(), dataR.data())) return false;
+            outL.push(dataL.data() + early, blocksize - early);
+            outR.push(dataR.data() + early, blocksize - early);
+            fill = early = 0;
+        }
+        // Állandó hívásméretnél ide nem jutunk: a kezdeti késleltetés éppen fedezi a maradékot
+        if (outL.size < n && !pushEarly(n - outL.size)) return false;
+        outL.pop(L, n);
+        outR.pop(R, n);
         return true;
     }
 };
@@ -378,18 +447,15 @@ bool ZitaInstance::init(const ConvKernel& k, uint32_t quantum) {
     quantum_ = quantum;
 
     // Convolver::setup
-    uint32_t blocksize = quantum;
-    const bool pow2 = (quantum & (quantum - 1U)) == 0U;
-    if (!pow2) {
-        while ((blocksize & (blocksize - 1)) != 0 && blocksize > 2) blocksize--;
-    }
-    blocksize = std::max<uint32_t>(blocksize, 64); // zita does not work with less than 64
+    const uint32_t blocksize = blockFor(quantum);
     p_->blocksize = blocksize;
-    p_->direct = pow2 && blocksize == quantum;
-    const size_t cap = 2 * (static_cast<size_t>(quantum) + blocksize) + 16;
-    p_->inL.init(cap); p_->inR.init(cap); p_->outL.init(cap); p_->outR.init(cap);
+    p_->latency = latencyFor(quantum);
+    p_->tail = k.left.size();
+    const size_t cap = p_->latency + kMaxCall + blocksize + 16;
+    p_->outL.init(cap); p_->outR.init(cap);
     p_->dataL.assign(blocksize, 0.0f);
     p_->dataR.assign(blocksize, 0.0f);
+    p_->restart();
 
     // ConvolverZita::init
     std::lock_guard<std::mutex> lk(fftwLock());
@@ -428,7 +494,8 @@ bool ZitaInstance::initFir(const std::vector<float>& h, uint32_t quantum, uint32
     quantum_ = quantum;
     p_->blocksize = quantum;
     p_->channels = channels;
-    p_->direct = true;
+    p_->fixed = true;
+    p_->tail = h.size();
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
@@ -447,53 +514,39 @@ bool ZitaInstance::initFir(const std::vector<float>& h, uint32_t quantum, uint32
 }
 
 size_t ZitaInstance::latencyFor(uint32_t quantum) {
-    // A init() blokkméret-illesztésével egyezik: a FIFO a kettőhatvány blokkokat dolgozza fel, a maradék késlelteti
-    if (quantum == 0 || (quantum & (quantum - 1U)) == 0U) return 0;
-    uint32_t blocksize = quantum;
-    while ((blocksize & (blocksize - 1)) != 0 && blocksize > 2) blocksize--;
-    blocksize = std::max<uint32_t>(blocksize, 64);
-    return quantum % blocksize;
+    if (quantum == 0) return 0;
+    // A hívás végén a megkezdett blokkban legfeljebb b - lnko(quantum, b) minta marad: ennyi késleltetés kell, hogy a
+    // kimenet állandó hívásméretnél mindig meglegyen. Kettőhatvány blokknál (quantum == b) ez 0.
+    const uint32_t b = blockFor(quantum);
+    return b - std::gcd(quantum, b);
 }
 
+size_t ZitaInstance::latency() const { return p_->latency; }
+size_t ZitaInstance::settleSamples() const { return p_->tail + 2 * static_cast<size_t>(p_->blocksize); }
+
 bool ZitaInstance::process(float* L, float* R, size_t n) {
-    if (failed_.load(std::memory_order_relaxed) || n != quantum_) return false;
+    Impl& p = *p_;
+    if (failed_.load(std::memory_order_relaxed) || (p.fixed && n != quantum_)) return false;
     auto markFailed = [&]() noexcept {
         // T4: csak az ép -> leállt átmenetenként egyszer nő (valós idejű szál: 0 zár, 0 foglalás)
         if (!failed_.exchange(true, std::memory_order_relaxed) && stopCounter_) {
             stopCounter_->add(1);
         }
     };
-    Impl& p = *p_;
-    if (p.direct) {
+    if (!p.conv) { markFailed(); return false; }   // nincs elkészítve
+    // Egész blokk, üres FIFO: közvetlenül (kettőhatvány blokkméretnél mindig ez fut)
+    if (n == p.blocksize && (p.fixed || (p.fill == 0 && p.outL.size == 0))) {
         if (!p.zitaProcess(L, R)) { markFailed(); return false; }
         return true;
     }
-    // Nem kettőhatvány blokkméret: FIFO (Convolver::process)
-    p.inL.push(L, n);
-    p.inR.push(R, n);
-    while (p.inL.size >= p.blocksize) {
-        p.inL.pop(p.dataL.data(), p.blocksize);
-        p.inR.pop(p.dataR.data(), p.blocksize);
-        if (!p.zitaProcess(p.dataL.data(), p.dataR.data())) { markFailed(); return false; }
-        p.outL.push(p.dataL.data(), p.blocksize);
-        p.outR.push(p.dataR.data(), p.blocksize);
-    }
-    if (p.outL.size >= n) {
-        p.outL.pop(L, n);
-        p.outR.pop(R, n);
-    } else {
-        const size_t offset = n - p.outL.size;
-        std::fill_n(L, offset, 0.0F);
-        std::fill_n(R, offset, 0.0F);
-        const size_t have = p.outL.size;
-        p.outL.pop(L + offset, have);
-        p.outR.pop(R + offset, have);
+    for (size_t off = 0; off < n; off += kMaxCall) {
+        if (!p.stream(L + off, R + off, std::min(kMaxCall, n - off))) { markFailed(); return false; }
     }
     return true;
 }
 
 void ZitaInstance::reset() {
-    p_->inL.clear(); p_->inR.clear(); p_->outL.clear(); p_->outR.clear();
+    p_->restart();
 }
 
 } // namespace ee_analyzer::ee

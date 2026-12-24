@@ -62,7 +62,9 @@ public:
     ~AetherChain() {
         stopWorker();
         if (Update* u = irStage_.pending.exchange(nullptr)) { delete u->inst; delete u; }
-        if (Update* u = irStage_.retired.exchange(nullptr)) { delete u->old; delete u; }
+        deleteRetired(irStage_.retired.exchange(nullptr));
+        if (Update* u = irStage_.warming) { delete u->inst; delete u; }
+        irStage_.warming = nullptr;
         delete irStage_.active;
         irStage_.active = nullptr;
     }
@@ -413,6 +415,7 @@ public:
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
         ee::DspScope scope;
+        trackCallSize(n);
         eq_.pollKernel();   // a háttérszálon elkészült EQ-kernel átvétele (mutatócsere, foglalás és zár nélkül)
         if (flushReq_.load(std::memory_order_relaxed) && flushReq_.exchange(false, std::memory_order_acq_rel)) flushRT();
         if (playerRank_.load(std::memory_order_relaxed)) checkEqRankRT();
@@ -452,15 +455,28 @@ public:
     size_t subsonicLatencySamples() const { return current_.subsonicHz > 0 ? monoBass_.subLatency() : 0; }
     size_t monoLatencySamples() const { return current_.has(kFlagMono) ? monoBass_.mixLatency() : 0; }
     /**
-     * A lánc teljes saját késleltetése mintában: EQ, Loudness, mélyvágás, mono-keverés, konvolver (a hoszt `quantum`
-     * blokkméreténél) és limiter. 384 kHz fölött (átengedés) 0. Az állapotsor és a lejátszó késleltetés-jelentése ezt
-     * használja.
+     * A lánc teljes saját késleltetése mintában: EQ, Loudness, mélyvágás, mono-keverés, konvolver (a futó példányé; még
+     * ismeretlen, 0 `quantum` mellett nem számít) és limiter. 384 kHz fölött (átengedés) 0. Az állapotsor és a
+     * lejátszó késleltetés-jelentése ezt használja.
      */
     size_t dspLatencySamples(uint32_t quantum) const {
         if (dspBypassedForRate()) return 0;
         return eqLatencySamples() + loudnessLatencySamples() + subsonicLatencySamples() + monoLatencySamples() +
                limiterLatencySamples() +
-               (current_.has(kFlagConvolver) && convolverActive() && quantum ? ee::ZitaInstance::latencyFor(quantum) : 0);
+               (current_.has(kFlagConvolver) && quantum ? convolverLatencySamples() : 0);
+    }
+    /** A futó konvolver-példány késleltetése mintában (nincs példány: 0). Bármely szálról. */
+    size_t convolverLatencySamples() const { return convLatency_.load(std::memory_order_relaxed); }
+
+    /** A process() hívások méretének változásai (diagnosztika): hányszor változott, és legutóbb miről mire. */
+    struct CallSizeInfo {
+        uint64_t changes = 0;
+        uint32_t from = 0, to = 0;
+    };
+    /** Bármely szálról. A mintavétel váltása utáni első hívás nem számít változásnak. */
+    CallSizeInfo callSizeInfo() const noexcept {
+        const uint64_t last = callSizeLast_.load(std::memory_order_relaxed);
+        return { callSizeChanges_.load(), static_cast<uint32_t>(last >> 32), static_cast<uint32_t>(last) };
     }
     /** A Mono és a Mélyvágás FIR-állapota (a ténylegesen futó mód, a teszteknek a bemelegedés). */
     const mono::MonoBass& monoBass() const { return monoBass_; }
@@ -550,14 +566,46 @@ private:
         ee::ZitaInstance* inst = nullptr; // nullptr = a konvolver kikapcsolása
         ee::ZitaInstance* old = nullptr;  // a valós idejű szál ide teszi a lecserélt példányt
         uint32_t sr = 0;                  // ezen a mintavételen szólhat a példány (kikapcsolásnál nem számít)
+        bool sizeOnly = false;            // csak a hívásméret változott: a futó példány jó, a csere ráér (warming)
+        Update* dropped = nullptr;        // egy félbemaradt warming: a példányával együtt törlendő
     };
     struct Stage {
         std::atomic<Update*> pending{nullptr};
         std::atomic<Update*> retired{nullptr};
         ee::ZitaInstance* active = nullptr; // csak a valós idejű szál használja
+        // Az új hívásmérethez készült példány, amely még csak töltődik a jellel (csak a valós idejű szál használja)
+        Update* warming = nullptr;
+        size_t warmLeft = 0;               // ennyi minta kell még, hogy teljes legyen az utócsengése
+        size_t mixPos = 0, mixLen = 1;     // utána az átúsztatás helye és hossza
     };
 
+    /**
+     * Valós idejű: a hoszt hívásméretének követése. A háttérszál a tartós méretre (quantum_) épít: az első hívásé azonnal
+     * az, később csak az, amelyik legalább negyed másodpercig változatlan. Egy-egy eltérő hívás nem épít át semmit, a futó
+     * konvolver-példány bármekkora hívást feldolgoz.
+     */
+    void trackCallSize(size_t n) {
+        if (n == 0) return;
+        const uint32_t c = static_cast<uint32_t>(std::min<size_t>(n, UINT32_MAX));
+        if (c == callSize_) {
+            callRun_ += c;
+        } else {
+            if (callSize_ != 0) {
+                callSizeLast_.store(static_cast<uint64_t>(callSize_) << 32 | c, std::memory_order_relaxed);
+                callSizeChanges_.add(1);
+            }
+            callSize_ = c;
+            callRun_ = c;
+        }
+        if (callFresh_ || callRun_ >= sampleRate_.load(std::memory_order_relaxed) / 4) {
+            callFresh_ = false;
+            quantum_.store(static_cast<uint32_t>(std::min<size_t>(c, kChunk)), std::memory_order_relaxed);
+        }
+    }
+
     void setSampleRateInternal(uint32_t sr) {
+        callSize_ = 0;       // új ráta: az első hívás mérete azonnal számít, és nem változás
+        callFresh_ = true;
         // A modulok (LSP) legfeljebb audioopt::kMaxDspRate-re vannak méretezve: fölötte a lánc bitpontosan átenged,
         // és a modulok mintavétele nem változik (nem kapnak érvénytelen értéket)
         dspBypass_ = sr > audioopt::kMaxDspRate;
@@ -833,7 +881,7 @@ private:
 
     /** EasyEffects Convolver::process egy példányra (ready ág). */
     void convolverPath(ee::ZitaInstance* inst, float* L, float* R, size_t m) {
-        if (!inst || inst->quantum() != m || inst->failed()) { // nincs kész példány: !ready ág
+        if (!inst || inst->failed()) { // nincs kész példány: !ready ág
             for (size_t i = 0; i < m; ++i) { L[i] *= convOut_; R[i] *= convOut_; }
             return;
         }
@@ -851,15 +899,68 @@ private:
             for (size_t i = 0; i < m; ++i) { L[i] *= convOut_; R[i] *= convOut_; }
     }
 
+    /** A futó példány cseréje; a késleltetését a többi szál is látja. */
+    void setActiveConvolver(ee::ZitaInstance* inst) {
+        irStage_.active = inst;
+        convLatency_.store(inst ? static_cast<uint32_t>(inst->latency()) : 0u, std::memory_order_relaxed);
+    }
+
     /**
-     * Konvolver fokozat: ha van új példány, egy blokknyi keresztúsztatással cserél. Kikapcsolva (on = false) a jel
-     * érintetlen: az utánhangzás nem szól tovább, a példányt a munkaszál cseréli le a háttérben.
+     * Tartós hívásméret-váltás: a futó példány szól tovább, az új ugyanazt a bemenetet kapja, de csak akkor veszi át a
+     * hangot (20 ms átúsztatással), amikor már az utócsengése is teljes. Így a csere sem szakítja meg a konvolúciót.
+     */
+    void runWarming(float* L, float* R, size_t m) {
+        Stage& st = irStage_;
+        Update* u = st.warming;
+        std::memcpy(bL_.data(), L, m * sizeof(float));
+        std::memcpy(bR_.data(), R, m * sizeof(float));
+        convolverPath(u->inst, bL_.data(), bR_.data(), m);
+        const bool ready = !u->inst->failed();
+        convolverPath(st.active, L, R, m);
+        if (!ready) return;   // a háttérszál a leállt példány helyett újat ad
+        if (st.warmLeft > 0) {
+            st.warmLeft -= std::min(st.warmLeft, m);
+            return;
+        }
+        const float inv = 1.0f / static_cast<float>(st.mixLen);
+        for (size_t i = 0; i < m; ++i) {
+            const float t = std::min(1.0f, static_cast<float>(st.mixPos + i + 1) * inv);
+            L[i] += t * (bL_[i] - L[i]);
+            R[i] += t * (bR_[i] - R[i]);
+        }
+        st.mixPos = std::min(st.mixPos + m, st.mixLen);
+        if (st.mixPos < st.mixLen || st.retired.load(std::memory_order_acquire) != nullptr) return;
+        u->old = st.active;
+        setActiveConvolver(u->inst);
+        convRate_ = u->sr;
+        st.warming = nullptr;
+        st.retired.store(u, std::memory_order_release);
+    }
+
+    /**
+     * Konvolver fokozat: ha van új példány, egy blokknyi keresztúsztatással cserél (csak a hívásméret változásánál: lásd
+     * runWarming). Kikapcsolva (on = false) a jel érintetlen: az utánhangzás nem szól tovább, a példányt a munkaszál
+     * cseréli le a háttérben.
      */
     void runConvolver(float* L, float* R, size_t m, bool on) {
         Stage& st = irStage_;
         Update* u = nullptr;
         if (st.retired.load(std::memory_order_acquire) == nullptr) {
             u = st.pending.exchange(nullptr, std::memory_order_acq_rel);
+        }
+        const auto restartWarming = [&st, this] {
+            st.warmLeft = st.warming->inst->settleSamples();
+            st.mixPos = 0;
+            st.mixLen = std::max<size_t>(1, sampleRate_.load(std::memory_order_relaxed) / 50);
+        };
+        if (u && u->sizeOnly && on && st.active && !st.active->failed() && !convHold_ && u->sr == convRate_) {
+            if (Update* half = st.warming) {   // közben megint más méret jött: a félig telt példány már nem kell
+                half->old = half->inst;
+                st.retired.store(half, std::memory_order_release);
+            }
+            st.warming = u;
+            restartWarming();
+            u = nullptr;
         }
         if (!u) {
             // Ürítés és rátaváltás után (convHold_) a régi példány nem szól, és a száraz jel sem (az konvolúció nélkül
@@ -868,11 +969,19 @@ private:
                 if (convHold_) {
                     std::memset(L, 0, m * sizeof(float));
                     std::memset(R, 0, m * sizeof(float));
+                } else if (st.warming) {
+                    runWarming(L, R, m);
                 } else {
                     convolverPath(st.active, L, R, m);
                 }
+            } else if (st.warming) {
+                restartWarming();   // kikapcsolva nem kap jelet: a töltődés elölről kezdődik
             }
             return;
+        }
+        if (st.warming) {   // más ok miatt új példány jött (IR, ürítés, ráta): a töltődő már nem kell
+            u->dropped = st.warming;
+            st.warming = nullptr;
         }
         ee::ZitaInstance* oldInst = st.active;
         ee::ZitaInstance* newInst = u->inst;
@@ -887,7 +996,7 @@ private:
             std::memset(R, 0, m * sizeof(float));
         }
         if (!on || stale) {
-            st.active = newInst;
+            setActiveConvolver(newInst);
             u->old = oldInst;
             st.retired.store(u, std::memory_order_release);
             return;
@@ -909,7 +1018,7 @@ private:
             L[i] = aL_[i] + t * (bL_[i] - aL_[i]);
             R[i] = aR_[i] + t * (bR_[i] - aR_[i]);
         }
-        st.active = newInst;
+        setActiveConvolver(newInst);
         u->old = oldInst;
         st.retired.store(u, std::memory_order_release);
     }
@@ -921,7 +1030,6 @@ private:
             if (stageHere) applyPostGain(L, R, m);
             return;
         }
-        quantum_.store(static_cast<uint32_t>(m), std::memory_order_relaxed);
         const ParamData& d = current_;
 
         // Sérült bemeneti minta (NaN / végtelen) helyére 0, mielőtt bármelyik rekurzív modul (fázissimítás, mélyvágás,
@@ -981,8 +1089,9 @@ private:
         }
         if (d.has(kFlagCrossfeed)) crossfeed_.process(L, R, m);
         if (d.has(kFlagConvolver)) {
-            // A konvolver saját késleltetése (blokkméret-illesztés): ugyanannyival késlelteti az eredeti ágat
-            abConv_.process(L, R, m, ee::ZitaInstance::latencyFor(static_cast<uint32_t>(m)), d.convCompare != 0,
+            // A futó példány késleltetése (blokkméret-illesztés): ugyanannyival késlelteti az eredeti ágat
+            const size_t delay = irStage_.active ? irStage_.active->latency() : ee::ZitaInstance::latencyFor(static_cast<uint32_t>(m));
+            abConv_.process(L, R, m, delay, d.convCompare != 0,
                             [this](float* a, float* b, size_t n) { runConvolver(a, b, n, true); });
             helperConv = irStage_.active != nullptr && !convHold_;
         } else {
@@ -1042,19 +1151,32 @@ private:
         }
     };
 
-    void publish(ee::ZitaInstance* inst, uint32_t sr = 0) {
-        Update* u = new Update{inst, nullptr, sr};
-        if (Update* stale = irStage_.pending.exchange(u, std::memory_order_acq_rel)) {
+    /** sizeOnly: ugyanaz a kernel, csak a tartós hívásméret más. */
+    void publish(ee::ZitaInstance* inst, uint32_t sr = 0, bool sizeOnly = false) {
+        Update* u = new Update{inst, nullptr, sr, sizeOnly};
+        Update* stale = irStage_.pending.exchange(nullptr, std::memory_order_acq_rel);
+        // Ha az előzőt a valós idejű szál még nem vette át, annak az oka (IR, ürítés, ráta) erre is érvényes
+        if (stale && !stale->sizeOnly) u->sizeOnly = false;
+        irStage_.pending.store(u, std::memory_order_release);
+        if (stale) {
             delete stale->inst; // a valós idejű szál még nem vette át: eldobható
             delete stale;
         }
     }
 
     void freeRetired() {
-        if (Update* r = irStage_.retired.exchange(nullptr, std::memory_order_acq_rel)) {
-            delete r->old;
-            delete r;
+        deleteRetired(irStage_.retired.exchange(nullptr, std::memory_order_acq_rel));
+    }
+
+    /** A valós idejű szál által visszaadott csere: a régi példány és az esetleg félbemaradt warming törlése. */
+    static void deleteRetired(Update* r) {
+        if (!r) return;
+        delete r->old;
+        if (r->dropped) {
+            delete r->dropped->inst;
+            delete r->dropped;
         }
+        delete r;
     }
 
     void workerLoop() {
@@ -1155,21 +1277,29 @@ private:
                 }
             }
             if (want.on) {
-                bool rebuild = false;
+                bool rebuild = false, sizeOnly = false;
                 if (!(want == lastIr)) {
                     hb.beat("dsp: convolver prepare");
                     kernel = ee::prepareConvKernel(ir.left, ir.right, ir.sampleRate, sr, want.width, want.autogain != 0, ir.lr, ir.rl);
                     lastIr = want;
                     rebuild = true;
                 }
-                // A hoszt blokkmérete változott, vagy a futó példány leállt (failed): új példány
-                if (quantum != 0 && quantum != builtQuantum) rebuild = true;
+                // A hoszt tartós blokkmérete változott, vagy a futó példány leállt (failed): új példány. Ha csak a méret
+                // más, a futó példány addig is hibátlanul szól; az új a CPU-idő és a késleltetés miatt jobb
+                if (quantum != 0 && quantum != builtQuantum) {
+                    sizeOnly = !rebuild && published && builtQuantum != 0;
+                    rebuild = true;
+                }
                 // Ürítés (requestFlush): a régi példány a régi jel utózengését tartja, üres példány kell
                 if (const uint32_t fr = convRebuild_.load(std::memory_order_acquire); fr != seenConvRebuild) {
                     seenConvRebuild = fr;
                     rebuild = true;
+                    sizeOnly = false;
                 }
-                if (published && publishedInst && publishedInst->failed()) rebuild = true;
+                if (published && publishedInst && publishedInst->failed()) {
+                    rebuild = true;
+                    sizeOnly = false;
+                }
                 if (rebuild && quantum != 0) {
                     bool ready = false;
                     if (kernel.valid()) {
@@ -1179,7 +1309,7 @@ private:
                         ready = !convFailForTest_.load(std::memory_order_relaxed) && inst->init(kernel, quantum);
                         if (ready) {
                             convFailed_.store(false, std::memory_order_relaxed);
-                            publish(inst, kernel.rate);
+                            publish(inst, kernel.rate, sizeOnly);
                             publishedInst = inst;
                             publishedSr = kernel.rate;
                             published = true;
@@ -1298,7 +1428,13 @@ private:
     std::atomic<uint32_t> sampleRate_{48000};
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)
     std::atomic<bool> dspBypassFlag_{false};
-    std::atomic<uint32_t> quantum_{0};
+    std::atomic<uint32_t> quantum_{0};          // a tartós hívásméret (trackCallSize): erre épül a konvolver
+    std::atomic<uint32_t> convLatency_{0};      // a futó konvolver-példány késleltetése (írja: a valós idejű szál)
+    uint32_t callSize_ = 0;                     // a legutóbbi process() hívás mérete (csak a valós idejű szál)
+    uint64_t callRun_ = 0;                      // ennyi minta jött egyfolytában ekkora hívásokkal (csak a valós idejű szál)
+    bool callFresh_ = true;                     // a következő hívás mérete azonnal a tartós méret (csak a valós idejű szál)
+    std::atomic<uint64_t> callSizeLast_{0};     // a legutóbbi változás: régi méret << 32 | új méret
+    load::AtomicCounter callSizeChanges_;       // írja: a valós idejű szál; olvassa: bármelyik
     ParamBlock workerParams_;
 
     mutable std::mutex irMutex_;

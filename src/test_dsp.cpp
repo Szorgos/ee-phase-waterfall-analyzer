@@ -7465,6 +7465,251 @@ static void testInputSanitize() {
     }
 }
 
+namespace k35test {
+
+/** A várt kimenet közvetlen (időtartománybeli) konvolúcióval, késleltetés nélkül. */
+static std::vector<float> direct(const std::vector<float>& a, const std::vector<float>& ha, const std::vector<float>* b = nullptr,
+                                 const std::vector<float>* hb = nullptr) {
+    std::vector<float> y(a.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+        const size_t m = std::min(i + 1, ha.size());
+        double s = 0.0;
+        for (size_t k = 0; k < m; ++k) s += static_cast<double>(ha[k]) * a[i - k];
+        if (b) for (size_t k = 0; k < m; ++k) s += static_cast<double>((*hb)[k]) * (*b)[i - k];
+        y[i] = static_cast<float>(s);
+    }
+    return y;
+}
+
+/** Az y legnagyobb eltérése a `lag` mintával késő várt jeltől a [from, to) szakaszon. */
+static double worst(const std::vector<float>& y, const std::vector<float>& ref, size_t lag, size_t from, size_t to) {
+    double e = 0.0;
+    for (size_t i = from; i < std::min(to, y.size()); ++i)
+        e = std::max(e, std::fabs(static_cast<double>(y[i]) - (i >= lag ? ref[i - lag] : 0.0f)));
+    return e;
+}
+
+static std::vector<float> noise(size_t n, unsigned seed, float amp) {
+    std::mt19937 g(seed);
+    std::uniform_real_distribution<float> u(-amp, amp);
+    std::vector<float> v(n);
+    for (auto& s : v) s = u(g);
+    return v;
+}
+
+/** `built` méretre készült példány, a hívások mérete a `size(i)` szerint. */
+template <class Size>
+static void stream(const ee::ConvKernel& k, uint32_t built, const std::vector<float>& xL, const std::vector<float>& xR, Size&& size,
+                   std::vector<float>& yL, std::vector<float>& yR) {
+    ee::ZitaInstance z;
+    yL = xL;
+    yR = xR;
+    if (!z.init(k, built)) { yL.assign(xL.size(), 99.0f); return; }
+    size_t i = 0;
+    for (size_t off = 0; off < yL.size(); ++i) {
+        const size_t n = std::min<size_t>(size(i), yL.size() - off);
+        z.process(yL.data() + off, yR.data() + off, n);
+        off += n;
+    }
+}
+
+/** A valódi lánc egyetlen konvolverrel, háttérszállal; a jel megállás nélkül megy át rajta. */
+struct Rig {
+    std::vector<float> xL, xR, yL, yR, refL, refR;
+    size_t pos = 0;
+    std::unique_ptr<AetherChain> owner = makeChain();
+    AetherChain& c = *owner;
+    Rig(size_t samples, size_t irLen) : xL(noise(samples, 1, 0.1f)), xR(noise(samples, 2, 0.1f)) {   // halk: a kimenet 1 alatt marad, a lánc nem vág
+        const IrData ir = k17test::noiseIr(irLen, 48000);
+        refL = direct(xL, ir.left);
+        refR = direct(xR, ir.right);
+        c.setSampleRate(48000);
+        c.startWorker();
+        c.submitIr(ir);
+        set(true);
+    }
+    void set(bool on) {
+        ParamData d = transparentParams();
+        d.set(kFlagConvolver, on);
+        d.convAutogain = 0;
+        c.applyParamsRT(d);
+    }
+    /** Az első méret, és a példány elkészülte csend mellett (a kimenetbe nem számít bele). */
+    void start(size_t n) {
+        std::vector<float> z(n, 0.0f), z2(n, 0.0f);
+        c.process(z.data(), z2.data(), n);
+        for (int k = 0; k < 400 && !c.convolverActive(); ++k) {
+            c.waitIdle();
+            c.process(z.data(), z2.data(), n);
+        }
+        for (int k = 0; k < 40; ++k) c.process(z.data(), z2.data(), n);   // a bekapcsolás átúsztatása
+    }
+    void call(size_t n) {
+        n = std::min(n, xL.size() - pos);
+        if (!n) return;
+        std::vector<float> l(xL.begin() + pos, xL.begin() + pos + n), r(xR.begin() + pos, xR.begin() + pos + n);
+        c.process(l.data(), r.data(), n);
+        yL.insert(yL.end(), l.begin(), l.end());
+        yR.insert(yR.end(), r.begin(), r.end());
+        pos += n;
+    }
+    /**
+     * n méretű hívások, amíg az új példány átveszi a hangot (a háttérszálat ennyivel megvárva), legfeljebb `end`-ig. Ha a
+     * késleltetés nem árulja el a cserét (want == a mostani), végig megy.
+     */
+    void callUntil(size_t n, size_t end, size_t want) {
+        const bool visible = latency() != want;
+        while (pos < end && !(visible && latency() == want)) {
+            call(n);
+            c.waitIdle();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    size_t latency() const { return c.dspLatencySamples(480); }   // csak a konvolver szól: ez az ő késleltetése
+    double error(size_t lag, size_t from, size_t to) const {
+        return std::max(worst(yL, refL, lag, from, to), worst(yR, refR, lag, from, to));
+    }
+};
+
+} // namespace k35test
+
+/**
+ * K35: a konvolúció a hívások méretétől függetlenül folytonos. A várt kimenet közvetlen konvolúcióval készül; az eltérés
+ * csak kerekítés lehet, a késleltetés pedig állandó.
+ */
+static void testConvolverCallSize() {
+    using namespace k35test;
+    std::printf("\n[K35] Konvolver: folytonos kimenet bármilyen és változó hívásméretnél\n");
+    constexpr double kTol = 2e-6;
+    // 1. A példány magában, 4 csatornás kernellel (áthallással)
+    {
+        const std::vector<float> xL = noise(24000, 11, 0.5f), xR = noise(24000, 12, 0.5f);
+        ee::ConvKernel k;
+        k.rate = 48000;
+        k.left = noise(5000, 13, 0.02f);
+        k.right = noise(5000, 14, 0.02f);
+        k.lr = noise(5000, 15, 0.02f);
+        k.rl = noise(5000, 16, 0.02f);
+        const std::vector<float> refL = direct(xL, k.left, &xR, &k.rl), refR = direct(xR, k.right, &xL, &k.lr);
+        std::vector<float> yL, yR;
+        for (uint32_t q : { 480u, 512u, 1024u, 441u, 882u, 528u, 1056u, 160u, 144u, 100u }) {
+            stream(k, q, xL, xR, [q](size_t) { return q; }, yL, yR);
+            const size_t lag = ee::ZitaInstance::latencyFor(q);
+            const double e = std::max(worst(yL, refL, lag, 0, yL.size()), worst(yR, refR, lag, 0, yR.size()));
+            CHECK(e < kTol, "állandó %u-as hívás: az első mintától folytonos, %zu minta késéssel (eltérés %.1e)", q, lag, e);
+        }
+        for (uint32_t q : { 480u, 512u, 441u, 2048u }) {
+            const size_t lag = ee::ZitaInstance::latencyFor(q);
+            stream(k, q, xL, xR, [q](size_t i) { return i % 10 == 5 ? q / 2 : q; }, yL, yR);
+            const double one = std::max(worst(yL, refL, lag, 0, yL.size()), worst(yR, refR, lag, 0, yR.size()));
+            std::mt19937 g(q);
+            std::uniform_int_distribution<int> d(1, 1500);
+            stream(k, q, xL, xR, [&](size_t) { return static_cast<size_t>(d(g)); }, yL, yR);
+            const double any = std::max(worst(yL, refL, lag, 0, yL.size()), worst(yR, refR, lag, 0, yR.size()));
+            stream(k, q, xL, xR, [](size_t) { return size_t{20000}; }, yL, yR);
+            const double big = std::max(worst(yL, refL, lag, 0, yL.size()), worst(yR, refR, lag, 0, yR.size()));
+            CHECK(one < kTol && any < kTol && big < kTol,
+                  "%u-ra készült példány: félméretű közbeszúrt, véletlen (1..1500) és 20000-es hívás is folytonos (%.1e / %.1e / %.1e)", q, one, any, big);
+        }
+    }
+    // 2. A valódi lánc: egy-egy eltérő hívás
+    {
+        Rig r(72000, 6000);
+        r.start(480);
+        const size_t lag = r.latency();
+        while (r.pos < r.xL.size()) {
+            r.call(r.pos % 9600 == 4800 ? 240 : 480);
+            if (r.pos % 9600 < 480) r.c.waitIdle();   // legyen ideje a háttérszálnak új példányt adni, ha akarna
+        }
+        CHECK(lag == 224 && r.error(lag, 0, r.xL.size()) < kTol && r.latency() == lag,
+              "lánc: 480-as hívások közé szúrt 240-es: a jel végig a konvolvált (eltérés %.1e, késleltetés %zu)", r.error(lag, 0, r.xL.size()), lag);
+    }
+    {
+        Rig r(48000, 6000);
+        r.start(480);
+        for (int i = 0; r.pos < r.xL.size(); ++i) r.call(i % 2 ? 479 : 480);
+        r.c.waitIdle();
+        CHECK(r.error(224, 0, r.xL.size()) < kTol, "lánc: 480 / 479 váltakozva: végig a konvolvált jel (eltérés %.1e)", r.error(224, 0, r.xL.size()));
+    }
+    // 3. Tartós váltás: az új méretre készült példány hallhatatlanul veszi át a hangot
+    for (const auto& [from, to] : { std::pair<size_t, size_t>{ 1024, 256 }, { 480, 512 }, { 512, 441 } }) {
+        Rig r(120000, 6000);
+        r.start(from);
+        const size_t lagA = r.latency(), lagB = ee::ZitaInstance::latencyFor(static_cast<uint32_t>(to));
+        while (r.pos < 24000) r.call(from);
+        r.callUntil(to, 80000, lagB);
+        while (r.pos < r.xL.size()) r.call(to);
+        // Minden minta a régi vagy az új késleltetésű konvolvált jel; más csak a 20 ms-os átúsztatásban lehet
+        size_t other = 0, first = 0, last = 0;
+        for (size_t i = 0; i < r.yL.size(); ++i) {
+            auto at = [i](const std::vector<float>& ref, size_t lag) { return i >= lag ? ref[i - lag] : 0.0f; };
+            if (std::fabs(r.yL[i] - at(r.refL, lagA)) < kTol || std::fabs(r.yL[i] - at(r.refL, lagB)) < kTol) continue;
+            if (!other++) first = i;
+            last = i;
+        }
+        CHECK(lagA == ee::ZitaInstance::latencyFor(static_cast<uint32_t>(from)) && r.latency() == lagB &&
+                  r.error(lagB, 90000, r.xL.size()) < kTol,
+              "lánc: tartós váltás %zu -> %zu: a végén az új méret késleltetése (%zu -> %zu minta)", from, to, lagA, r.latency());
+        CHECK(other == 0 || last - first < 960, "lánc: %zu -> %zu: közben sem száraz jel, sem csend, csak a 20 ms-os átúsztatás (%zu minta)", from, to,
+              other ? last - first + 1 : size_t{0});
+    }
+    // 4. A töltődő példány közben újabb méret, ki-be kapcsolás, új IR, ürítés és leállítás
+    {
+        Rig r(200000, 20000);
+        r.start(1024);
+        size_t sizes[] = { 256, 512, 480, 128, 960 };
+        for (size_t n : sizes)
+            for (int i = 0; i < 40; ++i) { r.call(n); if (i % 13 == 0) r.c.waitIdle(); }
+        // Késleltetés közben változhat: elég, hogy a végén, állandó mérettel minden a helyén legyen
+        r.callUntil(480, r.pos + 20000, 9999);   // negyed másodperc után ez a tartós méret; közben is épülhet új példány
+        r.callUntil(480, 170000, 224);
+        const size_t at = r.pos;
+        while (r.pos < r.xL.size()) r.call(480);
+        CHECK(r.latency() == 224 && r.error(224, at + 1000, r.xL.size()) < kTol, "lánc: sűrű méretváltások után a kimenet a konvolvált jel (eltérés %.1e)",
+              r.error(224, at + 1000, r.xL.size()));
+    }
+    {
+        Rig r(60000, 20000);
+        r.start(1024);
+        for (int i = 0; i < 60; ++i) { r.call(256); if (i > 50) r.c.waitIdle(); }   // elkészült az új példány, még töltődik
+        IrData one;
+        one.sampleRate = 48000;
+        one.left.assign(300, 0.0f);
+        one.left[0] = 0.5f;
+        one.right = one.left;
+        r.c.submitIr(one);
+        for (int i = 0; i < 40; ++i) { r.call(256); r.c.waitIdle(); }
+        const size_t at = r.pos;
+        for (int i = 0; i < 40; ++i) r.call(256);
+        double e = 0.0;
+        for (size_t i = at; i < r.yL.size(); ++i) e = std::max(e, std::fabs(static_cast<double>(r.yL[i]) - 0.5 * r.xL[i]));
+        CHECK(r.latency() == 0 && e < kTol, "lánc: töltődés közben új IR: azonnal az új szól, a félbemaradt példány nem (eltérés %.1e)", e);
+        for (int i = 0; i < 60; ++i) { r.call(480); if (i > 50) r.c.waitIdle(); }
+        r.c.requestFlush();
+        r.call(480);   // leállítás egy töltődő példánnyal és függő cserével
+    }
+}
+
+/** K35: a hívásméret változásainak számlálója (a plugin naplójához). */
+static void testCallSizeCounter() {
+    const auto owner = makeChain();
+    AetherChain& c = *owner;
+    std::vector<float> l(1024, 0.0f), r(1024, 0.0f);
+    auto call = [&](size_t n) { c.process(l.data(), r.data(), n); };
+    c.setSampleRate(48000);
+    for (int i = 0; i < 10; ++i) call(480);
+    const bool none = c.callSizeInfo().changes == 0;
+    call(240);
+    call(480);
+    const AetherChain::CallSizeInfo a = c.callSizeInfo();
+    c.setSampleRate(44100);
+    for (int i = 0; i < 5; ++i) call(441);
+    const AetherChain::CallSizeInfo b = c.callSizeInfo();
+    CHECK(none && a.changes == 2 && a.from == 240 && a.to == 480, "hívásméret-számláló: 480 … 240, 480: két változás, legutóbb 240 -> 480 (%llu, %u -> %u)",
+          static_cast<unsigned long long>(a.changes), a.from, a.to);
+    CHECK(b.changes == 2, "a mintavétel váltásával járó új méret nem számít változásnak (%llu)", static_cast<unsigned long long>(b.changes));
+}
+
 #if defined(_WIN32)
 /** A folyamat szálainak azonosítói. */
 static std::vector<DWORD> processThreadIds() {
@@ -7608,7 +7853,130 @@ static void testConvolverHelperPriority() {
 static void testConvolverHelperPriority() {}   // Linuxon és macOS-en a prioritás változatlan
 #endif
 
+/**
+ * K42: négycsatornás szűrő, ha a fájl és a kimenet mintavétele eltér. Az átalakítás után az áthallás-ágak a régi hosszukkal
+ * maradtak, a kernel érvénytelen lett, és a lánc a jelet szűrés nélkül engedte át. Itt a valódi lánc két impulzusválasza
+ * (bal, majd jobb bemenet) adja a négy ágat; mindegyiknek a szűrő saját átvitelét kell adnia, közös késleltetéssel.
+ */
+static void testTrueStereoRates() {
+    std::printf("\n[K42] Konvolver: négycsatornás szűrő eltérő mintavételű kimeneten\n");
+    struct Tap { size_t at; float v; };
+    const Tap taps[4][2] = { { { 100, 0.50f }, { 103, 0.20f } },     // LL
+                             { { 140, 0.30f }, { 151, -0.10f } },    // LR (bal bemenet -> jobb kimenet)
+                             { { 170, 0.25f }, { 171, 0.10f } },     // RL (jobb bemenet -> bal kimenet)
+                             { { 120, 0.40f }, { 131, -0.20f } } };  // RR
+    const char* names[4] = { "LL", "LR", "RL", "RR" };
+    const double freqs[] = { 50.0, 1000.0, 5000.0, 12000.0, 16000.0 };
+    constexpr size_t kBlk = 512;
+    const auto spectrum = [](const std::vector<float>& x, double f, double sr) {
+        std::complex<double> s = 0.0;
+        for (size_t n = 0; n < x.size(); ++n)
+            if (x[n] != 0.0f) s += double(x[n]) * std::polar(1.0, -2.0 * kPi * f * double(n) / sr);
+        return s;
+    };
+    for (const uint32_t from : { 44100u, 48000u, 96000u, 192000u }) {
+        IrData ir;
+        ir.sampleRate = from;
+        ir.name = "negy";
+        std::vector<float>* branch[4] = { &ir.left, &ir.lr, &ir.rl, &ir.right };
+        for (int b = 0; b < 4; ++b) {
+            branch[b]->assign(2048, 0.0f);
+            for (const Tap& t : taps[b]) (*branch[b])[t.at] = t.v;
+        }
+        double worst = 0.0;
+        std::string bad;
+        for (const uint32_t to : { 44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u }) {
+            // Ugyanez kétcsatornásan: az egyenes ágak bitre azonosak
+            const ee::ConvKernel k2 = ee::prepareConvKernel(ir.left, ir.right, from, to, 100, false);
+            const ee::ConvKernel k4 = ee::prepareConvKernel(ir.left, ir.right, from, to, 100, false, ir.lr, ir.rl);
+            if (!(k4.valid() && k4.isTrueStereo() && k4.rate == to && k4.left == k2.left && k4.right == k2.right))
+                bad += " kernel@" + std::to_string(to);
+
+            const auto owner = makeChain();
+            AetherChain& c = *owner;
+            c.setSampleRate(to);
+            c.startWorker();
+            ParamData p = transparentParams();
+            p.set(kFlagConvolver, true);
+            p.convAutogain = 0;
+            c.applyParamsRT(p);
+            c.submitIr(ir);
+            std::vector<float> L(kBlk), R(kBlk);
+            const auto block = [&](float inL, float inR) {
+                std::fill(L.begin(), L.end(), 0.0f);
+                std::fill(R.begin(), R.end(), 0.0f);
+                L[0] = inL;
+                R[0] = inR;
+                c.process(L.data(), R.data(), kBlk);
+            };
+            for (int i = 0; i < 300 && !(c.convolverActive() && !c.convolverRebuilding()); ++i) {
+                c.waitIdle();
+                block(0.0f, 0.0f);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            for (size_t n = 0; n < to / 5; n += kBlk) block(0.0f, 0.0f);   // az úsztatások vége
+
+            std::vector<float> out[4];
+            const size_t len = static_cast<size_t>(2048.0 * to / from) + 4096;
+            for (int side = 0; side < 2; ++side) {
+                for (size_t n = 0; n < len; n += kBlk) {
+                    const float x = n == 0 ? 0.5f : 0.0f;
+                    block(side ? 0.0f : x, side ? x : 0.0f);
+                    auto& toL = out[side ? 2 : 0];
+                    auto& toR = out[side ? 3 : 1];
+                    for (float v : L) toL.push_back(2.0f * v);
+                    for (float v : R) toR.push_back(2.0f * v);
+                }
+            }
+            c.stopWorker();
+            for (const double f : freqs) {
+                std::complex<double> common = 0.0;   // az LL ág aránya: csak a közös késleltetés forgatja
+                for (int b = 0; b < 4; ++b) {
+                    const std::complex<double> h = spectrum(*branch[b], f, from);
+                    const std::complex<double> q = spectrum(out[b], f, to) / h;
+                    if (b == 0) common = q;
+                    const double e = std::max(std::abs(std::abs(q) - 1.0), std::abs(q - common));
+                    worst = std::max(worst, e);
+                    if (e > 0.005 && bad.find(std::to_string(to) + names[b]) == std::string::npos)
+                        bad += " " + std::to_string(to) + names[b];
+                }
+            }
+        }
+        CHECK(bad.empty() && worst <= 0.005, "%u Hz-es fájl, 44,1–384 kHz-es kimenet: mind a négy ág helyes (legnagyobb eltérés %.5f)%s%s",
+              from, worst, bad.empty() ? "" : "; hibás:", bad.c_str());
+    }
+    // Automatikus szint és áthallás együtt, átalakítva is: a négy ág egymáshoz mért aránya marad
+    {
+        std::vector<float> h[4];
+        for (int b = 0; b < 4; ++b) {
+            h[b].assign(2048, 0.0f);
+            for (const Tap& t : taps[b]) h[b][t.at] = t.v;
+        }
+        const ee::ConvKernel raw = ee::prepareConvKernel(h[0], h[3], 48000, 96000, 100, false, h[1], h[2]);
+        const ee::ConvKernel k = ee::prepareConvKernel(h[0], h[3], 48000, 96000, 100, true, h[1], h[2]);
+        double worst = 1.0;
+        if (raw.valid() && k.valid() && k.isTrueStereo()) {
+            const double g = std::abs(spectrum(k.left, 1000.0, 96000) / spectrum(raw.left, 1000.0, 96000));
+            worst = 0.0;
+            for (const auto& [a, b] : { std::pair{ &k.lr, &raw.lr }, std::pair{ &k.rl, &raw.rl }, std::pair{ &k.right, &raw.right } })
+                worst = std::max(worst, std::abs(std::abs(spectrum(*a, 1000.0, 96000) / spectrum(*b, 1000.0, 96000)) / g - 1.0));
+        }
+        CHECK(worst < 1e-4, "automatikus szint 48 -> 96 kHz: a négy ág aránya marad (eltérés %.1e)", worst);
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "k42") == 0) {   // csak a négycsatornás szűrő más rátán (célzott futtatás)
+        testTrueStereoRates();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "k35") == 0) {   // csak a konvolver változó hívásmérete (célzott futtatás)
+        testConvolverCallSize();
+        testCallSizeCounter();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "k32") == 0) {   // csak a konvolver-segédszálak prioritása (Windows; célzott futtatás)
         testConvolverHelperPriority();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
@@ -7664,7 +8032,10 @@ int main(int argc, char** argv) {
     testSubsonicBeforeBass();
     testConvolverToggle();
     testConvolverRateChange();
+    testTrueStereoRates();
     testConvolverHelperPriority();
+    testConvolverCallSize();
+    testCallSizeCounter();
     testAbCompare();
     testMonoFirResponse();
     testSubsonicFirFormula();

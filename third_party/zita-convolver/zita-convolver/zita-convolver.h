@@ -10,6 +10,10 @@
 //  storing ST_IDLE (was: _pthr afterwards), and _stat is atomic instead of
 //  volatile, so the owner may delete the object once check_stop() is true.
 //
+//  Modified 2026-12-23 for Aqulify: Convproc::partial() gives the output for the
+//  samples of an incomplete block (Convlevel::readpartial()), without advancing
+//  any state.
+//
 //  This program is free software; you can redistribute it and/or modify
 //  it under the terms of the GNU General Public License as published by
 //  the Free Software Foundation; either version 3 of the License, or
@@ -295,6 +299,7 @@ private:
 
 	int readout ();
 	int readtail (uint32_t n_samples);
+	void readpartial (uint32_t n_samples);
 
 	void stop (void);
 
@@ -427,6 +432,11 @@ public:
 
 	int process ();
 	int tailonly (uint32_t n_samples);
+
+	/* The first n_samples of the block at inpdata () have arrived: writes their
+	 * output to outdata (). The complete block must still go through process ().
+	 * Needs _minpart == _quantum. */
+	bool partial (uint32_t n_samples);
 
 	int stop_process (void);
 

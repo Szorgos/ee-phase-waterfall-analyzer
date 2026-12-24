@@ -147,6 +147,7 @@ private:
         if (haveIr) chain_.submitIr(std::move(fileIr));
         // Háttérszál: FIR tervezés + a motor által küldött új IR figyelése a közös memóriában
         chain_.startWorker([this]() {
+            logCallSizeChanges(false);
             AetherSharedState* st = mapping_.state();
             if (!st) return;
             // A Magic Touch mérései a motornak (a felület ezt mutatja); csak a lehallgatást író példány küldi
@@ -165,8 +166,23 @@ private:
         });
     }
 
+    /**
+     * Diagnosztika: változó hívásméretet ad-e a hoszt. A valós idejű szál csak számol (AetherChain::callSizeInfo), a
+     * háttérszál írja a naplóba: az első változást azonnal, utána legfeljebb percenként egy sort, bezáráskor a maradékot.
+     */
+    void logCallSizeChanges(bool closing) {
+        const AetherChain::CallSizeInfo info = chain_.callSizeInfo();
+        const uint64_t now = GetTickCount64();
+        if (info.changes == loggedCallSizeChanges_ || (!closing && loggedCallSizeChanges_ != 0 && now - callSizeLogMs_ < 60000)) return;
+        loggedCallSizeChanges_ = info.changes;
+        callSizeLogMs_ = now;
+        logStatus("a hoszt hívásmérete változott: összesen " + std::to_string(info.changes) + " alkalommal, legutóbb " +
+                  std::to_string(info.from) + " -> " + std::to_string(info.to) + " minta");
+    }
+
     void close() {
         chain_.stopWorker();
+        logCallSizeChanges(true);
         if (mapping_.state()) {
             AetherSharedState* st = mapping_.state();
             if (st->activeInstances.load() > 0) st->activeInstances.fetch_sub(1);
@@ -343,6 +359,7 @@ private:
     AetherChain chain_;
     ParamData current_{};
     uint32_t lastIrSeq_ = 0;
+    uint64_t loggedCallSizeChanges_ = 0, callSizeLogMs_ = 0;   // csak a lánc háttérszála (bezáráskor a close)
     uint32_t appliedSeq_ = 0;
     win::SharedMapping mapping_;
     uint32_t token_ = 1;

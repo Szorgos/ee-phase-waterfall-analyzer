@@ -2514,7 +2514,7 @@ int main(int argc, char* argv[]) {
             { std::lock_guard<std::mutex> lk(multiMutex); crossover = multiState.enabled && multiState.mode == multiout::Mode::Crossover; }
             const size_t eqLat = p.has(kFlagEq) ? node.chain.eqLatencySamples() : 0;
             const size_t limLat = p.has(kFlagLimiter) ? node.chain.limiterLatencySamples() : 0;
-            const size_t convLat = p.has(kFlagConvolver) && node.chain.convolverActive() && q ? ee::ZitaInstance::latencyFor(q) : 0;
+            const size_t convLat = p.has(kFlagConvolver) && q ? node.chain.convolverLatencySamples() : 0;
             // A teljes DSP-késleltetés (a Loudness, a mélyvágás és a mono FIR-je is); az eqLat / limLat / convLat mezők maradnak
             const double dspMs = 1000.0 * static_cast<double>(node.chain.dspLatencySamples(q)) / sr;
             const double bufMs = 1000.0 * q / sr;

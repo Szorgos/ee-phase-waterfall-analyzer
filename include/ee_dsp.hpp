@@ -304,7 +304,8 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
                              const std::vector<float>& lr = {}, const std::vector<float>& rl = {});
 
 /**
- * Egy zita-convolver példány a hozzá tartozó blokkméret-illesztéssel (EasyEffects Convolver::process).
+ * Egy zita-convolver példány a hozzá tartozó blokkméret-illesztéssel (EasyEffects Convolver::process). A konvolúció a
+ * hívások méretétől függetlenül folytonos: a példány bármekkora hívást feldolgoz, állandó késleltetéssel.
  * Létrehozás és törlés csak a háttérszálon.
  */
 class ZitaInstance {
@@ -324,11 +325,18 @@ public:
     bool initFir(const std::vector<float>& h, uint32_t quantum, uint32_t channels);
     uint32_t quantum() const { return quantum_; }
     /**
-     * A kimenet késleltetése a bemenethez képest (minta), hoszt-blokkméret mellett. Kettőhatvány blokknál közvetlen
-     * a feldolgozás (0); más blokkméretnél a zita kettőhatvány blokkjai miatt a blokkméret és a blokk maradéka.
+     * Egy ekkora hoszt-blokkmérethez készült példány késleltetése (minta). Kettőhatvány blokknál 0; más méretnél annyi,
+     * hogy a kettőhatvány blokkok miatt soha ne hiányozzon kimenet (blokk − lnko).
      */
     static size_t latencyFor(uint32_t quantum);
-    /** Valós idejű: n == quantum() mintát dolgoz fel helyben; false, ha a példány leállt (failed()). */
+    /** Ennek a példánynak a késleltetése: a hívások méretétől függetlenül állandó. */
+    size_t latency() const;
+    /** Ennyi bemenet után teljes a kimenet (a kernel hossza és két blokk): eddig egy új, üres példány utócsengése hiányos. */
+    size_t settleSamples() const;
+    /**
+     * Valós idejű: n minta helyben; false, ha a példány leállt (failed()), ekkor a puffer változatlan. Az init() után n
+     * bármekkora lehet, hívásonként más is; az initFir() után csak a quantum().
+     */
     bool process(float* L, float* R, size_t n);
     bool failed() const { return failed_.load(std::memory_order_relaxed); }
     /**
