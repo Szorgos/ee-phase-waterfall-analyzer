@@ -851,6 +851,7 @@ private:
         std::vector<ee_analyzer::EqBandPod> refineBands, refineBandsL, refineBandsR;
         float refinePreampDb = 0.0f;
         std::vector<float> refineSkippedDips;
+        std::vector<GuardBand> humOnlyHere;            // csak az ellenőrző mérés brummja miatt védett sávok (a szöveghez)
     };
 
     SessionDeps d_;
@@ -963,6 +964,8 @@ private:
         c.hasChain = p.hasChain;
         c.meta = p.meta;
         c.phoneMic = p.phoneMic;
+        c.hum = p.hum;
+        c.humBands = p.humBands;
         c.hasIr = std::any_of(p.irs.begin(), p.irs.end(), [](const StoredIr& s) { return !s.ir.empty(); });
         return c;
     }
@@ -1502,6 +1505,8 @@ private:
         aux.raw = remote ? MicRawInfo{} : lastRawMic_;
         double humLineHz = 0.0;   // K23: a brumm frekvenciája, ha a zajablakban is ott van
         hum::Fit humA, humB;   // egycsatornás: humA (E + F); "both": humA a bal (E + K), humB a jobb (K + F) szakaszhoz
+        std::vector<double> humLinesA, humLinesB;   // a brummvonalak amplitúdója ugyanezekben a szakaszokban
+        double humF0 = 0.0;
         {
             const size_t w08 = static_cast<size_t>(0.8 * kRate);
             const size_t prevEnd = pilotFrames > 0 ? p1 + pilotFrames : warmNoise;
@@ -1529,6 +1534,15 @@ private:
                 } else {
                     humA = hum::fit(rec, kRate, { wE, wF }, det);
                 }
+                humF0 = det.localHz;
+                if (both) {
+                    const size_t kEnd = atPlay + secondStart;
+                    const hum::Window wK = win(kEnd - gap / 2, kEnd);
+                    humLinesA = hum::steadyLines(rec, wE, wK, humF0, kRate);
+                    humLinesB = hum::steadyLines(rec, wK, wF, humF0, kRate);
+                } else {
+                    humLinesA = hum::steadyLines(rec, wE, wF, humF0, kRate);
+                }
                 aux.hum.hz = det.mainsHz;
                 aux.hum.rejected = humA.rejected || (both && humB.rejected);
             }
@@ -1541,6 +1555,11 @@ private:
             const hum::Effect e = hum::effect(seg, off, f, kRate, humParams);
             if (e.ok) aux.hum.effectDb = std::isfinite(aux.hum.effectDb) ? std::max(aux.hum.effectDb, e.maxDb) : e.maxDb;
             if (cfg.removeHum && !aux.hum.rejected && hum::subtract(seg, off, f)) aux.hum.removed = true;
+        };
+        // A ki nem vont brumm hatássávjai a ponthoz (a javaslat védelméhez)
+        auto addHumBands = [&](StoredPoint& p, const std::vector<float>& seg, const std::vector<double>& lines) {
+            if (!humNeedsGuard(aux.hum, cfg.smoothingFraction)) return;
+            for (const auto& b : hum::affectedBands(seg, lines, humF0, aux.hum.hz, kRate, humParams)) p.humBands.push_back(b);
         };
 
         // K23: a brumm a kiértékelt szakaszban (a kivonás után, ha volt), a sweep előtti és a szakasz végi csendből. A
@@ -1601,6 +1620,7 @@ private:
                 return;
             }
             if (!inPlace(res, sweepAt)) return;
+            addHumBands(pt, rec, humLinesA);
             pt.rawResponse = std::move(res.rawResponse);
             pt.snrDb = res.snrDb;
             pt.peakLevelDbfs = res.peakLevelDbfs;
@@ -1638,6 +1658,8 @@ private:
                 return;
             }
             if (!inPlace(rl, sweepAt) || !inPlace(rr, secondAt - split)) return;
+            addHumBands(pt, recL, humLinesA);
+            addHumBands(pt, recR, humLinesB);
             // Érkezési különbség: a jobb a fájlban (secondStart − sweepStart) mintával később indult, mint a bal
             const double arrL = rl.measuredDelayMs;
             const double arrR = rr.measuredDelayMs + (static_cast<double>(split) - static_cast<double>(secondStart - sweepStart)) * 1000.0 / kRate;
@@ -1663,6 +1685,9 @@ private:
                 if (pt.irs.size() == 2) pt.lrBass = lrBassCheck(pt.irs[0], pt.irs[1], pt.lr, cfg.micCal);
             }
         }
+
+        pt.hum = aux.hum;
+        pt.humBands = mergeGuards(std::move(pt.humBands));
 
         if (verify) {
             pt.chainPreampDb = chainPreamp;
@@ -1877,10 +1902,11 @@ private:
         // finomító kör és az újraszámolás ugyanazt a célt látja. A két csatorna és az átlag célja közös.
         std::vector<FreqPoint> preserveRef;
         if (isPreserveTarget(effCfg)) preserveRef = preserveReference(pts);
-        mgr.finalize(effCfg, avg, progress, &preserveRef);
+        const EqGuard guard = humGuard({ &pts }, effCfg.smoothingFraction);
+        mgr.finalize(effCfg, avg, progress, &preserveRef, &guard);
         if (pL && pR) {
-            mgr.finalize(effCfg, avgL, nullptr, &preserveRef);
-            mgr.finalize(effCfg, avgR, nullptr, &preserveRef);
+            mgr.finalize(effCfg, avgL, nullptr, &preserveRef, &guard);
+            mgr.finalize(effCfg, avgR, nullptr, &preserveRef, &guard);
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
@@ -1900,10 +1926,51 @@ private:
         if (hasVerify) {
             vb = evaluateVerify(effCfg, avg, pL, pR, std::move(vpts), hist, pts);
             vb.fromVerifyMeasurement = fromVerify;
+            if (!vb.humOnlyHere.empty()) {
+                avg.humanSummaryHu += "\n• Az ellenőrző mérésben " + MeasurementManager::guardText(vb.humOnlyHere, true) +
+                                      " brumm van: a finomítás ott nem változtat. Szüntesd meg a brummot, és ismételd meg az ellenőrzést.";
+                avg.humanSummaryEn += "\n• The verification measurement contains hum " + MeasurementManager::guardText(vb.humOnlyHere, false) +
+                                      ": the refinement changes nothing there. Eliminate the hum and repeat the verification.";
+            }
         }
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
                         lrBass.valid ? &lrBass : nullptr));
         return true;
+    }
+
+public:
+    /**
+     * Brumm-védelem: kell-e a mérés brummja ellen védeni. Kivont brummnál nem. Ha a brumm állandó, a hatásbecslés a valódi
+     * eltérést adja: kOfferDb alatt a felület is azt írja, hogy a görbét nem befolyásolja, így nincs mit védeni. Elvetett
+     * (nem állandó) brummnál a hatásbecslés nem megbízható, és az 1/6 oktávnál szélesebb simítással kapott kis hatás sem
+     * mérvadó (a simítás utólag finomítható): ilyenkor a hatássáv (hum::affectedBands) dönt.
+     */
+    static bool humNeedsGuard(const HumReport& h, int smoothing) {
+        if (h.hz == 0 || h.removed) return false;
+        const bool coarse = smoothing > 0 && smoothing < hum::kBandSmoothing;
+        return h.rejected || coarse || !(h.effectDb < hum::kOfferDb);
+    }
+
+private:
+    /**
+     * Brumm-védelem: a pontok ki nem vont brummjának sávjai együtt. Az átlagban egyetlen brummos pont is elég, hogy a sáv
+     * ne a szobáról szóljon. A hatássáv 1/6 oktávos simításhoz tartozik (hum::kBandSmoothing); a felület ennél szélesebb
+     * simítása a brummot is szélesebben keni szét, ezért a sáv a két félszélesség különbségével nő.
+     */
+    static EqGuard humGuard(std::initializer_list<const std::vector<StoredPoint>*> lists, int smoothing) {
+        EqGuard g;
+        for (const auto* pts : lists) {
+            for (const auto& p : *pts) {
+                g.bands.insert(g.bands.end(), p.humBands.begin(), p.humBands.end());
+                if (!p.humBands.empty() && p.hum.rejected) g.removable = false;
+            }
+        }
+        if (smoothing > 0 && smoothing < hum::kBandSmoothing) {
+            const float k = static_cast<float>(std::pow(2.0, 0.5 / smoothing - 0.5 / hum::kBandSmoothing));
+            for (auto& b : g.bands) { b.loHz /= k; b.hiHz *= k; }
+        }
+        g.bands = mergeGuards(std::move(g.bands));
+        return g;
     }
 
     /**
@@ -2103,6 +2170,12 @@ private:
         if (vb.stop != RefineStop::None) return;
 
         vb.refineAttempted = true;
+        // A korrekció nélküli mérés brummja is véd: a javaslat ott nem változtatott, és új korrekció nélküli mérésig nem is fog
+        const EqGuard guard = humGuard({ &basePts, &vpts }, cfg.smoothingFraction);
+        const EqGuard known = humGuard({ &basePts }, cfg.smoothingFraction);
+        for (const auto& b : humGuard({ &vpts }, cfg.smoothingFraction).bands)
+            if (std::none_of(known.bands.begin(), known.bands.end(), [&](const GuardBand& k) { return b.loHz <= k.hiHz && b.hiHz >= k.loHz; }))
+                vb.humOnlyHere.push_back(b);
         auto addDips = [&](const std::vector<float>& d) {
             for (float f : d) {
                 bool dup = false;
@@ -2112,7 +2185,7 @@ private:
         };
         auto run = [&](const std::vector<FreqPoint>& curveRaw, const std::vector<EqBandPod>& start, float cutoff) {
             RefineResult rr0 = refineEq(residualGridCurve(curveRaw, tgt), tgt, start, cutoff, cfg.maxBands, cfg.maxBoostDb,
-                                        cfg.maxCutDb, cfg.eqLimits);
+                                        cfg.maxCutDb, cfg.eqLimits, kRefineDamping, guard.bands);
             addDips(rr0.skippedDips);
             return rr0;
         };

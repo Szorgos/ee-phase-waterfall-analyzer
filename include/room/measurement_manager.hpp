@@ -107,6 +107,12 @@ struct MeasureResult {
     size_t longIrPre = 0;           // a kezdete és az egész mintás csúcs távolsága (mintában; az exporthoz)
 };
 
+/** Brumm-védelem: a mérésből ki nem vont brumm sávjai, ahol a javaslat nem változtat (auto_eq.hpp, calculateAutoEq). */
+struct EqGuard {
+    std::vector<GuardBand> bands;   // növekvő, egymást nem átfedő (mergeGuards)
+    bool removable = true;          // hamis: valamelyik pontban a kivonás kapuja elvetette (a zúgás nem volt állandó)
+};
+
 /** S1: a cél a mérés saját széles burkolója (preserve_target.hpp), nem rögzített görbe. */
 inline bool isPreserveTarget(const MeasureConfig& cfg) { return cfg.targetType == "room_preserve"; }
 
@@ -421,9 +427,12 @@ public:
      * (pl. bal és jobb) átlagára is hívható: ilyenkor a res.smoothedResponse az átlag.
      * preserveRef: a "room_preserve" cél közös alapgörbéje (a két csatorna energiaátlaga, a res rácsán); nélküle a res
      * saját simítatlan görbéje. Más célnál nincs szerepe.
+     * guard: a ki nem vont brumm védett sávjai; nullptr vagy üres: az eredmény bitre a védelem nélküli.
      */
     void finalize(const MeasureConfig& cfg, MeasureResult& res, ProgressCallback onProgress = nullptr,
-                  const std::vector<FreqPoint>* preserveRef = nullptr) {
+                  const std::vector<FreqPoint>* preserveRef = nullptr, const EqGuard* guard = nullptr) {
+        const EqGuard none;
+        const EqGuard& g = guard ? *guard : none;
         // 6. Célgörbe és korrekciós EQ szűrők számítása
         if (onProgress) onProgress("auto_eq", 0.85f, "Optimális akusztikai szűrők számítása...");
 
@@ -432,7 +441,8 @@ public:
             if (preserveRef && !preserveRef->empty()) ref = preserveRef;
             else if (res.rawResponse.size() == res.smoothedResponse.size()) ref = &res.rawResponse;
         }
-        res.targetCurve = buildTargetCurve(*ref, cfg);
+        // A hangzást megőrző cél a mérésből készül: a brumm abba se kerüljön
+        res.targetCurve = g.bands.empty() ? buildTargetCurve(*ref, cfg) : buildTargetCurve(bridgeGuards(*ref, g.bands), cfg);
 
         // Biztonsági korlátokkal szűrők számítása
         auto eqRes = calculateAutoEq(
@@ -442,7 +452,8 @@ public:
             cfg.maxBoostDb, // <= +3.0 dB (összegzetten is)
             cfg.maxCutDb,   // pl. -24.0 dB
             cfg.eqLimits,
-            res.rawResponse // a vágáskorlát (M1) a simítatlan görbéből számol, ha ugyanazon a rácson van
+            res.rawResponse, // a vágáskorlát (M1) a simítatlan görbéből számol, ha ugyanazon a rácson van
+            g.bands
         );
         res.correctionBands = eqRes.bands;
         res.recommendedPreampDb = eqRes.targetPreampDb;
@@ -450,18 +461,32 @@ public:
         res.skippedDips = eqRes.skippedDips;
 
         // 7. Közérthető összefoglaló szöveg készítése (Egyszerű mód, Rule 0)
-        generateHumanSummary(res);
+        generateHumanSummary(res, g);
 
         res.success = true;
         state_ = MeasureState::Complete;
         if (onProgress) onProgress("complete", 1.0f, "A mérés elkészült.");
     }
 
+    /** A védett sávok szövege, pl. „50 Hz körül (46–54 Hz)”; négynél több sávból az első három és a többi száma. */
+    static std::string guardText(const std::vector<GuardBand>& bands, bool hu) {
+        std::ostringstream o;
+        const size_t show = bands.size() > 4 ? 3 : bands.size();
+        for (size_t i = 0; i < show; ++i) {
+            const auto& b = bands[i];
+            if (i > 0) o << (i + 1 < bands.size() ? ", " : hu ? " és " : " and ");
+            o << (hu ? "" : "around ") << static_cast<int>(std::round(b.lineHz)) << (hu ? " Hz körül (" : " Hz (")
+              << static_cast<int>(std::floor(b.loHz)) << "–" << static_cast<int>(std::ceil(b.hiHz)) << " Hz)";
+        }
+        if (show < bands.size()) o << (hu ? " és még " : " and in ") << bands.size() - show << (hu ? " sávban" : " more bands");
+        return o.str();
+    }
+
 private:
     std::atomic<MeasureState> state_;
     std::atomic<bool> stopRequested_;
 
-    void generateHumanSummary(MeasureResult& res) {
+    void generateHumanSummary(MeasureResult& res, const EqGuard& guard) {
         std::ostringstream hu, en;
 
         // Csak azt írjuk, amit a mérés valóban alátámaszt: a késleltetést és a polaritást egyetlen mérés nem
@@ -506,7 +531,21 @@ private:
             en << "• Skipped the deep dip around " << static_cast<int>(std::round(res.skippedDips.front()))
                << " Hz – EQ cannot fix this; try moving the speakers or the listening position.\n";
         }
-        if (res.correctionBands.empty()) {
+        if (!guard.bands.empty()) {
+            hu << "• " << guardText(guard.bands, true) << " nem javítottunk: ott "
+               << (guard.removable ? "hálózati brumm" : "zúgás (hálózati brumm vagy például egy ventilátor)")
+               << " van a mérésben, nem a szoba hangja. "
+               << (guard.removable ? "Szüntesd meg a brummot, vagy kapcsold be a brumm kivonását, és mérj újra.\n"
+                                   : "A mérés közben változott, ezért nem vonható ki: szüntesd meg, és mérj újra.\n");
+            en << "• No correction " << guardText(guard.bands, false) << ": the measurement contains "
+               << (guard.removable ? "mains hum" : "a hum (mains hum or, for example, a fan)") << " there, not the sound of the room. "
+               << (guard.removable ? "Eliminate the hum or turn on hum removal, then measure again.\n"
+                                   : "It changed during the measurement, so it cannot be removed: eliminate it, then measure again.\n");
+        }
+        if (res.correctionBands.empty() && !guard.bands.empty()) {
+            hu << "• Máshol a mért görbe közel van a célhoz; ott korrekció nem szükséges.\n";
+            en << "• Elsewhere the measured response is close to the target; no correction needed there.\n";
+        } else if (res.correctionBands.empty()) {
             hu << "• A mért görbe közel van a célhoz; korrekció nem szükséges.\n";
             en << "• The measured response is close to the target; no correction needed.\n";
         }

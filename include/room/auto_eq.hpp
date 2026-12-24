@@ -41,6 +41,12 @@ struct AutoEqLimits {
     float rolloffDropDb = 6.0f;          // hangszóró alsó határ: -6 dB a 300 Hz–3 kHz átlaghoz képest
     bool enforceRolloffGuard = true;     // alsó határ alatt tilos emelni
     bool enforceTotalBoostLimit = true;  // a sávok összegzett emelése se lépje túl a maxBoostDb-t
+    // Brumm-védelem: a védett sávban nincs szűrőközép, és a szomszédos szűrők szoknyája ott összesen sem több
+    // guardMaxDb-nél (a mérés rácspontjain). Az utolsó guardReserveDb csak a távoli szűrőké (a szoknyájuk ott legfeljebb
+    // 0,1 dB): a közeli szűrők a keretet nem merítik ki előlük.
+    float guardMaxDb = 1.0f;
+    float guardReserveDb = 0.2f;
+    float guardMaxNarrow = 2.0f;         // a szoknya miatt a szűrő Q-ja legfeljebb ennyiszeres lehet
 };
 
 struct AutoEqResult {
@@ -111,6 +117,46 @@ inline std::vector<FreqPoint> powerAveragePositions(const std::vector<std::vecto
     return avg;
 }
 
+/** Brumm-védelem: f valamelyik védett sávban van-e. */
+inline bool inGuard(float f, const std::vector<GuardBand>& guard) {
+    return std::any_of(guard.begin(), guard.end(), [f](const GuardBand& g) { return f >= g.loHz && f <= g.hiHz; });
+}
+
+/** Több pont védett sávjainak egyesítése: növekvő, egymást nem átfedő sávok (lineHz: a legalsó vonal). */
+inline std::vector<GuardBand> mergeGuards(std::vector<GuardBand> g) {
+    std::sort(g.begin(), g.end(), [](const GuardBand& a, const GuardBand& b) { return a.loHz < b.loHz; });
+    std::vector<GuardBand> out;
+    for (const auto& b : g) {
+        if (!out.empty() && b.loHz <= out.back().hiHz) {
+            out.back().hiHz = std::max(out.back().hiHz, b.hiHz);
+            out.back().lineHz = std::min(out.back().lineHz, b.lineHz);
+        } else out.push_back(b);
+    }
+    return out;
+}
+
+/**
+ * A görbe a védett sávokon áthidalva: a sáv két szomszédja között log-frekvencián egyenes. A brumm így a szomszédos
+ * csúcsok szélességét, a hangfal alsó határát és a vágáskorlátot sem torzítja.
+ */
+inline std::vector<FreqPoint> bridgeGuards(std::vector<FreqPoint> c, const std::vector<GuardBand>& guard) {
+    const size_t n = c.size();
+    for (size_t i = 0; i < n;) {
+        if (!inGuard(c[i].freq, guard)) { ++i; continue; }
+        size_t e = i;
+        while (e < n && inGuard(c[e].freq, guard)) ++e;
+        if (i == 0 && e == n) return c;   // nincs miből áthidalni
+        const FreqPoint a = i > 0 ? c[i - 1] : c[e], b = e < n ? c[e] : c[i - 1];
+        const double span = std::log2(static_cast<double>(b.freq) / a.freq);
+        for (size_t k = i; k < e; ++k) {
+            const double t = i > 0 && e < n ? std::log2(static_cast<double>(c[k].freq) / a.freq) / span : 0.0;
+            c[k].magDb = static_cast<float>(a.magDb + t * (static_cast<double>(b.magDb) - a.magDb));
+        }
+        i = e;
+    }
+    return c;
+}
+
 /** A szobakorrekció számításainak mintavétele (Hz): ezen számol a felület előnézete is (gui5 roomMath.ts). */
 constexpr double kAutoEqSampleRate = 48000.0;
 /**
@@ -172,23 +218,37 @@ inline float autoEqEngineQ(double shapeQ, float gainDb, float maxQ) {
 
 /**
  * Célgörbéhez illesztett parametrikus korrekció számítása biztonsági határokkal.
- * @param measured Mért (és simított, kalibrált) frekvenciamenet
+ * @param measuredIn Mért (és simított, kalibrált) frekvenciamenet
  * @param target Célgörbe (ha üres, 0 dB vízszintes cél)
  * @param maxBands Legfeljebb ennyi parametrikus sáv (alapból 10, max 32)
  * @param maxBoostDb Legnagyobb megengedett emelés (összegzetten is, alapból +3.0 dB)
  * @param minCutDb Legnagyobb megengedett vágás (pl. -24.0 dB szobamódusokhoz)
  * @param limits Konfigurálható korrekciós határok (felső határ, alsó határ, keskeny emelés, összegzett korlát)
- * @param rawMeasured A simítatlan mért görbe ugyanazon a rácson (a vágáskorláthoz). Ha üres vagy más a rácsa, a
+ * @param rawMeasuredIn A simítatlan mért görbe ugyanazon a rácson (a vágáskorláthoz). Ha üres vagy más a rácsa, a
  *                    korlátot a measured görbe további simításával számoljuk.
+ * @param guard Brumm-védelem: a növekvő, egymást nem átfedő védett sávok (mergeGuards). Oda nem kerül szűrő, és a görbe
+ *              ottani része a számítást sem befolyásolja. Üres: az eredmény bitre a védelem nélküli.
  */
-inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
+inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measuredIn,
                                     const std::vector<FreqPoint>& target = {},
                                     uint32_t maxBands = 10,
                                     float maxBoostDb = 3.0f,
                                     float minCutDb = -24.0f,
                                     const AutoEqLimits& limits = AutoEqLimits{},
-                                    const std::vector<FreqPoint>& rawMeasured = {}) {
+                                    const std::vector<FreqPoint>& rawMeasuredIn = {},
+                                    const std::vector<GuardBand>& guard = {}) {
     AutoEqResult res;
+    const bool guarded = !guard.empty();
+    std::vector<FreqPoint> bridged, bridgedRaw;
+    if (guarded) {
+        bridged = bridgeGuards(measuredIn, guard);
+        bridgedRaw = rawMeasuredIn;
+        // A simítatlan görbe egyes pontjai szórnak: a sávban az áthidalt simított görbe áll a helyükön
+        for (size_t i = 0; bridgedRaw.size() == bridged.size() && i < bridged.size(); ++i)
+            if (inGuard(bridged[i].freq, guard)) bridgedRaw[i].magDb = bridged[i].magDb;
+    }
+    const std::vector<FreqPoint>& measured = guarded ? bridged : measuredIn;
+    const std::vector<FreqPoint>& rawMeasured = guarded ? bridgedRaw : rawMeasuredIn;
     if (measured.empty()) return res;
 
     const size_t n = measured.size();
@@ -287,6 +347,9 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
     std::vector<float> totalEq(n, 0.0f);
     std::vector<float> totalEqHi(n, 0.0f);   // ugyanez kAutoEqHighSampleRate-en, csak az emelési korláthoz és a preamphoz
     std::vector<bool> masked(n, false);
+    std::vector<size_t> guardIdx;            // a rács védett pontjai
+    for (size_t i = 0; guarded && i < n; ++i)
+        if (inGuard(freqs[i], guard)) { guardIdx.push_back(i); masked[i] = true; }
 
     auto recordSkippedDip = [&](float freq) {
         for (float existing : res.skippedDips) {
@@ -485,6 +548,45 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                 }
                 band = bandWithGain(lo);
                 if (band.gainDb > -0.35f) {
+                    maskSpan();
+                    continue;
+                }
+            }
+        }
+
+        // Brumm-védelem: a szűrő szoknyája a védett sávban. Előbb keskenyebb szűrő (a csúcs javítása így megmarad), és
+        // csak ha az kevés, kisebb erősítés; 1 dB alatt már nem érdemes szűrőt tenni.
+        if (!guardIdx.empty()) {
+            auto guardOk = [&](const AutoEqBand& b) {
+                float own = 0.0f, total = 0.0f;
+                for (size_t i : guardIdx) {
+                    const float s = evalFilterDb(b, freqs[i]);
+                    own = std::max(own, std::fabs(s));
+                    total = std::max(total, std::fabs(totalEq[i] + s));
+                }
+                return total <= limits.guardMaxDb - (own > 0.1f ? limits.guardReserveDb : 0.0f);
+            };
+            if (!guardOk(band)) {
+                const float g0 = band.gainDb, q0 = bandQ;
+                auto withQ = [&](float s, float g) { bandQ = q0 * s; return bandWithGain(g); };
+                float lo = 1.0f, hi = limits.guardMaxNarrow;
+                if (guardOk(withQ(hi, g0))) {   // lo nem felel meg, hi igen
+                    for (int it = 0; it < 12; ++it) {
+                        const float mid = 0.5f * (lo + hi);
+                        if (guardOk(withQ(mid, g0))) hi = mid;
+                        else lo = mid;
+                    }
+                    band = withQ(hi, g0);
+                } else {
+                    float ok = 0.0f, bad = g0;
+                    for (int it = 0; it < 14; ++it) {
+                        const float mid = 0.5f * (ok + bad);
+                        if (guardOk(withQ(hi, mid))) ok = mid;
+                        else bad = mid;
+                    }
+                    band = withQ(hi, ok);
+                }
+                if (std::fabs(band.gainDb) < std::min(1.0f, std::fabs(g0))) {
                     maskSpan();
                     continue;
                 }

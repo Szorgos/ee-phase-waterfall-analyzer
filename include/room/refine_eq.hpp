@@ -26,6 +26,8 @@
  *    a maxBoostDb-nél (ahol a felhasználó lánca már most többet emel, ott nem nő); emelésnél Q <= maxBoostQ; a hangfal
  *    alsó határa alatt nincs új emelés. Az emelés szigorítása (E1) nem ennek a lépésnek a dolga.
  *  - A felhasználó mélyvágását a finomítás nem veszi figyelembe (az ellenőrző mérés mélyvágás nélkül megy).
+ *  - Brumm-védelem: a védett sávba (guard) nem kerül új sáv, az ott lévőhöz a finomítás nem nyúl, meglévő sáv nem
+ *    mozdulhat bele vagy át rajta, és az EQ összege ott legfeljebb guardMaxDb (ha a lánc már most többet tesz, annál nem több).
  *
  * Leállás (refineStopReason): legfeljebb kRefineMaxRounds kör; ha az előző finomítás után az RMS
  * kRefineMinImprovementDb-nél kevesebbet javult; ha a maradék kisebb a pontok közti szórásnál. Ha a szabályok szerint
@@ -164,11 +166,12 @@ struct RefineResult {
  * @param chainBands a lánc mostani sávjai ehhez a csatornához (kikapcsolt EQ-nál üres)
  * @param speakerLowCutoffHz a hangfal alsó határa a korrekció nélküli mérésből (alatta nincs új emelés)
  * @param damping a csillapítás (a teszt összevetéséhez paraméter; a motor kRefineDamping-et használ)
+ * @param guard a védett sávok (mergeGuards); üres: az eredmény bitre a védelem nélküli
  */
 inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const std::vector<FreqPoint>& target,
                              const std::vector<ee_analyzer::EqBandPod>& chainBands, float speakerLowCutoffHz,
                              uint32_t maxBands, float maxBoostDb, float maxCutDb, const AutoEqLimits& limits,
-                             float damping = kRefineDamping) {
+                             float damping = kRefineDamping, const std::vector<GuardBand>& guard = {}) {
     using ee_analyzer::EqBandPod;
     RefineResult res;
     res.bands = chainBands;
@@ -180,6 +183,8 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
         fr[i] = verifyCurve[i].freq;
         e[i] = target[i].magDb - verifyCurve[i].magDb;
     }
+    std::vector<bool> prot(n, false);   // brumm-védelem: a rács védett pontjai
+    for (size_t i = 0; i < n; ++i) prot[i] = inGuard(fr[i], guard);
     std::vector<float> D(n, 0.0f), eOld(n, 0.0f), refOld(n, 0.0f);
 
     // 2. A szabad paraméterek: a meglévő, állítható sávok és az új sávok
@@ -197,7 +202,7 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
         if (!chainBandEvaluable(b)) continue;
         const AutoEqBand ab = toAutoEqBand(b);
         for (size_t i = 0; i < n; ++i) eOld[i] += evalFilterDb(ab, fr[i]);
-        if (!chainBandRefinable(b, limits)) continue;
+        if (!chainBandRefinable(b, limits) || inGuard(b.freq, guard)) continue;
         ++refinableCount;
         for (size_t i = 0; i < n; ++i) refOld[i] += evalFilterDb(ab, fr[i]);
         fb.push_back({ k, b.gainDb, b.freq, b.q, b.gainDb, b.gainDb, b.freq, b.q, {} });
@@ -210,7 +215,7 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
     float deepestCut = 0.0f;
     for (size_t i = 0; i < n; ++i)
         if (fr[i] <= limits.fullCorrectionMaxHz) deepestCut = std::max(deepestCut, -refOld[i]);
-    const AutoEqResult P = calculateAutoEq(verifyCurve, target, maxBands, maxBoostDb + deepestCut, maxCutDb, limits);
+    const AutoEqResult P = calculateAutoEq(verifyCurve, target, maxBands, maxBoostDb + deepestCut, maxCutDb, limits, {}, guard);
     std::vector<AutoEqBand> pb;
     for (const auto& b : P.bands) {
         if (b.freq > limits.fullCorrectionMaxHz) continue;
@@ -226,7 +231,7 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
     if (!P.skippedDips.empty()) {
         std::vector<FreqPoint> roomEst = verifyCurve;
         for (size_t i = 0; i < n; ++i) roomEst[i].magDb = verifyCurve[i].magDb - eOld[i];
-        const AutoEqResult P0 = calculateAutoEq(roomEst, target, maxBands, maxBoostDb, maxCutDb, limits);
+        const AutoEqResult P0 = calculateAutoEq(roomEst, target, maxBands, maxBoostDb, maxCutDb, limits, {}, guard);
         for (float d : P.skippedDips) {
             if (d > limits.fullCorrectionMaxHz) continue;
             bool roomNull = false;
@@ -242,7 +247,7 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
             std::vector<float> add(n, 0.0f);
             for (size_t i = c; i < n && nearDip(i); ++i) add[i] = back(i);
             for (size_t i = c; i-- > 0 && nearDip(i);) add[i] = back(i);
-            for (size_t i = 0; i < n; ++i) D[i] += add[i];
+            for (size_t i = 0; i < n; ++i) if (!prot[i]) D[i] += add[i];
         }
     }
 
@@ -273,11 +278,15 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
 
     // A cél: a mostani állítható sávok + a korrigálható maradék csillapított része. A korlát: a teljes EQ összegzett
     // emelése sehol sem több a maxBoostDb-nél (ahol a lánc már most többet emel, ott a mostaninál).
-    std::vector<float> T(n), fixedE(n), lim(n);
+    std::vector<float> T(n), fixedE(n), lim(n), limLo(n, -1e9f);
     for (size_t i = 0; i < n; ++i) {
         T[i] = refOld[i] + damping * D[i];
         fixedE[i] = eOld[i] - refOld[i];
         lim[i] = std::max(maxBoostDb, eOld[i]);
+        if (prot[i]) {
+            lim[i] = std::min(lim[i], std::max(limits.guardMaxDb, eOld[i]));
+            limLo[i] = std::min(-limits.guardMaxDb, eOld[i]);
+        }
     }
 
     const float fLo = 20.0f, fHi = limits.fullCorrectionMaxHz;
@@ -299,6 +308,8 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
     auto allowed = [&](const Free& b, float g, float f, float q) {
         if (g > 0.0f && q > limits.maxBoostQ && !(g <= b.gOrig + 1e-4f && q <= b.q0 + 1e-4f)) return false;
         if (g > 0.0f && f < speakerLowCutoffHz && g > std::max(0.0f, b.gOrig) + 1e-4f) return false;
+        for (const auto& z : guard)
+            if (std::max(f, b.f0) >= z.loHz && std::min(f, b.f0) <= z.hiHz) return false;   // védett sávba vagy át rajta
         return true;
     };
     auto respOf = [&](float g, float f, float q, std::vector<float>& out) {
@@ -318,6 +329,8 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
             s += d * d;
             const double over = static_cast<double>(fixedE[i]) + c[i] - lim[i] - 0.005;
             if (over > 0.0) s += 1000.0 * over * over;
+            const double under = static_cast<double>(limLo[i]) - 0.005 - fixedE[i] - c[i];
+            if (under > 0.0) s += 1000.0 * under * under;
         }
         return s;
     };
@@ -370,7 +383,7 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
     };
     auto violates = [&](const std::vector<float>& c) {
         for (size_t i = 0; i < n; ++i)
-            if (fixedE[i] + c[i] > lim[i] + 0.01f) return true;
+            if (fixedE[i] + c[i] > lim[i] + 0.01f || fixedE[i] + c[i] < limLo[i] - 0.01f) return true;
         return false;
     };
     if (violates(cur)) {

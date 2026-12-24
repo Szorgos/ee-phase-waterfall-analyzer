@@ -587,6 +587,7 @@ inline bool shouldOffer(const Effect& e) { return e.ok && e.maxDb >= kOfferDb; }
 struct NoiseSplit {
     double rms = 0.0;      // brumm nélkül
     double humRms = 0.0;   // a brumm: az alap és a felharmonikusok a környezetük szintje fölött; 0: nincs
+    std::vector<double> lineAmp;   // a k. harmonikus (k = 1..) csúcsamplitúdója; 0: nem emelkedik ki; üres: nincs brumm
 };
 
 /** Ennyi felharmonikus számít brummnak a zajszintben (50 Hz-nél 1 kHz-ig: a kábelbe szórt brumm éles hullámalakú is lehet). */
@@ -656,8 +657,92 @@ inline NoiseSplit splitNoise(const std::vector<float>& x, const Window& w, doubl
     rest /= static_cast<double>(n);
     for (const auto& l : lines) { rest += l.floor; hum += l.power - l.floor; }
     if (hum <= 0.0) return out;
+    for (int k = 1; k <= kNoiseHarmonics; ++k) out.lineAmp.push_back(std::sqrt(2.0 * lines[static_cast<size_t>(k)].power));
     out.rms = std::sqrt(std::min(rest, total));
     out.humRms = std::sqrt(hum);
+    return out;
+}
+
+/**
+ * A vonalak amplitúdója a mérőjel előtti és utáni csendből: harmonikusonként a nagyobbik (a brumm szintje ugorhat), de
+ * csak ha mindkét ablakban ott van. Ami csak az egyikben szól, az nem folyamatos brumm: például egy hosszan zengő
+ * szobamódus lecsengése a bemelegítő zaj után, és azt épp javítani kell.
+ */
+inline std::vector<double> steadyLines(const std::vector<float>& x, const Window& a, const Window& b, double f0, uint32_t sr) {
+    std::vector<double> la = splitNoise(x, a, f0, sr).lineAmp;
+    const std::vector<double> lb = splitNoise(x, b, f0, sr).lineAmp;
+    if (la.empty() || lb.empty()) return {};
+    for (size_t k = 0; k < la.size(); ++k) la[k] = la[k] > 0.0 && lb[k] > 0.0 ? std::max(la[k], lb[k]) : 0.0;
+    return la;
+}
+
+/** A brumm hatássávjához mért simítás: a javaslat vágáskorlátja és a finomító kör is 1/6 oktávos görbéből dolgozik. */
+constexpr int kBandSmoothing = 6;
+
+/**
+ * A brumm hatássávjai: a mért görbének azok a részei a brummvonalak körül, amelyeket a brumm kOfferDb-nél jobban
+ * módosíthat. Üres: a brumm nem módosítja érdemben a görbét.
+ *
+ * A sáv szélessége a mérésből jön. A felvételhez a mért amplitúdójú vonalakat hozzáadva, ugyanazon a dekonvolúciós úton a
+ * két impulzusválasz különbsége a „csak brumm” görbe (a dekonvolúció lineáris). Ahol ez r-szerese a mért görbének, ott a
+ * brumm a görbét fázistól függően legfeljebb 20·lg(1 + r) dB-lel módosítja. A brumm fázisa és állandósága ezért nem
+ * számít: az az eset is becsülhető, amelyben a kivonás kapuja elveti a modellt. Minél erősebb a brumm a mérőjelhez
+ * képest, annál szélesebb a sáv; az alapszélességet a 0,4 s-os elemző ablak és a simítás adja.
+ * @param lineAmp a harmonikusok csúcsamplitúdója (NoiseSplit::lineAmp)
+ * @param f0 az alapfrekvencia (Detection::localHz)
+ */
+inline std::vector<GuardBand> affectedBands(const std::vector<float>& seg, const std::vector<double>& lineAmp, double f0,
+                                            int mainsHz, uint32_t sr, const EffectParams& p) {
+    std::vector<GuardBand> out;
+    if (seg.empty() || sr == 0 || f0 <= 0.0 || std::none_of(lineAmp.begin(), lineAmp.end(), [](double a) { return a > 0.0; })) return out;
+    const auto dry = detail::removeDc(seg);
+    const float amp = static_cast<float>(std::pow(10.0, std::clamp(p.levelDb, -60.0f, -6.0f) / 20.0));
+    const auto inv = generateInverseFilter(p.startFreq, p.endFreq, p.durationSec, sr, amp);
+    const double preMs = deconvPreMs(p.durationSec, p.startFreq, p.endFreq, 5.0);
+    const FarinaResult ra = farinaDeconvolve(dry, inv, sr, preMs, 300.0);
+    if (!ra.ok) return out;
+    // Kicsinyítve adjuk hozzá, hogy a fő csúcs ne mozduljon el; ha mégis (két egyforma szomszéd minta), a másik előjellel nem
+    std::vector<float> humIr;
+    for (const double scale : { 0.01, -0.01 }) {
+        std::vector<float> wet = dry;
+        for (size_t k = 0; k < lineAmp.size(); ++k) {
+            if (!(lineAmp[k] > 0.0)) continue;
+            const std::complex<double> r = std::polar(1.0, 2.0 * kPi * f0 * static_cast<double>(k + 1) / sr);
+            std::complex<double> z(scale * lineAmp[k], 0.0);
+            for (float& v : wet) { v = static_cast<float>(static_cast<double>(v) + z.real()); z *= r; }
+        }
+        FarinaResult rb = farinaDeconvolve(wet, inv, sr, preMs, 300.0);
+        if (!rb.ok || rb.ir.size() != ra.ir.size() || rb.peakInIr != ra.peakInIr || std::abs(ra.arrivalSamples - rb.arrivalSamples) >= 0.5)
+            continue;
+        humIr = std::move(rb.ir);
+        for (size_t i = 0; i < humIr.size(); ++i) humIr[i] = static_cast<float>((static_cast<double>(humIr[i]) - ra.ir[i]) / scale);
+        break;
+    }
+    if (humIr.empty()) return out;
+    const auto all = smoothSpectrum(calculateFrequencyResponse(ra.ir, sr, 240), kBandSmoothing);
+    const auto hum = smoothSpectrum(calculateFrequencyResponse(humIr, sr, 240), kBandSmoothing);
+    const size_t n = std::min(all.size(), hum.size());
+    if (n < 2) return out;
+    auto boundDb = [&](size_t i) { return 20.0 * std::log10(1.0 + std::pow(10.0, (static_cast<double>(hum[i].magDb) - all[i].magDb) / 20.0)); };
+    for (size_t k = 0; k < lineAmp.size(); ++k) {
+        const double f = f0 * static_cast<double>(k + 1);
+        if (!(lineAmp[k] > 0.0) || f < all.front().freq || f > all[n - 1].freq) continue;
+        size_t c = 0;
+        for (size_t i = 1; i < n; ++i)
+            if (std::abs(std::log2(all[i].freq / f)) < std::abs(std::log2(all[c].freq / f))) c = i;
+        for (const size_t i : { c > 0 ? c - 1 : c, std::min(c + 1, n - 1) })
+            if (boundDb(i) > boundDb(c)) c = i;
+        if (boundDb(c) < kOfferDb) continue;
+        size_t lo = c, hi = c;
+        while (lo > 0 && boundDb(lo - 1) >= kOfferDb) --lo;
+        while (hi + 1 < n && boundDb(hi + 1) >= kOfferDb) ++hi;
+        // A sáv széle az utolsó érintett és az első nem érintett rácspont között
+        GuardBand b;
+        b.loHz = lo > 0 ? std::sqrt(all[lo].freq * all[lo - 1].freq) : all[lo].freq;
+        b.hiHz = hi + 1 < n ? std::sqrt(all[hi].freq * all[hi + 1].freq) : all[hi].freq;
+        b.lineHz = static_cast<float>(mainsHz * static_cast<int>(k + 1));
+        out.push_back(b);
+    }
     return out;
 }
 
