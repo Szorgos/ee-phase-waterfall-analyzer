@@ -9423,11 +9423,11 @@ static void testHumGuardSession() {
         double prev = 0.0;
         bool found = false;
         for (const auto& g : zones->arr) {
-            CHECK(g.obj.size() == 3 && g.get("lo_hz") && g.get("hi_hz") && g.get("reason"), "%s: a sáv három mezője", what);
+            CHECK(g.obj.size() == 4 && g.get("lo_hz") && g.get("hi_hz") && g.get("line_hz") && g.get("reason"), "%s: a sáv négy mezője", what);
             const double lo = g.get("lo_hz")->num, hi = g.get("hi_hz")->num;
             CHECK(g.get("reason")->str == "hum" && lo > prev && hi > lo, "%s: %.2f–%.2f Hz, ok: %s", what, lo, hi, g.get("reason")->str.c_str());
             prev = hi;
-            if (lo < 50.0 && hi > 50.0) found = std::floor(lo) == z.loHz && std::ceil(hi) == z.hiHz;
+            if (lo < 50.0 && hi > 50.0) found = std::floor(lo) == z.loHz && std::ceil(hi) == z.hiHz && g.get("line_hz")->num == 50.0;
         }
         CHECK(found, "%s: a guard_zones sávja a kiírt %.0f–%.0f Hz", what, z.loHz, z.hiHz);
         return z;
@@ -9457,9 +9457,14 @@ static void testHumGuardSession() {
         CHECK(in.guard.empty() != humPresent, "%s: %zu védett sáv (50 Hz és esetleg a felharmonikusai)", what, in.guard.size());
         if (!humPresent) { CHECK(has(d, "\"guard_zones\":[]"), "%s: üres guard_zones", what); return; }
         const GuardBand z = zoneOf(r);
-        CHECK(std::floor(in.guard[0].loHz) == z.loHz && std::ceil(in.guard[0].hiHz) == z.hiHz && jsonNum(d, "line_hz") == 50.0 &&
-                  std::fabs(jsonNum(d, "lo_hz") - in.guard[0].loHz) < 0.06 && std::fabs(jsonNum(d, "hi_hz") - in.guard[0].hiHz) < 0.06,
-              "%s: a guard_zones a kiírt sáv (%.1f–%.1f Hz)", what, in.guard[0].loHz, in.guard[0].hiHz);
+        CHECK(std::floor(in.guard[0].loHz) == z.loHz && std::ceil(in.guard[0].hiHz) == z.hiHz,
+              "%s: a védett sáv a kiírt (%.1f–%.1f Hz)", what, in.guard[0].loHz, in.guard[0].hiHz);
+        // A mező betűre a mérési eredményé
+        const auto zonesOf = [](const std::string& j) {
+            const size_t a = j.find("\"guard_zones\":[");
+            return a == std::string::npos ? std::string("nincs") : j.substr(a, j.find(']', a) - a);
+        };
+        CHECK(zonesOf(d) == zonesOf(r), "%s: a guard_zones ugyanaz, mint a mérési eredményben: %s", what, zonesOf(d).c_str());
         const auto c = jsonArr(d, "filter_left_dbs");
         double lo = 1e9, hi = -1e9;
         for (size_t i = 0; i < f.size(); ++i)

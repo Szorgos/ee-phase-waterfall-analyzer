@@ -4,10 +4,8 @@
  * @brief Részletes szobakorrekció: az egész sávban folyamatos korrekciós görbe, minimumfázisú impulzusválaszként.
  *
  * Nem valós idejű: munkaszálról hívandó (foglal, és több nagy FFT-t futtat), a hangszálhoz nem nyúl. A bemenet a
-both pontok (stored_point.hpp) másolata. A motorba még nincs
- * bekötve: egyelőre csak a tesztek hívják.
-„both” pontok (stored_point.hpp) másolata. A motorba még nincs
- * bekötve: egyelőre csak a tesztek hívják.
+ * megtartott impulzusválaszú, korrekció nélküli „both” pontok (stored_point.hpp) másolata. A híd elemző munkaszála
+ * hívja (analysis_request kind "detailed_correction", detailed_json.hpp).
  *
  * A számítás oldalanként:
  *  1. pontonként a megtartott IR 300 ms-os szelete (mint farinaDeconvolve), 1/48 oktávos sávok átlagos energiája,
