@@ -24,6 +24,7 @@
 #include <shlguid.h>
 #include <winhttp.h>
 #include <tlhelp32.h>
+#include "../common/plugin_reboot.hpp"
 #include "../common/win_download.hpp"
 #include "verified_fetch.hpp"
 #include "eqapo_source.hpp"
@@ -1176,6 +1177,23 @@ inline bool oldPluginStillLoaded(const std::wstring& pluginDir) {
     }
     CloseHandle(dir);
     return loaded;
+}
+
+/**
+ * A sikeres beépülés után: ha a régi plugin be van töltve, a hangszolgáltatás újraindítása. A varázsló a záró oldalán
+ * mondja meg, ha a gépet kell újraindítani; csendes módban nincs ablak, ezért ott jelzés marad, és a motor a következő
+ * indulásakor írja ki (plugin_reboot.hpp). Ha nincs (már) teendő, egy korábbi frissítés jelzése is törlődik.
+ * @return true, ha az új plugin csak a gép újraindítása után lép életbe.
+ */
+inline bool activatePlugin(const EqApoInfo& apo, bool pluginInUse, bool silent, Logger log,
+                           const audiosvc::Ops& ops = audiosvc::systemOps(), HKEY root = HKEY_LOCAL_MACHINE,
+                           const wchar_t* appKey = kAppKey) {
+    const bool needsReboot = pluginInUse && !restartAudioService(log, ops);
+    // A régi példányt már semmi nem tartja betöltve: a félretett fájlja is törölhető
+    if (pluginInUse && !needsReboot) oldPluginStillLoaded(joinPath(apo.installPath, L"VSTPlugins\\Aqulify"));
+    if (!needsReboot) ee_analyzer::win::setPluginReboot(false, root, appKey);
+    else if (silent) ee_analyzer::win::setPluginReboot(true, root, appKey);
+    return needsReboot;
 }
 
 /**

@@ -21,6 +21,7 @@
 #define _UNICODE
 #endif
 #include "../windows/installer/install_ops.hpp"
+#include "../windows/engine/tray.hpp"
 
 #include <winioctl.h>
 
@@ -1414,6 +1415,74 @@ int main() {
         }
         deleteTreeImpl(apo.installPath, Defer::Never);
         g_scheduled.clear();
+    }
+
+    // ---------------------------------------------------------------- csendes frissítés: a gépet újra kell indítani (K37)
+    std::printf("\n[K37] Csendes frissítés: jelzés a motornak, ha a hangszolgáltatás nem indult újra\n");
+    {
+        using namespace ee_analyzer;
+        const std::wstring app = L"Software\\Aqulify-teszt-k37-" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring flag = app + L"\\" + win::kPluginRebootSubkey;
+        auto cleanup = [&] { RegDeleteTreeW(HKEY_CURRENT_USER, app.c_str()); RegDeleteKeyW(HKEY_CURRENT_USER, app.c_str()); };
+        auto pending = [&] { return win::pluginRebootPending(HKEY_CURRENT_USER, app.c_str()); };
+        // Tartós alkulcs csak tartós kulcs alatt hozható létre: ebből látszik, hogy a kulcs illékony-e
+        auto addChild = [](const std::wstring& parent) {
+            HKEY k = nullptr;
+            const LONG r = RegCreateKeyExW(HKEY_CURRENT_USER, (parent + L"\\proba").c_str(), 0, nullptr, 0, KEY_QUERY_VALUE, nullptr, &k, nullptr);
+            if (r == ERROR_SUCCESS) RegCloseKey(k);
+            return r;
+        };
+        EqApoInfo apo;
+        apo.installed = true;
+        apo.installPath = joinPath(tmp, L"k37-apo");
+        std::wstring line;
+        auto log = [&](const std::wstring& l) { line = l; };
+        // A telepítő valódi döntése, a szolgáltatáskezelő utánzatával és a teszt saját kulcsával
+        auto activate = [&](bool inUse, bool silent, bool audioFails) {
+            FakeScm f = realtekPc();
+            if (audioFails) f.deps[0].second.stopError = ERROR_INVALID_SERVICE_CONTROL;
+            const bool r = activatePlugin(apo, inUse, silent, log, f.ops(), HKEY_CURRENT_USER, app.c_str());
+            if (!inUse && !f.calls.empty()) CHECK(false, "betöltött régi plugin nélkül a hangszolgáltatáshoz nem nyúl");
+            return r;
+        };
+        cleanup();
+        CHECK(!pending(), "alaphelyzet: nincs jelzés");
+        CHECK(!activate(true, true, false) && !pending(), "csendes frissítés, a hang újraindult: nincs teendő, nincs jelzés");
+        CHECK(activate(true, true, true) && pending(), "csendes frissítés, a hang nem indult újra: a motor megkapja a jelzést");
+        CHECK(addChild(flag) == ERROR_CHILD_MUST_BE_VOLATILE, "a jelzés illékony kulcs: a gép újraindításakor magától eltűnik");
+        CHECK(addChild(app) == ERROR_SUCCESS, "az Aqulify saját kulcsa közben tartós marad");
+        CHECK(activate(true, false, true) && pending(), "utána a varázslóval is sikertelen: a korábbi jelzés megmarad");
+        CHECK(!activate(true, true, false) && !pending(), "egy későbbi, sikeres frissítés törli a jelzést");
+        activate(true, true, true);
+        CHECK(!activate(false, true, true) && !pending(), "ha a régi plugin már nincs betöltve: a jelzés törlődik");
+        CHECK(activate(true, false, true) && !pending(), "varázsló: a záró oldal szól, jelzés nem marad");
+        activate(true, true, true);
+        regDeleteTree(HKEY_CURRENT_USER, app.c_str());
+        CHECK(!pending(), "az eltávolítás a jelzést is viszi");
+        CHECK(win::setPluginReboot(true, HKEY_CURRENT_USER, app.c_str()) && pending() && addChild(app) == ERROR_SUCCESS,
+              "hiányzó szülőkulcsnál is csak a jelzés illékony");
+        cleanup();
+
+        // A motor oldala: a tálca első elutasításai után is kijut az értesítés, és csak egyszer
+        int asked = 0;
+        win::PendingNotice notice(true);
+        for (int i = 0; i < 10; ++i) notice.tick([&] { return ++asked >= 4; });
+        CHECK(asked == 4, "az értesítés a tálca elfogadásáig ismétlődik, utána nem (%d kísérlet)", asked);
+        win::PendingNotice none(false);
+        none.tick([&] { ++asked; return true; });
+        CHECK(asked == 4, "jelzés nélkül nincs értesítés");
+        win::TrayApp tray{ win::TrayApp::Callbacks{} };
+        CHECK(tray.create(GetModuleHandleW(nullptr), L"AqulifyTesztK37Wnd", false) && !tray.balloon(L"Aqulify", L"-", NIIF_WARNING),
+              "tálcaikon nélkül a kísérlet sikertelennek számít (nem jelenik meg semmi)");
+        DestroyWindow(tray.hwnd());
+        size_t longest = 0;
+        const std::string lang = aq_i18n::code();
+        for (const char* code : aq_i18n::kLangCodes) {
+            aq_i18n::set(code);
+            longest = std::max(longest, aq_i18n::trw(aq_i18n::Msg::setup_donePluginReboot).size());
+        }
+        aq_i18n::set(lang);
+        CHECK(longest > 0 && longest < ARRAYSIZE(NOTIFYICONDATAW{}.szInfo), "a szöveg minden nyelven elfér az értesítésben (leghosszabb: %zu)", longest);
     }
 
     deleteTree(tmp);

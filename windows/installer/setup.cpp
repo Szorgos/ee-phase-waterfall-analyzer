@@ -242,11 +242,7 @@ public:
             res.apoOldPluginLeft = configUnsafe && eqApoPluginPresent(apo);
             if (!res.apoOldPluginLeft) regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
             // Frissítés: a régi plugin a hangszolgáltatás újraindításáig betöltve maradna (lásd restartAudioService)
-            if (res.apoIntegrated && pluginInUse) {
-                res.pluginNeedsReboot = !restartAudioService(log);
-                // A régi példányt már semmi nem tartja betöltve: a félretett fájlja is törölhető
-                if (!res.pluginNeedsReboot) oldPluginStillLoaded(joinPath(apo.installPath, L"VSTPlugins\\Aqulify"));
-            }
+            if (res.apoIntegrated) res.pluginNeedsReboot = activatePlugin(apo, pluginInUse, opt.silent, log);
         } else if (opt.integrateApo && apo.incomplete) {
             // Hiányos Equalizer APO: a plugin bemásolva sem szólna, ezért nem épülünk be, és ezt meg is mondjuk
             res.apoIncomplete = true;
