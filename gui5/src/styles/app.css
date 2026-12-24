@@ -2704,7 +2704,7 @@ textarea.aq-text-input {
 .aq-tools-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--gap-bento, 12px);
 }
 .aq-tools-grid > section {
   grid-column: span 2;
@@ -3141,4 +3141,74 @@ button.aq-res-step-btn:disabled {
   border: 1px solid var(--color-border);
   background: var(--color-surface-2);
   overflow: hidden;
+}
+
+/* ==========================================================================
+ * K1: Hangzás – a „Most szól / Hallod / Profil” sor a görbe kártyájának alsó sora (nem külön tömb a fejlécben);
+ * csúszkák – a hátralévő rész halk sáv (a terven sötét sáv; a gyári fehér csík sötét témán túl erős volt).
+ * ========================================================================== */
+.aq-sound-stage-card > .aq-sound-status {
+  margin-top: 10px;
+  border: 0;
+  border-top: var(--stroke) solid var(--card-edge, var(--border));
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.aq-sound-stage-card > .aq-sound-status .aq-sound-status-cell {
+  padding-block: 8px 0;
+  border-inline-end: 0;
+  background-color: transparent;
+}
+
+.aq-range {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+
+.aq-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--prog-track);
+}
+
+.aq-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 2px solid var(--card-bg);
+  border-radius: 50%;
+  background-color: var(--accent);
+}
+
+.aq-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--prog-track);
+}
+
+.aq-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--prog-fill);
+}
+
+.aq-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--card-bg);
+  border-radius: 50%;
+  background-color: var(--accent);
+}
+
+.aq-range:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.aq-range:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }

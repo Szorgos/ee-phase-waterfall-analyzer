@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { SoundStatusRow } from "./SoundStatusRow";
 import { Popover } from "@base-ui/react/popover";
 import {
   Activity,
@@ -438,8 +437,6 @@ export function ProfileToolbar() {
           />
         </div>
       </div>
-
-      <SoundStatusRow />
 
       {/* Zónaválasztó sáv (F-028, csak független zónák módban) */}
       {showZones && multiout && (
