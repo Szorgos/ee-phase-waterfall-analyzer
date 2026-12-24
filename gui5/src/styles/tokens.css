@@ -8,15 +8,26 @@
   --font-ui: "Inter Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, "JetBrains Mono", Consolas, monospace;
 
-  /* Betűméret-skála (DESIGN.md 4.2) */
+  /* Betűméret-skála (DESIGN.md 4.2; G3: egész pixelek, fél pixeles méret nincs).
+   * 10 apró címke · 11 másodlagos szöveg, kis gomb · 12 alapszöveg, gomb · 13 kiemelt sor · 14 szakaszcím ·
+   * 15 ablakcím · 18 nagy cím. */
+  --fs-2xs: 10px;
   --fs-xs: 11px;
   --fs-sm: 12px;
   --fs-base: 13px;
+  --fs-h: 14px;
   --fs-md: 15px;
   --fs-lg: 18px;
   --fs-xl: 24px;
   --lh-tight: 1.25;
   --lh-base: 1.45;
+  /* Levágó (overflow) feliratok sormagassága: ennél kisebbnél a lenyúló betűk (j, g) alja elvész */
+  --lh-clip: 1.35;
+  /* Térköz-lépcsők (G3): 4 szoros · 8 elemek között · 12 csoportok között · 16 kártyán belül */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
 
   /* A · Konzol geometria és ritmus (2.0: sm 4 / md 8 / vezérlő 10 / kártya 16 / borító 12 / pirula 999) */
   --r-sm: 4px;

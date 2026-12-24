@@ -6,6 +6,11 @@
   }
  },
  "Most szól – sor (inspektor)": {
+  "help-link-cover": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "btn-queue-shuffle": {
    "fajta": "kapcsolo",
    "uzenet": "queue_shuffle",

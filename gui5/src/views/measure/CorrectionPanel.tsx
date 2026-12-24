@@ -6,7 +6,6 @@ import { triggerTextDownload } from "@/dsp/presets";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import {
   activeRoomResult,
-  computeRoomAbMidbandDeltaDb,
   computeRoomPreampDb,
   ownEqBands,
   roomAnyOff,
@@ -116,7 +115,6 @@ export function CorrectionPanel({ t }: { t: T }) {
   const setRoomTargetPreset = useToolsStore((s) => s.setRoomTargetPreset);
   const updateRoomTune = useToolsStore((s) => s.updateRoomTune);
   const applyRoomCorrection = useToolsStore((s) => s.applyRoomCorrection);
-  const toggleRoomAbCompare = useToolsStore((s) => s.toggleRoomAbCompare);
   const undoRoomCorrection = useToolsStore((s) => s.undoRoomCorrection);
   const showToast = useSystemStore((s) => s.showToast);
   const openModal = useSystemStore((s) => s.openModal);
@@ -150,11 +148,6 @@ export function CorrectionPanel({ t }: { t: T }) {
   const phoneKey = phoneSeries ? phoneNoticeKey(result) : null;
   const allOff = filters.total > 0 && filters.on === 0;
   const computedPreampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
-  const abMidbandDelta = computeRoomAbMidbandDeltaDb(
-    activeRoomResult(result, room.appliedBandOff),
-    room.eqMode,
-    room.appliedPreampDb ?? computedPreampDb
-  );
 
   // Hangzást megőrző cél: a motor a mért görbéből készíti, ezért a mély/magas/töréspont csúszkának nincs hatása.
   // Kalibráció nélküli mérésnél ajánljuk, de magától soha nem kapcsol be. Visszatöltött mérésnél a hiányzó fájlnév nem
@@ -345,18 +338,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             <CheckCircle2 size={13} aria-hidden="true" />
             <span>{t("room.applyBtn")}</span>
           </button>
-          <button
-            type="button"
-            className={`aq-btn h-[30px] text-[12px] ${room.abOriginal ? "aq-btn-active" : ""}`}
-            disabled={!room.applied}
-            onClick={toggleRoomAbCompare}
-            aria-pressed={room.abOriginal}
-            data-testid="btn-room-ab"
-          >
-            <span className="truncate">
-              {t("room.abBtn")}: {room.abOriginal ? t("ab.original") : t("ab.processed")}
-            </span>
-          </button>
+          {/* G4-1b: az eredeti / korrigált váltás egy helyen van, az Eredmény oldalon a grafikonok alatt (RoomListenBar) */}
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
@@ -388,13 +370,6 @@ export function CorrectionPanel({ t }: { t: T }) {
                 ? t("rw.appliedCutOnly")
                 : t("rw.appliedWithPreamp", { preamp: (room.appliedPreampDb ?? 0).toFixed(1) })}
             </span>
-            {Math.abs(abMidbandDelta) >= 1.0 && (
-              <span className="text-[11px] text-ink-muted">
-                {abMidbandDelta < 0
-                  ? t("rw.abQuieterNotice", { db: Math.abs(abMidbandDelta).toFixed(1) })
-                  : t("rw.abLouderNotice", { db: Math.abs(abMidbandDelta).toFixed(1) })}
-              </span>
-            )}
           </div>
         )}
       </div>

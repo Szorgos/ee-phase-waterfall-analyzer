@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Disc3, Settings2, Sliders, Speaker, Waves } from "lucide-react";
+import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -125,6 +126,8 @@ function SettingsWorkspace() {
             );
           })}
         </div>
+
+        <HelpLink topic={`settings.${activeTab}`} short />
 
         {remoteReadOnly && (
           <span className="px-2 py-1 rounded-sm border border-warn/60 bg-warn/15 text-[11px] text-ink">

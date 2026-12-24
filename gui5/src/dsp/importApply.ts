@@ -22,6 +22,8 @@ import {
   rigFromIndexItem,
   type RigFilterKey,
 } from "@/dsp/rigMap";
+import { readRoomMeasurementSnapshot } from "@/dsp/eqTargetOverlay";
+import { roomMeasurementTarget } from "@/dsp/profileTarget";
 import { useAppStore } from "@/store/appStore";
 import { flushPendingPresetEdits, holdIrForProfile, lowBandsForProfile, useDspStore } from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
@@ -580,12 +582,16 @@ export async function importSingleIrPreset(file: File): Promise<{ ok: boolean; d
 /** Szobakorrekció eredményének mentése `"room"` profilként (F-067, L21206–21212) */
 export function saveCurrentRoomAsProfile(profileName: string): string {
   const dsp = useDspStore.getState();
+  // G3d pótlás: a korrekció célja ismert, a profil ezzel a szobai céllal indul (ha a „Cél” menüben megnevezhető)
+  const room = readRoomMeasurementSnapshot();
+  const target = room?.result ? roomMeasurementTarget(room) : null;
   const entry: PresetEntry = {
     kind: "room",
     bands: dsp.bands,
     preamp: dsp.preamp,
     eqMode: dsp.eqMode,
     ...lowBandsForProfile(dsp),
+    ...(target ? { target } : {}),
     ...(dsp.eqSplit ? { eqSplit: true, bandsR: dsp.bandsR } : {}),
     ...(dsp.modules.outstage && (dsp.outstage.delayL > 0 || dsp.outstage.delayR > 0)
       ? { delayLMs: dsp.outstage.delayL, delayRMs: dsp.outstage.delayR }

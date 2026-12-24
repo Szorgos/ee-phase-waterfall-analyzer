@@ -18,6 +18,8 @@
   "button[button]:Aktív profil átnevezése": {"fajta":"gomb","uzenet":null},
   "button[button]:Aktív profil törlése": {"fajta":"gomb","uzenet":null},
   "btn-preset-device": {"fajta":"gomb","uzenet":"set_auto_profile_config"},
+  "btn-quick-set-speaker": {"fajta":"gomb","uzenet":null},
+  "btn-quick-set-headphone": {"fajta":"gomb","uzenet":null},
   "button[button]:Export APO": {"fajta":"gomb","uzenet":null},
   "button[button]:Szobakorrekció": {"fajta":"gomb","uzenet":null}
  },
@@ -40,8 +42,10 @@
  "EQ fejléc": {
   "btn-eq-header-toggle": {"fajta":"kapcsolo","uzenet":"set_module_eq","mezo":"val"},
   "select-eq-mode": {"fajta":"lista","uzenet":"set_eq_mode","mezo":"val"},
-  "btn-eq-preamp-focus": {"fajta":"gomb","uzenet":null},
-  "btn-auto-preamp-header": {"fajta":"gomb","uzenet":"set_preamp"},
+  "btn-preamp-dec": {"fajta":"gomb","uzenet":"set_preamp"},
+  "btn-preamp-inc": {"fajta":"gomb","uzenet":"set_preamp"},
+  "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","megj":"A küldött érték a beírttól eltérhet: a 4.x túlvezérlés-védelme a preampot a görbecsúcs alá viszi (eq-preamp-skala, b490f66). Az értéket a preampGuard.test.ts ellenőrzi."},
+  "btn-auto-preamp": {"fajta":"gomb","uzenet":"set_preamp"},
   "select-decramp": {"fajta":"lista","uzenet":"set_decramp","mezo":"val"},
   "btn-toggle-eq-curve": {"fajta":"kapcsolo","uzenet":null},
   "btn-toggle-delay": {"fajta":"kapcsolo","uzenet":null},
@@ -53,6 +57,40 @@
   "btn-eq-target": {"fajta":"lenyito","uzenet":null},
   "select-eq-freq-range": {"fajta":"lista","uzenet":null},
   "btn-eq-band-labels": {"fajta":"kapcsolo","uzenet":null},
+  "btn-eq-band-table": {"fajta":"gomb","uzenet":null},
+  "tbl-l-0-type": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.0.type"},
+  "tbl-l-0-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.0.freq"},
+  "tbl-l-0-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.0.gain"},
+  "tbl-l-0-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.0.q"},
+  "tbl-l-1-type": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.1.type"},
+  "tbl-l-1-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.freq"},
+  "tbl-l-1-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.gain"},
+  "tbl-l-1-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.q"},
+  "tbl-l-2-type": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.2.type"},
+  "tbl-l-2-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.2.freq"},
+  "tbl-l-2-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.2.gain"},
+  "tbl-l-2-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.2.q"},
+  "tbl-l-3-type": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.3.type"},
+  "tbl-l-3-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.3.freq"},
+  "tbl-l-3-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.3.gain"},
+  "tbl-l-3-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.3.q"},
+  "tbl-l-4-type": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.4.type"},
+  "tbl-l-4-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.4.freq"},
+  "tbl-l-4-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.4.gain"},
+  "tbl-l-4-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.4.q"},
+  "tbl-l-5-type": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.5.type"},
+  "tbl-l-5-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.5.freq"},
+  "tbl-l-5-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.5.gain"},
+  "tbl-l-5-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.5.q"},
+  "btn-tbl-l-add": {"fajta":"gomb","uzenet":"set_eq"},
+  "tbl-l-0-del": {"fajta":"gomb","uzenet":"set_eq"},
+  "tbl-l-1-del": {"fajta":"gomb","uzenet":"set_eq"},
+  "tbl-l-2-del": {"fajta":"gomb","uzenet":"set_eq"},
+  "tbl-l-3-del": {"fajta":"gomb","uzenet":"set_eq"},
+  "tbl-l-4-del": {"fajta":"gomb","uzenet":"set_eq"},
+  "tbl-l-5-del": {"fajta":"gomb","uzenet":"set_eq"},
+  "btn-eq-more-menu": {"fajta":"gomb","uzenet":null},
+  "btn-eq-view-menu": {"fajta":"gomb","uzenet":null},
   "btn-eq-zoom-out": {"fajta":"gomb","uzenet":null},
   "slider-eq-zoom": {"fajta":"ertek","uzenet":null},
   "btn-eq-zoom-in": {"fajta":"gomb","uzenet":null},
@@ -125,6 +163,11 @@
   "slider-wf-fade": {"fajta":"ertek","uzenet":null}
  },
  "DSP-lánc": {
+  "help-link-stage.curve": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "btn-sound-quality-details": {"fajta":"gomb","uzenet":null},
   "lanc-sor:eq": {"fajta":"lenyito","uzenet":null},
   "lanc-kapcsolo:eq": {"fajta":"kapcsolo","uzenet":"set_module_eq","mezo":"val"},
@@ -152,8 +195,11 @@
   "lanc-kapcsolo:outputs": {"fajta":"kapcsolo","uzenet":"set_multiout","mezo":"enabled"}
  },
  "Modul – eq": {
-  "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","megj":"A küldött érték a beírttól eltérhet: a 4.x túlvezérlés-védelme a preampot a görbecsúcs alá viszi (eq-preamp-skala, b490f66). Az értéket a preampGuard.test.ts ellenőrzi."},
-  "btn-auto-preamp": {"fajta":"gomb","uzenet":"set_preamp"},
+  "help-link-module.eq": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "select-eq-band": {"fajta":"lista","uzenet":null},
   "btn-add-band": {"fajta":"gomb","uzenet":"set_eq"},
   "btn-reduce-bands": {"fajta":"gomb","uzenet":null},
@@ -163,9 +209,17 @@
   "eq-inspector-panel>select#1": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.1.slope"},
   "input-band-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.freq"},
   "input-band-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.gain"},
-  "input-band-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.q"}
+  "input-band-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.q"},
+  "slider-band-freq": {"fajta":"ertek","uzenet":"set_eq"},
+  "slider-band-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.gain"},
+  "slider-band-q": {"fajta":"ertek","uzenet":"set_eq"}
  },
  "Modul – convolver": {
+  "help-link-module.convolver": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "conv-ab-processed": {"fajta":"valaszto","uzenet":"set_conv_compare","mezo":"compare","ertek":0},
   "conv-ab-original": {"fajta":"valaszto","uzenet":"set_conv_compare","mezo":"compare","ertek":1},
   "input[file]:": {"fajta":"kihagy","uzenet":null,"megj":"fájlválasztó mező"},
@@ -186,6 +240,11 @@
   "input-conv-outgain": {"fajta":"ertek","uzenet":"set_convolver","mezo":"outputGain"}
  },
  "Modul – loudness": {
+  "help-link-module.loudness": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "loud-ab-processed": {"fajta":"valaszto","uzenet":"set_loudness_compare","mezo":"compare","ertek":0},
   "loud-ab-original": {"fajta":"valaszto","uzenet":"set_loudness_compare","mezo":"compare","ertek":1},
   "input-loud-volume~csuszka": {"fajta":"ertek","uzenet":"set_loudness","mezo":"volume"},
@@ -202,6 +261,11 @@
   "input-loud-outgain": {"fajta":"ertek","uzenet":"set_loudness","mezo":"outputGain"}
  },
  "Modul – magic": {
+  "help-link-module.magic": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "magic-ab-processed": {"fajta":"valaszto","uzenet":"set_magic","mezo":"compare","ertek":0},
   "magic-ab-original": {"fajta":"valaszto","uzenet":"set_magic","mezo":"compare","ertek":1},
   "input-magic-amount~csuszka": {"fajta":"ertek","uzenet":"set_magic","mezo":"amount"},
@@ -211,6 +275,11 @@
   "summary:Részletek / diagnosztika": {"fajta":"lenyito","uzenet":null}
  },
  "Modul – crossfeed": {
+  "help-link-module.crossfeed": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "btn-cf-preset-0": {"fajta":"kapcsolo","uzenet":"set_crossfeed","mezo":"preset","megj":"újra megnyomva visszaáll a korábbi értékekre (F1 javítása)"},
   "btn-cf-preset-1": {"fajta":"kapcsolo","uzenet":"set_crossfeed","mezo":"preset","megj":"újra megnyomva visszaáll a korábbi értékekre (F1 javítása)"},
   "btn-cf-preset-2": {"fajta":"kapcsolo","uzenet":"set_crossfeed","mezo":"preset","megj":"újra megnyomva visszaáll a korábbi értékekre (F1 javítása)"},
@@ -220,6 +289,11 @@
   "input-cf-feed": {"fajta":"ertek","uzenet":"set_crossfeed","mezo":"feed"}
  },
  "Modul – stereo": {
+  "help-link-module.stereo": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "st-ab-processed": {"fajta":"valaszto","uzenet":"set_stereo_compare","mezo":"compare","ertek":0},
   "st-ab-original": {"fajta":"valaszto","uzenet":"set_stereo_compare","mezo":"compare","ertek":1},
   "summary:Csatornamód (Mode)": {"fajta":"lenyito","uzenet":null},
@@ -262,6 +336,11 @@
   "input-st-outgain": {"fajta":"ertek","uzenet":"set_stereo","mezo":"outputGain"}
  },
  "Modul – bass": {
+  "help-link-module.bass": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "bass-ab-processed": {"fajta":"valaszto","uzenet":"set_bass_compare","mezo":"compare","ertek":0},
   "bass-ab-original": {"fajta":"valaszto","uzenet":"set_bass_compare","mezo":"compare","ertek":1},
   "input-bass-amount~csuszka": {"fajta":"ertek","uzenet":"set_bass","mezo":"amount"},
@@ -282,6 +361,11 @@
   "input-bass-outgain": {"fajta":"ertek","uzenet":"set_bass","mezo":"outputGain"}
  },
  "Modul – mono": {
+  "help-link-module.mono": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "mono-ab-processed": {"fajta":"valaszto","uzenet":"set_mono_compare","mezo":"compare","ertek":0},
   "mono-ab-original": {"fajta":"valaszto","uzenet":"set_mono_compare","mezo":"compare","ertek":1},
   "select-mono-subsonic": {"fajta":"lista","uzenet":"set_mono","mezo":"subsonic"},
@@ -298,12 +382,22 @@
   "input-mono-freq": {"fajta":"ertek","uzenet":"set_mono","mezo":"freq"}
  },
  "Modul – autogain": {
+  "help-link-module.autogain": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "input-agc-target~csuszka": {"fajta":"ertek","uzenet":"set_autogain","mezo":"target"},
   "input-agc-target": {"fajta":"ertek","uzenet":"set_autogain","mezo":"target"},
   "input-agc-maxgain~csuszka": {"fajta":"ertek","uzenet":"set_autogain","mezo":"maxGain"},
   "input-agc-maxgain": {"fajta":"ertek","uzenet":"set_autogain","mezo":"maxGain"}
  },
  "Modul – limiter": {
+  "help-link-module.limiter": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "summary:Küszöb": {"fajta":"lenyito","uzenet":null},
   "input-lim-threshold~csuszka": {"fajta":"ertek","uzenet":"set_limiter","mezo":"threshold"},
   "input-lim-threshold": {"fajta":"ertek","uzenet":"set_limiter","mezo":"threshold"},
@@ -336,6 +430,11 @@
   "input-lim-alr-smooth": {"fajta":"ertek","uzenet":"set_limiter","mezo":"alrKneeSmooth"}
  },
  "Modul – outstage": {
+  "help-link-module.outstage": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "summary:Bal csatorna": {"fajta":"lenyito","uzenet":null},
   "input-os-delay-l~csuszka": {"fajta":"ertek","uzenet":"set_outstage","mezo":"delayL"},
   "input-os-delay-l": {"fajta":"ertek","uzenet":"set_outstage","mezo":"delayL"},
@@ -353,6 +452,11 @@
   "select-os-bits": {"fajta":"lista","uzenet":"set_outstage","mezo":"bits"}
  },
  "Modul – outputs": {
+  "help-link-module.outputs": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "btn-mo-mode-zones": {"fajta":"valaszto","uzenet":"set_multiout","mezo":"mode","ertek":"zones"},
   "btn-mo-mode-xover": {"fajta":"valaszto","uzenet":"set_multiout","mezo":"mode","ertek":"crossover"},
   "select-mo-count": {"fajta":"lista","uzenet":"set_multiout"},

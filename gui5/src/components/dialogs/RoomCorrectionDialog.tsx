@@ -36,6 +36,7 @@ import {
 } from "@/store/toolsStore";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { HelpLink } from "@/help/HelpLink";
 import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
 import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import { HumResultInfo, micRawText } from "@/components/dialogs/MicHumInfo";
@@ -299,7 +300,7 @@ export function RoomCorrectionDialog() {
       loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing, raw.filters_off);
       // F3: a betöltött mérés a Mérés nézet Frekvenciamenet nézetében látszik (a korrekció ott állítható)
       closeModal();
-      openMeasureView("response");
+      openMeasureView("response", undefined, "result");
     } catch {
       showToast(t("rw.invalidSession"), "error");
     }
@@ -308,7 +309,7 @@ export function RoomCorrectionDialog() {
   const viewResult = () => {
     const done = room.measureDone;
     closeModal();
-    openMeasureView("response", done?.pointId);
+    openMeasureView("response", done?.pointId, "result");
   };
 
   const micUnavailable =
@@ -475,7 +476,7 @@ export function RoomCorrectionDialog() {
   };
   const viewVerifyResult = () => {
     closeModal();
-    openMeasureView("response");
+    openMeasureView("response", undefined, "result");
   };
 
   const done = !verifyMode && room.measureDone && !room.sweepRunning ? room.measureDone : null;
@@ -664,6 +665,8 @@ export function RoomCorrectionDialog() {
                     </span>
                   </div>
                 )}
+
+                <HelpLink topic="tool.microphone" textKey="help.micLink" />
 
                 {/* K2: telefonos mérőmikrofonok (caps „remote_mic” vagy telefonos bemenet az eszközlistában) */}
                 <RemoteMicList />

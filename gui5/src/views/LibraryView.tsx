@@ -8,6 +8,7 @@ import {
   Radio,
   RefreshCw,
 } from "lucide-react";
+import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type LibrarySubTab } from "@/store/playerStore";
@@ -64,6 +65,7 @@ function LibraryToolbar() {
 
       {/* Statisztika, bejárás jelző, hibajelvény, Zenei mappák gomb */}
       <div className="flex items-center gap-2.5 text-[12px]">
+        <HelpLink topic={`library.${libTab}`} short />
         {libraryInfo.scanning ? (
           <span className="flex items-center gap-1.5 font-mono text-[11px] text-accent">
             <RefreshCw size={12} className="animate-spin" aria-hidden="true" />

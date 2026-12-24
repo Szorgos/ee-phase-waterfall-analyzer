@@ -142,7 +142,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                 title={`${pl.name}${typeof pl.count === "number" ? ` (${pl.count})` : ""}`}
                 data-testid={`btn-queue-playlist-${pl.id}`}
               >
-                <span className="truncate">{pl.name}</span>
+                {/* Az .aq-btn sormagassága 1: a levágó (overflow) dobozban enélkül a lenyúló betűk (j, g) alja elveszne */}
+                <span className="truncate leading-[1.35]">{pl.name}</span>
               </button>
             ))}
           </div>
@@ -183,7 +184,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                   <div className="min-w-0 flex-1 e2-queue-meta">
                     <div className="truncate font-medium leading-tight">{item.title}</div>
                     {item.artist && (
-                      <div className="truncate text-[11px] text-ink-muted leading-tight">
+                      <div className="truncate text-[11px] text-ink-muted leading-[1.35]">
                         {item.artist}
                       </div>
                     )}

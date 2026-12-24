@@ -29,7 +29,9 @@ import {
 } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
-import { useMeasureStore } from "@/views/measure/measureStore";
+import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
+import { ResultPage } from "@/views/measure/ResultPage";
+import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
@@ -682,7 +684,7 @@ function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
  * szabad helyen (jelmagyarázattal és kurzorértékkel), alatta az állapotsor („Számolás…”, „Kész · frissítve hh:mm”,
  * hiba „Újra” gombbal). Az elemzéseket a felület magától kéri (egyszerre egyet).
  */
-export function MeasureStage() {
+function AnalysisStage() {
   const t = useT();
   const model = useMeasureModel();
   useAutoAnalysis(model);
@@ -856,6 +858,43 @@ export function MeasureStage() {
       )}
 
       {phone && <SheetButton model={model} t={t} />}
+    </div>
+  );
+}
+
+/**
+ * G4-1: a Mérés színpada három oldallal. „Eredmény”: lépéssor, Előtte / Utána, meghallgatás, javaslat. „Elemzés”: a
+ * meglévő elemző nézetek, változatlanul. „Szobarajz”: a szoba rajza a számított mélyhang-görbével.
+ */
+export function MeasureStage() {
+  const t = useT();
+  const page = useMeasureStore((s) => s.page);
+  const setPage = useMeasureStore((s) => s.setPage);
+  const phone = useMediaQuery(PHONE_QUERY);
+  return (
+    <div className="flex flex-col h-full min-h-0 gap-2" data-testid="meas-pages" data-page={page}>
+      <div className="aq-seg self-start shrink-0" role="group" aria-label={t("meas.page.label")}>
+        {MEASURE_PAGES.map((p) => (
+          <button
+            key={p}
+            type="button"
+            aria-pressed={page === p}
+            onClick={() => setPage(p)}
+            data-testid={`btn-meas-page-${p}`}
+          >
+            {t(`meas.page.${p}`)}
+          </button>
+        ))}
+      </div>
+      {page === "analysis" ? (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <AnalysisStage />
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-auto" data-testid={`meas-page-${page}`}>
+          {page === "result" ? <ResultPage t={t} wheelZoom={phone ? "ctrl" : "plain"} /> : <RoomPlanPage t={t} />}
+        </div>
+      )}
     </div>
   );
 }

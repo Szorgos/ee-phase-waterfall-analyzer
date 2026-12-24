@@ -86,7 +86,8 @@ function renderNode(node: ReactNode): void {
 }
 
 function byTestId<T extends HTMLElement = HTMLElement>(id: string): T {
-  const el = container.querySelector<T>(`[data-testid="${id}"]`);
+  // a fejléc két menüjének tartalma a dokumentum törzsébe kerül (Popover), ezért ott is keresünk
+  const el = container.querySelector<T>(`[data-testid="${id}"]`) ?? document.querySelector<T>(`[data-testid="${id}"]`);
   if (!el) throw new Error(`Nem található elem: data-testid="${id}"`);
   return el;
 }

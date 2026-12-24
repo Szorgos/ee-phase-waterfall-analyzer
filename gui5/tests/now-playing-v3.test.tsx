@@ -172,22 +172,32 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     expect(q("cover-ab-original")).toBeNull();
     expect(q("cover-open-console")).toBeNull();
 
-    // DSP-kártya alapból összecsukva: 4 kapcsoló (EQ, Convolver, Mono, Limiter), jelút elrejtve
+    // G1: a borító mellett nagy betűvel a cím (a lejátszósáv ebben a nézetben nem ismétli meg)
+    expect(q("np-title")?.textContent).toBe(usePlayerStore.getState().media.title);
+
+    // DSP-sáv alapból összecsukva: egysoros jelút felirattal, kapcsoló nem látszik (halk, elrejthető), részletek elrejtve
     expect(q("cover-quick-card")).not.toBeNull();
     expect(q("cover-quick-card")!.getAttribute("data-open")).toBe("false");
     expect(q("btn-np-dsp-toggle")!.getAttribute("aria-expanded")).toBe("false");
+    expect(q("btn-np-dsp-toggle")!.textContent).toBe("Kinyitás");
     expect(q("signal-path-card")).toBeNull();
-    for (const m of CORE_DSP_MODULES) expect(q(`cover-quick-mod-${m.id}`)).not.toBeNull();
-    for (const m of EXTRA_DSP_MODULES) expect(q(`cover-quick-mod-${m.id}`)).toBeNull();
+    expect(q("np-path-line")).not.toBeNull();
+    expect(q("np-dsp-state-badge")).not.toBeNull();
+    for (const m of [...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES]) expect(q(`cover-quick-mod-${m.id}`), m.id).toBeNull();
 
     // Kinyitás: aria-expanded="true", aqulify_np_dsp_open="1", beágyazott signal-path-card + mind a 8 kapcsoló
     await act(async () => (q("btn-np-dsp-toggle") as HTMLButtonElement).click());
     expect(q("btn-np-dsp-toggle")!.getAttribute("aria-expanded")).toBe("true");
+    // a gomb látható felirata a tényleges művelet (nyitva: Elrejtés), a „DSP” csak a képernyőolvasós névben van
+    expect(q("btn-np-dsp-toggle")!.textContent).toBe("Elrejtés");
+    expect(q("btn-np-dsp-toggle")!.getAttribute("aria-label")).toBe("DSP – Elrejtés");
     expect(localStorage.getItem(STORAGE_NP_DSP_OPEN)).toBe("1");
     expect(q("signal-path-card")).not.toBeNull();
     for (const m of [...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES]) {
       expect(q(`cover-quick-mod-${m.id}`), m.id).not.toBeNull();
     }
+    // nyitva a részletes jelút-kártya mutatja a jelutat: az egysoros változat nem ismétli meg
+    expect(q("np-path-line")).toBeNull();
 
     // Újramountolásnál visszaolvassa a mentett nyitott állapotot
     await act(async () => root.unmount());
@@ -211,12 +221,18 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
       expect(q(id), id).not.toBeNull();
     }
 
+    // G1: amíg szól valami, a Most szól nézetben a lejátszósáv nem ismétli a borítót, a címet, a formátumot és az
+    // előadót (a színpadon vannak nagyban); szám nélkül visszakerülnek (a „Folytatás a sorból” ott van)
+    for (const id of ["player-art-btn", "player-title", "player-fmt-badge", "player-subtitle"]) {
+      expect(q(id), id).toBeNull();
+    }
+    await act(async () => {
+      usePlayerStore.setState((s) => ({ media: { ...s.media, available: false, title: "" } }));
+    });
+    for (const id of ["player-art-btn", "player-title", "player-subtitle"]) expect(q(id), id).not.toBeNull();
+
     // Lejátszósáv testid-paritás (3.2)
     for (const id of [
-      "player-art-btn",
-      "player-title",
-      "player-fmt-badge",
-      "player-subtitle",
       "player-shuffle",
       "player-prev",
       "player-play",
@@ -271,16 +287,25 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     localStorage.setItem(STORAGE_NP_DSP_OPEN, "1");
     await renderNowPlaying();
 
-    const checkSync = (expectedKind: string) => {
-      const dspBadge = host.querySelector<HTMLElement>('[data-testid="np-dsp-state-badge"]')!;
-      const sigBadge = host.querySelector<HTMLElement>('[data-testid="signal-path-badge"]')!;
-      expect(dspBadge.getAttribute("data-signal-kind")).toBe(expectedKind);
+    // G1: nyitva a jelút-kártya jelvénye, csukva a sáv jelvénye látszik (egyszerre csak az egyik): a kettő
+    // ugyanabból a számításból jön, ezért mindkét állapotban ugyanazt kell mutatnia
+    const el = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const toggle = () => act(async () => el("btn-np-dsp-toggle")!.click());
+    const checkSync = async (expectedKind: string) => {
+      const sigBadge = el("signal-path-badge")!;
+      expect(el("np-dsp-state-badge")).toBeNull();
       expect(sigBadge.getAttribute("data-signal-kind")).toBe(expectedKind);
-      expect(dspBadge.textContent).toBe(sigBadge.textContent);
+      const sigText = sigBadge.textContent;
+      await toggle();
+      const dspBadge = el("np-dsp-state-badge")!;
+      expect(el("signal-path-badge")).toBeNull();
+      expect(dspBadge.getAttribute("data-signal-kind")).toBe(expectedKind);
+      expect(dspBadge.textContent).toBe(sigText);
+      await toggle();
     };
 
     // 1. Helyi bitpontos
-    checkSync("bitperfect");
+    await checkSync("bitperfect");
 
     // 2. Streamelt hang, még akkor is ha path.transparent === true → SOHA nem bitpontos!
     await act(async () => {
@@ -288,14 +313,14 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
         target: { kind: "dlna", id: "tv1", name: "Nappali TV", status: "playing", fixedVolume: false, volume: 0.5, muted: false } as never,
       });
     });
-    checkSync("live");
+    await checkSync("live");
     expect(host.querySelector('[data-testid="cover-streamer-note"]')).not.toBeNull();
 
     // 3. Offline
     await act(async () => {
       useAppStore.setState({ connectionPhase: "disconnected" });
     });
-    checkSync("offline");
+    await checkSync("offline");
   });
 
   it("1d két maradéka: nincs „5.0 β” jelvény, a valódi motorverzió a jelvény title-jében van, és a teljes gépnév title-ben németül is", async () => {
@@ -331,16 +356,18 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     expect(beforeSupports).toMatch(/\.aq-np-cover-card[\s\S]*--np-cover-w:\s*clamp\(/);
     expect(beforeSupports).toMatch(/:root\[data-dock="bottom"\][\s\S]*\.aq-np-cover-card[\s\S]*--np-cover-w:\s*clamp\(/);
 
-    // Modern ág: 2D container-type: size + auto 1fr bento
+    // Modern ág: 2D container-type: size; G1: egy kártya, fent a borító és a cím (a maradék hely), alul a DSP-sáv
     const afterSupports = cssNoComments.slice(supportsIdx);
     expect(afterSupports).toMatch(/container-type:\s*size/);
-    expect(afterSupports).toMatch(/grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)/);
+    expect(beforeSupports).toMatch(/\.aq-np-bento\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto/);
 
-    // 5.2.1: a DSP-kártya a tartalmához igazodik (nem nyúlik a teljes színpadmagasságra, a csempék nem tolódnak le az aljára)
+    // A DSP-sáv a tartalmához igazodik (nem nyúlik a teljes színpadmagasságra), és magasságkorlátja van
     const dspCardBlocks = [...cssNoComments.matchAll(/\.aq-np-dsp-card\s*\{[^}]*\}/g)].map((m) => m[0]);
     expect(dspCardBlocks.length).toBeGreaterThan(0);
     for (const block of dspCardBlocks) expect(block).not.toMatch(/align-self:\s*stretch/);
-    expect(afterSupports).toMatch(/\.aq-np-dsp-card\s*\{[^}]*align-self:\s*start/);
+    expect(dspCardBlocks.some((b) => /max-height:/.test(b))).toBe(true);
+    // G1: a kapcsolók halkak: nincs kitöltött (színátmenetes) bekapcsolt állapot
+    expect(cssNoComments).not.toMatch(/\.aq-np-tile\[aria-pressed="true"\]\s*\{[^}]*(gradient|background)/);
     expect(cssNoComments).toMatch(/\.aq-np-dsp-mods\s*\{[^}]*\}/);
     expect(cssNoComments.match(/\.aq-np-dsp-mods\s*\{[^}]*\}/)![0]).not.toMatch(/margin-top:\s*auto/);
 

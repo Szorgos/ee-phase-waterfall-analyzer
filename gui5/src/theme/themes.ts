@@ -197,11 +197,12 @@ export function switchThemeWithTransition(apply: () => void, from?: HTMLElement 
   return true;
 }
 
+/** A lapos gomb az alap (G3b); a fém csak annál marad, aki kifejezetten azt választotta és elmentette. */
 export function readStoredButtonStyle(): ButtonStyle {
   try {
-    return localStorage.getItem(STORAGE_BTN) === "flat" ? "flat" : "metal";
+    return localStorage.getItem(STORAGE_BTN) === "metal" ? "metal" : "flat";
   } catch {
-    return "metal";
+    return "flat";
   }
 }
 

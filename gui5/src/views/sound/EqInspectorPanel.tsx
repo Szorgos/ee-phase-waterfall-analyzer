@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Scissors, ShieldAlert, Trash2 } from "lucide-react";
+import { Plus, Scissors, Trash2 } from "lucide-react";
 import { NumberField } from "@/components/NumberField";
 import { useModuleTitleRowHidden } from "@/components/ParamControls";
 import { PromptDialog } from "@/components/PromptDialog";
@@ -12,9 +12,18 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
-import { useSystemStore } from "@/store/systemStore";
-import { useAutoPreamp } from "./useAutoPreamp";
+import { useDspStore } from "@/store/dspStore";
+import { deleteSelectedBandWithUndo } from "./deleteBandWithUndo";
+import { PreampControl } from "./PreampControl";
+
+/** A sávcsúszkák logaritmikus határai (a számmezők határaival azonos tartomány). */
+const FREQ_LOG_MIN = 1; // 10 Hz
+const FREQ_LOG_MAX = Math.log10(24000);
+const Q_LOG_MIN = Math.log10(0.05);
+const Q_LOG_MAX = 2; // 100
+
+/** A mezőfelirat a záró kettőspont nélkül (a csúszka képernyőolvasós nevéhez). */
+const plainName = (label: string) => label.replace(/[:：]\s*$/, "").trim();
 
 function fmtHz(f: number): string {
   return f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`;
@@ -22,7 +31,7 @@ function fmtHz(f: number): string {
 
 /**
  * Equalizer paraméterpanel az inspektorban (F-032, F-033).
- * - Preamp + állapotjelvény + Auto Preamp
+ * - Preamp (csak ha az EQ-fejléc nincs a színpadon; lásd PreampControl)
  * - Sávválasztó, + Új Sáv, Sávcsökkentő (PromptDialog), Törlés (AlertDialog)
  * - 7 sávparaméter (jobbra igazított tabular-nums monospace mezők)
  */
@@ -33,8 +42,6 @@ export function EqInspectorPanel() {
 
   const hasEngineState = useDspStore((s) => s.hasEngineState);
   const eqOn = useDspStore((s) => s.modules.eq);
-  const preamp = useDspStore((s) => s.preamp);
-  const preampOrigin = useDspStore((s) => s.preampOrigin);
   const eqSplit = useDspStore((s) => s.eqSplit);
   const eqActiveChannel = useDspStore((s) => s.eqActiveChannel);
   const bands = useDspStore((s) => s.bands);
@@ -42,24 +49,14 @@ export function EqInspectorPanel() {
   const selectedBandIndex = useDspStore((s) => s.selectedBandIndex);
 
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
-  const setPreamp = useDspStore((s) => s.setPreamp);
   const setSelectedBandIndex = useDspStore((s) => s.setSelectedBandIndex);
   const updateActiveBands = useDspStore((s) => s.updateActiveBands);
   const addEqBand = useDspStore((s) => s.addEqBand);
-  const deleteSelectedBand = useDspStore((s) => s.deleteSelectedBand);
-  const restoreDeletedBand = useDspStore((s) => s.restoreDeletedBand);
   const reduceEqBands = useDspStore((s) => s.reduceEqBands);
-  const showToast = useSystemStore((s) => s.showToast);
 
   const titleRowHidden = useModuleTitleRowHidden();
   const [reduceDialogOpen, setReduceDialogOpen] = useState(false);
   const [reduceMsg, setReduceMsg] = useState<string | null>(null);
-  const [preampDraft, setPreampDraft] = useState<string | null>(null);
-  const commitPreamp = (raw: string) => {
-    setPreampDraft(null);
-    const v = parseFloat(raw);
-    if (Number.isFinite(v)) setPreamp(v, "manual");
-  };
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const activeBands = eqSplit && eqActiveChannel === "R" ? bandsR : bands;
@@ -67,16 +64,9 @@ export function EqInspectorPanel() {
   // Sáv- vagy csatornaváltáskor új példány indul, hogy az előző sáv gépelt piszkozata ne maradjon a mezőben
   const bandFieldKey = `${eqSplit ? eqActiveChannel : "S"}-${selectedBandIndex}`;
 
-  const autoInfo = useAutoPreamp();
 
-  const preampBadgeText =
-    preampOrigin === "clean"
-      ? t("preamp.clean")
-      : preampOrigin === "auto"
-        ? t("preamp.auto", { v: preamp.toFixed(1) })
-        : preampOrigin === "profile"
-          ? t("preamp.profile", { v: preamp.toFixed(1) })
-          : t("preamp.manual", { v: preamp.toFixed(1) });
+  const stageMode = useDspStore((s) => s.stageMode);
+  const headerOnStage = stageMode !== "waterfall" && stageMode !== "analog";
 
   const patchBand = (patch: Partial<NonNullable<typeof band>>, immediate = false) => {
     if (selectedBandIndex < 0) return;
@@ -107,63 +97,8 @@ export function EqInspectorPanel() {
       </div>
       )}
 
-      {/* Preamp (F-032) */}
-      <div className="rounded-[var(--r-ctl)] border border-border bg-surface-2 p-2.5 flex flex-col gap-2 e2-eq-preamp">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor="ui5-preamp" className="text-[12px] text-ink-muted font-medium">
-            {t("eq.preamp")}
-          </label>
-          <div className="flex items-center gap-1.5">
-            <input
-              id="ui5-preamp"
-              type="number"
-              min={-36}
-              max={12}
-              step={0.1}
-              value={preampDraft ?? preamp}
-              onChange={(e) => {
-                // A léptető nyilak (nincs inputType) azonnal hatnak; a gépelt érték Enterre vagy a mező elhagyásakor
-                // kerül a motorba, különben a túlvezérlés elleni védelem a félig beírt értéket (pl. „-1”) írná felül
-                const typed = Boolean((e.nativeEvent as InputEvent).inputType);
-                if (typed) setPreampDraft(e.target.value);
-                else commitPreamp(e.target.value);
-              }}
-              onBlur={() => preampDraft !== null && commitPreamp(preampDraft)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && preampDraft !== null) commitPreamp(preampDraft);
-                if (e.key === "Escape") setPreampDraft(null);
-              }}
-              className="aq-num-input w-[76px]"
-              data-testid="input-preamp"
-            />
-            <span className="text-[11px] font-mono text-ink-subtle">dB</span>
-          </div>
-        </div>
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[11px] font-mono text-ink-muted tabular-nums" title={t("preamp.badgeTitle")}>
-            {preampBadgeText}
-          </span>
-          <button
-            type="button"
-            className="aq-btn"
-            title={
-              eqOn && autoInfo.peakDb > 0
-                ? t("preamp.autoBtnTip", {
-                    peak: autoInfo.peakDb.toFixed(1),
-                    rec: Math.abs(autoInfo.recommendedPreamp).toFixed(1),
-                  })
-                : t("preamp.autoBtnTitle")
-            }
-            onClick={() => setPreamp(autoInfo.recommendedPreamp, "auto")}
-            data-testid="btn-auto-preamp"
-          >
-            {eqOn && autoInfo.peakDb + preamp > 0.1 && (
-              <ShieldAlert size={13} className="text-warn" aria-hidden="true" data-testid="auto-preamp-clip-warn" />
-            )}
-            <span>{t("preamp.autoBtn", { v: autoInfo.recommendedPreamp.toFixed(1) })}</span>
-          </button>
-        </div>
-      </div>
+      {/* Preamp: ha az EQ-fejléc látszik a színpadon, ott van; különben (vízesés, analóg) itt, hogy elérhető maradjon */}
+      {!headerOnStage && <PreampControl className="e2-eq-preamp" />}
 
       {/* Sávválasztó + műveletek (F-032) */}
       <div className="flex flex-col gap-2 e2-eq-band-bar">
@@ -221,29 +156,7 @@ export function EqInspectorPanel() {
             disabled={offline || !band}
             aria-disabled={offline || !band || undefined}
             title={activeBands.length === 1 ? t("band.deleteLast") : t("band.deleteTitle")}
-            onClick={() => {
-              const undo = deleteSelectedBand();
-              if (undo) {
-                showToast(
-                  t("band.deletedUndo", {
-                    n: undo.deletedIndex + 1,
-                    freq: fmtHz(undo.deletedBand.freq),
-                  }),
-                  "info",
-                  6500,
-                  {
-                    label: t("ui5.undo"),
-                    onClick: () => {
-                      const res = restoreDeletedBand(undo);
-                      if (res === "full") {
-                        showToast(t("band.max", { n: 32 }), "warn", 4000);
-                      }
-                    },
-                  },
-                  EQ_BAND_UNDO_TOAST_TAG
-                );
-              }
-            }}
+            onClick={deleteSelectedBandWithUndo}
             data-testid="btn-delete-band"
           >
             <Trash2 size={13} aria-hidden="true" />
@@ -350,6 +263,18 @@ export function EqInspectorPanel() {
             data-testid="input-band-freq"
           />
           <span className="font-mono text-[11px] text-ink-subtle">Hz</span>
+          {/* Csúszka a számmező alatt (G3b): a frekvencia logaritmikus, 10 Hz – 24 kHz */}
+          <input
+            type="range"
+            className="aq-range col-span-3 e2-eq-band-slider"
+            min={FREQ_LOG_MIN}
+            max={FREQ_LOG_MAX}
+            step={0.001}
+            value={Math.log10(Math.min(24000, Math.max(10, band.freq)))}
+            onChange={(e) => patchBand({ freq: Math.round(10 ** Number(e.target.value)) })}
+            aria-label={t("band.sliderHint", { name: plainName(t("band.freq")) })}
+            data-testid="slider-band-freq"
+          />
 
           {bandHasGain(band.type) && (
             <>
@@ -368,6 +293,17 @@ export function EqInspectorPanel() {
                 data-testid="input-band-gain"
               />
               <span className="font-mono text-[11px] text-ink-subtle">dB</span>
+              <input
+                type="range"
+                className="aq-range col-span-3 e2-eq-band-slider"
+                min={-36}
+                max={36}
+                step={0.1}
+                value={band.gain}
+                onChange={(e) => patchBand({ gain: Number(e.target.value) })}
+                aria-label={t("band.sliderHint", { name: plainName(t("band.gain")) })}
+                data-testid="slider-band-gain"
+              />
             </>
           )}
 
@@ -386,6 +322,18 @@ export function EqInspectorPanel() {
             data-testid="input-band-q"
           />
           <span />
+          {/* A Q csúszkája is logaritmikus (0,05 – 100), hogy a szokásos 0,5 – 5 tartomány jól állítható legyen */}
+          <input
+            type="range"
+            className="aq-range col-span-3 e2-eq-band-slider"
+            min={Q_LOG_MIN}
+            max={Q_LOG_MAX}
+            step={0.005}
+            value={Math.log10(Math.min(100, Math.max(0.05, band.q)))}
+            onChange={(e) => patchBand({ q: Number((10 ** Number(e.target.value)).toFixed(2)) })}
+            aria-label={t("band.sliderHint", { name: "Q" })}
+            data-testid="slider-band-q"
+          />
 
           {bandHasWidth(band.type, band.mode) && (
             <>

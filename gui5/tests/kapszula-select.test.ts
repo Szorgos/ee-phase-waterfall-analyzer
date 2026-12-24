@@ -101,7 +101,7 @@ describe("őrteszt: az .aq-select saját rajzolású, középre rajzolt szövegg
     // a kis EQ-választó és az alsó részletpanel ténylegesen a változón át kisebb
     const small = selRules.find((r) => r.selector === ".aq-select.aq-eq-ctl-sm");
     expect(small, "hiányzik az `.aq-select.aq-eq-ctl-sm` szabály").toBeDefined();
-    expect(decl(small!.body, "--aq-select-h")).toBe("25px");
+    expect(decl(small!.body, "--aq-select-h")).toBe("24px");
     const bottom = selRules.find((r) => /data-dock="bottom"/.test(r.selector));
     expect(bottom, "hiányzik az alsó dokk .aq-select szabálya").toBeDefined();
     expect(decl(bottom!.body, "--aq-select-h")).toBe("26px");

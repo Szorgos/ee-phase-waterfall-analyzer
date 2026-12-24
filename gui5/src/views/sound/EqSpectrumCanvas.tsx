@@ -21,6 +21,7 @@ import {
   EQ_BAND_PALETTE,
   EQ_BAND_UNDO_TOAST_TAG,
   liveEqMode,
+  liveFilterResponse,
   useDspStore,
 } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -115,6 +116,17 @@ export function EqSpectrumCanvas({
   const targetTilt = useTargetOverlayStore((s) => s.tiltDbPerOct);
   const ownHeadphone = useTargetOverlayStore((s) => s.ownHeadphone);
   const ownHpCurve = useTargetOverlayStore((s) => s.ownHpCurve);
+  // G3e: Convolver mellett a várható görbe a betöltött szűrő számított nagyságmenetével készül
+  const convOn = useDspStore((s) => s.modules.convolver);
+  const irMeta = useDspStore((s) => s.ir);
+  const irCurve = useDspStore((s) => s.irCurve);
+  const irCurveStale = useDspStore((s) => s.irCurveStale);
+  const irCurveOutdated = useDspStore((s) => s.irCurveOutdated);
+  const filterSide = eqSplit ? eqActiveChannel : "both";
+  const filterIr = useMemo(
+    () => liveFilterResponse(convOn, irMeta, irCurve, filterSide),
+    [convOn, irMeta, irCurve, filterSide]
+  );
   const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
   const remoteCurves = useTargetOverlayStore((s) => s.remoteCurves);
   const loadOwnHeadphoneMeasurement = useTargetOverlayStore((s) => s.loadOwnHeadphoneMeasurement);
@@ -151,8 +163,10 @@ export function EqSpectrumCanvas({
       eqActiveChannel,
       eqEnabled: eqOn,
       sampleRate,
+      filterResponse: filterIr,
     });
   }, [
+    filterIr,
     targetSlots,
     targetActiveSlot,
     targetTolerance,
@@ -248,6 +262,7 @@ export function EqSpectrumCanvas({
     const gridStrong = cs.getPropertyValue("--border-strong").trim() || "#3e4a5c";
     const inkMuted = cs.getPropertyValue("--ink-muted").trim() || "#a9b5c6";
     const inkSubtle = cs.getPropertyValue("--ink-subtle").trim() || "#8b98ab";
+    const inkColor = cs.getPropertyValue("--ink").trim() || "#e6ebf2";
     const accentColor = cs.getPropertyValue("--accent-text").trim() || "#7cb0ff";
     const okColor = cs.getPropertyValue("--ok-text").trim() || "#4ade80";
     const warnColor = cs.getPropertyValue("--warn-text").trim() || "#fbbf24";
@@ -309,7 +324,7 @@ export function EqSpectrumCanvas({
       const y = Math.round(dbToY(d)) + 0.5;
       if (y < padT - 2 || y > padT + plotH + 2) continue;
       ctx.strokeStyle = d === 0 ? gridStrong : gridColor;
-      ctx.globalAlpha = d === 0 ? 0.9 : 0.45;
+      ctx.globalAlpha = d === 0 ? 0.9 : 0.3;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL, y);
@@ -325,7 +340,8 @@ export function EqSpectrumCanvas({
     let lastMinorX = -999;
     ctx.strokeStyle = gridColor;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = plotW < 420 ? 0.14 : 0.22;
+    // G3b: a mellékrács alig látszik (kevesebb vonal a görbe mögött), a főrács halkabb
+    ctx.globalAlpha = plotW < 420 ? 0.05 : 0.08;
     for (const f of axis.minorTicks) {
       const x = Math.round(freqToX(f)) + 0.5;
       if (x < padL + 1 || x > padL + plotW - 1) continue;
@@ -345,7 +361,7 @@ export function EqSpectrumCanvas({
       const x = Math.round(xr) + 0.5;
       if (x < padL - 1 || x > padL + plotW + 1) continue;
       ctx.strokeStyle = gridColor;
-      ctx.globalAlpha = 0.48;
+      ctx.globalAlpha = 0.32;
       ctx.beginPath();
       ctx.moveTo(x, padT);
       ctx.lineTo(x, padT + plotH);
@@ -469,13 +485,17 @@ export function EqSpectrumCanvas({
 
     let drawnLo = Infinity;
     let drawnHi = -Infinity;
+    /** A szerkesztett csatorna görbéjének csúcsa (dB, Preamp nélkül): a Preamp-vonal tartalékához. */
+    let mainPeakDb = -Infinity;
 
     for (let i = 0; i <= steps; i++) {
       const x = padL + (plotW * i) / steps;
       const f = xToFreq(x);
       if (f > nyquist) break;
       const res = samplePoint(f, st.eqActiveChannel, compiledActive);
-      const dbVal = res.magDb + st.preamp;
+      // G3c (B megoldás): a görbe a Preamp nélkül áll, így a sávpöttyök rajta ülnek; a Preamp külön vonal
+      const dbVal = res.magDb;
+      if (Number.isFinite(dbVal) && dbVal > mainPeakDb) mainPeakDb = dbVal;
       if (st.showEqCurve && Number.isFinite(dbVal)) {
         if (dbVal < drawnLo) drawnLo = dbVal;
         if (dbVal > drawnHi) drawnHi = dbVal;
@@ -502,7 +522,8 @@ export function EqSpectrumCanvas({
         const f = xToFreq(x);
         if (f > nyquist) break;
         const res = samplePoint(f, otherCh, compiledOther);
-        const dbVal = res.magDb + st.preamp;
+        // G3c (B megoldás): a görbe a Preamp nélkül áll, így a sávpöttyök rajta ülnek; a Preamp külön vonal
+      const dbVal = res.magDb;
         if (Number.isFinite(dbVal)) {
           if (dbVal < drawnLo) drawnLo = dbVal;
           if (dbVal > drawnHi) drawnHi = dbVal;
@@ -643,7 +664,7 @@ export function EqSpectrumCanvas({
       ctx.lineTo(ptsMag[ptsMag.length - 1]![0], zeroY);
       ctx.closePath();
       ctx.fillStyle = accentColor;
-      ctx.globalAlpha = eqBypassed ? 0.05 : 0.14;
+      ctx.globalAlpha = eqBypassed ? 0.05 : 0.18;
       ctx.fill();
       ctx.globalAlpha = 1;
 
@@ -662,6 +683,37 @@ export function EqSpectrumCanvas({
       }
       ctx.stroke();
       ctx.restore();
+    }
+
+    // G3c (B megoldás): a Preamp külön szaggatott vonal, mellette a tartalék (a görbe csúcsa + Preamp a 0 dB-hez mérve)
+    if (st.showEqCurve && !eqBypassed && Math.abs(st.preamp) >= 0.05) {
+      const py = Math.round(dbToY(st.preamp)) + 0.5;
+      if (py >= padT && py <= padT + plotH) {
+        const headroom = Number.isFinite(mainPeakDb) ? -(mainPeakDb + st.preamp) : 0;
+        const over = headroom < -0.05;
+        const curLang = useAppStore.getState().lang;
+        const label = translate(curLang, over ? "eq.preampLineOver" : "eq.preampLine", {
+          v: st.preamp.toFixed(1),
+          h: Math.abs(headroom).toFixed(1),
+        });
+        ctx.save();
+        ctx.strokeStyle = warnColor;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(padL, py);
+        ctx.lineTo(padL + plotW, py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        ctx.font = `11px ${monoFont}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = warnColor;
+        ctx.fillText(label, padL + plotW - 8, py + 4 + 11 > padT + plotH ? py - 16 : py + 4);
+        ctx.restore();
+      }
     }
 
     // Kurzor függőleges vonala (J3 összevetésnél)
@@ -699,17 +751,18 @@ export function EqSpectrumCanvas({
       const col = EQ_BAND_PALETTE[idx % EQ_BAND_PALETTE.length]!;
 
       ctx.beginPath();
-      ctx.arc(px, py, isSel ? 9 : 7, 0, Math.PI * 2);
-      ctx.fillStyle = isSel ? col : bgColor;
+      // G3b: kitöltött, számozott pötty (a kijelölt nagyobb, világos gyűrűvel)
+      ctx.arc(px, py, isSel ? 11 : 9, 0, Math.PI * 2);
+      ctx.fillStyle = col;
       ctx.fill();
-      ctx.lineWidth = isSel ? 2.5 : 2;
-      ctx.strokeStyle = col;
+      ctx.lineWidth = isSel ? 2.5 : 1.5;
+      ctx.strokeStyle = isSel ? inkColor : bgColor;
       ctx.stroke();
 
-      ctx.fillStyle = isSel ? "#0c0f13" : col;
-      ctx.font = `700 9px ${monoFont}`;
+      ctx.fillStyle = "#0c0f13";
+      ctx.font = `700 10px ${monoFont}`;
       ctx.textAlign = "center";
-      ctx.fillText(String(idx + 1), px, py + 3);
+      ctx.fillText(String(idx + 1), px, py + 3.5);
     });
     ctx.restore();
 
@@ -1255,7 +1308,18 @@ export function EqSpectrumCanvas({
             style={{ backgroundColor: "var(--series-1)" }}
             aria-hidden="true"
           />
-          <span>{t("eqTarget.expectedBadge")}</span>
+          <span data-testid="eq-target-expected-text">
+            {targetOverlay.expectedSource === "filter"
+              ? t("eqTarget.expectedConv")
+              : convOn
+                ? t("eqTarget.expectedConvNoData")
+                : t("eqTarget.expectedBadge")}
+          </span>
+          {targetOverlay.expectedSource === "filter" && irCurveStale && (
+            <span className="text-ink-subtle" data-testid="eq-target-expected-refresh">
+              · {t(irCurveOutdated ? "eqTarget.expectedConvOld" : "eqTarget.expectedConvRefresh")}
+            </span>
+          )}
           {targetOverlay.measurementSource === "headphone" && ownHeadphone && (
             <span className="text-ink-subtle truncate max-w-[180px]" title={ownHeadphone.name}>
               · {ownHeadphone.name}

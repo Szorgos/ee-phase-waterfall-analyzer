@@ -1,0 +1,195 @@
+{
+  "leiras": "Szándékos áthelyezések és megszüntetések az asztali újradizájnban (A irány), az új alaphoz képest. Egy vezérlő, testid, i18n-kulcs vagy motorüzenet csak akkor tűnhet el a helyéről, ha itt szerepel, okkal és a tulajdonosi döntés dátumával. A vezérlőknél a „regi” és az „uj” az összevető azonossága (pl. „button #btn-x”), az „uj”: null megszüntetést jelent.",
+  "vezerlok": [
+    {
+      "regi": "button #btn-eq-split",
+      "uj": "button #btn-eq-split",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc sorából a „További beállítások” menübe került (nyitja: btn-eq-more-menu); a hangot állítja, de ritkán kell. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-decramp",
+      "uj": "select #select-decramp",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc sorából a „További beállítások” menübe került (nyitja: btn-eq-more-menu); a hangot állítja, de ritkán kell. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-toggle-eq-curve",
+      "uj": "button #btn-toggle-eq-curve",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-toggle-delay",
+      "uj": "button #btn-toggle-delay",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-toggle-phase",
+      "uj": "button #btn-toggle-phase",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-eq-db-range",
+      "uj": "select #select-eq-db-range",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-fit-y",
+      "uj": "button #btn-eq-fit-y",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-autofit",
+      "uj": "button #btn-eq-autofit",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-eq-freq-range",
+      "uj": "select #select-eq-freq-range",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-zoom-out",
+      "uj": "button #btn-eq-zoom-out",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "input[range] #slider-eq-zoom",
+      "uj": "input[range] #slider-eq-zoom",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-zoom-in",
+      "uj": "button #btn-eq-zoom-in",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-zoom-reset",
+      "uj": "button #btn-eq-zoom-reset",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-target",
+      "uj": "button #btn-eq-target",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-expand",
+      "uj": "button #btn-eq-expand",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "elem #player-title",
+      "uj": "elem #np-title",
+      "nezet": "cover",
+      "ok": "G1: a Most szól nézetben a cím a borító mellett áll nagy betűvel, ezért szám közben a lejátszósáv nem ismétli meg (egy nézetben egy adat egyszer). A többi nézetben a lejátszósávban marad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    },
+    {
+      "regi": "elem #player-subtitle",
+      "uj": "elem #np-byline",
+      "nezet": "cover",
+      "ok": "G1: a Most szól nézetben az előadó és az album a cím alatt áll, ezért szám közben a lejátszósáv alsó sora nem ismétli meg. Szám nélkül a sor (és benne a „Folytatás a sorból”) a lejátszósávban marad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    },
+    {
+      "regi": "elem #player-fmt-badge",
+      "uj": "elem #cover-fmt-badge",
+      "nezet": "cover",
+      "ok": "G1: a Most szól nézetben a formátum eddig kétszer szerepelt (a borítónál és a lejátszósávban); a borító melletti jelvény marad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "button #player-art-btn",
+      "uj": null,
+      "nezet": "cover",
+      "ok": "G1: a kis borító gombja a Most szól nézetet nyitja meg; magában a Most szól nézetben nincs dolga, és a borító ott nagyban látszik. A többi nézetben a gomb megmarad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    },
+    {
+      "regi": "button #btn-eq-preamp-focus",
+      "uj": "input[number] #input-preamp",
+      "nezet": "sound",
+      "ok": "G2: a fejléc Preamp-kijelzője eddig csak az EQ-panel mezőjére ugrott; most maga a mező (− / + gombokkal) áll a fejlécben, ezért külön ugrógomb nem kell.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "button #btn-auto-preamp-header",
+      "uj": "button #btn-auto-preamp",
+      "nezet": "sound",
+      "ok": "G2: az Auto Preamp gomb eddig kétszer szerepelt a Hangzás nézetben (a fejlécben és az EQ-panelben); egy maradt, a Preamp mezője mellett.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    }
+  ],
+  "testids": [
+    {
+      "regi": "btn-eq-preamp-focus",
+      "uj": "input-preamp",
+      "ok": "G2: a fejléc Preamp-kijelzője eddig csak az EQ-panel mezőjére ugrott; most maga a mező (− / + gombokkal) áll a fejlécben, ezért külön ugrógomb nem kell.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "btn-auto-preamp-header",
+      "uj": "btn-auto-preamp",
+      "ok": "G2: az Auto Preamp gomb eddig kétszer szerepelt a Hangzás nézetben (a fejlécben és az EQ-panelben); egy maradt, a Preamp mezője mellett.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "auto-preamp-clip-warn-header",
+      "uj": "auto-preamp-clip-warn",
+      "ok": "G2: a túlvezérlés-figyelmeztető ikon a megmaradt egyetlen Auto gombon látszik.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {"regi":"btn-room-ab","uj":"btn-res-listen-original","ok":"G4-1b: a szobakorrekció eredeti / korrigált váltása az oldalsó panel A/B gombjáról az Eredmény oldal „Hallgasd meg” sávjába került (két gomb: Eredeti, Korrigált); a működés ugyanaz (toggleRoomAbCompare), a meres-szoveg-k27 teszt az új helyen ellenőrzi.","dontes":"2026-12-24, a Munkafelügyelő a G4-1-ről (turbó mód): az A/B gomb az oldalsó panelről kerüljön le, a meghallgatás egy helyen, a grafikonok alatt legyen."}
+  ],
+  "i18n": [
+    {
+      "regi": "eq.preampFocusTitle",
+      "uj": null,
+      "ok": "G2: az ugrógomb súgószövege (Ugrás a Preamp mezőhöz) a gombbal együtt megszűnt; a mező maga van a fejlécben.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "bj.gate.notBoth",
+      "uj": "bj.gate.${gate.reason}",
+      "ok": "5.3.0 (504c41b, telefonos szobamérés): a Basszus-összhang kapujának szövege megmaradt, de a kulcs sablonból áll össze (BassJointPanel.tsx), mert harmadik ok is lett (phone); a statikus gyűjtő a sablont nem látja. A szöveget a basszus-osszhang-l3 teszt ellenőrzi.",
+      "dontes": "2026-12-23, a Munkafelügyelő az 5.3.0 beolvasztásánál: az áthelyezési listába okkal felvenni, a védelem ne gyengüljön."
+    },
+    {
+      "regi": "bj.gate.fewPoints",
+      "uj": "bj.gate.${gate.reason}",
+      "ok": "5.3.0 (504c41b, telefonos szobamérés): a Basszus-összhang kapujának szövege megmaradt, de a kulcs sablonból áll össze (BassJointPanel.tsx), mert harmadik ok is lett (phone); a statikus gyűjtő a sablont nem látja. A szöveget a basszus-osszhang-l3 teszt ellenőrzi.",
+      "dontes": "2026-12-23, a Munkafelügyelő az 5.3.0 beolvasztásánál: az áthelyezési listába okkal felvenni, a védelem ne gyengüljön."
+    },
+    {"regi":"room.abBtn","uj":"res.listen.title","ok":"G4-1b: a szobakorrekció eredeti / korrigált váltása az oldalsó panel A/B gombjáról az Eredmény oldal „Hallgasd meg” sávjába került (két gomb: Eredeti, Korrigált); a működés ugyanaz (toggleRoomAbCompare), a meres-szoveg-k27 teszt az új helyen ellenőrzi.","dontes":"2026-12-24, a Munkafelügyelő a G4-1-ről (turbó mód): az A/B gomb az oldalsó panelről kerüljön le, a meghallgatás egy helyen, a grafikonok alatt legyen."}
+  ],
+  "uzenetek": []
+}

@@ -1,0 +1,128 @@
+# forrás: cad1727 (az 5.3.0 előtti összefésülés, 2026-12-23)
+# típus	mezők	hívóhely
+analysis_request	band_hi?,band_lo?,bands?,channel,cycles?,f_hi?,f_lo?,kind,max_bands?,max_boost_db?,mode?,ms?,point_id,point_ids?,req?,window_ms?	van
+apply_measurement	bands,bands_r?,channel,delay_ms,invert,preamp_db,split?,xover_band?	van
+clear_ir		van
+discover		van
+discover_streamers	timeoutMs?	van
+engine_quit		van
+error_log	lines	van
+error_report_dismiss_previous		van
+error_report_preview	kind,note,symptom	van
+error_report_save	kind,note,symptom	van
+error_report_send	kind,note,symptom	van
+get_audio_opts		van
+get_auto_profile_config		van
+get_eq_response	channel?,seq?	van
+get_media_art	id	van
+get_multiout		van
+get_remote		van
+get_state		van
+hello	app_version,client,platform	van
+ir_delete	id	van
+ir_select	id,zone?	van
+library_album	id	van
+library_albums	limit,offset	van
+library_art	id	van
+library_browse	path	van
+library_folder	id	van
+library_info		van
+library_rescan		van
+library_set_roots	roots	van
+list_audio_devices		van
+live_upsample_retry		van
+load_advisor_apply	id,to?	van
+load_advisor_snooze		van
+load_advisor_undo		van
+measurement_clear_points		van
+measurement_delete_point	point_id,smoothing,target,target_bass_db,target_knee_hz,target_treble_db	van
+measurement_ir_get	channel,point_id,variant?	van
+measurement_ir_save	channel,name,point_id,variant?	van
+measurement_recompute	smoothing?,target?,target_bass_db?,target_knee_hz?,target_treble_db?	van
+measurement_response_get	channel,point_id	van
+media	action,position?	van
+mic_cal_bind	base_rev,cal_id,mic_key	van
+mic_cal_delete	base_rev,id	van
+mic_cal_get	id	nincs
+mic_cal_list		van
+mic_cal_put	angle?,base_rev?,bind_mic_key?,file_name,points?,sensitivity_db?,source?,text?	van
+mic_cal_rename	base_rev,mic_key,name	van
+pair_approve	approve,requestId	van
+playlist_add	id,ids?,position?,source	van
+playlist_create	id?,ids?,name,rules?,source?	van
+playlist_delete	id	van
+playlist_get	id	van
+playlist_list		van
+playlist_move	from,id,to	van
+playlist_remove	id,indices	van
+playlist_update	id,name?,rules?	van
+queue_add	id?,ids?,next,source	van
+queue_clear		van
+queue_get		van
+queue_jump	index	van
+queue_load	id,source	van
+queue_move	from,to	van
+queue_play	id?,ids?,source,start?	van
+queue_remove	index	van
+queue_repeat	mode	van
+queue_shuffle	on	van
+radio_add	name,url	van
+radio_catalog	on	van
+radio_list		van
+radio_move	from,to	van
+radio_play	id	van
+radio_remove	id	van
+radio_search	q,req	van
+radio_stop		van
+radio_update	id,name?,url?	van
+remote_new_code	admin?	van
+remote_revoke	id	van
+remote_set_admin	admin,id	van
+restore_choice	choice,parts,remember	van
+restore_mode	mode,parts	van
+save_presets	data	van
+set_audio_opts	opts	van
+set_auto_profile_config	config	van
+set_autogain	maxGain,target	van
+set_bass	amount,blend,floor,floorActive,harmonics,inputGain,listen,outputGain,scope	van
+set_bass_compare	compare	van
+set_conv_compare	compare	van
+set_convolver	autogain,dry,inputGain,irWidth,outputGain,wet	van
+set_crossfeed	fcut,feed,preset	van
+set_decramp	seq?,val	van
+set_edit_zone	zone	van
+set_eq	bands,bandsR?,preamp,seq?,split?	van
+set_eq_compare	compare	van
+set_eq_mode	eqLowBands?,seq?,val	van
+set_language	val	van
+set_limiter	alr,alrAttack,alrKnee,alrKneeSmooth,alrRelease,attack,boost,dither,inputGain,lookahead,mode,outputGain,oversampling,release,stereoLink,threshold	van
+set_live_cap_mode	mode	van
+set_loudness	approx,hclip,hclipRange,inputGain,mode,outputGain,std,volume	van
+set_loudness_compare	compare	van
+set_magic	amount,character,compare,content	van
+set_module_*	val	van
+set_mono	amount,freq,mode?,subMode?,subsonic	van
+set_mono_compare	compare	van
+set_multiout	crossovers,enabled,mode,outputs,slope	van
+set_output_sink	sink	van
+set_outstage	bits,delayL,delayR,dither,gainL,gainR,invertL,invertR	van
+set_phase_smooth	enabled,sections	van
+set_preamp	val	van
+set_quality_tier	tier,zone?	van
+set_remote	bluetooth?,enabled?,port?	van
+set_stereo	balanceIn,balanceOut,delay,dry,inputGain,mlev,mode,mpan,mutel,muter,outputGain,phasel,phaser,sbal,scLevel,slev,softclip,stereoBase,stereoPhase,wet	van
+set_stereo_compare	compare	van
+set_volume	level?,muted?	van
+set_way_eq	bands,on,output	van
+start_level_check	channel,input_device,level_db	van
+start_measurement	append,cal_id?,cal_points?,channel,duration,input_device,keep_ir?,level_db,remove_hum?,smoothing,tail_sec?,target,target_bass_db,target_knee_hz,target_treble_db,verify?	van
+start_mic_path_test	channel,input_device,level_db	van
+stop_level_check		van
+stop_measurement		van
+streamer_select	id,mode?	van
+subscribe	fps?,spectrum	van
+target_forget	id	van
+target_pair	code,host,name?,port	van
+targets		van
+undo_quality_tier	zone?	van
+update_install	version	van

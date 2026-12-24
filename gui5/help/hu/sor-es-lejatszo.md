@@ -1,0 +1,47 @@
+---
+id: sor-es-lejatszo
+title: "Sor és lejátszó"
+lang: hu
+group: zene
+order: 3
+platforms: [linux, pi, windows, macos]
+keywords: [lejátszási sor, keverés, ismétlés, lista, szünetmentes, ReplayGain]
+phrases: [véletlenszerű lejátszás, ismétlés, következő szám, szünet a számok között, mi jön ezután]
+related: [zenelejatszas, zenetar, listak-okos-listak]
+checked: cad1727
+---
+
+**Röviden:** a lejátszási sor mutatja, mi szól most, és mi jön utána.
+
+## Mire jó?
+Sorba rakhatod a számokat, megváltoztathatod a sorrendet, keverhetsz és ismételhetsz. A sor a programban van, ezért a
+telefonról ugyanazt látod, mint a gépen.
+
+## Mikor használd?
+Ha nem egyetlen albumot hallgatsz végig, hanem te döntöd el, mi következzen.
+
+## Lépések
+1. A [Zenetár](ui:view.library) lapon egy számnál vagy albumnál válaszd: [Következőként](ui:lib.playNext) vagy
+   [A sor végére](ui:lib.playLast).
+2. A lejátszósávon a [Lejátszási sor](ui:np.queue) gombbal nyisd meg a sort.
+3. Kattints egy számra, ha oda ugranál.
+4. A [Feljebb](ui:lib.moveUp) és [Lejjebb](ui:lib.moveDown) gombbal rendezd, az [Eltávolítás](ui:lib.remove) gombbal
+   vedd ki.
+5. A [Keverés](ui:np.shuffle) és az ismétlés gombjával választhatsz: ki, az egész sor, vagy ez a szám.
+6. Ha megtartanád: a Zenetár [Sor](ui:lib.queue) részén [Mentés listaként](ui:lib.saveAsList).
+
+## Mit hallasz tőle?
+Ha a számok mintavételi frekvenciája (a másodpercenkénti hangminták száma) azonos, nincs szünet köztük. Ha eltér, rövid
+szünet lehet.
+
+## Gyakori hibák
+- **Az [Előző](ui:np.prev) gomb az elejére ugrik.** Ez akkor történik, ha a szám már több mint 3 másodperce szól, vagy az
+  első a sorban.
+- **Újraindítás után nem szól.** A sor megmarad, de magától nem indul el. Nyomd meg a lejátszást.
+- **Ürítés.** Az [Ürítés](ui:lib.clear) az egész sort törli.
+
+## Korlátok
+- A sorban legfeljebb 10000 elem lehet.
+- A hangerő a lejátszósávon vagy az egér görgőjével állítható.
+- A [ReplayGain](ui:ao.replayGain) (a számok hangerejét kiegyenlítő beállítás) a Beépített lejátszó beállításaiban van.
+  [Ki (bitpontos)](ui:ao.rgOff) állásban nem változtat a hangerőn.

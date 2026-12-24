@@ -538,7 +538,7 @@ export function CompareStage() {
           {items.length === 0 && (
             <div className="aq-hpc-empty" data-testid="hpc-empty-state">
               <Headphones size={22} className="text-ink-subtle" aria-hidden="true" />
-              <p className="m-0 text-[12.5px] text-ink-muted text-center max-w-[340px]">
+              <p className="m-0 text-[13px] text-ink-muted text-center max-w-[340px]">
                 {t("hpc.emptyHint")}
               </p>
             </div>
@@ -549,7 +549,7 @@ export function CompareStage() {
         {/* Jelmagyarázat (jobb oldalt, keskeny ablakban a vászon alá kerül) */}
         <aside className="aq-hpc-legend" aria-label={t("hpc.legendTitle")} data-testid="hpc-legend">
           <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-border">
-            <span className="text-[11.5px] font-semibold text-ink-muted uppercase tracking-wide">
+            <span className="text-[12px] font-semibold text-ink-muted uppercase tracking-wide">
               {t("hpc.legendTitle")}
             </span>
             {cursorFreq !== null && (
@@ -560,7 +560,7 @@ export function CompareStage() {
           </div>
 
           {items.length === 0 ? (
-            <p className="m-0 text-[11.5px] text-ink-subtle">{t("hpc.legendEmpty")}</p>
+            <p className="m-0 text-[12px] text-ink-subtle">{t("hpc.legendEmpty")}</p>
           ) : (
             <div className="aq-hpc-legend-list">
               {items.map((item, idx) => {
@@ -612,7 +612,7 @@ export function CompareStage() {
                     </div>
 
                     <div
-                      className="text-[10.5px] text-ink-subtle truncate"
+                      className="text-[11px] text-ink-subtle truncate"
                       data-testid={`hpc-source-${idx}`}
                     >
                       {item.originKind === "autoeq"
@@ -649,7 +649,7 @@ export function CompareStage() {
                           return (
                             <label
                               key={kind}
-                              className="flex items-center gap-1.5 text-[11.5px] text-ink cursor-pointer select-none min-w-0"
+                              className="flex items-center gap-1.5 text-[12px] text-ink cursor-pointer select-none min-w-0"
                             >
                               <input
                                 type="checkbox"
@@ -661,7 +661,7 @@ export function CompareStage() {
                               <LegendLineSwatch kind={kind} colorToken={tok} />
                               <span className="truncate flex-1">{t(KIND_LABEL_KEY[kind])}</span>
                               {valText && (
-                                <span className="font-mono text-[10.5px] tabular-nums text-ink-muted shrink-0">
+                                <span className="font-mono text-[11px] tabular-nums text-ink-muted shrink-0">
                                   {valText}
                                 </span>
                               )}

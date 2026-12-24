@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Crosshair, Download, GitCompareArrows, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { readProfileTarget } from "@/dsp/profileTarget";
+import { useDspStore } from "@/store/dspStore";
 import {
   BUILTIN_HP_TARGETS,
   BUILTIN_ROOM_TARGETS,
@@ -82,15 +84,22 @@ export function EqTargetPopover() {
     }
   }, [open, libLoaded]);
 
-  // Alapértelmezett használati fajta: szobamérésnél `room`, különben a saját fejhallgató formája (vagy `headphone`)
+  // Alapértelmezett használati fajta (G3d): a profilé. Ha a profilnak van célja, annak a fajtája; fejhallgató-
+  // adatbázisból készült profilnál fejhallgatós (vagy fülhallgatós). Csak ezek után dönt a szobamérés megléte:
+  // korábban egy memóriában maradt szobamérés a fejhallgató-profilnál is a szobai célokat hozta előre.
+  const profileKind = useDspStore((s) => {
+    const entry = s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined;
+    return readProfileTarget(entry)?.kind ?? (entry?.kind === "autoeq" ? "hp" : null);
+  });
   const preferredKind: TargetKind = useMemo(() => {
-    if (roomResult) return "room";
+    if (profileKind && profileKind !== "hp") return profileKind;
+    if (!profileKind && roomResult) return "room";
     if (ownHeadphone) {
       const form = classifyIndexItem(ownHeadphone).form;
       if (form === "in-ear" || form === "earbud") return "iem";
     }
     return "headphone";
-  }, [roomResult, ownHeadphone]);
+  }, [profileKind, roomResult, ownHeadphone]);
 
   // Összes választható cél felépítése
   const allOptions = useMemo<SelectOption[]>(() => {
@@ -224,7 +233,8 @@ export function EqTargetPopover() {
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
-        className={`aq-btn aq-eq-ctl-sm ${filledCount > 0 ? "aq-btn-primary" : ""}`}
+        className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+        data-on={filledCount > 0 ? "true" : undefined}
         aria-expanded={open}
         title={t("eqTarget.btnTitle")}
         data-testid="btn-eq-target"
@@ -295,7 +305,7 @@ export function EqTargetPopover() {
             </div>
 
             {/* Fajtaszűrő: „Minden cél” */}
-            <label className="flex items-center gap-2 text-[11.5px] text-ink-muted cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-[12px] text-ink-muted cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={showAllKinds}
@@ -412,7 +422,7 @@ export function EqTargetPopover() {
 
             {/* Megjegyzések: közelítés / AutoEq forrás */}
             {(hasApproxSelected || hasAutoEqSelected) && (
-              <p className="text-[10.5px] text-ink-subtle leading-snug m-0" data-testid="eq-target-hint">
+              <p className="text-[11px] text-ink-subtle leading-snug m-0" data-testid="eq-target-hint">
                 {hasApproxSelected && t("eqTarget.approxHint")}
                 {hasApproxSelected && hasAutoEqSelected ? " " : ""}
                 {hasAutoEqSelected && t("eqTarget.autoEqHint")}

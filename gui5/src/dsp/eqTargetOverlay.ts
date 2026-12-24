@@ -86,6 +86,8 @@ export interface EqTargetOverlayResult {
     measuredNormDb: number[];
     expectedDb: number[];
   } | null;
+  /** Mi adja a várható görbe korrekcióját: az EQ sávjai, vagy a betöltött konvolúciós szűrő (számított). */
+  expectedSource: "eq" | "filter";
 }
 
 export interface ComputeEqTargetOverlayInput {
@@ -103,6 +105,11 @@ export interface ComputeEqTargetOverlayInput {
   eqActiveChannel: "L" | "R";
   eqEnabled: boolean;
   sampleRate: number;
+  /**
+   * G3e: a Convolver szűrőjének nagyságmenete a kért rácson (a szűrőfájl mintáiból számítva). Ha meg van adva és ad
+   * görbét, a várható görbe `mért + szűrő`; az EQ ilyenkor nem szól (az Equalizer és a Convolver kizárja egymást).
+   */
+  filterResponse?: ((grid: readonly number[]) => FrCurve | null) | null;
 }
 
 function targetKindOfId(
@@ -163,6 +170,7 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
       resolvedNorm: "1k",
       yAxisLabelKey: yAxisLabelKeyForNorm("1k", false),
       expected: null,
+      expectedSource: "eq",
     };
   }
 
@@ -268,6 +276,7 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
       resolvedNorm: "1k",
       yAxisLabelKey: yAxisLabelKeyForNorm("1k", false),
       expected: null,
+      expectedSource: "eq",
     };
   }
 
@@ -277,6 +286,7 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
   }
   const activeBand = bands.find((b) => b.active) ?? bands[0]!;
 
+  const filter = measurement && input.filterResponse ? input.filterResponse(grid) : null;
   const expected = measurement
     ? computeExpectedCurve({
         grid,
@@ -284,7 +294,8 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
         bands: input.activeEqBands,
         sampleRate: input.sampleRate,
         norm: resolvedNorm,
-        eqEnabled: input.eqEnabled,
+        eqEnabled: filter ? false : input.eqEnabled,
+        extra: filter,
       })
     : null;
 
@@ -295,6 +306,7 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
     measurementSource,
     resolvedNorm,
     yAxisLabelKey: yAxisLabelKeyForNorm(resolvedNorm, Boolean(expected)),
+    expectedSource: filter ? "filter" : "eq",
     expected: expected
       ? {
           freq: expected.freq,

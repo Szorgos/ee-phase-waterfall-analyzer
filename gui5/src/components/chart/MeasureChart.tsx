@@ -441,6 +441,7 @@ export function MeasureChart({
   className = "",
   layers,
   cursorStatus,
+  imageRequest,
   exportText,
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
@@ -474,6 +475,8 @@ export function MeasureChart({
   layers?: ChartLayers;
   /** B2b: a kurzor helyének állapota (pl. a sáv állapota az okkal); a buborék utolsó sora és a kurzorsor vége. */
   cursorStatus?: (x: number) => string | null;
+  /** Ha a szám változik, megnyílik a grafikon képablaka (közös eszközsorhoz, ahol a grafikon saját sora nem látszik). */
+  imageRequest?: number;
   /** B2b: saját szövegexport (ha a görbék oszlopain túl más is kell, pl. állapot és ok soronként). */
   exportText?: () => string;
 }) {
@@ -536,6 +539,12 @@ export function MeasureChart({
   const bandLabel = bandsOn ? (id: string) => t(`chart.band.${id}`) : null;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [imageOpen, setImageOpen] = useState(false);
+  const imageRequestSeen = useRef(imageRequest);
+  useEffect(() => {
+    if (imageRequest === imageRequestSeen.current) return;
+    imageRequestSeen.current = imageRequest;
+    if (imageRequest !== undefined) setImageOpen(true);
+  }, [imageRequest]);
 
   const [ownCursor, setOwnCursor] = useState<number | null>(null);
   const [locked, setLocked] = useState(false);

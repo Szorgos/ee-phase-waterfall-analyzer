@@ -82,6 +82,20 @@ import { loadFreqRange, makeFreqAxis, saveFreqRange, type FreqRangeId } from "@/
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+import {
+  profileTargetFromSlots,
+  readProfileTarget,
+  sameProfileTarget,
+  slotsFromProfileTarget,
+  type ProfileTarget,
+} from "@/dsp/profileTarget";
+import {
+  engineIrCurveOnGrid,
+  irResponseCurve,
+  parseEngineIrCurve,
+  type EngineIrCurve,
+  type IrSide,
+} from "@/dsp/irResponse";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   registerTargetOverlayChangeHook,
@@ -453,6 +467,12 @@ export interface DspState {
   crossfeedPresetPrev: CrossfeedParams | null;
   convolver: ConvolverParams;
   ir: IrMetadata | null;
+  /** A motor által küldött szűrőgörbe (caps „ir_curve”); csak akkor érvényes, ha a mostani `ir`-hez tartozik. */
+  irCurve: EngineIrCurve | null;
+  /** Igaz, amíg a megjelenített motoros görbe egy beállítás változása miatt már nem a mostani, és az új úton van. */
+  irCurveStale: boolean;
+  /** Igaz, ha az újrakérésre a motor az időkorláton belül nem válaszolt: a látható görbe a korábbi beállításé. */
+  irCurveOutdated: boolean;
   irMissingId: string | null;
   limiter: LimiterParams;
   limiterGr: number;
@@ -695,6 +715,8 @@ export interface DspState {
   renameActivePreset: (newName: string) => void;
   deleteActivePreset: () => void;
   clearPresetNotice: () => void;
+  /** G3d: az aktív profil célgörbéje (a profil bejegyzésének `target` mezője); null: a profilnak nincs célja. */
+  setActiveProfileTarget: (target: ProfileTarget | null) => void;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -905,6 +927,41 @@ export function holdIrForProfile(ir: DecodedIr | null): void {
   heldIr = ir;
 }
 
+/**
+ * G3e: a felületen meglévő szűrőminták, de csak akkor, ha a motorban most tényleg ez a szűrő van betöltve (`meta` a
+ * state `ir` mezője). Profilból, másik kliensről vagy újraindítás után betöltött szűrőnél null: a mintái nincsenek itt.
+ */
+export function heldIrIfLive(meta: IrMetadata | null): DecodedIr | null {
+  return meta && heldIr && irMatchesEngine(heldIr, meta) ? heldIr : null;
+}
+
+/** A motorképesség neve: a motor elküldi a ténylegesen szóló szűrő nagyságmenetét (`ir_curve_get` → `ir_curve`). */
+export const IR_CURVE_CAP = "ir_curve";
+
+/** A motor görbéje, ha a most betöltött szűrőhöz tartozik (név, mintavétel, csatornaszám). */
+export function engineIrCurveIfLive(meta: IrMetadata | null, curve: EngineIrCurve | null): EngineIrCurve | null {
+  return meta && curve && curve.name === meta.name && curve.sr === meta.sr && curve.channels === meta.channels
+    ? curve
+    : null;
+}
+
+/**
+ * A Convolverben szóló szűrő nagyságmenete a várható görbéhez. Ha a motor elküldte a görbét, az számít (a ténylegesen
+ * szóló szűrőből készül); különben a felületen meglévő mintákból számolunk; ha egyik sincs, null.
+ */
+export function liveFilterResponse(
+  convolverOn: boolean,
+  ir: IrMetadata | null,
+  irCurve: EngineIrCurve | null,
+  side: IrSide
+): ((grid: readonly number[]) => ReturnType<typeof irResponseCurve>) | null {
+  if (!convolverOn || !ir) return null;
+  const fromEngine = engineIrCurveIfLive(ir, irCurve);
+  if (fromEngine) return (grid) => engineIrCurveOnGrid(fromEngine, side, grid);
+  const held = heldIrIfLive(ir);
+  return held ? (grid) => irResponseCurve(held, side, grid) : null;
+}
+
 /** A tárba írás (`ir_stored`) visszajelzésére váró IR-profilok; a profil csak a sikeres válasz után készül el. */
 interface PendingIrProfile {
   name: string;
@@ -959,6 +1016,7 @@ function saveIrProfileAs(name: string, meta: IrMetadata): void {
   const nowIso = new Date().toISOString();
   const entry: PendingIrProfile["entry"] = {
     ...buildEqSnapshot(s),
+    ...targetFieldForNewProfile(),
     kind: "ir",
     bands: [],
     preamp: 0,
@@ -1008,6 +1066,8 @@ function docWithEqEdit(s: DspState): PresetsDoc | null {
     const nextName = uniquePresetName(`${active}${suffix}`, s.presetsDoc.presets);
     const nextEntry: PresetEntry = {
       ...snap,
+      // A másolat ugyanahhoz az eszközhöz készül: a cél vele megy (a telefonos app ugyanígy másolja)
+      ...(cur.target !== undefined ? { target: cur.target } : {}),
       kind: "manual",
       created: nowIso,
       updated: nowIso,
@@ -1146,6 +1206,9 @@ export const useDspStore = create<DspState>((set, get) => ({
   crossfeedPresetPrev: null,
   convolver: { ...DEFAULT_CONVOLVER },
   ir: null,
+  irCurve: null,
+  irCurveStale: false,
+  irCurveOutdated: false,
   irMissingId: null,
   limiter: { ...DEFAULT_LIMITER },
   limiterGr: 0,
@@ -1513,6 +1576,15 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
 
+    if (msg.type === "ir_curve") {
+      const curve = parseEngineIrCurve(msg);
+      if (curve) {
+          clearIrCurveReplyTimer();
+          set({ irCurve: curve, irCurveStale: false, irCurveOutdated: false });
+        }
+      return;
+    }
+
     if (msg.type === "ir_missing") {
       const id = String((msg as { id?: string }).id ?? "");
       set((s) => ({
@@ -1712,6 +1784,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         eqActiveChannel: activeR ? "R" : "L",
         eqEnabled: s.modules.eq,
         sampleRate: sr,
+        filterResponse: liveFilterResponse(s.modules.convolver, s.ir, s.irCurve, split ? (activeR ? "R" : "L") : "both"),
       });
       const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2);
       if (ovExt) {
@@ -2583,6 +2656,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     const nowIso = new Date().toISOString();
     const entry: PresetEntry = {
       ...buildEqSnapshot(s),
+      ...targetFieldForNewProfile(),
       kind: "manual",
       created: nowIso,
       updated: nowIso,
@@ -2631,9 +2705,189 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   clearPresetNotice: () => set({ presetNotice: null }),
+
+  setActiveProfileTarget: (target) => {
+    const s = get();
+    const active = s.presetsDoc.active;
+    // Zónaszerkesztéskor a grafikon a zónáé, az aktív profil a fő kimeneté: a cél ilyenkor nem íródik a profilba
+    if (!active || s.editZone > 0) return;
+    const cur = s.presetsDoc.presets[active];
+    if (!cur || sameProfileTarget(readProfileTarget(cur), target)) return;
+    const entry: PresetEntry = { ...cur, updated: new Date().toISOString() };
+    if (target) entry.target = target;
+    else delete entry.target;
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, presets: { ...s.presetsDoc.presets, [active]: entry } };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+  },
 }));
+
+/**
+ * A grafikonon most látható cél a profil mezőjének alakjában (G3d). A saját célgörbe fajtájához a céltár kell
+ * (a felület saját tárolójából, hálózat nélkül).
+ */
+function overlayProfileTarget(known: ProfileTarget | null): ProfileTarget | null {
+  const o = useTargetOverlayStore.getState();
+  if (o.slots.some((id) => id?.startsWith("lib:")) && !useTargetLibrary.getState().loaded) {
+    useTargetLibrary.getState().reload();
+  }
+  return profileTargetFromSlots(o.slots, o.activeSlot, useTargetLibrary.getState().items, known);
+}
+
+/** Új, ebből az állapotból mentett profil célmezője: a most látható cél (ha van). */
+function targetFieldForNewProfile(): { target?: ProfileTarget } {
+  const target = overlayProfileTarget(null);
+  return target ? { target } : {};
+}
+
+/** Egyszeri átvétel jelzője: a frissítés előtt beállított cél az akkor aktív profilé lesz, nem vész el. */
+export const PROFILE_TARGET_ADOPTED_KEY = "aqulify_profile_target_v1";
+
+function adoptionDone(): boolean {
+  try {
+    return localStorage.getItem(PROFILE_TARGET_ADOPTED_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
+function markAdoptionDone(): void {
+  try {
+    localStorage.setItem(PROFILE_TARGET_ADOPTED_KEY, "1");
+  } catch {
+    // Tár nélkül az átvétel kimarad; a cél ilyenkor a profil szerint áll be
+  }
+}
+
+function activeProfileTargetKey(s: DspState): string | null {
+  const active = s.presetsDoc.active;
+  if (!active || !s.presetsDoc.presets[active]) return null;
+  return `${active}\n${JSON.stringify(readProfileTarget(s.presetsDoc.presets[active]))}`;
+}
+
+/** Igaz, amíg a profil célja kerül a grafikonra: ez nem felhasználói célválasztás, nem íródik vissza a profilba. */
+let applyingProfileTarget = false;
+
+// G3d: a cél a profillal vált. Profilváltáskor (itt, a motorban vagy másik kliensen) és amikor a profil célja máshol
+// megváltozik, a grafikon a profil célját kapja; ha a profilnak nincs célja, a grafikonon sincs.
+useDspStore.subscribe((s, prev) => {
+  if (!s.hasEngineState) return;
+  const first = !prev.hasEngineState;
+  const key = activeProfileTargetKey(s);
+  if (key === null || (!first && key === activeProfileTargetKey(prev))) return;
+  const target = readProfileTarget(s.presetsDoc.presets[s.presetsDoc.active!]);
+  if (first && !adoptionDone()) {
+    markAdoptionDone();
+    // Az első indulás az új mezővel: a korábban beállított cél az aktív profilé lesz
+    if (!target) {
+      s.setActiveProfileTarget(overlayProfileTarget(null));
+      return;
+    }
+  }
+  // A grafikon már ezt mutatja (a változás éppen innen ment a profilba): a célhelyek sorrendje nem rendeződik át
+  const o = useTargetOverlayStore.getState();
+  const shownId = o.slots[o.activeSlot] ?? o.slots.find(Boolean) ?? null;
+  const shownCompare = o.slots.filter((id) => id && id !== shownId).join("\n");
+  if ((target?.id ?? null) === shownId && (target?.compare ?? []).join("\n") === shownCompare) return;
+  applyingProfileTarget = true;
+  try {
+    useTargetOverlayStore.getState().applyProfileSlots(slotsFromProfileTarget(target));
+  } finally {
+    applyingProfileTarget = false;
+  }
+});
+
+// A felhasználó célt választ, töröl vagy másik helyet tesz aktívvá: a változás az aktív profilba kerül
+useTargetOverlayStore.subscribe((o, prev) => {
+  if (applyingProfileTarget || (o.slots === prev.slots && o.activeSlot === prev.activeSlot)) return;
+  const s = useDspStore.getState();
+  const active = s.presetsDoc.active;
+  if (!s.hasEngineState || !active) return;
+  s.setActiveProfileTarget(overlayProfileTarget(readProfileTarget(s.presetsDoc.presets[active])));
+});
 
 // J4 + J1: ha a célsáv beállításai változnak és az Auto skálaigazítás aktív, a nézet igazodjon
 registerTargetOverlayChangeHook(() => {
   useDspStore.getState().autoFitEqView();
+});
+
+// G4-1: a ténylegesen szóló szűrő görbéjének kérése a motortól (caps „ir_curve”). Ha a motor nem tudja, vagy nem
+// válaszol, a felület a saját mintáiból számol (`liveFilterResponse`).
+let irCurveAskedFor: string | null = null;
+let irCurveFilterKey: string | null = null;
+let irCurveTimer: ReturnType<typeof setTimeout> | null = null;
+/** Ennyi nyugalom után kérjük újra a görbét, ha csak egy beállítás változott (csúszkahúzásnál csak a végén). */
+export const IR_CURVE_SETTLE_MS = 400;
+/** Ennyi ideig várunk az újrakért görbére; utána a felirat azt mondja, hogy a görbe a korábbi beállításé. */
+export const IR_CURVE_REPLY_MS = 5000;
+let irCurveReplyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearIrCurveReplyTimer(): void {
+  if (irCurveReplyTimer !== null) clearTimeout(irCurveReplyTimer);
+  irCurveReplyTimer = null;
+}
+
+function clearIrCurveTimer(): void {
+  if (irCurveTimer !== null) clearTimeout(irCurveTimer);
+  irCurveTimer = null;
+}
+
+function setIrCurveStale(stale: boolean): void {
+  const s = useDspStore.getState();
+  // Új várakozás vagy a jelölés törlése: a „korábbi beállításé” állapot is megszűnik
+  if (s.irCurveStale !== stale || s.irCurveOutdated) useDspStore.setState({ irCurveStale: stale, irCurveOutdated: false });
+}
+
+/**
+ * A motor nem szól, ha a szűrő görbéje a kimenet rátája, a Convolver szélessége vagy automatikus szintje miatt
+ * változik, és a görbe azonosítói (name, sr, channels) ilyenkor ugyanazok maradnak. Ezért a kérés kulcsában ezek is
+ * benne vannak. Másik szűrőnél azonnal kérünk; beállítás változásánál a nyugalom után, és a régi görbe addig
+ * „frissítés” jelöléssel látszik (`irCurveStale`).
+ */
+function syncIrCurveRequest(): void {
+  const s = useDspStore.getState();
+  if (!s.hasEngineState || !s.ir || !s.modules.convolver || !s.caps.includes(IR_CURVE_CAP)) {
+    clearIrCurveTimer();
+    if (!s.hasEngineState) {
+      irCurveAskedFor = null;
+      irCurveFilterKey = null;
+    }
+    return;
+  }
+  const filterKey = `${s.ir.name}|${s.ir.sr}|${s.ir.channels}|${s.ir.frames}`;
+  const key = `${filterKey}|${useAppStore.getState().sampleRate ?? 0}|${s.convolver.irWidth}|${s.convolver.autogain}`;
+  if (irCurveAskedFor === key) {
+    // Visszaállt arra, amire a görbét kértük (pl. a csúszka visszahúzva): nincs mit frissíteni
+    if (irCurveTimer !== null) {
+      clearIrCurveTimer();
+      setIrCurveStale(false);
+    }
+    return;
+  }
+  if (irCurveFilterKey !== filterKey) {
+    clearIrCurveTimer();
+    irCurveFilterKey = filterKey;
+    irCurveAskedFor = key;
+    sendEngineMessage({ type: "ir_curve_get" });
+    return;
+  }
+  clearIrCurveTimer();
+  irCurveTimer = setTimeout(() => {
+    irCurveTimer = null;
+    const now = useDspStore.getState();
+    if (!now.hasEngineState || !now.ir || !now.modules.convolver || !now.caps.includes(IR_CURVE_CAP)) return;
+    irCurveAskedFor = `${irCurveFilterKey}|${useAppStore.getState().sampleRate ?? 0}|${now.convolver.irWidth}|${now.convolver.autogain}`;
+    sendEngineMessage({ type: "ir_curve_get" });
+    clearIrCurveReplyTimer();
+    irCurveReplyTimer = setTimeout(() => {
+      irCurveReplyTimer = null;
+      if (useDspStore.getState().irCurveStale) useDspStore.setState({ irCurveOutdated: true });
+    }, IR_CURVE_REPLY_MS);
+  }, IR_CURVE_SETTLE_MS);
+  clearIrCurveReplyTimer();
+  setIrCurveStale(true);
+}
+useDspStore.subscribe(syncIrCurveRequest);
+useAppStore.subscribe((s, prev) => {
+  if (s.sampleRate !== prev.sampleRate) syncIrCurveRequest();
 });
