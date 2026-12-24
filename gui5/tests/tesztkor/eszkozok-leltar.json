@@ -62,6 +62,16 @@
    "fajta": "gomb",
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "tool-profile-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a mentett profilok listáját szűri név szerint; a motornak nem üzen"
+  },
+  "btn-tool-profile-apply": {
+   "fajta": "gomb",
+   "uzenet": "save_presets",
+   "megj": "a sor profilját tölti be, ugyanazzal az üzenettel, mint a Hangzás nézet profilválasztója"
   }
  },
  "Eszközök – Összevetés eszköztár": {

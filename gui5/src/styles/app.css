@@ -6,6 +6,7 @@
 @import "./analog.css";
 @import "./pi-shell.css";
 @import "./views/settings.css";
+@import "./views/tools.css";
 
 /* Tailwind v4 téma-leképezés a DESIGN.md 10. pontja szerint */
 @theme {
@@ -2701,40 +2702,6 @@ textarea.aq-text-input {
   min-width: 0;
 }
 
-/* G4-1: az Eszközök nyitólapja – a két fő eszköz nagy kártya, a többi kis kártya */
-.aq-tools-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--gap-bento, 12px);
-}
-.aq-tools-grid > section {
-  grid-column: span 2;
-}
-.aq-tools-grid > .aq-tool-card-main {
-  grid-column: span 3;
-  order: -1;
-  padding: 20px;
-  border-color: var(--color-border-strong);
-}
-.aq-tools-grid > .aq-tool-card-first {
-  order: -2;
-}
-.aq-tools-grid > .aq-tool-card-main h2 {
-  font-size: 16px;
-}
-@media (max-width: 900px) {
-  .aq-tools-grid > section,
-  .aq-tools-grid > .aq-tool-card-main {
-    grid-column: span 6;
-  }
-}
-
-.aq-btn.aq-tool-btn-second {
-  width: 100%;
-  height: 32px;
-  justify-content: center;
-  font-size: 12px;
-}
 .aq-btn.aq-res-details-btn {
   align-self: flex-start;
   height: 30px;
