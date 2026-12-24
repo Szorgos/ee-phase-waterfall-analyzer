@@ -53,11 +53,35 @@ const EQ_CANVAS_PAD_B = 22;
  * - RTL-ben is balról jobbra fut a frekvenciatengely (DESIGN.md 8. pont).
  * - R5: nincs végtelen 60 Hz-es üresjárati rAF; kizárólag adat/állapot/átméretezés/egér hatására rajzol.
  */
+/** Amit a Convolver színpada a rajzolótól megtud (a jelmagyarázathoz és a teendő mondatához). */
+export interface FilterStageInfo {
+  /** Van kirajzolható szűrőgörbe (a motor görbéje vagy a felületen lévő minták). */
+  hasFilter: boolean;
+  /** A célréteg állapota: nincs cél / cél mérés nélkül / cél méréssel (várható görbe). */
+  mode: EqTargetOverlayResult["mode"];
+  /** A cél fajtája (a teendő mondatához: szobacélnál a Mérés vezet a méréshez). */
+  targetKind: "room" | "headphone" | "iem" | null;
+  /** A várható görbében benne van-e a szűrő. */
+  expectedWithFilter: boolean;
+  /** A szűrő most nem szól (kikapcsolt Convolver vagy „Eredeti” állás): a görbéje és a várható görbe halvány. */
+  dimmed: boolean;
+}
+
 export function EqSpectrumCanvas({
   onCursorReadout,
+  variant = "eq",
+  onFilterInfo,
 }: {
   onCursorReadout?: (r: EqCompareCursorReadout | null) => void;
+  /**
+   * „filter” (P11): a Convolver színpada. Ugyanaz a rajzoló, tengely, célsáv és várható görbe, de a fő görbe a betöltött
+   * szűrő nagyságmenete; sávpöttyök, Preamp-vonal és összevető görbék nincsenek, a görbe nem szerkeszthető, és a mért
+   * görbe is látszik.
+   */
+  variant?: "eq" | "filter";
+  onFilterInfo?: (info: FilterStageInfo) => void;
 } = {}) {
+  const isFilter = variant === "filter";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const focusedRef = useRef(false);
   const dragRef = useRef<
@@ -127,6 +151,17 @@ export function EqSpectrumCanvas({
     () => liveFilterResponse(convOn, irMeta, irCurve, filterSide),
     [convOn, irMeta, irCurve, filterSide]
   );
+  // P11: a színpadon a betöltött szűrő görbéje kikapcsolt Convolvernél is látszik (halványan); a várható görbébe
+  // csak a szóló szűrő számít bele (`filterIr`)
+  const convCompare = useDspStore((s) => s.ab.conv);
+  const stageFilter = useMemo(
+    () => (isFilter ? liveFilterResponse(true, irMeta, irCurve, filterSide) : null),
+    [isFilter, irMeta, irCurve, filterSide]
+  );
+  const filterDimmed = isFilter && (!convOn || convCompare);
+  const filterViewRef = useRef({ range: 12, center: 0 });
+  const filterDrawRef = useRef({ isFilter, stageFilter, filterDimmed });
+  filterDrawRef.current = { isFilter, stageFilter, filterDimmed };
   const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
   const remoteCurves = useTargetOverlayStore((s) => s.remoteCurves);
   const loadOwnHeadphoneMeasurement = useTargetOverlayStore((s) => s.loadOwnHeadphoneMeasurement);
@@ -189,6 +224,20 @@ export function EqSpectrumCanvas({
   ]);
   const targetOverlayRef = useRef<EqTargetOverlayResult>(targetOverlay);
   targetOverlayRef.current = targetOverlay;
+  const onFilterInfoRef = useRef(onFilterInfo);
+  onFilterInfoRef.current = onFilterInfo;
+  const hasStageFilter = stageFilter !== null;
+  const overlayKind = targetOverlay.activeBand?.kind ?? null;
+  useEffect(() => {
+    if (!isFilter) return;
+    onFilterInfoRef.current?.({
+      hasFilter: hasStageFilter,
+      mode: targetOverlay.mode,
+      targetKind: overlayKind,
+      expectedWithFilter: targetOverlay.mode === "expected" && targetOverlay.expectedSource === "filter",
+      dimmed: filterDimmed,
+    });
+  }, [isFilter, hasStageFilter, targetOverlay.mode, targetOverlay.expectedSource, overlayKind, filterDimmed]);
 
   // Tartományon kívüli sávok szélső jelölői (J2: 20 Hz–20 kHz nézetben vagy nagyítva se tűnjön el sáv)
   const edgeBands = useMemo(() => {
@@ -218,8 +267,9 @@ export function EqSpectrumCanvas({
       uMax,
       visSpan,
       centerU,
-      dbRange: s.eqDbRange,
-      dbCenter: s.eqDbCenter,
+      // P11: a szűrő változat függőleges nézete saját, mindig a kirajzolt görbékhez igazodik (az EQ nézetét nem írja át)
+      dbRange: isFilter ? filterViewRef.current.range : s.eqDbRange,
+      dbCenter: isFilter ? filterViewRef.current.center : s.eqDbCenter,
     };
   };
 
@@ -253,7 +303,26 @@ export function EqSpectrumCanvas({
     const plotH = Math.max(10, h - padT - padB);
     const midY = padT + plotH / 2;
 
-    const st = useDspStore.getState();
+    const fd = filterDrawRef.current;
+    const st0 = useDspStore.getState();
+    // P11: a szűrő változatban nincs sáv, Preamp-vonal, késleltetés / fázis és összevető görbe; a fő görbe „kikapcsolt”
+    // (halvány, szaggatott) rajza azt jelzi, hogy a szűrő most nem szól
+    const st = fd.isFilter
+      ? {
+          ...st0,
+          bands: [],
+          bandsR: [],
+          eqSplit: false,
+          preamp: 0,
+          showEqCurve: true,
+          showDelay: false,
+          showPhase: false,
+          compareCurves: [],
+          compareDiffMode: false,
+          selectedBandIndex: -1,
+          modules: { ...st0.modules, eq: !fd.filterDimmed },
+        }
+      : st0;
     const sr = useAppStore.getState().sampleRate ?? 48000;
     const nyquist = sr / 2;
     const cs = getComputedStyle(document.documentElement);
@@ -422,7 +491,34 @@ export function EqSpectrumCanvas({
 
       if (overlay.mode === "expected" && overlay.expected && overlay.activeBand) {
         const expectedColor = seriesColor(0, accentColor);
-        drawExpectedExcursion({
+        // P11: a mért görbe (a várható görbével azonos normalizálásban), vékony, folytonos vonallal
+        if (fd.isFilter) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(padL, padT, plotW, plotH);
+          ctx.clip();
+          ctx.beginPath();
+          let startedMeas = false;
+          for (let i = 0; i < overlay.expected.freq.length; i++) {
+            const f = overlay.expected.freq[i]!;
+            if (f > nyquist) break;
+            const x = freqToX(f);
+            const y = dbToY(overlay.expected.measuredNormDb[i]!);
+            if (!startedMeas) {
+              ctx.moveTo(x, y);
+              startedMeas = true;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          }
+          ctx.strokeStyle = inkMuted;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+        }
+        // „Eredeti” állásnál (vagy kikapcsolt szűrőnél) a várható görbe halvány, a sávból kilépés jelölése elmarad
+        const expDim = fd.isFilter && fd.filterDimmed;
+        if (!expDim) drawExpectedExcursion({
           ctx,
           plot: plotRect,
           freqToX,
@@ -457,6 +553,7 @@ export function EqSpectrumCanvas({
         ctx.lineWidth = SERIES_WIDTH.measured;
         ctx.lineCap = SERIES_CAP.measured;
         ctx.setLineDash([...SERIES_DASH.measured]);
+        if (expDim) ctx.globalAlpha = 0.35;
         ctx.stroke();
         ctx.restore();
       }
@@ -488,13 +585,27 @@ export function EqSpectrumCanvas({
     /** A szerkesztett csatorna görbéjének csúcsa (dB, Preamp nélkül): a Preamp-vonal tartalékához. */
     let mainPeakDb = -Infinity;
 
+    // P11: a szűrő nagyságmenete ugyanazokon a képpontokon, ahol az EQ-görbe mintái állnának
+    let filterDb: number[] | null = null;
+    if (fd.isFilter && fd.stageFilter) {
+      const fs: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const f = xToFreq(padL + (plotW * i) / steps);
+        if (f > nyquist) break;
+        fs.push(f <= 0 ? 0.5 : f);
+      }
+      const curve = fs.length > 1 ? fd.stageFilter(fs) : null;
+      filterDb = curve && curve.db.length === fs.length ? [...curve.db] : null;
+    }
+
     for (let i = 0; i <= steps; i++) {
+      if (fd.isFilter && !filterDb) break;
       const x = padL + (plotW * i) / steps;
       const f = xToFreq(x);
       if (f > nyquist) break;
       const res = samplePoint(f, st.eqActiveChannel, compiledActive);
       // G3c (B megoldás): a görbe a Preamp nélkül áll, így a sávpöttyök rajta ülnek; a Preamp külön vonal
-      const dbVal = res.magDb;
+      const dbVal = filterDb ? (filterDb[i] ?? Number.NaN) : res.magDb;
       if (Number.isFinite(dbVal) && dbVal > mainPeakDb) mainPeakDb = dbVal;
       if (st.showEqCurve && Number.isFinite(dbVal)) {
         if (dbVal < drawnLo) drawnLo = dbVal;
@@ -776,6 +887,23 @@ export function EqSpectrumCanvas({
         if (ovExt.hi > drawnHi) drawnHi = ovExt.hi;
       }
     }
+    if (fd.isFilter) {
+      // A szűrő változat a saját nézetét igazítja (a 0 dB vonal mindig látszik); a kirajzolt terjedelem a nézettől
+      // nem függ, ezért egy lépésben beáll
+      if (Number.isFinite(drawnLo) && Number.isFinite(drawnHi)) {
+        const target = fitDbView(Math.min(drawnLo, 0), Math.max(drawnHi, 0));
+        if (Math.abs(target.range - dbRange) > 0.05 || Math.abs(target.center - dbCenter) > 0.05) {
+          filterViewRef.current = target;
+          if (autoFitRafRef.current === null) {
+            autoFitRafRef.current = window.requestAnimationFrame(() => {
+              autoFitRafRef.current = null;
+              requestPaint();
+            });
+          }
+        }
+      }
+      return;
+    }
     if (!st.eqDraggingBand && Number.isFinite(drawnLo) && Number.isFinite(drawnHi)) {
       const outOfView = isCurveOutOfView(drawnLo, drawnHi, dbRange, dbCenter);
       if (outOfView && st.eqAutoFit) {
@@ -878,6 +1006,8 @@ export function EqSpectrumCanvas({
     compareDiffMode,
     compareDiffTargetId,
     targetOverlay,
+    stageFilter,
+    filterDimmed,
   ]);
 
   const toCanvasCoords = (clientX: number, clientY: number) => {
@@ -936,6 +1066,7 @@ export function EqSpectrumCanvas({
   };
 
   const findHitNode = (x: number, y: number, freqToX: (f: number) => number, dbToY: (d: number) => number) => {
+    if (isFilter) return -1;
     const st = useDspStore.getState();
     const list = st.eqSplit && st.eqActiveChannel === "R" ? st.bandsR : st.bands;
     let best = -1;
@@ -1058,6 +1189,7 @@ export function EqSpectrumCanvas({
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (isFilter) return;
     if (useAppStore.getState().connectionPhase !== "connected") return;
     const c = toCanvasCoords(e.clientX, e.clientY);
     if (c.x < c.padL || c.x > c.padL + c.plotW || c.y < c.padT || c.y > c.padT + c.plotH) return;
@@ -1149,7 +1281,7 @@ export function EqSpectrumCanvas({
       st.fitEqView();
       return;
     }
-    if (idx < 0) return;
+    if (idx < 0 || isFilter) return;
     if (useAppStore.getState().connectionPhase !== "connected") return;
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
@@ -1228,9 +1360,10 @@ export function EqSpectrumCanvas({
         ref={canvasRef}
         tabIndex={0}
         role="img"
-        aria-label={t("mod.eq")}
+        aria-label={isFilter ? t("cv.stage.curveAria") : t("mod.eq")}
         className="block w-full h-full cursor-crosshair"
-        data-testid="eq-spectrum-canvas"
+        data-testid={isFilter ? "conv-curve-canvas" : "eq-spectrum-canvas"}
+        data-dimmed={isFilter ? String(filterDimmed) : undefined}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -1250,7 +1383,7 @@ export function EqSpectrumCanvas({
       />
 
       {/* Tartományon kívüli sávok szélső jelölői (J2: bal és jobb szél, kattintásra kijelölhetők) */}
-      {edgeBands.left.length > 0 && (
+      {!isFilter && edgeBands.left.length > 0 && (
         <div className="aq-eq-edge-markers aq-eq-edge-left" data-testid="eq-edge-markers-left">
           {edgeBands.left.map((item) => (
             <button
@@ -1268,7 +1401,7 @@ export function EqSpectrumCanvas({
           ))}
         </div>
       )}
-      {edgeBands.right.length > 0 && (
+      {!isFilter && edgeBands.right.length > 0 && (
         <div className="aq-eq-edge-markers aq-eq-edge-right" data-testid="eq-edge-markers-right">
           {edgeBands.right.map((item) => (
             <button
@@ -1331,7 +1464,7 @@ export function EqSpectrumCanvas({
         </div>
       )}
 
-      {targetOverlay.mode === "guide" && (
+      {targetOverlay.mode === "guide" && !isFilter && (
         <div
           className="aq-eq-target-banner aq-eq-target-banner-guide"
           role="status"
@@ -1364,7 +1497,16 @@ export function EqSpectrumCanvas({
           </span>
         </div>
       )}
-      {hasEngineState && !eqOn && (
+      {isFilter && hasEngineState && filterDimmed && (
+        <div
+          className="pointer-events-none absolute top-2.5 right-14 px-2.5 py-1 rounded-sm border border-border-strong bg-surface-1/90 font-mono text-[11px] font-medium text-ink-muted"
+          role="status"
+          data-testid="conv-curve-dim-badge"
+        >
+          {t(convOn ? "cv.stage.dimOriginal" : "cv.stage.dimOff")}
+        </div>
+      )}
+      {!isFilter && hasEngineState && !eqOn && (
         <div
           className="pointer-events-none absolute top-2.5 right-14 px-2.5 py-1 rounded-sm border border-border-strong bg-surface-1/90 font-mono text-[11px] font-medium text-ink-muted"
           role="status"

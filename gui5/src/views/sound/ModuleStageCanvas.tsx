@@ -199,6 +199,30 @@ export function LiveSpectrumCanvas({ compact = false }: { compact?: boolean }) {
 }
 
 /**
+ * Az impulzusválasz előnézetének megjelenített szakasza (mintasorszámok, mindkét vége beleértve). Nagyítva a legnagyobb
+ * csúcs környéke: előtte a szakasz ötöde, utána a négyötöde; a szakasz az előnézet 6%-a, de legalább 32 pont.
+ */
+export function irPreviewWindow(preview: ArrayLike<number> | null, full: boolean): { from: number; to: number } {
+  const n = preview?.length ?? 0;
+  if (!preview || n < 2) return { from: 0, to: Math.max(0, n - 1) };
+  if (full) return { from: 0, to: n - 1 };
+  let peak = 0;
+  let peakAbs = -1;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(preview[i]!);
+    if (a > peakAbs) {
+      peakAbs = a;
+      peak = i;
+    }
+  }
+  const span = Math.min(n - 1, Math.max(32, Math.round(n * 0.06)));
+  let from = Math.max(0, peak - Math.round(span * 0.2));
+  const to = Math.min(n - 1, from + span);
+  from = Math.max(0, to - span);
+  return { from, to };
+}
+
+/**
  * Convolver IR hullámforma vászon a színpadon (F-035).
  */
 export function ConvolverIrCanvas() {
@@ -206,7 +230,13 @@ export function ConvolverIrCanvas() {
   const lang = useAppStore((s) => s.lang);
   const theme = useAppStore((s) => s.resolvedTheme);
   const ir = useDspStore((s) => s.ir);
-  const t = (key: string) => translate(lang, key);
+  // P11: a kép a tüske környékére nagyítva indul (egy 683 ms-os szűrőn a teljes hossz csak egy vonal és egy tüske)
+  const [full, setFull] = useState(false);
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const win = irPreviewWindow(ir?.preview ?? null, full);
+  const totalMs = ir ? (ir.frames / Math.max(1, ir.sr)) * 1000 : 0;
+  const nPrev = ir?.preview?.length ?? 0;
+  const msAt = (i: number) => (nPrev > 1 ? (totalMs * i) / (nPrev - 1) : 0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -239,8 +269,10 @@ export function ConvolverIrCanvas() {
       ctx.lineTo(w, midY + 0.5);
       ctx.stroke();
 
-      const preview = ir?.preview;
-      if (!preview || preview.length === 0) return;
+      const whole = ir?.preview;
+      if (!whole || whole.length === 0) return;
+      const w0 = irPreviewWindow(whole, full);
+      const preview = Array.from(whole).slice(w0.from, w0.to + 1);
 
       const n = preview.length;
       const maxAmp = preview.reduce((acc, v) => Math.max(acc, Math.abs(v)), 0.0001);
@@ -282,18 +314,25 @@ export function ConvolverIrCanvas() {
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(draw) : null;
     ro?.observe(canvas);
     return () => ro?.disconnect();
-  }, [ir, theme]);
+  }, [ir, theme, full]);
 
   return (
-    <div className="flex flex-col gap-2 h-full min-h-0" data-testid="convolver-stage">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-medium text-ink">{t("cv.preview")}</span>
-        {ir && (
-          <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-            {ir.name} · {ir.sr} Hz · {ir.channels}ch · {Math.round((ir.frames / Math.max(1, ir.sr)) * 1000)} ms
+    <div className="flex flex-col gap-2 flex-1 min-h-0" data-testid="convolver-impulse">
+      {ir && nPrev > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+          <span className="font-mono tabular-nums" data-testid="conv-impulse-range">
+            {t("cv.stage.impulseRange", { from: msAt(win.from).toFixed(1), to: msAt(win.to).toFixed(1) })}
           </span>
-        )}
-      </div>
+          <span className="aq-seg" role="group" aria-label={t("cv.stage.zoomLabel")}>
+            <button type="button" aria-pressed={!full} onClick={() => setFull(false)} data-testid="btn-conv-impulse-peak">
+              {t("cv.stage.zoomPeak")}
+            </button>
+            <button type="button" aria-pressed={full} onClick={() => setFull(true)} data-testid="btn-conv-impulse-full">
+              {t("cv.stage.zoomFull")}
+            </button>
+          </span>
+        </div>
+      )}
 
       <div
         dir="ltr"

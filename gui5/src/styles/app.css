@@ -3402,11 +3402,23 @@ button.aq-res-step-btn:disabled {
  * csúszkák – a hátralévő rész halk sáv (a terven sötét sáv; a gyári fehér csík sötét témán túl erős volt).
  * ========================================================================== */
 .aq-sound-stage-card > .aq-sound-status {
+  /* P12 (a tulajdonos: „alsó sor le van vágva”): a sor nem zsugorodik, a kártya levágó doboza így nem vághat bele;
+   * ha két sorba tördel, a fölötte lévő grafikon ad helyet */
+  flex: none;
   margin-top: 10px;
   border: 0;
   border-top: var(--stroke) solid var(--card-edge, var(--border));
   border-radius: 0;
-  background-color: transparent;
+  /* ha a kártya tartalma nem fér el (alacsony színpad, nyitott Sávtáblázat), a kártya görget, a sor alul marad */
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background-color: var(--card-bg);
+}
+
+.aq-sound-stage-card {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .aq-sound-stage-card > .aq-sound-status .aq-sound-status-cell {
@@ -3485,4 +3497,147 @@ button.aq-res-step-btn:disabled {
 }
 [data-testid="meas-pages"] [data-testid$="-canvas-wrap"] {
   border-radius: 6px;
+}
+
+/* --- Convolver színpada (P11): fejlécsor a „Görbe / Impulzus” váltóval, alatta a görbe, a teendő és a jelmagyarázat */
+.aq-conv-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.aq-conv-stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+
+.aq-conv-stage-title {
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.aq-conv-stage-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.aq-conv-stage-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.aq-conv-stage-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+
+.aq-conv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--color-ink-muted);
+}
+
+.aq-conv-legend:empty {
+  display: none;
+}
+
+.aq-conv-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aq-conv-legend > li[data-dim="true"] {
+  opacity: 0.55;
+}
+
+.aq-conv-legend > li > i {
+  width: 22px;
+  height: 0;
+  border-top: 2px solid var(--color-ink-muted);
+}
+
+.aq-conv-legend > li[data-series="filter"] > i {
+  border-top-color: var(--color-accent);
+}
+
+.aq-conv-legend > li[data-series="expected"] > i {
+  border-top: 2px dashed var(--series-1);
+}
+
+.aq-conv-legend > li[data-series="target"] > i {
+  height: 8px;
+  border: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-ink-muted) 28%, transparent);
+}
+
+.aq-conv-legend > li[data-series="measured"] > i {
+  border-top-width: 1.5px;
+}
+
+/* P12: széles ablakban az állapotsor egy sor marad; a hosszú részek „…”-tal rövidülnek, a teljes szöveg a buborékban
+ * (title) olvasható. Keskenyebb ablakban tördel, és a grafikon ad helyet. */
+@media (min-width: 1200px) {
+  .aq-sound-stage-card > .aq-sound-status {
+    flex-wrap: nowrap;
+  }
+
+  .aq-sound-stage-card > .aq-sound-status .aq-sound-status-cell {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+
+  .aq-sound-stage-card > .aq-sound-status .aq-sound-status-key,
+  .aq-sound-stage-card > .aq-sound-status .aq-sound-status-val > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .aq-sound-stage-card > .aq-sound-status .aq-sound-status-val {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .aq-sound-stage-card > .aq-sound-status .aq-sound-status-val > span {
+    flex: 0 1 auto;
+  }
+}
+
+/* P12: a Convolver színpadán a grafikon a levágható rész, nem az alatta lévő állapotsor */
+.aq-conv-stage {
+  overflow: hidden;
+}
+
+/* P17: a „Hallod” váltó a Most szól kinyitott DSP-sávjában, a jelút és a kapcsolók között */
+.aq-np-dsp-listen {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
 }

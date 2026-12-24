@@ -65,12 +65,17 @@ export function SoundStatusRow() {
   const kindKey = target?.kind === "room" ? "st.kindRoom" : target?.kind === "iem" ? "st.kindIem" : "st.kindHp";
 
   const convText = ir?.name ? t("st.conv", { name: ir.name }) : t("st.convNoIr");
+  // P12: széles ablakban a sor egy sorban marad, a hosszú részek „…”-tal; a teljes szöveg a buborékban olvasható
+  const nowText = [eqOn ? eqText : null, convOn ? convText : null].filter(Boolean).join(" + ") || t("st.none");
+  const abText = t("ab.scope", {
+    name: [eqOn ? t("mod.eq") : null, convOn ? t("mod.convolver") : null].filter(Boolean).join(" + "),
+  });
 
   return (
     <div className="aq-sound-status" role="status" aria-label={t("st.title")} data-testid="sound-status-row">
       <div className="aq-sound-status-cell" data-live={eqOn || convOn || undefined} data-testid="sound-status-now">
         <span className="aq-sound-status-key">{t("st.now")}</span>
-        <span className="aq-sound-status-val">
+        <span className="aq-sound-status-val" title={nowText}>
           {!eqOn && !convOn && <span data-testid="sound-status-none">{t("st.none")}</span>}
           {eqOn && <span data-testid="sound-status-eq">{eqText}</span>}
           {eqOn && convOn && <span aria-hidden="true"> + </span>}
@@ -80,16 +85,16 @@ export function SoundStatusRow() {
       {!eqOn && (nL > 0 || nR > 0) && (
         <div className="aq-sound-status-cell" data-testid="sound-status-eq-off">
           <span className="aq-sound-status-key">{t("mod.eq")}</span>
-          <span className="aq-sound-status-val aq-sound-status-muted">{t("st.eqOff")}</span>
+          <span className="aq-sound-status-val aq-sound-status-muted" title={t("st.eqOff")}>
+            <span>{t("st.eqOff")}</span>
+          </span>
         </div>
       )}
       {(eqOn || convOn) && (
         <div className="aq-sound-status-cell" data-testid="sound-status-ab">
           <span className="aq-sound-status-key">{t("ab.hear").replace(/[:：]\s*$/, "")}</span>
-          <span className="aq-sound-status-val aq-sound-status-muted" data-testid="ab-scope-note">
-            {t("ab.scope", {
-              name: [eqOn ? t("mod.eq") : null, convOn ? t("mod.convolver") : null].filter(Boolean).join(" + "),
-            })}
+          <span className="aq-sound-status-val aq-sound-status-muted" data-testid="ab-scope-note" title={abText}>
+            <span>{abText}</span>
           </span>
         </div>
       )}
@@ -107,7 +112,9 @@ export function SoundStatusRow() {
       {!target && activeProfile && editZone === 0 && (
         <div className="aq-sound-status-cell" data-testid="sound-status-target-none">
           <span className="aq-sound-status-key">{t("st.target")}</span>
-          <span className="aq-sound-status-val aq-sound-status-muted">{t("st.targetNone")}</span>
+          <span className="aq-sound-status-val aq-sound-status-muted" title={t("st.targetNone")}>
+            <span>{t("st.targetNone")}</span>
+          </span>
         </div>
       )}
       <div className="aq-sound-status-cell" data-testid="sound-status-profile">

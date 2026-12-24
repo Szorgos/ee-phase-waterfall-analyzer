@@ -16,6 +16,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { listenSwitchCoversOnly } from "@/views/sound/ListenSwitch";
 
 /**
  * Convolver paraméterpanel (F-035): WAV/IRS betöltés, minta IR-ek, törlés AlertDialog, 6 paraméter.
@@ -27,6 +28,7 @@ export function ConvolverPanel() {
 
   const lang = useAppStore((s) => s.lang);
   const enabled = useDspStore((s) => s.modules.convolver);
+  const eqOn = useDspStore((s) => s.modules.eq);
   const compare = useDspStore((s) => s.ab.conv);
   const conv = useDspStore((s) => s.convolver);
   const ir = useDspStore((s) => s.ir);
@@ -84,7 +86,10 @@ export function ConvolverPanel() {
         enabled={enabled}
         onToggle={(next) => setModuleEnabled("convolver", next)}
         compare={compare}
-        onCompareChange={(orig) => setModuleCompare("conv", orig)}
+        // P10: ha a színpad fölötti „Hallod” váltó pontosan erre a modulra hat (a Convolver szól, az Equalizer nem),
+        // itt nem jelenik meg még egyszer. Ha az Equalizer is szól, a fenti mindkettőre hat: ez a csak a szűrőre ható
+        // váltó akkor megmarad.
+        onCompareChange={listenSwitchCoversOnly("conv", eqOn, enabled) ? undefined : (orig) => setModuleCompare("conv", orig)}
         testIdPrefix="conv"
       />
 

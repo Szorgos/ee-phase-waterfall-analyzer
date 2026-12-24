@@ -4,6 +4,7 @@ import { SignalPathCard, useSignalPath } from "@/components/SignalPathCard";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { ListenSwitch } from "@/views/sound/ListenSwitch";
 import type { DspModuleId } from "@/ws/protocol";
 
 export const STORAGE_NP_DSP_OPEN = "aqulify_np_dsp_open";
@@ -89,7 +90,7 @@ export function useNpDspOpen(): boolean {
  * - Csukva: egysoros jelút felirattal (Forrás → DSP: a bekapcsolt modulok neve → Kimenet) és a jelút-jelvény
  *   (Bitpontos / Élő / Offline). Kapcsoló nem látszik: a DSP itt halk és elrejthető.
  * - Nyitva: a részletes jelút-kártya (Forrás, DSP, Kimenet, profil, BT) és a 8 ki-be kapcsoló.
- * - Csak ki-be kapcsolók: a profil, az A/B és a konzol a Hangzás nézetben van.
+ * - Ki-be kapcsolók és a „Hallod” váltó (P17); a profil és a konzol a Hangzás nézetben van.
  */
 export function DspCard() {
   const connected = useAppStore((s) => s.connectionPhase === "connected");
@@ -194,6 +195,13 @@ export function DspCard() {
       {open && (
         <div id="np-dsp-details" className="aq-np-dsp-details">
           <SignalPathCard embedded />
+          {/* P17: ugyanaz a váltó, mint a Hangzás oldalon (művelet, állapot, letiltás); streamelt hangnál a DSP-t a
+              forrás megkerüli, ott nincs mit összevetni */}
+          {!streaming && (
+            <div className="aq-np-dsp-listen">
+              <ListenSwitch place="nowplaying" />
+            </div>
+          )}
           <div className="aq-np-dsp-mods">
             {[...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES].map((m) => {
               const on = modules[m.id];

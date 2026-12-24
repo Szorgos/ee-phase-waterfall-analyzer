@@ -67,6 +67,13 @@ interface WfRemapTable {
   w1: Float32Array;
 }
 
+/**
+ * P16 (a tulajdonos döntése, 2026-12-24: „A vízesés mindig legyen 0-24Khz között, ne a másik nézet beállításaival
+ * változzon”): az élő vízesés tengelye mindig 0 Hz – 24 kHz, 2D és 3D fokozaton is. A Görbe nézet „Frekvenciatartomány”
+ * választója (eqFreqRange) erre nem hat. A tengelyfeliratok, a kurzor, a sávok és az EQ-görbe vetülete mind ezt használja.
+ */
+export const WF_FREQ_RANGE: FreqRangeId = "0-24k";
+
 function buildWfRemapTable(
   range: FreqRangeId,
   srcLen: number,
@@ -195,7 +202,6 @@ export function WaterfallCanvas() {
   const wfCamera = useDspStore((s) => s.wfCamera);
   const wfKeystone = useDspStore((s) => s.wfKeystone);
   const wfFade = useDspStore((s) => s.wfFade);
-  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   // A ténylegesen futó mód: a „Legjobb minőség” alatt SPM, a késési korlát lelépésekor IIR (akkor nincs előcsengés)
   const eqMode = useDspStore(liveEqMode);
   const bassMinPhase = useDspStore(bassBandsMinPhase);
@@ -502,7 +508,7 @@ export function WaterfallCanvas() {
       keystoneMesh();
     };
 
-    const currentAxis = () => makeFreqAxis(useDspStore.getState().eqFreqRange);
+    const currentAxis = () => makeFreqAxis(WF_FREQ_RANGE);
     const freqToAxis = (f: number) => currentAxis().toU(f);
     const bandFreq = (b: number) => currentAxis().toF((b + 0.5) / FREQ_BINS);
 
@@ -535,12 +541,12 @@ export function WaterfallCanvas() {
       const ctx = sc.getContext("2d");
       if (!ctx) return;
       const st = useDspStore.getState();
-      const axis = makeFreqAxis(st.eqFreqRange);
+      const axis = makeFreqAxis(WF_FREQ_RANGE);
       const w = wfCanvas.clientWidth;
       const h = wfCanvas.clientHeight;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const th = useAppStore.getState().resolvedTheme;
-      const key = `${w}x${h}|${st.wfCamera}|${dpr}|${st.wfKeystone}|${th}|${st.eqFreqRange}`;
+      const key = `${w}x${h}|${st.wfCamera}|${dpr}|${st.wfKeystone}|${th}|${WF_FREQ_RANGE}`;
       if (!force && key === eng.scaleKey) return;
       eng.scaleKey = key;
 
@@ -1031,7 +1037,7 @@ export function WaterfallCanvas() {
       }
       // Tartományváltáskor az előre kiszámított leképezési tábla frissül (zéró képkockánkénti allokáció)
       if (eng.lastRawSpec && Array.isArray(eng.lastRawSpec.levels) && eng.lastRawSpec.levels.length > 0) {
-        eng.remap = buildWfRemapTable(st.eqFreqRange, eng.lastRawSpec.levels.length, eng.lastRawSpec.f0, eng.remap);
+        eng.remap = buildWfRemapTable(WF_FREQ_RANGE, eng.lastRawSpec.levels.length, eng.lastRawSpec.f0, eng.remap);
         applyWfRemap(eng.lastRawSpec.levels, eng.remap, eng.resampledBuf);
         eng.liveLevels = eng.resampledBuf;
       }
@@ -1053,8 +1059,7 @@ export function WaterfallCanvas() {
     const ingestSpec = (m: SpectrumMessage) => {
       if (Array.isArray(m.levels) && m.levels.length > 0) {
         eng.lastRawSpec = m;
-        const range = useDspStore.getState().eqFreqRange;
-        eng.remap = buildWfRemapTable(range, m.levels.length, m.f0, eng.remap);
+        eng.remap = buildWfRemapTable(WF_FREQ_RANGE, m.levels.length, m.f0, eng.remap);
         applyWfRemap(m.levels, eng.remap, eng.resampledBuf);
         eng.liveLevels = eng.resampledBuf;
         eng.liveTime = performance.now();
@@ -1121,10 +1126,15 @@ export function WaterfallCanvas() {
   // Beállítás-, tartomány- vagy témaváltozáskor szinkronizálás
   useEffect(() => {
     engineRef.current?.syncConfig();
-  }, [wfOn, wfLevel, wfFlowUp, wfTimeSteps, wfCamera, wfKeystone, wfFade, eqFreqRange, theme, occluded, wsConnected]);
+  }, [wfOn, wfLevel, wfFlowUp, wfTimeSteps, wfCamera, wfKeystone, wfFade, theme, occluded, wsConnected]);
 
   return (
-    <div className="flex flex-col gap-2 h-full min-h-0" data-testid="waterfall-stage">
+    <div
+      className="flex flex-col gap-2 h-full min-h-0"
+      data-testid="waterfall-stage"
+      data-freq-min={makeFreqAxis(WF_FREQ_RANGE).fMin}
+      data-freq-max={makeFreqAxis(WF_FREQ_RANGE).fMax}
+    >
       {/* Vízesés vezérlősáv (F-023, F-024) */}
       <div className="flex items-center gap-2 flex-wrap">
         <button

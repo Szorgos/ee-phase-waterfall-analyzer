@@ -2,6 +2,7 @@ import { ArrowRight, Bluetooth, CheckCircle2, Cpu, Radio, Speaker } from "lucide
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useListeningOriginal } from "@/views/sound/ListenSwitch";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -149,6 +150,7 @@ export function SignalPathCard({
   embedded?: boolean;
 }) {
   const { t, badge, isBitperfect, isBtSink, streaming, activePreset, sourceText, dspText, outputText } = useSignalPath();
+  const listeningOriginal = useListeningOriginal() && !streaming;
 
   return (
     <section
@@ -248,6 +250,16 @@ export function SignalPathCard({
             <div className={`truncate font-mono text-[11px] ${embedded ? "aq-signal-v" : "text-ink"}`}>
               {dspText}
             </div>
+            {/* P17: „Eredeti” állásnál a doboz kimondja, hogy az Equalizer / Convolver nélküli hang szól */}
+            {listeningOriginal && (
+              <div
+                className="truncate text-[10px] font-medium text-warn-text"
+                title={t("sig.abOriginal")}
+                data-testid="signal-path-ab-original"
+              >
+                {t("sig.abOriginal")}
+              </div>
+            )}
           </div>
         </div>
 

@@ -3,6 +3,16 @@
   "btn-np-dsp-toggle": {
    "fajta": "lenyito",
    "uzenet": null
+  },
+  "btn-np-ab-processed": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "a bejárás alapállapotában sem az Equalizer, sem a Convolver nem szól, ezért helyesen le van tiltva; bekapcsolt modullal a convolver-szinpad.test.tsx (P17) ellenőrzi a set_eq_compare / set_conv_compare üzenetet"
+  },
+  "btn-np-ab-original": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "a bejárás alapállapotában sem az Equalizer, sem a Convolver nem szól, ezért helyesen le van tiltva; bekapcsolt modullal a convolver-szinpad.test.tsx (P17) ellenőrzi a set_eq_compare / set_conv_compare üzenetet"
   }
  },
  "Most szól – sor (inspektor)": {

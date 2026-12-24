@@ -20,10 +20,10 @@ import { EqInspectorPanel } from "./sound/EqInspectorPanel";
 import { EQ_CANVAS_PAD_L, EQ_CANVAS_PAD_R, EqSpectrumCanvas } from "./sound/EqSpectrumCanvas";
 import {
   BassMetersCanvas,
-  ConvolverIrCanvas,
   LimiterMetersCanvas,
   LiveSpectrumCanvas,
 } from "./sound/ModuleStageCanvas";
+import { ConvolverStage } from "./sound/ConvolverStage";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
 import { SoundStatusRow } from "./sound/SoundStatusRow";
 import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
@@ -103,7 +103,7 @@ function SoundStage() {
   if (selectedModule === "convolver") {
     return (
       <Card as="section" className="aq-sound-stage-card">
-        <ConvolverIrCanvas />
+        <ConvolverStage />
         <SoundStatusRow />
       </Card>
     );

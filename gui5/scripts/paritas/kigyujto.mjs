@@ -120,7 +120,10 @@ function oldalKod(seed, sorszam, irhat) {
     }
     P.sends.push(`${t}\t${f.join(",")}`);
     // --kep-iras: a képekhez az elszigetelt motor beállítást is kaphat (pl. több sávos EQ-görbe); bejárásnál soha
-    if (!OLVASO.test(t) && !(irhat && /^set_/.test(t))) return undefined;
+    // Szűrőfájl (bináris keret) csak akkor megy át, ha a kép előkészítője külön kéri (window.__aqSzuroMehet): így
+    // készülhet kép betöltött Convolver-szűrőről az elszigetelt, néma motoron
+    const szuro = irhat && t === "(binaris)" && window.__aqSzuroMehet === true;
+    if (!OLVASO.test(t) && !(irhat && /^set_/.test(t)) && !szuro) return undefined;
     return eredeti.call(this, d);
   };
   window.open = () => {
@@ -694,6 +697,13 @@ const ALNEZETEK = {
   "measure-analysis": { alap: "tools", lepesek: () => [sajat("./keret-meres.js"), KATT("btn-meas-page-analysis")] },
   compare: { alap: "tools", lepesek: () => [KATT("btn-tool-compare")] },
   "sound-eq": { alap: "sound", lepesek: () => [sajat("./keret-hangzas.js")] },
+  // P12: a többi modul színpada (a modul gombja a láncban; a gomb felirata a modul neve)
+  ...Object.fromEntries(
+    [["sound-conv", "convolver"], ["sound-limiter", "limiter"], ["sound-bass", "bass"], ["sound-mono", "mono"]].map(([n, modul]) => [
+      n,
+      { alap: "sound", lepesek: () => [`(async () => { for (let i = 0; i < 50; i++) { const b = document.getElementById("dsp-name-${modul}"); if (b) { if (b.getAttribute("aria-expanded") !== "true") b.click(); await new Promise((r) => setTimeout(r, 900)); return "ok"; } await new Promise((r) => setTimeout(r, 100)); } return "nincs modulgomb: ${modul}"; })()`] },
+    ])
+  ),
 };
 async function betoltNezet(nezet, hely, tema) {
   const a = ALNEZETEK[nezet];
@@ -954,6 +964,26 @@ function keretKod() {
     if (kartyak.length && Math.abs(Math.min(...kartyak.map((x) => x.r.top)) - p.top) > 1) ki.push("az oldalsó panel első kártyája nem a panel tetején kezdődik");
     if (kartyak.length && Math.abs(Math.max(...kartyak.map((x) => x.r.bottom)) - p.bottom) > 1) ki.push("az oldalsó panel utolsó kártyája nem a panel aljáig ér");
   }
+  // P12: a Hangzás állapotsora a kártya alján teljes egészében látszik (a kártya levágó doboz: ami kilóg, eltűnik)
+  const allapot = document.querySelector('[data-testid="sound-status-row"]');
+  if (allapot && allapot.getBoundingClientRect().height > 0) {
+    const kartya = allapot.closest(".aq-sound-stage-card, .aq-card") ?? allapot.parentElement;
+    const kr = kartya.getBoundingClientRect();
+    const ar = allapot.getBoundingClientRect();
+    const belso = kr.bottom - (parseFloat(getComputedStyle(kartya).borderBottomWidth) || 0);
+    if (ar.bottom > belso + 0.5) ki.push(`állapotsor: az alja ${(ar.bottom - belso).toFixed(1)} px-lel a kártya alja alá lóg (levágódik)`);
+    if (allapot.scrollHeight > allapot.clientHeight + 1) ki.push(`állapotsor: a tartalma magasabb a sornál (${allapot.scrollHeight} > ${allapot.clientHeight} px)`);
+    let sorDb = 0;
+    for (const c of allapot.querySelectorAll(".aq-sound-status-cell")) {
+      const r = c.getBoundingClientRect();
+      if (r.bottom > Math.min(belso, ar.bottom) + 0.5) ki.push(`állapotsor: „${(c.textContent ?? "").trim().slice(0, 40)}” alja kilóg (${r.bottom.toFixed(1)} > ${Math.min(belso, ar.bottom).toFixed(1)} px)`);
+      if (r.top > ar.top + r.height * 0.6) sorDb = 2;
+    }
+    // a sor nem lehet átlátszó, ha alá görgethet a tartalom (különben a grafikon átütne rajta)
+    if (kartya.scrollHeight > kartya.clientHeight + 1 && /rgba\(.*,\s*0\)|transparent/.test(getComputedStyle(allapot).backgroundColor)) ki.push("állapotsor: a kártya görget, de a sor háttere átlátszó");
+    if (kartya.scrollHeight > kartya.clientHeight + 1) ki.push(`megjegyzés: a színpad kártyája függőlegesen görget (${kartya.scrollHeight} > ${kartya.clientHeight} px), az állapotsor alul rögzítve látszik`);
+    ki.push(`megjegyzés: állapotsor ${Math.round(ar.width)}×${Math.round(ar.height)} px, ${sorDb === 2 ? "két sorban" : "egy sorban"}, ${allapot.querySelectorAll(".aq-sound-status-cell").length} rész, ablak ${innerWidth} px`);
+  }
   ki.push(`adat: ${fel.length} felület: ${fel.map((x) => `${x.nev} ${Math.round(x.w)}×${Math.round(x.h)} r${x.sarok}`).join("; ")}`);
   return ki;
 }
@@ -971,6 +1001,14 @@ async function keret(nezetek) {
         await var_(900);
         const lelet = await ev(`(${keretKod.toString()})()`);
         for (const l of lelet) sorok.push(`${nezet}\t${hely}\t${tema}\t${l}`);
+        // P12: a Hangzás állapotsora széles ablakban is (a többi vizsgálat mércéje 1440 px, az itt nem ismétlődik)
+        if (nezet.startsWith("sound") && tema === "studio-light") {
+          await meret(1920, 1080);
+          await var_(700);
+          const szeles = await ev(`(${keretKod.toString()})()`);
+          for (const l of szeles.filter((x) => x.includes("állapotsor"))) sorok.push(`${nezet}\t${hely}\t${tema}\t${l.replace("állapotsor", "állapotsor (1920 px)")}`);
+          await meret(1440, 900);
+        }
       }
     }
   const hibas = sorok.filter((s) => !/\t(adat|megjegyzés): /.test(s));
