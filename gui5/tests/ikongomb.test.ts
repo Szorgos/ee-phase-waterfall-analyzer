@@ -45,18 +45,24 @@ describe("ikongombok: az .aq-btn + p-0 belső margó nélkül", () => {
     expect(src).not.toContain("aq-btn-icon");
   });
 
-  it("a fejléc gép- és nyelvválasztója pirula, ugyanakkora, mint a Motor-jelző (`.aq-select.rounded-full`)", () => {
+  it("a fejléc gép- és nyelvválasztója a terv szerinti lekerekített téglalap (K2): az alap `.aq-select` rajzolja, a magasság a változóból jön", () => {
     const base = findRule(".aq-select");
-    const pill = findRule(".aq-select.rounded-full");
     expect(base).not.toBeNull();
-    expect(pill).not.toBeNull();
-    // a segédosztály magától veszítene: a szabály rétegen kívül, az .aq-select után van
-    expect(pill!.depth).toBe(0);
-    expect(pill!.at).toBeGreaterThan(base!.at);
-    expect(pill!.body).toMatch(/border-radius:\s*9999px/);
-    // a magasság: az .aq-select is 30 px (a --aq-select-h változóból), így a h-[30px] és a jelző 30 px-e egyezik
+    expect(base!.depth).toBe(0);
+    // a sarok és a magasság az alapszabályból: 30 px a --aq-select-h változóból, a sarok a vezérlők közös sugara
     expect(base!.body).toMatch(/--aq-select-h:\s*30px/);
     expect(base!.body).toMatch(/(^|\s)height:\s*var\(--aq-select-h\)/);
+    expect(base!.body).toMatch(/border-radius:\s*var\(--r-ctl\)/);
+
+    // a fejlécben 32 px (az ikonos gombokkal egy magasság), a változón át: a szöveg így középen marad
+    const shell = fs
+      .readFileSync(path.resolve(process.cwd(), "src/shell/inspektor/shell.css"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    const top = /(^|[}\s])\.e2-top-select\s*\{([^}]*)\}/.exec(shell);
+    expect(top).not.toBeNull();
+    expect(top![2]).toMatch(/--aq-select-h:\s*32px/);
+    expect(top![2]).not.toMatch(/(^|[;\s])(height|line-height|border-radius)\s*:/);
+    expect(/\.e2-topbar \.e2-top-icon\s*\{[^}]*height:\s*32px/.test(shell)).toBe(true);
 
     const tsx = fs.readFileSync(path.resolve(process.cwd(), "src/components/TopRightControls.tsx"), "utf8");
     const cls = (marker: string) => {
@@ -66,32 +72,35 @@ describe("ikongombok: az .aq-btn + p-0 belső margó nélkül", () => {
     };
     for (const sel of ["e2-target-select", "e2-lang-select"]) {
       const c = cls(sel);
-      expect(c).toEqual(expect.arrayContaining(["aq-select", "rounded-full", "h-[30px]"]));
+      expect(c).toEqual(expect.arrayContaining(["aq-select", "e2-top-select"]));
+      // nincs rajta méretet vagy sarkot állító segédosztály (az rétegben van, és magától veszítene)
+      expect(c.filter((x) => /^(h-|rounded|leading-)/.test(x)), sel).toEqual([]);
     }
-    expect(cls("e2-engine-badge")).toEqual(expect.arrayContaining(["rounded-full", "h-[30px]"]));
+    // a Motor-jelző saját szabályból pirula (nem segédosztályból)
+    expect(cls("e2-engine-badge").filter((x) => /^(h-|rounded)/.test(x))).toEqual([]);
+    const badge = /(^|[}\s])\.e2-engine-badge\s*\{([^}]*)\}/.exec(shell);
+    expect(badge).not.toBeNull();
+    expect(badge![2]).toMatch(/border-radius:\s*var\(--r-pill\)/);
+    expect(badge![2]).toMatch(/(^|[;\s])height:\s*28px/);
   });
 
-  it("minden .aq-select saját rajzolású (2026-12-20-tól az alapszabályban); a pirula csak a sarkot és a belső margót adja", () => {
+  it("minden .aq-select saját rajzolású (2026-12-20-tól az alapszabályban); pirulaváltozat már nincs", () => {
     const base = findRule(".aq-select")!;
-    const pill = findRule(".aq-select.rounded-full")!;
     // az appearance:none, a fix magasság és a témaszínű nyíl az alapban van (részletek: kapszula-select.test.ts)
     expect(base.body).toMatch(/(^|[;\s])appearance:\s*none/);
     expect(base.body).toMatch(/-webkit-appearance:\s*none/);
     expect(base.body).toMatch(/background-image:\s*linear-gradient\([\s\S]*var\(--ink-muted\)/);
     expect(base.body).not.toMatch(/url\(/);
-    // a pirula nem ír felül magasságot vagy rajzolást: egyetlen forrás van
-    expect(pill.body).not.toMatch(/height|appearance|background/);
     // héberül a nyíl a másik oldalon
     expect(src).toMatch(/:root\[dir="rtl"\] \.aq-select\s*\{[^}]*background-position/);
-    // a pirulaváltozat csak a fejléc két választóján van
+    // K2: a fejléc választói a terv szerint lekerekített téglalapok; a pirulaváltozat szabálya és használata megszűnt
+    expect(findRule(".aq-select.rounded-full")).toBeNull();
     let n = 0;
     for (const f of walk(path.resolve(process.cwd(), "src"))) {
       const code = fs.readFileSync(f, "utf8");
-      const hits = code.match(/className="[^"]*\baq-select\b[^"]*\brounded-full\b[^"]*"/g) ?? [];
-      if (hits.length) expect(path.basename(f)).toBe("TopRightControls.tsx");
-      n += hits.length;
+      n += (code.match(/className="[^"]*\baq-select\b[^"]*\brounded-full\b[^"]*"/g) ?? []).length;
     }
-    expect(n).toBe(2);
+    expect(n).toBe(0);
   });
 
   it("a forrásban sehol nem maradt `aq-btn-icon`, és minden ikongomb a p-0-t használja", () => {

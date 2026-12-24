@@ -26,8 +26,8 @@ import {
 import "./shell.css";
 
 /**
- * E2 · Inspektor keret (DESIGN.md 2. és 2.1 pont + V3 1b)
- * - Felső sáv: márka, 5 munkaterület fül (Alt+1…5), jobb oldali slot
+ * E2 · Inspektor keret (DESIGN.md 2. és 2.1 pont + V3 1b; a fejléc és a lejátszósáv az elfogadott A terv szerint, K2)
+ * - Felső sáv: márka és verziócímke, 5 szöveges munkaterület fül egy pirulában (Alt+1…5), jobb oldali slot
  * - Középső terület: színpad (+ opcionális eszköztár) és opcionális inspektor (jobbra / balra / alul)
  * - Alsó lejátszósáv
  */
@@ -349,11 +349,24 @@ export function InspektorShell({
       {/* R23: egyetlen álló atmoszféra-réteg a kártyák alatt; alacsony grafikánál rejtett */}
       <div className="e2-atmo" aria-hidden="true" data-testid="shell-atmosphere" />
       <header ref={headerRef} className="e2-topbar" data-topbar-tier={topbarTier}>
+        {/* K2 (A terv): a márka szöveg, mellette a motor verziója; színes logódoboz nincs. Az „Aq” rövidítés csak a
+            legkeskenyebb fokozatokban látszik, ahol a teljes név már nem fér el. */}
         <div className="e2-brand">
           <span className="e2-brand-mark" aria-hidden="true">
             Aq
           </span>
           <span className="e2-brand-name">Aqulify</span>
+          {/* A motor verziója (A terv: címke a név mellett). Az azonosító a korábbi motorjelvényé: az élő tesztek
+              ezen várják meg, hogy a felület a motorhoz csatlakozott. */}
+          {connectionPhase === "connected" && engineVersion && (
+            <span
+              className="e2-brand-ver"
+              title={translate(lang, "ui5.engineVersion", { ver: engineVersion })}
+              data-testid="engine-version-text"
+            >
+              {engineVersion}
+            </span>
+          )}
         </div>
 
         <PillTabs

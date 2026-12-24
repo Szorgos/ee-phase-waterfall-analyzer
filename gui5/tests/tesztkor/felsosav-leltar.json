@@ -1,4 +1,33 @@
 {
+ "Felső sáv – a sáv vezérlői": {
+  "select-target-machine": {
+   "fajta": "lista",
+   "uzenet": null,
+   "megj": "a vezérelt gépet váltja (újrakapcsolódás); a motornak nem üzen"
+  },
+  "btn-add-target": {
+   "fajta": "gomb",
+   "uzenet": "discover",
+   "megj": "a gép párosításának ablakát nyitja"
+  },
+  "top-lang-select": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "btn-theme-toggle": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-open-help": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a tartalomjegyzékkel; motor nélkül is él"
+  },
+  "btn-top-more": {
+   "fajta": "lenyito",
+   "uzenet": null
+  }
+ },
  "Felső sáv – „…” menü": {
   "btn-open-remote": {
    "fajta": "gomb",
@@ -8,10 +37,10 @@
    "fajta": "gomb",
    "uzenet": "error_report_preview"
   },
-  "btn-open-help": {
+  "btn-open-support": {
    "fajta": "gomb",
    "uzenet": null,
-   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+   "megj": "a Támogatás ablakát nyitja; motor nélkül is él"
   }
  },
  "Felső sáv – „…” menü, legkeskenyebb fokozat": {
@@ -31,10 +60,10 @@
    "fajta": "lenyito",
    "uzenet": null
   },
-  "btn-open-help": {
+  "btn-open-support": {
    "fajta": "gomb",
    "uzenet": null,
-   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+   "megj": "a Támogatás ablakát nyitja; motor nélkül is él"
   }
  },
  "Felső sáv – almenü: menu-target-trigger": {

@@ -25,7 +25,9 @@
   inset: 0;
   z-index: var(--z-base);
   pointer-events: none;
-  opacity: var(--ambient-op);
+  /* K2: a derengés olyan halvány, mint az elfogadott A terven (ott a háttér szélei alig térnek el a közepétől).
+   * Egy helyen szabályozzuk, így minden témacsaládra ugyanúgy hat. */
+  opacity: calc(var(--ambient-op) * var(--ambient-k, 0.32));
   background:
     radial-gradient(60vmax 50vmax at 0% 0%, var(--ambient-1), transparent 70%),
     radial-gradient(55vmax 45vmax at 100% 100%, var(--ambient-2), transparent 70%),
@@ -44,6 +46,8 @@
   display: none;
 }
 
+/* K2 – a felső sáv az elfogadott A terv szerint: a kártyák felületén álló sáv vékony alsó vonallal; balra a márka és
+ * a verziócímke, középen a szöveges fülek egy pirulában, jobbra a vezérlők. */
 .e2-topbar {
   display: flex;
   align-items: center;
@@ -52,8 +56,8 @@
   height: var(--topbar-h);
   flex-shrink: 0;
   padding-inline: 14px;
-  /* 2.0: a felső sáv az atmoszférán áll, saját felület és alsó vonal nélkül (makett v3) */
-  background-color: transparent;
+  background-color: var(--card-bg);
+  border-bottom: var(--stroke) solid var(--card-edge);
   z-index: var(--z-sticky);
   min-width: 0;
 }
@@ -66,33 +70,61 @@
   flex-shrink: 0;
 }
 
+/* Az „Aq” rövidítés sima szöveg (nincs színes doboz), és csak ott látszik, ahol a teljes név nem fér el (3–5. fokozat) */
 .e2-brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r-sm);
-  background-color: var(--accent);
-  color: var(--accent-ink);
-  font-size: var(--fs-sm);
+  display: none;
+  font-size: var(--fs-md);
   font-weight: 700;
   letter-spacing: -0.02em;
+  color: var(--ink);
 }
 
 .e2-brand-name {
-  font-size: var(--fs-md);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
 }
 
-/* A fülsor maga a PillTabs (.aq-tabs, app.css); V3 1d: nincs láthatatlan görgetés/levágás */
+.e2-brand-ver {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding-inline: 7px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* A fülsor maga a PillTabs (.aq-tabs, app.css); V3 1d: nincs láthatatlan görgetés/levágás.
+ * K2: a felső sávban a fülek szövegesek (az ikon csak a 3–5. fokozatban látszik, ott a felirat helyett), és a
+ * pirula alacsonyabb, mint a nézetek belső fülsorai. */
 .e2-nav {
   min-width: 0;
   flex-shrink: 0;
   overflow: visible;
 }
 
+/* a fém gombstílus a saját méreteit tartja (ott a fülek fém gombok, bal oldalt jelzőfénnyel) */
+:root:not([data-btn="metal"]) .e2-nav {
+  --tab-h: 32px;
+  --tab-pill-h: 26px;
+}
+
+:root:not([data-btn="metal"]) .e2-topbar[data-topbar-tier="0"] .e2-tab {
+  padding-inline: 9px;
+}
+
+.e2-nav .aq-tab-icon {
+  display: none;
+}
+
+/* A gyorsbillentyű (Alt+1…5) a fül buboréksúgójában és hozzáférhető nevében van, a sávban nem látszik */
 .e2-tab-kbd {
   display: none;
   font-family: var(--font-mono);
@@ -100,24 +132,86 @@
   color: var(--ink-subtle);
 }
 
-@media (min-width: 1520px) {
-  .e2-tab-kbd {
-    display: inline;
-  }
-}
-
-/* 1460px alatt a Támogatás gomb szív-ikonra és a gépválasztó ikonja elrejtve hagy helyet */
-@media (max-width: 1460px) {
-  .e2-classic-long {
-    display: none;
-  }
-}
-
 .e2-topright {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.e2-topright-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.e2-target-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* A sáv választói: lekerekített téglalapok (a magasság a --aq-select-h változón át, lásd app.css) */
+.e2-top-select {
+  --aq-select-h: 32px;
+  font-size: var(--fs-base);
+}
+
+.e2-target-select {
+  width: 136px;
+  max-width: 136px;
+}
+
+.e2-lang-select {
+  width: 108px;
+  max-width: 108px;
+}
+
+/* A sáv csak ikonos gombjai: egyforma négyzetek; a nevük a buboréksúgóban és az aria-labelben van */
+.e2-topbar .e2-top-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--r-ctl);
+  color: var(--ink-muted);
+}
+
+.e2-topbar .e2-top-icon:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+/* Motorjelvény: állapotpont és „Élő · ráta” egy pirulában */
+.e2-engine-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding-inline: 11px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.e2-engine-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.e2-engine-text {
+  color: var(--ink);
+}
+
+.e2-engine-rate {
+  color: var(--ink-muted);
 }
 
 .e2-menu-meta {
@@ -145,7 +239,7 @@
 }
 
 .e2-topbar[data-topbar-tier="1"] .e2-tab {
-  padding-inline: 8px;
+  padding-inline: 9px;
   gap: 4px;
 }
 
@@ -162,7 +256,12 @@
 }
 
 .e2-topbar[data-topbar-tier="1"] .e2-target-select {
-  max-width: 136px;
+  width: 124px;
+  max-width: 124px;
+}
+
+.e2-topbar[data-topbar-tier="1"] .e2-topright-inner {
+  gap: 6px;
 }
 
 /* V3 1d – 2. fokozat: tömör jobb oldal (nyelv, wifi-ikon, 48 kHz utótag, fiókgomb felirat elrejtve),
@@ -198,15 +297,24 @@
   gap: 5px;
 }
 
-.e2-topbar[data-topbar-tier="2"] .e2-target-select,
-.e2-topbar[data-topbar-tier="3"] .e2-target-select {
-  max-width: 136px;
+.e2-topbar[data-topbar-tier="2"] .e2-topright-inner,
+.e2-topbar[data-topbar-tier="3"] .e2-topright-inner,
+.e2-topbar[data-topbar-tier="4"] .e2-topright-inner,
+.e2-topbar[data-topbar-tier="5"] .e2-topright-inner {
+  gap: 5px;
 }
 
-.e2-topbar[data-topbar-tier="2"] .e2-compact-icon,
-.e2-topbar[data-topbar-tier="3"] .e2-compact-icon,
-.e2-topbar[data-topbar-tier="4"] .e2-compact-icon,
-.e2-topbar[data-topbar-tier="5"] .e2-compact-icon,
+.e2-topbar[data-topbar-tier="2"] .e2-target-select,
+.e2-topbar[data-topbar-tier="3"] .e2-target-select {
+  width: 120px;
+  max-width: 120px;
+}
+
+/* A verziócímke a 2. fokozattól a „…” menü utolsó sorában és a jelvény buboréksúgójában érhető el */
+.e2-topbar[data-topbar-tier="2"] .e2-brand-ver,
+.e2-topbar[data-topbar-tier="3"] .e2-brand-ver,
+.e2-topbar[data-topbar-tier="4"] .e2-brand-ver,
+.e2-topbar[data-topbar-tier="5"] .e2-brand-ver,
 .e2-topbar[data-topbar-tier="2"] .e2-lang-select,
 .e2-topbar[data-topbar-tier="3"] .e2-lang-select,
 .e2-topbar[data-topbar-tier="4"] .e2-lang-select,
@@ -246,11 +354,23 @@
   white-space: nowrap;
 }
 
-/* V3 1d – 3. fokozat: ikon-fülek (a felirat aria-label és title marad), márka „Aq” ikonra szűkül */
+Aq ikonra szűkül */„Aq” ikonra szűkül */
 .e2-topbar[data-topbar-tier="3"],
 .e2-topbar[data-topbar-tier="4"],
 .e2-topbar[data-topbar-tier="5"] {
   padding-inline: 8px;
+}
+
+.e2-topbar[data-topbar-tier="3"] .e2-brand-mark,
+.e2-topbar[data-topbar-tier="4"] .e2-brand-mark,
+.e2-topbar[data-topbar-tier="5"] .e2-brand-mark {
+  display: inline;
+}
+
+.e2-topbar[data-topbar-tier="3"] .e2-nav .aq-tab-icon,
+.e2-topbar[data-topbar-tier="4"] .e2-nav .aq-tab-icon,
+.e2-topbar[data-topbar-tier="5"] .e2-nav .aq-tab-icon {
+  display: inline-flex;
 }
 
 .e2-topbar[data-topbar-tier="3"] .e2-tab {
@@ -1248,29 +1368,272 @@
   }
 }
 
+/* K2 – a lejátszósáv az elfogadott A terv szerint: egyetlen sor a kártyák felületén, vékony felső vonallal.
+ * Balra a szám (borító, cím, előadó, formátum), utána a szállítógombok, a pozíció (a csúszka kapja az összes
+ * felszabaduló helyet), végül a kimenet és a hangerő. A négy rész a PlayerBar négy gyereke, ebben a sorrendben. */
 .e2-playerbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 18px;
   height: var(--playerbar-h);
   flex-shrink: 0;
-  padding-inline: 16px;
-  /* 2.0 (makett v3): a kártyafelület és a háttér keveréke, --card-edge felső vonallal */
-  background-color: color-mix(in oklab, var(--card-bg) 92%, var(--bg));
+  padding-inline: 14px;
+  background-color: var(--card-bg);
   border-top: var(--stroke) solid var(--card-edge);
   z-index: var(--z-sticky);
   min-width: 0;
 }
 
-/* Telefonméret (<= 640px): a sáv három soros (szám a „Lejátszás itt” sorral, vezérlők, kimenet + hangerő); egy
- * sorban 375px-en a cím eltűnt és a hangerő kilógott. */
-@media (max-width: 640px) {
+.aq-pb-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 268px;
+  min-width: 120px;
+}
+
+/* a Most szól nézetben a szám a színpadon van nagyban; itt csak a streamer sora maradhat */
+.aq-pb-track[data-compact="true"] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.aq-pb-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.aq-pb-art:hover {
+  border-color: var(--border-strong);
+}
+
+.aq-pb-art > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.aq-pb-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.aq-pb-title {
+  overflow: hidden;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-pb-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.25;
+  color: var(--ink-muted);
+}
+
+.aq-pb-subtext {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-pb-fmt {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.aq-pb-fmt[data-live="true"] {
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+  background-color: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--ink);
+}
+
+.aq-pb-transport {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* a szállítógombok egyforma négyzetek; a lejátszás gomb a terv szerinti lekerekített négyzet */
+.e2-playerbar .aq-pb-btn {
+  min-width: 32px;
+  height: 32px;
+  padding-inline: 8px;
+  justify-content: center;
+  border-radius: var(--r-ctl);
+}
+
+:root:not([data-btn="metal"]) .e2-playerbar .aq-player-play {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin-inline: 4px;
+  justify-content: center;
+  border-radius: var(--r-ctl);
+}
+
+.aq-pb-seek {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 0%;
+  min-width: 160px;
+}
+
+.aq-pb-seek > .aq-seek-range {
+  flex: 1 1 0%;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.aq-pb-seek > .aq-seek-range:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.aq-pb-time {
+  flex-shrink: 0;
+  min-width: 34px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.aq-pb-time[data-testid="player-pos"] {
+  text-align: end;
+}
+
+.aq-pb-out {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  /* élő rádiónál nincs pozíciósáv: a kimenet és a hangerő akkor is a jobb szélen áll */
+  margin-inline-start: auto;
+}
+
+.aq-pb-vol {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+
+.aq-pb-pct {
+  width: 34px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  text-align: end;
+}
+
+/* A terv csúszkái: vékony sáv, kiemelőszínű kitöltés, sötét fogópont világos peremmel */
+.e2-playerbar .aq-seek-range::-webkit-slider-thumb {
+  width: 13px;
+  height: 13px;
+  margin-top: -4px;
+  background-color: var(--ink);
+  border: 2px solid var(--card-bg);
+}
+
+.e2-playerbar .aq-volume-range::-webkit-slider-thumb,
+.e2-playerbar .aq-volume-range:hover:not(:disabled)::-webkit-slider-thumb {
+  background-color: var(--ink);
+  border: 2px solid var(--card-bg);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+/* Keskenyebb ablak: előbb a szám szövege és a hangerő szűkül, a csúszka hosszú marad */
+@media (max-width: 1280px) {
+  .e2-playerbar {
+    gap: 14px;
+  }
+
+  .aq-pb-track {
+    flex-basis: 232px;
+  }
+
+  .aq-pb-vol > .aq-volume-range {
+    width: 112px;
+  }
+}
+
+/* 980 px alatt két sor, a fa sorrendjében (a fókusz sorrendje a látottal egyezik): fent a szám és a
+ * szállítógombok, alatta a pozíció, a kimenet és a hangerő. */
+@media (max-width: 980px) {
   :root {
-    --playerbar-h: 150px;   /* az értesítések ennyivel a sáv fölött jelennek meg */
+    --playerbar-h: 104px;   /* az értesítések ennyivel a sáv fölött jelennek meg */
   }
 
   .e2-playerbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 14px;
+    height: auto;
+    min-height: var(--playerbar-h);
+    padding-block: 8px;
+  }
+
+  .aq-pb-track,
+  .aq-pb-track[data-compact="true"] {
+    flex: none;
+    min-width: 0;
+  }
+
+  .aq-pb-seek {
+    min-width: 0;
+  }
+}
+
+/* Telefonméret (<= 640px): a sáv részei egymás alatt (szám a „Lejátszás itt” sorral, vezérlők, pozíció, kimenet és
+ * hangerő); egy sorban 375px-en a cím eltűnt és a hangerő kilógott. */
+@media (max-width: 640px) {
+  :root {
+    --playerbar-h: 172px;   /* az értesítések ennyivel a sáv fölött jelennek meg */
+  }
+
+  .e2-playerbar {
+    display: flex;
     flex-direction: column;
     align-items: stretch;
     height: auto;
@@ -1281,12 +1644,11 @@
   .e2-playerbar > * {
     flex: none;
     min-width: 0;
+    max-width: none;
   }
 
-  .e2-playerbar > :nth-child(1),
-  .e2-playerbar > :nth-child(2),
-  .e2-playerbar > :nth-child(3) {
-    max-width: none;
+  .aq-pb-transport {
+    justify-content: center;
   }
 }
 

@@ -12,7 +12,7 @@ import * as wsSession from "@/ws/session";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi felület", () => {
+describe("Támogatás a felső sáv „…” menüjében (K2, A terv); a menüben nincs régi felület", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -44,7 +44,7 @@ describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi fe
     });
   };
 
-  it("a Támogatás gomb menünyitás nélkül látszik, és megnyitja a párbeszédablakot", async () => {
+  it("a Támogatás a „…” menü pontja: motor nélkül is él, mindig feliratos, és megnyitja a párbeszédablakot", async () => {
     act(() => {
       root.render(
         <>
@@ -53,13 +53,23 @@ describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi fe
         </>
       );
     });
-    const btn = container.querySelector('[data-testid="btn-open-support"]') as HTMLButtonElement;
+    // A terven nincs szív a sávban: a pont a „…” menüben van (a sávban nem marad külön gomb)
+    expect(container.querySelector('[data-testid="btn-open-support"]')).toBeNull();
+    await click(container.querySelector('[data-testid="btn-top-more"]')!);
+    const menu = document.querySelector('[data-testid="top-more-menu"]')!;
+    const btn = menu.querySelector('[data-testid="btn-open-support"]') as HTMLElement;
     expect(btn).not.toBeNull();
-    expect(btn.disabled).toBe(false);
-    expect(btn.getAttribute("aria-label")).toBe("Támogatás");
+    // motor nélkül a Távirányító és a Hibajelentés tiltott, a Támogatás nem
+    expect(btn.hasAttribute("data-disabled")).toBe(false);
+    expect(btn.getAttribute("aria-disabled")).not.toBe("true");
+    expect(menu.querySelector('[data-testid="btn-open-remote"]')!.getAttribute("aria-disabled")).toBe("true");
     expect(btn.classList.contains("aq-support")).toBe(true);
-    // A felirat keskeny ablakban a közös osztállyal rejtődik, a szív marad
-    expect(btn.querySelector(".e2-classic-long")?.textContent).toBe("Támogatás");
+    // A felirat a menüben mindig látszik (nincs rajta a keskeny ablakban rejtő osztály); a rózsaszín példány csak dísz
+    const labels = [...btn.querySelectorAll(".aq-support-label")];
+    expect(labels.map((l) => l.textContent)).toEqual(["Támogatás", "Támogatás"]);
+    expect(btn.querySelector(".e2-classic-long")).toBeNull();
+    expect(btn.querySelector(".aq-support-pink")!.getAttribute("aria-hidden")).toBe("true");
+    expect(btn.querySelector(".aq-support-base")!.hasAttribute("aria-hidden")).toBe(false);
     expect(document.querySelector('[data-testid="dialog-support"]')).toBeNull();
 
     await click(btn);
@@ -68,7 +78,7 @@ describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi fe
     expect(document.querySelector('[data-testid="dialog-support"]')).not.toBeNull();
   });
 
-  it("C lépés (2026-12-21): nyugalomban nincs animáció, csak rámutatáskor/fókusznál mozdul; csökkentett mozgásnál akkor sem", () => {
+  it("C lépés (2026-12-21): nyugalomban nincs animáció, csak rámutatáskor/fókusznál mozdul; csökkentett mozgásnál akkor sem", async () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles/support.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     // végtelen (vagy bármilyen kulcskockás) animáció nincs a fájlban
     expect(css).not.toMatch(/infinite/);
@@ -89,10 +99,17 @@ describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi fe
     style.textContent = css;
     document.head.appendChild(style);
     try {
+      // Élő motorral a menü első pontja (Távirányító) kapja a fókuszt, így a Támogatás nyugalomban van. (Motor nélkül
+      // az első két pont tiltott, a megnyitott menü fókusza a Támogatásra kerül: az a fókuszos állapot, nem a nyugalmi.)
+      act(() => useAppStore.setState({ connectionPhase: "connected" }));
       act(() => {
         root.render(<TopRightControls />);
       });
-      const btn = container.querySelector('[data-testid="btn-open-support"]') as HTMLElement;
+      await click(container.querySelector('[data-testid="btn-top-more"]')!);
+      const btn = document.querySelector('[data-testid="btn-open-support"]') as HTMLElement;
+      expect(btn).not.toBeNull();
+      expect(document.activeElement).not.toBe(btn);
+      expect(btn.querySelectorAll(".aq-support-face")).toHaveLength(2);
       const cs = getComputedStyle(btn);
       expect(cs.animationName === "" || cs.animationName === "none").toBe(true);
       expect(cs.transform === "" || cs.transform === "none").toBe(true);

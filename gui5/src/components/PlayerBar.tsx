@@ -48,10 +48,12 @@ export function formatMediaFmt(fmt: { rate?: number; bits?: number; dsd?: number
 }
 
 /**
- * Fix alsó lejátszósáv (F-046, F-047, F-048, DESIGN.md 2. pont, 64px).
- * - Bal: kattintható borító → Most szól, cím/előadó, formátumcímke / LIVE jelvény
- * - Közép: szállításvezérlők, keverés/ismétlés, sor gomb (F-048), interaktív tekerősáv (R5)
- * - Jobb: némítás + hangerőcsúszka (144 px, 60 ms throttle + görgő ±1%)
+ * Fix alsó lejátszósáv (F-046, F-047, F-048), az elfogadott A terv szerint egyetlen sorban (K2, 2026-12-24).
+ * Négy rész, ebben a sorrendben (a stílus: shell/inspektor/shell.css, „K2 – a lejátszósáv”):
+ * 1. a szám: kattintható borító → Most szól, cím, alatta előadó és formátumcímke / LIVE jelvény;
+ * 2. szállítógombok, keverés, ismétlés, sor gomb (F-048);
+ * 3. eltelt idő, hosszú tekerősáv (R5), teljes idő;
+ * 4. kimenetválasztó, némítás és hangerőcsúszka (60 ms ritkítás, görgő ±1%).
  */
 export const VOLUME_WHEEL_STEP_PCT = 1;
 export function PlayerBar() {
@@ -249,303 +251,272 @@ export function PlayerBar() {
 
   return (
     <>
-      {/* Bal: Borító + cím + előadó + formátumcímke */}
-      <div className="flex items-center gap-3 min-w-0 flex-1 max-w-[340px]">
-        {/* A Most szól nézetben a borító, a cím, az előadó és a formátum a színpadon van nagyban (egy adat egyszer):
-            itt csak akkor marad, ha nincs szám (a „Folytatás a sorból” miatt). A streamer sora mindig itt van. */}
-        {!dupInCover && (
+      {/* 1. A szám: borító, cím, alatta az előadó és a formátumcímke.
+          A Most szól nézetben ezek a színpadon vannak nagyban (egy adat egyszer): itt csak akkor maradnak, ha nincs
+          szám (a „Folytatás a sorból” miatt). A streamer sora mindig itt van. */}
+      {(!dupInCover || streaming) && (
+        <div className="aq-pb-track" data-compact={dupInCover ? "true" : undefined}>
+          {!dupInCover && (
+            <button
+              type="button"
+              className="aq-pb-art"
+              onClick={() => setActiveView("cover")}
+              title={t("cover.artTitle")}
+              aria-label={t("nav.cover")}
+              data-testid="player-art-btn"
+            >
+              {artSrc ? <img src={artSrc} alt="" /> : <Disc3 size={18} aria-hidden="true" />}
+            </button>
+          )}
+
+          <div className="aq-pb-text">
+            {!dupInCover && (
+              <>
+                <span className="aq-pb-title" title={hasTrack ? media.title : undefined} data-testid="player-title">
+                  {hasTrack ? media.title : t("np.nothing")}
+                </span>
+                <div className="aq-pb-sub">
+                  <div
+                    className="aq-pb-subtext"
+                    title={hasTrack ? media.artist || media.album || media.app : undefined}
+                    data-testid="player-subtitle"
+                  >
+                    {hasTrack ? (
+                      media.artist || media.album || media.app
+                    ) : showResume ? (
+                      <button
+                        type="button"
+                        className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
+                        onClick={() => queueJump(Math.max(0, queueIndex))}
+                      >
+                        {t("np.resume", { n: queueCount })}
+                      </button>
+                    ) : (
+                      "Aqulify"
+                    )}
+                  </div>
+                  {fmtBadge && (
+                    <span
+                      className="aq-pb-fmt"
+                      data-live={media.live ? "true" : undefined}
+                      data-testid="player-fmt-badge"
+                    >
+                      {fmtBadge}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+            {streaming && (
+              <div className="flex items-center gap-1.5 min-w-0 text-[11px]" data-testid="player-streamer">
+                <span
+                  className={`truncate ${target.status === "error" ? "text-danger" : "text-accent"}`}
+                  title={streamerLine}
+                  role="status"
+                >
+                  {streamerLine}
+                </span>
+                {target.status === "error" && (
+                  <button
+                    type="button"
+                    className="shrink-0 text-accent underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
+                    onClick={retryStreamer}
+                    data-testid="player-streamer-retry"
+                  >
+                    {t("streamer.retry")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. Szállítógombok és a sor gombja; mind ikonos, a nevük a buboréksúgóban és az aria-labelben van */}
+      <div className="aq-pb-transport">
         <button
           type="button"
-          className="relative flex items-center justify-center w-11 h-11 rounded-[var(--r-md)] border border-border bg-surface-2 text-ink-muted shrink-0 overflow-hidden cursor-pointer hover:border-border-strong p-0"
-          onClick={() => setActiveView("cover")}
-          title={t("cover.artTitle")}
-          aria-label={t("nav.cover")}
-          data-testid="player-art-btn"
+          className={`aq-btn aq-pb-btn ${queueShuffle ? "aq-btn-active" : "aq-btn-ghost"}`}
+          disabled={!connected}
+          onClick={toggleShuffle}
+          aria-pressed={queueShuffle}
+          aria-label={t("np.shuffle")}
+          title={t("np.shuffle")}
+          data-testid="player-shuffle"
         >
-          {artSrc ? (
-            <img src={artSrc} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <Disc3 size={18} aria-hidden="true" />
-          )}
+          <Shuffle size={15} aria-hidden="true" />
         </button>
-        )}
 
-        <div className="min-w-0 flex-1">
-          {!dupInCover && (
-          <>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className="text-[13px] font-medium text-ink truncate"
-              data-testid="player-title"
-            >
-              {hasTrack ? media.title : t("np.nothing")}
-            </span>
-            {fmtBadge && (
-              <span
-                className={`shrink-0 px-1.5 py-0.5 rounded-sm font-mono text-[10px] leading-none border ${
-                  media.live
-                    ? "border-danger/60 bg-danger/15 text-ink"
-                    : "border-border bg-surface-2 text-ink-muted"
-                }`}
-                data-testid="player-fmt-badge"
-              >
-                {fmtBadge}
-              </span>
-            )}
-          </div>
-          <div className="text-[11px] text-ink-muted truncate" data-testid="player-subtitle">
-            {hasTrack ? (
-              media.artist || media.album || media.app
-            ) : showResume ? (
-              <button
-                type="button"
-                className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
-                onClick={() => queueJump(Math.max(0, queueIndex))}
-              >
-                {t("np.resume", { n: queueCount })}
-              </button>
-            ) : (
-              "Aqulify"
-            )}
-          </div>
-          </>
-          )}
-          {streaming && (
-            <div className="flex items-center gap-1.5 min-w-0 text-[11px]" data-testid="player-streamer">
-              <span
-                className={`truncate ${target.status === "error" ? "text-danger" : "text-accent"}`}
-                title={streamerLine}
-                role="status"
-              >
-                {streamerLine}
-              </span>
-              {target.status === "error" && (
+        <button
+          type="button"
+          className="aq-btn aq-player-quiet aq-pb-btn"
+          disabled={!canPrev}
+          onClick={() => mediaAction("previous")}
+          aria-label={t("np.prev")}
+          title={t("np.prev")}
+          data-testid="player-prev"
+        >
+          <SkipBack size={15} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="aq-btn aq-btn-primary aq-player-play"
+          disabled={!canTogglePlay && !showResume}
+          onClick={() => {
+            if (showResume) queueJump(Math.max(0, queueIndex));
+            else togglePlay();
+          }}
+          aria-label={media.playing ? t("np.pause") : t("np.play")}
+          title={media.playing ? t("np.pause") : t("np.play")}
+          data-testid="player-play"
+        >
+          {media.playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
+        </button>
+
+        <button
+          type="button"
+          className="aq-btn aq-player-quiet aq-pb-btn"
+          disabled={!canNext}
+          onClick={() => mediaAction("next")}
+          aria-label={t("np.next")}
+          title={t("np.next")}
+          data-testid="player-next"
+        >
+          <SkipForward size={15} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="aq-btn aq-player-quiet aq-pb-btn"
+          disabled={!hasMedia}
+          onClick={() => mediaAction("stop")}
+          aria-label={t("np.stop")}
+          title={t("np.stop")}
+          data-testid="player-stop"
+        >
+          <Square size={13} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className={`aq-btn aq-pb-btn ${queueRepeat !== "off" ? "aq-btn-active" : "aq-btn-ghost"}`}
+          disabled={!connected}
+          onClick={cycleRepeat}
+          aria-label={repeatLabel}
+          title={repeatLabel}
+          data-testid="player-repeat"
+        >
+          {queueRepeat === "one" ? <Repeat1 size={15} aria-hidden="true" /> : <Repeat size={15} aria-hidden="true" />}
+        </button>
+
+        <button
+          type="button"
+          className={`aq-btn aq-pb-btn ${
+            activeView === "sound" && queuePanelInSound ? "aq-btn-active" : "aq-btn-ghost"
+          }`}
+          onClick={handleQueueClick}
+          aria-pressed={activeView === "sound" ? queuePanelInSound : activeView === "cover"}
+          aria-label={t("np.queue")}
+          title={t("np.queue")}
+          data-testid="player-queue-btn"
+        >
+          <ListMusic size={15} aria-hidden="true" />
+          {queueCount > 0 && <span className="font-mono text-[10px] tabular-nums">{queueCount}</span>}
+        </button>
+      </div>
+
+      {/* 3. Pozíció: eltelt idő, hosszú csúszka (a sáv összes szabad helye az övé), teljes idő. Élő rádiónál nincs. */}
+      {!media.live && (
+        <div className="aq-pb-seek">
+          <span className="aq-pb-time" data-testid="player-pos">
+            {formatDuration(shownPos)}
+          </span>
+          <input
+            type="range"
+            className="aq-seek-range"
+            style={
+              {
+                "--seek": Math.min(1, Math.max(0, shownPos / Math.max(1, media.duration))),
+              } as CSSProperties
+            }
+            min={0}
+            max={Math.max(1, media.duration)}
+            step={0.5}
+            value={Math.min(Math.max(0, shownPos), Math.max(1, media.duration))}
+            disabled={!canSeek}
+            aria-label={t("np.seek")}
+            title={t("np.seek")}
+            onChange={(e) => seekDrag.move(Number(e.target.value))}
+            onMouseUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
+            onTouchEnd={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
+            onKeyUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
+            data-testid="player-seek"
+          />
+          <span className="aq-pb-time" data-testid="player-dur">
+            {formatDuration(media.duration)}
+          </span>
+        </div>
+      )}
+
+      {/* 4. Opcionális kompakt szintcsík (alapból ki, R5), kimenetválasztó és hangerő (F-047). A választó a görgős
+          hangerő dobozán kívül van, mert a felugró listájának görgetése a dobozhoz buborékolna. */}
+      <div className="aq-pb-out">
+        {playerLevelMeter && <CompactLevelMeter />}
+        <OutputPicker />
+        <div ref={volBoxRef} className="aq-pb-vol" data-testid="player-volume-box">
+          {volAvailable ? (
+            <>
+              {showMute && (
                 <button
                   type="button"
-                  className="shrink-0 text-accent underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
-                  onClick={retryStreamer}
-                  data-testid="player-streamer-retry"
+                  className="aq-btn aq-btn-ghost aq-pb-btn"
+                  disabled={!connected}
+                  onClick={() => {
+                    volPctRef.current = null;
+                    setDragVolPct(null);
+                    applyMute();
+                  }}
+                  aria-label={muted ? t("np.unmute") : t("np.mute")}
+                  title={muted ? t("np.unmute") : t("np.mute")}
+                  data-testid="player-mute"
                 >
-                  {t("streamer.retry")}
+                  {muted || volLevel <= 0.001 ? (
+                    <VolumeX size={16} className="text-ink-muted" aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={16} className="text-ink-muted" aria-hidden="true" />
+                  )}
                 </button>
               )}
-            </div>
+              <input
+                type="range"
+                className="aq-volume-range w-[144px] min-w-[96px] shrink"
+                style={{ "--vol": shownVolPct / 100 } as CSSProperties}
+                min={0}
+                max={100}
+                step={1}
+                value={shownVolPct}
+                disabled={!connected}
+                aria-label={t("np.volume")}
+                title={t("np.volume")}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                onMouseUp={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
+                onTouchEnd={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
+                data-testid="player-volume-slider"
+              />
+              <span className="aq-pb-pct" data-testid="player-volume-pct">
+                {`${shownVolPct}%`}
+              </span>
+            </>
+          ) : fixedVolume ? (
+            <span className="text-[11px] text-ink-muted" data-testid="player-volume-fixed">
+              {t("streamer.fixedVolume")}
+            </span>
+          ) : (
+            <span className="font-mono text-[11px] text-ink-subtle">—</span>
           )}
         </div>
-      </div>
-
-      {/* Közép: Szállításvezérlők + tekerősáv */}
-      <div className="flex flex-col items-center justify-center gap-1 flex-1 max-w-[520px] min-w-[240px]">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            className={`aq-btn h-[28px] px-2 ${queueShuffle ? "aq-btn-active" : "aq-btn-ghost"}`}
-            disabled={!connected}
-            onClick={toggleShuffle}
-            aria-pressed={queueShuffle}
-            aria-label={t("np.shuffle")}
-            title={t("np.shuffle")}
-            data-testid="player-shuffle"
-          >
-            <Shuffle size={13} aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            className="aq-btn aq-player-quiet h-[28px] px-2"
-            disabled={!canPrev}
-            onClick={() => mediaAction("previous")}
-            aria-label={t("np.prev")}
-            title={t("np.prev")}
-            data-testid="player-prev"
-          >
-            <SkipBack size={13} aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            className="aq-btn aq-btn-primary aq-player-play h-[32px] px-3"
-            disabled={!canTogglePlay && !showResume}
-            onClick={() => {
-              if (showResume) queueJump(Math.max(0, queueIndex));
-              else togglePlay();
-            }}
-            aria-label={media.playing ? t("np.pause") : t("np.play")}
-            title={media.playing ? t("np.pause") : t("np.play")}
-            data-testid="player-play"
-          >
-            {media.playing ? (
-              <Pause size={14} aria-hidden="true" />
-            ) : (
-              <Play size={14} aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="aq-btn aq-player-quiet h-[28px] px-2"
-            disabled={!canNext}
-            onClick={() => mediaAction("next")}
-            aria-label={t("np.next")}
-            title={t("np.next")}
-            data-testid="player-next"
-          >
-            <SkipForward size={13} aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            className="aq-btn aq-player-quiet h-[28px] px-2"
-            disabled={!hasMedia}
-            onClick={() => mediaAction("stop")}
-            aria-label={t("np.stop")}
-            title={t("np.stop")}
-            data-testid="player-stop"
-          >
-            <Square size={11} aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            className={`aq-btn h-[28px] px-2 ${queueRepeat !== "off" ? "aq-btn-active" : "aq-btn-ghost"}`}
-            disabled={!connected}
-            onClick={cycleRepeat}
-            aria-label={repeatLabel}
-            title={repeatLabel}
-            data-testid="player-repeat"
-          >
-            {queueRepeat === "one" ? (
-              <Repeat1 size={13} aria-hidden="true" />
-            ) : (
-              <Repeat size={13} aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`aq-btn h-[28px] px-2 ${
-              activeView === "sound" && queuePanelInSound ? "aq-btn-active" : "aq-btn-ghost"
-            }`}
-            onClick={handleQueueClick}
-            aria-pressed={activeView === "sound" ? queuePanelInSound : activeView === "cover"}
-            aria-label={t("np.queue")}
-            title={t("np.queue")}
-            data-testid="player-queue-btn"
-          >
-            <ListMusic size={13} aria-hidden="true" />
-            {queueCount > 0 && (
-              <span className="font-mono text-[10px] tabular-nums">{queueCount}</span>
-            )}
-          </button>
-        </div>
-
-        {/* Tekerősáv (élő rádió esetén elrejtve) */}
-        {!media.live && (
-          <div className="flex items-center gap-2 w-full">
-            <span
-              className="font-mono text-[10px] text-ink-muted tabular-nums w-9 text-end shrink-0"
-              data-testid="player-pos"
-            >
-              {formatDuration(shownPos)}
-            </span>
-            <input
-              type="range"
-              className="aq-seek-range flex-1 cursor-pointer disabled:opacity-40"
-              style={
-                {
-                  "--seek": Math.min(1, Math.max(0, shownPos / Math.max(1, media.duration))),
-                } as CSSProperties
-              }
-              min={0}
-              max={Math.max(1, media.duration)}
-              step={0.5}
-              value={Math.min(Math.max(0, shownPos), Math.max(1, media.duration))}
-              disabled={!canSeek}
-              aria-label={t("np.seek")}
-              onChange={(e) => seekDrag.move(Number(e.target.value))}
-              onMouseUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
-              onTouchEnd={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
-              onKeyUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
-              data-testid="player-seek"
-            />
-            <span
-              className="font-mono text-[10px] text-ink-muted tabular-nums w-9 shrink-0"
-              data-testid="player-dur"
-            >
-              {formatDuration(media.duration)}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Jobb: opcionális kompakt szintcsík (C, alapból ki, R5) + kimenetválasztó + hangerő (F-047). A választó
-          a görgős hangerő dobozán kívül van, mert a felugró listájának görgetése a dobozhoz buborékolna. */}
-      <div
-        className={`flex items-center justify-end gap-2 flex-1 min-w-0 ${
-          playerLevelMeter ? "max-w-[500px]" : "max-w-[320px]"
-        }`}
-      >
-      {playerLevelMeter && <CompactLevelMeter />}
-      <OutputPicker />
-      <div
-        ref={volBoxRef}
-        className="flex items-center justify-end gap-2 min-w-0"
-        data-testid="player-volume-box"
-      >
-        {volAvailable ? (
-          <>
-            {showMute && (
-              <button
-                type="button"
-                className="aq-btn aq-btn-ghost h-[28px] px-1.5 shrink-0"
-                disabled={!connected}
-                onClick={() => {
-                  volPctRef.current = null;
-                  setDragVolPct(null);
-                  applyMute();
-                }}
-                aria-label={muted ? t("np.unmute") : t("np.mute")}
-                title={muted ? t("np.unmute") : t("np.mute")}
-                data-testid="player-mute"
-              >
-                {muted || volLevel <= 0.001 ? (
-                  <VolumeX size={15} className="text-ink-muted" aria-hidden="true" />
-                ) : (
-                  <Volume2 size={15} className="text-ink-muted" aria-hidden="true" />
-                )}
-              </button>
-            )}
-            <input
-              type="range"
-              className="aq-volume-range w-[144px] min-w-[96px] shrink"
-              style={{ "--vol": shownVolPct / 100 } as CSSProperties}
-              min={0}
-              max={100}
-              step={1}
-              value={shownVolPct}
-              disabled={!connected}
-              aria-label={t("np.volume")}
-              onChange={(e) => handleVolumeChange(Number(e.target.value))}
-              onMouseUp={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
-              onTouchEnd={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
-              onKeyUp={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
-              data-testid="player-volume-slider"
-            />
-            <span
-              className="font-mono text-[11px] text-ink-muted tabular-nums w-8 text-end shrink-0"
-              data-testid="player-volume-pct"
-            >
-              {`${shownVolPct}%`}
-            </span>
-          </>
-        ) : fixedVolume ? (
-          <span className="text-[11px] text-ink-muted" data-testid="player-volume-fixed">
-            {t("streamer.fixedVolume")}
-          </span>
-        ) : (
-          <span className="font-mono text-[11px] text-ink-subtle">—</span>
-        )}
-      </div>
       </div>
     </>
   );

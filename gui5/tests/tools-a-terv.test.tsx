@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildRoomResultView } from "@/dsp/roomResultView";
+import { useHelpStore } from "@/help/helpStore";
+import { HELP_TOPICS } from "@/help/topics";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -91,7 +93,7 @@ afterEach(() => {
 });
 
 describe("Eszközök nyitólapja az elfogadott terv szerint", () => {
-  it("felül két kártya (mérés, profilok), alatta a többi eszköz egy kártyán, soronként; oldalsó panel nincs", () => {
+  it("felül két kártya (mérés, profilok), alatta a többi eszköz egy kártyán, soronként; oldalsó panel nincs", async () => {
     expect(buildToolsViewSlots("cards").inspector).toBeUndefined();
     render();
     const ws = q("tools-workspace")!;
@@ -121,22 +123,41 @@ describe("Eszközök nyitólapja az elfogadott terv szerint", () => {
       "Burn-in (fejhallgató-bejárató)",
       "Auto Profil",
     ]);
-    // minden sorban: leírás, állapot, legalább egy gomb és a súgó
+    // minden sorban: leírás, állapot és legalább egy gomb; saját „Súgó” felirat a sorokban nincs (K2)
     for (const row of more.querySelectorAll(":scope > section")) {
       expect(row.querySelector(".aq-tools-row-text > p")!.textContent!.length).toBeGreaterThan(20);
       expect(row.querySelector(".aq-tools-row-state")!.textContent!.length).toBeGreaterThan(1);
       expect(row.querySelectorAll(".aq-tools-row-ctl > button").length).toBeGreaterThanOrEqual(1);
-      // a súgó a név mellett áll, a sor jobb oldala az állapoté és a gombé
-      expect(row.querySelector('.aq-tools-row-title > [data-testid^="help-link-tool."]')).not.toBeNull();
+      expect(row.querySelector('[data-testid^="help-"]')).toBeNull();
     }
-    // a hét eszköz súgója megvan (a Hangminőségé a sorával együtt jelenik meg)
-    for (const topic of ["room", "autoeq", "compare", "remote", "burnin", "autoprofile"]) {
-      expect(q(`help-link-tool.${topic}`), topic).not.toBeNull();
-    }
-    expect(q("help-link-tool.quality")).toBeNull();
+    // kártyánként egy súgó: a két felső kártyán a saját cikk, a harmadikon a sorok cikkeinek közös menüje
+    const helps = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>(".aq-help-link")].map((b) => b.dataset.testid);
+    expect(helps(q("tool-card-room")!)).toEqual(["help-link-tool.room"]);
+    expect(helps(q("tool-card-autoeq")!)).toEqual(["help-link-tool.autoeq"]);
+    expect(helps(more)).toEqual(["tools-more-help"]);
+    expect(container.querySelectorAll(".aq-help-link")).toHaveLength(3);
+    expect(q("tools-more-help")!.textContent).toBe("Súgó");
+
+    // a menüben a sorok cikkei a sorok sorrendjében, a cikk címével; a Hangminőségé a sorával együtt jelenik meg
+    await act(async () => q("tools-more-help")!.click());
+    const menu = document.querySelector<HTMLElement>('[data-testid="tools-more-help-menu"]')!;
+    expect(menu).not.toBeNull();
+    const items = [...menu.querySelectorAll<HTMLElement>('[data-testid^="help-link-"]')];
+    expect(items.map((i) => i.dataset.testid)).toEqual([
+      "help-link-tool.compare",
+      "help-link-tool.remote",
+      "help-link-tool.burnin",
+      "help-link-tool.autoprofile",
+    ]);
+    for (const item of items) expect(item.textContent!.length).toBeGreaterThan(5);
+    expect(new Set(items.map((i) => i.textContent)).size).toBe(4);
+    // egy pont a saját cikkét nyitja a Súgó ablakában
+    await act(async () => items[2]!.click());
+    expect(useSystemStore.getState().activeModal).toBe("help");
+    expect(useHelpStore.getState().articleId).toBe(HELP_TOPICS["tool.burnin"]);
   });
 
-  it("a sorok állapota él, és a gombok ugyanazt nyitják, mint eddig", () => {
+  it("a sorok állapota él, és a gombok ugyanazt nyitják, mint eddig", async () => {
     render();
     const state = (id: string) => q(id)!.querySelector(".aq-tools-row-state")!;
     expect(state("tool-card-compare").textContent).toBe("Max. 3 görbe");
@@ -171,7 +192,11 @@ describe("Eszközök nyitólapja az elfogadott terv szerint", () => {
     act(() => useDspStore.setState({ quality: { tier: "balanced" } as never }));
     expect(q("tool-card-soundquality")).not.toBeNull();
     expect(q("tools-more")!.querySelector("header > span")!.textContent).toBe("5 eszköz");
-    expect(q("help-link-tool.quality")).not.toBeNull();
+    await act(async () => q("tools-more-help")!.click());
+    const qualityHelp = document.querySelector<HTMLElement>('[data-testid="help-link-tool.quality"]');
+    expect(qualityHelp).not.toBeNull();
+    await act(async () => qualityHelp!.click());
+    expect(useHelpStore.getState().articleId).toBe(HELP_TOPICS["tool.quality"]);
     act(() => useSystemStore.setState({ activeModal: null }));
     click(q("btn-tool-soundquality"));
     expect(useSystemStore.getState().activeModal).toBe("soundQuality");

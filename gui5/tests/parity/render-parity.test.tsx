@@ -126,10 +126,14 @@ describe("Megjelenítési paritás az új Inspektor-keretben", () => {
           "shell-atmosphere",
           "btn-theme-toggle",
           "top-lang-select",
-          "engine-version-text",
+          // a motorjelvény állapotszövege mindig megvan; a verziócímke (engine-version-text) csak élő motorral
+          // jelenik meg, azt a k2-keret teszt ellenőrzi
+          "engine-status-text",
           "btn-top-more",
           "select-target-machine",
-          "btn-open-support",
+          "btn-add-target",
+          "engine-status",
+          "btn-open-help",
         ]) {
           expect(has(id), id).toBe(true);
         }
