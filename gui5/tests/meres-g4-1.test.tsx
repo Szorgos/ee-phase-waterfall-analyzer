@@ -203,11 +203,13 @@ describe("G4-1: a Mérés oldalai", () => {
     expect(cost.includes("csak vágnak") && cost.includes("ennyivel halkabb")).toBe(false);
     expect(q("res-before-canvas")).not.toBeNull();
     expect(q("res-after-canvas")).not.toBeNull();
-    expect(q("res-both-legend")!.textContent).toContain("Kék vonal: bal");
+    // A színeket a közös jelmagyarázat mondja meg; a megjegyzés csak a közös skálát állítja
+    expect(q("res-scale-note")!.textContent).toBe("A két grafikon függőleges skálája azonos.");
+    expect(q("res-page")!.textContent).not.toContain("Kék vonal");
     const both = q("res-deviation")!.textContent;
     click(q("btn-res-side-right"));
     expect(q("btn-res-side-right")!.getAttribute("aria-pressed")).toBe("true");
-    expect(q("res-both-legend")).toBeNull();
+    expect(q("res-scale-note")).not.toBeNull();
     expect(q("res-deviation")!.textContent).toContain("1,0 dB");
     expect(q("res-deviation")!.textContent).not.toBe(both);
     expect(q("res-simple-filters")!.textContent).toContain("szűrő bekapcsolva");

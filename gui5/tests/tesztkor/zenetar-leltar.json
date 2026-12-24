@@ -35,6 +35,18 @@
   }
  },
  "Zenetár – albumok": {
+  "lib-album-search": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "btn-lib-view-grid": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "btn-lib-view-list": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
   "button[button]:Album OneArtist One": {
    "fajta": "gomb",
    "uzenet": "library_album"
@@ -53,6 +65,34 @@
   }
  },
  "Zenetár – album részletei": {
+  "lib-album-search": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "btn-lib-view-grid": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "btn-lib-view-list": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "button[button]:Album OneArtist One": {
+   "fajta": "gomb",
+   "uzenet": "library_album"
+  },
+  "button[button]:Album TwoArtist Two": {
+   "fajta": "gomb",
+   "uzenet": "library_album"
+  },
+  "button[button]:Továbbiak#2": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#3": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
   "btn-album-back": {
    "fajta": "gomb",
    "uzenet": null

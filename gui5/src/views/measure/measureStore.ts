@@ -48,6 +48,9 @@ export interface MeasureState extends MeasurePrefs {
   /** A látható oldal (a munkamenetben; az Eszközök kártyájáról nyitva az Eredmény). */
   page: MeasurePage;
   setPage: (page: MeasurePage) => void;
+  /** Az az alkalmazott korrekció (`roomAppliedKey`), amelyet a felhasználó profilba mentett; másiknál újra felkínáljuk. */
+  profileSavedKey: string | null;
+  setProfileSavedKey: (key: string | null) => void;
   selectedPointId: number | null;
   hiddenPoints: Record<number, true>;
   names: Record<number, string>;
@@ -144,6 +147,8 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   ...readMeasurePrefs(),
   page: "analysis",
   setPage: (page) => set({ page }),
+  profileSavedKey: null,
+  setProfileSavedKey: (profileSavedKey) => set({ profileSavedKey }),
   selectedPointId: null,
   hiddenPoints: {},
   names: {},

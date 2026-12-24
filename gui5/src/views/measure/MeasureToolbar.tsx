@@ -6,6 +6,7 @@ import { useToolsStore } from "@/store/toolsStore";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { groupOf, type MeasureViewId } from "@/views/measure/measureViews";
+import { useRoomPrimary } from "@/views/measure/roomPrimary";
 import { useMeasureModel, useT } from "@/views/measure/useMeasureModel";
 
 /** Nyílbillentyűs mozgás egy gombsoron belül (←/→, Home/End); a fókusz is követi. */
@@ -34,6 +35,7 @@ export function MeasureToolbar() {
   const phoneQuery = useMediaQuery(PHONE_QUERY);
   const model = useMeasureModel();
   const analysisPage = useMeasureStore((s) => s.page) === "analysis";
+  const primary = useRoomPrimary();
   const rootRef = useRef<HTMLDivElement | null>(null);
   // Az eszköztár mindig egy sorban marad (F4). 0: szöveges „Eszközök” gomb + két szint; 1: ikonos vissza gomb + két
   // szint; 2: a két szint egy csoportosított lenyílóban. A szint a valódi szélességből jön (nyelvfüggő), nem becslésből.
@@ -108,7 +110,7 @@ export function MeasureToolbar() {
   const newButton = (
     <button
       type="button"
-      className={`aq-btn aq-btn-primary h-[30px] text-[12px] ms-auto shrink-0 ${phone ? "px-2" : "px-3"}`}
+      className={`aq-btn ${primary === "new" ? "aq-btn-primary" : ""} h-[30px] text-[12px] ms-auto shrink-0 ${phone ? "px-2" : "px-3"}`}
       disabled={!model.connected}
       aria-disabled={!model.connected || undefined}
       aria-label={phone ? t("meas.new") : undefined}

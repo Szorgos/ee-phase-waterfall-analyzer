@@ -2,6 +2,8 @@ import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
+import { useMeasureStore } from "@/views/measure/measureStore";
+import { roomAppliedKey, useRoomPrimary } from "@/views/measure/roomPrimary";
 import { triggerTextDownload } from "@/dsp/presets";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import {
@@ -130,6 +132,8 @@ export function CorrectionPanel({ t }: { t: T }) {
   const [modeHelpOpen, setModeHelpOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [saveProfileOpen, setSaveProfileOpen] = useState(false);
+  const primary = useRoomPrimary();
+  const setProfileSavedKey = useMeasureStore((s) => s.setProfileSavedKey);
 
   const result = room.result;
   if (!result) return <p className="m-0 text-[12px] text-ink-muted">{t("meas.eqNoResult")}</p>;
@@ -329,7 +333,7 @@ export function CorrectionPanel({ t }: { t: T }) {
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            className="aq-btn h-[30px] text-[12px]"
+            className={`aq-btn ${primary === "apply" ? "aq-btn-primary" : ""} h-[30px] text-[12px]`}
             disabled={allOff || phoneSeries}
             aria-describedby="room-apply-help"
             onClick={() => applyRoomCorrection(computedPreampDb)}
@@ -354,7 +358,7 @@ export function CorrectionPanel({ t }: { t: T }) {
           </button>
           <button
             type="button"
-            className="aq-btn h-[30px] text-[12px]"
+            className={`aq-btn ${primary === "save" ? "aq-btn-primary" : ""} h-[30px] text-[12px]`}
             disabled={!room.applied || phoneSeries}
             onClick={() => setSaveProfileOpen(true)}
             data-testid="btn-room-save-profile"
@@ -393,7 +397,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             )}
             <button
               type="button"
-              className="aq-btn h-[30px]"
+              className={`aq-btn ${primary === "verify" ? "aq-btn-primary" : ""} h-[30px]`}
               disabled={room.sweepRunning}
               onClick={() => {
                 setRoomVerifyMode(true);
@@ -495,6 +499,7 @@ export function CorrectionPanel({ t }: { t: T }) {
         confirmLabel={t("lib.save")}
         onSubmit={(name) => {
           const saved = saveCurrentRoomAsProfile(name);
+          setProfileSavedKey(roomAppliedKey(useToolsStore.getState().room));
           showToast(t("lib.saved", { name: saved }), "ok");
         }}
       />
