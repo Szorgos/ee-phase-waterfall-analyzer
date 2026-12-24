@@ -73,6 +73,14 @@ export function InspektorShell({
 
   const { dock, userW, userH, setDock, setUserW, setUserH, resetAll, style: inspectorStyle } = useInspectorDock();
   const { isDrawer, lowHeight } = useInspectorDrawerState(bodyRef);
+  // A nézet kérésére (Mérés: Eredmény, Szobarajz) a dokkolt panel becsukható; fiók-módban ez nem hat
+  const pagePanel = useInspectorDockStore((s) => s.pagePanel);
+  const dockedPanel = hasInspector && !isDrawer ? pagePanel : null;
+  const dockedHidden = dockedPanel !== null && !dockedPanel.open;
+  useEffect(() => {
+    useInspectorDockStore.getState().setPanelHidden(dockedHidden);
+    return () => useInspectorDockStore.getState().setPanelHidden(false);
+  }, [dockedHidden]);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const liveSeq = useRef(0);
 
@@ -385,8 +393,9 @@ export function InspektorShell({
               type="button"
               data-testid="btn-inspector-toggle"
               className="aq-btn e2-inspector-mobile-btn"
-              onClick={onToggleInspector}
-              aria-expanded={inspectorOpen}
+              data-docked={dockedPanel ? "true" : undefined}
+              onClick={dockedPanel ? dockedPanel.toggle : onToggleInspector}
+              aria-expanded={dockedPanel ? dockedPanel.open : inspectorOpen}
               aria-controls="e2-inspector-pane"
               aria-label={inspectorToggleLabel}
               title={inspectorToggleLabel}
@@ -405,6 +414,7 @@ export function InspektorShell({
         ref={bodyRef}
         className="e2-body"
         data-has-inspector={hasInspector ? "true" : "false"}
+        data-inspector-hidden={dockedHidden ? "true" : undefined}
       >
         <div className="e2-stage-col">
           {slots.toolbar && <div className="e2-toolbar">{slots.toolbar}</div>}

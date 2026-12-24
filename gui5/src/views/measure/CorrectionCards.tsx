@@ -19,6 +19,7 @@ import { useDetailedStore, type ListenState } from "@/store/detailedStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import type { GuardZone, MeasurementResultMessage } from "@/ws/protocol";
+import { RoomApplyRow } from "@/views/measure/roomApply";
 import { fmtDb } from "@/views/measure/roomFormat";
 import type { T } from "@/views/measure/useMeasureModel";
 
@@ -257,6 +258,7 @@ export function ListenTrialBar({ t }: { t: T }) {
                 : "res.listen.idle"
         )}
       </span>
+      <RoomApplyRow t={t} />
     </section>
   );
 }

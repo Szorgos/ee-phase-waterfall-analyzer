@@ -991,7 +991,7 @@
   "res.listen.title": "Listen",
   "res.listen.original": "Original",
   "res.listen.corrected": "Corrected",
-  "res.listen.needApply": "To switch, first apply the correction in the side panel.",
+  "res.listen.needApply": "To switch, apply the correction first.",
   "res.listen.sameLevel": "By calculation, the two settings are within 1 dB in level in the main range.",
   "res.simple.title": "Suggestion: filters into the EQ",
   "res.simple.filters": "{on} of the {total} suggested filters are on",

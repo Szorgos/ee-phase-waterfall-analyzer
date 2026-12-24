@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Loader2, RotateCcw, WifiOff } from "lucide-react";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { curveValues, etcPeakText, extraPathMeters, robustRange } from "@/dsp/roomAnalysis";
@@ -35,7 +35,8 @@ import {
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { DecayAdviceCard } from "@/views/measure/DecayAdviceCard";
 import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
-import { useEffectivePage, useMeasureStore } from "@/views/measure/measureStore";
+import { isPanelOpen, useEffectivePage, useMeasureStore } from "@/views/measure/measureStore";
+import { useInspectorDockStore } from "@/store/inspectorDockStore";
 import { MeasureViewTabs } from "@/views/measure/MeasureViewTabs";
 import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { ResultPage } from "@/views/measure/ResultPage";
@@ -967,6 +968,15 @@ export function MeasureStage() {
   const t = useT();
   const caps = useDspStore((s) => s.caps);
   const page = useEffectivePage(caps);
+  // Az oldalsó panel oldalanként csukható (Eredmény, Szobarajz: alapból csukva); a keret gombja ezt váltja
+  const panelOpen = useMeasureStore((s) => isPanelOpen(page, s.panelOpen));
+  useEffect(() => {
+    useInspectorDockStore.getState().setPagePanel({
+      open: panelOpen,
+      toggle: () => useMeasureStore.getState().setPanelOpen(page, !panelOpen),
+    });
+  }, [page, panelOpen]);
+  useEffect(() => () => useInspectorDockStore.getState().setPagePanel(null), []);
 
   const phone = useMediaQuery(PHONE_QUERY);
   return (

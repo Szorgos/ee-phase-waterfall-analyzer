@@ -993,7 +993,7 @@
   "res.listen.title": "Hallgasd meg",
   "res.listen.original": "Eredeti",
   "res.listen.corrected": "Korrigált",
-  "res.listen.needApply": "A váltáshoz előbb alkalmazd a korrekciót az oldalsó panelen.",
+  "res.listen.needApply": "A váltáshoz előbb alkalmazd a korrekciót.",
   "res.listen.sameLevel": "A két állás hangereje a fő hangtartományban számítás szerint 1 dB-en belül van.",
   "res.simple.title": "Javaslat: szűrők az EQ-ba",
   "res.simple.filters": "{on} szűrő bekapcsolva a javasolt {total}-ból",

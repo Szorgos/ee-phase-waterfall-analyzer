@@ -180,12 +180,27 @@ export function dockFromAltShiftKey(
   return null;
 }
 
+export interface InspectorPagePanel {
+  open: boolean;
+  toggle: () => void;
+}
+
 export interface InspectorDockStoreState {
   dock: InspectorDock;
   userW: number | null;
   userH: number | null;
   /** Fiók-mód (< 1180 px szélesség vagy < 560 px törzsmagasság); a keret szinkronizálja. */
   isDrawer: boolean;
+  /**
+   * A nézet kérheti, hogy széles ablakban (dokkolt panelnél) az oldalsó panel becsukható legyen: ilyenkor a felső sáv
+   * panelgombja széles ablakban is látszik, és ezt az állapotot váltja. `null` (alap): a panel mindig látszik.
+   * Fiók-módban nem hat: ott a panel nyitását továbbra is a keret saját állapota adja.
+   */
+  pagePanel: InspectorPagePanel | null;
+  setPagePanel: (panel: InspectorPagePanel | null) => void;
+  /** A keret jelzi: a dokkolt panel most ténylegesen rejtve van (keret nélkül, fiók-módban és más nézetben hamis). */
+  panelHidden: boolean;
+  setPanelHidden: (hidden: boolean) => void;
   setDock: (dock: InspectorDock, persist?: boolean) => void;
   setUserW: (w: number | null, persist: boolean) => void;
   setUserH: (h: number | null, persist: boolean) => void;
@@ -202,6 +217,11 @@ export const useInspectorDockStore = create<InspectorDockStoreState>((set) => ({
   userW: loadSavedWidth(),
   userH: loadSavedHeight(),
   isDrawer: isDrawerLayout(),
+  pagePanel: null,
+
+  setPagePanel: (pagePanel) => set({ pagePanel }),
+  panelHidden: false,
+  setPanelHidden: (panelHidden) => set((prev) => (prev.panelHidden === panelHidden ? prev : { panelHidden })),
 
   setDock: (dock, persist = true) => {
     const valid = isValidDock(dock) ? dock : INSPECTOR_DOCK_DEFAULT;

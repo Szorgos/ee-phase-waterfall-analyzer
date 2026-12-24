@@ -1867,3 +1867,30 @@ Aq ikonra szűkül */„Aq” ikonra szűkül */
     padding: 0;
   }
 }
+
+/* --- Becsukható dokkolt panel (a nézet kérésére; Mérés: Eredmény és Szobarajz) ---------------------------------
+ * Széles ablakban a panel rejtve van, a színpad a teljes szélességet kapja; a felső sáv panelgombja nyitja vissza.
+ * A panel a DOM-ban marad (a tartalma nem veszíti el az állapotát), csak nem látszik. Fiók-módban nem hat. */
+.e2-shell[data-drawer="false"] .e2-body[data-inspector-hidden="true"] {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+
+.e2-shell[data-drawer="false"] .e2-body[data-inspector-hidden="true"] > .e2-stage-col {
+  grid-column: 1 !important;
+  grid-row: 1 !important;
+}
+
+.e2-shell[data-drawer="false"] .e2-body[data-inspector-hidden="true"] > .e2-inspector,
+.e2-shell[data-drawer="false"] .e2-body[data-inspector-hidden="true"] > .e2-insp-resizer {
+  display: none !important;
+}
+
+.e2-inspector-mobile-btn[data-docked="true"] {
+  display: inline-flex;
+}
+
+/* Széles ablakban a gomb csak az ikon (a felirat a buboréksúgóban és a hozzáférhető névben van) */
+.e2-shell[data-drawer="false"] .e2-inspector-mobile-btn[data-docked="true"] > .e2-inspector-mobile-label {
+  display: none;
+}

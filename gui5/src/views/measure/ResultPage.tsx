@@ -27,6 +27,7 @@ import {
   ListenTrialBar,
   useDetailedCap,
 } from "@/views/measure/CorrectionCards";
+import { RoomApplyRow } from "@/views/measure/roomApply";
 import { fmtDb } from "@/views/measure/roomFormat";
 import type { T } from "@/views/measure/useMeasureModel";
 
@@ -137,6 +138,7 @@ export function RoomListenBar({ t }: { t: T }) {
             ? t(deltaDb < 0 ? "rw.abQuieterNotice" : "rw.abLouderNotice", { db: fmtDb(Math.abs(deltaDb), lang) })
             : t("res.listen.sameLevel")}
       </span>
+      <RoomApplyRow t={t} />
     </section>
   );
 }
@@ -152,6 +154,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const room = useToolsStore((s) => s.room);
   const setEqOpen = useMeasureStore((s) => s.setEqOpen);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
+  const setPanelOpen = useMeasureStore((s) => s.setPanelOpen);
   const [side, setSide] = useState<ResultSide>("both");
   // G4-1c: a két grafikonnak egy közös kurzora, eszközsora és jelmagyarázata van
   const [cursor, setCursor] = useState(1000);
@@ -199,9 +202,15 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const phoneSeries = seriesUsesPhoneMic(result);
   const simplePreampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
   const preampDb = detailedOn ? -detailed.gainCostDb : simplePreampDb;
+  // A beállítás az oldalsó panelen van: széles ablakban az oldal becsukott paneljét, keskenyben a fiókot nyitja,
+  // a „Szobakorrekció (EQ)” résznél
   const openDetails = () => {
     setEqOpen(true);
+    setPanelOpen("result", true);
     setInspectorOpen(true);
+    const show = () => document.querySelector<HTMLElement>('[data-testid="meas-sec-eq"]')?.scrollIntoView?.({ block: "start" });
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(show);
+    else show();
   };
   const yAxis: YAxisSpec = { title: t("chart.axis.level"), unit: "dB", range, decimals: 1 };
   const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: X_DOMAIN };
