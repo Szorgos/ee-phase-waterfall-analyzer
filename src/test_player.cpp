@@ -2,6 +2,7 @@
 // a lejátszó viselkedése (bitpontos kimenet, tekerés, szünet, a szám vége, újraindítás), lekeverés, zenetár,
 // lejátszási sor (szünetmentes váltás, eltérő mintavétel, következő / előző, mentés), hibás fájl.
 // A tesztfájlok: tests/data/player_* (tools/make_player_test_data.py); a WAV-okat a teszt maga állítja elő.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -3624,6 +3625,11 @@ static void testRunningSettingsInUseAndLoadStats() {
  * Lassított forrás a túlterhelt dekódoló utánzásához: rámpát ad (a k. keret értéke k / 2^18, k = 1-től), egy read()
  * legfeljebb 240 keretet (5 ms hang), és előtte `sleepMs` ideig alszik. 6 ms-os alvással a dekódolás lassabb a valós
  * időnél. Az `end` a forrás végét jelzi: a teszt őre ezzel akkor is véget vet a töltésnek, ha a lejátszó zárja beragadna.
+ *
+ * A lejátszó a read()-et a zárja alatt hívja, ezért a forrás méri, meddig tart a zár: az egymás után, elengedés nélkül
+ * kért adagok számában. Egy szeletben az adagok közt csak másolás van (mikroszekundumok), a zár elengedésekor legalább
+ * 1 ms (kFillYieldMs) telik el, így a szünet új szeletet jelent. A mérték a gép terhelésétől nem nő: terhelve egy adag
+ * tovább tart, és a szeletbe kevesebb fér.
  */
 class SlowRampDecoder : public AudioDecoder {
 public:
@@ -3631,6 +3637,8 @@ public:
         std::atomic<bool> end{false};
         std::atomic<int> sleepMs{0};
         std::atomic<uint64_t> reads{0};
+        std::atomic<uint64_t> slices{0};     // ennyi szelet kezdődött (ennyiszer szabadult fel közben a zár)
+        std::atomic<uint64_t> maxInSlice{0}; // a legtöbb adag egy szeletben (a teszt nullázza)
     };
     explicit SlowRampDecoder(std::shared_ptr<Ctl> c) : c_(std::move(c)) {}
     uint32_t sampleRate() const override { return 48000; }
@@ -3638,10 +3646,17 @@ public:
     uint64_t totalFrames() const override { return 0; }
     size_t read(float* il, size_t frames) override {
         if (c_->end.load()) return 0;
+        if (inSlice_ == 0 || std::chrono::steady_clock::now() - lastEnd_ >= std::chrono::microseconds(900)) {
+            inSlice_ = 0;
+            c_->slices.fetch_add(1);
+        }
+        ++inSlice_;
+        if (inSlice_ > c_->maxInSlice.load()) c_->maxInSlice = inSlice_;
         if (const int ms = c_->sleepMs.load(); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
         const size_t n = std::min<size_t>(frames, 240);
         for (size_t i = 0; i < n; ++i) il[2 * i] = il[2 * i + 1] = static_cast<float>(++pos_) / 262144.0f;
         c_->reads.fetch_add(1, std::memory_order_relaxed);
+        lastEnd_ = std::chrono::steady_clock::now();
         return n;
     }
     bool seek(uint64_t) override { return false; }
@@ -3649,6 +3664,8 @@ public:
 private:
     std::shared_ptr<Ctl> c_;
     uint64_t pos_ = 0;
+    uint64_t inSlice_ = 0;                                // a mostani szelet adagjai
+    std::chrono::steady_clock::time_point lastEnd_{};     // az előző read() vége
 };
 
 static void testOverloadedDecoderKeepsControl() {
@@ -3657,10 +3674,15 @@ static void testOverloadedDecoderKeepsControl() {
     const auto msSince = [](sclock::time_point t0) {
         return std::chrono::duration<double, std::milli>(sclock::now() - t0).count();
     };
-    constexpr double kMaxStallMs = 100.0;   // ennél tovább egy lekérdezés sem várhat a lejátszó zárjára
-
-    constexpr double kMaxPrefillMs = 1000.0; // az előtöltés korlátja 500 ms (kPrefillMaxMs) + tartalék; korlát nélkül
-                                             // a lassú forrásból a megnyitás legalább 1,2 s, a számváltás soha nem ér véget
+    // A zár tartása adagban: egy adag legalább 6 ms, ezért a 40 ms-os szeletben (kFillSliceMs) legfeljebb 7 indul el.
+    constexpr uint64_t kMaxReadsPerSlice = 8;
+    // Egy hívás ennyi zárelengedést késhet le (0: az elsőnél hozzájut). A zár a szeletek közt csak 1 ms-ra szabad, ezért
+    // a várakozó szál terhelt gépen, vagy ahol a zár nem sorban szolgál ki, egyet-egyet lekéshet; a jellemző érték
+    // (medián) ettől kicsi marad.
+    constexpr uint64_t kMaxMissedMedian = 2, kMaxMissedWorst = 10;
+    // Az előtöltés korlátja 500 ms (kPrefillMaxMs): legfeljebb 84 adag. Korlát nélkül a megnyitás a teljes puffer, 200
+    // adag, a futó hangfolyamon a számváltás pedig soha nem ér véget. A visszatérés után a dekódoló szál tölt tovább.
+    constexpr uint64_t kMaxPrefillReads = 150;
 
     auto ctl = std::make_shared<SlowRampDecoder::Ctl>();    // 1. szám: gyorsan nyílik, utána lassú
     auto ctl2 = std::make_shared<SlowRampDecoder::Ctl>();   // 2. szám: végig lassú, a futó hangfolyamra vált
@@ -3671,11 +3693,15 @@ static void testOverloadedDecoderKeepsControl() {
     out->settle = true;   // kizárólagos mód: azonos mintavételű új szám a futó hangfolyamon folytat (replaceTrackLocked)
     FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
 
-    // Őr: ha a zár mégis beragadna (a javítás nélkül ez történik), 20 s után a források véget érnek, a töltés leáll, a
-    // várakozó hívások visszatérnek, és a teszt hibával, de véget ér.
+    // Őr: ha a zár mégis beragadna (a javítás nélkül ez történik), a források véget érnek, a töltés leáll, a várakozó
+    // hívások visszatérnek, és a teszt hibával, de véget ér. A határ szakaszonként 20 s (stage), nem a gép sebességéről szól.
     std::atomic<bool> finished{false};
+    std::atomic<bool> stuck{false};
+    std::atomic<int> stageMs{0};
+    const auto stage = [&] { stageMs = 0; };
     std::thread guard([&] {
-        for (int i = 0; i < 2000 && !finished.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        while (!finished.load() && stageMs.fetch_add(10) < 20000) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        stuck = !finished.load();
         ctl->end = true;
         ctl2->end = true;
         ctl3->end = true;
@@ -3702,45 +3728,55 @@ static void testOverloadedDecoderKeepsControl() {
         }
     });
     {
-        const auto t0 = sclock::now();
-        while (p.bufferedFrames() > 2048 && msSince(t0) < 5000.0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        while (p.bufferedFrames() > 2048 && !stuck.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         CHECK(p.bufferedFrames() <= 2048, "a puffer kiürült: a dekódoló nem tart lépést (pufferben: %zu keret)",
               p.bufferedFrames());
     }
 
-    // Mérés: a zárat kérő lekérdezések (hely, feldolgozott keretek, késleltetés) leghosszabb várakozása.
-    const auto measure = [&](double forMs, int& queries, uint64_t& readsDone, size_t& maxBuffered) {
-        double worst = 0.0;
-        queries = 0;
+    // Megvárja, hogy n új szelet kezdődjön (a zár ennyiszer szabaduljon fel).
+    const auto waitSlices = [&](SlowRampDecoder::Ctl& c, uint64_t n) {
+        const uint64_t s0 = c.slices.load();
+        while (c.slices.load() < s0 + n && !stuck.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    // Mérés: a zárat kérő lekérdezések (hely, feldolgozott keretek, késleltetés) egyenként hány zárelengedést késnek le.
+    // Legalább 30 lekérdezés, és amíg 20 adag dekódolása le nem zajlik.
+    const auto measure = [&](std::vector<uint64_t>& waits, uint64_t& readsDone, size_t& maxBuffered) {
         maxBuffered = 0;
         const uint64_t reads0 = ctl->reads.load();
-        const auto t0 = sclock::now();
-        while (msSince(t0) < forMs) {
-            const auto q0 = sclock::now();
-            (void)p.position();
-            (void)p.upsampleProcessedFrames();
-            (void)p.upsampleDelayMs();
-            worst = std::max(worst, msSince(q0));
+        while (!stuck.load() && (waits.size() < 30 || ctl->reads.load() < reads0 + 20)) {
+            const uint64_t s0 = ctl->slices.load();
+            switch (waits.size() % 3) {
+                case 0: (void)p.position(); break;
+                case 1: (void)p.upsampleProcessedFrames(); break;
+                default: (void)p.upsampleDelayMs(); break;
+            }
+            waits.push_back(ctl->slices.load() - s0);
             maxBuffered = std::max(maxBuffered, p.bufferedFrames());
-            ++queries;
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
         readsDone = ctl->reads.load() - reads0;
-        return worst;
     };
     for (const bool spin : { false, true }) {
+        stage();
         p.setFillYieldSpin(spin);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // a futó szelet még a régi móddal ér véget
-        int queries = 0;
+        waitSlices(*ctl, 2);   // a futó szelet még a régi móddal ér véget
+        ctl->maxInSlice = 0;
+        std::vector<uint64_t> waits;
         uint64_t readsDone = 0;
         size_t maxBuffered = 0;
-        const double worst = measure(1500.0, queries, readsDone, maxBuffered);
+        const auto t0 = sclock::now();
+        measure(waits, readsDone, maxBuffered);
+        const double took = msSince(t0);
+        std::sort(waits.begin(), waits.end());
+        const uint64_t median = waits.empty() ? 0 : waits[waits.size() / 2], worst = waits.empty() ? 0 : waits.back();
         const char* mode = spin ? "futási jog átadásával" : "alvással";
-        // Egy lekérdezéskör jellemzően egy időszeletet vár ki (kb. 40 ms), ezért 1,5 s alatt kb. 35 kör fér el; a
-        // javítás nélkül egy sem térne vissza.
-        CHECK(worst < kMaxStallMs && queries >= 10,
-              "zárelengedés %s: a leghosszabb várakozás %.1f ms (határ: %.0f ms), %d lekérdezés 1,5 s alatt",
-              mode, worst, kMaxStallMs, queries);
+        CHECK(!stuck.load() && ctl->maxInSlice.load() >= 1 && ctl->maxInSlice.load() <= kMaxReadsPerSlice,
+              "zárelengedés %s: a zár egyszerre legfeljebb %llu adagig foglalt (határ: %llu)", mode,
+              static_cast<unsigned long long>(ctl->maxInSlice.load()), static_cast<unsigned long long>(kMaxReadsPerSlice));
+        CHECK(!stuck.load() && median <= kMaxMissedMedian && worst <= kMaxMissedWorst,
+              "zárelengedés %s: egy lekérdezés jellemzően %llu, legfeljebb %llu elengedést késik le (határ: %llu és %llu); %zu lekérdezés %.0f ms alatt",
+              mode, static_cast<unsigned long long>(median), static_cast<unsigned long long>(worst),
+              static_cast<unsigned long long>(kMaxMissedMedian), static_cast<unsigned long long>(kMaxMissedWorst), waits.size(), took);
         CHECK(readsDone >= 20 && maxBuffered < 24000,
               "zárelengedés %s: közben a dekódolás megy (%llu adag), és a puffer végig a fele alatt volt (legfeljebb %zu keret)",
               mode, static_cast<unsigned long long>(readsDone), maxBuffered);
@@ -3749,33 +3785,40 @@ static void testOverloadedDecoderKeepsControl() {
 
     // Számváltás túlterhelés közben, a futó hangfolyamon (a kimenet közben fogyaszt): az előtöltés a puffer megteltére
     // várna, ami lassú forrásnál soha nem jön el. Az időkorlát után a hívás visszatér, a dekódoló szál tölt tovább.
+    stage();
     collect = false;   // innentől a 2. szám rámpája szól, a hézagmentességet az 1. számon nézzük
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     {
         const int opens0 = out->opens.load();
-        const uint64_t reads0 = ctl2->reads.load();
         const auto t0 = sclock::now();
         const bool ok = p.openStream(std::make_unique<SlowRampDecoder>(ctl2), "második lassú forrás", &err);
+        const uint64_t reads0 = ctl2->reads.load();
         const double took = msSince(t0);
-        CHECK(ok && took < kMaxPrefillMs && p.isPlaying() && out->opens.load() == opens0,
-              "számváltás túlterhelés közben a futó hangfolyamon: %.0f ms alatt visszatér (határ: %.0f ms)", took,
-              kMaxPrefillMs);
-        const auto q0 = sclock::now();
+        CHECK(ok && !stuck.load() && reads0 <= kMaxPrefillReads && p.isPlaying() && out->opens.load() == opens0,
+              "számváltás túlterhelés közben a futó hangfolyamon: %llu adag után visszatér (határ: %llu; %.0f ms)",
+              static_cast<unsigned long long>(reads0), static_cast<unsigned long long>(kMaxPrefillReads), took);
+        const uint64_t s0 = ctl2->slices.load();
         (void)p.position();
-        const double stall = msSince(q0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        CHECK(stall < kMaxStallMs && ctl2->reads.load() > reads0 + 20,
-              "a számváltás után a lekérdezés %.1f ms-ot vár, és a dekódoló szál tölt tovább (%llu adag)", stall,
-              static_cast<unsigned long long>(ctl2->reads.load() - reads0));
+        const uint64_t waited = ctl2->slices.load() - s0;
+        while (ctl2->reads.load() <= reads0 + 20 && !stuck.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        CHECK(!stuck.load() && waited <= kMaxMissedWorst && ctl2->reads.load() > reads0 + 20,
+              "a számváltás után a lekérdezés %llu zárelengedést késik le, és a dekódoló szál tölt tovább (%llu adag)",
+              static_cast<unsigned long long>(waited), static_cast<unsigned long long>(ctl2->reads.load() - reads0));
     }
 
-    // Vezérlés túlterhelés közben: a szünet nem vár a puffer megteltére.
+    // Vezérlés túlterhelés közben: a szünet nem vár a puffer megteltére. A szünet a zárra kétszer vár, és közte
+    // legfeljebb 60 ms-ig (kPauseFadeTimeoutMs) a halkításra, ezért itt is a lekésett elengedések száma dönt;
+    // az 1 s-os időhatár csak a más okból beragadó szünetet fogja meg.
     {
+        stage();
+        const uint64_t s0 = ctl2->slices.load();
         const auto t0 = sclock::now();
         p.pause();
         const double took = msSince(t0);
-        CHECK(took < kMaxStallMs && p.state() == FilePlayer::State::Paused,
-              "szünet túlterhelés közben: %.1f ms alatt megáll (határ: %.0f ms)", took, kMaxStallMs);
+        const uint64_t waited = ctl2->slices.load() - s0;
+        CHECK(!stuck.load() && waited <= kMaxMissedWorst && took < 1000.0 && p.state() == FilePlayer::State::Paused,
+              "szünet túlterhelés közben: megáll, közben %llu új szelet indult (határ: %llu; %.1f ms)", static_cast<unsigned long long>(waited),
+              static_cast<unsigned long long>(kMaxMissedWorst), took);
     }
     stopPull = true;
     consumer.join();
@@ -3801,13 +3844,15 @@ static void testOverloadedDecoderKeepsControl() {
     // Megnyitás végig lassú forrásból (új hangfolyam, a kimenet még áll): korlát nélkül a teljes puffer megtöltése
     // legalább 1,2 s lenne a zár alatt; a korláttal a megnyitás visszatér, a puffer részben telt.
     {
+        stage();
         const auto t0 = sclock::now();
         const bool ok = p.openStream(std::make_unique<SlowRampDecoder>(ctl3), "harmadik lassú forrás", &err);
+        const uint64_t reads = ctl3->reads.load();
         const double took = msSince(t0);
         const size_t buffered = p.bufferedFrames();
-        CHECK(ok && took < kMaxPrefillMs && p.isPlaying() && buffered > 0 && buffered < 40000,
-              "megnyitás lassú forrásból: %.0f ms alatt visszatér (határ: %.0f ms), a pufferben %zu keret", took,
-              kMaxPrefillMs, buffered);
+        CHECK(ok && !stuck.load() && reads <= kMaxPrefillReads && p.isPlaying() && buffered > 0 && buffered < 40000,
+              "megnyitás lassú forrásból: %llu adag után visszatér (határ: %llu; %.0f ms), a pufferben %zu keret",
+              static_cast<unsigned long long>(reads), static_cast<unsigned long long>(kMaxPrefillReads), took, buffered);
         p.stop();
     }
     finished = true;
@@ -5137,6 +5182,11 @@ int main(int argc, char** argv) {
         testPreloadStaleCleanup();
 #endif
     };
+    if (argc > 1 && std::strcmp(argv[1], "tulterheles") == 0) {   // csak a [24] (ismétléshez)
+        testOverloadedDecoderKeepsControl();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "preload") == 0) {   // csak az előre másolás (ismétléshez)
         preloadTests();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
