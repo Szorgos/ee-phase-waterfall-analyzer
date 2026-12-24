@@ -26,7 +26,7 @@ A mérés után, ha a javaslat túl vastag, túl vékony vagy nem tetszik.
 2. A [Mélyek](ui:rw.bass) és a [Magasak](ui:rw.treble) csúszkával formáld a célgörbét (a kívánt hangzást).
 3. A [Hangerő-tartalék (Headroom)](ui:rw.headroom) azt a hely, amit a program az emelésnek hagy.
 4. A [Javasolt szűrők](ui:rw.filtersTitle) listájában egyenként ki-be kapcsolhatod a sávokat.
-5. Nyomd meg a [Korrekció alkalmazása](ui:room.applyBtn) gombot.
+5. Nyomd meg a [Korrekció alkalmazása](ui:room.applyBtn) gombot; a [Hallgasd meg](ui:res.listen.title) kártyáról is elérhető.
 6. Hasonlítsd össze az [Eredmény](ui:meas.page.result) oldalon az [Eredeti](ui:res.listen.original) és a [Korrigált](ui:res.listen.corrected) gombbal. Ha nem tetszik: [Visszavonás](ui:room.undoBtn).
 7. Ha jó: [Mentés profilként](ui:room.saveProfileBtn).
 

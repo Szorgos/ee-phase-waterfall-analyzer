@@ -303,7 +303,7 @@ describe("Helyválasztó menü, billentyűk, fókusz és aria-live", () => {
     expect(useInspectorDockStore.getState().dock).toBe("start");
     expect(document.documentElement.getAttribute("data-dock")).toBe("start");
     expect(container.querySelector('[data-testid="inspector-dock-live"]')?.textContent).toContain(
-      "Oldalsáv: bal oldalon"
+      "Oldalsó panel: bal oldalon"
     );
     expect(document.activeElement).toBe(trigger);
 
@@ -452,17 +452,17 @@ describe("Kézi méretezés: bal oldalon fordított irány, alul vízszintes elv
     expect(leftItem.getAttribute("aria-checked")).toBe("true");
     expect(rightItem.getAttribute("aria-checked")).toBe("false");
 
-    // "Jobbra" választása RTL-ben "start"-ra állít, és „Oldalsáv: jobb oldalon” a bejelentés
+    // "Jobbra" választása RTL-ben "start"-ra állít, és „Oldalsó panel: jobb oldalon” a bejelentés
     await act(async () => rightItem.click());
     expect(useInspectorDockStore.getState().dock).toBe("start");
     expect(container.querySelector('[data-testid="inspector-dock-live"]')?.textContent).toContain(
-      "Oldalsáv: jobb oldalon"
+      "Oldalsó panel: jobb oldalon"
     );
   });
 });
 
 describe("Beállítások › Általános váltó, animációmentesség és vászon-átméretezés", () => {
-  it("a Beállítások „Oldalsáv helye” váltója szinkronban van a közös állapottal és mutatja a keskeny ablak megjegyzést", async () => {
+  it("a Beállítások „Oldalsó panel helye” váltója szinkronban van a közös állapottal és mutatja a keskeny ablak megjegyzést", async () => {
     await act(async () => root.render(<GeneralTab readOnly={false} isRemote={false} />));
     expect(container.querySelector('[data-testid="settings-inspector-dock"]')).not.toBeNull();
     expect(

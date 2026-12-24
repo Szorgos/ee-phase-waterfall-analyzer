@@ -25,7 +25,7 @@ const HIVATKOZASOK: ReadonlyArray<{ sor: string; fajl: string; tesztek: string[]
   {
     sor: "Áthelyezés a Beállítások Általános lapján",
     fajl: "inspector-dock.test.tsx",
-    tesztek: ["a Beállítások „Oldalsáv helye” váltója szinkronban van a közös állapottal és mutatja a keskeny ablak megjegyzést"],
+    tesztek: ["a Beállítások „Oldalsó panel helye” váltója szinkronban van a közös állapottal és mutatja a keskeny ablak megjegyzést"],
   },
   {
     sor: "Áthelyezés Alt + Shift + nyíl billentyűvel",
