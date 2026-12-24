@@ -91,6 +91,7 @@ struct MeasureResult {
     // A csúcs előjele. A mikrofon / előerősítő polaritása ismeretlen, így ez is csak csatornák között hasonlítható.
     bool invertedPolarity = false;
     float snrDb = 0.0f;
+    float needDb = NAN;             // NOISY_ROOM: legalább ennyivel hangosabb mérőjel kell (dB, neededGainDb); NaN: nem becsülhető
     float peakLevelDbfs = -100.0f;
     float midbandLevelDb = 0.0f;    // a 300 Hz – 3 kHz átlagszint 0 dB-re igazítás előtt (csatornák összevetéséhez)
     float recommendedPreampDb = 0.0f;
@@ -210,6 +211,21 @@ public:
 
     MeasureState state() const { return state_; }
 
+    static constexpr float kMinSnrDb = 12.0f;         // ennél kisebb jel-zaj viszonynál NOISY_ROOM
+    static constexpr double kNeedReserveDb = 1.0;     // ráhagyás, hogy a hangosabb mérés ne épp a határra essen
+
+    /**
+     * Zajhibánál: hány dB-lel hangosabb mérőjel kell, hogy a mérés átmenjen. sig2: a felvétel brumm nélküli teljesítménye
+     * (a mérőjel és a zaj együtt), noise2 és hum2: a zajé és a brummé. A hangosítás csak a mérőjelet emeli, a zajt nem,
+     * ezért ez kis viszonynál több, mint a határig hiányzó dB. Ha a mérőjel nem erősebb a zajnál (3 dB alatti viszony),
+     * a szintje a zaj ingadozásától nem becsülhető: NaN.
+     */
+    static float neededGainDb(double sig2, double noise2, double hum2) {
+        if (!(noise2 > 0.0) || !(sig2 >= 2.0 * noise2)) return NAN;
+        const double need2 = std::max((std::pow(10.0, kMinSnrDb / 10.0) - 1.0) * noise2, hum2 - noise2);
+        return static_cast<float>(10.0 * std::log10(std::max(1.0, need2 / (sig2 - noise2))) + kNeedReserveDb);
+    }
+
     /**
      * Szintellenőrzés végrehajtása rögzített mintákon.
      * Ellenőrzi: jelszint megléte, túl halk jel, túlvezérlés (clipping), zajszint.
@@ -269,14 +285,15 @@ public:
             // K23: a hálózati brumm nem szobazaj. A zaj a brumm nélküli, ezért a jelből is kivonjuk (teljesítményben),
             // különben a brumm jelnek látszana. Ha a mérőjel gyengébb a brummnál, a mérés brumm miatt is zajos.
             bool humOver = false;
+            const double hum2 = static_cast<double>(humRms) * humRms;
+            const double sig2 = std::max(0.0, static_cast<double>(rms) * rms - hum2);
             if (humRms > 0.0f) {
-                const double hum2 = static_cast<double>(humRms) * humRms;
-                const double sig2 = std::max(0.0, static_cast<double>(rms) * rms - hum2);
                 snr = static_cast<float>(10.0 * std::log10(std::max(1e-10, sig2 / (static_cast<double>(noiseThresholdRms) * noiseThresholdRms))));
                 humOver = sig2 < hum2;
             }
             out.snrDb = snr;
-            if (snr < 12.0f || humOver) {
+            if (snr < kMinSnrDb || humOver) {
+                out.needDb = neededGainDb(sig2, static_cast<double>(noiseThresholdRms) * noiseThresholdRms, hum2);
                 out.success = false;
                 out.errorCode = "NOISY_ROOM";
                 out.errorMessage = "A szoba háttérzaja túl magas a pontos méréshez. Kérjük csökkentsd a zajforrásokat.";

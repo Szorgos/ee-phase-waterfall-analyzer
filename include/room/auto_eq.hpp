@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace aqulify::room {
@@ -133,6 +135,21 @@ inline std::vector<GuardBand> mergeGuards(std::vector<GuardBand> g) {
         } else out.push_back(b);
     }
     return out;
+}
+
+/**
+ * A védett sávok a felületnek, a `guard_zones` mező értéke: [{"lo_hz":45.60,"hi_hz":54.20,"reason":"hum"}], növekvő
+ * sorrendben. Üres listánál a hívó a mezőt ki sem küldi.
+ */
+inline std::string guardZonesJson(const std::vector<GuardBand>& guard) {
+    std::ostringstream o;
+    o.setf(std::ios::fixed);
+    o.precision(2);
+    o << '[';
+    for (size_t i = 0; i < guard.size(); ++i)
+        o << (i ? "," : "") << "{\"lo_hz\":" << guard[i].loHz << ",\"hi_hz\":" << guard[i].hiHz << ",\"reason\":\"hum\"}";
+    o << ']';
+    return o.str();
 }
 
 /**

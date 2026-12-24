@@ -7469,6 +7469,14 @@ static void testK30PhoneViewOnly() {
     const std::string back = recompute();
     CHECK(has(back, "\"restored\":true") && !has(back, "\"remote_mic\""), "K30 visszatöltött eredmény");
     viewOnly(back, "visszatöltött vegyes sorozat");
+
+    // Brummos helyi pont: a helyi eredményben van védett sáv, a telefonossal vegyesben nincs (ott javaslat sincs)
+    { std::lock_guard<std::mutex> lk(w.mu); w.chainEq.clear(); w.humAmp = 0.015; }
+    CHECK(has(measure(false, false, false), "\"guard_zones\":[{"), "K30 brummos helyi mérés: van védett sáv");
+    { std::lock_guard<std::mutex> lk(w.mu); w.humAmp = 0.0; }
+    const std::string mixedHum = measure(true, true, false);
+    viewOnly(mixedHum, "brummos vegyes sorozat");
+    CHECK(!has(mixedHum, "guard_zones"), "K30 brummos vegyes sorozat: nincs védett sáv");
     std::printf("   -> K30 rendben\n");
 }
 
@@ -8930,6 +8938,7 @@ struct K23Noise {
     bool pass = true;
     double jumpAt = 0.0, jumpGain = 1.0;      // a brumm szintje ennyi mp-nél ennyiszeres lesz
     bool removeHum = false;
+    float levelDb = -20.0f;                   // a mérőjel szintje
     std::string res{}, err{};
 };
 
@@ -8954,6 +8963,7 @@ static void k23Run(K23Noise& c, double sigRms, size_t idx) {
     cfg.durationSec = 1.0f;
     cfg.targetType = "flat";
     cfg.channel = c.channel;
+    cfg.levelDb = c.levelDb;
     cfg.removeHum = c.removeHum;
     std::string e;
     if (!s.startMeasurement(cfg, "mic1", e)) { c.err = e; return; }
@@ -9405,11 +9415,25 @@ static void testHumGuardSession() {
             CHECK(eqAbsMax(bs, 48.5f, 51.5f) <= 1.05f, "%s: %s, 50 Hz-en %.2f dB", what, k, eqAbsMax(bs, 48.5f, 51.5f));
         }
         CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 125.0f, 135.0f) > 3.0f, "%s: a 130 Hz-es módust javítja", what);
-        CHECK(!has(r, "guard") && !has(r, "hum_bands"), "%s: nincs új mező", what);
+        // A grafikon sávja ugyanaz, mint a szövegé (az egész Hz-re kifelé kerekített)
+        ee_analyzer::json::Value j;
+        CHECK(ee_analyzer::json::Parser(r).parse(j), "%s: érvényes JSON", what);
+        const ee_analyzer::json::Value* zones = j.get("guard_zones");
+        CHECK(zones && !zones->arr.empty(), "%s: guard_zones", what);
+        double prev = 0.0;
+        bool found = false;
+        for (const auto& g : zones->arr) {
+            CHECK(g.obj.size() == 3 && g.get("lo_hz") && g.get("hi_hz") && g.get("reason"), "%s: a sáv három mezője", what);
+            const double lo = g.get("lo_hz")->num, hi = g.get("hi_hz")->num;
+            CHECK(g.get("reason")->str == "hum" && lo > prev && hi > lo, "%s: %.2f–%.2f Hz, ok: %s", what, lo, hi, g.get("reason")->str.c_str());
+            prev = hi;
+            if (lo < 50.0 && hi > 50.0) found = std::floor(lo) == z.loHz && std::ceil(hi) == z.hiHz;
+        }
+        CHECK(found, "%s: a guard_zones sávja a kiírt %.0f–%.0f Hz", what, z.loHz, z.hiHz);
         return z;
     };
     auto isFree = [&](const std::string& r, const char* what) {
-        CHECK(!has(r, "nem javítottunk: ott") && !has(r, "No correction around"), "%s: nincs védett sáv", what);
+        CHECK(!has(r, "nem javítottunk: ott") && !has(r, "No correction around") && !has(r, "guard"), "%s: nincs védett sáv", what);
         CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f) > 4.0f, "%s: az 50 Hz-es módust javítja (%.1f dB)", what, eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f));
     };
 
@@ -9522,6 +9546,7 @@ static void testHumGuardSession() {
     // Csak az ellenőrző mérés brummos: a javaslat szabad, a finomítás véd
     const std::string v2 = measure(0.015, false, false, true);
     refined(v2, "finomítás, brummos ellenőrzés");
+    CHECK(!has(v2, "guard_zones"), "csak az ellenőrző mérés brummos: a javaslatnak nincs védett sávja");
     CHECK(has(v2, "Az ellenőrző mérésben 50 Hz körül (") && has(v2, "a finomítás ott nem változtat") && has(v2, "verification measurement contains hum around 50 Hz ("),
           "az összefoglaló szól az ellenőrző mérés brummjáról");
 
@@ -9531,6 +9556,109 @@ static void testHumGuardSession() {
     CHECK(has(jump, "\"hum_rejected\":true") && has(jump, "\"hum_removed\":false"), "az ugró brumm nem vonható ki");
     isGuarded(jump, "ugró brumm");
     CHECK(has(jump, "nem vonható ki: szüntesd meg") && !has(jump, "kapcsold be a brumm kivonását"), "ugró brumm: a teendő a megszüntetés");
+}
+
+/**
+ * Zajhibánál a mért viszony és a hiány: a kért szintet a kiírt need_db-vel emelve a mérés átmegy, 2,5 dB-lel kevesebbel
+ * (a ráhagyás alatt) még nem. A felület ebből ajánl hangosabb újramérést.
+ */
+static void testNoisyNeedDb() {
+    std::printf("[2a/1] Zajhiba: snr_db és need_db\n");
+    K23Noise ref{ "viszonyítás", "left", NAN, 40.0 };
+    k23Run(ref, 0.1, 200);
+    CHECK(!ref.res.empty(), "2a viszonyítás: %s", ref.err.c_str());
+    const double sig = 0.1 * std::pow(10.0, (jsonNum(ref.res, "snr_db") - 40.0) / 20.0);
+    std::vector<K23Noise> cs = {
+        { "szélessávú zaj, 9 dB", "left", NAN, 9.0, 50.0, false },
+        { "szélessávú zaj, 5 dB", "right", NAN, 5.0, 50.0, false },
+        { "szélessávú zaj, 8 dB, mindkettő", "both", NAN, 8.0, 50.0, false },
+        { "brumm 5 + szélessávú 9 dB", "left", 5.0, 9.0, 50.0, false },
+        { "brumm a mérőjel fölött", "left", -2.0, NAN, 50.0, false },
+        { "a zaj hangosabb a mérőjelnél", "left", NAN, -5.0, 50.0, false },
+    };
+    const auto runAll = [&](std::vector<K23Noise>& v, size_t idx) {
+        std::atomic<size_t> next{ 0 };
+        std::vector<std::thread> pool;
+        for (int t = 0; t < 6; ++t) pool.emplace_back([&] { for (size_t i; (i = next++) < v.size();) k23Run(v[i], sig, idx + i); });
+        for (auto& t : pool) t.join();
+    };
+    runAll(cs, 210);
+    std::vector<K23Noise> again;
+    for (const auto& c : cs) {
+        CHECK(c.res.empty() && u2JsonStr(c.err, "error") == "NOISY_ROOM", "2a %s: NOISY_ROOM (%s)", c.name, c.err.c_str());
+        const double snr = jsonNum(c.err, "snr_db"), need = jsonNum(c.err, "need_db");
+        std::printf("   -> %-36s SNR %.1f dB, hiány %.1f dB\n", c.name, snr, need);
+        CHECK(std::isfinite(snr), "2a %s: van snr_db", c.name);
+        // A kiírt viszonyban a felvétel a mérőjelet és a zajt együtt tartalmazza
+        if (!std::isnan(c.noiseSnr))
+            CHECK(std::fabs(snr - 10.0 * std::log10(1.0 + std::pow(10.0, c.noiseSnr / 10.0))) < 1.0, "2a %s: a mért viszony (%.1f dB)", c.name, snr);
+        if (c.noiseSnr < 0.0) {
+            CHECK(c.err.find("need_db") == std::string::npos, "2a %s: a hiány nem becsülhető, nincs is kiírva", c.name);
+            continue;
+        }
+        CHECK(need > 1.0 && need < 14.0, "2a %s: van need_db (%.1f)", c.name, need);
+        for (const double d : { need, need - 2.5 }) {
+            K23Noise n = c;
+            n.err.clear();
+            n.levelDb = static_cast<float>(-20.0 + d);
+            n.pass = d == need;
+            again.push_back(n);
+        }
+    }
+    runAll(again, 230);
+    for (const auto& c : again) {
+        if (c.pass) CHECK(!c.res.empty(), "2a %s: a kiírt hiánnyal hangosabb mérés (%.1f dBFS) átmegy (%s)", c.name, c.levelDb, c.err.c_str());
+        else CHECK(c.res.empty() && u2JsonStr(c.err, "error") == "NOISY_ROOM", "2a %s: %.1f dBFS még kevés (%s)", c.name, c.levelDb, c.err.c_str());
+    }
+
+    // Más hibánál az üzenet bitre a régi
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.gainL = w.gainR = 0.02f;
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = "left";
+        std::string e;
+        CHECK(s.startMeasurement(cfg, "mic1", e), "2a halk mérés indul (%s)", e.c_str());
+        const std::string err = waitFor(w, s, "measurement_error", 30.0);
+        CHECK(err == "{\"type\":\"measurement_error\",\"step_id\":\"analysis\",\"error\":\"MIC_TOO_QUIET\",\"message\":\"A mikrofon jele túl halk. "
+                     "Növeld a mikrofon érzékenységét vagy a hangerőt.\"}", "2a halk jel: az üzenet bitre a régi (%s)", err.c_str());
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+/** 12 dB-nél nagyobb bal–jobb szintkülönbség: az összefoglaló figyelmeztet, melyik oldal a halk. */
+static void testLrLevelWarning() {
+    std::printf("[2a/2] Nagy bal–jobb szintkülönbség: figyelmeztetés\n");
+    struct Case { float l, r; const char* hu; const char* en; };
+    for (const Case& c : { Case{ 0.0f, -14.0f, "a jobb hangszóró 14 dB-lel halkabb a balnál", "the right speaker is 14 dB quieter than the left one" },
+                           Case{ -14.0f, 0.0f, "a bal hangszóró 14 dB-lel halkabb a jobbnál", "the left speaker is 14 dB quieter than the right one" },
+                           Case{ 0.0f, -11.0f, nullptr, nullptr } }) {
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.gainL = std::pow(10.0f, c.l / 20.0f);
+        w.gainR = std::pow(10.0f, c.r / 20.0f);
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = "both";
+        cfg.targetType = "flat";
+        std::string e;
+        CHECK(s.startMeasurement(cfg, "mic1", e), "2a bal–jobb mérés indul (%s)", e.c_str());
+        std::string r = waitFor(w, s, "measurement_result", 30.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        for (const char* what : { "mérés", "újraszámolás" }) {
+            CHECK(std::fabs(jsonNum(r, "lr_level_diff_db") - (c.r - c.l)) < 0.35, "2a %s: lr_level_diff_db %.2f (várt %.0f)", what, jsonNum(r, "lr_level_diff_db"), c.r - c.l);
+            const bool warns = r.find("dB-lel halkabb a") != std::string::npos || r.find("dB quieter than") != std::string::npos;
+            if (c.hu) CHECK(r.find(c.hu) != std::string::npos && r.find(c.en) != std::string::npos, "2a %s: figyelmeztet (%s)", what, r.substr(r.find("human_summary_hu")).c_str());
+            else CHECK(!warns, "2a %s: 11 dB-nél nem figyelmeztet", what);
+            { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+            CHECK(s.recompute(cfg, e), "2a újraszámolás (%s)", e.c_str());
+            r = waitFor(w, s, "measurement_result", 5.0);
+        }
+    }
 }
 
 int main(int argc, char** argv) {
@@ -9676,6 +9804,13 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K23 szakasz sikeres\n");
         return 0;
     }
+    // "test_room 2a": a zajhiba hiányzó szintje és a bal–jobb figyelmeztetés
+    if (argc > 1 && std::string(argv[1]) == "2a") {
+        testNoisyNeedDb();
+        testLrLevelWarning();
+        std::printf("\nSIKER: a 2a szakasz sikeres\n");
+        return 0;
+    }
     // "test_room brumm": a brumm-védelem ("brumm fast": a valós idejű mérések nélkül)
     if (argc > 1 && std::string(argv[1]) == "brumm") {
         testHumGuardMath();
@@ -9763,6 +9898,8 @@ int main(int argc, char** argv) {
     testK29TimingChirps();
     testK23HumNoise();
     testK23PartialRound();
+    testNoisyNeedDb();
+    testLrLevelWarning();
     testHumGuardMath();
     testHumGuardSession();
     testU1VerifyMeasurement();
