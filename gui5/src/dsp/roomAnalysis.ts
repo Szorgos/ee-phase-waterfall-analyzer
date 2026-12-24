@@ -28,14 +28,14 @@ export interface AnalysisOptions {
   cycles?: number;
   /** Spektrogram és vízesés: a kért frekvenciasáv; nélküle a fajta alapkérése megy */
   band?: DecayBand;
-  /** Spektrogram: a kért idő a hang megérkezésétől (ms); csak sávval együtt */
+  /** Spektrogram és vízesés: a kért idő a hang megérkezésétől (ms); csak sávval együtt */
   rangeMs?: number;
 }
 
 /**
  * Egy elemzés azonosítója a tárolóban: `<pont>:<csatorna>:<fajta>` (utózengésnél `acoustics-octave|third`,
  * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`, sávra kért spektrogramnál és vízesésnél `<fajta>-b<alsó>-<felső>`, a
- * spektrogramnál a kért idővel: `…-t<ms>`).
+ * kért idővel: `…-t<ms>`).
  */
 export function analysisKey(
   pointId: number,

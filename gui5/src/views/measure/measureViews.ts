@@ -7,7 +7,7 @@ import {
   type PhaseCurve,
 } from "@/dsp/roomAnalysis";
 import { EXCESS_COMMON_CAP } from "@/dsp/excessCommon";
-import { DECAY_BANDS, ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP, type DecayBand, type DecayBandId } from "@/dsp/noiseRing";
+import { DECAY_BANDS, ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP, type DecayBand } from "@/dsp/noiseRing";
 import type { AnalysisBands, AnalysisKind, MeasurementIrChannel, MeasurementPointSummary } from "@/ws/protocol";
 
 /**
@@ -71,14 +71,7 @@ export const MULTI_POINT: Readonly<Record<MeasureViewId, boolean>> = {
   acoustics: false,
 };
 
-/**
- * Elkészült, de a felületen kikapcsolt nézetek. Vízesés: az álló kép a tulajdonosnak nem tetszett, helyette forgatható 3D nézet
- * készül (2026-12-24). A kérés (`csdRequest`), a tároló és a rajzoló addig is megvan; a tesztek a nézetet maguknak bekapcsolják.
- */
-export const OFF_VIEWS: Set<MeasureViewId> = new Set(["csd"]);
-
 export function isViewAvailable(view: MeasureViewId, caps: readonly string[]): boolean {
-  if (OFF_VIEWS.has(view)) return false;
   const cap = VIEW_CAP[view];
   return cap === null || caps.includes(cap);
 }
@@ -121,8 +114,8 @@ export interface ViewParams {
   bands: AnalysisBands;
   /** A Spektrogram beállított tartományához tartozó kérés; nélküle a teljes sáv. */
   spec?: { band: DecayBand; rangeMs: number };
-  /** A Vízesés sávja. */
-  csdBand?: DecayBandId;
+  /** A Vízesés beállított tartományához tartozó kérés; nélküle a teljes sáv. */
+  csd?: { band: DecayBand; rangeMs: number };
 }
 
 /** A Fázis / Csoportkésleltetés nézet görbéi: a mért mindig, a minimál és a többlet a beállítás szerint. */
@@ -135,7 +128,7 @@ export function curvesFor(view: "phase" | "group_delay", p: ViewParams): PhaseCu
 export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions {
   if (view === "fdw") return { cycles: p.cycles };
   if (view === "phase" || view === "group_delay") return { windowMs: p.windowMs };
-  if (view === "csd") return { band: DECAY_BANDS[p.csdBand ?? "full"] };
+  if (view === "csd") return p.csd ?? { band: DECAY_BANDS.full };
   if (view === "spectrogram") return p.spec ?? { band: DECAY_BANDS.full };
   return {};
 }
@@ -144,7 +137,7 @@ export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions 
  * A nézet elemzési kérései: a többpontos nézeteknél minden látható, IR-rel rendelkező pont, az egypontosaknál a
  * kijelölt (ha annak nincs IR-je, az első IR-es). A Frekvenciamenetnek nincs kérése. A kulcs a tároló
  * `analysisKey`-e, így egy eredményt csak egyszer kér a felület (gyorsítótár). A „Zaj vagy zengés” nézet két elemzésből
- * áll: a lista mindig, a kép csak ha a motor tudja (`caps`). A Spektrogram előbb a képet kéri, utána a feliratokhoz a listát.
+ * áll: a lista mindig, a kép csak ha a motor tudja (`caps`). A Spektrogram és a Vízesés előbb a képet kéri, utána a feliratokhoz a listát.
  */
 export function viewRequests(
   view: MeasureViewId,
@@ -175,6 +168,8 @@ export function viewRequests(
     } else {
       const kind: AnalysisKind = view;
       out.push({ pointId: pt.id, index, kind, key: analysisKey(pt.id, p.channel, kind, p.bands, opts) });
+      if (view === "csd" && caps.includes(ROOM_RESONANCES_CAP))
+        out.push({ pointId: pt.id, index, kind: "resonances", key: analysisKey(pt.id, p.channel, "resonances", p.bands, opts) });
     }
   }
   return out;

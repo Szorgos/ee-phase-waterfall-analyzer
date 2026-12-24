@@ -40,7 +40,7 @@ import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
-import { WaterfallView } from "@/views/measure/WaterfallView";
+import { Waterfall3D } from "@/views/measure/Waterfall3D";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
 import { analysisErrorText, useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
 
@@ -462,7 +462,7 @@ function ViewBody({
         t={t}
       />
     );
-  if (view === "csd") return <WaterfallView model={model} state={state} {...FILL} t={t} />;
+  if (view === "csd") return <Waterfall3D wheelZoom={wheelZoom} />;
   if (view === "acoustics") {
     if (res && res.kind === "acoustics")
       return (

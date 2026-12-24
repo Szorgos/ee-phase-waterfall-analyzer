@@ -4,7 +4,8 @@
  * forrásfából nyitva pedig a windows/third_party/three/three.min.js alatt.
  */
 
-// Minimális, a 3D vízeséshez szükséges Three.js típusleírás (r128 kompatibilis)
+// Minimális, az élő 3D vízeséshez szükséges Three.js típusleírás (r128 kompatibilis); a mért vízesés rajzolója
+// (`views/measure/waterfallScene.ts`) a többi osztályt típus nélkül használja
 export interface ThreeRuntime {
   DoubleSide: number;
   Scene: new () => any;

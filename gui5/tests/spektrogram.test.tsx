@@ -33,7 +33,7 @@ import { useToolsStore } from "@/store/toolsStore";
 import { HEAT_STOPS, heatColors, TEA_STOPS } from "@/theme/heatRamp";
 import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { layoutOf, paintSpectrogram } from "@/views/measure/spectrogramPaint";
-import { SPECTROGRAM_CHART_ID, spectrogramAsk, spectrogramAxes, type SpectrogramWindow } from "@/views/measure/spectrogramRange";
+import { rangeAsk, SPECTROGRAM_CHART_ID, spectrogramAxes, type SpectrogramWindow } from "@/views/measure/spectrogramRange";
 import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { readMeasurePrefs, useMeasureStore } from "@/views/measure/measureStore";
 import { click, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
@@ -209,10 +209,10 @@ describe("„Tartomány”: frekvencia, idő és szint", () => {
 
   it("a kért rész a látható tartományt mindig lefedi, a motor határain belül, három jegyre kerekítve", () => {
     const w = (x: [number, number], t: [number, number]): SpectrogramWindow => ({ x, t, y: [-60, 0] });
-    expect(spectrogramAsk(w([10, 200], [0, 1000]))).toEqual({ band: { fMin: 10, fMax: 200 }, rangeMs: 1000 });
-    expect(spectrogramAsk(w([23.456, 1234.5], [100, 333.3]))).toEqual({ band: { fMin: 23.4, fMax: 1240 }, rangeMs: 334 });
-    expect(spectrogramAsk(w([10, 20000], [0, 20]))).toEqual({ band: { fMin: 10, fMax: 20000 }, rangeMs: 50 });
-    for (const f of [10, 20, 47, 63, 128, 200, 500, 7300, 20000]) expect(spectrogramAsk(w([f / 1.0001 < 10 ? 10 : f, 20000], [0, 1000])).band.fMin).toBe(f);
+    expect(rangeAsk(w([10, 200], [0, 1000]))).toEqual({ band: { fMin: 10, fMax: 200 }, rangeMs: 1000 });
+    expect(rangeAsk(w([23.456, 1234.5], [100, 333.3]))).toEqual({ band: { fMin: 23.4, fMax: 1240 }, rangeMs: 334 });
+    expect(rangeAsk(w([10, 20000], [0, 20]))).toEqual({ band: { fMin: 10, fMax: 20000 }, rangeMs: 50 });
+    for (const f of [10, 20, 47, 63, 128, 200, 500, 7300, 20000]) expect(rangeAsk(w([f / 1.0001 < 10 ? 10 : f, 20000], [0, 1000])).band.fMin).toBe(f);
   });
 
   it("a kirajzolt tengely a beállított tartomány; az idő legfeljebb az adat végéig ér; 0 fölött a hang előtti rész nem látszik", () => {

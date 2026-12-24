@@ -1,6 +1,7 @@
 /**
- * Sűrű vízesés: a két gyorsgomb kérése, a szint szerinti szín (a spektrogrammal közös skála), a kurzor három adata, és a
- * régebbi motor kisebb válasza. A `csd_left.json` a valódi (régebbi) motor 30 × 200-as válasza; a sűrű válasz ebből áll elő.
+ * Sűrű vízesés: a kérés (tartomány, régebbi motor, leváltott kérés) az élő nézeten át, és a korábbi, álló rajzoló (`CsdPlot`) a
+ * szint szerinti színnel és a kurzor három adatával. A `csd_left.json` a valódi (régebbi) motor 30 × 200-as válasza; a sűrű válasz
+ * ebből áll elő. A forgatható kép tesztjei: `vizeses-3d.test.tsx`.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -31,8 +32,8 @@ import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { heatColors } from "@/theme/heatRamp";
 import { readMeasurePrefs } from "@/views/measure/measureStore";
-import { availableGroups, OFF_VIEWS } from "@/views/measure/measureViews";
-import { click, enableView, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
+import { availableGroups } from "@/views/measure/measureViews";
+import { click, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const OLD = JSON.parse(fs.readFileSync(path.resolve(__dirname, "fixtures/room-analysis/csd_left.json"), "utf8")) as AnalysisCsdResult;
 const POINT = OLD.point_id;
@@ -51,9 +52,7 @@ interface Op {
   n: number;
 }
 let ops: Op[] = [];
-const OFF_AT_START = [...OFF_VIEWS];
 beforeAll(() => {
-  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt
   loadI18nAndRo();
   for (const [k, v] of Object.entries(DARK)) document.documentElement.style.setProperty(k, v);
   let n = 0;
@@ -118,38 +117,54 @@ const cursorText = () => q("room-csd-canvas-cursor-x")!.textContent!;
 const key = (k: string, shiftKey = false) =>
   act(() => void q("room-csd-canvas-wrap")!.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true })));
 
-describe("A felületen kikapcsolva (amíg a forgatható 3D nézet elkészül)", () => {
-  beforeEach(() => void OFF_VIEWS.add("csd"));
-  afterEach(() => void OFF_VIEWS.delete("csd"));
-
-  it("nincs a nézetek között, és a tárolt vízesés helyén a Frekvenciamenet nyílik, kérés nélkül", () => {
-    expect(OFF_AT_START).toEqual(["csd"]);
-    open();
-    expect(q("meas-view-csd")).toBeNull();
-    expect(q("meas-stage")?.getAttribute("data-view")).toBe("response");
-    expect(reqs()).toHaveLength(0);
-  });
-
-  it("a Lecsengés csoport a többi nézetével látszik; régebbi motornál, ahol csak a vízesés volna benne, a csoport sincs", () => {
+describe("Nézet", () => {
+  it("a Lecsengés csoport első nézete; a Spektrogramhoz és a zengésekhez újabb motor kell", () => {
     const ids = (caps: string[]) => availableGroups(caps).find((g) => g.id === "decay")?.views;
-    expect(ids(["room_analysis", "room_resonances", "room_spectrogram"])).toEqual(["spectrogram", "noise"]);
-    expect(ids(["room_analysis"])).toBeUndefined();
+    expect(ids(["room_analysis", "room_resonances", "room_spectrogram"])).toEqual(["csd", "spectrogram", "noise"]);
+    expect(ids(["room_analysis"])).toEqual(["csd"]);
   });
 });
 
 describe("Kérés", () => {
-  it("120 szelet × 240 frekvencia, a cellakorláton belül; a gyorsgombok saját tartománnyal kérnek", () => {
+  /** A tartomány állítása után a kérés rövid nyugalom után megy el. */
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 340)));
+
+  it("120 szelet × 240 frekvencia, a cellakorláton belül; a „Tartomány” saját képet kér, a visszaállított a meglévőt mutatja", async () => {
     open();
-    expect(lastReq()).toMatchObject({ kind: "csd", slices: 120, points: 240, f_min: 20, f_max: 20000 });
+    expect(lastReq()).toMatchObject({ kind: "csd", slices: 120, points: 240, f_min: 20, f_max: 20000, range_ms: 300 });
     expect(lastReq().slices! * lastReq().points!).toBeLessThanOrEqual(30000);
     deliver(DENSE);
-    click(q("csd-band-low"));
-    expect(lastReq()).toMatchObject({ kind: "csd", slices: 120, points: 240, f_min: 10, f_max: 200 });
+    await act(async () => q("room-csd-canvas-range")!.click());
+    click(q("room-csd-canvas-range-bass"));
+    await settle();
+    expect(lastReq()).toMatchObject({ kind: "csd", slices: 120, points: 240, f_min: 10, f_max: 200, range_ms: 300 });
+    expect(q("room-csd-canvas")).not.toBeNull(); // addig az előző kép látszik
     deliver(DENSE);
     const n = reqs().length;
-    click(q("csd-band-full"));
+    click(q("room-csd-canvas-range-reset"));
+    await settle();
     expect(reqs()).toHaveLength(n);
     expect(csdRequest(DECAY_BANDS.low)).not.toEqual(csdRequest(DECAY_BANDS.full));
+  });
+
+  it("az idő az alap 300 ms-nál hosszabb is lehet, a szint új kérés nélkül állítható", async () => {
+    open();
+    deliver(DENSE);
+    await act(async () => q("room-csd-canvas-range")!.click());
+    const set = (id: string, v: string) =>
+      act(() => {
+        const el = q(id) as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    set("room-csd-canvas-range-y-lo", "-30");
+    await settle();
+    expect(reqs()).toHaveLength(1);
+    set("room-csd-canvas-range-t-hi", "1000");
+    await settle();
+    expect(lastReq()).toMatchObject({ kind: "csd", range_ms: 1000 });
+    set("room-csd-canvas-range-t-hi", "1001");
+    expect(q("room-csd-canvas-range-t-error")?.textContent).toContain("1000");
   });
 
   it("régebbi motor: a visszavágott 30 × 200-as válasz hibaüzenet nélkül kirajzolódik", () => {
@@ -158,7 +173,6 @@ describe("Kérés", () => {
     expect(q("room-csd-canvas")).not.toBeNull();
     expect(q("room-csd-canvas-state")).toBeNull();
     expect(q("room-an-csd-note")?.textContent).toContain("30 szelet");
-    expect(ops.filter((o) => o.op === "fill" && o.n === OLD.f.length + 2)).toHaveLength(30);
   });
 
   it("leváltott kérés (SUPERSEDED): nem hiba; a nézet magától újrakéri, ha ez a tartomány látszik", () => {
@@ -174,6 +188,10 @@ describe("Kérés", () => {
     expect(q("room-csd-canvas")).not.toBeNull();
   });
 });
+
+/** Az álló rajzoló közvetlenül: a felületen már nem ez látszik. */
+const plot = (colorBy: "level" | "time" = "level", scale: "tea" | "multi" = "tea") =>
+  act(() => root.render(<CsdPlot result={DENSE} label="CSD" seriesLabel="1" colorIndex={0} colorBy={colorBy} scale={scale} exportName="x" lang="hu" t={(k) => k} heightClass="h-[420px]" />));
 
 describe("Sávnevek a kép fölött", () => {
   it("a hátsó szelethez igazodnak, akkor is, ha a kurzor más szeleten áll", () => {
@@ -191,9 +209,8 @@ describe("Sávnevek a kép fölött", () => {
 describe("Szín", () => {
   const grads = () => ops.filter((o) => o.op === "fill" && o.n === 242).map((o) => o.style as { y0: number; y1: number; stops: Array<[number, string]> });
 
-  it("alapból a szint: minden szelet kitöltése a spektrogrammal közös skála, alulról felfelé", () => {
-    open();
-    deliver(DENSE);
+  it("szint: minden szelet kitöltése a spektrogrammal közös skála, alulról felfelé; mindkét skálával", () => {
+    plot();
     const g = grads();
     expect(g).toHaveLength(120);
     const lut = (scale: "tea" | "multi") => heatColors(scale, { bg: DARK["--surface-0"] }, 24);
@@ -208,33 +225,24 @@ describe("Szín", () => {
     // felsorolás nincs, de a kurzorsor és az eszközök megvannak
     expect(q("room-csd-canvas-legend-s0")).toBeNull();
     for (const id of ["cursor-x", "table-toggle", "export", "image"]) expect(q(`room-csd-canvas-${id}`), id).not.toBeNull();
-    // ugyanaz a két skála választható, mint a spektrogramon; „Szín: idő” mellett nincs szerepe, ezért nem is látszik
     ops = [];
-    click(q("heat-scale-multi"));
-    expect(readMeasurePrefs().heatScale).toBe("multi");
+    plot("level", "multi");
     expect(grads()[0]!.stops.map((s) => s[1])).toEqual(lut("multi"));
-    click(q("csd-color-time"));
-    expect(q("heat-scale-tea")).toBeNull();
   });
 
-  it("„Szín: idő”: a korábbi sárga → piros → kék vonalak, háttérszínű takarással és jelmagyarázattal", () => {
-    open();
-    deliver(DENSE);
-    ops = [];
-    click(q("csd-color-time"));
+  it("idő: a korábbi sárga → piros → kék vonalak, háttérszínű takarással és jelmagyarázattal", () => {
+    plot("time");
     const strokes = ops.filter((o) => o.op === "stroke" && o.n === 240).map((o) => o.style);
     expect(strokes).toHaveLength(120);
     expect([strokes[0], strokes[119]]).toEqual([DARK["--series-6"], DARK["--series-1"]]);
     expect(ops.filter((o) => o.op === "fill" && o.n === 242).every((o) => o.style === DARK["--surface-0"])).toBe(true);
     expect(q("room-csd-canvas-legend-s0")).not.toBeNull();
-    expect(readMeasurePrefs()).toMatchObject({ csdColor: "time", csdBand: "full" });
   });
 });
 
 describe("Kurzor: frekvencia, idő, szint", () => {
   it("billentyűzet: ← → frekvencia, ↑ ↓ idő; az érték a motor cellája", () => {
-    open();
-    deliver(DENSE);
+    plot();
     key("Home");
     expect(cursorText()).toContain("20,0 Hz");
     expect(cursorText()).toContain("0,0 ms · −1,0 dB");

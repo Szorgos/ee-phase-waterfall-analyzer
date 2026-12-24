@@ -18,7 +18,8 @@ import {
   type ViewParams,
   type ViewRequest,
 } from "@/views/measure/measureViews";
-import { SPECTROGRAM_CHART_ID, spectrogramAsk, spectrogramAxes, windowOfView } from "@/views/measure/spectrogramRange";
+import { rangeAsk, SPECTROGRAM_CHART_ID, spectrogramAxes, windowOfView } from "@/views/measure/spectrogramRange";
+import { WATERFALL_CHART_ID, waterfallAxes, waterfallWindow } from "@/views/measure/waterfallRange";
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -69,10 +70,10 @@ export interface MeasureModel {
 
 /**
  * A Mérés nézet közös, származtatott állapota (eszköztár, színpad, inspektor és az automatikus elemzés). `only`: egy önálló nézet
- * saját modellje, függetlenül attól, mi látszik a színpadon; `specX`: a Spektrogram frekvenciatartománya, ha azt a fölötte álló
- * grafikon adja.
+ * saját modellje, függetlenül attól, mi látszik a színpadon; `xRange`: a Spektrogram vagy a Vízesés frekvenciatartománya, ha azt a
+ * fölötte álló grafikon adja.
  */
-export function useMeasureModel(only?: MeasureViewId, specX?: Range): MeasureModel {
+export function useMeasureModel(only?: MeasureViewId, xRange?: Range): MeasureModel {
   const t = useT();
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   const caps = useDspStore((s) => s.caps);
@@ -80,7 +81,8 @@ export function useMeasureModel(only?: MeasureViewId, specX?: Range): MeasureMod
   const m = useMeasureStore();
 
   const view = only ?? resolveView(m.view, caps);
-  const specView = useChartView(SPECTROGRAM_CHART_ID, spectrogramAxes(specX));
+  const specView = useChartView(SPECTROGRAM_CHART_ID, spectrogramAxes(xRange));
+  const csdView = useChartView(WATERFALL_CHART_ID, waterfallAxes(xRange));
   const points = room.points;
   const channels = channelsFor(room.result?.channel);
   const channel = m.channel && channels.includes(m.channel) ? m.channel : channels[0]!;
@@ -97,8 +99,8 @@ export function useMeasureModel(only?: MeasureViewId, specX?: Range): MeasureMod
     windowMs: m.windowMs,
     cycles: m.cycles,
     bands: m.bands,
-    spec: spectrogramAsk(windowOfView(specView)),
-    csdBand: m.csdBand,
+    spec: rangeAsk(windowOfView(specView)),
+    csd: rangeAsk(waterfallWindow(csdView)),
   };
   const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params, caps) : [];
   const entries = requests.map((r) => room.analysis[r.key]);

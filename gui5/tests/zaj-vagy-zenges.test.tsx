@@ -41,8 +41,9 @@ import {
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { useMeasureStore } from "@/views/measure/measureStore";
 import { viewRequests } from "@/views/measure/measureViews";
-import { click, enableView, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
+import { click, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const fx = <T,>(n: string): T => JSON.parse(fs.readFileSync(path.resolve(__dirname, "fixtures/room-analysis", n), "utf8")) as T;
 const RES = fx<AnalysisResonancesResult>("resonances_left.json");
@@ -77,10 +78,7 @@ const fail = (kind: string, error: string) =>
   );
 const rows = (id: string) => [...document.querySelectorAll(`[data-testid="${id}"]`)].map((r) => [...r.children].map((c) => c.textContent!.trim()));
 
-beforeAll(() => {
-  loadI18nAndRo();
-  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt; itt a „másik nézet”
-});
+beforeAll(loadI18nAndRo);
 beforeEach(() => {
   sent.length = 0;
   localStorage.clear();
@@ -131,10 +129,12 @@ describe("Kérés: csak képességgel, és csak a nyitott nézetben", () => {
     resetMeasure("response");
     renderMeasure(root);
     expect(reqs()).toHaveLength(0);
-    click(q("meas-group-decay"));
-    fail("csd", "ANALYSIS_FAILED");
+    const go = (view: "etc" | "noise") => act(() => useMeasureStore.getState().setView(view));
+    go("etc");
+    expect(reqs().map((r) => r.kind)).toEqual(["etc"]);
+    fail("etc", "ANALYSIS_FAILED");
     sent.length = 0;
-    click(q("meas-view-noise"));
+    go("noise");
     expect(reqs()).toHaveLength(1);
     expect(lastReq()).toMatchObject({ kind: "resonances", point_id: POINT, channel: "left" });
     expect("range_ms" in lastReq()).toBe(false);
@@ -144,8 +144,8 @@ describe("Kérés: csak képességgel, és csak a nyitott nézetben", () => {
     deliver(SPEC);
     expect(q("meas-status")?.textContent).toMatch(/Kész/);
     // visszatérve nem kér újra
-    click(q("meas-view-csd"));
-    click(q("meas-view-noise"));
+    go("etc");
+    go("noise");
     expect(reqs()).toHaveLength(2);
   });
 

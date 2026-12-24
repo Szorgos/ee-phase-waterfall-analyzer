@@ -35,7 +35,7 @@ import { decayText } from "@/dsp/roomAnalysis";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { click, enableView, q, renderMeasure, resetMeasure } from "./measureHarness";
+import { click, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const FIX = path.resolve(__dirname, "fixtures/room-analysis");
 function fx<T>(name: string): T {
@@ -62,7 +62,6 @@ function setRoom(patch: Partial<ReturnType<typeof useToolsStore.getState>["room"
 }
 
 beforeAll(() => {
-  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt
   // A fordítás forrása a generált gui_i18n.js (mint az alkalmazásban); a jsdom nem ad ResizeObserver-t.
   const code = fs.readFileSync(path.resolve(process.cwd(), "../gui_i18n.js"), "utf8");
   const sandbox = { window: {} as Record<string, unknown> };

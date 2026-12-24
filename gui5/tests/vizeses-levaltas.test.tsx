@@ -24,7 +24,7 @@ import { replacesRunning, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { enableView, renderMeasure, resetMeasure } from "./measureHarness";
+import { renderMeasure, resetMeasure } from "./measureHarness";
 
 const POINT = 1;
 /** Egy másik tartomány kulcsa: a nézet egyik gyorsgombjáé sem. */
@@ -48,7 +48,6 @@ describe("az automatikus elemzés a vízesésnél", () => {
   let root: Root;
 
   beforeAll(() => {
-    enableView("csd");
     class RO {
       observe() {}
       disconnect() {}
@@ -57,6 +56,7 @@ describe("az automatikus elemzés a vízesésnél", () => {
     (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = RO;
   });
   beforeEach(() => {
+    vi.useFakeTimers();
     sent.length = 0;
     useAppStore.setState({ lang: "hu", connectionPhase: "connected" });
     useDspStore.setState({ caps: ["library", "room_analysis"] });
@@ -67,6 +67,7 @@ describe("az automatikus elemzés a vízesésnél", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.useRealTimers();
   });
 
   const csdRequests = () => sent.filter((m) => m.type === "analysis_request" && m.kind === "csd");
@@ -87,19 +88,28 @@ describe("az automatikus elemzés a vízesésnél", () => {
     renderMeasure(root);
   }
 
-  it("ha a másik tartomány még számolódik, az új kérés azonnal megy, és csak egyszer", () => {
+  /** A tartomány állítása után rövid nyugalom jön (a gépelés nem küld betűnként kérést); ennél jóval több telik el. */
+  const settle = () => act(() => void vi.advanceTimersByTime(2000));
+
+  it("ha a másik tartomány még számolódik, az új kérés a rövid nyugalom után megy, a régit nem várja meg, és csak egyszer", () => {
     open({ [OTHER_BAND]: pending("regi") });
+    expect(csdRequests()).toHaveLength(0);
+    settle();
     expect(csdRequests()).toHaveLength(1);
+    expect(useToolsStore.getState().room.analysis[OTHER_BAND]?.status).toBe("pending");
     renderMeasure(root);
+    settle();
     expect(csdRequests()).toHaveLength(1);
   });
 
   it("ha más pont, más csatorna vagy más fajta számolódik, a kérés megvárja", () => {
     for (const key of ["2:left:csd-b30-300", `${POINT}:right:csd-b30-300`, `${POINT}:left:etc`]) {
       open({ [key]: pending("regi") });
+      settle();
       expect(csdRequests()).toHaveLength(0);
     }
     open({ [OTHER_BAND]: pending("regi"), [`${POINT}:left:etc`]: pending("masik") });
+    settle();
     expect(csdRequests()).toHaveLength(0);
   });
 });

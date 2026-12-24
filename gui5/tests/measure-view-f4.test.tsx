@@ -31,7 +31,7 @@ import { useMeasureStore } from "@/views/measure/measureStore";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
-import { choose, clickAsync, enableView, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
+import { clickAsync, choose, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
 const FREQS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 
@@ -65,10 +65,7 @@ function mockMedia(trueQueries: string[]) {
   }));
 }
 
-beforeAll(() => {
-  loadI18nAndRo();
-  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt
-});
+beforeAll(loadI18nAndRo);
 
 let container: HTMLDivElement;
 let root: Root;

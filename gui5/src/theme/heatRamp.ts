@@ -56,6 +56,15 @@ export const HEAT_STOPS: readonly string[] = [
 
 export const HEAT_STEPS = 96;
 
+/**
+ * A felületre rajzolt élek árnyéka és fénye skálánként (a mért vízesés szeletvonalai): sötét, illetve világos felületen ezek felé
+ * tolódik az él színe. A skála saját színvilágából valók, soha nem feketék.
+ */
+export const HEAT_EDGE: Readonly<Record<HeatScale, { dark: string; light: string }>> = {
+  tea: { dark: "#54260d", light: "#edc698" },
+  multi: { dark: "#1b1f4b", light: "#fee3c5" },
+};
+
 /** Világos-e a téma: a rajz hátterének fénysűrűsége dönt, így új témánál sem kell névlista. */
 function isLight(bg: string): boolean {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(bg.trim());

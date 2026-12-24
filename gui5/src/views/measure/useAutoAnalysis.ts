@@ -36,7 +36,8 @@ export function useAutoAnalysis(model: MeasureModel): void {
       if (now[next.key] || blocksNext(now, next.key)) return;
       request(next.pointId, channel, next.kind, params.bands, optionsFor(view, params));
     };
-    const ranged = next.key.includes(":spectrogram-b") && Object.keys(analysis).some((k) => k.startsWith(`${next.pointId}:${channel}:spectrogram-b`));
+    const family = `${next.pointId}:${channel}:${next.kind}-b`;
+    const ranged = next.key.startsWith(family) && Object.keys(analysis).some((k) => k.startsWith(family));
     if (!ranged) {
       send();
       return;

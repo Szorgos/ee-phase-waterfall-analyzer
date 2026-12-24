@@ -34,8 +34,11 @@ export function windowOfView(view: ChartView): SpectrogramWindow {
   return { x: view.x ?? RANGE_FULL_HZ, t: view.t ?? AXES.time!, y: view.y };
 }
 
-/** A motortól kért rész. A frekvencia három értékes jegyre, kifelé kerekítve: egy húzás ne adjon képpontonként új kérést. */
-export function spectrogramAsk(w: SpectrogramWindow): { band: DecayBand; rangeMs: number } {
+/**
+ * A motortól kért rész. A frekvencia három értékes jegyre, kifelé kerekítve: egy húzás ne adjon képpontonként új kérést. Az idő a
+ * hang megérkezésétől a tartomány végéig tart, de legalább 50 ms.
+ */
+export function rangeAsk(w: { x: Range; t: Range }): { band: DecayBand; rangeMs: number } {
   const round = (v: number, up: boolean) => {
     const step = 10 ** (Math.floor(Math.log10(v)) - 2);
     const q = Number((v / step).toFixed(6)); // a lebegőpontos maradék nélkül (0,1 lépésnél)

@@ -1,11 +1,12 @@
 import { create } from "zustand";
 import { FDW_CYCLES, FDW_DEFAULT_CYCLES, PHASE_WINDOWS_MS } from "@/dsp/roomAnalysis";
 import { ROOM_VOLUME_M3, type DecayRef } from "@/dsp/decayAdvice";
-import { DECAY_BANDS, type DecayBandId } from "@/dsp/noiseRing";
+import { CAMERA_HOME, clampCamera, type WaterfallCamera } from "@/dsp/waterfall3d";
 import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
 import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
+import { WATERFALL_STYLES, type WaterfallStyle } from "@/views/measure/waterfallScene";
 
 const STORAGE_KEY = "aqulify_measure_view";
 
@@ -17,7 +18,7 @@ export type CommonMode = "gd" | "phase";
 
 /** A Vízesés színe: a szintet (a spektrogrammal közös skálán) vagy az időt mutatja. */
 export type CsdColor = "level" | "time";
-export const CSD_COLORS: readonly CsdColor[] = ["level", "time"];
+export const CSD_COLORS: readonly CsdColor[] = ["time", "level"];
 
 /** B2c: a Közös fázis vizsgált sávjának felső határa (terv 6., 2a döntés); az 500 Hz fölöttiek kísérletiek. */
 export const COMMON_BAND_HI = [500, 1000, 2000, 5000] as const;
@@ -51,9 +52,10 @@ export interface MeasurePrefs {
   roomVolume: number | null;
   /** „Hol a legerősebb” vonal a Spektrogramon. */
   specPeaks: boolean;
-  /** A Vízesés sávja és színe. */
-  csdBand: DecayBandId;
+  /** A Vízesés rajzmódja, színezése és nézőpontja. */
+  csdStyle: WaterfallStyle;
   csdColor: CsdColor;
+  csdCamera: WaterfallCamera;
   /** A szintet mutató színskála: a spektrogramokon és a vízesésen közös. */
   heatScale: HeatScale;
 }
@@ -110,8 +112,9 @@ const DEFAULT_PREFS: MeasurePrefs = {
   decayRef: "home",
   roomVolume: null,
   specPeaks: true,
-  csdBand: "full",
-  csdColor: "level",
+  csdStyle: "curtains",
+  csdColor: "time",
+  csdCamera: CAMERA_HOME,
   heatScale: "tea",
 };
 
@@ -144,8 +147,9 @@ export function readMeasurePrefs(): MeasurePrefs {
           ? o.roomVolume
           : null,
       specPeaks: bool(o.specPeaks, DEFAULT_PREFS.specPeaks),
-      csdBand: Object.keys(DECAY_BANDS).includes(o.csdBand as string) ? (o.csdBand as DecayBandId) : DEFAULT_PREFS.csdBand,
-      csdColor: o.csdColor === "time" ? "time" : "level",
+      csdStyle: WATERFALL_STYLES.includes(o.csdStyle as WaterfallStyle) ? (o.csdStyle as WaterfallStyle) : DEFAULT_PREFS.csdStyle,
+      csdColor: o.csdColor === "level" ? "level" : "time",
+      csdCamera: clampCamera(o.csdCamera as Partial<WaterfallCamera> | null | undefined),
       heatScale: HEAT_SCALES.includes(o.heatScale as HeatScale) ? (o.heatScale as HeatScale) : DEFAULT_PREFS.heatScale,
     };
   } catch {
@@ -171,8 +175,9 @@ function writePrefs(s: MeasurePrefs): void {
     decayRef: s.decayRef,
     roomVolume: s.roomVolume,
     specPeaks: s.specPeaks,
-    csdBand: s.csdBand,
+    csdStyle: s.csdStyle,
     csdColor: s.csdColor,
+    csdCamera: s.csdCamera,
     heatScale: s.heatScale,
   };
   try {

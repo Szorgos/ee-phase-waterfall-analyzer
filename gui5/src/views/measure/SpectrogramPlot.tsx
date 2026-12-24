@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { AlertTriangle, Loader2, RotateCcw } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { ChartImageDialog, type ChartImageSource } from "@/components/chart/ChartImageDialog";
 import { outlinedPath } from "@/components/chart/heatParts";
 import { chartInnerBox, readColors, type ChartColors, type ChartState } from "@/components/chart/MeasureChart";
@@ -22,6 +22,7 @@ import {
 import type { HeatScale } from "@/theme/heatRamp";
 import type { AnalysisResonancesResult, AnalysisSpectrogramResult } from "@/ws/protocol";
 import { layoutOf, paintSpectrogram, type SpectrogramLayout, type SpectrogramMark, type SpectrogramPaintOptions } from "@/views/measure/spectrogramPaint";
+import { PlotStateBox } from "@/views/measure/PlotStateBox";
 import type { SpectrogramWindow } from "@/views/measure/spectrogramRange";
 import type { T } from "@/views/measure/useMeasureModel";
 
@@ -218,38 +219,7 @@ export function SpectrogramPlot({
 
   const label = t("spec.label");
   const frame = "relative w-full flex-1 min-h-[260px] max-md:flex-none max-md:h-[280px] rounded-md border border-border bg-surface-0 overflow-hidden";
-  if (!shown)
-    return (
-      <div className={`${frame} flex items-center justify-center p-3`} data-testid={`${testId}-wrap`}>
-        <div
-          className="flex flex-col items-center gap-2 text-center text-[12px] text-ink-muted max-w-[44ch]"
-          data-testid={`${testId}-state`}
-          data-state={stateBox ? state.kind : loading ? "loading" : "empty"}
-        >
-          {state.kind === "error" ? (
-            <>
-              <span className="flex items-center gap-1.5 text-ink" role="alert">
-                <AlertTriangle size={13} className="text-danger shrink-0" aria-hidden="true" />
-                {state.text}
-              </span>
-              {state.onRetry && (
-                <button type="button" className="aq-btn" onClick={state.onRetry} data-testid={`${testId}-retry`}>
-                  <RotateCcw size={12} aria-hidden="true" />
-                  <span>{t("chart.retry")}</span>
-                </button>
-              )}
-            </>
-          ) : loading ? (
-            <span className="flex items-center gap-1.5">
-              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-              {t("chart.loading")}
-            </span>
-          ) : (
-            <span>{state.kind === "blocked" || state.kind === "empty" ? state.text : t("chart.noData")}</span>
-          )}
-        </div>
-      </div>
-    );
+  if (!shown) return <PlotStateBox state={state} testId={testId} className="flex-1 min-h-[260px] max-md:flex-none max-md:h-[280px]" t={t} />;
 
   const L = layoutRef.current;
   const pos = L && cell ? L.center(cell) : null;

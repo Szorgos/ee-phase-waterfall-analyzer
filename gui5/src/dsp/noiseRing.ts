@@ -41,10 +41,10 @@ export function spectrogramRequest(band: DecayBand | undefined, rangeMs = SPECTR
 
 /**
  * A Vízesés kérése egy sávra: 120 szelet × 240 frekvencia. A régebbi motor hibaüzenet nélkül 30 × 200-ra vágja; a kép mindig a
- * válasz tömbjeiből készül. Az idő és az ablak a motor alapértéke.
+ * válasz tömbjeiből készül. Az ablak a motor alapértéke; az idő alapból 300 ms.
  */
-export function csdRequest(band: DecayBand | undefined) {
-  return band ? { slices: 120, points: 240, f_min: band.fMin, f_max: band.fMax } : {};
+export function csdRequest(band: DecayBand | undefined, rangeMs?: number) {
+  return band ? { slices: 120, points: 240, f_min: band.fMin, f_max: band.fMax, ...(rangeMs ? { range_ms: rangeMs } : {}) } : {};
 }
 
 /** Ennél kisebb többlettel (dB) a legnagyobb szint az állandó zajé: ott a „hol a legerősebb” idejének nincs értelme. */
