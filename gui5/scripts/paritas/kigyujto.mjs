@@ -65,6 +65,10 @@ const MAX_MELYSEG = Number(arg("melyseg", "4"));
 /** Biztonsági időkorlát egységenként (a megnyomások korlátja az elsődleges, mert az nem függ a gép terhelésétől). */
 const IDO_MS = Number(arg("ido-perc", "45")) * 60000;
 const CHROME = arg("chrome", process.env.CHROME || "google-chrome");
+/** Nézetenként a külön is bejárandó kattintási utak (azonosítók sorrendben). */
+const KEZDO_UTAK = {
+  tools: ["meas-view-excess_common", "meas-view-phase", "meas-group-time"].map((v) => ["btn-tool-room", "btn-meas-page-analysis", v]),
+};
 const NEZETEK = ["sound", "cover", "library", "tools", "settings"];
 const HELYEK = ["end", "start", "bottom"];
 
@@ -563,6 +567,30 @@ async function bejar(nezet, hely) {
     if (!(await lep(h.ut[0].kulcs, h.ut[0].mod))) continue;
     await gyujtStabil();
     await felfedez(h.ut, h.ujak, h.alap, h.jel, 2);
+  }
+  // Kimondott kezdőutak: a többoldalas nézetek aloldalait a véletlen bejárási sorrend nem feltétlenül éri el
+  // (egy vezérlőt csak egyszer nyom meg), ezért ezeket a saját útjukon is bejárja.
+  for (const ut of KEZDO_UTAK[nezet] ?? []) {
+    if (csonka) break;
+    await betolt(nezet, hely);
+    const lepesek = [];
+    let most = await gyujtStabil();
+    for (const azon of ut) {
+      const e = most.find((x) => x.azon === azon);
+      if (!e || !(await lep(e.kulcs, "katt"))) {
+        naplo(`  [figyelem] ${nezet}/${hely}: a kezdőút eleme nincs meg: ${azon}`);
+        break;
+      }
+      nyomas++;
+      lepesek.push({ kulcs: e.kulcs, mod: "katt", nev: azon });
+      most = await gyujtStabil();
+      await uzenetGyujt();
+      rogzit(most, `nyit: ${lepesek.map((x) => x.nev).join(" › ")}`);
+    }
+    if (lepesek.length !== ut.length) continue;
+    const alapGyoker = new Set(gyoker.map((x) => x.kulcs));
+    const jeloltek = most.filter((x) => !alapGyoker.has(x.kulcs) && modok(x).length > 0);
+    await felfedez(lepesek, jeloltek, new Set(most.map((x) => x.kulcs)), await jelOf(most), 2);
   }
   await uzenetGyujt();
   return { elemek, nyomas, csonka, ujratoltes, tenylegesHely, vanPanel };
