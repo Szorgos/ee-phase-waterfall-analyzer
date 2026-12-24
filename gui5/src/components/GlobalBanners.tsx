@@ -29,6 +29,7 @@ import { isStreaming, streamerErrorKey, useStreamerStore } from "@/store/streame
 import { useSystemStore } from "@/store/systemStore";
 import { openApoConfigurator } from "@/ws/nativeBridge";
 import type { LoadAdvisorState } from "@/ws/protocol";
+import { openedWithoutKey } from "@/ws/localKey";
 import { changeTargetAndReconnect, reconnectEngineNow } from "@/ws/session";
 
 const OFFLINE_BANNER_DELAY_MS = 1500;
@@ -86,6 +87,8 @@ export function GlobalBanners() {
   // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
   const isBtSink = isOutputBluetooth(currentSink, outputSinks);
 
+  // Fájlból, kulcs nélkül megnyitott lap: a motor futhat, de ezt a lapot nem fogadja; az újrapróbálás nem segít
+  const [withoutKey] = useState(openedWithoutKey);
   const [copiedDual, setCopiedDual] = useState(false);
   const [showOfflineBanner, setShowOfflineBanner] = useState(false);
   const [heldV2, setHeldV2] = useState<{ la: LoadAdvisorState; shownAt: number } | null>(null);
@@ -305,19 +308,27 @@ export function GlobalBanners() {
           <div className="flex items-center gap-2 text-ink min-w-0 flex-1">
             <WifiOff size={14} className="text-danger shrink-0" aria-hidden="true" />
             <span className="min-w-0">
-              <strong className="me-1.5">{t("engine.offline")}:</strong>
-              <span className="text-ink-muted">{t("engine.offlineTitle")}</span>
+              {withoutKey ? (
+                t("engine.openFromApp")
+              ) : (
+                <>
+                  <strong className="me-1.5">{t("engine.offline")}:</strong>
+                  <span className="text-ink-muted">{t("engine.offlineTitle")}</span>
+                </>
+              )}
             </span>
           </div>
-          <button
-            type="button"
-            className="aq-btn aq-btn-primary h-[26px] text-[11px] shrink-0"
-            onClick={reconnectEngineNow}
-            data-testid="btn-engine-retry"
-          >
-            <RefreshCw size={12} aria-hidden="true" />
-            <span>{t("ui5.retry")}</span>
-          </button>
+          {!withoutKey && (
+            <button
+              type="button"
+              className="aq-btn aq-btn-primary h-[26px] text-[11px] shrink-0"
+              onClick={reconnectEngineNow}
+              data-testid="btn-engine-retry"
+            >
+              <RefreshCw size={12} aria-hidden="true" />
+              <span>{t("ui5.retry")}</span>
+            </button>
+          )}
         </div>
       )}
 

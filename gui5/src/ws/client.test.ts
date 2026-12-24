@@ -8,6 +8,7 @@ import {
   buildWsUrl,
   resolveWsPortsFromLocation,
 } from "./client";
+import { openedWithoutKey, resolveLocalKey } from "./localKey";
 import type { ConnectionPhase, ServerMessage } from "./protocol";
 
 class FakeWebSocket {
@@ -128,5 +129,104 @@ describe("AqulifyWsClient protokoll és portpásztázás", () => {
     expect(sockets[1]!.url).toBe("ws://127.0.0.1:47811");
 
     client.stop();
+  });
+});
+
+describe("A motor helyi kulcsa", () => {
+  const KEY = "0123456789abcdef".repeat(4);
+  const OTHER = "f".repeat(64);
+  const clear = () => {
+    delete window.__aqBridgeKey;
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/index.html?ws_port=47899");
+  };
+  beforeEach(clear);
+  afterEach(clear);
+
+  const firstUrl = (targetId: string | null = null): string => {
+    const urls: string[] = [];
+    const client = new AqulifyWsClient({
+      ports: [47810],
+      targetId,
+      webSocketFactory: (url) => {
+        urls.push(url);
+        return new FakeWebSocket(url) as unknown as WebSocket;
+      },
+    });
+    client.start();
+    client.stop();
+    return urls[0]!;
+  };
+
+  it("kulcs nélkül a cím a régi", () => {
+    expect(resolveLocalKey()).toBeNull();
+    expect(firstUrl()).toBe("ws://127.0.0.1:47810");
+  });
+
+  it("a saját ablaktól kapott kulcs a helyi és a relay címbe is bekerül", () => {
+    window.__aqBridgeKey = KEY;
+    expect(firstUrl()).toBe(`ws://127.0.0.1:47810/?key=${KEY}`);
+    expect(firstUrl("pi-studio")).toBe(`ws://127.0.0.1:47810/relay?target=pi-studio&key=${KEY}`);
+  });
+
+  it("az indítólaptól kapott kulcs kikerül a címből, és újratöltés után is megvan", () => {
+    window.history.replaceState(null, "", `/index.html?ws_port=47899#aqkey=${KEY}`);
+    expect(firstUrl()).toBe(`ws://127.0.0.1:47810/?key=${KEY}`);
+    expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("?ws_port=47899");
+    expect(resolveLocalKey()).toBe(KEY);
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(KEY);
+  });
+
+  it("az újonnan megnyitott lap kulcsa felülírja a korábbit", () => {
+    window.sessionStorage.setItem("aq_bridge_key", OTHER);
+    window.history.replaceState(null, "", `/index.html#aqkey=${KEY}`);
+    expect(resolveLocalKey()).toBe(KEY);
+    expect(resolveLocalKey()).toBe(KEY);
+  });
+
+  it("a kulcs csak a motor saját portjaira és a címben megadott portra megy, a 8080-ra nem", () => {
+    window.__aqBridgeKey = KEY;
+    const visit = (ports?: readonly number[]): string[] => {
+      vi.useFakeTimers();
+      const urls: string[] = [];
+      const client = new AqulifyWsClient({
+        ports,
+        webSocketFactory: (url) => {
+          urls.push(url);
+          const s = new FakeWebSocket(url);
+          setTimeout(() => s.close(), 0);   // egyik port sem válaszol: végigjárja a listát
+          return s as unknown as WebSocket;
+        },
+      });
+      client.start();
+      vi.advanceTimersByTime(1400);
+      client.stop();
+      vi.useRealTimers();
+      return urls;
+    };
+    window.history.replaceState(null, "", "/index.html");
+    const all = visit();
+    expect(all.slice(0, 5)).toEqual([47810, 47811, 47812, 47813, 47814].map((p) => `ws://127.0.0.1:${p}/?key=${KEY}`));
+    expect(all[5]).toBe("ws://127.0.0.1:8080");
+    expect(all.filter((u) => u.includes(":8080")).some((u) => u.includes("key="))).toBe(false);
+    expect(visit([9000])[0]).toBe("ws://127.0.0.1:9000");
+    window.history.replaceState(null, "", "/index.html?ws_port=47892");
+    expect(visit()[0]).toBe(`ws://127.0.0.1:47892/?key=${KEY}`);
+  });
+
+  it("csak a fájlból, kulcs nélkül megnyitott lap jelez", () => {
+    expect(openedWithoutKey()).toBe(false);
+    expect(openedWithoutKey("file:")).toBe(true);
+    window.__aqBridgeKey = KEY;
+    expect(openedWithoutKey("file:")).toBe(false);
+  });
+
+  it("hibás alakú kulcsot nem küld", () => {
+    window.__aqBridgeKey = "abc&target=x";
+    window.history.replaceState(null, "", "/index.html#aqkey=1234");
+    window.sessionStorage.setItem("aq_bridge_key", KEY.toUpperCase());
+    expect(firstUrl()).toBe("ws://127.0.0.1:47810");
   });
 });

@@ -361,6 +361,7 @@
   "engine.noDevice": "אין התקן השמעה זמין (למשל כרטיס קול מנותק), ולכן עיבוד השמע אינו פועל. חבר מחדש את ההתקן או בחר התקן אחר בהגדרות הצליל של Windows.",
   "engine.offline": "מנוע לא מקוון",
   "engine.offlineTitle": "הפעל את המנוע: ב-Linux הפעל systemctl --user start aqulify, ב-Windows הפעל Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.pluginNotLoaded": "עיבוד השמע אינו פועל ב-“{device}”. אם זהו התקן שמע חדש (למשל כרטיס קול USB), הפעל עבורו את Equalizer APO ב-Configurator שלו; אם זה מופיע לאחר עדכון, הפעל מחדש את המחשב.",
   "engine.src": "מנוע",
   "library.addPathPlaceholder": "נתיב תיקייה (למשל D:\\Music או ‎/home/user/Music)",

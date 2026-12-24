@@ -338,6 +338,7 @@
   "ver.both": "Versiune (interfață și motor)",
   "engine.offline": "Offline",
   "engine.offlineTitle": "Motorul DSP nu rulează. Pe Windows, porniți Aqulify sau reinstalați Equalizer APO.",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Motor",
   "engine.liveAnalysis": "Analiză live – {src}{sr}",
   "engine.device": "Dispozitiv: {device}",

@@ -15,6 +15,7 @@
 #include <memory>
 #include <limits>
 #include <random>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -7184,6 +7185,238 @@ static void testTerminateOwnProcesses() {
 }
 #endif
 
+/** Kézfogás a megadott Origin fejléccel (nullptr: nincs fejléc); a válasz első sora. */
+static std::string originHandshake(int port, const std::string& path, const char* origin) {
+    net::socket_t s = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (s == net::kInvalidSocket) return "";
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<uint16_t>(port));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) { net::closeSocket(s); return ""; }
+    std::string req = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n";
+    if (origin) req += std::string("Origin: ") + origin + "\r\n";
+    req += "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    ::send(s, req.data(), static_cast<int>(req.size()), 0);
+    std::string resp;
+    char c = 0;
+    while (resp.size() < 256 && resp.find("\r\n") == std::string::npos) {
+        if (::recv(s, &c, 1, 0) <= 0) break;
+        resp.push_back(c);
+    }
+    net::closeSocket(s);
+    return resp.substr(0, resp.find("\r\n"));
+}
+
+/** Próbahíd az első szabad helyi porton (a foglaltat a híd nem lépi át magától); port: ahol tényleg fut, 0: sehol. */
+static std::unique_ptr<WebSocketBridge> startOnFreePort(const BridgeCallbacks& cb, int first, int& port) {
+    for (port = first; port < first + 20; ++port) {
+        auto b = std::make_unique<WebSocketBridge>(port);
+        if (b->start(cb)) return b;
+    }
+    port = 0;
+    return nullptr;
+}
+
+/** K43: a felület és a motor helyi kulcsa; a kulcsfájl kezelése és a híd döntése valódi kézfogással. */
+static void testBridgeLocalKeyK43() {
+    std::printf("[K43] A felület és a motor helyi kulcsa\n");
+    namespace fsx = std::filesystem;
+    namespace bk = bridge_key;
+    const fsx::path dir = fsx::temp_directory_path() / ("aq-k43-core-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fsx::create_directories(dir);
+    const fsx::path file = dir / "bridge.key";
+    auto content = [](const fsx::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    };
+    auto put = [](const fsx::path& p, const std::string& s) { std::ofstream(p, std::ios::binary | std::ios::trunc) << s; };
+
+    // --- a kulcsfájl
+    std::string err;
+    CHECK(bk::load(file).empty() && !fsx::exists(file), "a kézfogáskori olvasás nem hoz létre kulcsot");
+    const std::string first = bk::ensure(file, err);
+    CHECK(bk::valid(first) && err.empty() && content(file) == first, "az első indulás létrehozza a kulcsot (64 hexadecimális jegy)");
+    CHECK(bk::ensure(file, err) == first && bk::load(file) == first, "a kulcs a következő indulásnál is ugyanaz");
+    CHECK(bk::generate() != bk::generate(), "két új kulcs különbözik");
+#ifndef _WIN32
+    auto mode = [&](const fsx::path& p) { return static_cast<unsigned>(fsx::status(p).permissions()) & 0777u; };
+    CHECK(mode(file) == 0600u, "a kulcsot csak a felhasználó olvashatja (%o)", mode(file));
+    fsx::permissions(file, static_cast<fsx::perms>(0644));
+    const std::string renewed = bk::ensure(file, err);
+    CHECK(bk::valid(renewed) && renewed != first && mode(file) == 0600u, "ha más is olvashatta: új kulcs, szűk joggal");
+    {
+        const fsx::path link = dir / "link.key", target = dir / "masik.txt";
+        put(target, first);
+        fsx::create_symlink(target, link);
+        CHECK(bk::load(link).empty(), "hivatkozáson át nem olvas kulcsot");
+        CHECK(bk::valid(bk::ensure(link, err)) && !fsx::is_symlink(link) && content(target) == first, "a hivatkozás helyére saját fájl kerül, a célja érintetlen");
+    }
+#endif
+    for (const std::string& bad : { std::string(), std::string("abc"), std::string(63, 'a'), std::string(65, 'a'), std::string(64, 'Z') }) {
+        put(file, bad);
+        CHECK(bk::load(file).empty(), "sérült kulcs (%zu bájt) nem használható", bad.size());
+        const std::string k = bk::ensure(file, err);
+        CHECK(bk::valid(k) && k != bad && content(file) == k, "helyette új kulcs készül");
+    }
+    {   // egyszerre induló motor és ablak: ugyanazt a kulcsot kapják
+        bool same = true;
+        for (int round = 0; round < 20; ++round) {
+            const fsx::path f = dir / ("verseny-" + std::to_string(round));
+            std::vector<std::string> got(4);
+            std::vector<std::thread> th;
+            for (auto& g : got) th.emplace_back([&g, f] { std::string e; g = bk::ensure(f, e); });
+            for (auto& x : th) x.join();
+            for (const auto& g : got) same = same && bk::valid(g) && g == got[0] && content(f) == g;
+        }
+        CHECK(same, "egyszerre induló folyamatok ugyanazt a kulcsot kapják");
+    }
+    {   // nem írható hely: nincs kulcs, és az ok megvan
+        put(dir / "fajl", "x");
+        const std::string k = bk::ensure(dir / "fajl" / "bridge.key", err);
+        CHECK(k.empty() && !err.empty(), "nem írható helyen nincs kulcs, az ok: %s", err.c_str());
+        CHECK(bk::ensure(fsx::path(), err).empty() && !err.empty(), "beállítási mappa nélkül nincs kulcs");
+    }
+
+    // --- átadás a felületnek
+    const std::string key = bk::ensure(file, err);
+    CHECK(bk::initScript(key).find("'" + key + "'") != std::string::npos && bk::initScript("x';alert(1)//").empty(),
+          "az ablak szkriptje csak ép kulcsból készül");
+    const fsx::path page = bk::launchPage("file:///C:/a \"b\"</script>/index.html?mode=pi", dir, err);
+    const std::string html = page.empty() ? std::string() : content(page);
+    CHECK(html.find("/index.html?mode=pi#aqkey=" + key + "\")") != std::string::npos, "az indítólap a felület címére lép, a kulccsal");
+    CHECK(html.find("\"b\"") == std::string::npos && html.find("</script>/index") == std::string::npos, "a cím különleges karakterei nem törik meg a lapot");
+#ifndef _WIN32
+    CHECK(!page.empty() && mode(page) == 0600u, "az indítólapot csak a felhasználó olvashatja");
+#endif
+
+    // --- a híd döntése
+    std::ostringstream out;
+    std::streambuf* oldOut = std::cout.rdbuf(out.rdbuf());
+    std::streambuf* oldErr = std::cerr.rdbuf(out.rdbuf());
+    struct Case { const char* origin; const char* text; bool bare, keyed; };
+    const Case cases[] = {
+        { nullptr, "nincs Origin", true, true },
+        { "https://aqulify.local", "a Windows ablak", true, true },
+        { "http://localhost:5173", "localhost", true, true },
+        { "http://127.0.0.1:8000", "127.0.0.1", true, true },
+        { "http://[::1]:5173", "[::1]", true, true },
+        { "null", "null", false, true },
+        { "NULL", "NULL (nagybetűvel)", false, true },
+        { "file://", "file://", false, true },
+        { "http://aqulify.local", "http://aqulify.local", false, false },
+        { "https://example.com", "idegen oldal", false, false },
+        { "http://localhost.example.com", "localhostra hasonlító név", false, false },
+    };
+    const std::string wrong = std::string(key[0] == 'a' ? "b" : "a") + key.substr(1);
+    struct Got { std::string bare, keyed, bad, relayBare, relayKeyed; };
+    std::vector<Got> got;
+    std::string shortKey, otherParam, afterCorrupt, afterNew;
+    bool started = false, startedNoKey = false;
+    std::string noKeyNull, noKeyEmpty, noKeyPlain;
+    {
+        int port = 0;
+        BridgeCallbacks cb{};
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.localKey = bk::engineProvider(file);
+        const auto b = startOnFreePort(cb, 28961, port);
+        started = b != nullptr;
+        for (const Case& c : cases)
+            got.push_back({ originHandshake(port, "/", c.origin), originHandshake(port, "/?key=" + key, c.origin),
+                            originHandshake(port, "/?key=" + wrong, c.origin), originHandshake(port, "/relay?target=nincs", c.origin),
+                            originHandshake(port, "/relay?target=nincs&key=" + key, c.origin) });
+        shortKey = originHandshake(port, "/?key=" + key.substr(0, 32), "null");
+        otherParam = originHandshake(port, "/?xkey=" + key, "null");
+        put(file, "serult");
+        afterCorrupt = originHandshake(port, "/?key=serult", "null");
+        const std::string fresh = bk::ensure(file, err);   // az újra megnyitott ablak új kulcsot ír: a futó motor azt is ismeri
+        afterNew = originHandshake(port, "/?key=" + fresh, "null");
+        if (b) b->stop();
+    }
+    {
+        int port = 0;
+        BridgeCallbacks cb{};
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.localKey = bk::engineProvider(dir / "fajl" / "bridge.key");
+        const auto b = startOnFreePort(cb, 28981, port);
+        startedNoKey = b != nullptr;
+        noKeyNull = originHandshake(port, "/?key=" + key, "null");
+        noKeyEmpty = originHandshake(port, "/?key=", "null");
+        noKeyPlain = originHandshake(port, "/", nullptr);
+        if (b) b->stop();
+    }
+    // --- a hálózati port: böngészőből (Origin fejléccel) semmilyen úton, a telefon és a másik gép (nincs fejléc) változatlanul
+    const std::string token = bridge_detail::randomHex(32);
+    const std::string remoteDoc = "{\"enabled\":true,\"port\":28990,\"devices\":[{\"id\":\"0a0b0c0d\",\"name\":\"Teszt\",\"hash\":\"" +
+                                  bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0}]}";
+    const std::vector<std::pair<const char*, std::string>> ways = {
+        { "token", "/?token=" + token },
+        { "párosítási kérés", "/?pair=request&client=aqulify_remote&name=Teszt" },
+        { "párosító kód", "/?pair=000000&client=aqulify_remote&name=Teszt" },
+        { "első beállítás", "/?claim=1&client=aqulify_remote&name=Teszt" },
+        { "üres kérés", "/" },
+    };
+    const char* const browserOrigins[] = { "https://example.com", "http://localhost", "https://aqulify.local", "null", "file://" };
+    std::vector<std::string> fromBrowser;   // utanként az első, nem elutasított válasz (üres: mind 403)
+    std::string phoneToken, phoneCode;
+    int remotePort = 0;
+    {
+        int port = 0;
+        BridgeCallbacks cb{};
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.loadRemote = [&] { return remoteDoc; };
+        cb.saveRemote = [](const std::string&) { return true; };
+        cb.localKey = bk::engineProvider(file);
+        const auto b = startOnFreePort(cb, 29001, port);
+        net::socket_t s = b ? wsConnectLive(port, "/", nullptr, 3000) : net::kInvalidSocket;
+        if (s != net::kInvalidSocket) {
+            wsSendText(s, "{\"type\":\"get_remote\"}");
+            remotePort = remotePortOf(wsWaitFor(s, "\"type\":\"remote\"", 3000), 0);
+            net::closeSocket(s);
+            const std::string now = bk::load(file);
+            for (const auto& [name, path] : ways) {
+                std::string other;
+                for (const char* o : browserOrigins)
+                    for (const std::string& p : { path, path + (path == "/" ? "?key=" : "&key=") + now })
+                        if (const std::string r = originHandshake(remotePort, p, o); r.rfind("HTTP/1.1 403", 0) != 0) other = r.empty() ? "nincs válasz" : r;
+                fromBrowser.push_back(other);
+            }
+            phoneToken = originHandshake(remotePort, ways[0].second, nullptr);
+            phoneCode = originHandshake(remotePort, ways[2].second, nullptr);
+        }
+        if (b) b->stop();
+    }
+    std::cout.rdbuf(oldOut);
+    std::cerr.rdbuf(oldErr);
+    const std::string logText = out.str();
+    CHECK(remotePort > 0 && fromBrowser.size() == ways.size(), "a hálózati port él (%d)", remotePort);
+    for (size_t i = 0; i < fromBrowser.size(); ++i)
+        CHECK(fromBrowser[i].empty(), "hálózati port, %s: böngészőből mindig 403, a helyi kulccsal is (%s)", ways[i].first, fromBrowser[i].c_str());
+    CHECK(phoneToken.rfind("HTTP/1.1 101", 0) == 0, "hálózati port: a párosított telefon csatlakozik (%s)", phoneToken.c_str());
+    CHECK(phoneCode.rfind("HTTP/1.1 401", 0) == 0, "hálózati port: a telefon párosító kódját továbbra is megvizsgálja (%s)", phoneCode.c_str());
+    CHECK(logText.find("Böngészőből érkező hálózati kérés elutasítva") != std::string::npos && logText.find("example.com") == std::string::npos &&
+              logText.find(token) == std::string::npos,
+          "a napló jelzi az elutasítást, a cím és a token nélkül");
+
+    auto is = [](const std::string& line, bool ok) { return line.rfind(ok ? "HTTP/1.1 101" : "HTTP/1.1 403", 0) == 0; };
+    CHECK(started && startedNoKey, "a próbahidak elindultak");
+    for (size_t i = 0; i < got.size(); ++i) {
+        const Case& c = cases[i];
+        CHECK(is(got[i].bare, c.bare) && is(got[i].bad, c.bare), "%s: kulcs nélkül és rossz kulccsal %s", c.text, c.bare ? "csatlakozik" : "403");
+        CHECK(is(got[i].keyed, c.keyed), "%s: jó kulccsal %s", c.text, c.keyed ? "csatlakozik" : "403");
+        CHECK(is(got[i].relayBare, c.bare) && is(got[i].relayKeyed, c.keyed), "%s: a távoli gép felé (relay) ugyanígy", c.text);
+    }
+    CHECK(is(shortKey, false) && is(otherParam, false), "csonka kulcs és más nevű paraméter: 403");
+    CHECK(is(afterCorrupt, false), "sérült kulcsfájlnál a fájl tartalma sem jó kulcsnak");
+    CHECK(is(afterNew, true), "az ablak által újraírt kulcsot a futó motor is elfogadja");
+    CHECK(is(noKeyNull, false) && is(noKeyEmpty, false) && is(noKeyPlain, true), "kulcs nélküli motor: nincs visszalépés, a többi kliens csatlakozik");
+    CHECK(logText.find("helyi kulcsa nem írható") != std::string::npos, "a napló kiírja, miért nincs kulcs");
+    CHECK(logText.find(key) == std::string::npos && logText.find(wrong) == std::string::npos && logText.find(key.substr(0, 16)) == std::string::npos,
+          "a kulcs nem kerül a naplóba");
+    std::error_code ec;
+    fsx::remove_all(dir, ec);
+}
+
 static void testExternalUrlAllow() {
     std::printf("[Külső URL engedélylista] Közös előtaglista és karaktertilalom\n");
     CHECK(aqulify::kAllowedExternalUrlPrefixes.size() == 8, "pontosan 8 előtag van a listában");
@@ -8044,6 +8277,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a hangszóróvédelem döntései sikeresek\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core k43": csak a felület és a motor helyi kulcsa
+    if (argc > 1 && std::string(argv[1]) == "k43") {
+        testBridgeLocalKeyK43();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K43 teszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core n8": a szobamérések megőrzésének hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "n8") {
         testBridgeMeasurePersistN8();
@@ -8179,6 +8418,7 @@ int main(int argc, char** argv) {
     testUpdate();
     testOpenUrl();
     testExternalUrlAllow();
+    testBridgeLocalKeyK43();
     testBluetoothLine();
     testBridgeCloseDrain();
     testPairCli();

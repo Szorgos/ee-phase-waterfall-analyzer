@@ -22,6 +22,7 @@ import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useTopbarStore } from "@/store/topbarStore";
 import { nextToggleTheme, switchThemeWithTransition, toggleStateOf } from "@/theme/themes";
+import { openedWithoutKey } from "@/ws/localKey";
 import { changeLanguageAndSync, changeTargetAndReconnect } from "@/ws/session";
 
 /**
@@ -102,7 +103,10 @@ export function TopRightControls() {
   let statusText: string;
   let statusTitle = "";
 
-  if (phase === "disconnected") {
+  if (phase !== "connected" && openedWithoutKey()) {
+    statusText = t("ui5.disconnected");
+    statusTitle = t("engine.openFromApp");
+  } else if (phase === "disconnected") {
     statusText = t("engine.offline");
     statusTitle = t("engine.offlineTitle");
   } else if (phase === "connecting") {

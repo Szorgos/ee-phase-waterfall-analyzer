@@ -366,6 +366,7 @@
   "preset.modifiedToast": "Ручна зміна: створено новий профіль – {name}",
   "engine.offline": "Звукове ядро офлайн",
   "engine.offlineTitle": "Запустіть звукове ядро: на Linux systemctl --user start aqulify, на Windows Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Ядро",
   "engine.liveAnalysis": "Живий аналіз – {src}{sr}",
   "engine.device": "Пристрій: {device}",

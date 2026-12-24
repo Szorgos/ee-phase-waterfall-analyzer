@@ -182,12 +182,22 @@ void openGui() {
             // Saját alkalmazásablak az Edge-dzsel (--app: fülek és címsor nélkül); végső tartalék a böngésző
             std::wstring url = L"file:///" + candidate;
             for (auto& c : url) if (c == L'\\') c = L'/';
+            std::wstring open = candidate;
+            // A böngészőben nyíló felület a helyi kulcsot az indítólaptól kapja (bridge_key.hpp)
+            std::string keyErr;
+            if (const auto page = bridge_key::launchPage(aq_i18n::narrow(url), keyErr); !page.empty()) {
+                open = page.wstring();
+                url = L"file:///" + open;
+                for (auto& c : url) if (c == L'\\') c = L'/';
+            } else {
+                std::cout << "[GUI] Az indítólap nem írható (" << keyErr << "); a felület így nem tud csatlakozni.\n";
+            }
             const std::wstring args = L"--app=\"" + url + L"\" --window-size=1480,940";
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"msedge.exe", args.c_str(), nullptr, SW_SHOWNORMAL)) > 32) {
                 std::cout << "[GUI] Felület megnyitva saját ablakban (Edge alkalmazásmód).\n";
                 return;
             }
-            ShellExecuteW(nullptr, L"open", candidate.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(nullptr, L"open", open.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             std::cout << "[GUI] Grafikus felület megnyitva az alapértelmezett böngészőben.\n";
             return;
         }
@@ -1422,6 +1432,7 @@ int main(int argc, char** argv) {
     };
     cb.loadRemote = [] { return readSmallFile(userFilePath(L"remote.json", false), 256 * 1024); };
     cb.saveRemote = [](const std::string& doc) { return writeFileAtomic(userFilePath(L"remote.json", true), doc); };
+    cb.localKey = bridge_key::engineProvider();
     cb.loadTargets = [] { return readSmallFile(userFilePath(L"remote-targets.json", false), 256 * 1024); };
     cb.saveTargets = [](const std::string& doc) { return writeFileAtomic(userFilePath(L"remote-targets.json", true), doc); };
     // Ablak bezárása „Bezárás” választással: ugyanaz, mint a tálcamenü „Kilépés” pontja (rendes leállás)

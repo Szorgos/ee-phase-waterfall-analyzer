@@ -338,6 +338,7 @@
   "ver.both": "Sürüm (arayüz ve motor)",
   "engine.offline": "Çevrimdışı",
   "engine.offlineTitle": "DSP motoru çalışmıyor. Windows'ta Aqulify'ı başlatın veya Equalizer APO'yu yeniden yükleyin.",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Motor",
   "engine.liveAnalysis": "Canlı analiz – {src}{sr}",
   "engine.device": "Aygıt: {device}",

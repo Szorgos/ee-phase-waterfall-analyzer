@@ -35,6 +35,7 @@
 #include "aq_i18n.hpp"
 #include "aq_pi_window.hpp"
 #include "aq_ui_defaults.hpp"
+#include "bridge_key.hpp"
 #include "external_url_allow.hpp"
 
 extern char** environ;
@@ -138,7 +139,13 @@ bool inPath(const std::string& prog) {
  * Tartalék WebKitGTK nélkül: saját alkalmazásablak Chromium alapú böngészővel (--app: nincsenek fülek és
  * címsor); csak ha ilyen nincs telepítve, akkor nyílik meg az alapértelmezett böngészőben (xdg-open).
  */
-int openInBrowser(const std::string& url) {
+int openInBrowser(std::string url) {
+    // A helyi kulcsot egy indítólap adja tovább (bridge_key.hpp): így nem kerül a parancssorba
+    std::string keyErr;
+    if (const auto page = ee_analyzer::bridge_key::launchPage(url, keyErr); !page.empty())
+        url = "file://" + page.string();
+    else
+        std::cerr << "[Aqulify] Az indítólap nem írható (" << keyErr << "); a felület így nem tud csatlakozni a motorhoz.\n";
     for (const char* b : { "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
                            "brave-browser", "microsoft-edge", "vivaldi" }) {
         if (!inPath(b)) continue;
@@ -553,6 +560,15 @@ int main(int argc, char** argv) {
             const std::string js = aq_ui_defaults::initScript(
                 aq_ui_defaults::readFile(env && *env ? env : aq_ui_defaults::kDefaultPath));
             if (!js.empty()) w.init(js);
+        }
+        // A motor a fájlból betöltött felületet csak a közös helyi kulccsal fogadja (bridge_key.hpp)
+        {
+            std::string err;
+            const std::string key = ee_analyzer::bridge_key::ensure(err);
+            if (key.empty())
+                std::cerr << "[Aqulify] A helyi kulcs nem írható (" << err << "); a felület így nem tud csatlakozni a motorhoz.\n";
+            else
+                w.init(ee_analyzer::bridge_key::initScript(key));
         }
         g_wv = &w;
         w.navigate(url);

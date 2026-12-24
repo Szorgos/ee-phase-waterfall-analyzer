@@ -1354,6 +1354,16 @@ else
 # Aqulify felület WebKitGTK nélkül (a beépített saját ablakhoz telepítsd a webkit2gtk fejlesztői csomagot,
 # és futtasd újra az install.sh-t). Chromium alapú böngésző alkalmazásablaka (--app), végső esetben xdg-open.
 URL="file://${GUI_DIR}/gui5/index.html"
+# A motor a fájlból megnyitott felületet csak a helyi kulccsal fogadja; ezt egy csak a felhasználónak olvasható
+# indítólap adja tovább (mint az include/bridge_key.hpp launchPage függvénye)
+CONF="\${XDG_CONFIG_HOME:-\$HOME/.config}/aqulify"
+KEY="\$(head -c 64 "\$CONF/bridge.key" 2>/dev/null)"
+if [ "\${#KEY}" = 64 ]; then
+    rm -f "\$CONF/open-ui.html"
+    if (umask 077; printf '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Aqulify</title></head><body><script>location.replace("%s#aqkey=%s");</script></body></html>\n' "\$URL" "\$KEY" > "\$CONF/open-ui.html"); then
+        URL="file://\$CONF/open-ui.html"
+    fi
+fi
 for b in chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge vivaldi; do
     if command -v "\$b" >/dev/null 2>&1; then
         exec "\$b" --app="\$URL" --class=Aqulify --window-size=1480,940

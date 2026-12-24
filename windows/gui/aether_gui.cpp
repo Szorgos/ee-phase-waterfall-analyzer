@@ -29,6 +29,7 @@
 #include <string>
 
 #include "aq_i18n.hpp"
+#include "bridge_key.hpp"
 #include "external_url_allow.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "keep_awake.hpp"
@@ -99,9 +100,18 @@ int openInBrowser(const std::wstring& guiFolder) {
         MessageBoxW(nullptr, aq_i18n::trw(aq_i18n::Msg::gui_filesMissing).c_str(), kTitle, MB_ICONERROR | MB_OK);
         return 1;
     }
-    const std::wstring html = guiFolder + kStartFile;
+    std::wstring html = guiFolder + kStartFile;
     std::wstring url = L"file:///" + html;
     for (auto& c : url) if (c == L'\\') c = L'/';
+    // A helyi kulcsot egy indítólap adja tovább (bridge_key.hpp): így nem kerül a parancssorba
+    std::string keyErr;
+    if (const auto page = ee_analyzer::bridge_key::launchPage(toUtf8(url), keyErr); !page.empty()) {
+        html = page.wstring();
+        url = L"file:///" + html;
+        for (auto& c : url) if (c == L'\\') c = L'/';
+    } else {
+        guiLog("Az indítólap nem írható (" + keyErr + "); a felület így nem tud csatlakozni a motorhoz.");
+    }
     const std::wstring args = L"--app=\"" + url + L"\" --start-maximized --window-size=1480,940";
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"msedge.exe", args.c_str(), nullptr, SW_SHOWMAXIMIZED)) > 32)
         return 0;
@@ -411,7 +421,11 @@ void runWindow(const std::wstring& guiFolder) {
     if (mapVirtualHost(w, guiFolder)) {
         w.navigate(kStartUrl);
     } else {
-        // Régi WebView2 futtatókörnyezet: helyi fájlként töltjük be
+        // Régi WebView2 futtatókörnyezet: helyi fájlként töltjük be, ehhez a helyi kulcs is kell
+        std::string keyErr;
+        const std::string key = ee_analyzer::bridge_key::ensure(keyErr);
+        if (key.empty()) guiLog("A helyi kulcs nem írható (" + keyErr + "); a felület így nem tud csatlakozni a motorhoz.");
+        else w.init(ee_analyzer::bridge_key::initScript(key));
         std::wstring url = L"file:///" + guiFolder + kStartFile;
         for (auto& c : url) if (c == L'\\') c = L'/';
         w.navigate(toUtf8(url));

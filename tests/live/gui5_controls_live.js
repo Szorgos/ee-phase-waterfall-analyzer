@@ -5,6 +5,7 @@
 const { chromium } = require("playwright");
 const { execFileSync } = require("child_process");
 const path = require("path");
+const uiUrl = require("./ui_url");
 const here = __dirname;
 const port = process.env.AQ_PORT;
 if (!/^\d+$/.test(port || "")) { console.error("AQ_PORT nincs megadva; a telepített motor portjára (47810) a teszt nem kapcsolódik. Add meg a saját portodat (pl. AQ_PORT=47892), vagy indítsd a tesztet a multiout_live.sh kereten át."); process.exit(2); }
@@ -37,7 +38,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     } catch (_e) {}
   });
 
-  const url = "file://" + path.resolve(here, "../../gui5/dist/index.html") + `?ws_port=${port}`;
+  const url = uiUrl(port);
   await page.goto(url);
   await page.waitForFunction(
     () =>

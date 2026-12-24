@@ -366,6 +366,7 @@
   "preset.modifiedToast": "Ruční změna: vytvořen nový profil – {name}",
   "engine.offline": "Zvukové jádro je offline",
   "engine.offlineTitle": "Spusťte zvukové jádro: na Linuxu systemctl --user start aqulify, na Windows Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Jádro",
   "engine.liveAnalysis": "Živá analýza – {src}{sr}",
   "engine.device": "Zařízení: {device}",

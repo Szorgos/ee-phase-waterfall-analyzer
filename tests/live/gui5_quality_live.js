@@ -4,6 +4,7 @@ const { chromium } = require("playwright");
 const { execFileSync } = require("child_process");
 const path = require("path");
 const fs = require("fs");
+const uiUrl = require("./ui_url");
 
 const here = __dirname;
 const port = process.env.AQ_PORT || "47899";
@@ -41,10 +42,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     } catch (_e) {}
   });
 
-  const url =
-    "file://" +
-    path.resolve(here, "../../gui5/dist/index.html") +
-    `?ws_port=${port}`;
+  const url = uiUrl(port);
   await page.goto(url);
 
   // Kapcsolat és mountolás
