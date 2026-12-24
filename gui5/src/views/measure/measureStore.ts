@@ -60,11 +60,31 @@ export interface MeasurePrefs {
   heatScale: HeatScale;
   /** A Lecsengés oldalon a spektrogram és a vízesés egymás mellett látszik (alap), nem egyetlen nézet. */
   decaySplit: boolean;
+  /**
+   * Az oldalsó panel nyitva van-e az egyes oldalakon (széles ablakban). Csak a felhasználó döntése kerül ide;
+   * amelyik oldalról nincs, ott az alap érvényes (`PANEL_DEFAULT_OPEN`).
+   */
+  panelOpen: Partial<Record<MeasurePage, boolean>>;
 }
 
 /** A Mérés nézet négy oldala (A terv): az eredmény (döntés), az elemző nézetek, a lecsengés és a szobarajz. */
 export type MeasurePage = "result" | "analysis" | "decay" | "plan";
 export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "decay", "plan"];
+
+/**
+ * A terv Eredmény és Szobarajz képén nincs oldalsó panel (ott a széles tartalom a lényeg): ezeken alapból csukva van,
+ * az elemző oldalakon nyitva (a pontok listája és a görbék kapcsolói ott kellenek).
+ */
+export const PANEL_DEFAULT_OPEN: Readonly<Record<MeasurePage, boolean>> = {
+  result: false,
+  analysis: true,
+  decay: true,
+  plan: false,
+};
+
+export function isPanelOpen(page: MeasurePage, stored: Partial<Record<MeasurePage, boolean>>): boolean {
+  return stored[page] ?? PANEL_DEFAULT_OPEN[page];
+}
 
 /**
  * A ténylegesen látható oldal: a Lecsengés csak akkor létezik, ha a motor legalább egy nézetét tudja (régi motornál az
@@ -106,6 +126,8 @@ export interface MeasureState extends MeasurePrefs {
 
   setView: (view: MeasureViewId) => void;
   setPref: <K extends keyof MeasurePrefs>(key: K, value: MeasurePrefs[K]) => void;
+  /** Az oldalsó panel nyitása / csukása egy oldalon; megjegyződik. */
+  setPanelOpen: (page: MeasurePage, open: boolean) => void;
   selectPoint: (id: number | null) => void;
   togglePointVisible: (id: number) => void;
   renamePoint: (id: number, name: string) => void;
@@ -138,7 +160,18 @@ const DEFAULT_PREFS: MeasurePrefs = {
   csdCamera: CAMERA_HOME,
   heatScale: "tea",
   decaySplit: true,
+  panelOpen: {},
 };
+
+function readPanelOpen(v: unknown): Partial<Record<MeasurePage, boolean>> {
+  const out: Partial<Record<MeasurePage, boolean>> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const page of ["result", "analysis", "decay", "plan"] as const) {
+    const x = (v as Record<string, unknown>)[page];
+    if (typeof x === "boolean") out[page] = x;
+  }
+  return out;
+}
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
 export function readMeasurePrefs(): MeasurePrefs {
@@ -174,6 +207,7 @@ export function readMeasurePrefs(): MeasurePrefs {
       csdCamera: clampCamera(o.csdCamera as Partial<WaterfallCamera> | null | undefined),
       heatScale: HEAT_SCALES.includes(o.heatScale as HeatScale) ? (o.heatScale as HeatScale) : DEFAULT_PREFS.heatScale,
       decaySplit: bool(o.decaySplit, DEFAULT_PREFS.decaySplit),
+      panelOpen: readPanelOpen(o.panelOpen),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -203,6 +237,7 @@ function writePrefs(s: MeasurePrefs): void {
     csdCamera: s.csdCamera,
     heatScale: s.heatScale,
     decaySplit: s.decaySplit,
+    panelOpen: s.panelOpen,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
@@ -248,6 +283,11 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   },
   setPref: (key, value) => {
     set({ [key]: value } as Partial<MeasureState>);
+    writePrefs(get());
+  },
+  setPanelOpen: (page, open) => {
+    if (isPanelOpen(page, get().panelOpen) === open) return;
+    set({ panelOpen: { ...get().panelOpen, [page]: open } });
     writePrefs(get());
   },
   selectPoint: (id) => set({ selectedPointId: id }),

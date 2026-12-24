@@ -374,6 +374,46 @@ button.aq-meas-step-btn:focus-visible {
   flex: none;
 }
 
+/* „Korrekció alkalmazása” és „Visszavonás” a „Hallgasd meg” kártya alján (a panel gombjaival közös forrásból) */
+.aq-res-apply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: var(--stroke) solid var(--color-border);
+}
+
+.aq-res-apply-btns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.aq-res-apply-btns > .aq-btn {
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.aq-res-apply-note,
+.aq-res-apply-warn {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-ink-muted);
+}
+
+.aq-res-apply-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink);
+}
+
+.aq-res-apply-warn > svg {
+  flex: none;
+  color: var(--warn);
+}
+
 /* --- Szobarajz ---------------------------------------------------------- */
 .aq-roomplan {
   display: grid;

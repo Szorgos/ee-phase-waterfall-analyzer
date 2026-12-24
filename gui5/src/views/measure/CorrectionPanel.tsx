@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
-import { detailedSelectable } from "@/dsp/detailedCorrection";
 import { saveCurrentRoomAsProfile, saveDetailedRoomAsProfile } from "@/dsp/importApply";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
 import { fmtDb } from "@/views/measure/roomFormat";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { roomAppliedKey, useRoomPrimary } from "@/views/measure/roomPrimary";
+import { useRoomApply } from "@/views/measure/roomApply";
 import { triggerTextDownload } from "@/dsp/presets";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import {
@@ -119,8 +119,7 @@ export function CorrectionPanel({ t }: { t: T }) {
   const setRoomEqMode = useToolsStore((s) => s.setRoomEqMode);
   const setRoomTargetPreset = useToolsStore((s) => s.setRoomTargetPreset);
   const updateRoomTune = useToolsStore((s) => s.updateRoomTune);
-  const applyRoomCorrection = useToolsStore((s) => s.applyRoomCorrection);
-  const undoRoomCorrection = useToolsStore((s) => s.undoRoomCorrection);
+
   const showToast = useSystemStore((s) => s.showToast);
   const openModal = useSystemStore((s) => s.openModal);
   const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
@@ -136,13 +135,14 @@ export function CorrectionPanel({ t }: { t: T }) {
   const [advOpen, setAdvOpen] = useState(false);
   const [saveProfileOpen, setSaveProfileOpen] = useState(false);
   const primary = useRoomPrimary();
+  // Az alkalmazás és a visszavonás az Eredmény oldal „Hallgasd meg” kártyájával közös forrásból jön
+  const roomApply = useRoomApply();
   const setProfileSavedKey = useMeasureStore((s) => s.setProfileSavedKey);
   // Részletes korrekció: a gombok a kiválasztott kártyáéi
   const detailedChosen = useDetailedStore((s) => effectiveChoice(s, room)) === "detailed";
-  const detailedReady = useDetailedStore((s) => detailedSelectable(s.result) && !s.busy);
-  const detailedBusy = useDetailedStore((s) => s.busy); // alkalmazás közben a visszavonás összeakadna vele
+
   const detailedError = useDetailedStore((s) => (s.listening === null ? s.actionError : null));
-  const applyDetailed = useDetailedStore((s) => s.apply);
+
   const appliedDetailed = room.applied ? room.appliedDetailed : null;
 
   const result = room.result;
@@ -349,9 +349,9 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className={`aq-btn ${primary === "apply" ? "aq-btn-primary" : ""} h-[30px] text-[12px]`}
-            disabled={phoneSeries || (detailedChosen ? !detailedReady : allOff)}
+            disabled={!roomApply.canApply}
             aria-describedby="room-apply-help"
-            onClick={() => (detailedChosen ? void applyDetailed() : applyRoomCorrection(computedPreampDb))}
+            onClick={roomApply.apply}
             data-testid="btn-room-apply"
           >
             <CheckCircle2 size={13} aria-hidden="true" />
@@ -361,8 +361,8 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
-            disabled={undoTarget === null || detailedBusy}
-            onClick={undoRoomCorrection}
+            disabled={!roomApply.canUndo}
+            onClick={roomApply.undo}
             data-testid="btn-room-undo"
           >
             <RotateCcw size={13} aria-hidden="true" />

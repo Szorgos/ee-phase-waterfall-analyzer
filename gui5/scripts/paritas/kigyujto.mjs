@@ -915,7 +915,10 @@ function keretKod() {
   }
   const oszlop = document.querySelector(".e2-stage-col")?.getBoundingClientRect();
   const panel = document.querySelector(".e2-inspector");
-  if (oszlop && panel && getComputedStyle(panel).position !== "absolute" && document.documentElement.getAttribute("data-dock") !== "bottom") {
+  // a nézet kérésére becsukott panel (Mérés: Eredmény, Szobarajz) nem látszik: nincs mit a színpadhoz mérni
+  const csukva = panel && getComputedStyle(panel).display === "none";
+  if (csukva) ki.push("megjegyzés: az oldalsó panel csukva van (a nézet kérésére), a színpad teljes szélességű");
+  if (oszlop && panel && !csukva && getComputedStyle(panel).position !== "absolute" && document.documentElement.getAttribute("data-dock") !== "bottom") {
     const p = panel.getBoundingClientRect();
     if (Math.abs(p.top - oszlop.top) > 1) ki.push(`a színpad és az oldalsó panel nem egy magasságban kezdődik (${oszlop.top.toFixed(1)} és ${p.top.toFixed(1)} px)`);
     if (Math.abs(p.bottom - oszlop.bottom) > 1) ki.push(`a színpad és az oldalsó panel nem egy magasságban végződik (${oszlop.bottom.toFixed(1)} és ${p.bottom.toFixed(1)} px)`);
