@@ -354,7 +354,7 @@
   white-space: nowrap;
 }
 
-Aq ikonra szűkül */„Aq” ikonra szűkül */
+/* Keskeny felső sávban a név „Aq” ikonra szűkül */
 .e2-topbar[data-topbar-tier="3"],
 .e2-topbar[data-topbar-tier="4"],
 .e2-topbar[data-topbar-tier="5"] {
