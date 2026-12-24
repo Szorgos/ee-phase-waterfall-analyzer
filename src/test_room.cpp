@@ -9115,6 +9115,374 @@ static void testK23PartialRound() {
     CHECK(stopOf(r3c) == "no_improvement", "K23b teljes kör után, javulás nélkül: no_improvement (%s)", stopOf(r3c).c_str());
 }
 
+/**
+ * Brumm-védelem: ki nem vont hálózati brumm mellett a brumm hatássávjában sem a javaslat, sem a finomító kör nem vág és
+ * nem emel. A brumm adata pontonként él, a mentett mérésben is.
+ */
+static float eqAbsMax(const std::vector<AutoEqBand>& bs, float lo, float hi) {
+    float m = 0.0f;
+    for (float f = lo; f <= hi; f *= 1.005f) {
+        float s = 0.0f;
+        for (const auto& b : bs) s += evalFilterDb(b, f);
+        m = std::max(m, std::fabs(s));
+    }
+    return m;
+}
+
+static void testHumGuardMath() {
+    std::printf("[Brumm-védelem 1] Hatássáv, javaslat, finomítás\n");
+    using ee_analyzer::EqBandPod;
+    namespace hr = hum;
+    const AutoEqLimits lim{};
+
+    // (a) A hatássáv a valódi torzítást fedi: ahol a brumm bármelyik fázisban ≥ 0,5 dB-lel módosítja a görbét, az a
+    // sávban van; és nem sokkal szélesebb nála
+    for (const double dbfs : { -45.0, -35.0, -28.0 }) {
+        std::vector<float> clean;
+        std::vector<GuardBand> z;
+        std::vector<double> worst;
+        std::vector<FreqPoint> grid;
+        for (int p = 0; p < 6; ++p) {
+            s3hum::HumSpec h;
+            h.f0 = 49.97;
+            h.ampDbfs[0] = dbfs; h.ampDbfs[1] = dbfs - 6.0; h.ampDbfs[2] = -300.0;
+            h.phase[0] = h.phase[1] = p * M_PI / 3.0;
+            const auto r = s3hum::build(false, &h, 11);
+            const auto a = smoothSpectrum(calculateFrequencyResponse(s3hum::deconv(r.total).ir, 48000, 240), 6);
+            const auto b = smoothSpectrum(calculateFrequencyResponse(s3hum::deconv(r.clean).ir, 48000, 240), 6);
+            grid = a;
+            worst.resize(a.size(), 0.0);
+            for (size_t i = 0; i < a.size(); ++i) worst[i] = std::max(worst[i], static_cast<double>(std::fabs(a[i].magDb - b[i].magDb)));
+            const auto det = hr::detect(r.total, r.E, 48000);
+            CHECK(det.mainsHz == 50, "%.0f dBFS-es brumm észlelve", dbfs);
+            const auto amp = hr::splitNoise(r.total, r.F, det.localHz, 48000).lineAmp;
+            CHECK(amp.size() == 20 && std::fabs(20.0 * std::log10(amp[0]) - dbfs) < 0.3 && std::fabs(20.0 * std::log10(amp[1]) - dbfs + 6.0) < 0.3,
+                  "a vonalak amplitúdója (%.2f / %.2f dBFS)", 20.0 * std::log10(amp[0]), 20.0 * std::log10(amp[1]));
+            const auto one = hr::affectedBands(r.total, amp, det.localHz, 50, 48000, { 10.0f, 20000.0f, 3.0f, -20.0f, 6 });
+            z.insert(z.end(), one.begin(), one.end());
+        }
+        z = mergeGuards(z);
+        CHECK(!z.empty() && z[0].lineHz == 50.0f && z[0].loHz < 50.0f && z[0].hiHz > 50.0f, "%.0f dBFS: van sáv 50 Hz körül", dbfs);
+        double lo = 1e9, hi = 0.0;
+        for (size_t i = 0; i < grid.size(); ++i) {
+            if (worst[i] < hr::kOfferDb || grid[i].freq > 300.0f) continue;
+            CHECK(inGuard(grid[i].freq, z), "%.0f dBFS: %.1f Hz-en %.2f dB a torzítás, a sávon kívül", dbfs, grid[i].freq, worst[i]);
+            if (grid[i].freq < 75.0f) { lo = std::min(lo, static_cast<double>(grid[i].freq)); hi = std::max(hi, static_cast<double>(grid[i].freq)); }
+        }
+        const double extra = std::log2(z[0].hiHz / z[0].loHz) - std::log2(hi / lo);
+        std::printf("   -> brumm %.0f dBFS: sáv %.1f–%.1f Hz (%.2f oktáv), a ≥ 0,5 dB-es torzítás %.1f–%.1f Hz; sávok: %zu\n", dbfs, z[0].loHz,
+                    z[0].hiHz, std::log2(z[0].hiHz / z[0].loHz), lo, hi, z.size());
+        CHECK(extra < 0.25, "%.0f dBFS: a sáv %.2f oktávval szélesebb a torzításnál", dbfs, extra);
+    }
+    {
+        s3hum::HumSpec h;
+        for (double& a : h.ampDbfs) a = -300.0;
+        const auto none = s3hum::build(false, &h, 12);
+        CHECK(hr::splitNoise(none.total, none.F, 50.0, 48000).lineAmp.empty(), "brumm nélkül nincs vonal");
+        h.ampDbfs[0] = -66.0;
+        const auto weak = s3hum::build(false, &h, 12, 0.0001);
+        const auto amp = hr::splitNoise(weak.total, weak.F, 50.0, 48000).lineAmp;
+        CHECK(!amp.empty() && amp[0] > 0.0, "a gyenge brumm vonala megvan");
+        CHECK(hr::affectedBands(weak.total, amp, 50.0, 50, 48000, { 10.0f, 20000.0f, 3.0f, -20.0f, 6 }).empty(), "a hatástalan brummnak nincs sávja");
+        CHECK(hr::affectedBands(weak.total, {}, 50.0, 50, 48000, {}).empty(), "vonal nélkül nincs sáv");
+
+        // Csak a mérőjel előtt szóló, lecsengő 50 Hz (zengő szobamódus a bemelegítő zaj után) nem brumm
+        s3hum::HumSpec steady;
+        steady.stepAtSec = 3.0; steady.stepGain = 2.0;
+        const auto on = s3hum::build(false, &steady, 13);
+        const auto both = hr::steadyLines(on.total, on.E, on.F, 50.0, 48000);
+        CHECK(both.size() == 20 && std::fabs(20.0 * std::log10(both[0]) - (-35.0 + 6.02)) < 0.3, "ugró brumm: a nagyobbik szint (%.2f dBFS)",
+              both.empty() ? 0.0 : 20.0 * std::log10(both[0]));
+        auto ring = none.total;
+        for (size_t i = 0; i < ring.size(); ++i) {
+            const double t = static_cast<double>(i) / 48000.0;
+            ring[i] += static_cast<float>(0.03 * std::exp(-t / 0.25) * std::cos(2.0 * M_PI * 50.0 * t));
+        }
+        const auto inE = hr::splitNoise(ring, none.E, 50.0, 48000).lineAmp;
+        CHECK(!inE.empty() && inE[0] > 0.0, "a lecsengés a mérőjel előtti csendben vonalnak látszik");
+        const auto rl = hr::steadyLines(ring, none.E, none.F, 50.0, 48000);
+        CHECK(std::none_of(rl.begin(), rl.end(), [](double a) { return a > 0.0; }), "a szobamódus lecsengése nem brumm");
+        for (size_t i = 0; i < ring.size(); ++i) ring[i] += static_cast<float>(0.01 * std::cos(2.0 * M_PI * 150.0 * static_cast<double>(i) / 48000.0));
+        const auto mix = hr::steadyLines(ring, none.E, none.F, 50.0, 48000);
+        CHECK(mix.size() == 20 && mix[0] == 0.0 && std::fabs(mix[2] - 0.01) < 0.001, "folyamatos 150 Hz és lecsengő 50 Hz: csak a 150 Hz brumm");
+    }
+
+    {
+        const auto need = [](int hz, double db, bool removed, bool rejected, int sm) { return MeasurementSession::humNeedsGuard({ hz, db, removed, rejected }, sm); };
+        CHECK(need(50, 0.5, false, false, 6) && need(60, NAN, false, false, -1) && need(50, 0.0, false, true, 6) && need(50, 0.1, false, false, 3),
+              "véd: érdemi vagy ismeretlen hatás, elvetett brumm, széles simítás");
+        CHECK(!need(0, NAN, false, false, 6) && !need(50, 3.0, true, false, 6) && !need(50, 0.49, false, false, 6) && !need(50, 0.49, false, false, -1),
+              "nem véd: nincs brumm, kivont brumm, hatástalan brumm");
+    }
+
+    // (b) A sávok egyesítése és a görbe áthidalása
+    {
+        const auto m = mergeGuards({ { 95.0f, 105.0f, 100.0f }, { 46.0f, 52.0f, 50.0f }, { 47.0f, 55.0f, 50.0f } });
+        CHECK(m.size() == 2 && m[0].loHz == 46.0f && m[0].hiHz == 55.0f && m[1].lineHz == 100.0f, "mergeGuards: növekvő, átfedés nélkül");
+        std::vector<FreqPoint> c = { { 40, 1, 0 }, { 50, 9, 0 }, { 62.5f, 3, 0 } };
+        const auto b = bridgeGuards(c, { { 45, 55, 50 } });
+        CHECK(std::fabs(b[1].magDb - 2.0f) < 1e-4f && b[0].magDb == 1.0f && b[2].magDb == 3.0f, "bridgeGuards: log-frekvencián egyenes (%.3f)", b[1].magDb);
+        CHECK(bridgeGuards(c, { { 30, 55, 50 } })[0].magDb == 3.0f && bridgeGuards(c, { { 30, 70, 50 } })[1].magDb == 9.0f, "bridgeGuards: a görbe szélén és teljes fedésnél");
+    }
+
+    // (c) Javaslat: a védett sávban nincs szűrő, a szomszédos módust akkor is javítja, és a sáv adata semmit nem változtat
+    const std::vector<GuardBand> z = { { 46.0f, 54.0f, 50.0f } };
+    {
+        const auto curve = u2Curve({ { 1, 50.0f, 9.0f, 6.0f }, { 1, 37.0f, 8.0f, 5.0f }, { 1, 90.0f, 7.0f, 4.0f } });
+        const auto plain = calculateAutoEq(curve, {}, 10, 3.0f, -24.0f);
+        CHECK(eqAbsMax(plain.bands, 49.0f, 51.0f) > 5.0f, "védelem nélkül vágna (%.1f dB)", eqAbsMax(plain.bands, 49.0f, 51.0f));
+        const auto g = calculateAutoEq(curve, {}, 10, 3.0f, -24.0f, lim, {}, z);
+        for (const auto& b : g.bands) CHECK(!inGuard(b.freq, z), "szűrő a védett sávban: %.1f Hz", b.freq);
+        const float inZone = eqAbsMax(g.bands, 46.0f, 54.0f), at37 = u2EqAt([&] { std::vector<EqBandPod> v; for (const auto& b : g.bands) v.push_back(u2Bell(b.freq, b.gainDb, b.q)); return v; }(), 37.0f);
+        std::printf("   -> javaslat: 50 Hz körül legfeljebb %.2f dB (védelem nélkül %.1f), 37 Hz-en %.1f dB\n", inZone, eqAbsMax(plain.bands, 49.0f, 51.0f), at37);
+        CHECK(inZone <= lim.guardMaxDb + 0.05f, "a védett sávban legfeljebb 1 dB (%.2f)", inZone);
+        CHECK(at37 < -3.0f && eqAbsMax(g.bands, 88.0f, 92.0f) > 5.0f, "a szomszédos módusokat javítja (%.1f dB)", at37);
+        auto other = curve;
+        for (auto& p : other) if (inGuard(p.freq, z)) p.magDb = -30.0f;
+        const auto g2 = calculateAutoEq(other, {}, 10, 3.0f, -24.0f, lim, other, z), g1 = calculateAutoEq(curve, {}, 10, 3.0f, -24.0f, lim, curve, z);
+        CHECK(!g1.bands.empty() && g1.bands.size() == g2.bands.size() && std::memcmp(g1.bands.data(), g2.bands.data(), g1.bands.size() * sizeof(AutoEqBand)) == 0 &&
+                  g1.speakerLowCutoffHz == g2.speakerLowCutoffHz && g2.skippedDips.empty(),
+              "a sáv tartalma a javaslatot nem változtatja");
+        // Kis hangfal: a brumm nem látszhat a hangfal alsó határának
+        auto small = u2Curve({});
+        for (auto& p : small) { if (p.freq < 90.0f) p.magDb = -24.0f * std::log2(90.0f / p.freq); if (inGuard(p.freq, z)) p.magDb = 2.0f; }
+        CHECK(calculateAutoEq(small, {}, 10, 3.0f, -24.0f).speakerLowCutoffHz < 50.0f && calculateAutoEq(small, {}, 10, 3.0f, -24.0f, lim, {}, z).speakerLowCutoffHz > 70.0f,
+              "a hangfal alsó határa a brummtól független");
+        // A hangzást megőrző cél és az összefoglaló: a sáv tartalma ott sem számít
+        MeasureConfig pc;
+        pc.targetType = "room_preserve";
+        MeasureResult ra, rb;
+        ra.smoothedResponse = ra.rawResponse = curve;
+        rb.smoothedResponse = rb.rawResponse = other;
+        const EqGuard eg{ z, true };
+        MeasurementManager mgr;
+        mgr.finalize(pc, ra, nullptr, nullptr, &eg);
+        mgr.finalize(pc, rb, nullptr, nullptr, &eg);
+        for (size_t i = 0; i < curve.size(); ++i)
+            if (!inGuard(curve[i].freq, z)) CHECK(std::fabs(ra.targetCurve[i].magDb - rb.targetCurve[i].magDb) < 0.35f, "megőrző cél: %.1f Hz-en %.2f dB az eltérés", curve[i].freq, ra.targetCurve[i].magDb - rb.targetCurve[i].magDb);
+        CHECK(ra.humanSummaryHu.find("50 Hz körül (46–54 Hz) nem javítottunk: ott hálózati brumm van a mérésben, nem a szoba hangja.") != std::string::npos, "%s", ra.humanSummaryHu.c_str());
+        MeasureResult quiet;
+        quiet.smoothedResponse = quiet.rawResponse = u2Curve({});
+        pc.targetType = "flat";
+        mgr.finalize(pc, quiet, nullptr, nullptr, &eg);
+        CHECK(quiet.humanSummaryHu.find("Máshol a mért görbe közel van a célhoz") != std::string::npos && quiet.humanSummaryHu.find("• A mért görbe közel") == std::string::npos,
+              "nem állítja, hogy az egész görbe jó: %s", quiet.humanSummaryHu.c_str());
+        // Mélyedés a brumm alatt: emelés sincs
+        const auto dip = calculateAutoEq(u2Curve({ { 1, 50.0f, -4.0f, 1.0f } }), {}, 10, 3.0f, -24.0f, lim, {}, z);
+        CHECK(eqAbsMax(dip.bands, 46.0f, 54.0f) <= lim.guardMaxDb + 0.05f, "emelés sincs (%.2f dB)", eqAbsMax(dip.bands, 46.0f, 54.0f));
+    }
+
+    // (d) Véletlen szobák és sávok: a korlát mindig áll, a finomítás után is
+    {
+        std::mt19937 rng(4711);
+        auto u = [&](double a, double b) { return a + (b - a) * (static_cast<double>(rng()) / 4294967296.0); };
+        const std::vector<FreqPoint> flat = u2Curve({});
+        float worst = 0.0f, worstRef = 0.0f, edge = 0.0f;   // edge: a sáv széléig, a rácspontok között is
+        auto onGrid = [&](const std::vector<AutoEqBand>& bs, const std::vector<GuardBand>& g) {
+            float m = 0.0f;
+            for (const auto& p : flat) {
+                if (!inGuard(p.freq, g)) continue;
+                float s = 0.0f;
+                for (const auto& b : bs) s += evalFilterDb(b, p.freq);
+                m = std::max(m, std::fabs(s));
+            }
+            return m;
+        };
+        int refined = 0;
+        for (int t = 0; t < 60; ++t) {
+            std::vector<AutoEqBand> m;
+            for (int k = 0; k < 5; ++k) m.push_back({ 1, static_cast<float>(25.0 * std::pow(8.0, u(0, 1))), static_cast<float>(u(-6, 11)), static_cast<float>(u(1.5, 8)) });
+            const float half = static_cast<float>(std::pow(2.0, u(0.05, 0.25)));
+            const std::vector<GuardBand> g = { { 50.0f / half, 50.0f * half, 50.0f }, { 98.0f, 103.0f, 100.0f } };
+            const auto curve = smoothSpectrum(u2Curve(m), 6);
+            const auto eq = calculateAutoEq(curve, {}, 10, 3.0f, -24.0f, lim, {}, g);
+            for (const auto& b : eq.bands) CHECK(!inGuard(b.freq, g), "%d. szoba: szűrő a védett sávban (%.1f Hz)", t, b.freq);
+            worst = std::max(worst, onGrid(eq.bands, g));
+            // Az ellenőrző kör: a lánc a javaslat 60 %-a, és egy sáv a zóna szélénél
+            std::vector<EqBandPod> chain;
+            for (const auto& b : eq.bands) chain.push_back(u2Bell(b.freq, 0.6f * b.gainDb, b.q));
+            chain.push_back(u2Bell(g[0].loHz * 0.98f, -0.5f, 6.0f));
+            auto ver = curve;
+            for (auto& p : ver) p.magDb += u2EqAt(chain, p.freq);
+            const auto r = refineEq(ver, flat, chain, 20.0f, 10, 3.0f, -24.0f, lim, kRefineDamping, g);
+            refined += r.changed;
+            std::vector<AutoEqBand> rb;
+            for (const auto& b : r.bands) { rb.push_back(toAutoEqBand(b)); CHECK(!inGuard(b.freq, g), "%d. szoba: finomított sáv a védett sávban (%.1f Hz)", t, b.freq); }
+            worstRef = std::max(worstRef, onGrid(rb, g));
+            for (const auto& b : g) edge = std::max({ edge, eqAbsMax(eq.bands, b.loHz, b.hiHz), eqAbsMax(rb, b.loHz, b.hiHz) });
+        }
+        std::printf("   -> 60 véletlen szoba: a védett sávokban legfeljebb %.2f dB a javaslatban, %.2f dB finomítás után (a sáv legszélén %.2f dB; %d szobában volt finomítás)\n", worst, worstRef, edge, refined);
+        CHECK(worst <= 1.01f && worstRef <= 1.02f && edge < 1.6f && refined > 40, "a korlát minden szobában áll (%.2f / %.2f dB)", worst, worstRef);
+    }
+
+    // (e) Finomítás: a védett sávban lévő kézi sávhoz nem nyúl, új sávot nem tesz oda, a szomszédos sáv nem megy bele
+    {
+        const std::vector<FreqPoint> flat = u2Curve({});
+        const auto ver = u2Curve({ { 1, 50.0f, 6.0f, 4.0f } });
+        CHECK(refineEq(ver, flat, {}, 20.0f, 10, 3.0f, -24.0f, lim).added > 0, "védelem nélkül új sáv kerülne 50 Hz-re");
+        CHECK(!refineEq(u2Curve({ { 1, 50.0f, 6.0f, 9.0f } }), flat, {}, 20.0f, 10, 3.0f, -24.0f, lim, kRefineDamping, { { 40.0f, 62.0f, 50.0f } }).changed, "csak brumm: nincs mit finomítani");
+        const std::vector<EqBandPod> chain = { u2Bell(50.0f, -5.0f, 4.0f), u2Bell(44.5f, -2.0f, 4.0f), u2Bell(120.0f, -1.0f, 3.0f) };
+        const auto r = refineEq(u2Curve({ { 1, 50.0f, 6.0f, 4.0f }, { 1, 120.0f, 5.0f, 3.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim, kRefineDamping, z);
+        CHECK(r.changed && sameEqBand(r.bands[0], chain[0]), "a védett sávban lévő kézi sáv változatlan");
+        CHECK(r.bands[1].freq < 46.0f && r.bands[2].gainDb < -2.0f, "a szomszédos sáv kívül marad (%.1f Hz), a távoli finomodik (%.1f dB)", r.bands[1].freq, r.bands[2].gainDb);
+        for (float f = 46.0f; f <= 54.0f; f += 0.5f)
+            CHECK(std::fabs(u2EqAt(r.bands, f)) <= std::max(1.0f, std::fabs(u2EqAt(chain, f))) + 0.05f, "%.1f Hz-en nem vág többet a mostaninál", f);
+    }
+}
+
+static void testHumGuardSession() {
+    std::printf("[Brumm-védelem 2] A mérésvezénylőben: pontonként, mentéssel, finomítással\n");
+    FakeWorld w;
+    w.roomL.delayMs = w.roomR.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    // Valódi módus épp 50 Hz-en: brumm nélkül javítja, brumm mellett nem nyúl hozzá
+    w.roomL.acousticFilters = { { 1, 50.0f, 8.0f, 4.0f }, { 1, 130.0f, 7.0f, 4.0f } };
+    w.roomR.acousticFilters = { { 1, 50.0f, 6.0f, 4.0f }, { 1, 150.0f, 7.0f, 4.0f } };
+    const std::string store = testTempDir() + "/brumm";
+    auto deps = [&] {
+        SessionDeps d = fakeDeps(w);
+        d.storeDir = store;
+        d.chainEq = [&w]() {
+            std::lock_guard<std::mutex> lk(w.mu);
+            ChainEq c;
+            c.eqOn = true;
+            for (const auto& b : w.chainEq) c.bands.push_back(u2Bell(b.freq, b.gainDb, b.q));
+            return c;
+        };
+        return d;
+    };
+    auto s = std::make_unique<MeasurementSession>(deps());
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "both";
+    cfg.targetType = "flat";
+    std::string err;
+    auto has = [](const std::string& j, const char* t) { return j.find(t) != std::string::npos; };
+    auto clear = [&] { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    auto measure = [&](double humAmp, bool append, bool removeHum = false, bool verify = false) {
+        clear();
+        { std::lock_guard<std::mutex> lk(w.mu); w.humAmp = humAmp; }
+        MeasureConfig c = cfg;
+        c.removeHum = removeHum;
+        CHECK(s->startMeasurement(c, "mic1", err, append, verify), "mérés indul (%s)", err.c_str());
+        const std::string r = waitFor(w, *s, "measurement_result", 40.0);
+        while (s->busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(!r.empty(), "eredmény érkezett (%s)", waitFor(w, *s, "measurement_error", 0.1).c_str());
+        return r;
+    };
+    auto recompute = [&] {
+        clear();
+        CHECK(s->recompute(cfg, err), "újraszámolás (%s)", err.c_str());
+        return waitFor(w, *s, "measurement_result", 5.0);
+    };
+    // A kiírt sáv: „50 Hz körül (lo–hi Hz)”
+    auto zoneOf = [](const std::string& j) {
+        const char* key = "50 Hz körül (";
+        const size_t p = j.find(key);
+        GuardBand b{};
+        if (p != std::string::npos) std::sscanf(j.c_str() + p + std::strlen(key), "%f–%f", &b.loHz, &b.hiHz);
+        return b;
+    };
+    auto isGuarded = [&](const std::string& r, const char* what) {
+        const GuardBand z = zoneOf(r);
+        CHECK(z.loHz > 38.0f && z.loHz < 50.0f && z.hiHz > 50.0f && z.hiHz < 64.0f, "%s: a kiírt sáv %.0f–%.0f Hz (hatás %.2f dB): %s", what, z.loHz, z.hiHz, jsonNum(r, "hum_effect_db"), r.substr(r.find("human_summary_hu")).c_str());
+        CHECK(has(r, "nem javítottunk: ott") && has(r, "No correction around 50 Hz ("), "%s: az összefoglaló megmondja, hol és miért", what);
+        for (const char* k : { "bands", "bands_left", "bands_right" }) {
+            const auto bs = jsonBandArr(r, k);
+            for (const auto& b : bs) CHECK(b.freq < z.loHz + 1.0f || b.freq > z.hiHz - 1.0f, "%s: %s, szűrő a védett sávban (%.1f Hz)", what, k, b.freq);
+            CHECK(eqAbsMax(bs, 48.5f, 51.5f) <= 1.05f, "%s: %s, 50 Hz-en %.2f dB", what, k, eqAbsMax(bs, 48.5f, 51.5f));
+        }
+        CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 125.0f, 135.0f) > 3.0f, "%s: a 130 Hz-es módust javítja", what);
+        CHECK(!has(r, "guard") && !has(r, "hum_bands"), "%s: nincs új mező", what);
+        return z;
+    };
+    auto isFree = [&](const std::string& r, const char* what) {
+        CHECK(!has(r, "nem javítottunk: ott") && !has(r, "No correction around"), "%s: nincs védett sáv", what);
+        CHECK(eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f) > 4.0f, "%s: az 50 Hz-es módust javítja (%.1f dB)", what, eqAbsMax(jsonBandArr(r, "bands_left"), 49.0f, 51.0f));
+    };
+
+    isFree(measure(0.0, false), "brumm nélkül");
+    isFree(measure(0.0008, false), "elhanyagolható brumm");
+    // A határ közelében a hatás a brumm fázisától függ, de a kiírt hatás és a védelem mindig egybevág
+    for (const double amp : { 0.0032, 0.0042 }) {
+        const std::string r = measure(amp, false);
+        const bool isHum = has(r, "\"hum_hz\":50"), guarded = has(r, "nem javítottunk: ott"), rejected = has(r, "\"hum_rejected\":true");
+        std::printf("   -> gyenge brumm (%.4f): hatás %.2f dB, védett sáv: %s\n", amp, jsonNum(r, "hum_effect_db"), guarded ? "van" : "nincs");
+        CHECK(isHum && (rejected || jsonNum(r, "hum_effect_db") >= 0.5 || !guarded), "gyenge brumm: a felület szerint hatástalan, mégis véd (%.2f dB)", jsonNum(r, "hum_effect_db"));
+    }
+    const std::string removed = measure(0.01, false, true);
+    CHECK(has(removed, "\"hum_removed\":true"), "a brumm kivonva");
+    isFree(removed, "kivont brumm");
+
+    const std::string first = measure(0.015, false);                      // 1. pont: brummos
+    CHECK(has(first, "\"hum_hz\":50") && has(first, "\"hum_removed\":false"), "brumm, kivonás nélkül");
+    const GuardBand z = isGuarded(first, "brummos pont");
+    CHECK(has(first, "kapcsold be a brumm kivonását") && has(first, "turn on hum removal"), "az összefoglaló megmondja a teendőt");
+    std::printf("   -> brummos mérés: védett sáv %.0f–%.0f Hz, hatás %.1f dB\n", z.loHz, z.hiHz, jsonNum(first, "hum_effect_db"));
+
+    // A 2. pont brummtalan: a legutóbbi mérésben nincs brumm, de az 1. ponté megmarad
+    const std::string mixed = measure(0.0, true);
+    CHECK(!has(mixed, "\"hum_hz\"") && jsonNum(mixed, "point_count") == 2.0, "a legutóbbi mérésben nincs brumm");
+    isGuarded(mixed, "vegyes sorozat");
+
+    // Szélesebb simítás: szélesebb sáv
+    cfg.smoothingFraction = 3;
+    const GuardBand z3 = isGuarded(recompute(), "1/3 oktávos simítás");
+    CHECK(z3.loHz < z.loHz && z3.hiHz > z.hiHz, "1/3 oktávnál a sáv szélesebb (%.0f–%.0f Hz)", z3.loHz, z3.hiHz);
+    cfg.smoothingFraction = 6;
+
+    // Hangzást megőrző cél: a brumm a célba sem kerül
+    cfg.targetType = "room_preserve";
+    CHECK(has(recompute(), "nem javítottunk: ott"), "megőrző célnál is véd");
+    cfg.targetType = "flat";
+
+    // Finomító kör brummmentes ellenőrzéssel: a korrekció nélküli pontok brummja akkor is véd
+    auto refined = [&](const std::string& r, const char* what) {
+        CHECK(has(r, "\"refine_round\":"), "%s: van finomítás (%s)", what, u2JsonStr(r, "refine_stop_reason").c_str());
+        for (const char* k : { "refine_bands", "refine_bands_left", "refine_bands_right" }) {
+            std::vector<AutoEqBand> bs;
+            for (const auto& b : u2JsonBands(r, k)) bs.push_back(toAutoEqBand(b));
+            CHECK(!bs.empty() && eqAbsMax(bs, 48.5f, 51.5f) <= 1.1f, "%s: %s 50 Hz-en %.2f dB", what, k, eqAbsMax(bs, 48.5f, 51.5f));
+            for (const auto& b : bs) CHECK(b.freq < z.loHz + 1.0f || b.freq > z.hiHz - 1.0f, "%s: %s, sáv a védettben (%.1f Hz)", what, k, b.freq);
+        }
+    };
+    { std::lock_guard<std::mutex> lk(w.mu); w.chainEq = { { 1, 140.0f, -2.0f, 3.0f } }; }
+    const std::string v1 = measure(0.0, false, false, true);
+    refined(v1, "finomítás, brummtalan ellenőrzés");
+    CHECK(!has(v1, "Az ellenőrző mérésben"), "az ellenőrzés brummtalan: nincs róla mondat");
+
+    // Mentés és visszatöltés: a védelem a program újraindítása után is él
+    CHECK(s->waitSaved(5000), "mentve");
+    const std::string before = recompute();
+    CHECK(s->waitSaved(5000), "mentve");
+    s.reset();
+    s = std::make_unique<MeasurementSession>(deps());
+    CHECK(s->waitSaved(5000) && s->pointCount() == 2, "visszatöltve (%zu pont)", s->pointCount());
+    const std::string back = recompute();
+    isGuarded(back, "visszatöltés után");
+    CHECK(jsonBandArr(back, "bands_left").size() == jsonBandArr(before, "bands_left").size() && zoneOf(back).loHz == zoneOf(before).loHz, "a javaslat a visszatöltés előtti");
+
+    // A brummos pont törlése után a védelem megszűnik
+    clear();
+    std::vector<int> ids;
+    { const auto p = back.find("\"points\":[{\"id\":"); ids.push_back(std::atoi(back.c_str() + p + 16)); }
+    CHECK(s->deletePoint(ids[0], cfg, err), "a brummos pont törölhető (%s)", err.c_str());
+    isFree(waitFor(w, *s, "measurement_result", 5.0), "a brummos pont törlése után");
+
+    // Csak az ellenőrző mérés brummos: a javaslat szabad, a finomítás véd
+    const std::string v2 = measure(0.015, false, false, true);
+    refined(v2, "finomítás, brummos ellenőrzés");
+    CHECK(has(v2, "Az ellenőrző mérésben 50 Hz körül (") && has(v2, "a finomítás ott nem változtat") && has(v2, "verification measurement contains hum around 50 Hz ("),
+          "az összefoglaló szól az ellenőrző mérés brummjáról");
+
+    // Nem állandó zúgás: a kivonás elvetve, a védelem akkor is él, és a szöveg mást tanácsol
+    { std::lock_guard<std::mutex> lk(w.mu); w.chainEq.clear(); w.humJumpSec = 3.5; w.humJumpGain = 2.0; }
+    const std::string jump = measure(0.01, false, true);
+    CHECK(has(jump, "\"hum_rejected\":true") && has(jump, "\"hum_removed\":false"), "az ugró brumm nem vonható ki");
+    isGuarded(jump, "ugró brumm");
+    CHECK(has(jump, "nem vonható ki: szüntesd meg") && !has(jump, "kapcsold be a brumm kivonását"), "ugró brumm: a teendő a megszüntetés");
+}
+
 int main(int argc, char** argv) {
     // "test_room persist": csak a mérések megőrzése (a mutánspróbákhoz; "persist fast": a valós idejű mérések nélkül, "persist restart": csak az újraindítás)
     if (argc > 1 && std::string(argv[1]) == "persist") {
@@ -9258,6 +9626,13 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K23 szakasz sikeres\n");
         return 0;
     }
+    // "test_room brumm": a brumm-védelem ("brumm fast": a valós idejű mérések nélkül)
+    if (argc > 1 && std::string(argv[1]) == "brumm") {
+        testHumGuardMath();
+        if (!(argc > 2 && std::string(argv[2]) == "fast")) testHumGuardSession();
+        std::printf("\nSIKER: a brumm-védelem szakasza sikeres\n");
+        return 0;
+    }
     // "test_room k22": csak a lejátszás késéséhez igazított mérés (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k22") {
         testK22StartDelay();
@@ -9338,6 +9713,8 @@ int main(int argc, char** argv) {
     testK29TimingChirps();
     testK23HumNoise();
     testK23PartialRound();
+    testHumGuardMath();
+    testHumGuardSession();
     testU1VerifyMeasurement();
     testU2Refine();
     testF0VerifyIrAndLeftLength();
