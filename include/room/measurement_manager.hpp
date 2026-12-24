@@ -91,6 +91,7 @@ struct MeasureResult {
     // A csúcs előjele. A mikrofon / előerősítő polaritása ismeretlen, így ez is csak csatornák között hasonlítható.
     bool invertedPolarity = false;
     float snrDb = 0.0f;
+    float needDb = NAN;             // NOISY_ROOM: legalább ennyivel hangosabb mérőjel kell (dB, neededGainDb); NaN: nem becsülhető
     float peakLevelDbfs = -100.0f;
     float midbandLevelDb = 0.0f;    // a 300 Hz – 3 kHz átlagszint 0 dB-re igazítás előtt (csatornák összevetéséhez)
     float recommendedPreampDb = 0.0f;
@@ -105,6 +106,12 @@ struct MeasureResult {
     std::vector<float> longIr;      // csak cfg.keepIr esetén: a hosszú, ablakozatlan IR (deconv.hpp)
     double longIrPeak = 0.0;        // a csúcs helye benne (tört mintával)
     size_t longIrPre = 0;           // a kezdete és az egész mintás csúcs távolsága (mintában; az exporthoz)
+};
+
+/** Brumm-védelem: a mérésből ki nem vont brumm sávjai, ahol a javaslat nem változtat (auto_eq.hpp, calculateAutoEq). */
+struct EqGuard {
+    std::vector<GuardBand> bands;   // növekvő, egymást nem átfedő (mergeGuards)
+    bool removable = true;          // hamis: valamelyik pontban a kivonás kapuja elvetette (a zúgás nem volt állandó)
 };
 
 /** S1: a cél a mérés saját széles burkolója (preserve_target.hpp), nem rögzített görbe. */
@@ -204,6 +211,21 @@ public:
 
     MeasureState state() const { return state_; }
 
+    static constexpr float kMinSnrDb = 12.0f;         // ennél kisebb jel-zaj viszonynál NOISY_ROOM
+    static constexpr double kNeedReserveDb = 1.0;     // ráhagyás, hogy a hangosabb mérés ne épp a határra essen
+
+    /**
+     * Zajhibánál: hány dB-lel hangosabb mérőjel kell, hogy a mérés átmenjen. sig2: a felvétel brumm nélküli teljesítménye
+     * (a mérőjel és a zaj együtt), noise2 és hum2: a zajé és a brummé. A hangosítás csak a mérőjelet emeli, a zajt nem,
+     * ezért ez kis viszonynál több, mint a határig hiányzó dB. Ha a mérőjel nem erősebb a zajnál (3 dB alatti viszony),
+     * a szintje a zaj ingadozásától nem becsülhető: NaN.
+     */
+    static float neededGainDb(double sig2, double noise2, double hum2) {
+        if (!(noise2 > 0.0) || !(sig2 >= 2.0 * noise2)) return NAN;
+        const double need2 = std::max((std::pow(10.0, kMinSnrDb / 10.0) - 1.0) * noise2, hum2 - noise2);
+        return static_cast<float>(10.0 * std::log10(std::max(1.0, need2 / (sig2 - noise2))) + kNeedReserveDb);
+    }
+
     /**
      * Szintellenőrzés végrehajtása rögzített mintákon.
      * Ellenőrzi: jelszint megléte, túl halk jel, túlvezérlés (clipping), zajszint.
@@ -263,14 +285,15 @@ public:
             // K23: a hálózati brumm nem szobazaj. A zaj a brumm nélküli, ezért a jelből is kivonjuk (teljesítményben),
             // különben a brumm jelnek látszana. Ha a mérőjel gyengébb a brummnál, a mérés brumm miatt is zajos.
             bool humOver = false;
+            const double hum2 = static_cast<double>(humRms) * humRms;
+            const double sig2 = std::max(0.0, static_cast<double>(rms) * rms - hum2);
             if (humRms > 0.0f) {
-                const double hum2 = static_cast<double>(humRms) * humRms;
-                const double sig2 = std::max(0.0, static_cast<double>(rms) * rms - hum2);
                 snr = static_cast<float>(10.0 * std::log10(std::max(1e-10, sig2 / (static_cast<double>(noiseThresholdRms) * noiseThresholdRms))));
                 humOver = sig2 < hum2;
             }
             out.snrDb = snr;
-            if (snr < 12.0f || humOver) {
+            if (snr < kMinSnrDb || humOver) {
+                out.needDb = neededGainDb(sig2, static_cast<double>(noiseThresholdRms) * noiseThresholdRms, hum2);
                 out.success = false;
                 out.errorCode = "NOISY_ROOM";
                 out.errorMessage = "A szoba háttérzaja túl magas a pontos méréshez. Kérjük csökkentsd a zajforrásokat.";
@@ -421,9 +444,12 @@ public:
      * (pl. bal és jobb) átlagára is hívható: ilyenkor a res.smoothedResponse az átlag.
      * preserveRef: a "room_preserve" cél közös alapgörbéje (a két csatorna energiaátlaga, a res rácsán); nélküle a res
      * saját simítatlan görbéje. Más célnál nincs szerepe.
+     * guard: a ki nem vont brumm védett sávjai; nullptr vagy üres: az eredmény bitre a védelem nélküli.
      */
     void finalize(const MeasureConfig& cfg, MeasureResult& res, ProgressCallback onProgress = nullptr,
-                  const std::vector<FreqPoint>* preserveRef = nullptr) {
+                  const std::vector<FreqPoint>* preserveRef = nullptr, const EqGuard* guard = nullptr) {
+        const EqGuard none;
+        const EqGuard& g = guard ? *guard : none;
         // 6. Célgörbe és korrekciós EQ szűrők számítása
         if (onProgress) onProgress("auto_eq", 0.85f, "Optimális akusztikai szűrők számítása...");
 
@@ -432,7 +458,8 @@ public:
             if (preserveRef && !preserveRef->empty()) ref = preserveRef;
             else if (res.rawResponse.size() == res.smoothedResponse.size()) ref = &res.rawResponse;
         }
-        res.targetCurve = buildTargetCurve(*ref, cfg);
+        // A hangzást megőrző cél a mérésből készül: a brumm abba se kerüljön
+        res.targetCurve = g.bands.empty() ? buildTargetCurve(*ref, cfg) : buildTargetCurve(bridgeGuards(*ref, g.bands), cfg);
 
         // Biztonsági korlátokkal szűrők számítása
         auto eqRes = calculateAutoEq(
@@ -442,7 +469,8 @@ public:
             cfg.maxBoostDb, // <= +3.0 dB (összegzetten is)
             cfg.maxCutDb,   // pl. -24.0 dB
             cfg.eqLimits,
-            res.rawResponse // a vágáskorlát (M1) a simítatlan görbéből számol, ha ugyanazon a rácson van
+            res.rawResponse, // a vágáskorlát (M1) a simítatlan görbéből számol, ha ugyanazon a rácson van
+            g.bands
         );
         res.correctionBands = eqRes.bands;
         res.recommendedPreampDb = eqRes.targetPreampDb;
@@ -450,18 +478,32 @@ public:
         res.skippedDips = eqRes.skippedDips;
 
         // 7. Közérthető összefoglaló szöveg készítése (Egyszerű mód, Rule 0)
-        generateHumanSummary(res);
+        generateHumanSummary(res, g);
 
         res.success = true;
         state_ = MeasureState::Complete;
         if (onProgress) onProgress("complete", 1.0f, "A mérés elkészült.");
     }
 
+    /** A védett sávok szövege, pl. „50 Hz körül (46–54 Hz)”; négynél több sávból az első három és a többi száma. */
+    static std::string guardText(const std::vector<GuardBand>& bands, bool hu) {
+        std::ostringstream o;
+        const size_t show = bands.size() > 4 ? 3 : bands.size();
+        for (size_t i = 0; i < show; ++i) {
+            const auto& b = bands[i];
+            if (i > 0) o << (i + 1 < bands.size() ? ", " : hu ? " és " : " and ");
+            o << (hu ? "" : "around ") << static_cast<int>(std::round(b.lineHz)) << (hu ? " Hz körül (" : " Hz (")
+              << static_cast<int>(std::floor(b.loHz)) << "–" << static_cast<int>(std::ceil(b.hiHz)) << " Hz)";
+        }
+        if (show < bands.size()) o << (hu ? " és még " : " and in ") << bands.size() - show << (hu ? " sávban" : " more bands");
+        return o.str();
+    }
+
 private:
     std::atomic<MeasureState> state_;
     std::atomic<bool> stopRequested_;
 
-    void generateHumanSummary(MeasureResult& res) {
+    void generateHumanSummary(MeasureResult& res, const EqGuard& guard) {
         std::ostringstream hu, en;
 
         // Csak azt írjuk, amit a mérés valóban alátámaszt: a késleltetést és a polaritást egyetlen mérés nem
@@ -506,7 +548,21 @@ private:
             en << "• Skipped the deep dip around " << static_cast<int>(std::round(res.skippedDips.front()))
                << " Hz – EQ cannot fix this; try moving the speakers or the listening position.\n";
         }
-        if (res.correctionBands.empty()) {
+        if (!guard.bands.empty()) {
+            hu << "• " << guardText(guard.bands, true) << " nem javítottunk: ott "
+               << (guard.removable ? "hálózati brumm" : "zúgás (hálózati brumm vagy például egy ventilátor)")
+               << " van a mérésben, nem a szoba hangja. "
+               << (guard.removable ? "Szüntesd meg a brummot, vagy kapcsold be a brumm kivonását, és mérj újra.\n"
+                                   : "A mérés közben változott, ezért nem vonható ki: szüntesd meg, és mérj újra.\n");
+            en << "• No correction " << guardText(guard.bands, false) << ": the measurement contains "
+               << (guard.removable ? "mains hum" : "a hum (mains hum or, for example, a fan)") << " there, not the sound of the room. "
+               << (guard.removable ? "Eliminate the hum or turn on hum removal, then measure again.\n"
+                                   : "It changed during the measurement, so it cannot be removed: eliminate it, then measure again.\n");
+        }
+        if (res.correctionBands.empty() && !guard.bands.empty()) {
+            hu << "• Máshol a mért görbe közel van a célhoz; ott korrekció nem szükséges.\n";
+            en << "• Elsewhere the measured response is close to the target; no correction needed there.\n";
+        } else if (res.correctionBands.empty()) {
             hu << "• A mért görbe közel van a célhoz; korrekció nem szükséges.\n";
             en << "• The measured response is close to the target; no correction needed.\n";
         }

@@ -73,13 +73,19 @@ static bool same(const StoredIr& a, const StoredIr& b) {
            bits(peak, b.peak) && bits(sweep, b.sweepSec) && pre == b.pre;
 }
 static const char* diff(const StoredPoint& a, const StoredPoint& b) {
-    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone] = a;
+    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone, hum, humBands] = a;
     const auto& [lv, ld, lp] = lr;
     const auto& [bv, bn, bi, bl] = lrBass;
     const auto& [at, mid, mname, cal, out, algo, restored] = meta;
     (void)hasIr;      // az újraszámoló másolat jelzője, nem mentődik
     (void)restored;   // a betöltés állítja
     if (phone != b.phoneMic) return "phoneMic";
+    if (hum.hz != b.hum.hz || !bits(hum.effectDb, b.hum.effectDb) || hum.removed != b.hum.removed || hum.rejected != b.hum.rejected) return "hum";
+    if (humBands.size() != b.humBands.size()) return "humBands száma";
+    for (size_t i = 0; i < humBands.size(); ++i) {
+        const auto& [lo, hi, line] = humBands[i];
+        if (!bits(lo, b.humBands[i].loHz) || !bits(hi, b.humBands[i].hiHz) || !bits(line, b.humBands[i].lineHz)) return "humBands";
+    }
     if (id != b.id) return "id";
     if (ch != b.channel) return "channel";
     if (!same(raw, b.rawResponse)) return "rawResponse";
@@ -191,6 +197,11 @@ static MeasState fullState() {
     s.points[1].chainPreampDb = NAN;
     s.points[1].meta.micId = "remote:phone:abc:usb:mic";   // K30: a telefonos jelleg betöltés után is megvan
     s.points[1].phoneMic = true;
+    s.points[0].hum = { 50, 0.1 + 0.2, false, true };        // a pont saját brummja és a védett sávjai
+    s.points[0].humBands = { { std::nextafter(46.1f, 50.0f), 54.3f, 50.0f }, { 97.7f, 102.9f, 100.0f } };
+    s.points[1].hum = { 60, NAN, true, false };              // kivont brumm: sáv nélkül
+    s.verifyPoints[0].hum = { 50, 1.5, false, false };
+    s.verifyPoints[0].humBands = { { 47.0f, 53.0f, 50.0f } };
     s.points[2].lr = {};
     s.points[2].lrBass = {};
     s.points[2].irs.clear();
@@ -396,6 +407,8 @@ static void damaged() {
         { "hiányzó kalibrációs görbe pontja", swap("\"cal\":{\"f\":[", "\"cal\":{\"f\":[20,") },
         { "verzió nélkül", swap("\"v\":1,", "") },
         { "más fajta", swap("\"room\"", "\"more\"") },
+        { "fordított brummsáv", swap(",100]]}", ",100],[53,47,50]]}") },
+        { "brummsáv szám nélkül", swap(",100]]}", ",\"100\"]]}") },
         { "101 pont", many },
         { "8 MB fölött", good + std::string(8u << 20, ' ') },
     };
@@ -445,6 +458,19 @@ static void damaged() {
     // ismeretlen mező, azonos verzió: kihagyja
     spit(dir / "session.json", swap("\"kind\":\"room\"", "\"kind\":\"room\",\"jövő\":[1,{\"a\":null}]"));
     { MeasState s; CHECK(loadAll(dir, s) == SaveState::Saved && !diff(a, s), "ismeretlen mező kihagyva"); }
+
+    // régi mentés, a pontonkénti brumm előttről: a "hum" mező nélkül; minden más megvan, a pontnak nincs védett sávja
+    {
+        std::string t = good;
+        int cut = 0;
+        for (size_t p; (p = t.find(",\"hum\":{")) != std::string::npos; ++cut) t.erase(p, t.find("]}", p) + 2 - p);
+        CHECK(cut == 3 && t.find("\"hum\"") == std::string::npos, "régi mentés: %d brummos pont mezője kivéve", cut);
+        spit(dir / "session.json", t);
+        MeasState want = a, s;
+        for (auto* list : { &want.points, &want.verifyPoints }) for (auto& p : *list) { p.hum = {}; p.humBands.clear(); }
+        CHECK(loadAll(dir, s) == SaveState::Saved, "régi mentés: betöltve");
+        CHECK(!diff(want, s), "régi mentés: eltérő mező: %s", diff(want, s));
+    }
 
     // újabb verzió: félreteszi, a hozzá tartozó .ir fájlokat a takarítás és az új mérés sem bántja; kétszer is
     copySrc();

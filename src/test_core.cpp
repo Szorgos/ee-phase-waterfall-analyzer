@@ -11,6 +11,7 @@
 #include <cstring>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <limits>
 #include <random>
@@ -19,6 +20,7 @@
 
 #include "spectrum.hpp"
 #include "aether_chain.hpp"
+#include "ee_dsp.hpp"
 #include "param_block.hpp"
 #include "tap_ring.hpp"
 #include "mini_json.hpp"
@@ -6479,6 +6481,261 @@ static void testBridgeBassJointL2() {
 }
 
 /**
+ * Részletes korrekció: "analysis_request" kind "detailed_correction" és "measurement_ir_save" "variant": "detailed" /
+ * "simple" a valódi hídon, a digitális hurokkal mért „both” pontokból (a hurok egy 60 Hz-es csúcsot játszik le).
+ * Képességjelző, jogosultság, hibakódok, a válasz mezői, a tárba mentett szűrő átvitele; a régi üzenetek változatlanok.
+ */
+static void testBridgeDetailedCorrection() {
+    std::printf("[25g] Híd: Részletes korrekció (detailed_correction): cap, jogosultság, hibakódok, a válasz mezői, a szűrő mentése\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
+    LoopU1 loop;
+    loop.eq = { { 1, 60.0f, 8.0f, 3.0f } };
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    std::vector<float> convIr;   // a Convolver szűrője 48 kHz-en (üres: nincs); a hurok bekapcsolt Convolvernél ezen át szól
+    ParamData atPlay{};
+    cb.playerOpen = [&](const std::string& path, std::string&) {
+        if (!loop.play(path)) return false;
+        { std::lock_guard<std::mutex> lk(mu); atPlay = gate.live; }
+        std::lock_guard<std::mutex> lk(loop.mu);
+        if (atPlay.has(kFlagConvolver) && !convIr.empty()) {
+            size_t n = 1;
+            while (n < loop.mono.size() + convIr.size()) n <<= 1;
+            std::vector<std::complex<double>> x(n), h(n);
+            std::copy(loop.mono.begin(), loop.mono.end(), x.begin());
+            std::copy(convIr.begin(), convIr.end(), h.begin());
+            aqulify::room::fftRadix2(x, false);
+            aqulify::room::fftRadix2(h, false);
+            for (size_t i = 0; i < n; ++i) x[i] *= h[i];
+            aqulify::room::fftRadix2(x, true);
+            for (size_t i = 0; i < loop.mono.size(); ++i) loop.mono[i] = static_cast<float>(x[i].real());
+        }
+        if (atPlay.has(kFlagEq)) {   // egyetlen harang elég a finomító kör próbájához
+            aqulify::room::SyntheticRoom f;
+            f.delayMs = f.noiseLevel = 0.0f;
+            const auto& b = atPlay.bands[0];
+            f.acousticFilters = { { 1, b.freq, b.gainDb, static_cast<float>(aqulify::room::bellQEngineToRbj(b.q, b.gainDb)) } };
+            const auto y = f.simulateResponse(loop.mono, 48000);
+            std::copy_n(y.begin(), std::min(y.size(), loop.mono.size()), loop.mono.begin());
+        }
+        return true;
+    };
+    cb.playerStop = [] {};
+    std::map<std::string, std::string> library;   // a konvolver IR-tára (csak a híd szála írja, olvasás a válasz után)
+    std::mutex libMu;
+    cb.loadLibraryIr = [&](const std::string& id) { std::lock_guard<std::mutex> lk(libMu); return library.count(id) ? library[id] : std::string(); };
+    cb.saveLibraryIr = [&](const std::string& id, const std::string& bytes) { std::lock_guard<std::mutex> lk(libMu); library[id] = bytes; return true; };
+
+    WebSocketBridge bridge(28909);
+    const bool started = bridge.start(cb);
+    CHECK(started, "RK: a híd elindul a 28909-es porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28909, "/", &first);
+    CHECK(s != net::kInvalidSocket, "RK: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    CHECK(wsWaitFor(s, "\"modules\"", 2000).find("\"room_detailed\"") != std::string::npos, "RK.1 state.caps tartalmazza a room_detailed-et");
+    auto lastId = [](const std::string& res) {
+        const auto p = res.find("\"points\":[");
+        if (p == std::string::npos) return -1;
+        const auto q = res.rfind("{\"id\":", res.find(']', p));
+        return q == std::string::npos || q < p ? -1 : std::atoi(res.c_str() + q + 6);
+    };
+    auto ask = [&](net::socket_t c, const std::string& extra, const char* req, int ms = 60000) {
+        wsSendText(c, "{\"type\":\"analysis_request\",\"kind\":\"detailed_correction\"" + extra + ",\"req\":\"" + req + "\"}");
+        return wsWaitFor(c, std::string("\"req\":\"") + req + "\"", ms);
+    };
+    auto save = [&](net::socket_t c, const char* variant) {
+        wsSendText(c, std::string("{\"type\":\"measurement_ir_save\",\"variant\":\"") + variant + "\",\"name\":\"Szoba\"}");
+        return wsWaitFor(c, "\"measurement_", 5000);
+    };
+    auto isErr = [](const std::string& e, const char* code) {
+        return e.find("\"measurement_error\"") != std::string::npos && e.find(std::string("\"error\":\"") + code + "\"") != std::string::npos;
+    };
+    auto measure = [&](const char* ch, bool append, bool keepIr = true) {
+        wsSendText(s, std::string("{\"type\":\"start_measurement\",\"channel\":\"") + ch + "\",\"duration\":0.5,\"level_db\":-20,\"target\":\"flat\",\"keep_ir\":" +
+                          (keepIr ? "true" : "false") + ",\"append\":" + (append ? "true" : "false") + "}");
+        const std::string r = wsWaitFor(s, "\"measurement_result\"", 30000);
+        CHECK(lastId(r) > 0 && waitMeasureIdle(s), "RK: mérés kész (%s)", ch);
+        CHECK(r.find("detailed") == std::string::npos && r.find("guard") == std::string::npos, "RK: a measurement_result mezői nem változtak");
+        return lastId(r);
+    };
+
+    // Hibakódok pont nélkül; a hibák alakja betűre a meglévőké
+    CHECK(ask(s, "", "rk0") == "{\"type\":\"measurement_error\",\"step_id\":\"analysis_detailed_correction\",\"error\":\"NO_POINTS\",\"point_id\":0,"
+                               "\"channel\":\"\",\"kind\":\"detailed_correction\",\"req\":\"rk0\",\"message\":\"\"}", "RK.2 pont nélkül NO_POINTS");
+    CHECK(isErr(ask(s, ",\"point_ids\":\"x\"", "rk1"), "INVALID_PARAMS") && isErr(ask(s, ",\"point_ids\":[0]", "rk2"), "INVALID_PARAMS") &&
+              isErr(ask(s, ",\"point_ids\":[1,\"2\"]", "rk3"), "INVALID_PARAMS"), "RK.3 rossz point_ids: INVALID_PARAMS");
+    for (const char* v : { "detailed", "simple" })
+        CHECK(save(s, v) == std::string("{\"type\":\"measurement_error\",\"step_id\":\"ir_save\",\"error\":\"IR_NOT_FOUND\",\"point_id\":0,\"channel\":\"\",\"variant\":\"") + v +
+                                "\",\"message\":\"\"}", "RK.4 számítás előtt nincs mit menteni (%s)", v);
+    // A régi változatok hibái betűre a régiek; a letöltésnél az új változat ismeretlen
+    CHECK(save(s, "min_phase") == R"({"type":"measurement_error","step_id":"ir_save","error":"IR_NOT_FOUND","point_id":0,"channel":"","variant":"min_phase","message":""})", "RK.5 min_phase hibája a régi");
+    CHECK(save(s, "masik") == R"({"type":"measurement_error","step_id":"ir_save","error":"INVALID_PARAMS","point_id":0,"channel":"","message":""})", "RK.5 ismeretlen változat hibája a régi");
+    wsSendText(s, R"({"type":"measurement_ir_get","variant":"detailed","point_id":1,"channel":"left"})");
+    CHECK(wsWaitFor(s, "\"measurement_error\"", 3000) == R"({"type":"measurement_error","step_id":"ir_get","error":"INVALID_PARAMS","point_id":1,"channel":"left","message":""})", "RK.5 letölteni nem lehet");
+
+    // Megtartott IR nélküli pont: IR_NOT_FOUND
+    measure("both", false, false);
+    CHECK(isErr(ask(s, "", "rk4"), "IR_NOT_FOUND"), "RK.6 IR nélküli pont: IR_NOT_FOUND");
+
+    // Két pont: van görbe, de a Részletes nem választható
+    std::vector<int> ids{ measure("both", false), measure("both", true) };
+    json::Value v;
+    const std::string two = ask(s, "", "rk5");
+    const json::Value* d = json::parse(two, v) ? v.get("detailed") : nullptr;
+    CHECK(d && d->get("loo_points") && d->get("loo_points")->arr.empty() && d->get("filter_left_dbs") && d->get("filter_left_dbs")->arr.size() > 400,
+          "RK.7 két pont: van görbe, nincs kihagyásos szám: %.200s", two.c_str());
+    if (d && d->get("verdict"))
+        CHECK(d->get("verdict")->arr.size() >= 2 && d->get("verdict")->arr[0].stringOr("") == "simple" && d->get("verdict")->arr[1].stringOr("") == "too_few_points",
+              "RK.7 két pont: az Egyszerű ajánlott, kevés pont miatt");
+    CHECK(isErr(save(s, "detailed"), "NOT_ENOUGH_POINTS"), "RK.8 két pontból a Részletes nem menthető");
+    CHECK(save(s, "simple").find("\"measurement_ir_saved\"") != std::string::npos, "RK.8 az Egyszerű igen");
+
+    // Három „both” és egy csak bal pont
+    ids.push_back(measure("both", true));
+    const int leftOnly = measure("left", true);
+    const std::string eb = ask(s, ",\"point_ids\":[" + std::to_string(ids[0]) + "," + std::to_string(leftOnly) + "]", "rk6");
+    CHECK(isErr(eb, "BAD_POINT") && eb.find("\"point_id\":" + std::to_string(leftOnly)) != std::string::npos, "RK.9 kért, de nem „both” pont: BAD_POINT: %s", eb.c_str());
+    CHECK(isErr(ask(s, ",\"point_ids\":[99999]", "rk7"), "BAD_POINT"), "RK.9 nem létező pont: BAD_POINT");
+    const std::string sub = ask(s, ",\"point_ids\":[" + std::to_string(ids[0]) + "]", "rk8");
+    CHECK(sub.find("\"loo_points\":[]") != std::string::npos && sub.find("\"too_few_points\"") != std::string::npos, "RK.9 csak a kért pont számít");
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::string full = ask(s, ",\"point_id\":7,\"unknown_extra\":1", "rk9");
+    std::printf("   -> 3 pont: a válasz %.0f ms alatt, %zu bájt\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), full.size());
+    d = json::parse(full, v) ? v.get("detailed") : nullptr;
+    CHECK(d && v.get("type")->stringOr("") == "analysis_result" && v.get("kind")->stringOr("") == "detailed_correction" && v.get("point_id")->num == 7.0, "RK.10 analysis_result: %.200s", full.c_str());
+    if (!d) { net::closeSocket(s); bridge.stop(); return; }
+    auto arr = [&](const char* k) { return d->get(k) ? d->get(k)->arr : std::vector<json::Value>{}; };
+    const auto freqs = arr("freqs"), left = arr("filter_left_dbs"), simple = arr("simple_left_dbs"), loo = arr("loo_points"), verdict = arr("verdict");
+    CHECK(d->obj.size() == 11 && freqs.size() > 400 && left.size() == freqs.size() && simple.size() == freqs.size() && arr("filter_right_dbs").size() == freqs.size() &&
+              arr("simple_right_dbs").size() == freqs.size() && d->get("guard_zones") && d->get("guard_zones")->arr.empty() && d->get("skipped_dips"),
+          "RK.10 pontosan a 11 egyeztetett mező, közös rácson (%zu mező)", d->obj.size());
+    CHECK(!verdict.empty() && verdict[0].stringOr("") == "detailed", "RK.11 három egyforma hely, 60 Hz-es csúcs: a Részletes ajánlott (%.300s)", full.c_str() + full.find("\"loo_points\""));
+    CHECK(loo.size() == 4 && loo[0].get("point_id")->num == 0.0, "RK.11 az összes pont együtt és 3 kihagyott pont (%zu)", loo.size());
+    for (size_t i = 0; i < loo.size(); ++i) {
+        const auto &n = loo[i].get("none")->arr, &x = loo[i].get("detailed")->arr, &e = loo[i].get("simple")->arr;
+        CHECK((i == 0 || loo[i].get("point_id")->num == ids[i - 1]) && n.size() == 4 && x.size() == 4 && e.size() == 4 && n[0].num > 1.5 && x[0].num < 0.6 * n[0].num && e[0].num < 0.6 * n[0].num,
+              "RK.11 %zu. sor: csúcsok %.2f → Egyszerű %.2f, Részletes %.2f dB", i, n[0].num, e[0].num, x[0].num);
+    }
+    const double cost = d->get("gain_cost_db")->num;
+    CHECK(cost > 0.0 && cost < 6.0 && std::isfinite(d->get("level_match_db")->num), "RK.12 gain_cost_db %.2f, level_match_db %.2f", cost, d->get("level_match_db")->num);
+
+    // A mentett szűrő: sztereó, 192 kHz, és az átvitele a kiküldött görbe
+    auto load = [&](const std::string& saved) {
+        json::Value j;
+        IrData ir;
+        const bool ok = json::parse(saved, j) && j.get("id") && j.get("type")->stringOr("") == "measurement_ir_saved";
+        CHECK(ok && j.get("channel")->stringOr("") == "both" && j.get("sr")->num == 192000.0 && j.get("frames")->num == 131072.0 && j.get("variant"), "RK.13 mentve: %s", saved.c_str());
+        std::lock_guard<std::mutex> lk(libMu);
+        CHECK(ok && decodeIrFile(library[j.get("id")->stringOr("")], ir, kBridgeMaxIrFrames) && ir.right.size() == 131072 && ir.name == "Szoba", "RK.13 a tárból visszaolvasható, sztereó");
+        return ir;
+    };
+    auto respDb = [](const std::vector<float>& h, double f) {
+        std::complex<double> a;
+        for (size_t i = 0; i < h.size(); ++i) a += static_cast<double>(h[i]) * std::polar(1.0, -2.0 * M_PI * f * static_cast<double>(i) / 192000.0);
+        return 20.0 * std::log10(std::abs(a));
+    };
+    const std::string savedDet = save(s, "detailed");
+    const IrData det = load(savedDet), sim = load(save(s, "simple"));
+    const double match = d->get("level_match_db")->num;
+    double simTop = 0.0;
+    for (const auto& x : simple) simTop = std::max(simTop, x.num);
+    for (const auto& x : arr("simple_right_dbs")) simTop = std::max(simTop, x.num);
+    const double simCost = simTop + 0.1 + std::max(0.0, -match);
+    for (size_t i = 40; i < freqs.size() && freqs[i].num < 12000.0; i += 37) {
+        const double f = freqs[i].num;
+        CHECK(std::fabs(respDb(det.left, f) + cost - left[i].num) < 0.1, "RK.14 Részletes, %.0f Hz: a fájl %.2f, a görbe %.2f dB", f, respDb(det.left, f) + cost, left[i].num);
+        CHECK(std::fabs(respDb(sim.left, f) + simCost - simple[i].num) < 0.1, "RK.14 Egyszerű, %.0f Hz: a fájl %.2f, a görbe %.2f dB", f, respDb(sim.left, f) + simCost, simple[i].num);
+    }
+    CHECK(save(s, "detailed").find("\"existed\":true") != std::string::npos, "RK.15 újra mentve: ugyanaz a fájl, nincs másolat");
+
+    // Másik kliens: a saját válasza nélkül nem menthet; a kivétel a munkaszálon hibaválasz, és a kész szűrő megmarad
+    net::socket_t s2 = wsConnectLive(28909, "/", &first);
+    CHECK(s2 != net::kInvalidSocket && isErr(save(s2, "detailed"), "IR_NOT_FOUND"), "RK.16 másik kliens: IR_NOT_FOUND");
+    net::closeSocket(s2);
+    WebSocketBridge::testAnalysisThrows.store(1);
+    CHECK(isErr(ask(s, "", "rk10"), "ANALYSIS_FAILED"), "RK.17 kivétel a számításban: ANALYSIS_FAILED");
+    CHECK(save(s, "detailed").find("\"existed\":true") != std::string::npos, "RK.17 az előző válasz szűrője megmaradt");
+
+    // Vendég telefon: sem számítást nem kérhet, sem szűrőt nem menthet
+    wsSendText(s, R"({"type":"set_remote","enabled":true,"port":28998})");
+    const int remPort = remotePortOf(wsWaitFor(s, "\"enabled\":true", 2000), 28998);
+    wsSendText(s, R"({"type":"remote_new_code"})");
+    std::string code;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (code.size() != 6 && std::chrono::steady_clock::now() < until) code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
+    net::socket_t g = code.size() == 6 ? wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_remote&name=RkVendeg") : net::kInvalidSocket;
+    CHECK(g != net::kInvalidSocket && !wsWaitFor(g, "\"type\":\"paired\"", 2000).empty(), "RK.18 a vendég telefon csatlakozik");
+    if (g != net::kInvalidSocket) {
+        CHECK(isErr(ask(g, "", "rk11", 5000), "UNAUTHORIZED") && isErr(save(g, "detailed"), "UNAUTHORIZED"), "RK.18 vendég: UNAUTHORIZED");
+        net::closeSocket(g);
+    }
+
+    // Ellenőrző mérés bekapcsolt Convolverrel: a korrekció szól és mérhető, de a finomító kör nem javasol EQ-sávot
+    auto verify = [&](bool append) {
+        wsSendText(s, std::string("{\"type\":\"start_measurement\",\"channel\":\"both\",\"duration\":0.5,\"level_db\":-20,\"target\":\"flat\",\"verify\":true,\"append\":") + (append ? "true" : "false") + "}");
+        const std::string r = wsWaitFor(s, "\"verify_point_count\"", 30000);
+        CHECK(!r.empty() && waitMeasureIdle(s), "RK: ellenőrző mérés kész");
+        return r;
+    };
+    auto numOf = [](const std::string& j, const char* k) {
+        json::Value o;
+        return json::parse(j, o) && o.get(k) && o.get(k)->type == json::Value::Type::Number ? o.get(k)->num : NAN;
+    };
+    // A szűrőfájl a motor saját előkészítésével 48 kHz-en
+    {
+        std::lock_guard<std::mutex> lk(loop.mu);
+        convIr = ee::prepareConvKernel(det.left, det.right, 192000, 48000, 100, false, {}, {}).left;
+    }
+    { std::lock_guard<std::mutex> lk(mu); cur.set(kFlagConvolver, true); cur.set(kFlagEq, false); }
+    const std::string vc = verify(false);
+    CHECK(atPlay.has(kFlagConvolver) && !atPlay.has(kFlagEq) && atPlay.convCompare == 0, "RK.19 az ellenőrző mérés alatt a Convolver szól");
+    const double before = numOf(vc, "verify_before_residual_rms_db"), after = numOf(vc, "verify_residual_rms_db");
+    std::printf("   -> ellenőrző mérés Convolverrel: az eltérés %.2f → %.2f dB\n", before, after);
+    CHECK(before > 1.0 && after < 0.35 * before, "RK.19 a visszamért eltérés kisebb (%.2f → %.2f dB)", before, after);
+    CHECK(vc.find("\"verify_measured_left_dbs\"") != std::string::npos && vc.find("refine_") == std::string::npos && vc.find("\"verify_round\"") == std::string::npos,
+          "RK.20 Convolverrel nincs finomító kör és EQ-sáv");
+    // EQ-val a finomító kör a régi, és a Convolveres kör nem számít bele: ez az 1. kör, nem „nem javul” leállás. Egy vegyes
+    // körben (az egyik pont Convolverrel, a másik EQ-val) sincs javaslat, és utána az EQ-s kör megint az 1.
+    auto useConv = [&](bool conv) {
+        std::lock_guard<std::mutex> lk(mu);
+        cur.set(kFlagConvolver, conv);
+        cur.set(kFlagEq, !conv);
+        cur.numBands = 1;
+        cur.bands[0] = EqBandPod{};
+        cur.bands[0].type = 1;
+        cur.bands[0].freq = 60.0f;
+        cur.bands[0].gainDb = -3.0f;
+        cur.bands[0].q = 3.0f;
+    };
+    auto eqRound = [&](const char* what) {
+        useConv(false);
+        const std::string r = verify(false);
+        CHECK(numOf(r, "verify_round") == 1.0 && r.find("\"refine_bands\":[{") != std::string::npos && r.find("\"refine_stop_reason\"") == std::string::npos,
+              "RK.21 %s: az EQ-s kör az 1., és van javaslat (kör %.0f)", what, numOf(r, "verify_round"));
+    };
+    eqRound("Convolveres kör után");
+    useConv(true);
+    CHECK(verify(false).find("refine_") == std::string::npos, "RK.21 újra Convolverrel: nincs javaslat");
+    useConv(false);
+    CHECK(verify(true).find("refine_") == std::string::npos, "RK.21 vegyes körben sincs javaslat");
+    eqRound("vegyes kör után");
+    // Leállítás futó számítás közben: a megszakítás miatt nem várja végig
+    wsSendText(s, R"({"type":"analysis_request","kind":"detailed_correction","req":"rk12"})");
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
@@ -7798,6 +8055,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az L4 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core detailed": csak a Részletes korrekció hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "detailed") {
+        testBridgeDetailedCorrection();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a Részletes korrekció hídtesztje sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core l2": csak a Basszus-összhang L2 hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "l2") {
         testBridgeBassJointL2();
@@ -7874,6 +8137,7 @@ int main(int argc, char** argv) {
     testBridgeExcessCommonB1();
     testBridgeBassJointL2();
     testBridgeMeasureSumL4();
+    testBridgeDetailedCorrection();
     testBridgeSetMonoModes();
     testBridgeIrCurveK39();
     testTierUpsampleFilter();

@@ -66,6 +66,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -81,8 +82,9 @@ struct SessionDeps {
     std::function<float()> chainPreampDb;
     // Opcionális (U2): a lánc EQ-ja (be van-e kapcsolva, külön bal / jobb, a sávok). Ellenőrző mérés indulásakor
     // pillanatkép készül róla: a finomítás ebből, a mérés alatt ténylegesen szóló sávokból indul. Üres: nincs
-    // finomítás (nincs refine_* és verify_round mező).
-    std::function<ChainEq()> chainEq;
+    // finomítás (nincs refine_* és verify_round mező). Ugyanez a helyzet, ha nullopt-ot ad: a korrekció nem az EQ-n szól
+    // (bekapcsolt Convolver), ezért EQ-sávot finomítani nem lehet; az ellenőrző görbe és az eltérés ilyenkor is megvan.
+    std::function<std::optional<ChainEq>()> chainEq;
     std::function<bool(const std::string& path, std::string& error)> playFile; // a motor lejátszója
     std::function<void()> stopPlayback;
     std::function<void()> pauseMedia;                                          // a szóló zene szüneteltetése
@@ -770,6 +772,58 @@ public:
         return raws;
     }
 
+    /** Részletes korrekció (detailed_json.hpp): a számítás bemenete, a mérőtől független másolat. */
+    struct DetailedInput {
+        std::vector<StoredPoint> pts;     // a „both” pontok, megtartott IR-rel
+        bool phoneMic = false;            // telefonos mérés: nincs korrekció, a pts IR nélküli (K30)
+        std::vector<GuardBand> guard;     // a pontok ki nem vont brummja: ugyanaz, amit a javaslat is kerül
+        std::vector<FreqPoint> target;    // a javaslat célgörbéje
+        MeasureConfig cfg;
+    };
+
+    /**
+     * A Részletes korrekció bemenete a korrekció nélküli pontokból (ids üres: mind). Az IR-ek a zár alatt másolódnak.
+     * Hiba: false, és err = "NO_POINTS" | "BAD_POINT" (egy kért pont nincs meg, vagy nem „both”, vagy nincs meg mindkét
+     * IR-je; badPoint az azonosítója) | "IR_NOT_FOUND" (egyetlen pont sem használható). Kérés nélkül a nem használható
+     * pontok kimaradnak.
+     */
+    bool detailedInput(const std::vector<int>& ids, const MeasureConfig& cfg, DetailedInput& out, std::string& err, int& badPoint) const {
+        std::vector<StoredPoint> all;
+        out = {};
+        out.cfg = cfg;
+        badPoint = 0;
+        {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            if (points_.empty()) { err = "NO_POINTS"; return false; }
+            out.phoneMic = anyPhonePoint(points_);
+            for (int id : ids) {
+                if (std::none_of(points_.begin(), points_.end(), [id](const StoredPoint& p) { return p.id == id; })) {
+                    err = "BAD_POINT";
+                    badPoint = id;
+                    return false;
+                }
+            }
+            for (const auto& p : points_) {
+                all.push_back(withoutIrs(p));
+                const bool asked = std::find(ids.begin(), ids.end(), p.id) != ids.end();
+                if (!ids.empty() && !asked) continue;
+                if (out.phoneMic) { out.pts.push_back(all.back()); continue; }
+                const auto has = [&p](const char* ch) {
+                    return std::any_of(p.irs.begin(), p.irs.end(), [ch](const StoredIr& s) { return s.channel == ch && !s.ir.empty(); });
+                };
+                if (has("left") && has("right") && !p.rawLeft.empty() && !p.rawRight.empty()) out.pts.push_back(p);
+                else if (asked) { err = "BAD_POINT"; badPoint = p.id; return false; }
+            }
+        }
+        if (out.pts.empty()) { err = "IR_NOT_FOUND"; return false; }
+        if (out.phoneMic) return true;
+        // A cél és a védett sávok, ahogy a javaslat készül (recomputeAndPost); a cél mindig az összes pontból
+        out.guard = humGuard({ &out.pts }, cfg.smoothingFraction).bands;
+        out.target = buildTargetCurve(isPreserveTarget(cfg) ? bridgeGuards(preserveReference(all), humGuard({ &all }, cfg.smoothingFraction).bands)
+                                                            : out.pts.front().rawLeft, cfg);
+        return true;
+    }
+
     /** A nyers páros bemenetekből a BassPair-ek (állapot nélküli, bármely szálon hívható). */
     static std::vector<BassPairItem> computeBassPairs(const std::vector<BassPairRaw>& raws, const std::vector<FreqPoint>& micCal) {
         std::vector<BassPairItem> out;
@@ -851,6 +905,7 @@ private:
         std::vector<ee_analyzer::EqBandPod> refineBands, refineBandsL, refineBandsR;
         float refinePreampDb = 0.0f;
         std::vector<float> refineSkippedDips;
+        std::vector<GuardBand> humOnlyHere;            // csak az ellenőrző mérés brummja miatt védett sávok (a szöveghez)
     };
 
     SessionDeps d_;
@@ -963,6 +1018,8 @@ private:
         c.hasChain = p.hasChain;
         c.meta = p.meta;
         c.phoneMic = p.phoneMic;
+        c.hum = p.hum;
+        c.humBands = p.humBands;
         c.hasIr = std::any_of(p.irs.begin(), p.irs.end(), [](const StoredIr& s) { return !s.ir.empty(); });
         return c;
     }
@@ -1002,9 +1059,24 @@ private:
 
     void post(const std::string& s) { if (d_.post) d_.post(s); }
 
-    void postError(const std::string& step, const std::string& code, const std::string& msg) {
+    static constexpr float kSnrShownMinDb = -20.0f;   // ez alatt a felvételben nincs mérőjel, a szám nem jelent semmit
+
+    /** extra: további mezők, vesszővel kezdve (üresen az üzenet bitre a régi). */
+    void postError(const std::string& step, const std::string& code, const std::string& msg, const std::string& extra = {}) {
         post("{\"type\":\"measurement_error\",\"step_id\":" + jsonStr(step) + ",\"error\":" + jsonStr(code) +
-             ",\"message\":" + jsonStr(msg) + "}");
+             ",\"message\":" + jsonStr(msg) + extra + "}");
+    }
+
+    /** A kiértékelés hibája; zajhibánál a mért jel-zaj viszonnyal és azzal, hogy hány dB-lel hangosabb mérés kell. */
+    void postAnalysisError(const MeasureResult& r, const char* prefix = "") {
+        std::ostringstream o;
+        o.setf(std::ios::fixed);
+        o.precision(1);
+        if (r.errorCode == "NOISY_ROOM") {
+            if (r.snrDb > kSnrShownMinDb) appendNum(o, "snr_db", r.snrDb);
+            appendNum(o, "need_db", r.needDb);
+        }
+        postError("analysis", r.errorCode.empty() ? "ANALYSIS_FAILED" : r.errorCode, prefix + r.errorMessage, o.str());
     }
 
     std::string tempPath(const char* name) const {
@@ -1256,8 +1328,7 @@ private:
         // A negatív előerősítés ellenőrző mérésnél bent van (a Verify mód nem nyúl hozzá): a mérés előtti érték érvényes
         const float chainPreamp = (verify && d_.chainPreampDb) ? d_.chainPreampDb() : NAN;
         // U2: a lánc EQ-ja, ahogy az ellenőrző mérés alatt szól (a Verify mód nem nyúl hozzá); a finomítás ebből indul
-        const bool knowChain = verify && static_cast<bool>(d_.chainEq);
-        const ChainEq chainSnap = knowChain ? d_.chainEq() : ChainEq{};
+        const std::optional<ChainEq> chainSnap = verify && d_.chainEq ? d_.chainEq() : std::nullopt;
         // Basszus-összhang L4, "sum": ugyanaz a sweep egyszerre mindkét csatornán, csatornánként kSumAttenuation-nel
         // (−6,02 dB) halkabban, így két koherensen összeadódó hangszóró együtt sem hangosabb az egycsatornás mérésnél.
         // A bemelegítő zaj és a (telefonos) pilot is ebből a szintből számol.
@@ -1502,6 +1573,8 @@ private:
         aux.raw = remote ? MicRawInfo{} : lastRawMic_;
         double humLineHz = 0.0;   // K23: a brumm frekvenciája, ha a zajablakban is ott van
         hum::Fit humA, humB;   // egycsatornás: humA (E + F); "both": humA a bal (E + K), humB a jobb (K + F) szakaszhoz
+        std::vector<double> humLinesA, humLinesB;   // a brummvonalak amplitúdója ugyanezekben a szakaszokban
+        double humF0 = 0.0;
         {
             const size_t w08 = static_cast<size_t>(0.8 * kRate);
             const size_t prevEnd = pilotFrames > 0 ? p1 + pilotFrames : warmNoise;
@@ -1529,6 +1602,15 @@ private:
                 } else {
                     humA = hum::fit(rec, kRate, { wE, wF }, det);
                 }
+                humF0 = det.localHz;
+                if (both) {
+                    const size_t kEnd = atPlay + secondStart;
+                    const hum::Window wK = win(kEnd - gap / 2, kEnd);
+                    humLinesA = hum::steadyLines(rec, wE, wK, humF0, kRate);
+                    humLinesB = hum::steadyLines(rec, wK, wF, humF0, kRate);
+                } else {
+                    humLinesA = hum::steadyLines(rec, wE, wF, humF0, kRate);
+                }
                 aux.hum.hz = det.mainsHz;
                 aux.hum.rejected = humA.rejected || (both && humB.rejected);
             }
@@ -1541,6 +1623,11 @@ private:
             const hum::Effect e = hum::effect(seg, off, f, kRate, humParams);
             if (e.ok) aux.hum.effectDb = std::isfinite(aux.hum.effectDb) ? std::max(aux.hum.effectDb, e.maxDb) : e.maxDb;
             if (cfg.removeHum && !aux.hum.rejected && hum::subtract(seg, off, f)) aux.hum.removed = true;
+        };
+        // A ki nem vont brumm hatássávjai a ponthoz (a javaslat védelméhez)
+        auto addHumBands = [&](StoredPoint& p, const std::vector<float>& seg, const std::vector<double>& lines) {
+            if (!humNeedsGuard(aux.hum, cfg.smoothingFraction)) return;
+            for (const auto& b : hum::affectedBands(seg, lines, humF0, aux.hum.hz, kRate, humParams)) p.humBands.push_back(b);
         };
 
         // K23: a brumm a kiértékelt szakaszban (a kivonás után, ha volt), a sweep előtti és a szakasz végi csendből. A
@@ -1575,8 +1662,8 @@ private:
         if (delayLost) {   // K22: a szint- és zajellenőrzés adja a pontosabb okot (halk, túlvezérelt, zajos …)
             cfg.humRms = humIn(rec, sweepAt);
             const MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
-            const bool own = !res.success && !res.errorCode.empty();
-            postError("analysis", own ? res.errorCode : "NO_SIGNAL", own ? res.errorMessage : "A felvételben nem található a mérőjel.");
+            if (!res.success && !res.errorCode.empty()) postAnalysisError(res);
+            else postError("analysis", "NO_SIGNAL", "A felvételben nem található a mérőjel.");
             return;
         }
         // K22: a sweep a mért késés szerinti helyén érkezett-e (at: ott a kiértékelt szakaszban). Ha nem, a lejátszás
@@ -1597,10 +1684,11 @@ private:
             cfg.humRms = humIn(rec, sweepAt);
             MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
             if (!res.success) {
-                postError("analysis", res.errorCode.empty() ? "ANALYSIS_FAILED" : res.errorCode, res.errorMessage);
+                postAnalysisError(res);
                 return;
             }
             if (!inPlace(res, sweepAt)) return;
+            addHumBands(pt, rec, humLinesA);
             pt.rawResponse = std::move(res.rawResponse);
             pt.snrDb = res.snrDb;
             pt.peakLevelDbfs = res.peakLevelDbfs;
@@ -1627,17 +1715,19 @@ private:
             cfg.humRms = humIn(recL, sweepAt);
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
-                postError("analysis", rl.errorCode.empty() ? "ANALYSIS_FAILED" : rl.errorCode, "Bal csatorna: " + rl.errorMessage);
+                postAnalysisError(rl, "Bal csatorna: ");
                 return;
             }
             MeasureConfig cr = cfg;
             cr.noiseRms = 0.0f;   // a jobb szakasz elején a bal lecsengése szól: a zajszint a bal elejéről már ismert
             MeasureResult rr = mgr.analyzeRecording(cr, kRate, recR, progress);
             if (!rr.success) {
-                postError("analysis", rr.errorCode.empty() ? "ANALYSIS_FAILED" : rr.errorCode, "Jobb csatorna: " + rr.errorMessage);
+                postAnalysisError(rr, "Jobb csatorna: ");
                 return;
             }
             if (!inPlace(rl, sweepAt) || !inPlace(rr, secondAt - split)) return;
+            addHumBands(pt, recL, humLinesA);
+            addHumBands(pt, recR, humLinesB);
             // Érkezési különbség: a jobb a fájlban (secondStart − sweepStart) mintával később indult, mint a bal
             const double arrL = rl.measuredDelayMs;
             const double arrR = rr.measuredDelayMs + (static_cast<double>(split) - static_cast<double>(secondStart - sweepStart)) * 1000.0 / kRate;
@@ -1664,17 +1754,22 @@ private:
             }
         }
 
+        pt.hum = aux.hum;
+        pt.humBands = mergeGuards(std::move(pt.humBands));
+
         if (verify) {
             pt.chainPreampDb = chainPreamp;
-            pt.chain = chainSnap;
-            pt.hasChain = knowChain;
+            pt.chain = chainSnap.value_or(ChainEq{});
+            pt.hasChain = chainSnap.has_value();
             {
                 std::lock_guard<std::mutex> lk(pointsMu_);
                 if (!append) {
                     // U2: megváltozott lánccal új kör kezdődik (az eddigi a körök közé kerül); ugyanazzal a lánccal
                     // az ismételt mérés a kör pontjait cseréli (törölt pontsornál a legutóbbi lezárt kört)
-                    // K30: a telefonos kör nem számít körnek (nincs belőle finomítás, és a maradéka sem vethető össze)
-                    if (!verifyPoints_.empty() && !anyPhonePoint(verifyPoints_)) {
+                    // K30: a telefonos kör nem számít körnek (nincs belőle finomítás, és a maradéka sem vethető össze).
+                    // Ugyanígy az a kör sem, amelyben bekapcsolt Convolverrel mért pont van (hasChain = false)
+                    const bool eqRound = std::all_of(verifyPoints_.begin(), verifyPoints_.end(), [](const StoredPoint& p) { return p.hasChain; });
+                    if (!verifyPoints_.empty() && eqRound && !anyPhonePoint(verifyPoints_)) {
                         if (!sameRound(verifyPoints_.back(), pt.hasChain, pt.chain))
                             verifyHistory_.push_back(summarizeVerify(verifyPoints_));
                     } else if (!verifyHistory_.empty() &&
@@ -1877,10 +1972,11 @@ private:
         // finomító kör és az újraszámolás ugyanazt a célt látja. A két csatorna és az átlag célja közös.
         std::vector<FreqPoint> preserveRef;
         if (isPreserveTarget(effCfg)) preserveRef = preserveReference(pts);
-        mgr.finalize(effCfg, avg, progress, &preserveRef);
+        const EqGuard guard = humGuard({ &pts }, effCfg.smoothingFraction);
+        mgr.finalize(effCfg, avg, progress, &preserveRef, &guard);
         if (pL && pR) {
-            mgr.finalize(effCfg, avgL, nullptr, &preserveRef);
-            mgr.finalize(effCfg, avgR, nullptr, &preserveRef);
+            mgr.finalize(effCfg, avgL, nullptr, &preserveRef, &guard);
+            mgr.finalize(effCfg, avgR, nullptr, &preserveRef, &guard);
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
@@ -1900,10 +1996,51 @@ private:
         if (hasVerify) {
             vb = evaluateVerify(effCfg, avg, pL, pR, std::move(vpts), hist, pts);
             vb.fromVerifyMeasurement = fromVerify;
+            if (!vb.humOnlyHere.empty()) {
+                avg.humanSummaryHu += "\n• Az ellenőrző mérésben " + MeasurementManager::guardText(vb.humOnlyHere, true) +
+                                      " brumm van: a finomítás ott nem változtat. Szüntesd meg a brummot, és ismételd meg az ellenőrzést.";
+                avg.humanSummaryEn += "\n• The verification measurement contains hum " + MeasurementManager::guardText(vb.humOnlyHere, false) +
+                                      ": the refinement changes nothing there. Eliminate the hum and repeat the verification.";
+            }
         }
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
-                        lrBass.valid ? &lrBass : nullptr));
+                        lrBass.valid ? &lrBass : nullptr, anyPhonePoint(pts) ? nullptr : &guard.bands));
         return true;
+    }
+
+public:
+    /**
+     * Brumm-védelem: kell-e a mérés brummja ellen védeni. Kivont brummnál nem. Ha a brumm állandó, a hatásbecslés a valódi
+     * eltérést adja: kOfferDb alatt a felület is azt írja, hogy a görbét nem befolyásolja, így nincs mit védeni. Elvetett
+     * (nem állandó) brummnál a hatásbecslés nem megbízható, és az 1/6 oktávnál szélesebb simítással kapott kis hatás sem
+     * mérvadó (a simítás utólag finomítható): ilyenkor a hatássáv (hum::affectedBands) dönt.
+     */
+    static bool humNeedsGuard(const HumReport& h, int smoothing) {
+        if (h.hz == 0 || h.removed) return false;
+        const bool coarse = smoothing > 0 && smoothing < hum::kBandSmoothing;
+        return h.rejected || coarse || !(h.effectDb < hum::kOfferDb);
+    }
+
+private:
+    /**
+     * Brumm-védelem: a pontok ki nem vont brummjának sávjai együtt. Az átlagban egyetlen brummos pont is elég, hogy a sáv
+     * ne a szobáról szóljon. A hatássáv 1/6 oktávos simításhoz tartozik (hum::kBandSmoothing); a felület ennél szélesebb
+     * simítása a brummot is szélesebben keni szét, ezért a sáv a két félszélesség különbségével nő.
+     */
+    static EqGuard humGuard(std::initializer_list<const std::vector<StoredPoint>*> lists, int smoothing) {
+        EqGuard g;
+        for (const auto* pts : lists) {
+            for (const auto& p : *pts) {
+                g.bands.insert(g.bands.end(), p.humBands.begin(), p.humBands.end());
+                if (!p.humBands.empty() && p.hum.rejected) g.removable = false;
+            }
+        }
+        if (smoothing > 0 && smoothing < hum::kBandSmoothing) {
+            const float k = static_cast<float>(std::pow(2.0, 0.5 / smoothing - 0.5 / hum::kBandSmoothing));
+            for (auto& b : g.bands) { b.loHz /= k; b.hiHz *= k; }
+        }
+        g.bands = mergeGuards(std::move(g.bands));
+        return g;
     }
 
     /**
@@ -2103,6 +2240,12 @@ private:
         if (vb.stop != RefineStop::None) return;
 
         vb.refineAttempted = true;
+        // A korrekció nélküli mérés brummja is véd: a javaslat ott nem változtatott, és új korrekció nélküli mérésig nem is fog
+        const EqGuard guard = humGuard({ &basePts, &vpts }, cfg.smoothingFraction);
+        const EqGuard known = humGuard({ &basePts }, cfg.smoothingFraction);
+        for (const auto& b : humGuard({ &vpts }, cfg.smoothingFraction).bands)
+            if (std::none_of(known.bands.begin(), known.bands.end(), [&](const GuardBand& k) { return b.loHz <= k.hiHz && b.hiHz >= k.loHz; }))
+                vb.humOnlyHere.push_back(b);
         auto addDips = [&](const std::vector<float>& d) {
             for (float f : d) {
                 bool dup = false;
@@ -2112,7 +2255,7 @@ private:
         };
         auto run = [&](const std::vector<FreqPoint>& curveRaw, const std::vector<EqBandPod>& start, float cutoff) {
             RefineResult rr0 = refineEq(residualGridCurve(curveRaw, tgt), tgt, start, cutoff, cfg.maxBands, cfg.maxBoostDb,
-                                        cfg.maxCutDb, cfg.eqLimits);
+                                        cfg.maxCutDb, cfg.eqLimits, kRefineDamping, guard.bands);
             addDips(rr0.skippedDips);
             return rr0;
         };
@@ -2377,6 +2520,8 @@ private:
         o << ']';
     }
 
+    static constexpr float kLrLevelWarnDb = 12.0f;   // ennél nagyobb bal–jobb szintkülönbségnél figyelmeztet
+
     /** Szám mező, csak ha véges (JSON-ban nincs NaN). */
     static void appendNum(std::ostringstream& o, const char* key, double v) {
         if (std::isfinite(v)) o << ",\"" << key << "\":" << v;
@@ -2493,7 +2638,7 @@ private:
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
                            const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
                            const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr,
-                           const LrBassCheck* lrBass = nullptr) {
+                           const LrBassCheck* lrBass = nullptr, const std::vector<GuardBand>* guard = nullptr) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -2571,6 +2716,9 @@ private:
         }
         if (persist_) appendPersist(o, cfg, pts, vb);   // N8: megőrzés nélkül az eredmény bitre a régi
         if (aux) appendMeasAux(o, *aux);   // S3 L3: csak Windows-mikrofonnál, ill. észlelt brummnál (különben bitre a régi)
+        // A brumm-védelem sávjai a grafikonhoz: ahol a javaslat nem változtat. Csak ha van ilyen (különben bitre a régi);
+        // telefonos ponttal nincs javaslat, ezért védett sáv sincs.
+        if (guard && !guard->empty()) o << ",\"guard_zones\":" << guardZonesJson(*guard);
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {
             const double diff = lr->delayMs;   // pozitív: a jobb hang később érkezik
@@ -2593,6 +2741,15 @@ private:
             }
             hu += h.str();
             en += e.str();
+        }
+        // Ekkora különbséget a hangfalak elhelyezése már nem magyaráz (a szám a felületnek: lr_level_diff_db)
+        if (rl && rr && std::fabs(lrLevelDiffDb) > kLrLevelWarnDb) {
+            const std::string db = std::to_string(static_cast<int>(std::round(std::fabs(lrLevelDiffDb))));
+            const bool right = lrLevelDiffDb < 0.0f;   // a jobb a halkabb
+            hu += std::string("\n• Figyelem: a ") + (right ? "jobb" : "bal") + " hangszóró " + db + " dB-lel halkabb a " +
+                  (right ? "balnál" : "jobbnál") + ". Lehet, hogy nem szól rendesen, vagy rossz a bekötése.";
+            en += std::string("\n• Warning: the ") + (right ? "right" : "left") + " speaker is " + db + " dB quieter than the " +
+                  (right ? "left" : "right") + " one. It may not be playing properly, or its wiring may be wrong.";
         }
         // S5-2: csak megtartott IR-es "both" pontnál (nélküle az eredmény bitre a régi)
         if (lrBass) {

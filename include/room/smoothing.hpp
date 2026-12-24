@@ -21,6 +21,12 @@ struct FreqPoint {
     float phaseDeg = 0.0f;
 };
 
+/** Brumm-védelem: a mért görbe loHz..hiHz része egy zavaró vonal (lineHz) miatt nem a szoba hangja. */
+struct GuardBand {
+    float loHz = 0.0f, hiHz = 0.0f;
+    float lineHz = 0.0f;   // a névleges vonal (50, 100 … vagy 60, 120 … Hz), a szöveghez
+};
+
 /**
  * Frakcionális oktáv simítás egy pontsorozatra vagy spektrumra.
  * @param rawPoints Bemeneti (freq, magDb) pontok
