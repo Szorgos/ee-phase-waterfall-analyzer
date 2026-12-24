@@ -7,7 +7,11 @@ import {
   type RoomPoint,
   type RoomSize,
 } from "@/dsp/roomModes";
+import { FIELD_F_MAX, FIELD_F_MIN } from "@/dsp/roomField";
 import { MAX_OPENINGS, OPENING_MIN, wallLength, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
+
+/** A felülnézet hullámtérképe: kikapcsolva, szint (dB) vagy a hullám mozgása. */
+export type RoomPlanMap = "off" | "level" | "wave";
 
 export const ROOM_PLAN_STORAGE_KEY = "aqulify_room_plan";
 
@@ -139,6 +143,12 @@ export function readRoomPlan(): RoomPlan {
 interface RoomPlanState extends RoomPlan {
   /** Húzás közben igaz: ilyenkor nincs mentés, és a nagy szoba görbéje közelítő. */
   dragging: boolean;
+  /** A térkép és a hangja (Hz) nem mentődik: induláskor mindig ki van kapcsolva. */
+  map: RoomPlanMap;
+  mapFreq: number;
+  setMap: (map: RoomPlanMap) => void;
+  /** A térkép sávjára szorítva, fél hertzre kerekítve. */
+  setMapFreq: (freq: number) => void;
   setSize: (field: keyof RoomSize, value: number) => void;
   /** Hely letétele (m, a falaktól); a szobán kívüli pont a falnál áll meg. */
   movePlace: (place: RoomPlace, to: RoomPoint) => void;
@@ -172,6 +182,10 @@ export const useRoomPlanStore = create<RoomPlanState>((set, get) => {
   return {
     ...readRoomPlan(),
     dragging: false,
+    map: "off",
+    mapFreq: 60,
+    setMap: (map) => set({ map }),
+    setMapFreq: (f) => set({ mapFreq: Math.round(Math.min(Math.max(f, FIELD_F_MIN), FIELD_F_MAX) * 2) / 2 }),
     setSize: (field, value) => update({ room: { ...get().room, [field]: value } }),
     movePlace: (place, to) => {
       const { room, spots, mirror } = get();

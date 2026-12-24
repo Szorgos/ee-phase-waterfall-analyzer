@@ -5,8 +5,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as roomField from "@/dsp/roomField";
 import * as roomOpening from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
+import { longHex } from "@/views/measure/RoomPlanMap";
 import { alignMeasured, DRAFT_DRAG_VOLUME, RoomPlanView, type RoomPlanViewProps } from "@/views/measure/RoomPlanView";
 import {
   CORNER_DISTANCE,
@@ -20,12 +22,13 @@ import {
 import { click, loadI18nAndRo, q } from "./measureHarness";
 
 const compute = vi.spyOn(roomOpening, "computeRoomCurves");
+const computeField = vi.spyOn(roomField, "computeRoomField");
 
 let host: HTMLDivElement;
 let root: Root;
 
 const ctx = new Proxy({} as Record<string, unknown>, {
-  get: (o, k) => (k in o ? o[k as string] : k === "measureText" ? () => ({ width: 40 }) : () => undefined),
+  get: (o, k) => (k in o ? o[k as string] : k === "measureText" ? () => ({ width: 40 }) : k === "createImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(4 * w * h) }) : () => undefined),
   set: (o, k, v) => ((o[k as string] = v), true),
 });
 
@@ -37,8 +40,9 @@ beforeEach(() => {
     ({ left: 0, top: 0, right: 560, bottom: 384, width: 560, height: 384, x: 0, y: 0 }) as DOMRect;
   localStorage.clear();
   useAppStore.setState({ lang: "hu" });
-  useRoomPlanStore.setState({ ...DEFAULT_ROOM_PLAN, dragging: false });
+  useRoomPlanStore.setState({ ...DEFAULT_ROOM_PLAN, dragging: false, map: "off", mapFreq: 60 });
   compute.mockClear();
+  computeField.mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -274,6 +278,153 @@ describe("nyílás és sarok", () => {
     // Bal: a hallgató 1 m-rel jobbra és 2,5 m-rel hátrébb ül
     expect(angle("left")).toBe(-22);
     expect(angle("right")).toBe(22);
+  });
+});
+
+describe("hullámtérkép", () => {
+  const listener = () => text("room-plan-map-listener");
+  const field = async (n: number) => {
+    await act(async () => {
+      await vi.waitFor(() => expect(computeField.mock.calls.length).toBeGreaterThanOrEqual(n), { timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  };
+  const setReduced = (on: boolean) => {
+    window.matchMedia = ((query: string) => ({
+      matches: on && query.includes("reduced-motion"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+  };
+  const original = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = original;
+  });
+
+  it("alapból ki van kapcsolva, és nem számol; bekapcsolva végig ott a „Számított, nem mért”, és nem mentődik", async () => {
+    render();
+    expect(q("room-plan-map-canvas")).toBeNull();
+    expect(q("room-plan-map-freq")).toBeNull();
+    expect(computeField).not.toHaveBeenCalled();
+    click(q("room-plan-map-level"));
+    expect(text("room-plan-map-calculated")).toBe("Számított, nem mért");
+    await field(1);
+    expect(q("room-plan-map-canvas")).not.toBeNull();
+    expect(host.innerHTML).not.toContain("roomplan.");
+    key("room-plan-listener", "ArrowUp");
+    expect(saved()).not.toHaveProperty("map");
+    click(q("room-plan-map-off"));
+    expect(q("room-plan-map-canvas")).toBeNull();
+    expect(q("room-plan-map-calculated")).toBeNull();
+  });
+
+  it("a hallgató szintje szövegesen a görbe értéke; húzás közben azonnal, új térszámítás nélkül követi", async () => {
+    render();
+    act(() => useRoomPlanStore.getState().setMapFreq(34.5));
+    click(q("room-plan-map-level"));
+    await field(1);
+    const curveDb = () => {
+      const r = roomOpening.computeRoomCurves(layout(), [], 0.5);
+      if (!r.ok) throw new Error("hiba");
+      const i = r.curves.freqs.findIndex((f) => f >= 34.5);
+      return r.curves.both[i]!;
+    };
+    const shown = () => Number(/: ([+−]?\d+) dB/.exec(listener())![1]!.replace("−", "-"));
+    expect(listener()).toContain("A hallgatónál 34,5 Hz-en: ");
+    expect(Math.abs(shown() - curveDb())).toBeLessThan(1.2);
+    const s = 304 / 5;
+    pointer("room-plan-listener", "pointerdown", 280, 200);
+    pointer("room-plan-listener", "pointermove", 280, 200 + 1.7 * s);
+    expect(listener()).toContain("kiemelés");
+    expect(Math.abs(shown() - curveDb())).toBeLessThan(1.2);
+    pointer("room-plan-listener", "pointermove", 280, 200 - 0.6 * s);
+    expect(listener()).toMatch(/kioltás|halkabb/);
+    expect(q("room-plan-map-listener")!.getAttribute("aria-live")).toBe("off");
+    pointer("room-plan-listener", "pointerup", 280, 200);
+    expect(computeField).toHaveBeenCalledTimes(1);
+  });
+
+  it("a hangfal, a hangfalválasztó és a hang változása új teret kér, a szóló hangfalakkal és a nyílással", async () => {
+    render();
+    click(q("room-plan-map-level"));
+    await field(1);
+    click(q("room-plan-ch-left"));
+    await field(2);
+    expect(computeField.mock.calls.at(-1)![0].speakers).toEqual([layout().left]);
+    type("room-plan-map-freq", "72.5");
+    await field(3);
+    expect(text("room-plan-map-hz")).toBe("72,5 Hz");
+    expect(computeField.mock.calls.at(-1)![0].freq).toBe(72.5);
+    click(q("room-plan-opening-add"));
+    await field(4);
+    expect(computeField.mock.calls.at(-1)![0].openings).toEqual(planOpenings(useRoomPlanStore.getState()));
+  });
+
+  it("a görbére kattintva a legközelebbi csúcs vagy gödör hangja lesz a térképé; 200 Hz fölött és kikapcsolva nem", async () => {
+    render();
+    // A grafikon kerete 560 px széles: 50 px bal és 12 px jobb margó
+    const xOf = (f: number) => 50 + (498 * Math.log(f / 20)) / Math.log(300 / 20);
+    const chartClick = (f: number) => {
+      const target = q("room-plan-chart-wrap")!;
+      act(() => {
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: xOf(f), clientY: 100 }));
+      });
+    };
+    chartClick(100);
+    expect(useRoomPlanStore.getState().mapFreq).toBe(60);
+    click(q("room-plan-map-level"));
+    await field(1);
+    const r = roomOpening.computeRoomCurves(layout(), [], 0.5);
+    if (!r.ok) throw new Error("hiba");
+    const { freqs, both } = r.curves;
+    const peak = freqs.findIndex((f, i) => f > 25 && f < 150 && both[i]! > both[i - 1]! && both[i]! > both[i + 1]!);
+    chartClick(freqs[peak]! * 1.01);
+    expect(Math.abs(useRoomPlanStore.getState().mapFreq - freqs[peak]!)).toBeLessThanOrEqual(0.25);
+    const before = useRoomPlanStore.getState().mapFreq;
+    chartClick(250);
+    expect(useRoomPlanStore.getState().mapFreq).toBe(before);
+    act(() => useRoomPlanStore.getState().setMapFreq(900));
+    expect(useRoomPlanStore.getState().mapFreq).toBe(200);
+  });
+
+  it("a hullám lejátszható és megállítható; csökkentett mozgásnál állóképpel indul", async () => {
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+    setReduced(true);
+    render();
+    click(q("room-plan-map-wave"));
+    await field(1);
+    expect(q("room-plan-map-canvas")).not.toBeNull();
+    expect(text("room-plan-map-play")).toBe("Lejátszás");
+    expect(raf).not.toHaveBeenCalled();
+    click(q("room-plan-map-play"));
+    expect(text("room-plan-map-play")).toBe("Szünet");
+    expect(raf).toHaveBeenCalled();
+    click(q("room-plan-map-play"));
+    expect(text("room-plan-map-play")).toBe("Lejátszás");
+    expect(text("room-plan-map-legend")).toContain("+nyomás");
+    expect(text("room-plan-map-legend")).toContain("−szívás");
+    raf.mockRestore();
+  });
+
+  it("az építéskor lerövidített témaszín (#fff) is a helyes szín", () => {
+    expect(longHex(" #fff ")).toBe("#ffffff");
+    expect(longHex("#1B2c3d")).toBe("#1B2c3d");
+    expect(longHex("")).toBeNull();
+    expect(longHex("rgb(1, 2, 3)")).toBeNull();
+  });
+
+  it("a mutató alatti szint kiolvasható; a hangfalhoz túl közeli hallgatónál szint helyett az ok látszik", async () => {
+    render();
+    click(q("room-plan-map-level"));
+    await field(1);
+    pointer("room-plan-drawing", "pointermove", 200, 300);
+    expect(text("room-plan-map-hover")).toMatch(/^[+−]?\d+ dB$/);
+    pointer("room-plan-drawing", "pointermove", 20, 300);
+    expect(q("room-plan-map-hover")).toBeNull();
+    type("room-plan-listener-y", "0.8");
+    type("room-plan-listener-x", "1.2");
+    expect(listener()).toContain("túl közel van ehhez: Bal hangfal");
   });
 });
 

@@ -524,6 +524,90 @@ export class OpeningSolver {
     });
     return { re, im };
   }
+
+  /**
+   * A nyílás hatása a `z` magasságú metszet rácspontjain, az első frekvencián, az együtt szóló hangfalakra: hozzáadódik
+   * a merev szoba nyomásához. Pontonként ugyanaz, mint a `correction`, de a két irány külön összegezhető, így gyors.
+   * A rács szélső pontjai a falakon vannak; egy pont helye `ix * ny + iy`.
+   */
+  addPlane(speakers: readonly RoomPoint[], z: number, nx: number, ny: number, re: Float64Array, im: Float64Array) {
+    const fac = this.factors[0]!;
+    const x = new Float64Array(2 * fac.size);
+    for (const s of speakers) this.pointVectors(s)[0]!.forEach((v, i) => (x[i]! += v));
+    luSolve(fac.lu, fac.pivot, fac.size, x);
+    const g = new Float64Array(2);
+    this.patches.forEach((P, ip) => {
+      const ax = this.axes[P.axis];
+      const L = ax.normal;
+      const pn = fac.p[ip]!;
+      const qn = fac.q[ip]!;
+      const nN = P.axis === 0 ? nx : ny;
+      const nT = P.axis === 0 ? ny : nx;
+      // Módusonként a nyílás sugárzása: γ és a falra merőleges iránytól független szorzó
+      const rows: Array<{ na: number; gr: number; gi: number; ar: number; ai: number }> = [];
+      for (let nz = 0; nz < ax.nZ; nz++) {
+        const kz2 = this.kz2(nz);
+        const cz = (eps2(nz) / this.room.height) * Math.cos((nz * Math.PI * z) / this.room.height);
+        for (let na = 0; na < ax.nAlong; na++) {
+          const kt2 = ax.kAlong2[na]! + kz2;
+          if (kt2 > K_MAX * K_MAX) break;
+          let sr = 0;
+          let si = 0;
+          for (let q = 0; q < qn; q++) {
+            const bz = P.bZ[nz * P.maxQ + q]!;
+            for (let p = 0; p < pn; p++) {
+              const b = bz * P.bAlong[na * P.maxP + p]!;
+              const o = 2 * (fac.offset[ip]! + q * pn + p);
+              sr += b * x[o]!;
+              si += b * x[o + 1]!;
+            }
+          }
+          gammaOf(kt2 - fac.k * fac.k, fac.damp, g);
+          const gr = g[0]!;
+          const gi = g[1]!;
+          const e2 = Math.exp(-2 * gr * L);
+          const e2r = e2 * Math.cos(2 * gi * L);
+          const e2i = -e2 * Math.sin(2 * gi * L);
+          const dr = gr * (1 - e2r) + gi * e2i;
+          const di = gi * (1 - e2r) - gr * e2i;
+          const c = (cz * eps2(na)) / ax.along / (dr * dr + di * di);
+          rows.push({ na, gr, gi, ar: c * (sr * dr + si * di), ai: c * (si * dr - sr * di) });
+        }
+      }
+      const cosT = Float64Array.from({ length: ax.nAlong * nT }, (_, k) => Math.cos((Math.floor(k / nT) * Math.PI * (k % nT)) / (nT - 1)));
+      const tr = new Float64Array(ax.nAlong);
+      const ti = new Float64Array(ax.nAlong);
+      for (let i = 0; i < nN; i++) {
+        const pos = (i * L) / (nN - 1);
+        const d = P.atEnd ? L - pos : pos;
+        const far = 2 * L - d;
+        tr.fill(0);
+        ti.fill(0);
+        for (const r of rows) {
+          if (r.gr * d > 14) continue;
+          const e1 = Math.exp(-r.gr * d);
+          const e3 = Math.exp(-r.gr * far);
+          const hr = e1 * Math.cos(r.gi * d) + e3 * Math.cos(r.gi * far);
+          const hi = -e1 * Math.sin(r.gi * d) - e3 * Math.sin(r.gi * far);
+          tr[r.na]! += r.ar * hr - r.ai * hi;
+          ti[r.na]! += r.ar * hi + r.ai * hr;
+        }
+        for (let j = 0; j < nT; j++) {
+          let sr = 0;
+          let si = 0;
+          for (let na = 0; na < ax.nAlong; na++) {
+            const c = cosT[na * nT + j]!;
+            sr += tr[na]! * c;
+            si += ti[na]! * c;
+          }
+          const o = P.axis === 0 ? i * ny + j : j * ny + i;
+          // −4π·jk·s
+          re[o]! += 4 * Math.PI * fac.k * si;
+          im[o]! -= 4 * Math.PI * fac.k * sr;
+        }
+      }
+    });
+  }
 }
 
 function basisCount(length: number, f: number): number {

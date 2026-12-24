@@ -1,18 +1,28 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
-import type { RoomLayout, RoomPlace, RoomPoint } from "@/dsp/roomModes";
+import type { RoomLayout, RoomPlace, RoomPoint, RoomSize } from "@/dsp/roomModes";
 import { OPENING_MIN, wallLength, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
 import { openingName } from "@/views/measure/RoomPlanOpenings";
 import type { T } from "@/views/measure/useMeasureModel";
 
 /** A rajz saját egységei; a böngésző a kerethez méretezi. */
-const VIEW_W = 560;
-const VIEW_H = 384;
+export const VIEW_W = 560;
+export const VIEW_H = 384;
 /** Hely a falak feliratának a szoba körül. */
 const MARGIN_X = 90;
 const MARGIN_Y = 40;
 /** Egy felirat becsült fél szélessége. */
 const LABEL_HALF_W = 46;
+/** A szoba helye a rajzon; `s`: rajzegység méterenként. A térkép is ezzel rajzol. */
+export function planGeometry({ width, depth }: Pick<RoomSize, "width" | "depth">) {
+  const s = Math.min((VIEW_W - 2 * MARGIN_X) / width, (VIEW_H - 2 * MARGIN_Y) / depth);
+  const x0 = (VIEW_W - width * s) / 2;
+  const y0 = (VIEW_H - depth * s) / 2;
+  return { s, x0, y0, x1: x0 + width * s, y1: y0 + depth * s };
+}
+/** Egy rajzegység mérete (px) a megadott keretben: a rajz középen, arányosan fér bele. */
+export const viewScale = (w: number, h: number) => Math.min(w / VIEW_W, h / VIEW_H) || 1;
+
 const STEP_M = 0.05;
 const FINE_STEP_M = 0.01;
 
@@ -66,6 +76,7 @@ export function RoomPlanDrawing({
   onMove,
   onOpening,
   onDragChange,
+  overMap = false,
   t,
 }: {
   layout: RoomLayout;
@@ -73,6 +84,8 @@ export function RoomPlanDrawing({
   onOpening: (index: number, patch: Partial<RoomOpening>) => void;
   onMove: (place: RoomPlace, to: RoomPoint) => void;
   onDragChange: (dragging: boolean) => void;
+  /** Térkép van a rajz alatt: a szoba átlátszó, a jelek és a feliratok világos vagy sötét szegélyt kapnak. */
+  overMap?: boolean;
   t: T;
 }) {
   const lang = useAppStore((s) => s.lang);
@@ -81,15 +94,11 @@ export function RoomPlanDrawing({
   const grab = useRef<Grab | null>(null);
 
   const { width, depth } = layout.room;
-  const s = Math.min((VIEW_W - 2 * MARGIN_X) / width, (VIEW_H - 2 * MARGIN_Y) / depth);
-  const x0 = (VIEW_W - width * s) / 2;
-  const y0 = (VIEW_H - depth * s) / 2;
-  const x1 = x0 + width * s;
-  const y1 = y0 + depth * s;
+  const { s, x0, y0, x1, y1 } = planGeometry(layout.room);
 
   const toRoom = (e: PointerEvent): { x: number; y: number } => {
     const box = svgRef.current!.getBoundingClientRect();
-    const k = Math.min(box.width / VIEW_W, box.height / VIEW_H) || 1;
+    const k = viewScale(box.width, box.height);
     const vx = (e.clientX - box.left - (box.width - VIEW_W * k) / 2) / k;
     const vy = (e.clientY - box.top - (box.height - VIEW_H * k) / 2) / k;
     return { x: (vx - x0) / s, y: (vy - y0) / s };
@@ -173,17 +182,21 @@ export function RoomPlanDrawing({
   const toListener = (p: RoomPoint) =>
     Math.round((Math.atan2(layout.listener.y - p.y, layout.listener.x - p.x) * 180) / Math.PI - 90);
 
+  const halo = overMap
+    ? ({ stroke: "var(--surface-1)", strokeWidth: 4, strokeLinejoin: "round", paintOrder: "stroke" } as const)
+    : {};
+
   return (
     <svg
       ref={svgRef}
       viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
       direction="ltr"
-      className="block w-full h-[384px] touch-none select-none"
+      className="relative block w-full h-[384px] touch-none select-none"
       role="group"
       aria-label={t("roomplan.drawing")}
       data-testid="room-plan-drawing"
     >
-      <rect x={x0} y={y0} width={width * s} height={depth * s} fill="var(--surface-1)" />
+      <rect x={x0} y={y0} width={width * s} height={depth * s} fill={overMap ? "none" : "var(--surface-1)"} />
       {(["left", "right", "front", "back"] as const).map((wall) => (
         <path
           key={wall}
@@ -202,7 +215,7 @@ export function RoomPlanDrawing({
         <text x={VIEW_W / 2} y={y1 + 19} textAnchor="middle">{t("roomplan.wallBack")}</text>
         <text x={x0 - 10} y={VIEW_H / 2} textAnchor="end">{t("roomplan.wallLeft")}</text>
         <text x={x1 + 10} y={VIEW_H / 2}>{t("roomplan.wallRight")}</text>
-        <text x={VIEW_W / 2 + 6} y={y1 - 8}>{t("roomplan.midline")}</text>
+        <text x={VIEW_W / 2 + 6} y={y1 - 8} {...(overMap ? { ...halo, fill: "var(--ink)" } : {})}>{t("roomplan.midline")}</text>
       </g>
       {openings.map((o, i) => {
         const side = isSideWall(o.wall);
@@ -290,11 +303,13 @@ export function RoomPlanDrawing({
             data-testid={`room-plan-${place}`}
           >
             <circle r={22} fill="transparent" strokeWidth={3} className="group-focus-visible:stroke-(--focus)" />
+            {overMap && place === "listener" && <circle r={15} fill="var(--surface-1)" />}
             {place === "listener" ? (
               <circle r={11} fill="var(--accent)" stroke="var(--accent-text)" strokeWidth={2} />
             ) : (
               // Hangfal: a szélesebb, kiemelt oldala az eleje, ez néz a hallgató felé
               <g transform={`rotate(${toListener(p)})`} data-testid={`room-plan-${place}-body`}>
+                {overMap && <path d="M-8 -10H8L13 9H-13Z" stroke="var(--surface-1)" strokeWidth={8} strokeLinejoin="round" />}
                 <path d="M-8 -10H8L13 7H-13Z" fill="var(--ink)" />
                 <path d="M-13 9H13" stroke="var(--ink)" strokeWidth={3} strokeLinecap="round" />
               </g>
