@@ -7,7 +7,7 @@ order: 3
 platforms: [linux, pi, windows, macos]
 keywords: [correction, target curve, bass, treble, headroom, A/B]
 phrases: [too much or too little correction, settings of room correction, how much bass to keep]
-related: [elso-szobameres, ellenorzo-meres, profil-mentese, preamp-tulvezerles]
+related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, profil-mentese, preamp-tulvezerles]
 checked: 8362dfa
 ---
 

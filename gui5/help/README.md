@@ -14,4 +14,5 @@ lehet benne, mert a cikk a programmal együtt nyilvános.
 szövege. A program a kulcsból írja ki, a felület nyelvén. Ha egy feliratot átneveznek, a `tests/sugo-cikkek.test.tsx`
 elbukik, és megnevezi a javítandó cikket. A `ph.` kulcsok a telefonos alkalmazás feliratai, ezeket a teszt nem ellenőrzi.
 
-A nézetek és a cikkek összerendelése: `src/help/topics.ts`. A kereső kérdéslistája: `tests/sugo-kereso.test.ts`.
+A nézetek és a cikkek összerendelése: `src/help/topics.ts`; a cikkből nyíló hely: `src/help/places.ts`; a hibakereső cikkek
+élő sorai: `src/help/liveStatus.ts`. A kereső kérdéslistája: `tests/sugo-kereso.test.ts`.

@@ -7,6 +7,14 @@ import { normalize, searchHelp, typoDistance } from "@/help/search";
 type Case = [question: string, expected: string, alsoGood?: string];
 
 const HU: Case[] = [
+  ["mit jelent az átlagos eltérés", "eredmeny-oldal"],
+  ["mi az a számított görbe", "eredmeny-oldal", "varhato-gorbe"],
+  ["hova tegyem a hangfalakat", "szobarajz"],
+  ["sarokba tett hangfal", "szobarajz"],
+  ["nyitott átjáró van a falon", "szobarajz"],
+  ["gyorsan váltanék hangfal és fejhallgató között", "celgorbe-profil"],
+  ["ennek a profilnak nincs célja", "celgorbe-profil"],
+  ["mit jelent a várható felirat a grafikonon", "varhato-gorbe"],
   ["halk a zene", "preamp-tulvezerles"],
   ["nem szól a füles", "nem-szol-semmi"],
   ["búg a mikrofon", "brumm-zaj"],
@@ -63,6 +71,11 @@ const HU: Case[] = [
 ];
 
 const EN: Case[] = [
+  ["what does average deviation mean", "eredmeny-oldal"],
+  ["where should I put my speakers", "szobarajz"],
+  ["speaker in the corner", "szobarajz"],
+  ["switch between speakers and headphones", "celgorbe-profil"],
+  ["what does expected mean on the graph", "varhato-gorbe"],
   ["the music is too quiet", "preamp-tulvezerles"],
   ["my headphones have no sound", "nem-szol-semmi"],
   ["microphone hum", "brumm-zaj"],

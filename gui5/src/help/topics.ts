@@ -11,6 +11,9 @@ type ToolTopic =
   | "autoeq"
   | "room"
   | "measure"
+  | "result"
+  | "roomplan"
+  | "target"
   | "microphone"
   | "compare"
   | "remote"
@@ -55,6 +58,9 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "tool.autoeq": "kesz-profil-fejhallgatohoz",
   "tool.room": "elso-szobameres",
   "tool.measure": "gorbek-olvasasa",
+  "tool.result": "eredmeny-oldal",
+  "tool.roomplan": "szobarajz",
+  "tool.target": "celgorbe-profil",
   "tool.microphone": "melyik-mikrofon",
   "tool.compare": "fejhallgatok-osszevetese",
   "tool.remote": "vezerles-telefonrol",

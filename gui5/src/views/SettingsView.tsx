@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Disc3, Settings2, Sliders, Speaker, Waves } from "lucide-react";
 import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
@@ -10,6 +10,7 @@ import { GeneralTab } from "./settings/GeneralTab";
 import { OutputTab } from "./settings/OutputTab";
 import { PlayerTab } from "./settings/PlayerTab";
 import { RateTab } from "./settings/RateTab";
+import { useSettingsTabRequest } from "./settings/settingsTabRequest";
 
 export type SettingsTabId = "device" | "output" | "player" | "rate" | "general";
 
@@ -62,6 +63,14 @@ function SettingsWorkspace() {
       // Figyelmen kívül hagyható
     }
   };
+
+  // A Súgóból kért fül (egyszer, utána a kérés törlődik)
+  const requested = useSettingsTabRequest((s) => s.tab);
+  useEffect(() => {
+    if (!requested) return;
+    selectTab(requested);
+    useSettingsTabRequest.setState({ tab: null });
+  }, [requested]);
 
   // F-071 / F-019: nyílbillentyűs fülváltás (ArrowLeft / ArrowRight / Home / End)
   const onTabKeyDown = (e: React.KeyboardEvent, idx: number) => {

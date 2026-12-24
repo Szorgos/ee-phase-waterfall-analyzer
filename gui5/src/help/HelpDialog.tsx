@@ -1,13 +1,17 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { ArrowLeft, Check, Copy, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, Search, X } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { AI_MAX_ARTICLES, buildAiText, currentHelpState, currentPrivateNames } from "./aiCopy";
 import { HELP_GROUPS, helpArticle, helpArticles, helpLangOf, makeLabelOf, type HelpArticle, type HelpGroup } from "./articles";
 import { closeHelp, useHelpStore } from "./helpStore";
+import { liveHelpLines } from "./liveStatus";
 import type { Block, Inline, LabelOf } from "./markdown";
+import { goToPlace, helpPlace, placeLabel } from "./places";
 import { searchHelp } from "./search";
 import "./help.css";
 
@@ -102,6 +106,58 @@ function Blocks({ blocks, labelOf }: { blocks: readonly Block[]; labelOf: LabelO
   });
 }
 
+/** Élő sorok a hibakereső cikk tetején; ha nincs biztosan tudható mondanivaló, semmi. */
+function LiveStatus({ articleId, t }: { articleId: string; t: T }) {
+  const lang = useAppStore((s) => s.lang);
+  const phase = useAppStore((s) => s.connectionPhase);
+  const remoteTarget = useAppStore((s) => s.activeTargetId !== "local");
+  const bypass = useAppStore((s) => s.masterBypass === true);
+  const status = useSystemStore((s) => s.lastStatus);
+  const streaming = useStreamerStore((s) => isStreaming(s.target));
+  const currentSink = useDspStore((s) => s.currentSink);
+  const sinks = useDspStore((s) => s.outputSinks);
+  const liveMs = useDspStore((s) => s.quality?.live.ms);
+  const lines = liveHelpLines(articleId, {
+    phase,
+    remoteTarget,
+    status,
+    streaming,
+    bypass,
+    currentSink,
+    sinks,
+    // Windowson, a rendszer keverőjén át a késés nem ismert
+    liveMs: status?.path?.mixer === true ? null : liveMs,
+  });
+  if (lines.length === 0) return null;
+  return (
+    <section className="aq-help-now" lang={lang} dir="auto" aria-label={t("help.now.title")} data-testid="help-now">
+      <h3>{t("help.now.title")}</h3>
+      <ul>
+        {lines.map((l) => (
+          <li key={l.key}>{t(l.key, l.vars)}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** „Megnyitás: Hangzás › Crossfeed”: a cikkből a helyre visz; csak ott látszik, ahol a hely egyértelmű és most elérhető. */
+function PlaceButton({ articleId, t }: { articleId: string; t: T }) {
+  const lang = useAppStore((s) => s.lang);
+  const connected = useAppStore((s) => s.connectionPhase === "connected");
+  const caps = useDspStore((s) => s.caps);
+  const hasMultiout = useDspStore((s) => s.caps.includes("multiout") || Boolean(s.multiout));
+  const hasQuality = useDspStore((s) => s.quality !== null);
+  const place = helpPlace(articleId, { connected, caps, hasMultiout, hasQuality });
+  if (!place) return null;
+  return (
+    <button type="button" className="aq-btn aq-help-open" lang={lang} dir="auto" onClick={() => goToPlace(place)} data-testid="help-open-place">
+      <ArrowRight size={13} className="rtl:rotate-180" aria-hidden="true" />
+      <span>{t("help.open", { place: placeLabel(place, lang) })}</span>
+    </button>
+  );
+}
+
 function ArticleView({ article, t, onOpen }: { article: HelpArticle; t: T; onOpen: (id: string) => void }) {
   const lang = useAppStore((s) => s.lang);
   const labelOf = useMemo(() => makeLabelOf((k) => translate(lang, k)), [lang]);
@@ -110,6 +166,8 @@ function ArticleView({ article, t, onOpen }: { article: HelpArticle; t: T; onOpe
   return (
     <article className="aq-help-article" lang={contentLang} dir="ltr" data-testid="help-article" data-article={article.id}>
       <h2>{article.title}</h2>
+      <PlaceButton articleId={article.id} t={t} />
+      <LiveStatus articleId={article.id} t={t} />
       {article.platforms.length < Object.keys(PLATFORM_NAMES).length && (
         <p className="aq-help-note" lang={lang}>
           {t("help.platforms", { list: article.platforms.map((p) => PLATFORM_NAMES[p] ?? p).join(", ") })}

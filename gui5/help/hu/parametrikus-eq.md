@@ -49,8 +49,9 @@ a csillogás. (A Hz a hang magassága: a kis szám mély, a nagy szám magas.) E
 - **Halkabb lett a zene.** Ez szándékos. Ha a kiemelés torzítást okozna, a program lejjebb veszi az alaphangerőt.
 - **Félsz, hogy elrontod a profilt.** Ha letöltött vagy importált profilt módosítasz, a program új, „– egyedi” végű profilt
   készít. A saját profilodba viszont magától beleírja a változást. Kísérletezés előtt mentsd új néven.
-- **Csak az egyik oldalon szól a változás.** Bekapcsoltad a [Külön B / J](ui:eq.splitBtn) lehetőséget. Ilyenkor a bal és a
-  jobb oldalnak saját sávjai vannak. Az [Összekapcsolás](ui:eq.mergeBtn) gomb a bal oldal sávjait teszi mindkettőre.
+- **Csak az egyik oldalon szól a változás.** A [További beállítások](ui:eq.moreMenu) menüben bekapcsoltad a [Külön B / J](ui:eq.splitBtn)
+  lehetőséget. Ilyenkor a bal és a
+  jobb oldalnak saját sávjai vannak. Az [Összekapcsolás…](ui:eq.mergeBtnDots) gomb a bal oldal sávjait teszi mindkettőre.
 
 ## Korlátok
 - Legfeljebb 32 sáv lehet.

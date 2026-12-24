@@ -242,6 +242,27 @@ textarea.aq-text-input.aq-help-ai-preview {
   }
 }
 
+.aq-help-article .aq-help-open {
+  max-width: 100%;
+  margin: 0 0 12px;
+}
+
+.aq-help-now {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: var(--stroke) solid var(--border-strong);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-2);
+}
+
+.aq-help-article .aq-help-now h3 {
+  margin: 0 0 4px;
+}
+
+.aq-help-article .aq-help-now ul {
+  margin: 0;
+}
+
 .aq-help-article table {
   width: 100%;
   margin: 4px 0 10px;

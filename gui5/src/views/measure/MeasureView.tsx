@@ -1,8 +1,17 @@
 import { HelpLink } from "@/help/HelpLink";
+import type { HelpTopic } from "@/help/topics";
 import type { ViewSlots } from "@/types/layout";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { MeasureStage } from "@/views/measure/MeasureStage";
+import { useMeasureStore, type MeasurePage } from "@/views/measure/measureStore";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
+
+const PAGE_TOPIC = { result: "tool.result", analysis: "tool.measure", plan: "tool.roomplan" } as const satisfies Record<MeasurePage, HelpTopic>;
+
+/** Az éppen nyitott oldalhoz illő súgócikk. */
+function PageHelp() {
+  return <HelpLink topic={PAGE_TOPIC[useMeasureStore((s) => s.page)]} />;
+}
 
 /**
  * F3: Eszközök › Mérés (terv: `_eszkozok/terv-meres-felulet-2026-12-09.md`). Eszköztár (nézetválasztó, „Új mérés…”),
@@ -16,7 +25,7 @@ export function buildMeasureViewSlots(): ViewSlots {
       <>
         <MeasureInspector />
         <HelpLink topic="tool.room" />
-        <HelpLink topic="tool.measure" />
+        <PageHelp />
       </>
     ),
   };

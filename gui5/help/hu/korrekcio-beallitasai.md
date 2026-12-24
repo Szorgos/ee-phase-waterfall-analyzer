@@ -7,7 +7,7 @@ order: 3
 platforms: [linux, pi, windows, macos]
 keywords: [korrekció, célgörbe, mélyek, magasak, hangerő-tartalék, A/B]
 phrases: [túl sok vagy túl kevés a javítás, milyen legyen a szobakorrekció, mennyi basszus maradjon]
-related: [elso-szobameres, ellenorzo-meres, profil-mentese, preamp-tulvezerles]
+related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, profil-mentese, preamp-tulvezerles]
 checked: 8362dfa
 ---
 

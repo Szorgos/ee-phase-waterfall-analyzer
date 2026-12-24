@@ -51,7 +51,7 @@ describe("Súgó ablak", () => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-  it("a „…” menü Súgó pontja motor nélkül is megnyitja, a tartalomjegyzékben mind a 61 cikk ott van", async () => {
+  it("a „…” menü Súgó pontja motor nélkül is megnyitja, a tartalomjegyzékben mind a 65 cikk ott van", async () => {
     act(() => root.render(<><TopRightControls /><HelpDialog /></>));
     await click(q("btn-top-more"));
     const item = q("btn-open-help");
@@ -59,7 +59,7 @@ describe("Súgó ablak", () => {
     await click(item);
     expect(q("dialog-help")).not.toBeNull();
     expect(q("help-welcome")).not.toBeNull();
-    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(61);
+    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(65);
   });
 
   it("a nézetbeli hivatkozás feliratos, és egy kattintással a témához illő cikket nyitja", async () => {

@@ -50,8 +50,8 @@ the sparkle. (Hz tells you how high a sound is: small numbers are low, large num
 - **You are afraid of ruining the profile.** If you change a downloaded or imported profile, the program makes a new one whose
   name ends in “– custom”. In your own profile, however, it saves the change automatically. Save under a new name before you
   experiment.
-- **Only one side changes.** You have turned on [Split L / R](ui:eq.splitBtn), so the left and right sides have their own
-  bands. The [Link / Merge](ui:eq.mergeBtn) button applies the left side's bands to both.
+- **Only one side changes.** You have turned on [Split L / R](ui:eq.splitBtn) in the [More settings](ui:eq.moreMenu) menu, so the left and right sides have their own
+  bands. The [Link…](ui:eq.mergeBtnDots) button applies the left side's bands to both.
 
 ## Limits
 - You can have up to 32 bands.
