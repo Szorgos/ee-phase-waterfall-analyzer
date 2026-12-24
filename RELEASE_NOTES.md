@@ -15,6 +15,7 @@ Ez a kiadás új kinézetet ad a programnak, és képeken is megmutatja, mi tör
 - **Egységes felület:** minden nézet kerek kártyákból áll, egyforma térközökkel. A felső sáv szöveges füleket kapott, a lejátszósáv pedig egy sorba rendeződött. A keskeny ablakhoz is igazodik.
 - **Most szól:** a borító, a cím és az előadó került előtérbe. A borító színe finoman megjelenik a háttérben. A jelút és a hangfeldolgozás kapcsolói egy kinyitható sávban vannak, és itt is válthatsz a „Feldolgozott” és az „Eredeti” között.
 - **Zenetár:** az albumok fala mellett rögtön látszik a megnyitott album. Kereshetsz a betöltött albumok között, és rács vagy lista nézetet választhatsz. A Mappák, a Listák, a Sor és a Rádió is ugyanezt a rendet követi.
+- **Villámgyors hosszú listák:** egy 10 000 számos lejátszási sor megnyitása a saját mérésünkben az 5.3.0-ban több mint 3 másodpercig tartott, most kevesebb mint 0,1 másodpercig, vagyis nagyjából ötvenszer gyorsabb. A program csak a látható sorokat rajzolja ki. Más gépen más érték jöhet ki.
 - **Eszközök:** elöl a szobamérés áll a legutóbbi mérés kis képével, mellette a mentett profiljaid listája keresővel.
 - **Beállítások:** öt csoport, mindegyik alatt a mostani állapottal. A gyakori beállítások elöl vannak, a ritkábbak a „További beállítások” alatt nyílnak ki, és kereshetsz is köztük.
 
