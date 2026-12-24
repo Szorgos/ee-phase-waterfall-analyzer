@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { MeasureChart, type ChartState } from "@/components/chart/MeasureChart";
+import { MeasureChart, type ChartLayers, type ChartState } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { NumberField } from "@/components/NumberField";
 import { Card } from "@/components/ui/Card";
@@ -17,9 +17,11 @@ import {
   type RoomPoint,
   type RoomSize,
 } from "@/dsp/roomModes";
+import { FIELD_F_MAX, snapToExtremum } from "@/dsp/roomField";
 import { unmirroredOpenings, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
 import { PLACE_LABEL_KEY, RoomPlanDrawing } from "@/views/measure/RoomPlanDrawing";
+import { RoomFieldStage, RoomMapPanel, RoomMapSwitch, useMapPlaying, useRoomField } from "@/views/measure/RoomPlanMap";
 import { RoomPlanOpenings } from "@/views/measure/RoomPlanOpenings";
 import { CORNER_DISTANCE, planLayout, planOpenings, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
 import { useT, type T } from "@/views/measure/useMeasureModel";
@@ -131,7 +133,9 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
   const channel = useRoomPlanStore((s) => s.channel);
   const dragging = useRoomPlanStore((s) => s.dragging);
   const wishes = useRoomPlanStore((s) => s.openings);
-  const { setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners } =
+  const map = useRoomPlanStore((s) => s.map);
+  const mapFreq = useRoomPlanStore((s) => s.mapFreq);
+  const { setMap, setMapFreq, setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners } =
     useRoomPlanStore.getState();
 
   // Ha a nézet húzás közben tűnik el, ne maradjon húzás (és mentés nélküli) állapotban.
@@ -141,6 +145,8 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
   const openings = useMemo(() => planOpenings({ room, openings: wishes }), [room, wishes]);
   const draft = dragging && (openings.length > 0 || room.width * room.depth * room.height > DRAFT_DRAG_VOLUME);
   const { result, busy } = useRoomCurves(layout, openings, t60, draft);
+  const field = useRoomField(layout, openings, t60, channel, mapFreq, map !== "off");
+  const [playing, setPlaying] = useMapPlaying();
   const lines = symmetryLines(layout, openings, t, lang);
 
   const m = measured?.[channel];
@@ -177,6 +183,34 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
     };
   }
 
+  // A térkép hangja a görbén: függőleges vonal felirattal; a görbére kattintva választható.
+  const layers = useMemo<ChartLayers | undefined>(() => {
+    if (map === "off") return undefined;
+    const label = t("roomplan.mapMark", { f: mapFreq.toLocaleString(lang) });
+    return {
+      under: (ctx, g) => {
+        const x = g.xOf(mapFreq);
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = ctx.fillStyle = g.colors.strong;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, g.plot.t);
+        ctx.lineTo(x, g.plot.t + g.plot.h);
+        ctx.stroke();
+        const right = x + 6 + ctx.measureText(label).width < g.plot.l + g.plot.w;
+        ctx.textAlign = right ? "left" : "right";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(label, right ? x + 6 : x - 6, g.plot.t + g.plot.h - 6);
+        ctx.restore();
+      },
+    };
+  }, [map, mapFreq, lang, t]);
+  const pick = (f: number) => {
+    if (map === "off" || !result.ok || f > FIELD_F_MAX) return;
+    setMapFreq(snapToExtremum(result.curves.freqs, result.curves[channel], f));
+  };
+
   const placeName = (place: RoomPlace) => t(PLACE_LABEL_KEY[place]);
 
   return (
@@ -188,14 +222,32 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
         </div>
         <div className="flex flex-wrap gap-4">
           <div className="flex-[1_1_380px] min-w-0 self-start rounded-(--r-ctl) bg-surface-0">
-            <RoomPlanDrawing
-              layout={layout}
-              openings={openings}
-              onMove={movePlace}
-              onOpening={updateOpening}
-              onDragChange={setDragging}
-              t={t}
-            />
+            <RoomMapSwitch mode={map} onMode={setMap} t={t} />
+            <RoomFieldStage view={field} mode={map} layout={layout} playing={playing}>
+              <RoomPlanDrawing
+                layout={layout}
+                openings={openings}
+                onMove={movePlace}
+                onOpening={updateOpening}
+                onDragChange={setDragging}
+                overMap={field !== null}
+                t={t}
+              />
+            </RoomFieldStage>
+            {map !== "off" && (
+              <RoomMapPanel
+                view={field}
+                mode={map}
+                layout={layout}
+                freq={mapFreq}
+                onFreq={setMapFreq}
+                playing={playing}
+                onPlaying={setPlaying}
+                blocked={state.kind === "blocked" ? state.text : null}
+                dragging={dragging}
+                t={t}
+              />
+            )}
             <p className="m-0 px-3 pb-2.5 text-center text-[12px] text-ink-muted">{t("roomplan.facingNote")}</p>
           </div>
           <div className="flex-[1_1_360px] min-w-0 flex flex-col gap-3">
@@ -351,6 +403,8 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
           yAxis={yAxis}
           series={series}
           state={state}
+          layers={layers}
+          onPick={pick}
           heightClass="h-[280px]"
           exportName="aqulify-room-plan"
           exportNote={t("roomplan.notMeasured")}

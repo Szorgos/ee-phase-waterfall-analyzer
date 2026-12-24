@@ -1,30 +1,22 @@
 /**
- * A nyílásos szobarajz-görbe futtatója: Web Workerben, ha az elindul, különben a fő szálon (ugyanaz a minta, mint a
+ * A szobarajz nyílásos görbéjének, illetve hullámtérképének futtatója (mindkettőhöz saját példány): Web Workerben, ha az elindul, különben a fő szálon (ugyanaz a minta, mint a
  * `hpFitRunner.ts`-ben, ugyanazon okból). Egyszerre egy számítás fut, és csak a legutóbbi kérés várakozik: húzás közben
  * a közbenső helyzetek kimaradnak, így a görbe nem marad le.
  */
-import type { RoomLayout } from "@/dsp/roomModes";
-import { computeRoomCurves, type RoomCurvesResult, type RoomOpening } from "@/dsp/roomOpening";
+import { solveRoomJob, type RoomCurvesJob, type RoomJob, type RoomJobResult } from "@/dsp/roomJobs";
 import RoomCurvesWorker from "@/dsp/roomCurves.worker.ts?worker&inline";
 
-export interface RoomCurvesJob {
-  layout: RoomLayout;
-  openings: readonly RoomOpening[];
-  t60: number;
-  draft: boolean;
-}
-
-type Done = (result: RoomCurvesResult) => void;
+type Done<J extends RoomJob> = (result: RoomJobResult<J>) => void;
 
 /** A legnagyobb engedett nyílás a mért gépen kb. 3 s; ennél jóval tovább csak egy be nem induló Worker tart. */
 export const ROOM_WORKER_TIMEOUT_MS = 30000;
 
-export class RoomCurvesRunner {
+export class RoomCurvesRunner<J extends RoomJob = RoomCurvesJob> {
   private worker: Worker | null = null;
   private workerFailed = false;
   private seq = 0;
-  private running: { id: number; job: RoomCurvesJob; done: Done; timer: ReturnType<typeof setTimeout> } | null = null;
-  private waiting: { job: RoomCurvesJob; done: Done } | null = null;
+  private running: { id: number; job: J; done: Done<J>; timer: ReturnType<typeof setTimeout> } | null = null;
+  private waiting: { job: J; done: Done<J> } | null = null;
 
   private ensureWorker(): Worker | null {
     if (this.workerFailed) return null;
@@ -32,7 +24,7 @@ export class RoomCurvesRunner {
     try {
       if (typeof Worker === "undefined") throw new Error("no Worker");
       const w = new RoomCurvesWorker();
-      w.onmessage = (ev: MessageEvent<{ id: number; result: RoomCurvesResult }>) => this.finish(ev.data.id, ev.data.result);
+      w.onmessage = (ev: MessageEvent<{ id: number; result: RoomJobResult<J> }>) => this.finish(ev.data.id, ev.data.result);
       w.onerror = () => this.failWorker();
       w.onmessageerror = () => this.failWorker();
       this.worker = w;
@@ -53,12 +45,12 @@ export class RoomCurvesRunner {
     this.onMain(r.id, r.job);
   }
 
-  private onMain(id: number, job: RoomCurvesJob): void {
+  private onMain(id: number, job: J): void {
     // Egy makrofeladattal később, hogy a felület előbb kirajzolhassa a mozgatott jelet.
-    setTimeout(() => this.finish(id, computeRoomCurves(job.layout, job.openings, job.t60, job.draft)), 0);
+    setTimeout(() => this.finish(id, solveRoomJob(job)), 0);
   }
 
-  private finish(id: number, result: RoomCurvesResult): void {
+  private finish(id: number, result: RoomJobResult<J>): void {
     const r = this.running;
     if (!r || r.id !== id) return;
     clearTimeout(r.timer);
@@ -70,7 +62,7 @@ export class RoomCurvesRunner {
   }
 
   /** A `done` csak akkor hívódik meg, ha a kérést nem előzte meg újabb, még a sorra kerülése előtt. */
-  run(job: RoomCurvesJob, done: Done): void {
+  run(job: J, done: Done<J>): void {
     if (this.running) {
       this.waiting = { job, done };
       return;

@@ -433,6 +433,7 @@ export function MeasureChart({
   painter,
   cursor: cursorProp,
   onCursorChange,
+  onPick,
   legend = true,
   exportName,
   exportNote,
@@ -459,6 +460,8 @@ export function MeasureChart({
   /** Közös kurzor több grafikon között (pl. FDW amplitúdó + fázis); ha nincs, saját. */
   cursor?: number | null;
   onCursorChange?: (x: number) => void;
+  /** A felhasználó kiválasztott egy X értéket: kattintás, koppintás vagy Enter (a puszta kurzormozgás nem az). */
+  onPick?: (x: number) => void;
   legend?: boolean;
   /** A szövegexport és a kép fájlneve kiterjesztés nélkül; ha nincs, nincs Export és Kép gomb. */
   exportName?: string;
@@ -978,6 +981,7 @@ export function MeasureChart({
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
     if (pointersRef.current.size === 0) {
+      if (draggingRef.current && e.type === "pointerup" && cursor !== null) onPick?.(cursor);
       draggingRef.current = false;
       preTouchCursorRef.current = null;
     }
@@ -999,7 +1003,11 @@ export function MeasureChart({
     }
     lockSeriesRef.current = null;
     setLocked(!locked);
-    if (L && wrap) setCursor(L.invX(e.clientX - chartInnerBox(wrap).left));
+    if (L && wrap) {
+      const x = L.invX(e.clientX - chartInnerBox(wrap).left);
+      setCursor(x);
+      onPick?.(x);
+    }
   };
   const onPointerLeave = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") setHover(false);
@@ -1022,6 +1030,11 @@ export function MeasureChart({
           : Math.max(domain[0], cursor - (viewDomain[1] - viewDomain[0]) / (e.shiftKey ? 20 : 200));
     } else if (e.key === "Home") next = viewDomain[0];
     else if (e.key === "End") next = viewDomain[1];
+    else if (e.key === "Enter" && onPick) {
+      e.preventDefault();
+      onPick(cursor);
+      return;
+    }
     else if (e.key === "Escape" && locked) {
       setLocked(false);
       e.preventDefault();

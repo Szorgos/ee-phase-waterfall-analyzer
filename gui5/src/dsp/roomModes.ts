@@ -107,10 +107,16 @@ function sizeIssues(room: RoomSize): RoomIssue[] {
   }));
 }
 
+/** A szoba méretének és a lecsengési időnek a hibái. */
+export function validateSize(room: RoomSize, t60: number): RoomIssue[] {
+  const issues = sizeIssues(room);
+  if (!inRange(t60, ROOM_LIMITS.t60)) issues.push({ code: "t60", ...ROOM_LIMITS.t60 });
+  return issues;
+}
+
 /** A bemenet hibái; üres lista = számolható. Hibás méretnél a helyeket nem vizsgálja, mert nincs mihez mérni. */
 export function validateLayout(layout: RoomLayout, t60: number = DEFAULT_T60): RoomIssue[] {
-  const issues = sizeIssues(layout.room);
-  if (!inRange(t60, ROOM_LIMITS.t60)) issues.push({ code: "t60", ...ROOM_LIMITS.t60 });
+  const issues = validateSize(layout.room, t60);
   if (issues.some((i) => i.code === "size")) return issues;
 
   for (const place of ["left", "right", "listener"] as const) {
@@ -192,10 +198,16 @@ const NEAR_HZ = 1.5 * BASS_F_MAX;
  * (a csillapításuk itt elhanyagolható). A felső felükben a súlyuk fokozatosan nullára csökken, hogy a sor levágása
  * ne hullámozzon.
  */
-const FAR_HZ = 1500;
+export const FAR_HZ = 1500;
 const FAR_TERMS = 8;
 const DRAFT_FAR_HZ = 900;
 const DRAFT_GRID_STEP = 4;
+
+/** A távoli módusok súlya: `farHz` felétől fokozatosan nullára csökken. */
+export function farTaper(f: number, farHz: number): number {
+  const from = farHz / 2;
+  return f > from ? Math.cos(((Math.PI / 2) * (f - from)) / (farHz - from)) ** 2 : 1;
+}
 
 /** cos(n·π·u) az n = 0…count−1 sorszámokra. */
 function cosines(u: number, count: number): Float64Array {
@@ -220,7 +232,6 @@ export function rigidResponse(layout: RoomLayout, t60: number, draft: boolean): 
   const delta = (3 * Math.LN10) / t60;
   const grid = draft ? GRID.filter((_, i) => i % DRAFT_GRID_STEP === 0 || i === GRID_POINTS - 1) : GRID;
   const farHz = draft ? DRAFT_FAR_HZ : FAR_HZ;
-  const taperHz = farHz / 2;
   const w2 = grid.map((f) => (2 * Math.PI * f) ** 2);
   const damp = grid.map((f) => 2 * delta * 2 * Math.PI * f);
   const damp2 = damp.map((d) => d * d);
@@ -278,9 +289,7 @@ export function rigidResponse(layout: RoomLayout, t60: number, draft: boolean): 
             rIm[k]! += r * im;
           }
         } else {
-          const f = Math.sqrt(wn2) / (2 * Math.PI);
-          let term = 1 / wn2;
-          if (f > taperHz) term *= Math.cos(((Math.PI / 2) * (f - taperHz)) / (farHz - taperHz)) ** 2;
+          let term = farTaper(Math.sqrt(wn2) / (2 * Math.PI), farHz) / wn2;
           for (let k = 0; k < FAR_TERMS; k++) {
             farL[k]! += l * term;
             farR[k]! += r * term;
