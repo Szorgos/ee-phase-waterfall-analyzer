@@ -22,11 +22,13 @@ Sima listát alkalmakhoz, például vacsorához. Okos listát nagy gyűjteményh
 
 ## Sima lista
 1. Nyisd meg a [Zenetár](ui:view.library) lapot, azon a [Listák](ui:lib.lists) fület.
-2. Nyomd meg az [Új lista](ui:lib.newList) gombot, és adj neki nevet.
+2. Alul nyomd meg az [Új lista](ui:lib.newList) gombot, és adj neki nevet.
 3. Egy albumnál válaszd a [Listához adás...](ui:lib.addToList) pontot, és válaszd ki a listát.
+4. Kattints a listára: jobbra megnyílik. Ha az egérrel egy számra mutatsz (vagy billentyűzettel rálépsz), megjelenik a
+   [Feljebb](ui:lib.moveUp), a [Lejjebb](ui:lib.moveDown) és a [Törlés a listából](ui:lib.removeFromList) gomb.
 
 ## Okos lista
-1. Nyomd meg az [Új okos lista](ui:lib.newSmart) gombot, és adj neki nevet.
+1. Alul nyomd meg az [Új okos lista](ui:lib.newSmart) gombot, és adj neki nevet.
 2. A [+ Feltétel](ui:lib.addCondition) gombbal adj hozzá szabályt. Választhatsz például előadót, műfajt, évet vagy
    lejátszásszámot.
 3. Döntsd el, hogy a feltételek közül [mind teljesüljön](ui:lib.matchAll), vagy [bármelyik teljesüljön](ui:lib.matchAny).

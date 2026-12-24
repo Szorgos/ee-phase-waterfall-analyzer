@@ -189,6 +189,31 @@
   }
  },
  "Zenetár – lejátszási lista részletei": {
+  "btn-playlist-new": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a polc a megnyitott lista mellett is látszik (külön terület: Lejátszási lista – új lista ablak)"
+  },
+  "btn-playlist-new-smart": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:My List2 szám": {
+   "fajta": "gomb",
+   "uzenet": "playlist_get"
+  },
+  "button[button]:Recently added2 szám": {
+   "fajta": "gomb",
+   "uzenet": "playlist_get"
+  },
+  "button[button]:Továbbiak": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#1": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
   "btn-playlist-back": {
    "fajta": "gomb",
    "uzenet": null
@@ -295,40 +320,15 @@
   }
  },
  "Zenetár – rádió": {
-  "btn-radio-add": {
-   "fajta": "gomb",
-   "uzenet": null
-  },
-  "btn-radio-stop": {
-   "fajta": "gomb",
-   "uzenet": "radio_stop"
-  },
-  "btn-radio-catalog-toggle": {
-   "fajta": "gomb",
-   "uzenet": null
-  },
   "radio-play-r1": {
    "fajta": "gomb",
    "uzenet": "radio_stop",
    "megj": "a szóló állomás gombja leállít (radio_stop)"
   },
-  "button[button]:Feljebb": {
-   "fajta": "kihagy",
+  "button[button]:Továbbiak": {
+   "fajta": "lenyito",
    "uzenet": null,
-   "megj": "az első sor nem mozdítható feljebb (helyesen letiltva)"
-  },
-  "button[button]:Lejjebb": {
-   "fajta": "gomb",
-   "uzenet": "radio_move"
-  },
-  "button[button]:Cím módosítása": {
-   "fajta": "gomb",
-   "uzenet": null
-  },
-  "button[button]:Törlés": {
-   "fajta": "gomb",
-   "uzenet": null,
-   "megj": "megerősítő ablakot nyit (külön terület: Rádió – törlés megerősítése)"
+   "megj": "a menü pontjai külön területen: Rádió – az első állomás menüje"
   },
   "radio-play-r2": {
    "fajta": "gomb",
@@ -336,20 +336,64 @@
    "mezo": "id",
    "ertek": "r2"
   },
-  "button[button]:Feljebb#1": {
+  "button[button]:Továbbiak#1": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a menü pontjai külön területen: Rádió – az utolsó állomás menüje"
+  },
+  "btn-radio-catalog-toggle": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "hozzájárulási ablakot nyit (külön terület: Rádió – katalógus hozzájárulás)"
+  }
+ },
+ "Zenetár – rádió eszköztára": {
+  "btn-radio-add": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a nézet felső sorában áll; az állomás ablakát nyitja (külön terület: Rádió – új állomás ablak)"
+  },
+  "btn-radio-stop": {
+   "fajta": "gomb",
+   "uzenet": "radio_stop"
+  }
+ },
+ "Rádió – az első állomás menüje": {
+  "div:Feljebb": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az első állomás nem mozdítható feljebb (helyesen letiltva)"
+  },
+  "div:Lejjebb": {
    "fajta": "gomb",
    "uzenet": "radio_move"
   },
-  "button[button]:Lejjebb#1": {
+  "div:Cím módosítása": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az állomás ablakát nyitja (külön terület: Rádió – szerkesztés ablak)"
+  },
+  "div:Törlés": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "megerősítő ablakot nyit (külön terület: Rádió – törlés megerősítése)"
+  }
+ },
+ "Rádió – az utolsó állomás menüje": {
+  "div:Feljebb": {
+   "fajta": "gomb",
+   "uzenet": "radio_move"
+  },
+  "div:Lejjebb": {
    "fajta": "kihagy",
    "uzenet": null,
-   "megj": "az utolsó sor nem mozdítható lejjebb (helyesen letiltva)"
+   "megj": "az utolsó állomás nem mozdítható lejjebb (helyesen letiltva)"
   },
-  "button[button]:Cím módosítása#1": {
+  "div:Cím módosítása": {
    "fajta": "gomb",
    "uzenet": null
   },
-  "button[button]:Törlés#1": {
+  "div:Törlés": {
    "fajta": "gomb",
    "uzenet": null
   }

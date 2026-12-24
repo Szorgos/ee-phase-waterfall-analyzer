@@ -22,17 +22,21 @@ Ha van kedvenc adód, amely az interneten is szól.
 ## Lépések
 **Kereséssel (ez az egyszerűbb):**
 1. Nyisd meg a [Zenetár](ui:view.library) lapon a [Rádió](ui:lib.radio) fület.
-2. Nyomd meg az [Állomáskereső bekapcsolása](ui:lib.radioCatalogOn) gombot. Olvasd el a tájékoztatót, és ha elfogadod,
-   nyomd meg a [Bekapcsolom](ui:lib.radioCatalogOk) gombot.
+2. Jobb oldalon nyomd meg az [Állomáskereső bekapcsolása](ui:lib.radioCatalogOn) gombot. Olvasd el a tájékoztatót, és
+   ha elfogadod, nyomd meg a [Bekapcsolom](ui:lib.radioCatalogOk) gombot.
 3. Írd be az állomás nevét vagy egy részét, és indítsd el a keresést.
 4. A találat mellett válaszd a [Felvétel a listába](ui:lib.radioAddThis) gombot.
-5. A listádban nyomd meg az állomás [Lejátszás](ui:lib.radioPlay) gombját.
+5. Az állomás csempéjén nyomd meg a [Lejátszás](ui:lib.radioPlay) gombot.
 
 **Saját címmel:**
 1. Keresd meg a rádió honlapján a hallgatási címet. Általában „Hallgatás” vagy „Stream” néven találod.
-2. Nyomd meg az [Új állomás](ui:lib.radioAdd) gombot, írd be a nevet és a címet, majd [Mentés](ui:lib.save).
+2. Fent nyomd meg az [Új állomás](ui:lib.radioAdd) gombot, írd be a nevet és a címet, majd [Mentés](ui:lib.save).
 
-Kikapcsolni a [Leállítás](ui:lib.radioStop) gombbal lehet.
+Kikapcsolni a fenti [Leállítás](ui:lib.radioStop) gombbal lehet, vagy a szóló állomás csempéjén.
+
+Az állomás csempéjén a [Továbbiak](ui:lib.more) (⋯) menüben rendezheted a sorrendet ([Feljebb](ui:lib.moveUp),
+[Lejjebb](ui:lib.moveDown)), átírhatod a címet ([Cím módosítása](ui:lib.radioEditUrl)), vagy törölheted az állomást
+([Törlés](ui:lib.delete)).
 
 ## Mit hallasz tőle?
 A rádió élő adását. A minőség az adótól függ; gyenge minőségű adásból a program sem tud jót csinálni.
@@ -48,5 +52,5 @@ A rádió élő adását. A minőség az adótól függ; gyenge minőségű adá
 ## Korlátok
 - Előre felvett állomás nincs, a listát te állítod össze.
 - Kereséskor az állomáskatalógus szerverei látják a géped internetcímét és a keresett szöveget. A keresőt bármikor
-  kikapcsolhatod, a felvett állomásaid megmaradnak.
+  kikapcsolhatod ([Kereső kikapcsolása](ui:lib.radioCatalogOff), a kereső alján), a felvett állomásaid megmaradnak.
 - Az adás élő: szünet után onnan folytatódik, ahol az adás éppen tart, vagy legfeljebb kb. 10 másodperccel korábbról.

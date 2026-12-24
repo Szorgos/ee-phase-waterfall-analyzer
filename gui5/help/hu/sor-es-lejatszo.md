@@ -26,9 +26,14 @@ Ha nem egyetlen albumot hallgatsz végig, hanem te döntöd el, mi következzen.
 2. A lejátszósávon a [Lejátszási sor](ui:np.queue) gombbal nyisd meg a sort.
 3. Kattints egy számra, ha oda ugranál.
 4. A [Feljebb](ui:lib.moveUp) és [Lejjebb](ui:lib.moveDown) gombbal rendezd, az [Eltávolítás](ui:lib.remove) gombbal
-   vedd ki.
+   vedd ki. A Zenetár [Sor](ui:lib.queue) részén ezek akkor jelennek meg, amikor az egérrel egy számra mutatsz, vagy
+   billentyűzettel rálépsz.
 5. A [Keverés](ui:np.shuffle) és az ismétlés gombjával választhatsz: ki, az egész sor, vagy ez a szám.
 6. Ha megtartanád: a Zenetár [Sor](ui:lib.queue) részén [Mentés listaként](ui:lib.saveAsList).
+
+A Zenetár [Sor](ui:lib.queue) részén a lista fölött egy szalag mutatja az egész sort. Minden szám egy darab, a hosszabb
+szám szélesebb. Ami már elhangzott, ki van töltve; a most szóló ki van emelve. Ha egy szám hossza nem ismert, a darabja
+csíkozott. Hosszú sornál a darabok összeérnek, és a szalag alatt az áll, hányadik szám szól a hányból.
 
 ## Mit hallasz tőle?
 Ha a számok mintavételi frekvenciája (a másodpercenkénti hangminták száma) azonos, nincs szünet köztük. Ha eltér, rövid

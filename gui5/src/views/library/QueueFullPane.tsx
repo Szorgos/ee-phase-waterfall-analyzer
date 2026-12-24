@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -15,12 +15,102 @@ import { formatDuration } from "@/components/PlayerBar";
 import { PromptDialog } from "@/components/PromptDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { usePlayerStore } from "@/store/playerStore";
+import { usePlayerStore, type QueueItem } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { Cover } from "./AlbumsPane";
+
+/** Ennyi számig áll a szalag alatt minden szám sorszáma; fölötte csak az, hogy hányadik szól a hányból. */
+const STRIP_NUMBERS_MAX = 30;
 
 /**
- * Zenetár → Sor teljes alnézet (F-055):
- * Ugrás, átrendezés, eltávolítás, mentés listaként, ürítés (AlertDialog R12), keverés/ismétlés.
+ * Az időszalag súlyai: minden szám a hosszával arányos darabot kap. Az ismeretlen hosszúságú szám az ismert hosszak
+ * átlagát kapja (ha egy hossz sem ismert, minden darab egyforma), és a rajzon külön jelet visel: a szélessége ott
+ * nem időt mutat.
+ */
+export function stripWeights(items: readonly QueueItem[]): Array<{ weight: number; known: boolean }> {
+  const known = items.map((it) => (typeof it.duration === "number" && it.duration > 0 ? it.duration : 0));
+  const n = known.filter((d) => d > 0).length;
+  const avg = n > 0 ? known.reduce((a, b) => a + b, 0) / n : 1;
+  return known.map((d) => ({ weight: d > 0 ? d : avg, known: d > 0 }));
+}
+
+/** A beépített lejátszó szól-e (nem élő adás és nem külső program): csak ekkor tartozik a hang a sor aktuális számához. */
+function useQueueIsSounding(): boolean {
+  return usePlayerStore((s) => s.media.available && !s.media.live && (!s.media.app || s.media.app === "Aqulify"));
+}
+
+/**
+ * A szóló szám kitöltése a szalagon. Külön elem, hogy a másodpercenkénti frissítés csak ezt rajzolja újra, a több
+ * száz soros listát ne. Ha a hossz ismeretlen vagy nem a sor szól, nincs kitöltés (a darab kerete jelzi a helyet).
+ */
+function StripFill() {
+  const sounding = useQueueIsSounding();
+  const playing = usePlayerStore((s) => s.media.playing);
+  const position = usePlayerStore((s) => s.media.position);
+  const positionAtMs = usePlayerStore((s) => s.media.positionAtMs);
+  const duration = usePlayerStore((s) => s.media.duration);
+  const [pos, setPos] = useState(position);
+
+  useEffect(() => {
+    setPos(position);
+    if (!sounding || !playing || duration <= 0) return;
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setPos(Math.min(duration, position + Math.max(0, (Date.now() - positionAtMs) / 1000)));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [sounding, playing, position, positionAtMs, duration]);
+
+  if (!sounding || duration <= 0) return null;
+  const pct = Math.max(0, Math.min(100, (pos / duration) * 100));
+  return <i style={{ width: `${pct}%` }} />;
+}
+
+/**
+ * Időszalag a sor fölött: számonként egy darab, a hosszával arányos szélességgel; az elhangzottak halkan kitöltve,
+ * a szóló kiemelve. Kijelzés (a sor elemei alatta a gombok), ezért a képernyőolvasó elől rejtve van: ugyanazt a
+ * sorrendet és a szóló számot a lista is megadja.
+ */
+function QueueStrip({ items, index }: { items: readonly QueueItem[]; index: number }) {
+  const weights = stripWeights(items);
+  const density = items.length > 120 ? "dense" : items.length > 40 ? "mid" : undefined;
+
+  return (
+    <div className="aq-zt-szalag" aria-hidden="true" data-density={density} data-testid="queue-strip">
+      <div className="aq-zt-szalag-csik">
+        {weights.map((w, i) => (
+          <span
+            key={i}
+            data-state={i < index ? "past" : i === index ? "now" : undefined}
+            data-known={w.known ? undefined : "false"}
+            style={{ flexGrow: w.weight }}
+          >
+            {i === index && w.known && <StripFill />}
+          </span>
+        ))}
+      </div>
+      {items.length <= STRIP_NUMBERS_MAX ? (
+        <div className="aq-zt-szalag-szamok">
+          {weights.map((w, i) => (
+            <span key={i} data-state={i === index ? "now" : undefined} style={{ flexGrow: w.weight }}>
+              {i + 1}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="aq-zt-szalag-hely">{index >= 0 ? `${index + 1} / ${items.length}` : items.length}</div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Zenetár → Sor (F-055), az elfogadott rajz szerint (zenetar-sor, 2026-12-24): egy széles kártya. Fent a darabszám
+ * és a műveletek (keverés, ismétlés, mentés listaként, ürítés), alatta az időszalag, majd a sor. Az elhangzott
+ * számok halványabbak, a szóló sor nagyobb, borítóval. A sor műveletei (Feljebb, Lejjebb, Eltávolítás) rámutatásra
+ * és billentyűzet-fókuszra jelennek meg, felirattal.
  */
 export function QueueFullPane() {
   const lang = useAppStore((s) => s.lang);
@@ -28,6 +118,9 @@ export function QueueFullPane() {
   const queueIndex = usePlayerStore((s) => s.queueIndex);
   const queueRepeat = usePlayerStore((s) => s.queueRepeat);
   const queueShuffle = usePlayerStore((s) => s.queueShuffle);
+  // A szóló szám borítója ugyanaz, mint a lejátszósávban; ha más forrás szól (rádió, külső program), nincs kép
+  const sounding = useQueueIsSounding();
+  const artSrc = usePlayerStore((s) => s.mediaArtUrl || (s.media.artId ? (s.artCache[s.media.artId] ?? null) : null));
 
   const queueJump = usePlayerStore((s) => s.queueJump);
   const queueMove = usePlayerStore((s) => s.queueMove);
@@ -40,8 +133,19 @@ export function QueueFullPane() {
 
   const [savePromptOpen, setSavePromptOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const currentRowRef = useRef<HTMLDivElement | null>(null);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // Hosszú sornál a megnyitáskor a szóló szám kerül a látható részre (egyszer; utána a görgetés a felhasználóé)
+  // A sor a nézet megnyitása után is megérkezhet a motortól: az első olyan alkalomra várunk, amikor már van szóló sor.
+  const scrolledRef = useRef(false);
+  const hasCurrent = queueIndex >= 0 && queueIndex < queueItems.length;
+  useEffect(() => {
+    if (scrolledRef.current || !hasCurrent || !currentRowRef.current) return;
+    scrolledRef.current = true;
+    currentRowRef.current.scrollIntoView?.({ block: "center" });
+  }, [hasCurrent]);
 
   const repeatLabel =
     queueRepeat === "one"
@@ -49,129 +153,124 @@ export function QueueFullPane() {
       : queueRepeat === "all"
         ? t("lib.repeatAll")
         : t("lib.repeatOff");
+  const empty = queueItems.length === 0;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="queue-full-pane">
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 aq-zt-kartya">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={`aq-btn h-[28px] text-[12px] ${queueShuffle ? "aq-btn-active" : ""}`}
-            onClick={toggleShuffle}
-            aria-pressed={queueShuffle}
-          >
-            <Shuffle size={13} aria-hidden="true" />
-            <span>{queueShuffle ? t("lib.shuffleOn") : t("lib.shuffleOff")}</span>
-          </button>
-          <button
-            type="button"
-            className={`aq-btn h-[28px] text-[12px] ${queueRepeat !== "off" ? "aq-btn-active" : ""}`}
-            onClick={cycleRepeat}
-          >
-            {queueRepeat === "one" ? (
-              <Repeat1 size={13} aria-hidden="true" />
-            ) : (
-              <Repeat size={13} aria-hidden="true" />
-            )}
-            <span>{repeatLabel}</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="aq-btn h-[28px] text-[12px]"
-            disabled={queueItems.length === 0}
-            onClick={() => setSavePromptOpen(true)}
-            data-testid="btn-queue-save-list"
-          >
-            <Save size={13} aria-hidden="true" />
-            <span>{t("lib.saveAsList")}</span>
-          </button>
-          <button
-            type="button"
-            className="aq-btn h-[28px] text-[12px]"
-            disabled={queueItems.length === 0}
-            onClick={() => setClearConfirmOpen(true)}
-            data-testid="btn-queue-full-clear"
-          >
-            <Trash2 size={13} aria-hidden="true" />
-            <span>{t("lib.clear")}</span>
-          </button>
-        </div>
+    <div className="aq-zt-kartya aq-zt-sorkartya" data-testid="queue-full-pane">
+      <div className="aq-zt-sfej">
+        <h2 className="aq-zt-sfej-cim">{t("lib.tracks", { n: queueItems.length })}</h2>
+        <button
+          type="button"
+          className={`aq-btn ${queueShuffle ? "aq-btn-active" : ""}`}
+          onClick={toggleShuffle}
+          aria-pressed={queueShuffle}
+        >
+          <Shuffle size={13} aria-hidden="true" />
+          <span>{queueShuffle ? t("lib.shuffleOn") : t("lib.shuffleOff")}</span>
+        </button>
+        <button type="button" className={`aq-btn ${queueRepeat !== "off" ? "aq-btn-active" : ""}`} onClick={cycleRepeat}>
+          {queueRepeat === "one" ? <Repeat1 size={13} aria-hidden="true" /> : <Repeat size={13} aria-hidden="true" />}
+          <span>{repeatLabel}</span>
+        </button>
+        <span className="aq-zt-sfej-koz" aria-hidden="true" />
+        <button
+          type="button"
+          className="aq-btn"
+          disabled={empty}
+          onClick={() => setSavePromptOpen(true)}
+          data-testid="btn-queue-save-list"
+        >
+          <Save size={13} aria-hidden="true" />
+          <span>{t("lib.saveAsList")}</span>
+        </button>
+        <button
+          type="button"
+          className="aq-btn"
+          disabled={empty}
+          onClick={() => setClearConfirmOpen(true)}
+          data-testid="btn-queue-full-clear"
+        >
+          <Trash2 size={13} aria-hidden="true" />
+          <span>{t("lib.clear")}</span>
+        </button>
       </div>
 
-      {queueItems.length === 0 ? (
-        <div className="py-12 text-center text-[13px] text-ink-muted">{t("lib.queueEmpty")}</div>
+      {empty ? (
+        <p className="aq-zt-ures">{t("lib.queueEmpty")}</p>
       ) : (
-        <div className="aq-zt-kartya overflow-hidden">
-          {queueItems.map((item, idx) => {
-            const isCurrent = idx === queueIndex;
-            return (
-              <div
-                key={`${item.id}-${idx}`}
-                className={`flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 text-[12px] ${
-                  isCurrent ? "bg-accent/12" : "hover:bg-surface-2"
-                }`}
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-3 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer text-inherit"
-                  onClick={() => queueJump(idx)}
+        <>
+          <QueueStrip items={queueItems} index={queueIndex} />
+          <div className="aq-zt-slista aq-zt-hosszu">
+            {queueItems.map((item, idx) => {
+              const isCurrent = idx === queueIndex;
+              const sub = [item.artist, item.album].filter(Boolean).join(" — ");
+              return (
+                <div
+                  key={`${item.id}-${idx}`}
+                  ref={isCurrent ? currentRowRef : undefined}
+                  className="aq-zt-szam aq-zt-szam-nagy aq-zt-ssor aq-zt-ramutato"
+                  data-state={isCurrent ? "now" : idx < queueIndex ? "past" : undefined}
                 >
-                  <span className="w-6 font-mono text-[11px] text-ink-subtle tabular-nums text-end shrink-0">
-                    {isCurrent ? (
-                      <Play size={12} className="text-accent inline" aria-hidden="true" />
-                    ) : (
-                      idx + 1
+                  <button
+                    type="button"
+                    className="aq-zt-szam-fo"
+                    aria-current={isCurrent ? "true" : undefined}
+                    onClick={() => queueJump(idx)}
+                  >
+                    <span className="aq-zt-szam-n">
+                      {isCurrent ? <Play size={12} fill="currentColor" aria-hidden="true" /> : idx + 1}
+                    </span>
+                    {isCurrent && (
+                      <Cover src={sounding ? artSrc : null} title={item.title} className="aq-zt-borito-sor" />
                     )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-ink">{item.title}</div>
-                    {(item.artist || item.album) && (
-                      <div className="truncate text-[11px] text-ink-muted">
-                        {[item.artist, item.album].filter(Boolean).join(" — ")}
-                      </div>
-                    )}
+                    <span className="aq-zt-szam-cim">
+                      <span>{item.title}</span>
+                      {sub && <small>{sub}</small>}
+                    </span>
+                  </button>
+                  <div className="aq-zt-muv aq-zt-rejtett">
+                    <button
+                      type="button"
+                      className="aq-btn"
+                      disabled={idx === 0}
+                      onClick={() => queueMove(idx, idx - 1)}
+                      aria-label={t("lib.moveUp")}
+                      title={t("lib.moveUp")}
+                    >
+                      <ArrowUp size={12} aria-hidden="true" />
+                      <span aria-hidden="true">{t("lib.moveUp")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="aq-btn"
+                      disabled={idx === queueItems.length - 1}
+                      onClick={() => queueMove(idx, idx + 1)}
+                      aria-label={t("lib.moveDown")}
+                      title={t("lib.moveDown")}
+                    >
+                      <ArrowDown size={12} aria-hidden="true" />
+                      <span aria-hidden="true">{t("lib.moveDown")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="aq-btn"
+                      onClick={() => queueRemove(idx)}
+                      aria-label={t("lib.remove")}
+                      title={t("lib.remove")}
+                    >
+                      <X size={12} aria-hidden="true" />
+                      <span aria-hidden="true">{t("lib.remove")}</span>
+                    </button>
                   </div>
-                </button>
-                {typeof item.duration === "number" && (
-                  <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-                    {formatDuration(item.duration)}
+                  {/* ismeretlen hossznál a hely üresen megmarad, hogy a műveletek oszlopa ne csússzon el */}
+                  <span className="aq-zt-szam-hossz">
+                    {typeof item.duration === "number" ? formatDuration(item.duration) : ""}
                   </span>
-                )}
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    className="aq-btn aq-btn-ghost h-6 w-6 p-0"
-                    disabled={idx === 0}
-                    onClick={() => queueMove(idx, idx - 1)}
-                    aria-label={t("lib.moveUp")}
-                  >
-                    <ArrowUp size={12} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="aq-btn aq-btn-ghost h-6 w-6 p-0"
-                    disabled={idx === queueItems.length - 1}
-                    onClick={() => queueMove(idx, idx + 1)}
-                    aria-label={t("lib.moveDown")}
-                  >
-                    <ArrowDown size={12} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="aq-btn aq-btn-ghost h-6 w-6 p-0"
-                    onClick={() => queueRemove(idx)}
-                    aria-label={t("lib.remove")}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       <PromptDialog

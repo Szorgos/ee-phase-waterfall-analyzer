@@ -61,10 +61,14 @@ function defaultRules(): SmartPlaylistRules {
 }
 
 /**
- * Lejátszási listák és okos listák alnézet (F-054):
- * - Listák CRUD, átnevezés (`playlist_update`), törlés (`ConfirmDialog` R12)
- * - Okos lista szabály-szerkesztő Base UI Dialogban
- * - Lista megnyitása, sorszám fel/le, szám eltávolítása
+ * Lejátszási listák és okos listák alnézet (F-054), az elfogadott rajz szerint (zenetar-listak, 2026-12-24):
+ * - balra a listák polca egy kártyában: fent az okos listák csempéi, alattuk a saját listák sorai (a „Továbbiak”
+ *   menüben: lejátszás, keverve, átnevezés `playlist_update`-tel, törlés megerősítéssel, R12), alul az „Új lista” és
+ *   az „Új okos lista”;
+ * - jobbra a megnyitott lista kártyája: név, darabszám, a telt „Lejátszás”, „Keverve” (okos listánál „Szabályok”),
+ *   és a számok táblázata. A saját lista sorainál a „Feljebb”, „Lejjebb”, „Törlés a listából” rámutatásra és
+ *   billentyűzet-fókuszra jelenik meg. Amíg nincs megnyitott lista, a polc a teljes szélességet kapja.
+ * - Az okos lista szabály-szerkesztője Base UI Dialogban nyílik (a tartalma változatlan).
  */
 export function PlaylistsPane() {
   const lang = useAppStore((s) => s.lang);
@@ -81,6 +85,10 @@ export function PlaylistsPane() {
   const removeFromPlaylist = usePlayerStore((s) => s.removeFromPlaylist);
   const moveInPlaylist = usePlayerStore((s) => s.moveInPlaylist);
   const queuePlaySource = usePlayerStore((s) => s.queuePlaySource);
+  // A szóló szám kiemelése a megnyitott listában, ugyanúgy, mint az album kártyáján
+  const playingTrackId = usePlayerStore((s) =>
+    s.media.available && s.queueIndex >= 0 ? (s.queueItems[s.queueIndex]?.id ?? null) : null
+  );
 
   const [newListOpen, setNewListOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<PlaylistSummary | null>(null);
@@ -127,249 +135,286 @@ export function PlaylistsPane() {
     setSmartDialog(null);
   };
 
-  // Lista részletnézet
-  if (currentPlaylist) {
-    const isSmart = Boolean(currentPlaylist.smart);
-    return (
-      <div className="flex flex-col gap-3" data-testid="playlist-detail-view">
-        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 aq-zt-kartya">
-          <div className="flex items-center gap-2 min-w-0">
+  const menuFor = (pl: PlaylistSummary): ActionMenuEntry[] => [
+    {
+      id: "play",
+      label: t("lib.play"),
+      icon: <Play size={13} />,
+      onSelect: () => queuePlaySource("playlist", { id: pl.id }),
+    },
+    {
+      id: "shuffle",
+      label: t("lib.shuffle"),
+      icon: <Shuffle size={13} />,
+      onSelect: () => queuePlaySource("playlist", { id: pl.id, shuffle: true }),
+    },
+    {
+      id: "rename",
+      label: t("lib.rename"),
+      icon: <Pencil size={13} />,
+      separatorBefore: true,
+      onSelect: () => setRenameTarget(pl),
+    },
+    {
+      id: "delete",
+      label: t("lib.delete"),
+      icon: <Trash2 size={13} />,
+      danger: true,
+      onSelect: () => setDeleteTarget(pl),
+    },
+  ];
+
+  const smartLists = playlists.filter((pl) => pl.smart);
+  const ownLists = playlists.filter((pl) => !pl.smart);
+  const openId = currentPlaylist?.id ?? null;
+  const isSmart = Boolean(currentPlaylist?.smart);
+
+  return (
+    <div className="aq-zt-ket aq-zt-listak" data-open={currentPlaylist ? "true" : "false"}>
+      {/* A listák polca: fent az okos listák csempéi, alattuk a saját listák, alul az új lista gombjai */}
+      <div className="aq-zt-kartya aq-zt-polc" data-testid="playlists-pane">
+        <div className="aq-zt-polc-gorg">
+          {playlists.length === 0 ? (
+            <p className="aq-zt-ures">{t("lib.noLists")}</p>
+          ) : (
+            <>
+              {smartLists.length > 0 && (
+                <div className="aq-zt-okosak">
+                  {smartLists.map((pl) => (
+                    <div
+                      key={pl.id}
+                      className="aq-zt-okos aq-zt-ramutato"
+                      data-selected={openId === pl.id ? "true" : undefined}
+                      data-testid={`playlist-row-${pl.id}`}
+                    >
+                      <button
+                        type="button"
+                        className="aq-zt-okos-fo"
+                        aria-current={openId === pl.id ? "true" : undefined}
+                        title={pl.name}
+                        onClick={() => openPlaylist(pl.id)}
+                      >
+                        <span className="aq-zt-okos-jel" aria-hidden="true">
+                          <Sparkles size={14} />
+                        </span>
+                        <span className="aq-zt-okos-nev">{pl.name}</span>
+                        {typeof pl.count === "number" && (
+                          <span className="aq-zt-okos-db">{t("lib.tracks", { n: pl.count })}</span>
+                        )}
+                      </button>
+                      <span className="aq-zt-okos-menu aq-zt-rejtett">
+                        <ActionMenu ariaLabel={t("lib.more")} entries={menuFor(pl)} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {ownLists.length > 0 && (
+                <div className="aq-zt-lsorok">
+                  {ownLists.map((pl) => (
+                    <div
+                      key={pl.id}
+                      className="aq-zt-lsor aq-zt-ramutato"
+                      data-selected={openId === pl.id ? "true" : undefined}
+                      data-testid={`playlist-row-${pl.id}`}
+                    >
+                      <button
+                        type="button"
+                        className="aq-zt-lsor-fo"
+                        aria-current={openId === pl.id ? "true" : undefined}
+                        title={pl.name}
+                        onClick={() => openPlaylist(pl.id)}
+                      >
+                        <span className="aq-zt-lsor-jel" aria-hidden="true">
+                          <ListMusic size={14} />
+                        </span>
+                        <span className="aq-zt-lsor-nev">{pl.name}</span>
+                        {typeof pl.count === "number" && (
+                          <span className="aq-zt-lsor-db">{t("lib.tracks", { n: pl.count })}</span>
+                        )}
+                      </button>
+                      <span className="aq-zt-rejtett">
+                        <ActionMenu ariaLabel={t("lib.more")} entries={menuFor(pl)} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        <div className="aq-zt-polc-lab">
+          {/* Nézetenként egy telt gomb: amíg nincs lista, az „Új lista” az; megnyitott listánál a „Lejátszás” */}
+          <button
+            type="button"
+            className={`aq-btn ${playlists.length === 0 ? "aq-btn-primary" : ""}`}
+            onClick={() => setNewListOpen(true)}
+            data-testid="btn-playlist-new"
+          >
+            <Plus size={13} aria-hidden="true" />
+            <span>{t("lib.newList")}</span>
+          </button>
+          <button
+            type="button"
+            className="aq-btn"
+            onClick={() =>
+              setSmartDialog({
+                mode: "create",
+                name: "",
+                rules: defaultRules(),
+              })
+            }
+            data-testid="btn-playlist-new-smart"
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{t("lib.newSmart")}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* A megnyitott lista kártyája */}
+      {currentPlaylist && (
+        <section className="aq-zt-kartya aq-zt-ltabla" data-testid="playlist-detail-view" aria-label={currentPlaylist.name}>
+          <div className="aq-zt-album-fej">
             <button
               type="button"
-              className="aq-btn h-[28px] text-[12px]"
+              className="aq-btn aq-btn-ghost aq-zt-vissza"
               onClick={closePlaylist}
               data-testid="btn-playlist-back"
             >
               <ArrowLeft size={13} aria-hidden="true" />
               <span>{t("lib.back")}</span>
             </button>
-            {isSmart ? (
-              <Sparkles size={14} className="text-accent shrink-0" aria-hidden="true" />
-            ) : (
-              <ListMusic size={14} className="text-ink-muted shrink-0" aria-hidden="true" />
-            )}
-            <span className="text-[14px] font-semibold text-ink truncate">
-              {currentPlaylist.name}
-            </span>
-            <span className="font-mono text-[11px] text-ink-subtle shrink-0">
-              {t("lib.tracks", { n: currentPlaylist.items.length })}
-            </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary h-[28px] text-[12px]"
-              disabled={currentPlaylist.items.length === 0}
-              onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id })}
-            >
-              <Play size={12} aria-hidden="true" />
-              <span>{t("lib.play")}</span>
-            </button>
-            <button
-              type="button"
-              className="aq-btn h-[28px] text-[12px]"
-              disabled={currentPlaylist.items.length === 0}
-              onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id, shuffle: true })}
-            >
-              <Shuffle size={12} aria-hidden="true" />
-              <span>{t("lib.shuffle")}</span>
-            </button>
-            {isSmart && (
+          <div className="aq-zt-lfej">
+            <span className="aq-zt-lembl" aria-hidden="true">
+              {isSmart ? <Sparkles size={30} /> : <ListMusic size={30} />}
+            </span>
+            <div className="aq-zt-lfej-szoveg">
+              <h2>{currentPlaylist.name}</h2>
+              <div>{t("lib.tracks", { n: currentPlaylist.items.length })}</div>
+            </div>
+            <div className="aq-zt-lfej-gombok">
               <button
                 type="button"
-                className="aq-btn h-[28px] text-[12px]"
-                onClick={() =>
-                  setSmartDialog({
-                    mode: "edit",
-                    id: currentPlaylist.id,
-                    name: currentPlaylist.name,
-                    rules: currentPlaylist.rules ?? defaultRules(),
-                  })
-                }
+                className="aq-btn aq-btn-primary aq-zt-lejatszas"
+                disabled={currentPlaylist.items.length === 0}
+                onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id })}
               >
-                <Sliders size={12} aria-hidden="true" />
-                <span>{t("lib.editRules")}</span>
+                <Play size={13} aria-hidden="true" />
+                <span>{t("lib.play")}</span>
               </button>
-            )}
-          </div>
-        </div>
-
-        {isSmart && (
-          <div className="text-[12px] text-ink-muted px-1">{t("lib.smartNote")}</div>
-        )}
-
-        {currentPlaylist.items.length === 0 ? (
-          <div className="py-10 text-center text-[13px] text-ink-muted">{t("lib.noLists")}</div>
-        ) : (
-          <div className="aq-zt-kartya overflow-hidden">
-            {currentPlaylist.items.map((item, idx) => (
-              <div
-                key={`${item.id}-${idx}`}
-                className="flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
+              <button
+                type="button"
+                className="aq-btn"
+                disabled={currentPlaylist.items.length === 0}
+                onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id, shuffle: true })}
               >
+                <Shuffle size={13} aria-hidden="true" />
+                <span>{t("lib.shuffle")}</span>
+              </button>
+              {isSmart && (
                 <button
                   type="button"
-                  className="flex items-center gap-3 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer text-inherit"
+                  className="aq-btn"
                   onClick={() =>
-                    queuePlaySource("playlist", { id: currentPlaylist.id, start: item.id })
+                    setSmartDialog({
+                      mode: "edit",
+                      id: currentPlaylist.id,
+                      name: currentPlaylist.name,
+                      rules: currentPlaylist.rules ?? defaultRules(),
+                    })
                   }
                 >
-                  <span className="w-6 font-mono text-[11px] text-ink-subtle tabular-nums text-end shrink-0">
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-ink">{item.title}</div>
-                    {item.artist && (
-                      <div className="truncate text-[11px] text-ink-muted">{item.artist}</div>
-                    )}
-                  </div>
+                  <Sliders size={13} aria-hidden="true" />
+                  <span>{t("lib.editRules")}</span>
                 </button>
-                {typeof item.duration === "number" && (
-                  <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-                    {formatDuration(item.duration)}
-                  </span>
-                )}
-                {!isSmart && (
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      className="aq-btn aq-btn-ghost h-6 w-6 p-0"
-                      disabled={idx === 0}
-                      onClick={() => moveInPlaylist(currentPlaylist.id, idx, idx - 1)}
-                      aria-label={t("lib.moveUp")}
-                    >
-                      <ArrowUp size={12} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="aq-btn aq-btn-ghost h-6 w-6 p-0"
-                      disabled={idx === currentPlaylist.items.length - 1}
-                      onClick={() => moveInPlaylist(currentPlaylist.id, idx, idx + 1)}
-                      aria-label={t("lib.moveDown")}
-                    >
-                      <ArrowDown size={12} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="aq-btn aq-btn-ghost h-6 w-6 p-0"
-                      onClick={() => removeFromPlaylist(currentPlaylist.id, idx)}
-                      aria-label={t("lib.removeFromList")}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+              )}
+            </div>
           </div>
-        )}
 
-        {smartDialog && (
-          <SmartPlaylistDialog
-            open
-            initialName={smartDialog.name}
-            initialRules={smartDialog.rules}
-            onClose={() => setSmartDialog(null)}
-            onSave={handleSaveSmart}
-          />
-        )}
-      </div>
-    );
-  }
+          {isSmart && <p className="aq-zt-okos-megj">{t("lib.smartNote")}</p>}
 
-  // Listák áttekintő
-  return (
-    <div className="flex flex-col gap-3" data-testid="playlists-pane">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-          onClick={() => setNewListOpen(true)}
-          data-testid="btn-playlist-new"
-        >
-          <Plus size={13} aria-hidden="true" />
-          <span>{t("lib.newList")}</span>
-        </button>
-        <button
-          type="button"
-          className="aq-btn h-[30px] text-[12px]"
-          onClick={() =>
-            setSmartDialog({
-              mode: "create",
-              name: "",
-              rules: defaultRules(),
-            })
-          }
-          data-testid="btn-playlist-new-smart"
-        >
-          <Sparkles size={13} aria-hidden="true" />
-          <span>{t("lib.newSmart")}</span>
-        </button>
-      </div>
-
-      {playlists.length === 0 ? (
-        <div className="py-12 text-center text-[13px] text-ink-muted">{t("lib.noLists")}</div>
-      ) : (
-        <div className="aq-zt-kartya overflow-hidden">
-          {playlists.map((pl) => {
-            const entries: ActionMenuEntry[] = [
-              {
-                id: "play",
-                label: t("lib.play"),
-                icon: <Play size={13} />,
-                onSelect: () => queuePlaySource("playlist", { id: pl.id }),
-              },
-              {
-                id: "shuffle",
-                label: t("lib.shuffle"),
-                icon: <Shuffle size={13} />,
-                onSelect: () => queuePlaySource("playlist", { id: pl.id, shuffle: true }),
-              },
-              {
-                id: "rename",
-                label: t("lib.rename"),
-                icon: <Pencil size={13} />,
-                separatorBefore: true,
-                onSelect: () => setRenameTarget(pl),
-              },
-              {
-                id: "delete",
-                label: t("lib.delete"),
-                icon: <Trash2 size={13} />,
-                danger: true,
-                onSelect: () => setDeleteTarget(pl),
-              },
-            ];
-
-            return (
-              <div
-                key={pl.id}
-                className="flex items-center gap-3 px-3 py-2.5 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
-                data-testid={`playlist-row-${pl.id}`}
-              >
-                <button
-                  type="button"
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer text-inherit"
-                  onClick={() => openPlaylist(pl.id)}
-                >
-                  {pl.smart ? (
-                    <Sparkles size={15} className="text-accent shrink-0" aria-hidden="true" />
-                  ) : (
-                    <ListMusic size={15} className="text-ink-muted shrink-0" aria-hidden="true" />
-                  )}
-                  <span className="truncate font-medium text-ink">{pl.name}</span>
-                  {typeof pl.count === "number" && (
-                    <span className="font-mono text-[11px] text-ink-subtle shrink-0">
-                      {t("lib.tracks", { n: pl.count })}
-                    </span>
-                  )}
-                </button>
-                <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
+          {currentPlaylist.items.length === 0 ? (
+            <p className="aq-zt-ures">{t("lib.noLists")}</p>
+          ) : (
+            <>
+              {/* Oszlopfejléc: csak a szemnek; a sorok gombok, a saját szövegükkel */}
+              <div className="aq-zt-tfej" aria-hidden="true">
+                <span className="aq-zt-tfej-fo">
+                  <span>#</span>
+                  <span>{t("lib.s_title")}</span>
+                  <span>{t("lib.s_artist")}</span>
+                </span>
+                {!isSmart && <span className="aq-zt-muv" />}
+                <span className="aq-zt-szam-hossz">{t("lib.s_duration")}</span>
               </div>
-            );
-          })}
-        </div>
+              <div className="aq-zt-tabla aq-zt-hosszu">
+                {currentPlaylist.items.map((item, idx) => {
+                  const playing = item.id === playingTrackId;
+                  return (
+                    <div
+                      key={`${item.id}-${idx}`}
+                      className="aq-zt-szam aq-zt-tsor aq-zt-ramutato"
+                      data-playing={playing ? "true" : undefined}
+                    >
+                      <button
+                        type="button"
+                        className="aq-zt-szam-fo"
+                        aria-current={playing ? "true" : undefined}
+                        onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id, start: item.id })}
+                      >
+                        <span className="aq-zt-szam-n">{idx + 1}</span>
+                        <span className="aq-zt-tcim">{item.title}</span>
+                        <span className="aq-zt-teloado">{item.artist ?? ""}</span>
+                      </button>
+                      {!isSmart && (
+                        <div className="aq-zt-muv aq-zt-rejtett">
+                          <button
+                            type="button"
+                            className="aq-btn"
+                            disabled={idx === 0}
+                            onClick={() => moveInPlaylist(currentPlaylist.id, idx, idx - 1)}
+                            aria-label={t("lib.moveUp")}
+                            title={t("lib.moveUp")}
+                          >
+                            <ArrowUp size={12} aria-hidden="true" />
+                            <span aria-hidden="true">{t("lib.moveUp")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="aq-btn"
+                            disabled={idx === currentPlaylist.items.length - 1}
+                            onClick={() => moveInPlaylist(currentPlaylist.id, idx, idx + 1)}
+                            aria-label={t("lib.moveDown")}
+                            title={t("lib.moveDown")}
+                          >
+                            <ArrowDown size={12} aria-hidden="true" />
+                            <span aria-hidden="true">{t("lib.moveDown")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="aq-btn"
+                            onClick={() => removeFromPlaylist(currentPlaylist.id, idx)}
+                            aria-label={t("lib.removeFromList")}
+                            title={t("lib.removeFromList")}
+                          >
+                            <X size={12} aria-hidden="true" />
+                            <span aria-hidden="true">{t("lib.removeFromList")}</span>
+                          </button>
+                        </div>
+                      )}
+                      <span className="aq-zt-szam-hossz">
+                        {typeof item.duration === "number" ? formatDuration(item.duration) : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </section>
       )}
 
       <PromptDialog

@@ -23,11 +23,13 @@ choose.
 
 ## A normal playlist
 1. Open the [Library](ui:view.library) page, then the [Playlists](ui:lib.lists) tab.
-2. Press [New playlist](ui:lib.newList) and give it a name.
+2. At the bottom, press [New playlist](ui:lib.newList) and give it a name.
 3. On an album, choose [Add to playlist...](ui:lib.addToList) and pick the playlist.
+4. Click the playlist: it opens on the right. When you point at a track with the mouse (or move to it with the keyboard),
+   the [Move up](ui:lib.moveUp), [Move down](ui:lib.moveDown) and [Remove from playlist](ui:lib.removeFromList) buttons appear.
 
 ## A smart playlist
-1. Press [New smart playlist](ui:lib.newSmart) and give it a name.
+1. At the bottom, press [New smart playlist](ui:lib.newSmart) and give it a name.
 2. Use [+ Condition](ui:lib.addCondition) to add a rule. You can choose artist, genre, year or play count, for example.
 3. Decide how the conditions work: [all must match](ui:lib.matchAll), or [any may match](ui:lib.matchAny).
 4. Set the order and the highest number of tracks. 0 means all of them.

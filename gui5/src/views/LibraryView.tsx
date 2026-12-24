@@ -18,7 +18,7 @@ import { AlbumsPane, AlbumTools } from "./library/AlbumsPane";
 import { FoldersPane } from "./library/FoldersPane";
 import { PlaylistsPane } from "./library/PlaylistsPane";
 import { QueueFullPane } from "./library/QueueFullPane";
-import { RadioPane } from "./library/RadioPane";
+import { RadioPane, RadioTools } from "./library/RadioPane";
 import "@/styles/views/zenetar.css";
 
 const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof Disc3 }> = [
@@ -31,7 +31,8 @@ const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof
 
 /**
  * A Zenetár felső sora az elfogadott terv szerint (asztal-A-zenetar-5): balra az öt alnézet füle a darabszámmal,
- * jobbra az alnézet eszközei (Albumok: kereső és rács / lista), a „Zenei mappák…” gomb és a súgó; alatta egy halk
+ * jobbra az alnézet eszközei (Albumok: kereső és rács / lista; Rádió: „Új állomás” és, amíg szól, „Leállítás”), a
+ * „Zenei mappák…” gomb és a súgó; alatta egy halk
  * sorban a zenetár állapota. Nincs külön csík és doboz: a sor a kártyák fölött, a háttéren áll.
  */
 function LibraryToolbar() {
@@ -88,6 +89,7 @@ function LibraryToolbar() {
 
         <div className="aq-zt-eszkozok">
           {libTab === "albums" && <AlbumTools />}
+          {libTab === "radio" && <RadioTools />}
           <button
             type="button"
             className="aq-btn"
