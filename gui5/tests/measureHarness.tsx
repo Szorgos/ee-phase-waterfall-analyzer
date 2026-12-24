@@ -39,6 +39,7 @@ export function resetMeasure(view: MeasureViewId = "response"): void {
     view,
     // az oldal is tesztenként az alapállapotból indul (egy korábbi teszt az Eredmény oldalra válthat)
     page: "analysis",
+    profileSavedKey: null,
     selectedPointId: null,
     hiddenPoints: {},
     names: {},

@@ -27,7 +27,8 @@ import { RoomCorrectionDialog } from "@/components/dialogs/RoomCorrectionDialog"
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore } from "@/store/toolsStore";
+import { ROOM_VERIFY_CAP, useToolsStore } from "@/store/toolsStore";
+import { roomAppliedKey, roomPrimaryAction } from "@/views/measure/roomPrimary";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
@@ -272,9 +273,9 @@ describe("F3: inspektor", () => {
     ingest(result([{ id: 1, snr_db: 40 }]));
     renderView();
     expect(q("meas-sec-eq-toggle")?.getAttribute("aria-expanded")).toBe("true");
-    expect(q("btn-room-apply")?.classList.contains("aq-btn-primary")).toBe(false);
-    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-meas-new"]);
-    click(q("btn-room-apply"));
+    // Van mérés, a korrekció nincs alkalmazva: az egyetlen kiemelt gomb a „Korrekció alkalmazása” (az „Új mérés…” sima)
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-room-apply"]);
+    expect(q("btn-meas-new")?.classList.contains("aq-btn-primary")).toBe(false);    click(q("btn-room-apply"));
     const apply = sent.at(-1) as Record<string, unknown>;
     expect(apply).toMatchObject({ type: "apply_measurement", channel: "left", bands: BANDS, delay_ms: 0, invert: false });
     expect(typeof apply.preamp_db).toBe("number");
@@ -286,8 +287,45 @@ describe("F3: inspektor", () => {
     expect(useToolsStore.getState().room.applied).toBe(false);
   });
 
-  it("más nézetben a Szobakorrekció csukva, a fejléce az állapotot mutatja; a Nézet beállításai csak ahol van mit", () => {
+  it("mindig pontosan egy kiemelt gomb van, a soron következő teendőé (négy állapot és a telefonos mérés)", async () => {
+    // 1. Nincs mérés: „Új mérés…”
+    renderView();
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-meas-new"]);
+    // 2. Van mérés, nincs alkalmazva: „Korrekció alkalmazása”
     ingest(result([{ id: 1, snr_db: 40 }]));
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-room-apply"]);
+    // 3. Alkalmazva, nincs profilba mentve: „Mentés profilként”
+    click(q("btn-room-apply"));
+    expect(useToolsStore.getState().room.applied).toBe(true);
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-room-save-profile"]);
+    // 4. Alkalmazva és mentve: ha a motor tud ellenőrző mérést, az; különben nincs kiemelt gomb
+    act(() => useMeasureStore.getState().setProfileSavedKey(roomAppliedKey(useToolsStore.getState().room)));
+    act(() => useDspStore.setState({ caps: [] }));
+    expect(primaries()).toEqual([]);
+    act(() => useDspStore.setState({ caps: [ROOM_VERIFY_CAP] }));
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-room-verify-open"]);
+    // A mentés az akkori állapotra szól: visszavonás és újabb alkalmazás után más hangerő-tartalékkal újra a mentés jön
+    click(q("btn-room-undo"));
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-room-apply"]);
+    act(() => setRoom({ applied: true, appliedPreampDb: -7.5 }));
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-room-save-profile"]);
+    // Telefonos mérésnél nincs alkalmazás: „Új mérés…”
+    act(() => setRoom({ applied: false }));
+    ingest(result([{ id: 1, snr_db: 40 }], { points: [{ id: 1, snr_db: 40, peak_db: -10, has_ir: true, mic_id: "remote:phone:usb-1" }] as never }));
+    expect(primaries().map((b) => b.dataset.testid)).toEqual(["btn-meas-new"]);
+  });
+
+  it("a kiemelt gomb szabálya táblázatként", () => {
+    const base = { hasResult: true, phone: false, applied: true, saved: true, canVerify: true };
+    expect(roomPrimaryAction({ ...base, hasResult: false })).toBe("new");
+    expect(roomPrimaryAction({ ...base, phone: true })).toBe("new");
+    expect(roomPrimaryAction({ ...base, applied: false, saved: false })).toBe("apply");
+    expect(roomPrimaryAction({ ...base, saved: false })).toBe("save");
+    expect(roomPrimaryAction(base)).toBe("verify");
+    expect(roomPrimaryAction({ ...base, canVerify: false })).toBeNull();
+  });
+
+  it("más nézetben a Szobakorrekció csukva, a fejléce az állapotot mutatja; a Nézet beállításai csak ahol van mit", () => {    ingest(result([{ id: 1, snr_db: 40 }]));
     useMeasureStore.setState({ view: "etc" });
     renderView();
     expect(q("meas-sec-eq-toggle")?.getAttribute("aria-expanded")).toBe("false");

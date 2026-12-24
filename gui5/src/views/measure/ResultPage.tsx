@@ -385,11 +385,9 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
           ))}
         </div>
       </div>
-      {sides.length > 0 && side === "both" && (
-        <p className="aq-res-hint" data-testid="res-both-legend">
-          {t("res.bothLegend")}
-        </p>
-      )}
+      <p className="aq-res-hint" data-testid="res-scale-note">
+        {t("res.sameScale")}
+      </p>
 
       <RoomListenBar t={t} />
 
