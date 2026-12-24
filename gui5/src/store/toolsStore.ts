@@ -18,6 +18,7 @@ import {
   type LastSeenMic,
 } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
+import { csdRequest, spectrogramRequest } from "@/dsp/noiseRing";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import {
   EXCESS_COMMON_CAP,
@@ -1205,6 +1206,21 @@ function restoreBurnModules(saved: Partial<Record<DspModuleId, boolean>>): void 
   }
 }
 
+/** Fajtánként ennyi beállított tartomány képe marad meg (egy kép 30 000 cella); a „Mély” és a „Teljes” közti váltás így azonnali. */
+const RANGED_KEEP = 6;
+
+/** A fajta legrégebbi, sávra kért képei nélkül: az állítható tartomány miatt különben minden beállítás képe megmaradna. */
+function withoutOldRanges(analysis: Record<string, RoomAnalysisEntry>, kind: AnalysisKind, keep: string): Record<string, RoomAnalysisEntry> {
+  const old = Object.entries(analysis)
+    .filter(([k, e]) => k !== keep && k.includes(`:${kind}-b`) && e.status !== "pending")
+    .sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0))
+    .slice(RANGED_KEEP - 1);
+  if (old.length === 0) return analysis;
+  const next = { ...analysis };
+  for (const [k] of old) delete next[k];
+  return next;
+}
+
 export const useToolsStore = create<ToolsState>((set, get) => ({
   autoProfile: readAutoProfileStorage(),
   room: DEFAULT_ROOM,
@@ -1686,6 +1702,18 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const key = analysisReqs.get(m.req);
         if (!key) return;
         forgetAnalysisReq(m.req);
+        if (code === "SUPERSEDED") {
+          // Nem hiba: egy újabb vízesés-kérés (másik tartomány) váltotta le. A bejegyzés törlődik, így ha a nézet erre a
+          // tartományra visszatér, magától újrakéri; a korábbi eredménye, ha volt, megmarad.
+          set((prev) => {
+            const next = { ...prev.room.analysis };
+            const e = next[key];
+            if (e?.result) next[key] = { ...e, status: "ok", error: null };
+            else delete next[key];
+            return { room: { ...prev.room, analysis: next } };
+          });
+          return;
+        }
         set((prev) => ({
           room: {
             ...prev.room,
@@ -2131,6 +2159,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       ...(kind === "acoustics" ? { bands } : {}),
       ...(isPhaseKind(kind) && (opts.windowMs ?? 0) > 0 ? { window_ms: opts.windowMs } : {}),
       ...(kind === "fdw" && opts.cycles !== undefined ? { cycles: opts.cycles } : {}),
+      ...(kind === "spectrogram" ? spectrogramRequest(opts.band, opts.rangeMs) : {}),
+      ...(kind === "csd" ? csdRequest(opts.band, opts.rangeMs) : {}),
     });
     if (!sent) {
       set((prev) => ({
@@ -2160,7 +2190,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         analysis: {
-          ...prev.room.analysis,
+          ...(opts.band ? withoutOldRanges(prev.room.analysis, kind, key) : prev.room.analysis),
           [key]: { req, status: "pending", result: cur?.result ?? null, error: null, at: cur?.at },
         },
       },

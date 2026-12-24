@@ -1,4 +1,6 @@
 import { useCallback } from "react";
+import { useChartView } from "@/components/chart/ChartRangeButton";
+import type { Range } from "@/components/chart/chartRange";
 import { translate } from "@/i18n";
 import type { RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import { useAppStore } from "@/store/appStore";
@@ -16,6 +18,8 @@ import {
   type ViewParams,
   type ViewRequest,
 } from "@/views/measure/measureViews";
+import { rangeAsk, SPECTROGRAM_CHART_ID, spectrogramAxes, windowOfView } from "@/views/measure/spectrogramRange";
+import { WATERFALL_CHART_ID, waterfallAxes, waterfallWindow } from "@/views/measure/waterfallRange";
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -64,15 +68,21 @@ export interface MeasureModel {
   anyIr: boolean;
 }
 
-/** A Mérés nézet közös, származtatott állapota (eszköztár, színpad, inspektor és az automatikus elemzés). */
-export function useMeasureModel(): MeasureModel {
+/**
+ * A Mérés nézet közös, származtatott állapota (eszköztár, színpad, inspektor és az automatikus elemzés). `only`: egy önálló nézet
+ * saját modellje, függetlenül attól, mi látszik a színpadon; `xRange`: a Spektrogram vagy a Vízesés frekvenciatartománya, ha azt a
+ * fölötte álló grafikon adja.
+ */
+export function useMeasureModel(only?: MeasureViewId, xRange?: Range): MeasureModel {
   const t = useT();
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   const caps = useDspStore((s) => s.caps);
   const room = useToolsStore((s) => s.room);
   const m = useMeasureStore();
 
-  const view = resolveView(m.view, caps);
+  const view = only ?? resolveView(m.view, caps);
+  const specView = useChartView(SPECTROGRAM_CHART_ID, spectrogramAxes(xRange));
+  const csdView = useChartView(WATERFALL_CHART_ID, waterfallAxes(xRange));
   const points = room.points;
   const channels = channelsFor(room.result?.channel);
   const channel = m.channel && channels.includes(m.channel) ? m.channel : channels[0]!;
@@ -89,8 +99,10 @@ export function useMeasureModel(): MeasureModel {
     windowMs: m.windowMs,
     cycles: m.cycles,
     bands: m.bands,
+    spec: rangeAsk(windowOfView(specView)),
+    csd: rangeAsk(waterfallWindow(csdView)),
   };
-  const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params) : [];
+  const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params, caps) : [];
   const entries = requests.map((r) => room.analysis[r.key]);
   const pointNo = (id: number) => points.findIndex((p) => p.id === id) + 1;
   const pointName = (id: number) => m.names[id] ?? t("meas.pointName", { n: pointNo(id) });

@@ -20,7 +20,7 @@ import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { Card } from "@/components/ui/Card";
-import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
+import { FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import {
   hasRoomRawCurves,
@@ -32,11 +32,15 @@ import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { DecayAdviceCard } from "@/views/measure/DecayAdviceCard";
 import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
 import { MEASURE_PAGES, useMeasureStore } from "@/views/measure/measureStore";
+import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { ResultPage } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
+import { blockedKey } from "@/views/measure/requestState";
+import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
+import { Waterfall3D } from "@/views/measure/Waterfall3D";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
 import { analysisErrorText, useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
 
@@ -435,6 +439,8 @@ function ViewBody({
     );
   }
 
+  if (view === "spectrogram") return <SpectrogramView />;
+  if (view === "noise") return <NoiseRingView />;
   if (view === "etc") return <EtcMulti model={model} results={results} state={state} stem={stem} wheelZoom={wheelZoom} t={t} />;
 
   const first = results[0];
@@ -456,20 +462,7 @@ function ViewBody({
         t={t}
       />
     );
-  if (view === "csd")
-    return (
-      <CsdPlot
-        result={res && res.kind === "csd" ? res : null}
-        label={t("room.an.plot.csd")}
-        seriesLabel={seriesLabel}
-        colorIndex={colorIndex}
-        state={state}
-        exportName={stem}
-        imageTitle={t(`meas.view.${view}`)}
-        {...FILL}
-        t={t}
-      />
-    );
+  if (view === "csd") return <Waterfall3D wheelZoom={wheelZoom} />;
   if (view === "acoustics") {
     if (res && res.kind === "acoustics")
       return (
@@ -732,16 +725,7 @@ function AnalysisStage() {
   const lastAt = Math.max(0, ...entries.map((e) => e?.at ?? 0));
 
   // Mi akadályozza a nézetet? (a szöveg a tényleges okot mondja)
-  let blocked: string | null = null;
-  if (view !== "response" && total === 0)
-    blocked = !model.anyIr
-      ? loadedFromFile
-        ? "room.an.noIrLoaded"
-        : "room.an.noIr"
-      : MULTI_POINT[view]
-        ? "meas.noVisible"
-        : "room.an.noIr";
-  else if (view !== "response" && !connected && !anyResult) blocked = "room.an.offline";
+  const blocked = view === "response" ? null : blockedKey(model, MULTI_POINT[view], loadedFromFile);
 
   const retry = () => retryFailed(model);
   const firstErr = errors[0]?.error ?? null;

@@ -1,9 +1,12 @@
 import { create } from "zustand";
 import { FDW_CYCLES, FDW_DEFAULT_CYCLES, PHASE_WINDOWS_MS } from "@/dsp/roomAnalysis";
 import { ROOM_VOLUME_M3, type DecayRef } from "@/dsp/decayAdvice";
+import { CAMERA_HOME, clampCamera, type WaterfallCamera } from "@/dsp/waterfall3d";
+import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
 import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
+import { WATERFALL_STYLES, type WaterfallStyle } from "@/views/measure/waterfallScene";
 
 const STORAGE_KEY = "aqulify_measure_view";
 
@@ -12,6 +15,10 @@ export type FdwPart = "mag" | "phase";
 
 /** B2b: a Közös fázis nézet fő grafikonja: közös többlet-késleltetés (ms) vagy közös többletfázis (°). */
 export type CommonMode = "gd" | "phase";
+
+/** A Vízesés színe: a szintet (a spektrogrammal közös skálán) vagy az időt mutatja. */
+export type CsdColor = "level" | "time";
+export const CSD_COLORS: readonly CsdColor[] = ["time", "level"];
 
 /** B2c: a Közös fázis vizsgált sávjának felső határa (terv 6., 2a döntés); az 500 Hz fölöttiek kísérletiek. */
 export const COMMON_BAND_HI = [500, 1000, 2000, 5000] as const;
@@ -43,6 +50,14 @@ export interface MeasurePrefs {
   decayRef: DecayRef;
   /** A szoba kézzel beírt térfogata (m³); a beállított szobarajz ezt megelőzi. */
   roomVolume: number | null;
+  /** „Hol a legerősebb” vonal a Spektrogramon. */
+  specPeaks: boolean;
+  /** A Vízesés rajzmódja, színezése és nézőpontja. */
+  csdStyle: WaterfallStyle;
+  csdColor: CsdColor;
+  csdCamera: WaterfallCamera;
+  /** A szintet mutató színskála: a spektrogramokon és a vízesésen közös. */
+  heatScale: HeatScale;
 }
 
 /** G4-1: a Mérés nézet oldalai: az eredmény (döntés), az elemző nézetek és a szobarajz. */
@@ -96,6 +111,11 @@ const DEFAULT_PREFS: MeasurePrefs = {
   commonBandHi: 500,
   decayRef: "home",
   roomVolume: null,
+  specPeaks: true,
+  csdStyle: "curtains",
+  csdColor: "time",
+  csdCamera: CAMERA_HOME,
+  heatScale: "tea",
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -126,6 +146,11 @@ export function readMeasurePrefs(): MeasurePrefs {
         typeof o.roomVolume === "number" && o.roomVolume >= ROOM_VOLUME_M3[0] && o.roomVolume <= ROOM_VOLUME_M3[1]
           ? o.roomVolume
           : null,
+      specPeaks: bool(o.specPeaks, DEFAULT_PREFS.specPeaks),
+      csdStyle: WATERFALL_STYLES.includes(o.csdStyle as WaterfallStyle) ? (o.csdStyle as WaterfallStyle) : DEFAULT_PREFS.csdStyle,
+      csdColor: o.csdColor === "level" ? "level" : "time",
+      csdCamera: clampCamera(o.csdCamera as Partial<WaterfallCamera> | null | undefined),
+      heatScale: HEAT_SCALES.includes(o.heatScale as HeatScale) ? (o.heatScale as HeatScale) : DEFAULT_PREFS.heatScale,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -149,6 +174,11 @@ function writePrefs(s: MeasurePrefs): void {
     commonBandHi: s.commonBandHi,
     decayRef: s.decayRef,
     roomVolume: s.roomVolume,
+    specPeaks: s.specPeaks,
+    csdStyle: s.csdStyle,
+    csdColor: s.csdColor,
+    csdCamera: s.csdCamera,
+    heatScale: s.heatScale,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));

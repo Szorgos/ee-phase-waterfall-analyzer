@@ -85,15 +85,16 @@ export function paintChart(
   const inner = painter(ctx, w, h - off, colors, visible, domain);
   ctx.restore();
   if (!inner) return null;
+  const stripX = inner.stripX ?? inner.xOf;
   if (top) {
     ctx.save();
-    top.draw(ctx, { l: inner.plot.l, w: inner.plot.w, h: topH, xOf: inner.xOf, domain, colors });
+    top.draw(ctx, { l: inner.plot.l, w: inner.plot.w, h: topH, xOf: stripX, domain, colors });
     ctx.restore();
   }
   if (label) {
     ctx.save();
     ctx.translate(0, topH);
-    drawStrip(ctx, colors, inner, domain, label);
+    drawStrip(ctx, colors, { ...inner, xOf: stripX }, domain, label);
     ctx.restore();
   }
   return {

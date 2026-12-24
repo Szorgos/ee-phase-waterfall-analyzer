@@ -1112,6 +1112,11 @@ export interface MeasurementResultMessage {
   measured_dbs: number[];
   /** J4a: opcionális simítatlan mért görbe ugyanazon a `freqs`-rácson, a `measured_dbs`-szel azonos 0 dB-es igazítással */
   measured_raw_dbs?: number[];
+  /**
+   * A mérés előtti csend zajgörbéje ugyanazon a `freqs`-rácson, skálán és simítással, mint a `measured_dbs` (caps
+   * „room_resonances”); `null`, ahol nem megbízható. Hiányzik, ha a pontok között zajadat nélküli (régebbi) is van.
+   */
+  noise_dbs?: Array<number | null>;
   target_dbs: number[];
   bands: MeasurementBand[];
   measured_left_dbs?: number[];
@@ -1257,7 +1262,7 @@ export interface MeasurementErrorMessage {
 
 /**
  * Az elemzés fajtája (`analysis_request.kind`). R1: acoustics, etc, step, csd. R3a (`state.caps` „room_phase”):
- * phase, group_delay, min_phase, excess, fdw.
+ * phase, group_delay, min_phase, excess, fdw. Zaj vagy zengés: resonances („room_resonances”), spectrogram („room_spectrogram”).
  */
 export type AnalysisKind =
   | "acoustics"
@@ -1268,7 +1273,9 @@ export type AnalysisKind =
   | "group_delay"
   | "min_phase"
   | "excess"
-  | "fdw";
+  | "fdw"
+  | "resonances"
+  | "spectrogram";
 /** R1: az `acoustics` sávfelbontása */
 export type AnalysisBands = "octave" | "third";
 
@@ -1379,6 +1386,62 @@ export interface AnalysisFdwResult extends AnalysisResultBase {
   win_ms: number[];
 }
 
+/** Miért bizonytalan egy zengés (a motor kódjai, `include/room/room_resonances.hpp`). */
+export type RoomResonanceFlag = "weak_fit" | "short_window" | "low_snr" | "overlap" | "near_noise" | "unstable" | "no_decay";
+
+/** A szoba egy zengése; `t60_s` null: a lecsengési ideje nem határozható meg (a helye és a szintje ekkor is igaz). */
+export interface RoomResonance {
+  hz: number;
+  hz_err: number;
+  /** Ennyivel emelkedik ki a környezetéből (dB) */
+  level_db: number;
+  t60_s: number | null;
+  t60_err_s: number | null;
+  snr_db: number | null;
+  /** `false`: bizonytalan; az ok a `flags`-ben */
+  reliable: boolean;
+  flags: RoomResonanceFlag[];
+}
+
+/** Egy állandó zaj, ami nem a szoba zengése; hálózati eredetnél `mains_hz` 50 vagy 60, `harmonic` a többszöröse. */
+export interface RoomSteadyNoise {
+  hz: number;
+  hz_err: number;
+  mains_hz: number | null;
+  harmonic: number | null;
+  /** A mérőjel előtt, illetve után is szólt-e */
+  before: "yes" | "no" | "unknown";
+  after: "yes" | "no" | "unknown";
+  uncertain: boolean;
+}
+
+/** A szoba zengései (20–200 Hz) és az állandó zajok, frekvencia szerint; mindkét lista lehet üres. */
+export interface AnalysisResonancesResult extends AnalysisResultBase {
+  kind: "resonances";
+  window_ms: number;
+  pre_ms: number;
+  pre_min_hz: number | null;
+  items: RoomResonance[];
+  noises: RoomSteadyNoise[];
+}
+
+/**
+ * Idő–frekvencia kép. `db[idő][frekvencia]`: 0 dB a kép legnagyobb értéke a hang megérkezésétől, legalul −120 dB; `null` a
+ * megérkezés előtt, `pre_min_hz` alatt: ott nem dönthető el, volt-e zaj. `noise_db`: a mérés előtti csend szintje ugyanezen
+ * a skálán (hiányozhat). A méretet a motor levághatja: mindig a tömbök hossza számít.
+ */
+export interface AnalysisSpectrogramResult extends AnalysisResultBase {
+  kind: "spectrogram";
+  pre_ms: number;
+  pre_min_hz: number | null;
+  t_ms: number[];
+  f: number[];
+  /** Frekvenciánként az elemzés ablaka (ms): ennél finomabb időbeli részlet nincs */
+  win_ms: number[];
+  db: Array<Array<number | null>>;
+  noise_db?: Array<number | null>;
+}
+
 export type AnalysisResultMessage =
   | AnalysisAcousticsResult
   | AnalysisEtcResult
@@ -1387,7 +1450,9 @@ export type AnalysisResultMessage =
   | AnalysisPhaseResult
   | AnalysisGroupDelayResult
   | AnalysisMinExcessResult
-  | AnalysisFdwResult;
+  | AnalysisFdwResult
+  | AnalysisResonancesResult
+  | AnalysisSpectrogramResult;
 
 /** B1b: a motor ténylegesen használt (vágott) sávja és ciklusszáma, valamint a küszöbei (`params`). */
 export interface ExcessCommonParamsMsg {
@@ -1898,6 +1963,12 @@ export type ClientMessage =
       window_ms?: number;
       /** R3a fdw: az ablak hossza ciklusban (1..200, alap 15) */
       cycles?: number;
+      /** spectrogram, csd: a hang utáni rész hossza, a rács mérete és a sáv; mind elhagyható, a motor a határokra vág */
+      range_ms?: number;
+      slices?: number;
+      points?: number;
+      f_min?: number;
+      f_max?: number;
     }
   | {
       /**

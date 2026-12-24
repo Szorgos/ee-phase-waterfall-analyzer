@@ -5,7 +5,7 @@
 export const SERIES_COUNT = 6;
 
 /** A görbe fajtája; a minta a fajtához kötött, nem a ponthoz. */
-export type SeriesKind = "measured" | "minimum" | "excess" | "target" | "corrected" | "error" | "verified" | "modelled";
+export type SeriesKind = "measured" | "minimum" | "excess" | "target" | "corrected" | "error" | "verified" | "modelled" | "noise";
 
 /**
  * Canvas `setLineDash` minták a `SERIES_WIDTH` vastagsághoz. A `measured` mindig folytonos. A pontozott fajták
@@ -23,6 +23,8 @@ export const SERIES_DASH: Readonly<Record<SeriesKind, readonly number[]>> = {
   verified: [16, 4],
   // Szobarajz: modellből számított, nem mért görbe: rövid, sűrű szaggatás
   modelled: [5, 3],
+  // A mérés előtti csend zajgörbéje: egy hosszú és két rövid szakasz
+  noise: [12, 3, 3, 3, 3, 3],
 };
 
 /**
@@ -38,6 +40,7 @@ export const SERIES_WIDTH: Readonly<Record<SeriesKind, number>> = {
   error: 2.5,
   verified: 2.5,
   modelled: 2.5,
+  noise: 2.5,
 };
 
 /** Vonalvég: a pontot tartalmazó minták kerek végűek (a 0 hosszú szakaszból így lesz pont). */
@@ -50,6 +53,7 @@ export const SERIES_CAP: Readonly<Record<SeriesKind, "butt" | "round">> = {
   error: "butt",
   verified: "butt",
   modelled: "butt",
+  noise: "butt",
 };
 
 /** J5 – Fejhallgató-összevetés öt görbefajtája (mindegyik saját vonalmintával, R20). */

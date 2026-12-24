@@ -276,8 +276,9 @@ export function MeasureInspector() {
         model.caps.includes(EXCESS_COMMON_CAP) &&
         model.caps.includes(PHASE_SMOOTH_CAP) && <PhaseSmoothSection model={model} t={t} />}
 
-      {/* B2b: a Közös fázis görbéje nem pontonkénti „mért” görbe; a grafikon jelmagyarázata mutatja, a fenti rész összegzi */}
-      {model.view !== "excess_common" && (
+      {/* B2b: a Közös fázis görbéje nem pontonkénti „mért” görbe; a grafikon jelmagyarázata mutatja, a fenti rész összegzi.
+          A „Zaj vagy zengés” és a Spektrogram nézetben nincs görbe */}
+      {model.view !== "excess_common" && model.view !== "noise" && model.view !== "spectrogram" && (
         <Section id="curves" title={t("meas.curvesTitle")} open>
           <Curves model={model} t={t} />
         </Section>

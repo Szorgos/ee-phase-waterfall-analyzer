@@ -26,8 +26,12 @@ export interface ChartAxes {
   yUnit: string;
   /** Rögzített értelmű függőleges tengely (±180°-os fázis): nem állítható. */
   yFixed?: boolean;
-  /** Külön időtengely (ms), ha a grafikonnak van. */
+  /** A frekvenciatartományt a fölötte álló grafikon adja (`domain`): itt nem állítható. */
+  xFixed?: boolean;
+  /** Külön időtengely (ms), ha a grafikonnak van: az alaptartománya. */
   time?: Range;
+  /** A megadható idő határai, ha az alapnál több is kérhető. */
+  timeLimit?: Range;
 }
 
 export interface ChartView {
@@ -58,11 +62,17 @@ const same = (a: Range, b: Range) => a[0] === b[0] && a[1] === b[1];
 
 /** A látható tartományok a mentett állapotból. */
 export function resolveChartView(axes: ChartAxes, saved: ChartZoomState | undefined): ChartView {
-  const st = saved && axes.yFixed ? { ...saved, y: null, fullY: undefined } : saved;
+  const st = saved && {
+    ...saved,
+    ...(axes.yFixed ? { y: null, fullY: undefined } : {}),
+    ...(axes.xFixed ? { x: null, fullX: undefined } : {}),
+  };
   const fullX = axes.domain && union(axes.domain, st?.fullX);
   const fullY = union(axes.yRange, st?.fullY);
   const z = resolveChartZoom(fullX, fullY, st, axes.kind);
-  const t = axes.time ? (clampRangeToBounds(axes.time, st?.t, false) ?? axes.time) : null;
+  const tLimit = axes.timeLimit ?? axes.time;
+  // A határt pontosan kitöltő beállítás is beállítás (a `clampRangeToBounds` erre `null`-t ad)
+  const t = axes.time && tLimit ? (clampRangeToBounds(tLimit, st?.t, false) ?? (st?.t && st.t[0] <= tLimit[0] && st.t[1] >= tLimit[1] ? tLimit : axes.time)) : null;
   const xSet = z.x !== null || (axes.domain !== null && !same(fullX!, axes.domain));
   const ySet = z.y !== null || !same(fullY, axes.yRange);
   return {
@@ -82,9 +92,9 @@ export function resolveChartView(axes: ChartAxes, saved: ChartZoomState | undefi
 
 /** A tengely megadható határai; `null` = a tengely nem állítható. */
 export function axisLimits(axes: ChartAxes, axis: RangeAxis): Range | null {
-  if (axis === "t") return axes.time ?? null;
+  if (axis === "t") return axes.timeLimit ?? axes.time ?? null;
   if (axis === "x") {
-    if (!axes.domain) return null;
+    if (!axes.domain || axes.xFixed) return null;
     // A csak mély hangokra számolt grafikonon (pl. szobarajz) a sávon kívül nincs mit mutatni
     return axes.kind === "logFreq" && isWideBand(axes.domain)
       ? union(axes.domain, [RANGE_BASS_HZ[0], RANGE_FULL_HZ[1]])

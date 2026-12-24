@@ -1,3 +1,4 @@
+import type { DecayBand } from "@/dsp/noiseRing";
 import type { AnalysisBands, AnalysisDecay, AnalysisKind, AnalysisResultMessage, MeasurementIrChannel } from "@/ws/protocol";
 
 /** A motor képessége (`state.caps`), amely nélkül az `analysis_request` nem küldhető. */
@@ -25,11 +26,16 @@ export const FDW_DEFAULT_CYCLES = 15;
 export interface AnalysisOptions {
   windowMs?: number;
   cycles?: number;
+  /** Spektrogram és vízesés: a kért frekvenciasáv; nélküle a fajta alapkérése megy */
+  band?: DecayBand;
+  /** Spektrogram és vízesés: a kért idő a hang megérkezésétől (ms); csak sávval együtt */
+  rangeMs?: number;
 }
 
 /**
  * Egy elemzés azonosítója a tárolóban: `<pont>:<csatorna>:<fajta>` (utózengésnél `acoustics-octave|third`,
- * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`).
+ * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`, sávra kért spektrogramnál és vízesésnél `<fajta>-b<alsó>-<felső>`, a
+ * kért idővel: `…-t<ms>`).
  */
 export function analysisKey(
   pointId: number,
@@ -42,7 +48,17 @@ export function analysisKey(
   if (kind === "acoustics") part = `acoustics-${bands}`;
   else if (isPhaseKind(kind)) part = `${kind}-w${opts.windowMs ?? 0}`;
   else if (kind === "fdw") part = `fdw-c${opts.cycles ?? FDW_DEFAULT_CYCLES}`;
+  else if ((kind === "spectrogram" || kind === "csd") && opts.band) part = `${kind}-b${opts.band.fMin}-${opts.band.fMax}${opts.rangeMs ? `-t${opts.rangeMs}` : ""}`;
   return `${pointId}:${channel}:${part}`;
+}
+
+/**
+ * Leváltja-e a motorban az új (`next`) kérés a futót (`running`): ugyanannak a pontnak és csatornának a vízesése, másik
+ * tartománnyal. A motor ilyenkor a régit abbahagyja (SUPERSEDED), ezért az új kérésnek nem kell megvárnia.
+ */
+export function replacesRunning(next: string, running: string): boolean {
+  const csdOf = (key: string) => /^(\d+:\w+:csd)(?:-|$)/.exec(key)?.[1];
+  return next !== running && csdOf(next) !== undefined && csdOf(next) === csdOf(running);
 }
 
 /** R3a: a fázis- és a csoportkésleltetés-nézet választható görbéi */

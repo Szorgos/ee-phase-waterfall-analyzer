@@ -5,7 +5,7 @@ lang: hu
 group: meres
 order: 1
 platforms: [linux, pi, windows, macos]
-keywords: [mérés, görbe, frekvenciamenet, fázis, vízesés, lecsengés]
+keywords: [mérés, görbe, frekvenciamenet, fázis, vízesés, spektrogram, zengés, brumm, lecsengés]
 phrases: [mit jelent a görbe, nem értem a mérést, mit mutat a grafikon mérés után, jó-e az eredményem]
 related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
 checked: 15b7bf5
@@ -27,7 +27,9 @@ Szobamérés után, ha érteni szeretnéd, miért ezt a javítást kaptad, vagy 
   szobát.
 - [Energia–idő](ui:meas.view.etc) – a tüskék visszaverődések. Minél jobbra vannak, annál később érkeznek.
 - [Lépésválasz](ui:meas.view.step) – hogyan követi a hangfal a hirtelen hangot.
-- [Vízesés](ui:meas.view.csd) – ahol hosszú gerinc marad, az a hang sokáig búg a szobában.
+- [Spektrogram](ui:meas.view.spectrogram) – ahol a szín sokáig megmarad, az a hang sokáig búg a szobában.
+- [Vízesés](ui:meas.view.csd) – ahol hosszú gerinc marad, az a hang sokáig búg a szobában. A képet húzással forgathatod.
+- [Zaj vagy zengés](ui:meas.view.noise) – mi jön a szobától, és mi állandó zaj, például hálózati brumm.
 - [Utózengési idők](ui:meas.view.acoustics) – mennyi idő alatt halkul el a hang, sávonként. Fölötte az
   [Ajánlott lecsengés](ui:decay.title) megmondja, hogy a szoba száraz, kellemes vagy visszhangos.
 
