@@ -4826,6 +4826,7 @@ private:
         std::shared_ptr<aqulify::room::MeasurementSession::DetailedInput> detailed;
         std::shared_ptr<aqulify::room::DetailedIrs> detailedIrs;
         aqulify::room::NoiseProfile noise;   // resonances, spectrogram: a pont mérés előtti csendjének elemzése
+        std::shared_ptr<std::atomic<bool>> superseded;   // csd: a kliens ugyanerre a pontra és csatornára újabbat kért
     };
     /** A munkaszálon elkészült minimálfázisú IR, amit a híd szála ment el vagy küld el a kérőnek. */
     struct MinPhaseIrDone {
@@ -4839,6 +4840,7 @@ private:
     std::mutex analysisMu_;
     std::vector<AnalysisJob> analysisQueue_;
     bool analysisRunning_ = false;
+    AnalysisJob runningCsd_;       // a futó "csd" feladat címe és jelzője (az IR nélkül); analysisMu_ védi
     bool bassJointBusy_ = false;   // L2: egyszerre egy "bass_joint" számítás (sorban vagy futóban); analysisMu_ védi
 
     /** Egy "ir_curve_get" kérés: ki kérte, és a kérés pillanatában érvényes beállítások (a híd szála olvassa ki). */
@@ -5253,21 +5255,37 @@ private:
                ",\"existed\":" + (wrote ? "false" : "true") + "}";
     }
 
-    /** Elemzés vagy minimálfázisú IR a munkaszál sorába; false: tele a sor (BUSY). A híd szálán hívandó. */
+    /**
+     * Elemzés vagy minimálfázisú IR a munkaszál sorába; false: tele a sor (BUSY). A híd szálán hívandó.
+     * "csd": ugyanannak a kliensnek ugyanarra a pontra és csatornára szóló korábbi kérését az új kiváltja, akár sorban
+     * áll, akár fut (a sűrű vízesés lassú gépen másodpercekig is számolódhat). A kiváltott kérés válasza SUPERSEDED.
+     */
     bool enqueueAnalysisJob(AnalysisJob&& job) {
         bool queued = false, start = false;
+        std::vector<AnalysisJob> dropped;
         {
             std::lock_guard<std::mutex> lk(analysisMu_);
+            const bool csd = job.superseded != nullptr;
+            auto older = [&](const AnalysisJob& j) {
+                return csd && j.superseded && j.sock == job.sock && j.pointId == job.pointId && j.channel == job.channel;
+            };
+            for (auto it = analysisQueue_.begin(); it != analysisQueue_.end();) {
+                if (!older(*it)) { ++it; continue; }
+                dropped.push_back(std::move(*it));
+                it = analysisQueue_.erase(it);
+            }
             // L2: egyszerre egy "bass_joint" (a második BUSY); a jelzőt a munkaszál törli, ha a feladata kész
             const bool bassBlocked = job.bass && bassJointBusy_;
             if (!bassBlocked && analysisQueue_.size() < kAnalysisMaxQueued) {
                 if (job.bass) bassJointBusy_ = true;
+                if (older(runningCsd_)) runningCsd_.superseded->store(true);
                 analysisQueue_.push_back(std::move(job));
                 queued = true;
                 start = !analysisRunning_;
                 analysisRunning_ = true;
             }
         }
+        for (const auto& d : dropped) sendText(analysisErrorJson(d.step, "SUPERSEDED", d.pointId, d.channel, d.rq.kind, d.req));
         if (start) startAsync([this] { runAnalysisWorker(); });   // a híd szálán (az asyncWorkers_ csak itt változik)
         return queued;
     }
@@ -5311,7 +5329,7 @@ private:
      * munkaszálon fut, a kérések sorban (legfeljebb kAnalysisMaxQueued várhat, fölötte BUSY). Jogosultság: mint a
      * mérésnél (helyi gép vagy admin). Hiba: measurement_error, step_id "analysis_<kind>" (ismeretlen kindnál
      * "analysis_request"), error: UNAUTHORIZED | INVALID_KIND | INVALID_PARAMS | NOT_IMPLEMENTED | IR_NOT_FOUND |
-     * BUSY | ANALYSIS_FAILED; kész mondatot nem küldünk (a felület fordít).
+     * BUSY | ANALYSIS_FAILED | SUPERSEDED (csd: újabb kérés váltotta ki); kész mondatot nem küldünk (a felület fordít).
      */
     void handleAnalysisRequest(const json::Value& msg, bool remote) {
         const int pointId = static_cast<int>(std::clamp(num(msg, "point_id", 0.0), -1e9, 1e9));
@@ -5409,6 +5427,7 @@ private:
             c.fMax = std::clamp(num(msg, "f_max", 20000.0), 10.0, 20000.0);
             c.points = static_cast<int>(std::clamp(num(msg, "points", 200.0), 10.0, double(aqulify::room::kCsdMaxPoints)));
             if (!(c.fMax >= 1.5 * c.fMin)) { fail("INVALID_PARAMS"); return; }
+            job.superseded = std::make_shared<std::atomic<bool>>(false);
         }   // resonances: nincs saját mezője
         aqulify::room::MeasurementSession::StoredIr s;
         if (!measure_->getIr(pointId, ch, s, kind == "resonances" || kind == "spectrogram" ? &job.noise : nullptr)) { fail("IR_NOT_FOUND"); return; }
@@ -5623,9 +5642,11 @@ private:
         }
         std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
                                                             aqulify::room::MeasurementSession::kRate, job.micCal,
-                                                            job.sweepSec, &job.noise);
+                                                            job.sweepSec, &job.noise, [&] {
+                                                                return !running_.load() || (job.superseded && job.superseded->load());
+                                                            });
         if (res.empty())
-            res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
+            res = analysisErrorJson(job.step, job.superseded && job.superseded->load() ? "SUPERSEDED" : "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
         return res;
     }
 
@@ -5670,6 +5691,10 @@ private:
                 }
                 job = std::move(analysisQueue_.front());
                 analysisQueue_.erase(analysisQueue_.begin());
+                runningCsd_.sock = job.sock;
+                runningCsd_.pointId = job.pointId;
+                runningCsd_.channel = job.channel;
+                runningCsd_.superseded = job.superseded;
             }
             std::string res;
             bool ok = false;

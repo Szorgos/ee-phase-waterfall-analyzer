@@ -11,6 +11,7 @@
 #endif
 #include <complex>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace aqulify::room {
@@ -39,6 +40,63 @@ inline void fftRadix2(std::vector<std::complex<double>>& a, bool inverse) {
     }
     if (inverse) for (auto& x : a) x /= static_cast<double>(n);
 }
+
+/**
+ * Sok azonos méretű előre-FFT (n kettő hatványa, legalább 2): a fftRadix2(a, false) műveletei ugyanazokkal a
+ * forgatótényezőkkel, ezért az eredmény bitre ugyanaz. A gyorsulás oka: a tényezőket és a cseréket egyszer számolja ki, és
+ * a kis fokozatokat gyorsítótárba férő blokkonként végzi el.
+ */
+class FftPlan {
+public:
+    explicit FftPlan(size_t n) : n_(n), w_(n) {
+        for (size_t i = 1, j = 0; i < n; ++i) {
+            size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) swaps_.push_back({ static_cast<uint32_t>(i), static_cast<uint32_t>(j) });
+        }
+        for (size_t len = 2; len <= n; len <<= 1) {   // a len hosszú fokozat tényezői: w_[len/2 … len)
+            const double ang = -2.0 * M_PI / static_cast<double>(len);
+            const std::complex<double> wl(std::cos(ang), std::sin(ang));
+            std::complex<double> w(1.0, 0.0);
+            for (size_t k = 0; k < len / 2; ++k) {
+                w_[len / 2 + k] = w;
+                w *= wl;
+            }
+        }
+    }
+
+    /** a mérete n. */
+    void forward(std::vector<std::complex<double>>& a) const {
+        for (const auto& [i, j] : swaps_) std::swap(a[i], a[j]);
+        const size_t block = std::min<size_t>(n_, 1024);
+        for (size_t b = 0; b < n_; b += block)
+            for (size_t len = 2; len <= block; len <<= 1)
+                for (size_t i = b; i < b + block; i += len) butterflies(&a[i], len / 2);
+        for (size_t len = block * 2; len <= n_; len <<= 1)
+            for (size_t i = 0; i < n_; i += len) butterflies(&a[i], len / 2);
+    }
+
+private:
+    void butterflies(std::complex<double>* a, size_t half) const {
+        // Valós számokkal kiírva: a std::complex szorzása minden elemnél a végtelen és a NaN esetét is vizsgálná
+        const double* w = reinterpret_cast<const double*>(&w_[half]);
+        double* x = reinterpret_cast<double*>(a);
+        double* y = reinterpret_cast<double*>(a + half);
+        for (size_t k = 0; k < 2 * half; k += 2) {
+            const double vr = y[k] * w[k] - y[k + 1] * w[k + 1], vi = y[k] * w[k + 1] + y[k + 1] * w[k];
+            const double ur = x[k], ui = x[k + 1];
+            x[k] = ur + vr;
+            x[k + 1] = ui + vi;
+            y[k] = ur - vr;
+            y[k + 1] = ui - vi;
+        }
+    }
+
+    size_t n_;
+    std::vector<std::complex<double>> w_;
+    std::vector<std::pair<uint32_t, uint32_t>> swaps_;
+};
 
 /**
  * Farina-féle dekonvolúció: a felvétel és az inverz szűrő (generateInverseFilter) lineáris konvolúciója FFT-vel.
