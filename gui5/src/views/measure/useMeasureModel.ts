@@ -90,7 +90,7 @@ export function useMeasureModel(): MeasureModel {
     cycles: m.cycles,
     bands: m.bands,
   };
-  const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params) : [];
+  const requests = isViewAvailable(view, caps) ? viewRequests(view, points, visibleIds, selectedId, params, caps) : [];
   const entries = requests.map((r) => room.analysis[r.key]);
   const pointNo = (id: number) => points.findIndex((p) => p.id === id) + 1;
   const pointName = (id: number) => m.names[id] ?? t("meas.pointName", { n: pointNo(id) });

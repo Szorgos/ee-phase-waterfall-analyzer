@@ -8,6 +8,7 @@ import { isSumVerifyRound, useToolsStore, type RoomEqMode } from "@/store/toolsS
 import type { MeasurementResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries } from "@/components/chart/chartModel";
+import { isSeriesHidden, useChartPrefs } from "@/components/chart/chartPrefs";
 import { CHANNEL_TOKENS, type SeriesPaint } from "@/theme/chartSeries";
 
 export interface RoomCurveCanvasProps {
@@ -70,15 +71,37 @@ export function hasRoomVerifyCurve(result: MeasurementResultMessage | null | und
  */
 export const ROOM_CURVE_RANGE_DB: [number, number] = [-30, 20];
 
+const CHART_ID = "room-curve-canvas";
+
+/** Van-e kirajzolható zajgörbe (a mérés előtti csendből, a `freqs` rácsán). */
+export function hasRoomNoiseCurve(result: MeasurementResultMessage): boolean {
+  return (
+    Array.isArray(result.noise_dbs) &&
+    result.noise_dbs.length === (result.freqs?.length ?? 0) &&
+    result.noise_dbs.some((v) => typeof v === "number")
+  );
+}
+
+/**
+ * A függőleges tartomány, ha a zajgörbe látszik: 10 dB-es lépésben lefelé bővül, hogy a zaj is beleférjen (legfeljebb
+ * −90 dB-ig). Nélküle az alaptartomány alá eső zaj a keret alján futna, mintha ott volna az értéke.
+ */
+export function roomRangeWithNoise(noise: ReadonlyArray<number | null>): [number, number] {
+  const lo = Math.min(...noise.filter((v): v is number => typeof v === "number" && Number.isFinite(v)));
+  const [base, hi] = ROOM_CURVE_RANGE_DB;
+  return [Math.max(-90, Math.min(base, Math.floor(lo / 10) * 10)), hi];
+}
+
 /**
  * A csatornaszínek (R20-kivétel, 2026-12-18): a bal / mono csatorna kék (`--series-1`), a jobb piros
  * (`--series-red`, nem a `--danger`), a célgörbe sárga (`--series-6`, világoson okker). A fajtát a vonalminta
  * mutatja (mért = folytonos, cél = pont-vonal, korrigált = sűrű pont, ellenőrző = hosszú szaggatás, U3c).
  */
-const COLOR: Record<"left" | "right" | "target", { colorIndex: number; paint: SeriesPaint }> = {
+const COLOR: Record<"left" | "right" | "target" | "noise", { colorIndex: number; paint?: SeriesPaint }> = {
   left: { colorIndex: 0, paint: { token: CHANNEL_TOKENS.left } },
   right: { colorIndex: 1, paint: { token: CHANNEL_TOKENS.right } },
   target: { colorIndex: 5, paint: { token: CHANNEL_TOKENS.target } },
+  noise: { colorIndex: 3 },
 };
 
 /** A régi feliratkulcsok egy része „● ” jellel kezdődik; a jelmagyarázatban a szín- és vonalminta pótolja. */
@@ -116,10 +139,14 @@ export function RoomCurveCanvas({
       label: string,
       color: (typeof COLOR)[keyof typeof COLOR],
       kind: ChartSeries["kind"],
-      vals: readonly number[] | null | undefined
+      vals: ReadonlyArray<number | null> | null | undefined
     ) => {
       if (vals && vals.length === freqs.length)
-        out.push({ id, label, ...color, kind, x: freqs, y: vals, ...(kind === "corrected" && verify ? { defaultHidden: true } : {}) });
+        out.push({ id, label, ...color, kind, x: freqs, y: vals, ...((kind === "corrected" && verify) || kind === "noise" ? { defaultHidden: true } : {}) });
+    };
+    // A zajgörbe alapból rejtett, a jelmagyarázat jelölőnégyzetével kapcsolható; ahol a motor null-t ad, nincs vonal
+    const addNoise = () => {
+      if (hasRoomNoiseCurve(result)) add("noise", tr("rw.legendNoise"), COLOR.noise, "noise", result.noise_dbs);
     };
     const round = result.verify_round;
     const vLabel = (key: string) =>
@@ -161,6 +188,7 @@ export function RoomCurveCanvas({
           add("verified", vLabel("verify.legendAvg"), COLOR.left, "verified", result.verify_measured_dbs);
         }
       }
+      addNoise();
       if (seriesUsesPhoneMic(result)) return out;   // K30: nincs korrekció, így „korrigált” görbe sem
       add("corrected-l", tr("rw.legendCorrectedL"), COLOR.left, "corrected", computeRoomCorrectedCurve(dispL, result.bands_left!, freqs));
       add("corrected-r", tr("rw.legendCorrectedR"), COLOR.right, "corrected", computeRoomCorrectedCurve(dispR, result.bands_right!, freqs));
@@ -176,9 +204,13 @@ export function RoomCurveCanvas({
         add("verified", vLabel(sumVerify ? "verify.legendSum" : "verify.legend"), COLOR.left, "verified", result.verify_measured_dbs);
       if (result.bands && result.bands.length > 0)
         add("corrected", tr("rw.legendCorrected"), COLOR.left, "corrected", computeRoomCorrectedCurve(disp, result.bands, freqs));
+      addNoise();
     }
     return out;
   }, [result, eqMode, lang, displaySmoothing, sumVerify]);
+
+  const noiseShown = useChartPrefs((s) => hasRoomNoiseCurve(result) && !isSeriesHidden(s.hidden, CHART_ID, "noise", true));
+  const range = useMemo(() => (noiseShown ? roomRangeWithNoise(result.noise_dbs!) : ROOM_CURVE_RANGE_DB), [noiseShown, result]);
 
   // U3c: az export (szöveg és kép) lábléce ellenőrző mérés mellett a kört és a pontszámot is mondja
   const verifyNote = hasRoomVerifyCurve(result)
@@ -192,10 +224,10 @@ export function RoomCurveCanvas({
 
   return (
     <MeasureChart
-      testId="room-curve-canvas"
+      testId={CHART_ID}
       label={t("chart.roomCurve")}
       xAxis={{ kind: "logFreq", title: t("chart.axis.freq"), domain: [20, 20000] }}
-      yAxis={{ title: t("chart.axis.level"), unit: "dB", range: ROOM_CURVE_RANGE_DB, decimals: 1, signed: true }}
+      yAxis={{ title: t("chart.axis.level"), unit: "dB", range, decimals: 1, signed: true }}
       series={series}
       heightClass={heightClass}
       className={className}

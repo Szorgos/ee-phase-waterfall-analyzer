@@ -7,6 +7,7 @@ import {
   type PhaseCurve,
 } from "@/dsp/roomAnalysis";
 import { EXCESS_COMMON_CAP } from "@/dsp/excessCommon";
+import { ROOM_RESONANCES_CAP, ROOM_SPECTROGRAM_CAP } from "@/dsp/noiseRing";
 import type { AnalysisBands, AnalysisKind, MeasurementIrChannel, MeasurementPointSummary } from "@/ws/protocol";
 
 /**
@@ -25,13 +26,14 @@ export type MeasureViewId =
   | "etc"
   | "step"
   | "csd"
+  | "noise"
   | "acoustics";
 export type MeasureGroupId = "freq" | "time" | "decay" | "reverb";
 
 export const MEASURE_GROUPS: ReadonlyArray<{ id: MeasureGroupId; views: readonly MeasureViewId[] }> = [
   { id: "freq", views: ["response", "phase", "group_delay", "fdw", "excess_common"] },
   { id: "time", views: ["etc", "step"] },
-  { id: "decay", views: ["csd"] },
+  { id: "decay", views: ["csd", "noise"] },
   { id: "reverb", views: ["acoustics"] },
 ];
 
@@ -47,6 +49,7 @@ export const VIEW_CAP: Readonly<Record<MeasureViewId, string | null>> = {
   etc: ROOM_ANALYSIS_CAP,
   step: ROOM_ANALYSIS_CAP,
   csd: ROOM_ANALYSIS_CAP,
+  noise: ROOM_RESONANCES_CAP,
   acoustics: ROOM_ANALYSIS_CAP,
 };
 
@@ -61,6 +64,7 @@ export const MULTI_POINT: Readonly<Record<MeasureViewId, boolean>> = {
   etc: true,
   step: false,
   csd: false,
+  noise: false,
   acoustics: false,
 };
 
@@ -123,14 +127,16 @@ export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions 
 /**
  * A nézet elemzési kérései: a többpontos nézeteknél minden látható, IR-rel rendelkező pont, az egypontosaknál a
  * kijelölt (ha annak nincs IR-je, az első IR-es). A Frekvenciamenetnek nincs kérése. A kulcs a tároló
- * `analysisKey`-e, így egy eredményt csak egyszer kér a felület (gyorsítótár).
+ * `analysisKey`-e, így egy eredményt csak egyszer kér a felület (gyorsítótár). A „Zaj vagy zengés” nézet két elemzésből
+ * áll: a lista mindig, a kép csak ha a motor tudja (`caps`).
  */
 export function viewRequests(
   view: MeasureViewId,
   points: readonly MeasurementPointSummary[],
   visibleIds: ReadonlySet<number>,
   selectedId: number | null,
-  p: ViewParams
+  p: ViewParams,
+  caps: readonly string[] = []
 ): ViewRequest[] {
   if (view === "response" || view === "excess_common") return [];
   const withIr = points.map((pt, index) => ({ pt, index })).filter((x) => x.pt.has_ir);
@@ -145,6 +151,9 @@ export function viewRequests(
         const kind = kindForCurve(view, curve);
         out.push({ pointId: pt.id, index, kind, curve, key: analysisKey(pt.id, p.channel, kind, p.bands, opts) });
       }
+    } else if (view === "noise") {
+      const kinds: AnalysisKind[] = ["resonances", ...(caps.includes(ROOM_SPECTROGRAM_CAP) ? (["spectrogram"] as const) : [])];
+      for (const kind of kinds) out.push({ pointId: pt.id, index, kind, key: analysisKey(pt.id, p.channel, kind) });
     } else {
       const kind: AnalysisKind = view;
       out.push({ pointId: pt.id, index, kind, key: analysisKey(pt.id, p.channel, kind, p.bands, opts) });
