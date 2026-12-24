@@ -66,6 +66,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -81,8 +82,9 @@ struct SessionDeps {
     std::function<float()> chainPreampDb;
     // Opcionális (U2): a lánc EQ-ja (be van-e kapcsolva, külön bal / jobb, a sávok). Ellenőrző mérés indulásakor
     // pillanatkép készül róla: a finomítás ebből, a mérés alatt ténylegesen szóló sávokból indul. Üres: nincs
-    // finomítás (nincs refine_* és verify_round mező).
-    std::function<ChainEq()> chainEq;
+    // finomítás (nincs refine_* és verify_round mező). Ugyanez a helyzet, ha nullopt-ot ad: a korrekció nem az EQ-n szól
+    // (bekapcsolt Convolver), ezért EQ-sávot finomítani nem lehet; az ellenőrző görbe és az eltérés ilyenkor is megvan.
+    std::function<std::optional<ChainEq>()> chainEq;
     std::function<bool(const std::string& path, std::string& error)> playFile; // a motor lejátszója
     std::function<void()> stopPlayback;
     std::function<void()> pauseMedia;                                          // a szóló zene szüneteltetése
@@ -1311,8 +1313,7 @@ private:
         // A negatív előerősítés ellenőrző mérésnél bent van (a Verify mód nem nyúl hozzá): a mérés előtti érték érvényes
         const float chainPreamp = (verify && d_.chainPreampDb) ? d_.chainPreampDb() : NAN;
         // U2: a lánc EQ-ja, ahogy az ellenőrző mérés alatt szól (a Verify mód nem nyúl hozzá); a finomítás ebből indul
-        const bool knowChain = verify && static_cast<bool>(d_.chainEq);
-        const ChainEq chainSnap = knowChain ? d_.chainEq() : ChainEq{};
+        const std::optional<ChainEq> chainSnap = verify && d_.chainEq ? d_.chainEq() : std::nullopt;
         // Basszus-összhang L4, "sum": ugyanaz a sweep egyszerre mindkét csatornán, csatornánként kSumAttenuation-nel
         // (−6,02 dB) halkabban, így két koherensen összeadódó hangszóró együtt sem hangosabb az egycsatornás mérésnél.
         // A bemelegítő zaj és a (telefonos) pilot is ebből a szintből számol.
@@ -1743,15 +1744,17 @@ private:
 
         if (verify) {
             pt.chainPreampDb = chainPreamp;
-            pt.chain = chainSnap;
-            pt.hasChain = knowChain;
+            pt.chain = chainSnap.value_or(ChainEq{});
+            pt.hasChain = chainSnap.has_value();
             {
                 std::lock_guard<std::mutex> lk(pointsMu_);
                 if (!append) {
                     // U2: megváltozott lánccal új kör kezdődik (az eddigi a körök közé kerül); ugyanazzal a lánccal
                     // az ismételt mérés a kör pontjait cseréli (törölt pontsornál a legutóbbi lezárt kört)
-                    // K30: a telefonos kör nem számít körnek (nincs belőle finomítás, és a maradéka sem vethető össze)
-                    if (!verifyPoints_.empty() && !anyPhonePoint(verifyPoints_)) {
+                    // K30: a telefonos kör nem számít körnek (nincs belőle finomítás, és a maradéka sem vethető össze).
+                    // Ugyanígy az a kör sem, amelyben bekapcsolt Convolverrel mért pont van (hasChain = false)
+                    const bool eqRound = std::all_of(verifyPoints_.begin(), verifyPoints_.end(), [](const StoredPoint& p) { return p.hasChain; });
+                    if (!verifyPoints_.empty() && eqRound && !anyPhonePoint(verifyPoints_)) {
                         if (!sameRound(verifyPoints_.back(), pt.hasChain, pt.chain))
                             verifyHistory_.push_back(summarizeVerify(verifyPoints_));
                     } else if (!verifyHistory_.empty() &&

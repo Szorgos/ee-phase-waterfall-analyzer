@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "spectrum.hpp"
+#include "ee_dsp.hpp"
 #include "param_block.hpp"
 #include "tap_ring.hpp"
 #include "mini_json.hpp"
@@ -6464,7 +6465,34 @@ static void testBridgeDetailedCorrection() {
     LoopU1 loop;
     loop.eq = { { 1, 60.0f, 8.0f, 3.0f } };
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
-    cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
+    std::vector<float> convIr;   // a Convolver szűrője 48 kHz-en (üres: nincs); a hurok bekapcsolt Convolvernél ezen át szól
+    ParamData atPlay{};
+    cb.playerOpen = [&](const std::string& path, std::string&) {
+        if (!loop.play(path)) return false;
+        { std::lock_guard<std::mutex> lk(mu); atPlay = gate.live; }
+        std::lock_guard<std::mutex> lk(loop.mu);
+        if (atPlay.has(kFlagConvolver) && !convIr.empty()) {
+            size_t n = 1;
+            while (n < loop.mono.size() + convIr.size()) n <<= 1;
+            std::vector<std::complex<double>> x(n), h(n);
+            std::copy(loop.mono.begin(), loop.mono.end(), x.begin());
+            std::copy(convIr.begin(), convIr.end(), h.begin());
+            aqulify::room::fftRadix2(x, false);
+            aqulify::room::fftRadix2(h, false);
+            for (size_t i = 0; i < n; ++i) x[i] *= h[i];
+            aqulify::room::fftRadix2(x, true);
+            for (size_t i = 0; i < loop.mono.size(); ++i) loop.mono[i] = static_cast<float>(x[i].real());
+        }
+        if (atPlay.has(kFlagEq)) {   // egyetlen harang elég a finomító kör próbájához
+            aqulify::room::SyntheticRoom f;
+            f.delayMs = f.noiseLevel = 0.0f;
+            const auto& b = atPlay.bands[0];
+            f.acousticFilters = { { 1, b.freq, b.gainDb, static_cast<float>(aqulify::room::bellQEngineToRbj(b.q, b.gainDb)) } };
+            const auto y = f.simulateResponse(loop.mono, 48000);
+            std::copy_n(y.begin(), std::min(y.size(), loop.mono.size()), loop.mono.begin());
+        }
+        return true;
+    };
     cb.playerStop = [] {};
     std::map<std::string, std::string> library;   // a konvolver IR-tára (csak a híd szála írja, olvasás a válasz után)
     std::mutex libMu;
@@ -6618,6 +6646,55 @@ static void testBridgeDetailedCorrection() {
         net::closeSocket(g);
     }
 
+    // Ellenőrző mérés bekapcsolt Convolverrel: a korrekció szól és mérhető, de a finomító kör nem javasol EQ-sávot
+    auto verify = [&](bool append) {
+        wsSendText(s, std::string("{\"type\":\"start_measurement\",\"channel\":\"both\",\"duration\":0.5,\"level_db\":-20,\"target\":\"flat\",\"verify\":true,\"append\":") + (append ? "true" : "false") + "}");
+        const std::string r = wsWaitFor(s, "\"verify_point_count\"", 30000);
+        CHECK(!r.empty() && waitMeasureIdle(s), "RK: ellenőrző mérés kész");
+        return r;
+    };
+    auto numOf = [](const std::string& j, const char* k) {
+        json::Value o;
+        return json::parse(j, o) && o.get(k) && o.get(k)->type == json::Value::Type::Number ? o.get(k)->num : NAN;
+    };
+    // A szűrőfájl a motor saját előkészítésével 48 kHz-en
+    {
+        std::lock_guard<std::mutex> lk(loop.mu);
+        convIr = ee::prepareConvKernel(det.left, det.right, 192000, 48000, 100, false, {}, {}).left;
+    }
+    { std::lock_guard<std::mutex> lk(mu); cur.set(kFlagConvolver, true); cur.set(kFlagEq, false); }
+    const std::string vc = verify(false);
+    CHECK(atPlay.has(kFlagConvolver) && !atPlay.has(kFlagEq) && atPlay.convCompare == 0, "RK.19 az ellenőrző mérés alatt a Convolver szól");
+    const double before = numOf(vc, "verify_before_residual_rms_db"), after = numOf(vc, "verify_residual_rms_db");
+    std::printf("   -> ellenőrző mérés Convolverrel: az eltérés %.2f → %.2f dB\n", before, after);
+    CHECK(before > 1.0 && after < 0.35 * before, "RK.19 a visszamért eltérés kisebb (%.2f → %.2f dB)", before, after);
+    CHECK(vc.find("\"verify_measured_left_dbs\"") != std::string::npos && vc.find("refine_") == std::string::npos && vc.find("\"verify_round\"") == std::string::npos,
+          "RK.20 Convolverrel nincs finomító kör és EQ-sáv");
+    // EQ-val a finomító kör a régi, és a Convolveres kör nem számít bele: ez az 1. kör, nem „nem javul” leállás. Egy vegyes
+    // körben (az egyik pont Convolverrel, a másik EQ-val) sincs javaslat, és utána az EQ-s kör megint az 1.
+    auto useConv = [&](bool conv) {
+        std::lock_guard<std::mutex> lk(mu);
+        cur.set(kFlagConvolver, conv);
+        cur.set(kFlagEq, !conv);
+        cur.numBands = 1;
+        cur.bands[0] = EqBandPod{};
+        cur.bands[0].type = 1;
+        cur.bands[0].freq = 60.0f;
+        cur.bands[0].gainDb = -3.0f;
+        cur.bands[0].q = 3.0f;
+    };
+    auto eqRound = [&](const char* what) {
+        useConv(false);
+        const std::string r = verify(false);
+        CHECK(numOf(r, "verify_round") == 1.0 && r.find("\"refine_bands\":[{") != std::string::npos && r.find("\"refine_stop_reason\"") == std::string::npos,
+              "RK.21 %s: az EQ-s kör az 1., és van javaslat (kör %.0f)", what, numOf(r, "verify_round"));
+    };
+    eqRound("Convolveres kör után");
+    useConv(true);
+    CHECK(verify(false).find("refine_") == std::string::npos, "RK.21 újra Convolverrel: nincs javaslat");
+    useConv(false);
+    CHECK(verify(true).find("refine_") == std::string::npos, "RK.21 vegyes körben sincs javaslat");
+    eqRound("vegyes kör után");
     // Leállítás futó számítás közben: a megszakítás miatt nem várja végig
     wsSendText(s, R"({"type":"analysis_request","kind":"detailed_correction","req":"rk12"})");
     std::this_thread::sleep_for(std::chrono::milliseconds(60));

@@ -703,7 +703,12 @@ public:
             d.bypassChain = cb_.setMeasureMode;
             d.chainPreampDb = [this]() -> float { return cb_.getParams().preampDb; };
             // U2: a finomítás a lánc mostani EQ-jából indul (a felhasználó a javaslatot átállíthatta)
-            d.chainEq = [this]() { return aqulify::room::chainEqFromParams(cb_.getParams()); };
+            // Bekapcsolt Convolvernél a korrekció a szűrőfájlban van (az EQ ilyenkor ki van kapcsolva): nincs mit finomítani
+            d.chainEq = [this]() -> std::optional<aqulify::room::ChainEq> {
+                const ParamData p = cb_.getParams();
+                if (p.has(kFlagConvolver)) return std::nullopt;
+                return aqulify::room::chainEqFromParams(p);
+            };
             d.playFile = [this](const std::string& path, std::string& err) {
                 return cb_.playerOpenBypass ? cb_.playerOpenBypass(path, err) : cb_.playerOpen(path, err);
             };
