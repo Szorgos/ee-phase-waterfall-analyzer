@@ -7,7 +7,7 @@ order: 11
 platforms: [linux, pi, windows, macos]
 keywords: [profil, mentés, Auto Profil, készülék, váltás]
 phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása]
-related: [kesz-profil-fejhallgatohoz, elso-inditas]
+related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
 checked: 8362dfa
 ---
 

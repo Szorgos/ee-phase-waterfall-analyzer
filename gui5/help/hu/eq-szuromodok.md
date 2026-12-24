@@ -38,7 +38,7 @@ Ez a választás csak FIR és FFT módban látszik.
   görbe azt mutatja, amit tényleg hallasz.
 
 ## Mi az a Decramp?
-IIR és FIR módban a legmagasabb hangoknál a sávok alakja kicsit eltorzulhat. A [Decramp:](ui:eq.decramp) ezt csökkenti: a
+IIR és FIR módban a legmagasabb hangoknál a sávok alakja kicsit eltorzulhat. A [Decramp:](ui:eq.decramp) ([További beállítások](ui:eq.moreMenu) menü) ezt csökkenti: a
 program belül sűrűbben számol. Az **x2** jó kiindulás lehet. Az **x3** és az **x4** még sűrűbb, de több gépigénnyel jár. Nagy
 mintavételű (176,4 kHz-es és nagyobb) zenénél a program nem használja, mert ott nincs rá szükség.
 

@@ -24,7 +24,8 @@ When you want to set a band precisely, or see two profiles side by side.
 1. Open the [Sound](ui:view.sound) page, choose the [Equalizer](ui:mod.eq) module, and at the top choose the
    [Curve + live spectrum](ui:ui5.stageCurve) view.
 2. Click a point. From now on, the keys act on this band.
-3. If you get lost while zoomed in, press [Fit](ui:zoom.fit): the whole curve becomes visible.
+3. If you get lost while zoomed in, open the [View](ui:eq.viewMenu) menu above the graph and press [Fit](ui:zoom.fit): the
+   whole curve becomes visible.
 
 ## Mouse and keyboard
 - **Double-click** an empty spot: new band.
@@ -38,6 +39,8 @@ When you want to set a band precisely, or see two profiles side by side.
   and End jump to the edge of the graph. A click locks the cursor; another click or Esc releases it.
 
 ## What else can it show?
+The first three are in the [View](ui:eq.viewMenu) menu above the graph.
+
 - [Delay (ms)](ui:eq.delayBtn) and [Phase (°)](ui:eq.phaseBtn): what the EQ does to the timing of sounds. For advanced users.
 - [Bands](ui:zoom.bandLabels): labels the bass, the midrange and the treble.
 - [Target](ui:eqTarget.btn): draws a target curve behind yours, so you can see how far from it you are.

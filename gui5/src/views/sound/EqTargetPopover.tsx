@@ -12,6 +12,7 @@ import {
 import { classifyIndexItem } from "@/dsp/rigMap";
 import type { TargetNormOption, TolerancePreset } from "@/dsp/targetBand";
 import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
+import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -255,7 +256,8 @@ export function EqTargetPopover() {
             data-testid="eq-target-popover"
           >
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-border">
-              <span className="text-[12px] font-semibold text-ink">{t("eqTarget.panelTitle")}</span>
+              <span className="text-[12px] font-semibold text-ink me-auto">{t("eqTarget.panelTitle")}</span>
+                <HelpLink topic="tool.target" short />
               {filledCount > 0 && (
                 <button
                   type="button"

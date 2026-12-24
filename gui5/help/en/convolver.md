@@ -7,7 +7,7 @@ order: 5
 platforms: [linux, pi, windows, macos]
 keywords: [convolver, impulse response, IR, WAV, IRS, room correction]
 phrases: [load a correction file, room correction made in another program, irs file, reverb file]
-related: [elso-szobameres, parametrikus-eq, preamp-tulvezerles]
+related: [varhato-gorbe, elso-szobameres, parametrikus-eq, preamp-tulvezerles]
 checked: 8362dfa
 ---
 

@@ -32,6 +32,12 @@ export function openHelp(articleId: string | null = null): void {
   useSystemStore.getState().openModal("help");
 }
 
+/** Bezárás úgy, hogy a hívó nyit meg mást: a korábbi ablak nem jön vissza. */
+export function leaveHelp(): void {
+  returnTo = null;
+  useSystemStore.getState().closeModal();
+}
+
 export function closeHelp(): void {
   const back = returnTo;
   returnTo = null;

@@ -7,7 +7,7 @@ order: 1
 platforms: [linux, pi, windows, macos]
 keywords: [measurement, curve, frequency response, phase, waterfall, decay]
 phrases: [what does the curve mean, I do not understand the measurement, is my result good, read the graph after measuring]
-related: [elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
+related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
 checked: 15b7bf5
 ---
 
@@ -32,7 +32,7 @@ After a room measurement, if you want to understand why you got this correction,
 
 ## Steps
 1. On the [Tools](ui:nav.tools) page, press [Open measurement](ui:meas.cardOpen).
-2. Choose a view above the graph. Start with [Frequency response](ui:meas.view.response).
+2. Choose the [Analysis](ui:meas.page.analysis) page at the top, then a view above the graph. Start with [Frequency response](ui:meas.view.response).
 3. Look at the **bass**, below 300 Hz. A wide hump is a boomy sound, a deep valley is a missing one.
 4. Move the cursor to a point: the program shows the frequency and the level. A click locks the cursor.
 5. If the curve is too hairy, choose a stronger [Smoothing](ui:meas.smooth.label) value. This only smooths the picture.

@@ -104,6 +104,11 @@
   "eq-edge-band-5": {"fajta":"gomb","uzenet":null,"megj":"2× nagyításon kívül eső sáv szélső jelölője"}
  },
  "EQ – célsáv": {
+  "help-link-tool.target": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "btn-eq-target-clear": {"fajta":"gomb","uzenet":null},
   "radio-eq-target-active-0": {"fajta":"valaszto","uzenet":null},
   "select-eq-target-0": {"fajta":"lista","uzenet":null},

@@ -39,7 +39,7 @@ This choice is shown only in FIR and FFT modes.
 
 ## What is Decramp?
 In IIR and FIR modes, the shape of the bands can be slightly distorted at the highest sounds.
-[Decramp:](ui:eq.decramp) reduces this: the program calculates at a finer rate internally. **x2** can be a good start. **x3** and **x4** are
+[Decramp:](ui:eq.decramp) (in the [More settings](ui:eq.moreMenu) menu) reduces this: the program calculates at a finer rate internally. **x2** can be a good start. **x3** and **x4** are
 finer still, but use more processing power. For music with a high sample rate (176.4 kHz and above) the program does not use
 it, because it is not needed there.
 

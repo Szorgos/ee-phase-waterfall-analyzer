@@ -7,7 +7,7 @@ order: 11
 platforms: [linux, pi, windows, macos]
 keywords: [profile, save, Auto Profile, device, switching]
 phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings]
-related: [kesz-profil-fejhallgatohoz, elso-inditas]
+related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
 checked: 8362dfa
 ---
 

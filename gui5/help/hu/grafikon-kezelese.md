@@ -24,7 +24,8 @@ Ha egy sávot pontosan akarsz beállítani, vagy két profilt szeretnél egymás
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, válaszd az [Equalizer](ui:mod.eq) modult, és felül a
    [Görbe + élő spektrum](ui:ui5.stageCurve) nézetet.
 2. Kattints egy pontra. Innentől a billentyűk erre a sávra hatnak.
-3. Ha elvesztél a nagyításban, nyomd meg az [Igazít](ui:zoom.fit) gombot: az egész görbe láthatóvá válik.
+3. Ha elvesztél a nagyításban, a grafikon fölötti [Nézet](ui:eq.viewMenu) menüben nyomd meg az [Igazít](ui:zoom.fit)
+   gombot: az egész görbe láthatóvá válik.
 
 ## Egér és billentyűk
 - **Dupla kattintás** üres helyre: új sáv.
@@ -38,6 +39,8 @@ Ha egy sávot pontosan akarsz beállítani, vagy két profilt szeretnél egymás
   End a grafikon szélére visz. Kattintás rögzíti a kurzort, újabb kattintás vagy az Esc feloldja.
 
 ## Amit még megmutathatsz
+Az első három a grafikon fölötti [Nézet](ui:eq.viewMenu) menüben van.
+
 - [Késleltetés (ms)](ui:eq.delayBtn) és [Fázis (°)](ui:eq.phaseBtn): mit tesz az EQ a hangok időzítésével. Haladóknak való.
 - [Sávok](ui:zoom.bandLabels): kiírja, hol a mély, a közép és a magas.
 - [Cél](ui:eqTarget.btn): egy célgörbét rajzol a görbéd mögé, hogy lásd, milyen messze vagy tőle.

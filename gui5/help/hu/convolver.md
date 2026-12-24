@@ -7,7 +7,7 @@ order: 5
 platforms: [linux, pi, windows, macos]
 keywords: [konvolver, impulzusválasz, IR, WAV, IRS, szobakorrekció]
 phrases: [hangfájl betöltése javításnak, más programban készült szobakorrekció, irs fájl]
-related: [elso-szobameres, parametrikus-eq, preamp-tulvezerles]
+related: [varhato-gorbe, elso-szobameres, parametrikus-eq, preamp-tulvezerles]
 checked: 8362dfa
 ---
 

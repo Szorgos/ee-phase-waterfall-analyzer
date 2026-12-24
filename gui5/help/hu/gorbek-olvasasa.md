@@ -7,7 +7,7 @@ order: 1
 platforms: [linux, pi, windows, macos]
 keywords: [mérés, görbe, frekvenciamenet, fázis, vízesés, lecsengés]
 phrases: [mit jelent a görbe, nem értem a mérést, mit mutat a grafikon mérés után, jó-e az eredményem]
-related: [elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
+related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
 checked: 15b7bf5
 ---
 
@@ -32,7 +32,7 @@ Szobamérés után, ha érteni szeretnéd, miért ezt a javítást kaptad, vagy 
 
 ## Lépések
 1. Az [Eszközök](ui:nav.tools) lapon nyomd meg a [Mérés megnyitása](ui:meas.cardOpen) gombot.
-2. Válassz nézetet a grafikon fölött. Kezdd a [Frekvenciamenet](ui:meas.view.response) nézettel.
+2. Felül válaszd az [Elemzés](ui:meas.page.analysis) oldalt, majd egy nézetet a grafikon fölött. Kezdd a [Frekvenciamenet](ui:meas.view.response) nézettel.
 3. Nézd a **mély** részt, 300 Hz alatt. A széles púp dübörgő hang, a mély völgy hiányzó hang.
 4. Vidd a kurzort egy pontra: a program kiírja a frekvenciát és a szintet. Kattintásra a kurzor rögzül.
 5. Ha túl szőrös a görbe, válassz erősebb [Simítás](ui:meas.smooth.label) értéket. Ez csak a képet simítja.
