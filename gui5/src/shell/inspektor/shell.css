@@ -1368,6 +1368,9 @@
     padding: 0;
     margin: 0;
     border: 0;
+    /* tömör háttér: a kártya görgetett tartalma a gomb alatt fut el */
+    border-radius: var(--r-md);
+    background-color: var(--card-bg);
   }
 
   /* A panel neve itt nem látszik (az elérhető neve az <aside> aria-label-je); fiókban és alul megmarad */
@@ -1401,7 +1404,7 @@
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .e2-sound-insp {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(160px, 1fr);
   }
 
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp [data-testid="sound-quality-card"] {
@@ -1424,11 +1427,19 @@
     background-color: var(--card-bg);
   }
 
-  /* Az utolsó kártya a panel aljáig ér: a színpad és a panel alul is egy magasságban végződik */
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):last-of-type,
+  /* Az utolsó kártya a panel aljáig ér (a színpad és a panel alul is egy magasságban végződik), és ha a tartalma
+   * nem fér ki, ez a kártya görget belül; a fölötte állók a saját magasságukat tartják. */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]):last-of-type,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :last-child {
-    flex-grow: 1;
+    flex: 1 1 0%;
+    min-height: 160px;
+    overflow-y: auto;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):not(:last-of-type),
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :not(:last-child) {
+    flex: none;
   }
 
   /* DSP-lánc: a cím és a darabszám a lánc kártyájának első sora */
@@ -1436,8 +1447,11 @@
     position: relative;
     z-index: 1;
     align-self: start;
-    margin: 0;
-    padding: 12px 13px 0;
+    /* tömör háttér: a kártya görgetett tartalma a cím alatt fut el */
+    margin: 1px 1px 0;
+    padding: 11px 12px 6px;
+    border-radius: calc(var(--r-card) - 1px) calc(var(--r-card) - 1px) 0 0;
+    background-color: var(--card-bg);
   }
 
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec {
@@ -1449,25 +1463,37 @@
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :first-child > :first-child,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > .e2-queue-panel > :first-child,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > :first-child:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]) > :first-child {
-    padding-inline-end: 30px;
+    padding-inline-end: 64px;
   }
 
-  /* A súgó hivatkozása a panel jobb alsó sarkában álló kis címke (a kártyák így a panel aljáig érnek) */
+  /* A súgó hivatkozása kérdőjeles gomb az első kártya sarkában, a helyválasztó mellett (a terv felső sávjának
+   * kérdőjelével egy nyelven). A felirata elérhető névként és buboréksúgóként megmarad. */
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link {
     position: absolute;
-    inset-block-end: 10px;
-    inset-inline-end: 12px;
+    inset-block-start: 9px;
+    inset-inline-end: 39px;
     z-index: 2;
-    padding: 2px 8px;
-    border: var(--stroke) solid var(--card-edge);
-    border-radius: 999px;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    min-height: 0;
+    padding: 0;
+    border-radius: var(--r-md);
     background-color: var(--card-bg);
   }
 
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > *:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]):last-of-type,
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp > .e2-chain-sec,
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :last-child {
-    padding-bottom: 40px;
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link > svg {
+    width: 15px;
+    height: 15px;
   }
 
   /* a kártyákat összefogó burkoló maga nem kártya: kitölti a panelt, saját margó és belső nélkül */

@@ -24,6 +24,7 @@
  *        [--zene <mappa>] [--nezet sound,cover] [--testids <testids.json>] [--kepek] [--csak-kepek]
  *        [--kep-nezet cover]   (a képekből csak ez a nézet, 1440 px-en, a panel jobbra)
  *        [--kep-js <fájl>]     (a képek és a mérés előtt a lapon lefuttatott előkészítő kód)
+ *        alnézetek a --kep-nezet és a --keret listájában: measure, measure-analysis, compare (kitalált méréssel), sound-eq (ötsávos görbe; --kep-iras igen kell hozzá)
  *        [--keret sound,cover,library,tools,settings] (a --csak-kepek mellett: a közös keret őrzése – rések, sarkok, közös élek; keret.txt, lelet esetén hibával zár)
  *        [--meres cover,sound] (a --csak-kepek mellett; több nézet vesszővel; ismeretlen nézetnél az egész lap: levágott felirat és vízszintes túlcsordulás, meres.txt)
  *        [--kep-lang en]       (a képek és a mérés nyelve; alap: hu)
@@ -646,6 +647,26 @@ async function motorElokeszit() {
 // ------------------------------------------------------------------ képek
 
 const NEZET_NEV = { cover: "Most szól", sound: "Hangzás", library: "Zenetár", tools: "Eszközök", settings: "Beállítások" };
+
+// Alnézetek a képekhez és a keret-őrhöz: egy fő nézetből nyílnak, kitalált adattal előkészítve.
+const sajat = (f) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
+const KATT = (id) => `(async () => { for (let i = 0; i < 50; i++) { const b = document.querySelector('[data-testid="${id}"]'); if (b) { b.click(); await new Promise((r) => setTimeout(r, 900)); return "ok"; } await new Promise((r) => setTimeout(r, 100)); } return "nincs ${id}"; })()`;
+const ALNEZETEK = {
+  measure: { alap: "tools", lepesek: () => [sajat("./keret-meres.js")] },
+  "measure-analysis": { alap: "tools", lepesek: () => [sajat("./keret-meres.js"), KATT("btn-meas-page-analysis")] },
+  compare: { alap: "tools", lepesek: () => [KATT("btn-tool-compare")] },
+  "sound-eq": { alap: "sound", lepesek: () => [sajat("./keret-hangzas.js")] },
+};
+async function betoltNezet(nezet, hely, tema) {
+  const a = ALNEZETEK[nezet];
+  await betolt(a ? a.alap : nezet, hely, tema);
+  if (!a) return;
+  await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
+  for (const kod of a.lepesek()) {
+    const v = await ev(kod);
+    if (!/^ok/.test(String(v))) throw new Error(`alnézet (${nezet}): ${v}`);
+  }
+}
 const HELY_NEV = { end: "panel jobbra", start: "panel balra", bottom: "panel alul" };
 
 const KEP_TEMAK = (arg("kep-temak") ?? "studio-dark,studio-light").split(",");
@@ -660,7 +681,7 @@ async function kepek() {
       for (const tema of KEP_TEMAK) {
         for (const hely of szuk ? ["end"] : HELYEK) {
           await meret(w, h);
-          await betolt(nezet, hely, tema);
+          await betoltNezet(nezet, hely, tema);
           // A gépfüggő és az első indításkor megjelenő sávokat elrejtjük, hogy a kép a nézetet mutassa
           await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
           if (KEP_JS) await ev(KEP_JS);
@@ -903,7 +924,7 @@ async function keret(nezetek) {
     for (const hely of HELYEK) {
       for (const tema of ["studio-dark", "studio-light"]) {
         await meret(1440, 900);
-        await betolt(nezet, hely, tema);
+        await betoltNezet(nezet, hely, tema);
         await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
         if (KEP_JS) await ev(KEP_JS);
         await var_(900);

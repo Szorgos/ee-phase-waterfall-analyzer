@@ -3161,10 +3161,13 @@ button.aq-res-step-btn:disabled {
   background-color: transparent;
 }
 
+/* A megtett rész kitöltése egy helyen, minden csúszkára: a fogantyú bal oldali keretképe húzza ki a sávot a csúszka
+ * elejéig (a csúszka levágja, ami kilóg). Értékfüggő stílus és szkript nem kell hozzá. */
 .aq-range {
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
+  overflow: hidden;
 }
 
 .aq-range::-webkit-slider-runnable-track {
@@ -3178,9 +3181,14 @@ button.aq-res-step-btn:disabled {
   width: 14px;
   height: 14px;
   margin-top: -5px;
-  border: 2px solid var(--card-bg);
+  border: 0;
   border-radius: 50%;
   background-color: var(--accent);
+  border-image: linear-gradient(var(--prog-fill), var(--prog-fill)) 0 0 0 1 / calc(50% - 2px) 0 calc(50% - 2px) 100vw / 0 0 0 100vw;
+}
+
+[dir="rtl"] .aq-range::-webkit-slider-thumb {
+  border-image: linear-gradient(var(--prog-fill), var(--prog-fill)) 0 1 0 0 / calc(50% - 2px) 100vw calc(50% - 2px) 0 / 0 100vw 0 0;
 }
 
 .aq-range::-moz-range-track {
@@ -3211,4 +3219,16 @@ button.aq-res-step-btn:disabled {
 .aq-range:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* K1: a Mérés színpada is egy kerek kártya (Eredmény és Elemzés oldal), mint a többi nézeté; a grafikonok és a
+ * belső kártyák ezen belül állnak, így szögletes vagy más sarkú felület nem kerül a panel kártyái mellé. */
+[data-testid="meas-pages"] {
+  padding: var(--gap-bento, 12px);
+  border: var(--stroke, 1px) solid var(--card-edge);
+  border-radius: var(--r-card, 16px);
+  background-color: var(--card-bg);
+}
+[data-testid="meas-pages"] [data-testid$="-canvas-wrap"] {
+  border-radius: 6px;
 }
