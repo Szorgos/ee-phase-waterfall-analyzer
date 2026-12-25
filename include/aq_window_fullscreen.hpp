@@ -32,6 +32,9 @@ inline constexpr const char* kExitEventJs = "window.dispatchEvent(new Event(\"ae
 inline constexpr const char* kPageStartJs =
     "if (window === window.top && window.aetherWindowFullscreen) window.aetherWindowFullscreen(false);";
 
+/** Az ablak saját billentyűje (Linux: F11) teljes képernyőre váltott: az Analóg nézet erre megnyitja a saját rétegét. */
+inline constexpr const char* kEnterEventJs = "window.dispatchEvent(new Event('aether-fullscreen-enter'));";
+
 /** A híd kérése (JSON tömb, pl. `[true]`): 1 = be, 0 = ki, -1 = nem értelmezhető. */
 inline int parseRequest(const std::string& req) {
     if (req.find("true") != std::string::npos) return 1;

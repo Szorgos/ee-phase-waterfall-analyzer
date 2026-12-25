@@ -446,7 +446,12 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // a linuxos ablak az F11-et maga kapja meg, és ezzel az eseménnyel szól
+    window.addEventListener("aether-fullscreen-enter", openFullscreen);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("aether-fullscreen-enter", openFullscreen);
+    };
   }, [isPi, fullscreen, openFullscreen]);
 
   // A „?” súgóbuborék bezárása kívülre kattintáskor vagy Esc-re

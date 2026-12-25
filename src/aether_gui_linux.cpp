@@ -353,10 +353,13 @@ gboolean onWindowState(GtkWidget* win, GdkEventWindowState* ev, gpointer) {
     return FALSE;
 }
 
-/** F11: teljes képernyő ki/be (a WebKit nézet előtt kapja meg, így a felület nem nyeli el). */
+/** F11: teljes képernyő ki/be (a WebKit nézet előtt kapja meg, így a felület nem nyeli el). Belépéskor a lap is
+ *  értesül, így az Analóg nézet megnyitja a teljes képernyős rétegét. */
 gboolean onWindowKey(GtkWidget* win, GdkEventKey* ev, gpointer) {
     if (ev->keyval == GDK_KEY_F11) {
-        applyFullscreen(GTK_WINDOW(win), g_fullscreen.toggle(nowMs()));
+        const aq_window_fullscreen::Step s = g_fullscreen.toggle(nowMs());
+        applyFullscreen(GTK_WINDOW(win), s);
+        if (s.command == 1 && g_wv) g_wv->eval(aq_window_fullscreen::kEnterEventJs);
         return TRUE;
     }
     return FALSE;

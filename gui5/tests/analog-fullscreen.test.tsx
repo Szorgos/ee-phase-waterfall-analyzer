@@ -304,6 +304,15 @@ describe("Analóg teljes képernyős mód és rendes nézet változásai", () =>
     expect(bar.dataset.hidden).toBeUndefined();
   });
 
+  it("a natív ablak F11-e (aether-fullscreen-enter) is megnyitja a réteget", () => {
+    act(() => root.render(<AnalogStage />));
+    expect(q("analog-fullscreen")).toBeNull();
+    act(() => void window.dispatchEvent(new Event("aether-fullscreen-enter")));
+    expect(q("analog-fullscreen")).not.toBeNull();
+    act(() => void window.dispatchEvent(new Event("aether-fullscreen-exit")));
+    expect(q("analog-fullscreen")).toBeNull();
+  });
+
   it("a kijelző lejátszás közben ébren marad, szünetben és kilépéskor nem", () => {
     const awake = vi.fn();
     window.aetherKeepDisplayAwake = awake;
