@@ -513,6 +513,8 @@ export interface EngineStateMessage {
   currentSink?: string;
   loadAdvisor?: LoadAdvisorState;
   liveUpsample?: LiveUpsampleState;
+  /** Kis kijelző (Pi) állapota (caps „pi_display”): van-e élő Pi-nézet és melyik gép van kint */
+  display?: { pi?: boolean; pi_machine?: string };
   [key: string]: unknown;
 }
 
@@ -2062,6 +2064,8 @@ export type ClientMessage =
       xover_band?: number;
     }
   | { type: "media"; action: "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "seek"; position?: number }
+  /** Kis kijelző (Pi) bejelentkezése / gépváltása (caps „pi_display”) */
+  | { type: "set_display"; pi?: boolean; pi_machine?: "vu" | "reel" | "tt" }
   | { type: "get_media_art"; id: string }
   | { type: "library_info" }
   | { type: "library_set_roots"; roots: string[] }

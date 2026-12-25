@@ -828,6 +828,137 @@ void testDesktopNotClaimable() {
     bridge.stop();
 }
 
+/** A `state` üzenet `display` objektumának kiolvasása; false, ha nem érvényes. */
+bool parseDisplayState(const std::string& stateJson, bool& outPi, bool& outHasMachine, std::string& outMachine) {
+    json::Value v;
+    if (!json::parse(stateJson, v)) return false;
+    const json::Value* d = v.get("display");
+    if (!d || d->type != json::Value::Type::Object) return false;
+    const json::Value* pi = d->get("pi");
+    if (!pi || pi->type != json::Value::Type::Bool) return false;
+    outPi = pi->b;
+    const json::Value* m = d->get("pi_machine");
+    outHasMachine = (m != nullptr);
+    outMachine = (m && m->type == json::Value::Type::String) ? m->str : "";
+    return true;
+}
+
+void testPiDisplayProtocol() {
+    std::cout << "[9] Pi kis kijelző (pi_display / set_display) élő kapcsolatos motorteszt...\n";
+    // Egy nem-admin párosított telefon előre felvéve (pontosan a media jogosultságát ellenőrzi)
+    const std::string guestToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const std::string guestHash = bridge_detail::sha1Hex(guestToken);
+    std::string remoteStore =
+        "{\"enabled\":true,\"port\":27985,\"machine\":\"feedface12345678\",\"devices\":["
+        "{\"id\":\"aa11bb22\",\"name\":\"VendegTel\",\"hash\":\"" + guestHash + "\",\"admin\":false,\"owner\":false}"
+        "]}";
+
+    std::array<ParamData, multiout::kMaxOutputs> zoneParams{};
+    for (auto& zp : zoneParams) zp = transparentParams();
+
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { return zoneParams[0]; };
+    cb.setParams = [&](const ParamData& p) { zoneParams[0] = p; };
+    cb.getZoneParams = [&](int z) { return zoneParams[static_cast<size_t>(std::clamp(z, 0, multiout::kMaxOutputs - 1))]; };
+    cb.setZoneParams = [&](int z, const ParamData& p) { zoneParams[static_cast<size_t>(std::clamp(z, 0, multiout::kMaxOutputs - 1))] = p; };
+    cb.loadRemote = [&] { return remoteStore; };
+    cb.saveRemote = [&](const std::string& d) { remoteStore = d; return true; };
+
+    WebSocketBridge bridge(27984);
+    check(bridge.start(cb), "[9] pi_display bridge elindult");
+
+    // 9a. Jogosultság nélküli kliensek elutasítása: távoli token nélkül (401), helyi rossz Originnel (403)
+    {
+        WsClient unauth;
+        check(!unauth.connect(27985, "/"), "[9] token nélküli távoli kapcsolat elutasítva");
+        check(unauth.handshakeResp.find("401") != std::string::npos, "[9] távoli elutasítás 401");
+    }
+    {
+        const std::string badOrigin = httpRequest(
+            27984,
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: QXF1bGlmeUhlYWRsZXNzVGVzdA==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n");
+        check(badOrigin.find("403") != std::string::npos, "[9] rossz Origin helyi kapcsolat 403");
+    }
+
+    // 9b. Nem-admin telefon csatlakozik: caps tartalmazza a "pi_display"-t, kezdetben pi:false, pi_machine elmarad
+    WsClient phone;
+    check(phone.connect(27985, "/?token=" + guestToken), "[9] nem-admin telefon csatlakozott");
+    const std::string initState = recvType(phone, "state");
+    check(initState.find("\"pi_display\"") != std::string::npos, "[9] state.caps tartalmazza a pi_display-t");
+    bool pi = true, hasM = true;
+    std::string mach;
+    check(parseDisplayState(initState, pi, hasM, mach) && !pi && !hasM,
+          "[9] kezdeti display: pi=false, pi_machine elmarad");
+
+    // 9c. Pi-nézet bejelentkezése (helyi kliens) -> a telefon és a Pi is azonnal kapja
+    WsClient pi1;
+    check(pi1.connect(27984, "/"), "[9] Pi-1 csatlakozott");
+    check(!recvType(pi1, "state").empty(), "[9] Pi-1 kezdeti state");
+    pi1.sendText("{\"type\":\"set_display\",\"pi\":true,\"pi_machine\":\"reel\"}");
+    const std::string phAfterJoin = recvType(phone, "state");
+    const std::string pi1AfterJoin = recvType(pi1, "state");
+    check(parseDisplayState(phAfterJoin, pi, hasM, mach) && pi && hasM && mach == "reel",
+          "[9] telefon azonnal megkapja a Pi bejelentkezését (reel)");
+    check(parseDisplayState(pi1AfterJoin, pi, hasM, mach) && pi && hasM && mach == "reel",
+          "[9] Pi-1 is megkapja a friss state-et (reel)");
+
+    // 9d. Gépváltás másik kliensről (nem-admin telefonról): csak pi_machine-t küld
+    phone.sendText("{\"type\":\"set_display\",\"pi_machine\":\"tt\"}");
+    const std::string pi1AfterSwitch = recvType(pi1, "state");
+    const std::string phAfterSwitch = recvType(phone, "state");
+    check(parseDisplayState(pi1AfterSwitch, pi, hasM, mach) && pi && mach == "tt",
+          "[9] Pi-1 megkapja a telefonos gépváltást (tt)");
+    check(parseDisplayState(phAfterSwitch, pi, hasM, mach) && pi && mach == "tt",
+          "[9] telefon megkapja a visszajelzést (tt)");
+
+    // 9e. Hibás / ismeretlen értékek: nincs hatás, nem omlik össze
+    phone.sendText("{\"type\":\"set_display\",\"pi_machine\":\"kazetta\"}");
+    phone.sendText("{\"type\":\"set_display\",\"pi_machine\":123}");
+    phone.sendText("{\"type\":\"set_display\",\"pi\":\"yes\"}");
+    phone.sendText("{\"type\":\"set_display\",\"pi\":false,\"pi_machine\":\"bad\"}");
+    phone.sendText("{\"type\":\"get_state\"}");
+    const std::string afterBad = recvType(phone, "state");
+    check(parseDisplayState(afterBad, pi, hasM, mach) && pi && mach == "tt",
+          "[9] hibás set_display értékeknek nincs hatása (marad pi=true, tt)");
+
+    // 9f. Zónák szerkesztése közben is helyes a display mező
+    pi1.sendText("{\"type\":\"set_edit_zone\",\"zone\":1}");
+    const std::string zoneState = recvType(pi1, "state");
+    check(zoneState.find("\"zone\":1") != std::string::npos &&
+          parseDisplayState(zoneState, pi, hasM, mach) && pi && mach == "tt",
+          "[9] zóna-szerkesztés state üzenetében is helyes a display");
+
+    // 9g. Két Pi-nézet: a második bejelentkezése mindkettőt átállítja; az első bontásakor még pi:true,
+    // a második bontásakor a motor magától pi:false-ra vált és broadcastol
+    WsClient pi2;
+    check(pi2.connect(27984, "/"), "[9] Pi-2 csatlakozott");
+    check(!recvType(pi2, "state").empty(), "[9] Pi-2 kezdeti state");
+    pi2.sendText("{\"type\":\"set_display\",\"pi\":true,\"pi_machine\":\"vu\"}");
+    check(parseDisplayState(recvType(pi1, "state"), pi, hasM, mach) && pi && mach == "vu",
+          "[9] két Pi-nézet: Pi-1 is vu-ra vált Pi-2 bejelentkezésére");
+    check(parseDisplayState(recvType(phone, "state"), pi, hasM, mach) && pi && mach == "vu",
+          "[9] két Pi-nézet: telefon is vu-t lát");
+
+    pi1.close();
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    phone.sendText("{\"type\":\"get_state\"}");
+    const std::string afterPi1Gone = recvType(phone, "state");
+    check(parseDisplayState(afterPi1Gone, pi, hasM, mach) && pi && mach == "vu",
+          "[9] Pi-1 bontása után Pi-2 miatt még pi=true, vu");
+
+    pi2.close();
+    const std::string afterPi2Gone = recvType(phone, "state");
+    check(parseDisplayState(afterPi2Gone, pi, hasM, mach) && !pi && !hasM,
+          "[9] az utolsó Pi-nézet bontásakor a motor azonnal pi=false-t küld, pi_machine nélkül");
+
+    phone.close();
+    bridge.stop();
+}
+
 } // namespace
 
 int main() {
@@ -840,6 +971,7 @@ int main() {
     testRemoteErrorLog();
     testClaimAudioWavBuild();
     testDesktopNotClaimable();
+    testPiDisplayProtocol();
     net::cleanup();
 
     std::cout << "\nEredmény: " << g_pass << " OK, " << g_fail << " HIBA.\n";

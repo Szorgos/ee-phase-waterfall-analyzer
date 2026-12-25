@@ -845,6 +845,7 @@ private:
         std::string out;                // küldésre váró bájtok (nem blokkoló küldés)
         size_t outPos = 0;
         int editZone = 0;               // több kimenetnél: ezt a kimenetet szerkeszti (0 = a fő lánc)
+        bool piDisplay = false;         // ez a kapcsolat a Pi kis kijelzőjeként (PiShell) jelentkezett be
         bool spectrum = true;           // kér-e spektrumot, és milyen gyakran
         int spectrumMs = 16;
         clock::time_point lastSpectrum{};
@@ -1798,12 +1799,14 @@ private:
     void removeDead() {
         bool remoteGone = false;
         bool remoteMicGone = false;
+        bool piDisplayGone = false;
         for (auto it = clients_.begin(); it != clients_.end();) {
             Client& c = **it;
             if (!c.dead) { ++it; continue; }
             net::closeSocket(c.sock);
             // K2: a telefon mikrofonjai kikerülnek; a futó felvétele "gone" hibával áll le
             if (remoteMic_ && remoteMic_->dropClient(c.serial)) remoteMicGone = true;
+            if (c.piDisplay) piDisplayGone = true;
             if (c.remote) {
                 std::cout << "[WS Bridge] Távoli eszköz lecsatlakozott: " << c.deviceName << " (" << c.why << ").\n";
                 remoteGone = true;
@@ -1815,6 +1818,7 @@ private:
         updateClientCountsLocked();
         if (remoteGone) broadcastRemoteState();
         if (remoteMicGone && measure_) broadcast(measure_->listInputsJson());
+        if (piDisplayGone && !hasPiDisplay()) broadcastDisplayState();
     }
 
     /** Kiküldés a sorból, amennyi most blokkolás nélkül elfér (a többit a következő körben). */
@@ -1875,6 +1879,25 @@ private:
     void broadcast(const std::string& text, const Client* except = nullptr) {
         for (auto& c : clients_)
             if (c.get() != except) queueText(*c, text);
+    }
+
+    /** Érvényes Pi-nézet gép-azonosító-e (vu | reel | tt). */
+    static bool isValidPiMachine(const std::string& m) {
+        return m == "vu" || m == "reel" || m == "tt";
+    }
+
+    /** Van-e legalább egy élő, Pi-nézetként bejelentkezett kliens. */
+    bool hasPiDisplay() const {
+        return std::any_of(clients_.begin(), clients_.end(),
+                           [](const auto& c) { return !c->dead && !c->gone && !c->claimPending && c->piDisplay; });
+    }
+
+    /** A `display` mező változásakor minden élő, hitelesített kliens azonnal friss `state` üzenetet kap. */
+    void broadcastDisplayState() {
+        const std::string stateMsg = buildStateMessage("sync");
+        for (auto& c : clients_) {
+            if (!c->dead && !c->gone && !c->claimPending) queueText(*c, stateMsg);
+        }
     }
 
     /**
@@ -3494,6 +3517,29 @@ private:
             if (media::validAction(action) && cb_.mediaCommand) cb_.mediaCommand(action, num(msg, "position", 0.0));
             return;
         }
+        if (type == "set_display") {
+            // Kis kijelző (Pi) bejelentkezése és gépváltása: jogosultság megegyezik a zenevezérléssel (media).
+            // Ismeretlen vagy hibás mezőérték esetén a kérésnek nincs hatása.
+            if (!cur_) return;
+            const json::Value* piV = msg.get("pi");
+            const json::Value* machV = msg.get("pi_machine");
+            if (!piV && !machV) return;
+            if (piV && piV->type != json::Value::Type::Bool) return;
+            std::string nextMachine;
+            if (machV) {
+                if (machV->type != json::Value::Type::String || !isValidPiMachine(machV->str)) return;
+                nextMachine = machV->str;
+            }
+            const bool beforePi = hasPiDisplay();
+            const std::string beforeMachine = piMachine_;
+            if (piV) cur_->piDisplay = piV->b;
+            const bool afterPi = hasPiDisplay();
+            if (!nextMachine.empty() && afterPi) piMachine_ = nextMachine;
+            if (beforePi != afterPi || (afterPi && beforeMachine != piMachine_)) {
+                broadcastDisplayState();
+            }
+            return;
+        }
         if (type == "player_open" || type == "player_stop") {
             // A beépített lejátszó: fájlt csak a saját gépről lehet megnyitni (a hálózatról tetszőleges útvonalat nem);
             // a lejátszás vezérlése a "media" paranccsal a távirányítóról is megy
@@ -4272,10 +4318,21 @@ public:
             caps += "\"ir_curve\"";
             hasCap = true;
         }
+        if (hasCap) caps += ",";
+        caps += "\"pi_display\"";
+        hasCap = true;
         caps += "]";
         if (hasCap) {
             s += ",\"caps\":" + caps;
         }
+        // Kis kijelző (Pi) állapota: zónák szerkesztése közben is mindig jelen van
+        s += ",\"display\":{\"pi\":";
+        if (hasPiDisplay()) {
+            s += "true,\"pi_machine\":\"" + piMachine_ + "\"";
+        } else {
+            s += "false";
+        }
+        s += '}';
         s += ",\"initialized\":";
         s += p.has(kFlagInitialized) ? "true" : "false";
         s += ",\"preamp\":";
@@ -4507,6 +4564,7 @@ private:
     uint64_t loadAdvisorRequester_ = 0; // a legutóbbi load_advisor_apply küldőjének sorszáma (0: nincs; csak a híd szála)
     std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nincs a tárban)
     std::array<std::string, multiout::kMaxOutputs> activeIrIds_{};   // a 2–4. kimenet IR-profiljai
+    std::string piMachine_ = "vu";      // a Pi kis kijelzőjén futó gép (csak memóriában, nem mentődik lemezre)
     clock::time_point lastChange_{};
     // hálózati elérés
     bool remoteEnabled_ = false;

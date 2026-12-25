@@ -91,6 +91,14 @@ export function PiShell() {
     };
   }, []);
 
+  // Bejelentkezés a motornak (pi: true megjelenéskor és újracsatlakozáskor, pi: false eltűnéskor)
+  useEffect(() => {
+    usePiStore.getState().setPiActive(true);
+    return () => {
+      usePiStore.getState().setPiActive(false);
+    };
+  }, []);
+
   // Szóköz: lejátszás / szünet (billentyűzettel használt Pi-n), nem gépelés és nem gomb közben; Escape: a panel bezárása
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
