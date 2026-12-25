@@ -114,7 +114,7 @@ export function SoundQualityCard() {
       )}
       <div className="flex items-center justify-between gap-1 text-[11px] text-ink-muted">
         <span className="font-mono tabular-nums">
-          {t("sq.liveMs")}: {msText}
+          {t("sq.liveMs")}: <bdi>{msText}</bdi>
           {quality.liveCap?.active && quality.liveCap.reason !== "unavailable" && (
             <span className="font-sans text-accent-text" data-testid="sound-quality-cap-badge">
               {" · "}

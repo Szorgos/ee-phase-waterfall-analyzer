@@ -13,7 +13,7 @@
   color: var(--accent-text);
   font: inherit;
   font-size: var(--fs-xs);
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -111,7 +111,7 @@
   font: inherit;
   font-size: var(--fs-sm);
   line-height: 1.4;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -280,7 +280,7 @@ textarea.aq-text-input.aq-help-ai-preview {
 .aq-help-article :is(th, td) {
   padding: 6px 8px;
   border: var(--stroke) solid var(--border-strong);
-  text-align: start;
+  text-align: var(--text-start);
   vertical-align: top;
 }
 

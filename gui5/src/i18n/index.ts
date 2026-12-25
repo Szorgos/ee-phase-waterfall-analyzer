@@ -1,6 +1,8 @@
 // A 23 nyelvű szótárak közös forrása a tools/i18n_build.py által előállított gui_i18n.js (window.AQ_I18N).
 // Így nincs 2,5 MB-os duplikáció a telepítőben, és a gui5/dist/app.js tömörítve < 100 KB marad.
 
+import { isolateNumbers } from "./bidi";
+
 export const LANG_CODES = [
   "hu", "en", "es", "fr", "zh", "de", "it", "nl", "pl", "ru",
   "pt", "ro", "el", "tr", "fi", "da", "nb", "sv", "he", "ja",
@@ -137,7 +139,7 @@ export function translate(
       text = text.replaceAll(`{${k}}`, String(v));
     }
   }
-  return text;
+  return isRtlLang(lang) ? isolateNumbers(text) : text;
 }
 
 /** A 4.0-s témanevek elején lévő dísz-emojik eltávolítása a Konzol irányhoz (nincs emoji ikon helyett) */

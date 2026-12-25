@@ -5,6 +5,7 @@ import {
   BURN_IN_WORKLET_SOURCE,
 } from "@/dsp/burnInEngine";
 import { translate } from "@/i18n";
+import { withoutBidiMarks } from "@/i18n/bidi";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore, withoutChainAutosave } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
@@ -1618,10 +1619,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       endIrBusy(set);
       const lang = useAppStore.getState().lang;
       const header = [
-        translate(lang, "room.ir.txtHeader", {
-          point: m.point_id,
-          channel: translate(lang, `room.ir.ch.${m.channel}`),
-        }),
+        withoutBidiMarks(
+          translate(lang, "room.ir.txtHeader", {
+            point: m.point_id,
+            channel: translate(lang, `room.ir.ch.${m.channel}`),
+          })
+        ),
         `Delay ${Number(m.delay_ms).toFixed(3)} ms, SR ${m.sr} Hz`,
         "Freq(Hz) SPL(dB) Phase(degrees)",
       ];
@@ -2302,10 +2305,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (op === "save" || op === "load") {
       const lang = useAppStore.getState().lang;
       const chLabel = translate(lang, `room.ir.ch.${channel}`);
-      const name = translate(lang, variant ? "room.ir.profileNameMin" : "room.ir.profileName", {
-        point: pointNo ?? pointId,
-        channel: chLabel,
-      });
+      const name = withoutBidiMarks(
+        translate(lang, variant ? "room.ir.profileNameMin" : "room.ir.profileName", {
+          point: pointNo ?? pointId,
+          channel: chLabel,
+        })
+      );
       pendingIrName.set(key, name);
       if (op === "load") pendingIrLoad.add(key);
       sendEngineMessage({

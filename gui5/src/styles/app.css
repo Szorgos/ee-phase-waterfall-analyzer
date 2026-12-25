@@ -3,6 +3,7 @@
 @import "./fonts.css";
 @import "./tokens.css";
 @import "./support.css";
+@import "./rtl.css";
 @import "./analog.css";
 @import "./pi-shell.css";
 @import "./views/settings.css";
@@ -1166,7 +1167,7 @@
   border: var(--stroke) solid transparent;
   background: transparent;
   color: var(--ink-muted);
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
   transition: background-color 90ms var(--ease-out), color 90ms var(--ease-out);
 }
@@ -1906,6 +1907,63 @@ textarea.aq-text-input {
   .aq-eq-header[data-split] .aq-eq-header-menus > .aq-eq-tool > svg {
     display: none;
   }
+}
+
+/* 4. Hosszabb feliratú nyelveken a fejléc maga méri le, elfér-e egy sorban (useHeaderFit.ts), és csak annyira tömörödik,
+ *    amennyire kell. 1: a Preamp forrása, a „dB”, a „Hallod:” szó és a „Sávok” ikonja elmarad; 2: a „További
+ *    beállítások” ikon lesz, az „EQ: KI” mellől elmarad a zárójeles rész; 3: a „Nézet” és a „Sávok” is ikon. Minden
+ *    név a buboréksúgóban és a képernyőolvasónak megmarad. */
+.aq-eq-tight-icon-2,
+.aq-eq-tight-icon-3 {
+  display: none;
+}
+
+.aq-eq-header[data-tight] .aq-eq-header-row1 {
+  column-gap: 8px;
+}
+
+.aq-eq-header[data-tight] .aq-eq-header-main {
+  gap: 4px;
+}
+
+.aq-eq-header[data-tight] .aq-eq-header-menus {
+  gap: 2px;
+}
+
+.aq-eq-header[data-tight] .aq-eq-header-main > .aq-preamp {
+  position: relative;
+  gap: 4px;
+}
+
+.aq-eq-header[data-tight] .aq-listen-label,
+.aq-eq-header[data-tight] .aq-eq-menu-state-split,
+.aq-eq-header[data-tight="1"] .aq-eq-header-menus > .aq-eq-tool > svg,
+.aq-eq-header[data-tight="2"] .aq-eq-header-menus > .aq-eq-tool > svg {
+  display: none;
+}
+
+.aq-eq-header[data-tight="3"][data-split] .aq-eq-header-menus > .aq-eq-tool > svg,
+.aq-eq-header[data-tight="2"] .aq-eq-tight-icon-2,
+.aq-eq-header[data-tight="3"] :is(.aq-eq-tight-icon-2, .aq-eq-tight-icon-3) {
+  display: block;
+}
+
+.aq-eq-header[data-tight] :is(.aq-preamp-origin, .aq-preamp-unit),
+.aq-eq-header[data-tight="2"] .aq-eq-tight-2,
+.aq-eq-header[data-tight="3"] :is(.aq-eq-tight-2, .aq-eq-tight-3) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.aq-eq-header :is(.aq-eq-chip, .aq-eq-menu-btn, .aq-eq-tool) {
+  position: relative;
 }
 
 .aq-eq-menu-btn {
@@ -2909,7 +2967,7 @@ textarea.aq-text-input {
 }
 .aq-preset-search input {
   width: 132px;
-  text-align: start;
+  text-align: var(--text-start);
 }
 .aq-preset-search-count {
   font-size: var(--fs-sm);
@@ -2977,7 +3035,7 @@ textarea.aq-text-input {
   background: var(--color-surface-1);
   color: var(--color-ink);
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
 }
 button.aq-res-step-btn {
   cursor: pointer;
@@ -3425,7 +3483,7 @@ button.aq-res-step-btn:disabled {
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 .aq-lib-row-cover {

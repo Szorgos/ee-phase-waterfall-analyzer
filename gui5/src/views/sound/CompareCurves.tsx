@@ -107,7 +107,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
         </span>
 
         <select
-          className="aq-select aq-eq-ctl-sm max-w-[190px]"
+          className="aq-select aq-eq-ctl-sm max-w-[240px]"
           value=""
           disabled={atLimit || availablePresets.length === 0}
           aria-disabled={atLimit || availablePresets.length === 0 || undefined}
