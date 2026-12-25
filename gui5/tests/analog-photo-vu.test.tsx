@@ -11,15 +11,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { needleAngleDeg, VU_REF_OPTIONS, vuToFraction } from "@/analog/analogMath";
 import {
+  invertHomography,
   isPointInVuWindow,
   PHOTO_PLATE_RESOLUTION,
   PHOTO_VU_CALIBRATION,
   PHOTO_VU_CANONICAL,
+  projectPoint,
   vuScalePointScreen,
 } from "@/analog/photoCalibration";
 import {
   PHOTO_VU_CROPS,
   PHOTO_VU_NARROW_PX,
+  PHOTO_VU_NEEDLE_LEN,
   PHOTO_VU_REF_LABEL,
   photoVuNeedleTransform,
   photoVuScaleAngle,
@@ -37,6 +40,17 @@ import * as wsSession from "@/ws/session";
 const GUI5 = process.cwd();
 const SIDES = ["left", "right"] as const;
 
+/** A tű a kirajzolt `matrix`-ból visszaszámolva: a forgáspont és a hegy a képen, és a szög az ablak síkjában. */
+function readNeedle(transform: string, side: (typeof SIDES)[number]) {
+  const m = transform.slice(7, -1).split(",").map(Number);
+  const pivot = { x: m[4]!, y: m[5]! };
+  const tip = { x: m[4]! - m[2]! * PHOTO_VU_NEEDLE_LEN, y: m[5]! - m[3]! * PHOTO_VU_NEEDLE_LEN };
+  const inv = invertHomography(PHOTO_VU_CALIBRATION[side].homography);
+  const p = projectPoint(inv, pivot.x, pivot.y);
+  const t = projectPoint(inv, tip.x, tip.y);
+  return { deg: (Math.atan2(t.x - p.x, p.y - t.y) * 180) / Math.PI, pivot, tip, pivotCanonical: p };
+}
+
 describe("„Fotó – élő” VU (F6): tiszta számítás", () => {
   it("a skála −20 / 0 / +3 VU jelei, a számok és a tű hegye mindkét ablakban a fotó ablakán belül vannak", () => {
     for (const side of SIDES) {
@@ -49,9 +63,14 @@ describe("„Fotó – élő” VU (F6): tiszta számítás", () => {
   });
 
   it("0 VU-nál a tű szöge pontosan a „0” skálajel szöge (ugyanaz a vuToFraction → needleAngleDeg lánc)", () => {
-    const tr = /rotate\(([-\d.]+) ([\d.]+) ([\d.]+)\)/.exec(photoVuNeedleTransform(vuToFraction(0)))!;
-    expect(Number(tr[1]) - 90).toBeCloseTo(photoVuScaleAngle(0), 1);
-    expect([Number(tr[2]), Number(tr[3])]).toEqual([PHOTO_VU_CANONICAL.pivot.x, PHOTO_VU_CANONICAL.pivot.y]);
+    for (const side of SIDES) {
+      const n = readNeedle(photoVuNeedleTransform(side, vuToFraction(0)), side);
+      expect(n.deg - 90).toBeCloseTo(photoVuScaleAngle(0), 1);
+      expect(Math.hypot(n.pivotCanonical.x - PHOTO_VU_CANONICAL.pivot.x, n.pivotCanonical.y - PHOTO_VU_CANONICAL.pivot.y)).toBeLessThan(0.05);
+      // a hegy a képen a pontos vetítés helyén van
+      const exact = vuScalePointScreen(side, 0, PHOTO_VU_NEEDLE_LEN);
+      expect(Math.hypot(n.tip.x - exact.x, n.tip.y - exact.y), side).toBeLessThan(0.3);
+    }
     expect(photoVuScaleAngle(3)).toBeCloseTo(-90 + needleAngleDeg(1), 6);
   });
 
@@ -181,13 +200,10 @@ describe("„Fotó – élő” VU (F6): a valódi AnalogStage", () => {
 
   const q = (sel: string) => container.querySelector(sel);
   const part = (name: string) => q(`[data-testid="analog-drawing"] [data-part="${name}"]`) as SVGElement | null;
-  const needle = (i: 0 | 1) => {
-    const tr = /rotate\(([-\d.]+) ([-\d.]+) ([-\d.]+)\)/.exec(part(`needle${i}`)?.getAttribute("transform") ?? "")!;
-    return { deg: Number(tr[1]), px: Number(tr[2]), py: Number(tr[3]) };
-  };
+  const needle = (i: 0 | 1) => readNeedle(part(`needle${i}`)?.getAttribute("transform") ?? "", SIDES[i]);
   const click = (id: string) => act(() => q(`[data-testid="${id}"]`)?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
-  it("a VU „Fotó – élő” rajza: fotóalaplap, ablakonként egy matrix3d-sík, a képkocka-részek; gomb és fókuszálható elem nincs", () => {
+  it("a VU „Fotó – élő” rajza: fotóalaplap, ablakonként egy SVG a fotó képterében, a képkocka-részek; gomb és fókuszálható elem nincs", () => {
     act(() => root.render(<AnalogStage />));
     runFrames(3);
     const drawing = q('[data-testid="analog-drawing"]')!;
@@ -201,14 +217,23 @@ describe("„Fotó – élő” VU (F6): a valódi AnalogStage", () => {
     const imgs = [...host.querySelectorAll("img")];
     expect(imgs.length).toBe(1);
     expect(imgs[0]!.getAttribute("alt")).toBe("");
-    const planes = [...host.querySelectorAll<HTMLElement>(".an-photo-plane")];
-    expect(planes.length).toBe(2);
-    planes.forEach((pl, i) => {
-      expect(pl.style.transform).toMatch(/^matrix3d\(/);
-      // a tű a saját ablakának síkjában van
-      expect(pl.querySelector(`[data-part="needle${i}"]`)).not.toBeNull();
+    const faces = [...host.querySelectorAll<SVGElement>("svg[data-meter]")];
+    expect(faces.length).toBe(2);
+    faces.forEach((face, i) => {
+      // az SVG pontosan az ablak befoglalója, képponthelyes koordinátákkal; a tű a saját ablakában van
+      const [tl, tr, br] = PHOTO_VU_CALIBRATION[SIDES[i]!].windowQuad;
+      const y = Math.min(tl.y, tr.y);
+      expect(face.getAttribute("viewBox")).toBe(`${tl.x} ${y} ${tr.x - tl.x} ${br.y - y}`);
+      expect(face.style.left).toBe(`${tl.x}px`);
+      expect(face.style.top).toBe(`${y}px`);
+      expect(face.querySelector(`[data-part="needle${i}"]`)).not.toBeNull();
+      // a skálavonások a pontos vetítés helyén vannak
+      for (const vu of [-20, -7, 0, 3]) {
+        const l = face.querySelector(`line[data-vu="${vu}"]`)!;
+        const end = vuScalePointScreen(SIDES[i]!, vu, PHOTO_VU_CANONICAL.arcRadius + 14);
+        expect(Math.hypot(Number(l.getAttribute("x2")) - end.x, Number(l.getAttribute("y2")) - end.y), `${i} ${vu}`).toBeLessThan(0.05);
+      }
     });
-    expect(planes[0]!.style.transform).not.toBe(planes[1]!.style.transform);
     expect(drawing.querySelectorAll("button, input, a, [role='button'], [role='slider'], [tabindex]").length).toBe(0);
     expect(drawing.querySelectorAll("mask, filter, clipPath").length).toBe(0);
     for (const el of drawing.querySelectorAll<HTMLElement | SVGElement>("*")) {
@@ -224,14 +249,13 @@ describe("„Fotó – élő” VU (F6): a valódi AnalogStage", () => {
     act(() => root.render(<AnalogStage />));
     feed({ peak: ref + 3, peak_l: ref + 3, peak_r: ref + 3, rms_l: ref, rms_r: ref });
     for (const i of [0, 1] as const) {
-      const { deg, px, py } = needle(i);
+      const { deg, pivot, tip } = needle(i);
       const svg = part(`needle${i}`)!.closest("svg")!;
       const zero = svg.querySelector('line[data-vu="0"]')!;
-      const ang = (x: string, y: string) =>
-        (Math.atan2(Number(zero.getAttribute(x)) - px, py - Number(zero.getAttribute(y))) * 180) / Math.PI;
-      // a „0” jel sugárirányú (a forgáspontból nézve), és a tű rá mutat
-      expect(Math.abs(ang("x1", "y1") - ang("x2", "y2"))).toBeLessThan(0.3);
-      expect(Math.abs(ang("x2", "y2") - deg), `${ref}/${i}: tű ${deg}°, „0” jel ${ang("x2", "y2").toFixed(2)}°`).toBeLessThanOrEqual(0.5);
+      // a „0” jel külső vége a tű egyenesén van, a kirajzolt képen mérve
+      const [zx, zy] = [Number(zero.getAttribute("x2")), Number(zero.getAttribute("y2"))];
+      const off = Math.abs((tip.x - pivot.x) * (zy - pivot.y) - (tip.y - pivot.y) * (zx - pivot.x)) / Math.hypot(tip.x - pivot.x, tip.y - pivot.y);
+      expect(off, `${ref}/${i}: a tű és a „0” jel távolsága`).toBeLessThan(2);
       expect(Math.abs(deg - needleAngleDeg(vuToFraction(0)))).toBeLessThanOrEqual(0.5);
     }
     const label = `0 VU = −${Math.abs(ref)} dBFS`;
@@ -310,7 +334,7 @@ describe("„Fotó – élő” VU (F6): a valódi AnalogStage", () => {
     expect(cells.length).toBe(2);
     cells.forEach((cell, i) => {
       expect(cell.getAttribute("data-meters")).toBe(String(i));
-      expect(cell.querySelectorAll(".an-photo-plane").length).toBe(1);
+      expect(cell.querySelectorAll("svg[data-meter]").length).toBe(1);
       expect(cell.querySelector(`[data-part="needle${i}"]`)).not.toBeNull();
       expect(cell.querySelector(`[data-part="needle${1 - i}"]`)).toBeNull();
       expect(cell.querySelector(`[data-part="lamp${i}"]`)).not.toBeNull();

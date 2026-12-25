@@ -784,6 +784,10 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     const panel = q('[data-testid="analog-panel"]')!;
     expect(panel.getAttribute("data-panel")).toBe("empty");
     expect(panel.textContent).toContain("Indíts el egy számot");
+    // a sáv a rajz alatt van, nem a gép tetején, és nem a rajz helyéből vesz el
+    expect(panel.classList.contains("absolute")).toBe(true);
+    expect([...panel.classList].some((c) => c.startsWith("bottom-"))).toBe(true);
+    expect([...panel.classList].some((c) => c.startsWith("top-"))).toBe(false);
     expect(q('[data-testid="analog-source-badge"]')?.textContent).toBe("Nem szól semmi");
     expect(q('[data-testid="analog-readout"]')?.textContent).toBe("");
     click("btn-analog-open-library");

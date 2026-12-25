@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  homographyToCssMatrix3d,
+  affineToMatrix,
+  applyAffine,
   invertHomography,
   isPointInVuWindow,
   outerTangent2D,
@@ -11,8 +12,10 @@ import {
   PHOTO_VU_CALIBRATION,
   PHOTO_VU_CANONICAL,
   projectPoint,
-  REEL_FRONT_MATRIX3D,
-  REEL_REAR_MATRIX3D,
+  REEL_FRONT_HOMOGRAPHY,
+  REEL_FRONT_PLANES,
+  REEL_REAR_HOMOGRAPHY,
+  REEL_REAR_PLANES,
   reelTapeTangents,
   solveHomography,
   vuScalePointScreen,
@@ -38,13 +41,8 @@ function checkQuadCorners(m: Matrix4x4, srcW: number, srcH: number, quad: Quad2D
 describe("photoCalibration – homográfia (orsós magnó és VU)", () => {
   it("orsós magnó rear és front homográfia a 4 sarkot ±0,5 px-en belül képezi le", () => {
     const { width, height } = PHOTO_REEL_CALIBRATION.canonicalPlane;
-    checkQuadCorners(REEL_REAR_MATRIX3D, width, height, PHOTO_REEL_CALIBRATION.rearFaceplateQuad, 0.5);
-    checkQuadCorners(REEL_FRONT_MATRIX3D, width, height, PHOTO_REEL_CALIBRATION.frontFaceplateQuad, 0.5);
-
-    // Az oszlopfolytonos CSS matrix3d 16 véges számból áll
-    const css = homographyToCssMatrix3d(REEL_FRONT_MATRIX3D);
-    expect(css).toMatch(/^matrix3d\(/);
-    expect(css.slice(9, -1).split(",").map(Number).filter(Number.isFinite)).toHaveLength(16);
+    checkQuadCorners(REEL_REAR_HOMOGRAPHY, width, height, PHOTO_REEL_CALIBRATION.rearFaceplateQuad, 0.5);
+    checkQuadCorners(REEL_FRONT_HOMOGRAPHY, width, height, PHOTO_REEL_CALIBRATION.frontFaceplateQuad, 0.5);
   });
 
   it("orsós magnó NAB-agy közepe a front homográfiához ±2 px-en belül illeszkedik", () => {
@@ -55,15 +53,45 @@ describe("photoCalibration – homográfia (orsós magnó és VU)", () => {
     ] as const) {
       const cap = PHOTO_REEL_CALIBRATION.hubCaps[side];
       const capCenter = { x: cap.x + cap.width / 2, y: cap.y + cap.height / 2 };
-      const proj = projectPoint(REEL_FRONT_MATRIX3D, hub.x, hub.y);
+      const proj = projectPoint(REEL_FRONT_HOMOGRAPHY, hub.x, hub.y);
       expect(Math.hypot(proj.x - capCenter.x, proj.y - capCenter.y), side).toBeLessThanOrEqual(2);
     }
   });
 
+  it("az orsók 2D síkja: a korong közepe az álló agysapka közepén van (±1,5 px), a perem eltérése a pontos vetítéstől < 8 px", () => {
+    const { leftHub, rightHub, reelRadius, tapeMinRadius } = PHOTO_REEL_CALIBRATION.canonicalPlane;
+    for (const [m, planes] of [
+      [REEL_REAR_HOMOGRAPHY, REEL_REAR_PLANES],
+      [REEL_FRONT_HOMOGRAPHY, REEL_FRONT_PLANES],
+    ] as const) {
+      [leftHub, rightHub].forEach((hub, i) => {
+        const plane = planes[i]!;
+        expect(affineToMatrix(plane)).toMatch(/^matrix\((-?[\d.]+,){5}-?[\d.]+\)$/);
+        const maxError = (r: number) => {
+          let e = 0;
+          for (let k = 0; k < 72; k++) {
+            const [u, v] = [r * Math.cos((k * Math.PI) / 36), r * Math.sin((k * Math.PI) / 36)];
+            const exact = projectPoint(m, hub.x + u, hub.y + v);
+            const drawn = applyAffine(plane, u, v);
+            e = Math.max(e, Math.hypot(exact.x - drawn.x, exact.y - drawn.y));
+          }
+          return e;
+        };
+        expect(maxError(tapeMinRadius), `agy körüli gyűrű, ${i}`).toBeLessThan(2);
+        expect(maxError(reelRadius), `perem, ${i}`).toBeLessThan(8);
+      });
+    }
+    (["left", "right"] as const).forEach((side, i) => {
+      const cap = PHOTO_REEL_CALIBRATION.hubCaps[side];
+      const c = applyAffine(REEL_FRONT_PLANES[i]!, 0, 0);
+      expect(Math.hypot(c.x - cap.x - cap.width / 2, c.y - cap.y - cap.height / 2), side).toBeLessThan(1.5);
+    });
+  });
+
   it("homográfia inverze visszaadja az eredeti kanonikus pontot", () => {
-    const inv = invertHomography(REEL_REAR_MATRIX3D);
+    const inv = invertHomography(REEL_REAR_HOMOGRAPHY);
     const p = { x: 312.5, y: 418.25 };
-    const scr = projectPoint(REEL_REAR_MATRIX3D, p.x, p.y);
+    const scr = projectPoint(REEL_REAR_HOMOGRAPHY, p.x, p.y);
     const back = projectPoint(inv, scr.x, scr.y);
     expect(Math.hypot(back.x - p.x, back.y - p.y)).toBeLessThan(1e-6);
   });
@@ -72,13 +100,13 @@ describe("photoCalibration – homográfia (orsós magnó és VU)", () => {
     const { width, height } = PHOTO_VU_CANONICAL;
     for (const side of ["left", "right"] as const) {
       const cfg = PHOTO_VU_CALIBRATION[side];
-      checkQuadCorners(cfg.matrix3d, width, height, cfg.windowQuad, 0.5);
+      checkQuadCorners(cfg.homography, width, height, cfg.windowQuad, 0.5);
 
       // Az alsó él (v = height) kövesse a 0°-os alsó peremet (< 0,5°), a felső él enyhén lejt (> 3°)
-      const tl = projectPoint(cfg.matrix3d, 0, 0);
-      const tr = projectPoint(cfg.matrix3d, width, 0);
-      const bl = projectPoint(cfg.matrix3d, 0, height);
-      const br = projectPoint(cfg.matrix3d, width, height);
+      const tl = projectPoint(cfg.homography, 0, 0);
+      const tr = projectPoint(cfg.homography, width, 0);
+      const bl = projectPoint(cfg.homography, 0, height);
+      const br = projectPoint(cfg.homography, width, height);
       const topTilt = (Math.atan2(tr.y - tl.y, tr.x - tl.x) * 180) / Math.PI;
       const botTilt = (Math.atan2(br.y - bl.y, br.x - bl.x) * 180) / Math.PI;
       expect(Math.abs(botTilt), `${side} alsó perem dőlés`).toBeLessThan(0.5);
