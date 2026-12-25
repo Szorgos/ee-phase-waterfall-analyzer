@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Tela cheia",
   "analog.fullscreen.enterTitle": "Modo tela cheia (F11)",
   "analog.fullscreen.exit": "Sair",
-  "analog.fullscreen.dialogLabel": "Aparelho analógico em tela cheia"
+  "analog.fullscreen.dialogLabel": "Aparelho analógico em tela cheia",
+  "wf.fullscreen.dialogLabel": "Cascata em tela cheia"
 }

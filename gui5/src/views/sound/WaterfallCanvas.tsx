@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { ArrowDown, ArrowUp, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, Maximize2, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { formatFreqTick, FS_MAX_HZ, makeFreqAxis, type FreqRangeId } from "@/dsp/freqAxis";
 import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
 import { translate } from "@/i18n";
@@ -8,6 +8,7 @@ import { useAppStore } from "@/store/appStore";
 import { bassBandsMinPhase, liveEqMode, useDspStore, type WfCameraView } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import { getLastSpectrum, subscribeSpectrum } from "@/ws/session";
+import { StageFullscreen } from "./StageFullscreen";
 
 const FREQ_BINS = 160;
 const PLANE_WIDTH = 76;
@@ -54,6 +55,30 @@ const WF_LEVELS = {
   3: { view: "3d" as const, ms: WF_FRAME_FULL_MS, scale: 1, max: 2 },
   4: { view: "3d" as const, ms: WF_FRAME_FULL_MS, scale: 2, max: 3 },
 };
+
+/**
+ * Szintenkénti maximális belső rajzoló képpontszám, hogy nagy kijelzőn (2560×1440, 3840×2160)
+ * a WebGL / 2D puffer ne nőjön korlátlanul.
+ */
+const WF_MAX_PIXELS: Record<1 | 2 | 3 | 4, number> = {
+  1: 2560 * 1440,
+  2: 1920 * 1080,
+  3: 2560 * 1440,
+  4: 3840 * 2160,
+};
+
+/**
+ * A vízesés belső felbontásának pixelaránya: követi a szint skáláját és felső korlátját (`WF_LEVELS`),
+ * nagy kijelzőn pedig a szint maximális képpontszámánál megáll.
+ */
+export function wfRenderPixelRatio(w: number, h: number, dpr: number, level: 1 | 2 | 3 | 4): number {
+  const L = WF_LEVELS[level];
+  const base = Math.min(Math.max(1, dpr) * L.scale, L.max);
+  const area = w * h;
+  if (!(area > 0)) return base;
+  const cap = Math.sqrt(WF_MAX_PIXELS[level] / area);
+  return Math.max(0.25, Math.min(base, cap));
+}
 
 /**
  * Előre kiszámított spektrum-leképezési tábla a vízesés `FREQ_BINS` oszlopához:
@@ -189,6 +214,24 @@ export function WaterfallCanvas() {
 
   const [webglAvailable, setWebglAvailable] = useState(true);
   const [threeLoaded, setThreeLoaded] = useState(Boolean(typeof window !== "undefined" && window.THREE));
+  const [fullscreen, setFullscreen] = useState(false);
+  const fsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fullscreenRef = useRef(false);
+  fullscreenRef.current = fullscreen;
+
+  // Teljes képernyőre váltáskor és kilépéskor az előzmény és a legutóbbi spektrum megmarad
+  const preservedRef = useRef<{
+    waterfallData: Float32Array[];
+    lastRawSpec: SpectrumMessage | null;
+    liveTime: number;
+    lastSignal: number;
+    fsHist10s: Array<{ t: number; loFreq: number; hiFreq: number }>;
+    fsRange: { lo: number | null; hi: number | null; loHold: number; hiHold: number; last: number };
+  } | null>(null);
+
+  useEffect(() => () => {
+    preservedRef.current = null;
+  }, []);
 
   const lang = useAppStore((s) => s.lang);
   const theme = useAppStore((s) => s.resolvedTheme);
@@ -208,9 +251,40 @@ export function WaterfallCanvas() {
   const eqOn = useDspStore((s) => s.modules.eq);
   const setWfOption = useDspStore((s) => s.setWfOption);
 
-  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const t = useCallback((key: string, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
   const effectiveLevel = webglAvailable ? wfLevel : 1;
   const is2d = effectiveLevel === 1;
+
+  const openFullscreen = useCallback(() => {
+    if (useDspStore.getState().wfOn) setFullscreen(true);
+  }, []);
+
+  const closeFullscreen = useCallback(() => {
+    setFullscreen(false);
+    fsBtnRef.current?.focus();
+  }, []);
+
+  // Ha a vizualizáció kikapcsolódik, a teljes képernyős réteg is bezárul
+  useEffect(() => {
+    if (!wfOn && fullscreen) setFullscreen(false);
+  }, [wfOn, fullscreen]);
+
+  // F11 és a natív ablak aether-fullscreen-enter eseménye (csak rendes nézetben, bekapcsolt vízesésnél)
+  useEffect(() => {
+    if (fullscreen || !wfOn) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        openFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("aether-fullscreen-enter", openFullscreen);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("aether-fullscreen-enter", openFullscreen);
+    };
+  }, [fullscreen, wfOn, openFullscreen]);
 
   // Imperatív render-motor referencia (React state-en kívül, hogy 60 fps-nél ne legyen re-render)
   const engineRef = useRef<{
@@ -471,8 +545,14 @@ export function WaterfallCanvas() {
 
     const rebuildMesh = () => {
       const slices = useDspStore.getState().wfTimeSteps;
-      eng.waterfallData = [];
-      for (let i = 0; i < slices; i++) eng.waterfallData.push(new Float32Array(FREQ_BINS));
+      const saved = preservedRef.current;
+      if (saved && saved.waterfallData.length === slices) {
+        eng.waterfallData = saved.waterfallData;
+        preservedRef.current = { ...saved, waterfallData: [] };
+      } else {
+        eng.waterfallData = [];
+        for (let i = 0; i < slices; i++) eng.waterfallData.push(new Float32Array(FREQ_BINS));
+      }
 
       if (!THREE || !eng.scene) return;
       if (eng.mesh) {
@@ -544,7 +624,7 @@ export function WaterfallCanvas() {
       const axis = makeFreqAxis(WF_FREQ_RANGE);
       const w = wfCanvas.clientWidth;
       const h = wfCanvas.clientHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = wfRenderPixelRatio(w, h, window.devicePixelRatio || 1, 1);
       const th = useAppStore.getState().resolvedTheme;
       const key = `${w}x${h}|${st.wfCamera}|${dpr}|${st.wfKeystone}|${th}|${WF_FREQ_RANGE}`;
       if (!force && key === eng.scaleKey) return;
@@ -622,7 +702,8 @@ export function WaterfallCanvas() {
       ctx.fillStyle = isLight ? "#64748B" : "rgba(185, 184, 181, 0.55)";
       ctx.textAlign = "left";
       ctx.font = "10px sans-serif";
-      if (x0 > 34) ctx.fillText("Hz", Math.max(4, x0 - 28), baseY + 5);
+      // A bal alsó „min …” adat kb. 75 képpontig ér: csak akkor írjuk ki, ha elfér mellette
+      if (x0 > 104) ctx.fillText("Hz", Math.max(4, x0 - 28), baseY + 5);
     };
 
     const updateFreqRangeDom = (levels: Float32Array | null, now: number, w2d: number) => {
@@ -718,7 +799,7 @@ export function WaterfallCanvas() {
       const w = c2.clientWidth;
       const h = c2.clientHeight;
       if (!(w > 0 && h > 0)) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = wfRenderPixelRatio(w, h, window.devicePixelRatio || 1, 1);
       const pw = Math.round(w * dpr);
       const ph = Math.round(h * dpr);
       if (c2.width !== pw || c2.height !== ph) {
@@ -1014,8 +1095,7 @@ export function WaterfallCanvas() {
       const h = wfCanvas.clientHeight;
       if (w > 0 && h > 0) {
         const st = useDspStore.getState();
-        const L = WF_LEVELS[st.wfLevel];
-        eng.renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * L.scale, L.max));
+        eng.renderer.setPixelRatio(wfRenderPixelRatio(w, h, window.devicePixelRatio || 1, st.wfLevel));
         eng.renderer.setSize(w, h, false);
         if (eng.wireMesh?.material) eng.wireMesh.material.opacity = wireOpacity();
         fitCamera();
@@ -1050,7 +1130,13 @@ export function WaterfallCanvas() {
     };
     eng.syncConfig = syncConfig;
 
-    // Első felépítés
+    // Első felépítés + megőrzött állapot visszaállítása (teljes képernyő váltáskor)
+    const savedInit = preservedRef.current;
+    if (savedInit) {
+      eng.lastSignal = savedInit.lastSignal;
+      eng.fsHist10s = savedInit.fsHist10s;
+      eng.fsRange = savedInit.fsRange;
+    }
     rebuildMesh();
     buildGrid();
     resizeRenderer();
@@ -1067,8 +1153,13 @@ export function WaterfallCanvas() {
         wake(600);
       }
     };
-    const last = getLastSpectrum();
-    if (last) ingestSpec(last);
+    const last = getLastSpectrum() ?? savedInit?.lastRawSpec ?? null;
+    if (last) {
+      ingestSpec(last);
+      if (savedInit && !getLastSpectrum()) {
+        eng.liveTime = savedInit.liveTime;
+      }
+    }
     const unsubSpec = subscribeSpectrum(ingestSpec);
 
     const onVis = () => {
@@ -1092,9 +1183,19 @@ export function WaterfallCanvas() {
         : null;
     ro?.observe(wfCanvas);
 
+    const mountedFullscreen = fullscreen;
     if (st0.wfOn) wake(1800);
 
     return () => {
+      // Előzmény megőrzése, ha a komponens teljes képernyő és rendes nézet között vált
+      preservedRef.current = {
+        waterfallData: eng.waterfallData,
+        lastRawSpec: eng.lastRawSpec,
+        liveTime: eng.liveTime,
+        lastSignal: eng.lastSignal,
+        fsHist10s: eng.fsHist10s,
+        fsRange: eng.fsRange,
+      };
       stopLoop();
       unsubSpec();
       document.removeEventListener("visibilitychange", onVis);
@@ -1120,13 +1221,15 @@ export function WaterfallCanvas() {
       if (eng.skirtGeo) eng.skirtGeo.dispose?.();
       if (eng.renderer) {
         eng.renderer.dispose?.();
-        // A WebGL-kapcsolat azonnali elengedése (a böngésző csak néhányat enged egyszerre). Csak akkor, ha a vászon is
-        // eltűnt: a React fejlesztői módja ugyanazon a vásznon rögtön újraindítja ezt a hatást, ott még kell.
-        if (!wfCanvas.isConnected) eng.renderer.forceContextLoss?.();
+        // A WebGL-kapcsolat azonnali elengedése (egyszerre egy WebGL-környezet lehet). StrictMode-ban
+        // ugyanaz a vászon marad azonos nézetben, ott nem szabad eldobni; nézetváltáskor vagy unmountkor igen.
+        if (!wfCanvas.isConnected || fullscreenRef.current !== mountedFullscreen) {
+          eng.renderer.forceContextLoss?.();
+        }
       }
       engineRef.current = null;
     };
-  }, [threeLoaded]);
+  }, [threeLoaded, fullscreen]);
 
   // Beállítás-, tartomány- vagy témaváltozáskor szinkronizálás
   useEffect(() => {
@@ -1306,74 +1409,170 @@ export function WaterfallCanvas() {
           </>
         )}
 
-        {/* Lineáris fázis előcsengés jelvény (F-023) */}
-        {eqOn && eqMode !== 0 && (
-          <span
-            className="ms-auto text-[11px] text-warn-text border border-border rounded-sm bg-surface-2 px-2 py-0.5"
-            title={bassMinPhase ? `${t("prering.title")} ${t("eq.linNarrowBass")}` : t("prering.title")}
-          >
-            {t("prering.text")}
-          </span>
-        )}
+        {/* Jobb oldal: lineáris fázis jelvény + teljes képernyő gomb */}
+        <div className="ms-auto flex items-center gap-2">
+          {eqOn && eqMode !== 0 && (
+            <span
+              className="text-[11px] text-warn-text border border-border rounded-sm bg-surface-2 px-2 py-0.5"
+              title={bassMinPhase ? `${t("prering.title")} ${t("eq.linNarrowBass")}` : t("prering.title")}
+            >
+              {t("prering.text")}
+            </span>
+          )}
+          {wfOn && (
+            <button
+              ref={fsBtnRef}
+              type="button"
+              className="aq-analog-fs-btn"
+              title={t("analog.fullscreen.enterTitle")}
+              onClick={openFullscreen}
+              data-testid="btn-wf-fullscreen"
+            >
+              <Maximize2 size={13} aria-hidden="true" />
+              <span>{t("analog.fullscreen.enter")}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Vászonkonténer (RTL-ben is balról jobbra frekvenciatengely) */}
-      <div
-        dir="ltr"
-        className="relative flex-1 min-h-[160px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
-      >
-        {!wfOn && (
-          <div className="absolute inset-0 flex items-center justify-center text-[13px] text-ink-muted">
-            {t("wf.offNote")}
-          </div>
-        )}
-
-        <canvas
-          ref={wfCanvasRef}
-          className={`block w-full h-full ${wfOn && !is2d ? "" : "hidden"}`}
-          data-testid="waterfall-3d-canvas"
+      {/* Vászonkonténer (RTL-ben is balról jobbra frekvenciatengely). Teljes képernyő alatt üres helyőrző marad. */}
+      {fullscreen ? (
+        <div
+          dir="ltr"
+          className="relative flex-1 min-h-[160px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
+          data-testid="waterfall-inline-placeholder"
         />
+      ) : (
+        <div
+          dir="ltr"
+          className="relative flex-1 min-h-[160px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
+          onDoubleClick={wfOn ? openFullscreen : undefined}
+          data-testid="waterfall-canvas-host"
+        >
+          {!wfOn && (
+            <div className="absolute inset-0 flex items-center justify-center text-[13px] text-ink-muted">
+              {t("wf.offNote")}
+            </div>
+          )}
 
-        <canvas
-          ref={spec2dRef}
-          className={`block w-full h-full ${wfOn && is2d ? "" : "hidden"}`}
-          data-testid="waterfall-2d-canvas"
-        />
+          <canvas
+            key="wf-3d-inline"
+            ref={wfCanvasRef}
+            className={`block w-full h-full ${wfOn && !is2d ? "" : "hidden"}`}
+            data-testid="waterfall-3d-canvas"
+          />
 
-        {/* 3D frekvenciaskála overlay (F-025) */}
-        <canvas
-          ref={scaleCanvasRef}
-          className={`pointer-events-none absolute inset-x-0 bottom-0 h-[30px] w-full ${
-            wfOn && !is2d ? "" : "hidden"
-          }`}
-        />
+          <canvas
+            key="wf-2d-inline"
+            ref={spec2dRef}
+            className={`block w-full h-full ${wfOn && is2d ? "" : "hidden"}`}
+            data-testid="waterfall-2d-canvas"
+          />
 
-        {/* Élő tartomány markerek (R2 transform alapú, képkockánkénti canvas-rajzolás nélkül) */}
-        {wfOn && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30px]">
+          {/* 3D frekvenciaskála overlay (F-025) */}
+          <canvas
+            key="wf-scale-inline"
+            ref={scaleCanvasRef}
+            className={`pointer-events-none absolute inset-x-0 bottom-0 h-[30px] w-full ${
+              wfOn && !is2d ? "" : "hidden"
+            }`}
+          />
+
+          {/* Élő tartomány markerek (R2 transform alapú, képkockánkénti canvas-rajzolás nélkül) */}
+          {wfOn && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30px]">
+              <div
+                ref={rangeBarRef}
+                className="hidden absolute top-[8px] left-0 h-[3px] w-full origin-left bg-accent/80"
+              />
+              <div
+                ref={markLoRef}
+                className="hidden absolute top-[4px] left-0 h-[11px] w-[1.5px] bg-accent-text"
+              />
+              <div
+                ref={markHiRef}
+                className="hidden absolute top-[4px] left-0 h-[11px] w-[1.5px] bg-warn-text"
+              />
+              <span
+                ref={statMinRef}
+                className="absolute bottom-[2px] left-1.5 font-mono text-[10px] text-ink-muted tabular-nums"
+              />
+              <span
+                ref={statMaxRef}
+                className="absolute bottom-[2px] right-1.5 font-mono text-[10px] text-ink-muted tabular-nums"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {fullscreen && wfOn && (
+        <StageFullscreen
+          dialogLabel={t("wf.fullscreen.dialogLabel")}
+          dialogTestId="waterfall-fullscreen"
+          dialogClassName="aq-wf-fs"
+          barTestIdPrefix="wf-fs"
+          exitBtnTestId="btn-wf-fs-exit"
+          t={t}
+          onClose={closeFullscreen}
+        >
+          {({ exit }) => (
             <div
-              ref={rangeBarRef}
-              className="hidden absolute top-[8px] left-0 h-[3px] w-full origin-left bg-accent/80"
-            />
-            <div
-              ref={markLoRef}
-              className="hidden absolute top-[4px] left-0 h-[11px] w-[1.5px] bg-accent-text"
-            />
-            <div
-              ref={markHiRef}
-              className="hidden absolute top-[4px] left-0 h-[11px] w-[1.5px] bg-warn-text"
-            />
-            <span
-              ref={statMinRef}
-              className="absolute bottom-[2px] left-1.5 font-mono text-[10px] text-ink-muted tabular-nums"
-            />
-            <span
-              ref={statMaxRef}
-              className="absolute bottom-[2px] right-1.5 font-mono text-[10px] text-ink-muted tabular-nums"
-            />
-          </div>
-        )}
-      </div>
+              dir="ltr"
+              className="aq-wf-fs-stage"
+              onDoubleClick={exit}
+              data-testid="waterfall-fs-stage"
+              data-freq-min={makeFreqAxis(WF_FREQ_RANGE).fMin}
+              data-freq-max={makeFreqAxis(WF_FREQ_RANGE).fMax}
+            >
+              <canvas
+                key="wf-3d-fs"
+                ref={wfCanvasRef}
+                className={`block w-full h-full ${!is2d ? "" : "hidden"}`}
+                data-testid="waterfall-3d-canvas"
+              />
+
+              <canvas
+                key="wf-2d-fs"
+                ref={spec2dRef}
+                className={`block w-full h-full ${is2d ? "" : "hidden"}`}
+                data-testid="waterfall-2d-canvas"
+              />
+
+              <canvas
+                key="wf-scale-fs"
+                ref={scaleCanvasRef}
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-[30px] w-full ${
+                  !is2d ? "" : "hidden"
+                }`}
+              />
+
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30px]">
+                <div
+                  ref={rangeBarRef}
+                  className="hidden absolute top-[8px] left-0 h-[3px] w-full origin-left bg-accent/80"
+                />
+                <div
+                  ref={markLoRef}
+                  className="hidden absolute top-[4px] left-0 h-[11px] w-[1.5px] bg-accent-text"
+                />
+                <div
+                  ref={markHiRef}
+                  className="hidden absolute top-[4px] left-0 h-[11px] w-[1.5px] bg-warn-text"
+                />
+                <span
+                  ref={statMinRef}
+                  className="absolute bottom-[2px] left-1.5 font-mono text-[10px] text-ink-muted tabular-nums"
+                />
+                <span
+                  ref={statMaxRef}
+                  className="absolute bottom-[2px] right-1.5 font-mono text-[10px] text-ink-muted tabular-nums"
+                />
+              </div>
+            </div>
+          )}
+        </StageFullscreen>
+      )}
     </div>
   );
 }

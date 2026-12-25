@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Vollbild",
   "analog.fullscreen.enterTitle": "Vollbildmodus (F11)",
   "analog.fullscreen.exit": "Beenden",
-  "analog.fullscreen.dialogLabel": "Analoggerät im Vollbild"
+  "analog.fullscreen.dialogLabel": "Analoggerät im Vollbild",
+  "wf.fullscreen.dialogLabel": "Wasserfall im Vollbild"
 }

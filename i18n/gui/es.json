@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Pantalla completa",
   "analog.fullscreen.enterTitle": "Modo pantalla completa (F11)",
   "analog.fullscreen.exit": "Salir",
-  "analog.fullscreen.dialogLabel": "Equipo analógico en pantalla completa"
+  "analog.fullscreen.dialogLabel": "Equipo analógico en pantalla completa",
+  "wf.fullscreen.dialogLabel": "Cascada a pantalla completa"
 }

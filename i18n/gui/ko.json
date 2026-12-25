@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "전체 화면",
   "analog.fullscreen.enterTitle": "전체 화면 모드 (F11)",
   "analog.fullscreen.exit": "나가기",
-  "analog.fullscreen.dialogLabel": "전체 화면 아날로그 기기"
+  "analog.fullscreen.dialogLabel": "전체 화면 아날로그 기기",
+  "wf.fullscreen.dialogLabel": "워터폴 전체 화면"
 }

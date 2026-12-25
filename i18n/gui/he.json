@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "מסך מלא",
   "analog.fullscreen.enterTitle": "מצב מסך מלא (F11)",
   "analog.fullscreen.exit": "יציאה",
-  "analog.fullscreen.dialogLabel": "מכשיר אנלוגי במסך מלא"
+  "analog.fullscreen.dialogLabel": "מכשיר אנלוגי במסך מלא",
+  "wf.fullscreen.dialogLabel": "מפל במסך מלא"
 }

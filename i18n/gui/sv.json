@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Helskärm",
   "analog.fullscreen.enterTitle": "Helskärmsläge (F11)",
   "analog.fullscreen.exit": "Avsluta",
-  "analog.fullscreen.dialogLabel": "Analog enhet i helskärm"
+  "analog.fullscreen.dialogLabel": "Analog enhet i helskärm",
+  "wf.fullscreen.dialogLabel": "Vattenfall i helskärm"
 }

@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Во весь экран",
   "analog.fullscreen.enterTitle": "Полноэкранный режим (F11)",
   "analog.fullscreen.exit": "Выход",
-  "analog.fullscreen.dialogLabel": "Аналоговый аппарат во весь экран"
+  "analog.fullscreen.dialogLabel": "Аналоговый аппарат во весь экран",
+  "wf.fullscreen.dialogLabel": "Водопад на весь экран"
 }

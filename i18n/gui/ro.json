@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Ecran complet",
   "analog.fullscreen.enterTitle": "Mod ecran complet (F11)",
   "analog.fullscreen.exit": "Ieșire",
-  "analog.fullscreen.dialogLabel": "Aparat analogic pe ecran complet"
+  "analog.fullscreen.dialogLabel": "Aparat analogic pe ecran complet",
+  "wf.fullscreen.dialogLabel": "Cascadă pe ecran complet"
 }

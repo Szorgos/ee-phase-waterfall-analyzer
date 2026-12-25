@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Volledig scherm",
   "analog.fullscreen.enterTitle": "Volledig scherm (F11)",
   "analog.fullscreen.exit": "Sluiten",
-  "analog.fullscreen.dialogLabel": "Analoog apparaat op volledig scherm"
+  "analog.fullscreen.dialogLabel": "Analoog apparaat op volledig scherm",
+  "wf.fullscreen.dialogLabel": "Waterval op volledig scherm"
 }
