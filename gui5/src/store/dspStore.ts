@@ -283,6 +283,8 @@ let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingChain: { profile: string; patch: ProfileChainPatch } | null = null;
 let chainAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let chainAutosaveMuted = 0;
+/** Belső jelző: a szobamérés mélyvágás-művelete hívja a setMono-t, nem a Mono panel kézi állítása. */
+let subsonicInternal = false;
 /** Az utolsó motor `eq_response` válasz a J1 automatikus igazításhoz (a meglévő subscribeEqResponse úton érkezik). */
 let latestEqResponse: EqResponseMessage | null = null;
 let lastEqRespFitKey = "";
@@ -703,7 +705,7 @@ export interface DspState {
    * S2c: a mérés javasolta mélyvágás beállítása egy kattintással. A mostani mélyvágás (Hz és mód) pillanatképe a
    * visszavonáshoz kerül (ha már van korábbi, az marad: a visszavonás az első alkalmazás előtti állapotra visz).
    */
-  applySubsonicRecommendation: (hz: number) => void;
+  applySubsonicRecommendation: (hz: number, opts?: { withRoom?: boolean }) => void;
   /** S2c: pontosan a pillanatkép visszaállítása (mélyvágás Hz és mód); a többi mono-mező a mostani marad. */
   undoSubsonicRecommendation: () => void;
   /**
@@ -1653,6 +1655,22 @@ export const useDspStore = create<DspState>((set, get) => ({
         monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
         subsonicEngineHz:
           m.monoBass && typeof m.monoBass.subsonicHz === "number" ? m.monoBass.subsonicHz : prev.subsonicEngineHz,
+        // Ha a motor korábban már visszaigazolta a szobaméréssel beállított értéket, és azóta máshonnan (pl. távirányító)
+        // más értékre állt át, a visszavonási pillanatkép érvénytelenné válik: a kézi beállítás az erősebb.
+        subsonicUndo: (() => {
+          const nextHz =
+            m.monoBass && typeof m.monoBass.subsonicHz === "number" ? m.monoBass.subsonicHz : prev.subsonicEngineHz;
+          if (
+            prev.subsonicUndo?.appliedHz !== undefined &&
+            prev.subsonicEngineHz === prev.subsonicUndo.appliedHz &&
+            nextHz !== null &&
+            nextHz !== prev.subsonicUndo.appliedHz
+          ) {
+            writeSubsonicUndo(null);
+            return null;
+          }
+          return prev.subsonicUndo;
+        })(),
         // S10-M3: csak a fő lánc state-jében jön; a zóna-state-ben hiányzik, ilyenkor marad az előző
         phaseSmooth: parsePhaseSmoothState(m.phase_smooth) ?? prev.phaseSmooth,
         autogain: m.autogain
@@ -2609,7 +2627,15 @@ export const useDspStore = create<DspState>((set, get) => ({
     const next = { ...prev, ...patch };
     // Mélyvágás- vagy módváltás után a korábban jelentett futásidejű állapot elavult
     const stale = next.subsonicHz !== prev.subsonicHz || next.mode !== prev.mode || next.subMode !== prev.subMode;
-    set(stale ? { monoBass: next, monoRuntime: null } : { monoBass: next });
+    // Ha a felhasználó máshol (pl. Mono és mélyvágás modulban) átállítja a mélyvágást, a szobamérés visszavonása már
+    // ne nyúljon hozzá: a friss kézi beállítás az erősebb.
+    const manualSubChange = !subsonicInternal && (patch.subsonicHz !== undefined || patch.subMode !== undefined);
+    if (manualSubChange && get().subsonicUndo !== null) writeSubsonicUndo(null);
+    set({
+      monoBass: next,
+      ...(stale ? { monoRuntime: null } : {}),
+      ...(manualSubChange && get().subsonicUndo !== null ? { subsonicUndo: null } : {}),
+    });
     sendEngineMessage({
       type: "set_mono",
       subsonic: next.subsonicHz,
@@ -2621,18 +2647,31 @@ export const useDspStore = create<DspState>((set, get) => ({
     noteChainEdit(get, set, { monoBass: chainSection("monoBass", patch) });
   },
 
-  applySubsonicRecommendation: (hz) => {
+  applySubsonicRecommendation: (hz, opts) => {
     const cur = get().monoBass;
-    if (get().subsonicUndo === null) {
-      const snap: SubsonicSnapshot = {
-        subsonicHz: cur.subsonicHz,
-        ...(cur.subMode === undefined ? {} : { subMode: cur.subMode }),
-      };
-      set({ subsonicUndo: snap });
-      writeSubsonicUndo(snap);
+    const clamped = clampSubsonicHz(hz);
+    const existing = get().subsonicUndo;
+    const snap: SubsonicSnapshot = existing
+      ? {
+          ...existing,
+          appliedHz: clamped,
+          ...(opts?.withRoom ? { withRoom: true } : {}),
+        }
+      : {
+          subsonicHz: cur.subsonicHz,
+          ...(cur.subMode === undefined ? {} : { subMode: cur.subMode }),
+          appliedHz: clamped,
+          ...(opts?.withRoom ? { withRoom: true } : {}),
+        };
+    set({ subsonicUndo: snap });
+    writeSubsonicUndo(snap);
+    subsonicInternal = true;
+    try {
+      get().setMono({ subsonicHz: clamped });
+    } finally {
+      subsonicInternal = false;
     }
-    get().setMono({ subsonicHz: clampSubsonicHz(hz) });
-    // A motor a set_mono után nem küld állapotot; a „Beállítva” felirat a motor válaszából jön
+    // A motor a set_mono után nem küld állapotot; a „szól” felirat a motor válaszából jön
     sendEngineMessage({ type: "get_state" });
   },
 
@@ -2641,7 +2680,12 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (!snap) return;
     set({ subsonicUndo: null });
     writeSubsonicUndo(null);
-    get().setMono({ subsonicHz: snap.subsonicHz, ...(snap.subMode === undefined ? {} : { subMode: snap.subMode }) });
+    subsonicInternal = true;
+    try {
+      get().setMono({ subsonicHz: snap.subsonicHz, ...(snap.subMode === undefined ? {} : { subMode: snap.subMode }) });
+    } finally {
+      subsonicInternal = false;
+    }
     sendEngineMessage({ type: "get_state" });
   },
 

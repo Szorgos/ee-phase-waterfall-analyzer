@@ -147,7 +147,7 @@ describe("K27/4: telefonos mikrofonnal mért sorozat", () => {
     const phone = key !== null;
     expect(q("meas-phone-low")?.textContent ?? null).toBe(key ? tt(key) : null);
     expect(q("subsonic-rec") === null).toBe(phone);
-    expect(q("btn-subsonic-rec-apply") === null).toBe(phone);
+    expect(q("subsonic-opt-rec") === null).toBe(phone);
     // A gomb tiltott, és ugyanaz az ok áll mellette; a javasolt szűrők listája nem látszik
     expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(phone);
     expect(q("room-apply-help")?.textContent).toBe(tt(key ?? "rw.applyHelp"));

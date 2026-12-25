@@ -145,34 +145,35 @@ describe("S2c: Védő mélyvágás javaslat a korrekciós panelen", () => {
     act(() => root.render(<Correction />));
   };
 
-  it("képesség nélkül, 0-s vagy hiányzó javaslatnál nincs sor", () => {
+  it("képesség nélkül vagy hiányzó javaslat-mezőnél nincs kártya; 0-s javaslatnál M3/M4 kártya látszik", () => {
     show(39);
     expect(q("subsonic-rec")).toBeNull();
     act(() => useDspStore.setState({ caps: ["subsonic_1hz"] }));
     act(() => useToolsStore.setState((s) => ({ room: { ...s.room, result: result(0) } })));
-    expect(q("subsonic-rec")).toBeNull();
+    expect(q("subsonic-rec")?.getAttribute("data-state")).toBe("m4");
     act(() => useToolsStore.setState((s) => ({ room: { ...s.room, result: result() } })));
     expect(q("subsonic-rec")).toBeNull();
   });
 
-  it("alkalmazás, „Beállítva” csak a motor állapotából, visszavonás pontosan a korábbira (újratöltés után is)", () => {
+  it("M6 alkalmazás, állapot csak a motorból, visszavonás pontosan a korábbira (újratöltés után is)", () => {
     useDspStore.setState({ caps: ["subsonic_1hz"], monoBass: { subsonicHz: 25, amount: 0, freqHz: 100, mode: 0, subMode: 1 } });
     engineState({ subsonicHz: 25, amount: 0, freqHz: 100, mode: 0, subMode: 1 });
     show(39);
-    expect(q("subsonic-rec-text")?.textContent).toContain("39 Hz");
-    expect(q("subsonic-rec-text")?.textContent).toContain("55 Hz");
+    expect(q("subsonic-rec-state")?.textContent).toContain("39 Hz");
+    expect(q("subsonic-rec-state")?.textContent).toContain("55 Hz");
     expect(q("subsonic-rec-state")?.textContent).toContain("25 Hz");
 
     act(() => q("btn-subsonic-rec-apply")?.click());
     expect(setMonoCalls().at(-1)).toMatchObject({ subsonic: 39, subMode: 1 });
     expect(send.mock.calls.at(-1)?.[0]).toEqual({ type: "get_state" });
-    // A motor még nem erősítette meg: nincs „Beállítva”
-    expect(q("subsonic-rec-state")?.textContent).not.toBe("Beállítva.");
-    expect(readSubsonicUndo()).toEqual({ subsonicHz: 25, subMode: 1 });
+    // A motor még nem erősítette meg: nem írja ki, hogy 39 Hz be van kapcsolva
+    expect(q("subsonic-rec-state")?.textContent).not.toContain("Már be van kapcsolva: 39 Hz");
+    expect(readSubsonicUndo()).toEqual({ subsonicHz: 25, subMode: 1, appliedHz: 39 });
 
     engineState({ subsonicHz: 39, amount: 0, freqHz: 100, mode: 0, subMode: 1 });
-    expect(q("subsonic-rec-state")?.textContent).toBe("Beállítva.");
-    expect((q("btn-subsonic-rec-apply") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("subsonic-rec-state")?.textContent).toContain("39 Hz");
+    expect(q("subsonic-rec-state")?.textContent).toContain("megegyezik");
+    expect(q("btn-subsonic-rec-apply")).toBeNull();
     expect(q("btn-subsonic-rec-undo")?.textContent).toContain("25 Hz");
 
     // Újratöltés: a pillanatkép a tárolóból jön vissza
@@ -181,6 +182,6 @@ describe("S2c: Védő mélyvágás javaslat a korrekciós panelen", () => {
     act(() => q("btn-subsonic-rec-undo")?.click());
     expect(setMonoCalls().at(-1)).toMatchObject({ subsonic: 25, subMode: 1 });
     expect(localStorage.getItem(SUBSONIC_UNDO_STORAGE_KEY)).toBeNull();
-    expect((q("btn-subsonic-rec-undo") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-subsonic-rec-undo")).toBeNull();
   });
 });

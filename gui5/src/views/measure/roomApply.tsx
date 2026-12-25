@@ -3,12 +3,14 @@ import { AlertTriangle, CheckCircle2, RotateCcw, Save, SlidersHorizontal } from 
 import { detailedSelectable } from "@/dsp/detailedCorrection";
 import { activeRoomResult, computeRoomPreampDb, ownEqBands, roomFilterCounts } from "@/dsp/roomMath";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
+import { clampSubsonicHz, hasSubsonic1HzCap, subsonicCardInfo, subsonicSeriesKey } from "@/dsp/subsonic";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
 import { useAppStore } from "@/store/appStore";
 import { saveLoadedIrAsProfile, useDspStore } from "@/store/dspStore";
 import { useInspectorDockStore } from "@/store/inspectorDockStore";
 import { convolverBlock, type ConvolverBlock } from "@/store/roomConvolver";
 import { roomUndoTarget, useToolsStore } from "@/store/toolsStore";
+import { effectiveSubsonicSelection, useMeasureStore } from "@/views/measure/measureStore";
 import { useRoomPrimary } from "@/views/measure/roomPrimary";
 import type { T } from "@/views/measure/useMeasureModel";
 
@@ -73,10 +75,54 @@ export function useRoomApply() {
     applyLabelKey: detailedChosen ? "rw.det.applyBtn" : "room.applyBtn",
     apply: () => {
       if (!result) return;
-      if (detailedChosen) void applyDetailed();
-      else applyRoomCorrection(preampDb);
+      const seriesKey = subsonicSeriesKey(result);
+      const dsp = useDspStore.getState();
+      const mState = useMeasureStore.getState();
+      const sel = effectiveSubsonicSelection(mState, seriesKey);
+      const info = subsonicCardInfo(result);
+      // A választás csak a felület állapota; ha nem „Nem”, a korrekcióval együtt egyetlen set_mono megy ki.
+      // A „Nem” soha nem kapcsol ki már szóló mélyvágást.
+      const pendingSubHz =
+        !phoneSeries && hasSubsonic1HzCap(dsp.caps)
+          ? sel.choice === "recommended" && info?.rec
+            ? info.rec.hz
+            : sel.choice === "custom" || sel.customOpen
+              ? clampSubsonicHz(sel.customHz)
+              : 0
+          : 0;
+      const commitSubsonic = () => {
+        if (pendingSubHz > 0) {
+          useDspStore.getState().applySubsonicRecommendation(pendingSubHz, { withRoom: true });
+        }
+        useMeasureStore.getState().resetSubsonicChoice();
+      };
+      if (detailedChosen) {
+        // Sikertelen Részletes alkalmazásnál a mélyvágás sem megy ki
+        void applyDetailed().then((ok) => {
+          if (ok) commitSubsonic();
+        });
+      } else {
+        const ending = useDetailedStore.getState().endListening();
+        const runSimple = () => {
+          applyRoomCorrection(preampDb);
+          if (useToolsStore.getState().room.applied) commitSubsonic();
+        };
+        if (ending) void ending.then(runSimple);
+        else runSimple();
+      }
     },
-    undo,
+    undo: () => {
+      const isRound = undoTarget?.kind === "round";
+      undo();
+      // Körönkénti visszalépésnél a mélyvágás marad; az alapkorrekció visszavonásánál csak akkor áll vissza,
+      // ha vele együtt ment be és közben nem állították át máshol.
+      if (!isRound) {
+        const dsp = useDspStore.getState();
+        if (dsp.subsonicUndo?.withRoom) {
+          dsp.undoSubsonicRecommendation();
+        }
+      }
+    },
   };
 }
 
