@@ -947,7 +947,7 @@
   "cv.multiChannel": "{n} kanallı dürtü yanıtı desteklenmiyor: Konvolüsyon mono, stereo veya 4 kanallı true-stereo (LL, LR, RL, RR) IR dosyalarını kullanır.",
   "eq.splitBtn": "Sol / Sağ Ayır",
   "eq.tableDel": "{side}: {n}. bandı sil",
-  "st.target": "Grafikteki hedef",
+  "st.target": "Hedef",
   "st.kindRoom": "· oda hedefi · sesi değiştirmez",
   "st.kindHp": "· kulaklık hedefi · sesi değiştirmez",
   "st.kindIem": "· kulak içi hedefi · sesi değiştirmez",

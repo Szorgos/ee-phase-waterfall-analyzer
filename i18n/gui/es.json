@@ -947,7 +947,7 @@
   "cv.multiChannel": "No se admite una respuesta al impulso de {n} canales: el convolucionador usa IR mono, estéreo o true stereo de 4 canales (LL, LR, RL, RR).",
   "eq.splitBtn": "Separar I / D",
   "eq.tableDel": "{side}: eliminar banda {n}",
-  "st.target": "Objetivo en el gráfico",
+  "st.target": "Objetivo",
   "st.kindRoom": "· objetivo de sala · no cambia el sonido",
   "st.kindHp": "· objetivo de auriculares · no cambia el sonido",
   "st.kindIem": "· objetivo intraural · no cambia el sonido",

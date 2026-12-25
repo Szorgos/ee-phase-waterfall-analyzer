@@ -947,7 +947,7 @@
   "cv.multiChannel": "不支持 {n} 声道脉冲响应：卷积器仅使用单声道、立体声或 4 声道真立体声（LL、LR、RL、RR）IR。",
   "eq.splitBtn": "拆分左/右",
   "eq.tableDel": "{side}：删除第 {n} 个频段",
-  "st.target": "图表上的目标曲线",
+  "st.target": "目标曲线",
   "st.kindRoom": "· 房间目标 · 不改变声音",
   "st.kindHp": "· 耳机目标 · 不改变声音",
   "st.kindIem": "· 入耳式目标 · 不改变声音",

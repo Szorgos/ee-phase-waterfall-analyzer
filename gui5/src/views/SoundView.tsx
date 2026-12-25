@@ -169,7 +169,7 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
   // 4b #3: Motor nélkül minden modulparaméter-vezérlő letiltva (fieldset disabled)
   return (
     <>
-    <HelpLink topic={`module.${selectedModule}`} />
+    <HelpLink topic={`module.${selectedModule}`} inline />
     <fieldset
       disabled={offline}
       aria-disabled={offline || undefined}

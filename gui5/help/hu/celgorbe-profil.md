@@ -26,7 +26,7 @@ cél való hangfalhoz, fejhallgatóhoz és fülhallgatóhoz, mert ezeket más m�
 
 A lista a profilodhoz illő célokkal indul. A [Minden cél](ui:eqTarget.showAll) jelöléssel a többi is látszik.
 
-Az állapotsorban a [Cél a grafikonon](ui:st.target) résznél mindig ott áll, melyik cél látszik, és mire való. Ha azt írja,
+Az állapotsorban a [Célgörbe](ui:st.target) résznél mindig ott áll, melyik cél látszik, és mire való. Ha azt írja,
 hogy [ennek a profilnak nincs célja](ui:st.targetNone), az nem hiba: a hang ettől ugyanaz.
 
 ## Hangfal és Fejhallgató gomb

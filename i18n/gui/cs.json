@@ -947,7 +947,7 @@
   "cv.multiChannel": "{n}kanálová impulzní odezva není podporována: konvoluce používá mono, stereo nebo 4kanálové true-stereo (LL, LR, RL, RR) IR.",
   "eq.splitBtn": "Oddělit L / P",
   "eq.tableDel": "{side}: smazat pásmo {n}",
-  "st.target": "Cíl na grafu",
+  "st.target": "Cíl",
   "st.kindRoom": "· cíl pro místnost · zvuk nemění",
   "st.kindHp": "· cíl pro sluchátka · zvuk nemění",
   "st.kindIem": "· cíl pro sluchátka do uší · zvuk nemění",

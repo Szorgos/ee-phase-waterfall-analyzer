@@ -8,9 +8,20 @@ import "./help.css";
 
 /**
  * Kis hivatkozás a nézethez illő súgócikkre. Mindig felirattal: `short` esetén csak „Súgó” (szűk eszköztárba), különben a
- * cikk címével együtt. A `textKey` saját feliratot ad (i18n-kulcs).
+ * cikk címével együtt. A `textKey` saját feliratot ad (i18n-kulcs). Az oldalsó panel sarkába egyetlen „?” gomb fér
+ * (shell.css): ha a panelen második hivatkozás is van, az `inline`, és a saját helyén marad, felirattal.
  */
-export function HelpLink({ topic, short = false, textKey }: { topic: HelpTopic; short?: boolean; textKey?: string }) {
+export function HelpLink({
+  topic,
+  short = false,
+  inline = false,
+  textKey,
+}: {
+  topic: HelpTopic;
+  short?: boolean;
+  inline?: boolean;
+  textKey?: string;
+}) {
   const lang = useAppStore((s) => s.lang);
   const id = HELP_TOPICS[topic];
   const title = helpArticle(helpLangOf(lang), id)?.title ?? "";
@@ -20,6 +31,7 @@ export function HelpLink({ topic, short = false, textKey }: { topic: HelpTopic; 
       type="button"
       className="aq-help-link"
       data-short={short || undefined}
+      data-inline={inline || undefined}
       onClick={() => openHelp(id)}
       aria-label={textKey ? undefined : full}
       title={full}

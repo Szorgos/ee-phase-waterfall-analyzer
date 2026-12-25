@@ -283,6 +283,11 @@ button.aq-meas-step-btn:focus-visible {
   color: var(--ok);
 }
 
+/* ha a számítás szerint nem javul, a szám nem zöld */
+.aq-res-page .aq-res-dev-num > b[data-worse] {
+  color: var(--warn-text);
+}
+
 .aq-res-page .aq-res-dev > .aq-res-hint {
   flex-basis: 100%;
 }
@@ -312,6 +317,10 @@ button.aq-meas-step-btn:focus-visible {
 
 .aq-res-chart-avg[data-part="after"] {
   color: var(--ok);
+}
+
+.aq-res-chart-avg[data-part="after"][data-worse] {
+  color: var(--warn-text);
 }
 
 /* Alsó sor: a javaslat kártyái, mellettük a meghallgatás */

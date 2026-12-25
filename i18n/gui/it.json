@@ -947,7 +947,7 @@
   "cv.multiChannel": "La risposta all'impulso a {n} canali non è supportata: il convolutore usa IR mono, stereo o true-stereo a 4 canali (LL, LR, RL, RR).",
   "eq.splitBtn": "Separa S / D",
   "eq.tableDel": "{side}: elimina banda {n}",
-  "st.target": "Curva target sul grafico",
+  "st.target": "Curva target",
   "st.kindRoom": "· target stanza · non modifica il suono",
   "st.kindHp": "· target cuffie · non modifica il suono",
   "st.kindIem": "· target in-ear · non modifica il suono",

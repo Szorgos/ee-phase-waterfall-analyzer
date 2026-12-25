@@ -145,7 +145,7 @@
 }
 
 .aq-zt-allapot > span[data-state="ok"] b {
-  color: var(--ok);
+  color: color-mix(in srgb, var(--ok-text) 85%, var(--ink));
 }
 
 .aq-zt-allapot > span[data-state="error"] b {

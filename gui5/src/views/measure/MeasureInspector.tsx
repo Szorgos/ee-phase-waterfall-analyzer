@@ -60,12 +60,12 @@ function Section({
           >
             {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
             <span className="shrink-0">{title}</span>
-            {summary && <span className="ms-auto ps-2 font-normal text-[11px] text-ink-muted truncate">{summary}</span>}
+            {summary && <span className="ms-auto ps-2 font-normal text-[11px] text-ink-muted truncate" title={summary}>{summary}</span>}
           </button>
         ) : (
           <span className="flex items-center h-[28px] px-1 font-semibold text-ink">
             <span className="shrink-0">{title}</span>
-            {summary && <span className="ms-auto ps-2 font-normal text-[11px] text-ink-muted truncate">{summary}</span>}
+            {summary && <span className="ms-auto ps-2 font-normal text-[11px] text-ink-muted truncate" title={summary}>{summary}</span>}
           </span>
         )}
       </h2>

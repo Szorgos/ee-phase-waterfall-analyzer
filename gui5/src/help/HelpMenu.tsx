@@ -17,7 +17,7 @@ export function HelpMenu({ topics, testId }: { topics: ReadonlyArray<HelpTopic>;
   const helpLang = helpLangOf(lang);
   return (
     <Menu.Root>
-      <Menu.Trigger className="aq-help-link" data-short data-testid={testId}>
+      <Menu.Trigger className="aq-help-link" data-short title={translate(lang, "help.title")} data-testid={testId}>
         <CircleHelp size={13} aria-hidden="true" />
         <span>{translate(lang, "help.title")}</span>
       </Menu.Trigger>

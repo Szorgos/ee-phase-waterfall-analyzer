@@ -1,4 +1,4 @@
-import { HelpLink } from "@/help/HelpLink";
+import { HelpMenu } from "@/help/HelpMenu";
 import type { HelpTopic } from "@/help/topics";
 import type { ViewSlots } from "@/types/layout";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
@@ -8,9 +8,10 @@ import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
 
 const PAGE_TOPIC = { result: "tool.result", analysis: "tool.measure", decay: "tool.measure", plan: "tool.roomplan" } as const satisfies Record<MeasurePage, HelpTopic>;
 
-/** Az éppen nyitott oldalhoz illő súgócikk. */
+/** A panel egyetlen súgógombja: az éppen nyitott oldal cikke és az első szobamérésé egy menüben. */
 function PageHelp() {
-  return <HelpLink topic={PAGE_TOPIC[useMeasureStore((s) => s.page)]} />;
+  const page = useMeasureStore((s) => s.page);
+  return <HelpMenu topics={[PAGE_TOPIC[page], "tool.room"]} testId="measure-help" />;
 }
 
 /**
@@ -24,7 +25,6 @@ export function buildMeasureViewSlots(): ViewSlots {
     inspector: (
       <>
         <MeasureInspector />
-        <HelpLink topic="tool.room" />
         <PageHelp />
       </>
     ),

@@ -947,7 +947,7 @@
   "cv.multiChannel": "{n}-Kanal-Impulsantwort wird nicht unterstützt: Der Convolver nutzt Mono-, Stereo- oder 4-Kanal-True-Stereo-IRs (LL, LR, RL, RR).",
   "eq.splitBtn": "Getrennt L / R",
   "eq.tableDel": "{side}: Band {n} löschen",
-  "st.target": "Zielkurve im Diagramm",
+  "st.target": "Zielkurve",
   "st.kindRoom": "· Raumzielkurve · verändert den Klang nicht",
   "st.kindHp": "· Kopfhörer-Zielkurve · verändert den Klang nicht",
   "st.kindIem": "· In-Ear-Zielkurve · verändert den Klang nicht",

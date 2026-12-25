@@ -95,8 +95,8 @@ function subsonicMarkerLayer(hz: number, warn: boolean): ChartLayers | undefined
     under: (ctx, g) => {
       if (hz < g.domain[0] || hz > g.domain[1]) return;
       const x = Math.round(g.xOf(hz)) + 0.5;
-      const stroke = uiColor(g.colors, warn ? "--warn" : "--accent");
-      const textCol = uiColor(g.colors, warn ? "--warn-text" : "--accent");
+      const stroke = uiColor(g.colors, warn ? "--warn" : "--accent-text");
+      const textCol = uiColor(g.colors, warn ? "--warn-text" : "--accent-text");
       ctx.save();
       ctx.strokeStyle = stroke;
       ctx.lineWidth = 1.6;
@@ -361,7 +361,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
       <div className="aq-res-chart-head">
         <h3 className="aq-res-chart-title">{t(`res.${part}`)}</h3>
         {dev && (
-          <span className="aq-res-chart-avg" data-part={part} data-testid={`res-avg-${part}`}>
+          <span className="aq-res-chart-avg" data-part={part} data-worse={dev.after > dev.before + 0.05 || undefined} data-testid={`res-avg-${part}`}>
             {t("res.chartAvg", { db: fmtDb(dev[part], lang) })}
           </span>
         )}
@@ -402,7 +402,7 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
             <span className="aq-res-dev-label">{t("res.dev")}</span>
             <span className="aq-res-dev-num">
               {fmtDb(dev.before, lang)} dB <ArrowRight size={18} className="rtl:rotate-180" aria-hidden="true" />{" "}
-              <b>{fmtDb(dev.after, lang)} dB</b>
+              <b data-worse={dev.after > dev.before + 0.05 || undefined}>{fmtDb(dev.after, lang)} dB</b>
             </span>
             <span className="aq-res-hint">{t("res.devHint", { lo: Math.round(view.bandLo) })}</span>
             {subChart.hz > 0 && (
