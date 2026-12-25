@@ -103,6 +103,10 @@ add_executable(test_room src/test_room.cpp)
 target_link_libraries(test_room PRIVATE ee_dsp_core soxr Threads::Threads)
 target_compile_definitions(test_room PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
+# 8c. Tesztalkalmazás: 2.1 mélynyomó-illesztés számoló motor (L1)
+add_executable(test_sub_align src/test_sub_align.cpp)
+target_link_libraries(test_sub_align PRIVATE ee_dsp_core Threads::Threads)
+
 # 2.x: beépített zenelejátszó (dekóderek: third_party/decoders, megengedő licencek; a hangkimenet platformonként)
 set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
