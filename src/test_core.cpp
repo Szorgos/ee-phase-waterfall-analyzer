@@ -1066,32 +1066,45 @@ static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms,
     timeval tv{ 0, 100000 };
 #endif
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-    std::string buf;
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-    while (std::chrono::steady_clock::now() < end) {
-        char tmp[4096];
-        const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
-        if (r > 0) buf.append(tmp, static_cast<size_t>(r));
-        while (buf.size() >= 2) {
-            const int op = static_cast<unsigned char>(buf[0]) & 0x0F;
-            size_t len = static_cast<unsigned char>(buf[1]) & 0x7F, off = 2;
-            if (len == 126) {
-                if (buf.size() < 4) break;
-                len = (static_cast<unsigned char>(buf[2]) << 8) | static_cast<unsigned char>(buf[3]);
-                off = 4;
-            } else if (len == 127) {
-                if (buf.size() < 10) break;
-                len = 0;
-                for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(buf[i]);
-                off = 10;
+    using clk = std::chrono::steady_clock;
+    const auto end = clk::now() + std::chrono::milliseconds(ms);
+    bool closed = false;
+    // Mindig pontosan egy keretet olvas ki. Ha többet venne ki, a következő üzenet eleje a két hívás között elveszne, és
+    // onnantól minden későbbi várakozás félreértené a folyamot. A megkezdett keretet a határidő után is befejezi.
+    const auto readExact = [&](char* dst, size_t n, bool started) {
+        const auto limit = started ? std::max(end, clk::now()) + std::chrono::seconds(5) : end;
+        size_t done = 0;
+        while (done < n) {
+            const int r = static_cast<int>(::recv(s, dst + done, static_cast<int>(n - done), 0));
+            if (r > 0) {
+                done += static_cast<size_t>(r);
+                continue;
             }
-            if (buf.size() < off + len) break;
-            std::string payload = buf.substr(off, len);
-            buf.erase(0, off + len);
-            if (op == 1 && seen) seen->push_back(payload);
-            if (op == 1 && payload.find(needle) != std::string::npos) return payload;
+            if (r == 0) {
+                closed = true;
+                return false;
+            }
+            if (clk::now() >= (done > 0 ? std::max(limit, end + std::chrono::seconds(5)) : limit)) return false;
         }
-        if (r == 0) break;
+        return true;
+    };
+    std::string payload;
+    while (!closed && clk::now() < end) {
+        unsigned char h[10] = {};
+        if (!readExact(reinterpret_cast<char*>(h), 2, false)) break;
+        const int op = h[0] & 0x0F;
+        uint64_t len = h[1] & 0x7F;
+        const size_t ext = len == 126 ? 2 : len == 127 ? 8 : 0;
+        if (ext > 0) {
+            if (!readExact(reinterpret_cast<char*>(h), ext, true)) break;
+            len = 0;
+            for (size_t i = 0; i < ext; ++i) len = (len << 8) | h[i];
+        }
+        if (len > (64u << 20)) break;
+        payload.resize(static_cast<size_t>(len));
+        if (len > 0 && !readExact(payload.data(), payload.size(), true)) break;
+        if (op == 1 && seen) seen->push_back(payload);
+        if (op == 1 && payload.find(needle) != std::string::npos) return payload;
     }
     return "";
 }
