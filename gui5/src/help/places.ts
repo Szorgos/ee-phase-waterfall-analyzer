@@ -51,6 +51,7 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   "grafikon-kezelese": { at: "stage", id: "curve" },
   vizeses: { at: "stage", id: "waterfall" },
   "analog-nezet": { at: "stage", id: "analog" },
+  "latvany-nezet": { at: "stage", id: "visual" },
   "eredeti-feldolgozott": { at: "sound" },
   "profil-mentese": { at: "sound" },
   "celgorbe-profil": { at: "sound" },
@@ -109,7 +110,12 @@ const MODULE_LABELS: Record<ChainModuleId, string> = {
   outstage: "os.tab",
   outputs: "mo.tab",
 };
-const STAGE_LABELS: Record<StageMode, string> = { curve: "ui5.stageCurve", waterfall: "ui5.stageWaterfall", analog: "analog.tab" };
+const STAGE_LABELS: Record<StageMode, string> = {
+  curve: "ui5.stageCurve",
+  waterfall: "ui5.stageWaterfall",
+  analog: "analog.tab",
+  visual: "vis.tab",
+};
 const LIBRARY_LABELS: Record<LibrarySubTab, string> = {
   albums: "lib.albums",
   folders: "lib.folders",

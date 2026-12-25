@@ -66,7 +66,7 @@ export function EqInspectorPanel() {
 
 
   const stageMode = useDspStore((s) => s.stageMode);
-  const headerOnStage = stageMode !== "waterfall" && stageMode !== "analog";
+  const headerOnStage = stageMode === "curve";
 
   const patchBand = (patch: Partial<NonNullable<typeof band>>, immediate = false) => {
     if (selectedBandIndex < 0) return;

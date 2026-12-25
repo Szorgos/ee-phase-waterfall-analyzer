@@ -22,7 +22,7 @@ Ha egy sávot pontosan akarsz beállítani, vagy két profilt szeretnél egymás
 
 ## Lépések
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, válaszd az [Equalizer](ui:mod.eq) modult, és felül a
-   [Görbe + élő spektrum](ui:ui5.stageCurve) nézetet.
+   [Görbe + spektrum](ui:ui5.stageCurve) nézetet.
 2. Kattints egy pontra. Innentől a billentyűk erre a sávra hatnak.
 3. Ha elvesztél a nagyításban, a grafikon fölötti [Nézet](ui:eq.viewMenu) menüben nyomd meg az [Igazít](ui:zoom.fit)
    gombot: az egész görbe láthatóvá válik.

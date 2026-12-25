@@ -20,6 +20,8 @@ export interface SpectrumGateOptions {
 export interface SpectrumGate {
   /** a láthatóság (vagy a takarás) változhatott */
   update(): void;
+  /** külön bal/jobb spektrum kérése vagy lemondása (Alagút és Tölcsér látványnál) */
+  setStereo(want: boolean): void;
   /** új kapcsolat épült fel: a motor oldalán a küldés be van kapcsolva */
   connected(): void;
   disconnected(): void;
@@ -29,6 +31,7 @@ export interface SpectrumGate {
 export function createSpectrumGate({ send, isHidden, onPaused }: SpectrumGateOptions): SpectrumGate {
   let online = false;
   let paused = false;
+  let wantStereo = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancel = () => {
@@ -49,15 +52,31 @@ export function createSpectrumGate({ send, isHidden, onPaused }: SpectrumGateOpt
     update() {
       if (!isHidden()) {
         cancel();
-        if (paused && send({ type: "subscribe", spectrum: 1, fps: 60 })) paused = false;
+        if (paused) {
+          const msg: ClientMessage = wantStereo
+            ? { type: "subscribe", spectrum: 1, fps: 60, stereo: 1 }
+            : { type: "subscribe", spectrum: 1, fps: 60 };
+          if (send(msg)) paused = false;
+        }
       } else if (online && !paused && timer === null) {
         timer = setTimeout(pause, SPECTRUM_PAUSE_DELAY_MS);
+      }
+    },
+    setStereo(want: boolean) {
+      if (wantStereo === want) return;
+      wantStereo = want;
+      if (online && !paused) {
+        send({ type: "subscribe", spectrum: 1, fps: 60, stereo: want ? 1 : 0 });
       }
     },
     connected() {
       online = true;
       paused = false;
-      pause();
+      if (isHidden()) {
+        pause();
+      } else if (wantStereo) {
+        send({ type: "subscribe", spectrum: 1, fps: 60, stereo: 1 });
+      }
     },
     disconnected() {
       online = false;
@@ -78,6 +97,8 @@ export function createSpectrumGate({ send, isHidden, onPaused }: SpectrumGateOpt
 export function silentSpectrum(last: SpectrumMessage): SpectrumMessage {
   const out: SpectrumMessage = { ...last };
   if (out.levels) out.levels = [];
+  if (out.levels_l) out.levels_l = [];
+  if (out.levels_r) out.levels_r = [];
   if (out.phase) out.phase = [];
   if (out.peak !== undefined) out.peak = -90;
   for (const key of ["rms_l", "rms_r", "peak_l", "peak_r"] as const) {

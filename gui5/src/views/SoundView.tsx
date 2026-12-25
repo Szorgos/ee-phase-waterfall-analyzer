@@ -27,6 +27,7 @@ import { ConvolverStage } from "./sound/ConvolverStage";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
 import { SoundStatusRow } from "./sound/SoundStatusRow";
 import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
+import { VisualStage } from "./sound/VisualStage";
 import { WaterfallCanvas } from "./sound/WaterfallCanvas";
 import { AutogainPanel } from "./sound/modules/AutogainPanel";
 import { BassPanel } from "./sound/modules/BassPanel";
@@ -91,6 +92,15 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card aq-sound-stage-card-analog">
         <AnalogStage />
+      </Card>
+    );
+  }
+
+  if (stageMode === "visual") {
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <VisualStage />
+        <SoundStatusRow />
       </Card>
     );
   }

@@ -613,6 +613,9 @@ export interface SpectrumMessage {
   sr?: number;
   f0?: number;
   levels?: number[];
+  /** Külön bal és jobb csatorna spektruma (csak `subscribe { stereo: 1 }` esetén, caps „spectrum_stereo”). */
+  levels_l?: number[];
+  levels_r?: number[];
   phase?: number[];
   /** A két csatorna közös csúcsa, dBFS (alsó határ -90). */
   peak?: number;
@@ -1725,7 +1728,7 @@ export type ClientMessage =
   | { type: "targets" }
   | { type: "get_multiout" }
   | { type: "get_state" }
-  | { type: "subscribe"; spectrum: 0 | 1; fps?: number }
+  | { type: "subscribe"; spectrum: 0 | 1; fps?: number; stereo?: 0 | 1 }
   | { type: "get_audio_opts" }
   | { type: "set_language"; val: string }
   | { type: "set_edit_zone"; zone: number }

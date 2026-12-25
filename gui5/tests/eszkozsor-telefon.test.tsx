@@ -110,7 +110,7 @@ describe("Eszközsorok telefonméretben: a valódi nézetek", () => {
   it("Hang nézet: a Görbe / 3D vízesés / Analóg váltó telefonon ikonos, a feliratok megmaradnak", async () => {
     await renderView("sound");
     const analogBtn = container.querySelector('[data-testid="btn-stage-analog"]');
-    expectIconsPhone(analogBtn?.parentElement ?? null, 3);
+    expectIconsPhone(analogBtn?.parentElement ?? null, 4);
     expect(analogBtn!.getAttribute("title")).toBe("Analóg");
   });
 

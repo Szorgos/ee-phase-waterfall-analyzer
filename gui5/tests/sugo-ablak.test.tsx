@@ -61,7 +61,7 @@ describe("Súgó ablak", () => {
     await click(item);
     expect(q("dialog-help")).not.toBeNull();
     expect(q("help-welcome")).not.toBeNull();
-    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(69);
+    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(70);
   });
 
   it("a nézetbeli hivatkozás feliratos, és egy kattintással a témához illő cikket nyitja", async () => {

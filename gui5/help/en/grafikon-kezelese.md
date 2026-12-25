@@ -22,7 +22,7 @@ When you want to set a band precisely, or see two profiles side by side.
 
 ## Steps
 1. Open the [Sound](ui:view.sound) page, choose the [Equalizer](ui:mod.eq) module, and at the top choose the
-   [Curve + live spectrum](ui:ui5.stageCurve) view.
+   [Curve + spectrum](ui:ui5.stageCurve) view.
 2. Click a point. From now on, the keys act on this band.
 3. If you get lost while zoomed in, open the [View](ui:eq.viewMenu) menu above the graph and press [Fit](ui:zoom.fit): the
    whole curve becomes visible.

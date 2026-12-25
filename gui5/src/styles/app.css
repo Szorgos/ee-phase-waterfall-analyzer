@@ -4192,3 +4192,55 @@ button.aq-res-step-btn:disabled {
   flex: 1 1 0;
   min-width: 0;
 }
+
+/* Látvány nézet: a tengelyek feliratai a mindig sötét vásznon, ezért rögzített a színük */
+.aq-vis-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aq-vis-labels > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  color: #a8a39a;
+  font-size: 12px;
+  white-space: nowrap;
+  will-change: transform;
+}
+.aq-vis-labels[data-fs] > span {
+  font-size: 15px;
+}
+
+/* Látvány nézet: színsáv, színválasztó gomb, keskeny helyen választólista */
+.aq-vis-swatch {
+  display: inline-block;
+  width: 34px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
+}
+
+.aq-vis-pal-btn {
+  gap: 8px;
+}
+
+.aq-range.aq-vis-range {
+  width: 100%;
+}
+
+.aq-vis-kind-select {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .aq-vis-kind-seg {
+    display: none;
+  }
+  .aq-vis-kind-select {
+    display: inline-block;
+  }
+}

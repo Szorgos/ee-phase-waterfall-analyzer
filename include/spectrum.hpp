@@ -41,8 +41,14 @@ public:
         bufL_.resize(n_);
         bufR_.resize(n_);
         bufLow_.resize(kLowFft);
+        bufLowL_.resize(kLowFft);
+        bufLowR_.resize(kLowFft);
         lowHistory_.assign(kLowFft, 0.0f);
+        lowHistoryL_.assign(kLowFft, 0.0f);
+        lowHistoryR_.assign(kLowFft, 0.0f);
         levels_.assign(bands_, 0.0f);
+        levelsL_.assign(bands_, 0.0f);
+        levelsR_.assign(bands_, 0.0f);
         phaseDeg_.assign(bands_, 0.0f);
         twiddle_ = twiddles(n_);
         lowTwiddle_ = twiddles(kLowFft);
@@ -92,9 +98,26 @@ public:
             s.a1 = -2.0 * cw / a0;
             s.a2 = (1.0 - alpha) / a0;
             s.z1 = s.z2 = 0.0;
+            lowpassL_[k] = s;
+            lowpassR_[k] = s;
         }
         decimCount_ = 0;
         std::fill(lowHistory_.begin(), lowHistory_.end(), 0.0f);
+        std::fill(lowHistoryL_.begin(), lowHistoryL_.end(), 0.0f);
+        std::fill(lowHistoryR_.begin(), lowHistoryR_.end(), 0.0f);
+    }
+
+    /**
+     * Külön bal/jobb spektrum be- vagy kikapcsolása. Kikapcsolva a csatornánkénti mélyszűrők sem futnak; bekapcsoláskor
+     * a közös mély előzményből indulnak, így az első képkockákon sem hiányzik a mély.
+     */
+    void setStereo(bool on) {
+        if (on && !stereo_) {
+            for (size_t k = 0; k < 4; ++k) lowpassL_[k] = lowpassR_[k] = lowpass_[k];
+            lowHistoryL_ = lowHistory_;
+            lowHistoryR_ = lowHistory_;
+        }
+        stereo_ = on;
     }
 
     /** Interleaved sztereó minták betolása a csúszó ablakba (a setSampleRate szerinti mintavételen). */
@@ -144,13 +167,26 @@ public:
 
 private:
     void pushEffective(const float* lr, size_t frames) {
-        // Mély elemzés: minden minta a szűrőn át, minden decim_. a decimált pufferbe
+        // Mély elemzés: minden minta a szűrőn át, minden decim_. a decimált pufferbe (közös és L/R)
         for (size_t i = 0; i < frames; ++i) {
-            double y = 0.5 * (static_cast<double>(lr[2 * i]) + static_cast<double>(lr[2 * i + 1]));
+            const double l = static_cast<double>(lr[2 * i]);
+            const double r = static_cast<double>(lr[2 * i + 1]);
+            double y = 0.5 * (l + r);
             for (Biquad& s : lowpass_) y = s.process(y);
+            double yL = 0.0, yR = 0.0;
+            if (stereo_) {
+                yL = l;
+                yR = r;
+                for (Biquad& s : lowpassL_) yL = s.process(yL);
+                for (Biquad& s : lowpassR_) yR = s.process(yR);
+            }
             if (++decimCount_ >= decim_) {
                 decimCount_ = 0;
                 lowHistory_[lowPos_] = static_cast<float>(y);
+                if (stereo_) {
+                    lowHistoryL_[lowPos_] = static_cast<float>(yL);
+                    lowHistoryR_[lowPos_] = static_cast<float>(yR);
+                }
                 lowPos_ = (lowPos_ + 1) % kLowFft;
             }
         }
@@ -193,8 +229,11 @@ public:
     /**
      * Spektrum kiszámítása az aktuális ablakra.
      * @param inSampleRate a jel (bemenet) mintavételi frekvenciája
+     * @param wantStereo külön bal/jobb spektrum (levels_l / levels_r) számítása; alapból kikapcsolva
      */
-    void compute(double inSampleRate) {
+    void compute(double inSampleRate, bool wantStereo = false) {
+        hasStereo_ = wantStereo;
+        setStereo(wantStereo);
         setSampleRate(inSampleRate);
         if (hiD_ > 1 && samplesSincePeak_ > 0) {   // a csúcs a legutóbbi számolás óta beérkezett összes mintából
             latchedPeak_ = pendingPeak_;
@@ -226,17 +265,24 @@ public:
 
         // Mély FFT: a decimált puffer időrendben, az egyenáramú összetevő nélkül (az ablakkal súlyozott átlagot
         // vonjuk le: így a 0. bin pontosan nulla, a sima átlag az ablakon belüli töredék periódustól függene)
-        double sum = 0.0, wsum = 0.0;
-        for (size_t i = 0; i < kLowFft; ++i) {
-            sum += static_cast<double>(lowWindow_[i]) * lowHistory_[(lowPos_ + i) % kLowFft];
-            wsum += lowWindow_[i];
+        auto computeLow = [&](const std::vector<float>& hist, std::vector<std::complex<float>>& buf) {
+            double sum = 0.0, wsum = 0.0;
+            for (size_t i = 0; i < kLowFft; ++i) {
+                sum += static_cast<double>(lowWindow_[i]) * hist[(lowPos_ + i) % kLowFft];
+                wsum += lowWindow_[i];
+            }
+            const double mean = sum / wsum;
+            for (size_t i = 0; i < kLowFft; ++i) {
+                const float v = static_cast<float>(hist[(lowPos_ + i) % kLowFft] - mean);
+                buf[i] = { v * lowWindow_[i], 0.0f };
+            }
+            fft(buf, lowTwiddle_);
+        };
+        computeLow(lowHistory_, bufLow_);
+        if (wantStereo) {
+            computeLow(lowHistoryL_, bufLowL_);
+            computeLow(lowHistoryR_, bufLowR_);
         }
-        const double mean = sum / wsum;
-        for (size_t i = 0; i < kLowFft; ++i) {
-            const float v = static_cast<float>(lowHistory_[(lowPos_ + i) % kLowFft] - mean);
-            bufLow_[i] = { v * lowWindow_[i], 0.0f };
-        }
-        fft(bufLow_, lowTwiddle_);
 
         // Hann ablak koherens erősítése 0.5 -> teljes kivezérlésű szinusz csúcsa n/4
         const double norm = 4.0 / static_cast<double>(n_);
@@ -248,12 +294,30 @@ public:
         const double nyquist = sampleRate * 0.5;
         const double pi = 3.14159265358979323846;
 
+        auto bandLevel = [&](const std::vector<std::complex<float>>& mainBuf,
+                             const std::vector<std::complex<float>>& lowBuf,
+                             double f0, double f1, double fc) -> float {
+            const double peak = bandPeak(mainBuf, f0 / binHz, f1 / binHz, 1.0, nullptr);
+            double db = 20.0 * std::log10(std::max(1e-12, peak * norm));
+            if (fc < kLowBlendHz) {
+                const double lowPeak = bandPeak(lowBuf, f0 / lowBinHz, f1 / lowBinHz, 0.0, nullptr);
+                const double lowDb = 20.0 * std::log10(std::max(1e-12, lowPeak * lowNorm));
+                const double w = std::clamp((kLowBlendHz - fc) / (kLowBlendHz - kLowOnlyHz), 0.0, 1.0);
+                db = w * std::min(lowDb, db) + (1.0 - w) * db;
+            }
+            return static_cast<float>(std::clamp((db - floorDb_) / (ceilDb_ - floorDb_), 0.0, 1.0));
+        };
+
         for (size_t b = 0; b < bands_; ++b) {
             const double f0 = bandEdgeHz(static_cast<double>(b));
             const double f1 = bandEdgeHz(static_cast<double>(b) + 1.0);
             if (f0 >= nyquist) {
                 levels_[b] = 0.0f;
                 phaseDeg_[b] = 0.0f;
+                if (wantStereo) {
+                    levelsL_[b] = 0.0f;
+                    levelsR_[b] = 0.0f;
+                }
                 continue;
             }
             std::complex<double> cross(0.0, 0.0);
@@ -271,11 +335,21 @@ public:
             }
             levels_[b] = static_cast<float>(std::clamp((db - floorDb_) / (ceilDb_ - floorDb_), 0.0, 1.0));
             phaseDeg_[b] = (std::abs(cross) > 1e-12) ? static_cast<float>(std::arg(cross) * 180.0 / pi) : 0.0f;
+            if (wantStereo) {
+                levelsL_[b] = bandLevel(bufL_, bufLowL_, f0, f1, fc);
+                levelsR_[b] = bandLevel(bufR_, bufLowR_, f0, f1, fc);
+            }
         }
     }
 
     /** Sávonkénti szint 0..1 (floorDb..ceilDb leképezés). */
     const std::vector<float>& levels() const { return levels_; }
+    /** Bal csatorna sávonkénti szintje 0..1 (csak wantStereo=true compute() után friss). */
+    const std::vector<float>& levelsL() const { return levelsL_; }
+    /** Jobb csatorna sávonkénti szintje 0..1 (csak wantStereo=true compute() után friss). */
+    const std::vector<float>& levelsR() const { return levelsR_; }
+    /** Igaz, ha a legutóbbi compute() számolta a külön bal/jobb spektrumot. */
+    bool hasStereo() const { return hasStereo_; }
     /** Sávonkénti L-R fáziskülönbség fokban (-180..180). */
     const std::vector<float>& phaseDegrees() const { return phaseDeg_; }
 
@@ -407,9 +481,10 @@ private:
     // csatornánkénti RMS: négyzetösszeg és mintaszám a legutóbbi compute() óta, és a legutóbb rögzített érték
     double sumSqL_ = 0.0, sumSqR_ = 0.0, rmsL_ = 0.0, rmsR_ = 0.0;
     size_t sqCount_ = 0;
-    Biquad lowpass_[4];
-    std::vector<float> history_, window_, lowWindow_, lowHistory_, levels_, phaseDeg_;
-    std::vector<std::complex<float>> bufM_, bufL_, bufR_, bufLow_, twiddle_, lowTwiddle_;
+    Biquad lowpass_[4], lowpassL_[4], lowpassR_[4];
+    bool hasStereo_ = false, stereo_ = false;
+    std::vector<float> history_, window_, lowWindow_, lowHistory_, lowHistoryL_, lowHistoryR_, levels_, levelsL_, levelsR_, phaseDeg_;
+    std::vector<std::complex<float>> bufM_, bufL_, bufR_, bufLow_, bufLowL_, bufLowR_, twiddle_, lowTwiddle_;
 };
 
 } // namespace ee_analyzer

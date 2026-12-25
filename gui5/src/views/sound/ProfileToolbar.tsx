@@ -12,6 +12,7 @@ import {
   Save,
   Search,
   Sliders,
+  Sparkles,
   Speaker,
   Trash2,
   Unlink,
@@ -465,6 +466,17 @@ export function ProfileToolbar() {
                 <>
                   <Gauge size={13} aria-hidden="true" />
                   <span>{t("analog.tab")}</span>
+                </>
+              ),
+            },
+            {
+              value: "visual",
+              testId: "btn-stage-visual",
+              title: t("vis.tab"),
+              label: (
+                <>
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>{t("vis.tab")}</span>
                 </>
               ),
             },

@@ -45,6 +45,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "stage.curve": "grafikon-kezelese",
   "stage.waterfall": "vizeses",
   "stage.analog": "analog-nezet",
+  "stage.visual": "latvany-nezet",
   "library.albums": "zenetar",
   "library.folders": "zenelejatszas",
   "library.lists": "listak-okos-listak",

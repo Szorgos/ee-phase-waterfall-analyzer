@@ -1,0 +1,963 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Popover } from "@base-ui/react/popover";
+import { ChevronDown, Maximize2, SlidersHorizontal } from "lucide-react";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
+import { FunnelRenderer } from "@/dsp/visual/funnelRenderer";
+import { VisualGlow } from "@/dsp/visual/glow";
+import { NoteDetector } from "@/dsp/visual/noteDetector";
+import { getPaletteDef, paletteGradientCss, VISUAL_PALETTES } from "@/dsp/visual/palettes";
+import { PEARL_LABELS, pearlLabelPoint, PearlsRenderer } from "@/dsp/visual/pearlsRenderer";
+import { PearlTubeRenderer } from "@/dsp/visual/pearltubeRenderer";
+import {
+  buildVisualRemapTable,
+  CalmBrightnessLimiter,
+  LevelReference,
+  peakTiltedLevel,
+  processSpectrumBand,
+  VIS_BINS,
+  VisualHistoryRing,
+  type VisualRemapTable,
+} from "@/dsp/visual/spectrumAdapter";
+import { TUBE_LABEL_HZ, tubeLabelPoint, TubeRenderer } from "@/dsp/visual/tubeRenderer";
+import { TunnelRenderer } from "@/dsp/visual/tunnelRenderer";
+import {
+  VISUAL_KINDS,
+  visualNeedsStereo,
+  type TunnelDirection,
+  type TunnelMotion,
+  type VisualKind,
+} from "@/dsp/visual/types";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import type { SpectrumMessage } from "@/ws/protocol";
+import { getLastSpectrum, setSpectrumStereoWanted, subscribeSpectrum } from "@/ws/session";
+import { StageFullscreen } from "./StageFullscreen";
+import { wfRenderPixelRatio } from "./WaterfallCanvas";
+
+const STEP_FPS = 30;
+const STEP_MS = 1000 / STEP_FPS;
+const FRAME_FULL_MS = 1000 / 60;
+const FRAME_ECO_MS = 1000 / 30;
+const HISTORY_CAPACITY = 420; // 14 másodperc 30 Hz-en (elég a 12 mp-es fordulathoz is)
+const IDLE_AFTER_MS = 12000;
+/** A látvány minden témában sötét alapon van, mint egy vetítővászon: a fény csak így látszik. */
+const DARK_STAGE_BG = "#0e0d0b";
+const DARK_STAGE_RGB = [14 / 255, 13 / 255, 11 / 255] as const;
+/** Ennyi lassú képkocka (30 ms fölötti átlag) után a ragyogás kikapcsol, a rajz marad. */
+const GLOW_SLOW_MS = 30;
+const GLOW_SLOW_FRAMES = 90;
+
+function speedTextKey(speed: number): string {
+  if (speed <= 0.75) return "vis.speed.slow";
+  if (speed >= 1.35) return "vis.speed.fast";
+  return "vis.speed.medium";
+}
+
+function readReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * „Látvány” nézet a Hangzás lapon: öt zenére mozgó 3D-s látvány (Időcső, Alagút, Tölcsér, Gyöngyök, Gyöngycső).
+ * - Kizárólag a helyi three.min.js-t használja (`loadLocalThree`).
+ * - A `subscribe stereo: 1` kérést kizárólag az Alagút és a Tölcsér látványnál tartja aktívan.
+ * - Üresjáratban, elrejtve vagy takart ablaknál megállítja a rajzolást; elhagyáskor elengedi a WebGL-környezetet.
+ */
+export function VisualStage() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const labelLayerRef = useRef<HTMLDivElement | null>(null);
+
+  const [webglAvailable, setWebglAvailable] = useState(true);
+  const [threeLoaded, setThreeLoaded] = useState(Boolean(typeof window !== "undefined" && window.THREE));
+  const [fullscreen, setFullscreen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(readReducedMotion);
+
+  const fullscreenRef = useRef(false);
+  fullscreenRef.current = fullscreen;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  const lang = useAppStore((s) => s.lang);
+  const occluded = useAppStore((s) => s.occluded);
+  const wsConnected = useAppStore((s) => s.connectionPhase === "connected");
+
+  const hasEngineState = useDspStore((s) => s.hasEngineState);
+  const caps = useDspStore((s) => s.caps);
+  const wfLevel = useDspStore((s) => s.wfLevel);
+  const visual = useDspStore((s) => s.visual);
+  const setVisualActive = useDspStore((s) => s.setVisualActive);
+  const setVisualPalette = useDspStore((s) => s.setVisualPalette);
+  const setVisualOption = useDspStore((s) => s.setVisualOption);
+
+  const t = useCallback((key: string, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
+
+  const active = visual.active;
+  const activePalette = visual.palettes[active];
+  const needsStereo = visualNeedsStereo(active);
+  const engineHasStereo = caps.includes("spectrum_stereo");
+  const showMonoFallback = needsStereo && wsConnected && hasEngineState && !engineHasStereo;
+
+  // Sztereó spektrum kérése csak az Alagút és Tölcsér látványnál, elhagyáskor azonnal megszűnik
+  useEffect(() => {
+    setSpectrumStereoWanted(needsStereo);
+    return () => setSpectrumStereoWanted(false);
+  }, [needsStereo]);
+
+  // Rendszer „csökkentett mozgás” figyelése
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setReducedMotion(mq.matches);
+    onChange();
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  // Teljes képernyőre váltáskor az előzmény és a gyöngyök megmaradnak
+  const preservedRef = useRef<{
+    history: VisualHistoryRing;
+    notes: NoteDetector;
+    lastRawSpec: SpectrumMessage | null;
+    liveTime: number;
+    lastSignal: number;
+    simTimeSec: number;
+  } | null>(null);
+
+  useEffect(
+    () => () => {
+      preservedRef.current = null;
+    },
+    []
+  );
+
+  const openFullscreen = useCallback(() => {
+    setFullscreen(true);
+  }, []);
+
+  const closeFullscreen = useCallback(() => {
+    setFullscreen(false);
+    fsBtnRef.current?.focus();
+  }, []);
+
+  // F11 és natív teljes képernyő belépés
+  useEffect(() => {
+    if (fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        openFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("aether-fullscreen-enter", openFullscreen);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("aether-fullscreen-enter", openFullscreen);
+    };
+  }, [fullscreen, openFullscreen]);
+
+  // Helyi Three.js betöltése
+  useEffect(() => {
+    let alive = true;
+    if (window.THREE) {
+      setThreeLoaded(true);
+      return;
+    }
+    loadLocalThree().then((T) => {
+      if (!alive) return;
+      if (T) setThreeLoaded(true);
+      else setWebglAvailable(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const engineRef = useRef<{
+    syncConfig: () => void;
+    wake: (ms?: number) => void;
+  } | null>(null);
+
+  // Fő Three.js életciklus
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const THREE: ThreeRuntime | null = window.THREE ?? null;
+    let renderer: any = null;
+    let scene: any = null;
+    let camera: any = null;
+
+    let glow: VisualGlow | null = null;
+
+    if (THREE) {
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+        scene = new THREE.Scene();
+        glow = VisualGlow.create(THREE, renderer, DARK_STAGE_RGB);
+        // Összeadódó fénynél a háttér fekete, az alapszínt a végső árnyaló adja hozzá
+        scene.background = new THREE.Color(glow ? "#000000" : DARK_STAGE_BG);
+        const w0 = Math.max(1, canvas.clientWidth || 640);
+        const h0 = Math.max(1, canvas.clientHeight || 360);
+        camera = new THREE.PerspectiveCamera(42, w0 / h0, 0.1, 200);
+        renderer.setSize(w0, h0, false);
+
+        // Fények a 3D gyöngyök árnyalásához (látványterv golyo() irányvektora)
+        const T = THREE as any;
+        if (T.AmbientLight) scene.add(new T.AmbientLight(0xffffff, glow ? 0.16 : 0.78));
+        if (T.DirectionalLight) {
+          const dir = new T.DirectionalLight(0xffffff, glow ? 1.0 : 1.15);
+          dir.position.set(-0.45, 0.62, 0.64);
+          scene.add(dir);
+        }
+        setWebglAvailable(true);
+      } catch {
+        renderer = null;
+        setWebglAvailable(false);
+      }
+    } else if (threeLoaded) {
+      setWebglAvailable(false);
+    }
+
+    if (!THREE || !renderer || !scene || !camera) {
+      return;
+    }
+
+    // Látványonként egy rajzoló (egyszerre csak az aktív látható)
+    const tube = new TubeRenderer(THREE);
+    const tunnel = new TunnelRenderer(THREE);
+    const funnel = new FunnelRenderer(THREE);
+    const pearls = new PearlsRenderer(THREE);
+    const pearltube = new PearlTubeRenderer(THREE);
+
+    const groups: Record<VisualKind, any> = {
+      tube: tube.group,
+      tunnel: tunnel.group,
+      funnel: funnel.group,
+      pearls: pearls.group,
+      pearltube: pearltube.group,
+    };
+    for (const k of VISUAL_KINDS) {
+      groups[k].visible = false;
+      scene.add(groups[k]);
+    }
+
+    const saved = preservedRef.current;
+    const history = saved?.history ?? new VisualHistoryRing(HISTORY_CAPACITY, VIS_BINS);
+    const notes = saved?.notes ?? new NoteDetector();
+    const calm = new CalmBrightnessLimiter();
+    const levelRef = new LevelReference();
+    const labelPos = new Float32Array(3);
+    let glowSlow = false;
+    let slowSumMs = 0;
+    let slowFrames = 0;
+
+    // Előre foglalt munkapufferek (zéró képkockánkénti allokáció)
+    let remap: VisualRemapTable | null = null;
+    const scratch = new Float32Array(VIS_BINS);
+    const smMono = new Float32Array(VIS_BINS);
+    const smLeft = new Float32Array(VIS_BINS);
+    const smRight = new Float32Array(VIS_BINS);
+    const outMono = new Float32Array(VIS_BINS);
+    const outLeft = new Float32Array(VIS_BINS);
+    const outRight = new Float32Array(VIS_BINS);
+    const rawForNotes = new Float32Array(VIS_BINS);
+    const zeroSlice = new Float32Array(VIS_BINS);
+
+    let lastRawSpec: SpectrumMessage | null = saved?.lastRawSpec ?? null;
+    let liveTime = saved?.liveTime ?? 0;
+    let lastSignal = saved?.lastSignal ?? 0;
+    let simTimeSec = saved?.simTimeSec ?? 0;
+    let lastDraw = 0;
+    let lastStep = 0;
+    let wakeUntil = performance.now() + 1400;
+    let rafId: number | null = null;
+    let lastKindCam: VisualKind | null = null;
+    const perf = { kind: "tube" as VisualKind, frames: 0, sumMs: 0, avgMs: 0, lastMs: 0, hdr: Boolean(glow), glow: false };
+    (window as any).__aqVisualPerf = perf;
+
+    const applyCamera = (kind: VisualKind, force = false) => {
+      const w = Math.max(1, canvas.clientWidth || 640);
+      const h = Math.max(1, canvas.clientHeight || 360);
+      const aspect = w / h;
+      if (!force && lastKindCam === kind && Math.abs(camera.aspect - aspect) < 1e-4) return;
+      lastKindCam = kind;
+      if (kind === "tube") {
+        camera.fov = 38;
+        camera.position.set(0, 0, 7.2);
+        camera.lookAt(0, 0, 0);
+      } else if (kind === "pearltube") {
+        camera.fov = 46;
+        camera.position.set(0, 0, 7.2);
+        camera.lookAt(0, 0, 0);
+      } else if (kind === "tunnel") {
+        camera.fov = 60;
+        camera.position.set(0, 0, 0);
+        camera.lookAt(0, 0, -5);
+      } else if (kind === "funnel") {
+        camera.fov = 48;
+        camera.position.set(0, 0, 7.4);
+        camera.lookAt(0, 0, 0);
+      } else {
+        camera.fov = 50;
+        camera.position.set(0, 0, 7.0);
+        camera.lookAt(0, 0, 0);
+      }
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+    };
+
+    const resizeRenderer = () => {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (w > 0 && h > 0) {
+        const lvl = useDspStore.getState().wfLevel;
+        const dpr = wfRenderPixelRatio(w, h, window.devicePixelRatio || 1, lvl);
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(w, h, false);
+        applyCamera(useDspStore.getState().visual.active, true);
+      }
+    };
+
+    const canAnimate = () => {
+      if (document.hidden || useAppStore.getState().occluded) return false;
+      return true;
+    };
+
+    const isAsleep = (now: number) => {
+      const fresh = Boolean(lastRawSpec?.levels?.length && now - liveTime < 500);
+      if (fresh) {
+        lastSignal = now;
+        return false;
+      }
+      if (now < wakeUntil) return false;
+      return !history.hasEnergy() && notes.aliveCount() === 0 && now - lastSignal > IDLE_AFTER_MS;
+    };
+
+    const stepSimulation = (now: number, fresh: boolean) => {
+      if (!lastStep) lastStep = now - STEP_MS;
+      let steps = Math.floor((now - lastStep) / STEP_MS);
+      if (steps <= 0) return;
+      if (steps > 4) {
+        steps = 4;
+        lastStep = now;
+      } else {
+        lastStep += steps * STEP_MS;
+      }
+
+      const raw = fresh ? lastRawSpec : null;
+      const srcM = raw?.levels && raw.levels.length > 0 ? raw.levels : null;
+      const hasStereoArrays = Boolean(
+        srcM &&
+          Array.isArray(raw?.levels_l) &&
+          raw!.levels_l!.length === srcM.length &&
+          Array.isArray(raw?.levels_r) &&
+          raw!.levels_r!.length === srcM.length
+      );
+
+      for (let st = 0; st < steps; st++) {
+        simTimeSec += 1 / STEP_FPS;
+        if (srcM) {
+          remap = buildVisualRemapTable(srcM.length, raw?.f0, remap);
+          let peak = peakTiltedLevel(srcM, remap);
+          if (hasStereoArrays) {
+            peak = Math.max(peak, peakTiltedLevel(raw!.levels_l!, remap), peakTiltedLevel(raw!.levels_r!, remap));
+          }
+          const ref = levelRef.step(peak, 1 / STEP_FPS);
+          processSpectrumBand(srcM, remap, scratch, smMono, outMono, 0.84, ref);
+          if (hasStereoArrays) {
+            processSpectrumBand(raw!.levels_l!, remap, scratch, smLeft, outLeft, 0.84, ref);
+            processSpectrumBand(raw!.levels_r!, remap, scratch, smRight, outRight, 0.84, ref);
+          } else {
+            outLeft.set(outMono);
+            outRight.set(outMono);
+          }
+          // Nyers 0..1 sávok a hangfelismeréshez (7 dB növekedéshez)
+          const { i0, i1, w1 } = remap;
+          for (let b = 0; b < VIS_BINS; b++) {
+            const a = srcM[i0[b]!] ?? 0;
+            const c = srcM[i1[b]!] ?? 0;
+            rawForNotes[b] = a + (c - a) * w1[b]!;
+          }
+          history.push(outMono, outLeft, outRight);
+          notes.update(rawForNotes, outMono, simTimeSec, 11.5);
+        } else {
+          // Csend / kapcsolat nélkül: lágy lecsengés az üres alapra (soha nem rajzol kitalált zenét)
+          for (let b = 0; b < VIS_BINS; b++) {
+            smMono[b] = smMono[b]! * 0.82;
+            smLeft[b] = smLeft[b]! * 0.82;
+            smRight[b] = smRight[b]! * 0.82;
+            outMono[b] = smMono[b]! < 0.001 ? 0 : smMono[b]!;
+            outLeft[b] = smLeft[b]! < 0.001 ? 0 : smLeft[b]!;
+            outRight[b] = smRight[b]! < 0.001 ? 0 : smRight[b]!;
+          }
+          history.push(outMono, outLeft, outRight);
+          notes.update(zeroSlice, outMono, simTimeSec, 11.5);
+        }
+      }
+    };
+
+    const drawFrame = (now: number) => {
+      const t0 = performance.now();
+      const dsp = useDspStore.getState();
+      const vis = dsp.visual;
+      const kind = vis.active;
+      const pal = vis.palettes[kind];
+      const hdr = Boolean(glow);
+      const rm = reducedMotionRef.current;
+
+      const fresh = Boolean(lastRawSpec?.levels?.length && now - liveTime < 500);
+      stepSimulation(now, fresh);
+
+      for (const k of VISUAL_KINDS) groups[k].visible = k === kind;
+      applyCamera(kind, false);
+
+      // Nyugalom (villogásgátlás): a globális fényerő-szorzó lassan, simítottan követi az átlagos szintet
+      const dtSec = lastDraw > 0 ? Math.min(0.1, (now - lastDraw) / 1000) : 1 / 60;
+      const avgPulse = history.bassPulse();
+      const calmGain = calm.step(0.92 + 0.16 * avgPulse, dtSec);
+
+      if (kind === "tube") {
+        tube.update({
+          history,
+          palette: pal,
+          timeSec: simTimeSec,
+          turnSec: vis.tubeTurnSec,
+          dimFactor: 1.0,
+          calmGain,
+          reducedMotion: rm,
+          hdr,
+          stepsPerSec: STEP_FPS,
+        });
+      } else if (kind === "tunnel") {
+        tunnel.update({
+          history,
+          palette: pal,
+          timeSec: simTimeSec,
+          direction: vis.tunnelDirection,
+          motion: vis.tunnelMotion,
+          speed: vis.tunnelSpeed,
+          calmGain,
+          reducedMotion: rm,
+          hdr,
+        });
+      } else if (kind === "funnel") {
+        funnel.update({
+          history,
+          palette: pal,
+          timeSec: simTimeSec,
+          speed: vis.funnelSpeed,
+          calmGain,
+          reducedMotion: rm,
+          hdr,
+        });
+      } else if (kind === "pearls") {
+        pearls.update({
+          pearls: notes.pearls,
+          palette: pal,
+          timeSec: simTimeSec,
+          speed: vis.pearlsSpeed,
+          calmGain,
+          reducedMotion: rm,
+          hdr,
+        });
+      } else {
+        pearltube.update({
+          history,
+          pearls: notes.pearls,
+          palette: pal,
+          timeSec: simTimeSec,
+          turnSec: vis.pearltubeTurnSec,
+          calmGain,
+          reducedMotion: rm,
+          hdr,
+          stepsPerSec: STEP_FPS,
+        });
+      }
+
+      perf.glow = hdr && dsp.wfLevel > 1 && !glowSlow;
+      if (glow) glow.render(scene, camera, perf.glow);
+      else renderer.render(scene, camera);
+      placeLabels(kind, vis.pearlsSpeed, rm);
+      perf.kind = kind;
+      perf.lastMs = performance.now() - t0;
+      perf.sumMs += perf.lastMs;
+      perf.frames++;
+      perf.avgMs = perf.sumMs / perf.frames;
+    };
+
+    // Tengelyfeliratok: a rajzzal együtt mozgó HTML-szövegek (így élesek, és a nyelvet is követik)
+    const placeLabels = (kind: VisualKind, pearlsSpeed: number, rm: boolean) => {
+      const layer = labelLayerRef.current;
+      if (!layer) return;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const tan = Math.tan((camera.fov * Math.PI) / 360);
+      for (let i = 0; i < layer.children.length; i++) {
+        const el = layer.children[i] as HTMLElement;
+        if (kind === "pearls" && i < PEARL_LABELS.length) pearlLabelPoint(PEARL_LABELS[i]!, simTimeSec, pearlsSpeed, rm, labelPos);
+        else if (kind !== "pearls" && i < TUBE_LABEL_HZ.length) tubeLabelPoint(TUBE_LABEL_HZ[i]!, simTimeSec, rm, labelPos);
+        else continue;
+        const d = camera.position.z - labelPos[2]!;
+        const x = (0.5 + labelPos[0]! / (2 * d * tan * camera.aspect)) * w;
+        const y = (0.5 - labelPos[1]! / (2 * d * tan)) * h + 10;
+        const inside = d > 0.5 && x > 24 && x < w - 24 && y > 12 && y < h - 12;
+        el.style.opacity = inside ? "1" : "0";
+        el.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    const tick = (now: number) => {
+      rafId = null;
+      if (!canAnimate()) return;
+      if (isAsleep(now)) return;
+
+      const lvl = useDspStore.getState().wfLevel;
+      const baseInterval = reducedMotionRef.current || lvl <= 2 ? FRAME_ECO_MS : FRAME_FULL_MS;
+      const interval = document.hasFocus() ? baseInterval : Math.max(baseInterval, FRAME_ECO_MS);
+
+      if (!lastDraw || now - lastDraw >= interval - 2) {
+        // Lassú gépen a ragyogás kikapcsol; csak teljes sebességű, előtérben futó rajzolásnál mérünk
+        if (glow && !glowSlow && lastDraw && interval === FRAME_FULL_MS && now - lastDraw < 250) {
+          slowSumMs += now - lastDraw;
+          if (++slowFrames >= GLOW_SLOW_FRAMES) {
+            glowSlow = slowSumMs / slowFrames > GLOW_SLOW_MS;
+            slowSumMs = 0;
+            slowFrames = 0;
+          }
+        }
+        drawFrame(now);
+        lastDraw = now;
+      }
+
+      if (canAnimate() && !isAsleep(performance.now())) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const wake = (ms = 1200) => {
+      wakeUntil = Math.max(wakeUntil, performance.now() + ms);
+      if (rafId === null && canAnimate()) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const syncConfig = () => {
+      perf.sumMs = 0;
+      perf.frames = 0;
+      slowSumMs = 0;
+      slowFrames = 0;
+      resizeRenderer();
+      lastDraw = 0;
+      wake(1400);
+    };
+
+    engineRef.current = { syncConfig, wake };
+    resizeRenderer();
+
+    const ingestSpec = (m: SpectrumMessage) => {
+      if (Array.isArray(m.levels) && m.levels.length > 0) {
+        lastRawSpec = m;
+        liveTime = performance.now();
+        lastSignal = liveTime;
+        wake(600);
+      }
+    };
+    const last = getLastSpectrum() ?? saved?.lastRawSpec ?? null;
+    if (last) ingestSpec(last);
+    const unsubSpec = subscribeSpectrum(ingestSpec);
+
+    const onVis = () => {
+      if (document.hidden) {
+        stopLoop();
+        lastDraw = 0;
+        lastStep = 0;
+      } else {
+        resizeRenderer();
+        wake(1200);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            resizeRenderer();
+            wake(800);
+          })
+        : null;
+    ro?.observe(canvas);
+
+    const mountedFullscreen = fullscreen;
+    wake(1400);
+
+    return () => {
+      preservedRef.current = {
+        history,
+        notes,
+        lastRawSpec,
+        liveTime,
+        lastSignal,
+        simTimeSec,
+      };
+      stopLoop();
+      unsubSpec();
+      document.removeEventListener("visibilitychange", onVis);
+      ro?.disconnect();
+      tube.dispose();
+      tunnel.dispose();
+      funnel.dispose();
+      pearls.dispose();
+      pearltube.dispose();
+      glow?.dispose();
+      renderer.dispose?.();
+      if (!canvas.isConnected || fullscreenRef.current !== mountedFullscreen) {
+        renderer.forceContextLoss?.();
+      }
+      engineRef.current = null;
+    };
+  }, [threeLoaded, fullscreen]);
+
+  // Konfiguráció- vagy látványváltáskor frissítés
+  useEffect(() => {
+    engineRef.current?.syncConfig();
+  }, [visual, occluded, wfLevel, wsConnected, reducedMotion]);
+
+  // Tengelyfeliratok: a helyüket a rajzoló állítja képkockánként
+  const labels =
+    active === "pearls"
+      ? PEARL_LABELS.map((l) => t(l.key))
+      : active === "tube" || active === "pearltube"
+        ? TUBE_LABEL_HZ.map((hz) => (hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`))
+        : [];
+  const labelLayer = (
+    <div ref={labelLayerRef} className="aq-vis-labels" data-fs={fullscreen ? "" : undefined} aria-hidden="true" data-testid="visual-labels">
+      {labels.map((text) => (
+        <span key={text}>{text}</span>
+      ))}
+    </div>
+  );
+
+  const kindOptions = VISUAL_KINDS.map((k) => ({
+    value: k,
+    label: t(`vis.kind.${k}`),
+    testId: `btn-vis-kind-${k}`,
+  }));
+
+  return (
+    <div
+      className="flex flex-col gap-2 h-full min-h-0"
+      data-testid="visual-stage"
+      data-visual-kind={active}
+      data-visual-palette={activePalette}
+      data-reduced-motion={reducedMotion ? "true" : "false"}
+    >
+      {/* Eszköztár: öt látvány szegmensben (keskenyen választólista), színválasztó, Beállítások, Teljes képernyő */}
+      <div className="flex items-center gap-2 flex-wrap aq-vis-toolbar">
+        <SegmentedControl
+          className="aq-vis-kind-seg"
+          ariaLabel={t("vis.tab")}
+          value={active}
+          onChange={setVisualActive}
+          options={kindOptions}
+        />
+
+        <select
+          className="aq-select aq-vis-kind-select"
+          value={active}
+          onChange={(e) => setVisualActive(e.target.value as VisualKind)}
+          aria-label={t("vis.tab")}
+          data-testid="select-vis-kind"
+        >
+          {VISUAL_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {t(`vis.kind.${k}`)}
+            </option>
+          ))}
+        </select>
+
+        {/* Színválasztó (hat színvilág, kis színsávval) */}
+        <Popover.Root open={paletteOpen} onOpenChange={setPaletteOpen}>
+          <Popover.Trigger
+            className="aq-btn aq-vis-pal-btn"
+            aria-label={t("vis.palette")}
+            title={t("vis.palette")}
+            data-testid="btn-vis-palette"
+          >
+            <span
+              className="aq-vis-swatch"
+              style={{ background: paletteGradientCss(activePalette) }}
+              aria-hidden="true"
+            />
+            <span>{t(getPaletteDef(activePalette).labelKey)}</span>
+            <ChevronDown size={13} aria-hidden="true" className="opacity-70" />
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="start">
+              <Popover.Popup className="aq-popover-panel p-1.5 min-w-[190px] flex flex-col gap-0.5">
+                {VISUAL_PALETTES.map((pal) => (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    className="aq-btn aq-btn-ghost justify-start w-full"
+                    aria-pressed={pal.id === activePalette}
+                    onClick={() => {
+                      setVisualPalette(active, pal.id);
+                      setPaletteOpen(false);
+                    }}
+                    data-testid={`btn-vis-pal-${pal.id}`}
+                  >
+                    <span
+                      className="aq-vis-swatch"
+                      style={{ background: paletteGradientCss(pal.id) }}
+                      aria-hidden="true"
+                    />
+                    <span>{t(pal.labelKey)}</span>
+                  </button>
+                ))}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+
+        {/* Látványonkénti beállítások Popover */}
+        <Popover.Root>
+          <Popover.Trigger className="aq-btn aq-btn-ghost" data-testid="btn-vis-settings">
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            <span>{t("nav.settings")}</span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="start">
+              <Popover.Popup
+                className="aq-popover-panel p-3.5 flex flex-col gap-3 min-w-[275px] max-w-[310px]"
+                data-testid="vis-settings-popup"
+              >
+                <div className="text-[13px] font-semibold text-ink">
+                  {t(`vis.settings.${active}`)}
+                </div>
+
+                {active === "tunnel" && (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[12px] text-ink-muted">{t("vis.tunnel.dir")}</span>
+                      <SegmentedControl
+                        className="aq-seg-full"
+                        ariaLabel={t("vis.tunnel.dir")}
+                        value={visual.tunnelDirection}
+                        onChange={(v) => setVisualOption({ tunnelDirection: v as TunnelDirection })}
+                        options={[
+                          { value: "toward", label: t("vis.tunnel.toward"), testId: "btn-vis-dir-toward" },
+                          { value: "away", label: t("vis.tunnel.away"), testId: "btn-vis-dir-away" },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[12px] text-ink-muted">{t("vis.tunnel.motion")}</span>
+                      <SegmentedControl
+                        className="aq-seg-full"
+                        ariaLabel={t("vis.tunnel.motion")}
+                        value={visual.tunnelMotion}
+                        onChange={(v) => setVisualOption({ tunnelMotion: v as TunnelMotion })}
+                        options={[
+                          { value: "calm", label: t("vis.tunnel.calm"), testId: "btn-vis-motion-calm" },
+                          { value: "lively", label: t("vis.tunnel.lively"), testId: "btn-vis-motion-lively" },
+                        ]}
+                      />
+                      <p className="m-0 text-[11px] leading-snug text-ink-muted">
+                        {t("vis.tunnel.calmNote")}
+                      </p>
+                    </div>
+
+                    <label className="flex flex-col gap-1.5 text-[12px] text-ink-muted">
+                      <span className="flex items-center justify-between gap-2">
+                        <span>{t("vis.speed")}</span>
+                        <span className="text-accent-text font-medium">
+                          {t(speedTextKey(visual.tunnelSpeed))}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.0}
+                        step={0.1}
+                        value={visual.tunnelSpeed}
+                        onChange={(e) => setVisualOption({ tunnelSpeed: Number(e.target.value) })}
+                        className="aq-range aq-vis-range"
+                        data-testid="slider-vis-tunnel-speed"
+                      />
+                    </label>
+                  </>
+                )}
+
+                {(active === "tube" || active === "pearltube") && (
+                  <label className="flex flex-col gap-1.5 text-[12px] text-ink-muted">
+                    <span className="flex items-center justify-between gap-2">
+                      <span>{t("vis.turnSec")}</span>
+                      <span className="font-mono tabular-nums text-accent-text font-medium">
+                        {t("vis.turnSecVal", {
+                          n: active === "tube" ? visual.tubeTurnSec : visual.pearltubeTurnSec,
+                        })}
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={4}
+                      max={12}
+                      step={1}
+                      value={active === "tube" ? visual.tubeTurnSec : visual.pearltubeTurnSec}
+                      onChange={(e) =>
+                        active === "tube"
+                          ? setVisualOption({ tubeTurnSec: Number(e.target.value) })
+                          : setVisualOption({ pearltubeTurnSec: Number(e.target.value) })
+                      }
+                      className="aq-range aq-vis-range"
+                      data-testid="slider-vis-turn-sec"
+                    />
+                  </label>
+                )}
+
+                {(active === "funnel" || active === "pearls") && (
+                  <label className="flex flex-col gap-1.5 text-[12px] text-ink-muted">
+                    <span className="flex items-center justify-between gap-2">
+                      <span>{t("vis.speed")}</span>
+                      <span className="text-accent-text font-medium">
+                        {t(speedTextKey(active === "funnel" ? visual.funnelSpeed : visual.pearlsSpeed))}
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.0}
+                      step={0.1}
+                      value={active === "funnel" ? visual.funnelSpeed : visual.pearlsSpeed}
+                      onChange={(e) =>
+                        active === "funnel"
+                          ? setVisualOption({ funnelSpeed: Number(e.target.value) })
+                          : setVisualOption({ pearlsSpeed: Number(e.target.value) })
+                      }
+                      className="aq-range aq-vis-range"
+                      data-testid="slider-vis-speed"
+                    />
+                  </label>
+                )}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+
+        {/* Jobb oldal: Teljes képernyő */}
+        <div className="ms-auto flex items-center gap-2">
+          <button
+            ref={fsBtnRef}
+            type="button"
+            className="aq-analog-fs-btn"
+            title={t("analog.fullscreen.enterTitle")}
+            onClick={openFullscreen}
+            data-testid="btn-vis-fullscreen"
+          >
+            <Maximize2 size={13} aria-hidden="true" />
+            <span>{t("analog.fullscreen.enter")}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 3D vászonkonténer */}
+      {fullscreen ? (
+        <div
+          dir="ltr"
+          className="relative flex-1 min-h-[160px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
+          data-testid="visual-inline-placeholder"
+        />
+      ) : (
+        <div
+          dir="ltr"
+          className="relative flex-1 min-h-[160px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
+          style={{ background: DARK_STAGE_BG }}
+          onDoubleClick={openFullscreen}
+          data-testid="visual-canvas-host"
+        >
+          {!webglAvailable && (
+            <div
+              className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-ink-muted"
+              data-testid="visual-no-webgl"
+            >
+              {t("vis.noWebgl")}
+            </div>
+          )}
+
+          <canvas
+            key="vis-inline"
+            ref={canvasRef}
+            className={`block w-full h-full ${webglAvailable ? "" : "hidden"}`}
+            data-testid="visual-canvas"
+          />
+          {webglAvailable && labelLayer}
+
+          {showMonoFallback && (
+            <div
+              className="pointer-events-none absolute left-3 bottom-3 rounded-[var(--r-ctl)] border border-border bg-surface-1/90 px-2.5 py-1 text-[11px] text-ink-muted"
+              data-testid="visual-mono-fallback"
+            >
+              {t("vis.monoFallback")}
+            </div>
+          )}
+        </div>
+      )}
+
+      {fullscreen && (
+        <StageFullscreen
+          dialogLabel={t("vis.fullscreen.dialogLabel")}
+          dialogTestId="visual-fullscreen"
+          dialogClassName="aq-wf-fs"
+          barTestIdPrefix="vis-fs"
+          exitBtnTestId="btn-vis-fs-exit"
+          t={t}
+          onClose={closeFullscreen}
+        >
+          {({ exit }) => (
+            <div
+              dir="ltr"
+              className="aq-wf-fs-stage"
+              style={{ background: DARK_STAGE_BG }}
+              onDoubleClick={exit}
+              data-testid="visual-fs-stage"
+            >
+              <canvas
+                key="vis-fs"
+                ref={canvasRef}
+                className={`block w-full h-full ${webglAvailable ? "" : "hidden"}`}
+                data-testid="visual-canvas"
+              />
+              {webglAvailable && labelLayer}
+              {showMonoFallback && (
+                <div
+                  className="pointer-events-none absolute left-4 bottom-20 rounded-[var(--r-ctl)] border border-border bg-surface-1/90 px-2.5 py-1 text-[11px] text-ink-muted"
+                  data-testid="visual-mono-fallback"
+                >
+                  {t("vis.monoFallback")}
+                </div>
+              )}
+            </div>
+          )}
+        </StageFullscreen>
+      )}
+    </div>
+  );
+}

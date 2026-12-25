@@ -5,7 +5,8 @@
   "btn-toolbar-import": {"fajta":"gomb","uzenet":null},
   "btn-stage-curve": {"fajta":"valaszto","uzenet":null},
   "btn-stage-waterfall": {"fajta":"valaszto","uzenet":null},
-  "btn-stage-analog": {"fajta":"valaszto","uzenet":null}
+  "btn-stage-analog": {"fajta":"valaszto","uzenet":null},
+  "btn-stage-visual": {"fajta":"valaszto","uzenet":null}
  },
  "Eszköztár – nem az aktív profil szól": {
   "select-preset": {"fajta":"lista","uzenet":null},

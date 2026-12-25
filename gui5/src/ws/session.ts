@@ -33,11 +33,23 @@ let cleanupMedia: (() => void) | null = null;
 let cleanupEqResponseSub: (() => void) | null = null;
 
 let cleanupSpectrumGate: (() => void) | null = null;
+let activeSpectrumGate: SpectrumGate | null = null;
+let wantedStereoSpectrum = false;
 
 function publishSpectrum(msg: SpectrumMessage): void {
   lastSpectrumMsg = msg;
   for (const listener of spectrumListeners) {
     listener(msg);
+  }
+}
+
+/** Külön bal/jobb spektrum kérése vagy lemondása (Alagút és Tölcsér látványnál). */
+export function setSpectrumStereoWanted(want: boolean): void {
+  wantedStereoSpectrum = want;
+  if (activeSpectrumGate) {
+    activeSpectrumGate.setStereo(want);
+  } else if (wsClient) {
+    sendEngineMessage({ type: "subscribe", spectrum: 1, fps: 60, stereo: want ? 1 : 0 });
   }
 }
 
@@ -50,6 +62,8 @@ function startSpectrumGate(): SpectrumGate {
       if (lastSpectrumMsg) publishSpectrum(silentSpectrum(lastSpectrumMsg));
     },
   });
+  activeSpectrumGate = gate;
+  if (wantedStereoSpectrum) gate.setStereo(true);
   const onVisibility = () => gate.update();
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
   const unsubApp = useAppStore.subscribe((s, prev) => {
@@ -59,6 +73,7 @@ function startSpectrumGate(): SpectrumGate {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     unsubApp();
     gate.dispose();
+    if (activeSpectrumGate === gate) activeSpectrumGate = null;
   };
   return gate;
 }

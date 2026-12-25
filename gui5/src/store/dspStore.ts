@@ -127,11 +127,18 @@ import {
   type AnalogStyle,
   type AnalogStyleMap,
 } from "@/analog/analogSettings";
+import {
+  loadVisualSettings,
+  saveVisualSettings,
+  type VisualKind,
+  type VisualPaletteId,
+  type VisualSettings,
+} from "@/dsp/visual/types";
 import type { VuRefDbfs } from "@/analog/analogMath";
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
-export type StageMode = "curve" | "waterfall" | "analog";
+export type StageMode = "curve" | "waterfall" | "analog" | "visual";
 export type WfCameraView = "iso" | "side" | "top";
 
 export const EQ_BAND_PALETTE = [
@@ -595,6 +602,8 @@ export interface DspState {
   analogStyles: AnalogStyleMap;
   /** VU-referencia: 0 VU = ennyi dBFS RMS (csak felületi beállítás, a böngésző tárában) */
   vuRef: VuRefDbfs;
+  // Látvány fül (mentett): aktív látvány, látványonkénti színvilág és beállítások
+  visual: VisualSettings;
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
@@ -648,6 +657,9 @@ export interface DspState {
   setAnalogMachine: (machine: AnalogMachine) => void;
   setAnalogStyle: (machine: AnalogMachine, style: AnalogStyle) => void;
   setVuRef: (ref: VuRefDbfs) => void;
+  setVisualActive: (kind: VisualKind) => void;
+  setVisualPalette: (kind: VisualKind, palette: VisualPaletteId) => void;
+  setVisualOption: (patch: Partial<Omit<VisualSettings, "active" | "palettes">>) => void;
 
   // DSP parancsok (WS küldéssel)
   setModuleEnabled: (mod: ChainModuleId, enabled: boolean) => void;
@@ -1448,6 +1460,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   analogMachine: loadAnalogMachine(),
   analogStyles: loadAnalogStyles(),
   vuRef: loadVuRef(),
+  visual: loadVisualSettings(),
 
   ingestServerMessage: (msg) => {
     if (msg.type === "state") {
@@ -2037,6 +2050,25 @@ export const useDspStore = create<DspState>((set, get) => ({
   setVuRef: (ref) => {
     saveVuRef(ref);
     set({ vuRef: ref });
+  },
+  setVisualActive: (kind) => {
+    const next: VisualSettings = { ...get().visual, active: kind };
+    saveVisualSettings(next);
+    set({ visual: next });
+  },
+  setVisualPalette: (kind, palette) => {
+    const cur = get().visual;
+    const next: VisualSettings = {
+      ...cur,
+      palettes: { ...cur.palettes, [kind]: palette },
+    };
+    saveVisualSettings(next);
+    set({ visual: next });
+  },
+  setVisualOption: (patch) => {
+    const next: VisualSettings = { ...get().visual, ...patch };
+    saveVisualSettings(next);
+    set({ visual: next });
   },
 
   setModuleEnabled: (mod, enabled) => {

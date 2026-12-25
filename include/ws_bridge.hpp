@@ -819,6 +819,9 @@ public:
     /** CSAK TESZTHEZ: mDNS csomag ellenőrzése a claimable mezőhöz. */
     bool mdnsClaimable() const { return mdnsAnnouncer_.isClaimable(); }
 
+    /** CSAK TESZTHEZ: hányszor számolt a híd külön bal/jobb spektrumot. */
+    uint64_t testStereoSpectrumCount() const { return testStereoSpectrumCount_.load(); }
+
     /**
      * CSAK TESZTHEZ (a motor nem hívja): a start() a 127.0.0.1:port TCP-porton is fogad soros (Bluetooth-protokollú)
      * kapcsolatot. Ezeket pontosan ugyanaz a kód kezeli, mint a Bluetoothról érkezőket (első soros token, soronkénti
@@ -847,6 +850,7 @@ private:
         int editZone = 0;               // több kimenetnél: ezt a kimenetet szerkeszti (0 = a fő lánc)
         bool piDisplay = false;         // ez a kapcsolat a Pi kis kijelzőjeként (PiShell) jelentkezett be
         bool spectrum = true;           // kér-e spektrumot, és milyen gyakran
+        bool spectrumStereo = false;    // kér-e külön bal/jobb spektrumot (levels_l, levels_r)
         int spectrumMs = 16;
         clock::time_point lastSpectrum{};
         clock::time_point lastOpenUrl{};
@@ -1011,6 +1015,7 @@ private:
         auto lastPull = clock::now();
         bool freshAudio = false;
         std::string spectrumMsg;
+        std::string spectrumStereoMsg;
         uint64_t spectrumSeq = 0;
         // Őrszem (beépített hibajelentés): a híd szála minden körben jelez; ha valamelyik lépésnél beragad (pl. a hang
         // lehúzásából nem jön ki), az őrszál az utolsó címkével jelzi
@@ -1063,10 +1068,13 @@ private:
             if (!clients_.empty()) {
                 const auto now = clock::now();
                 const bool wanted = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum; });
+                const bool wantedStereo = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->spectrumStereo; });
                 if (wanted && freshAudio && now - lastSpectrum >= std::chrono::milliseconds(16)) {
                     const double sr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
-                    analyzer.compute(sr > 0 ? sr : 48000.0);
-                    spectrumMsg = buildSpectrumMessage(analyzer, sr);
+                    analyzer.compute(sr > 0 ? sr : 48000.0, wantedStereo);
+                    if (wantedStereo) ++testStereoSpectrumCount_;
+                    spectrumMsg = buildSpectrumMessage(analyzer, sr, false);
+                    spectrumStereoMsg = wantedStereo ? buildSpectrumMessage(analyzer, sr, true) : std::string();
                     ++spectrumSeq;
                     lastSpectrum = now;
                     freshAudio = false;
@@ -1077,7 +1085,8 @@ private:
                     if (!c->spectrum || c->spectrumSeq == spectrumSeq || spectrumMsg.empty() ||
                         now - c->lastSpectrum < std::chrono::milliseconds(c->spectrumMs))
                         continue;
-                    queueText(*c, spectrumMsg, true);
+                    const std::string& msgToSend = (c->spectrumStereo && !spectrumStereoMsg.empty()) ? spectrumStereoMsg : spectrumMsg;
+                    queueText(*c, msgToSend, true);
                     c->spectrumSeq = spectrumSeq;
                     c->lastSpectrum = now;
                 }
@@ -3509,6 +3518,7 @@ private:
             // A kliens maga kéri, kap-e spektrumot, és legfeljebb milyen gyakran (pl. a telefon kímélete)
             cur_->spectrum = !cur_->line && num(msg, "spectrum", 1.0) != 0.0;   // Bluetoothon nincs spektrum
             cur_->spectrumMs = 1000 / std::clamp(static_cast<int>(num(msg, "fps", 60.0)), 1, 60);
+            cur_->spectrumStereo = cur_->spectrum && num(msg, "stereo", 0.0) != 0.0;
             return;
         }
         if (type == "media") {
@@ -4069,9 +4079,9 @@ private:
         s += tmp;
     }
 
-    std::string buildSpectrumMessage(const SpectrumAnalyzer& a, double sr) const {
+    std::string buildSpectrumMessage(const SpectrumAnalyzer& a, double sr, bool includeStereo = false) const {
         std::string s;
-        s.reserve(a.numBands() * 14 + 64);
+        s.reserve(a.numBands() * (includeStereo ? 26 : 14) + 64);
         s += "{\"type\":\"spectrum\",\"sr\":";
         appendFloat(s, sr, 0);
         // a sávok tengelye: ln(1 + f / f0) szerint egyenközű, 0 Hz – 24 kHz (régi motor: f0 nélkül, log 10 Hz – 24 kHz)
@@ -4108,6 +4118,21 @@ private:
         if (cb_.bassHarmonics) {
             s += ",\"bh\":";
             appendFloat(s, cb_.bassHarmonics(), 1);
+        }
+        if (includeStereo) {
+            s += ",\"levels_l\":[";
+            const auto& ll = a.levelsL();
+            for (size_t i = 0; i < ll.size(); ++i) {
+                if (i) s += ',';
+                appendFloat(s, ll[i], 3);
+            }
+            s += "],\"levels_r\":[";
+            const auto& lr = a.levelsR();
+            for (size_t i = 0; i < lr.size(); ++i) {
+                if (i) s += ',';
+                appendFloat(s, lr[i], 3);
+            }
+            s += "]";
         }
         s += "}";
         return s;
@@ -4319,7 +4344,7 @@ public:
             hasCap = true;
         }
         if (hasCap) caps += ",";
-        caps += "\"pi_display\"";
+        caps += "\"pi_display\",\"spectrum_stereo\"";
         hasCap = true;
         caps += "]";
         if (hasCap) {
@@ -4996,6 +5021,7 @@ private:
     bool irCurveRunning_ = false;                                    // irCurveMu_ védi
     IrCurveCache irCurveCache_;                                      // csak a munkaszál (egyszerre legfeljebb egy fut)
     std::atomic<uint64_t> irCurvesComputed_{0};
+    std::atomic<uint64_t> testStereoSpectrumCount_{0};
 
     // Szobamérés és automatikus profilkezelés (E, H feladat)
     // Automatikus profilváltás (auto_profile.hpp): a beállítás, a legutóbb észlelt kimenet és a figyelés üteme

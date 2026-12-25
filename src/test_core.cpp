@@ -126,6 +126,109 @@ static void testSpectrumChannelLevels() {
           "új minta nélkül az RMS marad (%.2f dBFS, várt -9,03)", first);
 }
 
+/** Sztereó spektrum (levels_l / levels_r): bal-jobb szétválasztás, mono egyezés, 40 Hz, 384 kHz és kérés nélküli kihagyás. */
+static void testSpectrumStereo() {
+    std::printf("[1c] Sztereó spektrum (levels_l / levels_r)\n");
+    const double amp = 0.5; // -6,02 dBFS
+
+    for (const double sr : { 48000.0, 384000.0 }) {
+        // 1. Csak bal oldali 1 kHz szinusz: csak levels_l-ben jelenik meg, levels_r minden sávban 0
+        {
+            SpectrumAnalyzer an(4096, 160);
+            an.setSampleRate(sr);
+            an.setStereo(true);
+            const size_t total = static_cast<size_t>(sr * 0.15);
+            std::vector<float> lr(1024 * 2);
+            for (size_t done = 0; done < total;) {
+                const size_t n = std::min<size_t>(1024, total - done);
+                for (size_t i = 0; i < n; ++i) {
+                    lr[2 * i] = static_cast<float>(amp * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(done + i) / sr));
+                    lr[2 * i + 1] = 0.0f;
+                }
+                an.push(lr.data(), n);
+                done += n;
+            }
+            an.compute(sr, true);
+            const auto& ll = an.levelsL();
+            const auto& lrr = an.levelsR();
+            size_t pkL = 0;
+            float maxR = 0.0f;
+            for (size_t i = 0; i < ll.size(); ++i) {
+                if (ll[i] > ll[pkL]) pkL = i;
+                if (lrr[i] > maxR) maxR = lrr[i];
+            }
+            const size_t exp1k = bandOf(1000.0);
+            const double pkLDb = ll[pkL] * 90.0 - 90.0;
+            CHECK(an.hasStereo() && pkL + 1 >= exp1k && pkL <= exp1k + 1 && std::abs(pkLDb + 6.02) < 1.5 && maxR == 0.0f,
+                  "%.0f Hz csak bal 1 kHz: bal csúcs %zu. sáv (%.2f dBFS), jobb max %.4f", sr, pkL, pkLDb, maxR);
+        }
+
+        // 2. Azonos két csatorna: levels_l és levels_r egyezik a közös levels-szel
+        {
+            SpectrumAnalyzer an(4096, 160);
+            an.setSampleRate(sr);
+            an.setStereo(true);
+            const size_t total = static_cast<size_t>(sr * 0.15);
+            pushMono(an, total, [&](size_t i) {
+                return 0.4 * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / sr) +
+                       0.3 * std::sin(2.0 * kPi * 4000.0 * static_cast<double>(i) / sr);
+            });
+            an.compute(sr, true);
+            float maxDiffL = 0.0f, maxDiffR = 0.0f;
+            for (size_t i = 0; i < an.levels().size(); ++i) {
+                maxDiffL = std::max(maxDiffL, std::abs(an.levelsL()[i] - an.levels()[i]));
+                maxDiffR = std::max(maxDiffR, std::abs(an.levelsR()[i] - an.levels()[i]));
+            }
+            CHECK(maxDiffL < 1e-5f && maxDiffR < 1e-5f,
+                  "%.0f Hz azonos L=R: max eltérés levels-től L=%.6f R=%.6f", sr, maxDiffL, maxDiffR);
+        }
+    }
+
+    // 3. Mély (40 Hz) hang csak a bal oldalon: a decimált mély elemzés is csatornánként szétválik
+    {
+        const double sr = 48000.0;
+        SpectrumAnalyzer an(4096, 160);
+        an.setSampleRate(sr);
+            an.setStereo(true);
+        const size_t total = static_cast<size_t>(sr * 1.0); // 1 mp: a mély FFT ablaka (~340 ms) biztosan feltöltődik
+        std::vector<float> lr(1024 * 2);
+        for (size_t done = 0; done < total;) {
+            const size_t n = std::min<size_t>(1024, total - done);
+            for (size_t i = 0; i < n; ++i) {
+                lr[2 * i] = static_cast<float>(amp * std::sin(2.0 * kPi * 40.0 * static_cast<double>(done + i) / sr));
+                lr[2 * i + 1] = 0.0f;
+            }
+            an.push(lr.data(), n);
+            done += n;
+        }
+        an.compute(sr, true);
+        const auto& ll = an.levelsL();
+        const auto& lrr = an.levelsR();
+        size_t pkL = 0;
+        float maxR = 0.0f;
+        for (size_t i = 0; i < ll.size(); ++i) {
+            if (ll[i] > ll[pkL]) pkL = i;
+            if (lrr[i] > maxR) maxR = lrr[i];
+        }
+        const size_t exp40 = bandOf(40.0);
+        const double pkLDb = ll[pkL] * 90.0 - 90.0;
+        const double leak20 = ll[bandOf(20.0)] * 90.0 - 90.0;
+        CHECK(pkL + 1 >= exp40 && pkL <= exp40 + 1 && std::abs(pkLDb + 6.02) < 2.0 && maxR == 0.0f && leak20 < -55.0,
+              "40 Hz csak bal: bal csúcs %zu. sáv (várt %zu, %.2f dBFS, 20 Hz %.1f dBFS), jobb max %.4f",
+              pkL, exp40, pkLDb, leak20, maxR);
+    }
+
+    // 4. Kérés nélkül (wantStereo=false) nem számol sztereót
+    {
+        SpectrumAnalyzer an(4096, 160);
+        pushMono(an, 4096, [&](size_t i) { return 0.5 * std::sin(2.0 * kPi * 1000.0 * i / 48000.0); });
+        an.compute(48000.0, false);
+        float maxL = 0.0f;
+        for (float v : an.levelsL()) maxL = std::max(maxL, v);
+        CHECK(!an.hasStereo() && maxL == 0.0f, "wantStereo=false esetén nem számol levels_l/levels_r-t");
+    }
+}
+
 static void testSpectrum() {
     std::printf("[1] FFT spektrum\n");
     const double sr = 48000.0;
@@ -8788,6 +8891,82 @@ static void testBridgeIrCurveK39() {
     net::closeSocket(quiet);
 }
 
+/** Hídteszt: subscribe stereo:1 -> csak a kérő kliens kap levels_l/levels_r mezőt; kérés nélkül bájtra azonos; lemondás után nem számol. */
+static void testBridgeSpectrumStereo() {
+    std::printf("[1d] Híd: sztereó spektrum (subscribe stereo:1, caps, kérés nélkül változatlan)\n");
+    std::atomic<uint64_t> phase{0};
+    BridgeCallbacks cb;
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [] { return transparentParams(); };
+    cb.pullAudio = [&](float* lr, size_t maxFrames) -> size_t {
+        const size_t n = std::min<size_t>(maxFrames, 512);
+        const uint64_t p0 = phase.fetch_add(n);
+        for (size_t i = 0; i < n; ++i) {
+            const double t = static_cast<double>(p0 + i) / 48000.0;
+            lr[2 * i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * t));
+            lr[2 * i + 1] = 0.0f;
+        }
+        return n;
+    };
+
+    const int port = 28949;
+    WebSocketBridge bridge(port);
+    CHECK(bridge.start(cb), "híd elindul (port %d)", port);
+
+    net::socket_t cPlain = wsConnectLive(port, "/", nullptr, 3000);
+    net::socket_t cStereo = wsConnectLive(port, "/", nullptr, 3000);
+    CHECK(cPlain != net::kInvalidSocket && cStereo != net::kInvalidSocket, "két kliens csatlakozott");
+
+    // 1. state.caps tartalmazza a "spectrum_stereo" képességet
+    wsSendText(cPlain, R"({"type":"get_state"})");
+    const std::string stMsg = wsWaitFor(cPlain, "\"type\":\"state\"", 3000);
+    CHECK(stMsg.find("\"spectrum_stereo\"") != std::string::npos, "state.caps tartalmazza a spectrum_stereo képességet");
+
+    // 2. Kérés nélkül: egyik kliens sem kap levels_l/levels_r mezőt, és a híd nem számol sztereót
+    const std::string plainBefore = wsWaitFor(cPlain, "\"type\":\"spectrum\"", 3000);
+    CHECK(!plainBefore.empty() && plainBefore.find("\"levels_l\"") == std::string::npos &&
+              plainBefore.find("\"levels_r\"") == std::string::npos && bridge.testStereoSpectrumCount() == 0,
+          "kérés nélkül nincs levels_l/levels_r és 0 sztereó számítás");
+
+    // 3. cStereo kéri: stereo:1 -> cStereo kap levels_l és levels_r mezőt, cPlain továbbra sem (bájtra azonos szerkezet)
+    wsSendText(cStereo, R"({"type":"subscribe","spectrum":1,"fps":60,"stereo":1})");
+    const std::string stereoMsg = wsWaitFor(cStereo, "\"levels_l\"", 3000);
+    const std::string plainDuring = wsWaitFor(cPlain, "\"type\":\"spectrum\"", 3000);
+    const size_t cutPos = stereoMsg.find(",\"levels_l\":");
+    CHECK(!stereoMsg.empty() && cutPos != std::string::npos && stereoMsg.find("\"levels_r\"") != std::string::npos,
+          "a kérő kliens megkapja a levels_l és levels_r mezőket");
+    CHECK(!plainDuring.empty() && plainDuring.find("\"levels_l\"") == std::string::npos &&
+              plainDuring.find("\"levels_r\"") == std::string::npos,
+          "a nem kérő kliens továbbra sem kap levels_l/levels_r mezőt");
+
+    // Ellenőrizzük a JSON-t: levels_l csúcsa 1 kHz-en magas, levels_r minden sávban 0
+    json::Value sv;
+    bool stereoParsed = json::parse(stereoMsg, sv);
+    const json::Value* jL = stereoParsed ? sv.get("levels_l") : nullptr;
+    const json::Value* jR = stereoParsed ? sv.get("levels_r") : nullptr;
+    double maxL = 0.0, maxR = 0.0;
+    if (jL && jL->type == json::Value::Type::Array)
+        for (const auto& x : jL->arr) maxL = std::max(maxL, x.numberOr(0.0));
+    if (jR && jR->type == json::Value::Type::Array)
+        for (const auto& x : jR->arr) maxR = std::max(maxR, x.numberOr(0.0));
+    CHECK(stereoParsed && jL && jR && jL->arr.size() == 160 && jR->arr.size() == 160 && maxL > 0.7 && maxR == 0.0,
+          "JSON levels_l (max %.3f) aktív, levels_r (max %.3f) nulla, 160 sáv", maxL, maxR);
+
+    // 4. Lemondás (stereo:0) után a híd már nem számol sztereó spektrumot
+    wsSendText(cStereo, R"({"type":"subscribe","spectrum":1,"fps":60,"stereo":0})");
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    const uint64_t countAfterOff = bridge.testStereoSpectrumCount();
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    const uint64_t countLater = bridge.testStereoSpectrumCount();
+    CHECK(countAfterOff > 0 && countLater == countAfterOff,
+          "stereo:0 után a sztereó számítás leáll (%llu -> %llu)",
+          static_cast<unsigned long long>(countAfterOff), static_cast<unsigned long long>(countLater));
+
+    bridge.stop();
+    net::closeSocket(cPlain);
+    net::closeSocket(cStereo);
+}
+
 int main(int argc, char** argv) {
     // "test_core xguard": csak a hangszóróvédelem döntései
     if (argc > 1 && std::string(argv[1]) == "xguard") {
@@ -8929,7 +9108,9 @@ int main(int argc, char** argv) {
     std::printf("========================================================\n");
     testSpectrum();
     testSpectrumChannelLevels();
+    testSpectrumStereo();
     testBridgeSpectrumChannels();
+    testBridgeSpectrumStereo();
     testParamFile();
     testSeqlock();
     testTapRing();
