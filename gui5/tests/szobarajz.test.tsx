@@ -216,16 +216,24 @@ describe("nyílás és sarok", () => {
     pointer("room-plan-opening-0-move", "pointermove", 400, 2000);
     pointer("room-plan-opening-0-move", "pointerup", 400, 2000);
     expect(openings()[0]).toMatchObject({ start: 3, width: 2 });
-    pointer("room-plan-opening-0-start", "pointerdown", 400, 200);
-    pointer("room-plan-opening-0-start", "pointermove", 400, 200 - s);
-    pointer("room-plan-opening-0-start", "pointerup", 400, 200 - s);
+    pointer("room-plan-opening-0-start-handle", "pointerdown", 400, 200);
+    pointer("room-plan-opening-0-start-handle", "pointermove", 400, 200 - s);
+    pointer("room-plan-opening-0-start-handle", "pointerup", 400, 200 - s);
     expect(openings()[0]).toMatchObject({ start: 2, width: 3 });
-    key("room-plan-opening-0-end", "ArrowUp");
+    key("room-plan-opening-0-end-handle", "ArrowUp");
     expect(openings()[0]).toMatchObject({ start: 2, width: 2.95 });
     key("room-plan-opening-0-move", "ArrowUp", true);
     expect(openings()[0]).toMatchObject({ start: 1.99, width: 2.95 });
     key("room-plan-opening-0-move", "ArrowLeft");
     expect(openings()[0]).toMatchObject({ start: 1.99, width: 2.95 });
+  });
+
+  it("minden vezérlő azonosítója egyszer szerepel (a rajz fogója és a táblázat mezője is „start” volt)", () => {
+    render();
+    click(q("room-plan-opening-add"));
+    const all = [...host.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")!);
+    expect(all.filter((id, i) => id.startsWith("room-plan-opening") && all.indexOf(id) !== i)).toEqual([]);
+    expect(q("room-plan-opening-0-start")!.tagName).toBe("INPUT");
   });
 
   it("számmezővel és falválasztóval is állítható; a másodiknál sorszám, átfedésnél szöveges ok, több nem adható", () => {

@@ -150,6 +150,8 @@
   "cv.stage.legMeasured": "Measured",
   "cv.stage.legExpected": "Expected: measured + filter (Calculated)",
   "cv.stage.legExpectedNoFilter": "Expected without the filter (Calculated)",
+  "cv.stage.fit": "Fit",
+  "cv.stage.fitTitle": "Fits the chart to the visible curves (Home)",
   "cv.stage.dimOff": "Convolver off: the filter is not playing",
   "cv.stage.dimOriginal": "Original is playing: the filter is bypassed",
   "cv.stage.impulseRange": "{from}–{to} ms",

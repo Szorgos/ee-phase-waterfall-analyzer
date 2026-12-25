@@ -24,9 +24,29 @@ import { nextToggleTheme, switchThemeWithTransition, toggleStateOf } from "@/the
 import { openedWithoutKey } from "@/ws/localKey";
 import { changeLanguageAndSync, changeTargetAndReconnect } from "@/ws/session";
 
+/** A Támogatás gomb tartalma két egymásra tett példányban: a nyugalmi és a rámutatáskor előtűnő rózsaszín (dísz). */
+function SupportFaces({ label }: { label: string }) {
+  return (
+    <span className="aq-support-stack">
+      {["aq-support-base", "aq-support-pink"].map((face) => (
+        <span
+          key={face}
+          className={`aq-support-face ${face}`}
+          aria-hidden={face === "aq-support-pink" ? true : undefined}
+        >
+          <Heart size={14} aria-hidden="true" />
+          <span className="aq-support-label">{label}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /**
  * A felső sáv jobb oldali vezérlői, az elfogadott A terv sorrendjében (K2, 2026-12-24):
  * gépválasztó · gép hozzáadása · „Élő · ráta” jelvény · nyelv · téma · „?” (Súgó) · „…”.
+ * - A8 (a tulajdonos, 2026-12-24: „a támogatás gombot ne rejtsd el”): a jelvény után a ♥ Támogatás gomb is a sávban
+ *   van; keskeny ablakban csak a szív. A „…” menüben is megmaradt.
  * - A jelvény látható szövege az állapot és a ráta; a motor verziója a márka melletti címkén (Shell.tsx,
  *   `engine-version-text`), a jelvény buboréksúgójában és hozzáférhető nevében, keskeny ablakban a „…” menüben van.
  * - Ami a terven nincs, de létezik, a „…” menüben van: Távirányító, Hibajelentés, Támogatás; keskeny fokozatban
@@ -214,18 +234,7 @@ export function TopRightControls() {
               title={t("support.btnTitle")}
               data-testid="btn-open-support"
             >
-              <span className="aq-support-stack">
-                {["aq-support-base", "aq-support-pink"].map((face) => (
-                  <span
-                    key={face}
-                    className={`aq-support-face ${face}`}
-                    aria-hidden={face === "aq-support-pink" ? true : undefined}
-                  >
-                    <Heart size={14} aria-hidden="true" />
-                    <span className="aq-support-label">{t("support.btn")}</span>
-                  </span>
-                ))}
-              </span>
+              <SupportFaces label={t("support.btn")} />
             </Menu.Item>
 
             {topbarTier >= 2 && (
@@ -388,6 +397,18 @@ export function TopRightControls() {
         </span>
         {showRateSuffix && <span className="e2-engine-rate e2-compact-rate">· {rateLabel}</span>}
       </div>
+
+      {/* Támogatás: motor nélkül is működik; keskeny ablakban a felirat elmarad (shell.css), a neve megmarad */}
+      <button
+        type="button"
+        className="aq-btn aq-btn-ghost aq-support e2-top-support"
+        onClick={() => openModal("support")}
+        aria-label={t("support.btn")}
+        title={t("support.btnTitle")}
+        data-testid="btn-top-support"
+      >
+        <SupportFaces label={t("support.btn")} />
+      </button>
 
       {/* Nyelvválasztó (ugyanaz a set_language, mint a Beállításokban; tömör fokozatban a „…” menüből érhető el) */}
       <select

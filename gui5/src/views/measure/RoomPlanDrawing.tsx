@@ -348,7 +348,7 @@ export function RoomPlanDrawing({
                   tabIndex={0}
                   aria-label={t(part === "start" ? "roomplan.openingStartAria" : "roomplan.openingEndAria", info)}
                   className={`group outline-none ${side ? "cursor-ns-resize" : "cursor-ew-resize"}`}
-                  data-testid={`room-plan-opening-${i}-${part}`}
+                  data-testid={`room-plan-opening-${i}-${part}-handle`}
                   {...handlers(onOpeningDown(i, part), onOpeningKey(i, part))}
                 >
                   <circle cx={hx} cy={hy} r={11} fill="transparent" strokeWidth={2} className="group-focus-visible:stroke-(--focus)" />

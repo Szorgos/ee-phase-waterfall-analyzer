@@ -150,6 +150,8 @@
   "cv.stage.legMeasured": "Mért",
   "cv.stage.legExpected": "Várható: mért + szűrő (Számított)",
   "cv.stage.legExpectedNoFilter": "Várható a szűrő nélkül (Számított)",
+  "cv.stage.fit": "Igazítás",
+  "cv.stage.fitTitle": "A grafikon a látható görbékhez igazodik (Home)",
   "cv.stage.dimOff": "Convolver kikapcsolva: a szűrő nem szól",
   "cv.stage.dimOriginal": "Eredeti szól: a szűrő most nem hat",
   "cv.stage.impulseRange": "{from}–{to} ms",

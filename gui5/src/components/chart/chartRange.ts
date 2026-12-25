@@ -28,6 +28,13 @@ export interface ChartAxes {
   yFixed?: boolean;
   /** A frekvenciatartományt a fölötte álló grafikon adja (`domain`): itt nem állítható. */
   xFixed?: boolean;
+  /** A megadható frekvencia határai, ha az alapnál több is kérhető. */
+  xLimit?: Range;
+  /**
+   * Az alaptartomány a látható görbékkel együtt változik (Convolver): a beállított tartomány a teljes tartományát is
+   * megőrzi, hogy egy új szűrő vagy mérés ne szorítsa össze.
+   */
+  autoBase?: boolean;
   /** Külön időtengely (ms), ha a grafikonnak van: az alaptartománya. */
   time?: Range;
   /** A megadható idő határai, ha az alapnál több is kérhető. */
@@ -95,6 +102,7 @@ export function axisLimits(axes: ChartAxes, axis: RangeAxis): Range | null {
   if (axis === "t") return axes.timeLimit ?? axes.time ?? null;
   if (axis === "x") {
     if (!axes.domain || axes.xFixed) return null;
+    if (axes.xLimit) return union(axes.domain, axes.xLimit);
     // A csak mély hangokra számolt grafikonon (pl. szobarajz) a sávon kívül nincs mit mutatni
     return axes.kind === "logFreq" && isWideBand(axes.domain)
       ? union(axes.domain, [RANGE_BASS_HZ[0], RANGE_FULL_HZ[1]])
@@ -149,7 +157,7 @@ export function withAxisRange(
   if (axis === "t") return { ...next, t: range };
   const base = axis === "x" ? axes.domain! : axes.yRange;
   const full = union(base, range);
-  const wide = same(full, base) ? undefined : full;
+  const wide = same(full, base) && !axes.autoBase ? undefined : full;
   return axis === "x" ? { ...next, x: range, fullX: wide } : { ...next, y: range, fullY: wide };
 }
 

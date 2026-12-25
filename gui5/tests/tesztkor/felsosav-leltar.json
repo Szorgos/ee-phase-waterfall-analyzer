@@ -10,6 +10,11 @@
    "uzenet": "discover",
    "megj": "a gép párosításának ablakát nyitja"
   },
+  "btn-top-support": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Támogatás ablakát nyitja; motor nélkül is él; keskeny sávban csak a szív"
+  },
   "top-lang-select": {
    "fajta": "lista",
    "uzenet": null
