@@ -46,6 +46,9 @@ export class NoteDetector {
   private readonly candDb: Float32Array;
   private nextSlot = 0;
   private peakTrackDb = -30;
+  /** Új gyöngyök kerete: tartósan legfeljebb 14 másodpercenként, rövid ütésre 5 */
+  private tokens = 5;
+  private lastSec = 0;
 
   constructor() {
     this.pearls = Array.from({ length: MAX_PEARLS }, () => ({
@@ -116,6 +119,8 @@ export class NoteDetector {
       this.peakTrackDb = Math.max(-42, this.peakTrackDb - 0.15);
     }
 
+    this.tokens = Math.min(5, this.tokens + Math.max(0, Math.min(0.5, nowSec - this.lastSec)) * 14);
+    this.lastSec = nowSec;
     let spawned = 0;
     const relFloorDb = Math.max(MIN_PEAK_DB, this.peakTrackDb - 24);
 
@@ -152,7 +157,7 @@ export class NoteDetector {
       }
 
       // Legfeljebb 2 legerősebb csúcs kiválasztása
-      for (let pick = 0; pick < NOTE_MAX_PER_FRAME && pick < candCount; pick++) {
+      for (let pick = 0; pick < NOTE_MAX_PER_FRAME && pick < candCount && this.tokens >= 1; pick++) {
         let best = pick;
         for (let j = pick + 1; j < candCount; j++) {
           if (this.candDb[j]! > this.candDb[best]!) best = j;
@@ -182,6 +187,7 @@ export class NoteDetector {
         p.tubeLevel = tubeLevels144[b] ?? 0;
         p.isBass = freq < 170;
         spawned++;
+        this.tokens--;
       }
     }
 

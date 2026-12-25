@@ -1,6 +1,6 @@
 /**
  * 5 · Gyöngycső 3D rajzoló (látványterv gyongycso() átirata Three.js alá).
- * Az Időcső (halványabban, alap 7 mp fordulattal), rajta minden megszólaló hang egy gyöngy:
+ * Az Időcső (halványabban, nagyobb átmérővel), rajta minden megszólaló hang egy gyöngy:
  * felvillan, a csővel fordul, kifelé sodródik, és szál köti össze a következővel.
  * A gyöngyök színe is a választott színvilágból jön, a hangmagasság szerint.
  */
@@ -8,11 +8,10 @@ import type { ThreeRuntime } from "@/dsp/threeLoader";
 import { MAX_PEARLS, type Pearl } from "./noteDetector";
 import { samplePaletteInto } from "./palettes";
 import type { VisualHistoryRing } from "./spectrumAdapter";
-import { tubeAngles, tubeRadiusAt, TubeRenderer } from "./tubeRenderer";
-import type { VisualPaletteId } from "./types";
+import { TUBE_NOW_ANGLE, tubeBase, tubeRadiusAt, TubeRenderer } from "./tubeRenderer";
+import type { VisualPaletteId, VisualView } from "./types";
 
 const MAX_LINK_SEGS = MAX_PEARLS * 2;
-const PEARL_LIFE_SEC = 11.5;
 
 export interface PearlTubeDrawParams {
   history: VisualHistoryRing;
@@ -20,10 +19,15 @@ export interface PearlTubeDrawParams {
   palette: VisualPaletteId;
   timeSec: number;
   turnSec: number;
+  view: VisualView;
+  diameter: number;
+  length: number;
   calmGain: number;
   reducedMotion: boolean;
   /** Összeadódó fény (VisualGlow) */
   hdr: boolean;
+  lineGain: number;
+  phase?: number;
   stepsPerSec: number;
 }
 
@@ -75,7 +79,7 @@ export class PearlTubeRenderer {
     this.group.add(this.links);
 
     // Az instanceColor-t az első renderelés előtt létre kell hozni, hogy a Three.js r128 shader bekapcsolja.
-    this.sphereGeo = new T.SphereGeometry(1, 14, 10);
+    this.sphereGeo = new T.SphereGeometry(1, 22, 16);
     const MatCtor = T.MeshPhongMaterial ?? T.MeshLambertMaterial ?? T.MeshBasicMaterial;
     this.sphereMat = new MatCtor({ color: 0xffffff, specular: 0x777777, shininess: 55 });
     this.mesh = new T.InstancedMesh(this.sphereGeo, this.sphereMat, MAX_PEARLS);
@@ -89,21 +93,28 @@ export class PearlTubeRenderer {
 
   update(p: PearlTubeDrawParams): void {
     // 1. Halványabb Időcső alap
+    const delay = this.tube.delaySec(p.stepsPerSec);
     this.tube.update({
       history: p.history,
       // A szivárvány a gyöngyöké; alattuk a cső nyugodt, hangerő szerinti színt kap
       palette: p.palette === "szivarvany" ? "viz" : p.palette,
-      timeSec: p.timeSec,
       turnSec: p.turnSec,
+      view: p.view,
+      diameter: p.diameter,
+      length: p.length,
+      lineGain: p.lineGain,
+      phase: p.phase,
       dimFactor: 0.42,
       calmGain: p.calmGain,
-      reducedMotion: p.reducedMotion,
       hdr: p.hdr,
       stepsPerSec: p.stepsPerSec,
     });
 
     // 2. Gyöngyök a csővel együtt forogva és kifelé sodródva
-    const { yaw, pitch } = tubeAngles(p.timeSec, p.reducedMotion);
+    const { yaw, pitch } = p.view;
+    // Egy fordulatnál tovább nem marad gyöngy, így sűrű zenénél sem rakódnak egymásra
+    const life = Math.min(18, p.turnSec * 0.93);
+    const reach = tubeBase(p.diameter) + 1.6;
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cp = Math.cos(pitch);
@@ -114,7 +125,7 @@ export class PearlTubeRenderer {
       const item = p.pearls[i]!;
       if (!item.alive) continue;
       const age = p.timeSec - item.bornSec;
-      if (age < 0 || age > PEARL_LIFE_SEC) continue;
+      if (age < 0 || age > life) continue;
       this.aliveOrder[aliveN++] = i;
     }
     for (let i = 1; i < aliveN; i++) {
@@ -134,14 +145,14 @@ export class PearlTubeRenderer {
       const item = p.pearls[this.aliveOrder[idx]!]!;
       const age = Math.max(0, p.timeSec - item.bornSec);
       const r =
-        tubeRadiusAt(item.u, item.tubeLevel) +
+        tubeRadiusAt(item.u, item.tubeLevel, p.diameter) +
         0.05 +
-        (p.reducedMotion ? 0 : 0.085 * Math.pow(age, 0.85));
+        (p.reducedMotion ? 0 : 0.05 * Math.pow(age, 0.85));
       const th = p.reducedMotion
-        ? Math.PI * 0.62
-        : Math.PI * 0.62 - (age / Math.max(4, p.turnSec)) * 2 * Math.PI * 0.965;
+        ? TUBE_NOW_ANGLE
+        : TUBE_NOW_ANGLE - (Math.max(0, age - delay) / Math.max(4, p.turnSec)) * 2 * Math.PI * 0.965;
 
-      const x0 = (item.u - 0.5) * 6.6;
+      const x0 = (item.u - 0.5) * p.length;
       const y0 = r * Math.sin(th);
       const z0 = -r * Math.cos(th);
 
@@ -155,13 +166,13 @@ export class PearlTubeRenderer {
       this.pz[idx] = -z2;
 
       const camDist = z2 + 7.2;
-      const near = Math.max(0.18, Math.min(1, (9.6 - camDist) / 3.6));
-      const lifeFade = Math.max(0, Math.min(1, (PEARL_LIFE_SEC - age) / 3.5));
+      const near = Math.max(0.18, Math.min(1, (7.2 + 1.3 * reach - camDist) / (1.95 * reach)));
+      const lifeFade = Math.max(0, Math.min(1, (life - age) / 3.5));
       const flash = Math.exp(-age / 0.13);
 
       samplePaletteInto(p.palette, item.u, this.tmpRgb, 0, near * lifeFade * p.calmGain * (p.hdr ? 1.35 : 1.2), p.hdr);
       const fMix = (p.hdr ? 0.85 : 0.65) * flash;
-      const fAdd = (p.hdr ? 1.7 : 0.95) * flash;
+      const fAdd = (p.hdr ? 1.15 : 0.95) * flash;
       const cr = this.tmpRgb[0]! * (1 - fMix) + fAdd;
       const cg = this.tmpRgb[1]! * (1 - fMix) + fAdd;
       const cb = this.tmpRgb[2]! * (1 - fMix) + fAdd;
@@ -170,8 +181,8 @@ export class PearlTubeRenderer {
       this.pb[idx] = cb;
 
       const radius =
-        (0.048 + 0.13 * Math.pow(item.strength, 1.4)) *
-        (0.55 + 0.45 * Math.exp(-age / 2.5) + 1.3 * flash) *
+        (0.045 + 0.1 * Math.pow(item.strength, 1.4)) *
+        (0.55 + 0.45 * Math.exp(-age / 2.5) + 0.75 * flash) *
         Math.sqrt(Math.max(0.15, lifeFade));
 
       mArr[0] = radius; mArr[1] = 0; mArr[2] = 0; mArr[3] = 0;
@@ -198,7 +209,7 @@ export class PearlTubeRenderer {
         if (item.isBass !== wantBass) continue;
         if (prevIdx >= 0 && item.bornSec - prevBorn < 0.75 && lPtr + 6 <= this.linkPos.length) {
           const age = Math.max(0, p.timeSec - item.bornSec);
-          const boost = 0.38 + 1.3 * Math.exp(-age / 0.35);
+          const boost = (0.4 + 1.3 * Math.exp(-age / 0.35)) * Math.exp(-age / 3) * (p.hdr ? p.lineGain : 1);
           this.linkPos[lPtr] = this.px[prevIdx]!;
           this.linkPos[lPtr + 1] = this.py[prevIdx]!;
           this.linkPos[lPtr + 2] = this.pz[prevIdx]!;

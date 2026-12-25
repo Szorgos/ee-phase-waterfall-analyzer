@@ -15,7 +15,7 @@ import { AqulifyWsClient } from "@/ws/client";
 import { bindPageLeaveFlush, closeWindowSafely } from "@/ws/closeFlow";
 import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
 import { bindNativeLifecycle } from "@/ws/nativeBridge";
-import { createSpectrumGate, silentSpectrum, type SpectrumGate } from "@/ws/spectrumGate";
+import { createSpectrumGate, silentSpectrum, type SpectrumDetail, type SpectrumGate } from "@/ws/spectrumGate";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
 type SpectrumListener = (msg: SpectrumMessage) => void;
@@ -34,7 +34,7 @@ let cleanupEqResponseSub: (() => void) | null = null;
 
 let cleanupSpectrumGate: (() => void) | null = null;
 let activeSpectrumGate: SpectrumGate | null = null;
-let wantedStereoSpectrum = false;
+let wantedDetail: SpectrumDetail | null = null;
 
 function publishSpectrum(msg: SpectrumMessage): void {
   lastSpectrumMsg = msg;
@@ -43,14 +43,10 @@ function publishSpectrum(msg: SpectrumMessage): void {
   }
 }
 
-/** Külön bal/jobb spektrum kérése vagy lemondása (Alagút és Tölcsér látványnál). */
-export function setSpectrumStereoWanted(want: boolean): void {
-  wantedStereoSpectrum = want;
-  if (activeSpectrumGate) {
-    activeSpectrumGate.setStereo(want);
-  } else if (wsClient) {
-    sendEngineMessage({ type: "subscribe", spectrum: 1, fps: 60, stereo: want ? 1 : 0 });
-  }
+/** Részletesebb spektrum kérése (Fényjáték) vagy lemondása (null). */
+export function setSpectrumDetail(detail: SpectrumDetail | null): void {
+  wantedDetail = detail;
+  activeSpectrumGate?.setDetail(detail);
 }
 
 /** Egyetlen helyen dől el, mikor „nem látszik” az ablak: rejtett lap vagy a natív héj takarás-jelzése. */
@@ -63,7 +59,7 @@ function startSpectrumGate(): SpectrumGate {
     },
   });
   activeSpectrumGate = gate;
-  if (wantedStereoSpectrum) gate.setStereo(true);
+  if (wantedDetail) gate.setDetail(wantedDetail);
   const onVisibility = () => gate.update();
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
   const unsubApp = useAppStore.subscribe((s, prev) => {

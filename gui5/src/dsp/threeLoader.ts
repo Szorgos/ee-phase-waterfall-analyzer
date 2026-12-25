@@ -11,10 +11,10 @@ export interface ThreeRuntime {
   Scene: new () => any;
   Color: new (color?: string | number) => any;
   PerspectiveCamera: new (fov: number, aspect: number, near: number, far: number) => any;
-  WebGLRenderer: new (params: { canvas: HTMLCanvasElement; antialias?: boolean; powerPreference?: string }) => any;
+  WebGLRenderer: new (params: { canvas: HTMLCanvasElement; antialias?: boolean; preserveDrawingBuffer?: boolean; powerPreference?: string }) => any;
   PlaneGeometry: new (w: number, h: number, wSeg: number, hSeg: number) => any;
   BufferGeometry: new () => any;
-  BufferAttribute: new (array: Float32Array, itemSize: number) => any;
+  BufferAttribute: new (array: Float32Array | Uint32Array, itemSize: number) => any;
   Float32BufferAttribute: new (array: number[] | Float32Array, itemSize: number) => any;
   MeshBasicMaterial: new (params: Record<string, unknown>) => any;
   LineBasicMaterial: new (params: Record<string, unknown>) => any;

@@ -3,10 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_PEARLS, NoteDetector } from "@/dsp/visual/noteDetector";
-import { VisualGlow } from "@/dsp/visual/glow";
+import { superSample, VisualGlow } from "@/dsp/visual/glow";
 import { paletteGradientCss, paletteInput, samplePaletteInto, samplePaletteRgb, VISUAL_PALETTES } from "@/dsp/visual/palettes";
-import { PEARL_LABELS, pearlLabelPoint } from "@/dsp/visual/pearlsRenderer";
-import { tubeLabelPoint } from "@/dsp/visual/tubeRenderer";
+import { BeatEstimator, turnSecForBpm } from "@/dsp/visual/beat";
+import { scaleLabels } from "@/dsp/visual/labels";
+import { pearlLabelPoint } from "@/dsp/visual/pearlsRenderer";
+import { stepsPerRing, tubeLabelPoint, tubeRadiusAt, TubeRenderer } from "@/dsp/visual/tubeRenderer";
 import {
   buildVisualRemapTable,
   CalmBrightnessLimiter,
@@ -22,8 +24,11 @@ import {
   VisualHistoryRing,
 } from "@/dsp/visual/spectrumAdapter";
 import {
+  clampView,
   DEFAULT_VISUAL_SETTINGS,
+  DEFAULT_VISUAL_VIEWS,
   loadVisualSettings,
+  sanitizeVisualSettings,
   STORAGE_VISUAL_SETTINGS,
   VISUAL_KINDS,
   visualNeedsStereo,
@@ -195,24 +200,96 @@ describe("Látvány – tiszta számítás", () => {
     expect(before - ref.step(0.6, 1 / 30)).toBeLessThan(0.03);
   });
 
-  it("tengelyfeliratok: a cső alatt balról jobbra nő a frekvencia, a gyöngyöknél a hangos felül van", () => {
+  it("skálafeliratok: a cső alatt balról jobbra nő a frekvencia, a gyöngyöknél a hangos felül, a régebbi hátrébb van", () => {
     const a = new Float32Array(3);
     const b = new Float32Array(3);
-    for (const time of [0, 3, 9, 17]) {
-      tubeLabelPoint(50, time, false, a);
-      tubeLabelPoint(12000, time, false, b);
-      expect(a[0]!).toBeLessThan(b[0]!);
-      expect(a[1]!).toBeLessThan(0);
-      pearlLabelPoint(PEARL_LABELS[0], time, 1, false, a);
-      pearlLabelPoint(PEARL_LABELS[2], time, 1, false, b);
-      expect(b[1]!).toBeGreaterThan(a[1]!);
+    const tube = DEFAULT_VISUAL_VIEWS.tube;
+    tubeLabelPoint(50, tube, 1, 8, a);
+    tubeLabelPoint(10000, tube, 1, 8, b);
+    expect(a[0]!).toBeLessThan(b[0]!);
+    // Vastagabb csőnél a felirat lejjebb kerül, nem lóg bele
+    tubeLabelPoint(1000, tube, 0.8, 8, a);
+    tubeLabelPoint(1000, tube, 2, 8, b);
+    expect(b[1]!).toBeLessThan(a[1]! - 0.8);
+    const list = scaleLabels("pearls");
+    const at = (axis: string, value: number, out: Float32Array) =>
+      pearlLabelPoint(list.find((l) => l.axis === axis && l.value === value)!, DEFAULT_VISUAL_VIEWS.pearls, 8, 1, out);
+    at("freq", 50, a);
+    at("freq", 10000, b);
+    expect(a[0]!).toBeLessThan(b[0]!);
+    at("level", -24, a);
+    at("level", 0, b);
+    expect(b[1]!).toBeGreaterThan(a[1]!);
+    at("time", 0, a);
+    at("time", 10, b);
+    expect(b[2]!).toBeLessThan(a[2]!);
+  });
+
+  it("felirat csak ott van, ahol jelentése van, és számokból áll", () => {
+    expect(scaleLabels("tunnel")).toHaveLength(0);
+    expect(scaleLabels("funnel")).toHaveLength(0);
+    expect(scaleLabels("tube").map((l) => l.text)).toEqual(["50 Hz", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"]);
+    expect(scaleLabels("pearls").map((l) => l.text)).toEqual(expect.arrayContaining(["0 dB", "\u221224", "0 s", "\u221210", "1k"]));
+  });
+
+  it("átmérő: a cső magja nő, a hang kitérése ugyanakkora marad", () => {
+    const thin = tubeRadiusAt(0.5, 0, 0.8);
+    const thick = tubeRadiusAt(0.5, 0, 2);
+    expect(thick).toBeGreaterThan(thin + 1);
+    expect(tubeRadiusAt(0.5, 1, 2) - thick).toBeCloseTo(tubeRadiusAt(0.5, 1, 0.8) - thin, 5);
+  });
+
+  it("nézet: hibás vagy túl nagy érték a határok közé kerül, a régi mentés az alapnézetet kapja", () => {
+    expect(clampView("tube", { yaw: 9, pitch: NaN, zoom: 99 })).toEqual({ yaw: 1.4, pitch: 0, zoom: 2.2 });
+    expect(clampView("tunnel", { yaw: -9, pitch: 9, zoom: 0 })).toEqual({ yaw: -0.6, pitch: 0.5, zoom: 0.6 });
+    const old = sanitizeVisualSettings({ active: "tube", tubeTurnSec: 4 });
+    expect(old.views).toEqual(DEFAULT_VISUAL_VIEWS);
+    expect(old.turnByBeat).toBe(true);
+    expect(sanitizeVisualSettings({ views: { pearls: { yaw: 0.5 } } }).views.pearls).toEqual({ ...DEFAULT_VISUAL_VIEWS.pearls, yaw: 0.5 });
+  });
+
+  it("ütem: 96 és 128 BPM-et felismeri, zajra és csendre nem ad értéket", () => {
+    const run = (onset: (t: number, i: number) => number, sec = 16) => {
+      const beat = new BeatEstimator();
+      for (let i = 0; i < sec * 30; i++) beat.push(onset(i / 30, i), 30);
+      return beat.bpm();
+    };
+    // Rövid ütések, köztük halkabb nyolcadok, mint egy dobnál
+    const drum = (bpm: number) => (t: number) => {
+      const p = (t * bpm) / 60;
+      const near = (x: number) => Math.exp(-Math.pow((x - Math.round(x)) * (60 / bpm) * 30, 2));
+      return near(p) + 0.3 * near(p * 2);
+    };
+    expect(Math.abs(run(drum(96)) - 96)).toBeLessThan(3);
+    expect(Math.abs(run(drum(128)) - 128)).toBeLessThan(4);
+    expect(run(() => 0)).toBe(0);
+    let seed = 7;
+    const noise = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    expect(run(noise)).toBe(0);
+    // A fordulat mindig nyugodt marad
+    for (let bpm = 60; bpm <= 180; bpm += 5) {
+      expect(turnSecForBpm(bpm)).toBeGreaterThanOrEqual(8);
+      expect(turnSecForBpm(bpm)).toBeLessThanOrEqual(16);
     }
-    // A felhő csak ide-oda fordul: a mély mindig a magastól balra marad
-    for (let time = 0; time < 120; time += 1.7) {
-      pearlLabelPoint(PEARL_LABELS[0], time, 1, false, a);
-      pearlLabelPoint(PEARL_LABELS[1], time, 1, false, b);
-      expect(a[0]!).toBeLessThan(b[0]!);
+  });
+
+  it("sűrű zenénél is átlátható: tartósan legfeljebb 14 új gyöngy születik másodpercenként", () => {
+    const det = new NoteDetector();
+    const lv = new Float32Array(VIS_BINS);
+    let born = 0;
+    for (let i = 0; i < 300; i++) {
+      for (let b = 0; b < VIS_BINS; b++) lv[b] = b % 8 === (i >> 2) % 8 ? 0.85 : 0.3;
+      born += det.update(lv, lv, i / 30, 18);
     }
+    expect(born).toBeGreaterThan(40);
+    expect(born).toBeLessThanOrEqual(10 * 14 + 5);
+  });
+
+  it("élsimítás: kis képnél dupla felbontás, nagy kijelzőn a képpontszám korlátos", () => {
+    expect(superSample(800, 500)).toBe(2);
+    expect(superSample(3840, 2160)).toBe(1);
+    const s = superSample(1920, 1080);
+    expect(1920 * 1080 * s * s).toBeLessThan(4.3e6);
   });
 
   it("ragyogás: WebGL2 vagy lebegőpontos rajzcél nélkül nincs, a rajzolás a sima úton megy", () => {
@@ -229,7 +306,7 @@ describe("Látvány – tiszta számítás", () => {
     expect(Math.abs(next - 0.9)).toBeLessThan(0.02);
   });
 
-  it("spectrumGate: a stereo: 1 kérés csak bekapcsolva megy ki és lemondáskor stereo: 0 lesz", () => {
+  it("spectrumGate: a részletes spektrum csak kérésre megy ki, lemondáskor a szokásos 160 sáv tér vissza", () => {
     const sent: unknown[] = [];
     const gate = createSpectrumGate({
       send: (m) => {
@@ -242,11 +319,13 @@ describe("Látvány – tiszta számítás", () => {
     gate.connected();
     expect(sent).toHaveLength(0);
 
-    gate.setStereo(true);
-    expect(sent[0]).toEqual({ type: "subscribe", spectrum: 1, fps: 60, stereo: 1 });
+    gate.setDetail({ stereo: true, bands: 320 });
+    expect(sent[0]).toEqual({ type: "subscribe", spectrum: 1, fps: 60, stereo: 1, bands: 320 });
+    gate.setDetail({ stereo: true, bands: 320 });
+    expect(sent).toHaveLength(1);
 
-    gate.setStereo(false);
-    expect(sent[1]).toEqual({ type: "subscribe", spectrum: 1, fps: 60, stereo: 0 });
+    gate.setDetail(null);
+    expect(sent[1]).toEqual({ type: "subscribe", spectrum: 1, fps: 60, stereo: 0, bands: 160 });
 
     const sil = silentSpectrum({ type: "spectrum", levels: [0.5], levels_l: [0.5], levels_r: [0.2] });
     expect(sil.levels_l).toEqual([]);
@@ -266,6 +345,10 @@ function installMockThree() {
     attributes: Record<string, { array: Float32Array; needsUpdate: boolean }> = {};
     setAttribute(name: string, attr: { array: Float32Array; needsUpdate: boolean }) {
       this.attributes[name] = attr;
+    }
+    index: { array: Uint32Array; needsUpdate: boolean } | null = null;
+    setIndex(attr: { array: Uint32Array; needsUpdate: boolean }) {
+      this.index = attr;
     }
     setDrawRange() {}
     dispose() {}
@@ -420,48 +503,130 @@ describe("Látvány – felület, beállítások, sztereó kérés, WebGL elenge
 
   it("subscribe stereo csak az Alagút és Tölcsér látványnál megy ki, elhagyáskor megszűnik", () => {
     installMockThree();
-    const spy = vi.spyOn(session, "setSpectrumStereoWanted");
+    const spy = vi.spyOn(session, "setSpectrumDetail");
 
     act(() => {
       root.render(<VisualStage />);
     });
     // Alap: Időcső -> nem kér sztereót
     expect(visualNeedsStereo("tube")).toBe(false);
-    expect(spy).toHaveBeenLastCalledWith(false);
+    expect(spy).toHaveBeenLastCalledWith({ stereo: false, bands: 320 });
 
     // Átváltás Alagútra -> kér sztereót
     act(() => {
       useDspStore.getState().setVisualActive("tunnel");
     });
-    expect(spy).toHaveBeenLastCalledWith(true);
+    expect(spy).toHaveBeenLastCalledWith({ stereo: true, bands: 320 });
 
     // Átváltás Gyöngyökre -> lemondja
     act(() => {
       useDspStore.getState().setVisualActive("pearls");
     });
-    expect(spy).toHaveBeenLastCalledWith(false);
+    expect(spy).toHaveBeenLastCalledWith({ stereo: false, bands: 320 });
 
     // Átváltás Tölcsérre -> kér sztereót, majd unmount -> lemondja
     act(() => {
       useDspStore.getState().setVisualActive("funnel");
     });
-    expect(spy).toHaveBeenLastCalledWith(true);
+    expect(spy).toHaveBeenLastCalledWith({ stereo: true, bands: 320 });
 
     act(() => {
       root.unmount();
     });
-    expect(spy).toHaveBeenLastCalledWith(false);
+    expect(spy).toHaveBeenLastCalledWith(null);
   });
 
-  it("tengelyfeliratok csak ott vannak, ahol jelentésük van: cső (Hz) és gyöngyök (mély, magas, hangos, régebbi)", () => {
+  it("a kész dombok nem változnak: új hangnál a gyűrűk csak továbbfordulnak, a tartalmuk azonos marad", () => {
+    installMockThree();
+    const history = new VisualHistoryRing(640);
+    const slice = new Float32Array(VIS_BINS);
+    let seed = 11;
+    const push = () => {
+      // Gyorsan változó, rövid ütések: pont ez villogott korábban
+      for (let b = 0; b < VIS_BINS; b++) {
+        seed = (seed * 16807) % 2147483647;
+        slice[b] = seed / 2147483647 > 0.8 ? 0.9 : 0.1;
+      }
+      history.push(slice, slice, slice);
+    };
+    for (let i = 0; i < 300; i++) push();
+    const tube = new TubeRenderer((window as any).THREE, true);
+    const frame = (phase = 0) => {
+      tube.update({
+        history,
+        palette: "viz",
+        turnSec: 12,
+        view: { yaw: 0, pitch: 0, zoom: 1 },
+        diameter: 1,
+        length: 8,
+        dimFactor: 1,
+        calmGain: 1,
+        hdr: true,
+        lineGain: 1,
+        stepsPerSec: 30,
+        phase,
+      });
+      const pos = (tube as any).bodyPos as Float32Array;
+      const ring = (m: number) =>
+        Array.from({ length: 40 }, (_, k) => Math.hypot(pos[(m * VIS_BINS + 40 + k) * 3 + 1]!, pos[(m * VIS_BINS + 40 + k) * 3 + 2]!));
+      const angle = (m: number) => Math.atan2(pos[(m * VIS_BINS + 60) * 3 + 1]!, pos[(m * VIS_BINS + 60) * 3 + 2]!);
+      return { rings: Array.from({ length: 30 }, (_, m) => ring(m)), angle: angle(5) };
+    };
+    // A megvilágítás sem billenhet át egyik képről a másikra: a cső átlagos fénye alig változik
+    const light = () => {
+      const col = (tube as any).bodyCol as Float32Array;
+      let sum = 0;
+      for (let i = 10 * VIS_BINS * 3; i < 60 * VIS_BINS * 3; i++) sum += col[i]!;
+      return sum;
+    };
+    const same = (a: number[], b: number[]) => a.forEach((x, i) => expect(x).toBeCloseTo(b[i]!, 5));
+    expect(stepsPerRing(12)).toBe(3);
+    let last = 0;
+    for (let i = 0; i < 40; i++) {
+      push();
+      frame();
+      if (last > 0) expect(Math.abs(light() / last - 1)).toBeLessThan(0.06);
+      last = light();
+    }
+    while (history.total() % 3 !== 0) push();
+    const before = frame();
+    const moved = frame(0.5);
+    for (let m = 1; m < 30; m++) same(moved.rings[m]!, before.rings[m]!);
+    expect(moved.angle).toBeLessThan(before.angle);
+    // Az él is a kész gyűrűk között mozog, nem az élő hangot követi: egy új szelet a tetején sem írja át a dombot
+    slice.fill(1);
+    history.push(slice, slice, slice);
+    const loud = frame();
+    // A korábbi szeletek szintje legfeljebb 0,9: a mostani 1,0 még nem látszhat
+    expect(Math.max(...loud.rings[0]!)).toBeLessThan(tubeRadiusAt(0.5, 0.95, 1));
+    for (let m = 1; m < 28; m++) same(loud.rings[m]!, before.rings[m]!);
+    push();
+    push();
+    // Három új szelet = egy új gyűrű: minden korábbi eggyel hátrébb kerül, változatlanul
+    const after = frame();
+    for (let m = 1; m < 29; m++) same(after.rings[m + 1]!, before.rings[m]!);
+  });
+
+  it("forgatás: húzásra változik és mentődik, magától nem; a Nézet alaphelyzetbe gomb visszaállítja", () => {
     installMockThree();
     act(() => root.render(<VisualStage />));
-    const labels = () => Array.from(host.querySelectorAll('[data-testid="visual-labels"] span')).map((e) => e.textContent);
-    expect(labels()).toEqual(["50 Hz", "200 Hz", "1 kHz", "4 kHz", "12 kHz"]);
-    act(() => useDspStore.getState().setVisualActive("pearls"));
-    expect(labels()).toHaveLength(4);
-    act(() => useDspStore.getState().setVisualActive("tunnel"));
-    expect(labels()).toHaveLength(0);
+    const canvas = host.querySelector<HTMLCanvasElement>('[data-testid="visual-canvas"]')!;
+    const view = () => useDspStore.getState().visual.views.tube;
+    expect(view()).toEqual(DEFAULT_VISUAL_VIEWS.tube);
+    const ev = (type: string, x: number, y: number) => canvas.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }));
+    act(() => {
+      ev("pointerdown", 100, 100);
+      ev("pointermove", 160, 80);
+    });
+    expect(view()).toEqual(DEFAULT_VISUAL_VIEWS.tube); // húzás közben még nem ír a tárba
+    act(() => void ev("pointerup", 160, 80));
+    expect(view().yaw).toBeGreaterThan(DEFAULT_VISUAL_VIEWS.tube.yaw);
+    expect(view().pitch).toBeGreaterThan(DEFAULT_VISUAL_VIEWS.tube.pitch);
+    expect(loadVisualSettings().views.tube).toEqual(view());
+    act(() => void canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
+    expect(view()).toEqual(DEFAULT_VISUAL_VIEWS.tube);
+    act(() => void canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true })));
+    expect(view().zoom).toBeGreaterThan(1);
   });
 
   it("régi motor (spectrum_stereo nélkül) felirata csak Alagút/Tölcsérnél jelenik meg", () => {

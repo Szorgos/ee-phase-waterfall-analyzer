@@ -8962,6 +8962,45 @@ static void testBridgeSpectrumStereo() {
           "stereo:0 után a sztereó számítás leáll (%llu -> %llu)",
           static_cast<unsigned long long>(countAfterOff), static_cast<unsigned long long>(countLater));
 
+    // Új kapcsolatok, egyetlen folyamatos olvasással (a wsWaitFor a következő üzenet elejét két hívás között eldobja)
+    net::closeSocket(cPlain);
+    net::closeSocket(cStereo);
+    cPlain = wsConnectLive(port, "/", nullptr, 3000);
+    cStereo = wsConnectLive(port, "/", nullptr, 3000);
+    CHECK(cPlain != net::kInvalidSocket && cStereo != net::kInvalidSocket, "két új kliens csatlakozott");
+
+    // 5. bands:320 -> csak a kérő kliens kap finomabb (320 sávos) spektrumot, ugyanazon a tengelyen; a másik marad 160-nál
+    wsSendText(cStereo, R"({"type":"subscribe","spectrum":1,"fps":60,"stereo":1,"bands":320})");
+    const auto bandsOf = [](const std::string& m, const char* key, size_t& peakBand) -> size_t {
+        json::Value v;
+        if (m.empty() || !json::parse(m, v)) return 0;
+        const json::Value* a = v.get(key);
+        if (!a || a->type != json::Value::Type::Array) return 0;
+        double best = -1.0;
+        for (size_t i = 0; i < a->arr.size(); ++i)
+            if (a->arr[i].numberOr(0.0) > best) best = a->arr[i].numberOr(0.0), peakBand = i;
+        return a->arr.size();
+    };
+    wsSendText(cPlain, R"({"type":"get_state"})");
+    std::vector<std::string> seenFine, seenPlain;
+    wsWaitFor(cStereo, "nincs ilyen szöveg", 700, &seenFine);
+    wsWaitFor(cPlain, "nincs ilyen szöveg", 700, &seenPlain);
+    size_t nFine = 0, nFineL = 0, pk = 0, pkL = 0, nPlain = 0, pkPlain = 0, plainOther = 0;
+    bool capSeen = false;
+    for (const auto& m : seenFine)
+        if (m.find("\"type\":\"spectrum\"") != std::string::npos) nFine = bandsOf(m, "levels", pk), nFineL = bandsOf(m, "levels_l", pkL);
+    for (const auto& m : seenPlain) {
+        if (m.find("\"spectrum_bands\"") != std::string::npos) capSeen = true;
+        if (m.find("\"type\":\"spectrum\"") == std::string::npos) continue;
+        nPlain = bandsOf(m, "levels", pkPlain);
+        if (nPlain != 160 || m.find("\"levels_l\"") != std::string::npos) ++plainOther;
+    }
+    const size_t want = SpectrumAnalyzer(4096, 320).bandOf(1000.0);
+    CHECK(nFine == 320 && nFineL == 320 && pk + 1 >= want && pk <= want + 1 && pkL + 1 >= want && pkL <= want + 1,
+          "bands:320: %zu / %zu sáv, 1 kHz a(z) %zu. sávban (várt %zu)", nFine, nFineL, pk, want);
+    CHECK(nPlain == 160 && plainOther == 0 && pkPlain + 1 >= bandOf(1000.0) && pkPlain <= bandOf(1000.0) + 1, "a nem kérő kliens 160 sávot kap (%zu)", nPlain);
+    CHECK(capSeen, "state.caps tartalmazza a spectrum_bands képességet");
+
     bridge.stop();
     net::closeSocket(cPlain);
     net::closeSocket(cStereo);

@@ -17,11 +17,17 @@ export interface SpectrumGateOptions {
   onPaused: () => void;
 }
 
+/** A Fényjáték igénye: külön bal/jobb spektrum, és 320 sáv a szokásos 160 helyett. */
+export interface SpectrumDetail {
+  stereo: boolean;
+  bands: 160 | 320;
+}
+
 export interface SpectrumGate {
   /** a láthatóság (vagy a takarás) változhatott */
   update(): void;
-  /** külön bal/jobb spektrum kérése vagy lemondása (Alagút és Tölcsér látványnál) */
-  setStereo(want: boolean): void;
+  /** részletesebb spektrum kérése (Fényjáték) vagy lemondása (null) */
+  setDetail(detail: SpectrumDetail | null): void;
   /** új kapcsolat épült fel: a motor oldalán a küldés be van kapcsolva */
   connected(): void;
   disconnected(): void;
@@ -31,7 +37,12 @@ export interface SpectrumGate {
 export function createSpectrumGate({ send, isHidden, onPaused }: SpectrumGateOptions): SpectrumGate {
   let online = false;
   let paused = false;
-  let wantStereo = false;
+  let detail: SpectrumDetail | null = null;
+  const subscribeMsg = (off = false): ClientMessage => {
+    const msg: ClientMessage = { type: "subscribe", spectrum: 1, fps: 60 };
+    if (detail) return { ...msg, stereo: detail.stereo ? 1 : 0, bands: detail.bands };
+    return off ? { ...msg, stereo: 0, bands: 160 } : msg;
+  };
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const cancel = () => {
@@ -53,29 +64,24 @@ export function createSpectrumGate({ send, isHidden, onPaused }: SpectrumGateOpt
       if (!isHidden()) {
         cancel();
         if (paused) {
-          const msg: ClientMessage = wantStereo
-            ? { type: "subscribe", spectrum: 1, fps: 60, stereo: 1 }
-            : { type: "subscribe", spectrum: 1, fps: 60 };
-          if (send(msg)) paused = false;
+          if (send(subscribeMsg())) paused = false;
         }
       } else if (online && !paused && timer === null) {
         timer = setTimeout(pause, SPECTRUM_PAUSE_DELAY_MS);
       }
     },
-    setStereo(want: boolean) {
-      if (wantStereo === want) return;
-      wantStereo = want;
-      if (online && !paused) {
-        send({ type: "subscribe", spectrum: 1, fps: 60, stereo: want ? 1 : 0 });
-      }
+    setDetail(next: SpectrumDetail | null) {
+      if (detail?.stereo === next?.stereo && detail?.bands === next?.bands) return;
+      detail = next;
+      if (online && !paused) send(subscribeMsg(true));
     },
     connected() {
       online = true;
       paused = false;
       if (isHidden()) {
         pause();
-      } else if (wantStereo) {
-        send({ type: "subscribe", spectrum: 1, fps: 60, stereo: 1 });
+      } else if (detail) {
+        send(subscribeMsg());
       }
     },
     disconnected() {

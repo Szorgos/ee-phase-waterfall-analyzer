@@ -18,6 +18,8 @@ checked: e2153c8f
   runs from left (bass) to right (treble). On [Tunnel](ui:vis.kind.tunnel) and [Funnel](ui:vis.kind.funnel), bass is at
   the bottom and treble is at the top.
 - **Loudness:** distance from the centre axis (or height in Pearls) reflects how loud each frequency is.
+- **Numbers:** the tubes show frequency below; Pearls show frequency, level (dB, relative to the current peak of the music) and
+  elapsed time (s).
 - **Time:** Time tube and Pearl tube wrap the last few seconds around the cylinder; Tunnel and Funnel stack rings in
   time; Pearls drift backwards as they age.
 - **Left and right channels:** on [Tunnel](ui:vis.kind.tunnel) and [Funnel](ui:vis.kind.funnel), the left half is the left
@@ -28,10 +30,13 @@ checked: e2153c8f
 1. Open the [Sound](ui:view.sound) page and pick [Light show](ui:vis.tab) at the top.
 2. Choose one of the five visuals and pick a colour palette (each visual remembers its own palette).
    [Rainbow](ui:vis.pal.szivarvany) colours by pitch, the other palettes by loudness; the pearls are always coloured by pitch.
-3. Use [Settings](ui:nav.settings) to adjust speed, rotation time, or for Tunnel the direction
+3. **Rotate it:** drag with the mouse and use the wheel to zoom. On the keyboard use the arrows, + and −; Home resets the view.
+   None of the visuals turn by themselves.
+4. Under [Settings](ui:nav.settings) the tubes have a [Diameter](ui:vis.diameter) and a [Rotation](ui:vis.turnMode) setting:
+   the tube turns to the beat, or in the time you set. The other visuals have a speed, and Tunnel has a direction
    ([Incoming](ui:vis.tunnel.toward) / [Receding](ui:vis.tunnel.away)) and motion ([Calm](ui:vis.tunnel.calm) /
    [Lively](ui:vis.tunnel.lively)).
-4. Click [Fullscreen](ui:analog.fullscreen.enter) or double-click the canvas to expand.
+5. Click [Fullscreen](ui:analog.fullscreen.enter) or double-click the canvas to expand.
 
 ## Comfort and reduced motion
 - Keep Tunnel on [Calm](ui:vis.tunnel.calm) if movement bothers you: it does not sway and the centre stays still.

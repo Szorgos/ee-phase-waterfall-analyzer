@@ -7,7 +7,8 @@
 import type { ThreeRuntime } from "@/dsp/threeLoader";
 import { MAX_PEARLS, type Pearl } from "./noteDetector";
 import { samplePaletteInto } from "./palettes";
-import type { VisualPaletteId } from "./types";
+import { PEARL_FREQS, PEARL_LEVELS, PEARL_TIMES, type ScaleLabel } from "./labels";
+import type { VisualPaletteId, VisualView } from "./types";
 
 const MAX_LINK_SEGS = MAX_PEARLS * 2;
 const PEARL_LIFE_SEC = 14.0;
@@ -18,41 +19,37 @@ export interface PearlsDrawParams {
   timeSec: number;
   speed: number;
   calmGain: number;
-  reducedMotion: boolean;
+  view: VisualView;
+  /** A frekvenciatengely hossza a térben */
+  width: number;
   /** Összeadódó fény (VisualGlow) */
   hdr: boolean;
+  lineGain: number;
 }
 
-/** A gyöngyfelhő állása: lassan ide-oda fordul, a tengelyek feliratai így mindig olvashatók. */
-export function pearlsAngles(timeSec: number, speed: number, reducedMotion: boolean): { yaw: number; pitch: number } {
-  if (reducedMotion) return { yaw: -0.42, pitch: -0.3 };
-  return {
-    yaw: 0.35 - 0.8 * Math.cos(timeSec * 0.14 * speed),
-    pitch: -0.3 + 0.05 * Math.sin(timeSec * 0.4 * speed),
-  };
+const F_LO = 40;
+const F_HI = 16000;
+const FLOOR_Y = -1.45;
+const Z_NEAR = -1.6;
+const DB_RANGE = 24;
+
+const freqU = (hz: number) => Math.max(0, Math.min(1, Math.log(hz / F_LO) / Math.log(F_HI / F_LO)));
+/** A régebbi hangok egyre lassabban távolodnak, így a végtelen is belefér a képbe. */
+const timeZ = (sec: number, speed: number) => Z_NEAR + 3.5 * (1 - Math.exp((-sec * Math.max(0.4, speed)) / 7.5));
+const levelY = (strength: number) => (Math.pow(Math.max(0, strength), 0.8) - 0.45) * 2.7;
+
+/** Egy skálafelirat helye a gyöngyök terében, a nézettel elfordítva. */
+export function pearlLabelPoint(label: ScaleLabel, view: VisualView, width: number, speed: number, out: Float32Array): void {
+  const x = label.axis === "freq" ? (freqU(label.value) - 0.5) * width : label.axis === "level" ? -width / 2 : width / 2;
+  const y = label.axis === "level" ? levelY(1 + label.value / DB_RANGE) : FLOOR_Y;
+  const z = label.axis === "time" ? timeZ(label.value, speed) : Z_NEAR;
+  const z1 = -x * Math.sin(view.yaw) + z * Math.cos(view.yaw);
+  out[0] = x * Math.cos(view.yaw) + z * Math.sin(view.yaw);
+  out[1] = y * Math.cos(view.pitch) - z1 * Math.sin(view.pitch);
+  out[2] = -(y * Math.sin(view.pitch) + z1 * Math.cos(view.pitch));
 }
 
-/** A három tengely feliratának helye: mély, magas, hangos, régebbi. */
-export const PEARL_LABELS = [
-  { key: "vis.axis.low", x: -2.2, y: -1.5, z: -1.7 },
-  { key: "vis.axis.high", x: 2.6, y: -1.5, z: -1.7 },
-  { key: "vis.axis.loud", x: -2.6, y: 1.85, z: -1.7 },
-  { key: "vis.axis.older", x: -2.6, y: -1.5, z: 1.95 },
-] as const;
-
-export function pearlLabelPoint(
-  label: { x: number; y: number; z: number },
-  timeSec: number,
-  speed: number,
-  reducedMotion: boolean,
-  out: Float32Array
-): void {
-  const { yaw, pitch } = pearlsAngles(timeSec, speed, reducedMotion);
-  const z1 = -label.x * Math.sin(yaw) + label.z * Math.cos(yaw);
-  out[0] = label.x * Math.cos(yaw) + label.z * Math.sin(yaw);
-  out[1] = label.y * Math.cos(pitch) - z1 * Math.sin(pitch);
-  out[2] = -(label.y * Math.sin(pitch) + z1 * Math.cos(pitch));
-}
+const GRID_LINES = PEARL_FREQS.length + PEARL_TIMES.length + PEARL_LEVELS.length + 2;
 
 export class PearlsRenderer {
   readonly group: any;
@@ -68,8 +65,8 @@ export class PearlsRenderer {
 
   private readonly linkPos = new Float32Array(MAX_LINK_SEGS * 2 * 3);
   private readonly linkCol = new Float32Array(MAX_LINK_SEGS * 2 * 3);
-  private readonly axisPos = new Float32Array(3 * 2 * 3);
-  private readonly axisCol = new Float32Array(3 * 2 * 3);
+  private readonly axisPos = new Float32Array(GRID_LINES * 2 * 3);
+  private readonly axisCol = new Float32Array(GRID_LINES * 2 * 3);
   private readonly aliveOrder = new Int32Array(MAX_PEARLS);
   private readonly px = new Float32Array(MAX_PEARLS);
   private readonly py = new Float32Array(MAX_PEARLS);
@@ -88,7 +85,7 @@ export class PearlsRenderer {
     this.mat4 = new THREE.Matrix4();
     this.tmpColor = new THREE.Color();
 
-    // 3 halvány tengelyvonal (mély-magas, hangos, régebbi)
+    // Számozott rács: a padlón a frekvencia és az idő, a bal falon a szint
     this.axisGeo = new THREE.BufferGeometry();
     this.axisGeo.setAttribute("position", new THREE.BufferAttribute(this.axisPos, 3));
     this.axisGeo.setAttribute("color", new THREE.BufferAttribute(this.axisCol, 3));
@@ -114,7 +111,7 @@ export class PearlsRenderer {
 
     // Árnyalt 3D golyók (egyetlen draw call, InstancedMesh).
     // Az instanceColor-t az első renderelés előtt létre kell hozni, hogy a Three.js r128 shader bekapcsolja.
-    this.sphereGeo = new T.SphereGeometry(1, 14, 10);
+    this.sphereGeo = new T.SphereGeometry(1, 22, 16);
     const MatCtor = T.MeshPhongMaterial ?? T.MeshLambertMaterial ?? T.MeshBasicMaterial;
     this.sphereMat = new MatCtor({ color: 0xffffff, specular: 0x777777, shininess: 55 });
     this.mesh = new T.InstancedMesh(this.sphereGeo, this.sphereMat, MAX_PEARLS);
@@ -127,7 +124,8 @@ export class PearlsRenderer {
   }
 
   update(p: PearlsDrawParams): void {
-    const { yaw, pitch } = pearlsAngles(p.timeSec, p.speed, p.reducedMotion);
+    const { yaw, pitch } = p.view;
+    const half = p.width / 2;
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cp = Math.cos(pitch);
@@ -144,24 +142,34 @@ export class PearlsRenderer {
     };
 
     // Tengelyek frissítése
-    const axShade = p.hdr ? 0.09 : 0.28;
+    const axShade = p.hdr ? 0.09 * p.lineGain : 0.28;
     this.axisMat.opacity = p.hdr ? 1 : 0.45;
-    const axSegs: readonly [number, number, number, number, number, number][] = [
-      [-2.6, -1.45, -1.7, 2.6, -1.45, -1.7],
-      [-2.6, -1.45, -1.7, -2.6, 1.5, -1.7],
-      [-2.6, -1.45, -1.7, -2.6, -1.45, 1.8],
-    ];
-    for (let i = 0; i < 3; i++) {
-      const s = axSegs[i]!;
-      const o = i * 6;
-      this.axisPos[o] = rotX(s[0], s[1], s[2]);
-      this.axisPos[o + 1] = rotY(s[0], s[1], s[2]);
-      this.axisPos[o + 2] = rotZ(s[0], s[1], s[2]);
-      this.axisPos[o + 3] = rotX(s[3], s[4], s[5]);
-      this.axisPos[o + 4] = rotY(s[3], s[4], s[5]);
-      this.axisPos[o + 5] = rotZ(s[3], s[4], s[5]);
-      for (let k = 0; k < 6; k++) this.axisCol[o + k] = axShade;
+    let seg = 0;
+    const line = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, shade: number) => {
+      const o = seg++ * 6;
+      this.axisPos[o] = rotX(x0, y0, z0);
+      this.axisPos[o + 1] = rotY(x0, y0, z0);
+      this.axisPos[o + 2] = rotZ(x0, y0, z0);
+      this.axisPos[o + 3] = rotX(x1, y1, z1);
+      this.axisPos[o + 4] = rotY(x1, y1, z1);
+      this.axisPos[o + 5] = rotZ(x1, y1, z1);
+      for (let k = 0; k < 6; k++) this.axisCol[o + k] = shade;
+    };
+    const far = Z_NEAR + 3.5;
+    for (const hz of PEARL_FREQS) {
+      const x = (freqU(hz) - 0.5) * p.width;
+      line(x, FLOOR_Y, Z_NEAR, x, FLOOR_Y, far, axShade * (hz === 100 || hz === 1000 || hz === 10000 ? 0.7 : 0.35));
     }
+    for (const sec of PEARL_TIMES) {
+      const z = timeZ(sec, p.speed);
+      line(-half, FLOOR_Y, z, half, FLOOR_Y, z, axShade * (sec === 0 ? 1 : 0.4));
+    }
+    for (const db of PEARL_LEVELS) {
+      const y = levelY(1 + db / DB_RANGE);
+      line(-half, y, Z_NEAR, -half, y, far, axShade * 0.4);
+    }
+    line(-half, FLOOR_Y, Z_NEAR, -half, levelY(1), Z_NEAR, axShade);
+    line(-half, FLOOR_Y, far, -half, levelY(1), far, axShade * 0.4);
     this.axisGeo.attributes.position.needsUpdate = true;
     this.axisGeo.attributes.color.needsUpdate = true;
 
@@ -190,10 +198,9 @@ export class PearlsRenderer {
     for (let idx = 0; idx < aliveN; idx++) {
       const item = p.pearls[this.aliveOrder[idx]!]!;
       const age = Math.max(0, p.timeSec - item.bornSec);
-      const uu = Math.max(0, Math.min(1, Math.log(Math.max(42, item.freqHz) / 42) / Math.log(3400 / 42)));
-      const x0 = (uu - 0.5) * 4.6;
-      const y0 = (Math.pow(item.strength, 0.8) - 0.45) * 2.7;
-      const z0 = -1.6 + 3.5 * (1 - Math.exp(-age / (7.5 / Math.max(0.4, p.speed))));
+      const x0 = (freqU(item.freqHz) - 0.5) * p.width;
+      const y0 = levelY(item.strength);
+      const z0 = timeZ(age, p.speed);
 
       const rx = rotX(x0, y0, z0);
       const ry = rotY(x0, y0, z0);
@@ -209,7 +216,7 @@ export class PearlsRenderer {
 
       samplePaletteInto(p.palette, item.u, this.tmpRgb, 0, near * ageFade * p.calmGain * (p.hdr ? 1.35 : 1.18), p.hdr);
       const fMix = (p.hdr ? 0.85 : 0.65) * flash;
-      const fAdd = (p.hdr ? 1.7 : 0.95) * flash;
+      const fAdd = (p.hdr ? 1.15 : 0.95) * flash;
       const cr = this.tmpRgb[0]! * (1 - fMix) + fAdd;
       const cg = this.tmpRgb[1]! * (1 - fMix) + fAdd;
       const cb = this.tmpRgb[2]! * (1 - fMix) + fAdd;
@@ -218,8 +225,8 @@ export class PearlsRenderer {
       this.pb[idx] = cb;
 
       const radius =
-        (0.055 + 0.16 * Math.pow(item.strength, 1.5)) *
-        (0.55 + 0.45 * Math.exp(-age / 3) + 1.35 * flash) *
+        (0.05 + 0.11 * Math.pow(item.strength, 1.5)) *
+        (0.55 + 0.45 * Math.exp(-age / 3) + 0.75 * flash) *
         Math.sqrt(Math.max(0.15, ageFade));
 
       // Transzformációs mátrix (csak eltolás + egyenletes skála)
@@ -247,7 +254,7 @@ export class PearlsRenderer {
         if (item.isBass !== wantBass) continue;
         if (prevIdx >= 0 && item.bornSec - prevBorn < 0.75 && lPtr + 6 <= this.linkPos.length) {
           const age = Math.max(0, p.timeSec - item.bornSec);
-          const boost = 0.26 + 1.4 * Math.exp(-age / 0.4);
+          const boost = (0.3 + 1.4 * Math.exp(-age / 0.4)) * Math.exp(-age / 3.5) * (p.hdr ? p.lineGain : 1);
           this.linkPos[lPtr] = this.px[prevIdx]!;
           this.linkPos[lPtr + 1] = this.py[prevIdx]!;
           this.linkPos[lPtr + 2] = this.pz[prevIdx]!;

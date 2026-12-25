@@ -17,7 +17,7 @@ import {
 } from "./spectrumAdapter";
 import type { TunnelDirection, TunnelMotion, VisualPaletteId } from "./types";
 
-const MAX_RINGS = 112;
+const MAX_RINGS = 224;
 const RIB_STEP = 6;
 const RIB_COUNT = Math.ceil(RING_POINTS / RIB_STEP);
 const MAX_SEGMENTS = MAX_RINGS * RING_POINTS + (MAX_RINGS - 1) * RIB_COUNT;
@@ -33,6 +33,7 @@ export interface TunnelDrawParams {
   reducedMotion: boolean;
   /** Összeadódó fény (VisualGlow) */
   hdr: boolean;
+  lineGain: number;
 }
 
 export class TunnelRenderer {
@@ -81,7 +82,12 @@ export class TunnelRenderer {
 
   update(p: TunnelDrawParams): void {
     const lively = p.motion === "lively" && !p.reducedMotion;
-    const rings = lively ? 96 : MAX_RINGS;
+    /** Az alagút hossza szeletben, alapsebességnél */
+    const span = lively ? 96 : 112;
+    // Minden gyűrű pontosan egy szelet, és a helye áll: a hang halad végig rajtuk, így a kész rajz nem villog
+    const speed = Math.max(0.5, p.speed);
+    const rings = Math.min(MAX_RINGS, Math.ceil(span / speed));
+    const density = p.hdr ? Math.min(1, speed) : 1;
     const rawL = p.history.rawLeft();
     const rawR = p.history.rawRight();
 
@@ -91,13 +97,10 @@ export class TunnelRenderer {
     this.material.opacity = p.hdr ? 1 : 0.92;
 
     for (let k = 0; k < rings; k++) {
-      const q = k / rings;
       // Csökkentett mozgásnál nincs alagútmozgás: a legfrissebb (0.) szelet jelenik meg finom mélységi csillapítással
-      const ageIdx = p.reducedMotion
-        ? 0
-        : p.direction === "toward"
-          ? Math.round((rings - 1 - k) / Math.max(0.4, p.speed))
-          : Math.round(k / Math.max(0.4, p.speed));
+      const ageIdx = p.reducedMotion ? 0 : k;
+      const along = Math.min(0.9999, (k * speed) / span);
+      const q = p.direction === "toward" && !p.reducedMotion ? 1 - along : along;
       const off = p.history.sliceOffset(Math.min(p.history.capacity - 1, ageIdx));
       fillRingSlice(rawL, off, rawR, off, this.ringBuf);
 
@@ -125,7 +128,7 @@ export class TunnelRenderer {
         this.gridZ[idx] = -zz; // A kamera origóban áll és -Z irányba néz
 
         const level = p.hdr ? (lively ? 0.13 + 1.25 * s : 0.12 + 1.1 * s) : (0.22 + 1.35 * s) * 1.65;
-        const intensity = depthFade * level * p.calmGain;
+        const intensity = depthFade * level * density * p.calmGain * (p.hdr ? p.lineGain : 1);
         samplePaletteInto(p.palette, paletteInput(p.palette, s, RING_U[i]!), this.tmpRgb, 0, intensity, p.hdr);
         this.gridR[idx] = this.tmpRgb[0]!;
         this.gridG[idx] = this.tmpRgb[1]!;

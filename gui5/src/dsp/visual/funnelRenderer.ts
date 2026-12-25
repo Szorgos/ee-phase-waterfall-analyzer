@@ -13,9 +13,11 @@ import {
   RING_U,
   type VisualHistoryRing,
 } from "./spectrumAdapter";
-import type { VisualPaletteId } from "./types";
+import type { VisualPaletteId, VisualView } from "./types";
 
-const RINGS = 74;
+/** A tölcsér hossza szeletben, alapsebességnél; lassabb mozgásnál több gyűrű fér rá */
+const SPAN = 73;
+const RINGS = 2 * SPAN + 1;
 const RIB_STEP = 6;
 const RIB_COUNT = Math.ceil(RING_POINTS / RIB_STEP);
 const MAX_SEGMENTS = RINGS * RING_POINTS + (RINGS - 1) * RIB_COUNT;
@@ -23,12 +25,13 @@ const MAX_SEGMENTS = RINGS * RING_POINTS + (RINGS - 1) * RIB_COUNT;
 export interface FunnelDrawParams {
   history: VisualHistoryRing;
   palette: VisualPaletteId;
-  timeSec: number;
+  view: VisualView;
   speed: number;
   calmGain: number;
   reducedMotion: boolean;
   /** Összeadódó fény (VisualGlow) */
   hdr: boolean;
+  lineGain: number;
 }
 
 export class FunnelRenderer {
@@ -81,19 +84,24 @@ export class FunnelRenderer {
     const rawR = p.history.rawRight();
     const pulse = p.history.bassPulse();
 
-    const yaw = p.reducedMotion ? 0.8 : 0.8 + 0.22 * Math.sin(p.timeSec * 0.37 * p.speed);
-    const pitch = p.reducedMotion ? 0.16 : 0.16 + 0.06 * Math.sin(p.timeSec * 0.29 * p.speed);
+    const { yaw, pitch } = p.view;
+    const lineGain = p.hdr ? p.lineGain : 1;
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     const cp = Math.cos(pitch);
     const sp = Math.sin(pitch);
 
     this.material.opacity = p.hdr ? 1 : 0.92;
-    samplePaletteInto(p.palette, 0.55, this.rimRgb, 0, (p.hdr ? 0.55 : 1.07) * p.calmGain, p.hdr);
+    samplePaletteInto(p.palette, 0.55, this.rimRgb, 0, (p.hdr ? 0.55 * lineGain : 1.07) * p.calmGain, p.hdr);
 
-    for (let k = 0; k < RINGS; k++) {
-      const q = k / (RINGS - 1);
-      const ageIdx = p.reducedMotion ? 0 : Math.round(k / Math.max(0.4, p.speed));
+    // Minden gyűrű pontosan egy szelet, és a helye áll: a hang halad végig rajtuk, így a kész rajz nem villog
+    const speed = Math.max(0.5, p.speed);
+    const rings = Math.min(RINGS, Math.ceil(SPAN / speed) + 1);
+    const density = p.hdr ? Math.min(1, speed) : 1;
+
+    for (let k = 0; k < rings; k++) {
+      const ageIdx = p.reducedMotion ? 0 : k;
+      const q = Math.min(1, (k * speed) / SPAN);
       const off = p.history.sliceOffset(Math.min(p.history.capacity - 1, ageIdx));
       fillRingSlice(rawL, off, rawR, off, this.ringBuf);
 
@@ -121,12 +129,12 @@ export class FunnelRenderer {
         const camDist = z2 + 7.4;
         const near = Math.pow(Math.max(0.16, Math.min(1, (9.6 - camDist) / 5.2)), 1.1);
         const level = p.hdr ? (0.18 + 1.3 * s) * (1 - 0.35 * q) * 1.1 : (0.26 + 1.4 * s) * (1 - 0.32 * q) * 1.9;
-        const intensity = near * level * p.calmGain;
+        const intensity = near * level * density * p.calmGain * lineGain;
         samplePaletteInto(p.palette, paletteInput(p.palette, s, RING_U[i]!), this.tmpRgb, 0, intensity, p.hdr);
         let cr = this.tmpRgb[0]!;
         let cg = this.tmpRgb[1]!;
         let cb = this.tmpRgb[2]!;
-        if (k === RINGS - 1) {
+        if (k === rings - 1) {
           cr += this.rimRgb[0]!;
           cg += this.rimRgb[1]!;
           cb += this.rimRgb[2]!;
@@ -138,7 +146,7 @@ export class FunnelRenderer {
     }
 
     let ptr = 0;
-    for (let k = 0; k < RINGS; k++) {
+    for (let k = 0; k < rings; k++) {
       const rowOff = k * RING_POINTS;
       for (let i = 0; i < RING_POINTS; i++) {
         const a = rowOff + i;
@@ -159,7 +167,7 @@ export class FunnelRenderer {
         ptr += 6;
       }
     }
-    for (let k = 0; k < RINGS - 1; k++) {
+    for (let k = 0; k < rings - 1; k++) {
       const r0 = k * RING_POINTS;
       const r1 = (k + 1) * RING_POINTS;
       for (let i = 0; i < RING_POINTS; i += RIB_STEP) {

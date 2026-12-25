@@ -851,6 +851,7 @@ private:
         bool piDisplay = false;         // ez a kapcsolat a Pi kis kijelzőjeként (PiShell) jelentkezett be
         bool spectrum = true;           // kér-e spektrumot, és milyen gyakran
         bool spectrumStereo = false;    // kér-e külön bal/jobb spektrumot (levels_l, levels_r)
+        bool spectrumFine = false;      // 160 helyett 320 sávot kér (Fényjáték)
         int spectrumMs = 16;
         clock::time_point lastSpectrum{};
         clock::time_point lastOpenUrl{};
@@ -1007,6 +1008,8 @@ private:
 
     void run() {
         SpectrumAnalyzer analyzer(4096, 160);
+        SpectrumAnalyzer fineAnalyzer(4096, kFineSpectrumBands);   // csak akkor dolgozik, ha van kérő kliens
+        bool fineActive = false;
         std::vector<float> chunk(8192 * 2);
         auto lastSpectrum = clock::now();
         auto lastStatus = clock::now();
@@ -1015,7 +1018,7 @@ private:
         auto lastPull = clock::now();
         bool freshAudio = false;
         std::string spectrumMsg;
-        std::string spectrumStereoMsg;
+        std::string spectrumStereoMsg, fineMsg, fineStereoMsg;
         uint64_t spectrumSeq = 0;
         // Őrszem (beépített hibajelentés): a híd szála minden körben jelez; ha valamelyik lépésnél beragad (pl. a hang
         // lehúzásából nem jön ki), az őrszál az utolsó címkével jelzi
@@ -1052,6 +1055,8 @@ private:
                 const double inSr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
                 const double sr = inSr > 0 ? inSr : 48000.0;
                 analyzer.setSampleRate(sr);   // a mély sávok decimálásához
+                fineActive = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->spectrumFine; });
+                if (fineActive) fineAnalyzer.setSampleRate(sr);
                 const auto pullStart = clock::now();
                 const double elapsed = std::min(0.25, std::chrono::duration<double>(pullStart - lastPull).count());
                 lastPull = pullStart;
@@ -1059,6 +1064,7 @@ private:
                 size_t got;
                 while (budget > 0 && (got = cb_.pullAudio(chunk.data(), std::min(chunk.size() / 2, budget))) > 0) {
                     analyzer.push(chunk.data(), got);
+                    if (fineActive) fineAnalyzer.push(chunk.data(), got);
                     freshAudio = true;
                     budget -= std::min(budget, got);
                     if (clock::now() - pullStart >= kBridgePullBudget) break;
@@ -1068,13 +1074,21 @@ private:
             if (!clients_.empty()) {
                 const auto now = clock::now();
                 const bool wanted = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum; });
-                const bool wantedStereo = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->spectrumStereo; });
+                const bool wantedStereo = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->spectrumStereo && !c->spectrumFine; });
                 if (wanted && freshAudio && now - lastSpectrum >= std::chrono::milliseconds(16)) {
                     const double sr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
                     analyzer.compute(sr > 0 ? sr : 48000.0, wantedStereo);
                     if (wantedStereo) ++testStereoSpectrumCount_;
                     spectrumMsg = buildSpectrumMessage(analyzer, sr, false);
                     spectrumStereoMsg = wantedStereo ? buildSpectrumMessage(analyzer, sr, true) : std::string();
+                    fineMsg.clear();
+                    fineStereoMsg.clear();
+                    if (fineActive) {
+                        const bool st = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->spectrumFine && c->spectrumStereo; });
+                        fineAnalyzer.compute(sr > 0 ? sr : 48000.0, st);
+                        fineMsg = buildSpectrumMessage(fineAnalyzer, sr, false);
+                        if (st) fineStereoMsg = buildSpectrumMessage(fineAnalyzer, sr, true);
+                    }
                     ++spectrumSeq;
                     lastSpectrum = now;
                     freshAudio = false;
@@ -1085,8 +1099,9 @@ private:
                     if (!c->spectrum || c->spectrumSeq == spectrumSeq || spectrumMsg.empty() ||
                         now - c->lastSpectrum < std::chrono::milliseconds(c->spectrumMs))
                         continue;
-                    const std::string& msgToSend = (c->spectrumStereo && !spectrumStereoMsg.empty()) ? spectrumStereoMsg : spectrumMsg;
-                    queueText(*c, msgToSend, true);
+                    const std::string* msgToSend = (c->spectrumStereo && !spectrumStereoMsg.empty()) ? &spectrumStereoMsg : &spectrumMsg;
+                    if (c->spectrumFine && !fineMsg.empty()) msgToSend = (c->spectrumStereo && !fineStereoMsg.empty()) ? &fineStereoMsg : &fineMsg;
+                    queueText(*c, *msgToSend, true);
                     c->spectrumSeq = spectrumSeq;
                     c->lastSpectrum = now;
                 }
@@ -3519,6 +3534,7 @@ private:
             cur_->spectrum = !cur_->line && num(msg, "spectrum", 1.0) != 0.0;   // Bluetoothon nincs spektrum
             cur_->spectrumMs = 1000 / std::clamp(static_cast<int>(num(msg, "fps", 60.0)), 1, 60);
             cur_->spectrumStereo = cur_->spectrum && num(msg, "stereo", 0.0) != 0.0;
+            cur_->spectrumFine = cur_->spectrum && num(msg, "bands", 160.0) == static_cast<double>(kFineSpectrumBands);
             return;
         }
         if (type == "media") {
@@ -4079,6 +4095,8 @@ private:
         s += tmp;
     }
 
+    static constexpr size_t kFineSpectrumBands = 320;
+
     std::string buildSpectrumMessage(const SpectrumAnalyzer& a, double sr, bool includeStereo = false) const {
         std::string s;
         s.reserve(a.numBands() * (includeStereo ? 26 : 14) + 64);
@@ -4344,7 +4362,7 @@ public:
             hasCap = true;
         }
         if (hasCap) caps += ",";
-        caps += "\"pi_display\",\"spectrum_stereo\"";
+        caps += "\"pi_display\",\"spectrum_stereo\",\"spectrum_bands\"";
         hasCap = true;
         caps += "]";
         if (hasCap) {

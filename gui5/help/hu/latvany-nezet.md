@@ -18,6 +18,8 @@ checked: e2153c8f
   esetében balról jobbra halad a mélytől a magasig; az [Alagút](ui:vis.kind.tunnel) és a [Tölcsér](ui:vis.kind.funnel)
   gyűrűiben alul vannak a mélyek, felül a magasak.
 - **Hangerő:** a tengelytől mért távolság (vagy a Gyöngyöknél a magasság) mutatja, milyen erős az adott hang.
+- **Számok:** a csövek alatt a frekvencia áll, a Gyöngyöknél a frekvencia, a szint (dB, a zene mostani csúcsához mérve) és az
+  eltelt idő (s).
 - **Idő:** az Időcső és a Gyöngycső körben mutatja az elmúlt néhány másodpercet; az Alagútban és a Tölcsérben a gyűrűk
   egymás mögött követik az időt; a Gyöngyöknél a régebbi hangok hátrafelé távolodnak.
 - **Bal és jobb oldal:** az [Alagút](ui:vis.kind.tunnel) és a [Tölcsér](ui:vis.kind.funnel) bal fele a bal csatorna, jobb
@@ -29,10 +31,13 @@ checked: e2153c8f
 2. Válassz az öt látvány közül, majd a színsávval válassz színvilágot (minden látvány külön megjegyzi a saját színét).
    A [Szivárvány](ui:vis.pal.szivarvany) a hangmagasságot színezi, a többi színvilág a hangerőt; a gyöngyök színe mindig a
    hangmagasságot mutatja.
-3. A [Beállítások](ui:nav.settings) gomb alatt állíthatod a sebességet, a fordulat idejét, az Alagútnál pedig az irányt
+3. **Forgasd el:** húzd az egérrel, a görgővel nagyíts. Billentyűzettel a nyilak, a + és a −, a Home pedig visszaállít.
+   Magától egyik látvány sem fordul el.
+4. A [Beállítások](ui:nav.settings) gomb alatt a csöveknél az [Átmérő](ui:vis.diameter) és a [Forgás](ui:vis.turnMode)
+   állítható: a cső a zene ütemére fordul, vagy a megadott idő alatt. A többi látványnál a sebesség, az Alagútnál az irány
    ([Szembe jön](ui:vis.tunnel.toward) / [Távolodik](ui:vis.tunnel.away)) és a mozgást ([Nyugodt](ui:vis.tunnel.calm) /
    [Élénk](ui:vis.tunnel.lively)).
-4. A [Teljes képernyő](ui:analog.fullscreen.enter) gombbal vagy dupla kattintással nagyíthatod ki.
+5. A [Teljes képernyő](ui:analog.fullscreen.enter) gombbal vagy dupla kattintással nagyíthatod ki.
 
 ## Nyugalom és csökkentett mozgás
 - Ha az Alagút mozgása zavaró, hagyd [Nyugodt](ui:vis.tunnel.calm) állásban: ilyenkor nem imbolyog, és a kép közepe áll.

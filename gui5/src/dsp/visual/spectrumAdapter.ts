@@ -1,17 +1,17 @@
 /**
  * Tiszta, tesztelhető spektrum-előfeldolgozás és gyűrűs előzménypuffer a „Látvány” nézethez.
- * - A motor 0–24 kHz-es (warped vagy log) sávjait leképezi a látványok 144 logaritmikus sávjára (30 Hz – 16 kHz).
+ * - A motor 0–24 kHz-es (warped vagy log) sávjait leképezi a látványok 200 logaritmikus sávjára (25 Hz – 20 kHz).
  * - Képkockánként nulla memóriafoglalás (előre foglalt Float32Array pufferek).
  * - Alagút és Tölcsér gyűrű-leképezés: alul a mély, felül a magas; bal fél (x < 0) = bal csatorna, jobb fél (x > 0) = jobb csatorna.
  * - Globális fényerő-simító: a teljes kép fényereje másodpercenként háromnál többször nem ugorhat (nyugalom, nincs villogás).
  */
 import { FS_MAX_HZ } from "@/dsp/freqAxis";
 
-export const VIS_BINS = 144;
-export const VIS_F_MIN = 30;
-export const VIS_F_MAX = 16000;
+export const VIS_BINS = 200;
+export const VIS_F_MIN = 25;
+export const VIS_F_MAX = 20000;
 
-/** A 144 logaritmikus sáv középfrekvenciái (Hz), megegyezve a látványterv FQ tömbjével. */
+/** A 200 logaritmikus sáv középfrekvenciái (Hz). */
 export const VIS_FREQS: Float32Array = (() => {
   const arr = new Float32Array(VIS_BINS);
   const ratio = VIS_F_MAX / VIS_F_MIN;
@@ -22,7 +22,7 @@ export const VIS_FREQS: Float32Array = (() => {
 })();
 
 /**
- * A 144 sáv magas-kiemelő dőlése: +3 dB/oktáv 100 Hz-től. A motor sávonként a csúcsot küldi, nem a sáv összegét, ezért a
+ * A 200 sáv magas-kiemelő dőlése: +3 dB/oktáv 100 Hz-től. A motor sávonként a csúcsot küldi, nem a sáv összegét, ezért a
  * látványterv 1,6 dB/oktávjánál több kell, hogy a magas hangok is látszódjanak.
  */
 const VIS_TILT_NORM: Float32Array = (() => {
@@ -53,7 +53,7 @@ export interface VisualRemapTable {
   w1: Float32Array;
 }
 
-/** Előre kiszámított leképezési tábla a motor spektrumsávjaiból a 144 látványsávra. */
+/** Előre kiszámított leképezési tábla a motor spektrumsávjaiból a 200 látványsávra. */
 export function buildVisualRemapTable(
   srcLen: number,
   srcF0: number | undefined,
@@ -171,6 +171,8 @@ export class VisualHistoryRing {
   readonly bins: number;
   private head = 0;
   private filled = 0;
+  /** Hány szelet került be eddig összesen: ebből minden szeletnek állandó sorszáma van */
+  private count = 0;
   private readonly monoData: Float32Array;
   private readonly leftData: Float32Array;
   private readonly rightData: Float32Array;
@@ -199,6 +201,7 @@ export class VisualHistoryRing {
     this.leftData.set(left, off);
     this.rightData.set(right, off);
     if (this.filled < this.capacity) this.filled++;
+    this.count++;
   }
 
   /**
@@ -223,6 +226,11 @@ export class VisualHistoryRing {
   sliceOffset(ageSteps: number): number {
     if (ageSteps < 0 || ageSteps >= this.filled || ageSteps >= this.capacity) return -1;
     return ((this.head - ageSteps + this.capacity * 2) % this.capacity) * this.bins;
+  }
+
+  /** Az eddig beérkezett szeletek száma; a legfrissebb sorszáma ennél eggyel kisebb. */
+  total(): number {
+    return this.count;
   }
 
   rawMono(): Float32Array {
