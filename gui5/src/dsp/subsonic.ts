@@ -16,6 +16,14 @@ export const SUBSONIC_MIN_HZ = 10;
 export const SUBSONIC_MAX_HZ = 60;
 /** Az 1 Hz-es mód kikapcsolt csúszkájának kezdőértéke bekapcsoláskor (a régi alapértelmezett vágás). */
 export const SUBSONIC_DEFAULT_HZ = 20;
+/** Ennél mélyebb vagy egyenlő alsó határú hangfalhoz a motor nem javasol mélyvágást (M3). */
+export const SUBSONIC_DEEP_SPEAKER_HZ = 24;
+/** Ennél gyengébb jel-zaj viszonynál a motor nem ad biztos alsó határt (M4). */
+export const SUBSONIC_MIN_SNR_DB = 12;
+/** M8: ennél nagyobb veszteség a hangfal alsó határán figyelmeztetést ad (dB). */
+export const SUBSONIC_WARN_SOFT_DB = 1;
+/** M8: ennél nagyobb veszteség erősebb figyelmeztetést ad (dB); tiltás nincs. */
+export const SUBSONIC_WARN_STRONG_DB = 3;
 
 export function hasSubsonic1HzCap(caps: readonly string[]): boolean {
   return caps.includes(SUBSONIC_1HZ_CAP);
@@ -27,11 +35,60 @@ export function clampSubsonicHz(hz: number): number {
   return Math.min(SUBSONIC_MAX_HZ, Math.max(SUBSONIC_MIN_HZ, Math.round(hz)));
 }
 
+/**
+ * 4. rendű Butterworth felüláteresztő szűrő várható csillapítása (dB, pozitív szám) `freqHz` frekvencián:
+ * `10 · log10(1 + (cutoffHz / freqHz)^8)`. Csak kijelzéshez és előnézethez; a javaslatot mindig a motor adja.
+ */
+export function subsonicLossDb(cutoffHz: number, freqHz: number): number {
+  if (!(cutoffHz > 0) || !(freqHz > 0) || !Number.isFinite(cutoffHz) || !Number.isFinite(freqHz)) return 0;
+  return 10 * Math.log10(1 + Math.pow(cutoffHz / freqHz, 8));
+}
+
+/** A megjelenített görbe pontjaira alkalmazott mélyvágás-előnézet (dB). */
+export function applySubsonicToCurve(
+  freqs: readonly number[],
+  db: readonly number[],
+  cutoffHz: number
+): number[] {
+  if (!(cutoffHz > 0)) return [...db];
+  const out = new Array<number>(db.length);
+  for (let i = 0; i < db.length; i++) {
+    const v = db[i]!;
+    const f = freqs[i]!;
+    out[i] = Number.isFinite(v) && f > 0 ? v - subsonicLossDb(cutoffHz, f) : v;
+  }
+  return out;
+}
+
+export type SubsonicWarnLevel = "none" | "soft" | "strong";
+
+/** M8: figyelmeztetési szint a hangfal mért alsó határán fellépő veszteség alapján. */
+export function subsonicWarnLevel(cutoffHz: number, lowHz: number): SubsonicWarnLevel {
+  if (!(cutoffHz > 0) || !(lowHz > 0)) return "none";
+  const loss = subsonicLossDb(cutoffHz, lowHz);
+  if (loss > SUBSONIC_WARN_STRONG_DB) return "strong";
+  if (loss > SUBSONIC_WARN_SOFT_DB) return "soft";
+  return "none";
+}
+
 export interface SubsonicRecommendation {
   /** A javasolt vágás (Hz). */
   hz: number;
   /** A hangfal mért alsó pontja (Hz), amire a javaslat szól; kétcsatornás mérésnél a kisebbik. */
   lowHz: number;
+}
+
+/** A hangfal mért alsó határa (Hz); kétcsatornás mérésnél a kisebbik. 0, ha nem ismert. */
+export function speakerLowCutoffHz(
+  result: Pick<
+    MeasurementResultMessage,
+    "speaker_low_cutoff_hz" | "speaker_low_cutoff_left_hz" | "speaker_low_cutoff_right_hz"
+  > | null
+): number {
+  if (!result) return 0;
+  const lows = [result.speaker_low_cutoff_hz, result.speaker_low_cutoff_left_hz, result.speaker_low_cutoff_right_hz]
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+  return lows.length ? Math.min(...lows) : 0;
 }
 
 /** A mérés eredményéből a javaslat; null, ha a motor nem adott (régi motor, vagy 0: nincs javaslat). */
@@ -43,9 +100,57 @@ export function subsonicRecommendation(
 ): SubsonicRecommendation | null {
   const hz = result?.recommended_subsonic_hz;
   if (typeof hz !== "number" || !Number.isFinite(hz) || hz < SUBSONIC_MIN_HZ || hz > SUBSONIC_MAX_HZ) return null;
-  const lows = [result!.speaker_low_cutoff_hz, result!.speaker_low_cutoff_left_hz, result!.speaker_low_cutoff_right_hz]
-    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
-  return { hz: Math.round(hz), lowHz: lows.length ? Math.min(...lows) : 0 };
+  return { hz: Math.round(hz), lowHz: speakerLowCutoffHz(result) };
+}
+
+export type SubsonicCardInfo =
+  | { mode: "rec"; rec: SubsonicRecommendation; lowHz: number }
+  | { mode: "deep"; rec: null; lowHz: number }
+  | { mode: "unknown"; rec: null; lowHz: 0 };
+
+/**
+ * A mélyvágás-kártya alaphelyzete a mérés eredménye alapján:
+ * - `rec` (M2): a motor adott javaslatot (10–60 Hz)
+ * - `deep` (M3): nincs javaslat, mert a hangfal mélyre szól (alsó határ ≤ 24 Hz, megfelelő jel-zaj)
+ * - `unknown` (M4): nincs javaslat, mert az alsó határ nem mérhető biztosan
+ * - `null` (M5): régi motor vagy a mező hiányzik
+ */
+export function subsonicCardInfo(
+  result: Pick<
+    MeasurementResultMessage,
+    | "recommended_subsonic_hz"
+    | "speaker_low_cutoff_hz"
+    | "speaker_low_cutoff_left_hz"
+    | "speaker_low_cutoff_right_hz"
+    | "snr_db"
+  > | null
+): SubsonicCardInfo | null {
+  if (!result) return null;
+  const rec = subsonicRecommendation(result);
+  if (rec) return { mode: "rec", rec, lowHz: rec.lowHz };
+  if (typeof result.recommended_subsonic_hz !== "number" || !Number.isFinite(result.recommended_subsonic_hz)) {
+    return null;
+  }
+  const lowHz = speakerLowCutoffHz(result);
+  const snrOk = typeof result.snr_db !== "number" || !Number.isFinite(result.snr_db) || result.snr_db >= SUBSONIC_MIN_SNR_DB;
+  if (lowHz > 0 && lowHz <= SUBSONIC_DEEP_SPEAKER_HZ && snrOk) {
+    return { mode: "deep", rec: null, lowHz };
+  }
+  return { mode: "unknown", rec: null, lowHz: 0 };
+}
+
+/**
+ * M13: a méréssorozat azonosítója a mélyvágás-választás megjegyzéséhez. Újraszámoláskor (cél, mélyek/magasak
+ * állítása) azonos marad; másik méréssorozat vagy fájl megnyitásakor megváltozik, és a választás alaphelyzetbe áll.
+ */
+export function subsonicSeriesKey(result: MeasurementResultMessage | null): string | null {
+  if (!result) return null;
+  const pts = Array.isArray(result.points) ? result.points : [];
+  if (pts.length > 0) {
+    return `pts:${pts.map((p) => `${p.id}:${p.measured_at ?? ""}`).join(",")}|${result.channel}`;
+  }
+  const firstDb = result.measured_dbs?.[0] ?? result.measured_left_dbs?.[0] ?? "";
+  return `raw:${result.channel}|${result.speaker_low_cutoff_hz ?? ""}|${result.recommended_subsonic_hz ?? ""}|${result.cal_file ?? ""}|${result.freqs?.length ?? 0}|${firstDb}`;
 }
 
 /** A mostani beállítás a javaslathoz képest: ugyanaz, többet vág (magasabb), kevesebbet vág, vagy ki van kapcsolva. */
@@ -61,6 +166,10 @@ export function subsonicRecState(currentHz: number, recHz: number): SubsonicRecS
 export interface SubsonicSnapshot {
   subsonicHz: number;
   subMode?: number;
+  /** A szobakorrekcióval együtt ment-e be (hogy a fő Visszavonás gomb is visszaállítsa). */
+  withRoom?: boolean;
+  /** A beállított célfrekvencia (ha a motor ettől eltérőt jelent megerősítés után, kézi módosítás történt). */
+  appliedHz?: number;
 }
 
 export const SUBSONIC_UNDO_STORAGE_KEY = "aq5.subsonicUndo";
@@ -69,11 +178,19 @@ export function readSubsonicUndo(): SubsonicSnapshot | null {
   try {
     const raw = localStorage.getItem(SUBSONIC_UNDO_STORAGE_KEY);
     if (!raw) return null;
-    const s = JSON.parse(raw) as { v?: number; subsonicHz?: unknown; subMode?: unknown };
+    const s = JSON.parse(raw) as {
+      v?: number;
+      subsonicHz?: unknown;
+      subMode?: unknown;
+      withRoom?: unknown;
+      appliedHz?: unknown;
+    };
     if (!s || s.v !== 1 || typeof s.subsonicHz !== "number" || !Number.isFinite(s.subsonicHz)) return null;
     return {
       subsonicHz: s.subsonicHz,
       ...(typeof s.subMode === "number" && Number.isFinite(s.subMode) ? { subMode: s.subMode } : {}),
+      ...(s.withRoom === true ? { withRoom: true } : {}),
+      ...(typeof s.appliedHz === "number" && Number.isFinite(s.appliedHz) ? { appliedHz: s.appliedHz } : {}),
     };
   } catch {
     return null;

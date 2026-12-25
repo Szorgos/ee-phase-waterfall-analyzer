@@ -242,6 +242,54 @@
       "uj": "meas.page.label",
       "ok": "A terv négy oldala: a nézetcsoportok választója megszűnt, ezért a hozzáférhető neve (Nézetcsoport) sem kell; a helyét a fejlécsor oldalválasztója vette át, annak neve a meas.page.label. A csoportok neve (meas.group.*) a telefonos lenyílóban megmaradt.",
       "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "subrec.apply",
+      "uj": "subq.applyOnly",
+      "ok": "A3 mélyvágás-kérdés: a Korrekció panel alján lévő egygombos javaslatsor helyett a Korrekció alkalmazása gomb fölötti kérdéskártya került be (M1–M13); az alkalmazás a fő gombbal vagy alkalmazás után a subq.applyOnly gombbal történik.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.hint",
+      "uj": "subq.profileNote",
+      "ok": "A3 mélyvágás-kérdés: a régi javaslatsor magyarázata helyett a kérdéskártya élő hatás- és profilmentési megjegyzései (subq.impact, subq.profileNote) kerültek be.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.stateHigher",
+      "uj": "subq.m6Higher",
+      "ok": "A3 mélyvágás-kérdés (M6): a már bekapcsolt mélyvágás összevetését a subq.m6Higher / subq.m6HigherNoLow feliratok mutatják.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.stateLower",
+      "uj": "subq.m6Lower",
+      "ok": "A3 mélyvágás-kérdés (M6): a már bekapcsolt mélyvágás összevetését a subq.m6Lower / subq.m6LowerNoLow feliratok mutatják.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.stateOff",
+      "uj": "subq.offBadge",
+      "ok": "A3 mélyvágás-kérdés (M1, M3, M4): kikapcsolt állapotban a kártya a „Nem” választást vagy a „Ki” jelvényt (subq.offBadge) mutatja.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.stateSet",
+      "uj": "subq.activeTitle",
+      "ok": "A3 mélyvágás-kérdés: az aktív állapotot a motorból visszaigazolt subq.activeTitle és subq.m6Same felirat jelzi.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.text",
+      "uj": "subq.m2Desc",
+      "ok": "A3 mélyvágás-kérdés (M2): a hangfal alsó határának egyszerűbb magyarázatát a subq.m2Desc adja.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
+    },
+    {
+      "regi": "subrec.textNoLow",
+      "uj": "subq.m2DescNoLow",
+      "ok": "A3 mélyvágás-kérdés (M2): ismeretlen alsó határnál a subq.m2DescNoLow adja a leírást.",
+      "dontes": "2026-12-25, a tulajdonos a mélyvágás-kérdés tervéről és rajzáról: „Elfogadom a javaslataidat”."
     }
   ],
   "uzenetek": []

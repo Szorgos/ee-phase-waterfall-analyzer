@@ -220,6 +220,7 @@ export function ListenTrialBar({ t }: { t: T }) {
   const listen = useDetailedStore((s) => s.listen);
   const end = useDetailedStore((s) => s.endListening);
   const connected = useAppStore((s) => s.connectionPhase === "connected");
+  const subsonicEngineHz = useDspStore((s) => s.subsonicEngineHz);
   useEffect(() => () => void useDetailedStore.getState().endListening(), []);
   const states: ListenState[] = ["original", "simple", "detailed"];
   // A próba a Convolver szűrőjének helyére a sajátjait tölti: ha az nem tölthető vissza, a három állás előre le van tiltva
@@ -273,6 +274,11 @@ export function ListenTrialBar({ t }: { t: T }) {
         )}
       </span>
       {block && <UnsavedIrFix t={t} block={block} id="btn-res-listen-ir" />}
+      {(subsonicEngineHz ?? 0) > 0 && (
+        <span className="aq-res-listen-sub" data-testid="res-listen-subsonic">
+          {t("res.listen.subsonicBoth")}
+        </span>
+      )}
       <RoomApplyRow t={t} />
     </section>
   );

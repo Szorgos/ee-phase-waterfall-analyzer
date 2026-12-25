@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Ear, SlidersHorizontal } from "lucide-react";
 import { ChartRangeButton, useChartView } from "@/components/chart/ChartRangeButton";
 import { clipSeries, type ChartAxes } from "@/components/chart/chartRange";
-import { MeasureChart, rangeNote, type ChartWheelZoom } from "@/components/chart/MeasureChart";
+import { MeasureChart, rangeNote, uiColor, type ChartLayers, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import { buildExportText, formatX, type ChartSeries, type YAxisSpec } from "@/components/chart/chartModel";
 import { isSeriesHidden, useChartPrefs } from "@/components/chart/chartPrefs";
 import {
@@ -15,11 +15,13 @@ import { triggerTextDownload } from "@/dsp/presets";
 import { buildDetailedView, parseGuardZones } from "@/dsp/detailedCorrection";
 import { buildRoomResultView, resultSides, sideDeviation, type ResultSide, type RoomResultView } from "@/dsp/roomResultView";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
+import { applySubsonicToCurve, speakerLowCutoffHz, subsonicWarnLevel } from "@/dsp/subsonic";
 import { useAppStore } from "@/store/appStore";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
+import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { CHANNEL_TOKENS, type SeriesPaint } from "@/theme/chartSeries";
-import { useMeasureStore } from "@/views/measure/measureStore";
+import { effectiveSubsonicChartState, useMeasureStore } from "@/views/measure/measureStore";
 import {
   CautionList,
   CorrectionCards,
@@ -47,9 +49,34 @@ const X_DOMAIN: [number, number] = [20, 20000];
 const tokenOf = (seriesId: string): string =>
   seriesId === "target" ? CHANNEL_TOKENS.target : seriesId.endsWith("-r") ? CHANNEL_TOKENS.right : CHANNEL_TOKENS.left;
 
-function sideSeries(view: RoomResultView, side: ResultSide, part: "before" | "after", t: T): ChartSeries[] {
-  const kind: ChartSeries["kind"] = part === "before" ? "measured" : "corrected";
+function sideSeries(
+  view: RoomResultView,
+  side: ResultSide,
+  part: "before" | "after",
+  t: T,
+  subsonicHz = 0
+): ChartSeries[] {
   const out: ChartSeries[] = [];
+  if (part === "after" && subsonicHz > 0) {
+    // Előnézet vagy aktív mélyvágás: erősen a mélyvágásos görbe, halványan szaggatottan a nélküle számolt
+    const addSub = (id: string, noSubId: string, label: string, noSubLabel: string, color: (typeof COLOR)["left"], y: readonly number[]) => {
+      out.push({ id: noSubId, label: noSubLabel, ...color, kind: "modelled", alpha: 0.42, x: view.freqs, y });
+      out.push({ id, label, ...color, kind: "measured", x: view.freqs, y: applySubsonicToCurve(view.freqs, y, subsonicHz) });
+    };
+    if (view.single) {
+      addSub("after", "after-nosub", t("res.curve.afterSub", { hz: subsonicHz }), t("res.curve.afterNoSub"), COLOR.left, view.single.after);
+    } else {
+      if (side !== "right" && view.left) {
+        addSub("after-l", "after-nosub-l", t("res.curve.afterSubL", { hz: subsonicHz }), t("res.curve.afterNoSubL"), COLOR.left, view.left.after);
+      }
+      if (side !== "left" && view.right) {
+        addSub("after-r", "after-nosub-r", t("res.curve.afterSubR", { hz: subsonicHz }), t("res.curve.afterNoSubR"), COLOR.right, view.right.after);
+      }
+    }
+    out.push({ id: "target", label: t("res.curve.target"), ...COLOR.target, kind: "target", x: view.freqs, y: view.target });
+    return out;
+  }
+  const kind: ChartSeries["kind"] = part === "before" ? "measured" : "corrected";
   const add = (id: string, label: string, color: (typeof COLOR)["left"], y: readonly number[]) =>
     out.push({ id, label, ...color, kind, x: view.freqs, y });
   if (view.single) add(part, t(`res.curve.${part}`), COLOR.left, view.single[part]);
@@ -59,6 +86,64 @@ function sideSeries(view: RoomResultView, side: ResultSide, part: "before" | "af
   }
   out.push({ id: "target", label: t("res.curve.target"), ...COLOR.target, kind: "target", x: view.freqs, y: view.target });
   return out;
+}
+
+/** Függőleges vágási jelölővonal és címke az „Utána” grafikonon (csak előnézetnél vagy szóló mélyvágásnál). */
+function subsonicMarkerLayer(hz: number, warn: boolean): ChartLayers | undefined {
+  if (!(hz > 0)) return undefined;
+  return {
+    under: (ctx, g) => {
+      if (hz < g.domain[0] || hz > g.domain[1]) return;
+      const x = Math.round(g.xOf(hz)) + 0.5;
+      const stroke = uiColor(g.colors, warn ? "--warn" : "--accent");
+      const textCol = uiColor(g.colors, warn ? "--warn-text" : "--accent");
+      ctx.save();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, g.plot.t);
+      ctx.lineTo(x, g.plot.t + g.plot.h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const label = `${hz} Hz`;
+      ctx.font = "600 10px monospace";
+      const tw = ctx.measureText(label).width;
+      const padX = 6;
+      const bw = tw + padX * 2;
+      const bh = 18;
+      const bx = Math.min(g.plot.l + g.plot.w - bw - 4, Math.max(g.plot.l + 4, x + 5));
+      const by = g.plot.t + 5;
+      ctx.fillStyle = g.colors.bg;
+      ctx.beginPath();
+      ctx.roundRect?.(bx, by, bw, bh, 9);
+      if (!ctx.roundRect) ctx.rect(bx, by, bw, bh);
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = textCol;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+      ctx.restore();
+    },
+  };
+}
+
+function combineLayers(a?: ChartLayers, b?: ChartLayers): ChartLayers | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    under:
+      a.under || b.under
+        ? (ctx, g) => {
+            a.under?.(ctx, g);
+            b.under?.(ctx, g);
+          }
+        : undefined,
+    strip: a.strip ?? b.strip,
+  };
 }
 
 /** A két grafikon közös függőleges tartománya: 5 dB-re kerekítve, hogy az Előtte és az Utána összemérhető legyen. */
@@ -100,6 +185,7 @@ export function RoomListenBar({ t }: { t: T }) {
   }, [room.result, room.bandOff, room.appliedBandOff, room.eqMode, room.headroomDb, room.appliedPreampDb]);
   const abOriginal = useToolsStore((s) => s.room.abOriginal);
   const toggle = useToolsStore((s) => s.toggleRoomAbCompare);
+  const subsonicEngineHz = useDspStore((s) => s.subsonicEngineHz);
   const pick = (original: boolean) => {
     if (applied && abOriginal !== original) toggle();
   };
@@ -138,6 +224,11 @@ export function RoomListenBar({ t }: { t: T }) {
             ? t(deltaDb < 0 ? "rw.abQuieterNotice" : "rw.abLouderNotice", { db: fmtDb(Math.abs(deltaDb), lang) })
             : t("res.listen.sameLevel")}
       </span>
+      {(subsonicEngineHz ?? 0) > 0 && (
+        <span className="aq-res-listen-sub" data-testid="res-listen-subsonic">
+          {t("res.listen.subsonicBoth")}
+        </span>
+      )}
       <RoomApplyRow t={t} />
     </section>
   );
@@ -155,6 +246,12 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const setEqOpen = useMeasureStore((s) => s.setEqOpen);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
   const setPanelOpen = useMeasureStore((s) => s.setPanelOpen);
+  const caps = useDspStore((s) => s.caps);
+  const subsonicEngineHz = useDspStore((s) => s.subsonicEngineHz);
+  const subsonicSeriesKeyState = useMeasureStore((s) => s.subsonicSeriesKey);
+  const subsonicChoiceState = useMeasureStore((s) => s.subsonicChoice);
+  const subsonicCustomHzState = useMeasureStore((s) => s.subsonicCustomHz);
+  const subsonicCustomOpenState = useMeasureStore((s) => s.subsonicCustomOpen);
   const [side, setSide] = useState<ResultSide>("both");
   // G4-1c: a két grafikonnak egy közös kurzora, eszközsora és jelmagyarázata van
   const [cursor, setCursor] = useState(1000);
@@ -180,6 +277,30 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   const zones = useMemo(() => parseGuardZones(result?.guard_zones), [result]);
   const guardLabel = t("res.guardLabel");
   const layers = useMemo(() => guardLayer(zones, guardLabel), [zones, guardLabel]);
+  const subChart = useMemo(
+    () =>
+      effectiveSubsonicChartState(
+        {
+          subsonicSeriesKey: subsonicSeriesKeyState,
+          subsonicChoice: subsonicChoiceState,
+          subsonicCustomHz: subsonicCustomHzState,
+          subsonicCustomOpen: subsonicCustomOpenState,
+        },
+        result,
+        caps,
+        subsonicEngineHz
+      ),
+    [subsonicSeriesKeyState, subsonicChoiceState, subsonicCustomHzState, subsonicCustomOpenState, result, caps, subsonicEngineHz]
+  );
+  const subWarn = useMemo(
+    () => (subChart.hz > 0 ? subsonicWarnLevel(subChart.hz, speakerLowCutoffHz(result)) !== "none" : false),
+    [subChart.hz, result]
+  );
+  const afterLayers = useMemo(
+    () => combineLayers(layers, subsonicMarkerLayer(subChart.hz, subWarn)),
+    [layers, subChart.hz, subWarn]
+  );
+  // A függőleges skála a mélyvágás nélküli görbékből számolódik, hogy a mélyvágástól ne ugorjon
   const range = useMemo(() => (view ? commonRange(view) : null), [view]);
   const axes: ChartAxes = { kind: "logFreq", domain: X_DOMAIN, yRange: range ?? [-30, 20], yUnit: "dB" };
   const shown = useChartView(RANGE_ID, axes);
@@ -214,7 +335,10 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
   };
   const yAxis: YAxisSpec = { title: t("chart.axis.level"), unit: "dB", range, decimals: 1 };
   const xAxis = { kind: "logFreq" as const, title: t("chart.axis.freq"), domain: X_DOMAIN };
-  const series = { before: sideSeries(view, side, "before", t), after: sideSeries(view, side, "after", t) };
+  const series = {
+    before: sideSeries(view, side, "before", t, 0),
+    after: sideSeries(view, side, "after", t, subChart.hz),
+  };
   const target = series.before.find((s) => s.id === "target")!;
   const own = (part: "before" | "after") => series[part].filter((s) => s.id !== "target");
   const legendItems: Array<{ s: ChartSeries; charts: string[] }> = [
@@ -254,8 +378,14 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         onCursorChange={setCursor}
         imageRequest={imageAsk[part]}
         exportName={`aqulify_room_${part}`}
-        exportNote={part === "after" ? t("res.afterNote") : undefined}
-        layers={layers}
+        exportNote={
+          part === "after"
+            ? subChart.hz > 0
+              ? `${t("res.afterNote")} · ${t("res.subsonicExportNote", { hz: subChart.hz })}`
+              : t("res.afterNote")
+            : undefined
+        }
+        layers={part === "after" ? afterLayers : layers}
         wheelZoom={wheelZoom}
         heightClass="flex-1 min-h-[190px]"
         className="flex-1 min-h-0"
@@ -275,6 +405,11 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
               <b>{fmtDb(dev.after, lang)} dB</b>
             </span>
             <span className="aq-res-hint">{t("res.devHint", { lo: Math.round(view.bandLo) })}</span>
+            {subChart.hz > 0 && (
+              <span className="aq-res-sub-note" data-testid="res-dev-no-sub">
+                {t("res.devNoSubsonic")}
+              </span>
+            )}
           </p>
         )}
         <p className="aq-res-cost" data-testid="res-cost">

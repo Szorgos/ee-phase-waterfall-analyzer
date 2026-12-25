@@ -4,7 +4,15 @@ import { ROOM_VOLUME_M3, type DecayRef } from "@/dsp/decayAdvice";
 import { CAMERA_HOME, clampCamera, type WaterfallCamera } from "@/dsp/waterfall3d";
 import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
-import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
+import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
+import {
+  clampSubsonicHz,
+  hasSubsonic1HzCap,
+  SUBSONIC_DEFAULT_HZ,
+  subsonicCardInfo,
+  subsonicSeriesKey,
+} from "@/dsp/subsonic";
+import type { AnalysisBands, MeasurementIrChannel, MeasurementResultMessage } from "@/ws/protocol";
 import { ALL_VIEWS, isViewAvailable, pageOfView, pageViews, type MeasureViewId } from "@/views/measure/measureViews";
 import { WATERFALL_STYLES, type WaterfallStyle } from "@/views/measure/waterfallScene";
 
@@ -104,6 +112,57 @@ export function useEffectivePage(caps: readonly string[]): MeasurePage {
   return useMeasureStore((s) => effectivePage(s.page, caps, s.decaySplit ? undefined : s.view));
 }
 
+/** A mélyvágás-kérdés választása a Korrekció panelen (M1: mindig „none” az alaphelyzet). */
+export type SubsonicChoice = "none" | "recommended" | "custom";
+
+export interface EffectiveSubsonicSelection {
+  choice: SubsonicChoice;
+  customHz: number;
+  customOpen: boolean;
+}
+
+/** A sorozathoz tartozó aktív választás (M13: új sorozatnál alaphelyzetbe esik). */
+export function effectiveSubsonicSelection(
+  state: Pick<MeasureState, "subsonicSeriesKey" | "subsonicChoice" | "subsonicCustomHz" | "subsonicCustomOpen">,
+  seriesKey: string | null
+): EffectiveSubsonicSelection {
+  if (!seriesKey || state.subsonicSeriesKey !== seriesKey) {
+    return { choice: "none", customHz: SUBSONIC_DEFAULT_HZ, customOpen: false };
+  }
+  return {
+    choice: state.subsonicChoice,
+    customHz: state.subsonicCustomHz,
+    customOpen: state.subsonicCustomOpen,
+  };
+}
+
+/**
+ * Az „Utána” grafikonon mutatandó mélyvágás (Hz) és hogy csak előnézet-e.
+ * Ha a felhasználó választott (javasolt vagy saját), azt mutatja; különben a motor által visszaigazolt aktív értéket.
+ */
+export function effectiveSubsonicChartState(
+  state: Pick<MeasureState, "subsonicSeriesKey" | "subsonicChoice" | "subsonicCustomHz" | "subsonicCustomOpen">,
+  result: MeasurementResultMessage | null,
+  caps: readonly string[],
+  engineHz: number | null
+): { hz: number; isPreview: boolean } {
+  if (!result || !hasSubsonic1HzCap(caps) || seriesUsesPhoneMic(result)) return { hz: 0, isPreview: false };
+  const key = subsonicSeriesKey(result);
+  const sel = effectiveSubsonicSelection(state, key);
+  const info = subsonicCardInfo(result);
+  if (sel.choice === "recommended" && info?.rec) {
+    return { hz: info.rec.hz, isPreview: engineHz !== info.rec.hz };
+  }
+  if (sel.choice === "custom" || sel.customOpen) {
+    const hz = clampSubsonicHz(sel.customHz);
+    return { hz, isPreview: hz > 0 && engineHz !== hz };
+  }
+  if (engineHz !== null && engineHz > 0) {
+    return { hz: engineHz, isPreview: false };
+  }
+  return { hz: 0, isPreview: false };
+}
+
 export interface MeasureState extends MeasurePrefs {
   /** A látható oldal (a munkamenetben; az Eszközök kártyájáról nyitva az Eredmény). */
   page: MeasurePage;
@@ -123,6 +182,11 @@ export interface MeasureState extends MeasurePrefs {
   helpOpen: boolean;
   /** L3: a Basszus-összhang rész nyitva (a munkamenetben; alapból összecsukva) */
   bassJointOpen: boolean;
+  /** A3: a mélyvágás-kérdés sorozathoz kötött választása (M1: alaphelyzet „none”; M13: új sorozatnál visszaáll). */
+  subsonicSeriesKey: string | null;
+  subsonicChoice: SubsonicChoice;
+  subsonicCustomHz: number;
+  subsonicCustomOpen: boolean;
 
   setView: (view: MeasureViewId) => void;
   setPref: <K extends keyof MeasurePrefs>(key: K, value: MeasurePrefs[K]) => void;
@@ -136,6 +200,10 @@ export interface MeasureState extends MeasurePrefs {
   setEqOpen: (open: boolean) => void;
   setHelpOpen: (open: boolean) => void;
   setBassJointOpen: (open: boolean) => void;
+  setSubsonicChoice: (seriesKey: string | null, choice: SubsonicChoice, customHz?: number) => void;
+  setSubsonicCustomHz: (seriesKey: string | null, hz: number) => void;
+  setSubsonicCustomOpen: (seriesKey: string | null, open: boolean, initialHz?: number) => void;
+  resetSubsonicChoice: () => void;
 }
 
 const DEFAULT_PREFS: MeasurePrefs = {
@@ -273,6 +341,10 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   eqOpen: null,
   helpOpen: false,
   bassJointOpen: false,
+  subsonicSeriesKey: null,
+  subsonicChoice: "none",
+  subsonicCustomHz: SUBSONIC_DEFAULT_HZ,
+  subsonicCustomOpen: false,
 
   setView: (view) => {
     // A nézet az oldalát is hozza; a Lecsengés oldalon egy nézet választása az „Egymás mellett” elrendezést váltja
@@ -311,4 +383,25 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   setEqOpen: (eqOpen) => set({ eqOpen }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
   setBassJointOpen: (bassJointOpen) => set({ bassJointOpen }),
+  setSubsonicChoice: (seriesKey, choice, customHz) =>
+    set(() => ({
+      subsonicSeriesKey: seriesKey,
+      subsonicChoice: choice,
+      subsonicCustomOpen: choice === "custom",
+      ...(customHz !== undefined ? { subsonicCustomHz: clampSubsonicHz(customHz) || SUBSONIC_DEFAULT_HZ } : {}),
+    })),
+  setSubsonicCustomHz: (seriesKey, hz) =>
+    set(() => ({
+      subsonicSeriesKey: seriesKey,
+      subsonicCustomHz: clampSubsonicHz(hz) || SUBSONIC_DEFAULT_HZ,
+    })),
+  setSubsonicCustomOpen: (seriesKey, open, initialHz) =>
+    set(() => ({
+      subsonicSeriesKey: seriesKey,
+      subsonicCustomOpen: open,
+      subsonicChoice: open ? "custom" : "none",
+      ...(initialHz !== undefined ? { subsonicCustomHz: clampSubsonicHz(initialHz) || SUBSONIC_DEFAULT_HZ } : {}),
+    })),
+  resetSubsonicChoice: () =>
+    set({ subsonicChoice: "none", subsonicCustomOpen: false }),
 }));
