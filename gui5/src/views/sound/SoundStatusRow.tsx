@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { getBuiltinTarget } from "@/dsp/builtinTargets";
 import { EQ_GLOBAL_MODES } from "@/dsp/eqMath";
+import { readProfileChain } from "@/dsp/profileChain";
 import { readProfileTarget } from "@/dsp/profileTarget";
 import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
 import { translate } from "@/i18n";
@@ -9,6 +10,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useProfileMismatch } from "@/store/profileMatch";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { useTargetOverlayStore } from "@/store/targetOverlayStore";
+import { ChainTag, useChainBlockedKey } from "@/views/sound/ProfileChainUi";
 
 /**
  * Állapotsor a Hangzás nézet eszköztára alatt (G3c): mi alakítja most a hangot (Equalizer, Convolver, mindkettő vagy
@@ -31,6 +33,8 @@ export function SoundStatusRow() {
   const activeProfile = useDspStore((s) => s.presetsDoc.active);
   const editZone = useDspStore((s) => s.editZone);
   const irProfile = useDspStore((s) => s.presetsDoc.active !== null && s.presetsDoc.presets[s.presetsDoc.active]?.kind === "ir");
+  const chained = useDspStore((s) => readProfileChain(s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined) !== null);
+  const chainBlocked = useChainBlockedKey();
   const mismatch = useProfileMismatch();
   const profileTargetKind = useDspStore(
     (s) => readProfileTarget(s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined)?.kind ?? null
@@ -67,7 +71,8 @@ export function SoundStatusRow() {
   }
   const kindKey = target?.kind === "room" ? "st.kindRoom" : target?.kind === "iem" ? "st.kindIem" : "st.kindHp";
 
-  // P15: a „ide mentődik” csak akkor igaz, ha az aktív profil szól; szűrőprofilba semmi nem mentődik magától
+  // P15: a „ide mentődik” csak akkor igaz, ha az aktív profil szól; szűrőprofilba a hangszínből semmi nem mentődik magától,
+  // a láncos szűrőprofilba (A9) a modulok állása igen
   const profileNote = mismatch
     ? mismatch.owner !== null
       ? t("st.filterOfOther", { name: mismatch.owner })
@@ -77,7 +82,9 @@ export function SoundStatusRow() {
     : editZone > 0
       ? t("st.zoneNote")
       : irProfile
-        ? null
+        ? chained && !chainBlocked
+          ? t("chainp.statusIr")
+          : null
         : t("st.autosave");
   const profileName = activeProfile && mismatch ? t("preset.modifiedName", { name: activeProfile }) : activeProfile;
 
@@ -142,6 +149,7 @@ export function SoundStatusRow() {
               <span className="aq-sound-status-name" title={profileName!}>
                 {profileName}
               </span>
+              {chained && <ChainTag testId="chain-tag-status" />}
               {profileNote && (
                 <span className="aq-sound-status-muted" title={profileNote} data-testid="sound-status-profile-note">
                   {profileNote}

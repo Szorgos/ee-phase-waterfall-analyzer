@@ -8159,6 +8159,30 @@ static void testProfileChainA9() {
         noDither.ditherMode = 0;
         const ParamData gone = load(off, noDither);
         CHECK(!gone.has(kFlagOutStage) && gone.chDelayMs[0] == 2.0f && gone.chGainDb[0] == -6.0f, "dither nélkül: a fokozat kikapcsol, az értékek megmaradnak");
+        // Ami eddig nem szólt, azt a lánc nem kapcsolhatja be
+        const std::string on = eqPart + R"(,"chain":{"v":1,"modules":{"outstage":1},"outstage":{"delayL":2,"gainL":-6}}})";
+        ParamData stored = rich;   // eltett dither-mód, kikapcsolt fokozat
+        stored.set(kFlagOutStage, false);
+        const ParamData quiet = load(on, stored), loud = load(on, rich);
+        CHECK(quiet.has(kFlagOutStage) && quiet.ditherMode == 0 && quiet.chDelayMs[0] == 2.0f && loud.ditherMode == 2 && loud.chDelayMs[0] == 2.0f,
+              "eddig néma dithert a lánc nem kapcsol be a kimeneti fokozattal; a szóló dither marad");
+        CHECK(load(eqPart + R"(,"delayLMs":1.5})", stored).ditherMode == 2, "lánc nélküli (régi) késleltetéses profil: a dither-mód változatlan, mint eddig");
+        ParamData tier = stored;   // Legjobb fokozat: a dither a kikapcsolt fokozat mellett is szól
+        tier.qualityTier = 3;
+        const ParamData neutral = load(eqPart + R"(,"chain":{"v":1,"modules":{"outstage":0},"outstage":{"delayL":0,"delayR":0,"gainL":0,"gainR":0,"invertL":0,"invertR":0}}})", tier);
+        CHECK(autoprofile::endDitherOn(tier) && autoprofile::endDitherOn(neutral) && neutral.ditherMode == 2, "Legjobb fokozat: a szóló dither semleges láncnál is marad");
+        bool sameRule = true;
+        for (int32_t mode = 0; mode < 3; ++mode)
+            for (int32_t q = 0; q < 4; ++q)
+                for (int k = 0; k < 4; ++k) {
+                    ParamData d = transparentParams();
+                    d.ditherMode = mode;
+                    d.qualityTier = q;
+                    d.set(kFlagOutStage, (k & 1) != 0);
+                    if (k & 2) d.chGainDb[1] = -2.0f;
+                    sameRule = sameRule && autoprofile::endDitherOn(d) == liveq::endDitherOn(d);
+                }
+        CHECK(sameRule, "a dither szabálya ugyanaz, mint a láncé (liveq::endDitherOn), minden állásban");
     }
 
     // 5. Minden érték a határolón megy át: túl nagy / kicsi szám minden mezőben

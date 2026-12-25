@@ -20,6 +20,17 @@ import {
   type PresetsDoc,
 } from "@/dsp/presets";
 import {
+  PROFILE_CHAIN_CAP,
+  buildProfileChain,
+  chainSection,
+  isChainModule,
+  mergeChainPatch,
+  patchedChain,
+  readProfileChain,
+  type ProfileChain,
+  type ProfileChainPatch,
+} from "@/dsp/profileChain";
+import {
   PHASE_SMOOTH_CAP,
   PHASE_SMOOTH_OFF,
   clampSection,
@@ -55,6 +66,7 @@ import type {
   MonoRuntime,
   MultiOutStatus,
   OutstageParams,
+  ProfileLoadedMessage,
   QualityState,
   ServerMessage,
   SinkInfo,
@@ -264,6 +276,13 @@ let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingMultioutEnable: boolean | null = null;
 let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * A9: a láncos profil közben kézzel állított, még el nem mentett modulbeállítások. Csak az állított mezők, a kattintás
+ * értékével: a mentés soha nem a tároló egészéből készül, mert azt egy közben érkező, régebbi állapot visszaírhatja.
+ */
+let pendingChain: { profile: string; patch: ProfileChainPatch } | null = null;
+let chainAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let chainAutosaveMuted = 0;
 /** Az utolsó motor `eq_response` válasz a J1 automatikus igazításhoz (a meglévő subscribeEqResponse úton érkezik). */
 let latestEqResponse: EqResponseMessage | null = null;
 let lastEqRespFitKey = "";
@@ -713,7 +732,16 @@ export interface DspState {
 
   // Profilok
   selectPreset: (name: string) => void;
-  savePresetAs: (name: string) => void;
+  /** withChain: a teljes hanglánc is a profilba kerül (a motor friss állapotából; a profil a válasza után készül el). */
+  savePresetAs: (name: string, withChain?: boolean) => void;
+  /** A9: a szóló hanglánc mentése az aktív profilba (a motor friss állapotából), illetve levétele róla. */
+  saveChainToActive: () => void;
+  removeChainFromActive: () => void;
+  /** A9: az utoljára aktív láncos profil neve, amíg utána lánc nélküli profil aktív; különben null. */
+  chainOwner: string | null;
+  /** A9: nyitva van-e a „csak hangszín” sáv. */
+  chainNoticeOpen: boolean;
+  closeChainNotice: () => void;
   renameActivePreset: (newName: string) => void;
   deleteActivePreset: () => void;
   clearPresetNotice: () => void;
@@ -870,6 +898,99 @@ function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>)
   }, 900);
 }
 
+/**
+ * A program saját modulállításai (import, bejáratás, szobakorrekció): nem a felhasználó hangolja velük az aktív profilt, ezért
+ * nem kerülnek a láncába.
+ */
+export function withoutChainAutosave(run: () => void): void {
+  chainAutosaveMuted += 1;
+  try {
+    run();
+  } finally {
+    chainAutosaveMuted -= 1;
+  }
+}
+
+/** Kézi modulállítás láncos profil közben: rövid szünet után a profil láncába mentődik (szűrőprofilnál is). */
+function noteChainEdit(get: () => DspState, set: (p: Partial<DspState>) => void, patch: ProfileChainPatch): void {
+  const s = get();
+  const active = s.presetsDoc.active;
+  if (chainAutosaveMuted > 0 || s.editZone > 0 || !active || !s.caps.includes(PROFILE_CHAIN_CAP)) return;
+  if (!readProfileChain(s.presetsDoc.presets[active])) return;
+  pendingChain = { profile: active, patch: mergeChainPatch(pendingChain?.profile === active ? pendingChain.patch : {}, patch) };
+  if (chainAutosaveTimer) clearTimeout(chainAutosaveTimer);
+  chainAutosaveTimer = setTimeout(() => storePresetsDoc(set, takeChainEdit(get())), 900);
+}
+
+function dropChainEdit(): void {
+  if (chainAutosaveTimer) clearTimeout(chainAutosaveTimer);
+  chainAutosaveTimer = null;
+  pendingChain = null;
+}
+
+/** A függő láncmódosítás levétele: a kiegészített dokumentum, vagy null, ha nincs mit menteni. */
+function takeChainEdit(s: DspState): PresetsDoc | null {
+  const edit = pendingChain;
+  dropChainEdit();
+  const cur = edit && edit.profile === s.presetsDoc.active ? s.presetsDoc.presets[edit.profile] : undefined;
+  const chain = cur && patchedChain(cur, edit!.patch);
+  return chain ? docWithChain(s.presetsDoc, edit!.profile, chain) : null;
+}
+
+/** A dokumentum, amelyben a megadott profil lánca `chain` (null: nincs lánca). */
+function docWithChain(doc: PresetsDoc, name: string, chain: ProfileChain | null): PresetsDoc {
+  const entry: PresetEntry = { ...doc.presets[name]!, updated: new Date().toISOString() };
+  if (chain) entry.chain = chain;
+  else delete entry.chain;
+  return { ...doc, presets: { ...doc.presets, [name]: entry } };
+}
+
+/** A motor friss (`get_state`) állapotára váró műveletek: a lánc mentése a motor szavából készül, nem a felület másolatából. */
+let stateWaiters: Array<{ run: () => void; timer: ReturnType<typeof setTimeout> }> = [];
+const ENGINE_REPLY_MAX_MS = 5000;
+
+function afterFreshState(run: () => void, fail: () => void): void {
+  const waiter = {
+    run,
+    timer: setTimeout(() => {
+      stateWaiters = stateWaiters.filter((w) => w !== waiter);
+      fail();
+    }, ENGINE_REPLY_MAX_MS),
+  };
+  stateWaiters.push(waiter);
+  if (sendEngineMessage({ type: "get_state" }) === false) {
+    clearTimeout(waiter.timer);
+    stateWaiters = stateWaiters.filter((w) => w !== waiter);
+    fail();
+  }
+}
+
+function runStateWaiters(): void {
+  const ready = stateWaiters;
+  stateWaiters = [];
+  for (const w of ready) {
+    clearTimeout(w.timer);
+    w.run();
+  }
+}
+
+/** A profil betöltésének egy helyen megjelenő üzenete: az újabb a régit váltja. */
+const PROFILE_LOAD_TOAST_TAG = "profile-load";
+let profileLoadTimer: ReturnType<typeof setTimeout> | null = null;
+
+function profileToast(key: string, vars: Record<string, string>, kind: "ok" | "warn" | "error"): void {
+  useSystemStore
+    .getState()
+    .showToast(translate(useAppStore.getState().lang, key, vars), kind, kind === "ok" ? 4500 : 9000, undefined, PROFILE_LOAD_TOAST_TAG);
+}
+
+function overLimitNoticeOf(p: PresetEntry): string | null {
+  const n = Math.max(p.bands.length, p.eqSplit && p.bandsR ? p.bandsR.length : 0);
+  return n > MOTOR_MAX_EQ_BANDS
+    ? translate(useAppStore.getState().lang, "preset.overLimitNotice", { n, max: MOTOR_MAX_EQ_BANDS })
+    : null;
+}
+
 function storePresetsDoc(set: (p: Partial<DspState>) => void, doc: PresetsDoc | null): void {
   if (!doc) return;
   set({ presetsDoc: doc });
@@ -877,15 +998,15 @@ function storePresetsDoc(set: (p: Partial<DspState>) => void, doc: PresetsDoc | 
 }
 
 /**
- * A függőben lévő (még 900 ms-on belüli) sáv- és késleltetésmentés levétele az időzítőkről: a módosítással kiegészített
+ * A függőben lévő (még 900 ms-on belüli) sáv-, késleltetés- és láncmentés levétele az időzítőkről: a módosítással kiegészített
  * dokumentum, vagy null, ha nincs mit menteni. A store-ba és a motorba a hívó írja.
  */
 function takePendingPresetEdits(s: DspState): PresetsDoc | null {
-  let doc: PresetsDoc | null = null;
+  let doc: PresetsDoc | null = takeChainEdit(s);
   if (presetDelayTimer) {
     clearTimeout(presetDelayTimer);
     presetDelayTimer = null;
-    doc = docWithDelayEdit(s);
+    doc = docWithDelayEdit(doc ? { ...s, presetsDoc: doc } : s) ?? doc;
   }
   if (presetAutosaveTimer) {
     clearTimeout(presetAutosaveTimer);
@@ -982,6 +1103,7 @@ function storeIrProfile(name: string, entry: PresetEntry, activeBefore: string |
   const finalName = uniquePresetName(name, doc.presets);
   const active = doc.active === activeBefore && s.modules.convolver ? finalName : doc.active;
   storePresetsDoc(useDspStore.setState, { ...doc, active, presets: { ...doc.presets, [finalName]: entry } });
+  useDspStore.setState({ chainNoticeOpen: false }); // a felhasználó most döntött arról, mi kerül a profilba
 }
 
 function irProfileToast(key: "preset.irSaveNoData" | "preset.irSaveFailed", name: string): void {
@@ -1005,7 +1127,7 @@ function settleIrProfiles(id: string, ok: boolean): void {
  * Az EQ ilyenkor biztosan ki van kapcsolva (a két modul kizárja egymást), ezért a sávok és a preamp nem kerülnek bele.
  * A késleltetés és a fázissimítás igen: azokat a betöltés IR-profilnál is alkalmazza.
  */
-function saveIrProfileAs(name: string, meta: IrMetadata, done?: (ok: boolean) => void): void {
+function saveIrProfileAs(name: string, meta: IrMetadata, done?: (ok: boolean) => void, chain?: ProfileChain): void {
   flushPendingPresetEdits(); // innentől az IR-profil az aktív
   const s = useDspStore.getState();
   // A régebbi motornál a betöltött IR azonosítója csak akkor biztos, ha profil hivatkozik rá: a törölt profil IR-je tovább
@@ -1024,6 +1146,7 @@ function saveIrProfileAs(name: string, meta: IrMetadata, done?: (ok: boolean) =>
   const entry: PendingIrProfile["entry"] = {
     ...buildEqSnapshot(s),
     ...targetFieldForNewProfile(),
+    ...(chain ? { chain } : {}),
     kind: "ir",
     bands: [],
     preamp: 0,
@@ -1052,6 +1175,34 @@ export function saveLoadedIrAsProfile(): Promise<boolean> {
   const meta = useDspStore.getState().ir;
   if (!meta) return Promise.resolve(false);
   return new Promise((resolve) => saveIrProfileAs(meta.name.replace(/\.(wav|irs)$/i, "") || "IR", meta, resolve));
+}
+
+/** A mostani hang mentése új profilként; `chain`: a teljes hanglánc is belekerül. */
+function savePresetNow(get: () => DspState, set: (p: Partial<DspState>) => void, name: string, chain?: ProfileChain): void {
+  const s = get();
+  // A profil azt őrizze meg, ami szól: bekapcsolt Convolvernél a szűrőt, nem a kikapcsolt EQ sávjait
+  if (s.modules.convolver && s.ir) {
+    saveIrProfileAs(name, s.ir, undefined, chain);
+    return;
+  }
+  const finalName = uniquePresetName(name, s.presetsDoc.presets);
+  const nowIso = new Date().toISOString();
+  const entry: PresetEntry = {
+    ...buildEqSnapshot(s),
+    ...targetFieldForNewProfile(),
+    ...(chain ? { chain } : {}),
+    kind: "manual",
+    created: nowIso,
+    updated: nowIso,
+  };
+  const nextDoc: PresetsDoc = {
+    ...s.presetsDoc,
+    active: finalName,
+    presets: { ...s.presetsDoc.presets, [finalName]: entry },
+  };
+  set({ presetsDoc: nextDoc });
+  persistPresetsToEngine(nextDoc);
+  set({ chainNoticeOpen: false }); // a felhasználó most döntött arról, mi kerül a profilba
 }
 
 /** A profildokumentum a store sávjaival, preampjával és fázissimításával; null, ha nincs változás. */
@@ -1086,6 +1237,8 @@ function docWithEqEdit(s: DspState): PresetsDoc | null {
       ...snap,
       // A másolat ugyanahhoz az eszközhöz készül: a cél vele megy (a telefonos app ugyanígy másolja)
       ...(cur.target !== undefined ? { target: cur.target } : {}),
+      // A9: a hanglánc is a másolaté (különben a következő betöltésnél eltűnne)
+      ...(cur.chain !== undefined ? { chain: cur.chain } : {}),
       kind: "manual",
       created: nowIso,
       updated: nowIso,
@@ -1253,6 +1406,9 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   presetsDoc: loadLocalPresetsDoc(),
   presetNotice: null,
+  chainOwner: null,
+  chainNoticeOpen: false,
+  closeChainNotice: () => set({ chainNoticeOpen: false }),
 
   selectedModule: "eq",
   moduleParamsOpen: false,
@@ -1538,6 +1694,27 @@ export const useDspStore = create<DspState>((set, get) => ({
         set({ lastEqSeq: seq });
         sendEngineMessage({ type: "get_eq_response", seq });
       }
+      if (m.reason === "full" && nextZone === 0) runStateWaiters();
+      return;
+    }
+
+    if (msg.type === "profile_loaded") {
+      const m = msg as ProfileLoadedMessage;
+      if (profileLoadTimer) clearTimeout(profileLoadTimer);
+      profileLoadTimer = null;
+      const name = String(m.name ?? "");
+      if (!m.ok) {
+        const known = ["missing", "measuring", "ir_missing"].includes(m.error ?? "");
+        profileToast(known ? `chainp.err.${m.error}` : "chainp.err.other", { name }, "error");
+        return;
+      }
+      // A motor a válasz előtt már elküldte az új állapotot (`sync`): a sávok, a modulok és az aktív név onnan jöttek
+      const p = get().presetsDoc.presets[name];
+      set((s) => ({
+        presetNotice: p ? overLimitNoticeOf(p) : null,
+        preampOrigin: Math.abs(s.preamp) < 0.01 ? "clean" : "profile",
+      }));
+      profileToast(m.chain ? "chainp.loaded" : "chainp.loadedToneOnly", { name }, m.chain ? "ok" : "warn");
       return;
     }
 
@@ -1894,6 +2071,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       type: `set_module_${mod}`,
       val: enabled ? 1 : 0,
     });
+    if (isChainModule(mod)) noteChainEdit(get, set, { modules: { [mod]: enabled ? 1 : 0 } });
 
     // A motor a Magic kikapcsolásakor nem törli az A/B állását (a többi modulét igen: `ws_bridge.hpp`, a
     // `set_module_*` ág „kikapcsolt modulnál az A/B is kikapcsol” sorai). A felület ezért maga küldi ki a meglévő
@@ -2220,6 +2398,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       feed: next.feed,
       preset: p,
     });
+    noteChainEdit(get, set, { crossfeed: chainSection("crossfeed", { ...patch, preset: p }) });
   },
 
   setConvolver: (patch) => {
@@ -2234,6 +2413,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       inputGain: next.inputGain,
       outputGain: next.outputGain,
     });
+    noteChainEdit(get, set, { convolver: chainSection("convolver", patch) });
   },
 
   uploadIr: (ir, saveAsProfile = false) => {
@@ -2330,6 +2510,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       inputGain: next.inputGain,
       outputGain: next.outputGain,
     });
+    noteChainEdit(get, set, { limiter: chainSection("limiter", patch) });
   },
 
   setLoudness: (patch) => {
@@ -2346,6 +2527,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       hclipRange: next.hclipRange,
       approx: next.approx,
     });
+    noteChainEdit(get, set, { loudness: chainSection("loudness", patch) });
   },
 
   setBass: (patch) => {
@@ -2363,6 +2545,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       inputGain: next.inputGain,
       outputGain: next.outputGain,
     });
+    noteChainEdit(get, set, { bass: chainSection("bass", patch) });
   },
 
   setStereo: (patch) => {
@@ -2391,6 +2574,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       dry: next.dry,
       wet: next.wet,
     });
+    noteChainEdit(get, set, { stereo: chainSection("stereo", patch) });
   },
 
   applyMonoPreset: (preset, captureCurrent) => {
@@ -2434,6 +2618,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       ...(next.mode === undefined ? {} : { mode: next.mode }),
       ...(next.subMode === undefined ? {} : { subMode: next.subMode }),
     });
+    noteChainEdit(get, set, { monoBass: chainSection("monoBass", patch) });
   },
 
   applySubsonicRecommendation: (hz) => {
@@ -2487,6 +2672,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       target: next.target,
       maxGain: next.maxGain,
     });
+    noteChainEdit(get, set, { autogain: chainSection("autogain", patch) });
   },
 
   setOutstage: (patch) => {
@@ -2504,6 +2690,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       dither: next.dither,
       bits: next.bits,
     });
+    noteChainEdit(get, set, { outstage: chainSection("outstage", patch) });
     if (patch.delayL !== undefined || patch.delayR !== undefined) schedulePresetDelaySave(get, set);
   },
 
@@ -2529,6 +2716,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       character: next.character,
       content: next.content,
     });
+    noteChainEdit(get, set, { magic: chainSection("magic", patch) });
   },
 
   requestMultiout: () => {
@@ -2572,6 +2760,30 @@ export const useDspStore = create<DspState>((set, get) => ({
     const s = get();
     const p = s.presetsDoc.presets[name];
     if (!p) return;
+    // A9: a láncos profilt a motor tölti be egyetlen lépésben (hangszín és lánc együtt, lágy felfutással). A felület addig a
+    // régi profilt mutatja: az új állapot és az aktív név a motortól jön, az üzenet a `profile_loaded` után. Zóna
+    // szerkesztésekor és régebbi motornál csak a hangszín megy, a mai úton.
+    const hasChain = readProfileChain(p) !== null;
+    if (hasChain && s.editZone === 0 && s.caps.includes(PROFILE_CHAIN_CAP)) {
+      const edits = takePendingPresetEdits(s);
+      useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+      if (edits && name !== s.presetsDoc.active) {
+        // Az importált profil függő állítása új, „– egyedi” profilba kerül; az aktív a betöltésig a régi marad
+        storePresetsDoc(set, { ...edits, active: s.presetsDoc.active });
+      }
+      if (profileLoadTimer) clearTimeout(profileLoadTimer);
+      const noReply = () => {
+        profileLoadTimer = null;
+        profileToast("chainp.err.other", { name }, "error");
+      };
+      profileLoadTimer = setTimeout(noReply, ENGINE_REPLY_MAX_MS);
+      if (sendEngineMessage({ type: "load_profile", name }) === false) {
+        clearTimeout(profileLoadTimer);
+        noReply();
+      }
+      return;
+    }
+    if (hasChain) profileToast(s.editZone > 0 ? "chainp.zoneToneOnly" : "chainp.oldEngine", { name }, "warn");
     // A még el nem mentett állítás a régi profilba kerül (importáltnál új, „– egyedi” profilba), az aktív viszont a most
     // választott lesz. Ugyanannak a profilnak az újratöltése visszaállítás: ott az állítás eldobandó.
     const pending = takePendingPresetEdits(s);
@@ -2614,14 +2826,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       eqSplit && p.bandsR
         ? p.bandsR.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null)
         : [];
-    const maxBandsInPreset = Math.max(normL.length, normR.length);
-    const overLimitNotice =
-      maxBandsInPreset > MOTOR_MAX_EQ_BANDS
-        ? translate(useAppStore.getState().lang, "preset.overLimitNotice", {
-            n: maxBandsInPreset,
-            max: MOTOR_MAX_EQ_BANDS,
-          })
-        : null;
+    const overLimitNotice = overLimitNoticeOf({ ...p, bands: normL, bandsR: normR, eqSplit });
 
     const preampVal = typeof p.preamp === "number" && Number.isFinite(p.preamp) ? p.preamp : 0;
     const eqModeVal = normEqMode(p.eqMode);
@@ -2663,29 +2868,37 @@ export const useDspStore = create<DspState>((set, get) => ({
     get().autoFitEqView();
   },
 
-  savePresetAs: (name) => {
-    const s = get();
-    // A profil azt őrizze meg, ami szól: bekapcsolt Convolvernél a szűrőt, nem a kikapcsolt EQ sávjait
-    if (s.modules.convolver && s.ir) {
-      saveIrProfileAs(name, s.ir);
+  savePresetAs: (name, withChain = false) => {
+    if (withChain) {
+      const zone = get().editZone > 0 || !get().caps.includes(PROFILE_CHAIN_CAP);
+      const fail = () => profileToast("chainp.saveFailed", { name }, "error");
+      if (zone) fail();
+      else afterFreshState(() => savePresetNow(get, set, name, buildProfileChain(get())), fail);
       return;
     }
-    const finalName = uniquePresetName(name, s.presetsDoc.presets);
-    const nowIso = new Date().toISOString();
-    const entry: PresetEntry = {
-      ...buildEqSnapshot(s),
-      ...targetFieldForNewProfile(),
-      kind: "manual",
-      created: nowIso,
-      updated: nowIso,
-    };
-    const nextDoc: PresetsDoc = {
-      ...s.presetsDoc,
-      active: finalName,
-      presets: { ...s.presetsDoc.presets, [finalName]: entry },
-    };
-    set({ presetsDoc: nextDoc });
-    persistPresetsToEngine(nextDoc);
+    savePresetNow(get, set, name);
+  },
+
+  saveChainToActive: () => {
+    const name = get().presetsDoc.active;
+    if (!name || get().editZone > 0 || !get().caps.includes(PROFILE_CHAIN_CAP)) return;
+    const fail = () => profileToast("chainp.saveFailed", { name }, "error");
+    afterFreshState(() => {
+      flushPendingPresetEdits();
+      const s = get();
+      if (!s.presetsDoc.presets[name]) return fail();
+      storePresetsDoc(set, docWithChain(s.presetsDoc, name, buildProfileChain(s)));
+      set({ chainOwner: null, chainNoticeOpen: false });
+      profileToast("chainp.saved", { name }, "ok");
+    }, fail);
+  },
+
+  removeChainFromActive: () => {
+    const { active, presets } = get().presetsDoc;
+    if (!active || presets[active]?.chain === undefined) return;
+    dropChainEdit();
+    storePresetsDoc(set, docWithChain(get().presetsDoc, active, null));
+    profileToast("chainp.removed", { name: active }, "ok");
   },
 
   renameActivePreset: (newName) => {
@@ -2698,6 +2911,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     delete rest[oldName];
     const finalName = uniquePresetName(clean, rest);
     rest[finalName] = { ...entry, updated: new Date().toISOString() };
+    if (pendingChain?.profile === oldName) pendingChain.profile = finalName;
     const nextDoc: PresetsDoc = { ...s.presetsDoc, active: finalName, presets: rest };
     set({ presetsDoc: nextDoc });
     persistPresetsToEngine(nextDoc);
@@ -2910,4 +3124,23 @@ function syncIrCurveRequest(): void {
 useDspStore.subscribe(syncIrCurveRequest);
 useAppStore.subscribe((s, prev) => {
   if (s.sampleRate !== prev.sampleRate) syncIrCurveRequest();
+});
+
+/**
+ * A9: melyik láncos profil után szól lánc nélküli profil („Zene: csak hangszín…” sáv). Az aktív név változását nézi, ezért a
+ * telefon, egy másik gép vagy a motor (automatikus profil) váltását is követi. Az első állapot (csatlakozás) nem váltás.
+ */
+useDspStore.subscribe((s, prev) => {
+  const active = s.presetsDoc.active;
+  const before = prev.presetsDoc.active;
+  if (active === before || !prev.hasEngineState) return;
+  const { presets } = s.presetsDoc;
+  if (!active || presets[active]?.chain !== undefined) {
+    if (s.chainOwner !== null || s.chainNoticeOpen) useDspStore.setState({ chainOwner: null, chainNoticeOpen: false });
+    return;
+  }
+  const renamed = before !== null && !(before in presets);
+  if (renamed && prev.presetsDoc.presets[before]?.chain === undefined) return; // átnevezés: a sáv állapota marad
+  const owner = before && prev.presetsDoc.presets[before]?.chain !== undefined ? before : s.chainOwner;
+  if (owner) useDspStore.setState({ chainOwner: owner, chainNoticeOpen: true });
 });

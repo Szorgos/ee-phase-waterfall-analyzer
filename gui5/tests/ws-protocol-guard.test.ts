@@ -82,6 +82,8 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "set_outstage",
   "set_magic",
   "save_presets",
+  // A9: láncos profil betöltése a motorban (caps "profile_chain"; jóváhagyva 2026-12-25, válasz: profile_loaded)
+  "load_profile",
   "get_auto_profile_config",
   "set_auto_profile_config",
   // 2.4 Kimenetek, több kimenet, hangbeállítások, nyelv, visszaállítás, frissítés, hibajelentés

@@ -5,6 +5,7 @@ import {
   Download,
   Gauge,
   Headphones,
+  Layers,
   Link,
   MoreHorizontal,
   Pencil,
@@ -22,6 +23,7 @@ import { PromptDialog } from "@/components/PromptDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useProfileChoice } from "@/components/useProfileChoice";
 import { buildApoExport, triggerTextDownload } from "@/dsp/presets";
+import { readProfileChain } from "@/dsp/profileChain";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -29,6 +31,13 @@ import { useQuickProfiles, type QuickRole } from "@/store/quickProfilesStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openMeasureView } from "@/views/measure/navigation";
 import { eqHeaderOnStage, ListenSwitch } from "@/views/sound/ListenSwitch";
+import {
+  ChainNotice,
+  ChainTag,
+  SaveProfileDialog,
+  profileOptionText,
+  useChainBlockedKey,
+} from "@/views/sound/ProfileChainUi";
 import { useToolsStore } from "@/store/toolsStore";
 import { assignedDeviceProfile, effectiveOutputSink } from "@/utils/sinkUtils";
 
@@ -50,6 +59,9 @@ export function ProfileToolbar() {
   const savePresetAs = useDspStore((s) => s.savePresetAs);
   const renameActivePreset = useDspStore((s) => s.renameActivePreset);
   const deleteActivePreset = useDspStore((s) => s.deleteActivePreset);
+  const saveChainToActive = useDspStore((s) => s.saveChainToActive);
+  const removeChainFromActive = useDspStore((s) => s.removeChainFromActive);
+  const chainBlocked = useChainBlockedKey();
   const bands = useDspStore((s) => s.bands);
   const bandsR = useDspStore((s) => s.bandsR);
   const eqSplit = useDspStore((s) => s.eqSplit);
@@ -86,6 +98,10 @@ export function ProfileToolbar() {
   // P15: ha nem az aktív profil szól, a választó kimondja, és mellette ott a mentés
   const profile = useProfileChoice();
   const unsaved = profile.mismatch?.unsaved === true;
+  // A9: a zárt választón a névhez színes címke tartozik; a listában szövegként áll ott (natív választó, a kezelése marad)
+  const activeEntry = activePreset ? presetsDoc.presets[activePreset] : undefined;
+  const hasChain = activeEntry?.chain !== undefined;
+  const chainFace = Boolean(readProfileChain(activeEntry)) && !profile.mismatch;
   const playingIrName = useDspStore((s) => s.ir?.name);
 
   // G3d: kereső a profillistában. A találatok a választóban maradnak; az aktív profil akkor is, ha nem találat.
@@ -184,24 +200,32 @@ export function ProfileToolbar() {
         )}
 
         {/* Profilválasztó (F-026) */}
-        <select
-          className="aq-select max-w-[220px] truncate"
-          value={profile.value}
-          disabled={offline}
-          aria-disabled={offline || undefined}
-          onChange={(e) => profile.choose(e.target.value)}
-          aria-label={t("preset.default")}
-          title={activePreset ? t("preset.activeTitle", { name: activePreset }) : t("preset.barTitle")}
-          data-testid="select-preset"
-        >
-          <option value="">{t("preset.default")}</option>
-          {profile.modifiedOption}
-          {listed.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
+        <span className="aq-chain-select" data-chain={chainFace || undefined}>
+          <select
+            className="aq-select max-w-[220px] truncate"
+            value={profile.value}
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onChange={(e) => profile.choose(e.target.value)}
+            aria-label={t("preset.default")}
+            title={activePreset ? t("preset.activeTitle", { name: activePreset }) : t("preset.barTitle")}
+            data-testid="select-preset"
+          >
+            <option value="">{t("preset.default")}</option>
+            {profile.modifiedOption}
+            {listed.map((name) => (
+              <option key={name} value={name}>
+                {profileOptionText(t, presetsDoc, name)}
+              </option>
+            ))}
+          </select>
+          {chainFace && (
+            <span className="aq-chain-select-face" aria-hidden="true">
+              <span>{activePreset}</span>
+              <ChainTag testId="chain-tag-select" />
+            </span>
+          )}
+        </span>
 
         {unsaved && (
           <button
@@ -256,6 +280,25 @@ export function ProfileToolbar() {
                 >
                   <Pencil size={13} aria-hidden="true" />
                   <span>{t("preset.rename")}</span>
+                </button>
+                {/* A9: a szóló hanglánc az aktív profilhoz, illetve le róla. Levenni régebbi motornál is lehet */}
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost justify-start w-full"
+                  disabled={offline || !activePreset || (!hasChain && chainBlocked !== null)}
+                  aria-disabled={offline || !activePreset || (!hasChain && chainBlocked !== null) || undefined}
+                  title={
+                    hasChain ? t("chainp.removeTitle") : chainBlocked ? t(chainBlocked) : t("chainp.addTitle")
+                  }
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (hasChain) removeChainFromActive();
+                    else saveChainToActive();
+                  }}
+                  data-testid="btn-preset-chain"
+                >
+                  <Layers size={13} aria-hidden="true" />
+                  <span>{t(hasChain ? "chainp.remove" : "chainp.add")}</span>
                 </button>
                 <button
                   type="button"
@@ -463,6 +506,8 @@ export function ProfileToolbar() {
         </div>
       )}
 
+      <ChainNotice />
+
       {/* Profil figyelmeztetés (pl. >32 sávos profilnál, i18n) */}
       {presetNotice && (
         <div
@@ -483,18 +528,17 @@ export function ProfileToolbar() {
       )}
 
       {/* Dialógusok (Base UI, R11 + R12) */}
-      <PromptDialog
+      <SaveProfileDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
-        title={t("preset.saveAs")}
-        initialValue={
+        initialName={
           unsaved && profile.mismatch!.playing === "ir" && playingIrName
             ? playingIrName.replace(/\.(wav|irs)$/i, "")
             : activePreset
               ? `${activePreset}${t("preset.copySuffix")}`
               : ""
         }
-        onSubmit={(name) => savePresetAs(name)}
+        onSubmit={(name, withChain) => savePresetAs(name, withChain)}
       />
 
       <PromptDialog

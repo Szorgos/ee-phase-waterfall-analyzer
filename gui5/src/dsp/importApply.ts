@@ -25,7 +25,13 @@ import {
 import { readRoomMeasurementSnapshot } from "@/dsp/eqTargetOverlay";
 import { roomMeasurementTarget } from "@/dsp/profileTarget";
 import { useAppStore } from "@/store/appStore";
-import { flushPendingPresetEdits, holdIrForProfile, lowBandsForProfile, useDspStore } from "@/store/dspStore";
+import {
+  flushPendingPresetEdits,
+  holdIrForProfile,
+  lowBandsForProfile,
+  useDspStore,
+  withoutChainAutosave,
+} from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
 import type {
   AqulifyImportApi,
@@ -386,7 +392,8 @@ export async function applyImportedConfig(
     }
   }
 
-  // 2. Kézi importnál a többi kiegészítő modul kikapcsolása (L13225–13231)
+  // 2. Kézi importnál a többi kiegészítő modul kikapcsolása (L13225–13231). Az import kapcsolásai nem az addig aktív
+  // profil láncának módosításai
   if (opts.resetOtherModules) {
     const resetList: readonly DspModuleId[] = [
       "crossfeed",
@@ -396,7 +403,7 @@ export async function applyImportedConfig(
       "autogain",
     ];
     for (const mod of resetList) {
-      dsp.setModuleEnabled(mod, false);
+      withoutChainAutosave(() => dsp.setModuleEnabled(mod, false));
     }
   }
 
@@ -405,7 +412,7 @@ export async function applyImportedConfig(
 
   // 4. Delay / Outstage (L13236–13239)
   if (hasDelay) {
-    dsp.setModuleEnabled("outstage", true);
+    withoutChainAutosave(() => dsp.setModuleEnabled("outstage", true));
   }
   const os = {
     ...dsp.outstage,
@@ -495,7 +502,7 @@ export async function applyImportedConfig(
   });
   let limiterArmed = false;
   if (finalPreamp < 0) {
-    dsp.setModuleEnabled("limiter", true);
+    withoutChainAutosave(() => dsp.setModuleEnabled("limiter", true));
     limiterArmed = true;
   }
 

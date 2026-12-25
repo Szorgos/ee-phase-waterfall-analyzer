@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Save, Sparkles, Trash2, X } from "lucide-react";
+import { profileOptionText } from "@/views/sound/ProfileChainUi";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -113,7 +114,7 @@ export function AutoProfileDialog() {
                   <option value="">{t("profile.unassigned")}</option>
                   {presetNames.map((n) => (
                     <option key={n} value={n}>
-                      {n}
+                      {profileOptionText(t, presetsDoc, n)}
                     </option>
                   ))}
                 </select>

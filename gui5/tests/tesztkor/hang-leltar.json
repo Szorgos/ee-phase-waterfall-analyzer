@@ -18,6 +18,7 @@
  "Eszköztár – profilmenü": {
   "button[button]:Mentés új profilként": {"fajta":"gomb","uzenet":null},
   "button[button]:Aktív profil átnevezése": {"fajta":"gomb","uzenet":null},
+  "btn-preset-chain": {"fajta":"gomb","uzenet":"get_state"},
   "button[button]:Aktív profil törlése": {"fajta":"gomb","uzenet":null},
   "btn-preset-device": {"fajta":"gomb","uzenet":"set_auto_profile_config"},
   "btn-quick-set-speaker": {"fajta":"gomb","uzenet":null},
@@ -27,7 +28,9 @@
  },
  "Profil – mentés új profilként": {
   "button[button]:Bezárás": {"fajta":"gomb","uzenet":null},
-  "input[text]:": {"fajta":"ertek","uzenet":null},
+  "input-profile-name": {"fajta":"ertek","uzenet":null},
+  "radio-profile-tone": {"fajta":"kihagy","uzenet":null,"megj":"natív rádiógomb, alapból bejelölve; a hanglanc-a9.test.tsx próbálja"},
+  "radio-profile-chain": {"fajta":"gomb","uzenet":null},
   "button[button]:Mégse": {"fajta":"gomb","uzenet":null},
   "button[submit]:Rendben": {"fajta":"gomb","uzenet":"save_presets"}
  },

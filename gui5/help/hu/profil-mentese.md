@@ -5,10 +5,10 @@ lang: hu
 group: kezdo
 order: 11
 platforms: [linux, pi, windows, macos]
-keywords: [profil, mentés, Auto Profil, készülék, váltás]
-phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása]
+keywords: [profil, mentés, Auto Profil, készülék, váltás, hanglánc, teljes lánc, modulok]
+phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása, film és zene között váltani, a limiter is váltson a profillal]
 related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
-checked: 8362dfa
+checked: 8288b38
 ---
 
 **Röviden:** mentsd el a hangszínbeállításodat névvel, és kösd ahhoz a fejhallgatóhoz vagy hangfalhoz, amelyikhez való.
@@ -24,6 +24,20 @@ Ha többféle eszközön hallgatsz zenét, vagy kísérleteznél anélkül, hogy
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és állítsd be a hangot.
 2. A profil neve mellett nyomd meg a három pontot ([További profilműveletek](ui:preset.moreTitle)).
 3. Válaszd a [Mentés új profilként](ui:preset.saveAs) pontot, és adj neki nevet, például „Nappali hangfal”.
+4. Válaszd ki, mi kerüljön bele: [Csak hangszín](ui:chainp.toneOnly) vagy [Teljes lánc](ui:chainp.tag).
+
+## Csak hangszín vagy teljes lánc?
+- **[Csak hangszín](ui:chainp.toneOnly):** az EQ, az előerősítés, a szűrő és a célgörbe. Váltáskor a többi modul úgy marad,
+  ahogy volt.
+- **[Teljes lánc](ui:chainp.tag):** a többi modul állása is, például az Autogain, a Limiter, a Loudness vagy a Crossfeed. Jó
+  akkor, ha filmhez és zenéhez más modulokat használsz.
+
+Ha oda-vissza váltasz, **mindkét profilt teljes lánccal mentsd**. Különben a lánc nélküli profilnál az előző profil moduljai
+szólnak tovább; ezt a program kiírja, és egy gombbal pótolhatod. Meglévő profilnál a három pont alatt van a
+[Hanglánc mentése ehhez a profilhoz](ui:chainp.add) és a [Hanglánc levétele a profilról](ui:chainp.remove).
+
+Teljes láncú profil betöltése után a hang kb. egy másodperc alatt éri el a végső szintjét, hogy ne érjen váratlanul egy
+hangosabb beállítás. A hangerő, a kimenet, a mintavételezés és a hangminőségi fokozat mindig közös marad.
 
 **Ha a Convolver szól:** a [Mentés új profilként](ui:preset.saveAs) ilyenkor a szűrőfájlt menti a profilba, az EQ sávjait
 nem. A kimeneti késleltetés és a fázissimítás is bekerül. A profil néha nem készül el, ezt a program kiírja:
@@ -46,12 +60,13 @@ eszköznek saját profilja van, az az erősebb.
 Váltáskor egy pillanat alatt megváltozik a hangszín, mert már a másik profil szól.
 
 ## Gyakori hibák
-- **Felülírtad a jó beállítást.** Saját profilnál a program magától menti a változtatást. Kísérletezés előtt készíts
+- **Felülírtad a jó beállítást.** Saját profilnál a program magától menti a változtatást, teljes láncú profilnál a modulokét is. Kísérletezés előtt készíts
   másolatot a [Mentés új profilként](ui:preset.saveAs) ponttal. Letöltött vagy importált profilnál nem kell: ott a program
   új, „– egyedi” végű profilt készít, ha elhúzol egy sávot.
 - **Nem vált magától.** Az Auto Profil ablakában legyen bekapcsolva az automatikus váltás.
 
 ## Korlátok
-- A profil a hangszínszabályzó beállításait és a hozzá tartozó alaphangerőt tárolja, bekapcsolt Convolvernél pedig a
-  szűrőfájlt. A többi modul, például a Crossfeed vagy a Limiter állapotát nem.
+- A csak hangszínes profil a hangszínszabályzó beállításait és a hozzá tartozó alaphangerőt tárolja, bekapcsolt Convolvernél
+  pedig a szűrőfájlt. A többi modul állása csak teljes lánccal kerül bele.
+- Zóna szerkesztése közben hanglánc nem menthető, és betöltéskor is csak a hangszín vált.
 - Más kimenetnél más profil tölthető be, de egyszerre egy eszközhöz egy profil tartozik.

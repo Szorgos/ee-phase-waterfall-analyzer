@@ -1,5 +1,6 @@
 import { Layers, SlidersHorizontal } from "lucide-react";
 import { SignalPathCard } from "@/components/SignalPathCard";
+import { profileOptionText } from "@/views/sound/ProfileChainUi";
 import { useProfileChoice } from "@/components/useProfileChoice";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -85,7 +86,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
             {profile.modifiedOption}
             {presetNames.map((name) => (
               <option key={name} value={name}>
-                {name}
+                {profileOptionText(t, presetsDoc, name)}
               </option>
             ))}
           </select>

@@ -3690,3 +3690,195 @@ button.aq-res-step-btn:disabled {
   justify-content: flex-end;
   min-width: 0;
 }
+
+/* ==========================================================================
+ * A9 (2026-12-25): teljes hanglánc a profilban – rajz: hanglanc-mentes.png, hanglanc-allapot.png
+ * ========================================================================== */
+.aq-chain-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 7px;
+  border: var(--stroke) solid color-mix(in srgb, var(--accent-text) 45%, transparent);
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.aq-sound-status-val > .aq-chain-tag {
+  align-self: center;
+}
+
+/* A választó natív marad (billentyűzet, képernyőolvasó, a rendszer listája). Láncos aktív profilnál a zárt doboz szövegét
+ * egy rátett, nem kattintható sor adja: név és színes címke. A lista elemei a saját színüket kapják (.aq-select option). */
+.aq-chain-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.aq-chain-select[data-chain="true"] > .aq-select {
+  min-width: 150px;
+  max-width: 260px;
+  color: transparent;
+}
+
+.aq-chain-select-face {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: 10px 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.aq-chain-select-face > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-chain-select:has(> .aq-select:disabled) > .aq-chain-select-face {
+  opacity: 0.5;
+}
+
+@media (forced-colors: active) {
+  .aq-chain-select[data-chain="true"] > .aq-select { color: FieldText; }
+  .aq-chain-select-face { display: none; }
+}
+
+.aq-chain-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.aq-chain-choice > legend {
+  padding: 0 0 8px;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.aq-chain-choice > label {
+  display: flex;
+  gap: 11px;
+  padding: 13px 14px;
+  border: var(--stroke) solid var(--border-strong);
+  border-radius: var(--r-md);
+  background-color: var(--surface-1);
+  cursor: pointer;
+}
+
+.aq-chain-choice > label[data-on="true"] {
+  border-color: var(--accent-text);
+  background-color: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-text);
+}
+
+.aq-chain-choice > label[data-off="true"] {
+  cursor: default;
+}
+
+.aq-chain-choice > label[data-off="true"] b {
+  color: var(--ink-muted);
+}
+
+.aq-chain-choice > label:has(> input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.aq-chain-choice input[type="radio"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  outline: none;
+}
+
+.aq-chain-choice > label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.aq-chain-choice b {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.aq-chain-choice strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.aq-chain-choice small {
+  font-size: var(--fs-xs);
+}
+
+.aq-chain-warn {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: var(--stroke) solid color-mix(in srgb, var(--warn) 50%, transparent);
+  border-radius: var(--r-ctl);
+  background-color: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn-text);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.aq-chain-warn > svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.aq-chain-notice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 5px 9px 5px 14px;
+  border: var(--stroke) solid color-mix(in srgb, var(--accent-text) 45%, transparent);
+  border-radius: var(--r-md);
+  background-color: var(--card-bg);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.aq-chain-notice > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.aq-chain-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.aq-chain-notice > .aq-btn {
+  flex: none;
+}

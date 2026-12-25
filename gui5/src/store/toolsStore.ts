@@ -6,7 +6,7 @@ import {
 } from "@/dsp/burnInEngine";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { useDspStore, withoutChainAutosave } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
@@ -818,15 +818,17 @@ function restoreRoomSnapshot(snap: RoomPreApplySnapshot, abOriginal: boolean): v
   dsp.setModuleEnabled("eq", snap.eqOn);
   // A limitert csak akkor állítjuk vissza, ha az alkalmazás kapcsolta be; akkor viszont a felület saját
   // kapcsolóállásától függetlenül (a motor a változatlan értéket nem alkalmazza újra)
-  if (snap.limiterAutoOn) dsp.setModuleEnabled("limiter", snap.limiterOn);
+  if (snap.limiterAutoOn) withoutChainAutosave(() => dsp.setModuleEnabled("limiter", snap.limiterOn));
   // Késleltetés és polaritás: az alkalmazás a mérés értékeit írta be. Mindig megy (a motor a változatlan
   // értéket nem alkalmazza újra), így akkor is helyreáll, ha az alkalmazás utáni állapot még nem ért ide.
-  dsp.setOutstage({
-    delayL: snap.delayL,
-    delayR: snap.delayR,
-    invertL: snap.invertL,
-    invertR: snap.invertR,
-  });
+  withoutChainAutosave(() =>
+    dsp.setOutstage({
+      delayL: snap.delayL,
+      delayR: snap.delayR,
+      invertL: snap.invertL,
+      invertR: snap.invertR,
+    })
+  );
 }
 
 /** R1: a kérés azonosítója (`req`) → az elemzés kulcsa; a válasz és a hiba ezzel párosul. */
@@ -1197,7 +1199,7 @@ function restoreBurnModules(saved: Partial<Record<DspModuleId, boolean>>): void 
   const dsp = useDspStore.getState();
   for (const mod of BURN_IN_MODULES) {
     if (saved[mod] === true) {
-      dsp.setModuleEnabled(mod, true);
+      withoutChainAutosave(() => dsp.setModuleEnabled(mod, true));
     }
   }
   try {
@@ -2476,7 +2478,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     // A limiter az apply_measurement ELŐTT kapcsol be: a motor az alkalmazás után teljes állapotot küld vissza
     // (`ws_bridge.hpp`, handleApplyMeasurement vége), és annak már a bekapcsolt limitert kell mutatnia, különben a
     // felület kapcsolója „KI”-re állna vissza, miközben a motorban a limiter megy.
-    if (limiterAutoOn) dsp.setModuleEnabled("limiter", true);
+    if (limiterAutoOn) withoutChainAutosave(() => dsp.setModuleEnabled("limiter", true));
 
     const ch = res.channel || r.channel;
     const useSplit =
@@ -2558,7 +2560,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     // A finomítás a felhasználó saját sávjait is visszaküldi: azok továbbra is sajátnak számítanak
     const own = ownEqBands(dsp.eqSplit ? [...dsp.bands, ...dsp.bandsR] : dsp.bands, r.appliedBands);
     const refined = ownEqBands([...plan.bands, ...(plan.bandsR ?? [])].map(refineBandToEqPayload), own);
-    if (limiterAutoOn) dsp.setModuleEnabled("limiter", true);
+    if (limiterAutoOn) withoutChainAutosave(() => dsp.setModuleEnabled("limiter", true));
 
     // G6: a késleltetés és a polaritás a felhasználó mostani értéke (az `apply_measurement` mindig átírja)
     const right = plan.channel === "right";
@@ -2574,7 +2576,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     });
     // A „both” alkalmazás a két csatornára egy értéket ír: eltérő bal / jobb értéknél visszaírjuk a felhasználóét
     if (plan.channel === "both" && (os.delayL !== os.delayR || os.invertL !== os.invertR)) {
-      dsp.setOutstage({ delayL: os.delayL, delayR: os.delayR, invertL: os.invertL, invertR: os.invertR });
+      withoutChainAutosave(() =>
+        dsp.setOutstage({ delayL: os.delayL, delayR: os.delayR, invertL: os.invertL, invertR: os.invertR })
+      );
     }
 
     set((prev) => ({
@@ -2718,7 +2722,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       // Figyelmen kívül hagyható
     }
     for (const mod of BURN_IN_MODULES) {
-      dsp.setModuleEnabled(mod, false);
+      withoutChainAutosave(() => dsp.setModuleEnabled(mod, false)); // a bejáratás nem írhatja át az aktív profil láncát
     }
 
     const totalSec = cur.durationMin * 60;

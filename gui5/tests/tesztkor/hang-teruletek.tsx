@@ -69,7 +69,7 @@ export function baseline(extra: Record<string, unknown> = {}): void {
     {
       ...d,
       hasEngineState: true,
-      caps: ["multiout", "quality"],
+      caps: ["multiout", "quality", "profile_chain"],
       modules: Object.fromEntries(MODULOK.map((m) => [m, true])),
       multiout: multiout("crossover"),
       outputSinks: [

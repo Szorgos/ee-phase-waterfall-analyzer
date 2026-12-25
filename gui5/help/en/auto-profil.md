@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [automatic, profile, switching, Bluetooth, DAC, headphones]
 phrases: [switch settings by itself, different settings for headphones and speakers, change automatically when I plug in]
 related: [profil-mentese, hangeszkoz-puffer, kesz-profil-fejhallgatohoz]
-checked: 15b7bf5
+checked: 8288b38
 ---
 
 **In short:** when you change from headphones to speakers, the program loads the matching profile by itself.
@@ -45,5 +45,6 @@ When the device changes, the tone changes. The window does not have to be open f
 - **You plugged headphones into the DAC and nothing changed.** The computer sees only the DAC, not what is plugged into it.
 
 ## Limits
-- It changes the EQ or the Convolver, not the state of the other modules.
+- It changes the EQ or the Convolver. The state of the other modules changes only if the profile was saved as
+  [Full chain](ui:chainp.tag).
 - The program decides by the name of the device. If the name is unusual, tying a profile to the device is safer.

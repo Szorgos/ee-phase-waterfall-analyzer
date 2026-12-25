@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [automatikus, profil, váltás, Bluetooth, DAC, fejhallgató]
 phrases: [magától váltson beállítást, más beállítás a fülesre és a hangfalra, automatikusan váltson bluetoothnál]
 related: [profil-mentese, hangeszkoz-puffer, kesz-profil-fejhallgatohoz]
-checked: 15b7bf5
+checked: 8288b38
 ---
 
 **Röviden:** ha átváltasz fejhallgatóról hangfalra, a program magától betölti a hozzá való profilt.
@@ -45,5 +45,6 @@ Az eszköz váltásakor megváltozik a hangszín. Az ablaknak nem kell nyitva le
 - **Fejhallgatót dugtál a DAC-ba, és nem változott semmi.** A gép csak a DAC-ot látja, azt nem, hogy mi van benne.
 
 ## Korlátok
-- Az EQ-t vagy a Konvolvert cseréli, a többi modul állapotát nem.
+- Az EQ-t vagy a Konvolvert cseréli. A többi modul állása csak akkor vált, ha a profil [Teljes lánc](ui:chainp.tag)
+  választással készült.
 - A program az eszköz neve alapján dönt. Szokatlan nevű eszköznél az eszközhöz kötés a biztosabb.

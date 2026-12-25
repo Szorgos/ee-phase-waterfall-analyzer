@@ -24,6 +24,7 @@
 #include <string>
 
 #include "mini_json.hpp"
+#include "out_stage.hpp"
 #include "param_block.hpp"
 
 namespace ee_analyzer::autoprofile {
@@ -448,6 +449,16 @@ inline bool applyPreset(const json::Value& preset, ParamData& p, std::string& ir
 constexpr double kChainVersion = 1.0;   // a "chain.v" egyetlen ismert értéke
 
 /**
+ * Szól-e a lánc végi dither: ugyanaz a szabály, mint a liveq::endDitherOn (a kimeneti fokozattal, vagy a Legjobb fokozatnál,
+ * qualityTier 3 és ditherMode 2, magában). Itt külön van, mert a live_quality.hpp a DSP-könyvtárakat is behúzná; az egyezést a
+ * test_core a9 tesztje ellenőrzi.
+ */
+inline bool endDitherOn(const ParamData& d) {
+    return d.ditherMode != 0 &&
+           (d.has(kFlagOutStage) || (d.qualityTier == 3 && d.ditherMode == 2 && !outstage::OutStage::neutral(d)));
+}
+
+/**
  * A chain egy részobjektumának olvasója. Csak véges szám (kapcsolónál logikai érték is) számít; hiányzó vagy hibás típusú
  * mezőnél a mostani érték marad. A túl nagy szám itt egy int32-ben és floatban is ábrázolható határra áll, a tényleges
  * tartományt a hívó sanitizeParams-a vágja.
@@ -608,15 +619,19 @@ inline bool applyChain(const json::Value& preset, const ParamData& before, Param
     module("magic", kFlagMagic, &p.magicCompare);
     module("outstage", kFlagOutStage, nullptr);
 
-    // A dither közös beállítás, de a kimeneti fokozat kapcsolóján fut: ha eddig szólt, a profil nem kapcsolhatja ki. A fokozat
-    // ilyenkor bekapcsolva marad, semleges csatornákkal.
-    if (mods.state("outstage") == 0 && before.has(kFlagOutStage) && before.ditherMode != 0) {
+    // A dither közös beállítás, de a kimeneti fokozat kapcsolóján fut. Ha eddig szólt, a profil nem kapcsolhatja ki: a fokozat
+    // bekapcsolva marad, semleges csatornákkal. Ha eddig nem szólt (kikapcsolt fokozat mellett eltett dither-mód), a profil nem
+    // kapcsolhatja be: a mód ilyenkor 0 lesz, mert a fokozat a késleltetés, a szint vagy a polaritás miatt kell.
+    const bool dithered = endDitherOn(before);
+    if (dithered && !endDitherOn(p)) {
         p.set(kFlagOutStage, true);
         for (int c = 0; c < 2; ++c) {
             p.chDelayMs[c] = 0.0f;
             p.chGainDb[c] = 0.0f;
             p.chInvert[c] = 0;
         }
+    } else if (!dithered && endDitherOn(p)) {
+        p.ditherMode = 0;
     }
     return true;
 }

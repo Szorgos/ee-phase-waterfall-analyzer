@@ -5,10 +5,10 @@ lang: en
 group: kezdo
 order: 11
 platforms: [linux, pi, windows, macos]
-keywords: [profile, save, Auto Profile, device, switching]
-phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings]
+keywords: [profile, save, Auto Profile, device, switching, sound chain, full chain, modules]
+phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings, switch between film and music, switch the limiter with the profile]
 related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
-checked: 8362dfa
+checked: 8288b38
 ---
 
 **In short:** save your sound setting under a name and link it to the headphones or speakers it belongs to.
@@ -24,6 +24,21 @@ If you listen on several devices, or want to experiment without losing a setting
 1. Open the [Sound](ui:view.sound) tab and set up the sound.
 2. Press the three dots next to the profile name ([More profile actions](ui:preset.moreTitle)).
 3. Choose [Save as new profile](ui:preset.saveAs) and give it a name, for example “Living room speakers”.
+4. Choose what it should contain: [Tone only](ui:chainp.toneOnly) or [Full chain](ui:chainp.tag).
+
+## Tone only or full chain?
+- **[Tone only](ui:chainp.toneOnly):** the EQ, the preamp, the filter and the target curve. When you switch, the other modules
+  stay as they were.
+- **[Full chain](ui:chainp.tag):** the state of the other modules too, such as Autogain, the Limiter, Loudness or Crossfeed.
+  Useful if you use different modules for films and for music.
+
+If you switch back and forth, **save both profiles with the full chain**. Otherwise, with a profile that has no chain, the
+modules of the previous profile keep playing; the program tells you, and one button adds the chain. For an existing profile,
+the three dots hold [Save the sound chain to this profile](ui:chainp.add) and
+[Remove the sound chain from the profile](ui:chainp.remove).
+
+After a full-chain profile is loaded, the sound takes about one second to reach its final level, so a louder setting does not
+catch you by surprise. The volume, the output, the sample rate and the sound quality level always stay shared.
 
 **If the Convolver is playing:** [Save as new profile](ui:preset.saveAs) then saves the filter file into the profile, not the
 EQ bands. The output delay and phase smoothing are saved too. Sometimes the profile is not created, and the program tells
@@ -47,12 +62,14 @@ You can also set a more general rule, such as “for every Bluetooth device”. 
 When it switches, the tone changes in a moment, because the other profile is now playing.
 
 ## Common mistakes
-- **You overwrote a good setting.** With your own profile the program saves changes by itself. Before you experiment, make a
+- **You overwrote a good setting.** With your own profile the program saves changes by itself, and with a full-chain profile it
+  saves the modules too. Before you experiment, make a
   copy with [Save as new profile](ui:preset.saveAs). Downloaded or imported profiles don't need this: if you move a band, the
   program creates a new profile whose name ends in “– custom”.
 - **It does not switch by itself.** Automatic switching must be turned on in the Auto Profile window.
 
 ## Limits
-- A profile stores the equaliser settings and the overall level that goes with them, or, with the Convolver on, the filter
-  file. It does not store the state of other modules, such as Crossfeed or the Limiter.
+- A tone-only profile stores the equaliser settings and the overall level that goes with them, or, with the Convolver on, the
+  filter file. The state of the other modules is stored only with the full chain.
+- While you edit a zone, the sound chain cannot be saved, and loading a profile changes only the tone.
 - Different outputs can load different profiles, but one device has one profile at a time.

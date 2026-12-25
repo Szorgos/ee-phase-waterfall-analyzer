@@ -5,6 +5,7 @@ import { HelpMenu } from "@/help/HelpMenu";
 import { buildRoomResultView, sideDeviation, type RoomResultView } from "@/dsp/roomResultView";
 import { updatedText } from "@/dsp/storedMeasurement";
 import type { HelpTopic } from "@/help/topics";
+import { profileOptionText } from "@/views/sound/ProfileChainUi";
 import { translate } from "@/i18n";
 import { useAppStore, type ToolsPage } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -356,7 +357,7 @@ function ToolsStage() {
                 return (
                   <li key={name} data-active={isActive ? "true" : "false"} data-testid="tool-profile-row">
                     <span className="aq-tools-profile-text">
-                      <b title={name}>{name}</b>
+                      <b title={name}>{profileOptionText(t, presetsDoc, name)}</b>
                       <small>{presetMeta(name)}</small>
                     </span>
                     {isActive ? (

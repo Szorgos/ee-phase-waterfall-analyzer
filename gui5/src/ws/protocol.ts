@@ -866,6 +866,18 @@ export interface AutoProfileSwitchedMessage {
   profile: string;
 }
 
+/**
+ * A9: válasz a `load_profile` kérésre (csak a kérő kapja; siker esetén előtte mindenki `state`-et kap, `reason: "sync"`).
+ * `chain`: a teljes hanglánc is betöltődött. Hibánál semmi nem változik.
+ */
+export interface ProfileLoadedMessage {
+  type: "profile_loaded";
+  ok: boolean;
+  name: string;
+  chain: boolean;
+  error?: "missing" | "measuring" | "ir_missing";
+}
+
 /** K2: a telefonos mikrofon útvonalának állapota (`audio_devices` telefonos eleme, ws-protokoll.md 8.5). */
 export type RemoteMicPath = "untested" | "verified" | "verified_behavior" | "blocked";
 
@@ -1679,6 +1691,7 @@ export type ServerMessage =
   | AudioOptsMessage
   | AutoProfileConfigMessage
   | AutoProfileSwitchedMessage
+  | ProfileLoadedMessage
   | AudioDevicesMessage
   | MicLevelMessage
   | MicPathResultMessage
@@ -1832,6 +1845,8 @@ export type ClientMessage =
     }
   | { type: "set_magic"; amount: number; compare: 0 | 1; character: number; content: number }
   | { type: "save_presets"; data: string }
+  /** A9 (caps „profile_chain”): a profil betöltése a motorban, a láncával együtt; válasz: `profile_loaded` */
+  | { type: "load_profile"; name: string }
   | {
       type: "set_multiout";
       enabled: boolean;
