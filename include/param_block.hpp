@@ -61,8 +61,19 @@ enum ParamFlags : uint32_t {
     kFlagEqLinearBass = 1u << 12, // EQ, FIR / FFT mód: a mély, keskeny sávok is a lineáris fázisú kernelben maradnak
                                   // („Végig lineáris”). 0 = pontos: ezeket a kernel előtti IIR számolja. SPM és IIR
                                   // módban nincs hatása. Nem modul, önmagában semmit nem kapcsol be.
+    // 13–15. bit: a láncos profilbetöltés számlálója (kProfileLoadMask), nem kapcsoló
     kFlagInitialized = 1u << 31, // a GUI legalább egyszer beállította
 };
+
+/**
+ * A teljes hangláncot hozó profil betöltésének számlálója a flags-ben: 1 … 7 körbe, 0 = ebben a motorfutásban még nem volt. A
+ * lánc a változásából tudja, hogy a váltás profilbetöltés (AetherChain::applyParamsRT: mindig úsztatott váltás, utána lassú
+ * felfutás). Azért itt van, mert a Windowson az Equalizer APO pluginje csak a ParamData-t kapja meg, és így az elrendezés (v18)
+ * nem változik. A 0-ra váltás nem betöltés. Fájlból és zónába nem kerül (loadParamBytes, multiout::sanitize), különben a
+ * visszaállítás betöltésnek látszana.
+ */
+constexpr uint32_t kProfileLoadShift = 13;
+constexpr uint32_t kProfileLoadMask = 7u << kProfileLoadShift;
 
 /** EasyEffects / LSP sávtípus ("bandTypeLabels") */
 enum class EqBandType : int32_t {
@@ -242,6 +253,12 @@ struct ParamData {
     bool has(uint32_t f) const { return (flags & f) != 0; }
     void set(uint32_t f, bool on) { flags = on ? (flags | f) : (flags & ~f); }
 };
+
+/** A betöltés jelzése a láncnak: a számláló a következő értékére lép (sosem 0-ra). */
+inline void markProfileLoad(ParamData& p) {
+    const uint32_t next = ((p.flags & kProfileLoadMask) >> kProfileLoadShift) % 7u + 1u;
+    p.flags = (p.flags & ~kProfileLoadMask) | (next << kProfileLoadShift);
+}
 
 static_assert(std::atomic<uint32_t>::is_always_lock_free, "lock-free atomics kellenek");
 
@@ -507,6 +524,7 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         d.magicCompare = 0;   // az A/B összehasonlítás nem marad bekapcsolva újraindítás után
         d.loudCompare = 0;
         d.stCompare = 0;
+        d.flags &= ~kProfileLoadMask;   // a számláló csak egy motorfutásra szól
         if (version < 16 && !d.has(kFlagMono)) d.subsonicHz = 0;   // v15-ig a vágás csak bekapcsolt Monóval hatott
         if (version < 18) d.flags &= ~(kFlagPhaseSmooth | kFlagEqLinearBass);   // ezek a bitek a v18 előtt nem voltak használva
         sanitizeParams(d);

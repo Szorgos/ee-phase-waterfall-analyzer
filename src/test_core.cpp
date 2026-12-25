@@ -8263,10 +8263,33 @@ static void testProfileChainA9() {
     CHECK(!seen.empty() && seen.back().find("\"reason\":\"sync\"") != std::string::npos && !otherGotReply, "a másik kliens is megkapja a sync állapotot, a választ nem");
     CHECK(count(writes) == 1 && active() == "Film \"ő\"" && snap().has(kFlagAutogain) && snap().has(kFlagLimiter) && snap().limThresholdDb == -2.5f,
           "a hangszín és a lánc egyetlen setParams írással lépett életbe");
+    const auto loads = [&] { return (snap().flags & kProfileLoadMask) >> kProfileLoadShift; };
+    CHECK(loads() == 1, "láncos profil: a betöltés-számláló lépett (a lánc ebből futtatja fel lassan a hangot)");
+    ask(R"({"type":"load_profile","name":"Film \"ő\""})");
+    CHECK(loads() == 1 && count(writes) == 1, "ugyanaz a profil változatlanul: nincs új írás, nincs felfutás");
 
     const std::string r2 = ask(R"({"type":"load_profile","name":"Zene"})");
     CHECK(r2.find("\"ok\":true") != std::string::npos && !snap().has(kFlagAutogain) && !snap().has(kFlagLimiter) && snap().has(kFlagBass) && active() == "Zene",
           "Zene: az Autogain és a Limiter kikapcsol, a chain-ből hiányzó Bass marad");
+    CHECK(loads() == 2, "a következő láncos profilnál a számláló tovább lép");
+    {
+        const ParamData live = snap();
+        ParamData fromFile;
+        multiout::MultiConfig zones;
+        zones.outputs[1].chain = live;
+        multiout::sanitize(zones);
+        const bool read = loadParamBytes(reinterpret_cast<const char*>(&live), sizeof(live), kParamLayoutVersion, sizeof(live), fromFile);
+        CHECK(read && fromFile.flags == (live.flags & ~kProfileLoadMask) && (zones.outputs[1].chain.flags & kProfileLoadMask) == 0,
+              "a számláló mentett fájlból és zónába nem jut át; más bit nem változik");
+        ParamData p = live;
+        bool ok = true;
+        for (int i = 0; i < 20; ++i) {
+            const uint32_t was = p.flags;
+            markProfileLoad(p);
+            ok = ok && (p.flags & kProfileLoadMask) != 0 && (p.flags ^ was) != 0 && ((p.flags ^ was) & ~kProfileLoadMask) == 0;
+        }
+        CHECK(ok, "a számláló körbejár, minden lépésnél változik, sosem 0, és más bitet nem érint");
+    }
 
     // Hibák: semmi nem változik
     const ParamData still = snap();
@@ -8288,6 +8311,7 @@ static void testProfileChainA9() {
     const std::string rOld = ask(R"({"type":"load_profile","name":"Régi"})");
     CHECK(rOld.find("\"ok\":true") != std::string::npos && rOld.find("\"chain\":false") != std::string::npos && snap().has(kFlagLimiter) && !snap().has(kFlagAutogain),
           "régi profil: chain false, a modulok maradnak");
+    CHECK(loads() == 3, "régi profil: a számláló nem lép (a 3. a szűrőprofil volt), az átmenet a szokásos");
 
     // Automatikus váltás ugyanezen az úton: a lánc is jön
     const auto waitUntil = [](const std::function<bool()>& f, int ms) {

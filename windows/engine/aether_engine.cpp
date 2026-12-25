@@ -485,7 +485,7 @@ public:
     static ParamData pluginParamsFor(const ParamData& p, bool bridgeActive) {
         if (!bridgeActive) return p;
         ParamData q = p;
-        q.flags &= kFlagInitialized;
+        q.flags &= kFlagInitialized | kProfileLoadMask;   // a számláló marad: a híd leállása nem profilbetöltés
         return q;
     }
 

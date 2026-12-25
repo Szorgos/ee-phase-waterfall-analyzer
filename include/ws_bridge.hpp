@@ -6146,6 +6146,9 @@ private:
             r.chain = false;
             return r;
         }
+        // Láncos profil: a lánc a számlálóból tudja, hogy lassan kell felfutnia (hallásvédelem). A változatlan újratöltés nem számít.
+        if (r.chain && (std::memcmp(&p, &before, sizeof(ParamData)) != 0 || (!irId.empty() && !r.irMissing && irId != activeIrId_)))
+            markProfileLoad(p);
         if (std::memcmp(&p, &before, sizeof(ParamData)) != 0) cb_.setParams(p);
         if (!irId.empty() && !r.irMissing) useLibraryIr(irId, std::move(ir));
         if (cb_.setPresets) {

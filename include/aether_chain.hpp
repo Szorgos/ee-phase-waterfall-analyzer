@@ -216,10 +216,18 @@ public:
      * Modul be/ki kapcsolásakor és késleltetést változtató beállításnál (EQ mód, decramp, limiter
      * túlmintavételezés / előretekintés) a váltás kattanásmentes: rövid leúsztatás, váltás, majd a
      * kimenet az új késleltetés kitelte után úsztatva tér vissza. Egyéb változás azonnal hat.
+     *
+     * Láncos profil betöltésekor (a kProfileLoadMask számlálója változott) a váltás mindig úsztatott, puszta szintváltozásnál
+     * is, és utána a kimenet kSoftStartSec alatt fut fel: az új lánc akár 12 dB-lel hangosabb lehet (például kikapcsol az
+     * Autogain). Az első beállítás (új lánc, új plugin-példány) nem betöltés, és az sem, ha csak a számláló más (a
+     * fájlból induló plugin megkapja a motor számlálóját). Két átlátszó beállítás között a jel végig érintetlen.
      */
     void applyParamsRT(const ParamData& in) {
         ParamData d = in;
         sanitizeParams(d);
+        // Más-e a beállítás a betöltés-számlálón kívül. Bekapcsolt konvolvernél igen: ott a szűrő változhat, és az nem itt jön.
+        saved_.flags = (saved_.flags & ~kProfileLoadMask) | (d.flags & kProfileLoadMask);
+        const bool changed = d.has(kFlagConvolver) || std::memcmp(&saved_, &d, sizeof(ParamData)) != 0;
         saved_ = d;
         // S10 zár (zóna mód): a közös fázissimítás ilyenkor a fő láncban sem fut (setPhaseSmoothBlockedRT)
         if (phaseSmoothBlocked_.load(std::memory_order_relaxed)) d.set(kFlagPhaseSmooth, false);
@@ -230,8 +238,14 @@ public:
                                                    lowPower_.load(std::memory_order_relaxed), firLatency())
                                 : 0u;
         workerParams_.write(d);
+        const uint32_t load = d.flags & kProfileLoadMask;
+        const bool soft = loadSeenValid_ && load != 0 && load != loadSeen_ && changed && !dspBypass_ &&
+                          (modifiesSignal(current_) || modifiesSignal(d));
+        loadSeen_ = load;
+        loadSeenValid_ = true;
+        softPending_ = softPending_ || soft;
         if (fade_ == Fade::Out) { pending_ = d; pendingOv_ = ov; return; }   // a leúsztatás végén ez lép életbe
-        if (needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed))) {
+        if (soft || needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed))) {
             pending_ = d;
             pendingOv_ = ov;
             // Felúsztatás közben a pillanatnyi szintről indul a leúsztatás (néma várakozásnál azonnal vált)
@@ -341,9 +355,12 @@ public:
      * kikapcsolt limiter ±1,0-s vágását.
      */
     bool passThroughRT() const {
-        return fade_ == Fade::None && preampCur_ == 1.0f && preampTarget_ == 1.0f && outGainCur_ == 1.0f && postCur_ == 1.0f &&
+        return fade_ == Fade::None && !softStartRT() && preampCur_ == 1.0f && preampTarget_ == 1.0f && outGainCur_ == 1.0f && postCur_ == 1.0f &&
                !modifiesSignal(current_);
     }
+
+    /** Tart-e még a láncos profil betöltése utáni felfutás (a feldolgozó szálon). */
+    bool softStartRT() const { return softPos_ < softLen_; }
 
     /** A ténylegesen futó (hatásos) beállítás: élő úton a korlát alá léptetett módokkal. */
     const ParamData& params() const { return current_; }
@@ -635,6 +652,8 @@ private:
         dspBypass_ = sr > audioopt::kMaxDspRate;
         dspBypassFlag_.store(dspBypass_, std::memory_order_relaxed);
         if (dspBypass_) {
+            softPos_ = softLen_;   // itt a jel érintetlen, és a visszaváltás már nem profilbetöltés
+            softPending_ = false;
             sampleRate_.store(sr);
             return;
         }
@@ -674,6 +693,11 @@ private:
         fadeSamples_ = std::max(1.0f, 0.005f * static_cast<float>(sr));   // 5 ms
         fadeLen_ = static_cast<size_t>(fadeSamples_ + 0.5f);
         fadePos_ = fadeLen_;
+        // A felfutás az új rátán ugyanonnan folytatódik; a most életbe lépett profilbetöltésé elölről indul
+        const double softAt = static_cast<double>(softPos_) / static_cast<double>(softLen_);
+        softLen_ = std::max<size_t>(1, static_cast<size_t>(std::lround(kSoftStartSec * sr)));
+        softPos_ = softAt >= 1.0 ? softLen_ : static_cast<size_t>(softAt * static_cast<double>(softLen_));
+        if (softPending_) startSoftRT();
         applyParamsInternal(current_);
         preampCur_ = preampTarget_;
         eq_.reset();
@@ -777,6 +801,60 @@ private:
             (!old.has(kFlagOutStage) || old.chDelayMs[0] != current_.chDelayMs[0] || old.chDelayMs[1] != current_.chDelayMs[1]))
             outStage_.reset();
         if (magicActive(current_) && !magicActive(old)) magic_.reset();
+        if (softPending_) startSoftRT();
+    }
+
+    // ------------------------------------------------------------ felfutás láncos profil betöltése után
+
+    static constexpr double kSoftStartSec = 1.0;       // a felfutás hossza (egyenes a lineáris erősítésben)
+    static constexpr double kSoftStartWaitSec = 3.0;   // legfeljebb ennyit vár összesen a készülő szűrőre
+
+    void startSoftRT() {
+        softPending_ = false;
+        softPos_ = 0;
+        softWaitLeft_ = static_cast<size_t>(kSoftStartWaitSec * sampleRate());
+    }
+
+    /**
+     * Készül-e még az új beállítás szűrője (konvolver, FIR módú mélyvágás vagy mono). Amíg igen, a felfutás áll: különben
+     * lejárna, mire az új szűrő megszólal, és az már teljes szinten jönne.
+     */
+    bool filterBuildingRT() const {
+        if (!workerRunning_.load(std::memory_order_relaxed)) return false;
+        if (current_.has(kFlagConvolver) && !irEmpty_.load(std::memory_order_relaxed)) {
+            const uint64_t want = irVersion_.load(std::memory_order_relaxed) + 1;
+            if (convGaveUp_.load(std::memory_order_relaxed) != want &&
+                (convHold_.load(std::memory_order_relaxed) || convActiveIr_.load(std::memory_order_relaxed) != want ||
+                 !convBuilt_.sameParams(current_)))
+                return true;
+        }
+        if (monoBass_.helperFallbackActive()) return false;
+        return (current_.subsonicHz > 0 && current_.subsonicMode != 0 && !monoBass_.subFirReady()) ||
+               (current_.has(kFlagMono) && current_.monoMode != 0 && !monoBass_.mixFirReady());
+    }
+
+    /**
+     * A felfutás a kimeneten, az applyFade ELŐTT: a leúsztatás így a pillanatnyi szintről indul, és közben jött új váltásnál
+     * sincs lépcső. A váltás utáni néma szakaszban (chainLatency) nem telik. A végén a minták érintetlenek (nincs szorzás).
+     */
+    void applySoftStart(float* L, float* R, size_t m) {
+        const float inv = 1.0f / static_cast<float>(softLen_);
+        size_t i = 0;
+        if (fade_ == Fade::In) {
+            if (const size_t lat = chainLatency(); sinceSwitch_ < lat) i = std::min(m, lat - sinceSwitch_);
+        }
+        if (softWaitLeft_ > 0 && filterBuildingRT()) {
+            softWaitLeft_ -= std::min(softWaitLeft_, m);
+            const float g = static_cast<float>(softPos_) * inv;
+            for (; i < m; ++i) { L[i] *= g; R[i] *= g; }
+            return;
+        }
+        for (; i < m; ++i) {
+            if (++softPos_ >= softLen_) { softPos_ = softLen_; break; }
+            const float g = static_cast<float>(softPos_) * inv;
+            L[i] *= g;
+            R[i] *= g;
+        }
     }
 
     /**
@@ -1207,12 +1285,14 @@ private:
 
         if (stageHere) runOutputStage(L, R, m, d.has(kFlagLimiter));
 
+        const bool softNow = softStartRT();
+        if (softNow) applySoftStart(L, R, m);
         if (fade_ != Fade::None) applyFade(L, R, m);
         const float og = outGainTarget_.load(std::memory_order_relaxed);
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
         // Dither a legvégén, csak ha a lánc vagy az előtte lévő feldolgozás módosítja a jelet (érintetlen jelnél bitpontos marad)
         if (liveq::endDitherOn(d) &&
-            (modifiesSignal(d) || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
+            (modifiesSignal(d) || softNow || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
     }
 
@@ -1500,6 +1580,12 @@ private:
     float fadeSamples_ = 240.0f;        // 5 ms (a mintavételi frekvenciából számolva)
     size_t fadeLen_ = 240, fadePos_ = 240;   // úsztatás hossza mintában; pillanatnyi erősítés = fadePos_ / fadeLen_
     size_t sinceSwitch_ = 0;
+    // Felfutás láncos profil betöltése után (applySoftStart): az erősítés softPos_ / softLen_, a végén nincs szorzás
+    size_t softLen_ = 48000, softPos_ = 48000;
+    size_t softWaitLeft_ = 0;           // ennyi mintát várhat még a készülő szűrőre
+    bool softPending_ = false;          // a folyamatban lévő leúsztatás végén felfutás indul
+    uint32_t loadSeen_ = 0;             // a legutóbb kapott betöltés-számláló (kProfileLoadMask)
+    bool loadSeenValid_ = false;        // az első beállítás csak rögzít
     bool eqWasReset_ = false;           // a legutóbbi váltásnál újraindult-e az EQ (üres késleltető vonal)
     bool loudnessWasReset_ = false;     // a legutóbbi váltásnál újraindult-e a Loudness
     float preampCur_ = 1.0f, preampTarget_ = 1.0f, preampStep_ = 0.0f;

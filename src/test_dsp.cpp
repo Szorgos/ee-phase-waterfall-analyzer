@@ -727,6 +727,294 @@ static void testDeclick(size_t kBlk) {
     CHECK(std::abs(g) < 0.01, "EQ kikapcsolva, preamp -6,5 dB: %.3f dB (érintetlen)", g);
 }
 
+// ------------------------------------------------------------------ láncos profil betöltése (A9 / L2)
+
+/**
+ * A9 / L2: a teljes láncot hozó profil betöltése (markProfileLoad) a valódi láncon: kényszerített úsztatás, 1 s alatti felfutás,
+ * utána bitpontos átengedés. Állandó (egyenáramú) bemenettel a kimenet maga az erősítés, így minden lépcső közvetlenül látszik.
+ */
+static void testProfileSoftStart() {
+    std::printf("[A9/L2] Láncos profil betöltése: lépcső nélkül, kb. 1 s alatti felfutással\n");
+    static constexpr size_t kBlk = 512;
+    static constexpr float kIn = 0.5f;
+    const auto stereo = [](float outDb) {
+        ParamData d = transparentParams();
+        d.set(kFlagStereoTools, true);
+        d.stOutputGainDb = outDb;
+        return d;
+    };
+    const auto loadOf = [](ParamData d, const ParamData& from) {   // d betöltése a from után: a számláló eggyel tovább lép
+        d.flags = (d.flags & ~kProfileLoadMask) | (from.flags & kProfileLoadMask);
+        markProfileLoad(d);
+        return d;
+    };
+    struct Run {
+        std::unique_ptr<AetherChain> c = makeChain();
+        std::vector<float> out;
+        bool rightSame = true;
+        explicit Run(double sr) { c->setSampleRate(sr); }
+        /** n minta (egész blokkokban) állandó bemenettel; a kimenet az out végére kerül. */
+        void feed(size_t n, size_t blk = 512) {
+            std::vector<float> l(blk), r(blk);
+            for (size_t done = 0; done < n; done += blk) {
+                std::fill(l.begin(), l.end(), kIn);
+                std::fill(r.begin(), r.end(), kIn);
+                c->process(l.data(), r.data(), blk);
+                rightSame = rightSame && std::memcmp(l.data(), r.data(), blk * sizeof(float)) == 0;
+                out.insert(out.end(), l.begin(), l.end());
+            }
+        }
+        /** A legnagyobb emelkedés és esés két szomszédos minta között. */
+        std::pair<double, double> steps(size_t from) const {
+            double up = 0.0, down = 0.0;
+            for (size_t i = std::max<size_t>(from, 1); i < out.size(); ++i) {
+                const double x = double(out[i]) - out[i - 1];
+                up = std::max(up, x);
+                down = std::max(down, -x);
+            }
+            return { up, down };
+        }
+        size_t exactFrom(float v) const {   // innentől végig bitre v
+            size_t i = out.size();
+            while (i > 0 && out[i - 1] == v) --i;
+            return i;
+        }
+    };
+
+    // Az emelkedés felső határa: a felfutás első 5 ms-ában a szokásos úsztatás is szoroz (t * t / 5 ms), ott a meredekség az
+    // egyenletes 1 s-osnak a kétszerese; a szint ekkor még legfeljebb 0,5 %
+    static constexpr double kUp = 2.05 * kIn;
+
+    // 1. 12 dB-es ugrás, halk film-lánc -> átlátszó zeneprofil: a felfutás alakja és hossza, utána bitpontos
+    for (const double sr : { 44100.0, 96000.0, 384000.0 }) {
+        Run run(sr);
+        const ParamData film = stereo(-12.0f), music = loadOf(transparentParams(), film);
+        run.c->applyParamsRT(film);
+        run.feed(static_cast<size_t>(0.2 * sr));
+        const float before = run.out.back();
+        const size_t at = run.out.size();
+        run.c->applyParamsRT(music);
+        run.feed(static_cast<size_t>(1.3 * sr));
+        const auto [up, down] = run.steps(at);
+        size_t zero = at;   // a leúsztatás vége
+        while (zero + 1 < run.out.size() && run.out[zero] != 0.0f) ++zero;
+        double worstShape = 0.0;
+        for (double s = 0.05; s < 1.0; s += 0.05) {
+            const size_t i = std::min(run.out.size() - 1, zero + static_cast<size_t>(s * sr));
+            worstShape = std::max(worstShape, std::abs(run.out[i] / kIn - s));
+        }
+        const double len = (static_cast<double>(run.exactFrom(kIn)) - static_cast<double>(zero)) / sr;
+        const double toZero = static_cast<double>(zero - at) / sr, beforeDb = 20 * std::log10(before / kIn);
+        CHECK(std::abs(beforeDb + 12.0) < 0.05 && toZero < 0.005 + 2.0 * kBlk / sr && worstShape < 0.002 && std::abs(len - 1.0) < 0.002,
+              "%.1f kHz: %.1f dB-ről leúszik (%.1f ms), majd egyenesen fut fel, %.4f s alatt (legnagyobb eltérés az egyenestől %.4f)",
+              sr / 1000.0, beforeDb, 1000.0 * toZero, len, worstShape);
+        CHECK(up <= kUp / sr && down <= 1.05 * before / (0.005 * sr) && run.rightSame,
+              "%.1f kHz: a legnagyobb emelkedés mintánként %.2e (egyenletes 1 s: %.2e), esés %.2e; a két csatorna azonos", sr / 1000.0, up,
+              kIn / sr, down);
+        std::vector<float> l = sine(997.0, 0.3, static_cast<size_t>(sr / 10), sr), ref = l, r = l;
+        run.c->process(l.data(), r.data(), l.size());
+        CHECK(run.c->passThroughRT() && !run.c->softStartRT() && std::memcmp(l.data(), ref.data(), l.size() * sizeof(float)) == 0 &&
+                  std::memcmp(r.data(), ref.data(), l.size() * sizeof(float)) == 0,
+              "%.1f kHz: a felfutás után a jel bitre érintetlen", sr / 1000.0);
+    }
+
+    // 2. Puszta szintváltozás (ugyanazok a modulok, -12 -> 0 dB): profilként lépcső nélkül, kézi állításként a mai módon
+    {
+        const double sr = 48000.0;
+        Run load(sr), manual(sr);
+        const ParamData a = stereo(-12.0f);
+        for (Run* x : { &load, &manual }) { x->c->applyParamsRT(a); x->feed(9600); }
+        const size_t at = load.out.size();
+        load.c->applyParamsRT(loadOf(stereo(0.0f), a));
+        manual.c->applyParamsRT(stereo(0.0f));
+        load.feed(62400);
+        manual.feed(62400);
+        const double up = load.steps(at).first, upManual = manual.steps(at).first;
+        CHECK(up <= kUp / sr && upManual > 100.0 * up,
+              "puszta szintváltozás: betöltésnél legfeljebb %.2e mintánként; kézi állításnál, mint eddig, %.2e", up, upManual);
+    }
+
+    // 3. Valódi Autogain: a hangos filmet halkítja, a zeneprofil kikapcsolja
+    {
+        const double sr = 44100.0;
+        ParamData film = transparentParams();
+        film.set(kFlagAutogain, true);
+        film.agcTargetLufs = -30.0f;
+        film.agcMaxGainDb = 12.0f;
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        c.setSampleRate(sr);
+        c.applyParamsRT(film);
+        const auto run = [&](size_t n) {
+            std::vector<float> x = sine(1000.0, 0.5, n, sr), y = x;
+            for (size_t i = 0; i < n; i += kBlk) c.process(x.data() + i, y.data() + i, std::min(kBlk, n - i));
+            return x;
+        };
+        run(static_cast<size_t>(18 * sr));
+        const double agc = c.autogainDb();
+        c.applyParamsRT(loadOf(transparentParams(), film));
+        const size_t n = static_cast<size_t>(1.4 * sr), tail = static_cast<size_t>(1.1 * sr);
+        const std::vector<float> a = run(n), ref = sine(1000.0, 0.5, n, sr);
+        const auto peak = [&](double from, double to) {
+            float p = 1e-9f;
+            for (size_t i = static_cast<size_t>(from * sr); i < static_cast<size_t>(to * sr); ++i) p = std::max(p, std::abs(a[i]));
+            return 20.0 * std::log10(p / 0.5);
+        };
+        CHECK(agc < -11.5 && peak(0.1, 0.24) < -11.5 && peak(0.4, 0.5) < -5.5 && maxJump(a, 1, a.size()) < 0.02 &&
+                  std::memcmp(a.data() + tail, ref.data() + tail, (n - tail) * sizeof(float)) == 0,
+              "Autogain %.1f dB-ről ki: 0,24 s-ig %.1f dB, 0,5 s-ig %.1f dB, a végén bitre a bemenet", agc, peak(0.1, 0.24), peak(0.4, 0.5));
+    }
+
+    // 4. Gyors egymás utáni váltások, felfutás közben is
+    for (const size_t gapMs : { size_t{0}, size_t{3}, size_t{100}, size_t{600} }) {
+        const double sr = 48000.0;
+        Run run(sr);
+        const ParamData film = stereo(-12.0f), music = loadOf(transparentParams(), film), third = loadOf(stereo(-3.0f), music);
+        run.c->applyParamsRT(film);
+        run.feed(9600, 48);
+        const size_t at = run.out.size();
+        run.c->applyParamsRT(music);
+        run.feed(gapMs * 48, 48);
+        run.c->applyParamsRT(third);
+        const size_t second = run.out.size();
+        run.feed(4800, 48);
+        const bool restarted = *std::max_element(run.out.begin() + static_cast<std::ptrdiff_t>(second + 600), run.out.end()) <= 0.11f * kIn;
+        run.feed(52800, 48);
+        const auto [up, down] = run.steps(at);
+        const double end = 20 * std::log10(run.out.back() / kIn);
+        CHECK(up <= kUp / sr && down <= 1.05 * kIn / (0.005 * sr) && restarted && std::abs(end + 3.0) < 0.05 && !run.c->softStartRT(),
+              "két profil %d ms-on belül: nincs lépcső (fel %.2e, le %.2e), a felfutás elölről indul, a vége %.2f dB", static_cast<int>(gapMs), up,
+              down, end);
+    }
+
+    // 5. Kézi állítás, némítás és ürítés (tekerés / szünet) a felfutás alatt
+    {
+        const double sr = 48000.0, fade = 1.05 * kIn / (0.005 * sr);
+        Run run(sr);
+        const ParamData film = stereo(-12.0f);
+        ParamData music = loadOf(transparentParams(), film);
+        run.c->applyParamsRT(film);
+        run.feed(9600, 480);
+        const size_t at = run.out.size();
+        run.c->applyParamsRT(music);
+        run.feed(14400, 480);
+        music.set(kFlagStereoTools, true);   // modul bekapcsolása: szokásos 5 ms-os le-fel úsztatás, a szint folytatódik
+        run.c->applyParamsRT(music);
+        run.feed(4800, 480);
+        const float toggled = run.out.back() / kIn;
+        run.c->setOutputGain(0.0f);
+        run.feed(4800, 480);
+        const float muted = run.out.back();
+        run.c->setOutputGain(1.0f);
+        run.feed(4800, 480);
+        const float unmuted = run.out.back() / kIn;
+        const auto [up, down] = run.steps(at);
+        CHECK(std::abs(toggled - 0.4f) < 0.02f && muted == 0.0f && std::abs(unmuted - 0.6f) < 0.02f && up <= fade && down <= fade,
+              "közben modulkapcsolás és némítás: a felfutás a helyén folytatódik (%.2f, némítva %.0f, utána %.2f), csak a szokásos 5 ms-os úsztatással",
+              toggled, muted, unmuted);
+        run.c->requestFlush();
+        run.feed(4800, 480);
+        const float flushed = run.out.back() / kIn;
+        run.feed(48000, 480);
+        CHECK(std::abs(flushed - 0.7f) < 0.02f && std::abs(run.out.back() / kIn - 1.0f) < 1e-4f && !run.c->softStartRT(),
+              "ürítés (tekerés, szünet) közben: folytatódik (%.2f), és végigér", flushed);
+    }
+
+    // 6. Mintavételezés-váltás a felfutás alatt, és átengedés 384 kHz fölött
+    {
+        Run run(48000.0);
+        const ParamData film = stereo(-12.0f), music = loadOf(transparentParams(), film);
+        run.c->applyParamsRT(film);
+        run.feed(9600);
+        run.c->applyParamsRT(music);
+        run.feed(24000);
+        const float g48 = run.out.back() / kIn;
+        run.c->setSampleRate(192000.0);
+        const size_t at = run.out.size();
+        run.feed(static_cast<size_t>(0.7 * 192000));
+        const float g192 = run.out[at] / kIn;
+        const double rest = (static_cast<double>(run.exactFrom(kIn)) - static_cast<double>(at)) / 192000.0;
+        CHECK(std::abs(g48 - 0.49f) < 0.02f && std::abs(g192 - g48) < 0.001f && std::abs(rest - (1.0 - g48)) < 0.005 && run.out.back() == kIn,
+              "48 -> 192 kHz közben: %.3f-ról folytatódik (%.3f), és időben ugyanannyi van hátra (%.3f s)", g48, g192, rest);
+        const ParamData again = loadOf(film, music);
+        run.c->applyParamsRT(again);
+        run.feed(kBlk);
+        run.c->setSampleRate(768000.0);
+        run.c->applyParamsRT(loadOf(transparentParams(), again));
+        const size_t hi = run.out.size();
+        run.feed(4 * kBlk);
+        CHECK(run.exactFrom(kIn) <= hi && !run.c->softStartRT(), "768 kHz: a jel azonnal és végig bitre érintetlen, betöltéskor is");
+        run.c->setSampleRate(48000.0);
+        run.feed(4800);
+        CHECK(run.out.back() == kIn, "vissza 48 kHz-re: nincs utólagos felfutás");
+    }
+
+    // 7. Ami nem profilbetöltés: a kimenet bitre ugyanaz, mint számláló nélkül
+    {
+        const auto play = [&](uint32_t first, uint32_t rest) {
+            Run run(48000.0);
+            ParamData d = stereo(-12.0f);
+            const auto put = [&](uint32_t count) {
+                d.flags = (d.flags & ~kProfileLoadMask) | (count << kProfileLoadShift);
+                run.c->applyParamsRT(d);
+                run.feed(9600);
+            };
+            put(first);
+            d.set(kFlagLimiter, true); put(rest);
+            d.stOutputGainDb = 0.0f; put(rest);
+            d.set(kFlagStereoTools, false); put(rest);
+            d.set(kFlagLimiter, false); put(rest);
+            return run.out;
+        };
+        const std::vector<float> plain = play(0, 0);
+        CHECK(play(5, 5) == plain && play(5, 0) == plain, "új lánc első beállítása, változatlan és nullázott számláló: bitre a szokásos kimenet");
+        Run plugin(48000.0);    // a fájlból induló plugin ugyanazt a beállítást a motor számlálójával is megkapja
+        const ParamData same = stereo(-12.0f);
+        plugin.c->applyParamsRT(same);
+        plugin.feed(9600);
+        const size_t at = plugin.out.size();
+        plugin.c->applyParamsRT(loadOf(same, same));
+        plugin.feed(9600);
+        CHECK(plugin.exactFrom(plugin.out.back()) < at, "csak a számláló más: nincs felfutás, a szint végig változatlan");
+        Run through(48000.0);   // a Windows-plugin a rendszerhang-híd alatt: minden modul ki, de a számláló lép
+        ParamData off = transparentParams();
+        for (int i = 0; i < 4; ++i) { through.c->applyParamsRT(off); through.feed(2400); off = loadOf(off, off); }
+        CHECK(through.exactFrom(kIn) == 0, "átlátszó láncról átlátszóra: a jel végig bitre érintetlen");
+    }
+
+    // 8. Szűrőprofil: amíg az új szűrő készül, a felfutás áll, ezért az sem szólalhat meg teljes szinten
+    {
+        const double sr = 48000.0;
+        Run run(sr);
+        ParamData conv = transparentParams();
+        conv.set(kFlagConvolver, true);
+        conv.convAutogain = 0;
+        IrData ir;
+        ir.sampleRate = 48000;
+        ir.name = "halk";
+        ir.left.assign(64, 0.0f);
+        ir.left[0] = 0.1f;
+        run.c->startWorker();
+        run.c->submitIr(ir);
+        run.c->applyParamsRT(conv);
+        for (int i = 0; i < 60; ++i) { run.feed(kBlk); run.c->waitIdle(); }
+        const float before = run.out.back() / kIn;
+        ir.name = "hangos";
+        ir.left.assign(200000, 0.0f);   // hosszú szűrő: a valós időnél gyorsabb feldolgozás közben készül
+        ir.left[0] = 1.0f;
+        const size_t at = run.out.size();
+        run.c->applyParamsRT(loadOf(conv, conv));
+        run.c->submitIr(ir);
+        run.feed(static_cast<size_t>(1.2 * sr));
+        const float early = run.out.back() / kIn;
+        for (int i = 0; i < 200; ++i) { run.c->waitIdle(); run.feed(kBlk); }
+        const double up = run.steps(at).first;
+        run.c->stopWorker();
+        CHECK(std::abs(before - 0.1f) < 0.001f && std::abs(run.out.back() / kIn - 1.0f) < 0.001f && up < 1e-4,
+              "0,1-szeres -> 1-szeres szűrő: a legnagyobb emelkedés mintánként %.1e (1,2 s után %.3f), a vége %.3f", up, early, run.out.back() / kIn);
+    }
+}
+
 // ------------------------------------------------------------------ Magic Touch
 
 /** Rózsaszín zaj (Paul Kellet szűrője), determinisztikus. */
@@ -8303,6 +8591,11 @@ static void testTrueStereoRates() {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "a9") == 0) {   // csak a láncos profil betöltésének átmenete (célzott futtatás)
+        testProfileSoftStart();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "k42") == 0) {   // csak a négycsatornás szűrő más rátán (célzott futtatás)
         testTrueStereoRates();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
@@ -8369,6 +8662,7 @@ int main(int argc, char** argv) {
     testDeclick(480);
     testDeclick(1024);
     testDeclick(256);
+    testProfileSoftStart();
     testMagicTouch();
     testMonoBass();
     testSubsonicBeforeBass();

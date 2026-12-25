@@ -84,6 +84,7 @@ inline void sanitize(MultiConfig& c) {
         o.delayMs = std::clamp(o.delayMs, 0.0f, static_cast<float>(kMaxDelayMs));
         o.band = std::clamp(o.band, -1, c.numCrossovers);
         sanitizeParams(o.chain);
+        o.chain.flags &= ~kProfileLoadMask;   // profil csak a fő láncra töltődik
         // Zár (S10, terv 4.3, US11800309 (iii)): kimenetenként eltérő all-pass szűrő nem lehet. A közös fázissimítás
         // csak a fő láncban él; keresztváltóban az a vágás előtt minden utat egyformán ér. A zónák saját lánca ezért
         // mindig kikapcsolt blokkot kap, bárhonnan jön a beállítás (WS, fájl, motor). Kivétel csak a keresztváltó
