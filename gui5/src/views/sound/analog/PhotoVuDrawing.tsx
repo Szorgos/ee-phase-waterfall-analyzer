@@ -7,11 +7,11 @@ import {
   PHOTO_VU_CANONICAL,
 } from "@/analog/photoCalibration";
 import {
-  PHOTO_FULL_CROP,
   PHOTO_VU_CROPS,
   PHOTO_VU_NARROW_PX,
   PHOTO_VU_NEEDLE_LEN,
   PHOTO_VU_REF_LABEL,
+  PHOTO_VU_WIDE_CROP,
   photoVuArcBand,
   photoVuLabelTransform,
   photoVuLocal,
@@ -25,7 +25,7 @@ import {
 import plateUrl from "@/assets/plates/vu_plate.webp";
 import { anFont, paint, v, type DrawingProps, type PartEl, type PartMap } from "./common";
 import { f1 } from "./geometry";
-import { useFitStage, useNarrowHost } from "./photoStage";
+import { useFitStage, useNarrowHost, type FitStageOptions } from "./photoStage";
 import { vuRefLabel, type VuDrawingProps } from "./VuDrawing";
 
 /**
@@ -220,6 +220,7 @@ function MeterStage({
   reg,
   refLabel,
   clipToCrop = false,
+  fitOptions,
 }: {
   crop: PhotoCrop;
   meters: readonly (0 | 1)[];
@@ -228,11 +229,12 @@ function MeterStage({
   refLabel: string;
   /** Telefonos kivágás: egy ablakdoboz pontosan a kivágásra vág, így a szomszéd mérő nem lóg be. */
   clipToCrop?: boolean;
+  fitOptions?: FitStageOptions;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const clipRef = useRef<HTMLDivElement | null>(null);
-  useFitStage(hostRef, stageRef, crop, clipToCrop ? clipRef : undefined);
+  useFitStage(hostRef, stageRef, crop, clipToCrop ? clipRef : undefined, fitOptions);
   const stage = (
     <div ref={stageRef} className="an-photo-stage" style={{ width: W, height: H }}>
       <img src={plateUrl} alt="" draggable={false} className="an-photo-plate" />
@@ -281,7 +283,11 @@ function MeterStage({
   );
 }
 
-function PhotoVuDrawingBody({ idp, reg, vuRef = DEFAULT_VU_REF_DBFS }: VuDrawingProps) {
+interface PhotoVuProps extends VuDrawingProps {
+  fitOptions?: FitStageOptions;
+}
+
+function PhotoVuDrawingBody({ idp, reg, vuRef = DEFAULT_VU_REF_DBFS, fitOptions }: PhotoVuProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const narrow = useNarrowHost(outerRef, PHOTO_VU_NARROW_PX);
   const refLabel = vuRefLabel(vuRef);
@@ -299,7 +305,7 @@ function PhotoVuDrawingBody({ idp, reg, vuRef = DEFAULT_VU_REF_DBFS }: VuDrawing
           <MeterStage crop={PHOTO_VU_CROPS[1]} meters={METERS_RIGHT} idp={idp} reg={reg} refLabel={refLabel} clipToCrop />
         </div>
       ) : (
-        <MeterStage crop={PHOTO_FULL_CROP} meters={METERS_PAIR} idp={idp} reg={reg} refLabel={refLabel} />
+        <MeterStage crop={PHOTO_VU_WIDE_CROP} meters={METERS_PAIR} idp={idp} reg={reg} refLabel={refLabel} fitOptions={fitOptions} />
       )}
     </div>
   );

@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ verkort de galm van de ruimte niet; bij nagalmende lage tonen helpt het verminderen van de versterking.",
   "decay.sources": "Waar komen de getallen vandaan?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) en ITU-R BS.1116-3 (2015); boven 4 kHz wordt de ITU-tolerantie gebruikt. Thuis: de ondergrens (0,2 s) komt uit de EBU-aanbeveling, de bovengrens (0,5 s) uit een artikel van Floyd Toole (Acoustics Today, 2013). Dit is een aanbeveling; smaken kunnen verschillen.",
-  "decay.studioShortest": "Voor een kleine ruimte is de kortst aanbevolen tijd {s} s."
+  "decay.studioShortest": "Voor een kleine ruimte is de kortst aanbevolen tijd {s} s.",
+  "analog.infoBtn": "Uitleg over het analoge scherm",
+  "analog.fullscreen.enter": "Volledig scherm",
+  "analog.fullscreen.enterTitle": "Volledig scherm (F11)",
+  "analog.fullscreen.exit": "Sluiten",
+  "analog.fullscreen.dialogLabel": "Analoog apparaat op volledig scherm"
 }

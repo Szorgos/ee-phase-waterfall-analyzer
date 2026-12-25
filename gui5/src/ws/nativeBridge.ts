@@ -76,6 +76,37 @@ export function setNativeFullscreen(on: boolean): void {
   } catch {}
 }
 
+/**
+ * Ablak teljes képernyője az analóg teljes képernyős módhoz: ha van natív `aetherWindowFullscreen(on)`, azt hívja;
+ * különben a szabványos Fullscreen API-t (`requestFullscreen` / `exitFullscreen`, hibája csendben elnyelve).
+ * Ha egyik sem elérhető, `false`-t ad vissza; a teljes képernyős réteg ekkor is kitölti az ablakot.
+ */
+export function setWindowFullscreen(on: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (typeof window.aetherWindowFullscreen === "function") {
+      window.aetherWindowFullscreen(on);
+      return true;
+    }
+    if (typeof document === "undefined") return false;
+    if (on) {
+      const el = document.documentElement;
+      if (el && typeof el.requestFullscreen === "function") {
+        void Promise.resolve(el.requestFullscreen()).catch(() => {});
+        return true;
+      }
+      return false;
+    }
+    if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+      void Promise.resolve(document.exitFullscreen()).catch(() => {});
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function openExternalUrl(url: string): void {
   if (typeof window === "undefined") return;
   try {

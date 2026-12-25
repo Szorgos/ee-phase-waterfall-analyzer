@@ -164,7 +164,9 @@ export function useAnalogAnimation(
   redrawKey: string,
   onFrame: (motion: AnalogMotionState, sample: AnalogSample, nowMs: number) => void,
   /** opcionális többletfeltétel képkocka-igényhez (pl. LED-sáv csúcstartás lecsengése) */
-  extraNeedsFrames?: (sample: AnalogSample) => boolean
+  extraNeedsFrames?: (sample: AnalogSample) => boolean,
+  /** Ha igaz (pl. nyitott teljes képernyős réteg alatt), a hurok teljesen áll, nem kér képkockát. */
+  paused = false
 ): void {
   const frameRef = useRef(onFrame);
   frameRef.current = onFrame;
@@ -172,7 +174,10 @@ export function useAnalogAnimation(
   extraRef.current = extraNeedsFrames;
   const rmRef = useRef(reducedMotion);
   rmRef.current = reducedMotion;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const kickRef = useRef<() => void>(() => {});
+  const stopRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     let motion = initialMotion();
@@ -181,7 +186,17 @@ export function useAnalogAnimation(
     let intersecting = true;
 
     const visible = () =>
+      !pausedRef.current &&
       isStageVisible(typeof document !== "undefined" && document.hidden, useAppStore.getState().occluded, intersecting);
+
+    const stop = () => {
+      if (raf !== null) {
+        window.cancelAnimationFrame(raf);
+        raf = null;
+      }
+      lastT = null;
+    };
+    stopRef.current = stop;
 
     const frame = () => {
       raf = null;
@@ -242,13 +257,13 @@ export function useAnalogAnimation(
       unsubOccl();
       document.removeEventListener("visibilitychange", onVis);
       io?.disconnect();
-      if (raf !== null) window.cancelAnimationFrame(raf);
-      raf = null;
+      stop();
     };
   }, [feed, hostRef]);
 
-  // a kevesebb mozgás átváltása és az új rajz is újrarajzol
+  // a kevesebb mozgás átváltása, az új rajz és a szüneteltetés váltása
   useEffect(() => {
-    kickRef.current();
-  }, [reducedMotion, redrawKey]);
+    if (paused) stopRef.current();
+    else kickRef.current();
+  }, [reducedMotion, redrawKey, paused]);
 }

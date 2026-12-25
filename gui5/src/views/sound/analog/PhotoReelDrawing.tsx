@@ -8,13 +8,13 @@ import {
   REEL_FRONT_PLANES,
   REEL_REAR_PLANES,
 } from "@/analog/photoCalibration";
-import { PHOTO_REEL_SPRITE_CANON, photoReelFrame } from "@/analog/photoReel";
+import { PHOTO_REEL_CROP, PHOTO_REEL_SPRITE_CANON, photoReelFrame } from "@/analog/photoReel";
 import hubLeftUrl from "@/assets/plates/reel_hub_left.webp";
 import hubRightUrl from "@/assets/plates/reel_hub_right.webp";
 import plateUrl from "@/assets/plates/reel_plate.webp";
 import spriteUrl from "@/assets/plates/reel_sprite.webp";
 import { anFont, paint, v, type DrawingProps, type PartEl, type PartMap } from "./common";
-import { useFitStage } from "./photoStage";
+import { useFitStage, type FitStageOptions } from "./photoStage";
 
 /**
  * „Fotó – élő” orsós magnó (F4). Fotóalaplap, rajta orsónként két ferde sík (2D CSS `matrix`, F2 kalibráció; 3D-s
@@ -84,10 +84,14 @@ function Flange({ name, reg, initial }: { name: string; reg: DrawingProps["reg"]
   );
 }
 
-function PhotoReelDrawingBody({ idp, reg }: DrawingProps) {
+interface PhotoReelProps extends DrawingProps {
+  fitOptions?: FitStageOptions;
+}
+
+function PhotoReelDrawingBody({ idp, reg, fitOptions }: PhotoReelProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  useFitStage(hostRef, stageRef);
+  useFitStage(hostRef, stageRef, PHOTO_REEL_CROP, undefined, fitOptions);
 
   const { r1, r2 } = reelRadii(null);
   const f0 = photoReelFrame({ reelDeg: [0, 0], reelRadius: [r1, r2] });

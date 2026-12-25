@@ -89,9 +89,8 @@ function SoundStage() {
 
   if (stageMode === "analog") {
     return (
-      <Card as="section" className="aq-sound-stage-card">
+      <Card as="section" className="aq-sound-stage-card aq-sound-stage-card-analog">
         <AnalogStage />
-        <SoundStatusRow />
       </Card>
     );
   }

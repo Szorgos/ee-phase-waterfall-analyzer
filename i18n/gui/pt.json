@@ -3790,5 +3790,10 @@
   "decay.eq": "O EQ não encurta o eco da sala; para graves ressonantes, reduzir o reforço ajuda.",
   "decay.sources": "De onde vêm os números?",
   "decay.sourcesText": "Estúdio: EBU Tech 3276 (1998) e ITU-R BS.1116-3 (2015); acima de 4 kHz usa-se a tolerância da ITU. Casa: o limite inferior (0,2 s) vem da recomendação da EBU, o superior (0,5 s) de um artigo de Floyd Toole (Acoustics Today, 2013). Isto é uma recomendação; os gostos podem diferir.",
-  "decay.studioShortest": "Para uma sala pequena, o menor tempo recomendado é {s} s."
+  "decay.studioShortest": "Para uma sala pequena, o menor tempo recomendado é {s} s.",
+  "analog.infoBtn": "Explicação do visor analógico",
+  "analog.fullscreen.enter": "Tela cheia",
+  "analog.fullscreen.enterTitle": "Modo tela cheia (F11)",
+  "analog.fullscreen.exit": "Sair",
+  "analog.fullscreen.dialogLabel": "Aparelho analógico em tela cheia"
 }

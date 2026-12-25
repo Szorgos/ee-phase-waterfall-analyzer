@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ does not shorten the echo of the room; for ringing bass tones, reducing the boost helps.",
   "decay.sources": "Where do the numbers come from?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) and ITU-R BS.1116-3 (2015); above 4 kHz the ITU tolerance is used. Home: the lower limit (0.2 s) comes from the EBU recommendation, the upper one (0.5 s) from an article by Floyd Toole (Acoustics Today, 2013). This is a recommendation; tastes may differ.",
-  "decay.studioShortest": "For a small room, the shortest recommended time is {s} s."
+  "decay.studioShortest": "For a small room, the shortest recommended time is {s} s.",
+  "analog.infoBtn": "Analog display explanation",
+  "analog.fullscreen.enter": "Fullscreen",
+  "analog.fullscreen.enterTitle": "Fullscreen mode (F11)",
+  "analog.fullscreen.exit": "Exit",
+  "analog.fullscreen.dialogLabel": "Analog machine in fullscreen"
 }

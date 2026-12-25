@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ nie skraca echa pokoju; przy wybrzmiewających tonach basowych pomaga zmniejszenie podbicia.",
   "decay.sources": "Skąd pochodzą liczby?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) i ITU-R BS.1116-3 (2015); powyżej 4 kHz stosuje się tolerancję ITU. Dom: dolna granica (0,2 s) pochodzi z zalecenia EBU, a górna (0,5 s) z artykułu Floyda Toole'a (Acoustics Today, 2013). To jest zalecenie; gusta mogą się różnić.",
-  "decay.studioShortest": "Dla małego pokoju najkrótszy zalecany czas to {s} s."
+  "decay.studioShortest": "Dla małego pokoju najkrótszy zalecany czas to {s} s.",
+  "analog.infoBtn": "Opis wyświetlacza analogowego",
+  "analog.fullscreen.enter": "Pełny ekran",
+  "analog.fullscreen.enterTitle": "Tryb pełnoekranowy (F11)",
+  "analog.fullscreen.exit": "Wyjdź",
+  "analog.fullscreen.dialogLabel": "Urządzenie analogowe na pełnym ekranie"
 }

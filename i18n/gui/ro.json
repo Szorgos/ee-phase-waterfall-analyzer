@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ nu scurtează ecoul camerei; pentru tonurile de bas rezonante, reducerea amplificării ajută.",
   "decay.sources": "De unde provin numerele?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) și ITU-R BS.1116-3 (2015); peste 4 kHz se folosește toleranța ITU. Acasă: limita inferioară (0,2 s) provine din recomandarea EBU, iar cea superioară (0,5 s) dintr-un articol de Floyd Toole (Acoustics Today, 2013). Aceasta este o recomandare; gusturile pot diferi.",
-  "decay.studioShortest": "Pentru o cameră mică, cel mai scurt timp recomandat este {s} s."
+  "decay.studioShortest": "Pentru o cameră mică, cel mai scurt timp recomandat este {s} s.",
+  "analog.infoBtn": "Explicație afișaj analogic",
+  "analog.fullscreen.enter": "Ecran complet",
+  "analog.fullscreen.enterTitle": "Mod ecran complet (F11)",
+  "analog.fullscreen.exit": "Ieșire",
+  "analog.fullscreen.dialogLabel": "Aparat analogic pe ecran complet"
 }

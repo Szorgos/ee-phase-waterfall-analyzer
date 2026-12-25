@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ ei lyhennä huoneen kaikua; soiviin bassoääniin auttaa korostuksen vähentäminen.",
   "decay.sources": "Mistä luvut tulevat?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) ja ITU-R BS.1116-3 (2015); yli 4 kHz:ssä käytetään ITU:n toleranssia. Koti: alaraja (0,2 s) tulee EBU:n suosituksesta, yläraja (0,5 s) Floyd Toolen artikkelista (Acoustics Today, 2013). Tämä on suositus; maut voivat vaihdella.",
-  "decay.studioShortest": "Pienelle huoneelle lyhin suositeltu aika on {s} s."
+  "decay.studioShortest": "Pienelle huoneelle lyhin suositeltu aika on {s} s.",
+  "analog.infoBtn": "Analogisen näytön selitys",
+  "analog.fullscreen.enter": "Koko näyttö",
+  "analog.fullscreen.enterTitle": "Koko näytön tila (F11)",
+  "analog.fullscreen.exit": "Poistu",
+  "analog.fullscreen.dialogLabel": "Analoginen laite koko näytöllä"
 }

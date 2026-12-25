@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ 无法缩短房间混响；对于振铃的低频，适当减少提升会有帮助。",
   "decay.sources": "数据来源？",
   "decay.sourcesText": "录音棚：EBU Tech 3276 (1998) 与 ITU-R BS.1116-3 (2015)；4 kHz 以上采用 ITU 容差。家庭：下限 (0.2 s) 来自 EBU 建议，上限 (0.5 s) 来自 Floyd Toole 的文章（Acoustics Today, 2013）。此为参考建议，个人口味可能有所不同。",
-  "decay.studioShortest": "对于小房间，最短推荐时间为 {s} s。"
+  "decay.studioShortest": "对于小房间，最短推荐时间为 {s} s。",
+  "analog.infoBtn": "模拟显示说明",
+  "analog.fullscreen.enter": "全屏",
+  "analog.fullscreen.enterTitle": "全屏模式 (F11)",
+  "analog.fullscreen.exit": "退出",
+  "analog.fullscreen.dialogLabel": "全屏模拟设备"
 }

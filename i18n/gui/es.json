@@ -3790,5 +3790,10 @@
   "decay.eq": "El Ecualizador no acorta el eco de la sala; para los graves resonantes, reducir el realce ayuda.",
   "decay.sources": "¿De dónde salen los números?",
   "decay.sourcesText": "Estudio: EBU Tech 3276 (1998) e ITU-R BS.1116-3 (2015); por encima de 4 kHz se usa la tolerancia de ITU. Hogar: el límite inferior (0,2 s) procede de la recomendación de EBU y el superior (0,5 s) de un artículo de Floyd Toole (Acoustics Today, 2013). Es una recomendación; los gustos pueden diferir.",
-  "decay.studioShortest": "Para una sala pequeña, el tiempo mínimo recomendado es {s} s."
+  "decay.studioShortest": "Para una sala pequeña, el tiempo mínimo recomendado es {s} s.",
+  "analog.infoBtn": "Explicación de la pantalla analógica",
+  "analog.fullscreen.enter": "Pantalla completa",
+  "analog.fullscreen.enterTitle": "Modo pantalla completa (F11)",
+  "analog.fullscreen.exit": "Salir",
+  "analog.fullscreen.dialogLabel": "Equipo analógico en pantalla completa"
 }

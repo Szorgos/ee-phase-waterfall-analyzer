@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ forkorter ikke rummets ekko; ved rungende bastoner hjælper det at reducere fremhævningen.",
   "decay.sources": "Hvor kommer tallene fra?",
   "decay.sourcesText": "Studie: EBU Tech 3276 (1998) og ITU-R BS.1116-3 (2015); over 4 kHz bruges ITU-tolerancen. Hjem: den nedre grænse (0,2 s) stammer fra EBU-anbefalingen, den øvre (0,5 s) fra en artikel af Floyd Toole (Acoustics Today, 2013). Dette er en anbefaling; smag kan variere.",
-  "decay.studioShortest": "For et lille rum er den korteste anbefalede tid {s} s."
+  "decay.studioShortest": "For et lille rum er den korteste anbefalede tid {s} s.",
+  "analog.infoBtn": "Forklaring til analog visning",
+  "analog.fullscreen.enter": "Fuld skærm",
+  "analog.fullscreen.enterTitle": "Fuldskærmstilstand (F11)",
+  "analog.fullscreen.exit": "Afslut",
+  "analog.fullscreen.dialogLabel": "Analog enhed i fuld skærm"
 }

@@ -24,6 +24,7 @@ import {
   PHOTO_VU_NARROW_PX,
   PHOTO_VU_NEEDLE_LEN,
   PHOTO_VU_REF_LABEL,
+  PHOTO_VU_WIDE_CROP,
   photoVuNeedleTransform,
   photoVuScaleAngle,
 } from "@/analog/photoVu";
@@ -370,7 +371,10 @@ describe("„Fotó – élő” VU (F6): a valódi AnalogStage", () => {
     expect(q('[data-testid="analog-photo-vu"]')?.getAttribute("data-layout")).toBe("pair");
     expect(q(".an-photo-crop")).toBeNull();
     const st = (q(".an-photo-stage") as HTMLElement).style.transform;
-    expect(Number(/scale\(([\d.]+)\)/.exec(st)![1])).toBeCloseTo(Math.min(900 / 1600, 500 / 900), 4);
+    expect(Number(/scale\(([\d.]+)\)/.exec(st)![1])).toBeCloseTo(
+      Math.min(900 / PHOTO_VU_WIDE_CROP.width, 500 / PHOTO_VU_WIDE_CROP.height),
+      4
+    );
   });
 
   it("stílusváltás oda-vissza: a Tömör kártya visszajön, a mentett „photo” a VU-nál megmarad", () => {

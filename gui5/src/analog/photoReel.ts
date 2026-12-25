@@ -8,6 +8,10 @@
 import { REEL } from "./analogMath";
 import type { AnalogMotionState } from "./analogMotion";
 import { PHOTO_REEL_CALIBRATION, reelTapeTangents, type Point2D } from "./photoCalibration";
+import type { PhotoCrop } from "./photoVu";
+
+/** Szorosabb kivágás a fotós orsós magnóhoz (1600×900 alaplapból, aránytorzítás nélkül). */
+export const PHOTO_REEL_CROP: PhotoCrop = { x: 240, y: 12, width: 1080, height: 824 };
 
 const PLANE = PHOTO_REEL_CALIBRATION.canonicalPlane;
 

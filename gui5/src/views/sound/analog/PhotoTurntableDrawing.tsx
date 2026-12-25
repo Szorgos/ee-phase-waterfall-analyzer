@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import { PHOTO_PLATE_RESOLUTION, PHOTO_TURNTABLE_ARM_CALIBRATION, PHOTO_TURNTABLE_PLATE_CALIBRATION } from "@/analog/photoCalibration";
-import { PHOTO_ARM_FRAME_COUNT, photoArmFrame, photoArmPhase } from "@/analog/photoTurntable";
+import { PHOTO_ARM_FRAME_COUNT, PHOTO_TT_CROP, photoArmFrame, photoArmPhase } from "@/analog/photoTurntable";
 import baseUrl from "@/assets/plates/turntable_gimbal_base.webp";
 import plateUrl from "@/assets/plates/turntable_plate.webp";
 import arm0Url from "@/assets/plates/turntable_tonearm_0.webp";
@@ -14,7 +14,7 @@ import arm6Url from "@/assets/plates/turntable_tonearm_6.webp";
 import arm7Url from "@/assets/plates/turntable_tonearm_7.webp";
 import { anFont, paint, v, type DrawingProps, type PartMap } from "./common";
 import { shortLabel } from "./geometry";
-import { useFitStage } from "./photoStage";
+import { useFitStage, type FitStageOptions } from "./photoStage";
 import { fitLabelText, type TurntableLabel } from "./TurntableDrawing";
 
 /**
@@ -150,12 +150,13 @@ function Label({ idp, label, reg }: { idp: string; label: TurntableLabel; reg: D
 
 interface PhotoTurntableProps extends DrawingProps {
   label: TurntableLabel;
+  fitOptions?: FitStageOptions;
 }
 
-function PhotoTurntableDrawingBody({ idp, reg, label }: PhotoTurntableProps) {
+function PhotoTurntableDrawingBody({ idp, reg, label, fitOptions }: PhotoTurntableProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  useFitStage(hostRef, stageRef);
+  useFitStage(hostRef, stageRef, PHOTO_TT_CROP, undefined, fitOptions);
 
   const f0 = photoArmFrame(0);
   const pin = ARM.spindlePin;

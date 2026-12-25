@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ nezkracuje ozvěnu místnosti; u rezonujících basových tónů pomáhá snížení zdvihu.",
   "decay.sources": "Odkud pocházejí čísla?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) a ITU-R BS.1116-3 (2015); nad 4 kHz se používá tolerance ITU. Doma: spodní hranice (0,2 s) pochází z doporučení EBU, horní (0,5 s) z článku Floyda Toola (Acoustics Today, 2013). Jde o doporučení; vkus se může lišit.",
-  "decay.studioShortest": "Pro malou místnost je nejkratší doporučená doba {s} s."
+  "decay.studioShortest": "Pro malou místnost je nejkratší doporučená doba {s} s.",
+  "analog.infoBtn": "Vysvětlení analogového zobrazení",
+  "analog.fullscreen.enter": "Celá obrazovka",
+  "analog.fullscreen.enterTitle": "Režim celé obrazovky (F11)",
+  "analog.fullscreen.exit": "Ukončit",
+  "analog.fullscreen.dialogLabel": "Analogový přístroj na celé obrazovce"
 }

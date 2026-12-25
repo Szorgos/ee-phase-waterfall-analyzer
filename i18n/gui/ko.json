@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ는 실내 울림을 줄이지 못하며, 울리는 저역에는 부스트를 줄이는 것이 도움이 됩니다.",
   "decay.sources": "수치는 어디에서 가져왔나요?",
   "decay.sourcesText": "스튜디오: EBU Tech 3276 (1998) 및 ITU-R BS.1116-3 (2015); 4 kHz 이상에서는 ITU 허용 오차를 사용합니다. 가정: 하한 (0.2 s)은 EBU 권장 사항에서, 상한 (0.5 s)은 Floyd Toole의 기사 (Acoustics Today, 2013)에서 가져왔습니다. 이는 권장 사항이며 취향은 다를 수 있습니다.",
-  "decay.studioShortest": "작은 방의 경우 권장되는 최단 시간은 {s} s입니다."
+  "decay.studioShortest": "작은 방의 경우 권장되는 최단 시간은 {s} s입니다.",
+  "analog.infoBtn": "아날로그 표시 설명",
+  "analog.fullscreen.enter": "전체 화면",
+  "analog.fullscreen.enterTitle": "전체 화면 모드 (F11)",
+  "analog.fullscreen.exit": "나가기",
+  "analog.fullscreen.dialogLabel": "전체 화면 아날로그 기기"
 }

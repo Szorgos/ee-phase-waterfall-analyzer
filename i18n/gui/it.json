@@ -3790,5 +3790,10 @@
   "decay.eq": "L'EQ non accorcia l'eco della stanza; per i bassi risonanti aiuta ridurre l'enfasi.",
   "decay.sources": "Da dove provengono i numeri?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) e ITU-R BS.1116-3 (2015); sopra 4 kHz si usa la tolleranza ITU. Casa: il limite inferiore (0,2 s) proviene dalla raccomandazione EBU, quello superiore (0,5 s) da un articolo di Floyd Toole (Acoustics Today, 2013). Questa è una raccomandazione; i gusti possono variare.",
-  "decay.studioShortest": "Per una stanza piccola, il tempo consigliato più breve è {s} s."
+  "decay.studioShortest": "Per una stanza piccola, il tempo consigliato più breve è {s} s.",
+  "analog.infoBtn": "Spiegazione del display analogico",
+  "analog.fullscreen.enter": "Schermo intero",
+  "analog.fullscreen.enterTitle": "Modalità schermo intero (F11)",
+  "analog.fullscreen.exit": "Esci",
+  "analog.fullscreen.dialogLabel": "Dispositivo analogico a schermo intero"
 }

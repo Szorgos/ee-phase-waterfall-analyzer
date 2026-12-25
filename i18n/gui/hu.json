@@ -3790,5 +3790,10 @@
   "decay.eq": "Az EQ nem rövidíti meg a szoba visszhangját; a mély zengéseknél a kiemelés visszavétele segít.",
   "decay.sources": "Honnan vannak a számok?",
   "decay.sourcesText": "Stúdió: EBU Tech 3276 (1998) és ITU-R BS.1116-3 (2015); 4 kHz fölött az ITU tűrése. Otthon: az alsó határ (0,2 s) az EBU ajánlásából, a felső (0,5 s) Floyd Toole cikkéből (Acoustics Today, 2013) származik. Ez ajánlás, az ízlés eltérhet.",
-  "decay.studioShortest": "Kis szobánál a legrövidebb ajánlott idő {s} s."
+  "decay.studioShortest": "Kis szobánál a legrövidebb ajánlott idő {s} s.",
+  "analog.infoBtn": "Magyarázat az analóg kijelzőhöz",
+  "analog.fullscreen.enter": "Teljes képernyő",
+  "analog.fullscreen.enterTitle": "Teljes képernyős mód (F11)",
+  "analog.fullscreen.exit": "Kilépés",
+  "analog.fullscreen.dialogLabel": "Analóg gép teljes képernyőn"
 }
