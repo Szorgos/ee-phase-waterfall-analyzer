@@ -557,8 +557,8 @@ describe("Nyers szövegek helyett a felület nyelve", () => {
     expect(el.textContent).toBe("Kikapcsolva: a vezérlők most nem látják az Aqulify-t.");
     act(() => useAppStore.setState({ lang: "en" }));
     expect(q("ao-upnp-state")!.textContent).toBe("Off: controllers cannot see Aqulify right now.");
-    // a többi nyelven angol helyőrző áll (nem a kulcs neve)
-    expect(translate("de", "ao.upnpOff")).toBe("Off: controllers cannot see Aqulify right now.");
+    // a többi nyelven a saját szövege áll (nem a kulcs neve)
+    expect(translate("de", "ao.upnpOff")).toBe("Aus: Steuerungs-Apps können Aqulify derzeit nicht sehen.");
   });
 
   it("ismeretlen UPnP-állapotkód nem kerül ki nyersen", () => {

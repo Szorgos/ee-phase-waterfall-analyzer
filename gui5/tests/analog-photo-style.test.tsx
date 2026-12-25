@@ -186,18 +186,20 @@ describe("„Fotó – élő” stílus (F3): store és felület", () => {
   it("fordítás: `analog.style.photo` magyarul „Fotó – élő”, angolul „Photo – live” (a generált gui_i18n.js-ből)", () => {
     expect(translate("hu", "analog.style.photo")).toBe("Fotó – élő");
     expect(translate("en", "analog.style.photo")).toBe("Photo – live");
-    expect(translate("de", "analog.style.photo")).toBe("Photo – live");
+    expect(translate("de", "analog.style.photo")).toBe("Foto – live");
   });
 });
 
 describe("„Fotó – élő” stílus (F3): fordítási források", () => {
-  it("a kulcs minden nyelvi forrásban megvan: hu „Fotó – élő”, a többi az angol helyőrző", () => {
+  it("a kulcs minden nyelvi forrásban megvan, kitöltve; a hu és az en szövege rögzített", () => {
     const dir = path.join(REPO, "i18n", "gui");
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
     expect(files.length).toBeGreaterThanOrEqual(23);
     for (const f of files) {
       const dict = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as Record<string, string>;
-      expect(dict["analog.style.photo"], f).toBe(f === "hu.json" ? "Fotó – élő" : "Photo – live");
+      expect(dict["analog.style.photo"]?.trim(), f).toBeTruthy();
+      if (f === "hu.json") expect(dict["analog.style.photo"]).toBe("Fotó – élő");
+      if (f === "en.json") expect(dict["analog.style.photo"]).toBe("Photo – live");
     }
   });
 });

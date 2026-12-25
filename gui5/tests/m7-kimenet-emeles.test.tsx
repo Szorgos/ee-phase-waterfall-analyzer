@@ -167,14 +167,14 @@ describe("M7: a Kimenetek panel kiírja, ha a kimeneteken emelés van", () => {
     expect(byId("mo-boost-warn-eq")).not.toBeNull();
   });
 
-  it("a szöveg a felület nyelvén jelenik meg; a többi nyelv angol helyőrzőt kap", () => {
+  it("a szöveg a felület nyelvén jelenik meg; a többi nyelv is le van fordítva", () => {
     useDspStore.setState({ multiout: status({ outputs: [out({ gain: 2 }), out()] }) });
     useAppStore.setState({ lang: "en" });
     render(<OutputsPanel />);
     expect(byId("mo-boost-warn-gain")?.textContent).toContain("its limiter holds it back");
     for (const key of ["mo.boostWarnGain", "mo.boostWarnEq"]) {
       expect(window.AQ_I18N!.hu![key]).not.toBe(window.AQ_I18N!.en![key]);
-      expect(window.AQ_I18N!.de![key]).toBe(window.AQ_I18N!.en![key]);
+      expect(window.AQ_I18N!.de![key]).not.toBe(window.AQ_I18N!.en![key]);
     }
   });
 });
