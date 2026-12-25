@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Espectro comum: este motor não envia os canais esquerdo e direito separados.",
   "vis.noWebgl": "Não é possível exibir a visualização 3D neste dispositivo (sem WebGL).",
-  "vis.fullscreen.dialogLabel": "Show de luzes em tela cheia"
+  "vis.fullscreen.dialogLabel": "Show de luzes em tela cheia",
+  "preset.groupOther": "Outros",
+  "preset.bandsCount": "{n} bandas",
+  "preset.searchEmpty": "Nenhum perfil encontrado",
+  "preset.renameRow": "Renomear: {name}",
+  "preset.renameEmpty": "O nome não pode ficar vazio",
+  "preset.renameDuplicate": "Já existe um perfil com este nome",
+  "preset.curveFlat": "sem alteração",
+  "preset.curveBoostBass": "reforço de graves em {freq} {db}",
+  "preset.curveBoostMid": "reforço em {freq} {db}",
+  "preset.curveBoostTreble": "reforço de agudos em {freq} {db}",
+  "preset.curveCut": "corte em {freq} {db}",
+  "preset.curveConvolverBadge": "+ arquivo de filtro",
+  "preset.curveConvolverTip": "O efeito do arquivo de filtro não aparece na curva."
 }

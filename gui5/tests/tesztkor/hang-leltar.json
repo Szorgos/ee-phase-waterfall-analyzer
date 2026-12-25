@@ -1,6 +1,6 @@
 {
  "Eszköztár": {
-  "select-preset": {"fajta":"lista","uzenet":"save_presets"},
+  "select-preset": {"fajta":"lenyito","uzenet":null},
   "btn-preset-more": {"fajta":"lenyito","uzenet":null},
   "btn-toolbar-import": {"fajta":"gomb","uzenet":null},
   "btn-stage-curve": {"fajta":"valaszto","uzenet":null},
@@ -9,7 +9,7 @@
   "btn-stage-visual": {"fajta":"valaszto","uzenet":null}
  },
  "Eszköztár – nem az aktív profil szól": {
-  "select-preset": {"fajta":"lista","uzenet":null},
+  "select-preset": {"fajta":"lenyito","uzenet":null},
   "btn-preset-save-playing": {"fajta":"gomb","uzenet":null}
  },
  "Eszköztár – zónagombok": {

@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Yhteinen spektri: tämä moottori ei lähetä vasenta ja oikeaa kanavaa erikseen.",
   "vis.noWebgl": "3D-visuaalia ei voida näyttää tällä laitteella (ei WebGL-tukea).",
-  "vis.fullscreen.dialogLabel": "Valoshow koko näytössä"
+  "vis.fullscreen.dialogLabel": "Valoshow koko näytössä",
+  "preset.groupOther": "Muut",
+  "preset.bandsCount": "{n} kaistaa",
+  "preset.searchEmpty": "Ei osumia",
+  "preset.renameRow": "Nimeä uudelleen: {name}",
+  "preset.renameEmpty": "Nimi ei voi olla tyhjä",
+  "preset.renameDuplicate": "Samanniminen profiili on jo olemassa",
+  "preset.curveFlat": "ei muutosta",
+  "preset.curveBoostBass": "bassokorostus {freq} {db}",
+  "preset.curveBoostMid": "korostus {freq} {db}",
+  "preset.curveBoostTreble": "diskanttikorostus {freq} {db}",
+  "preset.curveCut": "vaimennus {freq} {db}",
+  "preset.curveConvolverBadge": "+ suodatintiedosto",
+  "preset.curveConvolverTip": "Suodatintiedoston vaikutus ei näy käyrässä."
 }

@@ -95,6 +95,8 @@ import { eqCurveExtent, fitDbView, visibleUBounds } from "@/dsp/eqView";
 import { loadFreqRange, makeFreqAxis, saveFreqRange, type FreqRangeId } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { notifyProfileRenamed } from "@/store/profileRenameHooks";
+import { useQuickProfiles } from "@/store/quickProfilesStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
   profileTargetFromSlots,
@@ -135,6 +137,11 @@ import {
   type VisualSettings,
 } from "@/dsp/visual/types";
 import type { VuRefDbfs } from "@/analog/analogMath";
+
+/** Profil átnevezésének eredménye (a helyben átnevezéshez és a párbeszédablakhoz). */
+export type RenamePresetResult =
+  | { ok: true; finalName: string }
+  | { ok: false; reason: "empty" | "same" | "duplicate" | "missing" };
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
@@ -756,6 +763,12 @@ export interface DspState {
   /** A9: nyitva van-e a „csak hangszín” sáv. */
   chainNoticeOpen: boolean;
   closeChainNotice: () => void;
+  /** Bármely mentett profil átnevezése (helyben vagy menüből); a hivatkozások is követik. */
+  renamePreset: (
+    oldName: string,
+    newName: string,
+    opts?: { allowUniqueSuffix?: boolean }
+  ) => RenamePresetResult;
   renameActivePreset: (newName: string) => void;
   deleteActivePreset: () => void;
   clearPresetNotice: () => void;
@@ -2977,20 +2990,45 @@ export const useDspStore = create<DspState>((set, get) => ({
     profileToast("chainp.removed", { name: active }, "ok");
   },
 
-  renameActivePreset: (newName) => {
+  renamePreset: (oldName, newName, opts) => {
     const s = get();
-    const oldName = s.presetsDoc.active;
+    if (!oldName || !(oldName in s.presetsDoc.presets)) return { ok: false, reason: "missing" };
     const clean = newName.trim().slice(0, 120);
-    if (!oldName || !clean || oldName === clean || !(oldName in s.presetsDoc.presets)) return;
-    const entry = s.presetsDoc.presets[oldName]!;
-    const rest = { ...s.presetsDoc.presets };
-    delete rest[oldName];
-    const finalName = uniquePresetName(clean, rest);
-    rest[finalName] = { ...entry, updated: new Date().toISOString() };
+    if (!clean) return { ok: false, reason: "empty" };
+    if (clean === oldName) return { ok: false, reason: "same" };
+    if (!opts?.allowUniqueSuffix && clean in s.presetsDoc.presets) {
+      return { ok: false, reason: "duplicate" };
+    }
+    const restWithoutOld: Record<string, PresetEntry> = {};
+    for (const [k, v] of Object.entries(s.presetsDoc.presets)) {
+      if (k !== oldName) restWithoutOld[k] = v;
+    }
+    const finalName = opts?.allowUniqueSuffix ? uniquePresetName(clean, restWithoutOld) : clean;
+    // Megőrizzük a profilok eredeti sorrendjét a listában
+    const ordered: Record<string, PresetEntry> = {};
+    for (const [k, v] of Object.entries(s.presetsDoc.presets)) {
+      if (k === oldName) {
+        ordered[finalName] = { ...v, updated: new Date().toISOString() };
+      } else {
+        ordered[k] = v;
+      }
+    }
     if (pendingChain?.profile === oldName) pendingChain.profile = finalName;
-    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: finalName, presets: rest };
-    set({ presetsDoc: nextDoc });
+    const nextActive = s.presetsDoc.active === oldName ? finalName : s.presetsDoc.active;
+    const nextChainOwner = s.chainOwner === oldName ? finalName : s.chainOwner;
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: nextActive, presets: ordered };
+    set({ presetsDoc: nextDoc, chainOwner: nextChainOwner });
     persistPresetsToEngine(nextDoc);
+    // Gyorsváltó, eszközhöz rendelés és automatikus profilváltás hivatkozásai is követik
+    useQuickProfiles.getState().renameQuickProfile(oldName, finalName);
+    notifyProfileRenamed(oldName, finalName);
+    return { ok: true, finalName };
+  },
+
+  renameActivePreset: (newName) => {
+    const oldName = get().presetsDoc.active;
+    if (!oldName) return;
+    get().renamePreset(oldName, newName, { allowUniqueSuffix: true });
   },
 
   deleteActivePreset: () => {

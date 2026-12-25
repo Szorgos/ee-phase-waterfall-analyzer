@@ -26,6 +26,17 @@ If you listen on several devices, or want to experiment without losing a setting
 3. Choose [Save as new profile](ui:preset.saveAs) and give it a name, for example “Living room speakers”.
 4. Choose what it should contain: [Tone only](ui:chainp.toneOnly) or [Full chain](ui:chainp.tag).
 
+## Profile list, mini EQ curves and inline rename
+Opening the profile picker shows a search box at the top and your saved profiles grouped by device role (Speakers,
+Headphones, Other), based on quick-switch roles and device assignments.
+
+Each row displays a miniature EQ curve computed from the saved bands on a shared ±12 dB scale (without preamp offset).
+When a profile also uses a Convolver filter file, a [+ filter file](ui:preset.curveConvolverBadge) note appears next to the
+curve because the filter file's response is not computed locally.
+
+You can rename any profile directly in the list using the pencil icon on its row or pressing **F2** (Enter saves, Esc
+cancels). Quick-switch buttons, device assignments and automatic switching rules follow the new name automatically.
+
 ## Tone only or full chain?
 - **[Tone only](ui:chainp.toneOnly):** the EQ, the preamp, the filter and the target curve. When you switch, the other modules
   stay as they were.

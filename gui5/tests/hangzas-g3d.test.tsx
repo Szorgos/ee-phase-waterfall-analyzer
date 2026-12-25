@@ -336,37 +336,38 @@ describe("G3d: a felület", () => {
     expect(q("btn-quick-headphone")!.title).toContain("Fejes");
   });
 
-  it("kereső: sok profilnál jelenik meg, szűri a választót, Enterre az első találatot tölti be", () => {
-    connect(three());
-    render(<ProfileToolbar />);
-    expect(q("input-preset-search")).toBeNull();
-
+  it("kereső: a profilválasztó tetején szűri a listát, Enterre az első találatot tölti be", () => {
     const presets: Record<string, PresetEntry> = { Nappali: entry({ target: { id: ROOM, kind: "room" } }) };
     for (let i = 1; i <= 12; i++) presets[`Fejhallgató ${i}`] = entry();
     presets["Stúdió monitor"] = entry();
     connect(doc(presets, "Nappali"));
+    render(<ProfileToolbar />);
+
+    click(q("select-preset"));
     const input = q<HTMLInputElement>("input-preset-search")!;
     const type = (v: string) =>
       act(() => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
-    const options = () => [...q<HTMLSelectElement>("select-preset")!.options].map((o) => o.value).filter(Boolean);
-    expect(options()).toHaveLength(14);
+    const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => o.dataset.presetName!);
+    expect(options().length).toBeGreaterThan(0);
 
     type("stúd");
-    // Az aktív profil akkor is a listában marad, ha nem találat (a választó értéke különben üres lenne)
-    expect(options()).toEqual(["Nappali", "Stúdió monitor"]);
+    expect(options()).toEqual(["Stúdió monitor"]);
     expect(q("preset-search-count")!.textContent).toBe("1 találat (14 profilból)");
 
     act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(dsp().presetsDoc.active).toBe("Stúdió monitor");
-    expect(input.value).toBe("");
-    expect(options()).toHaveLength(14);
 
-    type("nincs ilyen");
+    click(q("select-preset"));
+    const input2 = q<HTMLInputElement>("input-preset-search")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input2, "nincs ilyen");
+      input2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     expect(q("preset-search-count")!.textContent).toBe("0 találat (14 profilból)");
-    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    act(() => input2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(dsp().presetsDoc.active).toBe("Stúdió monitor");
   });
 });

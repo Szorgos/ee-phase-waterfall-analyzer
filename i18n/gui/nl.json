@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Gedeeld spectrum: deze engine stuurt geen afzonderlijke linker- en rechterkanalen.",
   "vis.noWebgl": "3D-weergave kan op dit apparaat niet worden getoond (geen WebGL).",
-  "vis.fullscreen.dialogLabel": "Lichtshow op volledig scherm"
+  "vis.fullscreen.dialogLabel": "Lichtshow op volledig scherm",
+  "preset.groupOther": "Overige",
+  "preset.bandsCount": "{n} banden",
+  "preset.searchEmpty": "Geen overeenkomende profielen",
+  "preset.renameRow": "Hernoemen: {name}",
+  "preset.renameEmpty": "Naam mag niet leeg zijn",
+  "preset.renameDuplicate": "Er bestaat al een profiel met deze naam",
+  "preset.curveFlat": "neutraal",
+  "preset.curveBoostBass": "basversterking bij {freq} {db}",
+  "preset.curveBoostMid": "versterking bij {freq} {db}",
+  "preset.curveBoostTreble": "hoogversterking bij {freq} {db}",
+  "preset.curveCut": "verzwakking bij {freq} {db}",
+  "preset.curveConvolverBadge": "+ filterbestand",
+  "preset.curveConvolverTip": "Het effect van het filterbestand is niet zichtbaar in de curve."
 }

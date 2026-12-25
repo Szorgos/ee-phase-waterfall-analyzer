@@ -26,6 +26,17 @@ Ha többféle eszközön hallgatsz zenét, vagy kísérleteznél anélkül, hogy
 3. Válaszd a [Mentés új profilként](ui:preset.saveAs) pontot, és adj neki nevet, például „Nappali hangfal”.
 4. Válaszd ki, mi kerüljön bele: [Csak hangszín](ui:chainp.toneOnly) vagy [Teljes lánc](ui:chainp.tag).
 
+## Profilválasztó, kis görbék és átnevezés helyben
+A profilválasztó megnyitásakor a tetején keresővel szűrhetsz, alatta pedig csoportokban (Hangfal, Fejhallgató, Többi) látod
+a mentett profilokat. A csoport a gyorsváltó-szerepből és az eszközhöz rendelésből adódik.
+
+Minden sor jobb oldalán a profil mentett EQ-görbéje látszik közös, ±12 dB-es skálán (az előerősítés nem tolja el a vonalat).
+Ha a profil Convolver szűrőfájlt is használ, a görbe mellett megjelenik a [+ szűrőfájl](ui:preset.curveConvolverBadge) jelzés,
+mert a szűrőfájl hatása nem számolható ki helyben.
+
+Bármelyik profilt átnevezheted közvetlenül a listában a sor ceruza ikonjával vagy az **F2** billentyűvel (Enter ment,
+Esc elveti). Átnevezéskor a gyorsváltó, az eszközhöz rendelés és az automatikus váltás hivatkozásai is követik az új nevet.
+
 ## Csak hangszín vagy teljes lánc?
 - **[Csak hangszín](ui:chainp.toneOnly):** az EQ, az előerősítés, a szűrő és a célgörbe. Váltáskor a többi modul úgy marad,
   ahogy volt.

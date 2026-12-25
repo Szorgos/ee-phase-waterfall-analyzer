@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Gemeinsames Spektrum: Diese Engine sendet keine getrennten Links-/Rechts-Kanäle.",
   "vis.noWebgl": "Die 3D-Visualisierung kann auf diesem Gerät nicht angezeigt werden (kein WebGL).",
-  "vis.fullscreen.dialogLabel": "Lichtspiel im Vollbild"
+  "vis.fullscreen.dialogLabel": "Lichtspiel im Vollbild",
+  "preset.groupOther": "Sonstige",
+  "preset.bandsCount": "{n} Bänder",
+  "preset.searchEmpty": "Keine passenden Profile",
+  "preset.renameRow": "Umbenennen: {name}",
+  "preset.renameEmpty": "Der Name darf nicht leer sein",
+  "preset.renameDuplicate": "Ein Profil mit diesem Namen existiert bereits",
+  "preset.curveFlat": "neutral",
+  "preset.curveBoostBass": "Bassanhebung bei {freq} {db}",
+  "preset.curveBoostMid": "Anhebung bei {freq} {db}",
+  "preset.curveBoostTreble": "Höhenanhebung bei {freq} {db}",
+  "preset.curveCut": "Absenkung bei {freq} {db}",
+  "preset.curveConvolverBadge": "+ Filterdatei",
+  "preset.curveConvolverTip": "Die Wirkung der Filterdatei ist in der Kurve nicht sichtbar."
 }

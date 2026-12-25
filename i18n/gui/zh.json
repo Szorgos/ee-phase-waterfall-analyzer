@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} 秒",
   "vis.monoFallback": "合并频谱：当前引擎未分别发送左右声道。",
   "vis.noWebgl": "此设备无法显示 3D 视觉效果（缺少 WebGL）。",
-  "vis.fullscreen.dialogLabel": "全屏灯光秀"
+  "vis.fullscreen.dialogLabel": "全屏灯光秀",
+  "preset.groupOther": "其他",
+  "preset.bandsCount": "{n} 段",
+  "preset.searchEmpty": "没有匹配的配置",
+  "preset.renameRow": "重命名：{name}",
+  "preset.renameEmpty": "名称不能为空",
+  "preset.renameDuplicate": "已存在同名配置",
+  "preset.curveFlat": "无调整",
+  "preset.curveBoostBass": "{freq} 低频提升 {db}",
+  "preset.curveBoostMid": "{freq} 提升 {db}",
+  "preset.curveBoostTreble": "{freq} 高频提升 {db}",
+  "preset.curveCut": "{freq} 衰减 {db}",
+  "preset.curveConvolverBadge": "+ 滤波文件",
+  "preset.curveConvolverTip": "滤波文件的效果不会显示在曲线上。"
 }

@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Společné spektrum: tento engine neposílá zvlášť levý a pravý kanál.",
   "vis.noWebgl": "3D zobrazení nelze na tomto zařízení vykreslit (chybí WebGL).",
-  "vis.fullscreen.dialogLabel": "Světelná show na celou obrazovku"
+  "vis.fullscreen.dialogLabel": "Světelná show na celou obrazovku",
+  "preset.groupOther": "Ostatní",
+  "preset.bandsCount": "{n} pásem",
+  "preset.searchEmpty": "Žádné odpovídající profily",
+  "preset.renameRow": "Přejmenovat: {name}",
+  "preset.renameEmpty": "Název nesmí být prázdný",
+  "preset.renameDuplicate": "Profil s tímto názvem již existuje",
+  "preset.curveFlat": "beze změny",
+  "preset.curveBoostBass": "zvýraznění basů na {freq} {db}",
+  "preset.curveBoostMid": "zvýraznění na {freq} {db}",
+  "preset.curveBoostTreble": "zvýraznění výšek na {freq} {db}",
+  "preset.curveCut": "potlačení na {freq} {db}",
+  "preset.curveConvolverBadge": "+ soubor filtru",
+  "preset.curveConvolverTip": "Účinek souboru filtru není na křivce vidět."
 }

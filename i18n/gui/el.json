@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} δ",
   "vis.monoFallback": "Κοινό φάσμα: αυτή η μηχανή δεν στέλνει χωριστά αριστερό και δεξί κανάλι.",
   "vis.noWebgl": "Η 3D προβολή δεν μπορεί να εμφανιστεί σε αυτή τη συσκευή (χωρίς WebGL).",
-  "vis.fullscreen.dialogLabel": "Παιχνίδι φωτός σε πλήρη οθόνη"
+  "vis.fullscreen.dialogLabel": "Παιχνίδι φωτός σε πλήρη οθόνη",
+  "preset.groupOther": "Άλλα",
+  "preset.bandsCount": "{n} ζώνες",
+  "preset.searchEmpty": "Δεν βρέθηκαν προφίλ",
+  "preset.renameRow": "Μετονομασία: {name}",
+  "preset.renameEmpty": "Το όνομα δεν μπορεί να είναι κενό",
+  "preset.renameDuplicate": "Υπάρχει ήδη προφίλ με αυτό το όνομα",
+  "preset.curveFlat": "χωρίς αλλαγή",
+  "preset.curveBoostBass": "ενίσχυση μπάσων στα {freq} {db}",
+  "preset.curveBoostMid": "ενίσχυση στα {freq} {db}",
+  "preset.curveBoostTreble": "ενίσχυση πρίμων στα {freq} {db}",
+  "preset.curveCut": "αποκοπή στα {freq} {db}",
+  "preset.curveConvolverBadge": "+ αρχείο φίλτρου",
+  "preset.curveConvolverTip": "Η επίδραση του αρχείου φίλτρου δεν φαίνεται στην καμπύλη."
 }

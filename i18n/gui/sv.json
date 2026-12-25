@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Gemensamt spektrum: den här motorn skickar inte vänster och höger kanal separat.",
   "vis.noWebgl": "3D-vyn kan inte visas på den här enheten (saknar WebGL).",
-  "vis.fullscreen.dialogLabel": "Ljusshow i helskärm"
+  "vis.fullscreen.dialogLabel": "Ljusshow i helskärm",
+  "preset.groupOther": "Övriga",
+  "preset.bandsCount": "{n} band",
+  "preset.searchEmpty": "Inga matchande profiler",
+  "preset.renameRow": "Byt namn: {name}",
+  "preset.renameEmpty": "Namnet får inte vara tomt",
+  "preset.renameDuplicate": "Det finns redan en profil med det här namnet",
+  "preset.curveFlat": "neutral",
+  "preset.curveBoostBass": "basförstärkning vid {freq} {db}",
+  "preset.curveBoostMid": "förstärkning vid {freq} {db}",
+  "preset.curveBoostTreble": "diskantförstärkning vid {freq} {db}",
+  "preset.curveCut": "dämpning vid {freq} {db}",
+  "preset.curveConvolverBadge": "+ filterfil",
+  "preset.curveConvolverTip": "Filterfilens effekt visas inte på kurvan."
 }

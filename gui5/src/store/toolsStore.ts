@@ -8,6 +8,7 @@ import { translate } from "@/i18n";
 import { withoutBidiMarks } from "@/i18n/bidi";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore, withoutChainAutosave } from "@/store/dspStore";
+import { registerProfileRenameHook } from "@/store/profileRenameHooks";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
@@ -982,6 +983,8 @@ export interface ToolsState {
   syncAutoProfileToEngine: () => void;
   /** „Ehhez az eszközhöz”: a profil a ténylegesen szóló kimenethez (üres profil: a hozzárendelés törlése). */
   assignProfileToDevice: (sink: SinkInfo, profile: string) => void;
+  /** Profil átnevezésekor a kategória- és eszközhöz rendelések követik az új nevet. */
+  renameProfileInAutoProfile: (oldName: string, newName: string) => void;
 
   // Szobakorrekció akciók
   setRoomStep: (step: 1 | 2 | 3) => void;
@@ -1857,6 +1860,31 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
     // A hozzárendelés értelme az automatikus betöltés: hozzárendeléskor a váltó bekapcsol
     get().saveAutoProfileConfig({ ...cfg, enabled: profile ? true : cfg.enabled, devices });
+  },
+
+  renameProfileInAutoProfile: (oldName, newName) => {
+    if (!oldName || !newName || oldName === newName) return;
+    const cfg = get().autoProfile;
+    let changed = false;
+    const mappings = { ...cfg.mappings };
+    for (const k of ["headphones", "speakers", "usb_dac", "bluetooth"] as const) {
+      if (mappings[k] === oldName) {
+        mappings[k] = newName;
+        changed = true;
+      }
+    }
+    const devices: Record<string, string> = {};
+    for (const [sinkKey, profName] of Object.entries(cfg.devices)) {
+      if (profName === oldName) {
+        devices[sinkKey] = newName;
+        changed = true;
+      } else {
+        devices[sinkKey] = profName;
+      }
+    }
+    if (changed) {
+      get().saveAutoProfileConfig({ ...cfg, mappings, devices });
+    }
   },
 
   setRoomStep: (step) => {
@@ -2848,4 +2876,9 @@ registerRoomMeasurementReader(() => {
     trebleDb: r.trebleDb,
     kneeHz: r.kneeHz,
   };
+});
+
+// Profil átnevezésekor az automatikus profilváltás és az eszközhöz rendelés hivatkozásai is követik
+registerProfileRenameHook((oldName, newName) => {
+  useToolsStore.getState().renameProfileInAutoProfile(oldName, newName);
 });

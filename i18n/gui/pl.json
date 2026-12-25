@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Wspólne widmo: ten silnik nie wysyła osobno kanału lewego i prawego.",
   "vis.noWebgl": "Widok 3D nie jest dostępny na tym urządzeniu (brak WebGL).",
-  "vis.fullscreen.dialogLabel": "Pokaz świateł na pełnym ekranie"
+  "vis.fullscreen.dialogLabel": "Pokaz świateł na pełnym ekranie",
+  "preset.groupOther": "Inne",
+  "preset.bandsCount": "{n} pasm",
+  "preset.searchEmpty": "Brak pasujących profili",
+  "preset.renameRow": "Zmień nazwę: {name}",
+  "preset.renameEmpty": "Nazwa nie może być pusta",
+  "preset.renameDuplicate": "Profil o tej nazwie już istnieje",
+  "preset.curveFlat": "bez zmian",
+  "preset.curveBoostBass": "podbicie basu przy {freq} {db}",
+  "preset.curveBoostMid": "podbicie przy {freq} {db}",
+  "preset.curveBoostTreble": "podbicie wysokich przy {freq} {db}",
+  "preset.curveCut": "obcięcie przy {freq} {db}",
+  "preset.curveConvolverBadge": "+ plik filtru",
+  "preset.curveConvolverTip": "Wpływ pliku filtru nie jest widoczny na krzywej."
 }

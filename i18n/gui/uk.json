@@ -3881,5 +3881,18 @@
   "vis.turnSecVal": "{n} с",
   "vis.monoFallback": "Спільний спектр: цей рушій не надсилає лівий і правий канали окремо.",
   "vis.noWebgl": "3D-візуалізація недоступна на цьому пристрої (немає WebGL).",
-  "vis.fullscreen.dialogLabel": "Світлове шоу на весь екран"
+  "vis.fullscreen.dialogLabel": "Світлове шоу на весь екран",
+  "preset.groupOther": "Інші",
+  "preset.bandsCount": "{n} смуг",
+  "preset.searchEmpty": "Профілів не знайдено",
+  "preset.renameRow": "Перейменувати: {name}",
+  "preset.renameEmpty": "Назва не може бути порожньою",
+  "preset.renameDuplicate": "Профіль із такою назвою вже існує",
+  "preset.curveFlat": "без змін",
+  "preset.curveBoostBass": "підсилення басів на {freq} {db}",
+  "preset.curveBoostMid": "підсилення на {freq} {db}",
+  "preset.curveBoostTreble": "підсилення високих на {freq} {db}",
+  "preset.curveCut": "послаблення на {freq} {db}",
+  "preset.curveConvolverBadge": "+ файл фільтра",
+  "preset.curveConvolverTip": "Вплив файлу фільтра не відображається на кривій."
 }
