@@ -40,6 +40,7 @@
 #include "load_advisor_actions.hpp"
 #include "media_mpris.hpp"
 #include "pair_cli.hpp"
+#include "profile_cli.hpp"
 #if defined(AQ_HAVE_ALSA)
 #include "chain_player_dsp.hpp"
 #include "player_output_alsa.hpp"
@@ -614,6 +615,16 @@ int main(int argc, char* argv[]) {
         const bool admin = hasArg(argc, argv, "--admin");
         return paircli::run(pairPorts, "Indítsd el: systemctl --user start aqulify", stdout, admin);
     }
+    // Profilváltás parancsból (profile_cli.hpp): a már futó motornak üzen, és kilép; motort nem indít
+    if (const profilecli::Request req = profilecli::parseArgs(std::vector<std::string>(argv, argv + argc)); req.asked) {
+        std::vector<int> profilePorts(std::begin(kEnginePorts), std::end(kEnginePorts));
+        for (int i = 1; i + 1 < argc; ++i)
+            if (std::strcmp(argv[i], "--port") == 0) profilePorts = { std::atoi(argv[i + 1]) };
+        aq_i18n::init();
+        const profilecli::Result r = profilecli::run(profilePorts, req.name);
+        std::fprintf(r.code == profilecli::kOk ? stdout : stderr, "%s\n", profilecli::message(r).c_str());
+        return r.code;
+    }
     PwDeinitGuard pwDeinit;   // utoljára szűnik meg: a PipeWire lezárása minden más objektum után
     std::cout << "========================================================\n";
     std::cout << " Aqulify • Fázis & Akusztikai Vízesés – Linux motor (PipeWire)\n";
@@ -625,6 +636,8 @@ int main(int argc, char* argv[]) {
                      "  --listen lan     hálózati távvezérlés bekapcsolása (47820-as port és mDNS hirdető)\n"
                      "  --headless       fej nélküli (kijelző nélküli) párosítási mód kényszerítése\n"
                      "  --pair           párosító kód a telefonhoz a már futó motortól (kijelző nélkül, pl. SSH-n)\n"
+                     "  --profile \"Név\"  profil betöltése a már futó motorban; kilépési kód: 0 kész, 1 nem fut, 2 nincs ilyen\n"
+                     "                   profil, 3 mérés fut, 4 hiányzik a szűrőfájlja, 5 régebbi motor, 6 nincs válasz, 7 több hasonló név\n"
                      "A motor egy \"Aqulify\" nevű kimeneti hangeszközt hoz létre, és alapértelmezett kimenetnek állítja,\n"
                      "így minden hang a DSP láncon át szól. A rendszer hangerő-paneljén választott hangkártya lesz a DSP kimenete.\n";
         return 0;

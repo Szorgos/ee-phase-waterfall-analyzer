@@ -155,5 +155,15 @@
   "mac.window": "Ablak",
   "mac.minimize": "Kis méret",
   "mac.closeWindow": "Bezárás",
-  "mac.guiMissing": "A felület fájljai hiányoznak az alkalmazásból. Töltsd le újra az Aqulify-t."
+  "mac.guiMissing": "A felület fájljai hiányoznak az alkalmazásból. Töltsd le újra az Aqulify-t.",
+  "cli.profileLoaded": "{name}: betöltve (hangszín és teljes lánc).",
+  "cli.profileLoadedTone": "{name}: betöltve (csak hangszín).",
+  "cli.notRunning": "Az Aqulify nem fut ezen a gépen. Indítsd el, és próbáld újra.",
+  "cli.oldEngine": "A futó Aqulify régebbi, ezt a parancsot nem ismeri. Frissítsd, vagy indítsd újra.",
+  "cli.noReply": "{name}: az Aqulify nem igazolta vissza a betöltést. Próbáld újra.",
+  "cli.profileMissing": "Nincs ilyen profil: {name}",
+  "cli.profileAmbiguous": "Több profil neve csak a kis- és nagybetűkben tér el: {names}. Írd be pontosan a nevet.",
+  "cli.profileMeasuring": "{name}: nem töltődött be, mert mérés fut. A mérés után próbáld újra.",
+  "cli.profileIrMissing": "{name}: nem töltődött be, mert a szűrőfájlja nincs meg.",
+  "cli.profileUsage": "Hiányzik a profil neve. Így add meg: --profile \"Profil neve\""
 }

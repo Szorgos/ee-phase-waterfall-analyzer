@@ -48,6 +48,7 @@
 
 #include "ws_bridge.hpp"
 #include "pair_cli.hpp"
+#include "profile_cli.hpp"
 #include "startup_restore.hpp"
 #include "param_block.hpp"
 #include "aether_chain.hpp"
@@ -865,9 +866,60 @@ private:
     IrData ir_;
 };
 
+/** A parancssor UTF-8-ban. A main argv-je a rendszer kódlapján jön, ott az „ő” és az „ű” elveszhet. */
+std::vector<std::string> utf8Args() {
+    std::vector<std::string> out;
+    int n = 0;
+    if (LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n)) {
+        for (int i = 0; i < n; ++i) out.push_back(aq_i18n::narrow(w[i]));
+        LocalFree(w);
+    }
+    return out;
+}
+
+/**
+ * A --profile eredménye. A program ablakos alkalmazás, ezért parancsikonból indítva nincs konzolablak. Ha a kimenet át van
+ * irányítva, oda megy (UTF-8); ha parancssorból vagy .bat fájlból indult, annak a konzoljára (a kódlapjától függetlenül, azt
+ * nem állítjuk át). Ha egyik sincs (parancsikon, gyorsbillentyű), a siker csendes, a hibát üzenetablak mondja meg.
+ */
+void showCommandResult(const std::string& text, bool error) {
+    const HANDLE redirected = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (redirected && redirected != INVALID_HANDLE_VALUE) {
+        const DWORD kind = GetFileType(redirected);
+        if (kind == FILE_TYPE_DISK || kind == FILE_TYPE_PIPE) {
+            const std::string line = text + "\r\n";
+            DWORD done = 0;
+            WriteFile(redirected, line.data(), static_cast<DWORD>(line.size()), &done, nullptr);
+            return;
+        }
+    }
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        const HANDLE con = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (con != INVALID_HANDLE_VALUE) {
+            const std::wstring line = aq_i18n::widen(text) + L"\r\n";
+            DWORD done = 0;
+            WriteConsoleW(con, line.c_str(), static_cast<DWORD>(line.size()), &done, nullptr);
+            CloseHandle(con);
+        }
+        FreeConsole();
+        return;
+    }
+    if (error) MessageBoxW(nullptr, aq_i18n::widen(text).c_str(), L"Aqulify", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    // Profilváltás parancsból (profile_cli.hpp): a már futó motornak üzen, és kilép; motort és felületet nem indít
+    if (const profilecli::Request req = profilecli::parseArgs(utf8Args()); req.asked) {
+        std::vector<int> profilePorts(std::begin(kEnginePorts), std::end(kEnginePorts));
+        for (int i = 1; i + 1 < argc; ++i)
+            if (std::strcmp(argv[i], "--port") == 0) profilePorts = { std::atoi(argv[i + 1]) };
+        aq_i18n::init();
+        const profilecli::Result r = profilecli::run(profilePorts, req.name);
+        showCommandResult(profilecli::message(r), r.code != profilecli::kOk);
+        return r.code;
+    }
     // Párosítás kijelző nélkül: a már futó motortól kér kódot, és kilép (pair_cli.hpp). A program ablakos
     // alkalmazás, ezért a kimenet a hívó parancssor konzoljára megy (ha nincs ilyen, saját konzol nyílik).
     if (hasArg(argc, argv, "--pair")) {
@@ -888,11 +940,13 @@ int main(int argc, char** argv) {
     std::cout << "========================================================\n\n";
 
     if (hasArg(argc, argv, "--help") || hasArg(argc, argv, "-h")) {
-        std::cout << "Használat: Aqulify.exe [--background] [--console] [--port N] [--pair]\n"
+        std::cout << "Használat: Aqulify.exe [--background] [--console] [--port N] [--pair] [--profile \"Név\"]\n"
                      "  --background  indításkor ne nyissa meg a felületet (automatikus indításhoz)\n"
                      "  --console     naplózás konzolablakba a napló fájl helyett\n"
                      "  --port N      csak ezt a WebSocket portot próbálja (alapból: 47810-47814, majd 8080)\n"
-                     "  --pair        párosító kód a telefonhoz a már futó motortól (konzolba írva)\n";
+                     "  --pair        párosító kód a telefonhoz a már futó motortól (konzolba írva)\n"
+                     "  --profile \"Név\"  profil betöltése a már futó motorban; kilépési kód: 0 kész, 1 nem fut, 2 nincs ilyen\n"
+                     "                profil, 3 mérés fut, 4 hiányzik a szűrőfájlja, 5 régebbi motor, 6 nincs válasz, 7 több hasonló név\n";
         return 0;
     }
     std::vector<int> ports(std::begin(kEnginePorts), std::end(kEnginePorts));

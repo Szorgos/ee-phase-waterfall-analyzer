@@ -6,7 +6,7 @@ group: kezdo
 order: 11
 platforms: [linux, pi, windows, macos]
 keywords: [profil, mentés, Auto Profil, készülék, váltás, hanglánc, teljes lánc, modulok]
-phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása, film és zene között váltani, a limiter is váltson a profillal]
+phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása, film és zene között váltani, a limiter is váltson a profillal, váltás parancsikonról, gyorsbillentyűvel váltani, váltás bat fájlból]
 related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
 checked: 8288b38
 ---
@@ -56,6 +56,26 @@ Innentől a program betölti ezt a profilt, amikor a hang erre az eszközre vál
 [Auto Profil](ui:profile.autoSwitch) résznél a [Szabályok beállítása](ui:tools.btnAutoProfile) gombbal éred el. Ha egy
 eszköznek saját profilja van, az az erősebb.
 
+## Váltás parancsikonról vagy gyorsbillentyűvel (Windows, Linux)
+Az Aqulify-nak futnia kell; a parancs nem indítja el.
+
+**Windows, parancsikon:**
+1. Nyisd meg az Aqulify telepítési mappáját (alapesetben C:\Program Files\Aqulify). Kattints jobb gombbal az Aqulify.exe
+   fájlra, és készíts róla parancsikont az asztalra.
+2. Kattints jobb gombbal a parancsikonra, és válaszd a Tulajdonságok pontot.
+3. A Cél mező végére, az idézőjel után írj egy szóközt, majd ezt: --profile "Film". A Film helyére a saját profilod neve kerül.
+4. Gyorsbillentyűhöz kattints a Billentyűparancs mezőbe, és nyomd meg a kívánt kombinációt, például Ctrl + Alt + F.
+
+Siker esetén semmi nem ugrik fel, csak a hang vált. Hibánál rövid üzenet mondja meg az okát.
+
+**Windows, .bat fájl:** a fájl első sora chcp 65001 legyen, és UTF-8 kódolással mentsd el, különben az ékezetes név nem egyezik.
+A második sor: "C:\Program Files\Aqulify\Aqulify.exe" --profile "Film". Az eredmény kiíródik, és az ERRORLEVEL értéke is jelzi.
+
+**Linux:** aqulify-engine --profile "Film". Ezt a rendszer saját gyorsbillentyű-beállításaihoz is hozzáadhatod.
+
+A kilépési kód: 0 kész, 1 nem fut az Aqulify, 2 nincs ilyen profil, 3 mérés fut, 4 hiányzik a szűrőfájl, 5 régebbi a futó
+Aqulify, 6 nincs válasz, 7 több profil neve csak a kis- és nagybetűkben tér el.
+
 ## Mit hallasz tőle?
 Váltáskor egy pillanat alatt megváltozik a hangszín, mert már a másik profil szól.
 
@@ -68,5 +88,6 @@ Váltáskor egy pillanat alatt megváltozik a hangszín, mert már a másik prof
 ## Korlátok
 - A csak hangszínes profil a hangszínszabályzó beállításait és a hozzá tartozó alaphangerőt tárolja, bekapcsolt Convolvernél
   pedig a szűrőfájlt. A többi modul állása csak teljes lánccal kerül bele.
+- macOS-en nincs profilváltás parancsból.
 - Zóna szerkesztése közben hanglánc nem menthető, és betöltéskor is csak a hangszín vált.
 - Más kimenetnél más profil tölthető be, de egyszerre egy eszközhöz egy profil tartozik.

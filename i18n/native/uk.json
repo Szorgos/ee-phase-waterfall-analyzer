@@ -155,5 +155,15 @@
   "mac.window": "Вікно",
   "mac.minimize": "Згорнути",
   "mac.closeWindow": "Закрити",
-  "mac.guiMissing": "Файли інтерфейсу відсутні в програмі. Будь ласка, завантажте Aqulify знову."
+  "mac.guiMissing": "Файли інтерфейсу відсутні в програмі. Будь ласка, завантажте Aqulify знову.",
+  "cli.profileLoaded": "{name}: loaded (tone and full chain).",
+  "cli.profileLoadedTone": "{name}: loaded (tone only).",
+  "cli.notRunning": "Aqulify is not running on this computer. Start it and try again.",
+  "cli.oldEngine": "The running Aqulify is older and does not know this command. Update or restart it.",
+  "cli.noReply": "{name}: Aqulify did not confirm that the profile was loaded. Please try again.",
+  "cli.profileMissing": "No such profile: {name}",
+  "cli.profileAmbiguous": "Several profile names differ only in upper and lower case: {names}. Type the exact name.",
+  "cli.profileMeasuring": "{name}: not loaded because a measurement is running. Try again when it has finished.",
+  "cli.profileIrMissing": "{name}: not loaded because its filter file is missing.",
+  "cli.profileUsage": "The profile name is missing. Use it like this: --profile \"Profile name\""
 }

@@ -60,7 +60,7 @@ add_executable(test_core src/test_core.cpp)
 target_compile_definitions(test_core PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}")
 target_link_libraries(test_core PRIVATE ee_dsp_core soxr Threads::Threads)
 if(WIN32)
-    target_link_libraries(test_core PRIVATE ws2_32 iphlpapi)
+    target_link_libraries(test_core PRIVATE ws2_32 iphlpapi shell32 ole32)   # shell32, ole32: aq_i18n.hpp (profile_cli.hpp)
 endif()
 
 # 6. Tesztalkalmazás: DSP modulok (partícionált konvolver, FIR EQ, Bass Enhancer, teljes lánc)

@@ -6,7 +6,7 @@ group: kezdo
 order: 11
 platforms: [linux, pi, windows, macos]
 keywords: [profile, save, Auto Profile, device, switching, sound chain, full chain, modules]
-phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings, switch between film and music, switch the limiter with the profile]
+phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings, switch between film and music, switch the limiter with the profile, switch from a shortcut, switch with a hotkey, switch from a batch file]
 related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
 checked: 8288b38
 ---
@@ -58,6 +58,28 @@ You can also set a more general rule, such as “for every Bluetooth device”. 
 [Tools](ui:nav.tools) tab, under [Auto Profile](ui:profile.autoSwitch), with the
 [Configure rules](ui:tools.btnAutoProfile) button. If a device has its own profile, that one wins.
 
+## Switching from a shortcut or a hotkey (Windows, Linux)
+Aqulify must be running; the command does not start it.
+
+**Windows, shortcut:**
+1. Open the folder where Aqulify is installed (normally C:\Program Files\Aqulify). Right-click the Aqulify.exe file and create
+   a shortcut to it on the desktop.
+2. Right-click the shortcut and choose Properties.
+3. At the end of the Target field, after the quotation mark, type a space and then: --profile "Film". Put the name of your own
+   profile in place of Film.
+4. For a hotkey, click the Shortcut key field and press the combination you want, for example Ctrl + Alt + F.
+
+If it works, nothing pops up, only the sound changes. If it fails, a short message tells you why.
+
+**Windows, batch file:** make chcp 65001 the first line and save the file with UTF-8 encoding, otherwise a name with accents will
+not match. The second line: "C:\Program Files\Aqulify\Aqulify.exe" --profile "Film". The result is printed, and ERRORLEVEL shows
+it too.
+
+**Linux:** aqulify-engine --profile "Film". You can also add this to the hotkey settings of your system.
+
+The exit code: 0 done, 1 Aqulify is not running, 2 no such profile, 3 a measurement is running, 4 the filter file is missing,
+5 the running Aqulify is older, 6 no answer, 7 several profile names differ only in upper and lower case.
+
 ## What will you hear?
 When it switches, the tone changes in a moment, because the other profile is now playing.
 
@@ -71,5 +93,6 @@ When it switches, the tone changes in a moment, because the other profile is now
 ## Limits
 - A tone-only profile stores the equaliser settings and the overall level that goes with them, or, with the Convolver on, the
   filter file. The state of the other modules is stored only with the full chain.
+- On macOS, profiles cannot be switched from a command.
 - While you edit a zone, the sound chain cannot be saved, and loading a profile changes only the tone.
 - Different outputs can load different profiles, but one device has one profile at a time.

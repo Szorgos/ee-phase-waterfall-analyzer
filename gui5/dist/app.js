@@ -3564,7 +3564,7 @@ group: kezdo
 order: 11
 platforms: [linux, pi, windows, macos]
 keywords: [profile, save, Auto Profile, device, switching, sound chain, full chain, modules]
-phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings, switch between film and music, switch the limiter with the profile]
+phrases: [save my settings, do not lose what I set, go back to my old settings, keep several settings, switch between film and music, switch the limiter with the profile, switch from a shortcut, switch with a hotkey, switch from a batch file]
 related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
 checked: 8288b38
 ---
@@ -3616,6 +3616,28 @@ You can also set a more general rule, such as “for every Bluetooth device”. 
 [Tools](ui:nav.tools) tab, under [Auto Profile](ui:profile.autoSwitch), with the
 [Configure rules](ui:tools.btnAutoProfile) button. If a device has its own profile, that one wins.
 
+## Switching from a shortcut or a hotkey (Windows, Linux)
+Aqulify must be running; the command does not start it.
+
+**Windows, shortcut:**
+1. Open the folder where Aqulify is installed (normally C:\\Program Files\\Aqulify). Right-click the Aqulify.exe file and create
+   a shortcut to it on the desktop.
+2. Right-click the shortcut and choose Properties.
+3. At the end of the Target field, after the quotation mark, type a space and then: --profile "Film". Put the name of your own
+   profile in place of Film.
+4. For a hotkey, click the Shortcut key field and press the combination you want, for example Ctrl + Alt + F.
+
+If it works, nothing pops up, only the sound changes. If it fails, a short message tells you why.
+
+**Windows, batch file:** make chcp 65001 the first line and save the file with UTF-8 encoding, otherwise a name with accents will
+not match. The second line: "C:\\Program Files\\Aqulify\\Aqulify.exe" --profile "Film". The result is printed, and ERRORLEVEL shows
+it too.
+
+**Linux:** aqulify-engine --profile "Film". You can also add this to the hotkey settings of your system.
+
+The exit code: 0 done, 1 Aqulify is not running, 2 no such profile, 3 a measurement is running, 4 the filter file is missing,
+5 the running Aqulify is older, 6 no answer, 7 several profile names differ only in upper and lower case.
+
 ## What will you hear?
 When it switches, the tone changes in a moment, because the other profile is now playing.
 
@@ -3629,6 +3651,7 @@ When it switches, the tone changes in a moment, because the other profile is now
 ## Limits
 - A tone-only profile stores the equaliser settings and the overall level that goes with them, or, with the Convolver on, the
   filter file. The state of the other modules is stored only with the full chain.
+- On macOS, profiles cannot be switched from a command.
 - While you edit a zone, the sound chain cannot be saved, and loading a profile changes only the tone.
 - Different outputs can load different profiles, but one device has one profile at a time.
 `,Wae=`---
@@ -7242,7 +7265,7 @@ group: kezdo
 order: 11
 platforms: [linux, pi, windows, macos]
 keywords: [profil, mentés, Auto Profil, készülék, váltás, hanglánc, teljes lánc, modulok]
-phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása, film és zene között váltani, a limiter is váltson a profillal]
+phrases: [elmenteni a beállítást, ne vesszen el amit beállítottam, visszatölteni a régi beállítást, több beállítás tárolása, film és zene között váltani, a limiter is váltson a profillal, váltás parancsikonról, gyorsbillentyűvel váltani, váltás bat fájlból]
 related: [celgorbe-profil, kesz-profil-fejhallgatohoz, elso-inditas]
 checked: 8288b38
 ---
@@ -7292,6 +7315,26 @@ Innentől a program betölti ezt a profilt, amikor a hang erre az eszközre vál
 [Auto Profil](ui:profile.autoSwitch) résznél a [Szabályok beállítása](ui:tools.btnAutoProfile) gombbal éred el. Ha egy
 eszköznek saját profilja van, az az erősebb.
 
+## Váltás parancsikonról vagy gyorsbillentyűvel (Windows, Linux)
+Az Aqulify-nak futnia kell; a parancs nem indítja el.
+
+**Windows, parancsikon:**
+1. Nyisd meg az Aqulify telepítési mappáját (alapesetben C:\\Program Files\\Aqulify). Kattints jobb gombbal az Aqulify.exe
+   fájlra, és készíts róla parancsikont az asztalra.
+2. Kattints jobb gombbal a parancsikonra, és válaszd a Tulajdonságok pontot.
+3. A Cél mező végére, az idézőjel után írj egy szóközt, majd ezt: --profile "Film". A Film helyére a saját profilod neve kerül.
+4. Gyorsbillentyűhöz kattints a Billentyűparancs mezőbe, és nyomd meg a kívánt kombinációt, például Ctrl + Alt + F.
+
+Siker esetén semmi nem ugrik fel, csak a hang vált. Hibánál rövid üzenet mondja meg az okát.
+
+**Windows, .bat fájl:** a fájl első sora chcp 65001 legyen, és UTF-8 kódolással mentsd el, különben az ékezetes név nem egyezik.
+A második sor: "C:\\Program Files\\Aqulify\\Aqulify.exe" --profile "Film". Az eredmény kiíródik, és az ERRORLEVEL értéke is jelzi.
+
+**Linux:** aqulify-engine --profile "Film". Ezt a rendszer saját gyorsbillentyű-beállításaihoz is hozzáadhatod.
+
+A kilépési kód: 0 kész, 1 nem fut az Aqulify, 2 nincs ilyen profil, 3 mérés fut, 4 hiányzik a szűrőfájl, 5 régebbi a futó
+Aqulify, 6 nincs válasz, 7 több profil neve csak a kis- és nagybetűkben tér el.
+
 ## Mit hallasz tőle?
 Váltáskor egy pillanat alatt megváltozik a hangszín, mert már a másik profil szól.
 
@@ -7304,6 +7347,7 @@ Váltáskor egy pillanat alatt megváltozik a hangszín, mert már a másik prof
 ## Korlátok
 - A csak hangszínes profil a hangszínszabályzó beállításait és a hozzá tartozó alaphangerőt tárolja, bekapcsolt Convolvernél
   pedig a szűrőfájlt. A többi modul állása csak teljes lánccal kerül bele.
+- macOS-en nincs profilváltás parancsból.
 - Zóna szerkesztése közben hanglánc nem menthető, és betöltéskor is csak a hangszín vált.
 - Más kimenetnél más profil tölthető be, de egyszerre egy eszközhöz egy profil tartozik.
 `,roe=`---

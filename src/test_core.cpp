@@ -31,6 +31,7 @@
 #include "room/room_correction.hpp"
 #include "visual_source.hpp"
 #include "pair_cli.hpp"
+#include "profile_cli.hpp"
 #include "sha256.hpp"
 #include "update_logic.hpp"
 #include "media_url.hpp"
@@ -8352,6 +8353,71 @@ static void testProfileChainA9() {
     bridge.stop();
 }
 
+/** A9 / L5: profilváltás parancsból (profile_cli.hpp): név feloldása, válaszok, kilépési kódok, és a valódi híd. */
+static void testProfileCliA9() {
+    std::printf("[A9/L5] Profilváltás parancsból (--profile)\n");
+    using namespace profilecli;
+    {
+        const Request a = parseArgs({ "x", "--port", "1", "--profile", "Fűtő ő" }), b = parseArgs({ "x", "--profile=Film" });
+        const Request none = parseArgs({ "x", "--pair" }), empty = parseArgs({ "x", "--profile" });
+        CHECK(a.asked && a.name == "Fűtő ő" && b.asked && b.name == "Film" && !none.asked && empty.asked && empty.name.empty(), "kapcsoló: két alak, hiányzó név");
+    }
+    {
+        const std::vector<std::string> p = { "Film", "FILM", "Zene", "Őszi ŰRHAJÓ", "Ночь", "ΝΥΧΤΑ", "映画" };
+        CHECK(findProfile(p, "Film").code == kOk && findProfile(p, "FILM").name == "FILM", "pontos egyezés: két hasonló név mellett is");
+        const Result amb = findProfile(p, "film");
+        CHECK(amb.code == kAmbiguous && amb.names.size() == 2, "nem egyértelmű: nem választ helyette");
+        CHECK(findProfile(p, "zENE").name == "Zene" && findProfile(p, "őszi űrhajó").name == "Őszi ŰRHAJÓ" && findProfile(p, "НОЧЬ").name == "Ночь" &&
+                  findProfile(p, "νυχτα").name == "ΝΥΧΤΑ" && findProfile(p, "映画").code == kOk, "betűmérettől függetlenül: ékezetes latin, cirill, görög");
+        CHECK(findProfile(p, "Zen").code == kMissing && findProfile(p, "Oszi urhajo").code == kMissing && findProfile({}, "x").code == kMissing,
+              "részlet vagy ékezet nélküli név nem egyezés");
+        CHECK(foldCase("ÁÉÍÓÖŐÚÜŰ ČŁŻŹ×ß") == "áéíóöőúüű čłżź×ß" && foldCase("\xC5") == "\xC5" && foldCase("a\xFF""B") == "a\xFF""b", "kisbetűsítés; hibás UTF-8 nem gond");
+    }
+    {
+        const auto reply = [](const std::string& t) { Result r; r.name = "Film"; const bool mine = parseReply(t, r); return mine ? r.code : -1; };
+        const std::string head = R"({"type":"profile_loaded","name":"Film",)";
+        CHECK(reply(head + R"("ok":true,"chain":true})") == kOk && reply(head + R"("ok":false,"error":"missing"})") == kMissing &&
+                  reply(head + R"("ok":false,"error":"measuring"})") == kMeasuring && reply(head + R"("ok":false,"error":"ir_missing"})") == kIrMissing &&
+                  reply(head + R"("ok":false,"error":"valami"})") == kNoReply, "válaszok -> kilépési kódok");
+        CHECK(reply(R"({"type":"profile_loaded","name":"Zene","ok":true})") == -1 && reply(R"({"type":"state","x":"profile_loaded"})") == -1 && reply("{") == -1,
+              "más profil válasza, más üzenet, hibás JSON: nem a miénk");
+        json::Value v;
+        CHECK(json::parse(loadMessage("a\"\\\n ő"), v) && v.get("name")->str == "a\"\\\n ő" && v.obj.size() == 2, "a név a kérésben sértetlen (idézőjel, visszaperjel)");
+    }
+    aq_i18n::set("hu");
+    CHECK(run({ 28943 }, "").code == kUsage, "üres név: 64, kapcsolódás nélkül");
+    CHECK(run({ 28943 }, "Film").code == kNotRunning, "nem futó motor: 1");
+
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string presets = R"({"version":1,"active":"","presets":{"Fűtő ő":{"kind":"manual","bands":[],"preamp":0,"chain":{"v":1,"modules":{"limiter":1}}},)"
+                          R"("Zene":{"kind":"manual","bands":[{"type":1,"freq":100,"gain":1,"q":1}],"preamp":0},"Szűrő":{"kind":"ir","ir":{"id":"ffffffffffffffff"},"bands":[]}}})";
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    {
+        WebSocketBridge old(28943);   // profil-tár nélküli motor: nincs profile_chain képesség
+        CHECK(old.start(cb) && run({ 28943 }, "Zene").code == kOldEngine, "régebbi motor: 5");
+        old.stop();
+    }
+    cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presets; };
+    cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+    WebSocketBridge bridge(28943);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul");
+    if (!started) return;
+    const Result film = run({ 28942, 28943 }, "FŰTŐ Ő");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(film.code == kOk && film.chain && film.name == "Fűtő ő" && cur.has(kFlagLimiter) && presets.find("\"active\":\"Fűtő ő\"") != std::string::npos,
+                                               "ékezetes, nagybetűs név: betöltve a lánccal (%s)", message(film).c_str()); }
+    const Result tone = run({ 28943 }, "Zene");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(tone.code == kOk && !tone.chain && cur.numBands == 1 && cur.has(kFlagLimiter), "lánc nélküli profil: %s", message(tone).c_str()); }
+    CHECK(run({ 28943 }, "Nincs").code == kMissing && run({ 28943 }, "szűrő").code == kIrMissing, "hiányzó profil: 2, hiányzó szűrő: 4");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(presets.find("\"active\":\"Zene\"") != std::string::npos, "hibánál az aktív profil marad"); }
+    bridge.stop();
+}
+
 /** Egy "ir_curve" válasz kiolvasva. */
 struct IrCurveReply {
     bool ok = false;
@@ -8818,6 +8884,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "a9") {
         testProfileChainA9();
         testAutoProfileDuringMeasureK11();
+        testProfileCliA9();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az A9 teszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
@@ -8923,6 +8990,7 @@ int main(int argc, char** argv) {
     testAutoProfileConvolverOff();
     testAutoProfilePhaseSmoothM2b();
     testProfileChainA9();
+    testProfileCliA9();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif
