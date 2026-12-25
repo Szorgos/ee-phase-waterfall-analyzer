@@ -9,7 +9,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
-import { setWindowFullscreen } from "@/ws/nativeBridge";
+import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
 import type { PartEl, PartMap } from "./common";
 import { LedBarDrawing } from "./LedBarDrawing";
 import { PhotoReelDrawing } from "./PhotoReelDrawing";
@@ -28,6 +28,15 @@ export const FULLSCREEN_PHOTO_FIT: FitStageOptions = { maxScale: 1.2, padY: 42 }
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Billentyűzetes fókusz-e. Egérkattintás után a gomb is fókuszban marad, attól a sáv még elhalványulhat. */
+function isKeyboardFocus(el: Element): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
 
 export interface AnalogFullscreenProps {
   machine: AnalogMachine;
@@ -186,6 +195,12 @@ export function AnalogFullscreen({
       if (!closedRef.current) setWindowFullscreen(false);
     };
   }, [exitFullscreen]);
+
+  // Lejátszás közben a kijelző ne sötétüljön el; szünetben és kilépéskor igen
+  useEffect(() => {
+    setKeepDisplayAwake(media.playing);
+  }, [media.playing]);
+  useEffect(() => () => setKeepDisplayAwake(false), []);
 
   // Elhalványulás időzítője: 3 s tétlenség után csak lejátszás közben, ha nincs fókusz a vezérlősávon
   const shouldAutoHide = media.playing && !barFocused;
@@ -412,8 +427,8 @@ export function AnalogFullscreen({
         className="aq-analog-fs-bar"
         data-testid="analog-fs-bar"
         data-hidden={idle ? "true" : undefined}
-        onFocusCapture={() => {
-          setBarFocused(true);
+        onFocusCapture={(e) => {
+          setBarFocused(isKeyboardFocus(e.target));
           setIdle(false);
         }}
         onBlurCapture={(e) => {

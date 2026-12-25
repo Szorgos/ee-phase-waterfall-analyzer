@@ -283,6 +283,46 @@ describe("Analóg teljes képernyős mód és rendes nézet változásai", () =>
     expect(bar.dataset.hidden).toBeUndefined();
   });
 
+  it("egérkattintás utáni fókusz nem tartja kint a sávot, billentyűzetes fókusz igen", () => {
+    vi.useFakeTimers();
+    act(() => root.render(<AnalogStage />));
+    act(() => q("btn-analog-fullscreen")!.click());
+    const bar = q("analog-fs-bar")!;
+    const btn = q("analog-fs-next")!;
+    const real = btn.matches.bind(btn);
+    let keyboard = false;
+    btn.matches = ((s: string) => (s === ":focus-visible" ? keyboard : real(s))) as typeof btn.matches;
+
+    act(() => btn.focus());
+    act(() => vi.advanceTimersByTime(FULLSCREEN_IDLE_MS + 50));
+    expect(bar.dataset.hidden).toBe("true");
+
+    keyboard = true;
+    act(() => btn.blur());
+    act(() => btn.focus());
+    act(() => vi.advanceTimersByTime(FULLSCREEN_IDLE_MS + 2000));
+    expect(bar.dataset.hidden).toBeUndefined();
+  });
+
+  it("a kijelző lejátszás közben ébren marad, szünetben és kilépéskor nem", () => {
+    const awake = vi.fn();
+    window.aetherKeepDisplayAwake = awake;
+    try {
+      act(() => root.render(<AnalogStage />));
+      expect(awake).not.toHaveBeenCalled();
+      act(() => q("btn-analog-fullscreen")!.click());
+      expect(awake).toHaveBeenLastCalledWith(true);
+      act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, playing: false } }));
+      expect(awake).toHaveBeenLastCalledWith(false);
+      act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, playing: true } }));
+      expect(awake).toHaveBeenLastCalledWith(true);
+      act(() => q("btn-analog-fs-exit")!.click());
+      expect(awake).toHaveBeenLastCalledWith(false);
+    } finally {
+      window.aetherKeepDisplayAwake = undefined;
+    }
+  });
+
   it("teljes képernyő alatt a rendes nézet hurka áll (csak egy rAF fut egyszerre, a háttérbeli orsó nem mozdul)", () => {
     act(() => root.render(<AnalogStage />));
     runFrames(4);

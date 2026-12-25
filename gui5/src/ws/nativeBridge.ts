@@ -107,6 +107,17 @@ export function setWindowFullscreen(on: boolean): boolean {
   }
 }
 
+/**
+ * A kijelző ébren tartása teljes képernyőn, lejátszás közben (`aetherKeepDisplayAwake`, a natív ablakokban). Kilépéskor a
+ * natív oldal magától is visszavonja. Böngészőben nincs hatása.
+ */
+export function setKeepDisplayAwake(on: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (typeof window.aetherKeepDisplayAwake === "function") window.aetherKeepDisplayAwake(on);
+  } catch {}
+}
+
 export function openExternalUrl(url: string): void {
   if (typeof window === "undefined") return;
   try {
