@@ -137,6 +137,8 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "mic_cal_delete",
   // 2.6 Lejátszó, Zenetár, Sor, Listák, Rádió és Telefonos átvitel
   "media",
+  // Kis kijelző (Pi) bejelentkezése és gépváltása (caps "pi_display"; jóváhagyva 2026-12-25)
+  "set_display",
   "get_media_art",
   "player_open",
   "player_stop",

@@ -5,6 +5,7 @@ import { startDetailedCorrection, useDetailedStore } from "@/store/detailedStore
 import { convolverDisconnected, convolverIngest } from "@/store/roomConvolver";
 import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
+import { usePiStore } from "@/store/piStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { forgetAudioOptsRequests, useSystemStore } from "@/store/systemStore";
@@ -114,6 +115,7 @@ export function startEngineSession(): () => void {
         usePlayerStore.getState().markAlbumsStale();
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
         useMicStore.getState().reset();
+        usePiStore.getState().onDisconnected();
         resetLanguagePush();
       }
       if (phase === "connected") {
@@ -145,6 +147,7 @@ export function startEngineSession(): () => void {
       convolverIngest(msg);
       useDetailedStore.getState().ingestServerMessage(msg);
       useMicStore.getState().ingestServerMessage(msg);
+      usePiStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
       // Utómérés, újratöltés: a fő zóna első állapota után (a dspStore már a motor láncát tartja) a tárolt
       // alkalmazott állapot visszaáll, ha a lánc ugyanaz (egy lapbetöltés alatt egyszer)

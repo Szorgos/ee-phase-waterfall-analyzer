@@ -342,3 +342,200 @@ describe("Pi-ablak (2. lépés): a linuxos ablak teljes képernyője követi a n
     expect(src).toMatch(/w\.bind\("aetherSetFullscreen"/);
   });
 });
+
+describe("Pi-nézet: gépváltás a motorral (pi_display / set_display)", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let sent: ClientMessage[];
+
+  beforeAll(() => {
+    const code = fs.readFileSync(path.resolve(process.cwd(), "../gui_i18n.js"), "utf8");
+    const sandbox = { window: {} as Record<string, unknown> };
+    vm.runInNewContext(code, sandbox);
+    window.AQ_I18N = sandbox.window.AQ_I18N as Record<string, Record<string, string>>;
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    sent = [];
+    vi.spyOn(wsSession, "sendEngineMessage").mockImplementation((m) => {
+      sent.push(m);
+      return true;
+    });
+    vi.spyOn(wsSession, "subscribeSpectrum").mockImplementation(() => () => {});
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1);
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    useAppStore.setState({
+      lang: "hu",
+      connectionPhase: "connected",
+      engineState: null,
+      occluded: false,
+      displayMode: "pi",
+      displayModePref: "auto",
+    });
+    useDspStore.setState({ analogStyles: { reel: "metal", tt: "metal", vu: "card", led: "card" } });
+    usePiStore.getState().reload();
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const displayMsgs = () => sent.filter((m) => m.type === "set_display");
+  const click = (id: string) => act(() => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click());
+
+  it("régi motor (nincs pi_display képesség): nem küld set_display-t, minden a mai marad", () => {
+    act(() => root.render(<PiShell />));
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["library"],
+        display: { pi: true, pi_machine: "tt" },
+      })
+    );
+    click("pi-machine-reel");
+    expect(usePiStore.getState().layout.machine).toBe("reel");
+    expect(displayMsgs()).toEqual([]);
+  });
+
+  it("bejelentkezés, eltűnés és visszhangmentes távoli váltás", () => {
+    act(() => root.render(<PiShell />));
+    // Első state: a motor tudja a pi_display-t, korábban más gép volt -> a Pi sajátja ("vu") érvényes
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: false },
+      })
+    );
+    expect(displayMsgs()).toEqual([{ type: "set_display", pi: true, pi_machine: "vu" }]);
+    expect(usePiStore.getState().layout.machine).toBe("vu");
+
+    // A motor visszaigazolja a bejelentkezést -> nincs új kérés
+    sent = [];
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "vu" },
+      })
+    );
+    expect(displayMsgs()).toEqual([]);
+
+    // Telefonról érkezik gépváltás ("reel") -> alkalmazza a setMachine úton, és NEM küld vissza kérést
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "reel" },
+      })
+    );
+    expect(usePiStore.getState().layout.machine).toBe("reel");
+    expect(document.querySelector<HTMLElement>('[data-testid="analog-drawing"]')!.dataset.machine).toBe("reel");
+    expect(displayMsgs()).toEqual([]);
+
+    // Pi-nézet eltűnése -> pi: false
+    act(() => root.unmount());
+    expect(displayMsgs()).toEqual([{ type: "set_display", pi: false }]);
+  });
+
+  it("gyors egymás utáni váltás: az utolsó érvényes, nincs oda-vissza ugrálás", () => {
+    act(() => root.render(<PiShell />));
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: false },
+      })
+    );
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "vu" },
+      })
+    );
+    sent = [];
+
+    // Gyorsan: vu -> reel -> tt
+    click("pi-machine-reel");
+    click("pi-machine-tt");
+    expect(displayMsgs()).toEqual([
+      { type: "set_display", pi_machine: "reel" },
+      { type: "set_display", pi_machine: "tt" },
+    ]);
+    expect(usePiStore.getState().layout.machine).toBe("tt");
+
+    // Közbenső szerver-válasz ("reel") nem ugratja vissza
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "reel" },
+      })
+    );
+    expect(usePiStore.getState().layout.machine).toBe("tt");
+
+    // Utolsó válasz ("tt") visszaigazolja, nincs visszhang
+    sent = [];
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "tt" },
+      })
+    );
+    expect(usePiStore.getState().layout.machine).toBe("tt");
+    expect(displayMsgs()).toEqual([]);
+
+    // Ezután egy távoli váltás ("vu") gond nélkül alkalmazódik
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "vu" },
+      })
+    );
+    expect(usePiStore.getState().layout.machine).toBe("vu");
+    expect(displayMsgs()).toEqual([]);
+  });
+
+  it("újracsatlakozáskor újra elküldi a pi: true-t a mostani gépével", () => {
+    act(() => root.render(<PiShell />));
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: false },
+      })
+    );
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: true, pi_machine: "vu" },
+      })
+    );
+    click("pi-machine-tt");
+    sent = [];
+
+    // Kapcsolat megszakad, majd újracsatlakozik (a motoron közben más gép vagy pi:false)
+    act(() => usePiStore.getState().onDisconnected());
+    act(() =>
+      usePiStore.getState().ingestServerMessage({
+        type: "state",
+        caps: ["pi_display"],
+        display: { pi: false },
+      })
+    );
+    expect(displayMsgs()).toEqual([{ type: "set_display", pi: true, pi_machine: "tt" }]);
+    expect(usePiStore.getState().layout.machine).toBe("tt");
+  });
+});
