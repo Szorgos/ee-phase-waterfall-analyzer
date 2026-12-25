@@ -82,6 +82,7 @@ describe("Szobarajz-nézet", () => {
   it("a görbe fölött mindig ott a „Számított, nem mért”, akkor is, ha a görbe nem számolható", () => {
     render();
     expect(text("room-plan-calculated")).toBe("Számított, nem mért");
+    expect(text("room-plan-not-replace")).toBe("Tájékoztató számítás: nem helyettesíti a mérőmikrofonos mérést.");
     expect(q("room-plan-chart")).not.toBeNull();
     type("room-plan-listener-y", "0.8");
     type("room-plan-listener-x", "1.2");

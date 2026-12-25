@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Ascultătorul este cu {cm} cm la stânga liniei mediane.",
   "roomplan.curveTitle": "Basul la ascultător",
   "roomplan.notMeasured": "Calculat, nu măsurat",
+  "roomplan.notReplace": "Doar orientativ: calculul nu înlocuiește o măsurare cu microfon de măsurare.",
   "roomplan.modelNote": "Presupune o cameră goală, dreptunghiulară: fără mobilier, uși deschise sau pereți înclinați.",
   "roomplan.playing": "Se redă:",
   "roomplan.both": "Ambele",

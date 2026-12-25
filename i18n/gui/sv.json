@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Lyssnaren sitter {cm} cm till vänster om mittlinjen.",
   "roomplan.curveTitle": "Bas vid lyssnaren",
   "roomplan.notMeasured": "Beräknad, inte uppmätt",
+  "roomplan.notReplace": "Endast vägledande: beräkningen ersätter inte en mätning med mätmikrofon.",
   "roomplan.modelNote": "Utgår från ett tomt, rektangulärt rum: inga möbler, öppna dörrar eller snedväggar.",
   "roomplan.playing": "Spelar:",
   "roomplan.both": "Båda",

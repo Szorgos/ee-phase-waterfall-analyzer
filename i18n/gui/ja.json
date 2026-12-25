@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "試聴者は中心線より左に {cm} cm ずれています。",
   "roomplan.curveTitle": "試聴位置の低域",
   "roomplan.notMeasured": "計算値 (未測定)",
+  "roomplan.notReplace": "目安の計算です。測定マイクによる測定の代わりにはなりません。",
   "roomplan.modelNote": "家具・開いたドア・斜め壁のない空の長方形の部屋を想定しています。",
   "roomplan.playing": "再生中:",
   "roomplan.both": "両方",

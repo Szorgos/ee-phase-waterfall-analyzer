@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "청취자가 중심선에서 왼쪽으로 {cm} cm 치우쳐 있습니다.",
   "roomplan.curveTitle": "청취 위치의 저역",
   "roomplan.notMeasured": "계산됨, 측정 아님",
+  "roomplan.notReplace": "참고용 계산입니다. 측정 마이크를 사용한 측정을 대신하지 않습니다.",
   "roomplan.modelNote": "가구나 열린 문, 경사벽이 없는 비어 있는 직사각형 방을 가정합니다.",
   "roomplan.playing": "재생:",
   "roomplan.both": "양쪽",

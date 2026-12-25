@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Kuuntelija on {cm} cm keskiviivan vasemmalla puolella.",
   "roomplan.curveTitle": "Basso kuuntelijalla",
   "roomplan.notMeasured": "Laskettu, ei mitattu",
+  "roomplan.notReplace": "Vain suuntaa antava: laskelma ei korvaa mittausmikrofonilla tehtyä mittausta.",
   "roomplan.modelNote": "Olettaa tyhjän, suorakaiteen muotoisen huoneen: ei huonekaluja, avoimia ovia tai vinoja seiniä.",
   "roomplan.playing": "Toistetaan:",
   "roomplan.both": "Molemmat",

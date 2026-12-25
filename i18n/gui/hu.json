@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "A hallgató {cm} cm-rel balra van a középvonaltól.",
   "roomplan.curveTitle": "Mélyhang a hallgatónál",
   "roomplan.notMeasured": "Számított, nem mért",
+  "roomplan.notReplace": "Tájékoztató számítás: nem helyettesíti a mérőmikrofonos mérést.",
   "roomplan.modelNote": "Üres, téglalap alakú szobával számol: bútor, nyitott ajtó és ferde fal nincs benne.",
   "roomplan.playing": "Szól:",
   "roomplan.both": "Mindkettő",

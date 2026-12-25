@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "De luisteraar zit {cm} cm links van de middenlijn.",
   "roomplan.curveTitle": "Laag bij de luisteraar",
   "roomplan.notMeasured": "Berekend, niet gemeten",
+  "roomplan.notReplace": "Alleen ter indicatie: de berekening vervangt geen meting met een meetmicrofoon.",
   "roomplan.modelNote": "Gaat uit van een lege, rechthoekige ruimte: geen meubels, open deuren of schuine wanden.",
   "roomplan.playing": "Speelt:",
   "roomplan.both": "Beide",

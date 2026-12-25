@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "The listener is {cm} cm to the left of the centre line.",
   "roomplan.curveTitle": "Bass at the listener",
   "roomplan.notMeasured": "Calculated, not measured",
+  "roomplan.notReplace": "For guidance only: this does not replace a measurement with a measurement microphone.",
   "roomplan.modelNote": "Assumes an empty, rectangular room: no furniture, open doors or slanted walls.",
   "roomplan.playing": "Playing:",
   "roomplan.both": "Both",

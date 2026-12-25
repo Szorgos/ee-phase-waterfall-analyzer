@@ -91,6 +91,7 @@ describe("Panelhelyek", () => {
     expect(q("room-plan-num-width")).toBeNull();
     for (const id of ["room-panel-drawing", "room-panel-strip", "room-panel-side", "room-panel-list"]) expect(q(id), id).not.toBeNull();
     expect(text("room-panel-calculated")).toBe("Számított, nem mért");
+    expect(text("room-panel-not-replace")).toBe("Tájékoztató számítás: nem helyettesíti a mérőmikrofonos mérést.");
     click(q("room-panel-toggle"));
     expect(ids()).toEqual(before);
   });

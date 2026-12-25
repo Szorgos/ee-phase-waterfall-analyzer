@@ -11,8 +11,8 @@ related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
 
-**In short:** you draw your room, and the program calculates how the bass sounds where you sit. You do not need a
-microphone.
+**In short:** you draw your room, and the program calculates how the bass may sound where you sit. You do not need a
+microphone. **This is for guidance only: it does not replace a measurement with a measurement microphone.**
 
 ## What is it for?
 Low notes bounce off the walls, so they become stronger at some points of the room and weaker at others. On the plan you can

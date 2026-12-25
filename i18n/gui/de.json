@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Der Hörer sitzt {cm} cm links der Mittellinie.",
   "roomplan.curveTitle": "Bass beim Hörer",
   "roomplan.notMeasured": "Berechnet, nicht gemessen",
+  "roomplan.notReplace": "Nur zur Orientierung: Die Berechnung ersetzt keine Messung mit einem Messmikrofon.",
   "roomplan.modelNote": "Geht von einem leeren, rechteckigen Raum aus: ohne Möbel, offene Türen oder schräge Wände.",
   "roomplan.playing": "Aktiv:",
   "roomplan.both": "Beide",

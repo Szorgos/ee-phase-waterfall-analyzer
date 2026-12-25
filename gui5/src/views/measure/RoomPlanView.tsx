@@ -467,6 +467,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curv
             />
           </span>
         </div>
+        <p className="mt-0 mb-3 text-[12px] font-semibold text-ink" data-testid="room-plan-not-replace">{t("roomplan.notReplace")}</p>
         <MeasureChart
           testId="room-plan-chart"
           label={`${t("roomplan.curveTitle")} – ${t("roomplan.notMeasured")}`}

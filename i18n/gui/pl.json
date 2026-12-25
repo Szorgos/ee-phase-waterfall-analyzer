@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Słuchacz jest o {cm} cm na lewo od linii środkowej.",
   "roomplan.curveTitle": "Bas u słuchacza",
   "roomplan.notMeasured": "Obliczone, nie zmierzone",
+  "roomplan.notReplace": "Tylko orientacyjnie: obliczenia nie zastępują pomiaru mikrofonem pomiarowym.",
   "roomplan.modelNote": "Zakłada pusty, prostokątny pokój: bez mebli, otwartych drzwi ani skośnych ścian.",
   "roomplan.playing": "Gra:",
   "roomplan.both": "Oba",

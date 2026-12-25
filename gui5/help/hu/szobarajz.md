@@ -11,8 +11,8 @@ related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
 
-**Röviden:** megrajzolod a szobádat, és a program kiszámolja, hogyan szól a mély hang ott, ahol ülsz. Mikrofon nem kell
-hozzá.
+**Röviden:** megrajzolod a szobádat, és a program kiszámolja, hogyan szólhat a mély hang ott, ahol ülsz. Mikrofon nem kell
+hozzá. **Ez tájékoztató számítás: nem helyettesíti a mérőmikrofonos mérést.**
 
 ## Mire jó?
 A mély hang a falakról visszaverődik, és a szoba egyes pontjain erősebb, máshol gyengébb lesz. A rajzon elhúzhatod a

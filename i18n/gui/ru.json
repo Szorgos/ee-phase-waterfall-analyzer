@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Слушатель на {cm} cm левее осевой линии.",
   "roomplan.curveTitle": "Бас в месте слушателя",
   "roomplan.notMeasured": "Расчёт, не измерение",
+  "roomplan.notReplace": "Только для ориентира: расчёт не заменяет измерение измерительным микрофоном.",
   "roomplan.modelNote": "Предполагается пустая прямоугольная комната: без мебели, открытых дверей и наклонных стен.",
   "roomplan.playing": "Играет:",
   "roomplan.both": "Обе",

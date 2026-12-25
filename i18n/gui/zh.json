@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "聆听者位于中轴线左侧 {cm} cm。",
   "roomplan.curveTitle": "聆听位置处的低频",
   "roomplan.notMeasured": "计算值，非实测",
+  "roomplan.notReplace": "仅供参考：计算结果不能代替用测量麦克风进行的实测。",
   "roomplan.modelNote": "假设房间为空旷的矩形空间：不含家具、敞开的门或斜墙。",
   "roomplan.playing": "发声：",
   "roomplan.both": "双音箱",

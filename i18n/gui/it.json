@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "L'ascoltatore è {cm} cm a sinistra della linea centrale.",
   "roomplan.curveTitle": "Bassi all'ascoltatore",
   "roomplan.notMeasured": "Calcolato, non misurato",
+  "roomplan.notReplace": "Solo indicativo: il calcolo non sostituisce una misurazione con un microfono di misurazione.",
   "roomplan.modelNote": "Presuppone una stanza vuota e rettangolare: nessun mobile, porta aperta o parete inclinata.",
   "roomplan.playing": "In riproduzione:",
   "roomplan.both": "Entrambi",

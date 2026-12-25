@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Dinleyici orta çizginin {cm} cm solunda.",
   "roomplan.curveTitle": "Dinleyicide bas",
   "roomplan.notMeasured": "Hesaplandı, ölçülmedi",
+  "roomplan.notReplace": "Yalnızca bilgi amaçlıdır: hesaplama, ölçüm mikrofonuyla yapılan ölçümün yerini tutmaz.",
   "roomplan.modelNote": "Boş, dikdörtgen bir oda varsayar: mobilya, açık kapı veya eğimli duvar yoktur.",
   "roomplan.playing": "Çalan:",
   "roomplan.both": "Her ikisi",

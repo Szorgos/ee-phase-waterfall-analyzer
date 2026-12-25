@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "המאזין נמצא {cm} ס\"מ משמאל לקו המרכז.",
   "roomplan.curveTitle": "בס אצל המאזין",
   "roomplan.notMeasured": "מחושב, לא נמדד",
+  "roomplan.notReplace": "להתרשמות בלבד: החישוב אינו מחליף מדידה במיקרופון מדידה.",
   "roomplan.modelNote": "מניח חדר ריק ומלבני: ללא רהיטים, דלתות פתוחות או קירות משופעים.",
   "roomplan.playing": "מתנגן:",
   "roomplan.both": "שניהם",

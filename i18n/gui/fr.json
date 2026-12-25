@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "L'auditeur est à {cm} cm à gauche de la ligne médiane.",
   "roomplan.curveTitle": "Graves à la position d'écoute",
   "roomplan.notMeasured": "Calculé, non mesuré",
+  "roomplan.notReplace": "À titre indicatif : ce calcul ne remplace pas une mesure avec un microphone de mesure.",
   "roomplan.modelNote": "Suppose une pièce vide et rectangulaire : sans meubles, portes ouvertes ni murs inclinés.",
   "roomplan.playing": "En lecture :",
   "roomplan.both": "Les deux",

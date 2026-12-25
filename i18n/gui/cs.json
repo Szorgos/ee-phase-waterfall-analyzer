@@ -3638,6 +3638,7 @@
   "roomplan.symListenerLeft": "Posluchač je o {cm} cm vlevo od středové osy.",
   "roomplan.curveTitle": "Basy u posluchače",
   "roomplan.notMeasured": "Vypočteno, neměřeno",
+  "roomplan.notReplace": "Pouze orientační výpočet: nenahrazuje měření měřicím mikrofonem.",
   "roomplan.modelNote": "Počítá s prázdnou obdélníkovou místností: bez nábytku, otevřených dveří a šikmých stěn.",
   "roomplan.playing": "Hraje:",
   "roomplan.both": "Oba",

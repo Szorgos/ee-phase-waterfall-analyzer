@@ -246,6 +246,7 @@ export function RoomPanelSideCard({ layout, openings, plan, t }: { layout: RoomL
         <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.panelSide")}</h2>
         <span className="aq-rp-tag" data-testid="room-panel-calculated">{t("roomplan.notMeasured")}</span>
       </div>
+      <p className="mt-0 mb-2 text-[12px] font-semibold text-ink" data-testid="room-panel-not-replace">{t("roomplan.notReplace")}</p>
       <svg className="aq-rp-side" viewBox={`0 0 ${W} ${top + H * s + 24}`} direction="ltr" role="img" aria-label={t("roomplan.panelSideNote")} data-testid="room-panel-side">
         <rect className="aq-rp-room" x={A(0)} y={B(H)} width={D * s} height={H * s} />
         {openings.filter((o) => o.wall === "left" || o.wall === "right").map((o, i) => (
