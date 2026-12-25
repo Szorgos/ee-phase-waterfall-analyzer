@@ -2963,9 +2963,16 @@ private:
 
     /** IR-profil megnyitása: a tárban lévő IR lesz a konvolveré. @return false, ha nincs ilyen (vagy hibás). */
     bool selectLibraryIr(const std::string& id, int zone = 0) {
-        if (!isValidIrId(id) || !cb_.loadLibraryIr || !cb_.setIr) return false;
         IrData ir;
-        if (!decodeIrFile(cb_.loadLibraryIr(id), ir, kBridgeMaxIrFrames)) return false;
+        return readLibraryIr(id, ir) && useLibraryIr(id, std::move(ir), zone);
+    }
+
+    /** Az IR kiolvasása a tárból, alkalmazás nélkül. @return false, ha nincs ilyen (vagy hibás). */
+    bool readLibraryIr(const std::string& id, IrData& ir) {
+        return isValidIrId(id) && cb_.loadLibraryIr && cb_.setIr && decodeIrFile(cb_.loadLibraryIr(id), ir, kBridgeMaxIrFrames);
+    }
+
+    bool useLibraryIr(const std::string& id, IrData ir, int zone = 0) {
         std::cout << "[WS Bridge] IR-profil: " << ir.name << " (" << id << ")" << (zone > 0 ? " – " + std::to_string(zone + 1) + ". kimenet" : "") << "\n";
         if (zone > 0) {
             if (!cb_.setZoneIr) return false;
@@ -3610,6 +3617,10 @@ private:
             }
             return;
         }
+        if (type == "load_profile") {
+            handleLoadProfile(msg);
+            return;
+        }
         if (type == "ir_curve_get") {
             if (hasIrCurve() && cur_) requestIrCurve(cur_->serial);
             return;
@@ -4249,6 +4260,11 @@ public:
         if (cb_.getParams && cb_.setParams) {   // S10-M2: közös fázissimítás (set_phase_smooth, state.phase_smooth)
             if (hasCap) caps += ",";
             caps += "\"phase_smooth\"";
+            hasCap = true;
+        }
+        if (canLoadProfile()) {   // A9: teljes hanglánc a profilban ("chain" mező, load_profile -> profile_loaded)
+            if (hasCap) caps += ",";
+            caps += "\"profile_chain\"";
             hasCap = true;
         }
         if (hasIrCurve()) {   // K39: a betöltött szűrő görbéje kérhető (ir_curve_get -> ir_curve)
@@ -6094,35 +6110,88 @@ private:
         applyAutoProfile(c.profile, dev, c.via);
     }
 
+    bool canLoadProfile() const { return cb_.getPresets && cb_.setPresets && cb_.getParams && cb_.setParams; }
+
+    struct ProfileLoad {
+        const char* error = nullptr;   // nullptr: betöltve; "missing": nincs ilyen profil; "ir_missing": nincs meg a szűrője
+        bool chain = false;            // a teljes lánc is betöltődött
+        bool irMissing = false;        // betöltve, de a szűrő fájlja nélkül (csak needIr nélkül fordul elő)
+    };
+
     /**
-     * A profil betöltése a motorban (a felület nélkül): paraméterek, IR-profilnál az IR, a profil-dokumentum aktív
-     * neve; utána minden kliens megkapja az új állapotot ("sync", a profilokkal), és az auto_profile_switched értesítést.
-     * A felület az értesítésre már nem tölt be újra, ha nála is ez az aktív profil (a "sync" után így van).
+     * A profil betöltése a motorban, a fő láncra (a felület nélkül is): paraméterek egyetlen írással, IR-profilnál az IR, és a
+     * profil-dokumentum aktív neve. A klienseket a hívó értesíti.
+     * needIr: hiányzó szűrőnél semmi nem változik ("ir_missing"); különben a profil többi része betöltődik.
      */
-    bool applyAutoProfile(const std::string& name, const autoprofile::OutputDevice& dev, const std::string& via) {
-        if (!cb_.getPresets || !cb_.getParams || !cb_.setParams) return false;
+    ProfileLoad loadProfile(const std::string& name, bool needIr) {
+        ProfileLoad r;
+        r.error = "missing";
+        if (!cb_.getPresets || !cb_.getParams || !cb_.setParams) return r;
         const std::string doc = cb_.getPresets();
         json::Value root;
-        if (doc.empty() || !json::parse(doc, root) || root.type != json::Value::Type::Object) return false;
+        if (doc.empty() || !json::parse(doc, root) || root.type != json::Value::Type::Object) return r;
         const json::Value* presets = root.get("presets");
         const json::Value* entry = presets ? presets->get(name) : nullptr;
-        if (!entry || entry->type != json::Value::Type::Object) {
-            std::cout << "[AutoProfile] A hozzárendelt profil nem létezik: " << name << " (kimenet: " << dev.key << ")\n";
-            return false;
-        }
+        if (!entry || entry->type != json::Value::Type::Object) return r;
         ParamData p = cb_.getParams();
         const ParamData before = p;
         std::string irId;
-        if (!autoprofile::applyPreset(*entry, p, irId)) return false;
+        if (!autoprofile::applyProfile(*entry, p, irId, r.chain)) return r;
         p.set(kFlagInitialized, true);
         sanitizeParams(p);
+        IrData ir;
+        r.irMissing = !irId.empty() && !readLibraryIr(irId, ir);
+        if (r.irMissing && needIr) {
+            r.error = "ir_missing";
+            r.chain = false;
+            return r;
+        }
         if (std::memcmp(&p, &before, sizeof(ParamData)) != 0) cb_.setParams(p);
-        if (!irId.empty() && !selectLibraryIr(irId, 0))
-            std::cout << "[AutoProfile] Az IR-profil fájlja nem található: " << irId << "\n";
+        if (!irId.empty() && !r.irMissing) useLibraryIr(irId, std::move(ir));
         if (cb_.setPresets) {
             const std::string next = autoprofile::withActive(doc, name);
             if (!next.empty() && next.size() <= kBridgeMaxPresetBytes) cb_.setPresets(next);
         }
+        r.error = nullptr;
+        return r;
+    }
+
+    /**
+     * {"type":"load_profile","name":…} -> {"type":"profile_loaded","ok":…,"name":…,"chain":…[,"error":…]} a kérőnek; siker után
+     * előbb mindenki megkapja az új állapotot ("sync", a profilokkal). error: "missing", "measuring", "ir_missing"; hibánál
+     * semmi nem változik. Mindig a fő láncra hat, zóna szerkesztése közben is.
+     */
+    void handleLoadProfile(const json::Value& msg) {
+        const json::Value* n = msg.get("name");
+        const std::string name = n && n->type == json::Value::Type::String ? n->str : std::string();
+        ProfileLoad r;
+        if (measure_ && measure_->busy()) r.error = "measuring";
+        else if (name.empty() || !canLoadProfile()) r.error = "missing";
+        else r = loadProfile(name, true);
+        if (!r.error) {
+            std::cout << "[WS Bridge] Profil betöltve: " << name << (r.chain ? " (teljes lánc)" : " (hangszín)") << "\n";
+            broadcast(buildStateMessage("sync", true));
+        }
+        std::string s = "{\"type\":\"profile_loaded\",\"ok\":";
+        s += r.error ? "false" : "true";
+        s += ",\"name\":\"" + media::jsonEscape(name) + "\",\"chain\":";
+        s += r.chain ? "true" : "false";
+        if (r.error) s += std::string(",\"error\":\"") + r.error + "\"";
+        sendText(s + "}");
+    }
+
+    /**
+     * Automatikus váltás: a profil betöltése (loadProfile); utána minden kliens megkapja az új állapotot ("sync", a
+     * profilokkal), és az auto_profile_switched értesítést.
+     * A felület az értesítésre már nem tölt be újra, ha nála is ez az aktív profil (a "sync" után így van).
+     */
+    bool applyAutoProfile(const std::string& name, const autoprofile::OutputDevice& dev, const std::string& via) {
+        const ProfileLoad r = loadProfile(name, false);
+        if (r.error) {
+            std::cout << "[AutoProfile] A hozzárendelt profil nem létezik: " << name << " (kimenet: " << dev.key << ")\n";
+            return false;
+        }
+        if (r.irMissing) std::cout << "[AutoProfile] Az IR-profil fájlja nem található: " << name << "\n";
         std::cout << "[AutoProfile] Kimenetváltás (" << (dev.desc.empty() ? dev.key : dev.desc) << ", " << via
                   << ") -> profil betöltve: " << name << "\n";
         broadcast(buildStateMessage("sync", true));

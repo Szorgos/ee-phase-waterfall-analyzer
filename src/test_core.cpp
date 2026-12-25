@@ -7986,11 +7986,321 @@ static void testAutoProfileDuringMeasureK11() {
     { std::lock_guard<std::mutex> lk(mu); dev = { "dac_b", "DAC B", "" }; }
     const int p0 = polls.load();
     CHECK(waitUntil([&] { return polls.load() >= p0 + 2; }, 8000), "K11.4: a híd mérés közben észlelte a DAC B-t");
+    wsSendText(s, R"({"type":"load_profile","name":"B profil"})");
+    const std::string busy = wsWaitFor(s, "\"type\":\"profile_loaded\"", 3000);
+    CHECK(busy.find("\"ok\":false") != std::string::npos && busy.find("\"error\":\"measuring\"") != std::string::npos,
+          "A9: mérés közben a load_profile elutasítva (measuring)");
     { std::lock_guard<std::mutex> lk(mu); CHECK(cur.numBands == 0, "K11.4: mérés közben nem tölt be profilt"); }
     wsSendText(s, R"({"type":"stop_measurement"})");
     CHECK(waitUntil([&] { std::lock_guard<std::mutex> lk(mu); return cur.numBands == 1 && gate.live.numBands == 1; }, 8000),
           "K11.5: a mérés után a DAC B profilja szól");
     net::closeSocket(s);
+    bridge.stop();
+}
+
+// >>> A9: régi profilok mintája (a rögzítéséhez ez a rész a módosítás előtti fejlécekkel is lefordul)
+/** Olyan állapot, amiben minden modul be van kapcsolva, és minden beállítás eltér az alapértéktől. */
+static ParamData chainRichParams() {
+    ParamData p = transparentParams();
+    p.flags = kFlagInitialized | kFlagEq | kFlagCrossfeed | kFlagLimiter | kFlagBass | kFlagMagic | kFlagMono | kFlagAutogain |
+              kFlagOutStage | kFlagLoudness | kFlagStereoTools | kFlagPhaseSmooth | kFlagEqLinearBass;
+    p.preampDb = -4.5f; p.crossfeedPreset = 2; p.eqMode = 2; p.eqDecramp = 1;
+    p.numBands = 1; p.bands[0].freq = 432.0f; p.bands[0].gainDb = 3.0f;
+    p.crossfeedFcut = 650.0f; p.crossfeedFeedDb = 9.5f;
+    p.limMode = 4; p.limOversampling = 6; p.limDither = 3; p.limThresholdDb = -2.5f; p.limLookaheadMs = 7.5f; p.limAttackMs = 3.25f;
+    p.limReleaseMs = 11.5f; p.limGainBoost = 1; p.limStereoLink = 62.5f; p.limAlr = 1; p.limAlrAttackMs = 12.5f;
+    p.limAlrReleaseMs = 240.0f; p.limAlrKneeDb = -3.5f; p.limAlrKneeSmoothDb = -9.5f; p.limInputGainDb = 1.5f; p.limOutputGainDb = -0.75f;
+    p.bassAmountDb = 6.5f; p.bassHarmonics = 4.25f; p.bassScopeHz = 85.0f; p.bassFloorHz = 31.0f; p.bassBlend = -2.5f;
+    p.bassFloorActive = 1; p.bassListen = 1; p.bassInputGainDb = -1.25f; p.bassOutputGainDb = 0.5f;
+    p.convIrWidth = 130; p.convAutogain = 0; p.convDryDb = -20.5f; p.convWetDb = -1.5f; p.convInputGainDb = 2.25f; p.convOutputGainDb = -2.75f;
+    p.magicAmount = 120.0f; p.magicCompare = 1; p.magicCharacter = 2; p.magicContent = 3;
+    p.subsonicHz = 23; p.monoAmount = 75.0f; p.monoFreqHz = 140.0f; p.monoMode = 1; p.subsonicMode = 1;
+    p.eqCompare = 1; p.bassCompare = 1; p.monoCompare = 1; p.loudCompare = 1; p.stCompare = 1;
+    p.agcTargetLufs = -23.0f; p.agcMaxGainDb = 11.5f;
+    p.chDelayMs[0] = 1.25f; p.chDelayMs[1] = 3.5f; p.chGainDb[0] = -1.5f; p.chGainDb[1] = 2.5f; p.chInvert[1] = 1;
+    p.ditherMode = 2; p.ditherBits = 16;
+    p.loudVolumeDb = -14.5f; p.loudInputDb = 1.25f; p.loudOutputDb = -3.25f; p.loudStd = 4; p.loudMode = 2; p.loudHclip = 1;
+    p.loudHclipRangeDb = 9.5f; p.loudApprox = 3;
+    p.stInputGainDb = -0.5f; p.stOutputGainDb = 0.75f; p.stBalanceIn = 0.25f; p.stBalanceOut = -0.25f; p.stSoftclip = 1; p.stMutel = 1;
+    p.stMuter = 1; p.stPhasel = 1; p.stPhaser = 1; p.stMode = 5; p.stSlevDb = 2.5f; p.stSbal = 0.5f; p.stMlevDb = -1.5f; p.stMpan = -0.5f;
+    p.stStereoBase = 0.75f; p.stDelayMs = -4.5f; p.stScLevel = 12.5f; p.stStereoPhase = 45.0f; p.stDryDb = -30.5f; p.stWetDb = -2.5f;
+    p.liveCapMs = 80; p.playerEqRank = 14; p.qualityTier = 2;
+    p.psCount = 1; p.psF0Hz[0] = 77.0f; p.psQ[0] = 1.5f;
+    return p;
+}
+
+/** FNV-1a 64 a ParamData v18-as részének bájtjain (a későbbi változatok új mezői a végére kerülnek). */
+static uint64_t paramHashV18(const ParamData& p) {
+    constexpr size_t n = kParamSizeV17 + sizeof(int32_t) + 2 * 4 * sizeof(float);
+    const unsigned char* b = reinterpret_cast<const unsigned char*>(&p);
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+
+/** Lánc nélküli (régi) profilok, minden mai mezővel és néhány hibás alakkal. */
+static const char* const kOldProfiles[] = {
+    R"({"kind":"manual","bands":[{"type":1,"mode":0,"slope":0,"freq":100,"gain":-3,"q":1,"width":4}],"preamp":-3,"eqMode":0})",
+    R"({"kind":"autoeq","bands":[{"type":5,"freq":105,"gain":6.5,"q":0.7},{"type":"peaking","freq":3000,"gain":-2,"q":2}],"preamp":-6.5,"eqMode":"fir"})",
+    R"({"kind":"manual","eqSplit":true,"bands":[{"type":1,"freq":200,"gain":2,"q":1}],"bandsR":[{"type":1,"freq":250,"gain":-2,"q":1}],"preamp":-2,"eqMode":1,"delayLMs":0.5,"delayRMs":0,"eqLowBands":1})",
+    R"({"kind":"manual","bands":[],"preamp":0,"phase_smooth":{"enabled":true,"sections":[{"f0":55,"q":1.2},{"f0":900,"q":50}]}})",
+    R"({"kind":"ir","ir":{"id":"room1","name":"szoba.wav"},"bands":[],"preamp":0,"delayLMs":0,"delayRMs":0,"target":{"kind":"flat"}})",
+    R"({"bands":[{"type":99,"freq":1e30,"gain":"x","q":null}],"preamp":"-3","eqMode":7,"delayLMs":999})",
+    R"({"kind":"import"})",
+};
+// <<< A9
+
+/** A9 / L1: a "chain" mező (autoprofile::applyProfile) és a load_profile üzenet. */
+static void testProfileChainA9() {
+    std::printf("[A9] Teljes hanglánc a profilban: chain mező, load_profile -> profile_loaded\n");
+    const auto load = [](const std::string& js, ParamData start, bool* chain = nullptr, bool* ok = nullptr) {
+        json::Value v;
+        std::string irId;
+        bool applied = false;
+        const bool done = json::parse(js, v) && autoprofile::applyProfile(v, start, irId, applied);
+        sanitizeParams(start);
+        if (chain) *chain = applied;
+        if (ok) *ok = done;
+        return start;
+    };
+    const auto same = [](const ParamData& a, const ParamData& b) { return std::memcmp(&a, &b, sizeof(ParamData)) == 0; };
+    const ParamData rich = chainRichParams();
+
+    // 1. Régi profil: bájtra ugyanaz, mint a lánc bevezetése előtt (a 884d9341-es fejlécekkel rögzített minta)
+    {
+        static const uint64_t kWant[] = { 0x9de2dc24e76ce6eaull, 0x80df1d6b59bc1c14ull, 0xa76919b1ea4827c3ull, 0xc6e67413bfa66187ull,
+                                          0x22979f5ebd9d0c9dull, 0x2a867989fe92bb58ull, 0x187ee85cf7b66882ull };
+        static_assert(std::size(kWant) == std::size(kOldProfiles));
+        for (size_t i = 0; i < std::size(kOldProfiles); ++i) {
+            bool chain = true, ok = false;
+            const uint64_t got = paramHashV18(load(kOldProfiles[i], rich, &chain, &ok));
+            CHECK(ok && !chain && got == kWant[i], "régi profil %d.: a paraméterek bájtra azonosak a korábbi motoréval (%016llx)",
+                  static_cast<int>(i + 1), static_cast<unsigned long long>(got));
+        }
+    }
+
+    // 2. Oda-vissza: a chain a motor valódi state üzenetéből készül, a közös mezőkkel együtt; azokat a betöltő nem veheti át
+    const auto sectionText = [](const ParamData& from) {
+        BridgeCallbacks cb;
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.sampleRate = [] { return 48000.0; };
+        cb.getParams = [from] { return from; };
+        cb.setParams = [](const ParamData&) {};
+        WebSocketBridge bridge(28943);
+        json::Value st;
+        if (!bridge.start(cb)) return std::string();
+        const std::string text = bridge.buildStateMessage("full");
+        bridge.stop();
+        CHECK(text.find("\"profile_chain\"") == std::string::npos, "profil-tár nélküli motor: nincs profile_chain képesség");
+        if (!json::parse(text, st)) return std::string();
+        json::Value chain;
+        chain.type = json::Value::Type::Object;
+        json::Value one;
+        one.type = json::Value::Type::Number;
+        one.num = 1.0;
+        chain.obj["v"] = one;
+        for (const char* k : { "modules", "autogain", "limiter", "loudness", "crossfeed", "bass", "stereo", "monoBass", "magic",
+                               "convolver", "outstage" }) {
+            if (!st.get(k)) return std::string();
+            chain.obj[k] = *st.get(k);
+        }
+        if (const json::Value* cp = st.get("crossfeedPreset")) chain.obj["crossfeed"].obj["preset"] = *cp;
+        return autoprofile::toJsonText(chain);
+    };
+    const std::string richChain = sectionText(rich);
+    const std::string eqPart = R"({"kind":"manual","bands":[{"type":1,"freq":100,"gain":-3,"q":1}],"preamp":-3,"eqMode":0)";
+    {
+        ParamData start = transparentParams();   // a közös mezők itt mások, mint a láncot adó állapotban
+        start.limOversampling = 9; start.limDither = 1; start.loudMode = 6; start.eqDecramp = 3; start.ditherBits = 24;
+        start.liveCapMs = 40; start.playerEqRank = 12; start.qualityTier = 1;
+        bool chain = false;
+        const ParamData got = load(eqPart + ",\"chain\":" + richChain + "}", start, &chain);
+        const ParamData tone = load(eqPart + "}", start);
+        ParamData want = rich;
+        want.flags = tone.flags | kFlagCrossfeed | kFlagLimiter | kFlagBass | kFlagMagic | kFlagMono | kFlagAutogain | kFlagOutStage |
+                     kFlagLoudness | kFlagStereoTools;
+        want.preampDb = tone.preampDb; want.eqMode = tone.eqMode; want.eqDecramp = tone.eqDecramp;
+        want.numBands = tone.numBands; want.eqSplit = tone.eqSplit; want.numBandsR = tone.numBandsR;
+        std::memcpy(want.bands, tone.bands, sizeof(want.bands));
+        std::memcpy(want.bandsR, tone.bandsR, sizeof(want.bandsR));
+        want.limOversampling = tone.limOversampling; want.limDither = tone.limDither; want.loudMode = tone.loudMode;
+        want.monoMode = tone.monoMode; want.subsonicMode = tone.subsonicMode;
+        want.ditherMode = tone.ditherMode; want.ditherBits = tone.ditherBits;
+        want.eqCompare = want.convCompare = want.bassCompare = want.monoCompare = want.loudCompare = want.stCompare = want.magicCompare = 0;
+        want.bassListen = 0;
+        want.liveCapMs = tone.liveCapMs; want.playerEqRank = tone.playerEqRank; want.qualityTier = tone.qualityTier;
+        want.psCount = tone.psCount;
+        std::memcpy(want.psF0Hz, tone.psF0Hz, sizeof(want.psF0Hz));
+        std::memcpy(want.psQ, tone.psQ, sizeof(want.psQ));
+        CHECK(!richChain.empty() && chain && same(got, want),
+              "oda-vissza: minden modul és beállítás átjön; a fokozat, a dither, az A/B, a listen, az EQ és a többi közös mező nem");
+    }
+
+    // 3. Kikapcsolás: a film lánca után a zeneprofil az Autogaint és a Limitert is kikapcsolja; negatív preampnál is
+    {
+        const ParamData got = load(eqPart + R"(,"chain":{"v":1,"modules":{"autogain":0,"limiter":0,"bass":false,"mono":0,"loudness":0,"stereo":0,"magic":0,"crossfeed":0,"eq":0,"convolver":1}}})", rich);
+        CHECK((got.flags & (kFlagAutogain | kFlagLimiter | kFlagBass | kFlagMono | kFlagLoudness | kFlagStereoTools | kFlagMagic | kFlagCrossfeed)) == 0 &&
+                  got.preampDb == -3.0f, "minden modul kikapcsol, a Limiter -3 dB preampnál is a mentett (ki) állásban marad");
+        CHECK(got.bassCompare == 0 && got.monoCompare == 0 && got.loudCompare == 0 && got.stCompare == 0 && got.magicCompare == 0,
+              "a kikapcsolt modulok A/B-je is kikapcsol");
+        CHECK(got.has(kFlagEq) && !got.has(kFlagConvolver), "az EQ és a Konvolver kapcsolóját a profil fajtája dönti el, nem a chain");
+        CHECK(got.agcTargetLufs == rich.agcTargetLufs && got.limThresholdDb == rich.limThresholdDb && got.has(kFlagOutStage),
+              "hiányzó részobjektum és kapcsoló: a mostani érték marad");
+    }
+
+    // 4. Dither: közös, a kimeneti fokozat kapcsolóján fut
+    {
+        const std::string off = eqPart + R"(,"chain":{"v":1,"modules":{"outstage":0},"outstage":{"delayL":2,"gainL":-6,"invertL":1}}})";
+        const ParamData kept = load(off, rich);
+        CHECK(kept.has(kFlagOutStage) && kept.ditherMode == 2 && kept.ditherBits == 16 && kept.chDelayMs[0] == 0.0f && kept.chGainDb[0] == 0.0f &&
+                  kept.chGainDb[1] == 0.0f && kept.chInvert[0] == 0 && kept.chInvert[1] == 0,
+              "szóló dither: a fokozat bekapcsolva marad, semleges csatornákkal");
+        ParamData noDither = rich;
+        noDither.ditherMode = 0;
+        const ParamData gone = load(off, noDither);
+        CHECK(!gone.has(kFlagOutStage) && gone.chDelayMs[0] == 2.0f && gone.chGainDb[0] == -6.0f, "dither nélkül: a fokozat kikapcsol, az értékek megmaradnak");
+    }
+
+    // 5. Minden érték a határolón megy át: túl nagy / kicsi szám minden mezőben
+    {
+        json::Value c;
+        CHECK(json::parse(richChain, c), "a chain értelmezhető");
+        for (const double big : { 1e300, -1e300, 5e9, -5e9 }) {
+            json::Value x = c;
+            for (auto& sec : x.obj) {
+                if (sec.first == "modules") continue;
+                for (auto& f : sec.second.obj) f.second.num = big;
+            }
+            bool chain = false;
+            const ParamData got = load(eqPart + ",\"chain\":" + autoprofile::toJsonText(x) + "}", rich, &chain);
+            ParamData again = got;
+            sanitizeParams(again);
+            const bool up = big > 0;
+            CHECK(chain && same(got, again) && got.limThresholdDb == (up ? 0.0f : -48.0f) && got.agcMaxGainDb == (up ? 12.0f : 0.5f) &&
+                      got.limOutputGainDb == (up ? 36.0f : -36.0f) && got.bassAmountDb == (up ? 36.0f : -100.0f) && got.stMode == (up ? 6 : 0) &&
+                      got.convIrWidth == (up ? 200 : 0) && got.subsonicHz == (up ? 60 : 0) && got.chGainDb[0] == (up ? 6.0f : -24.0f) &&
+                      got.chDelayMs[1] == (up ? 50.0f : 0.0f) && got.magicCharacter == (up ? 3 : 0) && got.loudStd == (up ? 4 : 0),
+                  "%g minden mezőben: a határra vágva", big);
+        }
+    }
+
+    // 6. Hibás típus és ismeretlen változat
+    {
+        const ParamData tone = load(eqPart + "}", rich);
+        bool chain = false;
+        const ParamData bad = load(eqPart + R"(,"chain":{"v":1,"modules":{"limiter":"0","autogain":null,"bass":[]},"limiter":{"threshold":"-40","mode":{},"attack":nan,"release":inf,"boost":"0"},"autogain":7,"loudness":"x","monoBass":{"subsonicHz":"0"},"ismeretlen":{"a":1}}})", rich, &chain);
+        CHECK(chain && same(bad, tone), "hibás típus (szöveg, null, tömb, nem véges szám): minden érték marad, a hangszín betöltődik");
+        for (const char* v : { R"({"v":2,"modules":{"limiter":0}})", R"({"modules":{"limiter":0}})", R"({"v":"1","modules":{"limiter":0}})",
+                               R"({"v":1.5,"modules":{"limiter":0}})", "[]", "true", "null" }) {
+            chain = true;
+            const ParamData got = load(eqPart + ",\"chain\":" + v + "}", rich, &chain);
+            CHECK(!chain && same(got, tone), "chain = %s: csak a hangszín töltődik be", v);
+        }
+        const ParamData half = load(eqPart + R"(,"chain":{"v":1,"monoBass":{"subsonicHz":22.6}}})", rich);
+        CHECK(half.subsonicHz == 23 && load(eqPart + R"(,"chain":{"v":1,"monoBass":{"subsonicHz":0.4}}})", rich).subsonicHz == 10 &&
+                  load(eqPart + R"(,"chain":{"v":1,"monoBass":{"subsonicHz":0}}})", rich).subsonicHz == 0,
+              "mélyvágás: kerekítés és alsó határ, mint a set_mono üzenetnél; csak a 0 kapcsol ki");
+    }
+
+    // 7. Valódi híd: két kliens, load_profile, válasz és sorrend, hibák, hiányzó szűrő, automatikus váltás
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    int writes = 0, irs = 0;
+    IrData ir;
+    ir.name = "szoba"; ir.sampleRate = 48000; ir.left.assign(64, 0.0f); ir.left[0] = 1.0f;
+    const std::string irFile = encodeIrFile(ir);
+    const std::string film = eqPart + ",\"chain\":" + richChain + "}";
+    std::string presets = "{\"version\":1,\"active\":\"\",\"presets\":{\"Film \\\"ő\\\"\":" + film + ",\"Zene\":" + eqPart +
+                          R"(,"chain":{"v":1,"modules":{"autogain":0,"limiter":0}}},"Régi":)" + eqPart +
+                          R"(},"Szűrő":{"kind":"ir","ir":{"id":"aabbccdd00112233"},"bands":[],"chain":{"v":1,"modules":{"limiter":1}}},)" +
+                          R"("Hiányzó szűrő":{"kind":"ir","ir":{"id":"ffffffffffffffff"},"bands":[],"chain":{"v":1,"modules":{"limiter":1}}}}})";
+    autoprofile::OutputDevice dev{ "dac_a", "DAC A", "" };
+    std::atomic<int> polls{ 0 };
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; ++writes; };
+    cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presets; };
+    cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+    cb.loadLibraryIr = [&](const std::string& id) { return id == "aabbccdd00112233" ? irFile : std::string(); };
+    cb.setIr = [&](IrData) { std::lock_guard<std::mutex> lk(mu); ++irs; };
+    cb.loadAutoProfile = [] { return std::string(R"({"enabled":true,"mappings":{},"devices":{"dac_b":"Film \"ő\""}})"); };
+    cb.saveAutoProfile = [](const std::string&) { return true; };
+    cb.currentOutputDevice = [&] { std::lock_guard<std::mutex> lk(mu); ++polls; return dev; };
+    const auto snap = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    const auto count = [&](const int& n) { std::lock_guard<std::mutex> lk(mu); return n; };
+    const auto active = [&] {
+        std::lock_guard<std::mutex> lk(mu);
+        json::Value v;
+        return json::parse(presets, v) && v.get("active") ? v.get("active")->stringOr("") : std::string("?");
+    };
+    WebSocketBridge bridge(28943);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul");
+    if (!started) return;
+    net::socket_t a = wsConnectLive(28943, "/", nullptr, 3000), b = wsConnectLive(28943, "/", nullptr, 3000);
+    CHECK(a != net::kInvalidSocket && b != net::kInvalidSocket, "két helyi kliens csatlakozik");
+    if (a == net::kInvalidSocket || b == net::kInvalidSocket) { bridge.stop(); return; }
+    CHECK(bridge.buildStateMessage("full").find("\"profile_chain\"") != std::string::npos, "state.caps: profile_chain");
+    const std::string kReply = "\"type\":\"profile_loaded\"";
+    const auto ask = [&](const char* msg, std::vector<std::string>* seen = nullptr) {
+        wsSendText(a, msg);
+        return wsWaitFor(a, kReply, 3000, seen);
+    };
+
+    std::vector<std::string> seen;
+    const std::string r1 = ask(R"({"type":"load_profile","name":"Film \"ő\""})", &seen);
+    bool syncFirst = false;
+    for (const auto& m : seen) syncFirst = syncFirst || (m.find("\"reason\":\"sync\"") != std::string::npos && m.find("\"active\":\"Film \\\"ő\\\"\"") != std::string::npos &&
+                                                         m.find("\"autogain\":{\"target\":-23.0,\"maxGain\":11.5}") != std::string::npos);
+    CHECK(r1 == R"({"type":"profile_loaded","ok":true,"name":"Film \"ő\"","chain":true})", "Film: ok, chain (%s)", r1.c_str());
+    CHECK(syncFirst, "a kérő előbb a sync állapotot kapja (aktív név, a lánc értékei), utána a választ");
+    seen.clear();
+    wsWaitFor(b, "\"reason\":\"sync\"", 3000, &seen);
+    bool otherGotReply = false;
+    for (const auto& m : seen) otherGotReply = otherGotReply || m.find(kReply) != std::string::npos;
+    CHECK(!seen.empty() && seen.back().find("\"reason\":\"sync\"") != std::string::npos && !otherGotReply, "a másik kliens is megkapja a sync állapotot, a választ nem");
+    CHECK(count(writes) == 1 && active() == "Film \"ő\"" && snap().has(kFlagAutogain) && snap().has(kFlagLimiter) && snap().limThresholdDb == -2.5f,
+          "a hangszín és a lánc egyetlen setParams írással lépett életbe");
+
+    const std::string r2 = ask(R"({"type":"load_profile","name":"Zene"})");
+    CHECK(r2.find("\"ok\":true") != std::string::npos && !snap().has(kFlagAutogain) && !snap().has(kFlagLimiter) && snap().has(kFlagBass) && active() == "Zene",
+          "Zene: az Autogain és a Limiter kikapcsol, a chain-ből hiányzó Bass marad");
+
+    // Hibák: semmi nem változik
+    const ParamData still = snap();
+    const int w0 = count(writes);
+    const std::string rMissing = ask(R"({"type":"load_profile","name":"Nincs ilyen"})");
+    const std::string rEmpty = ask(R"({"type":"load_profile"})");
+    const std::string rType = ask(R"({"type":"load_profile","name":5})");
+    const std::string rIr = ask(R"({"type":"load_profile","name":"Hiányzó szűrő"})");
+    CHECK(rMissing == R"({"type":"profile_loaded","ok":false,"name":"Nincs ilyen","chain":false,"error":"missing"})" &&
+              rEmpty.find("\"error\":\"missing\"") != std::string::npos && rType.find("\"error\":\"missing\"") != std::string::npos,
+          "ismeretlen, hiányzó és nem szöveges név: missing");
+    CHECK(rIr.find("\"ok\":false") != std::string::npos && rIr.find("\"chain\":false") != std::string::npos && rIr.find("\"error\":\"ir_missing\"") != std::string::npos,
+          "hiányzó szűrőfájl: ir_missing");
+    CHECK(count(writes) == w0 && same(snap(), still) && active() == "Zene" && count(irs) == 0, "hibánál a paraméterek, a szűrő és az aktív profil sem változik");
+
+    const std::string rOkIr = ask(R"({"type":"load_profile","name":"Szűrő"})");
+    CHECK(rOkIr.find("\"ok\":true") != std::string::npos && rOkIr.find("\"chain\":true") != std::string::npos && count(irs) == 1 &&
+              snap().has(kFlagConvolver) && !snap().has(kFlagEq) && snap().has(kFlagLimiter), "szűrőprofil lánccal: a szűrő, a Konvolver és a Limiter is");
+    const std::string rOld = ask(R"({"type":"load_profile","name":"Régi"})");
+    CHECK(rOld.find("\"ok\":true") != std::string::npos && rOld.find("\"chain\":false") != std::string::npos && snap().has(kFlagLimiter) && !snap().has(kFlagAutogain),
+          "régi profil: chain false, a modulok maradnak");
+
+    // Automatikus váltás ugyanezen az úton: a lánc is jön
+    const auto waitUntil = [](const std::function<bool()>& f, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return f();
+    };
+    CHECK(waitUntil([&] { return polls.load() >= 1; }, 8000), "a híd észlelte a kiinduló kimenetet");
+    { std::lock_guard<std::mutex> lk(mu); dev = { "dac_b", "DAC B", "" }; }
+    CHECK(waitUntil([&] { return snap().has(kFlagAutogain) && active() == "Film \"ő\""; }, 8000) && snap().agcTargetLufs == -23.0f,
+          "kimenetváltáskor a hozzárendelt profil lánca is betöltődik");
+    net::closeSocket(a);
+    net::closeSocket(b);
     bridge.stop();
 }
 
@@ -8456,6 +8766,13 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az S10-M2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core a9": csak a teljes hanglánc a profilban (chain, load_profile)
+    if (argc > 1 && std::string(argv[1]) == "a9") {
+        testProfileChainA9();
+        testAutoProfileDuringMeasureK11();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az A9 teszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core l4": csak a Basszus-összhang L4 hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "l4") {
         testBridgeMeasureSumL4();
@@ -8557,6 +8874,7 @@ int main(int argc, char** argv) {
     testAutoProfileDuringMeasureK11();
     testAutoProfileConvolverOff();
     testAutoProfilePhaseSmoothM2b();
+    testProfileChainA9();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif

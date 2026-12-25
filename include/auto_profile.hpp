@@ -10,7 +10,9 @@
  *  - a profil kiválasztása: az eszközre szóló bejegyzés erősebb a kategóriánál (előbb az azonosító, utána a leírás –
  *    Windowson a BT-végpont azonosítója újrapárosításkor megváltozhat, a név marad);
  *  - a profil (presets.json bejegyzés) alkalmazása a ParamData-ra a gui5 selectPreset() szabályai szerint
- *    (sávok, csatornánkénti sávok, preamp, EQ-mód, csatornánkénti késleltetés, IR-profilnál a Konvolver).
+ *    (sávok, csatornánkénti sávok, preamp, EQ-mód, csatornánkénti késleltetés, IR-profilnál a Konvolver);
+ *  - a profil elhagyható "chain" mezője: a teljes hanglánc (applyChain). Ugyanez az út szolgálja ki a load_profile
+ *    üzenetet is.
  */
 #include <algorithm>
 #include <cctype>
@@ -436,6 +438,195 @@ inline bool applyPreset(const json::Value& preset, ParamData& p, std::string& ir
     p.set(kFlagConvolver, false);
     p.convCompare = 0;
     if (!eqOn) p.eqCompare = 0;
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Teljes hanglánc a profilban ("chain" mező, 1-es változat)
+// ---------------------------------------------------------------------------------------------------------------
+
+constexpr double kChainVersion = 1.0;   // a "chain.v" egyetlen ismert értéke
+
+/**
+ * A chain egy részobjektumának olvasója. Csak véges szám (kapcsolónál logikai érték is) számít; hiányzó vagy hibás típusú
+ * mezőnél a mostani érték marad. A túl nagy szám itt egy int32-ben és floatban is ábrázolható határra áll, a tényleges
+ * tartományt a hívó sanitizeParams-a vágja.
+ */
+struct ChainSection {
+    const json::Value* sec = nullptr;
+
+    ChainSection(const json::Value& chain, const char* key) : sec(chain.get(key)) {
+        if (sec && sec->type != json::Value::Type::Object) sec = nullptr;
+    }
+    const json::Value* number(const char* key) const {
+        const json::Value* v = sec ? sec->get(key) : nullptr;
+        return v && v->type == json::Value::Type::Number && std::isfinite(v->num) ? v : nullptr;
+    }
+    void real(const char* key, float& out) const {
+        if (const json::Value* v = number(key)) out = static_cast<float>(std::clamp(v->num, -1e6, 1e6));
+    }
+    void integer(const char* key, int32_t& out) const {
+        if (const json::Value* v = number(key)) out = static_cast<int32_t>(std::clamp(v->num, -1e6, 1e6));
+    }
+    /** -1: hiányzik vagy hibás; 0 / 1: a kapcsoló állása. */
+    int state(const char* key) const {
+        const json::Value* v = sec ? sec->get(key) : nullptr;
+        if (v && v->type == json::Value::Type::Bool) return v->b ? 1 : 0;
+        v = number(key);
+        return v ? (v->num != 0.0 ? 1 : 0) : -1;
+    }
+    void toggle(const char* key, int32_t& out) const {
+        if (const int s = state(key); s >= 0) out = s;
+    }
+};
+
+/**
+ * A profil "chain" mezője: a modulok kapcsolói és hangzásbeállításai, a state üzenet mezőneveivel. A hívó utána
+ * sanitizeParams-ot futtat. before: a profil betöltése ELŐTTI paraméterek (a dither miatt).
+ *
+ * Szándékosan nem olvassa (közös marad): az EQ és a Konvolver kapcsolója (a profil fajtája dönti el), a hangminőségi fokozat
+ * mezői (decramp, limiter "oversampling", loudness "mode", monoBass "mode" / "subMode"), a dither (limiter és outstage), az A/B
+ * állása és a bass "listen".
+ * false: nincs chain, nem objektum, vagy ismeretlen a változata (semmi nem változik).
+ */
+inline bool applyChain(const json::Value& preset, const ParamData& before, ParamData& p) {
+    const json::Value* chain = preset.get("chain");
+    if (!chain || chain->type != json::Value::Type::Object) return false;
+    const json::Value* ver = chain->get("v");
+    if (!ver || ver->type != json::Value::Type::Number || ver->num != kChainVersion) return false;
+
+    const ChainSection autogain(*chain, "autogain");
+    autogain.real("target", p.agcTargetLufs);
+    autogain.real("maxGain", p.agcMaxGainDb);
+
+    const ChainSection lim(*chain, "limiter");
+    lim.integer("mode", p.limMode);
+    lim.real("threshold", p.limThresholdDb);
+    lim.real("lookahead", p.limLookaheadMs);
+    lim.real("attack", p.limAttackMs);
+    lim.real("release", p.limReleaseMs);
+    lim.toggle("boost", p.limGainBoost);
+    lim.real("stereoLink", p.limStereoLink);
+    lim.toggle("alr", p.limAlr);
+    lim.real("alrAttack", p.limAlrAttackMs);
+    lim.real("alrRelease", p.limAlrReleaseMs);
+    lim.real("alrKnee", p.limAlrKneeDb);
+    lim.real("alrKneeSmooth", p.limAlrKneeSmoothDb);
+    lim.real("inputGain", p.limInputGainDb);
+    lim.real("outputGain", p.limOutputGainDb);
+
+    const ChainSection loud(*chain, "loudness");
+    loud.real("volume", p.loudVolumeDb);
+    loud.real("inputGain", p.loudInputDb);
+    loud.real("outputGain", p.loudOutputDb);
+    loud.integer("std", p.loudStd);
+    loud.toggle("hclip", p.loudHclip);
+    loud.real("hclipRange", p.loudHclipRangeDb);
+    loud.integer("approx", p.loudApprox);
+
+    const ChainSection cross(*chain, "crossfeed");
+    cross.real("fcut", p.crossfeedFcut);
+    cross.real("feed", p.crossfeedFeedDb);
+    cross.integer("preset", p.crossfeedPreset);
+
+    const ChainSection bass(*chain, "bass");
+    bass.real("amount", p.bassAmountDb);
+    bass.real("harmonics", p.bassHarmonics);
+    bass.real("scope", p.bassScopeHz);
+    bass.real("floor", p.bassFloorHz);
+    bass.real("blend", p.bassBlend);
+    bass.toggle("floorActive", p.bassFloorActive);
+    bass.real("inputGain", p.bassInputGainDb);
+    bass.real("outputGain", p.bassOutputGainDb);
+
+    const ChainSection st(*chain, "stereo");
+    st.real("inputGain", p.stInputGainDb);
+    st.real("outputGain", p.stOutputGainDb);
+    st.real("balanceIn", p.stBalanceIn);
+    st.real("balanceOut", p.stBalanceOut);
+    st.toggle("softclip", p.stSoftclip);
+    st.toggle("mutel", p.stMutel);
+    st.toggle("muter", p.stMuter);
+    st.toggle("phasel", p.stPhasel);
+    st.toggle("phaser", p.stPhaser);
+    st.integer("mode", p.stMode);
+    st.real("slev", p.stSlevDb);
+    st.real("sbal", p.stSbal);
+    st.real("mlev", p.stMlevDb);
+    st.real("mpan", p.stMpan);
+    st.real("stereoBase", p.stStereoBase);
+    st.real("delay", p.stDelayMs);
+    st.real("scLevel", p.stScLevel);
+    st.real("stereoPhase", p.stStereoPhase);
+    st.real("dry", p.stDryDb);
+    st.real("wet", p.stWetDb);
+
+    const ChainSection mono(*chain, "monoBass");
+    if (const json::Value* hz = mono.number("subsonicHz"))   // mint a set_mono: csak a 0 és a negatív érték kapcsol ki
+        p.subsonicHz = hz->num > 0.0 ? static_cast<int32_t>(std::clamp(std::round(hz->num), static_cast<double>(kSubsonicMinHz),
+                                                                       static_cast<double>(kSubsonicMaxHz)))
+                                     : 0;
+    mono.real("amount", p.monoAmount);
+    mono.real("freqHz", p.monoFreqHz);
+
+    const ChainSection magic(*chain, "magic");
+    magic.real("amount", p.magicAmount);
+    magic.integer("character", p.magicCharacter);
+    magic.integer("content", p.magicContent);
+
+    const ChainSection conv(*chain, "convolver");
+    conv.integer("irWidth", p.convIrWidth);
+    conv.toggle("autogain", p.convAutogain);
+    conv.real("dry", p.convDryDb);
+    conv.real("wet", p.convWetDb);
+    conv.real("inputGain", p.convInputGainDb);
+    conv.real("outputGain", p.convOutputGainDb);
+
+    const ChainSection os(*chain, "outstage");
+    os.real("delayL", p.chDelayMs[0]);
+    os.real("delayR", p.chDelayMs[1]);
+    os.real("gainL", p.chGainDb[0]);
+    os.real("gainR", p.chGainDb[1]);
+    os.toggle("invertL", p.chInvert[0]);
+    os.toggle("invertR", p.chInvert[1]);
+
+    // A kikapcsolt modul A/B-je is kikapcsol (mint a set_module_* üzenetnél; a Magic Touché ott a felület dolga)
+    const ChainSection mods(*chain, "modules");
+    const auto module = [&](const char* key, uint32_t flag, int32_t* compare) {
+        const int on = mods.state(key);
+        if (on < 0) return;
+        p.set(flag, on == 1);
+        if (on == 0 && compare) *compare = 0;
+    };
+    module("autogain", kFlagAutogain, nullptr);
+    module("limiter", kFlagLimiter, nullptr);
+    module("loudness", kFlagLoudness, &p.loudCompare);
+    module("crossfeed", kFlagCrossfeed, nullptr);
+    module("bass", kFlagBass, &p.bassCompare);
+    module("stereo", kFlagStereoTools, &p.stCompare);
+    module("mono", kFlagMono, &p.monoCompare);
+    module("magic", kFlagMagic, &p.magicCompare);
+    module("outstage", kFlagOutStage, nullptr);
+
+    // A dither közös beállítás, de a kimeneti fokozat kapcsolóján fut: ha eddig szólt, a profil nem kapcsolhatja ki. A fokozat
+    // ilyenkor bekapcsolva marad, semleges csatornákkal.
+    if (mods.state("outstage") == 0 && before.has(kFlagOutStage) && before.ditherMode != 0) {
+        p.set(kFlagOutStage, true);
+        for (int c = 0; c < 2; ++c) {
+            p.chDelayMs[c] = 0.0f;
+            p.chGainDb[c] = 0.0f;
+            p.chInvert[c] = 0;
+        }
+    }
+    return true;
+}
+
+/** A teljes profil: a hangszín (applyPreset), és ha van érvényes "chain", a lánc is. chainApplied: az utóbbi megtörtént-e. */
+inline bool applyProfile(const json::Value& preset, ParamData& p, std::string& irId, bool& chainApplied) {
+    chainApplied = false;
+    const ParamData before = p;
+    if (!applyPreset(preset, p, irId)) return false;
+    chainApplied = applyChain(preset, before, p);
     return true;
 }
 
