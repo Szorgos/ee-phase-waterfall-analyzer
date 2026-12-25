@@ -23,11 +23,11 @@ export function planGeometry({ width, depth }: Pick<RoomSize, "width" | "depth">
 /** Egy rajzegység mérete (px) a megadott keretben: a rajz középen, arányosan fér bele. */
 export const viewScale = (w: number, h: number) => Math.min(w / VIEW_W, h / VIEW_H) || 1;
 
-const STEP_M = 0.05;
-const FINE_STEP_M = 0.01;
+export const STEP_M = 0.05;
+export const FINE_STEP_M = 0.01;
 
 const PLACES = ["left", "right", "listener"] as const;
-const ARROWS: Record<string, [number, number]> = {
+export const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
   ArrowUp: [0, -1],
@@ -128,7 +128,7 @@ export function placeLabelSpots(layout: RoomLayout, names: Record<RoomPlace, str
 }
 
 /** A fal ép szakaszai (m), a nyílások nélkül. */
-function solidParts(length: number, openings: readonly RoomOpening[]): Array<[number, number]> {
+export function solidParts(length: number, openings: readonly RoomOpening[]): Array<[number, number]> {
   const parts: Array<[number, number]> = [];
   let at = 0;
   for (const o of [...openings].sort((a, b) => a.start - b.start)) {
@@ -348,7 +348,7 @@ export function RoomPlanDrawing({
                   tabIndex={0}
                   aria-label={t(part === "start" ? "roomplan.openingStartAria" : "roomplan.openingEndAria", info)}
                   className={`group outline-none ${side ? "cursor-ns-resize" : "cursor-ew-resize"}`}
-                  data-testid={`room-plan-opening-${i}-${part}`}
+                  data-testid={`room-plan-opening-${i}-${part}-handle`}
                   {...handlers(onOpeningDown(i, part), onOpeningKey(i, part))}
                 >
                   <circle cx={hx} cy={hy} r={11} fill="transparent" strokeWidth={2} className="group-focus-visible:stroke-(--focus)" />

@@ -400,6 +400,39 @@ const DEFAULT_ERR_REP: ErrorReportState = {
 // F1: saját set_audio_opts után az audio_opts visszaigazolásakor kérjük le a friss state-et (quality.tier).
 let pendingAudioOptsSync = false;
 
+/**
+ * T1: a motor minden `set_audio_opts` kérésre a teljes beállításcsomagot küldi vissza, a kérések sorrendjében. Gyors
+ * egymás utáni módosításnál egy korábbi kérés válasza a frissebb helyi értéket a régire írná, és a következő módosítás
+ * (ami a teljes csomagot küldi) ezt a régit küldené a motornak: a kattintás elveszne. Ezért a saját kérésre várva a
+ * módosított mezők a helyi értéket tartják, amíg a rájuk vonatkozó válasz meg nem jött; az már a motor szava.
+ */
+const AUDIO_OPTS_REPLY_MAX_MS = 5000;
+let audioOptsSent = 0;
+let audioOptsAnswered = 0;
+const audioOptsWaiting = new Map<string, { request: number; at: number }>();
+
+function audioOptsRequestSent(keys: string[]): void {
+  audioOptsSent += 1;
+  for (const key of keys) audioOptsWaiting.set(key, { request: audioOptsSent, at: Date.now() });
+}
+
+/** Egy `audio_opts` válasz mezői, a még megválaszolatlan saját módosítások nélkül. */
+function settleAudioOpts(opts: AudioOptsData): AudioOptsData {
+  if (audioOptsAnswered < audioOptsSent) audioOptsAnswered += 1;
+  const out: Record<string, unknown> = { ...opts };
+  for (const [key, w] of audioOptsWaiting) {
+    if (w.request <= audioOptsAnswered || Date.now() - w.at > AUDIO_OPTS_REPLY_MAX_MS) audioOptsWaiting.delete(key);
+    else delete out[key];
+  }
+  return out as AudioOptsData;
+}
+
+/** Megszakadt kapcsolat vagy elutasított kérés: nem jön több válasz, a következő `audio_opts` egésze érvényes. */
+export function forgetAudioOptsRequests(): void {
+  audioOptsWaiting.clear();
+  audioOptsAnswered = audioOptsSent;
+}
+
 export const useSystemStore = create<SystemState>((set, get) => ({
   audioOpts: {
     buffer: 0,
@@ -570,8 +603,9 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
     if (msg.type === "audio_opts") {
       const m = msg as AudioOptsMessage;
+      const opts = m.opts ? settleAudioOpts(m.opts) : null;
       set((prev) => ({
-        audioOpts: m.opts ? { ...prev.audioOpts, ...m.opts } : prev.audioOpts,
+        audioOpts: opts ? { ...prev.audioOpts, ...opts } : prev.audioOpts,
         audioCaps: m.caps ? { ...prev.audioCaps, ...m.caps } : prev.audioCaps,
         netRecvState: m.netRecvState !== undefined ? m.netRecvState : prev.netRecvState,
         upnpState: m.upnpState !== undefined ? m.upnpState : prev.upnpState,
@@ -778,6 +812,11 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         return;
       }
       if (m.error === "remote") {
+        // Az elutasított módosítás helyett a motor tényleges beállítása látsszon
+        if (audioOptsWaiting.size > 0) {
+          forgetAudioOptsRequests();
+          sendEngineMessage({ type: "get_audio_opts" });
+        }
         if (get().laPending) {
           set({ laPending: false, laError: { code: "remote", at: Date.now() } });
         }
@@ -793,7 +832,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     const affinity = Boolean(prev.lastStatus?.loadAdvisor?.affinity);
     const payload = buildAudioOptsPayload(nextOpts, prev.audioCaps, affinity);
     pendingAudioOptsSync = true;
-    sendEngineMessage({ type: "set_audio_opts", opts: payload });
+    if (sendEngineMessage({ type: "set_audio_opts", opts: payload }) !== false) audioOptsRequestSent(Object.keys(patch));
   },
 
   applyUpsamplePreset: (presetId) => {
@@ -814,10 +853,8 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     set((prev) => ({
       audioOpts: { ...prev.audioOpts, errorReports: enabled, errorReportsAsked: true },
     }));
-    sendEngineMessage({
-      type: "set_audio_opts",
-      opts: { errorReports: enabled, errorReportsAsked: true },
-    });
+    const opts = { errorReports: enabled, errorReportsAsked: true };
+    if (sendEngineMessage({ type: "set_audio_opts", opts }) !== false) audioOptsRequestSent(Object.keys(opts));
   },
 
   dismissDualInstall: () => set({ dualInstallDismissed: true }),

@@ -53,7 +53,7 @@ describe("Támogatás a felső sáv „…” menüjében (K2, A terv); a menüb
         </>
       );
     });
-    // A terven nincs szív a sávban: a pont a „…” menüben van (a sávban nem marad külön gomb)
+    // a menüpont csak a nyitott menüben van
     expect(container.querySelector('[data-testid="btn-open-support"]')).toBeNull();
     await click(container.querySelector('[data-testid="btn-top-more"]')!);
     const menu = document.querySelector('[data-testid="top-more-menu"]')!;
@@ -76,6 +76,32 @@ describe("Támogatás a felső sáv „…” menüjében (K2, A terv); a menüb
 
     expect(useSystemStore.getState().activeModal).toBe("support");
     expect(document.querySelector('[data-testid="dialog-support"]')).not.toBeNull();
+  });
+
+  it("A8: a sávban is ott van a szív és a rövid felirat; motor nélkül is él, és ugyanazt az ablakot nyitja", async () => {
+    act(() => {
+      root.render(
+        <>
+          <TopRightControls />
+          <SupportDialog />
+        </>
+      );
+    });
+    const btn = container.querySelector('[data-testid="btn-top-support"]') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.getAttribute("aria-label")).toBe("Támogatás");
+    expect(btn.getAttribute("title")).toContain("Az Aqulify ingyenes");
+    expect(btn.querySelector(".aq-support-base svg")).not.toBeNull();
+    expect(btn.querySelector(".aq-support-base .aq-support-label")!.textContent).toBe("Támogatás");
+    await click(btn);
+    expect(useSystemStore.getState().activeModal).toBe("support");
+    expect(document.querySelector('[data-testid="dialog-support"]')).not.toBeNull();
+
+    // keskeny fokozatokban csak a szív marad
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/shell/inspektor/shell.css"), "utf8");
+    for (const tier of [1, 2, 3, 4, 5]) {
+      expect(css).toMatch(new RegExp(`\\[data-topbar-tier="${tier}"\\] \\.e2-top-support \\.aq-support-label[^}]*display: none`));
+    }
   });
 
   it("C lépés (2026-12-21): nyugalomban nincs animáció, csak rámutatáskor/fókusznál mozdul; csökkentett mozgásnál akkor sem", async () => {

@@ -277,8 +277,8 @@ describe("Szobarajz: három kártya, a működés a régi", () => {
     for (const c of cards) expect(c.querySelector(".aq-card")).toBeNull();
     expect(plan.querySelector(".aq-roomplan-curve")!.contains(q("meas-plan-note"))).toBe(true);
     expect(plan.querySelector(".aq-roomplan-set")!.contains(q("room-plan-num-width"))).toBe(true);
-    // a tervből kimaradt elemek nincsenek benne
-    expect(plan.textContent).not.toMatch(/Panel|Ferde tető|Szomszéd szoba/);
+    // a tervből kimaradt elemek nincsenek benne; a „Panelhelyek” kapcsolót a tulajdonos 2026-12-25-én jóváhagyta
+    expect(plan.textContent!.replace("Panelhelyek", "")).not.toMatch(/Panel|Ferde tető|Szomszéd szoba/);
   });
 });
 

@@ -7,7 +7,7 @@ import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
-import { useSystemStore } from "@/store/systemStore";
+import { forgetAudioOptsRequests, useSystemStore } from "@/store/systemStore";
 import { restoreRoomAppliedIfChainMatches, startRoomAppliedPersistence } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
@@ -108,6 +108,7 @@ export function startEngineSession(): () => void {
       // A cél a motoré: kapcsolat nélkül nem tudjuk, ezért nem is mutatjuk.
       if (phase !== "connected") {
         convolverDisconnected();
+        forgetAudioOptsRequests();
         useDetailedStore.getState().onDisconnected();
         useStreamerStore.getState().reset();
         usePlayerStore.getState().markAlbumsStale();

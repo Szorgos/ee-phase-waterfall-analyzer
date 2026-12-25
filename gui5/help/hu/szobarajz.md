@@ -5,7 +5,7 @@ lang: hu
 group: meres
 order: 7.5
 platforms: [linux, pi, windows, macos]
-keywords: [szobarajz, alaprajz, hangfalak helye, sarok, nyílás, átjáró, szimmetria]
+keywords: [szobarajz, alaprajz, hangfalak helye, sarok, nyílás, átjáró, szimmetria, panel, hangelnyelő, visszaverődés]
 phrases: [hova tegyem a hangfalakat, sarokba tett hangfal, nyitott átjáró a falon, hová üljek a szobában, szoba méretei]
 related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
@@ -38,6 +38,20 @@ A rajzon is tolhatod. Legfeljebb két nyílás adható meg.
 A program úgy számol, mintha a nyíláson a hang kimenne, és nem jönne vissza. Ha csak az egyik oldalfalon van nyílás, a két
 hangfal mélyhangja eltérhet; ezt a [Nem szimmetrikus](ui:roomplan.symOff) felirat alatt olvashatod.
 
+## Hova kerülhetne panel?
+A rajz fölött kapcsold be a [Panelhelyek](ui:roomplan.panels) kapcsolót. A program kiszámolja, a falak, a mennyezet és a
+padló melyik pontjáról verődhet vissza először a hang a két hangfalból oda, ahol ülsz. Ezeken a helyeken segíthet a legtöbbet
+egy hangelnyelő panel, a padlón egy szőnyeg.
+
+- **Szín és sorszám.** A sáv színe azt mutatja, mennyire erős lehet a visszavert hang: erős, közepes vagy gyenge. A jobb oldali
+  lista erősség szerint rendezi a helyeket.
+- **A panel.** A rajz alatt kiválaszthatod az anyagát, a vastagságát és a légrést a fal előtt. A görbe azt mutatja, melyik
+  hangból mennyit nyelhet el. A vastagabb panel és a légrés mélyebb hangokra is hathat.
+- **Húzás.** A fotelt és a hangfalakat itt is húzhatod, és minden azonnal követi.
+- **Vissza a méretekhez.** A szoba méretei, a nyílások és a mélyhang-görbe a kapcsoló kikapcsolása után ismét látszanak.
+
+Ez is számítás, nem mérés. A bútort, a függönyt és a hangfal irányát nem ismeri. Az anyagoknál jellemző értékkel számol, nem egy
+adott termék adatával, és kb. 120 Hz alatt az elnyelés csak becslés. A legmélyebb hangokon inkább sarokcsapda segíthet.
 ## Ha már mértél is
 A számított görbére rákerül a mért görbe. A szintjét a program a számítotthoz igazítja, ezért az alakjukat vesd össze, ne a
 magasságukat. A telefonos mérés nem kerül rá, mert a telefon a mély hangokat levághatja.

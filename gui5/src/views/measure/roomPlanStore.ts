@@ -7,6 +7,7 @@ import {
   type RoomPoint,
   type RoomSize,
 } from "@/dsp/roomModes";
+import type { AbsorberMaterial } from "@/dsp/porousAbsorber";
 import { FIELD_F_MAX, FIELD_F_MIN } from "@/dsp/roomField";
 import { MAX_OPENINGS, OPENING_MIN, wallLength, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
 
@@ -14,6 +15,36 @@ import { MAX_OPENINGS, OPENING_MIN, wallLength, type RoomOpening, type RoomWall 
 export type RoomPlanMap = "off" | "level" | "wave";
 
 export const ROOM_PLAN_STORAGE_KEY = "aqulify_room_plan";
+
+/** A panel adatai a „Panelhelyek” sávján; a választás megmarad (külön kulcson, a rajz mentése nem változik). */
+export const ROOM_PANEL_STORAGE_KEY = "aqulify_room_panel";
+export const PANEL_MATERIALS: readonly AbsorberMaterial[] = ["rockwool", "glasswool", "foam"];
+export const PANEL_THICKNESS_CM = [5, 10, 15] as const;
+export const PANEL_GAP_CM = [0, 5, 10] as const;
+
+export interface RoomPanelSpec {
+  material: AbsorberMaterial;
+  thicknessCm: (typeof PANEL_THICKNESS_CM)[number];
+  gapCm: (typeof PANEL_GAP_CM)[number];
+}
+
+export const DEFAULT_ROOM_PANEL: RoomPanelSpec = { material: "rockwool", thicknessCm: 10, gapCm: 0 };
+
+/** A tárolt panel; a hibás vagy ismeretlen mező az alapértéket kapja. */
+export function readRoomPanel(): RoomPanelSpec {
+  const d = DEFAULT_ROOM_PANEL;
+  try {
+    const o: unknown = JSON.parse(localStorage.getItem(ROOM_PANEL_STORAGE_KEY) ?? "null");
+    if (!isObj(o)) return d;
+    return {
+      material: PANEL_MATERIALS.find((m) => m === o.material) ?? d.material,
+      thicknessCm: PANEL_THICKNESS_CM.find((v) => v === o.thicknessCm) ?? d.thicknessCm,
+      gapCm: PANEL_GAP_CM.find((v) => v === o.gapCm) ?? d.gapCm,
+    };
+  } catch {
+    return d;
+  }
+}
 
 /** Melyik hangfal szól a számított görbén. */
 export type RoomPlanChannel = "left" | "right" | "both";
@@ -157,6 +188,11 @@ interface RoomPlanState extends RoomPlan {
   /** A térkép és a hangja (Hz) nem mentődik: induláskor mindig ki van kapcsolva. */
   map: RoomPlanMap;
   mapFreq: number;
+  /** Panelhelyek a rajzon. Nem mentődik, alapból ki van kapcsolva; a térképpel egyszerre csak az egyik látszik. */
+  panels: boolean;
+  panel: RoomPanelSpec;
+  setPanels: (on: boolean) => void;
+  setPanel: (patch: Partial<RoomPanelSpec>) => void;
   setMap: (map: RoomPlanMap) => void;
   /** A térkép sávjára szorítva, fél hertzre kerekítve. */
   setMapFreq: (freq: number) => void;
@@ -202,7 +238,19 @@ export const useRoomPlanStore = create<RoomPlanState>((set, get) => {
     dragging: false,
     map: "off",
     mapFreq: 60,
-    setMap: (map) => set({ map }),
+    panels: false,
+    panel: readRoomPanel(),
+    setPanels: (panels) => set(panels ? { panels, map: "off" } : { panels }),
+    setPanel: (patch) => {
+      const panel = { ...get().panel, ...patch };
+      set({ panel });
+      try {
+        localStorage.setItem(ROOM_PANEL_STORAGE_KEY, JSON.stringify(panel));
+      } catch {
+        // Figyelmen kívül hagyható (privát ablak, tiltott tár)
+      }
+    },
+    setMap: (map) => set(map === "off" ? { map } : { map, panels: false }),
     setMapFreq: (f) => set({ mapFreq: Math.round(Math.min(Math.max(f, FIELD_F_MIN), FIELD_F_MAX) * 2) / 2 }),
     setSize: (field, value) => update({ room: { ...get().room, [field]: value } }),
     movePlace: (place, to) => {

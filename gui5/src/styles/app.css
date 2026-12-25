@@ -1819,7 +1819,9 @@ textarea.aq-text-input {
  * 2. Külön bal / jobb szerkesztésnél a sorban a csatornaválasztó is ott van. 1300 px alatt ezért a „További
  *    beállítások” gombról elmarad a „: Külön B / J” toldat (a csatornaválasztó ugyanezt mutatja), a Preamp
  *    forrásának címkéje (Kézi, Auto…) és a „dB” egység pedig csak a mező buboréksúgójában és a képernyőolvasónak
- *    van meg. Kikapcsolt Equalizerrel („EQ: KI (Bypass)”) 1038 px-en ez sem elég: ott a menük a második sorba kerülnek. */
+ *    van meg.
+ * 3. A kettő együtt (1080 px alatt, külön bal / jobb): kikapcsolt Equalizerrel („EQ: KI (Bypass)”) 1038 px-en ez sem
+ *    volt elég (20 px hiányzott), ezért ott a „Sávok” gomb ikonja is elmarad, és a térközök kisebbek. */
 .aq-eq-header {
   container-type: inline-size;
   container-name: eqhdr;
@@ -1890,6 +1892,20 @@ textarea.aq-text-input {
   gap: 4px;
   margin-inline-start: auto;
   min-width: 0;
+}
+
+@container eqhdr (max-width: 1079px) {
+  .aq-eq-header[data-split] .aq-eq-header-main {
+    gap: 4px;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-menus {
+    gap: 2px;
+  }
+
+  .aq-eq-header[data-split] .aq-eq-header-menus > .aq-eq-tool > svg {
+    display: none;
+  }
 }
 
 .aq-eq-menu-btn {
@@ -3564,6 +3580,12 @@ button.aq-res-step-btn:disabled {
   align-items: center;
   gap: 8px;
   margin-inline-start: auto;
+}
+
+.aq-conv-stage-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .aq-conv-stage-note {

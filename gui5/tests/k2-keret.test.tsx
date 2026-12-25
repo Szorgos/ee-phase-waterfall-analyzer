@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 describe("K2 – fejléc az A terv szerint", () => {
-  it("a jobb oldal sorrendje: gépválasztó, gép hozzáadása, „Élő · ráta”, nyelv, téma, Súgó, „…”", () => {
+  it("a jobb oldal sorrendje: gépválasztó, gép hozzáadása, „Élő · ráta”, Támogatás, nyelv, téma, Súgó, „…”", () => {
     act(() => root.render(<TopRightControls />));
     const inner = container.querySelector(".e2-topright-inner")!;
     expect(ids(inner)).toEqual([
@@ -97,12 +97,13 @@ describe("K2 – fejléc az A terv szerint", () => {
       "btn-add-target",
       "engine-status",
       "engine-status-text",
+      "btn-top-support",
       "top-lang-select",
       "btn-theme-toggle",
       "btn-open-help",
       "btn-top-more",
     ]);
-    // a régi külön szív és a Súgó menüpontja nincs a sávban; a díszítő ikonok (rádió, wifi) kimaradtak
+    // a „…” menü Támogatás pontja csak a menüben van; a díszítő ikonok (rádió, wifi) kimaradtak
     expect(q("btn-open-support")).toBeNull();
     expect(inner.querySelectorAll(":scope > svg")).toHaveLength(0);
 

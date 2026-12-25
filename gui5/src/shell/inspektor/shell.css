@@ -182,6 +182,15 @@
   color: var(--ink);
 }
 
+/* Támogatás: a sáv ikonos gombjaival egy magas, a felirat a szív mellett */
+.e2-topbar .e2-top-support {
+  height: 32px;
+  padding-inline: 9px;
+  flex-shrink: 0;
+  border-radius: var(--r-ctl);
+  color: var(--ink-muted);
+}
+
 /* Motorjelvény: állapotpont és „Élő · ráta” egy pirulában */
 .e2-engine-badge {
   position: relative;
@@ -333,6 +342,25 @@
   padding-inline: 7px;
   min-width: 30px;
   justify-content: center;
+}
+
+/* A Támogatás keskeny ablakban csak a szív (a gomb neve az aria-labelben, a leírása a buboréksúgóban van) */
+.e2-topbar[data-topbar-tier="1"] .e2-top-support,
+.e2-topbar[data-topbar-tier="2"] .e2-top-support,
+.e2-topbar[data-topbar-tier="3"] .e2-top-support,
+.e2-topbar[data-topbar-tier="4"] .e2-top-support,
+.e2-topbar[data-topbar-tier="5"] .e2-top-support {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+.e2-topbar[data-topbar-tier="1"] .e2-top-support .aq-support-label,
+.e2-topbar[data-topbar-tier="2"] .e2-top-support .aq-support-label,
+.e2-topbar[data-topbar-tier="3"] .e2-top-support .aq-support-label,
+.e2-topbar[data-topbar-tier="4"] .e2-top-support .aq-support-label,
+.e2-topbar[data-topbar-tier="5"] .e2-top-support .aq-support-label {
+  display: none;
 }
 
 /* Képernyőolvasónak elérhető marad, 0 px vizuális szélességgel (sr-only) */

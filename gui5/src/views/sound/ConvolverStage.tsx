@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { ZoomIn, ZoomOut } from "lucide-react";
+import { useChartPrefs } from "@/components/chart/chartPrefs";
+import { ChartRangeButton } from "@/components/chart/ChartRangeButton";
+import { CONV_CHART_ID, convZoom } from "@/dsp/convolverView";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -21,6 +25,12 @@ export function ConvolverStage() {
   const [tab, setTab] = useState<StageTab>("curve");
   const [info, setInfo] = useState<FilterStageInfo | null>(null);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  const setZoom = useChartPrefs((s) => s.setZoom);
+  const stage = info?.stage;
+  const zoomBy = (factor: number) => {
+    if (stage) setZoom(CONV_CHART_ID, convZoom(useChartPrefs.getState().zoom[CONV_CHART_ID], stage.view, "x", 0.5, factor));
+  };
 
   // A teendő mondata: mi hiányzik ahhoz, hogy a cél, a mérés és a várható eredmény is látsszon
   const hint: { key: string; action?: "measure" } | null =
@@ -46,6 +56,50 @@ export function ConvolverStage() {
         <span className="aq-conv-stage-tools">
           {/* A célsáv választója ugyanaz a gomb, mint az Equalizer fejlécében */}
           {tab === "curve" && <EqTargetPopover />}
+          {/* A nézet: magától a görbékhez igazodik; kézi nagyítás, eltolás vagy beírt határ után az „Igazítás” állítja vissza */}
+          {tab === "curve" && stage && (
+            <span className="aq-conv-stage-view">
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-icon-btn"
+                onClick={() => zoomBy(1 / 1.5)}
+                aria-label={t("zoom.out")}
+                title={t("zoom.out")}
+                data-testid="btn-conv-zoom-out"
+              >
+                <ZoomOut size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-icon-btn"
+                onClick={() => zoomBy(1.5)}
+                aria-label={t("zoom.in")}
+                title={t("zoom.in")}
+                data-testid="btn-conv-zoom-in"
+              >
+                <ZoomIn size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-fit-btn"
+                onClick={() => setZoom(CONV_CHART_ID, null)}
+                disabled={!stage.view.zoomed}
+                data-attn={stage.outOfView ? "true" : undefined}
+                title={t(stage.outOfView ? "zoom.fitAttnTitle" : "cv.stage.fitTitle")}
+                data-testid="btn-conv-fit"
+              >
+                {t("cv.stage.fit")}
+              </button>
+              <ChartRangeButton
+                chartId={CONV_CHART_ID}
+                axes={stage.axes}
+                xTitle={t("chart.axis.freq")}
+                yTitle={t("chart.axis.level")}
+                className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
+                t={t}
+              />
+            </span>
+          )}
           <span className="aq-seg" role="group" aria-label={t("cv.stage.tabsLabel")} data-testid="conv-stage-tabs">
             <button
               type="button"

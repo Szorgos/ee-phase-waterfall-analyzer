@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Download } from "lucide-react";
+import { niceTicks, tickLabel } from "@/components/chart/chartModel";
+import { useChartPrefs } from "@/components/chart/chartPrefs";
+import { type Range } from "@/components/chart/chartRange";
+import { freqTicksForView } from "@/components/chart/chartZoom";
 import { drawExpectedExcursion, drawTargetBands } from "@/components/charts/TargetBandLayer";
+import { CONV_CHART_ID, convPan, convStageView, convZoom, type ConvStageView } from "@/dsp/convolverView";
 import {
   bandHasGain,
   compileBands,
@@ -65,6 +70,8 @@ export interface FilterStageInfo {
   expectedWithFilter: boolean;
   /** A szűrő most nem szól (kikapcsolt Convolver vagy „Eredeti” állás): a görbéje és a várható görbe halvány. */
   dimmed: boolean;
+  /** A grafikon tengelyei és látható tartománya (a „Tartomány” ablakhoz és a nagyító gombokhoz). */
+  stage: ConvStageView;
 }
 
 export function EqSpectrumCanvas({
@@ -87,6 +94,7 @@ export function EqSpectrumCanvas({
   const dragRef = useRef<
     | { kind: "node"; idx: number }
     | { kind: "pan"; startX: number; startY: number; origCenterU: number; origDbCenter: number }
+    | { kind: "filterPan"; startX: number; startY: number; x: Range; y: Range; movedX: boolean; movedY: boolean }
     | null
   >(null);
   const specRef = useRef<SpectrumMessage | null>(getLastSpectrum());
@@ -159,7 +167,6 @@ export function EqSpectrumCanvas({
     [isFilter, irMeta, irCurve, filterSide]
   );
   const filterDimmed = isFilter && (!convOn || convCompare);
-  const filterViewRef = useRef({ range: 12, center: 0 });
   const filterDrawRef = useRef({ isFilter, stageFilter, filterDimmed });
   filterDrawRef.current = { isFilter, stageFilter, filterDimmed };
   const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
@@ -222,6 +229,20 @@ export function EqSpectrumCanvas({
     eqOn,
     sampleRate,
   ]);
+  // A7: a szűrő változat nézete a látható görbékhez igazodik, amíg a felhasználó nem állít sajátot (`chartPrefs.zoom`)
+  const convSaved = useChartPrefs((s) => s.zoom[CONV_CHART_ID]);
+  const convStage = useMemo(
+    () =>
+      isFilter
+        ? convStageView(
+            { filter: stageFilter, overlay: targetOverlay, freqRange: eqFreqRange, nyquist: sampleRate / 2 },
+            convSaved
+          )
+        : null,
+    [isFilter, stageFilter, targetOverlay, eqFreqRange, sampleRate, convSaved]
+  );
+  const convStageRef = useRef(convStage);
+  convStageRef.current = convStage;
   const targetOverlayRef = useRef<EqTargetOverlayResult>(targetOverlay);
   targetOverlayRef.current = targetOverlay;
   const onFilterInfoRef = useRef(onFilterInfo);
@@ -229,15 +250,16 @@ export function EqSpectrumCanvas({
   const hasStageFilter = stageFilter !== null;
   const overlayKind = targetOverlay.activeBand?.kind ?? null;
   useEffect(() => {
-    if (!isFilter) return;
+    if (!isFilter || !convStage) return;
     onFilterInfoRef.current?.({
       hasFilter: hasStageFilter,
       mode: targetOverlay.mode,
       targetKind: overlayKind,
       expectedWithFilter: targetOverlay.mode === "expected" && targetOverlay.expectedSource === "filter",
       dimmed: filterDimmed,
+      stage: convStage,
     });
-  }, [isFilter, hasStageFilter, targetOverlay.mode, targetOverlay.expectedSource, overlayKind, filterDimmed]);
+  }, [isFilter, convStage, hasStageFilter, targetOverlay.mode, targetOverlay.expectedSource, overlayKind, filterDimmed]);
 
   // Tartományon kívüli sávok szélső jelölői (J2: 20 Hz–20 kHz nézetben vagy nagyítva se tűnjön el sáv)
   const edgeBands = useMemo(() => {
@@ -259,6 +281,22 @@ export function EqSpectrumCanvas({
   // Koordináta-átváltók a mindenkori állapotból
   const getAxisBounds = () => {
     const s = useDspStore.getState();
+    const cv = convStageRef.current?.view;
+    if (cv?.x) {
+      // A7: a Convolver nézete saját (nem írja át az EQ-ét), tiszta logaritmikus tengelyen
+      const axis = makeFreqAxis("1-24k");
+      const uMin = axis.toU(cv.x[0]);
+      const uMax = axis.toU(cv.x[1]);
+      return {
+        axis,
+        uMin,
+        uMax,
+        visSpan: uMax - uMin,
+        centerU: (uMin + uMax) / 2,
+        dbRange: ((cv.y[1] - cv.y[0]) / 2) * 0.9,
+        dbCenter: (cv.y[0] + cv.y[1]) / 2,
+      };
+    }
     const axis = makeFreqAxis(s.eqFreqRange);
     const { uMin, uMax, visSpan, centerU } = visibleUBounds(s.eqZoomX, s.eqPanCenterU);
     return {
@@ -267,9 +305,8 @@ export function EqSpectrumCanvas({
       uMax,
       visSpan,
       centerU,
-      // P11: a szűrő változat függőleges nézete saját, mindig a kirajzolt görbékhez igazodik (az EQ nézetét nem írja át)
-      dbRange: isFilter ? filterViewRef.current.range : s.eqDbRange,
-      dbCenter: isFilter ? filterViewRef.current.center : s.eqDbCenter,
+      dbRange: s.eqDbRange,
+      dbCenter: s.eqDbCenter,
     };
   };
 
@@ -389,7 +426,14 @@ export function EqSpectrumCanvas({
     const dbStep = dbRange <= 3 ? 1 : dbRange <= 6 ? 2 : dbRange <= 18 ? 6 : 12;
     const minDbTick = Math.ceil((dbCenter - dbRange / 0.9) / dbStep) * dbStep;
     const maxDbTick = Math.floor((dbCenter + dbRange / 0.9) / dbStep) * dbStep;
-    for (let d = minDbTick; d <= maxDbTick; d += dbStep) {
+    const dbTicks: Array<{ d: number; label: string }> = [];
+    if (fd.isFilter) {
+      const { ticks, step } = niceTicks(dbCenter - dbRange / 0.9, dbCenter + dbRange / 0.9, plotH < 220 ? 5 : 8);
+      for (const d of ticks) dbTicks.push({ d, label: `${d > 0 ? "+" : ""}${tickLabel(d, step)}` });
+    } else {
+      for (let d = minDbTick; d <= maxDbTick; d += dbStep) dbTicks.push({ d, label: `${d > 0 ? "+" : ""}${d}` });
+    }
+    for (const { d, label } of dbTicks) {
       const y = Math.round(dbToY(d)) + 0.5;
       if (y < padT - 2 || y > padT + plotH + 2) continue;
       ctx.strokeStyle = d === 0 ? gridStrong : gridColor;
@@ -402,7 +446,7 @@ export function EqSpectrumCanvas({
       ctx.globalAlpha = 1;
       ctx.fillStyle = inkSubtle;
       ctx.textAlign = "right";
-      ctx.fillText(`${d > 0 ? "+" : ""}${d}`, padL - 6, y + 3.5);
+      ctx.fillText(label, padL - 6, y + 3.5);
     }
 
     // Mellékrács (évtizedenként 1–9, felirat nélkül; 5 px alatti sűrűsödés kiszűrve)
@@ -425,7 +469,15 @@ export function EqSpectrumCanvas({
 
     // Főrács + ütközésmentes feliratok (pl. 20k és 24k kis vásznon nem csúszik össze)
     const placedLabels: Array<{ l: number; r: number }> = [];
-    for (const f of axis.majorTicks) {
+    // Erősen nagyított Convolver-nézetben az 1-2-5 sor kevés vonalat adna: a mérési grafikonok osztása lép be
+    const fLo = axis.toF(uMin);
+    const fHi = axis.toF(uMax);
+    const majorSeen = axis.majorTicks.filter((f) => f >= fLo && f <= fHi).length;
+    const majorTicks =
+      fd.isFilter && majorSeen < 4
+        ? freqTicksForView(fLo, fHi, true)
+        : axis.majorTicks.map((f) => ({ value: f, label: formatFreqTick(f) }));
+    for (const { value: f, label } of majorTicks) {
       const xr = freqToX(f);
       const x = Math.round(xr) + 0.5;
       if (x < padL - 1 || x > padL + plotW + 1) continue;
@@ -437,7 +489,6 @@ export function EqSpectrumCanvas({
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      const label = formatFreqTick(f);
       const tw = ctx.measureText(label).width;
       const tx = clamp(xr, padL + tw / 2, padL + plotW - tw / 2);
       const l = tx - tw / 2 - 4;
@@ -887,23 +938,8 @@ export function EqSpectrumCanvas({
         if (ovExt.hi > drawnHi) drawnHi = ovExt.hi;
       }
     }
-    if (fd.isFilter) {
-      // A szűrő változat a saját nézetét igazítja (a 0 dB vonal mindig látszik); a kirajzolt terjedelem a nézettől
-      // nem függ, ezért egy lépésben beáll
-      if (Number.isFinite(drawnLo) && Number.isFinite(drawnHi)) {
-        const target = fitDbView(Math.min(drawnLo, 0), Math.max(drawnHi, 0));
-        if (Math.abs(target.range - dbRange) > 0.05 || Math.abs(target.center - dbCenter) > 0.05) {
-          filterViewRef.current = target;
-          if (autoFitRafRef.current === null) {
-            autoFitRafRef.current = window.requestAnimationFrame(() => {
-              autoFitRafRef.current = null;
-              requestPaint();
-            });
-          }
-        }
-      }
-      return;
-    }
+    // A Convolver nézetét a `convStageView` már a rajzolás előtt a görbékhez igazította
+    if (fd.isFilter) return;
     if (!st.eqDraggingBand && Number.isFinite(drawnLo) && Number.isFinite(drawnHi)) {
       const outOfView = isCurveOutOfView(drawnLo, drawnHi, dbRange, dbCenter);
       if (outOfView && st.eqAutoFit) {
@@ -1008,6 +1044,7 @@ export function EqSpectrumCanvas({
     targetOverlay,
     stageFilter,
     filterDimmed,
+    convStage,
   ]);
 
   const toCanvasCoords = (clientX: number, clientY: number) => {
@@ -1091,6 +1128,14 @@ export function EqSpectrumCanvas({
     canvas.focus({ preventScroll: true });
     const c = toCanvasCoords(e.clientX, e.clientY);
 
+    const cv = convStageRef.current?.view;
+    if (isFilter) {
+      if (!cv?.x) return;
+      dragRef.current = { kind: "filterPan", startX: e.clientX, startY: e.clientY, x: cv.x, y: cv.y, movedX: false, movedY: false };
+      canvas.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
     if (e.button === 2) {
       const st = useDspStore.getState();
       dragRef.current = {
@@ -1160,6 +1205,18 @@ export function EqSpectrumCanvas({
 
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
+    if (drag.kind === "filterPan") {
+      const cv = convStageRef.current?.view;
+      if (!cv) return;
+      // Egy tengely csak akkor válik kézivé, ha a húzás abban az irányban tényleg elindult
+      drag.movedX ||= Math.abs(dx) > 4;
+      drag.movedY ||= Math.abs(dy) > 4;
+      let next = useChartPrefs.getState().zoom[CONV_CHART_ID];
+      if (drag.movedX) next = convPan(next, cv, "x", -dx / c.plotW, drag.x);
+      if (drag.movedY) next = convPan(next, cv, "y", dy / c.plotH, drag.y);
+      if (next && (drag.movedX || drag.movedY)) useChartPrefs.getState().setZoom(CONV_CHART_ID, next);
+      return;
+    }
     const { visSpan, dbRange } = getAxisBounds();
     const dU = -(dx / c.plotW) * visSpan;
     const dDb = (dy / (c.plotH * 0.45)) * dbRange;
@@ -1206,6 +1263,27 @@ export function EqSpectrumCanvas({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const dir = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) > 0 ? 1 : -1;
     const st = useDspStore.getState();
+
+    const cv = convStageRef.current?.view;
+    if (isFilter) {
+      // Ugyanazok a görgős mozdulatok, mint az Equalizernél, a Convolver saját nézetén
+      if (!cv || !(e.ctrlKey || e.shiftKey || e.altKey)) return;
+      e.preventDefault();
+      const prefs = useChartPrefs.getState();
+      const saved = prefs.zoom[CONV_CHART_ID];
+      const c = toCanvasCoords(e.clientX, e.clientY);
+      const factor = dir > 0 ? 1 / 1.2 : 1.2;
+      const next =
+        e.ctrlKey && e.shiftKey
+          ? convZoom(saved, cv, "y", 1 - (c.y - c.padT) / c.plotH, factor)
+          : e.ctrlKey
+            ? convZoom(saved, cv, "x", c.xFrac, factor)
+            : e.shiftKey
+              ? convPan(saved, cv, "x", dir * 0.08)
+              : convPan(saved, cv, "y", -dir * 0.08);
+      prefs.setZoom(CONV_CHART_ID, next);
+      return;
+    }
 
     if (e.ctrlKey && e.shiftKey) {
       e.preventDefault();
@@ -1270,6 +1348,10 @@ export function EqSpectrumCanvas({
     const idx = st.selectedBandIndex;
     if (e.key === "Home") {
       e.preventDefault();
+      if (isFilter) {
+        useChartPrefs.getState().setZoom(CONV_CHART_ID, null);
+        return;
+      }
       // J2: Home a választott tartomány teljes nézetére áll vissza, és az „Auto” újra igazít
       st.setEqGraphOption({
         eqZoomX: 1,
@@ -1364,6 +1446,8 @@ export function EqSpectrumCanvas({
         className="block w-full h-full cursor-crosshair"
         data-testid={isFilter ? "conv-curve-canvas" : "eq-spectrum-canvas"}
         data-dimmed={isFilter ? String(filterDimmed) : undefined}
+        data-view-x={convStage?.view.x?.map((v) => Math.round(v)).join(" ")}
+        data-view-y={convStage?.view.y.map((v) => Math.round(v * 10) / 10).join(" ")}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

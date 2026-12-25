@@ -1118,7 +1118,12 @@ export function WaterfallCanvas() {
         eng.skirt.material?.dispose?.();
       }
       if (eng.skirtGeo) eng.skirtGeo.dispose?.();
-      if (eng.renderer) eng.renderer.dispose?.();
+      if (eng.renderer) {
+        eng.renderer.dispose?.();
+        // A WebGL-kapcsolat azonnali elengedése (a böngésző csak néhányat enged egyszerre). Csak akkor, ha a vászon is
+        // eltűnt: a React fejlesztői módja ugyanazon a vásznon rögtön újraindítja ezt a hatást, ott még kell.
+        if (!wfCanvas.isConnected) eng.renderer.forceContextLoss?.();
+      }
       engineRef.current = null;
     };
   }, [threeLoaded]);
