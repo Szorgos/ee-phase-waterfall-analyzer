@@ -145,7 +145,7 @@ export function OutputsPanel() {
 
       {/* Üzemmód + Kimenetek száma */}
       <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
           <span className="text-ink-muted">{t("mo.mode")}</span>
           <div className="aq-seg" role="group">
             <button
@@ -186,7 +186,7 @@ export function OutputsPanel() {
             <label className="flex items-center justify-between gap-2 text-[12px] text-ink-muted">
               <span>{t("mo.slope")}</span>
               <select
-                className="aq-select"
+                className="aq-select min-w-0"
                 value={mo.slope}
                 onChange={(e) => commit({ slope: Number(e.target.value) as 12 | 24 | 48 })}
                 data-testid="select-mo-slope"
@@ -250,11 +250,11 @@ export function OutputsPanel() {
               className="rounded-sm border border-border bg-surface-2 p-2.5 flex flex-col gap-2"
               data-testid={`mo-card-${idx}`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12px] font-semibold text-ink">
                   {t("mo.out", { n: idx + 1 })}
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {mo.mode === "zones" ? (
                     <button
                       type="button"
@@ -327,7 +327,7 @@ export function OutputsPanel() {
                 <label className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
                   <span>{t("mo.band")}</span>
                   <select
-                    className="aq-select"
+                    className="aq-select min-w-0"
                     value={out.band}
                     onChange={(e) => patchOutput(idx, { band: Number(e.target.value) })}
                     data-testid={`select-mo-band-${idx}`}

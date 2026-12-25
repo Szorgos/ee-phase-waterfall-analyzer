@@ -374,7 +374,7 @@ export function CorrectionPanel({ t }: { t: T }) {
           </button>
           <button
             type="button"
-            className={`aq-btn ${primary === "save" ? "aq-btn-primary" : ""} h-[30px] text-[12px]`}
+            className={`aq-btn ${primary === "save" ? "aq-btn-primary" : ""} col-span-2 h-[30px] text-[12px]`}
             disabled={!room.applied || phoneSeries}
             onClick={() => setSaveProfileOpen(true)}
             data-testid="btn-room-save-profile"

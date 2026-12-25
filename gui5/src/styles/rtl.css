@@ -1,0 +1,59 @@
+/* ==========================================================================
+ * JOBBRÓL BALRA ÍRT NYELV (héber): a számok és a rajzok iránya, egy helyen.
+ *
+ * - Minden szövegelem a saját tartalmából veszi az irányát (unicode-bidi: plaintext): a „−3.0 dB” balról jobbra, a
+ *   héber mondat jobbról balra fut. A mondatba ágyazott számokat az i18n/bidi.ts zárja körül.
+ * - Az igazítás ettől nem változhat: a szöveg „eleje” és „vége” a felület irányát követi, nem a tartalomét. Ezért a
+ *   `text-align: start / end` helyett mindenhol a két változó áll (`--text-start`, `--text-end`).
+ * - A vászon és az SVG koordinátái balról jobbra értendők (a frekvenciatengely is): a felirataik is.
+ * - A lejátszás gombsora nem tükröződik (az „előző” és a „következő” nyila a megszokott irányba mutat).
+ * ========================================================================== */
+:root {
+  --text-start: start;
+  --text-end: end;
+}
+
+:root[dir="rtl"] {
+  --text-start: right;
+  --text-end: left;
+}
+
+:root[dir="rtl"] [dir="ltr"] {
+  --text-start: left;
+  --text-end: right;
+}
+
+.text-start {
+  text-align: var(--text-start);
+}
+
+.text-end {
+  text-align: var(--text-end);
+}
+
+@layer base {
+  :root[dir="rtl"] body {
+    text-align: right;
+  }
+
+  :root[dir="rtl"] [dir="ltr"] {
+    text-align: left;
+  }
+
+  :root[dir="rtl"] body * {
+    unicode-bidi: plaintext;
+  }
+
+  :root[dir="rtl"] :is(canvas, svg) {
+    direction: ltr;
+  }
+}
+
+/* „· 48 kHz” a jelvényben: az elválasztó pont az állapot és a ráta között marad, a rátát a <bdi> tartja egyben */
+:root[dir="rtl"] .e2-engine-rate {
+  unicode-bidi: isolate;
+}
+
+:root[dir="rtl"] .aq-pb-transport {
+  direction: ltr;
+}

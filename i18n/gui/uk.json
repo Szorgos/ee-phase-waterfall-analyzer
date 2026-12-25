@@ -2184,7 +2184,7 @@
   "analog.styleGroup": "Стиль",
   "analog.vuRef.group": "Опорний рівень VU",
   "analog.vuRef.title": "0 VU = {ref} dBFS RMS: вище цього середнього рівня стрілка заходить у червону зону.",
-  "analog.machine.reel": "Котушковий магнітофон",
+  "analog.machine.reel": "Магнітофон",
   "analog.machine.tt": "Програвач вінілу",
   "analog.machine.vu": "VU-метр",
   "analog.style.metal": "Метал",

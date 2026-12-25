@@ -692,7 +692,7 @@ button.aq-meas-step-btn:focus-visible {
 
 .aq-rp-level {
   flex: none;
-  text-align: end;
+  text-align: var(--text-end);
   font: 10px/1.5 var(--font-mono);
   color: var(--ink-muted);
 }

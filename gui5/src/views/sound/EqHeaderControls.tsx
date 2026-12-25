@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, Maximize2, Minimize2, RotateCcw, Tags, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, Eye, Maximize2, Minimize2, RotateCcw, SlidersHorizontal, Tags, ZoomIn, ZoomOut } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { EQ_ZOOM_MAX } from "@/dsp/eqView";
@@ -12,6 +12,7 @@ import { QualityNote } from "./SoundQualityCard";
 import { EqTargetPopover } from "./EqTargetPopover";
 import { ListenSwitch } from "./ListenSwitch";
 import { PreampControl } from "./PreampControl";
+import { useHeaderFit } from "./useHeaderFit";
 
 const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
 
@@ -116,8 +117,15 @@ export function EqHeaderControls() {
   const moreLabel = menuLabel(moreName, moreState);
   const moreSplitOnly = eqSplit && moreState.length === 1 && moreLabel.startsWith(moreName);
 
+  const viewLabel = menuLabel(t("eq.viewMenu"), viewState);
+  const chipLabel = eqOn ? t("eq.bypassOn") : t("eq.bypassOff");
+  // „EQ: KI (Bypass)”: a zárójeles rész a legszűkebb fejlécben elmarad (CSS), a hozzáférhető névben megvan
+  const chipNote = /\s*[（(][^（(]*$/.exec(chipLabel)?.[0] ?? "";
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  useHeaderFit(headerRef, [lang, chipLabel, moreLabel, viewLabel, eqSplit, eqMode].join("|"));
+
   return (
-    <div className="aq-eq-header" data-split={eqSplit || undefined} data-testid="eq-header-controls">
+    <div ref={headerRef} className="aq-eq-header" data-split={eqSplit || undefined} data-testid="eq-header-controls">
       <div className="aq-eq-header-row1">
         <div className="aq-eq-header-main">
           <button
@@ -131,7 +139,10 @@ export function EqHeaderControls() {
             data-testid="btn-eq-header-toggle"
           >
             <span className="aq-eq-chip-dot" aria-hidden="true" />
-            <span>{eqOn ? t("eq.bypassOn") : t("eq.bypassOff")}</span>
+            <span>
+              {chipLabel.slice(0, chipLabel.length - chipNote.length)}
+              {chipNote && <span className="aq-eq-tight-2">{chipNote}</span>}
+            </span>
           </button>
 
           <select
@@ -185,9 +196,11 @@ export function EqHeaderControls() {
             <Popover.Trigger
               className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-menu-btn"
               data-on={moreState.length > 0 ? "true" : undefined}
+              title={moreLabel}
               data-testid="btn-eq-more-menu"
             >
-              <span className="truncate">
+              <SlidersHorizontal size={14} className="aq-eq-tight-icon-2" aria-hidden="true" />
+              <span className="truncate aq-eq-tight-2">
                 {moreSplitOnly ? (
                   <>
                     {moreName}
@@ -275,10 +288,11 @@ export function EqHeaderControls() {
               className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-menu-btn"
               data-on={viewState.length > 0 ? "true" : undefined}
               data-attn={eqFitAttn ? "true" : undefined}
-              title={eqFitAttn ? t("zoom.fitAttnTitle") : undefined}
+              title={eqFitAttn ? t("zoom.fitAttnTitle") : viewLabel}
               data-testid="btn-eq-view-menu"
             >
-              <span className="truncate">{menuLabel(t("eq.viewMenu"), viewState)}</span>
+              <Eye size={14} className="aq-eq-tight-icon-3" aria-hidden="true" />
+              <span className="truncate aq-eq-tight-3">{viewLabel}</span>
               <ChevronDown size={13} aria-hidden="true" />
             </Popover.Trigger>
             <Popover.Portal keepMounted>
@@ -466,7 +480,7 @@ export function EqHeaderControls() {
             data-testid="btn-eq-band-labels"
           >
             <Tags size={12} aria-hidden="true" />
-            <span>{t("zoom.bandLabels")}</span>
+            <span className="aq-eq-tight-3">{t("zoom.bandLabels")}</span>
           </button>
         </div>
       </div>

@@ -81,11 +81,12 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       </div>
 
       {/* Keverés / ismétlés / ürítés */}
-      <div className="flex items-center justify-between gap-1.5 shrink-0 e2-queue-actions">
-        <div className="grid grid-cols-2 gap-1 flex-1 min-w-0 e2-queue-actions-pair">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0 e2-queue-actions">
+        {/* A két gomb a feliratához mért; ha hosszú szöveggel a törlés nem fér mellé, az kerül új sorba */}
+        <div className="flex gap-1 flex-auto min-w-0 e2-queue-actions-pair">
           <button
             type="button"
-            className={`aq-btn h-[26px] w-full justify-center text-[11px] ${queueShuffle ? "aq-btn-active" : ""}`}
+            className={`aq-btn h-[26px] flex-auto justify-center text-[11px] ${queueShuffle ? "aq-btn-active" : ""}`}
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={toggleShuffle}
@@ -97,7 +98,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           </button>
           <button
             type="button"
-            className={`aq-btn h-[26px] w-full justify-center text-[11px] ${queueRepeat !== "off" ? "aq-btn-active" : ""}`}
+            className={`aq-btn h-[26px] flex-auto justify-center text-[11px] ${queueRepeat !== "off" ? "aq-btn-active" : ""}`}
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={cycleRepeat}

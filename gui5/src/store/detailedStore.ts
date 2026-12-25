@@ -20,6 +20,7 @@ import {
 } from "@/dsp/detailedCorrection";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { translate } from "@/i18n";
+import { withoutBidiMarks } from "@/i18n/bidi";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import {
@@ -199,7 +200,9 @@ export const useDetailedStore = create<DetailedState>((set, get) => {
       });
       if (!ok || !get().result) return null;
     }
-    const name = translate(useAppStore.getState().lang, variant === "detailed" ? "res.det.fileName" : "res.det.fileNameSimple");
+    const name = withoutBidiMarks(
+      translate(useAppStore.getState().lang, variant === "detailed" ? "res.det.fileName" : "res.det.fileNameSimple")
+    );
     const saved = await new Promise<DetailedIrSavedMessage | null>((resolve) => {
       const timer = setTimeout(() => {
         saves.delete(variant);

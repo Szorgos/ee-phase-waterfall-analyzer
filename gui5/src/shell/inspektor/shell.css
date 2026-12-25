@@ -1561,7 +1561,7 @@
 }
 
 .aq-pb-time[data-testid="player-pos"] {
-  text-align: end;
+  text-align: var(--text-end);
 }
 
 .aq-pb-out {
@@ -1591,7 +1591,7 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
-  text-align: end;
+  text-align: var(--text-end);
 }
 
 /* A terv csúszkái: vékony sáv, kiemelőszínű kitöltés, sötét fogópont világos peremmel */
@@ -1851,6 +1851,8 @@
   /* Az első kártya első sora helyet hagy a helyválasztó gombnak */
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp [data-testid="sound-quality-card"] > :first-child,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] [data-testid="meas-inspector"] > :first-child > :first-child,
+  /* ha a minőségkártya nincs kint (régebbi motor), a lánc címsora az első: az „N aktív” ne kerüljön a gombok alá */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-sound-insp .e2-sound-header-bar > .e2-chain-head:first-child,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > .e2-queue-panel > :first-child,
   :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content > :first-child:not(.aq-help-link):not(.e2-sound-insp):not([data-testid="meas-inspector"]) > :first-child {
     padding-inline-end: 64px;

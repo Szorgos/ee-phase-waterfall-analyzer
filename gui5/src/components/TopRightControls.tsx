@@ -395,7 +395,7 @@ export function TopRightControls() {
         <span className="e2-engine-text" data-testid="engine-status-text">
           {badgeText}
         </span>
-        {showRateSuffix && <span className="e2-engine-rate e2-compact-rate">· {rateLabel}</span>}
+        {showRateSuffix && <span className="e2-engine-rate e2-compact-rate">· <bdi>{rateLabel}</bdi></span>}
       </div>
 
       {/* Támogatás: motor nélkül is működik; keskeny ablakban a felirat elmarad (shell.css), a neve megmarad */}

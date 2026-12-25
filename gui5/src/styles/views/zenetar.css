@@ -239,7 +239,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -401,7 +401,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -563,7 +563,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -576,7 +576,7 @@
 }
 
 .aq-zt-szam-n {
-  text-align: end;
+  text-align: var(--text-end);
 }
 
 .aq-zt-szam-cim {
@@ -688,7 +688,7 @@
   flex: none;
   min-width: 46px;
   padding-inline: 6px 8px;
-  text-align: end;
+  text-align: var(--text-end);
 }
 
 .aq-zt-valaszto {
@@ -769,7 +769,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -1084,7 +1084,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -1186,7 +1186,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: var(--text-start);
   cursor: pointer;
 }
 
@@ -1302,7 +1302,7 @@
   padding-inline: 6px 8px;
   font-family: inherit;
   font-size: inherit;
-  text-align: end;
+  text-align: var(--text-end);
 }
 
 .aq-zt-tfej-fo,
@@ -1320,7 +1320,7 @@
 }
 
 .aq-zt-tfej-fo > span:first-child {
-  text-align: end;
+  text-align: var(--text-end);
 }
 
 .aq-zt-tsor > .aq-zt-szam-fo {
@@ -1545,7 +1545,7 @@
   font-family: var(--font-mono);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
-  text-align: end;
+  text-align: var(--text-end);
   color: var(--ink-subtle);
 }
 

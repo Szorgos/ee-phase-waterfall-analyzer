@@ -101,6 +101,7 @@ export function renderChartImage(spec: ChartImageSpec): HTMLCanvasElement {
   const dims = IMAGE_SIZES[spec.size];
   const scale = dims.w / LOGICAL_W;
   const canvas = document.createElement("canvas");
+  canvas.dir = "ltr"; // a rejtett vászonra a stíluslap nem hat: a tengely felirata héberül is balról jobbra
   const measureCtx = canvas.getContext("2d");
   if (!measureCtx) throw new Error("canvas 2d");
 

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
@@ -103,6 +103,15 @@ export function RoomPanelAbsorption({ plan, t }: { plan: PanelPlan | null; t: T 
   const line = curve.freqs.map((f, i) => `${X(f).toFixed(1)} ${Y(curve.values[i]!).toFixed(1)}`).join("L");
   const good = curve.goodFrom === null ? null : { x: X(curve.goodFrom), text: t(curve.steady ? "roomplan.panelGood" : "roomplan.panelGoodMostly", { f: hzText(curve.goodFrom, lang) }) };
   const goodLeft = good !== null && good.x > W - 200;
+  // A két felirat egy sorban áll, ha elfér; hosszabb szövegű nyelven a sarokcsapdáé egy sorral feljebb kerül
+  const goodRef = useRef<SVGTextElement | null>(null);
+  const trapRef = useRef<SVGTextElement | null>(null);
+  const [trapUp, setTrapUp] = useState(false);
+  useLayoutEffect(() => {
+    const g = goodRef.current?.getBBox?.();
+    const s = trapRef.current?.getBBox?.();
+    setTrapUp(Boolean(g && s && g.x < s.x + s.width + 8 && s.x < g.x + g.width + 8));
+  }, [good?.x, good?.text, goodLeft, lang]);
 
   // A négy legerősebb hely első kioltása; a közeliek egy jelvényen
   const marks: Array<{ x: number; f: number; ranks: number[]; strength: ReflectionStrength }> = [];
@@ -147,10 +156,10 @@ export function RoomPanelAbsorption({ plan, t }: { plan: PanelPlan | null; t: T 
         {good && (
           <>
             <path className="aq-rp-good" d={`M${good.x} ${Y(GOOD_ABSORPTION)}V${Y(0)}`} />
-            <text className="aq-rp-good-text" textAnchor={goodLeft ? "end" : "start"} x={good.x + (goodLeft ? -8 : 8)} y={Y(0) - 22} data-testid="room-panel-good">{good.text}</text>
+            <text ref={goodRef} className="aq-rp-good-text" textAnchor={goodLeft ? "end" : "start"} x={good.x + (goodLeft ? -8 : 8)} y={Y(0) - 22} data-testid="room-panel-good">{good.text}</text>
           </>
         )}
-        <text className="aq-rp-text" x={X(20) + 8} y={Y(0) - 22}>{t("roomplan.panelTrap")}</text>
+        <text ref={trapRef} className="aq-rp-text" x={X(20) + 8} y={Y(0) - (trapUp ? 38 : 22)} data-testid="room-panel-trap">{t("roomplan.panelTrap")}</text>
         <text className="aq-rp-mono" textAnchor="end" x={X(20) - 4} y={Y(0)}>0%</text>
         <text className="aq-rp-mono" textAnchor="end" x={X(20) - 4} y={Y(1) + 7}>100%</text>
         {marks.map((m) => {
