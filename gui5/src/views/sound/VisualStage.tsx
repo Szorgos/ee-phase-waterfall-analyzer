@@ -312,6 +312,10 @@ export function VisualStage() {
         camera.position.set(0, 0, 7.0);
         camera.lookAt(0, 0, 0);
       }
+      // Magas, keskeny ablakban a látószög nő, hogy a látvány széle ne lógjon ki
+      if (aspect < 1.45 && kind !== "tunnel") {
+        camera.fov = (Math.atan(Math.tan((camera.fov * Math.PI) / 360) * (1.45 / aspect)) * 360) / Math.PI;
+      }
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
     };
