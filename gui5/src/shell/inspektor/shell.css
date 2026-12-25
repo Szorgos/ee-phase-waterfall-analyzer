@@ -1860,7 +1860,7 @@
 
   /* A súgó hivatkozása kérdőjeles gomb az első kártya sarkában, a helyválasztó mellett (a terv felső sávjának
    * kérdőjelével egy nyelven). A felirata elérhető névként és buboréksúgóként megmarad. */
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link {
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link:not([data-inline]) {
     position: absolute;
     inset-block-start: 9px;
     inset-inline-end: 39px;
@@ -1874,7 +1874,7 @@
     background-color: var(--card-bg);
   }
 
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link > span {
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link:not([data-inline]) > span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1883,7 +1883,7 @@
     white-space: nowrap;
   }
 
-  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link > svg {
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .e2-inspector-content .aq-help-link:not([data-inline]) > svg {
     width: 15px;
     height: 15px;
   }

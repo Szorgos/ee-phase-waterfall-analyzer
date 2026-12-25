@@ -947,7 +947,7 @@
   "cv.multiChannel": "La réponse impulsionnelle à {n} canaux n'est pas prise en charge : le convolueur utilise des IR mono, stéréo ou true-stereo à 4 canaux (LL, LR, RL, RR).",
   "eq.splitBtn": "Séparer G / D",
   "eq.tableDel": "{side} : supprimer la bande {n}",
-  "st.target": "Cible sur le graphique",
+  "st.target": "Cible",
   "st.kindRoom": "· cible de pièce · ne modifie pas le son",
   "st.kindHp": "· cible de casque · ne modifie pas le son",
   "st.kindIem": "· cible d'intra-auriculaire · ne modifie pas le son",

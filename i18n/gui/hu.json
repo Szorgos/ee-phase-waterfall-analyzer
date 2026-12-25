@@ -949,7 +949,7 @@
   "cv.multiChannel": "{n} csatornás impulzusválasz nem támogatott: a konvolver mono, sztereó vagy 4 csatornás true-stereo (LL, LR, RL, RR) IR-t használ.",
   "eq.splitBtn": "Külön B / J",
   "eq.tableDel": "{side}: a(z) {n}. sáv törlése",
-  "st.target": "Cél a grafikonon",
+  "st.target": "Célgörbe",
   "st.kindRoom": "· szobai cél · a hangot nem alakítja",
   "st.kindHp": "· fejhallgatós cél · a hangot nem alakítja",
   "st.kindIem": "· fülhallgatós cél · a hangot nem alakítja",

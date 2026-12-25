@@ -61,7 +61,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-border shrink-0 e2-queue-head">
         <div className="flex items-center gap-2 min-w-0">
           <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />
-          <span className="text-[13px] font-semibold text-ink truncate">{t("queue.title")}</span>
+          <span className="text-[13px] font-semibold text-ink truncate" title={t("queue.title")}>{t("queue.title")}</span>
           <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
             {t("queue.tracksCount", { n: queueItems.length })}
           </span>

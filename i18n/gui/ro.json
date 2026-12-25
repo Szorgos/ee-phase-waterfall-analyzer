@@ -947,7 +947,7 @@
   "cv.multiChannel": "Răspunsul la impuls cu {n} canale nu este suportat: convolutorul folosește IR-uri mono, stereo sau true-stereo cu 4 canale (LL, LR, RL, RR).",
   "eq.splitBtn": "Separă S / D",
   "eq.tableDel": "{side}: șterge banda {n}",
-  "st.target": "Țintă pe grafic",
+  "st.target": "Țintă",
   "st.kindRoom": "· țintă cameră · nu modifică sunetul",
   "st.kindHp": "· țintă căști · nu modifică sunetul",
   "st.kindIem": "· țintă IEM · nu modifică sunetul",

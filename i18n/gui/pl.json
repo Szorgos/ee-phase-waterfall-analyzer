@@ -947,7 +947,7 @@
   "cv.multiChannel": "Odpowiedź impulsowa {n}-kanałowa nie jest obsługiwana: konwolwer używa plików IR mono, stereo lub 4-kanałowych true-stereo (LL, LR, RL, RR).",
   "eq.splitBtn": "Rozdziel L / P",
   "eq.tableDel": "{side}: usuń pasmo {n}",
-  "st.target": "Cel na wykresie",
+  "st.target": "Cel",
   "st.kindRoom": "· cel pokoju · nie zmienia dźwięku",
   "st.kindHp": "· cel słuchawek · nie zmienia dźwięku",
   "st.kindIem": "· cel IEM · nie zmienia dźwięku",

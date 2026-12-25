@@ -25,7 +25,7 @@ the sound. Speakers, headphones and in-ears need different targets, because they
 
 The list starts with targets that suit your profile. Tick [All targets](ui:eqTarget.showAll) to see the others too.
 
-The [Target on the graph](ui:st.target) part of the status row always tells which target is shown and what it is for. If it
+The [Target](ui:st.target) part of the status row always tells which target is shown and what it is for. If it
 says [this profile has no target](ui:st.targetNone), that is not an error: the sound is the same.
 
 ## The Speakers and Headphones buttons

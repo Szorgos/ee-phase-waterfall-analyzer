@@ -949,7 +949,7 @@
   "cv.multiChannel": "{n}-channel impulse response is not supported: the convolver uses mono, stereo or 4-channel true-stereo (LL, LR, RL, RR) IRs.",
   "eq.splitBtn": "Split L / R",
   "eq.tableDel": "{side}: delete band {n}",
-  "st.target": "Target on the graph",
+  "st.target": "Target",
   "st.kindRoom": "· room target · does not change the sound",
   "st.kindHp": "· headphone target · does not change the sound",
   "st.kindIem": "· in-ear target · does not change the sound",

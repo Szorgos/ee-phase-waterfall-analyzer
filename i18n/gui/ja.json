@@ -947,7 +947,7 @@
   "cv.multiChannel": "{n} チャンネルのインパルス応答には対応していません: コンボルバーが扱えるのはモノラル、ステレオ、または 4 チャンネル True stereo (LL, LR, RL, RR) の IR です。",
   "eq.splitBtn": "左右分離",
   "eq.tableDel": "{side}: バンド {n} を削除",
-  "st.target": "グラフ上のターゲット",
+  "st.target": "ターゲット",
   "st.kindRoom": "· ルームターゲット · 音質は変化しません",
   "st.kindHp": "· ヘッドホンターゲット · 音質は変化しません",
   "st.kindIem": "· インイヤーターゲット · 音質は変化しません",

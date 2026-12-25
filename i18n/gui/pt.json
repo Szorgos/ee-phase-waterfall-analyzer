@@ -947,7 +947,7 @@
   "cv.multiChannel": "Resposta ao impulso de {n} canais não é suportada: o convolver usa IRs mono, estéreo ou true-stereo de 4 canais (LL, LR, RL, RR).",
   "eq.splitBtn": "Separar E / D",
   "eq.tableDel": "{side}: excluir faixa {n}",
-  "st.target": "Alvo no gráfico",
+  "st.target": "Alvo",
   "st.kindRoom": "· alvo de sala · não altera o som",
   "st.kindHp": "· alvo de fones · não altera o som",
   "st.kindIem": "· alvo intra-auricular · não altera o som",

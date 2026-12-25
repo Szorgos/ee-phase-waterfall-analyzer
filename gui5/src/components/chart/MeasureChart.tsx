@@ -73,7 +73,7 @@ export interface ChartColors {
 }
 
 /** B2b: a rajzolt rétegek (javítható sáv, sávcsík, küszöb) felületi tokenjei; beégetett szín nincs (R20). */
-export const UI_TOKENS = ["--accent", "--accent-soft", "--warn", "--warn-text", "--ink-muted", "--danger", "--ok"] as const;
+export const UI_TOKENS = ["--accent", "--accent-soft", "--accent-text", "--warn", "--warn-text", "--ink-muted", "--danger", "--ok"] as const;
 
 /**
  * A rajzfelület a keret szegélyén BELÜLI terület: a vásznak `absolute inset-0`-val ezt töltik ki. A

@@ -947,7 +947,7 @@
   "cv.multiChannel": "{n}-kanals impulssvar stöds inte: konvolvern använder IR:er i mono, stereo eller 4-kanals true-stereo (LL, LR, RL, RR).",
   "eq.splitBtn": "Dela V / H",
   "eq.tableDel": "{side}: ta bort band {n}",
-  "st.target": "Mål på diagrammet",
+  "st.target": "Mål",
   "st.kindRoom": "· rumsmål · ändrar inte ljudet",
   "st.kindHp": "· hörlursmål · ändrar inte ljudet",
   "st.kindIem": "· in-ear-mål · ändrar inte ljudet",

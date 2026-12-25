@@ -947,7 +947,7 @@
   "cv.multiChannel": "Een {n}-kanaals impulsrespons wordt niet ondersteund: de convolver gebruikt mono-, stereo- of 4-kanaals true-stereo (LL, LR, RL, RR) IR’s.",
   "eq.splitBtn": "Splits L / R",
   "eq.tableDel": "{side}: band {n} verwijderen",
-  "st.target": "Doel op de grafiek",
+  "st.target": "Doelcurve",
   "st.kindRoom": "· ruimtedoel · verandert het geluid niet",
   "st.kindHp": "· hoofdtelefoondoel · verandert het geluid niet",
   "st.kindIem": "· in-eardoel · verandert het geluid niet",

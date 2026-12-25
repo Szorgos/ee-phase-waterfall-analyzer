@@ -947,7 +947,7 @@
   "cv.multiChannel": "{n}-kanavaista impulssivastetta ei tueta: konvolveri käyttää mono-, stereo- tai 4-kanavaisia true-stereo (LL, LR, RL, RR) IR-tiedostoja.",
   "eq.splitBtn": "Erota V / O",
   "eq.tableDel": "{side}: poista kaista {n}",
-  "st.target": "Tavoite kuvaajassa",
+  "st.target": "Tavoite",
   "st.kindRoom": "· huonetavoite · ei muuta ääntä",
   "st.kindHp": "· kuuloketavoite · ei muuta ääntä",
   "st.kindIem": "· in-ear-tavoite · ei muuta ääntä",
