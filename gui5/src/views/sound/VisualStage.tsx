@@ -479,6 +479,8 @@ export function VisualStage() {
       let steps = Math.floor((now - lastStep) / STEP_MS);
       if (steps <= 0) return;
       if (steps > 4) {
+        // Lassú gépen kimaradt lépések: az ütemmérő órája ettől még pontosan jár
+        beat.skip(steps - 4);
         steps = 4;
         lastStep = now;
       } else {

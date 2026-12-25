@@ -16,10 +16,27 @@ export class BeatEstimator {
   private candidate = 0;
   private agree = 0;
   private value = 0;
+  /** Kihagyások száma; kb. 2,5 mp alatt egy felejtődik el */
+  private strain = 0;
 
-  /** A legutóbbi biztos ütem (BPM), vagy 0. */
+  /** A legutóbbi biztos ütem (BPM), vagy 0. Ha a gép túl ritkán rajzol, az ütem nem mérhető: ilyenkor is 0. */
   bpm(): number {
-    return this.value;
+    return this.strain > 3 ? 0 : this.value;
+  }
+
+  /** Kimaradt lépések (lassú gép, elakadás): az idő halad, új erősödés nincs. Hosszú kihagyás után elölről kezd. */
+  skip(steps: number): void {
+    this.strain = Math.min(6, this.strain + 1);
+    if (steps >= STEPS / 2) {
+      this.ring.fill(0);
+      this.filled = 0;
+      return;
+    }
+    for (let i = 0; i < steps; i++) {
+      this.ring[this.head] = 0;
+      this.head = (this.head + 1) % STEPS;
+      if (this.filled < STEPS) this.filled++;
+    }
   }
 
   /** @param onset a mélyek erősödése ebben a lépésben (>= 0) */
@@ -27,6 +44,7 @@ export class BeatEstimator {
     this.ring[this.head] = Number.isFinite(onset) ? Math.max(0, onset) : 0;
     this.head = (this.head + 1) % STEPS;
     if (this.filled < STEPS) this.filled++;
+    this.strain = Math.max(0, this.strain - 1 / (2.5 * stepsPerSec));
     if (++this.sinceCalc < stepsPerSec / 2 || this.filled < stepsPerSec * 5) return;
     this.sinceCalc = 0;
     this.settle(this.estimate(stepsPerSec));

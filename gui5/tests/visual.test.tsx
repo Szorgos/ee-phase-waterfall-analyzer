@@ -266,6 +266,24 @@ describe("Látvány – tiszta számítás", () => {
     let seed = 7;
     const noise = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     expect(run(noise)).toBe(0);
+    // Egy-egy elakadás nem zavarja meg; ha viszont a gép tartósan túl ritkán rajzol, inkább nem ad értéket
+    const beat = new BeatEstimator();
+    const d120 = drum(120);
+    let step = 0;
+    const play = (n: number) => {
+      for (let k = 0; k < n; k++) beat.push(d120(step++ / 30), 30);
+    };
+    play(300);
+    beat.skip(5);
+    step += 5;
+    play(60);
+    expect(Math.abs(beat.bpm() - 120)).toBeLessThan(5);
+    for (let k = 0; k < 30; k++) {
+      beat.skip(3);
+      step += 3;
+      play(4);
+    }
+    expect(beat.bpm()).toBe(0);
     // A fordulat mindig nyugodt marad
     for (let bpm = 60; bpm <= 180; bpm += 5) {
       expect(turnSecForBpm(bpm)).toBeGreaterThanOrEqual(8);
