@@ -11,6 +11,10 @@
  */
 import { armAngleForRadius, clamp, stylusPoint, TT } from "./analogMath";
 import { PHOTO_TURNTABLE_ARM_CALIBRATION, type Point2D } from "./photoCalibration";
+import type { PhotoCrop } from "./photoVu";
+
+/** Szorosabb kivágás a fotós lemezjátszóhoz (1600×900 alaplapból, aránytorzítás nélkül). */
+export const PHOTO_TT_CROP: PhotoCrop = { x: 75, y: 190, width: 1450, height: 680 };
 
 const ARM = PHOTO_TURNTABLE_ARM_CALIBRATION;
 export const PHOTO_ARM_FRAME_COUNT = ARM.stylusTips.length;

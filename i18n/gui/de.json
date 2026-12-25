@@ -3790,5 +3790,10 @@
   "decay.eq": "Ein EQ verkürzt den Raumhall nicht; bei nachschwingenden Basstönen hilft das Verringern der Anhebung.",
   "decay.sources": "Woher stammen die Zahlen?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) und ITU-R BS.1116-3 (2015); über 4 kHz gilt die ITU-Toleranz. Zuhause: Die Untergrenze (0,2 s) stammt aus der EBU-Empfehlung, die Obergrenze (0,5 s) aus einem Artikel von Floyd Toole (Acoustics Today, 2013). Dies ist eine Empfehlung; Geschmäcker können abweichen.",
-  "decay.studioShortest": "Bei einem kleinen Raum beträgt die kürzeste empfohlene Zeit {s} s."
+  "decay.studioShortest": "Bei einem kleinen Raum beträgt die kürzeste empfohlene Zeit {s} s.",
+  "analog.infoBtn": "Erklärung zur Analoganzeige",
+  "analog.fullscreen.enter": "Vollbild",
+  "analog.fullscreen.enterTitle": "Vollbildmodus (F11)",
+  "analog.fullscreen.exit": "Beenden",
+  "analog.fullscreen.dialogLabel": "Analoggerät im Vollbild"
 }

@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ förkortar inte rummets eko; för ringande bastoner hjälper det att minska höjningen.",
   "decay.sources": "Varifrån kommer siffrorna?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) och ITU-R BS.1116-3 (2015); över 4 kHz används ITU-toleransen. Hem: den nedre gränsen (0,2 s) kommer från EBU-rekommendationen, den övre (0,5 s) från en artikel av Floyd Toole (Acoustics Today, 2013). Detta är en rekommendation; smaken kan variera.",
-  "decay.studioShortest": "För ett litet rum är den kortaste rekommenderade tiden {s} s."
+  "decay.studioShortest": "För ett litet rum är den kortaste rekommenderade tiden {s} s.",
+  "analog.infoBtn": "Förklaring av analog visning",
+  "analog.fullscreen.enter": "Helskärm",
+  "analog.fullscreen.enterTitle": "Helskärmsläge (F11)",
+  "analog.fullscreen.exit": "Avsluta",
+  "analog.fullscreen.dialogLabel": "Analog enhet i helskärm"
 }

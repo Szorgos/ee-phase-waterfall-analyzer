@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ אינו מקצר את ההדהוד של החדר; עבור צלילי בס מהדהדים, הפחתת ההגברה עוזרת.",
   "decay.sources": "מהיכן המספרים?",
   "decay.sourcesText": "אולפן: EBU Tech 3276 (1998) ו-ITU-R BS.1116-3 (2015); מעל 4 kHz משמשת סבילות ITU. בית: הגבול התחתון (0.2 s) מגיע מהמלצת EBU, והעליון (0.5 s) ממאמר של Floyd Toole (Acoustics Today, 2013). זוהי המלצה; הטעם עשוי להיות שונה.",
-  "decay.studioShortest": "עבור חדר קטן, הזמן הקצר ביותר המומלץ הוא {s} s."
+  "decay.studioShortest": "עבור חדר קטן, הזמן הקצר ביותר המומלץ הוא {s} s.",
+  "analog.infoBtn": "הסבר על התצוגה האנלוגית",
+  "analog.fullscreen.enter": "מסך מלא",
+  "analog.fullscreen.enterTitle": "מצב מסך מלא (F11)",
+  "analog.fullscreen.exit": "יציאה",
+  "analog.fullscreen.dialogLabel": "מכשיר אנלוגי במסך מלא"
 }

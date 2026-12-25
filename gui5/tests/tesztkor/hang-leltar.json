@@ -147,6 +147,8 @@
   "btn-analog-style-wood": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-line": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-photo": {"fajta":"valaszto","uzenet":null},
+  "btn-analog-info": {"fajta":"lenyito","uzenet":null},
+  "btn-analog-fullscreen": {"fajta":"gomb","uzenet":null},
   "btn-analog-open-library": {"fajta":"gomb","uzenet":null}
  },
  "Színpad – analóg (VU)": {

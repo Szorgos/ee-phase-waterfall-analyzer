@@ -3790,5 +3790,10 @@
   "decay.eq": "L'EQ ne raccourcit pas l'écho de la pièce ; pour les graves résonnants, réduire l'amplification aide.",
   "decay.sources": "D'où viennent les chiffres ?",
   "decay.sourcesText": "Studio : EBU Tech 3276 (1998) et ITU-R BS.1116-3 (2015) ; au-dessus de 4 kHz, la tolérance ITU est utilisée. Domicile : la limite inférieure (0,2 s) provient de la recommandation EBU, la limite supérieure (0,5 s) d'un article de Floyd Toole (Acoustics Today, 2013). Il s'agit d'une recommandation ; les goûts peuvent différer.",
-  "decay.studioShortest": "Pour une petite pièce, la durée recommandée la plus courte est de {s} s."
+  "decay.studioShortest": "Pour une petite pièce, la durée recommandée la plus courte est de {s} s.",
+  "analog.infoBtn": "Explication de l'affichage analogique",
+  "analog.fullscreen.enter": "Plein écran",
+  "analog.fullscreen.enterTitle": "Mode plein écran (F11)",
+  "analog.fullscreen.exit": "Quitter",
+  "analog.fullscreen.dialogLabel": "Appareil analogique en plein écran"
 }

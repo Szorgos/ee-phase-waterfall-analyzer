@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ odanın yankısını kısaltmaz; çınlayan bas tonlarında artışı azaltmak yardımcı olur.",
   "decay.sources": "Sayılar nereden geliyor?",
   "decay.sourcesText": "Stüdyo: EBU Tech 3276 (1998) ve ITU-R BS.1116-3 (2015); 4 kHz üzerinde ITU toleransı kullanılır. Ev: alt sınır (0,2 s) EBU önerisinden, üst sınır (0,5 s) Floyd Toole'un bir makalesinden (Acoustics Today, 2013) gelir. Bu bir öneridir; zevkler farklı olabilir.",
-  "decay.studioShortest": "Küçük bir oda için önerilen en kısa süre {s} s'dir."
+  "decay.studioShortest": "Küçük bir oda için önerilen en kısa süre {s} s'dir.",
+  "analog.infoBtn": "Analog ekran açıklaması",
+  "analog.fullscreen.enter": "Tam ekran",
+  "analog.fullscreen.enterTitle": "Tam ekran modu (F11)",
+  "analog.fullscreen.exit": "Çıkış",
+  "analog.fullscreen.dialogLabel": "Tam ekranda analog cihaz"
 }

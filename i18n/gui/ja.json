@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ は部屋の反響を短くしません。低域の共鳴にはブーストを抑えることが効果的です。",
   "decay.sources": "数値の根拠",
   "decay.sourcesText": "スタジオ: EBU Tech 3276 (1998) および ITU-R BS.1116-3 (2015)。4 kHz 超では ITU の許容範囲を使用。家庭用: 下限 (0.2 秒) は EBU 推奨、上限 (0.5 秒) は Floyd Toole の記事 (Acoustics Today, 2013) に基づきます。これは推奨値であり、好みは異なる場合があります。",
-  "decay.studioShortest": "小さな部屋の最短推奨時間は {s} 秒です。"
+  "decay.studioShortest": "小さな部屋の最短推奨時間は {s} 秒です。",
+  "analog.infoBtn": "アナログ表示の説明",
+  "analog.fullscreen.enter": "全画面",
+  "analog.fullscreen.enterTitle": "全画面表示 (F11)",
+  "analog.fullscreen.exit": "終了",
+  "analog.fullscreen.dialogLabel": "アナログ機器の全画面表示"
 }

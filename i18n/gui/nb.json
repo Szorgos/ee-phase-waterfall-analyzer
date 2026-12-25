@@ -3790,5 +3790,10 @@
   "decay.eq": "EQ forkorter ikke rommets ekko; for resonerende basstoner hjelper det å redusere hevingen.",
   "decay.sources": "Hvor kommer tallene fra?",
   "decay.sourcesText": "Studio: EBU Tech 3276 (1998) og ITU-R BS.1116-3 (2015); over 4 kHz brukes ITU-toleransen. Hjem: nedre grense (0,2 s) kommer fra EBU-anbefalingen, øvre (0,5 s) fra en artikkel av Floyd Toole (Acoustics Today, 2013). Dette er en anbefaling; smak kan variere.",
-  "decay.studioShortest": "For et lite rom er korteste anbefalte tid {s} s."
+  "decay.studioShortest": "For et lite rom er korteste anbefalte tid {s} s.",
+  "analog.infoBtn": "Forklaring på analog visning",
+  "analog.fullscreen.enter": "Fullskjerm",
+  "analog.fullscreen.enterTitle": "Fullskjermmodus (F11)",
+  "analog.fullscreen.exit": "Avslutt",
+  "analog.fullscreen.dialogLabel": "Analog enhet i fullskjerm"
 }

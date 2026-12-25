@@ -28,6 +28,9 @@ export interface PhotoCrop {
 /** A teljes alaplap. */
 export const PHOTO_FULL_CROP: PhotoCrop = { x: 0, y: 0, width: PHOTO_PLATE_RESOLUTION.width, height: PHOTO_PLATE_RESOLUTION.height };
 
+/** Szorosabb kivágás a fotós VU-mérőpárhoz széles helyen (1600×900 alaplapból, aránytorzítás nélkül). */
+export const PHOTO_VU_WIDE_CROP: PhotoCrop = { x: 120, y: 50, width: 1360, height: 740 };
+
 /** E szélesség (CSS-képpont) alatt a két mérő egymás alá kerül, mérőnként külön kivágással (a tulajdonos döntése). */
 export const PHOTO_VU_NARROW_PX = 600;
 

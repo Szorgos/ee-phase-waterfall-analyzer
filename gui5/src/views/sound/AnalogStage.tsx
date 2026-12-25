@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { HelpCircle, Maximize2 } from "lucide-react";
 import type { AnalogMediaView, AnalogSource } from "@/analog/analogFeed";
 import {
   dbToLedCount,
@@ -32,6 +33,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import type { PartEl, PartMap } from "./analog/common";
 import { f1, pinchCenter, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
+import { AnalogFullscreen } from "./analog/AnalogFullscreen";
 import { applyPhotoReelFrame, PhotoReelDrawing } from "./analog/PhotoReelDrawing";
 import { applyPhotoTtFrame, PhotoTurntableDrawing } from "./analog/PhotoTurntableDrawing";
 import { applyPhotoVuFrame, PhotoVuDrawing } from "./analog/PhotoVuDrawing";
@@ -409,12 +411,73 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
     clip: [false, false],
     clipLabels: "",
   });
+  const fsLedCacheRef = useRef<LedDiffCache>({
+    rmsEl: [null, null],
+    count: [0, 0],
+    peakIdx: [-1, -1],
+    clip: [false, false],
+    clipLabels: "",
+  });
+
+  const [fullscreen, setFullscreen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const fsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const infoWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const openFullscreen = useCallback(() => {
+    if (!isPi) {
+      setInfoOpen(false);
+      setFullscreen(true);
+    }
+  }, [isPi]);
+
+  const closeFullscreen = useCallback(() => {
+    setFullscreen(false);
+    fsBtnRef.current?.focus();
+  }, []);
+
+  // F11 belépés (csak rendes Analóg nézetben; más nézetben ez a komponens nincs mountolva)
+  useEffect(() => {
+    if (isPi || fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        openFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPi, fullscreen, openFullscreen]);
+
+  // A „?” súgóbuborék bezárása kívülre kattintáskor vagy Esc-re
+  useEffect(() => {
+    if (!infoOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!infoWrapRef.current?.contains(e.target as Node | null)) setInfoOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInfoOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [infoOpen]);
 
   const feed = useAnalogFeed();
   const reducedMotion = useReducedMotion();
 
   const [ui, setUi] = useState<UiInfo>(INITIAL_UI);
   const uiRef = useRef({ at: 0, key: discreteKey(INITIAL_UI) });
+
+  const applyFsFrame = useCallback(
+    (mch: AnalogMachine, lk: AnalogStyle, parts: PartMap, motion: AnalogMotionState, sample: AnalogSample) => {
+      applyFrame(mch, lk, parts, motion, sample, fsLedCacheRef.current, clipLabelsRef.current);
+    },
+    []
+  );
 
   useAnalogAnimation(
     hostRef,
@@ -443,7 +506,8 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
       if (machineRef.current === "led") return ledNeedsFrames(sample.levels);
       if (machineRef.current === "vu") return sample.levels.peakLampL || sample.levels.peakLampR;
       return false;
-    }
+    },
+    fullscreen
   );
 
   const availableStyles = stylesForMachine(machine);
@@ -537,18 +601,24 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
   }
 
   const drawingProps = { look, idp, reg, t };
+  const isPhoto = look === "photo";
+  const panelStyleClass = isPi
+    ? "left-1/2 bottom-0.5 -translate-x-1/2 justify-center rounded-md border border-border bg-surface-1 px-3 py-px min-h-[30px] text-ink shadow-[var(--shadow-panel)]"
+    : isPhoto
+      ? "left-3 bottom-3 aq-analog-panel-photo"
+      : "left-3 bottom-3 aq-analog-panel-vector";
   // Pi: a szám csak a mérőknél és csak bekapcsolva (a pozíciót ott a vezérlősáv mutatja)
-  const showReadoutRow = !isPi || (showReadout && isMeter);
+  const showPiReadoutRow = isPi && showReadout && isMeter;
 
   return (
     <div
-      className="aq-analog flex flex-col gap-2.5 h-full min-h-0"
+      className={`aq-analog flex flex-col ${isPi ? "gap-2.5" : "gap-2"} h-full min-h-0`}
       data-testid="analog-stage"
       data-style={look}
       data-variant={variant}
     >
       {!isPi && (
-      <div className="flex items-center gap-3 flex-wrap">
+      <div className="aq-analog-head flex items-center flex-wrap">
         <div className="aq-seg aq-seg-phone-wrap" role="group" aria-label={t("analog.machineGroup")}>
           {ANALOG_MACHINES.map((m) => (
             <button
@@ -607,23 +677,72 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
             {t("analog.resetPeak")}
           </button>
         )}
-        <span
-          className="ms-auto px-2 py-0.5 rounded-sm border border-border bg-surface-2 text-[12px] text-ink-muted"
-          data-testid="analog-source-badge"
-          data-source={ui.source}
-        >
-          {t(SOURCE_KEY[ui.source])}
-        </span>
+        <div className="aq-analog-head-right ms-auto flex items-center gap-1.5 flex-wrap">
+          <span className={`aq-analog-status-pill ${ui.source === "none" || offline ? "is-idle" : "is-live"}`}>
+            <span className="aq-analog-status-dot" aria-hidden="true" />
+            <span data-testid="analog-source-badge" data-source={ui.source}>
+              {t(SOURCE_KEY[ui.source])}
+            </span>
+            {readout ? (
+              <>
+                <span className="aq-analog-status-sep" aria-hidden="true">·</span>
+                <span className="aq-analog-status-readout" data-testid="analog-readout">
+                  {readout}
+                </span>
+              </>
+            ) : (
+              <span className="hidden" data-testid="analog-readout" />
+            )}
+          </span>
+          <div ref={infoWrapRef} className="relative">
+            <button
+              type="button"
+              className="aq-analog-info-btn"
+              aria-label={t("analog.infoBtn")}
+              aria-expanded={infoOpen}
+              title={caption}
+              onClick={() => setInfoOpen((prev) => !prev)}
+              data-testid="btn-analog-info"
+            >
+              <HelpCircle size={14} aria-hidden="true" />
+            </button>
+            <p
+              className={infoOpen ? "aq-analog-info-pop" : "sr-only"}
+              role={infoOpen ? "note" : undefined}
+              data-testid="analog-caption"
+            >
+              {caption}
+            </p>
+          </div>
+          <button
+            ref={fsBtnRef}
+            type="button"
+            className="aq-analog-fs-btn"
+            title={t("analog.fullscreen.enterTitle")}
+            onClick={openFullscreen}
+            data-testid="btn-analog-fullscreen"
+          >
+            <Maximize2 size={13} aria-hidden="true" />
+            <span>{t("analog.fullscreen.enter")}</span>
+          </button>
+        </div>
       </div>
       )}
 
       <div
         ref={hostRef}
-        className={`relative flex-1 ${isPi ? "min-h-0" : "min-h-[240px]"} rounded-md border border-border bg-surface-0 overflow-hidden flex flex-col`}
+        className={`relative flex-1 ${isPi ? "min-h-0" : "min-h-[240px]"} overflow-hidden flex flex-col ${
+          isPi
+            ? "rounded-md border border-border bg-surface-0"
+            : isPhoto
+              ? `aq-analog-stage aq-analog-stage-photo aq-analog-stage-photo-${machine}`
+              : "aq-analog-stage aq-analog-stage-vector"
+        }`}
         dir="ltr"
+        onDoubleClick={!isPi ? openFullscreen : undefined}
       >
         <div
-          className={`flex-1 min-h-0 p-3 transition-opacity ${panel === "offline" || panel === "nocap" ? "opacity-50" : ""}`}
+          className={`flex-1 min-h-0 ${isPi ? "p-3" : isPhoto ? "" : "p-2"} transition-opacity ${panel === "offline" || panel === "nocap" ? "opacity-50" : ""}`}
           role="img"
           aria-label={drawingLabel}
           data-testid="analog-drawing"
@@ -647,7 +766,7 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
             <TurntableDrawing key={`tt-${look}`} {...drawingProps} label={label} rpmLabel={t("analog.rpm")} />
           )}
         </div>
-        {showReadoutRow && (
+        {showPiReadoutRow && (
           <div
             className="min-h-[26px] px-3 pb-2 text-center font-mono text-[12px] text-ink-muted"
             data-testid="analog-readout"
@@ -656,10 +775,9 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
           </div>
         )}
         {panel !== null && (
-          // a rajz alatti sávban (a rajz alsó margója és a számkijelzés sora együtt 38 px): a gépet nem takarja, és a rajz
-          // mérete sem változik tőle
+          // Bal alsó sarok: csak akkor jelenik meg, ha van mit mondania (üres, offline, régi motor).
           <div
-            className="absolute left-1/2 bottom-0.5 -translate-x-1/2 w-max max-w-[calc(100%-24px)] flex items-center gap-x-3 flex-wrap justify-center rounded-md border border-border bg-surface-1 px-3 py-px min-h-[30px] text-[12px] text-ink shadow-[var(--shadow-panel)]"
+            className={`absolute z-[5] w-max max-w-[calc(100%-24px)] flex items-center gap-x-2.5 flex-wrap text-[12px] ${panelStyleClass}`}
             data-testid="analog-panel"
             data-panel={panel}
           >
@@ -669,7 +787,7 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
             {panel === "empty" && !isPi && (
               <button
                 type="button"
-                className="aq-btn h-[28px] text-[12px]"
+                className={isPhoto ? "aq-btn aq-btn-primary h-[28px] text-[12px]" : "aq-btn h-[28px] text-[12px]"}
                 onClick={() => setActiveView("library")}
                 data-testid="btn-analog-open-library"
               >
@@ -680,11 +798,22 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
         )}
       </div>
 
-      {!isPi && (
-        <p className="text-[12px] text-ink-muted m-0 min-h-[18px]" data-testid="analog-caption">
-          {caption}
-        </p>
+      {fullscreen && !isPi && (
+        <AnalogFullscreen
+          machine={machine}
+          look={look}
+          vuRef={vuRef}
+          label={label}
+          speedLabels={speedLabels}
+          drawingLabel={drawingLabel}
+          feed={feed}
+          reducedMotion={reducedMotion}
+          t={t}
+          applyFrame={applyFsFrame}
+          onClose={closeFullscreen}
+        />
       )}
+
       <p className="sr-only" role="status" aria-live="polite" data-testid="analog-announce">
         {announce}
       </p>
