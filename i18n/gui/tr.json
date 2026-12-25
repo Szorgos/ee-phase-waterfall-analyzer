@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Tam ekran",
   "analog.fullscreen.enterTitle": "Tam ekran modu (F11)",
   "analog.fullscreen.exit": "Çıkış",
-  "analog.fullscreen.dialogLabel": "Tam ekranda analog cihaz"
+  "analog.fullscreen.dialogLabel": "Tam ekranda analog cihaz",
+  "wf.fullscreen.dialogLabel": "Tam ekranda şelale"
 }

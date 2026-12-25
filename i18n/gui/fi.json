@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Koko näyttö",
   "analog.fullscreen.enterTitle": "Koko näytön tila (F11)",
   "analog.fullscreen.exit": "Poistu",
-  "analog.fullscreen.dialogLabel": "Analoginen laite koko näytöllä"
+  "analog.fullscreen.dialogLabel": "Analoginen laite koko näytöllä",
+  "wf.fullscreen.dialogLabel": "Vesiputous koko näytöllä"
 }

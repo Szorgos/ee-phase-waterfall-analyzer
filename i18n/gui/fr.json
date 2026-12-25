@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Plein écran",
   "analog.fullscreen.enterTitle": "Mode plein écran (F11)",
   "analog.fullscreen.exit": "Quitter",
-  "analog.fullscreen.dialogLabel": "Appareil analogique en plein écran"
+  "analog.fullscreen.dialogLabel": "Appareil analogique en plein écran",
+  "wf.fullscreen.dialogLabel": "Cascade en plein écran"
 }

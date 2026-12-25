@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "全画面",
   "analog.fullscreen.enterTitle": "全画面表示 (F11)",
   "analog.fullscreen.exit": "終了",
-  "analog.fullscreen.dialogLabel": "アナログ機器の全画面表示"
+  "analog.fullscreen.dialogLabel": "アナログ機器の全画面表示",
+  "wf.fullscreen.dialogLabel": "ウォーターフォール全画面"
 }

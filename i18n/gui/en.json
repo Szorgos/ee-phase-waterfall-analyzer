@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Fullscreen",
   "analog.fullscreen.enterTitle": "Fullscreen mode (F11)",
   "analog.fullscreen.exit": "Exit",
-  "analog.fullscreen.dialogLabel": "Analog machine in fullscreen"
+  "analog.fullscreen.dialogLabel": "Analog machine in fullscreen",
+  "wf.fullscreen.dialogLabel": "Waterfall fullscreen"
 }

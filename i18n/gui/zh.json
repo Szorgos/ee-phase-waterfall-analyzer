@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "全屏",
   "analog.fullscreen.enterTitle": "全屏模式 (F11)",
   "analog.fullscreen.exit": "退出",
-  "analog.fullscreen.dialogLabel": "全屏模拟设备"
+  "analog.fullscreen.dialogLabel": "全屏模拟设备",
+  "wf.fullscreen.dialogLabel": "全屏瀑布图"
 }

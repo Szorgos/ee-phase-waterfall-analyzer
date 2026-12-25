@@ -165,7 +165,8 @@
   "btn-wf-on": {"fajta":"kapcsolo","uzenet":null},
   "select-wf-level": {"fajta":"lista","uzenet":null},
   "btn-wf-flow": {"fajta":"gomb","uzenet":null},
-  "btn-wf-settings": {"fajta":"lenyito","uzenet":null}
+  "btn-wf-settings": {"fajta":"lenyito","uzenet":null},
+  "btn-wf-fullscreen": {"fajta":"gomb","uzenet":null}
  },
  "Vízesés – beállítások": {
   "select-wf-timesteps": {"fajta":"lista","uzenet":null},

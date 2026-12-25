@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Schermo intero",
   "analog.fullscreen.enterTitle": "Modalità schermo intero (F11)",
   "analog.fullscreen.exit": "Esci",
-  "analog.fullscreen.dialogLabel": "Dispositivo analogico a schermo intero"
+  "analog.fullscreen.dialogLabel": "Dispositivo analogico a schermo intero",
+  "wf.fullscreen.dialogLabel": "Cascata a schermo intero"
 }

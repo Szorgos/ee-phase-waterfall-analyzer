@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Fullskjerm",
   "analog.fullscreen.enterTitle": "Fullskjermmodus (F11)",
   "analog.fullscreen.exit": "Avslutt",
-  "analog.fullscreen.dialogLabel": "Analog enhet i fullskjerm"
+  "analog.fullscreen.dialogLabel": "Analog enhet i fullskjerm",
+  "wf.fullscreen.dialogLabel": "Vannfall i fullskjerm"
 }

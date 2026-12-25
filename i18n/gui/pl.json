@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Pełny ekran",
   "analog.fullscreen.enterTitle": "Tryb pełnoekranowy (F11)",
   "analog.fullscreen.exit": "Wyjdź",
-  "analog.fullscreen.dialogLabel": "Urządzenie analogowe na pełnym ekranie"
+  "analog.fullscreen.dialogLabel": "Urządzenie analogowe na pełnym ekranie",
+  "wf.fullscreen.dialogLabel": "Wodospad na pełnym ekranie"
 }

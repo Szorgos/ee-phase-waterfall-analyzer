@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Celá obrazovka",
   "analog.fullscreen.enterTitle": "Režim celé obrazovky (F11)",
   "analog.fullscreen.exit": "Ukončit",
-  "analog.fullscreen.dialogLabel": "Analogový přístroj na celé obrazovce"
+  "analog.fullscreen.dialogLabel": "Analogový přístroj na celé obrazovce",
+  "wf.fullscreen.dialogLabel": "Vodopád na celé obrazovce"
 }

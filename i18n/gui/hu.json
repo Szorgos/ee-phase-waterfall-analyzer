@@ -3795,5 +3795,6 @@
   "analog.fullscreen.enter": "Teljes képernyő",
   "analog.fullscreen.enterTitle": "Teljes képernyős mód (F11)",
   "analog.fullscreen.exit": "Kilépés",
-  "analog.fullscreen.dialogLabel": "Analóg gép teljes képernyőn"
+  "analog.fullscreen.dialogLabel": "Analóg gép teljes képernyőn",
+  "wf.fullscreen.dialogLabel": "Vízesés teljes képernyőn"
 }
