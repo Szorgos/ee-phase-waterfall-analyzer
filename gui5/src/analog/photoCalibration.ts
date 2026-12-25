@@ -2,14 +2,18 @@
  * „Fotó – élő” (2.5D) analóg grafika: kalibráció és tiszta perspektíva-/érintőszámítás (DOM és React nélkül).
  *
  * A koordináták az F1-ben 1:1 felbontással (1600×900, skálázás 1,0) megőrzött alaplapokhoz szólnak.
- * - Orsós magnó: a `rear` és `front` CSS `matrix3d` homográfia tiszta függvényből készül a 4-4 sarokból;
+ * - Orsós magnó: a `rear` és `front` homográfia tiszta függvényből készül a 4-4 sarokból;
  *   a régi, nem használt `leftReelEllipse` / `rightReelEllipse` mezők kimaradtak; a szalag ki- és belépő
  *   pontjai valódi külső érintők a görgők körül (`outerTangent2D`).
- * - VU-mérő: mindkét ablak a saját kanonikus téglalapjából `matrix3d` homográfiával vetítődik a 4
+ * - VU-mérő: mindkét ablak a saját kanonikus téglalapjából homográfiával vetítődik a 4
  *   `windowQuad` sarokra, így a skála alja és a tű forgáspontja követi a 0°-os alsó peremet (a 12-16-i
  *   jobb oldali szöghiba javítása).
  * - Lemezjátszó: az alaplapra mért ellipszisek és az orsócsap (F2), valamint a hangkar 8 képkockájának közös
  *   forgáspontja, helye és tűhegyei (F1b/F5, `PHOTO_TURNTABLE_ARM_CALIBRATION`).
+ *
+ * A homográfia csak számításra való, CSS-be nem kerül: a WebKitGTK gyorsítás nélkül elhagyja a 3D-s CSS-transzformáció
+ * perspektív osztását, és a rétegek elcsúsznak a fotón. A rajz ezért kizárólag 2D `matrix(a,b,c,d,e,f)`-et használ
+ * (`affineAt`, `affineForCircle`), a VU pontjai pedig `projectPoint`-tal, pontosan vetítve készülnek.
  */
 import { needleAngleDeg, vuToFraction } from "./analogMath";
 
@@ -21,7 +25,7 @@ export interface Point2D {
 /** Négyszög sarkai kötött sorrendben: bal felső, jobb felső, jobb alsó, bal alsó. */
 export type Quad2D = readonly [Point2D, Point2D, Point2D, Point2D];
 
-/** Oszlopfolytonos 4×4-es CSS `matrix3d` mátrix (16 szám). */
+/** Oszlopfolytonos 4×4-es homográfia (16 szám). */
 export type Matrix4x4 = readonly [
   number, number, number, number,
   number, number, number, number,
@@ -88,7 +92,7 @@ function solveLinear8(a: number[][], b: number[]): number[] {
 
 /**
  * Projektív homográfia számítása a `(0, 0)–(srcW, srcH)` téglalapból a `dstQuad` 4 sarkára.
- * Visszaadott forma: oszlopfolytonos CSS `matrix3d` (16 elem).
+ * Visszaadott forma: oszlopfolytonos 4×4-es mátrix (16 elem).
  */
 export function solveHomography(srcW: number, srcH: number, dstQuad: Quad2D): Matrix4x4 {
   const src: readonly Point2D[] = [
@@ -122,12 +126,7 @@ export function solveHomography(srcW: number, srcH: number, dstQuad: Quad2D): Ma
   ];
 }
 
-/** CSS `matrix3d(...)` sztring előállítása. */
-export function homographyToCssMatrix3d(m: Matrix4x4): string {
-  return `matrix3d(${m.join(",")})`;
-}
-
-/** Pont előrevetítése oszlopfolytonos CSS `matrix3d` homográfián keresztül. */
+/** Pont előrevetítése oszlopfolytonos homográfián keresztül. */
 export function projectPoint(m: Matrix4x4, u: number, v: number): Point2D {
   const x = m[0] * u + m[4] * v + m[12];
   const y = m[1] * u + m[5] * v + m[13];
@@ -136,6 +135,42 @@ export function projectPoint(m: Matrix4x4, u: number, v: number): Point2D {
     throw new Error("A vetített pont a végtelenbe esik (w ≈ 0).");
   }
   return { x: x / w, y: y / w };
+}
+
+/** 2D affin leképezés, a CSS és az SVG `matrix(a,b,c,d,e,f)` sorrendjében. */
+export type Affine2D = readonly [number, number, number, number, number, number];
+
+/** A homográfia helyi (Jacobi-) közelítése a `p` pontban: a helyi (0, 0) pontosan a `p` képére kerül. */
+export function affineAt(m: Matrix4x4, p: Point2D): Affine2D {
+  const w = m[3] * p.x + m[7] * p.y + m[15];
+  const { x, y } = projectPoint(m, p.x, p.y);
+  return [(m[0] - x * m[3]) / w, (m[1] - y * m[3]) / w, (m[4] - x * m[7]) / w, (m[5] - y * m[7]) / w, x, y];
+}
+
+/**
+ * Affin közelítés egy `center` körül forgó laphoz. Perspektívában a kör képe ellipszis, de a kör középpontjának képe
+ * nem az ellipszis középpontja. Itt a helyi (0, 0) a `radius` sugarú kör képének (az ellipszisnek) a középpontjára
+ * kerül, így ez a kör a fotón a helyén látszik; a többi sugáron az eltérés az `affineAt`-hez képest kisebb.
+ */
+export function affineForCircle(m: Matrix4x4, center: Point2D, radius: number): Affine2D {
+  const [a, b, c, d, e, f] = affineAt(m, center);
+  const g = Math.hypot(m[3], m[7]);
+  if (g < 1e-12) return [a, b, c, d, e, f]; // nincs perspektíva: a közelítés pontos
+  // a perspektíva irányába eső átmérő két végpontjának képe az ellipszis egy átmérője
+  const ux = (m[3] / g) * radius;
+  const uy = (m[7] / g) * radius;
+  const p = projectPoint(m, center.x + ux, center.y + uy);
+  const q = projectPoint(m, center.x - ux, center.y - uy);
+  return [a, b, c, d, (p.x + q.x) / 2, (p.y + q.y) / 2];
+}
+
+export function applyAffine(m: Affine2D, u: number, v: number): Point2D {
+  return { x: m[0] * u + m[2] * v + m[4], y: m[1] * u + m[3] * v + m[5] };
+}
+
+/** `matrix(...)` szöveg; a CSS `transform` és az SVG `transform` attribútum is elfogadja. */
+export function affineToMatrix(m: Affine2D): string {
+  return `matrix(${m.map((n, i) => n.toFixed(i < 4 ? 5 : 2)).join(",")})`;
 }
 
 /** A 2D projektív 3×3 al-mátrix inverze oszlopfolytonos `Matrix4x4` alakban (képernyő → kanonikus sík). */
@@ -246,19 +281,30 @@ export const PHOTO_REEL_CALIBRATION = {
   counterDisplayRect: { x: 1054, y: 602, width: 94, height: 46 } satisfies PlateRect,
 } as const;
 
-export const REEL_REAR_MATRIX3D: Matrix4x4 = solveHomography(
+export const REEL_REAR_HOMOGRAPHY: Matrix4x4 = solveHomography(
   PHOTO_REEL_CALIBRATION.canonicalPlane.width,
   PHOTO_REEL_CALIBRATION.canonicalPlane.height,
   PHOTO_REEL_CALIBRATION.rearFaceplateQuad
 );
 
-export const REEL_FRONT_MATRIX3D: Matrix4x4 = solveHomography(
+export const REEL_FRONT_HOMOGRAPHY: Matrix4x4 = solveHomography(
   PHOTO_REEL_CALIBRATION.canonicalPlane.width,
   PHOTO_REEL_CALIBRATION.canonicalPlane.height,
   PHOTO_REEL_CALIBRATION.frontFaceplateQuad
 );
 
-const REEL_REAR_INV_MATRIX3D: Matrix4x4 = invertHomography(REEL_REAR_MATRIX3D);
+const REEL_REAR_INV_HOMOGRAPHY: Matrix4x4 = invertHomography(REEL_REAR_HOMOGRAPHY);
+
+/**
+ * A két orsó 2D síkja (bal, jobb): a helyi (0, 0) az orsó tengelye. A `tapeMinRadius` sugarú kör, vagyis az álló agysapka
+ * körüli gyűrű kerül pontosan a helyére, mert ott látszana legjobban, ha a forgó korong és az agy nem egytengelyű.
+ */
+const reelPlanes = (m: Matrix4x4): readonly [Affine2D, Affine2D] => {
+  const { leftHub, rightHub, tapeMinRadius } = PHOTO_REEL_CALIBRATION.canonicalPlane;
+  return [affineForCircle(m, leftHub, tapeMinRadius), affineForCircle(m, rightHub, tapeMinRadius)];
+};
+export const REEL_REAR_PLANES = reelPlanes(REEL_REAR_HOMOGRAPHY);
+export const REEL_FRONT_PLANES = reelPlanes(REEL_FRONT_HOMOGRAPHY);
 
 export interface ReelSideTapeTangent {
   /** Érintőpont a tekercsen (kanonikus előlap-síkban). */
@@ -267,7 +313,7 @@ export interface ReelSideTapeTangent {
   readonly rollerCanonical: Point2D;
   /** A görgő középpontja kanonikus előlap-síkban. */
   readonly rollerCenterCanonical: Point2D;
-  /** Érintőpont a tekercsen (1600×900 képernyőtér). */
+  /** Érintőpont a kirajzolt tekercsen (1600×900 képernyőtér, az orsó 2D síkjával). */
   readonly packScreen: Point2D;
   /** Érintőpont a külső görgőn (1600×900 képernyőtér). */
   readonly rollerScreen: Point2D;
@@ -285,8 +331,8 @@ export function reelTapeTangents(
   const { leftHub, rightHub } = PHOTO_REEL_CALIBRATION.canonicalPlane;
   const { leftOuterRoller, rightOuterRoller, rollerCanonicalRadius } = PHOTO_REEL_CALIBRATION.tapeWaypoints;
 
-  const leftRollerCan = projectPoint(REEL_REAR_INV_MATRIX3D, leftOuterRoller.x, leftOuterRoller.y);
-  const rightRollerCan = projectPoint(REEL_REAR_INV_MATRIX3D, rightOuterRoller.x, rightOuterRoller.y);
+  const leftRollerCan = projectPoint(REEL_REAR_INV_HOMOGRAPHY, leftOuterRoller.x, leftOuterRoller.y);
+  const rightRollerCan = projectPoint(REEL_REAR_INV_HOMOGRAPHY, rightOuterRoller.x, rightOuterRoller.y);
 
   // A bal tekercsről lefelé a bal oldalon (+1), a jobb tekercsre alulról a jobb oldalon (-1) fut a szalag.
   const tL = outerTangent2D(leftHub, leftPackR, leftRollerCan, rollerCanonicalRadius, 1);
@@ -297,15 +343,15 @@ export function reelTapeTangents(
       packCanonical: tL.ta,
       rollerCanonical: tL.tb,
       rollerCenterCanonical: leftRollerCan,
-      packScreen: projectPoint(REEL_REAR_MATRIX3D, tL.ta.x, tL.ta.y),
-      rollerScreen: projectPoint(REEL_REAR_MATRIX3D, tL.tb.x, tL.tb.y),
+      packScreen: applyAffine(REEL_REAR_PLANES[0], tL.ta.x - leftHub.x, tL.ta.y - leftHub.y),
+      rollerScreen: projectPoint(REEL_REAR_HOMOGRAPHY, tL.tb.x, tL.tb.y),
     },
     right: {
       packCanonical: tR.ta,
       rollerCanonical: tR.tb,
       rollerCenterCanonical: rightRollerCan,
-      packScreen: projectPoint(REEL_REAR_MATRIX3D, tR.ta.x, tR.ta.y),
-      rollerScreen: projectPoint(REEL_REAR_MATRIX3D, tR.tb.x, tR.tb.y),
+      packScreen: applyAffine(REEL_REAR_PLANES[1], tR.ta.x - rightHub.x, tR.ta.y - rightHub.y),
+      rollerScreen: projectPoint(REEL_REAR_HOMOGRAPHY, tR.tb.x, tR.tb.y),
     },
   };
 }
@@ -322,7 +368,7 @@ export interface PhotoVuPeakLamp {
 export interface PhotoVuSideCalibration {
   readonly windowQuad: Quad2D;
   readonly peakLamp: PhotoVuPeakLamp;
-  readonly matrix3d: Matrix4x4;
+  readonly homography: Matrix4x4;
 }
 
 /** Kanonikus (síkbeli) VU-ablak, amelyet a 4 `windowQuad` sarokra vetítünk. */
@@ -354,12 +400,12 @@ export const PHOTO_VU_CALIBRATION: { left: PhotoVuSideCalibration; right: PhotoV
   left: {
     windowQuad: VU_LEFT_QUAD,
     peakLamp: { cx: 274, cy: 424, rx: 26, ry: 31 },
-    matrix3d: solveHomography(PHOTO_VU_CANONICAL.width, PHOTO_VU_CANONICAL.height, VU_LEFT_QUAD),
+    homography: solveHomography(PHOTO_VU_CANONICAL.width, PHOTO_VU_CANONICAL.height, VU_LEFT_QUAD),
   },
   right: {
     windowQuad: VU_RIGHT_QUAD,
     peakLamp: { cx: 1414, cy: 456, rx: 21, ry: 26 },
-    matrix3d: solveHomography(PHOTO_VU_CANONICAL.width, PHOTO_VU_CANONICAL.height, VU_RIGHT_QUAD),
+    homography: solveHomography(PHOTO_VU_CANONICAL.width, PHOTO_VU_CANONICAL.height, VU_RIGHT_QUAD),
   },
 };
 
@@ -376,7 +422,7 @@ export function vuCanonicalPolarPoint(radius: number, angleDeg: number): Point2D
 export function vuScalePointScreen(side: "left" | "right", vu: number, radius = PHOTO_VU_CANONICAL.arcRadius): Point2D {
   const angleDeg = needleAngleDeg(vuToFraction(vu));
   const p = vuCanonicalPolarPoint(radius, angleDeg);
-  return projectPoint(PHOTO_VU_CALIBRATION[side].matrix3d, p.x, p.y);
+  return projectPoint(PHOTO_VU_CALIBRATION[side].homography, p.x, p.y);
 }
 
 /** Pont ellenőrzése a konvex/trapéz `windowQuad` belsejében. */

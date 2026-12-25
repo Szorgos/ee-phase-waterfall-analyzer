@@ -340,7 +340,7 @@
 }
 
 /* ==========================================================================
- * „Fotó – élő” orsós magnó (F4): a fotóalaplap 1600×900-as színpadon, rajta CSS matrix3d síkok. A fotó stúdiórender
+ * „Fotó – élő” orsós magnó (F4): a fotóalaplap 1600×900-as színpadon, rajta 2D-s ferde síkok (3D CSS nincs). A fotó stúdiórender
  * minden témán ugyanaz; a színek itt csak a ráfestett rétegekhez (szalag, számláló, árnyék, tekercs) kellenek.
  * A forgó elemeken nincs filter és mask (WebKitGTK, analog-drawings teszt); a will-change-et a képkocka kapcsolja.
  * ========================================================================== */
@@ -494,8 +494,6 @@
 
 .an-photo-vu-svg {
   position: absolute;
-  left: 0;
-  top: 0;
   display: block;
   overflow: hidden;
   pointer-events: none;

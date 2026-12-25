@@ -173,7 +173,7 @@ describe("„Fotó – élő” magnó (F4): a valódi AnalogStage", () => {
   const deg = (name: string) => Number(/rotate\(([-\d.]+)deg\)/.exec(part(name)?.style.transform ?? "")?.[1]);
   const scale = (name: string) => Number(/scale\(([\d.]+)\)/.exec(part(name)?.style.transform ?? "")?.[1]);
 
-  it("a magnó „Fotó – élő” rajza: fotóalaplap, két 3D-sík, a képkocka-részek; gomb, tekerősáv és fókuszálható elem nincs", () => {
+  it("a magnó „Fotó – élő” rajza: fotóalaplap, orsónként 2D síkok, a képkocka-részek; gomb, tekerősáv és fókuszálható elem nincs", () => {
     act(() => root.render(<AnalogStage />));
     runFrames(3);
     const drawing = q('[data-testid="analog-drawing"]')!;
@@ -190,10 +190,19 @@ describe("„Fotó – élő” magnó (F4): a valódi AnalogStage", () => {
       expect(img.getAttribute("alt")).toBe("");
       expect(img.getAttribute("src") ?? "").not.toBe("");
     }
-    // a két sík projektív matrix3d (F2 homográfia)
+    // orsónként árnyék-, hátsó és első sík, mind 2D matrix (3D-s transzformáció gyorsítás nélkül elcsúszna)
     const planes = [...host.querySelectorAll<HTMLElement>(".an-photo-plane")];
-    expect(planes.length).toBe(2);
-    for (const pl of planes) expect(pl.style.transform).toMatch(/^matrix3d\(/);
+    expect(planes.length).toBe(6);
+    for (const pl of planes) expect(pl.style.transform).toMatch(/^matrix\(/);
+    // a forgó perem a saját orsója síkjában van, a sík tengelye az álló agysapka közepe
+    [PHOTO_REEL_CALIBRATION.hubCaps.left, PHOTO_REEL_CALIBRATION.hubCaps.right].forEach((cap, i) => {
+      const front = host.querySelector<HTMLElement>(`[data-plane="front${i}"]`)!;
+      expect(front.querySelector(`[data-part="rot${i}"]`)).not.toBeNull();
+      expect(host.querySelector(`[data-plane="rear${i}"] [data-part="rearrot${i}"]`)).not.toBeNull();
+      expect(host.querySelector(`[data-plane="rear${i}"] [data-part="pack${i}"]`)).not.toBeNull();
+      const m = front.style.transform.slice(7, -1).split(",").map(Number);
+      expect(Math.hypot(m[4]! - cap.x - cap.width / 2, m[5]! - cap.y - cap.height / 2), `orsó ${i}`).toBeLessThan(1.5);
+    });
     // V0: a rajzon nincs vezérlő
     expect(drawing.querySelectorAll("button, input, a, [role='button'], [role='slider'], [tabindex]").length).toBe(0);
   });

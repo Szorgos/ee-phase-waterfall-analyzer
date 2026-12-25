@@ -293,7 +293,7 @@ function applyFrame(
   }
   const running = m.spin > RUN_LAMP_SPIN;
   if (machine === "reel" && look === "photo") {
-    // F4: „Fotó – élő” magnó: ugyanaz a mozgásállapot és számláló, a 3D-síkok saját elemein
+    // F4: „Fotó – élő” magnó: ugyanaz a mozgásállapot és számláló, a fotóra illesztett saját elemein
     applyPhotoReelFrame(parts, m, s.media.position, running);
     return;
   }
@@ -656,8 +656,10 @@ export function AnalogStage({ variant = "full", machine: machineProp, showReadou
           </div>
         )}
         {panel !== null && (
+          // a rajz alatti sávban (a rajz alsó margója és a számkijelzés sora együtt 38 px): a gépet nem takarja, és a rajz
+          // mérete sem változik tőle
           <div
-            className="absolute left-1/2 top-3 -translate-x-1/2 w-max max-w-[calc(100%-24px)] flex items-center gap-3 flex-wrap justify-center rounded-md border border-border bg-surface-1 px-3 py-2 text-[12px] text-ink shadow-[var(--shadow-panel)]"
+            className="absolute left-1/2 bottom-0.5 -translate-x-1/2 w-max max-w-[calc(100%-24px)] flex items-center gap-x-3 flex-wrap justify-center rounded-md border border-border bg-surface-1 px-3 py-px min-h-[30px] text-[12px] text-ink shadow-[var(--shadow-panel)]"
             data-testid="analog-panel"
             data-panel={panel}
           >

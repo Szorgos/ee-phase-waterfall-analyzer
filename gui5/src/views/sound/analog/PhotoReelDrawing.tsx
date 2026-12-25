@@ -2,11 +2,11 @@ import { memo, useRef } from "react";
 import { formatClock, reelRadii } from "@/analog/analogMath";
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import {
-  homographyToCssMatrix3d,
+  affineToMatrix,
   PHOTO_PLATE_RESOLUTION,
   PHOTO_REEL_CALIBRATION,
-  REEL_FRONT_MATRIX3D,
-  REEL_REAR_MATRIX3D,
+  REEL_FRONT_PLANES,
+  REEL_REAR_PLANES,
 } from "@/analog/photoCalibration";
 import { PHOTO_REEL_SPRITE_CANON, photoReelFrame } from "@/analog/photoReel";
 import hubLeftUrl from "@/assets/plates/reel_hub_left.webp";
@@ -17,7 +17,8 @@ import { anFont, paint, v, type DrawingProps, type PartEl, type PartMap } from "
 import { useFitStage } from "./photoStage";
 
 /**
- * „Fotó – élő” orsós magnó (F4). Fotóalaplap, rajta két projektív sík (CSS `matrix3d`, F2 kalibráció):
+ * „Fotó – élő” orsós magnó (F4). Fotóalaplap, rajta orsónként két ferde sík (2D CSS `matrix`, F2 kalibráció; 3D-s
+ * transzformáció nincs, mert gyorsítás nélkül a WebKitGTK rossz helyre rajzolná):
  * - hátsó sík: vetett árnyék (`an-fx`), a hátsó perem (forog), álló sötétítő korong, a szalagtekercs;
  * - első sík: az első perem (forog, ugyanazzal a szöggel);
  * - legelöl az álló NAB-agyak, alattuk SVG-ben a szalag útja és a számláló.
@@ -33,9 +34,9 @@ export const PHOTO_REEL_PARTS = [...PHOTO_REEL_ROTATING_PARTS, "pack0", "pack1",
 const { width: W, height: H } = PHOTO_PLATE_RESOLUTION;
 const CAL = PHOTO_REEL_CALIBRATION;
 const PLANE = CAL.canonicalPlane;
-const REAR_CSS = homographyToCssMatrix3d(REEL_REAR_MATRIX3D);
-const FRONT_CSS = homographyToCssMatrix3d(REEL_FRONT_MATRIX3D);
-const HUBS = [PLANE.leftHub, PLANE.rightHub] as const;
+const REAR_CSS = REEL_REAR_PLANES.map(affineToMatrix);
+const FRONT_CSS = REEL_FRONT_PLANES.map(affineToMatrix);
+const REELS = [0, 1] as const;
 const SPRITE = PHOTO_REEL_SPRITE_CANON;
 const T_MAX = PLANE.tapeMaxRadius;
 const FLANGE_R = PLANE.reelRadius;
@@ -72,13 +73,10 @@ export function applyPhotoReelFrame(
   if (counter && counter.textContent !== clock) counter.textContent = clock;
 }
 
-function Flange({ i, name, reg, initial }: { i: 0 | 1; name: string; reg: DrawingProps["reg"]; initial: string }) {
-  const hub = HUBS[i];
+/** Az egyik perem; a szülő sík (0, 0) pontja az orsó tengelye. */
+function Flange({ name, reg, initial }: { name: string; reg: DrawingProps["reg"]; initial: string }) {
   return (
-    <div
-      className="an-photo-abs"
-      style={{ left: hub.x - SPRITE / 2, top: hub.y - SPRITE / 2, width: SPRITE, height: SPRITE }}
-    >
+    <div className="an-photo-abs" style={{ left: -SPRITE / 2, top: -SPRITE / 2, width: SPRITE, height: SPRITE }}>
       <div ref={reg(name)} data-part={name} className="an-photo-rot" style={{ transform: initial }}>
         <img src={spriteUrl} alt="" draggable={false} className="an-photo-img" />
       </div>
@@ -145,40 +143,37 @@ function PhotoReelDrawingBody({ idp, reg }: DrawingProps) {
           </text>
         </svg>
 
-        {/* hátsó sík: árnyék, hátsó perem, sötétítés (álló), szalagtekercs */}
-        <div className="an-photo-plane" style={{ width: PLANE.width, height: PLANE.height, transform: REAR_CSS }}>
-          {HUBS.map((hub, i) => (
+        {/* hátsó síkok: előbb a két árnyék, aztán orsónként a hátsó perem, a sötétítés (álló) és a szalagtekercs */}
+        {REELS.map((i) => (
+          <div key={`sh${i}`} className="an-photo-plane" style={{ transform: REAR_CSS[i] }}>
             <div
-              key={`sh${i}`}
               className="an-photo-abs an-photo-cast an-fx"
-              style={{ left: hub.x - FLANGE_R * 1.12 - 14, top: hub.y - FLANGE_R * 1.12 + 18, width: FLANGE_R * 2.24, height: FLANGE_R * 2.24 }}
+              style={{ left: -FLANGE_R * 1.12 - 14, top: -FLANGE_R * 1.12 + 18, width: FLANGE_R * 2.24, height: FLANGE_R * 2.24 }}
             />
-          ))}
-          <Flange i={0} name="rearrot0" reg={reg} initial={f0.rotate[0]} />
-          <Flange i={1} name="rearrot1" reg={reg} initial={f0.rotate[1]} />
-          {HUBS.map((hub, i) => (
+          </div>
+        ))}
+        {REELS.map((i) => (
+          <div key={`rear${i}`} className="an-photo-plane" data-plane={`rear${i}`} style={{ transform: REAR_CSS[i] }}>
+            <Flange name={`rearrot${i}`} reg={reg} initial={f0.rotate[i]} />
             <div
-              key={`sd${i}`}
               className="an-photo-abs an-photo-shade"
-              style={{ left: hub.x - FLANGE_R, top: hub.y - FLANGE_R, width: FLANGE_R * 2, height: FLANGE_R * 2 }}
+              style={{ left: -FLANGE_R, top: -FLANGE_R, width: FLANGE_R * 2, height: FLANGE_R * 2 }}
             />
-          ))}
-          {HUBS.map((hub, i) => (
             <div
-              key={`pk${i}`}
               ref={reg(`pack${i}`)}
               data-part={`pack${i}`}
               className="an-photo-abs an-photo-pack"
-              style={{ left: hub.x - T_MAX, top: hub.y - T_MAX, width: T_MAX * 2, height: T_MAX * 2, transform: f0.packScale[i] }}
+              style={{ left: -T_MAX, top: -T_MAX, width: T_MAX * 2, height: T_MAX * 2, transform: f0.packScale[i] }}
             />
-          ))}
-        </div>
+          </div>
+        ))}
 
-        {/* első sík: az első perem (az előlap normálisa mentén előrébb) */}
-        <div className="an-photo-plane" style={{ width: PLANE.width, height: PLANE.height, transform: FRONT_CSS }}>
-          <Flange i={0} name="rot0" reg={reg} initial={f0.rotate[0]} />
-          <Flange i={1} name="rot1" reg={reg} initial={f0.rotate[1]} />
-        </div>
+        {/* első síkok: az első perem (az előlap normálisa mentén előrébb) */}
+        {REELS.map((i) => (
+          <div key={`front${i}`} className="an-photo-plane" data-plane={`front${i}`} style={{ transform: FRONT_CSS[i] }}>
+            <Flange name={`rot${i}`} reg={reg} initial={f0.rotate[i]} />
+          </div>
+        ))}
 
         {/* a valódi, kiálló NAB-agyak (állnak) */}
         {hubImgs.map(({ url, r }, i) => (

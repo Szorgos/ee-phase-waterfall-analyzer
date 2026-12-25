@@ -1,7 +1,7 @@
 import { memo, useRef } from "react";
 import { DEFAULT_VU_REF_DBFS, needleAngleDeg, vuToFraction } from "@/analog/analogMath";
 import {
-  homographyToCssMatrix3d,
+  affineToMatrix,
   PHOTO_PLATE_RESOLUTION,
   PHOTO_VU_CALIBRATION,
   PHOTO_VU_CANONICAL,
@@ -10,21 +10,28 @@ import {
   PHOTO_FULL_CROP,
   PHOTO_VU_CROPS,
   PHOTO_VU_NARROW_PX,
+  PHOTO_VU_NEEDLE_LEN,
   PHOTO_VU_REF_LABEL,
+  photoVuArcBand,
+  photoVuLabelTransform,
+  photoVuLocal,
   photoVuNeedleTransform,
   photoVuScaleAngle,
+  photoVuTick,
+  photoVuWindowBox,
   type PhotoCrop,
+  type PhotoVuTick,
 } from "@/analog/photoVu";
 import plateUrl from "@/assets/plates/vu_plate.webp";
 import { anFont, paint, v, type DrawingProps, type PartEl, type PartMap } from "./common";
-import { arcPath, f1, pt } from "./geometry";
+import { f1 } from "./geometry";
 import { useFitStage, useNarrowHost } from "./photoStage";
 import { vuRefLabel, type VuDrawingProps } from "./VuDrawing";
 
 /**
  * „Fotó – élő” VU-mérőpár (F6). Fotóalaplap (két üres, borostyán ablak és két csúcslámpa), rá vetítve:
- * - ablakonként a skála és a tű a kanonikus VU-ablakban, a F2-ben mért homográfiával (CSS `matrix3d`), így a skála
- *   alja a fotó ablakának alsó peremét követi, és a jobb ablak sem torzul;
+ * - ablakonként a skála és a tű, a F2-ben mért homográfiával JS-ben vetített pontokból (`photoVu`), így a skála alja a
+ *   fotó ablakának alsó peremét követi, és a jobb ablak sem torzul; 3D-s CSS nincs, ezért gyorsítás nélkül is a helyén áll;
  * - a csúcslámpán sötétítő fátyol (nem világít) vagy fény (világít), a `peakLampL/R` jelből;
  * - a „0 VU = … dBFS” felirat az ablak alatti előlapon, a választott referenciából.
  * A tű a közös `stepNeedle` ballisztikával mozog (`useAnalogAnimation`, `applyPhotoVuFrame`); a dBFS-számkijelzés az
@@ -38,7 +45,6 @@ export const PHOTO_VU_PARTS = ["needle0", "needle1", "lamp0", "lamp1", "vuref0",
 const { width: W, height: H } = PHOTO_PLATE_RESOLUTION;
 const { width: CW, height: CH, pivot: P, arcRadius: R, subArcRadius: SR } = PHOTO_VU_CANONICAL;
 const SIDES = ["left", "right"] as const;
-const PLANE_CSS = SIDES.map((s) => homographyToCssMatrix3d(PHOTO_VU_CALIBRATION[s].matrix3d));
 
 const MAJOR: ReadonlyArray<readonly [number, string]> = [
   [-20, "−20"],
@@ -55,11 +61,33 @@ const MAJOR: ReadonlyArray<readonly [number, string]> = [
 ];
 const MINOR = [-15, -8.5, -6, -4, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5];
 const VU_PCT = [0, 20, 40, 60, 80, 100] as const;
-/** a tű hossza a forgásponttól (a skálaív fölé ér) */
-const NEEDLE_LEN = R + 10;
+const NEEDLE_LEN = PHOTO_VU_NEEDLE_LEN;
 const A_START = -90 + needleAngleDeg(0);
 const A_ZERO = photoVuScaleAngle(0);
 const A_END = -90 + needleAngleDeg(1);
+
+/** Az ablakok álló rajza, egyszer kiszámolva (a képtérben, 1600×900). */
+const FACES = SIDES.map((s) => ({
+  box: photoVuWindowBox(s),
+  quad: PHOTO_VU_CALIBRATION[s].windowQuad.map((p) => `${p.x},${p.y}`).join(" "),
+  // az üvegfény átmenete az ablak síkjában: az egységnégyzet a teljes ablak
+  glass: `${affineToMatrix(photoVuLocal(s, { x: CW / 2, y: CH / 2 }))} translate(${-CW / 2} ${-CH / 2}) scale(${CW} ${CH})`,
+  arc: photoVuArcBand(s, R, 2.2, A_START, A_ZERO),
+  redArc: photoVuArcBand(s, R + 3, 7, A_ZERO, A_END),
+  subArc: photoVuArcBand(s, SR, 1.2, A_START, A_ZERO),
+  pct: VU_PCT.map((pct) => {
+    const a = -90 + needleAngleDeg(vuToFraction(0) * (pct / 100));
+    return { pct, tick: photoVuTick(s, SR, SR - 6, a, 1.2), label: photoVuLabelTransform(s, SR - 17, a) };
+  }),
+  minor: MINOR.map((vu) => ({ vu, tick: photoVuTick(s, R, R + 8, photoVuScaleAngle(vu), 1.4) })),
+  major: MAJOR.map(([vu, text]) => ({
+    vu,
+    text,
+    tick: photoVuTick(s, R - 2, R + 14, photoVuScaleAngle(vu), vu === 0 ? 3 : 2.2),
+    label: photoVuLabelTransform(s, R + 29, photoVuScaleAngle(vu)),
+  })),
+  name: affineToMatrix(photoVuLocal(s, { x: P.x, y: 185 })),
+}));
 
 const METERS_PAIR = [0, 1] as const;
 const METERS_LEFT = [0] as const;
@@ -71,106 +99,93 @@ const METERS_RIGHT = [1] as const;
 export function applyPhotoVuFrame(parts: PartMap, needles: readonly [number, number], lamps: readonly [boolean, boolean]): void {
   for (const i of [0, 1] as const) {
     const n = parts[`needle${i}`];
-    const tr = photoVuNeedleTransform(needles[i]);
+    const tr = photoVuNeedleTransform(SIDES[i], needles[i]);
     if (n && n.getAttribute("transform") !== tr) n.setAttribute("transform", tr);
     const lamp: PartEl | null | undefined = parts[`lamp${i}`];
     if (lamp && lamp.classList.contains("is-on") !== lamps[i]) lamp.classList.toggle("is-on", lamps[i]);
   }
 }
 
-/** Skála és tű egy ablakban (kanonikus 400×260-as sík, a fotó ablakára vetítve). */
-function MeterPlane({ i, idp, reg }: { i: 0 | 1; idp: string; reg: DrawingProps["reg"] }) {
+function Tick({ t, color, vu }: { t: PhotoVuTick; color: string; vu?: number }) {
+  return <line data-vu={vu} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} {...paint(undefined, color, t.width)} />;
+}
+
+/** Skála és tű egy ablakban; az SVG a fotó koordinátáiban rajzol, és pontosan az ablak befoglalójára vág. */
+function MeterFace({ i, idp, reg }: { i: 0 | 1; idp: string; reg: DrawingProps["reg"] }) {
   const ink = v("an-photo-vu-ink");
   const ink2 = v("an-photo-vu-ink-2");
   const red = v("an-photo-vu-red");
   const glassId = `${idp}-vglass${i}`;
+  const face = FACES[i]!;
+  const { box } = face;
   return (
-    <div className="an-photo-plane" style={{ width: CW, height: CH, transform: PLANE_CSS[i] }} data-meter={i}>
-      <svg
-        viewBox={`0 0 ${CW} ${CH}`}
-        width={CW}
-        height={CH}
-        className="an-photo-vu-svg"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <defs>
-          {/* üvegtükröződés: a fotó ablakának fénycsíkja a skála fölött is látszik */}
-          <linearGradient id={glassId} x1="0" y1="0" x2="1" y2="0.62">
-            <stop offset="0.5" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0 }} />
-            <stop offset="0.66" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0.5 }} />
-            <stop offset="0.8" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0.2 }} />
-            <stop offset="1" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0.35 }} />
-          </linearGradient>
-        </defs>
+    <svg
+      viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
+      className="an-photo-vu-svg"
+      style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+      data-meter={i}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <defs>
+        {/* üvegtükröződés: a fotó ablakának fénycsíkja a skála fölött is látszik */}
+        <linearGradient id={glassId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0.62" gradientTransform={face.glass}>
+          <stop offset="0.5" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0 }} />
+          <stop offset="0.66" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0.5 }} />
+          <stop offset="0.8" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0.2 }} />
+          <stop offset="1" style={{ stopColor: v("an-photo-vu-glass"), stopOpacity: 0.35 }} />
+        </linearGradient>
+      </defs>
 
-        {/* −20…0 VU fő ív és a 0…+3 VU piros ív (magas átlagszint, nem torzítás) */}
-        <path d={arcPath(P.x, P.y, R, A_START, A_ZERO)} fill="none" {...paint(undefined, ink, 2.2)} />
-        <path d={arcPath(P.x, P.y, R + 3, A_ZERO, A_END)} fill="none" {...paint(undefined, red, 7)} />
+      {/* −20…0 VU fő ív és a 0…+3 VU piros ív (magas átlagszint, nem torzítás) */}
+      <path d={face.arc} {...paint(ink)} />
+      <path d={face.redArc} {...paint(red)} />
 
-        {/* 0–100 % belső ív (feszültségarányos: 100 % = 0 VU) */}
-        <path d={arcPath(P.x, P.y, SR, A_START, A_ZERO)} fill="none" {...paint(undefined, ink2, 1.2)} />
-        {VU_PCT.map((pct) => {
-          const a = -90 + needleAngleDeg(vuToFraction(0) * (pct / 100));
-          const [ax, ay] = pt(P.x, P.y, SR, a);
-          const [bx, by] = pt(P.x, P.y, SR - 6, a);
-          const [tx, ty] = pt(P.x, P.y, SR - 17, a);
-          return (
-            <g key={pct}>
-              <line x1={ax} y1={ay} x2={bx} y2={by} {...paint(undefined, ink2, 1.2)} />
-              <text x={tx} y={f1(ty + 4)} textAnchor="middle" style={anFont(11, 600, ink2, "mono")}>
-                {pct === 100 ? "100%" : String(pct)}
-              </text>
-            </g>
-          );
-        })}
-
-        {MINOR.map((vu) => {
-          const a = photoVuScaleAngle(vu);
-          const [ax, ay] = pt(P.x, P.y, R, a);
-          const [bx, by] = pt(P.x, P.y, R + 8, a);
-          return <line key={vu} x1={ax} y1={ay} x2={bx} y2={by} {...paint(undefined, vu > 0 ? red : ink, 1.4)} />;
-        })}
-
-        {MAJOR.map(([vu, label]) => {
-          const a = photoVuScaleAngle(vu);
-          const [ax, ay] = pt(P.x, P.y, R - 2, a);
-          const [bx, by] = pt(P.x, P.y, R + 14, a);
-          const [tx, ty] = pt(P.x, P.y, R + 29, a);
-          const col = vu > 0 ? red : ink;
-          return (
-            <g key={vu}>
-              <line data-vu={vu} x1={ax} y1={ay} x2={bx} y2={by} {...paint(undefined, col, vu === 0 ? 3 : 2.2)} />
-              <text x={tx} y={f1(ty + 6)} textAnchor="middle" style={anFont(vu === 0 ? 19 : 17, 700, col, "cond")}>
-                {label}
-              </text>
-            </g>
-          );
-        })}
-
-        <text x={P.x} y={196} textAnchor="middle" style={anFont(30, 700, ink, "ui", { letterSpacing: "0.12em" })}>
-          VU
-        </text>
-
-        {/* Tű (képkockánként csak a csoport transform attribútuma változik); az árnyéka vele forog */}
-        <g ref={reg(`needle${i}`)} data-part={`needle${i}`} transform={photoVuNeedleTransform(0)}>
-          <polygon
-            className="an-fx"
-            points={`${f1(P.x + 3.4)},${P.y} ${f1(P.x + 7.4)},${P.y} ${f1(P.x + 5.6)},${P.y - NEEDLE_LEN + 4} ${f1(P.x + 4.4)},${P.y - NEEDLE_LEN + 4}`}
-            {...paint(v("an-photo-vu-needle-sh"))}
-          />
-          <polygon
-            points={`${f1(P.x - 1.9)},${P.y} ${f1(P.x + 1.9)},${P.y} ${f1(P.x + 0.7)},${P.y - NEEDLE_LEN} ${f1(P.x - 0.7)},${P.y - NEEDLE_LEN}`}
-            {...paint(v("an-photo-vu-needle"))}
-          />
+      {/* 0–100 % belső ív (feszültségarányos: 100 % = 0 VU) */}
+      <path d={face.subArc} {...paint(ink2)} />
+      {face.pct.map(({ pct, tick, label }) => (
+        <g key={pct}>
+          <Tick t={tick} color={ink2} />
+          <text transform={label} y={4} textAnchor="middle" style={anFont(11, 600, ink2, "mono")}>
+            {pct === 100 ? "100%" : String(pct)}
+          </text>
         </g>
+      ))}
 
-        <rect className="an-fx" x={0} y={0} width={CW} height={CH} fill={`url(#${glassId})`} />
-      </svg>
-    </div>
+      {face.minor.map(({ vu, tick }) => (
+        <Tick key={vu} t={tick} color={vu > 0 ? red : ink} />
+      ))}
+
+      {face.major.map(({ vu, text, tick, label }) => {
+        const col = vu > 0 ? red : ink;
+        return (
+          <g key={vu}>
+            <Tick t={tick} color={col} vu={vu} />
+            <text transform={label} y={6} textAnchor="middle" style={anFont(vu === 0 ? 19 : 17, 700, col, "cond")}>
+              {text}
+            </text>
+          </g>
+        );
+      })}
+
+      <text transform={face.name} y={11} textAnchor="middle" style={anFont(30, 700, ink, "ui", { letterSpacing: "0.12em" })}>
+        VU
+      </text>
+
+      {/* Tű (képkockánként csak a csoport transform attribútuma változik); az árnyéka vele mozog */}
+      <g ref={reg(`needle${i}`)} data-part={`needle${i}`} transform={photoVuNeedleTransform(SIDES[i], 0)}>
+        <polygon
+          className="an-fx"
+          points={`3.4,0 7.4,0 5.6,${-NEEDLE_LEN + 4} 4.4,${-NEEDLE_LEN + 4}`}
+          {...paint(v("an-photo-vu-needle-sh"))}
+        />
+        <polygon points={`-1.9,0 1.9,0 0.7,${-NEEDLE_LEN} -0.7,${-NEEDLE_LEN}`} {...paint(v("an-photo-vu-needle"))} />
+      </g>
+
+      <polygon className="an-fx" points={face.quad} fill={`url(#${glassId})`} />
+    </svg>
   );
 }
-
 /** Csúcslámpa a fotó lámpáján: fátyol (nem világít) vagy mag + derengés (világít); a képkocka az `is-on` osztályt váltja. */
 function Lamp({ i, idp, reg }: { i: 0 | 1; idp: string; reg: DrawingProps["reg"] }) {
   const l = PHOTO_VU_CALIBRATION[SIDES[i]].peakLamp;
@@ -222,7 +237,7 @@ function MeterStage({
     <div ref={stageRef} className="an-photo-stage" style={{ width: W, height: H }}>
       <img src={plateUrl} alt="" draggable={false} className="an-photo-plate" />
       {meters.map((i) => (
-        <MeterPlane key={i} i={i} idp={idp} reg={reg} />
+        <MeterFace key={i} i={i} idp={idp} reg={reg} />
       ))}
       <svg viewBox={`0 0 ${W} ${H}`} className="an-photo-svg" aria-hidden="true" focusable="false">
         <defs>
