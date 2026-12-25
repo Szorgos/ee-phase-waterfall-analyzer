@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "aq_i18n.hpp"
+#include "aq_window_fullscreen.hpp"
 #include "audio_options.hpp"
 #include "external_url_allow.hpp"
 #include "live_quality.hpp"
@@ -780,6 +781,8 @@ struct Core {
     BOOL closeAllowed_;    // ablak bezárása: a felület válaszolt (vagy nem válaszolt időben)
     BOOL closePending_;
     BOOL closeAcked_;
+    aq_window_fullscreen::Controller fullscreen_;   // a felület teljes képernyős nézete és a zöld gomb közös állapota
+    id<NSObject> displayAwake_;                     // lejátszás közben, teljes képernyőn ébren tartott kijelző
     NSTimer* saveTimer_;
     dispatch_source_t termSource_;
     dispatch_source_t intSource_;
@@ -1618,6 +1621,8 @@ struct Core {
     window_.backgroundColor = bg;
     window_.titlebarAppearsTransparent = YES;
     [window_ setFrameAutosaveName:@"AqulifyMain"];
+    window_.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+    fullscreen_ = {};
 
     WKWebViewConfiguration* cfg = [WKWebViewConfiguration new];
     WKUserContentController* ucc = [WKUserContentController new];
@@ -1639,6 +1644,17 @@ struct Core {
                                            "window.aetherCloseWindow = function (a) { window.webkit.messageHandlers.aetherClose.postMessage(String(a)); };"
                             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                          forMainFrameOnly:YES]];
+    // Teljes képernyő a felület kérésére, és alatta, lejátszás közben a kijelző ébren tartása (aq_window_fullscreen.hpp)
+    [ucc addScriptMessageHandler:self name:@"aetherWindowFullscreen"];
+    [ucc addScriptMessageHandler:self name:@"aetherKeepDisplayAwake"];
+    [ucc addUserScript:[[WKUserScript alloc]
+                           initWithSource:@"window.aetherWindowFullscreen = function (on) { window.webkit.messageHandlers.aetherWindowFullscreen.postMessage(!!on); };"
+                                           "window.aetherKeepDisplayAwake = function (on) { window.webkit.messageHandlers.aetherKeepDisplayAwake.postMessage(!!on); };"
+                            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                         forMainFrameOnly:YES]];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithUTF8String:aq_window_fullscreen::kPageStartJs]
+                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                           forMainFrameOnly:YES]];
     closeAllowed_ = NO;
     closePending_ = NO;
     // A felület hibái a naplóba (az ablakban nincs fejlesztői konzol)
@@ -1693,6 +1709,59 @@ struct Core {
            completionHandler:nil];
 }
 
+// Teljes képernyő: a rendszer saját váltása (toggleFullScreen:), nem keret nélküli ablak. Így a zöld gomb, az Esc, a
+// menüsor és a Dock elrejtése, a kijelzőkivágás és a korábbi keret visszaállítása is a rendszer dolga.
+- (int64_t)nowMs {
+    return (int64_t)(NSProcessInfo.processInfo.systemUptime * 1000.0);
+}
+
+- (void)applyFullscreen:(aq_window_fullscreen::Step)step {
+    if (step.command >= 0 && window_) {
+        const BOOL isFull = (window_.styleMask & NSWindowStyleMaskFullScreen) != 0;
+        if (isFull != (step.command == 1)) [window_ toggleFullScreen:nil];
+    }
+    if (step.notifyExit && web_)
+        [web_ evaluateJavaScript:[NSString stringWithUTF8String:aq_window_fullscreen::kExitEventJs] completionHandler:nil];
+    const bool awake = fullscreen_.displayAwake();
+    if (awake && !displayAwake_) {
+        displayAwake_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled
+                                                                     reason:@"Aqulify: playback in full screen"];
+    } else if (!awake && displayAwake_) {
+        [NSProcessInfo.processInfo endActivity:displayAwake_];
+        displayAwake_ = nil;
+    }
+}
+
+/** A mentett ablakméret a normál ablaké maradjon: teljes képernyőn (bezáráskor is) nincs automatikus keretmentés. */
+- (void)windowWillEnterFullScreen:(NSNotification*)note {
+    if (note.object != window_) return;
+    [window_ saveFrameUsingName:@"AqulifyMain"];
+    [window_ setFrameAutosaveName:@""];
+}
+
+/** A váltás végén, a rendszer értesítésén kívül: a következő váltás csak így indítható biztosan. */
+- (void)fullscreenChanged:(BOOL)on {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->window_) return;
+        if (!on) [self->window_ setFrameAutosaveName:@"AqulifyMain"];
+        [self applyFullscreen:self->fullscreen_.windowChanged(on, [self nowMs])];
+    });
+}
+
+- (void)windowDidEnterFullScreen:(NSNotification*)note {
+    if (note.object == window_) [self fullscreenChanged:YES];
+}
+
+- (void)windowDidExitFullScreen:(NSNotification*)note {
+    if (note.object == window_) [self fullscreenChanged:NO];
+}
+
+- (void)windowDidFailToEnterFullScreen:(NSWindow*)window {
+    if (window != window_) return;
+    [window_ setFrameAutosaveName:@"AqulifyMain"];
+    [self applyFullscreen:fullscreen_.enterFailed()];
+}
+
 /**
  * A bezárás gombra a felület kérdez (menüsorra / bezárás); az ablak csak a válasza után zár. Ha a felület 1,5 s
  * alatt nem jelez (nincs betöltve, lefagyott), az ablak magától zárul (a motor fut tovább a menüsorban).
@@ -1726,10 +1795,14 @@ struct Core {
     NSWindow* win = window_;
     web_ = nil;
     window_ = nil;
+    fullscreen_ = {};
+    [self applyFullscreen:aq_window_fullscreen::Step{}];   // a kijelző ébren tartása is véget ér
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherOpenUrl"];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherLog"];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherTheme"];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherClose"];
+    [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherWindowFullscreen"];
+    [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherKeepDisplayAwake"];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickFolder" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickAudioFile" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherSaveFile" contentWorld:WKContentWorld.pageWorld];
@@ -1772,6 +1845,16 @@ struct Core {
         window_.backgroundColor = light ? [NSColor colorWithSRGBRed:244 / 255.0 green:246 / 255.0 blue:249 / 255.0 alpha:1.0]
                                         : [NSColor colorWithSRGBRed:10 / 255.0 green:15 / 255.0 blue:21 / 255.0 alpha:1.0];
         if (@available(macOS 12.0, *)) web_.underPageBackgroundColor = window_.backgroundColor;
+        return;
+    }
+    if ([message.name isEqualToString:@"aetherWindowFullscreen"]) {
+        if ([message.body isKindOfClass:[NSNumber class]] && window_)
+            [self applyFullscreen:fullscreen_.pageRequest([(NSNumber*)message.body boolValue], [self nowMs])];
+        return;
+    }
+    if ([message.name isEqualToString:@"aetherKeepDisplayAwake"]) {
+        fullscreen_.requestDisplayAwake([message.body isKindOfClass:[NSNumber class]] && [(NSNumber*)message.body boolValue]);
+        [self applyFullscreen:aq_window_fullscreen::Step{}];
         return;
     }
     if (![message.name isEqualToString:@"aetherOpenUrl"] || ![message.body isKindOfClass:[NSString class]]) return;

@@ -91,6 +91,13 @@ target_link_libraries(test_multiout PRIVATE ee_dsp_core Threads::Threads)
 add_executable(test_keepawake src/test_keepawake.cpp)
 target_link_libraries(test_keepawake PRIVATE ee_dsp_core)
 
+# 8a. Tesztalkalmazás: a natív ablakok teljes képernyőjének állapotkezelője; Windowson a valódi ablakváltás is
+add_executable(test_window_fullscreen src/test_window_fullscreen.cpp)
+target_include_directories(test_window_fullscreen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(test_window_fullscreen PRIVATE user32)
+endif()
+
 # 8b. Tesztalkalmazás: szobamérő mag (log sweep, dekonvolúció, simítás, célgörbe, auto-EQ)
 add_executable(test_room src/test_room.cpp)
 target_link_libraries(test_room PRIVATE ee_dsp_core soxr Threads::Threads)

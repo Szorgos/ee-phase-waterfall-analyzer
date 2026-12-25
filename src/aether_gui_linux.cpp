@@ -35,6 +35,7 @@
 #include "aq_i18n.hpp"
 #include "aq_pi_window.hpp"
 #include "aq_ui_defaults.hpp"
+#include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
 
@@ -280,28 +281,82 @@ gboolean onQuitSignal(gpointer window) {
 }
 
 /**
- * Teljes képernyő (kis kijelző / --kiosk / --fullscreen, lásd aq_pi_window.hpp). A tényleges állapotot a
- * window-state-event tartja számon; az F11 ki-be kapcsol, a felület (aetherSetFullscreen) ki tud léptetni.
+ * A kijelző ébren tartása a felület teljes képernyőjén, lejátszás közben: a munkamenet képernyővédő-szolgáltatását
+ * (org.freedesktop.ScreenSaver) kéri meg. A kérés a D-Bus-kapcsolathoz kötött, ezért a program kilépésekor
+ * (összeomláskor is) magától megszűnik. Ahol nincs ilyen szolgáltatás, a hívásnak nincs hatása.
  */
-bool g_isFullscreen = false;
-bool g_piFullscreen = false;   // a teljes képernyőt a Pi-terv kapcsolta be (kis kijelző / kioszk), nem a --fullscreen
+struct DisplayAwake {
+    bool wanted = false;
+    bool pending = false;   // az Inhibit válasza még nem jött meg
+    bool held = false;
+    guint32 cookie = 0;
+};
+DisplayAwake g_displayAwake;
 
-void setWindowFullscreen(GtkWindow* win, bool on) {
-    if (!win) return;
-    if (on) gtk_window_fullscreen(win);
-    else gtk_window_unfullscreen(win);
+void syncDisplayAwake();
+
+void onInhibitReply(GObject* bus, GAsyncResult* res, gpointer) {
+    GError* err = nullptr;
+    GVariant* r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), res, &err);
+    g_displayAwake.pending = false;
+    if (!r) {
+        std::cerr << "[Aqulify] A kijelző nem tartható ébren: " << (err ? err->message : "ismeretlen hiba") << "\n";
+        g_clear_error(&err);
+        return;   // csak a következő kérésnél próbáljuk újra
+    }
+    g_variant_get(r, "(u)", &g_displayAwake.cookie);
+    g_variant_unref(r);
+    g_displayAwake.held = true;
+    syncDisplayAwake();   // közben visszavonhatták
 }
 
-gboolean onWindowState(GtkWidget*, GdkEventWindowState* ev, gpointer) {
+void syncDisplayAwake() {
+    DisplayAwake& d = g_displayAwake;
+    if (d.pending || d.wanted == d.held) return;
+    static GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return;
+    constexpr const char* name = "org.freedesktop.ScreenSaver";
+    constexpr const char* path = "/org/freedesktop/ScreenSaver";
+    if (d.wanted) {
+        d.pending = true;
+        g_dbus_connection_call(bus, name, path, name, "Inhibit", g_variant_new("(ss)", "Aqulify", "Playback"),
+                               G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, nullptr, onInhibitReply, nullptr);
+    } else {
+        d.held = false;
+        g_dbus_connection_call(bus, name, path, name, "UnInhibit", g_variant_new("(u)", d.cookie), nullptr,
+                               G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, nullptr, nullptr, nullptr);
+    }
+}
+
+/**
+ * Teljes képernyő: kis kijelző / --kiosk / --fullscreen (aq_pi_window.hpp), az F11, és a felület teljes képernyős
+ * nézete (aetherWindowFullscreen). Mind ugyanazon az állapotkezelőn megy át (aq_window_fullscreen.hpp); a tényleges
+ * állapotot a window-state-event jelzi. A korábbi helyet, méretet és maximalizáltságot az ablakkezelő állítja vissza.
+ */
+aq_window_fullscreen::Controller g_fullscreen;
+bool g_piFullscreen = false;   // a teljes képernyőt a Pi-terv kapcsolta be (kis kijelző / kioszk), nem a --fullscreen
+
+int64_t nowMs() { return g_get_monotonic_time() / 1000; }
+
+void applyFullscreen(GtkWindow* win, const aq_window_fullscreen::Step& s) {
+    if (win && s.command == 1) gtk_window_fullscreen(win);
+    else if (win && s.command == 0) gtk_window_unfullscreen(win);
+    if (s.notifyExit && g_wv) g_wv->eval(aq_window_fullscreen::kExitEventJs);
+    g_displayAwake.wanted = g_fullscreen.displayAwake();
+    syncDisplayAwake();
+}
+
+gboolean onWindowState(GtkWidget* win, GdkEventWindowState* ev, gpointer) {
     if (ev->changed_mask & GDK_WINDOW_STATE_FULLSCREEN)
-        g_isFullscreen = (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+        applyFullscreen(GTK_WINDOW(win), g_fullscreen.windowChanged(
+            (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0, nowMs()));
     return FALSE;
 }
 
 /** F11: teljes képernyő ki/be (a WebKit nézet előtt kapja meg, így a felület nem nyeli el). */
 gboolean onWindowKey(GtkWidget* win, GdkEventKey* ev, gpointer) {
     if (ev->keyval == GDK_KEY_F11) {
-        setWindowFullscreen(GTK_WINDOW(win), !g_isFullscreen);
+        applyFullscreen(GTK_WINDOW(win), g_fullscreen.toggle(nowMs()));
         return TRUE;
     }
     return FALSE;
@@ -462,7 +517,7 @@ int main(int argc, char** argv) {
             g_signal_connect(G_OBJECT(win.value()), "key-press-event", G_CALLBACK(onWindowKey), nullptr);
             if (plan.fullscreen) {
                 g_piFullscreen = plan.piFullscreen;
-                setWindowFullscreen(GTK_WINDOW(win.value()), true);
+                applyFullscreen(GTK_WINDOW(win.value()), g_fullscreen.nativeRequest(true, nowMs()));
             } else {
                 gtk_window_maximize(GTK_WINDOW(win.value()));
             }
@@ -533,9 +588,22 @@ int main(int argc, char** argv) {
         // az ablakban indultat nem érinti (aq_pi_window::fullscreenRequest). Az F11 mindig működik.
         w.bind("aetherSetFullscreen", [gtkWin](const std::string& req) -> std::string {
             const int act = aq_pi_window::fullscreenRequest(req, g_piFullscreen);
-            if (act >= 0) setWindowFullscreen(gtkWin, act == 1);
+            if (act >= 0) applyFullscreen(gtkWin, g_fullscreen.nativeRequest(act == 1, nowMs()));
             return "null";
         });
+        // A felület teljes képernyős nézete (Analóg nézet stb.; req: [true] / [false]) és alatta, lejátszás közben a
+        // kijelző ébren tartása: aq_window_fullscreen.hpp
+        w.bind("aetherWindowFullscreen", [gtkWin](const std::string& req) -> std::string {
+            const int on = aq_window_fullscreen::parseRequest(req);
+            if (gtkWin && on >= 0) applyFullscreen(gtkWin, g_fullscreen.pageRequest(on == 1, nowMs()));
+            return "null";
+        });
+        w.bind("aetherKeepDisplayAwake", [gtkWin](const std::string& req) -> std::string {
+            g_fullscreen.requestDisplayAwake(aq_window_fullscreen::parseRequest(req) == 1);
+            applyFullscreen(gtkWin, {});
+            return "null";
+        });
+        w.init(aq_window_fullscreen::kPageStartJs);
         // Ablak bezárása (lásd onWindowDelete): a felület jelzi, hogy kérdez; a válasza "tray", "quit" vagy "cancel"
         w.bind("aetherCloseAck", [](const std::string&) -> std::string {
             g_closeAcked = true;

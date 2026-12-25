@@ -29,10 +29,12 @@
 #include <string>
 
 #include "aq_i18n.hpp"
+#include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "keep_awake.hpp"
+#include "window_fullscreen.hpp"
 
 namespace {
 
@@ -267,6 +269,34 @@ void CALLBACK occlusionTimer(HWND, UINT, UINT_PTR, DWORD) {
                      : "window.aqSetOccluded && window.aqSetOccluded(false)");
 }
 
+// ---------------------------------------------------------------- Teljes képernyő
+// A felület kérésére (aetherWindowFullscreen): állapot az aq_window_fullscreen.hpp-ban, maga az ablak a
+// window_fullscreen.hpp-ban. Lejátszás közben, teljes képernyőn a kijelző sem sötétül el (aetherKeepDisplayAwake).
+aq_window_fullscreen::Controller g_fullscreen;
+aq_win_fullscreen::BorderlessWindow g_borderless;
+
+int64_t nowMs() { return static_cast<int64_t>(GetTickCount64()); }
+
+void applyFullscreen(HWND hwnd, aq_window_fullscreen::Step s) {
+    bool notify = s.notifyExit;
+    if (s.command >= 0) {
+        if (s.command == 1) {
+            if (g_borderless.enter(hwnd)) g_fullscreen.windowChanged(true, nowMs());
+            else notify = g_fullscreen.enterFailed().notifyExit;
+        } else {
+            g_borderless.leave(hwnd);
+            g_fullscreen.windowChanged(false, nowMs());
+        }
+        // A billentyűzet a felületnél marad (Esc, Szóköz)
+        if (g_view && GetForegroundWindow() == hwnd)
+            if (auto c = g_view->browser_controller(); c.ok())
+                static_cast<ICoreWebView2Controller*>(c.value())->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    }
+    if (notify && g_view) g_view->eval(aq_window_fullscreen::kExitEventJs);
+    if (const bool awake = g_fullscreen.displayAwake(); awake != ee_analyzer::keepawake::requests().display)
+        ee_analyzer::keepawake::setDisplay(awake);
+}
+
 // ---------------------------------------------------------------- Ablak bezárása
 // A bezárás gombra a felület kérdez (tálcára / bezárás); az ablak csak a válasza után zár. Ha a felület
 // 1,5 s alatt nem jelez (nincs betöltve, lefagyott), az ablak magától zárul (a motor fut tovább a tálcán).
@@ -294,7 +324,9 @@ LRESULT CALLBACK closeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
-    return CallWindowProcW(g_origWndProc, hwnd, msg, wp, lp);
+    const LRESULT r = CallWindowProcW(g_origWndProc, hwnd, msg, wp, lp);
+    g_borderless.afterMessage(hwnd, msg, lp);
+    return r;
 }
 
 /** A motor leállítása a tálcaablakán át (ugyanaz, mint a tálcamenü „Kilépés” pontja), ha még fut. */
@@ -394,6 +426,18 @@ void runWindow(const std::wstring& guiFolder) {
         ee_analyzer::keepawake::set(req.find("true") != std::string::npos);
         return "null";
     });
+    // Teljes képernyő (req: [true] / [false]) és alatta, lejátszás közben a kijelző ébren tartása
+    w.bind("aetherWindowFullscreen", [hwnd](const std::string& req) -> std::string {
+        const int on = aq_window_fullscreen::parseRequest(req);
+        if (hwnd && on >= 0) applyFullscreen(hwnd, g_fullscreen.pageRequest(on == 1, nowMs()));
+        return "null";
+    });
+    w.bind("aetherKeepDisplayAwake", [hwnd](const std::string& req) -> std::string {
+        g_fullscreen.requestDisplayAwake(aq_window_fullscreen::parseRequest(req) == 1);
+        applyFullscreen(hwnd, {});
+        return "null";
+    });
+    w.init(aq_window_fullscreen::kPageStartJs);
     // Az Equalizer APO eszközválasztója (pl. új USB hangkártya bekapcsolásához): rendszergazdaként indul (UAC)
     w.bind("aetherOpenApoConfigurator", [](const std::string&) -> std::string {
         const std::wstring exe = ee_analyzer::win::eqApoConfiguratorPath();
