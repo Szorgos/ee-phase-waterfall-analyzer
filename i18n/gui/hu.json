@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} mp",
   "vis.monoFallback": "Közös spektrum: ez a motor nem küld külön bal és jobb oldalt.",
   "vis.noWebgl": "A 3D látvány ezen az eszközön nem jeleníthető meg (nincs WebGL).",
-  "vis.fullscreen.dialogLabel": "Fényjáték teljes képernyőn"
+  "vis.fullscreen.dialogLabel": "Fényjáték teljes képernyőn",
+  "preset.groupOther": "Többi",
+  "preset.bandsCount": "{n} sáv",
+  "preset.searchEmpty": "Nincs találat",
+  "preset.renameRow": "Átnevezés: {name}",
+  "preset.renameEmpty": "A név nem lehet üres",
+  "preset.renameDuplicate": "Már van ilyen nevű profil",
+  "preset.curveFlat": "nem módosít",
+  "preset.curveBoostBass": "mélykiemelés {freq}-nél {db}",
+  "preset.curveBoostMid": "kiemelés {freq}-nél {db}",
+  "preset.curveBoostTreble": "magaskiemelés {freq}-nél {db}",
+  "preset.curveCut": "vágás {freq}-nél {db}",
+  "preset.curveConvolverBadge": "+ szűrőfájl",
+  "preset.curveConvolverTip": "A szűrőfájl hatása nem látszik a görbén."
 }

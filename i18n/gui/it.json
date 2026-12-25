@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Spettro condiviso: questo motore non invia separatamente i canali sinistro e destro.",
   "vis.noWebgl": "Impossibile mostrare la vista 3D su questo dispositivo (WebGL non disponibile).",
-  "vis.fullscreen.dialogLabel": "Gioco di luci a schermo intero"
+  "vis.fullscreen.dialogLabel": "Gioco di luci a schermo intero",
+  "preset.groupOther": "Altri",
+  "preset.bandsCount": "{n} bande",
+  "preset.searchEmpty": "Nessun profilo trovato",
+  "preset.renameRow": "Rinomina: {name}",
+  "preset.renameEmpty": "Il nome non può essere vuoto",
+  "preset.renameDuplicate": "Esiste già un profilo con questo nome",
+  "preset.curveFlat": "lineare",
+  "preset.curveBoostBass": "rinforzo bassi a {freq} {db}",
+  "preset.curveBoostMid": "rinforzo a {freq} {db}",
+  "preset.curveBoostTreble": "rinforzo alti a {freq} {db}",
+  "preset.curveCut": "attenuazione a {freq} {db}",
+  "preset.curveConvolverBadge": "+ file filtro",
+  "preset.curveConvolverTip": "L’effetto del file filtro non è visibile sulla curva."
 }

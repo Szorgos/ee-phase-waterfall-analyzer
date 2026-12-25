@@ -376,12 +376,16 @@ describe("A9: felület", () => {
   it("jelölés: a listában szövegként, a zárt választón és az állapotsorban címkeként; lánc nélkül sehol", () => {
     start({ Film: entry({ chain: FILM }), Zene: entry() }, "Film");
     render(ui);
-    const select = q<HTMLSelectElement>("select-preset")!;
-    expect([...select.options].map((o) => o.textContent)).toEqual(["Profil", "Film · Teljes lánc", "Zene"]);
-    expect(select.value).toBe("Film");
+    const select = q<HTMLButtonElement>("select-preset")!;
+    expect(select.textContent).toContain("Film");
     expect(q("chain-tag-select")!.textContent).toBe("Teljes lánc");
     expect(q("chain-tag-select")!.closest("[aria-hidden]")).not.toBeNull();
     expect(q("chain-tag-status")!.textContent).toBe("Teljes lánc");
+    click(select);
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options.find((o) => o.dataset.presetName === "Film")!.textContent).toContain("Teljes lánc");
+    expect(options.find((o) => o.dataset.presetName === "Zene")!.textContent).not.toContain("Teljes lánc");
+    click(select);
     openMenu();
     expect(q("btn-preset-chain")!.textContent).toBe("Hanglánc levétele a profilról");
     click(q("btn-preset-chain"));

@@ -1137,15 +1137,21 @@ describe("P15: a profilválasztó és az állapotsor azt mondja, ami szól", () 
   let sound: Root;
   const s = <T extends HTMLElement>(id: string) =>
     host.querySelector<T>(`[data-testid="${id}"]`) ?? document.querySelector<T>(`[data-testid="${id}"]`);
-  const select = () => s<HTMLSelectElement>("select-preset")!;
-  const shown = () => select().selectedOptions[0]!.textContent;
+  const select = () => s<HTMLButtonElement>("select-preset")!;
+  const shown = () => select().querySelector(".aq-profile-trigger-text")?.textContent ?? select().textContent;
   const note = () => s("sound-status-profile-note")?.textContent ?? "";
   const doc = () => useDspStore.getState().presetsDoc;
-  const pick = (name: string) =>
+  const pick = (name: string) => {
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select(), name);
-      select().dispatchEvent(new Event("change", { bubbles: true }));
+      select().click();
     });
+    act(() => {
+      const opt = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (o) => o.dataset.presetName === name
+      );
+      opt?.click();
+    });
+  };
   const dialogButton = (text: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button, [role="dialog"] button')].find((b) => b.textContent === text);
   const state = (): Msg => ({
@@ -1295,13 +1301,18 @@ describe("P15: rendes profilváltásnál nincs téves jelzés és kérdés", () 
       expect(m === null ? "nincs" : m.unsaved ? "kerdez" : "jelez").toBe(vart);
 
       act(() => root.render(<ProfileToolbar />));
-      const select = q("select-preset") as unknown as HTMLSelectElement;
-      expect(select.selectedOptions[0]!.textContent!.includes("(módosítva)")).toBe(vart !== "nincs");
+      const select = q("select-preset") as HTMLButtonElement;
+      expect(select.textContent!.includes("(módosítva)")).toBe(vart !== "nincs");
       expect(q("btn-preset-save-playing") !== null).toBe(vart === "kerdez");
       // Egy másik profil kiválasztása: kérdés csak akkor, ha tényleg elveszne valami
       act(() => {
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "Eq2");
-        select.dispatchEvent(new Event("change", { bubbles: true }));
+        select.click();
+      });
+      act(() => {
+        const opt = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+          (o) => o.dataset.presetName === "Eq2"
+        );
+        opt?.click();
       });
       expect(document.querySelector('[role="alertdialog"]') !== null).toBe(vart === "kerdez");
       expect(useDspStore.getState().presetsDoc.active).toBe(vart === "kerdez" ? active : "Eq2");

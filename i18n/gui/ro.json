@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Spectru comun: acest motor nu trimite separat canalele stânga și dreapta.",
   "vis.noWebgl": "Vizualizarea 3D nu poate fi afișată pe acest dispozitiv (fără WebGL).",
-  "vis.fullscreen.dialogLabel": "Joc de lumini pe tot ecranul"
+  "vis.fullscreen.dialogLabel": "Joc de lumini pe tot ecranul",
+  "preset.groupOther": "Altele",
+  "preset.bandsCount": "{n} benzi",
+  "preset.searchEmpty": "Niciun profil găsit",
+  "preset.renameRow": "Redenumire: {name}",
+  "preset.renameEmpty": "Numele nu poate fi gol",
+  "preset.renameDuplicate": "Există deja un profil cu acest nume",
+  "preset.curveFlat": "fără modificări",
+  "preset.curveBoostBass": "accentuare bas la {freq} {db}",
+  "preset.curveBoostMid": "accentuare la {freq} {db}",
+  "preset.curveBoostTreble": "accentuare înalte la {freq} {db}",
+  "preset.curveCut": "atenuare la {freq} {db}",
+  "preset.curveConvolverBadge": "+ fișier filtru",
+  "preset.curveConvolverTip": "Efectul fișierului de filtru nu este vizibil pe curbă."
 }

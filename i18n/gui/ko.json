@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n}초",
   "vis.monoFallback": "공통 스펙트럼: 이 엔진은 좌우 채널을 따로 보내지 않습니다.",
   "vis.noWebgl": "이 기기에서는 3D 비주얼을 표시할 수 없습니다(WebGL 미지원).",
-  "vis.fullscreen.dialogLabel": "전체 화면 라이트 쇼"
+  "vis.fullscreen.dialogLabel": "전체 화면 라이트 쇼",
+  "preset.groupOther": "기타",
+  "preset.bandsCount": "{n}밴드",
+  "preset.searchEmpty": "일치하는 프로필이 없습니다",
+  "preset.renameRow": "이름 바꾸기: {name}",
+  "preset.renameEmpty": "이름은 비워 둘 수 없습니다",
+  "preset.renameDuplicate": "같은 이름의 프로필이 이미 있습니다",
+  "preset.curveFlat": "변경 없음",
+  "preset.curveBoostBass": "{freq} 저역 부스트 {db}",
+  "preset.curveBoostMid": "{freq} 부스트 {db}",
+  "preset.curveBoostTreble": "{freq} 고역 부스트 {db}",
+  "preset.curveCut": "{freq} 컷 {db}",
+  "preset.curveConvolverBadge": "+ 필터 파일",
+  "preset.curveConvolverTip": "필터 파일의 효과는 곡선에 표시되지 않습니다."
 }

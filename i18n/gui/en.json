@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Shared spectrum: this engine does not send separate left and right channels.",
   "vis.noWebgl": "3D visuals cannot be displayed on this device (WebGL unavailable).",
-  "vis.fullscreen.dialogLabel": "Light show in full screen"
+  "vis.fullscreen.dialogLabel": "Light show in full screen",
+  "preset.groupOther": "Other",
+  "preset.bandsCount": "{n} bands",
+  "preset.searchEmpty": "No matching profiles",
+  "preset.renameRow": "Rename: {name}",
+  "preset.renameEmpty": "Name cannot be empty",
+  "preset.renameDuplicate": "A profile with this name already exists",
+  "preset.curveFlat": "flat",
+  "preset.curveBoostBass": "bass boost at {freq} {db}",
+  "preset.curveBoostMid": "boost at {freq} {db}",
+  "preset.curveBoostTreble": "treble boost at {freq} {db}",
+  "preset.curveCut": "cut at {freq} {db}",
+  "preset.curveConvolverBadge": "+ filter file",
+  "preset.curveConvolverTip": "The effect of the filter file is not shown on the curve."
 }

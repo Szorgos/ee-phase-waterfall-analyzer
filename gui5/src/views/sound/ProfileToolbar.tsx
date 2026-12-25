@@ -24,7 +24,6 @@ import { PromptDialog } from "@/components/PromptDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useProfileChoice } from "@/components/useProfileChoice";
 import { buildApoExport, triggerTextDownload } from "@/dsp/presets";
-import { readProfileChain } from "@/dsp/profileChain";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -34,16 +33,12 @@ import { openMeasureView } from "@/views/measure/navigation";
 import { eqHeaderOnStage, ListenSwitch } from "@/views/sound/ListenSwitch";
 import {
   ChainNotice,
-  ChainTag,
   SaveProfileDialog,
-  profileOptionText,
   useChainBlockedKey,
 } from "@/views/sound/ProfileChainUi";
+import { ProfilePicker } from "@/views/sound/ProfilePicker";
 import { useToolsStore } from "@/store/toolsStore";
 import { assignedDeviceProfile, effectiveOutputSink } from "@/utils/sinkUtils";
-
-/** Ennyi profil fölött jelenik meg a kereső a profilválasztó előtt. */
-const PRESET_SEARCH_MIN = 8;
 
 /**
  * A Hangzás munkaterület felső eszközsora (F-026, F-027, F-028 + színpad nézetváltó).
@@ -86,7 +81,6 @@ export function ProfileToolbar() {
   const quickSpeaker = useQuickProfiles((s) => s.speaker);
   const quickHeadphone = useQuickProfiles((s) => s.headphone);
   const setQuickProfile = useQuickProfiles((s) => s.setQuickProfile);
-  const [query, setQuery] = useState("");
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
@@ -94,22 +88,13 @@ export function ProfileToolbar() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-  const presetNames = Object.keys(presetsDoc.presets);
   const activePreset = presetsDoc.active;
   // P15: ha nem az aktív profil szól, a választó kimondja, és mellette ott a mentés
   const profile = useProfileChoice();
   const unsaved = profile.mismatch?.unsaved === true;
-  // A9: a zárt választón a névhez színes címke tartozik; a listában szövegként áll ott (natív választó, a kezelése marad)
   const activeEntry = activePreset ? presetsDoc.presets[activePreset] : undefined;
   const hasChain = activeEntry?.chain !== undefined;
-  const chainFace = Boolean(readProfileChain(activeEntry)) && !profile.mismatch;
   const playingIrName = useDspStore((s) => s.ir?.name);
-
-  // G3d: kereső a profillistában. A találatok a választóban maradnak; az aktív profil akkor is, ha nem találat.
-  const needle = query.trim().toLocaleLowerCase();
-  const matches = needle ? presetNames.filter((n) => n.toLocaleLowerCase().includes(needle)) : presetNames;
-  const listed =
-    needle && activePreset && !matches.includes(activePreset) ? [activePreset, ...matches] : matches;
 
   // G3d: Hangfal / Fejhallgató gyorsváltó (gépenkénti beállítás, a „Profil” menüből)
   const quick: { role: QuickRole; name: string | null; label: string }[] = [
@@ -168,65 +153,8 @@ export function ProfileToolbar() {
   return (
     <div className="flex flex-col gap-2 w-full aq-sound-toolbar">
       <div className="flex items-center gap-2 flex-wrap w-full">
-        {/* G3d: kereső a profillistában (sok profilnál) */}
-        {presetNames.length > PRESET_SEARCH_MIN && (
-          <span className="aq-preset-search">
-            <input
-              type="search"
-              className="aq-num-input"
-              value={query}
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              placeholder={t("preset.searchPh")}
-              aria-label={t("preset.search")}
-              title={t("preset.searchTitle")}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && needle && matches[0]) {
-                  profile.choose(matches[0]);
-                  setQuery("");
-                } else if (e.key === "Escape" && query) {
-                  e.stopPropagation();
-                  setQuery("");
-                }
-              }}
-              data-testid="input-preset-search"
-            />
-            {needle && (
-              <span className="aq-preset-search-count" role="status" data-testid="preset-search-count">
-                {t("preset.searchCount", { n: matches.length, total: presetNames.length })}
-              </span>
-            )}
-          </span>
-        )}
-
-        {/* Profilválasztó (F-026) */}
-        <span className="aq-chain-select" data-chain={chainFace || undefined}>
-          <select
-            className="aq-select max-w-[220px] truncate"
-            value={profile.value}
-            disabled={offline}
-            aria-disabled={offline || undefined}
-            onChange={(e) => profile.choose(e.target.value)}
-            aria-label={t("preset.default")}
-            title={activePreset ? t("preset.activeTitle", { name: activePreset }) : t("preset.barTitle")}
-            data-testid="select-preset"
-          >
-            <option value="">{t("preset.default")}</option>
-            {profile.modifiedOption}
-            {listed.map((name) => (
-              <option key={name} value={name}>
-                {profileOptionText(t, presetsDoc, name)}
-              </option>
-            ))}
-          </select>
-          {chainFace && (
-            <span className="aq-chain-select-face" aria-hidden="true">
-              <span>{activePreset}</span>
-              <ChainTag testId="chain-tag-select" />
-            </span>
-          )}
-        </span>
+        {/* Profilválasztó lenyíló lista kis EQ-görbékkel (F-026) */}
+        <ProfilePicker profile={profile} />
 
         {unsaved && (
           <button
@@ -559,11 +487,8 @@ export function ProfileToolbar() {
         title={t("preset.rename")}
         initialValue={activePreset ?? ""}
         onSubmit={(name) => {
-          const old = activePreset;
+          // A gyorsváltó, az eszközhöz rendelés és az automatikus váltás hivatkozásait a dspStore követi
           renameActivePreset(name);
-          // A gyorsváltó az átnevezett profilt követi
-          const now = useDspStore.getState().presetsDoc.active;
-          if (old && now && now !== old) useQuickProfiles.getState().renameQuickProfile(old, now);
         }}
       />
 

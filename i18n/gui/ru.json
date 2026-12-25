@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} с",
   "vis.monoFallback": "Общий спектр: этот движок не передаёт левый и правый каналы отдельно.",
   "vis.noWebgl": "3D-визуализация недоступна на этом устройстве (нет WebGL).",
-  "vis.fullscreen.dialogLabel": "Светошоу на весь экран"
+  "vis.fullscreen.dialogLabel": "Светошоу на весь экран",
+  "preset.groupOther": "Другие",
+  "preset.bandsCount": "{n} полос",
+  "preset.searchEmpty": "Профили не найдены",
+  "preset.renameRow": "Переименовать: {name}",
+  "preset.renameEmpty": "Имя не может быть пустым",
+  "preset.renameDuplicate": "Профиль с таким именем уже существует",
+  "preset.curveFlat": "без изменений",
+  "preset.curveBoostBass": "подъём баса на {freq} {db}",
+  "preset.curveBoostMid": "подъём на {freq} {db}",
+  "preset.curveBoostTreble": "подъём высоких на {freq} {db}",
+  "preset.curveCut": "ослабление на {freq} {db}",
+  "preset.curveConvolverBadge": "+ файл фильтра",
+  "preset.curveConvolverTip": "Влияние файла фильтра не отображается на кривой."
 }

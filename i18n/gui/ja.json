@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} 秒",
   "vis.monoFallback": "共通スペクトラム：このエンジンは左右別々のスペクトラムを送信しません。",
   "vis.noWebgl": "このデバイスでは 3D ビジュアルを表示できません（WebGL 非対応）。",
-  "vis.fullscreen.dialogLabel": "全画面ライトショー"
+  "vis.fullscreen.dialogLabel": "全画面ライトショー",
+  "preset.groupOther": "その他",
+  "preset.bandsCount": "{n}バンド",
+  "preset.searchEmpty": "一致するプロファイルがありません",
+  "preset.renameRow": "名前を変更: {name}",
+  "preset.renameEmpty": "名前は空にできません",
+  "preset.renameDuplicate": "同じ名前のプロファイルがすでにあります",
+  "preset.curveFlat": "フラット",
+  "preset.curveBoostBass": "{freq} 低域ブースト {db}",
+  "preset.curveBoostMid": "{freq} ブースト {db}",
+  "preset.curveBoostTreble": "{freq} 高域ブースト {db}",
+  "preset.curveCut": "{freq} カット {db}",
+  "preset.curveConvolverBadge": "+ フィルター",
+  "preset.curveConvolverTip": "フィルターファイルの効果はカーブに表示されません。"
 }

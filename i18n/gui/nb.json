@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} s",
   "vis.monoFallback": "Felles spektrum: denne motoren sender ikke separate venstre- og høyrekanaler.",
   "vis.noWebgl": "3D-visning kan ikke vises på denne enheten (ingen WebGL).",
-  "vis.fullscreen.dialogLabel": "Lysshow i fullskjerm"
+  "vis.fullscreen.dialogLabel": "Lysshow i fullskjerm",
+  "preset.groupOther": "Andre",
+  "preset.bandsCount": "{n} bånd",
+  "preset.searchEmpty": "Ingen treff",
+  "preset.renameRow": "Gi nytt navn: {name}",
+  "preset.renameEmpty": "Navnet kan ikke være tomt",
+  "preset.renameDuplicate": "Det finnes allerede en profil med dette navnet",
+  "preset.curveFlat": "nøytral",
+  "preset.curveBoostBass": "bassheving ved {freq} {db}",
+  "preset.curveBoostMid": "heving ved {freq} {db}",
+  "preset.curveBoostTreble": "diskantheving ved {freq} {db}",
+  "preset.curveCut": "demping ved {freq} {db}",
+  "preset.curveConvolverBadge": "+ filterfil",
+  "preset.curveConvolverTip": "Effekten av filterfilen vises ikke på kurven."
 }

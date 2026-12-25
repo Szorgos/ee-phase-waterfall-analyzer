@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} sn",
   "vis.monoFallback": "Ortak spektrum: bu motor sol ve sağ kanalı ayrı göndermiyor.",
   "vis.noWebgl": "3D görsel bu cihazda gösterilemiyor (WebGL yok).",
-  "vis.fullscreen.dialogLabel": "Tam ekranda ışık gösterisi"
+  "vis.fullscreen.dialogLabel": "Tam ekranda ışık gösterisi",
+  "preset.groupOther": "Diğer",
+  "preset.bandsCount": "{n} bant",
+  "preset.searchEmpty": "Eşleşen profil yok",
+  "preset.renameRow": "Yeniden adlandır: {name}",
+  "preset.renameEmpty": "Ad boş olamaz",
+  "preset.renameDuplicate": "Bu adda bir profil zaten var",
+  "preset.curveFlat": "değişiklik yok",
+  "preset.curveBoostBass": "{freq} bas artışı {db}",
+  "preset.curveBoostMid": "{freq} artış {db}",
+  "preset.curveBoostTreble": "{freq} tiz artışı {db}",
+  "preset.curveCut": "{freq} kesme {db}",
+  "preset.curveConvolverBadge": "+ filtre dosyası",
+  "preset.curveConvolverTip": "Filtre dosyasının etkisi eğride görünmez."
 }

@@ -3878,5 +3878,18 @@
   "vis.turnSecVal": "{n} שנ׳",
   "vis.monoFallback": "ספקטרום משותף: מנוע זה אינו שולח ערוץ שמאל וימין בנפרד.",
   "vis.noWebgl": "לא ניתן להציג תצוגה תלת-ממדית במכשיר זה (אין WebGL).",
-  "vis.fullscreen.dialogLabel": "מופע אורות במסך מלא"
+  "vis.fullscreen.dialogLabel": "מופע אורות במסך מלא",
+  "preset.groupOther": "אחרים",
+  "preset.bandsCount": "{n} תחומים",
+  "preset.searchEmpty": "לא נמצאו פרופילים",
+  "preset.renameRow": "שינוי שם: {name}",
+  "preset.renameEmpty": "השם לא יכול להיות ריק",
+  "preset.renameDuplicate": "כבר קיים פרופיל בשם הזה",
+  "preset.curveFlat": "ללא שינוי",
+  "preset.curveBoostBass": "הגברת בס ב-{freq} {db}",
+  "preset.curveBoostMid": "הגברה ב-{freq} {db}",
+  "preset.curveBoostTreble": "הגברת גבוהים ב-{freq} {db}",
+  "preset.curveCut": "הנחתה ב-{freq} {db}",
+  "preset.curveConvolverBadge": "+ קובץ מסנן",
+  "preset.curveConvolverTip": "השפעת קובץ המסנן אינה מוצגת על העקומה."
 }
