@@ -421,20 +421,33 @@ export function useMapPlaying(): [boolean, (on: boolean) => void] {
   return [playing, setPlaying];
 }
 
+interface MapSelectProps {
+  mode: RoomPlanMap;
+  onMode: (m: RoomPlanMap) => void;
+  t: T;
+}
+
+/** A térkép választója; a „Panelhelyek” fejlécében is ez áll. */
+export function RoomMapSelect({ mode, onMode, t }: MapSelectProps) {
+  return (
+    <SegmentedControl
+      ariaLabel={t("roomplan.map")}
+      value={mode}
+      onChange={onMode}
+      options={[
+        { value: "off", label: t("roomplan.mapOff"), testId: "room-plan-map-off" },
+        { value: "level", label: t("roomplan.mapLevel"), testId: "room-plan-map-level" },
+        { value: "wave", label: t("roomplan.mapWave"), testId: "room-plan-map-wave" },
+      ]}
+    />
+  );
+}
+
 /** A rétegváltó a rajz fölött. */
-export function RoomMapSwitch({ mode, onMode, t }: { mode: RoomPlanMap; onMode: (m: RoomPlanMap) => void; t: T }) {
+export function RoomMapSwitch({ mode, onMode, t }: MapSelectProps) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-2.5">
-      <SegmentedControl
-        ariaLabel={t("roomplan.map")}
-        value={mode}
-        onChange={onMode}
-        options={[
-          { value: "off", label: t("roomplan.mapOff"), testId: "room-plan-map-off" },
-          { value: "level", label: t("roomplan.mapLevel"), testId: "room-plan-map-level" },
-          { value: "wave", label: t("roomplan.mapWave"), testId: "room-plan-map-wave" },
-        ]}
-      />
+      <RoomMapSelect mode={mode} onMode={onMode} t={t} />
       {mode !== "off" && (
         <strong
           className="rounded-full border border-accent bg-(--accent-soft) px-3 py-0.5 text-accent-text"

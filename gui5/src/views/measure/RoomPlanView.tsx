@@ -4,6 +4,7 @@ import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { NumberField } from "@/components/NumberField";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { panelPlan } from "@/dsp/firstReflections";
 import { interpolateLogF } from "@/dsp/headphoneTarget";
 import {
   BASS_F_MAX,
@@ -12,6 +13,7 @@ import {
   layoutSymmetry,
   ROOM_LIMITS,
   SYMMETRY_TOLERANCE,
+  validateLayout,
   type RoomLayout,
   type RoomPlace,
   type RoomPoint,
@@ -20,8 +22,10 @@ import {
 import { FIELD_F_MAX, snapToExtremum } from "@/dsp/roomField";
 import { unmirroredOpenings, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
+import { RoomPanelAbsorption, RoomPanelLegend, RoomPanelRankCard, RoomPanelSideCard } from "@/views/measure/RoomPanelCards";
+import { RoomPanelDrawing } from "@/views/measure/RoomPanelDrawing";
 import { PLACE_LABEL_KEY, RoomPlanDrawing } from "@/views/measure/RoomPlanDrawing";
-import { RoomFieldStage, RoomMapPanel, RoomMapSwitch, useMapPlaying, useRoomField } from "@/views/measure/RoomPlanMap";
+import { RoomFieldStage, RoomMapPanel, RoomMapSelect, RoomMapSwitch, useMapPlaying, useRoomField } from "@/views/measure/RoomPlanMap";
 import { RoomPlanOpenings } from "@/views/measure/RoomPlanOpenings";
 import { CORNER_DISTANCE, planLayout, planOpenings, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
 import { useT, type T } from "@/views/measure/useMeasureModel";
@@ -137,7 +141,8 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curv
   const wishes = useRoomPlanStore((s) => s.openings);
   const map = useRoomPlanStore((s) => s.map);
   const mapFreq = useRoomPlanStore((s) => s.mapFreq);
-  const { setMap, setMapFreq, setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners, placeInCorner } =
+  const panels = useRoomPlanStore((s) => s.panels);
+  const { setPanels, setMap, setMapFreq, setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners, placeInCorner } =
     useRoomPlanStore.getState();
 
   // Ha a nézet húzás közben tűnik el, ne maradjon húzás (és mentés nélküli) állapotban.
@@ -215,6 +220,53 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curv
 
   const placeName = (place: RoomPlace) => t(PLACE_LABEL_KEY[place]);
 
+  // Panelhelyek: ugyanabból az elrendezésből, a fő szálon (néhány művelet), ezért húzás közben is azonnal követi
+  const near = panels ? validateLayout(layout, t60).find((i) => i.code === "tooClose") : undefined;
+  const places = useMemo(() => (panels && !near ? panelPlan(layout, openings) : null), [panels, near !== undefined, layout, openings]);
+  const panelSwitch = (
+    <span className="ms-auto inline-flex items-center gap-2 text-[12px] text-ink-muted">
+      <span id="room-panel-switch-label">{t("roomplan.panels")}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={panels}
+        aria-labelledby="room-panel-switch-label"
+        className="aq-led-switch aq-rp-switch"
+        onClick={() => setPanels(!panels)}
+        data-testid="room-panel-toggle"
+      >
+        <span className="aq-led-dot" aria-hidden="true" />
+        <span>{t(panels ? "mod.btnOn" : "mod.btnOff")}</span>
+      </button>
+    </span>
+  );
+
+  if (panels) {
+    const size = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    const blocked =
+      near?.code === "tooClose" ? t("roomplan.tooClose", { speaker: t(PLACE_LABEL_KEY[near.place]), m: near.min.toLocaleString(lang) }) : null;
+    return (
+      <div className={`aq-roomplan text-[13px] ${className}`} data-panels data-testid="room-plan">
+        <Card aria-label={t("roomplan.panelTitle")} className="aq-roomplan-draw">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2.5">
+            <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.panelTitle")}</h2>
+            <span className="aq-rp-spec" title={t("roomplan.dragHint")}>
+              {t("roomplan.panelSpec", { w: size(room.width), d: size(room.depth) })}
+            </span>
+            <span className="ms-auto">
+              <RoomMapSelect mode={map} onMode={setMap} t={t} />
+            </span>
+            {panelSwitch}
+          </div>
+          <RoomPanelDrawing layout={layout} openings={openings} plan={places} dragging={dragging} onMove={movePlace} onDragChange={setDragging} t={t} />
+          <RoomPanelAbsorption plan={places} t={t} />
+          <RoomPanelLegend plan={places} t={t} />
+        </Card>
+        <RoomPanelSideCard layout={layout} openings={openings} plan={places} t={t} />
+        <RoomPanelRankCard layout={layout} plan={places} blocked={blocked} t={t} />
+      </div>
+    );
+  }
   return (
     <div className={`aq-roomplan text-[13px] ${className}`} data-testid="room-plan">
       {/* A terv elrendezése: balra a rajz nagy kártyája, jobbra a mélyhang-görbe és a méretek kártyája */}
@@ -222,6 +274,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curv
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
           <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.title")}</h2>
           <span className="text-[12px] text-ink-muted">{t("roomplan.dragHint")}</span>
+          {panelSwitch}
         </div>
           <div className="aq-roomplan-canvas min-w-0 rounded-(--r-ctl) bg-surface-0">
             <RoomMapSwitch mode={map} onMode={setMap} t={t} />

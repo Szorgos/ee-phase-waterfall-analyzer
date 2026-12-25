@@ -5,7 +5,7 @@ lang: en
 group: meres
 order: 7.5
 platforms: [linux, pi, windows, macos]
-keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry]
+keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry, panel, absorber, reflection]
 phrases: [where should I put my speakers, speaker placed in a corner, open passage in the wall, where should I sit in the room, room dimensions]
 related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
@@ -39,6 +39,21 @@ openings at most.
 The program calculates as if the sound left through the opening and did not come back. If only one side wall has an opening,
 the bass of the two speakers can differ; you can read this below the [Not symmetrical](ui:roomplan.symOff) label.
 
+## Where could a panel go?
+Turn on the [Panel positions](ui:roomplan.panels) switch above the plan. The program calculates from which point of the walls,
+the ceiling and the floor the sound of the two speakers may first bounce to your seat. An absorbing panel could help the most at
+these places, and a rug on the floor.
+
+- **Colour and number.** The colour of the strip shows how strong the reflected sound may be: strong, medium or weak. The list
+  on the right sorts the places by strength.
+- **The panel.** Below the plan you can choose its material, its thickness and the air gap in front of the wall. The curve shows
+  how much of each note it could absorb. A thicker panel and an air gap may reach lower notes too.
+- **Dragging.** You can drag the seat and the speakers here too, and everything follows at once.
+- **Back to the dimensions.** The room dimensions, the openings and the bass curve are shown again when you turn the switch off.
+
+This too is a calculation, not a measurement. It does not know the furniture, the curtains or the direction of the speakers. It
+uses typical values for the materials, not the data of a certain product, and below about 120 Hz the absorption is only an
+estimate. At the lowest notes a corner trap may help more.
 ## If you have already measured
 The measured curve is drawn over the calculated one. The program aligns its level to the calculated curve, so compare their
 shape, not their height. A phone measurement is not drawn, because a phone can cut off the low notes.
