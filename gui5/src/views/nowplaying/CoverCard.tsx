@@ -1,9 +1,10 @@
-import { Disc3 } from "lucide-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { Disc3, Maximize2, MicVocal } from "lucide-react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { formatMediaFmt } from "@/components/PlayerBar";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { setLyricsOn, useLyricsOn } from "@/store/lyricsStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useProfileMismatch } from "@/store/profileMatch";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
@@ -12,6 +13,9 @@ import { COVER_SMALL_PX, coverKey, imageShortSide, searchCover, useCoverOnlineEn
 import { UPSCALE_RETRY_MS, upscaleCover } from "@/utils/coverUpscale";
 import { currentGfx } from "@/utils/hostEnv";
 import { useNpDspOpen } from "@/views/nowplaying/DspCard";
+import { LyricsText, lyricsSourceText, useCurrentLyrics } from "@/views/nowplaying/Lyrics";
+import { LyricsFullscreen } from "@/views/nowplaying/LyricsFullscreen";
+import "@/styles/views/dalszoveg.css";
 
 /**
  * Most szól borító és cím (asztali újradizájn, G1; DESIGN.md 2.0):
@@ -20,6 +24,8 @@ import { useNpDspOpen } from "@/views/nowplaying/DspCard";
  * - R6: kicsinyített (24×24 offscreen canvas) statikus borítóháttér, filter: blur és backdrop-filter nélkül;
  *   alacsony grafikánál és CORS hiba esetén nincs képháttér (csak a téma színe).
  * - A cím és az előadó ebben a nézetben itt van, a lejátszósáv nem ismétli meg; a vezérlés és az idő ott marad.
+ * - Dalszöveg (elfogadott rajz, 2026-12-26): ha a számhoz van szöveg, a jelvények alatt „Dalszöveg” kapcsoló; bekapcsolva
+ *   a borító kisebb, a cím alá kerül, és mellette fut a szöveg. Szöveg nélkül a nézet változatlan, gomb sincs.
  */
 export function CoverCard() {
   const lang = useAppStore((s) => s.lang);
@@ -102,9 +108,24 @@ export function CoverCard() {
   // A „Profil” sor csak csukott DSP-sávnál látszik: nyitva a jelút-kártya mutatja (egy adat egyszer)
   const showPreset = Boolean(activePreset) && !streaming && !dspOpen;
 
+  // Dalszöveg: számváltáskor az osztott nézet megvárja az új szám szövegét, hogy a borító ne ugráljon
+  const lyrics = useCurrentLyrics();
+  const lyricsOn = useLyricsOn();
+  const hasLyrics = lyrics.doc !== null || lyrics.waiting;
+  const split = lyricsOn && hasLyrics;
+  const [fullscreen, setFullscreen] = useState(false);
+  const fsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  // Állandó függvény: ha minden állapotüzenetnél új lenne, a teljes képernyős keret újraindulna, és azonnal kilépne
+  const closeFullscreen = useCallback(() => {
+    setFullscreen(false);
+    // Ha közben szöveg nélküli szám jött, a teljes képernyő gombja már nincs a lapon
+    (fsBtnRef.current ?? toggleRef.current)?.focus();
+  }, []);
+
   return (
     <article
-      className="aq-np-cover-card"
+      className={split ? "aq-np-cover-card aq-np-cover-card--lyrics" : "aq-np-cover-card"}
       style={{ "--np-ar": coverAr.toFixed(4) } as CSSProperties}
       aria-label={t("cover.artTitle")}
       data-testid="cover-card"
@@ -188,7 +209,49 @@ export function CoverCard() {
           </span>
         )}
       </div>
+        {hasLyrics && (
+          <button
+            ref={toggleRef}
+            type="button"
+            className="aq-btn aq-ly-toggle"
+            aria-pressed={lyricsOn}
+            onClick={() => setLyricsOn(!lyricsOn)}
+            data-testid="btn-np-lyrics"
+          >
+            <MicVocal size={14} aria-hidden="true" />
+            <span>{t("lyrics.title")}</span>
+          </button>
+        )}
       </div>
+
+      {split && (
+        <section className="aq-ly-pane" aria-label={t("lyrics.title")} data-testid="np-lyrics">
+          <header className="aq-ly-head">
+            <h3>{t("lyrics.title")}</h3>
+            {lyrics.doc && <span data-testid="lyrics-source">{lyricsSourceText(lyrics.doc, t)}</span>}
+            <button
+              ref={fsBtnRef}
+              type="button"
+              className="aq-btn"
+              onClick={() => setFullscreen(true)}
+              data-testid="btn-lyrics-fullscreen"
+            >
+              <Maximize2 size={14} aria-hidden="true" />
+              <span>{t("analog.fullscreen.enter")}</span>
+            </button>
+          </header>
+          <LyricsText doc={lyrics.doc} t={t} />
+        </section>
+      )}
+
+      {fullscreen && (
+        <LyricsFullscreen
+          art={shownArt ?? null}
+          backdrop={backdropUrl}
+          t={t}
+          onClose={closeFullscreen}
+        />
+      )}
     </article>
   );
 }

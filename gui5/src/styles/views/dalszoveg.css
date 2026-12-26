@@ -1,0 +1,447 @@
+/* Dalszöveg a Most szól nézetben és teljes képernyőn (elfogadott rajz: 2026-12-26, _eszkozok/dalszoveg-2026-12-26).
+ * Minden sor a szóló sor méretével foglal helyet, a többi csak kicsinyítve látszik (transform), ezért sorváltáskor
+ * semmi nem tördelődik újra. A szín és a méret 200 ms alatt vált; csökkentett mozgásnál és alacsony grafikánál azonnal. */
+
+.aq-np-info .aq-ly-toggle {
+  align-self: flex-start;
+  margin-top: 12px;
+  height: 32px;
+  padding-inline: 12px;
+  gap: 7px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+
+.aq-ly-toggle[aria-pressed="true"] {
+  border-color: var(--accent-text);
+}
+
+:root:not([data-btn="metal"]) .aq-ly-toggle[aria-pressed="true"] {
+  background-color: color-mix(in oklab, var(--accent) 22%, var(--card-bg));
+}
+
+/* Osztott nézet: balra a kisebb borító és alatta a cím, jobbra a szöveg */
+.aq-np-cover-card.aq-np-cover-card--lyrics {
+  display: grid;
+  --np-ly-side: 300px;
+  grid-template-columns: var(--np-ly-side) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 18px 44px;
+  overflow: hidden;
+}
+
+.aq-np-cover-card--lyrics .aq-np-cover-frame {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: end;
+  width: min(100%, max(88px, calc(100vh - 560px)));
+  height: auto;
+  aspect-ratio: var(--np-ar, 1);
+}
+
+.aq-np-cover-card--lyrics .aq-np-info {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: start;
+}
+
+.aq-np-cover-card--lyrics .aq-np-title {
+  font-size: 25px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.aq-np-cover-card--lyrics .aq-ly-pane {
+  position: absolute;
+  z-index: 1;
+  inset-block: var(--np-card-pad);
+  inset-inline: calc(var(--np-card-pad) + var(--np-ly-side) + 44px) var(--np-card-pad);
+}
+
+@supports (container-type: size) {
+  /* A cím, a jelvények és a kapcsoló kb. 230 px: alacsony színpadon (kinyitott DSP-sáv) a borító adja a helyet */
+  .aq-np-cover-card--lyrics .aq-np-cover-frame {
+    width: min(100%, max(88px, calc(100cqh - 248px)));
+  }
+
+  /* A borítóból vett szín a szöveg alatt gyengébb, mint a cím mellett: 0,45 × 0,18 = 0,08, így a halványabb sorok
+     kontrasztja a kártyán mért marad */
+  .aq-np-cover-card--lyrics .aq-np-backdrop {
+    --np-fade: linear-gradient(var(--np-fade-dir), #000 130px, rgb(0 0 0 / 0.18) 372px);
+  }
+
+  @container np-stage (max-width: 880px) {
+    .aq-np-cover-card.aq-np-cover-card--lyrics {
+      --np-ly-side: 220px;
+    }
+  }
+
+  /* Keskeny színpad: a borító elmarad, fent a cím, alatta a szöveg */
+  @container np-stage (max-width: 676px) {
+    .aq-np-cover-card.aq-np-cover-card--lyrics {
+      display: flex;
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      align-content: normal;
+      gap: 12px;
+    }
+
+    .aq-np-cover-card--lyrics .aq-np-cover-frame {
+      display: none;
+    }
+
+    .aq-np-cover-card--lyrics .aq-np-info {
+      flex: none;
+    }
+
+    .aq-np-cover-card--lyrics .aq-ly-pane {
+      position: relative;
+      inset: auto;
+      flex: 1 1 0;
+    }
+  }
+}
+
+.aq-ly-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.aq-ly-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.aq-ly-head > h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.aq-ly-head > .aq-btn {
+  margin-inline-start: auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* A görgetősáv csak rámutatáskor vagy fókuszban látszik; a helye állandó, a sorok nem ugranak */
+.aq-ly-window {
+  --ly-size: 29px;
+  --ly-pad: 9px;
+  --ly-indent: 18px;
+  --ly-mark: 4px;
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  margin-top: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  -webkit-mask-image: linear-gradient(transparent, #000 9%, #000 88%, transparent);
+  mask-image: linear-gradient(transparent, #000 9%, #000 88%, transparent);
+}
+
+.aq-ly-window:hover,
+.aq-ly-window:focus-within,
+.aq-ly-window:focus-visible {
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* Teljes képernyőn tétlenül a vezérlősávval együtt a görgetősáv is eltűnik */
+.aq-ly-fs[data-idle="true"] .aq-ly-window {
+  scrollbar-color: transparent transparent;
+}
+
+.aq-ly-lines {
+  position: relative;
+  margin: 0;
+  padding: 30vh 0 45vh;
+  list-style: none;
+}
+
+/* Az első és az utolsó sor is a szóló sor helyére (40%) kerülhet */
+@supports (container-type: size) {
+  .aq-ly-window {
+    container-type: size;
+    container-name: ly-window;
+  }
+
+  .aq-ly-lines {
+    padding: 40cqh 0 60cqh;
+  }
+}
+
+.aq-ly-line {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: var(--ly-pad) 0;
+  /* A kicsinyített sor széle a szóló sor alá esik: 18 / 0,8 */
+  padding-inline: calc(var(--ly-indent) / 0.8) 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: var(--ly-size);
+  font-weight: 650;
+  line-height: 1.24;
+  letter-spacing: -0.012em;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--ink-subtle);
+  cursor: pointer;
+  transform: scale(0.8);
+  transform-origin: 0 50%;
+  transition:
+    transform 200ms var(--ease-out),
+    color 200ms var(--ease-out);
+}
+
+/* Itt a sor a saját írásirányát követi, nem a felületét (a gomb dir="auto") */
+.aq-ly-line:dir(rtl) {
+  text-align: right;
+  transform-origin: 100% 50%;
+}
+
+.aq-ly-line[aria-disabled="true"] {
+  cursor: default;
+}
+
+.aq-ly-line:hover:not([aria-disabled="true"]) {
+  color: var(--ink-muted);
+}
+
+.aq-ly-line[data-active="true"] {
+  color: var(--ink);
+  transform: none;
+  padding-inline-start: var(--ly-indent);
+}
+
+.aq-ly-line[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: calc(var(--ly-pad) + 6px);
+  width: var(--ly-mark);
+  border-radius: 4px;
+  background: var(--accent-text);
+}
+
+/* A gyűrű a soron belül van, hogy az ablak széle ne vágja le */
+.aq-ly-line:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.aq-ly-line > span {
+  display: block;
+}
+
+.aq-ly-line > .aq-ly-sub {
+  margin-top: 2px;
+  font-size: 0.72em;
+  font-weight: 500;
+}
+
+.aq-ly-line[data-pause="true"] {
+  font-size: calc(var(--ly-size) * 0.83);
+}
+
+/* Időzítés nélküli szöveg */
+.aq-ly-plain {
+  padding: 14px 0 12%;
+  font-size: 17px;
+  line-height: 1.75;
+  color: var(--ink);
+  user-select: text;
+  -webkit-mask-image: linear-gradient(#000 88%, transparent);
+  mask-image: linear-gradient(#000 88%, transparent);
+}
+
+.aq-ly-plain > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.aq-ly-plain:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.aq-ly-empty {
+  display: flex;
+  align-items: center;
+  font-size: 17px;
+  color: var(--ink-muted);
+}
+
+.aq-btn.aq-ly-back {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 34px;
+  padding-inline: 14px;
+  gap: 7px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  white-space: nowrap;
+  background-color: var(--surface-2);
+  box-shadow: var(--shadow-card), 0 8px 24px -8px rgb(0 0 0 / 0.45);
+}
+
+/* Teljes képernyő */
+.aq-ly-fs {
+  background: var(--surface-0);
+}
+
+.aq-ly-fs-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 25vw) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  gap: 0 5vw;
+  padding: 36px 3vw 112px 5vw;
+  overflow: hidden;
+}
+
+.aq-ly-fs-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.45;
+  -webkit-mask-image: linear-gradient(to right, #000 8%, rgb(0 0 0 / 0.18) 36%);
+  mask-image: linear-gradient(to right, #000 8%, rgb(0 0 0 / 0.18) 36%);
+}
+
+:root[dir="rtl"] .aq-ly-fs-backdrop {
+  -webkit-mask-image: linear-gradient(to left, #000 8%, rgb(0 0 0 / 0.18) 36%);
+  mask-image: linear-gradient(to left, #000 8%, rgb(0 0 0 / 0.18) 36%);
+}
+
+.aq-ly-fs-backdrop > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.aq-ly-fs-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+.aq-ly-fs-cover {
+  display: grid;
+  place-items: center;
+  width: min(100%, calc(100vh - 340px));
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface-1);
+  color: var(--ink-muted);
+  box-shadow: var(--shadow-md);
+}
+
+.aq-ly-fs-cover > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.aq-ly-fs-meta > h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.3vw, 40px);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.aq-ly-fs-meta > p {
+  margin: 8px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.aq-ly-fs-stage > .aq-ly-pane {
+  align-self: stretch;
+}
+
+.aq-ly-fs .aq-ly-window {
+  --ly-size: clamp(28px, 2.92vw, 64px);
+  --ly-pad: 13px;
+  --ly-indent: 26px;
+  --ly-mark: 6px;
+  margin-top: 0;
+}
+
+.aq-ly-fs .aq-ly-plain {
+  font-size: clamp(18px, 1.7vw, 34px);
+}
+
+.aq-ly-fs .aq-ly-empty {
+  font-size: clamp(18px, 1.7vw, 30px);
+}
+
+@media (max-width: 760px) {
+  .aq-ly-fs-stage {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 24px;
+  }
+
+  .aq-ly-fs-side {
+    display: none;
+  }
+}
+
+/* A borítóból vett szín a cím felőli oldalon erős; jobbról balra író nyelvnél ez a jobb oldal */
+:root[dir="rtl"] .aq-np-cover-card--lyrics .aq-np-backdrop {
+  --np-fade-dir: to left;
+}
+
+:root[data-gfx="low"] .aq-ly-line,
+:root[data-gfx="lite"] .aq-ly-line {
+  transition: none;
+}
+
+:root[data-gfx="low"] .aq-ly-fs-backdrop,
+:root[data-gfx="lite"] .aq-ly-fs-backdrop {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aq-ly-line {
+    transition: none;
+  }
+}
