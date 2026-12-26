@@ -189,6 +189,29 @@ describe("az oldal", () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(useMeasureStore.getState().page).toBe("result");
   });
+  it("a most látható mérés is bekerül: egyszer kéri a mentését, ha a tárban még nincs ott", () => {
+    const saves = () => sent.filter((m) => m.type === "measurement_archive_save").length;
+    const room = useToolsStore.getState().room;
+    useToolsStore.setState({ room: { ...room, result: { ...room.result, points: [{ id: 1 }] } as unknown as typeof room.result } });
+    renderMeasure(root);
+    expect(saves()).toBe(0);
+    list([]);
+    expect(saves()).toBe(1);
+    list([item("mostani", 1798000000)], "mostani");
+    list([{ ...item("mostani", 1798000000), name: "Név" }], "mostani");
+    expect(saves()).toBe(1);
+    // Az első és a második mérés magától ki van jelölve; a későbbiek a felhasználó választását nem írják felül
+    expect([S().a, S().b]).toEqual(["mostani", null]);
+    // Nyitott oldalnál érkező új mérés: a motor még a régit tudta megnyitottnak, ezért újra menteni kell
+    from({ type: "measurement_result", points: [{ id: 2 }] });
+    expect(saves()).toBe(2);
+    list([item("uj", 1798000100), item("mostani", 1798000000)], "uj");
+    from({ type: "measurement_result", points: [{ id: 2 }], archive_id: "uj" });
+    expect(saves()).toBe(2);
+    expect([S().a, S().b]).toEqual(["mostani", "uj"]);
+    list([item("harmadik", 1798000200), item("uj", 1798000100), item("mostani", 1798000000)], "harmadik");
+    expect([S().a, S().b]).toEqual(["mostani", "uj"]);
+  });
   it("üres tárnál megmondja, mikor jelenik meg az első", () => {
     renderMeasure(root);
     list([]);

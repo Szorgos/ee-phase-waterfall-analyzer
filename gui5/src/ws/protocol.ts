@@ -1203,6 +1203,8 @@ export interface MeasurementResultMessage {
     target_knee_hz?: number;
     smoothing?: "var" | number;
   };
+  /** Mérések tára (M1, caps „measurement_archive”): a megnyitott vagy elmentett tárbeli mérés azonosítója. */
+  archive_id?: string;
 
   // U1: ellenőrző mérés (`measurement_session.hpp`, appendVerify). Csak ha van ellenőrző pont.
   /** `true`: ezt az eredményt egy friss ellenőrző mérés adta (újraszámolásnál a `verify_*` mezők e nélkül jönnek). */
@@ -1775,6 +1777,67 @@ export interface UnknownServerMessage {
   [key: string]: unknown;
 }
 
+export type MeasurementArchiveErrorCode =
+  | "UNAUTHORIZED"
+  | "NOT_FOUND"
+  | "BAD_PARAMS"
+  | "BUSY"
+  | "ARCHIVE_FULL"
+  | "LOW_SPACE"
+  | "BROKEN"
+  | "NEWER_VERSION"
+  | "NO_POINTS"
+  | "FAILED";
+
+/** Mérések tára (M1, `state.caps` „measurement_archive”): egy bejegyzés a listában. */
+export interface MeasurementArchiveItem {
+  id: string;
+  name: string;
+  auto: boolean;
+  measured_at: number;
+  saved_at: number;
+  points: number;
+  verify_points: number;
+  channels: string;
+  output_name: string;
+  mic_name: string;
+  cal: boolean;
+  bytes: number;
+  broken: boolean;
+}
+
+/** Mérések tára (M1): a tárolt mérések listája (`measurement_archive`). */
+export interface MeasurementArchiveMessage {
+  type: "measurement_archive";
+  items: MeasurementArchiveItem[];
+  total_bytes: number;
+  max_bytes: number;
+  current_id: string | null;
+}
+
+/** Mérések tára (M1): összevető görbe és opcionális T20 lecsengés megnyitás nélkül (`measurement_archive_curve`). */
+export interface MeasurementArchiveCurveMessage {
+  type: "measurement_archive_curve";
+  id: string;
+  req: string;
+  freq: number[];
+  left_db: number[] | null;
+  right_db: number[] | null;
+  avg_db: number[];
+  decay?: {
+    bands_hz: [125, 250, 500, 1000, 2000, 4000];
+    t_s: Array<number | null>;
+  };
+}
+
+/** Mérések tára (M1): műveleti hiba (`measurement_archive_error`). */
+export interface MeasurementArchiveErrorMessage {
+  type: "measurement_archive_error";
+  op: "list" | "save" | "open" | "rename" | "delete" | "curve" | "auto_save" | string;
+  id: string;
+  error: MeasurementArchiveErrorCode;
+}
+
 export type ServerMessage =
   | EngineStatusMessage
   | EngineStateMessage
@@ -1809,6 +1872,9 @@ export type ServerMessage =
   | SubAlignMeasuredMessage
   | AnalysisSubAlignResult
   | AnalysisSubAlignPolarityResult
+  | MeasurementArchiveMessage
+  | MeasurementArchiveCurveMessage
+  | MeasurementArchiveErrorMessage
   | PlayerStatusMessage
   | StreamersMessage
   | StreamerTargetMessage
@@ -2180,7 +2246,13 @@ export type ClientMessage =
       target_knee_hz: number;
       smoothing: "var" | 1 | 3 | 6 | 12;
     }
-  | { type: "measurement_clear_points" }
+  | { type: "measurement_clear_points"; forget?: boolean }
+  | { type: "measurement_archive_list" }
+  | { type: "measurement_archive_save"; name?: string }
+  | { type: "measurement_archive_open"; id: string }
+  | { type: "measurement_archive_rename"; id: string; name: string }
+  | { type: "measurement_archive_delete"; id: string }
+  | { type: "measurement_archive_curve"; id: string; req?: string }
   | {
       type: "apply_measurement";
       channel: "both" | "left" | "right";

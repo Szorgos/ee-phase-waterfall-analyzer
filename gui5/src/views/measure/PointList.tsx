@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, FileText, Loader2, Pencil, Save, Trash2, Upload } from "lucide-react";
+import { hasArchiveCap } from "@/dsp/measurementArchive";
 import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
 import { SeriesSwatch } from "@/components/chart/ChartLegend";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -285,8 +286,10 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
         onOpenChange={setClearOpen}
         title={t("meas.deleteAllTitle")}
         description={
-          (model.points.length === 1 ? t("meas.deleteAllTextOne") : t("meas.deleteAllText", { n: model.points.length })) +
-          (verifyPts.length > 0 ? ` ${t("meas.deleteAllVerify")}` : "")
+          hasArchiveCap(model.caps)
+            ? t("arch.clearText")
+            : (model.points.length === 1 ? t("meas.deleteAllTextOne") : t("meas.deleteAllText", { n: model.points.length })) +
+              (verifyPts.length > 0 ? ` ${t("meas.deleteAllVerify")}` : "")
         }
         confirmLabel={t("meas.deleteAll")}
         danger

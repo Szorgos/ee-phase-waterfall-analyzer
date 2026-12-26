@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { byDate, cleanName, hasArchiveCap, type ArchiveCurve, type ArchiveItem } from "@/dsp/measurementArchive";
 import { useDspStore } from "@/store/dspStore";
-import type { ClientMessage, ServerMessage } from "@/ws/protocol";
+import type { ClientMessage, MeasurementArchiveCurveMessage, MeasurementArchiveErrorMessage, MeasurementArchiveMessage, MeasurementPointsUpdatedMessage, MeasurementResultMessage, ServerMessage } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
 export type ArchiveOp = "list" | "save" | "open" | "rename" | "delete" | "curve";
@@ -13,21 +13,6 @@ export interface ArchiveError {
   op: ArchiveOp | string;
   id: string | null;
   code: string;
-}
-
-interface ArchiveListMessage {
-  type: "measurement_archive";
-  items: ArchiveItem[];
-  total_bytes?: number;
-  max_bytes?: number;
-  current_id?: string | null;
-}
-type ArchiveCurveMessage = ArchiveCurve & { type: "measurement_archive_curve"; id: string; req?: string };
-interface ArchiveErrorMessage {
-  type: "measurement_archive_error";
-  op?: string;
-  id?: string;
-  error?: string;
 }
 
 interface ArchiveState {
@@ -48,7 +33,8 @@ interface ArchiveState {
   toggle: (id: string) => void;
   swap: () => void;
   open: (id: string) => void;
-  saveCurrent: (name: string) => void;
+  /** A mostani mérés a tárba kerül, ha még nincs ott; a motor nem dupláz. */
+  keepCurrent: () => void;
   rename: (id: string, name: string) => void;
   remove: (id: string) => void;
   clearError: () => void;
@@ -56,8 +42,8 @@ interface ArchiveState {
   onDisconnected: () => void;
 }
 
-/** A `protocol.ts`-ben a motorrésszel együtt kapnak típust; addig itt ellenőrzött alakúak. */
-const send = (msg: { type: string; [k: string]: unknown }) => sendEngineMessage(msg as unknown as ClientMessage);
+type ArchiveRequest = Extract<ClientMessage, { type: `measurement_archive_${string}` }>;
+const send = (msg: ArchiveRequest) => sendEngineMessage(msg);
 
 let waiting: string | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -83,7 +69,7 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
     set((s) => ({ curves: { ...s.curves, [id]: curve } }));
     nextCurve();
   };
-  const ask = (op: ArchiveOp, id: string | null, msg: { type: string; [k: string]: unknown }) => {
+  const ask = (op: ArchiveOp, id: string | null, msg: ArchiveRequest) => {
     set({ error: send(msg) ? null : { op, id, code: "NOT_SENT" } });
   };
   return {
@@ -114,14 +100,16 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
       ask("open", id, { type: "measurement_archive_open", id });
       if (!get().error) set({ opening: id });
     },
-    saveCurrent: (name) => ask("save", null, { type: "measurement_archive_save", ...(cleanName(name) ? { name: cleanName(name) } : {}) }),
+    keepCurrent: () => {
+      if (hasArchiveCap(useDspStore.getState().caps)) send({ type: "measurement_archive_save" });
+    },
     rename: (id, name) => ask("rename", id, { type: "measurement_archive_rename", id, name: cleanName(name) }),
     remove: (id) => ask("delete", id, { type: "measurement_archive_delete", id }),
     clearError: () => set({ error: null }),
     ingestServerMessage: (raw) => {
       const type = (raw as { type: string }).type;
       if (type === "measurement_archive") {
-        const m = raw as unknown as ArchiveListMessage;
+        const m = raw as MeasurementArchiveMessage;
         if (!Array.isArray(m.items)) return;
         const items = m.items.filter((i) => typeof i.id === "string" && i.id !== "").sort(byDate);
         const old = new Map(get().items.map((i) => [i.id, i]));
@@ -137,21 +125,27 @@ export const useArchiveStore = create<ArchiveState>((set, get) => {
           );
           let a = has(s.a) ? s.a : null;
           let b = has(s.b) ? s.b : null;
-          // Első nyitáskor a két legújabb mérés áll szemben: a régebbi az A
-          if (!s.loaded && !a && !b) {
-            const ok = items.filter((i) => !i.broken);
+          // Amíg nem volt mit összevetni, a két legújabb mérés áll szemben: a régebbi az A
+          const usable = (list: readonly ArchiveItem[]) => list.filter((i) => !i.broken);
+          if ((!s.loaded && !a && !b) || (usable(s.items).length < 2 && usable(items).length > usable(s.items).length)) {
+            const ok = usable(items);
             b = ok[1] ? ok[0]!.id : null;
             a = ok[1]?.id ?? ok[0]?.id ?? null;
           } else if (!a && b) [a, b] = [b, null];
           return { loaded: true, items, curves, a, b, totalBytes: m.total_bytes ?? 0, currentId: m.current_id ?? null, opening: s.opening && s.opening === m.current_id ? null : s.opening };
         });
         nextCurve();
+      } else if (type === "measurement_result") {
+        // Új mérésnek még nincs azonosítója: a tárban lévő régi többé nem a megnyitott
+        set({ currentId: (raw as MeasurementResultMessage).archive_id ?? null });
+      } else if (type === "measurement_points_updated" && (raw as MeasurementPointsUpdatedMessage).point_count === 0) {
+        set({ currentId: null });
       } else if (type === "measurement_archive_curve") {
-        const m = raw as unknown as ArchiveCurveMessage;
+        const m = raw as MeasurementArchiveCurveMessage;
         const ok = Array.isArray(m.freq) && Array.isArray(m.avg_db) && m.freq.length > 1 && m.avg_db.length === m.freq.length;
         gotCurve(m.id, ok ? { freq: m.freq, avg_db: m.avg_db, left_db: m.left_db ?? null, right_db: m.right_db ?? null, ...(m.decay ? { decay: m.decay } : {}) } : null);
       } else if (type === "measurement_archive_error") {
-        const m = raw as unknown as ArchiveErrorMessage;
+        const m = raw as MeasurementArchiveErrorMessage;
         if (m.op === "curve" && m.id) {
           gotCurve(m.id, null);
           return;

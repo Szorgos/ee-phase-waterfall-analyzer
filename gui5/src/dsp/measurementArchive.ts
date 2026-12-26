@@ -51,7 +51,7 @@ export function cleanName(name: string): string {
 
 /** A legújabb elöl; az ismeretlen idejűek a végén. */
 export const byDate = (a: ArchiveItem, b: ArchiveItem): number => itemTime(b) - itemTime(a) || (a.id < b.id ? 1 : -1);
-export const itemTime = (i: ArchiveItem): number => i.measured_at ?? i.saved_at ?? 0;
+export const itemTime = (i: ArchiveItem): number => i.measured_at || i.saved_at || 0; // a motor 0-t küld, ha az idő ismeretlen
 
 /** A keresett szöveg minden szava szerepel a névben vagy a dátumban. */
 export function matches(text: string, query: string): boolean {

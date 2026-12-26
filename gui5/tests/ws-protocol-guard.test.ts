@@ -118,6 +118,12 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "measurement_recompute",
   "measurement_delete_point",
   "measurement_clear_points",
+  "measurement_archive_list",
+  "measurement_archive_save",
+  "measurement_archive_open",
+  "measurement_archive_rename",
+  "measurement_archive_delete",
+  "measurement_archive_curve",
   // R3a: a measurement_ir_save / measurement_ir_get opcionális "variant": "min_phase" mezője (új típus nincs)
   "measurement_ir_save",
   "measurement_ir_get",

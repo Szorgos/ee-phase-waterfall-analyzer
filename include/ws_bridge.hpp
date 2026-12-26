@@ -307,6 +307,8 @@ struct BridgeCallbacks {
      * Nélküle (vagy üres útvonalnál) a mérés csak a motor futásáig él, és nincs "measurement_persist" képesség.
      */
     std::function<std::string()> measurementsDir;
+    /** Mérések tára (M1): opcionális beállítások (határok, teszt-illesztések). */
+    aqulify::room::ArchiveOptions archiveOptions;
     /**
      * Hibajelentés állapota (report_sender.hpp, Service::statusJson): vesszővel kezdődő JSON-rész
      * ("error_report":{"configured":…,"has_previous":…}), üres, ha nincs bekötve.
@@ -735,6 +737,7 @@ public:
             };
             // N8: a mérések megőrzése; a mentett mérés itt, az első kliens előtt töltődik vissza
             if (cb_.measurementsDir) d.storeDir = cb_.measurementsDir();
+            d.archiveOptions = cb_.archiveOptions;
 #ifdef AQULIFY_VERSION
             d.storeOptions.app = AQULIFY_VERSION;
 #endif
@@ -3466,9 +3469,16 @@ private:
         }
         if (type == "measurement_clear_points") {
             if (!measureDeleteAllowed(remote)) return;
-            if (measure_) measure_->clearPoints();
+            const bool forget = msg.get("forget") && msg.get("forget")->type == json::Value::Type::Bool && msg.get("forget")->b;
+            if (measure_) measure_->clearPoints(forget);
             // Mindenkinek: a többi nyitott ablak se mutassa tovább a törölt mérést (mint az utolsó pont törlésénél)
             broadcast("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
+            return;
+        }
+        if (type == "measurement_archive_list" || type == "measurement_archive_save" ||
+            type == "measurement_archive_open" || type == "measurement_archive_rename" ||
+            type == "measurement_archive_delete" || type == "measurement_archive_curve") {
+            handleMeasurementArchive(type, msg, remote);
             return;
         }
         if (type == "measurement_ir_save" || type == "measurement_ir_get" || type == "measurement_response_get") {
@@ -4342,7 +4352,7 @@ public:
             caps += ",\"sub_align\"";
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
-            if (measure_->persists()) caps += ",\"measurement_persist\"";   // N8: a mérések újraindítás után is megmaradnak
+            if (measure_->persists()) caps += ",\"measurement_persist\",\"measurement_archive\"";   // N8 + M1: megőrzés és mérések tára
             hasCap = true;
         }
         // S2: a mélyvágás (set_mono "subsonic") 10–60 Hz között 1 Hz-es lépésben állítható. A régebbi motor csak a
@@ -4827,12 +4837,18 @@ private:
     void progressAsyncPairing() {
         std::vector<AsyncPairResult> ready;
         std::vector<MinPhaseIrDone> irs;
+        std::optional<aqulify::room::MeasureConfig> openedCfg;
         {
             std::lock_guard<std::mutex> lk(asyncPairMtx_);
-            if (asyncPairResults_.empty() && minPhaseIrDone_.empty()) return;
+            if (asyncPairResults_.empty() && minPhaseIrDone_.empty() && !pendingMeasureCfg_) return;
             ready.swap(asyncPairResults_);
             irs.swap(minPhaseIrDone_);
+            if (pendingMeasureCfg_) {
+                openedCfg = std::move(pendingMeasureCfg_);
+                pendingMeasureCfg_.reset();
+            }
         }
+        if (openedCfg) lastMeasureConfig_ = std::move(*openedCfg);
         for (const auto& r : ready) {
             for (auto& c : clients_) {
                 if (c->sock == r.sock && !c->dead) {
@@ -4878,6 +4894,7 @@ private:
     };
     std::mutex asyncPairMtx_;
     std::vector<AsyncPairResult> asyncPairResults_;   // egy kliensnek szóló, háttérben kész JSON (párosítás, R1-elemzés)
+    std::optional<aqulify::room::MeasureConfig> pendingMeasureCfg_;   // M1: megnyitott tárbeli mérés beállítása (híd szálán átvéve)
 
     struct AsyncRelayBridge {
         net::socket_t localSock;
@@ -6083,6 +6100,96 @@ private:
         if (!measure_->deletePoint(pointId, mcfg, err)) {
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"analysis\",\"error\":\"" + media::jsonEscape(err) +
                      "\",\"message\":\"A törölni kívánt mérési pont nem található.\"}");
+        }
+    }
+
+    /** M1: a mérések tárának WS-kérései (minden lemezművelet a mentőszálon fut, a híd szála nem vár lemezre). */
+    void handleMeasurementArchive(const std::string& type, const json::Value& msg, bool remote) {
+        using aqulify::room::ArchiveError;
+        using aqulify::room::MeasurementArchive;
+        const auto opOf = [&]() -> const char* {
+            if (type == "measurement_archive_list") return "list";
+            if (type == "measurement_archive_save") return "save";
+            if (type == "measurement_archive_open") return "open";
+            if (type == "measurement_archive_rename") return "rename";
+            if (type == "measurement_archive_delete") return "delete";
+            if (type == "measurement_archive_curve") return "curve";
+            return "";
+        };
+        const char* op = opOf();
+        const json::Value* idVal = msg.get("id");
+        const std::string idStr = (idVal && idVal->type == json::Value::Type::String) ? idVal->str : std::string();
+
+        // Törölni és átnevezni csak a helyi gépről és admin telefonról lehet (mint a measurement_delete_point)
+        if ((type == "measurement_archive_rename" || type == "measurement_archive_delete") && remote && !curIsAdmin()) {
+            sendText(MeasurementArchive::errorJson(op, idStr, ArchiveError::Unauthorized));
+            return;
+        }
+        if (!measure_ || !measure_->persists()) {
+            sendText(MeasurementArchive::errorJson(op, idStr, ArchiveError::Failed));
+            return;
+        }
+
+        const net::socket_t sock = cur_ ? cur_->sock : net::kInvalidSocket;
+        auto replyTo = [this, sock](const std::string& json) {
+            if (sock == net::kInvalidSocket) return;
+            std::lock_guard<std::mutex> lk(asyncPairMtx_);
+            asyncPairResults_.push_back({ sock, json });
+        };
+
+        if (type == "measurement_archive_list") {
+            measure_->archiveList(std::move(replyTo));
+            return;
+        }
+        if (type == "measurement_archive_save") {
+            std::string name;
+            if (const json::Value* nv = msg.get("name")) {
+                if (nv->type == json::Value::Type::String) name = nv->str;
+                else if (nv->type != json::Value::Type::Null) {
+                    sendText(MeasurementArchive::errorJson(op, "", ArchiveError::BadParams));
+                    return;
+                }
+            }
+            measure_->archiveSave(name, lastMeasureConfig_, std::move(replyTo));
+            return;
+        }
+        if (type == "measurement_archive_open") {
+            if (!idVal || idVal->type != json::Value::Type::String) {
+                sendText(MeasurementArchive::errorJson(op, "", ArchiveError::BadParams));
+                return;
+            }
+            measure_->archiveOpen(idStr, std::move(replyTo), [this](const aqulify::room::MeasureConfig& cfg) {
+                std::lock_guard<std::mutex> lk(asyncPairMtx_);
+                pendingMeasureCfg_ = cfg;
+            });
+            return;
+        }
+        if (type == "measurement_archive_rename") {
+            const json::Value* nv = msg.get("name");
+            if (!idVal || idVal->type != json::Value::Type::String || !nv || nv->type != json::Value::Type::String) {
+                sendText(MeasurementArchive::errorJson(op, idStr, ArchiveError::BadParams));
+                return;
+            }
+            measure_->archiveRename(idStr, nv->str, std::move(replyTo));
+            return;
+        }
+        if (type == "measurement_archive_delete") {
+            if (!idVal || idVal->type != json::Value::Type::String) {
+                sendText(MeasurementArchive::errorJson(op, "", ArchiveError::BadParams));
+                return;
+            }
+            measure_->archiveDelete(idStr, std::move(replyTo));
+            return;
+        }
+        if (type == "measurement_archive_curve") {
+            if (!idVal || idVal->type != json::Value::Type::String) {
+                sendText(MeasurementArchive::errorJson(op, "", ArchiveError::BadParams));
+                return;
+            }
+            const json::Value* rv = msg.get("req");
+            const std::string reqStr = (rv && rv->type == json::Value::Type::String) ? rv->str : std::string();
+            measure_->archiveCurve(idStr, reqStr, std::move(replyTo));
+            return;
         }
     }
 

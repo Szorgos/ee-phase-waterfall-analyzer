@@ -114,6 +114,13 @@ if(WIN32)
     target_link_libraries(test_sub_align_live PRIVATE ws2_32 iphlpapi shell32 ole32)
 endif()
 
+# 8e. Tesztalkalmazás: mérések tára (M1, motor és élő WebSocket-protokoll)
+add_executable(test_measurement_archive src/test_measurement_archive.cpp)
+target_link_libraries(test_measurement_archive PRIVATE ee_dsp_core soxr Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_measurement_archive PRIVATE ws2_32 iphlpapi shell32 ole32)
+endif()
+
 # 2.x: beépített zenelejátszó (dekóderek: third_party/decoders, megengedő licencek; a hangkimenet platformonként)
 set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)

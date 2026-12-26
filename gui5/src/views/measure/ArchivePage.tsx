@@ -3,7 +3,7 @@
  * Elfogadott terv: `_eszkozok/merestar-rajz-2026-12-26/merestar-rajz.png`.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeftRight, Download, FolderOpen, Loader2, Pencil, Save, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Download, FolderOpen, Loader2, Pencil, Search, Trash2 } from "lucide-react";
 import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -58,12 +58,11 @@ export function ArchivePage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Char
   const result = useToolsStore((s) => s.room.result);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<ArchiveItem | null>(null);
-  const [saveName, setSaveName] = useState<string | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const box = useRef<HTMLInputElement | null>(null);
   const picker = useRef<HTMLInputElement | null>(null);
   useEffect(() => useArchiveStore.getState().requestList(), [connected]);
-  useEffect(() => box.current?.select(), [renaming?.id, saveName !== null]);
+  useEffect(() => box.current?.select(), [renaming?.id]);
 
   const when = (i: ArchiveItem) => (itemTime(i) > 0 ? dateTimeText(itemTime(i) * 1000, lang) : t("meas.stored.timeUnknown"));
   const title = (i: ArchiveItem) => i.name || t("arch.unnamed");
@@ -89,11 +88,11 @@ export function ArchivePage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Char
   const dAxis = useMemo<YAxisSpec>(() => ({ title: t("chart.axis.level"), unit: "dB", range: [-reach, reach], decimals: 1, signed: true }), [reach, t]);
   const n = (v: number, d: number, signed = false) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d, signDisplay: signed ? "exceptZero" : "auto" });
 
-  const canSave = result !== null && (result.points?.length ?? 0) > 0 && currentId === null;
-  const save = () => {
-    st.saveCurrent(saveName ?? "");
-    setSaveName(null);
-  };
+  // A most látható mérés is szerepeljen a listában: a motor csak akkor ír, ha még nincs a tárban
+  const absent = loaded && connected && currentId === null && (result?.points?.length ?? 0) > 0;
+  useEffect(() => {
+    if (absent) useArchiveStore.getState().keepCurrent();
+  }, [absent]);
 
   const fromFile = async (file: File | undefined) => {
     if (file && !(await loadMeasurementFile(file))) useSystemStore.getState().showToast(t("rw.invalidSession"), "error");
@@ -104,26 +103,7 @@ export function ArchivePage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Char
       <Card aria-label={t("meas.page.archive")} className="aq-arch-list">
         <div className="aq-shape-head">
           <h2>{t("meas.page.archive")}</h2>
-          {canSave && saveName === null && (
-            <button type="button" className="aq-btn ms-auto" disabled={!connected} onClick={() => setSaveName("")} data-testid="arch-save">
-              <Save size={13} aria-hidden="true" /> {t("arch.saveCurrent")}
-            </button>
-          )}
         </div>
-        {saveName !== null && (
-          <form
-            className="aq-arch-name"
-            onSubmit={(e) => {
-              e.preventDefault();
-              save();
-            }}
-          >
-            <input ref={box} className="aq-input" value={saveName} maxLength={80} placeholder={t("arch.namePlaceholder")} aria-label={t("arch.name")} onChange={(e) => setSaveName(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setSaveName(null)} data-testid="arch-save-name" />
-            <button type="submit" className="aq-btn aq-btn-primary" data-testid="arch-save-ok">
-              {t("arch.ok")}
-            </button>
-          </form>
-        )}
         <p className="aq-shape-note">{t("arch.intro")}</p>
         <div className="aq-arch-tools">
           <label className="aq-arch-search">
