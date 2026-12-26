@@ -422,7 +422,8 @@ static size_t visible(const library::Index& i) { return i.tracks.size() - i.whol
 
 static void testLibrary() {
     std::printf("[2] Zenetár: album, Mappák nézet, azonosítók\n");
-    const fs::path root = aq_test::tempRoot("aq_cue_lib") / "zene";
+    // A zenetár valódi útvonalakkal dolgozik; macOS-en az átmeneti mappa hivatkozáson át érhető el (/var -> /private/var)
+    const fs::path root = fs::canonical(aq_test::tempRoot("aq_cue_lib")) / "zene";
     fs::create_directories(root / u8"Lemez ű");
     const fs::path dir = root / u8"Lemez ű";
     writeWav16(dir / "lemez.wav", 44100, noise16(44100 * 5, 1));
