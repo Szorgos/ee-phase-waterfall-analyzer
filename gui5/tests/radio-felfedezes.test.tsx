@@ -170,6 +170,28 @@ it("gépelés közben két betűtől, szünet után keres; műfajon belül is; a
   expect(names()).toEqual(["Kék Lámpás", "Délibáb Jazz", "Kék Óra"]);
 });
 
+it("műfajnál állva a gépelés az összes állomás között keres, utána a műfaj szűkít; üres találatnál nincs rangsor-felirat", () => {
+  render();
+  click(q("radio-genre-jazz"));
+  wait(0);
+  answer([HIT(1)]);
+  expect(document.querySelector("[role=status]")!.textContent).toBe("a legtöbbet hallgatott elöl");
+  type("kék");
+  wait(500);
+  expect(q("radio-genre-ajanlott")!.getAttribute("aria-pressed")).toBe("true");
+  expect(searches().at(-1)).toMatchObject({ q: "kék" });
+  expect(searches().at(-1)!.tag).toBeUndefined();
+  answer([]);
+  expect(document.querySelector("[role=status]")!.textContent).toBe("");
+  click(q("radio-genre-rock"));
+  wait(500);
+  expect(searches().at(-1)).toMatchObject({ q: "kék", tag: "rock" });
+  answer([HIT(2)]);
+  type("kék l"); // a kiválasztott szűkítés gépelés közben megmarad
+  wait(500);
+  expect(searches().at(-1)).toMatchObject({ q: "kék l", tag: "rock" });
+});
+
 it("a saját ország adói külön csoportban elöl állnak, és a katalógusból mind megkérhető; más ország is választható", () => {
   hely.orszag = "HU";
   render({ radioCatalog: false });

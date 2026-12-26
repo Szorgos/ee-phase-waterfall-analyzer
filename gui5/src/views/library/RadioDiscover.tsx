@@ -157,7 +157,8 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
           <input
             type="search"
             value={text}
-            onChange={(e) => setFilter({ text: e.target.value })}
+            // Gépelés kezdetekor az összes állomás között keres, ahogy a mező ígéri; utána a műfajra kattintva szűkíthető
+            onChange={(e) => setFilter(typed === "" && e.target.value.trim() !== "" ? { text: e.target.value, genre: "ajanlott" } : { text: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === "Enter" && catalog && connected && query) load();
             }}
@@ -227,7 +228,7 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
           <section aria-labelledby="aq-rf-lista" aria-busy={loading || undefined}>
             <div className="aq-rf-cim">
               <h3 id="aq-rf-lista">{title}</h3>
-              <small role="status">{loading ? t("lib.radioSearching") : t("radio.popular")}</small>
+              <small role="status">{loading ? t("lib.radioSearching") : items.length > 0 ? t("radio.popular") : ""}</small>
             </div>
             {error ? (
               <div className="aq-rf-ures" role="alert">
