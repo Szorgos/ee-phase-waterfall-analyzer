@@ -102,6 +102,9 @@ void main() {
 }`;
 
 const ease = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
+/** A panel érkezése: gyorsulva a falhoz ér (ekkor csattan), majd egy kicsit visszapattan és megül. */
+const LAND = 0.6;
+const flight = (t: number) => (t < LAND ? 1 - (t / LAND) ** 2 : 0.07 * Math.sin((Math.PI * (t - LAND)) / (1 - LAND)) * (1 - (t - LAND) / (1 - LAND)));
 
 /** Szövet- és habminta kódból, képfájl nélkül: [szín, dombor]. */
 function weave(THREE: Any, foam: boolean): [Any, Any] {
@@ -146,6 +149,11 @@ interface Panel {
   group: Any;
   body: Any;
   shadow: Any;
+  /** Fénykeret és szétfutó fényhullám a megérkezéskor; `spark`: 1-ről 0-ra lecsengő ereje. */
+  frame: Any;
+  wave: Any;
+  spark: number;
+  middle: Any;
   at: number;
   out: boolean;
   free: Array<{ dispose(): void }>;
@@ -293,7 +301,8 @@ export function createRoomFx(THREE: Any, parent: Any, look: { light: boolean; ca
     const paint = { fabric: 0xcdb69c, foam: 0x8b8580, curtain: 0xa8674a, rug: 0x9a7f63 }[kind];
     const face = new THREE.Mesh(
       own(foam ? ridges(t.U, t.V, Math.max(0.05, depth)) : kind === "curtain" ? drape(t.U, t.V) : board(t.U, t.V, Math.max(0.012, depth))),
-      mat(paint, { map, bumpMap, bumpScale: 0.008, side: THREE.DoubleSide })
+      // Enyhe saját fény, hogy a fénytől elforduló falon se olvadjon a fal színébe
+      mat(paint, { map, bumpMap, bumpScale: 0.008, side: THREE.DoubleSide, emissive: new THREE.Color(paint).convertSRGBToLinear(), emissiveMap: map, emissiveIntensity: kind === "foam" ? 0.12 : 0.3 })
     );
     face.position.z = gap + 0.014;
     face.castShadow = face.receiveShadow = true;
@@ -309,15 +318,34 @@ export function createRoomFx(THREE: Any, parent: Any, look: { light: boolean; ca
         body.add(m);
       }
     }
+    const gold = () => own(new THREE.MeshBasicMaterial({ color: 0xffc21a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: look.light ? THREE.NormalBlending : THREE.AdditiveBlending }));
+    const hollow = (w: number, h: number, edge: number) => {
+      const s = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector2((a! * w) / 2 + a! * edge, (b! * h) / 2 + b! * edge)));
+      s.holes.push(new THREE.Path([[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([a, b]) => new THREE.Vector2((a! * w) / 2, (b! * h) / 2))));
+      return own(new THREE.ShapeGeometry(s));
+    };
+    const frame = new THREE.Mesh(hollow(t.U, t.V, 0.035), gold());
+    frame.position.z = gap + depth + 0.02;
+    const wave = new THREE.Mesh(hollow(t.U, t.V, 0.05), gold());
+    wave.position.z = 0.02;
+    frame.renderOrder = wave.renderOrder = 9;
+    frame.visible = wave.visible = false;
+    group.add(frame, wave);
     panels.add(group);
-    return { key, group, body, shadow, at: calm ? 1 : 0, out: false, free };
+    return { key, group, body, shadow, frame, wave, spark: 0, middle: group.position.clone().addScaledVector(n, 0.05), at: calm ? 1 : 0, out: false, free };
   };
   const pose = (p: Panel) => {
-    const s = ease(p.at) * (0.15 + 0.85 * ease(slider));
+    const s = ease(slider);
+    const away = p.out ? 1 - ease(p.at) : flight(p.at);
     p.group.visible = p.at > 0.01 && slider > 0.01;
-    p.body.position.z = (1 - s) * 0.42;
-    p.body.scale.setScalar(0.94 + 0.06 * s);
-    p.shadow.material.opacity = s ** 2.2 * (look.light ? 0.45 : 0.75);
+    p.body.position.z = away * 1.15 + (1 - s) * 0.42;
+    p.body.rotation.x = p.out ? 0 : -0.55 * Math.max(0, 1 - p.at / LAND);
+    p.body.scale.setScalar(Math.min(1, 0.55 + p.at * 1.4) * (0.94 + 0.06 * s));
+    p.shadow.material.opacity = Math.max(0, 1 - away) ** 2.2 * s * (look.light ? 0.45 : 0.75);
+    p.frame.visible = p.wave.visible = p.spark > 0;
+    p.frame.material.opacity = p.spark ** 1.5;
+    p.wave.scale.setScalar(1 + (1 - p.spark) ** 0.7 * 1.3);
+    p.wave.material.opacity = 0.85 * p.spark ** 2;
   };
   const drop = (p: Panel) => {
     panels.remove(p.group);
@@ -476,7 +504,7 @@ export function createRoomFx(THREE: Any, parent: Any, look: { light: boolean; ca
         for (const f of U.uFlash.value) f.w = 0;
         for (const p of [...list]) {
           if (p.out) drop(p);
-          else pose(Object.assign(p, { at: 1 }));
+          else pose(Object.assign(p, { at: 1, spark: 0 }));
         }
         U.uWeak.value = slider;
         settle();
@@ -502,18 +530,31 @@ export function createRoomFx(THREE: Any, parent: Any, look: { light: boolean; ca
       };
       if (goal) go(U.uIgnite, 0.85);
       go(U.uSel, 4);
+      // A folt akkor kezd halványodni, amikor a panel már a falhoz ért
+      const landing = list.some((p) => !p.out && p.at < LAND);
       if (blend < 1) {
-        blend = Math.min(1, blend + dt / 0.95);
+        if (!landing) blend = Math.min(1, blend + dt / 0.95);
         more = true;
         if (blend < 1) U.uMix.value = ease(blend);
         else settle();
       }
       for (const p of [...list]) {
         if (p.out ? p.at > 0 : p.at < 1) {
-          p.at = Math.min(1, Math.max(0, p.at + (p.out ? -dt / 0.6 : dt / 0.78)));
+          const before = p.at;
+          p.at = Math.min(1, Math.max(0, p.at + (p.out ? -dt / 0.6 : dt / 1.05)));
+          if (!p.out && before < LAND && p.at >= LAND) {
+            p.spark = 1;
+            const f = U.uFlash.value.reduce((m: Any, q: Any) => (q.w < m.w ? q : m));
+            f.set(p.middle.x, p.middle.y, p.middle.z, 1.1);
+          }
           pose(p);
           more = solid = true;
           if (p.out && p.at === 0) drop(p);
+        }
+        if (p.spark > 0) {
+          p.spark = Math.max(0, p.spark - dt / 1.1);
+          pose(p);
+          more = true;
         }
       }
       if (list.every((p) => p.out || p.at > 0.6)) go(U.uWeak, 1.2, slider);

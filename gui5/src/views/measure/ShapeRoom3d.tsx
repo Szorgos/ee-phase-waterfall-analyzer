@@ -42,6 +42,18 @@ interface Camera {
 }
 const HOME: Camera = { yaw: 0.55, pitch: 0.62, zoom: 1 };
 
+/**
+ * Merre forduljon a kamera, hogy a lap szobába néző oldala látszódjon: a legközelebbi olyan irány, ahonnan már szemből
+ * látszik. `null`, ha most is jól látszik, vagy a lap vízszintes.
+ */
+export function turnToFace(yaw: number, n: readonly [number, number, number]): number | null {
+  const flat = Math.hypot(n[0], n[1]);
+  if (flat < 0.5 || (Math.sin(yaw) * n[0] + Math.cos(yaw) * n[1]) / flat > 0.35) return null;
+  const front = Math.atan2(n[0], n[1]);
+  const away = Math.atan2(Math.sin(yaw - front), Math.cos(yaw - front));
+  return yaw - away + Math.sign(away || 1) * 0.65;
+}
+
 /** Futás közben megőrzött nézet: fül- és módváltás után ugyanoda tér vissza. */
 let kept: Camera = HOME;
 
@@ -815,6 +827,40 @@ export function ShapeRoom3d({ t, heat = null }: { t: T; heat?: HeatLayer | null 
     scene.current?.heat(heat);
     redraw((n) => n + 1);
   }, [ready, built, heat]);
+
+  // Hátulról nézett hely vagy panel kiválasztásakor a szoba odafordul
+  const spot = heat?.spots[heat.chosen];
+  const facing = heat && spot ? `${heat.chosen}|${heat.panels.length}` : null;
+  const faced = useRef<string | null>(null);
+  useEffect(() => {
+    const first = faced.current === null;
+    faced.current = facing;
+    const n = spot && heat?.scene.faces[spot.face]?.n;
+    const to = first || !facing || !n || useRoomShapeStore.getState().dragging ? null : turnToFace(kept.yaw, n);
+    if (to === null) return;
+    const from = kept.yaw;
+    if (calm) {
+      setCam((o) => ({ ...o, yaw: to }));
+      return;
+    }
+    let raf = 0;
+    let start = 0;
+    const step = (now: number) => {
+      start ||= now;
+      const t = Math.min(1, (now - start) / 750);
+      setCam((o) => ({ ...o, yaw: from + (to - from) * t * t * (3 - 2 * t) }));
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    const stop = () => cancelAnimationFrame(raf);
+    // A felhasználó mozdulata felülírja
+    window.addEventListener("pointerdown", stop, { once: true });
+    return () => {
+      stop();
+      window.removeEventListener("pointerdown", stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [facing]);
 
   useEffect(() => {
     // Takart, elrejtett vagy kigörgetett rajz nem mozog

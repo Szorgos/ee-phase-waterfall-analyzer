@@ -9,6 +9,7 @@ import { absorbSpots, covers, glowLevels, HEAT_RANGES, heatOf, onBase, shareOf, 
 import { clearBetween, MAX_PATHS, soundPaths } from "@/dsp/roomPaths";
 import { buildRayScene, traceRaysCpu, type RayLayout } from "@/dsp/roomRays";
 import { createRoomFx } from "@/views/measure/roomFx";
+import { turnToFace } from "@/views/measure/ShapeRoom3d";
 
 vi.setConfig({ testTimeout: 120000 });
 const surfaces = { walls: [], wall: "plaster", floor: "planks", ceiling: "plaster" } as unknown as RayLayout["surfaces"];
@@ -124,6 +125,23 @@ describe("foltok, helyek és panelek", () => {
   });
 });
 
+describe("odafordulás", () => {
+  const seen = (yaw: number, n: [number, number, number]) => Math.sin(yaw) * n[0] + Math.cos(yaw) * n[1];
+  it("hátulról nézett falnál a legrövidebb úton fordul szembe; ami jól látszik, vagy a mennyezet, ahhoz nem nyúl", () => {
+    for (const n of [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-0.6, 0.8, 0]] as [number, number, number][]) {
+      for (let yaw = -7; yaw < 7; yaw += 0.3) {
+        const to = turnToFace(yaw, n);
+        if (to === null) expect(seen(yaw, n)).toBeGreaterThan(0.35);
+        else {
+          expect(seen(to, n)).toBeGreaterThan(0.7);
+          expect(Math.abs(to - yaw)).toBeLessThanOrEqual(Math.PI);
+        }
+      }
+    }
+    expect(turnToFace(1, [0, 0, -1])).toBeNull();
+  });
+});
+
 describe("a mozgó látvány", () => {
   let THREE: Record<string, new () => { children: unknown[]; add(o: unknown): void }>;
   beforeAll(() => {
@@ -188,6 +206,23 @@ describe("a mozgó látvány", () => {
     fx.panels([]);
     run(fx, 2);
     expect(panels.children).toHaveLength(0);
+  });
+
+  it("a folt csak a panel megérkezése után kezd halványodni; a fényhullám lecseng", () => {
+    const { fx, heat, panel, panels, uniform } = make(false);
+    run(fx, 2);
+    fx.panels([panel]);
+    fx.heat(heat.map((v) => v / 2), heat);
+    run(fx, 0.5);
+    expect(uniform("uMix")).toBe(0);
+    const wave = () => (panels.children[0]!.children[3] as unknown as { visible: boolean }).visible;
+    expect(wave()).toBe(false);
+    run(fx, 0.3);
+    expect(wave()).toBe(true);
+    expect(uniform("uMix")).toBeGreaterThan(0);
+    run(fx, 2);
+    expect(wave()).toBe(false);
+    expect(uniform("uMix")).toBe(1);
   });
 
   it("csökkentett mozgásnál azonnal a végállapot látszik; elengedéskor mindent visz", () => {
