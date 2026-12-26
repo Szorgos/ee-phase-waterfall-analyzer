@@ -1418,7 +1418,7 @@ struct Core {
         auto b = std::make_unique<WebSocketBridge>(p);
         if (b->start(cb)) {
             c->bridge = std::move(b);
-            c->broadcast = cb.broadcast;
+            c->broadcast = [relay = cb.relay](const std::string& text) { relay->send(text); };
             c->loadWatcher->start();   // a híd indulása után (a figyelő szála a WebSocket-híd után áll le)
             return YES;
         }

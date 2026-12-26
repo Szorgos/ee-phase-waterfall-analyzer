@@ -172,8 +172,22 @@ struct BridgeCallbacks {
     /** Telefonos zeneátvitel (4b): "phone_track_*" üzenetek és bináris AEPF hangfolyam-keretek. */
     std::function<std::string(const std::string& type, const json::Value& msg, bool remote)> phoneTrackRequest;
     std::function<std::string(const std::string& data)> phoneTrackBinary;
-    /** Üzenet szórása a csatlakozott klienseknek (pl. phone_track_demand). */
+    /** Üzenet szórása a csatlakozott klienseknek; a híd saját másolatában a start() tölti ki, a platform a send()-et hívja. */
     std::function<void(const std::string& text)> broadcast;
+    /**
+     * Üzenet mindenkinek a platform kódjából, bármely szálról (rádiókereső találatai, phone_track_demand). A start() a
+     * visszahívások MÁSOLATÁT kapja, ezért a platformnál maradt példány „broadcast” mezője üres marad; a közös relay viszont
+     * a másolattal együtt ugyanaz, így ez a példány is a futó hídhoz ér el. Futó híd nélkül az üzenet elvész.
+     */
+    struct Relay {
+        void bind(std::function<void(const std::string&)> f) { std::lock_guard<std::mutex> lk(m); fn = std::move(f); }
+        void send(const std::string& text) { std::lock_guard<std::mutex> lk(m); if (fn) fn(text); }
+    private:
+        std::mutex m;
+        std::function<void(const std::string&)> fn;
+    };
+    std::shared_ptr<Relay> relay = std::make_shared<Relay>();
+    void send(const std::string& text) const { if (broadcast) broadcast(text); else relay->send(text); }
     /** Van-e csatlakozott távoli (telefonos) kliens (4d). */
     std::function<bool()> hasRemoteClient;
     /**
@@ -750,6 +764,7 @@ public:
         }
         identifyStoredIr(true);
         streamerCancel_ = false;
+        cb_.relay->bind([this](const std::string& text) { postBroadcast(text); });
         running_ = true;
         thread_ = std::thread(&WebSocketBridge::run, this);
         return true;
@@ -762,6 +777,7 @@ public:
     }
 
     void stop() {
+        if (cb_.relay) cb_.relay->bind(nullptr);   // előbb a platform szálai felé zárul a csatorna
         if (!running_.exchange(false)) return;
         if (thread_.joinable()) thread_.join();
         measure_.reset();   // egy futó mérés leáll, a lánc visszaáll

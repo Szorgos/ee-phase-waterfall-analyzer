@@ -1255,9 +1255,7 @@ int main(int argc, char** argv) {
             if (id.rfind("p_", 0) == 0) {
                 if (phoneCache.resolve(id, path)) ok = true;
                 else {
-                    if (cb.broadcast) {
-                        cb.broadcast("{\"type\":\"phone_track_demand\",\"id\":\"" + media::jsonEscape(id) + "\"}");
-                    }
+                    cb.send("{\"type\":\"phone_track_demand\",\"id\":\"" + media::jsonEscape(id) + "\"}");
                     ok = phoneCache.waitForTrack(id, std::chrono::milliseconds(2500), path);
                 }
             } else {

@@ -1253,9 +1253,7 @@ int main(int argc, char* argv[]) {
         filePlayer, [&](const std::string& id, std::string& path) -> bool {
             if (id.rfind("p_", 0) == 0) {
                 if (phoneCache.resolve(id, path)) return true;
-                if (cb.broadcast) {
-                    cb.broadcast("{\"type\":\"phone_track_demand\",\"id\":\"" + media::jsonEscape(id) + "\"}");
-                }
+                cb.send("{\"type\":\"phone_track_demand\",\"id\":\"" + media::jsonEscape(id) + "\"}");
                 return phoneCache.waitForTrack(id, std::chrono::milliseconds(2500), path);
             }
             return musicLibrary.trackPath(id, path);

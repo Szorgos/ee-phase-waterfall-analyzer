@@ -125,7 +125,7 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
   const home = useMemo(() => homeCountry(), []);
   const { countries, countryName } = useMemo(() => {
     const names = new Intl.DisplayNames([lang], { type: "region" });
-    const nameOf = (id: string) => names.of(id) ?? id;
+    const nameOf = (id: string) => (id ? (names.of(id) ?? id) : ""); // üres vagy hibás kódra a names.of kivételt dob
     const ids = home && !COUNTRIES.includes(home) ? [...COUNTRIES, home] : COUNTRIES;
     return { countryName: nameOf, countries: ids.map((id) => ({ id, name: nameOf(id) })).sort((a, b) => a.name.localeCompare(b.name, lang)) };
   }, [lang, home]);

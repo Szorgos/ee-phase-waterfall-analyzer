@@ -524,7 +524,7 @@ inline void attachRadio(BridgeCallbacks& cb, RadioController& ctl, StationStore&
             query.bitrateMin = number("bitrateMin", 0, 10000, 0);
             query.offset = number("offset", 0, 100000, 0);
             query.limit = number("limit", 1, 50, 50);
-            ctl.search(query, req, [&cb](const std::string& j) { if (cb.broadcast) cb.broadcast(j); });
+            ctl.search(query, req, [&cb](const std::string& j) { cb.send(j); });
             return "{\"type\":\"radio_search\",\"req\":\"" + media::jsonEscape(req) + "\",\"state\":\"searching\"}";
         }
         if (remote) return fail("remote");

@@ -7066,6 +7066,33 @@ static void testAutoProfilePhaseSmoothM2b() {
           "zóna mód: a profilból betöltött simítás a beállításban marad (be), a state blocked = \"zones\"");
 }
 
+/** A platformok a visszahívásokat másolatban adják át a hídnak; a náluk maradt példány send()-je is eljut a kliensekhez. */
+static void testPlatformBroadcast() {
+    std::printf("[Híd] Üzenet mindenkinek a platform példányából (rádiókereső, telefonos szám kérése)\n");
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [] { return transparentParams(); };
+    cb.setParams = [](const ParamData&) {};
+    cb.send("{\"type\":\"proba\",\"n\":0}");   // futó híd nélkül: elvész, de nem hiba
+    {
+        WebSocketBridge b(28951);
+        CHECK(b.start(cb) && !cb.broadcast, "a híd elindul, a platform példányának broadcast mezője üres marad");
+        net::socket_t c1 = wsConnectLive(28951, "/", nullptr, 3000), c2 = wsConnectLive(28951, "/", nullptr, 3000);
+        CHECK(!wsWaitFor(c1, "\"type\":\"state\"", 3000).empty() && !wsWaitFor(c2, "\"type\":\"state\"", 3000).empty(), "két kliens csatlakozott");
+        std::thread th([&] { cb.send("{\"type\":\"proba\",\"n\":1}"); });
+        th.join();
+        CHECK(!wsWaitFor(c1, "\"type\":\"proba\",\"n\":1", 3000).empty() && !wsWaitFor(c2, "\"type\":\"proba\",\"n\":1", 3000).empty(),
+              "más szálról küldött üzenet mindkét klienshez megérkezik");
+        net::closeSocket(c1);
+        net::closeSocket(c2);
+        b.stop();
+        cb.send("{\"type\":\"proba\",\"n\":2}");
+    }
+    cb.send("{\"type\":\"proba\",\"n\":3}");
+    CHECK(true, "leállt és megszűnt híd után a küldés hatástalan");
+}
+
 static void testBridgeAutoProfile() {
     std::printf("[27] Híd: automatikus profilváltás kimenetenként (BT-EQ A2), felület nélkül, újraindítás után is\n");
     using autoprofile::OutputDevice;
@@ -9344,6 +9371,7 @@ int main(int argc, char** argv) {
     testBridgeLoadAdvisor();
     testLiveSourceDecision();
     testBridgeLiveCap();
+    testPlatformBroadcast();
     testBridgeAutoProfile();
     testAutoProfileDuringMeasureK11();
     testAutoProfileConvolverOff();

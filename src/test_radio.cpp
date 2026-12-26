@@ -758,7 +758,8 @@ static void testNetwork() {
         std::mutex bm;
         std::vector<std::string> broadcasts;
         BridgeCallbacks cb;   // a vezérlő előtt: a kereső szála a vezérlő megszűnéséig hívhatja
-        cb.broadcast = [&](const std::string& j) { std::lock_guard<std::mutex> lk(bm); broadcasts.push_back(j); };
+        // Mint a platformokon: a „broadcast” mező üres, a válasz a híd közös csatornáján (relay) megy ki
+        cb.relay->bind([&](const std::string& j) { std::lock_guard<std::mutex> lk(bm); broadcasts.push_back(j); });
         player::FilePlayer fp(std::make_unique<PullOutput>());
         RadioController ctl(fp, store, testNet());
         ctl.setCatalogBase(srv.url(""));
