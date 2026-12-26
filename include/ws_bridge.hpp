@@ -57,6 +57,7 @@
 #include "room/measurement_session.hpp"
 #include "room/mic_cal_store.hpp"
 #include "room/room_analysis.hpp"
+#include "room/sub_align_json.hpp"
 #include "media_url.hpp"
 #include "bt_link.hpp"
 #include "watchdog.hpp"
@@ -738,6 +739,7 @@ public:
             d.storeOptions.app = AQULIFY_VERSION;
 #endif
             d.outputName = [this] { return cb_.currentOutputDevice ? cb_.currentOutputDevice().desc : std::string(); };
+            d.sampleRate = [this] { return cb_.sampleRate ? cb_.sampleRate() : 48000.0; };
             measure_ = std::make_unique<aqulify::room::MeasurementSession>(std::move(d));
             (void)measure_->restoredConfig(lastMeasureConfig_);   // a kalibráció nélkül az elemzések csendben mást adnának
             if (!calDir.empty()) micCal_ = std::make_unique<aqulify::room::MicCalStore>(calDir);   // K2: kalibrációtár
@@ -4336,6 +4338,8 @@ public:
             caps += ",\"measure_sum\"";
             // Részletes korrekció: analysis_request "detailed_correction", measurement_ir_save "variant": "detailed" / "simple"
             caps += ",\"room_detailed\"";
+            // 2.1 mélynyomó-illesztés L2 (A út): start_measurement "sub_role", analysis_request "sub_align" / "sub_align_polarity"
+            caps += ",\"sub_align\"";
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             if (measure_->persists()) caps += ",\"measurement_persist\"";   // N8: a mérések újraindítás után is megmaradnak
@@ -5008,6 +5012,9 @@ private:
         // Részletes korrekció ("detailed_correction"): a bemenet (nem üres: ez a feladat) és a kész szűrők
         std::shared_ptr<aqulify::room::MeasurementSession::DetailedInput> detailed;
         std::shared_ptr<aqulify::room::DetailedIrs> detailedIrs;
+        // 2.1 mélynyomó-illesztés L2 ("sub_align" / "sub_align_polarity"): a felvételek pillanatképe és a kérés
+        std::shared_ptr<aqulify::room::SubAlignJob> subAlign;
+        std::shared_ptr<aqulify::room::SubAlignPolarityJob> subAlignPol;
         aqulify::room::NoiseProfile noise;   // resonances, spectrogram: a pont mérés előtti csendjének elemzése
         std::shared_ptr<std::atomic<bool>> superseded;   // csd: a kliens ugyanerre a pontra és csatornára újabbat kért
     };
@@ -5025,6 +5032,7 @@ private:
     bool analysisRunning_ = false;
     AnalysisJob runningCsd_;       // a futó "csd" feladat címe és jelzője (az IR nélkül); analysisMu_ védi
     bool bassJointBusy_ = false;   // L2: egyszerre egy "bass_joint" számítás (sorban vagy futóban); analysisMu_ védi
+    bool subAlignBusy_ = false;    // 2.1 L2: egyszerre egy "sub_align" / "sub_align_polarity" számítás; analysisMu_ védi
 
     /** Egy "ir_curve_get" kérés: ki kérte, és a kérés pillanatában érvényes beállítások (a híd szála olvassa ki). */
     struct IrCurveRequest {
@@ -5246,9 +5254,11 @@ private:
         const bool append = msg.get("append") && msg.get("append")->b;
         // U1: opcionális "verify": true – ellenőrző mérés a korrekcióval. A régi kliens nem küldi: a mérés a régi.
         const bool verify = msg.get("verify") && msg.get("verify")->b;
-        // Basszus-összhang L4 (caps "measure_sum"): "sum" = a két hangszóró együtt, csak ellenőrző mérésként
+        // 2.1 L2 (A út): opcionális "sub_role" ("mains" | "sub" | "together_0" | "together_180"). A régi kliens nem küldi.
+        const std::string subRole = msg.get("sub_role") ? msg.get("sub_role")->stringOr("") : "";
+        // Basszus-összhang L4 (caps "measure_sum"): "sum" = a két hangszóró együtt, csak ellenőrző mérésként (sub_role nélkül)
         const bool sum = channel == "sum";
-        if (sum && !verify) {
+        if (sum && !verify && subRole.empty()) {
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"BAD_PARAMS\",\"message\":\"Az összeg-mérés csak ellenőrző mérésként indítható.\"}");
             return;
         }
@@ -5300,16 +5310,29 @@ private:
             return;
         }
         std::string err;
-        if (!measure_->startMeasurement(mcfg, inputDev, err, append, verify)) {
+        if (!measure_->startMeasurement(mcfg, inputDev, err, append, verify, subRole)) {
             if (err == "NO_POINTS") {
                 sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"NO_POINTS\",\"message\":\"Az ellenőrző méréshez előbb korrekció nélküli mérés kell.\"}");
+                return;
+            }
+            if (err == "LEVEL_CHECK_REQUIRED") {
+                sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"LEVEL_CHECK_REQUIRED\",\"message\":\"A 2.1 illesztés előtt szintpróba szükséges.\"}");
+                return;
+            }
+            if (err == "ENV_CHANGED") {
+                sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"ENV_CHANGED\",\"message\":\"A kimenet, a mintavétel vagy a mikrofon megváltozott a felvételek között.\"}");
+                return;
+            }
+            if (err == "BAD_PARAMS") {
+                sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"BAD_PARAMS\",\"message\":\"Érvénytelen mérési paraméterek.\"}");
                 return;
             }
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"BUSY\",\"message\":\"Már fut egy mérés vagy szintpróba.\"}");
             return;
         }
         sendText("{\"type\":\"measurement_started\",\"channel\":\"" + media::jsonEscape(channel) + "\",\"level_db\":" + std::to_string(levelDb) +
-                 (verify ? ",\"verify\":true}" : "}"));
+                 (verify ? ",\"verify\":true" : "") +
+                 (subRole.empty() ? "" : ",\"sub_role\":\"" + media::jsonEscape(subRole) + "\"") + "}");
     }
 
     /**
@@ -5458,10 +5481,13 @@ private:
                 dropped.push_back(std::move(*it));
                 it = analysisQueue_.erase(it);
             }
-            // L2: egyszerre egy "bass_joint" (a második BUSY); a jelzőt a munkaszál törli, ha a feladata kész
+            // L2: egyszerre egy "bass_joint" és egyszerre egy "sub_align" (a második BUSY); a jelzőt a munkaszál törli
+            const bool isSubAlign = job.subAlign || job.subAlignPol;
             const bool bassBlocked = job.bass && bassJointBusy_;
-            if (!bassBlocked && analysisQueue_.size() < kAnalysisMaxQueued) {
+            const bool subAlignBlocked = isSubAlign && subAlignBusy_;
+            if (!bassBlocked && !subAlignBlocked && analysisQueue_.size() < kAnalysisMaxQueued) {
                 if (job.bass) bassJointBusy_ = true;
+                if (isSubAlign) subAlignBusy_ = true;
                 if (older(runningCsd_)) runningCsd_.superseded->store(true);
                 analysisQueue_.push_back(std::move(job));
                 queued = true;
@@ -5533,6 +5559,8 @@ private:
         if (!measure_ || !cur_) { fail("NOT_IMPLEMENTED"); return; }
         if (kind == "bass_joint") { handleBassJointRequest(msg, pointId, ch, req, step); return; }
         if (kind == "detailed_correction") { handleDetailedRequest(msg, pointId, ch, req, step); return; }
+        if (kind == "sub_align") { handleSubAlignRequest(msg, pointId, ch, req, step); return; }
+        if (kind == "sub_align_polarity") { handleSubAlignPolarityRequest(msg, pointId, ch, req, step); return; }
         if (ch != "left" && ch != "right" && ch != "mono") { fail("IR_NOT_FOUND"); return; }
 
         AnalysisJob job;
@@ -5708,6 +5736,105 @@ private:
     }
 
     /**
+     * 2.1 mélynyomó-illesztés L2 (A út): "analysis_request" kind "sub_align" {max_hz?: 40..120 (alap 70),
+     * current_cutoff_hz?: 0 | 30..250 (alap 0 = becsüld), current_slope_db_per_oct?: 12 | 24 | 48 (alap 12),
+     * sub_slopes?: a mélynyomón beállítható meredekségek, pl. [12, 24] (alap [12]), target?...} → "analysis_result" kind "sub_align"
+     * (room/sub_align_json.hpp). A számítás az elemző munkaszálon fut, egyszerre egy kérés (a második: BUSY).
+     */
+    void handleSubAlignRequest(const json::Value& msg, int pointId, const std::string& ch, const std::string& req,
+                               const std::string& step) {
+        const std::string kind = "sub_align";
+        auto fail = [&](const char* code) { sendText(analysisErrorJson(step, code, pointId, ch, kind, req)); };
+        namespace rm = aqulify::room;
+        auto optNum = [&](const char* key, double def, bool& ok) {
+            const json::Value* v = msg.get(key);
+            if (!v) return def;
+            if (v->type != json::Value::Type::Number || !std::isfinite(v->num)) ok = false;
+            return v->num;
+        };
+        bool ok = true;
+        const double maxHz = optNum("max_hz", rm::kSubAlignDefaultMaxFcHz, ok);
+        const double curFc = optNum("current_cutoff_hz", 0.0, ok);
+        if (!ok || maxHz < rm::kSubAlignReqMinMaxHz || maxHz > rm::kSubAlignReqMaxMaxHz ||
+            curFc < 0.0 || (curFc > 0.0 && (curFc < 30.0 || curFc > 250.0))) {
+            fail("BAD_PARAMS");
+            return;
+        }
+        const double curSlope = optNum("current_slope_db_per_oct", 12.0, ok);
+        std::vector<int> slopes;
+        auto isSlope = [](double v) { return v == 12.0 || v == 24.0 || v == 48.0; };
+        if (const json::Value* list = msg.get("sub_slopes")) {
+            if (list->type != json::Value::Type::Array || list->arr.empty() || list->arr.size() > 3) ok = false;
+            else
+                for (const auto& v : list->arr) {
+                    if (v.type != json::Value::Type::Number || !isSlope(v.num)) { ok = false; break; }
+                    const int s = static_cast<int>(v.num);
+                    if (std::find(slopes.begin(), slopes.end(), s) == slopes.end()) slopes.push_back(s);
+                }
+        } else {
+            slopes = { 12 };
+        }
+        if (!ok || !isSlope(curSlope)) {
+            fail("BAD_PARAMS");
+            return;
+        }
+        auto job = std::make_shared<rm::SubAlignJob>();
+        job->currentSlopeDbPerOct = static_cast<int>(curSlope);
+        job->subSlopes = std::move(slopes);
+        job->maxHz = maxHz;
+        job->currentCutoffHz = curFc;
+        job->sampleRate = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
+        if (!(job->sampleRate >= 8000.0)) job->sampleRate = 48000.0;
+        job->targetCfg = lastMeasureConfig_;
+        job->targetCfg.micCal.clear();
+        parseTargetAndSmoothingIntoConfig(msg, job->targetCfg);
+        job->snap = measure_->subAlignSnapshot();
+
+        AnalysisJob aj;
+        aj.sock = cur_->sock;
+        aj.pointId = pointId;
+        aj.channel = ch;
+        aj.req = req;
+        aj.step = step;
+        aj.rq.kind = kind;
+        aj.subAlign = std::move(job);
+        if (!enqueueAnalysisJob(std::move(aj))) fail("BUSY");
+    }
+
+    /**
+     * 2.1 mélynyomó-illesztés L2 (A út): 0° / 180° polaritás-döntés két együtt mért felvételből ("together_0",
+     * "together_180"). "analysis_request" kind "sub_align_polarity" {crossover_hz?: 20..250 (alap 70)} →
+     * "analysis_result" kind "sub_align_polarity" (decision: "deg0" | "deg180" | "undecided", diff_db).
+     */
+    void handleSubAlignPolarityRequest(const json::Value& msg, int pointId, const std::string& ch, const std::string& req,
+                                       const std::string& step) {
+        const std::string kind = "sub_align_polarity";
+        auto fail = [&](const char* code) { sendText(analysisErrorJson(step, code, pointId, ch, kind, req)); };
+        namespace rm = aqulify::room;
+        double fc = rm::kSubAlignDefaultMaxFcHz;
+        if (const json::Value* v = msg.get("crossover_hz")) {
+            if (v->type != json::Value::Type::Number || !std::isfinite(v->num) || v->num < 20.0 || v->num > 250.0) {
+                fail("BAD_PARAMS");
+                return;
+            }
+            fc = v->num;
+        }
+        auto job = std::make_shared<rm::SubAlignPolarityJob>();
+        job->crossoverHz = fc;
+        job->snap = measure_->subAlignSnapshot();
+
+        AnalysisJob aj;
+        aj.sock = cur_->sock;
+        aj.pointId = pointId;
+        aj.channel = ch;
+        aj.req = req;
+        aj.step = step;
+        aj.rq.kind = kind;
+        aj.subAlignPol = std::move(job);
+        if (!enqueueAnalysisJob(std::move(aj))) fail("BUSY");
+    }
+
+    /**
      * Részletes korrekció: "analysis_request" kind "detailed_correction" {point_ids?} → "analysis_result" "detailed"
      * objektummal (room/detailed_json.hpp). A cél, a simítás és a kalibráció a legutóbbi mérésé. A híd szála csak
      * ellenőriz és másol. Hiba (measurement_error, step_id "analysis_detailed_correction"): INVALID_PARAMS (rossz
@@ -5757,14 +5884,16 @@ public:
     static inline std::atomic<int> testAnalysisDelayMs{0};
 
 private:
-    /** A „bass_joint” foglaltsági jelzőjét a feladat végén mindig visszaállítja, kivétel esetén is (RAII). */
+    /** A „bass_joint” és „sub_align” foglaltsági jelzőjét a feladat végén mindig visszaállítja, kivétel esetén is (RAII). */
     struct BassBusyReset {
         WebSocketBridge* self;
-        bool active;
+        bool bass;
+        bool subAlign;
         ~BassBusyReset() {
-            if (!active) return;
+            if (!bass && !subAlign) return;
             std::lock_guard<std::mutex> lk(self->analysisMu_);
-            self->bassJointBusy_ = false;
+            if (bass) self->bassJointBusy_ = false;
+            if (subAlign) self->subAlignBusy_ = false;
         }
     };
 
@@ -5784,6 +5913,22 @@ private:
             if (res.empty())
                 res = analysisErrorJson(job.step, code.empty() ? "ANALYSIS_FAILED" : code.c_str(),
                                         badId ? badId : job.pointId, job.channel, job.rq.kind, job.req);
+            return res;
+        }
+        if (job.subAlign) {   // 2.1 L2: mélynyomó-illesztés (A út) a munkaszálon
+            std::string code;
+            std::string res = aqulify::room::runSubAlignJob(*job.subAlign, job.pointId, job.channel, job.req, code);
+            if (res.empty())
+                res = analysisErrorJson(job.step, code.empty() ? "ANALYSIS_FAILED" : code.c_str(),
+                                        job.pointId, job.channel, job.rq.kind, job.req);
+            return res;
+        }
+        if (job.subAlignPol) {   // 2.1 L2: 0° / 180° polaritás-döntés a munkaszálon
+            std::string code;
+            std::string res = aqulify::room::runSubAlignPolarityJob(*job.subAlignPol, job.pointId, job.channel, job.req, code);
+            if (res.empty())
+                res = analysisErrorJson(job.step, code.empty() ? "ANALYSIS_FAILED" : code.c_str(),
+                                        job.pointId, job.channel, job.rq.kind, job.req);
             return res;
         }
         if (job.detailed) {   // Részletes korrekció
@@ -5840,8 +5985,9 @@ private:
      */
     void failAnalysisJob(const AnalysisJob& job, const char* what) {
         try {
-            std::cerr << "[WS Bridge] Elemző munkaszál: kivétel (" << (job.bass ? "bass_joint" : job.rq.kind) << ", pont "
-                      << job.pointId << "): " << (what ? what : "ismeretlen") << "\n";
+            std::cerr << "[WS Bridge] Elemző munkaszál: kivétel ("
+                      << (job.bass ? "bass_joint" : (job.subAlign ? "sub_align" : (job.subAlignPol ? "sub_align_polarity" : job.rq.kind)))
+                      << ", pont " << job.pointId << "): " << (what ? what : "ismeretlen") << "\n";
             if (!job.irOp.empty()) {
                 MinPhaseIrDone d;
                 d.sock = job.sock;
@@ -5871,6 +6017,7 @@ private:
                     analysisQueue_.clear();
                     analysisRunning_ = false;
                     bassJointBusy_ = false;
+                    subAlignBusy_ = false;
                     return;
                 }
                 job = std::move(analysisQueue_.front());
@@ -5884,7 +6031,7 @@ private:
             bool ok = false;
             {
                 // A jelző a válasz sorba állítása előtt áll vissza (mint eddig): a válasz után jövő kérés már futhat
-                BassBusyReset busy{ this, static_cast<bool>(job.bass) };
+                BassBusyReset busy{ this, static_cast<bool>(job.bass), static_cast<bool>(job.subAlign || job.subAlignPol) };
                 try {
                     res = computeAnalysisJob(job);
                     ok = true;

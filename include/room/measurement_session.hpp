@@ -52,6 +52,7 @@
 #include "remote_mic_capture.hpp"
 #include "start_delay.hpp"
 #include "stored_point.hpp"
+#include "sub_align.hpp"
 #include "sweep.hpp"
 
 #include <algorithm>
@@ -107,6 +108,8 @@ struct SessionDeps {
     MeasStoreOptions storeOptions;
     // N8, opcionális: a szóló kimenet olvasható neve. A startMeasurement hívójának szálán hívódik (nem a munkaszálon).
     std::function<std::string()> outputName;
+    // 2.1 mélynyomó-illesztés L2, opcionális: a motor aktuális mintavételi frekvenciája (Hz); üres: 48000 Hz.
+    std::function<double()> sampleRate;
 };
 
 /** JSON-szöveg idézőjelek közé, a szükséges escape-ekkel. */
@@ -404,13 +407,131 @@ public:
         return o;
     }
 
+    /** 2.1 mélynyomó-illesztés L2 (A út): egy felvétel környezete (kimenet, mintavétel, mikrofon). */
+    struct SubAlignEnv {
+        std::string outputName;
+        std::string micId;
+        double sampleRate = 48000.0;
+        bool sameAs(const SubAlignEnv& o) const {
+            return outputName == o.outputName && micId == o.micId &&
+                   std::fabs(sampleRate - o.sampleRate) < 1.0;
+        }
+    };
+
+    /** 2.1 mélynyomó-illesztés L2 (A út): egy megtartott felvétel abszolút dB görbéje (normalizálás előtti skálán). */
+    struct SubAlignRecording {
+        bool valid = false;
+        std::vector<double> freq;
+        std::vector<double> magDb;
+        std::vector<double> leftMagDb;
+        std::vector<double> rightMagDb;
+        double snrDb = 0.0;
+        double peakDb = -100.0;
+        SubAlignEnv env;
+    };
+
+    /** 2.1 mélynyomó-illesztés L2 (A út): szálbiztos pillanatkép az elemző munkaszál számára. */
+    struct SubAlignSnapshot {
+        SubAlignRecording mains;
+        SubAlignRecording sub;
+        SubAlignRecording together0;
+        SubAlignRecording together180;
+        SubAlignEnv currentEnv;
+    };
+
+    /** 2.1 mélynyomó-illesztés L2: az aktuális környezet lekérdezése (a hívó szálán). */
+    SubAlignEnv currentSubAlignEnv(const std::string& device) const {
+        SubAlignEnv e;
+        e.outputName = d_.outputName ? d_.outputName() : std::string();
+        const double sr = d_.sampleRate ? d_.sampleRate() : 48000.0;
+        e.sampleRate = (std::isfinite(sr) && sr >= 8000.0) ? sr : 48000.0;
+        e.micId = (device.empty() || device == "default") ? std::string("default") : device;
+        return e;
+    }
+
+    /** 2.1 mélynyomó-illesztés L2: a megtartott 2.1 felvételek kimásolása az elemző munkaszálnak. */
+    SubAlignSnapshot subAlignSnapshot(const std::string& device = std::string()) const {
+        SubAlignSnapshot snap;
+        snap.currentEnv = currentSubAlignEnv(device);
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        snap.mains = subAlignMains_;
+        snap.sub = subAlignSub_;
+        snap.together0 = subAlignTogether0_;
+        snap.together180 = subAlignTogether180_;
+        return snap;
+    }
+
     /**
      * Mérés indítása a háttérben; false: már fut egy mérés (error = "BUSY"). append=true: hozzáfűzi a pontokhoz.
      * verify=true (U1): ellenőrző mérés a korrekcióval (bypassChain(Verify)); a pont az ellenőrző pontok közé kerül
      * (append=false: azok törlődnek előtte). Korrekció nélküli pont nélkül nem indul (error = "NO_POINTS").
+     * cfg.subRole nem üres (2.1 L2 A út): "mains" | "sub" | "together_0" | "together_180" külön munkamenet-állapotba.
      */
     bool startMeasurement(const MeasureConfig& cfg, const std::string& device, std::string& error, bool append = false,
-                          bool verify = false) {
+                          bool verify = false, const std::string& subRole = {}) {
+        if (!subRole.empty()) {
+            const std::string& role = subRole;
+            const bool isMains = role == "mains";
+            const bool isSub = role == "sub";
+            const bool isTog = role == "together_0" || role == "together_180";
+            if ((!isMains && !isSub && !isTog) || verify) {
+                error = "BAD_PARAMS";
+                return false;
+            }
+            if (isMains && cfg.channel != "both") {
+                error = "BAD_PARAMS";
+                return false;
+            }
+            if ((isSub || isTog) && cfg.channel != "sum") {
+                error = "BAD_PARAMS";
+                return false;
+            }
+            const SubAlignEnv env = currentSubAlignEnv(device);
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                if (!subAlignLevelChecked_) {
+                    error = "LEVEL_CHECK_REQUIRED";
+                    return false;
+                }
+                if (isSub && !subAlignMains_.valid) {
+                    error = "NO_POINTS";
+                    return false;
+                }
+                if (isSub && !env.sameAs(subAlignMains_.env)) {
+                    error = "ENV_CHANGED";
+                    return false;
+                }
+                if (isTog) {
+                    if (subAlignMains_.valid && !env.sameAs(subAlignMains_.env)) {
+                        error = "ENV_CHANGED";
+                        return false;
+                    }
+                    const SubAlignRecording& other = (role == "together_0") ? subAlignTogether180_ : subAlignTogether0_;
+                    if (other.valid && !env.sameAs(other.env)) {
+                        error = "ENV_CHANGED";
+                        return false;
+                    }
+                }
+                // Más kimenet vagy mikrofon más hangerő: a szintpróba csak arra érvényes, amivel készült
+                if (!env.sameAs(subAlignLevelEnv_)) {
+                    error = "LEVEL_CHECK_REQUIRED";
+                    return false;
+                }
+            }
+            if (!begin(error)) return false;
+            MeasureConfig scfg = cfg;
+            scfg.levelDb = std::clamp(scfg.levelDb, -60.0f, -6.0f);
+            if (isMains) scfg.keepIr = true;
+            if (isSub) {
+                scfg.startFreq = 10.0f;
+                scfg.endFreq = 300.0f;
+            }
+            worker_ = std::thread([this, scfg, device, env, subRole] {
+                runSubAlignMeasurement(scfg, device, env, subRole);
+                finish();
+            });
+            return true;
+        }
         // Basszus-összhang L4: az összeg-mérés ("sum") csak ellenőrző mérésként indul (a nyers pontok nem változnak)
         if (cfg.channel == "sum" && !verify) {
             error = "BAD_PARAMS";
@@ -500,6 +621,10 @@ public:
             verifyPoints_.clear();
             verifyHistory_.clear();
             lastAux_ = MeasAux{};
+            subAlignMains_ = {};
+            subAlignSub_ = {};
+            subAlignTogether0_ = {};
+            subAlignTogether180_ = {};
         }
         savePoints(MeasureConfig{});
     }
@@ -875,8 +1000,9 @@ public:
 
     /** Szintellenőrzés: rózsaszín zaj a megadott szinten és csatornán, közben "mic_level" üzenetek. */
     bool startLevelCheck(const std::string& device, float levelDb, const std::string& channel, std::string& error) {
+        const SubAlignEnv env = currentSubAlignEnv(device);
         if (!begin(error)) return false;
-        worker_ = std::thread([this, device, levelDb, channel] { runLevelCheck(device, levelDb, channel); finish(); });
+        worker_ = std::thread([this, device, levelDb, channel, env] { runLevelCheck(device, levelDb, channel, env); finish(); });
         return true;
     }
 
@@ -920,6 +1046,13 @@ private:
     std::vector<StoredPoint> points_;
     std::vector<StoredPoint> verifyPoints_;   // U1: ellenőrző pontok, külön lista (soha nem kerülnek a points_ közé)
     std::vector<VerifySet> verifyHistory_;    // U2: a korábbi ellenőrző körök (a mostani a verifyPoints_)
+    // 2.1 mélynyomó-illesztés L2 (A út): külön munkamenet-állapot (a szobakorrekciós points_ listát nem érinti)
+    bool subAlignLevelChecked_ = false;
+    SubAlignEnv subAlignLevelEnv_;             // a szintpróba környezete
+    SubAlignRecording subAlignMains_;
+    SubAlignRecording subAlignSub_;
+    SubAlignRecording subAlignTogether0_;
+    SubAlignRecording subAlignTogether180_;
     int nextPointId_ = 1;                     // közös számláló: az azonosító a két listában együtt egyedi
     int irDroppedPointId_ = 0;   // a legutóbbi mérésnél IR-jét vesztett pont (0: nem esett ki), a következő eredménybe
 
@@ -1850,6 +1983,385 @@ private:
         savePoints(requested);
     }
 
+    /**
+     * 2.1 mélynyomó-illesztés L2 (A út): egy mérési lépés végrehajtása ("mains" | "sub" | "together_0" | "together_180").
+     * A szintkorlát (−6 dBFS), a háttérzaj-mérés, a késésigazítás és a MeasureBypass::Full (mélyvágás ki, utána vissza)
+     * a mai szabályok szerint fut. A normál szobakorrekciós pontokat (points_) nem módosítja.
+     */
+    void runSubAlignMeasurement(MeasureConfig cfg, const std::string& device, const SubAlignEnv& env,
+                                const std::string& role) {
+        const bool isMains = role == "mains";
+        const bool isSub = role == "sub";
+        const bool both = isMains;
+        const bool sum = !isMains;
+
+        const float sweepAmp = static_cast<float>(std::pow(10.0, std::clamp(cfg.levelDb, -60.0f, -6.0f) / 20.0));
+        const float amp = sweepAmp * (sum ? kSumAttenuation : 1.0f);
+        const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
+
+        const double tailSec = std::clamp(static_cast<double>(cfg.tailSec), kTailSec, kMaxTailSec);
+        const size_t warmNoise = d_.warmup ? kWarmupFrames : 0;
+        const size_t warm = d_.warmup ? kWarmupFrames + kWarmupGapFrames : 0;
+        const size_t lead = static_cast<size_t>(kLeadSec * kRate);
+        const bool remote = RemoteMicHub::isRemoteInput(device);
+        if (remote) {
+            postError("microphone", "NO_INPUT_DEVICE", "A 2.1 illesztés ebben a lépésben helyi mikrofonnal mér.");
+            return;
+        }
+        const size_t sweepStart = warm + lead;
+        const size_t gap = static_cast<size_t>(kGapSec * kRate);
+        const size_t splitOff = gap / 2;
+        const size_t secondStart = sweepStart + sweep.size() + gap;
+        const size_t signalEnd = both ? secondStart + sweep.size() : sweepStart + sweep.size();
+        const size_t tailFrames = static_cast<size_t>(tailSec * kRate);
+
+        // "sub" (10–300 Hz fő sweep) után egy rövid, −6 dB-rel halkabb 300–3000 Hz némítás-ellenőrző próba a
+        // checkIsolation középsávjához (300–3000 Hz): a mélynyomót nem terheli, a bekapcsolva maradt hangfalat lebuktatja.
+        constexpr float kProbeF1 = 300.0f;
+        constexpr float kProbeF2 = 3000.0f;
+        constexpr float kProbeDurSec = 0.4f;
+        constexpr double kProbeTailSec = 0.25;
+        std::vector<float> probeSweep;
+        size_t probeStart = 0;
+        size_t probeEnd = 0;
+        if (isSub) {
+            probeSweep = generateLogSweep(kProbeF1, kProbeF2, kProbeDurSec, kRate, amp * 0.5f);
+            probeStart = signalEnd + tailFrames;
+            probeEnd = probeStart + probeSweep.size() + static_cast<size_t>(kProbeTailSec * kRate);
+        }
+
+        const size_t contentEnd = isSub ? probeEnd : (signalEnd + tailFrames);
+        const size_t total = contentEnd + static_cast<size_t>(3.0 * kRate);
+        std::vector<float> st(total * 2, 0.0f);
+
+        std::vector<float> warmRef;
+        if (warmNoise > 0) {
+            double ss = 0.0;
+            for (float v : sweep) ss += static_cast<double>(v) * v;
+            const double sweepRms = sweep.empty() ? 0.0 : std::sqrt(ss / static_cast<double>(sweep.size()));
+            const auto wn = warmupNoise(warmNoise, kWarmupFadeFrames, sweepRms * std::pow(10.0, kWarmupRelDb / 20.0), amp);
+            for (size_t i = 0; i < warmNoise; ++i) {
+                st[i * 2] = wn[i];
+                st[i * 2 + 1] = wn[i];
+            }
+            warmRef = wn;
+        }
+        for (size_t i = 0; i < sweep.size(); ++i) {
+            if (both) {
+                st[(sweepStart + i) * 2] = sweep[i];
+                st[(secondStart + i) * 2 + 1] = sweep[i];
+            } else {
+                st[(sweepStart + i) * 2] = sweep[i];
+                st[(sweepStart + i) * 2 + 1] = sweep[i];
+            }
+        }
+        if (isSub) {
+            for (size_t i = 0; i < probeSweep.size(); ++i) {
+                st[(probeStart + i) * 2] = probeSweep[i];
+                st[(probeStart + i) * 2 + 1] = probeSweep[i];
+            }
+        }
+
+        const std::string wav = tempPath("aqulify-subalign-jel.wav");
+        if (!writeStereoFloatWav(wav, st, kRate)) {
+            postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
+            return;
+        }
+
+        const double evalSec = static_cast<double>(contentEnd) / kRate;
+        const double recordSec = evalSec;
+        std::vector<float> rec;
+        size_t atPlay = 0;
+        std::string step;
+        const bool align = !warmRef.empty();
+        const size_t delayWin = static_cast<size_t>(kMaxStartDelaySec * kRate) + warmRef.size();
+        start_delay::Hit delay;
+        bool delayTried = false;
+        double extraSec = 0.0;
+        float prMax = 0.0f;
+        LiveRec live;
+        const bool ok = playAndRecord(device, wav, recordSec, [&](double el, float peak) {
+            if (align && !delayTried && live.frames() >= delayWin) {
+                delayTried = true;
+                const auto part = live.mic->snapshot(live.atPlay, delayWin);
+                if (part.size() == delayWin) delay = measureStartDelay(warmRef, part, 0);
+                extraSec = delay.ok ? std::min(kMaxExtraRecSec, static_cast<double>(delay.samples) / kRate) : kMaxExtraRecSec;
+            }
+            const float pr = prMax = std::max(prMax, static_cast<float>(std::min(1.0, el / (recordSec + extraSec))));
+            std::ostringstream o;
+            o << "{\"type\":\"measurement_progress\",\"step_id\":\"sweep_playback\",\"progress\":" << (0.05f + 0.4f * pr)
+              << ",\"level_db\":" << peakDbfs(peak) << ",\"status\":" << jsonStr("Mérőjel lejátszása és felvétele...") << "}";
+            post(o.str());
+            if (el < recordSec) return true;
+            return align && el < recordSec + kMaxExtraRecSec && (!delayTried || live.sec() < recordSec + extraSec);
+        }, rec, atPlay, step, 450, MeasureBypass::Full, nullptr, nullptr, &live);
+        std::error_code ec;
+        std::filesystem::remove(wav, ec);
+        if (!ok) return;
+
+        const bool delayLost = align && [&] {
+            if (!delay.ok) delay = measureStartDelay(warmRef, rec, atPlay);
+            if (!delay.ok) {
+                const auto inv = generateInverseFilter(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
+                delay = start_delay::findSweepDelay(rec, atPlay, inv, sweepStart, both ? secondStart - sweepStart : 0, kRate);
+            }
+            return !delay.ok;
+        }();
+        if (align && !delayLost) {
+            atPlay += delay.samples;
+            if (delay.samples > static_cast<size_t>(kMaxStartDelaySec * kRate) ||
+                atPlay + signalEnd + static_cast<size_t>(kMinDecaySec * kRate) > rec.size()) {
+                postError("analysis", "NO_SIGNAL", "A mérőjel túl későn ért a mikrofonhoz, a vége lemaradt a felvételről. Mérj újra.");
+                return;
+            }
+            rec.resize(std::min(rec.size(), atPlay + static_cast<size_t>((evalSec + kEvalSlackSec) * kRate)));
+        }
+
+        // Háttérzaj mérése a sweep előtti csendből
+        const size_t noiseEnd = atPlay + sweepStart;
+        const size_t nn = std::min(noiseEnd, rec.size());
+        const size_t noiseWin = static_cast<size_t>(kNoiseWindowSec * kRate);
+        const size_t nStart = nn > noiseWin ? (nn - noiseWin) : 0;
+        const size_t nCount = nn - nStart;
+        if (nCount > 0) {
+            double mean = 0.0;
+            for (size_t i = nStart; i < nn; ++i) mean += rec[i];
+            mean /= static_cast<double>(nCount);
+            double ns = 0.0;
+            for (size_t i = nStart; i < nn; ++i) {
+                const double d = static_cast<double>(rec[i]) - mean;
+                ns += d * d;
+            }
+            cfg.noiseRms = static_cast<float>(std::sqrt(ns / static_cast<double>(nCount)));
+        } else {
+            cfg.noiseRms = 0.0f;
+        }
+        cfg.durationSec = static_cast<float>(sweep.size()) / kRate;
+
+        const size_t originInFile = d_.warmup ? kWarmupFrames + kWarmupGapFrames / 2 : 0;
+        const size_t origin = std::min(rec.size(), atPlay + originInFile);
+        rec.erase(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(origin));
+        const size_t sweepAt = sweepStart - originInFile;
+
+        MeasurementManager mgr;
+        auto progress = [&](const std::string& s, float p, const std::string& txt) {
+            std::ostringstream o;
+            o << "{\"type\":\"measurement_progress\",\"step_id\":" << jsonStr(s) << ",\"progress\":" << (0.45f + 0.5f * p)
+              << ",\"status\":" << jsonStr(txt) << "}";
+            post(o.str());
+        };
+
+        if (delayLost) {
+            const MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
+            if (!res.success && !res.errorCode.empty()) postAnalysisError(res);
+            else postError("analysis", "NO_SIGNAL", "A felvételben nem található a mérőjel.");
+            return;
+        }
+
+        auto fmtNum = [](std::ostringstream& o, double v, int prec) {
+            if (!std::isfinite(v)) { o << "null"; return; }
+            char b[48];
+            std::snprintf(b, sizeof(b), "%.*f", prec, v);
+            o << b;
+        };
+        // A generateInverseFilter az impulzus csúcsát (a teljes Nyquist-sáv integrálját) normálja 1-re, ezért a
+        // sávon belüli abszolút FFT-szint (fs/2)/(f2-f1) tényezővel magasabb. Ezt levonva bármely (f1, f2) sweep
+        // (10–20000 Hz, 10–300 Hz, 300–3000 Hz) közös, egzakt abszolút dB skálán van.
+        auto sweepBwCorrDb = [](double f1, double f2) {
+            return 20.0 * std::log10((0.5 * static_cast<double>(kRate)) / std::max(1.0, f2 - f1));
+        };
+
+        if (isMains) {
+            const size_t split = std::min(rec.size(), sweepAt + sweep.size() + splitOff);
+            const size_t secondAt = sweepAt + sweep.size() + gap;
+            const size_t guard = static_cast<size_t>(kSplitGuardSec * kRate);
+            const size_t splitL = std::min(rec.size(), std::max(split, secondAt > guard ? secondAt - guard : 0));
+            std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(splitL));
+            std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
+            MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
+            if (!rl.success) { postAnalysisError(rl, "Bal csatorna: "); return; }
+            MeasureConfig cr = cfg;
+            cr.noiseRms = 0.0f;
+            MeasureResult rr = mgr.analyzeRecording(cr, kRate, recR, progress);
+            if (!rr.success) { postAnalysisError(rr, "Jobb csatorna: "); return; }
+
+            // Abszolút (normalizálás előtti) dB görbék megőrzése a hangfal + mélynyomó közös skálájához
+            const double bwCorr = sweepBwCorrDb(cfg.startFreq, cfg.endFreq);
+            const float commonMid = 0.5f * (rl.midbandLevelDb + rr.midbandLevelDb);
+            const float offL = rl.midbandLevelDb - commonMid;
+            const float offR = rr.midbandLevelDb - commonMid;
+            std::vector<FreqPoint> rawL = std::move(rl.rawResponse);
+            std::vector<FreqPoint> rawR = std::move(rr.rawResponse);
+            for (auto& p : rawL) p.magDb += offL;
+            for (auto& p : rawR) p.magDb += offR;
+            const std::vector<FreqPoint> rawAvg = powerAveragePositions({ rawL, rawR });
+
+            SubAlignRecording sr;
+            sr.valid = true;
+            sr.env = env;
+            sr.snrDb = std::min(rl.snrDb, rr.snrDb);
+            sr.peakDb = std::max(rl.peakLevelDbfs, rr.peakLevelDbfs);
+            sr.freq.reserve(rawAvg.size());
+            sr.magDb.reserve(rawAvg.size());
+            sr.leftMagDb.reserve(rawAvg.size());
+            sr.rightMagDb.reserve(rawAvg.size());
+            for (size_t i = 0; i < rawAvg.size(); ++i) {
+                sr.freq.push_back(static_cast<double>(rawAvg[i].freq));
+                sr.magDb.push_back(static_cast<double>(rawAvg[i].magDb) + static_cast<double>(commonMid) - bwCorr);
+                sr.leftMagDb.push_back(static_cast<double>(i < rawL.size() ? rawL[i].magDb : rawAvg[i].magDb) + static_cast<double>(commonMid) - bwCorr);
+                sr.rightMagDb.push_back(static_cast<double>(i < rawR.size() ? rawR[i].magDb : rawAvg[i].magDb) + static_cast<double>(commonMid) - bwCorr);
+            }
+            const SpeakerCutoffResult cut = estimateSpeakerLowCutoff(sr.freq, sr.leftMagDb, sr.rightMagDb);
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                subAlignMains_ = std::move(sr);
+                subAlignSub_ = {};
+                subAlignTogether0_ = {};
+                subAlignTogether180_ = {};
+            }
+            std::ostringstream o;
+            o << "{\"type\":\"sub_align_measured\",\"role\":\"mains\",\"ok\":true,\"snr_db\":";
+            fmtNum(o, std::min(rl.snrDb, rr.snrDb), 1);
+            o << ",\"peak_db\":";
+            fmtNum(o, std::max(rl.peakLevelDbfs, rr.peakLevelDbfs), 1);
+            if (cut.ok) {
+                o << ",\"speaker_low_cutoff_hz\":";
+                fmtNum(o, cut.lowCutoffHz, 1);
+                o << ",\"speaker_slope_db_per_oct\":";
+                fmtNum(o, cut.slopeDbPerOct, 1);
+                o << ",\"speaker_steep_rolloff\":" << (cut.steepRolloff ? "true" : "false");
+            }
+            o << '}';
+            post(o.str());
+            return;
+        }
+
+        if (isSub) {
+            SubAlignRecording mainsCopy;
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                mainsCopy = subAlignMains_;
+            }
+            if (!mainsCopy.valid) {
+                postError("sub_align_isolation", "NO_POINTS", "Előbb a hangfalak mérése szükséges.");
+                return;
+            }
+            if (!env.sameAs(mainsCopy.env)) {
+                postError("sub_align_isolation", "ENV_CHANGED", "A kimenet, a mintavétel vagy a mikrofon megváltozott.");
+                return;
+            }
+
+            // A lemaradt némítás-próba üres sávot adna, vagyis tévesen „a hangfalak némák” eredményt
+            if (rec.size() < probeStart - originInFile + probeSweep.size()) {
+                postError("analysis", "NO_SIGNAL", "A felvétel vége lemaradt. Mérj újra.");
+                return;
+            }
+
+            // Fő 10–300 Hz szakasz elválasztása a 300–3000 Hz némítás-ellenőrző próbától
+            const size_t mainEnd = std::min(rec.size(), probeStart - originInFile);
+            std::vector<float> recMain(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(mainEnd));
+            MeasureResult res = mgr.analyzeRecording(cfg, kRate, recMain, progress);
+            if (!res.success) { postAnalysisError(res); return; }
+
+            // Abszolút 20–300 Hz válasz visszaállítása (sávszélesség-korrekcióval a közös skálára)
+            const float mainBwCorr = static_cast<float>(sweepBwCorrDb(cfg.startFreq, cfg.endFreq));
+            std::vector<FreqPoint> mainAbs = res.rawResponse;
+            for (auto& p : mainAbs) p.magDb += res.midbandLevelDb - mainBwCorr;
+
+            // 300–3000 Hz némítás-próba dekonvolúciója (azonos abszolút skálán)
+            const float probeBwCorr = static_cast<float>(sweepBwCorrDb(kProbeF1, kProbeF2));
+            std::vector<FreqPoint> probeAbs;
+            const size_t probeAt = probeStart - originInFile;
+            if (probeAt < rec.size()) {
+                std::vector<float> recProbe(rec.begin() + static_cast<std::ptrdiff_t>(probeAt), rec.end());
+                double pMean = 0.0;
+                for (float v : recProbe) pMean += v;
+                if (!recProbe.empty()) pMean /= static_cast<double>(recProbe.size());
+                for (float& v : recProbe) v = static_cast<float>(static_cast<double>(v) - pMean);
+
+                const auto probeInv = generateInverseFilter(kProbeF1, kProbeF2, kProbeDurSec, kRate, sweepAmp * 0.5f);
+                const FarinaResult pRes = farinaDeconvolve(recProbe, probeInv, kRate, 5.0, 150.0, false);
+                if (pRes.ok) {
+                    probeAbs = calculateFrequencyResponse(pRes.ir, kRate, 240);
+                    if (!cfg.micCal.empty()) applyMicCalibration(probeAbs, cfg.micCal);
+                    for (auto& p : probeAbs) p.magDb -= probeBwCorr;
+                }
+            }
+
+            // Közös rácsra illesztés (mainsCopy.freq) a checkIsolation-höz és az elemzéshez
+            std::vector<double> subOnMains(mainsCopy.freq.size(), -120.0);
+            for (size_t i = 0; i < mainsCopy.freq.size(); ++i) {
+                const float f = static_cast<float>(mainsCopy.freq[i]);
+                if (f <= 300.0f && !mainAbs.empty()) {
+                    subOnMains[i] = static_cast<double>(interpDb(mainAbs, f));
+                } else if (f > 300.0f && !probeAbs.empty()) {
+                    subOnMains[i] = static_cast<double>(interpDb(probeAbs, f));
+                }
+            }
+
+            const IsolationCheckResult iso = checkIsolation(mainsCopy.freq, mainsCopy.magDb, mainsCopy.snrDb,
+                                                            subOnMains, static_cast<double>(res.snrDb));
+            if (!iso.ok) {
+                std::ostringstream extra;
+                extra << ",\"mid_drop_db\":"; fmtNum(extra, iso.midDropDb, 2);
+                extra << ",\"deep_bass_diff_db\":"; fmtNum(extra, iso.deepBassDiffDb, 2);
+                extra << ",\"mains_snr_db\":"; fmtNum(extra, iso.mainsSnrDb, 1);
+                extra << ",\"sub_snr_db\":"; fmtNum(extra, iso.subSnrDb, 1);
+                postError("sub_align_isolation", isolationStatusName(iso.status), "", extra.str());
+                return;
+            }
+
+            SubAlignRecording sr;
+            sr.valid = true;
+            sr.env = env;
+            sr.snrDb = static_cast<double>(res.snrDb);
+            sr.peakDb = static_cast<double>(res.peakLevelDbfs);
+            sr.freq = mainsCopy.freq;
+            sr.magDb = std::move(subOnMains);
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                subAlignSub_ = std::move(sr);
+            }
+            std::ostringstream o;
+            o << "{\"type\":\"sub_align_measured\",\"role\":\"sub\",\"ok\":true,\"isolation\":\"ok\",\"snr_db\":";
+            fmtNum(o, res.snrDb, 1);
+            o << ",\"peak_db\":"; fmtNum(o, res.peakLevelDbfs, 1);
+            o << ",\"mid_drop_db\":"; fmtNum(o, iso.midDropDb, 2);
+            o << ",\"deep_bass_diff_db\":"; fmtNum(o, iso.deepBassDiffDb, 2);
+            o << '}';
+            post(o.str());
+            return;
+        }
+
+        // together_0 / together_180: együtt mért felvétel (sum, 10–20000 Hz)
+        MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
+        if (!res.success) { postAnalysisError(res); return; }
+
+        const double togBwCorr = sweepBwCorrDb(cfg.startFreq, cfg.endFreq);
+        SubAlignRecording sr;
+        sr.valid = true;
+        sr.env = env;
+        sr.snrDb = static_cast<double>(res.snrDb);
+        sr.peakDb = static_cast<double>(res.peakLevelDbfs);
+        sr.freq.reserve(res.rawResponse.size());
+        sr.magDb.reserve(res.rawResponse.size());
+        for (const auto& p : res.rawResponse) {
+            sr.freq.push_back(static_cast<double>(p.freq));
+            sr.magDb.push_back(static_cast<double>(p.magDb) + static_cast<double>(res.midbandLevelDb) - togBwCorr);
+        }
+        {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            if (role == "together_0") subAlignTogether0_ = std::move(sr);
+            else subAlignTogether180_ = std::move(sr);
+        }
+        std::ostringstream o;
+        o << "{\"type\":\"sub_align_measured\",\"role\":" << jsonStr(role) << ",\"ok\":true,\"snr_db\":";
+        fmtNum(o, res.snrDb, 1);
+        o << ",\"peak_db\":"; fmtNum(o, res.peakLevelDbfs, 1);
+        o << '}';
+        post(o.str());
+    }
+
     /** S5-2: a bal és a jobb IR közös időalapú párosának polaritás-ellenőrzése; hibánál valid = false (nincs mező). */
     static LrBassCheck lrBassCheck(const StoredIr& l, const StoredIr& r, const LrCompare& lr,
                                    const std::vector<FreqPoint>& micCal) {
@@ -2352,7 +2864,7 @@ private:
         }
     }
 
-    void runLevelCheck(const std::string& device, float levelDb, const std::string& channel) {
+    void runLevelCheck(const std::string& device, float levelDb, const std::string& channel, const SubAlignEnv& env) {
         const double secs = 15.0;
         const float amp = static_cast<float>(std::pow(10.0, std::clamp(levelDb, -60.0f, -6.0f) / 20.0));
         // Rózsaszín zaj (Paul Kellet-féle szűrő), a csúcs a mérés szintjére normálva
@@ -2428,6 +2940,7 @@ private:
         bool agcChecked = false;
         bool agcWarning = false;
         float measuredDropDb = 6.0f;
+        bool sawValidLevel = false;
         auto medianOf = [](std::vector<float>& v) -> float {
             std::sort(v.begin(), v.end());
             return v[v.size() / 2];
@@ -2439,6 +2952,7 @@ private:
             if (el < 0.0) return true;
             hold = std::max(peak, hold * 0.7f);
             const float curDb = peakDbfs(peak);
+            if (curDb > -80.0f && curDb < -0.5f) sawValidLevel = true;
             if (!agcChecked) levels.push_back({ el, curDb });
             if (!delayTried && live.frames() >= delayWin) {
                 delayTried = true;
@@ -2485,6 +2999,11 @@ private:
         std::filesystem::remove(wav, ec);
         // K2: a szintpróba felvétele nem kell (a telefon nem tölti fel); a munkamenet itt zárul
         if (remote && rr.mic) rr.mic->finish(step == "done", NAN, step == "done" ? std::string() : std::string("cancelled"));
+        if (sawValidLevel && step != "error") {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            subAlignLevelChecked_ = true;
+            subAlignLevelEnv_ = env;
+        }
         if (step == "done") post("{\"type\":\"mic_level_done\"}");
     }
 

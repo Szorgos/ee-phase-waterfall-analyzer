@@ -427,8 +427,8 @@ void testManualBandAndPolarity() {
         const double gLin = std::pow(10.0, prop.subGainDeltaDb / 20.0);
         for (size_t i = 0; i < n; ++i) {
             ampA[i] = std::pow(10.0, satDb[i] / 20.0);
-            const double num = sub_align_detail::butterworth2LpMag(sys.freq[i], prop.crossoverHz);
-            const double den = std::max(1e-6, sub_align_detail::butterworth2LpMag(sys.freq[i], resA.estimatedSubCutoffHz));
+            const double num = sub_align_detail::butterworthLpMag(sys.freq[i], prop.crossoverHz, 12);
+            const double den = std::max(1e-6, sub_align_detail::butterworthLpMag(sys.freq[i], resA.estimatedSubCutoffHz, 12));
             const double r = std::min(4.0, num / den);
             ampB[i] = gLin * std::pow(10.0, subDb[i] / 20.0) * r;
         }
@@ -556,7 +556,7 @@ void test50RandomSystems() {
             ++noBetterA;
         } else {
             for (const auto& p : resA.proposals) {
-                if (p.rmsDb > resA.baselineRmsDb + 0.1 + 1e-9) ++worseA;
+                if (p.rmsDb > p.baselineRmsDb - kSubAlignMinImproveDb + 1e-9) ++worseA;
                 check(p.crossoverHz <= maxFc + 1e-9, "T8 A: fc <= maxFc");
                 check(p.subGainDeltaDb <= 6.0 + 1e-9, "T8 A: dGain <= +6 dB");
             }
@@ -572,6 +572,23 @@ void test50RandomSystems() {
     const auto resFlat = alignSubActive(freq, flatL, flatR, tinySub, cfgFlat);
     check(resFlat.ok && resFlat.noBetterFound && resFlat.proposals.empty(),
           "T8 noBetter: tokeletes sik kiindulasnal noBetterFound == true");
+
+    // A) út 0,3 dB-es javulási küszöb teszt: már eleve jól illesztett (65 Hz, 0 dB) szubnál noBetterFound == true
+    std::vector<double> goodSatDb(n), goodSubDb(n);
+    for (size_t i = 0; i < n; ++i) {
+        const double f = freq[i];
+        const double sat = std::abs(analogHp2(f, 65.0));
+        const double sub = std::abs(analogLp2(f, 65.0));
+        goodSatDb[i] = 20.0 * std::log10(std::max(1e-12, sat));
+        goodSubDb[i] = 20.0 * std::log10(std::max(1e-12, sub));
+    }
+    SubAlignConfig cfgGood;
+    cfgGood.maxCrossoverHz = 70.0;
+    cfgGood.speakerLowCutoffHz = 65.0;
+    cfgGood.subCurrentCutoffHz = 65.0;
+    const auto resGoodA = alignSubManual(freq, goodSatDb, goodSubDb, cfgGood);
+    check(resGoodA.ok && resGoodA.noBetterFound && resGoodA.proposals.empty(),
+          "T8 A noBetter: mar jol illesztett rendszernel (< 0,3 dB javulas) noBetterFound == true");
 
     std::printf("[T8 50 veletlen] worseB=%d (noBetterB=%d, maxCpuB=%.1f ms), worseA=%d (noBetterA=%d)\n",
                 worseB, noBetterB, maxCpuBMs, worseA, noBetterA);
@@ -642,6 +659,45 @@ void testInvalidInputs() {
     std::printf("[T9 hibas bemenetek] kesz\n");
 }
 
+// ----------------------------------------------------------------------------
+// 10. Teszt: a mélynyomó meredekség-kapcsolója (A út). A Butterworth felül- és aluláteresztő azonos renddel és
+//     vágással teljesítményben pontosan sík, ezért a jó válasz előre ismert.
+// ----------------------------------------------------------------------------
+void testSubSlopes() {
+    const auto freq = makeLogGrid(20.0, 250.0, 24);
+    for (int slope : { 12, 24, 48 }) {
+        const double e = slope / 3.0;
+        std::vector<double> sat, sub;
+        for (double f : freq) {
+            const double r = std::pow(f / 62.0, e);
+            sat.push_back(10.0 * std::log10(r / (1.0 + r)));
+            sub.push_back(-10.0 * std::log10(1.0 + std::pow(f / 150.0, 4.0)) + 3.0);   // most 150 Hz, 12 dB/okt, 3 dB-lel hangosabb
+        }
+        SubAlignConfig cfg;
+        cfg.maxCrossoverHz = 80.0;
+        cfg.speakerLowCutoffHz = 62.0;
+        cfg.subCurrentCutoffHz = 150.0;
+        cfg.subSlopesDbPerOct = { 12, 24, 48 };
+        const auto res = alignSubManual(freq, sat, sub, cfg);
+        check(res.ok && !res.proposals.empty(), "T10: ok");
+        if (res.proposals.empty()) continue;
+        const auto& p = res.proposals[0];
+        std::printf("[T10 %d dB/okt] javaslat: %d dB/okt, %.1f Hz, %.1f dB, hiba %.2f dB (kiindulas %.2f)\n", slope,
+                    p.subSlopeDbPerOct, p.crossoverHz, p.subGainDeltaDb, p.rmsDb, p.baselineRmsDb);
+        check(p.subSlopeDbPerOct == slope, "T10: a rendszerhez illo meredekseget javasolja");
+        check(std::fabs(p.crossoverHz - 62.0) <= 3.0, "T10: vagas 62 +- 3 Hz");
+        check(std::fabs(p.subGainDeltaDb + 3.0) <= 0.6, "T10: szint -3 +- 0,6 dB");
+        check(p.rmsDb < 0.3, "T10: hiba < 0,3 dB");
+        cfg.subSlopesDbPerOct = { 12 };
+        for (const auto& q : alignSubManual(freq, sat, sub, cfg).proposals)
+            check(q.subSlopeDbPerOct == 12, "T10: csak a megadott meredekseget javasolja");
+        cfg.subSlopesDbPerOct = { 18 };
+        check(alignSubManual(freq, sat, sub, cfg).error == "BAD_PARAMS", "T10: 18 dB/okt -> BAD_PARAMS");
+        cfg.subSlopesDbPerOct.clear();
+        check(alignSubManual(freq, sat, sub, cfg).error == "BAD_PARAMS", "T10: ures lista -> BAD_PARAMS");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -654,6 +710,7 @@ int main() {
     testManualBandAndPolarity();
     test50RandomSystems();
     testInvalidInputs();
+    testSubSlopes();
 
     if (gFail > 0) {
         std::fprintf(stderr, "OSSZESEN %d hiba!\n", gFail);

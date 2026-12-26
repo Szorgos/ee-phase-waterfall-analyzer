@@ -49,7 +49,8 @@ constexpr double kSubAlignBoostWeight = 0.15;       // λ_szint: a pozitív szub
 constexpr double kSubAlignValleyDepthDb = 10.0;     // közös szobakioltás mélysége az 1 oktávos átlaghoz képest (dB)
 constexpr double kSubAlignValleyWeight = 0.1;       // v_k súly a közös szobakioltásoknál
 constexpr double kSubAlignTransitionWeight = 2.0;   // w_k súly az átmeneti sávban (0,6·fc .. 1,6·fc)
-constexpr double kSubAlignMaxWorseThanBaseDb = 0.1; // ennél többel rosszabb javaslatot nem ad a kiindulásnál
+constexpr double kSubAlignMaxWorseThanBaseDb = 0.1; // ennél többel rosszabb javaslatot nem ad a kiindulásnál (B út)
+constexpr double kSubAlignMinImproveDb = 0.3;       // A út: egy javaslat csak akkor ajánlott, ha legalább ennyivel jobb a kiindulásnál
 
 constexpr double kSubAlignMinSnrDb = 12.0;          // minimális jel-zaj viszony a némítás-ellenőrzéshez (dB)
 constexpr double kSubAlignMainsMuteDropDb = 15.0;   // elvárt középsáv-csökkenés (300–3000 Hz) a szub-mérésnél (dB)
@@ -131,6 +132,8 @@ struct SubAlignConfig {
     double maxBoostDb = kSubAlignMaxBoostCapDb;       // felső határa (dB), belsőleg max +6 dB-re vágva
     double maxDelayMs = kSubAlignMaxDelayDefaultMs;   // B) út késleltetési határa (±ms)
     double subCurrentCutoffHz = 0.0;                  // A) út: a szub jelenlegi vágása (<= 0: becsüli)
+    int subCurrentSlopeDbPerOct = 12;                 // A) út: a szub jelenlegi meredeksége (12 / 24 / 48)
+    std::vector<int> subSlopesDbPerOct = { 12 };      // A) út: a szubon beállítható meredekségek (12 / 24 / 48)
     std::vector<double> targetDb;                     // célgörbe a freq rácson (üres: 0 dB sík)
 };
 
@@ -166,8 +169,10 @@ struct SubAlignResultB {
 struct SubAlignProposalA {
     std::string id;                   // "recommended" | "alt_low" | "alt_high"
     double crossoverHz = 0.0;
+    int subSlopeDbPerOct = 12;        // a mélynyomó meredeksége ennél a javaslatnál (12 / 24 / 48 dB/okt)
     double subGainDeltaDb = 0.0;      // javasolt szintváltoztatás a jelenlegihez képest (dB, max +6 dB)
     double rmsDb = 0.0;               // energiaösszeg súlyozott RMS-hibája (dB)
+    double baselineRmsDb = 0.0;       // a kiindulás RMS-hibája ugyanezzel a (crossoverHz körüli) súlyozással (dB)
     double cost = 0.0;                // teljes célfüggvény
     double offsetDb = 0.0;            // g_0 illesztett szinteltolás (dB)
     std::vector<double> energySumDb;  // 1/6 oktávra simított energiaösszeg (dB)
@@ -489,12 +494,13 @@ inline double computeTotalCost(double rmsDb, double fc, double speakerLowCutoffH
     return rmsDb + penProtect + penBoost;
 }
 
-/** 2. rendű analóg Butterworth aluláteresztő amplitúdómenete (csak nagyság, fázis nélkül). */
-inline double butterworth2LpMag(double f, double fc) {
+/** Analóg Butterworth aluláteresztő amplitúdómenete (csak nagyság); fc a −3 dB pont, a rend slopeDbPerOct / 6. */
+inline double butterworthLpMag(double f, double fc, int slopeDbPerOct) {
     const double r = f / std::max(1e-6, fc);
-    const double r2 = r * r;
-    return 1.0 / std::sqrt(1.0 + r2 * r2);
+    return 1.0 / std::sqrt(1.0 + std::pow(r, slopeDbPerOct / 3));   // 2 · rend = slope / 3
 }
+
+inline bool isSubSlope(int s) { return s == 12 || s == 24 || s == 48; }
 
 /** Az értékelési sáv [iLo, iHi] indexeinek meghatározása. */
 inline bool findEvalRange(const std::vector<double>& freq, double evalLoHz, double evalHiHz,
@@ -1155,6 +1161,12 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
     res.error = sub_align_detail::validateConfig(cfg, n);
     if (!res.error.empty()) return res;
 
+    if (cfg.subSlopesDbPerOct.empty() || !sub_align_detail::isSubSlope(cfg.subCurrentSlopeDbPerOct) ||
+        !std::all_of(cfg.subSlopesDbPerOct.begin(), cfg.subSlopesDbPerOct.end(), sub_align_detail::isSubSlope)) {
+        res.error = "BAD_PARAMS";
+        return res;
+    }
+
     const double maxBoostDb = std::min(cfg.maxBoostDb, kSubAlignMaxBoostCapDb);
     const double minGainDb = cfg.minGainDb;
     const std::vector<double> targetDb = cfg.targetDb.empty() ? std::vector<double>(n, 0.0) : cfg.targetDb;
@@ -1204,29 +1216,37 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
     if (fcList.empty() || std::fabs(fcList.front() - fMin) > 0.2) fcList.insert(fcList.begin(), fMin);
     if (std::fabs(fcList.back() - fMax) > 0.2) fcList.push_back(fMax);
 
-    // 2. rendű LPF áthelyezési arány (csak nagyság, fázis nélkül)
+    // Az aluláteresztő áthelyezési aránya (csak nagyság, fázis nélkül)
     std::vector<double> ratioSq(n), tmpPower(n), tmpDb(n);
-    auto computeRatioSq = [&](double fc) {
+    auto ampRatio = [&](double f, double fc, int slope) {
+        const double num = sub_align_detail::butterworthLpMag(f, fc, slope);
+        const double den = std::max(1e-6, sub_align_detail::butterworthLpMag(f, subFc0, cfg.subCurrentSlopeDbPerOct));
+        return std::min(4.0, num / den);   // legfeljebb +12 dB a zaj-felerősítés ellen
+    };
+    auto computeRatioSq = [&](double fc, int slope) {
         for (size_t i = 0; i < n; ++i) {
-            const double num = sub_align_detail::butterworth2LpMag(freq[i], fc);
-            const double den = std::max(1e-6, sub_align_detail::butterworth2LpMag(freq[i], subFc0));
-            const double r = std::min(4.0, num / den);   // legfeljebb +12 dB a zaj-felerősítés ellen
+            const double r = ampRatio(freq[i], fc, slope);
             ratioSq[i] = r * r;
         }
     };
 
     struct CandA {
         double fc = 0.0;
+        int slope = 12;
         double gainDb = 0.0;
         double rmsDb = std::numeric_limits<double>::infinity();
+        double baseRmsDb = 0.0;
         double cost = std::numeric_limits<double>::infinity();
         double offsetDb = 0.0;
     };
 
-    auto bestGainForFc = [&](double fc, bool optimizeRmsOnly) -> CandA {
-        computeRatioSq(fc);
+    // Az A úton a hangfalak minden mélyet megkapnak, a vágás nem kíméli őket: a kímélő büntetés itt nem számít (0 Hz).
+    auto bestGainForFc = [&](double fc, int slope, double baseRmsAtFc, bool optimizeRmsOnly) -> CandA {
+        computeRatioSq(fc, slope);
         CandA best;
         best.fc = fc;
+        best.slope = slope;
+        best.baseRmsDb = baseRmsAtFc;
         // Durva: 1,0 dB lépés
         for (double g = minGainDb; g <= maxBoostDb + 1e-9; g += 1.0) {
             const double gc = std::clamp(g, minGainDb, maxBoostDb);
@@ -1235,9 +1255,9 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
             sm6.applyPowerToDbRange(tmpPower, iLo, iHi, tmpDb);
             double rms = 0.0, off = 0.0;
             sub_align_detail::computeWeightedRms(freq, tmpDb, targetDb, valleyMask, iLo, iHi, fc, rms, off);
-            const double cost = sub_align_detail::computeTotalCost(rms, fc, cfg.speakerLowCutoffHz, gc);
+            const double cost = sub_align_detail::computeTotalCost(rms, fc, 0.0, gc);
             const bool better = optimizeRmsOnly ? (rms < best.rmsDb) : (cost < best.cost);
-            if (better) best = { fc, gc, rms, cost, off };
+            if (better) best = { fc, slope, gc, rms, baseRmsAtFc, cost, off };
         }
         // Finom: 0,1 dB lépés ±1,0 dB-en belül
         const double gLo = std::max(minGainDb, best.gainDb - 1.0);
@@ -1249,23 +1269,29 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
             sm6.applyPowerToDbRange(tmpPower, iLo, iHi, tmpDb);
             double rms = 0.0, off = 0.0;
             sub_align_detail::computeWeightedRms(freq, tmpDb, targetDb, valleyMask, iLo, iHi, fc, rms, off);
-            const double cost = sub_align_detail::computeTotalCost(rms, fc, cfg.speakerLowCutoffHz, gc);
+            const double cost = sub_align_detail::computeTotalCost(rms, fc, 0.0, gc);
             const bool better = optimizeRmsOnly ? (rms < best.rmsDb) : (cost < best.cost);
-            if (better) best = { fc, gc, rms, cost, off };
+            if (better) best = { fc, slope, gc, rms, baseRmsAtFc, cost, off };
         }
         return best;
     };
 
+    // L1 átnézés: a kiindulást és a javaslatot ugyanazzal a (javaslat vágása körüli dupla) súlyozással hasonlítjuk
+    // össze, és csak az a javaslat ajánlott, amelynek hibája legalább kSubAlignMinImproveDb (0,3 dB)-lel kisebb.
     std::vector<CandA> allCands;
     allCands.reserve(fcList.size());
     for (double fc : fcList) {
-        CandA c = bestGainForFc(fc, false);
-        if (c.rmsDb > res.baselineRmsDb + kSubAlignMaxWorseThanBaseDb) {
-            CandA fallback = bestGainForFc(fc, true);
-            if (fallback.rmsDb <= res.baselineRmsDb + kSubAlignMaxWorseThanBaseDb) c = fallback;
-        }
-        if (c.rmsDb <= res.baselineRmsDb + kSubAlignMaxWorseThanBaseDb) {
-            allCands.push_back(c);
+        double baseRmsAtFc = 0.0, baseOffAtFc = 0.0;
+        sub_align_detail::computeWeightedRms(freq, res.baselineEnergySumDb, targetDb, valleyMask, iLo, iHi, fc,
+                                             baseRmsAtFc, baseOffAtFc);
+        const double maxAllowedRms = baseRmsAtFc - kSubAlignMinImproveDb;
+        for (int slope : cfg.subSlopesDbPerOct) {
+            CandA c = bestGainForFc(fc, slope, baseRmsAtFc, false);
+            if (c.rmsDb > maxAllowedRms) {
+                CandA fallback = bestGainForFc(fc, slope, baseRmsAtFc, true);
+                if (fallback.rmsDb <= maxAllowedRms) c = fallback;
+            }
+            if (c.rmsDb <= maxAllowedRms) allCands.push_back(c);
         }
     }
 
@@ -1308,8 +1334,10 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
         else p.id = "alt_high";
 
         p.crossoverHz = std::min(c.fc, fMax);
+        p.subSlopeDbPerOct = c.slope;
         p.subGainDeltaDb = std::clamp(c.gainDb, minGainDb, maxBoostDb);
         p.rmsDb = c.rmsDb;
+        p.baselineRmsDb = c.baseRmsDb;
         p.cost = c.cost;
         p.offsetDb = c.offsetDb;
 
@@ -1317,9 +1345,7 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
         p.bandBestRawDb.resize(n);
         p.bandWorstRawDb.resize(n);
         for (size_t i = 0; i < n; ++i) {
-            const double num = sub_align_detail::butterworth2LpMag(freq[i], p.crossoverHz);
-            const double den = std::max(1e-6, sub_align_detail::butterworth2LpMag(freq[i], subFc0));
-            const double r = std::min(4.0, num / den);
+            const double r = ampRatio(freq[i], p.crossoverHz, c.slope);
             const double a = satAmp[i];
             const double b = gLin * subAmp0[i] * r;
             const double ampBest = a + b;
@@ -1340,6 +1366,10 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
     }
 
     res.noBetterFound = res.proposals.empty();
+    // Ha van ajánlott javaslat, a fő baselineRmsDb is annak a vágása szerinti súlyozással számolt kiindulás
+    if (!res.proposals.empty()) {
+        res.baselineRmsDb = res.proposals[0].baselineRmsDb;
+    }
     res.ok = true;
     return res;
 }
