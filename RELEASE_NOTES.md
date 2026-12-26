@@ -1,3 +1,73 @@
+### Újdonságok (5.5.0)
+
+**Letöltés (5.5.0):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.5.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/Aqulify-Setup-5.5.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/Aqulify-Setup-5.5.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.5.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/Aqulify-5.5.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/Aqulify-5.5.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.5.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/Aqulify-Linux-5.5.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/Aqulify-Linux-5.5.0.tar.gz.sha256))
+- Fedora: [aqulify-5.5.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/aqulify-5.5.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.5.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/aqulify_5.5.0-1_amd64.deb) · Arch: [aqulify-5.5.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/aqulify-5.5.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.5.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/aqulify_5.5.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.0/aqulify_5.5.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Ez a kiadás a zenehallgatást teszi látványosabbá és kényelmesebbé: új látványok, a teljes hangláncot megjegyző profilok, térben megrajzolható szoba, megmaradó mérések, és minden felirat a saját nyelveden. Köszönjük a visszajelzéseket, több újdonság is ezekből született. Az Android-alkalmazás nem változott (1.8.0).
+
+**Fényjáték (új)**
+- **Öt térbeli kép a zenédből:** Időcső, Alagút, Tölcsér, Gyöngyök és Gyöngycső. A Hangzás lapon, a 3D vízesés és az Analóg mellett találod.
+- **Tényleg a zenét mutatja:** a mély hang az egyik, a magas a másik végén van, a domb magassága a hangerő. A csöveknél és a Gyöngyöknél felirat jelzi a hangmagasságot.
+- **Te állítod be:** hét színskála, állítható átmérő, sebesség és irány. A csövek a zene ütemére is foroghatnak.
+- **Forgatható és nagyítható** egérrel vagy billentyűzettel. Magától a nézet nem billeg.
+- **Kíméletes:** a „Csökkentett mozgás” rendszerbeállítást követi.
+
+**Teljes képernyő**
+- **Az Analóg nézet, az élő 3D vízesés és a Fényjáték** is kitöltheti a képernyőt, csak a lejátszás vezérlőivel. Gomb, F11 vagy dupla kattintás nyitja, Esc zárja.
+- **Nagyobb Analóg gépek,** pontosabb tekercsekkel és mutatókkal, videokártyás gyorsítás nélkül is.
+
+**Profilok**
+- **A teljes hanglánc is velük megy:** mentéskor választhatsz, hogy a profil csak a hangszínt jegyezze meg, vagy az összes modult is, például az Autogaint, a Limitert és a Crossfeedet. A régi profiljaid ugyanúgy működnek, mint eddig.
+- **Lágy átmenet:** láncos profil betöltése után a hang fokozatosan fut fel.
+- **Új profillista:** keresővel, csoportokkal és minden profil mellett egy kis görbével, amely a saját EQ-sávjait mutatja. A profilokat helyben átnevezheted.
+- **Váltás parancsikonról:** Windowson `Aqulify.exe --profile "Film"`, Linuxon `aqulify-engine --profile "Film"`. A lépéseket a súgó leírja.
+
+**Szobarajz 3D-ben (kísérleti)**
+- **Bármilyen alakú szoba:** L alak, beugró, tetszőleges szög, íves fal megadott rádiusszal, és ferde mennyezet bármelyik fal fölött. A téglalap szoba rajza megmaradt.
+- **Látod is:** a szobát térben forgathatod, a hangfalakat, a hallgatót és a bútorokat egérrel arrébb teheted.
+- **Számol is:** megmutatja, hogyan szólhat a mély hang 20 és 300 Hz között ott, ahol ülsz. Ha a videokártyád alkalmas rá, az végzi a számítást.
+- **Bútorok, ablakok, átjárók és anyagok:** a program megbecsüli, mennyi ideig cseng a szoba üresen és bútorozva. A szobát fájlba mentheted.
+- **Elnyelés nézet:** látod, ahogy a hang végigmegy a szobán. A pirosan izzó foltok mutatják, honnan verődik vissza a legtöbb hang oda, ahol ülsz.
+- **Panel próbára:** válassz anyagot, vagy állíts össze saját panelt vastagsággal, sűrűséggel és légréssel. A program felteszi a falra, újraszámol, és az „Előtte – utána” csúszkával összeveted a kettőt.
+- Az anyagok adatai közölt táblázatokból vagy becslésből valók, a megvett panel ettől eltérhet. Kb. 250 Hz alatt a mérés a biztosabb.
+
+**Mérések tára (új)**
+- **A régi szobaméréseid megmaradnak,** a részletes felvétellel együtt. Névvel láthatod el őket, kereshetsz köztük, és bármelyiket újra megnyithatod.
+- **Mit változtatott?** Két mérést egymásra rajzolva látod a különbséget: hol a legnagyobb a változás, közelebb került-e a görbe a célhoz, és rövidebb lett-e a lecsengés.
+- **A program magától egyet sem töröl.** Legfeljebb 200 mérés vagy 1 GB fér el.
+
+**Mélynyomó illesztése (kísérleti)**
+- **Mérésből javasol:** a program a hangfalak és a mélynyomó mérése alapján javaslatot ad a mélynyomó szintjére, vágására, fázisára és késleltetésére.
+- A Mérés nézet „Mélynyomó” fülén lépésről lépésre végigvezet. **Te állítod be** a mélynyomó saját gombjain, utána ellenőrző méréssel megnézheted az eredményt.
+- A hangfalak ilyenkor továbbra is megkapják a mély hangokat, ezért ez a beállítás nem kíméli őket.
+
+**Szoba és mérés**
+- **Panelhelyek a Szobarajzon:** megmutatja, hol verődik vissza először a hang a hangfalaktól feléd, és mennyit nyelhet el ott egy panel. A panel vastagságát te adod meg.
+- **Mélyvágás kérdése:** a szobamérés végén eldöntheted, kérsz-e mélyvágást. Előbb a grafikonon látod, a hang csak az alkalmazás után változik.
+- **Convolver-görbe:** magától kitölti a helyet, nagyíthatod, és a határait be is írhatod.
+- A Szobarajz számítása **tájékoztató,** nem helyettesíti a mérőmikrofonos mérést.
+
+**Nyelvek**
+- **Mind a 23 nyelv feliratai elkészültek.** Ha furcsa vagy pontatlan fordítást találsz, írd meg nekünk. A súgó cikkei magyarul és angolul olvashatók.
+
+**Javítások**
+- A hangkimenet beállításai gyors egymás utáni kattintásnál sem állnak vissza a régi értékre.
+- Kilógó és átfedő feliratok igazítása, héberül helyes számirány.
+- Az élő 3D vízesés elhagyáskor azonnal felszabadítja a videokártyát.
+- A ♥ Támogatás gomb újra a felső sávban van.
+
+**Jó tudni**
+- **Mentsd a profiljaidat, mielőtt régebbi verzióra váltanál:** a teljes láncot tároló profilból a korábbi program csak a hangszínt tölti be.
+- **macOS:** a parancsikonos profilváltás ott még nincs megvalósítva.
+
+Ha kipróbálod, örülünk a visszajelzésnek.
+
 ### Újdonságok (5.4.0)
 
 **Letöltés (5.4.0):**

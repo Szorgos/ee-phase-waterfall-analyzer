@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.5.0",
+      "date": "2026-12-26",
+      "notes": {
+        "hu": [
+          "Lásd is, amit hallgatsz: az új Fényjátékban öt térbeli kép mozog a zenére. Forgathatod őket, és a teljes képernyőt is betölthetik, ahogy a nagyobb Analóg gépek és az élő 3D vízesés is.",
+          "Egy kattintás, és minden a helyén: a profil a hangszín mellett a teljes hangláncot is megjegyezheti, az Autogaint és a Limitert is. A profillistában kis görbe mutatja, melyik mit tesz, és parancsikonról is válthatsz.",
+          "Rajzold meg a szobádat 3D-ben, bármilyen alakban, és nézd, ahogy a hang végigmegy rajta: a pirosan izzó foltok mutatják, hol segíthet egy hangelnyelő panel, és próbaképpen fel is teheted. Kísérleti, és nem helyettesíti a mérőmikrofonos mérést.",
+          "A régi szobaméréseid megmaradnak: kettőt egymásra rajzolva látod, mit javított egy panel vagy egy új elrendezés. Mélynyomóhoz is javasol beállítást a program, mérés alapján (kísérleti)."
+        ],
+        "en": [
+          "See what you hear: the new Light show has five 3D pictures that move with the music. You can rotate them, and they can fill the whole screen, just like the larger Analog machines and the live 3D waterfall.",
+          "One click and everything is in place: besides the tone, a profile can now remember the whole sound chain, including Autogain and Limiter. A small curve in the profile list shows what each one does, and you can switch from a shortcut too.",
+          "Draw your room in 3D, in any shape, and watch the sound travel through it: the glowing red spots show where an absorber panel could help, and you can put one up as a trial. Experimental, and no substitute for a measurement with a microphone.",
+          "Your earlier room measurements are kept: draw two on top of each other to see what a panel or a new layout improved. The program can also suggest settings for a subwoofer from a measurement (experimental)."
+        ],
+        "es": [
+          "Mira lo que escuchas: el nuevo Juego de luces tiene cinco imágenes en 3D que se mueven con la música. Puedes girarlas y pueden ocupar toda la pantalla, igual que los aparatos analógicos ampliados y la cascada 3D en directo.",
+          "Un clic y todo queda en su sitio: además del tono, un perfil ahora puede recordar toda la cadena de sonido, incluidos Autogain y Limitador. Una pequeña curva en la lista de perfiles muestra qué hace cada uno, y también puedes cambiar desde un acceso directo.",
+          "Dibuja tu habitación en 3D, con la forma que sea, y mira cómo la recorre el sonido: las manchas que brillan en rojo muestran dónde podría ayudar un panel absorbente, y puedes colocar uno para probar. Es experimental y no sustituye una medición con micrófono.",
+          "Tus mediciones anteriores de la habitación se conservan: superpón dos para ver qué ha mejorado un panel o una nueva distribución. El programa también puede sugerir ajustes para un subwoofer a partir de una medición (experimental)."
+        ],
+        "fr": [
+          "Voyez ce que vous écoutez : le nouveau Jeu de lumière propose cinq images en 3D qui bougent avec la musique. Vous pouvez les faire pivoter, et elles peuvent remplir tout l'écran, comme les appareils analogiques en grand et la cascade 3D en direct.",
+          "Un clic et tout est en place : en plus de la tonalité, un profil peut désormais mémoriser toute la chaîne sonore, y compris le Gain automatique et le Limiteur. Une petite courbe dans la liste des profils montre l'effet de chacun, et vous pouvez aussi en changer depuis un raccourci.",
+          "Dessinez votre pièce en 3D, quelle que soit sa forme, et regardez le son la parcourir : les taches rouges lumineuses montrent où un panneau absorbant pourrait aider, et vous pouvez en poser un pour essayer. Expérimental, et ne remplace pas une mesure au microphone.",
+          "Vos anciennes mesures de la pièce sont conservées : superposez-en deux pour voir ce qu'un panneau ou une nouvelle disposition a amélioré. Le programme peut aussi proposer des réglages pour un caisson de basses à partir d'une mesure (expérimental)."
+        ],
+        "zh": [
+          "看见你听到的音乐：全新的灯光秀带来五种随音乐律动的 3D 画面。你可以旋转它们，它们还能铺满整个屏幕，就像放大的模拟设备和实时 3D 瀑布图一样。",
+          "一键就位：除了音色，配置文件现在还能记住整个声音处理链，包括自动增益和限幅器。配置文件列表中的小曲线显示每个配置的作用，你还可以通过快捷方式切换。",
+          "用 3D 画出任意形状的房间，看着声音在其中传播：发红光的区域表示哪里装吸声板可能有帮助，你还可以装上一块试试看。这是实验性功能，不能代替用麦克风进行的测量。",
+          "以前的房间测量记录都会保留：把两次测量叠在一起，就能看出吸声板或新的摆放改善了什么。程序还可以根据测量结果为低音炮推荐设置（实验性）。"
+        ],
+        "de": [
+          "Sieh, was du hörst: Das neue Lichtspiel bietet fünf 3D-Bilder, die sich zur Musik bewegen. Du kannst sie drehen, und sie können den ganzen Bildschirm füllen, genau wie die größeren Analog-Geräte und der Live-3D-Wasserfall.",
+          "Ein Klick und alles ist an seinem Platz: Neben dem Klang kann sich ein Profil jetzt die gesamte Klangkette merken, einschließlich Autogain und Limiter. Eine kleine Kurve in der Profilliste zeigt, was jedes Profil bewirkt, und du kannst auch über eine Verknüpfung umschalten.",
+          "Zeichne deinen Raum in 3D, in jeder beliebigen Form, und sieh zu, wie der Schall hindurchwandert: Die rot glühenden Flecken zeigen, wo ein Absorberpaneel helfen könnte, und du kannst probeweise eines anbringen. Experimentell und kein Ersatz für eine Messung mit einem Mikrofon.",
+          "Deine früheren Raummessungen bleiben erhalten: Lege zwei übereinander und sieh, was ein Paneel oder eine neue Aufstellung verbessert hat. Das Programm kann anhand einer Messung auch Einstellungen für einen Subwoofer vorschlagen (experimentell)."
+        ],
+        "it": [
+          "Guarda ciò che ascolti: il nuovo Gioco di luci ha cinque immagini 3D che si muovono con la musica. Puoi ruotarle e possono riempire tutto lo schermo, proprio come gli apparecchi analogici ingranditi e la cascata 3D in tempo reale.",
+          "Un clic ed è tutto a posto: oltre al timbro, un profilo ora può ricordare l'intera catena audio, compresi Autogain e Limitatore. Una piccola curva nell'elenco dei profili mostra cosa fa ciascuno, e puoi cambiare profilo anche da un collegamento.",
+          "Disegna la tua stanza in 3D, di qualsiasi forma, e guarda il suono attraversarla: le macchie che brillano di rosso mostrano dove un pannello assorbente potrebbe aiutare, e puoi metterne uno per prova. Sperimentale, e non sostituisce una misurazione con il microfono.",
+          "Le tue precedenti misurazioni della stanza vengono conservate: sovrapponine due per vedere cosa ha migliorato un pannello o una nuova disposizione. Il programma può anche suggerire le impostazioni per un subwoofer a partire da una misurazione (sperimentale)."
+        ],
+        "nl": [
+          "Zie wat je hoort: de nieuwe Lichtshow heeft vijf 3D-beelden die meebewegen met de muziek. Je kunt ze draaien en ze kunnen het hele scherm vullen, net als de grotere analoge apparaten en de live 3D-waterval.",
+          "Eén klik en alles staat goed: naast de klankkleur kan een profiel nu ook de hele geluidsketen onthouden, inclusief Autogain en Limiter. Een kleine curve in de profielenlijst laat zien wat elk profiel doet, en je kunt ook via een snelkoppeling wisselen.",
+          "Teken je kamer in 3D, in elke vorm, en zie het geluid erdoorheen gaan: de roodgloeiende plekken laten zien waar een absorptiepaneel zou kunnen helpen, en je kunt er op proef een ophangen. Experimenteel en geen vervanging voor een meting met een microfoon.",
+          "Je eerdere kamermetingen blijven bewaard: leg er twee over elkaar om te zien wat een paneel of een nieuwe opstelling heeft verbeterd. Het programma kan op basis van een meting ook instellingen voor een subwoofer voorstellen (experimenteel)."
+        ],
+        "pl": [
+          "Zobacz to, czego słuchasz: nowy Pokaz świateł ma pięć obrazów 3D, które poruszają się w rytm muzyki. Możesz je obracać i mogą wypełnić cały ekran, tak jak większe urządzenia analogowe i wodospad 3D na żywo.",
+          "Jedno kliknięcie i wszystko jest na swoim miejscu: oprócz barwy dźwięku profil może teraz zapamiętać cały tor audio, w tym Autogain i Limiter. Mała krzywa na liście profili pokazuje, co robi każdy z nich, a przełączać możesz też za pomocą skrótu.",
+          "Narysuj swój pokój w 3D, w dowolnym kształcie, i zobacz, jak przechodzi przez niego dźwięk: żarzące się na czerwono plamy pokazują, gdzie mógłby pomóc panel akustyczny, a jeden możesz zawiesić na próbę. Funkcja eksperymentalna, która nie zastępuje pomiaru mikrofonem.",
+          "Twoje wcześniejsze pomiary pokoju są zachowywane: nałóż dwa na siebie, aby zobaczyć, co poprawił panel lub nowe ustawienie. Program może też na podstawie pomiaru zaproponować ustawienia dla subwoofera (eksperymentalnie)."
+        ],
+        "ru": [
+          "Увидьте то, что слушаете: в новом Светошоу пять 3D-картин, которые двигаются под музыку. Их можно вращать и разворачивать на весь экран, как и увеличенные аналоговые приборы и 3D-водопад в реальном времени.",
+          "Один щелчок — и всё на месте: кроме тембра, профиль теперь может запоминать всю звуковую цепочку, включая Автогейн и Лимитер. Маленькая кривая в списке профилей показывает, что делает каждый из них, а переключаться можно и с помощью ярлыка.",
+          "Нарисуйте свою комнату в 3D, любой формы, и посмотрите, как по ней идёт звук: светящиеся красные пятна показывают, где могла бы помочь акустическая панель, и её можно повесить на пробу. Функция экспериментальная и не заменяет измерение микрофоном.",
+          "Прежние измерения комнаты сохраняются: наложите два друг на друга и увидите, что улучшила панель или новая расстановка. Программа также может по результатам измерения предложить настройки для сабвуфера (экспериментально)."
+        ],
+        "pt": [
+          "Veja o que você ouve: o novo Show de luzes tem cinco imagens em 3D que se movem com a música. Você pode girá-las, e elas podem preencher a tela inteira, assim como os aparelhos analógicos ampliados e a cascata 3D ao vivo.",
+          "Um clique e tudo fica no lugar: além da tonalidade, um perfil agora pode memorizar toda a cadeia de som, incluindo o Autogain e o Limiter. Uma pequena curva na lista de perfis mostra o que cada um faz, e você também pode trocar por um atalho.",
+          "Desenhe seu cômodo em 3D, em qualquer formato, e veja o som percorrê-lo: as manchas que brilham em vermelho mostram onde um painel absorvente poderia ajudar, e você pode colocar um para testar. Experimental, e não substitui uma medição com microfone.",
+          "Suas medições anteriores do cômodo ficam guardadas: sobreponha duas para ver o que um painel ou uma nova disposição melhorou. O programa também pode sugerir ajustes para um subwoofer a partir de uma medição (experimental)."
+        ],
+        "ro": [
+          "Vezi ceea ce asculți: noul Joc de lumini are cinci imagini 3D care se mișcă odată cu muzica. Le poți roti și pot umple tot ecranul, la fel ca aparatele analogice mărite și cascada 3D în timp real.",
+          "Un clic și totul e la locul lui: pe lângă tonalitate, un profil poate acum să țină minte întregul lanț audio, inclusiv Autogain și Limitator. O mică curbă în lista de profiluri arată ce face fiecare, iar profilul îl poți schimba și dintr-o comandă rapidă.",
+          "Desenează-ți camera în 3D, în orice formă, și urmărește cum o străbate sunetul: petele care strălucesc roșu arată unde ar putea ajuta un panou absorbant, iar unul îl poți monta de probă. Funcție experimentală, care nu înlocuiește o măsurătoare cu microfon.",
+          "Măsurătorile anterioare ale camerei se păstrează: suprapune două ca să vezi ce a îmbunătățit un panou sau o nouă aranjare. Programul poate sugera și setări pentru un subwoofer pe baza unei măsurători (experimental)."
+        ],
+        "el": [
+          "Δείτε αυτό που ακούτε: το νέο Παιχνίδι φωτός έχει πέντε εικόνες 3D που κινούνται με τη μουσική. Μπορείτε να τις περιστρέψετε και μπορούν να γεμίσουν όλη την οθόνη, όπως και οι μεγαλύτερες αναλογικές συσκευές και ο ζωντανός καταρράκτης 3D.",
+          "Ένα κλικ και όλα είναι στη θέση τους: εκτός από τη χροιά, ένα προφίλ μπορεί πλέον να θυμάται ολόκληρη την αλυσίδα ήχου, μαζί με το Autogain και τον Περιοριστή. Μια μικρή καμπύλη στη λίστα των προφίλ δείχνει τι κάνει το καθένα, και μπορείτε να αλλάζετε προφίλ και από μια συντόμευση.",
+          "Σχεδιάστε το δωμάτιό σας σε 3D, σε οποιοδήποτε σχήμα, και δείτε τον ήχο να το διασχίζει: οι κόκκινες πυρακτωμένες κηλίδες δείχνουν πού θα μπορούσε να βοηθήσει ένα ηχοαπορροφητικό πάνελ, και μπορείτε να τοποθετήσετε ένα δοκιμαστικά. Είναι πειραματικό και δεν αντικαθιστά τη μέτρηση με μικρόφωνο.",
+          "Οι παλιότερες μετρήσεις του δωματίου σας διατηρούνται: βάλτε δύο τη μία πάνω στην άλλη για να δείτε τι βελτίωσε ένα πάνελ ή μια νέα διάταξη. Το πρόγραμμα μπορεί επίσης να προτείνει ρυθμίσεις για υπογούφερ με βάση μια μέτρηση (πειραματικό)."
+        ],
+        "tr": [
+          "Dinlediğinizi görün: yeni Işık gösterisinde müzikle birlikte hareket eden beş 3D görüntü var. Onları döndürebilirsiniz; büyük analog cihazlar ve canlı 3D şelale gibi tüm ekranı da kaplayabilirler.",
+          "Tek tıkla her şey yerli yerinde: bir profil artık ses tonunun yanı sıra Autogain ve Sınırlayıcı dahil tüm ses zincirini hatırlayabiliyor. Profil listesindeki küçük bir eğri her birinin ne yaptığını gösterir; bir kısayoldan da profil değiştirebilirsiniz.",
+          "Odanızı hangi şekilde olursa olsun 3D olarak çizin ve sesin içinde nasıl ilerlediğini izleyin: kırmızı parlayan noktalar akustik panelin nerede işe yarayabileceğini gösterir, deneme amaçlı bir tane de yerleştirebilirsiniz. Deneyseldir ve mikrofonla yapılan ölçümün yerini tutmaz.",
+          "Eski oda ölçümleriniz saklanır: bir panelin veya yeni bir yerleşimin neyi iyileştirdiğini görmek için ikisini üst üste çizdirin. Program, bir ölçüme dayanarak subwoofer için ayar da önerebilir (deneysel)."
+        ],
+        "fi": [
+          "Näe, mitä kuuntelet: uudessa Valoshow'ssa on viisi 3D-kuvaa, jotka liikkuvat musiikin tahdissa. Voit pyöritellä niitä, ja ne voivat täyttää koko näytön, aivan kuten suuremmat analogiset laitteet ja reaaliaikainen 3D-vesiputous.",
+          "Yksi napsautus, ja kaikki on kohdallaan: profiili voi nyt muistaa äänensävyn lisäksi koko ääniketjun, myös Autogainin ja Rajoittimen. Pieni käyrä profiililuettelossa näyttää, mitä kukin tekee, ja voit vaihtaa profiilia myös pikakuvakkeesta.",
+          "Piirrä huoneesi 3D:nä, minkä muotoinen se sitten onkin, ja katso, miten ääni kulkee sen läpi: punaisina hehkuvat kohdat näyttävät, missä akustiikkapaneelista voisi olla apua, ja voit asettaa sellaisen kokeeksi paikalleen. Kokeellinen, eikä korvaa mikrofonilla tehtyä mittausta.",
+          "Aiemmat huonemittauksesi säilyvät: piirrä kaksi päällekkäin ja näet, mitä paneeli tai uusi sijoittelu paransi. Ohjelma voi myös ehdottaa subwooferin asetuksia mittauksen perusteella (kokeellinen)."
+        ],
+        "da": [
+          "Se, hvad du hører: det nye Lysshow har fem 3D-billeder, der bevæger sig til musikken. Du kan dreje dem, og de kan fylde hele skærmen, ligesom de større analoge apparater og det levende 3D-vandfald.",
+          "Ét klik, og alt er på plads: ud over klangen kan en profil nu huske hele lydkæden, også Autogain og Limiter. En lille kurve i profillisten viser, hvad hver enkelt gør, og du kan også skifte fra en genvej.",
+          "Tegn dit rum i 3D, i en hvilken som helst form, og se lyden bevæge sig gennem det: de rødglødende pletter viser, hvor et akustikpanel kunne hjælpe, og du kan sætte et op på prøve. Eksperimentelt og ingen erstatning for en måling med mikrofon.",
+          "Dine tidligere målinger af rummet bliver gemt: læg to oven på hinanden, og se, hvad et panel eller en ny opstilling har forbedret. Programmet kan også foreslå indstillinger til en subwoofer ud fra en måling (eksperimentelt)."
+        ],
+        "nb": [
+          "Se det du hører: det nye Lysshowet har fem 3D-bilder som beveger seg til musikken. Du kan rotere dem, og de kan fylle hele skjermen, akkurat som de større analoge apparatene og det levende 3D-fossefallet.",
+          "Ett klikk, og alt er på plass: i tillegg til klangen kan en profil nå huske hele lydkjeden, også Autogain og Limiter. En liten kurve i profillisten viser hva hver enkelt gjør, og du kan også bytte fra en snarvei.",
+          "Tegn rommet ditt i 3D, i hvilken som helst form, og se lyden bevege seg gjennom det: de rødglødende flekkene viser hvor et akustikkpanel kunne hjelpe, og du kan sette opp et på prøve. Eksperimentelt, og ingen erstatning for en måling med mikrofon.",
+          "De tidligere rommålingene dine blir tatt vare på: legg to oppå hverandre og se hva et panel eller en ny oppstilling har forbedret. Programmet kan også foreslå innstillinger for en subwoofer ut fra en måling (eksperimentelt)."
+        ],
+        "sv": [
+          "Se det du hör: den nya Ljusshowen har fem 3D-bilder som rör sig till musiken. Du kan vrida på dem, och de kan fylla hela skärmen, precis som de större analoga apparaterna och det levande 3D-vattenfallet.",
+          "Ett klick så är allt på plats: förutom klangen kan en profil nu komma ihåg hela ljudkedjan, även Autogain och Limiter. En liten kurva i profillistan visar vad var och en gör, och du kan också byta via en genväg.",
+          "Rita ditt rum i 3D, i vilken form som helst, och se ljudet färdas genom det: de rödglödande fläckarna visar var en akustikpanel skulle kunna hjälpa, och du kan sätta upp en på prov. Experimentellt, och ersätter inte en mätning med mikrofon.",
+          "Dina tidigare rumsmätningar sparas: lägg två ovanpå varandra och se vad en panel eller en ny uppställning har förbättrat. Programmet kan också föreslå inställningar för en subwoofer utifrån en mätning (experimentellt)."
+        ],
+        "he": [
+          "לראות את מה ששומעים: במופע האורות החדש יש חמש תמונות תלת־ממד שנעות עם המוזיקה. אפשר לסובב אותן, והן יכולות למלא את כל המסך, בדיוק כמו המכשירים האנלוגיים המוגדלים ומפל ה־3D החי.",
+          "לחיצה אחת והכול במקום: מלבד הגוון, פרופיל יכול עכשיו לזכור את כל שרשרת הצליל, כולל הגבר אוטומטי ולימיטר. עקומה קטנה ברשימת הפרופילים מראה מה כל אחד עושה, ואפשר להחליף גם מקיצור דרך.",
+          "ציירו את החדר שלכם בתלת־ממד, בכל צורה שהיא, וראו איך הצליל עובר בו: הכתמים הזוהרים באדום מראים היכן פאנל אקוסטי עשוי לעזור, ואפשר גם לתלות אחד לניסיון. ניסיוני, ואינו מחליף מדידה עם מיקרופון.",
+          "מדידות החדר הקודמות שלכם נשמרות: הניחו שתיים זו על זו כדי לראות מה שיפרו פאנל או סידור חדש. התוכנה יכולה גם להציע הגדרות לסאבוופר על סמך מדידה (ניסיוני)."
+        ],
+        "ja": [
+          "聴いている音楽を目でも楽しめます。新しいライトショーには、音楽に合わせて動く5つの3D映像があります。回転させることができ、大きく表示するアナログ機器やライブ3Dウォーターフォールと同じように、画面いっぱいに広げることもできます。",
+          "ワンクリックですべてが元どおりに。プロファイルは音色に加えて、オートゲインやリミッターを含むサウンドチェーン全体も記憶できるようになりました。プロファイル一覧の小さなカーブでそれぞれの効果がわかり、ショートカットから切り替えることもできます。",
+          "お部屋をどんな形でも3Dで描いて、音が伝わっていく様子を見てみましょう。赤く光る部分は、吸音パネルが役立つ可能性のある場所です。試しにパネルを取り付けることもできます。実験的な機能で、マイクを使った測定の代わりにはなりません。",
+          "以前の部屋の測定結果は保存されています。2つを重ねて表示すれば、パネルや新しい配置で何が改善したかを確認できます。測定結果をもとに、プログラムがサブウーファーの設定を提案することもできます（実験的機能）。"
+        ],
+        "ko": [
+          "듣는 음악을 눈으로도 보세요. 새로운 라이트 쇼에는 음악에 맞춰 움직이는 3D 화면 다섯 가지가 있습니다. 돌려 볼 수 있고, 크게 보는 아날로그 기기나 실시간 3D 워터폴처럼 화면 전체를 채울 수도 있습니다.",
+          "클릭 한 번이면 모든 것이 제자리에. 이제 프로필은 음색뿐 아니라 자동 게인과 리미터를 포함한 전체 사운드 체인도 기억할 수 있습니다. 프로필 목록의 작은 곡선이 각 프로필의 역할을 보여 주며, 바로가기로도 전환할 수 있습니다.",
+          "어떤 모양이든 방을 3D로 그리고, 소리가 그 안을 지나가는 모습을 지켜보세요. 빨갛게 빛나는 지점은 흡음 패널이 도움이 될 수 있는 곳을 보여 주며, 시험 삼아 하나 달아 볼 수도 있습니다. 실험적 기능이며, 마이크 측정을 대신하지는 않습니다.",
+          "이전의 방 측정 결과는 그대로 남아 있습니다. 두 개를 겹쳐 보면 패널이나 새로운 배치로 무엇이 나아졌는지 알 수 있습니다. 프로그램이 측정 결과를 바탕으로 서브우퍼 설정을 제안할 수도 있습니다(실험적 기능)."
+        ],
+        "cs": [
+          "Uvidíte, co posloucháte: nová Světelná show má pět 3D obrazů, které se hýbou s hudbou. Můžete je otáčet a mohou vyplnit celou obrazovku, stejně jako větší analogové přístroje a živý 3D vodopád.",
+          "Jedno kliknutí a vše je na svém místě: kromě zabarvení zvuku si teď profil může pamatovat i celý zvukový řetězec, včetně Autogainu a Limiteru. Malá křivka v seznamu profilů ukazuje, co který dělá, a přepínat můžete i ze zástupce.",
+          "Nakreslete si svůj pokoj ve 3D, v jakémkoli tvaru, a sledujte, jak jím prochází zvuk: červeně žhnoucí skvrny ukazují, kde by mohl pomoci akustický panel, a jeden si můžete na zkoušku pověsit. Experimentální funkce, která nenahrazuje měření mikrofonem.",
+          "Vaše dřívější měření pokoje zůstávají uložená: položte dvě přes sebe a uvidíte, co zlepšil panel nebo nové rozmístění. Program také může na základě měření navrhnout nastavení pro subwoofer (experimentálně)."
+        ],
+        "uk": [
+          "Побачте те, що слухаєте: у новому Світловому шоу п'ять 3D-картин, які рухаються під музику. Їх можна обертати й розгортати на весь екран, так само як збільшені аналогові прилади та 3D-водоспад у реальному часі.",
+          "Один клік — і все на місці: крім тембру, профіль тепер може запам'ятовувати весь звуковий ланцюг, зокрема Автогейн і Лімітер. Маленька крива в списку профілів показує, що робить кожен із них, а перемикатися можна й через ярлик.",
+          "Намалюйте свою кімнату в 3D, будь-якої форми, і подивіться, як нею рухається звук: червоні плями, що світяться, показують, де могла б допомогти акустична панель, і її можна повісити на пробу. Функція експериментальна й не замінює вимірювання мікрофоном.",
+          "Ваші попередні вимірювання кімнати зберігаються: накладіть два одне на одне й побачите, що покращила панель або нове розташування. Програма також може за результатами вимірювання запропонувати налаштування для сабвуфера (експериментально)."
+        ]
+      }
+    },
+    {
       "version": "5.4.0",
       "date": "2026-12-24",
       "notes": {
