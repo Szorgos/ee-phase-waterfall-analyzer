@@ -538,12 +538,7 @@ void wsSendText(net::socket_t s, const std::string& text) {
 }
 
 std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms) {
-#ifdef _WIN32
-    DWORD tv = 100;
-#else
-    timeval tv{ 0, 100000 };
-#endif
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+    // Várakozás select-tel: Windowson az időtúllépéssel visszatérő recv (SO_RCVTIMEO) után adat veszhet el
     using clk = std::chrono::steady_clock;
     const auto end = clk::now() + std::chrono::milliseconds(ms);
     bool closed = false;
@@ -551,7 +546,12 @@ std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms) {
         const auto limit = started ? std::max(end, clk::now()) + std::chrono::seconds(5) : end;
         size_t done = 0;
         while (done < n) {
-            const int r = static_cast<int>(::recv(s, dst + done, static_cast<int>(n - done), 0));
+            fd_set rd;
+            FD_ZERO(&rd);
+            FD_SET(s, &rd);
+            timeval tv{ 0, 100000 };
+            const bool ready = ::select(static_cast<int>(s) + 1, &rd, nullptr, nullptr, &tv) > 0;
+            const int r = ready ? static_cast<int>(::recv(s, dst + done, static_cast<int>(n - done), 0)) : -1;
             if (r > 0) { done += static_cast<size_t>(r); continue; }
             if (r == 0) { closed = true; return false; }
             if (clk::now() >= (done > 0 ? std::max(limit, end + std::chrono::seconds(5)) : limit)) return false;
