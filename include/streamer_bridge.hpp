@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "audio_decoder.hpp"
+#include "cue_sheet.hpp"
 #include "file_player.hpp"
 #include "media_session.hpp"
 #include "music_library.hpp"
@@ -402,6 +403,7 @@ public:
         std::string iso;
         uint32_t trk = 0;
         if (player::splitVirtualPath(path, iso, trk, false)) return fail("format");   // SACD ISO: NINCS MEGVALÓSÍTVA streamerre
+        if (cue::isTrackPath(path)) return fail("cue");   // CUE-s lemez egy száma: NINCS MEGVALÓSÍTVA (a nagy fájl egyben igen)
         std::error_code ec;
         if (path.empty() || !std::filesystem::is_regular_file(u8Path(path), ec)) return fail("file");
         const std::string mime = ms::mimeForExt(ms::extOf(path));
@@ -482,10 +484,19 @@ public:
         cv_.notify_all();
     }
 
-    /** A sor ezt ugrotta át, mielőtt az open() sikerült ("format", "file"; üres: a fájl nem található). */
+    /** A sor ezt ugrotta át, mielőtt az open() sikerült ("format", "file", "cue"; üres: a fájl nem található). */
     void skipped(const player::QueueItem& item, const std::string& error) override {
         std::lock_guard<std::mutex> lk(m_);
-        if (active_.load()) noteSkipLocked(item, "", error == "format" ? "format" : "file");
+        if (active_.load()) noteSkipLocked(item, "", skipReason(error));
+    }
+
+    /** Semmi nem indult: a felület az okot akkor is megkapja, ha nincs következő lejátszható szám. */
+    void nothingOpened(const player::QueueItem& item, const std::string& error, size_t count) override {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!active_.load() || error == "inactive") return;
+        skipRun_ = static_cast<int>(count) - 1;
+        noteSkipLocked(item, "", skipReason(error));
+        skipRun_ = 0;
     }
 
     // ------------------------------------------------------------------ teszthez
@@ -545,7 +556,7 @@ private:
     struct Skip {
         uint64_t seq = 0;            // minden átugrott tételnél nő: a kliens ebből látja, hogy új (célváltáskor sem csökken)
         int count = 0;               // az egymás után átugrott tételek száma; 0: ennél a célnál még nem volt
-        std::string reason, title;   // az utolsó átugrott tétel: "format" | "resource" | "file", és a címe
+        std::string reason, title;   // az utolsó átugrott tétel: "format" | "resource" | "file" | "cue", és a címe
     };
 
     /** A munkaszál kapcsolata (csak a munkaszál írja / olvassa, kivéve a jelzett mezőket). */
@@ -616,6 +627,10 @@ private:
         return p < 0 ? 0.0 : p;
     }
 
+    /** Az átugrás oka a felületnek az open() hibájából ("format", "cue", különben "file"). */
+    static const char* skipReason(const std::string& error) {
+        return error == "format" ? "format" : error == "cue" ? "cue" : "file";
+    }
     static std::filesystem::path u8Path(const std::string& s) {
 #if defined(__cpp_char8_t)
         return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
@@ -1098,7 +1113,7 @@ private:
     }
 
     /**
-     * A nem lejátszható tétel (token, reason: "format" | "resource" | "file") átugrása: a következő lejátszható indul, a
+     * A nem lejátszható tétel (token, reason: "format" | "resource" | "file" | "cue") átugrása: a következő lejátszható indul, a
      * kimaradtak a "skipped" mezőbe kerülnek. false: nincs ilyen, a streameren nem indult semmi (az állapotot a hívó
      * írja); a kimaradtakat ekkor csak noteAtEnd mellett jelezzük (különben a hívó hibája szól róluk).
      */
@@ -1118,7 +1133,7 @@ private:
                 if (queue_.nextAfter(token, path, nt, &item) != 1 || nt == token) break;
                 found = !path.empty() && preCheck(path);
                 if (found) break;
-                missed.push_back({ item, path, path.empty() ? "file" : "format" });   // nem található / nem fogadott: tovább
+                missed.push_back({ item, path, path.empty() ? "file" : cue::isTrackPath(path) ? "cue" : "format" });   // nem található / nem fogadott: tovább
                 token = nt;
             }
         }
@@ -1147,7 +1162,7 @@ private:
     bool preCheck(const std::string& path) const {
         std::string iso;
         uint32_t trk = 0;
-        if (player::splitVirtualPath(path, iso, trk, false)) return false;
+        if (player::splitVirtualPath(path, iso, trk, false) || cue::isTrackPath(path)) return false;
         const std::string mime = ms::mimeForExt(ms::extOf(path));
         if (mime.empty()) return false;
         std::lock_guard<std::mutex> lk(m_);
@@ -1414,7 +1429,7 @@ private:
         };
         if (r != 1) return ended();
         if (path.empty() || !preCheck(path)) {
-            if (!skipFrom(gen, nt, path, item, path.empty() ? "file" : "format", true)) ended();
+            if (!skipFrom(gen, nt, path, item, path.empty() ? "file" : cue::isTrackPath(path) ? "cue" : "format", true)) ended();
             return;
         }
         update(gen, [&](State& s) {

@@ -244,6 +244,7 @@ bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
         index = dir < 0 ? index - 1 : index + 1;
     }
     if (error) *error = lastError;
+    if (!skipped.empty()) out().nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
     return false;
 }
 

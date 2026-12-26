@@ -58,6 +58,7 @@ const KNOWN_ERRORS = [
   "transition",
   "action",
   "file",
+  "cue",
   "no_fetch",
   "unreachable",
   "not_found",

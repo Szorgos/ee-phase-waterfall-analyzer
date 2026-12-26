@@ -50,7 +50,7 @@ struct Document {
  * Nyers szövegbájtok UTF-8-ra: BOM (UTF-8, UTF-16), különben UTF-8 (egy-egy sérült bájt helyén U+FFFD), különben
  * egybájtos: alapból Windows-1252; ha csak magyar ékezetes betűk vannak benne, és köztük az ő / ű helyén álló bájt is,
  * Windows-1250. A kimenet mindig érvényes UTF-8. false: nem szöveg (nulla bájt van benne).
- * (A cue::toUtf8 szabálya ugyanez, a sérült bájtok pótlása nélkül; az ágak összefésülésekor ezt érdemes megtartani.)
+ * A CUE olvasója (cue::toUtf8) is ezt hívja.
  */
 bool toUtf8(const std::string& raw, std::string& out);
 

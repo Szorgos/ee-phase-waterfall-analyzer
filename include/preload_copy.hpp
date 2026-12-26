@@ -30,6 +30,7 @@ enum class Skip : uint8_t {
     ReadError,    // az eredeti fájl nem (vagy nem végig) olvasható
     WriteError,   // a másolat nem írható vagy nem nyitható meg
     Sacd,         // SACD ISO sávja
+    Cue,          // egy fájlba mentett lemez száma (CUE)
     Live          // élő vagy hálózati folyam
 };
 const char* skipName(Skip s) noexcept;

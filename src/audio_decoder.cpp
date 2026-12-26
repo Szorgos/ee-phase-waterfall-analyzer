@@ -4,6 +4,7 @@
  *        PICTURE) feldolgozása. A könyvtárak megvalósítását a src/decoders_impl.c fordítja.
  */
 #include "audio_decoder.hpp"
+#include "cue_sheet.hpp"
 #include "dsd.hpp"
 #include "lyrics.hpp"
 #include "sacd_iso.hpp"
@@ -1670,6 +1671,11 @@ private:
             text.resize(static_cast<size_t>(std::max(0, WavpackGetTagItem(wpc_, k, text.data(), len + 1))));
             detail::applyLyrics(k, text, tags_);
         }
+        // Ágyazott CUE: a rögzített pufferbe nem fér bele
+        if (const int n = WavpackGetTagItem(wpc_, "Cuesheet", nullptr, 0); n > 0 && static_cast<size_t>(n) <= cue::kMaxBytes) {
+            std::vector<char> c(static_cast<size_t>(n) + 1);
+            if (WavpackGetTagItem(wpc_, "Cuesheet", c.data(), n + 1) == n) tags_.cueSheet.assign(c.data(), static_cast<size_t>(n));
+        }
         for (const char* k : { "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK" }) {
             s.clear();
             getStr(k, s);
@@ -2186,6 +2192,7 @@ void applyVorbisComment(const char* c, size_t len, TrackTags& t) {
     else if (is("DISCNUMBER") && t.disc == 0) t.disc = leadingNumber(value);
     else if ((is("DATE") || is("YEAR")) && t.year == 0) t.year = leadingNumber(value);
     else if (is("GENRE") && t.genre.empty()) t.genre = normalizeGenre(value);
+    else if (is("CUESHEET") && t.cueSheet.empty()) { if (value.size() <= cue::kMaxBytes) t.cueSheet = value; }
     else if (applyReplayGain(std::string(c, keyLen), value, t)) {}
     else if (applyLyrics(std::string(c, keyLen), value, t)) {}
     else if (is("METADATA_BLOCK_PICTURE")) {
@@ -2400,6 +2407,7 @@ bool isSupportedFile(const std::string& path) {
 
 std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error, bool probe) {
     auto fail = [&](const char* why) -> std::unique_ptr<AudioDecoder> { if (error) *error = why; return nullptr; };
+    if (cue::isTrackPath(path)) return cue::openTrack(path, error, probe);   // egy fájlba mentett lemez egyik száma
     std::string isoPath;
     uint32_t trackNo = 0;
     if (splitVirtualPath(path, isoPath, trackNo, true)) {
@@ -2452,6 +2460,7 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
 namespace ee_analyzer::dsd {
 
 std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error) {
+    if (ee_analyzer::cue::isTrackPath(path)) return ee_analyzer::cue::openRawTrack(path, error);
     std::string isoPath;
     uint32_t trackNo = 0;
     if (ee_analyzer::player::splitVirtualPath(path, isoPath, trackNo, true)) {

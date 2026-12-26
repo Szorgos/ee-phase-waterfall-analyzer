@@ -11,6 +11,8 @@
  * - Album: azonos albumelőadó (ennek hiányában előadó) és albumcím; album címke nélkül a mappa.
  * - Borító: a fájlba ágyazott kép (az előlap elsőbbséget kap), különben a mappa képe (cover / folder / front /
  *   album / albumart .jpg / .jpeg / .png).
+ * - Egy fájlba mentett lemez (külső .cue vagy ágyazott CUESHEET, cue_sheet.hpp): az albumokban, az okos listákban és a
+ *   számlálókban a számai látszanak; a nagy fájl maga (Track::whole) csak a Mappák nézetben, ott egyben indítható.
  * Az útvonalak UTF-8 szövegek (Windowson is).
  */
 #include <atomic>
@@ -37,6 +39,9 @@ struct Track {
     double duration = 0.0;               // 0: ismeretlen
     uint32_t rate = 0, channels = 0;
     bool embeddedArt = false;
+    std::string audioPath;               // CUE-s lemez számánál a hangfájl (a path virtuális); különben üres
+    bool whole = false;                  // a nagy fájl, amelynek a számai külön is az indexben vannak
+    int8_t sheet = -1;                   // van-e a fájlban CUESHEET címke: 1 igen, 0 nem, -1 még nem néztük (régi gyorsítótár)
 };
 
 struct Album {
@@ -70,8 +75,11 @@ struct Index {
     std::vector<size_t> roots;
     std::unordered_map<std::string, size_t> trackById, albumById, folderById;
     std::vector<RootError> errors;       // sikertelen gyökérmappák (jogosultság, hiányzó mappa, I/O hiba)
+    size_t wholeFiles = 0;               // a számokra bontott nagy fájlok (Track::whole) száma: a számlálókból kimaradnak
     size_t skipped = 0;                  // jogosultsági / olvasási / dekódolási hiba miatt kihagyott elemek
 };
+
+struct CueEntry;   // egy beolvasott CUE a fájl méretével és idejével (music_library.cpp)
 
 class MusicLibrary {
 public:
@@ -146,6 +154,9 @@ private:
     std::atomic<size_t> scanned_{0};
     std::atomic<uint64_t> rev_{0};
     std::string lastErrorLogSig_;
+    /** A már beolvasott CUE-k és CUESHEET címkék (útvonal szerint; csak a bejáró szál használja): az időszakos
+     *  újrabejárás a változatlan fájlokat nem olvassa újra. */
+    std::unordered_map<std::string, std::shared_ptr<const CueEntry>> cueCache_;
     std::mutex cvMutex_;
     std::condition_variable cv_;
     std::function<std::string()> loadCache_;

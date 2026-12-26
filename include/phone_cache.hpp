@@ -13,6 +13,9 @@
 #include <iostream>
 #include <chrono>
 
+#include "audio_decoder.hpp"
+#include "cue_sheet.hpp"
+
 namespace ee_analyzer::player {
 
 namespace fs = std::filesystem;
@@ -286,7 +289,11 @@ private:
         auto it = aliases_.find(phoneId);
         if (it != aliases_.end()) {
             std::error_code ec;
-            if (fs::exists(fromUtf8Path(it->second), ec)) {
+            // Virtuális útvonalnál (CUE vagy SACD ISO egy száma: "<fájl>#<N>") a valódi fájl létezése számít
+            std::string real = it->second;
+            uint32_t n = 0;
+            if (!cue::splitPath(it->second, real, n)) splitVirtualPath(it->second, real, n, false);
+            if (fs::exists(fromUtf8Path(real), ec)) {
                 outPath = it->second;
                 return true;
             }

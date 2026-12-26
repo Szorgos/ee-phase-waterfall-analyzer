@@ -74,6 +74,7 @@ std::string repairUtf8(const std::string& s, size_t& multi, size_t& bad) {
     }
     return out;
 }
+
 std::string fromUtf16(const std::string& raw, bool bigEndian) {
     std::string out;
     auto unit = [&](size_t i) -> uint32_t {

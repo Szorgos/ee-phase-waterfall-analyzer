@@ -143,8 +143,14 @@ inline std::vector<player::QueueItem> queueSource(const Index& idx, const std::s
         if (auto it = idx.albumById.find(id); it != idx.albumById.end())
             for (size_t t : idx.albums[it->second].tracks) add(t);
     } else if (source == "folder") {
+        // CUE-s lemez: a számai szólnak; ha a felhasználó a nagy fájlt indítja, a számai helyett az, egyben
+        std::string whole;
+        if (auto s = idx.trackById.find(startId); s != idx.trackById.end() && idx.tracks[s->second].whole) whole = idx.tracks[s->second].path;
         if (auto it = idx.folderById.find(id); it != idx.folderById.end())
-            for (size_t t : idx.folders[it->second].tracks) add(t);
+            for (size_t t : idx.folders[it->second].tracks) {
+                const Track& tr = idx.tracks[t];
+                if (tr.whole ? tr.path == whole : whole.empty() || tr.audioPath != whole) add(t);
+            }
     } else if (source == "tracks") {
         for (const auto& tid : ids)
             if (auto it = idx.trackById.find(tid); it != idx.trackById.end()) add(it->second);
