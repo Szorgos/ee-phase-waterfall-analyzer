@@ -434,7 +434,7 @@ export interface EngineStatusMessage {
 export interface PreloadStatus {
   /** `off`: kikapcsolva vagy nem szól szám; `copied`: a másolatból szól; `skipped`: az eredetiről. A `loading` fenntartva. */
   state?: string;
-  /** `skipped` oka: direct, late, too_big, no_space, read_error, write_error, sacd, live */
+  /** `skipped` oka: direct, late, too_big, no_space, read_error, write_error, sacd, cue, live */
   reason?: string;
   pct?: number;
   /** A hallott fájl mérete (2^20 bájt); 0: nem ismert */

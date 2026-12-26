@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -29,6 +30,7 @@
 #endif
 
 #include "audio_decoder.hpp"
+#include "cue_sheet.hpp"
 #include "media_session.hpp"
 #include "mini_json.hpp"
 #include "sacd_iso.hpp"
@@ -36,6 +38,13 @@
 namespace fs = std::filesystem;
 
 namespace ee_analyzer::library {
+
+struct CueEntry {
+    uint64_t size = 0;
+    int64_t mtime = 0;    // külső CUE-nál a fájlrendszer teljes felbontásával, címkénél a hangfájl ideje (Track::mtime)
+    bool ok = false;      // false: hibás CUE, illetve nincs CUESHEET címke
+    cue::Sheet sheet;
+};
 
 namespace {
 
@@ -266,6 +275,53 @@ int64_t fileTime(const fs::path& p) {
     const auto sys = std::chrono::system_clock::now() +
                      std::chrono::duration_cast<std::chrono::system_clock::duration>(ft - fs::file_time_type::clock::now());
     return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+}
+
+/** Lemezszám a névből ("CD1", "Disc 2", "Album - cd 03"): a cd / disc / disk szó utáni 1–2 jegyű szám; 0: nincs. */
+int discFromName(const std::string& name) {
+    const std::string s = lower(name);
+    for (const char* w : { "cd", "disc", "disk" }) {
+        const size_t len = std::string(w).size();
+        for (size_t p = s.find(w); p != std::string::npos; p = s.find(w, p + 1)) {
+            if (p > 0 && std::isalnum(static_cast<unsigned char>(s[p - 1]))) continue;
+            size_t i = p + len;
+            while (i < s.size() && (s[i] == ' ' || s[i] == '_' || s[i] == '-' || s[i] == '.')) ++i;
+            size_t e = i;
+            while (e < s.size() && std::isdigit(static_cast<unsigned char>(s[e]))) ++e;
+            if (e > i && e - i <= 2 && (e == s.size() || !std::isalnum(static_cast<unsigned char>(s[e])))) return std::atoi(s.substr(i, e - i).c_str());
+        }
+    }
+    return 0;
+}
+
+/** A nagy fájl (w) számai a CUE szerint; base: a virtuális útvonalak alapja (a .cue vagy maga a hangfájl). */
+std::vector<Track> cueTracks(const Track& w, const std::string& base, const cue::Sheet& s, const std::vector<cue::Piece>& list) {
+    std::vector<Track> out;
+    const fs::path bp = fromUtf8(base);
+    const std::string stem = utf8(fromUtf8(w.path).stem());
+    int disc = s.disc ? s.disc : w.disc;
+    if (!disc) disc = discFromName(utf8(bp.stem()));
+    if (!disc) disc = discFromName(utf8(bp.parent_path().filename()));
+    for (const auto& p : list) {
+        Track t = w;   // méret, idő, mintavétel, csatornák, borító, mappa: a hangfájlé
+        t.path = base + "#" + std::to_string(p.n);
+        t.id = idOf('t', t.path);
+        t.audioPath = w.path;
+        t.whole = false;
+        t.title = p.title.empty() ? stem + " " + std::to_string(p.number) : p.title;
+        t.artist = !p.performer.empty() ? p.performer : !s.performer.empty() ? s.performer : w.artist;
+        if (!s.performer.empty()) t.albumArtist = s.performer;
+        t.album = !s.title.empty() ? s.title : !w.album.empty() ? w.album : utf8(bp.stem());
+        if (!s.genre.empty()) t.genre = s.genre;
+        if (s.year) t.year = s.year;
+        t.disc = disc;
+        t.track = p.number;
+        const double start = static_cast<double>(p.start) / cue::kFramesPerSecond;
+        const double end = p.end == cue::kToEnd ? w.duration : static_cast<double>(p.end) / cue::kFramesPerSecond;
+        t.duration = std::max(0.0, (w.duration > 0.0 ? std::min(end, w.duration) : end) - start);
+        out.push_back(std::move(t));
+    }
+    return out;
 }
 
 std::string trackJson(const Track& t) {
@@ -533,12 +589,103 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             std::lock_guard<std::mutex> lk(m_);
             if (index_) {
                 for (const auto& t : index_->tracks) {
-                    if (t.size > 0 && t.mtime > 0) {
+                    if (t.size > 0 && t.mtime > 0 && t.audioPath.empty()) {   // a CUE-számok a nagy fájlból újra előállnak
                         cachedByPath[realFilePath(t.path)].push_back(&t);
                     }
                 }
             }
         }
+
+        // A CUE-k: melyik hangfájlt melyik CUE bontja számokra. A bontás a teljes bejárás után történik: egy CUE almappában
+        // lévő fájlra is mutathat, és az almappa (ha az is megadott gyökér) a szülője előtt is sorra kerülhet. A beolvasott
+        // CUE-k a következő bejárásra is megmaradnak.
+        struct Claim {
+            std::string cuePath;
+            std::shared_ptr<const CueEntry> entry;
+            std::vector<cue::Piece> pieces;
+            cue::Match match = cue::Match::None;
+        };
+        std::unordered_map<std::string, std::vector<Claim>> claims;
+        std::unordered_map<std::string, std::shared_ptr<const CueEntry>> cuesSeen;
+        const auto cueEntry = [&](const std::string& path, uint64_t size, int64_t mtime, auto&& load) {
+            auto it = cueCache_.find(path);
+            std::shared_ptr<const CueEntry> e = it != cueCache_.end() ? it->second : nullptr;
+            if (!e || e->size != size || e->mtime != mtime) {
+                auto n = std::make_shared<CueEntry>();
+                n->size = size;
+                n->mtime = mtime;
+                n->ok = load(n->sheet);
+                e = std::move(n);
+            }
+            cuesSeen[path] = e;
+            return e;
+        };
+        const auto claimFiles = [&](const fs::path& cueFile, cue::DirCache& listed) {
+            const std::string path = utf8(cueFile);
+            std::error_code ec;
+            const uint64_t size = fs::file_size(cueFile, ec);
+            if (ec) return;
+            const auto when = fs::last_write_time(cueFile, ec);
+            if (ec) return;
+            const auto e = cueEntry(path, size, static_cast<int64_t>(when.time_since_epoch().count()), [&](cue::Sheet& s) { return cue::readSheet(path, s); });
+            if (!e->ok) return;
+            for (size_t f = 0; f < e->sheet.files.size(); ++f) {
+                Claim c{ path, e, cue::pieces(e->sheet, f), cue::Match::None };
+                if (c.pieces.empty()) continue;   // számonként külön fájl, vagy hibás időpontok
+                const std::string audio = cue::findAudio(path, e->sheet.files[f], e->sheet.files.size() == 1, c.match, &listed);
+                if (!audio.empty()) claims[audio].push_back(std::move(c));
+            }
+        };
+        // A nagy fájl számai: külső CUE, ennek híján a CUESHEET címke szerint; üres: a fájl rendes szám marad (hibánál is)
+        const auto partsOf = [&](const Track& w) {
+            std::vector<Track> parts;
+            const uint64_t total = static_cast<uint64_t>(std::llround(w.duration * w.rate));
+            if (auto it = claims.find(w.path); it != claims.end()) {
+                std::stable_sort(it->second.begin(), it->second.end(), [](const Claim& a, const Claim& b) { return a.match < b.match; });
+                for (const Claim& c : it->second) {
+                    // a mappa egyetlen fájlja csak ismert hossznál fogadható el: a név nem utal rá
+                    if (!cue::fits(c.pieces, w.rate, total) || (c.match == cue::Match::OnlyFile && total == 0)) continue;
+                    return cueTracks(w, c.cuePath, c.entry->sheet, c.pieces);
+                }
+            }
+            if (w.sheet == 1 && cue::mayEmbedSheet(w.path)) {
+                const auto e = cueEntry(w.path, w.size, w.mtime, [&](cue::Sheet& s) {
+                    auto d = player::openDecoder(w.path, nullptr, true);
+                    return d && cue::parse(d->tags().cueSheet, s) && s.files.size() == 1;
+                });
+                if (e->ok) {
+                    const auto list = cue::pieces(e->sheet, 0);
+                    if (cue::fits(list, w.rate, total)) parts = cueTracks(w, w.path, e->sheet, list);
+                }
+            }
+            return parts;
+        };
+        // A számok beillesztése a nagy fájl mögé (az csak a Mappák nézetben látszik egyben), a mappák listája és számlálója
+        const auto expandCues = [&] {
+            std::vector<Track> flat = std::move(idx->tracks);
+            idx->tracks.clear();
+            std::vector<std::pair<size_t, size_t>> placed;   // a régi index helye és a tételek száma
+            placed.reserve(flat.size());
+            for (size_t i = 0; i < flat.size(); ++i) {
+                Track& w = flat[i];
+                std::vector<Track> parts;
+                if (!cancel_.load()) parts = partsOf(w);
+                if (idx->tracks.size() + parts.size() + (flat.size() - i) > kMaxTracks) parts.clear();   // a bontás nem szoríthat ki más fájlt
+                w.whole = !parts.empty();
+                placed.emplace_back(idx->tracks.size(), 1 + parts.size());
+                idx->tracks.push_back(std::move(w));
+                for (auto& t : parts) idx->tracks.push_back(std::move(t));
+            }
+            for (Folder& f : idx->folders) {
+                std::vector<size_t> list;
+                for (size_t i : f.tracks)
+                    for (size_t k = 0; k < placed[i].second; ++k) list.push_back(placed[i].first + k);
+                f.tracks = std::move(list);
+                f.totalTracks = static_cast<size_t>(std::count_if(f.tracks.begin(), f.tracks.end(), [&](size_t i) { return !idx->tracks[i].whole; }));
+            }
+            for (size_t i = idx->folders.size(); i-- > 0;)   // az almappa indexe mindig nagyobb a szülőjénél
+                for (size_t c : idx->folders[i].folders) idx->folders[i].totalTracks += idx->folders[c].totalTracks;
+        };
 
         // mappa bejárása (mélységi), a mappák és számok indexbe vétele; visszaadja a mappa indexét (vagy SIZE_MAX)
         std::function<size_t(const fs::path&, const std::string&, int, bool, const std::string&)> walk =
@@ -576,7 +723,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             const size_t self = idx->folders.size();
             idx->folders.push_back(f);
 
-            std::vector<fs::path> dirs, files;
+            std::vector<fs::path> dirs, files, cues;
             fs::directory_iterator end;
             while (!openEc && it != end) {
                 if (cancel_.load()) break;
@@ -594,6 +741,8 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
                         dirs.push_back(entryPath);
                     } else if (fs::is_regular_file(st) && player::isSupportedFile(name)) {
                         files.push_back(entryPath);
+                    } else if (fs::is_regular_file(st) && cue::isCueFileName(name)) {
+                        cues.push_back(entryPath);
                     }
                 }
                 std::error_code incEc;
@@ -606,6 +755,12 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
 
             std::sort(dirs.begin(), dirs.end(), [](const fs::path& a, const fs::path& b) { return naturalLess(utf8(a.filename()), utf8(b.filename())); });
             std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) { return naturalLess(utf8(a.filename()), utf8(b.filename())); });
+            std::sort(cues.begin(), cues.end());
+            cue::DirCache listed;
+            for (const auto& c : cues) {
+                if (cancel_.load()) break;
+                claimFiles(c, listed);
+            }
             for (const auto& p : files) {
                 if (cancel_.load() || idx->tracks.size() >= kMaxTracks) break;
                 const std::string path = utf8(p);
@@ -617,7 +772,8 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
                     if (cit != cachedByPath.end() && !cit->second.empty()) {
                         bool allMatch = true;
                         for (const Track* ct : cit->second) {
-                            if (ct->size != sz || ct->mtime != mt) {
+                            // a régi gyorsítótárból hiányzik, hogy van-e a fájlban CUESHEET címke: egyszer újra megnézzük
+                            if (ct->size != sz || ct->mtime != mt || (ct->sheet < 0 && cue::mayEmbedSheet(path))) {
                                 allMatch = false;
                                 break;
                             }
@@ -703,7 +859,11 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
                 t.channels = dec->channels();
                 t.duration = t.rate && dec->totalFrames() ? static_cast<double>(dec->totalFrames()) / t.rate : 0.0;
                 t.embeddedArt = !tg.art.empty();
+                t.sheet = !tg.cueSheet.empty() && cue::mayEmbedSheet(path) ? 1 : 0;
                 t.folderId = idx->folders[self].id;
+                if (t.sheet == 1) {   // a címke most a kezünkben van: a fájlt nem kell miatta újra megnyitni
+                    cueEntry(path, sz, mt, [&](cue::Sheet& s) { return cue::parse(tg.cueSheet, s) && s.files.size() == 1; });
+                }
                 idx->folders[self].tracks.push_back(idx->tracks.size());
                 idx->tracks.push_back(std::move(t));
             }
@@ -753,6 +913,8 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             }
         }
 
+        expandCues();
+
         // üres részfák nem látszanak (a gyökér igen, hogy a felhasználó lássa a beállított mappát)
         for (auto& f : idx->folders) {
             std::vector<size_t> keep;
@@ -761,6 +923,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             f.folders = std::move(keep);
         }
 
+        if (!cancel_.load()) cueCache_ = std::move(cuesSeen);
         buildAlbumsAndMaps(*idx);
     } catch (const std::exception& ex) {
         std::cerr << "[Zenetár] Váratlan kivétel a bejárás közben: " << ex.what() << "\n";
@@ -779,6 +942,10 @@ static void buildAlbumsAndMaps(Index& idx) {
     for (size_t i = 0; i < idx.folders.size(); ++i) folderIdx.emplace(idx.folders[i].id, i);
     for (size_t i = 0; i < idx.tracks.size(); ++i) {
         Track& t = idx.tracks[i];
+        if (t.whole) {   // a számai vannak az albumban
+            ++idx.wholeFiles;
+            continue;
+        }
         const Folder& fo = idx.folders[folderIdx[t.folderId]];
         std::string key, title;
         if (!t.album.empty()) {
@@ -873,7 +1040,7 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
     };
 
     for (const auto& t : tracks) {
-        fs::path p = fromUtf8(realFilePath(t.path));
+        fs::path p = fromUtf8(t.audioPath.empty() ? realFilePath(t.path) : t.audioPath);
         fs::path dir = p.parent_path();
         if (!dir.empty()) ensureFolder(dir, 0);
     }
@@ -890,7 +1057,8 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
 
     idx->tracks = std::move(tracks);
     for (size_t i = 0; i < idx->tracks.size(); ++i) {
-        fs::path p = fromUtf8(realFilePath(idx->tracks[i].path));
+        const Track& ti = idx->tracks[i];
+        fs::path p = fromUtf8(ti.audioPath.empty() ? realFilePath(ti.path) : ti.audioPath);
         fs::path dir = p.parent_path();
         auto it = folderByPath.find(utf8(dir));
         if (it != folderByPath.end()) {
@@ -903,7 +1071,7 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
         if (!f.tracks.empty()) {
             f.coverFile = coverIn(fromUtf8(f.path));
         }
-        f.totalTracks = f.tracks.size();
+        f.totalTracks = static_cast<size_t>(std::count_if(f.tracks.begin(), f.tracks.end(), [&](size_t i) { return !idx->tracks[i].whole; }));
     }
     for (size_t i = idx->folders.size(); i > 0; --i) {
         const size_t fi = i - 1;
@@ -944,7 +1112,10 @@ std::string serializeCache(const Index& idx, const std::vector<std::string>& roo
              ",\"duration\":" + std::to_string(t.duration) +
              ",\"rate\":" + std::to_string(t.rate) +
              ",\"channels\":" + std::to_string(t.channels) +
-             ",\"art\":" + (t.embeddedArt ? "true" : "false") + "}";
+             ",\"art\":" + (t.embeddedArt ? "true" : "false") +
+             (t.sheet >= 0 ? std::string(",\"sheet\":") + (t.sheet ? "true" : "false") : std::string()) +
+             (t.whole ? ",\"whole\":true" : "") +
+             (t.audioPath.empty() ? std::string() : ",\"audio\":" + q(t.audioPath)) + "}";
     }
     s += "]}";
     return s;
@@ -1006,8 +1177,11 @@ std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std:
         t.rate = static_cast<uint32_t>(n("rate", 0.0));
         t.channels = static_cast<uint32_t>(n("channels", 0.0));
         t.embeddedArt = b("art");
+        if (tv.get("sheet")) t.sheet = b("sheet") ? 1 : 0;
+        t.whole = b("whole");
+        t.audioPath = s("audio");
 
-        const std::string rp = realFilePath(t.path);
+        const std::string rp = t.audioPath.empty() ? realFilePath(t.path) : t.audioPath;
         size_t slash = rp.find_last_of("/\\");
         t.file = (slash == std::string::npos) ? rp : rp.substr(slash + 1);
         tracks.push_back(std::move(t));
@@ -1023,7 +1197,7 @@ std::string MusicLibrary::infoJson(bool includeRoots) const {
     const auto idx = snapshot();
     std::string s = "{\"type\":\"library\",\"rev\":" + std::to_string(rev_.load()) + ",\"scanning\":";
     s += scanning_.load() ? "true" : "false";
-    s += ",\"scanned\":" + std::to_string(scanned_.load()) + ",\"tracks\":" + std::to_string(idx->tracks.size()) +
+    s += ",\"scanned\":" + std::to_string(scanned_.load()) + ",\"tracks\":" + std::to_string(idx->tracks.size() - idx->wholeFiles) +
          ",\"albums\":" + std::to_string(idx->albums.size()) + ",\"folders\":" + std::to_string(idx->folders.size()) +
          ",\"cached\":" + (cached_.load() ? "true" : "false") +
          ",\"skipped\":" + std::to_string(idx->skipped) +
@@ -1047,7 +1221,7 @@ std::string MusicLibrary::statusJson() const {
     return "{\"rev\":" + std::to_string(rev_.load()) +
            ",\"scanning\":" + (scanning_.load() ? "true" : "false") +
            ",\"scanned\":" + std::to_string(scanned_.load()) +
-           ",\"tracks\":" + std::to_string(idx->tracks.size()) +
+           ",\"tracks\":" + std::to_string(idx->tracks.size() - idx->wholeFiles) +
            ",\"albums\":" + std::to_string(idx->albums.size()) +
            ",\"errorCount\":" + std::to_string(idx->errors.size()) +
            ",\"skipped\":" + std::to_string(idx->skipped) + "}";
@@ -1127,6 +1301,11 @@ bool MusicLibrary::trackPath(const std::string& id, std::string& path) const {
         if (!player::splitVirtualPath(cand, existingIso, existingTrk, true)) return false;
         realPath = existingIso;
     }
+    // CUE-s lemez száma: a CUE és a hangfájl is a megadott mappákon belül legyen
+    if (const Track& tr = idx->tracks[it->second]; !tr.audioPath.empty()) {
+        uint32_t n = 0;
+        if (!cue::splitPath(cand, realPath, n) || !isPathWithinRoots(tr.audioPath, curRoots)) return false;
+    }
     if (!isPathWithinRoots(realPath, curRoots)) return false;
     path = cand;
     return true;
@@ -1186,7 +1365,7 @@ bool MusicLibrary::matchLocalTrack(const std::string& title, const std::string& 
     if (tNorm.empty()) return false;
 
     for (const auto& tr : snap->tracks) {
-        if (normalize(tr.title) == tNorm) {
+        if (!tr.whole && normalize(tr.title) == tNorm) {
             if (!aNorm.empty() && !tr.artist.empty()) {
                 if (normalize(tr.artist) != aNorm) continue;
             }

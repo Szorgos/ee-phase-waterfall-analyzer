@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "cue_sheet.hpp"
 #include "music_library.hpp"
 #include "load_meter.hpp"
 #include "watchdog.hpp"
@@ -26,7 +27,7 @@ constexpr int kMaxSkip = 16;            // a sorban egymás után legfeljebb enn
 std::string fileStem(const std::string& path) {
     std::string virtIso;
     uint32_t trkNo = 0;
-    const std::string& base = splitVirtualPath(path, virtIso, trkNo, false) ? virtIso : path;
+    const std::string& base = splitVirtualPath(path, virtIso, trkNo, false) || cue::splitPath(path, virtIso, trkNo) ? virtIso : path;
     const size_t slash = base.find_last_of("/\\");
     std::string s = slash == std::string::npos ? base : base.substr(slash + 1);
     const size_t dot = s.find_last_of('.');
@@ -143,7 +144,8 @@ std::string FilePlayer::preloadTarget(uint64_t afterToken) {
     std::string path, iso;
     uint32_t trk = 0;
     if (!preProvider_ || !preProvider_(afterToken, path)) return {};
-    return splitVirtualPath(path, iso, trk, true) ? std::string() : path;   // több GB-os SACD ISO-t nem másolunk
+    // több GB-os SACD ISO-t nem másolunk; a CUE-s lemez következő száma ugyanabban a fájlban van, mint a mostani
+    return splitVirtualPath(path, iso, trk, true) || cue::isTrackPath(path) ? std::string() : path;
 }
 
 bool FilePlayer::preloadAborted(const std::string& path, uint64_t& seen) {
@@ -262,7 +264,10 @@ float FilePlayer::gainFor(const TrackTags& t) const {
     if (mode == 0) return 1.0f;
     float g = mode == 2 && !std::isnan(t.rgAlbumGain) ? t.rgAlbumGain : t.rgTrackGain;
     float peak = mode == 2 && !std::isnan(t.rgAlbumGain) ? t.rgAlbumPeak : t.rgTrackPeak;
-    if (std::isnan(g)) g = mode == 1 && !std::isnan(t.rgAlbumGain) ? t.rgAlbumGain : NAN;
+    if (std::isnan(g) && mode == 1 && !std::isnan(t.rgAlbumGain)) {   // a számé helyett az albumé: a csúcsával együtt
+        g = t.rgAlbumGain;
+        if (std::isnan(peak)) peak = t.rgAlbumPeak;
+    }
     if (std::isnan(g)) return 1.0f;   // címke nélkül a szám érintetlen
     float lin = std::pow(10.0f, (g + rgPreampDb_.load()) / 20.0f);
     if (rgPreventClip_.load() && !std::isnan(peak) && peak > 0.0f) lin = std::min(lin, 1.0f / peak);
@@ -305,7 +310,8 @@ bool FilePlayer::audibleIsPlainFile() const {
         const Segment* a = state_.load() != State::Idle ? audibleLocked() : nullptr;
         std::string iso;
         uint32_t trk = 0;
-        plainFileSeen_.store(a && !a->path.empty() && a->total > 0 && !splitVirtualPath(a->path, iso, trk, true),
+        plainFileSeen_.store(a && !a->path.empty() && a->total > 0 && !splitVirtualPath(a->path, iso, trk, true) &&
+                                 !cue::isTrackPath(a->path),
                              std::memory_order_relaxed);
     }
     return plainFileSeen_.load(std::memory_order_relaxed);
@@ -330,7 +336,7 @@ bool FilePlayer::reopenAudible(bool dsdOnly, bool keepLeadOnRateChange) {
         prevState = state_.load();
         prevRate = rate_;
         const Segment* a = audibleLocked();
-        if (prevState != State::Idle && a && (!dsdOnly || isDsdFilePath(a->path))) {
+        if (prevState != State::Idle && a && (!dsdOnly || isDsdFilePath(a->path) || (a->dec && a->dec->dsdSampleRate() > 0))) {
             reopenPath = a->path;
             reopenToken = a->token;
             const uint64_t t = audibleFrame();
@@ -359,11 +365,13 @@ bool FilePlayer::reopenAudible(bool dsdOnly, bool keepLeadOnRateChange) {
 
 std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& path, std::string* error, uint64_t token,
                                                              bool bypassUpsample, bool fromQueue,
-                                                             std::shared_ptr<preload::TempCopy> temp) {
+                                                             std::shared_ptr<preload::TempCopy> temp,
+                                                             AudioDecoder* previous) {
     std::string virtIso;
     uint32_t virtTrk = 0;
-    const bool isVirtual = splitVirtualPath(path, virtIso, virtTrk, true);
-    preload::Skip skip = isVirtual ? preload::Skip::Sacd : preload::Skip::Direct;
+    const bool isCue = cue::isTrackPath(path);
+    const bool isVirtual = isCue || splitVirtualPath(path, virtIso, virtTrk, true);
+    preload::Skip skip = isCue ? preload::Skip::Cue : isVirtual ? preload::Skip::Sacd : preload::Skip::Direct;
     uint64_t bytes = 0;
     if (!preload_.load() || isVirtual) {
         temp.reset();
@@ -378,7 +386,8 @@ std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& 
         }
     }
     std::string actualPath = temp ? temp->path() : path;
-    auto dec = openDecoder(actualPath, error);
+    auto dec = isCue && previous ? previous->openNext(path) : nullptr;   // a lemez következő száma: újranyitás nélkül
+    if (!dec) dec = openDecoder(actualPath, error);
     if (!dec && temp) {   // a másolat elveszett vagy sérült: az eredeti szól
         temp.reset();
         skip = preload::Skip::WriteError;
@@ -400,7 +409,7 @@ std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& 
     else if (library::folderCover(path, s->coverMime, s->cover)) s->artId = media::hashId(s->cover);   // a mappa képe
     s->token = token;
     s->bypassUpsample = bypassUpsample;
-    if (dsdDop_.load() && isDsdFilePath(path)) {
+    if (dsdDop_.load() && (isDsdFilePath(path) || (isCue && dec->dsdSampleRate() > 0))) {
         std::string rawErr;
         auto raw = dsd::openDsdRawFile(actualPath, &rawErr);
         if (raw) {
@@ -1092,7 +1101,8 @@ bool FilePlayer::appendNextLocked() {
         std::string path;
         uint64_t token = 0;
         if (!next_(after, path, token)) return false;
-        auto seg = makeSegment(path, nullptr, token, /*bypassUpsample=*/false, /*fromQueue=*/true, copyInUseLocked(path));
+        auto seg = makeSegment(path, nullptr, token, /*bypassUpsample=*/false, /*fromQueue=*/true, copyInUseLocked(path),
+                               segs_.back().dec.get());
         if (!seg) { after = token; continue; }
         const bool nextDop = seg->dopRaw != nullptr;
         const uint32_t nextSrcRate = nextDop ? seg->dopRate : seg->dec->sampleRate();

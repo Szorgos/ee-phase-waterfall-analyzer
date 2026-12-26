@@ -62,6 +62,10 @@ public:
     virtual void dropPrefetched() = 0;
     /** Az imént megnyitott tétel előtt ezt a sor átugrotta (error: az open() hibája; üres: a fájl nem található). */
     virtual void skipped(const QueueItem& item, const std::string& error) { (void)item; (void)error; }
+    /** Egyetlen próbált tétel sem nyílt meg, semmi nem indult (item, error: az első tétel és az oka; count: hány). */
+    virtual void nothingOpened(const QueueItem& item, const std::string& error, size_t count) {
+        (void)item; (void)error; (void)count;
+    }
 };
 
 class PlayQueue {

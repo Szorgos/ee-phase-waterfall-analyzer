@@ -695,6 +695,17 @@ static void testRetryAndSkip(const Iface& ifc) {
     tj = svc.targetJson();
     CHECK(skippedNum(tj, "seq") == 9 && skippedNum(tj, "count") == 1, "skipped: a második indítás egy tétele (%s)", tj.c_str());
 
+    // 7. egy fájlba mentett lemez (CUE) számai: saját okkal maradnak ki, akkor is, ha semmi nem indítható
+    rig.paths["c1"] = (dir / "l.cue").string() + "#1";
+    rig.paths["c2"] = (dir / "l.flac").string() + "#2";
+    CHECK(rig.queue.play(rig.items({ "c1", "a" }), 0), "a CUE-szám után az a szól");
+    tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 10 && skippedNum(tj, "count") == 1 && contains(tj, "\"reason\":\"cue\"") && contains(tj, "\"title\":\"Szám c1\""),
+          "skipped: cue (%s)", tj.c_str());
+    CHECK(!rig.queue.play(rig.items({ "c1", "c2" }), 0), "csupa CUE-szám: nem indul semmi");
+    tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 11 && skippedNum(tj, "count") == 2 && contains(tj, "\"reason\":\"cue\""), "az ok ekkor is látszik (%s)", tj.c_str());
+
     CHECK(svc.select("", "", false) && skippedNum(svc.targetJson(), "seq") == -1, "ezen a gépen nincs \"skipped\" mező");
     server.stop();
     decoy.stop();

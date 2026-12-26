@@ -288,8 +288,8 @@ public:
      */
     bool reopenForSettings();
     /**
-     * A hallott szám tekerhető fájl-e (nem élő folyam, és nem SACD ISO sávja): a „Következő szám átmásolása előre”
-     * csak ilyen fájloknál segít.
+     * A hallott szám tekerhető fájl-e (nem élő folyam, nem SACD ISO sávja és nem CUE-s lemez száma): a „Következő szám
+     * átmásolása előre” csak ilyen fájloknál segít.
      * Nem várakozik: ha a lejátszó zárja épp foglalt (megnyitás, dekódolás), a legutóbb látott értéket adja. A
      * túlterhelés-figyelő másodpercenként hívja.
      */
@@ -438,9 +438,12 @@ private:
     /**
      * fromQueue: a sor léptette ide a lejátszót (a dekódoló szál, a m_ alatt). have: a szám már meglévő másolata (pl.
      * újranyitáskor). Másolásra soha nem vár: kész másolat híján az eredeti fájlt nyitja meg.
+     * previous (csak a m_ alatt): az idővonal utolsó számának dekódere; ha a path ennek a folytatása ugyanabban a
+     * fájlban (CUE), a szám a már megnyitott dekóderrel megy tovább (AudioDecoder::openNext).
      */
     std::unique_ptr<Segment> makeSegment(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample,
-                                         bool fromQueue, std::shared_ptr<preload::TempCopy> have);
+                                         bool fromQueue, std::shared_ptr<preload::TempCopy> have,
+                                         AudioDecoder* previous = nullptr);
     /** Az idővonalon lévő szám másolata, ha a path épp abból szól (a m_ alatt). */
     std::shared_ptr<preload::TempCopy> copyInUseLocked(const std::string& path) const;
     /** A felhasználói indítás előtti visszahívás futtatása a m_ zár nélkül. */

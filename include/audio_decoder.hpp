@@ -23,6 +23,7 @@ struct TrackTags {
     std::string genre;                    // műfaj (az ID3 számkódja szöveggé alakítva); üres: nincs megadva
     std::string artMime;   // a borító típusa (pl. "image/jpeg"); üres: nincs borító
     std::string art;       // a borító bájtjai
+    std::string cueSheet;  // a fájlba ágyazott CUESHEET címke szövege (FLAC, WavPack); üres: nincs (cue_sheet.hpp)
     // ReplayGain (REPLAYGAIN_* Vorbis / APE / ID3 TXXX, Opusnál R128_* is): dB a -18 LUFS-os referenciához, csúcs
     // lineárisan; NAN: nincs megadva
     float rgTrackGain = NAN, rgTrackPeak = NAN, rgAlbumGain = NAN, rgAlbumPeak = NAN;
@@ -50,6 +51,12 @@ public:
         (void)title; (void)artist; (void)album;
     }
     const TrackTags& tags() const { return tags_; }
+    /**
+     * Ha a path a mostani szám közvetlen folytatása ugyanabban a fájlban (CUE-s lemez következő száma, cue_sheet.hpp),
+     * a folytatás a már megnyitott dekóderrel; különben nullptr. A két dekóder közös állapotot használ: csak ugyanazon
+     * zár alatt hívhatók.
+     */
+    virtual std::unique_ptr<AudioDecoder> openNext(const std::string& path) { (void)path; return nullptr; }
 
 protected:
     TrackTags tags_;
@@ -70,6 +77,7 @@ bool isSupportedFile(const std::string& path);
  * A fájl megnyitása a kiterjesztésnek megfelelő dekóderrel; nullptr: nem nyitható (error: a magyarázat).
  * probe = true: csak a címkék és az adatok kellenek (zenetár): MP3-nál a hosszt csak a Xing / Info fejlécből veszi
  * (különben 0, ismeretlen), a fájlt nem olvassa végig.
+ * A CUE-s lemezek számai (<lemez.cue>#<N>, <lemez.flac>#<N>; cue_sheet.hpp) is így nyílnak meg.
  */
 std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error = nullptr, bool probe = false);
 

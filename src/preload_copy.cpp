@@ -110,6 +110,7 @@ const char* skipName(Skip s) noexcept {
     case Skip::ReadError: return "read_error";
     case Skip::WriteError: return "write_error";
     case Skip::Sacd: return "sacd";
+    case Skip::Cue: return "cue";
     case Skip::Live: return "live";
     default: return "";
     }

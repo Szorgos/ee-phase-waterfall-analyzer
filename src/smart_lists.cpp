@@ -204,7 +204,7 @@ std::vector<player::QueueItem> evaluateSmart(const SmartRules& r, const Index& i
     for (size_t t = 0; t < idx.tracks.size(); ++t) if (!seen[t]) order.push_back(t);
 
     std::vector<size_t> hit;
-    for (size_t t : order) if (matches(idx.tracks[t])) hit.push_back(t);
+    for (size_t t : order) if (!idx.tracks[t].whole && matches(idx.tracks[t])) hit.push_back(t);   // CUE: a számai igen, a nagy fájl nem
 
     if (r.sort == "random") {
         std::mt19937 rng{ std::random_device{}() };

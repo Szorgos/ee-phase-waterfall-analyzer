@@ -9,6 +9,7 @@ const REASON_KEYS = new Map([
   ["read_error", "ao.preloadReadError"],
   ["write_error", "ao.preloadWriteError"],
   ["sacd", "ao.preloadSacd"],
+  ["cue", "ao.preloadCue"],
   ["live", "ao.preloadLive"],
 ]);
 

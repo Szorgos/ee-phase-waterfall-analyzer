@@ -189,7 +189,7 @@ if(NOT WIN32)
     target_link_libraries(aq_faad PUBLIC m)
 endif()
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/play_queue.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/play_queue.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_faad soxr Threads::Threads)
@@ -265,6 +265,14 @@ if(WIN32)
     target_link_libraries(test_player PRIVATE ws2_32 iphlpapi)
 endif()
 target_compile_definitions(test_player PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+
+# 9b1. Tesztalkalmazás: egy fájlba mentett lemez (CUE): értelmezés, zenetár, mintapontos és szünetmentes határok
+add_executable(test_cue src/test_cue.cpp)
+target_link_libraries(test_cue PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_cue PRIVATE ws2_32 iphlpapi)
+endif()
+target_compile_definitions(test_cue PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
 # 9b2. Tesztalkalmazás: a lejátszó saját lánca a megosztott kimenetben (macOS; a logika minden rendszeren tesztelhető)
 add_executable(test_shared_player_dsp src/test_shared_player_dsp.cpp)
