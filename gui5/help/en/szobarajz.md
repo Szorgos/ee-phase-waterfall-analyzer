@@ -5,8 +5,8 @@ lang: en
 group: meres
 order: 7.5
 platforms: [linux, pi, windows, macos]
-keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry, panel, absorber, reflection]
-phrases: [where should I put my speakers, speaker placed in a corner, open passage in the wall, where should I sit in the room, room dimensions]
+keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry, panel, absorber, reflection, 3d, attic, sloped ceiling, l-shaped room, furniture]
+phrases: [where should I put my speakers, speaker placed in a corner, open passage in the wall, attic room, l-shaped room, where should I sit in the room, room dimensions]
 related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
@@ -26,6 +26,22 @@ drag the speakers and the listener, and you see at once how the curve moves. Thi
    table.
 4. Above the curve choose whether the left, the right or both speakers play.
 5. Try another place, and compare the curve.
+
+## Attic, L shape, alcove
+If your room is not a rectangle, choose [Any shape · 3D](ui:shape.modeShape) at the top. This mode is experimental.
+
+- **Shape.** Drag the corners on the [Top view](ui:shape.viewPlan). The + on the selected wall adds a corner, a double click
+  removes one. You can also start from an L shape.
+- **Angles and curves.** Walls can meet at any angle: drag the corner or type the angle. [Curved wall](ui:shape.arc) turns the
+  wall into an arc; you can set its radius and whether it curves outward or inward.
+- **Sloped ceiling.** Select a wall and tick [Sloped ceiling above this wall](ui:shape.slope). You can set how high the low
+  side is and how wide the slope is. Any wall can have a slope, and so can several walls.
+- **3D.** Drag to rotate the room, scroll to zoom. You can grab and move the speakers, the listener and the furniture.
+- **Furniture and materials.** The program estimates how long the room rings when empty and when furnished. At the lowest notes
+  furniture helps little, so the bass curve still assumes an empty room.
+
+The graphics card does the calculation if it can; if not, the processor does it more slowly. For now, openings, neighbouring
+rooms and panel positions are only available in the [Rectangular room](ui:shape.modeRect) mode.
 
 ## Speakers in the corners
 The [Speakers into the corners](ui:roomplan.corners) button puts both speakers near the front corners. A corner usually makes
@@ -59,13 +75,14 @@ The measured curve is drawn over the calculated one. The program aligns its leve
 shape, not their height. A phone measurement is not drawn, because a phone can cut off the low notes.
 
 ## Why does the calculation differ from the measurement?
-The program calculates with an empty rectangular room whose walls are all alike. Your room is different:
+The program calculates with an empty room whose walls are all equally hard. Your room is different:
 
 - **Furniture.** A sofa, a bed and a full bookshelf may absorb some of the bass too. The program uses the same absorption for every
   room, so in reality the peaks can be higher or flatter.
 - **Doors, windows, light walls.** These may let some of the bass through. It also matters whether the door was open during the
   measurement.
 - **Slanted walls, alcoves, beams.** They may reflect the sound from elsewhere, so a peak can move to another note.
+  You can enter slanted walls and alcoves in the [Any shape · 3D](ui:shape.modeShape) mode.
 - **The direction of the speaker.** In the calculation, the speaker plays equally in every direction. A real one is close to
   this at the lowest notes, but higher up it plays more and more towards the front, so there it matters which way it faces.
   The program does not know the sound of your own speaker either.
@@ -79,9 +96,7 @@ openings. If the two contradict each other, trust the measurement.
   it.
 - **It does not find a place for you.** It only calculates what you put down.
 - **It covers only the bass,** between 20 and 300 Hz. It says nothing about the tone or the stereo image.
-- **It does not know the furniture,** slanted walls or the sound of your speakers. It calculates with an empty rectangular
-  room.
-- For an L-shaped room or an attic it is only a rough guide.
+- **The bass curve does not know the furniture** or the sound of your own speakers.
 
 ## Common mistakes
 - **You take the curve as exact.** It shows the direction, not the dB values. Check your decision with a measurement.

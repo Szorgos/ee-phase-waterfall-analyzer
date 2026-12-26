@@ -316,6 +316,9 @@ export function rigidResponse(layout: RoomLayout, t60: number, draft: boolean): 
   return { freqs: grid.slice(), left: { re: lRe, im: lIm }, right: { re: rRe, im: rIm } };
 }
 
+/** A görbék frekvenciarácsa (20–300 Hz, logaritmikus); a hívó saját példánya. */
+export const bassGrid = (): Float64Array => GRID.slice();
+
 /** A szintek (dB) hangfalanként és a két hangfalra együtt. */
 export function toBassCurves({ freqs, left, right }: RoomResponse): BassCurves {
   const toDb = (re: number, im: number) => 20 * Math.log10(Math.max(Math.hypot(re, im), 1e-6));

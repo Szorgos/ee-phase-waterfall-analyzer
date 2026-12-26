@@ -3,10 +3,12 @@ import { rigidResponse, type RoomPoint, type RoomResponse } from "@/dsp/roomMode
 import {
   ceilingOf,
   insidePlan,
+  planOutline,
   rectangleShape,
   shapeArea,
   validatePlaces,
   validateShape,
+  wallAngle,
   type RoomShape,
 } from "@/dsp/roomShape";
 import { buildWaveGrid, planRun, pointWeights, runWaveCpu, solveShape, transferAt } from "@/dsp/roomWave";
@@ -253,5 +255,59 @@ describe("hullámszámítás", () => {
     const n = t!.length;
     expect(peak(0, n)).toBeLessThan(1e3);
     expect(peak(Math.floor(n * 0.9), n)).toBeLessThan(peak(0, Math.floor(n * 0.2)) * 0.2);
+  }, 60000);
+});
+
+/** Négyzetbe rajzolt négy kifelé ívelő fal: pontosan kör alakú szoba. */
+const round = (r: number, height: number): RoomShape => {
+  const a = r * Math.SQRT2;
+  return { ...rectangleShape(a, a, height), arcs: [0, 1, 2, 3].map((wall) => ({ wall, radius: r, out: true })) };
+};
+
+describe("ívelt fal", () => {
+  it("négy ívből kör lesz: a területe és a határa a képlettel egyezik, mindkét körüljárással", () => {
+    const s = round(2.5, 2.4);
+    const c = 2.5 / Math.SQRT2;
+    for (const q of [s, { ...s, corners: [...s.corners].reverse() }]) {
+      expect(validateShape(q)).toEqual([]);
+      expect(shapeArea(q) / (Math.PI * 2.5 ** 2)).toBeCloseTo(1, 2);
+      for (const p of planOutline(q)) expect(Math.hypot(p.x - c, p.y - c)).toBeCloseTo(2.5, 6);
+    }
+  });
+
+  it("a befelé ívelő fal ugyanannyit vesz el, mint amennyit a kifelé ívelő hozzátesz", () => {
+    const area = (out: boolean) => shapeArea({ ...rectangleShape(4, 5, 2.5), arcs: [{ wall: 0, radius: 2.6, out }] });
+    const half = Math.asin(2 / 2.6);
+    const segment = 2.6 ** 2 * (half - Math.sin(half) * Math.cos(half));
+    expect(area(true) - 20).toBeCloseTo(segment, 1);
+    expect(20 - area(false)).toBeCloseTo(segment, 1);
+  });
+
+  it("a szemközti falig érő befelé ívelő fal hiba", () => {
+    const s: RoomShape = { ...rectangleShape(5, 2, 2.5), arcs: [{ wall: 0, radius: 2.5, out: false }] };
+    expect(validateShape(s).map((i) => i.code)).toContain("crossing");
+    expect(validateShape({ ...s, arcs: [{ wall: 7, radius: 3, out: true }] })).toEqual([{ code: "arc", wall: 7 }]);
+  });
+
+  it("belső szög: derékszög, tompaszög és beugró sarok", () => {
+    expect(wallAngle(rectangleShape(4, 5, 2.5).corners, 0)).toBeCloseTo(90, 6);
+    expect(wallAngle([...rectangleShape(4, 5, 2.5).corners].reverse(), 1)).toBeCloseTo(90, 6);
+    expect(wallAngle(L_ROOM.corners, 2)).toBeCloseTo(270, 6);
+  });
+
+  it("kör alakú szoba: a rezonanciák a Bessel-függvényből ismert helyen vannak", async () => {
+    const r = 2.5;
+    const c = r / Math.SQRT2;
+    // Félmagasságban a legalsó függőleges rezonancia nem szól
+    const at = (deg: number, d: number) => ({ x: c + d * Math.cos((deg * Math.PI) / 180), y: c + d * Math.sin((deg * Math.PI) / 180), z: 1.2 });
+    const freqs = Float64Array.from({ length: 141 }, (_, i) => 30 + i * 0.4);
+    const got = await solveShape({ shape: round(r, 2.4), left: at(10, 2.2), right: at(120, 2.2), listener: at(185, 2.2) }, freqs, { t60: 2, step: 0.1, backend: async (...a) => runWaveCpu(...a) });
+    const level = Array.from(freqs, (_, i) => db({ re: got.left.re, im: got.left.im }, i));
+    for (const root of [1.8412, 3.0542]) {
+      const want = (root * 343) / (2 * Math.PI * r);
+      const near = level.map((v, i) => [v, freqs[i]!] as const).filter(([, f]) => Math.abs(f - want) < 6);
+      const peak = near.reduce((m, q) => (q[0] > m[0] ? q : m));
+      expect(Math.abs(peak[1] / want - 1)).toBeLessThan(0.015);
+    }
   }, 60000);
 });

@@ -778,3 +778,75 @@ button.aq-meas-step-btn:focus-visible {
   .aq-rp-strip { flex-direction: column; align-items: stretch; }
   .aq-rp-strip > svg { flex: none; width: 100%; height: auto; }
 }
+
+/* Szobarajz, „Bármilyen alak · 3D” */
+.aq-shape-room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(330px, 420px);
+  gap: 12px;
+  align-items: start;
+}
+.aq-shape-room h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.aq-shape-side { display: flex; flex-direction: column; gap: 12px; grid-row: span 2; }
+.aq-shape-stage { display: flex; flex-direction: column; }
+.aq-shape-decay { grid-column: 1 / -1; }
+.aq-shape-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.aq-shape-canvas { position: relative; height: clamp(360px, 56vh, 640px); border-radius: var(--r-ctl); background: var(--surface-0); overflow: hidden; }
+.aq-shape-note { margin: 8px 0 0; font-size: 12px; color: var(--ink-muted); }
+.aq-shape-badge { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent-text); border-radius: 999px; padding: 1px 10px; font-size: 12px; }
+.aq-shape-row { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(70px, 1.2fr) auto auto; align-items: center; gap: 8px; margin-top: 7px; color: var(--ink-muted); }
+.aq-shape-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 7px; color: var(--ink-muted); }
+.aq-shape-field select { min-width: 0; flex: 0 1 200px; }
+.aq-shape-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--ink); font-weight: 600; }
+.aq-shape-check input { accent-color: var(--accent); }
+.aq-shape-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.aq-shape-chip { border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); border-radius: 999px; padding: 3px 11px; font-size: 12px; }
+.aq-shape-chip[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); }
+.aq-shape-add-thing { width: auto; border-style: dashed; border-radius: 999px; font-size: 12px; }
+.aq-shape-thing-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.aq-shape-thing-edit .aq-shape-row { flex: 1 0 100%; margin-top: 0; }
+.aq-shape-legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-muted); }
+.aq-shape-legend [data-kind]::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 5px; background: var(--border-strong); }
+.aq-shape-legend [data-kind="full"]::before, .aq-shape-bar i[data-kind="full"] { background: var(--accent-text); }
+.aq-shape-bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-top: 22px; text-align: center; }
+.aq-shape-bars small { font-family: var(--font-mono); color: var(--ink-subtle); }
+.aq-shape-bar { display: flex; align-items: flex-end; justify-content: center; gap: 5px; height: 84px; border-bottom: 1px solid var(--border-strong); }
+.aq-shape-bar i { position: relative; flex: 0 1 40px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--border-strong); }
+.aq-shape-bar em { position: absolute; inset: -17px -8px auto; font: 11px var(--font-mono); font-style: normal; color: var(--ink-muted); }
+.aq-shape-3d, .aq-shape-3d canvas { display: block; width: 100%; height: 100%; }
+.aq-shape-3d canvas { touch-action: none; cursor: grab; }
+.aq-shape-3d canvas:active { cursor: grabbing; }
+.aq-shape-3d canvas[hidden] { display: none; }
+.aq-shape-none { margin: 0; height: 100%; display: grid; place-items: center; color: var(--ink-muted); }
+.aq-shape-label { position: absolute; transform: translate(-50%, -100%); pointer-events: none; font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; text-shadow: 0 0 4px var(--surface-0), 0 0 4px var(--surface-0), 0 0 6px var(--surface-0); }
+.aq-shape-plan { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; font-size: 13px; }
+.aq-shape-plan-small { height: 176px; border-radius: var(--r-ctl); background: var(--surface-0); font-size: 26px; }
+.aq-shape-plan text { fill: var(--ink-muted); pointer-events: none; }
+.aq-shape-plan :focus { outline: none; }
+.aq-shape-floor { fill: var(--surface-2); }
+.aq-shape-slope { fill: var(--accent-text); opacity: 0.16; }
+.aq-shape-slope[data-on] { opacity: 0.32; }
+.aq-shape-wall-line { fill: none; stroke-linejoin: round; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
+.aq-shape-plan-small .aq-shape-wall-line { stroke-width: 7; }
+.aq-shape-wall[data-on] .aq-shape-wall-line { stroke: var(--accent-text); stroke-width: 7; }
+.aq-shape-wall[data-on] text { fill: var(--accent-text); font-weight: 600; }
+.aq-shape-wall-hit { fill: none; stroke: transparent; stroke-width: 22; cursor: pointer; }
+.aq-shape-wall-hit:focus-visible { stroke: var(--accent-text); stroke-opacity: 0.35; }
+.aq-shape-hit { fill: transparent; }
+.aq-shape-add circle { fill: var(--accent); }
+.aq-shape-add path { stroke: #fff; stroke-width: 2; stroke-linecap: round; }
+.aq-shape-add, .aq-shape-corner, .aq-shape-place, .aq-shape-thing { cursor: grab; }
+.aq-shape-add { cursor: pointer; }
+.aq-shape-corner circle:not(.aq-shape-hit) { fill: var(--accent); stroke: #fff; stroke-width: 2; }
+.aq-shape-place rect { fill: var(--ink); }
+.aq-shape-place circle[data-place] { fill: var(--accent-text); }
+.aq-shape-plan-small .aq-shape-place { transform-box: fill-box; }
+.aq-shape-plan .aq-shape-place text { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface-2); stroke-width: 5px; stroke-linejoin: round; }
+.aq-shape-corner:focus-visible .aq-shape-hit, .aq-shape-place:focus-visible .aq-shape-hit, .aq-shape-add:focus-visible circle { stroke: var(--accent-text); stroke-width: 2.5; }
+.aq-shape-thing rect { fill: var(--surface-3); stroke: var(--border-strong); stroke-width: 1.5; }
+.aq-shape-thing rect[data-kind="rug"] { fill: color-mix(in oklab, var(--surface-3) 60%, transparent); stroke-dasharray: 5 4; }
+.aq-shape-thing[data-on] rect, .aq-shape-thing:focus-visible rect { stroke: var(--accent-text); stroke-width: 2.5; }
+@media (max-width: 1100px) {
+  .aq-shape-room { grid-template-columns: minmax(0, 1fr); }
+  .aq-shape-side { grid-row: auto; }
+}

@@ -12,7 +12,7 @@
  * - Csak a megadott helyekkel számol. Helyet nem keres és nem javasol.
  */
 import { BASS_F_MAX, DEFAULT_T60, SPEED_OF_SOUND, type RoomPoint, type RoomResponse } from "@/dsp/roomModes";
-import { ceilingOf, insidePlan, shapeBounds, type RoomShape } from "@/dsp/roomShape";
+import { ceilingOf, insidePlan, planOutline, shapeBounds, type RoomShape } from "@/dsp/roomShape";
 
 /** Elvágott celláknál ennyi részre osztjuk a cellát laponként a térfogat és a nyitott lapok méréséhez. */
 const SUB = 6;
@@ -38,7 +38,8 @@ export interface WaveGrid {
 
 /** A rács egy oldala: a leghosszabb cellaél nem haladja meg a `step`-et. */
 export function buildWaveGrid(shape: RoomShape, step: number): WaveGrid {
-  const b = shapeBounds(shape.corners);
+  const outline = planOutline(shape);
+  const b = shapeBounds(outline);
   const count = (size: number) => Math.max(2, Math.ceil(size / step - 1e-9));
   const nx = count(b.x1 - b.x0);
   const ny = count(b.y1 - b.y0);
@@ -49,7 +50,7 @@ export function buildWaveGrid(shape: RoomShape, step: number): WaveGrid {
   const dt = 1 / (SPEED_OF_SOUND * Math.sqrt(1 / (dx * dx) + 1 / (dy * dy) + 1 / (dz * dz)));
   const k = [dx, dy, dz].map((d) => ((SPEED_OF_SOUND * dt) / d) ** 2) as [number, number, number];
   const ceiling = ceilingOf(shape);
-  const inside = (x: number, y: number) => insidePlan(shape.corners, x, y);
+  const inside = (x: number, y: number) => insidePlan(outline, x, y);
 
   // Oszloponként a mennyezet magassága a mintapontokban (−1: az alaprajzon kívül)
   const heights = (points: ReadonlyArray<readonly [number, number]>) =>

@@ -28,6 +28,8 @@ import { PLACE_LABEL_KEY, RoomPlanDrawing } from "@/views/measure/RoomPlanDrawin
 import { RoomFieldStage, RoomMapPanel, RoomMapSelect, RoomMapSwitch, useMapPlaying, useRoomField } from "@/views/measure/RoomPlanMap";
 import { RoomPlanOpenings } from "@/views/measure/RoomPlanOpenings";
 import { CORNER_DISTANCE, planLayout, planOpenings, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
+import { useRoomShapeStore } from "@/views/measure/roomShapeStore";
+import { ShapeRoomView } from "@/views/measure/ShapeRoomView";
 import { useT, type T } from "@/views/measure/useMeasureModel";
 import { useRoomCurves } from "@/views/measure/useRoomCurves";
 
@@ -130,7 +132,25 @@ const meters = (v: number) => v.toFixed(2);
  * mélyhang-görbe. Önálló: minden állapotát maga őrzi (a böngésző tárában), a motornak nem küld semmit.
  * A modell csak a letett helyekkel számol, helyet nem keres és nem javasol.
  */
-export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curveNote }: RoomPlanViewProps) {
+export function RoomPlanView(props: RoomPlanViewProps) {
+  const t = useT();
+  const shaped = useRoomShapeStore((s) => s.active);
+  const { setActive } = useRoomShapeStore.getState();
+  const modeSwitch = (
+    <SegmentedControl
+      ariaLabel={t("shape.mode")}
+      value={shaped ? "shape" : "rect"}
+      onChange={(v) => setActive(v === "shape")}
+      options={[
+        { value: "rect", label: t("shape.modeRect"), testId: "room-mode-rect" },
+        { value: "shape", label: t("shape.modeShape"), testId: "room-mode-shape" },
+      ]}
+    />
+  );
+  return shaped ? <ShapeRoomView {...props} modeSwitch={modeSwitch} /> : <RectRoomView {...props} modeSwitch={modeSwitch} />;
+}
+
+function RectRoomView({ measured, t60 = DEFAULT_T60, className = "", curveNote, modeSwitch }: RoomPlanViewProps & { modeSwitch: ReactNode }) {
   const t = useT();
   const lang = useAppStore((s) => s.lang);
   const room = useRoomPlanStore((s) => s.room);
@@ -249,6 +269,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curv
       <div className={`aq-roomplan text-[13px] ${className}`} data-panels data-testid="room-plan">
         <Card aria-label={t("roomplan.panelTitle")} className="aq-roomplan-draw">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2.5">
+            {modeSwitch}
             <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.panelTitle")}</h2>
             <span className="aq-rp-spec" title={t("roomplan.dragHint")}>
               {t("roomplan.panelSpec", { w: size(room.width), d: size(room.depth) })}
@@ -272,6 +293,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "", curv
       {/* A terv elrendezése: balra a rajz nagy kártyája, jobbra a mélyhang-görbe és a méretek kártyája */}
       <Card aria-label={t("roomplan.title")} className="aq-roomplan-draw">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
+          {modeSwitch}
           <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.title")}</h2>
           <span className="text-[12px] text-ink-muted">{t("roomplan.dragHint")}</span>
           {panelSwitch}

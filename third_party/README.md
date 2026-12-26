@@ -43,6 +43,13 @@ Az 5.0-s felület borító-felskálázója (`gui5/src/utils/coverUpscale.ts`) az
 EASU és RCAS algoritmusát követi WebGL-ben, saját átírásban (eredeti: https://github.com/GPUOpen-Effects/FidelityFX-FSR,
 `ffx_fsr1.h`, MIT licenc, Copyright (c) 2021 Advanced Micro Devices, Inc.).
 
+A Szobarajz „Bármilyen alak · 3D” módjának bútormodelljei (`gui5/src/assets/furniture.ts`): KayKit : Furniture Bits 1.0,
+Kay Lousberg (https://www.kaylousberg.com), CC0 1.0. A modellek színe cserélve, az adat tömörítve.
+
+A Szobarajz anyagainak elnyelési értékei (`gui5/src/dsp/roomFurnish.ts`, a „pyroomacoustics” jelű sorok) a pyroomacoustics
+anyagtáblájából valók (https://github.com/LCAV/pyroomacoustics, `pyroomacoustics/data/materials.json`), MIT licenc:
+`third_party/pyroomacoustics/LICENSE`.
+
 Az FFTW3 (GPL-2.0-or-later) nincs a tárolóban: Linuxon a rendszer `fftw3f` csomagja, Windowson a
 https://www.fftw.org/fftw-3.3.10.tar.gz forrás épül be (`-DAQULIFY_FFTW_SOURCE_DIR=...`).
 

@@ -3,7 +3,8 @@
  *
  * Az alaprajz egyszerű sokszög; az i. fal az i. és az i+1. sarok között van. A mennyezet egy pontban a legalacsonyabb
  * sík, amelyik fölé esik: a vízszintes mennyezet, vagy valamelyik fal ferde síkja. Ahol két ferde sík összeér, az él
- * ebből magától adódik. Helyet nem keres és nem javasol.
+ * ebből magától adódik. A fal ívelt is lehet: ilyenkor a két sarka közti körív, amelyet rövid egyenesekkel közelítünk.
+ * Helyet nem keres és nem javasol.
  */
 import { MIN_LISTENER_DISTANCE, ROOM_LIMITS, type RoomPlace, type RoomPoint } from "@/dsp/roomModes";
 
@@ -19,8 +20,17 @@ export interface CeilingSlope {
   width: number;
 }
 
+/** Ívelt fal: a két sarok közti körív. A sugár legalább a fal fele (félkör). */
+export interface WallArc {
+  wall: number;
+  radius: number;
+  /** Kifelé vagy befelé domborodik. */
+  out: boolean;
+}
+
 export interface RoomShape {
   corners: readonly RoomCorner[];
+  arcs?: readonly WallArc[];
   height: number;
   slopes: readonly CeilingSlope[];
 }
@@ -32,6 +42,7 @@ export const SHAPE_LIMITS = {
   wall: 0.1,
   area: 2,
   slopeWidth: { min: 0.1, max: 8 },
+  radius: { min: 0.1, max: 100 },
 } as const;
 
 export type ShapeIssue =
@@ -42,6 +53,7 @@ export type ShapeIssue =
   | { code: "area"; min: number }
   | { code: "height"; min: number; max: number }
   | { code: "slope"; wall: number }
+  | { code: "arc"; wall: number }
   | { code: "place"; place: RoomPlace }
   | { code: "tooClose"; place: "left" | "right"; min: number };
 
@@ -56,7 +68,51 @@ function signedArea(c: readonly RoomCorner[]): number {
   return s / 2;
 }
 
-export const shapeArea = (shape: Pick<RoomShape, "corners">): number => Math.abs(signedArea(shape.corners));
+/** Az ív legnagyobb eltérése az egyenesektől, amelyekkel közelítjük (m). */
+const ARC_ERROR = 0.003;
+
+/** Egy fal pontjai a kezdő- és a végsarokkal együtt; egyenes falnál csak a két sarok. */
+export function wallPoints(shape: Pick<RoomShape, "corners" | "arcs">, wall: number): RoomCorner[] {
+  const c = shape.corners;
+  const a = c[wall]!;
+  const b = c[(wall + 1) % c.length]!;
+  const arc = shape.arcs?.find((s) => s.wall === wall);
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (!arc || len < 1e-6) return [a, b];
+  const r = Math.max(arc.radius, len / 2);
+  const half = Math.asin(Math.min(1, len / 2 / r));
+  const n = Math.min(32, Math.max(4, Math.ceil(half / Math.acos(Math.max(0, 1 - ARC_ERROR / r)))));
+  const ux = (b.x - a.x) / len;
+  const uy = (b.y - a.y) / len;
+  // Kifelé mutató irány: a körbejárás szerint a belső oldal ellentéte
+  const side = (Math.sign(signedArea(c)) || 1) * (arc.out ? 1 : -1);
+  const out: RoomCorner[] = [a];
+  for (let i = 1; i < n; i++) {
+    const f = -half + (2 * half * i) / n;
+    const along = len / 2 + r * Math.sin(f);
+    const off = r * Math.cos(f) - r * Math.cos(half);
+    out.push({ x: a.x + ux * along + uy * off * side, y: a.y + uy * along - ux * off * side });
+  }
+  return [...out, b];
+}
+
+/** Az alaprajz körvonala, az ívek egyenesekre bontva. */
+export function planOutline(shape: Pick<RoomShape, "corners" | "arcs">): readonly RoomCorner[] {
+  if (!shape.arcs?.length) return shape.corners;
+  return shape.corners.flatMap((_, i) => wallPoints(shape, i).slice(0, -1));
+}
+
+export const shapeArea = (shape: Pick<RoomShape, "corners" | "arcs">): number => Math.abs(signedArea(planOutline(shape)));
+
+/** A fal és a következő fal által bezárt belső szög (fok, 0–360) az egyenes összekötőkkel. */
+export function wallAngle(corners: readonly RoomCorner[], wall: number): number {
+  const n = corners.length;
+  const a = corners[wall]!;
+  const b = corners[(wall + 1) % n]!;
+  const c = corners[(wall + 2) % n]!;
+  const d = (Math.atan2(a.y - b.y, a.x - b.x) - Math.atan2(c.y - b.y, c.x - b.x)) * (Math.sign(signedArea(corners)) || 1);
+  return ((d * 180) / Math.PI + 720) % 360;
+}
 
 export function shapeBounds(corners: readonly RoomCorner[]): { x0: number; y0: number; x1: number; y1: number } {
   let x0 = Infinity;
@@ -107,7 +163,15 @@ export function validateShape(shape: RoomShape): ShapeIssue[] {
   if (n < L.corners.min || n > L.corners.max || c.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
     return [{ code: "corners", min: L.corners.min, max: L.corners.max }];
   }
-  const b = shapeBounds(c);
+  const arcs = shape.arcs ?? [];
+  const R = L.radius;
+  for (const s of arcs) {
+    const ok = Number.isInteger(s.wall) && s.wall >= 0 && s.wall < n && s.radius >= R.min && s.radius <= R.max && arcs.filter((o) => o.wall === s.wall).length === 1;
+    if (!ok) return [{ code: "arc", wall: s.wall }];
+  }
+  const line = planOutline(shape);
+  const m = line.length;
+  const b = shapeBounds(line);
   const ext = [b.x1 - b.x0, b.y1 - b.y0];
   if (Math.min(...ext) < L.extent.min || Math.max(...ext) > L.extent.max) {
     issues.push({ code: "extent", min: L.extent.min, max: L.extent.max });
@@ -119,10 +183,10 @@ export function validateShape(shape: RoomShape): ShapeIssue[] {
     const q = c[(i + 1) % n]!;
     if (Math.hypot(q.x - p.x, q.y - p.y) < L.wall) issues.push({ code: "wallShort", wall: i, min: L.wall });
   }
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue; // szomszédos falak közös sarokkal
-      if (wallsCross(c[i]!, c[i + 1]!, c[j]!, c[(j + 1) % n]!)) issues.push({ code: "crossing", walls: [i, j] });
+  for (let i = 0; i < m; i++) {
+    for (let j = i + 2; j < m; j++) {
+      if (i === 0 && j === m - 1) continue; // szomszédos falak közös sarokkal
+      if (wallsCross(line[i]!, line[i + 1]!, line[j]!, line[(j + 1) % m]!)) issues.push({ code: "crossing", walls: [i, j] });
     }
   }
   if (issues.length === 0 && shapeArea(shape) < L.area) issues.push({ code: "area", min: L.area });
@@ -170,6 +234,8 @@ export function ceilingOf(shape: RoomShape): (x: number, y: number) => number {
       ny: ux * turn,
       from: convex(s.wall) ? -s.width : 0,
       to: len + (convex(s.wall + 1) ? s.width : 0),
+      // Kifelé ívelt fal: az egyenes és az ív között a mennyezet végig az alacsony magasságban marad
+      behind: shape.arcs?.some((o) => o.wall === s.wall && o.out) ? len / 2 : 0,
       low: s.low,
       rise: (shape.height - s.low) / s.width,
     };
@@ -181,7 +247,7 @@ export function ceilingOf(shape: RoomShape): (x: number, y: number) => number {
       const dy = y - p.a.y;
       const along = dx * p.ux + dy * p.uy;
       const off = dx * p.nx + dy * p.ny;
-      if (off < -1e-9 || along < p.from - 1e-9 || along > p.to + 1e-9) continue;
+      if (off < -p.behind - 1e-9 || along < p.from - 1e-9 || along > p.to + 1e-9) continue;
       h = Math.min(h, p.low + Math.max(0, off) * p.rise);
     }
     return h;
@@ -192,8 +258,9 @@ export function ceilingOf(shape: RoomShape): (x: number, y: number) => number {
 export function validatePlaces(shape: RoomShape, at: Record<RoomPlace, RoomPoint>): ShapeIssue[] {
   const ceiling = ceilingOf(shape);
   const issues: ShapeIssue[] = [];
+  const line = planOutline(shape);
   const good = (p: RoomPoint) =>
-    [p.x, p.y, p.z].every(Number.isFinite) && insidePlan(shape.corners, p.x, p.y) && p.z >= 0 && p.z <= ceiling(p.x, p.y);
+    [p.x, p.y, p.z].every(Number.isFinite) && insidePlan(line, p.x, p.y) && p.z >= 0 && p.z <= ceiling(p.x, p.y);
   for (const place of ["left", "right", "listener"] as const) if (!good(at[place])) issues.push({ code: "place", place });
   if (issues.length > 0) return issues;
   for (const place of ["left", "right"] as const) {

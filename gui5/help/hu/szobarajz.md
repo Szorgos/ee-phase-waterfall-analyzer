@@ -5,8 +5,8 @@ lang: hu
 group: meres
 order: 7.5
 platforms: [linux, pi, windows, macos]
-keywords: [szobarajz, alaprajz, hangfalak helye, sarok, nyílás, átjáró, szimmetria, panel, hangelnyelő, visszaverődés]
-phrases: [hova tegyem a hangfalakat, sarokba tett hangfal, nyitott átjáró a falon, hová üljek a szobában, szoba méretei]
+keywords: [szobarajz, alaprajz, hangfalak helye, sarok, nyílás, átjáró, szimmetria, panel, hangelnyelő, visszaverődés, 3d, tetőtér, ferde mennyezet, l alakú szoba, bútor]
+phrases: [hova tegyem a hangfalakat, sarokba tett hangfal, nyitott átjáró a falon, tetőtéri szoba, l alakú szoba, hová üljek a szobában, szoba méretei]
 related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
@@ -25,6 +25,23 @@ hangfalakat és a hallgatót, és azonnal látod, merre mozdul a görbe. Így ke
 3. Húzd a helyükre a hangfalakat és a hallgatót, vagy írd be a távolságokat a [Helyek (m)](ui:roomplan.places) táblázatba.
 4. A görbe fölött válaszd ki, hogy a bal, a jobb vagy mindkét hangfal szóljon.
 5. Próbálj ki más helyet, és hasonlítsd össze a görbét.
+
+## Tetőtér, L alak, beugró
+Ha a szobád nem téglalap, fent válaszd a [Bármilyen alak · 3D](ui:shape.modeShape) módot. Ez kísérleti.
+
+- **Alak.** A [Felülnézet](ui:shape.viewPlan) lapon húzd a sarkokat. A kijelölt falon a + jel új sarkot tesz, a sarkot dupla
+  kattintás veszi le. Kezdhetsz L alakkal is.
+- **Szög és ív.** A falak bármilyen szögben állhatnak: húzd a sarkot, vagy írd be a szöget. Az
+  [Ívelt fal](ui:shape.arc) négyzettel a fal körívvé válik; megadhatod a rádiuszát, és hogy kifelé vagy befelé ível.
+- **Ferde mennyezet.** Jelölj ki egy falat, és kapcsold be a
+  [Ferde mennyezet e fal fölött](ui:shape.slope) négyzetet. Megadhatod, milyen magas az alacsony rész és milyen széles a ferde.
+  Bármelyik fal fölött lehet ferde rész, több fölött is.
+- **3D.** A szobát húzással forgathatod, görgővel nagyíthatod. A hangfalat, a hallgatót és a bútort megfogva arrébb teheted.
+- **Bútorok és anyagok.** A program megbecsüli, mennyi ideig cseng a szoba üresen és bútorozva. A legmélyebb hangokon a bútor
+  keveset segít, ezért a mélyhang-görbe továbbra is üres szobával számol.
+
+A számítást a videokártya végzi, ha tudja; ha nem, a processzor, lassabban. Nyílást, szomszéd helyiséget és panelhelyet
+egyelőre csak a [Téglalap szoba](ui:shape.modeRect) módban adhatsz meg.
 
 ## Sarokba állított hangfal
 A [Hangfalak a sarokba](ui:roomplan.corners) gomb mindkét hangfalat az elülső sarkokhoz teszi. A sarok általában felerősíti
@@ -57,12 +74,13 @@ A számított görbére rákerül a mért görbe. A szintjét a program a szám�
 magasságukat. A telefonos mérés nem kerül rá, mert a telefon a mély hangokat levághatja.
 
 ## Miért tér el a számítás a méréstől?
-A program üres, téglalap alakú szobával számol, amelynek minden fala egyforma. A te szobád más:
+A program üres szobával számol, amelynek minden fala egyforma kemény. A te szobád más:
 
 - **Bútor.** A kanapé, az ágy és a teli könyvespolc a mély hangból is elnyelhet. A program minden szobánál ugyanakkora elnyeléssel
   számol, ezért a kiugrások a valóságban magasabbak vagy laposabbak is lehetnek.
 - **Ajtó, ablak, könnyű fal.** Ezek a mély hang egy részét átengedhetik. Az is számít, hogy méréskor nyitva volt-e az ajtó.
-- **Ferde fal, beugró, gerenda.** Máshonnan verhetik vissza a hangot, így egy-egy kiugrás másik hangra kerülhet.
+- **Ferde fal, beugró, gerenda.** Máshonnan verhetik vissza a hangot, így egy-egy kiugrás másik hangra kerülhet. A
+  ferde falat és a beugrót a [Bármilyen alak · 3D](ui:shape.modeShape) módban megadhatod.
 - **A hangfal iránya.** A számításban a hangfal minden irányba egyformán szól. A valódi a legmélyebb hangoknál közel ilyen,
   feljebb viszont egyre inkább előrefelé sugároz, ezért ott már számít, merre fordítod. A hangfalad saját
   hangját sem ismeri a program.
@@ -75,8 +93,7 @@ Ha a kiugrások nagyjából ugyanazokon a hangokon vannak, a rajz jól írja le 
 - **Nem mérés.** A görbe [Számított, nem mért](ui:roomplan.notMeasured). Korrekció nem készül belőle.
 - **Nem keres neked helyet.** Csak azt számolja ki, amit letettél.
 - **Csak a mély hangokra való,** 20 és 300 Hz között. A hangszínről és a térhatásról nem mond semmit.
-- **Nem ismeri a bútort,** a ferde falat és a hangfalad saját hangját. Üres, téglalap alakú szobával számol.
-- L alakú vagy tetőtéri szobánál csak tájékoztató.
+- **A mélyhang-görbe nem ismeri a bútort** és a hangfalad saját hangját.
 
 ## Gyakori hibák
 - **A görbét pontosan hiszed.** Az irányt mutatja meg, nem a dB-eket. A döntést méréssel ellenőrizd.
