@@ -130,7 +130,7 @@ Honest status as of **v5.5.0**:
 - **Network players (experimental):** discovery recognizes UPnP/DLNA and OpenHome devices, while playback uses UPnP/DLNA AVTransport (OpenHome control is not implemented) from the 5.0 interface and has only been tested with simulated players. The player decodes the original file itself, so Aqulify's DSP settings do not apply. Radio cannot be sent to a network player, the cover art URL is sent (`albumArtURI`) and display depends on the player (not tested on a real player), and the selection is not kept after a restart. A track the player rejects is skipped and named in the interface.
 - **Bluetooth per-device profiles, true-stereo IR, new measurement views (experimental):** not yet tested with a real Bluetooth device or a real 4-channel IR file. The new measurement views (Bass harmony, Common phase) are not verified with a real measurement microphone.
 - **Linux multi-output clock sync:** outputs run at a fixed, known distance inside the engine. With the active crossover the offset is 0 samples (measured on virtual outputs), at the cost of one PipeWire quantum of extra delay (about 21 ms at 1024 / 48 kHz). In independent-zone mode, outputs 2–4 play one quantum later. The sound cards' own hardware delays may still differ; this has not been measured on real cards.
-- **Internet radio streams:** HLS (`hls`) and MP4-container AAC streams are not supported yet.
+- **Internet radio streams:** encrypted or DRM-protected HLS streams (`encrypted`) are not supported, nor are MP4-container AAC streams outside HLS.
 - **Mobile remote:** Android 8+ only (no iOS app).
 - **Code signing:** Windows `.exe` and macOS `.dmg` are not commercially signed/notarized yet.
 

@@ -9,11 +9,32 @@ felmintavételezés, mérők, vízesés), minden platformon (Windows, macOS, Lin
 - Formátumok: MP3, AAC (ADTS-folyam; AAC-LC, HE-AAC, HE-AACv2, a FAAD2 2.11.4 könyvtárral, `third_party/faad2`),
   Ogg Vorbis, Ogg Opus, FLAC (natív és Ogg); ICY metaadat („most szól”), PLS és M3U lista. A láncolt Ogg-adásnál (a
   szerver számonként új logikai folyamot kezd, pl. FLAC-adóknál) a motor ugyanazon a kapcsolaton új dekódert indít, a
-  cím az új lánc Vorbis-megjegyzéséből jön. Nem támogatott (külön hibakóddal): HLS (`hls`), MP4-konténeres AAC.
+  cím az új lánc Vorbis-megjegyzéséből jön. Szegmentált (HLS, .m3u8) élő adás: lásd lent. Nem támogatott: HLS-en kívüli
+  MP4-konténeres AAC.
 - Puffer: indulás előtt 2 s; ha kiürül, a lejátszó csendet ad és újrapufferel (nem áll le). Legfeljebb 10 s; túlcsorduláskor
   (szünet, órajel-eltérés) a legrégebbi rész kiesik, az adás élő marad.
 - Újracsatlakozás: a kapcsolat megszakadásakor magától, 1, 2, 4 … legfeljebb 30 s várakozással; 8 egymás utáni sikertelen
   próba után hiba. Az első kapcsolódás hibája azonnal látszik (nincs újrapróbálás).
+
+## Szegmentált (HLS) adás
+
+- Szegmensek: MPEG-TS (ADTS AAC vagy MPEG-hang), ADTS AAC és MP3 (az elején ID3-címkékkel), fMP4 / CMAF AAC. A hang
+  mindegyikből folyamatos ADTS- vagy MP3-folyamként jut a meglévő dekóderekhez (`include/hls.hpp`).
+- Változat: a csak hangot adók közül a legnagyobb sávszélességű, amelynek a kodekjét ismerjük; ha az nem érhető el, a
+  következő (legfeljebb 4 próba). Videós adásnál a külön hangsáv, ennek híján a legkisebb videós változat hangja.
+  Lejátszás közben nincs változatváltás.
+- Indulás a lista végétől három céldarabnyira (`EXT-X-TARGETDURATION`). A lista akkor frissül, amikor elfogyott a sor. A
+  motor a sorszám szerint halad: ismétlés nincs, a kiesett szegmenst átugorja. A hibás szegmenst egyszer újrapróbálja.
+- `EXT-X-DISCONTINUITY`, kiesett szegmens vagy más hangsáv: új dekóder. Ha a mintavétel vagy a csatornaszám is más, a régi
+  rész még kiszól, utána a vezérlő új hangfolyamot nyit, és a váltás helyétől folytatja.
+- Puffer: 20 s, és a dekódoló vár a helyre (semmi nem esik ki). 10 s-nál hosszabb szünet után az élő adástól folytatja.
+- „Most szól”: az `EXTINF` `title=` / `artist=` mezője vagy a szegmens ID3-címkéje. A `bitrate` a szegmensekből mért érték.
+- Újracsatlakozás: három egymás utáni sikertelen lista vagy szegmens, illetve három céldarabnyi (legalább 15 s) új szegmens
+  nélküli idő után, az eredeti címről; ahol lehet, a következő sorszámtól.
+- Korlátok: lista 1 MB (kitömörítve is), 4096 szegmens, 32 változat, szegmens 16 MB, `EXT-X-MAP` 256 KB. Egy lista
+  letöltésére 15 s, egy szegmensére 20–60 s van. Minden kérés és átirányítás az alábbi címellenőrzésen megy át.
+- Nem támogatott: titkosított vagy DRM-es adás (`encrypted`); LATM, AC-3, xHE-AAC, fMP4-ben más kodek, `EXT-X-BYTERANGE`
+  (`hls`).
 
 ## Szállítás
 
@@ -73,9 +94,9 @@ A `radio_play` aszinkron: a válasz azonnal jön, a kapcsolódás állapota az �
 
 - `rev`: ha változik, a lista megváltozott (`radio_list` újra).
 - `state`: `idle` | `connecting` | `buffering` | `playing` | `reconnecting` | `error`.
-- `error` (hiba és újracsatlakozás esetén): `dns`, `blocked`, `connect`, `timeout`, `tls`, `http`, `hls`, `html`,
+- `error` (hiba és újracsatlakozás esetén): `dns`, `blocked`, `connect`, `timeout`, `tls`, `http`, `hls`, `encrypted`, `html`,
   `format`, `decode`, `playlist`, `redirect`, `nocurl`, `formatChange`, `eof`, `empty`, `output`, `url`, `aborted`.
-- `codec`, `bitrate` (kbit/s, az `icy-br` fejlécből; 0: ismeretlen), `reconnects` (ha nem 0).
+- `codec`, `bitrate` (kbit/s, az `icy-br` fejlécből, HLS-nél mérve; 0: ismeretlen), `reconnects` (ha nem 0).
 
 A „most szól” a meglévő `media` mezőben jön: `live: true`, `title` / `artist` az ICY `StreamTitle` („Előadó - Cím”)
 vagy az Ogg-megjegyzés alapján, `album` az állomás neve; `duration` 0, `can.seek` false. A lejátszás vezérlése (szünet,
@@ -85,8 +106,8 @@ leállítás) a meglévő `media` paranccsal megy; a `stop` a rádiót is leáll
 
 Alapból **ki** van kapcsolva; a felület a bekapcsolás előtt elmondja, mi történik. Bekapcsolva a motor a
 radio-browser.info közösségi katalógusában keres (`https://all.api.radio-browser.info/json/stations/search`, név szerint,
-legfeljebb 50 találat, népszerűség szerint, a hibás és a szegmentált (HLS) adások nélkül). A katalógus szerverei látják a
-gép IP-címét és a keresett szöveget; a szervereket a katalógus közössége üzemelteti, adatvédelmi szabályzatot és az
+legfeljebb 50 találat, népszerűség szerint, a hibás adások nélkül; szegmentált (HLS) adásnál az állomás eredeti címével,
+mert a feloldottban gyakran lejáró kulcs van). A katalógus szerverei látják a gép IP-címét és a keresett szöveget; a szervereket a katalógus közössége üzemelteti, adatvédelmi szabályzatot és az
 adatbázis licencét nem találtuk. Az Aqulify csak a keresést küldi el: a katalógus „kattintás”-végpontját (népszerűség
 számlálása) nem hívja, a lejátszott állomásokat nem jelenti. A kérés ugyanazon az SSRF-védett szállításon megy, mint az
 adás (időkorlát, legfeljebb 1 MB válasz). A találat a felhasználó saját listájába kerül (`radio_add`), onnan szól.
@@ -103,4 +124,5 @@ A válasz minden kliensnek megy; a kliens a saját `req` jele szerint válogat. 
 
 `test_radio` (CMake cél): a tiszta segédek, és egy helyi próbaszerverrel (a teszt maga indítja a 127.0.0.1-en) a valódi
 szállítás: ICY metaadat, átirányítás, PLS, megszakadás és újracsatlakozás, elakadás, tiltott címek (közvetlenül, átirányítás
-és lejátszási lista után is), nem támogatott formátumok, megszakítás, a FilePlayer és a vezérlő / híd üzenetei.
+és lejátszási lista után is), nem támogatott formátumok, megszakítás, a FilePlayer és a vezérlő / híd üzenetei. A szegmentált adásnál
+csúszó élő lista mind a négy szegmensfajtával, megszakadás, szünet, elakadás, titkosított és tiltott címek.

@@ -49,8 +49,10 @@ The station's live broadcast. The quality depends on the station; the program ca
 ## Common mistakes
 - **“This address is a web page, not an audio stream.”** You entered the address of the station's website, not of its stream.
   You need the listening address.
-- **“This is a segmented (HLS) stream”.** The program does not support this kind of stream yet. Check whether the station
-  has another address.
+- **“This stream is encrypted, so it cannot be played.”** Such a stream is protected and the program cannot play it. Check
+  whether the station has another address.
+- **“This segmented (HLS) stream uses a format the program does not recognise.”** Most addresses ending in .m3u8 play, but
+  there are a few rare audio formats the program does not know. Another address may help here too.
 - **On Linux or Raspberry Pi the program asks for “curl”.** This is a small download tool; install it with the system's
   package manager.
 - **It does not start because you are playing to a network player.** Radio can only play on this computer. Choose this
@@ -63,3 +65,4 @@ The station's live broadcast. The quality depends on the station; the program ca
   turn the search off at any time ([Turn off search](ui:lib.radioCatalogOff), at the bottom of the view); the stations
   you have added stay.
 - The broadcast is live: after a pause it continues from where the station is now, or from about 10 seconds earlier at most.
+- A segmented (HLS, address ending in .m3u8) stream starts more slowly and can be about half a minute behind live.

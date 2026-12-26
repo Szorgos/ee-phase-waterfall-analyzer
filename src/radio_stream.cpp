@@ -1,9 +1,10 @@
 /**
  * @file radio_stream.cpp
  * @brief Internetrádió: szállítás (curl / WinHTTP), SSRF-ellenőrzés, ICY, dekóderek folyamból, PCM-puffer,
- *        újracsatlakozás. A leírás: radio_stream.hpp.
+ *        újracsatlakozás, szegmentált (HLS) adás. A leírás: radio_stream.hpp.
  */
 #include "radio_stream.hpp"
+#include "hls.hpp"
 #include "mini_json.hpp"
 
 #ifdef AQULIFY_VERSION
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -183,6 +185,9 @@ std::string winhttpError(DWORD e) {
 // A WinHTTP a nevet helyett ezt a címet oldja fel (Windows 10 újabb kiadásai); ha a rendszer nem ismeri, a beállítás
 // csendben elmarad, és a válasz utáni címellenőrzés véd (lásd lent).
 constexpr DWORD kOptResolutionHostname = 165;
+// WINHTTP_OPTION_DECOMPRESSION (Windows 8.1-től): a kérésbe Accept-Encoding kerül, a törzs kitömörítve jön. Ha a rendszer
+// nem ismeri, a beállítás elmarad, és a szerver tömörítetlenül küld.
+constexpr DWORD kOptDecompression = 118;
 } // namespace
 
 struct HttpStream::Impl {
@@ -236,6 +241,10 @@ bool HttpStream::open(const RadioUrl& u, const NetOptions& o, HttpHead& head, st
     if (!isIpLiteral(u)) {
         std::wstring wip = wide(ip);
         WinHttpSetOption(req, kOptResolutionHostname, wip.data(), static_cast<DWORD>(wip.size()));
+    }
+    if (o.compressed) {
+        DWORD dec = 0x1 | 0x2;   // gzip, deflate
+        WinHttpSetOption(req, kOptDecompression, &dec, sizeof(dec));
     }
     std::string hdrText = o.icyMetaData ? "Icy-MetaData: 1\r\n" : "";
     for (const auto& h : o.extraHeaders) hdrText += h + "\r\n";
@@ -367,6 +376,7 @@ bool HttpStream::open(const RadioUrl& u, const NetOptions& o, HttpHead& head, st
                                       "--max-redirs", "0", "--connect-timeout", std::to_string(o.connectTimeoutS),
                                       "-y", std::to_string(std::max(1, o.stallTimeoutS)), "-Y", "1",
                                       "-A", o.userAgent };
+    if (o.compressed) args.push_back("--compressed");
     if (o.icyMetaData) { args.push_back("-H"); args.push_back("Icy-MetaData: 1"); }
     for (const auto& h : o.extraHeaders) { args.push_back("-H"); args.push_back(h); }
     if (!isIpLiteral(u)) {
@@ -505,6 +515,11 @@ struct RadioDecoder::Core {
     uint64_t reconnects = 0, dropped = 0;
     std::deque<std::pair<uint64_t, std::string>> titles;   // (a PCM írási helye, cím): a hallott résznél lép életbe
     std::string title;
+    // Szegmentált (HLS) adás: a dekódoló vár a helyre (pushWait), a push() eldobása helyett
+    uint64_t reads = 0;                    // a read() hívásai (a szünet felismeréséhez)
+    bool stale = false;                    // hosszú szünet: folytatáskor a régi rész kiesik, és az élő adástól szól
+    std::string hlsKey;                    // a lejátszott lista (gazda és út) és a következő szegmens sorszáma
+    uint64_t hlsNext = 0;
 
     void addTitle(const std::string& t) {
         std::lock_guard<std::mutex> lk(m);
@@ -523,6 +538,34 @@ struct RadioDecoder::Core {
             rd += drop;
             dropped += drop;
         }
+        store(p, n);
+    }
+    /**
+     * Mint a push, de vár, amíg van hely (semmi nem esik ki). Élő adásnál, ha közben cfg.pauseRestartMs ideig nem olvasnak
+     * (szünet), a következő olvasásig vár. false: leállítás, vagy ilyen szünet utáni folytatás (a hívó az élő adástól
+     * indul újra).
+     */
+    bool pushWait(const float* p, size_t n, bool live) {
+        std::unique_lock<std::mutex> lk(m);
+        if (!capFrames || !ch || n > capFrames) return !quit;
+        uint64_t seen = reads;
+        auto since = Clock::now();
+        while (!quit && !stale && wr - rd + n > capFrames) {
+            cv.wait_for(lk, std::chrono::milliseconds(50));
+            if (reads != seen) { seen = reads; since = Clock::now(); }
+            else if (live && Clock::now() - since > std::chrono::milliseconds(cfg.pauseRestartMs)) stale = true;
+        }
+        if (stale) {
+            cv.wait(lk, [&] { return quit || !stale; });
+            return false;
+        }
+        if (quit) return false;
+        store(p, n);
+        return true;
+    }
+
+private:
+    void store(const float* p, size_t n) {   // m alatt, van hely
         for (size_t i = 0; i < n; ++i) {
             const size_t idx = static_cast<size_t>((wr + i) % capFrames) * ch;
             std::memcpy(&fifo[idx], p + i * ch, ch * sizeof(float));
@@ -537,10 +580,14 @@ namespace {
 
 using Core = RadioDecoder::Core;
 
-/** A kapcsolat bájtjai az ICY-metaadat nélkül; az első kRewindKeep bájt visszatekerhető. Csak a dolgozó szál használja. */
+/**
+ * A forrás (kapcsolat vagy HLS-lánc) bájtjai az ICY-metaadat nélkül; az első kRewindKeep bájt visszatekerhető.
+ * Csak a dolgozó szál használja.
+ */
 class Reader {
 public:
-    Reader(Core& c, HttpStream& h, size_t metaint) : c_(c), h_(h), icy_(metaint) {}
+    using Source = std::function<size_t(uint8_t*, size_t)>;   // 0: a forrás vége
+    Reader(Core& c, Source s, size_t metaint) : c_(c), src_(std::move(s)), icy_(metaint) {}
     size_t read(uint8_t* dst, size_t n) {
         size_t got = 0;
         while (got < n) {
@@ -637,7 +684,7 @@ private:
         if (eof_) return false;
         for (;;) {
             uint8_t tmp[16384];
-            const size_t n = h_.read(tmp, sizeof(tmp));
+            const size_t n = src_(tmp, sizeof(tmp));
             if (n == 0) { eof_ = true; return false; }
             audio_.clear();
             metas_.clear();
@@ -665,7 +712,7 @@ private:
         }
     }
     Core& c_;
-    HttpStream& h_;
+    Source src_;
     IcyDemux icy_;
     std::vector<uint8_t> buf_, audio_;
     std::vector<std::string> metas_;
@@ -685,6 +732,8 @@ struct Codec {
     bool formatChanged = false;
     /** Legfeljebb frames keret; 0: a kapcsolat vége (vagy dekódolhatatlan). */
     virtual size_t decode(float* out, size_t frames) = 0;
+    /** A forrásból már kiolvasott, de még nem dekódolt bájtok (a cím és a hang összehangolásához). */
+    virtual size_t pending() const { return 0; }
 };
 
 /** Vorbis-megjegyzésekből a „most szól” szöveg (Ogg Vorbis / Opus folyamnál a szám váltásakor új lánc jön). */
@@ -711,6 +760,7 @@ public:
     size_t decode(float* out, size_t frames) override {
         return static_cast<size_t>(drmp3_read_pcm_frames_f32(&mp3_, frames, out));
     }
+    size_t pending() const override { return mp3_.dataSize; }
 
 private:
     static size_t onRead(void* u, void* out, size_t n) { return static_cast<Reader*>(u)->read(static_cast<uint8_t*>(out), n); }
@@ -976,6 +1026,7 @@ public:
         }
         return got;
     }
+    size_t pending() const override { return buf_.size(); }
 
 private:
     static constexpr size_t kWant = 16 * 1024;   // legalább két teljes ADTS-keret (egy keret legfeljebb 8191 bájt)
@@ -1019,15 +1070,24 @@ private:
             if (fi.bytesconsumed == 0) return false;
             buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(fi.bytesconsumed, buf_.size())));
             if (fi.samples == 0 || fi.channels == 0) continue;
+            // HE-AACv2 (PS): a sztereó adat csak az első keretek után jön, addig a dekóder monót ad. Ezért SBR-es monónál
+            // eleve két csatornát adunk (a monó mindkettőre kerül), különben minden kapcsolat formátumváltással kezdődne
             if (first && rate == 0) {
                 rate = static_cast<uint32_t>(fi.samplerate);
-                ch = fi.channels;
-            } else if (fi.samplerate != rate || fi.channels != ch) {
+                ch = fi.channels == 1 && fi.sbr != NO_SBR ? 2 : fi.channels;
+            }
+            const bool widen = ch == 2 && fi.channels == 1;
+            if (fi.samplerate != rate || (fi.channels != ch && !widen)) {
                 formatChanged = true;
                 return false;
             }
             const float* s = static_cast<const float*>(pcm);
-            left_.assign(s, s + fi.samples);
+            if (widen) {
+                left_.resize(fi.samples * 2);
+                for (unsigned long i = 0; i < fi.samples; ++i) left_[2 * i] = left_[2 * i + 1] = s[i];
+            } else {
+                left_.assign(s, s + fi.samples);
+            }
             leftOff_ = 0;
             return true;
         }
@@ -1081,9 +1141,460 @@ std::unique_ptr<Codec> makeCodec(StreamFormat f, Reader& r, Core& c) {
 /** Az éppen nyitott kapcsolat bejegyzése (a megszakításhoz); a kapcsolat előtt szűnik meg. */
 struct ConnReg {
     Core& c;
-    ConnReg(Core& core, HttpStream* h) : c(core) { std::lock_guard<std::mutex> lk(c.m); c.conn = h; }
+    bool quit;   // már leállították: a kapcsolatot el sem kell kezdeni
+    ConnReg(Core& core, HttpStream* h) : c(core) { std::lock_guard<std::mutex> lk(c.m); c.conn = h; quit = c.quit; }
     ~ConnReg() { std::lock_guard<std::mutex> lk(c.m); c.conn = nullptr; }
 };
+
+/** A dekóder formátumának átvétele: az első dekóder adja a puffer formátumát; később eltérő formátum: false. */
+bool adoptFormat(Core& c, const Codec& k, double maxBufferSec) {
+    std::lock_guard<std::mutex> lk(c.m);
+    if (!c.formatKnown) {
+        c.rate = k.rate;
+        c.ch = k.ch;
+        c.capFrames = static_cast<size_t>(maxBufferSec * c.rate);
+        c.preFrames = std::min(c.capFrames / 2, static_cast<size_t>(c.cfg.prebufferSec * c.rate));
+        c.fifo.assign(c.capFrames * c.ch, 0.0f);
+        c.formatKnown = true;
+    } else if (c.rate != k.rate || c.ch != k.ch) {
+        return false;
+    }
+    c.codec = k.name;
+    c.reconnecting = false;
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------- HLS
+
+constexpr double kHlsBufferSec = 20.0;      // egy szegmens (akár 11–25 s) egyszerre érkezik: nagyobb puffer, és várakozás
+constexpr int kHlsMaxVariantTries = 4;
+constexpr int kHlsMaxFailures = 3;          // egymás utáni sikertelen lista vagy szegmens
+constexpr int kHlsMaxSilent = 5;            // egymás utáni szegmens hang nélkül
+constexpr int kHlsRetries = 1;              // egy szegmens ismétlése végleges hibánál (pl. 404) …
+constexpr int kHlsTransientRetries = 4;     // … és átmenetinél (5xx, időtúllépés): a tárhely néha később kapja meg
+constexpr int kHlsStallS = 10;              // egy kérés legfeljebb ennyit vár adatra (a puffer 20 s)
+
+/**
+ * Szegmentált adás folyamatos bájtfolyamként (ADTS vagy MP3). „Lánc”: az egy dekóderrel lejátszható rész; megszakadásnál
+ * (EXT-X-DISCONTINUITY, kimaradt szegmens, más fajta vagy új EXT-X-MAP) a read() 0-t ad, broke() igaz, és a hívó
+ * nextChain() után új dekódert indít. Csak a dolgozó szál használja; minden kérés a HttpStream-en megy (címellenőrzés,
+ * időkorlát, megszakíthatóság), az átirányítások is.
+ */
+class HlsSource {
+public:
+    explicit HlsSource(Core& c) : c_(c) {}
+
+    std::string err;
+    bool fatal = false;
+
+    /** body: az u címről már letöltött lista. */
+    bool open(const RadioUrl& u, const std::string& body) {
+        hls::Playlist pl;
+        if (!hls::parsePlaylist(body, pl)) return fail("playlist", true);
+        orig_ = listUrl_ = u;
+        lastLoad_ = Clock::now();
+        if (pl.master) {
+            const std::vector<std::string> cand = hls::pickVariants(pl);
+            if (cand.empty()) return fail("hls", true);
+            bool ok = false;
+            for (size_t i = 0; i < cand.size() && i < static_cast<size_t>(kHlsMaxVariantTries) && !ok; ++i) {
+                RadioUrl v;
+                if (!resolveLocation(u, cand[i], v, nullptr)) { err = "playlist"; continue; }
+                orig_ = listUrl_ = v;
+                ok = loadList(pl);
+                if (!ok && err == "aborted") return false;
+            }
+            if (!ok) { fatal = err == "blocked"; return false; }
+        }
+        take(std::move(pl));
+        // újracsatlakozás ugyanarra a listára: onnan folytatjuk, ahol tartottunk (ismétlés és kihagyás nélkül)
+        const std::string key = orig_.host + orig_.target.substr(0, orig_.target.find('?'));
+        bool resumed = false;
+        {
+            std::lock_guard<std::mutex> lk(c_.m);
+            const auto& s = list_.segments;
+            if (c_.hlsKey == key && list_.hasSequence && c_.hlsNext >= s.front().seq && c_.hlsNext <= s.back().seq + 1) {
+                next_ = c_.hlsNext;
+                resumed = true;
+            }
+            c_.hlsKey = key;
+        }
+        if (!resumed) startLive();
+        return true;
+    }
+
+    /** Az új lánc első szegmense; false: nincs (err / fatal / ended). */
+    bool prime() {
+        if (off_ == cur_.size() && !loadNext()) { done_ = true; return false; }
+        break_ = false;
+        chainFmt_ = curFmt_;
+        mark();
+        return true;
+    }
+    StreamFormat format() const { return chainFmt_; }
+
+    size_t read(uint8_t* dst, size_t n) {
+        if (broke_ || done_) return 0;
+        if (off_ == cur_.size()) {
+            if (!loadNext()) { done_ = true; return 0; }
+            if (break_) { broke_ = true; return 0; }   // a letöltött szegmens már a következő láncé
+            mark();
+        }
+        const size_t k = std::min(n, cur_.size() - off_);
+        std::memcpy(dst, cur_.data() + off_, k);
+        off_ += k;
+        chainBytes_ += k;
+        return k;
+    }
+    bool broke() const { return broke_; }
+    bool done() const { return done_; }
+    bool ended() const { return ended_; }
+    bool finite() const { return list_.end; }   // véges (nem élő) adás: szünet után onnan folytatódik, ahol tartott
+    void nextChain() {
+        broke_ = false;
+        chainBytes_ = 0;
+        marks_.clear();
+        at_ = Mark();
+    }
+
+    /** Hosszú szünet után: a régi rész helyett az élő adástól. */
+    bool goLive() {
+        nextChain();
+        cur_.clear();
+        off_ = 0;
+        if (!reload()) return false;
+        startLive();
+        return true;
+    }
+
+    /** A lánc pos-adik bájtjáig jutott a dekóder: a közben elkezdett szegmensek címe (üres: nincs új). */
+    std::string titleAt(uint64_t pos) {
+        std::string t;
+        while (!marks_.empty() && marks_.front().off <= pos) {
+            at_ = std::move(marks_.front());
+            marks_.pop_front();
+            if (!at_.title.empty()) t = at_.title;
+        }
+        return t;
+    }
+    /** Formátumváltásnál az új formátum első szegmense (titleAt(pos) után). */
+    uint64_t resumeSeq(uint64_t pos) const { return pos - std::min(pos, at_.off) < 8192 ? at_.seq : at_.seq + 1; }
+    uint64_t chainSeq() const { return curSeq_; }
+
+private:
+    struct Mark {
+        uint64_t off = 0, seq = 0;
+        std::string title;
+    };
+    bool fail(const char* e, bool f) { err = e; fatal = f; return false; }
+    bool miss(const std::string& e) { err = e; return false; }
+    void mark() { marks_.push_back({ chainBytes_, curSeq_, curTitle_ }); }
+    bool quit() const { std::lock_guard<std::mutex> lk(c_.m); return c_.quit; }
+
+    /** Egy lista, fejléc vagy szegmens letöltése a memóriába (átirányításokkal, méret- és időkorláttal). */
+    bool fetch(RadioUrl u, size_t maxBytes, int limitS, bool list, std::vector<uint8_t>& out, RadioUrl* finalUrl) {
+        const auto deadline = Clock::now() + std::chrono::seconds(limitS);
+        NetOptions o = c_.cfg.net;
+        o.icyMetaData = false;
+        o.headTimeoutS = std::min(o.headTimeoutS, kHlsStallS);
+        o.stallTimeoutS = std::min(o.stallTimeoutS, kHlsStallS);
+        transient_ = true;
+        bool plain = !list || !gzip_;
+        for (int hop = 0; hop <= kMaxHops; ++hop) {
+            out.clear();
+            if (Clock::now() >= deadline) return miss("timeout");
+            HttpStream hs;
+            ConnReg reg(c_, &hs);
+            if (reg.quit) return miss("aborted");
+            o.compressed = !plain;
+            HttpHead head;
+            std::string e;
+            if (!hs.open(u, o, head, e)) {
+                if (!plain && e == "connect") { plain = true; continue; }   // pl. tömörítés nélkül fordított curl
+                return miss(e);
+            }
+            const int st = head.status;
+            if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) {
+                RadioUrl next;
+                if (!resolveLocation(u, head.get("location"), next, nullptr)) return miss("redirect");
+                u = next;
+                continue;
+            }
+            if (st != 200) { transient_ = st >= 500 || st == 429; return miss("http"); }
+            uint64_t want = 0;
+            if (!head.get("content-encoding").empty() || !hls::parseU64(head.get("content-length"), want)) want = 0;
+            if (want > maxBytes) return miss(list ? "playlist" : "hls");
+            uint8_t buf[16384];
+            while (const size_t n = hs.read(buf, sizeof(buf))) {
+                out.insert(out.end(), buf, buf + n);
+                if (out.size() > maxBytes) return miss(list ? "playlist" : "hls");
+                if (Clock::now() >= deadline) return miss("timeout");
+            }
+            if (quit()) return miss("aborted");
+            if (out.empty()) return miss("empty");
+            if (out.size() < want) return miss("eof");   // félbeszakadt letöltés
+            if (list && plain) gzip_ = false;
+            if (finalUrl) *finalUrl = u;
+            return true;
+        }
+        return miss("redirect");
+    }
+
+    bool loadList(hls::Playlist& pl) {
+        lastLoad_ = Clock::now();
+        std::vector<uint8_t> body;
+        RadioUrl fin;
+        const int limit = std::max(1, c_.cfg.net.headTimeoutS);
+        // az átirányítás utáni cím él tovább (nem kérünk minden frissítéshez új munkamenetet); ha az lejárt, az eredeti
+        bool ok = fetch(listUrl_, hls::kMaxPlaylistBytes, limit, true, body, &fin);
+        if (!ok && err == "http" && listUrl_.str() != orig_.str()) ok = fetch(orig_, hls::kMaxPlaylistBytes, limit, true, body, &fin);
+        if (!ok) return false;
+        hls::Playlist p;
+        if (!hls::parsePlaylist(std::string(body.begin(), body.end()), p) || p.master) return miss("playlist");
+        listUrl_ = fin;
+        pl = std::move(p);
+        return true;
+    }
+    bool reload() {
+        hls::Playlist pl;
+        if (!loadList(pl)) return false;
+        take(std::move(pl));
+        return true;
+    }
+    void take(hls::Playlist&& pl) {
+        if (!pl.hasSequence && !pl.end) {
+            // sorszám nélküli csúszó lista: az utoljára lejátszott szegmens címéhez igazítjuk
+            uint64_t base = list_.segments.empty() ? (1ull << 32) : next_;
+            for (size_t i = pl.segments.size(); i-- > 0;)
+                if (!lastUri_.empty() && pl.segments[i].uri == lastUri_) { base = next_ - 1 - i; break; }
+            for (size_t i = 0; i < pl.segments.size(); ++i) pl.segments[i].seq = base + i;
+        }
+        changed_ = list_.segments.empty() || pl.segments.back().seq != list_.segments.back().seq;
+        double td = pl.targetDuration;
+        if (td <= 0) for (const auto& s : pl.segments) td = std::max(td, s.duration);
+        td_ = std::clamp(td, 1.0, 60.0);
+        list_ = std::move(pl);
+    }
+    /** Élő adásnál a lista végétől legalább három céldarabnyira (RFC 8216, 6.3.3), véges adásnál az elejétől. */
+    void startLive() {
+        const auto& s = list_.segments;
+        size_t i = s.size();
+        if (list_.end) i = 0;
+        else for (double left = 0; i > 0 && left < 3 * td_;) left += s[--i].duration;
+        next_ = s[i].seq;
+        break_ = true;
+    }
+    bool sleepUntil(Clock::time_point t) {
+        std::unique_lock<std::mutex> lk(c_.m);
+        return !c_.cv.wait_until(lk, t, [&] { return c_.quit; });
+    }
+    /** Várakozás a lista következő frissítéséig, és a frissítés; false: vége (err). */
+    bool refresh() {
+        const double wait = std::max(1.0, changed_ ? std::min(td_, std::max(1.0, list_.segments.back().duration)) : td_ / 2);
+        if (!sleepUntil(lastLoad_ + std::chrono::milliseconds(static_cast<int>(wait * 1000)))) return miss("aborted");
+        if (reload()) { listFailures_ = 0; return true; }
+        if (err == "blocked") fatal = true;
+        changed_ = false;
+        return !fatal && err != "aborted" && ++listFailures_ < kHlsMaxFailures;
+    }
+    bool ensureMap(const std::string& uri) {
+        if (uri == mapUri_) return true;
+        hls::Mp4Track track;
+        if (!uri.empty()) {
+            RadioUrl u;
+            std::vector<uint8_t> raw;
+            if (!resolveLocation(listUrl_, uri, u, nullptr)) return miss("playlist");
+            if (!fetch(u, hls::kMaxMapBytes, segmentLimitS(), false, raw, nullptr)) return false;
+            track = hls::parseMp4Init(raw.data(), raw.size());
+        }
+        // csak a cím változott (pl. új kulcs a lekérdezésben), a hangsáv ugyanaz: a dekóder maradhat
+        if (!track_.valid || !track.valid || track.id != track_.id || track.profile != track_.profile ||
+            track.freqIndex != track_.freqIndex || track.channels != track_.channels)
+            break_ = true;
+        track_ = track;
+        mapUri_ = uri;
+        return true;
+    }
+    int segmentLimitS() const { return static_cast<int>(std::clamp(2 * td_, 20.0, 60.0)); }
+
+    /** A következő szegmens hangja a cur_-be; false: az adás vége vagy hiba. */
+    bool loadNext() {
+        cur_.clear();
+        off_ = 0;
+        const auto dry = Clock::now();
+        const double stallS = std::max(3 * td_, static_cast<double>(std::min(15, c_.cfg.net.stallTimeoutS)));
+        for (;;) {
+            if (quit()) return miss("aborted");
+            const auto it = std::find_if(list_.segments.begin(), list_.segments.end(), [&](const hls::Segment& s) { return s.seq >= next_; });
+            if (it == list_.segments.end()) {
+                if (list_.end) { ended_ = true; return miss("eof"); }
+                // kicsit régebbi lista: egy lemaradt tükörszerver; jóval kisebb sorszám: az adó újraindult
+                const uint64_t newest = list_.segments.back().seq;
+                if (next_ > newest + 1 && next_ - newest - 1 > std::max<size_t>(list_.segments.size(), 3)) { startLive(); continue; }
+                if (std::chrono::duration<double>(Clock::now() - dry).count() > stallS)
+                    return miss(silent_ > 0 ? "hls" : failures_ > 0 ? lastFailure_ : "eof");   // az ok, ha a szegmensek voltak rosszak
+                if (!refresh()) return false;
+                continue;
+            }
+            const hls::Segment s = *it;
+            if (s.encrypted) return fail("encrypted", true);
+            if (s.byteRange) return fail("hls", true);
+            if (s.seq != next_ || s.discontinuity) break_ = true;   // kiesett szegmens, illetve jelzett megszakadás
+            next_ = s.seq;
+            if (s.gap) {
+                pass(s);
+                break_ = true;
+                if (++silent_ >= kHlsMaxSilent) return miss("eof");
+                continue;
+            }
+            RadioUrl u;
+            std::vector<uint8_t> raw;
+            bool ok = ensureMap(s.map);
+            if (ok) ok = resolveLocation(listUrl_, s.uri, u, nullptr) ? fetch(u, hls::kMaxSegmentBytes, segmentLimitS(), false, raw, nullptr)
+                                                                      : miss("playlist");
+            if (!ok) {
+                if (err == "aborted") return false;
+                if (err == "blocked") { fatal = true; return false; }
+                lastFailure_ = err;
+                if (retrySeq_ != s.seq) { retrySeq_ = s.seq; retries_ = 0; }
+                if (++retries_ <= (transient_ ? kHlsTransientRetries : kHlsRetries)) {
+                    // friss listával (a cím vagy a benne lévő kulcs megváltozhatott); ha közben kiesett belőle, ugrunk
+                    if (!sleepUntil(lastLoad_ + std::chrono::seconds(1))) return miss("aborted");
+                    if (!reload() && (err == "aborted" || err == "blocked")) { fatal = err == "blocked"; return false; }
+                    continue;
+                }
+                pass(s);
+                break_ = true;
+                if (++failures_ >= kHlsMaxFailures) return miss(lastFailure_);
+                continue;
+            }
+            pass(s);
+            failures_ = 0;
+            if (break_) ts_.reset();
+            hls::SegmentAudio a = hls::segmentAudio(raw, ts_, track_);
+            if (a.encrypted) return fail("encrypted", true);
+            if (a.bytes.empty()) {
+                break_ = true;
+                if (a.unsupported || ++silent_ >= kHlsMaxSilent) { std::lock_guard<std::mutex> lk(c_.m); return fail("hls", !c_.formatKnown); }
+                continue;
+            }
+            silent_ = 0;
+            if (a.format != chainFmt_) break_ = true;
+            cur_ = std::move(a.bytes);
+            curFmt_ = a.format;
+            curSeq_ = s.seq;
+            curTitle_ = s.title;
+            for (const auto& tag : a.id3) {
+                if (!s.title.empty()) break;
+                player::TrackTags t;
+                player::detail::parseId3v2(tag.data(), tag.size(), t);
+                const std::string txt = commentTitle(t);
+                if (!txt.empty()) curTitle_ = txt;
+            }
+            return true;
+        }
+    }
+    /** A szegmens elintézve (lejátsszuk vagy kihagyjuk): a következő sorszám jön. */
+    void pass(const hls::Segment& s) {
+        next_ = s.seq + 1;
+        lastUri_ = s.uri;
+        std::lock_guard<std::mutex> lk(c_.m);
+        c_.hlsNext = next_;
+    }
+
+    Core& c_;
+    RadioUrl orig_, listUrl_;               // a lista címe átirányítás előtt és után
+    hls::Playlist list_;
+    double td_ = 10;
+    bool changed_ = true, gzip_ = true, transient_ = false;
+    Clock::time_point lastLoad_;
+    uint64_t next_ = 0;
+    std::string lastUri_, mapUri_, lastFailure_;
+    hls::Mp4Track track_;
+    hls::TsDemux ts_;
+    std::vector<uint8_t> cur_;              // a mostani szegmens hangja
+    size_t off_ = 0;
+    StreamFormat curFmt_ = StreamFormat::Unknown, chainFmt_ = StreamFormat::Unknown;
+    uint64_t curSeq_ = 0, chainBytes_ = 0;
+    std::string curTitle_;
+    std::deque<Mark> marks_;
+    Mark at_;
+    int listFailures_ = 0, failures_ = 0, silent_ = 0, retries_ = 0;
+    uint64_t retrySeq_ = UINT64_MAX;
+    bool break_ = true, broke_ = false, done_ = false, ended_ = false;
+};
+
+/** Szegmentált adás a lista letöltésétől a hibáig vagy a végéig (a visszatérés jelentése mint a session-é). */
+void hlsSession(Core& c, const RadioUrl& u, const std::string& body, std::string& err, bool& fatal, uint64_t& framesOut) {
+    HlsSource src(c);
+    auto out = [&] { err = src.err; fatal = src.fatal; };
+    if (!src.open(u, body)) return out();
+    int badChains = 0;
+    bool rated = false;
+    for (;;) {
+        if (!src.prime()) {
+            out();
+            if (src.ended()) { err = "ended"; fatal = true; }
+            return;
+        }
+        Reader rd(c, [&src](uint8_t* p, size_t n) { return src.read(p, n); }, 0);
+        std::unique_ptr<Codec> codec = makeCodec(src.format(), rd, c);
+        if (!codec) {
+            if (src.done() && !src.ended()) return out();
+            if (!src.broke() || ++badChains >= kHlsMaxFailures) { err = "decode"; return; }
+            src.nextChain();   // túl rövid vagy sérült rész két megszakadás között
+            continue;
+        }
+        if (!adoptFormat(c, *codec, std::max(c.cfg.maxBufferSec, kHlsBufferSec))) {
+            std::lock_guard<std::mutex> lk(c.m);
+            src.titleAt(0);
+            c.hlsNext = src.resumeSeq(0);
+            err = "formatChange";
+            fatal = true;
+            return;
+        }
+        std::vector<float> tmp(1024 * static_cast<size_t>(codec->ch));
+        uint64_t frames = 0;
+        bool live = true;
+        while (const size_t n = codec->decode(tmp.data(), 1024)) {
+            const uint64_t pos = rd.tell() - std::min<uint64_t>(rd.tell(), codec->pending());
+            const std::string t = src.titleAt(pos);
+            if (!t.empty()) c.addTitle(t);
+            live = c.pushWait(tmp.data(), n, !src.finite());
+            if (!live) break;
+            badChains = 0;
+            framesOut += n;
+            frames += n;
+            if (!rated && frames >= 3ull * codec->rate) {   // a tényleges adatsebesség (a lista BANDWIDTH mezője gyakran pontatlan)
+                rated = true;
+                std::lock_guard<std::mutex> lk(c.m);
+                c.bitrate = static_cast<int>(std::lround(pos * 8.0 * codec->rate / frames / 1000.0));
+            }
+        }
+        if (!live) {
+            {
+                std::lock_guard<std::mutex> lk(c.m);
+                if (c.quit) { err = "aborted"; return; }
+            }
+            if (!src.goLive()) return out();
+            continue;
+        }
+        if (codec->formatChanged) {
+            const uint64_t pos = rd.tell() - std::min<uint64_t>(rd.tell(), codec->pending());
+            src.titleAt(pos);
+            std::lock_guard<std::mutex> lk(c.m);
+            c.hlsNext = src.resumeSeq(pos);
+            err = "formatChange";
+            fatal = true;
+            return;
+        }
+        if (src.broke()) { src.nextChain(); continue; }
+        out();
+        if (src.ended()) { err = "ended"; fatal = true; }
+        else if (!src.done()) err = "decode";
+        return;
+    }
+}
 
 /**
  * Egy kapcsolat: átirányítások és lejátszási lista követése (minden lépés újra ellenőrizve), a formátum felismerése,
@@ -1092,7 +1603,8 @@ struct ConnReg {
 void session(Core& c, std::string& err, bool& fatal, uint64_t& framesOut) {
     RadioUrl u;
     if (!parseRadioUrl(c.cfg.url, u, nullptr)) { err = "url"; fatal = true; return; }
-    for (int hop = 0;; ++hop) {
+    std::string hlsList;   // szegmentált adás: az u címről letöltött lista (a lejátszása a kapcsolat bontása után)
+    for (int hop = 0; hlsList.empty(); ++hop) {
         if (hop > kMaxHops) { err = "redirect"; fatal = true; return; }
         {
             std::lock_guard<std::mutex> lk(c.m);
@@ -1126,20 +1638,26 @@ void session(Core& c, std::string& err, bool& fatal, uint64_t& framesOut) {
             const long br = std::strtol(head.get("icy-br").c_str(), nullptr, 10);
             c.bitrate = br > 0 && br < 100000 ? static_cast<int>(br) : 0;
         }
-        Reader rd(c, hs, metaint);
+        Reader rd(c, [&hs](uint8_t* p, size_t n) { return hs.read(p, n); }, metaint);
         uint8_t pk[512];
         const size_t pn = rd.peek(pk, sizeof(pk));
         if (pn == 0) { err = "empty"; return; }
         const StreamFormat f = sniffFormat(head.get("content-type"), pk, pn);
-        if (f == StreamFormat::Playlist) {
+        if (f == StreamFormat::Playlist || f == StreamFormat::Hls) {
             std::string body;
             uint8_t tmp[4096];
-            while (body.size() <= kMaxPlaylistBytes) {
+            size_t limit = f == StreamFormat::Hls ? hls::kMaxPlaylistBytes : kMaxPlaylistBytes;
+            while (body.size() <= limit) {
                 const size_t n = rd.read(tmp, sizeof(tmp));
                 if (n == 0) break;
                 body.append(reinterpret_cast<const char*>(tmp), n);
+                if (body.size() > limit && limit < hls::kMaxPlaylistBytes && hls::looksLikeHls(body)) limit = hls::kMaxPlaylistBytes;
             }
-            if (body.size() > kMaxPlaylistBytes) { err = "playlist"; fatal = true; return; }
+            if (body.size() > limit) { err = "playlist"; fatal = true; return; }
+            if (f == StreamFormat::Hls || hls::looksLikeHls(body)) {
+                hlsList = std::move(body);
+                continue;
+            }
             const auto urls = playlistUrls(body);
             RadioUrl next;
             if (urls.empty() || !resolveLocation(u, urls[0], next, nullptr)) { err = "playlist"; fatal = true; return; }
@@ -1153,22 +1671,10 @@ void session(Core& c, std::string& err, bool& fatal, uint64_t& framesOut) {
         }
         std::unique_ptr<Codec> codec = makeCodec(f, rd, c);
         if (!codec) { err = "decode"; return; }
-        {
-            std::lock_guard<std::mutex> lk(c.m);
-            if (!c.formatKnown) {
-                c.rate = codec->rate;
-                c.ch = codec->ch;
-                c.capFrames = static_cast<size_t>(c.cfg.maxBufferSec * c.rate);
-                c.preFrames = std::min(c.capFrames / 2, static_cast<size_t>(c.cfg.prebufferSec * c.rate));
-                c.fifo.assign(c.capFrames * c.ch, 0.0f);
-                c.formatKnown = true;
-            } else if (c.rate != codec->rate || c.ch != codec->ch) {
-                err = "formatChange";   // a lejátszó új hangfolyamot nyit (a vezérlő újraindítja)
-                fatal = true;
-                return;
-            }
-            c.codec = codec->name;
-            c.reconnecting = false;
+        if (!adoptFormat(c, *codec, c.cfg.maxBufferSec)) {
+            err = "formatChange";   // a lejátszó új hangfolyamot nyit (a vezérlő újraindítja)
+            fatal = true;
+            return;
         }
         std::vector<float> tmp(1024 * static_cast<size_t>(codec->ch));
         for (;;) {
@@ -1195,6 +1701,7 @@ void session(Core& c, std::string& err, bool& fatal, uint64_t& framesOut) {
         else err = "eof";
         return;
     }
+    hlsSession(c, u, hlsList, err, fatal, framesOut);
 }
 
 void runWorker(std::shared_ptr<Core> cp) {
@@ -1207,10 +1714,21 @@ void runWorker(std::shared_ptr<Core> cp) {
         session(c, err, fatal, frames);
         std::unique_lock<std::mutex> lk(c.m);
         if (c.quit) break;
+        if (err == "ended" && c.formatKnown) break;   // véges HLS-adás: a puffer kifut, nem hiba
+        if (err == "formatChange" && !c.hlsKey.empty()) {
+            // HLS: a pufferben még sok (akár 20 s) hang van a régi formátumban, az előbb elszól; csak utána jelezzük a
+            // váltást. A folyam a jelzés után is nyitva marad kicsit (csend), hogy a vezérlő új hangfolyamot nyithasson.
+            c.buffering = false;
+            while (!c.quit && c.wr - c.rd > c.rate / 5) c.cv.wait_for(lk, std::chrono::milliseconds(50));
+            c.failed = true;
+            c.error = err;
+            c.cv.wait_for(lk, std::chrono::seconds(5), [&] { return c.quit; });
+            break;
+        }
         if (fatal || !c.formatKnown) {   // az első kapcsolat hibája végleges (a felhasználó azonnal lássa)
             c.failed = true;
             c.terminal = true;
-            c.error = err;
+            c.error = err == "ended" ? "empty" : err;
             break;
         }
         failures = (c.rate && frames / c.rate >= 10) ? 0 : failures + 1;
@@ -1269,6 +1787,9 @@ std::unique_ptr<RadioDecoder> RadioDecoder::open(const Config& cfgIn, std::strin
     core->cfg.maxBufferSec = std::clamp(core->cfg.maxBufferSec, core->cfg.prebufferSec * 2, 30.0);
     core->cfg.maxFailures = std::clamp(core->cfg.maxFailures, 0, 1000);
     core->cfg.backoffBaseMs = std::clamp(core->cfg.backoffBaseMs, 10, 30000);
+    core->cfg.pauseRestartMs = std::clamp(core->cfg.pauseRestartMs, 200, 60000);
+    core->hlsKey = cfgIn.resumeKey;
+    core->hlsNext = cfgIn.resumeSeq;
     std::unique_ptr<RadioDecoder> d(new RadioDecoder(core));
     const auto deadline = Clock::now() + std::chrono::seconds(core->cfg.net.headTimeoutS * 2 + 10) +
                           std::chrono::milliseconds(static_cast<int>(core->cfg.prebufferSec * 1000));
@@ -1301,6 +1822,14 @@ size_t RadioDecoder::read(float* out, size_t frames) {
     std::lock_guard<std::mutex> lk(c.m);
     const uint32_t ch = c.ch;
     if (!c.formatKnown || ch == 0 || frames == 0) return 0;
+    ++c.reads;
+    if (c.stale) {   // hosszú szünet után (HLS): a régi rész kiesik, a dolgozó szál az élő adástól folytatja
+        c.rd = c.wr;
+        c.titles.clear();
+        c.buffering = true;
+        c.stale = false;
+        c.cv.notify_all();
+    }
     if (c.buffering && !c.terminal) {
         std::memset(out, 0, frames * ch * sizeof(float));   // újrapufferelés: csend, a lejátszó nem áll le
         return frames;
@@ -1353,6 +1882,12 @@ RadioStatus RadioDecoder::statusOf(const Core& c) {
     s.icyName = c.icyName;
     s.streamTitle = c.title;
     return s;
+}
+
+void RadioDecoder::resumeFrom(const Core& c, Config& cfg) {
+    std::lock_guard<std::mutex> lk(c.m);
+    cfg.resumeKey = c.hlsKey;
+    cfg.resumeSeq = c.hlsNext;
 }
 
 bool RadioDecoder::closed(const Core& c) {
@@ -1439,18 +1974,25 @@ bool catalogSearch(const CatalogQuery& query, const NetOptions& net, std::vector
         if (body.size() > kMaxCatalogBytes) { err = "size"; return false; }
         json::Value v;
         if (!json::parse(body, v) || v.type != json::Value::Type::Array) { err = "json"; continue; }
-        more = v.arr.size() >= limit;   // a kihagyott (HLS-es, hibás) tételek is számítanak a lapba
+        more = v.arr.size() >= limit;   // a kihagyott (hibás) tételek is számítanak a lapba
         for (const auto& e2 : v.arr) {
             if (out.size() >= limit) break;
             auto s = [&](const char* k) { const json::Value* x = e2.get(k); return x ? x->stringOr("") : std::string(); };
             CatalogItem it;
             it.name = cleanText(s("name"), 120);
-            std::string link = s("url_resolved");
-            if (link.empty()) link = s("url");
-            while (!link.empty() && (link.back() == ' ' || link.back() == '\r' || link.back() == '\n')) link.pop_back();
+            // szegmentált (HLS) adásnál az eredeti cím megy előre: a feloldottban gyakran lejáró kulcs van
+            const json::Value* h = e2.get("hls");
+            const bool segmented = h && h->numberOr(0) != 0;
+            std::string link;
             RadioUrl ru;
-            if (it.name.empty() || !parseRadioUrl(link, ru, nullptr)) continue;
-            if (const json::Value* h = e2.get("hls"); h && h->numberOr(0) != 0) continue;   // szegmentált adás: nem játszható
+            for (const char* k : { segmented ? "url" : "url_resolved", segmented ? "url_resolved" : "url" }) {
+                std::string l = s(k);
+                while (!l.empty() && (l.back() == ' ' || l.back() == '\r' || l.back() == '\n')) l.pop_back();
+                if (l.empty()) continue;
+                if (parseRadioUrl(l, ru, nullptr)) link = l;
+                if (!link.empty() || !segmented) break;   // a sima adásnál a feloldott cím dönt, mint eddig
+            }
+            if (it.name.empty() || link.empty()) continue;
             it.url = link;
             it.codec = cleanText(s("codec"), 16);
             it.country = cleanText(s("countrycode"), 4);

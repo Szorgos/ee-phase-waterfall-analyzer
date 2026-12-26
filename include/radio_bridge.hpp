@@ -427,7 +427,8 @@ private:
                 const RadioStatus st = RadioDecoder::statusOf(*core_);
                 if (st.state == RadioState::Failed && st.error == "formatChange" && !station_.empty()) {
                     want_ = station_;
-                    ++gen_;
+                    resume_ = core_;   // HLS: a váltás helyétől folytatjuk
+                    resumeGen_ = ++gen_;
                 }
             }
             if (gen_ == seen) continue;
@@ -439,11 +440,16 @@ private:
             else if (!store_.get(id, s)) { connecting_ = false; error_ = "unknown"; continue; }
             cancel_ = false;
             connecting_ = true;
+            std::shared_ptr<RadioDecoder::Core> resume = std::move(resume_);
+            resume_.reset();
+            const bool resumeHere = resumeGen_ == seen;   // közben nem indítottak mást
             lk.unlock();
             RadioDecoder::Config cfg;
             cfg.url = s.url;
             cfg.station = s.name;
             cfg.net = net_;
+            if (resume && resumeHere) RadioDecoder::resumeFrom(*resume, cfg);
+            resume.reset();
             std::string err;
             auto dec = RadioDecoder::open(cfg, err, &cancel_);
             std::shared_ptr<RadioDecoder::Core> core = dec ? dec->core() : nullptr;
@@ -485,6 +491,8 @@ private:
     uint64_t gen_ = 0;
     bool connecting_ = false;
     std::shared_ptr<RadioDecoder::Core> core_;
+    std::shared_ptr<RadioDecoder::Core> resume_;   // formátumváltás: a régi folyam, amelytől az új átveszi a helyet
+    uint64_t resumeGen_ = 0;
     // állomáskereső
     std::mutex searchM_;
     uint64_t searchGen_ = 0;

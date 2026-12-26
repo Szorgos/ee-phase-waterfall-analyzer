@@ -48,7 +48,10 @@ A rádió élő adását. A minőség az adótól függ; gyenge minőségű adá
 
 ## Gyakori hibák
 - **„Ez a cím egy weboldal, nem hangfolyam.”** A rádió honlapjának címét adtad meg, nem az adásét. A hallgatási cím kell.
-- **„Ez szegmentált (HLS) adás”.** Ezt az adásfajtát a program még nem ismeri. Nézd meg, van-e a rádiónak másik címe.
+- **„Ez az adás titkosított, ezért nem játszható le.”** Az ilyen adás védett, a program nem tudja megszólaltatni. Nézd
+  meg, van-e a rádiónak másik címe.
+- **„Ez a szegmentált (HLS) adás olyan formátumú, amelyet a program nem ismer.”** Az .m3u8 végű címek többsége szól, de
+  néhány ritka hangformátumot a program nem ismer. Itt is egy másik cím segíthet.
 - **Linuxon vagy Raspberry Pi-n a program a „curl” programot kéri.** Ez egy kis letöltőprogram; telepítsd a rendszer
   csomagkezelőjével.
 - **Nem indul, mert hálózati lejátszóra játszol.** A rádió csak ezen a gépen szólhat. Válaszd vissza ezt a gépet az
@@ -60,3 +63,4 @@ A rádió élő adását. A minőség az adótól függ; gyenge minőségű adá
 - Kereséskor az állomáskatalógus szerverei látják a géped internetcímét és azt, amit keresel. A keresőt bármikor
   kikapcsolhatod ([Kereső kikapcsolása](ui:lib.radioCatalogOff), a nézet alján), a felvett állomásaid megmaradnak.
 - Az adás élő: szünet után onnan folytatódik, ahol az adás éppen tart, vagy legfeljebb kb. 10 másodperccel korábbról.
+- A szegmentált (HLS, .m3u8 végű) adás lassabban indul, és kb. fél perccel az élő mögött járhat.

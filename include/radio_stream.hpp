@@ -20,7 +20,13 @@
  * lista 64 KB, ICY-blokk 4080 bájt, PCM-puffer legfeljebb 10 s (a régebbi rész túlcsorduláskor kiesik).
  *
  * Formátumok: MP3, AAC (ADTS; AAC-LC, HE-AAC, HE-AACv2 a FAAD2-vel), Ogg Vorbis, Ogg Opus, FLAC (natív és Ogg; a láncolt
- * Ogg-adásnál számonként új dekóder), ICY metaadat („most szól”), PLS / M3U lista. Nem: HLS (szegmentált folyam, "hls").
+ * Ogg-adásnál számonként új dekóder), ICY metaadat („most szól”), PLS / M3U lista.
+ *
+ * Szegmentált (HLS, .m3u8) élő adás (hls.hpp): AAC (MPEG-TS, ADTS vagy fMP4) és MP3 szegmensek. A legnagyobb
+ * sávszélességű, csak hangot adó változat szól; indulás a lista végétől három céldarabnyira. Minden lista, fejléc és
+ * szegmens a fenti címellenőrzésen megy át, az átirányítások is. A dekódoló itt vár a puffer (20 s) helyére, nem dob el
+ * semmit; 10 s-nál hosszabb szünet után az élő adástól folytatja. Korlátok: lista 1 MB, szegmens 16 MB, fejléc
+ * (EXT-X-MAP) 256 KB. Nem támogatott: titkosított vagy DRM-es adás ("encrypted"); más hangfajta, EXT-X-BYTERANGE ("hls").
  */
 #include <atomic>
 #include <cstdint>
@@ -48,6 +54,7 @@ struct NetOptions {
     std::function<bool(int family, const uint8_t* addr)> allowAddr;
     std::vector<std::string> extraHeaders;   // további kérésfejlécek, pl. "Range: bytes=1000-"
     bool icyMetaData = true;                 // "Icy-MetaData: 1" (a rádióé; véges fájlnál ki)
+    bool compressed = false;                 // tömörített válasz is jöhet (a törzs kitömörítve érkezik; a HLS-listáknál)
 };
 
 /**
@@ -87,7 +94,7 @@ struct CatalogItem {
 constexpr const char* kCatalogBase = "https://all.api.radio-browser.info";
 
 /**
- * Keresés név szerint a katalógusban (legfeljebb 50 találat, a népszerűség szerint; HLS nélkül). Csak olvas: kattintás-
+ * Keresés név szerint a katalógusban (legfeljebb 50 találat, a népszerűség szerint). Csak olvas: kattintás-
  * számlálót és más adatot nem küld. A kérés a rádió szállításán megy (SSRF-ellenőrzés, időkorlát), a válasz legfeljebb
  * 1 MB. reg: a nyitott kapcsolat bejegyzése a megszakításhoz (nullptr: vége). baseUrl: más katalógus (a tesztekhez).
  * false: err = "query", "json", "size", vagy a szállítás hibakódja.
@@ -114,8 +121,8 @@ const char* stateName(RadioState s);
 struct RadioStatus {
     RadioState state = RadioState::Connecting;
     std::string error;        // a végleges hiba kódja (Failed), illetve az utolsó újracsatlakozás oka
-    std::string codec;        // "mp3", "vorbis", "opus", "flac"
-    int bitrate = 0;          // kbit/s az icy-br fejlécből (0: ismeretlen)
+    std::string codec;        // "mp3", "aac", "vorbis", "opus", "flac"
+    int bitrate = 0;          // kbit/s az icy-br fejlécből, HLS-nél a szegmensekből mérve (0: ismeretlen)
     uint64_t reconnects = 0;
     uint64_t droppedFrames = 0;
     uint64_t framesIn = 0;       // a kapcsolat(ok)ból dekódolt összes keret (diagnosztika: a szerver üteme)
@@ -133,6 +140,9 @@ public:
         double maxBufferSec = 10.0;
         int maxFailures = 8;          // egymás utáni sikertelen újracsatlakozás után végleges hiba
         int backoffBaseMs = 1000;     // az újracsatlakozás várakozása: base, 2×base, … legfeljebb 30 s
+        int pauseRestartMs = 10000;   // HLS: ennyi olvasás nélküli idő (szünet) után az élő adástól folytatja
+        std::string resumeKey;        // HLS: folytatás formátumváltás után (resumeFrom tölti ki)
+        uint64_t resumeSeq = 0;
     };
 
     /**
@@ -156,6 +166,8 @@ public:
     std::shared_ptr<Core> core() const { return core_; }
     static RadioStatus statusOf(const Core& c);
     static bool closed(const Core& c);
+    /** Formátumváltás ("formatChange") után: ugyanaz a HLS-adás a váltás helyétől folytatódjon a cfg-vel nyitott dekóderben. */
+    static void resumeFrom(const Core& c, Config& cfg);
 
 private:
     explicit RadioDecoder(std::shared_ptr<Core> c);

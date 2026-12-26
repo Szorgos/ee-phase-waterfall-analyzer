@@ -10,7 +10,7 @@
  *    Ez a media_url.hpp isAllowedMediaUrl ellentéte: ott egy szűk https-fehérlista, itt bármely nyilvános http(s) cím.
  *  - IcyDemux: az ICY metaadat (icy-metaint) kiválasztása a hangfolyamból, StreamTitle kinyerése.
  *  - sniffFormat: a folyam formátuma a Content-Type és az első bájtok alapján.
- *  - playlistUrls: PLS és egyszerű M3U lejátszási lista (a rádiók gyakran így adják meg a címet); HLS-t nem.
+ *  - playlistUrls: PLS és egyszerű M3U lejátszási lista (a rádiók gyakran így adják meg a címet); a HLS listái: hls.hpp.
  *  - parseHttpHead: a válasz fejléce (HTTP/1.x, HTTP/2 és a régi „ICY 200 OK” sor).
  */
 #include <algorithm>
