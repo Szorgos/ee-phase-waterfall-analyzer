@@ -7384,6 +7384,52 @@ static void testBridgeAutoProfile() {
         }
         bridge.stop();
     }
+
+    // --- Más számítású azonosítóval mentett szűrő (telefonos app 1.8.0-ig): újraindítás után is a profilé ---
+    {
+        IrData room;
+        room.sampleRate = 48000;
+        room.name = "szoba.wav";
+        room.left = { 0.5f, 0.125f, -0.25f };
+        IrData other = room;   // ugyanakkora, de más szűrő: nem tévesztheti össze
+        other.left[2] = 0.25f;
+        const std::string phoneId = "00c0ffee00c0ffee", otherId = "00facade00facade", own = irContentId(room);
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            cur = transparentParams();
+            cur.set(kFlagConvolver, true);
+            cur.set(kFlagEq, false);
+            liveIr = room;
+            irLib.clear();
+            IrData renamed = room;
+            renamed.name = "Szoba";
+            irLib[phoneId] = encodeIrFile(renamed);
+            irLib[otherId] = encodeIrFile(other);
+            const std::string refTail = R"(","name":"szoba.wav","sr":48000,"frames":3,"ch":1}},)";
+            presetsDoc = presetsDoc0;
+            presetsDoc.insert(presetsDoc.find("\"Hangfal\":{"), R"("Másik":{"kind":"ir","bands":[],"ir":{"id":")" + otherId + refTail +
+                                                                    R"("Szoba":{"kind":"ir","bands":[],"ir":{"id":")" + phoneId + refTail);
+            dev = speaker;
+        }
+        WebSocketBridge bridge(kPort);
+        const bool started = bridge.start(makeCb());
+        CHECK(started, "a híd a telefonról mentett szűrővel indul");
+        if (!started) return;
+        net::socket_t s = wsConnectLive(kPort, "/", nullptr, 3000);
+        CHECK(s != net::kInvalidSocket, "a felület csatlakozik");
+        if (s != net::kInvalidSocket) {
+            wsSendText(s, R"({"type":"hello"})");
+            CHECK(!wsWaitFor(s, "\"id\":\"" + phoneId + "\"", 3000).empty(), "a szóló szűrő azonosítója a profilé, nem a tartalomból számolt");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1300));   // az első észlelés rögzít
+            setDev(btAssigned);
+            const std::string sw = wsWaitFor(s, "\"auto_profile_switched\"", 5000);
+            CHECK(sw.find("\"profile\":\"Fejes\"") != std::string::npos && sw.find("\"kept\"") == std::string::npos, "a mentett szűrőről váltva nincs új profil");
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(irLib.count(own) == 0 && irLib.count(phoneId) == 1 && irLib.count(otherId) == 1, "a szűrő nem kerül kétszer a tárba");
+            net::closeSocket(s);
+        }
+        bridge.stop();
+    }
 }
 
 #ifdef __linux__

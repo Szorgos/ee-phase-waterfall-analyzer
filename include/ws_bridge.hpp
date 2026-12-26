@@ -2598,8 +2598,11 @@ private:
             sendText(buildStateMessage("ir", false, zone));
             return;
         }
-        activeIrId_ = irContentId(ir);   // ha bitre ugyanez a szűrő már a tárban van, az azonosítója is ismert
-        if (!cb_.loadLibraryIr || cb_.loadLibraryIr(activeIrId_) != encodeIrFile(ir)) activeIrId_.clear();
+        activeIrId_ = profileIrId(ir);
+        if (activeIrId_.empty()) {
+            activeIrId_ = irContentId(ir);   // ha bitre ugyanez a szűrő már a tárban van, az azonosítója is ismert
+            if (!cb_.loadLibraryIr || cb_.loadLibraryIr(activeIrId_) != encodeIrFile(ir)) activeIrId_.clear();
+        }
         if (cb_.setIr) cb_.setIr(std::move(ir));
         broadcast(buildStateMessage("ir"));   // mindenki (a küldő is) az új IR-t látja
     }
@@ -2614,8 +2617,39 @@ private:
         if (!cb_.getIr || !cb_.loadLibraryIr || !cb_.saveLibraryIr) return;
         const IrData ir = cb_.getIr();
         bool wrote = false;
-        if (!ir.empty()) activeIrId_ = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
+        activeIrId_ = profileIrId(ir);
+        if (!ir.empty() && activeIrId_.empty()) activeIrId_ = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
         updateAutoStored(wrote, atStart);
+    }
+
+    /**
+     * Annak a tárolt szűrőnek az azonosítója, amelyre egy profil hivatkozik, és a mintái bitre ezek; üres, ha nincs ilyen.
+     * A telefonos app 1.8.0-ig más számítással adott azonosítót: a tartalom-azonosító ilyenkor nem egyezne a profiléval, a
+     * profil szűrője nem mentettnek látszana, és kétszer kerülne a tárba. A név nem számít, azt a profil átírhatta.
+     */
+    std::string profileIrId(const IrData& ir) const {
+        if (ir.empty() || !cb_.getPresets || !cb_.loadLibraryIr) return {};
+        json::Value root;
+        if (!json::parse(cb_.getPresets(), root) || root.type != json::Value::Type::Object) return {};
+        const json::Value* presets = root.get("presets");
+        if (!presets || presets->type != json::Value::Type::Object) return {};
+        const std::string own = irContentId(ir);
+        std::string found;
+        for (const auto& kv : presets->obj) {
+            const json::Value* ref = kv.second.type == json::Value::Type::Object ? kv.second.get("ir") : nullptr;
+            const json::Value* v = ref && ref->type == json::Value::Type::Object ? ref->get("id") : nullptr;
+            const std::string id = v ? v->stringOr("") : std::string();
+            if (!isValidIrId(id) || id == found) continue;
+            const json::Value* n = ref->get("frames");   // a profil mérete alapján a legtöbb szűrőt be sem kell olvasni
+            if (n && n->numberOr(0) != static_cast<double>(ir.frames())) continue;
+            IrData o;
+            if (!decodeIrFile(cb_.loadLibraryIr(id), o, kBridgeMaxIrFrames) || o.sampleRate != ir.sampleRate || o.left != ir.left ||
+                o.right != ir.right || o.lr != ir.lr || o.rl != ir.rl)
+                continue;
+            if (id == own) return id;
+            if (found.empty()) found = id;
+        }
+        return found;
     }
 
     /**
