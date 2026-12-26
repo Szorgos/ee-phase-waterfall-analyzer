@@ -662,10 +662,10 @@ enum class Unsaved { None, Ir, Eq };
 /** Az EQ-sávok egyeznek-e, a profilba mentés kerekítésével (a felület bandsSignature-jének megfelelője). */
 inline bool sameBands(const EqBandPod* a, uint32_t na, const EqBandPod* b, uint32_t nb) {
     if (na != nb) return false;
-    const auto near = [](float x, float y, double unit) { return std::fabs(static_cast<double>(x) - y) <= 0.6 * unit; };
+    const auto close = [](float x, float y, double unit) { return std::fabs(static_cast<double>(x) - y) <= 0.6 * unit; };
     for (uint32_t i = 0; i < na; ++i)
-        if (a[i].type != b[i].type || a[i].mode != b[i].mode || a[i].slope != b[i].slope || !near(a[i].freq, b[i].freq, 0.01) ||
-            !near(a[i].gainDb, b[i].gainDb, 0.01) || !near(a[i].q, b[i].q, 0.001) || !near(a[i].width, b[i].width, 0.001))
+        if (a[i].type != b[i].type || a[i].mode != b[i].mode || a[i].slope != b[i].slope || !close(a[i].freq, b[i].freq, 0.01) ||
+            !close(a[i].gainDb, b[i].gainDb, 0.01) || !close(a[i].q, b[i].q, 0.001) || !close(a[i].width, b[i].width, 0.001))
             return false;
     return true;
 }

@@ -712,8 +712,8 @@ static void testPlayback() {
 
         // a következő szám már előre be van töltve: tekerés vissza, illetve a sor szerkesztése a határ előtt
         r.q->play(r.items, 0);
-        const size_t near = starts[1] - 5000;
-        r.q->command("seek", static_cast<double>(near) / k.rate);
+        const size_t before = starts[1] - 5000;
+        r.q->command("seek", static_cast<double>(before) / k.rate);
         pull(*r.p, *r.out, 100);
         waitBuffered(*r.p, k.rate / 2);
         const size_t back = static_cast<size_t>(k.rate / 10);
@@ -721,14 +721,14 @@ static void testPlayback() {
         g = pull(*r.p, *r.out, starts[1] + 2000 - back);
         CHECK(same(g, want, back, diff) && g.size() / 2 == starts[1] + 2000 - back, "%s: visszatekerés az előretöltött következő szám mellől (%zu)", k.name, diff);
         r.q->play(r.items, 0);
-        r.q->command("seek", static_cast<double>(near) / k.rate);
+        r.q->command("seek", static_cast<double>(before) / k.rate);
         pull(*r.p, *r.out, 100);
         waitBuffered(*r.p, k.rate / 2);
         r.q->add({ r.items[4] }, false);   // ugyanaz következik: a szétdobott előretöltés után is folytonos
         g = pull(*r.p, *r.out, 9000);
-        CHECK(g.size() == 18000 && same(g, want, near + 100, diff), "%s: a sor bővítése a határ előtt: folytonos (%zu)", k.name, diff);
+        CHECK(g.size() == 18000 && same(g, want, before + 100, diff), "%s: a sor bővítése a határ előtt: folytonos (%zu)", k.name, diff);
         r.q->play(r.items, 0);
-        r.q->command("seek", static_cast<double>(near) / k.rate);
+        r.q->command("seek", static_cast<double>(before) / k.rate);
         pull(*r.p, *r.out, 100);
         waitBuffered(*r.p, k.rate / 2);
         r.q->remove(1);                    // a 2. szám kiesik: az 1. után a 3. eleje jön
@@ -736,7 +736,7 @@ static void testPlayback() {
         std::vector<float> a(g.begin(), g.begin() + std::min<std::ptrdiff_t>(4900 * 2, static_cast<std::ptrdiff_t>(g.size())));
         std::vector<float> b(g.begin() + static_cast<std::ptrdiff_t>(a.size()), g.end());
         size_t d2 = 0;
-        CHECK(b.size() == 200 && same(a, want, near + 100, diff) && same(b, want, starts[2], d2), "%s: törölt szomszéd: a határ után a 3. szám eleje (%zu, %zu)", k.name, diff, d2);
+        CHECK(b.size() == 200 && same(a, want, before + 100, diff) && same(b, want, starts[2], d2), "%s: törölt szomszéd: a határ után a 3. szám eleje (%zu, %zu)", k.name, diff, d2);
 
 #ifndef _WIN32
         // a lejátszó ezt tényleg használja: a hangfájl neve az indulás után eltűnik, a lemez mégis végigszól
