@@ -584,6 +584,26 @@ int main() {
               "L2.13: 1-3 javaslat keszult");
         if (props && !props->arr.empty() && freq) {
             const size_t K = freq->arr.size();
+            // A mért görbék is megjönnek, és az "offset_db" a célhoz illeszti a várható görbét
+            for (const char* k : { "sat_db", "sub_db" }) {
+                const json::Value* c = v1.get(k);
+                check(c && c->type == json::Value::Type::Array && c->arr.size() == K, "L2.13: mert gorbe a kozos racson");
+            }
+            check(nm(v1, "baseline_offset_db") > -200.0, "L2.13: baseline_offset_db megvan");
+            const json::Value* tgt = v1.get("target_db");
+            const json::Value* sum = props->arr[0].get("energy_sum_db");
+            if (tgt && sum && tgt->arr.size() == K && sum->arr.size() == K) {
+                double err = 0.0;
+                int cnt = 0;
+                for (size_t i = 0; i < K; ++i) {
+                    if (freq->arr[i].num < 40.0 || freq->arr[i].num > 150.0) continue;
+                    err += sum->arr[i].num - nm(props->arr[0], "offset_db") - tgt->arr[i].num;
+                    ++cnt;
+                }
+                std::printf("[L2.13] illesztett gorbe - cel atlaga: %.2f dB, offset=%.2f dB\n", err / std::max(1, cnt),
+                            nm(props->arr[0], "offset_db"));
+                check(cnt > 10 && std::fabs(err / cnt) < 1.5, "L2.13: az offset_db a celhoz illeszti a varhato gorbet");
+            }
             for (const auto& pr : props->arr) {
                 const double fc = nm(pr, "crossover_hz");
                 const double dg = nm(pr, "sub_gain_delta_db");
@@ -647,6 +667,10 @@ int main() {
     const std::string rp0 = waitReq("pdeg0", 10000);
     json::Value vp0;
     const bool pp0 = json::parse(rp0, vp0);
+    for (const char* k : { "freq", "together_0_db", "together_180_db" }) {
+        const json::Value* c = pp0 ? vp0.get(k) : nullptr;
+        check(c && c->type == json::Value::Type::Array && c->arr.size() > 50, "L2.18: az egyutt mert gorbek is megjonnek");
+    }
     std::printf("[L2.18] polaritas (0 vs 180): decision=%s, diff=%.2f dB\n",
                 pp0 ? str(vp0, "decision").c_str() : "?", pp0 ? nm(vp0, "diff_db") : 0.0);
     check(pp0 && str(vp0, "kind") == "sub_align_polarity" && str(vp0, "decision") == "deg0" && nm(vp0, "diff_db") >= 1.5,

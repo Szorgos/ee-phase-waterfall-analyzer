@@ -1275,6 +1275,11 @@ export interface MeasurementErrorMessage {
   variant?: string;
   /** N8: `NO_POINTS` mellett, ha a mentett mérés nem tölthető be vagy a mentés nem sikerült */
   save_state?: MeasurementSaveState;
+  /** 2.1 mélynyomó-illesztés (`step_id: "sub_align_isolation"`): némítás-ellenőrzés adatai */
+  mid_drop_db?: number;
+  deep_bass_diff_db?: number;
+  mains_snr_db?: number;
+  sub_snr_db?: number;
 }
 
 /**
@@ -1593,6 +1598,95 @@ export interface AnalysisBassJointResult {
   preamp_db: number;
 }
 
+/** 2.1 mélynyomó-illesztés (A út, `state.caps` „sub_align”): a mérés szerepe (`start_measurement.sub_role`). */
+export type SubAlignRole = "mains" | "sub" | "together_0" | "together_180";
+
+/** 2.1 mélynyomó-illesztés: a mélynyomón beállítható meredekség (dB/oktáv). */
+export type SubAlignSlope = 12 | 24 | 48;
+
+/** 2.1 mélynyomó-illesztés: `sub_align_measured` válasz a motorból (measurement_session.hpp). */
+export interface SubAlignMeasuredMessage {
+  type: "sub_align_measured";
+  role: SubAlignRole;
+  ok: boolean;
+  snr_db: number;
+  peak_db: number;
+  /** Csak `role === "mains"` esetén */
+  speaker_low_cutoff_hz?: number;
+  speaker_slope_db_per_oct?: number;
+  speaker_steep_rolloff?: boolean;
+  /** Csak `role === "sub"` esetén */
+  isolation?: "ok";
+  mid_drop_db?: number;
+  deep_bass_diff_db?: number;
+}
+
+/** 2.1 mélynyomó-illesztés: egy javaslat a motor válaszában (`sub_align_json.hpp`). */
+export interface SubAlignProposal {
+  id: "recommended" | "alt_low" | "alt_high" | string;
+  crossover_hz: number;
+  sub_slope_db_per_oct: SubAlignSlope | number;
+  sub_gain_delta_db: number;
+  rms_db: number;
+  baseline_rms_db: number;
+  cost: number;
+  /** Ennyivel áll a mért szint a cél fölött (dB): ezt levonva a görbék a célhoz illeszkednek. */
+  offset_db?: number;
+  energy_sum_db: number[];
+  band_worst_db: number[];
+  band_best_db: number[];
+}
+
+/** 2.1 mélynyomó-illesztés: `analysis_result` `kind: "sub_align"` (`sub_align_json.hpp`). */
+export interface AnalysisSubAlignResult {
+  type: "analysis_result";
+  kind: "sub_align";
+  point_id: number;
+  channel: string;
+  req?: string;
+  max_hz: number;
+  speaker_low_cutoff_hz: number;
+  speaker_slope_db_per_oct: number;
+  speaker_steep_rolloff: boolean;
+  estimated_sub_cutoff_hz: number;
+  eval_lo_hz: number;
+  eval_hi_hz: number;
+  baseline_rms_db: number;
+  no_better: boolean;
+  cutoff_above_limit: boolean;
+  freq: number[];
+  target_db: number[];
+  baseline_energy_sum_db: number[];
+  /** A kiindulás szinteltolása a célhoz képest (dB) */
+  baseline_offset_db?: number;
+  proposals: SubAlignProposal[];
+  /** Opcionális: ha a motor küldi a két külön mért görbét a 20–250 Hz rácson */
+  sat_db?: number[];
+  sub_db?: number[];
+}
+
+/** 2.1 mélynyomó-illesztés: 0° / 180° polaritás-döntés (`sub_align_json.hpp`). */
+export type SubAlignPolarityDecision = "deg0" | "deg180" | "undecided";
+
+/** 2.1 mélynyomó-illesztés: `analysis_result` `kind: "sub_align_polarity"` (`sub_align_json.hpp`). */
+export interface AnalysisSubAlignPolarityResult {
+  type: "analysis_result";
+  kind: "sub_align_polarity";
+  point_id: number;
+  channel: string;
+  req?: string;
+  crossover_hz: number;
+  decision: SubAlignPolarityDecision;
+  diff_db: number;
+  mean_0_db: number;
+  mean_180_db: number;
+  min_diff_db: number;
+  /** Opcionális: ha a motor küldi a két együtt mért görbét a 20–250 Hz rácson */
+  freq?: number[];
+  together_0_db?: number[];
+  together_180_db?: number[];
+}
+
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
   playing?: boolean;
@@ -1712,6 +1806,9 @@ export type ServerMessage =
   | AnalysisResultMessage
   | AnalysisExcessCommonResult
   | AnalysisBassJointResult
+  | SubAlignMeasuredMessage
+  | AnalysisSubAlignResult
+  | AnalysisSubAlignPolarityResult
   | PlayerStatusMessage
   | StreamersMessage
   | StreamerTargetMessage
@@ -1956,6 +2053,8 @@ export type ClientMessage =
       keep_ir?: boolean;
       /** S3: a hálózati brumm kivonása (csak ha a kapu átengedi); a régi motor figyelmen kívül hagyja */
       remove_hum?: boolean;
+      /** 2.1 mélynyomó-illesztés (A út, caps „sub_align”): a mérés szerepe */
+      sub_role?: SubAlignRole;
     }
   | { type: "stop_measurement" }
   | {
@@ -2032,6 +2131,33 @@ export type ClientMessage =
       max_bands?: number;
       max_boost_db?: number;
       mode?: BassJointMode;
+    }
+  | {
+      /**
+       * 2.1 mélynyomó-illesztés (A út, `state.caps` „sub_align”): javaslatok számítása a `mains` és `sub`
+       * felvételekből (`ws_bridge.hpp`, handleSubAlignRequest).
+       */
+      type: "analysis_request";
+      kind: "sub_align";
+      req: string;
+      max_hz: number;
+      current_cutoff_hz?: number;
+      current_slope_db_per_oct?: SubAlignSlope;
+      sub_slopes?: SubAlignSlope[];
+      target?: "room_balanced" | "room_warm" | "flat" | "room_preserve";
+      target_bass_db?: number;
+      target_treble_db?: number;
+      target_knee_hz?: number;
+    }
+  | {
+      /**
+       * 2.1 mélynyomó-illesztés (A út, `state.caps` „sub_align”): 0° / 180° polaritás-döntés a két együtt mért
+       * felvételből (`ws_bridge.hpp`, handleSubAlignPolarityRequest).
+       */
+      type: "analysis_request";
+      kind: "sub_align_polarity";
+      req: string;
+      crossover_hz: number;
     }
   | {
       /**

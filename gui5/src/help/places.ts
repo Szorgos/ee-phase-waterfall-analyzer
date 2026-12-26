@@ -135,6 +135,7 @@ const MEASURE_LABELS: Record<MeasurePage, string> = {
   analysis: "meas.page.analysis",
   decay: "meas.page.decay",
   plan: "meas.page.plan",
+  subalign: "meas.page.subalign",
 };
 const TOOL_LABELS: Record<ToolDialog, string> = {
   importAutoEq: "imp.title",
