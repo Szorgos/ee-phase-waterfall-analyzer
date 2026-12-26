@@ -44,7 +44,7 @@ const fx = <T,>(n: string): T => JSON.parse(fs.readFileSync(path.resolve(__dirna
 const SPEC = fx<AnalysisSpectrogramResult>("spectrogram_left.json");
 const RESULT = fx<MeasurementResultMessage>("noise_result.json");
 const POINT = SPEC.point_id;
-const ALL_CAPS = ["library", "room_analysis", "room_phase", "room_resonances", "room_spectrogram"];
+const ALL_CAPS = ["library", "room_analysis", "room_phase", "room_resonances", "room_spectrogram", "sub_align"];
 const CSS = fs.readFileSync(path.resolve(process.cwd(), "src/styles/views/meres.css"), "utf8");
 
 type Req = Extract<ClientMessage, { type: "analysis_request"; point_id: number }>;
@@ -96,7 +96,7 @@ describe("A nézetek két oldalra kerültek, egy sem maradt el", () => {
     expect([...analysis, ...decay].sort()).toEqual([...ALL_VIEWS].sort());
     for (const v of analysis) expect(pageOfView(v), v).toBe("analysis");
     for (const v of decay) expect(pageOfView(v), v).toBe("decay");
-    expect(MEASURE_PAGES).toEqual(["result", "analysis", "decay", "plan"]);
+    expect(MEASURE_PAGES).toEqual(["result", "analysis", "decay", "plan", "subalign"]);
   });
 
   it("régi motornál (nincs elemzés) a Lecsengés oldal nem látszik, és a tárolt választás az Elemzésre esik vissza", () => {
@@ -151,7 +151,7 @@ describe("Fejlécsor: lépések, négy oldal, Új mérés", () => {
       expect(bar.contains(q("btn-meas-new"))).toBe(true);
       expect(q("meas-back")).not.toBeNull();
     }
-    expect([...bar.querySelectorAll(".aq-meas-pages button")].map((b) => b.textContent)).toEqual(["Eredmény", "Elemzés", "Lecsengés", "Szobarajz"]);
+    expect([...bar.querySelectorAll(".aq-meas-pages button")].map((b) => b.textContent)).toEqual(["Eredmény", "Elemzés", "Lecsengés", "Szobarajz", "Mélynyomó"]);
   });
 
   it("a lépés állapota a tárolt mérésből jön; az eredménye a gomb hozzáférhető szövegében és buboréksúgójában olvasható", () => {

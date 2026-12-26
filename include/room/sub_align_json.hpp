@@ -187,6 +187,10 @@ inline std::string runSubAlignJob(const SubAlignJob& job, int pointId, const std
     o << ",\"cutoff_above_limit\":" << (r.cutoffAboveLimit ? "true" : "false");
     o << ",\"freq\":"; arr(o, grid, 2);
     o << ",\"target_db\":"; arr(o, cfg.targetDb, 2);
+    // A mért görbék abszolút (a felvételre jellemző) szinten vannak; a célhoz az "offset_db" igazítja őket
+    o << ",\"baseline_offset_db\":"; num(o, r.baselineOffsetDb, 2);
+    o << ",\"sat_db\":"; arr(o, r.satDb, 2);
+    o << ",\"sub_db\":"; arr(o, r.subDb, 2);
     o << ",\"baseline_energy_sum_db\":"; arr(o, r.baselineEnergySumDb, 2);
     o << ",\"proposals\":[";
     for (size_t i = 0; i < r.proposals.size(); ++i) {
@@ -199,6 +203,7 @@ inline std::string runSubAlignJob(const SubAlignJob& job, int pointId, const std
         o << ",\"rms_db\":"; num(o, p.rmsDb, 3);
         o << ",\"baseline_rms_db\":"; num(o, p.baselineRmsDb, 3);
         o << ",\"cost\":"; num(o, p.cost, 3);
+        o << ",\"offset_db\":"; num(o, p.offsetDb, 2);
         o << ",\"energy_sum_db\":"; arr(o, p.energySumDb, 2);
         o << ",\"band_worst_db\":"; arr(o, p.bandWorstDb, 2);
         o << ",\"band_best_db\":"; arr(o, p.bandBestDb, 2);
@@ -251,6 +256,18 @@ inline std::string runSubAlignPolarityJob(const SubAlignPolarityJob& job, int po
     o << ",\"mean_0_db\":"; num(o, pr.mean0Db, 2);
     o << ",\"mean_180_db\":"; num(o, pr.mean180Db, 2);
     o << ",\"min_diff_db\":"; num(o, pr.minDiffDb, 2);
+    // Az együtt mért két görbe, 1/6 oktávra simítva, a "sub_align" görbéivel közös szinten
+    sub_align_detail::SmoothMatrix sm6;
+    sm6.build(grid, 6.0);
+    auto smooth = [&](const std::vector<double>& db) {
+        std::vector<double> power(db.size()), out;
+        for (size_t i = 0; i < db.size(); ++i) power[i] = std::pow(10.0, db[i] / 10.0);
+        sm6.applyPowerToDb(power, out);
+        return out;
+    };
+    o << ",\"freq\":"; arr(o, grid, 2);
+    o << ",\"together_0_db\":"; arr(o, smooth(mag0), 2);
+    o << ",\"together_180_db\":"; arr(o, smooth(mag180), 2);
     o << '}';
     return o.str();
 }

@@ -192,6 +192,9 @@ struct SubAlignResultA {
     double evalLoHz = 0.0;
     double evalHiHz = 0.0;
     double baselineRmsDb = 0.0;
+    double baselineOffsetDb = 0.0;            // a kiindulás illesztett szinteltolása a célhoz képest (dB)
+    std::vector<double> satDb;                // a hangfalak mért görbéje, 1/6 oktávra simítva (dB)
+    std::vector<double> subDb;                // a mélynyomó mért görbéje, 1/6 oktávra simítva (dB)
     std::vector<double> baselineEnergySumDb;
     std::vector<SubAlignProposalA> proposals;
 };
@@ -1209,6 +1212,9 @@ inline SubAlignResultA alignSubManual(const std::vector<double>& freq,
     double baseOff = 0.0;
     sub_align_detail::computeWeightedRms(freq, res.baselineEnergySumDb, targetDb, valleyMask, iLo, iHi, 0.0,
                                          res.baselineRmsDb, baseOff);
+    res.baselineOffsetDb = baseOff;
+    sm6.applyPowerToDb(satPower, res.satDb);
+    sm6.applyPowerToDb(subPower0, res.subDb);
 
     // Frekvencia-jelöltek [fMin, fMax]-ban (1 Hz lépésköz, kis tartomány, nagyon gyors)
     std::vector<double> fcList;

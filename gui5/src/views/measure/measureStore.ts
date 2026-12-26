@@ -5,6 +5,7 @@ import { CAMERA_HOME, clampCamera, type WaterfallCamera } from "@/dsp/waterfall3
 import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
+import { hasSubAlignCap } from "@/dsp/subAlign";
 import {
   clampSubsonicHz,
   hasSubsonic1HzCap,
@@ -75,19 +76,20 @@ export interface MeasurePrefs {
   panelOpen: Partial<Record<MeasurePage, boolean>>;
 }
 
-/** A Mérés nézet négy oldala (A terv): az eredmény (döntés), az elemző nézetek, a lecsengés és a szobarajz. */
-export type MeasurePage = "result" | "analysis" | "decay" | "plan";
-export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "decay", "plan"];
+/** A Mérés nézet oldalai: az eredmény, az elemző nézetek, a lecsengés, a szobarajz és (caps „sub_align”) a mélynyomó. */
+export type MeasurePage = "result" | "analysis" | "decay" | "plan" | "subalign";
+export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "decay", "plan", "subalign"];
 
 /**
- * A terv Eredmény és Szobarajz képén nincs oldalsó panel (ott a széles tartalom a lényeg): ezeken alapból csukva van,
- * az elemző oldalakon nyitva (a pontok listája és a görbék kapcsolói ott kellenek).
+ * A terv Eredmény, Szobarajz és Mélynyomó képén nincs oldalsó panel (ott a széles tartalom a lényeg): ezeken alapból
+ * csukva van, az elemző oldalakon nyitva (a pontok listája és a görbék kapcsolói ott kellenek).
  */
 export const PANEL_DEFAULT_OPEN: Readonly<Record<MeasurePage, boolean>> = {
   result: false,
   analysis: true,
   decay: true,
   plan: false,
+  subalign: false,
 };
 
 export function isPanelOpen(page: MeasurePage, stored: Partial<Record<MeasurePage, boolean>>): boolean {
@@ -95,11 +97,13 @@ export function isPanelOpen(page: MeasurePage, stored: Partial<Record<MeasurePag
 }
 
 /**
- * A ténylegesen látható oldal: a Lecsengés csak akkor létezik, ha a motor legalább egy nézetét tudja (régi motornál az
- * oldal gombja sem látszik, és a tárolt választás az Elemzésre esik vissza).
+ * A ténylegesen látható oldalak: a Lecsengés csak ha van lecsengés-nézet; a Mélynyomó csak `state.caps` „sub_align”
+ * mellett látszik.
  */
 export function visiblePages(caps: readonly string[]): MeasurePage[] {
-  return MEASURE_PAGES.filter((p) => p !== "decay" || pageViews("decay", caps).length > 0);
+  return MEASURE_PAGES.filter(
+    (p) => (p !== "decay" || pageViews("decay", caps).length > 0) && (p !== "subalign" || hasSubAlignCap(caps))
+  );
 }
 export function effectivePage(page: MeasurePage, caps: readonly string[], single?: MeasureViewId): MeasurePage {
   if (!visiblePages(caps).includes(page)) return "analysis";
@@ -234,7 +238,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
 function readPanelOpen(v: unknown): Partial<Record<MeasurePage, boolean>> {
   const out: Partial<Record<MeasurePage, boolean>> = {};
   if (!v || typeof v !== "object") return out;
-  for (const page of ["result", "analysis", "decay", "plan"] as const) {
+  for (const page of ["result", "analysis", "decay", "plan", "subalign"] as const) {
     const x = (v as Record<string, unknown>)[page];
     if (typeof x === "boolean") out[page] = x;
   }

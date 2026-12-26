@@ -13,6 +13,7 @@ type ToolTopic =
   | "measure"
   | "result"
   | "roomplan"
+  | "subalign"
   | "target"
   | "microphone"
   | "compare"
@@ -61,6 +62,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "tool.measure": "gorbek-olvasasa",
   "tool.result": "eredmeny-oldal",
   "tool.roomplan": "szobarajz",
+  "tool.subalign": "melynyomo-illesztese",
   "tool.target": "celgorbe-profil",
   "tool.microphone": "melyik-mikrofon",
   "tool.compare": "fejhallgatok-osszevetese",

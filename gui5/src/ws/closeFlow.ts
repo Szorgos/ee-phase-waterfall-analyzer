@@ -1,4 +1,5 @@
 import { flushPendingDspSends, nextEqSeq } from "@/store/dspStore";
+import { useSubAlignStore } from "@/store/subAlignStore";
 import { closeNativeWindow } from "@/ws/nativeBridge";
 import { sendEngineMessage, subscribeEqResponse } from "@/ws/session";
 
@@ -29,6 +30,7 @@ export function closeWindowSafely(action: "tray" | "quit"): void {
   };
 
   try {
+    useSubAlignStore.getState().abortActiveMeasurement(false);
     flushPendingDspSends();
   } catch {
     // A mentés hibája miatt az ablak nem maradhat nyitva
@@ -44,7 +46,10 @@ export function closeWindowSafely(action: "tray" | "quit"): void {
 /** Az oldal újratöltésekor vagy elhagyásakor várni nem lehet, de a függő mentések még kimennek. */
 export function bindPageLeaveFlush(): () => void {
   if (typeof window === "undefined") return () => {};
-  const onPageHide = () => flushPendingDspSends();
+  const onPageHide = () => {
+    useSubAlignStore.getState().abortActiveMeasurement(false);
+    flushPendingDspSends();
+  };
   window.addEventListener("pagehide", onPageHide);
   return () => window.removeEventListener("pagehide", onPageHide);
 }

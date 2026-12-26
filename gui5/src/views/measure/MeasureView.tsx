@@ -6,7 +6,13 @@ import { MeasureStage } from "@/views/measure/MeasureStage";
 import { useMeasureStore, type MeasurePage } from "@/views/measure/measureStore";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
 
-const PAGE_TOPIC = { result: "tool.result", analysis: "tool.measure", decay: "tool.measure", plan: "tool.roomplan" } as const satisfies Record<MeasurePage, HelpTopic>;
+const PAGE_TOPIC = {
+  result: "tool.result",
+  analysis: "tool.measure",
+  decay: "tool.measure",
+  plan: "tool.roomplan",
+  subalign: "tool.subalign",
+} as const satisfies Record<MeasurePage, HelpTopic>;
 
 /** A panel egyetlen súgógombja: az éppen nyitott oldal cikke és az első szobamérésé egy menüben. */
 function PageHelp() {
