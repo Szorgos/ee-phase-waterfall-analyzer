@@ -1,5 +1,8 @@
-import { ChevronLeft, Mic } from "lucide-react";
+import { useEffect } from "react";
+import { Archive, ChevronLeft, Mic } from "lucide-react";
+import { hasArchiveCap } from "@/dsp/measurementArchive";
 import { useAppStore } from "@/store/appStore";
+import { useArchiveStore } from "@/store/archiveStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
@@ -33,6 +36,13 @@ export function MeasureToolbar() {
   const prepareNextPoint = useToolsStore((s) => s.prepareNextPoint);
   const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   const sweepRunning = useToolsStore((s) => s.room.sweepRunning);
+
+  // A gomb a darabszámot is mutatja, ezért a lista már itt kell
+  const archive = hasArchiveCap(model.caps);
+  const archived = useArchiveStore((s) => (s.loaded ? s.items.length : null));
+  useEffect(() => {
+    if (archive && model.connected) useArchiveStore.getState().requestList();
+  }, [archive, model.connected]);
 
   const newMeasurement = () => {
     // Ha már van pont, a dialógus a mérés lépésén nyílik, hozzáfűzésre készen (a mikrofon és a szint megvan).
@@ -68,12 +78,18 @@ export function MeasureToolbar() {
 
       <div className="aq-meas-bar-end">
         <div className="aq-seg aq-meas-pages" role="group" aria-label={t("meas.page.label")}>
-          {visiblePages(model.caps).map((p) => (
+          {visiblePages(model.caps).filter((p) => p !== "archive").map((p) => (
             <button key={p} type="button" aria-pressed={page === p} onClick={() => setPage(p)} data-testid={`btn-meas-page-${p}`}>
               {t(`meas.page.${p}`)}
             </button>
           ))}
         </div>
+        {archive && (
+          <button type="button" className="aq-btn aq-meas-archive" aria-pressed={page === "archive"} aria-label={t("meas.page.archive")} onClick={() => setPage(page === "archive" ? "result" : "archive")} data-testid="btn-meas-archive">
+            <Archive size={13} aria-hidden="true" />
+            {!phone && <span>{archived === null ? t("meas.page.archive") : `${t("meas.page.archive")} (${archived})`}</span>}
+          </button>
+        )}
         <button
           type="button"
           className={`aq-btn ${primary === "new" ? "aq-btn-primary" : ""} aq-meas-new`}

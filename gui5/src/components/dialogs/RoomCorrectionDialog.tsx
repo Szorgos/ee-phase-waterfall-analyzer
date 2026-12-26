@@ -32,7 +32,6 @@ import {
   roomSweepSec,
   useToolsStore,
   type RoomChannel,
-  type RoomEqMode,
 } from "@/store/toolsStore";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -42,9 +41,9 @@ import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components
 import { HumResultInfo, micRawText } from "@/components/dialogs/MicHumInfo";
 import { isRemoteInput, isVerifiedPath, localInputs, micKeyForInput, missingMicName, pathOf } from "@/utils/remoteMic";
 import { ensureImportParserLoaded } from "@/utils/sharedScripts";
+import { loadMeasurementFile } from "@/views/measure/loadMeasurementFile";
 import { openMeasureView } from "@/views/measure/navigation";
 import { sendEngineMessage } from "@/ws/session";
-import type { MeasurementResultMessage } from "@/ws/protocol";
 
 const STEPS = [
   { id: 1 as const, key: "room.step1Title" },
@@ -164,7 +163,6 @@ export function RoomCorrectionDialog() {
   const stopMeasurement = useToolsStore((s) => s.stopMeasurement);
   const prepareNextPoint = useToolsStore((s) => s.prepareNextPoint);
   const setRoomAppend = useToolsStore((s) => s.setRoomAppend);
-  const loadSavedMeasurement = useToolsStore((s) => s.loadSavedMeasurement);
   const setRoomReverbMode = useToolsStore((s) => s.setRoomReverbMode);
   const setRoomSweepSec = useToolsStore((s) => s.setRoomSweepSec);
   // U3b: ellenőrző mód
@@ -284,26 +282,7 @@ export function RoomCorrectionDialog() {
   };
 
   const handleLoadSessionFile = async (file: File | null) => {
-    if (!file) return;
-    try {
-      const raw = JSON.parse(await file.text()) as MeasurementResultMessage & {
-        eq_mode?: RoomEqMode;
-        /** U3d: a mentéskori korrekciós simítás (felület-szintű mező; régebbi fájlban nincs) */
-        correction_smoothing?: unknown;
-        /** A mentéskor kikapcsolt szűrők (felület-szintű mező; régebbi fájlban nincs) */
-        filters_off?: unknown;
-      };
-      if (!Array.isArray(raw.freqs) || !Array.isArray(raw.measured_dbs)) {
-        showToast(t("rw.invalidSession"), "error");
-        return;
-      }
-      loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing, raw.filters_off);
-      // F3: a betöltött mérés a Mérés nézet Frekvenciamenet nézetében látszik (a korrekció ott állítható)
-      closeModal();
-      openMeasureView("response", undefined, "result");
-    } catch {
-      showToast(t("rw.invalidSession"), "error");
-    }
+    if (file && !(await loadMeasurementFile(file, closeModal))) showToast(t("rw.invalidSession"), "error");
   };
 
   const viewResult = () => {

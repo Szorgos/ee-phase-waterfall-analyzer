@@ -150,7 +150,7 @@ afterEach(() => {
 
 describe("Az oldalankénti állapot a Mérés tárában", () => {
   it("alap: Eredmény és Szobarajz csukva, Elemzés és Lecsengés nyitva", () => {
-    expect(PANEL_DEFAULT_OPEN).toEqual({ result: false, analysis: true, decay: true, plan: false, subalign: false });
+    expect(PANEL_DEFAULT_OPEN).toEqual({ result: false, analysis: true, decay: true, plan: false, subalign: false, archive: false });
     expect(useMeasureStore.getState().panelOpen).toEqual({});
     expect(isPanelOpen("result", {})).toBe(false);
     expect(isPanelOpen("plan", {})).toBe(false);

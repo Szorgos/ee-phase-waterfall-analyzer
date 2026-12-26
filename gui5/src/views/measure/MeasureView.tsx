@@ -12,6 +12,7 @@ const PAGE_TOPIC = {
   decay: "tool.measure",
   plan: "tool.roomplan",
   subalign: "tool.subalign",
+  archive: "tool.archive",
 } as const satisfies Record<MeasurePage, HelpTopic>;
 
 /** A panel egyetlen súgógombja: az éppen nyitott oldal cikke és az első szobamérésé egy menüben. */

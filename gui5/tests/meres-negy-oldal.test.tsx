@@ -96,7 +96,7 @@ describe("A nézetek két oldalra kerültek, egy sem maradt el", () => {
     expect([...analysis, ...decay].sort()).toEqual([...ALL_VIEWS].sort());
     for (const v of analysis) expect(pageOfView(v), v).toBe("analysis");
     for (const v of decay) expect(pageOfView(v), v).toBe("decay");
-    expect(MEASURE_PAGES).toEqual(["result", "analysis", "decay", "plan", "subalign"]);
+    expect(MEASURE_PAGES).toEqual(["result", "analysis", "decay", "plan", "subalign", "archive"]);
   });
 
   it("régi motornál (nincs elemzés) a Lecsengés oldal nem látszik, és a tárolt választás az Elemzésre esik vissza", () => {
@@ -141,7 +141,8 @@ describe("Fejlécsor: lépések, négy oldal, Új mérés", () => {
   it("a lépések és az oldalválasztó minden oldalon a fejlécsorban vannak; a színpadon nincs belőlük másolat", () => {
     renderMeasure(root);
     const bar = q("meas-toolbar")!;
-    for (const page of MEASURE_PAGES) {
+    // A „Mérések” külön gomb, nem fül (meresek-tara.test.tsx)
+    for (const page of MEASURE_PAGES.filter((p) => p !== "archive")) {
       click(q(`btn-meas-page-${page}`));
       expect(q("meas-pages")!.getAttribute("data-page")).toBe(page);
       expect(pressed(`btn-meas-page-${page}`)).toBe("true");

@@ -1,6 +1,7 @@
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useBassJointStore } from "@/store/bassJointStore";
+import { useArchiveStore } from "@/store/archiveStore";
 import { useSubAlignStore } from "@/store/subAlignStore";
 import { startDetailedCorrection, useDetailedStore } from "@/store/detailedStore";
 import { convolverDisconnected, convolverIngest } from "@/store/roomConvolver";
@@ -124,6 +125,7 @@ export function startEngineSession(): () => void {
         forgetAudioOptsRequests();
         useDetailedStore.getState().onDisconnected();
         useSubAlignStore.getState().onDisconnected();
+        useArchiveStore.getState().onDisconnected();
         useStreamerStore.getState().reset();
         usePlayerStore.getState().markAlbumsStale();
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
@@ -158,6 +160,7 @@ export function startEngineSession(): () => void {
       useToolsStore.getState().ingestServerMessage(msg);
       useBassJointStore.getState().ingestServerMessage(msg);
       useSubAlignStore.getState().ingestServerMessage(msg);
+      useArchiveStore.getState().ingestServerMessage(msg);
       convolverIngest(msg);
       useDetailedStore.getState().ingestServerMessage(msg);
       useMicStore.getState().ingestServerMessage(msg);

@@ -5,6 +5,7 @@ import { CAMERA_HOME, clampCamera, type WaterfallCamera } from "@/dsp/waterfall3
 import { HEAT_SCALES, type HeatScale } from "@/theme/heatRamp";
 import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
+import { hasArchiveCap } from "@/dsp/measurementArchive";
 import { hasSubAlignCap } from "@/dsp/subAlign";
 import {
   clampSubsonicHz,
@@ -77,8 +78,8 @@ export interface MeasurePrefs {
 }
 
 /** A Mérés nézet oldalai: az eredmény, az elemző nézetek, a lecsengés, a szobarajz és (caps „sub_align”) a mélynyomó. */
-export type MeasurePage = "result" | "analysis" | "decay" | "plan" | "subalign";
-export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "decay", "plan", "subalign"];
+export type MeasurePage = "result" | "analysis" | "decay" | "plan" | "subalign" | "archive";
+export const MEASURE_PAGES: readonly MeasurePage[] = ["result", "analysis", "decay", "plan", "subalign", "archive"];
 
 /**
  * A terv Eredmény, Szobarajz és Mélynyomó képén nincs oldalsó panel (ott a széles tartalom a lényeg): ezeken alapból
@@ -90,6 +91,7 @@ export const PANEL_DEFAULT_OPEN: Readonly<Record<MeasurePage, boolean>> = {
   decay: true,
   plan: false,
   subalign: false,
+  archive: false,
 };
 
 export function isPanelOpen(page: MeasurePage, stored: Partial<Record<MeasurePage, boolean>>): boolean {
@@ -102,7 +104,7 @@ export function isPanelOpen(page: MeasurePage, stored: Partial<Record<MeasurePag
  */
 export function visiblePages(caps: readonly string[]): MeasurePage[] {
   return MEASURE_PAGES.filter(
-    (p) => (p !== "decay" || pageViews("decay", caps).length > 0) && (p !== "subalign" || hasSubAlignCap(caps))
+    (p) => (p !== "decay" || pageViews("decay", caps).length > 0) && (p !== "subalign" || hasSubAlignCap(caps)) && (p !== "archive" || hasArchiveCap(caps))
   );
 }
 export function effectivePage(page: MeasurePage, caps: readonly string[], single?: MeasureViewId): MeasurePage {
@@ -238,7 +240,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
 function readPanelOpen(v: unknown): Partial<Record<MeasurePage, boolean>> {
   const out: Partial<Record<MeasurePage, boolean>> = {};
   if (!v || typeof v !== "object") return out;
-  for (const page of ["result", "analysis", "decay", "plan", "subalign"] as const) {
+  for (const page of ["result", "analysis", "decay", "plan", "subalign", "archive"] as const) {
     const x = (v as Record<string, unknown>)[page];
     if (typeof x === "boolean") out[page] = x;
   }

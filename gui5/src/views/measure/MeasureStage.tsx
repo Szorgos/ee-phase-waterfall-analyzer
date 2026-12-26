@@ -41,6 +41,7 @@ import { MeasureViewTabs } from "@/views/measure/MeasureViewTabs";
 import { NoiseRingView } from "@/views/measure/NoiseRingView";
 import { ResultPage } from "@/views/measure/ResultPage";
 import { RoomPlanPage } from "@/views/measure/RoomPlanPage";
+import { ArchivePage } from "@/views/measure/ArchivePage";
 import { SubAlignPage } from "@/views/measure/SubAlignPage";
 import { blockedKey } from "@/views/measure/requestState";
 import { SpectrogramView } from "@/views/measure/SpectrogramView";
@@ -990,6 +991,8 @@ export function MeasureStage() {
         <div className="aq-meas-page" data-testid={`meas-page-${page}`}>
           {page === "result" ? (
             <ResultPage t={t} wheelZoom={phone ? "ctrl" : "plain"} />
+          ) : page === "archive" ? (
+            <ArchivePage t={t} wheelZoom={phone ? "ctrl" : "plain"} />
           ) : page === "subalign" ? (
             <SubAlignPage t={t} wheelZoom={phone ? "ctrl" : "plain"} />
           ) : (

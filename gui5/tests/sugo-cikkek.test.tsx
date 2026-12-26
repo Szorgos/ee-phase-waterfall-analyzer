@@ -41,7 +41,7 @@ function labelOk(written: string, label: string | undefined): boolean {
 describe("súgócikkek", () => {
   it("mindkét nyelven ugyanaz a 69 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
     const [hu, en] = LANGS.map(helpArticles) as [ReturnType<typeof helpArticles>, ReturnType<typeof helpArticles>];
-    expect(hu.length).toBe(71);
+    expect(hu.length).toBe(72);
     const shape = (list: typeof hu) =>
       list.map((a) => ({
         id: a.id,
