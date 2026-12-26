@@ -4,11 +4,12 @@
  * becsült lecsengés. Csak a letett helyekkel számol; helyet nem keres és nem javasol.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { DoorOpen, FolderOpen, RotateCw, Save, Trash2 } from "lucide-react";
+import { Pause, Play, DoorOpen, FolderOpen, RotateCw, Save, Trash2 } from "lucide-react";
 import { MeasureChart, type ChartState } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { NumberField } from "@/components/NumberField";
 import { Card } from "@/components/ui/Card";
+import { useReducedMotion } from "@/analog/useAnalogFeed";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
   CEILING_MATERIALS,
@@ -26,8 +27,30 @@ import {
   type RoomMaterial,
 } from "@/dsp/roomFurnish";
 import { BASS_F_MAX, BASS_F_MIN, DEFAULT_T60, ROOM_LIMITS } from "@/dsp/roomModes";
-import { absorberEffects, ABSORBERS, absorbSpots, effectOf, GAP_CM, heatOf, ownPanelAlpha, PANEL_CM, POROUS, treat, type AbsorberKey, type HeatRange, type OwnPanel, type PorousKey } from "@/dsp/roomAbsorb";
-import { RAY_BANDS, type RayResult, type Treatment } from "@/dsp/roomRays";
+import {
+  absorberEffects,
+  ABSORBER_LOOK,
+  ABSORBERS,
+  absorbSpots,
+  covers,
+  effectOf,
+  GAP_CM,
+  glowLevels,
+  HEAT_RANGES,
+  heatOf,
+  onBase,
+  ownPanelAlpha,
+  PANEL_CM,
+  POROUS,
+  shareOf,
+  softHeat,
+  treat,
+  type HeatRange,
+  type OwnPanel,
+  type PorousKey,
+} from "@/dsp/roomAbsorb";
+import { soundPaths } from "@/dsp/roomPaths";
+import { RAY_BANDS, type PanelLook, type RayResult, type RayScene, type Treatment } from "@/dsp/roomRays";
 import { CELSIUS_RANGE, DEFAULT_CELSIUS, fromCelsius, TEMPERATURE_UNITS, toCelsius, type TemperatureUnit } from "@/dsp/roomTemperature";
 import { SHAPE_LIMITS, wallAngle } from "@/dsp/roomShape";
 import { useAppStore } from "@/store/appStore";
@@ -35,7 +58,7 @@ import { PLACE_LABEL_KEY } from "@/views/measure/RoomPlanDrawing";
 import { alignMeasured, type RoomPlanViewProps } from "@/views/measure/RoomPlanView";
 import { MAX_FURNITURE, roomText, shapeKind, useRoomShapeStore } from "@/views/measure/roomShapeStore";
 import { ShapePlanEditor } from "@/views/measure/ShapePlanEditor";
-import { ShapeRoom3d } from "@/views/measure/ShapeRoom3d";
+import { ShapeRoom3d, type HeatLayer } from "@/views/measure/ShapeRoom3d";
 import { useT, type T } from "@/views/measure/useMeasureModel";
 import { useRayMap } from "@/views/measure/useRayMap";
 import { useShapeCurves } from "@/views/measure/useShapeCurves";
@@ -99,6 +122,11 @@ function Swatches({ label, value, fallback, onChange, testId, t }: { label: stri
 }
 
 const NO_PANELS: Treatment[] = [];
+interface Run {
+  base: unknown;
+  scene: RayScene;
+  result: RayResult;
+}
 
 export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSwitch }: RoomPlanViewProps & { modeSwitch: ReactNode }) {
   const t = useT();
@@ -173,10 +201,12 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
   const [own, setOwn] = useState<OwnPanel>({ material: "rockwool", kg: 50, cm: 10, gapCm: 5 });
   const ownAlpha = useMemo(() => ownPanelAlpha(own), [own]);
   const rays = useRayMap(layout, heatOn, dragging);
-  // A panelek nélküli eredmény, az összevetéshez
-  const before = useRef<{ base: unknown; result: RayResult } | null>(null);
-  if (rays.result && rays.layout === layout && treatments.length === 0) before.current = { base, result: rays.result };
-  const without = before.current?.base === base ? before.current.result : null;
+  // A panelek nélküli és a panelekkel számolt eredmény, az összevetéshez
+  const before = useRef<Run | null>(null);
+  const after = useRef<Run | null>(null);
+  if (rays.result && rays.scene && rays.layout === layout) (treatments.length === 0 ? before : after).current = { base, scene: rays.scene, result: rays.result };
+  const [plainRun, triedRun] = [before.current, treatments.length > 0 && after.current?.base === base ? after.current : null];
+  const without = plainRun?.base === base ? plainRun.result : null;
   // A lecsengés a hangsugarakból, ha már van eredmény; különben a tábla szerinti becslés
   const fromRays = heatOn && without !== null;
   const digits = fromRays ? 2 : 1;
@@ -194,17 +224,36 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
   const most = Math.max(0.5, ...bars.flatMap((b) => b.values.map((v) => v ?? 0)));
   const [heatRange, setHeatRange] = useState<HeatRange>("mid");
   const [spotIndex, setSpotIndex] = useState(0);
+  // A helyek és a színskála a panelek nélküli szobáé: így látszik, mennyit gyengült ugyanaz a folt
   const layer = useMemo(() => {
-    if (!heatOn || !rays.scene || !rays.result) return null;
-    const heat = heatOf(rays.scene, rays.result.run, heatRange);
-    return { scene: rays.scene, heat, spots: absorbSpots(rays.scene, heat) };
-  }, [heatOn, rays.scene, rays.result, heatRange]);
-  const tryPanel = (alpha: readonly number[]) => {
-    const spot = layer?.spots[chosenSpot];
-    if (layer && spot) setTried({ base, list: [...treatments, treat(layer.scene, spot, alpha)] });
-  };
+    if (!heatOn || !plainRun) return null;
+    const { scene } = plainRun;
+    const plain = heatOf(scene, plainRun.result.run, heatRange);
+    const soft = softHeat(scene, plain);
+    const top = Math.max(1e-12, ...soft);
+    const total = plain.reduce((s, v) => s + v, 0);
+    const heat = triedRun ? onBase(scene, triedRun.scene, heatOf(triedRun.scene, triedRun.result.run, heatRange)) : plain;
+    const spots = absorbSpots(scene, plain);
+    return { scene, spots, shares: spots.map((s) => shareOf(scene, s, heat, total)), now: glowLevels(triedRun ? softHeat(scene, heat) : soft, top), before: triedRun ? glowLevels(soft, top) : null };
+  }, [heatOn, plainRun, triedRun, heatRange]);
+  const paths = useMemo(() => (layer ? soundPaths(layer.scene, layer.spots, treatments, HEAT_RANGES[heatRange]) : []), [layer, treatments, heatRange]);
   const chosenSpot = Math.min(spotIndex, Math.max(0, (layer?.spots.length ?? 1) - 1));
-  const heatLayer = useMemo(() => (layer ? { ...layer, chosen: chosenSpot, onChoose: setSpotIndex } : null), [layer, chosenSpot]);
+  const spotNow = layer?.spots[chosenSpot];
+  const onSpot = spotNow && treatments.find((q) => covers(q, spotNow));
+  const [playing, setPlaying] = useState(true);
+  const [compare, setCompare] = useState(1);
+  const calm = useReducedMotion();
+  /** Egy helyen egy panel lehet: az új a régi helyére kerül. */
+  const tryPanel = (alpha: readonly number[] | null, look?: PanelLook) => {
+    if (!layer || !spotNow) return;
+    const rest = treatments.filter((q) => !covers(q, spotNow));
+    setCompare(1);
+    setTried({ base, list: alpha ? [...rest, treat(layer.scene, spotNow, alpha, look)] : rest });
+  };
+  const heatLayer = useMemo<HeatLayer | null>(
+    () => (layer ? { scene: layer.scene, spots: layer.spots, now: layer.now, before: layer.before, paths, panels: treatments, chosen: chosenSpot, onChoose: setSpotIndex, playing, compare } : null),
+    [layer, paths, treatments, chosenSpot, playing, compare]
+  );
   const num = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const num1 = (v: number) => v.toLocaleString(lang, { maximumFractionDigits: 0 });
   const chosen = picked !== null ? furniture[picked] : undefined;
@@ -231,6 +280,25 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
           </span>
         </div>
         <div className="aq-shape-canvas">{stage === "plan" ? <ShapePlanEditor t={t} /> : <ShapeRoom3d t={t} heat={heatLayer} />}</div>
+        {stage === "heat" && layer && (
+          <div className="aq-shape-fx" data-testid="shape-fx">
+            {!calm && (
+              <button type="button" className="aq-btn" onClick={() => setPlaying((v) => !v)} data-testid="shape-fx-play">
+                {playing ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />} {t(playing ? "shape.pause" : "shape.play")}
+              </button>
+            )}
+            <span data-kind="direct">{t("shape.direct")}</span>
+            <span data-kind="reflected">{t("shape.reflected")}</span>
+            <span data-kind="heat">{t("shape.weakStrong")}</span>
+            {treatments.length > 0 && (
+              <label className="ms-auto">
+                {t("shape.before")}
+                <input type="range" className="aq-range" min={0} max={1} step={0.01} value={compare} disabled={!layer.before} onChange={(e) => setCompare(Number(e.target.value))} aria-label={t("shape.beforeAfter")} data-testid="shape-fx-compare" />
+                {t("shape.after")}
+              </label>
+            )}
+          </div>
+        )}
         <p className="aq-shape-note">{t(stage === "plan" ? "shape.hintPlan" : stage === "heat" ? "shape.hintHeat" : "shape.hint3d")}</p>
       </Card>
 
@@ -334,7 +402,10 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
                     {name}
                     {where && <small>{where}</small>}
                   </span>
-                  <em>{Math.round(q.share * 100)}%</em>
+                  <em>
+                    {treatments.some((p) => covers(p, q)) && layer.before ? `${Math.round(q.share * 100)} → ` : ""}
+                    {layer.shares[i]! < 0.005 ? "<1" : Math.round(layer.shares[i]! * 100)}%
+                  </em>
                 </button>
               );
             })}
@@ -344,7 +415,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
           <Card aria-label={t("shape.adviceTitle", { n: chosenSpot + 1 })}>
             <h2>{t("shape.adviceTitle", { n: chosenSpot + 1 })}</h2>
             {absorberEffects(layer.scene, layer.spots[chosenSpot], heatRange).map((e) => (
-              <button key={e.key} type="button" className="aq-shape-advice" onClick={() => tryPanel(ABSORBERS[e.key as AbsorberKey].alpha)} title={t("shape.tryIt")} data-testid={`shape-advice-${e.key}`}>
+              <button key={e.key} type="button" className="aq-shape-advice" aria-pressed={onSpot?.alpha === ABSORBERS[e.key].alpha} onClick={() => tryPanel(ABSORBERS[e.key].alpha, ABSORBER_LOOK[e.key])} title={t("shape.tryIt")} data-testid={`shape-advice-${e.key}`}>
                 <span>
                   {t(`shape.a.${e.key}`)}
                   {ABSORBERS[e.key].kg && <small>{ABSORBERS[e.key].kg} kg/m³</small>}
@@ -368,7 +439,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
               <Row label={t("roomplan.panelThickness")} value={own.cm} min={PANEL_CM[0]} max={PANEL_CM[1]} unit="cm" onChange={(cm) => setOwn((o) => ({ ...o, cm }))} testId="shape-own-cm" />
               <Row label={t("roomplan.panelGap")} value={own.gapCm} min={GAP_CM[0]} max={GAP_CM[1]} unit="cm" onChange={(gapCm) => setOwn((o) => ({ ...o, gapCm }))} testId="shape-own-gap" />
               <Row label={t("shape.density")} value={own.kg} min={POROUS[own.material].kg[0]} max={POROUS[own.material].kg[1]} unit="kg/m³" onChange={(kg) => setOwn((o) => ({ ...o, kg }))} testId="shape-own-kg" />
-              <button type="button" className="aq-shape-advice" onClick={() => tryPanel(ownAlpha)} title={t("shape.tryIt")} data-testid="shape-own-try">
+              <button type="button" className="aq-shape-advice" onClick={() => tryPanel(ownAlpha, { kind: "fabric", cm: own.cm, gapCm: own.gapCm })} title={t("shape.tryIt")} data-testid="shape-own-try">
                 <span>{t("shape.tryIt")}</span>
                 <i style={{ width: `${Math.min(100, (-100 * effectOf(layer.scene, layer.spots[chosenSpot], ownAlpha, heatRange)) / 20)}%` }} />
                 <em>{num1(effectOf(layer.scene, layer.spots[chosenSpot], ownAlpha, heatRange))} dB</em>
@@ -377,6 +448,11 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
             </fieldset>
             {treatments.length > 0 && (
               <div className="aq-shape-thing-edit">
+                {onSpot && (
+                  <button type="button" className="aq-btn" onClick={() => tryPanel(null)} data-testid="shape-tried-off">
+                    {t("shape.triedOff", { n: chosenSpot + 1 })}
+                  </button>
+                )}
                 <button type="button" className="aq-btn" onClick={() => setTried({ base, list: [] })} data-testid="shape-tried-clear">
                   <Trash2 size={13} aria-hidden="true" /> {t("shape.triedClear", { n: treatments.length })}
                 </button>

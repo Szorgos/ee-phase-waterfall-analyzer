@@ -52,8 +52,11 @@ falról, mennyezetrészről vagy padlórészről érkezik hozzád a legtöbb kor
 Első alkalommal megkérdezi, hány fok van a szobában: melegben gyorsabb a hang. Megadhatod °C-ban, °F-ban vagy kelvinben.
 
 1. **Nézd a foltokat.** A pirosabb folt több hangot küld oda, ahol ülsz. A számozott lista erősség szerint sorolja a helyeket.
+   A mozgó vonalak a hang útját mutatják lassítva: kék a [Közvetlen hang](ui:shape.direct), sárga a [Visszavert hang](ui:shape.reflected).
+   A mozgást a [Szünet](ui:shape.pause) gomb állítja meg.
 2. **Válassz egy számot,** és alatta látod, melyik anyag mennyivel gyengítheti az innen jövő hangot.
 3. **Kattints egy anyagra,** és a program próbaképpen felteszi: újraszámolja a foltokat és azt, mennyi ideig cseng a szoba.
+   Az [Előtte](ui:shape.before) – [Utána](ui:shape.after) csúszkával összevetheted a kettőt.
 4. **Állíts össze saját panelt** a [Saját panel](ui:shape.own) részben: anyag, vastagság, légrés és sűrűség. A vastagabb panel és a
    nagyobb légrés mélyebb hangokra is hathat.
 

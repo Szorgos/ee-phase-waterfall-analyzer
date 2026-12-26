@@ -17,18 +17,23 @@ import {
   type RoomColor,
   type RoomMaterial,
 } from "@/dsp/roomFurnish";
-import type { AbsorbSpot } from "@/dsp/roomAbsorb";
-import type { RayFace, RayScene } from "@/dsp/roomRays";
+import { useReducedMotion } from "@/analog/useAnalogFeed";
+import { treatable, type AbsorbSpot } from "@/dsp/roomAbsorb";
+import type { SoundPath } from "@/dsp/roomPaths";
+import type { RayScene, Treatment } from "@/dsp/roomRays";
 import { ceilingOf, insidePlan, planOutline, shapeBounds, wallPoints, type RoomShape } from "@/dsp/roomShape";
 import type { RoomPlace, RoomPoint } from "@/dsp/roomModes";
 import { loadLocalThree } from "@/dsp/threeLoader";
 import { useAppStore } from "@/store/appStore";
+import { createRoomFx, type RoomFx } from "@/views/measure/roomFx";
 import { PLACE_LABEL_KEY } from "@/views/measure/RoomPlanDrawing";
 import { useRoomShapeStore, type RoomColors } from "@/views/measure/roomShapeStore";
 import type { T } from "@/views/measure/useMeasureModel";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
+
+type RoomPoint2 = { x: number; y: number };
 
 interface Camera {
   yaw: number;
@@ -63,17 +68,27 @@ function decode(kind: ModelKind) {
 
 const hasModel = (k: FurnitureKind): k is ModelKind => k in FURNITURE_MODELS;
 
-/** A visszavert hang foltjai: laponként egy rács, foltonként 0–1 erősséggel; a számozott helyek a feliratokhoz. */
+/** Az „Elnyelés” nézet rétege: a visszavert hang foltjai, a hang útjai, a próbapanelek és a számozott helyek. */
 export interface HeatLayer {
+  /** A panelek nélküli szoba lapjai. */
   scene: RayScene;
-  heat: Float32Array;
+  /** A foltok 0–1 erőssége (`glowLevels`): a mostani, és ha van próbapanel, a nélküle számolt. */
+  now: Float32Array;
+  before: Float32Array | null;
+  paths: readonly SoundPath[];
+  panels: readonly Treatment[];
   spots: readonly AbsorbSpot[];
   chosen: number;
   onChoose: (index: number) => void;
+  playing: boolean;
+  /** 0: panelek nélkül, 1: panelekkel. */
+  compare: number;
 }
 
 interface Scene3d {
   heat(layer: HeatLayer | null): void;
+  /** Csökkentett mozgás és láthatóság. */
+  motion(calm: boolean, seen: boolean): void;
   sync(shape: RoomShape, places: Record<RoomPlace, RoomPoint>, furniture: readonly PlacedFurniture[], wall: number, thing: number | null, paint: { colors: RoomColors; floor: RoomMaterial }): void;
   look(c: Camera): void;
   dispose(): void;
@@ -83,11 +98,13 @@ interface Scene3d {
   labelAt(p: RoomPoint): { x: number; y: number };
 }
 
-function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" | "line" | "accent", string | number>): Scene3d {
+function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" | "line" | "accent", string | number>, light: boolean): Scene3d {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Az árnyék csak akkor számolódik újra, ha a szoba vagy egy panel mozdul
+  renderer.shadowMap.autoUpdate = false;
   const scene = new THREE.Scene();
   const linear = (c: string | number) => new THREE.Color(c).convertSRGBToLinear();
   scene.background = new THREE.Color(colors.bg); // a háttér nem megy át a színtér-átalakításon
@@ -102,10 +119,12 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
 
   const world = new THREE.Group();
   scene.add(world);
-  const glow = new THREE.Group();
-  scene.add(glow);
-  let glows: Array<{ faces: Any; nx: number; ny: number; mx: number; my: number; up: number }> = [];
-  let glowGeos: Array<{ dispose(): void }> = [];
+  let fx: RoomFx | null = null;
+  let layer: HeatLayer | null = null;
+  let calm = false;
+  let seen = true;
+  let raf = 0;
+  let last = 0;
   const kill: Array<{ dispose(): void }> = [];
   const keep = <M extends { dispose(): void }>(m: M): M => (kill.push(m), m);
   const cache = new Map<string, Any>();
@@ -118,9 +137,6 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
     accent: keep(new THREE.LineBasicMaterial({ color: linear(colors.accent) })),
     model: keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 })),
     dark: mat(0x1f1b19, { roughness: 0.6 }),
-    heat: keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false })),
-    tried: keep(new THREE.MeshBasicMaterial({ color: linear(0x8fd3a5), side: THREE.DoubleSide, transparent: true, opacity: 0.85 })),
-    heatFar: keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })),
     box: mat(0x3b2f27),
     cone: mat(0xb8aca0, { roughness: 0.4 }),
     metal: mat(0xa8a49d, { roughness: 0.35 }),
@@ -134,6 +150,7 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
   let geos: Array<{ dispose(): void }> = [];
   const geo = <G extends { dispose(): void }>(g: G): G => (geos.push(g), g);
   let bounds = { x0: 0, y0: 0, x1: 4, y1: 5 };
+  let ground: readonly RoomPoint2[] = [];
   let height = 2.6;
   let cam = kept;
   let walls: Array<{ solid: Any; clear: Any; nx: number; ny: number; mx: number; my: number }> = [];
@@ -475,11 +492,23 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       q.solid.visible = facing;
       q.clear.visible = !facing;
     }
-    for (const q of glows) {
-      const facing = (camera.position.x - q.mx) * q.nx + (camera.position.z - q.my) * q.ny > 0;
-      q.faces.material = q.up < -0.5 || (Math.abs(q.up) < 0.5 && !facing) ? M.heatFar : M.heat;
-    }
+    fx?.facing(camera);
     renderer.render(scene, camera);
+  };
+  /** Csak addig rajzol folyamatosan, amíg van mit mozgatni, és a rajz látszik. */
+  const wake = () => {
+    if (raf || !fx || !seen) return;
+    last = 0;
+    const step = (now: number) => {
+      raf = 0;
+      if (!fx || !seen) return;
+      const { more, solid } = fx.tick(last ? Math.min(0.1, (now - last) / 1000) : 0);
+      last = now;
+      if (solid) renderer.shadowMap.needsUpdate = true;
+      renderer.render(scene, camera);
+      if (more) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
   };
 
   const ray = new THREE.Raycaster();
@@ -499,6 +528,7 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       walls = [];
       const outline = planOutline(shape);
       bounds = shapeBounds(outline);
+      ground = outline;
       height = shape.height;
       const c = shape.corners;
       const n = c.length;
@@ -651,91 +681,44 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       sun.target.position.set(cx, 0, cz);
       Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: 25 });
       sun.shadow.camera.updateProjectionMatrix();
+      renderer.shadowMap.needsUpdate = true;
       place();
     },
-    heat(layer) {
-      glow.clear();
-      for (const g of glowGeos) g.dispose();
-      glowGeos = [];
-      glows = [];
+    heat(next) {
+      const old = layer;
+      layer = next;
       // A foltok nézetében a szoba sötétebb, hogy a színek látsszanak
-      sky.intensity = layer ? 0.3 : 0.72;
-      sun.intensity = layer ? 0.34 : 0.85;
-      if (!layer) {
+      sky.intensity = next ? 0.42 : 0.72;
+      sun.intensity = next ? 0.5 : 0.85;
+      if (!next) {
+        fx?.dispose();
+        fx = null;
+        renderer.shadowMap.needsUpdate = true;
         place();
         return;
       }
-      const ramp = [linear(0xffd166), linear(0xff8c2e), linear(0xe5261f)];
-      const mix = new THREE.Color();
-      const drawn = layer.scene.faces.filter((f) => f.kind !== "opening" && f.kind !== "treated");
-      for (const f of layer.scene.faces) {
-        if (f.kind !== "treated") continue;
-        const at = (a: number, b: number, c: number) => {
-          const p = [0, 1, 2].map((k) => f.o[k]! + f.u[k]! * a + f.v[k]! * b + f.n[k]! * c);
-          return [p[0]!, p[2]!, p[1]!];
-        };
-        const g = new THREE.BufferGeometry();
-        glowGeos.push(g);
-        const [a, b, c, d] = [at(0, 0, 0.04), at(f.U, 0, 0.04), at(f.U, f.V, 0.04), at(0, f.V, 0.04)];
-        g.setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3));
-        g.computeVertexNormals();
-        const q = new THREE.Mesh(g, M.tried);
-        q.renderOrder = 3;
-        glow.add(q);
+      const fresh = !fx || old?.scene !== next.scene;
+      fx ??= createRoomFx(THREE, scene, { light, calm });
+      if (fresh) {
+        fx.faces(next.scene.faces.filter(treatable).map((face) => ({ face, ...(face.kind === "floor" || face.kind === "ceiling" ? { outline: ground } : {}) })));
       }
-      const corner = (f: RayFace, i: number, j: number) => {
-        // A foltok közepe közti sima átmenet: a rács csúcsaiban a szomszédos foltok átlaga áll
-        let s = 0;
-        let n = 0;
-        for (const a of [i - 1, i]) for (const b of [j - 1, j]) if (a >= 0 && b >= 0 && a < f.pu && b < f.pv) [s, n] = [s + layer.heat[f.patch0 + b * f.pu + a]!, n + 1];
-        return s / n;
-      };
-      let max = 1e-12;
-      for (const f of drawn) for (let j = 0; j <= f.pv; j++) for (let i = 0; i <= f.pu; i++) max = Math.max(max, corner(f, i, j));
-      for (const f of drawn) {
-        const pos: number[] = [];
-        const color: number[] = [];
-        const index: number[] = [];
-        for (let j = 0; j <= f.pv; j++) {
-          for (let i = 0; i <= f.pu; i++) {
-            const [u, v] = [(i * f.U) / f.pu, (j * f.V) / f.pv];
-            const p = [0, 1, 2].map((k) => f.o[k]! + f.u[k]! * u + f.v[k]! * v + f.n[k]! * 0.012);
-            pos.push(p[0]!, p[2]!, p[1]!);
-            // −15 dB-ig látszik
-            const s = Math.max(0, 1 + (10 * Math.log10(Math.max(1e-9, corner(f, i, j) / max))) / 15);
-            if (s < 0.5) mix.copy(ramp[0]).lerp(ramp[1], s * 2);
-            else mix.copy(ramp[1]).lerp(ramp[2], s * 2 - 1);
-            color.push(mix.r, mix.g, mix.b, Math.min(0.92, s * 1.5));
-          }
-        }
-        const row = f.pu + 1;
-        for (let j = 0; j < f.pv; j++) for (let i = 0; i < f.pu; i++) index.push(j * row + i, j * row + i + 1, (j + 1) * row + i + 1, j * row + i, (j + 1) * row + i + 1, (j + 1) * row + i);
-        const g = new THREE.BufferGeometry();
-        glowGeos.push(g);
-        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-        g.setAttribute("color", new THREE.Float32BufferAttribute(color, 4));
-        g.setIndex(index);
-        const faces = new THREE.Mesh(g, M.heat);
-        faces.renderOrder = 2;
-        glow.add(faces);
-        const [mu, mv] = [f.U / 2, f.V / 2];
-        glows.push({ faces, nx: f.n[0], ny: f.n[1], up: f.n[2], mx: f.o[0] + f.u[0] * mu + f.v[0] * mv, my: f.o[1] + f.u[1] * mu + f.v[1] * mv });
+      fx.motion(next.playing, calm);
+      fx.compare(next.compare);
+      if (fresh || old?.panels !== next.panels) {
+        fx.panels(next.panels);
+        renderer.shadowMap.needsUpdate = true;
       }
-      const spot = layer.spots[layer.chosen];
-      if (spot) {
-        const f = layer.scene.faces[spot.face]!;
-        const q = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [-0.5, -0.5]].map(([a, b]) => {
-          const p = [0, 1, 2].map((k) => spot.at[k]! + f.u[k]! * a! + f.v[k]! * b! + f.n[k]! * 0.03);
-          return [p[0]!, p[2]!, p[1]!];
-        });
-        const g = new THREE.BufferGeometry();
-        glowGeos.push(g);
-        g.setAttribute("position", new THREE.Float32BufferAttribute(q.flat(), 3));
-        const l = new THREE.Line(g, M.line);
-        l.renderOrder = 3;
-        glow.add(l);
-      }
+      if (fresh || old?.paths !== next.paths) fx.paths(next.paths);
+      if (fresh || old?.now !== next.now || old?.before !== next.before) fx.heat(next.now, next.before);
+      fx.choose(next.chosen);
       place();
+      wake();
+    },
+    motion(still, visible) {
+      calm = still;
+      seen = visible;
+      if (fx && layer) fx.motion(layer.playing, still);
+      wake();
     },
     look(c) {
       cam = c;
@@ -761,7 +744,10 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       return { x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight };
     },
     dispose() {
-      for (const g of [...geos, ...glowGeos]) g.dispose();
+      cancelAnimationFrame(raf);
+      fx?.dispose();
+      fx = null;
+      for (const g of geos) g.dispose();
       for (const k of kill) k.dispose();
       renderer.dispose();
       renderer.forceContextLoss?.();
@@ -778,16 +764,21 @@ export function ShapeRoom3d({ t, heat = null }: { t: T; heat?: HeatLayer | null 
   const colors = useRoomShapeStore((s) => s.colors);
   const floor = useRoomShapeStore((s) => s.floor);
   const theme = useAppStore((s) => s.resolvedTheme);
+  const occluded = useAppStore((s) => s.occluded);
+  const calm = useReducedMotion();
+  const [onScreen, setOnScreen] = useState(true);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const scene = useRef<Scene3d | null>(null);
   const [cam, setCam] = useState<Camera>(kept);
   const [ready, setReady] = useState<"wait" | "ok" | "none">("wait");
+  const [built, setBuilt] = useState(0);
   const [, redraw] = useState(0);
   kept = cam;
 
   useEffect(() => {
     let gone = false;
     const cv = canvas.current;
+    setReady("wait");
     void loadLocalThree()
       .then((THREE) => {
         if (gone || !cv) return;
@@ -798,8 +789,10 @@ export function ShapeRoom3d({ t, heat = null }: { t: T; heat?: HeatLayer | null 
           bg: color("--surface-0", 0x0f0d0c),
           line: color("--ink", 0xf4efe9),
           accent: color("--accent-text", 0xfbbf24),
-        });
+        }, theme.endsWith("light"));
         setReady("ok");
+        // Új témánál új jelenet készül: a tartalma is újra kell
+        setBuilt((n) => n + 1);
       })
       .catch(() => {
         if (!gone) setReady("none");
@@ -815,19 +808,35 @@ export function ShapeRoom3d({ t, heat = null }: { t: T; heat?: HeatLayer | null 
     if (ready !== "ok") return;
     scene.current?.sync(shape, places, furniture, wall, chosen, { colors, floor });
     redraw((n) => n + 1);
-  }, [ready, shape, places, furniture, wall, chosen, colors, floor, theme]);
+  }, [ready, built, shape, places, furniture, wall, chosen, colors, floor]);
 
   useEffect(() => {
     if (ready !== "ok") return;
     scene.current?.heat(heat);
     redraw((n) => n + 1);
-  }, [ready, heat, theme]);
+  }, [ready, built, heat]);
+
+  useEffect(() => {
+    // Takart, elrejtett vagy kigörgetett rajz nem mozog
+    const tell = () => scene.current?.motion(calm, onScreen && !occluded && !document.hidden);
+    tell();
+    document.addEventListener("visibilitychange", tell);
+    return () => document.removeEventListener("visibilitychange", tell);
+  }, [ready, built, calm, onScreen, occluded]);
+
+  useEffect(() => {
+    const cv = canvas.current;
+    if (!cv || typeof IntersectionObserver !== "function") return;
+    const eye = new IntersectionObserver((e) => setOnScreen(e.at(-1)?.isIntersecting ?? true));
+    eye.observe(cv);
+    return () => eye.disconnect();
+  }, [theme]);
 
   useEffect(() => {
     if (ready !== "ok") return;
     scene.current?.look(cam);
     redraw((n) => n + 1);
-  }, [ready, cam]);
+  }, [ready, built, cam]);
 
   useEffect(() => {
     const cv = canvas.current;
@@ -907,12 +916,12 @@ export function ShapeRoom3d({ t, heat = null }: { t: T; heat?: HeatLayer | null 
       cv.removeEventListener("pointerdown", onDown);
       cv.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [theme]);
 
   const s = scene.current;
   return (
     <div className="aq-shape-3d" data-testid="shape-3d">
-      <canvas ref={canvas} tabIndex={0} role="img" aria-label={`${t("shape.view3d")}. ${t("shape.hint3d")}`} title={t("shape.hint3d")} hidden={ready === "none"} />
+      <canvas key={theme} ref={canvas} tabIndex={0} role="img" aria-label={`${t("shape.view3d")}. ${t("shape.hint3d")}`} title={t("shape.hint3d")} hidden={ready === "none"} />
       {ready === "none" && <p className="aq-shape-none">{t("shape.no3d")}</p>}
       {ready === "ok" &&
         s &&

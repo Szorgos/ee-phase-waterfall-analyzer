@@ -52,8 +52,11 @@ part of the walls, ceiling or floor sends the most early reflected sound to you.
 The first time it asks how warm the room is: sound travels faster in warm air. You can enter it in °C, °F or kelvin.
 
 1. **Look at the spots.** A redder spot sends more sound to where you sit. The numbered list sorts the places by strength.
+   The moving lines show the path of the sound in slow motion: blue is [Direct sound](ui:shape.direct), yellow is
+   [Reflected sound](ui:shape.reflected). The [Pause](ui:shape.pause) button stops the motion.
 2. **Choose a number,** and below it you see how much each material may weaken the sound coming from there.
 3. **Click a material,** and the program puts it up as a trial: it recalculates the spots and how long the room rings.
+   With the [Before](ui:shape.before) – [After](ui:shape.after) slider you can compare the two.
 4. **Build your own panel** under [Your own panel](ui:shape.own): material, thickness, air gap and density. A thicker panel and a
    larger air gap may reach lower notes too.
 

@@ -106,8 +106,16 @@ export function airAbsorption(f: number, celsius = DEFAULT_CELSIUS, humidity = 5
 /** Hat sáv kiegészítése nyolcra: a táblák 4 kHz-ig tartanak, fölötte az utolsó érték áll. */
 const eight = (a: ArrayLike<number>) => RAY_BANDS.map((_, i) => Math.min(1, Math.max(0.001, a[Math.min(i, a.length - 1)]!)));
 
+/** A próbapanel kinézete a 3D rajzon; a számítást nem érinti. */
+export interface PanelLook {
+  kind: "fabric" | "foam" | "curtain" | "rug";
+  cm: number;
+  gapCm: number;
+}
+
 /** Próbaképpen feltett panel egy lap előtt. */
 export interface Treatment {
+  look?: PanelLook;
   wall: number;
   o: [number, number, number];
   u: [number, number, number];

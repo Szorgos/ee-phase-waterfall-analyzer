@@ -857,7 +857,16 @@ button.aq-meas-step-btn:focus-visible {
 .aq-shape-opening { stroke: var(--surface-0); stroke-width: 6; }
 .aq-shape-opening[data-window] { stroke: color-mix(in oklab, #7fb6dc 80%, var(--surface-0)); }
 .aq-shape-spot { position: absolute; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 999px; border: 2px solid #fff; background: var(--surface-0); color: var(--ink); font-weight: 700; font-size: 13px; line-height: 1; padding: 0; }
-.aq-shape-spot[aria-pressed="true"] { background: #fff; color: #1a1512; }
+.aq-shape-spot { box-shadow: 0 2px 10px rgb(0 0 0 / 0.45); }
+.aq-shape-spot[aria-pressed="true"] { width: 32px; height: 32px; background: #ffc21a; border-color: #fff4cc; color: #14100e; box-shadow: 0 0 0 5px rgb(255 194 26 / 0.35), 0 2px 10px rgb(0 0 0 / 0.45); }
+.aq-shape-advice[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); }
+.aq-shape-fx { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; font-size: 12px; color: var(--ink-muted); }
+.aq-shape-fx span { display: inline-flex; align-items: center; gap: 7px; }
+.aq-shape-fx span::before { content: ""; width: 20px; height: 3px; border-radius: 3px; background: #61d6ff; }
+.aq-shape-fx span[data-kind="reflected"]::before { background: #ffc733; }
+.aq-shape-fx span[data-kind="heat"]::before { width: 42px; height: 9px; background: linear-gradient(90deg, #ffe67a, #ff8014, #f52412); }
+.aq-shape-fx label { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); }
+.aq-shape-fx label input { width: 170px; }
 .aq-shape-spot-row { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 10px; width: 100%; text-align: left; margin-top: 6px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r-ctl); background: var(--surface-2); color: var(--ink); }
 .aq-shape-spot-row[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); }
 .aq-shape-spot-row small, .aq-shape-advice small { display: block; color: var(--ink-muted); font-size: 12px; }
