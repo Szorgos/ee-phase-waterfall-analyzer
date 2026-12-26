@@ -69,7 +69,8 @@ inline bool isAnalysisKind(const std::string& k) {
     return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw" ||
            k == "resonances" || k == "spectrogram" ||
            k == "excess_common" || k == "bass_joint" ||   // bass_joint: Basszus-összhang L2 (bass_joint_json.hpp)
-           k == "detailed_correction";                    // Részletes korrekció (detailed_json.hpp)
+           k == "detailed_correction" ||                  // Részletes korrekció (detailed_json.hpp)
+           k == "sub_align" || k == "sub_align_polarity"; // 2.1 mélynyomó-illesztés L2 (sub_align_json.hpp)
 }
 
 namespace detail {

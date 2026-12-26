@@ -107,6 +107,13 @@ target_compile_definitions(test_room PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_S
 add_executable(test_sub_align src/test_sub_align.cpp)
 target_link_libraries(test_sub_align PRIVATE ee_dsp_core Threads::Threads)
 
+# 8d. Tesztalkalmazás: 2.1 mélynyomó-illesztés élő WebSocket-teszt (L2, A út)
+add_executable(test_sub_align_live src/test_sub_align_live.cpp)
+target_link_libraries(test_sub_align_live PRIVATE ee_dsp_core soxr Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_sub_align_live PRIVATE ws2_32 iphlpapi shell32 ole32)
+endif()
+
 # 2.x: beépített zenelejátszó (dekóderek: third_party/decoders, megengedő licencek; a hangkimenet platformonként)
 set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
