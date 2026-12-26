@@ -27,6 +27,7 @@
 #include "health_monitor.hpp"
 #include "report_sender.hpp"
 #include "library_bridge.hpp"
+#include "lyrics.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
 #include "streamer_bridge.hpp"
@@ -1271,6 +1272,8 @@ int main(int argc, char* argv[]) {
     playQueue.setPlayedCallback([&](const std::string& id) { playStats.record(id); });
     playlists.seedOnce(library::defaultSmartLists(aq_i18n::code() == "hu"));
     library::relocalizeDefaultSmartLists(playlists, aq_i18n::code() == "hu");   // korábban más nyelven magolt nevek
+    // Dalszöveg a szóló fájl mellől vagy a címkéjéből (saját szálon olvas, a lejátszás nem vár rá)
+    lyrics::LyricsService lyricsService;
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
     media::SourcePicker mediaPick;
     auto mediaUsePlayer = [&](const media::Info& ext) {
@@ -1278,7 +1281,10 @@ int main(int argc, char* argv[]) {
     };
     cb.mediaJson = [&]() {
         const media::Info ext = mediaSession.snapshot();
-        return mediaUsePlayer(ext) ? media::toJson(playQueue.mediaInfo()) : media::toJson(ext);
+        if (!mediaUsePlayer(ext)) return media::toJson(ext);
+        media::Info m = playQueue.mediaInfo();
+        lyricsService.annotate(m);
+        return media::toJson(m);
     };
     cb.mediaCommand = [&](const std::string& action, double value) {
         if (mediaUsePlayer(mediaSession.snapshot())) playQueue.command(action, value);
@@ -1288,6 +1294,7 @@ int main(int argc, char* argv[]) {
         if (filePlayer.art(id, mime, bytes)) return true;
         return mediaSession.art(id, mime, bytes, url);
     };
+    cb.mediaLyrics = [&](const std::string& id) { return lyricsService.reply(id); };
     cb.playerOpen = [&](const std::string& path, std::string& error) {
         if (!filePlayer.open(path, &error)) {
             std::cerr << "[Lejátszó] " << path << ": " << error << "\n";
@@ -1587,11 +1594,21 @@ int main(int argc, char* argv[]) {
         };
     }
     cb.mediaJson = [&]() {
-        if (streamerTarget.active()) return media::toJson(playQueue.mediaInfo());   // a streamer szól (vagy áll)
+        if (streamerTarget.active()) {   // a streamer szól (vagy áll)
+            media::Info s = playQueue.mediaInfo();
+            lyricsService.annotate(s);
+            return media::toJson(s);
+        }
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
         upnpService.patchInfo(m);
+        // Megosztott módban a hang a virtuális eszköz láncán megy át: a kiírt hely (és a szöveg) a hallott hanghoz igazodik.
+        // Kizárólagos módban ezt a FilePlayer már beszámolja (dspLatencyFrames).
+        if (!playerExclusive())
+            media::subtractLatency(m, static_cast<double>(node.chain.dspLatencySamples(node.actualQuantum())) /
+                                          std::max<uint32_t>(1, node.sampleRate.load()));
+        lyricsService.annotate(m);
         return media::toJson(m);
     };
     cb.mediaCommand = [&](const std::string& action, double value) {

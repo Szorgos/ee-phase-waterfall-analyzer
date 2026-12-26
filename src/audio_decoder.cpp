@@ -5,6 +5,7 @@
  */
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
+#include "lyrics.hpp"
 #include "sacd_iso.hpp"
 
 #include <algorithm>
@@ -126,8 +127,9 @@ bool looksUtf8(const uint8_t* p, size_t n) {
  * ID3 szöveg (kódolás: 0 Latin-1, 1 UTF-16 BOM-mal, 2 UTF-16BE, 3 UTF-8) UTF-8-ra, az első NUL-ig. Sok program
  * (pl. a libsndfile / LAME) UTF-8 bájtokat ír a Latin-1-nek jelölt mezőbe: ha a bájtok érvényes UTF-8-at adnak, úgy
  * olvassuk (valódi Latin-1 ékezetes szövegnél ez gyakorlatilag nem fordul elő).
+ * trim = false: a záró szóközök megmaradnak (a SYLT szótagjainál a szóköz a szavak határa). Dalszöveghez: id3Lyrics.
  */
-std::string id3Text(uint8_t enc, const uint8_t* p, size_t n) {
+std::string id3Text(uint8_t enc, const uint8_t* p, size_t n, bool trim = true) {
     std::string out;
     if (enc == 0 && !looksUtf8(p, n)) {
         for (size_t i = 0; i < n && p[i]; ++i) appendUtf8(out, p[i]);
@@ -149,10 +151,11 @@ std::string id3Text(uint8_t enc, const uint8_t* p, size_t n) {
                 const uint32_t lo = bigEndian ? (uint32_t(p[i + 2]) << 8 | p[i + 3]) : (uint32_t(p[i + 3]) << 8 | p[i + 2]);
                 if (lo >= 0xDC00 && lo < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00); i += 2; }
             }
+            if (u >= 0xD800 && u < 0xE000) u = 0xFFFD;            // pár nélküli fél: UTF-8-ban nem írható le
             appendUtf8(out, u);
         }
     }
-    while (!out.empty() && (out.back() == ' ')) out.pop_back();
+    while (trim && !out.empty() && (out.back() == ' ')) out.pop_back();
     return out;
 }
 
@@ -166,6 +169,69 @@ size_t id3FieldLen(uint8_t enc, const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n; ++i)
         if (p[i] == 0) return i + 1;
     return n;
+}
+
+/**
+ * Dalszöveg ID3 mezőből. A „Latin-1” jelölésű (0) bájtok nyersen mennek tovább: a kódlapot (UTF-8, Windows-1250 vagy 1252)
+ * a lyrics::toUtf8 dönti el az egész szövegből, mert sok magyar fájlban ez a jelölés valójában Windows-1250-et takar.
+ */
+std::string id3Lyrics(uint8_t enc, const uint8_t* p, size_t n) {
+    if (enc != 0) return id3Text(enc, p, n, false);
+    size_t len = 0;
+    while (len < n && p[len]) ++len;
+    return std::string(reinterpret_cast<const char*>(p), len);
+}
+
+/** Szövegcímke megtartása: az első; ha az időzítés nélküli, és a későbbi időzített, a későbbi. */
+void offerLyrics(std::string& kept, std::string text) {
+    if (text.empty() || text.size() > lyrics::kMaxBytes) return;
+    if (kept.empty() || (!lyrics::isTimed(kept) && lyrics::isTimed(text))) kept = std::move(text);
+}
+
+/**
+ * ID3 SYLT (időzített szöveg) LRC-formára: kódolás, nyelv (3), időformátum, tartalomtípus, leírás, majd (szöveg, idő)
+ * párok. Ha a szövegekben sortörés van, a párok szótagok, és a sortörés kezdi az új sort; különben minden pár egy sor.
+ * Csak az ezredmásodperces időformátumot (2) és a szöveg jellegű tartalmat (0, 1, 2) olvassuk.
+ */
+std::string syltToLrc(const uint8_t* f, size_t fn) {
+    if (fn < 7 || f[4] != 2 || f[5] > 2) return {};
+    const uint8_t enc = f[0];
+    size_t q = 6;
+    q += id3FieldLen(enc, f + q, fn - q);
+    struct Piece { uint32_t ms; std::string text; };
+    std::vector<Piece> pieces;
+    bool breaks = false;
+    while (q < fn) {
+        const size_t len = id3FieldLen(enc, f + q, fn - q);
+        if (q + len + 4 > fn) break;
+        std::string text = id3Lyrics(enc, f + q, len);
+        for (char& c : text) if (c == '\r') c = '\n';
+        breaks |= text.find('\n') != std::string::npos;
+        pieces.push_back({ be32(f + q + len), std::move(text) });
+        q += len + 4;
+        if (pieces.size() > 100000) break;
+    }
+    std::string out;
+    auto stamp = [&](uint32_t ms) {
+        char b[32];
+        std::snprintf(b, sizeof(b), "\n[%02u:%02u.%03u]", ms / 60000u, ms / 1000u % 60u, ms % 1000u);
+        out += b;
+    };
+    bool newLine = true;
+    for (const Piece& p : pieces) {
+        size_t from = 0;
+        if (breaks) {
+            while (from < p.text.size() && p.text[from] == '\n') { newLine = true; ++from; }
+        } else newLine = true;
+        if (newLine) stamp(p.ms);
+        newLine = false;
+        for (size_t i = from; i < p.text.size(); ++i) {
+            if (p.text[i] != '\n') { out += p.text[i]; continue; }
+            newLine = true;                                          // a sorvégi törés a következő darabot kezdi új sorban
+            if (p.text.find_first_not_of("\n ", i) != std::string::npos) { stamp(p.ms); newLine = false; }
+        }
+    }
+    return out;
 }
 
 /** Borító megtartása: az első, vagy ha az új az előlap (3), az előlap. */
@@ -914,6 +980,7 @@ private:
                                     else if (tagCode == 0xa9616c62 && tags_.album.empty()) tags_.album = str;
                                     else if (tagCode == 0xa9646179 && tags_.year == 0) tags_.year = detail::leadingNumber(str);
                                     else if (tagCode == 0xa967656e && tags_.genre.empty()) tags_.genre = detail::normalizeGenre(str);
+                                    else if (tagCode == 0xa96c7972) offerLyrics(tags_.lyrics, str);   // ©lyr
                                 } else if (tagCode == 0x74726b6e && psize >= 6) { // trkn
                                     if (!tags_.track) tags_.track = (pbuf[2] << 8) | pbuf[3];
                                 } else if (tagCode == 0x6469736b && psize >= 6) { // disk
@@ -1596,6 +1663,13 @@ private:
         s.clear();
         getStr("Genre", s);
         if (!s.empty()) tags_.genre = detail::normalizeGenre(s);
+        for (const char* k : { "Lyrics", "UnsyncedLyrics", "SyncedLyrics" }) {
+            const int len = WavpackGetTagItem(wpc_, k, nullptr, 0);   // a szöveg hosszabb lehet a közös puffernél
+            if (len <= 0 || static_cast<size_t>(len) > lyrics::kMaxBytes) continue;
+            std::string text(static_cast<size_t>(len) + 1, '\0');
+            text.resize(static_cast<size_t>(std::max(0, WavpackGetTagItem(wpc_, k, text.data(), len + 1))));
+            detail::applyLyrics(k, text, tags_);
+        }
         for (const char* k : { "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK" }) {
             s.clear();
             getStr(k, s);
@@ -2088,6 +2162,16 @@ bool applyReplayGain(const std::string& key, const std::string& value, TrackTags
     return true;
 }
 
+bool applyLyrics(const std::string& key, const std::string& value, TrackTags& t) {
+    std::string k;   // nagybetűvel, szóköz és aláhúzás nélkül ("UNSYNCED LYRICS" is előfordul)
+    for (char ch : key)
+        if (ch != ' ' && ch != '_') k += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    if (k == "SYNCEDLYRICS") offerLyrics(t.lyricsSynced, value);
+    else if (k == "LYRICS" || k == "UNSYNCEDLYRICS") offerLyrics(t.lyrics, value);
+    else return false;
+    return true;
+}
+
 void applyVorbisComment(const char* c, size_t len, TrackTags& t) {
     const char* eq = static_cast<const char*>(std::memchr(c, '=', len));
     if (!eq) return;
@@ -2103,6 +2187,7 @@ void applyVorbisComment(const char* c, size_t len, TrackTags& t) {
     else if ((is("DATE") || is("YEAR")) && t.year == 0) t.year = leadingNumber(value);
     else if (is("GENRE") && t.genre.empty()) t.genre = normalizeGenre(value);
     else if (applyReplayGain(std::string(c, keyLen), value, t)) {}
+    else if (applyLyrics(std::string(c, keyLen), value, t)) {}
     else if (is("METADATA_BLOCK_PICTURE")) {
         const std::vector<uint8_t> raw = base64Decode(value.data(), value.size());
         std::string mime, bytes;
@@ -2241,8 +2326,17 @@ void parseId3v2(const uint8_t* data, size_t size, TrackTags& t) {
             const uint8_t enc = f[0];
             const size_t dl = id3FieldLen(enc, f + 1, fn - 1);
             if (1 + dl > fn) continue;
-            applyReplayGain(id3Text(enc, f + 1, dl), id3Text(enc, f + 1 + dl, fn - 1 - dl), t);
+            const std::string key = id3Text(enc, f + 1, dl);
+            if (!applyReplayGain(key, id3Text(enc, f + 1 + dl, fn - 1 - dl), t))
+                applyLyrics(key, id3Lyrics(enc, f + 1 + dl, fn - 1 - dl), t);
         }
+        else if (sid == "USLT" || sid == "ULT") {
+            // kódolás, nyelv (3 bájt), leírás, szöveg
+            if (fn < 5) continue;
+            const size_t dl = id3FieldLen(f[0], f + 4, fn - 4);
+            offerLyrics(t.lyrics, id3Lyrics(f[0], f + 4 + dl, fn - 4 - dl));
+        }
+        else if (sid == "SYLT" || sid == "SLT") offerLyrics(t.lyricsSynced, syltToLrc(f, fn));
         else if (sid == "APIC" || sid == "PIC") {
             const uint8_t enc = f[0];
             size_t q = 1;

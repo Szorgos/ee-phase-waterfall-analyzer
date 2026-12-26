@@ -30,6 +30,8 @@ struct Info {
     uint32_t fmtRate = 0;          // Hz; 0: nincs adat
     uint32_t fmtDsd = 0;           // az eredeti DSD-mintavétel Hz-ben (pl. 2822400); 0: nem DSD
     bool live = false;             // élő folyam (internetrádió): nincs hossza, a cím menet közben változik
+    std::string lyricsId;          // a dalszöveg azonosítója (lyrics::LyricsService); üres: nincs szöveg
+    std::string path;              // a szóló fájl útvonala, csak a motoron belül: a protokollba nem kerül ki
 };
 
 /**
@@ -55,6 +57,16 @@ public:
 private:
     std::atomic<bool> external_{false};
 };
+
+/**
+ * A lejátszó helyének igazítása a hallott hanghoz, ha a kimenet nem tud a mögötte lévő DSP-lánc késéséről (Linux,
+ * megosztott mód: a lánc a virtuális hangeszközben fut). A szám végén (megállt, végig lejátszott) a hely marad.
+ */
+inline void subtractLatency(Info& m, double seconds) {
+    if (!m.available || m.live || !(seconds > 0.0)) return;
+    if (!m.playing && m.duration > 0.0 && m.position >= m.duration) return;
+    m.position = m.position > seconds ? m.position - seconds : 0.0;
+}
 
 /** Engedélyezett parancsok a "media" üzenetben. */
 inline bool validAction(const std::string& a) {
@@ -105,6 +117,7 @@ inline std::string toJson(const Info& m) {
         s += ",\"fmt\":{\"bits\":" + std::to_string(m.fmtBits) + ",\"rate\":" + std::to_string(m.fmtRate) +
              ",\"dsd\":" + std::to_string(m.fmtDsd) + "}";
     if (m.live) s += ",\"live\":true";
+    if (!m.lyricsId.empty()) s += ",\"lyrics\":\"" + jsonEscape(m.lyricsId) + "\"";
     s += "}";
     return s;
 }

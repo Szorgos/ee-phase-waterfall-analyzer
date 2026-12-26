@@ -1059,6 +1059,7 @@ media::Info FilePlayer::info() const {
     m.canPause = m.playing;
     m.canSeek = a->total > 0;
     m.artId = a->artId;
+    m.path = a->path;
     const uint32_t dsd = a->dsdRate > 0 ? a->dsdRate : a->dec->dsdSampleRate();
     if (dsd > 0) {
         m.fmtDsd = dsd;
