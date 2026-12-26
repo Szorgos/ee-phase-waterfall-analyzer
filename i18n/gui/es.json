@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Arrastra para girar y usa la rueda para ampliar. Puedes agarrar y mover los altavoces, el oyente y los muebles.",
   "shape.no3d": "La vista 3D no está disponible en este equipo. La vista superior y el cálculo funcionan.",
   "shape.wallN": "Pared {n}",
+  "shape.fromWall": "desde pared {n}",
+  "shape.placesNote": "La distancia desde las dos paredes más cercanas hasta el centro del marcador. Escribe un número y el altavoz se coloca ahí; si lo arrastras, el número lo sigue.",
   "shape.cornerN": "Esquina {n}",
   "shape.cornerHint": "Arrastra para mover; doble clic para quitar",
   "shape.addCorner": "Añadir una esquina en esta pared",

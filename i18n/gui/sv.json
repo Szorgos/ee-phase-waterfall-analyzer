@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Dra för att rotera, rulla för att zooma. Du kan ta tag i högtalarna, lyssnaren och möblerna och flytta dem.",
   "shape.no3d": "3D-vyn är inte tillgänglig på den här datorn. Vyn ovanifrån och beräkningen fungerar.",
   "shape.wallN": "Vägg {n}",
+  "shape.fromWall": "från vägg {n}",
+  "shape.placesNote": "Avståndet från de två närmaste väggarna till markörens mitt. Skriv ett tal så flyttas högtalaren dit; drar du den följer talet med.",
   "shape.cornerN": "Hörn {n}",
   "shape.cornerHint": "Dra för att flytta; dubbelklicka för att ta bort",
   "shape.addCorner": "Lägg till ett hörn på den här väggen",

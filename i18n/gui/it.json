@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Trascina per ruotare, scorri per ingrandire. Puoi afferrare e spostare i diffusori, l'ascoltatore e i mobili.",
   "shape.no3d": "La vista 3D non è disponibile su questo computer. La vista dall'alto e il calcolo funzionano.",
   "shape.wallN": "Parete {n}",
+  "shape.fromWall": "da parete {n}",
+  "shape.placesNote": "La distanza dalle due pareti più vicine al centro del segno. Scrivi un numero e il diffusore si sposta lì; se lo trascini, il numero lo segue.",
   "shape.cornerN": "Angolo {n}",
   "shape.cornerHint": "Trascina per spostare; doppio clic per rimuovere",
   "shape.addCorner": "Aggiungi un angolo su questa parete",

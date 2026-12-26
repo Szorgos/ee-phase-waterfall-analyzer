@@ -803,6 +803,14 @@ button.aq-meas-step-btn:focus-visible {
 .aq-shape-chip { border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); border-radius: 999px; padding: 3px 11px; font-size: 12px; }
 .aq-shape-chip[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); }
 .aq-shape-add-thing { width: auto; border-style: dashed; border-radius: 999px; font-size: 12px; }
+/* A helyek kártyája: név, két fal és a padló távolsága; keskeny oszlopban a név a mezők fölé kerül */
+.aq-shape-placerow { display: grid; grid-template-columns: minmax(70px, 1fr) repeat(3, minmax(62px, 78px)); align-items: end; gap: 4px 8px; margin-top: 8px; color: var(--ink-muted); }
+.aq-shape-placerow > b { font-weight: 500; padding-bottom: 6px; }
+.aq-shape-placerow > label { min-width: 0; }
+.aq-shape-placerow > label:last-child { grid-column: 4; }
+.aq-shape-placerow > label > span { display: block; font-size: 11px; line-height: 1.25; margin-bottom: 3px; overflow-wrap: anywhere; }
+.aq-shape-placerow[data-on] > b { color: var(--ink); font-weight: 600; }
+.aq-shape-placerow[data-on] > label > span { color: var(--accent-text); }
 .aq-shape-thing-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .aq-shape-thing-edit .aq-shape-row { flex: 1 0 100%; margin-top: 0; }
 .aq-shape-thing-edit .aq-shape-field { flex: 1 0 100%; margin-top: 0; }
@@ -850,6 +858,11 @@ button.aq-meas-step-btn:focus-visible {
 .aq-shape-place circle[data-place] { fill: var(--accent-text); }
 .aq-shape-plan-small .aq-shape-place { transform-box: fill-box; }
 .aq-shape-plan .aq-shape-place text { fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface-2); stroke-width: 5px; stroke-linejoin: round; }
+.aq-shape-place[data-on] rect { fill: var(--accent); stroke: var(--ink); stroke-width: 2; }
+.aq-shape-place[data-on] circle[data-place] { stroke: var(--ink); stroke-width: 2; }
+.aq-shape-dims { pointer-events: none; }
+.aq-shape-dims line { stroke: var(--accent-text); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.aq-shape-plan .aq-shape-dims text { fill: var(--accent-text); font-weight: 600; paint-order: stroke; stroke: var(--surface-2); stroke-width: 4px; stroke-linejoin: round; }
 .aq-shape-corner:focus-visible .aq-shape-hit, .aq-shape-place:focus-visible .aq-shape-hit, .aq-shape-add:focus-visible circle { stroke: var(--accent-text); stroke-width: 2.5; }
 .aq-shape-thing rect { fill: var(--surface-3); stroke: var(--border-strong); stroke-width: 1.5; }
 .aq-shape-thing rect[data-kind="rug"] { fill: color-mix(in oklab, var(--surface-3) 60%, transparent); stroke-dasharray: 5 4; }

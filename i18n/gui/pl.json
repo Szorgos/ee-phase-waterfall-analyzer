@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Przeciągnij, aby obrócić, przewiń, aby przybliżyć. Możesz chwycić i przesunąć głośniki, słuchacza i meble.",
   "shape.no3d": "Widok 3D nie jest dostępny na tym komputerze. Widok z góry i obliczenia działają.",
   "shape.wallN": "Ściana {n}",
+  "shape.fromWall": "od ściany {n}",
+  "shape.placesNote": "Odległość od dwóch najbliższych ścian do środka znacznika. Wpisz liczbę, a głośnik się tam przesunie; gdy go przeciągasz, liczba się zmienia.",
   "shape.cornerN": "Narożnik {n}",
   "shape.cornerHint": "Przeciągnij, aby przesunąć; kliknij dwukrotnie, aby usunąć",
   "shape.addCorner": "Dodaj narożnik na tej ścianie",

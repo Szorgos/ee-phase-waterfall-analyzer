@@ -16,6 +16,7 @@ import {
   type RoomColor,
   type RoomMaterial,
 } from "@/dsp/roomFurnish";
+import { atDistance, nearestWalls } from "@/dsp/roomDistance";
 import { ROOM_LIMITS, type RoomPlace, type RoomPoint } from "@/dsp/roomModes";
 import {
   ceilingOf,
@@ -72,6 +73,7 @@ const NO_COLORS: RoomColors = { floor: null, wall: null, speaker: null };
 
 const snap = (v: number) => Math.round(v / SHAPE_SNAP) * SHAPE_SNAP;
 const cm = (v: number) => Math.round(v * 100) / 100;
+const mm = (v: number) => Math.round(v * 10000) / 10000;
 
 /** A pont a szobán belül, a ferde mennyezet alatt; a kívül lévő a legközelebbi belső pontra kerül. */
 export function keepInside(shape: RoomShape, p: RoomPoint, margin = 0.05): RoomPoint {
@@ -292,11 +294,16 @@ interface ShapeState extends ShapeRoom {
   /** A kijelölt fal és bútor sorszáma; nem mentődik. */
   selectedWall: number;
   selectedFurniture: number | null;
+  /** A kijelölt hangfal vagy hallgató: a rajz ennek mutatja a távolságát; nem mentődik. */
+  selectedPlace: RoomPlace | null;
+  /** Melyik két faltól mérjük a helyet, miután beírták a távolságát (gépelés közben ne váltson); húzáskor újra a legközelebbiek. */
+  placeWalls: Partial<Record<RoomPlace, number[]>>;
   setActive: (on: boolean) => void;
   setStage: (stage: ShapeStage) => void;
   setDragging: (on: boolean) => void;
   selectWall: (wall: number) => void;
   selectFurniture: (index: number | null) => void;
+  selectPlace: (place: RoomPlace | null) => void;
   setHeight: (height: number) => void;
   usePreset: (kind: "rect" | "l") => void;
   /** Igaz, ha az új hely érvényes alakot ad; különben semmi nem változik. */
@@ -314,6 +321,9 @@ interface ShapeState extends ShapeRoom {
   setWallMaterial: (wall: number, material: RoomMaterial | null) => void;
   setMaterial: (which: "wall" | "floor" | "ceiling", material: RoomMaterial) => void;
   movePlace: (place: RoomPlace, to: RoomPoint) => void;
+  /** A hely a megadott faltól `distance` méterre kerül; a másik fal távolsága marad. */
+  setPlaceDistance: (place: RoomPlace, wall: number, distance: number) => void;
+  setPlaceHeight: (place: RoomPlace, z: number) => void;
   addFurniture: (kind: FurnitureKind) => void;
   updateFurniture: (index: number, patch: Partial<Omit<PlacedFurniture, "kind">>) => void;
   removeFurniture: (index: number) => void;
@@ -364,7 +374,7 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
       const p = keepInside(shape, { x: f.x, y: f.y, z: 0 });
       return p.x === f.x && p.y === f.y ? f : { ...f, x: p.x, y: p.y };
     });
-    update({ shape, places: next, furniture: kept, ...extra });
+    update({ shape, places: next, furniture: kept, placeWalls: {}, ...extra });
     return true;
   };
   const stored = readShapeRoom();
@@ -381,6 +391,8 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     dragging: false,
     selectedWall: 0,
     selectedFurniture: null,
+    selectedPlace: null,
+    placeWalls: {},
     setActive: (on) => {
       let first = false;
       try {
@@ -388,12 +400,13 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
       } catch {
         // Figyelmen kívül hagyható
       }
-      update({ active: on, dragging: false, ...(first ? { ...fromRectangle(), selectedWall: 0, selectedFurniture: null } : {}) });
+      update({ active: on, dragging: false, ...(first ? { ...fromRectangle(), selectedWall: 0, selectedFurniture: null, selectedPlace: null, placeWalls: {} } : {}) });
     },
     setStage: (stage) => set({ stage }),
     setDragging: (dragging) => update({ dragging }),
     selectWall: (selectedWall) => set({ selectedWall }),
-    selectFurniture: (selectedFurniture) => set({ selectedFurniture }),
+    selectFurniture: (selectedFurniture) => set({ selectedFurniture, selectedPlace: null }),
+    selectPlace: (selectedPlace) => set({ selectedPlace }),
     setHeight: (height) => {
       const { shape } = get();
       const H = ROOM_LIMITS.height;
@@ -524,8 +537,24 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     setWallMaterial: (wall, material) => update({ walls: get().walls.map((m, i) => (i === wall ? material : m)) }),
     setMaterial: (which, material) => update({ [which]: material }),
     movePlace: (place, to) => {
+      const { shape, places, placeWalls } = get();
+      update({ places: { ...places, [place]: keepInside(shape, to) }, placeWalls: { ...placeWalls, [place]: undefined } });
+    },
+    setPlaceDistance: (place, wall, distance) => {
+      const { shape, places, placeWalls } = get();
+      const p = places[place];
+      const walls = placeWalls[place] ?? nearestWalls(shape, p);
+      const to = atDistance(shape, p, walls, wall, distance);
+      const [x, y] = [mm(to.x), mm(to.y)];
+      const fit = keepInside(shape, { x, y, z: p.z });
+      // Ferde falnál a centire kerekítés a beírt számot is elmozdítaná, ezért a belső pont tizedmilliméterre pontos marad
+      const at = insidePlan(planOutline(shape), x, y) ? { ...fit, x, y } : fit;
+      update({ places: { ...places, [place]: at }, placeWalls: { ...placeWalls, [place]: walls } });
+    },
+    setPlaceHeight: (place, z) => {
       const { shape, places } = get();
-      update({ places: { ...places, [place]: keepInside(shape, to) } });
+      const p = places[place];
+      update({ places: { ...places, [place]: { ...p, z: keepInside(shape, { ...p, z }).z } } });
     },
     addFurniture: (kind) => {
       const { shape, furniture } = get();
@@ -570,7 +599,7 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     load: (text) => {
       const room = readShapeRoom(text);
       if (!room) return false;
-      update({ ...room, active: true, dragging: false, selectedWall: 0, selectedFurniture: null });
+      update({ ...room, active: true, dragging: false, selectedWall: 0, selectedFurniture: null, selectedPlace: null, placeWalls: {} });
       return true;
     },
   };

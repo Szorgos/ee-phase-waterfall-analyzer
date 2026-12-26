@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Tažením otáčíte, kolečkem přibližujete. Reproduktory, posluchače i nábytek můžete uchopit a přesunout.",
   "shape.no3d": "3D zobrazení není na tomto počítači dostupné. Pohled shora a výpočet fungují.",
   "shape.wallN": "Stěna {n}",
+  "shape.fromWall": "od stěny {n}",
+  "shape.placesNote": "Vzdálenost od dvou nejbližších stěn ke středu značky. Zadejte číslo a reproduktor se tam přesune; když jej táhnete, číslo se mění s ním.",
   "shape.cornerN": "Roh {n}",
   "shape.cornerHint": "Tažením přesunete, dvojklikem odeberete",
   "shape.addCorner": "Přidat roh na této stěně",

@@ -4,6 +4,7 @@
  */
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { FURNITURE, furnitureParts, furnitureSize } from "@/dsp/roomFurnish";
+import { wallDistances } from "@/dsp/roomDistance";
 import { insidePlan, planOutline, SHAPE_LIMITS, shapeBounds, wallPoints } from "@/dsp/roomShape";
 import type { RoomPlace } from "@/dsp/roomModes";
 import { useAppStore } from "@/store/appStore";
@@ -14,6 +15,8 @@ import type { T } from "@/views/measure/useMeasureModel";
 const W = 860;
 const H = 560;
 const PAD = 64;
+/** A nagy rajzon a falak neve is kifér oldalt. */
+const PAD_NAMED = 88;
 
 interface View {
   k: number;
@@ -30,6 +33,8 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
   const furniture = useRoomShapeStore((s) => s.furniture);
   const selectedWall = useRoomShapeStore((s) => s.selectedWall);
   const selectedFurniture = useRoomShapeStore((s) => s.selectedFurniture);
+  const selectedPlace = useRoomShapeStore((s) => s.selectedPlace);
+  const placeWalls = useRoomShapeStore((s) => s.placeWalls);
   const st = useRoomShapeStore.getState();
   const svg = useRef<SVGSVGElement | null>(null);
   // Húzás közben a nézet áll, hogy a rajz ne ugráljon az egér alatt
@@ -37,7 +42,7 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
 
   const line = planOutline(shape);
   const b = shapeBounds(line);
-  const k = Math.min((W - 2 * PAD) / (b.x1 - b.x0), (H - 2 * PAD) / (b.y1 - b.y0));
+  const k = Math.min((W - 2 * (compact ? PAD : PAD_NAMED)) / (b.x1 - b.x0), (H - 2 * PAD) / (b.y1 - b.y0));
   const fit: View = { k, ox: W / 2 - ((b.x0 + b.x1) / 2) * k, oy: H / 2 - ((b.y0 + b.y1) / 2) * k };
   const v = held ?? fit;
   const X = (x: number) => v.ox + x * v.k;
@@ -176,7 +181,7 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
         const mx = X(pm.x);
         const my = Y(pm.y);
         const ox = ((c.y - a.y) / l) * 22;
-        const oy = (-(c.x - a.x) / l) * 22;
+        const oy = (-(c.x - a.x) / l) * (compact ? 22 : 32);   // két sor (név és hossz) a „+” gomb mellett is kifér
         // A felirat a szobán kívül áll
         const out = insidePlan(line, pm.x + ox / v.k / 2, pm.y + oy / v.k / 2) ? -1 : 1;
         const on = i === selectedWall;
@@ -214,7 +219,14 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
             )}
             {(!compact || on) && l * v.k > 34 && (
               <text x={mx + ox * out} y={my + oy * out} dominantBaseline="central" textAnchor={ox * out > 6 ? "start" : ox * out < -6 ? "end" : "middle"}>
-                {arc ? `R ${len(Math.max(arc.radius, l / 2))}` : len(l)}
+                {!compact && (
+                  <tspan x={mx + ox * out} dy="-0.6em">
+                    {t("shape.wallN", { n: i + 1 })}
+                  </tspan>
+                )}
+                <tspan x={mx + ox * out} dy={compact ? 0 : "1.2em"}>
+                  {arc ? `R ${len(Math.max(arc.radius, l / 2))}` : len(l)}
+                </tspan>
               </text>
             )}
             {on && !compact && n < SHAPE_LIMITS.corners.max && l * v.k > 40 && (
@@ -244,10 +256,28 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
         );
       })}
 
+      {!compact && selectedPlace && (
+        <g className="aq-shape-dims" data-testid="shape-dims">
+          {wallDistances(shape, places[selectedPlace], placeWalls[selectedPlace]).map((q) => {
+            const [x0, y0, x1, y1] = [X(q.foot.x), Y(q.foot.y), X(places[selectedPlace].x), Y(places[selectedPlace].y)];
+            const upright = Math.abs(y1 - y0) >= Math.abs(x1 - x0);
+            return (
+              <g key={q.wall}>
+                <line x1={x0} y1={y0} x2={x1} y2={y1} />
+                <text x={(x0 + x1) / 2 + (upright ? 8 : 0)} y={(y0 + y1) / 2 + (upright ? 0 : -9)} dominantBaseline={upright ? "central" : undefined} textAnchor={upright ? "start" : "middle"}>
+                  {len(q.distance)}
+                </text>
+              </g>
+            );
+          })}
+        </g>
+      )}
+
       {PLACES.map((place) => {
         const key = PLACE_LABEL_KEY[place];
         const p = places[place];
         const move = (q: { x: number; y: number }) => st.movePlace(place, { ...p, ...q });
+        const h = drag(move, p);
         return (
           <g
             key={place}
@@ -257,8 +287,13 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
             role="button"
             aria-label={`${t(key)}, ${len(p.x - b.x0)} × ${len(p.y - b.y0)}`}
             data-testid={`shape-place-${place}`}
+            data-on={place === selectedPlace || undefined}
+            onFocus={() => st.selectPlace(place)}
             onKeyDown={keys(p, move)}
-            {...drag(move, p)}
+            onPointerDown={(e) => {
+              st.selectPlace(place);
+              h.onPointerDown(e);
+            }}
           >
             <circle r={18} className="aq-shape-hit" />
             {place === "listener" ? <circle r={9} data-place="listener" /> : <rect x={-9} y={-8} width={18} height={16} rx={3} />}

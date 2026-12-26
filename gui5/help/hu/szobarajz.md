@@ -37,6 +37,8 @@ Ha a szobád nem téglalap, fent válaszd a [Bármilyen alak · 3D](ui:shape.mod
   [Ferde mennyezet e fal fölött](ui:shape.slope) négyzetet. Megadhatod, milyen magas az alacsony rész és milyen széles a ferde.
   Bármelyik fal fölött lehet ferde rész, több fölött is.
 - **3D.** A szobát húzással forgathatod, görgővel nagyíthatod. A hangfalat, a hallgatót és a bútort megfogva arrébb teheted.
+- **Pontos hely.** A [Helyek (m)](ui:roomplan.places) kártyán beírhatod, milyen messze van a hangfal és a hallgató a két legközelebbi
+  faltól és a padlótól. A falak sorszáma a felülnézeten látszik. A nyilakkal 5 cm-enként, a Shifttel együtt 1 cm-enként is léptethető.
 - **Átjáró és ablak.** Jelölj ki egy egyenes falat, és nyomd meg az [Átjáró](ui:shape.addDoor) vagy az [Ablak](ui:shape.window) gombot. Az
   átjárón a hang kimegy; a mögötte lévő helyiséget a program nem ismeri.
 - **Bútorok és anyagok.** A bútorok méretét, színét és a felületek anyagát is megadhatod. A legmélyebb hangokon a bútor keveset

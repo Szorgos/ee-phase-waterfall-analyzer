@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Döndürmek için sürükleyin, yakınlaştırmak için kaydırın. Hoparlörleri, dinleyiciyi ve mobilyaları tutup taşıyabilirsiniz.",
   "shape.no3d": "Bu bilgisayarda 3D görünüm kullanılamıyor. Üstten görünüm ve hesaplama çalışıyor.",
   "shape.wallN": "Duvar {n}",
+  "shape.fromWall": "duvar {n} mesafesi",
+  "shape.placesNote": "En yakın iki duvardan işaretin ortasına olan uzaklık. Bir sayı yaz, hoparlör oraya gider; sürüklersen sayı onu izler.",
   "shape.cornerN": "Köşe {n}",
   "shape.cornerHint": "Taşımak için sürükleyin; kaldırmak için çift tıklayın",
   "shape.addCorner": "Bu duvara köşe ekle",

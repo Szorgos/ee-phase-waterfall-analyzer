@@ -52,7 +52,9 @@ import {
 import { soundPaths } from "@/dsp/roomPaths";
 import { RAY_BANDS, type PanelLook, type RayResult, type RayScene, type Treatment } from "@/dsp/roomRays";
 import { CELSIUS_RANGE, DEFAULT_CELSIUS, fromCelsius, TEMPERATURE_UNITS, toCelsius, type TemperatureUnit } from "@/dsp/roomTemperature";
-import { SHAPE_LIMITS, wallAngle } from "@/dsp/roomShape";
+import { wallDistances } from "@/dsp/roomDistance";
+import type { RoomPlace } from "@/dsp/roomModes";
+import { ceilingOf, SHAPE_LIMITS, wallAngle } from "@/dsp/roomShape";
 import { useAppStore } from "@/store/appStore";
 import { PLACE_LABEL_KEY } from "@/views/measure/RoomPlanDrawing";
 import { alignMeasured, type RoomPlanViewProps } from "@/views/measure/RoomPlanView";
@@ -75,6 +77,50 @@ function Row({ label, value, min, max, onChange, testId, unit = "m" }: { label: 
       <NumberField value={value} min={min} max={max} step={step} format={format} onChange={onChange} className="aq-num-input w-[76px]" aria-label={`${label} (${unit})`} data-testid={testId} />
       <span className="text-ink-muted">{unit}</span>
     </div>
+  );
+}
+
+const PLACES: readonly RoomPlace[] = ["left", "right", "listener"];
+
+/** A hangfalak és a hallgató pontos helye: a két legközelebbi faltól és a padlótól mért távolság, beírható mezőkben. */
+function Places({ t }: { t: T }) {
+  const shape = useRoomShapeStore((s) => s.shape);
+  const places = useRoomShapeStore((s) => s.places);
+  const placeWalls = useRoomShapeStore((s) => s.placeWalls);
+  const selected = useRoomShapeStore((s) => s.selectedPlace);
+  const st = useRoomShapeStore.getState();
+  return (
+    <Card aria-label={t("roomplan.places")}>
+      <h2 className="mb-1">{t("roomplan.places")}</h2>
+      {PLACES.map((place) => {
+        const p = places[place];
+        const name = t(PLACE_LABEL_KEY[place]);
+        const top = Math.max(p.z, Math.floor((ceilingOf(shape)(p.x, p.y) - 0.02) * 100) / 100);
+        const cells = [
+          ...wallDistances(shape, p, placeWalls[place]).map((q) => ({
+            id: `w${q.wall}`,
+            label: t("shape.fromWall", { n: q.wall + 1 }),
+            value: q.distance,
+            min: q.min,
+            max: q.max,
+            set: (v: number) => st.setPlaceDistance(place, q.wall, v),
+          })),
+          { id: "z", label: t("roomplan.fromFloor"), value: p.z, min: 0, max: top, set: (v: number) => st.setPlaceHeight(place, v) },
+        ];
+        return (
+          <div key={place} className="aq-shape-placerow" role="group" aria-label={name} data-on={place === selected || undefined} onFocus={() => st.selectPlace(place)} data-testid={`shape-places-${place}`}>
+            <b>{name}</b>
+            {cells.map((c) => (
+              <label key={c.id}>
+                <span>{c.label}</span>
+                <NumberField value={Math.round(c.value * 100) / 100} min={Math.round(c.min * 100) / 100} max={Math.round(c.max * 100) / 100} step={0.05} format={meters} onChange={c.set} className="aq-num-input w-full" aria-label={`${name}, ${c.label} (m)`} data-testid={`shape-places-${place}-${c.id}`} />
+              </label>
+            ))}
+          </div>
+        );
+      })}
+      <p className="aq-shape-note">{t("shape.placesNote")}</p>
+    </Card>
   );
 }
 
@@ -461,6 +507,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
             <p className="aq-shape-note">{t("shape.adviceNote")}</p>
           </Card>
         )}
+        <Places t={t} />
         <Card aria-label={t("shape.form")}>
           <div className="aq-shape-head">
             <h2>{t("shape.form")}</h2>

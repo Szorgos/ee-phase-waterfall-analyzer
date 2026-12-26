@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Húzással forgatható, görgővel nagyítható. A hangfalat, a hallgatót és a bútort megfogva arrébb teheted.",
   "shape.no3d": "Ezen a gépen a 3D nézet nem érhető el. A felülnézet és a számítás működik.",
   "shape.wallN": "{n}. fal",
+  "shape.fromWall": "{n}. faltól",
+  "shape.placesNote": "A két legközelebbi faltól mért távolság, a jel közepéig. Beírod a számot, és a hangfal odakerül; ha húzod, a szám követi.",
   "shape.cornerN": "{n}. sarok",
   "shape.cornerHint": "Húzd arrébb; dupla kattintás leveszi",
   "shape.addCorner": "Új sarok ezen a falon",

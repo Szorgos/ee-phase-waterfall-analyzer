@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Ziehen zum Drehen, Scrollen zum Zoomen. Lautsprecher, Hörer und Möbel lassen sich greifen und verschieben.",
   "shape.no3d": "Die 3D-Ansicht ist auf diesem Computer nicht verfügbar. Draufsicht und Berechnung funktionieren.",
   "shape.wallN": "Wand {n}",
+  "shape.fromWall": "von Wand {n}",
+  "shape.placesNote": "Der Abstand von den zwei nächsten Wänden bis zur Mitte des Symbols. Gib eine Zahl ein, und der Lautsprecher rückt dorthin; ziehst du ihn, folgt die Zahl.",
   "shape.cornerN": "Ecke {n}",
   "shape.cornerHint": "Ziehen zum Verschieben; Doppelklick entfernt",
   "shape.addCorner": "Ecke an dieser Wand hinzufügen",

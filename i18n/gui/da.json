@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Træk for at dreje, rul for at zoome. Du kan tage fat i højttalerne, lytteren og møblerne og flytte dem.",
   "shape.no3d": "3D-visningen er ikke tilgængelig på denne computer. Visningen oppefra og beregningen virker.",
   "shape.wallN": "Væg {n}",
+  "shape.fromWall": "fra væg {n}",
+  "shape.placesNote": "Afstanden fra de to nærmeste vægge til midten af mærket. Skriv et tal, og højttaleren flyttes dertil; trækker du den, følger tallet med.",
   "shape.cornerN": "Hjørne {n}",
   "shape.cornerHint": "Træk for at flytte; dobbeltklik for at fjerne",
   "shape.addCorner": "Tilføj et hjørne på denne væg",

@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FURNITURE_MODELS, FURNITURE_PALETTE } from "@/assets/furniture";
 import { DECAY_BANDS, estimateDecay, FURNITURE, furnitureAbsorption, MATERIAL_ALPHA, measureShape } from "@/dsp/roomFurnish";
+import { atDistance, nearestWalls, wallDistances } from "@/dsp/roomDistance";
 import { insidePlan, rectangleShape, shapeArea, validateShape, wallAngle, type RoomShape } from "@/dsp/roomShape";
 import { useAppStore } from "@/store/appStore";
 import { RoomPlanView } from "@/views/measure/RoomPlanView";
@@ -46,7 +47,7 @@ beforeEach(() => {
   localStorage.clear();
   calc.issues = [];
   useAppStore.setState({ lang: "hu" });
-  useRoomShapeStore.setState({ ...fromRectangle(), shape: rectangleShape(5, 6, 2.5), active: false, stage: "plan", dragging: false, selectedWall: 0, selectedFurniture: null });
+  useRoomShapeStore.setState({ ...fromRectangle(), shape: rectangleShape(5, 6, 2.5), active: false, stage: "plan", dragging: false, selectedWall: 0, selectedFurniture: null, selectedPlace: null, placeWalls: {} });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -364,5 +365,74 @@ describe("a nézet", () => {
     });
     expect(q("shape-chart")).not.toBeNull();
     expect(q("shape-3d")!.textContent).toContain("nem érhető el");
+  });
+});
+
+describe("pontos hely: távolság a két legközelebbi faltól", () => {
+  const D = (shape: RoomShape, p: { x: number; y: number }, walls?: number[]) => wallDistances(shape, p, walls).map((d) => [d.wall, +d.distance.toFixed(3)]);
+  it("téglalapban és L alakban a jó falakat méri; a beugró mögötti falat nem", () => {
+    expect(D(rectangleShape(5, 6, 2.5), { x: 0.65, y: 0.5 })).toEqual([[0, 0.5], [3, 0.65]]);
+    // Az L hátsó szárában: a 4. fal (x = 3) közelebb van, mint a túloldali; az 1. falat a pont nem „látja” elsőként
+    expect(D(L, { x: 2.4, y: 5.5 })).toEqual([[3, 0.6], [4, 0.5]]);
+    // A belső sarokkal szemben a 3. fal (y = 3) a jobb szárhoz tartozik, a bal szárból nem mérünk hozzá
+    expect(nearestWalls(L, { x: 1.4, y: 3.2 })).not.toContain(2);
+  });
+  it("a beírt távolság csak a kért falat változtatja, ferde falnál is", () => {
+    const skew: RoomShape = { corners: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }], height: 2.5, slopes: [] };
+    const p = { x: 3.6, y: 0.8 };
+    const walls = nearestWalls(skew, p);
+    expect(walls).toEqual([0, 1]);
+    const to = atDistance(skew, p, walls, 1, 0.75);
+    expect(D(skew, to, walls)).toEqual([[0, 0.8], [1, 0.75]]);
+  });
+  it("a határok a szobán belül tartanak", () => {
+    for (const d of wallDistances(L, { x: 4, y: 1 })) {
+      for (const v of [d.min, d.max]) {
+        const q = atDistance(L, { x: 4, y: 1 }, nearestWalls(L, { x: 4, y: 1 }), d.wall, v);
+        expect(insidePlan(L.corners, q.x, q.y)).toBe(true);
+      }
+      expect(d.min).toBeCloseTo(0.05, 6);
+    }
+  });
+  it("ívelt faltól nem mér; a maradék falakkal is működik", () => {
+    const arc: RoomShape = { ...rectangleShape(5, 6, 2.5), arcs: [{ wall: 0, radius: 5, out: true }] };
+    expect(D(arc, { x: 0.65, y: 0.5 }).map(([w]) => w)).toEqual([2, 3]);
+  });
+  it("a tárban: beírás után ugyanazokat a falakat méri, húzás után újra a legközelebbieket; a magasság a mennyezet alatt marad", () => {
+    S().movePlace("left", { x: 0.65, y: 0.5, z: 1 });
+    S().setPlaceDistance("left", 3, 4.2);
+    expect(S().places.left).toEqual({ x: 4.2, y: 0.5, z: 1 });
+    expect(D(S().shape, S().places.left, S().placeWalls.left)).toEqual([[0, 0.5], [3, 4.2]]);
+    S().movePlace("left", S().places.left);
+    expect(S().placeWalls.left).toBeUndefined();
+    expect(nearestWalls(S().shape, S().places.left)).toEqual([0, 1]);
+    S().setPlaceHeight("left", 9);
+    expect(S().places.left.z).toBeCloseTo(2.48, 6);
+    S().setPlaceDistance("left", 1, 1);
+    S().usePreset("l");
+    expect(S().placeWalls).toEqual({});
+  });
+  it("a kártyán beírt szám odateszi a hangfalat, gépelés közben a mezők a helyükön maradnak, és a rajz mutatja a távolságot", () => {
+    useRoomShapeStore.setState({ active: true });
+    S().movePlace("left", { x: 0.65, y: 0.5, z: 1 });
+    act(() => root.render(<RoomPlanView />));
+    const field = q("shape-places-left-w3") as HTMLInputElement;
+    expect(field.value).toBe("0.65");
+    expect(q("shape-places-left")!.textContent).toBe("Bal hangfal1. faltól4. faltólpadlótól");
+    expect(q("shape-dims")).toBeNull();
+    act(() => field.focus());
+    expect(q("shape-dims")!.textContent).toBe("0,50 m0,65 m");
+    for (const text of ["4", "4.", "4.2"]) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(q("shape-places-left-w3")).toBe(field);
+    }
+    expect(S().places.left.x).toBeCloseTo(4.2, 6);
+    expect(S().places.left.y).toBeCloseTo(0.5, 6);
+    expect(q("shape-dims")!.textContent).toBe("0,50 m4,20 m");
+    expect(q("shape-wall-3")!.parentElement!.textContent).toContain("4. fal");
+    expect(q("shape-room")!.textContent).not.toMatch(/shape\.|roomplan\./);
   });
 });

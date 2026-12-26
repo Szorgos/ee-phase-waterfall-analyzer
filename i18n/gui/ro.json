@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Trageți pentru rotire, derulați pentru zoom. Puteți apuca și muta boxele, ascultătorul și mobila.",
   "shape.no3d": "Vederea 3D nu este disponibilă pe acest computer. Vederea de sus și calculul funcționează.",
   "shape.wallN": "Peretele {n}",
+  "shape.fromWall": "de la peretele {n}",
+  "shape.placesNote": "Distanța de la cei mai apropiați doi pereți până la centrul marcajului. Scrii un număr și boxa se mută acolo; dacă o tragi, numărul o urmează.",
   "shape.cornerN": "Colțul {n}",
   "shape.cornerHint": "Trageți pentru mutare; dublu clic pentru eliminare",
   "shape.addCorner": "Adăugați un colț pe acest perete",

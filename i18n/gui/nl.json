@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Sleep om te draaien, scrol om te zoomen. Je kunt de luidsprekers, de luisteraar en de meubels vastpakken en verplaatsen.",
   "shape.no3d": "De 3D-weergave is niet beschikbaar op deze computer. Het bovenaanzicht en de berekening werken wel.",
   "shape.wallN": "Wand {n}",
+  "shape.fromWall": "van wand {n}",
+  "shape.placesNote": "De afstand van de twee dichtstbijzijnde wanden tot het midden van het teken. Typ een getal en de luidspreker gaat erheen; sleep je hem, dan volgt het getal.",
   "shape.cornerN": "Hoek {n}",
   "shape.cornerHint": "Sleep om te verplaatsen; dubbelklik om te verwijderen",
   "shape.addCorner": "Hoek toevoegen op deze wand",

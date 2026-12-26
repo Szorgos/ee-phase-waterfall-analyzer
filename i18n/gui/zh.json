@@ -3748,6 +3748,8 @@
   "shape.hint3d": "拖动旋转，滚轮缩放。可以抓住音箱、聆听者和家具进行移动。",
   "shape.no3d": "此电脑无法使用 3D 视图。俯视图和计算功能正常。",
   "shape.wallN": "墙 {n}",
+  "shape.fromWall": "距墙 {n}",
+  "shape.placesNote": "从最近的两面墙到标记中心的距离。输入数字，音箱就会移到那里；拖动音箱时，数字也会随之变化。",
   "shape.cornerN": "墙角 {n}",
   "shape.cornerHint": "拖动可移动；双击可删除",
   "shape.addCorner": "在此墙上添加墙角",

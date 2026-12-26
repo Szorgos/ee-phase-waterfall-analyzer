@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Kierrä vetämällä, zoomaa vierittämällä. Voit tarttua kaiuttimiin, kuuntelijaan ja huonekaluihin ja siirtää niitä.",
   "shape.no3d": "3D-näkymä ei ole käytettävissä tällä tietokoneella. Ylänäkymä ja laskenta toimivat.",
   "shape.wallN": "Seinä {n}",
+  "shape.fromWall": "seinästä {n}",
+  "shape.placesNote": "Etäisyys kahdesta lähimmästä seinästä merkin keskelle. Kirjoita luku, ja kaiutin siirtyy sinne; jos vedät sitä, luku seuraa mukana.",
   "shape.cornerN": "Kulma {n}",
   "shape.cornerHint": "Siirrä vetämällä; poista kaksoisnapsauttamalla",
   "shape.addCorner": "Lisää kulma tähän seinään",

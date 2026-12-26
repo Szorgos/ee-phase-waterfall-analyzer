@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Drag to rotate, scroll to zoom. You can grab and move the speakers, the listener and the furniture.",
   "shape.no3d": "The 3D view is not available on this computer. The top view and the calculation work.",
   "shape.wallN": "Wall {n}",
+  "shape.fromWall": "from wall {n}",
+  "shape.placesNote": "The distance from the two nearest walls to the centre of the marker. Type a number and the speaker moves there; drag it and the number follows.",
   "shape.cornerN": "Corner {n}",
   "shape.cornerHint": "Drag to move; double click to remove",
   "shape.addCorner": "Add a corner on this wall",

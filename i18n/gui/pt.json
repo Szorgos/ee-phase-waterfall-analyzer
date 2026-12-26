@@ -3748,6 +3748,8 @@
   "shape.hint3d": "Arraste para girar, role para ampliar. Você pode pegar e mover os alto-falantes, o ouvinte e os móveis.",
   "shape.no3d": "A vista 3D não está disponível neste computador. A vista superior e o cálculo funcionam.",
   "shape.wallN": "Parede {n}",
+  "shape.fromWall": "da parede {n}",
+  "shape.placesNote": "A distância das duas paredes mais próximas ao centro do marcador. Escreva um número e a coluna vai para lá; se a arrastar, o número acompanha.",
   "shape.cornerN": "Canto {n}",
   "shape.cornerHint": "Arraste para mover; clique duplo para remover",
   "shape.addCorner": "Adicionar um canto nesta parede",

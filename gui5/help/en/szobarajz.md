@@ -37,6 +37,9 @@ If your room is not a rectangle, choose [Any shape · 3D](ui:shape.modeShape) at
 - **Sloped ceiling.** Select a wall and tick [Sloped ceiling above this wall](ui:shape.slope). You can set how high the low
   side is and how wide the slope is. Any wall can have a slope, and so can several walls.
 - **3D.** Drag to rotate the room, scroll to zoom. You can grab and move the speakers, the listener and the furniture.
+- **Exact position.** On the [Positions (m)](ui:roomplan.places) card you can type how far each speaker and the listener are from
+  the two nearest walls and from the floor. The wall numbers are shown in the top view. The arrow keys move them in 5 cm steps, with
+  Shift in 1 cm steps.
 - **Passages and windows.** Select a straight wall and add a [Passage](ui:shape.addDoor) or a [Window](ui:shape.window). Sound
   leaves through a passage; the program does not know the room behind it.
 - **Furniture and materials.** You can set the size and colour of the furniture and the material of the surfaces. At the lowest
