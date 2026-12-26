@@ -787,7 +787,10 @@ static void sessionRestart() {
         std::string err;
         CHECK(s.pointCount() == 3 && s.verifyPointCount() == 1, "a törölt pontok nem jönnek vissza (%zu, %zu)", s.pointCount(), s.verifyPointCount());
         s.clearPoints();
-        CHECK(s.waitSaved(5000) && names(dir) == std::set<std::string>{ "session.json" }, "az összes törlése után csak az üres lista marad: %s", join(names(dir)).c_str());
+        // M1: az összes törlése (forget nélkül) a régi mérést az archive almappába menti, a gyökérben csak az üres lista marad
+        const std::set<std::string> afterClear{ "archive", "session.json" };
+        CHECK(s.waitSaved(5000) && names(dir) == afterClear,
+              "az összes törlése után csak az üres lista és az archive marad: %s", join(names(dir)).c_str());
         const std::string t = slurp(dir / "session.json");
         CHECK(t.find("mikrofon") == std::string::npos && t.find("sajat.txt") == std::string::npos && t.find("DAC") == std::string::npos && t.size() < 300,
               "az üres listában nincs mért adat és név: %s", t.c_str());

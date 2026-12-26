@@ -43,6 +43,7 @@
 #include "complex_response.hpp"
 #include "hum_remove.hpp"
 #include "measure_bypass.hpp"
+#include "measurement_archive.hpp"
 #include "measurement_manager.hpp"
 #include "measurement_store.hpp"
 #include "mic_capture.hpp"
@@ -106,6 +107,8 @@ struct SessionDeps {
     // N8: a mérések megőrzésének mappája (UTF-8). Üres: nincs megőrzés, és az eredmény bitre a régi.
     std::string storeDir;
     MeasStoreOptions storeOptions;
+    // Mérések tára (M1): opcionális tár-beállítások (határok, teszt-illesztések).
+    ArchiveOptions archiveOptions;
     // N8, opcionális: a szóló kimenet olvasható neve. A startMeasurement hívójának szálán hívódik (nem a munkaszálon).
     std::function<std::string()> outputName;
     // 2.1 mélynyomó-illesztés L2, opcionális: a motor aktuális mintavételi frekvenciája (Hz); üres: 48000 Hz.
@@ -581,6 +584,8 @@ public:
         if (busy()) { error = "BUSY"; return false; }
         bool found = false;
         bool emptyAfter = false;
+        std::string arcId;
+        MeasState updatedForArchive;
         {
             std::lock_guard<std::mutex> rl(resultMu_);   // egy épp készülő (N8: megismételt) eredmény előbb menjen ki
             std::lock_guard<std::mutex> lk(pointsMu_);
@@ -602,31 +607,282 @@ public:
             if (emptyAfter) {
                 verifyPoints_.clear();
                 verifyHistory_.clear();   // U2: a körök is
+                currentArchiveId_.clear();
+            } else if (found && !currentArchiveId_.empty() && persist_ && archive_) {
+                arcId = currentArchiveId_;
+                updatedForArchive = snapshotStateLocked(cfg);
             }
         }
         if (!found) { error = "NOT_FOUND"; return false; }
         if (persist_) persist_->announce();
         if (emptyAfter) post("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
         else recomputeAndPost(cfg, true, nullptr);
+        if (!arcId.empty()) scheduleArchiveUpdate(arcId, std::move(updatedForArchive));
         savePoints(cfg);
         return true;
     }
 
-    /** Összes tárolt mérési pont törlése (új munkamenet indításához). */
-    void clearPoints() {
+    /**
+     * Összes tárolt mérési pont törlése (új munkamenet indításához).
+     * forget=false: ha van pont és be van kapcsolva a tár, a régi állapot előbb a tárba kerül (auto: true).
+     * forget=true: végleges törlés, nem kerül a tárba.
+     */
+    void clearPoints(bool forget = false) {
+        MeasState prevForArchive;
+        bool needAutoSave = false;
         {
             std::lock_guard<std::mutex> rl(resultMu_);
             std::lock_guard<std::mutex> lk(pointsMu_);
+            if (!forget && !points_.empty() && persist_ && archive_) {
+                prevForArchive = snapshotStateLocked(lastSavedCfg_);
+                needAutoSave = true;
+            }
             points_.clear();
             verifyPoints_.clear();
             verifyHistory_.clear();
             lastAux_ = MeasAux{};
+            currentArchiveId_.clear();
             subAlignMains_ = {};
             subAlignSub_ = {};
             subAlignTogether0_ = {};
             subAlignTogether180_ = {};
         }
+        if (needAutoSave) scheduleArchiveAutoSave(std::move(prevForArchive));
         savePoints(MeasureConfig{});
+    }
+
+    // ---------------------------------------------------------------- Mérések tára (M1)
+
+    std::string currentArchiveId() const {
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        return currentArchiveId_;
+    }
+
+    /** A tár listája (csak a kérő kliensnek, a mentőszálon). */
+    void archiveList(std::function<void(const std::string&)> reply) {
+        if (!persist_ || !archive_) {
+            if (reply) reply(MeasurementArchive::errorJson("list", "", ArchiveError::Failed));
+            return;
+        }
+        persist_->enqueue([this, reply = std::move(reply)](MeasurementStore&) {
+            const std::string cur = currentArchiveId();
+            const std::string json = archive_->listJson(cur);
+            persist_->withCallbackLock([&] { if (reply) reply(json); });
+        }, false);
+    }
+
+    /** A mostani állapot elmentése a tárba (`auto: false`), siker esetén friss lista minden kliensnek. */
+    void archiveSave(const std::string& name, const MeasureConfig& cfg, std::function<void(const std::string&)> reply) {
+        if (!persist_ || !archive_) {
+            if (reply) reply(MeasurementArchive::errorJson("save", "", ArchiveError::Failed));
+            return;
+        }
+        if (busy()) {
+            if (reply) reply(MeasurementArchive::errorJson("save", "", ArchiveError::Busy));
+            return;
+        }
+        if (!archive_detail::isValidArchiveName(name)) {
+            if (reply) reply(MeasurementArchive::errorJson("save", "", ArchiveError::BadParams));
+            return;
+        }
+        MeasState snap;
+        {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            if (points_.empty()) {
+                if (reply) reply(MeasurementArchive::errorJson("save", "", ArchiveError::NoPoints));
+                return;
+            }
+            snap = snapshotStateLocked(cfg);
+        }
+        persist_->enqueue([this, name, snap = std::move(snap), reply = std::move(reply)](MeasurementStore& store) {
+            const auto r = archive_->save(snap, name, false, &store);
+            if (r.error != ArchiveError::None) {
+                const std::string errJson = MeasurementArchive::errorJson("save", "", r.error);
+                persist_->withCallbackLock([&] { if (reply) reply(errJson); });
+                return;
+            }
+            persist_->withCallbackLock([&] {
+                {
+                    std::lock_guard<std::mutex> lk(pointsMu_);
+                    if (!points_.empty()) currentArchiveId_ = r.id;
+                }
+                post(archive_->listJson(currentArchiveId()));
+            });
+        });
+    }
+
+    /**
+     * Bejegyzés megnyitása a tárból: előtte a mostani állapot a tárba kerül (ha van pont és még nincs ott),
+     * utána a megnyitott mérés az aktív helyére kerül, és kimegy a `measurement_result` (`archive_id` mezővel)
+     * és a friss lista minden kliensnek.
+     */
+    void archiveOpen(const std::string& id, std::function<void(const std::string&)> reply,
+                     std::function<void(const MeasureConfig&)> onConfigOpened = nullptr) {
+        if (!persist_ || !archive_) {
+            if (reply) reply(MeasurementArchive::errorJson("open", id, ArchiveError::Failed));
+            return;
+        }
+        if (!archive_detail::isValidArchiveId(id)) {
+            if (reply) reply(MeasurementArchive::errorJson("open", id, ArchiveError::BadParams));
+            return;
+        }
+        if (busy()) {
+            if (reply) reply(MeasurementArchive::errorJson("open", id, ArchiveError::Busy));
+            return;
+        }
+        persist_->enqueue([this, id, reply = std::move(reply), onCfg = std::move(onConfigOpened)](MeasurementStore& store) {
+            if (busy()) {
+                const std::string ej = MeasurementArchive::errorJson("open", id, ArchiveError::Busy);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+            // Először ellenőrizzük a célbejegyzést, hogy hibás cél miatt ne mentsük feleslegesen az aktuálisat
+            const ArchiveEntry* target = archive_->find(id);
+            if (!target) {
+                const std::string ej = MeasurementArchive::errorJson("open", id, ArchiveError::NotFound);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+            if (target->newerVersion) {
+                const std::string ej = MeasurementArchive::errorJson("open", id, ArchiveError::NewerVersion);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+            if (target->broken) {
+                const std::string ej = MeasurementArchive::errorJson("open", id, ArchiveError::Broken);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+
+            // Előtte a mostani állapot a tárba kerül, ha van pont és még nincs ott
+            MeasState prev;
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                if (!points_.empty()) prev = snapshotStateLocked(lastSavedCfg_);
+            }
+            if (!prev.points.empty()) {
+                const auto sr = archive_->save(prev, "", true, &store);
+                if (sr.error != ArchiveError::None) {
+                    const std::string ej = MeasurementArchive::errorJson("open", id, sr.error);
+                    persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                    return;
+                }
+            }
+
+            MeasState opened;
+            ArchiveError err = ArchiveError::None;
+            if (!archive_->open(id, opened, err)) {
+                const std::string ej = MeasurementArchive::errorJson("open", id, err);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+
+            persist_->withCallbackLock([&] {
+                if (busy()) {
+                    if (reply) reply(MeasurementArchive::errorJson("open", id, ArchiveError::Busy));
+                    return;
+                }
+                MeasureConfig cfg;
+                if (opened.hasCfg) cfg = opened.cfg;
+                else if (!opened.points.empty()) cfg.channel = opened.points.front().channel;
+                {
+                    std::lock_guard<std::mutex> rl(resultMu_);
+                    std::lock_guard<std::mutex> lk(pointsMu_);
+                    points_ = std::move(opened.points);
+                    verifyPoints_ = std::move(opened.verifyPoints);
+                    verifyHistory_ = std::move(opened.history);
+                    lastAux_ = opened.aux;
+                    nextPointId_ = opened.nextPointId;
+                    currentArchiveId_ = id;
+                    lastResultCfg_ = cfg;
+                    lastSavedCfg_ = cfg;
+                    hasLastSavedCfg_ = true;
+                    if (!cfg.channel.empty() && cfg.channel != "sum") savedChannel_ = cfg.channel;
+                    subAlignMains_ = {};
+                    subAlignSub_ = {};
+                    subAlignTogether0_ = {};
+                    subAlignTogether180_ = {};
+                }
+                if (onCfg) onCfg(cfg);
+                persist_->announce();
+                recomputeAndPost(cfg, true, nullptr);
+                savePoints(cfg);
+                post(archive_->listJson(id));
+            });
+        });
+    }
+
+    /** Bejegyzés átnevezése a mentőszálon; siker esetén friss lista minden kliensnek. */
+    void archiveRename(const std::string& id, const std::string& name, std::function<void(const std::string&)> reply) {
+        if (!persist_ || !archive_) {
+            if (reply) reply(MeasurementArchive::errorJson("rename", id, ArchiveError::Failed));
+            return;
+        }
+        if (!archive_detail::isValidArchiveId(id) || !archive_detail::isValidArchiveName(name)) {
+            if (reply) reply(MeasurementArchive::errorJson("rename", id, ArchiveError::BadParams));
+            return;
+        }
+        persist_->enqueue([this, id, name, reply = std::move(reply)](MeasurementStore&) {
+            ArchiveError err = ArchiveError::None;
+            if (!archive_->rename(id, name, err)) {
+                const std::string ej = MeasurementArchive::errorJson("rename", id, err);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+            const std::string lj = archive_->listJson(currentArchiveId());
+            persist_->withCallbackLock([&] { post(lj); });
+        });
+    }
+
+    /** Bejegyzés végleges törlése a tárból; siker esetén friss lista minden kliensnek. */
+    void archiveDelete(const std::string& id, std::function<void(const std::string&)> reply) {
+        if (!persist_ || !archive_) {
+            if (reply) reply(MeasurementArchive::errorJson("delete", id, ArchiveError::Failed));
+            return;
+        }
+        if (!archive_detail::isValidArchiveId(id)) {
+            if (reply) reply(MeasurementArchive::errorJson("delete", id, ArchiveError::BadParams));
+            return;
+        }
+        persist_->enqueue([this, id, reply = std::move(reply)](MeasurementStore&) {
+            ArchiveError err = ArchiveError::None;
+            if (!archive_->remove(id, err)) {
+                const std::string ej = MeasurementArchive::errorJson("delete", id, err);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+            persist_->withCallbackLock([&] {
+                std::string cur;
+                {
+                    std::lock_guard<std::mutex> lk(pointsMu_);
+                    if (currentArchiveId_ == id) currentArchiveId_.clear();
+                    cur = currentArchiveId_;
+                }
+                post(archive_->listJson(cur));
+            });
+        });
+    }
+
+    /** Összevető görbe (és T20 lecsengés, ha van IR) megnyitás nélkül, csak a kérő kliensnek. */
+    void archiveCurve(const std::string& id, const std::string& req, std::function<void(const std::string&)> reply) {
+        if (!persist_ || !archive_) {
+            if (reply) reply(MeasurementArchive::errorJson("curve", id, ArchiveError::Failed));
+            return;
+        }
+        if (!archive_detail::isValidArchiveId(id)) {
+            if (reply) reply(MeasurementArchive::errorJson("curve", id, ArchiveError::BadParams));
+            return;
+        }
+        persist_->enqueue([this, id, req, reply = std::move(reply)](MeasurementStore&) {
+            std::string json;
+            ArchiveError err = ArchiveError::None;
+            if (!archive_->curveJson(id, req, json, err)) {
+                const std::string ej = MeasurementArchive::errorJson("curve", id, err);
+                persist_->withCallbackLock([&] { if (reply) reply(ej); });
+                return;
+            }
+            persist_->withCallbackLock([&] { if (reply) reply(json); });
+        }, false);
     }
 
     /** S1: a "room_preserve" cél alapgörbéje a mostani korrekció nélküli pontokból; pont nélkül üres. */
@@ -1062,6 +1318,10 @@ private:
     // N8: megőrzés
     static constexpr int kSaveWaitMs = 3000;   // leálláskor legfeljebb ennyit vár a függő írásra
     std::unique_ptr<MeasurementPersister> persist_;
+    std::unique_ptr<MeasurementArchive> archive_;   // M1: csak a restore()-ból és a mentőszálról használható
+    std::string currentArchiveId_;                  // pointsMu_ védi: a megnyitott / elmentett tárbeli azonosító
+    MeasureConfig lastSavedCfg_;                    // pointsMu_ védi: a legutóbb mentett beállítás (auto-mentéshez)
+    bool hasLastSavedCfg_ = false;                  // pointsMu_ védi
     MeasureConfig restoredCfg_;       // csak a konstruktor írja
     bool hasRestoredCfg_ = false;
     std::mutex resultMu_;             // egyszerre egy eredmény készül (a mentőszál is küldhet); a pointsMu_ előtt zárandó
@@ -1080,15 +1340,88 @@ private:
         lastAux_ = st.aux;
         nextPointId_ = st.nextPointId;
         if (st.hasCfg) {
-            restoredCfg_ = lastResultCfg_ = st.cfg;
-            hasRestoredCfg_ = true;
+            restoredCfg_ = lastResultCfg_ = lastSavedCfg_ = st.cfg;
+            hasRestoredCfg_ = hasLastSavedCfg_ = true;
             savedChannel_ = st.cfg.channel;
         }
+        ArchiveOptions aopt = d_.archiveOptions;
+        if (aopt.app.empty()) aopt.app = d_.storeOptions.app;
+        archive_ = std::make_unique<MeasurementArchive>(d_.storeDir + "/archive", std::move(aopt));
+        // A tár beolvasása sok mérésnél lassú lehet: a mentőszálon az első feladat, az indulás nem vár rá
+        persist_->enqueue([this](MeasurementStore& store) {
+            archive_->scan();
+            MeasState now;
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                if (points_.empty() || !currentArchiveId_.empty()) return;
+                now = snapshotStateLocked(lastSavedCfg_);
+            }
+            // Ha az aktív állapot megegyezik egy tárbeli bejegyzéssel, újraindítás után is felismerjük (nem duplázódik)
+            const std::string id = archive_->findByFingerprint(archive_detail::stateFingerprint(now, store.irShaMap()));
+            if (id.empty()) return;
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            const bool same = points_.size() == now.points.size() && !points_.empty() && points_.back().id == now.points.back().id;
+            if (same && currentArchiveId_.empty()) currentArchiveId_ = id;
+        });
         MeasurementPersister::Callbacks cb;
         cb.irsLoaded = [this](std::vector<MeasurementPersister::LoadedIr> irs) { return takeLoadedIrs(std::move(irs)); };
         cb.busy = [this] { return busy(); };
         cb.repost = [this] { recomputeAndPost(MeasureConfig{}, true, nullptr, false, true); };
         persist_->start(std::move(cb));
+    }
+
+    /** M1: pillanatkép a pointsMu_ alatt (az archívumba mentéshez; a lemezen már lévő IR-eket a mentőszál pótolja). */
+    MeasState snapshotStateLocked(const MeasureConfig& cfg) const {
+        MeasState s;
+        auto copy = [](const std::vector<StoredPoint>& from, std::vector<StoredPoint>& to) {
+            to.reserve(from.size());
+            for (const auto& p : from) {
+                StoredPoint c = withoutIrs(p);
+                for (const auto& ir : p.irs) c.irs.push_back(ir);
+                to.push_back(std::move(c));
+            }
+        };
+        copy(points_, s.points);
+        copy(verifyPoints_, s.verifyPoints);
+        s.history = verifyHistory_;
+        s.aux = lastAux_;
+        s.nextPointId = nextPointId_;
+        if (!points_.empty()) {
+            s.cfg = cfg;
+            s.hasCfg = true;
+            if (cfg.channel == "sum") s.cfg.channel = savedChannel_;
+        }
+        return s;
+    }
+
+    /** M1: automatikus megőrzés a mentőszálon; hibánál üzenetet küld, de az új mérést/törlést nem akadályozza. */
+    void scheduleArchiveAutoSave(MeasState prev) {
+        if (!persist_ || !archive_ || prev.points.empty()) return;
+        persist_->enqueue([this, prev = std::move(prev)](MeasurementStore& store) {
+            const auto r = archive_->save(prev, "", true, &store);
+            if (r.error != ArchiveError::None) {
+                const std::string ej = MeasurementArchive::errorJson("auto_save", "", r.error);
+                persist_->withCallbackLock([&] { post(ej); });
+            } else if (!r.deduplicated) {
+                const std::string lj = archive_->listJson(currentArchiveId());
+                persist_->withCallbackLock([&] { post(lj); });
+            }
+        });
+    }
+
+    /** M1: megnyitott tárbeli bejegyzés frissítése a mentőszálon (új pont / törölt pont esetén). */
+    void scheduleArchiveUpdate(const std::string& id, MeasState cur) {
+        if (!persist_ || !archive_ || id.empty() || cur.points.empty()) return;
+        persist_->enqueue([this, id, cur = std::move(cur)](MeasurementStore& store) {
+            const auto r = archive_->update(id, cur, &store);
+            if (r.error != ArchiveError::None) {
+                const std::string ej = MeasurementArchive::errorJson("auto_save", id, r.error);
+                persist_->withCallbackLock([&] { post(ej); });
+            } else {
+                const std::string lj = archive_->listJson(currentArchiveId());
+                persist_->withCallbackLock([&] { post(lj); });
+            }
+        });
     }
 
     /** N8: a háttérben betöltött impulzusválaszok átvétele; igaz: már ment ki eredmény nélkülük. */
@@ -1134,6 +1467,8 @@ private:
             s.hasCfg = true;
             if (cfg.channel == "sum") s.cfg.channel = savedChannel_;
             else savedChannel_ = cfg.channel;
+            lastSavedCfg_ = s.cfg;
+            hasLastSavedCfg_ = true;
         }
         persist_->submit(std::move(s));
     }
@@ -1957,29 +2292,55 @@ private:
                 // pontokról szól (a felület a points listában keresi), ezért ezt nem jelentjük benne.
                 dropOldestIrs(verifyPoints_, kMaxIrPoints);
             }
+            // Megnyitott tárbeli mérés frissítése ellenőrző pont hozzáadása után
+            std::string arcId;
+            MeasState arcSnap;
+            if (persist_ && archive_) {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                if (!currentArchiveId_.empty() && !points_.empty()) {
+                    arcId = currentArchiveId_;
+                    arcSnap = snapshotStateLocked(requested);
+                }
+            }
             // Az eredmény a korrekció nélküli pontokból újraszámolt teljes eredmény (recomputed: true) és a verify_*
             // mezők. Ha közben a korrekció nélküli pontok elfogytak, nincs mihez viszonyítani.
             if (persist_) persist_->announce();
             if (!recomputeAndPost(cfg, true, progress, true))
                 postError("analysis", "NO_POINTS", "Az ellenőrző méréshez nincs korrekció nélküli mérési pont.");
+            if (!arcId.empty()) scheduleArchiveUpdate(arcId, std::move(arcSnap));
             savePoints(requested);
             return;
         }
+        MeasState prevForArchive;
+        bool needAutoSave = false;
+        std::string arcUpdateId;
+        MeasState arcUpdateSnap;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
             if (!append) {
+                if (!points_.empty() && persist_ && archive_) {
+                    prevForArchive = snapshotStateLocked(hasLastSavedCfg_ ? lastSavedCfg_ : requested);
+                    needAutoSave = true;
+                }
                 points_.clear();
                 verifyPoints_.clear();   // U1: új korrekció nélküli mérés: a régi ellenőrzés már nem rá vonatkozik
                 verifyHistory_.clear();  // U2: a körök is újrakezdődnek
+                currentArchiveId_.clear();
             }
             pt.id = nextPointId_++;
             points_.push_back(std::move(pt));
             irDroppedPointId_ = dropOldestIrs(points_, kMaxIrPoints);
             lastAux_ = aux;
+            if (append && !currentArchiveId_.empty() && persist_ && archive_) {
+                arcUpdateId = currentArchiveId_;
+                arcUpdateSnap = snapshotStateLocked(requested);
+            }
         }
         // N8: az eredmény előbb megy ki, a mentés utána: lassú lemez nem késlelteti
         if (persist_) persist_->announce();
         recomputeAndPost(cfg, false, progress);
+        if (needAutoSave) scheduleArchiveAutoSave(std::move(prevForArchive));
+        if (!arcUpdateId.empty()) scheduleArchiveUpdate(arcUpdateId, std::move(arcUpdateSnap));
         savePoints(requested);
     }
 
@@ -2422,6 +2783,7 @@ private:
         std::vector<VerifySet> hist;     // U2: a korábbi ellenőrző körök
         int irDropped = 0;
         MeasAux aux;                     // S3 L3: a legutóbbi mérés mikrofonállapota és brummja
+        std::string archiveId;           // M1: ha a tárban lévő mérést nézzük
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
             if (points_.empty()) return false;
@@ -2433,6 +2795,7 @@ private:
             irDropped = irDroppedPointId_;
             irDroppedPointId_ = 0;
             aux = lastAux_;
+            archiveId = currentArchiveId_;
             resultPosted_ = true;
         }
         lastResultCfg_ = cfg;
@@ -2556,7 +2919,7 @@ private:
             }
         }
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
-                        lrBass.valid ? &lrBass : nullptr, anyPhonePoint(pts) ? nullptr : &guard.bands, noiseDbs));
+                        lrBass.valid ? &lrBass : nullptr, anyPhonePoint(pts) ? nullptr : &guard.bands, noiseDbs, archiveId));
         return true;
     }
 
@@ -3223,7 +3586,7 @@ private:
                            const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
                            const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr,
                            const LrBassCheck* lrBass = nullptr, const std::vector<GuardBand>* guard = nullptr,
-                           const std::vector<float>& noiseDbs = {}) {
+                           const std::vector<float>& noiseDbs = {}, const std::string& archiveId = {}) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -3310,6 +3673,7 @@ private:
               << ",\"remote_mic_path\":" << jsonStr(cfg.remoteMicPath);
         }
         if (persist_) appendPersist(o, cfg, pts, vb);   // N8: megőrzés nélkül az eredmény bitre a régi
+        if (!archiveId.empty()) o << ",\"archive_id\":" << jsonStr(archiveId);   // M1: megnyitott / tárbeli mérés
         if (aux) appendMeasAux(o, *aux);   // S3 L3: csak Windows-mikrofonnál, ill. észlelt brummnál (különben bitre a régi)
         // A brumm-védelem sávjai a grafikonhoz: ahol a javaslat nem változtat. Csak ha van ilyen (különben bitre a régi);
         // telefonos ponttal nincs javaslat, ezért védett sáv sincs.

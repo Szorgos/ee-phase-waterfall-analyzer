@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -657,36 +658,20 @@ public:
      * None: nincs mentett mérés; Saved: beolvasva; Corrupt / NewerVersion: félretéve, az out üres. Az out.nextPointId a
      * mappában lévő fájlnevek azonosítóinál is nagyobb, így félretett mérés fájlja sem íródhat felül.
      */
-    SaveState load(MeasState& out) {
-        using namespace meas_store_detail;
-        out = MeasState{};
-        irs_.clear();
-        SaveState st = SaveState::None;
-        const fs::path file = dir_ / "session.json";
-        std::error_code ec;
-        if (fs::exists(file, ec)) {
-            std::string text;
-            Parsed p = Parsed::Bad;
-            try {
-                if (readText(file, opt_.maxJsonBytes, text)) p = parse(text, out);
-            } catch (const std::exception&) {
-                p = Parsed::Bad;
-            }
-            if (p == Parsed::Ok) {
-                st = SaveState::Saved;
-                lastJson_ = ee_analyzer::Sha256::hex(text.data(), text.size());
-            } else {
-                out = MeasState{};
-                irs_.clear();
-                st = p == Parsed::Newer ? SaveState::NewerVersion : SaveState::Corrupt;
-                const fs::path aside = p == Parsed::Newer ? freeNewerName() : dir_ / "session.json.bad";
-                fs::rename(file, aside, ec);
-                if (ec) blocked_ = true;   // nem tehető félre: felülírni sem szabad
-                std::cerr << "[Mérés] A mentett mérés nem tölthető be (kód: " << saveStateName(st) << (ec ? ", rename" : "") << ").\n";
-            }
-        }
-        for (const auto& name : listNames()) out.nextPointId = std::max(out.nextPointId, irFileId(name) + 1);
-        return st;
+    SaveState load(MeasState& out) { return loadImpl(out, true); }
+
+    /**
+     * Csak olvasó beolvasás (pl. a mérések tárához): hibás vagy újabb formátumnál nem nevez át és nem módosít semmit
+     * a mappában, és nem tiltja le a tárat.
+     */
+    SaveState loadReadOnly(MeasState& out) { return loadImpl(out, false); }
+
+    const std::filesystem::path& dir() const { return dir_; }
+    const std::string& lastJsonSha() const { return lastJson_; }
+    std::map<std::string, std::string> irShaMap() const {
+        std::map<std::string, std::string> m;
+        for (const auto& [name, f] : irs_) m[name] = f.sha;
+        return m;
     }
 
     /** Egy impulzusválasz a lemezről; false: hiányzik vagy sérült (a listából is kikerül). */
@@ -855,6 +840,40 @@ private:
     std::map<std::string, meas_store_detail::IrFile> irs_;   // a lemezen lévő, a listában szereplő impulzusválaszok
     std::string lastJson_;                                   // a lemezen lévő session.json SHA-256-ja
     bool blocked_ = false;
+
+    SaveState loadImpl(MeasState& out, bool mutateOnError) {
+        using namespace meas_store_detail;
+        out = MeasState{};
+        irs_.clear();
+        SaveState st = SaveState::None;
+        const fs::path file = dir_ / "session.json";
+        std::error_code ec;
+        if (fs::exists(file, ec)) {
+            std::string text;
+            Parsed p = Parsed::Bad;
+            try {
+                if (readText(file, opt_.maxJsonBytes, text)) p = parse(text, out);
+            } catch (const std::exception&) {
+                p = Parsed::Bad;
+            }
+            if (p == Parsed::Ok) {
+                st = SaveState::Saved;
+                lastJson_ = ee_analyzer::Sha256::hex(text.data(), text.size());
+            } else {
+                out = MeasState{};
+                irs_.clear();
+                st = p == Parsed::Newer ? SaveState::NewerVersion : SaveState::Corrupt;
+                if (mutateOnError) {
+                    const fs::path aside = p == Parsed::Newer ? freeNewerName() : dir_ / "session.json.bad";
+                    fs::rename(file, aside, ec);
+                    if (ec) blocked_ = true;   // nem tehető félre: felülírni sem szabad
+                    std::cerr << "[Mérés] A mentett mérés nem tölthető be (kód: " << saveStateName(st) << (ec ? ", rename" : "") << ").\n";
+                }
+            }
+        }
+        for (const auto& name : listNames()) out.nextPointId = std::max(out.nextPointId, irFileId(name) + 1);
+        return st;
+    }
 
     SaveResult failed(const char* code, const MeasState& st) const {
         std::cerr << "[Mérés] A mentés nem sikerült (kód: " << code << ", pontok: " << st.points.size() + st.verifyPoints.size() << ").\n";
@@ -1083,11 +1102,32 @@ public:
         return c_->announced || c_->pointsDirty || c_->savingPoints ? SaveState::None : c_->state;
     }
 
-    /** Megvárja, hogy ne legyen függő betöltés, mentés és újraküldés (teszt és időmérés). Hamis: lejárt az idő. */
+    /**
+     * Egyéb lemezművelet (pl. a mérések tára) ütemezése a mentőszálra, a tárolóval sorban. `keep`: leálláskor is le kell
+     * futnia (írás); a csak olvasó feladat (lista, görbe) leálláskor elmarad.
+     */
+    void enqueue(std::function<void(MeasurementStore&)> task, bool keep = true) {
+        std::lock_guard<std::mutex> lk(c_->mu);
+        if (c_->quit) return;
+        c_->tasks.push_back({ std::move(task), keep });
+        c_->cv.notify_all();
+    }
+
+    /** Szálbiztos visszahívás a mentőszálról: a shutdown() megvárja a futót, utána nem fut le. */
+    template <class Fn>
+    bool withCallbackLock(Fn&& fn) {
+        std::lock_guard<std::mutex> lk(c_->cbMu);
+        if (c_->cbStopped) return false;
+        fn();
+        return true;
+    }
+
+    /** Megvárja, hogy ne legyen függő betöltés, mentés, tár-feladat és újraküldés (teszt és időmérés). Hamis: lejárt az idő. */
     bool waitIdle(int ms) {
         std::unique_lock<std::mutex> lk(c_->mu);
         return c_->idle.wait_for(lk, std::chrono::milliseconds(ms), [&] {
-            return c_->done || (c_->loaded && !c_->pointsDirty && !c_->tuneDirty && !c_->saving && !c_->needRepost);
+            return c_->done || (c_->loaded && !c_->pointsDirty && !c_->tuneDirty && !c_->saving && !c_->runningTask &&
+                                c_->tasks.empty() && !c_->needRepost);
         });
     }
 
@@ -1095,14 +1135,21 @@ public:
         if (!thread_.joinable()) return;
         {
             std::lock_guard<std::mutex> lk(c_->cbMu);   // egy futó visszahívást megvár
+            c_->cbStopped = true;
             c_->cb = Callbacks{};
         }
         bool done;
         {
             std::unique_lock<std::mutex> lk(c_->mu);
             c_->quit = true;
+            std::erase_if(c_->tasks, [](const Core::Task& t) { return !t.keep; });
             c_->cv.notify_all();
             done = c_->idle.wait_for(lk, std::chrono::milliseconds(ms), [&] { return c_->done; });
+            // A tár feladatai a hívó objektumait is használják: amíg ilyen fut vagy vár, a szál nem engedhető el
+            if (!done && (c_->runningTask || !c_->tasks.empty())) {
+                c_->idle.wait(lk, [&] { return c_->done || (!c_->runningTask && c_->tasks.empty()); });
+                done = c_->done;
+            }
         }
         if (done) thread_.join();
         else thread_.detach();
@@ -1121,9 +1168,15 @@ private:
         std::set<std::string> savedIrs;
         SaveState state = SaveState::None;
         bool announced = false, pointsDirty = false, tuneDirty = false, saving = false, savingPoints = false;
-        bool needRepost = false, loaded = false, quit = false, done = false;
+        bool runningTask = false, needRepost = false, loaded = false, quit = false, done = false;
+        struct Task {
+            std::function<void(MeasurementStore&)> run;
+            bool keep = true;
+        };
+        std::deque<Task> tasks;
         Clock::time_point tuneDue{};
         std::mutex cbMu;
+        bool cbStopped = false;
         Callbacks cb;
     };
 
@@ -1177,6 +1230,20 @@ private:
         c.loaded = true;
         for (;;) {
             c.idle.notify_all();
+            if (!c.tasks.empty()) {
+                auto task = std::move(c.tasks.front().run);
+                c.tasks.pop_front();
+                c.runningTask = true;
+                lk.unlock();
+                try {
+                    if (task) task(c.store);
+                } catch (const std::exception&) {
+                    std::cerr << "[Mérés] A tár-feladat nem sikerült (kód: exception).\n";
+                }
+                lk.lock();
+                c.runningTask = false;
+                continue;
+            }
             const auto now = Clock::now();
             if (c.pointsDirty || (c.tuneDirty && (c.quit || now >= c.tuneDue))) {
                 const bool points = c.pointsDirty;
