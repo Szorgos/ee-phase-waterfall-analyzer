@@ -382,7 +382,7 @@ export interface EngineStatusMessage {
   queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
   library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
-  radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean };
+  radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean; url?: string; browse?: boolean };
   path?: {
     transparent?: boolean;
     mixer?: boolean;
@@ -869,6 +869,10 @@ export interface AutoProfileSwitchedMessage {
   type: "auto_profile_switched";
   sink: string;
   profile: string;
+  /** Ami a váltás előtt szólt, nem volt elmentve: a motor ezen a néven új profilként megőrizte. */
+  kept?: string;
+  /** Mi volt az: szűrő (Convolver) vagy EQ-sávok. */
+  keptKind?: "ir" | "eq";
 }
 
 /**
@@ -2304,7 +2308,9 @@ export type ClientMessage =
   | { type: "radio_list" }
   | { type: "radio_play"; id: string }
   | { type: "radio_stop" }
-  | { type: "radio_search"; q: string; req: string }
+  | { type: "radio_search"; q?: string; tag?: string; country?: string; bitrateMin?: number; offset?: number; limit?: number; req: string }
+  /** Belehallgatás a listára vétel nélkül (helyi gép / admin); az állapotban `station: "try"` és a cím (`url`) */
+  | { type: "radio_try"; name: string; url: string }
   | { type: "radio_catalog"; on: boolean }
   | { type: "radio_add"; name: string; url: string }
   | { type: "radio_update"; id: string; name?: string; url?: string }

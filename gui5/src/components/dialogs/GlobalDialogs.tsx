@@ -1,4 +1,5 @@
 import { HelpDialog } from "@/help/HelpDialog";
+import { AutoKeptDialog } from "./AutoKeptDialog";
 import { AutoProfileDialog } from "./AutoProfileDialog";
 import { BurnInDialog } from "./BurnInDialog";
 import { CloseDialog } from "./CloseDialog";
@@ -36,6 +37,7 @@ export function GlobalDialogs() {
       <RoomCorrectionDialog />
       <BurnInDialog />
       <AutoProfileDialog />
+      <AutoKeptDialog />
       <SoundQualityDialog />
       <LoadAdvisorOptionsDialog />
       <HelpDialog />

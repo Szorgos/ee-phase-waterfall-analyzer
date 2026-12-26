@@ -5,13 +5,13 @@ lang: hu
 group: kezdo
 order: 5
 platforms: [linux, pi, windows, macos]
-keywords: [rádió, állomás, adás, stream]
+keywords: [rádió, állomás, adás, stream, műfaj, ajánlott]
 phrases: [rádiót hallgatnék, hogyan adok hozzá rádiót, nem szól a rádió, online adó]
 related: [zenelejatszas, nem-szol-semmi]
 checked: 15b7bf5
 ---
 
-**Röviden:** vedd fel a kedvenc rádióid címét, vagy keresd meg őket név szerint, és hallgasd őket itt.
+**Röviden:** válassz az ajánlott állomások közül, keress műfaj, ország vagy név szerint, vagy vedd fel a saját rádiódat.
 
 ## Mire jó?
 A rádió ugyanazokkal a hangbeállításokkal szól, mint a saját zenéid. Nem kell hozzá böngésző.
@@ -20,13 +20,18 @@ A rádió ugyanazokkal a hangbeállításokkal szól, mint a saját zenéid. Nem
 Ha van kedvenc adód, amely az interneten is szól.
 
 ## Lépések
-**Kereséssel (ez az egyszerűbb):**
-1. Nyisd meg a [Zenetár](ui:view.library) lapon a [Rádió](ui:lib.radio) fület.
-2. Jobb oldalon nyomd meg az [Állomáskereső bekapcsolása](ui:lib.radioCatalogOn) gombot. Olvasd el a tájékoztatót, és
-   ha elfogadod, nyomd meg a [Bekapcsolom](ui:lib.radioCatalogOk) gombot.
-3. Írd be az állomás nevét vagy egy részét, és indítsd el a keresést.
-4. A találat mellett válaszd a [Felvétel a listába](ui:lib.radioAddThis) gombot.
-5. Az állomás csempéjén nyomd meg a [Lejátszás](ui:lib.radioPlay) gombot.
+**Az ajánlottak közül:**
+1. Nyisd meg a [Zenetár](ui:view.library) lapon a [Rádió](ui:lib.radio) fület, és válaszd a [Felfedezés](ui:radio.discover)
+   gombot.
+2. Nyomd meg az állomás képén a lejátszás jelét: rögtön szól.
+3. Ha tetszik, a plusz jellel felveheted a [Saját állomásaim](ui:radio.own) közé.
+
+**A teljes kínálatból:**
+1. Válassz egy műfajt, és nyomd meg az [Állomáskereső bekapcsolása](ui:lib.radioCatalogOn) gombot. Olvasd el a
+   tájékoztatót, és ha elfogadod, nyomd meg a [Bekapcsolom](ui:lib.radioCatalogOk) gombot.
+2. Az országod nevére kattintva a hazai adókat látod, a helyieket is. A program az országot a gép időzónájából tudja.
+3. Szűkítheted ország és minőség szerint, alul pedig lapozhatsz.
+4. A keresőmezőbe írd be a név elejét: két betűtől magától keres.
 
 **Saját címmel:**
 1. Keresd meg a rádió honlapján a hallgatási címet. Általában „Hallgatás” vagy „Stream” néven találod.
@@ -50,7 +55,8 @@ A rádió élő adását. A minőség az adótól függ; gyenge minőségű adá
   alsó sávban, a kimenetválasztóban.
 
 ## Korlátok
-- Előre felvett állomás nincs, a listát te állítod össze.
-- Kereséskor az állomáskatalógus szerverei látják a géped internetcímét és a keresett szöveget. A keresőt bármikor
-  kikapcsolhatod ([Kereső kikapcsolása](ui:lib.radioCatalogOff), a kereső alján), a felvett állomásaid megmaradnak.
+- Az ajánlott állomásokat mi válogattuk, de az adók címe megváltozhat. Ha valamelyik nem indul, keresd meg a teljes
+  kínálatban.
+- Kereséskor az állomáskatalógus szerverei látják a géped internetcímét és azt, amit keresel. A keresőt bármikor
+  kikapcsolhatod ([Kereső kikapcsolása](ui:lib.radioCatalogOff), a nézet alján), a felvett állomásaid megmaradnak.
 - Az adás élő: szünet után onnan folytatódik, ahol az adás éppen tart, vagy legfeljebb kb. 10 másodperccel korábbról.

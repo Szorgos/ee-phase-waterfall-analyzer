@@ -59,12 +59,17 @@ def lag(rate=48000):
 
 
 def quantum(node="dac_a"):
-    """A gráf quantuma és rátája a DAC A sorából (pw-top)."""
-    q = (0, 0)
-    for l in sh("pw-top", "-b", "-n", "2").splitlines():
-        c = l.split()
-        if len(c) > 4 and c[-1] == node and c[2].isdigit() and int(c[2]):
-            q = (int(c[2]), int(c[3]))
+    """A gráf quantuma és rátája a DAC A sorából (pw-top). A pw-top néha olyan sort ad, amelyben a ráta még 0 (a gráf
+    éppen vált): az nem mérés, ezért újra kérdezünk."""
+    for _ in range(4):
+        q = (0, 0)
+        for l in sh("pw-top", "-b", "-n", "2").splitlines():
+            c = l.split()
+            if len(c) > 4 and c[-1] == node and c[2].isdigit() and c[3].isdigit() and int(c[2]) and int(c[3]):
+                q = (int(c[2]), int(c[3]))
+        if q[1]:
+            break
+        time.sleep(0.5)
     return q
 
 

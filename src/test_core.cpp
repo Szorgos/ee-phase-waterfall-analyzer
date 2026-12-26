@@ -7121,6 +7121,8 @@ static void testBridgeAutoProfile() {
     std::string presetsDoc = presetsDoc0, apFile;
     int setParamsCalls = 0;
     OutputDevice dev{ "alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo", "analog" };
+    IrData liveIr;
+    std::map<std::string, std::string> irLib;
     auto makeCb = [&]() {
         BridgeCallbacks cb;
         cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
@@ -7129,6 +7131,11 @@ static void testBridgeAutoProfile() {
         cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; ++setParamsCalls; };
         cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presetsDoc; };
         cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presetsDoc = d; };
+        cb.getIr = [&] { std::lock_guard<std::mutex> lk(mu); return liveIr; };
+        cb.setIr = [&](IrData&& x) { std::lock_guard<std::mutex> lk(mu); liveIr = std::move(x); };
+        cb.loadLibraryIr = [&](const std::string& id) { std::lock_guard<std::mutex> lk(mu); const auto it = irLib.find(id); return it == irLib.end() ? std::string() : it->second; };
+        cb.saveLibraryIr = [&](const std::string& id, const std::string& bytes) { std::lock_guard<std::mutex> lk(mu); irLib[id] = bytes; return true; };
+        cb.removeLibraryIr = [&](const std::string& id) { std::lock_guard<std::mutex> lk(mu); return irLib.erase(id) > 0; };
         cb.loadAutoProfile = [&] { std::lock_guard<std::mutex> lk(mu); return apFile; };
         cb.saveAutoProfile = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); apFile = d; return true; };
         cb.currentOutputDevice = [&] { std::lock_guard<std::mutex> lk(mu); return dev; };
@@ -7284,6 +7291,64 @@ static void testBridgeAutoProfile() {
             }
             CHECK(sawSwitched && syncFirst, "nyitott felületnél: \"sync\" állapot (aktív: Fejes), utána auto_profile_switched");
             CHECK(snap().eqSplit == 1, "újraindítás után is a motor töltötte be a profilt");
+            // Nem mentett szűrő szól: a váltás előtt új profilként megmarad, és a felület megkapja a nevét
+            {
+                IrData fix;
+                fix.sampleRate = 48000;
+                fix.name = "Szobakorrekció.wav";
+                fix.left = { 0.75f, 0.25f };
+                { std::lock_guard<std::mutex> lk(mu); liveIr = fix; cur.set(kFlagConvolver, true); cur.set(kFlagEq, false); }
+                setDev(speaker);
+                const std::string sw = wsWaitFor(s, "\"auto_profile_switched\"", 5000);
+                CHECK(sw.find("\"profile\":\"Hangfal\"") != std::string::npos && sw.find("\"kept\":\"Szobakorrekció\",\"keptKind\":\"ir\"") != std::string::npos,
+                      "nem mentett szűrő: az értesítés megadja, milyen néven maradt meg");
+                json::Value doc;
+                std::string text;
+                { std::lock_guard<std::mutex> lk(mu); text = presetsDoc; }
+                CHECK(json::parse(text, doc), "a profil-dokumentum ép");
+                const json::Value* e = doc.get("presets") ? doc.get("presets")->get("Szobakorrekció") : nullptr;
+                const json::Value* r = e ? e->get("ir") : nullptr;
+                const std::string id = irContentId(fix);
+                CHECK(r && r->get("id") && r->get("id")->stringOr("") == id && e->get("kind")->stringOr("") == "ir", "a megőrzött profil a szűrőre mutat");
+                { std::lock_guard<std::mutex> lk(mu); CHECK(irLib.count(id) && irLib[id] == encodeIrFile(fix), "a szűrő a tárban van"); }
+                CHECK(activeName() == "Hangfal" && !snap().has(kFlagConvolver), "a hozzárendelt profil szól");
+                // Visszaváltás a megőrzött profilra: már mentett, ezért a következő automatikus váltás nem készít újat
+                wsSendText(s, R"({"type":"load_profile","name":"Szobakorrekció"})");
+                CHECK(wsWaitFor(s, "\"profile_loaded\"", 3000).find("\"ok\":true") != std::string::npos && snap().has(kFlagConvolver), "a megőrzött profil visszatölthető");
+                setDev(btAssigned);
+                const std::string sw2 = wsWaitFor(s, "\"auto_profile_switched\"", 5000);
+                CHECK(sw2.find("\"profile\":\"Fejes\"") != std::string::npos && sw2.find("\"kept\"") == std::string::npos, "mentett hangzásnál nincs új profil és nincs kérdés");
+                // Mentett (EQ-)profil szól, a módosítás abba mentődik: ott sincs mit megőrizni
+                setDev(speaker);
+                CHECK(wsWaitFor(s, "\"auto_profile_switched\"", 5000).find("\"kept\"") == std::string::npos, "EQ-profilról váltva nincs új profil");
+            }
+            // Szűrőprofil mellett kézzel bekapcsolt, sehová nem mentett EQ: a sávok maradnak meg
+            {
+                wsSendText(s, R"({"type":"load_profile","name":"Szobakorrekció"})");
+                CHECK(wsWaitFor(s, "\"profile_loaded\"", 3000).find("\"ok\":true") != std::string::npos, "szűrőprofil betöltve");
+                {
+                    std::lock_guard<std::mutex> lk(mu);
+                    cur.set(kFlagConvolver, false);
+                    cur.set(kFlagEq, true);
+                    cur.eqSplit = 0;
+                    cur.numBands = 1;
+                    cur.bands[0] = EqBandPod{};
+                    cur.bands[0].type = 1;
+                    cur.bands[0].freq = 432.1f;
+                    cur.bands[0].gainDb = -4.5f;
+                    cur.bands[0].q = 1.25f;
+                    cur.preampDb = -2.0f;
+                }
+                setDev(btAssigned);
+                const std::string sw = wsWaitFor(s, "\"auto_profile_switched\"", 5000);
+                CHECK(sw.find("\"kept\":\"Szobakorrekció – EQ\",\"keptKind\":\"eq\"") != std::string::npos, "nem mentett EQ: új profil a sávokkal");
+                wsSendText(s, R"({"type":"load_profile","name":"Szobakorrekció – EQ"})");
+                CHECK(wsWaitFor(s, "\"profile_loaded\"", 3000).find("\"ok\":true") != std::string::npos, "a megőrzött EQ-profil betölthető");
+                const ParamData p = snap();
+                CHECK(p.numBands == 1 && std::fabs(p.bands[0].freq - 432.1f) < 0.01f && std::fabs(p.bands[0].gainDb + 4.5f) < 0.001f &&
+                          std::fabs(p.bands[0].q - 1.25f) < 0.001f && std::fabs(p.preampDb + 2.0f) < 0.001f && p.has(kFlagEq) && !p.has(kFlagConvolver),
+                      "a sávok és az előerősítés visszajönnek");
+            }
             // A felület kézi kimenetválasztása (set_output_sink) is váltást indít
             wsSendText(s, R"({"type":"set_output_sink","val":"bluez_output.99.1"})");
             CHECK(waitUntil([&] { return snap().numBands == 2 && snap().eqSplit == 0; }, 3000),
@@ -8698,7 +8763,8 @@ static void testBridgeIrCurveK39() {
         lib.saveLibraryIr = [&](const std::string& id, const std::string& bytes) { std::lock_guard<std::mutex> lk(mu); library[id] = bytes; return true; };
         lib.removeLibraryIr = [&](const std::string& id) { std::lock_guard<std::mutex> lk(mu); return library.erase(id) > 0; };
         const std::string id = irContentId(loaded), bytes = encodeIrFile(loaded);
-        const auto stored = [&] { std::lock_guard<std::mutex> lk(mu); return library.size() == 1 && library[id] == bytes; };
+        // A szűrő a tárban van, és rajta kívül legfeljebb a motor jegyzéke a magától eltett szűrőkről
+        const auto stored = [&] { std::lock_guard<std::mutex> lk(mu); return library.count(id) && library[id] == bytes && library.size() == 1 + library.count("autostored"); };
         const std::string withId = "\"name\":\"betöltött\",\"id\":\"" + id + "\"", noId = "\"name\":\"betöltött\",\"id\":\"\"";
         const auto u32 = [](uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
         const auto aeir = [&](const IrData& x) {
@@ -8737,6 +8803,66 @@ static void testBridgeIrCurveK39() {
         CHECK(!wsWaitFor(c, withId, 3000).empty() && stored(), "a kérdés után visszaállított szűrő azonosítója is ismert");
         net::closeSocket(c);
         b.stop();
+    }
+
+    // A magától eltett, el nem mentett szűrő nem marad örökre a tárban; ami a felhasználóé, az igen
+    {
+        std::map<std::string, std::string> library;
+        IrData loaded = mono({ 0.5f, 0.125f }, 48000, "próba");
+        const IrData trial = loaded, own = mono({ 0.25f, 0.75f }, 48000, "saját");
+        const std::string id = irContentId(trial), ownId = irContentId(own);
+        std::string presets = R"({"active":"A","presets":{"A":{"bands":[]}}})";
+        BridgeCallbacks lib = cb;
+        lib.irFailed = nullptr;
+        lib.restoreRequest = nullptr;
+        lib.getIr = [&] { std::lock_guard<std::mutex> lk(mu); return loaded; };
+        lib.setIr = [&](IrData&& x) { std::lock_guard<std::mutex> lk(mu); loaded = std::move(x); };
+        lib.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presets; };
+        lib.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+        lib.loadLibraryIr = [&](const std::string& k) { std::lock_guard<std::mutex> lk(mu); const auto it = library.find(k); return it == library.end() ? std::string() : it->second; };
+        lib.saveLibraryIr = [&](const std::string& k, const std::string& bytes) { std::lock_guard<std::mutex> lk(mu); library[k] = bytes; return true; };
+        lib.removeLibraryIr = [&](const std::string& k) { std::lock_guard<std::mutex> lk(mu); return library.erase(k) > 0; };
+        const auto restart = [&] { WebSocketBridge b(28947); const bool ok = b.start(lib); b.stop(); return ok; };
+        library[ownId] = encodeIrFile(own);   // a felhasználó szűrője, profil nélkül (nincs a jegyzékben)
+        CHECK(restart() && library.count(id) && library.count("autostored"), "a nem mentett szűrő induláskor a tárba és a jegyzékbe kerül");
+        CHECK(restart() && restart() && restart() && library.count(id), "amíg ez szól, akárhány indítás után megmarad");
+        loaded = IrData{};
+        CHECK(restart() && library.count(id), "lecserélés utáni első indításkor még visszatölthető");
+        loaded = trial;
+        CHECK(restart() && library.count(id), "újra ez szól: a számlálás elölről indul");
+        loaded = IrData{};
+        CHECK(restart() && library.count(id), "újra lecserélve: megint kap egy indítást");
+        const std::string good = presets;
+        presets = "{\"active\":";
+        CHECK(restart() && restart() && restart() && library.count(id), "olvashatatlan profiloknál nincs törlés");
+        presets = good;
+        CHECK(restart() && !library.count(id) && !library.count("autostored"), "a második indításkor törlődik, a jegyzék is");
+        CHECK(library.size() == 1 && library.count(ownId), "a jegyzékben nem szereplő szűrőhöz nem nyúl");
+
+        loaded = trial;   // profilba mentve: a profilé, később sem törölhető
+        CHECK(restart() && library.count("autostored"), "újra a jegyzékben");
+        presets = R"({"active":"A","presets":{"A":{"bands":[]},"B":{"ir":{"id":")" + id + R"("}}}})";
+        loaded = IrData{};
+        CHECK(restart() && restart() && restart() && library.count(id) && !library.count("autostored"), "profilban szereplő szűrő megmarad, a jegyzékről lekerül");
+
+        presets = good;   // a felület menti el azonosítóval, profil még nincs hozzá
+        library.erase(id);
+        loaded = trial;
+        {
+            WebSocketBridge b(28947);
+            CHECK(b.start(lib), "a híd elindul");
+            net::socket_t c = wsConnectLive(28947, "/", nullptr, 3000);
+            CHECK(!wsWaitFor(c, "\"id\":\"" + id + "\"", 3000).empty() && library.count("autostored"), "újra magától került a tárba");
+            const auto u32 = [](uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); };
+            std::string m = "AEIR" + u32(1) + u32(48000) + u32(1) + u32(2) + u32(static_cast<uint32_t>(trial.name.size())) + trial.name;
+            m.append(reinterpret_cast<const char*>(trial.left.data()), 8);
+            wsSendBinary(c, "AEIS" + u32(1) + u32(static_cast<uint32_t>(id.size())) + id + m);
+            CHECK(!wsWaitFor(c, "\"type\":\"ir_stored\"", 3000).empty(), "a felület elmenti");
+            net::closeSocket(c);
+            b.stop();
+        }
+        loaded = IrData{};
+        CHECK(restart() && restart() && restart() && library.count(id), "a felhasználó által mentett szűrő profil nélkül is megmarad");
     }
 
     // Nincs betöltött szűrő

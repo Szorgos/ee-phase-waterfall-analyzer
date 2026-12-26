@@ -38,6 +38,11 @@ can still have its own.
 ## What will you hear?
 When the device changes, the tone changes. The window does not have to be open for this.
 
+## If something was not saved yet
+If the sound before the switch was not in any of your profiles, for example a new room correction, the program keeps it as a
+new profile. Then it asks what to do with it: [Keep it](ui:autokept.keep), [Switch back to it](ui:autokept.back) or
+[Delete it](ui:autokept.drop). If the window was not open, you will find it among your profiles.
+
 ## Common mistakes
 - **It doesn't switch.** Check that automatic switching is on, and that there is a profile in that row.
 - **The wrong profile loads.** The device may have its own profile. You can remove it in the

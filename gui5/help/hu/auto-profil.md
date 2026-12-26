@@ -38,6 +38,11 @@ az autós készüléked attól még kaphat sajátot.
 ## Mit hallasz tőle?
 Az eszköz váltásakor megváltozik a hangszín. Az ablaknak nem kell nyitva lennie hozzá.
 
+## Ha valamit még nem mentettél el
+Ha a váltás előtt olyan beállítás szólt, amely egyik profilban sincs benne, például egy friss szobakorrekció, a program új
+profilként megőrzi. Utána megkérdezi, mi legyen vele: [Megtartom](ui:autokept.keep),
+[Visszaváltok rá](ui:autokept.back) vagy [Törlöm](ui:autokept.drop). Ha nem volt nyitva az ablak, a profiljaid között találod.
+
 ## Gyakori hibák
 - **Nem vált.** Nézd meg, be van-e kapcsolva az automatikus váltás, és van-e profil az adott sorban.
 - **Rossz profil töltődik be.** Lehet, hogy az eszközhöz külön profil van kötve. Az

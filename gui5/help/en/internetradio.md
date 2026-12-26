@@ -5,13 +5,13 @@ lang: en
 group: kezdo
 order: 5
 platforms: [linux, pi, windows, macos]
-keywords: [radio, station, stream, broadcast]
+keywords: [radio, station, stream, broadcast, genre, recommended]
 phrases: [listen to the radio, how to add a radio station, the radio does not play, online station]
 related: [zenelejatszas, nem-szol-semmi]
 checked: 15b7bf5
 ---
 
-**In short:** add the address of your favourite stations, or find them by name, and listen here.
+**In short:** pick one of the recommended stations, search by genre, country or name, or add your own station.
 
 ## What is it for?
 Radio plays with the same sound settings as your own music. You don't need a browser.
@@ -20,13 +20,18 @@ Radio plays with the same sound settings as your own music. You don't need a bro
 If you have a favourite station that also broadcasts on the internet.
 
 ## Steps
-**By searching (the easier way):**
-1. On the [Library](ui:view.library) tab open [Radio](ui:lib.radio).
-2. On the right, press [Turn on station search](ui:lib.radioCatalogOn). Read the notice, and if you accept it, press
+**From the recommended stations:**
+1. On the [Library](ui:view.library) tab open [Radio](ui:lib.radio) and choose [Discover](ui:radio.discover).
+2. Press the play sign on the station's picture: it starts right away.
+3. If you like it, the plus sign adds it to [My stations](ui:radio.own).
+
+**From everything there is:**
+1. Choose a genre and press [Turn on station search](ui:lib.radioCatalogOn). Read the notice, and if you accept it, press
    [Turn on](ui:lib.radioCatalogOk).
-3. Type the station name or part of it and start the search.
-4. Next to the result choose [Add to list](ui:lib.radioAddThis).
-5. On the station's tile press [Play](ui:lib.radioPlay).
+2. Press the name of your country to see its stations, local ones too. The program knows the country from the computer's
+   time zone.
+3. You can narrow the list by country and quality, and turn the pages at the bottom.
+4. Type the beginning of a name in the search field: from two letters it searches by itself.
 
 **With an address:**
 1. Find the listening address on the station's website. It is usually labelled “Listen” or “Stream”.
@@ -52,8 +57,9 @@ The station's live broadcast. The quality depends on the station; the program ca
   computer again in the output selector in the bottom bar.
 
 ## Limits
-- No stations are included; you build the list yourself.
-- When you search, the servers of the station catalogue see your computer's internet address and the search text. You can
-  turn the search off at any time ([Turn off search](ui:lib.radioCatalogOff), at the bottom of the search card); the stations
+- We picked the recommended stations, but a station's address can change. If one does not start, look for it in the full
+  list.
+- When you search, the servers of the station catalogue see your computer's internet address and what you search for. You can
+  turn the search off at any time ([Turn off search](ui:lib.radioCatalogOff), at the bottom of the view); the stations
   you have added stay.
 - The broadcast is live: after a pause it continues from where the station is now, or from about 10 seconds earlier at most.

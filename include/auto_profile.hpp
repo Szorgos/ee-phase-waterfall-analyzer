@@ -645,6 +645,155 @@ inline bool applyProfile(const json::Value& preset, ParamData& p, std::string& i
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// A nem mentett hangzás megőrzése automatikus váltáskor
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A Convolverbe töltött szűrő adatai (id: tárbeli azonosító, üres: nincs a tárban). */
+struct LiveIr {
+    std::string id, name;
+    uint32_t sr = 0, ch = 0;
+    uint64_t frames = 0;
+    bool empty() const { return frames == 0; }
+};
+
+enum class Unsaved { None, Ir, Eq };
+
+/** Az EQ-sávok egyeznek-e, a profilba mentés kerekítésével (a felület bandsSignature-jének megfelelője). */
+inline bool sameBands(const EqBandPod* a, uint32_t na, const EqBandPod* b, uint32_t nb) {
+    if (na != nb) return false;
+    const auto near = [](float x, float y, double unit) { return std::fabs(static_cast<double>(x) - y) <= 0.6 * unit; };
+    for (uint32_t i = 0; i < na; ++i)
+        if (a[i].type != b[i].type || a[i].mode != b[i].mode || a[i].slope != b[i].slope || !near(a[i].freq, b[i].freq, 0.01) ||
+            !near(a[i].gainDb, b[i].gainDb, 0.01) || !near(a[i].q, b[i].q, 0.001) || !near(a[i].width, b[i].width, 0.001))
+            return false;
+    return true;
+}
+
+/**
+ * Elveszne-e profilváltáskor, ami most szól: egyik profilban sincs meg. Ugyanaz a szabály, mint a felületen
+ * (profileMatch.ts), azzal a szigorítással, hogy aktív profil nélkül is véd. A bekapcsolt EQ sávjai EQ-profilnál abba a
+ * profilba mentődnek, így ott nincs mit félteni.
+ */
+inline Unsaved unsavedSound(const json::Value& root, const ParamData& p, const LiveIr& ir) {
+    const json::Value* presets = root.get("presets");
+    const json::Value* act = root.get("active");
+    const json::Value* cur = presets && act && act->type == json::Value::Type::String ? presets->get(act->str) : nullptr;
+    const auto isIr = [](const json::Value& e) { const json::Value* k = e.get("kind"); return k && k->stringOr("") == "ir"; };
+    const bool eqOn = p.has(kFlagEq);
+    if (cur && cur->type == json::Value::Type::Object && !isIr(*cur) && eqOn) return Unsaved::None;
+    const auto any = [&](auto&& match) {
+        if (!presets || presets->type != json::Value::Type::Object) return false;
+        for (const auto& kv : presets->obj)
+            if (kv.second.type == json::Value::Type::Object && match(kv.second)) return true;
+        return false;
+    };
+    if (p.has(kFlagConvolver) && !ir.empty()) {
+        const bool owned = any([&](const json::Value& e) {
+            const json::Value* r = isIr(e) ? e.get("ir") : nullptr;
+            if (!r || r->type != json::Value::Type::Object) return false;
+            const auto text = [&](const char* k) { const json::Value* v = r->get(k); return v ? v->stringOr("") : std::string(); };
+            const auto number = [&](const char* k, double def) { const json::Value* v = r->get(k); return v ? v->numberOr(def) : def; };
+            if (!ir.id.empty()) return text("id") == ir.id;
+            return text("name") == ir.name && number("sr", 0) == ir.sr && number("frames", 0) == static_cast<double>(ir.frames) &&
+                   number("ch", ir.ch) == ir.ch;
+        });
+        return owned ? Unsaved::None : Unsaved::Ir;
+    }
+    if (!eqOn || (p.numBands == 0 && (!p.eqSplit || p.numBandsR == 0))) return Unsaved::None;
+    const bool owned = any([&](const json::Value& e) {
+        if (isIr(e)) return false;
+        ParamData q = p;
+        std::string id;
+        if (!applyPreset(e, q, id)) return false;
+        const EqBandPod *pr = p.eqSplit ? p.bandsR : p.bands, *qr = q.eqSplit ? q.bandsR : q.bands;
+        return sameBands(p.bands, p.numBands, q.bands, q.numBands) &&
+               sameBands(pr, p.eqSplit ? p.numBandsR : p.numBands, qr, q.eqSplit ? q.numBandsR : q.numBands);
+    });
+    return owned ? Unsaved::None : Unsaved::Eq;
+}
+
+/** Profilbejegyzés abból, ami szól (a felület savePresetNow / saveIrProfileAs alakjában); a hangláncot nem tartalmazza. */
+inline json::Value entryFromLive(const ParamData& p, Unsaved what, const LiveIr& ir, const std::string& isoTime) {
+    using T = json::Value::Type;
+    const auto num = [](double v, int digits) {
+        json::Value j; j.type = T::Number;
+        const double u = std::pow(10.0, digits);
+        j.num = std::round(v * u) / u;
+        return j;
+    };
+    const auto str = [](std::string s) { json::Value j; j.type = T::String; j.str = std::move(s); return j; };
+    const auto boolean = [](bool b) { json::Value j; j.type = T::Bool; j.b = b; return j; };
+    const auto bands = [&](const EqBandPod* b, uint32_t n) {
+        json::Value a; a.type = T::Array;
+        for (uint32_t i = 0; i < n; ++i) {
+            json::Value o; o.type = T::Object;
+            o.obj["type"] = num(b[i].type, 0);
+            o.obj["mode"] = num(b[i].mode, 0);
+            o.obj["slope"] = num(b[i].slope, 0);
+            o.obj["freq"] = num(b[i].freq, 2);
+            o.obj["gain"] = num(b[i].gainDb, 2);
+            o.obj["q"] = num(b[i].q, 3);
+            o.obj["width"] = num(b[i].width, 3);
+            a.arr.push_back(std::move(o));
+        }
+        return a;
+    };
+    const bool isIr = what == Unsaved::Ir;
+    json::Value e; e.type = T::Object;
+    e.obj["kind"] = str(isIr ? "ir" : "manual");
+    e.obj["bands"] = bands(p.bands, isIr ? 0 : p.numBands);
+    e.obj["preamp"] = num(isIr ? 0.0 : p.preampDb, 2);
+    e.obj["eqMode"] = num(p.eqMode, 0);
+    e.obj["eqLowBands"] = num(p.has(kFlagEqLinearBass) ? 1 : 0, 0);
+    if (!isIr && p.eqSplit) {
+        e.obj["eqSplit"] = boolean(true);
+        e.obj["bandsR"] = bands(p.bandsR, p.numBandsR);
+    }
+    if (p.has(kFlagOutStage) && (p.chDelayMs[0] > 0.0f || p.chDelayMs[1] > 0.0f)) {
+        e.obj["delayLMs"] = num(p.chDelayMs[0], 3);
+        e.obj["delayRMs"] = num(p.chDelayMs[1], 3);
+    }
+    if (p.psCount > 0) {
+        json::Value ps; ps.type = T::Object;
+        json::Value secs; secs.type = T::Array;
+        for (int i = 0; i < p.psCount && i < kPhaseSmoothMaxSections; ++i) {
+            json::Value s; s.type = T::Object;
+            s.obj["f0"] = num(p.psF0Hz[i], 3);
+            s.obj["q"] = num(p.psQ[i], 4);
+            secs.arr.push_back(std::move(s));
+        }
+        ps.obj["enabled"] = boolean(p.has(kFlagPhaseSmooth));
+        ps.obj["sections"] = std::move(secs);
+        e.obj["phase_smooth"] = std::move(ps);
+    }
+    if (isIr) {
+        json::Value r; r.type = T::Object;
+        r.obj["id"] = str(ir.id);
+        r.obj["name"] = str(ir.name);
+        r.obj["sr"] = num(ir.sr, 0);
+        r.obj["ch"] = num(ir.ch, 0);
+        r.obj["frames"] = num(static_cast<double>(ir.frames), 0);
+        e.obj["ir"] = std::move(r);
+    }
+    e.obj["created"] = e.obj["updated"] = str(isoTime);
+    return e;
+}
+
+/** A bejegyzés felvétele a profilok közé szabad néven („név”, „név (2)” …); az aktív profil nem változik. @return a név. */
+inline std::string addEntry(json::Value& root, const std::string& wanted, json::Value entry) {
+    json::Value& presets = root.obj["presets"];
+    presets.type = json::Value::Type::Object;
+    std::string base = wanted.substr(0, 100);
+    while (!base.empty() && (static_cast<unsigned char>(base.back()) & 0xC0) == 0x80 && wanted.size() > 100) base.pop_back();   // ne maradjon fél UTF-8 betű
+    if (wanted.size() > 100 && !base.empty() && static_cast<unsigned char>(base.back()) >= 0xC0) base.pop_back();
+    if (base.empty()) base = "EQ";
+    std::string name = base;
+    for (int i = 2; presets.obj.count(name); ++i) name = base + " (" + std::to_string(i) + ")";
+    presets.obj[name] = std::move(entry);
+    return name;
+}
+
 /** A profil-dokumentum "active" mezője a megadott névre; üres: a dokumentum nem értelmezhető. */
 inline std::string withActive(const std::string& doc, const std::string& name) {
     json::Value v;

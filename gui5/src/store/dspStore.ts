@@ -771,6 +771,8 @@ export interface DspState {
   ) => RenamePresetResult;
   renameActivePreset: (newName: string) => void;
   deleteActivePreset: () => void;
+  /** Egy profil törlése a nevével; ha nem ez az aktív, az aktív profil marad. */
+  deletePreset: (name: string) => void;
   clearPresetNotice: () => void;
   /** G3d: az aktív profil célgörbéje (a profil bejegyzésének `target` mezője); null: a profilnak nincs célja. */
   setActiveProfileTarget: (target: ProfileTarget | null) => void;
@@ -3032,12 +3034,16 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   deleteActivePreset: () => {
+    const active = get().presetsDoc.active;
+    if (active) get().deletePreset(active);
+  },
+
+  deletePreset: (name) => {
     const s = get();
-    const active = s.presetsDoc.active;
-    if (!active || !(active in s.presetsDoc.presets)) return;
-    const removed = s.presetsDoc.presets[active]!;
+    if (!Object.hasOwn(s.presetsDoc.presets, name)) return;
+    const removed = s.presetsDoc.presets[name]!;
     const rest = { ...s.presetsDoc.presets };
-    delete rest[active];
+    delete rest[name];
     // Ha IR-profil és más profil nem hivatkozik rá, töröljük a motorból is
     if (removed.kind === "ir" && removed.ir?.id) {
       const stillUsed = Object.values(rest).some((p) => p.ir?.id === removed.ir?.id);
@@ -3045,7 +3051,8 @@ export const useDspStore = create<DspState>((set, get) => ({
         sendEngineMessage({ type: "ir_delete", id: removed.ir.id });
       }
     }
-    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: null, presets: rest };
+    const active = s.presetsDoc.active === name ? null : s.presetsDoc.active;
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, active, presets: rest };
     set({ presetsDoc: nextDoc });
     persistPresetsToEngine(nextDoc);
   },

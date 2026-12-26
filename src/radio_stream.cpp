@@ -1382,11 +1382,31 @@ std::string urlEncode(const std::string& s) {
 
 bool catalogSearch(const std::string& query, const NetOptions& net, std::vector<CatalogItem>& out, std::string& err,
                    const std::function<void(HttpStream*)>& reg, const std::string& baseUrl) {
+    CatalogQuery q;
+    q.name = query;
+    bool more = false;
+    return catalogSearch(q, net, out, more, err, reg, baseUrl);
+}
+
+bool catalogSearch(const CatalogQuery& query, const NetOptions& net, std::vector<CatalogItem>& out, bool& more, std::string& err,
+                   const std::function<void(HttpStream*)>& reg, const std::string& baseUrl) {
     out.clear();
-    const std::string q = cleanText(query, 100);
-    if (q.empty()) { err = "query"; return false; }
-    const std::string url = (baseUrl.empty() ? std::string(kCatalogBase) : baseUrl) + "/json/stations/search?name=" +
-                            urlEncode(q) + "&limit=50&hidebroken=true&order=clickcount&reverse=true";
+    more = false;
+    const std::string name = cleanText(query.name, 100), tag = cleanText(query.tag, 40);
+    std::string cc = query.country;
+    if (cc.size() != 2 || !std::isalpha(static_cast<unsigned char>(cc[0])) || !std::isalpha(static_cast<unsigned char>(cc[1]))) cc.clear();
+    if (name.empty() && tag.empty() && cc.empty()) { err = "query"; return false; }
+    const size_t limit = static_cast<size_t>(std::clamp(query.limit, 1, 50));
+    const int offset = std::clamp(query.offset, 0, 100000), rate = std::clamp(query.bitrateMin, 0, 10000);
+    std::string args;
+    const auto add = [&](const char* k, const std::string& v) { args += (args.empty() ? "" : "&") + std::string(k) + "=" + v; };
+    if (!name.empty()) add("name", urlEncode(name));
+    if (!tag.empty()) add("tag", urlEncode(tag));
+    if (!cc.empty()) add("countrycode", cc);
+    if (rate > 0) add("bitrateMin", std::to_string(rate));
+    if (offset > 0) add("offset", std::to_string(offset));
+    const std::string url = (baseUrl.empty() ? std::string(kCatalogBase) : baseUrl) + "/json/stations/search?" + args +
+                            "&limit=" + std::to_string(limit) + "&hidebroken=true&order=clickcount&reverse=true";
     RadioUrl u;
     if (!parseRadioUrl(url, u, nullptr)) { err = "url"; return false; }
     NetOptions o = net;
@@ -1419,8 +1439,9 @@ bool catalogSearch(const std::string& query, const NetOptions& net, std::vector<
         if (body.size() > kMaxCatalogBytes) { err = "size"; return false; }
         json::Value v;
         if (!json::parse(body, v) || v.type != json::Value::Type::Array) { err = "json"; continue; }
+        more = v.arr.size() >= limit;   // a kihagyott (HLS-es, hibás) tételek is számítanak a lapba
         for (const auto& e2 : v.arr) {
-            if (out.size() >= 50) break;
+            if (out.size() >= limit) break;
             auto s = [&](const char* k) { const json::Value* x = e2.get(k); return x ? x->stringOr("") : std::string(); };
             CatalogItem it;
             it.name = cleanText(s("name"), 120);

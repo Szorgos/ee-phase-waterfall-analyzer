@@ -965,6 +965,9 @@ function endIrBusy(set: RoomSetter): void {
 export interface ToolsState {
   // Automatikus profilváltó (F-069)
   autoProfile: AutoProfileConfig;
+  /** Automatikus váltás előtt megőrzött, nem mentett hangzás: az új profil neve, és amire váltott (AutoKeptDialog). */
+  autoKept: { kept: string; profile: string } | null;
+  clearAutoKept: () => void;
 
   // Szobakorrekció (F-063 – F-067)
   room: RoomCorrectionState;
@@ -1230,6 +1233,8 @@ function withoutOldRanges(analysis: Record<string, RoomAnalysisEntry>, kind: Ana
 
 export const useToolsStore = create<ToolsState>((set, get) => ({
   autoProfile: readAutoProfileStorage(),
+  autoKept: null,
+  clearAutoKept: () => set({ autoKept: null }),
   room: DEFAULT_ROOM,
   burnIn: {
     running: false,
@@ -1289,10 +1294,14 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         if (useDspStore.getState().presetsDoc.active !== m.profile) {
           useDspStore.getState().selectPreset(m.profile);
         }
-        const lang = useAppStore.getState().lang;
-        useSystemStore
-          .getState()
-          .showToast(`${translate(lang, "profile.autoSwitch")}: ${m.profile}`, "info");
+        // A nem mentett hangzásból profil lett: az ablak kérdezi meg, maradjon-e; külön üzenet ilyenkor nem kell
+        if (m.kept) set({ autoKept: { kept: m.kept, profile: m.profile } });
+        else {
+          const lang = useAppStore.getState().lang;
+          useSystemStore
+            .getState()
+            .showToast(`${translate(lang, "profile.autoSwitch")}: ${m.profile}`, "info");
+        }
       }
       return;
     }

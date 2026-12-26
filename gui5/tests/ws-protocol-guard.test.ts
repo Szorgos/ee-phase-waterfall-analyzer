@@ -182,6 +182,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "radio_play",
   "radio_stop",
   "radio_search",
+  "radio_try",
   "radio_catalog",
   "radio_add",
   "radio_update",

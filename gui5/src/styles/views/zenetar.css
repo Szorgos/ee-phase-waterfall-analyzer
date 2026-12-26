@@ -1955,6 +1955,296 @@
   border-top: var(--stroke) solid var(--card-edge);
 }
 
+/* ---- Rádió, Felfedezés (5.5.1): műfajok, ajánlottak és a lapozható katalógus ---- */
+
+.aq-zt-radio[data-browse="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.aq-rf-fej {
+  display: flex;
+  flex: none;
+  padding: 14px 14px 0;
+}
+
+.aq-rf {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.aq-rf-szurok {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px 0;
+}
+
+.aq-rf-kereso.aq-zt-kereso {
+  flex: 1 1 260px;
+  max-width: 460px;
+}
+
+.aq-rf-szurok > .aq-select {
+  flex: 0 1 auto;
+  max-width: 220px;
+}
+
+.aq-rf-mufajok {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 12px 14px 4px;
+}
+
+.aq-rf-mufaj {
+  min-height: 28px;
+  padding: 0 12px;
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: 999px;
+  background-color: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.aq-rf-mufaj:hover {
+  border-color: var(--border);
+}
+
+.aq-rf-mufaj[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--accent) 60%, transparent);
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.aq-rf-mufaj:focus-visible,
+.aq-rf-mind:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.aq-rf-gorg {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 14px 14px;
+  overflow-y: auto;
+}
+
+.aq-rf-cim {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 12px 0 8px;
+}
+
+.aq-rf-cim > h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.aq-rf-cim > small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.aq-rf-mind {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  margin-inline-start: auto;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.aq-rf-racs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aq-rf-racs[data-loading="true"] {
+  opacity: 0.55;
+}
+
+.aq-rf-kartya {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px;
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: 14px;
+  background-color: var(--surface-2);
+}
+
+.aq-rf-kartya[data-on="true"] {
+  border-color: color-mix(in oklab, var(--accent) 60%, transparent);
+  background-color: var(--accent-soft);
+}
+
+.aq-rf-borito {
+  position: relative;
+  aspect-ratio: 1.62;
+  overflow: hidden;
+  border-radius: 9px;
+}
+
+.aq-rf-borito > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.aq-btn.aq-rf-indit {
+  position: absolute;
+  inset-block-end: 7px;
+  inset-inline-end: 7px;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 10px;
+}
+
+.aq-btn.aq-rf-indit:not(.aq-btn-primary) {
+  background-color: var(--card-bg);
+}
+
+.aq-rf-adat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aq-rf-adat > div {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.aq-rf-adat b,
+.aq-rf-adat small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-rf-adat b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.aq-rf-adat small {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.aq-rf-adat small[data-error="true"] {
+  color: var(--danger);
+}
+
+.aq-btn.aq-rf-felvesz {
+  flex: none;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 8px;
+}
+
+.aq-btn.aq-rf-felvesz[data-own="true"] {
+  border-color: color-mix(in oklab, var(--accent) 50%, transparent);
+  color: var(--accent-text);
+  opacity: 1;
+}
+
+.aq-rf-bekapcs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: 12px;
+  background-color: var(--surface-2);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.aq-rf-bekapcs > p {
+  flex: 1 1 240px;
+  margin: 0;
+}
+
+.aq-rf-ures {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 40px 16px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.aq-rf-ures > p {
+  margin: 0;
+}
+
+.aq-rf-lab {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-top: var(--stroke) solid var(--card-edge);
+}
+
+.aq-rf-lab > p {
+  flex: 1 1 240px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-subtle);
+}
+
+.aq-rf-lapok {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.aq-rf-lapok > .aq-btn {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aq-zt-ramutato .aq-zt-rejtett,
   .aq-zt-mcsempe {

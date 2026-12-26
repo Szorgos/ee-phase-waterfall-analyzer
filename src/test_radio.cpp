@@ -839,6 +839,52 @@ static void testNetwork() {
             CHECK(items->arr[1].get("url")->stringOr("") == "https://y.example/s" && items->arr[1].get("name")->stringOr("") == "Második  adó",
                   "url_resolved nélkül az url; a név tisztítva");
         }
+        // Böngészés: műfaj, ország, minőség és lap; a válaszban a lap helye, és hogy van-e még
+        {
+            const auto browse = [&](const std::string& fields) {
+                { std::lock_guard<std::mutex> lk(bm); broadcasts.clear(); }
+                req("{\"type\":\"radio_search\"," + fields + "}", true);
+                for (int i = 0; i < 500; ++i) {
+                    {
+                        std::lock_guard<std::mutex> lk(bm);
+                        for (const auto& b : broadcasts) if (b.find("\"type\":\"radio_search\"") != std::string::npos) return b;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                return std::string();
+            };
+            const auto asked = [&] { std::lock_guard<std::mutex> lk(searchM); return lastSearch; };
+            std::string r = browse(R"("tag":"jazz","country":"HU","bitrateMin":192,"offset":24,"limit":5,"req":"b1")");
+            CHECK(asked() == "/json/stations/search?tag=jazz&countrycode=HU&bitrateMin=192&offset=24&limit=5&hidebroken=true&order=clickcount&reverse=true",
+                  "böngészés: a kérés minden feltételt visz (%s)", asked().c_str());
+            CHECK(r.find("\"req\":\"b1\",\"offset\":24,\"more\":true,\"items\":[") != std::string::npos, "teli lap (a kihagyott tételekkel együtt): van még (%s)", r.c_str());
+            r = browse(R"("tag":"R&B/x","limit":500,"req":"b2")");
+            CHECK(asked().find("?tag=R%26B%2Fx&limit=50&") != std::string::npos && r.find("\"offset\":0,\"more\":false") != std::string::npos,
+                  "a címke kódolva megy, a lap legfeljebb 50, a rövid lap az utolsó (%s)", asked().c_str());
+            const std::string before = asked();
+            r = browse(R"("country":"x&y","req":"b3")");
+            CHECK(r.find("\"error\":\"query\"") != std::string::npos && asked() == before, "hibás országkód magában: nincs kérés a katalógushoz");
+        }
+        CHECK(cb.radioStatus().find("\"browse\":true") != std::string::npos, "az állapot jelzi, hogy a motor tud böngészni");
+
+        // Belehallgatás: listára vétel nélkül; távirányítóról (nem admin) nem
+        {
+            const std::string msg = "{\"type\":\"radio_try\",\"name\":\"Próba adó\",\"url\":\"" + srv.url("/live") + "\"}";
+            const size_t count = store.count();
+            CHECK(req(msg, true).find("\"remote\"") != std::string::npos, "távoli kliens tetszőleges címet nem indíthat");
+            CHECK(req("{\"type\":\"radio_try\",\"name\":\"x\",\"url\":\"file:///etc/passwd\"}", false).find("\"url\"") != std::string::npos, "csak http(s) cím");
+            CHECK(req("{\"type\":\"radio_try\",\"name\":\" \",\"url\":\"" + srv.url("/live") + "\"}", false).find("\"name\"") != std::string::npos, "név nélkül nem indul");
+            CHECK(req(msg, false).find("\"ok\":true") != std::string::npos, "belehallgatás indul");
+            bool playing = false;
+            for (int i = 0; i < 600 && !playing; ++i) {
+                playing = cb.radioStatus().find("\"state\":\"playing\"") != std::string::npos;
+                if (!playing) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            const std::string st = cb.radioStatus();
+            CHECK(playing && st.find("\"station\":\"try\",\"url\":\"" + srv.url("/live") + "\"") != std::string::npos, "szól, és az állapotban ott a címe (%s)", st.c_str());
+            CHECK(store.count() == count && saved.find("Próba adó") == std::string::npos, "a listába nem került be");
+            CHECK(req("{\"type\":\"radio_stop\"}", false).find("\"ok\":true") != std::string::npos && cb.radioStatus().find("\"url\"") == std::string::npos, "leállítás után a cím sem marad ott");
+        }
         CHECK(req("{\"type\":\"radio_catalog\",\"on\":false}", false).find("\"catalog\":false") != std::string::npos && !store.catalog(),
               "kikapcsolás");
         {

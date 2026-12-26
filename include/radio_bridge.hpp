@@ -13,9 +13,14 @@
  *   radio_remove {id}                helyi / admin kliens -> radio
  *   radio_move {from, to}            helyi / admin kliens -> radio
  *   radio_catalog {on}               helyi / admin kliens: az állomáskereső (külső katalógus) be / ki -> radio
- *   radio_search {q, req?}           bárki, ha a kereső be van kapcsolva -> radio_search {req, state:"searching"},
- *                                    majd mindenkinek: radio_search {req, items:[{name, url, codec, bitrate, country,
- *                                    tags}]} vagy {req, error}; kikapcsolva radio_result {ok:false, error:"catalogOff"}
+ *   radio_try {name, url}            helyi / admin kliens: belehallgatás a listára vétel nélkül -> radio_result {ok};
+ *                                    az állapotban a station "try", és ott a folyam címe is (url)
+ *   radio_search {q?, tag?, country?, bitrateMin?, offset?, limit?, req?}
+ *                                    bárki, ha a kereső be van kapcsolva -> radio_search {req, state:"searching"},
+ *                                    majd mindenkinek: radio_search {req, offset, more, items:[{name, url, codec, bitrate,
+ *                                    country, tags}]} vagy {req, error}; kikapcsolva radio_result {ok:false,
+ *                                    error:"catalogOff"}. Név, címke vagy ország legalább egy kell. A böngészést ismerő
+ *                                    motor állapotában radio.browse: true
  *   Hibánál radio_result {ok:false, error}. Az állapotüzenet "radio" mezője: {rev, count, state, station, error,
  *   codec, bitrate, reconnects}; state: idle | connecting | buffering | playing | reconnecting | error.
  *   A „most szól” a meglévő "media" mezőben jön (live: true; title / artist a folyam címéből, album az állomás neve).
@@ -24,6 +29,7 @@
  */
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -255,6 +261,11 @@ public:
      * done: a "radio_search" válasz (találatok vagy hiba), a keresés szálán hívódik; a megszakított keresésnél nem.
      */
     void search(const std::string& query, const std::string& req, SearchDone done, const std::string& baseUrl = "") {
+        CatalogQuery q;
+        q.name = query;
+        search(q, req, std::move(done), baseUrl);
+    }
+    void search(const CatalogQuery& query, const std::string& req, SearchDone done, const std::string& baseUrl = "") {
         uint64_t gen;
         std::string base = baseUrl;
         {
@@ -267,7 +278,8 @@ public:
         searchTh_ = std::thread([this, query, req, done, base, gen] {
             std::vector<CatalogItem> items;
             std::string err;
-            const bool ok = catalogSearch(query, net_, items, err, [this](HttpStream* h) {
+            bool more = false;
+            const bool ok = catalogSearch(query, net_, items, more, err, [this](HttpStream* h) {
                 std::lock_guard<std::mutex> lk(searchM_);
                 searchConn_ = h;
             }, base);
@@ -279,7 +291,7 @@ public:
             if (!ok) {
                 s += ",\"error\":\"" + media::jsonEscape(err) + "\"}";
             } else {
-                s += ",\"items\":[";
+                s += ",\"offset\":" + std::to_string(std::max(query.offset, 0)) + ",\"more\":" + (more ? "true" : "false") + ",\"items\":[";
                 for (size_t i = 0; i < items.size(); ++i) {
                     const auto& it = items[i];
                     s += (i ? ",{" : "{") + std::string("\"name\":\"") + media::jsonEscape(it.name) + "\",\"url\":\"" +
@@ -299,8 +311,28 @@ public:
     std::string play(const std::string& id) {
         Station s;
         if (!store_.get(id, s)) return "unknown";
+        start(id);
+        return "";
+    }
+
+    /** A belehallgatás azonosítója az állapotban; a lista azonosítói mindig "r" betűvel kezdődnek. */
+    static constexpr const char* kTryId = "try";
+
+    /** Belehallgatás egy állomásba a listára vétel nélkül; "" siker, különben "name" vagy "url". */
+    std::string tryPlay(const std::string& name, const std::string& url) {
+        Station s{ kTryId, cleanText(name, StationStore::kMaxNameBytes), url };
+        RadioUrl u;
+        if (s.name.empty()) return "name";
+        if (!parseRadioUrl(url, u, nullptr)) return "url";
+        start(kTryId, &s);
+        return "";
+    }
+
+private:
+    void start(const std::string& id, const Station* tried = nullptr) {
         {
             std::lock_guard<std::mutex> lk(m_);
+            if (tried) try_ = *tried;
             want_ = id;
             ++gen_;
             cancel_ = true;
@@ -309,9 +341,9 @@ public:
             error_.clear();
         }
         cv_.notify_all();
-        return "";
     }
 
+public:
     /** A rádió leállítása (ha éppen a rádió szól; a többi lejátszást nem érinti). */
     void stop() {
         std::shared_ptr<RadioDecoder::Core> core;
@@ -353,7 +385,7 @@ public:
 
     /** Az állapotüzenet "radio" mezője. */
     std::string statusJson() const {
-        std::string state = "idle", station, error, codec;
+        std::string state = "idle", station, error, codec, url;
         int bitrate = 0;
         uint64_t reconnects = 0;
         {
@@ -371,13 +403,15 @@ public:
             } else {
                 station.clear();
             }
+            if (station == kTryId) url = try_.url;
         }
         std::string s = "{\"rev\":" + std::to_string(store_.rev()) + ",\"count\":" + std::to_string(store_.count()) +
                         ",\"state\":\"" + state + "\",\"station\":\"" + media::jsonEscape(station) + "\"";
+        if (!url.empty()) s += ",\"url\":\"" + media::jsonEscape(url) + "\"";
         if (!error.empty()) s += ",\"error\":\"" + media::jsonEscape(error) + "\"";
         if (!codec.empty()) s += ",\"codec\":\"" + codec + "\",\"bitrate\":" + std::to_string(bitrate);
         if (reconnects) s += ",\"reconnects\":" + std::to_string(reconnects);
-        s += std::string(",\"catalog\":") + (store_.catalog() ? "true" : "false");
+        s += std::string(",\"catalog\":") + (store_.catalog() ? "true" : "false") + ",\"browse\":true";
         return s + "}";
     }
 
@@ -401,7 +435,8 @@ private:
             const std::string id = want_;
             if (id.empty()) continue;
             Station s;
-            if (!store_.get(id, s)) { connecting_ = false; error_ = "unknown"; continue; }
+            if (id == kTryId) s = try_;
+            else if (!store_.get(id, s)) { connecting_ = false; error_ = "unknown"; continue; }
             cancel_ = false;
             connecting_ = true;
             lk.unlock();
@@ -446,6 +481,7 @@ private:
     bool quit_ = false;
     std::atomic<bool> cancel_{ false };
     std::string want_, station_, error_;
+    Station try_;   // a belehallgatásra kért állomás (kTryId)
     uint64_t gen_ = 0;
     bool connecting_ = false;
     std::shared_ptr<RadioDecoder::Core> core_;
@@ -476,7 +512,19 @@ inline void attachRadio(BridgeCallbacks& cb, RadioController& ctl, StationStore&
             // csak ha a gépen bekapcsolták (a külső katalógus látja a gép IP-címét és a keresett szöveget)
             if (!store.catalog()) return fail("catalogOff");
             const std::string req = cleanText(str("req"), 32);
-            ctl.search(str("q"), req, [&cb](const std::string& j) { if (cb.broadcast) cb.broadcast(j); });
+            const auto number = [&](const char* k, double lo, double hi, double def) {
+                const json::Value* v = msg.get(k);
+                const double x = v ? v->numberOr(def) : def;
+                return static_cast<int>(std::isfinite(x) ? std::clamp(x, lo, hi) : def);
+            };
+            CatalogQuery query;
+            query.name = str("q");
+            query.tag = str("tag");
+            query.country = str("country");
+            query.bitrateMin = number("bitrateMin", 0, 10000, 0);
+            query.offset = number("offset", 0, 100000, 0);
+            query.limit = number("limit", 1, 50, 50);
+            ctl.search(query, req, [&cb](const std::string& j) { if (cb.broadcast) cb.broadcast(j); });
             return "{\"type\":\"radio_search\",\"req\":\"" + media::jsonEscape(req) + "\",\"state\":\"searching\"}";
         }
         if (remote) return fail("remote");
@@ -486,6 +534,10 @@ inline void attachRadio(BridgeCallbacks& cb, RadioController& ctl, StationStore&
             store.setCatalog(on->b);
             return store.listJson();
         }   // a listát csak a saját gép / admin távirányító szerkesztheti
+        if (type == "radio_try") {   // tetszőleges cím: csak a saját gépről / admin távirányítóról
+            const std::string e = ctl.tryPlay(str("name"), str("url"));
+            return e.empty() ? ok : fail(e);
+        }
         if (type == "radio_add") {
             std::string id;
             const std::string e = store.add(str("name"), str("url"), id);

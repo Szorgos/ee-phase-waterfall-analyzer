@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { RADIO_BROWSE_REQ, useRadioBrowse } from "@/store/radioBrowseStore";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -181,6 +182,8 @@ export interface RadioSearchHit {
   codec?: string;
   bitrate?: number;
   country?: string;
+  /** A katalógus műfajcímkéi, vesszővel */
+  tags?: string;
 }
 
 export interface RadioStatus {
@@ -191,6 +194,10 @@ export interface RadioStatus {
   codec?: string;
   bitrate?: number;
   catalog?: boolean;
+  /** Belehallgatásnál (`station: "try"`) a folyam címe */
+  url?: string;
+  /** A motor tud műfaj, ország és minőség szerint, laponként böngészni, és belehallgatni (`radio_try`) */
+  browse?: boolean;
 }
 
 export interface BrowseFolderEntry {
@@ -221,6 +228,13 @@ export interface PlayerMediaSnapshot {
 }
 
 let radioSearchSeq = 1;
+/** Eddig várunk a katalógus válaszára: a motor egy megszakított keresésre (pl. közben a telefon is keresett) nem felel. */
+export const RADIO_SEARCH_TIMEOUT_MS = 20000;
+let radioSearchTimer: ReturnType<typeof setTimeout> | null = null;
+const clearRadioSearchTimer = () => {
+  if (radioSearchTimer) clearTimeout(radioSearchTimer);
+  radioSearchTimer = null;
+};
 const artPending = new Set<string>();
 const artQueue: string[] = [];
 const ART_PARALLEL = 4;
@@ -283,9 +297,13 @@ export interface PlayerLibraryState {
   radioItems: RadioStation[];
   radioStatus: RadioStatus;
   radioSearchReq: string;
+  /** A legutóbb elküldött keresőszöveg */
+  radioSearchQ: string;
   radioSearching: boolean;
   radioSearchError: string | null;
   radioSearchResults: RadioSearchHit[];
+  /** A látható találatokhoz (vagy hibához) tartozó keresőszöveg; üres: még nem volt keresés */
+  radioSearchedQ: string;
 
   // Motor-oldali mappatallózó (F-059)
   browsePath: string;
@@ -347,9 +365,11 @@ export interface PlayerLibraryState {
   // Rádió akciók
   requestRadioList: () => void;
   playRadio: (id: string) => void;
+  tryRadio: (name: string, url: string) => void;
   stopRadio: () => void;
   setRadioCatalog: (on: boolean) => void;
   searchRadio: (query: string) => void;
+  clearRadioSearch: () => void;
   addRadioStation: (name: string, url: string) => void;
   updateRadioStation: (id: string, patch: { name?: string; url?: string }) => void;
   removeRadioStation: (id: string) => void;
@@ -426,9 +446,11 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   radioItems: [],
   radioStatus: {},
   radioSearchReq: "",
+  radioSearchQ: "",
   radioSearching: false,
   radioSearchError: null,
   radioSearchResults: [],
+  radioSearchedQ: "",
 
   browsePath: "",
   browseFolders: [],
@@ -779,16 +801,22 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
         error?: string;
         items?: RadioSearchHit[];
       };
-      if (m.req && m.req !== get().radioSearchReq) return;
+      if (m.req?.startsWith(RADIO_BROWSE_REQ)) {
+        useRadioBrowse.getState().ingest(m);
+        return;
+      }
+      if (m.req !== undefined && (!m.req || m.req !== get().radioSearchReq)) return;
       if (m.state === "searching") {
         set({ radioSearching: true, radioSearchError: null });
         return;
       }
-      set({
+      clearRadioSearchTimer();
+      set((s) => ({
         radioSearching: false,
         radioSearchError: m.error || null,
         radioSearchResults: Array.isArray(m.items) ? m.items : [],
-      });
+        radioSearchedQ: s.radioSearchQ,
+      }));
     }
   },
 
@@ -1084,6 +1112,10 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     sendEngineMessage({ type: "radio_play", id });
   },
 
+  tryRadio: (name, url) => {
+    sendEngineMessage({ type: "radio_try", name, url });
+  },
+
   stopRadio: () => {
     sendEngineMessage({ type: "radio_stop" });
   },
@@ -1097,8 +1129,24 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     const q = query.trim();
     if (!q) return;
     const req = `rs-${radioSearchSeq++}`;
-    set({ radioSearchReq: req, radioSearching: true, radioSearchError: null, radioSearchResults: [] });
-    sendEngineMessage({ type: "radio_search", q, req });
+    clearRadioSearchTimer();
+    // A korábbi találatok a válaszig láthatók maradnak: gépelés közben így nem villog a lista
+    set({ radioSearchReq: req, radioSearchQ: q, radioSearching: true, radioSearchError: null });
+    if (!sendEngineMessage({ type: "radio_search", q, req })) {
+      set({ radioSearching: false, radioSearchError: "connect", radioSearchResults: [], radioSearchedQ: q });
+      return;
+    }
+    radioSearchTimer = setTimeout(() => {
+      radioSearchTimer = null;
+      if (get().radioSearchReq !== req || !get().radioSearching) return;
+      set({ radioSearchReq: "", radioSearching: false, radioSearchError: "timeout", radioSearchResults: [], radioSearchedQ: q });
+    }, RADIO_SEARCH_TIMEOUT_MS);
+  },
+
+  clearRadioSearch: () => {
+    clearRadioSearchTimer();
+    // Az üres azonosító miatt egy még úton lévő válasz már nem hoz vissza találatokat
+    set({ radioSearchReq: "", radioSearchQ: "", radioSearching: false, radioSearchError: null, radioSearchResults: [], radioSearchedQ: "" });
   },
 
   addRadioStation: (name, url) => {

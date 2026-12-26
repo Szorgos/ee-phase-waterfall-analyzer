@@ -24,6 +24,7 @@
 #include <mutex>
 #include <cstring>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -747,7 +748,7 @@ public:
             (void)measure_->restoredConfig(lastMeasureConfig_);   // a kalibráció nélkül az elemzések csendben mást adnának
             if (!calDir.empty()) micCal_ = std::make_unique<aqulify::room::MicCalStore>(calDir);   // K2: kalibrációtár
         }
-        identifyStoredIr();
+        identifyStoredIr(true);
         streamerCancel_ = false;
         running_ = true;
         thread_ = std::thread(&WebSocketBridge::run, this);
@@ -2556,6 +2557,7 @@ private:
             bool ok = parseIrStoreMessage(data, id, ir, kBridgeMaxIrFrames) && cb_.saveLibraryIr &&
                       cb_.saveLibraryIr(id, encodeIrFile(ir));
             if (!ok) std::cout << "[WS Bridge] Az IR nem menthető a tárba (" << data.size() << " bájt).\n";
+            else keepStoredIr(id);
             sendText("{\"type\":\"ir_stored\",\"id\":\"" + jsonEscape(isValidIrId(id) ? id : "") + "\",\"ok\":" +
                      (ok ? "true" : "false") + "}");
             // Az eddig csak betöltött szűrő került a tárba (mentés profilba): mostantól azonosítóval visszatölthető
@@ -2591,12 +2593,75 @@ private:
      * profilból való szűrőt is el nem mentettnek látta. Ha a szűrő nincs a tárban, most bekerül, hogy visszatölthető
      * legyen: a mintái újraindítás után már egyik felületen sincsenek meg.
      */
-    void identifyStoredIr() {
+    void identifyStoredIr(bool atStart = false) {
         activeIrId_.clear();
         if (!cb_.getIr || !cb_.loadLibraryIr || !cb_.saveLibraryIr) return;
         const IrData ir = cb_.getIr();
         bool wrote = false;
         if (!ir.empty()) activeIrId_ = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
+        updateAutoStored(wrote, atStart);
+    }
+
+    /**
+     * A magától eltett szűrők jegyzéke a tár egy külön bejegyzésében: "azonosító kor" soronként. A kor: hány indítás óta
+     * nem szól. Csak ami itt szerepel, azt törölheti a motor; a felhasználó által mentett szűrő soha nem kerül ide.
+     */
+    static constexpr const char* kAutoStoredKey = "autostored";
+    static constexpr int kAutoStoredMaxAge = 2;
+
+    std::vector<std::pair<std::string, int>> readAutoStored() const {
+        std::vector<std::pair<std::string, int>> v;
+        std::istringstream in(cb_.loadLibraryIr(kAutoStoredKey));
+        std::string id;
+        int age = 0;
+        while (v.size() < 256 && in >> id >> age)
+            if (isValidIrId(id) && id != kAutoStoredKey) v.emplace_back(id, std::max(age, 0));
+        return v;
+    }
+
+    void writeAutoStored(const std::vector<std::pair<std::string, int>>& v) {
+        std::string s;
+        for (const auto& [id, age] : v) s += id + " " + std::to_string(age) + "\n";
+        if (!s.empty()) cb_.saveLibraryIr(kAutoStoredKey, s);
+        else if (cb_.removeLibraryIr) cb_.removeLibraryIr(kAutoStoredKey);
+    }
+
+    /** A felhasználó (vagy a mérés) mentette el ezt a szűrőt: innentől nem a motoré, magától nem törölhető. */
+    void keepStoredIr(const std::string& id) {
+        if (id.empty() || !cb_.loadLibraryIr || !cb_.saveLibraryIr) return;
+        auto v = readAutoStored();
+        const size_t n = v.size();
+        v.erase(std::remove_if(v.begin(), v.end(), [&](const auto& e) { return e.first == id; }), v.end());
+        if (v.size() != n) writeAutoStored(v);
+    }
+
+    /**
+     * A jegyzék frissítése. Induláskor a már nem szóló, egyik profilban sem szereplő szűrő öregszik, és kAutoStoredMaxAge
+     * indítás után törlődik; profilban szereplő szűrő lekerül a jegyzékről. Olvashatatlan profiloknál nincs törlés.
+     */
+    void updateAutoStored(bool wrote, bool atStart) {
+        if (!cb_.removeLibraryIr) return;   // törölni nem tudó platformon nincs mit nyilvántartani
+        const auto before = readAutoStored();
+        auto v = before;
+        const auto mine = std::find_if(v.begin(), v.end(), [&](const auto& e) { return e.first == activeIrId_; });
+        if (mine != v.end()) mine->second = 0;
+        else if (wrote && !activeIrId_.empty()) v.emplace_back(activeIrId_, 0);
+        json::Value doc;
+        const std::string presets = atStart && !v.empty() && cb_.getPresets ? cb_.getPresets() : std::string();
+        if (json::parse(presets, doc) && doc.type == json::Value::Type::Object) {
+            std::vector<std::pair<std::string, int>> kept;
+            for (auto& e : v) {
+                if (presets.find("\"" + e.first + "\"") != std::string::npos) continue;   // profilé lett
+                if (e.first != activeIrId_ && ++e.second >= kAutoStoredMaxAge) {
+                    cb_.removeLibraryIr(e.first);
+                    std::cout << "[WS Bridge] Nem mentett, régóta nem használt szűrő törölve a tárból: " << e.first << "\n";
+                    continue;
+                }
+                kept.push_back(e);
+            }
+            v = std::move(kept);
+        }
+        if (v != before) writeAutoStored(v);
     }
 
     /** A küldő kliens éppen szerkesztett kimenete (0: a fő lánc; zónák nélküli motornál mindig 0). */
@@ -5472,6 +5537,7 @@ private:
     std::string storeMeasuredIrJson(const IrData& ir, int pointId, const std::string& ch, const std::string& variant) {
         bool wrote = false;
         const std::string id = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
+        if (!wrote) keepStoredIr(id);   // a motor korábban magától tette el: mostantól a felhasználóé
         if (id.empty()) return measurementIrErrorJson("ir_save", "IR_STORE_FAILED", pointId, ch, variant);
         return "{\"type\":\"measurement_ir_saved\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + ch +
                "\"" + (variant.empty() ? "" : ",\"variant\":\"" + variant + "\"") + ",\"id\":\"" + id + "\",\"sr\":" +
@@ -6545,6 +6611,8 @@ private:
      * A felület az értesítésre már nem tölt be újra, ha nála is ez az aktív profil (a "sync" után így van).
      */
     bool applyAutoProfile(const std::string& name, const autoprofile::OutputDevice& dev, const std::string& via) {
+        std::string kept;
+        const autoprofile::Unsaved what = keepUnsavedSound(name, kept);
         const ProfileLoad r = loadProfile(name, false);
         if (r.error) {
             std::cout << "[AutoProfile] A hozzárendelt profil nem létezik: " << name << " (kimenet: " << dev.key << ")\n";
@@ -6555,8 +6623,73 @@ private:
                   << ") -> profil betöltve: " << name << "\n";
         broadcast(buildStateMessage("sync", true));
         broadcast("{\"type\":\"auto_profile_switched\",\"sink\":\"" + media::jsonEscape(dev.key) +
-                  "\",\"profile\":\"" + media::jsonEscape(name) + "\"}");
+                  "\",\"profile\":\"" + media::jsonEscape(name) + "\"" +
+                  (kept.empty() ? std::string()
+                                : ",\"kept\":\"" + media::jsonEscape(kept) + "\",\"keptKind\":\"" +
+                                      (what == autoprofile::Unsaved::Ir ? "ir" : "eq") + "\"") + "}");
         return true;
+    }
+
+    /**
+     * Automatikus váltás előtt: ami szól, de egyik profilban sincs meg (például egy friss szobakorrekció), új profilként
+     * megmarad, így a váltás és az újraindítás után is visszahozható. A felület az auto_profile_switched "kept" mezőjéből
+     * tudja, és megkérdezi, maradjon-e. kept: az új profil neve; üres, ha nem volt mit megőrizni (vagy nem sikerült).
+     */
+    autoprofile::Unsaved keepUnsavedSound(const std::string& target, std::string& kept) {
+        using autoprofile::Unsaved;
+        if (!canLoadProfile()) return Unsaved::None;
+        json::Value root;
+        if (!json::parse(cb_.getPresets(), root) || root.type != json::Value::Type::Object) return Unsaved::None;
+        const json::Value* presets = root.get("presets");
+        if (!presets || !presets->get(target)) return Unsaved::None;   // nem lesz váltás
+        const ParamData p = cb_.getParams();
+        const IrData ir = cb_.getIr ? cb_.getIr() : IrData{};
+        autoprofile::LiveIr live;
+        live.id = activeIrId_;
+        live.name = ir.name;
+        live.sr = ir.sampleRate;
+        live.ch = ir.channels();
+        live.frames = ir.frames();
+        const Unsaved what = autoprofile::unsavedSound(root, p, live);
+        if (what == Unsaved::None) return what;
+        std::string base;
+        if (what == Unsaved::Ir) {
+            bool wrote = false;
+            live.id = cb_.loadLibraryIr && cb_.saveLibraryIr ? storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote) : std::string();
+            if (live.id.empty()) {
+                std::cout << "[AutoProfile] A nem mentett szűrő nem menthető a tárba: " << ir.name << "\n";
+                return Unsaved::None;
+            }
+            base = ir.name;
+            if (base.size() > 4 && (autoprofile::lowerAscii(base.substr(base.size() - 4)) == ".wav" || autoprofile::lowerAscii(base.substr(base.size() - 4)) == ".irs"))
+                base.resize(base.size() - 4);
+            if (base.empty()) base = "IR";
+        } else {
+            const json::Value* act = root.get("active");
+            base = act && !act->stringOr("").empty() ? act->stringOr("") + " – EQ" : std::string("EQ");
+        }
+        const std::string name = autoprofile::addEntry(root, base, autoprofile::entryFromLive(p, what, live, isoNow()));
+        const std::string next = autoprofile::toJsonText(root);
+        if (next.size() > kBridgeMaxPresetBytes) return Unsaved::None;
+        cb_.setPresets(next);
+        if (what == Unsaved::Ir) keepStoredIr(live.id);
+        kept = name;
+        std::cout << "[AutoProfile] A nem mentett hangzás új profilként megmaradt: " << name << "\n";
+        return what;
+    }
+
+    /** A pillanatnyi idő UTC-ben, a felület Date.toISOString() alakjában. */
+    static std::string isoNow() {
+        const std::time_t t = std::time(nullptr);
+        std::tm tm{};
+#ifdef _WIN32
+        gmtime_s(&tm, &t);
+#else
+        gmtime_r(&t, &tm);
+#endif
+        char buf[32];
+        std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S.000Z", &tm);
+        return buf;
     }
 };
 

@@ -95,6 +95,19 @@ constexpr const char* kCatalogBase = "https://all.api.radio-browser.info";
 bool catalogSearch(const std::string& query, const NetOptions& net, std::vector<CatalogItem>& out, std::string& err,
                    const std::function<void(HttpStream*)>& reg = nullptr, const std::string& baseUrl = "");
 
+/** Böngészés a katalógusban: a név mellett (vagy helyette) műfajcímke, ország és minőség szerint, laponként. */
+struct CatalogQuery {
+    std::string name;        // a név részlete
+    std::string tag;         // műfajcímke részlete (pl. "jazz")
+    std::string country;     // kétbetűs országkód
+    int bitrateMin = 0;      // legalább ennyi kbit/s; 0: mindegy
+    int offset = 0;
+    int limit = 50;          // 1–50
+};
+/** Mint fent; név, címke vagy ország legalább egy kell ("query"). more: a katalógusban van még a lap után. */
+bool catalogSearch(const CatalogQuery& query, const NetOptions& net, std::vector<CatalogItem>& out, bool& more, std::string& err,
+                   const std::function<void(HttpStream*)>& reg = nullptr, const std::string& baseUrl = "");
+
 enum class RadioState { Connecting, Buffering, Playing, Reconnecting, Ended, Failed };
 const char* stateName(RadioState s);
 

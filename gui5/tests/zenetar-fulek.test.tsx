@@ -473,6 +473,90 @@ describe("Rádió", () => {
     expect(utolso("radio_catalog")).toMatchObject({ on: false });
   });
 
+  describe("gépelés közbeni állomáskeresés", () => {
+    const mezo = () => q("radio-catalog-search")!.querySelector("input")!;
+    const ir = (szoveg: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(mezo(), szoveg);
+        mezo().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const var_ = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    const keresesek = () => sent.filter((m) => m.type === "radio_search");
+    const valasz = (items: object[], req = utolso("radio_search")!.req) =>
+      act(() => usePlayerStore.getState().ingestServerMessage({ type: "radio_search", req, items } as never));
+    const kint = () => q("radio-catalog-search")!.textContent ?? "";
+    const JAZZ = { name: "Jazz a Parton", url: "https://jazzaparton.example/elo" };
+    const JAVA = { name: "Jávorfa FM", url: "https://javorfa.example/elo" };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      render("radio", { radioItems: [], radioCatalog: true });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("két betűtől, rövid szünet után magától keres; egy betűre és minden leütésre nem", () => {
+      ir("j");
+      var_(2000);
+      expect(keresesek()).toHaveLength(0);
+      ir("ja");
+      var_(200);
+      ir("jaz");
+      var_(200);
+      expect(keresesek()).toHaveLength(0);
+      var_(300);
+      expect(keresesek().map((m) => m.q)).toEqual(["jaz"]);
+      valasz([JAZZ]);
+      expect(kint()).toContain("Jazz a Parton");
+      var_(5000);
+      expect(keresesek()).toHaveLength(1);
+    });
+
+    it("válaszra várva nem indít újat; a válasz után a mező akkori szövegére keres, a régi lista addig látszik", () => {
+      ir("ja");
+      var_(500);
+      ir("jaz");
+      var_(500);
+      ir("jazz");
+      var_(500);
+      expect(keresesek().map((m) => m.q)).toEqual(["ja"]);
+      valasz([JAZZ, JAVA]);
+      var_(500);
+      expect(keresesek().map((m) => m.q)).toEqual(["ja", "jazz"]);
+      expect(kint()).toContain("Találatok: „ja”");
+      expect(kint()).toContain("Jávorfa FM");
+      valasz([JAZZ]);
+      expect(kint()).toContain("Találatok: „jazz”");
+      expect(kint()).not.toContain("Jávorfa FM");
+    });
+
+    it("a mező kiürítése eltünteti a találatokat, és a későn érkező válasz sem hozza vissza", () => {
+      ir("ja");
+      var_(500);
+      const req = utolso("radio_search")!.req;
+      ir("");
+      valasz([JAZZ], req);
+      expect(kint()).not.toContain("Jazz a Parton");
+      expect(usePlayerStore.getState().radioSearching).toBe(false);
+    });
+
+    it("elmaradó válasznál nem ragad be: hibát ír ki, és újra lehet keresni", () => {
+      ir("ja");
+      var_(500);
+      var_(20000);
+      expect(kint()).toContain("A szerver nem válaszolt időben.");
+      ir("jaz");
+      var_(500);
+      expect(keresesek().map((m) => m.q)).toEqual(["ja", "jaz"]);
+    });
+
+    it("kikapcsolt katalógusnál gépelésre sem megy ki semmi", () => {
+      ir("jazz");
+      act(() => usePlayerStore.setState({ radioCatalog: false }));
+      var_(2000);
+      expect(keresesek()).toHaveLength(0);
+    });
+  });
+
   it("állomás nélkül: szóval jelez, és ott a telt „Új állomás”, amely az ablakot nyitja", () => {
     render("radio", { radioItems: [] });
     const fal = q("radio-pane")!.querySelector(".aq-zt-rfal")!;
