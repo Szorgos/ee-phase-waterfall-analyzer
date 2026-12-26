@@ -61,6 +61,7 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   "sor-es-lejatszo": { at: "library", id: "queue" },
   internetradio: { at: "library", id: "radio" },
   "most-szol-jelut": { at: "cover" },
+  dalszoveg: { at: "cover" },
   "nem-szol-semmi": { at: "settings", id: "device" },
   "hangeszkoz-puffer": { at: "settings", id: "device" },
   "halozati-vevo-upnp": { at: "settings", id: "output" },

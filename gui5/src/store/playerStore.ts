@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { RADIO_BROWSE_REQ, useRadioBrowse } from "@/store/radioBrowseStore";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useLyricsStore } from "@/store/lyricsStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { EngineStatusMessage, ServerMessage, SmartPlaylistRules } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
@@ -512,6 +513,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
           },
           ...(artChanged ? { mediaArtUrl: null } : {}),
         });
+        useLyricsStore.getState().follow(md.available && typeof md.lyrics === "string" ? md.lyrics : "", now);
 
         if (artChanged && nextArtId) {
           sendEngineMessage({ type: "get_media_art", id: nextArtId });
@@ -601,6 +603,11 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
             : null;
         set({ mediaArtUrl: src });
       }
+      return;
+    }
+
+    if (msg.type === "media_lyrics") {
+      useLyricsStore.getState().ingest(msg);
       return;
     }
 

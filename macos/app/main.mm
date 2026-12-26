@@ -52,6 +52,7 @@
 #include "player_output_select.hpp"
 #include "music_library.hpp"
 #include "library_bridge.hpp"
+#include "lyrics.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
 #include "streamer_bridge.hpp"
@@ -374,6 +375,8 @@ struct Core {
     player::PlaylistStore playlists{[](const std::string& doc) {
         if (!linux_store::savePlaylists(doc)) std::cerr << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
     }};
+    // Dalszöveg a szóló fájl mellől vagy a címkéjéből (saját szálon olvas, a lejátszás nem vár rá)
+    lyrics::LyricsService lyricsService;
     // Internetrádió: a felhasználó állomáslistája (radio.json); a vezérlő a lejátszó előtt szűnik meg
     radio::StationStore radioStations{[](const std::string& doc) {
         if (!linux_store::saveRadio(doc)) std::cerr << "[Rádió] Figyelem: a radio.json nem írható.\n";
@@ -1032,11 +1035,16 @@ struct Core {
         return mediaPick->usePlayer(c->filePlayer.hasTrack(), c->filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [c, mediaUsePlayer]() {
-        if (c->streamerTarget && c->streamerTarget->active()) return media::toJson(c->playQueue.mediaInfo());   // a streamer szól (vagy áll)
+        if (c->streamerTarget && c->streamerTarget->active()) {   // a streamer szól (vagy áll)
+            media::Info s = c->playQueue.mediaInfo();
+            c->lyricsService.annotate(s);
+            return media::toJson(s);
+        }
         const media::Info ext = c->media.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = c->playQueue.mediaInfo();
         if (c->upnpService) c->upnpService->patchInfo(m);
+        c->lyricsService.annotate(m);
         return media::toJson(m);
     };
     cb.mediaCommand = [c, mediaUsePlayer](const std::string& action, double value) {
@@ -1048,6 +1056,7 @@ struct Core {
         if (c->filePlayer.art(id, mime, bytes)) return true;
         return c->media.art(id, mime, bytes, url);
     };
+    cb.mediaLyrics = [c](const std::string& id) { return c->lyricsService.reply(id); };
     cb.playerOpen = [c](const std::string& path, std::string& error) {
         if (!c->filePlayer.open(path, &error)) {
             std::cerr << "[Lejátszó] " << path << ": " << error << "\n";

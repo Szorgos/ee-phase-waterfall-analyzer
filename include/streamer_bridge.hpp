@@ -387,6 +387,7 @@ public:
         m.canPlay = !m.playing;
         m.canPause = m.playing;
         m.canSeek = s_.capsReady && s_.caps.seek && s_.dur > 0;
+        m.path = s_.path;
         return m;
     }
 

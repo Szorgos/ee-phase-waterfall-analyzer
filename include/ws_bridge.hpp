@@ -142,6 +142,8 @@ struct BridgeCallbacks {
     std::function<void(const std::string& action, double value)> mediaCommand;
     /** A borító: bájtok és típus, vagy egy https cím; false: nincs (vagy már más szól). */
     std::function<bool(const std::string& id, std::string& mime, std::string& bytes, std::string& url)> mediaArt;
+    /** A dalszöveg a status.media.lyrics azonosítójához: a kész "media_lyrics" üzenet (ismeretlen azonosítónál sorok nélkül). */
+    std::function<std::string(const std::string& id)> mediaLyrics;
     /** Beépített lejátszó (2.x): fájl megnyitása és lejátszása (csak a saját gépről); false: hiba (error). */
     std::function<bool(const std::string& path, std::string& error)> playerOpen;
     /** Mérőjel megnyitása felmintavételezés nélkül (K15: megkerülő út). */
@@ -3759,6 +3761,13 @@ private:
             } else {
                 sendText("{\"type\":\"media_art\",\"id\":\"" + jsonEscape(id) + "\"}");
             }
+            return;
+        }
+        if (type == "get_media_lyrics") {
+            std::string id = msg.get("id") ? msg.get("id")->stringOr("") : "";
+            if (id.size() > 64) id.clear();   // ilyen azonosítót a motor nem ad ki
+            sendText(!id.empty() && cb_.mediaLyrics ? cb_.mediaLyrics(id)
+                                                    : "{\"type\":\"media_lyrics\",\"id\":\"" + jsonEscape(id) + "\"}");
             return;
         }
         if (type == "get_bt_info") {

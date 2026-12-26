@@ -11,8 +11,10 @@ import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
 /** Ennyi tétlenség (ms) után halványul el a vezérlősáv és az egérmutató lejátszás közben. */
 export const FULLSCREEN_IDLE_MS = 3000;
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), input:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// A tabindex="-1" elem (pl. a dalszöveg többi sora) nem Tab-megálló, akkor sem, ha gomb
+const FOCUSABLE_SELECTOR = ["button:not([disabled])", "input:not([disabled])", "[href]", "select:not([disabled])", "textarea:not([disabled])", "[tabindex]"]
+  .map((s) => `${s}:not([tabindex="-1"])`)
+  .join(", ");
 
 /** Billentyűzetes fókusz-e. Egérkattintás után a gomb is fókuszban marad, attól a sáv még elhalványulhat. */
 function isKeyboardFocus(el: Element): boolean {

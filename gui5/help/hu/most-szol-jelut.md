@@ -7,7 +7,7 @@ order: 5
 platforms: [linux, pi, windows, macos]
 keywords: [most szól, borító, jelút, bitpontos, formátum]
 phrases: [mi szól most, változtat-e valami a hangon, eredeti minőségben szól, hol látom a formátumot, albumborító]
-related: [zenelejatszas, hangeszkoz-puffer, felmintavetelezes]
+related: [dalszoveg, zenelejatszas, hangeszkoz-puffer, felmintavetelezes]
 checked: 15b7bf5
 ---
 

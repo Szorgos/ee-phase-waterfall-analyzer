@@ -146,6 +146,8 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   // Kis kijelző (Pi) bejelentkezése és gépváltása (caps "pi_display"; jóváhagyva 2026-12-25)
   "set_display",
   "get_media_art",
+  // Dalszöveg: a status.media.lyrics azonosítójához (jóváhagyva 2026-12-26, válasz: media_lyrics)
+  "get_media_lyrics",
   "player_open",
   "player_stop",
   "library",

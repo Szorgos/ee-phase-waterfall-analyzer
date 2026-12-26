@@ -368,6 +368,8 @@ export interface EngineStatusMessage {
     position?: number;
     duration?: number;
     art?: string;
+    /** A dalszöveg azonosítója (get_media_lyrics); hiányzik, ha a számhoz nincs szöveg */
+    lyrics?: string;
     fmt?: { rate?: number; bits?: number; dsd?: number };
     can?: {
       play?: boolean;
@@ -2272,6 +2274,7 @@ export type ClientMessage =
   /** Kis kijelző (Pi) bejelentkezése / gépváltása (caps „pi_display”) */
   | { type: "set_display"; pi?: boolean; pi_machine?: "vu" | "reel" | "tt" }
   | { type: "get_media_art"; id: string }
+  | { type: "get_media_lyrics"; id: string }
   | { type: "library_info" }
   | { type: "library_set_roots"; roots: string[] }
   | { type: "library_browse"; path: string }

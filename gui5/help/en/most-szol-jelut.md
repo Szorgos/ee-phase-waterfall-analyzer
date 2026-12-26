@@ -7,7 +7,7 @@ order: 5
 platforms: [linux, pi, windows, macos]
 keywords: [now playing, cover, signal path, bit-perfect, format]
 phrases: [what is playing, is anything changing the sound, playing in original quality, where is the format shown, album cover]
-related: [zenelejatszas, hangeszkoz-puffer, felmintavetelezes]
+related: [dalszoveg, zenelejatszas, hangeszkoz-puffer, felmintavetelezes]
 checked: 15b7bf5
 ---
 
