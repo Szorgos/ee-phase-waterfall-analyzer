@@ -4,14 +4,27 @@
  * felőli falak átlátszók. Csak akkor rajzol, ha változott valami; elhagyáskor elengedi a WebGL-t.
  */
 import { useEffect, useRef, useState } from "react";
-import { FURNITURE_MODELS, FURNITURE_PALETTE, type ModelKind } from "@/assets/furniture";
-import { furnitureSize, type FurnitureKind, type PlacedFurniture } from "@/dsp/roomFurnish";
+import { FURNITURE_CLOTH, FURNITURE_MODELS, FURNITURE_PALETTE, type ModelKind } from "@/assets/furniture";
+import {
+  FURNITURE,
+  furnitureBase,
+  furnitureParts,
+  furnitureSize,
+  ROOM_COLORS,
+  SEAT_DEPTH,
+  type FurnitureKind,
+  type PlacedFurniture,
+  type RoomColor,
+  type RoomMaterial,
+} from "@/dsp/roomFurnish";
+import type { AbsorbSpot } from "@/dsp/roomAbsorb";
+import type { RayFace, RayScene } from "@/dsp/roomRays";
 import { ceilingOf, insidePlan, planOutline, shapeBounds, wallPoints, type RoomShape } from "@/dsp/roomShape";
 import type { RoomPlace, RoomPoint } from "@/dsp/roomModes";
 import { loadLocalThree } from "@/dsp/threeLoader";
 import { useAppStore } from "@/store/appStore";
 import { PLACE_LABEL_KEY } from "@/views/measure/RoomPlanDrawing";
-import { useRoomShapeStore } from "@/views/measure/roomShapeStore";
+import { useRoomShapeStore, type RoomColors } from "@/views/measure/roomShapeStore";
 import type { T } from "@/views/measure/useMeasureModel";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -50,8 +63,18 @@ function decode(kind: ModelKind) {
 
 const hasModel = (k: FurnitureKind): k is ModelKind => k in FURNITURE_MODELS;
 
+/** A visszavert hang foltjai: laponként egy rács, foltonként 0–1 erősséggel; a számozott helyek a feliratokhoz. */
+export interface HeatLayer {
+  scene: RayScene;
+  heat: Float32Array;
+  spots: readonly AbsorbSpot[];
+  chosen: number;
+  onChoose: (index: number) => void;
+}
+
 interface Scene3d {
-  sync(shape: RoomShape, places: Record<RoomPlace, RoomPoint>, furniture: readonly PlacedFurniture[], wall: number, thing: number | null): void;
+  heat(layer: HeatLayer | null): void;
+  sync(shape: RoomShape, places: Record<RoomPlace, RoomPoint>, furniture: readonly PlacedFurniture[], wall: number, thing: number | null, paint: { colors: RoomColors; floor: RoomMaterial }): void;
   look(c: Camera): void;
   dispose(): void;
   /** Mit fogott meg az egér, és hol a padlón. */
@@ -69,7 +92,8 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
   const linear = (c: string | number) => new THREE.Color(c).convertSRGBToLinear();
   scene.background = new THREE.Color(colors.bg); // a háttér nem megy át a színtér-átalakításon
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 120);
-  scene.add(new THREE.HemisphereLight(0xf4f1ec, 0x5a524a, 0.72));
+  const sky = new THREE.HemisphereLight(0xf4f1ec, 0x5a524a, 0.72);
+  scene.add(sky);
   const sun = new THREE.DirectionalLight(0xfff4e4, 0.85);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -78,14 +102,15 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
 
   const world = new THREE.Group();
   scene.add(world);
+  const glow = new THREE.Group();
+  scene.add(glow);
+  let glows: Array<{ faces: Any; nx: number; ny: number; mx: number; my: number; up: number }> = [];
+  let glowGeos: Array<{ dispose(): void }> = [];
   const kill: Array<{ dispose(): void }> = [];
   const keep = <M extends { dispose(): void }>(m: M): M => (kill.push(m), m);
-  const cache = new Map<ModelKind, Any>();
+  const cache = new Map<string, Any>();
   const mat = (color: string | number, extra: object = {}) => keep(new THREE.MeshStandardMaterial({ color: linear(color), roughness: 0.92, ...extra }));
   const M = {
-    floor: mat(0x7d6c5b),
-    plank: mat(0x67594b),
-    wall: mat(0x7b736b, { side: THREE.DoubleSide }),
     glass: mat(0x9b9187, { side: THREE.DoubleSide, transparent: true, opacity: 0.12, depthWrite: false }),
     pick: keep(new THREE.MeshBasicMaterial({ color: linear(colors.accent), side: THREE.DoubleSide, transparent: true, opacity: 0.09, depthWrite: false })),
     slope: keep(new THREE.MeshBasicMaterial({ color: linear(colors.accent), side: THREE.DoubleSide, transparent: true, opacity: 0.14, depthWrite: false })),
@@ -93,12 +118,16 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
     accent: keep(new THREE.LineBasicMaterial({ color: linear(colors.accent) })),
     model: keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 })),
     dark: mat(0x1f1b19, { roughness: 0.6 }),
+    heat: keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false })),
+    tried: keep(new THREE.MeshBasicMaterial({ color: linear(0x8fd3a5), side: THREE.DoubleSide, transparent: true, opacity: 0.85 })),
+    heatFar: keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })),
     box: mat(0x3b2f27),
     cone: mat(0xb8aca0, { roughness: 0.4 }),
-    wood: mat(0x5b4637),
-    cloth: mat(0xcbbfae),
-    rug: mat(0xa08d78),
-    rugEdge: mat(0x7f6d5b),
+    metal: mat(0xa8a49d, { roughness: 0.35 }),
+    pane: keep(new THREE.MeshBasicMaterial({ color: linear(0x9fc4de), side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false })),
+    frame: mat(0xe9e4da),
+    screen: mat(0x121416, { roughness: 0.25 }),
+    vase: mat(0x8a6a52),
     ear: keep(new THREE.MeshStandardMaterial({ color: linear(colors.accent), roughness: 0.6 })),
   };
   const books = [0x8c5a3c, 0x6f7f78, 0xb89b6a, 0x54606e, 0xa8907a, 0x7a4a3a].map((c) => mat(c));
@@ -127,86 +156,295 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
     return new THREE.Line(g, m);
   };
 
-  const model = (kind: ModelKind) => {
-    let g = cache.get(kind);
+  /** Azonos színű anyag csak egyszer készül. */
+  const paints = new Map<string, Any>();
+  const paint = (color: number, shade = 1, side = false): Any => {
+    const key = `${color}|${shade}|${side}`;
+    let m = paints.get(key);
+    if (!m) {
+      m = mat(color, side ? { side: THREE.DoubleSide } : {});
+      m.color.multiplyScalar(shade);
+      paints.set(key, m);
+    }
+    return m;
+  };
+  /** Padlómintázat: 2 × 2 méteres, ismétlődő rajz. */
+  const floors = new Map<string, Any>();
+  const floorOf = (material: RoomMaterial, color: number): Any => {
+    const key = `${material}|${color}`;
+    let m = floors.get(key);
+    if (m) return m;
+    m = mat(color);
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 512;
+    const c = cv.getContext("2d");
+    if (c && !material.startsWith("carpet")) {
+      const [cols, rows] = material === "tile" ? [6, 6] : material === "planks" ? [8, 32] : [2, 12];
+      const w = 512 / cols;
+      const h = 512 / rows;
+      for (let y = 0; y < rows; y++) {
+        for (let x = -1; x < cols; x++) {
+          // Kis tónuskülönbség deszkánként, állandó mintával
+          const tone = 176 + ((((y * 73 + x * 151) % 79) + 79) % 79);
+          c.fillStyle = `rgb(${tone},${tone},${tone})`;
+          c.fillRect((x + (material === "tile" ? 0 : ((y * 5) % 8) / 8)) * w, y * h, w, h);
+          c.strokeStyle = "rgba(0,0,0,0.45)";
+          c.strokeRect((x + (material === "tile" ? 0 : ((y * 5) % 8) / 8)) * w, y * h, w, h);
+        }
+      }
+      const map = keep(new THREE.CanvasTexture(cv));
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(0.5, 0.5);
+      map.anisotropy = 8;
+      m.map = map;
+    }
+    floors.set(key, m);
+    return m;
+  };
+  /** Lekerekített doboz (párna, kárpit). */
+  const soft = (parent: Any, w: number, h: number, d: number, x: number, y: number, z: number, m: Any, round = 0.05) => {
+    const q = Math.min(round, w / 2 - 0.005, h / 2 - 0.005, d / 2 - 0.005);
+    const [a, b] = [w / 2 - q, h / 2 - q];
+    const s = new THREE.Shape([new THREE.Vector2(-a, -b), new THREE.Vector2(a, -b), new THREE.Vector2(a, b), new THREE.Vector2(-a, b)]);
+    const g = geo(new THREE.ExtrudeGeometry(s, { depth: d - 2 * q, bevelEnabled: true, bevelThickness: q, bevelSize: q, bevelSegments: 4 }));
+    g.translate(0, 0, -(d / 2 - q));
+    const o = mesh(g, m);
+    o.position.set(x, y, z);
+    parent.add(o);
+    return o;
+  };
+  const rod = (parent: Any, r1: number, r2: number, h: number, x: number, y: number, z: number, m: Any) => {
+    const o = mesh(geo(new THREE.CylinderGeometry(r1, r2, h, 20)), m);
+    o.position.set(x, y, z);
+    parent.add(o);
+    return o;
+  };
+
+  const model = (kind: ModelKind, color: number) => {
+    const key = `${kind}|${color}`;
+    let g = cache.get(key);
     if (!g) {
       const d = decode(kind);
       g = keep(new THREE.BufferGeometry());
       const c = new Float32Array(d.pos.length);
-      const shades = FURNITURE_PALETTE.map((h) => linear(h));
+      // A kárpit a választott színt kapja, a világosabb és sötétebb részek aránya megmarad
+      const shades = FURNITURE_PALETTE.map((h, i) => (FURNITURE_CLOTH[i] === undefined ? linear(h) : linear(color).multiplyScalar(FURNITURE_CLOTH[i])));
       d.tint.forEach((t, i) => shades[t].toArray(c, i * 3));
       g.setAttribute("position", new THREE.BufferAttribute(d.pos, 3));
       g.setAttribute("normal", new THREE.BufferAttribute(d.normal, 3));
       g.setAttribute("color", new THREE.BufferAttribute(c, 3));
       g.setIndex(new THREE.BufferAttribute(d.index, 1));
-      cache.set(kind, g);
+      cache.set(key, g);
     }
     return g;
+  };
+
+  /** Ülő- és hátpárnák egy egyenes szakaszra, `n` darab. */
+  const cushions = (parent: Any, x0: number, x1: number, z: number, m: Any, along: "x" | "z") => {
+    const n = Math.max(1, Math.round((x1 - x0) / 0.7));
+    const s = (x1 - x0) / n;
+    for (let i = 0; i < n; i++) {
+      const at = x0 + (i + 0.5) * s;
+      if (along === "x") {
+        soft(parent, s - 0.015, 0.17, SEAT_DEPTH - 0.26, at, 0.43, z + 0.11, m, 0.06);
+        soft(parent, s - 0.03, 0.4, 0.18, at, 0.66, z - 0.2, m, 0.08).rotation.x = -0.16;
+      } else {
+        soft(parent, SEAT_DEPTH - 0.26, 0.17, s - 0.015, z + 0.11, 0.43, at, m, 0.06);
+        soft(parent, 0.18, 0.4, s - 0.03, z - 0.2, 0.66, at, m, 0.08).rotation.z = 0.16;
+      }
+    }
+  };
+
+  const things: Partial<Record<FurnitureKind, (g: Any, w: number, d: number, h: number, color: number) => void>> = {
+    rug: (g, w, d, _h, color) => {
+      box(g, w, 0.012, d, 0, 0.007, 0, paint(color, 0.55));
+      box(g, w - 0.14, 0.014, d - 0.14, 0, 0.008, 0, paint(color, 0.85));
+    },
+    curtain: (g, w, d, h, color) => {
+      const n = Math.max(3, Math.round(w / 0.09));
+      const c = geo(new THREE.CylinderGeometry(d / 2.2, d / 2.2, h - 0.06, 10));
+      for (let i = 0; i < n; i++) {
+        const o = mesh(c, paint(color));
+        o.position.set(-w / 2 + ((i + 0.5) * w) / n, h / 2, 0);
+        g.add(o);
+      }
+      box(g, w + 0.16, 0.03, 0.03, 0, h, 0, M.dark);
+    },
+    panel: (g, w, d, h, color) => void soft(g, w, h, d, 0, h / 2, 0, paint(color), 0.015),
+    cornerSofa: (g, w, d, h, color) => {
+      const m = paint(color);
+      const low = paint(color, 0.72);
+      const S = SEAT_DEPTH;
+      const [x0, z0] = [-w / 2, -d / 2];
+      soft(g, w, 0.32, S, 0, 0.2, z0 + S / 2, low);
+      soft(g, S, 0.32, d - S + 0.1, x0 + S / 2, 0.2, z0 + S + (d - S) / 2 - 0.05, low);
+      soft(g, w, h - 0.12, 0.22, 0, h / 2 + 0.03, z0 + 0.11, m, 0.08);
+      soft(g, 0.22, h - 0.12, d, x0 + 0.11, h / 2 + 0.03, 0, m, 0.08);
+      soft(g, 0.22, 0.56, S - 0.04, w / 2 - 0.11, 0.33, z0 + S / 2, m, 0.09);
+      soft(g, S - 0.04, 0.56, 0.22, x0 + S / 2, 0.33, d / 2 - 0.11, m, 0.09);
+      cushions(g, x0 + S - 0.05, w / 2 - 0.23, z0 + S / 2, m, "x");
+      cushions(g, z0 + S - 0.05, d / 2 - 0.23, x0 + S / 2, m, "z");
+      soft(g, S - 0.3, 0.17, S - 0.3, x0 + S / 2 + 0.08, 0.43, z0 + S / 2 + 0.08, m, 0.06);
+    },
+    officeChair: (g, w, d, h, color) => {
+      const m = paint(color);
+      for (let i = 0; i < 5; i++) {
+        const leg = box(g, 0.05, 0.035, d * 0.46, 0, 0.09, 0, M.dark);
+        leg.geometry.translate(0, 0, d * 0.23);
+        leg.rotation.y = (i * 2 * Math.PI) / 5;
+        const a = (i * 2 * Math.PI) / 5;
+        rod(g, 0.03, 0.03, 0.05, Math.sin(a) * d * 0.46, 0.035, Math.cos(a) * d * 0.46, M.dark);
+      }
+      rod(g, 0.03, 0.03, 0.34, 0, 0.27, 0, M.metal);
+      soft(g, w * 0.78, 0.1, d * 0.76, 0, 0.48, 0, m, 0.04);
+      soft(g, w * 0.72, h - 0.58, 0.09, 0, 0.55 + (h - 0.58) / 2, -d * 0.36, m, 0.04).rotation.x = -0.1;
+      for (const s of [-1, 1]) soft(g, 0.06, 0.04, d * 0.45, s * w * 0.44, 0.7, 0, M.dark, 0.015);
+    },
+    table: (g, w, d, h, color) => {
+      const m = paint(color);
+      soft(g, w, 0.045, d, 0, h - 0.022, 0, m, 0.012);
+      box(g, w - 0.1, 0.06, d - 0.1, 0, h - 0.07, 0, paint(color, 0.8));
+      for (const a of [-1, 1]) for (const b of [-1, 1]) box(g, 0.05, h - 0.04, 0.05, a * (w / 2 - 0.05), (h - 0.04) / 2, b * (d / 2 - 0.05), m);
+    },
+    desk: (g, w, d, h, color) => {
+      const m = paint(color);
+      box(g, w, 0.03, d, 0, h - 0.015, 0, m);
+      for (const s of [-1, 1]) box(g, 0.03, h - 0.03, d * 0.9, s * (w / 2 - 0.03), (h - 0.03) / 2, 0, paint(color, 0.8));
+      box(g, w - 0.08, 0.3, 0.02, 0, h - 0.2, -d * 0.36, paint(color, 0.7));
+      box(g, 0.56, 0.33, 0.025, 0, h + 0.26, -d * 0.18, M.screen);
+      box(g, 0.05, 0.1, 0.04, 0, h + 0.05, -d * 0.2, M.dark);
+      box(g, 0.22, 0.012, 0.14, 0, h + 0.006, -d * 0.18, M.dark);
+      box(g, 0.42, 0.018, 0.13, 0, h + 0.009, d * 0.18, M.dark);
+    },
+    dresser: (g, w, d, h, color) => {
+      box(g, w, h, d - 0.02, 0, h / 2, -0.01, paint(color, 0.75));
+      box(g, w + 0.03, 0.025, d + 0.02, 0, h, 0, paint(color));
+      const rows = Math.max(2, Math.round(h / 0.2));
+      const s = (h - 0.08) / rows;
+      for (let i = 0; i < rows; i++) {
+        box(g, w - 0.04, s - 0.015, 0.02, 0, 0.05 + (i + 0.5) * s, d / 2 - 0.01, paint(color));
+        for (const q of w > 0.7 ? [-w / 4, w / 4] : [0]) box(g, 0.1, 0.012, 0.02, q, 0.05 + (i + 0.55) * s, d / 2 + 0.01, M.metal);
+      }
+    },
+    wardrobe: (g, w, d, h, color) => {
+      box(g, w, h, d, 0, h / 2, 0, paint(color));
+      const n = Math.max(2, Math.round(w / 0.6));
+      for (let i = 1; i < n; i++) box(g, 0.012, h - 0.08, 0.01, -w / 2 + (i * w) / n, h / 2, d / 2 + 0.002, M.dark);
+    },
+    wallUnit: (g, w, d, h, color) => {
+      const m = paint(color);
+      const back = paint(color, 0.6);
+      const side = Math.min(0.55, w / 5);
+      box(g, w, 0.42, d, 0, 0.21, 0, back);
+      const doors = Math.max(2, Math.round(w / 0.6));
+      for (let i = 0; i < doors; i++) box(g, w / doors - 0.015, 0.34, 0.02, -w / 2 + ((i + 0.5) * w) / doors, 0.22, d / 2, m);
+      box(g, w + 0.02, 0.025, d + 0.02, 0, 0.43, 0, m);
+      for (const s of [-1, 1]) {
+        const x = s * (w / 2 - side / 2);
+        box(g, side, h - 0.44, d * 0.8, x, 0.44 + (h - 0.44) / 2, -d * 0.1, back);
+        // Üvegajtó fa kerettel
+        const z = d * 0.3 + 0.012;
+        box(g, side - 0.1, h - 0.6, 0.008, x, 0.44 + (h - 0.44) / 2, z, M.pane);
+        for (const q of [-1, 1]) box(g, 0.05, h - 0.46, 0.022, x + q * (side / 2 - 0.03), 0.44 + (h - 0.44) / 2, z, m);
+        for (const y of [0.47, h - 0.03]) box(g, side, 0.06, 0.022, x, y, z, m);
+        box(g, side + 0.03, 0.03, d * 0.86, x, h, -d * 0.1, m);
+      }
+      const mid = w - 2 * side;
+      box(g, mid, h - 0.44, 0.015, 0, 0.44 + (h - 0.44) / 2, -d / 2 + 0.01, paint(color, 0.45));
+      box(g, mid, 0.03, d * 0.6, 0, h - 0.32, -d * 0.18, m);
+      box(g, mid, 0.03, d * 0.6, 0, h - 0.02, -d * 0.18, m);
+      const tv = Math.min(mid - 0.12, 1.25);
+      if (tv > 0.5) {
+        box(g, tv, tv * 0.57, 0.04, 0, 0.5 + tv * 0.285, 0, M.screen);
+        box(g, tv * 0.4, 0.02, 0.2, 0, 0.455, 0, M.dark);
+      }
+    },
+    plant: (g, w, _d, h) => {
+      rod(g, 0.16, 0.12, 0.3, 0, 0.15, 0, M.vase);
+      const green = paint(ROOM_COLORS.green);
+      const n = Math.max(3, Math.round((h - 0.3) / 0.28));
+      for (let i = 0; i < n; i++) {
+        const q = (1 - i / (n + 0.6)) * w * 0.5;
+        const o = mesh(geo(new THREE.ConeGeometry(q, ((h - 0.3) / n) * 1.6, 9)), green);
+        o.position.y = 0.3 + ((i + 0.65) * (h - 0.3)) / n;
+        o.rotation.y = i * 0.7;
+        g.add(o);
+      }
+    },
+    shelf: (g, w, d, h, color) => {
+      const m = paint(color);
+      box(g, w, h, 0.02, 0, h / 2, -d / 2 + 0.01, paint(color, 0.7));
+      for (const s of [-1, 1]) box(g, 0.03, h, d, (s * (w - 0.03)) / 2, h / 2, 0, m);
+      const rows = Math.max(2, Math.round(h / 0.37));
+      for (let q = 0; q <= rows; q++) box(g, w, 0.025, d, 0, 0.0125 + (q * (h - 0.025)) / rows, 0, m);
+      for (let q = 0; q < rows; q++) {
+        let x = -w / 2 + 0.04;
+        for (let k = q * 7; x < w / 2 - 0.12; k++) {
+          const bw = 0.03 + ((k * 37) % 5) * 0.008;
+          const bh = Math.min(h / rows - 0.05, 0.2 + ((k * 53) % 7) * 0.016);
+          box(g, bw, bh, d * 0.66, x + bw / 2, 0.03 + (q * (h - 0.025)) / rows + bh / 2, 0.02, books[(k * 31) % 6]);
+          x += bw + 0.004;
+        }
+      }
+    },
   };
 
   const thing = (f: PlacedFurniture): Any => {
     const [w, d, h] = furnitureSize(f);
+    const color = ROOM_COLORS[f.color ?? FURNITURE[f.kind].color];
     const g = new THREE.Group();
-    if (hasModel(f.kind)) {
-      const o = mesh(model(f.kind), M.model);
+    const own = things[f.kind];
+    if (own) own(g, w, d, h, color);
+    else if (hasModel(f.kind)) {
+      const o = mesh(model(f.kind, color), M.model);
       o.scale.set(w, h, d);
       g.add(o);
-    } else if (f.kind === "rug") {
-      box(g, w, 0.012, d, 0, 0.007, 0, M.rugEdge);
-      box(g, w - 0.16, 0.014, d - 0.16, 0, 0.008, 0, M.rug);
-    } else if (f.kind === "curtain") {
-      const n = Math.max(3, Math.round(w / 0.09));
-      const c = geo(new THREE.CylinderGeometry(d / 2.2, d / 2.2, h - 0.1, 10));
-      for (let i = 0; i < n; i++) {
-        const o = mesh(c, M.cloth);
-        o.position.set(-w / 2 + ((i + 0.5) * w) / n, h / 2 - 0.02, 0);
-        g.add(o);
-      }
-      box(g, w + 0.16, 0.03, 0.03, 0, h, 0, M.dark);
-    } else if (f.kind === "wardrobe") {
-      box(g, w, h, d, 0, h / 2, 0, M.wood);
-      const n = Math.max(2, Math.round(w / 0.6));
-      for (let i = 1; i < n; i++) box(g, 0.012, h - 0.08, 0.01, -w / 2 + (i * w) / n, h / 2, d / 2 + 0.002, M.dark);
-    } else {
-      // könyvespolc
-      box(g, w, h, 0.02, 0, h / 2, -d / 2 + 0.01, M.wood);
-      for (const s of [-1, 1]) box(g, 0.03, h, d, (s * (w - 0.03)) / 2, h / 2, 0, M.wood);
-      const rows = Math.max(2, Math.round(h / 0.37));
-      for (let r = 0; r <= rows; r++) box(g, w, 0.025, d, 0, 0.0125 + (r * (h - 0.025)) / rows, 0, M.wood);
-      for (let r = 0; r < rows; r++) {
-        let x = -w / 2 + 0.04;
-        for (let q = r * 7; x < w / 2 - 0.12; q++) {
-          const bw = 0.03 + ((q * 37) % 5) * 0.008;
-          const bh = Math.min(h / rows - 0.05, 0.2 + ((q * 53) % 7) * 0.016);
-          box(g, bw, bh, d * 0.66, x + bw / 2, 0.03 + (r * (h - 0.025)) / rows + bh / 2, 0.02, books[(q * 31) % 6]);
-          x += bw + 0.004;
-        }
-      }
     }
-    g.position.set(f.x, 0, f.y);
+    g.position.set(f.x, furnitureBase(f), f.y);
     g.rotation.y = (-f.turn * Math.PI) / 180;
     return g;
   };
 
-  const speaker = (p: RoomPoint, to: RoomPoint) => {
+  const speaker = (p: RoomPoint, to: RoomPoint, stand: number, color: RoomColor | null) => {
     const g = new THREE.Group();
-    // A p a hangszóró közepe; a doboz körülötte, magas helynél lábon áll
-    const h = Math.max(0.36, Math.min(1.05, p.z + 0.16));
-    const top = p.z + 0.16;
-    box(g, 0.22, Math.min(h, top), 0.28, 0, top - Math.min(h, top) / 2, 0, M.box);
-    if (top - h > 0.02) box(g, 0.06, top - h, 0.06, 0, (top - h) / 2, 0, M.dark);
+    // A p a mélysugárzó közepe. Bútoron álló hangfal kicsi, a padlón álló magas
+    const top = p.z + 0.24;
+    const small = stand > 0;
+    const h = small ? Math.min(0.4, top - stand) : Math.min(1.1, top);
+    const body = color ? paint(ROOM_COLORS[color]) : M.box;
+    const [w, d] = small ? [0.2, 0.24] : [0.22, 0.28];
+    soft(g, w, h, d, 0, top - h / 2, 0, body, 0.012);
+    if (top - h - stand > 0.02) box(g, 0.06, top - h - stand, 0.06, 0, stand + (top - h - stand) / 2, 0, M.dark);
     for (const [y, r] of [
-      [p.z + 0.07, 0.03],
-      [p.z - 0.05, 0.075],
+      [p.z + 0.14, 0.032],
+      [p.z, 0.068],
     ] as const) {
-      const c = mesh(geo(new THREE.CylinderGeometry(r, r, 0.02, 24)), M.cone);
-      c.rotation.x = Math.PI / 2;
-      c.position.set(0, y, 0.145);
-      g.add(c);
+      for (const [q, m, z] of [
+        [r + 0.012, M.dark, 0.004],
+        [r * 0.72, M.cone, 0.009],
+      ] as const) {
+        const c = mesh(geo(new THREE.CylinderGeometry(q, q, 0.012, 28)), m);
+        c.rotation.x = Math.PI / 2;
+        c.position.set(0, y, d / 2 + z);
+        g.add(c);
+      }
     }
     g.position.set(p.x, 0, p.y);
     g.rotation.y = Math.atan2(to.x - p.x, to.y - p.y);
     return g;
+  };
+  /** A hangfal alatti bútor teteje, ha tényleg alatta van. */
+  const standOf = (p: RoomPoint, furniture: readonly PlacedFurniture[]): number => {
+    let top = 0;
+    for (const f of furniture) {
+      if (FURNITURE[f.kind].wall !== undefined || f.kind === "rug") continue;
+      const t = (f.turn * Math.PI) / 180;
+      const [rx, ry] = [p.x - f.x, p.y - f.y];
+      const [lx, ly] = [rx * Math.cos(t) + ry * Math.sin(t), -rx * Math.sin(t) + ry * Math.cos(t)];
+      const h = furnitureSize(f)[2];
+      if (h > 0.3 && h < p.z && furnitureParts(f).some((q) => Math.abs(lx - q.x) <= q.w / 2 && Math.abs(ly - q.y) <= q.d / 2)) top = Math.max(top, h);
+    }
+    return top;
   };
 
   const place = () => {
@@ -237,6 +475,10 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       q.solid.visible = facing;
       q.clear.visible = !facing;
     }
+    for (const q of glows) {
+      const facing = (camera.position.x - q.mx) * q.nx + (camera.position.z - q.my) * q.ny > 0;
+      q.faces.material = q.up < -0.5 || (Math.abs(q.up) < 0.5 && !facing) ? M.heatFar : M.heat;
+    }
     renderer.render(scene, camera);
   };
 
@@ -248,7 +490,8 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
   let grips: Any[] = [];
 
   return {
-    sync(shape, places, furniture, wall, selected) {
+    sync(shape, places, furniture, wall, selected, { colors: tint, floor: floorMaterial }) {
+      const wallPaint = paint(tint.wall ? ROOM_COLORS[tint.wall] : 0x7b736b, 1, true);
       world.clear();
       for (const g of geos) g.dispose();
       geos = [];
@@ -265,7 +508,7 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       const turn = Math.sign(area) || 1;
 
       const plan = new THREE.Shape(outline.map((p) => new THREE.Vector2(p.x, -p.y)));
-      const floor = mesh(geo(new THREE.ExtrudeGeometry(plan, { depth: 0.08, bevelEnabled: false })), M.floor, false);
+      const floor = mesh(geo(new THREE.ExtrudeGeometry(plan, { depth: 0.08, bevelEnabled: false })), floorOf(floorMaterial, tint.floor ? ROOM_COLORS[tint.floor] : 0x7d6c5b), false);
       floor.rotation.x = -Math.PI / 2;
       floor.position.y = -0.08;
       world.add(floor);
@@ -280,23 +523,55 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
           const nx = (-(b.y - a.y) / len) * turn;
           const ny = ((b.x - a.x) / len) * turn;
           // A fal felső éle követi a ferde mennyezetet
+          const holes = pts.length === 2 ? (shape.openings ?? []).filter((o) => o.wall === i) : [];
           const steps = shape.slopes.length > 0 ? Math.max(1, Math.ceil(len / 0.1)) : 1;
-          const edge: number[][] = [];
-          for (let s = 0; s <= steps; s++) {
-            const u = Math.min(1 - 1e-4, Math.max(1e-4, s / steps));
-            const x = a.x + (b.x - a.x) * u;
-            const y = a.y + (b.y - a.y) * u;
-            edge.push([a.x + ((b.x - a.x) * s) / steps, top(x + nx * 1e-3, y + ny * 1e-3), a.y + ((b.y - a.y) * s) / steps]);
-          }
+          const cuts = [...Array.from({ length: steps + 1 }, (_, s) => s / steps), ...holes.flatMap((o) => [o.start / len, (o.start + o.width) / len])]
+            .map((s) => Math.min(1, s))
+            .sort((p, r) => p - r)
+            .filter((s, k, all) => k === 0 || s - all[k - 1]! > 1e-5);
+          const edge = cuts.map((s) => {
+            const u = Math.min(1 - 1e-4, Math.max(1e-4, s));
+            return [a.x + (b.x - a.x) * s, top(a.x + (b.x - a.x) * u + nx * 1e-3, a.y + (b.y - a.y) * u + ny * 1e-3), a.y + (b.y - a.y) * s];
+          });
           const strip: number[] = [];
-          for (let s = 0; s < steps; s++) {
+          for (let s = 0; s < edge.length - 1; s++) {
             const [p, r] = [edge[s]!, edge[s + 1]!];
-            strip.push(p[0]!, 0, p[2]!, r[0]!, 0, r[2]!, r[0]!, r[1]!, r[2]!, p[0]!, 0, p[2]!, r[0]!, r[1]!, r[2]!, p[0]!, p[1]!, p[2]!);
+            const mid = ((cuts[s]! + cuts[s + 1]!) / 2) * len;
+            const o = holes.find((q) => mid > q.start && mid < q.start + q.width);
+            // A nyílás alatt és fölött megmarad a fal
+            const spans = o ? [[0, o.sill, 0, o.sill], [o.sill + o.height, p[1]!, o.sill + o.height, r[1]!]] : [[0, p[1]!, 0, r[1]!]];
+            for (const [p0, p1, r0, r1] of spans as [number, number, number, number][]) {
+              if (p1 - p0 < 1e-4 && r1 - r0 < 1e-4) continue;
+              strip.push(p[0]!, p0, p[2]!, r[0]!, r0, r[2]!, r[0]!, r1, r[2]!, p[0]!, p0, p[2]!, r[0]!, r1, r[2]!, p[0]!, p1, p[2]!);
+            }
+          }
+          for (const o of holes) {
+            const at = (s: number, h: number) => [a.x + ((b.x - a.x) * s) / len + nx * 0.004, h, a.y + ((b.y - a.y) * s) / len + ny * 0.004];
+            const [s0, s1, h0, h1] = [o.start, o.start + o.width, o.sill, o.sill + o.height];
+            const f = new THREE.Group();
+            const jamb = (s: number, h: number, w: number, k: number) => {
+              const q = box(f, w, k, 0.06, 0, 0, 0, M.frame);
+              q.position.set(...(at(s, h) as [number, number, number]));
+              q.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x);
+            };
+            jamb(s0, (h0 + h1) / 2, 0.05, h1 - h0);
+            jamb(s1, (h0 + h1) / 2, 0.05, h1 - h0);
+            jamb((s0 + s1) / 2, h1, o.width + 0.05, 0.05);
+            if (o.window) {
+              jamb((s0 + s1) / 2, h0, o.width + 0.05, 0.05);
+              const parts = Math.max(1, Math.round(o.width / 0.8));
+              for (let q = 1; q < parts; q++) jamb(s0 + (q * o.width) / parts, (h0 + h1) / 2, 0.035, h1 - h0);
+              const pane = mesh(geo(new THREE.PlaneGeometry(o.width, o.height)), M.pane, false);
+              pane.position.set(...(at((s0 + s1) / 2, (h0 + h1) / 2) as [number, number, number]));
+              pane.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x);
+              f.add(pane);
+            }
+            world.add(f);
           }
           const g = geo(new THREE.BufferGeometry());
           g.setAttribute("position", new THREE.Float32BufferAttribute(strip, 3));
           g.computeVertexNormals();
-          const solid = mesh(g, M.wall, false);
+          const solid = mesh(g, wallPaint, false);
           const clear = mesh(g, M.glass, false);
           world.add(solid, clear);
           if (i === wall) world.add(mesh(g, M.pick, false));
@@ -349,15 +624,16 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
         grips.push(o);
         if (i === selected) {
           const [w, d] = furnitureSize(f);
-          const q = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]].map(([x, z]) => [x! * 1.04, 0.03, z! * 1.04]);
+          const lift = furnitureBase(f) + 0.03;
+          const q = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]].map(([x, z]) => [x! * 1.04, lift, z! * 1.04]);
           const ring = line(q, M.accent);
-          ring.position.copy(o.position);
+          ring.position.set(o.position.x, 0, o.position.z);
           ring.rotation.copy(o.rotation);
           world.add(ring);
         }
       });
       for (const p of ["left", "right"] as const) {
-        const o = speaker(places[p], places.listener);
+        const o = speaker(places[p], places.listener, standOf(places[p], furniture), tint.speaker);
         o.userData = { place: p };
         world.add(o);
         grips.push(o);
@@ -375,6 +651,90 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       sun.target.position.set(cx, 0, cz);
       Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: 25 });
       sun.shadow.camera.updateProjectionMatrix();
+      place();
+    },
+    heat(layer) {
+      glow.clear();
+      for (const g of glowGeos) g.dispose();
+      glowGeos = [];
+      glows = [];
+      // A foltok nézetében a szoba sötétebb, hogy a színek látsszanak
+      sky.intensity = layer ? 0.3 : 0.72;
+      sun.intensity = layer ? 0.34 : 0.85;
+      if (!layer) {
+        place();
+        return;
+      }
+      const ramp = [linear(0xffd166), linear(0xff8c2e), linear(0xe5261f)];
+      const mix = new THREE.Color();
+      const drawn = layer.scene.faces.filter((f) => f.kind !== "opening" && f.kind !== "treated");
+      for (const f of layer.scene.faces) {
+        if (f.kind !== "treated") continue;
+        const at = (a: number, b: number, c: number) => {
+          const p = [0, 1, 2].map((k) => f.o[k]! + f.u[k]! * a + f.v[k]! * b + f.n[k]! * c);
+          return [p[0]!, p[2]!, p[1]!];
+        };
+        const g = new THREE.BufferGeometry();
+        glowGeos.push(g);
+        const [a, b, c, d] = [at(0, 0, 0.04), at(f.U, 0, 0.04), at(f.U, f.V, 0.04), at(0, f.V, 0.04)];
+        g.setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3));
+        g.computeVertexNormals();
+        const q = new THREE.Mesh(g, M.tried);
+        q.renderOrder = 3;
+        glow.add(q);
+      }
+      const corner = (f: RayFace, i: number, j: number) => {
+        // A foltok közepe közti sima átmenet: a rács csúcsaiban a szomszédos foltok átlaga áll
+        let s = 0;
+        let n = 0;
+        for (const a of [i - 1, i]) for (const b of [j - 1, j]) if (a >= 0 && b >= 0 && a < f.pu && b < f.pv) [s, n] = [s + layer.heat[f.patch0 + b * f.pu + a]!, n + 1];
+        return s / n;
+      };
+      let max = 1e-12;
+      for (const f of drawn) for (let j = 0; j <= f.pv; j++) for (let i = 0; i <= f.pu; i++) max = Math.max(max, corner(f, i, j));
+      for (const f of drawn) {
+        const pos: number[] = [];
+        const color: number[] = [];
+        const index: number[] = [];
+        for (let j = 0; j <= f.pv; j++) {
+          for (let i = 0; i <= f.pu; i++) {
+            const [u, v] = [(i * f.U) / f.pu, (j * f.V) / f.pv];
+            const p = [0, 1, 2].map((k) => f.o[k]! + f.u[k]! * u + f.v[k]! * v + f.n[k]! * 0.012);
+            pos.push(p[0]!, p[2]!, p[1]!);
+            // −15 dB-ig látszik
+            const s = Math.max(0, 1 + (10 * Math.log10(Math.max(1e-9, corner(f, i, j) / max))) / 15);
+            if (s < 0.5) mix.copy(ramp[0]).lerp(ramp[1], s * 2);
+            else mix.copy(ramp[1]).lerp(ramp[2], s * 2 - 1);
+            color.push(mix.r, mix.g, mix.b, Math.min(0.92, s * 1.5));
+          }
+        }
+        const row = f.pu + 1;
+        for (let j = 0; j < f.pv; j++) for (let i = 0; i < f.pu; i++) index.push(j * row + i, j * row + i + 1, (j + 1) * row + i + 1, j * row + i, (j + 1) * row + i + 1, (j + 1) * row + i);
+        const g = new THREE.BufferGeometry();
+        glowGeos.push(g);
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute("color", new THREE.Float32BufferAttribute(color, 4));
+        g.setIndex(index);
+        const faces = new THREE.Mesh(g, M.heat);
+        faces.renderOrder = 2;
+        glow.add(faces);
+        const [mu, mv] = [f.U / 2, f.V / 2];
+        glows.push({ faces, nx: f.n[0], ny: f.n[1], up: f.n[2], mx: f.o[0] + f.u[0] * mu + f.v[0] * mv, my: f.o[1] + f.u[1] * mu + f.v[1] * mv });
+      }
+      const spot = layer.spots[layer.chosen];
+      if (spot) {
+        const f = layer.scene.faces[spot.face]!;
+        const q = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [-0.5, -0.5]].map(([a, b]) => {
+          const p = [0, 1, 2].map((k) => spot.at[k]! + f.u[k]! * a! + f.v[k]! * b! + f.n[k]! * 0.03);
+          return [p[0]!, p[2]!, p[1]!];
+        });
+        const g = new THREE.BufferGeometry();
+        glowGeos.push(g);
+        g.setAttribute("position", new THREE.Float32BufferAttribute(q.flat(), 3));
+        const l = new THREE.Line(g, M.line);
+        l.renderOrder = 3;
+        glow.add(l);
+      }
       place();
     },
     look(c) {
@@ -401,7 +761,7 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
       return { x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight };
     },
     dispose() {
-      for (const g of geos) g.dispose();
+      for (const g of [...geos, ...glowGeos]) g.dispose();
       for (const k of kill) k.dispose();
       renderer.dispose();
       renderer.forceContextLoss?.();
@@ -409,12 +769,14 @@ function createScene(THREE: Any, canvas: HTMLCanvasElement, colors: Record<"bg" 
   };
 }
 
-export function ShapeRoom3d({ t }: { t: T }) {
+export function ShapeRoom3d({ t, heat = null }: { t: T; heat?: HeatLayer | null }) {
   const shape = useRoomShapeStore((s) => s.shape);
   const places = useRoomShapeStore((s) => s.places);
   const furniture = useRoomShapeStore((s) => s.furniture);
   const wall = useRoomShapeStore((s) => s.selectedWall);
   const chosen = useRoomShapeStore((s) => s.selectedFurniture);
+  const colors = useRoomShapeStore((s) => s.colors);
+  const floor = useRoomShapeStore((s) => s.floor);
   const theme = useAppStore((s) => s.resolvedTheme);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const scene = useRef<Scene3d | null>(null);
@@ -451,9 +813,15 @@ export function ShapeRoom3d({ t }: { t: T }) {
 
   useEffect(() => {
     if (ready !== "ok") return;
-    scene.current?.sync(shape, places, furniture, wall, chosen);
+    scene.current?.sync(shape, places, furniture, wall, chosen, { colors, floor });
     redraw((n) => n + 1);
-  }, [ready, shape, places, furniture, wall, chosen, theme]);
+  }, [ready, shape, places, furniture, wall, chosen, colors, floor, theme]);
+
+  useEffect(() => {
+    if (ready !== "ok") return;
+    scene.current?.heat(heat);
+    redraw((n) => n + 1);
+  }, [ready, heat, theme]);
 
   useEffect(() => {
     if (ready !== "ok") return;
@@ -555,6 +923,16 @@ export function ShapeRoom3d({ t }: { t: T }) {
             <span key={p} className="aq-shape-label" style={{ left: q.x, top: q.y }} aria-hidden="true">
               {t(PLACE_LABEL_KEY[p])}
             </span>
+          );
+        })}
+      {ready === "ok" &&
+        s &&
+        heat?.spots.map((q, i) => {
+          const at = s.labelAt({ x: q.at[0], y: q.at[1], z: q.at[2] });
+          return (
+            <button key={i} type="button" className="aq-shape-spot" style={{ left: at.x, top: at.y }} aria-pressed={i === heat.chosen} aria-label={t("shape.spotN", { n: i + 1 })} onClick={() => heat.onChoose(i)} data-testid={`shape-spot-${i}`}>
+              {i + 1}
+            </button>
           );
         })}
     </div>

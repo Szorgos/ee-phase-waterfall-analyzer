@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeRoomCurves } from "@/dsp/roomOpening";
 import { rigidResponse, type RoomPoint, type RoomResponse } from "@/dsp/roomModes";
 import {
   ceilingOf,
@@ -11,7 +12,8 @@ import {
   wallAngle,
   type RoomShape,
 } from "@/dsp/roomShape";
-import { buildWaveGrid, planRun, pointWeights, runWaveCpu, solveShape, transferAt } from "@/dsp/roomWave";
+import { fromCelsius, speedOfSound, toCelsius } from "@/dsp/roomTemperature";
+import { buildWaveGrid, planRun, pointWeights, runWaveCpu, solveAt, solveShape, transferAt } from "@/dsp/roomWave";
 
 const db = (r: { re: Float64Array; im: Float64Array }, i: number) => 20 * Math.log10(Math.hypot(r.re[i]!, r.im[i]!));
 const grid = (lo: number, hi: number, n = 60) => Float64Array.from({ length: n }, (_, i) => lo * (hi / lo) ** (i / (n - 1)));
@@ -308,6 +310,70 @@ describe("ívelt fal", () => {
       const near = level.map((v, i) => [v, freqs[i]!] as const).filter(([, f]) => Math.abs(f - want) < 6);
       const peak = near.reduce((m, q) => (q[0] > m[0] ? q : m));
       expect(Math.abs(peak[1] / want - 1)).toBeLessThan(0.015);
+    }
+  }, 60000);
+});
+
+describe("átjáró a falon", () => {
+  const t60 = 0.5;
+  const at = { left: { x: 0.9, y: 0.6, z: 0.9 }, right: { x: 3.2, y: 0.7, z: 0.9 }, listener: { x: 1.8, y: 3.4, z: 1.2 } };
+  const room = { width: 4, depth: 5, height: 2.6 };
+
+  it("a téglalap szoba külön megoldásával egyezik, egy és két átjáróval", async () => {
+    for (const two of [false, true]) {
+      const ref = computeRoomCurves({ room, ...at }, [{ wall: "right", start: 1.5, width: 1.4, height: 2 }, ...(two ? [{ wall: "back", start: 0.6, width: 0.9, height: 2 } as const] : [])], t60);
+      if (!ref.ok) throw new Error("hibás bemenet");
+      const base = rectangleShape(4, 5, 2.6);
+      // A hátsó fal a szoba jobb sarkától indul
+      const openings = [{ wall: 1, start: 1.5, width: 1.4, height: 2, sill: 0, window: false }, ...(two ? [{ wall: 2, start: 4 - 0.6 - 0.9, width: 0.9, height: 2, sill: 0, window: false }] : [])];
+      const keep = Array.from(ref.curves.freqs.keys()).filter((i) => ref.curves.freqs[i]! <= 200);
+      const f = Float64Array.from(keep, (i) => ref.curves.freqs[i]!);
+      const got = await solveShape({ shape: { ...base, openings }, ...at }, f, { t60, step: 0.12 });
+      const closed = await solveShape({ shape: base, ...at }, f, { t60, step: 0.12 });
+      for (const side of ["left", "right"] as const) {
+        const d = { on: 0, off: 0, n: 0 };
+        keep.forEach((i, k) => {
+          const want = ref.curves[side][i]!;
+          if (want < -12) return;
+          d.on += Math.abs(db(got[side], k) - want);
+          d.off += Math.abs(db(closed[side], k) - want);
+          d.n++;
+        });
+        expect(d.on / d.n).toBeLessThan(0.7);
+        // A zárt szoba ettől jól láthatóan különbözik, tehát tényleg az átjáró hat
+        expect(d.off / d.n).toBeGreaterThan(1.5);
+      }
+    }
+  }, 120000);
+
+  it("a veszteség a nyílás területével arányos, ferde falon is; az ablak nem nyit", () => {
+    const sum = (shape: RoomShape) => {
+      const g = buildWaveGrid(shape, 0.12);
+      return g.loss.reduce((s, v, c) => s + v * g.volume[c]!, 0) / ((343 * g.dt) / 2);
+    };
+    const o = { wall: 1, start: 1, width: 1.5, height: 2, sill: 0, window: false };
+    expect(sum({ ...rectangleShape(4, 5, 2.6), openings: [o] })).toBeCloseTo(3, 3);
+    expect(sum({ ...L_ROOM, slopes: [], corners: L_ROOM.corners.map((p) => ({ x: p.x * 0.9 - p.y * 0.3, y: p.x * 0.3 + p.y * 0.9 })), openings: [o] })).toBeCloseTo(3, 3);
+    expect(sum({ ...rectangleShape(4, 5, 2.6), openings: [{ ...o, window: true }] })).toBe(0);
+  });
+});
+
+describe("hőmérséklet", () => {
+  it("átváltás és hangsebesség", () => {
+    expect(speedOfSound(20)).toBeCloseTo(343.2, 1);
+    expect(fromCelsius(20, "F")).toBeCloseTo(68, 9);
+    expect(toCelsius(293.15, "K")).toBeCloseTo(20, 9);
+    for (const u of ["C", "F", "K"] as const) expect(toCelsius(fromCelsius(23.4, u), u)).toBeCloseTo(23.4, 9);
+  });
+  it("melegben a rezonancia a hang sebességével arányosan feljebb kerül", async () => {
+    // 5 m hosszú szoba első rezonanciája: c / 10
+    const layout = { shape: rectangleShape(3, 5, 2.4), left: { x: 1.4, y: 0.4, z: 1 }, right: { x: 1.6, y: 0.4, z: 1 }, listener: { x: 1.5, y: 4.6, z: 1 } };
+    const f = Float64Array.from({ length: 101 }, (_, i) => 30 + i * 0.1);
+    for (const c of [5, 35]) {
+      const r = await solveAt(layout, f, c, { t60: 2, step: 0.2 });
+      let best = 0;
+      for (let i = 1; i < f.length; i++) if (db(r.left, i) > db(r.left, best)) best = i;
+      expect(Math.abs(f[best]! / (speedOfSound(c) / 10) - 1)).toBeLessThan(0.006);
     }
   }, 60000);
 });

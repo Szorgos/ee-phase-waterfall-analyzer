@@ -11,7 +11,7 @@ import { DECAY_BANDS, estimateDecay, FURNITURE, furnitureAbsorption, MATERIAL_AL
 import { insidePlan, rectangleShape, shapeArea, validateShape, wallAngle, type RoomShape } from "@/dsp/roomShape";
 import { useAppStore } from "@/store/appStore";
 import { RoomPlanView } from "@/views/measure/RoomPlanView";
-import { fromRectangle, keepInside, readShapeRoom, ROOM_SHAPE_STORAGE_KEY, shapeKind, useRoomShapeStore } from "@/views/measure/roomShapeStore";
+import { fromRectangle, keepInside, readShapeRoom, ROOM_SHAPE_STORAGE_KEY, roomText, shapeKind, useRoomShapeStore } from "@/views/measure/roomShapeStore";
 import { click, loadI18nAndRo, q } from "./measureHarness";
 
 const freqs = Float64Array.from({ length: 60 }, (_, i) => 20 * 15 ** (i / 59));
@@ -146,6 +146,55 @@ describe("a szoba alakja a tárban", () => {
   });
 });
 
+describe("átjárók, fali elemek, mentés fájlba", () => {
+  it("az átjáró a fal rövidülésekor beljebb húzódik, íves falról lekerül", () => {
+    S().addOpening(1, false);
+    S().updateOpening(0, { start: 5, width: 0.9 });
+    expect(S().shape.openings).toEqual([{ wall: 1, start: 5, width: 0.9, height: 2, sill: 0, window: false }]);
+    S().setWallLength(1, 4);
+    expect(S().shape.openings![0]!.start).toBeCloseTo(3.1, 6);
+    expect(validateShape(S().shape)).toEqual([]);
+    S().setArc(1, {});
+    expect(S().shape.openings).toBeUndefined();
+  });
+  it("új saroknál az átjáró a saját falrészén marad, a helye a szobában nem változik", () => {
+    S().addOpening(1, false);
+    S().updateOpening(0, { start: 4.2, width: 1 });
+    S().splitWall(1);
+    expect(S().shape.openings![0]).toMatchObject({ wall: 2, width: 1 });
+    expect(S().shape.openings![0]!.start).toBeCloseTo(1.2, 6);
+  });
+  it("a fali panel a legközelebbi falra kerül, befelé fordul, és a szobával együtt mozog", () => {
+    S().addFurniture("panel");
+    S().updateFurniture(0, { x: 4.6, y: 2 });
+    const f = S().furniture[0]!;
+    expect(f.x).toBeCloseTo(5 - 0.03 - 0.005, 3);
+    expect(f.turn).toBeCloseTo(90, 1);
+    S().setWallLength(0, 4);
+    expect(S().furniture[0]!.x).toBeCloseTo(3.965, 3);
+  });
+  it("a fájlba mentett szoba változatlanul betölthető; idegen fájl nem ront el semmit", () => {
+    S().usePreset("l");
+    S().addOpening(1, true);
+    S().addFurniture("cornerSofa");
+    S().updateFurniture(0, { width: 2.2, depth: 1.8, color: "orange" });
+    S().setColor("floor", "red");
+    const text = roomText(S());
+    const { shape, furniture, colors } = S();
+    S().usePreset("rect");
+    S().removeFurniture(0);
+    expect(S().load("{}")).toBe(false);
+    expect(S().load("nem json")).toBe(false);
+    expect(S().furniture).toEqual([]);
+    expect(S().load(text)).toBe(true);
+    expect({ shape: S().shape, furniture: S().furniture, colors: S().colors }).toEqual({ shape, furniture, colors });
+  });
+  it("a sarokkanapé elnyelése csak a két szára után jár", () => {
+    const a = furnitureAbsorption({ kind: "cornerSofa", x: 0, y: 0, turn: 0, width: 2.4, depth: 1.9 });
+    expect(a[3]! / FURNITURE.cornerSofa.absorb[3]).toBeCloseTo(2.4 * 0.9 + 0.9 * 1, 6);
+  });
+});
+
 describe("a lecsengés becslése", () => {
   const surfaces = { wall: "plaster", floor: "laminate", ceiling: "plaster" } as const;
   it("a téglalap térfogata és felülete a kézi számítással egyezik", () => {
@@ -242,6 +291,46 @@ describe("a nézet", () => {
     expect(S().shape.arcs![0]!.out).toBe(false);
     click(q("shape-arc"));
     expect(S().shape.arcs).toEqual([]);
+  });
+  it("elnyelés nézet: számol, helyeket mutat, és a próbapanel hatása a lecsengésen látszik", async () => {
+    useRoomShapeStore.setState({ active: true, stage: "heat" });
+    render();
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 600 && !ok(); i++) await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
+      expect(ok()).toBe(true);
+    };
+    // Előbb megkérdezi a hőmérsékletet; Fahrenheitben is megadható
+    expect(q("shape-start")).not.toBeNull();
+    expect(q("shape-spot-row-0")).toBeNull();
+    click(q("shape-temperature-F"));
+    expect((q("shape-temperature-value") as HTMLInputElement).value).toBe("69.8");
+    click(q("shape-start"));
+    expect(S().celsius).toBeCloseTo(21, 6);
+    expect(S().unit).toBe("F");
+    await until(() => q("shape-spot-row-0") !== null);
+    expect(q("shape-heat-state")!.textContent).toContain("processzor");
+    expect(q("shape-decay")!.getAttribute("data-source")).toBe("rays");
+    expect(q("shape-room")!.textContent).not.toMatch(/shape\.|roomplan\./);
+    click(q("shape-own-try"));
+    await until(() => q("shape-tried-clear") !== null && q("shape-decay")!.querySelectorAll('i[data-kind="full"]').length > 0);
+    click(q("shape-tried-clear"));
+    expect(q("shape-tried-clear")).toBeNull();
+  }, 120000);
+  it("átjáró hozzáadása és elvétele, színek, bútorméret a felületről", () => {
+    useRoomShapeStore.setState({ active: true });
+    render();
+    click(q("shape-add-door"));
+    expect(S().shape.openings).toHaveLength(1);
+    expect(q("shape-opening-0")).not.toBeNull();
+    click(q("shape-opening-0-remove"));
+    expect(S().shape.openings).toBeUndefined();
+    click(q("shape-color-floor-red"));
+    expect(S().colors.floor).toBe("red");
+    pick("shape-add-furniture", "panel");
+    expect(q("shape-thing-z")).not.toBeNull();
+    expect(q("shape-thing-turn")).toBeNull();
+    click(q("shape-thing-color-white"));
+    expect(S().furniture[0]!.color).toBe("white");
   });
   it("bútor hozzáadása, forgatása, elvétele; falanyag választása", () => {
     useRoomShapeStore.setState({ active: true });

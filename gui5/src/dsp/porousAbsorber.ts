@@ -106,6 +106,14 @@ export function reflectionChangeDb(layer: AbsorberLayer, center: number, cosAngl
   return 10 * Math.log10(Math.max(0.01, 1 - octaveAbsorption(layer, center, cosAngle)));
 }
 
+/** Az elnyelés minden irányból egyszerre érkező hangra (Paris-féle átlag: ∫ α(θ)·sin 2θ dθ), oktávsávban. */
+export function diffuseAbsorption(layer: AbsorberLayer, center: number): number {
+  const N = 12;
+  let sum = 0;
+  for (let i = 0; i < N; i++) sum += octaveAbsorption(layer, center, Math.sqrt((i + 0.5) / N));
+  return sum / N;
+}
+
 /** Ekkora elnyeléstől mondjuk, hogy a panel jól hathat. */
 export const GOOD_ABSORPTION = 0.8;
 

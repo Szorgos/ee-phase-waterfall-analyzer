@@ -8,9 +8,12 @@ import {
   FLOOR_MATERIALS,
   FURNITURE,
   FURNITURE_KINDS,
+  furnitureSize,
+  ROOM_COLOR_KEYS,
   WALL_MATERIALS,
   type FurnitureKind,
   type PlacedFurniture,
+  type RoomColor,
   type RoomMaterial,
 } from "@/dsp/roomFurnish";
 import { ROOM_LIMITS, type RoomPlace, type RoomPoint } from "@/dsp/roomModes";
@@ -28,18 +31,20 @@ import {
   type RoomCorner,
   type RoomShape,
   type WallArc,
+  type WallOpening,
 } from "@/dsp/roomShape";
+import { CELSIUS_RANGE, TEMPERATURE_UNITS, type TemperatureUnit } from "@/dsp/roomTemperature";
 import { planLayout, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
 
 export const ROOM_SHAPE_STORAGE_KEY = "aqulify_room_shape";
-export const MAX_FURNITURE = 24;
+export const MAX_FURNITURE = 40;
 /** A húzás rácsa, és ekkora eltérésen belül igazodik a sarok a szomszédai vonalára (m). */
 export const SHAPE_SNAP = 0.05;
 const ALIGN_SNAP = 0.12;
 /** Az új ferde mennyezet kezdőértékei (m). */
 const NEW_SLOPE = { low: 1.3, width: 1.5 };
 
-export type ShapeStage = "plan" | "3d";
+export type ShapeStage = "plan" | "3d" | "heat";
 
 export interface ShapeRoom {
   shape: RoomShape;
@@ -51,7 +56,19 @@ export interface ShapeRoom {
   ceiling: RoomMaterial;
   furniture: PlacedFurniture[];
   channel: RoomPlanChannel;
+  colors: RoomColors;
+  /** A szoba hőmérséklete (°C); `null`: még nem adta meg. */
+  celsius: number | null;
+  unit: TemperatureUnit;
 }
+
+/** A felületek és a hangfalak színe; `null`: alapszín. */
+export interface RoomColors {
+  floor: RoomColor | null;
+  wall: RoomColor | null;
+  speaker: RoomColor | null;
+}
+const NO_COLORS: RoomColors = { floor: null, wall: null, speaker: null };
 
 const snap = (v: number) => Math.round(v / SHAPE_SNAP) * SHAPE_SNAP;
 const cm = (v: number) => Math.round(v * 100) / 100;
@@ -94,6 +111,49 @@ export function keepInside(shape: RoomShape, p: RoomPoint, margin = 0.05): RoomP
   return { x: cm(x), y: cm(y), z: cm(Math.min(Math.max(p.z, 0), top)) };
 }
 
+/** A falra szerelt bútor a legközelebbi falhoz áll, befelé fordulva. */
+export function toWall(shape: RoomShape, f: PlacedFurniture): PlacedFurniture {
+  const line = planOutline(shape);
+  let best = Infinity;
+  let out = f;
+  for (let i = 0; i < line.length; i++) {
+    const a = line[i]!;
+    const b = line[(i + 1) % line.length]!;
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const ux = (b.x - a.x) / len;
+    const uy = (b.y - a.y) / len;
+    const t = Math.max(0, Math.min(len, (f.x - a.x) * ux + (f.y - a.y) * uy));
+    const qx = a.x + ux * t;
+    const qy = a.y + uy * t;
+    const d = Math.hypot(f.x - qx, f.y - qy);
+    if (d >= best - 1e-9) continue;
+    const s = insidePlan(line, (a.x + b.x) / 2 - uy * 0.01, (a.y + b.y) / 2 + ux * 0.01) ? 1 : -1;
+    const [nx, ny] = [-uy * s, ux * s];
+    const off = furnitureSize(f)[1] / 2 + 0.005;
+    best = d;
+    out = { ...f, x: Math.round((qx + nx * off) * 1000) / 1000, y: Math.round((qy + ny * off) * 1000) / 1000, turn: (Math.round((Math.atan2(-nx, ny) * 1800) / Math.PI) / 10 + 360) % 360 };
+  }
+  return out;
+}
+
+/** A nyílás a falhoz igazítva; `null`, ha már nem fér el. */
+export function fitOpening(shape: RoomShape, o: WallOpening): WallOpening | null {
+  const c = shape.corners;
+  const a = c[o.wall];
+  const b = c[(o.wall + 1) % c.length];
+  const M = SHAPE_LIMITS.opening.min;
+  if (!a || !b || shape.arcs?.some((s) => s.wall === o.wall)) return null;
+  const len = Math.floor(Math.hypot(b.x - a.x, b.y - a.y) * 100) / 100;
+  const width = cm(Math.min(Math.max(o.width, M), len));
+  const height = cm(Math.min(Math.max(o.height, M), shape.height));
+  if (len < M) return null;
+  return { ...o, width, height, start: cm(Math.min(Math.max(o.start, 0), len - width)), sill: cm(Math.min(Math.max(o.sill, 0), shape.height - height)) };
+}
+function fitAll({ openings = [], ...shape }: RoomShape): RoomShape {
+  const fit = openings.map((o) => fitOpening(shape, o)).filter((o): o is WallOpening => o !== null);
+  return fit.length > 0 ? { ...shape, openings: fit } : shape;
+}
+
 /** A sarok helye húzáskor: 5 cm-es rács, és derékszögre igazodás a két szomszédjához. */
 export function snapCorner(corners: readonly RoomCorner[], index: number, to: RoomCorner): RoomCorner {
   const n = corners.length;
@@ -118,6 +178,9 @@ export function fromRectangle(): ShapeRoom {
     ceiling: "plaster",
     furniture: [],
     channel: plan.channel,
+    colors: NO_COLORS,
+    celsius: null,
+    unit: "C",
   };
 }
 
@@ -153,9 +216,9 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /** A tárolt rajz; hibás alaknál `null`, hibás bútor és anyag kimarad. */
-export function readShapeRoom(): ShapeRoom | null {
+export function readShapeRoom(text: string | null = null): ShapeRoom | null {
   try {
-    const o: unknown = JSON.parse(localStorage.getItem(ROOM_SHAPE_STORAGE_KEY) ?? "null");
+    const o: unknown = JSON.parse(text ?? localStorage.getItem(ROOM_SHAPE_STORAGE_KEY) ?? "null");
     if (!isObj(o) || !isObj(o.shape) || !isObj(o.places)) return null;
     const s = o.shape;
     if (!Array.isArray(s.corners) || !num(s.height)) return null;
@@ -167,7 +230,12 @@ export function readShapeRoom(): ShapeRoom | null {
     const arcs = (Array.isArray(s.arcs) ? (s.arcs as unknown[]) : []).flatMap((v): WallArc[] =>
       isObj(v) && num(v.wall) && num(v.radius) ? [{ wall: v.wall, radius: v.radius, out: v.out !== false }] : []
     );
-    const shape: RoomShape = { corners: corners as RoomCorner[], height: s.height, slopes, ...(arcs.length > 0 ? { arcs } : {}) };
+    const openings = (Array.isArray(s.openings) ? (s.openings as unknown[]) : []).flatMap((v): WallOpening[] =>
+      isObj(v) && num(v.wall) && num(v.start) && num(v.width) && num(v.height) && num(v.sill)
+        ? [{ wall: v.wall, start: v.start, width: v.width, height: v.height, sill: v.sill, window: v.window === true }]
+        : []
+    );
+    const shape: RoomShape = { corners: corners as RoomCorner[], height: s.height, slopes, ...(arcs.length > 0 ? { arcs } : {}), ...(openings.length > 0 ? { openings } : {}) };
     if (validateShape(shape).length > 0) return null;
     const places = {} as Record<RoomPlace, RoomPoint>;
     for (const place of ["left", "right", "listener"] as const) {
@@ -176,12 +244,27 @@ export function readShapeRoom(): ShapeRoom | null {
       places[place] = keepInside(shape, { x: p.x, y: p.y, z: p.z });
     }
     const one = (v: unknown, list: readonly RoomMaterial[], fallback: RoomMaterial) => list.find((m) => m === v) ?? fallback;
+    const color = (v: unknown) => ROOM_COLOR_KEYS.find((k) => k === v) ?? null;
+    const paint = isObj(o.colors) ? o.colors : {};
     const walls = Array.isArray(o.walls) ? (o.walls as unknown[]) : [];
     const furniture = (Array.isArray(o.furniture) ? (o.furniture as unknown[]) : []).flatMap((v): PlacedFurniture[] => {
       if (!isObj(v) || !num(v.x) || !num(v.y)) return [];
       const kind = FURNITURE_KINDS.find((k) => k === v.kind);
       if (!kind) return [];
-      return [{ kind, x: v.x, y: v.y, turn: num(v.turn) ? v.turn : 0, ...(num(v.width) ? { width: v.width } : {}) }];
+      const c = color(v.color);
+      return [
+        {
+          kind,
+          x: v.x,
+          y: v.y,
+          turn: num(v.turn) ? v.turn : 0,
+          ...(num(v.width) ? { width: v.width } : {}),
+          ...(num(v.depth) ? { depth: v.depth } : {}),
+          ...(num(v.height) ? { height: v.height } : {}),
+          ...(num(v.z) ? { z: v.z } : {}),
+          ...(c ? { color: c } : {}),
+        },
+      ];
     });
     return {
       shape,
@@ -192,6 +275,9 @@ export function readShapeRoom(): ShapeRoom | null {
       ceiling: one(o.ceiling, CEILING_MATERIALS, "plaster"),
       furniture: furniture.slice(0, MAX_FURNITURE),
       channel: o.channel === "left" || o.channel === "right" ? o.channel : "both",
+      colors: { floor: color(paint.floor), wall: color(paint.wall), speaker: color(paint.speaker) },
+      celsius: num(o.celsius) && o.celsius >= CELSIUS_RANGE[0] && o.celsius <= CELSIUS_RANGE[1] ? o.celsius : null,
+      unit: TEMPERATURE_UNITS.find((k) => k === o.unit) ?? "C",
     };
   } catch {
     return null;
@@ -232,18 +318,31 @@ interface ShapeState extends ShapeRoom {
   updateFurniture: (index: number, patch: Partial<Omit<PlacedFurniture, "kind">>) => void;
   removeFurniture: (index: number) => void;
   setChannel: (channel: RoomPlanChannel) => void;
+  setTemperature: (celsius: number, unit?: TemperatureUnit) => void;
+  setColor: (which: keyof RoomColors, color: RoomColor | null) => void;
+  addOpening: (wall: number, window: boolean) => void;
+  updateOpening: (index: number, patch: Partial<Omit<WallOpening, "wall" | "window">>) => void;
+  removeOpening: (index: number) => void;
+  /** Egy elmentett szoba betöltése; hamis, ha a tartalma nem érvényes. */
+  load: (text: string) => boolean;
+}
+
+/** A mentett szoba szövege (fájlba). */
+export function roomText(r: ShapeRoom): string {
+  const { shape, places, walls, wall, floor, ceiling, furniture, channel, colors, celsius, unit } = r;
+  return JSON.stringify({ aqulifyRoom: 1, shape, places, walls, wall, floor, ceiling, furniture, channel, colors, celsius, unit }, null, 1);
 }
 
 const ACTIVE_KEY = "aqulify_room_shape_active";
 
 export const useRoomShapeStore = create<ShapeState>((set, get) => {
   const save = () => {
-    const { shape, places, walls, wall, floor, ceiling, furniture, channel, dragging, active } = get();
+    const { shape, places, walls, wall, floor, ceiling, furniture, channel, colors, celsius, unit, dragging, active } = get();
     if (dragging) return;
     try {
       localStorage.setItem(ACTIVE_KEY, active ? "1" : "0");
       if (active || localStorage.getItem(ROOM_SHAPE_STORAGE_KEY) !== null) {
-        localStorage.setItem(ROOM_SHAPE_STORAGE_KEY, JSON.stringify({ shape, places, walls, wall, floor, ceiling, furniture, channel }));
+        localStorage.setItem(ROOM_SHAPE_STORAGE_KEY, JSON.stringify({ shape, places, walls, wall, floor, ceiling, furniture, channel, colors, celsius, unit }));
       }
     } catch {
       // Figyelmen kívül hagyható (privát ablak, tiltott tár)
@@ -254,12 +353,14 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     save();
   };
   /** Új alak: csak érvényes kerül be; a helyek a szobán belül maradnak. */
-  const reshape = (shape: RoomShape, extra: Partial<ShapeState> = {}): boolean => {
+  const reshape = (raw: RoomShape, extra: Partial<ShapeState> = {}): boolean => {
+    const shape = fitAll(raw);
     if (validateShape(shape).length > 0) return false;
     const { places, furniture } = get();
     const next = {} as Record<RoomPlace, RoomPoint>;
     for (const place of ["left", "right", "listener"] as const) next[place] = keepInside(shape, places[place]);
     const kept = furniture.map((f) => {
+      if (FURNITURE[f.kind].wall !== undefined) return toWall(shape, f);
       const p = keepInside(shape, { x: f.x, y: f.y, z: 0 });
       return p.x === f.x && p.y === f.y ? f : { ...f, x: p.x, y: p.y };
     });
@@ -324,6 +425,10 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
       const pts = wallPoints(shape, wall);
       const on = pts.length > 2 ? pts[Math.round(t * (pts.length - 1))]! : { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
       const mid = { x: cm(on.x), y: cm(on.y) };
+      const cut = Math.hypot(mid.x - a.x, mid.y - a.y);
+      const openings = (shape.openings ?? []).map((o) =>
+        o.wall < wall || (o.wall === wall && o.start + o.width / 2 <= cut) ? o : { ...o, wall: o.wall + 1, start: o.wall === wall ? o.start - cut : o.start }
+      );
       const arcs = (shape.arcs ?? []).flatMap((s) =>
         s.wall < wall ? [s] : s.wall > wall ? [{ ...s, wall: s.wall + 1 }] : [s, { ...s, wall: wall + 1 }]
       );
@@ -331,7 +436,7 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
         s.wall < wall ? [s] : s.wall > wall ? [{ ...s, wall: s.wall + 1 }] : [s, { ...s, wall: wall + 1 }]
       );
       reshape(
-        { ...shape, corners: [...c.slice(0, wall + 1), mid, ...c.slice(wall + 1)], slopes, arcs },
+        { ...shape, corners: [...c.slice(0, wall + 1), mid, ...c.slice(wall + 1)], slopes, arcs, openings },
         { walls: [...walls.slice(0, wall + 1), walls[wall] ?? null, ...walls.slice(wall + 1)], selectedWall: wall }
       );
     },
@@ -347,6 +452,7 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
           ...shape,
           corners: shape.corners.filter((_, i) => i !== index),
           slopes,
+          openings: (shape.openings ?? []).filter((o) => o.wall !== gone).map((o) => (o.wall > gone ? { ...o, wall: o.wall - 1 } : o)),
           arcs: (shape.arcs ?? []).filter((s) => s.wall !== gone).map((s) => (s.wall > gone ? { ...s, wall: s.wall - 1 } : s)),
         },
         { walls: walls.filter((_, i) => i !== gone), selectedWall: Math.max(0, Math.min(n - 2, index - 1)) }
@@ -426,8 +532,8 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
       if (furniture.length >= MAX_FURNITURE) return;
       const b = shapeBounds(shape.corners);
       const p = keepInside(shape, { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, z: 0 }, 0.3);
-      const width = FURNITURE[kind].width ? { width: FURNITURE[kind].size[0] } : {};
-      update({ furniture: [...furniture, { kind, x: p.x, y: p.y, turn: 0, ...width }], selectedFurniture: furniture.length });
+      const f: PlacedFurniture = { kind, x: p.x, y: p.y, turn: 0 };
+      update({ furniture: [...furniture, FURNITURE[kind].wall === undefined ? f : toWall(shape, f)], selectedFurniture: furniture.length });
     },
     updateFurniture: (index, patch) => {
       const { shape, furniture } = get();
@@ -435,6 +541,7 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
         furniture: furniture.map((f, i) => {
           if (i !== index) return f;
           const next = { ...f, ...patch };
+          if (FURNITURE[f.kind].wall !== undefined) return toWall(shape, next);
           const p = keepInside(shape, { x: next.x, y: next.y, z: 0 });
           return { ...next, x: p.x, y: p.y, turn: ((Math.round(next.turn / 15) * 15) % 360 + 360) % 360 };
         }),
@@ -442,5 +549,29 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     },
     removeFurniture: (index) => update({ furniture: get().furniture.filter((_, i) => i !== index), selectedFurniture: null }),
     setChannel: (channel) => update({ channel }),
+    setTemperature: (celsius, unit) => update({ celsius: Math.min(CELSIUS_RANGE[1], Math.max(CELSIUS_RANGE[0], Math.round(celsius * 100) / 100)), ...(unit ? { unit } : {}) }),
+    setColor: (which, color) => update({ colors: { ...get().colors, [which]: color } }),
+    addOpening: (wall, window) => {
+      const { shape } = get();
+      const c = shape.corners;
+      const len = Math.hypot(c[(wall + 1) % c.length]!.x - c[wall]!.x, c[(wall + 1) % c.length]!.y - c[wall]!.y);
+      const width = window ? 1.4 : 0.9;
+      const o = { wall, start: (len - width) / 2, width, height: window ? 1.3 : 2, sill: window ? 0.9 : 0, window };
+      if ((shape.openings?.length ?? 0) < SHAPE_LIMITS.opening.count) reshape({ ...shape, openings: [...(shape.openings ?? []), o] });
+    },
+    updateOpening: (index, patch) => {
+      const { shape } = get();
+      reshape({ ...shape, openings: (shape.openings ?? []).map((o, i) => (i === index ? { ...o, ...patch } : o)) });
+    },
+    removeOpening: (index) => {
+      const { shape } = get();
+      reshape({ ...shape, openings: (shape.openings ?? []).filter((_, i) => i !== index) });
+    },
+    load: (text) => {
+      const room = readShapeRoom(text);
+      if (!room) return false;
+      update({ ...room, active: true, dragging: false, selectedWall: 0, selectedFurniture: null });
+      return true;
+    },
   };
 });

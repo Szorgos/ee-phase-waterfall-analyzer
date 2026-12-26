@@ -787,7 +787,7 @@ button.aq-meas-step-btn:focus-visible {
   align-items: start;
 }
 .aq-shape-room h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
-.aq-shape-side { display: flex; flex-direction: column; gap: 12px; grid-row: span 2; }
+.aq-shape-side, .aq-shape-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .aq-shape-stage { display: flex; flex-direction: column; }
 .aq-shape-decay { grid-column: 1 / -1; }
 .aq-shape-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
@@ -805,6 +805,14 @@ button.aq-meas-step-btn:focus-visible {
 .aq-shape-add-thing { width: auto; border-style: dashed; border-radius: 999px; font-size: 12px; }
 .aq-shape-thing-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .aq-shape-thing-edit .aq-shape-row { flex: 1 0 100%; margin-top: 0; }
+.aq-shape-thing-edit .aq-shape-field { flex: 1 0 100%; margin-top: 0; }
+.aq-shape-swatches { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+.aq-shape-swatches button { width: 20px; height: 20px; padding: 0; border-radius: 6px; border: 1px solid var(--border-strong); }
+.aq-shape-swatches button[data-plain] { background: linear-gradient(135deg, var(--surface-3) 46%, var(--border-strong) 46% 54%, var(--surface-3) 54%); }
+.aq-shape-swatches button[aria-pressed="true"] { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.aq-shape-open { margin: 10px 0 0; padding: 4px 10px 10px; border: 1px solid var(--border); border-radius: var(--r-ctl); }
+.aq-shape-open legend { padding: 0 6px; font-weight: 600; color: var(--ink); }
+.aq-shape-open .aq-btn { margin-top: 8px; }
 .aq-shape-legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-muted); }
 .aq-shape-legend [data-kind]::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 5px; background: var(--border-strong); }
 .aq-shape-legend [data-kind="full"]::before, .aq-shape-bar i[data-kind="full"] { background: var(--accent-text); }
@@ -846,7 +854,19 @@ button.aq-meas-step-btn:focus-visible {
 .aq-shape-thing rect { fill: var(--surface-3); stroke: var(--border-strong); stroke-width: 1.5; }
 .aq-shape-thing rect[data-kind="rug"] { fill: color-mix(in oklab, var(--surface-3) 60%, transparent); stroke-dasharray: 5 4; }
 .aq-shape-thing[data-on] rect, .aq-shape-thing:focus-visible rect { stroke: var(--accent-text); stroke-width: 2.5; }
+.aq-shape-opening { stroke: var(--surface-0); stroke-width: 6; }
+.aq-shape-opening[data-window] { stroke: color-mix(in oklab, #7fb6dc 80%, var(--surface-0)); }
+.aq-shape-spot { position: absolute; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 999px; border: 2px solid #fff; background: var(--surface-0); color: var(--ink); font-weight: 700; font-size: 13px; line-height: 1; padding: 0; }
+.aq-shape-spot[aria-pressed="true"] { background: #fff; color: #1a1512; }
+.aq-shape-spot-row { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 10px; width: 100%; text-align: left; margin-top: 6px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r-ctl); background: var(--surface-2); color: var(--ink); }
+.aq-shape-spot-row[aria-pressed="true"] { border-color: var(--accent-text); background: var(--accent-soft); }
+.aq-shape-spot-row small, .aq-shape-advice small { display: block; color: var(--ink-muted); font-size: 12px; }
+.aq-shape-spot-row em, .aq-shape-advice em { font: 13px var(--font-mono); font-style: normal; color: var(--accent-text); }
+button.aq-shape-advice { width: 100%; text-align: left; color: var(--ink); background: none; border: 1px solid transparent; border-radius: var(--r-ctl); padding: 3px 6px; }
+button.aq-shape-advice:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.aq-shape-advice { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(50px, 1fr) 58px; align-items: center; gap: 10px; margin-top: 8px; }
+.aq-shape-advice i { height: 8px; border-radius: 4px; background: var(--accent-text); }
+.aq-shape-advice em { text-align: right; }
 @media (max-width: 1100px) {
   .aq-shape-room { grid-template-columns: minmax(0, 1fr); }
-  .aq-shape-side { grid-row: auto; }
 }

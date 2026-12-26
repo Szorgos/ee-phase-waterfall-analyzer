@@ -28,9 +28,20 @@ export interface WallArc {
   out: boolean;
 }
 
+/** Átjáró vagy ablak egy egyenes falon; `start`: távolság a fal első sarkától, `sill`: az alja a padlótól (m). */
+export interface WallOpening {
+  wall: number;
+  start: number;
+  width: number;
+  height: number;
+  sill: number;
+  window: boolean;
+}
+
 export interface RoomShape {
   corners: readonly RoomCorner[];
   arcs?: readonly WallArc[];
+  openings?: readonly WallOpening[];
   height: number;
   slopes: readonly CeilingSlope[];
 }
@@ -43,6 +54,7 @@ export const SHAPE_LIMITS = {
   area: 2,
   slopeWidth: { min: 0.1, max: 8 },
   radius: { min: 0.1, max: 100 },
+  opening: { min: 0.3, count: 12 },
 } as const;
 
 export type ShapeIssue =
@@ -54,6 +66,7 @@ export type ShapeIssue =
   | { code: "height"; min: number; max: number }
   | { code: "slope"; wall: number }
   | { code: "arc"; wall: number }
+  | { code: "opening"; index: number }
   | { code: "place"; place: RoomPlace }
   | { code: "tooClose"; place: "left" | "right"; min: number };
 
@@ -190,6 +203,23 @@ export function validateShape(shape: RoomShape): ShapeIssue[] {
     }
   }
   if (issues.length === 0 && shapeArea(shape) < L.area) issues.push({ code: "area", min: L.area });
+  (shape.openings ?? []).forEach((o, index) => {
+    const a = c[o.wall];
+    const b = c[(o.wall + 1) % n];
+    const len = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+    const ok =
+      index < L.opening.count &&
+      len > 0 &&
+      !arcs.some((s) => s.wall === o.wall) &&
+      [o.start, o.width, o.height, o.sill].every(Number.isFinite) &&
+      o.width >= L.opening.min - 1e-9 &&
+      o.height >= L.opening.min - 1e-9 &&
+      o.start >= -1e-9 &&
+      o.start + o.width <= len + 1e-6 &&
+      o.sill >= 0 &&
+      o.sill + o.height <= shape.height + 1e-6;
+    if (!ok) issues.push({ code: "opening", index });
+  });
   const seen = new Set<number>();
   for (const s of shape.slopes) {
     const ok =

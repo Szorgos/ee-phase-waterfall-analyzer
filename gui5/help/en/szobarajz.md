@@ -5,8 +5,8 @@ lang: en
 group: meres
 order: 7.5
 platforms: [linux, pi, windows, macos]
-keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry, panel, absorber, reflection, 3d, attic, sloped ceiling, l-shaped room, furniture]
-phrases: [where should I put my speakers, speaker placed in a corner, open passage in the wall, attic room, l-shaped room, where should I sit in the room, room dimensions]
+keywords: [room plan, floor plan, speaker position, corner, opening, passage, symmetry, panel, absorber, reflection, 3d, attic, sloped ceiling, l-shaped room, furniture, absorption, stone wool, passage, window]
+phrases: [where should I put my speakers, speaker placed in a corner, open passage in the wall, attic room, l-shaped room, where to put an absorber panel, how thick should a panel be, where should I sit in the room, room dimensions]
 related: [elso-szobameres, eredmeny-oldal, gorbek-olvasasa, lecsenges-ajanlas]
 checked: 2b20168
 ---
@@ -37,11 +37,29 @@ If your room is not a rectangle, choose [Any shape · 3D](ui:shape.modeShape) at
 - **Sloped ceiling.** Select a wall and tick [Sloped ceiling above this wall](ui:shape.slope). You can set how high the low
   side is and how wide the slope is. Any wall can have a slope, and so can several walls.
 - **3D.** Drag to rotate the room, scroll to zoom. You can grab and move the speakers, the listener and the furniture.
-- **Furniture and materials.** The program estimates how long the room rings when empty and when furnished. At the lowest notes
-  furniture helps little, so the bass curve still assumes an empty room.
+- **Passages and windows.** Select a straight wall and add a [Passage](ui:shape.addDoor) or a [Window](ui:shape.window). Sound
+  leaves through a passage; the program does not know the room behind it.
+- **Furniture and materials.** You can set the size and colour of the furniture and the material of the surfaces. At the lowest
+  notes furniture helps little, so the bass curve still assumes an empty room.
+- **Saving.** Keep the finished room with [Save to file](ui:shape.save) and open it again at any time.
 
-The graphics card does the calculation if it can; if not, the processor does it more slowly. For now, openings, neighbouring
-rooms and panel positions are only available in the [Rectangular room](ui:shape.modeRect) mode.
+The graphics card does the calculation if it can; if not, the processor does it more slowly.
+
+## Where could absorption help?
+Next to 3D, choose the [Absorption](ui:shape.viewHeat) view. The program sends out millions of sound rays and calculates which
+part of the walls, ceiling or floor sends the most early reflected sound to you. This can take up to half a minute.
+
+The first time it asks how warm the room is: sound travels faster in warm air. You can enter it in °C, °F or kelvin.
+
+1. **Look at the spots.** A redder spot sends more sound to where you sit. The numbered list sorts the places by strength.
+2. **Choose a number,** and below it you see how much each material may weaken the sound coming from there.
+3. **Click a material,** and the program puts it up as a trial: it recalculates the spots and how long the room rings.
+4. **Build your own panel** under [Your own panel](ui:shape.own): material, thickness, air gap and density. A thicker panel and a
+   larger air gap may reach lower notes too.
+
+The program calculates the places and the effect; what goes where in the end is your decision. Below about 250 Hz sound no
+longer travels like a ray; there the bass curve and a room measurement are your guide. The material values come from tables or
+estimates, so the panel you buy may differ.
 
 ## Speakers in the corners
 The [Speakers into the corners](ui:roomplan.corners) button puts both speakers near the front corners. A corner usually makes
@@ -96,7 +114,7 @@ openings. If the two contradict each other, trust the measurement.
   it.
 - **It does not find a place for you.** It only calculates what you put down.
 - **It covers only the bass,** between 20 and 300 Hz. It says nothing about the tone or the stereo image.
-- **The bass curve does not know the furniture** or the sound of your own speakers.
+- **The bass curve does not know the furniture** or the sound of your own speakers. The absorption view knows the furniture, but not the direction of the speakers.
 
 ## Common mistakes
 - **You take the curve as exact.** It shows the direction, not the dB values. Check your decision with a measurement.

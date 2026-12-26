@@ -12,7 +12,8 @@
  * - Csak a megadott helyekkel számol. Helyet nem keres és nem javasol.
  */
 import { BASS_F_MAX, DEFAULT_T60, SPEED_OF_SOUND, type RoomPoint, type RoomResponse } from "@/dsp/roomModes";
-import { ceilingOf, insidePlan, planOutline, shapeBounds, type RoomShape } from "@/dsp/roomShape";
+import { ceilingOf, insidePlan, planOutline, shapeBounds, type RoomCorner, type RoomShape } from "@/dsp/roomShape";
+import { speedRatio } from "@/dsp/roomTemperature";
 
 /** Elvágott celláknál ennyi részre osztjuk a cellát laponként a térfogat és a nyitott lapok méréséhez. */
 const SUB = 6;
@@ -33,6 +34,8 @@ export interface WaveGrid {
   coef: Float32Array;
   /** A cella levegőjének térfogata (m³); 0 = fal. */
   volume: Float32Array;
+  /** Cellánként a nyílások miatti veszteség egy lépésben (0 = nincs nyílás). */
+  loss: Float32Array;
   airCells: number;
 }
 
@@ -136,7 +139,50 @@ export function buildWaveGrid(shape: RoomShape, step: number): WaveGrid {
       if (coef[c * 6 + q]! > 0 && !(volume[c + off[q]!]! > 0)) coef[c * 6 + q] = 0;
     }
   }
-  return { nx, ny, nz, dx, dy, dz, x0: b.x0, y0: b.y0, dt, coef, volume, airCells };
+  const grid: WaveGrid = { nx, ny, nz, dx, dy, dz, x0: b.x0, y0: b.y0, dt, coef, volume, loss: new Float32Array(cells), airCells };
+  openWalls(shape, grid, outline);
+  return grid;
+}
+
+/**
+ * Az átjárók: a felületük illesztett impedanciájú (∂p/∂n = −jk·p), a hang kimegy, és nem jön vissza, ugyanúgy, mint a
+ * téglalap szobánál (`roomOpening.ts`). A nyílás apró darabjai ahhoz a cellához tartoznak, amelyik előttük van:
+ * veszteség = c·dt·A / 2V. Az ablak zárt felületnek számít.
+ */
+function openWalls(shape: RoomShape, g: WaveGrid, outline: readonly RoomCorner[]): void {
+  const small = Math.min(g.dx, g.dy, g.dz) / 4;
+  const c = shape.corners;
+  for (const o of shape.openings ?? []) {
+    if (o.window) continue;
+    const a = c[o.wall]!;
+    const b = c[(o.wall + 1) % c.length]!;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const ux = (b.x - a.x) / len;
+    const uy = (b.y - a.y) / len;
+    const mid = o.start + o.width / 2;
+    const s = insidePlan(outline, a.x + ux * mid - uy * 1e-3, a.y + uy * mid + ux * 1e-3) ? 1 : -1;
+    const nu = Math.ceil(o.width / small);
+    const nv = Math.ceil(o.height / small);
+    const area = (o.width * o.height) / (nu * nv);
+    for (let j = 0; j < nv; j++) {
+      const k = Math.min(g.nz - 1, Math.floor((o.sill + ((j + 0.5) * o.height) / nv) / g.dz));
+      for (let i = 0; i < nu; i++) {
+        const u = o.start + ((i + 0.5) * o.width) / nu;
+        // Befelé lépve az első levegős cella
+        for (let q = 0; q < 12; q++) {
+          const x = a.x + ux * u - uy * s * small * (q + 0.5);
+          const y = a.y + uy * u + ux * s * small * (q + 0.5);
+          const ix = Math.floor((x - g.x0) / g.dx);
+          const iy = Math.floor((y - g.y0) / g.dy);
+          if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) continue;
+          const cell = (k * g.ny + iy) * g.nx + ix;
+          if (!(g.volume[cell]! > 0)) continue;
+          g.loss[cell]! += (SPEED_OF_SOUND * g.dt * area) / (2 * g.volume[cell]!);
+          break;
+        }
+      }
+    }
+  }
 }
 
 /** Rácsméret (m): `fMax`-on legalább `perWave` cella hullámhosszonként. */
@@ -236,12 +282,15 @@ export function runWaveCpu(run: WaveRun, source: readonly CellWeight[], probes: 
   const mic = probes.map((p) => p.map((w) => ({ q: index[w.cell]!, weight: w.weight })));
   const out = probes.map(() => new Float32Array(run.steps));
   const { a, b } = damping(run);
+  // Ahol nyílás van, ott a cella saját vesztesége is hozzáadódik
+  const gain = Float32Array.from(list, (c) => 1 / (1 / a + g.loss[c]!));
+  const keep = Float32Array.from(list, (c) => b - g.loss[c]!);
   let now = new Float32Array(n);
   let old = new Float32Array(n);
   for (let s = 0; s < run.steps; s++) {
     for (let q = 0, e = 0; q < n; q++, e += 6) {
       old[q] =
-        a *
+        gain[q]! *
         (self[q]! * now[q]! +
           coef[e]! * now[near[e]!]! +
           coef[e + 1]! * now[near[e + 1]!]! +
@@ -249,10 +298,10 @@ export function runWaveCpu(run: WaveRun, source: readonly CellWeight[], probes: 
           coef[e + 3]! * now[near[e + 3]!]! +
           coef[e + 4]! * now[near[e + 4]!]! +
           coef[e + 5]! * now[near[e + 5]!]! -
-          b * old[q]!);
+          keep[q]! * old[q]!);
     }
     const x = run.signal[s]!;
-    for (const w of src) old[w.q] = old[w.q]! + a * w.gain * x;
+    for (const w of src) old[w.q] = old[w.q]! + gain[w.q]! * w.gain * x;
     const t = now;
     now = old;
     old = t;
@@ -325,4 +374,14 @@ export async function solveShape(
   const at = (p: RoomPoint) => pointWeights(grid, p);
   const [l, r] = await (opts.backend ?? runWaveCpu)(run, at(layout.listener), [at(layout.left), at(layout.right)]);
   return { freqs, left: transferAt(run, l!, freqs), right: transferAt(run, r!, freqs) };
+}
+
+/**
+ * Ugyanaz más hőmérsékleten. Ha a hang r-szer gyorsabb, a szoba f frekvencián pontosan úgy viselkedik, mint az
+ * alapsebességnél f / r-en, r-szer hosszabb lecsengéssel; ezért elég a frekvenciákat átszámítani.
+ */
+export async function solveAt(layout: ShapeLayout, freqs: Float64Array, celsius: number, opts: { t60?: number; step?: number; backend?: WaveBackend } = {}): Promise<RoomResponse> {
+  const r = speedRatio(celsius);
+  const res = await solveShape(layout, freqs.map((f) => f / r), { ...opts, t60: (opts.t60 ?? DEFAULT_T60) * r });
+  return { ...res, freqs };
 }

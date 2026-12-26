@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bassGrid, toBassCurves, type BassCurves, type RoomPlace, type RoomPoint } from "@/dsp/roomModes";
 import { validatePlaces, validateShape, type RoomShape, type ShapeIssue } from "@/dsp/roomShape";
-import { runWaveCpu, solveShape, type WaveBackend } from "@/dsp/roomWave";
+import { runWaveCpu, solveAt, type WaveBackend } from "@/dsp/roomWave";
 import { createWaveGpu, type WaveGpu } from "@/dsp/roomWaveGpu";
 
 /** A rács cellaméretei (m): húzás közben, kész rajznál, és processzoron. */
@@ -41,13 +41,13 @@ function dropGpu() {
   gpu = undefined;
 }
 
-export function useShapeCurves(shape: RoomShape, places: Record<RoomPlace, RoomPoint>, t60: number, dragging: boolean): ShapeCurves {
+export function useShapeCurves(shape: RoomShape, places: Record<RoomPlace, RoomPoint>, t60: number, dragging: boolean, celsius: number): ShapeCurves {
   const [state, setState] = useState<ShapeCurves>({ curves: null, issues: [], busy: true, by: null, failed: false });
-  const want = useRef({ shape, places, t60, dragging });
+  const want = useRef({ shape, places, t60, dragging, celsius });
   const turn = useRef(0);
   const running = useRef(false);
   const alive = useRef(true);
-  want.current = { shape, places, t60, dragging };
+  want.current = { shape, places, t60, dragging, celsius };
 
   useEffect(() => {
     alive.current = true;
@@ -79,7 +79,7 @@ export function useShapeCurves(shape: RoomShape, places: Record<RoomPlace, RoomP
             setState((s) => ({ ...s, issues: [], busy: true, failed: false }));
             const card = shareGpu();
             const layout = { shape: w.shape, ...w.places };
-            const solve = (backend: WaveBackend, step: number) => solveShape(layout, bassGrid(), { t60: w.t60, step, backend });
+            const solve = (backend: WaveBackend, step: number) => solveAt(layout, bassGrid(), w.celsius, { t60: w.t60, step, backend });
             let by: "gpu" | "cpu" = "cpu";
             let r;
             try {
@@ -107,7 +107,7 @@ export function useShapeCurves(shape: RoomShape, places: Record<RoomPlace, RoomP
       }
     };
     void start();
-  }, [shape, places, t60, dragging]);
+  }, [shape, places, t60, dragging, celsius]);
 
   return state;
 }

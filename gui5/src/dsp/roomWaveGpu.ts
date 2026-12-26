@@ -45,8 +45,10 @@ void main() {
   int j = q.y % uDim.y;
   if (up.x > 0.0) s += up.x * (f(at(i, j, k - 1)) - c.r);
   if (up.y > 0.0) s += up.y * (f(at(i, j, k + 1)) - c.r);
-  float v = uA * (2.0 * c.r + s - uB * c.g);
-  for (int n = 0; n < 8; n++) if (q == uSrcAt[n]) v += uA * uSrcGain[n] * uSignal;
+  // up.w: a nyílás vesztesége
+  float a = 1.0 / (1.0 / uA + up.w);
+  float v = a * (2.0 * c.r + s - (uB - up.w) * c.g);
+  for (int n = 0; n < 8; n++) if (q == uSrcAt[n]) v += a * uSrcGain[n] * uSignal;
   o = vec4(v, c.r, 0.0, 1.0);
 }`;
 
@@ -133,7 +135,7 @@ export function createWaveGpu(canvas: HTMLCanvasElement | OffscreenCanvas): Wave
       const [x, y] = at(c);
       const o = (y * width + x) * 4;
       side.set(g.coef.subarray(c * 6, c * 6 + 4), o);
-      up.set([g.coef[c * 6 + 4]!, g.coef[c * 6 + 5]!, 1, 0], o);
+      up.set([g.coef[c * 6 + 4]!, g.coef[c * 6 + 5]!, 1, g.loss[c]!], o);
     }
     const textures: WebGLTexture[] = [];
     const buffers: WebGLFramebuffer[] = [];

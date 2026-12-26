@@ -3,7 +3,7 @@
  * is mozgathatók; a kijelölt falon a + új sarkot tesz, a Delete a kijelölt sarkot veszi le.
  */
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { furnitureSize } from "@/dsp/roomFurnish";
+import { FURNITURE, furnitureParts, furnitureSize } from "@/dsp/roomFurnish";
 import { insidePlan, planOutline, SHAPE_LIMITS, shapeBounds, wallPoints } from "@/dsp/roomShape";
 import type { RoomPlace } from "@/dsp/roomModes";
 import { useAppStore } from "@/store/appStore";
@@ -129,7 +129,8 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
       <g clipPath="url(#aq-shape-clip)">{slopes}</g>
 
       {furniture.map((f, i) => {
-        const [w, d] = furnitureSize(f);
+        const [w] = furnitureSize(f);
+        const part = furnitureParts(f)[0]!;
         const name = t(`shape.f.${f.kind}`);
         const move = (p: { x: number; y: number }) => st.updateFurniture(i, p);
         const h = drag(move, f);
@@ -150,9 +151,12 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
               h.onPointerDown(e);
             }}
           >
-            <rect x={(-w / 2) * v.k} y={(-d / 2) * v.k} width={w * v.k} height={d * v.k} rx={f.kind === "rug" ? 3 : 6} data-kind={f.kind} />
-            {!compact && w * v.k > 46 && (
-              <text transform={`rotate(${-f.turn})`} dominantBaseline="central" textAnchor="middle">
+            {furnitureParts(f).map((q, k) => (
+              <rect key={k} x={(q.x - q.w / 2) * v.k} y={(q.y - q.d / 2) * v.k} width={q.w * v.k} height={q.d * v.k} rx={f.kind === "rug" || f.kind === "panel" ? 2 : 6} data-kind={f.kind} />
+            ))}
+            {/* A fali elemek neve csak kijelölve látszik, különben egymásra csúsznának */}
+            {!compact && w * v.k > 46 && (FURNITURE[f.kind].wall === undefined || i === selectedFurniture) && (
+              <text transform={`translate(${part.x * v.k} ${part.y * v.k}) rotate(${-f.turn})`} dominantBaseline="central" textAnchor="middle">
                 {name}
               </text>
             )}
@@ -193,6 +197,21 @@ export function ShapePlanEditor({ t, compact = false }: { t: T; compact?: boolea
               }}
               data-testid={`shape-wall-${i}`}
             />
+            {shape.openings?.map(
+              (o, k) =>
+                o.wall === i && (
+                  <line
+                    key={k}
+                    x1={X(a.x + ((c.x - a.x) / l) * o.start)}
+                    y1={Y(a.y + ((c.y - a.y) / l) * o.start)}
+                    x2={X(a.x + ((c.x - a.x) / l) * (o.start + o.width))}
+                    y2={Y(a.y + ((c.y - a.y) / l) * (o.start + o.width))}
+                    className="aq-shape-opening"
+                    data-window={o.window || undefined}
+                    data-testid={`shape-opening-${k}`}
+                  />
+                )
+            )}
             {(!compact || on) && l * v.k > 34 && (
               <text x={mx + ox * out} y={my + oy * out} dominantBaseline="central" textAnchor={ox * out > 6 ? "start" : ox * out < -6 ? "end" : "middle"}>
                 {arc ? `R ${len(Math.max(arc.radius, l / 2))}` : len(l)}
