@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.5.1",
+      "date": "2026-12-26",
+      "notes": {
+        "hu": [
+          "Hamarabb megtalálod a kedvenc rádiódat: az új Felfedezés oldalon elöl vannak a hazai adók, műfajok szerint is böngészhetsz, és a kereső is megújult. Sok olyan állomás is megszólal, amelyik eddig nem ment.",
+          "Kövesd a dal szövegét: ha a zenédhez van dalszöveg, a zenével együtt görög, teljes képernyőn is. Egy sorra kattintva odateker a szám.",
+          "Az egy fájlba mentett lemezeid (CUE) számonként látszanak a Zenetárban, és szünet nélkül mennek át egymásba.",
+          "Pontosabb szobarajz: centire beírhatod, milyen messze vannak a hangfalak a falaktól. Kimenetváltáskor pedig nem vész el az a hangzás, amit még nem mentettél el."
+        ],
+        "en": [
+          "Find your favourite radio sooner: the new Discover page puts stations from your country first, you can browse by genre, and the search has been renewed. Many stations that did not play before now do.",
+          "Follow the words: if your music has lyrics, they scroll along with the song, in full screen too. Click a line and the track jumps there.",
+          "Albums saved as a single file (CUE) now appear track by track in the Library, and the tracks flow into each other without a gap.",
+          "A more precise room plan: type in, to the centimetre, how far the speakers are from the walls. And when you change the output, the sound you have not saved yet is no longer lost."
+        ],
+        "es": [
+          "Encuentra antes tu radio favorita: la nueva página Descubrir muestra primero las emisoras de tu país, puedes explorar por géneros y la búsqueda se ha renovado. Muchas emisoras que antes no sonaban ahora sí.",
+          "Sigue la letra: si tu música la incluye, avanza con la canción, también a pantalla completa. Haz clic en una línea y la canción salta allí.",
+          "Los álbumes guardados en un solo archivo (CUE) ahora aparecen canción por canción en la biblioteca y se enlazan sin pausas.",
+          "Un plano de sala más preciso: escribe, al centímetro, a qué distancia están los altavoces de las paredes. Y al cambiar de salida ya no se pierde el sonido que aún no habías guardado."
+        ],
+        "fr": [
+          "Trouvez plus vite votre radio préférée : la nouvelle page Découvrir affiche d’abord les stations de votre pays, vous pouvez parcourir les genres, et la recherche a été repensée. De nombreuses stations qui ne fonctionnaient pas jouent maintenant.",
+          "Suivez les paroles : si votre musique en contient, elles défilent avec la chanson, y compris en plein écran. Cliquez sur une ligne et la lecture s’y rend.",
+          "Les albums enregistrés dans un seul fichier (CUE) apparaissent désormais piste par piste dans la bibliothèque et s’enchaînent sans coupure.",
+          "Un plan de pièce plus précis : indiquez au centimètre près la distance entre les enceintes et les murs. Et lorsque vous changez de sortie, le son non enregistré n’est plus perdu."
+        ],
+        "zh": [
+          "更快找到喜欢的电台：全新的“发现”页面优先显示你所在国家的电台，可以按类型浏览，搜索也已更新。许多以前无法播放的电台现在可以收听了。",
+          "跟着歌词走：如果音乐带有歌词，歌词会随歌曲滚动，全屏时也可以。点击某一行，歌曲就会跳到那里。",
+          "保存为单个文件的专辑（CUE）现在会在音乐库中逐曲显示，曲目之间无间隙衔接。",
+          "更精确的房间图：可以精确到厘米地输入音箱与墙壁的距离。切换输出时，尚未保存的声音设置也不会再丢失。"
+        ],
+        "de": [
+          "Finde dein Lieblingsradio schneller: Die neue Seite „Entdecken“ zeigt Sender aus deinem Land zuerst, du kannst nach Genres stöbern, und die Suche wurde erneuert. Viele Sender, die bisher nicht liefen, sind jetzt zu hören.",
+          "Lies den Text mit: Gibt es zu deiner Musik einen Liedtext, läuft er mit dem Lied mit, auch im Vollbild. Ein Klick auf eine Zeile springt dorthin.",
+          "Alben, die als eine einzige Datei gespeichert sind (CUE), erscheinen jetzt Titel für Titel in der Bibliothek und gehen ohne Pause ineinander über.",
+          "Genauerer Raumplan: Gib auf den Zentimeter genau ein, wie weit die Lautsprecher von den Wänden stehen. Und beim Wechsel des Ausgangs geht der noch nicht gespeicherte Klang nicht mehr verloren."
+        ],
+        "it": [
+          "Trova prima la tua radio preferita: la nuova pagina Scopri mostra per prime le emittenti del tuo Paese, puoi sfogliare per genere e la ricerca è stata rinnovata. Molte emittenti che prima non funzionavano ora si sentono.",
+          "Segui il testo: se la tua musica lo contiene, scorre insieme alla canzone, anche a schermo intero. Fai clic su una riga e il brano salta lì.",
+          "Gli album salvati in un unico file (CUE) ora compaiono brano per brano nella libreria e passano dall’uno all’altro senza pause.",
+          "Una pianta della stanza più precisa: scrivi, al centimetro, quanto distano i diffusori dalle pareti. E quando cambi uscita, il suono non ancora salvato non va più perso."
+        ],
+        "nl": [
+          "Vind je favoriete radio sneller: de nieuwe pagina Ontdekken toont zenders uit je eigen land als eerste, je kunt op genre bladeren en het zoeken is vernieuwd. Veel zenders die eerst niet speelden, doen het nu wel.",
+          "Volg de tekst: heeft je muziek een songtekst, dan loopt die mee met het nummer, ook op volledig scherm. Klik op een regel en het nummer springt daarheen.",
+          "Albums die als één bestand zijn opgeslagen (CUE) verschijnen nu nummer voor nummer in de bibliotheek en lopen zonder pauze in elkaar over.",
+          "Een preciezere kamertekening: vul op de centimeter in hoe ver de luidsprekers van de wanden staan. En bij het wisselen van uitgang gaat het nog niet opgeslagen geluid niet meer verloren."
+        ],
+        "pl": [
+          "Szybciej znajdziesz ulubione radio: nowa strona Odkrywaj pokazuje najpierw stacje z twojego kraju, możesz przeglądać gatunki, a wyszukiwarka została odnowiona. Wiele stacji, które wcześniej nie grały, teraz działa.",
+          "Śledź tekst: jeśli twoja muzyka ma tekst utworu, przewija się on razem z piosenką, także na pełnym ekranie. Kliknij wers, a utwór przeskoczy w to miejsce.",
+          "Albumy zapisane w jednym pliku (CUE) widać teraz w bibliotece utwór po utworze, a przejścia między nimi są bez przerwy.",
+          "Dokładniejszy plan pokoju: wpisz co do centymetra, jak daleko od ścian stoją głośniki. A przy zmianie wyjścia nie ginie już brzmienie, którego jeszcze nie zapisano."
+        ],
+        "ru": [
+          "Любимое радио найдётся быстрее: на новой странице «Обзор» сначала идут станции вашей страны, можно искать по жанрам, а поиск обновлён. Многие станции, которые раньше не играли, теперь работают.",
+          "Следите за словами: если у вашей музыки есть текст песни, он прокручивается вместе с ней, в том числе на весь экран. Нажмите на строку, и песня перейдёт туда.",
+          "Альбомы, сохранённые одним файлом (CUE), теперь видны в библиотеке по отдельным трекам, а переходы между ними идут без паузы.",
+          "Более точный план комнаты: укажите с точностью до сантиметра, как далеко колонки стоят от стен. А при смене выхода больше не теряется звук, который вы ещё не сохранили."
+        ],
+        "pt": [
+          "Encontre mais depressa a sua rádio favorita: a nova página Descobrir mostra primeiro as estações do seu país, pode explorar por género e a pesquisa foi renovada. Muitas estações que antes não tocavam agora tocam.",
+          "Siga a letra: se a sua música a tiver, avança com a canção, também em ecrã inteiro. Clique numa linha e a faixa salta para lá.",
+          "Os álbuns guardados num único ficheiro (CUE) aparecem agora faixa a faixa na biblioteca e passam de uma para a outra sem pausa.",
+          "Uma planta da sala mais precisa: indique, ao centímetro, a distância das colunas às paredes. E ao mudar de saída já não se perde o som que ainda não guardou."
+        ],
+        "ro": [
+          "Găsești mai repede radioul preferat: noua pagină Descoperă arată întâi posturile din țara ta, poți răsfoi după gen, iar căutarea a fost refăcută. Multe posturi care nu mergeau înainte se aud acum.",
+          "Urmărește versurile: dacă muzica ta are versuri, ele curg odată cu melodia, și pe tot ecranul. Apasă pe un rând și melodia sare acolo.",
+          "Albumele salvate într-un singur fișier (CUE) apar acum piesă cu piesă în bibliotecă și trec una în alta fără pauză.",
+          "Un plan al camerei mai precis: scrii la centimetru cât de departe sunt boxele de pereți. Iar când schimbi ieșirea, sunetul pe care nu l-ai salvat încă nu se mai pierde."
+        ],
+        "el": [
+          "Βρες πιο γρήγορα το αγαπημένο σου ραδιόφωνο: η νέα σελίδα Ανακαλύψτε δείχνει πρώτα τους σταθμούς της χώρας σου, μπορείς να ψάξεις ανά είδος, και η αναζήτηση ανανεώθηκε. Πολλοί σταθμοί που δεν έπαιζαν πριν, τώρα παίζουν.",
+          "Ακολούθησε τους στίχους: αν η μουσική σου έχει στίχους, κυλούν μαζί με το τραγούδι, και σε πλήρη οθόνη. Κάνε κλικ σε μια γραμμή και το κομμάτι πηγαίνει εκεί.",
+          "Τα άλμπουμ που είναι αποθηκευμένα σε ένα αρχείο (CUE) εμφανίζονται τώρα κομμάτι κομμάτι στη βιβλιοθήκη και περνούν το ένα στο άλλο χωρίς κενό.",
+          "Πιο ακριβές σχέδιο δωματίου: γράψε με ακρίβεια εκατοστού πόσο απέχουν τα ηχεία από τους τοίχους. Και όταν αλλάζεις έξοδο, δεν χάνεται πια ο ήχος που δεν έχεις αποθηκεύσει ακόμη."
+        ],
+        "tr": [
+          "Sevdiğin radyoyu daha çabuk bul: yeni Keşfet sayfası önce ülkendeki istasyonları gösterir, türlere göre gezebilirsin ve arama yenilendi. Eskiden çalmayan birçok istasyon artık çalıyor.",
+          "Sözleri takip et: müziğinde şarkı sözü varsa şarkıyla birlikte akar, tam ekranda da. Bir satıra tıkla, parça oraya atlar.",
+          "Tek dosya olarak kaydedilmiş albümler (CUE) artık kitaplıkta parça parça görünür ve birbirine boşluksuz geçer.",
+          "Daha hassas oda planı: hoparlörlerin duvarlardan uzaklığını santimetresine kadar yaz. Çıkışı değiştirdiğinde de henüz kaydetmediğin ses artık kaybolmaz."
+        ],
+        "fi": [
+          "Löydä lempiradiosi nopeammin: uusi Löydä-sivu näyttää oman maasi asemat ensin, voit selata tyylilajeittain, ja haku on uudistettu. Moni asema, joka ei aiemmin soinut, soi nyt.",
+          "Seuraa sanoja: jos musiikissasi on sanoitus, se vierii kappaleen mukana, myös koko näytöllä. Napsauta riviä, niin kappale siirtyy siihen.",
+          "Yhdeksi tiedostoksi tallennetut albumit (CUE) näkyvät nyt kirjastossa kappale kappaleelta ja jatkuvat toisiinsa ilman taukoa.",
+          "Tarkempi huonepiirros: kirjoita sentilleen, kuinka kaukana kaiuttimet ovat seinistä. Ja kun vaihdat lähtöä, vielä tallentamaton ääni ei enää katoa."
+        ],
+        "da": [
+          "Find din yndlingsradio hurtigere: den nye side Opdag viser stationer fra dit land først, du kan gå på opdagelse efter genre, og søgningen er fornyet. Mange stationer, der ikke spillede før, gør det nu.",
+          "Følg teksten: hvis din musik har en sangtekst, ruller den med sangen, også i fuld skærm. Klik på en linje, og nummeret springer dertil.",
+          "Album gemt som én fil (CUE) vises nu nummer for nummer i biblioteket og går over i hinanden uden pause.",
+          "En mere præcis rumtegning: skriv på centimeteren, hvor langt højttalerne står fra væggene. Og når du skifter udgang, går den lyd, du endnu ikke har gemt, ikke længere tabt."
+        ],
+        "nb": [
+          "Finn favorittradioen raskere: den nye siden Oppdag viser stasjoner fra ditt land først, du kan bla etter sjanger, og søket er fornyet. Mange stasjoner som ikke spilte før, gjør det nå.",
+          "Følg teksten: hvis musikken din har sangtekst, ruller den med sangen, også i fullskjerm. Klikk på en linje, så hopper sporet dit.",
+          "Album lagret som én fil (CUE) vises nå spor for spor i biblioteket og går over i hverandre uten pause.",
+          "En mer nøyaktig romtegning: skriv inn på centimeteren hvor langt høyttalerne står fra veggene. Og når du bytter utgang, går ikke lyden du ennå ikke har lagret, tapt lenger."
+        ],
+        "sv": [
+          "Hitta din favoritradio snabbare: den nya sidan Upptäck visar stationer från ditt land först, du kan bläddra bland genrer och sökningen är förnyad. Många stationer som inte spelade förut gör det nu.",
+          "Följ texten: om din musik har en låttext rullar den med låten, även i helskärm. Klicka på en rad så hoppar låten dit.",
+          "Album som sparats som en enda fil (CUE) visas nu spår för spår i biblioteket och går över i varandra utan paus.",
+          "En noggrannare rumsritning: skriv in på centimetern hur långt högtalarna står från väggarna. Och när du byter utgång försvinner inte längre det ljud du ännu inte har sparat."
+        ],
+        "he": [
+          "מוצאים מהר יותר את הרדיו האהוב: העמוד החדש גילוי מציג קודם תחנות מהמדינה שלכם, אפשר לעיין לפי ז'אנר, והחיפוש חודש. תחנות רבות שלא פעלו קודם מתנגנות עכשיו.",
+          "עוקבים אחר המילים: אם למוזיקה שלכם יש מילות שיר, הן נגללות עם השיר, גם במסך מלא. לחצו על שורה והשיר יקפוץ לשם.",
+          "אלבומים שנשמרו כקובץ אחד (CUE) מופיעים עכשיו בספרייה רצועה אחר רצועה, ועוברים מאחת לשנייה בלי הפסקה.",
+          "שרטוט חדר מדויק יותר: כתבו בדיוק של סנטימטר כמה הרמקולים רחוקים מהקירות. וכשמחליפים יציאה, הצליל שעוד לא שמרתם כבר לא אובד."
+        ],
+        "ja": [
+          "お気に入りのラジオがすぐ見つかります。新しい「見つける」ページでは自分の国の放送局が先に並び、ジャンルでも探せて、検索も新しくなりました。これまで再生できなかった多くの放送局も聴けます。",
+          "歌詞を目で追えます。曲に歌詞があれば、音楽に合わせて流れます。全画面でも表示できます。行をクリックすると、その場所へ移動します。",
+          "1つのファイルに保存されたアルバム（CUE）が、ライブラリで曲ごとに表示され、曲間も途切れずにつながります。",
+          "部屋の図面がより正確になりました。スピーカーと壁の距離をセンチ単位で入力できます。出力を切り替えても、まだ保存していない音の設定は失われません。"
+        ],
+        "ko": [
+          "좋아하는 라디오를 더 빨리 찾으세요. 새로운 ‘둘러보기’ 페이지는 내 나라의 방송국을 먼저 보여 주고, 장르별로 둘러볼 수 있으며, 검색도 새로워졌습니다. 전에는 나오지 않던 많은 방송국도 이제 들을 수 있습니다.",
+          "가사를 따라가세요. 음악에 가사가 있으면 노래와 함께 흐르고, 전체 화면에서도 볼 수 있습니다. 줄을 클릭하면 그 부분으로 이동합니다.",
+          "하나의 파일로 저장된 앨범(CUE)이 이제 라이브러리에 곡별로 나타나고, 곡 사이가 끊김 없이 이어집니다.",
+          "더 정확한 방 도면: 스피커가 벽에서 얼마나 떨어져 있는지 센티미터 단위로 입력할 수 있습니다. 출력을 바꿔도 아직 저장하지 않은 소리 설정이 사라지지 않습니다."
+        ],
+        "cs": [
+          "Oblíbené rádio najdete rychleji: nová stránka Objevovat ukazuje nejdřív stanice z vaší země, můžete procházet podle žánrů a hledání je nové. Mnoho stanic, které dříve nehrály, teď funguje.",
+          "Sledujte text: pokud má vaše hudba text písně, posouvá se se skladbou, i na celé obrazovce. Klikněte na řádek a skladba tam přeskočí.",
+          "Alba uložená v jednom souboru (CUE) se teď v knihovně zobrazují po skladbách a přecházejí jedna do druhé bez mezery.",
+          "Přesnější plán místnosti: na centimetr zadáte, jak daleko jsou reproduktory od stěn. A při změně výstupu se už neztratí zvuk, který jste ještě neuložili."
+        ],
+        "uk": [
+          "Улюблене радіо знайдеться швидше: на новій сторінці «Огляд» спершу йдуть станції вашої країни, можна шукати за жанрами, а пошук оновлено. Багато станцій, які раніше не грали, тепер працюють.",
+          "Стежте за словами: якщо ваша музика має текст пісні, він прокручується разом із нею, зокрема на весь екран. Натисніть на рядок, і пісня перейде туди.",
+          "Альбоми, збережені одним файлом (CUE), тепер видно в бібліотеці за окремими треками, а переходи між ними йдуть без паузи.",
+          "Точніший план кімнати: вкажіть з точністю до сантиметра, як далеко колонки стоять від стін. А під час зміни виходу більше не втрачається звук, який ви ще не зберегли."
+        ]
+      }
+    },
+    {
       "version": "5.5.0",
       "date": "2026-12-26",
       "notes": {

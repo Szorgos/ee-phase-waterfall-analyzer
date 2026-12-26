@@ -1,3 +1,48 @@
+### Újdonságok (5.5.1)
+
+**Letöltés (5.5.1):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.5.1.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/Aqulify-Setup-5.5.1.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/Aqulify-Setup-5.5.1.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.5.1-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/Aqulify-5.5.1-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/Aqulify-5.5.1-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.5.1.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/Aqulify-Linux-5.5.1.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/Aqulify-Linux-5.5.1.tar.gz.sha256))
+- Fedora: [aqulify-5.5.1-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/aqulify-5.5.1-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.5.1-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/aqulify_5.5.1-1_amd64.deb) · Arch: [aqulify-5.5.1-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/aqulify-5.5.1-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.5.1-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/aqulify_5.5.1-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.5.1/aqulify_5.5.1-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Ez a kiadás a mindennapi zenehallgatást teszi kényelmesebbé: könnyebben találsz rádiót, olvashatod a dalszöveget, és számonként látod az egy fájlba mentett lemezeidet. Több újdonság a ti kéréseitekből született, köszönjük!
+
+**Internetrádió**
+- **Felfedezés (új):** ajánlott adók műfajok szerint, elöl a saját országod rádióival. Az ország külön is megadható.
+- **A kereső újra megtalálja az állomásokat.** Az 5.5.0-ban sajnos nem hozott találatot; ezt kijavítottuk.
+- **Több adó szól:** a szegmentált (HLS, .m3u8) élő adások is, AAC és MP3 hanggal. Ezek lassabban indulnak, és kb. fél perccel az élő mögött járhatnak. A titkosított adás nem játszható le, ezt a program kiírja.
+- Néhány AAC-adó (HE-AACv2) elindulás után leállt; ezt is kijavítottuk.
+
+**Dalszöveg (új)**
+- **A zenével együtt görög** a Most szól nézetben és teljes képernyőn. Egy sorra kattintva odateker a szám.
+- A szöveget a zenefájl melletti .lrc vagy .txt fájlból, illetve a fájl címkéjéből olvassa. Az internetről nem tölt le semmit.
+- Időzítés nélküli szöveg is megjelenik, ilyenkor kézzel görgethető.
+
+**Egy fájlba mentett lemezek (CUE, új)**
+- **A lemez számonként látszik** a Zenetárban, és a számok szünet nélkül mennek át egymásba. FLAC-, WavPack-, WAV- és más fájlokkal is működik, külön .cue fájllal vagy beágyazott listával.
+- Ha a CUE hibás, a lemez egyben marad, ahogy eddig.
+
+**Szobarajz**
+- **Pontos távolságok a „Bármilyen alak · 3D” módban:** beírhatod, milyen messze van a hangfal és a hallgató a két legközelebbi faltól és a padlótól. A falak sorszáma a felülnézeten látszik.
+
+**Profilok**
+- **Nem vész el a nem mentett hangzás:** ha a program kimenetváltáskor magától profilt vált, az addigi beállításod megmarad, és visszaválthatsz rá.
+- A telefonról mentett szűrő újraindítás után is a profilé marad, nem készül belőle másodpéldány.
+
+**Javítások**
+- ReplayGain „szám” módban a csak albumértékkel címkézett számoknál is működik a túlvezérlés elleni védelem.
+
+**Jó tudni**
+- Nagyon hosszú, egyben mentett MP3-lemez közepéről indítva pár másodperc is eltelhet, mire megszólal.
+- Hálózati lejátszóra (UPnP) a CUE-lemez számai nem küldhetők, ezt a program kiírja.
+- Az Android-alkalmazás nem változott (1.8.0).
+
+Ha kipróbálod, örülünk a visszajelzésnek.
+
 ### Újdonságok (5.5.0)
 
 **Letöltés (5.5.0):**

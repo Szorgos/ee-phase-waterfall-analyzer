@@ -42,7 +42,7 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 
 ### 4. Built-in Player, High-Res PCM, DSD & Upsampling
 - **Supported Audio File Formats:** `FLAC`, `WAV`, `AIFF` / `AIFF-C` (`.aif`, `.aiff`, `.aifc`), `MP3`, `Ogg Vorbis` (`.ogg`, `.oga`), `AAC` / `ALAC` (`.m4a`, `.aac`, `.alac`, `.caf`), `Opus`, `WavPack` (`.wv`), and `DSD` (`.dsf`, `.dff` from DSD64 to DSD1024; bit-exact native DSD / DoP output on Linux and Windows only, on macOS DSD is converted to PCM).
-- **Internet Radio & UPnP / DLNA Renderer:** play custom station streams (`MP3`, `Ogg Vorbis`, `Opus`, `FLAC`, `AAC` / `HE-AAC` / `HE-AACv2` via FAAD2) or cast from UPnP/DLNA controllers through the full DSP chain.
+- **Internet Radio & UPnP / DLNA Renderer:** play custom station streams (`MP3`, `Ogg Vorbis`, `Opus`, `FLAC`, `AAC` / `HE-AAC` / `HE-AACv2` via FAAD2, and unencrypted segmented HLS streams), browse recommended stations by country and genre, or cast from UPnP/DLNA controllers through the full DSP chain.
 - **Exclusive / Direct Outputs:**
   - **Windows:** `WASAPI Exclusive` and `ASIO` (Steinberg ASIO SDK 2.3.4, GPLv3) for the built-in player; Equalizer APO plugin (`Aqulify.dll`) for system-wide audio.
   - **Linux / Raspberry Pi:** `PipeWire` virtual sink (`Aqulify`) for system-wide audio; direct exclusive `ALSA` (including native DSD `DSD_U32_BE/LE`, `U16_BE/LE`, `U8` or DoP 1.1), follow-the-source sample rate with silent keep-awake pause during playback, and native PipeWire/WirePlumber output, volume, and hardware sample-rate detection (USB and non-USB I2S/onboard DACs, even on headless systems without `pactl`).
@@ -55,6 +55,8 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 - **Measurement Store:** earlier room measurements are kept with their impulse responses; two of them can be compared (difference, distance from the target, decay time).
 - **Subwoofer Alignment (experimental):** suggests level, crossover, phase and delay for a subwoofer from measurements; you set them with the subwoofer's own controls.
 - **Light Show:** five 3D pictures driven by the live spectrum, also in full screen.
+- **Lyrics:** time-synced or plain lyrics from an `.lrc` / `.txt` file next to the track or from its tags, scrolling with the music; nothing is downloaded from the internet.
+- **Single-file albums (CUE):** split into tracks from an external `.cue` or an embedded `CUESHEET` tag; the samples are identical to playing the whole file in one piece (checked in automated tests).
 - **Multiple Outputs & Active Crossover (Linux & macOS):** drive 2–4 DACs simultaneously with independent DSP chains, or split bands with Linkwitz–Riley (12/24/48 dB/oct) crossovers and per-way EQ. **Protect your tweeter:** full-range sound can reach it and destroy it when the program exits, or when the crossover is off (for example after starting with defaults). On macOS the crossover does not apply to the built-in player, which plays full-range on the system's default output. Wire a protection capacitor in front of the tweeter, and try it quietly first. A saved crossover is restored at startup without asking (unless restoring is turned off), and the player's exclusive mode is paused while the crossover is on. Unplugging the main sound card with the crossover on silences every output until the card is back (not yet tried with a real sound card on macOS).
 - **Android Remote (`Aqulify-Remote-1.8.0.apk`, Android 8+):** control playback, library, radio, volume, and DSP over local Wi-Fi (QR pairing, including background and lock-screen media controls) or Bluetooth fallback (Windows, Linux, Pi), or play local music on the phone with an EQ of up to 32 bands and desktop EQ profiles transferred to the phone (DSD files are not supported on the phone yet).
 
@@ -116,7 +118,7 @@ bash install.sh
 
 ## Limitations, Known Issues & "What It Does Not Do Yet"
 
-Honest status as of **v5.5.0**:
+Honest status as of **v5.5.1**:
 
 - **Windows multi-output:** simultaneous 2–4 DAC outputs and active multi-way crossovers work on Linux and macOS only; Windows support is not implemented yet.
 - **Room measurement & correction (experimental):** verified with automated tests and a simulated microphone. With a real measurement microphone it has been tried **on Windows, in one room, with one USB DAC**; there the effect of the correction was measured again after applying it. Results in other rooms, with other devices, and on Linux, macOS and Raspberry Pi are not verified.
@@ -130,7 +132,8 @@ Honest status as of **v5.5.0**:
 - **Network players (experimental):** discovery recognizes UPnP/DLNA and OpenHome devices, while playback uses UPnP/DLNA AVTransport (OpenHome control is not implemented) from the 5.0 interface and has only been tested with simulated players. The player decodes the original file itself, so Aqulify's DSP settings do not apply. Radio cannot be sent to a network player, the cover art URL is sent (`albumArtURI`) and display depends on the player (not tested on a real player), and the selection is not kept after a restart. A track the player rejects is skipped and named in the interface.
 - **Bluetooth per-device profiles, true-stereo IR, new measurement views (experimental):** not yet tested with a real Bluetooth device or a real 4-channel IR file. The new measurement views (Bass harmony, Common phase) are not verified with a real measurement microphone.
 - **Linux multi-output clock sync:** outputs run at a fixed, known distance inside the engine. With the active crossover the offset is 0 samples (measured on virtual outputs), at the cost of one PipeWire quantum of extra delay (about 21 ms at 1024 / 48 kHz). In independent-zone mode, outputs 2–4 play one quantum later. The sound cards' own hardware delays may still differ; this has not been measured on real cards.
-- **Internet radio streams:** encrypted or DRM-protected HLS streams (`encrypted`) are not supported, nor are MP4-container AAC streams outside HLS.
+- **Internet radio streams:** encrypted or DRM-protected HLS streams (`encrypted`) are not supported, nor are MP4-container AAC streams outside HLS. HLS playback has been tried with real stations on Linux only.
+- **Lyrics and CUE albums:** checked with automated tests and on Linux. Word-by-word highlighting, lyrics for the single tracks of a CUE album or an SACD ISO, and sending CUE tracks to a network player are not implemented.
 - **Mobile remote:** Android 8+ only (no iOS app).
 - **Code signing:** Windows `.exe` and macOS `.dmg` are not commercially signed/notarized yet.
 

@@ -71,6 +71,11 @@ Az **Aqulify** ezt egyesíti a modern digitális jelfeldolgozással:
    * **3D szobatervező (kísérleti):** tetszőleges alakú szoba bútorokkal; számított mélyhang-görbe (20–300 Hz), hangsugarakkal számolt visszaverődések és próbaképpen felrakható csillapítók. Számítás, nem helyettesíti a mérőmikrofonos mérést.
    * **Mérések tára:** a régi szobamérések megmaradnak, kettő összevethető.
 
+**Zenehallgatás (új az 5.5.1-ben):**
+   * **Dalszöveg:** a zenével együtt görög, `.lrc` / `.txt` fájlból vagy a zenefájl címkéjéből; az internetről nem tölt le semmit.
+   * **Egy fájlba mentett lemezek (CUE):** számonként látszanak, a számok szünet nélkül mennek át egymásba.
+   * **Internetrádió:** Felfedezés ajánlott adókkal ország és műfaj szerint; a nem titkosított szegmentált (HLS) adás is szól.
+
 6. **Több kimenet – 2–4 hangkártya egyszerre (Linux és macOS):**
    * **Független zónák:** minden kimenet saját, teljes DSP-lánccal szól. Például az egyik DAC-on fejhallgató a saját AutoEq-profiljával, a másikon hangsugárzó szobakorrekcióval (EQ vagy impulzusválasz). A fejlécben a **„Szerkesztett kimenet: 1 | 2 | …”** választóval döntöd el, melyik kimenetet állítod: minden modul (EQ, Konvolver, Crossfeed, Limiter, Bass Enhancer, Mono, Autogain, Magic Touch), minden profil és import arra a kimenetre vonatkozik.
    * **Aktív keresztváltó (kísérleti):** a közös lánc után a jel Linkwitz–Riley szűrőkkel (12 / 24 / 48 dB/oktáv) 2–4 sávra bomlik, és minden kimenet egy sávot kap (pl. mélynyomó és szatelitek). A sávok összege amplitúdóban egyenes.
