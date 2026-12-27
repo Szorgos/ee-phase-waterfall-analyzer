@@ -6,6 +6,7 @@ import { useListeningOriginal } from "@/views/sound/ListenSwitch";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { codecName, useVideoStore } from "@/store/videoStore";
 import { formatDsdName } from "@/utils/dsdName";
 import { computeSignalBadge, detectSignalConversion } from "@/utils/signalPathBadge";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
@@ -53,6 +54,9 @@ export function useSignalPath() {
   const target = useStreamerStore((s) => s.target);
   const streaming = isStreaming(target);
 
+  // Film: a hang dekódolva, sztereóra keverve érkezik a láncra, ezért soha nem „Bitpontos”
+  const video = useVideoStore((s) => (s.engine && s.engine.status !== "idle" ? s.engine : null));
+
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
   const activeModules = DSP_MODULE_KEYS.filter((id) => modules[id]);
@@ -69,7 +73,7 @@ export function useSignalPath() {
     phase === "connected",
     streaming,
     path?.transparent,
-    detectSignalConversion(lastStatus, media.fmt)
+    video ? "video" : detectSignalConversion(lastStatus, media.fmt)
   );
   const isBitperfect = badge.isBitperfect;
 
@@ -78,12 +82,15 @@ export function useSignalPath() {
 
   // Forrás leírás
   const srcParts: string[] = [];
-  if (media.available && media.app) srcParts.push(media.app);
+  if (video) srcParts.push(t("video.picture"));
+  else if (media.available && media.app) srcParts.push(media.app);
   else if (lastStatus?.source) srcParts.push(lastStatus.source);
   else srcParts.push(t("engine.src"));
 
   const dsdName = formatDsdName(media.fmt?.dsd);
-  if (dsdName) {
+  if (video) {
+    if (video.acodec) srcParts.push(codecName(video.acodec));
+  } else if (dsdName) {
     srcParts.push(dsdName);
   } else {
     const playerRate = typeof path?.playerRate === "number" && Number.isFinite(path.playerRate) ? path.playerRate : 0;

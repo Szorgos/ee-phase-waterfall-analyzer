@@ -16,6 +16,9 @@ import { formatDuration } from "@/components/PlayerBar";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { useVideoStore } from "@/store/videoStore";
+import { videoErrorText } from "@/views/nowplaying/VideoStage";
+import { hasNativeVideoPicker, pickNativeVideoFile } from "@/ws/nativeBridge";
 
 export interface QueuePanelProps {
   /** Hangzás nézet inspektorában megjeleníti a „Vissza a lánchoz” gombot (F-048) */
@@ -45,6 +48,10 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   const setQueuePanelInSound = usePlayerStore((s) => s.setQueuePanelInSound);
 
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  // Videó megnyitása: csak ott, ahol az ablak le is tudja játszani
+  const videoHere = useVideoStore((s) => s.engine !== null) && hasNativeVideoPicker();
+  const openError = useVideoStore((s) => s.openError);
+  const openFiles = useVideoStore((s) => s.openFiles);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -60,12 +67,29 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       {/* Fejléc */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-border shrink-0 e2-queue-head">
         <div className="flex items-center gap-2 min-w-0">
-          <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />
+          {/* a „Megnyitás” gomb mellett a cím a fontosabb: az ikon csak nélküle fér el */}
+          {!(videoHere && !showBackToChain) && <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />}
           <span className="text-[13px] font-semibold text-ink truncate" title={t("queue.title")}>{t("queue.title")}</span>
           <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
             {t("queue.tracksCount", { n: queueItems.length })}
           </span>
         </div>
+
+        {videoHere && !showBackToChain && (
+          <button
+            type="button"
+            className="aq-btn aq-vid-open"
+            onClick={() => {
+              void pickNativeVideoFile().then((path) => {
+                if (path) openFiles([path]);
+              });
+            }}
+            title={t("video.openTitle")}
+            data-testid="btn-video-open"
+          >
+            {t("video.open")}
+          </button>
+        )}
 
         {showBackToChain && (
           <button
@@ -79,6 +103,12 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           </button>
         )}
       </div>
+
+      {openError && (
+        <p className="m-0 text-[12px] text-danger shrink-0" role="alert" data-testid="video-open-error">
+          {videoErrorText(openError, undefined, t)}
+        </p>
+      )}
 
       {/* Keverés / ismétlés / ürítés */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0 e2-queue-actions">

@@ -31,6 +31,10 @@ declare global {
     aetherKeepAwake?: (enable: boolean) => void;
     aetherSetFullscreen?: (on: boolean) => void; // csak a linuxos ablak (kis kijelző / --kiosk)
     aetherWindowFullscreen?: (on: boolean) => boolean | void; // natív ablak teljes képernyő (analóg teljes képernyős mód)
+    /** Videó a linuxos ablakban (src/video_window_linux.cpp) */
+    aqVideoNative?: (req: Record<string, unknown>) => Promise<unknown>;
+    aqVideoEvent?: (ev: Record<string, unknown>) => void;
+    aetherPickVideoFile?: () => Promise<string | null>;
     aetherKeepDisplayAwake?: (on: boolean) => void; // teljes képernyőn, lejátszás közben a kijelző ébren marad
     aetherOpenUrl?: (url: string) => void;
     aetherOpenApoConfigurator?: () => boolean | Promise<boolean>;

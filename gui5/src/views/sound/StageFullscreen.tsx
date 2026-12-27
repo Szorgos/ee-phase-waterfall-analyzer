@@ -226,6 +226,8 @@ export function StageFullscreen({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       resetIdle();
+      // a képen nyitott menüt az Esc előbb bezárja (a menü maga kezeli), csak a következő lép ki
+      if (e.key === "Escape" && dialogRef.current?.querySelector('[role="menu"]')) return;
       if (e.key === "Escape" || e.key === "F11") {
         e.preventDefault();
         e.stopPropagation();

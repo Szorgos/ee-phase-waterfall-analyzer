@@ -21,6 +21,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
@@ -38,6 +39,9 @@
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
+#ifdef AQ_HAVE_VIDEO_WINDOW
+#include "video_window_linux.hpp"
+#endif
 
 extern char** environ;
 
@@ -243,6 +247,9 @@ webview::webview* g_wv = nullptr;
 bool g_closeAllowed = false;
 bool g_closePending = false;
 bool g_closeAcked = false;
+#ifdef AQ_HAVE_VIDEO_WINDOW
+std::unique_ptr<aq_video::VideoWindow> g_video;   // az ablak előtt szűnik meg (onWindowDelete)
+#endif
 
 gboolean closeWindowIdle(gpointer window) {
     g_closeAllowed = true;
@@ -265,6 +272,9 @@ gboolean onWindowDelete(GtkWidget* window, GdkEvent*, gpointer view) {
         }
         return TRUE;   // a felület válaszáig az ablak nyitva marad
     }
+#ifdef AQ_HAVE_VIDEO_WINDOW
+    g_video.reset();   // a film és a képréteg az ablak előtt
+#endif
 #if WEBKIT_CHECK_VERSION(2, 34, 0)
     if (view) webkit_web_view_terminate_web_process(WEBKIT_WEB_VIEW(view));
 #else
@@ -347,9 +357,13 @@ void applyFullscreen(GtkWindow* win, const aq_window_fullscreen::Step& s) {
 }
 
 gboolean onWindowState(GtkWidget* win, GdkEventWindowState* ev, gpointer) {
-    if (ev->changed_mask & GDK_WINDOW_STATE_FULLSCREEN)
-        applyFullscreen(GTK_WINDOW(win), g_fullscreen.windowChanged(
-            (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0, nowMs()));
+    if (ev->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) {
+        const bool full = (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+        applyFullscreen(GTK_WINDOW(win), g_fullscreen.windowChanged(full, nowMs()));
+#ifdef AQ_HAVE_VIDEO_WINDOW
+        if (g_video) g_video->windowFullscreen(full);
+#endif
+    }
     return FALSE;
 }
 
@@ -392,7 +406,7 @@ std::string jsonQuoteLinux(const std::string& s) {
     return out;
 }
 
-std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder) {
+std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video = false) {
     std::string res;
     GtkFileChooserNative* dlg = gtk_file_chooser_native_new(
         pickFolder ? "Mappa tallózása" : "Fájl tallózása",
@@ -400,6 +414,15 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder) {
         pickFolder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN,
         "_Kiválasztás", "_Mégse");
     if (!dlg) return res;
+    if (video) {
+        GtkFileFilter* f = gtk_file_filter_new();
+        gtk_file_filter_set_name(f, "Video");
+        gtk_file_filter_add_mime_type(f, "video/*");
+        for (const char* p : { "*.mkv", "*.mp4", "*.m4v", "*.webm", "*.mov", "*.avi", "*.ts", "*.m2ts", "*.mts", "*.mpg", "*.mpeg", "*.vob",
+                               "*.wmv", "*.flv", "*.ogv", "*.3gp" })
+            gtk_file_filter_add_pattern(f, p);
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), f);   // a párbeszédé lesz
+    }
     if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
         if (fn) {
@@ -554,6 +577,18 @@ int main(int argc, char** argv) {
         w.bind("aetherPickAudioFile", [gtkWin](const std::string&) -> std::string {
             return jsonQuoteLinux(pickPathDialogLinux(gtkWin, false));
         });
+#ifdef AQ_HAVE_VIDEO_WINDOW
+        // Videó az ablakban (video_window_linux.hpp): a lap parancsai, és az események vissza a lapnak
+        if (auto view = w.browser_controller(); gtkWin && view.ok()) {
+            g_video = std::make_unique<aq_video::VideoWindow>(GTK_WIDGET(gtkWin), GTK_WIDGET(view.value()), [](const std::string& ev) {
+                if (g_wv) g_wv->eval("window.aqVideoEvent && window.aqVideoEvent(" + ev + ")");
+            });
+            w.bind("aqVideoNative", [](const std::string& req) -> std::string { return g_video ? g_video->call(req) : "null"; });
+            w.bind("aetherPickVideoFile", [gtkWin](const std::string&) -> std::string {
+                return jsonQuoteLinux(pickPathDialogLinux(gtkWin, false, true));
+            });
+        }
+#endif
         w.bind("aetherSetTheme", [](const std::string& req) -> std::string {
             applyTitlebar(req.find("\"light\"") != std::string::npos);
             return "null";
@@ -644,6 +679,9 @@ int main(int argc, char** argv) {
         g_wv = &w;
         w.navigate(url);
         w.run();
+#ifdef AQ_HAVE_VIDEO_WINDOW
+        g_video.reset();
+#endif
         g_wv = nullptr;
         return 0;
     } catch (const std::exception& e) {

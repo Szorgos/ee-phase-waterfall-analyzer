@@ -9,7 +9,7 @@ export interface SignalBadgeState {
 }
 
 /** Miért nem azonos a kimenet a forrással akkor sem, ha a DSP-lánc érintetlen. */
-export type SignalConversion = "dsd" | "upsample" | "resample";
+export type SignalConversion = "dsd" | "upsample" | "resample" | "video";
 
 type ConversionStatus = Pick<EngineStatusMessage, "path" | "upsample" | "liveUpsample">;
 type SourceFmt = { rate?: number; bits?: number; dsd?: number } | null | undefined;

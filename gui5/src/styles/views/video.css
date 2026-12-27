@@ -1,0 +1,287 @@
+/* Videó a Most szól nézetben (elfogadott rajz: _eszkozok/felulet-modern-2026-12-23/kepek/asztal-A-video-*).
+ * A képet a natív ablak a lap ALÁ rajzolja. Amíg videó látszik (html[data-video]), a lap háttere átlátszó, a helyét egy
+ * külön réteg adja (.e2-shell::before), amelyből a --aq-hole lekerekített lyukat vág; a derengés ugyanígy. */
+
+html[data-video],
+html[data-video] body,
+html[data-video] #root,
+html[data-video] .e2-shell {
+  background: transparent;
+}
+
+html[data-video] .e2-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-color: var(--bg);
+  clip-path: var(--aq-hole);
+  pointer-events: none;
+}
+
+html[data-video] .e2-atmo {
+  clip-path: var(--aq-hole);
+}
+
+/* Teljes képernyőn a keret nem látszhat át a kép fölött */
+html[data-video="full"] .e2-shell > * {
+  visibility: hidden;
+}
+html[data-video="full"] .e2-shell::before,
+html[data-video="full"] .e2-atmo {
+  display: none;
+}
+
+.aq-vid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aq-vid-card {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  border-radius: var(--r-card);
+}
+.aq-vid-card[data-idle="true"] {
+  cursor: none;
+}
+.aq-vid-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.aq-vid-surface {
+  position: absolute;
+  inset: 0;
+}
+
+.aq-vid-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  border-radius: inherit;
+  background-color: var(--card-bg);
+  color: var(--ink-muted);
+  text-align: center;
+}
+.aq-vid-message p {
+  margin: 0;
+  max-width: 52ch;
+}
+.aq-vid-loading-title {
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* A kép fölötti elemek minden témában sötétek: a kép bármilyen világos lehet */
+.aq-vid-controls {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 12px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background-color: #171411;
+  color: #f1ece5;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.aq-vid-controls[data-hidden="true"] {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+.aq-vid-controls[data-hidden="true"]:focus-within {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.aq-vid-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding-inline: 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aq-vid-btn:hover:not(:disabled) {
+  background-color: rgb(255 255 255 / 0.09);
+}
+.aq-vid-btn:disabled {
+  color: #9a938a;
+  cursor: default;
+}
+.aq-vid-btn[data-active="true"] {
+  border-color: #d89a2b;
+  background-color: #33260f;
+  color: #ffc44d;
+}
+.aq-vid-controls :focus-visible,
+.aq-vid-menu :focus-visible {
+  outline: 2px solid #ffc44d;
+  outline-offset: 2px;
+}
+
+.aq-vid-sep {
+  width: 1px;
+  height: 18px;
+  margin-inline: 4px;
+  background-color: rgb(255 255 255 / 0.16);
+}
+
+.aq-vid-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + 12px);
+  min-width: 210px;
+  max-width: min(320px, 90vw);
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background-color: #171411;
+}
+.aq-vid-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: var(--text-start);
+  cursor: pointer;
+}
+.aq-vid-menu-row:hover {
+  background-color: rgb(255 255 255 / 0.09);
+}
+.aq-vid-menu-row[aria-checked="true"] {
+  border-color: #d89a2b;
+  background-color: #33260f;
+  color: #ffc44d;
+}
+
+/* Felirat: soha nem kerül a gombok alá, azok megjelenésekor feljebb csúszik. A menü mellé, balra tér ki */
+.aq-vid-sub {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  width: max-content;
+  max-width: min(86%, 60ch);
+  margin: 0;
+  padding: 7px 14px;
+  border-radius: 12px;
+  background-color: rgb(12 11 10 / 0.86);
+  color: #fff;
+  font-size: clamp(16px, 2.1cqi, 24px);
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-line;
+  transform: translateX(-50%);
+  transition: bottom 160ms ease;
+}
+.aq-vid-sub[data-raised="true"] {
+  bottom: 72px;
+}
+
+/* A sor fejlécének „Megnyitás” gombja */
+.aq-btn.aq-vid-open {
+  flex-shrink: 0;
+  height: 26px;
+  font-size: 11px;
+}
+
+.aq-vid-info.aq-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  flex-shrink: 0;
+  padding: 10px 16px;
+}
+.aq-vid-info h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aq-vid-specs {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.aq-vid-specs strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.aq-vid-path.aq-card {
+  flex-shrink: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Teljes képernyő: a közös keret átlátszó, a kép mögötte van */
+.aq-analog-fs.aq-vid-fs {
+  background: transparent;
+}
+.aq-vid-fs-stage {
+  position: absolute;
+  inset: 0;
+}
+.aq-vid-fs .aq-vid-controls {
+  bottom: 108px;
+}
+.aq-vid-fs .aq-vid-sub {
+  bottom: 5vh;
+  font-size: clamp(20px, 2.4vw, 40px);
+}
+.aq-vid-fs .aq-vid-sub[data-raised="true"] {
+  bottom: 172px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aq-vid-controls,
+  .aq-vid-sub {
+    transition: none;
+  }
+}
+:root[data-gfx="low"] .aq-vid-controls,
+:root[data-gfx="low"] .aq-vid-sub {
+  transition: none;
+}
