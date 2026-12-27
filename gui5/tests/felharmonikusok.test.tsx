@@ -236,7 +236,7 @@ describe("színpad és panel", () => {
     expect(q("harm-clip")).toBeNull();
     feed({ rms_l: -3, rms_r: -3, peak_l: 0.2, peak_r: -1, peak: 0.2 });
     expect(q("harm-clip").textContent).toContain("A csúcsok elérhetik a határt.");
-    click("btn-harm-limiter");
+    click("harm-clip-limiter");
     expect(of("set_module_limiter")).toEqual([{ type: "set_module_limiter", val: 1 }]);
     expect(q("harm-clip")).toBeNull();
   });

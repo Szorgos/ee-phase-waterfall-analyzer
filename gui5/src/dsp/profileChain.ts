@@ -3,6 +3,7 @@
  * applyChain), a felület írja. A mezőnevek a `state` üzenet nevei. Ami közös marad (hangminőségi fokozat módjai, dither, A/B, a
  * Bass „csak a hatás”), az szándékosan nincs itt; az EQ és a Convolver kapcsolóját a profil fajtája dönti el.
  */
+import { compressorFields, DEFAULT_COMPRESSOR, parseCompressor, type CompressorParams } from "@/dsp/compressor";
 import { harmonicsForProfile, parseHarmonics, DEFAULT_HARMONICS, type HarmonicsParams } from "@/dsp/harmonics";
 import type { PresetEntry } from "@/dsp/presets";
 import type {
@@ -31,6 +32,7 @@ export const CHAIN_MODULES = [
   { id: "stereo", labelKey: "mod.stereo" },
   { id: "bass", labelKey: "mod.bass" },
   { id: "harmonics", labelKey: "mod.harmonics" },
+  { id: "compressor", labelKey: "mod.compressor" },
   { id: "mono", labelKey: "mod.mono" },
   { id: "autogain", labelKey: "mod.autogain" },
   { id: "limiter", labelKey: "mod.limiter" },
@@ -65,8 +67,9 @@ type Section = Record<string, number>;
 /** Csak a megváltozott mezők (a felhasználó egy állítása). */
 export type ProfileChainPatch = {
   modules?: Section;
-  /** A `state.harmonics` mezői, tömbökkel; ezért külön, nem `Section`. */
+  /** A `state.harmonics` és a `state.compressor` mezői, tömbökkel; ezért külön, nem `Section`. */
   harmonics?: Record<string, unknown>;
+  compressor?: Record<string, unknown>;
 } & { [K in ChainSectionId]?: Section };
 export type ProfileChain = { v: number } & ProfileChainPatch;
 
@@ -80,6 +83,7 @@ export interface ChainSource {
   crossfeedPreset: number;
   bass: BassParams;
   harmonics: HarmonicsParams;
+  compressor: CompressorParams;
   stereo: StereoParams;
   monoBass: MonoParams;
   magic: MagicParams;
@@ -120,6 +124,7 @@ export function buildProfileChain(s: ChainSource): ProfileChain {
     crossfeed: chainSection("crossfeed", { ...s.crossfeed, preset: s.crossfeedPreset }),
     bass: chainSection("bass", s.bass),
     harmonics: harmonicsForProfile(s.harmonics),
+    compressor: compressorFields(s.compressor),
     stereo: chainSection("stereo", s.stereo),
     monoBass: chainSection("monoBass", s.monoBass),
     magic: chainSection("magic", s.magic),
@@ -168,8 +173,9 @@ export function sameChain(a: ProfileChain, b: ProfileChain): boolean {
     const x = on(a, id), y = on(b, id);
     if (x !== undefined && y !== undefined && Boolean(x) !== Boolean(y)) return false;
   }
-  // A Felharmonikusokat nem ismerő lánc betöltéskor kikapcsolja a modult (auto_profile.hpp)
-  if (Boolean(on(a, "harmonics")) !== Boolean(on(b, "harmonics"))) return false;
+  // A Felharmonikusokat, illetve a Kompresszort nem ismerő lánc betöltéskor kikapcsolja a modult (auto_profile.hpp)
+  for (const id of ["harmonics", "compressor"]) if (Boolean(on(a, id)) !== Boolean(on(b, id))) return false;
+  if (on(b, "compressor") && !sameCompressor(a.compressor, b.compressor)) return false;
   if (on(b, "harmonics") && !sameHarmonics(a.harmonics, b.harmonics)) return false;
   for (const id of SECTION_IDS) {
     if (id === "convolver" || (id !== "monoBass" && !on(b, id))) continue;
@@ -192,6 +198,15 @@ function sameHarmonics(a: unknown, b: unknown): boolean {
   return flat(b).every((v, i) => Math.abs(v - x[i]!) <= SAME_TOLERANCE);
 }
 
+function sameCompressor(a: unknown, b: unknown): boolean {
+  const flat = (v: unknown) => {
+    const { match: _match, compare: _compare, on, ...p } = parseCompressor(v, DEFAULT_COMPRESSOR);   // az azonos hangerő csak az A/B-re hat
+    return [...on.map(Number), ...Object.values(p).flat()];
+  };
+  const x = flat(a);
+  return flat(b).every((v, i) => Math.abs(v - x[i]!) <= SAME_TOLERANCE);
+}
+
 /** A bekapcsolt modulok felirata (a mentési ablakhoz). */
 export function activeChainLabels(modules: Record<DspModuleId, boolean>): string[] {
   return CHAIN_MODULES.filter((m) => modules[m.id]).map((m) => m.labelKey);
@@ -204,6 +219,7 @@ export function chainBoostsWithoutLimiter(s: ChainSource): boolean {
   return (
     (m.autogain && s.autogain.maxGain > 0) ||
     m.harmonics ||
+    (m.compressor && s.compressor.maxUp > 0) ||
     (m.bass && (s.bass.amount > 0 || s.bass.inputGain > 0 || s.bass.outputGain > 0)) ||
     (m.loudness && (s.loudness.inputGain > 0 || s.loudness.outputGain > 0)) ||
     (m.stereo && [s.stereo.inputGain, s.stereo.outputGain, s.stereo.slev, s.stereo.mlev, s.stereo.wet].some((g) => g > 0)) ||

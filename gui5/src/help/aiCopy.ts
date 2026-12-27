@@ -170,6 +170,7 @@ const MODULE_KEYS: ReadonlyArray<[id: string, key: string]> = [
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
   ["harmonics", "mod.harmonics"],
+  ["compressor", "mod.compressor"],
   ["mono", "mod.mono"],
   ["autogain", "mod.autogain"],
   ["limiter", "mod.limiter"],

@@ -14,6 +14,7 @@ export type DspModuleId =
   | "stereo"
   | "bass"
   | "harmonics"
+  | "compressor"
   | "mono"
   | "autogain"
   | "limiter"
@@ -503,6 +504,8 @@ export interface EngineStateMessage {
   bass?: Partial<Record<string, number | boolean>>;
   /** Felharmonikusok (caps „harmonics”, `include/harmonics_json.hpp` stateJson); értelmezés: `@/dsp/harmonics`. */
   harmonics?: Record<string, unknown>;
+  /** Kompresszor (caps „compressor”, `include/compressor_json.hpp` stateJson); értelmezés: `@/dsp/compressor`. */
+  compressor?: Record<string, unknown>;
   stereo?: Partial<Record<string, number | boolean>>;
   monoBass?: Partial<MonoParams> & Partial<MonoRuntime>;
   /**
@@ -639,6 +642,8 @@ export interface SpectrumMessage {
   bh?: number;
   /** A Felharmonikusok végfok-modellje, ha fut: bemenő csúcs a névlegeshez képest, és a görbe H2–H5 értéke (dB). */
   hx?: { in: number; db: Array<number | null>; shift?: number };
+  /** A Kompresszor, ha fut (dB): be- és kimenő szint, a felvétel átlaga, sávonként a változtatás és a bemenő szint. */
+  cx?: { in: number; out: number; ref: number; gain: number[]; level: number[] };
   [key: string]: unknown;
 }
 
@@ -1961,6 +1966,23 @@ export type ClientMessage =
       tube?: { topology?: number; drive?: number; mismatch?: number; load?: number };
     }
   | { type: "get_harmonics_model"; seq?: number }
+  | { type: "set_compressor_compare"; compare: 0 | 1 }
+  /** Részleges is lehet; hibánál „error” típusú válasz jön (`error: "compressor"`, `reason`: a mező neve) */
+  | {
+      type: "set_compressor";
+      amount?: number;
+      bands?: number;
+      xover?: number[];
+      on?: number[];
+      pct?: number[];
+      attack?: number;
+      release?: number;
+      maxUp?: number;
+      maxDown?: number;
+      floor?: number;
+      sidechain?: number;
+      match?: number;
+    }
   | { type: "set_loudness_compare"; compare: 0 | 1 }
   | { type: "set_stereo_compare"; compare: 0 | 1 }
   | { type: "set_crossfeed"; fcut: number; feed: number; preset: number }

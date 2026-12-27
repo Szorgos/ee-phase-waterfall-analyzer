@@ -41,7 +41,10 @@ import { OutputsPanel } from "./sound/modules/OutputsPanel";
 import { OutstagePanel } from "./sound/modules/OutstagePanel";
 import { StereoPanel } from "./sound/modules/StereoPanel";
 import { WayEqDialog } from "./sound/WayEqDialog";
+import { COMPRESSOR_CAP } from "@/dsp/compressor";
 import { HARMONICS_CAP } from "@/dsp/harmonics";
+import { CompressorCards, CompressorInspector } from "./sound/compressor/CompressorInspector";
+import { CompressorStage } from "./sound/compressor/CompressorStage";
 import { HarmonicsCards, HarmonicsInspector } from "./sound/harmonics/HarmonicsInspector";
 import { HarmonicsStage } from "./sound/harmonics/HarmonicsStage";
 import { useModuleView } from "./sound/useModuleView";
@@ -81,6 +84,7 @@ function EqStageCard() {
 function SoundStage() {
   const selectedModule = useDspStore((s) => s.selectedModule);
   const harmonics = useDspStore((s) => s.caps.includes(HARMONICS_CAP));
+  const compressor = useDspStore((s) => s.caps.includes(COMPRESSOR_CAP));
   const stageMode = useDspStore((s) => s.stageMode);
 
   // R5: egyszerre kizárólag egy színpadvászon mountolódik és rajzol
@@ -116,6 +120,10 @@ function SoundStage() {
 
   if (selectedModule === "harmonics" && harmonics) {
     return <HarmonicsStage />;
+  }
+
+  if (selectedModule === "compressor" && compressor) {
+    return <CompressorStage />;
   }
 
   if (selectedModule === "convolver") {
@@ -172,6 +180,8 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
         return <BassPanel />;
       case "harmonics":
         return <HarmonicsCards header={false} />;
+      case "compressor":
+        return <CompressorCards header={false} />;
       case "stereo":
         return <StereoPanel />;
       case "mono":
@@ -207,7 +217,8 @@ function SoundInspector() {
   const stageMode = useDspStore((s) => s.stageMode);
   const moduleView = useModuleView();
 
-  if (moduleView) return <HarmonicsInspector />;
+  const compressor = useDspStore((s) => s.selectedModule === "compressor");
+  if (moduleView) return compressor ? <CompressorInspector /> : <HarmonicsInspector />;
 
   if (queuePanelInSound) {
     return (

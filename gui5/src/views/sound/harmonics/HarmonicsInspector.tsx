@@ -1,27 +1,9 @@
-import { ChevronDown, ChevronLeft } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ParamSlider } from "@/components/ParamControls";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { bandEdges, DEFAULT_HARMONICS, MAX_PCT, moodOf, moodPatch, moveXover, rebandPatch, strongestBand, TUBE_MISMATCH_PCT } from "@/dsp/harmonics";
-import { HelpLink } from "@/help/HelpLink";
-import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { bandKey, HarmSlider, kindKey, KindMark, LedSwitch, ORDERS, useHarmonicsModel, useNumbers, useT } from "./parts";
-
-/** Kinyitható kártya: „További beállítások (n)”. */
-function More({ n, children }: { n: number; children: ReactNode }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  return (
-    <section className="aq-harm-card">
-      <button type="button" className="aq-harm-more" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="btn-harm-more">
-        {t("harm.more", { n })}
-        <ChevronDown size={14} aria-hidden="true" data-open={open} />
-      </button>
-      {open && children}
-    </section>
-  );
-}
+import { bandKey, BandTabs, HarmSlider, kindKey, KindMark, LedSwitch, ModuleHead, ModuleInspector, MoreCard, ORDERS, useHarmonicsModel, useNumbers, useT } from "./parts";
 
 function BandCard() {
   const t = useT();
@@ -39,33 +21,7 @@ function BandCard() {
   const range = b === 0 ? t("harm.below", { f: hz(e[1]!) }) : b === p.bands - 1 ? t("harm.above", { f: hz(e[b]!) }) : `${hz(e[b]!)} – ${hz(e[b + 1]!)}`;
   return (
     <section className="aq-harm-card" aria-label={t("harm.bands")}>
-      <div className="aq-harm-tabs" role="tablist" aria-label={t("harm.bands")}>
-        {Array.from({ length: p.bands }, (_, i) => (
-          <button
-            key={i}
-            type="button"
-            role="tab"
-            id={`harm-band-tab-${i}`}
-            aria-selected={i === b}
-            aria-controls="harm-band-panel"
-            tabIndex={i === b ? 0 : -1}
-            data-off={!p.on[i]}
-            onClick={() => setPicked(i)}
-            onKeyDown={(ev) => {
-              const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
-              if (!step) return;
-              ev.preventDefault();
-              const dir = document.documentElement.dir === "rtl" ? -step : step;
-              const next = (i + dir + p.bands) % p.bands;
-              setPicked(next);
-              document.getElementById(`harm-band-tab-${next}`)?.focus();
-            }}
-            data-testid={`harm-band-${i}`}
-          >
-            {name(i)}
-          </button>
-        ))}
-      </div>
+      <BandTabs id="harm-band" label={t("harm.bands")} names={Array.from({ length: p.bands }, (_, i) => name(i))} off={(i) => !p.on[i]} value={b} onChange={setPicked} />
       <div id="harm-band-panel" role="tabpanel" aria-labelledby={`harm-band-tab-${b}`} className="aq-harm-band-panel">
         <div className="aq-harm-row">
           <span className="aq-harm-range">{range}</span>
@@ -122,7 +78,7 @@ function MoodCards() {
           ))}
         </div>
       </section>
-      <More n={3}>
+      <MoreCard n={3} testId="btn-harm-more">
         <div className="aq-harm-row">
           <span>{t("harm.bandCount")}</span>
           <SegmentedControl
@@ -153,7 +109,7 @@ function MoodCards() {
         >
           {t("harm.reset")}
         </button>
-      </More>
+      </MoreCard>
     </>
   );
 }
@@ -191,7 +147,7 @@ function TubeCards() {
         <p className="aq-harm-hint">{t("harm.loadHint")}</p>
       </section>
       {tube.topology === 1 && (
-        <More n={1}>
+        <MoreCard n={1} testId="btn-harm-more">
           <div className="aq-harm-row">
             <span>{t("harm.mismatch")}</span>
             <SegmentedControl
@@ -201,7 +157,7 @@ function TubeCards() {
               options={TUBE_MISMATCH_PCT.map((pct, i) => ({ value: String(i), label: `${pct}%`, testId: `harm-mismatch-${i}` }))}
             />
           </div>
-        </More>
+        </MoreCard>
       )}
     </>
   );
@@ -210,62 +166,31 @@ function TubeCards() {
 /** A modul kártyái; a fejléc nélkül is használható (alsó panel részlete). */
 export function HarmonicsCards({ header = true }: { header?: boolean }) {
   const t = useT();
-  const on = useDspStore((s) => s.modules.harmonics);
   const p = useDspStore((s) => s.harmonics);
   const setHarmonics = useDspStore((s) => s.setHarmonics);
   const setCompare = useDspStore((s) => s.setHarmonicsCompare);
-  const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
-  const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
-  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   return (
     <>
-      <section className="aq-harm-card" aria-label={t("mod.harmonics")} data-testid="panel-harmonics">
-        {header && (
-          <div className="aq-harm-row">
-            <button type="button" className="aq-harm-back" onClick={() => toggleModuleParams("harmonics")} data-testid="btn-harm-back">
-              <ChevronLeft size={14} aria-hidden="true" className="rtl:-scale-x-100" /> {t("chain.title")}
-            </button>
-            <LedSwitch on={on} label={t("mod.harmonics")} onChange={(v) => setModuleEnabled("harmonics", v)} testId="harm-power" />
-          </div>
-        )}
-        <div className="aq-harm-row">
-          <span>{t("ab.hear")}</span>
-          <SegmentedControl
-            ariaLabel={t("ab.hear")}
-            value={p.compare ? "original" : "processed"}
-            disabled={offline || !on}
-            onChange={(v) => setCompare(v === "original")}
-            options={[
-              { value: "processed", label: t("ab.processed"), testId: "harm-ab-processed" },
-              { value: "original", label: t("ab.original"), testId: "harm-ab-original" },
-            ]}
-          />
-        </div>
-        <div className="aq-harm-row aq-harm-split">
-          <h3>{t("harm.match")}</h3>
-          <LedSwitch on={p.match} label={t("harm.match")} onChange={(match) => setHarmonics({ match })} testId="harm-match" />
-        </div>
-        <p className="aq-harm-hint">{t("harm.matchHint")}</p>
-      </section>
+      <ModuleHead
+        mod="harmonics"
+        prefix="harm"
+        header={header}
+        compare={p.compare}
+        onCompare={setCompare}
+        match={p.match}
+        onMatch={(match) => setHarmonics({ match })}
+        hint={t("harm.matchHint")}
+      />
       <div className="aq-harm-rest">{p.mode === 0 ? <MoodCards /> : <TubeCards />}</div>
     </>
   );
 }
 
-/** Az oldalsó panel a kijelölt modulnál: önálló kártyák, „‹ DSP-lánc” vezet vissza a listához. */
+/** Az oldalsó panel a kijelölt Felharmonikusoknál. */
 export function HarmonicsInspector() {
-  const offline = useAppStore((s) => s.connectionPhase !== "connected");
-  const box = useRef<HTMLFieldSetElement | null>(null);
-  // A lánclista görgetési helye nem marad meg: a modul panelje a tetejéről indul
-  useEffect(() => {
-    if (box.current?.parentElement) box.current.parentElement.scrollTop = 0;
-  }, []);
   return (
-    <>
-      <fieldset ref={box} disabled={offline} className="aq-harm-insp" data-testid="harmonics-inspector">
-        <HarmonicsCards />
-      </fieldset>
-      <HelpLink topic="module.harmonics" />
-    </>
+    <ModuleInspector topic="module.harmonics" testId="harmonics-inspector">
+      <HarmonicsCards />
+    </ModuleInspector>
   );
 }

@@ -1,5 +1,9 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnalogFeedModel } from "@/analog/analogFeed";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { HelpLink } from "@/help/HelpLink";
+import type { HelpTopic } from "@/help/topics";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -122,7 +126,8 @@ export function HarmSlider({
   step?: number;
   onChange: (v: number) => void;
   testId: string;
-  kind?: "even" | "odd" | "both";
+  /** `both`, `flat`: egysoros, színátmenetes fő csúszka (Felharmonikusok, Kompresszor). */
+  kind?: "even" | "odd" | "both" | "flat";
   children?: ReactNode;
 }) {
   const id = useId();
@@ -172,5 +177,132 @@ export function LedSwitch({ on, label, onChange, testId }: { on: boolean; label:
       <span className="aq-led-dot" aria-hidden="true" />
       <span>{t(on ? "mod.btnOn" : "mod.btnOff")}</span>
     </button>
+  );
+}
+
+/** Kinyitható kártya: „További beállítások (n)”. */
+export function MoreCard({ n, testId, children }: { n: number; testId: string; children: ReactNode }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="aq-harm-card">
+      <button type="button" className="aq-harm-more" aria-expanded={open} onClick={() => setOpen(!open)} data-testid={testId}>
+        {t("harm.more", { n })}
+        <ChevronDown size={14} aria-hidden="true" data-open={open} />
+      </button>
+      {open && children}
+    </section>
+  );
+}
+
+/** Sávfülek nyíllal is lapozva; a panel azonosítója `<id>-panel`, a füleké `<id>-tab-<i>`. */
+export function BandTabs({ id, label, names, off, value, onChange }: { id: string; label: string; names: readonly string[]; off: (i: number) => boolean; value: number; onChange: (i: number) => void }) {
+  return (
+    <div className="aq-harm-tabs" role="tablist" aria-label={label}>
+      {names.map((name, i) => (
+        <button
+          key={i}
+          type="button"
+          role="tab"
+          id={`${id}-tab-${i}`}
+          aria-selected={i === value}
+          aria-controls={`${id}-panel`}
+          tabIndex={i === value ? 0 : -1}
+          data-off={off(i)}
+          onClick={() => onChange(i)}
+          onKeyDown={(ev) => {
+            const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+            if (!step) return;
+            ev.preventDefault();
+            const next = (i + (document.documentElement.dir === "rtl" ? -step : step) + names.length) % names.length;
+            onChange(next);
+            document.getElementById(`${id}-tab-${next}`)?.focus();
+          }}
+          data-testid={`${id}-${i}`}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Egy saját nézetű modul első kártyája: vissza a lánchoz, be/ki, „Hallod”, azonos hangerő. */
+export function ModuleHead({ mod, prefix, header, compare, onCompare, match, onMatch, hint }: {
+  mod: "harmonics" | "compressor";
+  prefix: string;
+  header: boolean;
+  compare: boolean;
+  onCompare: (v: boolean) => void;
+  match: boolean;
+  onMatch: (v: boolean) => void;
+  hint: string;
+}) {
+  const t = useT();
+  const on = useDspStore((s) => s.modules[mod]);
+  const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+  const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
+  return (
+    <section className="aq-harm-card" aria-label={t(`mod.${mod}`)} data-testid={`panel-${mod}`}>
+      {header && (
+        <div className="aq-harm-row">
+          <button type="button" className="aq-harm-back" onClick={() => toggleModuleParams(mod)} data-testid={`btn-${prefix}-back`}>
+            <ChevronLeft size={14} aria-hidden="true" className="rtl:-scale-x-100" /> {t("chain.title")}
+          </button>
+          <LedSwitch on={on} label={t(`mod.${mod}`)} onChange={(v) => setModuleEnabled(mod, v)} testId={`${prefix}-power`} />
+        </div>
+      )}
+      <div className="aq-harm-row">
+        <span>{t("ab.hear")}</span>
+        <SegmentedControl
+          ariaLabel={t("ab.hear")}
+          value={compare ? "original" : "processed"}
+          disabled={offline || !on}
+          onChange={(v) => onCompare(v === "original")}
+          options={[
+            { value: "processed", label: t("ab.processed"), testId: `${prefix}-ab-processed` },
+            { value: "original", label: t("ab.original"), testId: `${prefix}-ab-original` },
+          ]}
+        />
+      </div>
+      <div className="aq-harm-row aq-harm-split">
+        <h3>{t("harm.match")}</h3>
+        <LedSwitch on={match} label={t("harm.match")} onChange={onMatch} testId={`${prefix}-match`} />
+      </div>
+      <p className="aq-harm-hint">{hint}</p>
+    </section>
+  );
+}
+
+/** Az oldalsó panel egy saját nézetű modulnál: önálló kártyák, „‹ DSP-lánc” vezet vissza a listához. */
+export function ModuleInspector({ topic, testId, children }: { topic: HelpTopic; testId: string; children: ReactNode }) {
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
+  const box = useRef<HTMLFieldSetElement | null>(null);
+  // A lánclista görgetési helye nem marad meg: a modul panelje a tetejéről indul
+  useEffect(() => {
+    if (box.current?.parentElement) box.current.parentElement.scrollTop = 0;
+  }, []);
+  return (
+    <>
+      <fieldset ref={box} disabled={offline} className="aq-harm-insp" data-testid={testId}>
+        {children}
+      </fieldset>
+      <HelpLink topic={topic} />
+    </>
+  );
+}
+
+/** „A csúcsok elérhetik a határt. Kapcsold be a Limitert.”, gombbal. */
+export function ClipWarning({ testId }: { testId: string }) {
+  const t = useT();
+  const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+  return (
+    <span className="aq-harm-warn" role="status" data-testid={testId}>
+      {t("harm.clip")}
+      <button type="button" className="aq-btn aq-eq-ctl-sm" onClick={() => setModuleEnabled("limiter", true)} data-testid={`${testId}-limiter`}>
+        {t("harm.clipBtn")}
+      </button>
+    </span>
   );
 }

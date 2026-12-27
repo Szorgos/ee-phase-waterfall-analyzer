@@ -7,7 +7,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { About } from "./About";
 import { MoodStage } from "./MoodStage";
-import { HarmSlider, KindLegend, useClipping, useNumbers, useT } from "./parts";
+import { ClipWarning, HarmSlider, KindLegend, useClipping, useNumbers, useT } from "./parts";
 import { TubeStage } from "./TubeStage";
 
 const MOOD_PAGES = ["a1", "a2", "a3", "a4"] as const;
@@ -114,7 +114,6 @@ export function HarmonicsStage() {
   const latency = useDspStore((s) => s.harmonicsLatencyMs);
   const { num } = useNumbers();
   const setHarmonics = useDspStore((s) => s.setHarmonics);
-  const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const clipping = useClipping();
   const [about, setAbout] = useState(false);
@@ -148,12 +147,7 @@ export function HarmonicsStage() {
         </div>
         <footer className="aq-harm-foot">
           {warn ? (
-            <span className="aq-harm-warn" role="status" data-testid="harm-clip">
-              {t("harm.clip")}
-              <button type="button" className="aq-btn aq-eq-ctl-sm" onClick={() => setModuleEnabled("limiter", true)} data-testid="btn-harm-limiter">
-                {t("harm.clipBtn")}
-              </button>
-            </span>
+            <ClipWarning testId="harm-clip" />
           ) : (
             <span>{t(tube ? "harm.tubeNote" : "harm.caption")}</span>
           )}
