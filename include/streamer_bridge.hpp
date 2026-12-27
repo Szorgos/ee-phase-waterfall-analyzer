@@ -400,6 +400,7 @@ public:
             return false;
         };
         if (!active_.load()) return fail("inactive");
+        endedToken_ = 0;
         std::string iso;
         uint32_t trk = 0;
         if (player::splitVirtualPath(path, iso, trk, false)) return fail("format");   // SACD ISO: NINCS MEGVALÓSÍTVA streamerre
@@ -473,6 +474,8 @@ public:
         return s_.token;
     }
     bool hasTrack() const override { return currentToken() != 0; }
+    /** A szám végigszólt, és a sor nem adott következőt (videó következik, vagy a sor vége). */
+    bool ended() const override { const uint64_t t = endedToken_.load(); return t != 0 && t == currentToken(); }
     double position() const override {
         std::lock_guard<std::mutex> lk(m_);
         return positionLocked();
@@ -1422,6 +1425,7 @@ private:
         const int r = queue_.nextAfter(tok, path, nt, &item);
         const auto ended = [&] {   // a sor vége
             conn_.curToken = 0;
+            if (r == 0) endedToken_ = tok;
             update(gen, [&](State& s) {
                 s.pos = s.dur;
                 setStatusLocked("stopped", "");
@@ -1616,6 +1620,7 @@ private:
         update(gen, [&](State& s) { setStatusLocked(mapped.empty() || s.token == 0 ? "idle" : mapped, ""); });
     }
 
+    std::atomic<uint64_t> endedToken_{ 0 };
     player::PlayQueue& queue_;
     player::FilePlayer& local_;
     const Config cfg_;

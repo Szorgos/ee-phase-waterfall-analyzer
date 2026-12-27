@@ -1,0 +1,193 @@
+#pragma once
+/**
+ * @file video_controller.hpp
+ * @brief Videó a lejátszási sorban, motoroldal: a képet a felület (a saját ablakában, libmpv-vel) játssza le, a motor a
+ *        sort, a parancsokat és az állapotot tartja.
+ *
+ * - A gazda („host”) az a helyi, a helyi kulccsal azonosított felület, amely utoljára jelentette be, hogy videót tud
+ *   játszani (video_host). A film útvonala csak neki megy ki, egyetlen kapcsolatra; naplóba, állapotüzenetbe és
+ *   hibajelentésbe soha.
+ * - Üzenetek: a gazdának video_open és video_cmd; tőle video_event (loaded, position, stopped, ended, error). Minden
+ *   esemény a tétel jelét (token) viszi; a régi jelű esemény kiesik.
+ * - A leállás akkor kész, ha a gazda visszajelezte (stopped / ended / error), vagy a kapcsolata megszűnt. A sor a zenét
+ *   csak ezután indítja (waitStopped), így a kettő nem szól egyszerre.
+ * - Ha a gazda eltűnik, kHostGraceMs-ig visszatérhet ugyanazzal a tétellel (a video_host "token" mezője); utána a videó
+ *   leálltnak számít, a helye megmarad.
+ *
+ * Zárak: minden hívás bármely szálról jöhet; a visszahívások a saját zár nélkül futnak. A waitStopped nem hívható arról a
+ * szálról, amely a gazda üzeneteit kézbesíti (a híd szála): azon azonnal visszatér.
+ */
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "mini_json.hpp"
+#include "play_queue.hpp"
+
+namespace ee_analyzer::player {
+
+/**
+ * A helyben megnyitott videófájlok: azonosító („v_” + az útvonal kivonata) -> útvonal, cím, hossz, és ahol a film
+ * abbamaradt. A sor csak az azonosítót látja. Mentés: videos.json (csak ezen a gépen; útvonalakat tartalmaz).
+ */
+class VideoStore {
+public:
+    using Save = std::function<void(const std::string& doc)>;
+    static constexpr size_t kMaxItems = 500;          // a legrégebben használt esik ki
+    static constexpr double kMinResumeSeconds = 30;   // ennél korábbról nincs folytatás
+    static constexpr double kEndFraction = 0.95;      // a film végéhez közel (stáblista) sincs
+
+    explicit VideoStore(Save save = nullptr) : save_(std::move(save)) {}
+
+    /** Videófájl-e a kiterjesztése alapján. */
+    static bool isVideoPath(const std::string& path);
+    static bool isVideoId(const std::string& id) { return id.rfind("v_", 0) == 0; }
+
+    /** Felvétel a sorhoz; false: nem létező vagy nem videófájl (error: "file" / "not_video"). */
+    bool add(const std::string& path, QueueItem& item, std::string* error);
+    bool resolve(const std::string& id, std::string& path) const;
+    /** Ahol a film abbamaradt (0: az elejétől). */
+    double resumeAt(const std::string& id) const;
+    /** A hely megjegyzése (a határokon kívül: törlése). Kikapcsolt folytatásnál nem csinál semmit. */
+    void remember(const std::string& id, double position, double duration);
+    void forget(const std::string& id) { remember(id, 0.0, 0.0); }
+    /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
+    void setResume(bool on);
+    bool resume() const;
+
+    bool load(const std::string& doc);
+    std::string doc() const;
+
+private:
+    struct Entry {
+        std::string id, path, title;
+        double duration = 0.0, position = 0.0;
+    };
+    std::string docLocked() const;
+    void saveLocked() { if (save_) save_(docLocked()); }
+    Entry* findLocked(const std::string& id);
+
+    mutable std::mutex m_;
+    Save save_;
+    std::vector<Entry> items_;   // elöl a legutóbb használt
+    bool resume_ = true;
+};
+
+class VideoController final : public QueueOutput {
+public:
+    struct Config {
+        /** Üzenet egyetlen kapcsolatnak (a gazdának). */
+        std::function<void(uint64_t client, const std::string& text)> send;
+        /** Videó indítása előtt: a többi hangforrás (rádió, külső lejátszó) leállítása. */
+        std::function<void()> beforePlay;
+        /** A videó hangja megállt (szünet, leállítás): a DSP-láncban maradt hang elhalkítása és ürítése. */
+        std::function<void()> silenced;
+        /** A film véget ért, illetve nem játszható (fatal: a rendszerből hiányzik valami, a következő sem menne). */
+        std::function<void(uint64_t token)> ended;
+        std::function<void(uint64_t token, bool fatal)> failed;
+        /** A hangkimenet neve, ahová a gazda játsszon. */
+        std::string device = "aqulify_sink";
+    };
+    static constexpr int kHostGraceMs = 1500;     // ennyi idő után számít leálltnak, ha a gazda kapcsolata megszűnt
+    static constexpr int kSilentMs = 2500;        // élő, de néma gazda: az állapot ezután „nem játszik”
+    static constexpr int kOpenTimeoutMs = 30000;  // eddig kell betöltenie a filmet
+    static constexpr int kSaveEveryMs = 10000;    // a folytatás helyének mentése lejátszás közben
+
+    VideoController(VideoStore& store, Config cfg) : store_(store), cfg_(std::move(cfg)) {}
+
+    // ---- a híd felől
+    /** video_host / video_event a client kapcsolatról (a híd csak helyi, kulccsal azonosított kliensét adja át). */
+    void hostMessage(uint64_t client, const std::string& type, const json::Value& msg);
+    /** Egy kapcsolat megszűnt. */
+    void hostGone(uint64_t client);
+    /** video_set bármely klienstől: {"key", "value"}; a hibás kulcs vagy érték hatástalan. */
+    void set(const json::Value& msg, bool remote);
+    /** A video_state üzenet; útvonal nincs benne. A version minden látható változáskor nő (a hely nem számít annak). */
+    std::string stateJson() const;
+    uint64_t version() const { return version_.load(); }
+
+    /** Más hang indul a gépen (rádió, fájl): a videó leáll. A híd szálán nem vár, máshol a visszajelzésig. */
+    void stopForOther();
+
+    // ---- QueueOutput
+    bool canOpen(std::string* error) const override;
+    bool open(const std::string& path, const QueueItem& item, uint64_t token, std::string* error) override;
+    void stop() override;
+    void seek(double seconds) override;
+    void command(const std::string& action, double value) override;
+    uint64_t currentToken() const override;
+    bool hasTrack() const override;
+    double position() const override;
+    media::Info info() const override;
+    void dropPrefetched() override {}
+    bool running() const override;
+    bool waitStopped(int ms) override;
+    void queueTick() override;
+
+private:
+    using clock = std::chrono::steady_clock;
+    enum class St { Idle, Opening, Playing, Paused, Ended, Error };
+    struct Host {
+        uint64_t client = 0;
+        bool ready = false;
+        std::string mpv;
+        std::vector<std::string> decoders;
+        std::string screensJson = "[]";
+        std::vector<std::string> screenIds;
+    };
+    struct Out {                       // a zár elengedése után végrehajtandó
+        std::vector<std::pair<uint64_t, std::string>> msgs;
+        bool silenced = false;
+        uint64_t endedTok = 0, failedTok = 0;
+        bool fatal = false;
+    };
+    void run(Out& o);                  // a zár nélkül
+    Host* hostLocked(uint64_t client);
+    Host* bestHostLocked();
+    void cmdLocked(Out& o, const std::string& body);
+    void stopLocked(Out& o, const char* error = "");
+    void ackLocked();                  // a leállítás visszaigazolva
+    void bumpLocked() { version_.fetch_add(1); }
+    double positionLocked() const;
+    void rememberLocked();
+    void eventLocked(uint64_t client, const json::Value& msg, Out& o);
+    void hostInfoLocked(uint64_t client, const json::Value& msg, Out& o);
+    void failLocked(Out& o, const std::string& code, const std::string& codec);
+    static const char* stName(St s);
+
+    VideoStore& store_;
+    Config cfg_;
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    std::atomic<uint64_t> version_{ 1 };
+    std::atomic<std::thread::id> hostThread_{};
+
+    std::vector<Host> hosts_;          // hátul a legutóbb jelentkezett
+    // a mostani tétel
+    St st_ = St::Idle;
+    uint64_t client_ = 0;              // aki játssza (0: a kapcsolata megszűnt, a türelmi időben)
+    uint64_t token_ = 0;
+    QueueItem item_;
+    std::string error_, errorCodec_;
+    double pos_ = 0.0, duration_ = 0.0, startedAt_ = 0.0;
+    bool advancing_ = false;           // a gazda szerint most megy (a hely interpolálható)
+    bool wantPlay_ = false;
+    clock::time_point posAt_{}, lastEvent_{}, lostAt_{}, savedAt_{};
+    std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
+    size_t chapters_ = 0;
+    std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
+    std::string screen_;
+    std::string heldId_;               // a gazda eltűnésekor szóló tétel és a helye (a folytatástól függetlenül)
+    double heldPos_ = 0.0;
+    // leállítás alatt álló tétel
+    uint64_t stopping_ = 0, stoppingClient_ = 0;
+};
+
+} // namespace ee_analyzer::player

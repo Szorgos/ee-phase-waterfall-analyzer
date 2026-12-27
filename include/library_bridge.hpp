@@ -53,6 +53,7 @@
 #include "play_stats.hpp"
 #include "playlists.hpp"
 #include "smart_lists.hpp"
+#include "video_controller.hpp"
 #include "ws_bridge.hpp"
 
 namespace ee_analyzer::library {
@@ -310,7 +311,7 @@ inline std::string playlistJson(const player::Playlist& l, const std::vector<pla
  */
 inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQueue& queue, player::PlaylistStore& lists,
                           player::PlayStats& stats, std::function<void(const std::string& doc)> saveRoots,
-                          player::PhoneCache* phoneCache = nullptr) {
+                          player::PhoneCache* phoneCache = nullptr, player::VideoStore* videos = nullptr) {
     cb.libraryArt = [&lib, phoneCache](const std::string& id, std::string& mime, std::string& bytes) {
         if (id.rfind("p_", 0) == 0 && phoneCache) {
             std::string path;
@@ -332,7 +333,24 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                ",\"stats\":" + std::to_string(stats.rev()) + "}";
     };
     cb.libraryStatus = [&lib] { return lib.statusJson(); };
-    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, &cb](const std::string& type, const json::Value& msg, bool) -> std::string {
+    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, &cb](const std::string& type, const json::Value& msg, bool remote) -> std::string {
+        // "source": "files", "paths": […]: helyben megnyitott videók (útvonal a hálózatról nem jöhet); filesErr: az első hiba
+        std::string filesErr;
+        auto itemsOf = [&](size_t& start) {
+            const json::Value* src = msg.get("source");
+            if (!src || src->stringOr("") != "files") return messageItems(msg, lib, queue, lists, stats, start);
+            std::vector<player::QueueItem> v;
+            start = 0;
+            if (remote || !videos) { filesErr = remote ? "remote" : "no_video"; return v; }
+            if (const json::Value* a = msg.get("paths"); a && a->type == json::Value::Type::Array)
+                for (const auto& p : a->arr) {
+                    player::QueueItem it;
+                    std::string e;
+                    if (v.size() < 1000 && videos->add(p.stringOr(""), it, &e)) v.push_back(std::move(it));
+                    else if (filesErr.empty()) filesErr = e.empty() ? "full" : e;
+                }
+            return v;
+        };
         auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
         auto idx = [&](const char* k) { const json::Value* v = msg.get(k); const double d = v ? v->numberOr(-1.0) : -1.0;
                                         return d >= 0 && d < 1e9 ? static_cast<long>(d) : -1L; };
@@ -420,8 +438,8 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
         if (type == "queue_play" || type == "queue_load" || type == "queue_set") {
             const bool doPlay = (type == "queue_play");
             size_t start = 0;
-            auto items = messageItems(msg, lib, queue, lists, stats, start);
-            if (items.empty()) return fail("queue", "empty");
+            auto items = itemsOf(start);
+            if (items.empty()) return fail("queue", filesErr.empty() ? "empty" : filesErr);
             for (const auto& it : items) {
                 if (it.id.rfind("p_", 0) == 0) {
                     std::string matchId;
@@ -445,10 +463,10 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
         }
         if (type == "queue_add") {
             size_t start = 0;
-            auto items = messageItems(msg, lib, queue, lists, stats, start);
+            auto items = itemsOf(start);
             const json::Value* n = msg.get("next");
             const bool next = n && n->type == json::Value::Type::Bool && n->b;
-            if (items.empty()) return fail("queue", "empty");
+            if (items.empty()) return fail("queue", filesErr.empty() ? "empty" : filesErr);
             for (const auto& it : items) {
                 if (it.id.rfind("p_", 0) == 0) {
                     std::string matchId;

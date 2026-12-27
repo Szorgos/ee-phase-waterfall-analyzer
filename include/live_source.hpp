@@ -133,11 +133,18 @@ inline Kind builtinKind(const std::string& key) {
     return Kind::Unknown;
 }
 
+/**
+ * A saját videólejátszónk hangfolyamának neve (application.name; a felület adja meg). Nem kap korlátot: a kép a lánc
+ * jelzett késéséhez igazodik, a hangminőségből nem veszünk el.
+ */
+inline constexpr const char* kOwnVideoName = "Aqulify Video";
+
 /** Egy felismert hangforrás (a platform tölti ki). */
 struct Source {
     std::string binary;   // pl. application.process.binary (lehet üres)
     std::string name;     // pl. application.name (a felületen ez látszik)
     bool active = false;  // most szól (Linux: RUNNING és a saját nyelőre kötve)
+    bool ownVideo() const { return name == kOwnVideoName; }
 };
 
 /** Az azonosító, amire a felhasználó felülbírálása vonatkozik: a program fájlneve, ha ismert, különben a neve. */
@@ -185,17 +192,19 @@ public:
         // Mindig rövidről Automatikusra: a kézi korlát nem videó miatt élt, ezért nem vár feloldásra (a felhasználó
         // váltása azonnal hat; ha videó szól, alább rögtön visszakapcsol)
         if (prev == Mode::Short) { cap_ = false; releaseSince_ = -1; }
-        bool any = false, video = false, unknown = false;
+        bool any = false, video = false, unknown = false, own = false;
         for (const Source& s : sources) {
             if (!s.active) continue;
             any = true;
+            if (s.ownVideo()) { own = true; continue; }
             const Kind k = classify(s, overrides);
             if (k == Kind::Video) video = true;
             else if (k == Kind::Unknown) unknown = true;
         }
         if (!any) { releaseSince_ = -1; return Decision{ cap_, Reason::Idle }; }
         if (video) return set(true, Reason::Video);
-        const Reason why = unknown ? Reason::Unknown : Reason::Music;
+        const Reason why = unknown || own ? Reason::Unknown : Reason::Music;
+        if (own) return set(false, why);   // egy korábbi videós forrás miatti korlát se maradjon rajta
         if (!cap_) return set(false, why);
         // A videó megszűnt, de a korlát még él: kReleaseMs nem videós lejátszás után old fel
         if (releaseSince_ < 0) releaseSince_ = nowMs;

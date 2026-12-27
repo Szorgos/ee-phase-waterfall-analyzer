@@ -466,6 +466,17 @@ inline std::string loadQueue() {
     return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
+/** A megnyitott videók és a folytatásuk helye: a videos.json-ban (útvonalakat tartalmaz, a hibajelentésbe nem kerül). */
+inline bool saveVideos(const std::string& doc) {
+    return writeAtomic(configDir(true) + "/videos.json", std::vector<char>(doc.begin(), doc.end()));
+}
+
+inline std::string loadVideos() {
+    std::ifstream f(configDir(false) + "/videos.json", std::ios::binary);
+    if (!f) return "";
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
 /** A lejátszási listák (2.x): a playlists.json-ban. */
 inline bool savePlaylists(const std::string& doc) {
     return writeAtomic(configDir(true) + "/playlists.json", std::vector<char>(doc.begin(), doc.end()));

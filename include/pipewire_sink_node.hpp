@@ -463,6 +463,17 @@ public:
         if (loop && targetEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), targetEvent_);
     }
 
+    /**
+     * A láncban lévő hang elhalkítása (10 ms) és ürítése, ha más program nem szól rajta (bármely szálról): a saját videó
+     * szünetekor hosszú láncnál különben még másodpercekig szólna a hang az álló kép mellett. A rendszerhang-
+     * felmintavételező híd pufferét nem üríti.
+     */
+    void requestQuietFlush() {
+        if (loop && flushEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), flushEvent_);
+    }
+    /** Hányszor ürült a lánc a requestQuietFlush kérésére (diagnosztika, tesztek). */
+    uint32_t quietFlushes() const { return quietFlushes_.load(std::memory_order_relaxed); }
+
     /** A legutóbbi feldolgozott blokk hossza (a gráf tényleges quantuma) mintában. */
     uint32_t actualQuantum() const { return lastQuantum_.load(std::memory_order_relaxed); }
     /** A feldolgozás átlagos terhelése a quantum idejéhez képest (0–1, csúszó átlag). */
@@ -587,6 +598,7 @@ public:
         optsEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onOptsEvent, this);
         liveUpsEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onLiveUpsEvent, this);
         targetEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onTargetEvent, this);
+        flushEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onFlushEvent, this);
         appliedLatency_ = latencyReq_.load();
 
         // Formátum: 32 bites lebegőpontos, sztereó, nem-interleaved; a mintavételt a gráf adja (rate = 0)
@@ -680,6 +692,7 @@ public:
             if (resumeTimer_) { pw_loop_destroy_source(l, resumeTimer_); resumeTimer_ = nullptr; }
             if (liveUpsEvent_) { pw_loop_destroy_source(l, liveUpsEvent_); liveUpsEvent_ = nullptr; }
             if (targetEvent_) { pw_loop_destroy_source(l, targetEvent_); targetEvent_ = nullptr; }
+            if (flushEvent_) { pw_loop_destroy_source(l, flushEvent_); flushEvent_ = nullptr; }
         }
         for (auto& z : zones_) if (z && z->stream) { pw_stream_destroy(z->stream); z->stream = nullptr; }
         destroyKeepAlive();
@@ -744,6 +757,10 @@ private:
     struct spa_source* resumeTimer_ = nullptr;        // csak a fő hurok szála
     struct spa_source* reconnectTimer_ = nullptr;     // csak a fő hurok szála (lejátszó stream újracsatlakozás)
     struct spa_source* targetEvent_ = nullptr;        // csak a fő hurok szála (célváltozás / ALSA elengedés ébresztése)
+    struct spa_source* flushEvent_ = nullptr;         // csak a fő hurok szála (requestQuietFlush)
+    std::atomic<bool> flushWanted_{false};            // fő hurok -> valós idejű szál: halkítás, majd ürítés
+    std::atomic<uint32_t> quietFlushes_{0};
+    uint32_t flushFadePos_ = 0;                       // csak a valós idejű szál: a halkításból már lefutott minták
     pw_reconnect::State reconnect_;                   // csak a fő hurok szála
     mutable std::mutex sinksMu_;
     std::unordered_map<uint32_t, pw_reconnect::SinkCandidate> knownSinksById_; // külső (nem aqulify*, nem dummy) Audio/Sink csomópontok
@@ -1081,6 +1098,7 @@ private:
         s += "\",\"detection\":true,\"sources\":[";
         bool first = true;
         for (const auto& src : liveSources_) {
+            if (src.ownVideo()) continue;   // nem más program: a felület nem kínálja besorolásra
             const std::string key = livesrc::sourceKey(src);
             if (key.empty()) continue;
             auto ov = liveApps_.find(key);
@@ -1095,15 +1113,17 @@ private:
         liveStatusJson_ = std::move(s);
     }
 
-    /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). */
-    bool hasRunningFeeder() const {
+    /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). otherThanVideo: a saját
+     *  videólejátszónkon kívül. */
+    bool hasRunningFeeder(bool otherThanVideo = false) const {
         const uint32_t own = ownSinkNodeId_.load(std::memory_order_acquire);
         if (own == 0) return false;
         for (const auto& [lid, ends] : registryLinks_) {
             (void)lid;
             if (ends.inNode != own) continue;
             auto it = feederNodes_.find(ends.outNode);
-            if (it != feederNodes_.end() && it->second->state == PW_NODE_STATE_RUNNING) return true;
+            if (it == feederNodes_.end() || it->second->state != PW_NODE_STATE_RUNNING) continue;
+            if (!otherThanVideo || it->second->appName != livesrc::kOwnVideoName) return true;
         }
         return false;
     }
@@ -2590,6 +2610,32 @@ private:
         }
     }
 
+    static void onFlushEvent(void* data, uint64_t) {
+        auto* self = static_cast<AetherSinkNode*>(data);
+        // Álló gráfnál a kérés a következő program elejét halkítaná el, ezért csak futó kimenetnél él
+        if (self->playbackStreaming.load(std::memory_order_acquire) && !self->hasRunningFeeder(true))
+            self->flushWanted_.store(true, std::memory_order_release);
+    }
+
+    /** Valós idejű: a kért ürítés előtti lineáris halkítás a kész kimeneteken; a végén a láncok üresen folytatják (a
+     *  felúsztatás a láncé, AetherChain::flushRT). Kérés nélkül a jelhez nem nyúl. */
+    void quietFlushRT(float* const* L, float* const* R, int outputs, uint32_t n, uint32_t sr) {
+        if (!flushWanted_.load(std::memory_order_acquire)) return;
+        const uint32_t len = std::max<uint32_t>(64, sr / 100);
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint32_t p = std::min(len, flushFadePos_ + i);
+            const float g = static_cast<float>(len - p) / static_cast<float>(len);
+            for (int k = 0; k < outputs; ++k) { L[k][i] *= g; R[k][i] *= g; }
+        }
+        flushFadePos_ += n;
+        if (flushFadePos_ < len) return;
+        flushFadePos_ = 0;
+        flushWanted_.store(false, std::memory_order_relaxed);
+        chain.requestFlush();
+        for (int k = 1; k < multiout::kMaxOutputs; ++k) multi_.chain(k).requestFlush();
+        quietFlushes_.fetch_add(1, std::memory_order_relaxed);
+    }
+
     static void onPlaybackProcess(void* data) {
         auto* self = static_cast<AetherSinkNode*>(data);
         RtInFlightGuard rtGuard(self->playbackInFlight_);
@@ -2747,6 +2793,7 @@ private:
             self->multi_.process(self->inL_.data(), self->inR_.data(), oL, oR, n);
             // A futó beállításból, a feldolgozás után: módváltásnál a régi mód az úsztatás végéig él
             const auto& cfg = self->multi_.config();
+            self->quietFlushRT(oL, oR, multiout::kMaxOutputs, n, sr);
             self->bus_->publish(cfg.mode == multiout::Mode::Crossover, cfg.numOutputs, oL, oR, n, pwt.now, sr);
         } else if (self->crossoverOn_) {
             // A munkapuffernél nagyobb quantum: a keresztváltó nem fut le, teljes sáv helyett csend (hangszóróvédelem)
@@ -2755,6 +2802,7 @@ private:
             self->bus_->bypass(outL, outR, n, sr);
         } else {
             self->chain.process(outL, outR, n);
+            self->quietFlushRT(&outL, &outR, 1, n, sr);
             self->bus_->bypass(outL, outR, n, sr);
         }
         self->visualizerTap.write(outL, outR, n);

@@ -25,6 +25,7 @@ run "Motor: szobamérés közben megszakadó motor" python3 -I "$HERE/measure_in
 run "Motor: útonkénti EQ" python3 -I "$HERE/way_eq_live.py"
 run "Motor: DSP-modulok" python3 -I "$HERE/modules_live.py"
 run "Motor: egy fájlba mentett lemez (CUE)" python3 -I "$HERE/cue_live.py"
+run "Motor: videó a lejátszási sorban" python3 -I "$HERE/video_queue_live.py"
 run "Motor: haladó hangkimenet" python3 -I "$HERE/audio_opts_live.py"
 run "Motor: dalszöveg és a kiírt hely pontossága" python3 -I "$HERE/lyrics_live.py"
 run "Motor: felmintavételezés" python3 -I "$HERE/upsample_live.py"
