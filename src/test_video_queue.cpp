@@ -82,6 +82,7 @@ struct Host {
         }
     }
     void handle(const json::Value& v) {
+        if (!v.get("token")) return;   // pl. a filmek listája
         const uint64_t t = static_cast<uint64_t>(v.get("token")->num);
         if (v.get("type")->str == "video_open") {
             if (openDelayMs) sleepMs(openDelayMs);
@@ -102,7 +103,7 @@ struct Host {
             if (stopDelayMs) sleepMs(stopDelayMs);
             if (t == token) { audible = false; }
             send(t, "\"event\":\"stopped\"");
-        } else if (a == "pause") { audible = false; position(false); }
+        } else if (a == "pause") { if (pauseDelayMs) sleepMs(pauseDelayMs); audible = false; position(false); }
         else if (a == "play") { audible = true; if (v.get("position")) pos = v.get("position")->num; position(true); }
         else if (a == "seek") { pos = v.get("position")->num; position(true); }
     }
@@ -114,7 +115,7 @@ struct Host {
     uint64_t client;
     std::atomic<uint64_t> token{ 0 };
     std::atomic<bool> audible{ false }, deaf{ false };
-    std::atomic<int> stopDelayMs{ 0 }, openDelayMs{ 0 };
+    std::atomic<int> stopDelayMs{ 0 }, openDelayMs{ 0 }, pauseDelayMs{ 0 };
     double pos = 0;
     std::mutex m;
     std::condition_variable cv;
@@ -356,6 +357,41 @@ static void testTwoHosts() {
     CHECK(all.find("masik.mp4") == std::string::npos && all.find(g_dir.filename().string()) == std::string::npos, "útvonal egyik kifelé menő üzenetben sincs");
 }
 
+static void testRemoteNeeds() {
+    std::printf("[6b] Filmek listája, teljes képernyő, ok nyitott ablak nélkül\n");
+    Rig r;
+    const QueueItem film = r.v("film.mkv"), last = r.v("masik.mp4");
+    std::ofstream(g_dir / "torolt.mkv") << "x";
+    r.v("torolt.mkv");
+    fs::remove(g_dir / "torolt.mkv");
+    r.store.remember(film.id, 100, 600);
+    r.ctl.sendList(1);
+    CHECK(waitUntil([&] { return r.a.count("video_list") == 1; }), "a lista megjön annak, aki kérte");
+    const json::Value l = J(r.a.last("video_list"));
+    const auto& it = l.get("items")->arr;
+    CHECK(it.size() == 3 && it[0].get("title")->str == "torolt" && !it[0].get("available")->b && it[1].get("id")->str == last.id &&
+          it[2].get("available")->b && it[2].get("position")->num == 100 && it[2].get("duration")->num == 600, "a legutóbbi elöl, hellyel, a törölt fájl jelölve");
+    CHECK(r.a.last("video_list").find(".mkv") == std::string::npos && r.a.last("video_list").find(g_dir.filename().string()) == std::string::npos, "útvonal nincs benne");
+    r.q.play({ film }, 0);
+    CHECK(r.error() == "no_host", "nyitott ablak nélkül az állapotban is ott az ok (%s)", r.error().c_str());
+    r.host();
+    r.q.command("play", 0);
+    CHECK(r.videoPlays(0) && r.error().empty(), "ablakkal elindul, a hiba eltűnik");
+    r.ctl.set(J("{\"key\":\"fullscreen\",\"value\":true}"), true);
+    CHECK(waitUntil([&] { return r.a.count("\"key\":\"fullscreen\",\"value\":true") == 1; }) && r.ctl.stateJson().find("\"fullscreen\":false") != std::string::npos,
+          "a teljes képernyő kérése átmegy, de az állapot még a régi");
+    const uint64_t ver = r.ctl.version();
+    r.a.event(r.ctl.currentToken(), "\"event\":\"view\",\"fullscreen\":true,\"screen\":\"HDMI-1\"");
+    CHECK(waitUntil([&] { return r.ctl.stateJson().find("\"fullscreen\":true,\"screen\":\"HDMI-1\"") != std::string::npos; }) && r.ctl.version() == ver + 1,
+          "a felület jelzése után a tényleges állapot látszik");
+    r.a.event(r.ctl.currentToken(), "\"event\":\"view\",\"fullscreen\":true,\"screen\":\"HDMI-1\"");
+    for (int i = 0; i < 20; ++i) r.a.event(r.ctl.currentToken(), "\"event\":\"position\",\"position\":" + std::to_string(100 + i) + ",\"playing\":true");
+    sleepMs(100);
+    CHECK(r.ctl.version() == ver + 1, "változatlan jelzés és a hely haladása nem küld új állapotot");
+    r.q.command("stop", 0);
+    CHECK(r.ctl.stateJson().find("\"fullscreen\":false") != std::string::npos, "leállítva nincs teljes képernyő");
+}
+
 static void testPause() {
     std::printf("[7] Szünet, folytatás, más hang indítása\n");
     Rig r; r.host();
@@ -372,6 +408,22 @@ static void testPause() {
     r.q.command("toggle", 0);
     CHECK(waitUntil([&] { return r.status() == "playing"; }) && r.a.last("\"action\":\"play\"").find("\"position\":41.000") != std::string::npos,
           "folytatás pontosan a megállás helyéről");
+    // a felület közben hallgatott (kSilentMs), azután jön a szünet: az állapotnak akkor is ki kell mennie
+    CHECK(waitUntil([&] { return !r.ctl.info().playing; }, 4000), "hallgató felületnél a hely nem halad");
+    r.q.command("pause", 0);
+    uint64_t v0 = 0;
+    CHECK(waitUntil([&] { return r.status() == "paused"; }), "a szünet ekkor is életbe lép");
+    r.q.command("play", 0);
+    waitUntil([&] { return r.status() == "playing" && r.ctl.info().playing; });
+    waitUntil([&] { return !r.ctl.info().playing; }, 4000);
+    {   // a parancs utáni első állapot még „playing”; a felület jelzése után újnak kell jönnie
+        r.a.pauseDelayMs = 100;
+        r.q.command("pause", 0);
+        v0 = r.ctl.version();
+    }
+    CHECK(waitUntil([&] { return r.status() == "paused"; }) && r.ctl.version() > v0, "és új állapotüzenet is megy róla");
+    r.q.command("play", 0);
+    r.videoPlays(0);
     std::atomic<bool> ran{ false };
     CHECK(r.q.runAfterVideo([&] { ran = !r.a.audible; }) && waitUntil([&] { return ran.load(); }), "más fájl a videó leállása után indul");
     CHECK(!r.q.runAfterVideo([] {}), "videó nélkül a hívó azonnal indíthat");
@@ -463,6 +515,7 @@ int main() {
     testStopTimeout();
     testHostLoss();
     testTwoHosts();
+    testRemoteNeeds();
     testPause();
     testStress();
     testStore();

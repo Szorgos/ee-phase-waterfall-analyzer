@@ -121,6 +121,36 @@ bool VideoStore::resolve(const std::string& id, std::string& path) const {
     return false;
 }
 
+bool VideoStore::item(const std::string& id, QueueItem& out) const {
+    std::lock_guard<std::mutex> lk(m_);
+    for (const auto& e : items_)
+        if (e.id == id) {
+            out = QueueItem{};
+            out.id = e.id;
+            out.title = e.title;
+            out.duration = e.duration;
+            out.kind = QueueItem::Kind::Video;
+            return true;
+        }
+    return false;
+}
+
+std::string VideoStore::listJson() const {
+    std::vector<Entry> v;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        v.assign(items_.begin(), items_.begin() + static_cast<std::ptrdiff_t>(std::min(items_.size(), kMaxListed)));
+    }
+    std::string s = "{\"type\":\"video_list\",\"items\":[";
+    for (size_t i = 0; i < v.size(); ++i) {
+        std::error_code ec;
+        const bool there = std::filesystem::is_regular_file(u8Path(v[i].path), ec);   // a zár nélkül
+        s += (i ? ",{" : "{") + std::string("\"id\":") + q(v[i].id) + ",\"title\":" + q(v[i].title) + ",\"duration\":" + num(v[i].duration) +
+             ",\"position\":" + num(v[i].position) + ",\"available\":" + (there ? "true" : "false") + "}";
+    }
+    return s + "]}";
+}
+
 double VideoStore::resumeAt(const std::string& id) const {
     std::lock_guard<std::mutex> lk(m_);
     if (!resume_) return 0.0;
@@ -196,6 +226,45 @@ const char* VideoController::stName(St s) {
     return "idle";
 }
 
+VideoController::~VideoController() {
+    {
+        std::lock_guard<std::mutex> lk(listM_);
+        listQuit_ = true;
+    }
+    listCv_.notify_all();
+    if (listTh_.joinable()) listTh_.join();
+}
+
+void VideoController::sendList(uint64_t client) {
+    {
+        std::lock_guard<std::mutex> lk(listM_);
+        if (std::find(listFor_.begin(), listFor_.end(), client) == listFor_.end()) listFor_.push_back(client);
+        if (!listTh_.joinable())
+            listTh_ = std::thread([this] {
+                std::unique_lock<std::mutex> l(listM_);
+                for (;;) {
+                    listCv_.wait(l, [this] { return listQuit_ || !listFor_.empty(); });
+                    if (listQuit_) return;
+                    std::vector<uint64_t> to;
+                    to.swap(listFor_);
+                    l.unlock();
+                    const std::string s = store_.listJson();
+                    if (cfg_.send) for (uint64_t c : to) cfg_.send(c, s);
+                    l.lock();
+                }
+            });
+    }
+    listCv_.notify_all();
+}
+
+void VideoController::nothingOpened(const QueueItem&, const std::string& error, size_t) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (token_ != 0 || error.empty()) return;
+    error_ = error;
+    errorCodec_.clear();
+    bumpLocked();
+}
+
 void VideoController::run(Out& o) {
     if (cfg_.send) for (const auto& [c, t] : o.msgs) cfg_.send(c, t);
     if (o.silenced && cfg_.silenced) cfg_.silenced();
@@ -253,6 +322,8 @@ void VideoController::stopLocked(Out& o, const char* error) {
     detailsJson_.clear();
     chapters_ = 0;
     settings_.clear();
+    viewFull_ = false;
+    viewScreen_.clear();
     bumpLocked();
 }
 
@@ -528,7 +599,9 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
                         ",\"height\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("height")), 0.0, 100000.0))) +
                         ",\"fps\":" + num(number(msg.get("fps"))) + ",\"vcodec\":" + q(text(msg.get("vcodec"), 32)) +
                         ",\"acodec\":" + q(text(msg.get("acodec"), 32)) + ",\"hdr\":" + (boolean(msg.get("hdr")) ? "true" : "false") +
-                        ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) + ",\"tracks\":[";
+                        ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) +
+                        ",\"aid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("aid")), 0.0, 9999.0))) +
+                        ",\"sid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("sid")), 0.0, 9999.0))) + ",\"tracks\":[";
         size_t n = 0;
         if (const json::Value* a = msg.get("tracks"); a && a->type == json::Value::Type::Array)
             for (const auto& x : a->arr) {
@@ -553,7 +626,8 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         const bool playing = boolean(msg.get("playing"));
         pos_ = std::max(0.0, number(msg.get("position")));
         posAt_ = lastEvent_;
-        const bool changed = playing != advancing_;
+        const bool was = advancing_;
+        const St before = st_;
         advancing_ = playing;
         if (playing && st_ == St::Paused && wantPlay_) st_ = St::Playing;
         else if (!playing && st_ == St::Playing && !wantPlay_) {
@@ -561,7 +635,14 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
             o.silenced = true;   // a kép áll: a láncban maradt hang se szóljon ki
             rememberLocked();
         }
-        if (changed) bumpLocked();
+        if (playing != was || st_ != before) bumpLocked();   // a szünet akkor is látsszon, ha a hely már előtte sem haladt
+    } else if (ev == "view") {
+        const bool full = boolean(msg.get("fullscreen"));
+        const std::string on = text(msg.get("screen"), 128);
+        if (full == viewFull_ && on == viewScreen_) return;
+        viewFull_ = full;
+        viewScreen_ = on;
+        bumpLocked();
     } else if (ev == "ended") {
         st_ = St::Ended;
         pos_ = duration_;
@@ -611,7 +692,11 @@ void VideoController::set(const json::Value& msg, bool remote) {
             };
             std::string val;
             bool keep = true;
-            if (key == "snapshot") {
+            if (key == "fullscreen") {   // csak kérés: az állapotba a gazda "view" jelzése kerül
+                if (v->type != json::Value::Type::Bool) return;
+                val = v->b ? "true" : "false";
+                keep = false;
+            } else if (key == "snapshot") {
                 cmdLocked(o, "\"action\":\"snapshot\"");
                 keep = false;
             } else if (key == "step") {
@@ -666,7 +751,7 @@ std::string VideoController::stateJson() const {
         for (const auto& [k, v] : settings_) { s += (first ? "\"" : ",\"") + k + "\":" + v; first = false; }
         s += "}";
     }
-    s += ",\"screen\":" + q(screen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
+    s += std::string(",\"fullscreen\":") + (viewFull_ ? "true" : "false") + ",\"screen\":" + q(viewScreen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
     if (h) for (size_t i = 0; i < h->decoders.size(); ++i) s += (i ? "," : "") + q(h->decoders[i]);
     s += std::string("],\"resume\":") + (store_.resume() ? "true" : "false");
     return s + "}";

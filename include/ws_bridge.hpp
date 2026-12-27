@@ -222,6 +222,8 @@ struct BridgeCallbacks {
     std::function<void(uint64_t client, const std::string& type, const json::Value& msg)> videoHost;
     std::function<void(uint64_t client)> videoHostGone;
     std::function<void(const json::Value& msg, bool remote)> videoSet;
+    /** "video_list" bármely klienstől; a válasz a relay sendTo()-ján jön, amikor kész. */
+    std::function<void(uint64_t client)> videoList;
     std::function<std::string()> videoStateJson;
     std::function<uint64_t()> videoVersion;
     /**
@@ -3710,6 +3712,10 @@ private:
         if (type == "video_host" || type == "video_event") {
             // A videó gazdája csak a saját felület lehet: a hálózatról és kulcs nélkül a kérésnek nincs hatása
             if (cur_ && !remote && cur_->keyed && cb_.videoHost) cb_.videoHost(cur_->serial, type, msg);
+            return;
+        }
+        if (type == "video_list") {
+            if (cur_ && cb_.videoList) cb_.videoList(cur_->serial);
             return;
         }
         if (type == "video_set") {

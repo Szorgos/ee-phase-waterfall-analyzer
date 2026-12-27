@@ -359,7 +359,12 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
         index = dir < 0 ? index - 1 : index + 1;
     }
     if (error) *error = lastError;
-    if (!skipped.empty()) out().nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
+    if (!skipped.empty()) {
+        out().nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
+        // a videó oka a videó állapotába is (a távirányító ebből tudja, hogy pl. nincs nyitott ablak)
+        if (video && &out() != video && skipped.front().first.kind == QueueItem::Kind::Video)
+            video->nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
+    }
     return false;
 }
 bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* error) {

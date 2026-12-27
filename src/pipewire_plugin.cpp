@@ -1285,6 +1285,7 @@ int main(int argc, char* argv[]) {
     cb.videoHost = [&](uint64_t client, const std::string& type, const json::Value& msg) { videoCtl.hostMessage(client, type, msg); };
     cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
     cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
+    cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
     cb.videoStateJson = [&] { return videoCtl.stateJson(); };
     cb.videoVersion = [&] { return videoCtl.version(); };
     // Lejátszási listák (3c): a motor tárolja (playlists.json)

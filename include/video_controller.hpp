@@ -11,6 +11,7 @@
  *   esemény a tétel jelét (token) viszi; a régi jelű esemény kiesik.
  * - A leállás akkor kész, ha a gazda visszajelezte (stopped / ended / error), vagy a kapcsolata megszűnt. A sor a zenét
  *   csak ezután indítja (waitStopped), így a kettő nem szól egyszerre.
+ * - A tényleges megjelenést (teljes képernyő, kijelző) a gazda "view" eseménye mondja meg; az állapotban ez áll, nem a kérés.
  * - Ha a gazda eltűnik, kHostGraceMs-ig visszatérhet ugyanazzal a tétellel (a video_host "token" mezője); utána a videó
  *   leálltnak számít, a helye megmarad.
  *
@@ -53,6 +54,12 @@ public:
     /** Felvétel a sorhoz; false: nem létező vagy nem videófájl (error: "file" / "not_video"). */
     bool add(const std::string& path, QueueItem& item, std::string* error);
     bool resolve(const std::string& id, std::string& path) const;
+    /** Egy már ismert videó a sorhoz (a hálózatról is kérhető: útvonal nem kell hozzá); false: ismeretlen azonosító. */
+    bool item(const std::string& id, QueueItem& out) const;
+    /** A legutóbb megnyitott videók üzenete ("video_list"), útvonal és mappanév nélkül. Megnézi, megvannak-e a fájlok
+     *  (hálózati meghajtónál lassú lehet): a híd szálán ne hívd. */
+    std::string listJson() const;
+    static constexpr size_t kMaxListed = 200;
     /** Ahol a film abbamaradt (0: az elejétől). */
     double resumeAt(const std::string& id) const;
     /** A hely megjegyzése (a határokon kívül: törlése). Kikapcsolt folytatásnál nem csinál semmit. */
@@ -101,6 +108,7 @@ public:
     static constexpr int kSaveEveryMs = 10000;    // a folytatás helyének mentése lejátszás közben
 
     VideoController(VideoStore& store, Config cfg) : store_(store), cfg_(std::move(cfg)) {}
+    ~VideoController() override;
 
     // ---- a híd felől
     /** video_host / video_event a client kapcsolatról (a híd csak helyi, kulccsal azonosított kliensét adja át). */
@@ -112,6 +120,9 @@ public:
     /** A video_state üzenet; útvonal nincs benne. A version minden látható változáskor nő (a hely nem számít annak). */
     std::string stateJson() const;
     uint64_t version() const { return version_.load(); }
+
+    /** "video_list" kérés bármely klienstől: a válasz saját szálon készül, és a send visszahívással megy ki. */
+    void sendList(uint64_t client);
 
     /** Más hang indul a gépen (rádió, fájl): a videó leáll. A híd szálán nem vár, máshol a visszajelzésig. */
     void stopForOther();
@@ -127,6 +138,8 @@ public:
     double position() const override;
     media::Info info() const override;
     void dropPrefetched() override {}
+    /** A sor nem tudott videót indítani (pl. nincs nyitott ablak): az állapotban minden kliens látja az okát. */
+    void nothingOpened(const QueueItem& item, const std::string& error, size_t count) override;
     bool running() const override;
     bool waitStopped(int ms) override;
     void queueTick() override;
@@ -183,9 +196,16 @@ private:
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
-    std::string screen_;
+    bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)
+    std::string viewScreen_;
+    std::string screen_;               // a kért kijelző a következő megnyitáshoz
     std::string heldId_;               // a gazda eltűnésekor szóló tétel és a helye (a folytatástól függetlenül)
     double heldPos_ = 0.0;
+    std::mutex listM_;
+    std::condition_variable listCv_;
+    std::vector<uint64_t> listFor_;    // a listára váró kapcsolatok
+    bool listQuit_ = false;
+    std::thread listTh_;               // az első kérés indítja
     // leállítás alatt álló tétel
     uint64_t stopping_ = 0, stoppingClient_ = 0;
 };
