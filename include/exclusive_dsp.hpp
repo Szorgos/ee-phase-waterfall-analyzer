@@ -126,6 +126,11 @@ public:
      */
     virtual void setInputModified(bool modified) noexcept { (void)modified; }
     /**
+     * Új szám első mintái jönnek a következő process() hívással (kézi váltás és folyamatos továbblépés is; tekerés nem). A
+     * felvétel átlagához igazodó modul (Kompresszor) elölről mér. Valós idejű szálról is hívható (csak atomi írás).
+     */
+    virtual void newTrack() noexcept {}
+    /**
      * A lánc a megosztott kimenetben fut-e (shared_player_dsp.hpp, macOS; alapból nem; nem valós idejű szálról, álló
      * kimenetnél). Ilyenkor a lánc saját digitális hangereje nem hat, mert a hangeszközé szabályoz (a beállított érték
      * megmarad), és ha a lánc nem módosít, a lejátszó mintái bitre érintetlenül mennek tovább (a ±1,0-s vágás sem fut:

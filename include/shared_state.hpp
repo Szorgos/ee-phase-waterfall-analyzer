@@ -20,7 +20,7 @@ constexpr uint32_t kSharedVersion = 22;           // 22: params v19 (Felharmonik
 //   19: 4 csatornás true-stereo IR blokk (LL, LR, RL, RR), még params v15-tel
 //   20: a 18 és a 19 egyesítése; az elrendezés egyikkel sem egyezik, ezért új szám és új név kell
 //   21: params v18 (közös fázissimítás: kFlagPhaseSmooth, psCount, psF0Hz, psQ)
-//   22: params v19 (Felharmonikusok: kFlagHarmonics, harm… mezők)
+//   22: params v19 (Felharmonikusok: kFlagHarmonics, harm… mezők; Kompresszor: kFlagCompressor, comp… mezők)
 
 // A közös memória a ParamData-t tartalmazza: ha az elrendezése változik, a régi plugin és az új motor nem
 // használhatja ugyanazt a memóriát. Ezért a paraméterverzió léptetésekor ezt is léptetni kell (a nevével együtt).
@@ -59,6 +59,7 @@ struct AetherSharedState {
     std::atomic<float> gainReductionDb;
     std::atomic<float> bassHarmonicsDb;   // a Bass Enhancer felharmonikus-szintje (a mérőhöz)
     std::atomic<HarmonicsLive> harmonicsInput;    // a Felharmonikusok végfok-modelljének élő értékei (v22)
+    std::array<std::atomic<float>, 12> compressorLive;   // a Kompresszor élő értékei, a CompressorLive mezőinek sorrendjében (v22)
     magic::DiagBlock magicDiag;           // a Magic Touch mérései (a lehallgatást író példányé)
     SharedTapRing tap;
 

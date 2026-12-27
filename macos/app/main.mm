@@ -352,6 +352,8 @@ struct Core {
         filePlayer.setInputModifiedSink(
             [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
             &playerDsp);
+        // Új szám: a Kompresszor a felvétel átlagát elölről méri
+        filePlayer.setTrackStartSink([](void* ctx) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->newTrack(); }, &playerDsp);
         return true;
     }();
     library::MusicLibrary musicLibrary;
@@ -970,6 +972,7 @@ struct Core {
     cb.bassHarmonics = [c]() {
         return c->playerOwnChain() ? c->playerDsp.bassHarmonicsDb() : c->engine.chain.bassHarmonicsDb();
     };
+    cb.compressorLive = [c]() { return c->playerOwnChain() ? c->playerDsp.compressorLive() : c->engine.chain.compressorLive(); };
     cb.harmonicsInput = [c]() { return c->playerOwnChain() ? c->playerDsp.harmonicsInput() : c->engine.chain.harmonicsInput(); };
     cb.setOutputSink = [c](const std::string& target) { c->setOutput(target); };
     // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a rendszer kimenetének váltása,

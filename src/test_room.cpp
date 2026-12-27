@@ -5388,6 +5388,10 @@ static void testU1VerifyMeasurement() {
             CHECK(!measureBypassParams(hm, MeasureBypass::Full).has(kFlagHarmonics) &&
                       !measureBypassParams(hm, MeasureBypass::Verify).has(kFlagHarmonics),
                   "U1 a Felharmonikusok a Full és a Verify mérésnél is ki");
+            hm.set(kFlagCompressor, true);
+            CHECK(!measureBypassParams(hm, MeasureBypass::Full).has(kFlagCompressor) &&
+                      !measureBypassParams(hm, MeasureBypass::Verify).has(kFlagCompressor),
+                  "U1 a Kompresszor a Full és a Verify mérésnél is ki");
         }
         CHECK(ver.preampDb == -6.5f && ver.numBands == 1 && ver.bands[0].gainDb == -8.0f && ver.chDelayMs[1] == 1.5f,
               "U1.2 Verify: az előerősítés, a sávok és a kimeneti késleltetés a felhasználóé");

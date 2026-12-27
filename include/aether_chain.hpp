@@ -3,7 +3,7 @@
  * @file aether_chain.hpp
  * @brief A teljes Aqulify DSP lánc (Linux PipeWire csomópont és Windows EQ APO plugin közös magja).
  *
- *   Magic Touch -> Preamp -> Mélyvágás -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Felharmonikusok -> Stereo Tools -> Mono-keverés
+ *   Magic Touch -> Preamp -> Mélyvágás -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Felharmonikusok -> Kompresszor -> Stereo Tools -> Mono-keverés
  *   -> Crossfeed (bs2b) -> Convolver (zita) -> Autogain (libebur128)
  *   -> csatornák (késleltetés / szint / polaritás) -> kimeneti fokozat: szorzó (több kimenetnél az útszint) és
  *   Limiter (LSP) -> dither
@@ -33,6 +33,7 @@
 #include "live_quality.hpp"
 #include "ir_data.hpp"
 #include "ee_dsp.hpp"
+#include "compressor.hpp"
 #include "harmonics.hpp"
 #include "magic_touch.hpp"
 #include "mono_bass.hpp"
@@ -467,6 +468,10 @@ public:
     double bassHarmonicsDb() const { return current_.has(kFlagBass) ? bass_.harmonicsDb() : -100.0; }
     /** A Felharmonikusok végfok-modelljének élő értékei; in = -1: most nem az fut. */
     HarmonicsLive harmonicsInput() const { return harm::active(current_) && current_.harmMode != 0 ? harm_.live() : HarmonicsLive{}; }
+    /** A Kompresszor élő értékei (bármely szálról); bands = 0: nem fut. */
+    CompressorLive compressorLive() const { return compOn_.load(std::memory_order_relaxed) ? comp::live(comp_.meter()) : CompressorLive{}; }
+    /** Új szám kezdődik (bármely szálról): a Kompresszor a felvétel átlagát elölről méri. Hangváltozást, kattanást nem okoz. */
+    void newTrack() noexcept { newTrack_.store(true, std::memory_order_release); }
     float stereoToolsPhaseCorrelation() const { return current_.has(kFlagStereoTools) ? stereoTools_.phaseCorrelation() : 0.0f; }
     size_t stereoToolsLatencySamples() const { return current_.has(kFlagStereoTools) ? stereoTools_.latency() : 0; }
     size_t limiterLatencySamples() const { return current_.has(kFlagLimiter) ? limiter_.latency() : 0; }
@@ -569,7 +574,7 @@ public:
     /** Módosítja-e a lánc a jelet (ha nem, a kimenet bitpontos, és a dither sem fut). A mélyvágás a Mono nélkül is. */
     static bool modifiesSignal(const ParamData& d) {
         const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
-        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || phase::active(d) || harm::active(d) ||
+        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || phase::active(d) || harm::active(d) || comp::active(d) ||
                (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
     }
 
@@ -579,6 +584,7 @@ public:
         loudness_.reset();
         bass_.reset();
         harm_.reset();
+        comp_.flush();
         stereoTools_.reset();
         monoBass_.reset();
         phaseSmooth_.reset();
@@ -588,6 +594,7 @@ public:
         abConv_.reset();
         abBass_.reset();
         abHarm_.reset();
+        abComp_.reset();
         abStereoTools_.reset();
         abMono_.reset();
         abSub_.reset();
@@ -670,6 +677,7 @@ private:
         limiter_.setSampleRate(sr);
         bass_.setSampleRate(sr);
         harm_.setSampleRate(sr);
+        comp_.prepare(sr);
         stereoTools_.setSampleRate(sr);
         monoBass_.setSampleRate(sr);
         firLatMix_.store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
@@ -680,6 +688,7 @@ private:
         abConv_.setSampleRate(sr, kChunk);
         abBass_.setSampleRate(sr, kChunk);
         abHarm_.setSampleRate(sr, kChunk);
+        abComp_.setSampleRate(sr, kChunk);
         abStereoTools_.setSampleRate(sr, kChunk);
         abMono_.setSampleRate(sr, kChunk);
         abSub_.setSampleRate(sr, kChunk);
@@ -780,6 +789,8 @@ private:
         if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
         // Felharmonikusok: be/ki (a 0 %-os hatás is ki) és a szerkezeti váltás úsztat, a mértékek a modulban simulnak
         if (harm::active(a) != harm::active(b) || (harm::active(b) && harm::structureDiffers(a, b))) return true;
+        // Kompresszor: csak a be/ki úsztat (a 0 %-os mérték is ki); a sávszám és a többi a modulban simul
+        if (comp::active(a) != comp::active(b)) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
         return limiterHere && stageNeedsDeclick(a, b);
@@ -805,6 +816,7 @@ private:
         if (current_.has(kFlagBass) && !old.has(kFlagBass)) bass_.reset();
         harmWasReset_ = harm::active(current_) && (!harm::active(old) || harm::structureDiffers(old, current_));
         if (harmWasReset_) { harm_.reset(); abHarm_.reset(); }
+        if (comp::active(current_) && !comp::active(old)) { comp_.reset(); abComp_.reset(); }
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
         if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
@@ -931,6 +943,8 @@ private:
         loudness_.update(d);
         bass_.update(d);
         harm_.update(d);
+        comp_.setParams(comp::toParams(d));
+        compOn_.store(comp::active(d), std::memory_order_relaxed);
         stereoTools_.update(d);
         monoBass_.update(d);
         phaseSmooth_.update(d);
@@ -1270,6 +1284,9 @@ private:
                                               [this](float* a, float* b, size_t n) { bass_.process(a, b, n); });
         if (harm::active(d)) abHarm_.process(L, R, m, harm_.latency(), d.harmCompare != 0,
                                              [this](float* a, float* b, size_t n) { harm_.process(a, b, n); });
+        if (newTrack_.load(std::memory_order_relaxed) && newTrack_.exchange(false, std::memory_order_acq_rel)) comp_.resetReference();
+        if (comp::active(d)) abComp_.process(L, R, m, 0, d.compCompare != 0,
+                                             [this](float* a, float* b, size_t n) { comp_.process(a, b, n); }, d.compMatch != 0);
         if (d.has(kFlagStereoTools)) abStereoTools_.process(L, R, m, 0, d.stCompare != 0,
                                                             [this](float* a, float* b, size_t n) { stereoTools_.process(a, b, n); });
         if (d.has(kFlagMono)) {
@@ -1570,7 +1587,9 @@ private:
     ee::Equalizer eq_;
     ee::Loudness loudness_;
     ee::BassEnhancer bass_;
-    harm::Harmonics harm_;   // Felharmonikusok: a Bass Enhancer után, a Stereo Tools előtt
+    harm::Harmonics harm_;   // Felharmonikusok: a Bass Enhancer után
+    dynamics::Dynamics comp_;   // Kompresszor: a Felharmonikusok után, a Stereo Tools előtt
+    std::atomic<bool> compOn_{false}, newTrack_{false};
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
     phase::PhaseSmooth phaseSmooth_;   // közös fázissimítás (S10-M1): a mélyvágás után, az EQ előtt
@@ -1579,6 +1598,7 @@ private:
     abcmp::AbCompare abEq_{ size_t{1} << 17 };
     abcmp::AbCompare abLoud_{ size_t{1} << 18 };   // a Loudness FFT-késleltetése (legfeljebb 65 536 minta) + blokk
     abcmp::AbCompare abConv_, abBass_, abHarm_, abStereoTools_;
+    abcmp::AbCompare abComp_{abcmp::kRing, 30000.0};
     abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
     // A mélyvágás FIR-késleltetése (S2, BW4: 384 kHz-en 10 Hz: 201 600 + 512 = 202 112 minta) + a 8192-es blokk
     static constexpr size_t kAbSubRing = size_t{1} << 18;

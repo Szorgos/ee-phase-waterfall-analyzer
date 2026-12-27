@@ -44,6 +44,7 @@
 #include "ir_curve.hpp"
 #include "ee_dsp.hpp"
 #include "live_quality.hpp"
+#include "compressor_json.hpp"
 #include "harmonics_json.hpp"
 #include "self_path.hpp"
 #include "media_session.hpp"
@@ -96,6 +97,8 @@ struct BridgeCallbacks {
     std::function<double()> bassHarmonics;
     /** A Felharmonikusok végfok-modelljének élő értékei, in = -1: nem fut (opcionális, spectrum.hx). */
     std::function<HarmonicsLive()> harmonicsInput;
+    /** A Kompresszor élő értékei, bands = 0: nem fut (opcionális, spectrum.cx). */
+    std::function<CompressorLive()> compressorLive;
     // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
     // nincs beállítva: a futásidejű mezők elmaradnak
     std::function<MonoRuntime(int zone, const ParamData& wanted)> monoRuntime;
@@ -3913,6 +3916,7 @@ private:
             else if (mod == "loudness") p.set(kFlagLoudness, on);
             else if (mod == "stereo") p.set(kFlagStereoTools, on);
             else if (mod == "harmonics") p.set(kFlagHarmonics, on);
+            else if (mod == "compressor") p.set(kFlagCompressor, on);
             else changed = false;
             // Az EQ és a Konvolver egymást kizárja: a másik kikapcsolódik
             if (on && mod == "eq") p.set(kFlagConvolver, false);
@@ -3924,6 +3928,7 @@ private:
             if (!on && mod == "loudness") p.loudCompare = 0;
             if (!on && mod == "stereo") p.stCompare = 0;
             if (!on && mod == "harmonics") p.harmCompare = p.harmSolo = 0;
+            if (!on && mod == "compressor") p.compCompare = 0;
         } else if (type == "set_eq_compare") {
             p.eqCompare = num(msg, "compare", p.eqCompare) != 0.0 ? 1 : 0;
         } else if (type == "set_conv_compare") {
@@ -3943,6 +3948,13 @@ private:
             }
         } else if (type == "set_harmonics_compare") {
             p.harmCompare = num(msg, "compare", p.harmCompare) != 0.0 ? 1 : 0;
+        } else if (type == "set_compressor") {   // részleges is lehet; hibás mezőnél nincs változás (compressor_json.hpp)
+            if (const std::string bad = comp::applyMessage(msg, p); !bad.empty()) {
+                sendText("{\"type\":\"error\",\"error\":\"compressor\",\"reason\":\"" + bad + "\"}");
+                return;
+            }
+        } else if (type == "set_compressor_compare") {
+            p.compCompare = num(msg, "compare", p.compCompare) != 0.0 ? 1 : 0;
         } else if (type == "get_harmonics_model") {
             sendText(harm::modelJson(p, reqSeq));
             return;
@@ -4289,6 +4301,8 @@ private:
             appendFloat(s, cb_.bassHarmonics(), 1);
         }
         if (const std::string h = harmonicsLive(); !h.empty()) s += ",\"hx\":" + h;
+        if (cb_.compressorLive)
+            if (const std::string c = comp::liveJson(cb_.compressorLive()); !c.empty()) s += ",\"cx\":" + c;
         if (includeStereo) {
             s += ",\"levels_l\":[";
             const auto& ll = a.levelsL();
@@ -4526,6 +4540,7 @@ public:
         }
         if (cb_.getParams && cb_.setParams) {   // Felharmonikusok (harmonics_json.hpp)
             caps += ",\"harmonics\"";   // az előző elem miatt a lista itt már nem üres
+            caps += ",\"compressor\"";   // Kompresszor (compressor_json.hpp)
         }
         if (canLoadProfile()) {   // A9: teljes hanglánc a profilban ("chain" mező, load_profile -> profile_loaded)
             if (hasCap) caps += ",";
@@ -4569,6 +4584,7 @@ public:
         s += ",\"loudness\":"; s += p.has(kFlagLoudness) ? "1" : "0";
         s += ",\"stereo\":"; s += p.has(kFlagStereoTools) ? "1" : "0";
         s += ",\"harmonics\":"; s += p.has(kFlagHarmonics) ? "1" : "0";
+        s += ",\"compressor\":"; s += p.has(kFlagCompressor) ? "1" : "0";
         s += "},\"crossfeedPreset\":" + std::to_string(p.crossfeedPreset);
         s += ",\"eqMode\":" + std::to_string(p.eqMode);
         s += ",\"eqLowBands\":"; s += p.has(kFlagEqLinearBass) ? "1" : "0";   // mély sávok: 0 pontos, 1 végig lineáris
@@ -4661,6 +4677,7 @@ public:
         s += '}';
         if (!zoned) s += ",\"phase_smooth\":" + buildPhaseSmoothJson(p);   // csak a fő lánc kaphatja (S10 zár)
         s += ",\"harmonics\":" + harm::stateJson(p);
+        s += ",\"compressor\":" + comp::stateJson(p);
         s += ",\"autogain\":{\"target\":"; appendFloat(s, p.agcTargetLufs, 1);
         s += ",\"maxGain\":"; appendFloat(s, p.agcMaxGainDb, 1); s += '}';
         s += ",\"outstage\":{\"delayL\":"; appendFloat(s, p.chDelayMs[0], 2);

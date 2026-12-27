@@ -149,6 +149,7 @@ public:
     bool pauseFadeDone() const override { return pauseFade_.isDone(); }
     void clearPauseFade() override { pauseFade_.clear(); }
     void setInputModified(bool modified) noexcept override { chain_.setInputModified(modified); }
+    void newTrack() noexcept override { chain_.newTrack(); }
     /** A lánc futó EQ-rangja (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
     size_t eqRank() const { return chain_.eqFirRank(); }
     /** Az EQ futó kernele a legutóbb alkalmazott beállításé-e (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
@@ -170,6 +171,7 @@ public:
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     double bassHarmonicsDb() const { return bass_.load(); }
     HarmonicsLive harmonicsInput() const { return harmIn_.load(); }
+    CompressorLive compressorLive() const { return chain_.compressorLive(); }
     /** A Magic Touch diagnosztikája (AetherChain::magicDiag). */
     bool magicDiag(magic::MagicDiag& out) const { return chain_.magicDiag(out); }
     /** A lánc nem módosítja a jelet (az utolsó alkalmazott beállítás szerint). */

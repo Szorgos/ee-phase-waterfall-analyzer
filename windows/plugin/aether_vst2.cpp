@@ -243,6 +243,7 @@ private:
                 st->gainReductionDb.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
                 st->bassHarmonicsDb.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
                 st->harmonicsInput.store(chain_.harmonicsInput(), std::memory_order_relaxed);
+                comp::store(st->compressorLive, chain_.compressorLive());
                 st->ownerTickMs.store(now, std::memory_order_release);
             }
         }

@@ -1048,6 +1048,13 @@ int main(int argc, char* argv[]) {
 #endif
         return node.chain.harmonicsInput();
     };
+    cb.compressorLive = [&]() -> CompressorLive {
+#if defined(AQ_HAVE_ALSA)
+        if (playerFilePlayer && playerFilePlayer->isDopActive()) return {};
+        if (playerExclusive()) return playerDsp->compressorLive();
+#endif
+        return node.chain.compressorLive();
+    };
 
     std::string cachedSinksJson = "[]";
     std::string cachedCurrentSink = "";
@@ -1241,12 +1248,22 @@ int main(int argc, char* argv[]) {
     filePlayer.setInputModifiedSink(
         [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
         playerDsp.get());
+    // Új szám: a Kompresszor a felvétel átlagát elölről méri, a lejátszó saját láncában és a közös (PipeWire-) láncban is
+    struct TrackStart { player::ChainPlayerDsp* own; AetherChain* shared; } trackStart{ playerDsp.get(), &node.chain };
+    filePlayer.setTrackStartSink(
+        [](void* ctx) noexcept {
+            const auto* c = static_cast<const TrackStart*>(ctx);
+            c->own->newTrack();
+            c->shared->newTrack();
+        },
+        &trackStart);
     playerFilePlayer = &filePlayer;
 #else
     auto pwOut = std::make_unique<player::PwPlayerOutput>("aqulify_sink");
     pwPlayerRaw = pwOut.get();
     player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
     player::FilePlayer filePlayer(std::move(pwOut));
+    filePlayer.setTrackStartSink([](void* ctx) noexcept { static_cast<AetherChain*>(ctx)->newTrack(); }, &node.chain);
 #endif
     // Zenetár (2.x): a mentett zenei mappák, különben a Zene mappa; a bejárás a háttérben indul
     library::MusicLibrary musicLibrary;

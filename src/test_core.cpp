@@ -8479,6 +8479,8 @@ static void testBridgeHarmonics() {
     const bool parsed = json::parse(wsWaitFor(s, "\"type\":\"harmonics_model\"", 2000), m);
     const json::Value *x = m.get("x"), *y = m.get("y"), *load = m.get("load");
     CHECK(parsed && x && y && load && load->get("db") && m.get("seq")->num == 7 && x->arr.size() == 65 && y->arr.size() == 65 && y->arr[32].num == 0.0 &&
+              m.get("curves") && m.get("curves")->arr.size() == 6 && m.get("shifts")->arr.size() == 6 && m.get("curves")->arr[0].arr.size() == 65 &&
+              m.get("curves")->arr[0].arr[64].num == y->arr[64].num && m.get("curves")->arr[3].arr[64].num < 1.0 &&
               x->arr[0].num == -1.0 && std::fabs(y->arr[64].num - 1.0592) < 0.001 && std::fabs(y->arr[0].num + 1.0664) < 0.001 && load->get("db")->arr.size() == 64 && load->get("db")->arr[63].num > 1.0,
           "M3: harmonics_model: 65 pontos görbe (0-n átmegy, a széle a másik megoldóé: 1,059 / -1,066), 64 pontos visszahatás");
     net::closeSocket(s);
@@ -8512,6 +8514,87 @@ static void testBridgeHarmonics() {
     CHECK(std::memcmp(reinterpret_cast<const char*>(&back) + kParamSizeV18, reinterpret_cast<const char*>(&p) + kParamSizeV18, sizeof p - kParamSizeV18) == 0,
           "M3: a state.harmonics a profilból bájtra ugyanazt adja vissza");
 }
+
+/** Kompresszor (M2): set_module_compressor, set_compressor, state, spectrum.cx és a láncos profil. */
+static void testBridgeCompressor() {
+    std::printf("[M2] Kompresszor a hídon és a profilban\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::atomic<bool> run{false};
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float* p, size_t n) -> size_t { std::fill(p, p + 2 * n, 0.1f); return n; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.compressorLive = [&] {
+        CompressorLive v;
+        if (run) { v.bands = 3; v.in = -31.04f; v.out = -25.5f; v.ref = -23.0f; v.gain[0] = 5.5f; v.gain[1] = -2.25f; v.level[2] = -40.0f; }
+        return v;
+    };
+    WebSocketBridge bridge(28988);
+    if (!bridge.start(cb)) { CHECK(false, "M2: a híd elindul a 28988-as porton"); return; }
+    std::string f1;
+    const net::socket_t s = wsConnectLive(28988, "/", &f1);
+    if (s == net::kInvalidSocket) { CHECK(false, "M2: helyi kliens csatlakozik"); bridge.stop(); return; }
+    const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st0.find(",\"compressor\"") < st0.find("\"display\"") && st0.find("\"compressor\":0") != std::string::npos &&
+              st0.find("\"compressor\":{\"amount\":75,\"bands\":3,\"xover\":[160,2500,6000],\"on\":[1,1,1,1],\"pct\":[100,85,75,100],\"attack\":12,"
+                       "\"release\":350,\"maxUp\":12,\"maxDown\":22,\"floor\":45,\"sidechain\":0,\"match\":1,\"compare\":0}") != std::string::npos,
+          "M2: képesség a caps-ban, alapállapot: kikapcsolva, „Esti film”");
+    const auto get = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    const auto send = [&](const std::string& m) { wsSendText(s, m); std::this_thread::sleep_for(std::chrono::milliseconds(120)); return get(); };
+    ParamData p = send(R"({"type":"set_module_compressor","val":1})");
+    CHECK(p.has(kFlagCompressor) && p.has(kFlagInitialized), "M2: set_module_compressor be");
+    p = send(R"({"type":"set_compressor","amount":62.5,"bands":4,"xover":[120,900,4000],"on":[1,0,1,1],"pct":[90,80,70,60],"attack":20,"release":500,)"
+             R"("maxUp":9,"maxDown":15,"floor":50,"sidechain":80,"match":0,"compare":1})");
+    CHECK(p.compAmount == 62.5f && p.compBands == 4 && p.compXoverHz[2] == 4000.0f && p.compBandOn == 0x0D && p.compBandAmount[3] == 60.0f && p.compAttackMs == 20.0f &&
+              p.compReleaseMs == 500.0f && p.compMaxUpDb == 9.0f && p.compMaxDownDb == 15.0f && p.compNoiseFloorDb == 50.0f && p.compSidechainHz == 80.0f &&
+              p.compMatch == 0 && p.compCompare == 1, "M2: set_compressor minden mezője átmegy");
+    ParamData q = send(R"({"type":"set_compressor","amount":500})"), w = p;
+    w.compAmount = 100.0f;
+    CHECK(std::memcmp(&q, &w, sizeof q) == 0, "M2: részleges üzenet: csak a mérték változik (500 -> 100)");
+    bool ok = true;
+    for (const auto& [body, reason] : { std::pair{ R"("amount":5,"pct":[1,2,3])", "pct" }, std::pair{ R"("xover":[100,200])", "xover" }, std::pair{ R"("on":7)", "on" },
+                                        std::pair{ R"("attack":"gyors")", "attack" } }) {
+        wsSendText(s, std::string("{\"type\":\"set_compressor\",") + body + "}");
+        const std::string want = std::string("\"error\":\"compressor\",\"reason\":\"") + reason + "\"";
+        ok = ok && wsWaitFor(s, want, 2000).find(want) != std::string::npos;
+        const ParamData n = get();
+        ok = ok && std::memcmp(&n, &q, sizeof n) == 0;
+    }
+    CHECK(ok, "M2: 4 hibás alak: hibaüzenet a mező nevével, a beállítás változatlan");
+    const bool ab0 = send(R"({"type":"set_compressor_compare","compare":0})").compCompare == 0, ab1 = send(R"({"type":"set_compressor_compare","compare":1})").compCompare == 1;
+    const ParamData off = send(R"({"type":"set_module_compressor","val":0})");
+    CHECK(ab0 && ab1 && !off.has(kFlagCompressor) && off.compCompare == 0 && off.compBands == 4, "M2: A/B kapcsol; kikapcsoláskor megszűnik, a többi marad");
+    wsSendText(s, R"({"type":"subscribe","spectrum":1,"fps":30})");
+    const std::string none = wsWaitFor(s, "\"type\":\"spectrum\"", 2000);
+    run = true;
+    const std::string live = wsWaitFor(s, "\"cx\":", 2000);
+    CHECK(!none.empty() && none.find("\"cx\"") == std::string::npos &&
+              live.find("\"cx\":{\"in\":-31,\"out\":-25.5,\"ref\":-23,\"gain\":[5.5,-2.2,0],\"level\":[-120,-120,-40]}") != std::string::npos,
+          "M2: spectrum.cx csak futó modulnál: be- és kimenő szint, átlag, sávonként erősítés és szint");
+    net::closeSocket(s);
+    bridge.stop();
+
+    const auto load1 = [](const std::string& js, ParamData d) {
+        json::Value v;
+        std::string id;
+        bool chain = false;
+        json::parse(js, v);
+        autoprofile::applyProfile(v, d, id, chain);
+        sanitizeParams(d);
+        return d;
+    };
+    ParamData on = q;
+    on.set(kFlagCompressor, true);
+    on.compCompare = 1;
+    const ParamData a = load1(R"({"kind":"manual","bands":[],"chain":{"v":1,"modules":{"bass":1}}})", on), b = load1(R"({"kind":"manual","bands":[]})", on);
+    const ParamData c = load1(std::string(R"({"kind":"manual","bands":[],"chain":{"v":1,"modules":{"compressor":1},"compressor":)") + comp::stateJson(on) + "}}", transparentParams());
+    CHECK(!a.has(kFlagCompressor) && a.compCompare == 0 && b.has(kFlagCompressor) && b.compAmount == 100.0f && c.has(kFlagCompressor) && c.compAmount == 100.0f &&
+              c.compBands == 4 && c.compBandOn == 0x0D && c.compSidechainHz == 80.0f && c.compMatch == 0 && c.compCompare == 0,
+          "M2: láncos profil: a state.compressor visszatöltődik (A/B nélkül); a modult nem ismerő kikapcsolja, a lánc nélküli nem nyúl hozzá");
+}
+
 /** A9 / L1: a "chain" mező (autoprofile::applyProfile) és a load_profile üzenet. */
 static void testProfileChainA9() {
     std::printf("[A9] Teljes hanglánc a profilban: chain mező, load_profile -> profile_loaded\n");
@@ -9521,6 +9604,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "a9") {
         testProfileChainA9();
         testBridgeHarmonics();
+        testBridgeCompressor();
         testAutoProfileDuringMeasureK11();
         testProfileCliA9();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az A9 teszt sikeres\n", g_fail);
@@ -9632,6 +9716,7 @@ int main(int argc, char** argv) {
     testAutoProfilePhaseSmoothM2b();
     testProfileChainA9();
     testBridgeHarmonics();
+    testBridgeCompressor();
     testProfileCliA9();
 #ifdef __linux__
     testTerminateOwnProcesses();
