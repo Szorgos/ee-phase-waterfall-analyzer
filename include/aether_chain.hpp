@@ -162,8 +162,10 @@ public:
 
     /** Új impulzusválasz a konvolvernek (bármely szálról, nem valós idejű). */
     void submitIr(IrData ir) {
+        const double delay = ir.mainDelaySeconds();
         std::lock_guard<std::mutex> lk(irMutex_);
         ir_ = std::move(ir);
+        irDelaySec_.store(delay, std::memory_order_relaxed);
         irEmpty_.store(ir_.empty(), std::memory_order_relaxed);
         irVersion_.fetch_add(1);
     }
@@ -487,6 +489,15 @@ public:
     }
     /** A futó konvolver-példány késleltetése mintában (nincs példány: 0). Bármely szálról. */
     size_t convolverLatencySamples() const { return convLatency_.load(std::memory_order_relaxed); }
+
+    /**
+     * A betöltött impulzusválasz saját késése a d beállítással (s; bármely szálról): lineáris fázisú vagy bevezető
+     * csenddel mentett IR-nél a hang a fő csúcs idejével később szól. Ez a szűrő tulajdonsága, a dspLatencySamples-ben
+     * nincs benne. Ha a közvetlen (dry) ág legalább olyan hangos, mint a konvolvált, az számít: 0.
+     */
+    double irDelaySeconds(const ParamData& d) const {
+        return d.has(kFlagConvolver) && d.convWetDb > d.convDryDb ? irDelaySec_.load(std::memory_order_relaxed) : 0.0;
+    }
 
     /** A process() hívások méretének változásai (diagnosztika): hányszor változott, és legutóbb miről mire. */
     struct CallSizeInfo {
@@ -1633,6 +1644,7 @@ private:
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)
     std::atomic<bool> dspBypassFlag_{false};
     std::atomic<uint32_t> quantum_{0};          // a tartós hívásméret (trackCallSize): erre épül a konvolver
+    std::atomic<double> irDelaySec_{0.0};       // a betöltött IR fő csúcsának ideje (submitIr)
     std::atomic<uint32_t> convLatency_{0};      // a futó konvolver-példány késleltetése (írja: a valós idejű szál)
     uint32_t callSize_ = 0;                     // a legutóbbi process() hívás mérete (csak a valós idejű szál)
     uint64_t callRun_ = 0;                      // ennyi minta jött egyfolytában ekkora hívásokkal (csak a valós idejű szál)

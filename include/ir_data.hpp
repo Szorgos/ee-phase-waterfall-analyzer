@@ -25,6 +25,17 @@ struct IrData {
     bool isTrueStereo() const { return !lr.empty() && !rl.empty() && lr.size() == left.size() && rl.size() == left.size(); }
     uint32_t channels() const { return left.empty() ? 0u : (isTrueStereo() ? 4u : (right.empty() ? 1u : 2u)); }
     size_t frames() const { return left.size(); }
+    /** A fő csúcs ideje másodpercben (a bal és a jobb csatorna közül a nagyobb csúcsé); üres IR-nél 0. */
+    double mainDelaySeconds() const {
+        float peak = 0.0f;
+        size_t at = 0;
+        for (const auto* ch : { &left, &right }) {
+            for (size_t i = 0; i < ch->size(); ++i) {
+                if (const float a = std::fabs((*ch)[i]); a > peak) { peak = a; at = i; }
+            }
+        }
+        return sampleRate > 0 ? static_cast<double>(at) / sampleRate : 0.0;
+    }
 
     /**
      * Interleaved lebegőpontos mintákból IrData felépítése.
