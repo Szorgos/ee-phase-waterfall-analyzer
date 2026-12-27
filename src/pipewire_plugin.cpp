@@ -1605,10 +1605,14 @@ int main(int argc, char* argv[]) {
         media::Info m = playQueue.mediaInfo();
         upnpService.patchInfo(m);
         // Megosztott módban a hang a virtuális eszköz láncán megy át: a kiírt hely (és a szöveg) a hallott hanghoz igazodik.
-        // Kizárólagos módban ezt a FilePlayer már beszámolja (dspLatencyFrames).
-        if (!playerExclusive())
-            media::subtractLatency(m, static_cast<double>(node.chain.dspLatencySamples(node.actualQuantum())) /
-                                          std::max<uint32_t>(1, node.sampleRate.load()));
+        // A konvolver impulzusválaszának saját késése is számít. Kizárólagos módban a lánc késését a FilePlayer már
+        // beszámolja (dspLatencyFrames), az impulzusválaszét nem.
+        if (!playerExclusive()) {
+            double irSec = 0.0;
+            { std::lock_guard<std::mutex> lk(paramMutex); irSec = node.chain.irDelaySeconds(current); }
+            media::subtractLatency(m, irSec + static_cast<double>(node.chain.dspLatencySamples(node.actualQuantum())) /
+                                                  std::max<uint32_t>(1, node.sampleRate.load()));
+        }
         lyricsService.annotate(m);
         return media::toJson(m);
     };
