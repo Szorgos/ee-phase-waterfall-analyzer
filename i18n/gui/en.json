@@ -4377,5 +4377,8 @@
   "video.noSound": "The film is playing without sound: there is no decoder for its audio here ({codec}).",
   "meas.advice.lowSnr": "Signal-to-noise ratio is {snr} dB, which is low. A louder test signal or a quieter room can give a more accurate curve.",
   "meas.advice.unsmoothed": "Without smoothing, every tiny fluctuation is visible. Smoothing makes the overall trend easier to read.",
-  "meas.advice.useVar": "Variable smoothing"
+  "meas.advice.useVar": "Variable smoothing",
+  "video.tooLoud": "This film's sound is too loud in places and may distort. The Limiter protects against this.",
+  "video.limiterOn": "Turn on the Limiter",
+  "video.d.slowDecoder": "The film stutters, probably not because of the computer: the system's H.264 decoder is too slow for it. It may play smoothly with a full codec set."
 }

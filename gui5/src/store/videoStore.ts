@@ -90,7 +90,8 @@ export interface VideoState {
   /** Az utolsó `queue_result` hibája egy megnyitási kísérletnél ("" = nincs) */
   openError: string;
   live: VideoLive;
-  file: { container: string; bytes: number };
+  /** slowDecoder: a rendszerben csak a szűkített, egy magot használó H.264-dekóder van */
+  file: { container: string; bytes: number; slowDecoder: boolean };
   /** Rövid visszajelzés a kép sarkában; az id minden újnál nő */
   toast: { kind: VideoToast; id: number } | null;
   /** Az utolsó pillanatkép kicsiben; copied: már a vágólapon van */
@@ -154,7 +155,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   fullscreen: false,
   openError: "",
   live: NO_LIVE,
-  file: { container: "", bytes: 0 },
+  file: { container: "", bytes: 0, slowDecoder: false },
   toast: null,
   shot: { src: "", copied: false },
   previews: {},
@@ -189,7 +190,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         if (typeof m.token !== "number") return;
         avSamples = [];
         slowSamples = [];
-        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0 }, toast: null, previews: {} });
+        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0, slowDecoder: false }, toast: null, previews: {} });
         lastView = "";
         const req = msg as unknown as Record<string, unknown>;
         const { screens } = get();
@@ -379,7 +380,7 @@ export function bindNativeVideo(): () => void {
     const mine = ev.token === useVideoStore.getState().hereToken;
     if (ev.event === "position" && mine) takeLive(ev);
     if (ev.event === "loaded" && mine) {
-      useVideoStore.setState({ file: { container: typeof ev.container === "string" ? ev.container : "", bytes: num(ev.bytes) } });
+      useVideoStore.setState({ file: { container: typeof ev.container === "string" ? ev.container : "", bytes: num(ev.bytes), slowDecoder: ev.slowDecoder === true } });
     }
     if (ev.event === "snapshot" || ev.event === "subfile") {
       const kind: VideoToast | null =

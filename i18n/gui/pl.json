@@ -4377,5 +4377,8 @@
   "video.noSound": "Film jest odtwarzany bez dźwięku: brakuje dekodera jego ścieżki ({codec}).",
   "meas.advice.lowSnr": "Stosunek sygnału do szumu wynosi {snr} dB, to niewiele. Głośniejszy sygnał testowy lub cichszy pokój mogą dać dokładniejszą krzywą.",
   "meas.advice.unsmoothed": "Bez wygładzania widać każde drobne wahanie. Z wygładzaniem łatwiej ocenić ogólny przebieg.",
-  "meas.advice.useVar": "Wygładzanie zmienne"
+  "meas.advice.useVar": "Wygładzanie zmienne",
+  "video.tooLoud": "Dźwięk tego filmu jest miejscami zbyt głośny i może być zniekształcony. Limiter przed tym chroni.",
+  "video.limiterOn": "Włącz Limiter",
+  "video.d.slowDecoder": "Film się zacina, prawdopodobnie nie z winy komputera: systemowy dekoder H.264 jest dla niego za wolny. Z pełnym zestawem kodeków może działać płynnie."
 }

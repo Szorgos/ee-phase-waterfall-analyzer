@@ -4377,5 +4377,8 @@
   "video.noSound": "Filmen afspilles uden lyd: der mangler en dekoder til lyden ({codec}).",
   "meas.advice.lowSnr": "Signal-støj-forholdet er {snr} dB, hvilket er lavt. Et kraftigere testsignal eller et mere stille rum kan give en mere nøjagtig kurve.",
   "meas.advice.unsmoothed": "Uden udglatning ses hver lille udsving. Med udglatning er helhedsbilledet lettere at overskue.",
-  "meas.advice.useVar": "Variabel udglatning"
+  "meas.advice.useVar": "Variabel udglatning",
+  "video.tooLoud": "Lyden i denne film er for kraftig nogle steder og kan forvrænge. Limiter beskytter mod det.",
+  "video.limiterOn": "Slå Limiter til",
+  "video.d.slowDecoder": "Filmen hakker, sandsynligvis ikke på grund af computeren: systemets H.264-dekoder er for langsom til den. Med et komplet sæt codecs kan den måske køre jævnt."
 }

@@ -170,6 +170,7 @@ struct Rig {
     std::string videosDoc, queueDoc;
     VideoStore store{ [this](const std::string& d) { videosDoc = d; } };
     std::atomic<int> silenced{ 0 }, resolvedVideoAsMusic{ 0 };
+    std::atomic<double> peak{ 0.0 };
     PlayQueue* qp = nullptr;
     VideoController ctl;
     Host a{ 1 }, b{ 2 };
@@ -191,6 +192,7 @@ struct Rig {
         VideoController::Config c;
         c.send = [this](uint64_t to, const std::string& t) { (to == 1 ? a : b).receive(t); };
         c.silenced = [this] { ++silenced; };
+        c.inputPeak = [this] { return peak.load(); };
         c.ended = [this](uint64_t t) { if (qp) qp->videoEnded(t); };
         c.failed = [this](uint64_t t, bool f) { if (qp) qp->videoFailed(t, f); };
         return c;
@@ -299,6 +301,35 @@ static void testErrors() {
     CHECK(waitUntil([&] { return m.error() == "read"; }) && (sleepMs(400), !m.fp.isPlaying()), "eltűnt meghajtónál megáll, a sor nem lép tovább");
     CHECK(m.store.resumeAt(m.v("film.mkv").id) > 123, "a hely megmarad");
     CHECK(m.q.jump(0) && waitUntil([&] { return m.a.count("\"start\":123.5") == 1; }), "a Lejátszás onnan folytatja");
+}
+
+static void testTooLoud() {
+    std::printf("[3b] Túlvezérelt lekevert hang\n");
+    Rig r; r.host();
+    const auto loud = [&] { return r.ctl.stateJson().find("\"tooLoud\":true") != std::string::npos; };
+    const auto play = [&] { r.a.event(r.ctl.currentToken(), "\"event\":\"position\",\"position\":5,\"playing\":true"); };
+    r.peak = 1.5;   // az előző hang csúcsa: az indulás utáni első másodpercben még nem számít
+    r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+    r.videoPlays(0);
+    play();
+    sleepMs(300);
+    CHECK(!loud(), "indulás után a régi hang csúcsa nem számít");
+    r.peak = 1.0;
+    sleepMs(VideoController::kPeakSettleMs);
+    CHECK(!loud(), "pontosan teljes kivezérlésnél nincs jelzés");
+    r.peak = 1.17;
+    CHECK(waitUntil(loud, 2000), "1,0 fölötti csúcsnál jelez");
+    r.peak = 0.4;
+    sleepMs(200);
+    CHECK(loud(), "a jelzés a filmnél megmarad");
+    r.ctl.set(J("{\"key\":\"aid\",\"value\":2}"), false);
+    CHECK(!loud(), "másik hangsávnál újra kell nézni");
+    r.peak = 1.3;
+    play();
+    CHECK(waitUntil(loud, 3000), "az új sávnál is jelez");
+    r.peak = 0.2;
+    r.q.jump(1);
+    CHECK(r.videoPlays(1) && !loud(), "a következő film tiszta lappal indul");
 }
 
 static void testStopTimeout() {
@@ -547,6 +578,7 @@ int main() {
     testMixed();
     testEndPolicy();
     testErrors();
+    testTooLoud();
     testStopTimeout();
     testHostLoss();
     testTwoHosts();

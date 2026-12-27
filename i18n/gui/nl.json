@@ -4377,5 +4377,8 @@
   "video.noSound": "De film speelt zonder geluid: de decoder voor het geluid ontbreekt hier ({codec}).",
   "meas.advice.lowSnr": "De signaal-ruisverhouding is {snr} dB, dat is laag. Een luider testsignaal of een stillere kamer kan een nauwkeurigere curve geven.",
   "meas.advice.unsmoothed": "Zonder afvlakking is elke kleine schommeling zichtbaar. Met afvlakking is het totaalbeeld makkelijker te overzien.",
-  "meas.advice.useVar": "Variabele afvlakking"
+  "meas.advice.useVar": "Variabele afvlakking",
+  "video.tooLoud": "Het geluid van deze film is soms te hard en kan vervormen. De Limiter beschermt daartegen.",
+  "video.limiterOn": "Limiter inschakelen",
+  "video.d.slowDecoder": "De film hapert, waarschijnlijk niet door de computer: de H.264-decoder van het systeem is er te traag voor. Met een volledige codecset kan hij vloeiend lopen."
 }

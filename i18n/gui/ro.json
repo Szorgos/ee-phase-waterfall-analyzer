@@ -4377,5 +4377,8 @@
   "video.noSound": "Filmul rulează fără sunet: lipsește decodorul pentru sunet ({codec}).",
   "meas.advice.lowSnr": "Raportul semnal-zgomot este {snr} dB, ceea ce este scăzut. Un semnal de test mai puternic sau o cameră mai liniștită poate oferi o curbă mai precisă.",
   "meas.advice.unsmoothed": "Fără netezire se vede fiecare mică fluctuație. Cu netezire, imaginea de ansamblu este mai ușor de urmărit.",
-  "meas.advice.useVar": "Netezire variabilă"
+  "meas.advice.useVar": "Netezire variabilă",
+  "video.tooLoud": "Sunetul acestui film este prea puternic pe alocuri și poate distorsiona. Limiter protejează împotriva acestui lucru.",
+  "video.limiterOn": "Activează Limiter",
+  "video.d.slowDecoder": "Filmul sacadează, probabil nu din cauza calculatorului: decodorul H.264 al sistemului este prea lent pentru el. Cu un set complet de codecuri ar putea rula fluid."
 }

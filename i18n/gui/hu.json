@@ -4377,5 +4377,8 @@
   "video.noSound": "A film hang nélkül megy: a hangjához itt nincs dekóder ({codec}).",
   "meas.advice.lowSnr": "A jel-zaj viszony {snr} dB, ez kevés. Hangosabb mérőjellel vagy csendesebb szobában pontosabb lehet a görbe.",
   "meas.advice.unsmoothed": "Simítás nélkül minden apró ingadozás látszik. Az összkép simítva könnyebben áttekinthető.",
-  "meas.advice.useVar": "Változó simítás"
+  "meas.advice.useVar": "Változó simítás",
+  "video.tooLoud": "Ennek a filmnek a hangja helyenként túl erős, és torzíthat. A Limiter ettől véd.",
+  "video.limiterOn": "Limiter bekapcsolása",
+  "video.d.slowDecoder": "A film akadozik, valószínűleg nem a gép miatt: a rendszer H.264-dekódere lassú hozzá. Teljes kodekkészlettel folyamatos lehet."
 }

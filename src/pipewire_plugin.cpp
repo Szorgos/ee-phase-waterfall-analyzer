@@ -1264,6 +1264,7 @@ int main(int argc, char* argv[]) {
     videoCfg.silenced = [&] { if (!filePlayer.isPlaying()) node.requestQuietFlush(); };
     videoCfg.ended = [&](uint64_t token) { if (queueForVideo) queueForVideo->videoEnded(token); };
     videoCfg.failed = [&](uint64_t token, bool fatal) { if (queueForVideo) queueForVideo->videoFailed(token, fatal); };
+    videoCfg.inputPeak = [&] { return static_cast<double>(node.takeInputPeak()); };
     player::VideoController videoCtl(videoStore, videoCfg);
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
     player::PlayQueue playQueue(

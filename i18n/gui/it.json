@@ -4377,5 +4377,8 @@
   "video.noSound": "Il film è riprodotto senza audio: qui manca il decodificatore della traccia ({codec}).",
   "meas.advice.lowSnr": "Il rapporto segnale/rumore è di {snr} dB, un valore basso. Un segnale di prova più forte o una stanza più silenziosa può offrire una curva più precisa.",
   "meas.advice.unsmoothed": "Senza attenuazione si vede ogni minima oscillazione. L'attenuazione rende più facile leggere l'andamento generale.",
-  "meas.advice.useVar": "Attenuazione variabile"
+  "meas.advice.useVar": "Attenuazione variabile",
+  "video.tooLoud": "L’audio di questo film è a tratti troppo forte e può distorcere. Il Limiter protegge da questo.",
+  "video.limiterOn": "Attiva il Limiter",
+  "video.d.slowDecoder": "Il film va a scatti, probabilmente non per colpa del computer: il decoder H.264 del sistema è troppo lento. Con un set completo di codec potrebbe essere fluido."
 }

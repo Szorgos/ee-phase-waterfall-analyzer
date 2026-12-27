@@ -4377,5 +4377,8 @@
   "video.noSound": "Film sessiz oynuyor: sesi için burada kod çözücü yok ({codec}).",
   "meas.advice.lowSnr": "Sinyal-gürültü oranı {snr} dB, bu düşük. Daha yüksek bir test sinyali veya daha sessiz bir oda daha doğru bir eğri verebilir.",
   "meas.advice.unsmoothed": "Yumuşatma olmadan her küçük dalgalanma görünür. Yumuşatma ile genel görünüm daha kolay anlaşılır.",
-  "meas.advice.useVar": "Değişken yumuşatma"
+  "meas.advice.useVar": "Değişken yumuşatma",
+  "video.tooLoud": "Bu filmin sesi yer yer fazla yüksek ve bozulabilir. Limiter buna karşı korur.",
+  "video.limiterOn": "Limiter'ı aç",
+  "video.d.slowDecoder": "Film takılıyor, büyük olasılıkla bilgisayar yüzünden değil: sistemin H.264 kod çözücüsü bu film için çok yavaş. Tam bir kodek setiyle akıcı oynatılabilir."
 }

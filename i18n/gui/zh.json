@@ -4377,5 +4377,8 @@
   "video.noSound": "影片正在无声播放：此处缺少其音轨的解码器（{codec}）。",
   "meas.advice.lowSnr": "信噪比为 {snr} dB，偏低。提高测试信号音量或在更安静的房间中测量可获得更准确的曲线。",
   "meas.advice.unsmoothed": "不开启平滑时会显示每一处细微波动。开启平滑后更容易看清整体趋势。",
-  "meas.advice.useVar": "可变平滑"
+  "meas.advice.useVar": "可变平滑",
+  "video.tooLoud": "这部影片的声音有时过大，可能会失真。Limiter 可以防止这种情况。",
+  "video.limiterOn": "开启 Limiter",
+  "video.d.slowDecoder": "影片播放卡顿，原因可能不在电脑：系统的 H.264 解码器速度不够。安装完整的编解码器后可能会流畅。"
 }

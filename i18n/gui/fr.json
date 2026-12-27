@@ -4377,5 +4377,8 @@
   "video.noSound": "Le film est lu sans le son : le décodeur de sa piste audio est absent ici ({codec}).",
   "meas.advice.lowSnr": "Le rapport signal/bruit est de {snr} dB, ce qui est faible. Un signal de test plus fort ou une pièce plus calme peut donner une courbe plus précise.",
   "meas.advice.unsmoothed": "Sans lissage, chaque petite fluctuation est visible. Le lissage rend la tendance générale plus facile à lire.",
-  "meas.advice.useVar": "Lissage variable"
+  "meas.advice.useVar": "Lissage variable",
+  "video.tooLoud": "Le son de ce film est trop fort par endroits et peut saturer. Le Limiter protège contre cela.",
+  "video.limiterOn": "Activer le Limiter",
+  "video.d.slowDecoder": "Le film saccade, probablement pas à cause de l’ordinateur : le décodeur H.264 du système est trop lent pour lui. Avec un jeu de codecs complet, la lecture pourrait être fluide."
 }

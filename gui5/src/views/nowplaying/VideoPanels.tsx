@@ -198,12 +198,18 @@ function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStat
         ))}
       </div>
       {(now?.channels ?? 0) > 2 && <p className="aq-vid-hint" data-testid="video-downmix">{t("video.downmix")}</p>}
+      {(now?.channels ?? 0) > 2 && !limiter && engine.tooLoud && (
+        <div data-testid="video-too-loud">
+          <p className="aq-vid-hint" data-warn="true">{t("video.tooLoud")}</p>
+          <button type="button" className="aq-vid-chip aq-vid-wide" onClick={() => useDspStore.getState().setModuleEnabled("limiter", true)} data-testid="btn-video-limiter">{t("video.limiterOn")}</button>
+        </div>
+      )}
       {[6, 8].includes(now?.channels ?? 0) && (
         <>
           <hr />
           <MixSlider t={t} lang={lang} label={t("video.speech")} value={setting(engine, "centerDb", 0)} min={-6} max={9} onCommit={(v) => set("centerDb", v)} testId="video-speech" />
           <MixSlider t={t} lang={lang} label={t("video.lfe")} value={setting(engine, "lfeDb", LFE_OFF)} min={-12} max={6} off={LFE_OFF} onCommit={(v) => set("lfeDb", v)} testId="video-lfe" />
-          {!limiter && (setting(engine, "centerDb", 0) > 0 || setting(engine, "lfeDb", LFE_OFF) > LFE_OFF) && <p className="aq-vid-hint" data-testid="video-boost">{t("video.boostHint")}</p>}
+          {!limiter && !engine.tooLoud && (setting(engine, "centerDb", 0) > 0 || setting(engine, "lfeDb", LFE_OFF) > LFE_OFF) && <p className="aq-vid-hint" data-testid="video-boost">{t("video.boostHint")}</p>}
         </>
       )}
       <hr />
@@ -512,7 +518,7 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
           </div>
         ))}
       </dl>
-      {slow && <p className="aq-vid-hint" data-warn="true">{t("video.d.slow")}</p>}
+      {slow && <p className="aq-vid-hint" data-warn="true">{t(file.slowDecoder ? "video.d.slowDecoder" : "video.d.slow")}</p>}
     </section>
   );
 }
@@ -563,6 +569,7 @@ export function CornerCards({ t }: { t: T }) {
   const silent = engine && soundless(engine, (_k, v) => String(v?.codec ?? ""));
   const [silentClosed, setSilentClosed] = useState(0);
   const slow = useVideoStore((s) => s.live.slow);
+  const slowDecoder = useVideoStore((s) => s.file.slowDecoder);
   const [slowClosed, setSlowClosed] = useState(0);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [resumeDone, setResumeDone] = useState(resumeSeen === token);
@@ -588,7 +595,7 @@ export function CornerCards({ t }: { t: T }) {
       )}
       {slow && slowClosed !== token && (
         <div className="aq-vid-note" data-testid="video-slow">
-          <span>{t("video.d.slow")}</span>
+          <span>{t(slowDecoder ? "video.d.slowDecoder" : "video.d.slow")}</span>
           <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => setSlowClosed(token)}>
             <X size={14} aria-hidden="true" />
           </button>

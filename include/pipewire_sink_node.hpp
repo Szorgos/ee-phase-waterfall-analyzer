@@ -115,6 +115,9 @@ public:
     // utoljára nem néma hang az Aqulify eszközre. A valós idejű szálak csak atomikus értéket írnak.
     std::atomic<int> playbackState{PW_STREAM_STATE_UNCONNECTED};
     std::atomic<int64_t> lastInputSignalNs{0};   // CLOCK_MONOTONIC; 0: még nem jött hang
+    std::atomic<float> inputPeak_{0.0f};         // a lánc bemenetének legnagyobb mintája a legutóbbi takeInputPeak() óta
+    /** A lánc bemenetének csúcsa az előző hívás óta (1,0 = teljes kivezérlés). Csak a videó figyeli, egyetlen helyről. */
+    float takeInputPeak() { return inputPeak_.exchange(0.0f, std::memory_order_relaxed); }
     /** A fő kimenet céleszközének node.name-je; üres: a PipeWire alapértelmezett kimenete. */
     std::string outputTarget() const { std::lock_guard<std::mutex> lk(diagMu_); return outputTarget_; }
     /** A kimeneti stream állapota szövegesen (a jelentéshez). */
@@ -836,6 +839,7 @@ private:
         float pk = 0.0f;
         for (uint32_t i = 0; i < n; ++i) pk = std::max(pk, std::max(std::fabs(a[i]), std::fabs(b[i])));
         if (pk > 1e-5f) lastInputSignalNs.store(monoNs(), std::memory_order_relaxed);
+        if (pk > inputPeak_.load(std::memory_order_relaxed)) inputPeak_.store(pk, std::memory_order_relaxed);
         return pk;
     }
     std::vector<uint32_t> aqulifySinkIds_;            // látott aqulify_sink csomópontok (dupla példány jelzéséhez)

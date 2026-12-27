@@ -4377,5 +4377,8 @@
   "video.noSound": "Film běží bez zvuku: chybí dekodér jeho zvukové stopy ({codec}).",
   "meas.advice.lowSnr": "Odstup signálu od šumu je {snr} dB, což je málo. Hlasitější měřicí signál nebo tišší místnost mohou dát přesnější křivku.",
   "meas.advice.unsmoothed": "Bez vyhlazení je vidět každé drobné kolísání. S vyhlazením je celkový průběh přehlednější.",
-  "meas.advice.useVar": "Proměnné vyhlazení"
+  "meas.advice.useVar": "Proměnné vyhlazení",
+  "video.tooLoud": "Zvuk tohoto filmu je místy příliš silný a může se zkreslovat. Limiter před tím chrání.",
+  "video.limiterOn": "Zapnout Limiter",
+  "video.d.slowDecoder": "Film se zasekává, pravděpodobně ne kvůli počítači: systémový dekodér H.264 je pro něj příliš pomalý. S úplnou sadou kodeků může běžet plynule."
 }

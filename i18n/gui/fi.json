@@ -4377,5 +4377,8 @@
   "video.noSound": "Elokuva näkyy ilman ääntä: sen ääniraidan dekooderi puuttuu ({codec}).",
   "meas.advice.lowSnr": "Signaali-kohinasuhde on {snr} dB, mikä on vähän. Voimakkaampi testisignaali tai hiljaisempi huone voi antaa tarkemman käyrän.",
   "meas.advice.unsmoothed": "Ilman tasoitusta jokainen pieni vaihtelu näkyy. Tasoitettuna kokonaiskuva on helpompi hahmottaa.",
-  "meas.advice.useVar": "Muuttuva tasoitus"
+  "meas.advice.useVar": "Muuttuva tasoitus",
+  "video.tooLoud": "Tämän elokuvan ääni on paikoin liian voimakas ja voi säröytyä. Limiter suojaa siltä.",
+  "video.limiterOn": "Ota Limiter käyttöön",
+  "video.d.slowDecoder": "Elokuva nykii, luultavasti ei tietokoneen takia: järjestelmän H.264-dekooderi on sille liian hidas. Täydellä koodekkivalikoimalla toisto voi olla sujuvaa."
 }

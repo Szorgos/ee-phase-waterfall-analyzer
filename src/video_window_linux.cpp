@@ -198,6 +198,7 @@ struct VideoWindow::Impl {
         opt("ao", "pipewire");
         opt("audio-client-name", ee_analyzer::livesrc::kOwnVideoName);   // erről ismeri fel a motor a saját videót
         opt("audio-channels", "stereo");        // a DSP-lánc kétcsatornás
+        opt("audio-format", "float");           // egész mintás 5.1-nél a lekeverés különben már a lánc előtt levágna 1,0-nál
         opt("keep-open", "yes");                // a végén az utolsó kocka marad; a sor léptetése a motoré
         opt("sub-auto", "fuzzy");               // felirat a film mellől
         // tekerés és folytatás után az épp látszó felirat is kell: a sora a hely előtt kezdődött
@@ -426,13 +427,33 @@ struct VideoWindow::Impl {
         position();
     }
 
+    /**
+     * A film H.264-es, a processzor dekódolja, és a rendszer lejátszókönyvtára csak a szűkített, egyetlen magot használó
+     * dekódert ismeri. Nagyobb felbontásnál ez a szűk keresztmetszet akkor is, ha a gép bírná (mérve: 24–35 kép/mp, a teljes
+     * készlettel ugyanott 134–196).
+     */
+    bool slowH264() {
+        if (!(hwdec.empty() || hwdec == "no") || prop("current-tracks/video/codec") != "h264") return false;
+        if (decoders.empty()) decoders = prop("decoder-list");
+        json::Value v;
+        if (!json::parse(decoders, v) || v.type != json::Value::Type::Array) return false;
+        bool narrow = false;
+        for (const auto& d : v.arr) {
+            const std::string codec = d.get("codec") ? d.get("codec")->stringOr("") : "", driver = d.get("driver") ? d.get("driver")->stringOr("") : "";
+            if (codec != "h264") continue;
+            if (driver == "h264") return false;   // a teljes, többszálú dekóder is megvan
+            if (driver == "libopenh264") narrow = true;
+        }
+        return narrow;
+    }
+
     void sendLoaded() {
         std::string s = "\"event\":\"loaded\",\"duration\":" + num(dbl(prop("duration"))) + ",\"width\":" +
                         std::to_string(static_cast<int>(dbl(prop("width")))) + ",\"height\":" + std::to_string(static_cast<int>(dbl(prop("height")))) +
                         ",\"fps\":" + num(dbl(prop("container-fps"))) + ",\"vcodec\":" + q(prop("current-tracks/video/codec")) +
                         ",\"acodec\":" + q(prop("current-tracks/audio/codec")) + ",\"hdr\":" +
                         (prop("video-params/gamma") == "pq" || prop("video-params/gamma") == "hlg" ? "true" : "false") + ",\"hwdec\":" +
-                        q(hwdec == "no" ? "" : hwdec) + ",\"container\":" + q(prop("file-format")) + ",\"bytes\":" +
+                        q(hwdec == "no" ? "" : hwdec) + (slowH264() ? ",\"slowDecoder\":true" : "") + ",\"container\":" + q(prop("file-format")) + ",\"bytes\":" +
                         std::to_string(static_cast<long long>(dbl(prop("file-size")))) + ",\"aid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/audio/id")))) +
                         ",\"sid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/sub/id")))) + ",\"tracks\":[";
         const int n = std::min(64, static_cast<int>(dbl(prop("track-list/count"))));

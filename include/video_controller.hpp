@@ -102,6 +102,8 @@ public:
         /** A film véget ért, illetve nem játszható (fatal: a rendszerből hiányzik valami, a következő sem menne). */
         std::function<void(uint64_t token)> ended;
         std::function<void(uint64_t token, bool fatal)> failed;
+        /** A DSP-lánc bemenetének csúcsa az előző hívás óta (1,0 = teljes kivezérlés); hiányozhat. */
+        std::function<double()> inputPeak;
         /** A hangkimenet neve, ahová a gazda játsszon. */
         std::string device = "aqulify_sink";
     };
@@ -109,6 +111,7 @@ public:
     static constexpr int kSilentMs = 2500;        // élő, de néma gazda: az állapot ezután „nem játszik”
     static constexpr int kOpenTimeoutMs = 30000;  // eddig kell betöltenie a filmet
     static constexpr int kSaveEveryMs = 10000;    // a folytatás helyének mentése lejátszás közben
+    static constexpr int kPeakSettleMs = 1000;    // indulás és sávváltás után ennyivel később számít a csúcs (addig a régi hang is szólhat)
 
     VideoController(VideoStore& store, Config cfg) : store_(store), cfg_(std::move(cfg)) {}
     ~VideoController() override;
@@ -171,6 +174,8 @@ private:
     void stopLocked(Out& o, const char* error = "");
     void ackLocked();                  // a leállítás visszaigazolva
     void bumpLocked() { version_.fetch_add(1); }
+    void peakLocked();                 // túlment-e a lekevert hang a teljes kivezérlésen
+    void restartPeakLocked() { tooLoud_ = false; peakFrom_ = clock::now() + std::chrono::milliseconds(kPeakSettleMs); }
     double positionLocked() const;
     void rememberLocked();
     void eventLocked(uint64_t client, const json::Value& msg, Out& o);
@@ -199,6 +204,8 @@ private:
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
+    bool tooLoud_ = false;             // a hang a lánc előtt 1,0 fölé ment (a mostani sávval és lekeveréssel)
+    clock::time_point peakFrom_{};
     bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)
     std::string viewScreen_;
     std::string screen_;               // a kért kijelző a következő megnyitáshoz

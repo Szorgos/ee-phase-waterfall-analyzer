@@ -4377,5 +4377,8 @@
   "video.noSound": "O filme está sem som: falta aqui o decodificador do áudio ({codec}).",
   "meas.advice.lowSnr": "A relação sinal-ruído é de {snr} dB, o que é baixo. Um sinal de teste mais alto ou uma sala mais silenciosa pode dar uma curva mais precisa.",
   "meas.advice.unsmoothed": "Sem suavização, todas as pequenas oscilações ficam visíveis. Com suavização é mais fácil ver a tendência geral.",
-  "meas.advice.useVar": "Suavização variável"
+  "meas.advice.useVar": "Suavização variável",
+  "video.tooLoud": "O som deste filme é demasiado forte em alguns momentos e pode distorcer. O Limiter protege contra isso.",
+  "video.limiterOn": "Ativar o Limiter",
+  "video.d.slowDecoder": "O filme está aos soluços, provavelmente não por causa do computador: o descodificador H.264 do sistema é demasiado lento. Com um conjunto completo de codecs poderá correr sem falhas."
 }

@@ -4377,5 +4377,8 @@
   "video.noSound": "Der Film läuft ohne Ton: Für seine Tonspur fehlt hier der Decoder ({codec}).",
   "meas.advice.lowSnr": "Der Signal-Rausch-Abstand beträgt {snr} dB, das ist niedrig. Ein lauteres Messsignal oder ein leiserer Raum kann eine genauere Kurve liefern.",
   "meas.advice.unsmoothed": "Ohne Glättung ist jede kleinste Schwankung sichtbar. Mit Glättung ist der Gesamtverlauf leichter zu überblicken.",
-  "meas.advice.useVar": "Variable Glättung"
+  "meas.advice.useVar": "Variable Glättung",
+  "video.tooLoud": "Der Ton dieses Films ist stellenweise zu laut und kann verzerren. Der Limiter schützt davor.",
+  "video.limiterOn": "Limiter einschalten",
+  "video.d.slowDecoder": "Der Film ruckelt, vermutlich nicht wegen des Computers: Der H.264-Decoder des Systems ist dafür zu langsam. Mit vollständigen Codecs könnte er flüssig laufen."
 }

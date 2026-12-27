@@ -1815,6 +1815,8 @@ export interface VideoStateMessage {
   aid?: number;
   sid?: number;
   tracks?: VideoTrack[];
+  /** A hang a DSP-lánc előtt túlment a teljes kivezérlésen (a mostani hangsávval és lekeveréssel) */
+  tooLoud?: boolean;
   chapters?: Array<{ t: number; title: string }>;
   settings?: Record<string, unknown>;
   fullscreen?: boolean;

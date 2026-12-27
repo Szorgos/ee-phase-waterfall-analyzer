@@ -4377,5 +4377,8 @@
   "video.noSound": "Filmen spelas utan ljud: avkodaren för ljudet saknas här ({codec}).",
   "meas.advice.lowSnr": "Signal-brusförhållandet är {snr} dB, vilket är lågt. En starkare testsignal eller ett tystare rum kan ge en mer exakt kurva.",
   "meas.advice.unsmoothed": "Utan utjämning syns varje liten skiftning. Med utjämning är helheten lättare att överblicka.",
-  "meas.advice.useVar": "Variabel utjämning"
+  "meas.advice.useVar": "Variabel utjämning",
+  "video.tooLoud": "Ljudet i den här filmen är ställvis för starkt och kan förvrängas. Limiter skyddar mot det.",
+  "video.limiterOn": "Slå på Limiter",
+  "video.d.slowDecoder": "Filmen hackar, troligen inte på grund av datorn: systemets H.264-avkodare är för långsam för den. Med en komplett uppsättning kodekar kan den flyta bättre."
 }

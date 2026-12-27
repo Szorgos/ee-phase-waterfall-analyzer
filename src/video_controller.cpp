@@ -352,6 +352,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     token_ = client_ = 0;
     advancing_ = wantPlay_ = false;
     pos_ = duration_ = 0.0;
+    tooLoud_ = false;
     detailsJson_.clear();
     chapters_ = 0;
     settings_.clear();
@@ -515,6 +516,14 @@ void VideoController::stopForOther() {
     if (running()) waitStopped(2500);
 }
 
+void VideoController::peakLocked() {
+    if (!cfg_.inputPeak || tooLoud_) return;
+    const double p = cfg_.inputPeak();   // akkor is elkérjük, ha még nem számít: a régi hang csúcsa ne maradjon benne
+    if (st_ != St::Playing || !advancing_ || clock::now() < peakFrom_ || p <= 1.0) return;
+    tooLoud_ = true;
+    bumpLocked();
+}
+
 void VideoController::queueTick() {
     Out o;
     {
@@ -522,6 +531,7 @@ void VideoController::queueTick() {
         const auto now = clock::now();
         const auto since = [&](clock::time_point t) { return std::chrono::duration_cast<std::chrono::milliseconds>(now - t).count(); };
         if (token_ == 0) return;
+        peakLocked();
         if (client_ == 0) {
             if (since(lostAt_) >= kHostGraceMs) {
                 if (st_ == St::Playing || st_ == St::Paused) { heldId_ = item_.id; heldPos_ = pos_; }
@@ -654,7 +664,10 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
                 s += (chapters_++ ? ",{" : "{") + std::string("\"t\":") + num(number(x.get("t"))) + ",\"title\":" + q(text(x.get("title"))) + "}";
             }
         detailsJson_ = s + "]";
-        if (st_ == St::Opening) st_ = wantPlay_ ? St::Playing : St::Paused;
+        if (st_ == St::Opening) {
+            st_ = wantPlay_ ? St::Playing : St::Paused;
+            restartPeakLocked();
+        }
         bumpLocked();
     } else if (ev == "position") {
         const bool playing = boolean(msg.get("playing"));
@@ -770,6 +783,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
                 settings_[key] = val;
+                if (key == "aid" || key == "centerDb" || key == "lfeDb") restartPeakLocked();   // más hang: újra kell nézni
                 bumpLocked();
             }
         }
@@ -787,6 +801,7 @@ std::string VideoController::stateJson() const {
     if (token_ != 0) {
         s += ",\"id\":" + q(item_.id) + ",\"title\":" + q(item_.title) + ",\"duration\":" + num(duration_) + ",\"position\":" +
              num(positionLocked()) + ",\"playing\":" + (st_ == St::Playing && advancing_ ? "true" : "false") + ",\"resumedAt\":" + num(startedAt_);
+        if (tooLoud_) s += ",\"tooLoud\":true";
         s += detailsJson_;
         s += ",\"settings\":{";
         bool first = true;

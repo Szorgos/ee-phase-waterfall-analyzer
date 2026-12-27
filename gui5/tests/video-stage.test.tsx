@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { PlayerBar } from "@/components/PlayerBar";
 import { QueuePanel } from "@/components/QueuePanel";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { bindNativeVideo, codecName, STORAGE_VIDEO_SCREEN, useVideoStore, videoVisible } from "@/store/videoStore";
@@ -269,6 +270,32 @@ describe("videó a Most szól nézetben", () => {
     type("video-lfe", "-13");
     act(() => { q("video-lfe")!.dispatchEvent(new Event("pointerup", { bubbles: true })); });
     expect(sent.at(-1)).toEqual({ type: "video_set", key: "lfeDb", value: -100 });
+  });
+
+  it("túlvezérelt 5.1-es hang: kikapcsolt Limiternél a lap emelés nélkül is ajánlja, és egy gombbal bekapcsolható", () => {
+    const tracks = [{ id: 1, kind: "audio", channels: 6 }, { id: 2, kind: "audio", channels: 2 }] as VideoStateMessage["tracks"];
+    act(() => useDspStore.setState((s) => ({ modules: { ...s.modules, limiter: false } })));
+    start({ aid: 1, tracks });
+    click("btn-video-audio");
+    expect(q("video-too-loud")).toBeNull();   // amíg a csúcs nem ment túl, nincs ajánlás
+    state({ aid: 1, tracks, tooLoud: true });
+    expect(q("video-too-loud")!.textContent).toContain("A Limiter ettől véd.");
+    state({ aid: 1, tracks, tooLoud: true, settings: { centerDb: 3 } });
+    expect(q("video-boost")).toBeNull();   // a két figyelmeztetés közül egy elég
+    state({ aid: 2, tracks, tooLoud: true });
+    expect(q("video-too-loud")).toBeNull();   // sztereó sávnál nincs lekeverés
+    state({ aid: 1, tracks, tooLoud: true });
+    click("btn-video-limiter");
+    expect(useDspStore.getState().modules.limiter).toBe(true);
+    expect(q("video-too-loud")).toBeNull();
+  });
+
+  it("akadozás a szűkített H.264-dekóderrel: nem a gépet hibáztatja", () => {
+    start();
+    nativeEvent({ token: 7, event: "loaded", container: "matroska", bytes: 1e9, slowDecoder: true });
+    for (let i = 0; i < 20; i++) nativeEvent({ token: 7, event: "position", position: i / 4, playing: true, avsyncMs: 1, dropped: i * 2, frame: i * 6, wait: "" });
+    expect(q("video-slow")!.textContent).toContain("a rendszer H.264-dekódere lassú hozzá");
+    expect(q("video-slow")!.textContent).not.toContain("a gép nem bírja");
   });
 
   it("idővonal: fejezetjelek, rámutatásra kis kép az időponttal; egy helyet egyszer kér", () => {
