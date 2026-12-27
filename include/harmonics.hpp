@@ -27,6 +27,7 @@
  */
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -297,6 +298,36 @@ inline const Tables& tables() {
     return t;
 }
 
+/** A beállításhoz tartozó jelleggörbe sorszáma. */
+inline int curveIndex(const ParamData& d) { return d.harmTubeTopology == 0 ? 0 : 1 + std::clamp(d.harmTubeMismatch, 0, 2); }
+
+/** A görbe 2.–5. felharmonikusa (dB az alaphanghoz) egy `peak` csúcsú szinuszon (1 = névleges kivezérlés). Nem valós idejű. */
+inline void curveHarmonics(int curve, double peak, double out[4]) {
+    constexpr int n = 256;
+    double re[6] = {}, im[6] = {};
+    peak = std::clamp(peak, 0.0, curves::kRange);
+    for (int i = 0; i < n; ++i) {
+        const double a = 2.0 * kPi * i / n, x = peak * std::sin(a), y = x + Tables::eval(tables().seg[curve], x);
+        for (int k = 1; k < 6; ++k) { re[k] += y * std::cos(k * a); im[k] += y * std::sin(k * a); }
+    }
+    const double f = std::hypot(re[1], im[1]);
+    for (int k = 0; k < 4; ++k) out[k] = f > 1e-9 ? 20.0 * std::log10(std::max(std::hypot(re[k + 2], im[k + 2]) / f, 1e-15)) : -300.0;
+}
+
+/** A visszahatás analóg átvitele f-en, dB, 1 kHz-en 0 (load: 1 .. kLoads). */
+inline double loadDb(int load, double f) {
+    const auto mag = [load](double hz) {
+        const double w = 2.0 * kPi * hz;
+        double m = 1.0;
+        for (int s = 0; s < curves::kLoadSections; ++s) {
+            const double *n = curves::kLoadNum[load - 1][s], *d = curves::kLoadDen[load - 1][s];
+            m *= std::hypot(n[2] - n[0] * w * w, n[1] * w) / std::hypot(d[2] - d[0] * w * w, d[1] * w);
+        }
+        return m;
+    };
+    return 20.0 * std::log10(mag(f) / mag(1000.0));
+}
+
 // ------------------------------------------------------------------ a modul
 
 class Harmonics {
@@ -328,7 +359,7 @@ public:
     void update(const ParamData& d) {
         mode_ = d.harmMode != 0 ? 1 : 0;
         const int32_t nb = std::clamp(d.harmBands, 3, kHarmMaxBands);
-        const int curve = d.harmTubeTopology == 0 ? 0 : 1 + std::clamp(d.harmTubeMismatch, 0, 2);
+        const int curve = curveIndex(d);
         const int load = std::clamp(d.harmTubeLoad, 0, curves::kLoads);
         if (load != load_) { load_ = load; designLoad(); }
         nb_ = nb;
@@ -364,6 +395,8 @@ public:
         dcX_[0] = dcX_[1] = dcY_[0] = dcY_[1] = 0.0;
         pos_ = 0;
         ctl_ = 0;
+        peak_ = 0.0;
+        inPeak_.store(0.0f, std::memory_order_relaxed);
         snap();
     }
 
@@ -381,6 +414,8 @@ public:
 
     /** A futó mód késleltetése mintában (a latencyFor-ral azonos, ha a modul hat). */
     size_t latency() const { return latency_; }
+    /** A végfok-modell bemenő csúcsa a névleges kivezérléshez képest, kb. 0,15 s-os lecsengéssel (bármely szálról). */
+    double inputPeak() const { return inPeak_.load(std::memory_order_relaxed); }
     /** Az állandó hangerő-kiegyenlítés célértéke (teszteknek). */
     double matchGainTarget() const { return gT_; }
     /** Hányszor kellett a hozzáadott részt nem véges érték miatt eldobni (teszteknek). */
@@ -686,6 +721,10 @@ private:
         Bq::runPair(lp_[2], lp_[3], side_[0], side_[1], mi);
         if (mode_) {
             delaySide(mi);
+            double pk = 0.0;
+            for (int c = 0; c < 2; ++c) for (size_t i = 0; i < mi; ++i) pk = std::max(pk, std::fabs(side_[c][i]));
+            peak_ = std::max(pk * drive1_, peak_ * (1.0 - std::min(1.0, static_cast<double>(m) / (0.15 * sr_))));
+            inPeak_.store(static_cast<float>(peak_), std::memory_order_relaxed);
             tube(mi);
         } else {
             moods(mi);
@@ -784,6 +823,8 @@ private:
     float dry_[2][kDry];
     size_t pos_ = 0, ctl_ = 0;
     uint32_t trips_ = 0;
+    double peak_ = 0.0;
+    std::atomic<float> inPeak_{0.0f};   // írja: a hangszál; olvassa: a híd
 };
 
 } // namespace ee_analyzer::harm

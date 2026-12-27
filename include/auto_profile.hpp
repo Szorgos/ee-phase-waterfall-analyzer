@@ -23,6 +23,7 @@
 #include <map>
 #include <string>
 
+#include "harmonics_json.hpp"
 #include "mini_json.hpp"
 #include "out_stage.hpp"
 #include "param_block.hpp"
@@ -618,6 +619,9 @@ inline bool applyChain(const json::Value& preset, const ParamData& before, Param
     module("mono", kFlagMono, &p.monoCompare);
     module("magic", kFlagMagic, &p.magicCompare);
     module("outstage", kFlagOutStage, nullptr);
+    // A Felharmonikusok újabb a láncos profilnál: ha a profil nem ismeri, a modul kikapcsol, így úgy szól, ahogy mentették
+    p.set(kFlagHarmonics, mods.state("harmonics") == 1);
+    harm::applyChainSection(*chain, p);
 
     // A dither közös beállítás, de a kimeneti fokozat kapcsolóján fut. Ha eddig szólt, a profil nem kapcsolhatja ki: a fokozat
     // bekapcsolva marad, semleges csatornákkal. Ha eddig nem szólt (kikapcsolt fokozat mellett eltett dither-mód), a profil nem

@@ -8378,6 +8378,140 @@ static const char* const kOldProfiles[] = {
 };
 // <<< A9
 
+/** Felharmonikusok (M3): set_module_harmonics, set_harmonics, state, spectrum.hx, status, harmonics_model és a láncos profil. */
+static void testBridgeHarmonics() {
+    std::printf("[M3] Felharmonikusok a hídon és a profilban\n");
+    std::mutex mu;
+    ParamData cur = transparentParams(), zoneCur = transparentParams();
+    std::atomic<double> input{-1.0};
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float* p, size_t n) -> size_t { std::fill(p, p + 2 * n, 0.1f); return n; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getZoneParams = [&](int) { std::lock_guard<std::mutex> lk(mu); return zoneCur; };
+    cb.setZoneParams = [&](int, const ParamData& p) { std::lock_guard<std::mutex> lk(mu); zoneCur = p; };
+    cb.harmonicsInput = [&] { return input.load(); };
+    WebSocketBridge bridge(28987);
+    if (!bridge.start(cb)) { CHECK(false, "M3: a híd elindul a 28987-es porton"); return; }
+    std::string f1, f2;
+    net::socket_t s = wsConnectLive(28987, "/", &f1), s2 = wsConnectLive(28987, "/", &f2);
+    if (s == net::kInvalidSocket || s2 == net::kInvalidSocket) { CHECK(false, "M3: két helyi kliens csatlakozik"); bridge.stop(); return; }
+    const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
+    wsWaitFor(s2, "\"modules\"", 2000);
+    CHECK(st0.find(",\"harmonics\"") < st0.find("\"display\"") && st0.find("\"harmonics\":0") != std::string::npos &&
+              st0.find("\"harmonics\":{\"mode\":0,\"amount\":100,\"bands\":4,\"xover\":[150,1000,5000,10000],\"on\":[1,1,1,1,1],"
+                       "\"pct\":[[2,0,0,0],[5,0,1,0],[3,0,0,0],[1,0,0,0],[1,0,0,0]],\"dynamics\":0,\"match\":1,\"solo\":0,\"compare\":0,"
+                       "\"tube\":{\"topology\":0,\"drive\":40,\"mismatch\":1,\"load\":0}}") != std::string::npos,
+          "M3: képesség a caps-ban, alapállapot a javaslat szerinti mezőkkel");
+    const auto get = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    const auto send = [&](const std::string& m) { wsSendText(s, m); std::this_thread::sleep_for(std::chrono::milliseconds(120)); return get(); };
+
+    // Minden mező oda-vissza; a másik kliens megkapja
+    ParamData p = send(R"({"type":"set_module_harmonics","val":1})");
+    CHECK(p.has(kFlagHarmonics) && p.has(kFlagInitialized), "M3: set_module_harmonics be");
+    p = send(R"({"type":"set_harmonics","mode":1,"amount":62.5,"bands":5,"xover":[120,500,2200,7000],"on":[1,0,1,1,0],)"
+             R"("pct":[[1,2,3,4],[5,6,7,5],[9,10,8,6],[13,14,0,1],[17,15,2,3]],"dynamics":1,"match":0,"solo":3,"compare":1,)"
+             R"("tube":{"topology":1,"drive":71.5,"mismatch":2,"load":3}})");
+    CHECK(p.harmMode == 1 && p.harmAmount == 62.5f && p.harmBands == 5 && p.harmXoverHz[2] == 2200.0f && p.harmBandOn == 0x0D &&
+              p.harmPct[0][3] == 4.0f && p.harmPct[4][0] == 17.0f && p.harmDynamics == 1 && p.harmMatch == 0 && p.harmSolo == 3 &&
+              p.harmCompare == 1 && p.harmTubeTopology == 1 && p.harmTubeDrive == 71.5f && p.harmTubeMismatch == 2 && p.harmTubeLoad == 3,
+          "M3: set_harmonics minden mezője átmegy");
+    const std::string sync = wsWaitFor(s2, "\"drive\":71.5", 2000);
+    CHECK(sync.find("\"reason\":\"sync\"") != std::string::npos && sync.find("\"on\":[1,0,1,1,0]") != std::string::npos &&
+              sync.find("\"solo\":3,\"compare\":1") != std::string::npos, "M3: a másik kliens sync állapotot kap");
+
+    // Részleges üzenet, vágás a tartományra
+    ParamData q = send(R"({"type":"set_harmonics","tube":{"drive":500}})");
+    ParamData w = p;
+    w.harmTubeDrive = 100.0f;
+    CHECK(std::memcmp(&q, &w, sizeof q) == 0, "M3: részleges üzenet: csak a kivezérlés változik (500 -> 100)");
+
+    // Hibás alak: nincs változás, a küldő a mező nevét kapja
+    struct Bad { const char* body; const char* reason; };
+    static const Bad bads[] = {
+        { R"("pct":[[1,2,3,4]])", "pct" }, { R"("amount":5,"pct":[[1,2,3,4],[1,2,3,4],[1,2,3],[1,2,3,4],[1,2,3,4]])", "pct" },
+        { R"("xover":[100,200,300])", "xover" }, { R"("xover":[100,200,300,"400"])", "xover" }, { R"("on":[1,1,1,1])", "on" },
+        { R"("tube":7)", "tube" }, { R"("tube":{"drive":"sok"})", "drive" }, { R"("mode":"1")", "mode" } };
+    bool ok = true;
+    for (const Bad& b : bads) {
+        wsSendText(s, std::string("{\"type\":\"set_harmonics\",") + b.body + "}");
+        const std::string want = std::string("\"error\":\"harmonics\",\"reason\":\"") + b.reason + "\"";
+        ok = ok && wsWaitFor(s, want, 2000).find(want) != std::string::npos;
+        const ParamData n = get();
+        ok = ok && std::memcmp(&n, &q, sizeof n) == 0;
+    }
+    CHECK(ok, "M3: 8 hibás alak: hibaüzenet a mező nevével, a beállítás változatlan");
+
+    // A/B, kikapcsolás: az A/B és az önálló sáv megszűnik
+    p = send(R"({"type":"set_harmonics_compare","compare":0})");
+    const bool ab0 = p.harmCompare == 0 && p.harmSolo == 3;
+    p = send(R"({"type":"set_harmonics_compare","compare":1})");
+    const bool ab1 = p.harmCompare == 1;
+    p = send(R"({"type":"set_module_harmonics","val":0})");
+    CHECK(ab0 && ab1 && !p.has(kFlagHarmonics) && p.harmCompare == 0 && p.harmSolo == 0 && p.harmTubeLoad == 3,
+          "M3: A/B kapcsol; kikapcsoláskor az A/B és az önálló sáv megszűnik, a többi marad");
+
+    // Zóna: a 2. kimenet lánca változik, a fő nem
+    const ParamData main0 = get();
+    wsSendText(s, R"({"type":"set_harmonics","zone":1,"amount":33})");
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    { const ParamData m = get(); std::lock_guard<std::mutex> lk(mu); CHECK(zoneCur.harmAmount == 33.0f && std::memcmp(&m, &main0, sizeof m) == 0, "M3: zone: csak a kért kimenet lánca változik"); }
+
+    // Élő értékek: a kiadott H2–H5 a futó görbéé, és csak akkor jön, ha a végfok-modell fut
+    send(R"({"type":"set_module_harmonics","val":1})");
+    p = send(R"({"type":"set_harmonics","tube":{"mismatch":1,"drive":66.6667,"load":0}})");
+    wsSendText(s, R"({"type":"subscribe","spectrum":1,"fps":30})");
+    const std::string none = wsWaitFor(s, "\"type\":\"spectrum\"", 2000);
+    input = 1.0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    const std::string live = wsWaitFor(s, "\"hx\":{\"in\":1,", 2000);
+    CHECK(!none.empty() && none.find("\"hx\"") == std::string::npos && live.find("\"hx\":{\"in\":1,\"db\":[-55.4,-37.6,-82.6,-56.4]}") != std::string::npos,
+          "M3: spectrum.hx: névleges csúcson −55,4 / −37,6 / −82,6 / −56,4 dB (a test_harmonics kimeneten mért értékei)");
+    wsSendText(s, R"({"type":"subscribe","spectrum":0})");
+    const std::string status = wsWaitFor(s, "\"type\":\"status\"", 2000);
+    CHECK(status.find("\"harmonics\":{\"latencyMs\":1.21}") != std::string::npos, "M3: status: a modul késése 1,21 ms (58 minta)");
+
+    // A futó jelleggörbe és a visszahatás
+    send(R"({"type":"set_harmonics","tube":{"load":3}})");
+    wsSendText(s, R"({"type":"get_harmonics_model","seq":7})");
+    json::Value m;
+    const bool parsed = json::parse(wsWaitFor(s, "\"type\":\"harmonics_model\"", 2000), m);
+    const json::Value *x = m.get("x"), *y = m.get("y"), *load = m.get("load");
+    CHECK(parsed && x && y && load && load->get("db") && m.get("seq")->num == 7 && x->arr.size() == 65 && y->arr.size() == 65 && y->arr[32].num == 0.0 &&
+              x->arr[0].num == -1.0 && std::fabs(y->arr[64].num - 1.0592) < 0.001 && std::fabs(y->arr[0].num + 1.0664) < 0.001 && load->get("db")->arr.size() == 64 && load->get("db")->arr[63].num > 1.0,
+          "M3: harmonics_model: 65 pontos görbe (0-n átmegy, a széle a másik megoldóé: 1,059 / -1,066), 64 pontos visszahatás");
+    net::closeSocket(s);
+    net::closeSocket(s2);
+    bridge.stop();
+
+    // Láncos profil: a beállítás betöltődik, az A/B és az önálló sáv nem; a modult nem ismerő profil kikapcsolja
+    const auto load1 = [](const char* js, ParamData d) {
+        json::Value v;
+        std::string id;
+        bool chain = false;
+        json::parse(js, v);
+        autoprofile::applyProfile(v, d, id, chain);
+        sanitizeParams(d);
+        return d;
+    };
+    ParamData on = transparentParams();
+    on.set(kFlagHarmonics, true);
+    on.harmSolo = 2;
+    on.harmCompare = 1;
+    on.harmAmount = 80.0f;
+    const ParamData a = load1(R"({"kind":"manual","bands":[],"chain":{"v":1,"modules":{"harmonics":1},"harmonics":{"mode":1,"amount":45,"solo":4,"compare":1,"xover":"rossz","tube":{"topology":1,"drive":55}}}})", on);
+    CHECK(a.has(kFlagHarmonics) && a.harmMode == 1 && a.harmAmount == 45.0f && a.harmTubeTopology == 1 && a.harmTubeDrive == 55.0f && a.harmSolo == 0 &&
+              a.harmCompare == 0 && a.harmXoverHz[1] == 1000.0f, "M3: láncos profil: a mezők betöltődnek, a hibás kimarad, A/B és önálló sáv nincs");
+    const ParamData b = load1(R"({"kind":"manual","bands":[],"chain":{"v":1,"modules":{"bass":1}}})", on);
+    const ParamData c = load1(R"({"kind":"manual","bands":[]})", on);
+    CHECK(!b.has(kFlagHarmonics) && b.harmSolo == 0 && b.has(kFlagBass) && c.has(kFlagHarmonics) && c.harmAmount == 80.0f,
+          "M3: a modult nem ismerő láncos profil kikapcsolja; a lánc nélküli profil nem nyúl hozzá");
+    p.harmTubeDrive = 55.0f;   // a state két tizedesre kerekít
+    const ParamData back = load1((std::string(R"({"kind":"manual","bands":[],"chain":{"v":1,"modules":{"harmonics":1},"harmonics":)") + harm::stateJson(p) + "}}").c_str(), transparentParams());
+    CHECK(std::memcmp(reinterpret_cast<const char*>(&back) + kParamSizeV18, reinterpret_cast<const char*>(&p) + kParamSizeV18, sizeof p - kParamSizeV18) == 0,
+          "M3: a state.harmonics a profilból bájtra ugyanazt adja vissza");
+}
 /** A9 / L1: a "chain" mező (autoprofile::applyProfile) és a load_profile üzenet. */
 static void testProfileChainA9() {
     std::printf("[A9] Teljes hanglánc a profilban: chain mező, load_profile -> profile_loaded\n");
@@ -9386,6 +9520,7 @@ int main(int argc, char** argv) {
     // "test_core a9": csak a teljes hanglánc a profilban (chain, load_profile)
     if (argc > 1 && std::string(argv[1]) == "a9") {
         testProfileChainA9();
+        testBridgeHarmonics();
         testAutoProfileDuringMeasureK11();
         testProfileCliA9();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az A9 teszt sikeres\n", g_fail);
@@ -9496,6 +9631,7 @@ int main(int argc, char** argv) {
     testAutoProfileConvolverOff();
     testAutoProfilePhaseSmoothM2b();
     testProfileChainA9();
+    testBridgeHarmonics();
     testProfileCliA9();
 #ifdef __linux__
     testTerminateOwnProcesses();

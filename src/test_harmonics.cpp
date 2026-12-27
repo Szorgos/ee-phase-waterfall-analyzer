@@ -642,6 +642,30 @@ static void testTube() {
     }
 }
 
+/** Amit a felület élőben kap: a bemenő csúcs, és a görbéből számolt H2–H5 a kimeneten mérthez képest. */
+static void testLive() {
+    std::printf("[11b] Élő értékek: bemenő csúcs, a kiadott H2–H5 a kimeneten mérthez\n");
+    double worst = 0.0, peakErr = 0.0;
+    for (int top = 0; top < 2; ++top)
+        for (float drive : { 33.0f, 66.6667f, 100.0f })
+            for (double db : { -12.0, -1.0 }) {
+                const ParamData d = tubeParams(top, 2, drive);
+                const Vec x = tone(48000, 1.6, { { 1000, db } });
+                Vec L = x, R = x;
+                const auto h = std::make_unique<harm::Harmonics>();
+                h->update(d);
+                h->reset();
+                for (size_t i = 0; i < L.size(); i += 480) h->process(&L[i], &R[i], 480);
+                peakErr = std::max(peakErr, std::fabs(h->inputPeak() / (dbToAmp(db) * drive / harm::kTubeRealistic) - 1.0));
+                double c[4];
+                harm::curveHarmonics(harm::curveIndex(d), h->inputPeak(), c);
+                for (int k = 0; k < 4; ++k) {
+                    const double m = level(L, 48000, 1000.0 * (k + 2)) - level(L, 48000, 1000);
+                    if (m > -100.0) worst = std::max(worst, std::fabs(m - c[k]));
+                }
+            }
+    CHECK(peakErr < 0.01 && worst < 0.25, "12 eset: a csúcs eltérése legfeljebb %.2f %%, a H2–H5 eltérése legfeljebb %.2f dB", 100 * peakErr, worst);
+}
 static void testLoad() {
     std::printf("[12] A hangszóró visszahatása: a tipikus kétutas impedancia (csoves-modell TERV.md)\n");
     static const double ohm[3] = { 0.6, 1.5, 2.5 }, swing[3] = { 0.40, 0.92, 1.42 };
@@ -805,6 +829,7 @@ int main(int argc, char** argv) {
     testOrder();
     testClicks();
     testTube();
+    testLive();
     testLoad();
     testParams();
     std::printf("\n%d rendben, %d hiba\n", g_ok, g_fail);

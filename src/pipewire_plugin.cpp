@@ -1041,6 +1041,13 @@ int main(int argc, char* argv[]) {
 #endif
         return node.chain.bassHarmonicsDb();
     };
+    cb.harmonicsInput = [&]() {
+#if defined(AQ_HAVE_ALSA)
+        if (playerFilePlayer && playerFilePlayer->isDopActive()) return -1.0;
+        if (playerExclusive()) return playerDsp->harmonicsInput();
+#endif
+        return node.chain.harmonicsInput();
+    };
 
     std::string cachedSinksJson = "[]";
     std::string cachedCurrentSink = "";

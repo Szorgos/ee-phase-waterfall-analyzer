@@ -132,6 +132,7 @@ public:
         tap_.write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
+        harmIn_.store(static_cast<float>(chain_.harmonicsInput()), std::memory_order_relaxed);
         latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
         lastData_.store(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now().time_since_epoch()).count()),
@@ -168,6 +169,7 @@ public:
     double gainReductionDb() const { return gr_.load(); }
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     double bassHarmonicsDb() const { return bass_.load(); }
+    double harmonicsInput() const { return harmIn_.load(); }
     /** A Magic Touch diagnosztikája (AetherChain::magicDiag). */
     bool magicDiag(magic::MagicDiag& out) const { return chain_.magicDiag(out); }
     /** A lánc nem módosítja a jelet (az utolsó alkalmazott beállítás szerint). */
@@ -197,7 +199,7 @@ private:
     uint32_t appliedSeq_ = 0;
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};
-    std::atomic<float> gr_{0.0f}, bass_{-100.0f};
+    std::atomic<float> gr_{0.0f}, bass_{-100.0f}, harmIn_{-1.0f};
     std::atomic<bool> transparent_{true};
     std::atomic<size_t> latency_{0};
     std::atomic<uint64_t> lastData_{0};

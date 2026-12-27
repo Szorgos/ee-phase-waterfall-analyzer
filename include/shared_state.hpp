@@ -58,6 +58,7 @@ struct AetherSharedState {
     std::atomic<uint32_t> activeInstances;
     std::atomic<float> gainReductionDb;
     std::atomic<float> bassHarmonicsDb;   // a Bass Enhancer felharmonikus-szintje (a mérőhöz)
+    std::atomic<float> harmonicsInput;    // a Felharmonikusok végfok-modelljének bemenő csúcsa; -1: nem fut (v22)
     magic::DiagBlock magicDiag;           // a Magic Touch mérései (a lehallgatást író példányé)
     SharedTapRing tap;
 

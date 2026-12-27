@@ -465,6 +465,8 @@ public:
     }
     /** A Bass Enhancer által keltett felharmonikusok szintje dB-ben (a Calf "meter_drive"; kikapcsolva -100). */
     double bassHarmonicsDb() const { return current_.has(kFlagBass) ? bass_.harmonicsDb() : -100.0; }
+    /** A Felharmonikusok végfok-modelljének bemenő csúcsa a névlegeshez képest; -1: most nem az fut. */
+    double harmonicsInput() const { return harm::active(current_) && current_.harmMode != 0 ? harm_.inputPeak() : -1.0; }
     float stereoToolsPhaseCorrelation() const { return current_.has(kFlagStereoTools) ? stereoTools_.phaseCorrelation() : 0.0f; }
     size_t stereoToolsLatencySamples() const { return current_.has(kFlagStereoTools) ? stereoTools_.latency() : 0; }
     size_t limiterLatencySamples() const { return current_.has(kFlagLimiter) ? limiter_.latency() : 0; }

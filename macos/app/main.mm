@@ -970,6 +970,7 @@ struct Core {
     cb.bassHarmonics = [c]() {
         return c->playerOwnChain() ? c->playerDsp.bassHarmonicsDb() : c->engine.chain.bassHarmonicsDb();
     };
+    cb.harmonicsInput = [c]() { return c->playerOwnChain() ? c->playerDsp.harmonicsInput() : c->engine.chain.harmonicsInput(); };
     cb.setOutputSink = [c](const std::string& target) { c->setOutput(target); };
     // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a rendszer kimenetének váltása,
     // az eszköz eltűnése is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.
