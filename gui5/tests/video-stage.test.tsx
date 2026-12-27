@@ -13,6 +13,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { bindNativeVideo, codecName, useVideoStore, videoVisible } from "@/store/videoStore";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
+import { RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
 import { VIDEO_IDLE_MS } from "@/views/nowplaying/VideoStage";
 import type { ServerMessage, VideoStateMessage } from "@/ws/protocol";
 import * as session from "@/ws/session";
@@ -68,7 +69,7 @@ beforeEach(() => {
   window.aetherWindowFullscreen = vi.fn();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 12, top: 60, width: 800, height: 450, right: 812, bottom: 510, x: 12, y: 60, toJSON: () => "" } as DOMRect);
   useAppStore.setState({ lang: "hu", activeView: "sound", connectionPhase: "connected" });
-  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "" });
+  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null });
   unbind = bindNativeVideo();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -141,20 +142,21 @@ describe("videó a Most szól nézetben", () => {
   it("a felirat a gombok fölé csúszik, amíg azok látszanak", () => {
     start();
     nativeEvent({ token: 7, event: "subtitle", text: "Sor" });
-    expect(q("video-subtitle")!.dataset.raised).toBe("true");
+    expect(q("video-subtitle")!.dataset.raised).toBe("1");
     act(() => vi.advanceTimersByTime(VIDEO_IDLE_MS + 10));
     expect(q("video-controls")!.dataset.hidden).toBe("true");
-    expect(q("video-subtitle")!.dataset.raised).toBe("false");
-    expect(native.filter((n) => n.op === "lift").at(-1)).toEqual({ op: "lift", on: false });
+    expect(q("video-subtitle")!.dataset.raised).toBe("0");
+    expect(native.filter((n) => n.op === "lift").at(-1)).toEqual({ op: "lift", px: 0 });
     state({ status: "paused", playing: false });
     expect(q("video-controls")!.dataset.hidden).toBe("false");
-    expect(q("video-subtitle")!.dataset.raised).toBe("true");
+    expect(q("video-subtitle")!.dataset.raised).toBe("2");   // szünetben a képkocka-léptető fölé
+    expect(native.filter((n) => n.op === "lift").at(-1)).toEqual({ op: "lift", px: 112 });
   });
 
   it("feliratválasztó: a sávok neve, a választás a motorhoz megy, az állapot a motoré", () => {
     start();
-    click("btn-video-subtitles");
-    const rows = [...q("video-sub-menu")!.querySelectorAll("button")];
+    click("btn-video-subs");
+    const rows = [...q("video-panel-subs")!.querySelectorAll(".aq-vid-row")];
     expect(rows.map((r) => r.textContent)).toEqual(["Ki", "Magyar", "Angol (SDH)"]);
     sent = [];
     click("video-sub-2");
@@ -163,7 +165,7 @@ describe("videó a Most szól nézetben", () => {
     state({ sid: 2 });
     expect(q("video-sub-2")!.getAttribute("aria-checked")).toBe("true");
     key("Escape");
-    expect(q("video-sub-menu")).toBeNull();
+    expect(q("video-panel-subs")).toBeNull();
   });
 
   it("teljes képernyő: F-fel és távolról; a motor a tényleges ablakállapotot kapja", () => {
@@ -191,9 +193,9 @@ describe("videó a Most szól nézetben", () => {
   it("teljes képernyőn az Esc előbb a feliratmenüt zárja be", () => {
     start();
     key("f");
-    click("btn-video-subtitles");
+    click("btn-video-subs");
     key("Escape");
-    expect(q("video-sub-menu")).toBeNull();
+    expect(q("video-panel-subs")).toBeNull();
     expect(q("video-fullscreen")).not.toBeNull();
     key("Escape");
     expect(q("video-fullscreen")).toBeNull();
@@ -214,9 +216,139 @@ describe("videó a Most szól nézetben", () => {
     act(() => useSystemStore.setState({ lastStatus: { type: "status", path: { transparent: true } } as never }));
     expect(document.querySelector(".aq-np-dsp-card")!.textContent).toContain("Bitpontos");
     start({ acodec: "aac" });
-    const text = document.querySelector(".aq-np-dsp-card")!.textContent!;
+    const text = document.querySelector(".aq-vid-info")!.textContent!;
     expect(text).not.toContain("Bitpontos");
     expect(text).toContain("Videó · AAC");
+  });
+
+  it("lapok: egyszerre egy; a kérés a motorhoz megy, a kijelölt állás a motor visszajelzése", () => {
+    start({ chapters: [{ t: 0, title: "Indulás" }, { t: 60, title: "" }], aid: 1, tracks: [{ id: 1, kind: "audio", lang: "hun", channels: 6 }], settings: { speed: 1.5, audioDelayMs: 50 } });
+    act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, position: 70, playing: false } }));
+    const last = () => sent.at(-1);
+    click("btn-video-audio");
+    expect(q("video-audio-1")!.textContent).toBe("Magyar 5.1");
+    expect(q("video-downmix")).not.toBeNull();
+    expect(q("video-audiodelay-value")!.textContent).toBe("+0,05 mp");
+    click("video-audiodelay-minus");
+    expect(last()).toEqual({ type: "video_set", key: "audioDelayMs", value: 0 });
+    click("btn-video-picture");
+    expect(q("video-panel-audio")).toBeNull();
+    expect(q("video-speed-1.5")!.getAttribute("aria-checked")).toBe("true");
+    click("video-speed-2");
+    expect(last()).toEqual({ type: "video_set", key: "speed", value: 2 });
+    expect(q("video-speed-1.5")!.getAttribute("aria-checked")).toBe("true");
+    click("video-rotate-left");
+    expect(last()).toEqual({ type: "video_set", key: "rotate", value: 270 });
+    click("video-aspect-fill");
+    expect(last()).toEqual({ type: "video_set", key: "aspect", value: "fill" });
+    click("btn-video-chapters");
+    expect(q("video-chapter-1")!.textContent).toBe("1:002. fejezet");
+    expect(q("video-chapter-1")!.getAttribute("aria-checked")).toBe("true");
+    click("video-chapter-0");
+    expect(last()).toEqual({ type: "video_set", key: "chapter", value: 0 });
+    act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(q("video-panel-chapters")).toBeNull();
+  });
+
+  it("felirat: méret, hely és időzítés; nyitott lapnál oldalra tér ki; külső fájlt a natív rész nyit", () => {
+    start({ settings: { subScale: 1.3, subPos: 8, subDelayMs: -300 } });
+    nativeEvent({ token: 7, event: "subtitle", text: "Sor" });
+    const sub = q("video-subtitle")!;
+    expect([sub.dataset.top, sub.dataset.beside, sub.style.getPropertyValue("--sub-scale")]).toEqual(["true", "false", "1.3"]);
+    click("btn-video-subs");
+    expect(q("video-subtitle")!.dataset.beside).toBe("true");
+    expect(q("video-subdelay-value")!.textContent).toBe("−0,3 mp");
+    click("video-subdelay-plus");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "subDelayMs", value: -200 });
+    click("btn-video-subfile");
+    expect(native.at(-1)).toEqual({ op: "subfile" });
+    nativeEvent({ token: 7, event: "subfile", ok: false });
+    expect(q("video-toast")!.textContent).toContain("nem sikerült megnyitni");
+  });
+
+  it("„Kép és hang együtt” csak mérés után, és csak ha igaz; a Részletek a mért értékeket mutatja", () => {
+    start({ hwdec: "vaapi" });
+    const tick = (avsyncMs: number, dropped = 0) => nativeEvent({ token: 7, event: "position", position: 5, playing: true, avsyncMs, dropped, frame: 120 });
+    expect(q("video-sync")).toBeNull();
+    [600, 2, 3].forEach((x) => tick(x));
+    expect(q("video-sync")).toBeNull();
+    [2, 1].forEach((x) => tick(x));
+    expect(q("video-sync")!.textContent).toBe("Kép és hang együtt");
+    [90, 91, 92, 93].forEach((x) => tick(x, 37));
+    expect(q("video-sync")!.textContent).toBe("A kép és a hang eltér: 92 ms");
+    nativeEvent({ token: 7, event: "loaded", container: "matroska,webm", bytes: 18.4e9 });
+    click("btn-video-more");
+    click("btn-video-details");
+    const text = q("video-details")!.textContent!;
+    expect(text).toContain("MATROSKA · 18,4 GB");
+    expect(text).toContain("Videokártyával");
+    expect(text).toContain("Eldobott képkockák37");
+    expect(text).toContain("Úgy tűnik, a gép nem bírja");
+    act(() => vi.advanceTimersByTime(VIDEO_IDLE_MS + 10));
+    expect(q("video-details")).not.toBeNull();   // lejátszás közben is nyitva marad
+    click("btn-video-details-close");
+    expect(q("video-details")).toBeNull();
+  });
+
+  it("billentyűk: tekerés, felirat, pillanatkép; a léptetés csak szünetben", () => {
+    start({ sid: 2 });
+    act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, position: 100, duration: 200, playing: false } }));
+    sent = [];
+    key("ArrowRight");
+    expect(sent.at(-1)).toMatchObject({ type: "media", action: "seek", position: 105 });
+    key("c");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "sid", value: -1 });
+    key("s");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "snapshot", value: true });
+    nativeEvent({ token: 7, event: "snapshot", ok: true, where: "pictures" });
+    expect(sent.at(-1)).toMatchObject({ key: "snapshot" });   // a visszajelzés a lapé
+    expect(q("video-toast")!.textContent).toBe("Mentve a Képek mappába");
+    const n = sent.length;
+    key(".");
+    expect(sent.length).toBe(n);
+    expect(q("video-step")).toBeNull();
+    state({ status: "paused", playing: false });
+    nativeEvent({ token: 7, event: "position", position: 5, playing: false, frame: 54743 });
+    expect(q("video-frame")!.textContent!.replace(/\s/g, " ")).toBe("54 743. képkocka");
+    key(".");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "step", value: 1 });
+  });
+
+  it("„Folytatás innen”: 6 másodpercig látszik, „Elölről” az elejére teker", () => {
+    ingest({ type: "video_open", token: 8, path: PATH, start: 2284, paused: false });
+    state({ token: 8, resumedAt: 2284 });
+    expect(q("video-resume")!.textContent).toContain("Folytatás innen: 38:04");
+    sent = [];
+    click("btn-video-from-start");
+    expect(sent.at(-1)).toMatchObject({ type: "media", action: "seek", position: 0 });
+    expect(q("video-resume")).toBeNull();
+    ingest({ type: "video_open", token: 9, path: PATH, start: 2284, paused: false });
+    state({ token: 9, resumedAt: 2284 });
+    act(() => vi.advanceTimersByTime(RESUME_CARD_MS + 10));
+    expect(q("video-resume")).toBeNull();
+    key("f");
+    expect(q("video-resume")).toBeNull();
+  });
+
+  it("a kerek lejátszósáv csak a videónézeté", () => {
+    const html = document.documentElement;
+    expect(html.hasAttribute("data-video-view")).toBe(false);
+    start();
+    expect(html.hasAttribute("data-video-view")).toBe(true);
+    state({ status: "idle", token: 0 });
+    expect(html.hasAttribute("data-video-view")).toBe(false);
+  });
+
+  it("a sor filmnél „elem”, csak zenénél „szám”", () => {
+    const other = document.createElement("div");
+    document.body.appendChild(other);
+    const r2 = createRoot(other);
+    act(() => { usePlayerStore.setState({ queueItems: [{ id: "a", title: "Szám" }] }); r2.render(<QueuePanel />); });
+    expect(other.textContent).toContain("1 szám");
+    act(() => usePlayerStore.setState({ queueItems: [{ id: "a", title: "Szám" }, { id: "v_1", title: "Film", kind: "video" }] }));
+    expect(other.textContent).toContain("2 elem");
+    act(() => { r2.unmount(); usePlayerStore.setState({ queueItems: [] }); });
+    other.remove();
   });
 
   it("másik ablakban menő film: nincs lyuk, csak a tájékoztatás", () => {

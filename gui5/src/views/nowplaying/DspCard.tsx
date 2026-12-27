@@ -33,7 +33,7 @@ export const EXTRA_DSP_MODULES: readonly QuickModuleDef[] = [
 ];
 
 /** A jelút sorában a bekapcsolt modulok neve (a lánc sorrendjében); a Hangzás nézet ugyanezeket a neveket használja */
-const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
+export const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
   ["eq", "mod.eq"],
   ["convolver", "mod.convolver"],
   ["loudness", "mod.loudness"],

@@ -12,6 +12,21 @@ import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/n
 import type { ClientMessage, ServerMessage, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
+/** Ami csak ebben az ablakban tudható: a natív rész méri, a motor állapotában nincs benne. */
+export interface VideoLive {
+  /** A kép és a hang eltérése (ms, az utolsó mérések közepe); null: még nincs elég mérés */
+  avsyncMs: number | null;
+  dropped: number;
+  frame: number;
+}
+export type VideoToast = "pictures" | "home" | "snapshotFailed" | "subFileFailed";
+
+const NO_LIVE: VideoLive = { avsyncMs: null, dropped: 0, frame: 0 };
+/** Ekkora eltérésig mondjuk azt, hogy a kép és a hang együtt van. */
+export const AV_TOGETHER_MS = 40;
+const AV_SAMPLES = 4;
+let avSamples: number[] = [];
+
 export interface VideoState {
   /** null: a motor nem tud videót (más rendszer, régi motor), vagy még nem jelentkezett */
   engine: VideoStateMessage | null;
@@ -23,13 +38,19 @@ export interface VideoState {
   fullscreen: boolean;
   /** Az utolsó `queue_result` hibája egy megnyitási kísérletnél ("" = nincs) */
   openError: string;
+  live: VideoLive;
+  file: { container: string; bytes: number };
+  /** Rövid visszajelzés a kép sarkában; az id minden újnál nő */
+  toast: { kind: VideoToast; id: number } | null;
 
   ingestServerMessage: (msg: ServerMessage) => void;
   /** Kapcsolat a motorral: bejelentkezés gazdaként; megszakadáskor a motor állapota ismeretlen */
   onConnected: () => void;
   onDisconnected: () => void;
   setFullscreen: (on: boolean) => void;
-  setSubtitleTrack: (id: number) => void;
+  /** Beállítás kérése a motortól; a felület a motor visszajelzett állapotát mutatja */
+  set: (key: string, value: number | string | boolean) => void;
+  openSubtitleFile: () => void;
   openFiles: (paths: string[]) => void;
 }
 
@@ -53,6 +74,9 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   subtitle: "",
   fullscreen: false,
   openError: "",
+  live: NO_LIVE,
+  file: { container: "", bytes: 0 },
+  toast: null,
 
   ingestServerMessage: (msg) => {
     switch (msg.type) {
@@ -65,7 +89,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       case "video_open": {
         const m = msg as { token?: number };
         if (typeof m.token !== "number") return;
-        set({ hereToken: m.token, subtitle: "", openError: "" });
+        avSamples = [];
+        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0 }, toast: null });
         lastView = "";
         void nativeVideoCall({ op: "open", ...(msg as unknown as Record<string, unknown>) });
         // A kép a Most szól nézetben van
@@ -107,7 +132,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     reportView();
   },
 
-  setSubtitleTrack: (id) => sendEngineMessage({ type: "video_set", key: "sid", value: id }),
+  set: (key, value) => sendEngineMessage({ type: "video_set", key, value }),
+  openSubtitleFile: () => void nativeVideoCall({ op: "subfile" }),
 
   openFiles: (paths) => {
     if (paths.length === 0) return;
@@ -115,6 +141,17 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     sendEngineMessage({ type: "queue_play", source: "files", paths });
   },
 }));
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+function takeLive(ev: Record<string, unknown>): void {
+  if (ev.playing !== true) avSamples = [];   // indulás és tekerés után az első értékek még nem a beállt állapotot mutatják
+  else avSamples = [...avSamples, num(ev.avsyncMs)].slice(-AV_SAMPLES);
+  const before = useVideoStore.getState().live;
+  const sorted = [...avSamples].sort((a, b) => a - b);
+  const avsyncMs = ev.playing !== true ? before.avsyncMs : avSamples.length < AV_SAMPLES ? null : (sorted[1]! + sorted[2]!) / 2;
+  useVideoStore.setState({ live: { avsyncMs, dropped: num(ev.dropped), frame: num(ev.frame) } });
+}
 
 /** A natív rész eseményei; a session indításakor kötjük be. */
 export function bindNativeVideo(): () => void {
@@ -126,6 +163,17 @@ export function bindNativeVideo(): () => void {
     }
     if (ev.event === "subtitle") {
       if (ev.token === useVideoStore.getState().hereToken) useVideoStore.setState({ subtitle: typeof ev.text === "string" ? ev.text : "" });
+      return;
+    }
+    const mine = ev.token === useVideoStore.getState().hereToken;
+    if (ev.event === "position" && mine) takeLive(ev);
+    if (ev.event === "loaded" && mine) {
+      useVideoStore.setState({ file: { container: typeof ev.container === "string" ? ev.container : "", bytes: num(ev.bytes) } });
+    }
+    if (ev.event === "snapshot" || ev.event === "subfile") {
+      const kind: VideoToast | null =
+        ev.event === "subfile" ? (ev.ok === true ? null : "subFileFailed") : ev.ok !== true ? "snapshotFailed" : ev.where === "home" ? "home" : "pictures";
+      if (mine && kind) useVideoStore.setState((s) => ({ toast: { kind, id: (s.toast?.id ?? 0) + 1 } }));
       return;
     }
     if (ev.event === "stopped" || ev.event === "error") {
@@ -144,8 +192,14 @@ export function videoVisible(engine: VideoStateMessage | null, mediaAvailable: b
   return Boolean(engine.error) && !mediaAvailable;
 }
 
-export function subtitleTracks(engine: VideoStateMessage | null): VideoTrack[] {
-  return (engine?.tracks ?? []).filter((t) => t.kind === "sub");
+export function tracksOf(engine: VideoStateMessage | null, kind: VideoTrack["kind"]): VideoTrack[] {
+  return (engine?.tracks ?? []).filter((t) => t.kind === kind);
+}
+
+/** A hangsáv csatornái a szokásos írásmóddal: 6 -> „5.1” */
+export function channelsName(n: number | undefined): string {
+  if (!n) return "";
+  return n === 6 ? "5.1" : n === 8 ? "7.1" : n === 7 ? "6.1" : `${n}.0`;
 }
 
 const CODEC_NAMES: Record<string, string> = {

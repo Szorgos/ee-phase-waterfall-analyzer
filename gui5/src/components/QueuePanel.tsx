@@ -71,7 +71,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           {!(videoHere && !showBackToChain) && <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />}
           <span className="text-[13px] font-semibold text-ink truncate" title={t("queue.title")}>{t("queue.title")}</span>
           <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-            {t("queue.tracksCount", { n: queueItems.length })}
+            {t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })}
           </span>
         </div>
 
@@ -273,7 +273,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         open={confirmClearOpen}
         onOpenChange={setConfirmClearOpen}
         title={t("lib.clear")}
-        description={`${t("queue.title")} (${t("queue.tracksCount", { n: queueItems.length })})`}
+        description={`${t("queue.title")} (${t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })})`}
         confirmLabel={t("lib.clear")}
         danger
         onConfirm={queueClear}

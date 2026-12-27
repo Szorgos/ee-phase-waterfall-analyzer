@@ -83,8 +83,8 @@ struct VideoWindow::Impl {
     guint posTimer = 0, loadTimer = 0;
 
     Rect rect;
-    bool transparent = false, fullscreen = false, lifted = false;
-    double subPos = 100;
+    bool transparent = false;
+    double subPos = 100, lift = 0;   // lift: ennyi képpontot takarnak alul a lap vezérlői
     GtkCssProvider* css = nullptr;
 
     // X11: GtkGLArea
@@ -159,6 +159,9 @@ struct VideoWindow::Impl {
         opt("audio-channels", "stereo");        // a DSP-lánc kétcsatornás
         opt("keep-open", "yes");                // a végén az utolsó kocka marad; a sor léptetése a motoré
         opt("sub-auto", "fuzzy");               // felirat a film mellől
+        // tekerés és folytatás után az épp látszó felirat is kell: a sora a hely előtt kezdődött
+        opt("demuxer-mkv-subtitle-preroll", "yes");
+        opt("demuxer-mkv-subtitle-preroll-secs", "8");
         opt("force-window", "no");
         if (api.initialize(mpv) < 0) {
             api.terminate_destroy(mpv);
@@ -182,7 +185,8 @@ struct VideoWindow::Impl {
         if (token == 0 || !loaded) return;
         event(token, "\"event\":\"position\",\"position\":" + num(dbl(prop("time-pos"))) + ",\"playing\":" +
                          (!paused && !ended ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(prop("avsync"))) +
-                         ",\"dropped\":" + std::to_string(static_cast<int>(dbl(prop("frame-drop-count")))));
+                         ",\"dropped\":" + std::to_string(static_cast<int>(dbl(prop("frame-drop-count")))) +
+                         ",\"frame\":" + std::to_string(static_cast<long long>(dbl(prop("estimated-frame-number")))));
     }
 
     void drain() {
@@ -275,7 +279,8 @@ struct VideoWindow::Impl {
                         ",\"fps\":" + num(dbl(prop("container-fps"))) + ",\"vcodec\":" + q(prop("current-tracks/video/codec")) +
                         ",\"acodec\":" + q(prop("current-tracks/audio/codec")) + ",\"hdr\":" +
                         (prop("video-params/gamma") == "pq" || prop("video-params/gamma") == "hlg" ? "true" : "false") + ",\"hwdec\":" +
-                        q(hwdec == "no" ? "" : hwdec) + ",\"aid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/audio/id")))) +
+                        q(hwdec == "no" ? "" : hwdec) + ",\"container\":" + q(prop("file-format")) + ",\"bytes\":" +
+                        std::to_string(static_cast<long long>(dbl(prop("file-size")))) + ",\"aid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/audio/id")))) +
                         ",\"sid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/sub/id")))) + ",\"tracks\":[";
         const int n = std::min(64, static_cast<int>(dbl(prop("track-list/count"))));
         bool first = true;
@@ -416,8 +421,33 @@ struct VideoWindow::Impl {
 
     /** A libmpv által rajzolt felirat (ASS, PGS) is a gombok fölé kerül, amíg azok látszanak. */
     void applySubPos() {
-        const double up = lifted && rect.h > 0 ? 100.0 * (fullscreen ? 172 : 72) / rect.h : 0;
+        const double up = rect.h > 0 ? 100.0 * lift / rect.h : 0;
         set("sub-pos", num(std::max(0.0, subPos - up)));
+    }
+
+    /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
+    void subtitleFile() {
+        if (token == 0 || !loaded) return;
+        GtkFileChooserNative* n = gtk_file_chooser_native_new(nullptr, GTK_WINDOW(win), GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
+        GtkFileFilter* flt = gtk_file_filter_new();
+        gtk_file_filter_set_name(flt, "SRT, ASS, VTT, SUB, SUP");
+        for (const char* e : { "srt", "ass", "ssa", "vtt", "sub", "sup" }) {
+            gtk_file_filter_add_pattern(flt, (std::string("*.") + e).c_str());
+            gtk_file_filter_add_pattern(flt, (std::string("*.") + static_cast<char>(e[0] - 32) + static_cast<char>(e[1] - 32) + static_cast<char>(e[2] - 32)).c_str());
+        }
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(n), flt);
+        if (const std::string dir = std::filesystem::path(path).parent_path().string(); !dir.empty())
+            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(n), dir.c_str());
+        const uint64_t t = token;
+        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == token) {   // közben válthatott a film
+            if (char* file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(n))) {
+                const char* a[] = { "sub-add", file, "select", nullptr };
+                const bool ok = api.command(mpv, a) >= 0;
+                event(t, std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
+                g_free(file);
+            }
+        }
+        g_object_unref(n);
     }
 
     void snapshot() {
@@ -435,7 +465,7 @@ struct VideoWindow::Impl {
         const std::string file = f.string();
         const char* a[] = { "screenshot-to-file", file.c_str(), "video", nullptr };
         const bool ok = mpv && api.command(mpv, a) >= 0 && std::filesystem::exists(f, ec);
-        event(token, std::string("\"event\":\"snapshot\",\"ok\":") + (ok ? "true" : "false"));
+        event(token, std::string("\"event\":\"snapshot\",\"ok\":") + (ok ? "true" : "false") + ",\"where\":" + (pics && *pics ? "\"pictures\"" : "\"home\""));
     }
 
     std::string info() {
@@ -781,7 +811,6 @@ void VideoWindow::pageLost() {
 }
 
 void VideoWindow::windowFullscreen(bool on) {
-    d_->fullscreen = on;
     d_->emit(std::string("{\"event\":\"window\",\"fullscreen\":") + (on ? "true" : "false") + "}");
 }
 
@@ -794,15 +823,17 @@ std::string VideoWindow::call(const std::string& request) {
     if (op == "open") d_->open(r);
     else if (op == "cmd") d_->command(r);
     else if (op == "lift") {
-        d_->lifted = r.get("on") && r.get("on")->b;
+        d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
         d_->applySubPos();
-    } else if (op == "rect") {
+    } else if (op == "subfile") d_->subtitleFile();
+    else if (op == "rect") {
         const auto n = [&](const char* k) {
             const json::Value* v = r.get(k);
             return static_cast<int>(std::lround(std::clamp(v ? v->numberOr(0) : 0.0, -20000.0, 20000.0)));
         };
         d_->rect = { n("x"), n("y"), n("w"), n("h"), r.get("shown") && r.get("shown")->b };
         d_->applyRect();
+        d_->applySubPos();
     }
     return "null";
 }

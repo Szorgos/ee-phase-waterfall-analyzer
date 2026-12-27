@@ -1,21 +1,27 @@
-import { Captions, Check, Maximize2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowRight, Maximize2 } from "lucide-react";
+import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSignalPath } from "@/components/SignalPathCard";
 import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { codecName, subtitleTracks, useVideoStore } from "@/store/videoStore";
-import { DspCard } from "@/views/nowplaying/DspCard";
+import { codecName, tracksOf, useVideoStore } from "@/store/videoStore";
+import { MODULE_NAME_KEYS } from "@/views/nowplaying/DspCard";
+import {
+  CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId,
+} from "@/views/nowplaying/VideoPanels";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
 import { nativeVideoCall } from "@/ws/nativeBridge";
-import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
+import type { VideoStateMessage } from "@/ws/protocol";
 import "@/styles/views/video.css";
 
 /** A képen lévő vezérlők ennyi mozdulatlanság után tűnnek el (lejátszás közben). */
 export const VIDEO_IDLE_MS = 3000;
 const RADIUS = 16;
-
-type T = (key: string, vars?: Record<string, string | number>) => string;
+/** Ennyi képpontot foglalnak el alul a vezérlők: [semmi, gombsor, gombsor és léptető]; ugyanez a video.css-ben */
+const LIFT = { window: [0, 60, 112], full: [0, 128, 180] } as const;
+type Raise = 0 | 1 | 2;
 
 /**
  * A kép helye. A natív ablak a webes felület ALATT rajzol; itt a felület háttere kap egy lekerekített lyukat (`--aq-hole`,
@@ -67,102 +73,65 @@ function VideoSurface({ radius, children }: { radius: number; children?: ReactNo
   );
 }
 
-function Subtitle({ raised }: { raised: boolean }) {
+function Subtitle({ raise, full, beside }: { raise: Raise; full: boolean; beside: boolean }) {
   const text = useVideoStore((s) => s.subtitle);
+  const scale = useVideoStore((s) => subScale(s.engine));
+  const top = useVideoStore((s) => subAtTop(s.engine));
   // a formázott és a képes feliratot a natív rész rajzolja: az is feljebb kerül, amíg a gombok látszanak
+  const px = LIFT[full ? "full" : "window"][raise];
   useEffect(() => {
-    void nativeVideoCall({ op: "lift", on: raised });
-  }, [raised]);
+    void nativeVideoCall({ op: "lift", px });
+  }, [px]);
   if (!text) return null;
   return (
-    <p className="aq-vid-sub" data-raised={raised} dir="auto" data-testid="video-subtitle">
+    <p
+      className="aq-vid-sub"
+      data-raised={raise}
+      data-top={top}
+      data-beside={beside}
+      style={{ "--sub-scale": scale } as CSSProperties}
+      dir="auto"
+      data-testid="video-subtitle"
+    >
       {text}
     </p>
   );
 }
 
-export function trackLabel(track: VideoTrack, index: number, lang: string, t: T): string {
-  let name = "";
-  if (track.lang && track.lang !== "und") {
-    try {
-      name = new Intl.DisplayNames([lang], { type: "language" }).of(track.lang) ?? "";
-    } catch {
-      name = track.lang;
-    }
-  }
-  if (name) name = name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
-  if (track.title) name = name ? `${name} (${track.title})` : track.title;
-  return name || t("video.track", { n: index + 1 });
-}
-
-function SubtitleButton({ t, open, setOpen }: { t: T; open: boolean; setOpen: (v: boolean) => void }) {
-  const lang = useAppStore((s) => s.lang);
-  const engine = useVideoStore((s) => s.engine);
-  const choose = useVideoStore((s) => s.setSubtitleTrack);
-  const tracks = subtitleTracks(engine);
-  const current = engine?.sid ?? 0;
-  const boxRef = useRef<HTMLDivElement | null>(null);
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-
+/**
+ * A videó billentyűi ablakban és teljes képernyőn: ← → 5 mp, ↑ ↓ hangerő, C felirat, M némítás, S pillanatkép, szünetben
+ * vessző és pont képkockánként léptet. Szövegmezőben, csúszkán, nyitott lapon és párbeszédben nem élnek.
+ */
+function useVideoKeys(on: boolean) {
   useEffect(() => {
-    if (!open) return;
+    if (!on) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"], [data-stage-panel]')) return;
+      if (document.querySelector('[role="dialog"]:not(.aq-vid-fs), [role="alertdialog"]')) return;
+      const { engine, set } = useVideoStore.getState();
+      const p = usePlayerStore.getState();
+      const paused = engine?.status === "paused";
+      const act: Record<string, (() => void) | undefined> = {
+        arrowleft: () => p.seekTo(mediaPos() - 5),
+        arrowright: () => p.seekTo(mediaPos() + 5),
+        arrowup: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel + 0.05) : undefined,
+        arrowdown: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel - 0.05) : undefined,
+        c: tracksOf(engine, "sub").length ? () => set("sid", (engine?.sid ?? 0) > 0 ? -1 : 0) : undefined,
+        m: p.volumeAvailable ? () => p.toggleMute() : undefined,
+        s: () => set("snapshot", true),
+        ",": paused ? () => set("step", -1) : undefined,
+        ".": paused ? () => set("step", 1) : undefined,
+      };
+      const f = act[e.key.toLowerCase()];
+      if (!f || (e.repeat && !e.key.startsWith("Arrow") && e.key !== "," && e.key !== ".")) return;
       e.preventDefault();
-      e.stopImmediatePropagation();   // ne a teljes képernyő záródjon be
-      setOpen(false);
-      btnRef.current?.focus();
+      f();
     };
-    const onDown = (e: PointerEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    document.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("pointerdown", onDown);
-    };
-  }, [open, setOpen]);
-
-  const row = (id: number, label: string, selected: boolean) => (
-    <button
-      key={id}
-      type="button"
-      role="menuitemradio"
-      aria-checked={selected}
-      className="aq-vid-menu-row"
-      onClick={() => choose(id)}
-      data-testid={`video-sub-${id}`}
-    >
-      <span dir="auto">{label}</span>
-      {selected && <Check size={14} aria-hidden="true" />}
-    </button>
-  );
-
-  return (
-    <div ref={boxRef} className="aq-vid-menu-anchor">
-      <button
-        ref={btnRef}
-        type="button"
-        className="aq-vid-btn"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        data-active={current > 0}
-        disabled={tracks.length === 0}
-        onClick={() => setOpen(!open)}
-        data-testid="btn-video-subtitles"
-      >
-        <Captions size={15} aria-hidden="true" />
-        <span>{t("video.subtitles")}</span>
-      </button>
-      {open && (
-        <div className="aq-vid-menu" role="menu" aria-label={t("video.subtitles")} data-testid="video-sub-menu">
-          {row(-1, t("video.subOff"), current <= 0)}
-          {tracks.map((tr, i) => row(tr.id, trackLabel(tr, i, lang, t), tr.id === current))}
-        </div>
-      )}
-    </div>
-  );
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [on]);
 }
 
 export function videoErrorText(error: string, codec: string | undefined, t: T): string {
@@ -187,23 +156,36 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
   }
 }
 
-/** A film adatai egy sorban; a dekódolás módja a tényleges állapot. */
-function InfoLine({ engine, t }: { engine: VideoStateMessage; t: T }) {
-  const parts: string[] = [];
-  if (engine.width && engine.height) parts.push(`${engine.width} × ${engine.height}`);
-  if (engine.vcodec) parts.push(codecName(engine.vcodec));
-  if (engine.hdr) parts.push("HDR");
-  if (engine.fps) parts.push(t("video.fps", { n: String(Math.round(engine.fps * 100) / 100) }));
+/** A film adatai és alatta a jelút, egy kártyában; a dekódolás módja, a modulok és a szinkron a tényleges állapot. */
+function InfoCard({ engine }: { engine: VideoStateMessage }) {
+  const { t, masterBypass, sourceText, outputText } = useSignalPath();
+  const modules = useDspStore((s) => s.modules);
+  const parts = specParts(engine, t);
+  const names = masterBypass ? [t("sig.dspOff")] : MODULE_NAME_KEYS.filter(([id]) => modules[id]).map(([, k]) => t(k));
+  const steps = [sourceText, ...(names.length ? names : [t("sig.noActiveDsp")]), outputText];
   return (
     <Card as="div" className="aq-vid-info">
-      <h2 title={engine.title} data-testid="np-title">{engine.title}</h2>
-      {parts.length > 0 && (
-        <span className="aq-vid-specs" data-testid="video-specs">
-          <bdi>{parts.join(" · ")}</bdi>
-          {" · "}
-          <strong>{engine.hwdec ? t("video.hw") : t("video.sw")}</strong>
+      <div className="aq-vid-film">
+        <h2 title={engine.title} data-testid="np-title">{engine.title}</h2>
+        {parts.length > 0 && (
+          <span className="aq-vid-specs" data-testid="video-specs">
+            <bdi>{parts.join(" · ")}</bdi>
+            {" · "}
+            <strong>{engine.hwdec ? t("video.hw") : t("video.sw")}</strong>
+          </span>
+        )}
+      </div>
+      <div className="aq-vid-path">
+        <span className="aq-vid-steps" role="group" aria-label={t("sig.pathAria")} data-testid="video-path">
+          {steps.map((x, i) => (
+            <Fragment key={i}>
+              {i > 0 && <ArrowRight size={12} className="rtl:rotate-180" aria-hidden="true" />}
+              <span data-on={i > 0 && i <= names.length && !masterBypass}>{x}</span>
+            </Fragment>
+          ))}
         </span>
-      )}
+        <SyncState t={t} />
+      </div>
     </Card>
   );
 }
@@ -224,7 +206,10 @@ export function VideoStage() {
   const queueJump = usePlayerStore((s) => s.queueJump);
 
   const [idle, setIdle] = useState(false);
-  const [menu, setMenu] = useState(false);
+  const [panel, setPanel] = useState<VideoPanelId | null>(null);
+  const [details, setDetails] = useState(false);
+  const token = engine.token;
+  useEffect(() => setPanel(null), [token]);   // másik film: a nyitott lap az előzőé volt
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playing = engine.playing === true;
   const wake = useCallback(() => {
@@ -240,7 +225,8 @@ export function VideoStage() {
   }, [wake, playing]);
 
   const ready = here && ["playing", "paused", "ended"].includes(engine.status);
-  const controls = ready && (!playing || !idle || menu);
+  const controls = ready && (!playing || !idle || panel !== null);
+  const paused = engine.status === "paused";
   const closeFullscreen = useCallback(() => setFullscreen(false), [setFullscreen]);
 
   // F: teljes képernyő (szövegmezőben és nyitott párbeszédben nem)
@@ -257,6 +243,13 @@ export function VideoStage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [ready, fullscreen, setFullscreen]);
 
+  useVideoKeys(ready);
+  // a lejátszósáv ebben a nézetben különálló, kerek kártya (video.css)
+  useEffect(() => {
+    document.documentElement.setAttribute("data-video-view", "");
+    return () => document.documentElement.removeAttribute("data-video-view");
+  }, []);
+
   const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
 
   return (
@@ -266,20 +259,31 @@ export function VideoStage() {
         aria-label={t("video.picture")}
         data-idle={ready && !controls}
         onPointerMove={wake}
-        onPointerLeave={() => !menu && setIdle(true)}
+        onPointerLeave={() => panel === null && setIdle(true)}
         onFocusCapture={wake}
         onDoubleClick={(e) => {
-          if (ready && !(e.target as HTMLElement).closest("button")) setFullscreen(true);
+          if (ready && !(e.target as HTMLElement).closest(NOT_PICTURE)) setFullscreen(true);
         }}
         data-testid="video-card"
       >
         {ready && !fullscreen ? (
           <VideoSurface radius={RADIUS}>
-            <Subtitle raised={controls} />
+            <Subtitle raise={controls ? (paused ? 2 : 1) : 0} full={false} beside={panel !== null} />
+            {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
+            <CornerCards t={t} />
+            {paused && <StepCard t={t} />}
+            <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
             <div className="aq-vid-controls" data-hidden={!controls} data-testid="video-controls">
-              <SubtitleButton t={t} open={menu} setOpen={setMenu} />
+              <VideoButtons t={t} panel={panel} setPanel={setPanel} />
               <span className="aq-vid-sep" aria-hidden="true" />
-              <button type="button" className="aq-vid-btn" onClick={() => setFullscreen(true)} data-testid="btn-video-fullscreen">
+              <button
+                type="button"
+                className="aq-vid-btn"
+                aria-label={t("analog.fullscreen.enter")}
+                title={t("analog.fullscreen.enter")}
+                onClick={() => { setPanel(null); setFullscreen(true); }}
+                data-testid="btn-video-fullscreen"
+              >
                 <Maximize2 size={15} aria-hidden="true" />
                 <span>{t("analog.fullscreen.enter")}</span>
               </button>
@@ -310,18 +314,24 @@ export function VideoStage() {
           </div>
         )}
       </section>
-      {engine.title && <InfoLine engine={engine} t={t} />}
-      <Card as="div" className="aq-vid-path">
-        <DspCard />
-      </Card>
-      {ready && fullscreen && <VideoFullscreen t={t} onClose={closeFullscreen} />}
+      {engine.title && <InfoCard engine={engine} />}
+      {ready && fullscreen && (
+        <VideoFullscreen t={t} title={engine.title ?? ""} paused={paused} details={details} setDetails={setDetails} onClose={closeFullscreen} />
+      )}
     </div>
   );
 }
 
+/** Dupla kattintás itt nem a képnek szól */
+const NOT_PICTURE = "button, [data-stage-panel], .aq-vid-details, .aq-vid-controls, .aq-vid-step";
+
 /** Teljes képernyőn: a közös keret (vezérlősáv, Esc / F11 / Kilépés, elhalványulás), mögötte csak a kép. */
-function VideoFullscreen({ t, onClose }: { t: T; onClose: () => void }) {
-  const [menu, setMenu] = useState(false);
+function VideoFullscreen({ t, title, paused, details, setDetails, onClose }: {
+  t: T; title: string; paused: boolean; details: boolean; setDetails: (v: boolean) => void; onClose: () => void;
+}) {
+  const [panel, setPanel] = useState<VideoPanelId | null>(null);
+  const token = useVideoStore((s) => s.hereToken);
+  useEffect(() => setPanel(null), [token]);
   const [raised, setRaised] = useState(true);
   const ref = useRef<HTMLDivElement | null>(null);
   // a keret a vezérlősáv eltűnését a párbeszéd data-idle jelzésével mutatja
@@ -343,20 +353,24 @@ function VideoFullscreen({ t, onClose }: { t: T; onClose: () => void }) {
       exitBtnTestId="btn-video-fs-exit"
       t={t}
       onClose={onClose}
+      hold={panel !== null}
+      barExtra={<VideoButtons t={t} panel={panel} setPanel={setPanel} />}
     >
       {({ exit }) => (
         <div
           ref={ref}
           className="aq-vid-fs-stage"
           onDoubleClick={(e) => {
-            if (!(e.target as HTMLElement).closest("button")) exit();
+            if (!(e.target as HTMLElement).closest(NOT_PICTURE)) exit();
           }}
         >
           <VideoSurface radius={0}>
-            <Subtitle raised={raised || menu} />
-            <div className="aq-vid-controls" data-hidden={!raised && !menu}>
-              <SubtitleButton t={t} open={menu} setOpen={setMenu} />
-            </div>
+            <div className="aq-vid-fs-title" data-hidden={!raised} dir="auto" data-testid="video-fs-title">{title}</div>
+            <Subtitle raise={raised ? (paused ? 2 : 1) : 0} full beside={panel !== null} />
+            {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
+            <CornerCards t={t} />
+            {paused && raised && <StepCard t={t} />}
+            <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
           </VideoSurface>
         </div>
       )}

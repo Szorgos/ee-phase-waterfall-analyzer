@@ -40,6 +40,10 @@ export interface StageFullscreenProps {
   exitBtnTestId?: string;
   t: (key: string, vars?: Record<string, string | number>) => string;
   onClose: () => void;
+  /** További gombok a sávban, a Kilépés előtt (a videó saját vezérlői). */
+  barExtra?: ReactNode;
+  /** Igaz: a sáv nem halványul el (pl. nyitott lap mellett). */
+  hold?: boolean;
   /** A teljes képernyős színpad tartalma; az `exit` függvénnyel (pl. dupla kattintásra) kiléphet. */
   children: ReactNode | ((helpers: { exit: () => void }) => ReactNode);
 }
@@ -61,6 +65,8 @@ export function StageFullscreen({
   exitBtnTestId = "btn-stage-fs-exit",
   t,
   onClose,
+  barExtra,
+  hold = false,
   children,
 }: StageFullscreenProps) {
   const connected = useAppStore((s) => s.connectionPhase === "connected");
@@ -154,7 +160,7 @@ export function StageFullscreen({
   useEffect(() => () => setKeepDisplayAwake(false), []);
 
   // Elhalványulás időzítője: 3 s tétlenség után csak lejátszás közben, ha nincs fókusz a vezérlősávon
-  const shouldAutoHide = media.playing && !barFocused;
+  const shouldAutoHide = media.playing && !barFocused && !hold;
   const resetIdle = useCallback(() => {
     setIdle(false);
     if (idleTimerRef.current) {
@@ -226,8 +232,8 @@ export function StageFullscreen({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       resetIdle();
-      // a képen nyitott menüt az Esc előbb bezárja (a menü maga kezeli), csak a következő lép ki
-      if (e.key === "Escape" && dialogRef.current?.querySelector('[role="menu"]')) return;
+      // a képen nyitott lapot az Esc előbb bezárja (a lap maga kezeli), csak a következő lép ki
+      if (e.key === "Escape" && dialogRef.current?.querySelector("[data-stage-panel]")) return;
       if (e.key === "Escape" || e.key === "F11") {
         e.preventDefault();
         e.stopPropagation();
@@ -498,6 +504,8 @@ export function StageFullscreen({
         </div>
 
         <span className="aq-analog-fs-sep" aria-hidden="true" />
+
+        {barExtra}
 
         <button
           type="button"
