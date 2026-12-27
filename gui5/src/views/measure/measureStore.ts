@@ -52,6 +52,8 @@ export interface MeasurePrefs {
   fdwPart: FdwPart;
   /** J4b: a megjelenítés simítása a grafikon fölötti választóból (a korrekció simításától független). */
   displaySmoothing: DisplaySmoothing;
+  /** A „Simítás nélkül” tanácssor bezárása (egyszeri elrejtés a böngésző tárában). */
+  hideUnsmoothedHint: boolean;
   /** B2b: a Közös fázis nézet váltója (alap: késleltetés). */
   commonMode: CommonMode;
   /** B2c: a vizsgált sáv felső határa (Hz; alap 500). Az alsó határ (50 Hz) nem állítható. */
@@ -224,6 +226,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
   bands: "octave",
   fdwPart: "mag",
   displaySmoothing: "var",
+  hideUnsmoothedHint: false,
   commonMode: "gd",
   commonBandHi: 500,
   decayRef: "home",
@@ -268,6 +271,7 @@ export function readMeasurePrefs(): MeasurePrefs {
       displaySmoothing: DISPLAY_SMOOTHING_VALUES.includes(o.displaySmoothing as DisplaySmoothing)
         ? (o.displaySmoothing as DisplaySmoothing)
         : DEFAULT_PREFS.displaySmoothing,
+      hideUnsmoothedHint: bool(o.hideUnsmoothedHint, DEFAULT_PREFS.hideUnsmoothedHint),
       commonMode: o.commonMode === "phase" ? "phase" : "gd",
       commonBandHi: COMMON_BAND_HI.includes(o.commonBandHi as CommonBandHi) ? (o.commonBandHi as CommonBandHi) : 500,
       decayRef: o.decayRef === "studio" ? "studio" : "home",
@@ -301,6 +305,7 @@ function writePrefs(s: MeasurePrefs): void {
     bands: s.bands,
     fdwPart: s.fdwPart,
     displaySmoothing: s.displaySmoothing,
+    hideUnsmoothedHint: s.hideUnsmoothedHint,
     commonMode: s.commonMode,
     commonBandHi: s.commonBandHi,
     decayRef: s.decayRef,

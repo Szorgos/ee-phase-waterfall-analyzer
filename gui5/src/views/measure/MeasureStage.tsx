@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Loader2, RotateCcw, WifiOff } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Info, Loader2, RotateCcw, WifiOff, X } from "lucide-react";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { curveValues, etcPeakText, extraPathMeters, robustRange } from "@/dsp/roomAnalysis";
 import { activeRoomResult } from "@/dsp/roomMath";
@@ -718,6 +718,8 @@ function AnalysisStage({ page }: { page: ViewPage }) {
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
   const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
   const displaySmoothing = useMeasureStore((s) => s.displaySmoothing);
+  const hideUnsmoothedHint = useMeasureStore((s) => s.hideUnsmoothedHint);
+  const setPref = useMeasureStore((s) => s.setPref);
   const roomSmoothing = useToolsStore((s) => roomCurveSmoothing(s.room));
   const hasResponseRaw = hasRoomRawCurves(result, eqMode);
   // H1: ami a Frekvenciamenet rácsán nem simít érdemben (24 pont/oktávon az 1/12), az „Nincs”-ként jelenik meg.
@@ -823,6 +825,55 @@ function AnalysisStage({ page }: { page: ViewPage }) {
       )}
 
       <StoredMeasurementNotice t={t} />
+
+      {view === "response" && result && (() => {
+        const lowSnr = typeof result.snr_db === "number" && Number.isFinite(result.snr_db) && result.snr_db < 20;
+        if (lowSnr) {
+          return (
+            <div
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-(--r-ctl) border border-border bg-surface-1 text-[11px] text-ink-muted shrink-0"
+              role="status"
+              data-testid="meas-advice-snr"
+            >
+              <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+              <span>{t("meas.advice.lowSnr", { snr: result.snr_db.toFixed(1) })}</span>
+            </div>
+          );
+        }
+        const smoothUnlocked = hasResponseRaw && !hasRoomVerifyCurve(result);
+        const varWorks = responseFreqs !== null && smoothingHasEffect(responseFreqs, "var");
+        if (!hideUnsmoothedHint && smoothUnlocked && responseSmoothing === "none" && varWorks) {
+          return (
+            <div
+              className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-(--r-ctl) border border-border bg-surface-1 text-[11px] text-ink-muted shrink-0"
+              role="status"
+              data-testid="meas-advice-smooth"
+            >
+              <Info size={12} className="shrink-0" aria-hidden="true" />
+              <span className="flex-1 min-w-0">{t("meas.advice.unsmoothed")}</span>
+              <button
+                type="button"
+                className="aq-btn shrink-0"
+                onClick={() => setPref("displaySmoothing", "var")}
+                data-testid="btn-meas-advice-var"
+              >
+                {t("meas.advice.useVar")}
+              </button>
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost shrink-0"
+                aria-label={t("common.close")}
+                title={t("common.close")}
+                onClick={() => setPref("hideUnsmoothedHint", true)}
+                data-testid="btn-meas-advice-close"
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        }
+        return null;
+      })()}
     </>
   );
 

@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Laskenta epäonnistui. Kokeile mitata uudelleen.",
   "subalign.err.timeout": "Moottori ei vastannut ajoissa. Yritä uudelleen.",
   "subalign.err.notSent": "Pyyntöä ei voitu lähettää — tarkista yhteys moottoriin.",
-  "subalign.err.noSignal": "Testisignaalia ei kuultu tai loppu leikkautui. Tarkista äänenvoimakkuus ja mittaa uudelleen."
+  "subalign.err.noSignal": "Testisignaalia ei kuultu tai loppu leikkautui. Tarkista äänenvoimakkuus ja mittaa uudelleen.",
+  "meas.advice.lowSnr": "Signaali-kohinasuhde on {snr} dB, mikä on vähän. Voimakkaampi testisignaali tai hiljaisempi huone voi antaa tarkemman käyrän.",
+  "meas.advice.unsmoothed": "Ilman tasoitusta jokainen pieni vaihtelu näkyy. Tasoitettuna kokonaiskuva on helpompi hahmottaa.",
+  "meas.advice.useVar": "Muuttuva tasoitus"
 }

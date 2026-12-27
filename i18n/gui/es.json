@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Error en el cálculo. Intenta medir de nuevo.",
   "subalign.err.timeout": "El motor no respondió a tiempo. Inténtalo de nuevo.",
   "subalign.err.notSent": "No se pudo enviar la solicitud — comprueba la conexión con el motor.",
-  "subalign.err.noSignal": "No se oyó la señal de prueba o se cortó el final. Comprueba el volumen y mide de nuevo."
+  "subalign.err.noSignal": "No se oyó la señal de prueba o se cortó el final. Comprueba el volumen y mide de nuevo.",
+  "meas.advice.lowSnr": "La relación señal-ruido es de {snr} dB, lo cual es bajo. Una señal de prueba más alta o una habitación más silenciosa puede dar una curva más precisa.",
+  "meas.advice.unsmoothed": "Sin suavizado se ven todas las pequeñas fluctuaciones. Con suavizado es más fácil ver la tendencia general.",
+  "meas.advice.useVar": "Suavizado variable"
 }

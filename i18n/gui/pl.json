@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Obliczenia nie powiodły się. Spróbuj zmierzyć ponownie.",
   "subalign.err.timeout": "Silnik nie odpowiedział na czas. Spróbuj ponownie.",
   "subalign.err.notSent": "Nie udało się wysłać żądania — sprawdź połączenie z silnikiem.",
-  "subalign.err.noSignal": "Nie wykryto sygnału testowego lub urwało się nagranie. Sprawdź głośność i zmierz ponownie."
+  "subalign.err.noSignal": "Nie wykryto sygnału testowego lub urwało się nagranie. Sprawdź głośność i zmierz ponownie.",
+  "meas.advice.lowSnr": "Stosunek sygnału do szumu wynosi {snr} dB, to niewiele. Głośniejszy sygnał testowy lub cichszy pokój mogą dać dokładniejszą krzywą.",
+  "meas.advice.unsmoothed": "Bez wygładzania widać każde drobne wahanie. Z wygładzaniem łatwiej ocenić ogólny przebieg.",
+  "meas.advice.useVar": "Wygładzanie zmienne"
 }

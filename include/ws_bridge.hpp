@@ -1819,6 +1819,7 @@ private:
         c.dead = true;
         c.why = why;
         if (syncSource_ == &c) syncSource_ = nullptr;
+        if (qualitySyncClient_ == &c) { qualitySyncClient_ = nullptr; qualitySyncPending_ = false; }
     }
 
     /**
@@ -1964,12 +1965,40 @@ private:
         lastChange_ = clock::now();
     }
 
+    void markQualitySync(int zone) {
+        if (!cur_) return;
+        if (qualitySyncPending_ && qualitySyncClient_ && qualitySyncClient_ != cur_) {
+            if (!qualitySyncClient_->dead && !qualitySyncClient_->gone && !qualitySyncClient_->claimPending)
+                queueText(*qualitySyncClient_, buildStateMessage("sync", false, qualitySyncZone_));
+        }
+        qualitySyncPending_ = true;
+        qualitySyncClient_ = cur_;
+        qualitySyncZone_ = zone;
+        lastQualityChange_ = clock::now();
+    }
+
     void flushSync() {
-        if (!syncPending_ || clock::now() - lastChange_ < std::chrono::milliseconds(120)) return;
-        syncPending_ = false;
-        broadcast(buildStateMessage("sync", syncPresets_), syncSource_);
-        syncPresets_ = false;
-        syncSource_ = nullptr;
+        const auto now = clock::now();
+        if (syncPending_ && now - lastChange_ >= std::chrono::milliseconds(120)) {
+            syncPending_ = false;
+            const Client* skip = syncSource_;
+            if (qualitySyncPending_ && qualitySyncZone_ == 0 && qualitySyncClient_ == syncSource_) {
+                skip = nullptr;
+                qualitySyncPending_ = false;
+                qualitySyncClient_ = nullptr;
+            }
+            broadcast(buildStateMessage("sync", syncPresets_), skip);
+            syncPresets_ = false;
+            syncSource_ = nullptr;
+        }
+        if (qualitySyncPending_ && now - lastQualityChange_ >= std::chrono::milliseconds(120)) {
+            qualitySyncPending_ = false;
+            Client* target = qualitySyncClient_;
+            const int z = qualitySyncZone_;
+            qualitySyncClient_ = nullptr;
+            if (target && !target->dead && !target->gone && !target->claimPending)
+                queueText(*target, buildStateMessage("sync", false, z));
+        }
     }
 
     /** Beérkező WebSocket keretek feldolgozása (töredezett TCP olvasással is). */
@@ -4160,14 +4189,29 @@ private:
                 }
             }
             if (eqChanged) sendText(buildEqResponseMessage(p, reqSeq));
-            // A fokozat („Egyéni”) és az élő út léptetése a motor számítása: ha változott, a küldő is megkapja az új
-            // state.quality-t (a többi kliens a markSync szerint)
+            // A fokozat („Egyéni”), az élő út léptetése és a becsült késés a motor számítása: ha változott, a küldő is
+            // megkapja az új state.quality-t (tiszta késésváltozásnál 120 ms-os összevonással, hogy húzás közben ne
+            // menjen minden lépésnél teljes állapot).
             const uint32_t sr = qualityRate();
             uint32_t ovBefore = 0, ovAfter = 0;
-            qualityLiveParams(before, sr, &ovBefore);
-            qualityLiveParams(p, sr, &ovAfter);
-            if (ovBefore != ovAfter || liveq::matchTierParams(before) != liveq::matchTierParams(p))
+            const ParamData liveBefore = qualityLiveParams(before, sr, &ovBefore);
+            const ParamData liveAfter = qualityLiveParams(p, sr, &ovAfter);
+            if (ovBefore != ovAfter || liveq::matchTierParams(before) != liveq::matchTierParams(p)) {
+                if (qualitySyncClient_ == cur_ && qualitySyncZone_ == zone) {
+                    qualitySyncPending_ = false;
+                    qualitySyncClient_ = nullptr;
+                }
                 sendText(buildStateMessage("sync", false, zone));
+            } else {
+                ParamData beforeClean = before;
+                sanitizeParams(beforeClean);
+                const liveq::FirLatency fir = qualityFirLatency(sr);
+                const bool latChanged =
+                    liveq::chainLatency(liveBefore, sr, fir) != liveq::chainLatency(liveAfter, sr, fir) ||
+                    liveq::chainLatency(beforeClean, sr, fir, cb_.playerLongFilter) !=
+                        liveq::chainLatency(p, sr, fir, cb_.playerLongFilter);
+                if (latChanged) markQualitySync(zone);
+            }
         }
     }
 
@@ -4740,6 +4784,10 @@ private:
     Client* cur_ = nullptr;             // akinek az üzenetét éppen feldolgozzuk
     bool syncPending_ = false, syncPresets_ = false;
     const Client* syncSource_ = nullptr;
+    bool qualitySyncPending_ = false;
+    Client* qualitySyncClient_ = nullptr;
+    int qualitySyncZone_ = 0;
+    clock::time_point lastQualityChange_{};
     std::string lastLiveCapSig_;        // az élő korlát utoljára látott döntése (M1b; csak a híd szála)
     bool lastIrFailed_ = false;                    // a kliensekkel közölt state.ir.failed
     uint64_t loadAdvisorRequester_ = 0; // a legutóbbi load_advisor_apply küldőjének sorszáma (0: nincs; csak a híd szála)

@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Beräkningen misslyckades. Försök mäta igen.",
   "subalign.err.timeout": "Motorn svarade inte i tid. Försök igen.",
   "subalign.err.notSent": "Begäran kunde inte skickas — kontrollera anslutningen till motorn.",
-  "subalign.err.noSignal": "Testsignalen hördes inte eller slutet klipptes. Kontrollera volymen och mät igen."
+  "subalign.err.noSignal": "Testsignalen hördes inte eller slutet klipptes. Kontrollera volymen och mät igen.",
+  "meas.advice.lowSnr": "Signal-brusförhållandet är {snr} dB, vilket är lågt. En starkare testsignal eller ett tystare rum kan ge en mer exakt kurva.",
+  "meas.advice.unsmoothed": "Utan utjämning syns varje liten skiftning. Med utjämning är helheten lättare att överblicka.",
+  "meas.advice.useVar": "Variabel utjämning"
 }

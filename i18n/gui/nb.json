@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Beregningen mislyktes. Prøv å måle på nytt.",
   "subalign.err.timeout": "Motoren svarte ikke i tide. Prøv igjen.",
   "subalign.err.notSent": "Forespørselen kunne ikke sendes — sjekk tilkoblingen til motoren.",
-  "subalign.err.noSignal": "Testsignalet ble ikke hørt eller slutten manglet. Sjekk volumet og mål på nytt."
+  "subalign.err.noSignal": "Testsignalet ble ikke hørt eller slutten manglet. Sjekk volumet og mål på nytt.",
+  "meas.advice.lowSnr": "Signal-støy-forholdet er {snr} dB, som er lavt. Et kraftigere testsignal eller et stillere rom kan gi en mer nøyaktig kurve.",
+  "meas.advice.unsmoothed": "Uten utjevning synes hver minste svingning. Med utjevning er helhetsbildet lettere å lese.",
+  "meas.advice.useVar": "Variabel utjevning"
 }

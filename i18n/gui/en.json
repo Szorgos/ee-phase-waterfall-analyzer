@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Calculation failed. Try measuring again.",
   "subalign.err.timeout": "The engine did not respond in time. Please try again.",
   "subalign.err.notSent": "Request could not be sent — check the connection to the engine.",
-  "subalign.err.noSignal": "The test signal was not heard or the end of the recording was cut off. Check the volume and measure again."
+  "subalign.err.noSignal": "The test signal was not heard or the end of the recording was cut off. Check the volume and measure again.",
+  "meas.advice.lowSnr": "Signal-to-noise ratio is {snr} dB, which is low. A louder test signal or a quieter room can give a more accurate curve.",
+  "meas.advice.unsmoothed": "Without smoothing, every tiny fluctuation is visible. Smoothing makes the overall trend easier to read.",
+  "meas.advice.useVar": "Variable smoothing"
 }

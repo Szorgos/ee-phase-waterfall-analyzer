@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Beregningen mislykkedes. Prøv at måle igen.",
   "subalign.err.timeout": "Motoren svarede ikke i tide. Prøv igen.",
   "subalign.err.notSent": "Forespørgslen kunne ikke sendes — tjek forbindelsen til motoren.",
-  "subalign.err.noSignal": "Testsignalet blev ikke hørt eller slutningen manglede. Tjek lydstyrken og mål igen."
+  "subalign.err.noSignal": "Testsignalet blev ikke hørt eller slutningen manglede. Tjek lydstyrken og mål igen.",
+  "meas.advice.lowSnr": "Signal-støj-forholdet er {snr} dB, hvilket er lavt. Et kraftigere testsignal eller et mere stille rum kan give en mere nøjagtig kurve.",
+  "meas.advice.unsmoothed": "Uden udglatning ses hver lille udsving. Med udglatning er helhedsbilledet lettere at overskue.",
+  "meas.advice.useVar": "Variabel udglatning"
 }

@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "A számítás nem sikerült. Próbáld meg újra mérni.",
   "subalign.err.timeout": "A motor nem válaszolt időben. Próbáld újra.",
   "subalign.err.notSent": "A kérés nem ment el — ellenőrizd a kapcsolatot a motorral.",
-  "subalign.err.noSignal": "A mérőjel nem hallatszott vagy a felvétel vége lemaradt. Ellenőrizd a hangerőt és mérd újra."
+  "subalign.err.noSignal": "A mérőjel nem hallatszott vagy a felvétel vége lemaradt. Ellenőrizd a hangerőt és mérd újra.",
+  "meas.advice.lowSnr": "A jel-zaj viszony {snr} dB, ez kevés. Hangosabb mérőjellel vagy csendesebb szobában pontosabb lehet a görbe.",
+  "meas.advice.unsmoothed": "Simítás nélkül minden apró ingadozás látszik. Az összkép simítva könnyebben áttekinthető.",
+  "meas.advice.useVar": "Változó simítás"
 }

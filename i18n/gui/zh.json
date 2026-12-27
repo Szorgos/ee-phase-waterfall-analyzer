@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "计算失败，请尝试重新测量。",
   "subalign.err.timeout": "引擎响应超时，请重试。",
   "subalign.err.notSent": "请求未能发送 — 请检查与引擎的连接。",
-  "subalign.err.noSignal": "未检测到测试信号或录音结尾缺失。请检查音量后重试。"
+  "subalign.err.noSignal": "未检测到测试信号或录音结尾缺失。请检查音量后重试。",
+  "meas.advice.lowSnr": "信噪比为 {snr} dB，偏低。提高测试信号音量或在更安静的房间中测量可获得更准确的曲线。",
+  "meas.advice.unsmoothed": "不开启平滑时会显示每一处细微波动。开启平滑后更容易看清整体趋势。",
+  "meas.advice.useVar": "可变平滑"
 }

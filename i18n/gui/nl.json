@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Berekening mislukt. Probeer opnieuw te meten.",
   "subalign.err.timeout": "De engine reageerde niet op tijd. Probeer het opnieuw.",
   "subalign.err.notSent": "Aanvraag niet verzonden — controleer de verbinding met de engine.",
-  "subalign.err.noSignal": "Het testsignaal was niet hoorbaar of het einde ontbrak. Controleer het volume en meet opnieuw."
+  "subalign.err.noSignal": "Het testsignaal was niet hoorbaar of het einde ontbrak. Controleer het volume en meet opnieuw.",
+  "meas.advice.lowSnr": "De signaal-ruisverhouding is {snr} dB, dat is laag. Een luider testsignaal of een stillere kamer kan een nauwkeurigere curve geven.",
+  "meas.advice.unsmoothed": "Zonder afvlakking is elke kleine schommeling zichtbaar. Met afvlakking is het totaalbeeld makkelijker te overzien.",
+  "meas.advice.useVar": "Variabele afvlakking"
 }

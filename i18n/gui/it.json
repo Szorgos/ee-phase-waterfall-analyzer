@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Calcolo non riuscito. Prova a rimisurare.",
   "subalign.err.timeout": "Il motore non ha risposto in tempo. Riprova.",
   "subalign.err.notSent": "Richiesta non inviata — controlla la connessione al motore.",
-  "subalign.err.noSignal": "Segnale di prova non rilevato o finale troncato. Controlla il volume e rimisura."
+  "subalign.err.noSignal": "Segnale di prova non rilevato o finale troncato. Controlla il volume e rimisura.",
+  "meas.advice.lowSnr": "Il rapporto segnale/rumore è di {snr} dB, un valore basso. Un segnale di prova più forte o una stanza più silenziosa può offrire una curva più precisa.",
+  "meas.advice.unsmoothed": "Senza attenuazione si vede ogni minima oscillazione. L'attenuazione rende più facile leggere l'andamento generale.",
+  "meas.advice.useVar": "Attenuazione variabile"
 }

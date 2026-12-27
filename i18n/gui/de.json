@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Berechnung fehlgeschlagen. Bitte erneut messen.",
   "subalign.err.timeout": "Die Engine hat nicht rechtzeitig geantwortet. Bitte erneut versuchen.",
   "subalign.err.notSent": "Anfrage konnte nicht gesendet werden — prüfe die Verbindung zur Engine.",
-  "subalign.err.noSignal": "Das Messsignal war nicht zu hören oder das Ende der Aufnahme fehlte. Prüfe die Lautstärke und miss erneut."
+  "subalign.err.noSignal": "Das Messsignal war nicht zu hören oder das Ende der Aufnahme fehlte. Prüfe die Lautstärke und miss erneut.",
+  "meas.advice.lowSnr": "Der Signal-Rausch-Abstand beträgt {snr} dB, das ist niedrig. Ein lauteres Messsignal oder ein leiserer Raum kann eine genauere Kurve liefern.",
+  "meas.advice.unsmoothed": "Ohne Glättung ist jede kleinste Schwankung sichtbar. Mit Glättung ist der Gesamtverlauf leichter zu überblicken.",
+  "meas.advice.useVar": "Variable Glättung"
 }

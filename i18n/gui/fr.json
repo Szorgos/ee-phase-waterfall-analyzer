@@ -4271,5 +4271,8 @@
   "subalign.err.analysisFailed": "Le calcul a échoué. Essayez de remesurer.",
   "subalign.err.timeout": "Le moteur n'a pas répondu à temps. Veuillez réessayer.",
   "subalign.err.notSent": "La requête n'a pas pu être envoyée — vérifiez la connexion au moteur.",
-  "subalign.err.noSignal": "Le signal de test n'a pas été capté ou la fin manque. Vérifiez le volume et remesurez."
+  "subalign.err.noSignal": "Le signal de test n'a pas été capté ou la fin manque. Vérifiez le volume et remesurez.",
+  "meas.advice.lowSnr": "Le rapport signal/bruit est de {snr} dB, ce qui est faible. Un signal de test plus fort ou une pièce plus calme peut donner une courbe plus précise.",
+  "meas.advice.unsmoothed": "Sans lissage, chaque petite fluctuation est visible. Le lissage rend la tendance générale plus facile à lire.",
+  "meas.advice.useVar": "Lissage variable"
 }
