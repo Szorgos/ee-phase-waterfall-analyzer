@@ -3,6 +3,7 @@ import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { npmLicensesPlugin } from "./licenseBundle";
 import { bundledWhatsNew } from "./whatsnewBundle";
 
 // A CMakeLists.txt verziójának beolvasása, hogy a data-gui-version mindig egyezzen a kiadással
@@ -56,7 +57,7 @@ const appVersion = readAppVersion();
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss(), aqulifyIifeHtmlPlugin(appVersion)],
+  plugins: [react(), tailwindcss(), aqulifyIifeHtmlPlugin(appVersion), npmLicensesPlugin()],
   define: {
     __AQULIFY_APP_VERSION__: JSON.stringify(appVersion),
     __AQULIFY_WHATSNEW__: JSON.stringify(bundledWhatsNew()),

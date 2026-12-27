@@ -16,7 +16,8 @@ Comment: A 2.x beépített lejátszó dekóderei (third_party/decoders/README.md
  A felületbe ágyazott qrcode-generator (c) 2009 Kazuhiko Arase, MIT (third_party/qrcode-generator).
  A felmintavételezéshez használt libsoxr könyvtár (c) 2007 Rob Sykes, LGPL-2.1+ (third_party/soxr).
  Az internetrádió AAC-dekódere a FAAD2 (c) 2003-2005 M. Bakker, Nero AG, GPL-2+ (third_party/faad2).
- A pontos licencszövegek a forrásfában a megfelelő könyvtár mellett vannak.
+ A felületbe csomagolt npm-csomagok (React, Base UI, Floating UI, zustand, Tailwind CSS: MIT; lucide-react: ISC).
+ Minden külső összetevő teljes licencszövege: /usr/share/doc/aqulify/THIRD-PARTY-LICENSES.txt.
 
 License: GPL-3+
  This program is free software: you can redistribute it and/or modify it under the terms of

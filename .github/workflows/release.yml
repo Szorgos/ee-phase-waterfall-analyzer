@@ -51,7 +51,7 @@ jobs:
           bash tools/ci/apt_install.sh ninja-build pkg-config libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Fordítások ellenőrzése (i18n/ és az előállított fájlok egyeznek)
-        run: python3 tools/i18n_build.py --check
+        run: python3 tools/i18n_build.py --check && python3 tools/licenses_build.py --check
 
       - name: 5.0 felület ellenőrzése (gui5/dist friss-e, típusok és tesztek)
         uses: actions/setup-node@v4

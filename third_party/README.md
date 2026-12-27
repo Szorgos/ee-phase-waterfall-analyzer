@@ -50,6 +50,22 @@ A Szobarajz anyagainak elnyelési értékei (`gui5/src/dsp/roomFurnish.ts`, a �
 anyagtáblájából valók (https://github.com/LCAV/pyroomacoustics, `pyroomacoustics/data/materials.json`), MIT licenc:
 `third_party/pyroomacoustics/LICENSE`.
 
+## A felülettel és a programokkal kiadott további összetevők
+
+| Összetevő | Hol | Verzió | Licenc |
+|---|---|---|---|
+| dr_libs, stb_vorbis, ALAC, Opus/Ogg/opusfile, WavPack | `decoders/` (részletek: `decoders/README.md`) | ott | public domain / MIT-0 / MIT, Apache-2.0, BSD-3-Clause |
+| qrcode-generator | `qrcode-generator/` (a felületbe fordítva) | ott | MIT |
+| three.js | `../windows/third_party/three/` (a 3D vízeséshez) | ott | MIT |
+| webview/webview | `../windows/third_party/webview/` (a Windowsos és a linuxos ablak) | 0.12.0 | MIT |
+| Microsoft WebView2 SDK fejlécek | `../windows/third_party/webview2/` | NuGet: Microsoft.Web.WebView2 | BSD-3-Clause (`webview2/LICENSE`) |
+| AutoEq profillista (`autoeq_index.js`) | https://github.com/jaakkopasanen/AutoEq | | MIT (`autoeq-LICENSE`) |
+| A felületbe csomagolt npm-csomagok (React, Base UI, Floating UI, zustand, lucide-react, Tailwind CSS …) | `gui5-npm-LICENSES.txt` | ott | MIT, ISC |
+
+A telepítőkkel a **`THIRD-PARTY-LICENSES.txt`** megy ki: minden fenti összetevő licencszövege egy fájlban. Új vagy frissített
+összetevőnél: `python3 tools/licenses_build.py` (npm-csomagnál előtte `node gui5/scripts/npm-licenses.mjs`; a felület
+fordítása hibát ad, ha a lista elavult).
+
 Az FFTW3 (GPL-2.0-or-later) nincs a tárolóban: Linuxon a rendszer `fftw3f` csomagja, Windowson a
 https://www.fftw.org/fftw-3.3.10.tar.gz forrás épül be (`-DAQULIFY_FFTW_SOURCE_DIR=...`).
 

@@ -92,7 +92,7 @@ fi
 %systemd_user_postun_with_restart aqulify.service
 
 %files
-%license LICENSE third_party/soxr/LICENCE third_party/faad2/COPYING third_party/fonts/Inter-OFL.txt
+%license LICENSE third_party/soxr/LICENCE third_party/faad2/COPYING third_party/fonts/Inter-OFL.txt third_party/THIRD-PARTY-LICENSES.txt
 %doc README.md RELEASE_NOTES.md
 %{_bindir}/aqulify-engine
 %{_bindir}/aqulify-play
