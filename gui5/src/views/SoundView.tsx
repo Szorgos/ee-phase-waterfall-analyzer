@@ -41,6 +41,10 @@ import { OutputsPanel } from "./sound/modules/OutputsPanel";
 import { OutstagePanel } from "./sound/modules/OutstagePanel";
 import { StereoPanel } from "./sound/modules/StereoPanel";
 import { WayEqDialog } from "./sound/WayEqDialog";
+import { HARMONICS_CAP } from "@/dsp/harmonics";
+import { HarmonicsCards, HarmonicsInspector } from "./sound/harmonics/HarmonicsInspector";
+import { HarmonicsStage } from "./sound/harmonics/HarmonicsStage";
+import { useModuleView } from "./sound/useModuleView";
 
 function EqStageCard() {
   const eqFreqRange = useDspStore((s) => s.eqFreqRange);
@@ -76,6 +80,7 @@ function EqStageCard() {
 
 function SoundStage() {
   const selectedModule = useDspStore((s) => s.selectedModule);
+  const harmonics = useDspStore((s) => s.caps.includes(HARMONICS_CAP));
   const stageMode = useDspStore((s) => s.stageMode);
 
   // R5: egyszerre kizárólag egy színpadvászon mountolódik és rajzol
@@ -107,6 +112,10 @@ function SoundStage() {
 
   if (selectedModule === "eq") {
     return <EqStageCard />;
+  }
+
+  if (selectedModule === "harmonics" && harmonics) {
+    return <HarmonicsStage />;
   }
 
   if (selectedModule === "convolver") {
@@ -161,6 +170,8 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
         return <LoudnessPanel />;
       case "bass":
         return <BassPanel />;
+      case "harmonics":
+        return <HarmonicsCards header={false} />;
       case "stereo":
         return <StereoPanel />;
       case "mono":
@@ -194,6 +205,9 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
 function SoundInspector() {
   const queuePanelInSound = usePlayerStore((s) => s.queuePanelInSound);
   const stageMode = useDspStore((s) => s.stageMode);
+  const moduleView = useModuleView();
+
+  if (moduleView) return <HarmonicsInspector />;
 
   if (queuePanelInSound) {
     return (

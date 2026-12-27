@@ -39,6 +39,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "module.crossfeed": "crossfeed",
   "module.stereo": "stereo-tools",
   "module.bass": "bass-enhancer",
+  "module.harmonics": "felharmonikusok",
   "module.mono": "mono-melyvagas",
   "module.autogain": "autogain",
   "module.limiter": "limiter",

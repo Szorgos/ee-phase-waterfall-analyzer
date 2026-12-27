@@ -41,6 +41,7 @@ const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
   ["crossfeed", "mod.crossfeed"],
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
+  ["harmonics", "mod.harmonics"],
   ["mono", "mod.mono"],
   ["autogain", "mod.autogain"],
   ["limiter", "mod.limiter"],

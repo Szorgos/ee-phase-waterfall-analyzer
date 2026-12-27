@@ -3,6 +3,7 @@
  * applyChain), a felület írja. A mezőnevek a `state` üzenet nevei. Ami közös marad (hangminőségi fokozat módjai, dither, A/B, a
  * Bass „csak a hatás”), az szándékosan nincs itt; az EQ és a Convolver kapcsolóját a profil fajtája dönti el.
  */
+import { harmonicsForProfile, parseHarmonics, DEFAULT_HARMONICS, type HarmonicsParams } from "@/dsp/harmonics";
 import type { PresetEntry } from "@/dsp/presets";
 import type {
   AutogainParams,
@@ -29,6 +30,7 @@ export const CHAIN_MODULES = [
   { id: "crossfeed", labelKey: "mod.crossfeed" },
   { id: "stereo", labelKey: "mod.stereo" },
   { id: "bass", labelKey: "mod.bass" },
+  { id: "harmonics", labelKey: "mod.harmonics" },
   { id: "mono", labelKey: "mod.mono" },
   { id: "autogain", labelKey: "mod.autogain" },
   { id: "limiter", labelKey: "mod.limiter" },
@@ -61,7 +63,11 @@ const MODULE_IDS = CHAIN_MODULES.map((m) => m.id) as readonly DspModuleId[];
 
 type Section = Record<string, number>;
 /** Csak a megváltozott mezők (a felhasználó egy állítása). */
-export type ProfileChainPatch = { modules?: Section } & { [K in ChainSectionId]?: Section };
+export type ProfileChainPatch = {
+  modules?: Section;
+  /** A `state.harmonics` mezői, tömbökkel; ezért külön, nem `Section`. */
+  harmonics?: Record<string, unknown>;
+} & { [K in ChainSectionId]?: Section };
 export type ProfileChain = { v: number } & ProfileChainPatch;
 
 /** A tároló azon része, amelyből a lánc összeáll. */
@@ -73,6 +79,7 @@ export interface ChainSource {
   crossfeed: CrossfeedParams;
   crossfeedPreset: number;
   bass: BassParams;
+  harmonics: HarmonicsParams;
   stereo: StereoParams;
   monoBass: MonoParams;
   magic: MagicParams;
@@ -112,6 +119,7 @@ export function buildProfileChain(s: ChainSource): ProfileChain {
     loudness: chainSection("loudness", s.loudness),
     crossfeed: chainSection("crossfeed", { ...s.crossfeed, preset: s.crossfeedPreset }),
     bass: chainSection("bass", s.bass),
+    harmonics: harmonicsForProfile(s.harmonics),
     stereo: chainSection("stereo", s.stereo),
     monoBass: chainSection("monoBass", s.monoBass),
     magic: chainSection("magic", s.magic),
@@ -160,6 +168,9 @@ export function sameChain(a: ProfileChain, b: ProfileChain): boolean {
     const x = on(a, id), y = on(b, id);
     if (x !== undefined && y !== undefined && Boolean(x) !== Boolean(y)) return false;
   }
+  // A Felharmonikusokat nem ismerő lánc betöltéskor kikapcsolja a modult (auto_profile.hpp)
+  if (Boolean(on(a, "harmonics")) !== Boolean(on(b, "harmonics"))) return false;
+  if (on(b, "harmonics") && !sameHarmonics(a.harmonics, b.harmonics)) return false;
   for (const id of SECTION_IDS) {
     if (id === "convolver" || (id !== "monoBass" && !on(b, id))) continue;
     const x: Section = a[id] ?? {}, y: Section = b[id] ?? {};
@@ -169,6 +180,16 @@ export function sameChain(a: ProfileChain, b: ProfileChain): boolean {
     }
   }
   return true;
+}
+
+/** Ugyanaz-e a két Felharmonikusok-beállítás (hiányzó mező: alapérték), a motor kerekítésén belül. */
+function sameHarmonics(a: unknown, b: unknown): boolean {
+  const flat = (v: unknown) => {
+    const p = parseHarmonics(v, DEFAULT_HARMONICS);
+    return [p.mode, p.amount, p.bands, ...p.xover, ...p.on.map(Number), ...p.pct.flat(), p.dynamics, Number(p.match), ...Object.values(p.tube)];
+  };
+  const x = flat(a);
+  return flat(b).every((v, i) => Math.abs(v - x[i]!) <= SAME_TOLERANCE);
 }
 
 /** A bekapcsolt modulok felirata (a mentési ablakhoz). */
@@ -182,6 +203,7 @@ export function chainBoostsWithoutLimiter(s: ChainSource): boolean {
   if (m.limiter) return false;
   return (
     (m.autogain && s.autogain.maxGain > 0) ||
+    m.harmonics ||
     (m.bass && (s.bass.amount > 0 || s.bass.inputGain > 0 || s.bass.outputGain > 0)) ||
     (m.loudness && (s.loudness.inputGain > 0 || s.loudness.outputGain > 0)) ||
     (m.stereo && [s.stereo.inputGain, s.stereo.outputGain, s.stereo.slev, s.stereo.mlev, s.stereo.wet].some((g) => g > 0)) ||

@@ -91,7 +91,7 @@ describe("A9: a lánc adatai", () => {
     const c = buildProfileChain({ ...dsp(), modules: { ...OFF, eq: true, convolver: true, bass: true } });
     expect(c.v).toBe(1);
     expect(Object.keys(c.modules!).sort()).toEqual(
-      ["autogain", "bass", "crossfeed", "limiter", "loudness", "magic", "mono", "outstage", "stereo"]);
+      ["autogain", "bass", "crossfeed", "harmonics", "limiter", "loudness", "magic", "mono", "outstage", "stereo"]);
     expect(c.modules!.bass).toBe(1);
     expect(Object.keys(c.limiter!)).toHaveLength(14);
     for (const [sec, common] of [
