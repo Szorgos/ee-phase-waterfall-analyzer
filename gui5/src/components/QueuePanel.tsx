@@ -17,9 +17,10 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useVideoStore } from "@/store/videoStore";
+import { VideoOpenMenu } from "@/views/nowplaying/VideoOpen";
 import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
 import { videoErrorText } from "@/views/nowplaying/VideoStage";
-import { hasNativeVideoPicker, pickNativeVideoFile } from "@/ws/nativeBridge";
+import { hasNativeVideoPicker } from "@/ws/nativeBridge";
 
 export interface QueuePanelProps {
   /** Hangzás nézet inspektorában megjeleníti a „Vissza a lánchoz” gombot (F-048) */
@@ -52,7 +53,6 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   // Videó megnyitása: csak ott, ahol az ablak le is tudja játszani
   const videoHere = useVideoStore((s) => s.engine !== null) && hasNativeVideoPicker();
   const openError = useVideoStore((s) => s.openError);
-  const openFiles = useVideoStore((s) => s.openFiles);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -77,19 +77,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         </div>
 
         {videoHere && !showBackToChain && (
-          <button
-            type="button"
-            className="aq-btn aq-vid-open"
-            onClick={() => {
-              void pickNativeVideoFile().then((path) => {
-                if (path) openFiles([path]);
-              });
-            }}
-            title={t("video.openTitle")}
-            data-testid="btn-video-open"
-          >
-            {t("video.open")}
-          </button>
+          <VideoOpenMenu />
         )}
 
         {showBackToChain && (

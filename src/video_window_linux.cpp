@@ -27,6 +27,7 @@
 #include <webkit2/webkit2.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -56,6 +57,9 @@ double dbl(const std::string& s) { return s.empty() ? 0.0 : g_ascii_strtod(s.c_s
 constexpr int kEdge = 48;
 /** A pillanatkép kérésének jele a libmpv válaszában. */
 constexpr uint64_t kShotReply = 7;
+constexpr uint64_t kAskReply = 100;
+/** A mélysugárzó-csatorna alapállása: nincs a lekeverésben (ahogy a libmpv sem keveri bele). */
+constexpr double kLfeOff = -100;
 
 /** Az azonosító nem az útvonal: a lap és a motor csak ezt látja. */
 bool isUrl(const std::string& p) { return p.find("://") != std::string::npos; }
@@ -90,10 +94,22 @@ struct VideoWindow::Impl {
     std::unique_ptr<Thumbs> thumbs;          // csak ha van libmpv
     std::filesystem::path shotFile, lastShot; // az éppen mentett és a legutóbb elmentett pillanatkép
     bool shotInPictures = false;
+    // a kép másik kijelzőn: saját, teljes képernyős ablak; a főablakban (Waylanden) kis élő kép marad
+    GtkWidget* out = nullptr;
+    GdkMonitor* outMonitor = nullptr;
+    std::string outId, outName;
+    int outNumber = 0;                       // a kijelző sorszáma a megnyitáskor (névtelen kijelző kiírásához)
+    guint outTimer = 0;
+    double centerDb = 0, lfeDb = kLfeOff;    // 5.1-es hang lekeverése
     std::vector<std::string> dragged;        // az ablak fölött húzott videófájlok
     double stillPos = -1;                    // a hely, amíg nem halad
     gint64 stillSince = 0;
     bool stillAudio = false;
+    static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
+    std::array<std::string, 5> answers;
+    int asked = 0;                           // ennyi válasz hiányzik még
+    bool askAgain = false;
+    uint64_t askedFor = 0;
     guint posTimer = 0, loadTimer = 0;
 
     Rect rect;
@@ -114,6 +130,12 @@ struct VideoWindow::Impl {
     std::condition_variable cv;
     bool wake = false, quit = false, shown = false, rcReady = false, rcFailed = false;
     int w = 16, h = 16, scale = 1;
+    // a másik kijelző képrétege; az m alatt: xwant, xhas, xw, xh, xscale
+    wl_surface* xsurf = nullptr;
+    wl_subsurface* xsub = nullptr;
+    wl_egl_window* xwin = nullptr;
+    bool xwant = false, xhas = false;
+    int xw = 16, xh = 16, xscale = 1;
 #endif
 
     bool wayland() const {
@@ -176,6 +198,13 @@ struct VideoWindow::Impl {
         // tekerés és folytatás után az épp látszó felirat is kell: a sora a hely előtt kezdődött
         opt("demuxer-mkv-subtitle-preroll", "yes");
         opt("demuxer-mkv-subtitle-preroll-secs", "8");
+        opt("load-unsafe-playlists", "no");
+        opt("network-timeout", "20");
+        for (const char* ca : { "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem" })
+            if (g_file_test(ca, G_FILE_TEST_EXISTS)) { opt("tls-ca-file", ca); opt("tls-verify", "yes"); break; }
+        // a szöveges felirat, ha a libmpv rajzolja (másik kijelzőn): ugyanolyan sötét dobozban, mint a lapon
+        opt("sub-border-style", "background-box");
+        opt("sub-back-color", "#DB0C0B0A");
         opt("force-window", "no");
         if (api.initialize(mpv) < 0) {
             api.terminate_destroy(mpv);
@@ -188,6 +217,7 @@ struct VideoWindow::Impl {
         api.observe_property(mpv, 4, "hwdec-current", aq_mpv::kString);
         api.observe_property(mpv, 5, "current-tracks/sub/id", aq_mpv::kString);
         api.observe_property(mpv, 6, "current-tracks/audio/id", aq_mpv::kString);
+        api.observe_property(mpv, 7, "audio-params/channels", aq_mpv::kString);
         api.set_wakeup_callback(mpv, [](void* p) {
             g_idle_add(+[](gpointer d) -> gboolean { static_cast<Impl*>(d)->drain(); return G_SOURCE_REMOVE; }, p);
         }, this);
@@ -199,23 +229,39 @@ struct VideoWindow::Impl {
      * Mire vár a kép: "audio" (a hosszú lánc még nem szól; a hang helye a kép mögött van), "cache" (hálózat vagy lassú
      * lemez), "" ha halad vagy kStillMs-nál rövidebb ideje áll.
      */
-    std::string waiting(double pos) {
+    std::string waiting(double pos, const std::string& audioPts) {
         constexpr int kStillMs = 500;
         const gint64 now = g_get_monotonic_time();
         if (paused || ended || std::abs(pos - stillPos) > 0.02) { stillPos = pos; stillSince = now; stillAudio = false; return {}; }
-        const std::string a = prop("audio-pts");
-        if (!a.empty() && dbl(a) < pos - 0.1) stillAudio = true;   // a szakasz végéig ez az ok, a hang beértekor is
+        if (!audioPts.empty() && dbl(audioPts) < pos - 0.1) stillAudio = true;   // a szakasz végéig ez az ok, a hang beértekor is
         if (now - stillSince < kStillMs * 1000) return {};
         return stillAudio ? "audio" : "cache";
     }
 
+    /**
+     * A hely és a mérések jelentése. A lekérdezés nem vár: X11-en ez a szál rajzol is, és a várakozó lekérdezés a libmpv-vel
+     * egymásra várva néha több képkockát késleltetett. A válaszok a drain()-be érkeznek, az utolsónál megy ki az esemény.
+     */
     void position() {
         if (token == 0 || !loaded) return;
-        const double pos = dbl(prop("time-pos"));
-        event(token, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos) + "\"" + ",\"playing\":" +
-                         (!paused && !ended ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(prop("avsync"))) +
-                         ",\"dropped\":" + std::to_string(static_cast<int>(dbl(prop("frame-drop-count")))) +
-                         ",\"frame\":" + std::to_string(static_cast<long long>(dbl(prop("estimated-frame-number")))));
+        if (asked > 0) { askAgain = true; return; }   // egy kérés már úton van: utána a legfrissebb állapot is kimegy
+        askAgain = false;
+        askedFor = token;
+        for (size_t i = 0; i < kAsk.size(); ++i)
+            if (api.get_property_async(mpv, kAskReply + i, kAsk[i], aq_mpv::kString) >= 0) ++asked;
+    }
+    void answer(const aq_mpv::Event& e) {
+        const size_t i = static_cast<size_t>(e.userdata - kAskReply);
+        const auto* p = static_cast<aq_mpv::EventProperty*>(e.data);
+        answers[i] = e.error >= 0 && p && p->format == aq_mpv::kString && p->data ? *static_cast<char**>(p->data) : "";
+        if (--asked > 0) return;
+        if (askAgain || token != askedFor) { position(); return; }   // közben változott valami (szünet, másik film)
+        if (token == 0 || !loaded) return;
+        const double pos = dbl(answers[0]);
+        event(token, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos, answers[1]) + "\",\"playing\":" +
+                         (!paused && !ended ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(answers[2])) +
+                         ",\"dropped\":" + std::to_string(static_cast<int>(dbl(answers[3]))) +
+                         ",\"frame\":" + std::to_string(static_cast<long long>(dbl(answers[4]))));
     }
 
     void drain() {
@@ -224,6 +270,7 @@ struct VideoWindow::Impl {
             if (e->id == aq_mpv::kNone) return;
             if (e->id == aq_mpv::kPropertyChange) onProperty(*static_cast<aq_mpv::EventProperty*>(e->data));
             else if (e->id == aq_mpv::kPlaybackRestart) onRestart();
+            else if (e->id == aq_mpv::kGetPropertyReply && e->userdata >= kAskReply && e->userdata < kAskReply + kAsk.size()) answer(*e);
             else if (e->id == aq_mpv::kCommandReply && e->userdata == kShotReply) shotDone(e->error >= 0);
             else if (e->id == aq_mpv::kEndFile) onEnd(*static_cast<aq_mpv::EventEndFile*>(e->data));
         }
@@ -247,6 +294,8 @@ struct VideoWindow::Impl {
             }
         } else if (name == "sub-text") {
             if (token) event(token, "\"event\":\"subtitle\",\"text\":" + q(webSubs ? text : ""));
+        } else if (name == "audio-params/channels") {
+            applyMix();
         } else if (name == "hwdec-current") {
             if (text != hwdec) { hwdec = text; if (loaded) sendLoaded(); }
         } else if (name == "current-tracks/sub/id" || name == "current-tracks/audio/id") {
@@ -259,7 +308,7 @@ struct VideoWindow::Impl {
     /** A sima szöveges feliratot a lap rajzolja (a gombok fölé tud csúszni); a formázottat és a képest a libmpv a képre. */
     void chooseSubRenderer() {
         const std::string c = prop("current-tracks/sub/codec");
-        webSubs = c == "subrip" || c == "webvtt" || c == "mov_text" || c == "text";
+        webSubs = !out && (c == "subrip" || c == "webvtt" || c == "mov_text" || c == "text");   // a másik kijelzőn nincs lap
         set("sub-visibility", webSubs ? "no" : "yes");
         if (token) event(token, "\"event\":\"subtitle\",\"text\":" + q(webSubs ? prop("sub-text") : ""));
     }
@@ -344,9 +393,11 @@ struct VideoWindow::Impl {
         std::error_code ec;
         const bool there = std::filesystem::is_regular_file(path, ec);
         const char* code = !there ? "not_found" : e.error == aq_mpv::kUnknownFormat || e.error == aq_mpv::kNothingToPlay ? "not_media" : "failed";
+        if (isUrl(path)) code = "network";
         const uint64_t t = token;
         token = 0;
         idle();
+        closeOutLater();
         event(t, std::string("\"event\":\"error\",\"code\":\"") + code + "\"");
     }
 
@@ -374,24 +425,36 @@ struct VideoWindow::Impl {
             event(t, "\"event\":\"error\",\"code\":\"no_player\"");
             return;
         }
+        path = str("path");
+        const bool url = isUrl(path);
+        if (url ? !ee_analyzer::player::isVideoUrl(path) : path.empty() || path[0] != '/') {   // mást a motor sem küld
+            event(t, "\"event\":\"error\",\"code\":\"not_found\"");
+            return;
+        }
+        // hálózati film csak a hálózatról hivatkozhat tovább (pl. élő adás darabjai); helyi film semmire
+        set("access-references", url ? "yes" : "no");
+        set("demuxer-lavf-o", url ? "protocol_whitelist=%30%http,https,tcp,tls,crypto,data" : "");
+        set("stream-lavf-o", url ? "protocol_whitelist=%30%http,https,tcp,tls,crypto,data" : "");
         token = t;
         stopping = 0;
-        path = str("path");
-        title = std::filesystem::path(path).stem().string();
+        title = url ? "video" : std::filesystem::path(path).stem().string();
         loaded = ended = false;
         stillPos = -1;
         if (thumbs) thumbs->film(isUrl(path) ? 0 : t, path);
         subPos = 100;
         hwdec.clear();
+        centerDb = 0;
+        lfeDb = kLfeOff;
         // az előző film beállításai nem öröklődnek
         for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "audio-delay", "0" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" },
-                                    { "panscan", "0" }, { "keepaspect", "yes" }, { "video-rotate", "0" }, { "vf", "" } })
+                                    { "panscan", "0" }, { "keepaspect", "yes" }, { "video-rotate", "0" }, { "vf", "" }, { "af", "" } })
             set(k, v);
         set("audio-device", "pipewire/" + str("device"));
         set("aid", track(r.get("aid")));
         set("sid", track(r.get("sid")));
         set("start", num(r.get("start") ? r.get("start")->numberOr(0) : 0));
         set("pause", r.get("paused") && r.get("paused")->b ? "yes" : "no");
+        setScreen(str("screen"));
         std::ofstream(crashMark()) << "1";
         cmd({ "loadfile", path, "replace" });
         if (!posTimer)
@@ -407,6 +470,7 @@ struct VideoWindow::Impl {
         stopping = token;
         token = 0;
         cmd({ "stop" });   // a visszajelzés a libmpv END_FILE eseményénél megy ki
+        closeOutLater();
         applyRect();
     }
 
@@ -449,12 +513,192 @@ struct VideoWindow::Impl {
             set("keepaspect", v.str == "stretch" ? "no" : "yes");
             set("panscan", v.str == "fill" ? "1" : "0");
         }
-        // "fullscreen" a lapé, "screen": NINCS MEGVALÓSÍTVA (kijelzőválasztó, a V3b következő szakasza)
+        else if (k == "screen") setScreen(v.str);
+        else if (k == "centerDb" || k == "lfeDb") { (k == "lfeDb" ? lfeDb : centerDb) = d; applyMix(); }
+        // "fullscreen" a lapé
+    }
+
+    /**
+     * Beszéd (középcsatorna) és mélysugárzó-csatorna a sztereó lekeverésben. Alapállásban nincs szűrő, a lekeverés a
+     * libmpv-é, bitre ugyanaz, mint nélküle. A szűrő lebegőpontos: emelésnél sem vág a DSP-lánc előtt.
+     * A mélysugárzó-csatorna 0 dB-en a mozis szinten szól (+10 dB), a két csatornára felezve.
+     */
+    void applyMix() {
+        const std::string lay = prop("audio-params/channels");
+        const bool lfe = lfeDb > kLfeOff;
+        if ((centerDb == 0 && !lfe) || (lay != "5.1" && lay != "5.1(side)" && lay != "7.1")) {
+            if (!prop("af").empty()) set("af", "");
+            return;
+        }
+        const std::string g = num(std::pow(10.0, centerDb / 20)), k = lfe ? "+" + num(0.5 * std::pow(10.0, (lfeDb + 10) / 20)) + "*c3" : "";
+        set("af", "lavfi=[aformat=sample_fmts=fltp,pan=" + lay + "|c0=c0" + k + "|c1=c1" + k + "|c2=" + g + "*c2|c3=c3|c4=c4|c5=c5" + (lay == "7.1" ? "|c6=c6|c7=c7" : "") + "]");
+    }
+
+    // ------------------------------------------------------------------ másik kijelző
+    static std::string monitorName(GdkMonitor* m) { const char* s = gdk_monitor_get_model(m); return s ? s : ""; }
+    static std::string monitorId(int i, GdkMonitor* m) { return std::to_string(i) + ":" + monitorName(m); }
+
+    void screenEvent() {
+        emit("{\"event\":\"screen\",\"id\":" + q(outId) + ",\"name\":" + q(outName) + ",\"live\":" + (wayland() ? "true" : "false") + "}");
+    }
+
+    /** "": az ablakban; különben a kijelző azonosítója (info()). Ismeretlen kijelző: marad az ablakban. */
+    void setScreen(const std::string& id) {
+        if (outTimer) { g_source_remove(outTimer); outTimer = 0; }
+        if (id == outId) return;
+        closeOut();
+        GdkDisplay* dpy = gtk_widget_get_display(win);
+        for (int i = 0, n = gdk_display_get_n_monitors(dpy); i < n && !id.empty(); ++i)
+            if (GdkMonitor* m = gdk_display_get_monitor(dpy, i); monitorId(i, m) == id) { openOut(m, i, id); break; }
+        if (mpv) chooseSubRenderer();
+        applySubPos();
+        applyRect();
+        screenEvent();
+    }
+
+    void openOut(GdkMonitor* mon, int index, const std::string& id) {
+        if (!ensureOutput()) return;
+        GdkRectangle g{};
+        gdk_monitor_get_geometry(mon, &g);
+        out = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        outMonitor = mon;
+        outId = id;
+        outName = monitorName(mon);
+        outNumber = index + 1;
+        gtk_window_set_title(GTK_WINDOW(out), "Aqulify");
+        gtk_window_set_decorated(GTK_WINDOW(out), FALSE);
+        gtk_window_set_default_size(GTK_WINDOW(out), g.width, g.height);
+        gtk_window_move(GTK_WINDOW(out), g.x, g.y);   // X11: van ablakkezelő, amelyik csak a helyéből tudja, melyik kijelzőn legyen teljes képernyős
+        gtk_style_context_add_class(gtk_widget_get_style_context(out), "aq-video-out");
+        g_signal_connect(out, "key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean {
+            // a lap kezeli, mintha a főablakban nyomták volna meg
+            const guint u = gdk_keyval_to_unicode(e->keyval);
+            const char* n = e->keyval == GDK_KEY_Escape ? "Escape" : e->keyval == GDK_KEY_Left ? "ArrowLeft" : e->keyval == GDK_KEY_Right ? "ArrowRight"
+                          : e->keyval == GDK_KEY_Up ? "ArrowUp" : e->keyval == GDK_KEY_Down ? "ArrowDown" : nullptr;
+            const std::string c(1, static_cast<char>(u < 0x7F ? u : 0));
+            if (n || c[0] >= ' ') static_cast<Impl*>(p)->emit("{\"event\":\"key\",\"key\":" + q(n ? n : c) + "}");
+            return TRUE;
+        }), this);
+        g_signal_connect(out, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean {
+            static_cast<Impl*>(p)->emit("{\"event\":\"key\",\"key\":\"Escape\"}");
+            return TRUE;
+        }), this);
+        g_signal_connect(out, "size-allocate", G_CALLBACK(+[](GtkWidget*, GdkRectangle*, gpointer p) { static_cast<Impl*>(p)->sizeOut(); }), this);
+        gtk_widget_realize(out);
+        if (GdkCursor* c = gdk_cursor_new_for_display(gtk_widget_get_display(out), GDK_BLANK_CURSOR)) {
+            gdk_window_set_cursor(gtk_widget_get_window(out), c);
+            g_object_unref(c);
+        }
+        if (!wayland()) moveArea(true);
+        gtk_window_fullscreen_on_monitor(GTK_WINDOW(out), gtk_widget_get_screen(win), index);
+        gtk_widget_show_all(out);
+#ifdef GDK_WINDOWING_WAYLAND
+        if (wayland()) {
+            GdkDisplay* gd = gtk_widget_get_display(win);
+            xsurf = wl_compositor_create_surface(gdk_wayland_display_get_wl_compositor(gd));
+            xsub = wl_subcompositor_get_subsurface(subcomp, xsurf, gdk_wayland_window_get_wl_surface(gtk_widget_get_window(out)));
+            wl_subsurface_set_desync(xsub);
+            wl_region* none = wl_compositor_create_region(gdk_wayland_display_get_wl_compositor(gd));
+            wl_surface_set_input_region(xsurf, none);
+            wl_region_destroy(none);
+            xwin = wl_egl_window_create(xsurf, 16, 16);
+            sizeOut();
+            { std::lock_guard<std::mutex> l(m); xwant = xhas = wake = true; }   // innentől a rajzolószál használhatja
+            cv.notify_all();
+        }
+#endif
+    }
+
+    void sizeOut() {
+        if (!out) return;
+#ifdef GDK_WINDOWING_WAYLAND
+        if (xwin) {
+            const int s = gtk_widget_get_scale_factor(out);
+            { std::lock_guard<std::mutex> l(m); xw = std::max(16, gtk_widget_get_allocated_width(out) * s); xh = std::max(16, gtk_widget_get_allocated_height(out) * s); xscale = s; wake = true; }
+            cv.notify_all();
+            gtk_widget_queue_draw(out);
+            return;
+        }
+#endif
+        if (area) gtk_gl_area_queue_render(GTK_GL_AREA(area));
+    }
+
+    void closeOut() {
+        if (!out) return;
+#ifdef GDK_WINDOWING_WAYLAND
+        if (xwin) {
+            {
+                std::unique_lock<std::mutex> l(m);
+                xwant = false;
+                wake = true;
+                cv.notify_all();
+                cv.wait(l, [this] { return !xhas || quit; });   // a rajzolószál elengedte a felületet
+            }
+            wl_egl_window_destroy(xwin); xwin = nullptr;
+            wl_subsurface_destroy(xsub); xsub = nullptr;
+            wl_surface_destroy(xsurf); xsurf = nullptr;
+        }
+#endif
+        if (!wayland()) moveArea(false);
+        GtkWidget* w0 = out;
+        out = nullptr;
+        outMonitor = nullptr;
+        outId.clear();
+        outName.clear();
+        gtk_widget_destroy(w0);
+    }
+    /** A film vége után rövid ideig nyitva marad: a sor következő filmje ugyanott folytatódik. */
+    void closeOutLater() {
+        if (!out || outTimer) return;
+        outTimer = g_timeout_add(2500, +[](gpointer p) -> gboolean {
+            auto* s = static_cast<Impl*>(p);
+            s->outTimer = 0;
+            if (s->token == 0) { s->closeOut(); s->applyRect(); s->screenEvent(); }
+            return G_SOURCE_REMOVE;
+        }, this);
+    }
+
+    /** Változott a kijelzők listája; ha az tűnt el, amelyiken a film megy, a kép visszajön, és a lejátszás megáll. */
+    void monitorsChanged(GdkMonitor* removed) {
+        if (removed && removed == outMonitor) {
+            const std::string name = outName;
+            set("pause", "yes");
+            closeOut();
+            chooseSubRenderer();
+            applySubPos();
+            applyRect();
+            screenEvent();
+            emit("{\"event\":\"screen_lost\",\"number\":" + std::to_string(outNumber) + ",\"name\":" + q(name) + "}");
+        }
+        emit("{\"event\":\"screens\"}");
+    }
+
+    /** X11: a rajzoló elem átköltöztetése. Az új ablakban új GL-környezet jön létre, ezért a kép rövid időre megszakad. */
+    void moveArea(bool outside) {
+        if (!area) return;
+        const std::string vid = prop("vid");
+        set("vid", "no");
+        if (rc) {
+            gtk_gl_area_make_current(GTK_GL_AREA(area));
+            api.render_context_set_update_callback(rc, nullptr, nullptr);
+            api.render_context_free(rc);
+            rc = nullptr;
+        }
+        g_object_ref(area);
+        gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(area)), area);
+        gtk_widget_set_size_request(area, 16, 16);
+        if (outside) gtk_container_add(GTK_CONTAINER(out), area);
+        else gtk_fixed_put(GTK_FIXED(fixed), area, 0, 0);
+        g_object_unref(area);
+        gtk_widget_show(area);
+        gtk_widget_realize(area);
+        areaContext();
+        set("vid", vid.empty() || vid == "no" ? "auto" : vid);
     }
 
     /** A libmpv által rajzolt felirat (ASS, PGS) is a gombok fölé kerül, amíg azok látszanak. */
     void applySubPos() {
-        const double up = rect.h > 0 ? 100.0 * lift / rect.h : 0;
+        const double up = !out && rect.h > 0 ? 100.0 * lift / rect.h : 0;
         set("sub-pos", num(std::max(0.0, subPos - up)));
     }
 
@@ -556,6 +800,8 @@ struct VideoWindow::Impl {
         s += "],\"screens\":[";
         GdkDisplay* dpy = gtk_widget_get_display(win);
         const int n = gdk_display_get_n_monitors(dpy);
+        GdkWindow* gw = gtk_widget_get_window(win);
+        GdkMonitor* here = gw ? gdk_display_get_monitor_at_window(dpy, gw) : nullptr;   // ahol az Aqulify ablaka van
         for (int i = 0; i < n && i < 16; ++i) {
             GdkMonitor* m = gdk_display_get_monitor(dpy, i);
             GdkRectangle g{};
@@ -563,22 +809,22 @@ struct VideoWindow::Impl {
             const int sc = gdk_monitor_get_scale_factor(m);
             const char* model = gdk_monitor_get_model(m);
             const std::string name = model ? model : "";
-            s += (i ? ",{" : "{") + std::string("\"id\":") + q(std::to_string(i) + ":" + name) + ",\"name\":" + q(name) + ",\"width\":" +
+            s += (i ? ",{" : "{") + std::string("\"id\":") + q(monitorId(i, m)) + ",\"x\":" + std::to_string(g.x) + ",\"y\":" + std::to_string(g.y) + ",\"name\":" + q(name) + ",\"width\":" +
                  std::to_string(g.width * sc) + ",\"height\":" + std::to_string(g.height * sc) + ",\"primary\":" +
-                 (gdk_monitor_is_primary(m) ? "true" : "false") + "}";   // a HDR-képességet a GDK nem mondja meg
+                 (gdk_monitor_is_primary(m) ? "true" : "false") + ",\"here\":" + (m == here ? "true" : "false") + "}";   // a HDR-képességet a GDK nem mondja meg
         }
         return s + "]}";
     }
 
     // ------------------------------------------------------------------ átlátszó ablak, a kép helye
     void setTransparent(bool on) {
-        if (on == transparent) return;
-        transparent = on;
         if (!css) {
             css = gtk_css_provider_new();
-            gtk_css_provider_load_from_data(css, "window.aq-video { background: transparent; } window.aq-video-gl { background: #000; }", -1, nullptr);
+            gtk_css_provider_load_from_data(css, "window.aq-video { background: transparent; } window.aq-video-gl, window.aq-video-out { background: #000; }", -1, nullptr);
             gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(win), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_USER);
         }
+        if (on == transparent) return;
+        transparent = on;
         GtkStyleContext* sc = gtk_widget_get_style_context(win);
         const char* cls = wayland() ? "aq-video" : "aq-video-gl";
         if (on) gtk_style_context_add_class(sc, cls);
@@ -593,7 +839,7 @@ struct VideoWindow::Impl {
     }
 
     void applyRect() {
-        const bool on = rect.shown && token != 0 && rect.w > 0 && rect.h > 0;
+        const bool on = rect.shown && token != 0 && rect.w > 0 && rect.h > 0 && (!out || wayland());
         setTransparent(on);
         const int s = gtk_widget_get_scale_factor(win);
 #ifdef GDK_WINDOWING_WAYLAND
@@ -613,7 +859,7 @@ struct VideoWindow::Impl {
         }
 #endif
         if (area) {
-            if (on) {
+            if (on && !out) {
                 gtk_widget_set_size_request(area, rect.w, rect.h);
                 gtk_fixed_move(GTK_FIXED(fixed), area, rect.x, rect.y);
             }
@@ -677,6 +923,11 @@ struct VideoWindow::Impl {
             gtk_widget_show_all(overlay);
             gtk_widget_grab_focus(view);
         }
+        return areaContext();
+    }
+
+    /** A libmpv rajzolókörnyezete a GtkGLArea mostani GL-környezetében. */
+    bool areaContext() {
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         if (gtk_gl_area_get_error(GTK_GL_AREA(area))) return false;
         void* dpy = nullptr;
@@ -773,49 +1024,87 @@ struct VideoWindow::Impl {
         cv.notify_all();
 
         GLuint tex = 0, fbo = 0;
-        int cw = 0, ch = 0;
+        int cw = 0, ch = 0, aw = 0, ah = 0, bw = 0, bh = 0;
         bool visible = false;
+        EGLSurface xs = EGL_NO_SURFACE;   // a másik kijelző
+        unsigned count = 0;
         for (;;) {
-            int fw, fh, sc;
-            bool on;
+            int fw, fh, sc, ow, oh, osc;
+            bool on, ext, held;
             {
                 std::unique_lock<std::mutex> l(m);
                 cv.wait(l, [this] { return wake || quit; });
                 if (quit) break;
                 wake = false;
                 fw = w; fh = h; sc = scale; on = shown;
+                ow = xw; oh = xh; osc = xscale; ext = xwant; held = xhas;
+            }
+            if (ext != (xs != EGL_NO_SURFACE)) {
+                if (ext) {
+                    xs = eglCreateWindowSurface(d, c, reinterpret_cast<EGLNativeWindowType>(xwin), nullptr);
+                    if (xs == EGL_NO_SURFACE) ext = false;
+                } else {
+                    eglDestroySurface(d, xs);
+                    xs = EGL_NO_SURFACE;
+                }
+                bw = bh = 0;
+            }
+            if (held && !ext) {   // elengedve (vagy létre sem jött): a főszál megszüntetheti a felületet
+                { std::lock_guard<std::mutex> l(m); xhas = xwant = false; }
+                cv.notify_all();
             }
             const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
             if (!on) {
-                if (frame) render(0, 1, 1, true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
+                if (frame && !ext) render(0, 1, 1, true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
                 if (visible) {
                     visible = false;
                     wl_surface_attach(surf, nullptr, 0, 0);
                     wl_surface_commit(surf);
                     wl_display_flush(wd);
                 }
-                continue;
+                if (!ext) continue;
             }
-            const bool resized = fw != cw || fh != ch;
-            if (!frame && !resized && visible) continue;
+            // a film a nagyobbik, másik kijelző méretében készül; a főablak akkor kicsinyített másolatot kap
+            const int rw = ext ? ow : fw, rh = ext ? oh : fh;
+            const bool moved = on && (fw != aw || fh != ah), extMoved = ext && (ow != bw || oh != bh);
+            const bool resized = rw != cw || rh != ch;
+            if (!frame && !resized && !moved && !extMoved && (visible || !on)) continue;
             const int e = kEdge * sc;
-            if (resized) {
-                cw = fw; ch = fh;
-                if (!tex) { glGenTextures(1, &tex); glGenFramebuffers(1, &fbo); }
-                glBindTexture(GL_TEXTURE_2D, tex);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, fw, fh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+            if (moved) {
+                aw = fw; ah = fh;
                 wl_surface_set_buffer_scale(surf, sc);
                 wl_egl_window_resize(eglWin, fw + 2 * e, fh + 2 * e, 0, 0);
             }
-            render(static_cast<int>(fbo), fw, fh, false);
+            if (extMoved) {
+                bw = ow; bh = oh;
+                wl_surface_set_buffer_scale(xsurf, osc);
+                wl_egl_window_resize(xwin, ow, oh, 0, 0);
+            }
+            if (resized) {
+                cw = rw; ch = rh;
+                if (!tex) { glGenTextures(1, &tex); glGenFramebuffers(1, &fbo); }
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw, rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+            }
+            render(static_cast<int>(fbo), rw, rh, false);
+            if (ext) {
+                eglMakeCurrent(d, xs, xs, x);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+                glDisable(GL_SCISSOR_TEST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+                glBlitFramebuffer(0, 0, rw, rh, 0, 0, ow, oh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                eglSwapBuffers(d, xs);
+                eglMakeCurrent(d, s, s, x);
+                if (!on || (visible && !moved && ++count % 2)) continue;   // a kis képnek elég minden második kocka
+            }
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
             glDisable(GL_SCISSOR_TEST);
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-            glBlitFramebuffer(0, 0, fw, fh, e, e, e + fw, e + fh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glBlitFramebuffer(0, 0, rw, rh, e, e, e + fw, e + fh, GL_COLOR_BUFFER_BIT, ext ? GL_LINEAR : GL_NEAREST);
             eglSwapBuffers(d, s);
             visible = true;
         }
@@ -823,6 +1112,9 @@ struct VideoWindow::Impl {
         api.render_context_free(rc);
         rc = nullptr;
         eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (xs != EGL_NO_SURFACE) eglDestroySurface(d, xs);
+        { std::lock_guard<std::mutex> l(m); xhas = false; }
+        cv.notify_all();
         eglDestroySurface(d, s);
         eglDestroyContext(d, x);
     }
@@ -830,6 +1122,8 @@ struct VideoWindow::Impl {
 
     void shutdown() {
         thumbs.reset();
+        if (outTimer) { g_source_remove(outTimer); outTimer = 0; }
+        closeOut();
         if (mpv) api.set_wakeup_callback(mpv, nullptr, nullptr);
 #ifdef GDK_WINDOWING_WAYLAND
         if (th.joinable()) {
@@ -857,6 +1151,9 @@ VideoWindow::VideoWindow(GtkWidget* window, GtkWidget* view, std::function<void(
     d_->win = window;
     d_->view = view;
     d_->emit = std::move(emit);
+    GdkDisplay* dpy = gtk_widget_get_display(window);
+    g_signal_connect(dpy, "monitor-added", G_CALLBACK(+[](GdkDisplay*, GdkMonitor*, gpointer p) { static_cast<VideoWindow*>(p)->d_->monitorsChanged(nullptr); }), this);
+    g_signal_connect(dpy, "monitor-removed", G_CALLBACK(+[](GdkDisplay*, GdkMonitor* m, gpointer p) { static_cast<VideoWindow*>(p)->d_->monitorsChanged(m); }), this);
     g_signal_connect(view, "web-process-terminated", G_CALLBACK(+[](WebKitWebView*, WebKitWebProcessTerminationReason, gpointer p) {
         static_cast<VideoWindow*>(p)->pageLost();
     }), this);
@@ -868,7 +1165,10 @@ VideoWindow::VideoWindow(GtkWidget* window, GtkWidget* view, std::function<void(
     }), this);
 }
 
+bool VideoWindow::onOtherScreen() const { return d_->out != nullptr; }
+
 VideoWindow::~VideoWindow() {
+    g_signal_handlers_disconnect_by_data(gtk_widget_get_display(d_->win), this);
     if (d_->view && G_IS_OBJECT(d_->view)) g_signal_handlers_disconnect_by_data(d_->view, this);
     d_->shutdown();
 }
@@ -880,6 +1180,7 @@ void VideoWindow::pageLost() {
         d_->idle();
     }
     d_->rect.shown = false;
+    d_->closeOut();
     d_->applyRect();
 }
 
@@ -901,7 +1202,12 @@ std::string VideoWindow::call(const std::string& request) {
     } else if (op == "subfile") d_->subtitleFile();
     else if (op == "copy") d_->copyShot();
     else if (op == "drop") d_->drop();
-    else if (op == "preview") { if (d_->thumbs) d_->thumbs->preview(r.get("t") ? r.get("t")->numberOr(0) : 0); }
+    else if (op == "lines") {
+        const std::string e = d_->prop("current-tracks/sub/external-filename");
+        const int sid = static_cast<int>(dbl(d_->prop("current-tracks/sub/id")));
+        if (d_->thumbs && sid > 0 && d_->token) d_->thumbs->lines(dbl(d_->prop("time-pos")), sid, e);
+        else d_->emit("{\"event\":\"lines\",\"token\":" + std::to_string(d_->token) + ",\"from\":0,\"to\":0,\"lines\":[]}");
+    } else if (op == "preview") { if (d_->thumbs) d_->thumbs->preview(r.get("t") ? r.get("t")->numberOr(0) : 0); }
     else if (op == "learn" || op == "poster") {
         const json::Value* a2 = r.get(op == "learn" ? "paths" : "ids");
         if (d_->thumbs && a2 && a2->type == json::Value::Type::Array)

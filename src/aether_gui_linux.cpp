@@ -349,11 +349,16 @@ bool g_piFullscreen = false;   // a teljes képernyőt a Pi-terv kapcsolta be (k
 
 int64_t nowMs() { return g_get_monotonic_time() / 1000; }
 
+bool g_awakeAsked = false;   // a lap legutóbbi aetherKeepDisplayAwake kérése
+
 void applyFullscreen(GtkWindow* win, const aq_window_fullscreen::Step& s) {
     if (win && s.command == 1) gtk_window_fullscreen(win);
     else if (win && s.command == 0) gtk_window_unfullscreen(win);
     if (s.notifyExit && g_wv) g_wv->eval(aq_window_fullscreen::kExitEventJs);
     g_displayAwake.wanted = g_fullscreen.displayAwake();
+#ifdef AQ_HAVE_VIDEO_WINDOW
+    if (g_video && g_video->onOtherScreen()) g_displayAwake.wanted = g_awakeAsked;   // film a másik kijelzőn
+#endif
     syncDisplayAwake();
 }
 
@@ -636,7 +641,8 @@ int main(int argc, char** argv) {
             return "null";
         });
         w.bind("aetherKeepDisplayAwake", [gtkWin](const std::string& req) -> std::string {
-            g_fullscreen.requestDisplayAwake(aq_window_fullscreen::parseRequest(req) == 1);
+            g_awakeAsked = aq_window_fullscreen::parseRequest(req) == 1;
+            g_fullscreen.requestDisplayAwake(g_awakeAsked);
             applyFullscreen(gtkWin, {});
             return "null";
         });

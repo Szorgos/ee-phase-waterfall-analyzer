@@ -1,5 +1,5 @@
 import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Loader2, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
-import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -9,7 +9,7 @@ import { AV_TOGETHER_MS, channelsName, codecName, tracksOf, useVideoStore } from
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
-export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more";
+export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more" | "align";
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
 /** A megnyitott film elején ennyi ideig látszik a „Folytatás innen” kártya. */
@@ -78,12 +78,12 @@ export function VideoButtons({ t, panel, setPanel }: PanelProps) {
       type="button"
       className="aq-vid-btn"
       aria-haspopup="true"
-      aria-expanded={panel === id}
+      aria-expanded={panel === id || (id === "subs" && panel === "align")}
       aria-label={label}
       title={label}
       data-active={on || panel === id}
       disabled={disabled}
-      onClick={() => setPanel(panel === id ? null : id)}
+      onClick={() => setPanel(panel === id || (id === "subs" && panel === "align") ? null : id)}
       data-testid={`btn-video-${id}`}
     >
       <Icon size={15} aria-hidden="true" />
@@ -139,7 +139,7 @@ function Stepper({ label, text, onStep, testId }: { label: string; text: string;
   );
 }
 
-function SubsPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStateMessage }) {
+function SubsPanel({ t, lang, engine, onAlign }: { t: T; lang: string; engine: VideoStateMessage; onAlign: () => void }) {
   const set = useVideoStore((s) => s.set);
   const openFile = useVideoStore((s) => s.openSubtitleFile);
   const tracks = tracksOf(engine, "sub");
@@ -158,6 +158,10 @@ function SubsPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
       </div>
       <hr />
       <button type="button" className="aq-vid-chip aq-vid-wide" onClick={openFile} data-testid="btn-video-subfile">{t("video.subFile")}</button>
+      <button type="button" className="aq-vid-chip aq-vid-wide aq-vid-align-btn" disabled={sid <= 0} onClick={onAlign} data-testid="btn-video-align">
+        <span className="aq-vid-grow">{t("video.align")}</span>
+        <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />
+      </button>
       <hr />
       <div className="aq-vid-line">
         <span>{t("video.subSize")}</span>
@@ -181,6 +185,7 @@ function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStat
   const set = useVideoStore((s) => s.set);
   const tracks = tracksOf(engine, "audio");
   const now = tracks.find((x) => x.id === engine.aid);
+  const limiter = useDspStore((s) => s.modules.limiter);
   const delay = setting(engine, "audioDelayMs", 0);
   return (
     <>
@@ -192,6 +197,14 @@ function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStat
         ))}
       </div>
       {(now?.channels ?? 0) > 2 && <p className="aq-vid-hint" data-testid="video-downmix">{t("video.downmix")}</p>}
+      {[6, 8].includes(now?.channels ?? 0) && (
+        <>
+          <hr />
+          <MixSlider t={t} lang={lang} label={t("video.speech")} value={setting(engine, "centerDb", 0)} min={-6} max={9} onCommit={(v) => set("centerDb", v)} testId="video-speech" />
+          <MixSlider t={t} lang={lang} label={t("video.lfe")} value={setting(engine, "lfeDb", LFE_OFF)} min={-12} max={6} off={LFE_OFF} onCommit={(v) => set("lfeDb", v)} testId="video-lfe" />
+          {!limiter && (setting(engine, "centerDb", 0) > 0 || setting(engine, "lfeDb", LFE_OFF) > LFE_OFF) && <p className="aq-vid-hint" data-testid="video-boost">{t("video.boostHint")}</p>}
+        </>
+      )}
       <hr />
       <div className="aq-vid-line">
         <strong>{t("video.audioDelay")}</strong>
@@ -203,7 +216,88 @@ function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStat
   );
 }
 
-function PicturePanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStateMessage }) {
+/**
+ * „Igazítás hallás után”: a sorok a film mostani helye körül. A kattintott sor ahhoz a pillanathoz kerül, amikor hallatszott;
+ * a kattintásig eltelt idő (REACTION_S) le van vonva.
+ */
+export const REACTION_S = 0.4;
+function AlignPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStateMessage }) {
+  const set = useVideoStore((s) => s.set);
+  const lines = useVideoStore((s) => s.lines);
+  const ask = useVideoStore((s) => s.askLines);
+  const pos = useMediaPos();
+  const delay = setting(engine, "subDelayMs", 0);
+  const [before, setBefore] = useState<number | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const sid = engine.sid;
+  useEffect(() => ask(), [ask, sid]);
+  const stale = lines !== null && lines.to > 0 && (pos > lines.to - 15 || pos < lines.from);
+  useEffect(() => { if (stale) ask(); }, [stale, ask]);
+  const now = (lines?.list ?? []).reduce((k, l, i) => (l.t + delay / 1000 <= pos + 0.05 ? i : k), -1);
+  useEffect(() => {
+    const row = listRef.current?.children[Math.max(0, now)] as HTMLElement | undefined;
+    const box = listRef.current;
+    if (row && box) box.scrollTop = row.offsetTop - box.clientHeight / 2 + row.clientHeight / 2;
+  }, [now, lines]);
+  const pick = (at: number) => {
+    setBefore(delay);
+    set("subDelayMs", Math.round((mediaPos() - REACTION_S - at) * 10) * 100);
+  };
+  return (
+    <>
+      <p className="aq-vid-hint">{t("video.alignHint")}</p>
+      {before !== null && (
+        <div className="aq-vid-line" role="status" data-testid="video-aligned">
+          <strong>{t("video.aligned", { s: t("video.sec", { n: signed(delay / 1000, lang, 1) }) })}</strong>
+          <button type="button" className="aq-vid-chip" onClick={() => { set("subDelayMs", before); setBefore(null); }} data-testid="btn-video-align-undo">{t("tgt.undo")}</button>
+        </div>
+      )}
+      {!lines ? (
+        <p className="aq-vid-hint" role="status">{t("video.alignLoading")}</p>
+      ) : lines.list.length === 0 ? (
+        <p className="aq-vid-hint" data-testid="video-align-none">{t("video.alignNone")}</p>
+      ) : (
+        <div ref={listRef} className="aq-vid-lines" data-testid="video-lines">
+          {lines.list.map((l, i) => (
+            <button key={`${l.t}-${i}`} type="button" className="aq-vid-row" aria-current={i === now} onClick={() => pick(l.t)} data-testid={`video-line-${i}`}>
+              <span className="aq-vid-time">{formatDuration(l.t)}</span>
+              <span className="aq-vid-grow" dir="auto">{l.text}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Csúszka, ami csak elengedéskor küld: a lekeverés minden váltása egy pillanatra újraindítja a hangszűrőt. */
+function MixSlider({ label, value, min, max, off, onCommit, testId, lang, t }: {
+  label: string; value: number; min: number; max: number; off?: number; onCommit: (v: number) => void; testId: string; lang: string; t: T;
+}) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const lo = off === undefined ? min : min - 1;   // a bal szélső állás: „Ki”
+  const shown = drag ?? (off !== undefined && value <= off ? lo : value);
+  const text = off !== undefined && shown < min ? t("video.subOff") : `${signed(shown, lang, 0)} dB`;
+  const commit = () => {
+    if (drag === null) return;
+    const v = off !== undefined && drag < min ? off : drag;
+    setDrag(null);
+    if (v !== value) onCommit(v);
+  };
+  return (
+    <label className="aq-vid-mix">
+      <span>{label}<output data-testid={`${testId}-value`}>{text}</output></span>
+      <input type="range" className="aq-seek-range" min={lo} max={max} step={1} value={shown} aria-valuetext={text}
+        style={{ "--seek": (shown - lo) / (max - lo) } as CSSProperties}
+        onChange={(e) => setDrag(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} data-testid={testId} />
+    </label>
+  );
+}
+const LFE_OFF = -100;
+
+function PicturePanel({ t, lang, engine, onScreen }: { t: T; lang: string; engine: VideoStateMessage; onScreen: () => void }) {
+  const screens = useVideoStore((s) => s.screens);
+  const screen = useVideoStore((s) => s.screen);
   const set = useVideoStore((s) => s.set);
   const aspect = typeof engine.settings?.aspect === "string" ? engine.settings.aspect : "original";
   const rotate = setting(engine, "rotate", 0);
@@ -228,6 +322,16 @@ function PicturePanel({ t, lang, engine }: { t: T; lang: string; engine: VideoSt
         <button type="button" className="aq-vid-chip" onClick={() => set("rotate", (rotate + 90) % 360)} data-testid="video-rotate-right"><RotateCw size={13} aria-hidden="true" />{t("dock.right")}</button>
         <button type="button" className="aq-vid-chip" aria-pressed={mirror} onClick={() => set("mirror", !mirror)} data-testid="video-mirror">{t("video.mirror")}</button>
       </div>
+      {screens.length > 1 && (
+        <>
+          <hr />
+          <div className="aq-vid-line">
+            <span>{t("video.scr.label")}</span>
+            <strong dir="auto" className="aq-vid-grow" data-testid="video-screen-now">{screen.id ? screen.name || t("video.scr.n", { n: screens.findIndex((s) => s.id === screen.id) + 1 }) : t("video.scr.window")}</strong>
+            <button type="button" className="aq-vid-chip" onClick={onScreen} data-testid="btn-video-screen">{t("video.scr.change")}</button>
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -275,6 +379,7 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
   const lang = useAppStore((s) => s.lang);
   const engine = useVideoStore((s) => s.engine);
   const set = useVideoStore((s) => s.set);
+  const changeScreen = useVideoStore((s) => s.changeScreen);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -284,7 +389,7 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
       e.preventDefault();
       e.stopImmediatePropagation();   // ne a teljes képernyő záródjon be
       setPanel(null);
-      document.querySelector<HTMLElement>(`[data-testid="btn-video-${panel}"]`)?.focus();
+      document.querySelector<HTMLElement>(`[data-testid="btn-video-${panel === "align" ? "subs" : panel}"]`)?.focus();
     };
     const onDown = (e: PointerEvent) => {
       const el = e.target as HTMLElement;
@@ -299,13 +404,14 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
   }, [panel, setPanel]);
 
   if (!panel || !engine) return null;
-  const title = { subs: "video.subtitles", audio: "video.audio", picture: "video.pic", chapters: "video.chapters", dsp: "sig.dsp", more: "video.more" }[panel];
+  const title = { subs: "video.subtitles", audio: "video.audio", picture: "video.pic", chapters: "video.chapters", dsp: "sig.dsp", more: "video.more", align: "video.alignTitle" }[panel];
   return (
-    <div ref={ref} className="aq-vid-panel" role="group" aria-label={t(title)} data-stage-panel="" data-testid={`video-panel-${panel}`}>
+    <div ref={ref} className="aq-vid-panel" role="group" aria-label={t(title)} data-stage-panel="" data-panel={panel} data-testid={`video-panel-${panel}`}>
       <span className="aq-vid-k aq-vid-title">{t(title)}</span>
-      {panel === "subs" && <SubsPanel t={t} lang={lang} engine={engine} />}
+      {panel === "subs" && <SubsPanel t={t} lang={lang} engine={engine} onAlign={() => setPanel("align")} />}
+      {panel === "align" && <AlignPanel t={t} lang={lang} engine={engine} />}
       {panel === "audio" && <AudioPanel t={t} lang={lang} engine={engine} />}
-      {panel === "picture" && <PicturePanel t={t} lang={lang} engine={engine} />}
+      {panel === "picture" && <PicturePanel t={t} lang={lang} engine={engine} onScreen={() => { setPanel(null); changeScreen(); }} />}
       {panel === "chapters" && <ChaptersPanel t={t} engine={engine} />}
       {panel === "dsp" && <DspPanel t={t} />}
       {panel === "more" && (
@@ -442,6 +548,7 @@ export function CornerCards({ t }: { t: T }) {
   const toast = useVideoStore((s) => s.toast);
   const shot = useVideoStore((s) => s.shot);
   const copy = useVideoStore((s) => s.copySnapshot);
+  const lost = useVideoStore((s) => s.lostScreen);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [resumeDone, setResumeDone] = useState(resumeSeen === token);
   useEffect(() => {
@@ -462,6 +569,14 @@ export function CornerCards({ t }: { t: T }) {
         <div className="aq-vid-note" data-testid="video-resume">
           <span>{t("video.resumed", { time: formatDuration(resumedAt) })}</span>
           <button type="button" className="aq-vid-chip" onClick={() => { resumeSeen = token; setResumeDone(true); seekTo(0); }} data-testid="btn-video-from-start">{t("video.fromStart")}</button>
+        </div>
+      )}
+      {lost && (
+        <div className="aq-vid-note" data-testid="video-screen-lost">
+          <span>{t("video.scr.lost", { name: lost.startsWith("#") ? t("video.scr.n", { n: lost.slice(1) }) : lost })}</span>
+          <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => useVideoStore.setState({ lostScreen: "" })}>
+            <X size={14} aria-hidden="true" />
+          </button>
         </div>
       )}
       {text && (

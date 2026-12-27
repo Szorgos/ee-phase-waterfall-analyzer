@@ -263,6 +263,18 @@ p.last.pop("queue_result", None)
 p.send({"type": "queue_play", "source": "videos", "ids": ["v_0000000000000000", film]})
 until(lambda: "queue_result" in p.last)
 check(p.last.get("queue_result", {}).get("error") == "unknown", "ismeretlen azonosító elutasítva")
+URL = "https://pelda.test/filmek/Halozati%20film.mkv?kulcs=TITOKKULCS"
+p.last.pop("queue_result", None)
+p.send({"type": "queue_play", "source": "url", "url": URL})
+until(lambda: "queue_result" in p.last)
+check(p.last.get("queue_result", {}).get("error") == "remote", "hálózati címet távoli kliens nem adhat meg")
+for bad in ("file://" + film, film, "ftp://pelda.test/x.mkv"):
+    c.last.pop("queue_result", None)
+    c.send({"type": "queue_play", "source": "url", "url": bad})
+    until(lambda: "queue_result" in c.last)
+    check(c.last.get("queue_result", {}).get("error") == "bad_url", "címként elutasítva: " + bad.split(":")[0][:12])
+c.send({"type": "queue_play", "source": "url", "url": URL})
+check(until(lambda: h2.of("video_open")[-1]["path"] == URL) and wait_state(p, title="Halozati film"), "a http(s) cím a felületé, a többiek a film címét látják")
 opens = len(h2.of("video_open"))
 p.send({"type": "queue_play", "source": "videos", "ids": [vid]})
 check(until(lambda: len(h2.of("video_open")) == opens + 1) and wait_state(p, status="playing", playing=True), "a film távolról indul")
@@ -290,12 +302,12 @@ until(lambda: "queue_result" in p.last)
 check(p.last.get("queue_result", {}).get("error") == "no_host" and wait_state(p, error="no_host"),
       "nyitott ablak nélkül a távirányító megkapja az okot")
 seen = json.dumps(p.msgs, ensure_ascii=False)
-check("titkos-film.mkv" not in seen and WORK not in seen,
+check("titkos-film.mkv" not in seen and WORK not in seen and "TITOKKULCS" not in seen and "pelda.test" not in seen,
       "a távoli kliens egyetlen üzenetben sem lát útvonalat (%d üzenet)" % len(p.msgs))
 c.send({"type": "set_remote", "enabled": False})
 time.sleep(0.3)
 log = open(os.path.join(WORK, "engine.log"), encoding="utf-8", errors="replace").read()
-check("titkos-film" not in log, "a film útvonala a motor naplójában sincs")
+check("titkos-film" not in log and "TITOKKULCS" not in log, "a film útvonala és címe a motor naplójában sincs")
 p.close(); c.close(); level.stop()
 
 print("\n%s (%d hiba)" % ("SIKERTELEN" if fails else "MINDEN ÉLŐ TESZT SIKERES", fails))

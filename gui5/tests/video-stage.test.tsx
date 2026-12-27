@@ -12,10 +12,12 @@ import { QueuePanel } from "@/components/QueuePanel";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { bindNativeVideo, codecName, useVideoStore, videoVisible } from "@/store/videoStore";
+import { bindNativeVideo, codecName, STORAGE_VIDEO_SCREEN, useVideoStore, videoVisible } from "@/store/videoStore";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
-import { RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
+import { REACTION_S, RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
+import { isVideoUrl } from "@/views/nowplaying/VideoOpen";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
+import { ASK_IDLE_MS, ScreenChooser } from "@/views/nowplaying/VideoScreen";
 import { VIDEO_IDLE_MS } from "@/views/nowplaying/VideoStage";
 import { parseTime } from "@/views/nowplaying/VideoTimeline";
 import type { ServerMessage, VideoStateMessage } from "@/ws/protocol";
@@ -74,7 +76,10 @@ beforeEach(() => {
   window.aetherWindowFullscreen = vi.fn();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 12, top: 60, width: 800, height: 450, right: 812, bottom: 510, x: 12, y: 60, toJSON: () => "" } as DOMRect);
   useAppStore.setState({ lang: "hu", activeView: "sound", connectionPhase: "connected" });
-  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null, previews: {}, posters: {}, recent: [], dragVideo: false, shot: { src: "", copied: false } });
+  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null, previews: {}, posters: {}, recent: [], dragVideo: false, shot: { src: "", copied: false }, screens: [], screen: { id: "", name: "", live: false }, askScreen: null, lostScreen: "", lines: null });
+  localStorage.removeItem(STORAGE_VIDEO_SCREEN);
+  ingest({ type: "video_state", status: "idle", token: 0 });   // új menet: a képernyő nincs eldöntve
+  useVideoStore.setState({ engine: null });
   unbind = bindNativeVideo();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -105,7 +110,167 @@ const film = () => start({ duration: 6000, chapters: [{ t: 0, title: "Indulás" 
 const media = (m: Record<string, unknown>) =>
   act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, available: true, playing: false, live: false, position: 0, duration: 6000, can: { ...usePlayerStore.getState().media.can, seek: true }, ...m } }));
 
+const menu = async (item: string) => {
+  await act(async () => { q("btn-video-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
+  await act(async () => { q(item)!.click(); await vi.advanceTimersByTimeAsync(50); });
+};
+const type = (id: string, v: string) => act(() => {
+  const el = q<HTMLInputElement>(id)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const LAPTOP = { id: "0:eDP-1", name: "eDP-1", width: 1920, height: 1080, primary: true, x: 0, y: 0 };
+const TV = { id: "1:TV", name: "Nappali tévé", width: 3840, height: 2160, primary: false, x: 1920, y: 0 };
+const opened = () => native.filter((n) => n.op === "open").at(-1)!;
+
 describe("videó a Most szól nézetben", () => {
+  it("hálózati cím: csak http és https megy ki, a hiba magyarul látszik", async () => {
+    expect(["https://a.hu/x.mkv?y=1", "http://1.2.3.4:80/", "file:///etc/passwd", "ftp://a/b", "https://", "http://a b", "/etc/passwd", "javascript:alert(1)"].map(isVideoUrl))
+      .toEqual([true, true, false, false, false, false, false, false]);
+    window.aetherPickVideoFile = async () => PATH;
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const r2 = createRoot(box);
+    act(() => r2.render(<QueuePanel />));
+    state({ status: "idle", token: 0 });
+    await menu("video-open-url");
+    type("video-url-input", "file:///etc/passwd");
+    act(() => q("btn-video-url-open")!.click());
+    expect(q("video-url-bad")).not.toBeNull();
+    sent = [];
+    type("video-url-input", " https://pelda.hu/film.mkv?kulcs=1 ");
+    act(() => q("btn-video-url-open")!.click());
+    expect(sent).toEqual([{ type: "queue_play", source: "url", url: "https://pelda.hu/film.mkv?kulcs=1" }]);
+    expect(JSON.stringify(useVideoStore.getState())).not.toContain("kulcs");
+    act(() => r2.unmount());
+    box.remove();
+  });
+
+  it("képernyőválasztó: több kijelzőnél a film állva vár; a válasz a motorhoz megy, és elindul", () => {
+    useVideoStore.setState({ screens: [LAPTOP, TV] });
+    beside(<ScreenChooser />, () => {
+      start({ duration: 6138 });
+      expect(opened()).toMatchObject({ paused: true });
+      expect(q("dialog-video-screen")!.textContent).toContain("Melyik képernyőn menjen a videó?Hajnali vonat · 1:42:18");
+      expect(q<HTMLInputElement>("video-screen-1:TV")!.checked).toBe(true);   // nem a fő kijelző az alapválasz
+      sent = [];
+      click("btn-video-screen-ok");
+      expect(sent).toEqual([{ type: "video_set", key: "screen", value: "1:TV" }]);
+      expect(native.at(-1)).toEqual({ op: "cmd", token: 7, action: "play" });
+      expect(q("dialog-video-screen")).toBeNull();
+      ingest({ type: "video_open", token: 8, path: PATH, start: 0, paused: false, screen: "1:TV" });   // a sor következő filmje
+      expect(opened()).toMatchObject({ token: 8, paused: false });
+      expect(q("dialog-video-screen")).toBeNull();
+    });
+  });
+
+  it("képernyőválasztó: Esc és hosszú tétlenség után az ablakban indul; máshonnan indítva nem áll az útjában", () => {
+    useVideoStore.setState({ screens: [LAPTOP, TV] });
+    beside(<ScreenChooser />, () => {
+      const plays = () => native.filter((n) => n.op === "cmd" && n.action === "play").length;
+      start();
+      act(() => { q("dialog-video-screen")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+      expect([q("dialog-video-screen"), plays(), sent.some((m) => m.key === "screen")]).toEqual([null, 1, false]);
+      state({ status: "idle", token: 0 });
+      start();
+      act(() => vi.advanceTimersByTime(ASK_IDLE_MS - 100));
+      expect(q("dialog-video-screen")).not.toBeNull();
+      act(() => vi.advanceTimersByTime(200));
+      expect([q("dialog-video-screen"), plays()]).toEqual([null, 2]);
+      state({ status: "idle", token: 0 });
+      start();
+      ingest({ type: "video_cmd", token: 7, action: "play", position: 0 });   // telefonról
+      expect(q("dialog-video-screen")).toBeNull();
+    });
+  });
+
+  it("megjegyzett képernyő: nem kérdez; a kijelzőt a neve azonosítja, nem a sorszáma", () => {
+    useVideoStore.setState({ screens: [LAPTOP, TV] });
+    beside(<ScreenChooser />, () => {
+      start();
+      click("video-screen-remember");
+      click("btn-video-screen-ok");
+      state({ status: "idle", token: 0 });
+      useVideoStore.setState({ screens: [{ ...TV, id: "0:TV" }, { ...LAPTOP, id: "1:eDP-1" }] });
+      sent = [];
+      start();
+      expect(q("dialog-video-screen")).toBeNull();
+      expect(opened()).toMatchObject({ paused: false });
+      expect(sent).toContainEqual({ type: "video_set", key: "screen", value: "0:TV" });
+      state({ status: "idle", token: 0 });
+      useVideoStore.setState({ screens: [LAPTOP, { ...TV, id: "1:X", name: "Másik" }] });   // a megjegyzett nincs itt
+      start();
+      expect(q("dialog-video-screen")).not.toBeNull();
+    });
+  });
+
+  it("másik képernyőn: kártya az ablakban, a gombok maradnak; a kihúzott kijelzőnél visszajön és megáll", () => {
+    useVideoStore.setState({ screens: [LAPTOP, TV] });
+    localStorage.setItem(STORAGE_VIDEO_SCREEN, '"window"');
+    start();
+    sent = [];
+    nativeEvent({ event: "screen", id: "1:TV", name: "Nappali tévé", live: true });
+    expect(sent).toContainEqual({ type: "video_event", token: 7, event: "view", fullscreen: false, screen: "1:TV" });
+    expect(q("video-elsewhere")!.textContent).toContain("A videó itt megy: Nappali tévé3840 × 2160");
+    expect(q("video-surface")).not.toBeNull();   // élő kis kép
+    act(() => vi.advanceTimersByTime(VIDEO_IDLE_MS + 10));
+    expect(q("btn-video-subs")).not.toBeNull();
+    key("f");
+    expect(q("video-fullscreen")).toBeNull();
+    click("btn-video-back");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "screen", value: "" });
+    nativeEvent({ event: "key", key: "Escape" });
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "screen", value: "" });
+    nativeEvent({ event: "screen", id: "", name: "", live: true });
+    nativeEvent({ event: "screen_lost", name: "Nappali tévé" });
+    expect(q("video-screen-lost")!.textContent).toBe("Nappali tévé már nem elérhető. A videó itt folytatható.");
+    expect(sent.at(-1)).toMatchObject({ type: "media", action: "pause" });
+    nativeEvent({ event: "screen_lost", number: 2, name: "" });
+    expect(q("video-screen-lost")!.textContent).toContain("2. képernyő már nem elérhető");
+    nativeEvent({ event: "screen", id: "1:TV", name: "Nappali tévé", live: false });
+    expect(q("video-surface")).toBeNull();
+  });
+
+  it("„Igazítás hallás után”: a hallott sor a mostani pillanathoz kerül; visszavonható", () => {
+    start({ sid: 1, settings: { subDelayMs: -300 } });
+    act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, position: 100, duration: 6000, playing: false } }));
+    click("btn-video-subs");
+    click("btn-video-align");
+    expect(native.at(-1)).toEqual({ op: "lines" });
+    nativeEvent({ event: "lines", token: 7, from: 55, to: 175, lines: [{ t: 95, text: "Hallod a váltót?" }, { t: 101, text: "A ködben" }] });
+    expect(q("video-line-0")!.getAttribute("aria-current")).toBe("true");
+    click("video-line-1");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "subDelayMs", value: Math.round((100 - REACTION_S - 101) * 10) * 100 });
+    state({ sid: 1, settings: { subDelayMs: -1400 } });
+    expect(q("video-aligned")!.textContent).toContain("Igazítva: −1,4 mp");
+    click("btn-video-align-undo");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "subDelayMs", value: -300 });
+    nativeEvent({ event: "lines", token: 7, from: 0, to: 0, lines: [] });
+    expect(q("video-align-none")).not.toBeNull();
+    key("Escape");
+    expect(q("video-panel-align")).toBeNull();
+  });
+
+  it("Beszéd és Mélysugárzó: csak 5.1-nél, elengedéskor egyszer küld; a mélysugárzó alapállása „Ki”", () => {
+    const tracks = [{ id: 1, kind: "audio", channels: 6 }, { id: 2, kind: "audio", channels: 2 }] as VideoStateMessage["tracks"];
+    start({ aid: 2, tracks });
+    click("btn-video-audio");
+    expect(q("video-speech")).toBeNull();
+    state({ aid: 1, tracks });
+    expect([q("video-speech-value")!.textContent, q("video-lfe-value")!.textContent]).toEqual(["0 dB", "Ki"]);
+    expect(q("video-boost")).toBeNull();
+    sent = [];
+    [1, 2, 3].forEach((v) => type("video-speech", String(v)));
+    expect([q("video-speech-value")!.textContent, sent.length]).toEqual(["+3 dB", 0]);
+    act(() => { q("video-speech")!.dispatchEvent(new Event("pointerup", { bubbles: true })); });
+    expect(sent).toEqual([{ type: "video_set", key: "centerDb", value: 3 }]);
+    state({ aid: 1, tracks, settings: { centerDb: 3, lfeDb: 0 } });
+    expect(q("video-lfe-value")!.textContent).toBe("0 dB");
+    type("video-lfe", "-13");
+    act(() => { q("video-lfe")!.dispatchEvent(new Event("pointerup", { bubbles: true })); });
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "lfeDb", value: -100 });
+  });
+
   it("idővonal: fejezetjelek, rámutatásra kis kép az időponttal; egy helyet egyszer kér", () => {
     film();
     media({});
@@ -504,7 +669,7 @@ describe("videó a Most szól nézetben", () => {
     window.aetherPickVideoFile = async () => PATH;
     state({ status: "idle", token: 0 });
     sent = [];
-    await act(async () => q("btn-video-open")!.click());
+    await menu("video-open-file");
     expect(sent).toContainEqual({ type: "queue_play", source: "files", paths: [PATH] });
     ingest({ type: "queue_result", ok: false, error: "not_video" });
     expect(q("video-open-error")!.textContent).toContain("nem videó");

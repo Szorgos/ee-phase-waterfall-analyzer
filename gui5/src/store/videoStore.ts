@@ -9,7 +9,7 @@
 import { create } from "zustand";
 import { useAppStore } from "@/store/appStore";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
-import type { ClientMessage, ServerMessage, VideoStateMessage, VideoTrack } from "@/ws/protocol";
+import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
 /** Ami csak ebben az ablakban tudható: a natív rész méri, a motor állapotában nincs benne. */
@@ -45,6 +45,22 @@ export function previewKey(t: number, duration: number): string {
   return (Math.floor(t / step) * step).toFixed(1);
 }
 const askedPosters = new Set<string>();
+
+/** A megjegyzett válasz arra, hol menjen a film. A kijelzőt a neve és a mérete azonosítja, mert a sorszáma változhat. */
+export const STORAGE_VIDEO_SCREEN = "aqulify_video_screen";
+type SavedScreen = "window" | { name: string; width: number; height: number };
+function savedScreen(): SavedScreen | null {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(STORAGE_VIDEO_SCREEN) ?? "null");
+    if (v === "window") return v;
+    const o = v as { name?: unknown; width?: unknown; height?: unknown } | null;
+    return o && typeof o.name === "string" && typeof o.width === "number" && typeof o.height === "number" ? { name: o.name, width: o.width, height: o.height } : null;
+  } catch {
+    return null;
+  }
+}
+/** Ebben a menetben (a sor leállásáig) már eldőlt, hol megy a film: a sor következő filmjénél nem kérdezünk újra. */
+let screenDecided = false;
 export type VideoToast = "pictures" | "home" | "snapshotFailed" | "subFileFailed";
 
 const NO_LIVE: VideoLive = { avsyncMs: null, dropped: 0, frame: 0, wait: "" };
@@ -75,6 +91,14 @@ export interface VideoState {
   recent: KnownVideo[];
   /** Videófájlt húznak az ablak fölött */
   dragVideo: boolean;
+  screens: VideoScreen[];
+  /** Hol megy most a kép: "" = az ablakban; live: van-e közben élő kis kép az ablakban */
+  screen: { id: string; name: string; live: boolean };
+  askScreen: { token: number; change: boolean } | null;
+  /** Annak a kijelzőnek a neve, amelyik film közben eltűnt ("" = nincs); névtelennél "#" és a sorszáma */
+  lostScreen: string;
+  /** A feliratsorok a hely körül („Igazítás hallás után”); null: még készül */
+  lines: { from: number; to: number; list: Array<{ t: number; text: string }> } | null;
 
   ingestServerMessage: (msg: ServerMessage) => void;
   /** Kapcsolat a motorral: bejelentkezés gazdaként; megszakadáskor a motor állapota ismeretlen */
@@ -91,6 +115,12 @@ export interface VideoState {
   askPoster: (id: string) => void;
   copySnapshot: () => void;
   dropFiles: () => void;
+  openUrl: (url: string) => void;
+  answerScreen: (id: string, remember: boolean) => void;
+  changeScreen: () => void;
+  /** A kijelzők újraolvasása (melyiken van most az ablak) */
+  refreshScreens: () => void;
+  askLines: () => void;
 }
 
 /** Az ablak tényleges teljes képernyős állapota (a natív rész jelzi). */
@@ -98,13 +128,13 @@ let windowFullscreen = false;
 let lastView = "";
 
 function reportView(): void {
-  const { hereToken, fullscreen } = useVideoStore.getState();
+  const { hereToken, fullscreen, screen } = useVideoStore.getState();
   if (!hereToken) return;
   const on = fullscreen && windowFullscreen;
-  const key = `${hereToken}|${on}`;
+  const key = `${hereToken}|${on}|${screen.id}`;
   if (key === lastView) return;
   lastView = key;
-  sendEngineMessage({ type: "video_event", token: hereToken, event: "view", fullscreen: on, screen: "" });
+  sendEngineMessage({ type: "video_event", token: hereToken, event: "view", fullscreen: on, screen: screen.id });
 }
 
 export const useVideoStore = create<VideoState>((set, get) => ({
@@ -121,6 +151,11 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   posters: {},
   recent: [],
   dragVideo: false,
+  screens: [],
+  screen: { id: "", name: "", live: false },
+  askScreen: null,
+  lostScreen: "",
+  lines: null,
 
   ingestServerMessage: (msg) => {
     switch (msg.type) {
@@ -129,6 +164,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         // a félbehagyott filmek listája indulás és leállás után változik
         if (get().engine?.token !== st.token || (get().engine?.status === "idle") !== (st.status === "idle")) sendEngineMessage({ type: "video_list" });
         set({ engine: st, ...(st.status !== "idle" ? { openError: "" } : {}) });
+        if (st.status === "idle") screenDecided = false;
+        if (get().askScreen && (st.status === "idle" || st.status === "error")) set({ askScreen: null });
         if (st.status === "idle" && get().fullscreen) get().setFullscreen(false);
         return;
       }
@@ -143,7 +180,17 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         avSamples = [];
         set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0 }, toast: null, previews: {} });
         lastView = "";
-        void nativeVideoCall({ op: "open", ...(msg as unknown as Record<string, unknown>) });
+        const req = msg as unknown as Record<string, unknown>;
+        const { screens } = get();
+        const saved = savedScreen();
+        const target = saved && saved !== "window" ? screens.find((s) => s.name === saved.name && s.width === saved.width && s.height === saved.height) : undefined;
+        const ask = screens.length > 1 && !req.screen && !screenDecided && saved !== "window" && !target;
+        set({ askScreen: ask ? { token: m.token, change: false } : null, lostScreen: "", lines: null });
+        void nativeVideoCall({ op: "open", ...req, ...(ask ? { paused: true } : {}) });
+        if (!ask && target && !req.screen && !screenDecided) {
+          screenDecided = true;
+          get().set("screen", target.id);
+        }
         // A kép a Most szól nézetben van
         useAppStore.getState().setActiveView("cover");
         return;
@@ -154,12 +201,14 @@ export const useVideoStore = create<VideoState>((set, get) => ({
           if (m.token === get().hereToken) get().setFullscreen(m.value === true);
           return;
         }
+        // a kérdés közben máshonnan (telefon, lejátszógomb) indították: a film az ablakban megy tovább
+        if (m.action === "play" && get().askScreen?.change === false) { screenDecided = true; set({ askScreen: null }); }
         void nativeVideoCall({ op: "cmd", ...(msg as unknown as Record<string, unknown>) });
         return;
       }
       case "queue_result": {
         const m = msg as { ok?: boolean; error?: string };
-        if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video"].includes(m.error ?? "")) {
+        if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url"].includes(m.error ?? "")) {
           set({ openError: m.error ?? "" });
         }
         return;
@@ -171,13 +220,14 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "init" }).then((info) => {
       if (!info) return;   // böngésző vagy videó nélküli ablak
       const { hereToken } = get();
+      set({ screens: info.screens });
       sendEngineMessage({ type: "video_host", ...info, ...(hereToken ? { token: hereToken } : {}) });
     });
   },
   onDisconnected: () => set({ engine: null }),
 
   setFullscreen: (on) => {
-    if (on === get().fullscreen || (on && !get().hereToken)) return;
+    if (on === get().fullscreen || (on && (!get().hereToken || get().screen.id))) return;   // másik kijelzőn már az egészet kitölti
     set({ fullscreen: on });
     if (!on) setWindowFullscreen(false);
     reportView();
@@ -206,6 +256,36 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   dropFiles: () => {
     set({ dragVideo: false });
     void nativeVideoCall({ op: "drop" });
+  },
+  openUrl: (url) => {
+    set({ openError: "" });
+    sendEngineMessage({ type: "queue_play", source: "url", url });
+  },
+  answerScreen: (id, remember) => {
+    const { askScreen, screens, engine } = get();
+    if (!askScreen) return;
+    set({ askScreen: null });
+    screenDecided = true;
+    if (remember) {
+      const s = screens.find((x) => x.id === id);
+      try {
+        localStorage.setItem(STORAGE_VIDEO_SCREEN, JSON.stringify(s ? { name: s.name, width: s.width, height: s.height } : "window"));
+      } catch {
+        // privát mód: csak erre a menetre szól
+      }
+    }
+    if (id !== get().screen.id) get().set("screen", id);
+    // a kérdés alatt a film állt; ha közben szándékosan szüneteltették, úgy is marad
+    if (!askScreen.change && engine?.status !== "paused") void nativeVideoCall({ op: "cmd", token: askScreen.token, action: "play" });
+  },
+  changeScreen: () => {
+    const token = get().hereToken;
+    if (token) set({ askScreen: { token, change: true } });
+  },
+  refreshScreens: () => void nativeVideoCall({ op: "init" }).then((info) => { if (info?.screens.length) set({ screens: info.screens }); }),
+  askLines: () => {
+    set({ lines: null });
+    void nativeVideoCall({ op: "lines" });
   },
 }));
 
@@ -249,6 +329,30 @@ export function bindNativeVideo(): () => void {
       case "copied":
         useVideoStore.setState((s) => ({ shot: { ...s.shot, copied: ev.ok === true } }));
         return;
+      case "lines":
+        if (ev.token === useVideoStore.getState().hereToken) {
+          const list = (Array.isArray(ev.lines) ? ev.lines : []) as Array<{ t: number; text: string }>;
+          useVideoStore.setState({ lines: { from: num(ev.from), to: num(ev.to), list } });
+        }
+        return;
+      case "screen":
+        useVideoStore.setState({ screen: { id: str(ev.id), name: str(ev.name), live: ev.live === true } });
+        reportView();
+        return;
+      case "screens":
+        useVideoStore.getState().onConnected();   // a motor is az új kijelzőlistát lássa
+        return;
+      case "screen_lost":
+        useVideoStore.setState({ lostScreen: str(ev.name) || `#${num(ev.number)}` });
+        useVideoStore.getState().set("screen", "");
+        sendEngineMessage({ type: "media", action: "pause" });
+        return;
+      case "key": {   // a másik kijelző ablakában nyomták meg
+        if (ev.key === "Escape") { useVideoStore.getState().set("screen", ""); return; }
+        const key = str(ev.key);
+        window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === " " ? "Space" : "", bubbles: true, cancelable: true }));
+        return;
+      }
       case "drag":
         useVideoStore.setState({ dragVideo: ev.video === true });
         return;

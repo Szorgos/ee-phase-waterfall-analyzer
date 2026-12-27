@@ -1778,6 +1778,11 @@ export interface VideoScreen {
   height: number;
   primary: boolean;
   hdr?: boolean;
+  /** A kijelző helye az asztalon (csak a natív ablaktól) */
+  x?: number;
+  y?: number;
+  /** Ezen van az Aqulify ablaka */
+  here?: boolean;
 }
 
 /** A sorból szóló videó állapota; útvonal nincs benne. A hely a `status.media` mezőben halad. */
@@ -2343,7 +2348,7 @@ export type ClientMessage =
   | { type: "library_folder"; id: string }
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
-  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos"; id?: string; ids?: string[]; start?: string; paths?: string[] }
+  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
   | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }

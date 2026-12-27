@@ -18,7 +18,7 @@ struct Handle;
 struct RenderContext;
 
 enum Format { kString = 1, kFlag = 3, kDouble = 5 };
-enum EventId { kNone = 0, kShutdown = 1, kCommandReply = 5, kEndFile = 7, kFileLoaded = 8, kPlaybackRestart = 21, kPropertyChange = 22 };
+enum EventId { kNone = 0, kShutdown = 1, kGetPropertyReply = 3, kCommandReply = 5, kEndFile = 7, kFileLoaded = 8, kPlaybackRestart = 21, kPropertyChange = 22 };
 enum EndReason { kEof = 0, kStop = 2, kQuit = 3, kError = 4 };
 enum Error { kLoadingFailed = -13, kNothingToPlay = -16, kUnknownFormat = -17 };
 enum RenderParamType { kInvalid = 0, kApiType = 1, kGlInit = 2, kGlFbo = 3, kFlipY = 4, kX11Display = 8, kWlDisplay = 9,
@@ -44,6 +44,7 @@ struct Api {
     int (*command_async)(Handle*, uint64_t, const char**) = nullptr;
     int (*set_property_string)(Handle*, const char*, const char*) = nullptr;
     char* (*get_property_string)(Handle*, const char*) = nullptr;
+    int (*get_property_async)(Handle*, uint64_t, const char*, int) = nullptr;
     int (*observe_property)(Handle*, uint64_t, const char*, int) = nullptr;
     Event* (*wait_event)(Handle*, double) = nullptr;
     void (*set_wakeup_callback)(Handle*, void (*)(void*), void*) = nullptr;
@@ -76,6 +77,7 @@ struct Api {
         get(command_async, "mpv_command_async");
         get(set_property_string, "mpv_set_property_string");
         get(get_property_string, "mpv_get_property_string");
+        get(get_property_async, "mpv_get_property_async");
         get(observe_property, "mpv_observe_property");
         get(wait_event, "mpv_wait_event");
         get(set_wakeup_callback, "mpv_set_wakeup_callback");

@@ -12,7 +12,8 @@ import {
   CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
-import { nativeVideoCall } from "@/ws/nativeBridge";
+import { ScreenCard } from "@/views/nowplaying/VideoScreen";
+import { nativeVideoCall, setKeepDisplayAwake } from "@/ws/nativeBridge";
 import type { VideoStateMessage } from "@/ws/protocol";
 import "@/styles/views/video.css";
 
@@ -144,6 +145,10 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
       return t("video.err.notMedia");
     case "no_decoder":
       return t("video.err.noDecoder", { codec: codecName(codec) || "?" });
+    case "network":
+      return t("video.err.network");
+    case "bad_url":
+      return t("video.urlBad");
     case "no_player":
       return t("video.err.noPlayer");
     case "no_host":
@@ -225,7 +230,9 @@ export function VideoStage() {
   }, [wake, playing]);
 
   const ready = here && ["playing", "paused", "ended"].includes(engine.status);
-  const controls = ready && (!playing || !idle || panel !== null);
+  const outside = useVideoStore((s) => s.screen.id !== "");   // a kép másik kijelzőn megy
+  const live = useVideoStore((s) => s.screen.live);
+  const controls = ready && (outside || !playing || !idle || panel !== null);
   const paused = engine.status === "paused";
   const closeFullscreen = useCallback(() => setFullscreen(false), [setFullscreen]);
 
@@ -250,6 +257,13 @@ export function VideoStage() {
     return () => document.documentElement.removeAttribute("data-video-view");
   }, []);
 
+  // másik kijelzőn a film nem az ablak teljes képernyője, de az a kijelző sem sötétülhet el
+  useEffect(() => {
+    if (!ready || !outside) return;
+    setKeepDisplayAwake(playing);
+    return () => setKeepDisplayAwake(false);
+  }, [ready, outside, playing]);
+
   const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
 
   return (
@@ -262,11 +276,21 @@ export function VideoStage() {
         onPointerLeave={() => panel === null && setIdle(true)}
         onFocusCapture={wake}
         onDoubleClick={(e) => {
-          if (ready && !(e.target as HTMLElement).closest(NOT_PICTURE)) setFullscreen(true);
+          if (ready && !outside && !(e.target as HTMLElement).closest(NOT_PICTURE)) setFullscreen(true);
         }}
         data-testid="video-card"
       >
-        {ready && !fullscreen ? (
+        {ready && outside ? (
+          <div className="aq-vid-outside">
+            <ScreenCard>{live && <VideoSurface radius={12} />}</ScreenCard>
+            {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
+            <CornerCards t={t} />
+            <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
+            <div className="aq-vid-controls" data-testid="video-controls">
+              <VideoButtons t={t} panel={panel} setPanel={setPanel} />
+            </div>
+          </div>
+        ) : ready && !fullscreen ? (
           <VideoSurface radius={RADIUS}>
             <Subtitle raise={controls ? (paused ? 2 : 1) : 0} full={false} beside={panel !== null} />
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}

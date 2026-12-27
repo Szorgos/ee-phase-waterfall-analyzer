@@ -48,6 +48,8 @@ public:
     explicit VideoStore(Save save = nullptr) : save_(std::move(save)) {}
 
     /** Videófájl-e a kiterjesztése alapján. */
+    /** Hálózati cím felvétele (isVideoUrl); nem mentődik, és a címét csak a lejátszó kapja meg. Hiba: "bad_url". */
+    bool addUrl(const std::string& url, QueueItem& item, std::string* error);
     static bool isVideoPath(const std::string& path);
     static bool isVideoId(const std::string& id) { return id.rfind("v_", 0) == 0; }
 
@@ -76,6 +78,7 @@ private:
     struct Entry {
         std::string id, path, title;
         double duration = 0.0, position = 0.0;
+        bool url = false;   // hálózati cím: csak a memóriában él, mert jelszó vagy kulcs is lehet benne
     };
     std::string docLocked() const;
     void saveLocked() { if (save_) save_(docLocked()); }

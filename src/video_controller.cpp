@@ -13,6 +13,7 @@
 namespace ee_analyzer::player {
 
 namespace {
+constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna nincs a lekeverésben (alapállás)
 constexpr size_t kMaxTracks = 64, kMaxChapters = 500, kMaxText = 200, kMaxScreens = 16, kMaxHosts = 8, kMaxDecoders = 128;
 
 std::string q(const std::string& v) { return "\"" + media::jsonEscape(v) + "\""; }
@@ -107,6 +108,43 @@ bool VideoStore::add(const std::string& path, QueueItem& item, std::string* erro
     return true;
 }
 
+/** A cím utolsó része lekérdezés nélkül (jelszó, kulcs nem látszik); ha nincs, a kiszolgáló neve. */
+static std::string urlTitle(const std::string& url) {
+    std::string s = url.substr(url.find("://") + 3);
+    s = s.substr(0, s.find_first_of("?#"));
+    const size_t slash = s.find('/');
+    std::string host = s.substr(0, slash), raw = slash == std::string::npos ? "" : s.substr(s.find_last_of('/') + 1), out;
+    if (const size_t at = host.find_last_of('@'); at != std::string::npos) host = host.substr(at + 1);
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; };
+        if (raw[i] == '%' && i + 2 < raw.size() && hex(raw[i + 1]) >= 0 && hex(raw[i + 2]) >= 0) { out += static_cast<char>(hex(raw[i + 1]) * 16 + hex(raw[i + 2])); i += 2; }
+        else out += raw[i];
+    }
+    if (const size_t dot = out.find_last_of('.'); dot != std::string::npos && dot > 0) out.resize(dot);
+    const bool bad = out.empty() || out.size() > kMaxText || !validUtf8(out) || std::any_of(out.begin(), out.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+    return bad ? host : out;
+}
+
+bool VideoStore::addUrl(const std::string& url, QueueItem& item, std::string* error) {
+    if (!isVideoUrl(url)) { if (error) *error = "bad_url"; return false; }
+    Entry e;
+    e.id = "v_" + media::hashId(url);
+    e.path = url;
+    e.title = urlTitle(url);
+    e.url = true;
+    std::lock_guard<std::mutex> lk(m_);
+    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; }
+    std::erase_if(items_, [&](const Entry& x) { return x.id == e.id; });
+    items_.insert(items_.begin(), e);
+    if (items_.size() > kMaxItems) items_.resize(kMaxItems);
+    item = QueueItem{};
+    item.id = e.id;
+    item.title = e.title;
+    item.duration = e.duration;
+    item.kind = QueueItem::Kind::Video;
+    return true;
+}
+
 bool VideoStore::resolve(const std::string& id, std::string& path) const {
     std::lock_guard<std::mutex> lk(m_);
     for (const auto& e : items_)
@@ -137,7 +175,7 @@ std::string VideoStore::listJson() const {
     std::string s = "{\"type\":\"video_list\",\"items\":[";
     for (size_t i = 0; i < v.size(); ++i) {
         std::error_code ec;
-        const bool there = std::filesystem::is_regular_file(u8Path(v[i].path), ec);   // a zár nélkül
+        const bool there = v[i].url || std::filesystem::is_regular_file(u8Path(v[i].path), ec);   // a zár nélkül
         s += (i ? ",{" : "{") + std::string("\"id\":") + q(v[i].id) + ",\"title\":" + q(v[i].title) + ",\"duration\":" + num(v[i].duration) +
              ",\"position\":" + num(v[i].position) + ",\"available\":" + (there ? "true" : "false") + "}";
     }
@@ -175,9 +213,11 @@ bool VideoStore::resume() const { std::lock_guard<std::mutex> lk(m_); return res
 
 std::string VideoStore::docLocked() const {
     std::string s = std::string("{\"version\":1,\"resume\":") + (resume_ ? "true" : "false") + ",\"items\":[";
-    for (size_t i = 0; i < items_.size(); ++i) {
-        const Entry& e = items_[i];
-        s += (i ? ",{" : "{") + std::string("\"path\":") + q(e.path) + ",\"duration\":" + num(e.duration) + ",\"position\":" + num(e.position) + "}";
+    bool first = true;
+    for (const Entry& e : items_) {
+        if (e.url) continue;
+        s += (first ? "{" : ",{") + std::string("\"path\":") + q(e.path) + ",\"duration\":" + num(e.duration) + ",\"position\":" + num(e.position) + "}";
+        first = false;
     }
     return s + "]}";
 }
@@ -649,7 +689,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         ackLocked();
         o.silenced = true;
     } else if (ev == "error") {
-        static const char* const kCodes[] = { "not_found", "not_media", "no_decoder", "no_player", "failed" };
+        static const char* const kCodes[] = { "not_found", "not_media", "no_decoder", "no_player", "network", "failed" };
         const std::string code = text(msg.get("code"), 32);
         const bool known = std::any_of(std::begin(kCodes), std::end(kCodes), [&](const char* k) { return code == k; });
         failLocked(o, known ? code : "failed", text(msg.get("codec"), 32));
@@ -682,6 +722,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
             static const Range kRanges[] = {
                 { "aid", -1, 999, true }, { "sid", -1, 999, true }, { "speed", 0.25, 4, false }, { "audioDelayMs", -10000, 10000, true },
                 { "subDelayMs", -600000, 600000, true }, { "subPos", 0, 150, false }, { "subScale", 0.2, 5, false },
+                { "centerDb", -6, 9, false }, { "lfeDb", kLfeOff, 6, false },   // csak 5.1-nél hat; a lekeverés a gazdáé
             };
             std::string val;
             bool keep = true;

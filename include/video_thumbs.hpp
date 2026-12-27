@@ -42,6 +42,8 @@ public:
     void film(uint64_t token, const std::string& path);
     void preview(double t);
     void poster(const std::string& id);
+    /** A film feliratsorai a hely körül ({"event":"lines","token","from","to","lines":[{"t","text"}]}); ext: külső feliratfájl. */
+    void lines(double at, int sid, const std::string& ext);
     /** Mentett pillanatkép kicsiben. */
     void shot(const std::string& file);
     /** A legrégebben használt képek törlése a korlátig; a tesztek közvetlenül is hívják. */
@@ -50,6 +52,7 @@ public:
 private:
     struct Alive;
     void run();
+    std::string readLines(const std::string& path, double from, double to, int sid, const std::string& ext, bool video);
     bool open(const std::string& path);
     void close();
     bool waitFor(int event, double seconds);
@@ -62,8 +65,10 @@ private:
     std::shared_ptr<Alive> alive_;
     std::mutex m_;
     std::condition_variable cv_;
-    bool quit_ = false, wantPreview_ = false;
-    double previewAt_ = 0;
+    bool quit_ = false, wantPreview_ = false, wantLines_ = false;
+    double previewAt_ = 0, linesAt_ = 0;
+    int linesSid_ = 0;
+    std::string linesExt_;
     uint64_t token_ = 0;
     std::string film_;
     std::deque<std::string> posters_, shots_;

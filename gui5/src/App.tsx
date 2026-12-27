@@ -19,6 +19,7 @@ import { buildSettingsViewSlots } from "@/views/SettingsView";
 import { buildSoundViewSlots } from "@/views/SoundView";
 import { buildToolsViewSlots } from "@/views/ToolsView";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
+import { ScreenChooser } from "@/views/nowplaying/VideoScreen";
 import { startEngineSession } from "@/ws/session";
 
 function getSlotsForView(view: WorkspaceId, toolsPage: ToolsPage) {
@@ -117,6 +118,7 @@ export function App() {
       overlays={
         <>
           <VideoDrop />
+          <ScreenChooser />
           <ToastHost />
           <GlobalDialogs />
           <DiagFpsBadge />

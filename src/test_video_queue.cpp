@@ -18,6 +18,7 @@
 #include "live_source.hpp"
 #include "play_queue.hpp"
 #include "video_controller.hpp"
+#include "video_types.hpp"
 
 using namespace ee_analyzer;
 using player::FilePlayer;
@@ -491,6 +492,31 @@ static void testStore() {
           "videós sor mentése és visszatöltése");
 }
 
+/** Hálózati cím: csak http(s); a tárolóba (lemezre) és a listába nem kerül, a cím kulcsa a címben sem látszik. */
+static void testUrl() {
+    std::printf("[8b] Hálózati cím\n");
+    for (const char* bad : { "", "http://", "https:///x", "file:///etc/passwd", "/etc/passwd", "ftp://a/b.mkv", "http:/a", "concat:/etc/passwd", "http://a b/c",
+                             "http://a/\nfile:///etc/passwd", "HTTPS:// x", "smb://a/b", "http://?x", "javascript:alert(1)", "httpx://a/b" })
+        CHECK(!player::isVideoUrl(bad), "elutasítva: %s", bad);
+    CHECK(player::isVideoUrl("http://a/b.mkv") && player::isVideoUrl("HTTPS://pelda.hu:8443/x?y=1#z"), "http és https cím megy");
+    std::string saved;
+    VideoStore st([&](const std::string& d) { saved = d; });
+    QueueItem it;
+    std::string e;
+    CHECK(!st.addUrl("file:///etc/passwd", it, &e) && e == "bad_url", "helyi fájl címként sem (%s)", e.c_str());
+    CHECK(st.addUrl("https://nev:jelszo@pelda.hu/filmek/Hajnali%20vonat.mkv?kulcs=TITOK", it, &e) && it.title == "Hajnali vonat" && it.kind == QueueItem::Kind::Video,
+          "a film címe a fájlnév: %s", it.title.c_str());
+    QueueItem it2;
+    st.addUrl("https://nev:jelszo@pelda.hu/", it2, &e);
+    CHECK(it2.title == "pelda.hu", "fájlnév nélkül a kiszolgáló neve: %s", it2.title.c_str());
+    std::string path;
+    CHECK(st.resolve(it.id, path) && path.find("TITOK") != std::string::npos, "a lejátszó a teljes címet kapja");
+    CHECK(st.listJson().find("TITOK") == std::string::npos && st.listJson().find("jelszo") == std::string::npos, "a listában nincs benne a cím");
+    st.remember(it.id, 100, 1000);
+    CHECK(st.resumeAt(it.id) == 100, "a hely a program futása alatt megmarad");
+    CHECK(st.doc().find("pelda") == std::string::npos && saved.find("pelda") == std::string::npos, "a lemezre nem kerül");
+}
+
 static void testLiveCap() {
     std::printf("[10] A lánc rövidítése a saját videónkra nem vonatkozik\n");
     using namespace livesrc;
@@ -519,6 +545,7 @@ int main() {
     testPause();
     testStress();
     testStore();
+    testUrl();
     testLiveCap();
     std::error_code ec;
     fs::remove_all(g_dir, ec);

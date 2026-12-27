@@ -20,4 +20,19 @@ inline bool isVideoFile(const std::string& path) {
     return false;
 }
 
+/**
+ * Megnyitható hálózati cím: csak http és https, szóköz és vezérlőjel nélkül, kiszolgálónévvel. Minden más (helyi fájl, más
+ * protokoll, eszköz) kiesik; ugyanezt ellenőrzi a motor és a lejátszó is.
+ */
+inline bool isVideoUrl(const std::string& s) {
+    size_t skip = 0;
+    std::string low;
+    for (char c : s.substr(0, 8)) low += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    if (low.rfind("http://", 0) == 0) skip = 7;
+    else if (low == "https://") skip = 8;
+    if (skip == 0 || s.size() <= skip || s.size() > 2048 || s[skip] == '/' || s[skip] == ':' || s[skip] == '?' || s[skip] == '#') return false;
+    for (char c : s) if (static_cast<unsigned char>(c) <= 0x20 || static_cast<unsigned char>(c) >= 0x7F || c == '"' || c == '\\' || c == '<' || c == '>') return false;
+    return true;
+}
+
 } // namespace ee_analyzer::player

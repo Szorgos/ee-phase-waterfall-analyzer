@@ -176,7 +176,8 @@ inline std::vector<player::QueueItem> listItems(const player::Playlist& p, Music
  * Az üzenet forrásának tételei: a zenetárból (album, folder, tracks), egy listából (playlist) vagy a mostani sorból
  * (queue). start: a "start" azonosítójú tétel indexe (különben 0).
  * Videó (videos nem null): "files" + "paths" a helyben megnyitott fájlok (útvonal a hálózatról nem jöhet), "videos" + "ids"
- * a már ismertek, bárhonnan. error: az első hiba ("remote", "file", "not_video", "unknown", "no_video", "full").
+ * a már ismertek, bárhonnan; "url" + "url" egy http(s) cím, helyből. error: az első hiba ("remote", "file", "not_video",
+ * "unknown", "no_video", "full", "bad_url").
  */
 inline std::vector<player::QueueItem> messageItems(const json::Value& msg, MusicLibrary& lib, player::PlayQueue& queue,
                                                    player::PlaylistStore& lists, const player::PlayStats& stats,
@@ -203,6 +204,11 @@ inline std::vector<player::QueueItem> messageItems(const json::Value& msg, Music
                 else if (first.empty()) first = e;
             }
         if (error) *error = first;
+    } else if (source == "url") {
+        player::QueueItem it;
+        std::string e = !videos ? "no_video" : remote ? "remote" : "";   // hálózati címet is csak ennek a gépnek az ablaka adhat
+        if (e.empty() && videos->addUrl(str("url"), it, &e)) items.push_back(std::move(it));
+        if (error) *error = e;
     } else if (source == "phone_track") {
         player::QueueItem it;
         it.id = str("track_id").empty() ? str("id") : str("track_id");

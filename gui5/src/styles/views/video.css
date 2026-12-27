@@ -706,6 +706,198 @@ html[data-video-view] .e2-playerbar {
   border-radius: 6px;
 }
 
+/* „Igazítás hallás után”: magasabb lap, benne görgethető sorok */
+.aq-vid-panel[data-panel="align"] {
+  height: calc(100% - 82px);
+  overflow: hidden;
+}
+.aq-vid-fs .aq-vid-panel[data-panel="align"] {
+  height: min(560px, calc(100% - 164px));
+}
+.aq-vid-lines {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.aq-vid-lines .aq-vid-row {
+  align-items: flex-start;
+  border-color: rgb(255 255 255 / 0.1);
+  white-space: pre-line;
+}
+.aq-vid-row[aria-current="true"] {
+  border-color: #d89a2b;
+  background-color: #33260f;
+  color: #ffc44d;
+}
+.aq-vid-align-btn:not(:disabled) {
+  color: #ffc44d;
+}
+.aq-vid-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.aq-vid-mix > span {
+  display: flex;
+  justify-content: space-between;
+}
+.aq-vid-mix output {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.aq-input.aq-vid-url {
+  margin-top: 14px;
+}
+
+/* Képernyőválasztó */
+.aq-dialog-popup.aq-vid-chooser {
+  width: min(620px, calc(100vw - 32px));
+  max-width: none;
+}
+.aq-vid-chooser-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.aq-vid-monitors {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: 14px;
+  background-color: var(--surface-2);
+}
+.aq-vid-monitors label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 240px;
+  padding: 8px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.aq-vid-monitor {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin-bottom: 5px;
+  overflow: hidden;
+  border: 1px solid var(--card-edge);
+  border-radius: 8px;
+  background-color: #0d0c0b;
+  color: #b9b0a5;
+}
+.aq-vid-monitor img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.aq-vid-chooser small {
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.aq-vid-inwindow,
+.aq-vid-remember {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.aq-vid-inwindow {
+  padding: 10px 14px;
+  border: 2px solid var(--card-edge);
+  border-radius: 14px;
+}
+.aq-vid-inwindow > span,
+.aq-vid-remember > span {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+}
+.aq-vid-monitors label:hover,
+.aq-vid-inwindow:hover {
+  background-color: var(--card-bg);
+}
+.aq-vid-monitors label[data-on="true"],
+.aq-vid-inwindow[data-on="true"] {
+  border-color: var(--accent);
+}
+.aq-vid-monitors label:focus-within,
+.aq-vid-inwindow:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* A film másik kijelzőn megy: az ablakban ez a kártya van a kép helyén */
+.aq-vid-outside {
+  position: absolute;
+  inset: 0;
+  --vid-panel-w: min(300px, calc(100% - 24px));
+  border-radius: inherit;
+}
+.aq-vid-elsewhere {
+  position: absolute;
+  inset: 0 0 70px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+}
+.aq-vid-elsewhere p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.aq-vid-elsewhere p i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--ink-muted);
+}
+.aq-vid-elsewhere p i[data-on="true"] {
+  background-color: var(--ok);
+}
+.aq-vid-elsewhere small {
+  color: var(--ink-muted);
+}
+.aq-vid-elsewhere > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.aq-vid-mini {
+  position: relative;
+  flex: 0 1 44%;
+  min-height: 0;
+  max-width: 60%;
+}
+
 /* Teljes képernyő: a közös keret átlátszó, a kép mögötte van */
 .aq-analog-fs.aq-vid-fs {
   --an-fs-bar-bg: #171411;

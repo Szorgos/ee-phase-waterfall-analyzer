@@ -79,11 +79,15 @@ std::string Thumbs::learn(const std::string& path) {
 }
 void Thumbs::film(uint64_t token, const std::string& path) {
     if (token) learn(path);
-    { std::lock_guard<std::mutex> l(m_); token_ = token; film_ = path; wantPreview_ = false; }
+    { std::lock_guard<std::mutex> l(m_); token_ = token; film_ = path; wantPreview_ = wantLines_ = false; }
     cv_.notify_all();
 }
 void Thumbs::preview(double t) {
     { std::lock_guard<std::mutex> l(m_); wantPreview_ = token_ != 0; previewAt_ = std::max(0.0, t); }
+    cv_.notify_all();
+}
+void Thumbs::lines(double at, int sid, const std::string& ext) {
+    { std::lock_guard<std::mutex> l(m_); wantLines_ = token_ != 0; linesAt_ = at; linesSid_ = sid; linesExt_ = ext; }
     cv_.notify_all();
 }
 void Thumbs::poster(const std::string& id) {
@@ -116,7 +120,7 @@ void Thumbs::run() {
     const std::string dir = cacheDir();
     std::unique_lock<std::mutex> l(m_);
     for (;;) {
-        const auto work = [this] { return quit_ || wantPreview_ || !posters_.empty() || !shots_.empty(); };
+        const auto work = [this] { return quit_ || wantPreview_ || wantLines_ || !posters_.empty() || !shots_.empty(); };
         if (mpv_) {
             if (!cv_.wait_for(l, std::chrono::seconds(kSpareSeconds), work)) { l.unlock(); close(); l.lock(); continue; }
         } else {
@@ -139,6 +143,17 @@ void Thumbs::run() {
             l.unlock();
             const std::string img = open(path) ? grab(t) : "";
             post("{\"event\":\"preview\",\"token\":" + std::to_string(tok) + ",\"t\":" + num(t) + ",\"src\":\"" + dataUrl(img) + "\"}");
+            l.lock();
+        } else if (wantLines_) {
+            wantLines_ = false;
+            const double from = std::max(0.0, linesAt_ - 45), to = linesAt_ + 75;
+            const uint64_t tok = token_;
+            const int sid = linesSid_;
+            const std::string path = film_, ext = linesExt_;
+            l.unlock();
+            std::string v = readLines(path, from, to, sid, ext, false);
+            if (v.empty()) v = readLines(path, from, to, sid, ext, true);   // hangsáv nélküli film
+            post("{\"event\":\"lines\",\"token\":" + std::to_string(tok) + ",\"from\":" + num(from) + ",\"to\":" + num(to) + ",\"lines\":[" + v + "]}");
             l.lock();
         } else {
             const std::string id = posters_.front();
@@ -168,6 +183,47 @@ void Thumbs::run() {
     }
     l.unlock();
     close();
+}
+
+/**
+ * A feliratsorok két időpont között. A libmpv kész listát nem ad, ezért egy harmadik, hang és kép nélküli példány gyorsítva
+ * végigmegy a szakaszon, és közben olvassuk, mi látszana. Két perc kb. két másodperc alatt megvan.
+ */
+std::string Thumbs::readLines(const std::string& path, double from, double to, int sid, const std::string& ext, bool video) {
+    aq_mpv::Handle* h = api_.create();
+    if (!h) return {};
+    const std::string start = num(std::max(0.0, from - 3));   // az első sorok az indulás alatt elvesznének
+    for (const auto& [k, v] : { std::pair<const char*, const char*>{ "config", "no" }, { "load-scripts", "no" }, { "ytdl", "no" }, { "terminal", "no" }, { "osd-level", "0" },
+                                { "access-references", "no" }, { "sub-auto", "no" }, { "vo", "null" }, { "ao", "null" }, { "vid", video ? "auto" : "no" },
+                                { "aid", video ? "no" : "auto" }, { "sid", "no" }, { "hwdec", "no" }, { "vd-lavc-threads", "2" }, { "vd-lavc-skipframe", "nonref" },
+                                { "audio-pitch-correction", "no" }, { "speed", "60" }, { "start", start.c_str() }, { "pause", "yes" },
+                                { "demuxer-mkv-subtitle-preroll", "yes" }, { "demuxer-max-bytes", "8MiB" } })
+        api_.set_option_string(h, k, v);
+    std::string out;
+    const auto get = [&](const char* k) { char* s = api_.get_property_string(h, k); std::string r = s ? s : ""; if (s) api_.free(s); return r; };
+    const char* load[] = { "loadfile", path.c_str(), nullptr };
+    if (api_.initialize(h) >= 0 && api_.command(h, load) >= 0) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        std::string last;
+        while (std::chrono::steady_clock::now() < end && !quitting()) {
+            const aq_mpv::Event* e = api_.wait_event(h, 0.004);
+            if (e->id == aq_mpv::kEndFile || e->id == aq_mpv::kShutdown) break;
+            if (e->id == aq_mpv::kFileLoaded) {
+                if (ext.empty()) api_.set_property_string(h, "sid", std::to_string(sid).c_str());
+                else { const char* add[] = { "sub-add", ext.c_str(), "select", nullptr }; api_.command(h, add); }
+                api_.set_property_string(h, "pause", "no");
+            }
+            const std::string t = get("sub-start"), text = get("sub-text");
+            if (!t.empty() && !text.empty() && t != last && t == get("sub-start")) {   // közben nem váltott
+                last = t;
+                const double at = g_ascii_strtod(t.c_str(), nullptr);
+                if (at >= from && at <= to) out += (out.empty() ? "{\"t\":" : ",{\"t\":") + num(at) + ",\"text\":\"" + ee_analyzer::media::jsonEscape(text.substr(0, 400)) + "\"}";
+            }
+            if (const std::string p = get("time-pos"); !p.empty() && g_ascii_strtod(p.c_str(), nullptr) > to) break;
+        }
+    }
+    api_.terminate_destroy(h);
+    return out;
 }
 
 void Thumbs::prune(const std::string& dir, size_t maxFiles, size_t maxBytes) {
