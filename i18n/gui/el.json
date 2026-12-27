@@ -4337,5 +4337,12 @@
   "video.frameN": "Καρέ {n}",
   "video.resumed": "Συνέχεια από {time}",
   "video.fromStart": "Από την αρχή",
-  "queue.itemsCount": "{n} στοιχεία"
+  "queue.itemsCount": "{n} στοιχεία",
+  "video.resumeRow": "Συνέχεια",
+  "video.leftHM": "Απομένουν {h} ώ. {m} λ.",
+  "video.leftM": "Απομένουν {m} λ.",
+  "video.jump": "Μετάβαση σε χρόνο",
+  "video.drop": "Αφήστε για αναπαραγωγή",
+  "video.preparingSound": "Προετοιμασία ήχου…",
+  "video.copied": "Η εικόνα είναι στο πρόχειρο"
 }

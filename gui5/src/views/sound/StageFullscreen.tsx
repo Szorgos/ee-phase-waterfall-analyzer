@@ -6,6 +6,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
+import { TimeField, VideoTimeline } from "@/views/nowplaying/VideoTimeline";
 import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
 
 /** Ennyi tétlenség (ms) után halványul el a vezérlősáv és az egérmutató lejátszás közben. */
@@ -427,9 +428,8 @@ export function StageFullscreen({
 
         {!media.live && (
           <div className="aq-analog-fs-seek">
-            <span className="aq-analog-fs-time" data-testid={`${barTestIdPrefix}-pos`}>
-              {formatDuration(shownPos)}
-            </span>
+            <TimeField pos={shownPos} canSeek={canSeek} className="aq-analog-fs-time" testId={`${barTestIdPrefix}-pos`} />
+            <VideoTimeline duration={media.duration}>
             <input
               type="range"
               className="aq-seek-range aq-analog-fs-range"
@@ -447,6 +447,7 @@ export function StageFullscreen({
               onKeyUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
               data-testid={`${barTestIdPrefix}-seek`}
             />
+            </VideoTimeline>
             <span className="aq-analog-fs-time" data-testid={`${barTestIdPrefix}-dur`}>
               {formatDuration(media.duration)}
             </span>

@@ -4337,5 +4337,12 @@
   "video.frameN": "Klatka {n}",
   "video.resumed": "Wznowiono od {time}",
   "video.fromStart": "Od początku",
-  "queue.itemsCount": "Elementy: {n}"
+  "queue.itemsCount": "Elementy: {n}",
+  "video.resumeRow": "Kontynuuj",
+  "video.leftHM": "Pozostało {h} godz. {m} min",
+  "video.leftM": "Pozostało {m} min",
+  "video.jump": "Przejdź do czasu",
+  "video.drop": "Upuść, aby odtworzyć",
+  "video.preparingSound": "Przygotowywanie dźwięku…",
+  "video.copied": "Obraz jest w schowku"
 }

@@ -4337,5 +4337,12 @@
   "video.frameN": "{n} コマ目",
   "video.resumed": "{time} から再開",
   "video.fromStart": "最初から",
-  "queue.itemsCount": "{n} 件"
+  "queue.itemsCount": "{n} 件",
+  "video.resumeRow": "続きから",
+  "video.leftHM": "残り {h} 時間 {m} 分",
+  "video.leftM": "残り {m} 分",
+  "video.jump": "時刻へ移動",
+  "video.drop": "ドロップして再生",
+  "video.preparingSound": "音声を準備しています…",
+  "video.copied": "画像をクリップボードにコピーしました"
 }

@@ -17,6 +17,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useVideoStore } from "@/store/videoStore";
+import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
 import { videoErrorText } from "@/views/nowplaying/VideoStage";
 import { hasNativeVideoPicker, pickNativeVideoFile } from "@/ws/nativeBridge";
 
@@ -109,6 +110,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           {videoErrorText(openError, undefined, t)}
         </p>
       )}
+
+      {!showBackToChain && <ResumeRow />}
 
       {/* Keverés / ismétlés / ürítés */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0 e2-queue-actions">
@@ -212,6 +215,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                       idx + 1
                     )}
                   </span>
+                  {item.kind === "video" && <FilmThumb id={item.id} />}
                   <div className="min-w-0 flex-1 e2-queue-meta">
                     <div className="truncate font-medium leading-tight">{item.title}</div>
                     {item.artist && (

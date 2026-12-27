@@ -1,4 +1,4 @@
-import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
+import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Loader2, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { useAppStore } from "@/store/appStore";
@@ -14,7 +14,7 @@ export type T = (key: string, vars?: Record<string, string | number>) => string;
 
 /** A megnyitott film elején ennyi ideig látszik a „Folytatás innen” kártya. */
 export const RESUME_CARD_MS = 6000;
-const TOAST_MS = 4000;
+const TOAST_MS = 6000;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const SUB_SIZES = [["s", 0.8], ["m", 1], ["l", 1.3]] as const;
 export const SUB_TOP = 8;
@@ -402,6 +402,21 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
   );
 }
 
+/** Ha a kép fél másodpercnél tovább áll: a hosszú hanglánc még telik, vagy az adat késik. Így nem tűnik lefagyásnak. */
+export function WaitPill({ t }: { t: T }) {
+  const wait = useVideoStore((s) => s.live.wait);
+  return (
+    <div className="aq-vid-wait" role="status">
+      {wait && (
+        <span className="aq-vid-note" data-testid="video-wait">
+          <Loader2 size={15} aria-hidden="true" />
+          {t(wait === "audio" ? "video.preparingSound" : "np.loading")}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Képkockánkénti léptetés: csak szünetben. */
 export function StepCard({ t }: { t: T }) {
   const lang = useAppStore((s) => s.lang);
@@ -425,6 +440,8 @@ export function CornerCards({ t }: { t: T }) {
   const token = useVideoStore((s) => s.hereToken);
   const resumedAt = useVideoStore((s) => (s.engine?.token === s.hereToken ? (s.engine?.resumedAt ?? 0) : 0));
   const toast = useVideoStore((s) => s.toast);
+  const shot = useVideoStore((s) => s.shot);
+  const copy = useVideoStore((s) => s.copySnapshot);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [resumeDone, setResumeDone] = useState(resumeSeen === token);
   useEffect(() => {
@@ -447,7 +464,15 @@ export function CornerCards({ t }: { t: T }) {
           <button type="button" className="aq-vid-chip" onClick={() => { resumeSeen = token; setResumeDone(true); seekTo(0); }} data-testid="btn-video-from-start">{t("video.fromStart")}</button>
         </div>
       )}
-      {text && <div className="aq-vid-note" data-testid="video-toast">{t(text)}</div>}
+      {text && (
+        <div className="aq-vid-note" data-testid="video-toast">
+          {shot.src && <img src={shot.src} alt="" />}
+          <span>{shot.copied ? t("video.copied") : t(text)}</span>
+          {shot.src && !shot.copied && (
+            <button type="button" className="aq-vid-chip" onClick={copy} data-testid="btn-video-copy">{t("upd.copy")}</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

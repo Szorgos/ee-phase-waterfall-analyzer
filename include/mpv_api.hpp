@@ -18,7 +18,7 @@ struct Handle;
 struct RenderContext;
 
 enum Format { kString = 1, kFlag = 3, kDouble = 5 };
-enum EventId { kNone = 0, kShutdown = 1, kEndFile = 7, kFileLoaded = 8, kPlaybackRestart = 21, kPropertyChange = 22 };
+enum EventId { kNone = 0, kShutdown = 1, kCommandReply = 5, kEndFile = 7, kFileLoaded = 8, kPlaybackRestart = 21, kPropertyChange = 22 };
 enum EndReason { kEof = 0, kStop = 2, kQuit = 3, kError = 4 };
 enum Error { kLoadingFailed = -13, kNothingToPlay = -16, kUnknownFormat = -17 };
 enum RenderParamType { kInvalid = 0, kApiType = 1, kGlInit = 2, kGlFbo = 3, kFlipY = 4, kX11Display = 8, kWlDisplay = 9,

@@ -4337,5 +4337,12 @@
   "video.frameN": "Bild {n}",
   "video.resumed": "Fortgesetzt ab {time}",
   "video.fromStart": "Von vorn",
-  "queue.itemsCount": "{n} Elemente"
+  "queue.itemsCount": "{n} Elemente",
+  "video.resumeRow": "Fortsetzen",
+  "video.leftHM": "Noch {h} Std. {m} Min.",
+  "video.leftM": "Noch {m} Min.",
+  "video.jump": "Zu Zeitpunkt springen",
+  "video.drop": "Zum Abspielen loslassen",
+  "video.preparingSound": "Ton wird vorbereitet…",
+  "video.copied": "Das Bild ist in der Zwischenablage"
 }

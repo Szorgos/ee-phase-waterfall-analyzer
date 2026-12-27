@@ -4337,5 +4337,12 @@
   "video.frameN": "Bildruta {n}",
   "video.resumed": "Återupptagen från {time}",
   "video.fromStart": "Från början",
-  "queue.itemsCount": "{n} objekt"
+  "queue.itemsCount": "{n} objekt",
+  "video.resumeRow": "Fortsätt",
+  "video.leftHM": "{h} tim {m} min kvar",
+  "video.leftM": "{m} min kvar",
+  "video.jump": "Gå till tidpunkt",
+  "video.drop": "Släpp för att spela",
+  "video.preparingSound": "Ljudet förbereds…",
+  "video.copied": "Bilden finns i urklipp"
 }

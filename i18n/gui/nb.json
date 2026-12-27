@@ -4337,5 +4337,12 @@
   "video.frameN": "Bilde {n}",
   "video.resumed": "Fortsatt fra {time}",
   "video.fromStart": "Fra begynnelsen",
-  "queue.itemsCount": "{n} elementer"
+  "queue.itemsCount": "{n} elementer",
+  "video.resumeRow": "Fortsett",
+  "video.leftHM": "{h} t {m} min igjen",
+  "video.leftM": "{m} min igjen",
+  "video.jump": "Gå til tidspunkt",
+  "video.drop": "Slipp for å spille av",
+  "video.preparingSound": "Lyden forberedes…",
+  "video.copied": "Bildet er på utklippstavlen"
 }

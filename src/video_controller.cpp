@@ -3,6 +3,7 @@
  * @brief Videó a lejátszási sorban, motoroldal (lásd video_controller.hpp).
  */
 #include "video_controller.hpp"
+#include "video_types.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,15 +76,7 @@ std::string stem(const std::string& path) {
 
 // ------------------------------------------------------------------ VideoStore
 
-bool VideoStore::isVideoPath(const std::string& path) {
-    const size_t dot = path.find_last_of('.'), slash = path.find_last_of("/\\");
-    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
-    std::string e;
-    for (char c : path.substr(dot + 1)) e += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    static const char* const kExt[] = { "mkv", "mp4", "m4v", "webm", "mov", "avi", "ts", "m2ts", "mts", "mpg", "mpeg",
-                                        "vob", "wmv", "flv", "ogv", "3gp" };
-    return std::any_of(std::begin(kExt), std::end(kExt), [&](const char* k) { return e == k; });
-}
+bool VideoStore::isVideoPath(const std::string& path) { return isVideoFile(path); }
 
 VideoStore::Entry* VideoStore::findLocked(const std::string& id) {
     auto it = std::find_if(items_.begin(), items_.end(), [&](const Entry& e) { return e.id == id; });

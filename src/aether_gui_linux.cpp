@@ -39,6 +39,7 @@
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
+#include "video_types.hpp"
 #ifdef AQ_HAVE_VIDEO_WINDOW
 #include "video_window_linux.hpp"
 #endif
@@ -418,9 +419,7 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video =
         GtkFileFilter* f = gtk_file_filter_new();
         gtk_file_filter_set_name(f, "Video");
         gtk_file_filter_add_mime_type(f, "video/*");
-        for (const char* p : { "*.mkv", "*.mp4", "*.m4v", "*.webm", "*.mov", "*.avi", "*.ts", "*.m2ts", "*.mts", "*.mpg", "*.mpeg", "*.vob",
-                               "*.wmv", "*.flv", "*.ogv", "*.3gp" })
-            gtk_file_filter_add_pattern(f, p);
+        for (const char* e : ee_analyzer::player::kVideoExtensions) gtk_file_filter_add_pattern(f, (std::string("*.") + e).c_str());
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), f);   // a párbeszédé lesz
     }
     if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {

@@ -4337,5 +4337,12 @@
   "video.frameN": "Fotograma {n}",
   "video.resumed": "Reanudado desde {time}",
   "video.fromStart": "Desde el principio",
-  "queue.itemsCount": "{n} elementos"
+  "queue.itemsCount": "{n} elementos",
+  "video.resumeRow": "Continuar",
+  "video.leftHM": "Quedan {h} h {m} min",
+  "video.leftM": "Quedan {m} min",
+  "video.jump": "Ir a un momento",
+  "video.drop": "Suelta para reproducir",
+  "video.preparingSound": "Preparando el sonido…",
+  "video.copied": "La imagen está en el portapapeles"
 }

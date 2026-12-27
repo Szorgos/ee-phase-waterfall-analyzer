@@ -4337,5 +4337,12 @@
   "video.frameN": "Кадр {n}",
   "video.resumed": "Продовження з {time}",
   "video.fromStart": "З початку",
-  "queue.itemsCount": "Елементів: {n}"
+  "queue.itemsCount": "Елементів: {n}",
+  "video.resumeRow": "Продовжити",
+  "video.leftHM": "Залишилося {h} год {m} хв",
+  "video.leftM": "Залишилося {m} хв",
+  "video.jump": "Перейти до моменту",
+  "video.drop": "Відпустіть, щоб відтворити",
+  "video.preparingSound": "Підготовка звуку…",
+  "video.copied": "Зображення в буфері обміну"
 }

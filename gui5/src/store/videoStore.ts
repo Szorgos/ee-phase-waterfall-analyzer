@@ -18,10 +18,36 @@ export interface VideoLive {
   avsyncMs: number | null;
   dropped: number;
   frame: number;
+  /** Mire vár a kép fél másodpercnél tovább: a hosszú hangláncra vagy az adatra */
+  wait: "" | "audio" | "cache";
 }
+
+/** A legutóbb megnyitott filmek (a motor `video_list` válasza), útvonal nélkül */
+export interface KnownVideo {
+  id: string;
+  title: string;
+  duration: number;
+  position: number;
+  available: boolean;
+}
+
+/** Ennyi kép marad a memóriában (egy kép 5–15 KB). */
+const MAX_IMAGES = 200;
+function remember(map: Record<string, string>, key: string, src: string): Record<string, string> {
+  const keys = Object.keys(map);
+  const next = keys.length >= MAX_IMAGES ? Object.fromEntries(Object.entries(map).slice(keys.length - MAX_IMAGES + 1)) : { ...map };
+  next[key] = src;
+  return next;
+}
+/** Az idővonal képeinek rácsa: legfeljebb 200 különböző hely egy filmben, de másodpercnél nem sűrűbben. */
+export function previewKey(t: number, duration: number): string {
+  const step = Math.max(1, duration / 200);
+  return (Math.floor(t / step) * step).toFixed(1);
+}
+const askedPosters = new Set<string>();
 export type VideoToast = "pictures" | "home" | "snapshotFailed" | "subFileFailed";
 
-const NO_LIVE: VideoLive = { avsyncMs: null, dropped: 0, frame: 0 };
+const NO_LIVE: VideoLive = { avsyncMs: null, dropped: 0, frame: 0, wait: "" };
 /** Ekkora eltérésig mondjuk azt, hogy a kép és a hang együtt van. */
 export const AV_TOGETHER_MS = 40;
 const AV_SAMPLES = 4;
@@ -42,6 +68,13 @@ export interface VideoState {
   file: { container: string; bytes: number };
   /** Rövid visszajelzés a kép sarkában; az id minden újnál nő */
   toast: { kind: VideoToast; id: number } | null;
+  /** Az utolsó pillanatkép kicsiben; copied: már a vágólapon van */
+  shot: { src: string; copied: boolean };
+  previews: Record<string, string>;
+  posters: Record<string, string>;
+  recent: KnownVideo[];
+  /** Videófájlt húznak az ablak fölött */
+  dragVideo: boolean;
 
   ingestServerMessage: (msg: ServerMessage) => void;
   /** Kapcsolat a motorral: bejelentkezés gazdaként; megszakadáskor a motor állapota ismeretlen */
@@ -52,6 +85,12 @@ export interface VideoState {
   set: (key: string, value: number | string | boolean) => void;
   openSubtitleFile: () => void;
   openFiles: (paths: string[]) => void;
+  /** Már ismert film indítása az azonosítójával (onnan, ahol abbamaradt) */
+  playKnown: (id: string) => void;
+  askPreview: (t: number, duration: number) => void;
+  askPoster: (id: string) => void;
+  copySnapshot: () => void;
+  dropFiles: () => void;
 }
 
 /** Az ablak tényleges teljes képernyős állapota (a natív rész jelzi). */
@@ -77,20 +116,32 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   live: NO_LIVE,
   file: { container: "", bytes: 0 },
   toast: null,
+  shot: { src: "", copied: false },
+  previews: {},
+  posters: {},
+  recent: [],
+  dragVideo: false,
 
   ingestServerMessage: (msg) => {
     switch (msg.type) {
       case "video_state": {
         const st = msg as VideoStateMessage;
+        // a félbehagyott filmek listája indulás és leállás után változik
+        if (get().engine?.token !== st.token || (get().engine?.status === "idle") !== (st.status === "idle")) sendEngineMessage({ type: "video_list" });
         set({ engine: st, ...(st.status !== "idle" ? { openError: "" } : {}) });
         if (st.status === "idle" && get().fullscreen) get().setFullscreen(false);
+        return;
+      }
+      case "video_list": {
+        const items = (msg as { items?: KnownVideo[] }).items;
+        set({ recent: Array.isArray(items) ? items : [] });
         return;
       }
       case "video_open": {
         const m = msg as { token?: number };
         if (typeof m.token !== "number") return;
         avSamples = [];
-        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0 }, toast: null });
+        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0 }, toast: null, previews: {} });
         lastView = "";
         void nativeVideoCall({ op: "open", ...(msg as unknown as Record<string, unknown>) });
         // A kép a Most szól nézetben van
@@ -138,7 +189,23 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   openFiles: (paths) => {
     if (paths.length === 0) return;
     set({ openError: "" });
+    void nativeVideoCall({ op: "learn", paths });   // hogy a sorban lévő, még nem játszott filmnek is legyen képe
     sendEngineMessage({ type: "queue_play", source: "files", paths });
+  },
+  playKnown: (id) => sendEngineMessage({ type: "queue_play", source: "videos", ids: [id] }),
+  askPreview: (t, duration) => {
+    const key = previewKey(t, duration);
+    if (get().previews[key] === undefined) void nativeVideoCall({ op: "preview", t: Number(key) });
+  },
+  askPoster: (id) => {
+    if (get().posters[id] || askedPosters.has(id)) return;
+    askedPosters.add(id);
+    void nativeVideoCall({ op: "poster", ids: [id] });
+  },
+  copySnapshot: () => void nativeVideoCall({ op: "copy" }),
+  dropFiles: () => {
+    set({ dragVideo: false });
+    void nativeVideoCall({ op: "drop" });
   },
 }));
 
@@ -150,7 +217,7 @@ function takeLive(ev: Record<string, unknown>): void {
   const before = useVideoStore.getState().live;
   const sorted = [...avSamples].sort((a, b) => a - b);
   const avsyncMs = ev.playing !== true ? before.avsyncMs : avSamples.length < AV_SAMPLES ? null : (sorted[1]! + sorted[2]!) / 2;
-  useVideoStore.setState({ live: { avsyncMs, dropped: num(ev.dropped), frame: num(ev.frame) } });
+  useVideoStore.setState({ live: { avsyncMs, dropped: num(ev.dropped), frame: num(ev.frame), wait: ev.wait === "audio" || ev.wait === "cache" ? ev.wait : "" } });
 }
 
 /** A natív rész eseményei; a session indításakor kötjük be. */
@@ -165,6 +232,30 @@ export function bindNativeVideo(): () => void {
       if (ev.token === useVideoStore.getState().hereToken) useVideoStore.setState({ subtitle: typeof ev.text === "string" ? ev.text : "" });
       return;
     }
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    switch (ev.event) {   // ezek csak a lapé
+      case "preview":
+        if (ev.token === useVideoStore.getState().hereToken) {
+          useVideoStore.setState((s) => ({ previews: remember(s.previews, num(ev.t).toFixed(1), str(ev.src)) }));
+        }
+        return;
+      case "poster":
+        if (ev.src) useVideoStore.setState((s) => ({ posters: remember(s.posters, str(ev.id), str(ev.src)) }));
+        else askedPosters.delete(str(ev.id));   // később, a film megnyitása után már lehet
+        return;
+      case "shot":
+        useVideoStore.setState({ shot: { src: str(ev.src), copied: false } });
+        return;
+      case "copied":
+        useVideoStore.setState((s) => ({ shot: { ...s.shot, copied: ev.ok === true } }));
+        return;
+      case "drag":
+        useVideoStore.setState({ dragVideo: ev.video === true });
+        return;
+      case "drop":
+        useVideoStore.getState().openFiles((Array.isArray(ev.paths) ? ev.paths : []).filter((p): p is string => typeof p === "string"));
+        return;
+    }
     const mine = ev.token === useVideoStore.getState().hereToken;
     if (ev.event === "position" && mine) takeLive(ev);
     if (ev.event === "loaded" && mine) {
@@ -173,7 +264,7 @@ export function bindNativeVideo(): () => void {
     if (ev.event === "snapshot" || ev.event === "subfile") {
       const kind: VideoToast | null =
         ev.event === "subfile" ? (ev.ok === true ? null : "subFileFailed") : ev.ok !== true ? "snapshotFailed" : ev.where === "home" ? "home" : "pictures";
-      if (mine && kind) useVideoStore.setState((s) => ({ toast: { kind, id: (s.toast?.id ?? 0) + 1 } }));
+      if (mine && kind) useVideoStore.setState((s) => ({ toast: { kind, id: (s.toast?.id ?? 0) + 1 }, shot: { src: "", copied: false } }));
       return;
     }
     if (ev.event === "stopped" || ev.event === "error") {

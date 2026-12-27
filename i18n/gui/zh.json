@@ -4337,5 +4337,12 @@
   "video.frameN": "第 {n} 帧",
   "video.resumed": "从 {time} 继续",
   "video.fromStart": "从头开始",
-  "queue.itemsCount": "{n} 项"
+  "queue.itemsCount": "{n} 项",
+  "video.resumeRow": "继续观看",
+  "video.leftHM": "剩余 {h} 小时 {m} 分钟",
+  "video.leftM": "剩余 {m} 分钟",
+  "video.jump": "跳转到时间",
+  "video.drop": "松开即可播放",
+  "video.preparingSound": "正在准备声音…",
+  "video.copied": "图片已复制到剪贴板"
 }

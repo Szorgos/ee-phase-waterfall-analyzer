@@ -4337,5 +4337,12 @@
   "video.frameN": "프레임 {n}",
   "video.resumed": "{time}부터 이어서 재생",
   "video.fromStart": "처음부터",
-  "queue.itemsCount": "항목 {n}개"
+  "queue.itemsCount": "항목 {n}개",
+  "video.resumeRow": "이어 보기",
+  "video.leftHM": "{h}시간 {m}분 남음",
+  "video.leftM": "{m}분 남음",
+  "video.jump": "시간으로 이동",
+  "video.drop": "놓으면 재생됩니다",
+  "video.preparingSound": "소리를 준비하는 중…",
+  "video.copied": "이미지가 클립보드에 있습니다"
 }

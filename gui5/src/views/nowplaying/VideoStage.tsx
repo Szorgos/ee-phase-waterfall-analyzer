@@ -9,7 +9,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { codecName, tracksOf, useVideoStore } from "@/store/videoStore";
 import { MODULE_NAME_KEYS } from "@/views/nowplaying/DspCard";
 import {
-  CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId,
+  CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
 import { nativeVideoCall } from "@/ws/nativeBridge";
@@ -271,6 +271,7 @@ export function VideoStage() {
             <Subtitle raise={controls ? (paused ? 2 : 1) : 0} full={false} beside={panel !== null} />
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
             <CornerCards t={t} />
+            <WaitPill t={t} />
             {paused && <StepCard t={t} />}
             <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
             <div className="aq-vid-controls" data-hidden={!controls} data-testid="video-controls">
@@ -369,6 +370,7 @@ function VideoFullscreen({ t, title, paused, details, setDetails, onClose }: {
             <Subtitle raise={raised ? (paused ? 2 : 1) : 0} full beside={panel !== null} />
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
             <CornerCards t={t} />
+            <WaitPill t={t} />
             {paused && raised && <StepCard t={t} />}
             <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
           </VideoSurface>

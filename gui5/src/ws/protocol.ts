@@ -2102,6 +2102,7 @@ export type ClientMessage =
   | { type: "streamer_select"; id: string; mode?: "file" }
   | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; screens: VideoScreen[]; token?: number }
   | { type: "video_event"; token: number; event: string; fullscreen?: boolean; screen?: string }
+  | { type: "video_list" }
   | { type: "video_set"; key: string; value: number | string | boolean }
   | { type: "target_pair"; host: string; port: number; code: string; name?: string }
   | { type: "target_forget"; id: string }
@@ -2342,7 +2343,7 @@ export type ClientMessage =
   | { type: "library_folder"; id: string }
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
-  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files"; id?: string; ids?: string[]; start?: string; paths?: string[] }
+  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos"; id?: string; ids?: string[]; start?: string; paths?: string[] }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
   | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }

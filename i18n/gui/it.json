@@ -4337,5 +4337,12 @@
   "video.frameN": "Fotogramma {n}",
   "video.resumed": "Ripreso da {time}",
   "video.fromStart": "Dall’inizio",
-  "queue.itemsCount": "{n} elementi"
+  "queue.itemsCount": "{n} elementi",
+  "video.resumeRow": "Continua",
+  "video.leftHM": "Mancano {h} h {m} min",
+  "video.leftM": "Mancano {m} min",
+  "video.jump": "Vai a un momento",
+  "video.drop": "Rilascia per riprodurre",
+  "video.preparingSound": "Preparazione dell’audio…",
+  "video.copied": "L’immagine è negli appunti"
 }

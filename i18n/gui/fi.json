@@ -4337,5 +4337,12 @@
   "video.frameN": "Kuva {n}",
   "video.resumed": "Jatkettu kohdasta {time}",
   "video.fromStart": "Alusta",
-  "queue.itemsCount": "{n} kohdetta"
+  "queue.itemsCount": "{n} kohdetta",
+  "video.resumeRow": "Jatka",
+  "video.leftHM": "Jäljellä {h} t {m} min",
+  "video.leftM": "Jäljellä {m} min",
+  "video.jump": "Siirry aikaan",
+  "video.drop": "Pudota toistaaksesi",
+  "video.preparingSound": "Valmistellaan ääntä…",
+  "video.copied": "Kuva on leikepöydällä"
 }

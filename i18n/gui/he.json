@@ -4337,5 +4337,12 @@
   "video.frameN": "פריים {n}",
   "video.resumed": "ממשיך מ-{time}",
   "video.fromStart": "מההתחלה",
-  "queue.itemsCount": "{n} פריטים"
+  "queue.itemsCount": "{n} פריטים",
+  "video.resumeRow": "המשך",
+  "video.leftHM": "נותרו {h} שע׳ {m} דק׳",
+  "video.leftM": "נותרו {m} דק׳",
+  "video.jump": "מעבר לזמן",
+  "video.drop": "שחררו כדי לנגן",
+  "video.preparingSound": "מכין את השמע…",
+  "video.copied": "התמונה בלוח"
 }

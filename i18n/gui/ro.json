@@ -4337,5 +4337,12 @@
   "video.frameN": "Cadrul {n}",
   "video.resumed": "Reluat de la {time}",
   "video.fromStart": "De la început",
-  "queue.itemsCount": "{n} elemente"
+  "queue.itemsCount": "{n} elemente",
+  "video.resumeRow": "Continuă",
+  "video.leftHM": "Au rămas {h} h {m} min",
+  "video.leftM": "Au rămas {m} min",
+  "video.jump": "Salt la un moment",
+  "video.drop": "Eliberează pentru redare",
+  "video.preparingSound": "Se pregătește sunetul…",
+  "video.copied": "Imaginea este în clipboard"
 }

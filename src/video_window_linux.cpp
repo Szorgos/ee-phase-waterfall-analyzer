@@ -9,6 +9,8 @@
 #include "media_session.hpp"
 #include "mini_json.hpp"
 #include "mpv_api.hpp"
+#include "video_thumbs.hpp"
+#include "video_types.hpp"
 
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
@@ -52,6 +54,11 @@ double dbl(const std::string& s) { return s.empty() ? 0.0 : g_ascii_strtod(s.c_s
 
 /** A kép ennyivel nagyobb a lyuknál minden oldalon, feketével: átméretezéskor a lyuk egy kockával megelőzheti. */
 constexpr int kEdge = 48;
+/** A pillanatkép kérésének jele a libmpv válaszában. */
+constexpr uint64_t kShotReply = 7;
+
+/** Az azonosító nem az útvonal: a lap és a motor csak ezt látja. */
+bool isUrl(const std::string& p) { return p.find("://") != std::string::npos; }
 
 struct Rect { int x = 0, y = 0, w = 0, h = 0; bool shown = false; };
 
@@ -80,6 +87,13 @@ struct VideoWindow::Impl {
     std::string path, title;
     bool loaded = false, ended = false, paused = false, wantVideo = true, webSubs = false;
     std::string hwdec;
+    std::unique_ptr<Thumbs> thumbs;          // csak ha van libmpv
+    std::filesystem::path shotFile, lastShot; // az éppen mentett és a legutóbb elmentett pillanatkép
+    bool shotInPictures = false;
+    std::vector<std::string> dragged;        // az ablak fölött húzott videófájlok
+    double stillPos = -1;                    // a hely, amíg nem halad
+    gint64 stillSince = 0;
+    bool stillAudio = false;
     guint posTimer = 0, loadTimer = 0;
 
     Rect rect;
@@ -181,9 +195,24 @@ struct VideoWindow::Impl {
     }
 
     void event(uint64_t t, const std::string& body) { emit("{\"token\":" + std::to_string(t) + "," + body + "}"); }
+    /**
+     * Mire vár a kép: "audio" (a hosszú lánc még nem szól; a hang helye a kép mögött van), "cache" (hálózat vagy lassú
+     * lemez), "" ha halad vagy kStillMs-nál rövidebb ideje áll.
+     */
+    std::string waiting(double pos) {
+        constexpr int kStillMs = 500;
+        const gint64 now = g_get_monotonic_time();
+        if (paused || ended || std::abs(pos - stillPos) > 0.02) { stillPos = pos; stillSince = now; stillAudio = false; return {}; }
+        const std::string a = prop("audio-pts");
+        if (!a.empty() && dbl(a) < pos - 0.1) stillAudio = true;   // a szakasz végéig ez az ok, a hang beértekor is
+        if (now - stillSince < kStillMs * 1000) return {};
+        return stillAudio ? "audio" : "cache";
+    }
+
     void position() {
         if (token == 0 || !loaded) return;
-        event(token, "\"event\":\"position\",\"position\":" + num(dbl(prop("time-pos"))) + ",\"playing\":" +
+        const double pos = dbl(prop("time-pos"));
+        event(token, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos) + "\"" + ",\"playing\":" +
                          (!paused && !ended ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(prop("avsync"))) +
                          ",\"dropped\":" + std::to_string(static_cast<int>(dbl(prop("frame-drop-count")))) +
                          ",\"frame\":" + std::to_string(static_cast<long long>(dbl(prop("estimated-frame-number")))));
@@ -195,6 +224,7 @@ struct VideoWindow::Impl {
             if (e->id == aq_mpv::kNone) return;
             if (e->id == aq_mpv::kPropertyChange) onProperty(*static_cast<aq_mpv::EventProperty*>(e->data));
             else if (e->id == aq_mpv::kPlaybackRestart) onRestart();
+            else if (e->id == aq_mpv::kCommandReply && e->userdata == kShotReply) shotDone(e->error >= 0);
             else if (e->id == aq_mpv::kEndFile) onEnd(*static_cast<aq_mpv::EventEndFile*>(e->data));
         }
     }
@@ -325,6 +355,7 @@ struct VideoWindow::Impl {
         loaded = ended = false;
         if (posTimer) { g_source_remove(posTimer); posTimer = 0; }
         if (loadTimer) { g_source_remove(loadTimer); loadTimer = 0; }
+        if (thumbs) thumbs->film(0, "");
         std::error_code ec;
         std::filesystem::remove(crashMark(), ec);
     }
@@ -348,6 +379,8 @@ struct VideoWindow::Impl {
         path = str("path");
         title = std::filesystem::path(path).stem().string();
         loaded = ended = false;
+        stillPos = -1;
+        if (thumbs) thumbs->film(isUrl(path) ? 0 : t, path);
         subPos = 100;
         hwdec.clear();
         // az előző film beállításai nem öröklődnek
@@ -457,15 +490,50 @@ struct VideoWindow::Impl {
         char when[32];
         std::snprintf(when, sizeof when, " %d-%02d-%02d", sec / 3600, sec / 60 % 60, sec % 60);
         std::error_code ec;
-        std::filesystem::path f;
+        std::filesystem::path& f = shotFile;
+        shotInPictures = pics && *pics;
         for (int i = 1; i < 1000; ++i) {   // meglévő fájlt nem írunk felül
             f = dir / (title + when + (i > 1 ? " (" + std::to_string(i) + ")" : "") + ".png");
             if (!std::filesystem::exists(f, ec)) break;
         }
         const std::string file = f.string();
         const char* a[] = { "screenshot-to-file", file.c_str(), "video", nullptr };
-        const bool ok = mpv && api.command(mpv, a) >= 0 && std::filesystem::exists(f, ec);
-        event(token, std::string("\"event\":\"snapshot\",\"ok\":") + (ok ? "true" : "false") + ",\"where\":" + (pics && *pics ? "\"pictures\"" : "\"home\""));
+        if (!mpv || api.command_async(mpv, kShotReply, a) < 0) shotDone(false);   // a mentés nem tartja fel az ablakot
+    }
+    void shotDone(bool ok) {
+        std::error_code ec;
+        ok = ok && std::filesystem::exists(shotFile, ec);
+        event(token, std::string("\"event\":\"snapshot\",\"ok\":") + (ok ? "true" : "false") + ",\"where\":" + (shotInPictures ? "\"pictures\"" : "\"home\""));
+        if (ok) { lastShot = shotFile; if (thumbs) thumbs->shot(lastShot.string()); }
+    }
+    /** A legutóbbi pillanatkép a vágólapra. */
+    void copyShot() {
+        GdkPixbuf* p = lastShot.empty() ? nullptr : gdk_pixbuf_new_from_file(lastShot.string().c_str(), nullptr);
+        if (p) { gtk_clipboard_set_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), p); g_object_unref(p); }
+        emit(std::string("{\"event\":\"copied\",\"ok\":") + (p ? "true" : "false") + "}");
+    }
+
+    /**
+     * Fájlok az ablak fölött: a WebKit a húzás közben elkéri a listát, mi is megnézzük. Ha van benne videó, a lap mutatja a
+     * célterületet, és az elengedésnél ("drop") kapja meg az útvonalakat; minden más húzás a lapé marad.
+     */
+    void dragData(GtkSelectionData* data) {
+        char** uris = gtk_selection_data_get_uris(data);
+        if (!uris) return;
+        dragged.clear();
+        for (char** u = uris; *u && dragged.size() < 200; ++u)
+            if (char* f = g_filename_from_uri(*u, nullptr, nullptr)) {
+                if (ee_analyzer::player::isVideoFile(f)) dragged.emplace_back(f);
+                g_free(f);
+            }
+        g_strfreev(uris);
+        emit(std::string("{\"event\":\"drag\",\"video\":") + (dragged.empty() ? "false" : "true") + "}");
+    }
+    void drop() {
+        std::string s = "{\"event\":\"drop\",\"paths\":[";
+        for (size_t i = 0; i < dragged.size(); ++i) s += (i ? "," : "") + q(dragged[i]);
+        dragged.clear();
+        emit(s + "]}");
     }
 
     std::string info() {
@@ -478,6 +546,7 @@ struct VideoWindow::Impl {
             }
             // a dekóderek listája: csak a felhasználónak fontos kodekek
             if (ensureMpv()) {
+                if (!thumbs) thumbs = std::make_unique<Thumbs>(api, emit);
                 const std::string list = prop("decoder-list");
                 bool first = true;
                 for (const char* c : { "h264", "hevc", "av1", "vp9", "vp8", "mpeg2video", "mpeg4", "vvc", "aac", "ac3", "eac3", "dts", "truehd", "opus", "flac" })
@@ -760,6 +829,7 @@ struct VideoWindow::Impl {
 #endif
 
     void shutdown() {
+        thumbs.reset();
         if (mpv) api.set_wakeup_callback(mpv, nullptr, nullptr);
 #ifdef GDK_WINDOWING_WAYLAND
         if (th.joinable()) {
@@ -789,6 +859,9 @@ VideoWindow::VideoWindow(GtkWidget* window, GtkWidget* view, std::function<void(
     d_->emit = std::move(emit);
     g_signal_connect(view, "web-process-terminated", G_CALLBACK(+[](WebKitWebView*, WebKitWebProcessTerminationReason, gpointer p) {
         static_cast<VideoWindow*>(p)->pageLost();
+    }), this);
+    g_signal_connect(view, "drag-data-received", G_CALLBACK(+[](GtkWidget*, GdkDragContext*, gint, gint, GtkSelectionData* data, guint, guint, gpointer p) {
+        static_cast<VideoWindow*>(p)->d_->dragData(data);
     }), this);
     g_signal_connect(view, "load-changed", G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent e, gpointer p) {
         if (e == WEBKIT_LOAD_STARTED) static_cast<VideoWindow*>(p)->pageLost();
@@ -826,6 +899,14 @@ std::string VideoWindow::call(const std::string& request) {
         d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
         d_->applySubPos();
     } else if (op == "subfile") d_->subtitleFile();
+    else if (op == "copy") d_->copyShot();
+    else if (op == "drop") d_->drop();
+    else if (op == "preview") { if (d_->thumbs) d_->thumbs->preview(r.get("t") ? r.get("t")->numberOr(0) : 0); }
+    else if (op == "learn" || op == "poster") {
+        const json::Value* a2 = r.get(op == "learn" ? "paths" : "ids");
+        if (d_->thumbs && a2 && a2->type == json::Value::Type::Array)
+            for (const auto& x : a2->arr) op == "learn" ? static_cast<void>(d_->thumbs->learn(x.stringOr(""))) : d_->thumbs->poster(x.stringOr(""));
+    }
     else if (op == "rect") {
         const auto n = [&](const char* k) {
             const json::Value* v = r.get(k);

@@ -4337,5 +4337,12 @@
   "video.frameN": "Quadro {n}",
   "video.resumed": "Retomado de {time}",
   "video.fromStart": "Do início",
-  "queue.itemsCount": "{n} itens"
+  "queue.itemsCount": "{n} itens",
+  "video.resumeRow": "Continuar",
+  "video.leftHM": "Faltam {h} h {m} min",
+  "video.leftM": "Faltam {m} min",
+  "video.jump": "Ir para um momento",
+  "video.drop": "Solte para reproduzir",
+  "video.preparingSound": "Preparando o som…",
+  "video.copied": "A imagem está na área de transferência"
 }

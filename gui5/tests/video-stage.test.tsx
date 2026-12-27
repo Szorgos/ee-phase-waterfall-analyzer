@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PlayerBar } from "@/components/PlayerBar";
 import { QueuePanel } from "@/components/QueuePanel";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -14,7 +15,9 @@ import { useSystemStore } from "@/store/systemStore";
 import { bindNativeVideo, codecName, useVideoStore, videoVisible } from "@/store/videoStore";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
+import { VideoDrop } from "@/views/nowplaying/VideoQueue";
 import { VIDEO_IDLE_MS } from "@/views/nowplaying/VideoStage";
+import { parseTime } from "@/views/nowplaying/VideoTimeline";
 import type { ServerMessage, VideoStateMessage } from "@/ws/protocol";
 import * as session from "@/ws/session";
 
@@ -23,6 +26,7 @@ import * as session from "@/ws/session";
 const q = <E extends HTMLElement = HTMLElement>(id: string) => document.querySelector<E>(`[data-testid="${id}"]`);
 const PATH = "/filmek/titkos mappa/Hajnali vonat.mkv";
 let sent: Array<Record<string, unknown>>;
+let listAsked = 0;
 let native: Array<Record<string, unknown>>;
 let host: HTMLDivElement;
 let root: Root;
@@ -59,7 +63,8 @@ beforeEach(() => {
   sent = [];
   native = [];
   vi.spyOn(session, "sendEngineMessage").mockImplementation((m) => {
-    sent.push(m as unknown as Record<string, unknown>);
+    if (m.type === "video_list") listAsked++;   // a háttérben, minden váltásnál
+    else sent.push(m as unknown as Record<string, unknown>);
     return true;
   });
   window.aqVideoNative = vi.fn(async (r: Record<string, unknown>) => {
@@ -69,7 +74,7 @@ beforeEach(() => {
   window.aetherWindowFullscreen = vi.fn();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 12, top: 60, width: 800, height: 450, right: 812, bottom: 510, x: 12, y: 60, toJSON: () => "" } as DOMRect);
   useAppStore.setState({ lang: "hu", activeView: "sound", connectionPhase: "connected" });
-  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null });
+  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null, previews: {}, posters: {}, recent: [], dragVideo: false, shot: { src: "", copied: false } });
   unbind = bindNativeVideo();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -87,7 +92,133 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** További elem ugyanarra a lapra (a színpad mellé) */
+function beside(el: React.ReactElement, run: (box: HTMLElement) => void) {
+  const box = document.createElement("div");
+  document.body.appendChild(box);
+  const r2 = createRoot(box);
+  act(() => r2.render(el));
+  try { run(box); } finally { act(() => r2.unmount()); box.remove(); }
+}
+const IMG = "data:image/jpeg;base64,AAAA";
+const film = () => start({ duration: 6000, chapters: [{ t: 0, title: "Indulás" }, { t: 3000, title: "Köd" }] });
+const media = (m: Record<string, unknown>) =>
+  act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, available: true, playing: false, live: false, position: 0, duration: 6000, can: { ...usePlayerStore.getState().media.can, seek: true }, ...m } }));
+
 describe("videó a Most szól nézetben", () => {
+  it("idővonal: fejezetjelek, rámutatásra kis kép az időponttal; egy helyet egyszer kér", () => {
+    film();
+    media({});
+    beside(<PlayerBar />, () => {
+      const line = q("video-timeline")!;
+      expect(line.querySelectorAll('[data-testid="video-chapter-mark"]').length).toBe(1);   // a film eleje nem jel
+      const point = (x: number) => act(() => { line.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: x })); });
+      point(12 + 6.5 + 787 * 0.75);
+      expect(q("video-preview")!.textContent).toBe("1:15:00Köd");
+      const asked = () => native.filter((n) => n.op === "preview");
+      expect(asked()).toEqual([{ op: "preview", t: 4500 }]);
+      nativeEvent({ event: "preview", token: 7, t: 4500, src: IMG });
+      expect(q("video-preview")!.querySelector("img")!.getAttribute("src")).toBe(IMG);
+      point(12 + 6.5 + 787 * 0.751);
+      expect(asked().length).toBe(1);
+      nativeEvent({ event: "preview", token: 6, t: 0, src: IMG });   // az előző film késő képe
+      expect(Object.keys(useVideoStore.getState().previews)).toEqual(["4500.0"]);
+      expect(sent.some((m) => m.event === "preview")).toBe(false);
+    });
+  });
+
+  it("ugrás beírt időpontra: csak filmnél; Enter ugrik, Esc visszalép, hibás érték marad", () => {
+    expect([parseTime("0:38:04"), parseTime("38:04"), parseTime("90"), parseTime("1,5"), parseTime("a:b"), parseTime("")]).toEqual([2284, 2284, 90, 1.5, null, null]);
+    media({});
+    beside(<PlayerBar />, () => {
+      expect(q("player-pos")!.tagName).toBe("SPAN");   // zenénél a régi
+      expect(q("video-timeline")).toBeNull();
+      film();
+      const type = (v: string) => act(() => {
+        const el = q<HTMLInputElement>("player-pos-input")!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const press = (k: string) => act(() => { q("player-pos-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+      click("player-pos");
+      type("0:38:x");
+      press("Enter");
+      expect(q("player-pos-input")!.getAttribute("aria-invalid")).toBe("true");
+      sent = [];
+      type("0:38:04");
+      press("Enter");
+      expect(sent.at(-1)).toMatchObject({ type: "media", action: "seek", position: 2284 });
+      click("player-pos");
+      press("Escape");
+      expect(q("player-pos-input")).toBeNull();
+    });
+  });
+
+  it("„Folytatás” sor: a félbehagyott, elérhető film; ami épp megy, az nem", () => {
+    const item = (id: string, extra = {}) => ({ id, title: id, duration: 6138, position: 2284, available: true, ...extra });
+    state({ status: "idle", token: 0 });
+    expect(listAsked).toBeGreaterThan(0);
+    ingest({ type: "video_list", items: [item("v_a", { available: false }), item("v_b", { position: 0 }), item("v_c", { title: "Hajnali vonat" }), item("v_d", { title: "Másik", position: 4000 })] });
+    beside(<QueuePanel />, () => {
+      expect(q("btn-video-resume-row")!.textContent).toBe("FolytatásHátravan 1 óra 5 percHajnali vonat");
+      expect(native.filter((n) => n.op === "poster")).toEqual([{ op: "poster", ids: ["v_c"] }]);
+      nativeEvent({ event: "poster", id: "v_c", src: IMG });
+      expect(q("video-thumb")!.querySelector("img")).not.toBeNull();
+      sent = [];
+      click("btn-video-resume-row");
+      expect(sent.at(-1)).toEqual({ type: "queue_play", source: "videos", ids: ["v_c"] });
+      state({ id: "v_c" });
+      expect(q("btn-video-resume-row")!.textContent).toContain("Másik");
+    });
+  });
+
+  it("ráhúzás: csak videónál van célterület; az útvonalat a natív rész adja", () => {
+    beside(<VideoDrop />, () => {
+      nativeEvent({ event: "drag", video: false });
+      const other = (types: string[]) => {
+        const e = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
+        e.dataTransfer = { types, dropEffect: "copy" };
+        act(() => { window.dispatchEvent(e); });
+        return e.defaultPrevented;
+      };
+      expect([other(["Files"]), other(["text/plain"])]).toEqual([true, false]);   // idegen fájl nem veszi át az ablak helyét
+      expect(q("video-drop")).toBeNull();
+      nativeEvent({ event: "drag", video: true });
+      expect(q("video-drop")!.textContent).toBe("Engedd el a lejátszáshoz");
+      act(() => { window.dispatchEvent(new Event("drop", { cancelable: true })); });
+      expect(native.at(-1)).toEqual({ op: "drop" });
+      expect(q("video-drop")).toBeNull();
+      nativeEvent({ event: "drop", paths: [PATH] });
+      expect(sent.at(-1)).toEqual({ type: "queue_play", source: "files", paths: [PATH] });
+      expect(native.at(-1)).toEqual({ op: "learn", paths: [PATH] });
+    });
+  });
+
+  it("várakozás: „Hang előkészítése…” csak akkor, ha a natív rész szerint a hangra vár", () => {
+    start();
+    const tick = (wait: string) => nativeEvent({ token: 7, event: "position", position: 5, playing: true, wait });
+    tick("");
+    expect(q("video-wait")).toBeNull();
+    tick("audio");
+    expect(q("video-wait")!.textContent).toBe("Hang előkészítése…");
+    tick("cache");
+    expect(q("video-wait")!.textContent).toBe("Betöltés…");
+    tick("");
+    expect(q("video-wait")).toBeNull();
+  });
+
+  it("pillanatkép: kis kép és másolás a vágólapra, a tényleges eredménnyel", () => {
+    start();
+    nativeEvent({ token: 7, event: "snapshot", ok: true, where: "pictures" });
+    expect(q("btn-video-copy")).toBeNull();
+    nativeEvent({ event: "shot", src: IMG });
+    click("btn-video-copy");
+    expect(native.at(-1)).toEqual({ op: "copy" });
+    expect(q("video-toast")!.textContent).toContain("Mentve a Képek mappába");
+    nativeEvent({ event: "copied", ok: true });
+    expect(q("video-toast")!.textContent).toBe("A kép a vágólapon van");
+  });
+
   it("a natív ablak gazdaként jelentkezik; böngészőben nincs bejelentkezés", async () => {
     await act(async () => useVideoStore.getState().onConnected());
     expect(sent).toEqual([{ type: "video_host", ready: true, mpv: "", decoders: ["h264"], screens: [] }]);

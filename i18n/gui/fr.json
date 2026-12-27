@@ -4337,5 +4337,12 @@
   "video.frameN": "Image n° {n}",
   "video.resumed": "Reprise à {time}",
   "video.fromStart": "Depuis le début",
-  "queue.itemsCount": "{n} éléments"
+  "queue.itemsCount": "{n} éléments",
+  "video.resumeRow": "Reprendre",
+  "video.leftHM": "Reste {h} h {m} min",
+  "video.leftM": "Reste {m} min",
+  "video.jump": "Aller à un instant",
+  "video.drop": "Relâchez pour lire",
+  "video.preparingSound": "Préparation du son…",
+  "video.copied": "L’image est dans le presse-papiers"
 }

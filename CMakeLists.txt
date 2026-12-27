@@ -872,7 +872,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
             # Videó az ablakban (libmpv, futás közben betöltve): a kép rajzolásához a GTK saját függőségei kellenek
             pkg_check_modules(AQ_VIDEO_WINDOW IMPORTED_TARGET epoxy wayland-client wayland-egl)
             if(AQ_VIDEO_WINDOW_FOUND)
-                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp)
+                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp src/video_thumbs.cpp)
                 target_link_libraries(aqulify-gui PRIVATE PkgConfig::AQ_VIDEO_WINDOW Threads::Threads)
                 target_compile_definitions(aqulify-gui PRIVATE AQ_HAVE_VIDEO_WINDOW)
             else()

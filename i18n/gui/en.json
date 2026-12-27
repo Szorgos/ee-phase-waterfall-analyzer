@@ -4337,5 +4337,12 @@
   "video.frameN": "Frame {n}",
   "video.resumed": "Resumed from {time}",
   "video.fromStart": "From the start",
-  "queue.itemsCount": "{n} items"
+  "queue.itemsCount": "{n} items",
+  "video.resumeRow": "Continue",
+  "video.leftHM": "{h} h {m} min left",
+  "video.leftM": "{m} min left",
+  "video.jump": "Jump to a time",
+  "video.drop": "Drop to play",
+  "video.preparingSound": "Preparing the sound…",
+  "video.copied": "The picture is on the clipboard"
 }

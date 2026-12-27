@@ -4337,5 +4337,12 @@
   "video.frameN": "Billede {n}",
   "video.resumed": "Fortsat fra {time}",
   "video.fromStart": "Fra begyndelsen",
-  "queue.itemsCount": "{n} elementer"
+  "queue.itemsCount": "{n} elementer",
+  "video.resumeRow": "Fortsæt",
+  "video.leftHM": "{h} t {m} min tilbage",
+  "video.leftM": "{m} min tilbage",
+  "video.jump": "Gå til tidspunkt",
+  "video.drop": "Slip for at afspille",
+  "video.preparingSound": "Lyden forberedes…",
+  "video.copied": "Billedet er på udklipsholderen"
 }

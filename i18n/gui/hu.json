@@ -4337,5 +4337,12 @@
   "video.frameN": "{n}. képkocka",
   "video.resumed": "Folytatás innen: {time}",
   "video.fromStart": "Elölről",
-  "queue.itemsCount": "{n} elem"
+  "queue.itemsCount": "{n} elem",
+  "video.resumeRow": "Folytatás",
+  "video.leftHM": "Hátravan {h} óra {m} perc",
+  "video.leftM": "Hátravan {m} perc",
+  "video.jump": "Ugrás időpontra",
+  "video.drop": "Engedd el a lejátszáshoz",
+  "video.preparingSound": "Hang előkészítése…",
+  "video.copied": "A kép a vágólapon van"
 }

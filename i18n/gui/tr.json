@@ -4337,5 +4337,12 @@
   "video.frameN": "{n}. kare",
   "video.resumed": "{time} konumundan devam",
   "video.fromStart": "Baştan",
-  "queue.itemsCount": "{n} öğe"
+  "queue.itemsCount": "{n} öğe",
+  "video.resumeRow": "Devam et",
+  "video.leftHM": "{h} sa {m} dk kaldı",
+  "video.leftM": "{m} dk kaldı",
+  "video.jump": "Bir ana atla",
+  "video.drop": "Oynatmak için bırak",
+  "video.preparingSound": "Ses hazırlanıyor…",
+  "video.copied": "Görüntü panoda"
 }

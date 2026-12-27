@@ -4337,5 +4337,12 @@
   "video.frameN": "Beeldje {n}",
   "video.resumed": "Hervat vanaf {time}",
   "video.fromStart": "Vanaf het begin",
-  "queue.itemsCount": "{n} items"
+  "queue.itemsCount": "{n} items",
+  "video.resumeRow": "Verder kijken",
+  "video.leftHM": "Nog {h} u {m} min",
+  "video.leftM": "Nog {m} min",
+  "video.jump": "Naar tijdstip springen",
+  "video.drop": "Laat los om af te spelen",
+  "video.preparingSound": "Geluid voorbereiden…",
+  "video.copied": "Het beeld staat op het klembord"
 }

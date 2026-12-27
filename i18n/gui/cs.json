@@ -4337,5 +4337,12 @@
   "video.frameN": "{n}. snímek",
   "video.resumed": "Pokračování od {time}",
   "video.fromStart": "Od začátku",
-  "queue.itemsCount": "Položky: {n}"
+  "queue.itemsCount": "Položky: {n}",
+  "video.resumeRow": "Pokračovat",
+  "video.leftHM": "Zbývá {h} h {m} min",
+  "video.leftM": "Zbývá {m} min",
+  "video.jump": "Přejít na čas",
+  "video.drop": "Pusťte pro přehrání",
+  "video.preparingSound": "Příprava zvuku…",
+  "video.copied": "Obrázek je ve schránce"
 }

@@ -21,6 +21,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
 import { formatDsdName } from "@/utils/dsdName";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
+import { TimeField, VideoTimeline } from "@/views/nowplaying/VideoTimeline";
 
 export function formatDuration(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
@@ -429,9 +430,8 @@ export function PlayerBar() {
       {/* 3. Pozíció: eltelt idő, hosszú csúszka (a sáv összes szabad helye az övé), teljes idő. Élő rádiónál nincs. */}
       {!media.live && (
         <div className="aq-pb-seek">
-          <span className="aq-pb-time" data-testid="player-pos">
-            {formatDuration(shownPos)}
-          </span>
+          <TimeField pos={shownPos} canSeek={canSeek} className="aq-pb-time" testId="player-pos" />
+          <VideoTimeline duration={media.duration}>
           <input
             type="range"
             className="aq-seek-range"
@@ -453,6 +453,7 @@ export function PlayerBar() {
             onKeyUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
             data-testid="player-seek"
           />
+          </VideoTimeline>
           <span className="aq-pb-time" data-testid="player-dur">
             {formatDuration(media.duration)}
           </span>
