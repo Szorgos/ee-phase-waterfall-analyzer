@@ -694,6 +694,7 @@ int main(int argc, char* argv[]) {
     // Indításkori visszaállítás (startup_restore.hpp): a mentett részeket az restore.json szerint állítjuk vissza.
     // Kérdezés (mód „ask”) esetén a felület válaszáig az alapállapot marad, a mentett adat a fájlokban van.
     std::mutex restoreMutex;
+    const auto headlessDec = aq::linux_headless::detect(forceHeadless);
     startup_restore::Pref restorePref = startup_restore::parsePref(linux_store::loadRestorePref());
     ParamData savedChain = transparentParams();
     const bool hasChain = linux_store::loadParams(savedChain);
@@ -720,7 +721,7 @@ int main(int argc, char* argv[]) {
 #endif
     node.params.write(current);
     // Hangszóróvédelem: a visszaálló keresztváltó az első feldolgozott ütemtől él, teljes sávú jel előtte sem szól
-    if (savedCrossover && xguard::planStart(restorePref, { hasChain || hasIr, hasMulti, false }, savedCrossover).now.multi) {
+    if (savedCrossover && xguard::planStart(restorePref, { hasChain || hasIr, hasMulti, false }, savedCrossover, headlessDec.headless).now.multi) {
         node.setPreferredOutput(linux_store::loadOutputSink());   // a fő kimenet ehhez az eszközhöz kötött
         node.setMultiOutput(savedMulti, savedTargets);
     }
@@ -1782,11 +1783,15 @@ int main(int argc, char* argv[]) {
         }
     };
     const xguard::StartPlan startPlan =
-        xguard::planStart(restorePref, { hasChain || hasIr, hasMulti, hasAudio }, savedCrossover);
+        xguard::planStart(restorePref, { hasChain || hasIr, hasMulti, hasAudio }, savedCrossover, headlessDec.headless);
     applyRestoreParts(startPlan.now);
     autoCrossover = startPlan.autoCrossover;
     if (startPlan.autoCrossover)
         std::cout << "[Több kimenet] A mentett keresztváltó kérdés nélkül visszaállt (hangszóróvédelem).\n";
+    const bool restoredAny = (startPlan.now.chain && (hasChain || hasIr)) || (startPlan.now.multi && hasMulti) ||
+                             (startPlan.now.audio && hasAudio);
+    if (headlessDec.headless && restorePref.mode == startup_restore::Mode::Ask && restoredAny)
+        std::cout << "[Beállítások] Képernyő nélküli gép: a mentett beállítás kérdés nélkül visszaállt.\n";
     std::atomic<bool> restorePending{ startPlan.ask };
     if (restorePending) std::cout << "[Beállítások] Indításkor a felület megkérdezi, mit állítson vissza.\n";
     cb.restoreStatus = [&]() {
@@ -2699,7 +2704,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    const auto headlessDec = aq::linux_headless::detect(forceHeadless);
     std::cout << aq::linux_headless::formatLogLine(headlessDec) << "\n";
     if (const std::string w = aq::linux_headless::lingerWarning(headlessDec, aq::linux_headless::currentUserName());
         !w.empty())

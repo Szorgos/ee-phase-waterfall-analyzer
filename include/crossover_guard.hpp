@@ -34,15 +34,24 @@ struct StartPlan {
     bool autoCrossover = false;                          // a keresztváltó kérdés nélkül állt vissza
 };
 
-/** saved: melyik részhez van mentett adat; savedCrossover: a mentett több kimenet élő keresztváltó. */
-inline StartPlan planStart(const startup_restore::Pref& pref, const startup_restore::Parts& saved, bool savedCrossover) {
+/**
+ * saved: melyik részhez van mentett adat; savedCrossover: a mentett több kimenet élő keresztváltó;
+ * nobodyToAsk: képernyő nélküli gép, nincs helyi felület, amely válaszolhatna a „kérdezzen” kérdésre.
+ */
+inline StartPlan planStart(const startup_restore::Pref& pref, const startup_restore::Parts& saved, bool savedCrossover,
+                           bool nobodyToAsk = false) {
     StartPlan p;
     if (pref.mode == startup_restore::Mode::Always) {
         p.now = pref.parts;
     } else if (pref.mode == startup_restore::Mode::Ask) {
         p.autoCrossover = saved.multi && savedCrossover;
-        p.now.multi = p.autoCrossover;
-        p.ask = saved.chain || saved.audio || (saved.multi && !p.autoCrossover);
+        if (nobodyToAsk) {
+            p.now = pref.parts;
+            if (p.autoCrossover) p.now.multi = true;
+        } else {
+            p.now.multi = p.autoCrossover;
+            p.ask = saved.chain || saved.audio || (saved.multi && !p.autoCrossover);
+        }
     }
     return p;
 }

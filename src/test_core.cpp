@@ -8150,6 +8150,31 @@ static void testCrossoverGuard() {
     s = planStart(never, { true, true, true }, true);
     CHECK(same(s.now, false, false, false) && !s.ask && !s.autoCrossover, "soha: semmi nem áll vissza, a keresztváltó sem");
 
+    // Képernyő nélküli gép (nobodyToAsk = true): „kérdezzen” módban nincs helyi felület, amely válaszolna
+    s = planStart(ask, { true, true, true }, false, true);
+    CHECK(same(s.now, true, true, true) && !s.ask && !s.autoCrossover,
+          "képernyő nélkül, kérdezzen: mindhárom mentett rész visszaáll, nincs kérdés");
+    Pref askNoMulti;
+    askNoMulti.mode = Mode::Ask;
+    askNoMulti.parts = { true, false, true };
+    s = planStart(askNoMulti, { true, true, true }, true, true);
+    CHECK(same(s.now, true, true, true) && !s.ask && s.autoCrossover,
+          "képernyő nélkül, kérdezzen: élő keresztváltónál a több kimenet is visszaáll (hangszóróvédelem)");
+    Pref askOnlyChain;
+    askOnlyChain.mode = Mode::Ask;
+    askOnlyChain.parts = { true, false, false };
+    s = planStart(askOnlyChain, { true, true, true }, false, true);
+    CHECK(same(s.now, true, false, false) && !s.ask && !s.autoCrossover,
+          "képernyő nélkül, kérdezzen: keresztváltó nélkül csak a kijelölt lánc áll vissza");
+    s = planStart(never, { true, true, true }, true, true);
+    CHECK(same(s.now, false, false, false) && !s.ask && !s.autoCrossover,
+          "képernyő nélkül, soha: semmi nem áll vissza");
+    const auto sAlwaysNormal = planStart(always, { true, true, true }, true, false);
+    s = planStart(always, { true, true, true }, true, true);
+    CHECK(same(s.now, sAlwaysNormal.now.chain, sAlwaysNormal.now.multi, sAlwaysNormal.now.audio) &&
+              s.ask == sAlwaysNormal.ask && s.autoCrossover == sAlwaysNormal.autoCrossover,
+          "képernyő nélkül, mindig: ugyanaz, mint képernyővel");
+
     auto c = planChoice(true, { true, false, true }, true);
     CHECK(same(c.apply, true, false, true) && same(c.remember, true, true, true) && !c.dropCrossover,
           "visszaállítás: a már élő keresztváltót nem írja felül, „mindig” esetén megjegyzi");

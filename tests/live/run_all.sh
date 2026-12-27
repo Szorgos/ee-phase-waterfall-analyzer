@@ -20,6 +20,7 @@ run "Motor: a keresztváltó hangkártyája újraindítás után" python3 -I "$H
 run "Motor: keresztváltó bekapcsolása kártyaváltás után" python3 -I "$HERE/crossover_switch_live.py"
 run "Motor: a rendszer hangpanelje futó keresztváltónál" python3 -I "$HERE/crossover_panel_live.py"
 run "Motor: a kimenetek mintapontos együttfutása" python3 -I "$HERE/multiout_sync_live.py"
+run "Motor: mentés visszaállítása képernyő nélküli gépen" python3 -I "$HERE/headless_restore_live.py"
 run "Motor: szobamérés közben megszakadó motor" python3 -I "$HERE/measure_interrupt_live.py"
 run "Motor: útonkénti EQ" python3 -I "$HERE/way_eq_live.py"
 run "Motor: DSP-modulok" python3 -I "$HERE/modules_live.py"
