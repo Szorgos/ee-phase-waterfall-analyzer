@@ -4374,5 +4374,8 @@
   "video.scr.n": "화면 {n}",
   "video.scr.ok": "확인",
   "video.noDecoder": "디코더 없음: {codec}",
-  "video.noSound": "영화가 소리 없이 재생됩니다. 이 오디오의 디코더가 없습니다({codec})."
+  "video.noSound": "영화가 소리 없이 재생됩니다. 이 오디오의 디코더가 없습니다({codec}).",
+  "meas.advice.lowSnr": "신호 대 잡음비가 {snr} dB로 낮습니다. 테스트 신호를 더 크게 하거나 더 조용한 방에서 측정하면 더 정확한 곡선을 얻을 수 있습니다.",
+  "meas.advice.unsmoothed": "스무딩 없이는 모든 미세한 변동이 보입니다. 스무딩을 켜면 전체 흐름을 더 쉽게 파악할 수 있습니다.",
+  "meas.advice.useVar": "가변 스무딩"
 }

@@ -4374,5 +4374,8 @@
   "video.scr.n": "Skärm {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "ingen avkodare: {codec}",
-  "video.noSound": "Filmen spelas utan ljud: avkodaren för ljudet saknas här ({codec})."
+  "video.noSound": "Filmen spelas utan ljud: avkodaren för ljudet saknas här ({codec}).",
+  "meas.advice.lowSnr": "Signal-brusförhållandet är {snr} dB, vilket är lågt. En starkare testsignal eller ett tystare rum kan ge en mer exakt kurva.",
+  "meas.advice.unsmoothed": "Utan utjämning syns varje liten skiftning. Med utjämning är helheten lättare att överblicka.",
+  "meas.advice.useVar": "Variabel utjämning"
 }

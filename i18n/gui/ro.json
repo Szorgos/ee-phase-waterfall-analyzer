@@ -4374,5 +4374,8 @@
   "video.scr.n": "Ecranul {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "fără decodor: {codec}",
-  "video.noSound": "Filmul rulează fără sunet: lipsește decodorul pentru sunet ({codec})."
+  "video.noSound": "Filmul rulează fără sunet: lipsește decodorul pentru sunet ({codec}).",
+  "meas.advice.lowSnr": "Raportul semnal-zgomot este {snr} dB, ceea ce este scăzut. Un semnal de test mai puternic sau o cameră mai liniștită poate oferi o curbă mai precisă.",
+  "meas.advice.unsmoothed": "Fără netezire se vede fiecare mică fluctuație. Cu netezire, imaginea de ansamblu este mai ușor de urmărit.",
+  "meas.advice.useVar": "Netezire variabilă"
 }

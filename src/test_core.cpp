@@ -9243,6 +9243,129 @@ static void testBridgeSpectrumStereo() {
     net::closeSocket(cStereo);
 }
 
+/**
+ * Élő késés (state.quality.live.ms) automatikus szinkronizálása a küldőnek minden, a késést érintő változásnál:
+ * modul be/ki, EQ-mód, Mono-mód, Limiter előretekintés (húzás közben összevonva), Loudness-mód, mélyvágás,
+ * és A/B összehasonlítás (Eredeti / Feldolgozott: a késés a kiegyenlítés miatt megmarad).
+ */
+static void testBridgeQualityLatencySync() {
+    std::printf("[Q-LAT] Híd: state.quality.live.ms követi a késést érintő változásokat (egy kliensnél is)\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    cur.set(kFlagEq, true);
+    cur.set(kFlagLimiter, true);
+    cur.set(kFlagLoudness, true);
+    cur.set(kFlagMono, true);
+    cur.eqMode = static_cast<int32_t>(EqMode::Spm); // nagy késés (~170 ms)
+    cur.loudMode = 5;
+    cur.monoMode = 1;
+    cur.subsonicHz = 30;
+    cur.subsonicMode = 1;
+    cur.limLookaheadMs = 5.0f;
+    cur.limOversampling = 22;
+
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.liveCap = false; // Windows-szerű: nincs élő korlát, tehát ov mindig 0
+
+    constexpr int port = 28991;
+    WebSocketBridge bridge(port);
+    const bool started = bridge.start(cb);
+    CHECK(started, "Q-LAT: a híd elindul a %d-es porton", port);
+    if (!started) return;
+
+    net::socket_t s = wsConnectLive(port, "/");
+    CHECK(s != net::kInvalidSocket, "Q-LAT: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+
+    auto liveMsOf = [](const std::string& msg) -> double {
+        json::Value v;
+        if (msg.empty() || !json::parse(msg, v)) return -1.0;
+        const json::Value* q = v.get("quality");
+        const json::Value* l = q ? q->get("live") : nullptr;
+        const json::Value* ms = l ? l->get("ms") : nullptr;
+        return ms ? ms->numberOr(-1.0) : -1.0;
+    };
+
+    // Induló állapot: nagy késés
+    wsSendText(s, "{\"type\":\"hello\",\"client\":\"q-lat\"}");
+    const std::string st0 = wsWaitFor(s, "\"type\":\"state\"", 2000);
+    const double ms0 = liveMsOf(st0);
+    CHECK(ms0 > 100.0, "Q-LAT: induló live.ms > 100 ms (%.1f ms)", ms0);
+
+    // 1. Minden modul és mélyvágás kikapcsolása -> küldő magától kap state-et live.ms == 0.0 értékkel
+    wsSendText(s, "{\"type\":\"set_module_eq\",\"val\":0}");
+    wsSendText(s, "{\"type\":\"set_module_limiter\",\"val\":0}");
+    wsSendText(s, "{\"type\":\"set_module_loudness\",\"val\":0}");
+    wsSendText(s, "{\"type\":\"set_module_mono\",\"val\":0}");
+    wsSendText(s, "{\"type\":\"set_mono\",\"subsonic\":0}");
+    std::vector<std::string> seenOff;
+    wsWaitFor(s, "nincs-ilyen-minta", 400, &seenOff);
+    double msOff = -1.0;
+    for (const auto& m : seenOff)
+        if (m.find("\"type\":\"state\"") != std::string::npos) msOff = liveMsOf(m);
+    CHECK(msOff >= 0.0 && msOff < 0.05, "Q-LAT: minden modul ki -> live.ms automatikusan 0 ms (kapott: %.1f)", msOff);
+
+    // 2. EQ bekapcsolása (SPM) -> live.ms > 50 ms, majd IIR mód -> live.ms == 0 ms
+    wsSendText(s, "{\"type\":\"set_module_eq\",\"val\":1}");
+    const std::string stEqOn = wsWaitFor(s, "\"type\":\"state\"", 1000);
+    const double msEqOn = liveMsOf(stEqOn);
+    CHECK(msEqOn > 50.0, "Q-LAT: EQ be (SPM) -> live.ms > 50 ms (%.1f)", msEqOn);
+
+    wsSendText(s, "{\"type\":\"set_eq_mode\",\"val\":\"iir\"}");
+    const std::string stEqIir = wsWaitFor(s, "\"type\":\"state\"", 1000);
+    const double msEqIir = liveMsOf(stEqIir);
+    CHECK(msEqIir >= 0.0 && msEqIir < 0.05, "Q-LAT: EQ mód IIR -> live.ms 0 ms (%.1f)", msEqIir);
+
+    // 3. Limiter előretekintés húzása (10 gyors lépés): összevonva küld, nem 10 teljes state-et
+    wsSendText(s, "{\"type\":\"set_module_limiter\",\"val\":1}");
+    (void)wsWaitFor(s, "\"type\":\"state\"", 1000);
+    for (int k = 1; k <= 10; ++k) {
+        wsSendText(s, "{\"type\":\"set_limiter\",\"lookahead\":" + std::to_string(k) + ",\"oversampling\":0}");
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    }
+    std::vector<std::string> dragMsgs;
+    wsWaitFor(s, "nincs-ilyen-minta", 400, &dragMsgs);
+    int dragStateCount = 0;
+    double msDrag = -1.0;
+    for (const auto& m : dragMsgs) {
+        if (m.find("\"type\":\"state\"") != std::string::npos) {
+            ++dragStateCount;
+            msDrag = liveMsOf(m);
+        }
+    }
+    CHECK(dragStateCount >= 1 && dragStateCount <= 3 && std::fabs(msDrag - 10.0) < 0.5,
+          "Q-LAT: Limiter lookahead 10 lépéses húzás: %d összevont state, végleges %.1f ms (~10 ms)",
+          dragStateCount, msDrag);
+
+    // 4. Loudness be és módváltás, valamint Mono FIR
+    wsSendText(s, "{\"type\":\"set_module_limiter\",\"val\":0}");
+    (void)wsWaitFor(s, "\"type\":\"state\"", 1000);
+    wsSendText(s, "{\"type\":\"set_module_loudness\",\"val\":1}");
+    const double msLoud = liveMsOf(wsWaitFor(s, "\"type\":\"state\"", 1000));
+    CHECK(msLoud > 10.0, "Q-LAT: Loudness be (FFT 4096) -> live.ms > 10 ms (%.1f)", msLoud);
+
+    wsSendText(s, "{\"type\":\"set_loudness\",\"mode\":0}");
+    const double msLoudIir = liveMsOf(wsWaitFor(s, "\"type\":\"state\"", 1000));
+    CHECK(msLoudIir >= 0.0 && msLoudIir < 0.05, "Q-LAT: Loudness IIR -> live.ms 0 ms (%.1f)", msLoudIir);
+
+    // 5. Eredeti / Feldolgozott (A/B): a késés a kiegyenlítés miatt megmarad
+    wsSendText(s, "{\"type\":\"set_eq_mode\",\"val\":\"spm\"}");
+    const double msBeforeAb = liveMsOf(wsWaitFor(s, "\"type\":\"state\"", 1000));
+    wsSendText(s, "{\"type\":\"set_eq_compare\",\"compare\":1}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(160));
+    wsSendText(s, "{\"type\":\"get_state\"}");
+    const double msAb = liveMsOf(wsWaitFor(s, "\"type\":\"state\"", 1000));
+    CHECK(msBeforeAb > 50.0 && std::fabs(msAb - msBeforeAb) < 0.2,
+          "Q-LAT: Eredeti / Feldolgozott (A/B): a kiegyenlített késés megmarad (%.1f -> %.1f ms)", msBeforeAb, msAb);
+
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 int main(int argc, char** argv) {
     // "test_core xguard": csak a hangszóróvédelem döntései
     if (argc > 1 && std::string(argv[1]) == "xguard") {
@@ -9439,6 +9562,7 @@ int main(int argc, char** argv) {
     testBridgeIrCurveK39();
     testTierUpsampleFilter();
     testBridgeQualityTier();
+    testBridgeQualityLatencySync();
     testBridgeLoadAdvisor();
     testLiveSourceDecision();
     testBridgeLiveCap();

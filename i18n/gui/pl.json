@@ -4374,5 +4374,8 @@
   "video.scr.n": "Ekran {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "brak dekodera: {codec}",
-  "video.noSound": "Film jest odtwarzany bez dźwięku: brakuje dekodera jego ścieżki ({codec})."
+  "video.noSound": "Film jest odtwarzany bez dźwięku: brakuje dekodera jego ścieżki ({codec}).",
+  "meas.advice.lowSnr": "Stosunek sygnału do szumu wynosi {snr} dB, to niewiele. Głośniejszy sygnał testowy lub cichszy pokój mogą dać dokładniejszą krzywą.",
+  "meas.advice.unsmoothed": "Bez wygładzania widać każde drobne wahanie. Z wygładzaniem łatwiej ocenić ogólny przebieg.",
+  "meas.advice.useVar": "Wygładzanie zmienne"
 }

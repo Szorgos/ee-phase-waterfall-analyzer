@@ -4374,5 +4374,8 @@
   "video.scr.n": "Tela {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "sem decodificador: {codec}",
-  "video.noSound": "O filme está sem som: falta aqui o decodificador do áudio ({codec})."
+  "video.noSound": "O filme está sem som: falta aqui o decodificador do áudio ({codec}).",
+  "meas.advice.lowSnr": "A relação sinal-ruído é de {snr} dB, o que é baixo. Um sinal de teste mais alto ou uma sala mais silenciosa pode dar uma curva mais precisa.",
+  "meas.advice.unsmoothed": "Sem suavização, todas as pequenas oscilações ficam visíveis. Com suavização é mais fácil ver a tendência geral.",
+  "meas.advice.useVar": "Suavização variável"
 }

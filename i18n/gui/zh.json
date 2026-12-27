@@ -4374,5 +4374,8 @@
   "video.scr.n": "屏幕 {n}",
   "video.scr.ok": "确定",
   "video.noDecoder": "无解码器：{codec}",
-  "video.noSound": "影片正在无声播放：此处缺少其音轨的解码器（{codec}）。"
+  "video.noSound": "影片正在无声播放：此处缺少其音轨的解码器（{codec}）。",
+  "meas.advice.lowSnr": "信噪比为 {snr} dB，偏低。提高测试信号音量或在更安静的房间中测量可获得更准确的曲线。",
+  "meas.advice.unsmoothed": "不开启平滑时会显示每一处细微波动。开启平滑后更容易看清整体趋势。",
+  "meas.advice.useVar": "可变平滑"
 }

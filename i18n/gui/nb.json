@@ -4374,5 +4374,8 @@
   "video.scr.n": "Skjerm {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "ingen dekoder: {codec}",
-  "video.noSound": "Filmen spilles uten lyd: det mangler en dekoder for lyden ({codec})."
+  "video.noSound": "Filmen spilles uten lyd: det mangler en dekoder for lyden ({codec}).",
+  "meas.advice.lowSnr": "Signal-støy-forholdet er {snr} dB, som er lavt. Et kraftigere testsignal eller et stillere rom kan gi en mer nøyaktig kurve.",
+  "meas.advice.unsmoothed": "Uten utjevning synes hver minste svingning. Med utjevning er helhetsbildet lettere å lese.",
+  "meas.advice.useVar": "Variabel utjevning"
 }

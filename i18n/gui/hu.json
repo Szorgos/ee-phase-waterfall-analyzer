@@ -4374,5 +4374,8 @@
   "video.scr.n": "{n}. képernyő",
   "video.scr.ok": "Rendben",
   "video.noDecoder": "nincs dekóder: {codec}",
-  "video.noSound": "A film hang nélkül megy: a hangjához itt nincs dekóder ({codec})."
+  "video.noSound": "A film hang nélkül megy: a hangjához itt nincs dekóder ({codec}).",
+  "meas.advice.lowSnr": "A jel-zaj viszony {snr} dB, ez kevés. Hangosabb mérőjellel vagy csendesebb szobában pontosabb lehet a görbe.",
+  "meas.advice.unsmoothed": "Simítás nélkül minden apró ingadozás látszik. Az összkép simítva könnyebben áttekinthető.",
+  "meas.advice.useVar": "Változó simítás"
 }

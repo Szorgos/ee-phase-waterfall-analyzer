@@ -4374,5 +4374,8 @@
   "video.scr.n": "Screen {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "no decoder: {codec}",
-  "video.noSound": "The film is playing without sound: there is no decoder for its audio here ({codec})."
+  "video.noSound": "The film is playing without sound: there is no decoder for its audio here ({codec}).",
+  "meas.advice.lowSnr": "Signal-to-noise ratio is {snr} dB, which is low. A louder test signal or a quieter room can give a more accurate curve.",
+  "meas.advice.unsmoothed": "Without smoothing, every tiny fluctuation is visible. Smoothing makes the overall trend easier to read.",
+  "meas.advice.useVar": "Variable smoothing"
 }

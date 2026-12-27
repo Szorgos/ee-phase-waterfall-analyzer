@@ -4374,5 +4374,8 @@
   "video.scr.n": "Obrazovka {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "chybí dekodér: {codec}",
-  "video.noSound": "Film běží bez zvuku: chybí dekodér jeho zvukové stopy ({codec})."
+  "video.noSound": "Film běží bez zvuku: chybí dekodér jeho zvukové stopy ({codec}).",
+  "meas.advice.lowSnr": "Odstup signálu od šumu je {snr} dB, což je málo. Hlasitější měřicí signál nebo tišší místnost mohou dát přesnější křivku.",
+  "meas.advice.unsmoothed": "Bez vyhlazení je vidět každé drobné kolísání. S vyhlazením je celkový průběh přehlednější.",
+  "meas.advice.useVar": "Proměnné vyhlazení"
 }

@@ -4374,5 +4374,8 @@
   "video.scr.n": "Scherm {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "geen decoder: {codec}",
-  "video.noSound": "De film speelt zonder geluid: de decoder voor het geluid ontbreekt hier ({codec})."
+  "video.noSound": "De film speelt zonder geluid: de decoder voor het geluid ontbreekt hier ({codec}).",
+  "meas.advice.lowSnr": "De signaal-ruisverhouding is {snr} dB, dat is laag. Een luider testsignaal of een stillere kamer kan een nauwkeurigere curve geven.",
+  "meas.advice.unsmoothed": "Zonder afvlakking is elke kleine schommeling zichtbaar. Met afvlakking is het totaalbeeld makkelijker te overzien.",
+  "meas.advice.useVar": "Variabele afvlakking"
 }

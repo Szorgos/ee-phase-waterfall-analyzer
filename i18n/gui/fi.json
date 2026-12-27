@@ -4374,5 +4374,8 @@
   "video.scr.n": "Näyttö {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "ei dekooderia: {codec}",
-  "video.noSound": "Elokuva näkyy ilman ääntä: sen ääniraidan dekooderi puuttuu ({codec})."
+  "video.noSound": "Elokuva näkyy ilman ääntä: sen ääniraidan dekooderi puuttuu ({codec}).",
+  "meas.advice.lowSnr": "Signaali-kohinasuhde on {snr} dB, mikä on vähän. Voimakkaampi testisignaali tai hiljaisempi huone voi antaa tarkemman käyrän.",
+  "meas.advice.unsmoothed": "Ilman tasoitusta jokainen pieni vaihtelu näkyy. Tasoitettuna kokonaiskuva on helpompi hahmottaa.",
+  "meas.advice.useVar": "Muuttuva tasoitus"
 }

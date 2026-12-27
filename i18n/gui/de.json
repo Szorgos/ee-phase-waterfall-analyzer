@@ -4374,5 +4374,8 @@
   "video.scr.n": "Bildschirm {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "kein Decoder: {codec}",
-  "video.noSound": "Der Film läuft ohne Ton: Für seine Tonspur fehlt hier der Decoder ({codec})."
+  "video.noSound": "Der Film läuft ohne Ton: Für seine Tonspur fehlt hier der Decoder ({codec}).",
+  "meas.advice.lowSnr": "Der Signal-Rausch-Abstand beträgt {snr} dB, das ist niedrig. Ein lauteres Messsignal oder ein leiserer Raum kann eine genauere Kurve liefern.",
+  "meas.advice.unsmoothed": "Ohne Glättung ist jede kleinste Schwankung sichtbar. Mit Glättung ist der Gesamtverlauf leichter zu überblicken.",
+  "meas.advice.useVar": "Variable Glättung"
 }

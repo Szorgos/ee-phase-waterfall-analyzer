@@ -4374,5 +4374,8 @@
   "video.scr.n": "{n}. ekran",
   "video.scr.ok": "Tamam",
   "video.noDecoder": "kod çözücü yok: {codec}",
-  "video.noSound": "Film sessiz oynuyor: sesi için burada kod çözücü yok ({codec})."
+  "video.noSound": "Film sessiz oynuyor: sesi için burada kod çözücü yok ({codec}).",
+  "meas.advice.lowSnr": "Sinyal-gürültü oranı {snr} dB, bu düşük. Daha yüksek bir test sinyali veya daha sessiz bir oda daha doğru bir eğri verebilir.",
+  "meas.advice.unsmoothed": "Yumuşatma olmadan her küçük dalgalanma görünür. Yumuşatma ile genel görünüm daha kolay anlaşılır.",
+  "meas.advice.useVar": "Değişken yumuşatma"
 }

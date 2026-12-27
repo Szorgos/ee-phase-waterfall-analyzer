@@ -4374,5 +4374,8 @@
   "video.scr.n": "Schermo {n}",
   "video.scr.ok": "OK",
   "video.noDecoder": "nessun decodificatore: {codec}",
-  "video.noSound": "Il film è riprodotto senza audio: qui manca il decodificatore della traccia ({codec})."
+  "video.noSound": "Il film è riprodotto senza audio: qui manca il decodificatore della traccia ({codec}).",
+  "meas.advice.lowSnr": "Il rapporto segnale/rumore è di {snr} dB, un valore basso. Un segnale di prova più forte o una stanza più silenziosa può offrire una curva più precisa.",
+  "meas.advice.unsmoothed": "Senza attenuazione si vede ogni minima oscillazione. L'attenuazione rende più facile leggere l'andamento generale.",
+  "meas.advice.useVar": "Attenuazione variabile"
 }

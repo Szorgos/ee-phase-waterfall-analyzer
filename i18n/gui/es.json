@@ -4374,5 +4374,8 @@
   "video.scr.n": "Pantalla {n}",
   "video.scr.ok": "Aceptar",
   "video.noDecoder": "sin descodificador: {codec}",
-  "video.noSound": "La película se reproduce sin sonido: aquí falta el descodificador de su audio ({codec})."
+  "video.noSound": "La película se reproduce sin sonido: aquí falta el descodificador de su audio ({codec}).",
+  "meas.advice.lowSnr": "La relación señal-ruido es de {snr} dB, lo cual es bajo. Una señal de prueba más alta o una habitación más silenciosa puede dar una curva más precisa.",
+  "meas.advice.unsmoothed": "Sin suavizado se ven todas las pequeñas fluctuaciones. Con suavizado es más fácil ver la tendencia general.",
+  "meas.advice.useVar": "Suavizado variable"
 }
