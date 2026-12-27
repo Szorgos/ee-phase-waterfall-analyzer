@@ -1997,7 +1997,7 @@
   "np.mute": "Wycisz",
   "np.unmute": "Wyłącz wyciszenie",
   "np.dspExpand": "Rozwiń",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Ukryj",
   "lyrics.title": "Tekst utworu",
   "lyrics.srcLrc": "Z pliku LRC",
   "lyrics.srcTag": "Z tagu pliku audio",

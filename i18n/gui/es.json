@@ -1997,7 +1997,7 @@
   "np.mute": "Silenciar",
   "np.unmute": "Reactivar sonido",
   "np.dspExpand": "Desplegar",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Ocultar",
   "lyrics.title": "Letra",
   "lyrics.srcLrc": "De un archivo LRC",
   "lyrics.srcTag": "De la etiqueta del archivo de audio",

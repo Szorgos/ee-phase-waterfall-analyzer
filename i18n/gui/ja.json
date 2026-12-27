@@ -1997,7 +1997,7 @@
   "np.mute": "ミュート",
   "np.unmute": "ミュート解除",
   "np.dspExpand": "展開",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "非表示",
   "lyrics.title": "歌詞",
   "lyrics.srcLrc": "LRC ファイルから",
   "lyrics.srcTag": "音声ファイルのタグから",

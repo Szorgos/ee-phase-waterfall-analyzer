@@ -72,7 +72,7 @@ Az **Aqulify** ezt egyesíti a modern digitális jelfeldolgozással:
    * **Mérések tára:** a régi szobamérések megmaradnak, kettő összevethető.
 
 **Zenehallgatás (új az 5.5.1-ben):**
-   * **Dalszöveg:** a zenével együtt görög, `.lrc` / `.txt` fájlból vagy a zenefájl címkéjéből; az internetről nem tölt le semmit.
+   * **Dalszöveg:** a zenével együtt halad, `.lrc` / `.txt` fájlból vagy a zenefájl címkéjéből; az internetről nem tölt le semmit.
    * **Egy fájlba mentett lemezek (CUE):** számonként látszanak, a számok szünet nélkül mennek át egymásba.
    * **Internetrádió:** Felfedezés ajánlott adókkal ország és műfaj szerint; a nem titkosított szegmentált (HLS) adás is szól.
 

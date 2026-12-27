@@ -1997,7 +1997,7 @@
   "np.mute": "Mykistä",
   "np.unmute": "Poista mykistys",
   "np.dspExpand": "Laajenna",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Piilota",
   "lyrics.title": "Sanoitus",
   "lyrics.srcLrc": "LRC-tiedostosta",
   "lyrics.srcTag": "Äänitiedoston tunnisteesta",

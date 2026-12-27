@@ -1997,7 +1997,7 @@
   "np.mute": "Disattiva audio",
   "np.unmute": "Riattiva audio",
   "np.dspExpand": "Espandi",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Nascondi",
   "lyrics.title": "Testo",
   "lyrics.srcLrc": "Da un file LRC",
   "lyrics.srcTag": "Dal tag del file audio",

@@ -1997,7 +1997,7 @@
   "np.mute": "음소거",
   "np.unmute": "음소거 해제",
   "np.dspExpand": "펼치기",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "숨기기",
   "lyrics.title": "가사",
   "lyrics.srcLrc": "LRC 파일에서",
   "lyrics.srcTag": "오디오 파일 태그에서",

@@ -1997,7 +1997,7 @@
   "np.mute": "Ljud av",
   "np.unmute": "Ljud på",
   "np.dspExpand": "Visa mer",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Dölj",
   "lyrics.title": "Låttext",
   "lyrics.srcLrc": "Från en LRC-fil",
   "lyrics.srcTag": "Från ljudfilens tagg",

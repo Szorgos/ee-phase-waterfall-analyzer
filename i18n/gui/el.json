@@ -1997,7 +1997,7 @@
   "np.mute": "Σίγαση",
   "np.unmute": "Κατάργηση σίγασης",
   "np.dspExpand": "Ανάπτυξη",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Απόκρυψη",
   "lyrics.title": "Στίχοι",
   "lyrics.srcLrc": "Από αρχείο LRC",
   "lyrics.srcTag": "Από την ετικέτα του αρχείου ήχου",

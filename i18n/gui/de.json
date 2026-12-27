@@ -1997,7 +1997,7 @@
   "np.mute": "Stummschalten",
   "np.unmute": "Stummschaltung aufheben",
   "np.dspExpand": "Ausklappen",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Ausblenden",
   "lyrics.title": "Liedtext",
   "lyrics.srcLrc": "Aus einer LRC-Datei",
   "lyrics.srcTag": "Aus dem Tag der Audiodatei",

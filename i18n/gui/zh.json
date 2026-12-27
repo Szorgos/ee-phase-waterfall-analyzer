@@ -1997,7 +1997,7 @@
   "np.mute": "静音",
   "np.unmute": "取消静音",
   "np.dspExpand": "展开",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "隐藏",
   "lyrics.title": "歌词",
   "lyrics.srcLrc": "来自 LRC 文件",
   "lyrics.srcTag": "来自音频文件标签",

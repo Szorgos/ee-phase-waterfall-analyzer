@@ -1997,7 +1997,7 @@
   "np.mute": "Заглушить",
   "np.unmute": "Включить звук",
   "np.dspExpand": "Развернуть",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Скрыть",
   "lyrics.title": "Текст песни",
   "lyrics.srcLrc": "Из файла LRC",
   "lyrics.srcTag": "Из тега аудиофайла",

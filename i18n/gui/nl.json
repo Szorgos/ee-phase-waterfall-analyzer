@@ -1997,7 +1997,7 @@
   "np.mute": "Dempen",
   "np.unmute": "Dempen opheffen",
   "np.dspExpand": "Uitklappen",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Verbergen",
   "lyrics.title": "Songtekst",
   "lyrics.srcLrc": "Uit een LRC-bestand",
   "lyrics.srcTag": "Uit de tag van het audiobestand",

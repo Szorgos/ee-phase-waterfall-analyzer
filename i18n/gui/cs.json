@@ -1997,7 +1997,7 @@
   "np.mute": "Ztlumit",
   "np.unmute": "Zrušit ztlumení",
   "np.dspExpand": "Rozbalit",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Skrýt",
   "lyrics.title": "Text písně",
   "lyrics.srcLrc": "Ze souboru LRC",
   "lyrics.srcTag": "Ze štítku zvukového souboru",

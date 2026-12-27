@@ -18,7 +18,7 @@ Ez a kiadás a mindennapi zenehallgatást teszi kényelmesebbé: könnyebben tal
 - Néhány AAC-adó (HE-AACv2) elindulás után leállt; ezt is kijavítottuk.
 
 **Dalszöveg (új)**
-- **A zenével együtt görög** a Most szól nézetben és teljes képernyőn. Egy sorra kattintva odateker a szám.
+- **A zenével együtt halad** a Most szól nézetben és teljes képernyőn. Egy sorra kattintva odateker a szám.
 - A szöveget a zenefájl melletti .lrc vagy .txt fájlból, illetve a fájl címkéjéből olvassa. Az internetről nem tölt le semmit.
 - Időzítés nélküli szöveg is megjelenik, ilyenkor kézzel görgethető.
 
