@@ -4405,5 +4405,8 @@
   "comp.floor": "Støygrense",
   "comp.floorHint": "Så langt under opptakets gjennomsnitt hever den ikke lenger, så støyen ikke forsterkes.",
   "comp.matchHint": "Virker bare ved sammenligning: Originalen spilles med samme gjennomsnittlige lydstyrke.",
-  "comp.plotLabel": "Lydstyrken de siste 20 sekundene: original og utjevnet"
+  "comp.plotLabel": "Lydstyrken de siste 20 sekundene: original og utjevnet",
+  "meas.advice.lowSnr": "Signal-støy-forholdet er {snr} dB, som er lavt. Et kraftigere testsignal eller et stillere rom kan gi en mer nøyaktig kurve.",
+  "meas.advice.unsmoothed": "Uten utjevning synes hver minste svingning. Med utjevning er helhetsbildet lettere å lese.",
+  "meas.advice.useVar": "Variabel utjevning"
 }

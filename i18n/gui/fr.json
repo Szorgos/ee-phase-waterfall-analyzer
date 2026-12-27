@@ -4405,5 +4405,8 @@
   "comp.floor": "Seuil de bruit",
   "comp.floorHint": "Aussi loin sous la moyenne de l'enregistrement, il n'augmente plus, pour ne pas amplifier le bruit.",
   "comp.matchHint": "N'agit que sur la comparaison : l'Original est joué au même volume moyen.",
-  "comp.plotLabel": "Volume des 20 dernières secondes : original et égalisé"
+  "comp.plotLabel": "Volume des 20 dernières secondes : original et égalisé",
+  "meas.advice.lowSnr": "Le rapport signal/bruit est de {snr} dB, ce qui est faible. Un signal de test plus fort ou une pièce plus calme peut donner une courbe plus précise.",
+  "meas.advice.unsmoothed": "Sans lissage, chaque petite fluctuation est visible. Le lissage rend la tendance générale plus facile à lire.",
+  "meas.advice.useVar": "Lissage variable"
 }

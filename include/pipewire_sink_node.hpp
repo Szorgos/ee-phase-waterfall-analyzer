@@ -24,10 +24,14 @@
  * Haladó hangkimenet (audio_options.hpp): a pufferméret a csomópontok node.latency kérése (futás közben is
  * változtatható; a gráf a legkisebb kérést veszi). Ébren tartásnál egy csendes, nem passzív hangfolyam szól a saját
  * virtuális eszközünkre, így a lánc és a hangkártya akkor sem alszik el, ha éppen senki nem játszik.
+ *
+ * Késésjelzés (pw_latency_policy.hpp): a fő hurok az Aqulify eszköz bemenetén jelzi a lánc és a mögötte lévő kimenet
+ * késését (SPA_PARAM_Latency), hogy a videólejátszók és a böngészők a képet a hallott hanghoz igazíthassák.
  */
 #include <pipewire/pipewire.h>
 #include <spa/node/command.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/param/latency-utils.h>
 #include <spa/pod/builder.h>
 #include <spa/utils/result.h>
 
@@ -63,6 +67,7 @@
 #include "aq_i18n.hpp"
 #include "param_block.hpp"
 #include "pw_keepalive_policy.hpp"
+#include "pw_latency_policy.hpp"
 #include "pw_live_upsample_policy.hpp"
 #include "pw_reconnect_policy.hpp"
 #include "pw_silence_watchdog.hpp"
@@ -625,6 +630,7 @@ public:
         // 2. Lejátszó stream a valódi hangeszköz felé (hiba után a fő hurok időzítője újracsatlakoztatja)
         reconnectTimer_ = pw_loop_add_timer(l, onReconnectTimer, this);
         liveUpsGuardTimer_ = pw_loop_add_timer(l, onLiveUpsGuardTimer, this);
+        latencyTimer_ = pw_loop_add_timer(l, onLatencyTimer, this);
         if (!createAndConnectPlayback()) return fail("a lejátszó stream nem csatlakoztatható");
         reconcileKeepAlive();
 
@@ -678,6 +684,7 @@ public:
             if (reconnectTimer_) { pw_loop_destroy_source(l, reconnectTimer_); reconnectTimer_ = nullptr; }
             if (liveUpsGuardTimer_) { pw_loop_destroy_source(l, liveUpsGuardTimer_); liveUpsGuardTimer_ = nullptr; }
             if (resumeTimer_) { pw_loop_destroy_source(l, resumeTimer_); resumeTimer_ = nullptr; }
+            if (latencyTimer_) { pw_loop_destroy_source(l, latencyTimer_); latencyTimer_ = nullptr; }
             if (liveUpsEvent_) { pw_loop_destroy_source(l, liveUpsEvent_); liveUpsEvent_ = nullptr; }
             if (targetEvent_) { pw_loop_destroy_source(l, targetEvent_); targetEvent_ = nullptr; }
         }
@@ -742,6 +749,7 @@ private:
     struct pw_registry* registry_ = nullptr;          // csak a fő hurok szála
     struct spa_hook registryListener_{};
     struct spa_source* resumeTimer_ = nullptr;        // csak a fő hurok szála
+    struct spa_source* latencyTimer_ = nullptr;       // csak a fő hurok szála: a lánc késésének követése szóló hangnál
     struct spa_source* reconnectTimer_ = nullptr;     // csak a fő hurok szála (lejátszó stream újracsatlakozás)
     struct spa_source* targetEvent_ = nullptr;        // csak a fő hurok szála (célváltozás / ALSA elengedés ébresztése)
     pw_reconnect::State reconnect_;                   // csak a fő hurok szála
@@ -789,6 +797,7 @@ private:
         playbackStreaming.store(false, std::memory_order_release);
         playbackRate_.store(0, std::memory_order_relaxed);
         driverClockRate_.store(0, std::memory_order_relaxed);
+        downLatency_ = {};
         captureMismatchTicks_ = 0;
         updateOutputHeartbeatExpected();
         struct pw_stream* old = playbackPtr_.exchange(nullptr, std::memory_order_acq_rel);
@@ -831,6 +840,14 @@ private:
     bool playbackDecoupled_ = false;                  // a fő kimenet szétválasztott módban készült (csak a fő hurok szála)
     struct pw_node* ownSinkProxy_ = nullptr;          // saját aqulify_sink pw_node proxy (SPA_NODE_COMMAND_Suspend küldéséhez)
     uint32_t ownSinkProxyId_ = 0;                     // csak a fő hurok szála
+    // Késésjelzés (csak a fő hurok szála)
+    pw_latency::Latency downLatency_{};               // a lejátszó stream mögötti út (hangkártya) jelentett késése
+    pw_latency::Latency sentLatency_{};               // az Aqulify eszközön legutóbb jelzett késés
+    pw_latency::ChangeFilter ownLatency_;
+    pw_latency::BridgeAverage bridgeLatency_;
+    bool latencyDecoupled_ = false;                   // a legutóbbi kiértékelés szétválasztott módban futott
+    uint32_t latencyParamSeq_ = 0;                    // a szóló lánc által már átvett beállítás sorszáma
+    bool latencyLiveCap_ = false;                     // ugyanakkor az élő késési korlát
     int captureMismatchTicks_ = 0;                    // közvetlen módban tartós capture!=playback ráta-eltérés számláló (fő hurok)
     // Beragadt csend őr (közvetlen mód): a valós idejű szálak csak növelik, a fő hurok az ütemenkénti különbséget nézi
     std::atomic<uint32_t> rtCaptureCalls_{0}, rtPlaybackCalls_{0}, rtCopied_{0}, rtMismatchQ_{0}, rtNoInputQ_{0};
@@ -2375,6 +2392,85 @@ private:
         }
     }
 
+    /** A lánc saját késésének követése (fő hurok; szóló hangnál 50, különben 250 ms); a változást továbbadja a rendszernek. */
+    void evaluateLatency() {
+        const bool decoupled = liveUpsActive_.load(std::memory_order_acquire);
+        if (decoupled != latencyDecoupled_) {
+            latencyDecoupled_ = decoupled;
+            bridgeLatency_.reset();
+        }
+        pw_latency::Inputs in;
+        in.dspRate = sampleRate.load(std::memory_order_acquire);
+        if (!chainLatencyNow(in)) return;   // éppen írják a beállítást: a következő ütemben
+        multiout::MultiConfig mc;
+        uint32_t seq = 0;
+        if (!multiCfg_.tryRead(mc, seq)) return;   // éppen írják: a következő ütemben
+        if (mc.enabled) {
+            in.crossover = mc.mode == multiout::Mode::Crossover;
+            in.outputDelayMs += mc.outputs[0].delayMs;
+        }
+        if (decoupled) {
+            const livebridge::BridgeStatus st = liveBridge_.status();
+            if (st.active && st.prefilled) bridgeLatency_.add(st.latencyMs, st.underruns + st.overruns);
+            in.bridgeMs = bridgeLatency_.ms();
+        }
+        ownLatency_.update(pw_latency::ownLatency(in),
+                           decoupled ? pw_latency::kBridgeToleranceNs : pw_latency::kToleranceNs);
+        publishLatency();
+    }
+
+    /**
+     * A lánc és az impulzusválasz késése (fő hurok). A lánc az új beállítást csak hang feldolgozásakor veszi át: ha csendben
+     * változott, a várható késést számoljuk, hogy a következő lejátszás már a helyes értékkel induljon. A beállítást a
+     * saját másolatunkból olvassuk (a lánc params() mezőit a valós idejű szál írja). false: most nem olvasható.
+     */
+    bool chainLatencyNow(pw_latency::Inputs& in) {
+        ParamData wanted;
+        uint32_t seq = 0;
+        if (!params.tryRead(wanted, seq)) return false;
+        const bool cap = chain.liveCapEnabled();
+        if (playbackStreaming.load(std::memory_order_acquire) || (seq == latencyParamSeq_ && cap == latencyLiveCap_)) {
+            latencyParamSeq_ = seq;
+            latencyLiveCap_ = cap;
+            in.dspSamples = chain.dspLatencySamples(lastQuantum_.load(std::memory_order_relaxed));
+        } else {
+            in.dspSamples = liveq::chainLatency(chain.effectiveFor(wanted), in.dspRate, chain.firLatency()) +
+                            (wanted.has(kFlagConvolver) ? chain.convolverLatencySamples() : 0);
+        }
+        if (in.dspRate <= audioopt::kMaxDspRate) addFixedDelays(in, wanted);   // fölötte a lánc átenged
+        return true;
+    }
+
+    /** Az impulzusválasz saját késése és a két csatorna beállított késleltetésének közös része. */
+    void addFixedDelays(pw_latency::Inputs& in, const ParamData& d) const {
+        in.irMs = 1000.0 * chain.irDelaySeconds(d);
+        if (d.has(kFlagOutStage)) in.outputDelayMs += std::min(d.chDelayMs[0], d.chDelayMs[1]);
+    }
+
+    /** A jelzett késés frissítése az Aqulify eszköz bemenetén, ha változott (fő hurok). */
+    void publishLatency() {
+        if (!capture || pw_stream_get_state(capture, nullptr) < PW_STREAM_STATE_PAUSED) return;
+        const pw_latency::Latency l = pw_latency::combine(downLatency_, ownLatency_.published(), latencyDecoupled_,
+                                                          lastQuantum_.load(std::memory_order_relaxed),
+                                                          playbackRate_.load(std::memory_order_relaxed));
+        if (l == sentLatency_) return;
+        sentLatency_ = l;
+        struct spa_latency_info info{};
+        info.direction = SPA_DIRECTION_INPUT;
+        info.min_quantum = l.minQuantum;
+        info.max_quantum = l.maxQuantum;
+        info.min_rate = l.minRate;
+        info.max_rate = l.maxRate;
+        info.min_ns = l.minNs;
+        info.max_ns = l.maxNs;
+        uint8_t buf[256];
+        struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof(buf));
+        const struct spa_pod* params[1] = { spa_latency_build(&b, SPA_PARAM_Latency, &info) };
+        pw_stream_update_params(capture, params, 1);
+    }
+
+    static void onLatencyTimer(void* data, uint64_t) { static_cast<AetherSinkNode*>(data)->evaluateLatency(); }
+
     /** Az ébren tartás és a mintavétel-naplózás időzített kiértékelése (a fő hurok szálán). */
     static void onResumeTimer(void* data, uint64_t) {
         auto* self = static_cast<AetherSinkNode*>(data);
@@ -2383,6 +2479,7 @@ private:
         self->evaluateSilenceWatchdog();
         self->evaluateGapLog();
         self->evaluateLiveSources();
+        if (!self->playbackStreaming.load(std::memory_order_acquire)) self->evaluateLatency();   // szóló hangnál: latencyTimer_
         if (!self->liveUpsActive_.load(std::memory_order_acquire) &&
             self->playbackStreaming.load(std::memory_order_acquire)) {
             const uint32_t pbR = self->playbackRate_.load(std::memory_order_relaxed);
@@ -2497,6 +2594,15 @@ private:
 
     static void onPlaybackParamChanged(void* data, uint32_t id, const struct spa_pod* param) {
         auto* self = static_cast<AetherSinkNode*>(data);
+        if (param && id == SPA_PARAM_Latency) {
+            // A lejátszó stream mögötti út (hangkártya, Bluetooth) késése: a lánc késésével együtt adjuk tovább
+            struct spa_latency_info li{};
+            if (spa_latency_parse(param, &li) >= 0 && li.direction == SPA_DIRECTION_INPUT) {
+                self->downLatency_ = { li.min_quantum, li.max_quantum, li.min_rate, li.max_rate, li.min_ns, li.max_ns };
+                self->publishLatency();
+            }
+            return;
+        }
         if (!param || id != SPA_PARAM_Format) return;
         struct spa_audio_info_raw info{};
         if (spa_format_audio_raw_parse(param, &info) >= 0 && info.rate > 0) {
@@ -2520,6 +2626,10 @@ private:
         self->playbackStreaming.store(streaming, std::memory_order_release);
         self->updateOutputHeartbeatExpected();
         self->playbackState.store(static_cast<int>(state), std::memory_order_relaxed);
+        if (self->latencyTimer_) {
+            struct timespec iv{ 0, streaming ? 50 * 1000000L : 0 };
+            pw_loop_update_timer(pw_main_loop_get_loop(self->loop), self->latencyTimer_, &iv, &iv, false);
+        }
         if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
             self->playbackTriggerReady_.store(false, std::memory_order_release);
         }

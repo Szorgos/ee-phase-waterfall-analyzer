@@ -4407,5 +4407,8 @@
   "comp.floor": "Zajhatár",
   "comp.floorHint": "A felvétel átlaga alatt ennyivel már nem emel, így a zaj sem erősödik.",
   "comp.matchHint": "Csak az összehasonlításnál hat: az Eredeti ugyanolyan átlagos hangerőn szól.",
-  "comp.plotLabel": "A hangerő az utolsó 20 másodpercben: az eredeti és a kiegyenlített"
+  "comp.plotLabel": "A hangerő az utolsó 20 másodpercben: az eredeti és a kiegyenlített",
+  "meas.advice.lowSnr": "A jel-zaj viszony {snr} dB, ez kevés. Hangosabb mérőjellel vagy csendesebb szobában pontosabb lehet a görbe.",
+  "meas.advice.unsmoothed": "Simítás nélkül minden apró ingadozás látszik. Az összkép simítva könnyebben áttekinthető.",
+  "meas.advice.useVar": "Változó simítás"
 }

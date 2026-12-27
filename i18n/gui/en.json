@@ -4407,5 +4407,8 @@
   "comp.floor": "Noise limit",
   "comp.floorHint": "It stops raising sound this far below the recording average, so noise is not amplified.",
   "comp.matchHint": "Only affects the comparison: the Original plays at the same average loudness.",
-  "comp.plotLabel": "Loudness over the last 20 seconds: original and evened out"
+  "comp.plotLabel": "Loudness over the last 20 seconds: original and evened out",
+  "meas.advice.lowSnr": "Signal-to-noise ratio is {snr} dB, which is low. A louder test signal or a quieter room can give a more accurate curve.",
+  "meas.advice.unsmoothed": "Without smoothing, every tiny fluctuation is visible. Smoothing makes the overall trend easier to read.",
+  "meas.advice.useVar": "Variable smoothing"
 }

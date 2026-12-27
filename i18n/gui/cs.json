@@ -4405,5 +4405,8 @@
   "comp.floor": "Hranice šumu",
   "comp.floorHint": "Tak hluboko pod průměrem nahrávky už nezesiluje, takže neroste ani šum.",
   "comp.matchHint": "Působí jen při porovnání: Originál hraje se stejnou průměrnou hlasitostí.",
-  "comp.plotLabel": "Hlasitost za posledních 20 sekund: původní a vyrovnaná"
+  "comp.plotLabel": "Hlasitost za posledních 20 sekund: původní a vyrovnaná",
+  "meas.advice.lowSnr": "Odstup signálu od šumu je {snr} dB, což je málo. Hlasitější měřicí signál nebo tišší místnost mohou dát přesnější křivku.",
+  "meas.advice.unsmoothed": "Bez vyhlazení je vidět každé drobné kolísání. S vyhlazením je celkový průběh přehlednější.",
+  "meas.advice.useVar": "Proměnné vyhlazení"
 }

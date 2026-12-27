@@ -4405,5 +4405,8 @@
   "comp.floor": "Rauschgrenze",
   "comp.floorHint": "So weit unter dem Mittelwert der Aufnahme hebt er nicht mehr an, damit das Rauschen nicht lauter wird.",
   "comp.matchHint": "Wirkt nur beim Vergleich: Das Original spielt mit gleicher mittlerer Lautstärke.",
-  "comp.plotLabel": "Lautstärke der letzten 20 Sekunden: Original und ausgeglichen"
+  "comp.plotLabel": "Lautstärke der letzten 20 Sekunden: Original und ausgeglichen",
+  "meas.advice.lowSnr": "Der Signal-Rausch-Abstand beträgt {snr} dB, das ist niedrig. Ein lauteres Messsignal oder ein leiserer Raum kann eine genauere Kurve liefern.",
+  "meas.advice.unsmoothed": "Ohne Glättung ist jede kleinste Schwankung sichtbar. Mit Glättung ist der Gesamtverlauf leichter zu überblicken.",
+  "meas.advice.useVar": "Variable Glättung"
 }

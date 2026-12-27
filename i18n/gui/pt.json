@@ -4405,5 +4405,8 @@
   "comp.floor": "Limite de ruído",
   "comp.floorHint": "Tão abaixo da média da gravação já não aumenta, para não amplificar o ruído.",
   "comp.matchHint": "Só afeta a comparação: o Original toca com o mesmo volume médio.",
-  "comp.plotLabel": "Volume dos últimos 20 segundos: original e nivelado"
+  "comp.plotLabel": "Volume dos últimos 20 segundos: original e nivelado",
+  "meas.advice.lowSnr": "A relação sinal-ruído é de {snr} dB, o que é baixo. Um sinal de teste mais alto ou uma sala mais silenciosa pode dar uma curva mais precisa.",
+  "meas.advice.unsmoothed": "Sem suavização, todas as pequenas oscilações ficam visíveis. Com suavização é mais fácil ver a tendência geral.",
+  "meas.advice.useVar": "Suavização variável"
 }

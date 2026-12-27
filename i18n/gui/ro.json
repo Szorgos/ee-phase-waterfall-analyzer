@@ -4405,5 +4405,8 @@
   "comp.floor": "Prag de zgomot",
   "comp.floorHint": "Atât de mult sub media înregistrării nu mai ridică, ca să nu crească zgomotul.",
   "comp.matchHint": "Afectează doar comparația: Originalul se aude la același volum mediu.",
-  "comp.plotLabel": "Volumul din ultimele 20 de secunde: original și egalizat"
+  "comp.plotLabel": "Volumul din ultimele 20 de secunde: original și egalizat",
+  "meas.advice.lowSnr": "Raportul semnal-zgomot este {snr} dB, ceea ce este scăzut. Un semnal de test mai puternic sau o cameră mai liniștită poate oferi o curbă mai precisă.",
+  "meas.advice.unsmoothed": "Fără netezire se vede fiecare mică fluctuație. Cu netezire, imaginea de ansamblu este mai ușor de urmărit.",
+  "meas.advice.useVar": "Netezire variabilă"
 }

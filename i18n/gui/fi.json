@@ -4405,5 +4405,8 @@
   "comp.floor": "Kohinaraja",
   "comp.floorHint": "Näin kaukana äänitteen keskiarvon alapuolella se ei enää nosta, joten kohina ei voimistu.",
   "comp.matchHint": "Vaikuttaa vain vertailuun: Alkuperäinen soi samalla keskimääräisellä voimakkuudella.",
-  "comp.plotLabel": "Äänenvoimakkuus viimeisten 20 sekunnin ajalta: alkuperäinen ja tasoitettu"
+  "comp.plotLabel": "Äänenvoimakkuus viimeisten 20 sekunnin ajalta: alkuperäinen ja tasoitettu",
+  "meas.advice.lowSnr": "Signaali-kohinasuhde on {snr} dB, mikä on vähän. Voimakkaampi testisignaali tai hiljaisempi huone voi antaa tarkemman käyrän.",
+  "meas.advice.unsmoothed": "Ilman tasoitusta jokainen pieni vaihtelu näkyy. Tasoitettuna kokonaiskuva on helpompi hahmottaa.",
+  "meas.advice.useVar": "Muuttuva tasoitus"
 }

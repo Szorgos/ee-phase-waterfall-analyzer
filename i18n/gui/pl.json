@@ -4405,5 +4405,8 @@
   "comp.floor": "Próg szumu",
   "comp.floorHint": "Tak daleko poniżej średniej nagrania już nie podnosi, więc szum też nie rośnie.",
   "comp.matchHint": "Działa tylko przy porównaniu: Oryginał gra z taką samą średnią głośnością.",
-  "comp.plotLabel": "Głośność z ostatnich 20 sekund: oryginalna i wyrównana"
+  "comp.plotLabel": "Głośność z ostatnich 20 sekund: oryginalna i wyrównana",
+  "meas.advice.lowSnr": "Stosunek sygnału do szumu wynosi {snr} dB, to niewiele. Głośniejszy sygnał testowy lub cichszy pokój mogą dać dokładniejszą krzywą.",
+  "meas.advice.unsmoothed": "Bez wygładzania widać każde drobne wahanie. Z wygładzaniem łatwiej ocenić ogólny przebieg.",
+  "meas.advice.useVar": "Wygładzanie zmienne"
 }

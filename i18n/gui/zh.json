@@ -4405,5 +4405,8 @@
   "comp.floor": "噪声界限",
   "comp.floorHint": "比录音平均值低这么多时不再提升，噪声也不会变大。",
   "comp.matchHint": "仅影响对比：原声以相同的平均音量播放。",
-  "comp.plotLabel": "最近 20 秒的音量：原声与调节后"
+  "comp.plotLabel": "最近 20 秒的音量：原声与调节后",
+  "meas.advice.lowSnr": "信噪比为 {snr} dB，偏低。提高测试信号音量或在更安静的房间中测量可获得更准确的曲线。",
+  "meas.advice.unsmoothed": "不开启平滑时会显示每一处细微波动。开启平滑后更容易看清整体趋势。",
+  "meas.advice.useVar": "可变平滑"
 }

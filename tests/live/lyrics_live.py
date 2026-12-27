@@ -8,7 +8,7 @@ tekerés után a hely a jó sorra mutat; és megosztott módban a kiírt hely é
 (ebből számol a szöveg időzítése): legfeljebb MAX_LAG_MS, rövid és hosszú DSP-lánccal is.
 Minden szöveg kitalált.
 """
-import array, json, math, os, statistics, subprocess, sys, threading, time, wave
+import array, json, math, os, statistics, struct, subprocess, sys, threading, time, wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -218,6 +218,13 @@ measure("EQ lineáris fázissal, legjobb minőség, hosszú korlát")
 c.send(type="set_eq_mode", val=2)
 time.sleep(1.5)
 measure("EQ FFT módban")
+# Hosszú, lineáris fázisú szűrő: a hang az impulzusválasz fő csúcsának idejével (itt 0,8 s) később szól
+n = int(0.8 * SR)
+c.ws.send_binary(b"AEIR" + struct.pack("<5I", 1, SR, 1, n + 256, 1) + b"k" + bytes(4 * n) + struct.pack("<f", 1.0) + bytes(4 * 255))
+c.send(type="set_convolver", autogain=0, dry=-100, wet=0)
+c.send(type="set_module_convolver", val=1)
+time.sleep(1.5)
+measure("konvolver, 0,8 s-os szűrő")
 c.send(type="player_stop")
 
 print("MINDEN OK" if fails == 0 else f"{fails} HIBA")

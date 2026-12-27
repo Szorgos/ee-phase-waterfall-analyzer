@@ -4405,5 +4405,8 @@
   "comp.floor": "Límite de ruido",
   "comp.floorHint": "A esa distancia por debajo de la media ya no sube el nivel, para no amplificar el ruido.",
   "comp.matchHint": "Solo afecta a la comparación: el Original suena con el mismo volumen medio.",
-  "comp.plotLabel": "Volumen de los últimos 20 segundos: original e igualado"
+  "comp.plotLabel": "Volumen de los últimos 20 segundos: original e igualado",
+  "meas.advice.lowSnr": "La relación señal-ruido es de {snr} dB, lo cual es bajo. Una señal de prueba más alta o una habitación más silenciosa puede dar una curva más precisa.",
+  "meas.advice.unsmoothed": "Sin suavizado se ven todas las pequeñas fluctuaciones. Con suavizado es más fácil ver la tendencia general.",
+  "meas.advice.useVar": "Suavizado variable"
 }

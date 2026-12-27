@@ -4405,5 +4405,8 @@
   "comp.floor": "Ruisgrens",
   "comp.floorHint": "Zo ver onder het gemiddelde van de opname verhoogt hij niet meer, zodat de ruis niet sterker wordt.",
   "comp.matchHint": "Werkt alleen bij het vergelijken: het Origineel speelt even hard, gemiddeld genomen.",
-  "comp.plotLabel": "Volume van de laatste 20 seconden: origineel en gelijkgemaakt"
+  "comp.plotLabel": "Volume van de laatste 20 seconden: origineel en gelijkgemaakt",
+  "meas.advice.lowSnr": "De signaal-ruisverhouding is {snr} dB, dat is laag. Een luider testsignaal of een stillere kamer kan een nauwkeurigere curve geven.",
+  "meas.advice.unsmoothed": "Zonder afvlakking is elke kleine schommeling zichtbaar. Met afvlakking is het totaalbeeld makkelijker te overzien.",
+  "meas.advice.useVar": "Variabele afvlakking"
 }

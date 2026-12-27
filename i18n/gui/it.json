@@ -4405,5 +4405,8 @@
   "comp.floor": "Soglia del rumore",
   "comp.floorHint": "Così lontano sotto la media della registrazione non alza più, per non amplificare il rumore.",
   "comp.matchHint": "Agisce solo sul confronto: l'Originale suona allo stesso volume medio.",
-  "comp.plotLabel": "Volume degli ultimi 20 secondi: originale e livellato"
+  "comp.plotLabel": "Volume degli ultimi 20 secondi: originale e livellato",
+  "meas.advice.lowSnr": "Il rapporto segnale/rumore è di {snr} dB, un valore basso. Un segnale di prova più forte o una stanza più silenziosa può offrire una curva più precisa.",
+  "meas.advice.unsmoothed": "Senza attenuazione si vede ogni minima oscillazione. L'attenuazione rende più facile leggere l'andamento generale.",
+  "meas.advice.useVar": "Attenuazione variabile"
 }

@@ -4405,5 +4405,8 @@
   "comp.floor": "Brusgräns",
   "comp.floorHint": "Så långt under inspelningens medelvärde höjer den inte längre, så bruset förstärks inte.",
   "comp.matchHint": "Påverkar bara jämförelsen: Originalet spelas med samma genomsnittliga ljudstyrka.",
-  "comp.plotLabel": "Ljudstyrkan de senaste 20 sekunderna: original och utjämnad"
+  "comp.plotLabel": "Ljudstyrkan de senaste 20 sekunderna: original och utjämnad",
+  "meas.advice.lowSnr": "Signal-brusförhållandet är {snr} dB, vilket är lågt. En starkare testsignal eller ett tystare rum kan ge en mer exakt kurva.",
+  "meas.advice.unsmoothed": "Utan utjämning syns varje liten skiftning. Med utjämning är helheten lättare att överblicka.",
+  "meas.advice.useVar": "Variabel utjämning"
 }

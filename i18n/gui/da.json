@@ -4405,5 +4405,8 @@
   "comp.floor": "Støjgrænse",
   "comp.floorHint": "Så langt under optagelsens gennemsnit hæver den ikke længere, så støjen ikke forstærkes.",
   "comp.matchHint": "Virker kun ved sammenligning: Originalen afspilles med samme gennemsnitlige lydstyrke.",
-  "comp.plotLabel": "Lydstyrken de seneste 20 sekunder: original og udjævnet"
+  "comp.plotLabel": "Lydstyrken de seneste 20 sekunder: original og udjævnet",
+  "meas.advice.lowSnr": "Signal-støj-forholdet er {snr} dB, hvilket er lavt. Et kraftigere testsignal eller et mere stille rum kan give en mere nøjagtig kurve.",
+  "meas.advice.unsmoothed": "Uden udglatning ses hver lille udsving. Med udglatning er helhedsbilledet lettere at overskue.",
+  "meas.advice.useVar": "Variabel udglatning"
 }
