@@ -1504,7 +1504,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (msg.type === "harmonics_model") {
       const m = msg as HarmonicsModelMessage;
       if (Array.isArray(m.x) && Array.isArray(m.y) && m.x.length === m.y.length && m.x.length > 1)
-        set({ harmonicsModel: { drive: m.drive, topology: m.topology, x: m.x, y: m.y, load: m.load ?? null } });
+        set({ harmonicsModel: { drive: m.drive, topology: m.topology, x: m.x, y: m.y, shifts: m.shifts, curves: m.curves, load: m.load ?? null } });
       return;
     }
     if (msg.type === "state") {

@@ -62,29 +62,33 @@ inline std::string stateJson(const ParamData& p) {
 
 /**
  * spectrum.hx: in = a modul bemenő csúcsa a névleges kivezérléshez képest; db = a futó görbe 2.–5. felharmonikusa egy ekkora
- * csúcsú szinuszon, az alaphanghoz képest. Számított érték, nem a zene mért torzítása. -120 dB alatt null.
+ * csúcsú szinuszon, az alaphanghoz képest. Számított érték, nem a zene mért torzítása. -120 dB alatt null. shift = az
+ * ellenütemű munkapont pillanatnyi eltolódása (V); a felület ezzel választ a harmonics_model.curves görbéi között.
  */
-inline std::string liveJson(const ParamData& p, double in) {
+inline std::string liveJson(const ParamData& p, HarmonicsLive live) {
     double h[4];
-    curveHarmonics(curveIndex(p), in, h);
+    curveHarmonics(curveIndex(p), live.in, h, live.shift);
     std::string db = "[";
     for (int k = 0; k < 4; ++k) {
         if (k) db += ',';
         db += h[k] < -120.0 ? "null" : modjson::Writer::number(h[k], 1);
     }
-    return modjson::Writer().real("in", in, 3).raw("db", db + ']').done();
+    return modjson::Writer().real("in", live.in, 3).raw("db", db + ']').real("shift", live.shift, 2).done();
 }
 
-/** harmonics_model: a futó jelleggörbe a digitális bemenet (-1 … 1) szerint, és a visszahatás átvitele. */
+/**
+ * harmonics_model: a futó jelleggörbe a digitális bemenet (-1 … 1) szerint, és a visszahatás átvitele. Ellenüteműnél y a
+ * nyugalmi munkapont görbéje, curves pedig az eltolódottaké, shifts (V) szerint; az utóbbiak közt a rajz egyenesen vált.
+ */
 inline std::string modelJson(const ParamData& p, double seq) {
     constexpr int kPts = 65, kFreqs = 64;
     double x[kPts], y[kPts], f[kFreqs], db[kFreqs];
     const double k = p.harmTubeDrive / kTubeRealistic;
-    const auto* seg = tables().seg[curveIndex(p)];
-    for (int i = 0; i < kPts; ++i) {
-        x[i] = 2.0 * i / (kPts - 1) - 1.0;
-        y[i] = x[i] + (k > 1e-6 ? Tables::eval(seg, x[i] * k) / k : 0.0);
-    }
+    const auto curve = [&](double shift, double* to) {
+        for (int i = 0; i < kPts; ++i) to[i] = x[i] + (k > 1e-6 ? curveDelta(curveIndex(p), x[i] * k, shift) / k : 0.0);
+    };
+    for (int i = 0; i < kPts; ++i) x[i] = 2.0 * i / (kPts - 1) - 1.0;
+    curve(0.0, y);
     std::string load = "null";
     if (p.harmTubeLoad > 0) {
         for (int i = 0; i < kFreqs; ++i) {
@@ -96,6 +100,11 @@ inline std::string modelJson(const ParamData& p, double seq) {
     modjson::Writer w;
     w.raw("type", "\"harmonics_model\"");
     if (seq >= 0.0) w.real("seq", seq, 0);
+    if (p.harmTubeTopology != 0) {
+        double all[curves::kShifts][kPts];
+        for (int s = 0; s < curves::kShifts; ++s) curve(curves::kShiftV[s], all[s]);
+        w.reals("shifts", curves::kShiftV, curves::kShifts, 1).table("curves", all, curves::kShifts, 5);
+    }
     return w.integer("topology", p.harmTubeTopology).real("drive", p.harmTubeDrive).integer("mismatch", p.harmTubeMismatch)
         .reals("x", x, kPts, 4).reals("y", y, kPts, 5).raw("load", load).done();
 }

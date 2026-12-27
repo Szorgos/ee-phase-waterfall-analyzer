@@ -96,6 +96,12 @@ constexpr int32_t kEqFilterModeCount = 7;
 /** EasyEffects / LSP EQ üzemmód ("modeLabels": IIR, FIR, FFT, SPM) */
 enum class EqMode : int32_t { Iir = 0, Fir = 1, Fft = 2, Spm = 3 };
 
+/** A Felharmonikusok végfok-modelljének élő értékei a felületnek. */
+struct HarmonicsLive {
+    float in = -1.0f;      // a bemenő csúcs a névleges kivezérléshez képest; -1: nem fut
+    float shift = 0.0f;    // az ellenütemű munkapont eltolódása, V
+};
+
 struct EqBandPod {
     int32_t type = 1;        // EqBandType
     int32_t mode = 0;        // EqFilterMode
@@ -268,7 +274,7 @@ struct ParamData {
     int32_t harmSolo = 0;                  // 0 = nincs, 1 .. 5: csak ennek a sávnak a kísérőhangjai szólnak (nem marad meg)
     int32_t harmCompare = 0;               // A/B: 1 = az eredeti jel szól, kiegyenlítve (nem marad meg)
     int32_t harmTubeTopology = 0;          // 0 = egyvégű, 1 = ellenütemű
-    float harmTubeDrive = 40.0f;           // 0 .. 100 %: kivezérlés; 66,7 %-ig valósághű
+    float harmTubeDrive = 40.0f;           // 0 .. 100 %: kivezérlés; egyvégűnél 66,7, ellenüteműnél 59 %-ig valósághű
     int32_t harmTubeMismatch = 1;          // 0 / 1 / 2 = 0 / 5 / 10 % csőpár-eltérés (csak ellenüteműnél)
     int32_t harmTubeLoad = 0;              // a hangszóró visszahatása: 0 = ki, 1 .. 3 = 0,6 / 1,5 / 2,5 ohm
 

@@ -2,7 +2,7 @@ import { CircleHelp } from "lucide-react";
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, TUBE_REALISTIC, type MoodId } from "@/dsp/harmonics";
+import { hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, tubeLimit, type MoodId } from "@/dsp/harmonics";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { About } from "./About";
@@ -96,7 +96,7 @@ function Topologies() {
         ))}
       </div>
       <HarmSlider label={t("harm.drive")} value={tube.drive} max={100} kind="odd" onChange={(drive) => setHarmonics({ tube: { drive } })} testId="harm-drive">
-        <div className="aq-harm-scale" style={{ gridTemplateColumns: `${TUBE_REALISTIC}% 1fr` }}>
+        <div className="aq-harm-scale" style={{ gridTemplateColumns: `${tubeLimit(tube.topology)}% 1fr` }}>
           <span>{t("harm.realistic")}</span>
           <span data-over="true">{t("harm.stronger")}</span>
         </div>

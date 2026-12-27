@@ -9,8 +9,10 @@ export const HARMONICS_CAP = "harmonics";
 export const MAX_BANDS = 5;
 /** A 2., 3., 4., 5. felharmonikus legnagyobb mértéke (%), mint a motorban (kHarmMaxPct). */
 export const MAX_PCT = [20, 15, 8, 6] as const;
-/** A „Kivezérlés” skála eddig valósághű (kTubeRealistic). */
+/** A „Kivezérlés” itt adja a névleges teljes kivezérlést, a jelleggörbe x = 1 pontját (kTubeRealistic). */
 export const TUBE_REALISTIC = 200 / 3;
+/** Eddig valósághű a kivezérlés: egyvégűnél a névlegesig, ellenüteműnél addig, amíg a torzítás el nem éri az adatlap legnagyobb értékét (kTubeLimitPushPull). */
+export const tubeLimit = (topology: number): number => (topology === 0 ? TUBE_REALISTIC : 59);
 export const TUBE_MISMATCH_PCT = [0, 5, 10] as const;
 
 export interface HarmonicsTube {
@@ -36,9 +38,10 @@ export interface HarmonicsParams {
 
 export type HarmonicsPatch = Partial<Omit<HarmonicsParams, "tube">> & { tube?: Partial<HarmonicsTube> };
 
-/** Az élő érték (spectrum.hx): a bemenő csúcs a névleges kivezérléshez képest, és a futó görbe H2–H5 értéke. */
+/** Az élő érték (spectrum.hx): a bemenő csúcs a névlegeshez képest, a futó görbe H2–H5 értéke, és az ellenütemű munkapont eltolódása (V). */
 export interface HarmonicsLive {
   in: number;
+  shift?: number;
   db: Array<number | null>;
 }
 
@@ -47,6 +50,9 @@ export interface HarmonicsModel {
   topology: number;
   x: number[];
   y: number[];
+  /** Ellenüteműnél: az eltolódott munkapontok (V) és a görbéik; az élő görbe a kettő között egyenesen vált. */
+  shifts?: number[];
+  curves?: number[][];
   load: { freq: number[]; db: number[] } | null;
 }
 
@@ -150,6 +156,16 @@ export function moodOf(p: HarmonicsParams): MoodId | null {
   if (DEFAULT_XOVER[4]!.some((f, i) => Math.abs(p.xover[i]! - f) > 0.5)) return null;
   const same = (pct: readonly (readonly number[])[]) => pct.every((r, b) => r.every((v, k) => Math.abs(v - p.pct[b]![k]!) < 0.05));
   return MOODS.find((m) => same(m.pct))?.id ?? null;
+}
+
+/** A pillanatnyi jelleggörbe: a két szomszédos munkapont görbéje között, ahogy a motor is számol. */
+export function curveNow(m: Pick<HarmonicsModel, "y" | "shifts" | "curves">, shift = 0): number[] {
+  const { shifts, curves } = m;
+  if (!shifts || !curves || curves.length !== shifts.length || shifts.length < 2 || !(shift > 0)) return m.y;
+  let i = 0;
+  while (i < shifts.length - 2 && shift > shifts[i + 1]!) i++;
+  const w = Math.min(1, (shift - shifts[i]!) / (shifts[i + 1]! - shifts[i]!));
+  return curves[i]!.map((v, k) => v + w * (curves[i + 1]![k]! - v));
 }
 
 /** A legtöbb felharmonikust hozzáadó sáv (egyezésnél a mélyebb). */

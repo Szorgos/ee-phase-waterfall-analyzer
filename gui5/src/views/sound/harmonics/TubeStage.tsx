@@ -1,5 +1,5 @@
 import { useDspStore } from "@/store/dspStore";
-import { TUBE_REALISTIC, type HarmonicsModel } from "@/dsp/harmonics";
+import { curveNow, tubeLimit, TUBE_REALISTIC, type HarmonicsModel } from "@/dsp/harmonics";
 import { kindKey, KindMark, ORDERS, useHarmonicsLive, useHarmonicsModel, useT } from "./parts";
 
 const S = 200;   // a jelleggörbe rajzának oldala (viewBox)
@@ -23,9 +23,10 @@ export function TubeStage() {
   const on = useDspStore((s) => s.modules.harmonics && !s.harmonics.compare);
   const tube = useDspStore((s) => s.harmonics.tube);
   const kind = tube.topology === 0 ? "even" : "odd";
+  const y = model ? curveNow(model, on ? live?.shift : 0) : [];   // tartós hangos jelnél az ellenütemű görbe lassan ellaposodik
   const span = model ? Math.max(1, ...model.y.map(Math.abs)) * 1.04 : 1;
   const px = (x: number) => ((x + 1) / 2) * S;
-  const py = (y: number) => S / 2 - (y / span) * (S / 2);
+  const py = (v: number) => S / 2 - (v / span) * (S / 2);
   const k = tube.drive / TUBE_REALISTIC;
   const dot = on && live && model && live.in > 0.001 && k > 0 ? Math.min(1, live.in / k) : null;
   const db = on && dot !== null ? live!.db : null;
@@ -48,10 +49,10 @@ export function TubeStage() {
                 <path
                   className="aq-harm-bend"
                   data-kind={kind}
-                  d={`M${model.x.map((x, i) => `${px(x)} ${py(model.y[i]!)}`).join("L")}L${px(1)} ${py(1)}L${px(-1)} ${py(-1)}Z`}
+                  d={`M${model.x.map((x, i) => `${px(x)} ${py(y[i]!)}`).join("L")}L${px(1)} ${py(1)}L${px(-1)} ${py(-1)}Z`}
                 />
                 <path className="aq-harm-straight" d={`M${px(-1)} ${py(-1)}L${px(1)} ${py(1)}`} />
-                <path className="aq-harm-line" data-kind={kind} d={`M${model.x.map((x, i) => `${px(x)} ${py(model.y[i]!)}`).join("L")}`} data-testid="harm-curve" />
+                <path className="aq-harm-line" data-kind={kind} d={`M${model.x.map((x, i) => `${px(x)} ${py(y[i]!)}`).join("L")}`} data-testid="harm-curve" />
               </>
             )}
           </svg>
@@ -59,7 +60,7 @@ export function TubeStage() {
             <i
               className="aq-harm-dot"
               data-kind={kind}
-              style={{ left: `${(px(dot) / S) * 100}%`, top: `${(py(curveAt(model!, dot)) / S) * 100}%` }}
+              style={{ left: `${(px(dot) / S) * 100}%`, top: `${(py(curveAt({ x: model!.x, y }, dot)) / S) * 100}%` }}
               data-testid="harm-dot"
               aria-hidden="true"
             />
@@ -71,7 +72,7 @@ export function TubeStage() {
       <figure dir="ltr">
         <figcaption>
           <strong>{t("harm.bars")}</strong>
-          <span>{t(tube.drive <= TUBE_REALISTIC + 0.05 ? "harm.realistic" : "harm.stronger")}</span>
+          <span>{t(tube.drive <= tubeLimit(tube.topology) + 0.05 ? "harm.realistic" : "harm.stronger")}</span>
         </figcaption>
         <div className="aq-harm-bars">
           {[-40, -60, -80, -100].map((v) => (

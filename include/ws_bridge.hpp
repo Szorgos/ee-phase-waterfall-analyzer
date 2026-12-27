@@ -94,8 +94,8 @@ struct BridgeCallbacks {
     std::function<double()> gainReduction;
     /** A Bass Enhancer felharmonikus-szintje dB-ben (opcionális, a spektrum üzenethez). */
     std::function<double()> bassHarmonics;
-    /** A Felharmonikusok végfok-modelljének bemenő csúcsa a névlegeshez képest, -1: nem fut (opcionális, spectrum.hx). */
-    std::function<double()> harmonicsInput;
+    /** A Felharmonikusok végfok-modelljének élő értékei, in = -1: nem fut (opcionális, spectrum.hx). */
+    std::function<HarmonicsLive()> harmonicsInput;
     // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
     // nincs beállítva: a futásidejű mezők elmaradnak
     std::function<MonoRuntime(int zone, const ParamData& wanted)> monoRuntime;
@@ -4311,11 +4311,11 @@ private:
     /** spectrum.hx (harm::liveJson), legfeljebb 10-szer másodpercenként újraszámolva; üres, ha a végfok-modell nem fut. */
     std::string harmonicsLive() const {
         if (!cb_.harmonicsInput || !cb_.getParams) return {};
-        const double in = cb_.harmonicsInput();
-        if (in < 0.0) return {};
+        const HarmonicsLive live = cb_.harmonicsInput();
+        if (live.in < 0.0f) return {};
         const auto now = std::chrono::steady_clock::now();
         if (harmLive_.empty() || now - harmLiveAt_ >= std::chrono::milliseconds(100)) {
-            harmLive_ = harm::liveJson(cb_.getParams(), in);
+            harmLive_ = harm::liveJson(cb_.getParams(), live);
             harmLiveAt_ = now;
         }
         return harmLive_;

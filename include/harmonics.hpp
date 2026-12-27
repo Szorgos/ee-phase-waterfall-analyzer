@@ -13,7 +13,8 @@
  *    burkolót kap, a „Hangerővel erősödő” mód szorzója közöset, így a sztereó kép nem húzódik el.
  *  - Számított végfok-modell (harmMode = 1): EGY szélessávú, pillanatnyi jelleggörbe, sávbontás és burkoló nélkül.
  *    A görbéket a tools/tube_curve_gen.py számolja csőegyenletekből (harmonics_curves.hpp). Egyvégű vagy ellenütemű
- *kapcsolás (triódák), az utóbbinál 0 / 5 / 10 % csőpár-eltéréssel. Visszacsatolást, meghajtót, kimenő transzformátort és
+ *    kapcsolás (triódák), az utóbbinál 0 / 5 / 10 % csőpár-eltéréssel. Az ellenütemű munkapontja csatornánként lassan
+ *    követi a csövek átlagáramát (katódellenállás és kondenzátor), ezért tartós hangos jelnél összenyom. Visszacsatolást, meghajtót, kimenő transzformátort és
  *    tápegységet NEM modellez. A mellékág aluláteresztőjének késését a száraz ág egész mintákkal követi, hogy a görbe
  *    a jel és ne egy eltolt mása szerint hasson.
  *  - A hangszóró visszahatása (harmTubeLoad, alapból ki): a kimeneti ellenállás hatása egy tipikus kétutas hangsugárzó
@@ -49,7 +50,9 @@ constexpr double kGuardKnee = 0.25, kGuardSpan = 0.10;   // a hozzáadott rész 
 constexpr double kSmoothMs = 5.0;          // a mértékek és a szorzó simítása
 constexpr double kGlideOctPerSec = 2.0;    // a sávhatárok csúszása: ilyen lassan a burkoló követni tudja
 constexpr double kWarmMs = 30.0;           // egy most megszólaló sáv burkolója eddig csak mér, a hang utána úszik be
-constexpr double kTubeRealistic = 200.0 / 3.0;   // a „Kivezérlés” eddig valósághű: itt a teljes kivezérlés a névleges
+constexpr double kTubeRealistic = 200.0 / 3.0;   // a „Kivezérlés” itt adja a névleges teljes kivezérlést (x = 1); egyvégűnél eddig valósághű
+constexpr double kTubeLimitPushPull = 59.0;      // ellenüteműnél eddig valósághű: itt éri el a torzítás teljes szinusznál az adatlap legnagyobb értékét (1,8 %)
+constexpr size_t kBiasStride = 4;          // a munkapont ennyi belső mintánként lép: 44,1 kHz-en vagy sűrűbben
 constexpr size_t kCtl = 32;                // a burkoló és a szorzók lépésköze a belső rátán
 constexpr double kDenormFloor = 1e-25;
 
@@ -208,6 +211,7 @@ struct Tables {
     double c1 = 0.0, c2 = 0.0;
     static constexpr int kSeg = curves::kPoints - 1;
     double seg[curves::kCurves][kSeg][4];
+    double bias[curves::kShifts][kSeg][4];   // ide húzná a munkapontot a csövek átlagárama (V)
     static constexpr int kW = 512;
     std::array<double, kW + 1> cum{};   // 20 Hz – 20 kHz, logaritmikus lépésben
 
@@ -236,8 +240,9 @@ struct Tables {
         c1 = a[47];
         c2 = b[16];
 
-        for (int c = 0; c < curves::kCurves; ++c) {
-            const double* y = curves::kDelta[c];
+        for (int c = 0; c < curves::kCurves + curves::kShifts; ++c) {
+            const double* y = c < curves::kCurves ? curves::kDelta[c] : curves::kBias[c - curves::kCurves];
+            double(*to)[4] = c < curves::kCurves ? seg[c] : bias[c - curves::kCurves];
             const int last = curves::kPoints - 1;
             const auto slope = [&](int i) {
                 if (i >= 2 && i <= last - 2) return (y[i - 2] - 8 * y[i - 1] + 8 * y[i + 1] - y[i + 2]) / 12.0;
@@ -247,10 +252,10 @@ struct Tables {
             };
             for (int i = 0; i < kSeg; ++i) {
                 const double m0 = slope(i), m1 = slope(i + 1), dy = y[i + 1] - y[i];
-                seg[c][i][0] = y[i];
-                seg[c][i][1] = m0;
-                seg[c][i][2] = 3 * dy - 2 * m0 - m1;
-                seg[c][i][3] = m0 + m1 - 2 * dy;
+                to[i][0] = y[i];
+                to[i][1] = m0;
+                to[i][2] = 3 * dy - 2 * m0 - m1;
+                to[i][3] = m0 + m1 - 2 * dy;
             }
         }
 
@@ -298,16 +303,55 @@ inline const Tables& tables() {
     return t;
 }
 
-/** A beállításhoz tartozó jelleggörbe sorszáma. */
-inline int curveIndex(const ParamData& d) { return d.harmTubeTopology == 0 ? 0 : 1 + std::clamp(d.harmTubeMismatch, 0, 2); }
+/** A beállításhoz tartozó jelleggörbe sorszáma a nyugalmi munkapontban; ellenüteműnél utána az eltolódottak állnak. */
+inline int curveIndex(const ParamData& d) {
+    return d.harmTubeTopology == 0 ? 0 : 1 + curves::kShifts * std::clamp(d.harmTubeMismatch, 0, 2);
+}
+
+/** Az eltolódás két szomszédos táblázata és a felső súlya. */
+struct ShiftAt {
+    int i = 0;
+    double w = 0.0;
+    explicit ShiftAt(double volts) {
+        while (i < curves::kShifts - 2 && volts > curves::kShiftV[i + 1]) ++i;
+        w = (volts - curves::kShiftV[i]) / (curves::kShiftV[i + 1] - curves::kShiftV[i]);
+    }
+};
+constexpr double kMaxShift = curves::kShiftV[curves::kShifts - 1];
+
+/** A görbe eltérése az egyenestől x-nél, `shift` V eltolódásnál (egyvégűnél nincs hatása). */
+inline double curveDelta(int curve, double x, double shift) {
+    const Tables& t = tables();
+    const double a = Tables::eval(t.seg[curve], x);
+    if (curve == 0 || !(shift > 0.0)) return a;
+    const ShiftAt s(std::min(shift, kMaxShift));
+    return (1.0 - s.w) * Tables::eval(t.seg[curve + s.i], x) + s.w * Tables::eval(t.seg[curve + s.i + 1], x);
+}
+
+/** Állandósult eltolódás (V) egy `peak` csúcsú szinusznál: ott, ahol a csövek átlagárama épp ennyit ejt. Nem foglal. */
+inline double settledShift(double peak) {
+    const Tables& t = tables();
+    double lo = 0.0, hi = kMaxShift;
+    for (int k = 0; k < 14; ++k) {
+        const double mid = 0.5 * (lo + hi);
+        const ShiftAt s(mid);
+        double sum = 0.0;
+        for (int i = 0; i < 16; ++i) {   // a függvény páros: elég egy negyed periódus
+            const double x = peak * std::sin(0.5 * kPi * (i + 0.5) / 16.0);
+            sum += (1.0 - s.w) * Tables::eval(t.bias[s.i], x) + s.w * Tables::eval(t.bias[s.i + 1], x);
+        }
+        (sum / 16.0 > mid ? lo : hi) = mid;
+    }
+    return 0.5 * (lo + hi);
+}
 
 /** A görbe 2.–5. felharmonikusa (dB az alaphanghoz) egy `peak` csúcsú szinuszon (1 = névleges kivezérlés). Nem valós idejű. */
-inline void curveHarmonics(int curve, double peak, double out[4]) {
+inline void curveHarmonics(int curve, double peak, double out[4], double shift = 0.0) {
     constexpr int n = 256;
     double re[6] = {}, im[6] = {};
     peak = std::clamp(peak, 0.0, curves::kRange);
     for (int i = 0; i < n; ++i) {
-        const double a = 2.0 * kPi * i / n, x = peak * std::sin(a), y = x + Tables::eval(tables().seg[curve], x);
+        const double a = 2.0 * kPi * i / n, x = peak * std::sin(a), y = x + curveDelta(curve, x, shift);
         for (int k = 1; k < 6; ++k) { re[k] += y * std::cos(k * a); im[k] += y * std::sin(k * a); }
     }
     const double f = std::hypot(re[1], im[1]);
@@ -348,6 +392,7 @@ public:
         kGlide_ = kGlideOctPerSec * std::log(2.0) * kCtl / fsInt_;
         warm_ = static_cast<uint32_t>(std::ceil(kWarmMs * 1e-3 * fsInt_ / kCtl));
         dcR_ = std::exp(-2.0 * kPi * kDcHz / fsInt_);
+        kBias_ = kBiasStride / (curves::kBiasTau * fsInt_);
         rampLen_ = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(kSmoothMs * 1e-3 * sr_)));
         align_ = tubeAlign(sr_);
         designLoad();
@@ -393,6 +438,8 @@ public:
         std::memset(dry_, 0, sizeof dry_);
         std::memset(sideTail_, 0, sizeof sideTail_);
         dcX_[0] = dcX_[1] = dcY_[0] = dcY_[1] = 0.0;
+        shift_[0] = shift_[1] = 0.0;
+        inShift_.store(0.0f, std::memory_order_relaxed);
         pos_ = 0;
         ctl_ = 0;
         peak_ = 0.0;
@@ -416,6 +463,9 @@ public:
     size_t latency() const { return latency_; }
     /** A végfok-modell bemenő csúcsa a névleges kivezérléshez képest, kb. 0,15 s-os lecsengéssel (bármely szálról). */
     double inputPeak() const { return inPeak_.load(std::memory_order_relaxed); }
+    /** Az ellenütemű modell munkapontjának eltolódása, a két csatorna közül a nagyobb (V; bármely szálról). */
+    double biasShift() const { return inShift_.load(std::memory_order_relaxed); }
+    HarmonicsLive live() const { return { inPeak_.load(std::memory_order_relaxed), inShift_.load(std::memory_order_relaxed) }; }
     /** Az állandó hangerő-kiegyenlítés célértéke (teszteknek). */
     double matchGainTarget() const { return gT_; }
     /** Hányszor kellett a hozzáadott részt nem véges érték miatt eldobni (teszteknek). */
@@ -506,9 +556,10 @@ private:
             double g = load_ ? std::pow(10.0, curves::kLoadMatchDb[load_ - 1] / 20.0) : 1.0;
             if (driveT_ > 0.0) {
                 double sum = 0.0, sq = 0.0, ref = 0.0;
+                const double shift = curve_ ? settledShift(kDynRef * driveT_) : 0.0;
                 for (int i = 0; i < 64; ++i) {
                     const double x = kDynRef * std::sin(2.0 * kPi * (i + 0.5) / 64.0);
-                    const double y = x + Tables::eval(t_.seg[curve_], x * driveT_) / driveT_;
+                    const double y = x + curveDelta(curve_, x * driveT_, shift) / driveT_;
                     sum += y; sq += y * y; ref += x * x;
                 }
                 g *= std::sqrt(ref / (sq - sum * sum / 64.0));
@@ -686,6 +737,31 @@ private:
         }
     }
 
+    /**
+     * Az ellenütemű kapcsolás egy csatornán. A munkapontot a katódkondenzátor feszültsége adja, amely a csövek átlagárama felé
+     * tart (C·dVk/dt = Ik - Vk/Rk). Az áram maga is függ Vk-tól, ezért a valódi időállandó az Rk·C kb. ötöde. A két
+     * szomszédos munkapont görbéje között egyenesen vált; a szakaszt kCtl mintánként választja.
+     */
+    void pushPull(int c, const double* x, double* y, size_t n, double dk) {
+        double s = shift_[c];
+        const ShiftAt a(s);
+        const double base = curves::kShiftV[a.i], inv = 1.0 / (curves::kShiftV[a.i + 1] - base);
+        const double(*lo)[4] = t_.seg[curve_ + a.i];
+        const double(*hi)[4] = t_.seg[curve_ + a.i + 1];
+        double w = a.w;
+        for (size_t i = 0; i < n; ++i) {
+            const double k = drive0_ + dk * static_cast<double>(static_cast<int>(ctl_ + i + 1)), v = x[i] * k;
+            if ((ctl_ + i) % kBiasStride == 0) {
+                const double to = (1.0 - w) * Tables::eval(t_.bias[a.i], v) + w * Tables::eval(t_.bias[a.i + 1], v);
+                s += kBias_ * (to - s);
+                s = s > 1e-9 ? std::min(s, kMaxShift) : 0.0;   // NaN -> 0
+                w = (s - base) * inv;
+            }
+            y[i] = k > 1e-6 ? ((1.0 - w) * Tables::eval(lo, v) + w * Tables::eval(hi, v)) / k : 0.0;
+        }
+        shift_[c] = s;
+    }
+
     void tube(size_t n) {
         const double (*seg)[4] = t_.seg[curve_];
         for (size_t at = 0; at < n;) {
@@ -699,6 +775,7 @@ private:
             for (int c = 0; c < 2; ++c) {
                 const double* x = side_[c] + at;
                 double* y = delta_[c] + at;
+                if (curve_) { pushPull(c, x, y, r, dk); continue; }
                 for (size_t i = 0; i < r; ++i) {
                     const double k = drive0_ + dk * static_cast<double>(static_cast<int>(ctl_ + i + 1));
                     y[i] = k > 1e-6 ? Tables::eval(seg, x[i] * k) / k : 0.0;
@@ -707,6 +784,7 @@ private:
             ctl_ = (ctl_ + r) % kCtl;
             at += r;
         }
+        inShift_.store(static_cast<float>(std::max(shift_[0], shift_[1])), std::memory_order_relaxed);
     }
 
     void chunk(float* L, float* R, size_t m) {
@@ -811,7 +889,7 @@ private:
     double dynT_ = 0.0, dyn_ = 0.0, driveT_ = 0.0, drive_ = 0.0, drive0_ = 0.0, drive1_ = 0.0;
     double gT_ = 1.0, g_ = 1.0, gStep_ = 0.0;
     uint32_t gLeft_ = 0, rampLen_ = 240, warm_ = 60;
-    double kSlow_ = 0, kFast_ = 0, kSmooth_ = 0, kGlide_ = 0, dcR_ = 0;
+    double kSlow_ = 0, kFast_ = 0, kSmooth_ = 0, kGlide_ = 0, dcR_ = 0, kBias_ = 0;
 
     Bq lp_[4], hp_[kHarmMaxBands - 1][2], loadBq_[curves::kLoadSections];
     Band band_[kHarmMaxBands];
@@ -820,11 +898,12 @@ private:
     double side_[2][kMaxInt], delta_[2][kMaxInt], out_[2][kBase];
     double sideTail_[2][4];
     double dcX_[2], dcY_[2];
+    double shift_[2] = {};   // az ellenütemű munkapont eltolódása (V)
     float dry_[2][kDry];
     size_t pos_ = 0, ctl_ = 0;
     uint32_t trips_ = 0;
     double peak_ = 0.0;
-    std::atomic<float> inPeak_{0.0f};   // írja: a hangszál; olvassa: a híd
+    std::atomic<float> inPeak_{0.0f}, inShift_{0.0f};   // írja: a hangszál; olvassa: a híd
 };
 
 } // namespace ee_analyzer::harm

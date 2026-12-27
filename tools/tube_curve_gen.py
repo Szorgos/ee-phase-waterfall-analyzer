@@ -10,12 +10,20 @@ Mit számol (csak a szabványos könyvtárral, így bármelyik gépen ugyanazt a
     különbsége: delta(x) = f(x) - x, ahol f(0) = 0, f'(0) = 1, és x = 1 a névleges teljes kivezérlés (a vezérlőrács
     csúcsfeszültsége a rácselőfeszültséggel egyenlő; ez egyik kapcsolásnál sem több az adatlap névleges kivezérlésénél). x > 1 fölött a modell rácsáram nélkül folytatódik: ez a
     felületen az "Erősebb, mint a valóságban" tartomány.
- 2. A hangszóró visszahatása: H = Z / (Z + R), Z egy tipikus kétutas hangsugárzó impedanciája, másodrendű analóg tagokban.
+ 2. Az ellenütemű kapcsolás lassú munkapont-eltolódása: a katódellenálláson a jel átlagárama nagyobb előfeszültséget
+    ejt, ezért tartós hangos jelnél a fokozat összenyom. Néhány eltolódott munkapontra (SHIFT_V) külön jelleggörbe
+    készül, és melléjük az a feszültség, ahová a csövek átlagárama a katódot húzná; a motor ezek között úsztat. A két
+    cső közös eltolódást kap (a csőpár-eltérés nyugalmi hatását a jelleggörbe adja). Az egyvégű kapcsolásnál ugyanez
+    legfeljebb 0,1 dB szintet és 1 dB 2. felharmonikust változtatna, ezért kimarad.
+ 3. A hangszóró visszahatása: H = Z / (Z + R), Z egy tipikus kétutas hangsugárzó impedanciája, másodrendű analóg tagokban.
 
 A csövek paramétereinek eredete: gyári adatlapok munkapontjaira és jelleggörbéire illesztve; a teljesítmény és a
 torzítás nem szerepelt az illesztésben, az volt a próba. Az ellenütemű munkapontot viszont a próbák ismeretében
 választottuk, ezért ott az egyezés gyengébb bizonyíték. Az adatlapok, a leolvasott pontok és a próba a belső
 csoves-modell-2026-12-27 jegyzetben vannak (ATNEZES.md, ellenorzes_*.py).
+
+A katódkondenzátor értékét az adatlap nem közli. PP_CK a mi választásunk: ezzel a katódkör töréspontja 8 Hz alatt van,
+tehát a hallható sávban valóban áthidal, ahogy az adatlap mérése feltételezi; a kapacitás szokásos kereskedelmi érték.
 
 Amit a modell NEM tartalmaz: meghajtófokozat, visszacsatolás, kimenő transzformátor, tápegység, rácsáram, öregedés.
 """
@@ -32,7 +40,8 @@ SE = dict(mu=3.979, ex=1.580, kg1=1328.369, kp=40.921, kvb=2375.075)
 SE_VB, SE_VG, SE_RL = 350.0, -74.0, 4000.0
 # Ellenütemű, triódának kötött végpentódák: 430 V, csövenként 440 ohm áthidalt katódellenállás, 5000 ohm anódtól anódig
 PP = dict(mu=11.78, ex=1.4543, kk=283.23, kp=61.591, d=0.058273)
-PP_VB, PP_RK, PP_RAA = 430.0, 440.0, 5000.0
+PP_VB, PP_RK, PP_RAA, PP_CK = 430.0, 440.0, 5000.0, 250e-6
+SHIFT_V = (0.0, 1.0, 2.5, 5.0, 8.0, 12.0)   # a katódfeszültség eltolódása a nyugalmihoz képest
 MISMATCH = (0.0, 0.05, 0.10)
 
 LOAD_OHM = (0.6, 1.5, 2.5)
@@ -75,18 +84,33 @@ def single_ended(vin):
 PP_VK = bisect(lambda k: k - PP_RK * cathode(PP_VB - k, -k, PP), 0.0, 100.0)
 
 
-def push_pull(vin, mismatch):
-    """Két cső egy primeren; a fél primer feszültsége (V). mismatch: a 2. cső többletárama."""
-    r, va = PP_RAA / 4.0, PP_VB - PP_VK
-    return bisect(lambda v: v - r * (cathode(va - v, vin - PP_VK, PP) - (1 + mismatch) * cathode(va + v, -vin - PP_VK, PP)), -va, va)
+def push_pull(vin, mismatch, shift=0.0):
+    """Két cső egy primeren; a fél primer feszültsége (V). mismatch: a 2. cső többletárama, shift: a munkapont eltolódása."""
+    vk = PP_VK + shift
+    r, va = PP_RAA / 4.0, PP_VB - vk
+    return bisect(lambda v: v - r * (cathode(va - v, vin - vk, PP) - (1 + mismatch) * cathode(va + v, -vin - vk, PP)), -va, va)
 
-def delta(stage):
+
+def bias_target(vin, shift):
+    """Ide húzná a katódot a két cső pillanatnyi átlagárama (V, a nyugalmihoz képest)."""
+    va = PP_VB - PP_VK - shift
+    v = push_pull(vin, 0.0, shift)
+    return PP_RK * 0.5 * (cathode(va - v, vin - PP_VK - shift, PP) + cathode(va + v, -vin - PP_VK - shift, PP)) - PP_VK
+
+
+def slope0(stage):
+    """Ötpontos derivált a nyugalmi pontban."""
     h = 0.02
-    zero = stage(0.0)
-    # Ötpontos derivált a nyugalmi pontban
-    slope = (stage(-2 * h) - 8 * stage(-h) + 8 * stage(h) - stage(2 * h)) / (12 * h)
-    xs = [RANGE * (2 * i / (POINTS - 1) - 1) for i in range(POINTS)]
-    return [(stage(x) - zero) / slope - x for x in xs]
+    return (stage(-2 * h) - 8 * stage(-h) + 8 * stage(h) - stage(2 * h)) / (12 * h)
+
+
+XS = [RANGE * (2 * i / (POINTS - 1) - 1) for i in range(POINTS)]
+
+
+def delta(stage, slope=None):
+    """slope: az egyenes meredeksége; eltolódott munkapontnál is a nyugalmié, így a halkulás a görbében marad."""
+    zero, slope = stage(0.0), slope or slope0(stage)
+    return [(stage(x) - zero) / slope - x for x in XS]
 
 
 # ---------------------------------------------------------------------------------------------- hangszóró
@@ -205,23 +229,35 @@ def fmt(v):
 
 def render():
     data = []
-    for name, stage, peak in [("egyvégű", single_ended, -SE_VG)] + [
-            (f"ellenütemű, {m * 100:.0f} % csőpár-eltérés", (lambda v, m=m: push_pull(v, m)), PP_VK) for m in MISMATCH]:
-        data.append((name, delta(lambda x, s=stage, p=peak: s(x * p))))
+    data.append(("egyvégű", delta(lambda x: single_ended(x * -SE_VG))))
+    for m in MISMATCH:
+        slope = slope0(lambda x: push_pull(x * PP_VK, m))
+        for s in SHIFT_V:
+            data.append((f"ellenütemű, {m * 100:.0f} % csőpár-eltérés, +{s:.0f} V", delta(lambda x: push_pull(x * PP_VK, m, s), slope)))
+    bias = [(f"+{s:.0f} V", [bias_target(x * PP_VK, s) for x in XS]) for s in SHIFT_V]
     num, den = speaker()
     ln = ["#pragma once", "/**", " * @file harmonics_curves.hpp",
           " * @brief GENERÁLT FÁJL (tools/tube_curve_gen.py): a Felharmonikusok végfok-modelljének táblázatai. Kézzel ne szerkeszd.",
           " */", "", "namespace ee_analyzer::harm::curves {", "",
           f"constexpr int kPoints = {POINTS};      // egyenletes lépés a [-kRange, kRange] tartományban",
           f"constexpr double kRange = {RANGE};",
-          "constexpr int kCurves = 4;         // egyvégű; ellenütemű 0 / 5 / 10 % csőpár-eltéréssel", "",
-          "/** delta(x) = f(x) - x; x = 1: névleges teljes kivezérlés, f'(0) = 1. */",
+          f"constexpr int kShifts = {len(SHIFT_V)};         // az ellenütemű munkapont eltolódásának lépései",
+          "inline constexpr double kShiftV[kShifts] = { " + ", ".join(fmt(s) for s in SHIFT_V) + " };   // V",
+          f"constexpr double kBiasTau = {fmt(PP_RK * PP_CK)};     // s: a katódellenállás és a kondenzátor szorzata",
+          f"constexpr int kCurves = 1 + {len(MISMATCH)} * kShifts;   // egyvégű; ellenütemű 0 / 5 / 10 % csőpár-eltéréssel, eltolódásonként", "",
+          "/** delta(x) = f(x) - x; x = 1: névleges teljes kivezérlés, a nyugalmi munkapontban f'(0) = 1. */",
           "inline constexpr double kDelta[kCurves][kPoints] = {"]
-    for name, ys in data:
-        ln.append(f"    {{   // {name}")
-        for i in range(0, POINTS, 8):
-            ln.append("        " + " ".join(fmt(y) + "," for y in ys[i:i + 8]))
-        ln.append("    },")
+
+    def table(rows):
+        for name, ys in rows:
+            ln.append(f"    {{   // {name}")
+            for i in range(0, POINTS, 8):
+                ln.append("        " + " ".join(fmt(y) + "," for y in ys[i:i + 8]))
+            ln.append("    },")
+
+    table(data)
+    ln += ["};", "/** Ide húzná a munkapontot a csövek átlagárama x-nél (V, a nyugalmihoz képest). */", "inline constexpr double kBias[kShifts][kPoints] = {"]
+    table(bias)
     ln += ["};", "", "/** A hangszóró visszahatása: Z / (Z + R) analóg tagjai { s², s, 1 } szerint, R = 0,6 / 1,5 / 2,5 ohm. */",
            f"constexpr int kLoads = {len(LOAD_OHM)}, kLoadSections = 4;"]
     dens = []

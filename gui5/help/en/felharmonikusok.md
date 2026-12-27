@@ -31,7 +31,8 @@ module adds a little of these. **Even** overtones blend in, **odd** ones stand o
 ## Tube model
 A calculated model of two tube circuits, not the sound of a particular amplifier. [Single-ended](ui:harm.single) gives
 mostly the 2nd harmonic, [Push-pull](ui:harm.pp) mostly the 3rd. We calculate an output stage without feedback. Most real
-push-pull amplifiers use feedback, so their distortion is lower. At realistic settings the effect is subtle, often barely
+push-pull amplifiers use feedback, so their distortion is lower. During long loud passages the push-pull stage compresses
+slightly, as the self-adjusting operating point of tubes does. At realistic settings the effect is subtle, often barely
 audible.
 
 The columns are the values of the model at the current signal level, not distortion measured on the music.

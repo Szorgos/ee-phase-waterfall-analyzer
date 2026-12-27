@@ -8383,7 +8383,7 @@ static void testBridgeHarmonics() {
     std::printf("[M3] Felharmonikusok a hídon és a profilban\n");
     std::mutex mu;
     ParamData cur = transparentParams(), zoneCur = transparentParams();
-    std::atomic<double> input{-1.0};
+    std::atomic<HarmonicsLive> input{HarmonicsLive{}};
     BridgeCallbacks cb;
     cb.pullAudio = [](float* p, size_t n) -> size_t { std::fill(p, p + 2 * n, 0.1f); return n; };
     cb.sampleRate = [] { return 48000.0; };
@@ -8463,10 +8463,10 @@ static void testBridgeHarmonics() {
     p = send(R"({"type":"set_harmonics","tube":{"mismatch":1,"drive":66.6667,"load":0}})");
     wsSendText(s, R"({"type":"subscribe","spectrum":1,"fps":30})");
     const std::string none = wsWaitFor(s, "\"type\":\"spectrum\"", 2000);
-    input = 1.0;
+    input = HarmonicsLive{ 1.0f, 0.0f };
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     const std::string live = wsWaitFor(s, "\"hx\":{\"in\":1,", 2000);
-    CHECK(!none.empty() && none.find("\"hx\"") == std::string::npos && live.find("\"hx\":{\"in\":1,\"db\":[-55.4,-37.6,-82.6,-56.4]}") != std::string::npos,
+    CHECK(!none.empty() && none.find("\"hx\"") == std::string::npos && live.find("\"hx\":{\"in\":1,\"db\":[-55.4,-37.6,-82.6,-56.4],\"shift\":0}") != std::string::npos,
           "M3: spectrum.hx: névleges csúcson −55,4 / −37,6 / −82,6 / −56,4 dB (a test_harmonics kimeneten mért értékei)");
     wsSendText(s, R"({"type":"subscribe","spectrum":0})");
     const std::string status = wsWaitFor(s, "\"type\":\"status\"", 2000);

@@ -407,7 +407,7 @@ public:
         tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
-        harmIn_.store(static_cast<float>(chain_.harmonicsInput()), std::memory_order_relaxed);
+        harmIn_.store(chain_.harmonicsInput(), std::memory_order_relaxed);
         latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
@@ -428,7 +428,7 @@ public:
     uint32_t sampleRate() const { return rate_.load(); }
     double gainReductionDb() const { return gr_.load(); }
     double bassHarmonicsDb() const { return bass_.load(); }
-    double harmonicsInput() const { return harmIn_.load(); }
+    HarmonicsLive harmonicsInput() const { return harmIn_.load(); }
     bool transparent() const { return transparent_.load(); }
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     uint64_t lastDataMs() const { return lastData_.load(); }
@@ -458,7 +458,8 @@ private:
     uint32_t appliedSeq_ = 0;
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};
-    std::atomic<float> gr_{0.0f}, bass_{-100.0f}, harmIn_{-1.0f};
+    std::atomic<float> gr_{0.0f}, bass_{-100.0f};
+    std::atomic<HarmonicsLive> harmIn_{HarmonicsLive{}};
     std::atomic<bool> transparent_{true};
     std::atomic<size_t> latency_{0};
     std::atomic<uint64_t> lastData_{0};
@@ -637,13 +638,13 @@ public:
         return -100.0;
     }
 
-    /** A Felharmonikusok végfok-modelljének bemenő csúcsa a szóló láncból; -1: nem fut. */
-    double harmonicsInput() {
+    /** A Felharmonikusok végfok-modelljének élő értékei a szóló láncból; in = -1: nem fut. */
+    HarmonicsLive harmonicsInput() {
         std::lock_guard<std::mutex> lk(mutex_);
-        if (playerActive_) return playerOut_.dopActive() ? -1.0 : player_.harmonicsInput();
+        if (playerActive_) return playerOut_.dopActive() ? HarmonicsLive{} : player_.harmonicsInput();
         if (bridgeActive_) return player_.harmonicsInput();
         if (pluginActive_ && mapping_.state()) return mapping_.state()->harmonicsInput.load();
-        return -1.0;
+        return {};
     }
 
     /** Új konvolver IR a GUI-ból: tárolás, mentés a pluginnak, és átadás a közös memórián. */

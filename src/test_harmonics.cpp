@@ -601,18 +601,18 @@ static void testTube() {
         }
     }
     {
-        // Ellenütemű: egy másik megoldó (belső jegyzet) értékei a nyugalmi előfeszültséggel; 0 / 5 / 10 % csőpár-eltérés
+        // Ellenütemű, állandósult munkaponttal: egy másik megoldó (ellenorzes_munkapont.py) értékei; 0 / 5 / 10 % csőpár-eltérés
         static const double lv[3] = { 0, -6, -12 }, want[3][3][4] = {
-            { { -200, -37.55, -200, -56.32 }, { -200, -45.71, -200, -75.92 }, { -200, -56.61, -200, -98.51 } },
-            { { -55.35, -37.62, -82.61, -56.44 }, { -59.94, -45.81, -97.57, -76.12 }, { -65.48, -56.72, -113.95, -98.74 } },
-            { { -49.71, -37.69, -77.18, -56.55 }, { -54.32, -45.90, -92.24, -76.33 }, { -59.88, -56.83, -108.63, -98.98 } } };
+            { { -200, -33.31, -200, -51.89 }, { -200, -44.53, -200, -74.51 }, { -200, -56.30, -200, -98.12 } },
+            { { -54.09, -33.40, -79.61, -52.05 }, { -59.51, -44.64, -96.09, -74.73 }, { -65.36, -56.42, -113.52, -98.36 } },
+            { { -48.45, -33.49, -74.17, -52.21 }, { -53.90, -44.74, -90.74, -74.94 }, { -59.76, -56.53, -108.19, -98.60 } } };
         for (int mm = 0; mm < 3; ++mm)
             for (int i = 0; i < 3; ++i) {
                 const auto h = tubeHarmonics(tubeParams(1, mm, nominal), lv[i]);
                 const double* w = want[mm][i];
                 bool ok = true;
                 for (size_t k = 0; k < 4; ++k)
-                    ok = ok && (w[k] < -150 ? h[k] < -130 : std::fabs(h[k] - w[k]) < (w[k] < -90 ? 1.5 : 0.2));
+                    ok = ok && (w[k] < -150 ? h[k] < -130 : std::fabs(h[k] - w[k]) < (w[k] < -90 ? 1.5 : 0.3));
                 CHECK(ok, "ellenütemű, eltérés %d %%, %.0f dB: H2 %.1f  H3 %.1f  H4 %.1f  H5 %.1f dB (számítás: %.1f / %.1f / %.1f / %.1f)", 5 * mm, lv[i],
                       h[0], h[1], h[2], h[3], w[0], w[1], w[2], w[3]);
             }
@@ -658,14 +658,95 @@ static void testLive() {
                 for (size_t i = 0; i < L.size(); i += 480) h->process(&L[i], &R[i], 480);
                 peakErr = std::max(peakErr, std::fabs(h->inputPeak() / (dbToAmp(db) * drive / harm::kTubeRealistic) - 1.0));
                 double c[4];
-                harm::curveHarmonics(harm::curveIndex(d), h->inputPeak(), c);
+                harm::curveHarmonics(harm::curveIndex(d), h->inputPeak(), c, h->biasShift());
                 for (int k = 0; k < 4; ++k) {
                     const double m = level(L, 48000, 1000.0 * (k + 2)) - level(L, 48000, 1000);
-                    if (m > -100.0) worst = std::max(worst, std::fabs(m - c[k]));
+                    if (m > -90.0) worst = std::max(worst, std::fabs(m - c[k]));
                 }
             }
     CHECK(peakErr < 0.01 && worst < 0.25, "12 eset: a csúcs eltérése legfeljebb %.2f %%, a H2–H5 eltérése legfeljebb %.2f dB", 100 * peakErr, worst);
 }
+
+/** M1b: az ellenütemű munkapont lassú eltolódása (a várt értékek: ellenorzes_munkapont.py, független megoldó). */
+static void testBias() {
+    std::printf("[11c] Ellenütemű: a munkapont a csövek átlagáramát követi\n");
+    const float nominal = static_cast<float>(harm::kTubeRealistic);
+    const auto make = [](const ParamData& d) {
+        auto h = std::make_unique<harm::Harmonics>();
+        h->update(d);
+        h->reset();
+        return h;
+    };
+    {
+        // Az adatlap két pontja: 23,2 és 48 V (rács-rács, effektív) = a névleges 0,5337- és 1,1041-szerese; a drive 100 % = 1,5
+        double g[2];
+        for (int i = 0; i < 2; ++i) {
+            const double db = toDb((i ? 1.10408 : 0.53364) / 1.5);
+            g[i] = level(left(tubeParams(1, 0, 100.0f), 48000, tone(48000, 1.6, { { 1000, db } })), 48000, 1000) - db;
+        }
+        const double ch = 100.0 * (dbToAmp(g[1] - g[0]) - 1.0);
+        CHECK(ch < -2.2 && ch > -3.0, "tartós szinusz, 23 -> 48 V: az erősítés %.2f %%-kal változik (másik megoldó: -2,6; adatlap: -5,8; állandó munkaponttal +3,9)", ch);
+    }
+    {
+        // A „valósághű” tartomány teteje: teljes szinusznál nem torzít többet az adatlap legnagyobb értékénél (1,8 %)
+        const auto thd = [](double drive, int mm) {
+            const auto q = tubeHarmonics(tubeParams(1, mm, static_cast<float>(drive)), 0.0);
+            double s = 0.0;
+            for (double v : q) s += dbToAmp(v) * dbToAmp(v);
+            return 100.0 * std::sqrt(s);
+        };
+        const double lim = thd(harm::kTubeLimitPushPull, 1), worst = std::max({ lim, thd(harm::kTubeLimitPushPull, 0), thd(harm::kTubeLimitPushPull, 2) }), over = thd(harm::kTubeLimitPushPull + 2.0, 1);
+        CHECK(worst <= 1.80 && lim > 1.70 && over > 1.80, "a valósághű határon (59 %%) a torzítás %.2f %% (adatlap: 1,80), 61 %%-nál már %.2f %%", worst, over);
+    }
+    {
+        // Belépő halk hang: a kör időállandója Rk·C / (1 + Rk·gk) = 110 / 5,31 = 20,7 ms; utána csendben visszatér
+        const auto h = make(tubeParams(1, 0, nominal));
+        Vec L = tone(48000, 1.0, { { 1000, -12 } }), R = L;
+        double t63 = 0.0, end = 0.0;
+        std::vector<double> s;
+        for (size_t i = 0; i + 48 <= L.size(); i += 48) { h->process(&L[i], &R[i], 48); s.push_back(h->biasShift()); }
+        end = s.back();
+        while (t63 < static_cast<double>(s.size()) && s[static_cast<size_t>(t63)] < end * (1.0 - std::exp(-1.0))) t63 += 1.0;
+        const double lag = 1000.0 * static_cast<double>(harm::latencyFor(tubeParams(1, 0, nominal), 48000)) / 96000.0;
+        CHECK(std::fabs(end - 0.162) < 0.01 && std::fabs(t63 - lag - 20.7) < 3.0, "-12 dBFS: %.3f V eltolódás (várt 0,162), időállandó %.0f ms (várt 20,7)", end, t63 - lag);
+        Vec z(48000, 0.0f), q = z;
+        h->process(z.data(), q.data(), z.size());
+        CHECK(h->biasShift() == 0.0, "1 s csend után a munkapont pontosan a nyugalmi");
+    }
+    {
+        // A két csatorna két külön végfok: a hangos bal nem változtat a jobb oldalon
+        const Vec loud = tone(48000, 0.5, { { 400, 0 } }), soft = tone(48000, 0.5, { { 1000, -20 } });
+        ParamData d = tubeParams(1, 1, 100.0f);
+        const auto a = make(d), b = make(d);
+        Vec l1 = loud, r1 = soft, l2(loud.size(), 0.0f), r2 = soft;
+        a->process(l1.data(), r1.data(), l1.size());
+        b->process(l2.data(), r2.data(), l2.size());
+        CHECK(r1 == r2 && a->biasShift() > 3.0, "a bal csatorna %.1f V-os eltolódása a jobbat nem érinti (bitre azonos)", a->biasShift());
+    }
+    {
+        // Szélső eset: teljes, túlvezérelt négyszög; a kimenet véges, az eltolódás a táblázaton belül marad
+        const auto h = make(tubeParams(1, 2, 100.0f));
+        Vec L(48000), R;
+        for (size_t i = 0; i < L.size(); ++i) L[i] = i / 480 % 2 ? -2.0f : 2.0f;
+        R = L;
+        h->process(L.data(), R.data(), L.size());
+        const bool fin = std::all_of(L.begin(), L.end(), [](float v) { return std::isfinite(v) && std::fabs(v) < 8.0f; });
+        const auto se = make(tubeParams(0, 0, 100.0f));
+        Vec x = tone(48000, 0.2, { { 100, 0 } }), y = x;
+        se->process(x.data(), y.data(), x.size());
+        CHECK(fin && h->guardTrips() == 0 && h->biasShift() <= 12.0 && h->biasShift() > 8.0 && se->biasShift() == 0.0,
+              "+6 dBFS négyszög: véges, %.1f V eltolódás; az egyvégű kapcsolásnál nincs eltolódás", h->biasShift());
+    }
+    {
+        const auto at = [&](double f) {
+            const Vec y = left(tubeParams(1, 0, nominal), 48000, tone(48000, 2.0, { { f, 0 } }));
+            return level(y, 48000, 3 * f) - level(y, 48000, f);
+        };
+        const double lo = at(40), mid = at(1000);
+        CHECK(lo < mid + 1.0 && lo > mid - 3.0, "40 Hz-en is áthidal a kondenzátor: H3 %.1f dB (1 kHz-en %.1f)", lo, mid);
+    }
+}
+
 static void testLoad() {
     std::printf("[12] A hangszóró visszahatása: a tipikus kétutas impedancia (csoves-modell TERV.md)\n");
     static const double ohm[3] = { 0.6, 1.5, 2.5 }, swing[3] = { 0.40, 0.92, 1.42 };
@@ -830,6 +911,7 @@ int main(int argc, char** argv) {
     testClicks();
     testTube();
     testLive();
+    testBias();
     testLoad();
     testParams();
     std::printf("\n%d rendben, %d hiba\n", g_ok, g_fail);

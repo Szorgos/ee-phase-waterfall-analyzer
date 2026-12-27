@@ -86,8 +86,8 @@ public:
     Writer& integer(const char* key, int64_t v) { name(key); s_ += std::to_string(v); return *this; }
     template <class T>
     Writer& reals(const char* key, const T* v, size_t n, int digits = 2) { name(key); list(v, n, digits); return *this; }
-    template <size_t N>
-    Writer& table(const char* key, const float (*v)[N], size_t rows, int digits = 2) {
+    template <class T, size_t N>
+    Writer& table(const char* key, const T (*v)[N], size_t rows, int digits = 2) {
         name(key);
         s_ += '[';
         for (size_t r = 0; r < rows; ++r) { if (r) s_ += ','; list(v[r], N, digits); }

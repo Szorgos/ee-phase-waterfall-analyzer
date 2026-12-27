@@ -30,6 +30,7 @@ import {
   addedRatio,
   audiblePct,
   bandAt,
+  curveNow,
   DEFAULT_HARMONICS,
   harmonicsForProfile,
   hasEffect,
@@ -140,6 +141,15 @@ describe("számoló réteg", () => {
     expect(p.tube).toEqual({ ...DEFAULT_HARMONICS.tube, drive: 71.5 });
   });
 
+  it("az ellenütemű görbe a munkapont eltolódásával vált; régi motornál és egyvégűnél a nyugalmi marad", () => {
+    const m = { y: [-1, 0, 1], shifts: [0, 1, 2.5], curves: [[-1, 0, 1], [-0.9, 0, 0.9], [-0.6, 0, 0.6]] };
+    expect(curveNow(m)).toBe(m.y);
+    expect(curveNow(m, 0.5)[2]).toBeCloseTo(0.95);
+    expect(curveNow(m, 1.75)[2]).toBeCloseTo(0.75);
+    expect(curveNow(m, 9)[2]).toBeCloseTo(0.6);
+    expect(curveNow({ y: m.y }, 2)).toBe(m.y);
+  });
+
   it("a jelleggörbe köztes pontja egyenes közelítés", () => {
     const m = { x: [-1, 0, 1], y: [-0.8, 0, 1.1] };
     expect(curveAt(m, 0.5)).toBeCloseTo(0.55);
@@ -235,16 +245,30 @@ describe("színpad és panel", () => {
     act(() => useDspStore.getState().setHarmonics({ mode: 1, tube: { topology: 1, drive: 100 / 1.5 } }));
     show(<HarmonicsStage />);
     expect(of("get_harmonics_model").length).toBeGreaterThan(0);
-    act(() => useDspStore.getState().ingestServerMessage({ type: "harmonics_model", topology: 1, drive: 66.67, mismatch: 1, x: [-1, 0, 1], y: [-1.066, 0, 1.059], load: null } as never));
+    act(() => useDspStore.getState().ingestServerMessage({ type: "harmonics_model", topology: 1, drive: 66.67, mismatch: 1, x: [-1, 0, 1], y: [-1.066, 0, 1.059], shifts: [0, 2], curves: [[-1.066, 0, 1.059], [-1, 0, 1]], load: null } as never));
     expect(q("harm-db-3").textContent).toBe("–");
     expect(q("harm-bars-note").textContent).toBe("Az élő értékekhez indíts el egy zenét.");
-    feed({ hx: { in: 0.5, db: [-59.9, -45.8, null, -76.1] } });
+    feed({ hx: { in: 0.5, db: [-59.9, -45.8, null, -76.1], shift: 1 } });
+    expect(host.querySelector('[data-testid="harm-curve"]')!.getAttribute("d")).toContain(`200 ${100 - (1.0295 / (1.066 * 1.04)) * 100}`);
     expect(["2", "3", "4", "5"].map((k) => q(`harm-db-${k}`).textContent)).toEqual(["−60 dB", "−46 dB", "< −120 dB", "−76 dB"]);
     expect(q("harm-bars-note").textContent).toBe("A modell értékei ekkora jelszintnél");
     expect(parseFloat(q("harm-dot").style.left)).toBeCloseTo(75);
     expect(host.textContent).not.toMatch(/ultraline/i);
     click("harm-tube-single");
     expect(of("set_harmonics").at(-1)).toEqual({ type: "set_harmonics", tube: { topology: 0 } });
+  });
+
+  it("a valósághű határ egyvégűnél a névleges kivezérlés, ellenüteműnél 59 %; fölötte a felirat kimondja", () => {
+    const label = () => q("harm-tube-stage").querySelectorAll("figcaption span")[1]!.textContent;
+    const drive = (topology: number, d: number) => act(() => useDspStore.getState().setHarmonics({ mode: 1, tube: { topology, drive: d } }));
+    drive(1, 59);
+    show(<HarmonicsStage />);
+    expect(label()).toBe("Valósághű");
+    drive(1, 60);
+    expect(label()).toBe("Erősebb, mint a valóságban");
+    expect(host.querySelector<HTMLElement>(".aq-harm-scale")!.style.gridTemplateColumns).toBe("59% 1fr");
+    drive(0, 66);
+    expect(label()).toBe("Valósághű");
   });
 
   it("„Mi ez?”: négy lap, nyíllal lapozható, Esc bezár; a csövesnél három, a visszacsatolás mondatával", () => {

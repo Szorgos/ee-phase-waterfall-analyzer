@@ -31,7 +31,8 @@ színét. A modul ebből tesz hozzá egy keveset. A **páros** kísérőhangok b
 ## Csöves modell
 Két csöves felépítés számított modellje, nem egy konkrét erősítő hangja. Az [Egyvégű](ui:harm.single) főleg 2., az
 [Ellenütemű](ui:harm.pp) főleg 3. felharmonikust ad. Visszacsatolás nélküli végfokot számolunk. A valódi ellenütemű
-erősítők többsége visszacsatolt, ezért kisebb a torzításuk. Valósághű beállításnál a hatás finom, sokszor alig hallható.
+erősítők többsége visszacsatolt, ezért kisebb a torzításuk. Az ellenütemű tartós, hangos résznél enyhén összenyom, mint a
+csövek önbeálló munkapontja. Valósághű beállításnál a hatás finom, sokszor alig hallható.
 
 Az oszlopok a modell értékei az éppen szóló jelszintnél, nem a zenén mért torzítás.
 

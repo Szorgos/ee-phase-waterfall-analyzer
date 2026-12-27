@@ -638,7 +638,7 @@ export interface SpectrumMessage {
   gr?: number;
   bh?: number;
   /** A Felharmonikusok végfok-modellje, ha fut: bemenő csúcs a névlegeshez képest, és a görbe H2–H5 értéke (dB). */
-  hx?: { in: number; db: Array<number | null> };
+  hx?: { in: number; db: Array<number | null>; shift?: number };
   [key: string]: unknown;
 }
 
@@ -666,6 +666,9 @@ export interface HarmonicsModelMessage {
   mismatch: number;
   x: number[];
   y: number[];
+  /** Csak ellenüteműnél: a munkapont eltolódásai (V), és a hozzájuk tartozó görbék. */
+  shifts?: number[];
+  curves?: number[][];
   load: { freq: number[]; db: number[] } | null;
 }
 
