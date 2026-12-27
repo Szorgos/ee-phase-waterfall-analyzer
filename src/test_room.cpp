@@ -5382,6 +5382,13 @@ static void testU1VerifyMeasurement() {
             CHECK(!psFull.has(kFlagPhaseSmooth) && psVer.has(kFlagPhaseSmooth) && psVer.psCount == 2,
                   "U1.S10 a fázissimítás a Full mérésnél ki, a Verify mérésnél bent marad");
         }
+        {   // A Felharmonikusok hangszínező modul: mindkét mérésnél ki
+            ParamData hm = sv;
+            hm.set(kFlagHarmonics, true);
+            CHECK(!measureBypassParams(hm, MeasureBypass::Full).has(kFlagHarmonics) &&
+                      !measureBypassParams(hm, MeasureBypass::Verify).has(kFlagHarmonics),
+                  "U1 a Felharmonikusok a Full és a Verify mérésnél is ki");
+        }
         CHECK(ver.preampDb == -6.5f && ver.numBands == 1 && ver.bands[0].gainDb == -8.0f && ver.chDelayMs[1] == 1.5f,
               "U1.2 Verify: az előerősítés, a sávok és a kimeneti késleltetés a felhasználóé");
         // Full és Verify között csak a korrekció a különbség: a Verify-ból a korrekciót kivéve a Full-t kapjuk

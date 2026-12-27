@@ -13,23 +13,24 @@
 namespace ee_analyzer {
 
 constexpr uint32_t kSharedMagic = 0x41455448;   // 'AETH'
-constexpr uint32_t kSharedVersion = 21;           // 21: params v18 (közös fázissimítás)
+constexpr uint32_t kSharedVersion = 22;           // 22: params v19 (Felharmonikusok)
 // Történet (a 16 volt az utolsó kiadott; a 17–19 csak fejlesztési ágakon élt, ezért itt egyesül):
 //   17: Mono / Mélyvágás szűrőmód (params v16)
 //   18: params v17 (hangminőség: élő korlát, lejátszó-rang, fokozat)
 //   19: 4 csatornás true-stereo IR blokk (LL, LR, RL, RR), még params v15-tel
 //   20: a 18 és a 19 egyesítése; az elrendezés egyikkel sem egyezik, ezért új szám és új név kell
 //   21: params v18 (közös fázissimítás: kFlagPhaseSmooth, psCount, psF0Hz, psQ)
+//   22: params v19 (Felharmonikusok: kFlagHarmonics, harm… mezők)
 
 // A közös memória a ParamData-t tartalmazza: ha az elrendezése változik, a régi plugin és az új motor nem
 // használhatja ugyanazt a memóriát. Ezért a paraméterverzió léptetésekor ezt is léptetni kell (a nevével együtt).
-static_assert(kParamLayoutVersion == 18,"A ParamData elrendezése változott: léptesd a kSharedVersion-t és a nevet, "
+static_assert(kParamLayoutVersion == 19,"A ParamData elrendezése változott: léptesd a kSharedVersion-t és a nevet, "
                                          "majd igazítsd ezt az ellenőrzést");
 
 // A plugin (szolgáltatásként futó audiodg) a Global\ névtérben hozza létre;
 // ha erre nincs joga (pl. DAW-ban vagy az EQ APO szerkesztőben), a Local\ névtérbe esik vissza.
-constexpr const wchar_t* kSharedNameGlobal = L"Global\\AqulifyShared_v21";
-constexpr const wchar_t* kSharedNameLocal = L"Local\\AqulifyShared_v21";
+constexpr const wchar_t* kSharedNameGlobal = L"Global\\AqulifyShared_v22";
+constexpr const wchar_t* kSharedNameLocal = L"Local\\AqulifyShared_v22";
 
 using SharedTapRing = StereoTapRing<65536>; // ~1,4 s 48 kHz-en
 

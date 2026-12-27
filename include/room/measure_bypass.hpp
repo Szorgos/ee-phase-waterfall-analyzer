@@ -8,7 +8,7 @@
  *    Mono-keverés és a kimeneti fokozat ki, az előerősítés 0 dB, a mélyvágás ki. A keresztváltó és a limiter marad
  *    (a hangszórók védelme).
  *  - Verify (ellenőrző mérés, "verify": true): ugyanaz kapcsol ki, mint a Full módban, a korrekció kivételével: a
- *    hangszínező modulok (crossfeed, Bass Enhancer, Magic Touch, Loudness, Stereo Tools, Autogain), a Mono-keverés
+ *    hangszínező modulok (crossfeed, Bass Enhancer, Felharmonikusok, Magic Touch, Loudness, Stereo Tools, Autogain), a Mono-keverés
  *    és a mélyvágás (subsonicHz = 0). Bent marad, ahogy a felhasználó beállította: az EQ, a konvolver, az
  *    előerősítés és a kimeneti fokozat; a keresztváltó és a limiter úgy, mint a Full módban. Így a két mérés között
  *    csak a korrekció a különbség. A tulajdonos döntése (2026-12-20): a mérés legyen nyers; a Mono-keverés
@@ -44,12 +44,13 @@ enum class MeasureBypass {
 constexpr uint32_t kMeasureFullOffFlags =
     ee_analyzer::kFlagEq | ee_analyzer::kFlagCrossfeed | ee_analyzer::kFlagConvolver | ee_analyzer::kFlagBass |
     ee_analyzer::kFlagMagic | ee_analyzer::kFlagMono | ee_analyzer::kFlagAutogain | ee_analyzer::kFlagOutStage |
-    ee_analyzer::kFlagLoudness | ee_analyzer::kFlagStereoTools | ee_analyzer::kFlagPhaseSmooth;
+    ee_analyzer::kFlagLoudness | ee_analyzer::kFlagStereoTools | ee_analyzer::kFlagPhaseSmooth |
+    ee_analyzer::kFlagHarmonics;
 
 /** A Verify módban kikapcsolt modulok: a hangszínezők és a Mono-keverés (a mélyvágást a subsonicHz = 0 veszi ki). */
 constexpr uint32_t kMeasureVerifyOffFlags =
     ee_analyzer::kFlagCrossfeed | ee_analyzer::kFlagBass | ee_analyzer::kFlagMagic | ee_analyzer::kFlagLoudness |
-    ee_analyzer::kFlagStereoTools | ee_analyzer::kFlagAutogain | ee_analyzer::kFlagMono;
+    ee_analyzer::kFlagStereoTools | ee_analyzer::kFlagAutogain | ee_analyzer::kFlagMono | ee_analyzer::kFlagHarmonics;
 
 /** A mérés alatt érvényes beállítás a mérés előtti beállításból (saved). Off: változatlan. */
 inline ee_analyzer::ParamData measureBypassParams(const ee_analyzer::ParamData& saved, MeasureBypass mode) {

@@ -429,9 +429,9 @@ static void testParamFile() {
             const bool okLin = loadParamBytes(reinterpret_cast<const char*>(&lin), sizeof(lin), kParamLayoutVersion, sizeof(lin), linBack);
             const bool okOld = loadParamBytes(reinterpret_cast<const char*>(&lin), kParamSizeV17, 17, static_cast<uint32_t>(kParamSizeV17), linOld);
             const bool okNone = loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), kParamLayoutVersion, sizeof(v16), linNone);
-            CHECK(kParamLayoutVersion == 18 && okLin && linBack.has(kFlagEqLinearBass) && okOld && !linOld.has(kFlagEqLinearBass) &&
+            CHECK(kParamLayoutVersion == 19 && okLin && linBack.has(kFlagEqLinearBass) && okOld && !linOld.has(kFlagEqLinearBass) &&
                       okNone && !linNone.has(kFlagEqLinearBass),
-                  "mély sávok: a v18-as fájlban megmarad, v17-esből és a bit nélküli v18-asból pontos");
+                  "mély sávok: a mai fájlban megmarad, v17-esből és a bit nélküliből pontos");
             CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v17), sizeof(v17), 17, sizeof(v17), r17bad),
                   "v17-es fejléc hibás (v18-as) mérettel elutasítva");
             ParamData v18 = v16;
@@ -3485,6 +3485,54 @@ static void testMultiOutStorageImpl() {
         CHECK(ok17 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 5.0f) < 1e-4f &&
                   loaded.outputs[1].chain.liveCapMs == 45 && loaded.outputs[0].chain.has(kFlagEq),
               "S10-M1: params v17-es v2 multiout.bin átvéve (zónák lánca v18-ra, fázissimítás ki, a többi bájtra azonos)");
+    }
+
+    // 2e. A params v18-as v2 fájl átvétele: a zónák lánca v19-re (Felharmonikusok ki, alapértékek), a v18-as
+    // bájtok (az élő korláttal együtt) bitre azonosak
+    {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 2;
+        cur.outputs[1].gainDb = -5.0f;
+        cur.outputs[0].chain.set(kFlagEq, true);
+        cur.outputs[1].chain.liveCapMs = 45;
+        cur.outputs[1].chain.qualityTier = 2;
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[1].way.on = true; cur.outputs[1].way.numBands = 1; }
+        linux_store::legacy::MultiConfigV18 o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV18);
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 18u, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok18 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[1].way.on && loaded.outputs[1].way.numBands == 1;
+        bool chainsSame = true;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k)
+            chainsSame = chainsSame && std::memcmp(&loaded.outputs[k].chain, &cur.outputs[k].chain, kParamSizeV18) == 0 &&
+                         !loaded.outputs[k].chain.has(kFlagHarmonics) && loaded.outputs[k].chain.harmBands == 4;
+        CHECK(ok18 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 5.0f) < 1e-4f &&
+                  loaded.outputs[1].chain.liveCapMs == 45 && loaded.outputs[0].chain.has(kFlagEq),
+              "params v18-as v2 multiout.bin átvéve (zónák lánca v19-re, Felharmonikusok ki, a többi bájtra azonos)");
     }
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese

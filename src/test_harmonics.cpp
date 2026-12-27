@@ -1,0 +1,812 @@
+/**
+ * @file test_harmonics.cpp
+ * @brief Felharmonikusok (harmonics.hpp): a valódi modul és a valódi lánc mérése az elfogadott terv számaihoz.
+ *
+ *   test_harmonics            ellenőrzések
+ *   test_harmonics --bench    CPU-terhelés a szál CPU-idejével (Linux, macOS)
+ */
+#include <atomic>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <memory>
+#include <new>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "aether_chain.hpp"
+#include "magic_dsp.hpp"
+
+using namespace ee_analyzer;
+
+static std::atomic<long> g_allocs{0};
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"   // a párja itt van, a beágyazott hívásnál téves riasztás
+#endif
+void* operator new(std::size_t n) {
+    g_allocs.fetch_add(1, std::memory_order_relaxed);
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+static int g_fail = 0, g_ok = 0;
+#define CHECK(cond, ...) do { const bool ok_ = (cond); std::printf(ok_ ? "  [OK]   " : "  [HIBA] "); std::printf(__VA_ARGS__); \
+                              std::printf("\n"); ok_ ? ++g_ok : ++g_fail; } while (0)
+
+using Vec = std::vector<float>;
+static constexpr double kPi = 3.14159265358979323846;
+static double dbToAmp(double db) { return std::pow(10.0, db / 20.0); }
+static double toDb(double a) { return 20.0 * std::log10(std::max(a, 1e-15)); }
+
+static Vec tone(double sr, double sec, std::initializer_list<std::pair<double, double>> parts) {   // { Hz, dBFS }
+    Vec v(static_cast<size_t>(sr * sec));
+    for (size_t i = 0; i < v.size(); ++i) {
+        double y = 0.0;
+        for (const auto& [f, db] : parts) y += dbToAmp(db) * std::sin(2.0 * kPi * f * static_cast<double>(i) / sr);
+        v[i] = static_cast<float>(y);
+    }
+    return v;
+}
+
+/** Hann-ablakos spektrum a jel végéről, 0 dBFS = egységnyi szinusz. */
+struct Spectrum {
+    std::vector<double> db;
+    double df = 1.0;
+    Spectrum(const Vec& x, double sr, size_t skip) {
+        size_t n = 1;
+        while (n * 2 <= x.size() - skip) n *= 2;
+        magic::Fft fft;
+        fft.init(n);
+        std::vector<std::complex<double>> a(n);
+        const size_t at = x.size() - n;
+        for (size_t i = 0; i < n; ++i) a[i] = x[at + i] * (0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / static_cast<double>(n)));
+        fft.forward(a);
+        db.resize(n / 2);
+        for (size_t k = 0; k < n / 2; ++k) db[k] = toDb(std::abs(a[k]) * 4.0 / static_cast<double>(n));
+        df = sr / static_cast<double>(n);
+    }
+    double peak(double lo, double hi) const {
+        double m = -300.0;
+        for (size_t k = static_cast<size_t>(std::ceil(lo / df)); k < db.size() && static_cast<double>(k) * df <= hi; ++k) m = std::max(m, db[k]);
+        return m;
+    }
+    double at(double f, double bw = 15.0) const { return peak(f - bw, f + bw); }
+};
+
+/** Egy pontos frekvencia szintje a jel utolsó másodpercéből (egész Hz-re pontos, nincs vonalak közti hiba). */
+static double level(const Vec& x, double sr, double f) {
+    const size_t n = static_cast<size_t>(sr), at = x.size() - n;
+    std::complex<double> s;
+    for (size_t i = 0; i < n; ++i)
+        s += x[at + i] * (0.5 - 0.5 * std::cos(2 * kPi * static_cast<double>(i) / static_cast<double>(n))) *
+             std::polar(1.0, -2 * kPi * f * static_cast<double>(i) / sr);
+    return toDb(std::abs(s) * 4.0 / static_cast<double>(n));
+}
+
+static ParamData base() {
+    ParamData d = transparentParams();
+    d.set(kFlagHarmonics, true);
+    d.harmMatch = 0;
+    std::memset(d.harmPct, 0, sizeof d.harmPct);
+    return d;
+}
+static void all(ParamData& d, float h2, float h3, float h4, float h5) {
+    for (auto& b : d.harmPct) { b[0] = h2; b[1] = h3; b[2] = h4; b[3] = h5; }
+}
+static ParamData tubeParams(int topology, int mismatch, float drive) {
+    ParamData d = base();
+    d.harmMode = 1;
+    d.harmTubeTopology = topology;
+    d.harmTubeMismatch = mismatch;
+    d.harmTubeDrive = drive;
+    return d;
+}
+
+/** A modul önmagában (a lánc nélkül), DspScope alatt. */
+static void run(const ParamData& d, uint32_t sr, Vec& L, Vec& R, size_t blk = 512) {
+    const auto h = std::make_unique<harm::Harmonics>();
+    h->setSampleRate(sr);
+    h->update(d);
+    h->reset();
+    ee::DspScope scope;
+    for (size_t i = 0; i < L.size(); i += blk) h->process(&L[i], &R[i], std::min(blk, L.size() - i));
+}
+static Vec left(const ParamData& d, uint32_t sr, const Vec& x, size_t blk = 512) {
+    Vec L = x, R = x;
+    run(d, sr, L, R, blk);
+    return L;
+}
+
+/** A valódi lánc: a beállítás a process előtt, utána végig. */
+static void runChain(const ParamData& d, uint32_t sr, Vec& L, Vec& R, size_t blk = 480, size_t* lat = nullptr) {
+    const auto c = std::make_unique<AetherChain>();
+    c->setSampleRate(sr);
+    c->applyParamsRT(d);
+    for (size_t i = 0; i < L.size(); i += blk) c->process(&L[i], &R[i], std::min(blk, L.size() - i));
+    if (lat) *lat = c->dspLatencySamples(static_cast<uint32_t>(blk));
+}
+
+static Vec noise(size_t n, unsigned seed, double rmsDb = -18.0) {
+    std::mt19937 g(seed);
+    std::normal_distribution<double> nd(0.0, dbToAmp(rmsDb));
+    Vec v(n);
+    for (float& x : v) x = static_cast<float>(std::clamp(nd(g), -1.0, 1.0));
+    return v;
+}
+/** Rózsazaj (Voss-szerű szűrősor helyett: -3 dB/oktáv hat elsőrendű taggal), -18 dBFS RMS. */
+static Vec pink(size_t n, unsigned seed) {
+    std::mt19937 g(seed);
+    std::normal_distribution<double> nd;
+    double b[7] = {};
+    std::vector<double> y(n);
+    double e = 0.0;
+    for (double& v : y) {
+        const double w = nd(g);
+        b[0] = 0.99886 * b[0] + w * 0.0555179; b[1] = 0.99332 * b[1] + w * 0.0750759; b[2] = 0.96900 * b[2] + w * 0.1538520;
+        b[3] = 0.86650 * b[3] + w * 0.3104856; b[4] = 0.55000 * b[4] + w * 0.5329522; b[5] = -0.7616 * b[5] - w * 0.0168980;
+        v = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362;
+        b[6] = w * 0.115926;
+        e += v * v;
+    }
+    const double k = dbToAmp(-18.0) / std::sqrt(e / static_cast<double>(n));
+    Vec v(n);
+    for (size_t i = 0; i < n; ++i) v[i] = static_cast<float>(y[i] * k);
+    return v;
+}
+static double kLoudness(const Vec& x, double sr, size_t skip) {
+    magic::BiquadD a, b;
+    magic::designKShelf(a, sr);
+    magic::designKHighpass(b, sr);
+    double e = 0.0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double y = b.process(a.process(x[i]));
+        if (i >= skip) e += y * y;
+    }
+    return 10.0 * std::log10(e / static_cast<double>(x.size() - skip));
+}
+
+static const uint32_t kRates[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+
+// ------------------------------------------------------------------ érintetlen jel
+
+static void testBitExact() {
+    std::printf("[1] Kikapcsolva és 0 %%-nál bitre azonos\n");
+    struct Case { const char* name; ParamData d; };
+    std::vector<Case> cs;
+    { ParamData d = base(); all(d, 20, 15, 8, 6); d.set(kFlagHarmonics, false); cs.push_back({ "kikapcsolva", d }); }
+    { ParamData d = base(); all(d, 20, 15, 8, 6); d.harmAmount = 0.0f; d.harmMatch = 1; cs.push_back({ "Mennyi legyen? 0 %", d }); }
+    { ParamData d = base(); d.harmMatch = 1; cs.push_back({ "minden csúszka 0", d }); }
+    { ParamData d = base(); all(d, 20, 15, 8, 6); d.harmBandOn = 0; cs.push_back({ "minden sáv ki", d }); }
+    { ParamData d = tubeParams(0, 0, 0.0f); d.harmMatch = 1; cs.push_back({ "kivezérlés 0 %", d }); }
+    for (uint32_t sr : { 44100u, 48000u, 96000u, 192000u, 384000u, 768000u }) {
+        const Vec x = noise(sr / 4, 1), y = noise(sr / 4, 2);
+        bool ok = true;
+        const char* bad = "";
+        for (const Case& c : cs) {
+            Vec L = x, R = y;
+            size_t lat = 1;
+            runChain(c.d, sr, L, R, 333, &lat);
+            const bool same = std::memcmp(L.data(), x.data(), x.size() * 4) == 0 && std::memcmp(R.data(), y.data(), y.size() * 4) == 0;
+            if (!same || lat != 0 || AetherChain::modifiesSignal(c.d)) { ok = false; bad = c.name; }
+        }
+        CHECK(ok, "%u Hz: %zu eset, a kimenet bájtra a bemenet, késés 0 %s", sr, cs.size(), bad);
+    }
+    ParamData d = base();
+    all(d, 20, 15, 8, 6);
+    const Vec x = noise(200000, 3);
+    Vec L = x, R = x;
+    runChain(d, 705600, L, R);
+    CHECK(std::memcmp(L.data(), x.data(), x.size() * 4) == 0, "705,6 kHz: bekapcsolva is érintetlenül átenged");
+    Vec M = x, N = x;
+    runChain(d, 48000, M, N);
+    CHECK(std::memcmp(M.data(), x.data(), x.size() * 4) != 0, "ellenpróba: 48 kHz-en bekapcsolva változik a jel");
+}
+
+// ------------------------------------------------------------------ Hangulatok
+
+static void testLevels() {
+    // A terv próbája ablakos spektrumból olvasott, ezért az 1 kHz és a 3 kHz aránya nála 0,65 dB-lel nagyobb (-29,8 a
+    // beállított -30,5 helyett). Itt ugyanazzal a módszerrel mérünk; a pontos érték az egyenkénti próbában van.
+    std::printf("[2] A kísérőhangok szintje a hangerő függvényében (1 kHz, 5/3/1,5/1 %%; terv 2. pont)\n");
+    static const double lv[] = { -40, -30, -24, -18, -12, -6, -3 };
+    static const double even[7][4] = { { -28.1, -34.1, -42.8, -48.5 }, { -26.3, -30.3, -37.3, -41.0 }, { -26.1, -29.9, -36.7, -40.3 },
+        { -26.0, -29.8, -36.5, -40.0 }, { -26.0, -29.8, -36.5, -40.0 }, { -26.0, -29.8, -36.5, -40.0 }, { -26.0, -29.8, -36.5, -40.0 } };
+    static const double dyn[7][4] = { { -42.2, -62.1, -84.8, -104.5 }, { -35.5, -48.4, -64.3, -77.1 }, { -32.5, -42.1, -54.7, -64.3 },
+        { -29.9, -36.3, -45.8, -52.2 }, { -27.6, -31.4, -38.1, -41.6 }, { -25.9, -28.6, -34.7, -38.1 }, { -25.3, -28.1, -34.5, -38.0 } };
+    for (int mode = 0; mode < 2; ++mode) {
+        double worst = 0.0;
+        for (int i = 0; i < 7; ++i) {
+            // Egyetlen széles közép sávban, hogy a sávhatár ne számítson (a terv próbája is sávbontás nélkül mért)
+            ParamData d = base();
+            all(d, 5.0f, 3.0f, 1.5f, 1.0f);
+            d.harmDynamics = mode;
+            d.harmBands = 3;
+            d.harmXoverHz[0] = 40.0f;
+            d.harmXoverHz[1] = 14000.0f;
+            const Spectrum s(left(d, 48000, tone(48000, 1.2, { { 1000, lv[i] } })), 48000, 14400);
+            const double f1 = s.at(1000);
+            for (int k = 0; k < 4; ++k) {
+                const double e = s.at(1000.0 * (k + 2)) - f1 - (mode ? dyn : even)[i][k];
+                if (std::fabs(e) > std::fabs(worst)) worst = e;
+            }
+        }
+        CHECK(std::fabs(worst) < 0.35, "%s: 28 érték, a legnagyobb eltérés a tervtől %+.2f dB", mode ? "Hangerővel erősödő" : "Egyenletes", worst);
+    }
+    // Egyenként kapcsolva a többi nem szólal meg
+    double worst = -300.0;
+    for (int k = 0; k < 4; ++k) {
+        ParamData d = base();
+        for (auto& b : d.harmPct) b[k] = 5.0f;
+        d.harmBands = 3;
+        d.harmXoverHz[0] = 40.0f;
+        d.harmXoverHz[1] = 14000.0f;
+        const Vec y = left(d, 48000, tone(48000, 1.5, { { 1000, -12 } }));
+        const double f1 = level(y, 48000, 1000);
+        for (int j = 0; j < 4; ++j)
+            if (j != k) worst = std::max(worst, level(y, 48000, 1000.0 * (j + 2)) - f1);
+        const double h = level(y, 48000, 1000.0 * (k + 2)) - f1;
+        CHECK(std::fabs(h + 26.02) < 0.05, "csak a %d. felharmonikus: %.2f dB (5 %% = -26,02)", k + 2, h);
+    }
+    CHECK(worst < -65.0, "egyenként kapcsolva a többi legfeljebb %.1f dB (a terv legrosszabbja: -71,1)", worst);
+}
+
+static void testImd() {
+    std::printf("[3] Keveredési mellékhangok (terv 3. pont)\n");
+    const Vec x = tone(48000, 1.6, { { 60, -6 }, { 7000, -18 } });
+    ParamData d = base();
+    all(d, 6, 4, 0, 0);
+    const Spectrum s(left(d, 48000, x), 48000, 14400);
+    const double c = s.at(7000, 5);
+    const double s1 = std::max(s.at(6940, 5), s.at(7060, 5)) - c, s2 = std::max(s.at(6880, 5), s.at(7120, 5)) - c;
+    CHECK(s1 < -80.0 && s2 < -80.0, "60 Hz + 7 kHz, 4 sáv: ±60 Hz %.1f dB, ±120 Hz %.1f dB (terv: -86,9 / -88,8)", s1, s2);
+    const Vec y = tone(48000, 1.6, { { 19000, -9 }, { 20000, -9 } });
+    ParamData h2 = base(), h3 = base();
+    h2.harmPct[3][0] = 5.0f;
+    h3.harmPct[3][1] = 5.0f;
+    const Spectrum a(left(h2, 48000, y), 48000, 14400), b(left(h3, 48000, y), 48000, 14400);
+    const double d1 = a.at(1000) - a.at(19000), d18 = b.at(18000) - b.at(19000);
+    CHECK(std::fabs(d1 + 40.6) < 1.0 && std::fabs(d18 + 40.7) < 1.0, "19 + 20 kHz: 1 kHz %.1f dB (terv -40,6), 18 kHz %.1f dB (-40,7)", d1, d18);
+}
+
+static void testAliasing() {
+    std::printf("[4] Tükrözés és a 20 kHz fölötti tartalom (terv 4. pont)\n");
+    for (uint32_t sr : kRates) {
+        ParamData d = base();
+        const float h[4] = { 8, 6, 4, 3 };
+        std::copy(h, h + 4, d.harmPct[3]);
+        const Spectrum s(left(d, sr, tone(sr, 0.8, { { 15000, -6 } })), sr, sr / 4);
+        const double f1 = s.at(15000, 40), m = std::max(s.peak(40, 14800), s.peak(15200, 20000)) - f1;
+        CHECK(m < -100.0, "%u Hz, 15 kHz: a legnagyobb új összetevő 20 kHz-ig %.1f dB", sr, m);
+    }
+    for (uint32_t sr : { 96000u, 192000u, 384000u }) {
+        ParamData d = base();
+        const float h3[4] = { 3, 2, 0, 0 }, h4[4] = { 8, 5, 1, 1 };
+        std::copy(h3, h3 + 4, d.harmPct[2]);
+        std::copy(h4, h4 + 4, d.harmPct[3]);
+        double m = -300.0;
+        for (const Vec& x : { tone(sr, 0.7, { { 21000, -40 }, { 30000, -40 } }), tone(sr, 0.7, { { 40000, -30 } }),
+                              tone(sr, 0.7, { { 38000, -30 }, { 45000, -30 } }) })
+            m = std::max(m, Spectrum(left(d, sr, x), sr, sr / 4).peak(20, 20000));
+        CHECK(m < -110.0, "%u Hz, csak 20 kHz fölötti jel: a hallható sávban legfeljebb %.1f dBFS (terv: -117,9)", sr, m);
+    }
+}
+
+static void testDcAndGain() {
+    std::printf("[5] Egyenáram, hangerő-kiegyenlítés, csúcs (terv 5–7. pont)\n");
+    ParamData d = base();
+    d.harmPct[0][0] = 10.0f;
+    d.harmPct[0][2] = 4.0f;
+    const Vec x = tone(48000, 2.0, { { 20, -6 } }), y = left(d, 48000, x);
+    double m = 0.0;
+    const size_t whole = 48000;   // 20 egész periódus
+    for (size_t i = y.size() - whole; i < y.size(); ++i) m += y[i];
+    const double dc = toDb(std::fabs(m / static_cast<double>(whole)));
+    const double f = Spectrum(y, 48000, 19200).at(20, 3) - Spectrum(x, 48000, 19200).at(20, 3);
+    CHECK(dc < -100.0 && std::fabs(f) < 0.01, "20 Hz, 10 / 4 %%: egyenáram %.1f dBFS, az alaphang eltérése %+.4f dB", dc, f);
+
+    // Hangulatok (proba.py) és az erős próba: 1 kHz és rózsazaj, az állandó szorzó értéke
+    struct Mood { const char* name; float h[4][4]; double g; };
+    static const Mood moods[] = {
+        { "Finom melegség", { { 2, 0, 0, 0 }, { 5, 0, 1, 0 }, { 3, 0, 0, 0 }, { 1, 0, 0, 0 } }, -0.00 },
+        { "Meleg középhang", { { 3, 0, 0, 0 }, { 10, 1, 3, 0 }, { 7, 1, 2, 0 }, { 1, 0, 0, 0 } }, -0.02 },
+        { "Telt mélyek", { { 12, 6, 2, 0 }, { 3, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } }, -0.01 },
+        { "Szalagos telítés", { { 2, 8, 0, 2 }, { 2, 9, 0, 3 }, { 1, 5, 0, 2 }, { 0, 2, 0, 0 } }, -0.01 },
+        { "erős próba", { { 25, 15, 8, 5 }, { 25, 15, 8, 5 }, { 25, 15, 8, 5 }, { 25, 15, 8, 5 } }, -0.39 },
+    };
+    const Vec pn = pink(144000, 5), s1 = tone(48000, 3.0, { { 1000, -12 } });
+    for (const Mood& q : moods) {
+        ParamData p = base();
+        std::memcpy(p.harmPct, q.h, sizeof q.h);
+        p.harmMatch = 1;
+        const auto h = std::make_unique<harm::Harmonics>();
+        h->update(p);
+        const double g = toDb(h->matchGainTarget());
+        const double dp = kLoudness(left(p, 48000, pn), 48000, 14400) - kLoudness(pn, 48000, 14400);
+        const double ds = kLoudness(left(p, 48000, s1), 48000, 14400) - kLoudness(s1, 48000, 14400);
+        CHECK(std::fabs(g - q.g) < 0.02 && std::fabs(dp) < 0.25 && std::fabs(ds) < 0.35,
+              "%s: szorzó %.2f dB (terv %.2f), rózsazaj %+.2f dB, 1 kHz %+.2f dB", q.name, g, q.g, dp, ds);
+    }
+    ParamData p = base();
+    all(p, 20, 15, 8, 6);
+    float pk = 0.0f;
+    for (float v : left(p, 48000, tone(48000, 0.8, { { 1000, -0.5 } }))) pk = std::max(pk, std::fabs(v));
+    CHECK(toDb(pk) < 1.6, "-0,5 dBFS, legnagyobb beállítás: csúcs %+.2f dBFS (terv +1,07; a kiegyenlítés nélkül)", toDb(pk));
+}
+
+static void testStereo() {
+    std::printf("[6] Sztereó kép: 12 dB-lel féloldalas jel (terv 2. pont, hibrid burkoló)\n");
+    for (int mode = 0; mode < 2; ++mode) {
+        ParamData d = base();
+        all(d, 8, 6, 0, 0);
+        d.harmDynamics = mode;
+        Vec L = tone(48000, 1.2, { { 1000, -6 } }), R = tone(48000, 1.2, { { 1000, -18 } });
+        run(d, 48000, L, R);
+        const Spectrum a(L, 48000, 14400), b(R, 48000, 14400);
+        const double e1 = a.at(1000) - b.at(1000), e2 = a.at(2000) - b.at(2000), e3 = a.at(3000) - b.at(3000);
+        CHECK(std::fabs(e1 - 12) < 0.05 && std::fabs(e2 - 12.06) < 0.1 && std::fabs(e3 - 12.13) < 0.1,
+              "%s: L-R %.2f / %.2f / %.2f dB 1 / 2 / 3 kHz-en (terv 12,00 / 12,06 / 12,13)", mode ? "Hangerővel erősödő" : "Egyenletes", e1, e2, e3);
+    }
+    {
+        // A „Hangerővel erősödő” szorzó a két csatorna közös (négyzetes átlag) szintjéből jön: felcserélve is ugyanaz
+        ParamData d = base();
+        all(d, 8, 6, 0, 0);
+        d.harmDynamics = 1;
+        d.harmBands = 3;            // egyetlen széles közép sáv: az 1 kHz ne essen sávhatárra
+        d.harmXoverHz[0] = 40.0f;
+        d.harmXoverHz[1] = 14000.0f;
+        const Vec hi = tone(48000, 1.5, { { 1000, -6 } }), lo = tone(48000, 1.5, { { 1000, -18 } });
+        Vec L = hi, R = lo, L2 = lo, R2 = hi;
+        run(d, 48000, L, R);
+        run(d, 48000, L2, R2);
+        const double r = std::sqrt(0.5 * (std::pow(dbToAmp(-6), 2) + std::pow(dbToAmp(-18), 2))) / dbToAmp(-12);
+        const double want = toDb(0.08 * 1.25 * std::tanh(std::sqrt(r) / 1.25)), got = level(L, 48000, 2000) - level(L, 48000, 1000);
+        CHECK(std::fabs(got - want) < 0.05 && L == R2 && R == L2, "közös szint: H2 %.2f dB (képlet %.2f), felcserélt csatornákkal bitre azonos", got, want);
+    }
+    // Egy oldalon szóló jelből a másik oldalon nem lesz semmi
+    ParamData d = base();
+    all(d, 20, 15, 8, 6);
+    Vec L = noise(48000, 9), R(48000, 0.0f);
+    run(d, 48000, L, R);
+    float m = 0.0f;
+    for (float v : R) m = std::max(m, std::fabs(v));
+    CHECK(m == 0.0f, "csak bal jel: a jobb csatorna végig néma");
+}
+
+// ------------------------------------------------------------------ késés, blokkméret, valós idejű szabályok
+
+static void testLatency() {
+    std::printf("[7] Késés: a jelentett = a mért, minden rátán (terv 8. pont)\n");
+    for (uint32_t sr : kRates) {
+        size_t got[2] = {}, rep[2] = {};
+        bool ok = true;
+        for (int mode = 0; mode < 2; ++mode) {
+            ParamData d = mode ? tubeParams(0, 0, 0.01f) : base();
+            if (!mode) all(d, 0.001f, 0, 0, 0);
+            Vec x = noise(sr / 2, 11), L = x, R = x;
+            runChain(d, sr, L, R, 480, &rep[mode]);
+            // A legkisebb eltérésű egész eltolás a jel végén
+            double best = 1e30;
+            for (size_t k = 0; k < 200; ++k) {
+                double e = 0.0;
+                for (size_t i = x.size() - 4096; i < x.size(); ++i) e += std::pow(static_cast<double>(L[i]) - x[i - k], 2);
+                if (e < best) { best = e; got[mode] = k; }
+            }
+            ok = ok && got[mode] == rep[mode] && rep[mode] == harm::latencyFor(d, sr) && best < 1e-6;
+        }
+        const size_t want = sr <= 50000 ? 55 : sr <= 100000 ? 47 : 0;
+        CHECK(ok && got[0] == want, "%u Hz: Hangulatok %zu minta (%.2f ms), végfok-modell %zu minta (%.2f ms)", sr, got[0],
+              1000.0 * static_cast<double>(got[0]) / sr, got[1], 1000.0 * static_cast<double>(got[1]) / sr);
+    }
+}
+
+static void testBlocks() {
+    std::printf("[8] Blokkmérettől független, foglalás nélkül, sérült jelre visszaáll\n");
+    for (int mode = 0; mode < 2; ++mode) {
+        ParamData d = mode ? tubeParams(1, 1, 90.0f) : base();
+        if (!mode) { all(d, 12, 8, 4, 3); d.harmDynamics = 1; d.harmBands = 5; }
+        d.harmTubeLoad = mode ? 2 : 0;
+        for (uint32_t sr : { 44100u, 96000u, 384000u }) {
+            const Vec x = noise(20000, 21);
+            const Vec a = left(d, sr, x, 20000);
+            bool same = true;
+            for (size_t blk : { size_t{1}, size_t{7}, size_t{64}, size_t{333}, size_t{4096} }) {
+                const Vec b = left(d, sr, x, blk);
+                same = same && std::memcmp(a.data(), b.data(), a.size() * 4) == 0;
+            }
+            CHECK(same, "%s, %u Hz: 1 / 7 / 64 / 333 / 4096-os hívással bitre azonos", mode ? "végfok-modell" : "Hangulatok", sr);
+        }
+    }
+    const auto h = std::make_unique<harm::Harmonics>();
+    Vec L = noise(48000, 4), R = L;
+    ParamData d = base();
+    const long before = g_allocs.load();
+    for (int step = 0; step < 40; ++step) {
+        all(d, static_cast<float>(step % 20), 3, 2, 1);
+        d.harmMode = step / 10 % 2;
+        d.harmBands = 3 + step % 3;
+        d.harmTubeLoad = step % 4;
+        d.harmXoverHz[0] = 100.0f + 5.0f * static_cast<float>(step);
+        h->update(d);
+        if (step % 10 == 0) h->setSampleRate(kRates[step / 10 % 8]);
+        h->process(&L[static_cast<size_t>(step) * 1000], &R[static_cast<size_t>(step) * 1000], 1000);
+    }
+    CHECK(g_allocs.load() == before, "beállítás, rátaváltás és feldolgozás: %ld foglalás", g_allocs.load() - before);
+
+    const auto c = std::make_unique<harm::Harmonics>();
+    ParamData q = base();
+    all(q, 10, 5, 2, 1);
+    c->update(q);
+    c->reset();
+    Vec a = tone(48000, 1.0, { { 1000, -12 } }), b = a;
+    a[10000] = b[10000] = std::nanf("");
+    c->process(a.data(), b.data(), a.size());
+    bool fin = true;
+    for (size_t i = 10200; i < a.size(); ++i) fin = fin && std::isfinite(a[i]);
+    CHECK(fin && c->guardTrips() == 1, "egy NaN minta után a modul magához tér (őr: %u)", c->guardTrips());
+}
+
+// ------------------------------------------------------------------ helye a láncban
+
+static void testOrder() {
+    std::printf("[9] Hely a láncban: a Bass Enhancer után, a Stereo Tools előtt\n");
+    const Vec x = noise(48000, 31, -24.0), y = noise(48000, 32, -24.0);
+    ParamData bass = transparentParams(), hd = base(), st = transparentParams();
+    bass.set(kFlagBass, true); bass.bassAmountDb = 12.0f;
+    all(hd, 15, 10, 5, 3);
+    st.set(kFlagStereoTools, true); st.stSlevDb = 6.0f; st.stMlevDb = -3.0f;
+    ParamData full = hd;
+    full.set(kFlagBass, true); full.bassAmountDb = bass.bassAmountDb;
+    full.set(kFlagStereoTools, true); full.stSlevDb = st.stSlevDb; full.stMlevDb = st.stMlevDb;
+    // A részek sorban, külön láncokon; az utolsó 24 000 mintán (a bekapcsolás átmenete után) vetjük össze
+    const auto seq = [&](std::initializer_list<const ParamData*> order) {
+        Vec L = x, R = y;
+        for (const ParamData* p : order) runChain(*p, 48000, L, R);
+        return L;
+    };
+    const auto err = [&](const Vec& a, const Vec& b) {
+        double e = 0.0;
+        for (size_t i = 24000; i < a.size(); ++i) e = std::max(e, std::fabs(static_cast<double>(a[i]) - b[i]));
+        return e;
+    };
+    const Vec f = seq({ &full });
+    const double good = err(f, seq({ &bass, &hd, &st })), before = err(f, seq({ &hd, &bass, &st })), after = err(f, seq({ &bass, &st, &hd }));
+    CHECK(good < 1e-6 && before > 1e-4 && after > 1e-4, "Bass -> Felharmonikusok -> Stereo Tools: eltérés %.1e (más sorrenddel %.1e / %.1e)", good, before, after);
+}
+
+// ------------------------------------------------------------------ kattanás
+
+/** A 1 kHz-es szinusz fölötti (6–20 kHz-es) legnagyobb jel egy rövid ablakban: a kattanás szélessávú. */
+static double hfPeak(const Vec& x, size_t from, size_t to) {
+    harm::Bq q[4];
+    for (int k = 0; k < 4; ++k) q[k].highpass(8000.0, 48000.0, 1.0 / (2.0 * std::cos(kPi * (2 * k + 1) / 16.0)));
+    double m = 0.0;
+    for (size_t i = from > 4000 ? from - 4000 : 0; i < to; ++i) {
+        double v = x[i];
+        for (auto& b : q) v = b.step(0, v);
+        if (i >= from) m = std::max(m, std::fabs(v));
+    }
+    return toDb(m);
+}
+
+static void testClicks() {
+    std::printf("[10] Kattanás paraméterváltásnál (1 kHz, -12 dBFS, a teljes láncon; a 8 kHz fölötti csúcs)\n");
+    struct Step { const char* name; void (*edit)(ParamData&); bool fade; };
+    static const Step steps[] = {
+        { "bekapcsolás", [](ParamData& d) { d.set(kFlagHarmonics, true); }, true },
+        { "mértékek 5 -> 20 %", [](ParamData& d) { all(d, 20, 3, 0, 0); }, false },
+        { "Mennyi legyen? 100 -> 10 %", [](ParamData& d) { d.harmAmount = 10.0f; }, false },
+        { "Mennyi legyen? 10 -> 100 %", [](ParamData& d) { d.harmAmount = 100.0f; }, false },
+        { "sávhatár 1000 -> 2500 Hz", [](ParamData& d) { d.harmXoverHz[1] = 2500.0f; }, false },
+        { "sávhatár 2500 -> 700 Hz", [](ParamData& d) { d.harmXoverHz[1] = 700.0f; }, false },
+        { "Hangerővel erősödő", [](ParamData& d) { d.harmDynamics = 1; }, false },
+        { "hangerő-kiegyenlítés be", [](ParamData& d) { d.harmMatch = 1; }, false },
+        { "önálló sáv", [](ParamData& d) { d.harmSolo = 2; }, false },
+        { "önálló sáv vége", [](ParamData& d) { d.harmSolo = 0; }, false },
+        { "5 sáv", [](ParamData& d) { d.harmBands = 5; }, true },
+        { "végfok-modell", [](ParamData& d) { d.harmMode = 1; }, true },
+        { "kivezérlés 40 -> 100 %", [](ParamData& d) { d.harmTubeDrive = 100.0f; }, false },
+        { "kivezérlés 100 -> 5 %", [](ParamData& d) { d.harmTubeDrive = 5.0f; }, false },
+        { "ellenütemű", [](ParamData& d) { d.harmTubeTopology = 1; }, true },
+        { "csőpár-eltérés 10 %", [](ParamData& d) { d.harmTubeMismatch = 2; }, true },
+        { "visszahatás erős", [](ParamData& d) { d.harmTubeLoad = 3; }, true },
+        { "Hallod: Eredeti", [](ParamData& d) { d.harmCompare = 1; }, false },
+        { "kikapcsolás", [](ParamData& d) { d.set(kFlagHarmonics, false); }, true },
+    };
+    const size_t seg = 48000;
+    const Vec x = tone(48000, 1.0 * (std::size(steps) + 1), { { 1000, -12 } });
+    const auto c = std::make_unique<AetherChain>();
+    ParamData d = base();
+    d.set(kFlagHarmonics, false);
+    all(d, 5, 3, 0, 0);
+    c->applyParamsRT(d);
+    Vec L = x, R = x;
+    for (size_t s = 0; s <= std::size(steps); ++s) {
+        if (s > 0) { steps[s - 1].edit(d); c->applyParamsRT(d); }
+        for (size_t i = 0; i < seg; i += 480) c->process(&L[s * seg + i], &R[s * seg + i], 480);
+    }
+    // Viszonyítás: a lánc szokásos le-fel úsztatott modulkapcsolása (Stereo Tools és Limiter, semleges beállítással)
+    double refFade = -300.0;
+    for (uint32_t flag : { static_cast<uint32_t>(kFlagStereoTools), static_cast<uint32_t>(kFlagLimiter) }) {
+        for (size_t phase = 0; phase < 48; phase += 4) {   // a kapcsolás a hullám különböző pontjain
+        const auto r = std::make_unique<AetherChain>();
+        Vec a = tone(48000, 1.1, { { 1000, -12 } });
+        a.erase(a.begin(), a.begin() + static_cast<ptrdiff_t>(phase));
+        a.resize(48000);
+        Vec b = a;
+        ParamData p = transparentParams();
+        r->applyParamsRT(p);
+        for (size_t i = 0; i < a.size(); i += 480) {
+            if (i == 24000) { p.set(flag, true); r->applyParamsRT(p); }
+            r->process(&a[i], &b[i], 480);
+        }
+        refFade = std::max(refFade, hfPeak(a, 24000, 34000));
+        }
+    }
+    // Viszonyítás a sávhatárhoz: állandó beállítás, a hang maga erősödik fel 0,1 s alatt (az alakító lágy korlátja szól meg)
+    double refOnset = 0.0;
+    {
+        ParamData p = base();
+        all(p, 20, 3, 0, 0);
+        Vec a = tone(48000, 1.5, { { 1000, -12 } });
+        for (size_t i = 0; i < a.size(); ++i) {
+            const double t = std::clamp((static_cast<double>(i) - 24000.0) / 4800.0, 0.0, 1.0);
+            a[i] *= static_cast<float>(0.01 + 0.99 * (0.5 - 0.5 * std::cos(kPi * t)));
+        }
+        refOnset = hfPeak(left(p, 48000, a), 23000, 60000);
+    }
+    double worstGlide = -300.0, worstSmooth = -300.0, worstFade = -300.0;
+    const char *ns = "", *nf = "";
+    for (size_t s = 1; s <= std::size(steps); ++s) {
+        const double v = hfPeak(L, s * seg, s * seg + 46000);
+        std::printf("         %-30s %6.1f dBFS%s\n", steps[s - 1].name, v, steps[s - 1].fade ? "  (úsztatott váltás)" : "");
+        if (std::strncmp(steps[s - 1].name, "sávhatár", 9) == 0) worstGlide = std::max(worstGlide, v);
+        else if (steps[s - 1].fade) { if (v > worstFade) { worstFade = v; nf = steps[s - 1].name; } }
+        else if (v > worstSmooth) { worstSmooth = v; ns = steps[s - 1].name; }
+    }
+    CHECK(worstSmooth < -75.0, "simított változás: legfeljebb %.1f dBFS (%s)", worstSmooth, ns);
+    CHECK(worstGlide < refOnset - 6.0, "sávhatár húzása: legfeljebb %.1f dBFS; egy 0,1 s alatt belépő hang változatlan beállításnál %.1f dBFS",
+          worstGlide, refOnset);
+    CHECK(worstFade < refFade + 3.0, "úsztatott váltás: legfeljebb %.1f dBFS (%s), a lánc szokásos kapcsolása %.1f dBFS", worstFade, nf, refFade);
+}
+
+// ------------------------------------------------------------------ végfok-modell
+
+/** A jelleggörbe felharmonikusai: a kimenet spektrumából, az alaphanghoz képest. */
+static std::array<double, 4> tubeHarmonics(const ParamData& d, double db) {
+    const Vec y = left(d, 48000, tone(48000, 1.6, { { 1000, db } }));
+    std::array<double, 4> h{};
+    for (int k = 0; k < 4; ++k) h[static_cast<size_t>(k)] = level(y, 48000, 1000.0 * (k + 2)) - level(y, 48000, 1000);
+    return h;
+}
+
+static void testTube() {
+    std::printf("[11] Végfok-modell: a felharmonikusok a csőegyenletek független számításához (ATNEZES.md)\n");
+    const float nominal = static_cast<float>(harm::kTubeRealistic);
+    {
+        // Egy másik megoldó értékei (belső jegyzet, csoves-modell-2026-12-27): 350 V, 4000 ohm; 0 / -6 / -12 dB kivezérlés
+        static const double lv[3] = { 0, -6, -12 }, want[3][4] = { { -25.1, -36.5, -71.2, -56.5 }, { -31.6, -52.0, -79.0, -85.9 },
+                                                                   { -37.8, -64.7, -97.0, -110.8 } };
+        for (int i = 0; i < 3; ++i) {
+            const auto h = tubeHarmonics(tubeParams(0, 0, nominal), lv[i]);
+            bool ok = true;
+            for (size_t k = 0; k < 4; ++k) ok = ok && std::fabs(h[k] - want[i][k]) < (want[i][k] < -90 ? 1.5 : 0.3);
+            CHECK(ok, "egyvégű, %.0f dB: H2 %.1f  H3 %.1f  H4 %.1f  H5 %.1f dB (számítás: %.1f / %.1f / %.1f / %.1f)", lv[i], h[0], h[1], h[2], h[3],
+                  want[i][0], want[i][1], want[i][2], want[i][3]);
+        }
+    }
+    {
+        // Ellenütemű: egy másik megoldó (belső jegyzet) értékei a nyugalmi előfeszültséggel; 0 / 5 / 10 % csőpár-eltérés
+        static const double lv[3] = { 0, -6, -12 }, want[3][3][4] = {
+            { { -200, -37.55, -200, -56.32 }, { -200, -45.71, -200, -75.92 }, { -200, -56.61, -200, -98.51 } },
+            { { -55.35, -37.62, -82.61, -56.44 }, { -59.94, -45.81, -97.57, -76.12 }, { -65.48, -56.72, -113.95, -98.74 } },
+            { { -49.71, -37.69, -77.18, -56.55 }, { -54.32, -45.90, -92.24, -76.33 }, { -59.88, -56.83, -108.63, -98.98 } } };
+        for (int mm = 0; mm < 3; ++mm)
+            for (int i = 0; i < 3; ++i) {
+                const auto h = tubeHarmonics(tubeParams(1, mm, nominal), lv[i]);
+                const double* w = want[mm][i];
+                bool ok = true;
+                for (size_t k = 0; k < 4; ++k)
+                    ok = ok && (w[k] < -150 ? h[k] < -130 : std::fabs(h[k] - w[k]) < (w[k] < -90 ? 1.5 : 0.2));
+                CHECK(ok, "ellenütemű, eltérés %d %%, %.0f dB: H2 %.1f  H3 %.1f  H4 %.1f  H5 %.1f dB (számítás: %.1f / %.1f / %.1f / %.1f)", 5 * mm, lv[i],
+                      h[0], h[1], h[2], h[3], w[0], w[1], w[2], w[3]);
+            }
+    }
+    {
+        // A kivezérlés és a jel szintje ugyanazt a görbeszakaszt járja be
+        const auto a = tubeHarmonics(tubeParams(0, 0, nominal * 0.5f), 0.0), b = tubeHarmonics(tubeParams(0, 0, nominal), -6.0206);
+        CHECK(std::fabs(a[0] - b[0]) < 0.05 && std::fabs(a[1] - b[1]) < 0.1, "fele kivezérlés = 6 dB-lel halkabb jel (H2 %.2f / %.2f dB)", a[0], b[0]);
+    }
+    {
+        // Pillanatnyi görbe: a kimenet a görbe szerint, a 7 kHz-es jel mély hang általi hullámzásával együtt
+        const Vec x = tone(48000, 1.0, { { 60, -8 }, { 7000, -14 } });
+        const ParamData d = tubeParams(0, 0, nominal);
+        const Vec y = left(d, 48000, x);
+        const size_t lat = harm::latencyFor(d, 48000);
+        const auto& t = harm::tables();
+        double e = 0.0, w = 0.0, dc = 0.0;
+        const size_t a = 24000, n = 24000;   // egész periódusok
+        std::vector<double> f(n);
+        for (size_t i = 0; i < n; ++i) { f[i] = harm::Tables::eval(t.seg[0], x[a + i - lat]); dc += f[i]; }
+        for (size_t i = 0; i < n; ++i) {
+            const double v = f[i] - dc / static_cast<double>(n);
+            w += v * v;
+            e += std::pow(static_cast<double>(y[a + i]) - x[a + i - lat] - v, 2);
+        }
+        CHECK(10 * std::log10(e / w) < -12.0, "60 Hz + 7 kHz: a hozzáadott rész időben is a görbét követi (maradék %.1f dB)", 10 * std::log10(e / w));
+    }
+}
+
+static void testLoad() {
+    std::printf("[12] A hangszóró visszahatása: a tipikus kétutas impedancia (csoves-modell TERV.md)\n");
+    static const double ohm[3] = { 0.6, 1.5, 2.5 }, swing[3] = { 0.40, 0.92, 1.42 };
+    const auto z = [](double f) {
+        std::complex<double> v(5.6, 2 * kPi * f * 0.00018);
+        for (const auto& p : { std::array<double, 3>{ 32, 12.5, 4.5 }, { 78, 15.5, 3.8 }, { 2200, 8.5, 1.4 } })
+            v += p[1] / std::complex<double>(1.0, p[2] * (f / p[0] - p[0] / f));
+        return v;
+    };
+    for (uint32_t sr : { 44100u, 192000u }) {
+        for (int k = 0; k < 3; ++k) {
+            ParamData d = tubeParams(0, 0, 0.0f);
+            d.harmTubeLoad = k + 1;
+            // Impulzusválasz, majd DFT
+            Vec x(sr, 0.0f);
+            x[100] = 0.5f;
+            const Vec y = left(d, sr, x);
+            const auto mag = [&](double f) {
+                std::complex<double> s;
+                for (size_t i = 0; i < y.size(); ++i) s += static_cast<double>(y[i]) * std::polar(1.0, -2 * kPi * f * static_cast<double>(i) / sr);
+                return toDb(std::abs(s) / 0.5);
+            };
+            const auto want = [&](double f) { return toDb(std::abs(z(f) / (z(f) + ohm[k]))); };
+            double err = 0.0, errHi = 0.0, lo = 1e9, hi = -1e9;
+            for (int i = 0; i <= 80; ++i) {
+                const double f = 20.0 * std::pow(1000.0, i / 80.0);
+                if (f > 8000.0) {
+                    const double m = mag(f);
+                    errHi = std::max(errHi, std::fabs(m - want(f) + want(1000)));
+                    hi = std::max(hi, m);
+                    continue;
+                }
+                const double m = mag(f), w = want(f) - want(1000);
+                err = std::max(err, std::fabs(m - w));
+                lo = std::min(lo, m);
+                hi = std::max(hi, m);
+            }
+            CHECK(err < 0.06 && errHi < 0.45 && std::fabs(0.5 * (hi - lo) - swing[k]) < 0.06,
+                  "%u Hz, %.1f ohm: ±%.2f dB (terv ±%.2f), eltérés 8 kHz-ig %.3f dB, 8–20 kHz %.2f dB", sr, ohm[k], 0.5 * (hi - lo), swing[k], err, errHi);
+        }
+    }
+    const Vec pn = pink(192000, 6);
+    double worst = 0.0;
+    for (int k = 1; k <= 3; ++k) {
+        ParamData d = tubeParams(1, 1, 66.0f);
+        d.harmTubeLoad = k;
+        d.harmMatch = 1;
+        const double e = kLoudness(left(d, 48000, pn), 48000, 14400) - kLoudness(pn, 48000, 14400);
+        if (std::fabs(e) > std::fabs(worst)) worst = e;
+    }
+    CHECK(std::fabs(worst) < 0.15, "azonos hangerővel: rózsazajon legfeljebb %+.2f dB eltérés", worst);
+}
+
+// ------------------------------------------------------------------ mentett beállítás
+
+static void testParams() {
+    std::printf("[13] Mentett beállítások: v18 -> v19, határok\n");
+    ParamData o = transparentParams();
+    o.flags = kFlagInitialized | kFlagEq | kFlagBass | kFlagPhaseSmooth | kFlagHarmonics;   // az utolsó bit a v18-ban szemét
+    o.preampDb = -4.0f;
+    o.psCount = 2;
+    o.psF0Hz[1] = 66.0f;
+    all(o, 9, 9, 7, 5);   // a v18-as fájlba nem fér bele
+    ParamData r{}, bad{};
+    const bool ok = loadParamBytes(reinterpret_cast<const char*>(&o), kParamSizeV18, 18, static_cast<uint32_t>(kParamSizeV18), r);
+    const ParamData def{};
+    ParamData cmp = o;
+    cmp.set(kFlagHarmonics, false);
+    CHECK(ok && std::memcmp(&r, &cmp, kParamSizeV18) == 0 && !r.has(kFlagHarmonics) &&
+              std::memcmp(reinterpret_cast<const char*>(&r) + kParamSizeV18, reinterpret_cast<const char*>(&def) + kParamSizeV18,
+                          sizeof(ParamData) - kParamSizeV18) == 0,
+          "v18-as fájl: minden régi bájt azonos, a Felharmonikusok ki, alapértékekkel");
+    CHECK(!loadParamBytes(reinterpret_cast<const char*>(&o), sizeof o, 18, sizeof o, bad), "v18-as fejléc v19-es mérettel elutasítva");
+    ParamData n = o;
+    n.harmMode = 1; n.harmBands = 5; n.harmTubeLoad = 3; n.harmTubeDrive = 71.5f; n.harmCompare = 1; n.harmSolo = 3;
+    const bool ok2 = loadParamBytes(reinterpret_cast<const char*>(&n), sizeof n, kParamLayoutVersion, sizeof n, r);
+    ParamData w = n;
+    w.harmCompare = 0; w.harmSolo = 0;
+    CHECK(ok2 && std::memcmp(&r, &w, sizeof r) == 0, "v19-es fájl bájtra azonosan vissza; az A/B és az önálló sáv nem marad bekapcsolva");
+
+    ParamData s = base();
+    s.harmMode = 7; s.harmBands = 9; s.harmAmount = std::nanf(""); s.harmTubeDrive = 900.0f; s.harmSolo = 8; s.harmTubeMismatch = -4;
+    s.harmXoverHz[0] = 9000.0f; s.harmXoverHz[1] = 100.0f; s.harmXoverHz[2] = INFINITY; s.harmXoverHz[3] = 1.0f;
+    all(s, 99, 99, 99, 99);
+    s.harmPct[1][1] = std::nanf("");
+    s.harmPct[2][0] = -3.0f;
+    sanitizeParams(s);
+    bool asc = s.harmXoverHz[0] >= 40.0f && s.harmXoverHz[3] <= 14000.0f;
+    for (int i = 1; i < 4; ++i) asc = asc && s.harmXoverHz[i] >= 1.2499f * s.harmXoverHz[i - 1];
+    CHECK(asc && s.harmMode == 1 && s.harmBands == 5 && s.harmAmount == 100.0f && s.harmTubeDrive == 100.0f && s.harmSolo == 0 &&
+              s.harmTubeMismatch == 0 && s.harmPct[0][0] == 20.0f && s.harmPct[0][3] == 6.0f && s.harmPct[1][1] == 0.0f && s.harmPct[2][0] == 0.0f,
+          "határok: növekvő sávhatárok (%.0f / %.0f / %.0f / %.0f Hz), a mérték legfeljebb 20 / 15 / 8 / 6 %%, NaN -> alap", s.harmXoverHz[0],
+          s.harmXoverHz[1], s.harmXoverHz[2], s.harmXoverHz[3]);
+    const float def4[4] = { 150, 1000, 5000, 10000 };
+    ParamData t{};
+    sanitizeParams(t);
+    CHECK(std::memcmp(t.harmXoverHz, def4, sizeof def4) == 0 && !harm::active(t), "az alapérték változatlan, és kikapcsolva nem hat");
+}
+
+// ------------------------------------------------------------------ terhelés
+
+#if defined(CLOCK_THREAD_CPUTIME_ID) && !defined(_WIN32)
+static double cpuNow() {
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) + 1e-9 * static_cast<double>(t.tv_nsec);
+}
+static void bench() {
+    std::printf("Felharmonikusok, egy mag CPU-ideje a hang idejéhez képest (3 mérés legkisebbje, 512-es blokk)\n");
+    std::printf("  %8s  %10s  %10s  %10s  %10s\n", "Hz", "4 sáv", "5 sáv, din.", "egyvégű", "ellenüt.+vh.");
+    for (uint32_t sr : kRates) {
+        double res[4];
+        for (int k = 0; k < 4; ++k) {
+            ParamData d = k < 2 ? base() : tubeParams(k - 2, 1, 66.0f);
+            if (k < 2) { all(d, 12, 8, 4, 3); d.harmBands = 4 + k; d.harmDynamics = k; }
+            if (k == 3) d.harmTubeLoad = 3;
+            d.harmMatch = 1;
+            const auto h = std::make_unique<harm::Harmonics>();
+            h->setSampleRate(sr);
+            h->update(d);
+            h->reset();
+            const Vec x = pink(sr * 2, 8);
+            res[k] = 1e9;
+            for (int rep = 0; rep < 3; ++rep) {
+                Vec L = x, R = x;
+                ee::DspScope scope;
+                const double t0 = cpuNow();
+                for (size_t i = 0; i + 512 <= L.size(); i += 512) h->process(&L[i], &R[i], 512);
+                res[k] = std::min(res[k], (cpuNow() - t0) / 2.0);
+            }
+        }
+        std::printf("  %8u  %8.2f %%  %8.2f %%  %8.2f %%  %8.2f %%\n", sr, 100 * res[0], 100 * res[1], 100 * res[2], 100 * res[3]);
+    }
+    // Csend után nem lassul (denormálok)
+    ParamData d = base();
+    all(d, 12, 8, 4, 3);
+    const auto h = std::make_unique<harm::Harmonics>();
+    h->update(d);
+    h->reset();
+    Vec L = pink(48000, 8), R = L, z(48000 * 4, 0.0f), z2 = z;
+    h->process(L.data(), R.data(), L.size());
+    const double t0 = cpuNow();
+    h->process(z.data(), z2.data(), z.size());   // DspScope nélkül: a modul saját védelme
+    std::printf("  csend zene után, 48 kHz, FTZ nélkül: %.2f %%\n", 100 * (cpuNow() - t0) / 4.0);
+}
+#else
+static void bench() { std::printf("a --bench itt nem érhető el\n"); }
+#endif
+
+int main(int argc, char** argv) {
+    ee::initDsp();
+    if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) { bench(); return 0; }
+    testBitExact();
+    testLevels();
+    testImd();
+    testAliasing();
+    testDcAndGain();
+    testStereo();
+    testLatency();
+    testBlocks();
+    testOrder();
+    testClicks();
+    testTube();
+    testLoad();
+    testParams();
+    std::printf("\n%d rendben, %d hiba\n", g_ok, g_fail);
+    return g_fail ? 1 : 0;
+}

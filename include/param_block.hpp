@@ -25,7 +25,7 @@ namespace ee_analyzer {
 constexpr uint32_t kMaxEqBands = 32;
 
 /** A params.bin fájl és a közös memória paraméter-formátumának verziója. */
-constexpr uint32_t kParamLayoutVersion = 18;
+constexpr uint32_t kParamLayoutVersion = 19;
 
 /** Közös fázissimítás (phase_smooth.hpp): a szakaszok száma és a beállítási tartomány (terv S10, 6.1: 30–300 Hz). */
 constexpr int32_t kPhaseSmoothMaxSections = 4;
@@ -35,6 +35,10 @@ constexpr float kPhaseSmoothMinQ = 0.3f;
 constexpr float kPhaseSmoothMaxQ = 3.0f;
 constexpr float kPhaseSmoothDefaultHz = 80.0f;
 constexpr float kPhaseSmoothDefaultQ = 0.7f;
+
+/** Felharmonikusok (harmonics.hpp): a sávok legnagyobb száma, és a 2.–5. felharmonikus legnagyobb mértéke (%). */
+constexpr int32_t kHarmMaxBands = 5;
+constexpr float kHarmMaxPct[4] = { 20.0f, 15.0f, 8.0f, 6.0f };
 
 /** Az élő út alapértelmezett késési korlátja (ms): ITU-R BT.1359-1, a hang megengedett késése a képhez képest. */
 constexpr int32_t kLiveCapDefaultMs = 30;
@@ -62,6 +66,7 @@ enum ParamFlags : uint32_t {
                                   // („Végig lineáris”). 0 = pontos: ezeket a kernel előtti IIR számolja. SPM és IIR
                                   // módban nincs hatása. Nem modul, önmagában semmit nem kapcsol be.
     // 13–15. bit: a láncos profilbetöltés számlálója (kProfileLoadMask), nem kapcsoló
+    kFlagHarmonics = 1u << 16,   // Felharmonikusok (harmonics.hpp, params v19): csak 0-nál nagyobb hatásnál fut
     kFlagInitialized = 1u << 31, // a GUI legalább egyszer beállította
 };
 
@@ -250,6 +255,23 @@ struct ParamData {
     float psQ[kPhaseSmoothMaxSections] = { kPhaseSmoothDefaultQ, kPhaseSmoothDefaultQ, kPhaseSmoothDefaultQ,
                                            kPhaseSmoothDefaultQ };       // 0,3 .. 3
 
+    // --- Felharmonikusok (a v19-ben kerültek a végére; harmonics.hpp) ---
+    int32_t harmMode = 0;                  // 0 = Hangulatok (sávos), 1 = számított végfok-modell
+    float harmAmount = 100.0f;             // 0 .. 100 %: „Mennyi legyen?”, a sávok mértékét arányosan állítja
+    int32_t harmBands = 4;                 // 3 .. 5 sáv
+    float harmXoverHz[kHarmMaxBands - 1] = { 150.0f, 1000.0f, 5000.0f, 10000.0f };   // az első harmBands - 1 él
+    int32_t harmBandOn = 0x1F;             // sávonként egy bit
+    float harmPct[kHarmMaxBands][4] = { { 2, 0, 0, 0 }, { 5, 0, 1, 0 }, { 3, 0, 0, 0 }, { 1, 0, 0, 0 }, { 1, 0, 0, 0 } };
+                                           // sávonként a 2., 3., 4., 5. felharmonikus %-ban (alap: „Finom melegség”)
+    int32_t harmDynamics = 0;              // 0 = Egyenletes, 1 = Hangerővel erősödő
+    int32_t harmMatch = 1;                 // állandó hangerő-kiegyenlítés
+    int32_t harmSolo = 0;                  // 0 = nincs, 1 .. 5: csak ennek a sávnak a kísérőhangjai szólnak (nem marad meg)
+    int32_t harmCompare = 0;               // A/B: 1 = az eredeti jel szól, kiegyenlítve (nem marad meg)
+    int32_t harmTubeTopology = 0;          // 0 = egyvégű, 1 = ellenütemű
+    float harmTubeDrive = 40.0f;           // 0 .. 100 %: kivezérlés; 66,7 %-ig valósághű
+    int32_t harmTubeMismatch = 1;          // 0 / 1 / 2 = 0 / 5 / 10 % csőpár-eltérés (csak ellenüteműnél)
+    int32_t harmTubeLoad = 0;              // a hangszóró visszahatása: 0 = ki, 1 .. 3 = 0,6 / 1,5 / 2,5 ohm
+
     bool has(uint32_t f) const { return (flags & f) != 0; }
     void set(uint32_t f, bool on) { flags = on ? (flags | f) : (flags & ~f); }
 };
@@ -434,6 +456,28 @@ inline void sanitizeParams(ParamData& d) {
                                                  : kPhaseSmoothDefaultHz;
         d.psQ[k] = std::isfinite(d.psQ[k]) ? std::clamp(d.psQ[k], kPhaseSmoothMinQ, kPhaseSmoothMaxQ) : kPhaseSmoothDefaultQ;
     }
+    // Felharmonikusok: a sávhatárok növekvő sorrendben, legalább 1,25-szoros távolsággal, 40 Hz és 14 kHz között
+    ci(d.harmMode, 0, 1);
+    cl(d.harmAmount, 0.0f, 100.0f, 100.0f);
+    ci(d.harmBands, 3, kHarmMaxBands);
+    d.harmBandOn &= (1 << kHarmMaxBands) - 1;
+    static constexpr float kXoverDef[kHarmMaxBands - 1] = { 150.0f, 1000.0f, 5000.0f, 10000.0f };
+    for (int32_t i = 0; i < kHarmMaxBands - 1; ++i) {
+        cl(d.harmXoverHz[i], 40.0f, 14000.0f, kXoverDef[i]);
+        if (i > 0) d.harmXoverHz[i] = std::max(d.harmXoverHz[i], 1.25f * d.harmXoverHz[i - 1]);
+    }
+    float top = 14000.0f;
+    for (int32_t i = kHarmMaxBands - 2; i >= 0; --i, top /= 1.25f) d.harmXoverHz[i] = std::min(d.harmXoverHz[i], top);
+    for (auto& band : d.harmPct)
+        for (int k = 0; k < 4; ++k) cl(band[k], 0.0f, kHarmMaxPct[k], 0.0f);
+    ci(d.harmDynamics, 0, 1);
+    ci(d.harmMatch, 0, 1);
+    if (d.harmSolo < 0 || d.harmSolo > d.harmBands) d.harmSolo = 0;
+    ci(d.harmCompare, 0, 1);
+    ci(d.harmTubeTopology, 0, 1);
+    cl(d.harmTubeDrive, 0.0f, 100.0f, 40.0f);
+    ci(d.harmTubeMismatch, 0, 2);
+    ci(d.harmTubeLoad, 0, 3);
 }
 
 /** A params.bin v4 mérete: a Magic Touch mezői előtti rész (v5-ben ezek a végére kerültek). */
@@ -469,8 +513,11 @@ constexpr size_t kParamSizeV17Pre = kParamSizeV16 + sizeof(int32_t);
 /** A params.bin v17 mérete: a közös fázissimítás mezői (v18-ban) előtti rész. */
 constexpr size_t kParamSizeV17 = offsetof(ParamData, psCount);
 static_assert(kParamSizeV17 == kParamSizeV16 + 3 * sizeof(int32_t), "a v17 a három hangminőség-mezővel bővült");
-static_assert(sizeof(ParamData) == kParamSizeV17 + sizeof(int32_t) + 2 * kPhaseSmoothMaxSections * sizeof(float),
+/** A params.bin v18 mérete: a Felharmonikusok mezői (v19-ben) előtti rész. */
+constexpr size_t kParamSizeV18 = offsetof(ParamData, harmMode);
+static_assert(kParamSizeV18 == kParamSizeV17 + sizeof(int32_t) + 2 * kPhaseSmoothMaxSections * sizeof(float),
               "a v18 a közös fázissimítás mezőivel bővült");
+static_assert(sizeof(ParamData) == kParamSizeV18 + 36 * sizeof(int32_t), "a v19 a Felharmonikusok mezőivel bővült");
 
 /** A mono-keverés és a mélyvágás futásidejű állapota a futó láncból (state.monoBass). known = false: nem olvasható ki. */
 struct MonoRuntime {
@@ -494,7 +541,8 @@ struct ParamDataV3 {
 
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
- * v18: közvetlen másolat (a kFlagEqLinearBass bit a korábbi v18-as fájlokban 0, vagyis pontos). v17: a közös fázissimítás nélkül (alap: ki, 0 szakasz; a kFlagPhaseSmooth bit a v17-ben
+ * v19: közvetlen másolat. v18: a Felharmonikusok nélkül (alap: ki; a kFlagHarmonics bit a v18-ban nem volt használva).
+ * v18-tól a fázissimítás is megmarad (a kFlagEqLinearBass bit a korábbi v18-as fájlokban 0, vagyis pontos). v17: a közös fázissimítás nélkül (alap: ki, 0 szakasz; a kFlagPhaseSmooth bit a v17-ben
  * nem volt használva, ezért 0). A kiadatlan, rövidebb v17 (kParamSizeV17Pre, „Legjobb minőség” jelzővel) v16-ként. v16: a
  * hangminőség mezői nélkül (alap: 30 ms-os élő korlát, automatikus EQ-rang, nincs fokozat). v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
  * a v15-ig csak bekapcsolt Mono modullal hatott, ezért kikapcsolt Mono mellett a mentett vágás kikapcsolódik (különben
@@ -511,9 +559,9 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         version = 16;
         size = static_cast<uint32_t>(kParamSizeV16);
     }
-    if (version == kParamLayoutVersion || version == 17 || version == 16 || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
+    if (version == kParamLayoutVersion || version == 18 || version == 17 || version == 16 || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
         version == 5 || version == 4) {
-        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 17 ? kParamSizeV17 : version == 16 ? kParamSizeV16 : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
+        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 18 ? kParamSizeV18 : version == 17 ? kParamSizeV17 : version == 16 ? kParamSizeV16 : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
                           : version == 11 ? kParamSizeV11
                           : version == 10 ? kParamSizeV10
                           : version == 9 ? kParamSizeV9 : version == 8 ? kParamSizeV8
@@ -524,9 +572,12 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         d.magicCompare = 0;   // az A/B összehasonlítás nem marad bekapcsolva újraindítás után
         d.loudCompare = 0;
         d.stCompare = 0;
+        d.harmCompare = 0;
+        d.harmSolo = 0;
         d.flags &= ~kProfileLoadMask;   // a számláló csak egy motorfutásra szól
         if (version < 16 && !d.has(kFlagMono)) d.subsonicHz = 0;   // v15-ig a vágás csak bekapcsolt Monóval hatott
         if (version < 18) d.flags &= ~(kFlagPhaseSmooth | kFlagEqLinearBass);   // ezek a bitek a v18 előtt nem voltak használva
+        if (version < 19) d.flags &= ~kFlagHarmonics;   // ez a bit a v19 előtt nem volt használva
         sanitizeParams(d);
         out = d;
         return true;
