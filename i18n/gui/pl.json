@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Wideo na pełnym ekranie",
   "video.err.notFound": "Nie znaleziono pliku. Mógł zostać przeniesiony albo dysk nie jest podłączony.",
   "video.err.notMedia": "Nie udało się odtworzyć tego pliku: jest uszkodzony, niekompletny lub nie jest plikiem wideo.",
-  "video.err.noDecoder": "Na komputerze brakuje kodeka do tego filmu: {codec}.",
+  "video.err.noDecoder": "Tego formatu wideo nie można tu odtworzyć: brakuje dekodera ({codec}).",
   "video.err.noPlayer": "Do odtwarzania wideo brakuje biblioteki systemowej libmpv.",
   "video.err.noHost": "Aby odtwarzać wideo, okno Aqulify musi być otwarte na tym komputerze.",
   "video.err.hostLost": "Wideo zostało przerwane. Przycisk odtwarzania wznowi je od tego samego miejsca.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Zmień…",
   "video.scr.lost": "{name} nie jest już dostępny. Wideo można kontynuować tutaj.",
   "video.scr.n": "Ekran {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "brak dekodera: {codec}",
+  "video.noSound": "Film jest odtwarzany bez dźwięku: brakuje dekodera jego ścieżki ({codec})."
 }

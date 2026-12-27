@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video na celou obrazovku",
   "video.err.notFound": "Soubor nebyl nalezen. Možná byl přesunut, nebo není připojen disk.",
   "video.err.notMedia": "Tento soubor se nepodařilo přehrát: je poškozený, neúplný nebo to není video.",
-  "video.err.noDecoder": "V počítači chybí kodek pro tento film: {codec}.",
+  "video.err.noDecoder": "Tento formát videa tu nelze přehrát: chybí dekodér ({codec}).",
   "video.err.noPlayer": "K přehrávání videí chybí systémová knihovna libmpv.",
   "video.err.noHost": "Pro přehrávání videa musí být na tomto počítači otevřené okno Aqulify.",
   "video.err.hostLost": "Video bylo přerušeno. Tlačítko Přehrát pokračuje tam, kde skončilo.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Změnit…",
   "video.scr.lost": "{name} už není k dispozici. Ve videu lze pokračovat tady.",
   "video.scr.n": "Obrazovka {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "chybí dekodér: {codec}",
+  "video.noSound": "Film běží bez zvuku: chybí dekodér jeho zvukové stopy ({codec})."
 }

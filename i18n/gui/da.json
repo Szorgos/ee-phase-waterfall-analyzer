@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video i fuld skærm",
   "video.err.notFound": "Filen blev ikke fundet. Den er måske flyttet, eller drevet er ikke tilsluttet.",
   "video.err.notMedia": "Filen kunne ikke afspilles: den er beskadiget, ufuldstændig eller ikke en video.",
-  "video.err.noDecoder": "Din computer mangler et codec til denne film: {codec}.",
+  "video.err.noDecoder": "Dette videoformat kan ikke afspilles her: dekoderen mangler ({codec}).",
   "video.err.noPlayer": "Systembiblioteket libmpv, som bruges til videoer, mangler.",
   "video.err.noHost": "Aqulify-vinduet skal være åbent på denne computer for at vise video.",
   "video.err.hostLost": "Videoen blev afbrudt. Afspil-knappen fortsætter, hvor den slap.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Skift…",
   "video.scr.lost": "{name} er ikke længere tilgængelig. Videoen kan fortsætte her.",
   "video.scr.n": "Skærm {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "ingen dekoder: {codec}",
+  "video.noSound": "Filmen afspilles uden lyd: der mangler en dekoder til lyden ({codec})."
 }

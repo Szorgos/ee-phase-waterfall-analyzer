@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Vidéo en plein écran",
   "video.err.notFound": "Fichier introuvable. Il a peut-être été déplacé, ou le lecteur n’est pas connecté.",
   "video.err.notMedia": "Impossible de lire ce fichier : il est endommagé, incomplet ou n’est pas une vidéo.",
-  "video.err.noDecoder": "Il manque un codec sur votre ordinateur pour ce film : {codec}.",
+  "video.err.noDecoder": "Ce format vidéo ne peut pas être lu ici : son décodeur est absent ({codec}).",
   "video.err.noPlayer": "La bibliothèque système libmpv, nécessaire à la lecture des vidéos, est absente.",
   "video.err.noHost": "Pour lire des vidéos, la fenêtre Aqulify doit être ouverte sur cet ordinateur.",
   "video.err.hostLost": "La vidéo a été interrompue. Le bouton Lecture reprend là où elle s’est arrêtée.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Modifier…",
   "video.scr.lost": "{name} n’est plus disponible. Vous pouvez reprendre la vidéo ici.",
   "video.scr.n": "Écran {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "pas de décodeur : {codec}",
+  "video.noSound": "Le film est lu sans le son : le décodeur de sa piste audio est absent ici ({codec})."
 }

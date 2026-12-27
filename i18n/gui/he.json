@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "וידאו במסך מלא",
   "video.err.notFound": "הקובץ לא נמצא. ייתכן שהועבר, או שהכונן אינו מחובר.",
   "video.err.notMedia": "לא ניתן לנגן את הקובץ: הוא פגום, חלקי או אינו סרטון.",
-  "video.err.noDecoder": "במחשב חסר קודק לסרט הזה: {codec}.",
+  "video.err.noDecoder": "אי אפשר לנגן כאן את פורמט הווידאו הזה: חסר המפענח ({codec}).",
   "video.err.noPlayer": "לניגון סרטונים חסרה ספריית המערכת libmpv.",
   "video.err.noHost": "כדי להציג וידאו, חלון Aqulify צריך להיות פתוח במחשב הזה.",
   "video.err.hostLost": "הסרטון נקטע. כפתור הניגון ימשיך מהמקום שבו נעצר.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "שינוי…",
   "video.scr.lost": "{name} כבר אינו זמין. אפשר להמשיך את הסרטון כאן.",
   "video.scr.n": "מסך {n}",
-  "video.scr.ok": "אישור"
+  "video.scr.ok": "אישור",
+  "video.noDecoder": "אין מפענח: {codec}",
+  "video.noSound": "הסרט מוצג ללא שמע: חסר כאן מפענח לפס הקול ({codec})."
 }

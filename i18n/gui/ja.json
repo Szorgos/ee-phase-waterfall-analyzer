@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "全画面の動画",
   "video.err.notFound": "ファイルが見つかりません。移動されたか、ドライブが接続されていない可能性があります。",
   "video.err.notMedia": "このファイルを再生できませんでした。破損しているか、不完全か、動画ではありません。",
-  "video.err.noDecoder": "この映画に必要なコーデックがコンピューターにありません：{codec}。",
+  "video.err.noDecoder": "この動画形式はここでは再生できません。デコーダーがありません（{codec}）。",
   "video.err.noPlayer": "動画の再生に必要なシステムライブラリ libmpv がありません。",
   "video.err.noHost": "動画を再生するには、このコンピューターで Aqulify のウィンドウを開いておく必要があります。",
   "video.err.hostLost": "動画が中断されました。再生ボタンで続きから再開します。",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "変更…",
   "video.scr.lost": "{name} は利用できなくなりました。動画はここで続けられます。",
   "video.scr.n": "画面 {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "デコーダーなし：{codec}",
+  "video.noSound": "音声なしで再生しています。この音声のデコーダーがありません（{codec}）。"
 }

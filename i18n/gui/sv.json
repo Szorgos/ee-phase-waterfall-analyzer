@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video i helskärm",
   "video.err.notFound": "Filen hittades inte. Den kan ha flyttats, eller så är enheten inte ansluten.",
   "video.err.notMedia": "Filen kunde inte spelas: den är skadad, ofullständig eller ingen video.",
-  "video.err.noDecoder": "Datorn saknar en kodek för den här filmen: {codec}.",
+  "video.err.noDecoder": "Det här videoformatet kan inte spelas här: avkodaren saknas ({codec}).",
   "video.err.noPlayer": "Systembiblioteket libmpv, som behövs för video, saknas.",
   "video.err.noHost": "Aqulify-fönstret måste vara öppet på den här datorn för att visa video.",
   "video.err.hostLost": "Videon avbröts. Uppspelningsknappen fortsätter där den slutade.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Ändra…",
   "video.scr.lost": "{name} är inte längre tillgänglig. Videon kan fortsätta här.",
   "video.scr.n": "Skärm {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "ingen avkodare: {codec}",
+  "video.noSound": "Filmen spelas utan ljud: avkodaren för ljudet saknas här ({codec})."
 }

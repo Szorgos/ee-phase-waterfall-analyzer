@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Full-screen video",
   "video.err.notFound": "The file was not found. It may have been moved, or the drive is not connected.",
   "video.err.notMedia": "This file could not be played: it is damaged, incomplete or not a video.",
-  "video.err.noDecoder": "Your computer is missing a codec for this film: {codec}.",
+  "video.err.noDecoder": "This video format cannot be played here: its decoder is missing ({codec}).",
   "video.err.noPlayer": "Playing videos needs the libmpv system library, which is missing.",
   "video.err.noHost": "To play videos, the Aqulify window must be open on this computer.",
   "video.err.hostLost": "The video was interrupted. The Play button continues where it stopped.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Change…",
   "video.scr.lost": "{name} is no longer available. You can continue the video here.",
   "video.scr.n": "Screen {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "no decoder: {codec}",
+  "video.noSound": "The film is playing without sound: there is no decoder for its audio here ({codec})."
 }

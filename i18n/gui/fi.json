@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video koko näytöllä",
   "video.err.notFound": "Tiedostoa ei löytynyt. Se on ehkä siirretty, tai asema ei ole liitettynä.",
   "video.err.notMedia": "Tiedostoa ei voitu toistaa: se on vioittunut, epätäydellinen tai ei ole video.",
-  "video.err.noDecoder": "Tietokoneeltasi puuttuu tämän elokuvan koodekki: {codec}.",
+  "video.err.noDecoder": "Tätä videomuotoa ei voi toistaa tässä: dekooderi puuttuu ({codec}).",
   "video.err.noPlayer": "Videoiden toistoon tarvittava järjestelmäkirjasto libmpv puuttuu.",
   "video.err.noHost": "Videoita varten Aqulify-ikkunan on oltava auki tällä tietokoneella.",
   "video.err.hostLost": "Video keskeytyi. Toistopainike jatkaa siitä, mihin se jäi.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Muuta…",
   "video.scr.lost": "{name} ei ole enää käytettävissä. Videota voi jatkaa tässä.",
   "video.scr.n": "Näyttö {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "ei dekooderia: {codec}",
+  "video.noSound": "Elokuva näkyy ilman ääntä: sen ääniraidan dekooderi puuttuu ({codec})."
 }

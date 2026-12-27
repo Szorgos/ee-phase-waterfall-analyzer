@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Vídeo em tela cheia",
   "video.err.notFound": "O arquivo não foi encontrado. Talvez tenha sido movido ou a unidade não esteja conectada.",
   "video.err.notMedia": "Não foi possível reproduzir este arquivo: está danificado, incompleto ou não é um vídeo.",
-  "video.err.noDecoder": "Falta um codec no seu computador para este filme: {codec}.",
+  "video.err.noDecoder": "Este formato de vídeo não pode ser reproduzido aqui: falta o decodificador ({codec}).",
   "video.err.noPlayer": "Para reproduzir vídeos, falta a biblioteca do sistema libmpv.",
   "video.err.noHost": "Para ver vídeos, a janela do Aqulify precisa estar aberta neste computador.",
   "video.err.hostLost": "O vídeo foi interrompido. O botão Reproduzir continua de onde parou.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Alterar…",
   "video.scr.lost": "{name} não está mais disponível. O vídeo pode continuar aqui.",
   "video.scr.n": "Tela {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "sem decodificador: {codec}",
+  "video.noSound": "O filme está sem som: falta aqui o decodificador do áudio ({codec})."
 }

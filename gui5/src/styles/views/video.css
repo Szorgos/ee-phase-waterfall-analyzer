@@ -226,6 +226,14 @@ html[data-video="full"] .e2-atmo {
   text-align: var(--text-start);
   cursor: pointer;
 }
+.aq-vid-row:disabled {
+  color: #9a938a;
+  cursor: default;
+}
+.aq-vid-row small {
+  font-size: 11px;
+  font-weight: 400;
+}
 .aq-vid-row kbd {
   padding: 1px 6px;
   border: 1px solid rgb(255 255 255 / 0.2);
@@ -259,7 +267,7 @@ html[data-video="full"] .e2-atmo {
   justify-content: flex-start;
   min-height: 32px;
 }
-.aq-vid-row:hover,
+.aq-vid-row:hover:not(:disabled),
 .aq-vid-chip:hover:not(:disabled) {
   background-color: rgb(255 255 255 / 0.09);
 }

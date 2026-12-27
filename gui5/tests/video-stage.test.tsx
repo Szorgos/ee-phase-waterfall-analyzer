@@ -76,7 +76,7 @@ beforeEach(() => {
   window.aetherWindowFullscreen = vi.fn();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 12, top: 60, width: 800, height: 450, right: 812, bottom: 510, x: 12, y: 60, toJSON: () => "" } as DOMRect);
   useAppStore.setState({ lang: "hu", activeView: "sound", connectionPhase: "connected" });
-  useVideoStore.setState({ engine: null, hereToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null, previews: {}, posters: {}, recent: [], dragVideo: false, shot: { src: "", copied: false }, screens: [], screen: { id: "", name: "", live: false }, askScreen: null, lostScreen: "", lines: null });
+  useVideoStore.setState({ engine: null, hereToken: 0, stoppedToken: 0, subtitle: "", fullscreen: false, openError: "", toast: null, previews: {}, posters: {}, recent: [], dragVideo: false, shot: { src: "", copied: false }, screens: [], screen: { id: "", name: "", live: false }, askScreen: null, lostScreen: "", lines: null });
   localStorage.removeItem(STORAGE_VIDEO_SCREEN);
   ingest({ type: "video_state", status: "idle", token: 0 });   // új menet: a képernyő nincs eldöntve
   useVideoStore.setState({ engine: null });
@@ -500,12 +500,20 @@ describe("videó a Most szól nézetben", () => {
   it("hiba: megmondja, mi hiányzik, és továbbléphet a sorban", () => {
     act(() => usePlayerStore.setState({ queueIndex: 0, queueCount: 2 }));
     start({ status: "error", error: "no_decoder", codec: "hevc", playing: false });
-    expect(q("video-message")!.textContent).toContain("Ehhez a filmhez hiányzik egy kodek a gépedről: H.265.");
+    expect(q("video-message")!.textContent).toContain("Ezt a videóformátumot itt nem tudjuk lejátszani: hiányzik hozzá a dekóder (H.265).");
     expect(document.documentElement.hasAttribute("data-video")).toBe(false);
     sent = [];
     click("btn-video-next");
     expect(sent).toContainEqual({ type: "queue_jump", index: 1 });
     expect(codecName("eac3")).toBe("E-AC-3");
+  });
+
+  it("film közben eltűnt meghajtó: megmondja, hogy onnan folytatható", () => {
+    start();
+    nativeEvent({ token: 7, event: "error", code: "read", position: 90 });
+    expect(q("video-message")!.textContent).toBe("Hajnali vonat");   // a motor válaszáig nem állít valótlant
+    state({ status: "error", error: "read", playing: false });
+    expect(q("video-message")!.textContent).toContain("A Lejátszás gomb onnan folytatja, ahol tartott.");
   });
 
   it("a jelút film közben soha nem „Bitpontos”, érintetlen láncnál sem", () => {
@@ -562,15 +570,35 @@ describe("videó a Most szól nézetben", () => {
     expect(q("video-toast")!.textContent).toContain("nem sikerült megnyitni");
   });
 
+  it("nincs dekóder a hanghoz: kimondja, nem állít szinkront, és a sáv nem választható", () => {
+    const tracks = [{ id: 1, kind: "audio", lang: "hun", codec: "eac3", channels: 6, playable: false }, { id: 2, kind: "audio", codec: "eac3", playable: false }] as VideoStateMessage["tracks"];
+    start({ aid: 0, tracks });
+    [1, 2, 3, 4].forEach(() => nativeEvent({ token: 7, event: "position", position: 5, playing: true, avsyncMs: 0 }));
+    expect(q("video-sync")).toBeNull();
+    expect(q("video-no-audio")!.textContent).toBe("A film hang nélkül megy: a hangjához itt nincs dekóder (E-AC-3).");
+    click("btn-video-audio");
+    expect(q<HTMLButtonElement>("video-audio-1")!.disabled).toBe(true);
+    expect(q("video-audio-1")!.textContent).toBe("Magyar 5.1nincs dekóder: E-AC-3");
+    click("btn-video-more");
+    click("btn-video-details");
+    expect(q("video-details")!.textContent).toContain("Hangnincs dekóder: E-AC-3");
+    act(() => q("video-no-audio")!.querySelector("button")!.click());
+    expect(q("video-no-audio")).toBeNull();
+    state({ aid: 2, tracks: [tracks![0]!, { id: 2, kind: "audio", codec: "aac" }] });   // van lejátszható sáv: szól
+    expect(q("video-sync")).not.toBeNull();
+    state({ aid: 0, tracks: [] });   // eleve néma film: nincs miről szólni
+    expect(q("video-no-audio")).toBeNull();
+  });
+
   it("„Kép és hang együtt” csak mérés után, és csak ha igaz; a Részletek a mért értékeket mutatja", () => {
-    start({ hwdec: "vaapi" });
+    start({ hwdec: "vaapi", aid: 1 });
     const tick = (avsyncMs: number, dropped = 0) => nativeEvent({ token: 7, event: "position", position: 5, playing: true, avsyncMs, dropped, frame: 120 });
     expect(q("video-sync")).toBeNull();
     [600, 2, 3].forEach((x) => tick(x));
     expect(q("video-sync")).toBeNull();
     [2, 1].forEach((x) => tick(x));
     expect(q("video-sync")!.textContent).toBe("Kép és hang együtt");
-    [90, 91, 92, 93].forEach((x) => tick(x, 37));
+    Array.from({ length: 20 }, (_, i) => tick(92, i * 2));
     expect(q("video-sync")!.textContent).toBe("A kép és a hang eltér: 92 ms");
     nativeEvent({ token: 7, event: "loaded", container: "matroska,webm", bytes: 18.4e9 });
     click("btn-video-more");
@@ -578,8 +606,13 @@ describe("videó a Most szól nézetben", () => {
     const text = q("video-details")!.textContent!;
     expect(text).toContain("MATROSKA · 18,4 GB");
     expect(text).toContain("Videokártyával");
-    expect(text).toContain("Eldobott képkockák37");
+    expect(text).toContain("Eldobott képkockák38");
     expect(text).toContain("Úgy tűnik, a gép nem bírja");
+    expect(q("video-slow")!.textContent).toContain("Úgy tűnik, a gép nem bírja");
+    act(() => q("video-slow")!.querySelector("button")!.click());
+    expect(q("video-slow")).toBeNull();
+    Array.from({ length: 20 }, () => tick(1, 38));   // helyreállt
+    expect(q("video-details")!.textContent).not.toContain("nem bírja");
     act(() => vi.advanceTimersByTime(VIDEO_IDLE_MS + 10));
     expect(q("video-details")).not.toBeNull();   // lejátszás közben is nyitva marad
     click("btn-video-details-close");

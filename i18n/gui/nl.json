@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video op volledig scherm",
   "video.err.notFound": "Het bestand is niet gevonden. Misschien is het verplaatst of is het station niet aangesloten.",
   "video.err.notMedia": "Dit bestand kan niet worden afgespeeld: het is beschadigd, onvolledig of geen video.",
-  "video.err.noDecoder": "Op je computer ontbreekt een codec voor deze film: {codec}.",
+  "video.err.noDecoder": "Deze videoindeling kan hier niet worden afgespeeld: de decoder ontbreekt ({codec}).",
   "video.err.noPlayer": "Voor het afspelen van video’s ontbreekt de systeembibliotheek libmpv.",
   "video.err.noHost": "Voor video’s moet het Aqulify-venster op deze computer open zijn.",
   "video.err.hostLost": "De video is onderbroken. De afspeelknop gaat verder waar hij was gebleven.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Wijzigen…",
   "video.scr.lost": "{name} is niet meer beschikbaar. Je kunt de video hier verder bekijken.",
   "video.scr.n": "Scherm {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "geen decoder: {codec}",
+  "video.noSound": "De film speelt zonder geluid: de decoder voor het geluid ontbreekt hier ({codec})."
 }

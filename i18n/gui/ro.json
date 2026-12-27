@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video pe ecran complet",
   "video.err.notFound": "Fișierul nu a fost găsit. Poate a fost mutat sau unitatea nu este conectată.",
   "video.err.notMedia": "Fișierul nu a putut fi redat: este deteriorat, incomplet sau nu este un videoclip.",
-  "video.err.noDecoder": "Pe calculator lipsește un codec pentru acest film: {codec}.",
+  "video.err.noDecoder": "Acest format video nu poate fi redat aici: lipsește decodorul ({codec}).",
   "video.err.noPlayer": "Pentru redarea videoclipurilor lipsește biblioteca de sistem libmpv.",
   "video.err.noHost": "Pentru videoclipuri, fereastra Aqulify trebuie să fie deschisă pe acest calculator.",
   "video.err.hostLost": "Videoclipul s-a întrerupt. Butonul Redare continuă de unde a rămas.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Modifică…",
   "video.scr.lost": "{name} nu mai este disponibil. Videoclipul poate continua aici.",
   "video.scr.n": "Ecranul {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "fără decodor: {codec}",
+  "video.noSound": "Filmul rulează fără sunet: lipsește decodorul pentru sunet ({codec})."
 }

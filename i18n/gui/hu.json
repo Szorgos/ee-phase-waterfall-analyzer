@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Videó teljes képernyőn",
   "video.err.notFound": "A fájl nem található. Lehet, hogy áthelyezték, vagy a meghajtó nincs csatlakoztatva.",
   "video.err.notMedia": "Ezt a fájlt nem sikerült lejátszani: sérült, hiányos, vagy nem videó.",
-  "video.err.noDecoder": "Ehhez a filmhez hiányzik egy kodek a gépedről: {codec}.",
+  "video.err.noDecoder": "Ezt a videóformátumot itt nem tudjuk lejátszani: hiányzik hozzá a dekóder ({codec}).",
   "video.err.noPlayer": "A videók lejátszásához hiányzik a libmpv nevű rendszerkönyvtár.",
   "video.err.noHost": "A videóhoz nyitva kell lennie az Aqulify ablakának ezen a gépen.",
   "video.err.hostLost": "A videó megszakadt. A Lejátszás gomb onnan folytatja, ahol tartott.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Módosítás…",
   "video.scr.lost": "{name} már nem elérhető. A videó itt folytatható.",
   "video.scr.n": "{n}. képernyő",
-  "video.scr.ok": "Rendben"
+  "video.scr.ok": "Rendben",
+  "video.noDecoder": "nincs dekóder: {codec}",
+  "video.noSound": "A film hang nélkül megy: a hangjához itt nincs dekóder ({codec})."
 }

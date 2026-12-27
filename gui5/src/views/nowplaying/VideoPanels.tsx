@@ -5,7 +5,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { AV_TOGETHER_MS, channelsName, codecName, tracksOf, useVideoStore } from "@/store/videoStore";
+import { AV_TOGETHER_MS, channelsName, codecName, hasSound, tracksOf, useVideoStore } from "@/store/videoStore";
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
@@ -102,9 +102,9 @@ export function VideoButtons({ t, panel, setPanel }: PanelProps) {
   );
 }
 
-function Row({ selected, onClick, children, testId }: { selected: boolean; onClick: () => void; children: ReactNode; testId: string }) {
+function Row({ selected, disabled, onClick, children, testId }: { selected: boolean; disabled?: boolean; onClick: () => void; children: ReactNode; testId: string }) {
   return (
-    <button type="button" role="radio" aria-checked={selected} className="aq-vid-row" onClick={onClick} data-testid={testId}>
+    <button type="button" role="radio" aria-checked={selected} disabled={disabled} className="aq-vid-row" onClick={onClick} data-testid={testId}>
       {children}
       {selected && <Check size={14} aria-hidden="true" />}
     </button>
@@ -191,8 +191,9 @@ function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStat
     <>
       <div role="radiogroup" aria-label={t("video.audio")} className="aq-vid-list">
         {tracks.map((tr, i) => (
-          <Row key={tr.id} selected={tr.id === engine.aid} onClick={() => set("aid", tr.id)} testId={`video-audio-${tr.id}`}>
+          <Row key={tr.id} selected={tr.id === engine.aid} disabled={tr.playable === false} onClick={() => set("aid", tr.id)} testId={`video-audio-${tr.id}`}>
             <span dir="auto">{`${trackLabel(tr, i, lang, t)} ${channelsName(tr.channels)}`.trim()}</span>
+            {tr.playable === false && <small>{t("video.noDecoder", { codec: codecName(tr.codec) })}</small>}
           </Row>
         ))}
       </div>
@@ -446,7 +447,8 @@ function fileSize(bytes: number, lang: string): string {
 /** „Kép és hang együtt”, vagy a mért eltérés; mérés nélkül semmi. */
 export function SyncState({ t }: { t: T }) {
   const ms = useVideoStore((s) => s.live.avsyncMs);
-  if (ms === null) return null;
+  const sound = useVideoStore((s) => hasSound(s.engine));
+  if (ms === null || !sound) return null;
   const together = Math.abs(ms) < AV_TOGETHER_MS;
   return (
     <span className="aq-vid-sync" data-together={together} data-testid="video-sync">
@@ -465,6 +467,13 @@ export function specParts(engine: VideoStateMessage, t: T): string[] {
   return parts;
 }
 
+/** „nincs dekóder: E-AC-3”, ha a filmnek van hangja, de egyik sávja sem játszható le; különben "" */
+function soundless(engine: VideoStateMessage, t: T): string {
+  const all = tracksOf(engine, "audio");
+  if (hasSound(engine) || all.length === 0 || all.some((x) => x.playable !== false)) return "";
+  return t("video.noDecoder", { codec: [...new Set(all.map((x) => codecName(x.codec)))].join(", ") });
+}
+
 /** Részletek a kép bal felső sarkában; lejátszás közben is nyitva maradhat. */
 export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
   const lang = useAppStore((s) => s.lang);
@@ -477,14 +486,14 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
   const audio = tracksOf(engine, "audio").find((x) => x.id === engine.aid);
   const ch = audio?.channels ?? 0;
   const together = live.avsyncMs !== null && Math.abs(live.avsyncMs) < AV_TOGETHER_MS;
-  const slow = live.dropped >= 24;
+  const slow = live.slow;
   const rows: Array<[string, string, boolean?]> = [
     [t("video.d.file"), [file.container.split(",")[0]!.toUpperCase(), fileSize(file.bytes, lang)].filter(Boolean).join(" · ")],
     [t("video.pic"), specParts(engine, t).join(" · ")],
     [t("video.d.decoding"), engine.hwdec ? t("video.hw") : t("video.sw")],
-    [t("video.d.sound"), audio ? `${codecName(audio.codec)} ${channelsName(ch)}${ch > 2 ? ` → ${t("video.d.stereo")}` : ""}${rate ? ` · ${local(rate / 1000, lang, rate % 1000 ? 1 : 0)} kHz` : ""}` : ""],
-    [t("video.d.dspDelay"), typeof dspMs === "number" ? (together ? t("video.d.compensated", { ms: Math.round(dspMs) }) : `${Math.round(dspMs)} ms`) : ""],
-    [t("video.d.avOffset"), live.avsyncMs === null ? "" : `${Math.round(live.avsyncMs)} ms`],
+    [t("video.d.sound"), audio ? `${codecName(audio.codec)} ${channelsName(ch)}${ch > 2 ? ` → ${t("video.d.stereo")}` : ""}${rate ? ` · ${local(rate / 1000, lang, rate % 1000 ? 1 : 0)} kHz` : ""}` : soundless(engine, t)],
+    [t("video.d.dspDelay"), typeof dspMs === "number" && audio ? (together ? t("video.d.compensated", { ms: Math.round(dspMs) }) : `${Math.round(dspMs)} ms`) : ""],
+    [t("video.d.avOffset"), live.avsyncMs === null || !audio ? "" : `${Math.round(live.avsyncMs)} ms`],
     [t("video.d.dropped"), String(live.dropped), slow],
   ];
   return (
@@ -549,6 +558,12 @@ export function CornerCards({ t }: { t: T }) {
   const shot = useVideoStore((s) => s.shot);
   const copy = useVideoStore((s) => s.copySnapshot);
   const lost = useVideoStore((s) => s.lostScreen);
+  const engine = useVideoStore((s) => (s.engine?.token === s.hereToken ? s.engine : null));
+  // melyik kodek miatt nincs hang; "" = van, vagy a film eleve néma
+  const silent = engine && soundless(engine, (_k, v) => String(v?.codec ?? ""));
+  const [silentClosed, setSilentClosed] = useState(0);
+  const slow = useVideoStore((s) => s.live.slow);
+  const [slowClosed, setSlowClosed] = useState(0);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const [resumeDone, setResumeDone] = useState(resumeSeen === token);
   useEffect(() => {
@@ -569,6 +584,22 @@ export function CornerCards({ t }: { t: T }) {
         <div className="aq-vid-note" data-testid="video-resume">
           <span>{t("video.resumed", { time: formatDuration(resumedAt) })}</span>
           <button type="button" className="aq-vid-chip" onClick={() => { resumeSeen = token; setResumeDone(true); seekTo(0); }} data-testid="btn-video-from-start">{t("video.fromStart")}</button>
+        </div>
+      )}
+      {slow && slowClosed !== token && (
+        <div className="aq-vid-note" data-testid="video-slow">
+          <span>{t("video.d.slow")}</span>
+          <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => setSlowClosed(token)}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {silent && silentClosed !== token && (
+        <div className="aq-vid-note" data-testid="video-no-audio">
+          <span>{t("video.noSound", { codec: silent })}</span>
+          <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => setSilentClosed(token)}>
+            <X size={14} aria-hidden="true" />
+          </button>
         </div>
       )}
       {lost && (

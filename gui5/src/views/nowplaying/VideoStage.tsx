@@ -155,6 +155,7 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
     case "no_video":
       return t("video.err.noHost");
     case "host_lost":
+    case "read":
       return t("video.err.hostLost");
     default:
       return t("video.err.failed");
@@ -264,6 +265,7 @@ export function VideoStage() {
     return () => setKeepDisplayAwake(false);
   }, [ready, outside, playing]);
 
+  const justStopped = useVideoStore((s) => s.stoppedToken !== 0 && s.stoppedToken === s.engine?.token);
   const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
 
   return (
@@ -333,7 +335,7 @@ export function VideoStage() {
             ) : (
               <>
                 <p className="aq-vid-loading-title">{engine.title}</p>
-                <p>{t("video.elsewhere")}</p>
+                {!justStopped && <p>{t("video.elsewhere")}</p>}
               </>
             )}
           </div>

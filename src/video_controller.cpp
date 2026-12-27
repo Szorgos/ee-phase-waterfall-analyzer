@@ -366,7 +366,7 @@ void VideoController::failLocked(Out& o, const std::string& code, const std::str
     errorCodec_ = codec;
     advancing_ = wantPlay_ = false;
     o.failedTok = token_;
-    o.fatal = code == "no_decoder" || code == "no_player";
+    o.fatal = code == "no_decoder" || code == "no_player" || code == "read";
     bumpLocked();
 }
 
@@ -643,7 +643,8 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
                 s += (n++ ? ",{" : "{") + std::string("\"id\":") + std::to_string(static_cast<int>(std::clamp(number(x.get("id")), 0.0, 9999.0))) +
                      ",\"kind\":" + q(kind) + ",\"lang\":" + q(text(x.get("lang"), 16)) + ",\"title\":" + q(text(x.get("title"))) +
                      ",\"codec\":" + q(text(x.get("codec"), 32)) +
-                     ",\"channels\":" + std::to_string(static_cast<int>(std::clamp(number(x.get("channels")), 0.0, 64.0))) + "}";
+                     ",\"channels\":" + std::to_string(static_cast<int>(std::clamp(number(x.get("channels")), 0.0, 64.0))) +
+                     (x.get("playable") && !boolean(x.get("playable")) ? ",\"playable\":false}" : "}");
             }
         s += "],\"chapters\":[";
         chapters_ = 0;
@@ -689,9 +690,16 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         ackLocked();
         o.silenced = true;
     } else if (ev == "error") {
-        static const char* const kCodes[] = { "not_found", "not_media", "no_decoder", "no_player", "network", "failed" };
+        static const char* const kCodes[] = { "not_found", "not_media", "no_decoder", "no_player", "network", "read", "failed" };
         const std::string code = text(msg.get("code"), 32);
         const bool known = std::any_of(std::begin(kCodes), std::end(kCodes), [&](const char* k) { return code == k; });
+        if (code == "read") {   // a film közben eltűnt a meghajtó vagy a hálózat: a hely megmarad, és a sor nem lép tovább
+            if (msg.get("position")) pos_ = std::max(0.0, number(msg.get("position")));
+            advancing_ = false;
+            rememberLocked();
+            heldId_ = item_.id;
+            heldPos_ = pos_;
+        }
         failLocked(o, known ? code : "failed", text(msg.get("codec"), 32));
     }
 }

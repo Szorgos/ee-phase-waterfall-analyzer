@@ -1769,6 +1769,8 @@ export interface VideoTrack {
   title?: string;
   codec?: string;
   channels?: number;
+  /** false: ezen a gépen nincs hozzá dekóder (különben a mező hiányzik) */
+  playable?: false;
 }
 
 export interface VideoScreen {

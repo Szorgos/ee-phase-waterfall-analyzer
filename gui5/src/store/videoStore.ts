@@ -20,6 +20,8 @@ export interface VideoLive {
   frame: number;
   /** Mire vár a kép fél másodpercnél tovább: a hosszú hangláncra vagy az adatra */
   wait: "" | "audio" | "cache";
+  /** A gép nem bírja: az utolsó öt másodpercben sok kép maradt ki, vagy a kép tartósan lemaradt a hangtól */
+  slow: boolean;
 }
 
 /** A legutóbb megnyitott filmek (a motor `video_list` válasza), útvonal nélkül */
@@ -63,17 +65,24 @@ function savedScreen(): SavedScreen | null {
 let screenDecided = false;
 export type VideoToast = "pictures" | "home" | "snapshotFailed" | "subFileFailed";
 
-const NO_LIVE: VideoLive = { avsyncMs: null, dropped: 0, frame: 0, wait: "" };
+const NO_LIVE: VideoLive = { avsyncMs: null, dropped: 0, frame: 0, wait: "", slow: false };
 /** Ekkora eltérésig mondjuk azt, hogy a kép és a hang együtt van. */
 export const AV_TOGETHER_MS = 40;
 const AV_SAMPLES = 4;
 let avSamples: number[] = [];
+/** Ennyi jelentés (negyed másodpercenként egy) alapján dől el, hogy a gép bírja-e a filmet. */
+const SLOW_SAMPLES = 20;
+/** Öt másodperc alatt ennyi eldobott kép, illetve ennyi tartós lemaradás (ms) már látszik. */
+const SLOW_DROPS = 15, SLOW_MS = 250;
+let slowSamples: Array<{ dropped: number; ms: number }> = [];
 
 export interface VideoState {
   /** null: a motor nem tud videót (más rendszer, régi motor), vagy még nem jelentkezett */
   engine: VideoStateMessage | null;
   /** Az ebben az ablakban futó tétel jele (0: nincs) */
   hereToken: number;
+  /** Az itt legutóbb leállt tétel: amíg a motor új állapota megjön, nem „másik ablakban megy” */
+  stoppedToken: number;
   /** A lap által rajzolt feliratszöveg (a formázott és a képes feliratot a natív rész rajzolja) */
   subtitle: string;
   /** Nyitva van-e a videó teljes képernyős rétege */
@@ -140,6 +149,7 @@ function reportView(): void {
 export const useVideoStore = create<VideoState>((set, get) => ({
   engine: null,
   hereToken: 0,
+  stoppedToken: 0,
   subtitle: "",
   fullscreen: false,
   openError: "",
@@ -178,6 +188,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         const m = msg as { token?: number };
         if (typeof m.token !== "number") return;
         avSamples = [];
+        slowSamples = [];
         set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0 }, toast: null, previews: {} });
         lastView = "";
         const req = msg as unknown as Record<string, unknown>;
@@ -295,9 +306,14 @@ function takeLive(ev: Record<string, unknown>): void {
   if (ev.playing !== true) avSamples = [];   // indulás és tekerés után az első értékek még nem a beállt állapotot mutatják
   else avSamples = [...avSamples, num(ev.avsyncMs)].slice(-AV_SAMPLES);
   const before = useVideoStore.getState().live;
+  if (ev.playing !== true) slowSamples = [];
+  else slowSamples = [...slowSamples, { dropped: num(ev.dropped), ms: Math.abs(num(ev.avsyncMs)) }].slice(-SLOW_SAMPLES);
+  const full = slowSamples.length === SLOW_SAMPLES;
+  const bad = full && (slowSamples[SLOW_SAMPLES - 1]!.dropped - slowSamples[0]!.dropped >= SLOW_DROPS || slowSamples.every((x) => x.ms > SLOW_MS));
+  const slow = bad || (before.slow && !full);   // szünet és tekerés után a következő teljes mérésig marad
   const sorted = [...avSamples].sort((a, b) => a - b);
   const avsyncMs = ev.playing !== true ? before.avsyncMs : avSamples.length < AV_SAMPLES ? null : (sorted[1]! + sorted[2]!) / 2;
-  useVideoStore.setState({ live: { avsyncMs, dropped: num(ev.dropped), frame: num(ev.frame), wait: ev.wait === "audio" || ev.wait === "cache" ? ev.wait : "" } });
+  useVideoStore.setState({ live: { avsyncMs, dropped: num(ev.dropped), frame: num(ev.frame), wait: ev.wait === "audio" || ev.wait === "cache" ? ev.wait : "", slow } });
 }
 
 /** A natív rész eseményei; a session indításakor kötjük be. */
@@ -372,7 +388,7 @@ export function bindNativeVideo(): () => void {
       return;
     }
     if (ev.event === "stopped" || ev.event === "error") {
-      if (ev.token === useVideoStore.getState().hereToken) useVideoStore.setState({ hereToken: 0, subtitle: "" });
+      if (ev.token === useVideoStore.getState().hereToken) useVideoStore.setState((s) => ({ hereToken: 0, stoppedToken: s.hereToken, subtitle: "" }));
     }
     // a natív rész eseménye változatlanul megy tovább (a mezőit a motor ellenőrzi)
     if (typeof ev.token === "number") sendEngineMessage({ ...ev, type: "video_event" } as unknown as ClientMessage);
@@ -389,6 +405,11 @@ export function videoVisible(engine: VideoStateMessage | null, mediaAvailable: b
 
 export function tracksOf(engine: VideoStateMessage | null, kind: VideoTrack["kind"]): VideoTrack[] {
   return (engine?.tracks ?? []).filter((t) => t.kind === kind);
+}
+
+/** Szól-e a film hangja: van kiválasztott, lejátszható hangsáv. */
+export function hasSound(engine: VideoStateMessage | null): boolean {
+  return (engine?.aid ?? 0) > 0;
 }
 
 /** A hangsáv csatornái a szokásos írásmóddal: 6 -> „5.1” */

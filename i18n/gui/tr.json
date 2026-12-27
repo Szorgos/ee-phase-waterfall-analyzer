@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Tam ekran video",
   "video.err.notFound": "Dosya bulunamadı. Taşınmış olabilir ya da sürücü bağlı değildir.",
   "video.err.notMedia": "Bu dosya oynatılamadı: hasarlı, eksik veya video değil.",
-  "video.err.noDecoder": "Bilgisayarında bu film için bir kodek eksik: {codec}.",
+  "video.err.noDecoder": "Bu video biçimi burada oynatılamıyor: kod çözücüsü eksik ({codec}).",
   "video.err.noPlayer": "Video oynatmak için gereken libmpv sistem kitaplığı eksik.",
   "video.err.noHost": "Video için bu bilgisayarda Aqulify penceresinin açık olması gerekir.",
   "video.err.hostLost": "Video kesildi. Oynat düğmesi kaldığı yerden devam eder.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Değiştir…",
   "video.scr.lost": "{name} artık kullanılamıyor. Video burada sürdürülebilir.",
   "video.scr.n": "{n}. ekran",
-  "video.scr.ok": "Tamam"
+  "video.scr.ok": "Tamam",
+  "video.noDecoder": "kod çözücü yok: {codec}",
+  "video.noSound": "Film sessiz oynuyor: sesi için burada kod çözücü yok ({codec})."
 }

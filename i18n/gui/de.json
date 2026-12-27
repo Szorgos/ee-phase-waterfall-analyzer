@@ -4286,7 +4286,7 @@
   "video.dialogLabel": "Video im Vollbild",
   "video.err.notFound": "Die Datei wurde nicht gefunden. Vielleicht wurde sie verschoben, oder das Laufwerk ist nicht verbunden.",
   "video.err.notMedia": "Diese Datei konnte nicht abgespielt werden: Sie ist beschädigt, unvollständig oder kein Video.",
-  "video.err.noDecoder": "Auf deinem Computer fehlt ein Codec für diesen Film: {codec}.",
+  "video.err.noDecoder": "Dieses Videoformat kann hier nicht abgespielt werden: Der Decoder fehlt ({codec}).",
   "video.err.noPlayer": "Zum Abspielen von Videos fehlt die Systembibliothek libmpv.",
   "video.err.noHost": "Für Videos muss das Aqulify-Fenster auf diesem Computer geöffnet sein.",
   "video.err.hostLost": "Das Video wurde unterbrochen. Die Wiedergabetaste setzt an derselben Stelle fort.",
@@ -4372,5 +4372,7 @@
   "video.scr.change": "Ändern…",
   "video.scr.lost": "{name} ist nicht mehr verfügbar. Das Video kann hier fortgesetzt werden.",
   "video.scr.n": "Bildschirm {n}",
-  "video.scr.ok": "OK"
+  "video.scr.ok": "OK",
+  "video.noDecoder": "kein Decoder: {codec}",
+  "video.noSound": "Der Film läuft ohne Ton: Für seine Tonspur fehlt hier der Decoder ({codec})."
 }

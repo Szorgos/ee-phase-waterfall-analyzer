@@ -290,6 +290,15 @@ static void testErrors() {
     r.q.setRepeat(PlayQueue::Repeat::One);
     sleepMs(600);
     CHECK(r.a.count("rossz.mkv\",\"start") <= 6, "egyetlen hibás film ismétlésnél sem indul újra végtelenül");
+
+    Rig m; m.host();   // film közben eltűnt meghajtó
+    m.q.play({ m.v("film.mkv"), Rig::mu("hosszu.wav") }, 0);
+    m.videoPlays(0);
+    m.a.audible = false;
+    m.a.event(m.ctl.currentToken(), "\"event\":\"error\",\"code\":\"read\",\"position\":123.5");
+    CHECK(waitUntil([&] { return m.error() == "read"; }) && (sleepMs(400), !m.fp.isPlaying()), "eltűnt meghajtónál megáll, a sor nem lép tovább");
+    CHECK(m.store.resumeAt(m.v("film.mkv").id) > 123, "a hely megmarad");
+    CHECK(m.q.jump(0) && waitUntil([&] { return m.a.count("\"start\":123.5") == 1; }), "a Lejátszás onnan folytatja");
 }
 
 static void testStopTimeout() {
