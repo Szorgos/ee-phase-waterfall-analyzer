@@ -132,6 +132,10 @@ describe("filmek a Zenetár mappáiban", () => {
     expect(asks()).toBe(n + 1);
     answer({ type: "video_state", status: "idle", token: 0 });
     expect(asks()).toBe(n + 2);
+    // film közben a Most szól lap van elöl: a Zenetárba visszatérve is friss a félbehagyott hely
+    act(() => root.render(null));
+    act(() => root.render(<FoldersPane />));
+    expect(asks()).toBe(n + 3);
   });
 
   it("filmet nem adó motornál a nézet a régi", () => {

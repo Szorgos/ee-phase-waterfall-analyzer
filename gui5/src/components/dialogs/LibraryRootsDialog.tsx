@@ -144,6 +144,7 @@ export function LibraryRootsDialog() {
                     albums: libraryInfo.albums,
                     folders: libraryInfo.folders,
                   })}
+              {!libraryInfo.scanning && libraryInfo.videos ? ` · ${t("lib.films", { n: libraryInfo.videos })}` : ""}
             </span>
             <ReasonButton
               className="aq-btn h-[26px] text-[11px]"

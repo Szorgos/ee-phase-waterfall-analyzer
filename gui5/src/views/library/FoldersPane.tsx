@@ -123,12 +123,14 @@ export function FoldersPane() {
     }
   }, [connected, currentFolder, openFolder]);
 
-  // Új bejárás után és egy film végén a mappa frissül: a darabszám és a félbehagyott hely különben a régi maradna
-  const seen = useRef({ libRev, filmOn });
+  // A lapra visszatérve (film közben a Most szól lap van elöl), új bejárás után és egy film végén a mappa frissül:
+  // a darabszám és a félbehagyott hely különben a régi maradna
+  const seen = useRef<{ libRev: number; filmOn: boolean } | null>(null);
   useEffect(() => {
+    if (!connected) return;
     const was = seen.current;
     seen.current = { libRev, filmOn };
-    if (connected && (was.libRev !== libRev || (was.filmOn && !filmOn))) refreshFolder();
+    if (!was || was.libRev !== libRev || (was.filmOn && !filmOn)) refreshFolder();
   }, [connected, libRev, filmOn, refreshFolder]);
 
   const folders = currentFolder?.folders ?? [];
