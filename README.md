@@ -33,12 +33,15 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 - **Crossfeed (`libbs2b`):** Bauer bs2b (700 Hz / 4.5 dB), Jan Meier (650 Hz / 9.5 dB), Near-field studio (600 Hz / 3.5 dB), or custom cutoff (300–2000 Hz) and feed level (1–15 dB).
 - **True Peak Limiter (LSP):** 12 modes, oversampling (True Peak), lookahead/attack/release, ALR; defaults to `-1.0 dB` threshold, True Peak, 24-bit.
 - **Bass Enhancer (Calf), Loudness (ISO 226:2003/2023, Fletcher–Munson, Robinson–Dadson), Stereo Tools, Subsonic Cut (10–60 Hz in 1 Hz steps, 24 dB/oct Butterworth) & Mono Bass:** each module can be toggled independently with click-free crossfades.
+- **Harmonics:** adds quiet overtones in 3–5 bands, with seven ready-made moods, or uses a calculated model of two tube circuits (not the sound of a particular amplifier). When off, the signal is unchanged.
+- **Compressor:** reduces the difference between quiet and loud parts, full range or in 3–4 bands; ready-made modes: *Evening film*, *Background music*, *Noisy place*.
 - **Channels & Dither:** per-channel delay (`0–50 ms`), gain (`-24…+6 dB`), polarity inversion, and TPDF or noise-shaped dither (`16` / `24` bit). Dither only runs when DSP modifies the signal; untouched paths remain bit-perfect.
 - **Magic Touch:** restrained automatic enhancer (*Natural*, *Warm*, *Bright*, *Spacious*) with optional restoration (50/60 Hz hum removal, click repair, `RNNoise` noise reduction) and loudness-matched A/B comparison.
 
 ### 3. Live 3D Acoustic Waterfall
 - **Real Engine FFT Spectrum:** 160 bands (`0 Hz – 24 kHz`; ~3 Hz resolution below 75 Hz from a dedicated decimated FFT) at up to 60 fps.
 - **GPU-Accelerated WebGL (`three.js`):** offloads rendering from the audio thread; supports 3D isometric, side profile, and top spectrogram views, up/down flow, heatmap fade, and keystone correction. Pauses automatically when minimized/covered.
+- **Spectrogram view:** the last 15 seconds seen from above (20 Hz – 20 kHz, logarithmic); hidden by default, turned on in the “…” menu of the Sound page.
 
 ### 4. Built-in Player, High-Res PCM, DSD & Upsampling
 - **Supported Audio File Formats:** `FLAC`, `WAV`, `AIFF` / `AIFF-C` (`.aif`, `.aiff`, `.aifc`), `MP3`, `Ogg Vorbis` (`.ogg`, `.oga`), `AAC` / `ALAC` (`.m4a`, `.aac`, `.alac`, `.caf`), `Opus`, `WavPack` (`.wv`), and `DSD` (`.dsf`, `.dff` from DSD64 to DSD1024; bit-exact native DSD / DoP output on Linux and Windows only, on macOS DSD is converted to PCM).
@@ -118,7 +121,7 @@ bash install.sh
 
 ## Limitations, Known Issues & "What It Does Not Do Yet"
 
-Honest status as of **v5.5.1**:
+Honest status as of **v5.6.0**:
 
 - **Windows multi-output:** simultaneous 2–4 DAC outputs and active multi-way crossovers work on Linux and macOS only; Windows support is not implemented yet.
 - **Room measurement & correction (experimental):** verified with automated tests and a simulated microphone. With a real measurement microphone it has been tried **on Windows, in one room, with one USB DAC**; there the effect of the correction was measured again after applying it. Results in other rooms, with other devices, and on Linux, macOS and Raspberry Pi are not verified.
@@ -133,6 +136,7 @@ Honest status as of **v5.5.1**:
 - **Bluetooth per-device profiles, true-stereo IR, new measurement views (experimental):** not yet tested with a real Bluetooth device or a real 4-channel IR file. The new measurement views (Bass harmony, Common phase) are not verified with a real measurement microphone.
 - **Linux multi-output clock sync:** outputs run at a fixed, known distance inside the engine. With the active crossover the offset is 0 samples (measured on virtual outputs), at the cost of one PipeWire quantum of extra delay (about 21 ms at 1024 / 48 kHz). In independent-zone mode, outputs 2–4 play one quantum later. The sound cards' own hardware delays may still differ; this has not been measured on real cards.
 - **Internet radio streams:** encrypted or DRM-protected HLS streams (`encrypted`) are not supported, nor are MP4-container AAC streams outside HLS. HLS playback has been tried with real stations on Linux only.
+- **Video sync:** the delay of the sound chain is reported to the system on Linux only, so that video players can adjust the picture; it was measured with two browsers on a virtual output, not on a real sound card. Not implemented on Windows and macOS.
 - **Lyrics and CUE albums:** checked with automated tests and on Linux. Word-by-word highlighting, lyrics for the single tracks of a CUE album or an SACD ISO, and sending CUE tracks to a network player are not implemented.
 - **Mobile remote:** Android 8+ only (no iOS app).
 - **Code signing:** Windows `.exe` and macOS `.dmg` are not commercially signed/notarized yet.
