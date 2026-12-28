@@ -167,7 +167,8 @@ export type RenamePresetResult =
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
-export type StageMode = "curve" | "waterfall" | "analog" | "visual";
+export type StageMode = "curve" | "waterfall" | "analog" | "visual" | "spectrogram";
+const STORAGE_SPECTROGRAM_TAB = "aqulify_spectrogram_tab";
 export type WfCameraView = "iso" | "side" | "top";
 
 export const EQ_BAND_PALETTE = [
@@ -612,6 +613,8 @@ export interface DspState {
   /** A kijelölt modul beállításai le vannak-e nyitva a DSP-lánc sorában (harmonika; nem mentett) */
   moduleParamsOpen: boolean;
   stageMode: StageMode;
+  /** Látszik-e a Spektrogram füle (alapból rejtett; a „…” menüben kapcsolható). */
+  spectrogramTab: boolean;
   // EQ grafikon nézet
   showEqCurve: boolean;
   showDelay: boolean;
@@ -661,6 +664,8 @@ export interface DspState {
   /** A DSP-lánc modulnevének gombja: más modulnál kijelöl és lenyit, a kijelöltnél nyit/csuk */
   toggleModuleParams: (mod: ChainModuleId) => void;
   setStageMode: (mode: StageMode) => void;
+  /** Bekapcsoláskor a nézet meg is nyílik; kikapcsoláskor, ha épp az látszik, a görbe jön vissza. */
+  setSpectrogramTab: (on: boolean) => void;
   setSelectedBandIndex: (idx: number) => void;
   setEqActiveChannel: (ch: "L" | "R") => void;
   setEqGraphOption: (
@@ -1501,6 +1506,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   selectedModule: "eq",
   moduleParamsOpen: false,
   stageMode: "curve",
+  spectrogramTab: readBoolStorage(STORAGE_SPECTROGRAM_TAB, false),
   showEqCurve: true,
   showDelay: false,
   showPhase: false,
@@ -1919,6 +1925,10 @@ export const useDspStore = create<DspState>((set, get) => ({
         : { selectedModule: mod, moduleParamsOpen: true }
     ),
   setStageMode: (mode) => set({ stageMode: mode }),
+  setSpectrogramTab: (on) => {
+    writeStorage(STORAGE_SPECTROGRAM_TAB, on ? "1" : "0");
+    set((s) => ({ spectrogramTab: on, stageMode: on ? "spectrogram" : s.stageMode === "spectrogram" ? "curve" : s.stageMode }));
+  },
   setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
   setEqActiveChannel: (ch) => {
     const before = get().eqActiveChannel;

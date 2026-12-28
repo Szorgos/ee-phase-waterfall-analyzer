@@ -25,7 +25,8 @@
   "btn-quick-set-speaker": {"fajta":"gomb","uzenet":null},
   "btn-quick-set-headphone": {"fajta":"gomb","uzenet":null},
   "button[button]:Export APO": {"fajta":"gomb","uzenet":null},
-  "button[button]:Szobakorrekció": {"fajta":"gomb","uzenet":null}
+  "button[button]:Szobakorrekció": {"fajta":"gomb","uzenet":null},
+  "btn-spectrogram-tab": {"fajta":"gomb","uzenet":null}
  },
  "Profil – mentés új profilként": {
   "button[button]:Bezárás": {"fajta":"gomb","uzenet":null},

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import {
   Activity,
+  AudioWaveform,
+  Check,
   Download,
   Gauge,
   Headphones,
@@ -73,6 +75,8 @@ export function ProfileToolbar() {
 
   const stageMode = useDspStore((s) => s.stageMode);
   const setStageMode = useDspStore((s) => s.setStageMode);
+  const spectrogramTab = useDspStore((s) => s.spectrogramTab);
+  const setSpectrogramTab = useDspStore((s) => s.setSpectrogramTab);
   // A modul saját nézetében (A terv) a hely a képé; a „‹ DSP-lánc” gomb visszahozza a profil- és a nézetsort
   const moduleView = useModuleView() === "docked" && stageMode === "curve";
 
@@ -314,6 +318,20 @@ export function ProfileToolbar() {
                   <Sliders size={13} aria-hidden="true" />
                   <span>{t("room.wizardBtn")}</span>
                 </button>
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost justify-start w-full"
+                  aria-pressed={spectrogramTab}
+                  title={t("sgram.menuTitle")}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setSpectrogramTab(!spectrogramTab);
+                  }}
+                  data-testid="btn-spectrogram-tab"
+                >
+                  {spectrogramTab ? <Check size={13} aria-hidden="true" /> : <AudioWaveform size={13} aria-hidden="true" />}
+                  <span>{t("sgram.menu")}</span>
+                </button>
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>
@@ -411,6 +429,22 @@ export function ProfileToolbar() {
                 </>
               ),
             },
+            // Alapból rejtett; a súgóból megnyitva is látszik a füle, amíg a nézet nyitva van
+            ...(spectrogramTab || stageMode === "spectrogram"
+              ? [
+                  {
+                    value: "spectrogram" as const,
+                    testId: "btn-stage-spectrogram",
+                    title: t("meas.view.spectrogram"),
+                    label: (
+                      <>
+                        <AudioWaveform size={13} aria-hidden="true" />
+                        <span>{t("meas.view.spectrogram")}</span>
+                      </>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
 
