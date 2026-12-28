@@ -102,6 +102,8 @@ export interface VideoState {
   /** Videófájlt húznak az ablak fölött */
   dragVideo: boolean;
   screens: VideoScreen[];
+  /** Melyik rendszer útmutatója mutatható hiányzó dekódernél ("" = egyiké sem) */
+  codecGuide: "" | "fedora";
   /** Hol megy most a kép: "" = az ablakban; live: van-e közben élő kis kép az ablakban */
   screen: { id: string; name: string; live: boolean };
   askScreen: { token: number; change: boolean } | null;
@@ -163,6 +165,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   recent: [],
   dragVideo: false,
   screens: [],
+  codecGuide: "",
   screen: { id: "", name: "", live: false },
   askScreen: null,
   lostScreen: "",
@@ -234,8 +237,9 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "init" }).then((info) => {
       if (!info) return;   // böngésző vagy videó nélküli ablak
       const { hereToken } = get();
-      set({ screens: info.screens });
-      sendEngineMessage({ type: "video_host", ...info, ...(hereToken ? { token: hereToken } : {}) });
+      const { codecGuide, ...host } = info;
+      set({ screens: info.screens, codecGuide: codecGuide ?? "" });
+      sendEngineMessage({ type: "video_host", ...host, ...(hereToken ? { token: hereToken } : {}) });
     });
   },
   onDisconnected: () => set({ engine: null }),
