@@ -416,6 +416,14 @@ describe("Rádió", () => {
     expect(nezet.querySelector(".aq-zt-labjegyzet")!.textContent).toContain("A rádió a beépített lejátszón szól");
   });
 
+  it("FLAC-adás: a csempén csak a kodek áll, a szerver félrevezető bitrátája nem", () => {
+    render("radio", { radioItems: ALLOMASOK, radioStatus: { state: "playing", station: "r2", codec: "flac", bitrate: 128 } });
+    const szoveg = q("radio-row-r2")!.textContent!;
+    expect(szoveg.toLowerCase()).toContain("flac");
+    expect(szoveg).not.toContain("kbps");
+    expect(szoveg).not.toContain("128");
+  });
+
   it("hiba: a csempén szóval áll, mi történt", () => {
     render("radio", { radioItems: ALLOMASOK, radioStatus: { state: "error", station: "r1", error: "dns" } });
     const jelzo = q("radio-row-r1")!.querySelector(".aq-zt-jelzo")!;

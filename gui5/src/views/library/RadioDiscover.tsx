@@ -33,6 +33,14 @@ function genreOfTags(tags: string | undefined): RadioGenre {
   return RADIO_GENRES.find((g) => s.includes(g.tag.split(" ")[0]!))?.id ?? "vilag";
 }
 
+/**
+ * Az adás bitrátája szövegként. A veszteségmentes adásé névleges vagy félrevezető szám (a szerver gyakran egy másik
+ * adásáét küldi), ezért FLAC-nál üres. A motor kisbetűvel („flac”), a katalógus nagybetűvel írja a kodeket.
+ */
+export function bitrateText(codec?: string, bitrate?: number): string {
+  return bitrate && codec?.toUpperCase() !== "FLAC" ? `${bitrate} kbps` : "";
+}
+
 /** Szól-e (vagy kapcsolódik) ez a cím: a listából indított és a belehallgatott állomásnál is. */
 function useLiveUrl(): { url: string; state: string; error: string } {
   const status = usePlayerStore((s) => s.radioStatus);
@@ -52,8 +60,7 @@ function StationCard({ item, genre }: { item: RadioSearchHit; genre: RadioGenre 
   const mine = live.url !== "" && live.url === item.url;
   const on = mine && ["playing", "connecting", "buffering", "reconnecting"].includes(live.state);
   const note = mine && live.state === "error" ? radioErrorText(lang, live.error) : on && live.state !== "playing" ? t(`lib.rs_${live.state}`) : "";
-  // A veszteségmentes adás bitrátája névleges szám, nem mond semmit
-  const meta = [item.codec, item.bitrate && item.codec !== "FLAC" ? `${item.bitrate} kbps` : "", item.country].filter(Boolean).join(" · ");
+  const meta = [item.codec, bitrateText(item.codec, item.bitrate), item.country].filter(Boolean).join(" · ");
   const playLabel = `${t(on ? "lib.radioStop" : "lib.radioPlay")}: ${item.name}`;
 
   return (

@@ -23,7 +23,7 @@ import { useRadioBrowse } from "@/store/radioBrowseStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { albumMonogram } from "./AlbumsPane";
-import { RadioDiscover } from "./RadioDiscover";
+import { bitrateText, RadioDiscover } from "./RadioDiscover";
 import { useRadioViewStore } from "./radioViewStore";
 
 /** Az állomás jelvényének színe a névből adódik (kilenc tompa szín a stílusban), így ugyanaz az állomás mindig ugyanolyan. */
@@ -223,7 +223,7 @@ export function RadioPane() {
                     const stText = isActive ? statusTextFor(radioStatus.state, radioStatus.error) : null;
                     const streamMeta =
                       isActive && (radioStatus.codec || radioStatus.bitrate)
-                        ? [radioStatus.codec, radioStatus.bitrate ? `${radioStatus.bitrate} kbps` : ""]
+                        ? [radioStatus.codec, bitrateText(radioStatus.codec, radioStatus.bitrate)]
                             .filter(Boolean)
                             .join(" · ")
                         : null;
