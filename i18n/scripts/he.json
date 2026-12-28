@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "הפצה לא מוכרת (%s). נדרש: מהדר C/C++20, cmake, pkg-config, חבילות פיתוח של libpipewire-0.3 ו-fftw3 (float);",
   "inst.unknownDistro2": "עבור חלון היישום: חבילות פיתוח gtk3 ו-webkit2gtk-4.1 (או 4.0).",
   "inst.noWebkit": "חבילת WebKitGTK לא הותקנה: הממשק ייפתח בדפדפן.",
+  "inst.noVideoLib": "libmpv לא הותקנה: בלעדיה לא ניתן לנגן סרטונים, כל השאר עובד.",
   "inst.noPwCli": "pw-cli לא נמצא. האם PipeWire היא אכן מערכת השמע שלך?",
   "inst.systemPkg": "מותקנת גם חבילת Aqulify מהפצה (/usr/bin). התקנה זו (~/.local) מקבלת עדיפות; כדי להשתמש בגרסת החבילה, הפעל את ./uninstall.sh מאוחר יותר.",
   "inst.step2": "[2/6] מהדר...",

@@ -20,6 +20,10 @@ BuildRequires:  pkgconfig(libsystemd)
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  pkgconfig(gtk+-3.0)
 BuildRequires:  pkgconfig(webkit2gtk-4.1)
+# Videó az ablakban: a kép rajzolása (a libmpv nem kell a fordításhoz, futás közben töltődik be)
+BuildRequires:  pkgconfig(epoxy)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-egl)
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
@@ -31,6 +35,8 @@ Requires:       hicolor-icon-theme
 Requires(post): firewalld-filesystem
 # Hálózati vevő (alapból ki): a rendszer shairport-sync programja, a motor gyermekfolyamatként indítja
 Recommends:     shairport-sync
+# Videók lejátszása: a libmpv.so.2 nélkül a program ugyanúgy működik, csak a videó nem indul el
+Recommends:     mpv-libs
 # three.js r128 (MIT) a 3D vízeséshez
 Provides:       bundled(js-three) = 0.128.0
 # Az EasyEffects-szel azonos DSP könyvtárak (third_party/)
@@ -57,7 +63,7 @@ mkdir -p rnnoise-model
 tar -xJf %{SOURCE1} -C rnnoise-model --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h
 
 %build
-%cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON \
+%cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON -DAQULIFY_REQUIRE_VIDEO=ON \
        -DAQULIFY_RNNOISE_MODEL_DIR=$PWD/rnnoise-model
 %cmake_build
 

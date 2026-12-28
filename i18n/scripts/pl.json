@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Nieznana dystrybucja (%s). Wymagane: kompilator C/C++20, cmake, pkg-config, pakiety deweloperskie libpipewire-0.3 i fftw3 (float);",
   "inst.unknownDistro2": "dla okna aplikacji: pakiety deweloperskie gtk3 i webkit2gtk-4.1 (lub 4.0).",
   "inst.noWebkit": "Pakiet WebKitGTK nie został zainstalowany: interfejs otworzy się w przeglądarce.",
+  "inst.noVideoLib": "Nie zainstalowano libmpv: bez niej wideo nie będzie odtwarzane, wszystko inne działa.",
   "inst.noPwCli": "Nie znaleziono pw-cli. Czy Twoim serwerem dźwięku na pewno jest PipeWire?",
   "inst.systemPkg": "W systemie zainstalowany jest również Aqulify z pakietu (/usr/bin). Ta instalacja (~/.local) ma od teraz pierwszeństwo; aby używać wersji z pakietu, uruchom potem ./uninstall.sh.",
   "inst.step2": "[2/6] Kompilacja...",
