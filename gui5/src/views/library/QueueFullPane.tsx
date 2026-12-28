@@ -14,6 +14,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { formatDuration } from "@/components/PlayerBar";
 import { PromptDialog } from "@/components/PromptDialog";
 import { translate, type LangCode } from "@/i18n";
+import { ReasonButton } from "@/components/ReasonButton";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type QueueItem } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -279,26 +280,24 @@ export function QueueFullPane() {
           <span>{repeatLabel}</span>
         </button>
         <span className="aq-zt-sfej-koz" aria-hidden="true" />
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn"
-          disabled={empty}
+          reason={empty ? t("why.queueSave") : null}
           onClick={() => setSavePromptOpen(true)}
           data-testid="btn-queue-save-list"
         >
           <Save size={13} aria-hidden="true" />
           <span>{t("lib.saveAsList")}</span>
-        </button>
-        <button
-          type="button"
+        </ReasonButton>
+        <ReasonButton
           className="aq-btn"
-          disabled={empty}
+          reason={empty ? t("why.queueClear") : null}
           onClick={() => setClearConfirmOpen(true)}
           data-testid="btn-queue-full-clear"
         >
           <Trash2 size={13} aria-hidden="true" />
           <span>{t("lib.clear")}</span>
-        </button>
+        </ReasonButton>
       </div>
 
       {empty ? (

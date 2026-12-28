@@ -16,14 +16,18 @@ import { deleteSelectedBandWithUndo } from "./deleteBandWithUndo";
 
 type Ch = "L" | "R";
 
-/** A táblázat nyitva / zárva állása (csak megjelenítés; a motorhoz nem megy). */
+/**
+ * A felhasználó választása: nyitva vagy zárva (csak megjelenítés; a motorhoz nem megy). Amíg nem nyúlt hozzá, a táblázat
+ * magától igazodik: sáv nélkül összecsukva, az első sávnál kinyílik.
+ */
 export const EQ_BAND_TABLE_OPEN_KEY = "aqulify_eq_band_table_open";
 
-function readOpen(): boolean {
+function readChoice(): boolean | null {
   try {
-    return localStorage.getItem(EQ_BAND_TABLE_OPEN_KEY) !== "0";
+    const raw = localStorage.getItem(EQ_BAND_TABLE_OPEN_KEY);
+    return raw === null ? null : raw !== "0";
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -87,7 +91,10 @@ export function EqBandTable() {
   const bandsR = useDspStore((s) => s.bandsR);
   const selectedBandIndex = useDspStore((s) => s.selectedBandIndex);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
-  const [open, setOpen] = useState(readOpen);
+  const hasEngineState = useDspStore((s) => s.hasEngineState);
+  const [choice, setChoice] = useState(readChoice);
+  const empty = bands.length === 0 && (!eqSplit || bandsR.length === 0);
+  const open = choice ?? !empty;
 
   // P2: a felhasználó által állított magasság (null = alapméret) és a húzás állapota
   const [userH, setUserH] = useState<number | null>(readHeight);
@@ -205,7 +212,7 @@ export function EqBandTable() {
 
   const toggle = () => {
     const next = !open;
-    setOpen(next);
+    setChoice(next);
     try {
       localStorage.setItem(EQ_BAND_TABLE_OPEN_KEY, next ? "1" : "0");
     } catch {
@@ -257,6 +264,8 @@ export function EqBandTable() {
     }, 0);
   };
 
+  const addLabel = t("eq.addBand").replace(/^\+\s*/, "");
+
   const side = (ch: Ch, list: typeof bands, title: string) => {
     const activeHere = eqSplit ? eqActiveChannel === ch : true;
     return (
@@ -274,11 +283,11 @@ export function EqBandTable() {
             data-testid={`btn-tbl-${ch.toLowerCase()}-add`}
           >
             <Plus size={12} aria-hidden="true" />
-            <span>{t("eq.addBand").replace(/^\+\s*/, "")}</span>
+            <span>{addLabel}</span>
           </button>
         </div>
         {list.length === 0 ? (
-          <p className="aq-eq-table-empty">{t("eq.tableEmpty")}</p>
+          <p className="aq-eq-table-empty">{t("eq.tableEmpty", { btn: addLabel })}</p>
         ) : (
           <div role="table" aria-label={`${t("eq.table")} – ${title}`} className="aq-eq-table-grid">
             <div role="row" className="aq-eq-table-head">
@@ -431,9 +440,27 @@ export function EqBandTable() {
           <span>{t("eq.table")}</span>
         </button>
         <span className="aq-eq-table-state" data-testid="eq-band-table-state">
-          {eqSplit ? t("eq.tableSplitState") : t("eq.tableLinkedState")}
+          {empty && !open
+            ? t(choice === null ? "eq.tableNoneAuto" : "eq.tableNone")
+            : eqSplit
+              ? t("eq.tableSplitState")
+              : t("eq.tableLinkedState")}
         </span>
         {open && <span className="aq-eq-table-hint">{t("eq.tableHint")}</span>}
+        {/* Üresen összecsukva az „Új Sáv” itt marad (külön szerkesztésnél a kijelölt oldalra kerül, mint az oldalsó panelen) */}
+        {empty && !open && (
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-table-add"
+            title={t("eq.addBandTitle")}
+            disabled={offline || !hasEngineState}
+            onClick={() => useDspStore.getState().addEqBand()}
+            data-testid="btn-tbl-head-add"
+          >
+            <Plus size={12} aria-hidden="true" />
+            <span>{addLabel}</span>
+          </button>
+        )}
       </div>
       {open && !eqOn && (
         <div className="aq-eq-table-off" role="status" data-testid="eq-band-table-off">

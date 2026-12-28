@@ -6,7 +6,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { hasRoomVerifyCap, lrBassFields, useToolsStore, type LrBassFields } from "@/store/toolsStore";
 import type { T } from "@/views/measure/useMeasureModel";
-import { sendEngineMessage } from "@/ws/session";
+import { askEngineState } from "@/ws/stateAsks";
 
 /** Ennyi idő alatt kell a motornak visszaigazolnia a megfordítást (a kérés után küldött `get_state` válaszában). */
 export const INVERT_CONFIRM_MS = 5000;
@@ -118,7 +118,7 @@ export function LrPolarityCard({ t }: { t: T }) {
       (engine.restNeutral !== null && engine.restNeutral !== localNeutral));
   useEffect(() => {
     if (!outOfSync || !connected || want !== null) return;
-    const id = window.setTimeout(() => sendEngineMessage({ type: "get_state" }), 300);
+    const id = window.setTimeout(() => askEngineState(), 300);
     return () => window.clearTimeout(id);
   }, [outOfSync, connected, want]);
 
@@ -141,7 +141,7 @@ export function LrPolarityCard({ t }: { t: T }) {
     if (!withModule) setOutstage({ invertR });
     else if (invertR) invertWithModule();
     else undoWithModule();
-    sendEngineMessage({ type: "get_state" });
+    askEngineState();
   };
   const canChange = known && !zoneEdit && !fromFile && !sweepRunning;
   // Felajánlás: csak ha mindkét jel fordított bekötésre utal, és még egyik csatorna sincs megfordítva

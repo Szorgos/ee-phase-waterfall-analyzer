@@ -1,0 +1,100 @@
+/* Élő spektrogram (Hangzás). A kép színei a theme/heatRamp.ts skálájából jönnek, minden más a tokenekből. */
+.aq-sgram {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 2px 4px;
+}
+.aq-sgram-fs {
+  padding: 20px 32px 112px;
+  color: var(--ink);
+}
+.aq-sgram-head,
+.aq-sgram-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  flex: none;
+}
+.aq-sgram-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.aq-sgram-scale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.aq-sgram-scale small { font-family: var(--font-mono); font-size: 10px; color: var(--ink-subtle); }
+.aq-sgram-scale i { width: 170px; height: 10px; border-radius: 5px; box-shadow: 0 0 0 1px var(--border); }
+
+/* Bal oldalt a hangmagasság, alul az idő: a feliratok helye százalék, ezért átméretezéskor nincs számolás */
+.aq-sgram-plot {
+  display: grid;
+  grid-template: minmax(0, 1fr) 20px / 38px minmax(0, 1fr);
+  gap: 4px 8px;
+  flex: 1 1 0;
+  min-height: 200px;
+}
+.aq-sgram-freq,
+.aq-sgram-time { position: relative; font-family: var(--font-mono); font-size: 11px; color: var(--ink-subtle); }
+.aq-sgram-freq span { position: absolute; right: 0; transform: translateY(50%); }
+.aq-sgram-time span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.aq-sgram-time span:first-child { transform: none; }
+.aq-sgram-time span:last-child { right: 0; transform: none; }
+.aq-sgram-unit { font-family: var(--font-mono); font-size: 11px; text-align: right; color: var(--ink-subtle); }
+
+.aq-sgram-view {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-0);
+  box-shadow: 0 0 0 1px var(--border);
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+}
+.aq-sgram-view:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aq-sgram-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* A kép jobb széle: „Most” */
+.aq-sgram-view::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 2px; background: var(--ink); pointer-events: none; }
+.aq-sgram-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--ink); opacity: 0.1; pointer-events: none; }
+.aq-sgram-cx,
+.aq-sgram-cy { position: absolute; background: var(--ink); box-shadow: 0 0 0 1px var(--surface-0); pointer-events: none; }
+.aq-sgram-cx { top: 0; bottom: 0; width: 1px; }
+.aq-sgram-cy { left: 0; right: 0; height: 1px; }
+.aq-sgram-bubble {
+  position: absolute;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.aq-sgram-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.aq-sgram-foot { justify-content: space-between; }
+.aq-sgram-foot p { margin: 0; flex: 1 1 260px; font-size: 12px; color: var(--ink-muted); }
+.aq-sgram-foot > div { display: flex; flex-wrap: wrap; gap: 10px; }

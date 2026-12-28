@@ -9,7 +9,7 @@
  *   után is pontosan azt állítja vissza.
  */
 
-import type { MeasurementResultMessage } from "@/ws/protocol";
+import type { MeasurementResultMessage, MonoParams } from "@/ws/protocol";
 
 export const SUBSONIC_1HZ_CAP = "subsonic_1hz";
 export const SUBSONIC_MIN_HZ = 10;
@@ -27,6 +27,24 @@ export const SUBSONIC_WARN_STRONG_DB = 3;
 
 export function hasSubsonic1HzCap(caps: readonly string[]): boolean {
   return caps.includes(SUBSONIC_1HZ_CAP);
+}
+
+/** Az 1 Hz-es lépést nem ismerő motor vágásai: minden mást kikapcsolásnak vesz. */
+export const SUBSONIC_LEGACY_HZ: readonly number[] = [10, 15, 20, 25, 30, 35];
+
+/**
+ * Szól-e a Mélyvágás: a DSP-lánc sorának BE/KI állása, a jelút és az aktív modulok száma is ebből jön. A módválasztó
+ * (`subMode`) előtti motor csak bekapcsolt Mono mellett vágott; az újabb a Monótól függetlenül.
+ */
+export function isSubsonicOn(s: { monoBass: MonoParams; modules: { mono: boolean } }): boolean {
+  return s.monoBass.subsonicHz > 0 && (s.monoBass.subMode !== undefined || s.modules.mono);
+}
+
+/** A bekapcsoláskor visszaálló frekvencia; a régebbi motornak a legközelebbi, általa ismert érték megy. */
+export function subsonicOnHz(lastHz: number, caps: readonly string[]): number {
+  const hz = clampSubsonicHz(lastHz) || SUBSONIC_DEFAULT_HZ;
+  if (hasSubsonic1HzCap(caps)) return hz;
+  return SUBSONIC_LEGACY_HZ.reduce((a, b) => (Math.abs(b - hz) < Math.abs(a - hz) ? b : a));
 }
 
 /** A motor szabálya szerint (S2a): a 0 és a 0 alatti ki, a többi kerekítve 10–60 közé áll. */
@@ -170,6 +188,25 @@ export interface SubsonicSnapshot {
   withRoom?: boolean;
   /** A beállított célfrekvencia (ha a motor ettől eltérőt jelent megerősítés után, kézi módosítás történt). */
   appliedHz?: number;
+}
+
+const SUBSONIC_LAST_STORAGE_KEY = "aq5.subsonicLastHz";
+
+/** A legutóbb beállított vágás: kikapcsolás és újratöltés után is ez jön vissza (a motor kikapcsolva csak 0-t tárol). */
+export function readSubsonicLastHz(): number {
+  try {
+    return clampSubsonicHz(Number(localStorage.getItem(SUBSONIC_LAST_STORAGE_KEY))) || SUBSONIC_DEFAULT_HZ;
+  } catch {
+    return SUBSONIC_DEFAULT_HZ;
+  }
+}
+
+export function writeSubsonicLastHz(hz: number): void {
+  try {
+    localStorage.setItem(SUBSONIC_LAST_STORAGE_KEY, String(hz));
+  } catch {
+    // tároló nélkül a frekvencia csak a munkamenetig él
+  }
 }
 
 export const SUBSONIC_UNDO_STORAGE_KEY = "aq5.subsonicUndo";

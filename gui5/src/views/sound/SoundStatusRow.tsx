@@ -3,6 +3,7 @@ import { getBuiltinTarget } from "@/dsp/builtinTargets";
 import { EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { readProfileChain } from "@/dsp/profileChain";
 import { readProfileTarget } from "@/dsp/profileTarget";
+import { autoEqTargetKind } from "@/dsp/rigMap";
 import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -11,6 +12,7 @@ import { useProfileMismatch } from "@/store/profileMatch";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { ChainTag, useChainBlockedKey } from "@/views/sound/ProfileChainUi";
+import { autoEqTargetLabel } from "@/views/sound/targetOptions";
 
 /**
  * Állapotsor a Hangzás nézet eszköztára alatt (G3c): mi alakítja most a hangot (Equalizer, Convolver, mindkettő vagy
@@ -62,7 +64,7 @@ export function SoundStatusRow() {
     if (def) target = { name: t(def.labelKey), kind: def.kind };
   } else if (targetId?.startsWith("autoeq:")) {
     const name = targetId.slice("autoeq:".length);
-    target = { name, kind: name.toLowerCase().includes("in-ear") ? "iem" : "headphone" };
+    target = { name: autoEqTargetLabel(t, name), kind: autoEqTargetKind(name) };
   } else if (targetId?.startsWith("lib:")) {
     const doc = libItems.find((d) => d.id === targetId.slice("lib:".length));
     if (doc) target = { name: doc.meta.name, kind: targetKindFromMeta(doc.meta) };

@@ -1,5 +1,6 @@
 {
   "tray.source": "Källa: {src}",
+  "tray.systemAudio": "Systemljud",
   "tray.open": "Öppna gränssnitt",
   "tray.autostart": "Starta med Windows",
   "tray.log": "Öppna loggfil",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Port {port} används av: {owner}",
   "engine.portsHint": "Stäng programmet och starta sedan om Aqulify.",
   "gui.filesMissing": "Gränssnittsfilerna (gui\\gui5\\index.html) hittades inte.\nInstallera om Aqulify.",
+  "linux.pickFolder": "Bläddra i mapp",
+  "linux.pickFile": "Bläddra fil",
+  "linux.pickSelect": "Välj",
   "linux.guiMissing": "[Fel] gui5/index.html hittades inte (installera om: ./install.sh).",
   "linux.browserFallback": "[Info] Programfönstret kunde inte starta ({err}), öppnas i webbläsaren.",
   "pw.outputNode": "Utgång {name}",

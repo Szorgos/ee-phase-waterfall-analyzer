@@ -86,7 +86,7 @@ describe("DSP-lánc harmonika (5.1.1)", () => {
   });
 
   it("a lenyíló panelben nincs második név + BE/KI sor; az A/B választó megmarad", () => {
-    for (const id of ["eq", "crossfeed", "convolver", "loudness", "magic", "stereo", "bass", "mono", "autogain", "limiter", "outstage"]) {
+    for (const id of ["eq", "crossfeed", "convolver", "loudness", "magic", "stereo", "bass", "mono", "subsonic", "autogain", "limiter", "outstage"]) {
       act(() => nameBtn(id).click());
       const region = container.querySelector(`[data-dsp-params="${id}"]`)!;
       expect(region, id).not.toBeNull();

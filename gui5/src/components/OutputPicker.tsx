@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Check, Cast } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
@@ -121,15 +122,14 @@ export function OutputPicker() {
             <div role="status" className={status ? "px-0.5 text-[11px] text-ink-muted" : "sr-only"}>
               {status}
             </div>
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn h-[28px] justify-center text-[12px]"
-              disabled={loading}
+              reason={loading ? t("why.searching") : null}
               onClick={search}
               data-testid="btn-output-search"
             >
               {t("ao.streamersSearch")}
-            </button>
+            </ReasonButton>
             <Popover.Description className="m-0 px-0.5 pt-1.5 border-t border-border text-[11px] leading-snug text-ink-muted">
               {t("streamer.help")}
             </Popover.Description>

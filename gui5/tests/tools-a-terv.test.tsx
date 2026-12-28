@@ -302,17 +302,17 @@ describe("Eszközök nyitólapja az elfogadott terv szerint", () => {
 
     act(() => useDspStore.setState({ presetsDoc: profiles("Zárt stúdió") as never }));
     const rows = () => qa("tool-profile-row");
-    expect(rows().map((r) => r.querySelector("b")!.textContent)).toEqual(["Nyitott referencia", "Zárt stúdió", "Szoba impulzus"]);
+    expect(rows().map((r) => r.querySelector("b")!.textContent)).toEqual(["Nyitott referencia", "Szoba impulzus", "Zárt stúdió"]);
     expect(rows().map((r) => r.querySelector("small")!.textContent)).toEqual([
       "3 sáv · Preamp: -3.5 dB",
-      "1 sáv · Preamp: -4.0 dB",
       "szoba.wav",
+      "1 sáv · Preamp: -4.0 dB",
     ]);
     expect(q("tool-profile-count")!.textContent).toBe("3 profil");
     // az aktív profil sorában nincs gomb, a többiben van
-    expect(rows().map((r) => r.getAttribute("data-active"))).toEqual(["false", "true", "false"]);
-    expect(rows()[1]!.querySelector("button")).toBeNull();
-    expect(rows()[1]!.textContent).toContain("Aktív");
+    expect(rows().map((r) => r.getAttribute("data-active"))).toEqual(["false", "false", "true"]);
+    expect(rows()[2]!.querySelector("button")).toBeNull();
+    expect(rows()[2]!.textContent).toContain("Aktív");
     expect(rows()[0]!.querySelector("button")!.textContent).toBe("Alkalmaz");
     expect(rows()[0]!.querySelector("button")!.getAttribute("aria-label")).toBe("Alkalmaz: Nyitott referencia");
     // a kártya jelvénye az aktív profil neve

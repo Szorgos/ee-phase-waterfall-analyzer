@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { Diff, FileUp, X } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { importBaseName, parseImportText } from "@/dsp/importApply";
+import { sortProfileNames } from "@/dsp/profileList";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { MAX_COMPARE_CURVES, useDspStore } from "@/store/dspStore";
@@ -55,7 +57,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
   const atLimit = compareCurves.length >= MAX_COMPARE_CURVES;
 
   // Csak EQ-sávval rendelkező, még nem hozzáadott mentett profilok (tiszta IR-profilok kiszűrve)
-  const availablePresets = Object.entries(presetsDoc.presets)
+  const comparable = Object.entries(presetsDoc.presets)
     .filter(([name, entry]) => {
       if (compareCurves.some((c) => c.id === `preset:${name}`)) return false;
       const hasL = Array.isArray(entry.bands) && entry.bands.length > 0;
@@ -63,6 +65,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
       return hasL || hasR;
     })
     .map(([name]) => name);
+  const availablePresets = sortProfileNames(comparable, lang);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -147,11 +150,9 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
           <span>{t("eq.compareAddFile")}</span>
         </button>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
-          disabled={compareCurves.length === 0}
-          aria-disabled={compareCurves.length === 0 || undefined}
+          reason={compareCurves.length === 0 ? t("why.compare") : null}
           aria-pressed={compareDiffMode}
           title={t("eq.compareDiffTitle")}
           onClick={() => setCompareDiffMode(!compareDiffMode)}
@@ -159,7 +160,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
         >
           <Diff size={12} aria-hidden="true" />
           <span>{t("eq.compareDiff")}</span>
-        </button>
+        </ReasonButton>
 
         {cursor && compareCurves.length > 0 && (
           <span

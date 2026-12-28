@@ -3,7 +3,7 @@
  * @file aether_chain.hpp
  * @brief A teljes Aqulify DSP lánc (Linux PipeWire csomópont és Windows EQ APO plugin közös magja).
  *
- *   Magic Touch -> Preamp -> Mélyvágás -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Stereo Tools -> Mono-keverés
+ *   Magic Touch -> Preamp -> Mélyvágás -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Felharmonikusok -> Kompresszor -> Stereo Tools -> Mono-keverés
  *   -> Crossfeed (bs2b) -> Convolver (zita) -> Autogain (libebur128)
  *   -> csatornák (késleltetés / szint / polaritás) -> kimeneti fokozat: szorzó (több kimenetnél az útszint) és
  *   Limiter (LSP) -> dither
@@ -33,9 +33,12 @@
 #include "live_quality.hpp"
 #include "ir_data.hpp"
 #include "ee_dsp.hpp"
+#include "compressor.hpp"
+#include "harmonics.hpp"
 #include "magic_touch.hpp"
 #include "mono_bass.hpp"
 #include "phase_smooth.hpp"
+#include "param_glide.hpp"
 #include "autogain.hpp"
 #include "ab_compare.hpp"
 #include "out_stage.hpp"
@@ -54,6 +57,7 @@ public:
         ee::initDsp();
         monoBass_.setHelperCpuCounters(&helperCpuCounters_[load::kHelperSubFir], &helperCpuCounters_[load::kHelperMixFir]);
         for (auto* v : { &aL_, &aR_, &bL_, &bR_, &dryL_, &dryR_ }) v->assign(kChunk, 0.0f);
+        limiter_.setOn(false, true);
         current_ = transparentParams();
         saved_ = current_;
         setSampleRateInternal(48000);
@@ -216,8 +220,10 @@ public:
      * Új paraméterek alkalmazása (valós idejű szálból, foglalás nélkül).
      *
      * Modul be/ki kapcsolásakor és késleltetést változtató beállításnál (EQ mód, decramp, limiter
-     * túlmintavételezés / előretekintés) a váltás kattanásmentes: rövid leúsztatás, váltás, majd a
-     * kimenet az új késleltetés kitelte után úsztatva tér vissza. Egyéb változás azonnal hat.
+     * túlmintavételezés) a váltás kattanásmentes: rövid leúsztatás, váltás, majd a kimenet az új
+     * késleltetés kitelte után úsztatva tér vissza. A csúszkák, a Limiter, a Magic Touch, a Felharmonikusok és a
+     * Kompresszor be- és kikapcsolása, az előretekintés és a csatornák késleltetése a modulokban simul, a hang
+     * közben végig szól (param_glide.hpp).
      *
      * Láncos profil betöltésekor (a kProfileLoadMask számlálója változott) a váltás mindig úsztatott, puszta szintváltozásnál
      * is, és utána a kimenet kSoftStartSec alatt fut fel: az új lánc akár 12 dB-lel hangosabb lehet (például kikapcsol az
@@ -247,7 +253,7 @@ public:
         loadSeenValid_ = true;
         softPending_ = softPending_ || soft;
         if (fade_ == Fade::Out) { pending_ = d; pendingOv_ = ov; return; }   // a leúsztatás végén ez lép életbe
-        if (soft || needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed))) {
+        if (soft || needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed)) || harm_.needsFade(d)) {
             pending_ = d;
             pendingOv_ = ov;
             // Felúsztatás közben a pillanatnyi szintről indul a leúsztatás (néma várakozásnál azonnal vált)
@@ -255,6 +261,14 @@ public:
             fade_ = Fade::Out;
             return;
         }
+        // A 0 %-ról induló Felharmonikusok, Kompresszor és Magic Touch úsztatás nélkül, a modulban áll be; az A/B ága üresen indul
+        if (magicActive(d) && !magicRunning()) {
+            magic_.reset();
+            magicWarm_ = glideSamples(sampleRate_.load(std::memory_order_relaxed), kMagicWarmMs);
+        }
+        if (d.has(kFlagOutStage) && !current_.has(kFlagOutStage)) outStage_.reset();   // a késleltető vonalban régi hang lehet
+        if (harm::active(d) && !harm_.running()) abHarm_.reset();
+        if (comp::active(d) && !comp_.running()) abComp_.reset();
         current_ = d;
         activeOv_.store(ov, std::memory_order_relaxed);
         applyParamsInternal(d);
@@ -304,9 +318,11 @@ public:
         // A függő váltás most lép életbe: a kimenet itt néma, a régi beállítás már nem szólalhat meg
         if (fadeIn && fade_ == Fade::Out) switchToPending();
         limiter_.update(effectiveParams(current_));
+        limiter_.setOn(current_.has(kFlagLimiter), true);
         limiter_.clearState();
         if (!fadeIn) return;
-        if (fade_ == Fade::None) eqWasReset_ = loudnessWasReset_ = false;
+        if (fade_ == Fade::None) eqWasReset_ = loudnessWasReset_ = harmWasReset_ = false;
+        limWasReset_ = current_.has(kFlagLimiter);
         fade_ = Fade::In;
         fadePos_ = 0;
         sinceSwitch_ = 0;
@@ -315,14 +331,17 @@ public:
     const ParamData& stageParams() const { return stageParams_; }
     uint32_t stageEpoch() const { return stageEpoch_; }
     uint32_t stageFlushes() const { return stageFlushes_; }
-    /** Változik-e a késleltetés vagy a be/ki állapot (ilyenkor az utak együtt, úsztatva váltanak). */
+    /**
+     * Keresztváltó: változik-e a túlmintavételezés vagy a be/ki állapot (ilyenkor az utak együtt, le-fel úsztatva váltanak).
+     * Minden mást, az előretekintést is, a limiterek maguk úsztatnak át, minden úton ugyanattól a mintától, ugyanannyi ideig.
+     */
     static bool stageNeedsDeclick(const ParamData& a, const ParamData& b) {
-        return a.has(kFlagLimiter) != b.has(kFlagLimiter) ||
-               (b.has(kFlagLimiter) && (a.limOversampling != b.limOversampling || a.limLookaheadMs != b.limLookaheadMs));
+        return a.has(kFlagLimiter) != b.has(kFlagLimiter) || (b.has(kFlagLimiter) && a.limOversampling != b.limOversampling);
     }
     /** Egy út limiterének beállítása a közös lánc értékeire; clear: üres állapotból indul. */
     void setStageLimiterRT(const ParamData& p, bool clear) {
         limiter_.update(p);
+        limiter_.setOn(true, true);   // hogy szól-e, azt a processStageRT hívója mondja meg
         if (clear) limiter_.clearState();
     }
     /** Az út jele a kimeneti fokozaton, helyben. */
@@ -357,8 +376,8 @@ public:
      * kikapcsolt limiter ±1,0-s vágását.
      */
     bool passThroughRT() const {
-        return fade_ == Fade::None && !softStartRT() && preampCur_ == 1.0f && preampTarget_ == 1.0f && outGainCur_ == 1.0f && postCur_ == 1.0f &&
-               !modifiesSignal(current_);
+        return fade_ == Fade::None && !softStartRT() && preamp_.still() && preamp_.value() == 1.0f && outGainCur_ == 1.0f && postCur_ == 1.0f &&
+               !modifiesSignal(current_) && !tailRT();
     }
 
     /** Tart-e még a láncos profil betöltése utáni felfutás (a feldolgozó szálon). */
@@ -466,6 +485,12 @@ public:
     }
     /** A Bass Enhancer által keltett felharmonikusok szintje dB-ben (a Calf "meter_drive"; kikapcsolva -100). */
     double bassHarmonicsDb() const { return current_.has(kFlagBass) ? bass_.harmonicsDb() : -100.0; }
+    /** A Felharmonikusok végfok-modelljének élő értékei; in = -1: most nem az fut. */
+    HarmonicsLive harmonicsInput() const { return harm::active(current_) && current_.harmMode != 0 ? harm_.live() : HarmonicsLive{}; }
+    /** A Kompresszor élő értékei (bármely szálról); bands = 0: nem fut. */
+    CompressorLive compressorLive() const { return compOn_.load(std::memory_order_relaxed) ? comp::live(comp_.meter()) : CompressorLive{}; }
+    /** Új szám kezdődik (bármely szálról): a Kompresszor a felvétel átlagát elölről méri. Hangváltozást, kattanást nem okoz. */
+    void newTrack() noexcept { newTrack_.store(true, std::memory_order_release); }
     float stereoToolsPhaseCorrelation() const { return current_.has(kFlagStereoTools) ? stereoTools_.phaseCorrelation() : 0.0f; }
     size_t stereoToolsLatencySamples() const { return current_.has(kFlagStereoTools) ? stereoTools_.latency() : 0; }
     size_t limiterLatencySamples() const { return current_.has(kFlagLimiter) ? limiter_.latency() : 0; }
@@ -475,6 +500,8 @@ public:
     size_t loudnessLatencySamples() const { return current_.has(kFlagLoudness) ? loudness_.latency() : 0; }
     /** A mélyvágás és a mono-keverés késleltetése (FIR módban; IIR-ben 0). Bármely szálról. */
     size_t subsonicLatencySamples() const { return current_.subsonicHz > 0 ? monoBass_.subLatency() : 0; }
+    /** A Felharmonikusok késleltetése mintában (kikapcsolva és 0 %-os hatásnál 0). */
+    size_t harmonicsLatencySamples() const { return harm::active(current_) ? harm_.latency() : 0; }
     size_t monoLatencySamples() const { return current_.has(kFlagMono) ? monoBass_.mixLatency() : 0; }
     /**
      * A lánc teljes saját késleltetése mintában: EQ, Loudness, mélyvágás, mono-keverés, konvolver (a futó példányé; még
@@ -484,7 +511,7 @@ public:
     size_t dspLatencySamples(uint32_t quantum) const {
         if (dspBypassedForRate()) return 0;
         return eqLatencySamples() + loudnessLatencySamples() + subsonicLatencySamples() + monoLatencySamples() +
-               limiterLatencySamples() +
+               harmonicsLatencySamples() + limiterLatencySamples() +
                (current_.has(kFlagConvolver) && quantum ? convolverLatencySamples() : 0);
     }
     /** A futó konvolver-példány késleltetése mintában (nincs példány: 0). Bármely szálról. */
@@ -575,7 +602,7 @@ public:
     /** Módosítja-e a lánc a jelet (ha nem, a kimenet bitpontos, és a dither sem fut). A mélyvágás a Mono nélkül is. */
     static bool modifiesSignal(const ParamData& d) {
         const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
-        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || phase::active(d) ||
+        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || phase::active(d) || harm::active(d) || comp::active(d) ||
                (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
     }
 
@@ -584,6 +611,8 @@ public:
         eq_.reset();
         loudness_.reset();
         bass_.reset();
+        harm_.reset();
+        comp_.flush();
         stereoTools_.reset();
         monoBass_.reset();
         phaseSmooth_.reset();
@@ -592,6 +621,8 @@ public:
         abLoud_.reset();
         abConv_.reset();
         abBass_.reset();
+        abHarm_.reset();
+        abComp_.reset();
         abStereoTools_.reset();
         abMono_.reset();
         abSub_.reset();
@@ -602,6 +633,14 @@ public:
     }
 
 private:
+    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok, Kompresszor, Magic Touch, Mélyvágás vagy Limiter (legfeljebb 0,4 s). */
+    bool tailRT() const {
+        return !dspBypass_ && (harm_.running() || comp_.running() || magicRunning() || monoBass_.subRunning() ||
+                               (!stageOutside_.load(std::memory_order_relaxed) && limiter_.running()));
+    }
+    /** Fut-e a Magic Touch: hat, vagy még kiúszik. */
+    bool magicRunning() const { return !(magicMix_.still() && magicMix_.value() == 0.0f); }
+
     /** Miből készült egy példány: a betöltött szűrő és a kernelébe épített beállítások. */
     struct ConvBuild {
         uint64_t irVersion = 0;
@@ -673,6 +712,8 @@ private:
         loudness_.setSampleRate(sr);
         limiter_.setSampleRate(sr);
         bass_.setSampleRate(sr);
+        harm_.setSampleRate(sr);
+        comp_.prepare(sr);
         stereoTools_.setSampleRate(sr);
         monoBass_.setSampleRate(sr);
         firLatMix_.store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
@@ -682,6 +723,8 @@ private:
         abLoud_.setSampleRate(sr, kChunk);
         abConv_.setSampleRate(sr, kChunk);
         abBass_.setSampleRate(sr, kChunk);
+        abHarm_.setSampleRate(sr, kChunk);
+        abComp_.setSampleRate(sr, kChunk);
         abStereoTools_.setSampleRate(sr, kChunk);
         abMono_.setSampleRate(sr, kChunk);
         abSub_.setSampleRate(sr, kChunk);
@@ -704,13 +747,15 @@ private:
         fadeSamples_ = std::max(1.0f, 0.005f * static_cast<float>(sr));   // 5 ms
         fadeLen_ = static_cast<size_t>(fadeSamples_ + 0.5f);
         fadePos_ = fadeLen_;
+        preamp_.setLength(glideSamples(sr));
+        magicMix_.setLength(glideSamples(sr, kMagicFadeMs));
         // A felfutás az új rátán ugyanonnan folytatódik; a most életbe lépett profilbetöltésé elölről indul
         const double softAt = static_cast<double>(softPos_) / static_cast<double>(softLen_);
         softLen_ = std::max<size_t>(1, static_cast<size_t>(std::lround(kSoftStartSec * sr)));
         softPos_ = softAt >= 1.0 ? softLen_ : static_cast<size_t>(softAt * static_cast<double>(softLen_));
         if (softPending_) startSoftRT();
         applyParamsInternal(current_);
-        preampCur_ = preampTarget_;
+        settleModules();
         eq_.reset();
         loudness_.reset();
         limiter_.reset();
@@ -739,6 +784,8 @@ private:
         if (fade_ == Fade::Out) switchToPending();   // a függő váltás most, a néma pillanatban
         eqWasReset_ = current_.has(kFlagEq);
         loudnessWasReset_ = current_.has(kFlagLoudness);
+        harmWasReset_ = harm::active(current_);
+        limWasReset_ = current_.has(kFlagLimiter);
         fade_ = Fade::In;
         fadePos_ = 0;
         sinceSwitch_ = 0;
@@ -765,23 +812,28 @@ private:
 
     /** Kell-e kattanásmentes (le-fel úsztatott) váltás a két beállítás között. */
     static bool needsDeclick(const ParamData& a, const ParamData& b, bool limiterHere) {
-        const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver |
-                              (limiterHere ? kFlagLimiter : 0u) | kFlagAutogain;
+        const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagAutogain;
         if ((a.flags & mods) != (b.flags & mods)) return true;
-        // A kFlagOutStage önmagában (semleges csatornákkal, csak ditherhez) nem változtat késést vagy szintet
-        const bool osActiveA = a.has(kFlagOutStage) && !outstage::OutStage::neutral(a);
-        const bool osActiveB = b.has(kFlagOutStage) && !outstage::OutStage::neutral(b);
-        if (osActiveA != osActiveB) return true;
-        if (osActiveB && (a.chDelayMs[0] != b.chDelayMs[0] || a.chDelayMs[1] != b.chDelayMs[1])) return true;
-        if (magicActive(a) != magicActive(b)) return true;
-        // A mélyvágás a Mono modultól független; FIR-ben a késleltetése fc-függő, ezért a frekvencia és a mód váltása is úsztat
-        if (a.subsonicHz != b.subsonicHz || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode)) return true;
+        // A kFlagOutStage önmagában (semleges csatornákkal, csak ditherhez) nem változtat késést vagy szintet; bekapcsolva a
+        // csatornák késleltetése, szintje és polaritása a modulban simul
+        if (a.has(kFlagOutStage) != b.has(kFlagOutStage) && !outstage::OutStage::neutral(a.has(kFlagOutStage) ? a : b)) return true;
+        // A mélyvágás be/ki, a frekvenciája és a módja a modulban úszik át (mono_bass.hpp). Itt csak akkor úsztat, ha a Mono A/B-je
+        // miatt közben az eredeti jel szól, és annak a késleltetése is változik
+        if (b.has(kFlagMono) && (a.monoCompare != 0 || b.monoCompare != 0) &&
+            ((a.subsonicHz > 0) != (b.subsonicHz > 0) || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode) ||
+             (b.subsonicMode != 0 && a.subsonicHz != b.subsonicHz)))
+            return true;
         if (b.has(kFlagMono) && a.monoMode != b.monoMode) return true;
         // Közös fázissimítás: be/ki és a szakaszszám váltása úsztat (az f0 / Q változása a modulban csúszik)
         if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
+        // Felharmonikusok és Kompresszor: a be/ki (a 0 %-os mérték is ki) a modulban simul, itt csak akkor úsztat, ha közben az
+        // eredeti jel szól (A/B). A Felharmonikusok szerkezeti váltását a needsFade jelzi (applyParamsRT).
+        if (harm::active(a) != harm::active(b) && (a.harmCompare != 0 || b.harmCompare != 0)) return true;
+        if (comp::active(a) != comp::active(b) && (a.compCompare != 0 || b.compCompare != 0)) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
-        return limiterHere && stageNeedsDeclick(a, b);
+        // A Limiter be- és kikapcsolása és az előretekintése a modulban úszik át (ee::Limiter::setOn, update)
+        return limiterHere && a.has(kFlagLimiter) && b.has(kFlagLimiter) && a.limOversampling != b.limOversampling;
     }
 
     /** Váltás a függő beállításra (néma pillanatban, a leúsztatás végén). */
@@ -792,7 +844,7 @@ private:
         // A lejátszó EQ-rangja (setPlayerEqRank): a néma pillanatban veszi át az elkészült új példányt (üres késleltető vonal)
         const bool rankChanged = playerRank_.load(std::memory_order_relaxed) && eq_.adoptWantedRank();
         applyParamsInternal(current_);
-        preampCur_ = preampTarget_;
+        settleModules();
         // A most bekapcsolt modul ne a régi (elavult) belső állapotából induljon
         eqWasReset_ = current_.has(kFlagEq) &&
                       (rankChanged || !old.has(kFlagEq) || old.eqMode != current_.eqMode || old.eqDecramp != current_.eqDecramp);
@@ -800,11 +852,16 @@ private:
         loudnessWasReset_ = current_.has(kFlagLoudness) &&
                             (!old.has(kFlagLoudness) || old.loudMode != current_.loudMode || old.loudStd != current_.loudStd || old.loudApprox != current_.loudApprox);
         if (loudnessWasReset_) loudness_.reset();
-        if (current_.has(kFlagLimiter) && !stageOutside_.load(std::memory_order_relaxed)) limiter_.reset();
+        limWasReset_ = current_.has(kFlagLimiter);   // a közben, szóló hangnál bekapcsolt Limiter nem némít
+        if (limWasReset_ && !stageOutside_.load(std::memory_order_relaxed)) limiter_.reset();
         if (current_.has(kFlagBass) && !old.has(kFlagBass)) bass_.reset();
+        harmWasReset_ = harm::active(current_) && (!harm::active(old) || harm::structureDiffers(old, current_));
+        if (harmWasReset_) { harm_.reset(); abHarm_.reset(); }
+        else if (!harm::active(current_)) harm_.reset();   // a néma pillanatban nincs mit kiúsztatni
+        if (comp::active(current_) && !comp::active(old)) { comp_.reset(); abComp_.reset(); }
+        else if (!comp::active(current_)) comp_.reset();
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
-        if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
         if (phase::active(current_) && (!phase::active(old) || old.psCount != current_.psCount)) phaseSmooth_.reset();
         if (current_.has(kFlagAutogain) && !old.has(kFlagAutogain)) autogain_.reset();
         if (current_.has(kFlagCrossfeed) && !old.has(kFlagCrossfeed)) crossfeed_.reset();
@@ -813,6 +870,24 @@ private:
             outStage_.reset();
         if (magicActive(current_) && !magicActive(old)) magic_.reset();
         if (softPending_) startSoftRT();
+    }
+
+    /** Néma pillanatban: minden modulban a most életbe lépett beállítás szól, a simítások és az átúsztatások befejezve. */
+    void settleModules() {
+        preamp_.snap();
+        magicMix_.snap();
+        magicWarm_ = 0;
+        eq_.settle();
+        loudness_.settle();
+        bass_.settle();
+        stereoTools_.settle();
+        monoBass_.settle();
+        monoBass_.settleSub(current_.has(kFlagMono) && current_.monoCompare != 0);   // A/B közben az eredeti ág késése nem léphet
+        crossfeed_.settle();
+        outStage_.settle();
+        if (stageOutside_.load(std::memory_order_relaxed)) return;
+        limiter_.settle();
+        limiter_.setOn(current_.has(kFlagLimiter), true);
     }
 
     // ------------------------------------------------------------ felfutás láncos profil betöltése után
@@ -872,13 +947,14 @@ private:
      * Váltás után ennyi mintáig néma a kimenet: csak az újraindított (üres késleltető vonalú) modulok
      * késleltetése számít. A változatlanul futó EQ (pl. FIR módban, más modul kapcsolásakor) folytatja
      * a jelet, ott nem kell kivárni a késleltetését. Az EQ a pontos értéket a feldolgozás után adja meg.
-     * A Mono és a Mélyvágás FIR-ága ezt maga kezeli: amíg az új példány el nem készül és a késleltető vonala ki nem
-     * telik, a kimenete néma, utána 5 ms alatt felúsztat (mono_bass.hpp), így itt nem kell kivárni.
+     * A Mono és a Mélyvágás FIR-ága ezt maga kezeli: induláskor, amíg az új példány el nem készül és a késleltető vonala ki
+     * nem telik, a kimenete néma, utána 5 ms alatt felúsztat (mono_bass.hpp), így itt nem kell kivárni.
      */
     size_t chainLatency() const {
         return (eqWasReset_ && current_.has(kFlagEq) ? eq_.latency() : 0) +
                (loudnessWasReset_ && current_.has(kFlagLoudness) ? loudness_.latency() : 0) +
-               (current_.has(kFlagLimiter) && !stageOutside_.load(std::memory_order_relaxed) ? limiter_.latency() : 0);
+               (harmWasReset_ ? harmonicsLatencySamples() : 0) +
+               (limWasReset_ && current_.has(kFlagLimiter) && !stageOutside_.load(std::memory_order_relaxed) ? limiter_.latency() : 0);
     }
 
     /**
@@ -920,12 +996,15 @@ private:
 
     void applyParamsInternal(const ParamData& d) {
         // Az előerősítés az EQ része (EasyEffects: Equalizer "inputGain"): kikapcsolt EQ-nál nem hat
-        preampTarget_ = d.has(kFlagEq) ? ee::dbToGain(d.preampDb) : 1.0f;
-        preampStep_ = (preampTarget_ - preampCur_) / fadeSamples_;
+        preamp_.set(d.has(kFlagEq) ? ee::dbToGain(d.preampDb) : 1.0f);
+        magicMix_.set(magicActive(d) ? 1.0f : 0.0f);
         magic_.setControl(d.magicAmount, d.magicCompare != 0, d.has(kFlagCrossfeed), d.magicCharacter, d.magicContent);
         eq_.update(d);
         loudness_.update(d);
         bass_.update(d);
+        harm_.update(d);
+        comp_.setParams(comp::toParams(d));
+        compOn_.store(comp::active(d), std::memory_order_relaxed);
         stereoTools_.update(d);
         monoBass_.update(d);
         phaseSmooth_.update(d);
@@ -933,7 +1012,10 @@ private:
         const ParamData eff = effectiveParams(d);
         crossfeed_.update(d);
         if (stageOutside_.load(std::memory_order_relaxed)) publishStage(eff);
-        else limiter_.update(eff);
+        else {
+            limiter_.update(eff);
+            limiter_.setOn(d.has(kFlagLimiter), false);
+        }
         outStage_.update(eff);
         convWant_.in = ee::dbToGain(d.convInputGainDb);
         convWant_.out = ee::dbToGain(d.convOutputGainDb);
@@ -1219,35 +1301,39 @@ private:
         // mono, A/B-szintmérő, EQ …) állapotába kerülne, és ott a lánc ürítéséig bent ragadna. Csak az adott minta
         // változik; a véges minták (a nagyon nagyok is) bitre érintetlenek. Kikapcsolt DSP mellett (modifiesSignal
         // hamis) nem fut: ott nincs rekurzív állapot, és a jel útjához nem nyúlunk.
-        if (modifiesSignal(d)) {
+        if (modifiesSignal(d) || tailRT()) {
             const uint32_t bad = zeroNonFinite(L, m) + zeroNonFinite(R, m);
             if (bad != 0) inputNonFinite_.fetch_add(bad, std::memory_order_relaxed);
         }
 
-        if (magicActive(d)) magic_.process(L, R, m);
-
-        if (preampCur_ != preampTarget_) {
-            // Előerősítés-változás 5 ms alatt (nincs lépcső / kattanás)
-            for (size_t i = 0; i < m; ++i) {
-                if (preampCur_ != preampTarget_) {
-                    preampCur_ += preampStep_;
-                    if ((preampStep_ > 0.0f && preampCur_ >= preampTarget_) || (preampStep_ <= 0.0f && preampCur_ <= preampTarget_))
-                        preampCur_ = preampTarget_;
-                }
-                L[i] *= preampCur_;
-                R[i] *= preampCur_;
+        if (magicRunning()) {
+            // 0 % (vagy kikapcsolt modul) és a működő állapot között a bemenet és a feldolgozott jel között úszik át
+            const bool fading = !magicMix_.still();
+            if (fading) {
+                std::memcpy(aL_.data(), L, m * sizeof(float));
+                std::memcpy(aR_.data(), R, m * sizeof(float));
             }
-        } else if (preampCur_ != 1.0f) {
-            for (size_t i = 0; i < m; ++i) { L[i] *= preampCur_; R[i] *= preampCur_; }
+            magic_.process(L, R, m);
+            if (fading)
+                for (size_t i = 0; i < m; ++i) {
+                    const float w = magicWarm_ > 0 ? (--magicWarm_, 0.0f) : magicMix_.next();
+                    if (w == 1.0f) continue;
+                    L[i] = aL_[i] + w * (L[i] - aL_[i]);
+                    R[i] = aR_[i] + w * (R[i] - aR_[i]);
+                }
         }
+
+        preamp_.apply(L, R, m);   // az előerősítés változása is simul; 1,0-nál a jel érintetlen
 
         // Mélyvágás a Bass Enhancer előtt: a hallható tartomány alatti zörejből így nem keletkezik hallható felharmonikus.
         // A Mono modultól független (subsonicHz > 0). Saját A/B-je még nincs (a protokoll egyeztetése után): bekapcsolt
         // Mono mellett a Mono A/B-je hat rá, mint eddig. Az eredeti ág a mélyvágás késleltetésével illeszkedik.
         // U5: modulonként külön jelző, mert a segédszál-hányad modulonként számolódik
         bool helperSub = false, helperMix = false, helperConv = false;
-        if (d.subsonicHz > 0) {
-            abSub_.process(L, R, m, monoBass_.subLatency(), d.has(kFlagMono) && d.monoCompare != 0,
+        if (!monoBass_.subRunning()) {
+            monoBass_.subIdle();
+        } else {
+            abSub_.process(L, R, m, monoBass_.subPlayingLatency(), d.has(kFlagMono) && d.monoCompare != 0,
                            [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
             helperSub = monoBass_.hasActiveSubFir();
         }
@@ -1263,6 +1349,11 @@ private:
         // A Bass Enhancer nem késleltet; a Mono FIR-ben a saját (állandó) késleltetésével illeszkedik
         if (d.has(kFlagBass)) abBass_.process(L, R, m, 0, d.bassCompare != 0,
                                               [this](float* a, float* b, size_t n) { bass_.process(a, b, n); });
+        if (harm_.running()) abHarm_.process(L, R, m, harm_.latency(), d.harmCompare != 0,
+                                             [this](float* a, float* b, size_t n) { harm_.process(a, b, n); });
+        if (newTrack_.load(std::memory_order_relaxed) && newTrack_.exchange(false, std::memory_order_acq_rel)) comp_.resetReference();
+        if (comp_.running()) abComp_.process(L, R, m, 0, d.compCompare != 0,
+                                             [this](float* a, float* b, size_t n) { comp_.process(a, b, n); }, d.compMatch != 0);
         if (d.has(kFlagStereoTools)) abStereoTools_.process(L, R, m, 0, d.stCompare != 0,
                                                             [this](float* a, float* b, size_t n) { stereoTools_.process(a, b, n); });
         if (d.has(kFlagMono)) {
@@ -1294,7 +1385,7 @@ private:
         if (d.has(kFlagAutogain)) autogain_.process(L, R, m);
         if (d.has(kFlagOutStage)) outStage_.processChannels(L, R, m);
 
-        if (stageHere) runOutputStage(L, R, m, d.has(kFlagLimiter));
+        if (stageHere) runOutputStage(L, R, m, limiter_.running());
 
         const bool softNow = softStartRT();
         if (softNow) applySoftStart(L, R, m);
@@ -1303,7 +1394,7 @@ private:
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
         // Dither a legvégén, csak ha a lánc vagy az előtte lévő feldolgozás módosítja a jelet (érintetlen jelnél bitpontos marad)
         if (liveq::endDitherOn(d) &&
-            (modifiesSignal(d) || softNow || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
+            (modifiesSignal(d) || tailRT() || softNow || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
     }
 
@@ -1563,6 +1654,9 @@ private:
     ee::Equalizer eq_;
     ee::Loudness loudness_;
     ee::BassEnhancer bass_;
+    harm::Harmonics harm_;   // Felharmonikusok: a Bass Enhancer után
+    dynamics::Dynamics comp_;   // Kompresszor: a Felharmonikusok után, a Stereo Tools előtt
+    std::atomic<bool> compOn_{false}, newTrack_{false};
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
     phase::PhaseSmooth phaseSmooth_;   // közös fázissimítás (S10-M1): a mélyvágás után, az EQ előtt
@@ -1570,7 +1664,8 @@ private:
     // Az EQ FIR/FFT-késleltetése + blokk: a lejátszó 16-os rangján 98 304 minta (+ a decramp túlmintavételezője) + 8192
     abcmp::AbCompare abEq_{ size_t{1} << 17 };
     abcmp::AbCompare abLoud_{ size_t{1} << 18 };   // a Loudness FFT-késleltetése (legfeljebb 65 536 minta) + blokk
-    abcmp::AbCompare abConv_, abBass_, abStereoTools_;
+    abcmp::AbCompare abConv_, abBass_, abHarm_, abStereoTools_;
+    abcmp::AbCompare abComp_{abcmp::kRing, 30000.0};
     abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
     // A mélyvágás FIR-késleltetése (S2, BW4: 384 kHz-en 10 Hz: 201 600 + 512 = 202 112 minta) + a 8192-es blokk
     static constexpr size_t kAbSubRing = size_t{1} << 18;
@@ -1599,7 +1694,13 @@ private:
     bool loadSeenValid_ = false;        // az első beállítás csak rögzít
     bool eqWasReset_ = false;           // a legutóbbi váltásnál újraindult-e az EQ (üres késleltető vonal)
     bool loudnessWasReset_ = false;     // a legutóbbi váltásnál újraindult-e a Loudness
-    float preampCur_ = 1.0f, preampTarget_ = 1.0f, preampStep_ = 0.0f;
+    bool harmWasReset_ = false;         // a legutóbbi váltásnál újraindult-e a Felharmonikusok
+    bool limWasReset_ = false;          // a legutóbbi váltásnál üresen indult-e a Limiter
+    Glide preamp_;                      // az EQ előerősítése
+    static constexpr double kMagicFadeMs = 30.0;
+    static constexpr double kMagicWarmMs = 100.0;   // induláskor a burkolói (2–40 ms) ennyi idő alatt állnak be; addig a bemenet szól
+    uint32_t magicWarm_ = 0;
+    Glide magicMix_{ 0.0f };            // Magic Touch: 0 = a bemenet szól, 1 = a feldolgozott jel
     ConvGains convWant_;                    // a beállítás szerinti szintek
     ConvGains convUse_;                     // a szóló szűrő szintjei (szűrőváltáskor az új szűrővel együtt frissülnek)
     ConvBuild convBuilt_;                   // miből készült a szóló példány (csak a hangszál)

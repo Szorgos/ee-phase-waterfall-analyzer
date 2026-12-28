@@ -1,5 +1,6 @@
 {
   "tray.source": "Forrás: {src}",
+  "tray.systemAudio": "Rendszerhang",
   "tray.open": "Felület megnyitása",
   "tray.autostart": "Indítás a Windows-zal",
   "tray.log": "Napló megnyitása",
@@ -8,6 +9,9 @@
   "engine.portOwner": "A {port}-es portot használja: {owner}",
   "engine.portsHint": "Zárd be azt a programot, majd indítsd újra az Aqulify-t.",
   "gui.filesMissing": "A felület fájljai (gui\\gui5\\index.html) nem találhatók.\nTelepítsd újra az Aqulify-t.",
+  "linux.pickFolder": "Mappa tallózása",
+  "linux.pickFile": "Fájl tallózása",
+  "linux.pickSelect": "Kiválasztás",
   "linux.guiMissing": "[Hiba] A gui5/index.html nem található (telepítsd újra: ./install.sh).",
   "linux.browserFallback": "[Info] A saját ablak nem indult ({err}), megnyitás böngészőben.",
   "pw.outputNode": "{name} kimenet",

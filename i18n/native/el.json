@@ -1,5 +1,6 @@
 {
   "tray.source": "Πηγή: {src}",
+  "tray.systemAudio": "Ήχος συστήματος",
   "tray.open": "Άνοιγμα διεπαφής",
   "tray.autostart": "Εκκίνηση με τα Windows",
   "tray.log": "Άνοιγμα αρχείου καταγραφής",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Η θύρα {port} χρησιμοποιείται από: {owner}",
   "engine.portsHint": "Κλείστε αυτό το πρόγραμμα και εκκινήστε ξανά το Aqulify.",
   "gui.filesMissing": "Τα αρχεία διεπαφής (gui\\gui5\\index.html) δεν βρέθηκαν.\nΠαρακαλούμε επανεγκαταστήστε το Aqulify.",
+  "linux.pickFolder": "Περιήγηση φακέλου",
+  "linux.pickFile": "Αρχεία",
+  "linux.pickSelect": "Επιλογή",
   "linux.guiMissing": "[Σφάλμα] Το gui5/index.html δεν βρέθηκε (επανεγκατάσταση: ./install.sh).",
   "linux.browserFallback": "[Πληροφορία] Το παράθυρο εφαρμογής δεν ξεκίνησε ({err}), άνοιγμα στο πρόγραμμα περιήγησης.",
   "pw.outputNode": "Έξοδος {name}",

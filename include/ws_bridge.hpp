@@ -11,6 +11,9 @@
  *
  * Ugyanez a kód fut Linuxon (PipeWire csomópont) és Windowson (Aqulify.exe).
  */
+#include <array>
+#include <condition_variable>
+#include <map>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -44,6 +47,8 @@
 #include "ir_curve.hpp"
 #include "ee_dsp.hpp"
 #include "live_quality.hpp"
+#include "compressor_json.hpp"
+#include "harmonics_json.hpp"
 #include "self_path.hpp"
 #include "media_session.hpp"
 #include "room/measurement_manager.hpp"
@@ -93,6 +98,10 @@ struct BridgeCallbacks {
     std::function<double()> gainReduction;
     /** A Bass Enhancer felharmonikus-szintje dB-ben (opcionális, a spektrum üzenethez). */
     std::function<double()> bassHarmonics;
+    /** A Felharmonikusok végfok-modelljének élő értékei, in = -1: nem fut (opcionális, spectrum.hx). */
+    std::function<HarmonicsLive()> harmonicsInput;
+    /** A Kompresszor élő értékei, bands = 0: nem fut (opcionális, spectrum.cx). */
+    std::function<CompressorLive()> compressorLive;
     // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
     // nincs beállítva: a futásidejű mezők elmaradnak
     std::function<MonoRuntime(int zone, const ParamData& wanted)> monoRuntime;
@@ -804,6 +813,7 @@ public:
         if (cb_.relay) { cb_.relay->bind(nullptr); cb_.relay->bindTo(nullptr); }   // előbb a platform szálai felé zárul a csatorna
         if (!running_.exchange(false)) return;
         if (thread_.joinable()) thread_.join();
+        stopEqRespWorker();
         measure_.reset();   // egy futó mérés leáll, a lánc visszaáll
         if (discoveryWorker_.joinable()) discoveryWorker_.join();
         stopStreamerDiscovery();
@@ -811,6 +821,10 @@ public:
         relayManager_.closeAll();
         for (auto& c : clients_) net::closeSocket(c->sock);
         clients_.clear();
+        // A függő állapotküldés címzettje is megszűnt: újraindítás után nem mutathat rá
+        qualitySyncPending_ = syncPending_ = syncPresets_ = false;
+        qualitySyncClient_ = nullptr;
+        syncSource_ = nullptr;
         for (auto& p : pending_) net::closeSocket(p.sock);
         pending_.clear();
         closeRemoteListener(true);
@@ -1091,6 +1105,7 @@ private:
             drainOutbox();
             drainRemoteMic();
             deliverIrCurves();
+            deliverEqResponses();
             hb.beat("bridge: autoProfile");
             pollAutoProfile();
 
@@ -3114,7 +3129,7 @@ private:
             markSync();   // a többi kliens state.quality-je is az új fokozatot mutassa
         }
         if (!paramsFirst) writeParams();
-        sendText(buildEqResponseMessage(p));
+        requestEqResponse(p);
         sendText(buildStateMessage("sync", false, zone));
     }
 
@@ -3169,7 +3184,7 @@ private:
         if (r.paramsChanged) {
             markSync();
             const int zone = editZone();
-            if (zone == 0 && cb_.getParams) sendText(buildEqResponseMessage(cb_.getParams()));
+            if (zone == 0 && cb_.getParams) requestEqResponse(cb_.getParams());
             sendText(buildStateMessage("sync", false, zone));
         } else if (r.optsChanged) {
             markSync();   // a többi kliens state.quality-je is a mostani beállítást mutassa
@@ -3899,6 +3914,8 @@ private:
             json::Value check;
             if (!doc.empty() && doc.size() <= kBridgeMaxPresetBytes && json::parse(doc, check) &&
                 check.type == json::Value::Type::Object && cb_.setPresets) {
+                // A felület a lánc nélküli profilt maga tölti be, és előbb a dokumentumot küldi: itt derül ki, mi szólt előtte
+                if (cb_.getPresets && cb_.getParams) autoprofile::noteActiveChange(cb_.getPresets(), check, cb_.getParams(), profileDelay_);
                 cb_.setPresets(doc);
                 markSync(true);
             }
@@ -3988,16 +4005,20 @@ private:
             else if (mod == "outstage") p.set(kFlagOutStage, on);
             else if (mod == "loudness") p.set(kFlagLoudness, on);
             else if (mod == "stereo") p.set(kFlagStereoTools, on);
+            else if (mod == "harmonics") p.set(kFlagHarmonics, on);
+            else if (mod == "compressor") p.set(kFlagCompressor, on);
             else changed = false;
             // Az EQ és a Konvolver egymást kizárja: a másik kikapcsolódik
-            if (on && mod == "eq") p.set(kFlagConvolver, false);
-            if (on && mod == "convolver") p.set(kFlagEq, false);
+            if (on && mod == "eq") { p.set(kFlagConvolver, false); p.convCompare = 0; }
+            if (on && mod == "convolver") { p.set(kFlagEq, false); p.eqCompare = 0; }
             if (!on && mod == "eq") p.eqCompare = 0;              // kikapcsolt modulnál az A/B is kikapcsol
             if (!on && mod == "convolver") p.convCompare = 0;
-            if (!on && mod == "bass") p.bassCompare = 0;
+            if (!on && mod == "bass") p.bassCompare = p.bassListen = 0;
             if (!on && mod == "mono") p.monoCompare = 0;
             if (!on && mod == "loudness") p.loudCompare = 0;
             if (!on && mod == "stereo") p.stCompare = 0;
+            if (!on && mod == "harmonics") p.harmCompare = p.harmSolo = 0;
+            if (!on && mod == "compressor") p.compCompare = 0;
         } else if (type == "set_eq_compare") {
             p.eqCompare = num(msg, "compare", p.eqCompare) != 0.0 ? 1 : 0;
         } else if (type == "set_conv_compare") {
@@ -4010,6 +4031,23 @@ private:
             p.loudCompare = num(msg, "compare", p.loudCompare) != 0.0 ? 1 : 0;
         } else if (type == "set_stereo_compare") {
             p.stCompare = num(msg, "compare", p.stCompare) != 0.0 ? 1 : 0;
+        } else if (type == "set_harmonics") {   // részleges is lehet; hibás mezőnél nincs változás (harmonics_json.hpp)
+            if (const std::string bad = harm::applyMessage(msg, p); !bad.empty()) {
+                sendText("{\"type\":\"error\",\"error\":\"harmonics\",\"reason\":\"" + bad + "\"}");
+                return;
+            }
+        } else if (type == "set_harmonics_compare") {
+            p.harmCompare = num(msg, "compare", p.harmCompare) != 0.0 ? 1 : 0;
+        } else if (type == "set_compressor") {   // részleges is lehet; hibás mezőnél nincs változás (compressor_json.hpp)
+            if (const std::string bad = comp::applyMessage(msg, p); !bad.empty()) {
+                sendText("{\"type\":\"error\",\"error\":\"compressor\",\"reason\":\"" + bad + "\"}");
+                return;
+            }
+        } else if (type == "set_compressor_compare") {
+            p.compCompare = num(msg, "compare", p.compCompare) != 0.0 ? 1 : 0;
+        } else if (type == "get_harmonics_model") {
+            sendText(harm::modelJson(p, reqSeq));
+            return;
         } else if (type == "set_mono") {
             // S2: 10–60 Hz, 1 Hz-es lépés. A tört érték a legközelebbi egészre kerekedik (régen csonkolódott). Csak a 0 és
             // a 0 alatti érték (és a NaN) kapcsol ki; a tartományon kívüli pozitív érték a szélre áll (9,4 -> 10, 61 -> 60).
@@ -4173,7 +4211,7 @@ private:
                 if (cv->str == "R" || cv->str == "1") ch = 1;
                 else if (cv->str == "L" || cv->str == "0") ch = 0;
             }
-            sendText(buildEqResponseMessage(p, reqSeq, ch));
+            requestEqResponse(p, reqSeq, ch);
             return;
         } else if (type == "set_eq") {
             const json::Value* bands = msg.get("bands");
@@ -4238,7 +4276,7 @@ private:
                     markSync();
                 }
             }
-            if (eqChanged) sendText(buildEqResponseMessage(p, reqSeq));
+            if (eqChanged) requestEqResponse(p, reqSeq);
             // A fokozat („Egyéni”), az élő út léptetése és a becsült késés a motor számítása: ha változott, a küldő is
             // megkapja az új state.quality-t (tiszta késésváltozásnál 120 ms-os összevonással, hogy húzás közben ne
             // menjen minden lépésnél teljes állapot).
@@ -4367,6 +4405,9 @@ private:
             s += ",\"bh\":";
             appendFloat(s, cb_.bassHarmonics(), 1);
         }
+        if (const std::string h = harmonicsLive(); !h.empty()) s += ",\"hx\":" + h;
+        if (cb_.compressorLive)
+            if (const std::string c = comp::liveJson(cb_.compressorLive()); !c.empty()) s += ",\"cx\":" + c;
         if (includeStereo) {
             s += ",\"levels_l\":[";
             const auto& ll = a.levelsL();
@@ -4386,46 +4427,154 @@ private:
         return s;
     }
 
+    /** spectrum.hx (harm::liveJson), legfeljebb 10-szer másodpercenként újraszámolva; üres, ha a végfok-modell nem fut. */
+    std::string harmonicsLive() const {
+        if (!cb_.harmonicsInput || !cb_.getParams) return {};
+        const HarmonicsLive live = cb_.harmonicsInput();
+        if (live.in < 0.0f) return {};
+        const auto now = std::chrono::steady_clock::now();
+        if (harmLive_.empty() || now - harmLiveAt_ >= std::chrono::milliseconds(100)) {
+            harmLive_ = harm::liveJson(cb_.getParams(), live);
+            harmLiveAt_ = now;
+        }
+        return harmLive_;
+    }
+
+    /** Egy EQ-görbe kérése: minden, ami a számoláshoz kell (a szál a hidat és a motort nem kérdezi). */
+    struct EqRespRequest {
+        uint64_t serial = 0;
+        uint32_t rate = 48000;
+        ParamData params{};      // az élő úton futó beállítás
+        double seq = -1.0;
+        int channel = -1;
+    };
+
     /**
      * Az EQ eredő frekvenciamenete az LSP szűrőkkel (a felület görbéje ebből rajzol). Az élő úton ténylegesen futó
      * beállításból számol: ha a késési korlát lelépteti az EQ-t, a lelépett móddal (a mode mező is azt adja), hogy a
      * görbe és a késleltetés azt mutassa, ami szól.
+     *
+     * A számolás lineáris fázisú módban drága, ezért saját szálon fut, és a híd nem vár rá: húzás közben különben az
+     * üzenetek feltorlódnának, és a híd addig új kapcsolatot sem fogadna. Kliensenként (és csatornánként) mindig csak a
+     * legutolsó kérés számít: a még sorban álló helyére az új lép, így a legutolsó beállításra mindig jön válasz.
      */
-    std::string buildEqResponseMessage(const ParamData& saved, double seq = -1.0, int channel = -1) const {
-        const uint32_t rate = qualityRate();
-        const ParamData p = qualityLiveParams(saved, rate);
+    void requestEqResponse(const ParamData& saved, double seq = -1.0, int channel = -1) {
+        if (!cur_) return;
+        EqRespRequest rq;
+        rq.serial = cur_->serial;
+        rq.rate = qualityRate();
+        rq.params = qualityLiveParams(saved, rq.rate);
+        rq.seq = seq;
+        rq.channel = channel;
+        {
+            std::lock_guard<std::mutex> lk(eqRespMu_);
+            auto it = std::find_if(eqRespQueue_.begin(), eqRespQueue_.end(),
+                                   [&](const EqRespRequest& q) { return q.serial == rq.serial && q.channel == rq.channel; });
+            if (it != eqRespQueue_.end()) *it = rq;
+            else eqRespQueue_.push_back(rq);
+        }
+        if (!eqRespThread_.joinable()) eqRespThread_ = std::thread([this] { runEqRespWorker(); });
+        eqRespCv_.notify_one();
+    }
+
+    void runEqRespWorker() {
+        // Csak ez a szál használja: az utolsó kész görbe (a set_eq és az utána küldött get_eq_response egyszer számol), és a
+        // késleltetés, amely csak a módtól, a decramptól és a rátától függ
+        EqRespRequest last;
+        std::string head, tail;
+        bool haveLast = false;
+        std::map<std::array<int64_t, 3>, size_t> latencies;
+        for (;;) {
+            EqRespRequest rq;
+            {
+                std::unique_lock<std::mutex> lk(eqRespMu_);
+                eqRespCv_.wait(lk, [&] { return !running_ || !eqRespQueue_.empty(); });
+                if (!running_) return;
+                rq = eqRespQueue_.front();
+                eqRespQueue_.erase(eqRespQueue_.begin());
+            }
+            std::string msg;
+            try {
+                if (!haveLast || last.rate != rq.rate || last.channel != rq.channel ||
+                    std::memcmp(&last.params, &rq.params, sizeof(ParamData)) != 0) {
+                    haveLast = false;
+                    buildEqResponse(rq, latencies, head, tail);
+                    last = rq;
+                    haveLast = true;
+                    ++eqRespComputed_;
+                }
+                msg = head;
+                if (rq.seq >= 0.0) { msg += ",\"seq\":"; appendFloat(msg, rq.seq, 0); }
+                msg += tail;
+            } catch (const std::exception& e) {
+                logWorkerException("az EQ görbéje", e.what());
+                continue;
+            } catch (...) {
+                logWorkerException("az EQ görbéje", nullptr);
+                continue;
+            }
+            std::lock_guard<std::mutex> lk(eqRespMu_);
+            eqRespReady_.emplace_back(rq.serial, std::move(msg));
+        }
+    }
+
+    /** Az eq_response a sorszám előtti (head) és utáni (tail) része; a számoló szálon fut, a hidat nem hívja. */
+    static void buildEqResponse(const EqRespRequest& rq, std::map<std::array<int64_t, 3>, size_t>& latencies, std::string& head,
+                                std::string& tail) {
+        const ParamData& p = rq.params;
         constexpr size_t kPoints = 256;
-        const double sr = static_cast<double>(rate);
         float f[kPoints], mag[kPoints], ph[kPoints];
         for (size_t i = 0; i < kPoints; ++i)
             f[i] = static_cast<float>(10.0 * std::pow(2200.0, static_cast<double>(i) / (kPoints - 1))); // 10 Hz .. 22 kHz
-        size_t latency = 0;
-        ee::Equalizer::response(p, static_cast<uint32_t>(sr), f, kPoints, mag, ph, &latency, channel >= 0 ? channel : 0);
-        std::string s = "{\"type\":\"eq_response\",\"sr\":";
-        appendFloat(s, sr, 0);
-        s += ",\"mode\":" + std::to_string(p.eqMode);
-        s += ",\"latency\":" + std::to_string(latency);
-        s += ",\"split\":" + std::to_string(p.eqSplit);
-        if (channel >= 0) s += ",\"channel\":" + std::to_string(channel);
-        if (seq >= 0.0) { s += ",\"seq\":"; appendFloat(s, seq, 0); }
-        s += ",\"freq\":[";
-        for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, f[i], 2); }
-        s += "],\"mag\":[";
-        for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, mag[i], 3); }
-        s += "],\"phase\":[";
-        for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, ph[i], 2); }
-        s += ']';
-        if (p.eqSplit && channel < 0) {
-            float magR[kPoints], phR[kPoints];
-            ee::Equalizer::response(p, static_cast<uint32_t>(sr), f, kPoints, magR, phR, nullptr, 1);
-            s += ",\"magR\":[";
-            for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, magR[i], 3); }
-            s += "],\"phaseR\":[";
-            for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, phR[i], 2); }
-            s += ']';
+        const auto it = latencies.find({ p.eqMode, p.eqDecramp, rq.rate });
+        size_t latency = it != latencies.end() ? it->second : 0;
+        // A késleltetést a response() egy teljes próba-EQ-n méri ki (szűrőépítéssel): módonként egyszer elég
+        ee::Equalizer::response(p, rq.rate, f, kPoints, mag, ph, it != latencies.end() ? nullptr : &latency, std::max(rq.channel, 0));
+        latencies[{ p.eqMode, p.eqDecramp, rq.rate }] = latency;
+        head = "{\"type\":\"eq_response\",\"sr\":";
+        appendFloat(head, static_cast<double>(rq.rate), 0);
+        head += ",\"mode\":" + std::to_string(p.eqMode);
+        head += ",\"latency\":" + std::to_string(latency);
+        head += ",\"split\":" + std::to_string(p.eqSplit);
+        if (rq.channel >= 0) head += ",\"channel\":" + std::to_string(rq.channel);
+        tail.clear();
+        const auto list = [&](const char* key, const float* v, int decimals) {
+            tail += ",\"" + std::string(key) + "\":[";
+            for (size_t i = 0; i < kPoints; ++i) { if (i) tail += ','; appendFloat(tail, v[i], decimals); }
+            tail += ']';
+        };
+        list("freq", f, 2);
+        list("mag", mag, 3);
+        list("phase", ph, 2);
+        if (p.eqSplit && rq.channel < 0) {
+            ee::Equalizer::response(p, rq.rate, f, kPoints, mag, ph, nullptr, 1);
+            list("magR", mag, 3);
+            list("phaseR", ph, 2);
         }
-        s += '}';
-        return s;
+        tail += '}';
+    }
+
+    /** A kész EQ-görbék kiküldése a kérőknek (a híd szálán); a közben lecsatlakozott kérőé elvész. */
+    void deliverEqResponses() {
+        std::vector<std::pair<uint64_t, std::string>> ready;
+        {
+            std::lock_guard<std::mutex> lk(eqRespMu_);
+            if (eqRespReady_.empty()) return;
+            ready.swap(eqRespReady_);
+        }
+        for (const auto& r : ready)
+            for (auto& c : clients_)
+                if (c->serial == r.first && !c->dead) { queueText(*c, r.second); break; }
+    }
+
+    /** Leállítás: a híd szála már nem fut, a running_ hamis; a számoló szál a folyamatban lévő görbe után kilép. */
+    void stopEqRespWorker() {
+        { std::lock_guard<std::mutex> lk(eqRespMu_); }   // a várakozó szál vagy már látja a running_-ot, vagy megkapja a jelzést
+        eqRespCv_.notify_all();
+        if (eqRespThread_.joinable()) eqRespThread_.join();
+        eqRespThread_ = std::thread();
+        eqRespQueue_.clear();
+        eqRespReady_.clear();
     }
 
     std::string buildStatusMessage() const {
@@ -4441,6 +4590,12 @@ private:
         if (cb_.statusFields) {
             std::string extra = cb_.statusFields();
             if (!extra.empty()) { s += ','; s += extra; }
+        }
+        if (cb_.getParams) {   // a modul késése, ha hat (384 kHz fölött a lánc átenged)
+            const ParamData p = cb_.getParams();
+            const uint32_t sr = qualityRate();
+            if (harm::active(p) && sr <= audioopt::kMaxDspRate)
+                s += ",\"harmonics\":" + modjson::Writer().real("latencyMs", 1000.0 * static_cast<double>(harm::latencyFor(p, sr)) / sr).done();
         }
         if (cb_.magicDiagJson) {
             const std::string m = cb_.magicDiagJson();
@@ -4588,6 +4743,10 @@ public:
             caps += "\"phase_smooth\"";
             hasCap = true;
         }
+        if (cb_.getParams && cb_.setParams) {   // Felharmonikusok (harmonics_json.hpp)
+            caps += ",\"harmonics\"";   // az előző elem miatt a lista itt már nem üres
+            caps += ",\"compressor\"";   // Kompresszor (compressor_json.hpp)
+        }
         if (canLoadProfile()) {   // A9: teljes hanglánc a profilban ("chain" mező, load_profile -> profile_loaded)
             if (hasCap) caps += ",";
             caps += "\"profile_chain\"";
@@ -4629,6 +4788,8 @@ public:
         s += ",\"outstage\":"; s += p.has(kFlagOutStage) ? "1" : "0";
         s += ",\"loudness\":"; s += p.has(kFlagLoudness) ? "1" : "0";
         s += ",\"stereo\":"; s += p.has(kFlagStereoTools) ? "1" : "0";
+        s += ",\"harmonics\":"; s += p.has(kFlagHarmonics) ? "1" : "0";
+        s += ",\"compressor\":"; s += p.has(kFlagCompressor) ? "1" : "0";
         s += "},\"crossfeedPreset\":" + std::to_string(p.crossfeedPreset);
         s += ",\"eqMode\":" + std::to_string(p.eqMode);
         s += ",\"eqLowBands\":"; s += p.has(kFlagEqLinearBass) ? "1" : "0";   // mély sávok: 0 pontos, 1 végig lineáris
@@ -4720,6 +4881,8 @@ public:
         }
         s += '}';
         if (!zoned) s += ",\"phase_smooth\":" + buildPhaseSmoothJson(p);   // csak a fő lánc kaphatja (S10 zár)
+        s += ",\"harmonics\":" + harm::stateJson(p);
+        s += ",\"compressor\":" + comp::stateJson(p);
         s += ",\"autogain\":{\"target\":"; appendFloat(s, p.agcTargetLufs, 1);
         s += ",\"maxGain\":"; appendFloat(s, p.agcMaxGainDb, 1); s += '}';
         s += ",\"outstage\":{\"delayL\":"; appendFloat(s, p.chDelayMs[0], 2);
@@ -4828,6 +4991,8 @@ private:
     mutable std::mutex qualityMu_;
     std::array<QualityUndo, multiout::kMaxOutputs> qualityUndo_{};
     mutable uint32_t firCacheSr_ = 0;
+    mutable std::string harmLive_;   // spectrum.hx (csak a híd szála)
+    mutable std::chrono::steady_clock::time_point harmLiveAt_{};
     mutable liveq::FirLatency firCache_{};
     std::atomic<bool> running_{false};
     std::atomic<size_t> clientCount_{0};
@@ -4839,6 +5004,7 @@ private:
     Client* cur_ = nullptr;             // akinek az üzenetét éppen feldolgozzuk
     bool syncPending_ = false, syncPresets_ = false;
     const Client* syncSource_ = nullptr;
+    autoprofile::ProfileDelay profileDelay_;   // a profillal jött csatornakésleltetés előtti állapot (csak a motor futásáig)
     bool qualitySyncPending_ = false;
     Client* qualitySyncClient_ = nullptr;
     int qualitySyncZone_ = 0;
@@ -5291,6 +5457,14 @@ private:
     bool irCurveRunning_ = false;                                    // irCurveMu_ védi
     IrCurveCache irCurveCache_;                                      // csak a munkaszál (egyszerre legfeljebb egy fut)
     std::atomic<uint64_t> irCurvesComputed_{0};
+
+    // Az EQ-görbe számoló szála (requestEqResponse); a stop() állítja le, a híd szála után
+    std::mutex eqRespMu_;
+    std::condition_variable eqRespCv_;
+    std::vector<EqRespRequest> eqRespQueue_;                         // eqRespMu_ védi; kliensenként és csatornánként egy
+    std::vector<std::pair<uint64_t, std::string>> eqRespReady_;      // eqRespMu_ védi; a kész válaszok a címzettel
+    std::thread eqRespThread_;                                       // a híd szála indítja, az első kérésnél
+    std::atomic<uint64_t> eqRespComputed_{0};
     std::atomic<uint64_t> testStereoSpectrumCount_{0};
 
     // Szobamérés és automatikus profilkezelés (E, H feladat)
@@ -5311,6 +5485,8 @@ private:
 public:
     /** Csak a tesztekhez: ennyi görbe számolása futott le (a gyorsítótárból adott válasz nem számít). */
     uint64_t testIrCurvesComputed() const { return irCurvesComputed_.load(); }
+    /** Csak a tesztekhez: ennyi EQ-görbe számolása futott le. */
+    uint64_t testEqResponsesComputed() const { return eqRespComputed_.load(); }
 
 private:
     /** Van-e betöltöttszűrő-adat, amiből a görbe számolható (mindhárom motorban van). */
@@ -6727,6 +6903,9 @@ private:
         const ParamData before = p;
         std::string irId;
         if (!autoprofile::applyProfile(*entry, p, irId, r.chain)) return r;
+        clearCompare(p);   // aki profilt választ, azt akarja hallani: bent maradó „Eredeti” állásnál a profil nem hatna
+        autoprofile::ProfileDelay delayMem = profileDelay_;
+        autoprofile::settleProfileDelay(*entry, r.chain, before, p, delayMem);
         p.set(kFlagInitialized, true);
         sanitizeParams(p);
         IrData ir;
@@ -6736,6 +6915,7 @@ private:
             r.chain = false;
             return r;
         }
+        profileDelay_ = delayMem;
         // Láncos profil: a lánc a számlálóból tudja, hogy lassan kell felfutnia (hallásvédelem). A változatlan újratöltés nem számít.
         if (r.chain && (std::memcmp(&p, &before, sizeof(ParamData)) != 0 || (!irId.empty() && !r.irMissing && irId != activeIrId_)))
             markProfileLoad(p);

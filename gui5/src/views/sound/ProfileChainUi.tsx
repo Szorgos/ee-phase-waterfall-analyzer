@@ -59,6 +59,7 @@ export function SaveProfileDialog({
   const [value, setValue] = useState(initialName);
   const [withChain, setWithChain] = useState(false);
   const modules = useDspStore((s) => s.modules);
+  const monoBass = useDspStore((s) => s.monoBass);
   const boosts = useDspStore(chainBoostsWithoutLimiter);
   const blocked = useChainBlockedKey();
   const id = useId();
@@ -70,7 +71,7 @@ export function SaveProfileDialog({
   }, [open, initialName]);
 
   const full = withChain && !blocked;
-  const active = activeChainLabels(modules).map((k) => t(k));
+  const active = activeChainLabels({ modules, monoBass }).map((k) => t(k));
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -172,7 +173,7 @@ export function ChainNotice() {
   const name = useDspStore((s) => s.presetsDoc.active);
   const owner = useDspStore((s) => s.chainOwner);
   const zone = useDspStore((s) => s.editZone > 0);
-  const anyOn = useDspStore((s) => activeChainLabels(s.modules).length > 0);
+  const anyOn = useDspStore((s) => activeChainLabels(s).length > 0);
   const asOwner = useDspStore((s) => {
     const chain = s.chainOwner ? readProfileChain(s.presetsDoc.presets[s.chainOwner]) : null;
     return chain !== null && sameChain(chain, buildProfileChain(s));

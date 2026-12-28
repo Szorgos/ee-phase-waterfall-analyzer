@@ -25,7 +25,8 @@
   "btn-quick-set-speaker": {"fajta":"gomb","uzenet":null},
   "btn-quick-set-headphone": {"fajta":"gomb","uzenet":null},
   "button[button]:Export APO": {"fajta":"gomb","uzenet":null},
-  "button[button]:Szobakorrekció": {"fajta":"gomb","uzenet":null}
+  "button[button]:Szobakorrekció": {"fajta":"gomb","uzenet":null},
+  "btn-spectrogram-tab": {"fajta":"gomb","uzenet":null}
  },
  "Profil – mentés új profilként": {
   "button[button]:Bezárás": {"fajta":"gomb","uzenet":null},
@@ -46,6 +47,9 @@
   "button[button]:Törlés": {"fajta":"gomb","uzenet":"save_presets"}
  },
  "EQ fejléc": {
+   "switch-curve-target": {"fajta":"kapcsolo","uzenet":null},
+   "select-curve-target": {"fajta":"lista","uzenet":null},
+   "switch-curve-eq": {"fajta":"kapcsolo","uzenet":null},
   "btn-eq-header-toggle": {"fajta":"kapcsolo","uzenet":"set_module_eq","mezo":"val"},
   "select-eq-mode": {"fajta":"lista","uzenet":"set_eq_mode","mezo":"val"},
   "btn-preamp-dec": {"fajta":"gomb","uzenet":"set_preamp"},
@@ -201,6 +205,8 @@
   "lanc-kapcsolo:bass": {"fajta":"kapcsolo","uzenet":"set_module_bass","mezo":"val"},
   "lanc-sor:mono": {"fajta":"lenyito","uzenet":"get_state"},
   "lanc-kapcsolo:mono": {"fajta":"kapcsolo","uzenet":"set_module_mono","mezo":"val"},
+  "lanc-sor:subsonic": {"fajta":"lenyito","uzenet":"get_state"},
+  "lanc-kapcsolo:subsonic": {"fajta":"kapcsolo","uzenet":"set_mono","mezo":"subsonic"},
   "lanc-sor:autogain": {"fajta":"lenyito","uzenet":null},
   "lanc-kapcsolo:autogain": {"fajta":"kapcsolo","uzenet":"set_module_autogain","mezo":"val"},
   "lanc-sor:limiter": {"fajta":"lenyito","uzenet":null},
@@ -376,6 +382,16 @@
   "input-bass-outgain~csuszka": {"fajta":"ertek","uzenet":"set_bass","mezo":"outputGain"},
   "input-bass-outgain": {"fajta":"ertek","uzenet":"set_bass","mezo":"outputGain"}
  },
+ "Modul – subsonic": {
+  "help-link-module.subsonic": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
+  "select-mono-subsonic": {"fajta":"lista","uzenet":"set_mono","mezo":"subsonic"},
+  "seg-sub-mode-iir": {"fajta":"valaszto","uzenet":"set_mono","mezo":"subMode","ertek":0},
+  "seg-sub-mode-fir": {"fajta":"valaszto","uzenet":"set_mono","mezo":"subMode","ertek":1}
+ },
  "Modul – mono": {
   "help-link-module.mono": {
    "fajta": "gomb",
@@ -384,9 +400,6 @@
   },
   "mono-ab-processed": {"fajta":"valaszto","uzenet":"set_mono_compare","mezo":"compare","ertek":0},
   "mono-ab-original": {"fajta":"valaszto","uzenet":"set_mono_compare","mezo":"compare","ertek":1},
-  "select-mono-subsonic": {"fajta":"lista","uzenet":"set_mono","mezo":"subsonic"},
-  "seg-sub-mode-iir": {"fajta":"valaszto","uzenet":"set_mono","mezo":"subMode","ertek":0},
-  "seg-sub-mode-fir": {"fajta":"valaszto","uzenet":"set_mono","mezo":"subMode","ertek":1},
   "btn-mono-preset-music": {"fajta":"kapcsolo","uzenet":"set_mono","megj":"újra megnyomva visszaáll a korábbi értékekre (F2 javítása)"},
   "btn-mono-preset-vinyl": {"fajta":"kapcsolo","uzenet":"set_mono","megj":"újra megnyomva visszaáll a korábbi értékekre (F2 javítása)"},
   "btn-mono-preset-linear": {"fajta":"kapcsolo","uzenet":"set_mono","megj":"újra megnyomva visszaáll a korábbi értékekre (F2 javítása)"},

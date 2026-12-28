@@ -117,6 +117,7 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
         source: "PipeWire",
         dspActive: false,
         path: { transparent: true, rate: 96000 },
+        volume: { level: 1, muted: false },
       } as never,
     });
     useStreamerStore.setState({

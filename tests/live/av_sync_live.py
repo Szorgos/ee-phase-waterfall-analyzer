@@ -205,9 +205,11 @@ OFF = ({"type": "set_eq_mode", "val": 0}, {"type": "set_module_eq", "val": 0}, {
 ALL = BIG + ({"type": "set_module_loudness", "val": 1},
              {"type": "set_loudness", "volume": -10.0, "inputGain": 0.0, "outputGain": 0.0, "mode": 7, "hclip": 0},
              {"type": "set_module_mono", "val": 1}, {"type": "set_mono", "subsonic": 10, "amount": 100, "freq": 100, "mode": 1, "subMode": 1},
+             {"type": "set_harmonics", "mode": 1, "amount": 50}, {"type": "set_module_harmonics", "val": 1},
+             {"type": "set_compressor", "amount": 50}, {"type": "set_module_compressor", "val": 1},
              {"type": "set_module_limiter", "val": 1}, {"type": "set_limiter", "threshold": -1, "lookahead": 20})
 CONV_ON = ({"type": "set_convolver", "autogain": 0, "dry": -100, "wet": 0}, {"type": "set_module_convolver", "val": 1})
-OFF += tuple({"type": "set_module_" + m, "val": 0} for m in ("loudness", "mono", "convolver")) + (
+OFF += tuple({"type": "set_module_" + m, "val": 0} for m in ("loudness", "mono", "convolver", "harmonics", "compressor")) + (
     {"type": "set_mono", "subsonic": 0},)   # a mélyvágás a mono modultól függetlenül él
 
 

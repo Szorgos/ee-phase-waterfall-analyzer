@@ -56,6 +56,7 @@ const engine = (msg: Msg) => act(() => dsp().ingestServerMessage(msg as never));
 const state = (over: Record<string, unknown> = {}) => engine({ type: "state", reason: "sync", ...over });
 
 function start(presets: Record<string, PresetEntry>, active: string | null, over: Record<string, unknown> = {}): void {
+  act(() => dsp().resetEngineState()); // az előző eset kattintásai és függő kérdései ne érjenek át
   act(() =>
     useDspStore.setState({
       hasEngineState: true, caps: ["profile_chain"], editZone: 0, presetsDoc: { version: 1, active, presets },
@@ -91,7 +92,7 @@ describe("A9: a lánc adatai", () => {
     const c = buildProfileChain({ ...dsp(), modules: { ...OFF, eq: true, convolver: true, bass: true } });
     expect(c.v).toBe(1);
     expect(Object.keys(c.modules!).sort()).toEqual(
-      ["autogain", "bass", "crossfeed", "limiter", "loudness", "magic", "mono", "outstage", "stereo"]);
+      ["autogain", "bass", "compressor", "crossfeed", "harmonics", "limiter", "loudness", "magic", "mono", "outstage", "stereo"]);
     expect(c.modules!.bass).toBe(1);
     expect(Object.keys(c.limiter!)).toHaveLength(14);
     for (const [sec, common] of [
@@ -366,7 +367,7 @@ describe("A9: felület", () => {
     start({ Zene: entry() }, "Zene", { caps: [] });
     render(ui);
     openMenu();
-    expect(q<HTMLButtonElement>("btn-preset-chain")!.disabled).toBe(true);
+    expect(q("btn-preset-chain")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("btn-preset-chain")!.title).toContain("régebbi");
     click(menuSave());
     expect(q<HTMLInputElement>("radio-profile-chain")!.disabled).toBe(true);

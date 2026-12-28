@@ -8,6 +8,7 @@ import { Pause, Play, DoorOpen, FolderOpen, RotateCw, Save, Trash2 } from "lucid
 import { MeasureChart, type ChartState } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { NumberField } from "@/components/NumberField";
+import { sliderReset } from "@/components/sliderReset";
 import { Card } from "@/components/ui/Card";
 import { useReducedMotion } from "@/analog/useAnalogFeed";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -58,7 +59,8 @@ import { ceilingOf, SHAPE_LIMITS, wallAngle } from "@/dsp/roomShape";
 import { useAppStore } from "@/store/appStore";
 import { PLACE_LABEL_KEY } from "@/views/measure/RoomPlanDrawing";
 import { alignMeasured, type RoomPlanViewProps } from "@/views/measure/RoomPlanView";
-import { MAX_FURNITURE, roomText, shapeKind, useRoomShapeStore } from "@/views/measure/roomShapeStore";
+import { DEFAULT_ROOM_PLAN } from "@/views/measure/roomPlanStore";
+import { MAX_FURNITURE, NEW_DOOR, NEW_WINDOW, newSlope, roomText, shapeKind, traceShapeRoom, useRoomShapeStore } from "@/views/measure/roomShapeStore";
 import { ShapePlanEditor } from "@/views/measure/ShapePlanEditor";
 import { ShapeRoom3d, type HeatLayer } from "@/views/measure/ShapeRoom3d";
 import { useT, type T } from "@/views/measure/useMeasureModel";
@@ -66,14 +68,20 @@ import { useRayMap } from "@/views/measure/useRayMap";
 import { useShapeCurves } from "@/views/measure/useShapeCurves";
 
 const meters = (v: number) => v.toFixed(2);
+/** Az Előtte–Utána csúszka kezdőállása: a felrakott panelekkel. */
+const COMPARE_AFTER = 1;
+const DEFAULT_OWN: OwnPanel = { material: "rockwool", kg: POROUS.rockwool.start, cm: 10, gapCm: 5 };
 
-function Row({ label, value, min, max, onChange, testId, unit = "m" }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void; testId: string; unit?: "m" | "°" | "cm" | "kg/m³" }) {
+/** `def`: az alapérték a dupla kattintáshoz; `null`: nincs ilyen (a falak hossza és szöge a rajz maga). */
+function Row({ label, value, def, min, max, onChange, testId, unit = "m" }: { label: string; value: number; def: number | null; min: number; max: number; onChange: (v: number) => void; testId: string; unit?: "m" | "°" | "cm" | "kg/m³" }) {
   const step = unit === "m" ? 0.05 : 1;
   const format = unit === "m" ? meters : (v: number) => String(Math.round(v));
+  const t = useT();
+  const start = def === null ? null : Math.min(max, Math.max(min, def));
   return (
     <div className="aq-shape-row">
       <span>{label}</span>
-      <input type="range" className="aq-range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} data-testid={`${testId}-range`} />
+      <input type="range" className="aq-range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} {...(start !== null && sliderReset(t, `${format(start)}${unit === "°" ? "" : " "}${unit}`, () => onChange(start), undefined, traceShapeRoom))} data-testid={`${testId}-range`} />
       <NumberField value={value} min={min} max={max} step={step} format={format} onChange={onChange} className="aq-num-input w-[76px]" aria-label={`${label} (${unit})`} data-testid={testId} />
       <span className="text-ink-muted">{unit}</span>
     </div>
@@ -244,7 +252,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
   const [tried, setTried] = useState<{ base: unknown; list: Treatment[] }>({ base: null, list: [] });
   const treatments = tried.base === base ? tried.list : NO_PANELS;
   const layout = useMemo(() => ({ ...base, treatments }), [base, treatments]);
-  const [own, setOwn] = useState<OwnPanel>({ material: "rockwool", kg: 50, cm: 10, gapCm: 5 });
+  const [own, setOwn] = useState<OwnPanel>(DEFAULT_OWN);
   const ownAlpha = useMemo(() => ownPanelAlpha(own), [own]);
   const rays = useRayMap(layout, heatOn, dragging);
   // A panelek nélküli és a panelekkel számolt eredmény, az összevetéshez
@@ -287,7 +295,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
   const spotNow = layer?.spots[chosenSpot];
   const onSpot = spotNow && treatments.find((q) => covers(q, spotNow));
   const [playing, setPlaying] = useState(true);
-  const [compare, setCompare] = useState(1);
+  const [compare, setCompare] = useState(COMPARE_AFTER);
   const calm = useReducedMotion();
   /** Egy helyen egy panel lehet: az új a régi helyére kerül. */
   const tryPanel = (alpha: readonly number[] | null, look?: PanelLook) => {
@@ -339,7 +347,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
             {treatments.length > 0 && (
               <label className="ms-auto">
                 {t("shape.before")}
-                <input type="range" className="aq-range" min={0} max={1} step={0.01} value={compare} disabled={!layer.before} onChange={(e) => setCompare(Number(e.target.value))} aria-label={t("shape.beforeAfter")} data-testid="shape-fx-compare" />
+                <input type="range" className="aq-range" min={0} max={1} step={0.01} value={compare} disabled={!layer.before} onChange={(e) => setCompare(Number(e.target.value))} aria-label={t("shape.beforeAfter")} {...sliderReset(t, t("shape.after"), () => setCompare(COMPARE_AFTER))} data-testid="shape-fx-compare" />
                 {t("shape.after")}
               </label>
             )}
@@ -482,9 +490,9 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
                   ))}
                 </select>
               </label>
-              <Row label={t("roomplan.panelThickness")} value={own.cm} min={PANEL_CM[0]} max={PANEL_CM[1]} unit="cm" onChange={(cm) => setOwn((o) => ({ ...o, cm }))} testId="shape-own-cm" />
-              <Row label={t("roomplan.panelGap")} value={own.gapCm} min={GAP_CM[0]} max={GAP_CM[1]} unit="cm" onChange={(gapCm) => setOwn((o) => ({ ...o, gapCm }))} testId="shape-own-gap" />
-              <Row label={t("shape.density")} value={own.kg} min={POROUS[own.material].kg[0]} max={POROUS[own.material].kg[1]} unit="kg/m³" onChange={(kg) => setOwn((o) => ({ ...o, kg }))} testId="shape-own-kg" />
+              <Row label={t("roomplan.panelThickness")} value={own.cm} def={DEFAULT_OWN.cm} min={PANEL_CM[0]} max={PANEL_CM[1]} unit="cm" onChange={(cm) => setOwn((o) => ({ ...o, cm }))} testId="shape-own-cm" />
+              <Row label={t("roomplan.panelGap")} value={own.gapCm} def={DEFAULT_OWN.gapCm} min={GAP_CM[0]} max={GAP_CM[1]} unit="cm" onChange={(gapCm) => setOwn((o) => ({ ...o, gapCm }))} testId="shape-own-gap" />
+              <Row label={t("shape.density")} value={own.kg} def={POROUS[own.material].start} min={POROUS[own.material].kg[0]} max={POROUS[own.material].kg[1]} unit="kg/m³" onChange={(kg) => setOwn((o) => ({ ...o, kg }))} testId="shape-own-kg" />
               <button type="button" className="aq-shape-advice" onClick={() => tryPanel(ownAlpha, { kind: "fabric", cm: own.cm, gapCm: own.gapCm })} title={t("shape.tryIt")} data-testid="shape-own-try">
                 <span>{t("shape.tryIt")}</span>
                 <i style={{ width: `${Math.min(100, (-100 * effectOf(layer.scene, layer.spots[chosenSpot], ownAlpha, heatRange)) / 20)}%` }} />
@@ -525,7 +533,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
             </span>
           </div>
           {stage === "3d" && <ShapePlanEditor t={t} compact />}
-          <Row label={t("roomplan.height")} value={shape.height} min={ROOM_LIMITS.height.min} max={ROOM_LIMITS.height.max} onChange={st.setHeight} testId="shape-height" />
+          <Row label={t("roomplan.height")} value={shape.height} def={DEFAULT_ROOM_PLAN.room.height} min={ROOM_LIMITS.height.min} max={ROOM_LIMITS.height.max} onChange={st.setHeight} testId="shape-height" />
           {known !== null && <Temperature celsius={known} unit={unit} onChange={(c, u) => st.setTemperature(c, u)} t={t} />}
           <div className="aq-shape-thing-edit">
             <button type="button" className="aq-btn" onClick={save} data-testid="shape-save">
@@ -562,8 +570,8 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
               </button>
             </span>
           </div>
-          <Row label={t(arc ? "shape.chord" : "shape.wallLength")} value={Math.round(length * 100) / 100} min={0.2} max={SHAPE_LIMITS.extent.max} onChange={(v) => void st.setWallLength(w, v)} testId="shape-wall-length" />
-          <Row label={t("shape.angle")} value={angle} min={20} max={340} unit="°" onChange={(v) => void st.setWallAngle(w, v)} testId="shape-wall-angle" />
+          <Row label={t(arc ? "shape.chord" : "shape.wallLength")} value={Math.round(length * 100) / 100} def={null} min={0.2} max={SHAPE_LIMITS.extent.max} onChange={(v) => void st.setWallLength(w, v)} testId="shape-wall-length" />
+          <Row label={t("shape.angle")} value={angle} def={null} min={20} max={340} unit="°" onChange={(v) => void st.setWallAngle(w, v)} testId="shape-wall-angle" />
           <MaterialSelect label={t("shape.wallMaterial")} value={walls[w] ?? null} options={WALL_MATERIALS} none={t("shape.sameAsOthers", { m: t(`shape.m.${wall}`) })} onChange={(x) => st.setWallMaterial(w, x)} testId="shape-wall-material" t={t} />
           <label className="aq-shape-check">
             <input type="checkbox" checked={arc !== undefined} onChange={(e) => void st.setArc(w, e.target.checked ? {} : null)} data-testid="shape-arc" />
@@ -571,7 +579,7 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
           </label>
           {arc && (
             <>
-              <Row label={t("shape.radius")} value={Math.max(arc.radius, Math.ceil(length * 50) / 100)} min={Math.ceil(length * 50) / 100} max={Math.max(10, Math.ceil(length * 3))} onChange={(radius) => void st.setArc(w, { radius })} testId="shape-arc-radius" />
+              <Row label={t("shape.radius")} value={Math.max(arc.radius, Math.ceil(length * 50) / 100)} def={length} min={Math.ceil(length * 50) / 100} max={Math.max(10, Math.ceil(length * 3))} onChange={(radius) => void st.setArc(w, { radius })} testId="shape-arc-radius" />
               <div className="aq-shape-field">
                 <span>{t("shape.arcSide")}</span>
                 <SegmentedControl
@@ -592,8 +600,8 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
           </label>
           {slope && (
             <>
-              <Row label={t("shape.slopeLow")} value={slope.low} min={0} max={Math.round((shape.height - 0.05) * 100) / 100} onChange={(low) => st.setSlope(w, { low })} testId="shape-slope-low" />
-              <Row label={t("shape.slopeWidth")} value={slope.width} min={SHAPE_LIMITS.slopeWidth.min} max={SHAPE_LIMITS.slopeWidth.max} onChange={(width) => st.setSlope(w, { width })} testId="shape-slope-width" />
+              <Row label={t("shape.slopeLow")} value={slope.low} def={newSlope(shape.height).low} min={0} max={Math.round((shape.height - 0.05) * 100) / 100} onChange={(low) => st.setSlope(w, { low })} testId="shape-slope-low" />
+              <Row label={t("shape.slopeWidth")} value={slope.width} def={newSlope(shape.height).width} min={SHAPE_LIMITS.slopeWidth.min} max={SHAPE_LIMITS.slopeWidth.max} onChange={(width) => st.setSlope(w, { width })} testId="shape-slope-width" />
             </>
           )}
           {!arc && (
@@ -609,10 +617,10 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
           {openings.map(({ o, i }) => (
             <fieldset key={i} className="aq-shape-open" data-testid={`shape-opening-edit-${i}`}>
               <legend>{t(o.window ? "shape.window" : "shape.door")}</legend>
-              <Row label={t("shape.openStart")} value={o.start} min={0} max={Math.max(0, Math.floor((length - o.width) * 100) / 100)} onChange={(start) => st.updateOpening(i, { start })} testId={`shape-opening-${i}-start`} />
-              <Row label={t("roomplan.width")} value={o.width} min={SHAPE_LIMITS.opening.min} max={Math.floor(length * 100) / 100} onChange={(width) => st.updateOpening(i, { width })} testId={`shape-opening-${i}-width`} />
-              <Row label={t("roomplan.height")} value={o.height} min={SHAPE_LIMITS.opening.min} max={shape.height} onChange={(height) => st.updateOpening(i, { height })} testId={`shape-opening-${i}-height`} />
-              {o.window && <Row label={t("shape.fromFloor")} value={o.sill} min={0} max={Math.max(0, Math.round((shape.height - o.height) * 100) / 100)} onChange={(sill) => st.updateOpening(i, { sill })} testId={`shape-opening-${i}-sill`} />}
+              <Row label={t("shape.openStart")} value={o.start} def={(length - o.width) / 2} min={0} max={Math.max(0, Math.floor((length - o.width) * 100) / 100)} onChange={(start) => st.updateOpening(i, { start })} testId={`shape-opening-${i}-start`} />
+              <Row label={t("roomplan.width")} value={o.width} def={(o.window ? NEW_WINDOW : NEW_DOOR).width} min={SHAPE_LIMITS.opening.min} max={Math.floor(length * 100) / 100} onChange={(width) => st.updateOpening(i, { width })} testId={`shape-opening-${i}-width`} />
+              <Row label={t("roomplan.height")} value={o.height} def={(o.window ? NEW_WINDOW : NEW_DOOR).height} min={SHAPE_LIMITS.opening.min} max={shape.height} onChange={(height) => st.updateOpening(i, { height })} testId={`shape-opening-${i}-height`} />
+              {o.window && <Row label={t("shape.fromFloor")} value={o.sill} def={NEW_WINDOW.sill} min={0} max={Math.max(0, Math.round((shape.height - o.height) * 100) / 100)} onChange={(sill) => st.updateOpening(i, { sill })} testId={`shape-opening-${i}-sill`} />}
               <button type="button" className="aq-btn" onClick={() => st.removeOpening(i)} data-testid={`shape-opening-${i}-remove`}>
                 <Trash2 size={13} aria-hidden="true" /> {t("shape.remove")}
               </button>
@@ -651,9 +659,9 @@ export function ShapeRoomView({ measured, t60, className = "", curveNote, modeSw
             <div className="aq-shape-thing-edit" data-testid="shape-thing-edit">
               {(["width", "depth", "height"] as const).map((k, i) => {
                 const r = spec?.[k];
-                return r && <Row key={k} label={t(`roomplan.${k}`)} value={furnitureSize(chosen)[i]!} min={r[0]} max={r[1]} onChange={(v) => st.updateFurniture(picked, { [k]: v })} testId={`shape-thing-${k}`} />;
+                return r && <Row key={k} label={t(`roomplan.${k}`)} value={furnitureSize(chosen)[i]!} def={spec.size[i]!} min={r[0]} max={r[1]} onChange={(v) => st.updateFurniture(picked, { [k]: v })} testId={`shape-thing-${k}`} />;
               })}
-              {spec?.wall !== undefined && <Row label={t("shape.fromFloor")} value={furnitureBase(chosen)} min={0} max={Math.max(0, Math.round((shape.height - furnitureSize(chosen)[2]) * 100) / 100)} onChange={(z) => st.updateFurniture(picked, { z })} testId="shape-thing-z" />}
+              {spec?.wall !== undefined && <Row label={t("shape.fromFloor")} value={furnitureBase(chosen)} def={spec.wall} min={0} max={Math.max(0, Math.round((shape.height - furnitureSize(chosen)[2]) * 100) / 100)} onChange={(z) => st.updateFurniture(picked, { z })} testId="shape-thing-z" />}
               <Swatches label={t("shape.color")} value={chosen.color ?? spec?.color ?? null} onChange={(c) => c && st.updateFurniture(picked, { color: c })} testId="shape-thing-color" t={t} />
               {spec?.wall === undefined && (
                 <button type="button" className="aq-btn" onClick={() => st.updateFurniture(picked, { turn: chosen.turn + 45 })} data-testid="shape-thing-turn">

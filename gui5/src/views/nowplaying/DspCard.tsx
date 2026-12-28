@@ -1,6 +1,8 @@
 import { ArrowRight, CheckCircle2, ChevronUp } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { SignalPathCard, useSignalPath } from "@/components/SignalPathCard";
+import { isPhaseSmoothOn } from "@/dsp/phaseSmooth";
+import { isSubsonicOn } from "@/dsp/subsonic";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -12,7 +14,7 @@ export const STORAGE_NP_DSP_OPEN = "aqulify_np_dsp_open";
 interface QuickModuleDef {
   id: DspModuleId;
   labelKey: string;
-  /** Teljes modulnév buborékhoz és képernyőolvasóhoz (pl. Mono → „Mono és mélyvágás”) */
+  /** Teljes modulnév buborékhoz és képernyőolvasóhoz (pl. Mono → „Mono basszus”) */
   fullLabelKey?: string;
 }
 
@@ -33,7 +35,8 @@ export const EXTRA_DSP_MODULES: readonly QuickModuleDef[] = [
 ];
 
 /** A jelút sorában a bekapcsolt modulok neve (a lánc sorrendjében); a Hangzás nézet ugyanezeket a neveket használja */
-export const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
+const MODULE_NAME_KEYS: readonly (readonly [DspModuleId | "subsonic" | "phaseSmooth", string])[] = [
+  ["phaseSmooth", "phase.smooth.enable"],
   ["eq", "mod.eq"],
   ["convolver", "mod.convolver"],
   ["loudness", "mod.loudness"],
@@ -41,7 +44,10 @@ export const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
   ["crossfeed", "mod.crossfeed"],
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
+  ["harmonics", "mod.harmonics"],
+  ["compressor", "mod.compressor"],
   ["mono", "mod.mono"],
+  ["subsonic", "ctl.monoSubsonic"],
   ["autogain", "mod.autogain"],
   ["limiter", "mod.limiter"],
   ["outstage", "os.tab"],
@@ -80,6 +86,14 @@ function subscribeOpen(f: () => void) {
   };
 }
 
+/** A bekapcsolt feldolgozások neve a lánc sorrendjében: ugyanez a lista a DSP-sávban és a film adatai alatt. */
+export function useActiveDspNames(t: (key: string) => string): string[] {
+  const modules = useDspStore((s) => s.modules);
+  const subsonicOn = useDspStore(isSubsonicOn);
+  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
+  return MODULE_NAME_KEYS.filter(([id]) => (id === "subsonic" ? subsonicOn : id === "phaseSmooth" ? phaseSmoothOn : modules[id])).map(([, key]) => t(key));
+}
+
 /** A Most szól DSP-sávja nyitva van-e (a mentett állapot szerint). */
 export function useNpDspOpen(): boolean {
   return useSyncExternalStore(subscribeOpen, readStoredOpen, readStoredOpen);
@@ -101,12 +115,12 @@ export function DspCard() {
   const playing = usePlayerStore((s) => s.media.playing);
 
   // Közös jelvény és szövegek a jelút-kártyával (soha nem térhetnek el; streamingnél soha nem bitpontos, és
-  // DSD → PCM, felmintavételezés vagy rátaváltás mellett sem az, L10)
-  const { t, badge, streaming, masterBypass, sourceText, outputText } = useSignalPath();
+  // DSD → PCM, felmintavételezés vagy rátaváltás mellett sem az, L10; 100% alatti hangerőnél a buborék mondja az okot)
+  const { t, badge, volumeNote, streaming, masterBypass, sourceText, outputText } = useSignalPath();
 
   const open = useNpDspOpen();
 
-  const activeNames = MODULE_NAME_KEYS.filter(([id]) => modules[id]).map(([, key]) => t(key));
+  const activeNames = useActiveDspNames(t);
   const dspLine = streaming
     ? t("streamer.originalFile")
     : masterBypass
@@ -161,6 +175,7 @@ export function DspCard() {
                     ? "border-danger/60 bg-danger/15 text-ink"
                     : "border-border bg-surface-2 text-ink-muted"
               }`}
+              title={volumeNote ?? undefined}
               data-testid="np-dsp-state-badge"
               data-signal-kind={badge.kind}
             >

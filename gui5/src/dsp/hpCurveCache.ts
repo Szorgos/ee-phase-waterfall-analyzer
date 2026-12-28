@@ -17,7 +17,7 @@ import {
 const PREFIX = "aqulify_hpfr_v1:";
 const INDEX_KEY = "aqulify_hpfr_v1_index";
 /** Legfeljebb ennyi görbe marad meg (a legrégebben használt törlődik); egy görbe kb. 10–20 KB. */
-export const HP_CURVE_CACHE_MAX = 60;
+export const HP_CURVE_CACHE_MAX = 120;
 
 export type CurveOrigin = "download" | "cache";
 
@@ -38,7 +38,7 @@ export function measurementCacheKey(item: IndexItemLike): string {
   return `m:${item.path}`;
 }
 
-export function targetCacheKey(name: AutoEqTargetName): string {
+export function targetCacheKey(name: string): string {
   return `t:${name}`;
 }
 

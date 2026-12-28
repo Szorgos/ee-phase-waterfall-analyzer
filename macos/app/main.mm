@@ -352,6 +352,8 @@ struct Core {
         filePlayer.setInputModifiedSink(
             [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
             &playerDsp);
+        // Új szám: a Kompresszor a felvétel átlagát elölről méri
+        filePlayer.setTrackStartSink([](void* ctx) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->newTrack(); }, &playerDsp);
         return true;
     }();
     library::MusicLibrary musicLibrary;
@@ -509,8 +511,11 @@ struct Core {
         // Jelút és késleltetés: az IO-puffer, a DSP saját késleltetése, terhelés, bitpontosság
         ParamData p;
         { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
-        bool crossover = false;
-        { std::lock_guard<std::mutex> lk(multiMutex); crossover = multiState.enabled && multiState.mode == multiout::Mode::Crossover; }
+        bool multiAlters = false;
+        {
+            std::lock_guard<std::mutex> lk(multiMutex);
+            multiAlters = multiout::altersSignal(multiState, [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
+        }
         const double sr = std::max<uint32_t>(1, engine.sampleRate());
         const uint32_t q = engine.bufferFrames();
         const size_t eqLat = p.has(kFlagEq) ? engine.chain.eqLatencySamples() : 0;
@@ -528,7 +533,7 @@ struct Core {
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
                       100.0 * engine.takeDspPeak(), engine.overruns(),
                       // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
-                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !crossover ? "true" : "false",
+                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !multiAlters ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();
@@ -970,6 +975,8 @@ struct Core {
     cb.bassHarmonics = [c]() {
         return c->playerOwnChain() ? c->playerDsp.bassHarmonicsDb() : c->engine.chain.bassHarmonicsDb();
     };
+    cb.compressorLive = [c]() { return c->playerOwnChain() ? c->playerDsp.compressorLive() : c->engine.chain.compressorLive(); };
+    cb.harmonicsInput = [c]() { return c->playerOwnChain() ? c->playerDsp.harmonicsInput() : c->engine.chain.harmonicsInput(); };
     cb.setOutputSink = [c](const std::string& target) { c->setOutput(target); };
     // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a rendszer kimenetének váltása,
     // az eszköz eltűnése is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.

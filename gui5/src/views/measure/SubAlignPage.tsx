@@ -16,6 +16,7 @@ import {
 import type { ChartWheelZoom } from "@/components/chart/MeasureChart";
 import { roomMeasureErrorText } from "@/components/dialogs/RoomCorrectionDialog";
 import {
+  SUB_ALIGN_DEFAULT_MAX_HZ,
   SUB_ALIGN_MAX_MAX_HZ,
   SUB_ALIGN_MIN_MAX_HZ,
   SUB_ALIGN_SLOPES,
@@ -25,11 +26,12 @@ import {
   proposalTitleKey,
   subAlignErrorKey,
 } from "@/dsp/subAlign";
+import { sliderReset } from "@/components/sliderReset";
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSubAlignStore, type HighPassedMainsAnswer, type SubAlignErrorInfo, type SubAlignStep } from "@/store/subAlignStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore } from "@/store/toolsStore";
+import { DEFAULT_ROOM_LEVEL_DB, useToolsStore } from "@/store/toolsStore";
 import { isRemoteInput } from "@/utils/remoteMic";
 import { sendEngineMessage } from "@/ws/session";
 import { useMeasureStore } from "@/views/measure/measureStore";
@@ -379,6 +381,7 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                       value={sa.maxHz}
                       aria-label={t("subalign.maxHz.title")}
                       onChange={(e) => sa.setMaxHz(Number(e.target.value))}
+                      {...sliderReset(t, `${SUB_ALIGN_DEFAULT_MAX_HZ} Hz`, () => sa.setMaxHz(SUB_ALIGN_DEFAULT_MAX_HZ))}
                       data-testid="subalign-s1-maxhz"
                     />
                     <span className="aq-sub-num-box" data-testid="subalign-s1-maxhz-val">
@@ -465,6 +468,7 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                     disabled={room.levelCheckRunning}
                     aria-label={t("subalign.s1.levelTitle")}
                     onChange={(e) => setRoomLevelDb(Number(e.target.value))}
+                    {...sliderReset(t, `${DEFAULT_ROOM_LEVEL_DB} dBFS`, () => setRoomLevelDb(DEFAULT_ROOM_LEVEL_DB))}
                     data-testid="subalign-level-range"
                   />
                   <span className="aq-sub-num-box" data-testid="subalign-level-val">
@@ -754,6 +758,7 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                   disabled={!connected}
                   aria-label={t("subalign.maxHz.title")}
                   onChange={(e) => sa.setMaxHz(Number(e.target.value))}
+                  {...sliderReset(t, `${SUB_ALIGN_DEFAULT_MAX_HZ} Hz`, () => sa.setMaxHz(SUB_ALIGN_DEFAULT_MAX_HZ))}
                   data-testid="subalign-s4-maxhz"
                 />
                 <span className="aq-sub-num-box" data-testid="subalign-s4-maxhz-val">

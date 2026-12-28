@@ -346,8 +346,8 @@ describe("Sor", () => {
   it("üres sor: szóval jelez, a mentés és az ürítés le van tiltva, szalag nincs", () => {
     render("queue", { queueItems: [], queueCount: 0, queueIndex: -1 });
     expect(q("queue-full-pane")!.textContent).toContain("A sor üres. Indíts el egy albumot, mappát vagy listát.");
-    expect((q("btn-queue-save-list") as HTMLButtonElement).disabled).toBe(true);
-    expect((q("btn-queue-full-clear") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-queue-save-list")!.getAttribute("aria-disabled")).toBe("true");
+    expect(q("btn-queue-full-clear")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("queue-strip")).toBeNull();
   });
 });
@@ -416,6 +416,14 @@ describe("Rádió", () => {
     expect(nezet.querySelector(".aq-zt-labjegyzet")!.textContent).toContain("A rádió a beépített lejátszón szól");
   });
 
+  it("FLAC-adás: a csempén csak a kodek áll, a szerver félrevezető bitrátája nem", () => {
+    render("radio", { radioItems: ALLOMASOK, radioStatus: { state: "playing", station: "r2", codec: "flac", bitrate: 128 } });
+    const szoveg = q("radio-row-r2")!.textContent!;
+    expect(szoveg.toLowerCase()).toContain("flac");
+    expect(szoveg).not.toContain("kbps");
+    expect(szoveg).not.toContain("128");
+  });
+
   it("hiba: a csempén szóval áll, mi történt", () => {
     render("radio", { radioItems: ALLOMASOK, radioStatus: { state: "error", station: "r1", error: "dns" } });
     const jelzo = q("radio-row-r1")!.querySelector(".aq-zt-jelzo")!;
@@ -471,6 +479,20 @@ describe("Rádió", () => {
     expect(kartya().contains(q("btn-radio-catalog-toggle"))).toBe(true);
     click(q("btn-radio-catalog-toggle"));
     expect(utolso("radio_catalog")).toMatchObject({ on: false });
+  });
+
+  it("a keresési találatok listájában is csak a veszteséges adásnál áll bitráta", () => {
+    render("radio", {
+      radioItems: ALLOMASOK,
+      radioCatalog: true,
+      radioSearchedQ: "jazz",
+      radioSearchResults: [
+        { name: "Jazz a Parton", url: "https://jazzaparton.example/elo", codec: "MP3", bitrate: 128, country: "HU" },
+        { name: "Jávorfa FM", url: "https://javorfa.example/elo", codec: "FLAC", bitrate: 1411, country: "HU" },
+      ],
+    });
+    const adatok = [...q("radio-catalog-search")!.querySelectorAll(".aq-zt-talalat small")].map((x) => x.textContent);
+    expect(adatok).toEqual(["MP3 · 128 kbps · HU", "FLAC · HU"]);
   });
 
   describe("gépelés közbeni állomáskeresés", () => {

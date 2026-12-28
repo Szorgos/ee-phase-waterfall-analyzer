@@ -1,36 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Crosshair, Download, GitCompareArrows, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
-import { readProfileTarget } from "@/dsp/profileTarget";
-import { useDspStore } from "@/store/dspStore";
-import {
-  BUILTIN_HP_TARGETS,
-  BUILTIN_ROOM_TARGETS,
-  getBuiltinTarget,
-  isBuiltinRoomTarget,
-} from "@/dsp/builtinTargets";
-import { classifyIndexItem } from "@/dsp/rigMap";
+import { setActiveProfileMeasurement } from "@/store/dspStore";
+import { getBuiltinTarget, isBuiltinRoomTarget } from "@/dsp/builtinTargets";
+import { autoEqTargetKind, rawMeasurementAvailable } from "@/dsp/rigMap";
 import type { TargetNormOption, TolerancePreset } from "@/dsp/targetBand";
 import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
 import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
-import {
-  RESEARCH_HP_TARGETS,
-  RESEARCH_IEM_TARGETS,
-  useTargetOverlayStore,
-} from "@/store/targetOverlayStore";
+import { DEFAULT_TARGET_TILT, useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { useTargetOptions } from "@/views/sound/targetOptions";
 import { openCompareView } from "@/views/tools/compare/CompareView";
-
-interface SelectOption {
-  value: string;
-  label: string;
-  kind: TargetKind;
-  group: "room" | "hpBuiltin" | "hpResearch" | "iemBuiltin" | "iemResearch" | "library";
-}
 
 /**
  * J4 / J4b – „Cél” gomb és felugró panel az EQ-vászon fejlécében.
@@ -59,6 +44,7 @@ export function EqTargetPopover() {
   const norm = useTargetOverlayStore((s) => s.norm);
   const tiltDbPerOct = useTargetOverlayStore((s) => s.tiltDbPerOct);
   const ownHeadphone = useTargetOverlayStore((s) => s.ownHeadphone);
+  const lastHeadphone = useTargetOverlayStore((s) => s.lastHeadphone);
   const ownHpCurve = useTargetOverlayStore((s) => s.ownHpCurve);
   const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
   const ownHpError = useTargetOverlayStore((s) => s.ownHpError);
@@ -85,73 +71,7 @@ export function EqTargetPopover() {
     }
   }, [open, libLoaded]);
 
-  // Alapértelmezett használati fajta (G3d): a profilé. Ha a profilnak van célja, annak a fajtája; fejhallgató-
-  // adatbázisból készült profilnál fejhallgatós (vagy fülhallgatós). Csak ezek után dönt a szobamérés megléte:
-  // korábban egy memóriában maradt szobamérés a fejhallgató-profilnál is a szobai célokat hozta előre.
-  const profileKind = useDspStore((s) => {
-    const entry = s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined;
-    return readProfileTarget(entry)?.kind ?? (entry?.kind === "autoeq" ? "hp" : null);
-  });
-  const preferredKind: TargetKind = useMemo(() => {
-    if (profileKind && profileKind !== "hp") return profileKind;
-    if (!profileKind && roomResult) return "room";
-    if (ownHeadphone) {
-      const form = classifyIndexItem(ownHeadphone).form;
-      if (form === "in-ear" || form === "earbud") return "iem";
-    }
-    return "headphone";
-  }, [profileKind, roomResult, ownHeadphone]);
-
-  // Összes választható cél felépítése
-  const allOptions = useMemo<SelectOption[]>(() => {
-    const list: SelectOption[] = [];
-    for (const r of BUILTIN_ROOM_TARGETS) {
-      list.push({
-        value: `builtin:${r.id}`,
-        label: t(r.labelKey),
-        kind: "room",
-        group: "room",
-      });
-    }
-    for (const h of BUILTIN_HP_TARGETS) {
-      list.push({
-        value: `builtin:${h.id}`,
-        label: t(h.labelKey),
-        kind: h.kind,
-        group: h.kind === "iem" ? "iemBuiltin" : "hpBuiltin",
-      });
-    }
-    for (const name of RESEARCH_HP_TARGETS) {
-      list.push({
-        value: `autoeq:${name}`,
-        label: `${name} (${t("eqTarget.sourceAutoEq")})`,
-        kind: "headphone",
-        group: "hpResearch",
-      });
-    }
-    for (const name of RESEARCH_IEM_TARGETS) {
-      list.push({
-        value: `autoeq:${name}`,
-        label: `${name} (${t("eqTarget.sourceAutoEq")})`,
-        kind: "iem",
-        group: "iemResearch",
-      });
-    }
-    for (const doc of libItems) {
-      list.push({
-        value: `lib:${doc.id}`,
-        label: doc.meta.name,
-        kind: targetKindFromMeta(doc.meta),
-        group: "library",
-      });
-    }
-    return list;
-  }, [lang, libItems]);
-
-  const visibleKinds = useMemo<Set<TargetKind>>(() => {
-    if (showAllKinds) return new Set<TargetKind>(["room", "headphone", "iem"]);
-    return new Set<TargetKind>([preferredKind]);
-  }, [showAllKinds, preferredKind]);
+  const { preferredKind, renderOptions } = useTargetOptions();
 
   const filledCount = slots.filter(Boolean).length;
   const activeId = slots[activeSlot] ?? slots.find(Boolean) ?? null;
@@ -183,13 +103,23 @@ export function EqTargetPopover() {
       if (doc) return targetKindFromMeta(doc.meta);
     }
     if (activeId?.startsWith("autoeq:")) {
-      return activeId.toLowerCase().includes("in-ear") ? "iem" : "headphone";
+      return autoEqTargetKind(activeId.slice("autoeq:".length));
     }
     return preferredKind;
   }, [activeBuiltin, activeId, libItems, preferredKind]);
 
   const normBandLabel =
     activeKind === "room" ? t("eqTarget.normBandRoom") : t("eqTarget.normBandHp");
+
+  // Mérés nélküli profilhoz a legutóbb betöltött fejhallgató mérése vehető fel; a hozzárendelés a profilba kerül
+  const candidate = ownHeadphone ?? lastHeadphone;
+  const offered = candidate && rawMeasurementAvailable(candidate) ? candidate : null;
+  const loadOffered = async () => {
+    if (!ownHeadphone && offered && !setActiveProfileMeasurement(offered)) {
+      useTargetOverlayStore.getState().setOwnHeadphone(offered);
+    }
+    await loadOwnHeadphoneMeasurement();
+  };
 
   const handleUseForRoom = () => {
     if (!activeBuiltinRoom || !roomResult) return;
@@ -202,33 +132,6 @@ export function EqTargetPopover() {
     if (ok) {
       showToast(t("eqTarget.roomApplied", { name: t(activeBuiltinRoom.labelKey) }), "ok");
     }
-  };
-
-  const renderGroupedOptions = (slotValue: string | null) => {
-    const groups: Array<{ key: SelectOption["group"]; label: string; items: SelectOption[] }> = [
-      { key: "room", label: t("eqTarget.grpRoom"), items: [] },
-      { key: "hpBuiltin", label: t("eqTarget.grpHpBuiltin"), items: [] },
-      { key: "hpResearch", label: t("eqTarget.grpHpResearch"), items: [] },
-      { key: "iemBuiltin", label: t("eqTarget.grpIemBuiltin"), items: [] },
-      { key: "iemResearch", label: t("eqTarget.grpIemResearch"), items: [] },
-      { key: "library", label: t("eqTarget.grpLibrary"), items: [] },
-    ];
-    const byKey = new Map(groups.map((g) => [g.key, g]));
-    for (const opt of allOptions) {
-      if (!visibleKinds.has(opt.kind) && opt.value !== slotValue) continue;
-      byKey.get(opt.group)?.items.push(opt);
-    }
-    return groups
-      .filter((g) => g.items.length > 0)
-      .map((g) => (
-        <optgroup key={g.key} label={g.label}>
-          {g.items.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </optgroup>
-      ));
   };
 
   return (
@@ -299,7 +202,7 @@ export function EqTargetPopover() {
                       data-testid={`select-eq-target-${idx}`}
                     >
                       <option value="">{t("eqTarget.none")}</option>
-                      {renderGroupedOptions(slots[idx])}
+                      {renderOptions(slots[idx])}
                     </select>
                   </div>
                 );
@@ -362,7 +265,7 @@ export function EqTargetPopover() {
                     <button
                       type="button"
                       className="aq-btn aq-btn-ghost aq-eq-icon-btn h-[20px] min-h-[20px]"
-                      onClick={() => setTiltDbPerOct(0)}
+                      onClick={() => setTiltDbPerOct(DEFAULT_TARGET_TILT)}
                       aria-label={t("eqTarget.tiltReset")}
                       title={t("eqTarget.tiltReset")}
                       data-testid="btn-eq-target-tilt-reset"
@@ -381,22 +284,22 @@ export function EqTargetPopover() {
                 value={tiltDbPerOct}
                 onChange={(e) => setTiltDbPerOct(Number(e.target.value))}
                 className="aq-range w-full"
-                title={t("eqTarget.tiltHint")}
+                {...sliderReset(t, `${DEFAULT_TARGET_TILT} dB/oct`, () => setTiltDbPerOct(DEFAULT_TARGET_TILT), t("eqTarget.tiltHint"))}
                 data-testid="input-eq-target-tilt"
               />
             </div>
 
             {/* Saját fejhallgató mérésének állapota (7. elem: letöltés csak kattintásra) */}
-            {!roomResult && ownHeadphone && !ownHpCurve && (
+            {activeKind !== "room" && offered && !ownHpCurve && (
               <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border">
-                <span className="text-[11px] text-ink-muted truncate" title={ownHeadphone.name}>
-                  {t("eqTarget.ownHpCachedMissing", { name: ownHeadphone.name })}
+                <span className="text-[11px] text-ink-muted truncate" title={offered.name}>
+                  {t("eqTarget.ownHpCachedMissing", { name: offered.name })}
                 </span>
                 <button
                   type="button"
                   className="aq-btn aq-eq-ctl-sm shrink-0"
                   disabled={ownHpLoading}
-                  onClick={() => void loadOwnHeadphoneMeasurement()}
+                  onClick={() => void loadOffered()}
                   data-testid="btn-eq-target-load-hp"
                 >
                   <Download size={12} aria-hidden="true" />

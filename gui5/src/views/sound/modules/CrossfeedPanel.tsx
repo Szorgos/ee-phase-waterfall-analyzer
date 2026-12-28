@@ -1,7 +1,7 @@
 import { ModulePanelHeader, ParamSlider } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_CROSSFEED, useDspStore } from "@/store/dspStore";
 
 const CF_PRESETS = [
   { id: 0, key: "cf.bauer", fcut: 700, feed: 4.5 },
@@ -60,6 +60,7 @@ export function CrossfeedPanel() {
         <ParamSlider
           label={t("ctl.cfFcut")}
           value={crossfeed.fcut}
+          def={DEFAULT_CROSSFEED.fcut}
           min={300}
           max={2000}
           step={1}
@@ -71,6 +72,7 @@ export function CrossfeedPanel() {
         <ParamSlider
           label={t("ctl.cfFeed")}
           value={crossfeed.feed}
+          def={DEFAULT_CROSSFEED.feed}
           min={1}
           max={15}
           step={0.1}

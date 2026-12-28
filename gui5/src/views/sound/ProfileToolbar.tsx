@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import {
   Activity,
+  AudioWaveform,
+  Check,
   Download,
   Gauge,
   Headphones,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useProfileChoice } from "@/components/useProfileChoice";
 import { buildApoExport, triggerTextDownload } from "@/dsp/presets";
@@ -37,6 +40,7 @@ import {
   useChainBlockedKey,
 } from "@/views/sound/ProfileChainUi";
 import { ProfilePicker } from "@/views/sound/ProfilePicker";
+import { useModuleView } from "@/views/sound/useModuleView";
 import { useToolsStore } from "@/store/toolsStore";
 import { assignedDeviceProfile, effectiveOutputSink } from "@/utils/sinkUtils";
 
@@ -72,6 +76,10 @@ export function ProfileToolbar() {
 
   const stageMode = useDspStore((s) => s.stageMode);
   const setStageMode = useDspStore((s) => s.setStageMode);
+  const spectrogramTab = useDspStore((s) => s.spectrogramTab);
+  const setSpectrogramTab = useDspStore((s) => s.setSpectrogramTab);
+  // A modul saját nézetében (A terv) a hely a képé; a „‹ DSP-lánc” gomb visszahozza a profil- és a nézetsort
+  const moduleView = useModuleView() === "docked" && stageMode === "curve";
 
   const currentSink = useDspStore((s) => s.currentSink);
   const outputSinks = useDspStore((s) => s.outputSinks);
@@ -125,7 +133,10 @@ export function ProfileToolbar() {
   const assignedProfile = deviceSink ? assignedDeviceProfile(autoProfile.devices, deviceSink) : "";
   const assignedHere = Boolean(activePreset) && assignedProfile === activePreset;
   // A motor a fő láncra tölt be: zóna szerkesztése közben nem rendelhető hozzá
-  const canAssign = !offline && Boolean(deviceSink) && Boolean(activePreset) && editZone === 0;
+  const needsProfile = offline ? t("mcal.err.not_sent") : activePreset ? null : t("why.profile");
+  const cannotAssign =
+    needsProfile ??
+    (!deviceSink ? t("preset.deviceAssignNoSink") : editZone !== 0 ? t("why.zone", { out: t("mo.out", { n: 1 }) }) : null);
 
   const handleAssignDevice = () => {
     setMenuOpen(false);
@@ -152,7 +163,7 @@ export function ProfileToolbar() {
 
   return (
     <div className="flex flex-col gap-2 w-full aq-sound-toolbar">
-      <div className="flex items-center gap-2 flex-wrap w-full">
+      <div className={`flex items-center gap-2 flex-wrap w-full${moduleView ? " hidden" : ""}`}>
         {/* Profilválasztó lenyíló lista kis EQ-görbékkel (F-026) */}
         <ProfilePicker profile={profile} />
 
@@ -197,11 +208,9 @@ export function ProfileToolbar() {
                   <Save size={13} aria-hidden="true" />
                   <span>{t("preset.saveAs")}</span>
                 </button>
-                <button
-                  type="button"
+                <ReasonButton
                   className="aq-btn aq-btn-ghost justify-start w-full"
-                  disabled={offline || !activePreset}
-                  aria-disabled={offline || !activePreset || undefined}
+                  reason={needsProfile}
                   onClick={() => {
                     setMenuOpen(false);
                     setRenameDialogOpen(true);
@@ -209,16 +218,12 @@ export function ProfileToolbar() {
                 >
                   <Pencil size={13} aria-hidden="true" />
                   <span>{t("preset.rename")}</span>
-                </button>
+                </ReasonButton>
                 {/* A9: a szóló hanglánc az aktív profilhoz, illetve le róla. Levenni régebbi motornál is lehet */}
-                <button
-                  type="button"
+                <ReasonButton
                   className="aq-btn aq-btn-ghost justify-start w-full"
-                  disabled={offline || !activePreset || (!hasChain && chainBlocked !== null)}
-                  aria-disabled={offline || !activePreset || (!hasChain && chainBlocked !== null) || undefined}
-                  title={
-                    hasChain ? t("chainp.removeTitle") : chainBlocked ? t(chainBlocked) : t("chainp.addTitle")
-                  }
+                  reason={needsProfile ?? (!hasChain && chainBlocked !== null ? t(chainBlocked) : null)}
+                  title={t(hasChain ? "chainp.removeTitle" : "chainp.addTitle")}
                   onClick={() => {
                     setMenuOpen(false);
                     if (hasChain) removeChainFromActive();
@@ -228,33 +233,12 @@ export function ProfileToolbar() {
                 >
                   <Layers size={13} aria-hidden="true" />
                   <span>{t(hasChain ? "chainp.remove" : "chainp.add")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="aq-btn aq-btn-ghost justify-start w-full aq-btn-danger-led"
-                  disabled={offline || !activePreset}
-                  aria-disabled={offline || !activePreset || undefined}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setDeleteDialogOpen(true);
-                  }}
-                >
-                  <Trash2 size={13} aria-hidden="true" />
-                  <span>{t("preset.delete")}</span>
-                </button>
+                </ReasonButton>
                 {/* „Ehhez az eszközhöz” (BT-EQ A2): az aktív profil a ténylegesen szóló kimenethez; a motor tölti be */}
-                <button
-                  type="button"
+                <ReasonButton
                   className="aq-btn aq-btn-ghost justify-start w-full"
-                  disabled={!canAssign}
-                  aria-disabled={!canAssign || undefined}
-                  title={
-                    !deviceSink
-                      ? t("preset.deviceAssignNoSink")
-                      : activePreset
-                        ? t("preset.deviceAssignTitle", { name: activePreset })
-                        : undefined
-                  }
+                  reason={cannotAssign}
+                  title={activePreset ? t("preset.deviceAssignTitle", { name: activePreset }) : undefined}
                   onClick={handleAssignDevice}
                   data-testid="btn-preset-device"
                 >
@@ -266,15 +250,13 @@ export function ProfileToolbar() {
                         ? t("preset.deviceUnassign", { device: deviceLabel })
                         : t("preset.deviceAssign", { device: deviceLabel })}
                   </span>
-                </button>
+                </ReasonButton>
                 {/* G3d: a gyorsváltó két szerepének beállítása (az aktív profilra) */}
                 {quick.map((q) => (
-                  <button
+                  <ReasonButton
                     key={q.role}
-                    type="button"
                     className="aq-btn aq-btn-ghost justify-start w-full"
-                    disabled={!activePreset}
-                    aria-disabled={!activePreset || undefined}
+                    reason={activePreset ? null : t("why.profile")}
                     onClick={() => toggleQuick(q.role, q.label)}
                     data-testid={`btn-quick-set-${q.role}`}
                   >
@@ -288,7 +270,7 @@ export function ProfileToolbar() {
                         ? t("quick.unset", { role: q.label })
                         : t("quick.set", { role: q.label })}
                     </span>
-                  </button>
+                  </ReasonButton>
                 ))}
                 <div className="my-1 border-t border-border" />
                 <button
@@ -311,6 +293,33 @@ export function ProfileToolbar() {
                   <Sliders size={13} aria-hidden="true" />
                   <span>{t("room.wizardBtn")}</span>
                 </button>
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost justify-start w-full"
+                  aria-pressed={spectrogramTab}
+                  title={t("sgram.menuTitle")}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setSpectrogramTab(!spectrogramTab);
+                  }}
+                  data-testid="btn-spectrogram-tab"
+                >
+                  {spectrogramTab ? <Check size={13} aria-hidden="true" /> : <AudioWaveform size={13} aria-hidden="true" />}
+                  <span>{t("sgram.menu")}</span>
+                </button>
+                {/* A törlés legalul, külön vonal alatt: a mindennapos pontok mellett könnyű volt véletlenül eltalálni */}
+                <div className="my-1 border-t border-border" />
+                <ReasonButton
+                  className="aq-btn aq-btn-ghost justify-start w-full aq-btn-danger-led"
+                  reason={needsProfile}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setDeleteDialogOpen(true);
+                  }}
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  <span>{t("preset.delete")}</span>
+                </ReasonButton>
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>
@@ -408,6 +417,22 @@ export function ProfileToolbar() {
                 </>
               ),
             },
+            // Alapból rejtett; a súgóból megnyitva is látszik a füle, amíg a nézet nyitva van
+            ...(spectrogramTab || stageMode === "spectrogram"
+              ? [
+                  {
+                    value: "spectrogram" as const,
+                    testId: "btn-stage-spectrogram",
+                    title: t("meas.view.spectrogram"),
+                    label: (
+                      <>
+                        <AudioWaveform size={13} aria-hidden="true" />
+                        <span>{t("meas.view.spectrogram")}</span>
+                      </>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
 

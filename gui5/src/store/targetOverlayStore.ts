@@ -5,7 +5,10 @@
  *   a görbét a `hpCurveCache` adja; ha nincs a gyorsítótárban, csak felhasználói kattintásra tölt le.
  */
 import { create } from "zustand";
-import { MAX_TARGET_BANDS } from "@/dsp/eqTargetOverlay";
+import { MAX_TARGET_BANDS, type OverlayVisibility } from "@/dsp/eqTargetOverlay";
+import type { AutoEqCurveSet } from "@/dsp/autoEqCurves";
+import { targetKindOfId } from "@/dsp/profileTarget";
+import type { TargetCurveDoc } from "@/dsp/targetLibrary";
 import type { FrCurve } from "@/dsp/headphoneTarget";
 import {
   classifyLoadError,
@@ -17,10 +20,14 @@ import {
 } from "@/dsp/hpCurveCache";
 import {
   AUTOEQ_TARGET_NAMES,
+  isFileTargetName,
   type AutoEqTargetName,
   type IndexItemLike,
 } from "@/dsp/rigMap";
 import type { TargetNormOption, TolerancePreset } from "@/dsp/targetBand";
+
+/** A célgörbe hozzáadott dőlésének alapértéke (dB/oktáv). */
+export const DEFAULT_TARGET_TILT = 0;
 
 export const EQ_TARGETS_STORAGE_KEY = "aqulify_eq_targets";
 export const OWN_HEADPHONE_STORAGE_KEY = "aqulify_hp_own";
@@ -54,6 +61,10 @@ interface PersistedEqTargets {
   tolerance: TolerancePreset;
   norm: TargetNormOption;
   tiltDbPerOct: number;
+  /** A grafikon fölötti kapcsolók. */
+  visibility: OverlayVisibility;
+  /** Fejhallgató-mérés mellett az EQ görbéje és a sávpöttyök is látszanak-e (alapból csak az eredmény). */
+  showEqWithMeasurement: boolean;
 }
 
 const VALID_TOLERANCES: readonly TolerancePreset[] = ["tight", "normal", "wide"];
@@ -92,7 +103,9 @@ function readPersistedTargets(): Omit<PersistedEqTargets, "v"> {
     showAllKinds: false,
     tolerance: "normal",
     norm: "band",
-    tiltDbPerOct: 0,
+    tiltDbPerOct: DEFAULT_TARGET_TILT,
+    visibility: { measured: true, target: true, expected: true },
+    showEqWithMeasurement: false,
   };
   const st = getStorage();
   if (!st) return defaults;
@@ -123,6 +136,12 @@ function readPersistedTargets(): Omit<PersistedEqTargets, "v"> {
       tolerance,
       norm,
       tiltDbPerOct,
+      visibility: {
+        measured: obj.visibility?.measured !== false,
+        target: obj.visibility?.target !== false,
+        expected: obj.visibility?.expected !== false,
+      },
+      showEqWithMeasurement: obj.showEqWithMeasurement === true,
     };
   } catch {
     return defaults;
@@ -179,8 +198,8 @@ function readCachedRemoteTargets(slots: readonly (string | null)[]): Record<stri
   const out: Record<string, FrCurve> = {};
   for (const id of slots) {
     if (!id || !id.startsWith("autoeq:")) continue;
-    const name = id.slice("autoeq:".length) as AutoEqTargetName;
-    if (!AUTOEQ_TARGET_NAMES.includes(name)) continue;
+    const name = id.slice("autoeq:".length);
+    if (!AUTOEQ_TARGET_NAMES.includes(name as AutoEqTargetName) && !isFileTargetName(name)) continue;
     const cached = readCachedCurve(targetCacheKey(name));
     if (cached) out[name] = cached.curve;
   }
@@ -205,8 +224,12 @@ export interface TargetOverlayState {
   tolerance: TolerancePreset;
   norm: TargetNormOption;
   tiltDbPerOct: number;
-  /** A legutóbb betöltött saját fejhallgató metaadata (`aqulify_hp_own`). */
+  visibility: OverlayVisibility;
+  showEqWithMeasurement: boolean;
+  /** A grafikon mérésének fejhallgatója: az aktív profilé; aktív profil nélkül a legutóbb betöltött. */
   ownHeadphone: IndexItemLike | null;
+  /** A legutóbb betöltött fejhallgató (`aqulify_hp_own`): mérés nélküli profilhoz a „Cél” menüben felvehető. */
+  lastHeadphone: IndexItemLike | null;
   /** A saját fejhallgató mért görbéje (a gyorsítótárból vagy kattintásos letöltésből). */
   ownHpCurve: FrCurve | null;
   ownHpLoading: boolean;
@@ -230,7 +253,16 @@ export interface TargetOverlayState {
    * kutatási cél görbéje csak akkor jelenik meg, ha már a gyorsítótárban van (letöltés csak kattintásra).
    */
   applyProfileSlots: (slots: TargetSlots) => void;
+  setVisibility: (patch: Partial<OverlayVisibility>) => void;
+  setShowEqWithMeasurement: (v: boolean) => void;
   setOwnHeadphone: (item: IndexItemLike | null, curve?: FrCurve | null) => void;
+  /** A legutóbb betöltött fejhallgató megjegyzése úgy, hogy a grafikon az aktív profil mérését mutatja tovább. */
+  rememberHeadphone: (item: IndexItemLike) => void;
+  /** Az aktív profil mérése kerül a grafikonra (null: a profilnak nincs). Letöltést nem indít. */
+  applyProfileMeasurement: (item: IndexItemLike | null) => void;
+  /** Kattintásra indult letöltés kezdete és vége; csak akkor hat, ha még ez a mérés van a grafikonon. */
+  curvesLoading: (item: IndexItemLike) => void;
+  acceptCurves: (item: IndexItemLike, curves: AutoEqCurveSet) => void;
   refreshOwnHpFromCache: () => void;
   /** Csak felhasználói kattintásra hívandó: letölti a saját fejhallgató mérését, ha nincs a gyorsítótárban. */
   loadOwnHeadphoneMeasurement: () => Promise<boolean>;
@@ -247,6 +279,7 @@ function buildInitialState() {
   return {
     ...persisted,
     ownHeadphone,
+    lastHeadphone: ownHeadphone,
     ownHpCurve: ownCached ? ownCached.curve : null,
     ownHpLoading: false,
     ownHpError: null as string | null,
@@ -266,6 +299,8 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
       tolerance: s.tolerance,
       norm: s.norm,
       tiltDbPerOct: s.tiltDbPerOct,
+      visibility: s.visibility,
+      showEqWithMeasurement: s.showEqWithMeasurement,
     });
   };
 
@@ -373,8 +408,63 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
       notifyVisualChange();
     },
 
+    setVisibility: (patch) => {
+      set({ visibility: { ...get().visibility, ...patch } });
+      persist();
+      notifyVisualChange();
+    },
+
+    setShowEqWithMeasurement: (v) => {
+      set({ showEqWithMeasurement: v });
+      persist();
+      notifyVisualChange();
+    },
+
+    rememberHeadphone: (item) => {
+      writeOwnHeadphone(item);
+      set({ lastHeadphone: item });
+    },
+
+    applyProfileMeasurement: (item) => {
+      const prev = get();
+      const same = item !== null && prev.ownHeadphone?.path === item.path;
+      if (same || (!item && !prev.ownHeadphone)) return;
+      if (item) writeOwnHeadphone(item);
+      set({
+        ownHeadphone: item,
+        lastHeadphone: item ?? prev.lastHeadphone,
+        ownHpCurve: item ? (readCachedCurve(measurementCacheKey(item))?.curve ?? null) : null,
+        ownHpLoading: false,
+        ownHpError: null,
+      });
+      notifyVisualChange();
+    },
+
+    curvesLoading: (item) => {
+      if (get().ownHeadphone?.path === item.path) set({ ownHpLoading: true, ownHpError: null });
+    },
+
+    acceptCurves: (item, curves) => {
+      const { targetName, targetCurve } = curves;
+      if (targetName && targetCurve) {
+        set((s) => ({
+          remoteCurves: { ...s.remoteCurves, [targetName]: targetCurve },
+          remoteErrors: { ...s.remoteErrors, [targetName]: null },
+        }));
+      }
+      if (get().ownHeadphone?.path === item.path) {
+        set((s) => ({
+          ownHpCurve: curves.measurement ?? s.ownHpCurve,
+          ownHpLoading: false,
+          ownHpError: curves.measurementError?.kind ?? null,
+        }));
+      }
+      notifyVisualChange();
+    },
+
     setOwnHeadphone: (item, curve) => {
       writeOwnHeadphone(item);
+      set({ lastHeadphone: item });
       if (!item) {
         set({ ownHeadphone: null, ownHpCurve: null, ownHpLoading: false, ownHpError: null });
         notifyVisualChange();
@@ -460,7 +550,10 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
         showAllKinds: false,
         tolerance: "normal",
         norm: "band",
-        tiltDbPerOct: 0,
+        tiltDbPerOct: DEFAULT_TARGET_TILT,
+        visibility: { measured: true, target: true, expected: true },
+        showEqWithMeasurement: false,
+        lastHeadphone: null,
         ownHeadphone: null,
         ownHpCurve: null,
         ownHpLoading: false,
@@ -472,3 +565,16 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
     },
   };
 });
+
+/**
+ * Fejhallgató-mérés van-e a grafikonon: van letöltött görbe, és az aktív cél nem szobai. Ilyenkor alapból a mért, a cél és
+ * a várható görbe látszik, az EQ saját görbéje a kapcsolójával kérhető.
+ */
+export function headphoneMeasurementShown(
+  s: Pick<TargetOverlayState, "ownHpCurve" | "slots" | "activeSlot">,
+  libItems: readonly TargetCurveDoc[]
+): boolean {
+  if (!s.ownHpCurve) return false;
+  const id = s.slots[s.activeSlot] ?? s.slots.find(Boolean) ?? null;
+  return !id || targetKindOfId(id, libItems) !== "room";
+}

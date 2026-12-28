@@ -6,7 +6,7 @@ import {
 } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_LOUDNESS, useDspStore } from "@/store/dspStore";
 import { QualityNote } from "../SoundQualityCard";
 import { LOUD_MODE_KEYS } from "./moduleModeLabels";
 
@@ -56,6 +56,7 @@ export function LoudnessPanel() {
         <ParamSlider
           label={t("ctl.loudVolume")}
           value={loud.volume}
+          def={DEFAULT_LOUDNESS.volume}
           min={-83}
           max={7}
           step={0.1}
@@ -107,6 +108,7 @@ export function LoudnessPanel() {
           <ParamSlider
             label={t("ctl.loudHclipRange")}
             value={loud.hclipRange}
+            def={DEFAULT_LOUDNESS.hclipRange}
             min={0}
             max={24}
             step={0.1}
@@ -118,6 +120,7 @@ export function LoudnessPanel() {
         <ParamSlider
           label={t("ctl.inGain")}
           value={loud.inputGain}
+          def={DEFAULT_LOUDNESS.inputGain}
           min={-36}
           max={36}
           step={0.1}
@@ -129,6 +132,7 @@ export function LoudnessPanel() {
         <ParamSlider
           label={t("ctl.outGain")}
           value={loud.outputGain}
+          def={DEFAULT_LOUDNESS.outputGain}
           min={-36}
           max={36}
           step={0.1}

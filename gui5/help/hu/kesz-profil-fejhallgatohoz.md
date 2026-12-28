@@ -29,6 +29,7 @@ Fejhallgatóhoz és fülhallgatóhoz. Hangfalhoz nem való, ott a szoba is szám
 4. Egy típushoz több találat is lehet, mert többen is megmérték. A sor alatt látod, ki mérte. Ha nem tudod, melyik kell,
    kezdd az elsővel.
 5. Nyomd meg mellette a [Betöltés](ui:imp.load) gombot. A profil azonnal szól, és a listádba is bekerül.
+   A mérés és a célgörbe is letöltődik hozzá, ha van; a Hangzás lap grafikonján látod őket.
 6. Zárd be az ablakot, és nyisd meg a [Hangzás](ui:view.sound) lapot. Zene közben váltogass a
    [Feldolgozott](ui:ab.processed) és az [Eredeti](ui:ab.original) között.
 

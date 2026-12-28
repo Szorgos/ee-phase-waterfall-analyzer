@@ -6,9 +6,11 @@ import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { EQ_ZOOM_MAX } from "@/dsp/eqView";
 import { FREQ_RANGE_OPTIONS, type FreqRangeId } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_EQ_ZOOM, useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
+import { useEqCurveSwitch } from "./CurveSwitches";
 import { EqTargetPopover } from "./EqTargetPopover";
 import { ListenSwitch } from "./ListenSwitch";
 import { PreampControl } from "./PreampControl";
@@ -58,7 +60,7 @@ export function EqHeaderControls() {
   const decramp = useDspStore((s) => s.decramp);
   const eqSplit = useDspStore((s) => s.eqSplit);
   const eqActiveChannel = useDspStore((s) => s.eqActiveChannel);
-  const showEqCurve = useDspStore((s) => s.showEqCurve);
+  const eqCurve = useEqCurveSwitch();
   const showDelay = useDspStore((s) => s.showDelay);
   const showPhase = useDspStore((s) => s.showPhase);
   const eqDbRange = useDspStore((s) => s.eqDbRange);
@@ -303,9 +305,9 @@ export function EqHeaderControls() {
                       <button
                         type="button"
                         className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
-                        aria-pressed={showEqCurve}
+                        aria-pressed={eqCurve.shown}
                         title={t("eq.curveTitle")}
-                        onClick={() => setEqGraphOption({ showEqCurve: !showEqCurve })}
+                        onClick={eqCurve.toggle}
                         data-testid="btn-toggle-eq-curve"
                       >
                         {t("eq.curveBtn")}
@@ -419,7 +421,7 @@ export function EqHeaderControls() {
                       onChange={(e) => setEqGraphOption({ eqZoomX: Number(e.target.value), eqAutoFit: false })}
                       className="aq-range aq-eq-zoom-slider"
                       aria-label={t("zoom.sliderTitle")}
-                      title={t("zoom.sliderTitle")}
+                      {...sliderReset(t, `${DEFAULT_EQ_ZOOM.toFixed(1)}×`, () => setEqGraphOption({ eqZoomX: DEFAULT_EQ_ZOOM, eqAutoFit: false }), t("zoom.sliderTitle"))}
                       data-testid="slider-eq-zoom"
                     />
                     <button

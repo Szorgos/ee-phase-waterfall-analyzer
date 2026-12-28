@@ -129,6 +129,16 @@ inline bool setAutostart(bool on) {
     return r == ERROR_SUCCESS;
 }
 
+/** A rendszerhang forrásfelirata a tálcán, a pillanatnyi nyelven: a szám a kimenet mintavétele. */
+inline std::wstring systemAudioLabel(double khz) {
+    wchar_t rate[32];
+    swprintf(rate, 32, L" (%.1f kHz)", khz);
+    return aq_i18n::trw(aq_i18n::Msg::tray_systemAudio) + rate;
+}
+
+/** A tálcaikon buboréksúgója. A Windows legfeljebb 127 karaktert mutat (szTip), a többit levágja. */
+inline std::wstring trayTip(const std::wstring& status) { return L"Aqulify – " + status; }
+
 /**
  * Tálcaikon rejtett üzenetablakkal. A fő szál üzenethurkát futtatja; a periodikus munka (forrásfigyelés,
  * mentés) időzítőről hívódik.
@@ -235,7 +245,7 @@ private:
         lastTip_ = st;
         NOTIFYICONDATAW nid = baseData();
         nid.uFlags = NIF_TIP;
-        const std::wstring tip = L"Aqulify – " + st;
+        const std::wstring tip = trayTip(st);
         wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
         Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
