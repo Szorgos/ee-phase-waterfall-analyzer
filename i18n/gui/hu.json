@@ -4476,5 +4476,13 @@
   "why.busy": "Az előző művelet még tart",
   "why.nameEmpty": "Előbb írj be egy nevet",
   "why.nameSame": "Ez már a mostani név",
-  "why.compare": "Előbb válassz legalább egy profilt az összevetéshez"
+  "why.compare": "Előbb válassz legalább egy profilt az összevetéshez",
+  "why.noMedia": "Nincs betöltött zene. Válassz egyet a Zenetárban.",
+  "why.noPrev": "Ennél a forrásnál nincs előző szám",
+  "why.noNext": "Ennél a forrásnál nincs következő szám",
+  "why.lastTrack": "Ez a sor utolsó száma",
+  "why.noPlayCtl": "Ezt a forrást innen nem lehet elindítani vagy megállítani",
+  "why.sgram": "Még nincs kép, amit meg lehetne állítani. Indíts el egy zenét.",
+  "why.target": "Előbb válassz célgörbét a mellette lévő listából",
+  "why.listEmpty": "Ez a lista még üres"
 }

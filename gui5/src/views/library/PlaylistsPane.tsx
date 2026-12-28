@@ -18,6 +18,7 @@ import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { formatDuration } from "@/components/PlayerBar";
 import { PromptDialog } from "@/components/PromptDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type PlaylistSummary, type QueueItem } from "@/store/playerStore";
@@ -381,24 +382,22 @@ export function PlaylistsPane() {
               <div>{t("lib.tracks", { n: currentPlaylist.items.length })}</div>
             </div>
             <div className="aq-zt-lfej-gombok">
-              <button
-                type="button"
+              <ReasonButton
                 className="aq-btn aq-btn-primary aq-zt-lejatszas"
-                disabled={currentPlaylist.items.length === 0}
+                reason={currentPlaylist.items.length === 0 ? t("why.listEmpty") : null}
                 onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id })}
               >
                 <Play size={13} aria-hidden="true" />
                 <span>{t("lib.play")}</span>
-              </button>
-              <button
-                type="button"
+              </ReasonButton>
+              <ReasonButton
                 className="aq-btn"
-                disabled={currentPlaylist.items.length === 0}
+                reason={currentPlaylist.items.length === 0 ? t("why.listEmpty") : null}
                 onClick={() => queuePlaySource("playlist", { id: currentPlaylist.id, shuffle: true })}
               >
                 <Shuffle size={13} aria-hidden="true" />
                 <span>{t("lib.shuffle")}</span>
-              </button>
+              </ReasonButton>
               {isSmart && (
                 <button
                   type="button"

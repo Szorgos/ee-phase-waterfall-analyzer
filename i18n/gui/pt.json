@@ -4474,5 +4474,13 @@
   "why.busy": "A operação anterior ainda está em andamento",
   "why.nameEmpty": "Primeiro digite um nome",
   "why.nameSame": "Este já é o nome atual",
-  "why.compare": "Primeiro escolha pelo menos um perfil para comparar"
+  "why.compare": "Primeiro escolha pelo menos um perfil para comparar",
+  "why.noMedia": "Nenhuma música carregada. Escolha uma na biblioteca.",
+  "why.noPrev": "Esta fonte não tem faixa anterior",
+  "why.noNext": "Esta fonte não tem próxima faixa",
+  "why.lastTrack": "Esta é a última música da fila",
+  "why.noPlayCtl": "Esta fonte não pode ser iniciada nem parada daqui",
+  "why.sgram": "Ainda não há imagem para congelar. Inicie uma música.",
+  "why.target": "Primeiro escolha uma curva-alvo na lista ao lado",
+  "why.listEmpty": "Esta lista ainda está vazia"
 }

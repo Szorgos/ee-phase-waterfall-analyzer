@@ -329,14 +329,16 @@ export function InspektorShell({
           tag === "input" ||
           tag === "textarea" ||
           tag === "select" ||
-          tag === "button" ||
+          // A nem nyomható gomb (ReasonButton) fókuszban sem veszi el a szóközt: a Következő a sor végén ilyenné válik
+          (tag === "button" && target?.getAttribute("aria-disabled") !== "true") ||
           tag === "a" ||
           Boolean(target?.isContentEditable) ||
           target?.getAttribute("role") === "slider" ||
           target?.getAttribute("role") === "tab" ||
           target?.getAttribute("role") === "menuitem" ||
           target?.getAttribute("role") === "menuitemradio";
-        const hasDialog = Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+        // Az EQ-fejléc menüi csukva is a lapon maradnak (keepMounted), `data-closed` jelöléssel: azok nem nyitott ablakok
+        const hasDialog = Boolean(document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([data-closed])'));
         if (!isEditable && !hasDialog) {
           e.preventDefault();
           onSpacePlayPause();

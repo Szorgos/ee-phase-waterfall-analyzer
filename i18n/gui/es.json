@@ -4474,5 +4474,13 @@
   "why.busy": "La operación anterior aún está en curso",
   "why.nameEmpty": "Primero escribe un nombre",
   "why.nameSame": "Este ya es el nombre actual",
-  "why.compare": "Primero elige al menos un perfil para comparar"
+  "why.compare": "Primero elige al menos un perfil para comparar",
+  "why.noMedia": "No hay música cargada. Elige algo en la biblioteca.",
+  "why.noPrev": "Esta fuente no tiene pista anterior",
+  "why.noNext": "Esta fuente no tiene pista siguiente",
+  "why.lastTrack": "Esta es la última pista de la cola",
+  "why.noPlayCtl": "Esta fuente no se puede iniciar ni detener desde aquí",
+  "why.sgram": "Aún no hay imagen que congelar. Pon música.",
+  "why.target": "Primero elige una curva objetivo en la lista de al lado",
+  "why.listEmpty": "Esta lista todavía está vacía"
 }

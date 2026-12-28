@@ -15,11 +15,13 @@ import {
 } from "lucide-react";
 import { CompactLevelMeter } from "@/components/CompactLevelMeter";
 import { OutputPicker } from "@/components/OutputPicker";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
 import { formatDsdName } from "@/utils/dsdName";
+import { playerReasons } from "@/utils/playerReasons";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 
 export function formatDuration(sec: number): string {
@@ -142,12 +144,7 @@ export function PlayerBar() {
 
   const hasMedia = connected && media.available;
   const hasTrack = media.available && Boolean(media.title);
-  const isExternal = Boolean(media.app) && media.app !== "Aqulify";
-  const canTogglePlay =
-    hasMedia &&
-    (isExternal ? media.can.play || media.can.pause : media.playing ? media.can.pause : media.can.play);
-  const canPrev = hasMedia && media.can.previous;
-  const canNext = hasMedia && media.can.next;
+  const why = playerReasons(t, { connected, media, queueIndex, queueCount });
   const canSeek = hasMedia && !media.live && media.can.seek && media.duration > 0;
   const showResume = connected && !hasMedia && queueCount > 0;
 
@@ -347,22 +344,20 @@ export function PlayerBar() {
           <Shuffle size={15} aria-hidden="true" />
         </button>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-player-quiet aq-pb-btn"
-          disabled={!canPrev}
+          reason={why.prev}
           onClick={() => mediaAction("previous")}
           aria-label={t("np.prev")}
           title={t("np.prev")}
           data-testid="player-prev"
         >
           <SkipBack size={15} aria-hidden="true" />
-        </button>
+        </ReasonButton>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-btn-primary aq-player-play"
-          disabled={!canTogglePlay && !showResume}
+          reason={why.play}
           onClick={() => {
             if (showResume) queueJump(Math.max(0, queueIndex));
             else togglePlay();
@@ -372,31 +367,29 @@ export function PlayerBar() {
           data-testid="player-play"
         >
           {media.playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
-        </button>
+        </ReasonButton>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-player-quiet aq-pb-btn"
-          disabled={!canNext}
+          reason={why.next}
           onClick={() => mediaAction("next")}
           aria-label={t("np.next")}
           title={t("np.next")}
           data-testid="player-next"
         >
           <SkipForward size={15} aria-hidden="true" />
-        </button>
+        </ReasonButton>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-player-quiet aq-pb-btn"
-          disabled={!hasMedia}
+          reason={why.stop}
           onClick={() => mediaAction("stop")}
           aria-label={t("np.stop")}
           title={t("np.stop")}
           data-testid="player-stop"
         >
           <Square size={13} aria-hidden="true" />
-        </button>
+        </ReasonButton>
 
         <button
           type="button"

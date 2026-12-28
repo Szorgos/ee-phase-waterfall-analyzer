@@ -4474,5 +4474,13 @@
   "why.busy": "Edellinen toiminto on vielä kesken",
   "why.nameEmpty": "Kirjoita ensin nimi",
   "why.nameSame": "Tämä on jo nykyinen nimi",
-  "why.compare": "Valitse ensin vähintään yksi profiili vertailuun"
+  "why.compare": "Valitse ensin vähintään yksi profiili vertailuun",
+  "why.noMedia": "Musiikkia ei ole ladattu. Valitse jotain kirjastosta.",
+  "why.noPrev": "Tällä lähteellä ei ole edellistä kappaletta",
+  "why.noNext": "Tällä lähteellä ei ole seuraavaa kappaletta",
+  "why.lastTrack": "Tämä on jonon viimeinen kappale",
+  "why.noPlayCtl": "Tätä lähdettä ei voi käynnistää tai pysäyttää täältä",
+  "why.sgram": "Pysäytettävää kuvaa ei vielä ole. Käynnistä musiikki.",
+  "why.target": "Valitse ensin tavoitekäyrä viereisestä luettelosta",
+  "why.listEmpty": "Tämä lista on vielä tyhjä"
 }

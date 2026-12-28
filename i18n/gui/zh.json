@@ -4474,5 +4474,13 @@
   "why.busy": "上一个操作仍在进行",
   "why.nameEmpty": "请先输入名称",
   "why.nameSame": "这已经是当前名称",
-  "why.compare": "请先选择至少一个要对比的配置"
+  "why.compare": "请先选择至少一个要对比的配置",
+  "why.noMedia": "没有加载音乐。请在音乐库中选择。",
+  "why.noPrev": "此来源没有上一曲",
+  "why.noNext": "此来源没有下一曲",
+  "why.lastTrack": "这是播放队列中的最后一首",
+  "why.noPlayCtl": "无法从这里开始或停止此来源",
+  "why.sgram": "还没有可以定格的画面。请先播放音乐。",
+  "why.target": "请先在旁边的列表中选择目标曲线",
+  "why.listEmpty": "此列表还是空的"
 }

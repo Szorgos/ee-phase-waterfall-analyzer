@@ -4474,5 +4474,13 @@
   "why.busy": "Poprzednia operacja jeszcze trwa",
   "why.nameEmpty": "Najpierw wpisz nazwę",
   "why.nameSame": "To już jest obecna nazwa",
-  "why.compare": "Najpierw wybierz co najmniej jeden profil do porównania"
+  "why.compare": "Najpierw wybierz co najmniej jeden profil do porównania",
+  "why.noMedia": "Nie wczytano muzyki. Wybierz coś w bibliotece.",
+  "why.noPrev": "To źródło nie ma poprzedniego utworu",
+  "why.noNext": "To źródło nie ma następnego utworu",
+  "why.lastTrack": "To ostatni utwór w kolejce",
+  "why.noPlayCtl": "Tego źródła nie można stąd uruchomić ani zatrzymać",
+  "why.sgram": "Nie ma jeszcze obrazu do zatrzymania. Włącz muzykę.",
+  "why.target": "Najpierw wybierz krzywą docelową z listy obok",
+  "why.listEmpty": "Ta lista jest jeszcze pusta"
 }

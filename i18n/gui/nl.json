@@ -4474,5 +4474,13 @@
   "why.busy": "De vorige bewerking loopt nog",
   "why.nameEmpty": "Voer eerst een naam in",
   "why.nameSame": "Dit is al de huidige naam",
-  "why.compare": "Kies eerst minstens één profiel om te vergelijken"
+  "why.compare": "Kies eerst minstens één profiel om te vergelijken",
+  "why.noMedia": "Er is geen muziek geladen. Kies iets in de bibliotheek.",
+  "why.noPrev": "Deze bron heeft geen vorig nummer",
+  "why.noNext": "Deze bron heeft geen volgend nummer",
+  "why.lastTrack": "Dit is het laatste nummer in de wachtrij",
+  "why.noPlayCtl": "Deze bron kan hiervandaan niet worden gestart of gestopt",
+  "why.sgram": "Er is nog geen beeld om te bevriezen. Start muziek.",
+  "why.target": "Kies eerst een doelcurve uit de lijst ernaast",
+  "why.listEmpty": "Deze lijst is nog leeg"
 }

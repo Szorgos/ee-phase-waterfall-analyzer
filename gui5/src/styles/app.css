@@ -1613,7 +1613,7 @@ textarea.aq-text-input {
   color: var(--ink-muted);
 }
 
-:root:not([data-btn="metal"]) .aq-player-quiet:hover:not(:disabled) {
+:root:not([data-btn="metal"]) .aq-player-quiet:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--surface-2);
   border-color: var(--border);
   color: var(--ink);
@@ -3094,7 +3094,7 @@ button.aq-curve-switch,
   font: inherit;
 }
 
-.aq-curve-switch-toggle:disabled {
+.aq-curve-switch-toggle:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
 
