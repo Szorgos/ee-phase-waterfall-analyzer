@@ -218,10 +218,14 @@ inline std::function<std::string()> engineProvider(const std::filesystem::path& 
 }
 inline std::function<std::string()> engineProvider() { return engineProvider(defaultPath(true)); }
 
-/** A lap betöltése előtt futó szkript a saját ablakhoz; csak a fájlból betöltött fő keretnek adja át. */
-inline std::string initScript(const std::string& key) {
+/**
+ * A lap betöltése előtt futó szkript a saját ablakhoz; csak a saját lap fő keretének adja át: alapból a fájlból
+ * betöltöttnek, origin megadásakor (a Windows-ablak virtuális címe) csak annak.
+ */
+inline std::string initScript(const std::string& key, const std::string& origin = {}) {
     if (!valid(key)) return {};
-    return "if(location.protocol==='file:'&&window===window.top)window.__aqBridgeKey='" + key + "';";
+    const std::string own = origin.empty() ? "location.protocol==='file:'" : "location.origin==='" + origin + "'";
+    return "if(" + own + "&&window===window.top)window.__aqBridgeKey='" + key + "';";
 }
 
 /** Az indítólap tartalma: a felület címére lép, a kulcsot a cím # utáni részében adja át. */

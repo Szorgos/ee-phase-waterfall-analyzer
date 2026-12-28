@@ -62,6 +62,7 @@ void guiLog(const std::string& msg) {
 constexpr const wchar_t* kTitle = L"Aqulify";
 constexpr const char* kTitleUtf8 = "Aqulify " AQULIFY_VERSION;   // az ablak címsora a verziószámmal
 constexpr const wchar_t* kVirtualHost = L"aqulify.local";
+constexpr const char* kPageOrigin = "https://aqulify.local";
 constexpr const char* kStartUrl = "https://aqulify.local/gui5/index.html";
 constexpr const wchar_t* kStartFile = L"\\gui5\\index.html";   // a gui\ mappához képest
 
@@ -494,14 +495,19 @@ void runWindow(const std::wstring& guiFolder) {
         if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return "null";
     });
-    if (mapVirtualHost(w, guiFolder)) {
+    // A helyi kulcs: a virtuális címről a motor nélküle is fogadja a lapot, de videót csak kulcsos kapcsolatnak ad
+    // (ws_bridge.hpp, keyed); fájlból betöltve a csatlakozáshoz is kell
+    const bool hosted = mapVirtualHost(w, guiFolder);
+    std::string keyErr;
+    const std::string key = ee_analyzer::bridge_key::ensure(keyErr);
+    if (key.empty())
+        guiLog("A helyi kulcs nem írható (" + keyErr + "); " + (hosted ? "a videó így nem érhető el." : "a felület így nem tud csatlakozni a motorhoz."));
+    else
+        w.init(ee_analyzer::bridge_key::initScript(key, hosted ? kPageOrigin : ""));
+    if (hosted) {
         w.navigate(kStartUrl);
     } else {
-        // Régi WebView2 futtatókörnyezet: helyi fájlként töltjük be, ehhez a helyi kulcs is kell
-        std::string keyErr;
-        const std::string key = ee_analyzer::bridge_key::ensure(keyErr);
-        if (key.empty()) guiLog("A helyi kulcs nem írható (" + keyErr + "); a felület így nem tud csatlakozni a motorhoz.");
-        else w.init(ee_analyzer::bridge_key::initScript(key));
+        // Régi WebView2 futtatókörnyezet: helyi fájlként töltjük be
         std::wstring url = L"file:///" + guiFolder + kStartFile;
         for (auto& c : url) if (c == L'\\') c = L'/';
         w.navigate(toUtf8(url));

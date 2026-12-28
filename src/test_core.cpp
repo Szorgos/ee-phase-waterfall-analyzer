@@ -7859,6 +7859,9 @@ static void testBridgeLocalKeyK43() {
     const std::string key = bk::ensure(file, err);
     CHECK(bk::initScript(key).find("'" + key + "'") != std::string::npos && bk::initScript("x';alert(1)//").empty(),
           "az ablak szkriptje csak ép kulcsból készül");
+    CHECK(bk::initScript(key).find("location.protocol==='file:'") != std::string::npos &&
+              bk::initScript(key, "https://aqulify.local").find("location.origin==='https://aqulify.local'&&window===window.top") != std::string::npos,
+          "a kulcsot csak a saját lap fő kerete kapja meg");
     const fsx::path page = bk::launchPage("file:///C:/a \"b\"</script>/index.html?mode=pi", dir, err);
     const std::string html = page.empty() ? std::string() : content(page);
     CHECK(html.find("/index.html?mode=pi#aqkey=" + key + "\")") != std::string::npos, "az indítólap a felület címére lép, a kulccsal");
