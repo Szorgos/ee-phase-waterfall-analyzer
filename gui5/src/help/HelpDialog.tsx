@@ -7,7 +7,7 @@ import { useDspStore } from "@/store/dspStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { AI_MAX_ARTICLES, buildAiText, currentHelpState, currentPrivateNames } from "./aiCopy";
-import { HELP_GROUPS, helpArticle, helpArticles, helpLangOf, makeLabelOf, type HelpArticle, type HelpGroup } from "./articles";
+import { articleVisible, HELP_GROUPS, helpArticle, helpArticles, helpLangOf, makeLabelOf, type HelpArticle, type HelpGroup } from "./articles";
 import { closeHelp, useHelpStore } from "./helpStore";
 import { liveHelpLines } from "./liveStatus";
 import type { Block, Inline, LabelOf } from "./markdown";
@@ -17,6 +17,12 @@ import { searchHelp } from "./search";
 import "./help.css";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
+
+/** Látszik-e a cikk ezzel a motorral (articleVisible). */
+function useArticleVisible(): (id: string) => boolean {
+  const quietPlayback = useSystemStore((s) => s.audioCaps?.quietPlayback === true);
+  return useMemo(() => (id: string) => articleVisible(id, { quietPlayback }), [quietPlayback]);
+}
 
 const groupLabel = (group: HelpGroup, t: T): string => {
   switch (group) {
@@ -163,7 +169,8 @@ function ArticleView({ article, t, onOpen }: { article: HelpArticle; t: T; onOpe
   const lang = useAppStore((s) => s.lang);
   const labelOf = useMemo(() => makeLabelOf((k) => translate(lang, k)), [lang]);
   const contentLang = helpLangOf(lang);
-  const related = article.related.map((id) => helpArticle(contentLang, id)).filter((a) => a !== undefined);
+  const visible = useArticleVisible();
+  const related = article.related.filter(visible).map((id) => helpArticle(contentLang, id)).filter((a) => a !== undefined);
   return (
     <article className="aq-help-article" lang={contentLang} dir="ltr" data-testid="help-article" data-article={article.id}>
       <h2>{article.title}</h2>
@@ -208,6 +215,7 @@ async function copyFrom(field: HTMLTextAreaElement): Promise<boolean> {
 
 function AiCopyView({ initialQuestion, article, t }: { initialQuestion: string; article: HelpArticle | null; t: T }) {
   const lang = useAppStore((s) => s.lang);
+  const visible = useArticleVisible();
   const [question, setQuestion] = useState(initialQuestion);
   const [result, setResult] = useState<"copied" | "failed" | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -215,10 +223,10 @@ function AiCopyView({ initialQuestion, article, t }: { initialQuestion: string; 
   const [snapshot] = useState(() => ({ state: currentHelpState(), privateNames: currentPrivateNames() }));
   const asked = useDeferredValue(question);
   const text = useMemo(() => {
-    const hits = searchHelp(asked, helpLangOf(lang), AI_MAX_ARTICLES).map((h) => h.article);
+    const hits = searchHelp(asked, helpLangOf(lang), AI_MAX_ARTICLES, visible).map((h) => h.article);
     const articles = article ? [article, ...hits.filter((a) => a.id !== article.id)] : hits;
     return buildAiText({ question: asked, articles, ...snapshot, uiLang: lang });
-  }, [asked, article, snapshot, lang]);
+  }, [asked, article, snapshot, lang, visible]);
 
   useEffect(() => setResult(null), [text]);
 
@@ -286,10 +294,11 @@ function HelpContent() {
   const { articleId, query, mode, setQuery, showArticle, setMode } = useHelpStore();
   const t: T = (key, vars) => translate(lang, key, vars);
   const contentLang = helpLangOf(lang);
-  const articles = helpArticles(contentLang);
-  const article = (articleId && helpArticle(contentLang, articleId)) || null;
+  const visible = useArticleVisible();
+  const articles = helpArticles(contentLang).filter((a) => visible(a.id));
+  const article = (articleId && visible(articleId) && helpArticle(contentLang, articleId)) || null;
   const asked = useDeferredValue(query);
-  const hits = useMemo(() => searchHelp(asked, contentLang), [asked, contentLang]);
+  const hits = useMemo(() => searchHelp(asked, contentLang, undefined, visible), [asked, contentLang, visible]);
   const searching = asked.trim() !== "";
   const pane = useRef<HTMLDivElement | null>(null);
 
@@ -347,7 +356,7 @@ function HelpContent() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               // Enter: az első találat; a lista közben a leírt szöveghez igazodik
-              const first = e.key === "Enter" ? searchHelp(query, contentLang, 1)[0] : undefined;
+              const first = e.key === "Enter" ? searchHelp(query, contentLang, 1, visible)[0] : undefined;
               if (first) showArticle(first.article.id);
             }}
             data-testid="help-search"

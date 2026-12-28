@@ -73,6 +73,11 @@ export function helpArticles(lang: HelpLang): HelpArticle[] {
 export const helpArticle = (lang: HelpLang, id: string): HelpArticle | undefined =>
   helpArticles(lang).find((a) => a.id === id);
 
+/** Olyan funkciók cikkei, amelyeket nem minden motor tud: a cikk csak ott látszik, ahol a kapcsolója is. */
+const NEEDS_QUIET: ReadonlySet<string> = new Set(["audiofil-huncutsag"]);
+export const articleVisible = (id: string, caps: { quietPlayback?: boolean }): boolean =>
+  !NEEDS_QUIET.has(id) || caps.quietPlayback === true;
+
 /**
  * A képernyőn látható felirat a kulcsból, a felület nyelvén. A cikkben álló szöveg marad, ha a kulcs nem a felületé
  * (a telefonos alkalmazás `ph.` feliratai), vagy ha a feliratban változó érték van.

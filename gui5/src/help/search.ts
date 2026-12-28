@@ -137,7 +137,7 @@ export interface HelpHit {
   score: number;
 }
 
-export function searchHelp(query: string, lang: HelpLang, limit = 8): HelpHit[] {
+export function searchHelp(query: string, lang: HelpLang, limit = 8, visible: (id: string) => boolean = () => true): HelpHit[] {
   const q = [...new Set(tokens(query.slice(0, 300), lang))];
   if (q.length === 0) return [];
   const { docs, idf } = indexOf(lang);
@@ -154,6 +154,7 @@ export function searchHelp(query: string, lang: HelpLang, limit = 8): HelpHit[] 
 
   const hits: HelpHit[] = [];
   for (const d of docs) {
+    if (!visible(d.article.id)) continue;
     let sum = 0;
     let matched = 0;
     for (const m of similar) {

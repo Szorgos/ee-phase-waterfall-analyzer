@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { HelpDialog } from "@/help/HelpDialog";
 import { QuietResults } from "@/help/quietResults";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -13,7 +14,7 @@ import { preloadStatusText } from "@/utils/preloadStatus";
 import { quietStatusText } from "@/utils/quietStatus";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
 import { buildSoundViewSlots } from "@/views/SoundView";
-import { useHelpStore } from "@/help/helpStore";
+import { openHelp, useHelpStore } from "@/help/helpStore";
 import type { QuietStatus } from "@/ws/protocol";
 import { startEngineSession, stopEngineSession } from "@/ws/session";
 import { SPECTRUM_PAUSE_DELAY_MS } from "@/ws/spectrumGate";
@@ -119,6 +120,39 @@ describe("a kapcsoló", () => {
     await act(async () => q("btn-quiet-article")!.click());
     expect(useSystemStore.getState().activeModal).toBe("help");
     expect(useHelpStore.getState().articleId).toBe("audiofil-huncutsag");
+  });
+});
+
+describe("a név csak ott jön elő, ahol a kapcsoló is", () => {
+  const type = (id: string, text: string) => {
+    const input = q(id) as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  it.each([false, true])("Súgó: lista, kereső, közvetlen megnyitás (caps.quietPlayback: %s)", (can) => {
+    act(() => useSystemStore.setState({ audioCaps: { player: true, quietPlayback: can } }));
+    act(() => root.render(<HelpDialog />));
+    act(() => openHelp());
+    expect(q("help-item-limiter")).not.toBeNull();
+    expect(q("help-item-audiofil-huncutsag") !== null).toBe(can);
+    type("help-search", "audiofil úri huncutság");
+    expect(q("help-item-audiofil-huncutsag") !== null).toBe(can);
+    act(() => openHelp("audiofil-huncutsag"));
+    expect(q("help-article") !== null).toBe(can);
+    expect(q("help-welcome") !== null).toBe(!can);
+    expect(q("dialog-help")!.textContent!.includes("huncutság")).toBe(can);
+    act(() => useSystemStore.getState().closeModal());
+  });
+
+  it.each([false, true])("a Beállítások keresője (caps.quietPlayback: %s)", (can) => {
+    act(() => useSystemStore.setState({ audioCaps: { player: true, quietPlayback: can } }));
+    act(() => root.render(<>{buildSettingsViewSlots().stage}</>));
+    type("settings-search", "huncutság");
+    expect(q("settings-search-hit-0") !== null).toBe(can);
+    expect(q("settings-search-none") !== null).toBe(!can);
   });
 });
 

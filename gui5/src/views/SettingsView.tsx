@@ -90,6 +90,7 @@ function SettingsWorkspace() {
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const activeTargetId = useAppStore((s) => s.activeTargetId);
+  const hasQuiet = useSystemStore((s) => s.audioCaps?.quietPlayback === true);
   const admin = useDspStore((s) => s.admin);
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(readInitialSettingsTab);
@@ -161,6 +162,7 @@ function SettingsWorkspace() {
     for (const meta of TAB_META) {
       const seen = new Set<string>();
       for (const key of SETTINGS_SEARCH_KEYS[meta.id]) {
+        if (key === "quiet.name" && !hasQuiet) continue;   // a sora sem látszik ennél a motornál
         const text = translate(lang, key);
         if (seen.has(text) || !text.toLocaleLowerCase(lang).includes(needle)) continue;
         seen.add(text);
@@ -168,7 +170,7 @@ function SettingsWorkspace() {
       }
     }
     return out;
-  }, [needle, lang]);
+  }, [needle, lang, hasQuiet]);
 
   useEffect(() => {
     if (!mark) return;
