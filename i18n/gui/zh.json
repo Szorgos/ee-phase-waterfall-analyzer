@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}：我该怎么办？",
   "video.fed.title": "播放这部影片缺少解码器：{codec}",
   "video.fed.intro": "Fedora 自带的软件包不含 H.265，H.264 也较慢。完整的解码器来自 RPM Fusion 软件源，需要在终端中运行两条命令：",
+  "video.fed.titleSound": "缺少此影片声音的解码器：{codec}",
+  "video.fed.introSound": "Fedora 自带的软件包不含这种音频格式。完整的解码器来自 RPM Fusion 软件源。需要在终端中运行两条命令：",
   "video.fed.step1": "启用 RPM Fusion",
   "video.fed.step2": "换成完整版本",
   "video.fed.note": "RPM Fusion 既不属于 Fedora，也不属于 Aqulify。更换会影响整台电脑。Aqulify 不会自行运行这些命令。完成后请重新启动 Aqulify。",

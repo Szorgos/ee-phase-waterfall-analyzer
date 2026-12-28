@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}: מה אפשר לעשות?",
   "video.fed.title": "חסר מפענח לסרט הזה: {codec}",
   "video.fed.intro": "בחבילה של Fedora אין H.265, וה-H.264 שלה איטי. הערכה המלאה מגיעה ממאגר RPM Fusion. נדרשות שתי פקודות במסוף:",
+  "video.fed.titleSound": "חסר מפענח לצליל של הסרט הזה: {codec}",
+  "video.fed.introSound": "החבילה של Fedora עצמה אינה כוללת את תבנית השמע הזו. הערכה המלאה מגיעה ממאגר RPM Fusion. נדרשות שתי פקודות במסוף:",
   "video.fed.step1": "הפעלת RPM Fusion",
   "video.fed.step2": "מעבר לערכה המלאה",
   "video.fed.note": "RPM Fusion אינו חלק מ-Fedora ולא מ-Aqulify. ההחלפה חלה על כל המחשב. Aqulify אינו מריץ אף אחת מהפקודות בעצמו. לאחר מכן הפעל מחדש את Aqulify.",

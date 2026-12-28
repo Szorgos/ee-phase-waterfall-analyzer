@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}: co mogę zrobić?",
   "video.fed.title": "Do tego filmu brakuje dekodera: {codec}",
   "video.fed.intro": "Pakiet Fedory nie zawiera H.265, a H.264 działa w nim wolno. Pełny zestaw pochodzi z repozytorium RPM Fusion. Potrzebne są dwa polecenia w terminalu:",
+  "video.fed.titleSound": "Brakuje dekodera dźwięku tego filmu: {codec}",
+  "video.fed.introSound": "Pakiet Fedory nie zawiera tego formatu dźwięku. Pełny zestaw pochodzi z repozytorium RPM Fusion. Potrzebne są dwa polecenia w terminalu:",
   "video.fed.step1": "Włączenie RPM Fusion",
   "video.fed.step2": "Zamiana na pełny zestaw",
   "video.fed.note": "RPM Fusion nie jest częścią Fedory ani Aqulify. Zamiana dotyczy całego komputera. Aqulify nie uruchamia samo żadnego z tych poleceń. Potem uruchom Aqulify ponownie.",

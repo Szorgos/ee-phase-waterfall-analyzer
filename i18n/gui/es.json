@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}: ¿qué puedo hacer?",
   "video.fed.title": "Falta el decodificador para esta película: {codec}",
   "video.fed.intro": "El paquete de Fedora no incluye H.265, y su H.264 es lento. El conjunto completo viene del repositorio RPM Fusion. Hacen falta dos órdenes en un terminal:",
+  "video.fed.titleSound": "Falta el decodificador para el sonido de esta película: {codec}",
+  "video.fed.introSound": "El paquete de Fedora no incluye este formato de sonido. El conjunto completo viene del repositorio RPM Fusion. Hacen falta dos órdenes en un terminal:",
   "video.fed.step1": "Activar RPM Fusion",
   "video.fed.step2": "Cambiar al conjunto completo",
   "video.fed.note": "RPM Fusion no forma parte de Fedora ni de Aqulify. El cambio afecta a todo el equipo. Aqulify no ejecuta ninguna de las órdenes por su cuenta. Después, reinicia Aqulify.",

@@ -1,3 +1,4 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Loader2, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
 import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
@@ -7,6 +8,7 @@ import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { AV_TOGETHER_MS, channelsName, codecName, hasSound, tracksOf, useVideoStore } from "@/store/videoStore";
+import { CodecGuide, soundFillable } from "@/views/nowplaying/CodecGuide";
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
@@ -574,6 +576,9 @@ export function CornerCards({ t }: { t: T }) {
   // melyik kodek miatt nincs hang; "" = van, vagy a film eleve néma
   const silent = engine && soundless(engine, (_k, v) => String(v?.codec ?? ""));
   const [silentClosed, setSilentClosed] = useState(0);
+  const codecGuide = useVideoStore((s) => s.codecGuide);
+  const [guide, setGuide] = useState(0);   // annak a megnyitásnak a jele, amelyiknél a kodeklapot kinyitották
+  const canFill = Boolean(silent) && engine !== null && soundFillable(codecGuide, tracksOf(engine, "audio").map((x) => x.codec ?? ""));
   const slow = useVideoStore((s) => s.live.slow);
   const slowDecoder = useVideoStore((s) => s.file.slowDecoder);
   const [slowClosed, setSlowClosed] = useState(0);
@@ -610,11 +615,22 @@ export function CornerCards({ t }: { t: T }) {
       {silent && silentClosed !== token && (
         <div className="aq-vid-note" data-testid="video-no-audio">
           <span>{t("video.noSound", { codec: silent })}</span>
+          {canFill && (
+            <button type="button" className="aq-vid-chip" onClick={() => setGuide(token)} data-testid="btn-codec-guide-sound">{t("video.fed.help", { codec: codecName("eac3") })}</button>
+          )}
           <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => setSilentClosed(token)}>
             <X size={14} aria-hidden="true" />
           </button>
         </div>
       )}
+      <Dialog.Root open={canFill && guide === token} onOpenChange={(open) => { if (!open) setGuide(0); }}>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="aq-dialog-backdrop" />
+          <Dialog.Popup className="aq-dialog-popup" aria-label={t("video.fed.titleSound", { codec: codecName("eac3") })} data-testid="dialog-codec-guide">
+            <CodecGuide sound codec={codecName("eac3")} t={t} onBack={() => setGuide(0)} />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
       {lost && (
         <div className="aq-vid-note" data-testid="video-screen-lost">
           <span>{t("video.scr.lost", { name: lost.startsWith("#") ? t("video.scr.n", { n: lost.slice(1) }) : lost })}</span>

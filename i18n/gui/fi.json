@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}: mitä voin tehdä?",
   "video.fed.title": "Tältä elokuvalta puuttuu dekooderi: {codec}",
   "video.fed.intro": "Fedoran omasta paketista puuttuu H.265, ja sen H.264 on hidas. Täysi valikoima tulee RPM Fusion -pakettilähteestä. Siihen tarvitaan kaksi komentoa päätteessä:",
+  "video.fed.titleSound": "Tämän elokuvan ääneltä puuttuu dekooderi: {codec}",
+  "video.fed.introSound": "Fedoran oma paketti ei sisällä tätä äänimuotoa. Täysi paketti tulee RPM Fusion -varastosta. Tarvitaan kaksi komentoa päätteessä:",
   "video.fed.step1": "RPM Fusionin käyttöönotto",
   "video.fed.step2": "Vaihto täyteen valikoimaan",
   "video.fed.note": "RPM Fusion ei ole osa Fedoraa eikä Aqulifya. Vaihto koskee koko tietokonetta. Aqulify ei suorita kumpaakaan komentoa itse. Käynnistä Aqulify sen jälkeen uudelleen.",

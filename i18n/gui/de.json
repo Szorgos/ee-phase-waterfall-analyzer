@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}: Was kann ich tun?",
   "video.fed.title": "Für diesen Film fehlt der Decoder: {codec}",
   "video.fed.intro": "Im Fedora-Paket fehlt H.265, und H.264 ist langsam. Der vollständige Satz kommt aus der Paketquelle RPM Fusion. Dafür sind zwei Befehle im Terminal nötig:",
+  "video.fed.titleSound": "Für den Ton dieses Films fehlt der Decoder: {codec}",
+  "video.fed.introSound": "Im Fedora-eigenen Paket fehlt dieses Tonformat. Den vollständigen Satz gibt es in der Paketquelle RPM Fusion. Dazu sind zwei Befehle im Terminal nötig:",
   "video.fed.step1": "RPM Fusion einschalten",
   "video.fed.step2": "Zum vollständigen Satz wechseln",
   "video.fed.note": "RPM Fusion gehört weder zu Fedora noch zu Aqulify. Der Wechsel gilt für den ganzen Computer. Aqulify führt keinen der Befehle selbst aus. Starten Sie Aqulify danach neu.",

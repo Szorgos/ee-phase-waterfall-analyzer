@@ -613,6 +613,31 @@ describe("videó a Most szól nézetben", () => {
     act(() => useVideoStore.setState({ codecGuide: "" }));
   });
 
+  it("fedorás kodeklap a hanghoz: csak akkor, ha egyik hangsáv sem megy, és a hangot nevezi meg", () => {
+    const sav = (id: number, codec: string, playable?: false) => ({ id, kind: "audio", codec, channels: 6, ...(playable === false ? { playable } : {}) });
+    const nyit = (tracks: unknown[], codecGuide: "" | "fedora") => {
+      act(() => useVideoStore.setState({ codecGuide }));
+      start({ aid: 0, tracks: tracks as VideoStateMessage["tracks"] });
+    };
+    nyit([sav(1, "eac3", false)], "");
+    expect(q("video-no-audio")).not.toBeNull();
+    expect(q("btn-codec-guide-sound")).toBeNull();   // máshol a két parancs nem segít
+    nyit([sav(1, "eac3", false), sav(2, "ac3")], "fedora");
+    expect(q("btn-codec-guide-sound")).toBeNull();   // van lejátszható sáv
+    nyit([sav(1, "cook", false)], "fedora");
+    expect(q("btn-codec-guide-sound")).toBeNull();   // ezt a teljes készlet sem pótolja biztosan
+    nyit([sav(1, "eac3", false)], "fedora");
+    expect(q("btn-codec-guide-sound")!.textContent).toBe("E-AC-3: mit tehetek?");
+    click("btn-codec-guide-sound");
+    const lap = document.querySelector('[data-testid="dialog-codec-guide"]')!;
+    expect(lap.querySelector("h3")!.textContent).toBe("A film hangjához hiányzik a dekóder: E-AC-3");
+    expect(lap.textContent).not.toContain("H.265");
+    expect([...lap.querySelectorAll("code")].map((c) => c.textContent)).toEqual([...FEDORA_COMMANDS]);
+    act(() => lap.querySelector<HTMLButtonElement>('[data-testid="btn-codec-back"]')!.click());
+    expect(document.querySelector('[data-testid="codec-guide"]')).toBeNull();
+    act(() => useVideoStore.setState({ codecGuide: "" }));
+  });
+
   it("a rendszer útmutatója a lapé: a motornak küldött bejelentkezésben nincs benne", async () => {
     window.aqVideoNative = vi.fn(async () => ({ ready: true, mpv: "", decoders: [], screens: [], codecGuide: "fedora" }));
     await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });

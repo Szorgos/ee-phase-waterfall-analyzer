@@ -4453,6 +4453,8 @@
   "video.fed.help": "{codec}: ce pot face?",
   "video.fed.title": "Lipsește decodorul pentru acest film: {codec}",
   "video.fed.intro": "Pachetul Fedora nu include H.265, iar H.264 este lent. Setul complet vine din depozitul RPM Fusion. Sunt necesare două comenzi într-un terminal:",
+  "video.fed.titleSound": "Lipsește decodorul pentru sunetul acestui film: {codec}",
+  "video.fed.introSound": "Pachetul propriu Fedora nu include acest format de sunet. Setul complet vine din depozitul RPM Fusion. Sunt necesare două comenzi într-un terminal:",
   "video.fed.step1": "Activarea RPM Fusion",
   "video.fed.step2": "Trecerea la setul complet",
   "video.fed.note": "RPM Fusion nu face parte nici din Fedora, nici din Aqulify. Schimbarea privește întregul calculator. Aqulify nu rulează singur niciuna dintre comenzi. Apoi reporniți Aqulify.",
