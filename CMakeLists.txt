@@ -81,6 +81,14 @@ endif()
 add_executable(test_loudness_precision src/test_loudness_precision.cpp)
 target_link_libraries(test_loudness_precision PRIVATE ee_dsp_core Threads::Threads)
 
+# 6d. Tesztalkalmazás: Felharmonikusok (a terv számai, bitazonosság, késés, kattanás; --bench: terhelés)
+add_executable(test_harmonics src/test_harmonics.cpp)
+target_link_libraries(test_harmonics PRIVATE ee_dsp_core Threads::Threads)
+
+# 6e. Tesztalkalmazás: Kompresszor (a hangfeldolgozó mag és a láncba kötés; --bench: terhelés)
+add_executable(test_dynamics src/test_dynamics.cpp)
+target_link_libraries(test_dynamics PRIVATE ee_dsp_core Threads::Threads)
+
 # 7. Tesztalkalmazás: mintavételi frekvencia × blokkméret mátrix (átlátszóság, blokkfüggetlenség, szintek)
 add_executable(test_matrix src/test_matrix.cpp)
 target_link_libraries(test_matrix PRIVATE ee_dsp_core Threads::Threads)

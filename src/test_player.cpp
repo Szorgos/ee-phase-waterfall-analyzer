@@ -4482,6 +4482,48 @@ static void testPreDspInputModified() {
         p.stop();
     }
 
+    // 6. Új szám jelzése (Kompresszor): megnyitáskor és folyamatos továbblépéskor a szám első blokkjában, tekeréskor nem
+    for (const bool up : { false, true }) {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        if (up) {
+            audioopt::AudioOptions opts;
+            opts.upsampleRule = audioopt::UpsampleRule::Double;
+            p.setUpsampleOptions(opts);
+        }
+        std::atomic<int> starts{0};
+        p.setTrackStartSink([](void* c) noexcept { static_cast<std::atomic<int>*>(c)->fetch_add(1); }, &starts);
+        p.setNextProvider([&](uint64_t afterToken, std::string& path, uint64_t& token) -> bool {
+            if (afterToken != 1) return false;
+            path = wavStereoB;
+            token = 2;
+            return true;
+        });
+        std::string err;
+        CHECK(p.open(wavStereoA, &err, 1) && starts == 0, "Új szám jelzése (%s): megnyitva, lejátszás előtt nincs jelzés", up ? "felmintavételezve" : "eredeti rátán");
+        const size_t blocks = up ? 16 : 8;   // két szám, számonként 2048 forráskeret
+        std::string seen;
+        std::vector<float> buf(kBlk * 2);
+        for (size_t b = 0; b < blocks; ++b) {
+            waitBuffered(p, kBlk);
+            const int was = starts;
+            out->pull(buf.data(), kBlk);
+            seen += starts > was ? '1' : '0';
+        }
+        // A 2. szám a szűrő késleltetésével odébb kezdődik: felmintavételezve legfeljebb a rákövetkező blokkokban
+        const size_t second = seen.find('1', 1);
+        CHECK(starts == 2 && seen[0] == '1' && (up ? second >= 8 && second <= 15 : second == 4), "Új szám jelzése: %s", seen.c_str());
+        p.seek(0.0);
+        waitBuffered(p, kBlk);
+        out->pull(buf.data(), kBlk);
+        CHECK(starts == 2, "Új szám jelzése: a tekerés nem új szám");
+        CHECK(p.open(wavStereoB, &err, 3), "Új szám jelzése: kézi váltás");
+        waitBuffered(p, kBlk);
+        out->pull(buf.data(), kBlk);
+        CHECK(starts == 3, "Új szám jelzése: a kézi váltás az első blokkban jelez");
+        p.stop();
+    }
+
     std::error_code ec;
     fs::remove(wavStereoA, ec);
     fs::remove(wavStereoB, ec);

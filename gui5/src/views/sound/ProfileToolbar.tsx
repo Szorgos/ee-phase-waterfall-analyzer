@@ -37,6 +37,7 @@ import {
   useChainBlockedKey,
 } from "@/views/sound/ProfileChainUi";
 import { ProfilePicker } from "@/views/sound/ProfilePicker";
+import { useModuleView } from "@/views/sound/useModuleView";
 import { useToolsStore } from "@/store/toolsStore";
 import { assignedDeviceProfile, effectiveOutputSink } from "@/utils/sinkUtils";
 
@@ -72,6 +73,8 @@ export function ProfileToolbar() {
 
   const stageMode = useDspStore((s) => s.stageMode);
   const setStageMode = useDspStore((s) => s.setStageMode);
+  // A modul saját nézetében (A terv) a hely a képé; a „‹ DSP-lánc” gomb visszahozza a profil- és a nézetsort
+  const moduleView = useModuleView() === "docked" && stageMode === "curve";
 
   const currentSink = useDspStore((s) => s.currentSink);
   const outputSinks = useDspStore((s) => s.outputSinks);
@@ -152,7 +155,7 @@ export function ProfileToolbar() {
 
   return (
     <div className="flex flex-col gap-2 w-full aq-sound-toolbar">
-      <div className="flex items-center gap-2 flex-wrap w-full">
+      <div className={`flex items-center gap-2 flex-wrap w-full${moduleView ? " hidden" : ""}`}>
         {/* Profilválasztó lenyíló lista kis EQ-görbékkel (F-026) */}
         <ProfilePicker profile={profile} />
 

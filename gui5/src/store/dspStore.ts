@@ -1,3 +1,17 @@
+import {
+  behaviourPatch,
+  DEFAULT_HARMONICS,
+  harmonicsFields,
+  harmonicsForProfile,
+  mergeHarmonics,
+  parseHarmonics,
+  type HarmonicsEased,
+  type HarmonicsModel,
+  type HarmonicsParams,
+  type HarmonicsPatch,
+} from "@/dsp/harmonics";
+import type { HarmonicsModelMessage } from "@/ws/protocol";
+import { compressorFields, DEFAULT_COMPRESSOR, parseCompressor, type CompressorParams, type CompressorPatch } from "@/dsp/compressor";
 import { create } from "zustand";
 import {
   buildAeirFrame,
@@ -532,6 +546,12 @@ export interface DspState {
   limiterGr: number;
   loudness: LoudnessParams;
   bass: BassParams;
+  harmonics: HarmonicsParams;
+  /** A motor által küldött jelleggörbe; `null`: még nem jött. */
+  harmonicsModel: HarmonicsModel | null;
+  /** A modul késése (ms), ha hat. */
+  harmonicsLatencyMs: number | null;
+  compressor: CompressorParams;
   stereo: StereoParams;
   monoBass: MonoParams;
   /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
@@ -733,6 +753,16 @@ export interface DspState {
   setLimiter: (patch: Partial<LimiterParams>) => void;
   setLoudness: (patch: Partial<LoudnessParams>) => void;
   setBass: (patch: Partial<BassParams>) => void;
+  /** Felharmonikusok: részleges beállítás (`set_harmonics`), és az A/B. */
+  setHarmonics: (patch: HarmonicsPatch) => void;
+  /** Az Egyenletesre váltás miatti átállás, amíg visszavonható (csak a felületé, nem mentődik). */
+  harmonicsEased: HarmonicsEased | null;
+  /** A viselkedés kézi váltása (behaviourPatch); a visszavonás az erősödőre váltással azonos. */
+  setHarmonicsBehaviour: (dynamics: 0 | 1) => void;
+  setHarmonicsCompare: (compare: boolean) => void;
+  /** Kompresszor: részleges beállítás (`set_compressor`), és az A/B. */
+  setCompressor: (patch: CompressorPatch) => void;
+  setCompressorCompare: (compare: boolean) => void;
   setStereo: (patch: Partial<StereoParams>) => void;
   setMono: (patch: Partial<MonoParams>) => void;
   /** S10-M3: piszkozat gépelés közben (csak előnézet; a motorba nem megy). */
@@ -1379,6 +1409,8 @@ const DEFAULT_MODULES: Record<DspModuleId, boolean> = {
   crossfeed: false,
   stereo: false,
   bass: false,
+  harmonics: false,
+  compressor: false,
   mono: false,
   autogain: false,
   limiter: false,
@@ -1435,6 +1467,11 @@ export const useDspStore = create<DspState>((set, get) => ({
   limiterGr: 0,
   loudness: { ...DEFAULT_LOUDNESS },
   bass: { ...DEFAULT_BASS },
+  harmonics: DEFAULT_HARMONICS,
+  harmonicsModel: null,
+  harmonicsLatencyMs: null,
+  harmonicsEased: null,
+  compressor: DEFAULT_COMPRESSOR,
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
   phaseSmooth: PHASE_SMOOTH_OFF,
@@ -1500,6 +1537,12 @@ export const useDspStore = create<DspState>((set, get) => ({
   visual: loadVisualSettings(),
 
   ingestServerMessage: (msg) => {
+    if (msg.type === "harmonics_model") {
+      const m = msg as HarmonicsModelMessage;
+      if (Array.isArray(m.x) && Array.isArray(m.y) && m.x.length === m.y.length && m.x.length > 1)
+        set({ harmonicsModel: { drive: m.drive, topology: m.topology, x: m.x, y: m.y, shifts: m.shifts, curves: m.curves, load: m.load ?? null } });
+      return;
+    }
     if (msg.type === "state") {
       const m = msg as EngineStateMessage;
       const prev = get();
@@ -1752,6 +1795,8 @@ export const useDspStore = create<DspState>((set, get) => ({
               compare: toBool(m.magic.compare, prev.magic.compare),
             }
           : prev.magic,
+        harmonics: parseHarmonics(m.harmonics, prev.harmonics),
+        compressor: parseCompressor(m.compressor, prev.compressor),
         presetsDoc: nextPresets,
       });
 
@@ -1792,6 +1837,8 @@ export const useDspStore = create<DspState>((set, get) => ({
       const patch: Partial<DspState> = {};
       if (typeof m.gr === "number") patch.limiterGr = m.gr;
       if (m.magic && typeof m.magic === "object") patch.magicDiag = m.magic;
+      const harmLatency = typeof m.harmonics?.latencyMs === "number" ? m.harmonics.latencyMs : null;
+      if (harmLatency !== get().harmonicsLatencyMs) patch.harmonicsLatencyMs = harmLatency;
       if (Array.isArray(m.outputSinks)) patch.outputSinks = m.outputSinks;
       if (typeof m.currentSink === "string") patch.currentSink = m.currentSink;
       if (Object.keys(patch).length > 0) set(patch);
@@ -2148,6 +2195,8 @@ export const useDspStore = create<DspState>((set, get) => ({
       const nextModules = { ...s.modules, [mod]: enabled };
       const nextAb = { ...s.ab };
       let nextMagic = s.magic;
+      let nextHarmonics = s.harmonics;
+      let nextCompressor = s.compressor;
       // EQ <-> Convolver kölcsönös kizárás
       if (mod === "eq" && enabled) {
         nextModules.convolver = false;
@@ -2164,8 +2213,10 @@ export const useDspStore = create<DspState>((set, get) => ({
         if (mod === "loudness") nextAb.loudness = false;
         if (mod === "stereo") nextAb.stereo = false;
         if (mod === "magic") nextMagic = { ...s.magic, compare: false };
+        if (mod === "harmonics") nextHarmonics = { ...s.harmonics, compare: false, solo: 0 };
+        if (mod === "compressor") nextCompressor = { ...s.compressor, compare: false };
       }
-      return { modules: nextModules, ab: nextAb, magic: nextMagic };
+      return { modules: nextModules, ab: nextAb, magic: nextMagic, harmonics: nextHarmonics, compressor: nextCompressor };
     });
 
     sendEngineMessage({
@@ -2647,6 +2698,37 @@ export const useDspStore = create<DspState>((set, get) => ({
       outputGain: next.outputGain,
     });
     noteChainEdit(get, set, { bass: chainSection("bass", patch) });
+  },
+
+  setHarmonics: (patch) => {
+    const next = mergeHarmonics(get().harmonics, patch);
+    set({ harmonics: next });
+    sendEngineMessage({ type: "set_harmonics", ...harmonicsFields(patch) });
+    noteChainEdit(get, set, { harmonics: harmonicsForProfile(next) });
+  },
+
+  setHarmonicsBehaviour: (dynamics) => {
+    const s = get();
+    const { patch, eased } = behaviourPatch(s.harmonics, dynamics, s.harmonicsEased, s.presetsDoc.active);
+    set({ harmonicsEased: eased });
+    s.setHarmonics(patch);
+  },
+
+  setCompressor: (patch) => {
+    const next = { ...get().compressor, ...patch };
+    set({ compressor: next });
+    sendEngineMessage({ type: "set_compressor", ...compressorFields(patch) });
+    noteChainEdit(get, set, { compressor: compressorFields(next) });
+  },
+
+  setCompressorCompare: (compare) => {
+    set((s) => ({ compressor: { ...s.compressor, compare } }));
+    sendEngineMessage({ type: "set_compressor_compare", compare: compare ? 1 : 0 });
+  },
+
+  setHarmonicsCompare: (compare) => {
+    set((s) => ({ harmonics: { ...s.harmonics, compare } }));
+    sendEngineMessage({ type: "set_harmonics_compare", compare: compare ? 1 : 0 });
   },
 
   setStereo: (patch) => {

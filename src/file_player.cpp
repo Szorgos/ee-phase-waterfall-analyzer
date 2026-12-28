@@ -1127,6 +1127,18 @@ bool FilePlayer::appendNextLocked() {
     return false;
 }
 
+void FilePlayer::markTrackStartsLocked(uint64_t w, size_t written) {
+    // Felmintavételezéskor egy szám a szűrő késleltetésével odébb kezdődik, és egy nagyon rövid szám mintái már a következő
+    // szám olvasása közben jönnek ki: ezért minden, még nem jelzett számot megnézünk (legfeljebb néhány van)
+    const uint64_t at = base_.load() + w;
+    for (Segment& s : segs_) {
+        const uint64_t off = s.start > at ? s.start - at : 0;
+        if (!s.fresh || off >= written) continue;
+        modRing_[static_cast<size_t>((w + off) % ringFrames_)] |= kFrameTrackStart;
+        s.fresh = false;
+    }
+}
+
 void FilePlayer::prefillLocked() {
     // Időkorlát (kPrefillMaxMs): ha a dekódolás lassabb a valós időnél, és a kimenet közben már fogyaszt (tekerés,
     // számváltás meglévő hangfolyamon), a puffer soha nem telne meg, és a hívó (a vezérlő szál) a zárral együtt
@@ -1224,8 +1236,9 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
                 const size_t idx = pos * 2;
                 ring_[idx] = upsampleOutBuf_[2 * i];
                 ring_[idx + 1] = upsampleOutBuf_[2 * i + 1];
-                modRing_[pos] = 1u;   // felmintavételező szűrő kiürítése: a jel már módosult
+                modRing_[pos] = kFrameModified;   // felmintavételező szűrő kiürítése: a jel már módosult
             }
+            markTrackStartsLocked(w, flFrames);
             wr_.store(w + flFrames, std::memory_order_release);
             // A1: a szűrő kiürítésekor (drain) a bemeneti keretek hangideje már el lett könyvelve,
             // ezért itt csak a szál CPU-idejét adjuk hozzá (nincs dupla hangidő).
@@ -1293,11 +1306,12 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
                 const size_t idx = pos * 2;
                 ring_[idx] = upsampleOutBuf_[2 * i];
                 ring_[idx + 1] = upsampleOutBuf_[2 * i + 1];
-                modRing_[pos] = 1u;   // fel-/le-mintavételezés vagy szűrő a DAC rátáján
+                modRing_[pos] = kFrameModified;   // fel-/le-mintavételezés vagy szűrő a DAC rátáján
             }
+            markTrackStartsLocked(w, outFrames);
             wr_.store(w + outFrames, std::memory_order_release);
         } else {
-            const uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0) ? 1u : 0u;
+            const uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0) ? kFrameModified : uint8_t{0};
             for (size_t i = 0; i < got; ++i) {
                 const size_t pos = static_cast<size_t>((w + i) % ringFrames_);
                 const size_t idx = pos * 2;
@@ -1305,6 +1319,7 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
                 ring_[idx + 1] = stereoMixBuf_[2 * i + 1];
                 modRing_[pos] = segMod;
             }
+            markTrackStartsLocked(w, got);
             wr_.store(w + got, std::memory_order_release);
         }
         decoderCpuMeter_.endSpanFrames(cpuStart, got, decRate > 0 ? decRate : rate_);
@@ -1411,7 +1426,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
                     rtGain_ = 1.0f - static_cast<float>(rtFadeRem_) * inv;
                     stereo[2 * i] *= rtGain_;
                     stereo[2 * i + 1] *= rtGain_;
-                    blkMod = 1u;
+                    blkMod |= kFrameModified;
                 }
             }
         }
@@ -1424,7 +1439,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
             const size_t idx = pos * 2;
             stereo[2 * i] = ring_[idx] * rtGain_;
             stereo[2 * i + 1] = ring_[idx + 1] * rtGain_;
-            blkMod = 1u;
+            blkMod |= modRing_[pos] | kFrameModified;
         }
         if (n < wantFrames) {
             rtFadeRem_ = 0u;
@@ -1435,7 +1450,9 @@ void FilePlayer::render(float* stereo, size_t frames) {
         }
     }
     if (n < frames) std::memset(stereo + 2 * n, 0, (frames - n) * 2 * sizeof(float));
-    reportInputModified(blkMod != 0u);
+    if (blkMod & kFrameTrackStart)
+        if (const TrackStartFn fn = trackStartFn_.load(std::memory_order_acquire)) fn(trackStartCtx_.load(std::memory_order_relaxed));
+    reportInputModified((blkMod & kFrameModified) != 0u);
     rd_.store(r + n, std::memory_order_release);
     played_.fetch_add(n);
     if (n < wantFrames && eof_.load()) {

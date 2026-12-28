@@ -170,6 +170,8 @@ const MODULE_KEYS: ReadonlyArray<[id: string, key: string]> = [
   ["crossfeed", "mod.crossfeed"],
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
+  ["harmonics", "mod.harmonics"],
+  ["compressor", "mod.compressor"],
   ["mono", "mod.mono"],
   ["subsonic", "ctl.monoSubsonic"],
   ["autogain", "mod.autogain"],

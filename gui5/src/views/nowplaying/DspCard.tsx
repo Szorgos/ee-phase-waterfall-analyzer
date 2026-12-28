@@ -42,6 +42,8 @@ const MODULE_NAME_KEYS: readonly (readonly [DspModuleId | "subsonic", string])[]
   ["crossfeed", "mod.crossfeed"],
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
+  ["harmonics", "mod.harmonics"],
+  ["compressor", "mod.compressor"],
   ["mono", "mod.mono"],
   ["subsonic", "ctl.monoSubsonic"],
   ["autogain", "mod.autogain"],

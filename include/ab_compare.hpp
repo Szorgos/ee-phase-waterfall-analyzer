@@ -28,13 +28,15 @@ public:
      *             az AetherChain static_assert-tel őrzi), a mono FIR-hez 2^16 kell. Az EQ
      *             FIR/FFT-késleltetése a lejátszó 16-os rangján 98 304 minta: a 8192-es blokkal együtt ehhez 2^17 kell.
      *             A Loudness FFT-je legfeljebb 65 536 minta: ehhez 2^18.
+     * @param levelMs a szintkiegyenlítés időállandója. A Kompresszoré hosszú: rövid idővel az eredeti a feldolgozott
+     *             hangerőmozgását követné, és nem hallatszana a különbség.
      */
-    explicit AbCompare(size_t ring = kRing) : ring_(ring) {}
+    explicit AbCompare(size_t ring = kRing, double levelMs = kLevelMs) : ring_(ring), levelMs_(levelMs) {}
 
     void setSampleRate(double sr, size_t maxBlock) {
         sr_ = sr > 0.0 ? sr : 48000.0;
         rampStep_ = 1.0 / (kRampMs * 0.001 * sr_);
-        levelCoef_ = 1.0 / (kLevelMs * 0.001 * sr_);
+        levelCoef_ = 1.0 / (levelMs_ * 0.001 * sr_);
         ringL_.assign(ring_, 0.0f);
         ringR_.assign(ring_, 0.0f);
         dryL_.assign(maxBlock, 0.0f);
@@ -53,10 +55,11 @@ public:
 
     /**
      * A modul feldolgozása egy blokkra. A `stage` a bemeneten (L, R) helyben futtatja a modult. compare = true: az eredeti
-     * (a `delay` mintával késleltetett, szintre igazított) jel szól; különben a feldolgozott.
+     * (a `delay` mintával késleltetett, szintre igazított) jel szól; különben a feldolgozott. match = false: az eredeti a
+     * saját szintjén.
      */
     template <class Stage>
-    void process(float* L, float* R, size_t n, size_t delay, bool compare, Stage&& stage) {
+    void process(float* L, float* R, size_t n, size_t delay, bool compare, Stage&& stage, bool match = true) {
         if (n == 0) return;
         const size_t mask = ring_ - 1;
         delay = std::min(delay, ring_ - n);
@@ -81,7 +84,12 @@ public:
             ew_ += levelCoef_ * (pw - ew_);
             ed_ += levelCoef_ * (pd - ed_);
         }
-        gain_ = std::sqrt((ew_ + 1e-12) / (ed_ + 1e-12));
+        const double want = match ? std::sqrt((ew_ + 1e-12) / (ed_ + 1e-12)) : 1.0;
+        // A kiegyenlítés ki- és bekapcsolása is az áttűnés hossza alatt simul
+        if (match == match_) gain_ = matchLeft_ > 0.0 ? gain_ + (want - gain_) * std::min(1.0, static_cast<double>(n) * rampStep_ / matchLeft_) : want;
+        else matchLeft_ = 1.0;
+        match_ = match;
+        matchLeft_ = std::max(0.0, matchLeft_ - static_cast<double>(n) * rampStep_);
 
         const double target = compare ? 1.0 : 0.0;
         if (mix_ == 0.0 && target == 0.0) return;   // az eredeti ág nem szól: a kimenet a feldolgozott jel
@@ -95,12 +103,15 @@ public:
 
 private:
     size_t ring_ = kRing;
+    double levelMs_ = kLevelMs;
     double sr_ = 48000.0;
     double rampStep_ = 0.0, levelCoef_ = 0.0;
     std::vector<float> ringL_, ringR_, dryL_, dryR_;
     size_t wpos_ = 0;
     double ew_ = 0.0, ed_ = 0.0, gain_ = 1.0;
     double mix_ = 0.0;
+    bool match_ = true;
+    double matchLeft_ = 0.0;
 };
 
 } // namespace abcmp

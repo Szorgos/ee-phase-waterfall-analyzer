@@ -44,6 +44,8 @@
 #include "ir_curve.hpp"
 #include "ee_dsp.hpp"
 #include "live_quality.hpp"
+#include "compressor_json.hpp"
+#include "harmonics_json.hpp"
 #include "self_path.hpp"
 #include "media_session.hpp"
 #include "room/measurement_manager.hpp"
@@ -93,6 +95,10 @@ struct BridgeCallbacks {
     std::function<double()> gainReduction;
     /** A Bass Enhancer felharmonikus-szintje dB-ben (opcionális, a spektrum üzenethez). */
     std::function<double()> bassHarmonics;
+    /** A Felharmonikusok végfok-modelljének élő értékei, in = -1: nem fut (opcionális, spectrum.hx). */
+    std::function<HarmonicsLive()> harmonicsInput;
+    /** A Kompresszor élő értékei, bands = 0: nem fut (opcionális, spectrum.cx). */
+    std::function<CompressorLive()> compressorLive;
     // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
     // nincs beállítva: a futásidejű mezők elmaradnak
     std::function<MonoRuntime(int zone, const ParamData& wanted)> monoRuntime;
@@ -3938,6 +3944,8 @@ private:
             else if (mod == "outstage") p.set(kFlagOutStage, on);
             else if (mod == "loudness") p.set(kFlagLoudness, on);
             else if (mod == "stereo") p.set(kFlagStereoTools, on);
+            else if (mod == "harmonics") p.set(kFlagHarmonics, on);
+            else if (mod == "compressor") p.set(kFlagCompressor, on);
             else changed = false;
             // Az EQ és a Konvolver egymást kizárja: a másik kikapcsolódik
             if (on && mod == "eq") p.set(kFlagConvolver, false);
@@ -3948,6 +3956,8 @@ private:
             if (!on && mod == "mono") p.monoCompare = 0;
             if (!on && mod == "loudness") p.loudCompare = 0;
             if (!on && mod == "stereo") p.stCompare = 0;
+            if (!on && mod == "harmonics") p.harmCompare = p.harmSolo = 0;
+            if (!on && mod == "compressor") p.compCompare = 0;
         } else if (type == "set_eq_compare") {
             p.eqCompare = num(msg, "compare", p.eqCompare) != 0.0 ? 1 : 0;
         } else if (type == "set_conv_compare") {
@@ -3960,6 +3970,23 @@ private:
             p.loudCompare = num(msg, "compare", p.loudCompare) != 0.0 ? 1 : 0;
         } else if (type == "set_stereo_compare") {
             p.stCompare = num(msg, "compare", p.stCompare) != 0.0 ? 1 : 0;
+        } else if (type == "set_harmonics") {   // részleges is lehet; hibás mezőnél nincs változás (harmonics_json.hpp)
+            if (const std::string bad = harm::applyMessage(msg, p); !bad.empty()) {
+                sendText("{\"type\":\"error\",\"error\":\"harmonics\",\"reason\":\"" + bad + "\"}");
+                return;
+            }
+        } else if (type == "set_harmonics_compare") {
+            p.harmCompare = num(msg, "compare", p.harmCompare) != 0.0 ? 1 : 0;
+        } else if (type == "set_compressor") {   // részleges is lehet; hibás mezőnél nincs változás (compressor_json.hpp)
+            if (const std::string bad = comp::applyMessage(msg, p); !bad.empty()) {
+                sendText("{\"type\":\"error\",\"error\":\"compressor\",\"reason\":\"" + bad + "\"}");
+                return;
+            }
+        } else if (type == "set_compressor_compare") {
+            p.compCompare = num(msg, "compare", p.compCompare) != 0.0 ? 1 : 0;
+        } else if (type == "get_harmonics_model") {
+            sendText(harm::modelJson(p, reqSeq));
+            return;
         } else if (type == "set_mono") {
             // S2: 10–60 Hz, 1 Hz-es lépés. A tört érték a legközelebbi egészre kerekedik (régen csonkolódott). Csak a 0 és
             // a 0 alatti érték (és a NaN) kapcsol ki; a tartományon kívüli pozitív érték a szélre áll (9,4 -> 10, 61 -> 60).
@@ -4317,6 +4344,9 @@ private:
             s += ",\"bh\":";
             appendFloat(s, cb_.bassHarmonics(), 1);
         }
+        if (const std::string h = harmonicsLive(); !h.empty()) s += ",\"hx\":" + h;
+        if (cb_.compressorLive)
+            if (const std::string c = comp::liveJson(cb_.compressorLive()); !c.empty()) s += ",\"cx\":" + c;
         if (includeStereo) {
             s += ",\"levels_l\":[";
             const auto& ll = a.levelsL();
@@ -4334,6 +4364,19 @@ private:
         }
         s += "}";
         return s;
+    }
+
+    /** spectrum.hx (harm::liveJson), legfeljebb 10-szer másodpercenként újraszámolva; üres, ha a végfok-modell nem fut. */
+    std::string harmonicsLive() const {
+        if (!cb_.harmonicsInput || !cb_.getParams) return {};
+        const HarmonicsLive live = cb_.harmonicsInput();
+        if (live.in < 0.0f) return {};
+        const auto now = std::chrono::steady_clock::now();
+        if (harmLive_.empty() || now - harmLiveAt_ >= std::chrono::milliseconds(100)) {
+            harmLive_ = harm::liveJson(cb_.getParams(), live);
+            harmLiveAt_ = now;
+        }
+        return harmLive_;
     }
 
     /**
@@ -4391,6 +4434,12 @@ private:
         if (cb_.statusFields) {
             std::string extra = cb_.statusFields();
             if (!extra.empty()) { s += ','; s += extra; }
+        }
+        if (cb_.getParams) {   // a modul késése, ha hat (384 kHz fölött a lánc átenged)
+            const ParamData p = cb_.getParams();
+            const uint32_t sr = qualityRate();
+            if (harm::active(p) && sr <= audioopt::kMaxDspRate)
+                s += ",\"harmonics\":" + modjson::Writer().real("latencyMs", 1000.0 * static_cast<double>(harm::latencyFor(p, sr)) / sr).done();
         }
         if (cb_.magicDiagJson) {
             const std::string m = cb_.magicDiagJson();
@@ -4533,6 +4582,10 @@ public:
             caps += "\"phase_smooth\"";
             hasCap = true;
         }
+        if (cb_.getParams && cb_.setParams) {   // Felharmonikusok (harmonics_json.hpp)
+            caps += ",\"harmonics\"";   // az előző elem miatt a lista itt már nem üres
+            caps += ",\"compressor\"";   // Kompresszor (compressor_json.hpp)
+        }
         if (canLoadProfile()) {   // A9: teljes hanglánc a profilban ("chain" mező, load_profile -> profile_loaded)
             if (hasCap) caps += ",";
             caps += "\"profile_chain\"";
@@ -4574,6 +4627,8 @@ public:
         s += ",\"outstage\":"; s += p.has(kFlagOutStage) ? "1" : "0";
         s += ",\"loudness\":"; s += p.has(kFlagLoudness) ? "1" : "0";
         s += ",\"stereo\":"; s += p.has(kFlagStereoTools) ? "1" : "0";
+        s += ",\"harmonics\":"; s += p.has(kFlagHarmonics) ? "1" : "0";
+        s += ",\"compressor\":"; s += p.has(kFlagCompressor) ? "1" : "0";
         s += "},\"crossfeedPreset\":" + std::to_string(p.crossfeedPreset);
         s += ",\"eqMode\":" + std::to_string(p.eqMode);
         s += ",\"eqLowBands\":"; s += p.has(kFlagEqLinearBass) ? "1" : "0";   // mély sávok: 0 pontos, 1 végig lineáris
@@ -4665,6 +4720,8 @@ public:
         }
         s += '}';
         if (!zoned) s += ",\"phase_smooth\":" + buildPhaseSmoothJson(p);   // csak a fő lánc kaphatja (S10 zár)
+        s += ",\"harmonics\":" + harm::stateJson(p);
+        s += ",\"compressor\":" + comp::stateJson(p);
         s += ",\"autogain\":{\"target\":"; appendFloat(s, p.agcTargetLufs, 1);
         s += ",\"maxGain\":"; appendFloat(s, p.agcMaxGainDb, 1); s += '}';
         s += ",\"outstage\":{\"delayL\":"; appendFloat(s, p.chDelayMs[0], 2);
@@ -4773,6 +4830,8 @@ private:
     mutable std::mutex qualityMu_;
     std::array<QualityUndo, multiout::kMaxOutputs> qualityUndo_{};
     mutable uint32_t firCacheSr_ = 0;
+    mutable std::string harmLive_;   // spectrum.hx (csak a híd szála)
+    mutable std::chrono::steady_clock::time_point harmLiveAt_{};
     mutable liveq::FirLatency firCache_{};
     std::atomic<bool> running_{false};
     std::atomic<size_t> clientCount_{0};

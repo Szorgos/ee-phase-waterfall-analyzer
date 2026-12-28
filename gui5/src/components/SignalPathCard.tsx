@@ -20,6 +20,8 @@ const DSP_MODULE_KEYS: readonly DspModuleId[] = [
   "crossfeed",
   "stereo",
   "bass",
+  "harmonics",
+  "compressor",
   "mono",
   "autogain",
   "limiter",

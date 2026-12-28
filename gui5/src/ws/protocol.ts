@@ -13,6 +13,8 @@ export type DspModuleId =
   | "crossfeed"
   | "stereo"
   | "bass"
+  | "harmonics"
+  | "compressor"
   | "mono"
   | "autogain"
   | "limiter"
@@ -358,6 +360,8 @@ export interface EngineStatusMessage {
   outputSinks?: SinkInfo[];
   platform?: string;
   magic?: MagicDiagStatus;
+  /** Csak ha a Felharmonikusok hat: a modul késése. */
+  harmonics?: { latencyMs?: number };
   media?: {
     available?: boolean;
     live?: boolean;
@@ -500,6 +504,10 @@ export interface EngineStateMessage {
   limiter?: Partial<Record<string, number | boolean>>;
   loudness?: Partial<Record<string, number | boolean>>;
   bass?: Partial<Record<string, number | boolean>>;
+  /** Felharmonikusok (caps „harmonics”, `include/harmonics_json.hpp` stateJson); értelmezés: `@/dsp/harmonics`. */
+  harmonics?: Record<string, unknown>;
+  /** Kompresszor (caps „compressor”, `include/compressor_json.hpp` stateJson); értelmezés: `@/dsp/compressor`. */
+  compressor?: Record<string, unknown>;
   stereo?: Partial<Record<string, number | boolean>>;
   monoBass?: Partial<MonoParams> & Partial<MonoRuntime>;
   /**
@@ -634,6 +642,10 @@ export interface SpectrumMessage {
   peak_r?: number;
   gr?: number;
   bh?: number;
+  /** A Felharmonikusok végfok-modellje, ha fut: bemenő csúcs a névlegeshez képest, és a görbe H2–H5 értéke (dB). */
+  hx?: { in: number; db: Array<number | null>; shift?: number };
+  /** A Kompresszor, ha fut (dB): be- és kimenő szint, a felvétel átlaga, sávonként a változtatás és a bemenő szint. */
+  cx?: { in: number; out: number; ref: number; gain: number[]; level: number[] };
   [key: string]: unknown;
 }
 
@@ -650,6 +662,21 @@ export interface EqResponseMessage {
   phase?: number[];
   magR?: number[];
   phaseR?: number[];
+}
+
+/** A futó jelleggörbe (`get_harmonics_model` válasza) és a hangszóró visszahatása. */
+export interface HarmonicsModelMessage {
+  type: "harmonics_model";
+  seq?: number;
+  topology: number;
+  drive: number;
+  mismatch: number;
+  x: number[];
+  y: number[];
+  /** Csak ellenüteműnél: a munkapont eltolódásai (V), és a hozzájuk tartozó görbék. */
+  shifts?: number[];
+  curves?: number[][];
+  load: { freq: number[]; db: number[] } | null;
 }
 
 export interface TargetsMessage {
@@ -1851,6 +1878,7 @@ export type ServerMessage =
   | EngineStateMessage
   | SpectrumMessage
   | EqResponseMessage
+  | HarmonicsModelMessage
   | TargetsMessage
   | MultiOutMessage
   | WayEqErrorMessage
@@ -1923,7 +1951,40 @@ export type ClientMessage =
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }
   | { type: "set_bass_compare"; compare: 0 | 1 }
+  | { type: "set_harmonics_compare"; compare: 0 | 1 }
   | { type: "set_mono_compare"; compare: 0 | 1 }
+  /** Részleges is lehet; hibánál „error” típusú válasz jön (`error: "harmonics"`, `reason`: a mező neve) */
+  | {
+      type: "set_harmonics";
+      mode?: number;
+      amount?: number;
+      bands?: number;
+      xover?: number[];
+      on?: number[];
+      pct?: number[][];
+      dynamics?: number;
+      match?: number;
+      solo?: number;
+      tube?: { topology?: number; drive?: number; mismatch?: number; load?: number };
+    }
+  | { type: "get_harmonics_model"; seq?: number }
+  | { type: "set_compressor_compare"; compare: 0 | 1 }
+  /** Részleges is lehet; hibánál „error” típusú válasz jön (`error: "compressor"`, `reason`: a mező neve) */
+  | {
+      type: "set_compressor";
+      amount?: number;
+      bands?: number;
+      xover?: number[];
+      on?: number[];
+      pct?: number[];
+      attack?: number;
+      release?: number;
+      maxUp?: number;
+      maxDown?: number;
+      floor?: number;
+      sidechain?: number;
+      match?: number;
+    }
   | { type: "set_loudness_compare"; compare: 0 | 1 }
   | { type: "set_stereo_compare"; compare: 0 | 1 }
   | { type: "set_crossfeed"; fcut: number; feed: number; preset: number }
