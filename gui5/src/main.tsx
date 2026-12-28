@@ -4,6 +4,7 @@ import { ensureDictionariesLoaded } from "@/i18n";
 import "@/styles/app.css";
 import { App } from "./App";
 import { installNumberWheelGuard } from "@/utils/numberWheelGuard";
+import { installRoomAbSync } from "@/store/roomAbSync";
 
 /**
  * A sikeres első React DOM-commit után jelzi az index.html őr-szkriptjének,
@@ -19,6 +20,7 @@ function MountedApp() {
 
 async function bootstrap() {
   installNumberWheelGuard();
+  installRoomAbSync();
   await ensureDictionariesLoaded();
   const rootEl = document.getElementById("root");
   if (rootEl) {

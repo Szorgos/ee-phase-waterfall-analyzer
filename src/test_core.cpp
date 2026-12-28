@@ -3056,7 +3056,7 @@ static void testKikapcsolas() {
     ParamData cur = transparentParams();
     const std::string eq = R"("bands":[{"type":1,"freq":100,"gain":2,"q":1}],"preamp":0)";
     const std::string body = R"("presets":{"Kés":{)" + eq + R"(,"delayLMs":0,"delayRMs":10},"Kés2":{)" + eq + R"(,"delayLMs":3},"Sima":{)" + eq +
-                             R"(},"Szűrő":{"kind":"ir","ir":{"id":"aabbccdd00112233"},"bands":[]}}})";
+                             R"(},"Láncos":{)" + eq + R"(,"chain":{"v":1,"modules":{"loudness":1}}},"Szűrő":{"kind":"ir","ir":{"id":"aabbccdd00112233"},"bands":[]}}})";
     std::string presets = R"({"version":1,"active":"Sima",)" + body;
     IrData ir;
     ir.name = "szoba"; ir.sampleRate = 48000; ir.left.assign(64, 0.0f); ir.left[0] = 1.0f;
@@ -3129,6 +3129,25 @@ static void testKikapcsolas() {
     send({ R"({"type":"set_module_eq","val":1})", R"({"type":"set_eq_compare","compare":1})" });
     p = load("Szűrő");
     CHECK(!p.has(kFlagEq) && p.eqCompare == 0, "szűrőprofil: a kikapcsolt Equalizer „Eredeti” állása sem marad bent");
+
+    // Profilváltás: minden modul „Feldolgozott”, lánc nélküli és láncos profilnál is, a bekapcsolva maradó moduloké is
+    {
+        const auto allOriginal = [&] {
+            std::lock_guard<std::mutex> lk(mu);
+            for (const uint32_t f : { kFlagEq, kFlagBass, kFlagMono, kFlagLoudness, kFlagStereoTools, kFlagMagic, kFlagHarmonics, kFlagCompressor }) cur.set(f, true);
+            cur.eqCompare = cur.convCompare = cur.bassCompare = cur.monoCompare = cur.loudCompare = cur.stCompare = 1;
+            cur.magicCompare = cur.harmCompare = cur.compCompare = 1;
+        };
+        const auto original = [](const ParamData& d) {
+            return d.eqCompare + d.convCompare + d.bassCompare + d.monoCompare + d.loudCompare + d.stCompare + d.magicCompare + d.harmCompare + d.compCompare;
+        };
+        allOriginal();
+        p = load("Sima");
+        CHECK(original(p) == 0 && p.has(kFlagEq) && p.has(kFlagBass) && p.has(kFlagLoudness), "profilváltás után minden modul „Feldolgozott” (%d „Eredeti”)", original(p));
+        allOriginal();
+        p = load("Láncos");
+        CHECK(original(p) == 0 && p.has(kFlagEq) && p.has(kFlagLoudness), "láncos profilnál is (%d „Eredeti”)", original(p));
+    }
 
     // Profil láncából kikapcsolt Bass: ugyanaz a szabály
     {

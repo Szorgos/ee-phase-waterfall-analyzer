@@ -592,6 +592,12 @@ struct ParamDataV3 {
 };
 } // namespace legacy
 
+/** Minden modul A/B állása „Feldolgozott” (újraindítás és profilváltás után). */
+inline void clearCompare(ParamData& d) {
+    d.eqCompare = d.convCompare = d.bassCompare = d.monoCompare = d.loudCompare = d.stCompare = 0;
+    d.magicCompare = d.harmCompare = d.compCompare = 0;
+}
+
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
  * v19: közvetlen másolat. v18: a Felharmonikusok és a Kompresszor nélkül (alap: ki; a két bit a v18-ban nem volt használva).
@@ -622,20 +628,12 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         if (size != want) return false;
         ParamData d{};
         std::memcpy(static_cast<void*>(&d), bytes, want);
-        d.magicCompare = 0;   // az A/B összehasonlítás nem marad bekapcsolva újraindítás után, egyik modulnál sem
-        d.eqCompare = 0;
-        d.convCompare = 0;
-        d.bassCompare = 0;
-        d.monoCompare = 0;
+        clearCompare(d);      // az A/B összehasonlítás nem marad bekapcsolva újraindítás után, egyik modulnál sem
         d.bassListen = 0;     // „Csak a felharmonikusok”: hallgatási segéd, a zene nem tűnhet el miatta újraindítás után
-        d.loudCompare = 0;
-        d.stCompare = 0;
-        d.harmCompare = 0;
         d.harmSolo = 0;
         d.flags &= ~kProfileLoadMask;   // a számláló csak egy motorfutásra szól
         if (version < 16 && !d.has(kFlagMono)) d.subsonicHz = 0;   // v15-ig a vágás csak bekapcsolt Monóval hatott
         if (version < 18) d.flags &= ~(kFlagPhaseSmooth | kFlagEqLinearBass);   // ezek a bitek a v18 előtt nem voltak használva
-        d.compCompare = 0;
         if (version < 19) d.flags &= ~(kFlagHarmonics | kFlagCompressor);   // ez a bit a v19 előtt nem volt használva
         sanitizeParams(d);
         out = d;

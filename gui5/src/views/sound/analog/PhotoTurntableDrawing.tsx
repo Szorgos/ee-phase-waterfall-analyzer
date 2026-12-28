@@ -1,9 +1,12 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import { PHOTO_PLATE_RESOLUTION, PHOTO_TURNTABLE_ARM_CALIBRATION, PHOTO_TURNTABLE_PLATE_CALIBRATION } from "@/analog/photoCalibration";
+import { createStrobeRing, type StrobeRing } from "@/analog/photoStrobe";
 import { PHOTO_ARM_FRAME_COUNT, PHOTO_TT_CROP, photoArmFrame, photoArmPhase } from "@/analog/photoTurntable";
 import baseUrl from "@/assets/plates/turntable_gimbal_base.webp";
 import plateUrl from "@/assets/plates/turntable_plate.webp";
+import strobeBandUrl from "@/assets/plates/turntable_strobe_band.webp";
+import strobeLightUrl from "@/assets/plates/turntable_strobe_light.webp";
 import arm0Url from "@/assets/plates/turntable_tonearm_0.webp";
 import arm1Url from "@/assets/plates/turntable_tonearm_1.webp";
 import arm2Url from "@/assets/plates/turntable_tonearm_2.webp";
@@ -18,15 +21,16 @@ import { useFitStage, type FitStageOptions } from "./photoStage";
 import { fitLabelText, type TurntableLabel } from "./TurntableDrawing";
 
 /**
- * „Fotó – élő” lemezjátszó (F5). Fotóalaplap (a lemez barázdái, a tányér és a stroboszkóp-pöttyök a fotón vannak), rá
- * egy SVG-ben:
+ * „Fotó – élő” lemezjátszó (F5). Fotóalaplap (a lemez barázdái és a tányér a fotón vannak). Rajta a perem
+ * tisztított pöttysávja és a vándorló stroboszkóp-pöttyök egy vásznon (`photoStrobe`), fölötte egy SVG-ben:
  * - a lemezzel forgó címke a valódi borítóval, illetve címmel és előadóval („AQULIFY” csak adat nélkül), a címke
  *   ellipszisére lapítva; fölötte az orsócsap ugyanebből a fotóból (a csap a címke előtt áll);
  * - a forgás jelzőfénye és a fejkagyló árnyéka (`an-fx`);
  * - az álló kardántalp és a hangkar 8 képkockája: a karállás a közös `stepMotion` → `armDeg` értékből jön
  *   (`photoArmFrame`: a legközelebbi képkocka a forgáspont körül a tűhegyig elforgatva, a parkolásnál áttűnés).
- * A barázdák és a pöttyök forgásszimmetrikusak, ezért nem forognak (a stroboszkóp-lámpa alatt a helyes fordulatszámú
- * pöttysor amúgy is állni látszik). Gomb és tekerősáv nincs (V0); a forgó csoportban nincs `filter` és `mask`; CSS
+ * A barázdák forgásszimmetrikusak, ezért nem forognak. A pöttysor nem a tányér valódi fordulatával megy, hanem úgy,
+ * ahogy a stroboszkóp-lámpa alatt látszik: lassan vándorol a forgás irányába, álló lemeznél áll.
+ * Gomb és tekerősáv nincs (V0); a forgó csoportban nincs `filter` és `mask`; CSS
  * `transition` és `will-change` nincs, minden mozgás a közös `useAnalogAnimation` hurokból jön (`applyPhotoTtFrame`).
  */
 
@@ -41,6 +45,7 @@ export const PHOTO_TT_ROTATING_PARTS = ["disc"] as const;
 /** A képkockánként változó elemek (a rajz és az AnalogStage közti szerződés). */
 export const PHOTO_TT_PARTS = [
   ...PHOTO_TT_ROTATING_PARTS,
+  "strobe",
   "arm",
   ...Array.from({ length: PHOTO_ARM_FRAME_COUNT }, (_, i) => `armf${i}`),
   "armshadow",
@@ -63,6 +68,10 @@ const LABEL_SQUASH = (LBL.ry / LBL.rx).toFixed(4);
 const SHADOW_DX = 38;
 const SHADOW_DY = 3;
 
+const STROBE_RECT = PLATE.strobeBand.rect;
+/** vászon → pöttysor (a rajz hozza létre, a képkocka rajzolja) */
+const strobeRings = new WeakMap<Element, StrobeRing>();
+
 const r1 = (n: number) => n.toFixed(1);
 
 function setAttr(el: Element | null | undefined, name: string, value: string): void {
@@ -70,11 +79,12 @@ function setAttr(el: Element | null | undefined, name: string, value: string): v
 }
 
 /**
- * Egy képkocka a „Fotó – élő” lemezjátszón: a címke szöge, a kar képkockája és állása, az árnyék, a jelzőfény.
+ * Egy képkocka a „Fotó – élő” lemezjátszón: a címke szöge, a pöttysor, a kar képkockája és állása, az árnyék, a jelzőfény.
  * A `running` (forog-e a tányér) a jelzőfényt kapcsolja.
  */
 export function applyPhotoTtFrame(parts: PartMap, m: Pick<AnalogMotionState, "platterDeg" | "armDeg">, running: boolean): void {
   setAttr(parts.disc, "transform", `rotate(${r1(m.platterDeg)})`);
+  if (parts.strobe) strobeRings.get(parts.strobe)?.draw(m.platterDeg);
   const f = photoArmFrame(photoArmPhase(m.armDeg));
   for (let i = 0; i < PHOTO_ARM_FRAME_COUNT; i++) {
     const el = parts[`armf${i}`];
@@ -156,7 +166,19 @@ interface PhotoTurntableProps extends DrawingProps {
 function PhotoTurntableDrawingBody({ idp, reg, label, fitOptions }: PhotoTurntableProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const strobeRef = useRef<HTMLCanvasElement | null>(null);
   useFitStage(hostRef, stageRef, PHOTO_TT_CROP, undefined, fitOptions);
+  useLayoutEffect(() => {
+    const canvas = strobeRef.current;
+    if (!canvas) return;
+    const ring = createStrobeRing(canvas, strobeLightUrl);
+    strobeRings.set(canvas, ring);
+    return () => {
+      strobeRings.delete(canvas);
+      ring.dispose();
+    };
+  }, []);
+  const regStrobe = reg("strobe");
 
   const f0 = photoArmFrame(0);
   const pin = ARM.spindlePin;
@@ -170,6 +192,18 @@ function PhotoTurntableDrawingBody({ idp, reg, label, fitOptions }: PhotoTurntab
     <div ref={hostRef} className="an-photo-host" aria-hidden="true" data-testid="analog-photo-tt">
       <div ref={stageRef} className="an-photo-stage" style={{ width: W, height: H }}>
         <img src={plateUrl} alt="" draggable={false} className="an-photo-plate" />
+        {/* a perem: háttérként a pöttyök nélküli sáv (elfedi a fotó álló pöttyeit), rárajzolva a vándorló pöttyök */}
+        <canvas
+          ref={(el) => {
+            strobeRef.current = el;
+            regStrobe(el);
+          }}
+          data-part="strobe"
+          className="an-photo-strobe"
+          width={STROBE_RECT.width}
+          height={STROBE_RECT.height}
+          style={{ left: STROBE_RECT.x, top: STROBE_RECT.y, backgroundImage: `url("${strobeBandUrl}")` }}
+        />
         <svg viewBox={`0 0 ${W} ${H}`} className="an-photo-svg" aria-hidden="true" focusable="false">
           <defs>
             <clipPath id={`${idp}ttart`}>

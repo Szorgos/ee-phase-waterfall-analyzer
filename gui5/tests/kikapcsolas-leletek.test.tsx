@@ -28,7 +28,9 @@ import { currentHelpState, stateSummary } from "@/help/aiCopy";
 import { useAppStore } from "@/store/appStore";
 import { DEFAULT_OUTSTAGE, flushPendingPresetEdits, useDspStore } from "@/store/dspStore";
 import { useInspectorDockStore } from "@/store/inspectorDockStore";
+import { installRoomAbSync } from "@/store/roomAbSync";
 import { useSystemStore } from "@/store/systemStore";
+import { useToolsStore } from "@/store/toolsStore";
 import { DspCard, STORAGE_NP_DSP_OPEN } from "@/views/nowplaying/DspCard";
 import { LIM_OVS_LABELS } from "@/views/sound/modules/moduleModeLabels";
 import { buildSoundViewSlots } from "@/views/SoundView";
@@ -283,5 +285,58 @@ describe("7. a Limiter „Full” fokozatai", () => {
         label.startsWith("Full") ? "A „Full” fokozatok a küszöböt legfeljebb kb. 2 dB-lel túlléphetik. A „Half” és a „True Peak” pontosan tartja." : null
       );
     });
+  });
+});
+
+describe("8. profilválasztás után minden modul „Feldolgozott”", () => {
+  const MIND = { eq: true, conv: true, bass: true, mono: true, loudness: true, stereo: true };
+  const eredeti = () => {
+    const s = dsp();
+    return [...Object.entries(s.ab).filter(([, v]) => v).map(([k]) => k), ...(["magic", "harmonics", "compressor"] as const).filter((k) => s[k].compare)];
+  };
+  const kezd = () =>
+    act(() =>
+      useDspStore.setState((s) => ({
+        ab: MIND, magic: { ...s.magic, compare: true }, harmonics: { ...s.harmonics, compare: true }, compressor: { ...s.compressor, compare: true },
+        modules: { ...OFF, eq: true, bass: true, mono: true, loudness: true, stereo: true, magic: true, harmonics: true, compressor: true },
+        presetsDoc: { version: 1, active: "A", presets: {
+          A: entry(), B: entry(), Szűrő: entry({ kind: "ir", bands: [], ir: { id: "aabbccdd00112233", name: "s", sr: 48000, ch: 1, frames: 64 } }),
+        } } as unknown as PresetsDoc,
+      }))
+    );
+
+  it.each(["B", "Szűrő", "A"])("%s: a felületen és a motorban is, a modulok kapcsolója nem változik miatta", (nev) => {
+    kezd();
+    act(() => dsp().selectPreset(nev));
+    expect(eredeti()).toEqual([]);
+    const ki = (type: string) => kuldott(type).at(-1)?.compare;
+    // A kizáró pár kikapcsolt tagjának állását a motor maga törli (set_module_eq / set_module_convolver)
+    for (const m of ["bass", "mono", "loudness", "stereo", "harmonics", "compressor", nev === "Szűrő" ? "conv" : "eq"]) expect(ki(`set_${m}_compare`), m).toBe(0);
+    expect(ki("set_magic")).toBe(0);
+    for (const m of ["bass", "mono", "loudness", "magic", "harmonics"] as const) expect(dsp().modules[m], m).toBe(true);
+  });
+
+  it("„Feldolgozott” állásból nem megy ki fölös A/B-üzenet", () => {
+    kezd();
+    act(() => useDspStore.setState((s) => ({
+      ab: { eq: false, conv: false, bass: false, mono: false, loudness: false, stereo: false },
+      magic: { ...s.magic, compare: false }, harmonics: { ...s.harmonics, compare: false }, compressor: { ...s.compressor, compare: false },
+    })));
+    act(() => dsp().selectPreset("B"));
+    expect(sent.filter((m) => /_compare$/.test(m.type) || m.type === "set_magic")).toEqual([]);
+  });
+
+  it("a szobakorrekció „Eredeti / Korrigált” váltója a tényleges állást mutatja, és utána is működik", () => {
+    kezd();
+    const le = installRoomAbSync();
+    act(() => useDspStore.setState({ ab: { ...MIND, eq: false } }));
+    act(() => useToolsStore.setState((s) => ({ room: { ...s.room, applied: true, appliedDetailed: null, abOriginal: false } })));
+    act(() => useToolsStore.getState().toggleRoomAbCompare());
+    expect([useToolsStore.getState().room.abOriginal, dsp().ab.eq]).toEqual([true, true]);
+    act(() => dsp().selectPreset("B"));
+    expect([useToolsStore.getState().room.abOriginal, dsp().ab.eq]).toEqual([false, false]);
+    act(() => useToolsStore.getState().toggleRoomAbCompare());
+    expect([useToolsStore.getState().room.abOriginal, dsp().ab.eq]).toEqual([true, true]);
+    le();
   });
 });
