@@ -435,7 +435,7 @@ describe("videó a Most szól nézetben", () => {
     expect(html.getAttribute("data-video")).toBe("window");
     expect(html.style.getPropertyValue("--aq-hole")).toContain("path(evenodd");
     expect(q("video-specs")!.textContent).toBe("1920 × 1080 · H.265 · 23.98 kép/mp · Processzorral");
-    state({ hwdec: "vaapi" });
+    state({ hwdec: "d3d11va", gpu: "Próbakártya" });
     expect(q("video-specs")!.textContent).toContain("Videokártyával");
     state({ status: "idle", token: 0 });
     expect(q("cover-card")).not.toBeNull();

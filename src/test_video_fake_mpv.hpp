@@ -100,6 +100,7 @@ struct Mpv {
         props[t + "id"] = std::to_string(id);
         props[t + "default"] = def ? "yes" : "no";
         props[t + "selected"] = "no";
+        if (std::string(type) == "video") { props[t + "demux-w"] = "3840"; props[t + "demux-h"] = "2160"; }
         props[t + "demux-channel-count"] = std::string(type) == "audio" ? "6" : "";
     }
     /** A választott sávok a "vid", "aid", "sid" szerint; dekóder nélküli sáv nem lehet az. */

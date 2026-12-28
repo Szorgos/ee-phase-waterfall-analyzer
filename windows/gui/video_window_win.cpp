@@ -19,6 +19,7 @@
 #include "WebView2.h"
 #include "../common/video_delay.hpp"
 #include "video_film.hpp"
+#include "video_gpu_win.hpp"
 #include "video_mpv_load.hpp"
 #include "video_package_win.hpp"
 #include "video_platform_win.hpp"
@@ -200,6 +201,7 @@ struct VideoWindow::Impl {
     std::wstring chosenZip;
 
     VideoSurface surface;
+    std::vector<std::pair<uint64_t, LUID>> lostGpus;           // melyik film alól melyik videókártya szűnt meg
     Film film;
     std::unique_ptr<Thumbs> thumbs;
     fs::path lastShot;
@@ -233,11 +235,10 @@ struct VideoWindow::Impl {
         };
         h.wake = [this] { PostMessageW(msg, WM_APP, 0, 0); };
         h.ensureOutput = [this] {
-            std::string why;
-            const bool ok = surface.start(win, film.api(), film.mpv(), why);
-            if (!ok) log("[Videó] A kép nem jeleníthető meg: " + why);
-            return ok;
+            return surface.running() || startSurface("", 0, 0);   // a film adatai még nem ismertek: egyelőre a kijelző kártyája
         };
+        h.pickOutput = [this](const std::string& codec, int w, int hh) { return startSurface(codec, w, hh); };
+        h.gpu = [this] { return surface.cardName(); };
         h.setScreen = [this](const std::string& id) { setScreen(id); };
         h.onOtherScreen = [this] { return out != nullptr; };
         h.changed = [this] { ensureTick(); applyRect(); };
@@ -247,6 +248,22 @@ struct VideoWindow::Impl {
         h.shotDir = platform::shotDir;
         h.shotSaved = [this](const fs::path& f) { lastShot = f; if (thumbs) thumbs->shot(u8Text(f)); };
         return h;
+    }
+
+    /** A rajzolás azon a videókártyán, amelyik a filmhez a legjobb (video_gpu_pick.hpp); üres codec: még nem tudni, milyen a film. */
+    bool startSurface(const std::string& codec, int w, int h) {
+        auto cards = videoCards(out ? outMon : MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST));
+        std::vector<GpuCard> list;
+        for (const GpuInfo& g : cards) {
+            list.push_back(g.card);
+            for (const auto& [t, id] : lostGpus) list.back().lost |= t == film.token() && sameGpu(id, g.id);
+        }
+        const bool ask = !codec.empty() && !film.safeMode();
+        const GpuPick p = pickGpu(list, ask && onBattery(), [&](size_t i) { return ask && gpuDecodes(cards[i].id, codec, w, h); });
+        std::string why;
+        const bool ok = surface.start(win, film.api(), film.mpv(), p.card < cards.size() ? cards[p.card].id : LUID{}, why);
+        if (!ok) log("[Videó] A kép nem jeleníthető meg: " + why);
+        return ok;
     }
 
     // ------------------------------------------------------------------ üzenetablak, időzítő
@@ -376,8 +393,10 @@ struct VideoWindow::Impl {
         }
         film.tick();
         if (film.token() && !surface.running()) {   // meghajtófrissítés, kihúzott kártya; a következő film újat kér
-            log("[Videó] A videókártya-eszköz megszűnt, a film leáll.");
-            film.outputLost();
+            log("[Videó] A videókártya-eszköz megszűnt (" + surface.cardName() + ").");
+            if (!lostGpus.empty() && lostGpus.front().first != film.token()) lostGpus.clear();
+            lostGpus.emplace_back(film.token(), surface.card());
+            if (!film.reopen()) film.outputLost();
         }
         if (outCloseAt && now >= outCloseAt) {
             outCloseAt = 0;

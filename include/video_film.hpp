@@ -38,6 +38,9 @@ public:
         std::function<void(const std::string& json)> emit;          // esemény a lapnak
         std::function<void()> wake;                                 // a libmpv üzenete vár: drain() az ablak szálán
         std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
+        // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
+        std::function<bool(const std::string& codec, int width, int height)> pickOutput;
+        std::function<std::string()> gpu;                           // nem kötelező: a dekódoló videókártya neve
         std::function<void(const std::string& id)> setScreen;       // "": az ablakban, különben a kijelző azonosítója
         std::function<bool()> onOtherScreen;                        // másik kijelzőn megy-e a kép (ott a lap nem rajzol feliratot)
         std::function<void()> changed;                              // film nyílt vagy állt le: a kép helye változhat
@@ -69,6 +72,8 @@ public:
     void command(const ee_analyzer::json::Value& request);
     /** A lap megszűnt vagy bezárul: leállás visszajelzés nélkül. */
     void abandon();
+    /** A rajzoló eszköz megszűnt: a film ugyanonnan folytatódik egy új eszközön; false: nincs hol, vagy már többször megszűnt. */
+    bool reopen();
     /** A rajzoló eszköz megszűnt: a film hibával leáll, a következő megnyitás újat kér. */
     void outputLost();
     /** A libmpv várakozó eseményei. */
@@ -146,6 +151,7 @@ private:
     uint64_t token_ = 0, stopping_ = 0;
     std::string path_, title_, decoders_, hwdec_;
     bool startPaused_ = false, slowSeek_ = false;
+    int reopened_ = 0;
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
     double lastPos_ = 0, seekTo_ = -1;

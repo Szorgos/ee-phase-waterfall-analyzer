@@ -167,7 +167,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR arg, int) {
         api.render_context_free = freeRc;
         aq_video::VideoSurface surface;
         std::string why;
-        if (!surface.start(win, api, nullptr, why)) { std::fprintf(g_log, "  [HIBA] a rajzolás nem indult: %s\n", why.c_str()); return 1; }
+        if (!surface.start(win, api, nullptr, LUID{}, why)) { std::fprintf(g_log, "  [HIBA] a rajzolás nem indult: %s\n", why.c_str()); return 1; }
         g_film.th = std::thread([] {   // 60 kép/mp
             while (!g_film.quit) {
                 { std::lock_guard<std::mutex> l(g_film.m); if (g_film.update) g_film.update(g_film.arg); }
