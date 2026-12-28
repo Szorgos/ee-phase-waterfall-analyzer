@@ -982,6 +982,11 @@ struct Core {
         if (c->playerOwnChain()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
         return readTapRing(c->engine.visualizerTap, c->readPos, lr, maxFrames);
     };
+    cb.changeSource = [c]() -> change::ChangeSource {
+        const bool own = c->playerOwnChain();
+        if (own ? c->playerDsp.dspBypassed() : c->engine.chain.dspBypassedForRate()) return { nullptr, "rate" };
+        return { own ? &c->playerDsp.changeView() : &c->engine.chain.changeView(), "ok" };
+    };
     cb.sampleRate = [c]() {
         if (c->playerOwnChain()) return static_cast<double>(c->playerDsp.sampleRate());
         return static_cast<double>(c->engine.sampleRate());

@@ -455,6 +455,9 @@ public:
         }
     }
 
+    /** A helyreállítás mostani késleltetése mintában (bármely szálról). */
+    size_t restoreLatency() const noexcept { return latSamples_.load(std::memory_order_relaxed); }
+
     /** A legutóbbi diagnosztika (bármely szálról). */
     bool diag(MagicDiag& out) const { return diag_.read(out); }
 

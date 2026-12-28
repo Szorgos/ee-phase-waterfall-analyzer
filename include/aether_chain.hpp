@@ -40,6 +40,7 @@
 #include "phase_smooth.hpp"
 #include "param_glide.hpp"
 #include "autogain.hpp"
+#include "change_view.hpp"
 #include "ab_compare.hpp"
 #include "out_stage.hpp"
 #include "rt_load_stats.hpp"
@@ -524,6 +525,29 @@ public:
      */
     double irDelaySeconds(const ParamData& d) const {
         return d.has(kFlagConvolver) && d.convWetDb > d.convDryDb ? irDelaySec_.load(std::memory_order_relaxed) : 0.0;
+    }
+
+    /**
+     * A „Mit változtat?” kép mérőpárja (change_view.hpp): a lánc bemenete, és a kimeneti fokozat utáni jel (a váltások
+     * úsztatása, a kimeneti hangerő és a dither előtt). Kikapcsolva a hangszálon egyetlen mutató olvasása; a hanghoz bekapcsolva
+     * sem nyúl.
+     */
+    change::ChangeHost& changeView() noexcept { return change_; }
+    /**
+     * A bemenet és a mérőpár kimeneti pontja közti teljes késés mintában (a hangszálon). A dspLatencySamples-től eltér: benne van
+     * a Magic Touch helyreállításának, a betöltött szűrőnek és a két csatorna közös késleltetésének ideje is, a kívül futó
+     * limiteré (keresztváltó) viszont nincs.
+     */
+    size_t alignLatencyRT() const {
+        const bool limiterHere = !stageOutside_.load(std::memory_order_relaxed);
+        size_t n = eqLatencySamples() + loudnessLatencySamples() + subsonicLatencySamples() + monoLatencySamples() + harmonicsLatencySamples();
+        if (limiterHere) n += limiterLatencySamples();
+        if (current_.has(kFlagConvolver) && irStage_.active)
+            n += convolverLatencySamples() + static_cast<size_t>(std::lround(std::max(0.0, irDelaySeconds(current_)) * sampleRate()));
+        if (magicRunning()) n += magic_.restoreLatency();
+        if (current_.has(kFlagOutStage))
+            n += static_cast<size_t>(std::lround(std::max(0.0f, std::min(current_.chDelayMs[0], current_.chDelayMs[1])) * 1e-3 * sampleRate()));
+        return n;
     }
 
     /** A process() hívások méretének változásai (diagnosztika): hányszor változott, és legutóbb miről mire. */
@@ -1305,6 +1329,8 @@ private:
             const uint32_t bad = zeroNonFinite(L, m) + zeroNonFinite(R, m);
             if (bad != 0) inputNonFinite_.fetch_add(bad, std::memory_order_relaxed);
         }
+        change::ChangeTap* const view = change_.rt();
+        const bool viewing = view != nullptr && view->beginRT(L, R, m);
 
         if (magicRunning()) {
             // 0 % (vagy kikapcsolt modul) és a működő állapot között a bemenet és a feldolgozott jel között úszik át
@@ -1386,6 +1412,7 @@ private:
         if (d.has(kFlagOutStage)) outStage_.processChannels(L, R, m);
 
         if (stageHere) runOutputStage(L, R, m, limiter_.running());
+        if (viewing) view->endRT(L, R, m, alignLatencyRT(), sampleRate_.load(std::memory_order_relaxed), viewSettlingRT());
 
         const bool softNow = softStartRT();
         if (softNow) applySoftStart(L, R, m);
@@ -1396,6 +1423,16 @@ private:
         if (liveq::endDitherOn(d) &&
             (modifiesSignal(d) || tailRT() || softNow || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
+    }
+
+    /**
+     * Üres-e még egy újraindított modul késleltető vonala, vagy készül-e a szűrője: addig a kimenet nem a beállítást mutatja.
+     * Puszta csúszkahúzás és a késést nem változtató kapcsolás nem ilyen.
+     */
+    bool viewSettlingRT() const {
+        const bool restarted = (eqWasReset_ && eqLatencySamples() > 0) || (loudnessWasReset_ && loudnessLatencySamples() > 0) ||
+                               (harmWasReset_ && harmonicsLatencySamples() > 0);
+        return (fade_ == Fade::In && restarted && sinceSwitch_ < chainLatency()) || filterBuildingRT();
     }
 
     /** A kimeneti hangerő (setOutputGain) alkalmazása, a változás 5 ms alatt úszik. */
@@ -1682,6 +1719,7 @@ private:
     uint32_t pendingOv_ = 0;            // a pending_ lefelé léptetett moduljai (liveq::Override)
     ParamData saved_;                   // a legutóbb kapott (mentett) beállítás, az élő korlát előtt
     enum class Fade { None, Out, In };
+    change::ChangeHost change_;   // a „Mit változtat?” kép mérőpárja
     Fade fade_ = Fade::None;
     float fadeSamples_ = 240.0f;        // 5 ms (a mintavételi frekvenciából számolva)
     size_t fadeLen_ = 240, fadePos_ = 240;   // úsztatás hossza mintában; pillanatnyi erősítés = fadePos_ / fadeLen_

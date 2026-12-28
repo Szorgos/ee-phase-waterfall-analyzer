@@ -430,6 +430,9 @@ public:
 
     // ---- a motornak (bármely szálról)
     const SharedTapRing& tap() const { return *tap_; }
+    /** A „Mit változtat?” kép mérőpárja (AetherChain::changeView). */
+    change::ChangeHost& changeView() noexcept { return chain_.changeView(); }
+    bool dspBypassed() const { return chain_.dspBypassedForRate(); }
     uint32_t sampleRate() const { return rate_.load(); }
     double gainReductionDb() const { return gr_.load(); }
     double bassHarmonicsDb() const { return bass_.load(); }
@@ -659,6 +662,14 @@ public:
         if (playerActive_) return playerOut_.dopActive() ? MonoRuntime{} : player_.monoRuntime(w);
         if (bridgeActive_) return player_.monoRuntime(w);
         return MonoRuntime{};
+    }
+
+    /** A „Mit változtat?” képhez a szóló lánc. A rendszerhang lánca a pluginban, másik folyamatban fut: ott még nem mérhető. */
+    change::ChangeSource changeSource() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (playerActive_ && playerOut_.dopActive()) return { nullptr, "dsd" };
+        if (!playerActive_ && !bridgeActive_) return { nullptr, "plugin" };
+        return player_.dspBypassed() ? change::ChangeSource{ nullptr, "rate" } : change::ChangeSource{ &player_.changeView(), "ok" };
     }
 
     /** A Bass Enhancer felharmonikus-szintje (dB) a pluginból; plugin nélkül nincs feldolgozás (-100). */
@@ -1101,6 +1112,7 @@ int main(int argc, char** argv) {
     BridgeCallbacks cb;
     cb.pullAudio = [&](float* lr, size_t maxFrames) { return sources.pull(lr, maxFrames); };
     cb.sampleRate = [&]() { return sources.sampleRate(); };
+    cb.changeSource = [&]() { return sources.changeSource(); };
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
     cb.harmonicsInput = [&]() { return sources.harmonicsInput(); };
     cb.compressorLive = [&]() { return sources.compressorLive(); };

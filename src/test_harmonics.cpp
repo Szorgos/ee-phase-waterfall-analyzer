@@ -20,6 +20,7 @@
 
 #include "aether_chain.hpp"
 #include "magic_dsp.hpp"
+#include "masking.hpp"
 
 using namespace ee_analyzer;
 
@@ -810,7 +811,7 @@ static void testTuning() {
     for (int i = 0; i < W; ++i) win[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * i / (W - 1));
     for (int i = 0; i <= W / 2; ++i) {
         const double f = 48000.0 * i / W;
-        band[i] = std::min(B - 1, static_cast<int>(13.0 * std::atan(0.00076 * f) + 3.5 * std::atan((f / 7500.0) * (f / 7500.0))));
+        band[i] = std::min(B - 1, static_cast<int>(mask::barkOf(f)));
     }
     const auto bands = [&](const std::vector<double>& v) {
         std::vector<std::array<double, B>> o;
@@ -825,11 +826,11 @@ static void testTuning() {
         return o;
     };
     std::vector<double> dry(x.begin(), x.end());
-    auto mask = bands(dry);
-    for (auto& p : mask) {
+    auto cover = bands(dry);
+    for (auto& p : cover) {
         std::array<double, B> t{};
         for (int j = 0; j < B; ++j) {
-            for (int i = 0; i < B; ++i) t[static_cast<size_t>(j)] += p[static_cast<size_t>(i)] * std::pow(10.0, (j >= i ? -12.0 * (j - i) : -27.0 * (i - j)) / 10.0);
+            for (int i = 0; i < B; ++i) t[static_cast<size_t>(j)] += p[static_cast<size_t>(i)] * mask::spreadGain(j - i);
             t[static_cast<size_t>(j)] = t[static_cast<size_t>(j)] * std::pow(10.0, -1.4) + std::pow(10.0, -9.5);
         }
         p = t;
@@ -850,7 +851,7 @@ static void testTuning() {
             double all = 0.0, mid = 0.0;
             for (size_t t = 0; t < p.size(); ++t)
                 for (int j = 0; j < B; ++j) {
-                    const double r = std::max(0.0, 10.0 * std::log10(p[t][static_cast<size_t>(j)] / mask[t][static_cast<size_t>(j)] + 1e-9));
+                    const double r = std::max(0.0, 10.0 * std::log10(p[t][static_cast<size_t>(j)] / cover[t][static_cast<size_t>(j)] + 1e-9));
                     all += r;
                     if (j >= 14 && j < 18) mid += r;
                 }
