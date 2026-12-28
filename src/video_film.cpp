@@ -69,6 +69,7 @@ bool Film::ensure() {
     opt("vo", "libmpv");
     opt("video-timing-offset", "0");        // a képkocka a kitűzött időben jön, nem 50 ms-mal előbb
     opt("hwdec", safe_ ? "no" : "auto-safe");
+    opt("framedrop", "decoder+vo");         // ha a gép nem bírja, a kép ritkul, de a hangtól nem marad le
     opt("audio-client-name", "Aqulify Video");
     opt("audio-channels", "stereo");        // a DSP-lánc kétcsatornás
     opt("audio-format", "float");           // egész mintás 5.1-nél a lekeverés különben már a lánc előtt levágna 1,0-nál

@@ -107,7 +107,7 @@ static void testOpen() {
     w.open(film, 7);
     fake::Mpv& m = *fake::last;
     CHECK(m.initialized && m.options["vo"] == "libmpv" && m.options["ao"] == "wasapi" && m.options["audio-client-name"] == "Aqulify Video" &&
-          m.options["hwdec"] == "auto-safe" && m.options["config"] == "no" && m.options["access-references"] == "no", "a libmpv beállításai");
+          m.options["hwdec"] == "auto-safe" && m.options["framedrop"] == "decoder+vo" && m.options["config"] == "no" && m.options["access-references"] == "no", "a libmpv beállításai");
     CHECK(fs::exists(w.dir / "video-fut"), "film közben megvan az összeomlás-jel");
     CHECK(m.at("set pause=yes") >= 0 && m.at("set pause=yes") < m.at("cmd loadfile"), "állva töltődik be, hang nem indul el előbb");
     CHECK(m.at("set audio-delay=-0.128") >= 0 && m.at("set audio-delay=-0.128") < m.at("cmd loadfile"), "a lánc késése már az induláskor él");
