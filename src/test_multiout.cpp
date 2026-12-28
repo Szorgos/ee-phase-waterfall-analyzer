@@ -27,6 +27,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
+#include <memory>
 #include <new>
 #include <string>
 #include <thread>
@@ -123,7 +124,8 @@ static std::vector<double> logFreqs(double lo, double hi, int n) {
 }
 
 static void testTransparent(double sr) {
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     e.setSampleRate(sr);
     MultiConfig c;
     c.numOutputs = 4;
@@ -136,7 +138,8 @@ static void testTransparent(double sr) {
 }
 
 static void testZones(double sr) {
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     e.setSampleRate(sr);
     MultiConfig c;
     c.numOutputs = 2;
@@ -167,7 +170,8 @@ static void testZones(double sr) {
 /** Keresztváltó impulzusválaszai sávonként. */
 static std::vector<std::vector<float>> xoverImpulses(double sr, int slope, const std::vector<float>& fcs, size_t len) {
     const int bands = static_cast<int>(fcs.size()) + 1;
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     e.setSampleRate(sr);
     MultiConfig c;
     c.mode = Mode::Crossover;
@@ -218,7 +222,8 @@ static void testCrossover(double sr, int slope, const std::vector<float>& fcs) {
 }
 
 static void testDelayGainPolarity(double sr) {
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     e.setSampleRate(sr);
     MultiConfig c;
     c.numOutputs = 3;
@@ -254,7 +259,8 @@ static void testBlockIndependence(double sr) {
     const auto L = noise(static_cast<size_t>(sr * 0.3), 3), R = noise(L.size(), 4);
     Outs ref;
     {
-        MultiOutputEngine e;
+        const auto eHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& e = *eHeap;
         e.setSampleRate(sr);
         e.applyConfigRT(c);
         warmup(e, 4096);
@@ -262,7 +268,8 @@ static void testBlockIndependence(double sr) {
     }
     double worst = 0.0;
     for (size_t b : { size_t(64), size_t(256), size_t(480), size_t(1024) }) {
-        MultiOutputEngine e;
+        const auto eHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& e = *eHeap;
         e.setSampleRate(sr);
         e.applyConfigRT(c);
         warmup(e, b);
@@ -334,13 +341,16 @@ static void testPlumbing() {
     z.outputs[0].chain.subsonicHz = 30;
     z.outputs[1].gainDb = -3.0f;
     const auto L = noise(48000, 7), R = noise(48000, 8);
-    MultiOutputEngine a;
+    const auto aHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& a = *aHeap;
     a.applyConfigRT(z);
     warmup(a, 256);
     const Outs oa = run(a, L, R, 256);
-    AetherChain ext;
+    const auto extHeap = std::make_unique<AetherChain>();
+    AetherChain& ext = *extHeap;
     ext.applyParamsRT(z.outputs[0].chain);
-    MultiOutputEngine b;
+    const auto bHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& b = *bHeap;
     b.setExternalMainChain(&ext);
     b.applyConfigRT(z);
     warmup(b, 256);
@@ -515,7 +525,8 @@ static void testWayEqK1K4K5Impl() {
 
             const size_t len = static_cast<size_t>(sr * 1.0);
 
-            EngT eBase;
+            const auto eBaseHeap = std::make_unique<EngT>();
+            EngT& eBase = *eBaseHeap;
             eBase.setSampleRate(sr);
             eBase.applyConfigRT(base);
             const Outs oBase = runImpulse(eBase, len, 1024);
@@ -528,7 +539,8 @@ static void testWayEqK1K4K5Impl() {
                 cOff.outputs[1].way.bands[0].freq = 4000.0f;
                 cOff.outputs[1].way.bands[0].gainDb = 6.0f;
                 cOff.outputs[1].way.bands[0].q = 1.0f;
-                EngT eOff;
+                const auto eOffHeap = std::make_unique<EngT>();
+                EngT& eOff = *eOffHeap;
                 eOff.setSampleRate(sr);
                 eOff.applyConfigRT(cOff);
                 const Outs oOff = runImpulse(eOff, len, 1024);
@@ -544,7 +556,8 @@ static void testWayEqK1K4K5Impl() {
             cEq.outputs[1].way.bands[0].gainDb = 6.0f;
             cEq.outputs[1].way.bands[0].q = 1.0f;
 
-            EngT eEq;
+            const auto eEqHeap = std::make_unique<EngT>();
+            EngT& eEq = *eEqHeap;
             eEq.setSampleRate(sr);
             eEq.applyConfigRT(cEq);
             const Outs oEq = runImpulse(eEq, len, 1024);
@@ -573,7 +586,8 @@ static void testWayEqK1K4K5Impl() {
                 cQ3.outputs[1].way.bands[0].freq = 4000.0f;
                 cQ3.outputs[1].way.bands[0].gainDb = 6.0f;
                 cQ3.outputs[1].way.bands[0].q = 3.0f;
-                EngT eQ3;
+                const auto eQ3Heap = std::make_unique<EngT>();
+                EngT& eQ3 = *eQ3Heap;
                 eQ3.setSampleRate(sr);
                 eQ3.applyConfigRT(cQ3);
                 const Outs oQ3 = runImpulse(eQ3, len, 1024);
@@ -599,7 +613,10 @@ static void testWayEqK1K4K5Impl() {
             zWithWay.outputs[0].way.bands[0].q = 1.0f;
 
             const auto s = noise(24000, 42);
-            EngT eA, eB;
+            const auto eAHeap = std::make_unique<EngT>();
+            EngT& eA = *eAHeap;
+            const auto eBHeap = std::make_unique<EngT>();
+            EngT& eB = *eBHeap;
             eA.setSampleRate(sr); eB.setSampleRate(sr);
             eA.applyConfigRT(zPlain); eB.applyConfigRT(zWithWay);
             const Outs oA = run(eA, s, s, 256);
@@ -630,7 +647,8 @@ static void testWayEqK2ShelvesImpl() {
         base.outputs[0].band = 0;
         base.outputs[1].band = 1;
 
-        EngT eBase;
+        const auto eBaseHeap = std::make_unique<EngT>();
+        EngT& eBase = *eBaseHeap;
         eBase.setSampleRate(sr);
         eBase.applyConfigRT(base);
         const Outs oBase = runImpulse(eBase, len, 1024);
@@ -650,7 +668,8 @@ static void testWayEqK2ShelvesImpl() {
         c.outputs[1].way.bands[0].gainDb = 3.0f;
         c.outputs[1].way.bands[0].q = 0.70710678f;
 
-        EngT e;
+        const auto eHeap = std::make_unique<EngT>();
+        EngT& e = *eHeap;
         e.setSampleRate(sr);
         e.applyConfigRT(c);
         const Outs o = runImpulse(e, len, 1024);
@@ -685,7 +704,8 @@ static void testWayEqK3LeakRegression() {
     cleanXover.outputs[0].band = 0;
     cleanXover.outputs[1].band = 1;
 
-    MultiOutputEngine eRef;
+    const auto eRefHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& eRef = *eRefHeap;
     eRef.setSampleRate(sr);
     eRef.applyConfigRT(cleanXover);
     warmup(eRef, 256);
@@ -702,7 +722,8 @@ static void testWayEqK3LeakRegression() {
     zDirty.outputs[1].chain.bands[0].gainDb = 6.0f;
     zDirty.outputs[1].chain.bands[0].q = 1.0f;
 
-    MultiOutputEngine eTest;
+    const auto eTestHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& eTest = *eTestHeap;
     eTest.setSampleRate(sr);
     eTest.applyConfigRT(zDirty);
     run(eTest, s, s, 256);
@@ -740,7 +761,8 @@ static void testWayEqK6K7Impl() {
             c.outputs[0].band = 0;
             c.outputs[1].band = 1;
 
-            EngT eNoEq;
+            const auto eNoEqHeap = std::make_unique<EngT>();
+            EngT& eNoEq = *eNoEqHeap;
             eNoEq.setSampleRate(sr);
             eNoEq.applyConfigRT(c);
             const Outs oNo = runImpulse(eNoEq, len, 1024);
@@ -752,7 +774,8 @@ static void testWayEqK6K7Impl() {
 
             CfgT cWide = c;
             cWide.outputs[0].band = -1;
-            EngT eWideNo;
+            const auto eWideNoHeap = std::make_unique<EngT>();
+            EngT& eWideNo = *eWideNoHeap;
             eWideNo.setSampleRate(sr);
             eWideNo.applyConfigRT(cWide);
             const Outs oWideNo = runImpulse(eWideNo, len, 1024);
@@ -767,7 +790,8 @@ static void testWayEqK6K7Impl() {
             cWide.outputs[0].way.bands[1].freq = 6000.0f;
             cWide.outputs[0].way.bands[1].gainDb = -4.0f;
             cWide.outputs[0].way.bands[1].q = 0.7071f;
-            EngT eWideEq;
+            const auto eWideEqHeap = std::make_unique<EngT>();
+            EngT& eWideEq = *eWideEqHeap;
             eWideEq.setSampleRate(sr);
             eWideEq.applyConfigRT(cWide);
             const Outs oWideEq = runImpulse(eWideEq, len, 1024);
@@ -814,7 +838,8 @@ static void testWayEqK6K7Impl() {
             c.outputs[2].way.bands[0].gainDb = -3.5f;
             c.outputs[2].way.bands[0].q = 1.2f;
 
-            EngT e;
+            const auto eHeap = std::make_unique<EngT>();
+            EngT& e = *eHeap;
             e.setSampleRate(sr);
             e.applyConfigRT(c);
             const Outs o = runImpulse(e, len, 1024);
@@ -897,13 +922,15 @@ static void testWayEqK8K9K10K12Impl() {
             float* pl[2] = { oL0.data(), oL1.data() };
             float* pr[2] = { oR0.data(), oR1.data() };
 
-            EngT eRef;
+            const auto eRefHeap = std::make_unique<EngT>();
+            EngT& eRef = *eRefHeap;
             eRef.setSampleRate(sr);
             eRef.applyConfigRT(c);
             eRef.process(sine.data(), sine.data(), pl, pr, n);
             const double baseD2 = secondDiffPeak(oL1, 1000, n - 100);
 
-            EngT eSw;
+            const auto eSwHeap = std::make_unique<EngT>();
+            EngT& eSw = *eSwHeap;
             eSw.setSampleRate(sr);
             eSw.applyConfigRT(c);
             eSw.process(sine.data(), sine.data(), pl, pr, n / 2);
@@ -944,7 +971,8 @@ static void testWayEqK8K9K10K12Impl() {
                     c.outputs[k].way.bands[b].q = 1.4f;
                 }
             }
-            EngT e;
+            const auto eHeap = std::make_unique<EngT>();
+            EngT& e = *eHeap;
             e.setSampleRate(sr);
             std::vector<float> in(1024, 0.1f);
             std::vector<std::vector<float>> bufL(4, std::vector<float>(1024)), bufR(4, std::vector<float>(1024));
@@ -988,7 +1016,8 @@ static void testWayEqK8K9K10K12Impl() {
             { EngT e; e.setSampleRate(sr); e.applyConfigRT(c); warmup(e, 4096); ref = run(e, L, R, 4096); }
             double worst = 0.0;
             for (size_t b : { size_t(1), size_t(7), size_t(64), size_t(256), size_t(1024) }) {
-                EngT e; e.setSampleRate(sr); e.applyConfigRT(c); warmup(e, b);
+                const auto eHeap = std::make_unique<EngT>();
+                EngT& e = *eHeap; e.setSampleRate(sr); e.applyConfigRT(c); warmup(e, b);
                 const Outs o = run(e, L, R, b);
                 for (int k = 0; k < 3; ++k)
                     for (size_t i = 0; i < L.size(); ++i)
@@ -1103,7 +1132,10 @@ static void testWayEqSeed50Impl() {
             const double irSec = std::clamp(std::max(1.5, 16.5 * maxTau), 1.5, 8.0);
             const size_t len = static_cast<size_t>(sr * irSec);
 
-            EngT eBase, eEq;
+            const auto eBaseHeap = std::make_unique<EngT>();
+            EngT& eBase = *eBaseHeap;
+            const auto eEqHeap = std::make_unique<EngT>();
+            EngT& eEq = *eEqHeap;
             eBase.setSampleRate(sr); eEq.setSampleRate(sr);
             eBase.applyConfigRT(base); eEq.applyConfigRT(cEq);
             const Outs oBase = runImpulse(eBase, len, 1024);
@@ -1169,7 +1201,10 @@ static void testPhaseSmoothLock() {
         MultiConfig with, without;
         with.numOutputs = without.numOutputs = 3;
         for (int k = 0; k < 3; ++k) setPhase(with.outputs[k].chain);
-        MultiOutputEngine a, b;
+        const auto aHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& a = *aHeap;
+        const auto bHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& b = *bHeap;
         a.applyConfigRT(with);
         b.applyConfigRT(without);
         warmup(a, 480);
@@ -1213,10 +1248,16 @@ static void testPhaseSmoothLock() {
         setPhase(x.outputs[1].chain);   // a 2. kimenet láncának beállítása: keresztváltóban sem hathat
         ParamData mainOn = transparentParams(), mainOff = transparentParams();
         setPhase(mainOn);
-        AetherChain extOn, extOff;
+        const auto extOnHeap = std::make_unique<AetherChain>();
+        AetherChain& extOn = *extOnHeap;
+        const auto extOffHeap = std::make_unique<AetherChain>();
+        AetherChain& extOff = *extOffHeap;
         extOn.applyParamsRT(mainOn);
         extOff.applyParamsRT(mainOff);
-        MultiOutputEngine a, b;
+        const auto aHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& a = *aHeap;
+        const auto bHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& b = *bHeap;
         a.setExternalMainChain(&extOn);
         b.setExternalMainChain(&extOff);
         a.applyConfigRT(x);
@@ -1240,10 +1281,16 @@ static void testPhaseSmoothLock() {
         on.ditherMode = 1;
         off = on;
         setPhase(on);
-        AetherChain extOn, extOff;
+        const auto extOnHeap = std::make_unique<AetherChain>();
+        AetherChain& extOn = *extOnHeap;
+        const auto extOffHeap = std::make_unique<AetherChain>();
+        AetherChain& extOff = *extOffHeap;
         extOn.applyParamsRT(on);
         extOff.applyParamsRT(off);
-        MultiOutputEngine a, b;
+        const auto aHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& a = *aHeap;
+        const auto bHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& b = *bHeap;
         a.setExternalMainChain(&extOn);
         b.setExternalMainChain(&extOff);
         a.applyConfigRT(z);
@@ -1287,7 +1334,8 @@ static void testPhaseSmoothLock() {
 static void testRateChangeDelay() {
     const double rates[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
     const float ms[] = { 0.0f, 10.0f, 23.7f, 50.0f };
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     MultiConfig c;
     c.numOutputs = 4;
     for (int k = 0; k < 4; ++k) c.outputs[k].delayMs = ms[k];
@@ -1327,14 +1375,16 @@ static void testRateChangeDelay() {
 
 /** H5: a motor saját része (késleltetés, szűrők) rátaváltáskor nem foglal: annyi foglalás van, amennyi a négy láncé. */
 static void testRateChangeAlloc() {
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     MultiConfig c;
     c.mode = Mode::Crossover;
     c.outputs[0].band = 0;
     c.outputs[1].band = 1;
     c.outputs[1].delayMs = 50.0f;
     e.applyConfigRT(c);
-    std::array<AetherChain, kMaxOutputs> ref;   // ugyanaz a négy lánc önmagában, ugyanazzal az úttal
+    const auto refHeap = std::make_unique<std::array<AetherChain, kMaxOutputs>>();
+    auto& ref = *refHeap;   // ugyanaz a négy lánc önmagában, ugyanazzal az úttal
     for (int k = 0; k < kMaxOutputs; ++k) { ref[k].setSampleRate(48000.0); }
     ref[0].applyParamsRT(c.outputs[0].chain);
     size_t own = 0, chains = 0;
@@ -1367,7 +1417,10 @@ static void testBandSwap(double sr, int slope) {
     c.outputs[0].band = 0;
     c.outputs[1].band = 1;
     c.outputs[2].band = 0;
-    MultiOutputEngine e, ref;   // ref: ugyanaz sávcsere nélkül
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
+    const auto refHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& ref = *refHeap;   // ref: ugyanaz sávcsere nélkül
     for (auto* m : { &e, &ref }) { m->setSampleRate(sr); m->applyConfigRT(c); warmup(*m, 480); }
     auto tone = [&](double f, size_t n) {
         std::vector<float> x(n);
@@ -1501,7 +1554,8 @@ void m7Bell(WayEq& w, float freq, float gainDb, float q) {
 
 /** A lánc egymagában, a jelet `gain`-nel szorozva: a kimenet (bal) és a végén a limitermérő állása. */
 std::vector<float> chainAlone(const ParamData& p, std::vector<float> l, double sr, float gain, double* gr = nullptr) {
-    AetherChain ch;
+    const auto chHeap = std::make_unique<AetherChain>();
+    AetherChain& ch = *chHeap;
     ch.setSampleRate(sr);
     ch.applyParamsRT(p);
     std::vector<float> z(static_cast<size_t>(sr * 0.5), 0.0f), y = z;
@@ -1518,8 +1572,10 @@ size_t peakAt(const std::vector<float>& x) {
 
 /** A motorok felállása: külső fő lánc, a hangszál sorrendjében (előbb a lánc beállítása, aztán a több kimeneté). */
 struct Rig {
-    AetherChain ext;
-    MultiOutputEngine e;
+    const std::unique_ptr<AetherChain> extHeap = std::make_unique<AetherChain>();
+    AetherChain& ext = *extHeap;
+    const std::unique_ptr<MultiOutputEngine> eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     bool on = false;
     explicit Rig(const MultiConfig& c, double sr = 48000.0) {
         ext.setSampleRate(sr);
@@ -1652,11 +1708,13 @@ static void testM7BitExact() {
         MultiConfig c = m7Xover(lim);
         c.outputs[1].gainDb = -3.0f;
         m7Bell(c.outputs[0].way, 300.0f, -4.0f, 1.0f);
-        MultiOutputEngine e;
+        const auto eHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& e = *eHeap;
         e.applyConfigRT(c);
         const Outs o = run(e, L, R, 512);
         // A régi jelút külön összerakva: a teljes lánc (benne a limiter), utána váltó, EQ és szint
-        AetherChain ch;
+        const auto chHeap = std::make_unique<AetherChain>();
+        AetherChain& ch = *chHeap;
         ch.setSampleRate(48000.0);
         ch.applyParamsRT(c.outputs[0].chain);
         std::vector<float> l = L, r = R;
@@ -1685,10 +1743,12 @@ static void testM7BitExact() {
     z.mode = Mode::Zones;
     z.outputs[2].gainDb = 9.0f;
     for (auto& p : z.outputs) p.chain.limThresholdDb = -12.0f;
-    MultiOutputEngine e;
+    const auto eHeap = std::make_unique<MultiOutputEngine>();
+    MultiOutputEngine& e = *eHeap;
     e.applyConfigRT(z);
     const Outs o = run(e, L, R, 480);
-    AetherChain ch;
+    const auto chHeap = std::make_unique<AetherChain>();
+    AetherChain& ch = *chHeap;
     ch.setSampleRate(48000.0);
     ch.applyParamsRT(z.outputs[1].chain);
     std::vector<float> l = L, r = R;
@@ -2124,7 +2184,8 @@ static void testM7State() {
         z.numOutputs = 2;
         z.outputs[0].band = z.outputs[1].band = -1;
         z.outputs[1].gainDb = 6.0f;
-        MultiOutputEngine h;
+        const auto hHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& h = *hHeap;
         h.setSampleRate(705600.0);
         h.applyConfigRT(z);
         const std::vector<float> x = { 0.1f, -0.3f, 0.45f, 0.9f, -0.9f, 0.5f, 1.0f, -1.0f };
@@ -2337,8 +2398,10 @@ static void testOutputSync() {
         CHECK(heard > 20 && torn == 0, "két szál: %zu olvasott ütem (%zu felúszó, %zu ismeretlen helyű), sérült: %zu", heard, faded, loose, torn);
     }
     {   // valódi motorral: módváltás (M7: 5 ms leúsztatás, a váltás a néma ponton), ki-be kapcsolás a fő kimeneten
-        AetherChain ext;
-        MultiOutputEngine e;
+        const auto extHeap = std::make_unique<AetherChain>();
+        AetherChain& ext = *extHeap;
+        const auto eHeap = std::make_unique<MultiOutputEngine>();
+        MultiOutputEngine& e = *eHeap;
         e.setExternalMainChain(&ext);
         MultiConfig z;
         z.enabled = true;
