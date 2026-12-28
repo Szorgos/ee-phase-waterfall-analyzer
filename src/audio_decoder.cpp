@@ -4,6 +4,7 @@
  *        PICTURE) feldolgozása. A könyvtárak megvalósítását a src/decoders_impl.c fordítja.
  */
 #include "audio_decoder.hpp"
+#include "audio_types.hpp"
 #include "cue_sheet.hpp"
 #include "dsd.hpp"
 #include "lyrics.hpp"
@@ -2399,10 +2400,7 @@ bool isSupportedFile(const std::string& path) {
     std::string iso;
     uint32_t trk = 0;
     if (splitVirtualPath(path, iso, trk, true)) return true;
-    const std::string e = lowerExt(path);
-    return e == "flac" || e == "wav" || e == "mp3" || e == "ogg" || e == "oga" ||
-           e == "m4a" || e == "aac" || e == "alac" || e == "caf" || e == "opus" || e == "wv" ||
-           e == "aif" || e == "aiff" || e == "aifc" || e == "dsf" || e == "dff" || e == "iso";
+    return isAudioFile(path) || lowerExt(path) == "iso";
 }
 
 std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error, bool probe) {
