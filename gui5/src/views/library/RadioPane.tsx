@@ -362,7 +362,7 @@ export function RadioPane() {
                             <div className="aq-zt-talalat-szoveg">
                               <b title={hit.name}>{hit.name}</b>
                               <small>
-                                {[hit.codec, hit.bitrate ? `${hit.bitrate} kbps` : "", hit.country]
+                                {[hit.codec, bitrateText(hit.codec, hit.bitrate), hit.country]
                                   .filter(Boolean)
                                   .join(" · ")}
                               </small>
