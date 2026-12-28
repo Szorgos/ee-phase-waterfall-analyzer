@@ -18,6 +18,7 @@ import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
 import { buildSoundViewSlots } from "@/views/SoundView";
 import { buildToolsViewSlots } from "@/views/ToolsView";
+import { VideoPackageDialog } from "@/views/nowplaying/VideoPackage";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
 import { ScreenChooser } from "@/views/nowplaying/VideoScreen";
 import { startEngineSession } from "@/ws/session";
@@ -118,6 +119,7 @@ export function App() {
       overlays={
         <>
           <VideoDrop />
+          <VideoPackageDialog />
           <ScreenChooser />
           <ToastHost />
           <GlobalDialogs />

@@ -252,6 +252,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
 
   openFiles: (paths) => {
     if (paths.length === 0) return;
+    lastAsk = () => get().openFiles(paths);
     set({ openError: "" });
     void nativeVideoCall({ op: "learn", paths });   // hogy a sorban lévő, még nem játszott filmnek is legyen képe
     sendEngineMessage({ type: "queue_play", source: "files", paths });
@@ -272,6 +273,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "drop" });
   },
   openUrl: (url) => {
+    lastAsk = () => get().openUrl(url);
     set({ openError: "" });
     sendEngineMessage({ type: "queue_play", source: "url", url });
   },
@@ -302,6 +304,28 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "lines" });
   },
 }));
+
+/** Ennyit várunk a motor jelzésére; utána a kérés elmegy, és a motor mondja meg, mi a baj. */
+export const READY_WAIT_MS = 10_000;
+
+/** A lejátszókönyvtár beszerzése után az ablak újra bejelentkezik; a film csak akkor indul, ha a motor késznek jelzi. */
+export function whenVideoReady(ask: () => void): void {
+  if (useVideoStore.getState().engine?.ready) return ask();
+  const go = () => {
+    clearTimeout(timer);
+    unsub();
+    ask();
+  };
+  const timer = setTimeout(go, READY_WAIT_MS);
+  const unsub = useVideoStore.subscribe((s) => s.engine?.ready && go());
+}
+
+/** Az utolsó megnyitási kérés, hogy a hiányzó csomag beszerzése után folytatható legyen. */
+let lastAsk: (() => void) | null = null;
+export const retryOpen = (): (() => void) | undefined => {
+  const ask = lastAsk;
+  return ask ? () => whenVideoReady(ask) : undefined;
+};
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 

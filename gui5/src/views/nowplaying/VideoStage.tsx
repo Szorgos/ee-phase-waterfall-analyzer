@@ -5,11 +5,12 @@ import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { codecName, tracksOf, useVideoStore } from "@/store/videoStore";
+import { codecName, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
 import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
   CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
+import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
 import { ScreenCard } from "@/views/nowplaying/VideoScreen";
 import { nativeVideoCall, setKeepDisplayAwake } from "@/ws/nativeBridge";
@@ -319,7 +320,14 @@ export function VideoStage() {
           <div className="aq-vid-message" role="status" data-testid="video-message">
             {failed ? (
               <>
-                <p>{videoErrorText(engine.error ?? "", engine.codec, t)}</p>
+                {engine.error === "no_player" ? (
+                  <VideoPackageNeed
+                    fallback={videoErrorText("no_player", undefined, t)}
+                    resume={queueIndex >= 0 ? () => whenVideoReady(() => queueJump(queueIndex)) : undefined}
+                  />
+                ) : (
+                  <p>{videoErrorText(engine.error ?? "", engine.codec, t)}</p>
+                )}
                 {engine.status === "error" && canNext && (
                   <button type="button" className="aq-btn" onClick={() => queueJump(queueIndex + 1)} data-testid="btn-video-next">
                     {t("video.next")}

@@ -40,6 +40,10 @@ declare global {
     aetherOpenApoConfigurator?: () => boolean | Promise<boolean>;
     aetherPickFolder?: () => string | null | Promise<string | null>;
     aetherPickAudioFile?: () => string | null | Promise<string | null>;
+    // „Csomag a videóhoz” (windowsos ablak, ws/videoPackage.ts)
+    aqVideoPackageInfo?: () => unknown;
+    aqVideoPackagePick?: () => unknown;
+    aqVideoPackageInstall?: () => unknown;
     chrome?: { webview?: unknown };
     Capacitor?: unknown;
     // Natív héj által hívott visszahívások
