@@ -337,7 +337,8 @@ export function InspektorShell({
           target?.getAttribute("role") === "tab" ||
           target?.getAttribute("role") === "menuitem" ||
           target?.getAttribute("role") === "menuitemradio";
-        const hasDialog = Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+        // Az EQ-fejléc menüi csukva is a lapon maradnak (keepMounted), `data-closed` jelöléssel: azok nem nyitott ablakok
+        const hasDialog = Boolean(document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([data-closed])'));
         if (!isEditable && !hasDialog) {
           e.preventDefault();
           onSpacePlayPause();

@@ -296,8 +296,6 @@ describe("3. a letiltott gomb megmondja az okát", () => {
       const m = { ...PLAYER.media, app: "Aqulify", available: true, title: "Dal", ...patch };
       act(() => usePlayerStore.setState({ media: { ...m, can: { ...PLAYER.media.can, play: true, pause: true, next: true, previous: true, seek: true, ...can } } as never }));
     };
-    // Az EQ-fejléc csukott menüi is ablaknak számítanak a szóköz kezelőjénél, ezért másik modul színpada áll itt
-    act(() => useDspStore.setState({ selectedModule: "crossfeed" }));
     const all = ["prev", "play", "next", "stop"].map((x) => `player-${x}`);
     await show(<Frame />);
     for (const id of all) {
@@ -406,6 +404,45 @@ describe("5. Ugrás a DSP-lánchoz", () => {
     await jump();
     expect(usePlayerStore.getState().queuePanelInSound).toBe(false);
     expect(document.activeElement).toBe(document.getElementById("dsp-name-eq"));
+  });
+});
+
+describe("Szóköz a Hangzás nézetben: lejátszás / szünet", () => {
+  const press = async (el: Element) => {
+    space.mockClear();
+    const e = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true });
+    await act(async () => void el.dispatchEvent(e));
+    return [space.mock.calls.length, e.defaultPrevented];
+  };
+
+  it("a kijelölt Equalizernél is működik: a csukva a lapon maradó menük nem számítanak nyitott ablaknak", async () => {
+    await show(<Frame />);
+    // A feltétel, amelyen a régi kód elbukott: két csukott menü van a lapon
+    expect([...document.querySelectorAll('[role="dialog"]')].map((d) => d.hasAttribute("data-closed"))).toEqual([true, true]);
+    expect(await press(document.body)).toEqual([1, true]);
+  });
+
+  it("nyitott menünél, nyitott ablaknál, beviteli mezőben és gombon marad a régi: nem kapcsol", async () => {
+    await show(<Frame />);
+    await click(q("btn-eq-view-menu"));
+    expect(q("eq-view-menu")!.hasAttribute("data-closed")).toBe(false);
+    expect(await press(document.body)).toEqual([0, false]);
+    await click(q("btn-eq-view-menu"));
+    expect(q("eq-view-menu")!.hasAttribute("data-closed")).toBe(true);
+    expect(await press(document.body)).toEqual([1, true]);
+
+    // Megerősítő ablak: a profil törlése
+    act(() => useDspStore.setState({ presetsDoc: { ...useDspStore.getState().presetsDoc, active: "A", presets: { A: { kind: "eq", bands: [], preamp: 0, eqMode: 0 } as never } } }));
+    await click(q("btn-preset-more"));
+    await click(button(hu("preset.delete")));
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(await press(document.body)).toEqual([0, false]);
+    await click(button(hu("common.cancel")));
+    expect(await press(document.body)).toEqual([1, true]);
+
+    expect(await press(q("input-preamp")!)).toEqual([0, false]);
+    expect(await press(q("select-eq-freq-range")!)).toEqual([0, false]);
+    expect(await press(q("player-shuffle")!)).toEqual([0, false]);
   });
 });
 
