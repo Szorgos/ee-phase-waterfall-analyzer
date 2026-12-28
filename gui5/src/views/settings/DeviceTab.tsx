@@ -1,5 +1,6 @@
 import { Layers, SlidersHorizontal } from "lucide-react";
 import { SignalPathCard } from "@/components/SignalPathCard";
+import { sortProfileNames } from "@/dsp/profileList";
 import { profileOptionText } from "@/views/sound/ProfileChainUi";
 import { useProfileChoice } from "@/components/useProfileChoice";
 import { translate } from "@/i18n";
@@ -34,7 +35,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
     : windows ? "sink.systemHint" : "sink.systemHintPlain";
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-  const presetNames = Object.keys(presetsDoc.presets);
+  const presetNames = sortProfileNames(Object.keys(presetsDoc.presets), lang);
 
   const formatSinkLabel = (s: { name: string; label?: string; desc?: string; kind?: string }) => {
     const base = s.label || s.desc || s.name;

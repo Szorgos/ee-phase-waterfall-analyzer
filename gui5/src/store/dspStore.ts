@@ -122,11 +122,15 @@ import { useQuickProfiles } from "@/store/quickProfilesStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
   profileTargetFromSlots,
+  readProfileMeasurement,
   readProfileTarget,
   sameProfileTarget,
   slotsFromProfileTarget,
+  type ProfileMeasurement,
   type ProfileTarget,
 } from "@/dsp/profileTarget";
+import { recommendedTargetName, type AutoEqCurveSet } from "@/dsp/autoEqCurves";
+import { autoEqTargetKind, type IndexItemLike } from "@/dsp/rigMap";
 import {
   engineIrCurveOnGrid,
   irResponseCurve,
@@ -137,6 +141,7 @@ import {
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   registerTargetOverlayChangeHook,
+  headphoneMeasurementShown,
   useTargetOverlayStore,
 } from "@/store/targetOverlayStore";
 import {
@@ -1230,7 +1235,7 @@ function saveIrProfileAs(name: string, meta: IrMetadata, done?: (ok: boolean) =>
   const nowIso = new Date().toISOString();
   const entry: PendingIrProfile["entry"] = {
     ...buildEqSnapshot(s),
-    ...targetFieldForNewProfile(),
+    ...curveFieldsForNewProfile(),
     ...(chain ? { chain } : {}),
     kind: "ir",
     bands: [],
@@ -1274,7 +1279,7 @@ function savePresetNow(get: () => DspState, set: (p: Partial<DspState>) => void,
   const nowIso = new Date().toISOString();
   const entry: PresetEntry = {
     ...buildEqSnapshot(s),
-    ...targetFieldForNewProfile(),
+    ...curveFieldsForNewProfile(),
     ...(chain ? { chain } : {}),
     kind: "manual",
     created: nowIso,
@@ -1322,6 +1327,7 @@ function docWithEqEdit(s: DspState): PresetsDoc | null {
       ...snap,
       // A másolat ugyanahhoz az eszközhöz készül: a cél vele megy (a telefonos app ugyanígy másolja)
       ...(cur.target !== undefined ? { target: cur.target } : {}),
+      ...(cur.measurement !== undefined ? { measurement: cur.measurement } : {}),
       // A9: a hanglánc is a másolaté (különben a következő betöltésnél eltűnne)
       ...(cur.chain !== undefined ? { chain: cur.chain } : {}),
       kind: "manual",
@@ -2074,6 +2080,9 @@ export const useDspStore = create<DspState>((set, get) => ({
     const activeR = split && s.eqActiveChannel === "R";
     const sr = engineSampleRate();
     const activeBands = activeR ? s.bandsR : s.bands;
+    const ovState = useTargetOverlayStore.getState();
+    const hpShown = headphoneMeasurementShown(ovState, useTargetLibrary.getState().items);
+    const eqHidden = hpShown && !ovState.showEqWithMeasurement;
     let { lo, hi } = eqCurveExtent({
       activeBands,
       otherBands: split ? (activeR ? s.bands : s.bandsR) : null,
@@ -2081,15 +2090,14 @@ export const useDspStore = create<DspState>((set, get) => ({
       axis,
       uMin,
       uMax,
-      showCurve: s.showEqCurve,
+      showCurve: hpShown || s.showEqCurve,
       sr,
       eqResponse: latestEqResponse,
       activeChannel: activeR ? "R" : "L",
       runMode: liveEqMode(s),
     });
     // J4 + J1: a látható célsáv (és várható görbe) terjedelmét is bevonjuk az `eqView.ts` módosítása nélkül
-    const ovState = useTargetOverlayStore.getState();
-    if (ovState.slots.some(Boolean)) {
+    if (hpShown || ovState.slots.some(Boolean)) {
       const overlay = computeEqTargetOverlay({
         slots: ovState.slots,
         activeSlot: ovState.activeSlot,
@@ -2106,9 +2114,13 @@ export const useDspStore = create<DspState>((set, get) => ({
         eqEnabled: s.modules.eq,
         sampleRate: sr,
         filterResponse: liveFilterResponse(s.modules.convolver, s.ir, s.irCurve, split ? (activeR ? "R" : "L") : "both"),
+        soloMeasurement: true,
       });
-      const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2);
-      if (ovExt) {
+      const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2, ovState.visibility);
+      if (ovExt && eqHidden) {
+        // Az EQ görbéje nincs a képen: a skála csak a látható görbékhez igazodik
+        ({ lo, hi } = ovExt);
+      } else if (ovExt) {
         if (ovExt.lo < lo) lo = ovExt.lo;
         if (ovExt.hi > hi) hi = ovExt.hi;
       }
@@ -3221,10 +3233,59 @@ function overlayProfileTarget(known: ProfileTarget | null): ProfileTarget | null
   return profileTargetFromSlots(o.slots, o.activeSlot, useTargetLibrary.getState().items, known);
 }
 
-/** Új, ebből az állapotból mentett profil célmezője: a most látható cél (ha van). */
-function targetFieldForNewProfile(): { target?: ProfileTarget } {
+/** Új, ebből az állapotból mentett profil mezői: a most látható cél, és fejhallgatós célnál a mérés azonosítója. */
+function curveFieldsForNewProfile(): { target?: ProfileTarget; measurement?: ProfileMeasurement } {
   const target = overlayProfileTarget(null);
-  return target ? { target } : {};
+  const { active, presets } = useDspStore.getState().presetsDoc;
+  const own = useTargetOverlayStore.getState().ownHeadphone;
+  const known = active ? readProfileMeasurement(presets[active]) : null;
+  const measurement = known && known.path === own?.path ? known : own;
+  return {
+    ...(target ? { target } : {}),
+    ...(measurement && target?.kind !== "room" ? { measurement } : {}),
+  };
+}
+
+function storeEntry(name: string, entry: PresetEntry): void {
+  const doc = useDspStore.getState().presetsDoc;
+  storePresetsDoc(useDspStore.setState, {
+    ...doc,
+    presets: { ...doc.presets, [name]: { ...entry, updated: new Date().toISOString() } },
+  });
+}
+
+/**
+ * Az AutoEq-listából betöltött profil célja és mérése, amikor a letöltés megjött. Közben átnevezett, törölt vagy másra
+ * cserélt profilhoz nem nyúl, és a felhasználó időközben választott célját nem írja felül.
+ */
+export function patchProfileCurves(name: string, item: IndexItemLike, curves: AutoEqCurveSet): void {
+  const cur = useDspStore.getState().presetsDoc.presets[name];
+  const known = readProfileMeasurement(cur);
+  if (!cur || known?.path !== item.path || !curves.targetName) return;
+  const id = `autoeq:${curves.targetName}`;
+  const entry: PresetEntry = {
+    ...cur,
+    measurement: {
+      name: item.name,
+      path: item.path,
+      source: item.source,
+      ...(curves.exact ? { target: id } : { recommended: true }),
+    },
+  };
+  // Az ajánlott célt a pontos leváltja (újrapróbálás után); a felhasználó választása marad
+  const target = readProfileTarget(cur);
+  const guessed = known.recommended && target?.id === `autoeq:${recommendedTargetName(item)}`;
+  if (!target || (guessed && curves.exact)) entry.target = { id, kind: autoEqTargetKind(curves.targetName) };
+  storeEntry(name, entry);
+}
+
+/** Mérés felvétele az aktív, mérés nélküli profilhoz (a „Cél” menü gombja). Hamis: nincs olyan profil, amibe kerülhetne. */
+export function setActiveProfileMeasurement(item: IndexItemLike): boolean {
+  const { presetsDoc, editZone } = useDspStore.getState();
+  const cur = presetsDoc.active ? presetsDoc.presets[presetsDoc.active] : undefined;
+  if (!cur || editZone > 0) return false;
+  storeEntry(presetsDoc.active!, { ...cur, measurement: { name: item.name, path: item.path, source: item.source } });
+  return true;
 }
 
 /** Egyszeri átvétel jelzője: a frissítés előtt beállított cél az akkor aktív profilé lesz, nem vész el. */
@@ -3283,6 +3344,16 @@ useDspStore.subscribe((s, prev) => {
   } finally {
     applyingProfileTarget = false;
   }
+});
+
+// A mérés is a profillal vált: a grafikonon az aktív profil fejhallgatójának mérése áll, vagy semmilyen
+useDspStore.subscribe((s, prev) => {
+  if (!s.hasEngineState) return;
+  const { active, presets } = s.presetsDoc;
+  const entry = active ? presets[active] : undefined;
+  if (!entry) return;
+  if (prev.hasEngineState && prev.presetsDoc.active === active && prev.presetsDoc.presets[active!] === entry) return;
+  useTargetOverlayStore.getState().applyProfileMeasurement(readProfileMeasurement(entry));
 });
 
 // A felhasználó célt választ, töröl vagy másik helyet tesz aktívvá: a változás az aktív profilba kerül

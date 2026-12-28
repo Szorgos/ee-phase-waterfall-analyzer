@@ -196,6 +196,29 @@ export function targetsForRig(rig: MeasurementRig, form: FormFactor): TargetChoi
   return [...list, FLAT_TARGET_ID];
 }
 
+/**
+ * Az AutoEq saját célja egy adott méréshez: a mérésfájl `target` oszlopa. Fülhallgatónál rendszerint egyik választható
+ * célfájllal sem egyezik (mélykiemelés is van benne), ezért a mérés útvonalával azonosítjuk.
+ */
+const FILE_TARGET_PREFIX = "file/";
+
+export function fileTargetName(item: IndexItemLike): string {
+  return FILE_TARGET_PREFIX + item.path;
+}
+
+export function isFileTargetName(name: string): boolean {
+  return name.startsWith(FILE_TARGET_PREFIX);
+}
+
+/** Egy AutoEq-cél fajtája: a fájlcélnál a mérés formájából, a többinél a nevéből. */
+export function autoEqTargetKind(name: string): "headphone" | "iem" {
+  if (isFileTargetName(name)) {
+    const form = formFromPath(name.slice(FILE_TARGET_PREFIX.length));
+    return form === "in-ear" || form === "earbud" ? "iem" : "headphone";
+  }
+  return name.toLowerCase().includes("in-ear") ? "iem" : "headphone";
+}
+
 /** A célgörbe-CSV címe (`targets/<név>.csv`). */
 export function autoEqTargetUrl(name: AutoEqTargetName): string {
   return `${AUTOEQ_REPO_RAW}/targets/${encodeURIComponent(name)}.csv`;
@@ -240,6 +263,20 @@ async function fetchText(url: string): Promise<string> {
 export async function downloadAutoEqMeasurement(item: IndexItemLike): Promise<FrCurve> {
   if (!rawMeasurementAvailable(item)) throw new AutoEqDownloadError("no_raw_measurement");
   return parseAutoEqCsv(await fetchText(autoEqMeasurementUrl(item)));
+}
+
+/** A mérésfájl nyers mérése és az AutoEq célja (`target` oszlop; régebbi fájlnál hiányozhat). Csak kattintásra. */
+export async function downloadAutoEqMeasurementFile(
+  item: IndexItemLike
+): Promise<{ measurement: FrCurve; target: FrCurve | null }> {
+  if (!rawMeasurementAvailable(item)) throw new AutoEqDownloadError("no_raw_measurement");
+  const text = await fetchText(autoEqMeasurementUrl(item));
+  const measurement = parseAutoEqCsv(text);
+  try {
+    return { measurement, target: parseAutoEqCsv(text, "target") };
+  } catch {
+    return { measurement, target: null };
+  }
 }
 
 /** Célgörbe letöltése és elemzése. Csak felhasználói kattintásra hívandó. */

@@ -31,7 +31,7 @@ import {
 } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
-import { useTargetOverlayStore } from "@/store/targetOverlayStore";
+import { headphoneMeasurementShown, useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesColor } from "@/theme/chartSeries";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
@@ -78,6 +78,7 @@ export function EqSpectrumCanvas({
   onCursorReadout,
   variant = "eq",
   onFilterInfo,
+  notesBelow = false,
 }: {
   onCursorReadout?: (r: EqCompareCursorReadout | null) => void;
   /**
@@ -87,6 +88,8 @@ export function EqSpectrumCanvas({
    */
   variant?: "eq" | "filter";
   onFilterInfo?: (info: FilterStageInfo) => void;
+  /** A görbék neve és magyarázata a vásznon kívül áll (kapcsolósor, megjegyzéssor): a vászon nem ismétli meg. */
+  notesBelow?: boolean;
 } = {}) {
   const isFilter = variant === "filter";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -125,7 +128,7 @@ export function EqSpectrumCanvas({
   const eqActiveChannel = useDspStore((s) => s.eqActiveChannel);
   const preamp = useDspStore((s) => s.preamp);
   const selectedBandIndex = useDspStore((s) => s.selectedBandIndex);
-  const showEqCurve = useDspStore((s) => s.showEqCurve);
+  const plainEqCurve = useDspStore((s) => s.showEqCurve);
   const showDelay = useDspStore((s) => s.showDelay);
   const showPhase = useDspStore((s) => s.showPhase);
   const eqDbRange = useDspStore((s) => s.eqDbRange);
@@ -173,6 +176,14 @@ export function EqSpectrumCanvas({
   const remoteCurves = useTargetOverlayStore((s) => s.remoteCurves);
   const loadOwnHeadphoneMeasurement = useTargetOverlayStore((s) => s.loadOwnHeadphoneMeasurement);
   const libItems = useTargetLibrary((s) => s.items);
+  // Kapcsolók a grafikon fölött. Fejhallgató-mérés mellett az EQ görbéje és a sávpöttyök csak kérésre látszanak
+  const curveVis = useTargetOverlayStore((s) => s.visibility);
+  const hpShown = useTargetOverlayStore((s) => headphoneMeasurementShown(s, libItems)) && !isFilter;
+  const eqWithMeasurement = useTargetOverlayStore((s) => s.showEqWithMeasurement);
+  const nodesHidden = hpShown && !eqWithMeasurement;
+  const showEqCurve = hpShown ? eqWithMeasurement : plainEqCurve;
+  const curveDrawRef = useRef({ curveVis, nodesHidden, showEqCurve });
+  curveDrawRef.current = { curveVis, nodesHidden, showEqCurve };
   const roomResult = useToolsStore((s) => s.room.result);
   const roomTarget = useToolsStore((s) => s.room.target);
   const roomBassDb = useToolsStore((s) => s.room.bassDb);
@@ -206,8 +217,10 @@ export function EqSpectrumCanvas({
       eqEnabled: eqOn,
       sampleRate,
       filterResponse: filterIr,
+      soloMeasurement: !isFilter,
     });
   }, [
+    isFilter,
     filterIr,
     targetSlots,
     targetActiveSlot,
@@ -359,7 +372,7 @@ export function EqSpectrumCanvas({
           selectedBandIndex: -1,
           modules: { ...st0.modules, eq: !fd.filterDimmed },
         }
-      : st0;
+      : { ...st0, showEqCurve: curveDrawRef.current.showEqCurve };
     const sr = useAppStore.getState().sampleRate ?? 48000;
     const nyquist = sr / 2;
     const cs = getComputedStyle(document.documentElement);
@@ -529,21 +542,26 @@ export function EqSpectrumCanvas({
     // 2b. J4 / J4b célsáv-réteg és (a) mód várható görbe + sávból kilépés (R20: nincs zöld és piros)
     const overlay = targetOverlayRef.current;
     const plotRect = { x: padL, y: padT, w: plotW, h: plotH };
-    if (overlay.mode !== "none" && overlay.bands.length > 0) {
-      drawTargetBands({
+    const vis = fd.isFilter ? { measured: true, target: true, expected: true } : curveDrawRef.current.curveVis;
+    if (overlay.mode !== "none") {
+      if (vis.target) drawTargetBands({
         ctx,
         plot: plotRect,
         freqToX,
         dbToY,
         bands: overlay.bands,
-        tokens: { inkMuted, isDark: isDarkTheme },
+        tokens: {
+          inkMuted,
+          isDark: isDarkTheme,
+          active: fd.isFilter ? undefined : cs.getPropertyValue("--series-4").trim() || undefined,
+        },
         maxFreqHz: nyquist,
       });
 
-      if (overlay.mode === "expected" && overlay.expected && overlay.activeBand) {
-        const expectedColor = seriesColor(0, accentColor);
-        // P11: a mért görbe (a várható görbével azonos normalizálásban), vékony, folytonos vonallal
-        if (fd.isFilter) {
+      if (overlay.mode === "expected" && overlay.expected) {
+        const expectedColor = fd.isFilter ? seriesColor(0, accentColor) : accentColor;
+        // P11: a mért görbe (a várható görbével azonos normalizálásban), vékony vonallal; az EQ grafikonján szaggatva
+        if (vis.measured) {
           ctx.save();
           ctx.beginPath();
           ctx.rect(padL, padT, plotW, plotH);
@@ -563,13 +581,14 @@ export function EqSpectrumCanvas({
             }
           }
           ctx.strokeStyle = inkMuted;
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = fd.isFilter ? 1.4 : 1.8;
+          if (!fd.isFilter) ctx.setLineDash([6, 4]);
           ctx.stroke();
           ctx.restore();
         }
         // „Eredeti” állásnál (vagy kikapcsolt szűrőnél) a várható görbe halvány, a sávból kilépés jelölése elmarad
         const expDim = fd.isFilter && fd.filterDimmed;
-        if (!expDim) drawExpectedExcursion({
+        if (!expDim && vis.expected && vis.target && overlay.activeBand) drawExpectedExcursion({
           ctx,
           plot: plotRect,
           freqToX,
@@ -582,6 +601,7 @@ export function EqSpectrumCanvas({
           maxFreqHz: nyquist,
         });
 
+        if (vis.expected) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(padL, padT, plotW, plotH);
@@ -601,12 +621,13 @@ export function EqSpectrumCanvas({
           }
         }
         ctx.strokeStyle = expectedColor;
-        ctx.lineWidth = SERIES_WIDTH.measured;
+        ctx.lineWidth = fd.isFilter ? SERIES_WIDTH.measured : 2.6;
         ctx.lineCap = SERIES_CAP.measured;
         ctx.setLineDash([...SERIES_DASH.measured]);
         if (expDim) ctx.globalAlpha = 0.35;
         ctx.stroke();
         ctx.restore();
+        }
       }
     }
 
@@ -816,6 +837,8 @@ export function EqSpectrumCanvas({
       ctx.clip();
     }
 
+    // A várható eredmény mellett az EQ saját görbéje a semleges színt kapja, hogy a kettő ne keveredjen
+    const eqLineColor = !fd.isFilter && overlay.mode === "expected" ? inkSubtle : accentColor;
     // Fő EQ görbe + kitöltés (4b #5: kikapcsolt EQ-nál halványított, szaggatott görbe)
     const eqBypassed = !st.modules.eq;
     if (st.showEqCurve && ptsMag.length > 1) {
@@ -825,7 +848,7 @@ export function EqSpectrumCanvas({
       for (const [x, y] of ptsMag) ctx.lineTo(x, y);
       ctx.lineTo(ptsMag[ptsMag.length - 1]![0], zeroY);
       ctx.closePath();
-      ctx.fillStyle = accentColor;
+      ctx.fillStyle = eqLineColor;
       ctx.globalAlpha = eqBypassed ? 0.05 : 0.18;
       ctx.fill();
       ctx.globalAlpha = 1;
@@ -837,7 +860,7 @@ export function EqSpectrumCanvas({
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = accentColor;
+      ctx.strokeStyle = eqLineColor;
       ctx.lineWidth = eqBypassed ? 1.8 : 2.2;
       if (eqBypassed) {
         ctx.globalAlpha = 0.42;
@@ -898,7 +921,7 @@ export function EqSpectrumCanvas({
     const visMaxF = axis.toF(uMax);
     ctx.save();
     if (eqBypassed) ctx.globalAlpha = 0.45;
-    activeBands.forEach((b, idx) => {
+    if (!curveDrawRef.current.nodesHidden) activeBands.forEach((b, idx) => {
       if (b.type === 0) return;
       if (b.freq >= visMinF && b.freq <= visMaxF) {
         const bv = bandHasGain(b.type) ? b.gain : 0;
@@ -931,8 +954,8 @@ export function EqSpectrumCanvas({
     ctx.restore();
 
     // 5. J1 önjavítás és `data-attn` jelzés (4.x `drawEq` szabálya, kiterjesztve a látható J4 célsávval)
-    if (overlay.mode !== "none" && overlay.bands.length > 0) {
-      const ovExt = computeOverlayExtent(overlay, visMinF, visMaxF, nyquist);
+    if (overlay.mode !== "none") {
+      const ovExt = computeOverlayExtent(overlay, visMinF, visMaxF, nyquist, vis);
       if (ovExt) {
         if (ovExt.lo < drawnLo) drawnLo = ovExt.lo;
         if (ovExt.hi > drawnHi) drawnHi = ovExt.hi;
@@ -1029,6 +1052,8 @@ export function EqSpectrumCanvas({
     preamp,
     selectedBandIndex,
     showEqCurve,
+    curveVis,
+    nodesHidden,
     showDelay,
     showPhase,
     eqDbRange,
@@ -1103,7 +1128,7 @@ export function EqSpectrumCanvas({
   };
 
   const findHitNode = (x: number, y: number, freqToX: (f: number) => number, dbToY: (d: number) => number) => {
-    if (isFilter) return -1;
+    if (isFilter || nodesHidden) return -1;
     const st = useDspStore.getState();
     const list = st.eqSplit && st.eqActiveChannel === "R" ? st.bandsR : st.bands;
     let best = -1;
@@ -1252,6 +1277,8 @@ export function EqSpectrumCanvas({
     if (c.x < c.padL || c.x > c.padL + c.plotW || c.y < c.padT || c.y > c.padT + c.plotH) return;
     const hit = findHitNode(c.x, c.y, c.freqToX, c.dbToY);
     if (hit < 0) {
+      // Az új sáv ne kerüljön láthatatlanul a grafikonra
+      if (nodesHidden) useTargetOverlayStore.getState().setShowEqWithMeasurement(true);
       // J2: az új sáv 10 Hz–24 kHz közé kerül (a látható tartományon belül)
       useDspStore.getState().addEqBand(
         Math.round(clamp(c.freq, 10, 24000)),
@@ -1445,6 +1472,18 @@ export function EqSpectrumCanvas({
         aria-label={isFilter ? t("cv.stage.curveAria") : t("mod.eq")}
         className="block w-full h-full cursor-crosshair"
         data-testid={isFilter ? "conv-curve-canvas" : "eq-spectrum-canvas"}
+        data-curves={
+          isFilter
+            ? undefined
+            : [
+                targetOverlay.expected && curveVis.measured && "measured",
+                targetOverlay.bands.length > 0 && curveVis.target && "target",
+                targetOverlay.expected && curveVis.expected && "expected",
+                showEqCurve && "eq",
+              ]
+                .filter(Boolean)
+                .join(" ")
+        }
         data-dimmed={isFilter ? String(filterDimmed) : undefined}
         data-view-x={convStage?.view.x?.map((v) => Math.round(v)).join(" ")}
         data-view-y={convStage?.view.y.map((v) => Math.round(v * 10) / 10).join(" ")}
@@ -1467,7 +1506,7 @@ export function EqSpectrumCanvas({
       />
 
       {/* Tartományon kívüli sávok szélső jelölői (J2: bal és jobb szél, kattintásra kijelölhetők) */}
-      {!isFilter && edgeBands.left.length > 0 && (
+      {!isFilter && !nodesHidden && edgeBands.left.length > 0 && (
         <div className="aq-eq-edge-markers aq-eq-edge-left" data-testid="eq-edge-markers-left">
           {edgeBands.left.map((item) => (
             <button
@@ -1485,7 +1524,7 @@ export function EqSpectrumCanvas({
           ))}
         </div>
       )}
-      {!isFilter && edgeBands.right.length > 0 && (
+      {!isFilter && !nodesHidden && edgeBands.right.length > 0 && (
         <div className="aq-eq-edge-markers aq-eq-edge-right" data-testid="eq-edge-markers-right">
           {edgeBands.right.map((item) => (
             <button
@@ -1514,7 +1553,7 @@ export function EqSpectrumCanvas({
       </div>
 
       {/* J4 státuszjelvény: (a) mérés mellett „Várható: mért + EQ”, (b) mérés nélkül tájékoztató felirat */}
-      {targetOverlay.mode === "expected" && (
+      {targetOverlay.mode === "expected" && !(notesBelow && hpShown && !convOn) && (
         <div
           className="aq-eq-target-banner aq-eq-target-banner-expected"
           role="status"
@@ -1522,7 +1561,7 @@ export function EqSpectrumCanvas({
         >
           <span
             className="aq-eq-target-swatch"
-            style={{ backgroundColor: "var(--series-1)" }}
+            style={{ backgroundColor: isFilter ? "var(--series-1)" : "var(--accent-text)" }}
             aria-hidden="true"
           />
           <span data-testid="eq-target-expected-text">
@@ -1548,7 +1587,7 @@ export function EqSpectrumCanvas({
         </div>
       )}
 
-      {targetOverlay.mode === "guide" && !isFilter && (
+      {targetOverlay.mode === "guide" && !isFilter && !(notesBelow && targetOverlay.activeBand?.kind !== "room") && (
         <div
           className="aq-eq-target-banner aq-eq-target-banner-guide"
           role="status"

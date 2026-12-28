@@ -23,7 +23,7 @@ import {
   type RigFilterKey,
 } from "@/dsp/rigMap";
 import { readRoomMeasurementSnapshot } from "@/dsp/eqTargetOverlay";
-import { roomMeasurementTarget } from "@/dsp/profileTarget";
+import { roomMeasurementTarget, type ProfileMeasurement, type ProfileTarget } from "@/dsp/profileTarget";
 import { useAppStore } from "@/store/appStore";
 import {
   flushPendingPresetEdits,
@@ -111,6 +111,9 @@ export interface ApplyImportOptions {
   kind: PresetKind;
   presetName: string;
   fileCache?: Map<string, File>;
+  /** Az EQ-hoz tartozó AutoEq-mérés azonosítója és a cél, amelyikre az EQ készült: a profillal együtt mentődik. */
+  measurement?: ProfileMeasurement;
+  target?: ProfileTarget;
 }
 
 export interface ApplyImportOutcome {
@@ -542,6 +545,8 @@ export async function applyImportedConfig(
     eqMode: 0,
     ...(parsed.eqSplit ? { eqSplit: true, bandsR: parsed.bandsR } : {}),
     ...(hasDelay ? { delayLMs: parsed.delayLMs, delayRMs: parsed.delayRMs } : {}),
+    ...(opts.measurement ? { measurement: opts.measurement } : {}),
+    ...(opts.target ? { target: opts.target } : {}),
   };
   const { savedName } = savePresetDocEntry(opts.presetName, entry);
 

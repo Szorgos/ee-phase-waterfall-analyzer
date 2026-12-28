@@ -18,14 +18,16 @@ Az EQ görbéje magában csak azt mutatja, mit változtat a program. A **várhat
 hozzáadja a javítást, így látod, közelebb kerülsz-e a célhoz.
 
 ## Mi kell hozzá?
-- Egy szobamérés.
-- Szobához való célgörbe a grafikonon. Fejhallgatós célnál a szobamérés nem számít bele.
+- Hangfalhoz egy szobamérés, és szobához való célgörbe a grafikonon. Fejhallgatós célnál a szobamérés nem számít bele.
+- Fejhallgatóhoz az AutoEq-listából betöltött profil: ha van hozzá nyers mérés, magától megjön vele.
 - Javítás: EQ-sávok, vagy egy szűrőfájl a [Convolver](ui:mod.convolver) modulban.
 
 ## Lépések
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és válaszd az [Equalizer](ui:mod.eq) modult.
-2. A grafikon fölött, a [Nézet](ui:eq.viewMenu) menüben a [Cél](ui:eqTarget.btn) gombbal válassz szobához való célt.
-3. Olvasd el a grafikon feliratát.
+2. A grafikon fölötti sorban, a [Cél](ui:eqTarget.btn) feliratnál válassz célgörbét.
+3. Ugyanott kapcsolhatod, mi látszik: [Mért](ui:eqTarget.measured), [Cél](ui:eqTarget.btn),
+   [Várható eredmény](ui:eqTarget.expected), [EQ görbéje](ui:eqTarget.eqCurve). Fejhallgatónál az EQ görbéje és a
+   húzható pöttyök alapból rejtve vannak.
 
 ## Mit jelent a felirat?
 - [Várható: mért + EQ](ui:eqTarget.expectedBadge) – a mérés és a mostani EQ-sávjaid együtt.
@@ -42,6 +44,7 @@ gombbal, és a görbe megjelenik.
 Semmit. Ez csak kép; a hangot a javítás változtatja meg.
 
 ## Gyakori hibák
+- **Fejhallgatónál a sajátodnak hiszed.** A mérés egy másik példányon készült, a tiéd eltérhet.
 - **Mérésnek nézed.** A valóság eltérhet. A biztos választ az [Ellenőrző mérés…](ui:verify.openBtn) adja a mérés nézetében.
 - **Régi méréssel vetsz össze.** Ha azóta átrendezted a szobát, a várható görbe sem igaz.
 

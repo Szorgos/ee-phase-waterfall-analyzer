@@ -47,6 +47,9 @@
   "button[button]:Törlés": {"fajta":"gomb","uzenet":"save_presets"}
  },
  "EQ fejléc": {
+   "switch-curve-target": {"fajta":"kapcsolo","uzenet":null},
+   "select-curve-target": {"fajta":"lista","uzenet":null},
+   "switch-curve-eq": {"fajta":"kapcsolo","uzenet":null},
   "btn-eq-header-toggle": {"fajta":"kapcsolo","uzenet":"set_module_eq","mezo":"val"},
   "select-eq-mode": {"fajta":"lista","uzenet":"set_eq_mode","mezo":"val"},
   "btn-preamp-dec": {"fajta":"gomb","uzenet":"set_preamp"},

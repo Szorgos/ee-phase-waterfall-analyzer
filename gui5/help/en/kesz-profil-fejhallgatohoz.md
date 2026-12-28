@@ -29,6 +29,7 @@ For headphones and earphones. It is not meant for speakers, where the room matte
 4. One model can have several results, because several people have measured it. Below each row you can see who did. If you
    don't know which one you need, start with the first.
 5. Press [Load](ui:imp.load) next to it. The profile takes effect at once and is added to your list.
+   The measurement and the target curve are downloaded with it, if available; you see them on the graph of the Sound page.
 6. Close the window and open the [Sound](ui:view.sound) tab. While music is playing, switch between
    [Processed](ui:ab.processed) and [Original](ui:ab.original).
 

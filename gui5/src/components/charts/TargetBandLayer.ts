@@ -38,6 +38,8 @@ export interface TargetBandTokens {
   inkMuted: string;
   /** Sötét vagy világos téma (a kitöltés átlátszóságának finomhangolásához). */
   isDark?: boolean;
+  /** Az aktív cél színe (`--series-4`): folytonos középvonal és halvány kitöltés. Nélküle semleges, szaggatott. */
+  active?: string;
 }
 
 export interface DrawTargetBandsInput {
@@ -89,6 +91,7 @@ export function drawTargetBands(input: DrawTargetBandsInput): number {
     }
     if (pts.length < 2) continue;
 
+    const activeColor = band.active ? tokens.active : undefined;
     const dash = TARGET_BAND_DASHES[idx] ?? TARGET_BAND_DASHES[0]!;
 
     // 1. Kitöltés kizárólag az aktív sávnál (R20: semleges --ink-muted, kis átlátszósággal)
@@ -99,7 +102,7 @@ export function drawTargetBands(input: DrawTargetBandsInput): number {
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i]!.x, pts[i]!.yHi);
       for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i]!.x, pts[i]!.yLo);
       ctx.closePath();
-      ctx.fillStyle = tokens.inkMuted;
+      ctx.fillStyle = activeColor ?? tokens.inkMuted;
       ctx.globalAlpha = fillAlpha;
       ctx.fill();
       ctx.restore();
@@ -107,9 +110,9 @@ export function drawTargetBands(input: DrawTargetBandsInput): number {
 
     // 2. Sáv határai (`hi` és `lo`)
     ctx.save();
-    ctx.strokeStyle = tokens.inkMuted;
+    ctx.strokeStyle = activeColor ?? tokens.inkMuted;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = band.active ? 0.34 : 0.28;
+    ctx.globalAlpha = activeColor ? 0.16 : band.active ? 0.34 : 0.28;
     ctx.setLineDash(band.active ? [] : [...dash]);
 
     ctx.beginPath();
@@ -125,10 +128,10 @@ export function drawTargetBands(input: DrawTargetBandsInput): number {
 
     // 3. Szaggatott középvonal (minden sávnál eltérő mintával)
     ctx.save();
-    ctx.strokeStyle = tokens.inkMuted;
-    ctx.lineWidth = band.active ? 1.6 : 1.3;
-    ctx.globalAlpha = band.active ? 0.85 : 0.62;
-    ctx.setLineDash([...dash]);
+    ctx.strokeStyle = activeColor ?? tokens.inkMuted;
+    ctx.lineWidth = activeColor ? 1.9 : band.active ? 1.6 : 1.3;
+    ctx.globalAlpha = activeColor ? 1 : band.active ? 0.85 : 0.62;
+    ctx.setLineDash(activeColor ? [] : [...dash]);
     ctx.beginPath();
     ctx.moveTo(pts[0]!.x, pts[0]!.yC);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i]!.x, pts[i]!.yC);

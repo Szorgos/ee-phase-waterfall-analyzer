@@ -145,7 +145,9 @@ export const TERULETEK: HangTerulet[] = [
   },
   { nev: "Profil – átnevezés", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Aktív profil átnevezése"], belul: POPUP, elotolt: "Tesztkör profil" },
   { nev: "Profil – törlés", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Aktív profil törlése"], belul: MEGEROSITO },
-  { nev: "EQ fejléc", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqZoomX: 2, eqDbRange: 24, eqAutoFit: false } },
+  { nev: "EQ fejléc", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqZoomX: 2, eqDbRange: 24, eqAutoFit: false },
+    // A grafikon fölötti „Cél” kapcsoló csak választott céllal él
+    elokeszit: () => useTargetOverlayStore.getState().setSlotTarget(0, "builtin:hp_neutral") },
   {
     nev: "EQ – célsáv",
     mit: "szinpad",

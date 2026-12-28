@@ -57,7 +57,7 @@ export function profileHasConvolver(entry: PresetEntry | undefined): boolean {
 }
 
 /** Igaz, ha a profil teljes láncában az EQ kifejezetten ki van kapcsolva, vagy tiszta IR-profil. */
-function isEqDisabledInProfile(entry: PresetEntry): boolean {
+export function isEqDisabledInProfile(entry: PresetEntry): boolean {
   if (entry.kind === "ir") return true;
   const rawChain = entry.chain as Record<string, unknown> | undefined;
   if (!rawChain || typeof rawChain !== "object") return false;
