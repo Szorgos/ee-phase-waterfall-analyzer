@@ -242,6 +242,13 @@ def sink_latency():
     return 0, 0.0
 
 
+def reports(name, ms):
+    """Hirdeti-e a rendszernek a csomópont legalább ekkora késést (bármelyik portján)?"""
+    objs = nodes(); node = node_id(name, objs)
+    return any(x.get("maxNs", 0) / 1e6 >= ms - 1 for o in objs if ((o.get("info") or {}).get("props") or {}).get("node.id") == node
+               for x in ((o.get("info") or {}).get("params") or {}).get("Latency") or [])
+
+
 def main():
     base, lat0, n = measure("dac_a")
     ml.check(n >= 3 and abs(base) < 60, f"a mérés saját hibája (közvetlenül a DAC A-ra): {base:.1f} ms, jelentett késés {lat0:.0f} ms, {n} jel")
@@ -304,9 +311,14 @@ def main():
     try:
         time.sleep(1.5)
         subprocess.run(["pw-cli", "set-param", str(node_id("lassu_dac")), "ProcessLatency", "{ ns: 200000000 }"], capture_output=True)
+        time.sleep(0.5)
+        told = reports("lassu_dac", 200)      # az 1.0-s PipeWire pw-loopbackje a saját késését még nem tudja jelezni
         eng.send({"type": "set_output_sink", "sink": "lassu_dac"})
-        _, ms = expect("lassú kimenet és nagy késésű lánc", *BIG, wait=3.0)
-        ml.check(abs(ms - 200 - eng.dsp_ms()) < 1, f"jelzett késés: {ms:.1f} ms (elvárt 200 + dspMs)")
+        if told:
+            _, ms = expect("lassú kimenet és nagy késésű lánc", *BIG, wait=3.0)
+            ml.check(abs(ms - 200 - eng.dsp_ms()) < 1, f"jelzett késés: {ms:.1f} ms (elvárt 200 + dspMs)")
+        else:
+            print("  [KIHAGYVA] a próba lassú nyelője ezen a PipeWire-változaton nem jelzi a saját késését, ezért ez itt nem ellenőrizhető")
     finally:
         slow.terminate(); slow.wait()
 

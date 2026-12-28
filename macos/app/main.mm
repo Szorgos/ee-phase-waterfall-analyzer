@@ -790,6 +790,7 @@ struct Core {
         avDelay.update(ms, std::chrono::steady_clock::now());
     }
     pw_latency::BridgeAverage avBridge;   // csak a fő szál
+    avdelay::RunLock avRunning{ linux_store::configDir(true) };   // a segédprogram ebből tudja, hogy fut az Aqulify
     avdelay::Publisher avDelay{ [](const std::string& s) {
         return linux_store::writeAtomic(linux_store::configDir(true) + "/av-delay.txt", std::vector<char>(s.begin(), s.end()));
     } };

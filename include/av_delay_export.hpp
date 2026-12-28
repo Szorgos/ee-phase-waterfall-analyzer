@@ -18,9 +18,38 @@
 #include <string_view>
 #include <utility>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 namespace ee_analyzer::avdelay {
 
 inline constexpr const char* kFileName = "av-delay.txt";
+/** Windowson ez a mutex él, amíg a motor fut (aether_engine.cpp: egy példány felhasználónként). */
+inline constexpr const wchar_t* kEngineMutex = L"Local\\AqulifyEngine";
+#ifndef _WIN32
+inline constexpr const char* kLockName = "av-delay.lock";
+
+/**
+ * macOS: „fut a motor” jel. A motor a teljes futása alatt zárolva tartja a fájlt; a zárat a rendszer összeomláskor is
+ * elengedi, ezért a segédprogram biztosan tudja, hogy fut-e.
+ */
+class RunLock {
+public:
+    explicit RunLock(const std::string& dir) : fd_(::open((dir + "/" + kLockName).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600)) {
+        // A segédprogram a kérdés pillanatára maga is zárolja: ezért néhány próba
+        for (int i = 0; fd_ >= 0 && i < 20 && ::flock(fd_, LOCK_EX | LOCK_NB) != 0; ++i) ::usleep(5000);
+    }
+    ~RunLock() { if (fd_ >= 0) ::close(fd_); }
+    RunLock(const RunLock&) = delete;
+    RunLock& operator=(const RunLock&) = delete;
+
+private:
+    int fd_;
+};
+#endif
 inline constexpr int kMaxMs = 8000;   // a bővítmény is legfeljebb ennyit tol
 inline constexpr int kMinMs = 30;     // ennél kisebb eltérés nem vehető észre: 0, a videóhoz nem nyúlunk
 inline constexpr size_t kMaxFileBytes = 8;

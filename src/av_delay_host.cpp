@@ -2,8 +2,8 @@
  * @file av_delay_host.cpp
  * @brief A böngésző indítja (Native Messaging): a motor által kiírt késést (av_delay_export.hpp) adja tovább a bővítménynek.
  *
- * Üzenet csak kifelé megy: 4 bájt hossz (a gép bájtsorrendjében), majd {"v":1,"ms":478}. Induláskor egyszer, utána csak
- * változáskor. A bejövő bájtokat nem értelmezi, csak eldobja; a bemenet lezárása (a böngésző vagy a bővítmény leállt) a
+ * Üzenet csak kifelé megy: 4 bájt hossz (a gép bájtsorrendjében), majd {"v":1,"on":true,"ms":478}. on: fut-e a motor (ha
+ * nem, ms = 0). Induláskor egyszer, utána csak változáskor. A bejövő bájtokat nem értelmezi, csak eldobja; a bemenet lezárása (a böngésző vagy a bővítmény leállt) a
  * kilépés jele. Hálózatot nem használ, nem ír semmit, és az Aqulify mappájából egyetlen fájlt olvas, a számot.
  */
 #ifdef _WIN32
@@ -47,6 +47,13 @@ std::wstring delayFile() {
     return p;
 }
 
+/** Fut-e a motor: a mutexét csak megnyitja, nem várja meg és nem foglalja le. */
+bool engineRunning(const std::wstring&) {
+    const HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, avdelay::kEngineMutex);
+    if (m) CloseHandle(m);
+    return m || GetLastError() == ERROR_ACCESS_DENIED;
+}
+
 std::string readDelay(const std::wstring& path) {
     // A megosztás mindent enged: a motor közben is lecserélheti a fájlt
     const HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -88,6 +95,16 @@ std::string delayFile() {
 #endif
 }
 
+/** Fut-e a motor: zárolva tartja-e a fájlját (RunLock). */
+bool engineRunning(const std::string& path) {
+    const std::string lock = path.substr(0, path.find_last_of('/') + 1) + avdelay::kLockName;
+    const int f = ::open(lock.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0) return false;
+    const bool held = ::flock(f, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    ::close(f);
+    return held;
+}
+
 std::string readDelay(const std::string& path) {
     const int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);   // csőre, hivatkozásra nem vár, nem követi
     if (f < 0) return {};
@@ -116,8 +133,8 @@ bool writeAll(const char* p, size_t n) {
 }
 #endif
 
-bool send(int ms) {
-    const std::string body = "{\"v\":1,\"ms\":" + std::to_string(ms) + "}";
+bool send(bool on, int ms) {
+    const std::string body = std::string("{\"v\":1,\"on\":") + (on ? "true" : "false") + ",\"ms\":" + std::to_string(ms) + "}";
     const uint32_t len = static_cast<uint32_t>(body.size());
     std::string frame(sizeof(len), '\0');
     std::memcpy(frame.data(), &len, sizeof(len));
@@ -140,12 +157,15 @@ int main() {
 
     const auto path = delayFile();
     int last = -1;
+    bool lastOn = false;
     for (;;) {
         // Hiányzó, hibás vagy épp cserélt fájl: 0, tehát nincs igazítás
-        const int ms = path.empty() ? 0 : avdelay::parse(readDelay(path)).value_or(0);
-        if (ms != last) {
-            if (!send(ms)) return 0;
+        const bool on = !path.empty() && engineRunning(path);
+        const int ms = on ? avdelay::parse(readDelay(path)).value_or(0) : 0;
+        if (ms != last || on != lastOn) {
+            if (!send(on, ms)) return 0;
             last = ms;
+            lastOn = on;
         }
         std::this_thread::sleep_for(kPoll);
     }
