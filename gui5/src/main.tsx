@@ -20,7 +20,7 @@ function MountedApp() {
 
 async function bootstrap() {
   installNumberWheelGuard();
-installRoomAbSync();
+  installRoomAbSync();
   await ensureDictionariesLoaded();
   const rootEl = document.getElementById("root");
   if (rootEl) {
