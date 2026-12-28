@@ -9,6 +9,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { formatDsdName } from "@/utils/dsdName";
+import { engineSourceText } from "@/utils/engineTexts";
 import { computeSignalBadge, detectSignalConversion, detectVolumeDoubt } from "@/utils/signalPathBadge";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
 import type { DspModuleId } from "@/ws/protocol";
@@ -90,7 +91,7 @@ export function useSignalPath() {
   // Forrás leírás
   const srcParts: string[] = [];
   if (media.available && media.app) srcParts.push(media.app);
-  else if (lastStatus?.source) srcParts.push(lastStatus.source);
+  else if (lastStatus?.source) srcParts.push(engineSourceText(lang, lastStatus.source));
   else srcParts.push(t("engine.src"));
 
   const dsdName = formatDsdName(media.fmt?.dsd);

@@ -21,6 +21,7 @@ import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useTopbarStore } from "@/store/topbarStore";
 import { nextToggleTheme, switchThemeWithTransition, toggleStateOf } from "@/theme/themes";
+import { engineSourceText } from "@/utils/engineTexts";
 import { openedWithoutKey } from "@/ws/localKey";
 import { changeLanguageAndSync, changeTargetAndReconnect } from "@/ws/session";
 
@@ -117,7 +118,7 @@ export function TopRightControls() {
             ? "var(--accent)"
             : "var(--ok)";
 
-  const srcName = lastStatus?.source || t("engine.src");
+  const srcName = lastStatus?.source ? engineSourceText(lang, lastStatus.source) : t("engine.src");
   const srSuffix = rateLabel ? ` · ${rateLabel}` : "";
 
   let statusText: string;
