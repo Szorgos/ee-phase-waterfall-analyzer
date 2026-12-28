@@ -9,6 +9,7 @@
 #include "media_session.hpp"
 #include "mini_json.hpp"
 #include "mpv_api.hpp"
+#include "opened_files.hpp"
 #include "video_thumbs.hpp"
 #include "video_types.hpp"
 
@@ -113,7 +114,8 @@ struct VideoWindow::Impl {
     int outNumber = 0;                       // a kijelző sorszáma a megnyitáskor (névtelen kijelző kiírásához)
     guint outTimer = 0;
     double centerDb = 0, lfeDb = kLfeOff;    // 5.1-es hang lekeverése
-    std::vector<std::string> dragged;        // az ablak fölött húzott videófájlok
+    std::vector<std::string> dragged;        // az ablak fölött húzott film- és hangfájlok
+    bool draggedAny = false;                 // húztak-e egyáltalán fájlt
     double stillPos = -1;                    // a hely, amíg nem halad
     gint64 stillSince = 0;
     bool stillAudio = false;
@@ -888,26 +890,31 @@ struct VideoWindow::Impl {
     }
 
     /**
-     * Fájlok az ablak fölött: a WebKit a húzás közben elkéri a listát, mi is megnézzük. Ha van benne videó, a lap mutatja a
-     * célterületet, és az elengedésnél ("drop") kapja meg az útvonalakat; minden más húzás a lapé marad.
+     * Fájlok az ablak fölött: a WebKit a húzás közben elkéri a listát, mi is megnézzük. Ha van benne film vagy hangfájl, a lap
+     * mutatja a célterületet, és az elengedésnél ("drop") kapja meg az útvonalakat; minden más húzás a lapé marad.
      */
     void dragData(GtkSelectionData* data) {
         char** uris = gtk_selection_data_get_uris(data);
         if (!uris) return;
         dragged.clear();
+        draggedAny = *uris != nullptr;
+        bool video = false, audio = false;
         for (char** u = uris; *u && dragged.size() < 200; ++u)
             if (char* f = g_filename_from_uri(*u, nullptr, nullptr)) {
-                if (ee_analyzer::player::isVideoFile(f)) dragged.emplace_back(f);
+                if (ee_analyzer::player::isOpenable(f) && g_utf8_validate(f, -1, nullptr)) {
+                    dragged.emplace_back(f);
+                    (ee_analyzer::player::isVideoFile(f) ? video : audio) = true;
+                }
                 g_free(f);
             }
         g_strfreev(uris);
-        emit(std::string("{\"event\":\"drag\",\"video\":") + (dragged.empty() ? "false" : "true") + "}");
+        emit(std::string("{\"event\":\"drag\",\"video\":") + (video ? "true" : "false") + ",\"audio\":" + (audio ? "true" : "false") + "}");
     }
     void drop() {
-        std::string s = "{\"event\":\"drop\",\"paths\":[";
-        for (size_t i = 0; i < dragged.size(); ++i) s += (i ? "," : "") + q(dragged[i]);
+        const std::string fields = ee_analyzer::player::openedFilesFields(dragged, draggedAny && dragged.empty());
         dragged.clear();
-        emit(s + "]}");
+        draggedAny = false;
+        emit("{\"event\":\"drop\"," + fields + "}");
     }
 
     std::string info() {
@@ -943,7 +950,7 @@ struct VideoWindow::Impl {
                  std::to_string(g.width * sc) + ",\"height\":" + std::to_string(g.height * sc) + ",\"primary\":" +
                  (gdk_monitor_is_primary(m) ? "true" : "false") + ",\"here\":" + (m == here ? "true" : "false") + "}";   // a HDR-képességet a GDK nem mondja meg
         }
-        return s + "]" + (plainFedora() ? ",\"codecGuide\":\"fedora\"" : "") + "}";
+        return s + "],\"audioDrop\":true" + (plainFedora() ? ",\"codecGuide\":\"fedora\"" : "") + "}";
     }
 
     /**

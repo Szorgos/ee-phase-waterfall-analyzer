@@ -38,9 +38,8 @@
 #include "aq_ui_defaults.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
-#include "audio_types.hpp"
 #include "external_url_allow.hpp"
-#include "media_session.hpp"
+#include "opened_files.hpp"
 #include "video_types.hpp"
 #ifdef AQ_HAVE_VIDEO_WINDOW
 #include "video_window_linux.hpp"
@@ -527,7 +526,7 @@ static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* reque
 //
 // A fájlok az ablakhoz jönnek, és ugyanazon az úton mennek tovább, mint a ráhúzás: a motor filmet csak a helyi kulccsal azonosított
 // ablaktól fogad el. Ha már van nyitva ablak, a D-Buson (a felhasználó saját buszán) az kapja meg, és ez a folyamat kilép.
-// A lap: window.aqOpenPending() jelzi, hogy van mit átvenni; aqTakeOpenFiles() egyszer adja oda: [{"path","kind":"video"|"audio"}].
+// A lap: window.aqOpenPending() jelzi, hogy van mit átvenni; aqTakeOpenFiles() egyszer adja oda (az alakja: opened_files.hpp).
 
 namespace {
 
@@ -536,32 +535,38 @@ constexpr const char* kOpenPath = "/io/github/szorgos/Aqulify/Window";
 constexpr size_t kMaxOpenFiles = 1000;   // ennyi fér a lejátszási sorba
 
 std::vector<std::string> g_openFiles;
+bool g_openRefused = false;   // fájlt kértek, de egyiket sem lehet megnyitni: a lap kiírja
 GtkWindow* g_openWindow = nullptr;
 
-/** Csak létező helyi fájl, ismert kiterjesztéssel; az útvonal teljes. Bármi más kimarad (üres). */
-std::string openableFile(const char* arg) {
+/** Helyi fájl teljes útvonala, ha a kiterjesztése ismert; bármi más: üres. A fájlt nem nézi meg. */
+std::string openablePath(const char* arg) {
     GFile* f = g_file_new_for_commandline_arg(arg);
     char* p = g_file_get_path(f);
     g_object_unref(f);
     std::string path = p ? p : "";
     g_free(p);
-    if (path.empty() || !g_utf8_validate(path.c_str(), static_cast<gssize>(path.size()), nullptr)) return {};
-    if (!ee_analyzer::player::isVideoFile(path) && !ee_analyzer::player::isAudioFile(path)) return {};
-    return g_file_test(path.c_str(), G_FILE_TEST_IS_REGULAR) ? path : std::string();
+    const bool ok = !path.empty() && g_utf8_validate(path.c_str(), static_cast<gssize>(path.size()), nullptr) && ee_analyzer::player::isOpenable(path);
+    return ok ? path : std::string();
 }
 
-void addOpenFiles(const std::vector<std::string>& files) {
-    // az új kérés leváltja a még át nem vettet: mindig az utoljára megnyitott szóljon
-    g_openFiles.assign(files.begin(), files.begin() + static_cast<std::ptrdiff_t>(std::min(files.size(), kMaxOpenFiles)));
+/** Csak a létező fájlok; nem válaszoló hálózati tárolónál sokáig tarthat. */
+std::vector<std::string> existing(std::vector<std::string> files) {
+    std::erase_if(files, [](const std::string& f) { return !g_file_test(f.c_str(), G_FILE_TEST_IS_REGULAR); });
+    if (files.size() > kMaxOpenFiles) files.resize(kMaxOpenFiles);
+    return files;
+}
+
+/** Az új kérés leváltja a még át nem vettet: mindig az utoljára megnyitott szóljon. */
+void setOpenFiles(std::vector<std::string> files) {
+    g_openFiles = std::move(files);
+    g_openRefused = g_openFiles.empty();
 }
 
 std::string takeOpenFiles() {
-    std::string s = "[";
-    for (const std::string& f : g_openFiles)
-        s += (s.size() > 1 ? "," : "") + std::string("{\"path\":\"") + ee_analyzer::media::jsonEscape(f) + "\",\"kind\":\"" +
-             (ee_analyzer::player::isVideoFile(f) ? "video" : "audio") + "\"}";
+    const std::string s = "{" + ee_analyzer::player::openedFilesFields(g_openFiles, g_openRefused) + "}";
     g_openFiles.clear();
-    return s + "]";
+    g_openRefused = false;
+    return s;
 }
 
 /** A nyitott ablaknak adja át a fájlokat; false: nincs ilyen (vagy nem válaszolt). */
@@ -584,21 +589,27 @@ bool sendToOpenWindow(const std::vector<std::string>& files) {
 void onOpenCall(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* args, GDBusMethodInvocation* call, gpointer) {
     GVariantIter* it = nullptr;
     const char *file = nullptr, *token = nullptr;
-    std::vector<std::string> files;
+    auto* files = new std::vector<std::string>;
     g_variant_get(args, "(as&s)", &it, &token);
     while (g_variant_iter_next(it, "&s", &file))   // a hívóban nem bízunk: ugyanaz az ellenőrzés
-        if (const std::string f = openableFile(file); !f.empty() && files.size() < kMaxOpenFiles) files.push_back(f);
+        if (const std::string f = openablePath(file); !f.empty() && files->size() < kMaxOpenFiles) files->push_back(f);
     g_variant_iter_free(it);
-    if (!files.empty()) {
-        addOpenFiles(files);
-        if (g_openWindow) {
-            if (token && *token) gtk_window_set_startup_id(g_openWindow, token);
-            gtk_window_deiconify(g_openWindow);
-            gtk_window_present(g_openWindow);
-        }
-        if (g_wv) g_wv->eval("window.aqOpenPending && window.aqOpenPending()");
+    if (g_openWindow) {
+        if (token && *token) gtk_window_set_startup_id(g_openWindow, token);
+        gtk_window_deiconify(g_openWindow);
+        gtk_window_present(g_openWindow);
     }
-    g_dbus_method_invocation_return_value(call, g_variant_new("(b)", files.empty() ? FALSE : TRUE));
+    // a fájlok megnézése külön szálon: egy nem válaszoló hálózati tároló nem akaszthatja meg az ablakot
+    std::thread([files] {
+        *files = existing(std::move(*files));
+        g_idle_add(+[](gpointer p) -> gboolean {
+            std::unique_ptr<std::vector<std::string>> f(static_cast<std::vector<std::string>*>(p));
+            setOpenFiles(std::move(*f));
+            if (g_wv) g_wv->eval("window.aqOpenPending && window.aqOpenPending()");
+            return G_SOURCE_REMOVE;
+        }, files);
+    }).detach();
+    g_dbus_method_invocation_return_value(call, g_variant_new("(b)", TRUE));
 }
 
 /** Az első ablak veszi fel a nevet; ha az bezárul, a következő indulásé lesz. */
@@ -622,12 +633,16 @@ int main(int argc, char** argv) {
         close(fd);
     {
         std::vector<std::string> files;
-        for (int i = 1; i < argc; ++i)
-            if (argv[i][0] != '-')
-                if (const std::string f = openableFile(argv[i]); !f.empty()) files.push_back(f);
-        if (!files.empty()) {
+        bool asked = false;
+        for (int i = 1; i < argc; ++i) {
+            if (argv[i][0] == '-') continue;
+            asked = true;
+            if (const std::string f = openablePath(argv[i]); !f.empty()) files.push_back(f);
+        }
+        if (asked) {
+            files = existing(std::move(files));
             if (sendToOpenWindow(files)) return 0;
-            addOpenFiles(files);   // még nincs ablak: ez nyílik meg, és a lap indulás után átveszi
+            setOpenFiles(std::move(files));   // még nincs ablak: ez nyílik meg, és a lap indulás után átveszi
         }
     }
     const std::string folder = findGuiFolder();
