@@ -11,6 +11,11 @@ const LOCK_NAMES = new Map([
   ["mlock", "mlock"],
   ["virtuallock", "VirtualLock"],
 ]);
+const RT_NAMES = new Map([
+  ["sched_fifo", "SCHED_FIFO"],
+  ["sched_rr", "SCHED_RR"],
+  ["mmcss", "MMCSS"],
+]);
 
 /**
  * Az „Audiofil úri huncutság” tényleges állapota egy sorban. Csak azt írja ki, amit a motor visszaigazolt: a hiányzó
@@ -43,8 +48,11 @@ export function quietStatusText(lang: LangCode, quiet: QuietStatus | undefined, 
     parts.push(t("quiet.lockFailed"));
   }
 
-  if (quiet.rt === "realtime") parts.push(t("quiet.rtOn"));
-  else if (quiet.rt === "normal") parts.push(t("quiet.rtOff"));
+  if (quiet.rt === "realtime") {
+    const by = RT_NAMES.get(quiet.rtBy ?? "");
+    const prio = by !== "MMCSS" && Number(quiet.rtPrio) > 0 ? `, ${Number(quiet.rtPrio)}` : "";
+    parts.push(by ? `${t("quiet.rtOn")} (${by}${prio})` : t("quiet.rtOn"));
+  } else if (quiet.rt === "normal") parts.push(t("quiet.rtOff"));
   const line = parts.length > 0 ? parts.join(" · ") : t("quiet.on");
   return line.charAt(0).toLocaleUpperCase(lang) + line.slice(1);
 }
