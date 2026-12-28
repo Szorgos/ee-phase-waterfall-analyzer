@@ -389,7 +389,7 @@
   "engine.openFromApp": "Denne side skal åbnes fra Aqulify-vinduet. Hvis programmet lige er blevet opdateret, så luk dette vindue og åbn det igen.",
   "engine.pluginNotLoaded": "Lydbehandlingen kører ikke på \"{device}\". Hvis dette er en ny lydenhed (f.eks. et USB-lydkort), skal du aktivere Equalizer APO for den i Configuratoren; hvis det sker efter en opdatering, skal du genstarte computeren.",
   "engine.src": "Motor",
-  "engine.exclusive": "Eksklusiv tilstand",
+  "engine.exclusive": "eksklusiv",
   "library.addPathPlaceholder": "Mappesti (f.eks. D:\\Musik eller /home/bruger/Music)",
   "library.btn": "Musikmapper",
   "library.btnAdd": "Tilføj",

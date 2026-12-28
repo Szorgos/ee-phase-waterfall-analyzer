@@ -389,7 +389,7 @@
   "engine.openFromApp": "이 페이지는 Aqulify 창에서 열어야 합니다. 프로그램을 방금 업데이트했다면 이 창을 닫고 다시 여세요.",
   "engine.pluginNotLoaded": "\"{device}\"에서 오디오 처리가 실행되지 않습니다. 새 오디오 장치(예: USB 사운드 카드)인 경우 Configurator에서 Equalizer APO를 활성화하세요. 업데이트 후 나타나는 경우 컴퓨터를 다시 시작하세요.",
   "engine.src": "엔진",
-  "engine.exclusive": "독점 모드",
+  "engine.exclusive": "독점",
   "library.addPathPlaceholder": "폴더 경로 (예: D:\\Music 또는 /home/user/Music)",
   "library.btn": "음악 폴더",
   "library.btnAdd": "추가",

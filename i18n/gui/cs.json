@@ -393,7 +393,7 @@
   "engine.offlineTitle": "Spusťte zvukové jádro: na Linuxu systemctl --user start aqulify, na Windows Aqulify.exe",
   "engine.openFromApp": "Tuto stránku je nutné otevřít z okna Aqulify. Pokud se program právě aktualizoval, toto okno zavřete a otevřete ho znovu.",
   "engine.src": "Jádro",
-  "engine.exclusive": "Výhradní režim",
+  "engine.exclusive": "výhradní",
   "engine.liveAnalysis": "Živá analýza – {src}{sr}",
   "engine.device": "Zařízení: {device}",
   "engine.analysisOnly": "Pouze analýza: nastavení DSP ovlivní zvuk po instalaci doplňku Aqulify EQ APO.",

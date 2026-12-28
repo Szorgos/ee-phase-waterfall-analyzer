@@ -389,7 +389,7 @@
   "engine.openFromApp": "יש לפתוח דף זה מחלון Aqulify. אם התוכנה התעדכנה הרגע, סגור חלון זה ופתח אותו שוב.",
   "engine.pluginNotLoaded": "עיבוד השמע אינו פועל ב-“{device}”. אם זהו התקן שמע חדש (למשל כרטיס קול USB), הפעל עבורו את Equalizer APO ב-Configurator שלו; אם זה מופיע לאחר עדכון, הפעל מחדש את המחשב.",
   "engine.src": "מנוע",
-  "engine.exclusive": "מצב בלעדי",
+  "engine.exclusive": "בלעדי",
   "library.addPathPlaceholder": "נתיב תיקייה (למשל D:\\Music או ‎/home/user/Music)",
   "library.btn": "תיקיות מוזיקה",
   "library.btnAdd": "הוסף",

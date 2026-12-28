@@ -366,7 +366,7 @@
   "engine.offlineTitle": "O motor DSP não está em execução. No Windows, inicie o Aqulify ou reinstale o Equalizer APO.",
   "engine.openFromApp": "Esta página deve ser aberta a partir da janela do Aqulify. Se o programa acabou de ser atualizado, feche esta janela e abra novamente.",
   "engine.src": "Motor",
-  "engine.exclusive": "Modo exclusivo",
+  "engine.exclusive": "exclusivo",
   "engine.liveAnalysis": "Análise ao vivo – {src}{sr}",
   "engine.device": "Dispositivo: {device}",
   "engine.analysisOnly": "Apenas análise: as configurações DSP afetam o som após instalar o plugin EQ APO do Aqulify.",

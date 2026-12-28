@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Avvia il motore: su Linux systemctl --user start aqulify, su Windows Aqulify.exe",
   "engine.openFromApp": "Questa pagina deve essere aperta dalla finestra di Aqulify. Se il programma è appena stato aggiornato, chiudi questa finestra e riaprila.",
   "engine.src": "Motore",
-  "engine.exclusive": "Modalità esclusiva",
+  "engine.exclusive": "esclusivo",
   "engine.liveAnalysis": "Analisi in tempo reale – {src}{sr}",
   "engine.device": "Dispositivo: {device}",
   "engine.analysisOnly": "Solo analisi: le impostazioni DSP avranno effetto sul suono dopo aver installato il plugin Aqulify EQ APO.",

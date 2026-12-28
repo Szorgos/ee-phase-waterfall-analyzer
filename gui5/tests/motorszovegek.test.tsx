@@ -107,6 +107,8 @@ describe("a motor ismert szövegei minden nyelven lefordítva", () => {
       } else {
         expect(text, s).not.toBe(s);
         expect(text.includes(system) || text.includes(exclusive), `${s} -> ${text}`).toBe(true);
+        // 1366 képpontos ablakban a jelút-kártya forrásdoboza 38 karakteres; a végén a mintavétel áll, az nem vágódhat le
+        expect(`${text} · 352.8 kHz`.length, text).toBeLessThanOrEqual(38);
       }
     }
     const texts = [

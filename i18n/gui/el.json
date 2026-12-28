@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Ο κινητήρας DSP δεν εκτελείται. Στα Windows, ξεκινήστε το Aqulify ή επανεγκαταστήστε το Equalizer APO.",
   "engine.openFromApp": "Αυτή η σελίδα πρέπει να ανοίγει από το παράθυρο του Aqulify. Αν το πρόγραμμα μόλις ενημερώθηκε, κλείστε αυτό το παράθυρο και ανοίξτε το ξανά.",
   "engine.src": "Κινητήρας",
-  "engine.exclusive": "Αποκλειστική λειτουργία",
+  "engine.exclusive": "αποκλειστική",
   "engine.liveAnalysis": "Ζωντανή ανάλυση – {src}{sr}",
   "engine.device": "Συσκευή: {device}",
   "engine.analysisOnly": "Μόνο ανάλυση: οι ρυθμίσεις DSP εφαρμόζονται στον ήχο μετά την εγκατάσταση του πρόσθετου Aqulify EQ APO.",

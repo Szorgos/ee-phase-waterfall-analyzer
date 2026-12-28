@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Start de engine: op Linux systemctl --user start aqulify, op Windows Aqulify.exe",
   "engine.openFromApp": "Deze pagina moet vanuit het Aqulify-venster worden geopend. Als het programma net is bijgewerkt, sluit dan dit venster en open het opnieuw.",
   "engine.src": "Engine",
-  "engine.exclusive": "Exclusieve modus",
+  "engine.exclusive": "exclusief",
   "engine.liveAnalysis": "Realtime analyse – {src}{sr}",
   "engine.device": "Apparaat: {device}",
   "engine.analysisOnly": "Alleen analyse: de DSP-instellingen beïnvloeden het geluid zodra de Aqulify EQ APO plugin is geïnstalleerd.",

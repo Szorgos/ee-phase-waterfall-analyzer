@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Motorul DSP nu rulează. Pe Windows, porniți Aqulify sau reinstalați Equalizer APO.",
   "engine.openFromApp": "Această pagină trebuie deschisă din fereastra Aqulify. Dacă programul tocmai s-a actualizat, închide această fereastră și redeschide-o.",
   "engine.src": "Motor",
-  "engine.exclusive": "Mod exclusiv",
+  "engine.exclusive": "exclusiv",
   "engine.liveAnalysis": "Analiză live – {src}{sr}",
   "engine.device": "Dispozitiv: {device}",
   "engine.analysisOnly": "Doar analiză: setările DSP vor afecta sunetul după instalarea pluginului Aqulify EQ APO.",

@@ -389,7 +389,7 @@
   "engine.openFromApp": "このページは Aqulify のウィンドウから開く必要があります。プログラムを更新した直後の場合は、このウィンドウを閉じて再度開いてください。",
   "engine.pluginNotLoaded": "「{device}」でオーディオ処理が実行されていません。これが新しいオーディオデバイス（USBサウンドカードなど）である場合は、ConfiguratorでEqualizer APOを有効にしてください。アップデート後に表示される場合は、コンピューターを再起動してください。",
   "engine.src": "エンジン",
-  "engine.exclusive": "排他モード",
+  "engine.exclusive": "排他",
   "library.addPathPlaceholder": "フォルダのパス（例: D:\\Music または /home/user/Music）",
   "library.btn": "音楽フォルダ",
   "library.btnAdd": "追加",

@@ -366,7 +366,7 @@
   "engine.offlineTitle": "启动引擎：Linux 上运行 systemctl --user start aqulify，Windows 上运行 Aqulify.exe",
   "engine.openFromApp": "此页面必须从 Aqulify 窗口中打开。如果程序刚刚更新，请关闭此窗口并重新打开。",
   "engine.src": "引擎",
-  "engine.exclusive": "独占模式",
+  "engine.exclusive": "独占",
   "engine.liveAnalysis": "实时分析 – {src}{sr}",
   "engine.device": "设备：{device}",
   "engine.analysisOnly": "仅分析模式：安装 Aqulify EQ APO 插件后，DSP 设置才会影响声音。",
