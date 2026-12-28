@@ -5,9 +5,9 @@ import { useAppStore } from "@/store/appStore";
 import { useVideoStore } from "@/store/videoStore";
 
 /** Film kis képe a sorban. A natív rész készíti és tárolja; ahol nincs (böngésző, ismeretlen fájl), filmikon látszik. */
-export function FilmThumb({ id }: { id: string }) {
+export function FilmThumb({ id, library = false }: { id: string; library?: boolean }) {
   const src = useVideoStore((s) => s.posters[id]);
-  const ask = useVideoStore((s) => s.askPoster);
+  const ask = useVideoStore((s) => (library ? s.askLibraryPoster : s.askPoster));
   useEffect(() => ask(id), [id, ask]);
   return (
     <span className="aq-vid-thumb" aria-hidden="true" data-testid="video-thumb">

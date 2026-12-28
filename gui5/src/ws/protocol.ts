@@ -399,7 +399,7 @@ export interface EngineStatusMessage {
   /** `digital: true`: a hangerőt a program szorozza a jelbe; ha hiányzik, a kimeneti eszközé (hogy ki halkít, nem derül ki) */
   volume?: { level?: number; muted?: boolean; digital?: boolean };
   queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
-  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; errorCount?: number; skipped?: number };
+  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
   radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean; url?: string; browse?: boolean };
   path?: {
@@ -2455,7 +2455,8 @@ export type ClientMessage =
   | { type: "library_rescan" }
   | { type: "library_albums"; offset: number; limit: number }
   | { type: "library_album"; id: string }
-  | { type: "library_folder"; id: string }
+  | { type: "library_folder"; id: string; videos?: boolean }
+  | { type: "video_paths"; ids: string[] }
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
