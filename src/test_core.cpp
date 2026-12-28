@@ -9776,6 +9776,94 @@ static void testBridgeQualityLatencySync() {
     bridge.stop();
 }
 
+/** A „Mit változtat?” kép a hídon át (spectrum.diff), a valódi lánccal: csak a kérőnek megy, és a lemondás után a mérőpont is eltűnik. */
+static void testBridgeChangeView() {
+    std::printf("[Mit változtat?] A híd üzenetei\n");
+    auto chain = std::make_unique<AetherChain>();
+    chain->setSampleRate(48000.0);
+    ParamData d = transparentParams();
+    d.set(kFlagEq, true);
+    d.numBands = 1;
+    d.bands[0].freq = 1000.0f;
+    d.bands[0].gainDb = 9.0f;
+    d.bands[0].q = 1.0f;
+    chain->applyParamsRT(d);
+    std::atomic<bool> stop{false}, blocked{false};
+    auto tap = std::make_unique<StereoTapRing<65536>>();
+    std::thread rt([&] {
+        std::mt19937 rng(4);
+        std::uniform_real_distribution<float> u(-0.2f, 0.2f);
+        std::vector<float> L(480), R(480);
+        auto next = std::chrono::steady_clock::now();
+        while (!stop.load()) {
+            for (size_t i = 0; i < 480; ++i) L[i] = R[i] = u(rng);
+            chain->process(L.data(), R.data(), 480);
+            tap->write(L.data(), R.data(), 480);
+            std::this_thread::sleep_until(next += std::chrono::milliseconds(10));
+        }
+    });
+    uint64_t readPos = 0;
+    BridgeCallbacks cb;
+    cb.pullAudio = [&](float* lr, size_t n) { return readTapRing(*tap, readPos, lr, n); };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { return d; };
+    cb.setParams = [](const ParamData&) {};
+    cb.changeSource = [&]() -> change::ChangeSource {
+        return blocked.load() ? change::ChangeSource{ nullptr, "plugin" } : change::ChangeSource{ &chain->changeView(), "ok" };
+    };
+    const auto off = [&](int ms) {
+        for (int i = 0; i < ms; i += 5) {
+            if (!chain->changeView().rt()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return chain->changeView().rt() == nullptr;
+    };
+    {
+        WebSocketBridge bridge(28997);
+        CHECK(bridge.start(cb), "a híd elindul");
+        net::socket_t a = wsConnectLive(28997, "/"), b = wsConnectLive(28997, "/");
+        CHECK(!wsWaitFor(a, "\"spectrum_diff\"", 2000).empty(), "a képességjel (spectrum_diff) a state-ben van");
+        CHECK(wsWaitFor(a, "\"diff\":", 500).empty() && !chain->changeView().rt(), "kérés nélkül nem megy, és nincs mérőpont a láncon");
+        wsSendText(a, "{\"type\":\"subscribe\",\"spectrum\":1,\"fps\":60,\"bands\":320,\"diff\":\"nincsilyen\"}");
+        CHECK(wsWaitFor(a, "\"diff\":", 500).empty(), "ismeretlen értékre nincs válasz");
+        wsSendText(a, "{\"type\":\"subscribe\",\"spectrum\":1,\"fps\":60,\"bands\":320,\"diff\":\"chain\"}");
+        CHECK(!wsWaitFor(a, "\"st\":\"settling\"", 2000).empty(), "az első képek jelzik, hogy még gyűlik az adat");
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        std::string msg;
+        for (int i = 0; i < 40; ++i) msg = wsWaitFor(a, "\"st\":\"ok\"", 1000);
+        json::Value v;
+        const bool parsed = json::parse(msg, v) && v.get("diff") && v.get("levels");
+        CHECK(parsed && v.get("type")->stringOr("") == "spectrum" && v.get("levels")->arr.size() == 320, "a kép a spectrum üzenetben jön, a szintek mellett");
+        if (parsed) {
+            const json::Value& f = *v.get("diff");
+            const size_t at = SpectrumAnalyzer(4096, 320).bandOf(1000.0);
+            const bool shape = f.get("d") && f.get("w") && f.get("g") && f.get("d")->arr.size() == 320 && f.get("w")->arr.size() == 320;
+            CHECK(shape && std::fabs(f.get("d")->arr[at].numberOr(0) + f.get("g")->numberOr(0) - 9.0) < 1.5 && f.get("w")->arr[at].numberOr(0) == 100.0,
+                  "320 érték: 1 kHz-en a beállított +9 dB látszik (%.1f)", shape ? f.get("d")->arr[at].numberOr(0) + f.get("g")->numberOr(0) : 0.0);
+        }
+        CHECK(wsWaitFor(b, "\"diff\":", 400).empty(), "a másik kliens, amelyik nem kérte, nem kapja");
+        blocked = true;
+        CHECK(!wsWaitFor(a, "\"st\":\"plugin\"", 1500).empty() && off(200), "ahol nem mérhető, az okot küldi, és a mérőpont lekapcsol");
+        blocked = false;
+        CHECK(!wsWaitFor(a, "\"st\":\"ok\"", 3000).empty(), "utána magától visszajön");
+        wsSendText(a, "{\"type\":\"subscribe\",\"spectrum\":1,\"fps\":60}");
+        CHECK(off(200), "lemondás után a láncon nincs mérőpont");
+        wsSendText(a, "{\"type\":\"subscribe\",\"spectrum\":1,\"diff\":\"chain\"}");
+        CHECK(!wsWaitFor(a, "\"diff\":", 1500).empty() && chain->changeView().rt(), "újra kérve megint megy");
+        net::closeSocket(a);
+        CHECK(off(500), "a kapcsolat szakadása után a mérőpont lekapcsol");
+        net::closeSocket(b);
+        net::socket_t c = wsConnectLive(28997, "/");
+        wsSendText(c, "{\"type\":\"subscribe\",\"spectrum\":1,\"diff\":\"chain\"}");
+        wsWaitFor(c, "\"diff\":", 1500);
+        bridge.stop();
+        CHECK(off(0), "a híd leállásakor is");
+        net::closeSocket(c);
+    }
+    stop = true;
+    rt.join();
+}
+
 int main(int argc, char** argv) {
     // "test_core xguard": csak a hangszóróvédelem döntései
     if (argc > 1 && std::string(argv[1]) == "xguard") {
@@ -9993,6 +10081,7 @@ int main(int argc, char** argv) {
     testProfileChainA9();
     testBridgeHarmonics();
     testBridgeCompressor();
+    testBridgeChangeView();
     testProfileCliA9();
 #ifdef __linux__
     testTerminateOwnProcesses();

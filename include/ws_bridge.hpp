@@ -44,6 +44,7 @@
 #include "ir_curve.hpp"
 #include "ee_dsp.hpp"
 #include "live_quality.hpp"
+#include "change_view.hpp"
 #include "compressor_json.hpp"
 #include "harmonics_json.hpp"
 #include "self_path.hpp"
@@ -79,6 +80,8 @@ struct BridgeCallbacks {
     std::function<size_t(float* lr, size_t maxFrames)> pullAudio;
     /** A forrásjel aktuális mintavételi frekvenciája. */
     std::function<double()> sampleRate;
+    /** A „Mit változtat?” képhez a most szóló lánc, vagy az ok, amiért nem mérhető (opcionális, spectrum.diff). */
+    std::function<change::ChangeSource()> changeSource;
     /** Aktuális DSP beállítások. */
     std::function<ParamData()> getParams;
     /** Új DSP beállítások a GUI-ból. */
@@ -882,6 +885,8 @@ private:
         bool spectrum = true;           // kér-e spektrumot, és milyen gyakran
         bool spectrumStereo = false;    // kér-e külön bal/jobb spektrumot (levels_l, levels_r)
         bool spectrumFine = false;      // 160 helyett 320 sávot kér (Fényjáték)
+        bool diff = false;              // kéri-e a „Mit változtat?” képet (spectrum.diff)
+        uint64_t diffSeq = 0;
         int spectrumMs = 16;
         clock::time_point lastSpectrum{};
         clock::time_point lastOpenUrl{};
@@ -1050,6 +1055,7 @@ private:
         std::string spectrumMsg;
         std::string spectrumStereoMsg, fineMsg, fineStereoMsg;
         uint64_t spectrumSeq = 0;
+        ChangeView changeView;
         // Őrszem (beépített hibajelentés): a híd szála minden körben jelez; ha valamelyik lépésnél beragad (pl. a hang
         // lehúzásából nem jön ki), az őrszál az utolsó címkével jelzi
         aq::wd::Heartbeat hb("bridge");
@@ -1100,6 +1106,10 @@ private:
                     if (clock::now() - pullStart >= kBridgePullBudget) break;
                 }
             }
+            if (cb_.changeSource) {
+                hb.beat("bridge: changeView");
+                changeView.update(std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->diff && !c->dead; }), cb_);
+            }
 
             if (!clients_.empty()) {
                 const auto now = clock::now();
@@ -1131,7 +1141,14 @@ private:
                         continue;
                     const std::string* msgToSend = (c->spectrumStereo && !spectrumStereoMsg.empty()) ? &spectrumStereoMsg : &spectrumMsg;
                     if (c->spectrumFine && !fineMsg.empty()) msgToSend = (c->spectrumStereo && !fineStereoMsg.empty()) ? &fineStereoMsg : &fineMsg;
-                    queueText(*c, *msgToSend, true);
+                    if (c->diff && c->diffSeq != changeView.seq() && !changeView.json().empty()) {
+                        std::string withDiff(*msgToSend, 0, msgToSend->size() - 1);   // a záró kapcsos zárójel elé
+                        withDiff += ",\"diff\":" + changeView.json() + "}";
+                        queueText(*c, withDiff, true);
+                        c->diffSeq = changeView.seq();
+                    } else {
+                        queueText(*c, *msgToSend, true);
+                    }
                     c->spectrumSeq = spectrumSeq;
                     c->lastSpectrum = now;
                 }
@@ -1186,7 +1203,73 @@ private:
 
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        changeView.stop();
     }
+
+    /**
+     * A „Mit változtat?” kép a híd szálán: amíg egy kliens sem kéri, a láncon nincs mérőpont, és itt sincs lefoglalt puffer.
+     * Legfeljebb 30 kép másodpercenként.
+     */
+    class ChangeView {
+    public:
+        void update(bool wanted, const BridgeCallbacks& cb) {
+            if (!wanted) {
+                stop();
+                return;
+            }
+            const change::ChangeSource src = cb.changeSource();
+            if (src.host != host_) {
+                stop();
+                if (src.host) {
+                    host_ = src.host;
+                    tap_ = &host_->start();
+                    aligner_.start(*tap_);
+                    if (!analyzer_) analyzer_ = std::make_unique<change::ChangeAnalyzer>();
+                    analyzer_->reset();
+                }
+            }
+            const auto now = std::chrono::steady_clock::now();
+            const bool due = now - last_ >= std::chrono::milliseconds(33);
+            if (!host_) {
+                if (due) publish(std::string("{\"of\":\"chain\",\"st\":\"") + src.state + "\"}", now);
+                return;
+            }
+            aligner_.pump(*tap_, [&](const float* a, const float* b, size_t n, uint32_t sr, bool valid) {
+                analyzer_->push(a, b, n, sr, valid);
+                fresh_ = true;
+            });
+            if (!due || !fresh_) return;
+            fresh_ = false;
+            analyzer_->compute(frame_);
+            publish(change::frameJson(frame_), now);
+        }
+        void stop() {
+            if (host_) host_->stop();
+            host_ = nullptr;
+            aligner_.stop();
+            analyzer_.reset();
+            json_.clear();
+            fresh_ = false;
+        }
+        uint64_t seq() const { return seq_; }
+        const std::string& json() const { return json_; }
+
+    private:
+        void publish(std::string json, std::chrono::steady_clock::time_point now) {
+            json_ = std::move(json);
+            ++seq_;
+            last_ = now;
+        }
+        change::ChangeHost* host_ = nullptr;
+        change::ChangeTap* tap_ = nullptr;
+        change::ChangeAligner aligner_;
+        std::unique_ptr<change::ChangeAnalyzer> analyzer_;
+        change::ChangeFrame frame_;
+        std::string json_;
+        uint64_t seq_ = 0;
+        bool fresh_ = false;
+        std::chrono::steady_clock::time_point last_{};
+    };
 
     void acceptNew(net::socket_t listener, bool remote) {
         for (int k = 0; k < 4; ++k) {
@@ -3699,6 +3782,9 @@ private:
             cur_->spectrumMs = 1000 / std::clamp(static_cast<int>(num(msg, "fps", 60.0)), 1, 60);
             cur_->spectrumStereo = cur_->spectrum && num(msg, "stereo", 0.0) != 0.0;
             cur_->spectrumFine = cur_->spectrum && num(msg, "bands", 160.0) == static_cast<double>(kFineSpectrumBands);
+            // „Mit változtat?”: most csak az egész lánc kérhető; ismeretlen értékre nincs válasz, hiba sem
+            const json::Value* diff = msg.get("diff");
+            cur_->diff = cur_->spectrum && cb_.changeSource && diff && diff->stringOr("") == "chain";
             return;
         }
         if (type == "media") {
@@ -4600,6 +4686,7 @@ public:
         }
         if (hasCap) caps += ",";
         caps += "\"pi_display\",\"spectrum_stereo\",\"spectrum_bands\"";
+        if (cb_.changeSource) caps += ",\"spectrum_diff\"";
         hasCap = true;
         caps += "]";
         if (hasCap) {

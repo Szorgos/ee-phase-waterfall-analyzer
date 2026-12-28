@@ -996,6 +996,13 @@ int main(int argc, char* argv[]) {
         return pullVisualAudio(false, false, lr, maxFrames, [](float*, size_t) -> size_t { return 0; }, readEngine);
 #endif
     };
+    cb.changeSource = [&]() -> change::ChangeSource {
+#if defined(AQ_HAVE_ALSA)
+        if (playerFilePlayer && playerFilePlayer->isDopActive()) return { nullptr, "dsd" };
+        if (playerExclusive()) return playerDsp->dspBypassed() ? change::ChangeSource{ nullptr, "rate" } : change::ChangeSource{ &playerDsp->changeView(), "ok" };
+#endif
+        return node.chain.dspBypassedForRate() ? change::ChangeSource{ nullptr, "rate" } : change::ChangeSource{ &node.chain.changeView(), "ok" };
+    };
     cb.sampleRate = [&]() {
 #if defined(AQ_HAVE_ALSA)
         if (playerFilePlayer && playerFilePlayer->isDopActive()) return static_cast<double>(playerFilePlayer->streamRate());

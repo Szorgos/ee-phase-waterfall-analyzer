@@ -166,6 +166,9 @@ public:
 
     // ---- a motornak (bármely szálról)
     StereoTapRing<65536>& tap() { return tap_; }
+    /** A „Mit változtat?” kép mérőpárja (AetherChain::changeView). */
+    change::ChangeHost& changeView() noexcept { return chain_.changeView(); }
+    bool dspBypassed() const { return chain_.dspBypassedForRate(); }
     uint32_t sampleRate() const { return rate_.load(); }
     double gainReductionDb() const { return gr_.load(); }
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
