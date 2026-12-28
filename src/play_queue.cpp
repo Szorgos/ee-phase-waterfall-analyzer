@@ -51,7 +51,7 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
         std::lock_guard<std::mutex> fl(foreignM_);
         return foreign_ ? foreign_(after, path, token) : false;   // nem a sor száma (pl. UPnP)
     });
-    // A következő szám átmásolása előre: a másoló szál kérdezi, a lejátszó zárja nélkül. A telefonos számok kimaradnak:
+    // A következő szám betöltése a memóriába: a betöltő szál kérdezi, a lejátszó zárja nélkül. A telefonos számok kimaradnak:
     // azok a gép gyorsítótárából szólnak, a feloldásuk pedig a telefonnak küldene kérést.
     player_.setPreloadProvider([this](uint64_t after, std::string& path) {
         std::string id;

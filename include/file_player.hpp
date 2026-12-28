@@ -110,6 +110,8 @@ public:
     virtual uint32_t actualRate() const { return 0; }
     /** T3: elkésett hangperiódusok / írási hibák halmozott száma ezen a kimeneten (nem nullázódik). */
     virtual uint64_t lateAudioPeriods() const noexcept { return 0; }
+    /** A kimeneti hangszálat a Windows multimédia-ütemezője (MMCSS) kezeli-e; máshol hamis. */
+    virtual bool threadIsMmcss() const noexcept { return false; }
     /** A kimeneti hangszál (pl. kizárólagos ALSA + DSP) halmozott CPU- és hangideje (nem nullázódik). */
     virtual load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept { return {}; }
 };
@@ -200,6 +202,23 @@ public:
      * mb: a hallott fájl mérete MB-ban (2^20 bájt; 0: nem ismert).
      */
     std::string preloadJson() const;
+    /** Élő folyam (rádió, hálózati vétel) szól-e, nem fájl. */
+    bool audibleIsLive() const;
+    /** A hangpuffer és a betöltött számok rögzítése a memóriában, illetve a feloldása (page_lock.hpp). Vezérlő szálról. */
+    void setMemoryLock(bool on);
+    /** A hangpuffer és a hallott szám: mennyit kellene rögzíteni, és mennyi van tényleg rögzítve (bájt). */
+    struct LockInfo {
+        uint64_t want = 0, locked = 0;
+    };
+    LockInfo memoryLockInfo() const;
+    /** A lejátszó hangját átadó szál visszaolvasott ütemezése; Unknown: a rendszer nem mondja meg, vagy még nem szólt. */
+    struct ThreadSched {
+        enum class Kind : uint8_t { Unknown, Normal, Fifo, Rr, Mmcss } kind = Kind::Unknown;
+        int priority = 0;
+    };
+    ThreadSched threadSched() const;
+    /** A következő hangadagnál a hangszál újra kiolvassa a saját ütemezését (két nem blokkoló rendszerhívás). */
+    void askThreadSched() noexcept { schedAsk_.store(true, std::memory_order_relaxed); }
     /** Tesztekhez: a path mint következő szám teljesen betöltődött-e (failed: ehelyett eldőlt-e, hogy nem fog). */
     bool preloadReady(const std::string& path, bool failed = false) {
         std::lock_guard<std::mutex> lk(preMu_);
@@ -481,6 +500,11 @@ private:
     bool nextIsUrgent() const;
     /** Kevés szabad memóriánál előbb a következő, aztán a szóló szám memóriája szabadul fel. */
     void relieveMemory(std::unique_lock<std::mutex>& lk);
+    /** A betöltött számok rögzítése vagy feloldása a setMemoryLock() szerint. */
+    void syncMemoryLocks(std::unique_lock<std::mutex>& lk);
+    void lockRingLocked();     // a hangpufferé, a m_ alatt
+    void unlockRingLocked();
+    void readSchedRT() noexcept;   // a hangszálon
     void stopLocked();
     void seekLocked(uint64_t frame, bool settleLead = false);
     /** Új hangfolyam az első szakasszal (megnyitás, illetve eltérő mintavételű / módú következő szám). */
@@ -587,6 +611,12 @@ private:
     const std::shared_ptr<preload::Budget> memBudget_ = std::make_shared<preload::Budget>();
     double preSpeed_ = 0.0;                                   // csak a betöltő szál: a legutóbb mért olvasási sebesség (bájt/s)
     std::chrono::steady_clock::time_point preMemCheck_{};     // csak a betöltő szál
+    std::atomic<bool> memLock_{false};
+    bool preLockDirty_ = false;                               // a preMu_ alatt: a memLock_ változott
+    void* ringLockPtr_ = nullptr;                             // a m_ alatt: a rögzített hangpuffer
+    size_t ringLockBytes_ = 0;
+    std::atomic<bool> schedAsk_{true};
+    std::atomic<uint32_t> sched_{0};                          // a hangszál írja: Kind és a prioritás (<< 8)
     uint64_t preGrowGen_ = 0;                                 // csak a betöltő szál: ennél a kérésnél már próbálta bővíteni
     std::atomic<bool> dsdDop_{false};
     std::atomic<bool> dopActive_{false};

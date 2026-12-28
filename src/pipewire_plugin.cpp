@@ -24,6 +24,7 @@
 
 #include "audio_options.hpp"
 #include "file_player.hpp"
+#include "quiet_mode.hpp"
 #include "health_monitor.hpp"
 #include "report_sender.hpp"
 #include "library_bridge.hpp"
@@ -1276,6 +1277,16 @@ int main(int argc, char* argv[]) {
 #endif
     // Zenetár (2.x): a mentett zenei mappák, különben a Zene mappa; a bejárás a háttérben indul
     library::MusicLibrary musicLibrary;
+    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
+    player::QuietMode quiet(filePlayer, [&](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); });
+    {
+        const auto base = cb.setMeasureMode;
+        cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
+            quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+            if (base) base(mode);
+        };
+    }
     // A lejátszási napló (3c2, stats.json): a sor előtt, mert a sor mérőszála a megszűnéséig hívhatja
     player::PlayStats playStats([](const std::string& doc) {
         if (!linux_store::saveStats(doc)) std::cerr << "[Lejátszó] Figyelem: a stats.json nem írható.\n";
@@ -1337,6 +1348,7 @@ int main(int argc, char* argv[]) {
     media::SourcePicker mediaPick;
     auto mediaUsePlayer = [&](const media::Info& ext) {
         const media::Info v = videoCtl.info();
+        quiet.setOtherPlaying(ext.playing || v.playing);
         return mediaPick.usePlayer(v.available || filePlayer.hasTrack(), v.playing || filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [&]() {
@@ -1733,7 +1745,8 @@ int main(int argc, char* argv[]) {
         netReceiver.requestApply(o.netRecv, o.netRecvName);
         upnpService.apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
         filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
-        filePlayer.setPreload(o.preload);
+        filePlayer.setPreload(o.preload || o.quietPlayback);   // a mód a RAM-lejátszást is kéri, a saját kapcsoló állása marad
+        quiet.setEnabled(o.quietPlayback);
 #if defined(AQ_HAVE_ALSA)
         // A DoP-ot a syncDsdDop állítja, az audioMutex elengedése után (a szóló DSD-számot újranyitja)
         if (playerSel && playerSel->wantExclusive() != o.exclusive) {
@@ -2200,7 +2213,7 @@ int main(int argc, char* argv[]) {
         if (audioOpts.netRecv && netReceiver.state() == aq::netrecv::State::Missing)
             netReceiver.requestApply(true, audioOpts.netRecvName);
         return "{\"opts\":" + optsToJsonWithDop(audioOpts, dsdDop) +
-               ",\"caps\":{\"buffer\":true,\"keepAwake\":true,\"rate\":true,\"resample\":true,\"player\":true,\"upsample\":true,\"systemUpsample\":true" +
+               ",\"caps\":{\"buffer\":true,\"keepAwake\":true,\"rate\":true,\"resample\":true,\"player\":true,\"upsample\":true,\"systemUpsample\":true,\"quietPlayback\":true" +
                exclCap + ",\"netRecv\":true,\"upnp\":true},\"netRecvState\":" + netReceiver.statusJson() +
                ",\"upnpState\":" + upnpService.statusJson() + "}";
     };
@@ -2616,7 +2629,7 @@ int main(int argc, char* argv[]) {
         auto base = cb.statusFields;
         cb.statusFields = [&, base]() {
             std::string s = base ? base() : std::string();
-            s += ",\"preload\":" + filePlayer.preloadJson();   // a szám betöltése a memóriába: állapot, a kimaradás oka
+            s += ",\"preload\":" + filePlayer.preloadJson() + ",\"quiet\":" + quiet.json();   // a szám betöltése a memóriába: állapot, a kimaradás oka
             const double sr = std::max<uint32_t>(1, node.sampleRate.load());
             const uint32_t q = node.actualQuantum();
             ParamData p;
@@ -2748,7 +2761,6 @@ int main(int argc, char* argv[]) {
     };
     // A legújabb kiadás ellenőrzése (6 óránként, a rendszer curl programjával; AQULIFY_NO_UPDATE_CHECK=1: kikapcsolva).
     // A híd előtt jön létre, így utána szűnik meg (a híd a statusJson-t hívja).
-    vercheck::Checker versionChecker;
     if (!std::getenv("AQULIFY_NO_UPDATE_CHECK")) {
         versionChecker.start(vercheck::fetchWithCurl, AQULIFY_VERSION);
         cb.versionStatus = [&versionChecker] { return versionChecker.statusJson(); };
@@ -2911,6 +2923,7 @@ int main(int argc, char* argv[]) {
     // utána a forrásolvasó többé nem fut. A híd (a json() egyetlen hívója) ekkor már áll.
     loadWatcher.stop();
     s_engineQuit = true;
+    quiet.stop();                         // a lapozástiltás és a szüneteltetés visszaáll
     filePlayer.setBeforePlayCallback(nullptr);
 #if defined(AQ_HAVE_ALSA)
     if (playerSel) playerSel->setExclusiveChangedCallback(nullptr);

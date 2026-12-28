@@ -92,6 +92,8 @@ public:
     void setRoots(std::vector<std::string> roots);
     std::vector<std::string> roots() const;
     void rescan();
+    /** A magától induló bejárás szüneteltetése (a megkezdetté is, fájlhatáron). A kézi rescan() és a mappák módosítása közben is fut. */
+    void setHold(bool on);
     bool scanning() const { return scanning_.load(); }
     /** A gyorsítótárból van-e az index (amíg a háttérbejárás nem zárult le). */
     bool cached() const { return cached_.load(); }
@@ -143,6 +145,7 @@ public:
 private:
     void startScan();
     void stopScan();
+    void waitHeld();   // a bejáró szál: a szüneteltetés végéig vár
     std::shared_ptr<Index> scan(const std::vector<std::string>& roots);
 
     mutable std::mutex m_;
@@ -151,6 +154,8 @@ private:
     std::thread thread_;
     std::atomic<bool> scanning_{false}, cancel_{false};
     std::atomic<bool> rescanRequested_{false}, cached_{false};
+    std::atomic<bool> hold_{false}, manual_{false};   // manual_: a futó vagy kért bejárást a felhasználó indította
+    bool rootsSet_ = false;                           // az első setRoots az indulásé, nem a felhasználóé
     std::atomic<size_t> scanned_{0};
     std::atomic<uint64_t> rev_{0};
     std::string lastErrorLogSig_;

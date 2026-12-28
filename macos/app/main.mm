@@ -50,6 +50,7 @@
 #include "crossover_guard.hpp"
 #include "startup_restore.hpp"
 #include "file_player.hpp"
+#include "quiet_mode.hpp"
 #include "chain_player_dsp.hpp"
 #include "player_output_coreaudio.hpp"
 #include "preload_copy.hpp"
@@ -292,7 +293,8 @@ struct Core {
             engine.setLiveUpsampleOptions(audioOpts);
             liveCap.setPolicy(steadyMs(), audioOpts.liveCapMode, audioOpts.liveCapApps);
             filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
-            filePlayer.setPreload(audioOpts.preload);
+            filePlayer.setPreload(audioOpts.preload || audioOpts.quietPlayback);
+            quiet.setEnabled(audioOpts.quietPlayback);
             filePlayer.setUpsampleOptions(audioOpts);
             if (playerSel && playerSel->wantExclusive() != audioOpts.exclusive) {
                 playerSel->setExclusive(audioOpts.exclusive);
@@ -379,6 +381,8 @@ struct Core {
         return true;
     }();
     library::MusicLibrary musicLibrary;
+    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    player::QuietMode quiet{filePlayer, [this](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); }};
     player::PlayStats playStats{[](const std::string& doc) {
         if (!linux_store::saveStats(doc)) std::cerr << "[Lejátszó] Figyelem: a stats.json nem írható.\n";
     }};
@@ -600,8 +604,8 @@ struct Core {
             loadJson = loadWatcher->json(ov::LegacyLive{ filePlayer.underruns(), dspBypassed, filePlayer.upsampleThreadsInUse(),
                                                          filePlayer.dedicatedCoreApplied() },
                                          advisor->appliedJson());
-        // A következő szám átmásolása előre: állapot, a kimaradás oka
-        return s + pb + ubuf + lbuf + loadJson + ",\"preload\":" + filePlayer.preloadJson();
+        // A szám betöltése a memóriába (állapot, a kimaradás oka), és a mód tényleges hatása
+        return s + pb + ubuf + lbuf + loadJson + ",\"preload\":" + filePlayer.preloadJson() + ",\"quiet\":" + quiet.json();
     }
 
     /**
@@ -745,7 +749,8 @@ struct Core {
         engine.setLiveUpsampleOptions(o);
         liveCap.setPolicy(steadyMs(), o.liveCapMode, o.liveCapApps);
         filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
-        filePlayer.setPreload(o.preload);
+        filePlayer.setPreload(o.preload || o.quietPlayback);   // a mód a RAM-lejátszást is kéri, a saját kapcsoló állása marad
+        quiet.setEnabled(o.quietPlayback);
         filePlayer.setUpsampleOptions(o);
         if (upnpService) upnpService->apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
         if (playerSel && playerSel->wantExclusive() != o.exclusive) {
@@ -1050,7 +1055,10 @@ struct Core {
             c->lastChange = std::chrono::steady_clock::now();
         });
     };
-    cb.setMeasureMode = [c](aqulify::room::MeasureBypass mode) { c->paramGate.setMode(mode); };
+    cb.setMeasureMode = [c](aqulify::room::MeasureBypass mode) {
+        c->quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+        c->paramGate.setMode(mode);
+    };
     cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
         if (c->playerOwnChain()) return c->playerDsp.monoRuntime(w);
@@ -1127,6 +1135,7 @@ struct Core {
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
     auto mediaPick = std::make_shared<media::SourcePicker>();
     auto mediaUsePlayer = [c, mediaPick](const media::Info& ext) {
+        c->quiet.setOtherPlaying(ext.playing);
         return mediaPick->usePlayer(c->filePlayer.hasTrack(), c->filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [c, mediaUsePlayer]() {
@@ -1235,7 +1244,7 @@ struct Core {
     cb.audioOptionsJson = [c]() -> std::string {
         std::lock_guard<std::mutex> lk(c->audioMutex);
         return "{\"opts\":" + audioopt::toJson(c->audioOpts) +
-               ",\"caps\":{\"buffer\":true,\"keepAwake\":false,\"rate\":false,\"resample\":false,\"player\":true,\"upsample\":true,"
+               ",\"caps\":{\"buffer\":true,\"keepAwake\":false,\"rate\":false,\"resample\":false,\"player\":true,\"upsample\":true,\"quietPlayback\":true,"
                "\"systemUpsample\":true,\"exclusive\":true,\"exclusiveKind\":\"hog\",\"upnp\":true}" +
                ",\"upnpState\":" + (c->upnpService ? c->upnpService->statusJson() : std::string("{\"state\":\"off\"}")) + "}";
     };
