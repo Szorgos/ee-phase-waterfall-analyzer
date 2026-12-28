@@ -680,6 +680,21 @@ public:
     size_t subFirLatency(int32_t hz) const { return hz > 0 ? subsonicFirLatency(static_cast<double>(hz), sr_) : 0; }
     size_t mixFirLatency() const { return mixD_ + block_; }
 
+    /**
+     * Van-e dolga a háttérszálnak (serviceWorker), a valós idejű szál szerint: felszabadítandó példány, vagy olyan FIR-szűrő kell,
+     * amely se nem fut, se nem telik, se nem vár átvételre. build = false: a lánc átenged, szűrő nem készül.
+     */
+    bool workerNeededRT(bool build) const {
+        for (const auto& r : retired_)
+            if (r.load(std::memory_order_relaxed) != nullptr) return true;
+        if (!build) return false;
+        const auto kell = [](const FirUnit* fut, const FirUnit* telik, const std::atomic<FirUnit*>& var, double fc) {
+            return !(fut && fut->fc() == fc) && !(telik && telik->fc() == fc) && var.load(std::memory_order_relaxed) == nullptr;
+        };
+        return (subFirWanted() && kell(subActive_, subWarm_, subPending_, static_cast<double>(subHz_))) ||
+               (mixFirWanted() && kell(mixActive_, mixWarm_, mixPending_, monoHz_));
+    }
+
     // ------------------------------------------------------------ teszt (a valós idejű szál állapota)
 
     /** A FIR-ág kész és kitelt-e (a kimenet már valódi jel). */

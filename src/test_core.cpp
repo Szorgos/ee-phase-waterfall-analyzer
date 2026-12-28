@@ -9916,6 +9916,139 @@ static void testBridgeQualityLatencySync() {
 }
 
 /**
+ * A híd szála nem körbejár, hanem a foglalatokra és a jelzésre vár. A körök számát a hang lehúzása mutatja (pullAudio: az üres
+ * válasz zárja a kört); a válaszidők középértéke azt, hogy tényleg az esemény ébreszti, nem a tartalék ütem.
+ */
+static void testBridgeWakeups() {
+    std::printf("[27] Híd: eseményre ébredés, válaszidő, spektrum csak kérésre, leállítás\n");
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::atomic<uint64_t> pulls{ 0 };
+    auto lastPull = Clock::now();   // csak a híd szála használja
+    double phase = 0.0;
+    BridgeCallbacks cb;
+    cb.pullAudio = [&](float* lr, size_t max) -> size_t {   // valós időben keletkező hang; az üres válasz zárja a kört
+        const double el = std::min(0.2, std::chrono::duration<double>(Clock::now() - lastPull).count());
+        const size_t n = std::min(max, static_cast<size_t>(el * 48000.0));
+        if (n < 48) { ++pulls; return 0; }
+        lastPull = Clock::now();
+        for (size_t i = 0; i < n; ++i) { lr[2 * i] = lr[2 * i + 1] = 0.3f * static_cast<float>(std::sin(phase)); phase += 0.13; }
+        return n;
+    };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    auto bridge = std::make_unique<WebSocketBridge>(28993);
+    const bool started = bridge->start(cb);
+    CHECK(started, "a híd elindul a 28993-es porton");
+    if (!started) return;
+    {   // Két gyors jelzés, a második változó késéssel: a váltakozó köröknél se maradjon jelzés a várakozás tartalék idejéig
+        net::Waker w;
+        CHECK(w.open(), "az ébresztő foglalata megnyílt");
+        std::atomic<int> work{ 0 }, seen{ 0 };
+        std::atomic<bool> quit{ false };
+        std::thread waiter([&] {
+            net::PollSet set;
+            while (!quit) {
+                w.begin();
+                seen = work.load();
+                set.clear();
+                set.add(w.socket());
+                set.wait(1000);
+            }
+        });
+        std::mt19937 gap(5);
+        int late = 0, rounds = 0;
+        for (; rounds < 20000 && late < 3; ++rounds) {
+            ++work;
+            w.wake();
+            for (const auto until = Clock::now() + std::chrono::nanoseconds(gap() % 30000); Clock::now() < until;) {}
+            const int want = ++work;
+            const auto t0 = Clock::now();
+            w.wake();
+            while (seen.load() < want && ms(t0) < 3000.0) std::this_thread::yield();
+            if (ms(t0) > 500.0) ++late;
+        }
+        quit = true;
+        w.wake();
+        waiter.join();
+        CHECK(late == 0, "ébresztő: %d jelzéspárból %d késett a tartalék időig", rounds, late);
+    }
+    const auto rate = [&](int waitMs) {
+        const uint64_t p0 = pulls.load();
+        const auto t0 = Clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+        return 1000.0 * static_cast<double>(pulls.load() - p0) / ms(t0);
+    };
+    const double alone = rate(1500);
+    CHECK(alone < 40.0, "kliens nélkül %.0f kör másodpercenként (5 ms-os ütemmel kb. 200)", alone);
+
+    std::string first;
+    net::socket_t s = wsConnectLive(28993, "/", &first);
+    CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge->stop(); return; }
+    CHECK(!wsWaitFor(s, "\"type\":\"spectrum\"", 3000).empty(), "spektrum jön, amíg a kliens nem mond le róla");
+    wsSendText(s, R"({"type":"subscribe","spectrum":0})");
+    wsSendText(s, R"({"type":"get_state"})");
+    (void)wsWaitFor(s, "\"type\":\"state\"", 3000);
+    (void)wsWaitFor(s, "\"nincs ilyen\"", 200);   // a lemondás előtt elküldött spektrum is megérkezett
+    const double quiet = rate(1500);
+    CHECK(quiet < 100.0, "kliens spektrum nélkül: %.0f kör másodpercenként", quiet);
+    std::vector<std::string> seen;
+    (void)wsWaitFor(s, "\"nincs ilyen\"", 400, &seen);
+    CHECK(std::none_of(seen.begin(), seen.end(), [](const std::string& m) { return m.find("\"type\":\"spectrum\"") != std::string::npos; }),
+          "lemondás után nem jön spektrum (%zu üzenet)", seen.size());
+
+    const auto median = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+    std::mt19937 rng(11);
+    std::vector<double> ask, push;
+    int lost = 0;
+    for (int i = 0; i < 41; ++i) {
+        std::this_thread::sleep_for(std::chrono::microseconds(3000 + rng() % 25000));
+        auto t0 = Clock::now();
+        wsSendText(s, R"({"type":"get_state"})");
+        if (wsWaitFor(s, "\"type\":\"state\"", 3000).empty()) ++lost;
+        ask.push_back(ms(t0));
+        std::this_thread::sleep_for(std::chrono::microseconds(3000 + rng() % 25000));
+        const std::string mark = "\"proba\":" + std::to_string(i) + "}";
+        t0 = Clock::now();
+        bridge->postBroadcast("{\"type\":\"ebredes\"," + mark);
+        if (wsWaitFor(s, mark, 3000).empty()) ++lost;
+        push.push_back(ms(t0));
+    }
+    // A tartalék ütem 20 ms: ha nem az esemény ébresztene, a középérték 10 ms körül lenne
+    CHECK(lost == 0 && median(ask) < 7.0, "állapotkérés: a válasz középértéke %.2f ms", median(ask));
+    CHECK(lost == 0 && median(push) < 7.0, "másik szál üzenete: középérték %.2f ms", median(push));
+
+    // Sűrű üzenetek (kb. 0,2 ms-onként): a szál nem pörög, és utána is válaszol
+    const uint64_t p0 = pulls.load();
+    const auto flood = Clock::now();
+    while (ms(flood) < 1000.0) {
+        wsSendText(s, R"({"type":"subscribe","spectrum":0})");
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    const double floodRate = 1000.0 * static_cast<double>(pulls.load() - p0) / ms(flood);
+    wsSendText(s, R"({"type":"get_state"})");
+    CHECK(!wsWaitFor(s, "\"type\":\"state\"", 5000).empty() && floodRate < 700.0, "sűrű üzenetek alatt %.0f kör másodpercenként, utána válaszol", floodRate);
+
+    wsSendText(s, R"({"type":"subscribe","spectrum":1})");
+    CHECK(!wsWaitFor(s, "\"type\":\"spectrum\"", 3000).empty(), "újra kérve megint jön spektrum");
+    net::closeSocket(s);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    double worst = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        const auto t0 = Clock::now();
+        bridge->stop();
+        worst = std::max(worst, ms(t0));
+        if (i < 7 && !bridge->start(cb)) { CHECK(false, "a híd újraindul (%d)", i); break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+    CHECK(worst < 2000.0, "leállítás és újraindítás többször: a leglassabb leállás %.0f ms", worst);
+}
+
+/**
  * A teszt saját ideiglenes mappája. A szobamérés a mérőjelet rögzített nevű fájlba írja a rendszer ideiglenes mappájában
  * (measurement_session.hpp, tempPath), és a lejátszás után törli. Ha a gépen közben más is mér (egy másik teszt vagy motor), a
  * két folyamat egymás jelét írná felül vagy törölné.
@@ -9947,6 +10080,12 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "xguard") {
         testCrossoverGuard();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a hangszóróvédelem döntései sikeresek\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core ebredes": csak a híd szálának ébresztése
+    if (argc > 1 && std::string(argv[1]) == "ebredes") {
+        testBridgeWakeups();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a híd ébresztése sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
     // "test_core k43": csak a felület és a motor helyi kulcsa
@@ -10131,6 +10270,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     testMultiOutStorageImpl();
 #endif
+    testBridgeWakeups();
     testCrossoverGuard();
     testBridgeWayEqImpl();
     testBridgeMultiOutRemoteAuth();
