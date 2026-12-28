@@ -6,6 +6,7 @@
  * - Automatikus Limiter-védelem (-1.0 dB threshold, oversampling 22, boost 0; negatív preampnál BE)
  * - Delay/Outstage bekapcsolás, Split L/R EQ, IR-hivatkozás (AEIR/AEIS), 12 MB profiltár-korlát.
  */
+import { readDelayMemory, rememberDelay, writeDelayMemory } from "@/dsp/profileDelay";
 import { computeAutoPreamp, computePreampGuard } from "@/dsp/eqMath";
 import {
   buildAeirFrame,
@@ -23,7 +24,7 @@ import {
   type RigFilterKey,
 } from "@/dsp/rigMap";
 import { readRoomMeasurementSnapshot } from "@/dsp/eqTargetOverlay";
-import { roomMeasurementTarget } from "@/dsp/profileTarget";
+import { roomMeasurementTarget, type ProfileMeasurement, type ProfileTarget } from "@/dsp/profileTarget";
 import { useAppStore } from "@/store/appStore";
 import {
   flushPendingPresetEdits,
@@ -111,6 +112,9 @@ export interface ApplyImportOptions {
   kind: PresetKind;
   presetName: string;
   fileCache?: Map<string, File>;
+  /** Az EQ-hoz tartozó AutoEq-mérés azonosítója és a cél, amelyikre az EQ készült: a profillal együtt mentődik. */
+  measurement?: ProfileMeasurement;
+  target?: ProfileTarget;
 }
 
 export interface ApplyImportOutcome {
@@ -411,6 +415,12 @@ export async function applyImportedConfig(
   dsp.setModuleEnabled("eq", hasEq);
 
   // 4. Delay / Outstage (L13236–13239)
+  // A késleltetést a most készülő profil hozza: a következő, késleltetés nélküli profilnál a mostani állapot jön vissza
+  writeDelayMemory(
+    hasDelay
+      ? rememberDelay(readDelayMemory(), { on: dsp.modules.outstage, outstage: dsp.outstage }, [parsed.delayLMs, parsed.delayRMs])
+      : null
+  );
   if (hasDelay) {
     withoutChainAutosave(() => dsp.setModuleEnabled("outstage", true));
   }
@@ -542,6 +552,8 @@ export async function applyImportedConfig(
     eqMode: 0,
     ...(parsed.eqSplit ? { eqSplit: true, bandsR: parsed.bandsR } : {}),
     ...(hasDelay ? { delayLMs: parsed.delayLMs, delayRMs: parsed.delayRMs } : {}),
+    ...(opts.measurement ? { measurement: opts.measurement } : {}),
+    ...(opts.target ? { target: opts.target } : {}),
   };
   const { savedName } = savePresetDocEntry(opts.presetName, entry);
 

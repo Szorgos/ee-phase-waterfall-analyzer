@@ -543,8 +543,50 @@ describe("videó a Most szól nézetben", () => {
     expect(q("video-message")!.textContent).toContain("A Lejátszás gomb onnan folytatja, ahol tartott.");
   });
 
+  it("a film adatai alatt ugyanaz a feldolgozáslista áll, mint a DSP-sávban: az új modulok és a Mélyvágás is", () => {
+    const elotte = useDspStore.getState();
+    act(() => useDspStore.setState((s) => ({
+      modules: { ...s.modules, harmonics: true, compressor: true, mono: false },
+      monoBass: { ...s.monoBass, subsonicHz: 30, subMode: 1 },
+    })));
+    start();
+    const kartya = document.querySelector(".aq-vid-info")!.textContent!;
+    for (const nev of ["Felharmonikusok", "Kompresszor", "Mélyvágás"]) expect(kartya).toContain(nev);
+    act(() => useDspStore.setState({ modules: elotte.modules, monoBass: elotte.monoBass }));
+  });
+
+  it("a lekeverés csúszkáin a dupla kattintás az alapértékre állít: Beszéd 0 dB, Mélysugárzó Ki", () => {
+    start({ aid: 1, tracks: [{ id: 1, kind: "audio", lang: "hun", channels: 6 }], settings: { centerDb: 5, lfeDb: -3 } });
+    click("btn-video-audio");
+    for (const [id, key, value] of [["video-speech", "centerDb", 0], ["video-lfe", "lfeDb", -100]] as const) {
+      act(() => { q(id)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+      expect(sent.at(-1)).toEqual({ type: "video_set", key, value });
+    }
+    expect(q("video-lfe")!.title).toContain("Ki");
+  });
+
+  it("hiányzó lejátszókönyvtárnál a felirat a csomag nevét és a teendőt is megmondja, minden nyelven", () => {
+    start({ status: "error", playing: false, error: "no_player" });
+    const szoveg = q("video-message")!.textContent!;
+    for (const x of ["libmpv", "mpv-libs (Fedora)", "libmpv2 (Debian, Ubuntu)", "mpv (Arch)", "indítsd újra"]) expect(szoveg).toContain(x);
+    for (const f of fs.readdirSync(path.resolve(__dirname, "../../i18n/gui"))) {
+      const uzenet = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../i18n/gui", f), "utf8"))["video.err.noPlayer"] as string;
+      expect(uzenet, f).toContain("mpv-libs (Fedora), libmpv2 (Debian, Ubuntu), mpv (Arch)");
+    }
+  });
+
+  it("más nézetből indított, sikertelen megnyitás is a Most szól nézetre visz, ahol az ok olvasható", () => {
+    for (const [error, view] of [["no_player", "cover"], ["not_video", "cover"], ["bad_url", "sound"], ["unknown", "sound"]] as const) {
+      act(() => useAppStore.getState().setActiveView("sound"));
+      act(() => useVideoStore.getState().openFiles([PATH]));
+      ingest({ type: "queue_result", ok: false, error });
+      expect(useAppStore.getState().activeView, error).toBe(view);
+    }
+    act(() => useAppStore.getState().setActiveView("cover"));
+  });
+
   it("a jelút film közben soha nem „Bitpontos”, érintetlen láncnál sem", () => {
-    act(() => useSystemStore.setState({ lastStatus: { type: "status", path: { transparent: true } } as never }));
+    act(() => useSystemStore.setState({ lastStatus: { type: "status", path: { transparent: true }, volume: { level: 1, muted: false } } as never }));
     expect(document.querySelector(".aq-np-dsp-card")!.textContent).toContain("Bitpontos");
     start({ acodec: "aac" });
     const text = document.querySelector(".aq-vid-info")!.textContent!;

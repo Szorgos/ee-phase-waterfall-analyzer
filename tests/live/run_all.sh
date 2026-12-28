@@ -19,6 +19,7 @@ run "Motor: több kimenet, hiányzó céleszköz és sávcsere" python3 -I "$HER
 run "Motor: a keresztváltó hangkártyája újraindítás után" python3 -I "$HERE/crossover_restart_live.py"
 run "Motor: keresztváltó bekapcsolása kártyaváltás után" python3 -I "$HERE/crossover_switch_live.py"
 run "Motor: a rendszer hangpanelje futó keresztváltónál" python3 -I "$HERE/crossover_panel_live.py"
+run "Motor: keresztváltó be / ki szóló zenénél, mindkét csatorna" python3 -I "$HERE/crossover_link_live.py"
 run "Motor: a kimenetek mintapontos együttfutása" python3 -I "$HERE/multiout_sync_live.py"
 run "Motor: mentés visszaállítása képernyő nélküli gépen" python3 -I "$HERE/headless_restore_live.py"
 run "Motor: a kép és a hang szinkronja (jelentett és valódi késés)" python3 -I "$HERE/av_sync_live.py"

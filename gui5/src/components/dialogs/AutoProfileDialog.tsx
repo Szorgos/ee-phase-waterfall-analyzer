@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Save, Sparkles, Trash2, X } from "lucide-react";
+import { sortProfileNames } from "@/dsp/profileList";
 import { profileOptionText } from "@/views/sound/ProfileChainUi";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -38,7 +39,7 @@ export function AutoProfileDialog() {
     }
   }, [open, autoProfile]);
 
-  const presetNames = Object.keys(presetsDoc.presets);
+  const presetNames = sortProfileNames(Object.keys(presetsDoc.presets), lang);
 
   // Eszközönkénti bejegyzések: a felirat a nyelő leírása (ha a listában van), különben maga a kulcs. Windowson egy
   // eszközhöz két kulcs is tartozhat (azonosító + név): ugyanazzal a felirattal és profillal egy sorként jelenik meg.

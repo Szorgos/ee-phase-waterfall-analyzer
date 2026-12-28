@@ -3,6 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Check, Copy, Download, RefreshCw, Send, X } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { reportErrorText } from "@/utils/engineTexts";
 import { useSystemStore } from "@/store/systemStore";
 
 const SYMPTOMS = [
@@ -180,7 +181,7 @@ export function ErrorReportDialog() {
                       ? t("er.sentOk", { id: er.feedback.id })
                       : er.feedback.ok
                         ? t("er.savedOk", { file: er.feedback.text })
-                        : er.feedback.text}
+                        : reportErrorText(lang, er.feedback.text)}
                   </span>
                   {er.feedback.id && (
                     <button

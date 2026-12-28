@@ -3,6 +3,7 @@ import { Plus, Scissors, Trash2 } from "lucide-react";
 import { NumberField } from "@/components/NumberField";
 import { useModuleTitleRowHidden } from "@/components/ParamControls";
 import { PromptDialog } from "@/components/PromptDialog";
+import { sliderReset } from "@/components/sliderReset";
 import {
   EQ_FILTER_MODES,
   EQ_FILTER_TYPES,
@@ -12,7 +13,7 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_EQ_BAND, emptiestFreq, traceEqGuard, useDspStore } from "@/store/dspStore";
 import { deleteSelectedBandWithUndo } from "./deleteBandWithUndo";
 import { PreampControl } from "./PreampControl";
 
@@ -64,6 +65,9 @@ export function EqInspectorPanel() {
   // Sáv- vagy csatornaváltáskor új példány indul, hogy az előző sáv gépelt piszkozata ne maradjon a mezőben
   const bandFieldKey = `${eqSplit ? eqActiveChannel : "S"}-${selectedBandIndex}`;
 
+
+  // A frekvencia alapértéke: ahová az „Új Sáv” a többi sáv mellé tenné
+  const defFreq = emptiestFreq(activeBands.filter((_, i) => i !== selectedBandIndex));
 
   const stageMode = useDspStore((s) => s.stageMode);
   const headerOnStage = stageMode === "curve";
@@ -273,6 +277,7 @@ export function EqInspectorPanel() {
             value={Math.log10(Math.min(24000, Math.max(10, band.freq)))}
             onChange={(e) => patchBand({ freq: Math.round(10 ** Number(e.target.value)) })}
             aria-label={t("band.sliderHint", { name: plainName(t("band.freq")) })}
+            {...sliderReset(t, `${defFreq} Hz`, () => patchBand({ freq: defFreq }), undefined, traceEqGuard)}
             data-testid="slider-band-freq"
           />
 
@@ -302,6 +307,7 @@ export function EqInspectorPanel() {
                 value={band.gain}
                 onChange={(e) => patchBand({ gain: Number(e.target.value) })}
                 aria-label={t("band.sliderHint", { name: plainName(t("band.gain")) })}
+                {...sliderReset(t, `${DEFAULT_EQ_BAND.gain} dB`, () => patchBand({ gain: DEFAULT_EQ_BAND.gain }), undefined, traceEqGuard)}
                 data-testid="slider-band-gain"
               />
             </>
@@ -332,6 +338,7 @@ export function EqInspectorPanel() {
             value={Math.log10(Math.min(100, Math.max(0.05, band.q)))}
             onChange={(e) => patchBand({ q: Number((10 ** Number(e.target.value)).toFixed(2)) })}
             aria-label={t("band.sliderHint", { name: "Q" })}
+            {...sliderReset(t, `Q ${DEFAULT_EQ_BAND.q}`, () => patchBand({ q: DEFAULT_EQ_BAND.q }), undefined, traceEqGuard)}
             data-testid="slider-band-q"
           />
 

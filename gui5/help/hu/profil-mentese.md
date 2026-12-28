@@ -27,11 +27,14 @@ Ha többféle eszközön hallgatsz zenét, vagy kísérleteznél anélkül, hogy
 4. Válaszd ki, mi kerüljön bele: [Csak hangszín](ui:chainp.toneOnly) vagy [Teljes lánc](ui:chainp.tag).
 
 ## Profilválasztó, kis görbék és átnevezés helyben
-A profilválasztó megnyitásakor a tetején keresővel szűrhetsz, alatta pedig csoportokban (Hangfal, Fejhallgató, Többi) látod
-a mentett profilokat. A csoport a gyorsváltó-szerepből és az eszközhöz rendelésből adódik.
+A profilválasztó tetején keresővel szűrhetsz, alatta pedig típus szerint: [Mind](ui:preset.filterAll), EQ vagy
+[Convolver](ui:mod.convolver). Minden sor elején jel mutatja, hogy a profil EQ-t, szűrőfájlt vagy mindkettőt tartalmaz.
+
+A sorrend ABC szerinti, betűnként tagolva. Elöl a Hangfal és a Fejhallgató csoport áll; ez a gyorsváltó-szerepből és az
+eszközhöz rendelésből adódik.
 
 Minden sor jobb oldalán a profil mentett EQ-görbéje látszik közös, ±12 dB-es skálán (az előerősítés nem tolja el a vonalat).
-Ha a profil Convolver szűrőfájlt is használ, a görbe mellett megjelenik a [+ szűrőfájl](ui:preset.curveConvolverBadge) jelzés,
+Csak szűrőfájlból álló profilnál nincs görbe. Ha a profilban EQ és szűrőfájl is van, a görbe mellett megjelenik a [+ szűrőfájl](ui:preset.curveConvolverBadge) jelzés,
 mert a szűrőfájl hatása nem számolható ki helyben.
 
 Bármelyik profilt átnevezheted közvetlenül a listában a sor ceruza ikonjával vagy az **F2** billentyűvel (Enter ment,

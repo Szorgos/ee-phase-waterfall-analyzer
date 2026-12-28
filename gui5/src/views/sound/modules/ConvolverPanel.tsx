@@ -15,7 +15,7 @@ import {
 } from "@/dsp/irBinary";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_CONVOLVER, useDspStore } from "@/store/dspStore";
 import { listenSwitchCoversOnly } from "@/views/sound/ListenSwitch";
 
 /**
@@ -175,6 +175,7 @@ export function ConvolverPanel() {
         <ParamSlider
           label={t("ctl.irWidth")}
           value={conv.irWidth}
+          def={DEFAULT_CONVOLVER.irWidth}
           min={0}
           max={200}
           step={1}
@@ -191,6 +192,7 @@ export function ConvolverPanel() {
         <ParamSlider
           label="Dry"
           value={conv.dry}
+          def={DEFAULT_CONVOLVER.dry}
           min={-100}
           max={20}
           step={0.1}
@@ -203,6 +205,7 @@ export function ConvolverPanel() {
         <ParamSlider
           label="Wet"
           value={conv.wet}
+          def={DEFAULT_CONVOLVER.wet}
           min={-100}
           max={20}
           step={0.1}
@@ -215,6 +218,7 @@ export function ConvolverPanel() {
         <ParamSlider
           label={t("ctl.inGain")}
           value={conv.inputGain}
+          def={DEFAULT_CONVOLVER.inputGain}
           min={-36}
           max={36}
           step={0.1}
@@ -226,6 +230,7 @@ export function ConvolverPanel() {
         <ParamSlider
           label={t("ctl.outGain")}
           value={conv.outputGain}
+          def={DEFAULT_CONVOLVER.outputGain}
           min={-36}
           max={36}
           step={0.1}

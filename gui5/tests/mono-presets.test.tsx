@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { MonoPanel } from "@/views/sound/modules/MonoPanel";
+import { SubsonicPanel } from "@/views/sound/modules/SubsonicPanel";
 import * as wsSession from "@/ws/session";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,6 +43,13 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
     vi.restoreAllMocks();
   });
 
+  /** A két panel együtt: a mélyvágás 2026-12-28 óta külön sor. */
+  const Ketto = () => (
+    <>
+      <MonoPanel />
+      <SubsonicPanel />
+    </>
+  );
   const q = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const click = (id: string) => act(() => q(id)?.click());
   const pressed = (id: string) => q(id)?.getAttribute("aria-pressed");
@@ -140,14 +148,14 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
 
   it("a mélyvágás módja a subMode mezőben megy ki", () => {
     const send = spy();
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<Ketto />));
     click("seg-sub-mode-fir");
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "set_mono", mode: 0, subMode: 1 }));
   });
 
   it("futásidejű mezők nélkül átvételre vár, nem ír FIR-hibát; velük a futó módot és a késleltetést", () => {
     spy();
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<Ketto />));
     engineState(base);
     for (const id of ["status-sub-mode", "status-mono-mode"]) {
       expect(q(id)?.textContent).toContain("Átvételre vár");
@@ -177,7 +185,7 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
   it("kikapcsolt mélyvágás és Mono mellett nincs állapotsor", () => {
     spy();
     useDspStore.setState({ modules: { ...useDspStore.getState().modules, mono: false } });
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<Ketto />));
     engineState({ ...base, subsonicHz: 0, modeActive: 1, subModeActive: 0, latencyMs: 0, subLatencyMs: 0 });
     expect(q("status-sub-mode")).toBeNull();
     expect(q("status-mono-mode")).toBeNull();
@@ -185,7 +193,7 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
 
   it("régebbi motornál (nincs mód mező) nincs módválasztó, és a set_mono mód nélkül megy", () => {
     const send = spy();
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<Ketto />));
     engineState({ subsonicHz: 0, amount: 0, freqHz: 100 });
     expect(q("seg-mono-mode")).toBeNull();
     expect(q("seg-sub-mode")).toBeNull();
@@ -198,7 +206,7 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
     vi.useFakeTimers();
     const send = spy();
     useDspStore.setState({ modules: { ...useDspStore.getState().modules, mono: false } });
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<Ketto />));
     act(() => void vi.advanceTimersByTime(5000));
     expect(send).not.toHaveBeenCalled();
 

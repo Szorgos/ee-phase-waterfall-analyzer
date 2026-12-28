@@ -8,8 +8,9 @@ pkgdesc='Headphone EQ, convolver and limiter for PipeWire with a live 3D waterfa
 arch=('x86_64' 'aarch64')
 url='https://github.com/Szorgos/ee-phase-waterfall-analyzer'
 license=('GPL-3.0-or-later')
-depends=('pipewire' 'alsa-lib' 'fftw' 'gtk3' 'webkit2gtk-4.1' 'hicolor-icon-theme')
-optdepends=('shairport-sync: network receiver (play from a phone or computer over the network)')
+depends=('pipewire' 'alsa-lib' 'fftw' 'gtk3' 'webkit2gtk-4.1' 'libepoxy' 'wayland' 'hicolor-icon-theme')
+optdepends=('shairport-sync: network receiver (play from a phone or computer over the network)'
+            'mpv: video playback (libmpv)')
 makedepends=('cmake' 'ninja' 'systemd')
 install=aqulify.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
@@ -27,7 +28,7 @@ prepare() {
 build() {
   cmake -S "ee-phase-waterfall-analyzer-$pkgver" -B build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-        -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON \
+        -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON -DAQULIFY_REQUIRE_VIDEO=ON \
         -DAQULIFY_RNNOISE_MODEL_DIR="$srcdir/rnnoise-model"
   cmake --build build
 }

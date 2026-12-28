@@ -131,12 +131,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     `Crossfeed előbeállítás: Meier (motor: ${JSON.stringify(st.crossfeedPreset)}), a modul állapota nem változott`
   );
 
-  // 6. Mono: mélyvágás (30 Hz)
-  await page.click('[data-dsp-row="mono"] button:first-child');
+  // 6. Mélyvágás: saját sor és kapcsoló (30 Hz)
+  await page.click('[data-dsp-row="subsonic"] button:first-child');
   await wait(250);
-  // S2c: „subsonic_1hz” képességű motornál kapcsoló + 1 Hz-es számmező (Enterre küld), régebbinél a választó
-  if (await page.$('[data-testid="toggle-mono-subsonic"]')) {
-    if (!(await page.$('[data-testid="input-mono-subsonic"]'))) await page.click('[data-testid="toggle-mono-subsonic"]');
+  // S2c: „subsonic_1hz” képességű motornál 1 Hz-es számmező (Enterre küld), régebbinél a választó
+  if (await page.$('[data-testid="input-mono-subsonic"]')) {
+    if ((await page.getAttribute('[data-dsp-switch="subsonic"]', "aria-checked")) !== "true") await page.click('[data-dsp-switch="subsonic"]');
     await wait(250);
     await page.fill('[data-testid="input-mono-subsonic"]', "30");
     await page.press('[data-testid="input-mono-subsonic"]', "Enter");
@@ -151,6 +151,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   );
 
   // 6b. Mono: javasolt beállítás (Bakelit: 100 %, mono 150 Hz-ig); a gomb aktív lesz, a mélyvágás (30 Hz) marad
+  await page.click('[data-dsp-row="mono"] button:first-child');
+  await wait(250);
   await page.click('[data-testid="btn-mono-preset-vinyl"]');
   await wait(450);
   st = engine();

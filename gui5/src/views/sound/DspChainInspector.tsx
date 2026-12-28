@@ -1,5 +1,9 @@
 import { ChevronRight, X } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
+import { COMPRESSOR_CAP } from "@/dsp/compressor";
+import { HARMONICS_CAP } from "@/dsp/harmonics";
+import { isPhaseSmoothOn } from "@/dsp/phaseSmooth";
+import { isSubsonicOn } from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -28,7 +32,10 @@ const CHAIN_GROUPS: readonly ChainGroupDef[] = [
       { id: "crossfeed", labelKey: "mod.crossfeed" },
       { id: "stereo", labelKey: "mod.stereo" },
       { id: "bass", labelKey: "mod.bass" },
+      { id: "harmonics", labelKey: "mod.harmonics" },
+      { id: "compressor", labelKey: "mod.compressor" },
       { id: "mono", labelKey: "mod.mono" },
+      { id: "subsonic", labelKey: "ctl.monoSubsonic" },
     ],
   },
   {
@@ -85,7 +92,7 @@ function ModuleParamsRegion({
 }
 
 /**
- * DSP-lánc az inspektorban (DESIGN.md 2. pont, 3 csoport × 4 modul).
+ * DSP-lánc az inspektorban (DESIGN.md 2. pont, 3 csoport).
  * - A modul nevére kattintás nem kapcsol: más modulnál kijelöl és lenyitja a beállításait,
  *   a kijelöltnél nyit/csuk (harmonika, egyszerre egy; induláskor becsukva, 5.1.1).
  * - A beállítás tartalmát a szülő adja (`renderParams`), a lánc nem importálja a paneleket (DESIGN 2.1).
@@ -104,7 +111,9 @@ export function DspChainInspector({
   const modules = useDspStore((s) => s.modules);
   const caps = useDspStore((s) => s.caps);
   const multiout = useDspStore((s) => s.multiout);
-  const subsonicHz = useDspStore((s) => s.monoBass.subsonicHz);
+  // A Mélyvágás a Mono kapcsolójától függetlenül szól, ezért saját sora van; az állása a `set_mono` értékéből jön
+  const subsonicOn = useDspStore(isSubsonicOn);
+  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
   const selectedModule = useDspStore((s) => s.selectedModule);
   const paramsOpen = useDspStore((s) => s.moduleParamsOpen);
   const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
@@ -115,20 +124,22 @@ export function DspChainInspector({
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const offline = phase !== "connected";
   const hasMultiout = caps.includes("multiout") || Boolean(multiout);
+  /** Csak az a modul látszik, amelyet ez a motor ismer. */
+  const known = (id: ChainModuleId) => (id === "outputs" ? hasMultiout : id === "harmonics" ? caps.includes(HARMONICS_CAP) : id === "compressor" ? caps.includes(COMPRESSOR_CAP) : true);
   // Alul (nem fiók): a megnyitott modul a jobb oldali részletpanelben jelenik meg; oldalt/fiókban marad a harmonika.
   const useSideDetail = Boolean(renderParams) && dock === "bottom" && !isDrawer;
   const openMod =
     useSideDetail && paramsOpen
       ? CHAIN_GROUPS.flatMap((g) => g.modules).find(
-          (m) => m.id === selectedModule && (m.id !== "outputs" || hasMultiout)
+          (m) => m.id === selectedModule && known(m.id)
         ) ?? null
       : null;
 
   const isOn = (id: ChainModuleId): boolean =>
-    id === "outputs" ? Boolean(multiout?.enabled) : Boolean(modules[id]);
+    id === "outputs" ? Boolean(multiout?.enabled) : id === "subsonic" ? subsonicOn : Boolean(modules[id]);
 
   const activeCount =
-    Object.values(modules).filter(Boolean).length + (hasMultiout && multiout?.enabled ? 1 : 0);
+    Object.values(modules).filter(Boolean).length + (subsonicOn ? 1 : 0) + (phaseSmoothOn ? 1 : 0) + (hasMultiout && multiout?.enabled ? 1 : 0);
 
   const closeDetail = () => {
     if (!openMod) return;
@@ -145,8 +156,18 @@ export function DspChainInspector({
         <h2 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
           {t("chain.title")}
         </h2>
+        {/* A közös fázissimításnak nincs sora a láncban (a Mérés nézetben állítható), ezért a neve a szám mellett áll */}
+        {hasEngineState && phaseSmoothOn && (
+          <span
+            className="min-w-0 flex-1 truncate text-end text-[11px] text-ink-muted"
+            title={t("phase.smooth.enable")}
+            data-testid="dsp-chain-phase-smooth"
+          >
+            {t("phase.smooth.enable")}
+          </span>
+        )}
         <span
-          className="font-mono text-[11px] text-ink-muted tabular-nums"
+          className="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums"
           data-testid="dsp-chain-status"
         >
           {hasEngineState
@@ -165,7 +186,7 @@ export function DspChainInspector({
       <div className="e2-chain-body">
       <div className="flex flex-col gap-2 e2-chain-groups">
         {CHAIN_GROUPS.map((grp) => {
-          const visibleMods = grp.modules.filter((m) => m.id !== "outputs" || hasMultiout);
+          const visibleMods = grp.modules.filter((m) => known(m.id));
           return (
             <div key={grp.titleKey} className="flex flex-col gap-0.5 min-w-0 e2-chain-group">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle px-1 pt-0.5 e2-chain-group-title">
@@ -211,15 +232,6 @@ export function DspChainInspector({
                         />
                       )}
                       <span className="min-w-0 truncate">{label}</span>
-                      {/* A mélyvágás a Mono kapcsolójától függetlenül szól: „KI” mellett is látszania kell */}
-                      {mod.id === "mono" && hasEngineState && subsonicHz > 0 && (
-                        <span
-                          className="min-w-0 truncate text-[11px] font-normal text-ink-muted tabular-nums"
-                          data-testid="dsp-subsonic-badge"
-                        >
-                          {t("mono.subBadge", { hz: subsonicHz })}
-                        </span>
-                      )}
                     </button>
                     <button
                       type="button"

@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Unknown distribution (%s). Required: C/C++20 compiler, cmake, pkg-config, libpipewire-0.3 and fftw3 (float) development packages;",
   "inst.unknownDistro2": "for the app window: gtk3 and webkit2gtk-4.1 (or 4.0) development packages.",
   "inst.noWebkit": "The WebKitGTK package was not installed: the interface will open in a browser.",
+  "inst.noVideoLib": "libmpv was not installed: videos will not play without it, everything else works.",
   "inst.noPwCli": "pw-cli was not found. Is your sound system really PipeWire?",
   "inst.systemPkg": "A packaged Aqulify is already installed (/usr/bin/aqulify-engine). Two installations can conflict; updating via your package manager is recommended.",
   "inst.systemPkgAsk": "Install alongside it under ~/.local anyway? [y/N] ",

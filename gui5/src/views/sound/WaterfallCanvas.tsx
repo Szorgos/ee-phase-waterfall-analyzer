@@ -4,8 +4,9 @@ import { ArrowDown, ArrowUp, Maximize2, RotateCcw, SlidersHorizontal } from "luc
 import { formatFreqTick, FS_MAX_HZ, makeFreqAxis, type FreqRangeId } from "@/dsp/freqAxis";
 import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
-import { bassBandsMinPhase, liveEqMode, useDspStore, type WfCameraView } from "@/store/dspStore";
+import { DEFAULT_WF_FADE, bassBandsMinPhase, liveEqMode, useDspStore, type WfCameraView } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import { getLastSpectrum, subscribeSpectrum } from "@/ws/session";
 import { StageFullscreen } from "./StageFullscreen";
@@ -1390,6 +1391,7 @@ export function WaterfallCanvas() {
                             value={wfFade}
                             onChange={(e) => setWfOption({ wfFade: Number(e.target.value) })}
                             className="aq-range w-[100px]"
+                            {...sliderReset(t, `${DEFAULT_WF_FADE}%`, () => setWfOption({ wfFade: DEFAULT_WF_FADE }))}
                             data-testid="slider-wf-fade"
                           />
                           <span className="font-mono text-[11px] tabular-nums min-w-[34px] text-end text-ink">

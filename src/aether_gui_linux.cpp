@@ -414,11 +414,12 @@ std::string jsonQuoteLinux(const std::string& s) {
 
 std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video = false) {
     std::string res;
+    aq_i18n::init();   // a felületen közben váltott nyelv is érvényesüljön
     GtkFileChooserNative* dlg = gtk_file_chooser_native_new(
-        pickFolder ? "Mappa tallózása" : "Fájl tallózása",
+        aq_i18n::tr(pickFolder ? aq_i18n::Msg::linux_pickFolder : aq_i18n::Msg::linux_pickFile),
         parent,
         pickFolder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN,
-        "_Kiválasztás", "_Mégse");
+        aq_i18n::tr(aq_i18n::Msg::linux_pickSelect), aq_i18n::tr(aq_i18n::Msg::btn_cancel));
     if (!dlg) return res;
     if (video) {
         GtkFileFilter* f = gtk_file_filter_new();
@@ -485,9 +486,10 @@ static void onFolderChooserResponse(GtkNativeDialog* dlg, gint response, gpointe
 
 static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* request, gpointer parent) {
     if (!fileChooserWantsFolder(request)) return FALSE;   // fájlválasztás: az alapértelmezett párbeszédablak
+    aq_i18n::init();   // a felületen közben váltott nyelv is érvényesüljön
     GtkFileChooserNative* dlg = gtk_file_chooser_native_new(
-        "Mappa tallózása", parent ? GTK_WINDOW(parent) : nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-        "_Kiválasztás", "_Mégse");
+        aq_i18n::tr(aq_i18n::Msg::linux_pickFolder), parent ? GTK_WINDOW(parent) : nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        aq_i18n::tr(aq_i18n::Msg::linux_pickSelect), aq_i18n::tr(aq_i18n::Msg::btn_cancel));
     if (!dlg) return FALSE;
     gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
     g_object_ref(request);   // a válaszig életben tartjuk; a válaszkezelő engedi el

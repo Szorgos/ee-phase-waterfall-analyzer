@@ -220,8 +220,8 @@ describe("ProfilePicker felület, csoportok, kereső, átnevezés, billentyűzet
     expect(options.map((o) => o.dataset.presetName)).toEqual([
       "Nappali",
       "Stúdió",
-      "Fejhallgató név de nincs hozzárendelve",
       "Convolveres",
+      "Fejhallgató név de nincs hozzárendelve",
     ]);
 
     // Convolver jelzés és buborék
@@ -308,9 +308,9 @@ describe("ProfilePicker felület, csoportok, kereső, átnevezés, billentyűzet
     keyDown(listbox, "ArrowDown");
     expect(listbox.getAttribute("aria-activedescendant")).toContain("-opt-1");
 
-    // Betűre ugrás: 'g' → Gamma
+    // Betűre ugrás: 'g' → Gamma (ABC-sorrend: Alfa, Béta, Delta, Gamma)
     keyDown(listbox, "g");
-    expect(listbox.getAttribute("aria-activedescendant")).toContain("-opt-2");
+    expect(listbox.getAttribute("aria-activedescendant")).toContain("-opt-3");
 
     // Keresés: "del" → 1 találat, Enter kiválasztja és bezárja
     const search = q<HTMLInputElement>("input-preset-search")!;

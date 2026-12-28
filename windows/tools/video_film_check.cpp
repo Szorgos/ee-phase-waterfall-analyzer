@@ -4,7 +4,7 @@
  *        nélkül: a lap üzeneteit ez a program adja, az eseményeket és az ablak képét ő nézi. Új könyvtárváltozat felvételekor
  *        és a videó windowsos részének módosítása után érdemes lefuttatni.
  *
- *   video_film_check.exe <munkamappa> <libmpv-2.dll vagy a letöltött .zip> <film>
+ *   video_film_check.exe <munkamappa> <libmpv-2.dll vagy a letöltött .zip> <film> [feliratsáv]
  * ZIP-nél a csomag beállítását is végigjárja (üres adatmappából).
  * A jobb alsó sarokban nyit egy kis ablakot, amely nem veszi el a fókuszt, és legfeljebb 10 másodpercig él. A napló és a saját
  * ablakáról készült képek a munkamappába kerülnek; a felhasználó mappáihoz nem nyúl.
@@ -125,6 +125,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     aq_video::platform::setDataDir(dir / L"adat");
     std::error_code ec;
     fs::create_directories(dir / L"adat" / L"video");
+    const std::string sid = n > 4 ? std::to_string(_wtoi(a[4])) : "0";
     const bool package = dll.extension() == L".zip";
     if (!package && !fs::exists(dir / L"adat" / L"video" / L"libmpv-2.dll")) fs::create_hard_link(dll, dir / L"adat" / L"video" / L"libmpv-2.dll", ec);
     SetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", (dir / L"webview").c_str());
@@ -197,7 +198,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                  if (!ready && GetTickCount64() - g_start < 40000) { g_next = 0; return; }   // a könyvtár ellenőrzése még tart
                  call("{\"op\":\"rect\",\"x\":20,\"y\":20,\"w\":600,\"h\":338,\"shown\":true}");
                  opened = GetTickCount64();
-                 call("{\"op\":\"open\",\"token\":1,\"path\":" + path + ",\"start\":0,\"paused\":false,\"device\":\"\",\"aid\":0,\"sid\":0,\"screen\":\"\"}");
+                 call("{\"op\":\"open\",\"token\":1,\"path\":" + path + ",\"start\":0,\"paused\":false,\"device\":\"\",\"aid\":0,\"sid\":" + sid + ",\"screen\":\"\"}");
              } },
             { 1500, [&] {
                  s1 = grab(win, dir / L"1-megy.jpg");

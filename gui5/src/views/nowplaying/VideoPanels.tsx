@@ -1,6 +1,7 @@
 import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Loader2, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
 import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -291,11 +292,16 @@ function MixSlider({ label, value, min, max, off, onCommit, testId, lang, t }: {
     setDrag(null);
     if (v !== value) onCommit(v);
   };
+  const def = off ?? 0;   // dupla kattintásra ide áll vissza
+  const reset = sliderReset(t, off === undefined ? `${signed(def, lang, 0)} dB` : t("video.subOff"), () => {
+    setDrag(null);
+    onCommit(def);
+  });
   return (
     <label className="aq-vid-mix">
       <span>{label}<output data-testid={`${testId}-value`}>{text}</output></span>
       <input type="range" className="aq-seek-range" min={lo} max={max} step={1} value={shown} aria-valuetext={text}
-        style={{ "--seek": (shown - lo) / (max - lo) } as CSSProperties}
+        style={{ "--seek": (shown - lo) / (max - lo) } as CSSProperties} {...reset}
         onChange={(e) => setDrag(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} data-testid={testId} />
     </label>
   );

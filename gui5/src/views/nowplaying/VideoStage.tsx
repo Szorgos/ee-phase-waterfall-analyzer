@@ -4,10 +4,9 @@ import { useSignalPath } from "@/components/SignalPathCard";
 import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { codecName, tracksOf, useVideoStore } from "@/store/videoStore";
-import { MODULE_NAME_KEYS } from "@/views/nowplaying/DspCard";
+import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
   CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
@@ -165,9 +164,9 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
 /** A film adatai és alatta a jelút, egy kártyában; a dekódolás módja, a modulok és a szinkron a tényleges állapot. */
 function InfoCard({ engine }: { engine: VideoStateMessage }) {
   const { t, masterBypass, sourceText, outputText } = useSignalPath();
-  const modules = useDspStore((s) => s.modules);
+  const active = useActiveDspNames(t);
   const parts = specParts(engine, t);
-  const names = masterBypass ? [t("sig.dspOff")] : MODULE_NAME_KEYS.filter(([id]) => modules[id]).map(([, k]) => t(k));
+  const names = masterBypass ? [t("sig.dspOff")] : active;
   const steps = [sourceText, ...(names.length ? names : [t("sig.noActiveDsp")]), outputText];
   return (
     <Card as="div" className="aq-vid-info">

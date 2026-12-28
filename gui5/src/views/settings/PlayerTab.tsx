@@ -2,8 +2,9 @@ import { useState } from "react";
 import { FolderCog, ShieldAlert } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate, type LangCode } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
-import { useSystemStore } from "@/store/systemStore";
+import { DEFAULT_AUDIO_OPTS, useSystemStore } from "@/store/systemStore";
 import { preloadStatusText } from "@/utils/preloadStatus";
 import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 
@@ -69,7 +70,7 @@ export function PlayerTab({
   const asioPath = lastStatus?.path?.asio;
   const preloadText = preloadStatusText(lang, lastStatus?.preload);
   const hasDop = caps.exclusive === true && caps.dop === true;
-  const rgPreamp = opts.rgPreamp ?? 0;
+  const rgPreamp = opts.rgPreamp ?? DEFAULT_AUDIO_OPTS.rgPreamp;
 
   return (
     <div className="aq-set-page" data-testid="settings-tab-player">
@@ -228,6 +229,7 @@ export function PlayerTab({
                 disabled={playerDisabled || opts.replayGain === "off"}
                 value={rgPreamp}
                 onChange={(e) => updateAudioOpts({ rgPreamp: Number(e.target.value) })}
+                {...sliderReset(t, `${DEFAULT_AUDIO_OPTS.rgPreamp} dB`, () => updateAudioOpts({ rgPreamp: DEFAULT_AUDIO_OPTS.rgPreamp }))}
                 data-testid="ao-rg-preamp"
               />
               <b>{rgPreamp > 0 ? `+${rgPreamp}` : rgPreamp} dB</b>

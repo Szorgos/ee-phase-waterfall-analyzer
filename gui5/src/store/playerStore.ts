@@ -744,9 +744,9 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     if (msg.type === "library_error") {
       const m = msg as { error?: string; op?: string };
       if (m.op === "library_browse") {
-        set({ browseLoading: false, browseError: m.error || "Hiba" });
+        set({ browseLoading: false, browseError: m.error || "error" });
       } else {
-        set({ libraryError: m.error || "Hiba" });
+        set({ libraryError: m.error || "error" });
         if (rootsSavePending) {
           rootsSavePending = false;
           const lang = useAppStore.getState().lang;

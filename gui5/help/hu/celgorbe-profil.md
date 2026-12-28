@@ -20,8 +20,8 @@ cél való hangfalhoz, fejhallgatóhoz és fülhallgatóhoz, mert ezeket más m�
 
 ## A cél a profillal együtt vált
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, válaszd ki a profilt, és az [Equalizer](ui:mod.eq) modult.
-2. A grafikon fölött nyisd meg a [Nézet](ui:eq.viewMenu) menüt, nyomd meg a [Cél](ui:eqTarget.btn) gombot, és válassz a
-   listából.
+2. A grafikon fölötti sorban, a [Cél](ui:eqTarget.btn) felirat mellett kattints a névre, és válassz a listából. A többi
+   beállítás (több cél, tűrés, dőlés) a [Nézet](ui:eq.viewMenu) menü [Cél](ui:eqTarget.btn) gombja alatt van.
 3. Kész: a cél ehhez a profilhoz tartozik. Másik profilnál a másik profil célja látszik.
 
 A lista a profilodhoz illő célokkal indul. A [Minden cél](ui:eqTarget.showAll) jelöléssel a többi is látszik.
@@ -44,7 +44,8 @@ A célgörbe választásától semmit. A gyorsváltótól igen: betölti a mási
 ## Gyakori hibák
 - **Azt várod, hogy a kimenet is átvált.** A gomb csak a profilt cseréli. A kimeneti eszközt külön kell kiválasztanod. Ha
   az eszközhöz kötnéd a profilt, azt a Beállítás mentése és készülékhez kötése cikk írja le.
-- **Importált profilnál nincs cél.** Az importált profil cél nélkül indul. Válassz neki egyet.
+- **Importált profilnál nincs cél.** A saját fájlból vagy az OPRA-ból betöltött profil cél nélkül indul. Válassz neki
+  egyet.
 - **A cél nincs meg ezen a gépen.** A saját rajzolású célgörbe azon a gépen van, ahol készült. Egy kutatási célgörbét a
   grafikon alatt megjelenő [Letöltés](ui:tdl.btn) gombbal hozhatsz le.
 

@@ -33,6 +33,14 @@ function genreOfTags(tags: string | undefined): RadioGenre {
   return RADIO_GENRES.find((g) => s.includes(g.tag.split(" ")[0]!))?.id ?? "vilag";
 }
 
+/**
+ * Az adás bitrátája szövegként. A veszteségmentes adásé névleges vagy félrevezető szám (a szerver gyakran egy másik
+ * adásáét küldi), ezért FLAC-nál üres. A motor kisbetűvel („flac”), a katalógus nagybetűvel írja a kodeket.
+ */
+export function bitrateText(codec?: string, bitrate?: number): string {
+  return bitrate && codec?.toUpperCase() !== "FLAC" ? `${bitrate} kbps` : "";
+}
+
 /** Szól-e (vagy kapcsolódik) ez a cím: a listából indított és a belehallgatott állomásnál is. */
 function useLiveUrl(): { url: string; state: string; error: string } {
   const status = usePlayerStore((s) => s.radioStatus);
@@ -52,8 +60,7 @@ function StationCard({ item, genre }: { item: RadioSearchHit; genre: RadioGenre 
   const mine = live.url !== "" && live.url === item.url;
   const on = mine && ["playing", "connecting", "buffering", "reconnecting"].includes(live.state);
   const note = mine && live.state === "error" ? radioErrorText(lang, live.error) : on && live.state !== "playing" ? t(`lib.rs_${live.state}`) : "";
-  // A veszteségmentes adás bitrátája névleges szám, nem mond semmit
-  const meta = [item.codec, item.bitrate && item.codec !== "FLAC" ? `${item.bitrate} kbps` : "", item.country].filter(Boolean).join(" · ");
+  const meta = [item.codec, bitrateText(item.codec, item.bitrate), item.country].filter(Boolean).join(" · ");
   const playLabel = `${t(on ? "lib.radioStop" : "lib.radioPlay")}: ${item.name}`;
 
   return (
@@ -111,7 +118,12 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
   const { genre, text, country, minRate, page, items, more, loading, error, key, setFilter, setPage, load } = useRadioBrowse();
   const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
 
-  const query = browseQuery({ genre, text, country, minRate, page });
+  const home = useMemo(() => homeCountry(), []);
+  // Kikapcsolt keresőnél csak akkor látszik a saját ország gombja, ha van onnan ajánlott adó; bekapcsoltnál a katalógusból tölt
+  const homeShown = catalog || STATIONS.some((s) => s.country === home) ? home : "";
+  const activeGenre: RadioFilter["genre"] = genre === "hazai" && !homeShown ? "ajanlott" : genre;
+
+  const query = browseQuery({ genre: activeGenre, text, country, minRate, page });
   const wanted = query ? JSON.stringify(query) : "";
   const typed = text.trim();
   // Szövegnél a gépelés szünetére várunk, és egyszerre egy kérés fut; a többi választás azonnal kér
@@ -122,7 +134,6 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
     return () => clearTimeout(timer);
   }, [catalog, connected, wanted, key, loading, typed, load]);
 
-  const home = useMemo(() => homeCountry(), []);
   const { countries, countryName } = useMemo(() => {
     const names = new Intl.DisplayNames([lang], { type: "region" });
     const nameOf = (id: string) => (id ? (names.of(id) ?? id) : ""); // üres vagy hibás kódra a names.of kivételt dob
@@ -131,23 +142,28 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
   }, [lang, home]);
 
   // A „hazai” választás a saját országot jelenti, amíg a lenyíló listában mást nem választanak
-  const where = country || (genre === "hazai" ? home : "");
+  const where = country || (activeGenre === "hazai" ? homeShown : "");
   const fits = (s: RecommendedStation) =>
     (!where || s.country === where) && s.bitrate >= minRate && (!typed || s.name.toLocaleLowerCase(lang).includes(typed.toLocaleLowerCase(lang)));
   const fromCatalog = catalog && query !== null;
-  const label = (id: string) => (id === "hazai" ? countryName(where || home) : t(`radio.g.${id}`));
+  const label = (id: string) => (id === "hazai" ? countryName(where || homeShown) : t(`radio.g.${id}`));
   // Az ajánlottak élén a saját ország adói állnak, külön csoportban (a műfajoknál már nem ismétlődnek)
-  const localFirst = genre === "ajanlott" && !country && home !== "";
+  const localFirst = activeGenre === "ajanlott" && !country && homeShown !== "";
   const groups: { id: RadioFilter["genre"]; list: RecommendedStation[] }[] = fromCatalog
     ? []
     : [
-        ...(localFirst || genre === "hazai" ? [{ id: "hazai" as const, list: STATIONS.filter((s) => s.country === (where || home) && fits(s)) }] : []),
-        ...RADIO_GENRES.filter((g) => genre === "ajanlott" || g.id === genre).map((g) => ({
+        ...(localFirst || activeGenre === "hazai"
+          ? [{ id: "hazai" as const, list: STATIONS.filter((s) => s.country === (where || homeShown) && fits(s)) }]
+          : []),
+        ...(activeGenre === "ajanlott" || activeGenre === "vesztesegmentes"
+          ? [{ id: "vesztesegmentes" as const, list: STATIONS.filter((s) => s.codec === "FLAC" && fits(s)) }]
+          : []),
+        ...RADIO_GENRES.filter((g) => activeGenre === "ajanlott" || g.id === activeGenre).map((g) => ({
           id: g.id,
-          list: STATIONS.filter((s) => s.genre === g.id && !(localFirst && s.country === home) && fits(s)),
+          list: STATIONS.filter((s) => s.genre === g.id && !(localFirst && s.country === homeShown) && fits(s)),
         })),
       ].filter((g) => g.list.length > 0);
-  const title = typed.length >= 2 ? t("lib.radioResults", { q: typed }) : genre === "ajanlott" ? countryName(where) : label(genre);
+  const title = typed.length >= 2 ? t("lib.radioResults", { q: typed }) : activeGenre === "ajanlott" ? countryName(where) : label(activeGenre);
 
   return (
     <div className="aq-rf" data-testid="radio-discover">
@@ -157,12 +173,14 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
           <input
             type="search"
             value={text}
-            // Gépelés kezdetekor az összes állomás között keres, ahogy a mező ígéri; utána a műfajra kattintva szűkíthető
-            onChange={(e) => setFilter(typed === "" && e.target.value.trim() !== "" ? { text: e.target.value, genre: "ajanlott" } : { text: e.target.value })}
+            // Gépelés kezdetekor az összes állomás között keres, ahogy a mező ígéri; a veszteségmentes lapon marad a szűrés
+            onChange={(e) =>
+              setFilter(typed === "" && e.target.value.trim() !== "" && activeGenre !== "vesztesegmentes" ? { text: e.target.value, genre: "ajanlott" } : { text: e.target.value })
+            }
             onKeyDown={(e) => {
               if (e.key === "Enter" && catalog && connected && query) load();
             }}
-            placeholder={t(catalog ? "radio.searchAll" : "radio.searchRec")}
+            placeholder={t(catalog && activeGenre !== "vesztesegmentes" ? "radio.searchAll" : "radio.searchRec")}
             aria-label={t("lib.radioSearch")}
             data-testid="radio-discover-search"
           />
@@ -186,15 +204,15 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
       </div>
 
       <div className="aq-rf-mufajok" role="group" aria-label={t("radio.genres")}>
-        {(["ajanlott", ...(home ? (["hazai"] as const) : []), ...RADIO_GENRES.map((g) => g.id)] as const).map((id) => (
-          <button key={id} type="button" className="aq-rf-mufaj" aria-pressed={genre === id} onClick={() => setFilter({ genre: id })} data-testid={`radio-genre-${id}`}>
+        {(["ajanlott", ...(homeShown ? (["hazai"] as const) : []), "vesztesegmentes", ...RADIO_GENRES.map((g) => g.id)] as const).map((id) => (
+          <button key={id} type="button" className="aq-rf-mufaj" aria-pressed={activeGenre === id} onClick={() => setFilter({ genre: id })} data-testid={`radio-genre-${id}`}>
             {label(id)}
           </button>
         ))}
       </div>
 
-      <div className="aq-rf-gorg" key={fromCatalog ? key : genre}>
-        {!catalog && (genre !== "ajanlott" || typed !== "" || country !== "") && (
+      <div className="aq-rf-gorg" key={fromCatalog ? key : activeGenre}>
+        {!catalog && activeGenre !== "vesztesegmentes" && (activeGenre !== "ajanlott" || typed !== "" || country !== "") && (
           <div className="aq-rf-bekapcs" data-testid="radio-need-catalog">
             <Globe size={18} aria-hidden="true" />
             <p>{t("radio.needCatalog")}</p>
@@ -208,7 +226,7 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
             <div className="aq-rf-cim">
               <h3 id={`aq-rf-${g.id}`}>{label(g.id)}</h3>
               <small>{t("radio.checked")}</small>
-              {genre === "ajanlott" && (
+              {activeGenre === "ajanlott" && (
                 <button type="button" className="aq-rf-mind" onClick={() => setFilter({ genre: g.id })} aria-label={`${label(g.id)}: ${t("radio.all")}`}>
                   {t("radio.all")}
                   <ChevronRight size={12} className="rtl:rotate-180" aria-hidden="true" />
@@ -242,7 +260,11 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
             ) : (
               <ul className="aq-rf-racs" data-loading={loading ? "true" : undefined}>
                 {items.map((s, i) => (
-                  <StationCard key={`${s.url}-${i}`} item={s} genre={genre === "ajanlott" || genre === "hazai" ? genreOfTags(s.tags) : genre} />
+                  <StationCard
+                    key={`${s.url}-${i}`}
+                    item={s}
+                    genre={activeGenre === "ajanlott" || activeGenre === "hazai" || activeGenre === "vesztesegmentes" ? genreOfTags(s.tags) : activeGenre}
+                  />
                 ))}
               </ul>
             )}

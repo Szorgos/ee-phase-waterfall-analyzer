@@ -1,0 +1,218 @@
+/* Felharmonikusok (A terv, 10–12. kör; 2026-12-27). A páros a borostyán, a páratlan a türkiz adatszín; a szín mellett mindig
+ * jel vagy minta is van (kör / rombusz, tömör / csíkos). Az .aq-harm-card kártyákat a Kompresszor is használhatja. */
+:root {
+  --harm-even: var(--series-2);
+  --harm-odd: var(--series-4);
+}
+.aq-harm {
+  display: grid;
+  grid-template-rows: minmax(220px, 1fr) auto;
+  gap: var(--gap-bento, 12px);
+  height: 100%;
+  min-height: 0;
+}
+.aq-harm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.aq-harm > .aq-harm-card { padding: 12px 14px; }
+.aq-harm-top { min-height: 0; }
+.aq-harm h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.aq-harm-card h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.aq-harm-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.aq-harm-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.aq-harm-head .aq-btn { display: inline-flex; align-items: center; gap: 5px; }
+.aq-harm-legend { display: flex; gap: 12px; margin-inline-start: auto; font-size: 11px; color: var(--ink-muted); }
+.aq-harm-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.aq-harm-mark { display: inline-block; flex: none; width: 9px; height: 9px; }
+.aq-harm-mark[data-kind="even"] { border-radius: 50%; background: var(--harm-even); }
+.aq-harm-mark[data-kind="odd"] { transform: rotate(45deg) scale(.88); background: var(--harm-odd); }
+.aq-harm-view { position: relative; flex: 1 1 0; min-height: 0; border-radius: 12px; background: var(--surface-0); box-shadow: 0 0 0 1px var(--border); overflow: hidden; }
+.aq-harm-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; font-size: 11px; color: var(--ink-muted); }
+.aq-harm-foot > [data-testid="harm-latency"] { font-family: var(--font-mono); white-space: nowrap; }
+.aq-harm-warn { display: inline-flex; align-items: center; gap: 10px; color: var(--warn-text); font-weight: 600; }
+.aq-harm-fieldset, .aq-harm-insp { display: contents; }
+/* Oldalt minden rész külön kártya, a keret kártyáival egyforma sarokkal (shell.css); az első sor helyet hagy a panel gombjainak */
+.aq-harm-insp .aq-harm-card { flex: none; padding: 12px !important; border: var(--stroke) solid var(--card-edge); border-radius: var(--r-card); background-color: var(--card-bg); }
+.aq-harm-rest { display: flex; flex-direction: column; flex: none; gap: 10px; margin-top: 12px; }
+.aq-harm-insp > .aq-harm-rest { gap: var(--frame-gap, 12px); }
+@media (min-width: 1180px) {
+  /* a felső kártya a helyén marad (a sarkában a panel gombjai állnak), alatta a többi görget */
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .aq-harm-insp > .aq-harm-rest { flex: 1 1 0; min-height: 160px; margin-top: 0; overflow-y: auto; border-radius: var(--r-card); }
+  :root:not([data-dock="bottom"]) .e2-shell[data-drawer-low="false"] .aq-harm-insp > .aq-harm-card:first-child > .aq-harm-row:first-child { padding-inline-end: 64px; }
+}
+.e2-toolbar:has(> .aq-sound-toolbar > .hidden):not(:has(> .aq-sound-toolbar > :not(.hidden))) { display: none; }
+
+/* Hangulatok: a kép */
+.aq-harm-plot { position: absolute; inset: 0; cursor: crosshair; }
+.aq-harm-plot > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aq-harm-plot:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: 12px; }
+.aq-harm-band { position: absolute; top: 6px; padding-inline: 4px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.aq-harm-band[data-off="true"] { opacity: .5; text-decoration: line-through; }
+.aq-harm-xover { position: absolute; top: 22px; bottom: 22px; width: 24px; margin-inline-start: -12px; cursor: ew-resize; touch-action: none; }
+.aq-harm-xover::before { content: ""; position: absolute; inset-block: 0; left: 50%; border-inline-start: 1px dashed var(--border-strong); }
+.aq-harm-xover > i { position: absolute; top: 6px; left: 50%; width: 9px; height: 18px; margin-inline-start: -4.5px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border-strong); }
+.aq-harm-xover:hover > i, .aq-harm-xover[data-active="true"] > i { background: var(--accent); }
+.aq-harm-xover:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
+.aq-harm-xover > b { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); padding: 2px 6px; border-radius: 6px; font: 600 11px var(--font-mono); white-space: nowrap; color: var(--ink); background: var(--surface-2); }
+.aq-harm-tip { position: absolute; top: 34px; display: grid; gap: 2px; padding: 6px 10px; border-radius: 10px; font-size: 11px; font-weight: 600; background: var(--card-bg); color: var(--ink); box-shadow: 0 0 0 1px var(--border-strong); pointer-events: none; }
+.aq-harm-tip > span { padding-inline-start: 8px; border-inline-start: 3px solid var(--harm-even); }
+.aq-harm-tip > span[data-kind="odd"] { border-inline-start: 3px dashed var(--harm-odd); }
+.aq-harm-off { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 40px; text-align: center; font-size: 14px; font-weight: 600; color: var(--ink); pointer-events: none; }
+
+/* Csúszkák: a kitöltés színe a fajtáé */
+.aq-harm-slider { display: flex; flex-direction: column; gap: 3px; }
+.aq-harm-slider-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.aq-harm-slider-head label { display: inline-flex; align-items: center; gap: 6px; }
+.aq-harm-num { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-weight: 400; color: var(--ink-muted); }
+.aq-harm-num > .aq-num-input { width: 60px; }
+.aq-harm-num > span { font-family: var(--font-ui); font-size: 12px; }
+.aq-harm-slider { --g0: var(--harm-even); --g1: var(--harm-odd); }
+.aq-harm-slider[data-kind="flat"] { --g0: var(--harm-odd); --g1: var(--harm-even); }
+.aq-harm-slider[data-kind="even"] .aq-range { --prog-fill: var(--harm-even); }
+.aq-harm-slider[data-kind="odd"] .aq-range { --prog-fill: var(--harm-odd); }
+.aq-harm-slider .aq-range::-webkit-slider-thumb, .aq-harm-insp .aq-range::-webkit-slider-thumb { background-color: var(--ink); }
+/* „Mennyi legyen?”: egy sorban; a sáv a párosból a páratlanba megy át, a még szabad részt a fogantyú keretképe takarja */
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) > .aq-harm-slider-head { display: contents; }
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) > .aq-range { grid-area: 1 / 2; }
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-harm-num { grid-area: 1 / 3; font-size: 12px; }
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-runnable-track { background: linear-gradient(to right, var(--g0), var(--g1)); }
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-thumb { --rest: color-mix(in oklab, var(--ink) 16%, var(--card-bg)); border-image: linear-gradient(var(--rest), var(--rest)) 0 1 0 0 / calc(50% - 2px) 100vw calc(50% - 2px) 0 / 0 100vw 0 0; }
+[dir="rtl"] .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-runnable-track { background: linear-gradient(to left, var(--g0), var(--g1)); }
+[dir="rtl"] .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-thumb { border-image: linear-gradient(var(--rest), var(--rest)) 0 0 0 1 / calc(50% - 2px) 0 calc(50% - 2px) 100vw / 0 0 0 100vw; }
+.aq-harm-scale { display: grid; margin-top: -4px; font-size: 11px; color: var(--ink-muted); }
+.aq-harm-scale > span { padding-top: 6px; border-top: 3px solid var(--border-strong); }
+.aq-harm-scale > span[data-over="true"] { padding-inline-start: 8px; border-top-color: transparent; background: repeating-linear-gradient(-45deg, var(--harm-even) 0 3px, transparent 3px 7px) top / 100% 3px no-repeat; }
+.aq-harm-eased { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.aq-harm-eased:empty { display: none; }
+.aq-harm-eased > .aq-btn { flex: none; }
+
+/* Hangulat- és választókártyák */
+.aq-harm-moods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.aq-harm-moods > *, .aq-harm-choice > button, .aq-harm-behave > button { font: inherit; text-align: var(--text-start); color: var(--ink); background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px; }
+.aq-harm-moods > button, .aq-harm-choice > button, .aq-harm-behave > button { cursor: pointer; }
+.aq-harm-moods > * { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-content: space-between; min-height: 66px; }
+.aq-harm-moods strong { font-size: 12px; line-height: 1.35; overflow-wrap: break-word; }
+.aq-harm-moods > [aria-pressed="true"] > strong, .aq-harm-own[data-active="true"] > strong, .aq-harm-choice [aria-pressed="true"] strong, .aq-harm-behave [aria-pressed="true"] strong { color: var(--accent-text); }
+.aq-harm-moods > * > span:last-child { grid-column: 1 / -1; font-size: 11px; line-height: 1.3; color: var(--ink-muted); }
+.aq-harm-own { border-style: dashed !important; }
+.aq-harm [aria-pressed="true"], .aq-harm-own[data-active="true"], .aq-harm-behave > [aria-pressed="true"] { border-color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-text); }
+.aq-harm .aq-seg [aria-pressed="true"] { box-shadow: revert-layer; }
+.aq-harm-moods > button:hover:not(:disabled), .aq-harm-choice > button:hover:not(:disabled), .aq-harm-behave > button:hover:not(:disabled) { background: var(--surface-2); }
+.aq-harm :is(button, input):focus-visible, .aq-harm-card :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.aq-harm-mini { direction: ltr; display: flex; gap: 4px; height: 20px; }
+.aq-harm-mini > span { display: flex; align-items: flex-end; gap: 1px; }
+.aq-harm-mini i { width: 4px; border-radius: 1px; background: var(--harm-even); }
+.aq-harm-mini i[data-kind="odd"] { background: repeating-linear-gradient(-45deg, var(--harm-odd) 0 1.5px, transparent 1.5px 3px); box-shadow: inset 0 0 0 1px var(--harm-odd); }
+.aq-harm-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.aq-harm-choice > button { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.aq-harm-choice > button > span { display: grid; gap: 2px; }
+.aq-harm-choice strong { font-size: 13px; }
+.aq-harm-choice > button > span > span { font-size: 12px; line-height: 1.35; color: var(--ink-muted); }
+.aq-harm-choice svg { flex: none; width: 60px; height: 30px; border-radius: 8px; background: var(--surface-0); box-shadow: 0 0 0 1px var(--border); }
+.aq-harm-choice path, .aq-harm-behave path { fill: none; stroke: var(--harm-even); stroke-width: 2; stroke-linecap: round; }
+.aq-harm-choice [data-kind="odd"] path { stroke: var(--harm-odd); }
+
+/* Csöves modell: jelleggörbe és oszlopok */
+.aq-harm-tube { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.aq-harm-tube > figure { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; margin: 0; padding: 10px 16px 8px; }
+.aq-harm-tube > figure + figure { border-inline-start: 1px solid var(--border); }
+.aq-harm-tube figcaption { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--ink-muted); }
+.aq-harm-tube figcaption strong { color: var(--ink); }
+.aq-harm-curve { position: relative; flex: 1 1 0; min-height: 0; margin-inline-start: 22px; box-shadow: 0 0 0 1px var(--border); }
+.aq-harm-curve > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aq-harm-curve path, .aq-harm-load path { fill: none; vector-effect: non-scaling-stroke; }
+.aq-harm-grid { stroke: var(--border); stroke-width: 1; }
+.aq-harm-grid[data-mid="true"] { stroke: var(--border-strong); }
+.aq-harm-straight { stroke: var(--ink-subtle); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.aq-harm-line { stroke: var(--harm-even); stroke-width: 2.4; }
+.aq-harm-line[data-kind="odd"] { stroke: var(--harm-odd); }
+.aq-harm-curve path.aq-harm-bend { fill: var(--harm-even); opacity: .28; }
+.aq-harm-curve path.aq-harm-bend[data-kind="odd"] { fill: var(--harm-odd); }
+.aq-harm-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--harm-even); border: 2px solid var(--surface-0); box-shadow: 0 0 0 4px color-mix(in oklab, var(--harm-even) 35%, transparent); }
+.aq-harm-dot[data-kind="odd"] { background: var(--harm-odd); box-shadow: 0 0 0 4px color-mix(in oklab, var(--harm-odd) 35%, transparent); }
+.aq-harm-axis-x { text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+.aq-harm-axis-y { position: absolute; top: 50%; left: -14px; transform: translate(-50%, -50%) rotate(-90deg); font-size: 11px; font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
+.aq-harm-straight-label { position: absolute; top: 6px; left: 8px; font-size: 11px; color: var(--ink-muted); }
+.aq-harm-straight-label::before { content: ""; display: inline-block; width: 16px; margin-inline-end: 5px; vertical-align: middle; border-top: 1.5px dashed var(--ink-subtle); }
+.aq-harm-bars { position: relative; flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(4, 1fr); padding-inline-start: 34px; --bar-foot: 32px; }
+.aq-harm-bar-grid { position: absolute; left: 0; right: 0; margin-bottom: 0; height: 0; border-top: 1px solid var(--border); font: 10px var(--font-mono); color: var(--ink-muted); }
+.aq-harm-bar { display: grid; grid-template-rows: minmax(0, 1fr) 18px 14px; justify-items: center; font-size: 11px; font-weight: 600; color: var(--ink); z-index: 1; }
+.aq-harm-bar > span { display: inline-flex; align-items: center; gap: 4px; }
+.aq-harm-bar small { font-size: 10px; font-weight: 500; color: var(--ink-muted); }
+.aq-harm-bar-slot { position: relative; width: min(46px, 70%); background: color-mix(in oklab, var(--ink) 5%, transparent); }
+.aq-harm-bar-slot > i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 5px 5px 0 0; background: var(--harm-even); }
+.aq-harm-bar[data-kind="odd"] .aq-harm-bar-slot > i { background: repeating-linear-gradient(-45deg, var(--harm-odd) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1.5px var(--harm-odd); }
+.aq-harm-bar-slot > b { position: absolute; left: 50%; transform: translateX(-50%); margin-bottom: 4px; max-height: 14px; font: 600 11px var(--font-mono); white-space: nowrap; }
+
+/* „Mi ez?” */
+.aq-harm-about { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; outline: none; }
+.aq-harm-about-head, .aq-harm-about-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.aq-harm-about .aq-btn { display: inline-flex; align-items: center; gap: 5px; }
+.aq-harm-pages { display: flex; gap: 6px; }
+.aq-harm-pages > button { font: 600 11px var(--font-mono); padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-strong); background: transparent; color: var(--ink-muted); cursor: pointer; }
+.aq-harm-pages > button[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.aq-harm-about-pic { flex: 1 1 0; min-height: 40px; width: 100%; }
+.aq-harm-about-pic path { fill: none; stroke: var(--ink); stroke-width: 2; }
+.aq-harm-about-pic path[data-kind="even"] { stroke: var(--harm-even); }
+.aq-harm-about-pic path[data-kind="odd"] { stroke: var(--harm-odd); stroke-dasharray: 6 3; }
+.aq-harm-about-pic text { font: 600 9px var(--font-ui, inherit); fill: var(--ink-muted); }
+.aq-harm-about-pic rect { fill: var(--harm-even); }
+.aq-harm-about-pic rect[data-kind="odd"] { fill: color-mix(in oklab, var(--harm-odd) 35%, transparent); stroke: var(--harm-odd); stroke-width: 1.5; }
+.aq-harm-about-text { max-width: 620px; margin-inline: auto; text-align: center; }
+.aq-harm-about-text strong { font-size: 15px; }
+.aq-harm-about-text p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-muted); }
+
+/* Oldalsó kártyák */
+.aq-harm-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--ink-muted); }
+.aq-harm-split { padding-top: 10px; border-top: 1px solid var(--border); }
+.aq-harm-hint { margin: 0; font-size: 11px; line-height: 1.45; color: var(--ink-muted); }
+.aq-harm-back, .aq-harm-more { display: inline-flex; align-items: center; gap: 5px; padding: 4px 6px; margin-inline-start: -6px; border: 0; border-radius: 8px; background: transparent; font: 600 13px var(--font-ui, inherit); color: var(--ink); cursor: pointer; }
+.aq-harm-more { justify-content: space-between; margin-inline: -6px; }
+.aq-harm-more > svg[data-open="true"] { transform: rotate(180deg); }
+/* Két sorba tört név fér ki levágás nélkül (a tulajdonos kérése, 11. kör); a hosszabb szó szélesebb fület kap */
+.aq-harm-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: 5px; }
+.aq-harm-tabs > button { padding: 5px 3px; min-height: 38px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-1); font: 600 11px/1.2 var(--font-ui, inherit); color: var(--ink); overflow-wrap: break-word; hyphens: manual; cursor: pointer; }
+.aq-harm-tabs > button[aria-selected="true"] { border-color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-text); color: var(--accent-text); }
+.aq-harm-tabs > button[data-off="true"] { text-decoration: line-through; }
+.aq-harm-band-panel { display: flex; flex-direction: column; gap: 9px; }
+.aq-harm-range { font: 11px var(--font-mono); }
+.aq-harm-band-panel .aq-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.aq-harm-behave { display: grid; gap: 8px; }
+.aq-harm-behave > button { display: flex; align-items: center; gap: 12px; }
+.aq-harm-behave svg { flex: none; width: 40px; height: 20px; }
+.aq-harm-behave > button > span { display: grid; gap: 2px; font-size: 11px; line-height: 1.35; color: var(--ink-muted); }
+.aq-harm-behave strong { font-size: 13px; color: var(--ink); }
+.aq-harm-load { width: 100%; height: 50px; border-radius: 8px; background: var(--surface-0); box-shadow: 0 0 0 1px var(--border); }
+
+@container (max-width: 700px) {
+  .aq-harm-moods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 760px) {
+  .aq-harm-moods > * { min-height: 56px; padding: 7px 10px; }
+}
+
+/* Kompresszor: emel = türkiz, csíkos; visszavesz = borostyán, pöttyös */
+.aq-comp-lead { margin: 0; font-size: 12px; color: var(--ink-muted); }
+.aq-comp-mark { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; }
+.aq-comp-mark[data-dir="1"] { background: repeating-linear-gradient(-45deg, var(--harm-odd) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--harm-odd); }
+.aq-comp-mark[data-dir="-1"] { background: radial-gradient(circle, var(--harm-even) 1.1px, transparent 1.3px) 0 0 / 4px 4px; box-shadow: inset 0 0 0 1px var(--harm-even); }
+.aq-comp-time { position: absolute; inset: 0; }
+.aq-comp-time > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aq-comp-ref { position: absolute; transform: translateY(-100%); padding: 0 4px; border-radius: 4px; font-size: 11px; font-weight: 600; color: var(--ink-muted); background: color-mix(in oklab, var(--surface-0) 75%, transparent); pointer-events: none; }
+.aq-comp-now { position: absolute; right: 6px; width: 120px; transform: translateY(-50%); display: grid; gap: 1px; padding: 6px 5px; border: 1px solid var(--border-strong); border-radius: 10px; text-align: center; font-size: 11px; line-height: 1.3; color: var(--ink-muted); background: var(--card-bg); pointer-events: none; }
+.aq-comp-now > strong { font-size: 11px; color: var(--ink); }
+.aq-comp-now[data-dir="1"] { border-color: var(--harm-odd); }
+.aq-comp-now[data-dir="-1"] { border-color: var(--harm-even); }
+.aq-comp-mini { width: 48px; height: 22px; }
+.aq-comp-mini path { fill: none; stroke: var(--ink-subtle); stroke-width: 1.4; stroke-linecap: round; opacity: .7; }
+.aq-comp-mini path[data-kind="out"] { stroke: var(--harm-odd); stroke-width: 2.2; opacity: 1; }
+.aq-comp-live { display: grid; gap: 5px; }
+.aq-comp-live output { font: 600 11px var(--font-mono); color: var(--ink); }
+.aq-comp-bar { position: relative; height: 8px; border-radius: 4px; background: var(--surface-0); box-shadow: 0 0 0 1px var(--border); overflow: hidden; }
+.aq-comp-bar::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--ink-subtle); }
+.aq-comp-bar > i { position: absolute; top: 0; bottom: 0; background: var(--harm-odd); }
+.aq-comp-bar > i[data-dir="-1"] { background: var(--harm-even); }

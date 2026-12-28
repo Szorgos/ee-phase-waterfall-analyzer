@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useId } from "react";
 import { NumberField } from "@/components/NumberField";
+import { sliderReset } from "@/components/sliderReset";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 
@@ -109,6 +110,8 @@ export function ModulePanelHeader({
 export interface ParamSliderProps {
   label: string;
   value: number;
+  /** Az alapérték (dupla kattintás), a beállítás `DEFAULT_…` állandójából; soha nem ide írt szám. */
+  def: number;
   min: number;
   max: number;
   smin?: number;
@@ -129,6 +132,7 @@ export interface ParamSliderProps {
 export function ParamSlider({
   label,
   value,
+  def,
   min,
   max,
   smin,
@@ -144,16 +148,16 @@ export function ParamSlider({
 }: ParamSliderProps) {
   const id = useId();
   const lang = useAppStore((s) => s.lang);
-  const t = (key: string) => translate(lang, key);
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
   const sliderMin = smin ?? min;
   const sliderMax = smax ?? max;
   const clampedSlider = Math.min(sliderMax, Math.max(sliderMin, value));
 
-  const formatted =
-    offAt !== undefined && value <= offAt
+  const shown = (v: number) =>
+    offAt !== undefined && v <= offAt
       ? t("ctl.off")
-      : `${sign && value > 0 ? "+" : ""}${value.toFixed(dec)}${unit ? ` ${unit}` : ""}`;
+      : `${sign && v > 0 ? "+" : ""}${v.toFixed(dec)}${unit ? ` ${unit}` : ""}`;
 
   return (
     <div className="flex flex-col gap-1">
@@ -168,7 +172,7 @@ export function ParamSlider({
             </span>
           )}
           <span className="font-mono text-[11px] font-semibold text-accent-text tabular-nums">
-            {formatted}
+            {shown(value)}
           </span>
         </div>
       </div>
@@ -183,6 +187,7 @@ export function ParamSlider({
           onChange={(e) => onChange(Number(e.target.value))}
           className="aq-range flex-1 min-w-0"
           aria-label={label}
+          {...sliderReset(t, shown(def), () => onChange(def))}
         />
         <NumberField
           id={id}

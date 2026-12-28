@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, Trash2, Upload } from "lucide-react";
 import { translate } from "@/i18n";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { micDisplayName } from "@/components/dialogs/RemoteMicList";
 import { useAppStore } from "@/store/appStore";
 import { useMicStore } from "@/store/micStore";
@@ -80,6 +81,8 @@ export function MicCalPanel() {
   const customName = names[micKey] ?? "";
   const draft = nameDraft ?? customName;
   const legacy = room.cal;
+  /** Amíg a tár nem érkezett meg, vagy egy művelet még fut, egyik gomb sem nyomható. */
+  const wait = !loaded ? t("why.calLoading") : busy ? t("why.busy") : null;
 
   const noticeText = (() => {
     if (!notice) return null;
@@ -195,16 +198,15 @@ export function MicCalPanel() {
           <Upload size={12} aria-hidden="true" />
           <span>{t("mcal.upload")}</span>
         </button>
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-btn-ghost"
-          disabled={!bound || busy}
+          reason={wait ?? (bound ? null : t("mcal.none"))}
           onClick={() => setConfirmDelete(true)}
           data-testid="mcal-delete"
         >
           <Trash2 size={12} aria-hidden="true" />
           <span>{t("mcal.delete")}</span>
-        </button>
+        </ReasonButton>
       </div>
       <span className="text-[11px] text-ink-muted">{t("mcal.uploadHint")}</span>
 
@@ -242,17 +244,16 @@ export function MicCalPanel() {
             data-testid="mcal-name"
           />
         </label>
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn"
-          disabled={!loaded || busy || draft.trim() === "" || draft.trim() === customName}
+          reason={wait ?? (draft.trim() === "" ? t("why.nameEmpty") : draft.trim() === customName ? t("why.nameSame") : null)}
           onClick={() => {
             if (renameMic(micKey, draft.trim())) setNameDraft(null);
           }}
           data-testid="mcal-name-save"
         >
           {t("mcal.renameSave")}
-        </button>
+        </ReasonButton>
         {customName && (
           <button
             type="button"

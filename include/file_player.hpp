@@ -385,6 +385,15 @@ public:
         inputModCtx_.store(ctx, std::memory_order_relaxed);
         inputModFn_.store(fn, std::memory_order_release);
     }
+    /**
+     * Célfüggvény az új szám jelzéséhez: a render() hívja, ha a kiadott blokkban egy szám legelső kerete van (megnyitás, kézi
+     * váltás és folyamatos továbblépés; tekerés nem). Zár és foglalás nélkül, közvetlenül a DSP-lánc process() hívása előtt.
+     */
+    using TrackStartFn = void (*)(void* ctx) noexcept;
+    void setTrackStartSink(TrackStartFn fn, void* ctx) noexcept {
+        trackStartCtx_.store(ctx, std::memory_order_relaxed);
+        trackStartFn_.store(fn, std::memory_order_release);
+    }
     /** Igaz, ha a legutóbb render()-rel kiadott blokkban a jel a DSP-lánc előtt már módosult (zármentes). */
     bool isInputModifiedBeforeDsp() const noexcept { return preDspModified_.load(std::memory_order_relaxed); }
 
@@ -433,6 +442,7 @@ private:
         uint64_t end = UINT64_MAX;          // az idővonalon az utolsó utáni kerete (a dekódolás végén derül ki)
         uint64_t token = 0;
         bool bypassUpsample = false;
+        bool fresh = true;                  // az első kerete még nem került a pufferbe (új szám jelzése)
     };
 
     /**
@@ -482,6 +492,8 @@ private:
      */
     bool fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool* sliceExpired);
     /** Előtöltés a vezérlő szálon (megnyitás, tekerés, számváltás): a puffer megteltéig, de legfeljebb kPrefillMaxMs-ig. */
+    /** Új szám jelzése: a most írt [w, w + written) keretek között kezdődő számok első kerete (kFrameTrackStart). */
+    void markTrackStartsLocked(uint64_t w, size_t written);
     void prefillLocked();
     /** A fájl végén: a következő szám a sorból (azonos mintavételnél a szakaszok végére, különben a pending_-be). */
     bool appendNextLocked();
@@ -512,7 +524,11 @@ private:
 
     // gyűrűpuffer (sztereó keretek); írás: dekódoló szál, olvasás: kimenet szála
     std::vector<float> ring_;
-    std::vector<uint8_t> modRing_;          // keretenkénti H4/b jelző (1: a jel a DSP-lánc előtt már módosult)
+    std::vector<uint8_t> modRing_;          // keretenkénti jelzők: kFrameModified, kFrameTrackStart
+    static constexpr uint8_t kFrameModified = 1u;     // H4/b: a jel a DSP-lánc előtt már módosult
+    static constexpr uint8_t kFrameTrackStart = 2u;   // egy szám legelső kerete
+    std::atomic<TrackStartFn> trackStartFn_{nullptr};
+    std::atomic<void*> trackStartCtx_{nullptr};
     std::atomic<bool> preDspModified_{false};
     std::atomic<InputModifiedFn> inputModFn_{nullptr};
     std::atomic<void*> inputModCtx_{nullptr};

@@ -27,11 +27,14 @@ If you listen on several devices, or want to experiment without losing a setting
 4. Choose what it should contain: [Tone only](ui:chainp.toneOnly) or [Full chain](ui:chainp.tag).
 
 ## Profile list, mini EQ curves and inline rename
-Opening the profile picker shows a search box at the top and your saved profiles grouped by device role (Speakers,
-Headphones, Other), based on quick-switch roles and device assignments.
+The profile picker has a search box at the top and a type filter below it: [All](ui:preset.filterAll), EQ or
+[Convolver](ui:mod.convolver). A tag at the start of each row shows whether the profile holds an EQ, a filter file or both.
+
+Profiles are in alphabetical order, with a heading for each letter. The Speakers and Headphones groups come first; they are
+based on quick-switch roles and device assignments.
 
 Each row displays a miniature EQ curve computed from the saved bands on a shared ±12 dB scale (without preamp offset).
-When a profile also uses a Convolver filter file, a [+ filter file](ui:preset.curveConvolverBadge) note appears next to the
+A profile that is only a filter file has no curve. When a profile has both an EQ and a filter file, a [+ filter file](ui:preset.curveConvolverBadge) note appears next to the
 curve because the filter file's response is not computed locally.
 
 You can rename any profile directly in the list using the pencil icon on its row or pressing **F2** (Enter saves, Esc

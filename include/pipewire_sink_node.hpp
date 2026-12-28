@@ -2085,8 +2085,13 @@ private:
         if (!silent) std::cout << "[PipeWire] Hangkártya ébren tartása: ki\n" << std::flush;
     }
 
-    /** Lejátszó stream létrehozása és csatlakoztatása (a fő hurok szálán: induláskor és újracsatlakozáskor). */
-    bool createAndConnectPlayback() {
+    /**
+     * Lejátszó stream létrehozása és csatlakoztatása (a fő hurok szálán: induláskor és újracsatlakozáskor).
+     * sameDevice: a stream ugyanarra a rendben működő eszközre épül újra (a keresztváltó be- vagy kikapcsolása). Ilyenkor a
+     * capture formátuma érvényes marad, és nem kap Suspend parancsot: PipeWire 1.6.2-n az a szóló forrás egyik csatornájának
+     * összekötését paused állapotban hagyta, ha a forrást más is hallgatta, és az a csatorna néma maradt.
+     */
+    bool createAndConnectPlayback(bool sameDevice = false) {
         if (!core) return false;
         const std::string target = resolveMainTarget();
         const bool locked = mainOutputLocked();
@@ -2122,7 +2127,7 @@ private:
             PW_KEY_MEDIA_ROLE, "DSP",
             nullptr);
         if (!decoupled) {
-            if (playbackCreatedOnce_) suspendOwnCaptureNode(/*retrigger=*/false);
+            if (playbackCreatedOnce_ && !sameDevice) suspendOwnCaptureNode(/*retrigger=*/false);
             pw_properties_set(pprops, PW_KEY_NODE_GROUP, group_.c_str());
             pw_properties_set(pprops, PW_KEY_NODE_LINK_GROUP, group_.c_str());
         } else {
@@ -2243,8 +2248,11 @@ private:
         const int st = self->playbackState.load(std::memory_order_relaxed);
         const std::string cur = self->outputTarget();
         if (wantRebuild && !self->liveUpsActive_.load(std::memory_order_acquire)) {
+            const bool healthy = st == PW_STREAM_STATE_PAUSED || st == PW_STREAM_STATE_STREAMING;
+            const bool sameDevice = healthy && !self->reconnect_.pending() && !self->playbackDecoupled_ && !cur.empty() &&
+                                    cur == self->resolveMainTarget();
             self->destroyPlaybackSafe();
-            if (!self->createAndConnectPlayback()) {
+            if (!self->createAndConnectPlayback(sameDevice)) {
                 const auto a = self->reconnect_.onAttemptFailed();
                 if (a.schedule) self->scheduleReconnect(a.delayMs);
             }

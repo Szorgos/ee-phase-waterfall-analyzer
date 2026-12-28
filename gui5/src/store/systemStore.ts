@@ -19,6 +19,10 @@ import {
   type ReserveHistory,
 } from "@/utils/loadAdvisor";
 import { sendEngineMessage } from "@/ws/session";
+import { askEngineState } from "@/ws/stateAsks";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { relayErrorText } from "@/utils/engineTexts";
 
 export type ActiveModalId =
   | null
@@ -156,8 +160,8 @@ export function buildAudioOptsPayload(
   if (caps.player === true) {
     out.replayGain =
       opts.replayGain === "track" || opts.replayGain === "album" ? opts.replayGain : "off";
-    const rgp = Number(opts.rgPreamp ?? 0);
-    out.rgPreamp = Number.isFinite(rgp) ? Math.max(-15, Math.min(15, rgp)) : 0;
+    const rgp = Number(opts.rgPreamp ?? DEFAULT_AUDIO_OPTS.rgPreamp);
+    out.rgPreamp = Number.isFinite(rgp) ? Math.max(-15, Math.min(15, rgp)) : DEFAULT_AUDIO_OPTS.rgPreamp;
     out.rgClip = opts.rgClip !== false;
     out.preload = Boolean(opts.preload);
     out.loadAdvisor = opts.loadAdvisor !== false;
@@ -185,8 +189,8 @@ export function buildAudioOptsPayload(
     out.upsampleStopbandBegin = Number.isFinite(sb) ? Math.max(1.0, Math.min(1.5, sb)) : 1.0;
     const prec = Number(opts.upsamplePrecision ?? 28);
     out.upsamplePrecision = [20, 24, 28, 32].includes(prec) ? prec : 28;
-    const ph = Number(opts.upsamplePhase ?? 25);
-    out.upsamplePhase = Number.isFinite(ph) ? Math.max(0, Math.min(50, ph)) : 25;
+    const ph = Number(opts.upsamplePhase ?? DEFAULT_AUDIO_OPTS.upsamplePhase);
+    out.upsamplePhase = Number.isFinite(ph) ? Math.max(0, Math.min(50, ph)) : DEFAULT_AUDIO_OPTS.upsamplePhase;
     const hr = Number(opts.upsampleHeadroomDb ?? -1);
     out.upsampleHeadroomDb = [0, -1, -3, -6].includes(hr) ? hr : -1;
     out.upsampleTaps = sanitizeUpsampleTaps(opts.upsampleTaps);
@@ -433,32 +437,35 @@ export function forgetAudioOptsRequests(): void {
   audioOptsAnswered = audioOptsSent;
 }
 
+/** A hangbeállítások kezdőértékei, amíg a motor a sajátját el nem küldi. */
+export const DEFAULT_AUDIO_OPTS = {
+  buffer: 0,
+  rateMode: "system",
+  fixedRate: 48000,
+  resampleQuality: -1,
+  keepAwake: false,
+  replayGain: "off",
+  rgPreamp: 0,
+  rgClip: true,
+  preload: false,
+  loadAdvisor: true,
+  upsampleRule: 0,
+  upsampleEngine: 0,
+  downsampleEngine: -1,
+  upsamplePreset: 1,
+  upsamplePassbandEnd: 0.95,
+  upsampleStopbandBegin: 1.0,
+  upsamplePrecision: 28,
+  upsamplePhase: 25,
+  upsampleHeadroomDb: -1,
+  upsampleCustom: {},
+  upsampleThreads: 0,
+  upsampleMaxRate: 0,
+  dedicatedCore: -1,
+} satisfies AudioOptsData;
+
 export const useSystemStore = create<SystemState>((set, get) => ({
-  audioOpts: {
-    buffer: 0,
-    rateMode: "system",
-    fixedRate: 48000,
-    resampleQuality: -1,
-    keepAwake: false,
-    replayGain: "off",
-    rgPreamp: 0,
-    rgClip: true,
-    preload: false,
-    loadAdvisor: true,
-    upsampleRule: 0,
-    upsampleEngine: 0,
-    downsampleEngine: -1,
-    upsamplePreset: 1,
-    upsamplePassbandEnd: 0.95,
-    upsampleStopbandBegin: 1.0,
-    upsamplePrecision: 28,
-    upsamplePhase: 25,
-    upsampleHeadroomDb: -1,
-    upsampleCustom: {},
-    upsampleThreads: 0,
-    upsampleMaxRate: 0,
-    dedicatedCore: -1,
-  },
+  audioOpts: DEFAULT_AUDIO_OPTS,
   audioCaps: {},
   netRecvState: null,
   upnpState: null,
@@ -614,7 +621,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       }));
       if (pendingAudioOptsSync) {
         pendingAudioOptsSync = false;
-        sendEngineMessage({ type: "get_state" });
+        askEngineState();
       }
       return;
     }
@@ -636,7 +643,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         set({
           pairRequest: {
             requestId: r.requestId,
-            name: r.name || "Eszköz",
+            name: r.name || "",   // név nélkül az ablak a lefordított „Távoli eszköz” feliratot mutatja
             ip: r.ip || "",
             client: r.client,
             tier: r.tier,
@@ -694,13 +701,13 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
     if (msg.type === "relay_error") {
       const reason = String((msg as { reason?: string }).reason ?? "relay");
-      get().showToast(`Távoli kapcsolat hiba: ${reason}`, "error", 6000);
+      get().showToast(relayErrorText(useAppStore.getState().lang, reason), "error", 6000);
       return;
     }
 
     if (msg.type === "remote_opened_url") {
       const m = msg as { device?: string; host?: string };
-      get().showToast(`${m.device || "Távirányító"}: ${m.host || ""}`, "info", 4500);
+      get().showToast(`${m.device || translate(useAppStore.getState().lang, "remote.btn")}: ${m.host || ""}`, "info", 4500);
       return;
     }
 
@@ -753,7 +760,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
           loading: false,
           feedback: m.ok
             ? { ok: true, text: m.id ? `AQ-${m.id}` : "OK", id: m.id }
-            : { ok: false, text: m.error || "Hiba" },
+            : { ok: false, text: m.error || "" },
         },
       }));
       // Az előnézet a kiürített mezőket mutassa, ne az elküldött szöveget
@@ -768,8 +775,8 @@ export const useSystemStore = create<SystemState>((set, get) => ({
           ...prev.errorReport,
           loading: false,
           feedback: m.ok
-            ? { ok: true, text: m.filename || "Mentve" }
-            : { ok: false, text: "Mentés sikertelen" },
+            ? { ok: true, text: m.filename || "" }
+            : { ok: false, text: "save_failed" },
         },
       }));
       return;
@@ -796,7 +803,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     if (msg.type === "update_result") {
       const m = msg as { ok?: boolean; error?: string };
       if (!m.ok) {
-        set({ updateResultError: m.error || "Frissítés sikertelen" });
+        set({ updateResultError: m.error || "other" });
       }
       return;
     }
@@ -820,7 +827,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         if (get().laPending) {
           set({ laPending: false, laError: { code: "remote", at: Date.now() } });
         }
-        get().showToast(m.message || "Távoli vezérlésben ez a művelet nem engedélyezett.", "warn", 5000);
+        get().showToast(m.message || translate(useAppStore.getState().lang, "target.remoteForbiddenToast"), "warn", 5000);
       }
     }
   },

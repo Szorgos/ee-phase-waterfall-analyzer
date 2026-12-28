@@ -16,6 +16,7 @@ import { hasLinuxWindowBridge, isWebKitGtk } from "@/utils/hostEnv";
 import { runStaggerEnter } from "@/utils/staggerEnter";
 import { InspectorDockMenu } from "./InspectorDock";
 import { InspectorResizer } from "./InspectorResizer";
+import { SkipToChain } from "./SkipToChain";
 import {
   dockToVisualSide,
   useInspectorDock,
@@ -328,14 +329,16 @@ export function InspektorShell({
           tag === "input" ||
           tag === "textarea" ||
           tag === "select" ||
-          tag === "button" ||
+          // A nem nyomható gomb (ReasonButton) fókuszban sem veszi el a szóközt: a Következő a sor végén ilyenné válik
+          (tag === "button" && target?.getAttribute("aria-disabled") !== "true") ||
           tag === "a" ||
           Boolean(target?.isContentEditable) ||
           target?.getAttribute("role") === "slider" ||
           target?.getAttribute("role") === "tab" ||
           target?.getAttribute("role") === "menuitem" ||
           target?.getAttribute("role") === "menuitemradio";
-        const hasDialog = Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+        // Az EQ-fejléc menüi csukva is a lapon maradnak (keepMounted), `data-closed` jelöléssel: azok nem nyitott ablakok
+        const hasDialog = Boolean(document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([data-closed])'));
         if (!isEditable && !hasDialog) {
           e.preventDefault();
           onSpacePlayPause();
@@ -356,6 +359,7 @@ export function InspektorShell({
     >
       {/* R23: egyetlen álló atmoszféra-réteg a kártyák alatt; alacsony grafikánál rejtett */}
       <div className="e2-atmo" aria-hidden="true" data-testid="shell-atmosphere" />
+      <SkipToChain />
       <header ref={headerRef} className="e2-topbar" data-topbar-tier={topbarTier}>
         {/* K2 (A terv): a márka szöveg, mellette a motor verziója; színes logódoboz nincs. Az „Aq” rövidítés csak a
             legkeskenyebb fokozatokban látszik, ahol a teljes név már nem fér el. */}

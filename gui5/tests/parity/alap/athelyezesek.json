@@ -1,6 +1,9 @@
 {
   "leiras": "Szándékos áthelyezések és megszüntetések az asztali újradizájnban (A irány), az új alaphoz képest. Egy vezérlő, testid, i18n-kulcs vagy motorüzenet csak akkor tűnhet el a helyéről, ha itt szerepel, okkal és a tulajdonosi döntés dátumával. A vezérlőknél a „regi” és az „uj” az összevető azonossága (pl. „button #btn-x”), az „uj”: null megszüntetést jelent.",
   "vezerlok": [
+    {"regi": "switch #toggle-mono-subsonic", "uj": "switch #dsp-switch:subsonic", "nezet": "sound", "ok": "A mélyvágás kapcsolója a Mono paneljéről a DSP-lánc saját Mélyvágás sorának BE/KI kapcsolója lett (data-dsp-switch=subsonic); a többi vezérlője a sor paneljében van, változatlan azonosítóval.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
+    {"regi": "elem #dsp-subsonic-badge", "uj": "switch #dsp-switch:subsonic", "nezet": "sound", "ok": "A Mono sorában álló halvány „Mélyvágás … Hz” felirat helyett a Mélyvágásnak saját sora van, BE/KI kapcsolóval; a frekvenciát a panelje mutatja.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
+    {"regi": "button „MonoMélyvágás 20 Hz”", "uj": "switch #dsp-switch:subsonic", "nezet": "sound", "ok": "A Mono sorában álló halvány „Mélyvágás … Hz” felirat helyett a Mélyvágásnak saját sora van, BE/KI kapcsolóval; a frekvenciát a panelje mutatja.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
     {
       "regi": "button #btn-eq-split",
       "uj": "button #btn-eq-split",
@@ -185,6 +188,8 @@
     }
   ],
   "testids": [
+    {"regi": "toggle-mono-subsonic", "uj": "panel-subsonic", "ok": "A mélyvágás kapcsolója a Mono paneljéről a DSP-lánc saját Mélyvágás sorának BE/KI kapcsolója lett (data-dsp-switch=subsonic); a többi vezérlője a sor paneljében van, változatlan azonosítóval.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
+    {"regi": "dsp-subsonic-badge", "uj": "panel-subsonic", "ok": "A Mono sorában álló halvány „Mélyvágás … Hz” felirat helyett a Mélyvágásnak saját sora van, BE/KI kapcsolóval; a frekvenciát a panelje mutatja.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
     {
       "regi": "btn-eq-preamp-focus",
       "uj": "input-preamp",
@@ -218,6 +223,7 @@
     }
   ],
   "i18n": [
+    {"regi": "mono.subBadge", "uj": "ctl.monoSubsonic", "ok": "A Mono sorában álló halvány „Mélyvágás … Hz” felirat helyett a Mélyvágásnak saját sora van, BE/KI kapcsolóval; a frekvenciát a panelje mutatja. A kulcs a fordításokból is kikerült.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
     {
       "regi": "eq.preampFocusTitle",
       "uj": null,

@@ -1,3 +1,24 @@
+import {
+  behaviourPatch,
+  DEFAULT_HARMONICS,
+  harmonicsFields,
+  harmonicsForProfile,
+  mergeHarmonics,
+  parseHarmonics,
+  type HarmonicsEased,
+  type HarmonicsModel,
+  type HarmonicsParams,
+  type HarmonicsPatch,
+} from "@/dsp/harmonics";
+import type { HarmonicsModelMessage } from "@/ws/protocol";
+import { compressorFields, DEFAULT_COMPRESSOR, parseCompressor, type CompressorParams, type CompressorPatch } from "@/dsp/compressor";
+import {
+  delayToRestore,
+  presetDelay,
+  readDelayMemory,
+  rememberDelay,
+  writeDelayMemory,
+} from "@/dsp/profileDelay";
 import { create } from "zustand";
 import {
   buildAeirFrame,
@@ -74,6 +95,7 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+import { askEngineState, forgetAsks, lastAskOrder, nextOrder, takeAnsweredAsk } from "@/ws/stateAsks";
 import { profileMismatch } from "@/store/profileMatch";
 import { ROOM_DETAILED_CAP } from "@/dsp/detailedCorrection";
 import { computePreampGuard, type LinearKernel } from "@/dsp/eqMath";
@@ -85,7 +107,15 @@ import {
   writeOutstageAutoOn,
   type OutstageAutoOn,
 } from "@/dsp/outstageNeutral";
-import { clampSubsonicHz, readSubsonicUndo, writeSubsonicUndo, type SubsonicSnapshot } from "@/dsp/subsonic";
+import {
+  clampSubsonicHz,
+  readSubsonicLastHz,
+  readSubsonicUndo,
+  subsonicOnHz,
+  writeSubsonicLastHz,
+  writeSubsonicUndo,
+  type SubsonicSnapshot,
+} from "@/dsp/subsonic";
 import {
   computeEqTargetOverlay,
   computeOverlayExtent,
@@ -100,11 +130,15 @@ import { useQuickProfiles } from "@/store/quickProfilesStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
   profileTargetFromSlots,
+  readProfileMeasurement,
   readProfileTarget,
   sameProfileTarget,
   slotsFromProfileTarget,
+  type ProfileMeasurement,
   type ProfileTarget,
 } from "@/dsp/profileTarget";
+import { recommendedTargetName, type AutoEqCurveSet } from "@/dsp/autoEqCurves";
+import { autoEqTargetKind, type IndexItemLike } from "@/dsp/rigMap";
 import {
   engineIrCurveOnGrid,
   irResponseCurve,
@@ -115,6 +149,7 @@ import {
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   registerTargetOverlayChangeHook,
+  headphoneMeasurementShown,
   useTargetOverlayStore,
 } from "@/store/targetOverlayStore";
 import {
@@ -145,7 +180,8 @@ export type RenamePresetResult =
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
-export type StageMode = "curve" | "waterfall" | "analog" | "visual";
+export type StageMode = "curve" | "waterfall" | "analog" | "visual" | "spectrogram";
+const STORAGE_SPECTROGRAM_TAB = "aqulify_spectrogram_tab";
 export type WfCameraView = "iso" | "side" | "top";
 
 export const EQ_BAND_PALETTE = [
@@ -160,7 +196,30 @@ export const EQ_BAND_PALETTE = [
   "#f87171",
 ] as const;
 
+/** Az új EQ-sáv kezdőértékei (a frekvenciáját az `emptiestFreq` adja). */
+export const DEFAULT_EQ_BAND = { type: 1, mode: 0, slope: 0, gain: 0, q: 1.0, width: 4.0 } as const;
+
+/** Az új sáv helye: a legnagyobb log10 rés mértani közepe a [20, …sávok, 20000] pontok között. */
+export function emptiestFreq(list: ReadonlyArray<Pick<EqBandPayload, "freq">>): number {
+  const fs = [20, ...list.map((b) => clamp(b.freq, 20, 20000)).sort((a, b) => a - b), 20000];
+  let bestGap = -1;
+  let bestMid = 1000;
+  for (let i = 0; i < fs.length - 1; i++) {
+    const l0 = Math.log10(fs[i]!);
+    const l1 = Math.log10(fs[i + 1]!);
+    if (l1 - l0 > bestGap) {
+      bestGap = l1 - l0;
+      bestMid = Math.round(Math.pow(10, 0.5 * (l0 + l1)));
+    }
+  }
+  return bestMid;
+}
+
 export const DEFAULT_CROSSFEED: CrossfeedParams = { fcut: 700, feed: 4.5 };
+/** Az EQ-grafikon alapnagyítása (×). */
+export const DEFAULT_EQ_ZOOM = 1;
+/** A 3D vízesés elhalványulása (%). */
+export const DEFAULT_WF_FADE = 100;
 export const DEFAULT_CONVOLVER: ConvolverParams = {
   irWidth: 100,
   autogain: true,
@@ -285,7 +344,10 @@ function writeStorage(key: string, val: string): void {
 }
 
 let eqSeqCounter = 1;
-let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+/** Húzás közben legfeljebb ilyen sűrűn megy új EQ-beállítás a motornak. */
+export const EQ_SEND_INTERVAL_MS = 40;
+/** Fut, amíg a sávok utolsó állapota még nem ment ki; a lejárta a pillanatnyi (legfrissebb) állapotot küldi. */
+let eqSendTimer: ReturnType<typeof setTimeout> | null = null;
 /** A Kimenetek kapcsoló kért állása, amíg a több kimenet állapota (multiout) még nem érkezett meg (F6). */
 let pendingMultioutEnable: boolean | null = null;
 let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -297,8 +359,14 @@ let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingChain: { profile: string; patch: ProfileChainPatch } | null = null;
 let chainAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let chainAutosaveMuted = 0;
-/** Belső jelző: a szobamérés mélyvágás-művelete hívja a setMono-t, nem a Mono panel kézi állítása. */
+/** Belső jelző: a szobamérés mélyvágás-művelete hívja a setMono-t, nem a Mélyvágás sorának kézi állítása. */
 let subsonicInternal = false;
+/** Bekapcsolt vágásnál megjegyzi a frekvenciát; kikapcsolva (0) a korábbi marad. */
+function rememberSubsonic(hz: number, last: number): number {
+  if (!(hz > 0) || hz === last) return last;
+  writeSubsonicLastHz(hz);
+  return hz;
+}
 /** Az utolsó motor `eq_response` válasz a J1 automatikus igazításhoz (a meglévő subscribeEqResponse úton érkezik). */
 let latestEqResponse: EqResponseMessage | null = null;
 let lastEqRespFitKey = "";
@@ -515,6 +583,12 @@ export interface DspState {
   limiterGr: number;
   loudness: LoudnessParams;
   bass: BassParams;
+  harmonics: HarmonicsParams;
+  /** A motor által küldött jelleggörbe; `null`: még nem jött. */
+  harmonicsModel: HarmonicsModel | null;
+  /** A modul késése (ms), ha hat. */
+  harmonicsLatencyMs: number | null;
+  compressor: CompressorParams;
   stereo: StereoParams;
   monoBass: MonoParams;
   /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
@@ -541,6 +615,8 @@ export interface DspState {
    * azonnal frissülő értéke). A „Beállítva” felirat ebből dől el. null: még nem jött állapot.
    */
   subsonicEngineHz: number | null;
+  /** A legutóbbi bekapcsolt mélyvágás (Hz): kikapcsolva is megmarad, és a bekapcsoláskor ez megy a motornak. */
+  subsonicLastHz: number;
   autogain: AutogainParams;
   outstage: OutstageParams;
   /**
@@ -573,6 +649,8 @@ export interface DspState {
   /** A kijelölt modul beállításai le vannak-e nyitva a DSP-lánc sorában (harmonika; nem mentett) */
   moduleParamsOpen: boolean;
   stageMode: StageMode;
+  /** Látszik-e a Spektrogram füle (alapból rejtett; a „…” menüben kapcsolható). */
+  spectrogramTab: boolean;
   // EQ grafikon nézet
   showEqCurve: boolean;
   showDelay: boolean;
@@ -622,6 +700,8 @@ export interface DspState {
   /** A DSP-lánc modulnevének gombja: más modulnál kijelöl és lenyit, a kijelöltnél nyit/csuk */
   toggleModuleParams: (mod: ChainModuleId) => void;
   setStageMode: (mode: StageMode) => void;
+  /** Bekapcsoláskor a nézet meg is nyílik; kikapcsoláskor, ha épp az látszik, a görbe jön vissza. */
+  setSpectrogramTab: (on: boolean) => void;
   setSelectedBandIndex: (idx: number) => void;
   setEqActiveChannel: (ch: "L" | "R") => void;
   setEqGraphOption: (
@@ -714,6 +794,16 @@ export interface DspState {
   setLimiter: (patch: Partial<LimiterParams>) => void;
   setLoudness: (patch: Partial<LoudnessParams>) => void;
   setBass: (patch: Partial<BassParams>) => void;
+  /** Felharmonikusok: részleges beállítás (`set_harmonics`), és az A/B. */
+  setHarmonics: (patch: HarmonicsPatch) => void;
+  /** Az Egyenletesre váltás miatti átállás, amíg visszavonható (csak a felületé, nem mentődik). */
+  harmonicsEased: HarmonicsEased | null;
+  /** A viselkedés kézi váltása (behaviourPatch); a visszavonás az erősödőre váltással azonos. */
+  setHarmonicsBehaviour: (dynamics: 0 | 1) => void;
+  setHarmonicsCompare: (compare: boolean) => void;
+  /** Kompresszor: részleges beállítás (`set_compressor`), és az A/B. */
+  setCompressor: (patch: CompressorPatch) => void;
+  setCompressorCompare: (compare: boolean) => void;
   setStereo: (patch: Partial<StereoParams>) => void;
   setMono: (patch: Partial<MonoParams>) => void;
   /** S10-M3: piszkozat gépelés közben (csak előnézet; a motorba nem megy). */
@@ -724,6 +814,8 @@ export interface DspState {
    * S2c: a mérés javasolta mélyvágás beállítása egy kattintással. A mostani mélyvágás (Hz és mód) pillanatképe a
    * visszavonáshoz kerül (ha már van korábbi, az marad: a visszavonás az első alkalmazás előtti állapotra visz).
    */
+  /** A Mélyvágás frekvenciája. Kikapcsolva csak megjegyzi (a motornál a 0 fölötti érték bekapcsolna). */
+  setSubsonicHz: (hz: number) => void;
   applySubsonicRecommendation: (hz: number, opts?: { withRoom?: boolean }) => void;
   /** S2c: pontosan a pillanatkép visszaállítása (mélyvágás Hz és mód); a többi mono-mező a mostani marad. */
   undoSubsonicRecommendation: () => void;
@@ -858,7 +950,31 @@ function preampGuardPatch(
 /** Ha a védelem a preampot 0 dB alá vitte, a limiter is bekapcsol a mintaközi csúcsok ellen (4.x: `drawEq`). */
 function armLimiterAfterGuard(get: () => DspState, prevPreamp: number): void {
   const s = get();
-  if (s.preamp < 0 && prevPreamp >= 0 && !s.modules.limiter) s.setModuleEnabled("limiter", true);
+  if (s.preamp < 0 && prevPreamp >= 0 && !s.modules.limiter) {
+    s.setModuleEnabled("limiter", true);
+    guardLog.limiterAt = ++guardLog.seq;
+  }
+}
+
+/** Mikor és mit írt utoljára a védelem sávállításkor; 0: azóta a felhasználó maga állította. */
+const guardLog = { seq: 0, preampAt: 0, preamp: 0, limiterAt: 0 };
+
+/**
+ * Az EQ-sávok csúszkáihoz (`sliderReset`): a dupla kattintás első kattintása egy pillanatra nagy kiemelést állíthat, és a
+ * védelem ettől lejjebb viszi a preampot, és bekapcsolja a Limitert. A visszaállítás a lenyomás előtti preampból indul, így
+ * a visszaállított sávokra a szokásos számítás dönt; a Limiter csak akkor marad bekapcsolva, ha a védelem most is kéri.
+ * Amit közben nem a védelem írt, az marad.
+ */
+export function traceEqGuard(): (reset: () => void) => void {
+  const { preamp, preampOrigin, modules } = useDspStore.getState();
+  const from = guardLog.seq;
+  return (reset) => {
+    const { getState: get, setState: set } = useDspStore;
+    if (guardLog.preampAt > from && Math.abs(get().preamp - guardLog.preamp) < 0.006) set({ preamp, preampOrigin });
+    reset();
+    const needed = preamp >= 0 && get().preamp < 0;
+    if (guardLog.limiterAt > from && !modules.limiter && get().modules.limiter && !needed) get().setModuleEnabled("limiter", false);
+  };
 }
 
 /** A mély sávok kezelése a profilba; régebbi motornál nincs mező. */
@@ -910,6 +1026,67 @@ function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
   // S10-M3 (M2b): a fázissimítás a profil része; a `blocked` nem kerül bele. Régi motornál nincs mező.
   if (s.caps.includes(PHASE_SMOOTH_CAP)) snap.phase_smooth = phaseSmoothForProfile(s.phaseSmooth);
   return snap;
+}
+
+/**
+ * Friss kattintás után a felület a kapcsoló saját állását tartja, ha a motortól eltérő állapot jön. A motor minden késésváltozás
+ * után visszaküldi a teljes állapotát, és az a még úton lévő, újabb kattintásról nem tud: a kapcsoló visszaugrana, és a
+ * következő kattintás a régi állást fordítaná meg. Eltérésnél a felület rögtön megkérdezi a motort: a válasz már a kattintás
+ * utáni állapot, így egy másik eszközről jött valódi változás is egy kérdés-válasz alatt megjelenik.
+ */
+const SWITCH_HOLD_MS = 1200;
+const heldSwitches = new Map<string, { value: boolean; at: number; order: number }>();
+
+function holdSwitch(key: string, value: boolean): void {
+  heldSwitches.set(key, { value, at: Date.now(), order: nextOrder() });
+}
+
+function releaseSwitches(): void {
+  heldSwitches.clear();
+}
+
+/** Egy beérkezett állapot előtt: melyik kapcsolónál dönt már a motor. */
+function settleSwitches(reason: string | undefined, withPresets: boolean): void {
+  const answered = reason === "full" ? takeAnsweredAsk() : null;
+  // Csak a profilok nélküli `sync` lehet egy kattintás késett válasza; a többi (profilváltás, másik zóna) a motor szava
+  if (reason === "sync" && !withPresets) return;
+  if (answered === null) return releaseSwitches();
+  // A kérdésre jött válasz: a kérdés után megnyomott kapcsolót még nem ismerheti
+  for (const [key, h] of heldSwitches) if (h.order < answered) heldSwitches.delete(key);
+}
+
+/** A kapcsoló állása egy beérkezett állapotból: friss kattintás után a kattintásé. */
+function settledSwitch(key: string, incoming: boolean): boolean {
+  const h = heldSwitches.get(key);
+  if (!h || Date.now() - h.at >= SWITCH_HOLD_MS) return incoming;
+  if (incoming !== h.value && lastAskOrder() < h.order) askEngineState();
+  return h.value;
+}
+
+/**
+ * Kimenetek: a motor minden `set_multiout` / `get_multiout` után mindenkinek visszaküldi az állapotot. Amíg a saját kérések közül
+ * van megválaszolatlan, a jött állapot a legutóbbi kattintás előtti lehet: a kapcsoló a kattintásé, a többi mező a motoré.
+ */
+const multioutAsks = { open: 0, at: 0 };
+function multioutSent(): void {
+  const now = Date.now();
+  multioutAsks.open = (now - multioutAsks.at < SWITCH_HOLD_MS ? multioutAsks.open : 0) + 1;
+  multioutAsks.at = now;
+}
+function multioutIsLate(): boolean {
+  multioutAsks.open = Date.now() - multioutAsks.at < SWITCH_HOLD_MS ? Math.max(0, multioutAsks.open - 1) : 0;
+  return multioutAsks.open > 0;
+}
+
+/**
+ * Profilválasztás után minden modul „Feldolgozott”: aki profilt választ, azt akarja hallani; bent maradó „Eredeti” állásnál a
+ * profil nem hatna. A motor a maga betöltésénél (`load_profile`, automatikus váltás) ugyanezt teszi: param_block.hpp, clearCompare.
+ */
+function hearProcessed(s: DspState): void {
+  for (const mod of Object.keys(DEFAULT_AB) as Array<keyof AbState>) if (s.ab[mod]) s.setModuleCompare(mod, false);
+  if (s.magic.compare) s.setMagic({ compare: false });
+  if (s.harmonics.compare) s.setHarmonicsCompare(false);
+  if (s.compressor.compare) s.setCompressorCompare(false);
 }
 
 function persistPresetsToEngine(doc: PresetsDoc): void {
@@ -987,7 +1164,7 @@ function afterFreshState(run: () => void, fail: () => void): void {
     }, ENGINE_REPLY_MAX_MS),
   };
   stateWaiters.push(waiter);
-  if (sendEngineMessage({ type: "get_state" }) === false) {
+  if (!askEngineState()) {
     clearTimeout(waiter.timer);
     stateWaiters = stateWaiters.filter((w) => w !== waiter);
     fail();
@@ -1174,7 +1351,7 @@ function saveIrProfileAs(name: string, meta: IrMetadata, done?: (ok: boolean) =>
   const nowIso = new Date().toISOString();
   const entry: PendingIrProfile["entry"] = {
     ...buildEqSnapshot(s),
-    ...targetFieldForNewProfile(),
+    ...curveFieldsForNewProfile(),
     ...(chain ? { chain } : {}),
     kind: "ir",
     bands: [],
@@ -1218,7 +1395,7 @@ function savePresetNow(get: () => DspState, set: (p: Partial<DspState>) => void,
   const nowIso = new Date().toISOString();
   const entry: PresetEntry = {
     ...buildEqSnapshot(s),
-    ...targetFieldForNewProfile(),
+    ...curveFieldsForNewProfile(),
     ...(chain ? { chain } : {}),
     kind: "manual",
     created: nowIso,
@@ -1266,6 +1443,7 @@ function docWithEqEdit(s: DspState): PresetsDoc | null {
       ...snap,
       // A másolat ugyanahhoz az eszközhöz készül: a cél vele megy (a telefonos app ugyanígy másolja)
       ...(cur.target !== undefined ? { target: cur.target } : {}),
+      ...(cur.measurement !== undefined ? { measurement: cur.measurement } : {}),
       // A9: a hanglánc is a másolaté (különben a következő betöltésnél eltűnne)
       ...(cur.chain !== undefined ? { chain: cur.chain } : {}),
       kind: "manual",
@@ -1342,9 +1520,9 @@ function docWithDelayEdit(s: DspState): PresetsDoc | null {
  */
 export function flushPendingDspSends(): void {
   const { getState: get, setState: set } = useDspStore;
-  if (eqDebounceTimer) {
-    clearTimeout(eqDebounceTimer);
-    eqDebounceTimer = null;
+  if (eqSendTimer) {
+    clearTimeout(eqSendTimer);
+    eqSendTimer = null;
     set({ lastEqSeq: sendEqNow(get()) });
   }
   flushPendingPresetEdits();
@@ -1358,6 +1536,8 @@ const DEFAULT_MODULES: Record<DspModuleId, boolean> = {
   crossfeed: false,
   stereo: false,
   bass: false,
+  harmonics: false,
+  compressor: false,
   mono: false,
   autogain: false,
   limiter: false,
@@ -1414,6 +1594,11 @@ export const useDspStore = create<DspState>((set, get) => ({
   limiterGr: 0,
   loudness: { ...DEFAULT_LOUDNESS },
   bass: { ...DEFAULT_BASS },
+  harmonics: DEFAULT_HARMONICS,
+  harmonicsModel: null,
+  harmonicsLatencyMs: null,
+  harmonicsEased: null,
+  compressor: DEFAULT_COMPRESSOR,
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
   phaseSmooth: PHASE_SMOOTH_OFF,
@@ -1422,6 +1607,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   monoPresetPrev: null,
   subsonicUndo: readSubsonicUndo(),
   subsonicEngineHz: null,
+  subsonicLastHz: readSubsonicLastHz(),
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   engineOutstage: null,
@@ -1442,6 +1628,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   selectedModule: "eq",
   moduleParamsOpen: false,
   stageMode: "curve",
+  spectrogramTab: readBoolStorage(STORAGE_SPECTROGRAM_TAB, false),
   showEqCurve: true,
   showDelay: false,
   showPhase: false,
@@ -1450,7 +1637,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   eqAutoFit: true,
   eqFitAttn: false,
   eqDraggingBand: false,
-  eqZoomX: 1,
+  eqZoomX: DEFAULT_EQ_ZOOM,
   eqPanCenterU: 0.5,
   eqFreqRange: loadFreqRange(),
   showBandLabelsEq: readBoolStorage(STORAGE_BAND_LABELS_EQ, true),
@@ -1471,28 +1658,35 @@ export const useDspStore = create<DspState>((set, get) => ({
   wfTimeSteps: 120,
   wfCamera: "iso",
   wfKeystone: readNumStorage("aqulify_wf_keystone", 0, -6, 12),
-  wfFade: readNumStorage("aqulify_wf_fade", 100, 0, 100),
+  wfFade: readNumStorage("aqulify_wf_fade", DEFAULT_WF_FADE, 0, 100),
   analogMachine: loadAnalogMachine(),
   analogStyles: loadAnalogStyles(),
   vuRef: loadVuRef(),
   visual: loadVisualSettings(),
 
   ingestServerMessage: (msg) => {
+    if (msg.type === "harmonics_model") {
+      const m = msg as HarmonicsModelMessage;
+      if (Array.isArray(m.x) && Array.isArray(m.y) && m.x.length === m.y.length && m.x.length > 1)
+        set({ harmonicsModel: { drive: m.drive, topology: m.topology, x: m.x, y: m.y, shifts: m.shifts, curves: m.curves, load: m.load ?? null } });
+      return;
+    }
     if (msg.type === "state") {
       const m = msg as EngineStateMessage;
       const prev = get();
 
+      settleSwitches(m.reason, m.presets !== undefined);
       const nextModules: Record<DspModuleId, boolean> = { ...prev.modules };
       if (m.modules && typeof m.modules === "object") {
         for (const k of Object.keys(DEFAULT_MODULES) as DspModuleId[]) {
-          if (k in m.modules) nextModules[k] = toBool(m.modules[k], nextModules[k]);
+          if (k in m.modules) nextModules[k] = settledSwitch(k, toBool(m.modules[k], nextModules[k]));
         }
       }
 
       const nextAb: AbState = { ...prev.ab };
       if (m.ab && typeof m.ab === "object") {
         for (const k of Object.keys(DEFAULT_AB) as Array<keyof AbState>) {
-          if (k in m.ab) nextAb[k] = toBool(m.ab[k], nextAb[k]);
+          if (k in m.ab) nextAb[k] = settledSwitch(`ab.${k}`, toBool(m.ab[k], nextAb[k]));
         }
       }
 
@@ -1522,6 +1716,12 @@ export const useDspStore = create<DspState>((set, get) => ({
       }
       if (m.presets !== undefined) {
         persistLocalPresetsDoc(nextPresets);
+      }
+
+      // A motor töltött be profilt (láncos, automatikus vagy másik kliens): a késleltetés előtti állapotot itt jegyezzük meg
+      if (m.presets !== undefined && prev.hasEngineState && nextPresets.active !== prev.presetsDoc.active) {
+        const d = presetDelay(nextPresets.presets[nextPresets.active ?? ""]);
+        writeDelayMemory(d ? rememberDelay(readDelayMemory(), { on: prev.modules.outstage, outstage: prev.outstage }, d) : null);
       }
 
       const nextPreamp = typeof m.preamp === "number" ? m.preamp : prev.preamp;
@@ -1673,7 +1873,9 @@ export const useDspStore = create<DspState>((set, get) => ({
           : prev.stereo,
         monoBass: m.monoBass
           ? {
-              subsonicHz: toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz),
+              subsonicHz: ((hz) => (settledSwitch("subsonic", hz > 0) === hz > 0 ? hz : prev.monoBass.subsonicHz))(
+                toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz)
+              ),
               amount: toNum(m.monoBass.amount, prev.monoBass.amount),
               freqHz: toNum(m.monoBass.freqHz, prev.monoBass.freqHz),
               mode: typeof m.monoBass.mode === "number" ? m.monoBass.mode : undefined,
@@ -1683,6 +1885,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
         subsonicEngineHz:
           m.monoBass && typeof m.monoBass.subsonicHz === "number" ? m.monoBass.subsonicHz : prev.subsonicEngineHz,
+        subsonicLastHz: rememberSubsonic(toNum(m.monoBass?.subsonicHz, 0), prev.subsonicLastHz),
         // Ha a motor korábban már visszaigazolta a szobaméréssel beállított értéket, és azóta máshonnan (pl. távirányító)
         // más értékre állt át, a visszavonási pillanatkép érvénytelenné válik: a kézi beállítás az erősebb.
         subsonicUndo: (() => {
@@ -1700,7 +1903,9 @@ export const useDspStore = create<DspState>((set, get) => ({
           return prev.subsonicUndo;
         })(),
         // S10-M3: csak a fő lánc state-jében jön; a zóna-state-ben hiányzik, ilyenkor marad az előző
-        phaseSmooth: parsePhaseSmoothState(m.phase_smooth) ?? prev.phaseSmooth,
+        phaseSmooth: ((ps) => (ps && settledSwitch("phaseSmooth", ps.enabled) === ps.enabled ? ps : prev.phaseSmooth))(
+          parsePhaseSmoothState(m.phase_smooth)
+        ),
         autogain: m.autogain
           ? {
               target: toNum(m.autogain.target, prev.autogain.target),
@@ -1729,6 +1934,8 @@ export const useDspStore = create<DspState>((set, get) => ({
               compare: toBool(m.magic.compare, prev.magic.compare),
             }
           : prev.magic,
+        harmonics: parseHarmonics(m.harmonics, prev.harmonics),
+        compressor: parseCompressor(m.compressor, prev.compressor),
         presetsDoc: nextPresets,
       });
 
@@ -1769,6 +1976,8 @@ export const useDspStore = create<DspState>((set, get) => ({
       const patch: Partial<DspState> = {};
       if (typeof m.gr === "number") patch.limiterGr = m.gr;
       if (m.magic && typeof m.magic === "object") patch.magicDiag = m.magic;
+      const harmLatency = typeof m.harmonics?.latencyMs === "number" ? m.harmonics.latencyMs : null;
+      if (harmLatency !== get().harmonicsLatencyMs) patch.harmonicsLatencyMs = harmLatency;
       if (Array.isArray(m.outputSinks)) patch.outputSinks = m.outputSinks;
       if (typeof m.currentSink === "string") patch.currentSink = m.currentSink;
       if (Object.keys(patch).length > 0) set(patch);
@@ -1776,9 +1985,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     if (msg.type === "multiout") {
-      const status = (msg as { status?: MultiOutStatus }).status;
-      if (status && typeof status === "object") {
+      const got = (msg as { status?: MultiOutStatus }).status;
+      if (got && typeof got === "object") {
         const prev = get();
+        const status = multioutIsLate() && prev.multiout ? { ...got, enabled: prev.multiout.enabled } : got;
         const resetZone =
           !status.enabled || status.mode !== "zones" || (status.outputs?.length ?? 0) <= 1;
         set({
@@ -1797,7 +2007,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     if (msg.type === "way_eq_error") {
-      const errMsg = (msg as { message?: string; error?: string }).message || (msg as { error?: string }).error || "Hiba";
+      const errMsg = (msg as { message?: string; error?: string }).message || (msg as { error?: string }).error || "invalid_params";
       set({ wayEqError: errMsg });
       return;
     }
@@ -1829,13 +2039,16 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (msg.type === "ir_missing") {
       const id = String((msg as { id?: string }).id ?? "");
       set((s) => ({
-        irMissingId: id,
+        irMissingId: (heldSwitches.delete("convolver"), id),
         modules: { ...s.modules, convolver: false },
       }));
     }
   },
 
   resetEngineState: () => {
+    releaseSwitches();
+    forgetAsks();
+    multioutAsks.open = 0;
     latestEqResponse = null;
     lastEqRespFitKey = "";
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
@@ -1849,6 +2062,10 @@ export const useDspStore = create<DspState>((set, get) => ({
         : { selectedModule: mod, moduleParamsOpen: true }
     ),
   setStageMode: (mode) => set({ stageMode: mode }),
+  setSpectrogramTab: (on) => {
+    writeStorage(STORAGE_SPECTROGRAM_TAB, on ? "1" : "0");
+    set((s) => ({ spectrogramTab: on, stageMode: on ? "spectrogram" : s.stageMode === "spectrogram" ? "curve" : s.stageMode }));
+  },
   setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
   setEqActiveChannel: (ch) => {
     const before = get().eqActiveChannel;
@@ -1994,6 +2211,9 @@ export const useDspStore = create<DspState>((set, get) => ({
     const activeR = split && s.eqActiveChannel === "R";
     const sr = engineSampleRate();
     const activeBands = activeR ? s.bandsR : s.bands;
+    const ovState = useTargetOverlayStore.getState();
+    const hpShown = headphoneMeasurementShown(ovState, useTargetLibrary.getState().items);
+    const eqHidden = hpShown && !ovState.showEqWithMeasurement;
     let { lo, hi } = eqCurveExtent({
       activeBands,
       otherBands: split ? (activeR ? s.bands : s.bandsR) : null,
@@ -2001,15 +2221,14 @@ export const useDspStore = create<DspState>((set, get) => ({
       axis,
       uMin,
       uMax,
-      showCurve: s.showEqCurve,
+      showCurve: hpShown || s.showEqCurve,
       sr,
       eqResponse: latestEqResponse,
       activeChannel: activeR ? "R" : "L",
       runMode: liveEqMode(s),
     });
     // J4 + J1: a látható célsáv (és várható görbe) terjedelmét is bevonjuk az `eqView.ts` módosítása nélkül
-    const ovState = useTargetOverlayStore.getState();
-    if (ovState.slots.some(Boolean)) {
+    if (hpShown || ovState.slots.some(Boolean)) {
       const overlay = computeEqTargetOverlay({
         slots: ovState.slots,
         activeSlot: ovState.activeSlot,
@@ -2026,9 +2245,13 @@ export const useDspStore = create<DspState>((set, get) => ({
         eqEnabled: s.modules.eq,
         sampleRate: sr,
         filterResponse: liveFilterResponse(s.modules.convolver, s.ir, s.irCurve, split ? (activeR ? "R" : "L") : "both"),
+        soloMeasurement: true,
       });
-      const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2);
-      if (ovExt) {
+      const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2, ovState.visibility);
+      if (ovExt && eqHidden) {
+        // Az EQ görbéje nincs a képen: a skála csak a látható görbékhez igazodik
+        ({ lo, hi } = ovExt);
+      } else if (ovExt) {
         if (ovExt.lo < lo) lo = ovExt.lo;
         if (ovExt.hi > hi) hi = ovExt.hi;
       }
@@ -2087,6 +2310,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setModuleEnabled: (mod, enabled) => {
+    if (mod === "limiter") guardLog.limiterAt = 0; // a védelem utána jegyzi be magát
     if (mod === "mono") set({ monoRuntime: null }); // a régi késleltetés már nem érvényes
     if (mod === "outstage" && get().outstageAutoOn !== null) {
       set({ outstageAutoOn: null }); // innentől a felhasználó kapcsolója dönt
@@ -2098,6 +2322,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         // Még nincs több kimenet állapot: lekérjük, és a kért állást a válasz (multiout) érkezésekor küldjük el,
         // így az első kattintás sem vész el (F6).
         pendingMultioutEnable = enabled;
+        multioutSent();
         sendEngineMessage({ type: "get_multiout" });
         return;
       }
@@ -2106,12 +2331,35 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
 
+    if (mod === "subsonic") {
+      holdSwitch("subsonic", enabled);
+      const { monoBass, subsonicLastHz, caps } = get();
+      if (!enabled) get().setMono({ subsonicHz: 0 });
+      else {
+        if (monoBass.subsonicHz <= 0) get().setMono({ subsonicHz: subsonicOnHz(subsonicLastHz, caps) });
+        // A módválasztó előtti motor csak bekapcsolt Mono mellett vág
+        if (monoBass.subMode === undefined && !get().modules.mono) get().setModuleEnabled("mono", true);
+      }
+      // A motor a set_mono után nem küld állapotot; a késleltetés és a szobamérés „szól” felirata a válaszából jön
+      askEngineState();
+      return;
+    }
+
     const magicCompareWas = mod === "magic" && !enabled && get().magic.compare;
+    holdSwitch(mod, enabled);
+    if (!enabled) holdSwitch(`ab.${mod === "convolver" ? "conv" : mod}`, false);
+    if (enabled && (mod === "eq" || mod === "convolver")) {
+      holdSwitch(mod === "eq" ? "convolver" : "eq", false);
+      holdSwitch(mod === "eq" ? "ab.conv" : "ab.eq", false);
+    }
 
     set((s) => {
       const nextModules = { ...s.modules, [mod]: enabled };
       const nextAb = { ...s.ab };
       let nextMagic = s.magic;
+      let nextHarmonics = s.harmonics;
+      let nextCompressor = s.compressor;
+      let nextBass = s.bass;
       // EQ <-> Convolver kölcsönös kizárás
       if (mod === "eq" && enabled) {
         nextModules.convolver = false;
@@ -2123,13 +2371,18 @@ export const useDspStore = create<DspState>((set, get) => ({
       if (!enabled) {
         if (mod === "eq") nextAb.eq = false;
         if (mod === "convolver") nextAb.conv = false;
-        if (mod === "bass") nextAb.bass = false;
+        if (mod === "bass") {
+          nextAb.bass = false;
+          nextBass = { ...s.bass, listen: false };
+        }
         if (mod === "mono") nextAb.mono = false;
         if (mod === "loudness") nextAb.loudness = false;
         if (mod === "stereo") nextAb.stereo = false;
         if (mod === "magic") nextMagic = { ...s.magic, compare: false };
+        if (mod === "harmonics") nextHarmonics = { ...s.harmonics, compare: false, solo: 0 };
+        if (mod === "compressor") nextCompressor = { ...s.compressor, compare: false };
       }
-      return { modules: nextModules, ab: nextAb, magic: nextMagic };
+      return { modules: nextModules, ab: nextAb, magic: nextMagic, harmonics: nextHarmonics, compressor: nextCompressor, bass: nextBass };
     });
 
     sendEngineMessage({
@@ -2145,6 +2398,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setModuleCompare: (mod, compare) => {
+    holdSwitch(`ab.${mod}`, compare);
     set((s) => ({ ab: { ...s.ab, [mod]: compare } }));
     const typeMap: Record<keyof AbState, `set_${string}_compare`> = {
       eq: "set_eq_compare",
@@ -2162,6 +2416,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     // A fő kimenet még el nem mentett sáv- és késleltetésmódosítása a váltás előtt mentődik
     if (z > 0) flushPendingPresetEdits();
+    releaseSwitches();
     set((s) => ({ editZone: z, eqUndoEpoch: s.eqUndoEpoch + 1 }));
     sendEngineMessage({ type: "set_edit_zone", zone: z });
   },
@@ -2232,6 +2487,7 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   setPreamp: (val, origin = "manual") => {
     if (!Number.isFinite(val)) return; // gépelés közben (pl. csak „-”)
+    guardLog.preampAt = 0;
     const prevPreamp = get().preamp;
     const clamped = Number(clamp(val, -36, 12).toFixed(2));
     set({
@@ -2267,13 +2523,17 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   updateActiveBands: (updater, immediate = false) => {
-    const prevPreamp = get().preamp;
+    const { preamp: prevPreamp, preampOrigin: prevOrigin } = get();
     set((s) => {
       const patch =
         s.eqSplit && s.eqActiveChannel === "R" ? { bandsR: updater(s.bandsR) } : { bands: updater(s.bands) };
       // A preamp a sávokkal együtt (ugyanabban a set_eq üzenetben) megy a motornak
       return { ...patch, ...preampGuardPatch({ ...s, ...patch }) };
     });
+    if (get().preamp !== prevPreamp || get().preampOrigin !== prevOrigin) {
+      guardLog.preampAt = ++guardLog.seq;
+      guardLog.preamp = get().preamp;
+    }
     armLimiterAfterGuard(get, prevPreamp);
 
     const flush = () => {
@@ -2281,49 +2541,30 @@ export const useDspStore = create<DspState>((set, get) => ({
       set({ lastEqSeq: seq });
     };
     if (immediate) {
-      if (eqDebounceTimer) clearTimeout(eqDebounceTimer);
-      eqDebounceTimer = null;
+      if (eqSendTimer) clearTimeout(eqSendTimer);
+      eqSendTimer = null;
       flush();
-    } else {
-      if (eqDebounceTimer) clearTimeout(eqDebounceTimer);
-      eqDebounceTimer = setTimeout(() => {
-        eqDebounceTimer = null;
+    } else if (!eqSendTimer) {
+      // A már futó időzítő nem indul újra: különben a 40 ms-nál sűrűbb mozdulatok a húzás végéig visszatartanák a küldést
+      eqSendTimer = setTimeout(() => {
+        eqSendTimer = null;
         flush();
-      }, 40);
+      }, EQ_SEND_INTERVAL_MS);
     }
     schedulePresetAutosave(get, set);
   },
 
-  addEqBand: (freq, gain = 0) => {
+  addEqBand: (freq, gain = DEFAULT_EQ_BAND.gain) => {
     const s = get();
     const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
     if (list.length >= 32) return;
 
-    let f = freq;
-    if (f === undefined) {
-      // Legnagyobb log10 rés mértani közepe [20, ...fs, 20000] között
-      const fs = [20, ...list.map((b) => clamp(b.freq, 20, 20000)).sort((a, b) => a - b), 20000];
-      let bestGap = -1;
-      let bestMid = 1000;
-      for (let i = 0; i < fs.length - 1; i++) {
-        const l0 = Math.log10(fs[i]!);
-        const l1 = Math.log10(fs[i + 1]!);
-        if (l1 - l0 > bestGap) {
-          bestGap = l1 - l0;
-          bestMid = Math.round(Math.pow(10, 0.5 * (l0 + l1)));
-        }
-      }
-      f = bestMid;
-    }
+    const f = freq ?? emptiestFreq(list);
 
     const newBand: EqBandPayload = {
-      type: 1,
-      mode: 0,
-      slope: 0,
+      ...DEFAULT_EQ_BAND,
       freq: clamp(Math.round(f), 10, 24000),
       gain: Number(clamp(gain, -24, 24).toFixed(1)),
-      q: 1.0,
-      width: 4.0,
     };
 
     const nextIdx = list.length;
@@ -2387,9 +2628,9 @@ export const useDspStore = create<DspState>((set, get) => ({
       ...curList.slice(insertIdx),
     ];
 
-    if (eqDebounceTimer) {
-      clearTimeout(eqDebounceTimer);
-      eqDebounceTimer = null;
+    if (eqSendTimer) {
+      clearTimeout(eqSendTimer);
+      eqSendTimer = null;
     }
 
     const sameChannelVisible = !s.eqSplit || s.eqActiveChannel === undo.channel;
@@ -2613,6 +2854,37 @@ export const useDspStore = create<DspState>((set, get) => ({
     noteChainEdit(get, set, { bass: chainSection("bass", patch) });
   },
 
+  setHarmonics: (patch) => {
+    const next = mergeHarmonics(get().harmonics, patch);
+    set({ harmonics: next });
+    sendEngineMessage({ type: "set_harmonics", ...harmonicsFields(patch) });
+    noteChainEdit(get, set, { harmonics: harmonicsForProfile(next) });
+  },
+
+  setHarmonicsBehaviour: (dynamics) => {
+    const s = get();
+    const { patch, eased } = behaviourPatch(s.harmonics, dynamics, s.harmonicsEased, s.presetsDoc.active);
+    set({ harmonicsEased: eased });
+    s.setHarmonics(patch);
+  },
+
+  setCompressor: (patch) => {
+    const next = { ...get().compressor, ...patch };
+    set({ compressor: next });
+    sendEngineMessage({ type: "set_compressor", ...compressorFields(patch) });
+    noteChainEdit(get, set, { compressor: compressorFields(next) });
+  },
+
+  setCompressorCompare: (compare) => {
+    set((s) => ({ compressor: { ...s.compressor, compare } }));
+    sendEngineMessage({ type: "set_compressor_compare", compare: compare ? 1 : 0 });
+  },
+
+  setHarmonicsCompare: (compare) => {
+    set((s) => ({ harmonics: { ...s.harmonics, compare } }));
+    sendEngineMessage({ type: "set_harmonics_compare", compare: compare ? 1 : 0 });
+  },
+
   setStereo: (patch) => {
     const next = { ...get().stereo, ...patch };
     set({ stereo: next });
@@ -2674,12 +2946,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     const next = { ...prev, ...patch };
     // Mélyvágás- vagy módváltás után a korábban jelentett futásidejű állapot elavult
     const stale = next.subsonicHz !== prev.subsonicHz || next.mode !== prev.mode || next.subMode !== prev.subMode;
-    // Ha a felhasználó máshol (pl. Mono és mélyvágás modulban) átállítja a mélyvágást, a szobamérés visszavonása már
+    // Ha a felhasználó máshol (pl. a Mélyvágás sorában) átállítja a mélyvágást, a szobamérés visszavonása már
     // ne nyúljon hozzá: a friss kézi beállítás az erősebb.
     const manualSubChange = !subsonicInternal && (patch.subsonicHz !== undefined || patch.subMode !== undefined);
     if (manualSubChange && get().subsonicUndo !== null) writeSubsonicUndo(null);
     set({
       monoBass: next,
+      subsonicLastHz: rememberSubsonic(next.subsonicHz, get().subsonicLastHz),
       ...(stale ? { monoRuntime: null } : {}),
       ...(manualSubChange && get().subsonicUndo !== null ? { subsonicUndo: null } : {}),
     });
@@ -2692,6 +2965,11 @@ export const useDspStore = create<DspState>((set, get) => ({
       ...(next.subMode === undefined ? {} : { subMode: next.subMode }),
     });
     noteChainEdit(get, set, { monoBass: chainSection("monoBass", patch) });
+  },
+
+  setSubsonicHz: (hz) => {
+    if (get().monoBass.subsonicHz > 0) get().setMono({ subsonicHz: hz });
+    else set({ subsonicLastHz: rememberSubsonic(clampSubsonicHz(hz), get().subsonicLastHz) });
   },
 
   applySubsonicRecommendation: (hz, opts) => {
@@ -2719,7 +2997,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       subsonicInternal = false;
     }
     // A motor a set_mono után nem küld állapotot; a „szól” felirat a motor válaszából jön
-    sendEngineMessage({ type: "get_state" });
+    askEngineState();
   },
 
   undoSubsonicRecommendation: () => {
@@ -2733,7 +3011,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     } finally {
       subsonicInternal = false;
     }
-    sendEngineMessage({ type: "get_state" });
+    askEngineState();
   },
 
   editPhaseSmooth: (cfg) => {
@@ -2750,6 +3028,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
     const next: PhaseSmoothConfig = { enabled: src.enabled, sections: src.sections.slice(0, 4).map(clampSection) };
+    if (next.enabled !== s.phaseSmooth.enabled) holdSwitch("phaseSmooth", next.enabled);
     set({ phaseSmooth: { ...next, blocked: null }, phaseSmoothDraft: null });
     sendEngineMessage({ type: "set_phase_smooth", enabled: next.enabled, sections: next.sections });
     schedulePresetAutosave(get, set);
@@ -2811,11 +3090,13 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   requestMultiout: () => {
+    multioutSent();
     sendEngineMessage({ type: "get_multiout" });
   },
 
   updateMultiout: (next) => {
     set({ multiout: next });
+    multioutSent();
     sendEngineMessage({
       type: "set_multiout",
       enabled: next.enabled,
@@ -2856,6 +3137,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     // szerkesztésekor és régebbi motornál csak a hangszín megy, a mai úton.
     const hasChain = readProfileChain(p) !== null;
     if (hasChain && s.editZone === 0 && s.caps.includes(PROFILE_CHAIN_CAP)) {
+      releaseSwitches();
       const edits = takePendingPresetEdits(s);
       useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
       if (edits && name !== s.presetsDoc.active) {
@@ -2894,7 +3176,19 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     // Csatornánkénti késleltetés (delayLMs / delayRMs) alkalmazása a 4.0 applyPresetData szerint
-    if (p.delayLMs !== undefined || p.delayRMs !== undefined) {
+    // Ha az előző profil hozta a mostani késleltetést, a késleltetés nélküli profilnál az azelőtti jön vissza
+    const delay = presetDelay(p);
+    const outNow = { on: s.modules.outstage, outstage: s.outstage };
+    const delayMemory = s.editZone > 0 ? null : readDelayMemory();
+    const restore = delay ? null : delayToRestore(delayMemory, outNow);
+    if (s.editZone === 0) writeDelayMemory(delay ? rememberDelay(delayMemory, outNow, delay) : null);
+    if (restore) {
+      if (restore.turnOff) get().setModuleEnabled("outstage", false);
+      get().setOutstage({ delayL: restore.delayL, delayR: restore.delayR });
+      // A visszaállított érték nem az új profil állítása: nem mentődhet bele
+      if (presetDelayTimer) clearTimeout(presetDelayTimer);
+      presetDelayTimer = null;
+    } else if (p.delayLMs !== undefined || p.delayRMs !== undefined) {
       const dL = Number.isFinite(Number(p.delayLMs)) ? Math.max(0, Math.min(50, Number(p.delayLMs))) : 0;
       const dR = Number.isFinite(Number(p.delayRMs)) ? Math.max(0, Math.min(50, Number(p.delayRMs))) : 0;
       if (dL > 0 || dR > 0) {
@@ -2907,6 +3201,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       // A konvolver bekapcsolása (set_module_convolver) megelőzi az ir_select üzenetet,
       // hogy a motor state-szórása után a felület ne mutasson kikapcsolt konvolvert.
       get().setModuleEnabled("convolver", true);
+      hearProcessed(get());
       sendEngineMessage({ type: "ir_select", id: p.ir.id });
       return;
     }
@@ -2954,6 +3249,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     // A bekapcsolt EQ kizárja a Konvolvert; sáv nélküli profilnál külön kell kikapcsolni, különben az előző (IR-)profil
     // impulzusválasza szólna tovább az új profil neve alatt
     if (!eqOn) get().setModuleEnabled("convolver", false);
+    hearProcessed(get());
     // Negatív preampnál a limiter bekapcsol (4.x: armLimiterForProfile)
     if (get().preamp < 0 && !get().modules.limiter) get().setModuleEnabled("limiter", true);
     get().autoFitEqView();
@@ -3087,10 +3383,59 @@ function overlayProfileTarget(known: ProfileTarget | null): ProfileTarget | null
   return profileTargetFromSlots(o.slots, o.activeSlot, useTargetLibrary.getState().items, known);
 }
 
-/** Új, ebből az állapotból mentett profil célmezője: a most látható cél (ha van). */
-function targetFieldForNewProfile(): { target?: ProfileTarget } {
+/** Új, ebből az állapotból mentett profil mezői: a most látható cél, és fejhallgatós célnál a mérés azonosítója. */
+function curveFieldsForNewProfile(): { target?: ProfileTarget; measurement?: ProfileMeasurement } {
   const target = overlayProfileTarget(null);
-  return target ? { target } : {};
+  const { active, presets } = useDspStore.getState().presetsDoc;
+  const own = useTargetOverlayStore.getState().ownHeadphone;
+  const known = active ? readProfileMeasurement(presets[active]) : null;
+  const measurement = known && known.path === own?.path ? known : own;
+  return {
+    ...(target ? { target } : {}),
+    ...(measurement && target?.kind !== "room" ? { measurement } : {}),
+  };
+}
+
+function storeEntry(name: string, entry: PresetEntry): void {
+  const doc = useDspStore.getState().presetsDoc;
+  storePresetsDoc(useDspStore.setState, {
+    ...doc,
+    presets: { ...doc.presets, [name]: { ...entry, updated: new Date().toISOString() } },
+  });
+}
+
+/**
+ * Az AutoEq-listából betöltött profil célja és mérése, amikor a letöltés megjött. Közben átnevezett, törölt vagy másra
+ * cserélt profilhoz nem nyúl, és a felhasználó időközben választott célját nem írja felül.
+ */
+export function patchProfileCurves(name: string, item: IndexItemLike, curves: AutoEqCurveSet): void {
+  const cur = useDspStore.getState().presetsDoc.presets[name];
+  const known = readProfileMeasurement(cur);
+  if (!cur || known?.path !== item.path || !curves.targetName) return;
+  const id = `autoeq:${curves.targetName}`;
+  const entry: PresetEntry = {
+    ...cur,
+    measurement: {
+      name: item.name,
+      path: item.path,
+      source: item.source,
+      ...(curves.exact ? { target: id } : { recommended: true }),
+    },
+  };
+  // Az ajánlott célt a pontos leváltja (újrapróbálás után); a felhasználó választása marad
+  const target = readProfileTarget(cur);
+  const guessed = known.recommended && target?.id === `autoeq:${recommendedTargetName(item)}`;
+  if (!target || (guessed && curves.exact)) entry.target = { id, kind: autoEqTargetKind(curves.targetName) };
+  storeEntry(name, entry);
+}
+
+/** Mérés felvétele az aktív, mérés nélküli profilhoz (a „Cél” menü gombja). Hamis: nincs olyan profil, amibe kerülhetne. */
+export function setActiveProfileMeasurement(item: IndexItemLike): boolean {
+  const { presetsDoc, editZone } = useDspStore.getState();
+  const cur = presetsDoc.active ? presetsDoc.presets[presetsDoc.active] : undefined;
+  if (!cur || editZone > 0) return false;
+  storeEntry(presetsDoc.active!, { ...cur, measurement: { name: item.name, path: item.path, source: item.source } });
+  return true;
 }
 
 /** Egyszeri átvétel jelzője: a frissítés előtt beállított cél az akkor aktív profilé lesz, nem vész el. */
@@ -3149,6 +3494,16 @@ useDspStore.subscribe((s, prev) => {
   } finally {
     applyingProfileTarget = false;
   }
+});
+
+// A mérés is a profillal vált: a grafikonon az aktív profil fejhallgatójának mérése áll, vagy semmilyen
+useDspStore.subscribe((s, prev) => {
+  if (!s.hasEngineState) return;
+  const { active, presets } = s.presetsDoc;
+  const entry = active ? presets[active] : undefined;
+  if (!entry) return;
+  if (prev.hasEngineState && prev.presetsDoc.active === active && prev.presetsDoc.presets[active!] === entry) return;
+  useTargetOverlayStore.getState().applyProfileMeasurement(readProfileMeasurement(entry));
 });
 
 // A felhasználó célt választ, töröl vagy másik helyet tesz aktívvá: a változás az aktív profilba kerül

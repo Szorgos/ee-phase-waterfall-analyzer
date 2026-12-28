@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Neznámá distribuce (%s). Požadováno: C/C++20 kompilátor, cmake, pkg-config, vývojové balíčky libpipewire-0.3 a fftw3 (float);",
   "inst.unknownDistro2": "pro aplikační okno: vývojové balíčky gtk3 a webkit2gtk-4.1 (nebo 4.0).",
   "inst.noWebkit": "Balíček WebKitGTK nebyl nainstalován: rozhraní se otevře v prohlížeči.",
+  "inst.noVideoLib": "Knihovna libmpv se nenainstalovala: bez ní se videa nepřehrají, vše ostatní funguje.",
   "inst.noPwCli": "pw-cli nebyl nalezen. Používáte skutečně PipeWire jako zvukový systém?",
   "inst.systemPkg": "V systému je nainstalována také balíčková verze Aqulify (/usr/bin). Tato instalace (~/.local) má nyní přednost; pro použití balíčkové verze spusťte později ./uninstall.sh.",
   "inst.step2": "[2/6] Kompilace...",

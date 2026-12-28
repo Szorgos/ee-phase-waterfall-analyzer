@@ -44,6 +44,10 @@ export const SHAPE_SNAP = 0.05;
 const ALIGN_SNAP = 0.12;
 /** Az új ferde mennyezet kezdőértékei (m). */
 const NEW_SLOPE = { low: 1.3, width: 1.5 };
+export const newSlope = (height: number) => ({ low: Math.min(NEW_SLOPE.low, cm(height - 0.3)), width: NEW_SLOPE.width });
+/** Az új ajtó és ablak mérete (m); a fal közepére kerül. */
+export const NEW_DOOR = { width: 0.9, height: 2, sill: 0 } as const;
+export const NEW_WINDOW = { width: 1.4, height: 1.3, sill: 0.9 } as const;
 
 export type ShapeStage = "plan" | "3d" | "heat";
 
@@ -528,7 +532,7 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
         reshape({ ...shape, slopes: rest });
         return;
       }
-      const now = shape.slopes.find((s) => s.wall === wall) ?? { wall, low: Math.min(NEW_SLOPE.low, cm(shape.height - 0.3)), width: NEW_SLOPE.width };
+      const now = shape.slopes.find((s) => s.wall === wall) ?? { wall, ...newSlope(shape.height) };
       const next = { ...now, ...patch, wall };
       next.low = cm(Math.min(Math.max(next.low, 0), shape.height - 0.05));
       next.width = cm(Math.min(Math.max(next.width, SHAPE_LIMITS.slopeWidth.min), SHAPE_LIMITS.slopeWidth.max));
@@ -584,8 +588,8 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
       const { shape } = get();
       const c = shape.corners;
       const len = Math.hypot(c[(wall + 1) % c.length]!.x - c[wall]!.x, c[(wall + 1) % c.length]!.y - c[wall]!.y);
-      const width = window ? 1.4 : 0.9;
-      const o = { wall, start: (len - width) / 2, width, height: window ? 1.3 : 2, sill: window ? 0.9 : 0, window };
+      const size = window ? NEW_WINDOW : NEW_DOOR;
+      const o = { wall, start: (len - size.width) / 2, ...size, window };
       if ((shape.openings?.length ?? 0) < SHAPE_LIMITS.opening.count) reshape({ ...shape, openings: [...(shape.openings ?? []), o] });
     },
     updateOpening: (index, patch) => {
@@ -604,3 +608,16 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     },
   };
 });
+
+/**
+ * A szobarajz csúszkáihoz (`sliderReset`): egy pillanatnyi kis méret a ferde mennyezetet, a nyílásokat, a bútorokat és a
+ * helyeket is odébb szorítja. Dupla kattintásnál a lenyomás előtti rajzból indul a visszaállítás.
+ */
+export function traceShapeRoom(): (reset: () => void) => void {
+  const before = useRoomShapeStore.getState();
+  return (reset) => {
+    useRoomShapeStore.setState(before, true);
+    before.setDragging(before.dragging); // el is menti
+    reset();
+  };
+}

@@ -28,6 +28,7 @@
 #include "param_block.hpp"
 #include "audio_options.hpp"
 #include "ee_dsp.hpp"
+#include "harmonics.hpp"
 #include "mono_bass.hpp"
 #include "out_stage.hpp"
 
@@ -275,7 +276,7 @@ inline size_t monoLatency(const ParamData& d, const FirLatency& fir) {
 inline size_t chainLatency(const ParamData& d, uint32_t sr, const FirLatency& fir, bool playerRank = false) {
     if (sr == 0 || sr > audioopt::kMaxDspRate) return 0;
     return eqLatency(d, sr, playerRank) + (d.has(kFlagLoudness) ? loudnessLatency(d.loudMode, sr) : 0) + subsonicLatency(d, sr) +
-           monoLatency(d, fir) + limiterLatency(d, sr);
+           monoLatency(d, fir) + harm::latencyFor(d, sr) + limiterLatency(d, sr);
 }
 
 inline double toMs(size_t samples, uint32_t sr) { return sr ? 1000.0 * static_cast<double>(samples) / sr : 0.0; }

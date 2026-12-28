@@ -36,6 +36,8 @@ import { interpolateLogF, type FrCurve, type ShelfSpec } from "@/dsp/headphoneTa
 import { triggerTextDownload } from "@/dsp/presets";
 import type { FormFactor, MeasurementRig } from "@/dsp/rigMap";
 import {
+  NEUTRAL_COMPONENTS,
+  NEW_PEAK,
   addPoint,
   bakeTarget,
   basePoints,
@@ -806,8 +808,8 @@ export function TargetCurveEditor({
           />
 
           <ParamGroup title={t("tgt.tiltGroup")}>
-            <ParamSlider label={t("hpc.tilt")} value={draft.components.tiltDbPerOct} min={-3} max={3} step={0.1} unit="dB/oct" sign onChange={(v) => setComponents({ tiltDbPerOct: v }, "tilt")} testId="tgt-tilt" />
-            <ParamSlider label={t("tgt.tiltRef")} value={draft.components.tiltRefHz} min={100} max={10000} step={10} unit="Hz" onChange={(v) => setComponents({ tiltRefHz: v }, "tiltRef")} testId="tgt-tilt-ref" />
+            <ParamSlider label={t("hpc.tilt")} value={draft.components.tiltDbPerOct} def={NEUTRAL_COMPONENTS.tiltDbPerOct} min={-3} max={3} step={0.1} unit="dB/oct" sign onChange={(v) => setComponents({ tiltDbPerOct: v }, "tilt")} testId="tgt-tilt" />
+            <ParamSlider label={t("tgt.tiltRef")} value={draft.components.tiltRefHz} def={NEUTRAL_COMPONENTS.tiltRefHz} min={100} max={10000} step={10} unit="Hz" onChange={(v) => setComponents({ tiltRefHz: v }, "tiltRef")} testId="tgt-tilt-ref" />
           </ParamGroup>
 
           {(["bassShelf", "trebleShelf"] as const).map((which) => {
@@ -815,9 +817,9 @@ export function TargetCurveEditor({
             const bass = which === "bassShelf";
             return (
               <ParamGroup key={which} title={t(bass ? "tgt.bassShelf" : "tgt.trebleShelf")}>
-                <ParamSlider label={t("tgt.gain")} value={s.gainDb} min={-12} max={12} step={0.1} unit="dB" sign onChange={(v) => setShelf(which, { gainDb: v }, `${which}-g`)} testId={`tgt-${bass ? "bass" : "treble"}-gain`} />
-                <ParamSlider label={t("tgt.freq")} value={s.freqHz} min={bass ? 20 : 1000} max={bass ? 1000 : 20000} step={bass ? 1 : 10} unit="Hz" onChange={(v) => setShelf(which, { freqHz: v }, `${which}-f`)} testId={`tgt-${bass ? "bass" : "treble"}-freq`} />
-                <ParamSlider label="Q" value={s.q} min={0.1} max={4} step={0.01} onChange={(v) => setShelf(which, { q: v }, `${which}-q`)} testId={`tgt-${bass ? "bass" : "treble"}-q`} />
+                <ParamSlider label={t("tgt.gain")} value={s.gainDb} def={NEUTRAL_COMPONENTS[which].gainDb} min={-12} max={12} step={0.1} unit="dB" sign onChange={(v) => setShelf(which, { gainDb: v }, `${which}-g`)} testId={`tgt-${bass ? "bass" : "treble"}-gain`} />
+                <ParamSlider label={t("tgt.freq")} value={s.freqHz} def={NEUTRAL_COMPONENTS[which].freqHz} min={bass ? 20 : 1000} max={bass ? 1000 : 20000} step={bass ? 1 : 10} unit="Hz" onChange={(v) => setShelf(which, { freqHz: v }, `${which}-f`)} testId={`tgt-${bass ? "bass" : "treble"}-freq`} />
+                <ParamSlider label="Q" value={s.q} def={NEUTRAL_COMPONENTS[which].q} min={0.1} max={4} step={0.01} onChange={(v) => setShelf(which, { q: v }, `${which}-q`)} testId={`tgt-${bass ? "bass" : "treble"}-q`} />
               </ParamGroup>
             );
           })}
@@ -837,16 +839,16 @@ export function TargetCurveEditor({
                     <X size={11} aria-hidden="true" />
                   </button>
                 </div>
-                <ParamSlider label={t("tgt.freq")} value={p.freqHz} min={20} max={20000} step={1} unit="Hz" onChange={(v) => setPeak(i, { freqHz: v }, `pk${i}-f`)} testId={`tgt-peak-freq-${i}`} />
-                <ParamSlider label={t("tgt.gain")} value={p.gainDb} min={-12} max={12} step={0.1} unit="dB" sign onChange={(v) => setPeak(i, { gainDb: v }, `pk${i}-g`)} testId={`tgt-peak-gain-${i}`} />
-                <ParamSlider label="Q" value={p.q} min={0.1} max={10} step={0.01} onChange={(v) => setPeak(i, { q: v }, `pk${i}-q`)} testId={`tgt-peak-q-${i}`} />
+                <ParamSlider label={t("tgt.freq")} value={p.freqHz} def={NEW_PEAK.freqHz} min={20} max={20000} step={1} unit="Hz" onChange={(v) => setPeak(i, { freqHz: v }, `pk${i}-f`)} testId={`tgt-peak-freq-${i}`} />
+                <ParamSlider label={t("tgt.gain")} value={p.gainDb} def={NEW_PEAK.gainDb} min={-12} max={12} step={0.1} unit="dB" sign onChange={(v) => setPeak(i, { gainDb: v }, `pk${i}-g`)} testId={`tgt-peak-gain-${i}`} />
+                <ParamSlider label="Q" value={p.q} def={NEW_PEAK.q} min={0.1} max={10} step={0.01} onChange={(v) => setPeak(i, { q: v }, `pk${i}-q`)} testId={`tgt-peak-q-${i}`} />
               </div>
             ))}
             <button
               type="button"
               className="aq-btn h-[28px] text-[12px] w-full justify-center"
               disabled={draft.components.peaks.length >= 32}
-              onClick={() => setComponents({ peaks: [...draft.components.peaks, { freqHz: 1000, gainDb: 0, q: 1 }] }, null)}
+              onClick={() => setComponents({ peaks: [...draft.components.peaks, { ...NEW_PEAK }] }, null)}
               data-testid="tgt-add-peak"
             >
               <Plus size={12} aria-hidden="true" />

@@ -23,7 +23,7 @@ build: build-arch
 build-indep:
 build-arch: check-version
 	if [ -n "$(RNN_TAR)" ]; then mkdir -p $(RNN_DIR) && tar -xJf $(RNN_TAR) -C $(RNN_DIR) --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h; else echo "FIGYELEM: nincs RNNoise-modell, a beszéd-zajcsökkentés nélküli változat épül" >&2; fi
-	cmake -B $(B) -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON \
+	cmake -B $(B) -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON -DAQULIFY_REQUIRE_VIDEO=ON \
 	  $(if $(RNN_TAR),-DAQULIFY_RNNOISE_MODEL_DIR=$(RNN_DIR),)
 	cmake --build $(B) -j$$(nproc)
 	for t in test_ringbuffer test_core test_dsp test_matrix test_player test_lyrics test_watchdog test_report_sender test_upsample test_hires_b test_src_ref test_headless_pairing test_net_receiver test_ui_defaults; do (cd $(B) && ./$$t) || exit 1; done

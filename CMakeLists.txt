@@ -81,6 +81,18 @@ endif()
 add_executable(test_loudness_precision src/test_loudness_precision.cpp)
 target_link_libraries(test_loudness_precision PRIVATE ee_dsp_core Threads::Threads)
 
+# 6d. Tesztalkalmazás: Felharmonikusok (a terv számai, bitazonosság, késés, kattanás; --bench: terhelés)
+add_executable(test_harmonics src/test_harmonics.cpp)
+target_link_libraries(test_harmonics PRIVATE ee_dsp_core Threads::Threads)
+
+# 6e. Tesztalkalmazás: Kompresszor (a hangfeldolgozó mag és a láncba kötés; --bench: terhelés)
+add_executable(test_dynamics src/test_dynamics.cpp)
+target_link_libraries(test_dynamics PRIVATE ee_dsp_core Threads::Threads)
+
+# 6f. Tesztalkalmazás: csúszkák húzása szóló hang közben (kattanás, kiesés, blokkméret, álló beállítás ujjlenyomata; --bench: CPU-idő)
+add_executable(test_drag src/test_drag.cpp)
+target_link_libraries(test_drag PRIVATE ee_dsp_core Threads::Threads)
+
 # 7. Tesztalkalmazás: mintavételi frekvencia × blokkméret mátrix (átlátszóság, blokkfüggetlenség, szintek)
 add_executable(test_matrix src/test_matrix.cpp)
 target_link_libraries(test_matrix PRIVATE ee_dsp_core Threads::Threads)
@@ -791,6 +803,7 @@ endif()
 
 # Linux: PipeWire motor (virtuális "Aqulify" kimeneti eszköz) és saját ablakos felület
 option(BUILD_PIPEWIRE_PLUGIN "Aqulify PipeWire motor Linuxra" ON)
+option(AQULIFY_REQUIRE_VIDEO "Hiba, ha a linuxos ablak videó nélkül épülne (a csomagokhoz)" OFF)
 option(BUILD_LINUX_GUI "Saját ablakos felület (WebKitGTK), ha a fejlesztői csomag elérhető" ON)
 
 if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
@@ -922,10 +935,16 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
                 target_link_libraries(aqulify-gui PRIVATE PkgConfig::AQ_VIDEO_WINDOW Threads::Threads)
                 target_compile_definitions(aqulify-gui PRIVATE AQ_HAVE_VIDEO_WINDOW)
             else()
+                if(AQULIFY_REQUIRE_VIDEO)   # a kiadott csomagokból nem maradhat ki észrevétlenül
+                    message(FATAL_ERROR "Videó az ablakban: az epoxy, a wayland-client vagy a wayland-egl fejlesztői csomag hiányzik")
+                endif()
                 message(STATUS "Videó az ablakban: kimarad (epoxy, wayland-client vagy wayland-egl fejlesztői csomag hiányzik)")
             endif()
             message(STATUS "Saját ablakos felület (WebKitGTK) építése engedélyezve")
         else()
+            if(AQULIFY_REQUIRE_VIDEO)
+                message(FATAL_ERROR "Videó az ablakban: a GTK 3 vagy a WebKitGTK fejlesztői csomagja hiányzik, saját ablak nem épülne")
+            endif()
             message(STATUS "WebKitGTK nem található: a felület böngészőben nyílik (aqulify-gui.sh)")
         endif()
     endif()

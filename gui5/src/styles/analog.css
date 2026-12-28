@@ -386,6 +386,13 @@
   user-select: none;
 }
 
+/* a tányér peremének pöttysávja (lemezjátszó): a hely és a háttérkép a rajzból jön */
+.an-photo-strobe {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
 .an-photo-plane {
   position: absolute;
   left: 0;
@@ -1516,11 +1523,11 @@
   cursor: pointer;
 }
 
-.aq-analog-fs-iconbtn:hover:not(:disabled) {
+.aq-analog-fs-iconbtn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--an-fs-btn-hover);
 }
 
-.aq-analog-fs-iconbtn:disabled {
+.aq-analog-fs-iconbtn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.4;
   cursor: default;
 }
@@ -1537,7 +1544,7 @@
   cursor: pointer;
 }
 
-.aq-analog-fs-playbtn:disabled {
+.aq-analog-fs-playbtn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.45;
   cursor: default;
 }

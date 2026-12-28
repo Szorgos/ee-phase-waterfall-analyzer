@@ -13,6 +13,7 @@ import type { ViewSlots } from "@/types/layout";
 import type { ChainModuleId } from "@/ws/protocol";
 import { AnalogStage } from "./sound/AnalogStage";
 import { CompareCurves, type EqCompareCursorReadout } from "./sound/CompareCurves";
+import { CurveSwitches } from "./sound/CurveSwitches";
 import { DspChainInspector } from "./sound/DspChainInspector";
 import { EqBandTable } from "./sound/EqBandTable";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
@@ -27,6 +28,7 @@ import { ConvolverStage } from "./sound/ConvolverStage";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
 import { SoundStatusRow } from "./sound/SoundStatusRow";
 import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
+import { SpectrogramStage } from "./sound/spectrogram/SpectrogramStage";
 import { VisualStage } from "./sound/VisualStage";
 import { WaterfallCanvas } from "./sound/WaterfallCanvas";
 import { AutogainPanel } from "./sound/modules/AutogainPanel";
@@ -40,13 +42,22 @@ import { MonoPanel } from "./sound/modules/MonoPanel";
 import { OutputsPanel } from "./sound/modules/OutputsPanel";
 import { OutstagePanel } from "./sound/modules/OutstagePanel";
 import { StereoPanel } from "./sound/modules/StereoPanel";
+import { SubsonicPanel } from "./sound/modules/SubsonicPanel";
 import { WayEqDialog } from "./sound/WayEqDialog";
+import { COMPRESSOR_CAP } from "@/dsp/compressor";
+import { HARMONICS_CAP } from "@/dsp/harmonics";
+import { CompressorCards, CompressorInspector } from "./sound/compressor/CompressorInspector";
+import { CompressorStage } from "./sound/compressor/CompressorStage";
+import { HarmonicsCards, HarmonicsInspector } from "./sound/harmonics/HarmonicsInspector";
+import { HarmonicsStage } from "./sound/harmonics/HarmonicsStage";
+import { useModuleView } from "./sound/useModuleView";
 
 function EqStageCard() {
   const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   const eqZoomX = useDspStore((s) => s.eqZoomX);
   const eqPanCenterU = useDspStore((s) => s.eqPanCenterU);
   const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
+  const eqExpanded = useDspStore((s) => s.eqExpanded);
   const [cursor, setCursor] = useState<EqCompareCursorReadout | null>(null);
 
   const axis = makeFreqAxis(eqFreqRange);
@@ -55,17 +66,20 @@ function EqStageCard() {
   return (
     <Card as="section" className="aq-sound-stage-card aq-sound-stage-card-eq">
       <EqHeaderControls />
-      {showBandLabelsEq && (
-        <BandLabelStrip
-          axis={axis}
-          uMin={uMin}
-          uMax={uMax}
-          padL={EQ_CANVAS_PAD_L}
-          padR={EQ_CANVAS_PAD_R}
-          testId="eq-band-label-strip"
-        />
-      )}
-      <EqSpectrumCanvas onCursorReadout={setCursor} />
+      <CurveSwitches />
+      <div className="aq-eq-frame" data-expanded={eqExpanded || undefined}>
+        {showBandLabelsEq && (
+          <BandLabelStrip
+            axis={axis}
+            uMin={uMin}
+            uMax={uMax}
+            padL={EQ_CANVAS_PAD_L}
+            padR={EQ_CANVAS_PAD_R}
+            testId="eq-band-label-strip"
+          />
+        )}
+        <EqSpectrumCanvas onCursorReadout={setCursor} notesBelow />
+      </div>
       <TargetDownloadNotice />
       <CompareCurves cursor={cursor} />
       <EqBandTable />
@@ -76,6 +90,8 @@ function EqStageCard() {
 
 function SoundStage() {
   const selectedModule = useDspStore((s) => s.selectedModule);
+  const harmonics = useDspStore((s) => s.caps.includes(HARMONICS_CAP));
+  const compressor = useDspStore((s) => s.caps.includes(COMPRESSOR_CAP));
   const stageMode = useDspStore((s) => s.stageMode);
 
   // R5: egyszerre kizárólag egy színpadvászon mountolódik és rajzol
@@ -105,8 +121,24 @@ function SoundStage() {
     );
   }
 
+  if (stageMode === "spectrogram") {
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <SpectrogramStage />
+      </Card>
+    );
+  }
+
   if (selectedModule === "eq") {
     return <EqStageCard />;
+  }
+
+  if (selectedModule === "harmonics" && harmonics) {
+    return <HarmonicsStage />;
+  }
+
+  if (selectedModule === "compressor" && compressor) {
+    return <CompressorStage />;
   }
 
   if (selectedModule === "convolver") {
@@ -161,10 +193,16 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
         return <LoudnessPanel />;
       case "bass":
         return <BassPanel />;
+      case "harmonics":
+        return <HarmonicsCards header={false} />;
+      case "compressor":
+        return <CompressorCards header={false} />;
       case "stereo":
         return <StereoPanel />;
       case "mono":
         return <MonoPanel />;
+      case "subsonic":
+        return <SubsonicPanel />;
       case "autogain":
         return <AutogainPanel />;
       case "outstage":
@@ -194,6 +232,10 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
 function SoundInspector() {
   const queuePanelInSound = usePlayerStore((s) => s.queuePanelInSound);
   const stageMode = useDspStore((s) => s.stageMode);
+  const moduleView = useModuleView();
+
+  const compressor = useDspStore((s) => s.selectedModule === "compressor");
+  if (moduleView) return compressor ? <CompressorInspector /> : <HarmonicsInspector />;
 
   if (queuePanelInSound) {
     return (

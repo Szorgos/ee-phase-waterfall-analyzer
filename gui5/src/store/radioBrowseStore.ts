@@ -28,8 +28,8 @@ export const RADIO_GENRES = [
 export type RadioGenre = (typeof RADIO_GENRES)[number]["id"];
 
 export interface RadioFilter {
-  /** Műfaj, az ajánlottak, vagy a saját ország minden adója („hazai”) */
-  genre: RadioGenre | "ajanlott" | "hazai";
+  /** Műfaj, az ajánlottak, a saját ország adói („hazai”) vagy a veszteségmentes (FLAC) adók */
+  genre: RadioGenre | "ajanlott" | "hazai" | "vesztesegmentes";
   text: string;
   /** Kétbetűs országkód; üres: mindegy */
   country: string;
@@ -54,8 +54,10 @@ interface RadioBrowseState extends RadioFilter {
   ingest: (m: { req?: string; state?: string; error?: string; more?: boolean; items?: RadioSearchHit[] }) => void;
 }
 
-/** A nézethez tartozó lekérdezés; `null`: nincs mit kérni (ajánlott, vagy túl rövid keresőszöveg). */
+/** A nézethez tartozó lekérdezés; `null`: nincs mit kérni (ajánlott, veszteségmentes, vagy túl rövid keresőszöveg). */
 export function browseQuery(s: RadioFilter & { page: number }): Record<string, string | number> | null {
+  // A közösségi katalógus kodekjelölése megbízhatatlan, ezért a „Veszteségmentes” lapon mindig az ellenőrzött lista látszik
+  if (s.genre === "vesztesegmentes") return null;
   const text = s.text.trim();
   const tag = RADIO_GENRES.find((g) => g.id === s.genre)?.tag;
   const country = s.country || (s.genre === "hazai" ? homeCountry() : "");

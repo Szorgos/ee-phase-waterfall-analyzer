@@ -48,10 +48,10 @@ jobs:
       - name: Függőségek
         timeout-minutes: 20
         run: |
-          bash tools/ci/apt_install.sh ninja-build pkg-config libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          bash tools/ci/apt_install.sh ninja-build pkg-config libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev libepoxy-dev libwayland-dev
 
       - name: Fordítások ellenőrzése (i18n/ és az előállított fájlok egyeznek)
-        run: python3 tools/i18n_build.py --check && python3 tools/licenses_build.py --check
+        run: python3 tools/i18n_build.py --check && python3 tools/licenses_build.py --check && python3 tools/tube_curve_gen.py --check
 
       - name: 5.0 felület ellenőrzése (gui5/dist friss-e, típusok és tesztek)
         uses: actions/setup-node@v4
@@ -76,12 +76,12 @@ jobs:
 
       - name: Fordítás (motor, felület, tesztek)
         run: |
-          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON \
+          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=ON -DAQULIFY_REQUIRE_VIDEO=ON \
             -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
           cmake --build build -j"$(nproc)"
           test -x build/aqulify-engine
           test -x build/aqulify-gui
-          for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_matrix test_multiout test_dsd test_alsa test_upsample test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine test_ui_defaults test_pi_window test_window_fullscreen; do ./build/$t; done
+          for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_harmonics test_dynamics test_drag test_matrix test_multiout test_dsd test_alsa test_upsample test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine test_ui_defaults test_pi_window test_window_fullscreen; do ./build/$t; done
 
       - name: A telepítő szkriptek futtathatók (a csomagban megmaradó fájlmód)
         run: |
@@ -158,7 +158,7 @@ jobs:
       - name: Függőségek
         timeout-minutes: 20
         run: |
-          bash tools/ci/apt_install.sh build-essential dpkg-dev fakeroot cmake ninja-build pkg-config g++ xz-utils libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          bash tools/ci/apt_install.sh build-essential dpkg-dev fakeroot cmake ninja-build pkg-config g++ xz-utils libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev libepoxy-dev libwayland-dev
       - name: RNNoise modell (az Ubuntu forráscsomagjából)
         timeout-minutes: 10
         run: |
@@ -201,7 +201,7 @@ jobs:
     steps:
       - name: Eszközök
         timeout-minutes: 15
-        run: for i in 1 2 3; do pacman -Syu --noconfirm --needed base-devel git cmake ninja pipewire alsa-lib fftw gtk3 webkit2gtk-4.1 hicolor-icon-theme && break; sleep 20; done
+        run: for i in 1 2 3; do pacman -Syu --noconfirm --needed base-devel git cmake ninja pipewire alsa-lib fftw gtk3 webkit2gtk-4.1 libepoxy wayland hicolor-icon-theme && break; sleep 20; done
       - uses: actions/checkout@v4
       - name: Csomag építése
         id: arch
@@ -302,7 +302,7 @@ jobs:
             -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
           cmake --build build-test -j"$(nproc)"
           fail=0
-          for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_matrix test_multiout test_dsd test_upsample test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine; do
+          for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_harmonics test_dynamics test_drag test_matrix test_multiout test_dsd test_upsample test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine; do
             echo "::group::$t"
             if ./build-test/$t; then echo "$t: OK"; else echo "::error::$t sikertelen"; fail=1; fi
             echo "::endgroup::"

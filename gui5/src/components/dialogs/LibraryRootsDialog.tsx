@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate } from "@/i18n";
+import { ReasonButton } from "@/components/ReasonButton";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -300,15 +301,14 @@ export function LibraryRootsDialog() {
                     <Clipboard size={12} aria-hidden="true" />
                     <span>{t("library.btnPaste")}</span>
                   </button>
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-                    disabled={isRemoteNonAdmin || !newPath.trim()}
+                    reason={isRemoteNonAdmin ? t("mcal.err.unauthorized") : newPath.trim() ? null : t("why.folder")}
                     onClick={() => addRootPath(newPath)}
                   >
                     <FolderPlus size={12} aria-hidden="true" />
                     <span>{t("library.btnAdd")}</span>
-                  </button>
+                  </ReasonButton>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

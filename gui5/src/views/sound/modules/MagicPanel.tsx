@@ -6,7 +6,7 @@ import {
 } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_MAGIC, useDspStore } from "@/store/dspStore";
 
 const CHAR_KEYS = [
   "mt.charNatural",
@@ -92,6 +92,7 @@ export function MagicPanel() {
         <ParamSlider
           label={t("ctl.magicAmount")}
           value={magic.amount}
+          def={DEFAULT_MAGIC.amount}
           min={0}
           max={200}
           step={1}

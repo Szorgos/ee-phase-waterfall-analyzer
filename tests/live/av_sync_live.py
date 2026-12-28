@@ -17,7 +17,7 @@ import array, ctypes, json, math, os, statistics, struct, subprocess, sys, threa
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from wsclient import WS, aq_port  # noqa: E402
+from wsclient import WS, aq_port, pw_dump  # noqa: E402
 import multiout_live as ml        # noqa: E402
 
 PORT = aq_port()
@@ -205,9 +205,11 @@ OFF = ({"type": "set_eq_mode", "val": 0}, {"type": "set_module_eq", "val": 0}, {
 ALL = BIG + ({"type": "set_module_loudness", "val": 1},
              {"type": "set_loudness", "volume": -10.0, "inputGain": 0.0, "outputGain": 0.0, "mode": 7, "hclip": 0},
              {"type": "set_module_mono", "val": 1}, {"type": "set_mono", "subsonic": 10, "amount": 100, "freq": 100, "mode": 1, "subMode": 1},
+             {"type": "set_harmonics", "mode": 1, "amount": 50}, {"type": "set_module_harmonics", "val": 1},
+             {"type": "set_compressor", "amount": 50}, {"type": "set_module_compressor", "val": 1},
              {"type": "set_module_limiter", "val": 1}, {"type": "set_limiter", "threshold": -1, "lookahead": 20})
 CONV_ON = ({"type": "set_convolver", "autogain": 0, "dry": -100, "wet": 0}, {"type": "set_module_convolver", "val": 1})
-OFF += tuple({"type": "set_module_" + m, "val": 0} for m in ("loudness", "mono", "convolver")) + (
+OFF += tuple({"type": "set_module_" + m, "val": 0} for m in ("loudness", "mono", "convolver", "harmonics", "compressor")) + (
     {"type": "set_mono", "subsonic": 0},)   # a mélyvágás a mono modultól függetlenül él
 
 
@@ -222,7 +224,7 @@ XO = {"type": "set_multiout", "enabled": True, "mode": "crossover", "crossovers"
 
 
 def nodes():
-    return json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout)
+    return pw_dump()
 
 
 def node_id(name, objs=None):

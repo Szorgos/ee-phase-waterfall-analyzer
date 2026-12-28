@@ -42,6 +42,7 @@ import type {
   HpFitWarning,
 } from "@/dsp/peqFit";
 import {
+  autoEqTargetKind,
   classifyIndexItem,
   FLAT_TARGET_ID,
   targetsForRig,
@@ -275,9 +276,10 @@ export function HeadphoneFitPanel({
         if (!alive) return;
         setMeas({ status: "ready", curve: r.curve, origin: r.origin, savedAt: r.savedAt });
         // J4 / 7. elem: a legutóbb betöltött fejhallgató megjegyzése az EQ-vászon célsávjához
-        useTargetOverlayStore
-          .getState()
-          .setOwnHeadphone({ name: item.name, path: item.path, source: item.source }, r.curve);
+        const ref = { name: item.name, path: item.path, source: item.source };
+        const overlay = useTargetOverlayStore.getState();
+        if (useDspStore.getState().presetsDoc.active) overlay.rememberHeadphone(ref);
+        else overlay.setOwnHeadphone(ref, r.curve);
       },
       (e: unknown) => alive && setMeas({ status: "error", err: classifyLoadError(e) })
     );
@@ -492,7 +494,22 @@ export function HeadphoneFitPanel({
         format: own ? "Hz dB" : "AutoEq",
       };
       const presetName = freePresetName(baseName, useDspStore.getState().presetsDoc, result);
-      const res = await applyImportedConfig(parsed, { resetOtherModules: false, kind: own ? "import" : "autoeq", presetName });
+      // A megnevezhető, hangolás nélküli cél a profillal együtt mentődik; hangolt vagy fájlból való célnál a cél üres marad
+      const savedTarget =
+        tuned || target === "" || target === OWN_TARGET_ID || target === FLAT_TARGET_ID
+          ? null
+          : target.startsWith(LIB_TARGET_PREFIX)
+            ? libDoc
+              ? { id: `lib:${libDoc.id}`, kind: targetKindFromMeta(libDoc.meta) }
+              : null
+            : { id: `autoeq:${target}`, kind: autoEqTargetKind(target) };
+      const res = await applyImportedConfig(parsed, {
+        resetOtherModules: false,
+        kind: own ? "import" : "autoeq",
+        presetName,
+        ...(item ? { measurement: { name: item.name, path: item.path, source: item.source } } : {}),
+        ...(savedTarget ? { target: savedTarget } : {}),
+      });
       if (!res.ok) {
         setFeedback({ ok: false, text: t("hpc.applyFail", { err: res.error ?? "?" }) });
         return;
@@ -913,9 +930,9 @@ export function HeadphoneFitPanel({
             </>
           )}
 
-          <ParamSlider label={t("hpc.tilt")} value={tilt} min={-1.5} max={1.5} step={0.1} unit="dB/oct" sign onChange={setTilt} testId="hpc-tilt" />
-          <ParamSlider label={t("hpc.bass", { hz: BASS_SHELF_HZ })} value={bass} min={-6} max={12} step={0.5} unit="dB" sign onChange={setBass} testId="hpc-bass" />
-          <ParamSlider label={t("hpc.treble", { khz: TREBLE_SHELF_HZ / 1000 })} value={treble} min={-6} max={6} step={0.5} unit="dB" sign onChange={setTreble} testId="hpc-treble" />
+          <ParamSlider label={t("hpc.tilt")} value={tilt} def={TILT_DEFAULT} min={-1.5} max={1.5} step={0.1} unit="dB/oct" sign onChange={setTilt} testId="hpc-tilt" />
+          <ParamSlider label={t("hpc.bass", { hz: BASS_SHELF_HZ })} value={bass} def={BASS_DEFAULT} min={-6} max={12} step={0.5} unit="dB" sign onChange={setBass} testId="hpc-bass" />
+          <ParamSlider label={t("hpc.treble", { khz: TREBLE_SHELF_HZ / 1000 })} value={treble} def={TREBLE_DEFAULT} min={-6} max={6} step={0.5} unit="dB" sign onChange={setTreble} testId="hpc-treble" />
           <button type="button" className="aq-btn h-[28px] text-[12px] w-full" onClick={resetTuning} disabled={!tuned} data-testid="hpc-reset">
             <RotateCcw size={12} aria-hidden="true" />
             <span>{t("hpc.reset")}</span>

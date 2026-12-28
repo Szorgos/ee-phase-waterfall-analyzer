@@ -2,6 +2,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { MeasureChart, type ChartLayers, type ChartState } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { NumberField } from "@/components/NumberField";
+import { sliderReset } from "@/components/sliderReset";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { panelPlan } from "@/dsp/firstReflections";
@@ -27,7 +28,7 @@ import { RoomPanelDrawing } from "@/views/measure/RoomPanelDrawing";
 import { PLACE_LABEL_KEY, RoomPlanDrawing } from "@/views/measure/RoomPlanDrawing";
 import { RoomFieldStage, RoomMapPanel, RoomMapSelect, RoomMapSwitch, useMapPlaying, useRoomField } from "@/views/measure/RoomPlanMap";
 import { RoomPlanOpenings } from "@/views/measure/RoomPlanOpenings";
-import { CORNER_DISTANCE, planLayout, planOpenings, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
+import { CORNER_DISTANCE, DEFAULT_ROOM_PLAN, planLayout, planOpenings, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
 import { useRoomShapeStore } from "@/views/measure/roomShapeStore";
 import { ShapeRoomView } from "@/views/measure/ShapeRoomView";
 import { useT, type T } from "@/views/measure/useMeasureModel";
@@ -346,6 +347,7 @@ function RectRoomView({ measured, t60 = DEFAULT_T60, className = "", curveNote, 
                       value={room[field]}
                       onChange={(e) => setSize(field, Number(e.target.value))}
                       aria-label={t(key)}
+                      {...sliderReset(t, `${meters(DEFAULT_ROOM_PLAN.room[field])} m`, () => setSize(field, DEFAULT_ROOM_PLAN.room[field]))}
                       data-testid={`room-plan-range-${field}`}
                     />
                     <NumberField

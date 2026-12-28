@@ -1,5 +1,6 @@
 {
   "tray.source": "Bron: {src}",
+  "tray.systemAudio": "Systeemaudio",
   "tray.open": "Interface openen",
   "tray.autostart": "Starten met Windows",
   "tray.log": "Logboek openen",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Poort {port} wordt gebruikt door: {owner}",
   "engine.portsHint": "Sluit dat programma en start Aqulify opnieuw.",
   "gui.filesMissing": "De interfacebestanden (gui\\gui5\\index.html) zijn niet gevonden.\nInstalleer Aqulify opnieuw.",
+  "linux.pickFolder": "Map bladeren",
+  "linux.pickFile": "Bestand bladeren",
+  "linux.pickSelect": "Selecteren",
   "linux.guiMissing": "[Fout] gui5/index.html niet gevonden (opnieuw installeren: ./install.sh).",
   "linux.browserFallback": "[Info] Applicatievenster kon niet starten ({err}), openen in browser.",
   "pw.outputNode": "{name} uitvoer",

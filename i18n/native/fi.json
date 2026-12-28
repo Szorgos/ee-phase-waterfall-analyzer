@@ -1,5 +1,6 @@
 {
   "tray.source": "Lähde: {src}",
+  "tray.systemAudio": "Järjestelmäääni",
   "tray.open": "Avaa käyttöliittymä",
   "tray.autostart": "Käynnistä Windowsin mukana",
   "tray.log": "Avaa loki",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Porttia {port} käyttää: {owner}",
   "engine.portsHint": "Sulje kyseinen ohjelma ja käynnistä sitten Aqulify uudelleen.",
   "gui.filesMissing": "Käyttöliittymätiedostoja (gui\\gui5\\index.html) ei löytynyt.\nAsenna Aqulify uudelleen.",
+  "linux.pickFolder": "Selaa kansiota",
+  "linux.pickFile": "Tiedostot",
+  "linux.pickSelect": "Valitse",
   "linux.guiMissing": "[Virhe] Tiedostoa gui5/index.html ei löytynyt (asenna uudelleen: ./install.sh).",
   "linux.browserFallback": "[Info] Sovellusikkuna ei käynnistynyt ({err}), avataan selaimessa.",
   "pw.outputNode": "{name} -lähtö",

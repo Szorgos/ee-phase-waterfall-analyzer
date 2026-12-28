@@ -1,5 +1,6 @@
 {
   "tray.source": "מקור: {src}",
+  "tray.systemAudio": "שמע מערכת",
   "tray.open": "פתח ממשק",
   "tray.autostart": "הפעל עם Windows",
   "tray.log": "פתח קובץ יומן",
@@ -8,6 +9,9 @@
   "engine.portOwner": "יציאה {port} נמצאת בשימוש על ידי: {owner}",
   "engine.portsHint": "סגור תוכנית זו ולאחר מכן הפעל מחדש את Aqulify.",
   "gui.filesMissing": "קובצי הממשק (gui\\gui5\\index.html) לא נמצאו.\nאנא התקן מחדש את Aqulify.",
+  "linux.pickFolder": "עיון בתיקייה",
+  "linux.pickFile": "עיון בקובץ",
+  "linux.pickSelect": "בחר",
   "linux.guiMissing": "[שגיאה] gui5/index.html לא נמצא (התקן מחדש: ./install.sh).",
   "linux.browserFallback": "[מידע] חלון היישום לא הצליח להיפתח ({err}), נפתח בדפדפן.",
   "pw.outputNode": "פלט {name}",

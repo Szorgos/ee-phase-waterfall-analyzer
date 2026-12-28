@@ -5,7 +5,7 @@ import {
 } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_BASS, useDspStore } from "@/store/dspStore";
 
 /**
  * Bass Enhancer paraméterpanel (F-038): A/B + 9 paraméter (floor csak floorActive esetén).
@@ -40,6 +40,7 @@ export function BassPanel() {
         <ParamSlider
           label={t("ctl.bassAmount")}
           value={bass.amount}
+          def={DEFAULT_BASS.amount}
           min={-100}
           max={36}
           smin={-36}
@@ -53,6 +54,7 @@ export function BassPanel() {
         <ParamSlider
           label={t("ctl.bassHarmonics")}
           value={bass.harmonics}
+          def={DEFAULT_BASS.harmonics}
           min={0.1}
           max={10}
           step={0.1}
@@ -62,6 +64,7 @@ export function BassPanel() {
         <ParamSlider
           label={t("ctl.bassScope")}
           value={bass.scope}
+          def={DEFAULT_BASS.scope}
           min={10}
           max={250}
           step={1}
@@ -72,6 +75,7 @@ export function BassPanel() {
         <ParamSlider
           label={t("ctl.bassBlend")}
           value={bass.blend}
+          def={DEFAULT_BASS.blend}
           min={-10}
           max={10}
           step={1}
@@ -90,6 +94,7 @@ export function BassPanel() {
           <ParamSlider
             label={t("ctl.bassFloor")}
             value={bass.floor}
+            def={DEFAULT_BASS.floor}
             min={10}
             max={120}
             step={1}
@@ -107,6 +112,7 @@ export function BassPanel() {
         <ParamSlider
           label={t("ctl.inGain")}
           value={bass.inputGain}
+          def={DEFAULT_BASS.inputGain}
           min={-36}
           max={36}
           step={0.1}
@@ -118,6 +124,7 @@ export function BassPanel() {
         <ParamSlider
           label={t("ctl.outGain")}
           value={bass.outputGain}
+          def={DEFAULT_BASS.outputGain}
           min={-36}
           max={36}
           step={0.1}

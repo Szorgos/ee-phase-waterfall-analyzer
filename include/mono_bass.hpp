@@ -41,8 +41,7 @@
  *   - a konvolúciót zita-convolver végzi rögzített, kettőhatvány B blokkal (kb. 1,3–1,5 ms: 44,1/48 kHz 64 … 384 kHz
  *     512), saját FIFO-val, így a késleltetés a hoszt blokkméretétől független és állandó: D + B minta.
  *   - mélyvágás: HP_lin = késl − LP_lin (LP_lin a fenti FFT-s, Butterworth-4 szerinti), egy kétcsatornás
- *     zita-példányban; a késleltetés fc-függő, ezért a vágás
- *     váltása (a frekvenciáé és a módé is) a láncban le-fel úsztatással megy.
+ *     zita-példányban; a késleltetés fc-függő (lásd lent: a mélyvágás váltásai).
  *   - keverés:  M_out = késl(M),   S_out = késl(S) − a·LP_lin(S); a késleltetés a 40 Hz-es legrosszabb esetre
  *     méretezett, a határfrekvenciától független. A határ változásakor az új kernel párhuzamosan bemelegszik (a teljes
  *     kernelhossznyi ideig fut a régi mellett), utána 20 ms-os áttűnés jön; csend nincs, a késleltetés nem változik.
@@ -56,7 +55,14 @@
  * CPU-túlterhelésből nem áll le és nem vált IIR-re (túlterheléskor a hangszál vár, ami T3-ként jelentkezik).
  *
  * Kikapcsolt résznél (a láncban nem hívjuk) és IIR módban 0 % keverésnél a kimenet bit-pontosan a bemenet. A 0 % és a
- * bekapcsolt keverés között a váltás 20 ms-os áttűnéssel megy.
+ * bekapcsolt keverés között a váltás 20 ms-os áttűnéssel megy. A mérték változása és az áttűnések simán indulnak és érkeznek
+ * (param_glide.hpp). IIR-ben új határfrekvenciánál a régi és az új szűrősor együtt fut 20 ms-ig; a két sor kimenetét a középső
+ * és az oldalsó ág azonos súllyal keveri, ezért a két ág közti fázis közben sem tér el.
+ *
+ * A mélyvágás váltásai szóló hang közben: három forrás van (nyers jel, IIR, FIR), közülük egy szól, és a be- és kikapcsolás
+ * meg a módváltás 20 ms alatt úszik át a másikra. IIR-ben a frekvencia hangmagasságban egyenletesen csúszik (20 ms). FIR-ben az
+ * új példány a szóló forrás mellett telik meg (a kernel teljes hosszáig, 15 Hz-en 0,7 s), és utána úszik át; addig a régi
+ * beállítás szól. A FIR késleltetése frekvenciafüggő, ezért az áttűnésnél a hang a két késleltetés különbségével odébb lép.
  */
 #include <algorithm>
 #include <atomic>
@@ -70,6 +76,7 @@
 
 #include "ee_dsp.hpp"
 #include "param_block.hpp"
+#include "param_glide.hpp"
 #include "rt_load_stats.hpp"
 #include "src_fft64.hpp"
 
@@ -122,6 +129,9 @@ public:
         b0_ = c[0]; b1_ = c[1]; b2_ = c[2]; a1_ = c[3]; a2_ = c[4];
     }
 
+    /** o együtthatói, a saját állapottal. */
+    void tuneAs(const Biquad& o) { b0_ = o.b0_; b1_ = o.b1_; b2_ = o.b2_; a1_ = o.a1_; a2_ = o.a2_; }
+
     double process(double x) {
         const double y = b0_ * x + z1_;
         z1_ = b1_ * x - a1_ * y + z2_;
@@ -157,6 +167,8 @@ public:
         a_.design(Biquad::Kind::HighPass, fc, sr, kButterworth4Q[0]);
         b_.design(Biquad::Kind::HighPass, fc, sr, kButterworth4Q[1]);
     }
+    /** o együtthatói, a saját állapottal. */
+    void tuneAs(const Butterworth4Hp& o) { a_.tuneAs(o.a_); b_.tuneAs(o.b_); }
     double process(double x) { return b_.process(a_.process(x)); }
     void reset() { a_.reset(); b_.reset(); }
 
@@ -420,15 +432,15 @@ public:
     void setSampleRate(uint32_t sr) {
         sr_ = sr > 0 ? static_cast<double>(sr) : 48000.0;
         srU_ = static_cast<uint32_t>(std::lround(sr_));
-        designMix();
-        apM_.reset();
-        apS_.reset();
-        lpS_.reset();
+        mix_.design(monoHz_, sr_);
+        mix_.reset();
+        fadeLeft_ = 0;
+        fadeLen_ = glideSamples(sr_, kMixRampMs);
+        a_.setLength(fadeLen_);
+        g_.setLength(fadeLen_);
         aStep_ = 1.0 / (kMixRampMs * 0.001 * sr_);
         primeStep_ = 1.0 / (kPrimeRampMs * 0.001 * sr_);
-        const int32_t hz = subsonicHz();
-        subHz_ = -1;   // a jelenlegi fc-t új mintavételi frekvencián tervezzük újra
-        setSubsonic(hz);
+        subF_.setLength(fadeLen_);
 
         // FIR: a keverés késleltetése (a háttérszál ugyanezzel a számítással tervezi a kernelt) és a késleltető vonalak.
         // A mélyvágásé képletből jön (subsonicFirLatency), táblázat nem kell.
@@ -443,6 +455,7 @@ public:
         sBuf_.assign(kWork, 0.0f);
         lpBuf_.assign(kWork, 0.0f);
         lpWarm_.assign(kWork, 0.0f);
+        for (auto& b : subTmp_) b.assign(kWork, 0.0f);
         // A régi mintavételhez épült futó példányok eldobása (a feldolgozás áll). A várakozót (pending) a háttérszál
         // olvashatja, ezért itt nem töröljük: a valós idejű szál a mintavétel alapján utasítja vissza
         dropHeld();
@@ -450,7 +463,7 @@ public:
         mixFailed_.store(false);
         subPrime_ = mixPrime_ = 1.0;
         xf_ = 0.0;
-        refreshStatus();
+        resetSub();
     }
 
     /**
@@ -463,7 +476,7 @@ public:
             if (FirUnit* u = r.exchange(nullptr, std::memory_order_acq_rel)) delete u;
         const bool subWant = build && d.subsonicHz > 0 && d.subsonicMode == kModeFir && !subFailed_.load();
         serviceOne(subPending_, subWant, sr, static_cast<double>(d.subsonicHz), true,
-                   activeSubKey_.load(std::memory_order_acquire), 0);
+                   activeSubKey_.load(std::memory_order_acquire), warmSubKey_.load(std::memory_order_acquire));
         const bool mixWant = build && d.has(kFlagMono) && d.monoMode >= kModeFir && !mixFailed_.load();
         serviceOne(mixPending_, mixWant, sr, mixHzOf(d), false, activeMixKey_.load(std::memory_order_acquire),
                    warmMixKey_.load(std::memory_order_acquire));
@@ -473,20 +486,20 @@ public:
 
     /** A beállítás életbe lépésekor (valós idejű szálból, foglalás nélkül). */
     void update(const ParamData& d) {
-        aTarget_ = std::clamp(static_cast<double>(d.monoAmount) / 100.0, 0.0, 1.0);
+        a_.set(std::clamp(static_cast<double>(d.monoAmount) / 100.0, 0.0, 1.0));
 
-        // Mélyvágás
-        const int32_t subMode = d.subsonicMode >= kModeFir ? kModeFir : kModeIir;
-        if (d.subsonicHz != subsonicHz() || subMode != subMode_) {
-            subFailed_.store(false, std::memory_order_relaxed);   // a beállítás változott: a FIR újra próbálható
-            if (subMode != subMode_) { subL_.reset(); subR_.reset(); }
-            subMode_ = subMode;
-            setSubsonic(d.subsonicHz);
-        }
-        if (subActive_ && (!subFirWanted() || subActive_->fc() != static_cast<double>(subHz_))) {
-            retire(subActive_);
-            subActive_ = nullptr;
-        }
+        // Mélyvágás: szóló hang közben a processSubsonic úszik át az új beállításra, különben azonnal az él
+        const int32_t subMode = d.subsonicMode >= kModeFir ? kModeFir : kModeIir, hz0 = std::max(0, d.subsonicHz);
+        if (hz0 != subHz_ || subMode != subMode_) subFailed_.store(false, std::memory_order_relaxed);   // a FIR újra próbálható
+        subMode_ = subMode;
+        subHz_ = hz0;
+        if (subHz_ > 0) subFc_ = static_cast<double>(subHz_);
+        subF_.set(std::log2(subFc_));
+        const auto elavult = [this](const FirUnit* u) { return !subFirWanted() || u->fc() != static_cast<double>(subHz_); };
+        if (subWarm_ && subLeft_ == 0 && elavult(subWarm_)) { retire(subWarm_); subWarm_ = nullptr; }
+        // Az induláskor még ki sem telt példány nem szólt: ha elavult, az új rögtön a helyére jöhet
+        if (subActive_ && subLeft_ == 0 && subActive_->fed() < subActive_->latency() && elavult(subActive_)) { retire(subActive_); subActive_ = nullptr; }
+        if (!subLive_) settleSub(false);
 
         // Mono-keverés
         const bool on = d.has(kFlagMono);
@@ -494,15 +507,16 @@ public:
         const double hz = mixHzOf(d);
         if (on != mixOn_ || mixMode != mixMode_) {
             mixFailed_.store(false, std::memory_order_relaxed);
-            if (mixMode != mixMode_) { apM_.reset(); apS_.reset(); lpS_.reset(); }
+            if (mixMode != mixMode_) { mix_.reset(); fadeLeft_ = 0; }
         } else if (hz != monoHz_) {
             mixFailed_.store(false, std::memory_order_relaxed);
         }
         mixOn_ = on;
         mixMode_ = mixMode;
-        // Új határfrekvencia: IIR-ben csak az együtthatók cserélődnek, az állapot marad (a csúszka húzása közben sincs
-        // kattanás); FIR-ben az új példány a háttérben készül, és áttűnéssel veszi át (processMix)
-        if (hz != monoHz_) { monoHz_ = hz; designMix(); }
+        // Új határfrekvencia: IIR-ben az új szűrősor a régi állapotából indul, és áttűnéssel veszi át (processMixIir); FIR-ben az
+        // új példány a háttérben készül, és ugyanígy áttűnik (processMix)
+        monoHz_ = hz;
+        if (!mixLive_) settle();
         if (!mixFirWanted()) dropMixUnits();
         refreshStatus();
     }
@@ -520,42 +534,58 @@ public:
      * Enhancer ne keltsen hallható felharmonikusokat. Vágás nélkül nem nyúl a jelhez.
      */
     void processSubsonic(float* L, float* R, size_t n) {
-        if (subHz_ <= 0) return;
-        if (subFirWanted()) {
-            takeSubPending();
-            if (!subActive_) {   // a példány még készül: csend
-                std::fill_n(L, n, 0.0f);
-                std::fill_n(R, n, 0.0f);
+        subLive_ = true;
+        while (n > 0) {
+            stepSub();
+            if (subLeft_ == 0 && !subWarm_) {   // egy forrás szól
+                if (runSub(L, R, n)) return;
+                failSub(L, R, n);
                 return;
             }
-            const size_t fedBefore = subActive_->fed();
-            subActive_->process(L, R, L, R, n);
-            if (subActive_->failed()) {
-                // A FIR-példány leállt: a blokk elveszett (a bemenet helyben felülíródott), innen IIR, felúsztatással
-                std::fill_n(L, n, 0.0f);
-                std::fill_n(R, n, 0.0f);
-                failSub();
-                return;
+            // Egy új FIR-példány telik, vagy áttűnés: a másik forrás a bemenet másolatán fut
+            const size_t c = std::min({ n, kWork, subLeft_ > 0 ? static_cast<size_t>(subLeft_) : n });
+            float *l = subTmp_[0].data(), *r = subTmp_[1].data();
+            std::memcpy(l, L, c * sizeof(float));
+            std::memcpy(r, R, c * sizeof(float));
+            const bool jo = runSub(L, R, c);
+            if (subWarm_) subWarm_->process(l, r, l, r, c);
+            else if (subNext_ == Sub::Iir) runSubIir(l, r, c);
+            if (!jo) {
+                failSub(L, R, c);
+            } else if (subWarm_ && subWarm_->failed()) {   // az új példány leállt: a szóló forrás marad, és innen úszik át IIR-re
+                retire(subWarm_);
+                subWarm_ = nullptr;
+                subLeft_ = 0;
+                noteSubFail();
+            } else if (subLeft_ > 0) {
+                for (size_t i = 0; i < c; ++i) {
+                    if (--subLeft_ == 0) {   // az utolsó minta már az új forrásé
+                        L[i] = l[i];
+                        R[i] = r[i];
+                        break;
+                    }
+                    const float w = static_cast<float>(glideShape(1.0 - static_cast<double>(subLeft_) / static_cast<double>(fadeLen_)));
+                    L[i] += w * (l[i] - L[i]);
+                    R[i] += w * (r[i] - R[i]);
+                }
+                if (subLeft_ == 0) switchSub(subNext_, true);
             }
-            const size_t lat = subActive_->latency();
-            const size_t silent = fedBefore >= lat ? 0 : std::min(n, lat - fedBefore);
-            std::fill_n(L, silent, 0.0f);
-            std::fill_n(R, silent, 0.0f);
-            applyPrime(subPrime_, L, R, silent, n);
-            return;
+            L += c;
+            R += c;
+            n -= c;
         }
-        for (size_t i = 0; i < n; ++i) {
-            L[i] = static_cast<float>(subL_.process(L[i]));
-            R[i] = static_cast<float>(subR_.process(R[i]));
-        }
-        applyPrime(subPrime_, L, R, 0, n);
     }
+
+    /** Kell-e hívni a processSubsonic-ot: van vágás, vagy még kiúszik. Ha nem, a subIdle jelzi, hogy a nyers jel szól. */
+    bool subRunning() const { return sub_ != Sub::Dry || subLeft_ > 0 || subTarget() != Sub::Dry; }
+    void subIdle() { subLive_ = true; }
 
     /**
      * A mono-keverés: a láncban a Stereo Tools után, a Crossfeed előtt. A szűrők a modul teljes ideje alatt futnak, így a
      * keverés be- és kikapcsolása nem indít tranzienst. g: a nyers és a feldolgozott ág közti áttűnés (0 = nyers).
      */
     void processMix(float* L, float* R, size_t n) {
+        mixLive_ = true;
         if (!mixFirWanted()) { processMixIir(L, R, n); return; }
         for (size_t off = 0; off < n;) {
             const size_t c = std::min(kWork, n - off);
@@ -576,17 +606,57 @@ public:
         subL_.reset();
         subR_.reset();
         if (subActive_) { retire(subActive_); subActive_ = nullptr; }
+        if (subWarm_) { retire(subWarm_); subWarm_ = nullptr; }
+        subLeft_ = 0;
+        subWait_ = false;
+        settleSub(true);
         refreshStatus();
     }
     void resetMix() {
-        apM_.reset();
-        apS_.reset();
-        lpS_.reset();
+        settle();
+        mix_.reset();
         dropMixUnits();
         refreshStatus();
     }
 
-    int32_t subsonicHz() const { return subHz_ < 0 ? 0 : subHz_; }
+    /**
+     * Néma pillanatban a mélyvágás azonnal a beállított. Ha FIR kell, és nincs kész: amíg elkészül, csend (mint induláskor), de ami már
+     * szól, miközben az új telik, az szól tovább. restart: akkor is csend, ha most más szól.
+     */
+    void settleSub(bool restart) {
+        const Sub t = subTarget();
+        if (subLeft_ > 0) {
+            subLeft_ = 0;
+            switchSub(subNext_, true);
+        }
+        if (t == Sub::Fir) {
+            if (!subSatisfied() && (restart || (sub_ != Sub::Fir && !subWait_))) {
+                FirUnit* w = subWarm_;
+                subWarm_ = nullptr;
+                switchSub(Sub::Fir);
+                subActive_ = w;   // ha már telik, onnan folytatja
+                subPrime_ = 0.0;
+                refreshStatus();
+            }
+        } else {
+            if (sub_ != t) switchSub(t);
+            snapSubHz();
+        }
+        subLive_ = false;
+    }
+
+    /** A keverés mértéke és (IIR-ben) a határfrekvenciája azonnal a beállított, áttűnés nélkül (néma pillanatban). */
+    void settle() {
+        a_.snap();
+        g_.snap(a_.value() > 0.0 ? 1.0 : 0.0);
+        mix_.design(monoHz_, sr_);
+        fadeLeft_ = 0;
+        mixLive_ = false;
+    }
+
+    int32_t subsonicHz() const { return subHz_; }
+    /** A most szóló mélyvágás késleltetése (valós idejű szál): az áttűnésig a régié. A subLatency a beállításé. */
+    size_t subPlayingLatency() const { return sub_ != Sub::Fir ? 0 : subActive_ ? subActive_->latency() : subLatency(); }
 
     // ------------------------------------------------------------ bármely szálról
 
@@ -613,10 +683,10 @@ public:
     // ------------------------------------------------------------ teszt (a valós idejű szál állapota)
 
     /** A FIR-ág kész és kitelt-e (a kimenet már valódi jel). */
-    bool subFirReady() const { return subActive_ && subActive_->fed() >= subActive_->latency(); }
+    bool subFirReady() const { return subActive_ && subSatisfied() && subActive_->fed() >= subActive_->latency(); }
     bool mixFirReady() const { return mixActive_ && mixActive_->fed() >= mixActive_->latency() && !mixWarm_; }
     /** Van-e aktív FIR-példány (csak a valós idejű szálról olvasd; a hangidő-könyveléshez). */
-    bool hasActiveSubFir() const noexcept { return subActive_ != nullptr; }
+    bool hasActiveSubFir() const noexcept { return subActive_ != nullptr || subWarm_ != nullptr; }
     bool hasActiveMixFir() const noexcept { return mixActive_ != nullptr || mixWarm_ != nullptr; }
     /**
      * Csak egységteszthez (H2): egy készített FirUnit példány behelyezése a pending helyre, hogy a valós idejű
@@ -645,22 +715,118 @@ private:
     bool subFirWanted() const { return subHz_ > 0 && subMode_ == kModeFir && !subFailed_.load(std::memory_order_relaxed); }
     bool mixFirWanted() const { return mixOn_ && mixMode_ == kModeFir && !mixFailed_.load(std::memory_order_relaxed); }
 
-    void setSubsonic(int32_t hz) {
-        if (hz == subHz_) return;
-        subHz_ = hz;
-        if (subHz_ > 0) {
-            subL_.design(static_cast<double>(subHz_), sr_);
-            subR_.design(static_cast<double>(subHz_), sr_);
+    // ---- mélyvágás
+
+    enum class Sub { Dry, Iir, Fir };   // ami szól: a nyers jel, az IIR-szűrő vagy a FIR-példány
+    Sub subTarget() const { return subHz_ <= 0 ? Sub::Dry : subFirWanted() ? Sub::Fir : Sub::Iir; }
+    /** A beállított forrás szól-e (FIR-ben a beállított frekvenciával, vagy induláskor még a példányra várva). Az IIR frekvenciája magától csúszik. */
+    bool subSatisfied() const {
+        return subLeft_ == 0 && sub_ == subTarget() && (sub_ != Sub::Fir || !subActive_ || subActive_->fc() == static_cast<double>(subHz_));
+    }
+    void designSub(double hz) {
+        subL_.design(hz, sr_);
+        subR_.tuneAs(subL_);
+    }
+    void snapSubHz() {
+        subF_.snap();
+        designSub(subFc_);
+    }
+    /** Mostantól s szól; a FIR a bemelegedett példánnyal, az IIR üres állapotból (szurtEddig: az áttűnés alatt már futott). */
+    void switchSub(Sub s, bool szurtEddig = false) {
+        if (subActive_) { retire(subActive_); subActive_ = nullptr; }
+        if (s == Sub::Fir) {
+            subActive_ = subWarm_;
+            subWarm_ = nullptr;
+        } else if (s == Sub::Iir && !szurtEddig) {
+            subL_.reset();
+            subR_.reset();
         }
-        subL_.reset();
-        subR_.reset();
+        sub_ = s;
+        subPrime_ = 1.0;
+        subWait_ = false;
+        refreshStatus();
+    }
+    /** Hívásonként, illetve a segédpuffer egységeként: a példány átvétele, és ha a beállítás más, mint ami szól, az áttűnés indítása. */
+    void stepSub() {
+        if (subLeft_ > 0) return;
+        const Sub t = subTarget();
+        if (subSatisfied()) {
+            if (subWarm_) { retire(subWarm_); subWarm_ = nullptr; refreshStatus(); }
+            if (sub_ == Sub::Fir && !subActive_) takeSubPending(subActive_);
+            return;
+        }
+        subWait_ = true;
+        if (t != Sub::Fir && subWarm_) { retire(subWarm_); subWarm_ = nullptr; refreshStatus(); }
+        if (t == Sub::Fir) {
+            if (!subWarm_) takeSubPending(subWarm_);
+            if (!subWarm_ || subWarm_->fed() < subWarm_->settleSamples()) return;   // addig a régi szól
+        } else if (t == Sub::Iir) {
+            subL_.reset();
+            subR_.reset();
+            snapSubHz();
+        }
+        subNext_ = t;
+        subLeft_ = fadeLen_;
+    }
+    void runSubIir(float* L, float* R, size_t n) {
+        for (size_t i = 0; i < n; ++i) {
+            if (!subF_.still()) {
+                const double f = subF_.next();
+                designSub(subF_.still() ? subFc_ : std::exp2(f));
+            }
+            L[i] = static_cast<float>(subL_.process(L[i]));
+            R[i] = static_cast<float>(subR_.process(R[i]));
+        }
+    }
+    /** A szóló forrás, helyben. false: a FIR-példány leállt (a bemenet elveszett). */
+    bool runSub(float* L, float* R, size_t n) {
+        if (sub_ == Sub::Dry) return true;
+        if (sub_ == Sub::Iir) {
+            runSubIir(L, R, n);
+            applyPrime(subPrime_, L, R, 0, n);
+            return true;
+        }
+        if (!subActive_) {   // induláskor, amíg a példány készül: csend
+            std::fill_n(L, n, 0.0f);
+            std::fill_n(R, n, 0.0f);
+            return true;
+        }
+        const size_t fedBefore = subActive_->fed();
+        subActive_->process(L, R, L, R, n);
+        if (subActive_->failed()) return false;
+        const size_t lat = subActive_->latency();
+        const size_t silent = fedBefore >= lat ? 0 : std::min(n, lat - fedBefore);
+        std::fill_n(L, silent, 0.0f);
+        std::fill_n(R, silent, 0.0f);
+        applyPrime(subPrime_, L, R, silent, n);
+        return true;
     }
 
-    /** A mono-keverés szűrői a határfrekvencián; csak az együtthatók cserélődnek, az állapot marad. */
-    void designMix() {
-        apM_.design(Biquad::Kind::AllPass, monoHz_, sr_);
-        apS_.design(Biquad::Kind::AllPass, monoHz_, sr_);
-        lpS_.design(Biquad::Kind::LowPass, monoHz_, sr_);
+    /** A mono-keverés IIR-szűrői egy határfrekvencián. */
+    struct MixFilters {
+        Biquad apM, apS;         // LR4 felül- + aluláteresztő összege = másodrendű mindenáteresztő (M és S azonosan)
+        LinkwitzRiley4 lpS;      // az oldalsó jel mély része, ezt vesszük el a keveréssel
+        double hz = 0.0;
+        /** Csak az együtthatók cserélődnek, az állapot marad. */
+        void design(double fc, double sr) {
+            hz = fc;
+            apM.design(Biquad::Kind::AllPass, fc, sr);
+            apS.design(Biquad::Kind::AllPass, fc, sr);
+            lpS.design(Biquad::Kind::LowPass, fc, sr);
+        }
+        void reset() {
+            apM.reset();
+            apS.reset();
+            lpS.reset();
+        }
+    };
+
+    /** A keverés és a nyers / feldolgozott áttűnés következő értéke. Az utóbbi a keveréssel együtt indul, és csak akkor tér
+     *  vissza a nyers jelre, ha a keverés már 0. */
+    void stepAmount(double& a, double& g) {
+        a = a_.next();
+        g_.set(a_.target() > 0.0 || a > 0.0 ? 1.0 : 0.0);
+        g = g_.next();
     }
 
     /** A késleltetések és a futó mód közzététele (más szálaknak). */
@@ -673,6 +839,7 @@ private:
         mixModeActive_.store(mixFir ? kModeFir : kModeIir, std::memory_order_relaxed);
         activeSubKey_.store(subActive_ ? key(subActive_->sampleRate(), subActive_->fc()) : 0, std::memory_order_release);
         activeMixKey_.store(mixActive_ ? key(mixActive_->sampleRate(), mixActive_->fc()) : 0, std::memory_order_release);
+        warmSubKey_.store(subWarm_ ? key(subWarm_->sampleRate(), subWarm_->fc()) : 0, std::memory_order_release);
         warmMixKey_.store(mixWarm_ ? key(mixWarm_->sampleRate(), mixWarm_->fc()) : 0, std::memory_order_release);
     }
 
@@ -693,7 +860,7 @@ private:
         return f;
     }
 
-    /** A háttérszálnak adja a lecserélt példányt. A kTakeFree feltétel miatt mindig van hely (legfeljebb 3 példány fut). */
+    /** A háttérszálnak adja a lecserélt példányt. A kTakeFree feltétel miatt mindig van hely (legfeljebb 4 példány fut). */
     void retire(FirUnit* u) {
         if (!u) return;
         for (auto& r : retired_) {
@@ -709,13 +876,13 @@ private:
         xf_ = 0.0;
     }
 
-    void takeSubPending() {
-        if (subActive_ || freeRetired() < kTakeFree) return;
+    void takeSubPending(FirUnit*& hely) {
+        if (freeRetired() < kTakeFree) return;
         FirUnit* p = subPending_.exchange(nullptr, std::memory_order_acq_rel);
         if (!p) return;
         if (p->sampleRate() != srU_ || p->fc() != static_cast<double>(subHz_)) { retire(p); return; }
-        subActive_ = p;
-        subPrime_ = 0.0;
+        hely = p;
+        if (&hely == &subActive_) subPrime_ = 0.0;
         refreshStatus();
     }
 
@@ -737,15 +904,19 @@ private:
         refreshStatus();
     }
 
-    void failSub() {
-        retire(subActive_);
-        subActive_ = nullptr;
-        if (!subFailed_.exchange(true, std::memory_order_relaxed)) {
-            helperStops_.add(1);
-        }
-        subL_.reset();
-        subR_.reset();
+    /** A szóló FIR-példány leállt: a blokk elveszett (a bemenet helyben felülíródott), innen IIR, felúsztatással. */
+    void failSub(float* L, float* R, size_t n) {
+        std::fill_n(L, n, 0.0f);
+        std::fill_n(R, n, 0.0f);
+        if (subWarm_) { retire(subWarm_); subWarm_ = nullptr; }
+        subLeft_ = 0;
+        switchSub(Sub::Iir);
+        snapSubHz();
         subPrime_ = 0.0;
+        noteSubFail();
+    }
+    void noteSubFail() {
+        if (!subFailed_.exchange(true, std::memory_order_relaxed)) helperStops_.add(1);
         refreshStatus();
     }
 
@@ -754,9 +925,8 @@ private:
         if (!mixFailed_.exchange(true, std::memory_order_relaxed)) {
             helperStops_.add(1);
         }
-        apM_.reset();
-        apS_.reset();
-        lpS_.reset();
+        settle();
+        mix_.reset();
         mixPrime_ = 0.0;
         refreshStatus();
     }
@@ -766,17 +936,27 @@ private:
             const double l = L[i], r = R[i];
             const double m = 0.5 * (l + r);
             const double s = 0.5 * (l - r);
-            const double mAp = apM_.process(m);
-            const double sAp = apS_.process(s);
-            const double sLp = lpS_.process(s);
-            if (aCur_ != aTarget_) aCur_ += std::clamp(aTarget_ - aCur_, -aStep_, aStep_);
-            // Az áttűnés a keveréssel együtt indul, és csak akkor tér vissza a nyers jelre, ha a keverés már 0
-            const double gTarget = (aTarget_ > 0.0 || aCur_ > 0.0) ? 1.0 : 0.0;
-            if (gCur_ != gTarget) gCur_ += std::clamp(gTarget - gCur_, -aStep_, aStep_);
-            if (gCur_ <= 0.0) continue;   // 0 %: a jel érintetlen (bit-pontos)
-            const double sOut = sAp - aCur_ * sLp;
+            if (fadeLeft_ == 0 && mix_.hz != monoHz_) {
+                old_ = mix_;
+                mix_.design(monoHz_, sr_);
+                fadeLeft_ = fadeLen_;
+            }
+            double mAp = mix_.apM.process(m);
+            double sAp = mix_.apS.process(s);
+            double sLp = mix_.lpS.process(s);
+            if (fadeLeft_ > 0) {
+                const double w = glideShape(1.0 - static_cast<double>(--fadeLeft_) / static_cast<double>(fadeLen_));
+                const double m0 = old_.apM.process(m), s0 = old_.apS.process(s), l0 = old_.lpS.process(s);
+                mAp = m0 + w * (mAp - m0);
+                sAp = s0 + w * (sAp - s0);
+                sLp = l0 + w * (sLp - l0);
+            }
+            double a, g;
+            stepAmount(a, g);
+            if (g <= 0.0) continue;   // 0 %: a jel érintetlen (bit-pontos)
+            const double sOut = sAp - a * sLp;
             double lo = mAp + sOut, ro = mAp - sOut;
-            if (gCur_ < 1.0) { lo = l + gCur_ * (lo - l); ro = r + gCur_ * (ro - r); }
+            if (g < 1.0) { lo = l + g * (lo - l); ro = r + g * (ro - r); }
             L[i] = static_cast<float>(lo);
             R[i] = static_cast<float>(ro);
         }
@@ -812,20 +992,19 @@ private:
             const float ld = dlL_[rd], rdv = dlR_[rd];
             double lp = lpBuf_[i];
             if (xfading) {
-                lp += xf_ * (static_cast<double>(lpWarm_[i]) - lp);
+                lp += glideShape(xf_) * (static_cast<double>(lpWarm_[i]) - lp);
                 xf_ = std::min(1.0, xf_ + aStep_);
             }
-            if (aCur_ != aTarget_) aCur_ += std::clamp(aTarget_ - aCur_, -aStep_, aStep_);
-            const double gTarget = (aTarget_ > 0.0 || aCur_ > 0.0) ? 1.0 : 0.0;
-            if (gCur_ != gTarget) gCur_ += std::clamp(gTarget - gCur_, -aStep_, aStep_);
-            if (gCur_ <= 0.0) {   // 0 %: a késleltetett bemenet, bitre azonosan
+            double a, g;
+            stepAmount(a, g);
+            if (g <= 0.0) {   // 0 %: a késleltetett bemenet, bitre azonosan
                 L[i] = ld;
                 R[i] = rdv;
                 continue;
             }
             // L = M + S_out = késl(L) − a·LP(S),  R = M − S_out = késl(R) + a·LP(S)
-            double lo = ld - aCur_ * lp, ro = rdv + aCur_ * lp;
-            if (gCur_ < 1.0) { lo = ld + gCur_ * (lo - ld); ro = rdv + gCur_ * (ro - rdv); }
+            double lo = ld - a * lp, ro = rdv + a * lp;
+            if (g < 1.0) { lo = ld + g * (lo - ld); ro = rdv + g * (ro - rdv); }
             L[i] = static_cast<float>(lo);
             R[i] = static_cast<float>(ro);
         }
@@ -873,6 +1052,7 @@ private:
     /** A valós idejű szál példányainak eldobása (nem valós idejű, leállított feldolgozás mellett). */
     void dropHeld() {
         delete subActive_; subActive_ = nullptr;
+        delete subWarm_; subWarm_ = nullptr;
         delete mixActive_; mixActive_ = nullptr;
         delete mixWarm_; mixWarm_ = nullptr;
         xf_ = 0.0;
@@ -895,22 +1075,30 @@ private:
     int32_t subMode_ = kModeIir, mixMode_ = kModeIir;
     bool mixOn_ = false;
     Butterworth4Hp subL_, subR_;    // a mélyvágás (S2 óta Butterworth-4; a keverés LR4 marad)
-    Biquad apM_, apS_;         // LR4 felül- + aluláteresztő összege = másodrendű mindenáteresztő (M és S azonosan)
-    LinkwitzRiley4 lpS_;        // az oldalsó jel mély része, ezt vesszük el a keveréssel
-    double aTarget_ = 0.0, aCur_ = 0.0, aStep_ = 0.0;
-    double gCur_ = 0.0;
+    Sub sub_ = Sub::Dry, subNext_ = Sub::Dry;   // a mélyvágás szóló forrása, és amire átúszik (subLeft_ > 0)
+    uint32_t subLeft_ = 0;
+    double subFc_ = 20.0;           // az utolsó beállított frekvencia (kikapcsolva is: addig ezen úszik ki)
+    GlideT<double> subF_{ 0.0 };    // az IIR frekvenciájának kettes alapú logaritmusa
+    bool subLive_ = false;          // szólt-e a lánc az indulás vagy a legutóbbi settleSub() óta
+    bool subWait_ = false;          // a beállított FIR-példányra várva más szól
+    MixFilters mix_, old_;      // a futó szűrősor, és áttűnés közben a régi határfrekvenciájú
+    uint32_t fadeLen_ = 960, fadeLeft_ = 0;
+    GlideT<double> a_{ 0.0 }, g_{ 0.0 };   // a keverés mértéke (0..1), és a nyers (0) / feldolgozott (1) ág
+    bool mixLive_ = false;      // szólt-e a keverés az indulás vagy a legutóbbi settle() óta
+    double aStep_ = 0.0;        // a FIR-példányok áttűnésének lépése (kMixRampMs)
     double primeStep_ = 0.0, subPrime_ = 1.0, mixPrime_ = 1.0;
 
     // FIR (valós idejű szál)
     uint32_t block_ = 64;
     size_t mixD_ = 0;
     FirUnit* subActive_ = nullptr;
+    FirUnit* subWarm_ = nullptr;    // a beállítás változásakor telő új példány
     FirUnit* mixActive_ = nullptr;
     FirUnit* mixWarm_ = nullptr;    // a határfrekvencia változásakor bemelegedő új példány
     double xf_ = 0.0;               // áttűnés a futóról a bemelegedettre (0..1)
     std::vector<float> dlL_, dlR_;  // a keverés nyers ága (késleltető vonal)
     size_t dlMask_ = 0, dlPos_ = 0;
-    std::vector<float> sBuf_, lpBuf_, lpWarm_;
+    std::vector<float> sBuf_, lpBuf_, lpWarm_, subTmp_[2];
 
     // a szálak között
     std::atomic<FirUnit*> subPending_{nullptr}, mixPending_{nullptr};
@@ -919,7 +1107,7 @@ private:
     load::AtomicCounter helperStops_;   // T4: írja: hangszál (failSub/failMix átmenetkor); olvassa: figyelő szál / hibajelentés
     load::HelperCpuCounters* subHelperCpu_ = nullptr; // mélyvágás FIR (U5); írja: létrehozó szál; olvassa: serviceWorker (háttérszál)
     load::HelperCpuCounters* mixHelperCpu_ = nullptr; // mono-keverés FIR (U5); írja: létrehozó szál; olvassa: serviceWorker (háttérszál)
-    std::atomic<uint64_t> activeSubKey_{0}, activeMixKey_{0}, warmMixKey_{0};
+    std::atomic<uint64_t> activeSubKey_{0}, activeMixKey_{0}, warmSubKey_{0}, warmMixKey_{0};
     std::atomic<size_t> subLat_{0}, mixLat_{0};
     std::atomic<int32_t> subModeActive_{kModeIir}, mixModeActive_{kModeIir};
 };
