@@ -1016,7 +1016,10 @@ int main(int argc, char** argv) {
 
     // A beépített lejátszó kimenete és a kizárólagos módú saját lánca (a lánc a lejátszónál tovább él);
     // a visszaállított láncot azonnal megkapja, hogy az első GUI-módosítás előtt is egyezzen a pluginnal
-    PlayerDsp playerDsp(current);
+    // A kupacon, mert a lánc a moduljaival együtt nő (most ~190 KB), a főszál verme pedig 1 MB; itt jön létre és itt szűnik meg, mint
+    // egy helyi változó
+    const auto playerDspOwned = std::make_unique<PlayerDsp>(current);
+    PlayerDsp& playerDsp = *playerDspOwned;
     auto playerOutOwned = std::make_unique<player::WinPlayerOutput>();
     player::WinPlayerOutput& playerOut = *playerOutOwned;
     playerOut.setExclusiveDsp(&playerDsp);
