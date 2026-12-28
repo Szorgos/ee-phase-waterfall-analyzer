@@ -4771,6 +4771,6 @@
   "why.noMorePages": "Nincs több oldal.",
   "why.maxSections": "Elérted a szakaszok felső határát.",
   "why.needTest": "Előbb futtasd le a mikrofon útvonaltesztjét.",
-  "open.refused": "Ezt a fájlt nem tudjuk megnyitni: nem található, ismeretlen típusú, vagy hálózati útvonalon van.",
+  "open.refused": "Ezt a fájlt nem tudjuk megnyitni: nem érhető el, vagy ismeretlen a típusa.",
   "open.otherMachine": "Most egy másik gépet irányítasz. A fájl megnyitásához előbb válts vissza erre a gépre."
 }
