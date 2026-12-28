@@ -154,7 +154,7 @@ r = next(m for k, _, m in reversed(c.got) if k == "remote" and len(str(m.get("co
 p = Client("/?pair=%s&client=aqulify_remote&name=Teszt&app=%s" % (r["code"], "ab" * 16), port=r.get("port", RPORT))
 until(lambda: p.last("paired") and p.last("state"))
 check(folders(p, videos=True) == before and "videos" not in p.ask("library", type="library_info"), "a vendég a külön kérésre is a mai választ kapja, szám, cím és azonosító nélkül")
-check((p.ask("queue_result", type="queue_play", source="videos", ids=[vid]) or {}).get("error") == "unknown" and not h.last("video_open"), "a vendég nem indíthatja")
+check((p.ask("queue_result", type="queue_play", source="videos", ids=[vid]) or {}).get("error") == "remote" and not h.last("video_open"), "a vendég nem indíthatja")
 dev = p.last("paired")["id"]
 c.send(type="remote_set_admin", id=dev, admin=True)
 until(lambda: any(k == "machine" and m.get("admin") is True for k, _, m in p.got))
@@ -166,6 +166,11 @@ p.send(type="queue_play", source="videos", ids=[vid])
 check(until(lambda: h.last("video_open")) and h.last("video_open")["path"] == film, "a rendszergazda távolról elindítja")
 until(lambda: (c.ask("video_list", type="video_list") or {}).get("items"))
 items = c.last("video_list")["items"]
+check(p.ask("video_list", type="video_list")["items"] == items, "a megnyitott filmek listáját a rendszergazda is látja")
+c.send(type="remote_set_admin", id=dev, admin=False)
+until(lambda: any(k == "machine" and m.get("admin") is False for k, _, m in p.got))
+check(p.ask("video_list", type="video_list") == {"type": "video_list", "items": [], "error": "remote"} and
+      (p.ask("queue_result", type="queue_play", source="videos", ids=[vid]) or {}).get("error") == "remote", "a vendég a már megnyitott filmeket sem látja, és nem indíthatja")
 check(len(items) == 1 and items[0]["id"] == vid, "elindulás után, és csak az, ott van a megnyitott filmek között")
 c.send(type="queue_clear")
 
