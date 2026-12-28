@@ -162,6 +162,7 @@
   "lim.ovsTitle": "El sobremuestreo se puede configurar en el selector de Sobremuestreo",
   "lim.ovsLabel": "Sobremuestreo:",
   "lim.truePeakOff": "A {rate}, el sobremuestreo True Peak no se ejecuta (a partir de {limit} el limitador no sobremuestrea).",
+  "lim.fullOvershoot": "Los modos «Full» pueden superar el umbral en unos 2 dB como máximo. «Half» y «True Peak» lo respetan con exactitud.",
   "lim.desc": "Evita que los aumentos en el EQ o la corrección de sala lleven el filtro analógico de reconstrucción del DAC a recortes digitales. La protección principal contra recortes es una preamplificación correcta (adaptada a la curva completa de EQ); el limitador es una <strong>red de seguridad</strong> (se activa automáticamente al cargar un perfil con preamplificación negativa) y no es un protector auditivo.",
   "lim.meterTitle": "Dinámica y atenuación en tiempo real (reducción de ganancia)",
   "lim.thresholdMark": "Umbral",

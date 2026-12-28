@@ -159,6 +159,11 @@ export function LimiterPanel() {
           onChange={(oversampling) => setLimiter({ oversampling })}
           testId="select-lim-ovs"
         />
+        {LIM_OVS_LABELS[lim.oversampling]?.startsWith("Full") && (
+          <p className="m-0 text-[11px] leading-snug text-ink-subtle" data-testid="lim-full-overshoot">
+            {t("lim.fullOvershoot")}
+          </p>
+        )}
         <QualityNote id="limiter" />
         <ParamSelect
           label="Dither"

@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Oversampling can be set in the Oversampling selector",
   "lim.ovsLabel": "Oversampling:",
   "lim.truePeakOff": "At {rate}, True Peak oversampling does not run (from {limit} up the limiter does not oversample).",
+  "lim.fullOvershoot": "The “Full” settings can exceed the threshold by up to about 2 dB. “Half” and “True Peak” keep to it exactly.",
   "lim.desc": "Prevents boosts in the EQ or room correction from driving the DAC's analog reconstruction filter into digital clipping. The primary protection against clipping is a correct preamp (matched to the full EQ curve); the limiter is a <strong>safety net</strong> (it switches on automatically when a profile with a negative preamp is loaded) and is not a hearing protection device.",
   "lim.meterTitle": "Real-time dynamics & attenuation (gain reduction)",
   "lim.thresholdMark": "Threshold",

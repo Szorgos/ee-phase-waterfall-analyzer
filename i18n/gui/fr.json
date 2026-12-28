@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Le suréchantillonnage se règle dans le sélecteur de suréchantillonnage",
   "lim.ovsLabel": "Suréchantillonnage :",
   "lim.truePeakOff": "À {rate}, le suréchantillonnage True Peak ne fonctionne pas (à partir de {limit}, le limiteur ne suréchantillonne pas).",
+  "lim.fullOvershoot": "Les réglages « Full » peuvent dépasser le seuil d’environ 2 dB au maximum. « Half » et « True Peak » le respectent exactement.",
   "lim.desc": "Empêche les amplifications de l'EQ ou de la correction de pièce de pousser le filtre de reconstruction analogique du DAC dans l'écrêtage numérique. La protection principale contre l'écrêtage est un préampli correct (adapté à la courbe EQ complète) ; le limiteur est un <strong>filet de sécurité</strong> (il s'active automatiquement au chargement d'un profil avec un préampli négatif) et ne constitue pas un protecteur auditif.",
   "lim.meterTitle": "Dynamique et atténuation en temps réel (réduction de gain)",
   "lim.thresholdMark": "Seuil",

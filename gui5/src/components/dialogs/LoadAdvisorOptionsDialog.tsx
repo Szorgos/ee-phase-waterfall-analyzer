@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Cpu, X } from "lucide-react";
+import { isPhaseSmoothOn } from "@/dsp/phaseSmooth";
 import { isSubsonicOn } from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -38,6 +39,7 @@ export function LoadAdvisorOptionsDialog() {
   const masterBypass = useAppStore((s) => s.masterBypass);
   const modules = useDspStore((s) => s.modules);
   const subsonicOn = useDspStore(isSubsonicOn);
+  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
 
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
@@ -50,7 +52,7 @@ export function LoadAdvisorOptionsDialog() {
   const options = Array.isArray(la?.options) ? la.options : [];
   const where = la?.where;
   const lowThresholdPi = typeof la?.threshold === "number" && la.threshold <= 20;
-  const hasActiveDsp = !masterBypass && (subsonicOn || Object.values(modules).some(Boolean));
+  const hasActiveDsp = !masterBypass && (subsonicOn || phaseSmoothOn || Object.values(modules).some(Boolean));
 
   const [selectedKey, setSelectedKey] = useState<string>("");
 

@@ -275,6 +275,7 @@
   "lim.meterTitle": "Dynamika a útlum v reálném čase (Gain Reduction)",
   "lim.ovsLabel": "Převzorkování:",
   "lim.truePeakOff": "Při {rate} převzorkování True Peak neběží (od {limit} výše limiter nepřevzorkuje).",
+  "lim.fullOvershoot": "Režimy „Full“ mohou práh překročit nejvýše asi o 2 dB. Přesně ho drží režimy „Half“ a „True Peak“.",
   "lim.ovsTitle": "Převzorkování lze nastavit v nabídce Převzorkování",
   "lim.stateOff": "vypnuto",
   "lim.stateOn": "zapnuto",

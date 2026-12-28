@@ -622,7 +622,12 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         if (size != want) return false;
         ParamData d{};
         std::memcpy(static_cast<void*>(&d), bytes, want);
-        d.magicCompare = 0;   // az A/B összehasonlítás nem marad bekapcsolva újraindítás után
+        d.magicCompare = 0;   // az A/B összehasonlítás nem marad bekapcsolva újraindítás után, egyik modulnál sem
+        d.eqCompare = 0;
+        d.convCompare = 0;
+        d.bassCompare = 0;
+        d.monoCompare = 0;
+        d.bassListen = 0;     // „Csak a felharmonikusok”: hallgatási segéd, a zene nem tűnhet el miatta újraindítás után
         d.loudCompare = 0;
         d.stCompare = 0;
         d.harmCompare = 0;

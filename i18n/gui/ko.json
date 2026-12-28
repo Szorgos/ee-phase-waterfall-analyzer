@@ -258,6 +258,7 @@
   "lim.ovsTitle": "오버샘플링 선택기에서 설정할 수 있습니다",
   "lim.ovsLabel": "오버샘플링:",
   "lim.truePeakOff": "{rate}에서는 True Peak 오버샘플링이 실행되지 않습니다 ({limit} 이상에서는 리미터가 오버샘플링하지 않습니다).",
+  "lim.fullOvershoot": "‘Full’ 단계는 임계값을 최대 약 2 dB까지 넘을 수 있습니다. ‘Half’와 ‘True Peak’는 임계값을 정확히 지킵니다.",
   "lim.desc": "EQ나 룸 보정의 증폭으로 인해 DAC의 아날로그 재구성 필터가 디지털 클리핑에 빠지는 것을 방지합니다. 클리핑에 대한 주요 보호 수단은 올바른 프리앰프(전체 EQ 곡선에 맞춤)입니다. 리미터는 <strong>안전망</strong> 역할을 하며(음수 프리앰프 프로필 로드 시 자동 작동), 청력 보호 장비가 아닙니다.",
   "lim.meterTitle": "실시간 다이내믹스 및 감쇠 (Gain Reduction)",
   "lim.thresholdMark": "임계값",

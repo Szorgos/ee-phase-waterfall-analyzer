@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Oversamplingul poate fi setat în fila Oversampling",
   "lim.ovsLabel": "Supraeșantionare:",
   "lim.truePeakOff": "La {rate}, supraeșantionarea True Peak nu rulează (de la {limit} în sus limitatorul nu supraeșantionează).",
+  "lim.fullOvershoot": "Treptele „Full” pot depăși pragul cu cel mult aproximativ 2 dB. „Half” și „True Peak” îl respectă exact.",
   "lim.desc": "Previne ca amplificările din EQ sau corecția de cameră să ducă filtrul de reconstrucție analogică al DAC-ului în clipping digital. Protecția principală este o preamplificare corectă; limitatorul este o <strong>plasă de siguranță</strong> (se activează automat la încărcarea unui profil cu preamp negativ) și nu un dispozitiv de protecție a auzului.",
   "lim.meterTitle": "Dinamică și atenuare în timp real",
   "lim.thresholdMark": "Prag",

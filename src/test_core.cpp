@@ -3035,6 +3035,116 @@ static void testBridgeEqLowBands() {
           "K21: a profil mezője érvényesül; régi (mező nélküli) profilnál pontos");
 }
 
+/**
+ * A kikapcsolási bejárás leletei a motorban (2026-12-28): az A/B „Eredeti” állása és a Bass „Csak a felharmonikusok”
+ * kapcsolója nem maradhat bent, és a profillal jött csatornakésleltetés a következő profilnál visszaáll.
+ */
+static void testKikapcsolas() {
+    std::printf("[KI] Kikapcsolás: A/B a kizáró párnál és újraindításkor, Bass Listen, a profil csatornakésleltetése\n");
+    {
+        ParamData d = transparentParams();
+        d.eqCompare = d.convCompare = d.bassCompare = d.monoCompare = d.loudCompare = d.stCompare = d.magicCompare = 1;
+        d.harmCompare = d.compCompare = d.bassListen = 1;
+        ParamData r;
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&d), sizeof(d), kParamLayoutVersion, sizeof(d), r) && r.eqCompare == 0 &&
+                  r.convCompare == 0 && r.bassCompare == 0 && r.monoCompare == 0 && r.loudCompare == 0 && r.stCompare == 0 &&
+                  r.magicCompare == 0 && r.harmCompare == 0 && r.compCompare == 0,
+              "újraindítás után minden modul „Feldolgozott”");
+        CHECK(r.bassListen == 0, "újraindítás után a Bass Listen kikapcsolva");
+    }
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    const std::string eq = R"("bands":[{"type":1,"freq":100,"gain":2,"q":1}],"preamp":0)";
+    const std::string body = R"("presets":{"Kés":{)" + eq + R"(,"delayLMs":0,"delayRMs":10},"Kés2":{)" + eq + R"(,"delayLMs":3},"Sima":{)" + eq +
+                             R"(},"Szűrő":{"kind":"ir","ir":{"id":"aabbccdd00112233"},"bands":[]}}})";
+    std::string presets = R"({"version":1,"active":"Sima",)" + body;
+    IrData ir;
+    ir.name = "szoba"; ir.sampleRate = 48000; ir.left.assign(64, 0.0f); ir.left[0] = 1.0f;
+    const std::string irFile = encodeIrFile(ir);
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presets; };
+    cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+    cb.loadLibraryIr = [&](const std::string& id) { return id == "aabbccdd00112233" ? irFile : std::string(); };
+    cb.setIr = [](IrData) {};
+    WebSocketBridge bridge(28989);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul a 28989-es porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28989, "/", nullptr, 3000);
+    CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    // A motor sorrendben dolgoz fel: a get_eq_response válasza után az előttük lévő üzenetek már hatottak
+    int seq = 700;
+    const auto send = [&](std::initializer_list<const char*> msgs) {
+        for (const char* m : msgs) wsSendText(s, m);
+        const std::string mark = "\"seq\":" + std::to_string(++seq);
+        wsSendText(s, "{\"type\":\"get_eq_response\"," + mark + "}");
+        CHECK(wsWaitFor(s, mark, 5000).find(mark) != std::string::npos, "a motor feldolgozta (%d)", seq);
+        std::lock_guard<std::mutex> lk(mu);
+        return cur;
+    };
+    ParamData p = send({ R"({"type":"set_module_eq","val":1})", R"({"type":"set_eq_compare","compare":1})", R"({"type":"set_module_convolver","val":1})",
+                         R"({"type":"set_module_eq","val":1})" });
+    CHECK(p.has(kFlagEq) && p.eqCompare == 0, "az Equalizer „Eredeti” állása nem marad bent, ha a Convolver kapcsolta ki");
+    p = send({ R"({"type":"set_module_convolver","val":1})", R"({"type":"set_conv_compare","compare":1})", R"({"type":"set_module_eq","val":1})",
+               R"({"type":"set_module_convolver","val":1})" });
+    CHECK(p.has(kFlagConvolver) && p.convCompare == 0, "a Convolveré sem, ha az Equalizer kapcsolta ki");
+    p = send({ R"({"type":"set_module_bass","val":1})", R"({"type":"set_bass","amount":6,"listen":1})", R"({"type":"set_module_bass","val":0})",
+               R"({"type":"set_module_bass","val":1})" });
+    CHECK(p.has(kFlagBass) && p.bassListen == 0 && p.bassAmountDb == 6.0f, "a Bass Listen a kikapcsoláskor visszaáll, a többi beállítás marad");
+    send({ R"({"type":"set_module_bass","val":0})", R"({"type":"set_module_convolver","val":0})" });
+
+    const auto load = [&](const char* name) {
+        wsSendText(s, std::string(R"({"type":"load_profile","name":")") + name + "\"}");
+        CHECK(wsWaitFor(s, "\"type\":\"profile_loaded\"", 3000).find("\"ok\":true") != std::string::npos, "betöltve: %s", name);
+        std::lock_guard<std::mutex> lk(mu);
+        return cur;
+    };
+    const auto is = [](const ParamData& d, bool on, float l, float r) {
+        return d.has(kFlagOutStage) == on && std::fabs(d.chDelayMs[0] - l) < 1e-3f && std::fabs(d.chDelayMs[1] - r) < 1e-3f;
+    };
+    CHECK(is(load("Kés"), true, 0, 10), "a profil késleltetése bekapcsolja a kimeneti fokozatot");
+    CHECK(is(load("Sima"), false, 0, 0), "a következő profilnál visszaáll, a fokozat is kikapcsol");
+    load("Kés");
+    CHECK(is(load("Szűrő"), false, 0, 0), "szűrőprofilra váltva is");
+    send({ R"({"type":"set_module_outstage","val":1})", R"({"type":"set_outstage","delayL":2,"delayR":0})" });
+    load("Kés");
+    load("Kés2");
+    CHECK(is(load("Sima"), true, 2, 0), "két késleltetéses profil után is a kézzel beállított jön vissza");
+    load("Kés");
+    send({ R"({"type":"set_outstage","delayL":0,"delayR":12})" });
+    CHECK(is(load("Sima"), true, 0, 12), "a profil alatt kézzel átállított érték marad");
+
+    // A felület a lánc nélküli profilt maga tölti be: előbb a dokumentumot menti, utána küldi az értékeket
+    send({ R"({"type":"set_outstage","delayL":0,"delayR":0})", R"({"type":"set_module_outstage","val":0})" });
+    std::string saved = R"({"version":1,"active":"Kés",)" + body, esc;
+    for (const char c : saved) { if (c == '"' || c == '\\') esc += '\\'; esc += c; }
+    send({ (R"({"type":"save_presets","data":")" + esc + "\"}").c_str(), R"({"type":"set_module_outstage","val":1})", R"({"type":"set_outstage","delayL":0,"delayR":10})" });
+    CHECK(is(load("Sima"), false, 0, 0), "a felületről választott profil késleltetését a motor váltása is visszaveszi");
+
+    send({ R"({"type":"set_module_eq","val":1})", R"({"type":"set_eq_compare","compare":1})" });
+    p = load("Szűrő");
+    CHECK(!p.has(kFlagEq) && p.eqCompare == 0, "szűrőprofil: a kikapcsolt Equalizer „Eredeti” állása sem marad bent");
+
+    // Profil láncából kikapcsolt Bass: ugyanaz a szabály
+    {
+        json::Value v;
+        std::string id;
+        bool ch = false;
+        ParamData d = transparentParams();
+        d.set(kFlagBass, true); d.bassListen = 1;
+        const bool ok = json::parse(R"({"kind":"ir","ir":{"id":"aabbccdd00112233"},"bands":[],"chain":{"v":1,"modules":{"bass":0}}})", v) &&
+                        autoprofile::applyProfile(v, d, id, ch);
+        CHECK(ok && ch && d.bassListen == 0, "profil által kikapcsolt Bass: a Listen is visszaáll");
+    }
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 static void testBridgeLoudnessStereo() {
     std::printf("[16] Híd: Loudness és Stereo Tools üzenetek, állapot, A/B és érvényesítés\n");
     std::mutex mu;
@@ -9759,6 +9869,12 @@ int main(int argc, char** argv) {
         return g_fail ? 1 : 0;
     }
     // "test_core a9": csak a teljes hanglánc a profilban (chain, load_profile)
+    // "test_core kikapcs": csak a kikapcsolási bejárás leletei
+    if (argc > 1 && std::string(argv[1]) == "kikapcs") {
+        testKikapcsolas();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "HIBA" : "SIKER", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "a9") {
         testProfileChainA9();
         testBridgeHarmonics();
@@ -9830,6 +9946,7 @@ int main(int argc, char** argv) {
     testBluetoothLine();
     testBridgeCloseDrain();
     testPairCli();
+    testKikapcsolas();
     testBridgeLoudnessStereo();
     testBridgePhaseSmoothM2();
     testBridgeEqLowBands();

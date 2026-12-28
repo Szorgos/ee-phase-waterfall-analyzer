@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Ylinäytteistys voidaan määrittää Ylinäytteistys-välilehdellä",
   "lim.ovsLabel": "Ylinäytteistys:",
   "lim.truePeakOff": "Näytteenottotaajuudella {rate} True Peak -ylinäytteistys ei ole käytössä ({limit} ja sitä korkeammilla rajoitin ei ylinäytteistä).",
+  "lim.fullOvershoot": "”Full”-tilat voivat ylittää kynnyksen enintään noin 2 dB. ”Half” ja ”True Peak” pitävät sen tarkasti.",
   "lim.desc": "Estää EQ:n tai huonekorjauksen korostuksia ajamasta DAC:n analogista rekonstruktiosuodatinta digitaaliseen leikkautumiseen. Ensisijainen suoja on oikea esivahvistus; rajoitin on <strong>turvaverkko</strong> (kytkeytyy automaattisesti päälle ladattaessa negatiivisen esivahvistuksen profiili) eikä kuulonsuojain.",
   "lim.meterTitle": "Reaaliaikainen dynamiikka ja vaimennus",
   "lim.thresholdMark": "Kynnys",
