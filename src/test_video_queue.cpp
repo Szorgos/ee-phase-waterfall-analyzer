@@ -172,6 +172,8 @@ struct Rig {
     std::atomic<int> silenced{ 0 }, resolvedVideoAsMusic{ 0 };
     std::atomic<double> peak{ 0.0 };
     PlayQueue* qp = nullptr;
+    static inline bool askDevice = false;   // a kimenet neve megnyitáskor derül ki (Windows)
+    std::string device;
     VideoController ctl;
     Host a{ 1 }, b{ 2 };
     PlayQueue q;
@@ -193,6 +195,7 @@ struct Rig {
         c.send = [this](uint64_t to, const std::string& t) { (to == 1 ? a : b).receive(t); };
         c.silenced = [this] { ++silenced; };
         c.inputPeak = [this] { return peak.load(); };
+        if (askDevice) c.deviceNow = [this] { return device; };
         c.ended = [this](uint64_t t) { if (qp) qp->videoEnded(t); };
         c.failed = [this](uint64_t t, bool f) { if (qp) qp->videoFailed(t, f); };
         return c;
@@ -228,6 +231,33 @@ static void testMixed() {
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     CHECK(ms < 100 && r.q.currentIndex() == 2, "„következő”: a hívó nem várja meg a videó leállását (%lld ms)", static_cast<long long>(ms));
     CHECK(r.musicPlays(2) && r.out->overlaps == 0, "a zene a visszajelzés után szól");
+}
+
+/** Windowson a kimenet futás közben váltható: minden film a megnyitáskor érvényes eszközt kapja; különben a rögzítettet. */
+static void testDevice() {
+    std::printf("[1b] A hangkimenet neve\n");
+    const auto sent = [](Rig& r) {
+        std::lock_guard<std::mutex> l(r.a.m);
+        for (auto it = r.a.log.rbegin(); it != r.a.log.rend(); ++it)
+            if (const json::Value v = J(*it); v.get("type")->str == "video_open") return v.get("device")->str;
+        return std::string("-");
+    };
+    {
+        Rig r; r.host();
+        r.q.play({ r.v("film.mkv") }, 0);
+        CHECK(r.videoPlays(0) && sent(r) == "aqulify_sink", "alapból a rögzített név");
+    }
+    Rig::askDevice = true;
+    {
+        Rig r; r.host();
+        r.device = "{0.0.0.00000000}.{aaaa}";
+        r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+        CHECK(r.videoPlays(0) && sent(r) == "{0.0.0.00000000}.{aaaa}", "a megnyitáskor választott eszköz");
+        r.device.clear();
+        r.q.next();
+        CHECK(r.videoPlays(1) && sent(r).empty(), "váltás után a következő film már az újat kapja (üres: az alapértelmezett)");
+    }
+    Rig::askDevice = false;
 }
 
 static void testEndPolicy() {
@@ -297,7 +327,7 @@ static void testErrors() {
     m.q.play({ m.v("film.mkv"), Rig::mu("hosszu.wav") }, 0);
     m.videoPlays(0);
     m.a.audible = false;
-    m.a.event(m.ctl.currentToken(), "\"event\":\"error\",\"code\":\"read\",\"position\":123.5");
+    m.a.event(m.a.token, "\"event\":\"error\",\"code\":\"read\",\"position\":123.5");
     CHECK(waitUntil([&] { return m.error() == "read"; }) && (sleepMs(400), !m.fp.isPlaying()), "eltűnt meghajtónál megáll, a sor nem lép tovább");
     CHECK(m.store.resumeAt(m.v("film.mkv").id) > 123, "a hely megmarad");
     CHECK(m.q.jump(0) && waitUntil([&] { return m.a.count("\"start\":123.5") == 1; }), "a Lejátszás onnan folytatja");
@@ -307,7 +337,7 @@ static void testTooLoud() {
     std::printf("[3b] Túlvezérelt lekevert hang\n");
     Rig r; r.host();
     const auto loud = [&] { return r.ctl.stateJson().find("\"tooLoud\":true") != std::string::npos; };
-    const auto play = [&] { r.a.event(r.ctl.currentToken(), "\"event\":\"position\",\"position\":5,\"playing\":true"); };
+    const auto play = [&] { r.a.event(r.a.token, "\"event\":\"position\",\"position\":5,\"playing\":true"); };
     r.peak = 1.5;   // az előző hang csúcsa: az indulás utáni első másodpercben még nem számít
     r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
     r.videoPlays(0);
@@ -350,14 +380,14 @@ static void testHostLoss() {
     Rig r; r.host();
     r.q.play({ r.v("film.mkv") }, 0);
     r.videoPlays(0);
-    const uint64_t t = r.ctl.currentToken();
+    const uint64_t t = r.a.token, item = r.ctl.currentToken();
     r.a.pos = 12.5; r.a.event(t, "\"event\":\"position\",\"position\":12.5,\"playing\":true");
     waitUntil([&] { return r.ctl.position() >= 12.5; });
     r.ctl.hostGone(1);
     sleepMs(300);
     r.a.ready(",\"token\":" + std::to_string(t));
     sleepMs(1800);
-    CHECK(r.ctl.currentToken() == t, "rövid kimaradás után ugyanaz a tétel folytatódik");
+    CHECK(r.ctl.currentToken() == item && r.a.count("video_open") == 1, "rövid kimaradás után ugyanaz a tétel folytatódik");
     r.a.event(t, "\"event\":\"position\",\"position\":13,\"playing\":true");
     waitUntil([&] { return r.ctl.info().playing; });
     r.ctl.hostGone(1);
@@ -374,12 +404,12 @@ static void testTwoHosts() {
     r.b.ready(); sleepMs(50);
     r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
     CHECK(waitUntil([&] { return r.b.audible.load(); }) && r.a.count("video_open") == 0, "a filmet csak az utoljára jelentkezett felület kapja meg");
-    const uint64_t old = r.ctl.currentToken();
+    const uint64_t old = r.b.token;
     r.a.event(old, "\"event\":\"ended\"");
     sleepMs(50);
-    CHECK(r.ctl.currentToken() == old && r.status() == "playing", "másik felület eseménye nem számít");
+    CHECK(r.b.token == old && r.status() == "playing", "másik felület eseménye nem számít");
     r.q.jump(1);
-    waitUntil([&] { return r.ctl.currentToken() != old && r.status() == "playing"; });
+    waitUntil([&] { return r.b.token != old && r.status() == "playing"; });
     r.b.event(old, "\"event\":\"ended\"");
     sleepMs(50);
     CHECK(r.status() == "playing", "a régi tétel eseménye kiesik");
@@ -392,7 +422,7 @@ static void testTwoHosts() {
     set("resume", "false");
     r.ctl.set(J("{\"key\":\"resume\",\"value\":true}"), true);
     CHECK(!r.store.resume(), "a folytatás megjegyzése távolról nem kapcsolható");
-    r.ctl.hostMessage(77, "video_event", J("{\"token\":" + std::to_string(r.ctl.currentToken()) + ",\"event\":\"ended\"}"));
+    r.ctl.hostMessage(77, "video_event", J("{\"token\":" + std::to_string(r.b.token) + ",\"event\":\"ended\"}"));
     CHECK(r.status() == "playing", "be nem jelentkezett kapcsolat eseménye nem számít");
     const std::string all = r.ctl.stateJson() + r.q.json() + r.q.statusJson() + r.queueDoc + media::toJson(r.q.mediaInfo());
     CHECK(all.find("masik.mp4") == std::string::npos && all.find(g_dir.filename().string()) == std::string::npos, "útvonal egyik kifelé menő üzenetben sincs");
@@ -422,11 +452,11 @@ static void testRemoteNeeds() {
     CHECK(waitUntil([&] { return r.a.count("\"key\":\"fullscreen\",\"value\":true") == 1; }) && r.ctl.stateJson().find("\"fullscreen\":false") != std::string::npos,
           "a teljes képernyő kérése átmegy, de az állapot még a régi");
     const uint64_t ver = r.ctl.version();
-    r.a.event(r.ctl.currentToken(), "\"event\":\"view\",\"fullscreen\":true,\"screen\":\"HDMI-1\"");
+    r.a.event(r.a.token, "\"event\":\"view\",\"fullscreen\":true,\"screen\":\"HDMI-1\"");
     CHECK(waitUntil([&] { return r.ctl.stateJson().find("\"fullscreen\":true,\"screen\":\"HDMI-1\"") != std::string::npos; }) && r.ctl.version() == ver + 1,
           "a felület jelzése után a tényleges állapot látszik");
-    r.a.event(r.ctl.currentToken(), "\"event\":\"view\",\"fullscreen\":true,\"screen\":\"HDMI-1\"");
-    for (int i = 0; i < 20; ++i) r.a.event(r.ctl.currentToken(), "\"event\":\"position\",\"position\":" + std::to_string(100 + i) + ",\"playing\":true");
+    r.a.event(r.a.token, "\"event\":\"view\",\"fullscreen\":true,\"screen\":\"HDMI-1\"");
+    for (int i = 0; i < 20; ++i) r.a.event(r.a.token, "\"event\":\"position\",\"position\":" + std::to_string(100 + i) + ",\"playing\":true");
     sleepMs(100);
     CHECK(r.ctl.version() == ver + 1, "változatlan jelzés és a hely haladása nem küld új állapotot");
     r.q.command("stop", 0);
@@ -438,7 +468,7 @@ static void testPause() {
     Rig r; r.host();
     r.q.play({ r.v("film.mkv") }, 0);
     r.videoPlays(0);
-    r.a.pos = 40; r.a.event(r.ctl.currentToken(), "\"event\":\"position\",\"position\":40,\"playing\":true");
+    r.a.pos = 40; r.a.event(r.a.token, "\"event\":\"position\",\"position\":40,\"playing\":true");
     waitUntil([&] { return r.ctl.position() >= 40; });
     r.a.pos = 41;
     r.q.command("toggle", 0);
@@ -497,6 +527,28 @@ static void testStress() {
     r.q.jump(4);
     CHECK(r.musicPlays(4) && !r.a.audible, "majd az utoljára kért zene");
     CHECK(r.out->overlaps == 0, "200 váltás alatt nem szólt együtt a kettő (%d átfedés)", r.out->overlaps.load());
+}
+
+/** Ugyanaz a film gyorsan újra: a korábbi leállítás visszajelzése nem számíthat az újabb leállításénak. */
+static void testSameAgain() {
+    std::printf("[8b] Ugyanaz a film kétszer, közben zene\n");
+    Rig r; r.host();
+    r.q.play({ r.v("film.mkv"), Rig::mu("hosszu.wav") }, 0);
+    r.videoPlays(0);
+    r.a.stopDelayMs = 60;
+    r.q.jump(1);
+    r.q.jump(0);
+    r.q.jump(1);
+    CHECK(r.musicPlays(1) && (sleepMs(300), r.fp.isPlaying()) && !r.a.audible, "a végén a zene szól");
+    CHECK(r.out->overlaps == 0, "a zene a második leállítást is megvárta (%d átfedés)", r.out->overlaps.load());
+    r.q.jump(0);
+    r.videoPlays(0);
+    r.q.jump(1);
+    r.q.jump(0);
+    r.q.jump(1);
+    r.q.jump(0);
+    sleepMs(500);
+    CHECK(r.a.audible && r.ctl.running() && r.ctl.info().playing, "ha a végén a film megy, azt a motor is tudja");
 }
 
 static void testStore() {
@@ -576,6 +628,7 @@ int main() {
     for (const char* n : { "film.mkv", "masik.mp4", "rossz.mkv", "h265.mkv" }) std::ofstream(g_dir / n) << "x";
     std::ofstream(g_dir / fs::path(u8"árvíz.mkv")) << "x";
     testMixed();
+    testDevice();
     testEndPolicy();
     testErrors();
     testTooLoud();
@@ -585,6 +638,7 @@ int main() {
     testRemoteNeeds();
     testPause();
     testStress();
+    testSameAgain();
     testStore();
     testUrl();
     testLiveCap();

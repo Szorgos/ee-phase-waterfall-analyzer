@@ -349,7 +349,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     st_ = St::Idle;
     error_ = error;
     errorCodec_.clear();
-    token_ = client_ = 0;
+    token_ = client_ = uid_ = 0;
     advancing_ = wantPlay_ = false;
     pos_ = duration_ = 0.0;
     tooLoud_ = false;
@@ -366,7 +366,7 @@ void VideoController::failLocked(Out& o, const std::string& code, const std::str
     error_ = code;
     errorCodec_ = codec;
     advancing_ = wantPlay_ = false;
-    o.failedTok = token_;
+    o.failedTok = uid_;
     o.fatal = code == "no_decoder" || code == "no_player" || code == "read";
     bumpLocked();
 }
@@ -384,6 +384,7 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
     if (!validUtf8(path)) { if (error) *error = "file"; return false; }
     if (cfg_.beforePlay) cfg_.beforePlay();
     double start = store_.resumeAt(item.id);
+    const std::string device = cfg_.deviceNow ? cfg_.deviceNow() : cfg_.device;   // a zár nélkül: a rendszert is kérdezheti
     Out o;
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -402,7 +403,9 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         }
         st_ = St::Opening;
         client_ = to;
-        token_ = token;
+        // minden megnyitás új jelet kap: ha ugyanaz a film gyorsan újra indul, a korábbi leállítás visszajelzése nem lehet az övé
+        token_ = ++opens_;
+        uid_ = token;
         item_ = item;
         error_.clear();
         errorCodec_.clear();
@@ -410,8 +413,8 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         duration_ = item.duration;
         wantPlay_ = true;
         lastEvent_ = posAt_ = savedAt_ = clock::now();
-        o.msgs.emplace_back(to, "{\"type\":\"video_open\",\"token\":" + std::to_string(token) + ",\"path\":" + q(path) +
-                                    ",\"start\":" + num(start) + ",\"paused\":false,\"device\":" + q(cfg_.device) +
+        o.msgs.emplace_back(to, "{\"type\":\"video_open\",\"token\":" + std::to_string(token_) + ",\"path\":" + q(path) +
+                                    ",\"start\":" + num(start) + ",\"paused\":false,\"device\":" + q(device) +
                                     ",\"aid\":0,\"sid\":0,\"screen\":" + q(screen_) + "}");
         bumpLocked();
     }
@@ -466,7 +469,7 @@ void VideoController::command(const std::string& action, double value) {
 
 uint64_t VideoController::currentToken() const {
     std::lock_guard<std::mutex> lk(m_);
-    return token_;
+    return uid_;
 }
 bool VideoController::hasTrack() const {
     std::lock_guard<std::mutex> lk(m_);
@@ -695,7 +698,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         pos_ = duration_;
         advancing_ = wantPlay_ = false;
         rememberLocked();
-        o.endedTok = t;
+        o.endedTok = uid_;
         bumpLocked();
     } else if (ev == "stopped") {   // a felület maga zárta be (pl. a kép bezárása)
         stopLocked(o);
