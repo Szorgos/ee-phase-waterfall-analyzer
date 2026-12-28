@@ -445,13 +445,26 @@ export const PHOTO_TURNTABLE_PLATE_CALIBRATION = {
   platterVinylEllipse: { cx: 711, cy: 338, rx: 400, ry: 111 } satisfies PlateEllipse,
   centerLabelEllipse: { cx: 711, cy: 328, rx: 132, ry: 38 } satisfies PlateEllipse,
   spindlePin: { x: 711, baseY: 326, topY: 299 },
-  strobeRingEllipse: {
-    cx: 712,
-    cy: 379,
-    rx: 423,
-    ry: 118,
-    dotCount: 48,
-    rowOffsetY: 8,
+  /**
+   * A stroboszkóp-pöttyök kúpos sávja: a felső és az alsó perem ellipszise a fotó képpontjaiból illesztve (átlagos
+   * eltérés 0,2–0,3 képpont). A fotó a bal és a jobb oldalon nem egészen szimmetrikus, ezért a két vízszintes félsugár
+   * külön szám. A `rows` a három pöttysor helye a két perem között (0 = felső, 1 = alsó perem), a `halfHeight` a pötty
+   * fél magassága ugyanebben az egységben.
+   */
+  strobeBand: {
+    top: { cx: 694.5, cy: 373.9, rxLeft: 389.3, rxRight: 422, ry: 117.4 },
+    bottom: { cx: 696.7, cy: 396, rxLeft: 408.1, rxRight: 436.4, ry: 125.5 },
+    rows: [
+      { v: 0.24, halfHeight: 0.076 },
+      { v: 0.55, halfHeight: 0.07 },
+      { v: 0.84, halfHeight: 0.061 },
+    ],
+    /** pöttyök száma egy sorban, a teljes körön (a fotón soronként 171–212, átlagosan kb. 190) */
+    dotCount: 180,
+    /** a pötty fél szélessége fokban (az osztás 2°) */
+    halfWidthDeg: 0.33,
+    /** a tisztított sáv és a pöttyfény képének helye az alaplapon */
+    rect: { x: 284, y: 340, width: 860, height: 188 } satisfies PlateRect,
   },
 } as const;
 

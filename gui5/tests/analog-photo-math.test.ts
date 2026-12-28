@@ -200,13 +200,10 @@ describe("photoCalibration – lemezjátszó alaplap ellipszisek és letisztult 
     expect(PHOTO_TURNTABLE_PLATE_CALIBRATION.platterVinylEllipse).toEqual({ cx: 711, cy: 338, rx: 400, ry: 111 });
     expect(PHOTO_TURNTABLE_PLATE_CALIBRATION.centerLabelEllipse).toEqual({ cx: 711, cy: 328, rx: 132, ry: 38 });
     expect(PHOTO_TURNTABLE_PLATE_CALIBRATION.spindlePin).toEqual({ x: 711, baseY: 326, topY: 299 });
-    expect(PHOTO_TURNTABLE_PLATE_CALIBRATION.strobeRingEllipse).toEqual({
-      cx: 712,
-      cy: 379,
-      rx: 423,
-      ry: 118,
-      dotCount: 48,
-      rowOffsetY: 8,
+    expect(PHOTO_TURNTABLE_PLATE_CALIBRATION.strobeBand).toMatchObject({
+      top: { cx: 694.5, cy: 373.9, rxLeft: 389.3, rxRight: 422, ry: 117.4 },
+      bottom: { cx: 696.7, cy: 396, rxLeft: 408.1, rxRight: 436.4, ry: 125.5 },
+      dotCount: 180,
     });
   });
 
