@@ -1,5 +1,6 @@
 {
   "tray.source": "Source : {src}",
+  "tray.systemAudio": "Audio système",
   "tray.open": "Ouvrir l'interface",
   "tray.autostart": "Démarrer avec Windows",
   "tray.log": "Ouvrir le journal",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Le port {port} est utilisé par : {owner}",
   "engine.portsHint": "Fermez ce programme, puis redémarrez Aqulify.",
   "gui.filesMissing": "Les fichiers d'interface (gui\\gui5\\index.html) sont introuvables.\nVeuillez réinstaller Aqulify.",
+  "linux.pickFolder": "Parcourir le dossier",
+  "linux.pickFile": "Parcourir le fichier",
+  "linux.pickSelect": "Sélectionner",
   "linux.guiMissing": "[Error] gui5/index.html introuvable (réinstaller : ./install.sh).",
   "linux.browserFallback": "[Info] La fenêtre de l'application n'a pas pu démarrer ({err}), ouverture dans le navigateur.",
   "pw.outputNode": "Sortie {name}",

@@ -20,6 +20,9 @@ import {
 } from "@/utils/loadAdvisor";
 import { sendEngineMessage } from "@/ws/session";
 import { askEngineState } from "@/ws/stateAsks";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { relayErrorText } from "@/utils/engineTexts";
 
 export type ActiveModalId =
   | null
@@ -640,7 +643,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         set({
           pairRequest: {
             requestId: r.requestId,
-            name: r.name || "Eszköz",
+            name: r.name || "",   // név nélkül az ablak a lefordított „Távoli eszköz” feliratot mutatja
             ip: r.ip || "",
             client: r.client,
             tier: r.tier,
@@ -698,13 +701,13 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
     if (msg.type === "relay_error") {
       const reason = String((msg as { reason?: string }).reason ?? "relay");
-      get().showToast(`Távoli kapcsolat hiba: ${reason}`, "error", 6000);
+      get().showToast(relayErrorText(useAppStore.getState().lang, reason), "error", 6000);
       return;
     }
 
     if (msg.type === "remote_opened_url") {
       const m = msg as { device?: string; host?: string };
-      get().showToast(`${m.device || "Távirányító"}: ${m.host || ""}`, "info", 4500);
+      get().showToast(`${m.device || translate(useAppStore.getState().lang, "remote.btn")}: ${m.host || ""}`, "info", 4500);
       return;
     }
 
@@ -757,7 +760,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
           loading: false,
           feedback: m.ok
             ? { ok: true, text: m.id ? `AQ-${m.id}` : "OK", id: m.id }
-            : { ok: false, text: m.error || "Hiba" },
+            : { ok: false, text: m.error || "" },
         },
       }));
       // Az előnézet a kiürített mezőket mutassa, ne az elküldött szöveget
@@ -772,8 +775,8 @@ export const useSystemStore = create<SystemState>((set, get) => ({
           ...prev.errorReport,
           loading: false,
           feedback: m.ok
-            ? { ok: true, text: m.filename || "Mentve" }
-            : { ok: false, text: "Mentés sikertelen" },
+            ? { ok: true, text: m.filename || "" }
+            : { ok: false, text: "save_failed" },
         },
       }));
       return;
@@ -800,7 +803,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     if (msg.type === "update_result") {
       const m = msg as { ok?: boolean; error?: string };
       if (!m.ok) {
-        set({ updateResultError: m.error || "Frissítés sikertelen" });
+        set({ updateResultError: m.error || "other" });
       }
       return;
     }
@@ -824,7 +827,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         if (get().laPending) {
           set({ laPending: false, laError: { code: "remote", at: Date.now() } });
         }
-        get().showToast(m.message || "Távoli vezérlésben ez a művelet nem engedélyezett.", "warn", 5000);
+        get().showToast(m.message || translate(useAppStore.getState().lang, "target.remoteForbiddenToast"), "warn", 5000);
       }
     }
   },

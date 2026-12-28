@@ -2007,7 +2007,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     if (msg.type === "way_eq_error") {
-      const errMsg = (msg as { message?: string; error?: string }).message || (msg as { error?: string }).error || "Hiba";
+      const errMsg = (msg as { message?: string; error?: string }).message || (msg as { error?: string }).error || "invalid_params";
       set({ wayEqError: errMsg });
       return;
     }

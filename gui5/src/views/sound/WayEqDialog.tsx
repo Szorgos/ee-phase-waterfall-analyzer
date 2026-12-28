@@ -6,6 +6,7 @@ import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { wayEqErrorText } from "@/utils/engineTexts";
 import { multioutBoost } from "@/utils/multioutBoost";
 import type { WayEqBand } from "@/ws/protocol";
 
@@ -432,7 +433,7 @@ export function WayEqDialog() {
                 className="text-[12px] text-danger-text rounded-sm border border-danger/60 bg-danger/10 px-2.5 py-1.5"
                 data-testid="wayeq-error"
               >
-                {anyInvalid ? t("way.rangeErr") : wayEqError}
+                {anyInvalid ? t("way.rangeErr") : wayEqErrorText(lang, wayEqError ?? "")}
               </div>
             )}
 

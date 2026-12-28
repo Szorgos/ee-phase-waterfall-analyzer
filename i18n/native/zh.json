@@ -1,5 +1,6 @@
 {
   "tray.source": "音源：{src}",
+  "tray.systemAudio": "系统音频",
   "tray.open": "打开界面",
   "tray.autostart": "随 Windows 启动",
   "tray.log": "打开日志",
@@ -8,6 +9,9 @@
   "engine.portOwner": "端口 {port} 被以下程序占用：{owner}",
   "engine.portsHint": "请关闭该程序，然后重新启动 Aqulify。",
   "gui.filesMissing": "未找到界面文件（gui\\gui5\\index.html）。\n请重新安装 Aqulify。",
+  "linux.pickFolder": "浏览文件夹",
+  "linux.pickFile": "浏览文件",
+  "linux.pickSelect": "选择",
   "linux.guiMissing": "[Error] 未找到 gui5/index.html（重新安装：./install.sh）。",
   "linux.browserFallback": "[Info] 应用程序窗口无法启动（{err}），正在浏览器中打开。",
   "pw.outputNode": "{name} 输出",

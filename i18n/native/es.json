@@ -1,5 +1,6 @@
 {
   "tray.source": "Fuente: {src}",
+  "tray.systemAudio": "Audio del sistema",
   "tray.open": "Abrir interfaz",
   "tray.autostart": "Iniciar con Windows",
   "tray.log": "Abrir registro",
@@ -8,6 +9,9 @@
   "engine.portOwner": "El puerto {port} lo utiliza: {owner}",
   "engine.portsHint": "Cierra ese programa e inicia Aqulify de nuevo.",
   "gui.filesMissing": "No se encontraron los archivos de la interfaz (gui\\gui5\\index.html).\nReinstala Aqulify.",
+  "linux.pickFolder": "Examinar carpeta",
+  "linux.pickFile": "Examinar archivo",
+  "linux.pickSelect": "Seleccionar",
   "linux.guiMissing": "[Error] No se encontró gui5/index.html (reinstalar: ./install.sh).",
   "linux.browserFallback": "[Info] No se pudo iniciar la ventana de la aplicación ({err}), abriendo en el navegador.",
   "pw.outputNode": "Salida {name}",

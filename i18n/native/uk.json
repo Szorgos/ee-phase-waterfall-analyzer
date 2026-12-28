@@ -1,5 +1,6 @@
 {
   "tray.source": "Джерело: {src}",
+  "tray.systemAudio": "Системний звук",
   "tray.open": "Відкрити інтерфейс",
   "tray.autostart": "Запускати разом з Windows",
   "tray.log": "Відкрити журнал",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Порт {port} використовує: {owner}",
   "engine.portsHint": "Закрийте цю програму та перезапустіть Aqulify.",
   "gui.filesMissing": "Файли інтерфейсу (gui\\gui5\\index.html) не знайдено.\nБудь ласка, перевстановіть Aqulify.",
+  "linux.pickFolder": "Огляд папки",
+  "linux.pickFile": "Огляд файлу",
+  "linux.pickSelect": "Вибрати",
   "linux.guiMissing": "[Помилка] gui5/index.html не знайдено (перевстановіть: ./install.sh).",
   "linux.browserFallback": "[Інфо] Не вдалося запустити вікно програми ({err}), відкривається у браузері.",
   "pw.outputNode": "Вихід {name}",

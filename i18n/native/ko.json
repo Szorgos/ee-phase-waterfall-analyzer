@@ -1,5 +1,6 @@
 {
   "tray.source": "소스: {src}",
+  "tray.systemAudio": "시스템 오디오",
   "tray.open": "인터페이스 열기",
   "tray.autostart": "Windows 시작 시 실행",
   "tray.log": "로그 파일 열기",
@@ -8,6 +9,9 @@
   "engine.portOwner": "{port} 포트 사용 프로세스: {owner}",
   "engine.portsHint": "해당 프로그램을 종료한 후 Aqulify를 다시 시작하십시오.",
   "gui.filesMissing": "UI 파일(gui\\gui5\\index.html)을 찾을 수 없습니다.\nAqulify를 다시 설치해 주십시오.",
+  "linux.pickFolder": "폴더 찾아보기",
+  "linux.pickFile": "파일 찾아보기",
+  "linux.pickSelect": "선택",
   "linux.guiMissing": "[오류] gui5/index.html 을(를) 찾을 수 없습니다 (재설치: ./install.sh).",
   "linux.browserFallback": "[정보] 앱 창을 시작할 수 없습니다 ({err}). 브라우저에서 엽니다.",
   "pw.outputNode": "출력 {name}",

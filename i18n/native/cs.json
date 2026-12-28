@@ -1,5 +1,6 @@
 {
   "tray.source": "Zdroj: {src}",
+  "tray.systemAudio": "Systémový zvuk",
   "tray.open": "Otevřít rozhraní",
   "tray.autostart": "Spouštět při startu Windows",
   "tray.log": "Otevřít protokol",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Port {port} používá: {owner}",
   "engine.portsHint": "Ukončete daný program a poté spusťte Aqulify znovu.",
   "gui.filesMissing": "Soubory uživatelského rozhraní (gui\\gui5\\index.html) nebyly nalezeny.\nNainstalujte prosím Aqulify znovu.",
+  "linux.pickFolder": "Procházet složku",
+  "linux.pickFile": "Procházet soubor",
+  "linux.pickSelect": "Vybrat",
   "linux.guiMissing": "[Chyba] Soubor gui5/index.html nebyl nalezen (přeinstalujte: ./install.sh).",
   "linux.browserFallback": "[Info] Okno aplikace se nepodařilo spustit ({err}), otevírá se v prohlížeči.",
   "pw.outputNode": "Výstup {name}",

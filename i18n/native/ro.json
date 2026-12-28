@@ -1,5 +1,6 @@
 {
   "tray.source": "Sursă: {src}",
+  "tray.systemAudio": "Sunet de sistem",
   "tray.open": "Deschide interfața",
   "tray.autostart": "Pornire odată cu Windows",
   "tray.log": "Deschide jurnalul",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Portul {port} este utilizat de: {owner}",
   "engine.portsHint": "Închideți programul respectiv, apoi reporniți Aqulify.",
   "gui.filesMissing": "Fișierele interfeței (gui\\gui5\\index.html) nu au fost găsite.\nVă rugăm să reinstalați Aqulify.",
+  "linux.pickFolder": "Răsfoiește dosar",
+  "linux.pickFile": "Fișiere",
+  "linux.pickSelect": "Selectează",
   "linux.guiMissing": "[Eroare] gui5/index.html nu a fost găsit (reinstalați: ./install.sh).",
   "linux.browserFallback": "[Info] Fereastra proprie nu a pornit ({err}), se deschide în browser.",
   "pw.outputNode": "Ieșire {name}",
