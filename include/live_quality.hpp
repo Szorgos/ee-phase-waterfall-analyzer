@@ -349,4 +349,16 @@ inline uint32_t applyLive(ParamData& d, uint32_t sr, bool lowPower, const FirLat
     return ov;
 }
 
+/**
+ * Az Equalizer APO pluginjának szánt beállítás élő korlát mellett (Windows): a motor lépteti le, mert a plugin a
+ * hangforrást nem ismeri, a közös memóriában pedig nincs hely a jelzésnek. A plugin a léptetett módokból nem ismerné fel a
+ * Legjobb fokozatot, ezért a tényleges dithert is itt írjuk be. d a mentett beállítás; ha a korlát alatt van, változatlan.
+ */
+inline ParamData pluginLiveParams(const ParamData& saved, uint32_t sr, const FirLatency& fir) {
+    ParamData d = saved;
+    if (applyLive(d, sr, false, fir) == 0) return saved;
+    applyEffectiveDither(d, saved, 0);
+    return d;
+}
+
 } // namespace ee_analyzer::liveq

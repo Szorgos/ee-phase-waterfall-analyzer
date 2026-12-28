@@ -59,6 +59,7 @@
 #include "audio_options.hpp"
 #include "crossover_guard.hpp"
 #include "live_source.hpp"
+#include "live_source_cap.hpp"
 #include "live_upsample.hpp"
 #include "live_upsample_bridge.hpp"
 #include "log_debounce.hpp"
@@ -1091,25 +1092,7 @@ private:
             std::cout << "[Hangminőség] Az élő út késési korlátja: " << (d.cap ? "be" : "ki")
                       << " (" << livesrc::reasonName(d.reason) << ")\n";
         }
-        std::string s = "{\"active\":";
-        s += d.cap ? "true" : "false";
-        s += ",\"reason\":\"";
-        s += livesrc::reasonName(d.reason);
-        s += "\",\"detection\":true,\"sources\":[";
-        bool first = true;
-        for (const auto& src : liveSources_) {
-            const std::string key = livesrc::sourceKey(src);
-            if (key.empty()) continue;
-            auto ov = liveApps_.find(key);
-            if (!first) s += ',';
-            first = false;
-            s += "{\"app\":\"" + audioopt::jsonStringBody(key) + "\",\"name\":\"" + audioopt::jsonStringBody(src.name) +
-                 "\",\"kind\":\"" + livesrc::kindName(livesrc::classify(src, liveApps_)) + "\",\"override\":\"" +
-                 (ov == liveApps_.end() ? "auto" : livesrc::kindName(static_cast<livesrc::Kind>(ov->second))) +
-                 "\",\"active\":" + (src.active ? "true" : "false") + "}";
-        }
-        s += "]}";
-        liveStatusJson_ = std::move(s);
+        liveStatusJson_ = livesrc::statusJson(d, true, liveSources_, liveApps_);
     }
 
     /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). */

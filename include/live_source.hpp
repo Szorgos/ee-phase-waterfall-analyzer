@@ -7,8 +7,9 @@
  * lineáris fázisú szűrő késése elcsúsztatja a hangot a képhez képest. Máskor a választott mód fut: a korlát csak az
  * ismert videós forrás miatt van (a tulajdonos döntése, 2026-12-14). Ez a fájl a döntést tartalmazza
  * (platformfüggetlen, tesztelhető); a hangforrások felismerése platformonként történik (Linux: PipeWire-regiszter,
- * pipewire_sink_node.hpp). macOS-en a felismerés NINCS MEGVALÓSÍTVA: ott az Automatikus mód nem korlátoz
- * (Reason::NoDetection), csak a Mindig rövid (capWithoutDetection). Windowson élő korlát nincs.
+ * pipewire_sink_node.hpp; Windows: a kimenet hangmunkamenetei, win_live_source.hpp; macOS 14.2-től: a Core Audio
+ * folyamatlistája, mac_engine.mm). Régebbi macOS-en nincs felismerés: ott az Automatikus mód nem korlátoz
+ * (Reason::NoDetection), csak a Mindig rövid (capWithoutDetection).
  *
  * Szabály (Automatikus mód):
  *  - ha van aktív videós forrás (a beépített lista vagy a felhasználó „video” jelölése szerint): korlát, azonnal;
@@ -19,6 +20,14 @@
  *  - ha nincs aktív forrás, a döntés marad (a csendben váltás fölösleges; a szüneteltetett videó folytatásakor így
  *    nincs újabb váltás);
  *  - Mindig rövidről Automatikusra váltva nincs várakozás: a kézi korlát nem videó miatt élt.
+ *
+ * Windowson és macOS-en a kép nem igazodik a hang késéséhez, ezért ott a böngésző is korlátot kapcsol (Policy,
+ * a tulajdonos kérése, 2026-12-28). Ebben a szabályban a feloldás néma pillanatra vár, mert a hosszú szűrőre váltás a
+ * szűrő késésének megfelelő csenddel jár:
+ *  - böngésző vagy videós forrás szól: korlát, azonnal. Ha más is szól (zene), a böngészőnek kBrowserHoldMs-ig folyamatosan
+ *    szólnia kell: egy értesítő csippanás miatt a zene ne halkuljon el a váltásnál;
+ *  - amikor kReleaseBrowserMs óta egyik sem szól, a korlát az első néma pillanatban old fel (ha semmi nem szól: akkor);
+ *  - ha a felhasználó átírja egy program besorolását, a döntés várakozás nélkül újraindul.
  *
  * A beépített zenei lista nevei csak itt, a kódban vannak; a felületre csak a felismert (a felhasználó által látott)
  * forrásnév kerül.
@@ -47,9 +56,15 @@ enum class Reason : int {
     Unknown = 5,       // nincs videó, és van aktív ismeretlen forrás: nincs korlát
     Settling = 6,      // a videó megszűnt, de még nem telt el kReleaseMs: a korlát még marad
     Music = 7,         // nincs videó, csak zene szól: nincs korlát
+    Browser = 8,       // böngésző szól, és a kép nem igazodik a hanghoz (Windows, macOS): korlát
 };
 
 inline constexpr int64_t kReleaseMs = 3000;      // a videó után ennyi (nem videós) lejátszás után old fel a korlát
+inline constexpr int64_t kReleaseBrowserMs = 10000;   // Policy::browserShort: a böngésző / videó után ennyivel old fel
+inline constexpr int64_t kBrowserHoldMs = 2000;  // zene mellett ennyi folyamatos böngészőhang kell a korláthoz
+inline constexpr int64_t kBrowserGapMs = 600;    // ennél rövidebb szünet (beszéd) nem szakítja meg a „folyamatosan”-t
+inline constexpr int64_t kQuietMs = 200;         // ennyi csend már néma pillanat (a feloldáshoz)
+inline constexpr int64_t kActiveHoldMs = 2000;   // a felületen ennyivel a hang után is „szól” (beszédszünetnél ne villogjon)
 inline constexpr size_t kMaxAppKeyLen = 128;     // az alkalmazásazonosító legnagyobb hossza (bájt)
 inline constexpr size_t kMaxApps = 64;           // a felülbírálási lista legnagyobb mérete
 
@@ -83,6 +98,7 @@ inline const char* reasonName(Reason r) {
     case Reason::Unknown: return "unknown";
     case Reason::Settling: return "settling";
     case Reason::Music: return "music";
+    case Reason::Browser: return "browser";
     }
     return "unknown";
 }
@@ -122,15 +138,52 @@ inline Kind builtinKind(const std::string& key) {
         "cmus", "mpd", "music player daemon", "mopidy", "musikcube", "harmonoid", "gnome-music", "tauon",
         "tauonmb", "sayonara", "guayadeque", "exaile", "juk", "foobar2000", "roon", "plexamp", "feishin",
         "sublime-music", "shortwave", "goodvibes",
+        "musicbee", "aimp", "winamp", "itunes", "applemusic", "mediamonkey", "amazon music", "tidalplayer", "aqulify",
     };
     static const char* const kVideo[] = {
         "mpv", "vlc", "totem", "celluloid", "kodi", "smplayer", "haruna", "dragon", "parole", "showtime", "plex",
         "jellyfin",
-        "zoom", "teams", "teams-for-linux", "discord", "skype", "slack", "obs", "steam", "webcord", "vesktop",
+        "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "potplayermini", "potplayermini64", "quicktime player", "iina",
+        "ms-teams", "viber", "whatsapp", "zoom", "teams", "teams-for-linux", "discord", "skype", "slack", "obs", "steam", "webcord", "vesktop",
     };
     for (const char* m : kMusic) if (key == m) return Kind::Music;
     for (const char* v : kVideo) if (key == v) return Kind::Video;
     return Kind::Unknown;
+}
+
+/**
+ * Ismert böngésző-e (a program fájlneve kiterjesztés nélkül; macOS-en a mac_engine.mm ezekre a
+ * nevekre fordítja a csomagazonosítót). Csak a Policy::browserShort szabályban számít.
+ */
+inline const char* browserTitle(const std::string& key) {   // a felületen látszó név; nullptr: nem ismert böngésző
+    static const char* const kBrowsers[][2] = {
+        { "chrome", "Chrome" }, { "msedge", "Edge" }, { "firefox", "Firefox" }, { "brave", "Brave" },
+        { "opera", "Opera" }, { "vivaldi", "Vivaldi" }, { "safari", "Safari" },
+    };
+    for (const auto& b : kBrowsers) if (key == b[0]) return b[1];
+    return nullptr;
+}
+inline bool isBrowser(const std::string& key) { return browserTitle(key) != nullptr; }
+
+/**
+ * macOS: a hangot adó folyamat csomagazonosítójából a böngésző neve (a segédfolyamaté is, pl. "….Chrome.helper");
+ * üres: nem ismert böngésző. A Safari hangját a rendszer közös WebKit-folyamata adja, ami más programé is lehet: azt a
+ * hívó csak futó Safari mellett fogadja el (kWebKitAudioBundle).
+ */
+inline constexpr const char* kWebKitAudioBundle = "com.apple.webkit.gpu";
+inline std::string browserFromBundleId(const std::string& bundleId) {
+    std::string id = bundleId;
+    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c); });
+    static const char* const kMap[][2] = {
+        { "com.google.chrome", "chrome" }, { "com.microsoft.edgemac", "msedge" }, { "org.mozilla.firefox", "firefox" },
+        { "com.brave.browser", "brave" }, { "com.operasoftware.opera", "opera" }, { "com.vivaldi.vivaldi", "vivaldi" },
+        { "com.apple.safari", "safari" }, { kWebKitAudioBundle, "safari" },
+    };
+    for (const auto& m : kMap) {
+        const std::string p = m[0];
+        if (id.compare(0, p.size(), p) == 0 && (id.size() == p.size() || id[p.size()] == '.')) return m[1];
+    }
+    return {};
 }
 
 /** Egy felismert hangforrás (a platform tölti ki). */
@@ -138,6 +191,7 @@ struct Source {
     std::string binary;   // pl. application.process.binary (lehet üres)
     std::string name;     // pl. application.name (a felületen ez látszik)
     bool active = false;  // most szól (Linux: RUNNING és a saját nyelőre kötve)
+    bool sounding = false;   // ebben a pillanatban is hallható; csak a Policy::browserShort szabály nézi (SourceTracker)
 };
 
 /** Az azonosító, amire a felhasználó felülbírálása vonatkozik: a program fájlneve, ha ismert, különben a neve. */
@@ -167,6 +221,48 @@ inline Kind classify(const Source& s, const std::map<std::string, int>& override
  */
 inline bool capWithoutDetection(int mode) { return mode == static_cast<int>(Mode::Short); }
 
+/** Platformonkénti szabály. Az alapérték a Linuxé: a böngésző ismeretlen forrás, a feloldás kReleaseMs. */
+struct Policy {
+    bool browserShort = false;     // a böngésző korlátot kapcsol (Windows, macOS)
+    bool browserSyncsItself = false;   // a böngésző maga igazítja a képet a jelentett késéshez (a bővítmény helye): nincs korlát
+};
+
+/** Böngésző-e a forrás a szabály szerint: ismert böngésző, és a felhasználó nem sorolta máshová. */
+inline bool browserSource(const Source& s, const std::map<std::string, int>& overrides, const Policy& p) {
+    return p.browserShort && classify(s, overrides) == Kind::Unknown && (isBrowser(appKey(s.binary)) || isBrowser(appKey(s.name)));
+}
+
+/**
+ * A platform pillanatnyi listájából (sounding: most hallható-e) a döntés bemenete: programonként egy sor, az active a
+ * hang után kActiveHoldMs-ig igaz marad. Egy szálról.
+ */
+class SourceTracker {
+public:
+    std::vector<Source> update(int64_t nowMs, const std::vector<Source>& raw) {
+        std::vector<Source> out;
+        std::map<std::string, int64_t> last;
+        for (const Source& r : raw) {
+            const std::string key = sourceKey(r);
+            if (key.empty()) continue;
+            auto it = std::find_if(out.begin(), out.end(), [&](const Source& o) { return sourceKey(o) == key; });
+            if (it == out.end()) { out.push_back(r); it = out.end() - 1; }
+            it->sounding = it->sounding || r.sounding;
+            if (it->sounding) last[key] = nowMs;
+            else if (auto l = last_.find(key); l != last_.end()) last[key] = l->second;
+        }
+        for (Source& s : out) {
+            auto l = last.find(sourceKey(s));
+            s.active = l != last.end() && nowMs - l->second < kActiveHoldMs;
+        }
+        std::sort(out.begin(), out.end(), [](const Source& a, const Source& b) { return sourceKey(a) < sourceKey(b); });
+        last_ = std::move(last);
+        return out;
+    }
+
+private:
+    std::map<std::string, int64_t> last_;   // mikor szólt utoljára
+};
+
 struct Decision {
     bool cap = false;
     Reason reason = Reason::Idle;
@@ -176,7 +272,7 @@ struct Decision {
 class Decider {
 public:
     Decision update(int64_t nowMs, Mode mode, bool detection, const std::vector<Source>& sources,
-                    const std::map<std::string, int>& overrides) {
+                    const std::map<std::string, int>& overrides, const Policy& policy = {}) {
         const Mode prev = lastMode_;
         lastMode_ = mode;
         if (mode == Mode::Short) return set(true, Reason::ManualShort);
@@ -185,6 +281,7 @@ public:
         // Mindig rövidről Automatikusra: a kézi korlát nem videó miatt élt, ezért nem vár feloldásra (a felhasználó
         // váltása azonnal hat; ha videó szól, alább rögtön visszakapcsol)
         if (prev == Mode::Short) { cap_ = false; releaseSince_ = -1; }
+        if (policy.browserShort) return updateQuietRelease(nowMs, sources, overrides, policy);
         bool any = false, video = false, unknown = false;
         for (const Source& s : sources) {
             if (!s.active) continue;
@@ -205,6 +302,46 @@ public:
     bool cap() const { return cap_; }
 
 private:
+    /** Policy::browserShort (Windows, macOS): a böngésző is korlátot kapcsol, a feloldás néma pillanatban jön. */
+    Decision updateQuietRelease(int64_t nowMs, const std::vector<Source>& sources,
+                                const std::map<std::string, int>& overrides, const Policy& policy) {
+        if (overrides != lastOverrides_) { lastOverrides_ = overrides; cap_ = false; }   // a felhasználó átírta: azonnal hat
+        bool any = false, sounding = false, video = false, browser = false, unknown = false, other = false, browserNow = false;
+        for (const Source& s : sources) {
+            const bool br = browserSource(s, overrides, policy);
+            const Kind k = classify(s, overrides);
+            const bool cause = k == Kind::Video || (br && !policy.browserSyncsItself);
+            if (s.sounding) {
+                sounding = true;
+                if (cause) lastCauseMs_ = nowMs;
+                browserNow = browserNow || (cause && br);
+            }
+            if (!s.active) continue;
+            any = true;
+            if (cause) (br ? browser : video) = true;
+            else {
+                other = true;
+                if (k == Kind::Unknown) unknown = true;
+            }
+        }
+        if (browserNow) {
+            if (browserSince_ < 0) browserSince_ = nowMs;
+            browserLast_ = nowMs;
+        } else if (browserSince_ >= 0 && nowMs - browserLast_ > kBrowserGapMs) {
+            browserSince_ = -1;
+        }
+        // Zene mellett a rövid böngészőhang (értesítés) nem vált; ha már él a korlát, a szóló böngésző tartja
+        if (browser && !video && other && !cap_ && (browserSince_ < 0 || nowMs - browserSince_ < kBrowserHoldMs)) browser = false;
+        if (sounding) quietSince_ = -1;
+        else if (quietSince_ < 0) quietSince_ = nowMs;
+        if (browser || video) return set(true, browser ? Reason::Browser : Reason::Video);
+        const Reason why = !any || (!other && !unknown) ? Reason::Idle : unknown ? Reason::Unknown : Reason::Music;
+        if (!cap_) return set(false, why);
+        const bool quiet = quietSince_ >= 0 && nowMs - quietSince_ >= kQuietMs;
+        if (nowMs - lastCauseMs_ >= kReleaseBrowserMs && quiet) return set(false, why);
+        return Decision{ true, Reason::Settling };
+    }
+
     Decision set(bool cap, Reason r) {
         cap_ = cap;
         releaseSince_ = -1;
@@ -213,6 +350,12 @@ private:
     bool cap_ = false;             // induláskor nincs korlát (csak ismert videós forrás kapcsolja be)
     int64_t releaseSince_ = -1;    // a videó utáni (nem videós) lejátszás kezdete; -1: nem várunk feloldásra
     Mode lastMode_ = Mode::Auto;   // az előző hívás üzemmódja
+    // Policy::browserShort:
+    int64_t lastCauseMs_ = 0;      // mikor szólt utoljára böngésző vagy videó
+    int64_t browserSince_ = -1;    // mióta szól folyamatosan a böngésző; -1: nem szól
+    int64_t browserLast_ = 0;
+    int64_t quietSince_ = -1;      // mióta nem szól semmi; -1: szól valami
+    std::map<std::string, int> lastOverrides_;
 };
 
 } // namespace ee_analyzer::livesrc

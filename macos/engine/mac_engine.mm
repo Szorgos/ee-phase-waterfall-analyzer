@@ -5,6 +5,7 @@
  * Minden vezérlő művelet (indítás, leállítás, újraépítés, eszközváltás) a motor saját soros dispatch
  * sorában fut; a Core Audio értesítései is ide érkeznek. A valós idejű IOProc nem foglal memóriát és nem zárol.
  */
+#import <AppKit/NSRunningApplication.h>
 #import <Foundation/Foundation.h>
 #import <CoreAudio/CoreAudio.h>
 #if __has_include(<CoreAudio/AudioHardwareTapping.h>)
@@ -1459,7 +1460,7 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
         p_->zoneActive[k] = false;
     }
     // A rendszerhang (tap) és a zónák élő úton futnak. Induláskor nincs késési korlát (live_source.hpp): az
-    // üzemmód betöltésekor a main.mm (setLiveCapEnabled) kapcsolja be, ha a Mindig rövid van kiválasztva.
+    // üzemmód és a hangforrás szerint a main.mm kapcsolja (setLiveCapEnabled).
     chain.setLiveCap(false);
     p_->multi.setLiveCap(false);
     chain.setSampleRate(48000);
@@ -1637,6 +1638,49 @@ void Engine::setOutputVolume(float level, int mute) {
 void Engine::setLiveCapEnabled(bool on) {
     chain.setLiveCap(on);
     p_->multi.setLiveCap(on);
+}
+
+bool Engine::readLiveSources(std::vector<livesrc::Source>& out) {
+    out.clear();
+#if AQ_HAVE_TAP_SDK
+    if (@available(macOS 14.2, *)) {
+        @autoreleasepool {
+            const auto a = addr(kAudioHardwarePropertyProcessObjectList);
+            UInt32 size = 0;
+            if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, nullptr, &size) != noErr) return false;
+            std::vector<AudioObjectID> procs(size / sizeof(AudioObjectID) + 8);   // közben új folyamat is jöhet
+            size = static_cast<UInt32>(procs.size() * sizeof(AudioObjectID));
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, procs.data()) != noErr) return false;
+            procs.resize(size / sizeof(AudioObjectID));
+            for (const AudioObjectID p : procs) {
+                UInt32 on = 0;
+                pid_t pid = -1;
+                if (!getProp(p, kAudioProcessPropertyIsRunningOutput, on) || on == 0) continue;   // közben kiléphetett
+                if (!getProp(p, kAudioProcessPropertyPID, pid) || pid == getpid()) continue;
+                CFStringRef ref = nullptr;
+                std::string bundle;
+                if (getProp(p, kAudioProcessPropertyBundleID, ref) && ref) {
+                    NSString* b = (__bridge_transfer NSString*)ref;
+                    bundle = b.UTF8String ? b.UTF8String : "";
+                }
+                std::string browser = livesrc::browserFromBundleId(bundle);
+                if (livesrc::appKey(bundle) == livesrc::kWebKitAudioBundle &&
+                    [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Safari"].count == 0)
+                    browser.clear();
+                livesrc::Source s;
+                NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+                NSString* name = browser == "safari" ? @"Safari" : app.localizedName;
+                s.name = name.UTF8String ? name.UTF8String : bundle;
+                s.binary = !browser.empty() ? browser : s.name;
+                s.sounding = true;
+                if (const char* t = livesrc::browserTitle(browser)) s.name = t;   // a segédfolyamat neve helyett
+                if (!s.name.empty()) out.push_back(std::move(s));
+            }
+        }
+        return true;
+    }
+#endif
+    return false;
 }
 
 void Engine::setBufferFrames(uint32_t frames) {

@@ -1161,7 +1161,7 @@ private:
 
     std::mutex mu_;
     std::condition_variable cv_;
-    static constexpr bool kLiveCapImplemented = false;   // az élő korlát Windowson nincs megvalósítva (M4)
+    static constexpr bool kLiveCapImplemented = true;   // az élő korlát a PlayerDsp láncán fut (aether_engine.cpp)
     audioopt::AudioOptions savedOpts_;   // a beállított hangopciók
     audioopt::AudioOptions opts_;        // a híd hatásos hangopciói (liveq::liveUpsampleOptions)
     int32_t qualityTier_ = liveq::kTierNone;

@@ -22,9 +22,10 @@ If the sound comes later than the picture in films, games or calls.
 
 ## Steps
 1. Open the [Tools](ui:nav.tools) tab and press [Open](ui:sq.openBtn) next to [Sound Quality](ui:sq.title).
-2. **On Linux, Raspberry Pi and macOS:** in the [Live latency cap](ui:sq.cap.title) row choose
+2. **On Windows and macOS:** in the [Live latency cap](ui:sq.cap.title) row, [Automatic](ui:sq.cap.mode.auto) mode
+   switches to low latency by itself for browsers and known video players. For other programs choose
    [Always short](ui:sq.cap.mode.short).
-3. **On Windows** this row is missing. Choose the [Low load](ui:sq.tierLow) tier instead.
+3. **On Linux and Raspberry Pi:** if the sound is late in a browser, choose “Always short”.
 4. Further down, under [Latency](ui:sq.latencySection), check the value of [Live path](ui:sq.liveMs). It shows how much the
    sound of other programs is delayed. **ms** means thousandths of a second.
 5. Restart the video and watch a face that is speaking.
@@ -32,12 +33,14 @@ If the sound comes later than the picture in films, games or calls.
 For listening to music you can switch back here at any time.
 
 ## What will you hear?
-The sound matches the picture again. The tone changes very little or not at all, because only the way of calculating becomes
-simpler.
+The sound moves closer to the picture. Meanwhile shorter filters work instead of the long, linear-phase ones. They shape
+the tone in the same way, but their timing differs, so the sound may change slightly. The sound may dip for a moment when
+switching.
 
 ## Common mistakes
-- **Relying on Automatic mode in a browser.** [Automatic](ui:sq.cap.mode.auto) mode recognises known video players, but not
-  the browser. If you watch videos there, you need “Always short”.
+- **You listen to music in a browser (Windows, macOS).** The program cannot see whether it is a video or music. Under the
+  “Live latency cap” row, press “I listen to music in it” next to the browser. The choice is remembered.
+- **Relying on Automatic mode in a browser on Linux.** There it only recognises known video players.
 - **You are using Bluetooth headphones.** Bluetooth has a delay of its own. Try a cable; if that is fine, the program is not
   the cause.
 - **The buffer is large.** The **buffer** is a small reserve of sound that the computer prepares in advance. On Linux and
@@ -46,4 +49,7 @@ simpler.
 
 ## Limits
 - No sound processor works entirely without delay, but a few thousandths of a second are not noticeable.
-- Switching automatically by sound source works only on Linux and Raspberry Pi.
+- About 10 seconds after the video, at a quiet moment, your chosen quality comes back.
+- The “All sound” mode has a delay of its own because of the virtual cable. A difference may remain there even with short
+  filters.
+- On macOS, recognising the sound source needs at least version 14.2.

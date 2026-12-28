@@ -21,6 +21,8 @@
 #include <thread>
 #include <vector>
 
+#include "live_source_cap.hpp"
+#include "live_quality.hpp"
 #include "spectrum.hpp"
 #include "aether_chain.hpp"
 #include "ee_dsp.hpp"
@@ -5175,6 +5177,109 @@ static void testLiveSourceDecision() {
     }
 }
 
+/** Windows, macOS: a böngésző rövid késést kap, a feloldás néma pillanatban jön (live_source.hpp Policy, live_source_cap.hpp). */
+static void testLiveSourceBrowser() {
+    std::printf("[24d] Élő korlát böngészőnél (Windows, macOS): azonnal rövid, 10 s után néma pillanatban vissza\n");
+    using namespace livesrc;
+    auto src = [](const char* bin, bool sounding) { Source s; s.binary = s.name = bin; s.sounding = sounding; return s; };
+
+    CHECK(browserFromBundleId("com.google.Chrome.helper") == "chrome" && browserFromBundleId("com.microsoft.edgemac") == "msedge" &&
+              browserFromBundleId("com.apple.WebKit.GPU") == "safari" && browserFromBundleId("com.google.ChromeRemoteDesktop").empty() &&
+              browserFromBundleId("com.spotify.client").empty(),
+          "macOS: a segédfolyamat is a böngészőé, a hasonló nevű program nem");
+    {
+        // A Linux szabálya (alapértelmezett Policy) nem változik: a böngésző ismeretlen
+        Decider d;
+        Source s = src("chrome", true);
+        s.active = true;
+        const Decision x = d.update(0, Mode::Auto, true, { s }, {});
+        CHECK(!x.cap && x.reason == Reason::Unknown, "Linux: a böngészőnél nincs korlát");
+        Policy ext{ true, true };
+        CHECK(!Decider().update(0, Mode::Auto, true, { s }, {}, ext).cap, "a képet maga igazító böngészőnél (bővítmény) nincs korlát");
+    }
+    std::vector<bool> applied;
+    SourceCap cap([&](bool on) { applied.push_back(on); });
+    int64_t t = 0;
+    auto run = [&](int64_t ms, const std::vector<Source>& s) { for (const int64_t e = t + ms; t < e; t += 250) cap.tick(t, true, s); };
+    auto has = [&](const char* what) { return cap.status().find(what) != std::string::npos; };
+
+    run(1000, { src("Spotify", true), src("chrome", false) });
+    CHECK(!cap.active() && has("\"reason\":\"music\""), "zene szól, a böngésző néma: a beállított minőség (%s)", cap.status().c_str());
+    // Értesítő csippanás zene mellett: nem vált; ha a böngésző 2 s-ig folyamatosan szól (beszédszünettel is), igen
+    run(500, { src("Spotify", true), src("chrome", true) });
+    run(3000, { src("Spotify", true), src("chrome", false) });
+    run(500, { src("Spotify", true), src("chrome", true) });
+    run(3000, { src("Spotify", true), src("chrome", false) });
+    CHECK(!cap.active() && applied.empty() && has("\"reason\":\"music\""), "két fél másodperces csippanás zene mellett: nem vált");
+    run(1000, { src("Spotify", true), src("chrome", true) });
+    run(500, { src("Spotify", true), src("chrome", false) });
+    run(500, { src("Spotify", true), src("chrome", true) });
+    CHECK(!cap.active(), "zene mellett 2 s előtt még nem vált");
+    run(500, { src("Spotify", true), src("chrome", true) });
+    CHECK(cap.active() && applied == std::vector<bool>{ true } && has("\"reason\":\"browser\"") && has("\"kind\":\"browser\""),
+          "zene mellett 2 s folyamatos böngészőhang után rövid (%s)", cap.status().c_str());
+    // Beszédszünet a videóban: nem vált, és a felirat sem villog
+    run(1000, { src("chrome", false) });
+    run(500, { src("chrome", true) });
+    CHECK(cap.active() && applied.size() == 1 && has("\"reason\":\"browser\""), "1 s szünet a videóban: marad");
+    // A videó után zene szól: 10 s után sem vált szóló zene közben, csak a következő szünetben
+    run(20000, { src("Spotify", true), src("chrome", false) });
+    CHECK(cap.active() && has("\"reason\":\"settling\""), "20 s zene a videó után: a váltás a szünetre vár (settling)");
+    run(250, { src("Spotify", false) });
+    CHECK(cap.active(), "egyetlen néma lekérdezés még nem szünet");
+    run(250, { src("Spotify", false) });
+    CHECK(!cap.active() && applied == (std::vector<bool>{ true, false }), "szünet két szám között: vissza a beállított minőségre");
+    // Csend: a videó vége után kb. 10 s
+    run(5000, {});
+    CHECK(!cap.pending(), "csendben, korlát nélkül nem kell ütemezett lekérdezés");
+    run(250, { src("chrome", true) });
+    CHECK(cap.active() && cap.pending(), "csak a böngésző szól: az első lekérdezésnél rövid (nincs 2 s várakozás)");
+    run(250, { src("chrome", true) });
+    run(9750, { src("chrome", false) });
+    CHECK(cap.active(), "9,75 s csend a videó után: még rövid");
+    run(1000, { src("chrome", false) });
+    CHECK(!cap.active() && applied.size() == 4, "10 s csend után vissza");
+    // A felhasználó „zene”-nek jelöli a szóló böngészőt: azonnal hat, és meg is marad
+    run(500, { src("chrome", true) });
+    CHECK(cap.active(), "a böngésző újra szól: rövid");
+    cap.setPolicy(t, 0, { { "chrome", 1 } });
+    CHECK(!cap.active() && has("\"reason\":\"music\"") && has("\"override\":\"music\""), "zenének jelölve: azonnal a beállított minőség");
+    run(2000, { src("chrome", true) });
+    CHECK(!cap.active(), "zenének jelölve később sem vált");
+    cap.setPolicy(t, 0, {});
+    CHECK(cap.active() && has("\"reason\":\"browser\""), "a jelölés törlése: a szóló böngésző ismét rövid");
+    // Kézi módok, videólejátszó, felismerés nélkül
+    cap.setPolicy(t, 2, {});
+    CHECK(!cap.active(), "Mindig hosszú: böngészőnél sem korlátoz");
+    cap.setPolicy(t, 0, {});
+    run(250, { src("vlc", true), src("chrome", false) });
+    CHECK(cap.active(), "videólejátszó: rövid");
+    cap.tick(t, false, {});
+    CHECK(!cap.active() && has("\"reason\":\"no_detection\",\"detection\":false"), "felismerés nélkül nincs korlát (%s)", cap.status().c_str());
+
+    // Windows, Equalizer APO: a pluginnak küldött, léptetett beállítás a korlát alatt van, a mentett nem változik
+    ParamData p = transparentParams();
+    p.set(kFlagEq, true); p.set(kFlagMono, true); p.set(kFlagLoudness, true); p.set(kFlagLimiter, true);
+    p.subsonicHz = 20;
+    for (int32_t tier = 1; tier <= 3; ++tier)
+        for (uint32_t sr : { 44100u, 48000u, 96000u, 192000u }) {
+            liveq::applyTier(p, tier);
+            sanitizeParams(p);
+            const ParamData saved = p;
+            const liveq::FirLatency fir = liveq::firLatencyFor(sr);
+            const ParamData q = liveq::pluginLiveParams(p, sr, fir);
+            const double before = liveq::toMs(liveq::chainLatency(p, sr, fir), sr), after = liveq::toMs(liveq::chainLatency(q, sr, fir), sr);
+            if (sr == 48000u) std::printf("  fokozat %d, 48 kHz: %.1f ms -> %.1f ms\n", tier, before, after);
+            CHECK(after <= p.liveCapMs && std::memcmp(&saved, &p, sizeof(p)) == 0 && q.qualityTier == p.qualityTier && q.flags == p.flags,
+                  "plugin, fokozat %d, %u Hz: %.1f -> %.1f ms", tier, sr, before, after);
+            CHECK(liveq::endDitherOn(q) == liveq::endDitherOn(p) && (tier != 3 || (q.limDither == 0 && q.ditherBits == 24)),
+                  "a lánc végi dither megmarad (fokozat %d)", tier);
+        }
+    ParamData plain = transparentParams();
+    const ParamData same = liveq::pluginLiveParams(plain, 48000, liveq::firLatencyFor(48000));
+    CHECK(std::memcmp(&same, &plain, sizeof(plain)) == 0, "átlátszó lánc: a pluginnak küldött beállítás bájtra azonos");
+}
+
 /**
  * A híd: load_advisor_apply / load_advisor_undo / load_advisor_snooze. A valódi üzenetkezelőt hívja élő
  * WebSocket-kapcsolaton; a „motor” (a lépés elbírálása és beírása) itt próba-visszahívás, annak valódi kódját a
@@ -10157,6 +10262,7 @@ int main(int argc, char** argv) {
     testBridgeQualityLatencySync();
     testBridgeLoadAdvisor();
     testLiveSourceDecision();
+    testLiveSourceBrowser();
     testBridgeLiveCap();
     testPlatformBroadcast();
     testBridgeAutoProfile();

@@ -30,6 +30,7 @@
 #include "aether_chain.hpp"
 #include "audio_options.hpp"
 #include "io_start_guard.hpp"
+#include "live_source.hpp"
 #include "live_upsample_bridge.hpp"
 #include "multi_output_config.hpp"
 #include "param_block.hpp"
@@ -100,10 +101,15 @@ public:
 
     /**
      * Az élő út (rendszerhang, zónák) késési korlátja be / ki (Hangminőség M1b; bármely szálról, futás közben is). A
-     * hangforrás felismerése macOS-en NINCS MEGVALÓSÍTVA: az Automatikus és a Mindig rövid mód be-, a Mindig hosszú
-     * kikapcsolja.
+     * döntés a hangforrás szerint születik (livesrc::SourceCap, main.mm).
      */
     void setLiveCapEnabled(bool on);
+    /**
+     * A most hangot adó más programok (macOS 14.2-től; saját szálról hívandó, Core Audio-lekérdezés). A rendszer csak
+     * azt mondja meg, hogy a folyamat kimenete fut-e, a szintet nem: a futó, de néma kimenet is szólónak számít.
+     * @return false: ezen a rendszeren nincs felismerés, vagy a lekérdezés nem sikerült.
+     */
+    static bool readLiveSources(std::vector<livesrc::Source>& out);
     /** Rendszerhang-felmintavételezés beállításai (bármely szálról; szükség esetén újraépíti az IO-t). */
     void setLiveUpsampleOptions(const audioopt::AudioOptions& opts);
     /**

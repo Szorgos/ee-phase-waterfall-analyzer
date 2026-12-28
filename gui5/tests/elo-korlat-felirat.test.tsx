@@ -45,7 +45,19 @@ const MAC_AUTO = {
   liveCap: { mode: "auto", active: false, reason: "no_detection", detection: false, sources: [] },
   notImplemented: ["live_source_detection"],
 };
-/** Windows: nincs élő korlát (cb_.liveCap = false): liveCapMs 0, reason "unavailable". */
+/** Windows: a böngésző szól (a SourceCap::status alakja, test_core testLiveSourceBrowser). */
+const WIN_BROWSER = {
+  ...LINUX_AUTO,
+  live: { ...LINUX_AUTO.live, ms: 7.6 },
+  liveCap: {
+    mode: "auto", active: true, reason: "browser", detection: true,
+    sources: [
+      { app: "chrome", name: "chrome", kind: "browser", override: "auto", active: true },
+      { app: "spotify", name: "Spotify", kind: "music", override: "auto", active: true },
+    ],
+  },
+};
+/** Élő korlát nélküli motor (cb_.liveCap = false): liveCapMs 0, reason "unavailable". */
 const WIN = {
   ...LINUX_AUTO,
   liveCapMs: 0,
@@ -133,6 +145,46 @@ describe("#14: élő korlát – kijelzés és választó a motor állapotából
     expect(q("sound-quality-cap-badge")?.textContent).toContain("korlátoz");
     // Mindig rövid: a korlát hat, videós figyelmeztetés nincs
     expect(q("sound-quality-video-warn")).toBeNull();
+  });
+
+  it("Windows, böngésző szól: a kártya kimondja az okot és a teljes késést; a böngésző átírható zenére és vissza", () => {
+    useSystemStore.setState({ lastStatus: { platform: "windows", liveUpsample: { active: true, latencyMs: 90 } } as never });
+    ingest(WIN_BROWSER);
+    renderDialog();
+    expect(q("sound-quality-cap-badge")?.textContent).toContain("Böngésző szól: rövid késés");
+    expect(q("sound-quality-live-ms")?.textContent).toBe("98 ms");
+    expect(q("sound-quality-card")?.textContent).toContain("98 ms");
+    expect(q("sound-quality-live-cap-state")?.textContent).toBe("Most korlátoz (30 ms) – böngésző szól");
+    expect(q("sound-quality-video-warn")?.textContent).toContain("Böngészőnél és videólejátszónál");
+    expect(q("live-cap-app-spotify")).toBeNull();
+    const row = q("live-cap-app-chrome")!;
+    expect(row.textContent).toContain("Zenét hallgatok benne");
+    act(() => row.querySelector("button")!.click());
+    ingest({
+      ...WIN_BROWSER,
+      liveCap: { ...WIN_BROWSER.liveCap, active: false, reason: "music", sources: [{ ...WIN_BROWSER.liveCap.sources[0], kind: "music", override: "music" }] },
+    });
+    expect(q("live-cap-app-chrome")?.textContent).toContain("a beállított minőség");
+    act(() => q("live-cap-app-chrome")!.querySelector("button")!.click());
+    expect(sent).toEqual([
+      { type: "set_live_cap_app", app: "chrome", kind: "music" },
+      { type: "set_live_cap_app", app: "chrome", kind: "auto" },
+    ]);
+  });
+
+  it("Windows, kis késésű lánc: a motor nem figyel, a felirat ezt mondja (nem azt, hogy nincs hangforrás)", () => {
+    useSystemStore.setState({ lastStatus: { platform: "windows" } as never });
+    ingest({ ...WIN_BROWSER, liveCap: { mode: "auto", active: false, reason: "idle", detection: true, sources: [] } });
+    renderDialog();
+    expect(q("sound-quality-live-cap-state")?.textContent).toBe("Most nem korlátoz – a beállított késés is a korlát alatt van");
+  });
+
+  it("Linux: a böngészőhöz nincs átíró sor, és a szöveg a régi", () => {
+    useSystemStore.setState({ lastStatus: { platform: "linux" } as never });
+    ingest({ ...LINUX_AUTO, liveCap: { ...LINUX_AUTO.liveCap, reason: "unknown", sources: [{ app: "firefox", name: "Firefox", kind: "unknown", override: "auto", active: true }] } });
+    renderDialog();
+    expect(q("live-cap-app-firefox")).toBeNull();
+    expect(q("sound-quality-video-warn")?.textContent).toContain("A böngészőt nem ismeri fel");
   });
 
   it("Mindig hosszú: a figyelmeztetés a Mindig rövid módot ajánlja", () => {

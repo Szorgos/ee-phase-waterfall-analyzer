@@ -29,8 +29,10 @@ not change levels, curves or which modules are on (except Best, see below).
 4. If it does not suit you: [Revert to previous tier](ui:sq.undoBtn).
 
 The [Live latency cap](ui:sq.cap.title) is set here too. It limits the delay for other programs' sound. In
-[Automatic](ui:sq.cap.mode.auto) mode it is short for known video players and long for music. It does not recognise the
-browser: if you watch video there, choose [Always short](ui:sq.cap.mode.short).
+[Automatic](ui:sq.cap.mode.auto) mode it is short for known video players and long for music. On Windows and macOS it is
+short for browsers too. On Linux the browser is not recognised: for video there choose
+[Always short](ui:sq.cap.mode.short). With low latency, shorter filters work instead of the linear-phase ones, so the
+sound may change slightly.
 
 ## What will you hear?
 On most computers and with most music the difference is small. The higher tier's delay shows with video: lips and sound can
@@ -44,4 +46,4 @@ drift apart.
 - Best switches on the Channels module only if no level, polarity or delay is set there. It then adds noise-shaped dither
   to the output (very quiet noise that evens out rounding errors).
 - For upsampling, the tier only sets the filter quality, not the target rate.
-- The live latency cap is not available on Windows.
+- On Windows and macOS the program cannot see whether the browser plays music or video. You can set it to music there.

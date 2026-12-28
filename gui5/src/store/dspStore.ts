@@ -79,6 +79,7 @@ import type {
   LimiterParams,
   LiveCapMode,
   LiveCapReason,
+  LiveCapSource,
   LiveCapState,
   LoudnessParams,
   MagicDiagStatus,
@@ -425,7 +426,7 @@ export function parseMaxQuality(v: unknown): MaxQualityState | null {
 
 const LIVE_CAP_MODES: readonly LiveCapMode[] = ["auto", "short", "long"];
 const LIVE_CAP_REASONS: readonly LiveCapReason[] = [
-  "manual_short", "manual_long", "no_detection", "idle", "video", "unknown", "settling", "music", "unavailable",
+  "manual_short", "manual_long", "no_detection", "idle", "video", "unknown", "settling", "music", "browser", "unavailable",
 ];
 
 /** state.quality.liveCap beolvasása; undefined, ha hiányzik, vagy a mód / az ok ismeretlen (nem találunk ki értéket). */
@@ -435,7 +436,12 @@ export function parseLiveCap(v: unknown): LiveCapState | undefined {
   const mode = o.mode as LiveCapMode;
   const reason = o.reason as LiveCapReason;
   if (!LIVE_CAP_MODES.includes(mode) || !LIVE_CAP_REASONS.includes(reason)) return undefined;
-  return { mode, active: o.active === true, reason, detection: o.detection === true };
+  const sources = (Array.isArray(o.sources) ? (o.sources as unknown[]) : []).filter((x): x is LiveCapSource => {
+    const s = x as Partial<LiveCapSource> | null;
+    return !!s && typeof s.app === "string" && s.app !== "" && typeof s.name === "string" &&
+      ["music", "video", "unknown", "browser"].includes(String(s.kind)) && ["auto", "music", "video"].includes(String(s.override));
+  });
+  return { mode, active: o.active === true, reason, detection: o.detection === true, ...(sources.length ? { sources } : {}) };
 }
 
 /** state.quality beolvasása; null, ha hiányzik vagy hibás (régebbi motor, zóna-state) */
@@ -762,6 +768,8 @@ export interface DspState {
   setQualityTier: (tier: "low" | "balanced" | "best") => void;
   /** Az élő korlát üzemmódja (set_live_cap_mode); a kijelölés csak a motor visszaküldött state-jéből jön. */
   setLiveCapMode: (mode: LiveCapMode) => void;
+  /** Egy program átírása: "music" = a beállított minőség akkor is, ha böngésző; "auto" = az átírás törlése. */
+  setLiveCapApp: (app: string, kind: "music" | "auto") => void;
   undoQualityTier: () => void;
   setPreamp: (val: number, origin?: DspState["preampOrigin"]) => void;
   setEqSplit: (split: boolean) => void;
@@ -2471,10 +2479,15 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   setLiveCapMode: (mode) => {
     const cap = get().quality?.liveCap;
-    // régebbi motor, vagy ezen a platformon nincs élő korlát (Windows): nem küld
+    // régebbi motor, vagy ezen a platformon nincs élő korlát: nem küld
     if (!cap || cap.reason === "unavailable" || !LIVE_CAP_MODES.includes(mode)) return;
     set({ liveCapPending: mode, liveCapError: false });
     sendEngineMessage({ type: "set_live_cap_mode", mode });
+  },
+
+  setLiveCapApp: (app, kind) => {
+    if (!get().quality?.liveCap?.sources?.some((s) => s.app === app)) return;
+    sendEngineMessage({ type: "set_live_cap_app", app, kind });
   },
 
   undoQualityTier: () => {

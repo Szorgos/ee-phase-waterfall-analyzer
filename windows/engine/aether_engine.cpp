@@ -77,6 +77,8 @@
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
+#include "win_live_source.hpp"
+#include "live_source_cap.hpp"
 
 namespace ee_analyzer::player {
 /** A motor kimenete: WASAPI (megosztott / kizárólagos) vagy ASIO, a haladó hangkimenet beállítása szerint. */
@@ -338,6 +340,8 @@ public:
 
     void setParams(const ParamData& p) { params_.write(p); }
     void submitIr(IrData ir) { chain_.submitIr(std::move(ir)); }
+    /** Élő korlát: csak amíg a rendszerhang-híd hangja megy a láncon; a lejátszó a teljes beállítással szól. */
+    void setLiveCap(bool on) { chain_.setLiveCap(on); }
     /** A felhasználó választása: a DAC hardveres hangereje (true) vagy a digitális (false). A következő számtól hat. */
     void setHardwarePref(bool on) { hwPref_ = on; }
     /** Az éppen használt valódi kimeneti végpont azonosítója (üres = rendszer alapértelmezettje; a hídnál a valódi DAC). */
@@ -496,6 +500,29 @@ public:
         return q;
     }
 
+    /**
+     * Élő korlát (live_source_cap.hpp; bármely szálról): a híd alatt a motor lánca, különben a plugin kapja a léptetett
+     * beállítást. A mentett beállítás (lastParams_) nem változik.
+     */
+    void setLiveCap(bool on) {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (on == liveCapOn_) return;
+        liveCapOn_ = on;
+        std::cout << "[Hangminőség] Az élő út késési korlátja: " << (on ? "be" : "ki") << "\n";
+        player_.setLiveCap(on && bridgeActive_);
+        if (!bridgeActive_) writePluginLocked();
+    }
+    /** Változtatna-e a korlát a mostani láncon (különben a hangforrást nem kell figyelni). */
+    bool liveCapMatters() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        return liveCapOn_ || liveq::chainLatency(lastParams_, 48000, fir48_) > static_cast<size_t>(std::max(0, lastParams_.liveCapMs)) * 48;
+    }
+    /** A beépített lejátszó most nyit: a lánca a teljes beállítással induljon (a poll() a hídnál visszakapcsolja). */
+    void playerTakesChain() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        player_.setLiveCap(false);
+    }
+
     /** Rendszeresen hívandó (pl. 250 ms-onként) a fő szálból. */
     void poll() {
         std::lock_guard<std::mutex> lk(mutex_);
@@ -505,15 +532,18 @@ public:
             bridgeActive_ = bridge;
             std::cout << (bridge ? "[Forrás] Rendszerhang-híd: a DSP a motorban fut (a kábelen a plugin átenged).\n"
                                  : "[Forrás] A rendszerhang-híd leállt: a DSP ismét az Equalizer APO pluginban fut.\n");
-            if (mapping_.state()) mapping_.state()->params.write(pluginParamsFor(lastParams_, bridgeActive_));
+            writePluginLocked();
         }
+        player_.setLiveCap(liveCapOn_ && bridgeActive_);
+        // A lépcsők a plugin mintavételétől függnek: rátaváltáskor újra
+        if (liveCapOn_ && !bridgeActive_ && mapping_.state() && mapping_.state()->sampleRate.load() != pluginCapRate_) writePluginLocked();
         if (!mapping_.state()) {
             if (mapping_.open()) {
                 std::cout << "[Plugin] Aqulify EQ APO plugin közös memória megtalálva ("
                           << (mapping_.isGlobal() ? "Global" : "Local") << ").\n";
                 // A GUI-ban beállított, mentett lánc átadása a pluginnak
                 // (a régi, leállás előtti lánc nem maradhat élesen; a híd alatt átengedés)
-                mapping_.state()->params.write(pluginParamsFor(lastParams_, bridgeActive_));
+                writePluginLocked();
                 {
                     std::lock_guard<std::mutex> ik(irMutex_);
                     if (!ir_.empty()) win::writeIrBlock(mapping_.state()->ir, ir_);
@@ -699,7 +729,7 @@ public:
         std::lock_guard<std::mutex> lk(mutex_);
         lastParams_ = p;
         player_.setParams(p);
-        if (mapping_.state()) mapping_.state()->params.write(pluginParamsFor(p, bridgeActive_));
+        writePluginLocked();
     }
 
     /** Rövid, emberi leírás a tálcaikonhoz. */
@@ -802,6 +832,23 @@ public:
     }
 
 private:
+    /** A pluginnak szánt beállítás a közös memóriába: a híd alatt átengedés, élő korlátnál a léptetett, különben az élő lánc. */
+    void writePluginLocked() {
+        if (!mapping_.state()) return;
+        ParamData p = pluginParamsFor(lastParams_, bridgeActive_);
+        pluginCapRate_ = 0;
+        if (liveCapOn_ && !bridgeActive_) {
+            const uint32_t sr = mapping_.state()->sampleRate.load();
+            if (sr != pluginFirRate_) {   // a kernel tervezése drága: rátánként egyszer
+                pluginFir_ = liveq::firLatencyFor(sr <= audioopt::kMaxDspRate ? sr : 0);
+                pluginFirRate_ = sr;
+            }
+            p = liveq::pluginLiveParams(p, sr, pluginFir_);
+            pluginCapRate_ = sr;
+        }
+        mapping_.state()->params.write(p);
+    }
+
     /** A mostani lejátszóeszközön van-e Equalizer APO (eszközváltáskor és 5 s-onként újraolvasva). */
     void refreshApoOnDeviceLocked() {
         const std::wstring id = loopback_.deviceId();
@@ -872,6 +919,11 @@ private:
     std::function<bool()> bridgeActiveFn_;
     bool bridgeActive_ = false;      // a rendszerhang-híd fut: a DSP a motorban (PlayerDsp), a plugin átenged
     ParamData lastParams_{};         // az élő lánc, a pushParams írja (a híd leállásakor ez megy vissza a pluginnak)
+    bool liveCapOn_ = false;         // élő korlát (setLiveCap)
+    uint32_t pluginCapRate_ = 0;     // a pluginnak küldött léptetett beállítás rátája (0: nem léptetett)
+    uint32_t pluginFirRate_ = 0;
+    liveq::FirLatency pluginFir_;
+    const liveq::FirLatency fir48_ = liveq::firLatencyFor(48000);
     bool pluginActive_ = false;
     uint64_t pluginReadPos_ = 0;
     uint64_t loopbackReadPos_ = 0;
@@ -1023,6 +1075,7 @@ int main(int argc, char** argv) {
     playerOut.setExclusiveDsp(&playerDsp);
 
     SourceManager sources(*loopback, playerDsp, playerOut);
+    win::LiveSourceWatch liveSources;   // melyik program szól (élő korlát); a tálca előtt indul
     if (chainNow) {
         sources.loadStoredIr();
         // a plugin a params.bin-ből olvas: a visszaállított láncot oda is kiírjuk
@@ -1030,7 +1083,7 @@ int main(int argc, char** argv) {
         std::cout << "[Beállítások] A mentett lánc visszaállítva.\n";
     }
     // A `current` mindig a felhasználó beállítása (ez mentődik); az élő láncot a kapu küldi ki, mérés alatt a mérésit (K1)
-    aqulify::room::ParamGate paramGate(paramMutex, current, [&](const ParamData& live) { sources.pushParams(live); });
+    aqulify::room::ParamGate paramGate(paramMutex, current, [&](const ParamData& live) { sources.pushParams(live); liveSources.recheck(); });
     sources.pushParams(current);
     sources.poll();
     // Mód „ask”, és van mentett lánc: a felület kérdez (a válaszig a lánc alapállapotban marad)
@@ -1483,6 +1536,7 @@ int main(int argc, char** argv) {
         // nyílik meg kétszer, és a külső lejátszó már áll, így a híd csendben zár (nincs kattanás). A lejátszó a választott
         // kimenetre szól; választás nélkül, amíg a Windows kimenete a kábelen áll, a híd valódi DAC-jára.
         winLiveBridge.suspendForPlayer();
+        sources.playerTakesChain();
         playerOut.wasapi().setTargetDeviceId(playerTargetId());
     });
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a telefonos vezérlők (BubbleUPnP, mconnect, foobar2000, …) a beépített
@@ -1556,6 +1610,17 @@ int main(int argc, char** argv) {
     // Haladó hangkimenet Windowson: csak a beépített lejátszó beállításai (ReplayGain, előbetöltés, kizárólagos mód).
     // A pufferméretet és a mintavételt a Windows hangmotorja határozza meg (az Equalizer APO abban fut); kizárólagos
     // módban a fájl mintavétele szól.
+    // Élő korlát a hangforrás szerint: a böngészőnél és a videónál rövid késés (live_source.hpp, Policy)
+    livesrc::SourceCap liveCap([&](bool on) { sources.setLiveCap(on); });
+    std::atomic<bool> liveCapAuto{true};
+    const auto setLiveCapPolicy = [&](const audioopt::AudioOptions& o) {
+        liveCap.setPolicy(static_cast<int64_t>(GetTickCount64()), o.liveCapMode, o.liveCapApps);
+        liveCapAuto.store(o.liveCapMode == 0, std::memory_order_relaxed);
+        liveSources.recheck();
+    };
+    cb.liveCap = true;
+    cb.liveCapActive = [&liveCap] { return liveCap.active(); };
+    cb.liveCapStatus = [&liveCap] { return liveCap.status(); };
     std::mutex audioMutex;
     audioopt::AudioOptions audioOpts;
     bool dsdDop = false;
@@ -1591,6 +1656,7 @@ int main(int argc, char** argv) {
         filePlayer.setUpsampleOptions(audioOpts);
         winLiveBridge.setQualityTier(cb.getParams().qualityTier);
         winLiveBridge.setOptions(audioOpts);
+        setLiveCapPolicy(audioOpts);
         upnpService.apply(audioOpts.upnp, audioOpts.upnpName, audioOpts.upnpFixedVolume, audioOpts.upnpAllow);
         // Ha az előző futás a virtuális kábelen hagyta a Windows hangkimenetét, innen tudja, mire állítsa vissza
         // (és a virtuális kábel eredeti formátumát, ha a híd 44,1 kHz-re állítva hagyta)
@@ -1646,6 +1712,7 @@ int main(int argc, char** argv) {
         filePlayer.setPreload(o.preload);
         filePlayer.setUpsampleOptions(o);
         winLiveBridge.setOptions(o);
+        setLiveCapPolicy(o);
         upnpService.apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
         playerDsp.setHardwarePref(o.exclHwVolume && !o.asio);
         if (o.exclusive != playerOut.wantExclusive()) {
@@ -2051,6 +2118,19 @@ int main(int argc, char** argv) {
         std::cout << "[Info] A frissítéskor a hangszolgáltatás nem indult újra: az új plugin a gép újraindítása után lép életbe.\n";
     win::PendingNotice rebootNotice(pluginNeedsReboot);
 
+    liveSources.start([&](int64_t now, bool ok, const std::vector<livesrc::Source>& s) {
+                          std::vector<livesrc::Source> all = s;
+                          if (filePlayer.isPlaying()) {   // a beépített lejátszó: zene
+                              livesrc::Source own;
+                              own.binary = own.name = "Aqulify";
+                              own.sounding = true;
+                              all.push_back(std::move(own));
+                          }
+                          liveCap.tick(now, ok, all);
+                      },
+                      [&] { return liveCapAuto.load(std::memory_order_relaxed) && sources.liveCapMatters(); },
+                      [&liveCap] { return liveCap.pending(); });
+
     win::TrayApp::Callbacks tcb;
     tcb.openGui = [] { openGui(); };
     tcb.openLog = [&] {
@@ -2118,6 +2198,7 @@ int main(int argc, char** argv) {
     health.markClean(); // a „rendben leállt” jel már most: a telepítő a leállás közben is kilőhet (frissítés)
     SetConsoleCtrlHandler(&ConsoleCtrl::handle, FALSE);
     s_health.store(nullptr);
+    liveSources.stop();
     bridge->stop();
     updater.stop();
     // A figyelő szál a forrásai (a rendszerhang-híd, a lejátszó, a PlayerDsp) lebontása ELŐTT áll le: a stop()

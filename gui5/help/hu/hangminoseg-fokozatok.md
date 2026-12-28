@@ -29,8 +29,9 @@ a görbéket és a modulok ki-be kapcsolását nem változtatja (a Legjobb kivé
 4. Ha nem vált be: [Visszaállítás az előző fokozatra](ui:sq.undoBtn).
 
 Ugyanitt az [Élő korlát](ui:sq.cap.title) is állítható. Ez a többi program hangjánál korlátozza a késést.
-[Automatikus](ui:sq.cap.mode.auto) módban ismert videólejátszónál rövid, zenénél hosszú. A böngészőt nem ismeri fel: ha
-ott nézel videót, válaszd a [Mindig rövid](ui:sq.cap.mode.short) módot.
+[Automatikus](ui:sq.cap.mode.auto) módban ismert videólejátszónál rövid, zenénél hosszú. Windowson és macOS-en a
+böngészőnél is rövid. Linuxon a böngészőt nem ismeri fel: ott videóhoz a [Mindig rövid](ui:sq.cap.mode.short) mód kell.
+Rövid késésnél a lineáris fázisú szűrők helyett rövidebbek dolgoznak, ettől a hangzás kissé változhat.
 
 ## Mit hallasz tőle?
 A különbség a legtöbb gépen és zenénél kicsi. A nagyobb fokozat késése a videónál észrevehető: a száj és a hang elcsúszhat.
@@ -44,4 +45,4 @@ A különbség a legtöbb gépen és zenénél kicsi. A nagyobb fokozat késése
 - A Legjobb a Csatornák modult csak akkor kapcsolja be, ha abban nincs beállított szint, polaritás vagy késleltetés.
   Ilyenkor a kimenetre zajformált dithert tesz (nagyon halk, kiegyenlítő zaj a kerekítési hibák ellen).
 - A felmintavételezésnél a fokozat csak a szűrő minőségét állítja, a célfrekvenciát nem.
-- Az Élő korlát Windowson nem elérhető.
+- Windowson és macOS-en a program nem látja, hogy a böngészőben zene vagy videó szól. Zenéhez ott átírhatod.

@@ -232,7 +232,7 @@ export interface QualityModes {
 /** Az élő korlát üzemmódja (AudioOptions::liveCapMode; set_live_cap_mode). */
 export type LiveCapMode = "auto" | "short" | "long";
 
-/** Miért ez a döntés (live_source.hpp Reason; Windowson "unavailable"). */
+/** Miért ez a döntés (live_source.hpp Reason; "unavailable": a platformon nincs élő korlát). */
 export type LiveCapReason =
   | "manual_short"
   | "manual_long"
@@ -242,15 +242,26 @@ export type LiveCapReason =
   | "unknown"
   | "settling"
   | "music"
+  | "browser"
   | "unavailable";
+
+/** Egy felismert hangforrás (live_source_cap.hpp statusJson); "browser" csak Windowson és macOS-en jön. */
+export interface LiveCapSource {
+  app: string;
+  name: string;
+  kind: "music" | "video" | "unknown" | "browser";
+  override: "auto" | "music" | "video";
+}
 
 /** state.quality.liveCap (ws_bridge.hpp buildLiveCapJson): az élő korlát üzemmódja, a döntés és oka. */
 export interface LiveCapState {
   mode: LiveCapMode;
   active: boolean;
   reason: LiveCapReason;
-  /** Van-e hangforrás-felismerés (Linux: igen; macOS: nem). */
+  /** Van-e hangforrás-felismerés (régebbi macOS-en nincs). */
   detection: boolean;
+  /** A felismert hangforrások; hiányzik, ha nincs ilyen. */
+  sources?: LiveCapSource[];
 }
 
 /** state.quality: fokozat, visszaállíthatóság, élő út és lejátszó késleltetése (Hangminőség M1). */
@@ -1947,6 +1958,7 @@ export type ClientMessage =
   | { type: "set_quality_tier"; tier: "low" | "balanced" | "best"; zone?: number }
   // Az élő korlát üzemmódja (ws_bridge.hpp handleLiveCap); hibánál error: "live_cap" / "live_cap_mode" / "remote"
   | { type: "set_live_cap_mode"; mode: LiveCapMode }
+  | { type: "set_live_cap_app"; app: string; kind: "music" | "video" | "auto" }
   | { type: "undo_quality_tier"; zone?: number }
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }

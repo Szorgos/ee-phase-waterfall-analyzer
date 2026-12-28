@@ -3,7 +3,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { isLoadAdvisorV2, tierNameLabel } from "@/utils/loadAdvisor";
-import type { QualityState } from "@/ws/protocol";
+import type { EngineStatusMessage, QualityState } from "@/ws/protocol";
 import { LIM_OVS_LABELS, LOUD_MODE_KEYS } from "./modules/moduleModeLabels";
 
 /** A fokozat megjelenített neve (a translate kulcsai: sq.tierLow / sq.tierBalanced / sq.tierBest) */
@@ -62,6 +62,18 @@ export function QualityNote({ id }: { id: string }) {
   );
 }
 
+/** Windows, macOS: ott a böngésző képe nem igazodik a hang késéséhez, ezért a böngésző is korlátot kapcsol. */
+export function browserCapPlatform(status: Pick<EngineStatusMessage, "platform"> | null | undefined): boolean {
+  return status?.platform === "windows" || status?.platform === "macos";
+}
+
+/** Az élő út késése: a lánc becsült késése; Windowson és macOS-en a futó rendszerhang-híd mért késésével együtt. */
+export function livePathMs(q: QualityState, status: Pick<EngineStatusMessage, "platform" | "liveUpsample"> | null | undefined): number {
+  const lu = status?.liveUpsample;
+  const bridge = browserCapPlatform(status) && lu?.active ? (lu.latencyMs ?? 0) : 0;
+  return q.live.ms + bridge;
+}
+
 /**
  * „Hangminőség" kis sor a DSP-lánc inspektorában (MaxQualityCard helyett, M6).
  * Régebbi motornál (nincs state.quality) nem jelenik meg.
@@ -82,7 +94,7 @@ export function SoundQualityCard() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const msText = isMixer ? t("sq.msMixer") : `${Math.round(quality.live.ms)} ms`;
+  const msText = isMixer ? t("sq.msMixer") : `${Math.round(livePathMs(quality, lastStatus))} ms`;
   const reliefTo = tierApplied?.to ? tierNameLabel(tierApplied.to, t) : "";
   const reliefFrom = tierApplied?.from ? tierNameLabel(tierApplied.from, t) : "";
 
@@ -118,7 +130,7 @@ export function SoundQualityCard() {
           {quality.liveCap?.active && quality.liveCap.reason !== "unavailable" && (
             <span className="font-sans text-accent-text" data-testid="sound-quality-cap-badge">
               {" · "}
-              {t("sq.cap.badge")}
+              {t(quality.liveCap.reason === "browser" ? "sq.cap.browserBadge" : "sq.cap.badge")}
             </span>
           )}
         </span>

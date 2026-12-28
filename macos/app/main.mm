@@ -36,6 +36,7 @@
 #include "audio_options.hpp"
 #include "external_url_allow.hpp"
 #include "live_quality.hpp"
+#include "live_source_cap.hpp"
 #include "load_advisor.hpp"
 #include "load_advisor_engine.hpp"
 #include "linux_store.hpp"
@@ -166,6 +167,23 @@ struct Core {
     std::mutex audioMutex;
     audioopt::AudioOptions audioOpts;
 
+    // Élő korlát a hangforrás szerint: a böngészőnél és a videónál rövid késés (live_source.hpp, Policy)
+    livesrc::SourceCap liveCap{ [this](bool on) { engine.setLiveCapEnabled(on); } };
+    const liveq::FirLatency liveFir48 = liveq::firLatencyFor(48000);
+    /** Kell-e figyelni a hangforrást: Automatikus mód, és a korlát változtatna a láncon (vagy épp él). */
+    bool liveSourceNeeded() {
+        {
+            std::lock_guard<std::mutex> lk(audioMutex);
+            if (audioOpts.liveCapMode != 0) return false;
+        }
+        if (liveCap.active()) return true;
+        std::lock_guard<std::mutex> lk(paramMutex);
+        return liveq::chainLatency(current, 48000, liveFir48) > static_cast<size_t>(std::max(0, current.liveCapMs)) * 48;
+    }
+    static int64_t steadyMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
     /** macOS-en ezek nem állíthatók (a mintavételt és az órajel-eltérést a Core Audio kezeli). */
     static void pinMacAudioFields(audioopt::AudioOptions& o) {
         o.keepAwake = false;
@@ -268,7 +286,7 @@ struct Core {
             audioOpts.resampleQuality = -1;
             engine.setBufferFrames(static_cast<uint32_t>(audioOpts.bufferFrames));
             engine.setLiveUpsampleOptions(audioOpts);
-            engine.setLiveCapEnabled(livesrc::capWithoutDetection(audioOpts.liveCapMode));
+            liveCap.setPolicy(steadyMs(), audioOpts.liveCapMode, audioOpts.liveCapApps);
             filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
             filePlayer.setPreload(audioOpts.preload);
             filePlayer.setUpsampleOptions(audioOpts);
@@ -721,8 +739,7 @@ struct Core {
         reportService.setEnabled(o.errorReports);
         engine.setBufferFrames(static_cast<uint32_t>(o.bufferFrames));
         engine.setLiveUpsampleOptions(o);
-        // élő korlát (M1b): felismerés nélkül csak a Mindig rövid korlátoz (az Automatikus ismert videót nem lát)
-        engine.setLiveCapEnabled(livesrc::capWithoutDetection(o.liveCapMode));
+        liveCap.setPolicy(steadyMs(), o.liveCapMode, o.liveCapApps);
         filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
         filePlayer.setPreload(o.preload);
         filePlayer.setUpsampleOptions(o);
@@ -792,6 +809,7 @@ struct Core {
     aq_window_fullscreen::Controller fullscreen_;   // a felület teljes képernyős nézete és a zöld gomb közös állapota
     id<NSObject> displayAwake_;                     // lejátszás közben, teljes képernyőn ébren tartott kijelző
     NSTimer* saveTimer_;
+    dispatch_source_t liveSourceTimer_;
     dispatch_source_t termSource_;
     dispatch_source_t intSource_;
 }
@@ -918,6 +936,22 @@ struct Core {
         c->healthTick();
     }];
 
+    // Melyik program szól (élő korlát): saját sorban, mert a Core Audio-lekérdezés lassú is lehet
+    liveSourceTimer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                              dispatch_queue_create("aqulify.live-source", DISPATCH_QUEUE_SERIAL));
+    dispatch_source_set_timer(liveSourceTimer_, dispatch_time(DISPATCH_TIME_NOW, 0), DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(liveSourceTimer_, ^{
+        std::vector<livesrc::Source> src;
+        const bool needed = c->liveSourceNeeded();
+        const bool ok = !needed || mac::Engine::readLiveSources(src);   // kis késésű láncnál nem kérdez
+        c->liveCap.tick(Core::steadyMs(), ok, src);
+        // Hang mellett sűrűbben; csendben is fél másodpercen belül kell észrevennie a böngészőt
+        const uint64_t ms = !needed ? 1000 : src.empty() ? 450 : 250;
+        dispatch_source_set_timer(self->liveSourceTimer_, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(ms * NSEC_PER_MSEC)),
+                                  DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+    });
+    dispatch_resume(liveSourceTimer_);
+
     // killall / kijelentkezés: rendes leállítás (BlackHole módban a rendszer kimenete visszaáll)
     signal(SIGTERM, SIG_IGN);
     signal(SIGINT, SIG_IGN);
@@ -941,6 +975,8 @@ struct Core {
     Core* c = core_.get();
     BridgeCallbacks cb;
     cb.liveCap = true;   // a rendszerhang (tap) és a zónák láncán fut a késési korlát (mac_engine.mm)
+    cb.liveCapActive = [c]() { return c->liveCap.active(); };
+    cb.liveCapStatus = [c]() { return c->liveCap.status(); };
     cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp) a hosszú EQ-szűrővel fut
     cb.pullAudio = [c](float* lr, size_t maxFrames) {
         if (c->playerOwnChain()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
@@ -1455,6 +1491,7 @@ struct Core {
 - (void)applicationWillTerminate:(NSNotification*)note {
     if (!core_) return;
     [saveTimer_ invalidate];
+    if (liveSourceTimer_) dispatch_source_cancel(liveSourceTimer_);
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
     if (core_->loadWatcher) core_->loadWatcher->stop();   // a híd után, a lejátszó és a motor leállítása előtt

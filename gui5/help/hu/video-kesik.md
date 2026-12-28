@@ -23,9 +23,10 @@ Ha filmnél, játéknál vagy hívásnál a hang később jön, mint a kép.
 ## Lépések
 1. Nyisd meg az [Eszközök](ui:nav.tools) lapot, és a [Hangminőség](ui:sq.title) résznél nyomd meg a
    [Megnyitás](ui:sq.openBtn) gombot.
-2. **Linuxon, Raspberry Pi-n és macOS-en:** az [Élő korlát](ui:sq.cap.title) sorban válaszd a
+2. **Windowson és macOS-en:** az [Élő korlát](ui:sq.cap.title) sorban az [Automatikus](ui:sq.cap.mode.auto) mód
+   böngészőnél és ismert videólejátszónál magától kis késésre vált. Más programhoz válaszd a
    [Mindig rövid](ui:sq.cap.mode.short) gombot.
-3. **Windowson** ez a sor nincs meg. Itt válaszd a [Kis gépigény](ui:sq.tierLow) fokozatot.
+3. **Linuxon és Raspberry Pi-n:** ha a böngészőben késik a hang, válaszd a „Mindig rövid” gombot.
 4. Nézd meg lejjebb a [Késleltetés](ui:sq.latencySection) résznél az [Élő út](ui:sq.liveMs) értékét. Ez mutatja, mennyit
    késik más programok hangja. Az **ms** ezredmásodperc.
 5. Indítsd újra a videót, és nézz egy beszélő arcot.
@@ -33,11 +34,13 @@ Ha filmnél, játéknál vagy hívásnál a hang később jön, mint a kép.
 Zenehallgatáshoz ugyanitt bármikor visszaválthatsz.
 
 ## Mit hallasz tőle?
-A hang visszakerül a képhez. A hangzás alig vagy egyáltalán nem változik, mert csak a számítás módja lesz egyszerűbb.
+A hang közelebb kerül a képhez. Közben a hosszú, lineáris fázisú szűrők helyett rövidebbek dolgoznak. A hangszínt
+ugyanúgy állítják, de az időzítésük más, ezért a hangzás kissé változhat. Átváltáskor egy pillanatra elhalkulhat a hang.
 
 ## Gyakori hibák
-- **Az Automatikus módra hagyatkozol böngészőben.** Az [Automatikus](ui:sq.cap.mode.auto) mód az ismert videólejátszókat
-  ismeri fel, a böngészőt nem. Ha ott nézel videót, a „Mindig rövid” kell.
+- **Böngészőben hallgatsz zenét (Windows, macOS).** A program nem látja, hogy videó vagy zene szól. Az „Élő korlát”
+  sor alatt a böngésző mellett nyomd meg a „Zenét hallgatok benne” feliratot. A választás megmarad.
+- **Linuxon az Automatikus módra hagyatkozol böngészőben.** Ott csak az ismert videólejátszókat ismeri fel.
 - **Bluetooth-fejhallgatót használsz.** A Bluetooth magában is késik. Próbáld ki vezetékkel; ha így jó, nem a program az ok.
 - **Nagy a puffer.** A **puffer** az a kis hangtartalék, amelyet a gép előre elkészít. Linuxon és macOS-en a
   [Beállítások](ui:nav.settings) → [Hangkimenet](ui:dev.tabOutput) lapon a [Pufferméret](ui:ao.buffer) legyen
@@ -45,4 +48,6 @@ A hang visszakerül a képhez. A hangzás alig vagy egyáltalán nem változik, 
 
 ## Korlátok
 - Teljesen késés nélkül egyetlen hangfeldolgozó sem dolgozik, de néhány ezredmásodperc nem észrevehető.
-- A hangforrás szerinti automatikus váltás csak Linuxon és Raspberry Pi-n működik.
+- A videó után kb. 10 másodperccel, csendes pillanatban áll vissza a beállított minőség.
+- A „Minden hang” mód a virtuális kábel miatt magában is késik. Ott a rövid szűrőkkel is maradhat eltérés.
+- macOS-en a hangforrás felismeréséhez legalább 14.2-es rendszer kell.

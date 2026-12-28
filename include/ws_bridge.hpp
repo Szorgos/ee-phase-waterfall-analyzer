@@ -271,10 +271,10 @@ struct BridgeCallbacks {
      */
     bool playerLongFilter = false;
     /**
-     * Hangminőség M1b (live_source.hpp): a hangforrás szerinti döntés a platformtól (Linux). liveCapActive: fut-e most a
+     * Hangminőség M1b (live_source.hpp): a hangforrás szerinti döntés a platformtól. liveCapActive: fut-e most a
      * korlát; liveCapStatus: JSON-objektum {"active","reason","detection":true,"sources":[{"app","name","kind",
-     * "override","active"}]}. Ha nincs megadva (Windows, macOS), a híd a hangopciók üzemmódjából dönt (felismerés
-     * nélkül csak a Mindig rövid korlátoz; az Automatikus nem, livesrc::capWithoutDetection).
+     * "override","active"}]} (live_source_cap.hpp; Windowson és macOS-en a kind "browser" is lehet). Ha nincs megadva,
+     * a híd a hangopciók üzemmódjából dönt (felismerés nélkül csak a Mindig rövid korlátoz, livesrc::capWithoutDetection).
      */
     std::function<bool()> liveCapActive;
     std::function<std::string()> liveCapStatus;
@@ -2967,7 +2967,7 @@ private:
         if (haveOpts && opts.upsampleSystemAudio && !liveq::liveUsesFastFilter(opts, saved.qualityTier, cb_.liveCap))
             ni("live_upsample_cap");
         if (!cb_.liveCap) ni("live_cap");
-        // A hangforrás felismerése csak Linuxon van (M1b); máshol az Automatikus mód a korlátot tartja (M4, M5)
+        // Nincs hangforrás-felismerés (tesztgép, régebbi platform): az Automatikus mód nem korlátoz
         if (cb_.liveCap && !cb_.liveCapStatus) ni("live_source_detection");
         s += "]}";
         return s;

@@ -4,7 +4,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { tierLabel } from "@/views/sound/SoundQualityCard";
+import { browserCapPlatform, livePathMs, tierLabel } from "@/views/sound/SoundQualityCard";
 import type { LiveCapMode, LiveCapState, QualityState } from "@/ws/protocol";
 
 type Tier = "low" | "balanced" | "best";
@@ -13,16 +13,16 @@ const CAP_MODES: LiveCapMode[] = ["auto", "short", "long"];
 
 /**
  * A videós figyelmeztetés kulcsa az élő korlát szerint; null: nincs figyelmeztetés.
- * - nincs liveCap (régebbi motor) vagy "unavailable" (Windows): az általános figyelmeztetés;
+ * - nincs liveCap (régebbi motor) vagy "unavailable": az általános figyelmeztetés;
  * - Mindig rövid: nincs (a korlát hat, videónál nem késik);
- * - Automatikus felismeréssel: a motor magától vált;
- * - Mindig hosszú, vagy Automatikus felismerés nélkül (macOS): a Mindig rövid módot ajánlja
+ * - Automatikus felismeréssel: a motor magától vált (Windowson és macOS-en böngészőnél is);
+ * - Mindig hosszú, vagy Automatikus felismerés nélkül (régebbi macOS): a Mindig rövid módot ajánlja
  *   (macOS-en ez az egyetlen tipp: az állapotsor már kiírja, hogy nincs felismerés).
  */
-export function videoWarnKeyFor(cap: LiveCapState | undefined): string | null {
+export function videoWarnKeyFor(cap: LiveCapState | undefined, browserCaps = false): string | null {
   if (!cap || cap.reason === "unavailable") return "sq.videoWarn";
   if (cap.mode === "short") return null;
-  if (cap.mode === "auto" && cap.detection) return "sq.videoWarnAuto";
+  if (cap.mode === "auto" && cap.detection) return browserCaps ? "sq.videoWarnAutoBrowser" : "sq.videoWarnAuto";
   return "sq.videoWarnShort";
 }
 
@@ -38,6 +38,7 @@ export function SoundQualityDialog() {
   const setQualityTier = useDspStore((s) => s.setQualityTier);
   const undoQualityTier = useDspStore((s) => s.undoQualityTier);
   const setLiveCapMode = useDspStore((s) => s.setLiveCapMode);
+  const setLiveCapApp = useDspStore((s) => s.setLiveCapApp);
   const capPending = useDspStore((s) => s.liveCapPending);
   const capError = useDspStore((s) => s.liveCapError);
   const activeModal = useSystemStore((s) => s.activeModal);
@@ -51,13 +52,25 @@ export function SoundQualityDialog() {
 
   const isMixer = lastStatus?.path?.mixer === true;
   const cap = quality.liveCap;
-  const videoWarnKey = videoWarnKeyFor(cap);
+  const browserCaps = browserCapPlatform(lastStatus);
+  const videoWarnKey = videoWarnKeyFor(cap, browserCaps);
+  // Windowson és macOS-en a motor nem figyeli a hangforrást, ha a lánc késése eleve a korlát alatt van
+  const capNotNeeded = browserCaps && cap?.reason === "idle" && !cap.active && quality.live.ms <= quality.liveCapMs;
+  const capReasonKey = capNotNeeded
+    ? "sq.cap.reason.notNeeded"
+    : cap?.reason === "settling" && browserCaps
+      ? "sq.cap.reason.settlingQuiet"
+      : `sq.cap.reason.${cap?.reason}`;
+  // Átírható programok: a felismert böngésző, és amit a felhasználó már átírt
+  const capApps = browserCaps && cap?.mode === "auto"
+    ? (cap.sources ?? []).filter((s) => s.kind === "browser" || s.override !== "auto")
+    : [];
   const isCustom = quality.tier === "custom";
   const activeTier = isCustom ? null : (quality.tier as Tier);
 
   const formatMs = (q: QualityState, path: "live" | "player"): string => {
     if (isMixer && path === "live") return t("sq.msMixer");
-    const ms = path === "live" ? q.live.ms : q.player.ms;
+    const ms = path === "live" ? livePathMs(q, lastStatus) : q.player.ms;
     if (ms >= 1000) {
       return `${(ms / 1000).toFixed(1)} s`;
     }
@@ -152,7 +165,7 @@ export function SoundQualityDialog() {
             )}
 
             {/* Élő korlát (state.quality.liveCap): a kijelölés csak a motor visszaküldött állapotából jön;
-                ahol a motor „unavailable”-t küld (Windows), a szakasz nem jelenik meg */}
+                ahol a motor „unavailable”-t küld, a szakasz nem jelenik meg */}
             {cap && cap.reason !== "unavailable" && (
               <div className="flex flex-col gap-1.5" data-testid="sound-quality-live-cap">
                 <span className="font-medium text-ink">{t("sq.cap.title")}</span>
@@ -166,7 +179,7 @@ export function SoundQualityDialog() {
                       key={mode}
                       type="button"
                       aria-pressed={cap.mode === mode}
-                      title={t(`sq.cap.tip.${mode}`)}
+                      title={t(mode === "auto" && browserCaps ? "sq.cap.tip.autoBrowser" : `sq.cap.tip.${mode}`)}
                       className={`flex-1 h-[32px] text-[12px] font-medium border-0 cursor-pointer transition-colors px-1 ${
                         cap.mode === mode
                           ? "bg-accent text-accent-ink"
@@ -184,8 +197,22 @@ export function SoundQualityDialog() {
                 <p className="m-0 text-[11px] text-ink-muted" data-testid="sound-quality-live-cap-state">
                   {cap.active ? t("sq.cap.active", { ms: quality.liveCapMs }) : t("sq.cap.inactive")}
                   {" – "}
-                  {t(`sq.cap.reason.${cap.reason}`)}
+                  {t(capReasonKey)}
                 </p>
+                {capApps.map((s) => (
+                  <p key={s.app} className="m-0 flex items-center justify-between gap-2 text-[11px] text-ink-muted" data-testid={`live-cap-app-${s.app}`}>
+                    <span className="truncate">{t(s.override === "music" ? "sq.cap.appMusic" : "sq.cap.appShort", { app: s.name })}</span>
+                    <button
+                      type="button"
+                      className="text-accent-text hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px] shrink-0"
+                      disabled={offline}
+                      aria-disabled={offline || undefined}
+                      onClick={() => setLiveCapApp(s.app, s.override === "auto" ? "music" : "auto")}
+                    >
+                      {t(s.override === "auto" ? "sq.cap.setMusic" : "sq.cap.setAuto")}
+                    </button>
+                  </p>
+                ))}
                 {capError && (
                   <p className="m-0 text-[11px] text-danger" role="alert" data-testid="sound-quality-live-cap-error">
                     {t("sq.cap.error")}

@@ -6356,6 +6356,63 @@ static void testLiveQuality() {
         chain.stopWorker();
     }
 
+    // 4c. Előtte / utána, fokozatonként és mérve: a mentett lánc, és amit böngészőnél a plugin (motor) kap
+    for (int32_t tier = liveq::kTierLow; tier <= liveq::kTierBest; ++tier) {
+        const ParamData d = tierParams(tier);
+        long lag[2] = { -1, -1 };
+        for (const int k : { 0, 1 }) {
+            const auto chainOwner = makeChain();
+            chainOwner->setSampleRate(48000.0);
+            chainOwner->startWorker();
+            chainOwner->applyParamsRT(k ? liveq::pluginLiveParams(d, 48000, liveq::firLatencyFor(48000)) : d);
+            const Lag m = measureLag(*chainOwner, 48000.0);
+            if (m.ok) lag[k] = m.lag;
+            chainOwner->stopWorker();
+        }
+        CHECK(lag[0] >= 0 && lag[1] >= 0 && lag[1] <= 30 * 48 && lag[1] <= lag[0], "%s: mért késés %.1f ms -> böngészőnél %.1f ms",
+              liveq::tierName(tier), lag[0] / 48.0, lag[1] / 48.0);
+    }
+
+    // 4d. A váltás hallható része szóló hang mellett (böngésző indul): 1 kHz-es szinusz; mennyi ideig halk, és van-e ugrás.
+    //     A pluginút (a motor léptetett beállítást küld) és a setLiveCap ugyanaz a váltás.
+    for (const bool plugin : { false, true }) {
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
+        chain.setSampleRate(48000.0);
+        chain.startWorker();
+        const ParamData best = tierParams(liveq::kTierBest);
+        chain.applyParamsRT(best);
+        settle(chain, 480, 1.0);
+        double phase = 0.0;
+        auto play = [&](double sec) {
+            std::vector<float> L(static_cast<size_t>(sec * 48000.0)), R;
+            for (float& x : L) { x = 0.1f * static_cast<float>(std::sin(phase)); phase = std::fmod(phase + 2.0 * M_PI * 1000.0 / 48000.0, 2.0 * M_PI); }
+            R = L;
+            runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, 480);
+            return L;
+        };
+        play(4.0);
+        const std::vector<float> steady = play(0.5);
+        float peak = 0.0f, step = 0.0f;
+        for (size_t i = 1; i < steady.size(); ++i) { peak = std::max(peak, std::fabs(steady[i])); step = std::max(step, std::fabs(steady[i] - steady[i - 1])); }
+        if (plugin) chain.applyParamsRT(liveq::pluginLiveParams(best, 48000, liveq::firLatencyFor(48000)));
+        else chain.setLiveCap(true);
+        const std::vector<float> out = play(0.5);
+        size_t first = out.size(), last = 0;
+        float jump = 0.0f;
+        for (size_t i = 48; i < out.size(); i += 48) {   // 1 ms-os ablak (a szinusz egy periódusa)
+            float p = 0.0f;
+            for (size_t k = i - 48; k < i; ++k) p = std::max(p, std::fabs(out[k]));
+            if (p < 0.5f * peak) { first = std::min(first, i); last = i; }
+        }
+        for (size_t i = 1; i < out.size(); ++i) jump = std::max(jump, std::fabs(out[i] - out[i - 1]));
+        const double gapMs = last >= first ? (last - first + 48) / 48.0 : 0.0;
+        CHECK(peak > 0.02f && chain.params().eqMode == 0 && gapMs <= 40.0 && jump <= step * 1.5f,
+              "rövidre váltás szóló hang mellett (%s): %.0f ms halkulás, a legnagyobb ugrás a szinusz lépésének %.2f-szorosa",
+              plugin ? "plugin" : "setLiveCap", gapMs, step > 0.0f ? jump / step : 0.0f);
+        chain.stopWorker();
+    }
+
     // 5. Bitpontos összevetések: (a) a v16-os bájtokból betöltött beállítás az élő láncon bitre azonos kimenetet ad;
     //    (b) a Kis gépigény élő és lejátszó lánca bitre azonos (az élő út nem léptet)
     {
