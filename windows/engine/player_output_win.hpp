@@ -95,11 +95,13 @@ public:
         return wasapi_->quantExact();
     }
 
-    /** Ennyi hang van úton a kimenet puffereiben (PCM-nél). */
-    double bufferedMs() const {
-        if (active_.load() == Active::Asio && asio_->isOpen())
-            return 2000.0 * static_cast<double>(asio_->bufferSize()) / (rate_.load() ? rate_.load() : 48000);
-        return wasapi_->bufferedMs();
+    /** A nyitott kimenet pufferének késése (ms; két periódus van úton). Zárt kimeneten 0. */
+    double bufferDelayMs() const {
+        if (active_.load() == Active::Asio) {
+            const uint32_t rate = rate_.load();
+            return asio_->isOpen() && rate ? 2000.0 * static_cast<double>(asio_->bufferSize()) / rate : 0.0;
+        }
+        return active_.load() == Active::Wasapi ? wasapi_->bufferDelayMs() : 0.0;
     }
 
     /** A jelút adatai a felületnek (a "path" objektum mezői, vessző nélkül kezdve), az "asio" objektummal együtt. */

@@ -29,6 +29,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,6 +41,7 @@
 #include "live_upsample_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
+#include "pw_latency_policy.hpp"
 #include "upsample_engine.hpp"
 #include "wasapi_loopback.hpp"
 #include "win_cable_format.hpp"
@@ -392,8 +394,6 @@ public:
         skipGrace_.store(true, std::memory_order_release);
         resumeAfterPlayer();
     }
-    /** A híd kimenetének pufferei (ms); a videó késéséhez. */
-    double outputBufferedMs() const { return output_.bufferedMs(); }
 
     /** A beépített lejátszó bezárása után a figyelőszál újranyithatja a rendszerhang-hidat. */
     void resumeAfterPlayer() {
@@ -428,6 +428,19 @@ public:
     bool isIdle() const { return idle_.load(std::memory_order_acquire); }
     /** A híd fut, és a kimenete kizárólagos (WASAPI exclusive vagy ASIO): a DSP-lánc ilyenkor a hídban fut. */
     bool dspInEngine() const { return active_.load(std::memory_order_acquire) && output_.exclusiveActive(); }
+    /**
+     * A híd és a kimeneti puffer késése (ms), a lánc nélkül: ennyivel később szól a hang a kábelhez képest. nullopt: nem fut,
+     * csend miatt áll, vagy még nincs elég leolvasás. A motor főszála hívja, kb. 250 ms-onként (av_delay_export.hpp).
+     */
+    std::optional<double> sampleRouteDelayMs() {
+        const auto st = bridge_.status();
+        const uint64_t rates = (static_cast<uint64_t>(st.srcRate) << 32) | st.dstRate;
+        if (!isActive() || rates != delayRates_) { delayAvg_.reset(); delayRates_ = rates; }
+        if (!isActive() || isIdle() || !st.prefilled) return std::nullopt;
+        delayAvg_.add(st.latencyMs, st.underruns + st.overruns);
+        if (delayAvg_.ms() <= 0.0) return std::nullopt;
+        return delayAvg_.ms() + output_.bufferDelayMs();
+    }
     uint32_t actualRate() const { return active_.load(std::memory_order_acquire) ? appliedDstRate_.load(std::memory_order_relaxed) : 0; }
 
     // ---- Túlterhelés-figyelő (1w): a közös híd és a híd kimenetének halmozott mérőszámai. Bármely szálról (a
@@ -1190,6 +1203,8 @@ private:
     bool outputPaused_ = false;                  // a kimenet tényleg áll (csak pipeMu_ alatt)
     std::atomic<bool> active_{false};
     std::atomic<uint32_t> appliedDstRate_{0};
+    pw_latency::BridgeAverage delayAvg_;   // csak a sampleRouteDelayMs hívója
+    uint64_t delayRates_ = 0;
 
     std::mutex pipeMu_;
     bool loopbackRunning_ = false;

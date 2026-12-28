@@ -170,10 +170,11 @@ public:
     /** A kimeneti szál CPU-ideje a kizárólagos PCM-periódusok kitöltésére (szakasz-mód; figyelő szál olvassa). */
     load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return rtCpuMeter_.snapshot(); }
 
-    /** Ennyi hang van úton a kimenet puffereiben (kizárólagos módban két periódus). */
-    double bufferedMs() const {
+    /** A kimeneti puffer késése (ms): kizárólagos módban két periódus van úton. */
+    double bufferDelayMs() const {
         std::lock_guard<std::mutex> lk(infoMutex_);
-        return (exclusiveOn_.load() ? 2000.0 : 1000.0) * static_cast<double>(infoBuffer_) / (rate_ ? rate_ : 48000);
+        const uint32_t rate = rate_ ? rate_ : 48000;
+        return (exclusiveOn_.load() ? 2000.0 : 1000.0) * static_cast<double>(infoBuffer_) / rate;
     }
 
     std::string statusJson(double dspMs) const {

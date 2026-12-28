@@ -54,6 +54,7 @@
 #include "aether_chain.hpp"
 #include "shared_state.hpp"
 #include "aq_i18n.hpp"
+#include "av_delay_export.hpp"
 #include "../common/win_shared.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "../common/plugin_reboot.hpp"
@@ -76,7 +77,6 @@
 #include "upnp_bridge.hpp"
 #include "streamer_bridge.hpp"
 #include "video_controller.hpp"
-#include "video_link_win.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
@@ -412,13 +412,14 @@ public:
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
         harmIn_.store(chain_.harmonicsInput(), std::memory_order_relaxed);
         latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
+        delayMs_.store(static_cast<float>(chain_.audibleDelayMs(static_cast<uint32_t>(n))), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
     }
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
-    /** A betöltött impulzusválasz saját késése a d beállítással (s); a mintavételtől nem függ. */
-    double irDelaySeconds(const ParamData& d) const { return chain_.irDelaySeconds(d); }
+    /** Mennyivel később szól a jel a láncon át (ms; av_delay_export.hpp). */
+    double audibleDelayMs() const { return delayMs_.load(std::memory_order_relaxed); }
     /**
      * Tekerés, szünet, kézi számváltás: a lánc a következő blokk előtt üres. Csak ha a lánc módosítja a jelet (vagy a
      * kikapcsolása még folyik, és késleltet): az ürítés 5 ms-os felúsztatást indít, a bitpontos út pedig érintetlen marad.
@@ -469,6 +470,7 @@ private:
     std::atomic<HarmonicsLive> harmIn_{HarmonicsLive{}};
     std::atomic<bool> transparent_{true};
     std::atomic<size_t> latency_{0};
+    std::atomic<float> delayMs_{0.0f};
     std::atomic<uint64_t> lastData_{0};
     std::atomic<float> level_{1.0f};
     std::atomic<bool> muted_{false};
@@ -663,6 +665,24 @@ public:
         return {};
     }
 
+    /** A programok hangját feldolgozó plugin láncának késése (ms); 0, ha a mostani eszközön nem az dolgozik. */
+    double pluginDelayMs() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        return pluginActive_ && !bridgeActive_ && mapping_.state() ? mapping_.state()->chainDelayMs.load() : 0.0;
+    }
+    /** Ugyanez a megadott eszközön (üres: az alapértelmezett): a film a felületen választott kimenetre szól. A főszál hívja. */
+    double pluginDelayMsOn(const std::wstring& deviceId) {
+        if (deviceId.empty()) return pluginDelayMs();
+        const uint64_t now = GetTickCount64();
+        if (deviceId != videoDevice_ || now - videoCheckedAt_ > 5000) {
+            videoDevice_ = deviceId;
+            videoCheckedAt_ = now;
+            videoApo_ = win::apoOnRenderDevice(deviceId);
+        }
+        std::lock_guard<std::mutex> lk(mutex_);
+        return videoApo_ != ApoOnDevice::No && !bridgeActive_ && pluginAliveLocked() ? mapping_.state()->chainDelayMs.load() : 0.0;
+    }
+
     /** Új konvolver IR a GUI-ból: tárolás, mentés a pluginnak, és átadás a közös memórián. */
     void setIr(IrData&& ir) {
         {
@@ -705,51 +725,6 @@ public:
         lastParams_ = p;
         player_.setParams(p);
         if (mapping_.state()) mapping_.state()->params.write(pluginParamsFor(p, bridgeActive_));
-    }
-
-    /**
-     * Ennyivel később szól egy másik program (a videó) hangja az eszközön (üres: az alapértelmezett), mert a lánc az Equalizer
-     * APO-ban fut. 0: az eszközön nincs bekapcsolva az APO, vagy a plugin nincs beillesztve. Csak egy szál hívja.
-     */
-    double pluginDelayMs(const std::wstring& deviceId) {
-        ParamData d;
-        uint32_t rate = 48000;
-        ApoOnDevice apo;
-        {
-            std::lock_guard<std::mutex> lk(mutex_);
-            d = lastParams_;
-            if (mapping_.state()) rate = mapping_.state()->sampleRate.load();
-            apo = apoOnDevice_;
-        }
-        const uint64_t now = GetTickCount64();
-        if (videoCheckedAt_ == 0 || now - videoCheckedAt_ > 5000 || deviceId != videoDevice_) {
-            videoCheckedAt_ = now;
-            videoDevice_ = deviceId;
-            videoIntegrated_ = pluginIntegrated();
-            videoApo_ = deviceId.empty() ? ApoOnDevice::Unknown : win::apoOnRenderDevice(deviceId);
-        }
-        if (!videoIntegrated_ || (deviceId.empty() ? apo : videoApo_) == ApoOnDevice::No) return 0.0;
-        if (rate != videoFirRate_) {
-            videoFirRate_ = rate;
-            videoFir_ = liveq::firLatencyFor(rate);
-        }
-        bool hasIr = false;
-        {
-            std::lock_guard<std::mutex> ik(irMutex_);
-            hasIr = !ir_.empty();
-        }
-        return win::pluginChainDelayMs(d, rate, videoFir_, hasIr, player_.irDelaySeconds(d));
-    }
-
-    /** A motorban futó lánc késése a hídnál: a mért és az impulzusválaszé. */
-    double engineChainDelayMs() {
-        ParamData d;
-        {
-            std::lock_guard<std::mutex> lk(mutex_);
-            d = lastParams_;
-        }
-        const uint32_t sr = std::max<uint32_t>(1, player_.sampleRate());
-        return 1000.0 * (static_cast<double>(player_.latencySamples()) / sr + player_.irDelaySeconds(d));
     }
 
     /** Rövid, emberi leírás a tálcaikonhoz. */
@@ -936,13 +911,10 @@ private:
     aq::log::StableStateLogger sourceLog_{ 2500 };
     std::mutex irMutex_;
     IrData ir_;
-    // a pluginDelayMs() szálának gyorsítótára
+    // a pluginDelayMsOn() gyorsítótára
     std::wstring videoDevice_;
     ApoOnDevice videoApo_ = ApoOnDevice::Unknown;
-    bool videoIntegrated_ = false;
     uint64_t videoCheckedAt_ = 0;
-    uint32_t videoFirRate_ = 0;
-    liveq::FirLatency videoFir_{};
 };
 
 /** A parancssor UTF-8-ban. A main argv-je a rendszer kódlapján jön, ott az „ő” és az „ű” elveszhet. */
@@ -2056,26 +2028,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // A film képe a hang láncának késéséhez igazodik: a motor folyamatosan kiírja, az ablak olvassa (video_delay.hpp)
-    std::atomic<bool> videoDelayQuit{ false };
-    std::thread videoDelayThread([&] {
-        win::VideoDelayLink link(true);
-        win::BridgeDelay viaBridge;
-        std::wstring device;
-        for (unsigned n = 0; !videoDelayQuit; ++n) {
-            if (winLiveBridge.dspInEngine() && !winLiveBridge.isIdle()) {
-                const livebridge::BridgeStatus st = winLiveBridge.bridgeStatus();
-                if (st.active && st.prefilled) viaBridge.sample(st.latencyMs, st.underruns + st.overruns);
-            }
-            if (n % 5 == 0) {
-                if (n % 20 == 0) device = videoDeviceId();   // az eszközlista lekérdezése drágább
-                if (winLiveBridge.playerDeviceId().empty()) link.publish(sources.pluginDelayMs(device));
-                else if (viaBridge.known()) link.publish(viaBridge.ms(sources.engineChainDelayMs(), winLiveBridge.outputBufferedMs()));
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-    });
-
     auto saveIfDue = [&](bool force) {
         ParamData snapshot;
         bool save = false;
@@ -2099,6 +2051,31 @@ int main(int argc, char** argv) {
             if (!win::saveParamFile(snapshot)) std::cout << "[Beállítások] Figyelem: a ProgramData\\Aqulify\\params.bin nem írható.\n";
             if (!win::saveRestoreParamFile(snapshot)) std::cout << "[Beállítások] Figyelem: a last_params.bin nem írható.\n";
         }
+    };
+
+    // A böngészőbővítménynek: mennyivel később szól a programok hangja (av_delay_export.hpp). „Minden hang” módban a híd,
+    // a motor lánca és a kizárólagos kimenet puffere, egyébként a plugin lánca.
+    avdelay::Publisher avDelay([](const std::string& s) { return writeFileAtomic(userFilePath(L"av-delay.txt", true), s); });
+    avDelay.reset();
+    // A film képe ugyanezt az élő értéket kapja, kerekítés és várakozás nélkül (video_delay.hpp)
+    win::VideoDelayLink videoDelay(true);
+    std::wstring videoDevice;
+    unsigned videoDeviceTick = 0;
+    auto publishAvDelay = [&] {
+        std::optional<int> ms;
+        if (winLiveBridge.dspInEngine()) {
+            if (const auto route = winLiveBridge.sampleRouteDelayMs()) {
+                ms = avdelay::totalMs({ playerDsp.audibleDelayMs(), *route, 0.0 });
+                videoDelay.publish(playerDsp.audibleDelayMs() + *route);
+            }
+        } else {
+            ms = avdelay::totalMs({ sources.pluginDelayMs(), 0.0, 0.0 });
+            if (winLiveBridge.playerDeviceId().empty()) {   // különben a híd épp nyit vagy szünetel: a legutóbbi értéke marad
+                if (videoDeviceTick++ % 4 == 0) videoDevice = videoDeviceId();   // az eszközlista lekérdezése drágább
+                videoDelay.publish(sources.pluginDelayMsOn(videoDevice));
+            }
+        }
+        avDelay.update(ms, std::chrono::steady_clock::now());
     };
 
     // Beépített hibajelentés: őrszál, állapotfájl (%LOCALAPPDATA%\Aqulify\diag), az előző futás rendellenes végének
@@ -2184,6 +2161,7 @@ int main(int argc, char** argv) {
     };
     tcb.onTimer = [&] {
         saveIfDue(false);
+        publishAvDelay();
         healthTick();
         rebootNotice.tick([] {
             win::TrayApp* t = s_tray.load();
@@ -2210,6 +2188,7 @@ int main(int argc, char** argv) {
     tcb.onEndSession = [&] {
         std::cout << "[Info] Munkamenet vége (WM_ENDSESSION), leállítás...\n";
         health.markClean();
+        avDelay.reset();
         saveIfDue(true);
         paramGate.updateAndEndMeasure([&](ParamData& user) { user = transparentParams(); dirty = false; });   // futó mérésnél is
         win::saveParamFile(current);
@@ -2245,8 +2224,6 @@ int main(int argc, char** argv) {
     SetConsoleCtrlHandler(&ConsoleCtrl::handle, FALSE);
     s_health.store(nullptr);
     bridge->stop();
-    videoDelayQuit = true;
-    videoDelayThread.join();
     videoCtl.stop();                      // a félbehagyott film helye megmarad
     playQueue.setVideoOutput(nullptr);
     updater.stop();
@@ -2263,6 +2240,7 @@ int main(int argc, char** argv) {
     saveIfDue(true);
     paramGate.updateAndEndMeasure([&](ParamData& user) { user = transparentParams(); dirty = false; });
     if (!win::saveParamFile(current)) std::cout << "[Beállítások] Figyelem: a params.bin nem állítható alapra.\n";
+    avDelay.reset();
     reportService.stop(); // nem vár hálózati időkorlátra
     health.stopClean();   // a „rendben leállt” jel: a következő indítás nem készít rendellenes-vég jelentést
     if (single) { ReleaseMutex(single); CloseHandle(single); }

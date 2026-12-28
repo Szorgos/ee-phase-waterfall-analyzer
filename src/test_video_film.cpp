@@ -1,10 +1,9 @@
 /**
  * @file test_video_film.cpp
- * @brief A film vezérlése (video_film.cpp) és a hang láncának késése (video_link_win.hpp).
+ * @brief A film vezérlése (video_film.cpp).
  *
  * A film: a valódi Film-osztály egy utánzott libmpv-vel (test_video_fake_mpv.hpp), a lap üzeneteivel. Azt ellenőrzi, mit
  * kap a libmpv és mit a lap; képet és hangot nem.
- * A késés: a számított érték a valódi lánc (AetherChain) saját jelentésével összevetve.
  */
 #include <cstdio>
 #include <fstream>
@@ -12,10 +11,8 @@
 #include <random>
 #include <thread>
 
-#include "aether_chain.hpp"
 #include "test_video_fake_mpv.hpp"
 #include "video_film.hpp"
-#include "../windows/engine/video_link_win.hpp"
 
 using namespace aq_video;
 namespace fs = std::filesystem;
@@ -275,67 +272,6 @@ static void testCrash() {
     CHECK(str(w.lastEvent("error"), "code") == "failed" && w.film->token() == 0, "megszűnt videókártya-eszköz: hiba, a film leáll");
 }
 
-/** A számított késés a valódi lánc jelentésével összevetve, ugyanolyan blokkmérettel, ahogy a Windows hívja. */
-static void testChainDelay() {
-    std::printf("6. A pluginban futó lánc késése\n");
-    using namespace ee_analyzer;
-    struct Case { const char* name; std::function<void(ParamData&)> set; bool ir; };
-    const Case cases[] = {
-        { "üres lánc", [](ParamData&) {}, false },
-        { "EQ, FFT", [](ParamData& d) { d.flags |= kFlagEq; d.eqMode = static_cast<int32_t>(EqMode::Fft); }, false },
-        { "EQ, FIR", [](ParamData& d) { d.flags |= kFlagEq; d.eqMode = static_cast<int32_t>(EqMode::Fir); }, false },
-        { "Loudness, legpontosabb", [](ParamData& d) { d.flags |= kFlagLoudness; d.loudMode = 7; }, false },
-        { "Mono FIR és mélyvágás FIR", [](ParamData& d) { d.flags |= kFlagMono; d.monoMode = 1; d.subsonicHz = 20; d.subsonicMode = 1; }, false },
-        { "Limiter", [](ParamData& d) { d.flags |= kFlagLimiter; d.limLookaheadMs = 5; d.limOversampling = 0; }, false },
-        { "konvolver", [](ParamData& d) { d.flags |= kFlagConvolver; d.convWetDb = 0; d.convDryDb = -100; }, true },
-        { "minden együtt", [](ParamData& d) {
-              d.flags |= kFlagEq | kFlagLoudness | kFlagLimiter | kFlagConvolver;
-              d.eqMode = static_cast<int32_t>(EqMode::Fft); d.loudMode = 4; d.limLookaheadMs = 5; d.convWetDb = 0; d.convDryDb = -100;
-          }, true },
-    };
-    for (const uint32_t rate : { 44100u, 48000u, 96000u }) {
-        for (const Case& c : cases) {
-            const auto chain = std::make_unique<AetherChain>();
-            chain->setSampleRate(rate);
-            chain->startWorker();
-            double irMs = 0;
-            if (c.ir) {   // lineáris fázisú szűrő: a fő csúcs 2000 mintánál
-                std::vector<float> h(4096, 0.0f);
-                h[2000] = 1.0f;
-                chain->submitIr(IrData::fromInterleaved(h.data(), 4096, 1, rate, "proba"));
-            }
-            ParamData d = transparentParams();
-            d.flags |= kFlagInitialized;
-            c.set(d);
-            sanitizeParams(d);
-            chain->applyParamsRT(d);
-            const size_t block = win::apoBlock(rate);
-            std::vector<float> l(block), r(block);
-            for (int i = 0; i < 150; ++i) {
-                chain->process(l.data(), r.data(), block);
-                if (i % 10 == 0) chain->waitIdle();
-            }
-            irMs = 1000.0 * chain->irDelaySeconds(d);
-            const double real = 1000.0 * static_cast<double>(chain->dspLatencySamples(static_cast<uint32_t>(block))) / rate + irMs;
-            const double mine = win::pluginChainDelayMs(d, rate, liveq::firLatencyFor(rate), c.ir, chain->irDelaySeconds(d));
-            CHECK(std::abs(real - mine) < 3.0 && (c.ir ? irMs > 40 * 44100.0 / rate * 0.4 : true), "%u Hz, %s: a lánc %.2f ms, a számítás %.2f ms", rate, c.name, real, mine);
-        }
-    }
-    ParamData d = transparentParams();
-    d.flags |= kFlagEq | kFlagConvolver;
-    d.eqMode = static_cast<int32_t>(EqMode::Fft);
-    d.convWetDb = 0;
-    const auto fir = liveq::firLatencyFor(48000);
-    CHECK(win::pluginChainDelayMs(d, 768000, fir, true, 0.1) == 0.0 && win::pluginChainDelayMs(d, 0, fir, true, 0.1) == 0.0, "384 kHz fölött és ismeretlen rátán: 0");
-    CHECK(win::pluginChainDelayMs(d, 48000, fir, false, 0.1) < win::pluginChainDelayMs(d, 48000, fir, true, 0.1) - 99, "impulzusválasz nélkül a konvolver nem számít");
-
-    win::BridgeDelay b;
-    for (int i = 0; i < 7; ++i) b.sample(100, 0);
-    CHECK(!b.known(), "a híd késése néhány leolvasásból még nem ismert");
-    for (int i = 0; i < 200; ++i) b.sample(i % 2 ? 60 : 140, 0);   // a blokkos töltés fűrészfoga
-    CHECK(b.known() && std::abs(b.ms(20, 10) - 130) < 2, "a híd: a fűrészfog közepe, a lánc és a kimenet együtt (%.1f ms)", b.ms(20, 10));
-}
-
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -343,7 +279,6 @@ int main() {
     testCommands();
     testDelay();
     testCrash();
-    testChainDelay();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }
