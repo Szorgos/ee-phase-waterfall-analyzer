@@ -538,13 +538,13 @@ static void testModulationNoise() {
     const size_t nWarm = static_cast<size_t>(kSr * 2.0);
     const size_t nMeas = static_cast<size_t>(kSr * 2.0);
 
-    auto measureNoise = [&](size_t step, double& gainSwingDb, double& stepBandPeakDb) -> double {
+    auto measureNoise = [&](size_t step, double& gainSwingDb, double& stepBandPeakDb, int bands = 3) -> double {
         const auto d = std::make_unique<Dynamics>();
         d->prepare(kSr);
         d->setStepSamples(step);
         Params p;
         p.enabled = true;
-        p.bands = 3;
+        p.bands = bands;
         p.xoverHz = { 150.0f, 2500.0f, 6000.0f };
         p.amountPct = 75.0f;
         p.bandAmountPct = { 100.0f, 100.0f, 100.0f, 100.0f };
@@ -605,9 +605,12 @@ static void testModulationNoise() {
                 swing16, spur16, step16);
     std::printf("         32 minta: mélysáv mozgás %.1f dB | legnagyobb új összetevő %.1f dB | lépésköz-oldalsáv (1,5 kHz±1 kHz) %.1f dB\n",
                 swing32, spur32, step32);
-    CHECK(swing16 > 5.0 && spur16 < -50.0 && spur32 < -50.0,
-          "gyors mozgás zöreje (16 / 32 minta): %.1f dB / %.1f dB (mélysáv lengés %.1f dB)",
-          spur16, spur32, swing16);
+    // Három sávnál a mély csak a többivel együtt mozoghat (kBandSpreadDb), ezért a nagy mozgást az egyben szabályozás méri
+    double swing1 = 0.0, step1 = 0.0;
+    const double spur1 = measureNoise(16, swing1, step1, 1);
+    CHECK(swing16 > 2.0 && spur16 < -50.0 && spur32 < -50.0 && swing1 > 3.0 && step1 < -70.0,
+          "gyors mozgás zöreje: 3 sáv (16 / 32 minta) %.1f / %.1f dB, a mély lengése %.1f dB; egyben %.1f dB-es lengésnél a lépésköz oldalsávja %.1f dB (minden új összetevő %.1f)",
+          spur16, spur32, swing16, swing1, step1, spur1);
 }
 
 // ------------------------------------------------------------------ 8. 40 Hz torzítás
@@ -869,10 +872,10 @@ static void testZeroAllocAndPresets() {
     const Params nm = makePreset(Preset::NightMovie);
     const Params bg = makePreset(Preset::BackgroundMusic);
     const Params np = makePreset(Preset::NoisyPlace);
-    CHECK(nm.bands == 3 && nm.sidechainHpHz == 0.0f && nm.bandAmountPct[0] > nm.bandAmountPct[1] &&
+    CHECK(nm.bands == 1 && nm.amountPct == 65.0f && nm.sidechainHpHz == 0.0f && nm.bandAmountPct[0] == 100.0f &&
               bg.bands == 1 && bg.sidechainHpHz == 100.0f && bg.amountPct == 25.0f &&
               np.bands == 3 && np.maxUpDb > nm.maxUpDb,
-          "kész beállítások: Esti film (3 sáv, 0 Hz SC), Háttérzene (1 sáv, 100 Hz SC), Zajos hely (3 sáv, emelő)");
+          "kész beállítások: Esti film (egyben, 0 Hz SC), Háttérzene (1 sáv, 100 Hz SC), Zajos hely (3 sáv, emelő)");
 }
 
 // ------------------------------------------------------------------ 12. Beragadó átlag (javító kör 1.)
@@ -1066,6 +1069,137 @@ static void testXoverSweep() {
               "valódi Dynamics sávhatár-csúszás (150->400, 2500->1200 Hz): 8 kHz fölött %.1f dBFS, végérték %.0f/%.0f Hz",
               dynClick, finXo[0], finXo[1]);
     }
+}
+
+/** 3 és 4 sávnál a sávok együtt mozognak: mély lökések alatt sem csúsznak szét, és a hangszín nem hullámzik. */
+static void testBandsTogether() {
+    std::printf("[13c] A sávok összehangolt mozgása (közép -26 dBFS, 4 s-onként 1,2 s-os mély lökés -8 dBFS)\n");
+    constexpr double kSr = 48000.0;
+    const size_t n = static_cast<size_t>(20.0 * kSr);
+    Vec x = bandNoise(kSr, 20.0, -26.0, 5);
+    for (size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / kSr, u = std::fmod(t, 4.0);
+        const double env = t > 6.0 ? std::clamp(std::min((u - 2.4) / 0.02, (3.6 - u) / 0.02), 0.0, 1.0) : 0.0;
+        x[i] += static_cast<float>(env * dbToAmp(-5.0) * std::sin(2.0 * kPi * 55.0 * t));
+    }
+    for (int bands : { 3, 4 }) {
+        const auto d = std::make_unique<Dynamics>();
+        d->prepare(kSr);
+        Params p;
+        p.enabled = true; p.bands = bands; p.amountPct = 65.0f; p.sidechainHpHz = 0.0f;
+        if (bands == 3) p.xoverHz = { 160.0f, 2500.0f, 6000.0f };
+        d->setParams(p);
+        Vec L = x, R = x;
+        double spread = 0.0, low = 0.0, mid = 0.0;
+        for (size_t i = 0; i < n; i += 480) {
+            d->process(&L[i], &R[i], 480);
+            const auto m = d->meter();
+            const auto [a, b] = std::minmax_element(m.bandGainDb.begin(), m.bandGainDb.begin() + bands);
+            spread = std::max(spread, static_cast<double>(*b - *a));
+            low = std::min(low, static_cast<double>(m.bandGainDb[0]));
+            mid = std::min(mid, static_cast<double>(m.bandGainDb[1]));
+        }
+        CHECK(spread <= 2.0 * kBandSpreadDb + 0.05 && low < -4.0 && low < mid - 1.5,
+              "%d sáv, 65 %%: a sávok legfeljebb %.1f dB-re kerülnek egymástól; a lökésre a mély %.1f, a közép %.1f dB", bands, spread, low, mid);
+    }
+}
+
+/**
+ * Csak zajt tartalmazó felső sáv, miközben a műsor 20 dB-lel lehalkul és a többi sáv emelkedik: a zaj nem jön fel velük, és a
+ * többi sáv ugyanannyit emelkedik, mint zaj nélkül.
+ */
+static void testNoiseBand() {
+    std::printf("[13d] Zaj a felső sávban, 20 dB-es halk szakaszok (80 Hz + 600 Hz-es műsor)\n");
+    constexpr double kSr = 48000.0;
+    const size_t n = static_cast<size_t>(24.0 * kSr);
+    std::mt19937 rng(11);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    Biquad2Ch hp[4];
+    for (int k = 0; k < 4; ++k) hp[k].highpass(6500.0, kSr, 1.0 / (2.0 * std::cos(kPi * (2.0 * k + 1.0) / 16.0)));
+    Vec prog(n), noise(n);
+    double sq = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / kSr, u = std::fmod(t, 8.0);
+        const double quiet = std::clamp(std::min((u - 5.0) / 0.02, (8.0 - u) / 0.02), 0.0, 1.0);
+        prog[i] = static_cast<float>(dbToAmp(-20.0 * quiet) * (dbToAmp(-21.0) * std::sin(2.0 * kPi * 80.0 * t) + dbToAmp(-19.0) * std::sin(2.0 * kPi * 600.0 * t)));
+        double v = nd(rng);
+        for (auto& f : hp) v = f.step(0, v);
+        noise[i] = static_cast<float>(v);
+        sq += v * v;
+    }
+    struct Case { const char* name; Preset preset; int bands; };
+    for (const Case& c : { Case{ "Zajos hely, 3 sáv", Preset::NoisyPlace, 3 }, Case{ "Esti film, 4 sáv", Preset::NightMovie, 4 } }) {
+        const auto gains = [&](double noiseDb) {   // a felső sáv legnagyobb és a közép átlagos emelése a halk szakaszokon
+            const double g = noiseDb > -200.0 ? dbToAmp(noiseDb) / std::sqrt(sq / static_cast<double>(n)) : 0.0;
+            Vec L(n);
+            for (size_t i = 0; i < n; ++i) L[i] = prog[i] + static_cast<float>(g) * noise[i];
+            Vec R = L;
+            Params p = makePreset(c.preset);
+            p.bands = c.bands;
+            if (c.bands == 4) p.xoverHz = { 150.0f, 1000.0f, 5000.0f };
+            const auto d = std::make_unique<Dynamics>();
+            d->prepare(kSr);
+            d->setParams(p);
+            double top = -100.0, mid = 0.0;
+            int k = 0;
+            for (size_t i = 0; i < n; i += 480) {
+                d->process(&L[i], &R[i], 480);
+                const double t = static_cast<double>(i) / kSr, u = std::fmod(t, 8.0);
+                if (t < 8.0 || u < 6.5 || u > 7.9) continue;
+                const auto m = d->meter();
+                top = std::max(top, static_cast<double>(m.bandGainDb[static_cast<size_t>(c.bands - 1)]));
+                mid += static_cast<double>(m.bandGainDb[1]);
+                ++k;
+            }
+            return std::pair{ top, mid / k };
+        };
+        const auto clean = gains(-300.0), low = gains(-70.0), high = gains(-50.0);
+        CHECK(low.first < 3.0 && high.first < 3.0 && low.second > 5.0 && std::fabs(low.second - clean.second) < 0.5 && std::fabs(high.second - clean.second) < 0.5,
+              "%s: a zajos sáv legfeljebb %+.1f / %+.1f dB (-70 / -50 dBFS zaj), a közép %+.1f / %+.1f dB (zaj nélkül %+.1f)", c.name, low.first,
+              high.first, low.second, high.second, clean.second);
+    }
+}
+
+/**
+ * Zengő, egymásba érő hangok (220–880 Hz), közben a sávhatár és a mérték húzva, ahogy egy csúszkát húznak: a bemenetben nincs
+ * semmi 8 kHz fölött, ezért ami ott megszólal, az kattanás vagy sercegés.
+ */
+static void testDragOnRinging() {
+    std::printf("[13b] Sávhatár és mérték húzása zengő akkordon (8 kHz fölötti csúcs)\n");
+    constexpr double kSr = 48000.0;
+    static const double f[] = { 220.0, 277.18, 329.63, 440.0, 554.37, 659.26, 880.0 };
+    Vec x(static_cast<size_t>(8.0 * kSr), 0.0f);
+    for (int k = 0; k * 0.3 < 7.5; ++k)
+        for (size_t i = static_cast<size_t>(k * 0.3 * kSr), at = i; i < x.size(); ++i) {
+            const double t = static_cast<double>(i - at) / kSr, in = std::min(t / 0.03, 1.0);
+            x[i] += static_cast<float>(0.05 * (0.5 - 0.5 * std::cos(kPi * in)) * std::exp(-t / 1.2) * std::sin(2.0 * kPi * f[k * 3 % 7] * t));
+        }
+    const double ref = hfPeak8k(x, kSr, 4800);
+    double worst = -300.0;
+    for (int bands : { 1, 3, 4 })
+        for (int move = 0; move < 4; ++move) {
+            if (bands == 1 && (move & 1)) continue;
+            const auto d = std::make_unique<Dynamics>();
+            d->prepare(kSr);
+            Params p;
+            p.enabled = true; p.bands = bands; p.amountPct = 65.0f;
+            Vec L = x, R = x;
+            for (size_t i = 0; i < L.size(); i += 480) {
+                const double t = static_cast<double>(i) / kSr;
+                if (move & 1) {
+                    p.xoverHz[1] = static_cast<float>(std::round(400.0 * std::pow(7.5, 0.5 - 0.5 * std::cos(2.0 * kPi * t / 6.0))));
+                    p.xoverHz[0] = static_cast<float>(std::round(200.0 + 100.0 * std::sin(2.0 * kPi * t / 5.0)));
+                }
+                if (move & 2) p.amountPct = static_cast<float>(std::round(60.0 + 40.0 * std::sin(2.0 * kPi * t / 4.0)));
+                d->setParams(p);
+                d->process(&L[i], &R[i], std::min<size_t>(480, L.size() - i));
+            }
+            const double v = hfPeak8k(L, kSr, 4800);
+            static const char* const name[] = { "álló", "sávhatár húzva", "mérték húzva", "mindkettő húzva" };
+            std::printf("         %d sáv, %s: %.1f dBFS\n", bands, name[move], v);
+            worst = std::max(worst, v);
+        }
+    CHECK(worst < -90.0, "zengő akkord: legfeljebb %.1f dBFS (a bemenetben %.1f)", worst, ref);
 }
 
 // ------------------------------------------------------------------ 14–18. A láncban
@@ -1298,7 +1432,7 @@ static void testParams() {
     d.compBandAmount[1] = 900.0f; d.compAttackMs = 0.0f; d.compReleaseMs = 1e9f; d.compMaxUpDb = -3.0f; d.compNoiseFloorDb = 0.0f; d.compSidechainHz = 12.0f; d.compCompare = 9;
     sanitizeParams(d);
     const Params p = comp::toParams(d), q = sanitizeParams(p);
-    CHECK(d.compAmount == 75.0f && d.compBands == 3 && d.compXoverHz[1] == 6250.0f && d.compXoverHz[2] == 7812.5f && d.compBandOn == 0xF && d.compBandAmount[1] == 100.0f &&
+    CHECK(d.compAmount == 65.0f && d.compBands == 3 && d.compXoverHz[1] == 6250.0f && d.compXoverHz[2] == 7812.5f && d.compBandOn == 0xF && d.compBandAmount[1] == 100.0f &&
               d.compAttackMs == 1.0f && d.compReleaseMs == 3000.0f && d.compMaxUpDb == 0.0f && d.compNoiseFloorDb == 20.0f && d.compSidechainHz == 20.0f && d.compCompare == 1 &&
               p.xoverHz == q.xoverHz && p.sidechainHpHz == q.sidechainHpHz && p.bands == q.bands,
           "hibás értékek a tartományba kerülnek, és a mag nem vág rajtuk tovább");
@@ -1307,7 +1441,7 @@ static void testParams() {
     const bool okNew = loadParamBytes(reinterpret_cast<const char*>(&old), sizeof old, kParamLayoutVersion, sizeof old, back);
     const bool kept = back.has(kFlagCompressor) && back.compAmount == 60.0f && back.compBands == 4 && back.compCompare == 0;
     const bool ok18 = loadParamBytes(reinterpret_cast<const char*>(&old), kParamSizeV18, 18, kParamSizeV18, back);
-    CHECK(okNew && kept && ok18 && !back.has(kFlagCompressor) && back.compAmount == 75.0f, "v19: megmarad (az A/B nem); v18-as fájl: kikapcsolva, alapértékkel");
+    CHECK(okNew && kept && ok18 && !back.has(kFlagCompressor) && back.compAmount == 65.0f, "v19: megmarad (az A/B nem); v18-as fájl: kikapcsolva, alapértékkel");
 }
 
 // ------------------------------------------------------------------ 14. Terhelés (--bench és rövid mérés)
@@ -1390,6 +1524,9 @@ int main(int argc, char** argv) {
     testZeroAllocAndPresets();
     testStickyRefUnlock();
     testXoverSweep();
+    testDragOnRinging();
+    testBandsTogether();
+    testNoiseBand();
     testUnlockEvent();
     testChainTransparent();
     testChainSwitching();

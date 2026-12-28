@@ -6,7 +6,8 @@
  * Működés (terv: kompresszor-2026-12-27):
  *  - Közös sztereó oldallánc (a két csatorna teljesítményének átlaga), így a sztereó kép nem húzódik el.
  *  - A felvétel saját átlagához igazodó szintgörbe (60 s-os dB-átlag, gyors kezdés, -10 dB-es kapu, csendben áll).
- *  - 1 sáv: szélessávú erősítés; 3 vagy 4 sáv: TPT állapotváltozós mozgó hangszínpolcok + felső sáv erősítése.
+ *  - 1 sáv: szélessávú erősítés; 3 vagy 4 sáv: TPT állapotváltozós mozgó hangszínpolcok + felső sáv erősítése. A sávok
+ *    összehangoltan mozognak: a közös változtatástól legfeljebb kBandSpreadDb-lel térnek el, de egy csak zajt tartalmazó sáv nem emelkedik velük.
  *    Ha minden sáv 0 dB-en áll, a jel érintetlen (0 fok fázisforgatás, bitre azonos kimenet).
  *  - Késés: 0 minta. Erősítés-frissítés 16 mintánként (állítható), közte mintánként simán átvezetve.
  *
@@ -44,6 +45,9 @@ constexpr double kNoiseFadeSpanDb = 15.0; // zajhatár fölötti fokozatos átme
 constexpr double kMinXoverRatio = 1.25;
 constexpr double kFadeMs = 10.0;          // be/kikapcsolás átúsztatása
 constexpr double kXfadeMs = 15.0;         // sávszámváltás átúsztatása
+constexpr double kBandSpreadDb = 1.5;      // 3 és 4 sávnál a sávok ennél jobban nem térnek el a közös mozgástól
+constexpr double kBandPullUpDb = 2.0;      // de a közös mozgás egy sávot a saját céljánál legfeljebb ennyivel emelhet tovább (zaj)
+constexpr double kBandLagFromDb = 3.0, kBandLagToDb = 6.0;   // emelésnél az ennyivel lemaradó sáv egyre kevésbé számít a közös célba
 constexpr double kXoverGlideOctPerSec = 4.0; // sávhatár csúszási sebessége (oktáv/s)
 constexpr size_t kMaxBands = 4;
 constexpr size_t kDefaultStep = 16;
@@ -77,12 +81,13 @@ inline Params makePreset(Preset preset) noexcept {
     p.enabled = true;
     switch (preset) {
     case Preset::NightMovie:
-        // 3 sáv, erős, a mély külön erősebben (falon átmenő robbanások), oldallánc-szűrő nélkül
-        p.bands = 3;
+        // Egyben, erős, oldallánc-szűrő nélkül (a robbanások mélye is számít). Külön mozgó sávokkal ekkora mértéknél a hangszín
+        // hullámzott (hallgatási próba, 2026-12-27); a sávhatárok a sávokra váltás kezdőértékei.
+        p.bands = 1;
         p.xoverHz = { 160.0f, 2500.0f, 6000.0f };
-        p.amountPct = 75.0f;
+        p.amountPct = 65.0f;
         p.bandEnabled = { true, true, true, true };
-        p.bandAmountPct = { 100.0f, 85.0f, 75.0f, 100.0f };
+        p.bandAmountPct = { 100.0f, 100.0f, 100.0f, 100.0f };
         p.attackMs = 12.0f;
         p.releaseMs = 350.0f;
         p.maxUpDb = 12.0f;
@@ -798,6 +803,9 @@ private:
 
         const double masterAmt = static_cast<double>(params_.amountPct) * 0.01;
         bool nowAllZero = true;
+        std::array<double, 4> want{}, amt{};
+        double common = 0.0;   // a sávok céljának átlaga 100 %-os mértékre vetítve
+        int moving = 0;
 
         for (int b = 0; b < nb; ++b) {
             const size_t bi = static_cast<size_t>(b);
@@ -812,10 +820,37 @@ private:
                                        ? masterAmt * (static_cast<double>(params_.bandAmountPct[bi]) * 0.01)
                                        : 0.0;
 
-            const double wantDb = evalCurve(bandLevelDb_[bi], refDb, bandAmt,
-                                            static_cast<double>(params_.maxUpDb),
-                                            static_cast<double>(params_.maxDownDb),
-                                            static_cast<double>(params_.noiseFloorDb));
+            want[bi] = evalCurve(bandLevelDb_[bi], refDb, bandAmt,
+                                 static_cast<double>(params_.maxUpDb),
+                                 static_cast<double>(params_.maxDownDb),
+                                 static_cast<double>(params_.noiseFloorDb));
+            amt[bi] = bandAmt;
+            if (bandAmt > 0.0) { common += want[bi] / bandAmt; ++moving; }
+        }
+        if (moving > 0) common /= moving;
+        // Ha a többi sáv emelkedne, egy csak zajt tartalmazó (vagy állandó szintű) sáv ne húzza vissza őket. A visszavételt kérő
+        // sáv mindig teljes súllyal számít, így a súly előjelváltáskor sem ugrik.
+        if (nb > 1 && common > 0.0) {
+            double sum = 0.0, weight = 0.0;
+            for (int b = 0; b < nb; ++b) {
+                const size_t bi = static_cast<size_t>(b);
+                if (amt[bi] <= 0.0) continue;
+                const double lag = std::clamp((common * amt[bi] - want[bi] - kBandLagFromDb) / (kBandLagToDb - kBandLagFromDb), 0.0, 1.0);
+                const double k = 1.0 - lag * (1.0 - std::clamp(-want[bi] / kBandLagFromDb, 0.0, 1.0));
+                sum += k * want[bi] / amt[bi];
+                weight += k;
+            }
+            if (weight > 1e-9) common = sum / weight;
+        }
+
+        // A sávok együtt mozognak, egymástól csak keveset térnek el: szabadon mozgó sávokkal nagyobb mértéknél a hangszín
+        // hullámzott (hallgatási próba, 2026-12-27). A kikapcsolt vagy 0 %-os sáv nem változik.
+        for (int b = 0; b < nb; ++b) {
+            const size_t bi = static_cast<size_t>(b);
+            const double mid = amt[bi] * common;
+            const double wantDb = nb > 1 && amt[bi] > 0.0
+                                      ? std::min(std::clamp(want[bi], mid - kBandSpreadDb, mid + kBandSpreadDb), std::max(want[bi], 0.0) + kBandPullUpDb)
+                                      : want[bi];
 
             const double prevG = bandGainDb_[bi];
             const double c = (wantDb < prevG) ? aAtt_ : aRel_;

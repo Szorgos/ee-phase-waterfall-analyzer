@@ -38,7 +38,7 @@ type Tone = Omit<CompressorParams, "match" | "compare">;
 
 /** A kész módok, a motoréval azonos értékekkel (`include/dynamics.hpp`, makePreset). */
 export const COMP_PRESETS: ReadonlyArray<{ id: CompPresetId } & Omit<Tone, "on">> = [
-  { id: "night", amount: 75, bands: 3, xover: [160, 2500, 6000], pct: [100, 85, 75, 100], attack: 12, release: 350, maxUp: 12, maxDown: 22, floor: 45, sidechain: 0 },
+  { id: "night", amount: 65, bands: 1, xover: [160, 2500, 6000], pct: [100, 100, 100, 100], attack: 12, release: 350, maxUp: 12, maxDown: 22, floor: 45, sidechain: 0 },
   { id: "background", amount: 25, bands: 1, xover: [150, 1000, 5000], pct: [100, 100, 100, 100], attack: 30, release: 700, maxUp: 8, maxDown: 12, floor: 42, sidechain: 100 },
   { id: "noisy", amount: 55, bands: 3, xover: [180, 3000, 6000], pct: [85, 100, 90, 100], attack: 15, release: 300, maxUp: 15, maxDown: 14, floor: 50, sidechain: 80 },
 ];

@@ -290,11 +290,11 @@ struct ParamData {
     int32_t harmTubeLoad = 0;              // a hangszóró visszahatása: 0 = ki, 1 .. 3 = 0,6 / 1,5 / 2,5 ohm
 
     // --- Kompresszor (szintén a v19-ben; compressor.hpp). Alap: az „Esti film” (dynamics.hpp, makePreset) ---
-    float compAmount = 75.0f;              // 0 .. 100 %: „Mennyire legyen egyenletes?”
-    int32_t compBands = 3;                 // 1, 3 vagy 4 sáv
+    float compAmount = 65.0f;              // 0 .. 100 %: „Mennyire legyen egyenletes?”
+    int32_t compBands = 1;                 // 1, 3 vagy 4 sáv
     float compXoverHz[kCompMaxBands - 1] = { 160.0f, 2500.0f, 6000.0f };   // az első compBands - 1 él
     int32_t compBandOn = 0xF;              // sávonként egy bit
-    float compBandAmount[kCompMaxBands] = { 100.0f, 85.0f, 75.0f, 100.0f };   // sávonkénti mérték, 0 .. 100 %
+    float compBandAmount[kCompMaxBands] = { 100.0f, 100.0f, 100.0f, 100.0f };   // sávonkénti mérték, 0 .. 100 %
     float compAttackMs = 12.0f;            // 1 .. 200
     float compReleaseMs = 350.0f;          // 50 .. 3000
     float compMaxUpDb = 12.0f;             // 0 .. 24
@@ -511,7 +511,7 @@ inline void sanitizeParams(ParamData& d) {
     ci(d.harmTubeMismatch, 0, 2);
     ci(d.harmTubeLoad, 0, 3);
     // Kompresszor: a tartományok a dynamics.hpp sanitizeParams szerint
-    cl(d.compAmount, 0.0f, 100.0f, 75.0f);
+    cl(d.compAmount, 0.0f, 100.0f, 65.0f);
     d.compBands = d.compBands <= 1 ? 1 : d.compBands <= 3 ? 3 : kCompMaxBands;
     static constexpr float kCompXoverDef[kCompMaxBands - 1] = { 160.0f, 2500.0f, 6000.0f };
     for (int32_t i = 0; i < kCompMaxBands - 1; ++i) {

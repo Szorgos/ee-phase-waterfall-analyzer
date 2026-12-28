@@ -8538,7 +8538,7 @@ static void testBridgeCompressor() {
     if (s == net::kInvalidSocket) { CHECK(false, "M2: helyi kliens csatlakozik"); bridge.stop(); return; }
     const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
     CHECK(st0.find(",\"compressor\"") < st0.find("\"display\"") && st0.find("\"compressor\":0") != std::string::npos &&
-              st0.find("\"compressor\":{\"amount\":75,\"bands\":3,\"xover\":[160,2500,6000],\"on\":[1,1,1,1],\"pct\":[100,85,75,100],\"attack\":12,"
+              st0.find("\"compressor\":{\"amount\":65,\"bands\":1,\"xover\":[160,2500,6000],\"on\":[1,1,1,1],\"pct\":[100,100,100,100],\"attack\":12,"
                        "\"release\":350,\"maxUp\":12,\"maxDown\":22,\"floor\":45,\"sidechain\":0,\"match\":1,\"compare\":0}") != std::string::npos,
           "M2: képesség a caps-ban, alapállapot: kikapcsolva, „Esti film”");
     const auto get = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };

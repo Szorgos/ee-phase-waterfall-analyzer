@@ -92,7 +92,7 @@ describe("számoló réteg", () => {
 
   it("a hibás állapotmező az előző értéket hagyja; a hiányos élő érték nem kerül a képre", () => {
     const p = parseCompressor({ amount: "sok", bands: 4, xover: [1, 2], on: [1, 0, 1, 1], pct: [1, 2, 3, 4], match: 0 }, DEFAULT_COMPRESSOR);
-    expect(p).toMatchObject({ amount: 75, bands: 4, xover: [160, 2500, 6000], on: [true, false, true, true], pct: [1, 2, 3, 4], match: false });
+    expect(p).toMatchObject({ amount: 65, bands: 4, xover: [160, 2500, 6000], on: [true, false, true, true], pct: [1, 2, 3, 4], match: false });
     expect(readCompressorLive(cx())).toMatchObject({ in: -30 });
     expect(readCompressorLive(cx({ gain: [1], level: [] }))).toBeNull();
     expect(readCompressorLive(undefined)).toBeNull();
@@ -136,9 +136,9 @@ describe("tároló és profil", () => {
     const src = { ...s, compressor: { ...DEFAULT_COMPRESSOR, compare: true } };
     const chain = buildProfileChain(src);
     expect(chain.modules?.compressor).toBe(1);
-    expect(chain.compressor).toMatchObject({ amount: 75, on: [1, 1, 1, 1], match: 1 });
+    expect(chain.compressor).toMatchObject({ amount: 65, on: [1, 1, 1, 1], match: 1 });
     expect(chain.compressor).not.toHaveProperty("compare");
-    expect(sameChain(chain, buildProfileChain({ ...src, compressor: { ...src.compressor, amount: 74 } }))).toBe(false);
+    expect(sameChain(chain, buildProfileChain({ ...src, compressor: { ...src.compressor, amount: 64 } }))).toBe(false);
     expect(sameChain(chain, buildProfileChain({ ...src, compressor: { ...src.compressor, match: false } }))).toBe(true);
     const old = { ...chain, modules: { ...chain.modules } };
     delete old.modules.compressor;
@@ -190,6 +190,12 @@ describe("színpad és panel", () => {
   it("panel: egyben nincs sávfül; több sávnál fül, ki/be, mérték, élő jelző; további négy beállítás", () => {
     show(<CompressorInspector />);
     expect(host.textContent).toContain("Csak az összehasonlításnál hat: az Eredeti ugyanolyan átlagos hangerőn szól.");
+    // Az Esti film (az alap) egyben szabályoz; a sávok egy kattintásra vannak
+    expect(compPresetOf(useDspStore.getState().compressor)).toBe("night");
+    expect(q("comp-band-0")).toBeNull();
+    expect(host.textContent).toContain("A teljes hangtartományt egyben egyenlíti ki");
+    click("comp-bands-3");
+    expect(of("set_compressor").at(-1)).toMatchObject({ bands: 3, xover: [160, 2500, 6000], pct: [100, 100, 100, 100] });
     expect([0, 1, 2].map((i) => q(`comp-band-${i}`).textContent)).toEqual(["Mély", "Közép", "Magas"]);
     act(() => spectrum.forEach((f) => f({ type: "spectrum", cx: cx() } as SpectrumMessage)));
     expect(q("comp-live").textContent).toContain("+6 dB emel");
@@ -197,7 +203,7 @@ describe("színpad és panel", () => {
     expect(document.activeElement).toBe(q("comp-band-1"));
     expect(q("comp-live").textContent).toContain("−4 dB visszavesz");
     slide("comp-band-pct", 50);
-    expect(of("set_compressor").at(-1)).toEqual({ type: "set_compressor", pct: [100, 50, 75, 100] });
+    expect(of("set_compressor").at(-1)).toEqual({ type: "set_compressor", pct: [100, 50, 100, 100] });
     click("comp-band-on");
     expect(of("set_compressor").at(-1)).toEqual({ type: "set_compressor", on: [1, 0, 1, 1] });
     click("comp-bands-1");
