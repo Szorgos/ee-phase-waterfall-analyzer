@@ -78,6 +78,7 @@
 #include "streamer_bridge.hpp"
 #include "video_controller.hpp"
 #include "player_output_wasapi.hpp"
+#include "preload_copy.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
 #include "win_live_source.hpp"
@@ -1548,7 +1549,7 @@ int main(int argc, char** argv) {
     };
     cb.statusFields = [&]() {
         std::string s = sources.statusFields() + updater.statusJson() + outputSinkFields();
-        s += ",\"preload\":" + filePlayer.preloadJson();   // a következő szám átmásolása előre: állapot, a kimaradás oka
+        s += ",\"preload\":" + filePlayer.preloadJson();   // a szám betöltése a memóriába: állapot, a kimaradás oka
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive();
         const bool dop = playerOut.dopActive() || filePlayer.isDopActive();

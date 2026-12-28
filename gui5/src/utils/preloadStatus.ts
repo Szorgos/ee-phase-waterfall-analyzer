@@ -18,7 +18,10 @@ const REASON_KEYS = new Map([
  * szól szám, vagy olyan állapot / ok, amit ez a felület nem ismer).
  */
 export function preloadStatusText(lang: LangCode, status: PreloadStatus | undefined): string | null {
-  if (status?.state === "loading") return translate(lang, "quiet.ramLoading", { pct: Math.round(Number(status.pct) || 0) });
+  if (status?.state === "loading") {
+    const text = translate(lang, "quiet.ramLoading", { pct: Math.round(Number(status.pct) || 0) });
+    return text.charAt(0).toLocaleUpperCase(lang) + text.slice(1);
+  }
   const key =
     status?.state === "copied"
       ? "ao.preloadCopied"

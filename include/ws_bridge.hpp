@@ -5700,8 +5700,11 @@ private:
                 msg.clear();
             }
             if (msg.empty()) msg = irCurveJson(failed);
-            std::lock_guard<std::mutex> lk(irCurveMu_);
-            irCurveReady_.emplace_back(rq.serial, std::move(msg));
+            {
+                std::lock_guard<std::mutex> lk(irCurveMu_);
+                irCurveReady_.emplace_back(rq.serial, std::move(msg));
+            }
+            waker_.wake();
         }
     }
 
