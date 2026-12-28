@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "清除 remote.json 时发生异常：{err}",
   "cli.headlessBootReadOnly": "引导分区为只读，无法删除 aqulify-reset（{path}）。请从 SD 卡中手动删除，否则下次启动时仍会清除配对记录。",
   "cli.headlessBootPermission": "没有写入权限，无法删除 aqulify-reset（{path}）。请检查 aqulify-reset 服务或从 SD 卡中删除该文件。",
-  "cli.headlessResetRemoveFail": "无法删除 aqulify-reset（{path}）：{err}"
+  "cli.headlessResetRemoveFail": "无法删除 aqulify-reset（{path}）：{err}",
+  "ws.remoteDevice": "远程设备",
+  "remote.computer": "远程计算机",
+  "device.unknown": "未知设备",
+  "library.unknownArtist": "未知艺术家",
+  "library.unknownAlbum": "未知专辑",
+  "smart.recentlyAdded": "最近添加",
+  "smart.mostPlayed": "播放最多",
+  "smart.recentlyPlayed": "最近播放",
+  "smart.neverPlayed": "从未播放"
 }

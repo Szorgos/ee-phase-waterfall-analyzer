@@ -3,6 +3,7 @@ import { Plus, Scissors, Trash2 } from "lucide-react";
 import { NumberField } from "@/components/NumberField";
 import { useModuleTitleRowHidden } from "@/components/ParamControls";
 import { PromptDialog } from "@/components/PromptDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { sliderReset } from "@/components/sliderReset";
 import {
   EQ_FILTER_MODES,
@@ -154,18 +155,16 @@ export function EqInspectorPanel() {
             <Scissors size={13} aria-hidden="true" />
             <span>{t("eq.reduceBands")}</span>
           </button>
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn aq-btn-danger-led"
-            disabled={offline || !band}
-            aria-disabled={offline || !band || undefined}
+            reason={offline ? t("mcal.err.not_sent") : !band ? t("why.noBands") : null}
             title={activeBands.length === 1 ? t("band.deleteLast") : t("band.deleteTitle")}
             onClick={deleteSelectedBandWithUndo}
             data-testid="btn-delete-band"
           >
             <Trash2 size={13} aria-hidden="true" />
             <span>{t("band.delete")}</span>
-          </button>
+          </ReasonButton>
         </div>
 
         {reduceMsg && (

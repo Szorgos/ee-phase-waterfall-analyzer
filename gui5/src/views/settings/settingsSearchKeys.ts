@@ -142,6 +142,7 @@ export const SETTINGS_SEARCH_KEYS = {
     "dock.bottom",
     "upd.section",
     "upd.auto",
+    "why.busy",
     "upd.checking",
     "upd.checkNow",
     "er.section",

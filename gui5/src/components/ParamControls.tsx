@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useId } from "react";
 import { NumberField } from "@/components/NumberField";
+import { ReasonButton } from "@/components/ReasonButton";
 import { sliderReset } from "@/components/sliderReset";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -82,24 +83,22 @@ export function ModulePanelHeader({
             aria-label={t("ab.hear")}
             title={!enabled ? t("ab.needModule") : undefined}
           >
-            <button
-              type="button"
-              disabled={!enabled}
+            <ReasonButton
+              reason={!enabled ? t("why.moduleOff") : null}
               aria-pressed={!compare}
               onClick={() => onCompareChange!(false)}
               data-testid={`${testIdPrefix}-ab-processed`}
             >
               {t("ab.processed")}
-            </button>
-            <button
-              type="button"
-              disabled={!enabled}
+            </ReasonButton>
+            <ReasonButton
+              reason={!enabled ? t("why.moduleOff") : null}
               aria-pressed={Boolean(compare)}
               onClick={() => onCompareChange!(true)}
               data-testid={`${testIdPrefix}-ab-original`}
             >
               {t("ab.original")}
-            </button>
+            </ReasonButton>
           </div>
         </div>
       )}

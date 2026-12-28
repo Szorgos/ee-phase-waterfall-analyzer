@@ -1,4 +1,5 @@
 import { sliderReset } from "@/components/sliderReset";
+import { ReasonButton } from "@/components/ReasonButton";
 import { useState, type KeyboardEvent } from "react";
 import { AlertTriangle, CheckCircle2, RotateCcw } from "lucide-react";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
@@ -169,10 +170,9 @@ export function SubsonicQuestionCard({
           </div>
         )}
         {opts.showApplyOnly && (
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn aq-subq-btn aq-subq-btn-full"
-            disabled={engineHz === hz}
+            reason={engineHz === hz ? t("why.defaultSettings") : null}
             onClick={() => {
               applySubsonic(hz);
               resetSubsonicChoice();
@@ -181,7 +181,7 @@ export function SubsonicQuestionCard({
           >
             <CheckCircle2 size={12} aria-hidden="true" />
             <span className="truncate">{t("subq.applyOnly", { hz })}</span>
-          </button>
+          </ReasonButton>
         )}
       </div>
     );
@@ -220,10 +220,9 @@ export function SubsonicQuestionCard({
           >
             <span className="truncate">{t(customOpen ? "subq.closeCustom" : "subq.optCustom")}</span>
           </button>
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn aq-subq-btn"
-            disabled={undo === null}
+            reason={undo === null ? t("why.nothingToUndo") : null}
             onClick={() => {
               revertSubsonic();
               resetSubsonicChoice();
@@ -236,7 +235,7 @@ export function SubsonicQuestionCard({
                 ? t("subrec.undo")
                 : t("subrec.undoTo", { prev: undo.subsonicHz > 0 ? `${undo.subsonicHz} Hz` : t("subrec.off") })}
             </span>
-          </button>
+          </ReasonButton>
         </div>
         {customOpen && renderCustomSlider({ showApplyOnly: true, hideLossWhenUnknown: info.mode === "unknown" })}
         <p className="aq-subq-profile" data-testid="subsonic-profile-note">

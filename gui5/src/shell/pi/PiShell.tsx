@@ -2,6 +2,8 @@ import { type CSSProperties, type PointerEvent, useCallback, useEffect, useRef, 
 import { Disc3, Monitor, Pause, Play, Settings, SkipBack, SkipForward, Square, X } from "lucide-react";
 import { PiLayoutSettings } from "@/components/PiLayoutSettings";
 import { formatDuration, formatMediaFmt } from "@/components/PlayerBar";
+import { ReasonButton } from "@/components/ReasonButton";
+import { playerReasons } from "@/utils/playerReasons";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -62,6 +64,7 @@ export function PiShell() {
   const queueJump = usePlayerStore((s) => s.queueJump);
 
   const t = useCallback((key: string, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
+  const why = playerReasons(t, { connected, media, queueIndex, queueCount });
 
   const [revealed, setRevealed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -294,20 +297,18 @@ export function PiShell() {
           <div className="aq-pi-ctlrow">
             <div className="aq-pi-ctl-side">{layout.status && status}</div>
             <div className="aq-pi-transport">
-              <button
-                type="button"
+              <ReasonButton
                 className="aq-btn aq-pi-ctl"
-                disabled={!(hasMedia && media.can.previous)}
+                reason={!(hasMedia && media.can.previous) ? why.prev : null}
                 onClick={() => mediaAction("previous")}
                 aria-label={t("np.prev")}
                 data-testid="pi-prev"
               >
                 <SkipBack size={20} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </ReasonButton>
+              <ReasonButton
                 className="aq-btn aq-btn-primary aq-player-play aq-pi-ctl aq-pi-play"
-                disabled={!canTogglePlay && !showResume}
+                reason={!canTogglePlay && !showResume ? why.play : null}
                 onClick={() => {
                   if (showResume) queueJump(Math.max(0, queueIndex));
                   else togglePlay();
@@ -316,27 +317,25 @@ export function PiShell() {
                 data-testid="pi-play"
               >
                 {media.playing ? <Pause size={24} aria-hidden="true" /> : <Play size={24} aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
+              </ReasonButton>
+              <ReasonButton
                 className="aq-btn aq-pi-ctl"
-                disabled={!(hasMedia && media.can.next)}
+                reason={!(hasMedia && media.can.next) ? why.next : null}
                 onClick={() => mediaAction("next")}
                 aria-label={t("np.next")}
                 data-testid="pi-next"
               >
                 <SkipForward size={20} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </ReasonButton>
+              <ReasonButton
                 className="aq-btn aq-pi-ctl"
-                disabled={!hasMedia}
+                reason={!hasMedia ? why.stop : null}
                 onClick={() => mediaAction("stop")}
                 aria-label={t("np.stop")}
                 data-testid="pi-stop"
               >
                 <Square size={16} aria-hidden="true" />
-              </button>
+              </ReasonButton>
             </div>
             <div className="aq-pi-ctl-side aq-pi-ctl-end">
               <button

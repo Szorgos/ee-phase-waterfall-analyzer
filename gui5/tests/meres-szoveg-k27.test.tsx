@@ -190,19 +190,19 @@ describe("K27/4: telefonos mikrofonnal mért sorozat", () => {
     ingest(result([LAPTOP]));
     renderPanel();
     click(q("btn-room-apply"));
-    expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-room-undo")!.getAttribute("aria-disabled")).toBeNull();
     ingest(result([LAPTOP, PHONE], { bands: [] }));
-    expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-room-undo")!.getAttribute("aria-disabled")).toBeNull();
     // G4-1b: az eredeti / korrigált váltás az Eredmény oldal „Hallgasd meg” sávjába került; a panelen már nincs
     expect(q("btn-room-ab")).toBeNull();
-    expect((q("btn-res-listen-original") as HTMLButtonElement).disabled).toBe(false);
-    expect((q("btn-res-listen-corrected") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-res-listen-original")!.getAttribute("aria-disabled")).toBeNull();
+    expect(q("btn-res-listen-corrected")!.getAttribute("aria-disabled")).toBeNull();
     click(q("btn-res-listen-original"));
     expect(useToolsStore.getState().room.abOriginal).toBe(true);
     expect(q("btn-res-listen-original")!.textContent).toBe(tt("res.listen.original"));
     click(q("btn-res-listen-corrected"));
     expect(useToolsStore.getState().room.abOriginal).toBe(false);
-    expect((q("btn-room-save-profile") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-room-save-profile")!.getAttribute("aria-disabled")).toBe("true");
   });
 
   const REFINE = {

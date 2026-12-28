@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { detailedSelectable } from "@/dsp/detailedCorrection";
 import { activeRoomResult, computeRoomPreampDb, ownEqBands, roomFilterCounts } from "@/dsp/roomMath";
 import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
@@ -161,13 +162,13 @@ export function RoomApplyRow({ t }: { t: T }) {
           <CheckCircle2 size={13} aria-hidden="true" />
           <span>{t(a.applyLabelKey)}</span>
         </button>
-        <button type="button" className="aq-btn" disabled={!a.canUndo} onClick={a.undo} data-testid="btn-res-undo">
+        <ReasonButton className="aq-btn" reason={!a.canUndo ? t("why.nothingToUndo") : null} onClick={a.undo} data-testid="btn-res-undo">
           <RotateCcw size={13} aria-hidden="true" />
           {/* D4: körönként lép vissza; a felirat mondja, hová */}
           <span>
             {a.undoTarget?.kind === "round" ? t("verify.undoToRound", { round: a.undoTarget.round }) : t("room.undoBtn")}
           </span>
-        </button>
+        </ReasonButton>
       </div>
     </div>
   );

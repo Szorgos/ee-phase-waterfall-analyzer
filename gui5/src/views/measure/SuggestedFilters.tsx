@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { roomBandLists, roomFilterCounts, type RoomBandOff } from "@/dsp/roomMath";
 import type { RoomEqMode } from "@/store/toolsStore";
 import type { T } from "@/views/measure/useMeasureModel";
@@ -106,15 +107,14 @@ export function SuggestedFilters({
           <p className="m-0 text-[11px] text-ink" data-testid="room-filters-summary">
             {t("rw.filtersSummary", { boost: formatDb1(boostDb, lang, true), preamp: formatDb1(preampDb, lang, true) })}
           </p>
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn w-full"
-            disabled={on === total}
+            reason={on === total ? t("why.allFiltersOn") : null}
             onClick={onAllOn}
             data-testid="btn-room-filters-all-on"
           >
             {t("rw.filtersAllOn")}
-          </button>
+          </ReasonButton>
           <p className="m-0 text-[11px] text-ink-muted">{t("rw.filtersHint")}</p>
         </>
       )}

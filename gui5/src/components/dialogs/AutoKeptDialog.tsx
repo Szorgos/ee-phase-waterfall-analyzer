@@ -1,4 +1,5 @@
 import { AlertDialog } from "@base-ui/react/alert-dialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -30,10 +31,9 @@ export function AutoKeptDialog() {
             {t("autokept.desc", { kept: info?.kept ?? "" })}
           </AlertDialog.Description>
           <div className="flex flex-wrap items-center justify-end gap-2 aq-actions mt-5">
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn"
-              disabled={offline || !exists}
+              reason={offline ? t("mcal.err.not_sent") : !exists ? t("why.noSavedProfile") : null}
               onClick={() => {
                 if (info) deletePreset(info.kept);
                 close();
@@ -41,11 +41,10 @@ export function AutoKeptDialog() {
               data-testid="btn-auto-kept-drop"
             >
               {t("autokept.drop")}
-            </button>
-            <button
-              type="button"
+            </ReasonButton>
+            <ReasonButton
               className="aq-btn"
-              disabled={offline || !exists}
+              reason={offline ? t("mcal.err.not_sent") : !exists ? t("why.noSavedProfile") : null}
               onClick={() => {
                 if (info) selectPreset(info.kept);
                 close();
@@ -53,7 +52,7 @@ export function AutoKeptDialog() {
               data-testid="btn-auto-kept-back"
             >
               {t("autokept.back")}
-            </button>
+            </ReasonButton>
             <AlertDialog.Close className="aq-btn aq-btn-primary" data-testid="btn-auto-kept-keep">
               {t("autokept.keep")}
             </AlertDialog.Close>

@@ -228,11 +228,14 @@ describe("a teljes szöveg a tárakból", () => {
     expect(out).not.toMatch(/ui:|\*\*|[?!.:]:$/m);
   });
 
-  it("kérdés és találat nélkül is érthető; más nyelven angol szöveg megy, a válasz nyelvének megnevezésével", () => {
+  it("kérdés és találat nélkül is érthető; más nyelven is a saját nyelvén szól, a válasz nyelvének megnevezésével", () => {
     const base = { state: currentHelpState(), privateNames: [], question: "  " };
     expect(buildAiText({ ...base, articles: [], uiLang: "hu" })).toContain("(Ide írd a kérdésedet.)");
     const de = buildAiText({ ...base, articles: [helpArticle("en", "limiter")!], uiLang: "de" });
-    expect(de).toContain("in Deutsch");
-    expect(de).toContain("CURRENT STATE OF THE PROGRAM");
+    expect(de).toContain("Deutsch");
+    expect(de).toContain("AKTUELLER ZUSTAND DES PROGRAMMS");
+    expect(de).not.toContain("CURRENT STATE OF THE PROGRAM");
+    const el = buildAiText({ ...base, articles: [], uiLang: "el" });
+    expect(el).toContain("ΤΡΕΧΟΥΣΑ ΚΑΤΑΣΤΑΣΗ ΤΟΥ ΠΡΟΓΡΑΜΜΑΤΟΣ");
   });
 });

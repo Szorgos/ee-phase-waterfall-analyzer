@@ -181,7 +181,7 @@ describe("S5-2: megfordítás", () => {
     act(() => vi.advanceTimersByTime(INVERT_CONFIRM_MS + 10));
     expect(text("lrpol-failed")).toBe(tt("lrpol.failed"));
     expect(q("lrpol-swapped")).toBeNull();
-    expect((q("btn-lrpol-invert") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-lrpol-invert")!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("visszavonás: a motor visszaigazolása után eltűnik a jelzés", async () => {
@@ -208,7 +208,7 @@ describe("S5-2: megfordítás", () => {
 
   it("zóna szerkesztésekor, mérés közben és kapcsolat nélkül a gomb nem nyomható; betöltött mérésnél nincs", () => {
     measured(result("both"));
-    const dis = () => (q("btn-lrpol-invert") as HTMLButtonElement).disabled;
+    const dis = () => q("btn-lrpol-invert")!.getAttribute("aria-disabled") === "true";
     expect(dis()).toBe(false);
     act(() => useDspStore.setState({ editZone: 2 }));
     expect(dis()).toBe(true);
@@ -331,7 +331,7 @@ describe("S5-2: megfordítás semleges, kikapcsolt modulnál", () => {
     expect(useDspStore.getState().modules.outstage).toBe(false);
     expect(useDspStore.getState().outstage.invertR).toBe(false);
     expect(useDspStore.getState().outstageAutoOn).toBeNull();
-    expect((q("btn-lrpol-invert") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-lrpol-invert")!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("sikertelen visszavonás után az újabb próba is kikapcsolja a modult", async () => {

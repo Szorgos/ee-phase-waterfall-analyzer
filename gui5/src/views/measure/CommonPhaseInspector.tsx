@@ -1,4 +1,5 @@
 import { Plus } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { classifyExcessCommon, EXCESS_CONST, excessSummary, pointNumbers } from "@/dsp/excessCommon";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -120,16 +121,15 @@ export function SpreadRequest({ model, t }: { model: MeasureModel; t: T }) {
         <p className="m-0 text-ink-muted">{t("phase.common.spread.text")}</p>
         <SpreadFigure t={t} />
         {add && <p className="m-0 text-ink-muted">{t("phase.common.spread.have", { n: st.irCount })}</p>}
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn"
           onClick={() => open(add)}
-          disabled={!canMeasure}
+          reason={!canMeasure ? t("mcal.err.not_sent") : null}
           data-testid={add ? "common-spread-add" : "common-spread-new"}
         >
           <Plus size={12} aria-hidden="true" />
           {t(add ? "phase.common.btn.add" : "phase.common.btn.new")}
-        </button>
+        </ReasonButton>
       </div>
     );
   }
@@ -140,16 +140,15 @@ export function SpreadRequest({ model, t }: { model: MeasureModel; t: T }) {
           {t("phase.common.spread.strict")}
         </p>
         <p className="m-0 text-ink-muted">{t("phase.common.spread.more")}</p>
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn"
           onClick={() => open(true)}
-          disabled={!canMeasure}
+          reason={!canMeasure ? t("mcal.err.not_sent") : null}
           data-testid="common-spread-add"
         >
           <Plus size={12} aria-hidden="true" />
           {t("phase.common.btn.add")}
-        </button>
+        </ReasonButton>
       </div>
     );
   }

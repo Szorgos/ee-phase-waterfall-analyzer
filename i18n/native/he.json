@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "חריגה בעת ניקוי remote.json: {err}",
   "cli.headlessBootReadOnly": "מחיצת האתחול לקריאה בלבד ולכן לא ניתן למחוק את aqulify-reset ({path}). מחק אותו ידנית מכרטיס ה-SD, אחרת השיוכים יימחקו גם באתחול הבא.",
   "cli.headlessBootPermission": "אין הרשאת כתיבה למחיקת aqulify-reset ({path}). בדוק את השירות aqulify-reset או מחק את הקובץ מכרטיס ה-SD.",
-  "cli.headlessResetRemoveFail": "לא ניתן למחוק את aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "לא ניתן למחוק את aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "מכשיר מרוחק",
+  "remote.computer": "מחשב מרוחק",
+  "device.unknown": "מכשיר לא ידוע",
+  "library.unknownArtist": "אמן לא ידוע",
+  "library.unknownAlbum": "אלבום לא ידוע",
+  "smart.recentlyAdded": "נוספו לאחרונה",
+  "smart.mostPlayed": "המושמעים ביותר",
+  "smart.recentlyPlayed": "הושמעו לאחרונה",
+  "smart.neverPlayed": "מעולם לא הושמעו"
 }

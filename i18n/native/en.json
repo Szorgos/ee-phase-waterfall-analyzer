@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Exception while clearing remote.json: {err}",
   "cli.headlessBootReadOnly": "The boot partition is read-only, so aqulify-reset cannot be removed ({path}). Delete it manually from the SD card, otherwise pairings will be cleared on the next boot as well.",
   "cli.headlessBootPermission": "No write permission to remove aqulify-reset ({path}). Check the aqulify-reset service or delete the file from the SD card.",
-  "cli.headlessResetRemoveFail": "Cannot remove aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Cannot remove aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "Remote device",
+  "remote.computer": "Remote computer",
+  "device.unknown": "Unknown device",
+  "library.unknownArtist": "Unknown artist",
+  "library.unknownAlbum": "Unknown album",
+  "smart.recentlyAdded": "Recently added",
+  "smart.mostPlayed": "Most played",
+  "smart.recentlyPlayed": "Recently played",
+  "smart.neverPlayed": "Never played"
 }

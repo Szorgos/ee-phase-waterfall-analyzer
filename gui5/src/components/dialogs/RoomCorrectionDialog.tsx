@@ -733,16 +733,15 @@ export function RoomCorrectionDialog() {
                       <Volume2 size={15} className="text-accent" aria-hidden="true" />
                       <span className="font-medium text-ink">{t("room.step2Title")}</span>
                     </div>
-                    <button
-                      type="button"
+                    <ReasonButton
                       className={`aq-btn h-[30px] text-[12px] ${room.levelCheckRunning ? "aq-btn-danger-led" : ""}`}
-                      disabled={!connected || (pathTestRunning && !room.levelCheckRunning)}
+                      reason={!connected ? t("mcal.err.not_sent") : pathTestRunning && !room.levelCheckRunning ? t("why.busy") : null}
                       onClick={() => (room.levelCheckRunning ? stopLevelCheck() : startLevelCheck())}
                       data-testid="btn-room-level-check"
                     >
                       {room.levelCheckRunning ? <Square size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
                       <span>{room.levelCheckRunning ? t("rw.levelStop") : t("rw.levelStart")}</span>
-                    </button>
+                    </ReasonButton>
                   </div>
 
                   {/* Mérési hangerő csúszka (-40..-6 dBFS, alap -20) */}
@@ -1096,32 +1095,36 @@ export function RoomCorrectionDialog() {
                         </div>
                       )}
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
+                        <ReasonButton
                           className="aq-btn aq-btn-primary h-[32px] text-[12px]"
-                          disabled={
-                            !connected ||
-                            room.sweepRunning ||
-                            remoteNeedsTest ||
-                            pathTestRunning ||
-                            (verifyMode && !verifyCap)
+                          reason={
+                            !connected
+                              ? t("mcal.err.not_sent")
+                              : room.sweepRunning
+                                ? t("why.sweepRunning")
+                                : pathTestRunning
+                                  ? t("why.busy")
+                                  : remoteNeedsTest
+                                    ? t("why.needTest")
+                                    : verifyMode && !verifyCap
+                                      ? t("why.notReady")
+                                      : null
                           }
                           onClick={startSweep}
                           data-testid="btn-room-start-sweep"
                         >
                           <Play size={13} aria-hidden="true" />
                           <span>{verifyMode ? t("verify.startSweep") : t("rw.startSweep")}</span>
-                        </button>
-                        <button
-                          type="button"
+                        </ReasonButton>
+                        <ReasonButton
                           className="aq-btn aq-btn-danger-led h-[32px] text-[12px]"
-                          disabled={!room.sweepRunning}
+                          reason={!room.sweepRunning ? t("why.sweepNotRunning") : null}
                           onClick={emergencyStop}
                           data-testid="btn-room-emergency-stop"
                         >
                           <Square size={12} aria-hidden="true" />
                           <span>{t("rw.emergencyStop")}</span>
-                        </button>
+                        </ReasonButton>
                       </div>
 
                       {/* A mérőjel hossza. A feliratok számai a motor kiértékelésével, szintetikus szobán mért értékek */}
@@ -1208,16 +1211,15 @@ export function RoomCorrectionDialog() {
                 )}
                 {/* U3b: nincs nyers pont a motorban → nyers mérés indítása (új sorozat) */}
                 {verifyMode && room.measureError === "NO_POINTS" && !room.sweepRunning && (
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn h-[30px] self-start"
-                    disabled={!connected || remoteNeedsTest || pathTestRunning}
+                    reason={!connected ? t("mcal.err.not_sent") : pathTestRunning ? t("why.busy") : remoteNeedsTest ? t("why.needTest") : null}
                     onClick={startRawInstead}
                     data-testid="btn-room-verify-start-raw"
                   >
                     <Play size={13} aria-hidden="true" />
                     <span>{t("verify.startRaw")}</span>
-                  </button>
+                  </ReasonButton>
                 )}
                 {micRetry}
               </div>

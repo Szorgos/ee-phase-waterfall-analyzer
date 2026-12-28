@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { Check, ChevronLeft, ChevronRight, Globe, Play, Plus, Search, Square } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import RECOMMENDED from "@/data/radioStations.json";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -288,9 +289,9 @@ export function RadioDiscover({ onEnableCatalog }: { onEnableCatalog: () => void
             <span aria-live="polite" data-testid="radio-page">
               {t("radio.page", { n: page + 1 })}
             </span>
-            <button type="button" className="aq-btn" disabled={!more || loading} onClick={() => setPage(page + 1)} aria-label={t("radio.next")} data-testid="radio-page-next">
+            <ReasonButton className="aq-btn" reason={loading ? t("why.busy") : !more ? t("why.noMorePages") : null} onClick={() => setPage(page + 1)} aria-label={t("radio.next")} data-testid="radio-page-next">
               <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />
-            </button>
+            </ReasonButton>
           </nav>
         )}
       </div>

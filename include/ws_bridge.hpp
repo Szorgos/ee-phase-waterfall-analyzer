@@ -33,6 +33,7 @@
 #include <thread>
 #include <vector>
 
+#include "aq_i18n.hpp"
 #include "net_compat.hpp"
 #ifdef _WIN32
 #include <iphlpapi.h>
@@ -1667,7 +1668,7 @@ private:
 
         const std::string rawName = bridge_detail::queryParam(request, "name");
         std::string name = bridge_detail::cleanName(rawName);
-        if (name.empty()) name = "Távoli eszköz";
+        if (name.empty()) name = aq_i18n::tr(aq_i18n::Msg::ws_remoteDevice);
         const std::string tier = bridge_detail::cleanName(bridge_detail::queryParam(request, "tier"));
 
         const std::string reqId = "req_" + bridge_detail::randomHex(4);

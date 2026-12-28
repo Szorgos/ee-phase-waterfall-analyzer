@@ -220,7 +220,7 @@ describe("Utómérés, újratöltés: az alkalmazott állapot megmarad", () => {
     expect(useToolsStore.getState().room.applied).toBe(false);
     expect(text("meas-sec-eq-toggle")).toBe(tt("meas.eqTitle") + tt("meas.eqEngineActive"));
     expect(text("room-verify-not-applied")).toBe(tt("verify.engineEqUnknown"));
-    expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-room-undo")!.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("tároló nélkül (másik eszköz): ha a javaslat már a motor láncában van, nem kínálja fel újra", () => {

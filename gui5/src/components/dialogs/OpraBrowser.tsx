@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronRight, Download, ExternalLink, RefreshCw } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { applyImportedConfig, skippedReasonText } from "@/dsp/importApply";
 import {
   buildOpraIndex,
@@ -294,10 +295,9 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
       {!index ? (
         <div className="flex flex-col items-start gap-2 text-[12px] text-ink-muted">
           <p className="m-0">{t("opra.intro")}</p>
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-            disabled={downloading || !cacheChecked}
+            reason={downloading || !cacheChecked ? t("why.busy") : null}
             onClick={() => void handleDownload()}
             data-testid="btn-opra-download"
           >
@@ -309,7 +309,7 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
                   ? t("opra.downloading", { mb: (progress / 1048576).toFixed(1) })
                   : t("opra.download")}
             </span>
-          </button>
+          </ReasonButton>
         </div>
       ) : (
         <>
@@ -453,16 +453,15 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
                         <span>{t("opra.viaOpra")}</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
+                    <ReasonButton
                       className="aq-btn h-[26px] text-[11px] shrink-0"
-                      disabled={applyingId !== null || conv.bandsL.length === 0}
+                      reason={applyingId !== null ? t("why.busy") : conv.bandsL.length === 0 ? t("why.noBands") : null}
                       onClick={() => void handleApply(eq, product)}
                       data-testid="btn-opra-load"
                     >
                       <Download size={11} aria-hidden="true" />
                       <span>{applyingId === eq.id ? t("imp.downloading") : t("imp.load")}</span>
-                    </button>
+                    </ReasonButton>
                   </div>
                 );
               })

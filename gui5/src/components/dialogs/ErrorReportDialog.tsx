@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Check, Copy, Download, RefreshCw, Send, X } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { reportErrorText } from "@/utils/engineTexts";
@@ -75,15 +76,14 @@ export function ErrorReportDialog() {
                 <span>{t("er.logHint")}</span>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px]">{t("er.logLines", { lines: er.logLines })}</span>
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn h-[26px] text-[11px]"
-                    disabled={!er.logText}
+                    reason={!er.logText ? t("why.noLog") : null}
                     onClick={() => copyText(er.logText, "log")}
                   >
                     {copiedLog ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                     <span>{copiedLog ? t("er.copied") : t("er.copyLog")}</span>
-                  </button>
+                  </ReasonButton>
                 </div>
               </div>
               <pre className="m-0 p-3 rounded-sm border border-border bg-surface-0 font-mono text-[11px] text-ink max-h-[380px] overflow-auto whitespace-pre-wrap break-all">
@@ -210,16 +210,15 @@ export function ErrorReportDialog() {
                       <Download size={13} aria-hidden="true" />
                       <span>{t("er.saveBtn")}</span>
                     </button>
-                    <button
-                      type="button"
+                    <ReasonButton
                       className="aq-btn aq-btn-primary"
-                      disabled={er.loading || !er.configured}
+                      reason={er.loading ? t("why.busy") : !er.configured ? t("why.reportNotConfigured") : null}
                       onClick={sendNow}
                       data-testid="btn-er-send"
                     >
                       <Send size={13} aria-hidden="true" />
                       <span>{er.loading ? t("er.sending") : t("er.sendBtn")}</span>
-                    </button>
+                    </ReasonButton>
                   </>
                 )}
               </div>

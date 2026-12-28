@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -819,15 +820,14 @@ export function ImportAutoEqDialog() {
                       ))}
                     </div>
                     <div className="flex justify-end">
-                      <button
-                        type="button"
+                      <ReasonButton
                         className="aq-btn aq-btn-primary h-[28px] text-[12px]"
-                        disabled={batchBusy || selectedBatchCount === 0}
+                        reason={batchBusy ? t("why.busy") : selectedBatchCount === 0 ? t("why.selectOne") : null}
                         onClick={() => void handleApplyBatch()}
                         data-testid="btn-batch-import"
                       >
                         {t("imp.folderImportN", { n: selectedBatchCount })}
-                      </button>
+                      </ReasonButton>
                     </div>
                   </div>
                 )}
@@ -884,16 +884,15 @@ export function ImportAutoEqDialog() {
                 )}
 
                 <div className="flex justify-end gap-2 aq-actions">
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-                    disabled={!manualText.trim()}
+                    reason={!manualText.trim() ? t("why.valueEmpty") : null}
                     onClick={() => void handleApplyManualText()}
                     data-testid="btn-manual-apply"
                   >
                     <Download size={13} aria-hidden="true" />
                     <span>{t("imp.create")}</span>
-                  </button>
+                  </ReasonButton>
                 </div>
               </>
             )}

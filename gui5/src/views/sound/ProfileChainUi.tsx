@@ -4,6 +4,7 @@
  */
 import { useEffect, useId, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { Info, TriangleAlert, X } from "lucide-react";
 import {
   PROFILE_CHAIN_CAP,
@@ -151,9 +152,9 @@ export function SaveProfileDialog({
             )}
             <div className="flex items-center justify-end gap-2 aq-actions">
               <Dialog.Close className="aq-btn">{t("common.cancel")}</Dialog.Close>
-              <button type="submit" className="aq-btn aq-btn-primary" disabled={!value.trim()}>
+              <ReasonButton type="submit" className="aq-btn aq-btn-primary" reason={!value.trim() ? t("why.nameEmpty") : null}>
                 {t("lib.ok")}
-              </button>
+              </ReasonButton>
             </div>
           </form>
         </Dialog.Popup>

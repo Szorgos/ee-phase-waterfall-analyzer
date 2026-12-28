@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, Play, RefreshCw, ShieldAlert, Smartphone, Square } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -193,7 +194,6 @@ export function RemoteMicList() {
             const elapsed = running && pathTest ? Math.max(0, (now - pathTest.startedAt) / 1000) : 0;
             const progress = Math.min(0.95, elapsed / PATH_TEST_ESTIMATE_SEC);
             const timedOut = pathTimedOut === micKey;
-            const canTest = connected && !testRunning && !busyOther;
             const nonRecBuiltin = dev.kind === "builtin" && !blocked && (path === "verified" || path === "verified_behavior") && dev.recommended !== true;
             const showRetry = blocked && (fresh ? pathVerdict(fresh) : verdict)?.offerRetry === true;
 
@@ -273,10 +273,9 @@ export function RemoteMicList() {
                         <span>{t("rmic.testCancel")}</span>
                       </button>
                     ) : (
-                      <button
-                        type="button"
+                      <ReasonButton
                         className={`aq-btn ${showRetry ? "aq-btn-primary" : ""}`}
-                        disabled={!canTest}
+                        reason={!connected ? t("mcal.err.not_sent") : testRunning ? t("why.busy") : busyOther ? t("why.sweepRunning") : null}
                         onClick={() => startPathTest(dev.id, room.channel, room.levelDb)}
                         data-testid="rmic-test"
                       >
@@ -284,7 +283,7 @@ export function RemoteMicList() {
                         <span>
                           {showRetry ? t("rmic.testRetry") : path === "untested" ? t("rmic.testNow") : t("rmic.testAgain")}
                         </span>
-                      </button>
+                      </ReasonButton>
                     )}
                   </div>
                 </div>

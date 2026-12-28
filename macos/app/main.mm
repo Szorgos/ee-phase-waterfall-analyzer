@@ -1113,8 +1113,8 @@ struct Core {
     c->playQueue.restore(linux_store::loadQueue());
     c->playlists.load(linux_store::loadPlaylists());
     c->playQueue.setPlayedCallback([c](const std::string& id) { c->playStats.record(id); });
-    c->playlists.seedOnce(library::defaultSmartLists(aq_i18n::code() == "hu"));
-    library::relocalizeDefaultSmartLists(c->playlists, aq_i18n::code() == "hu");   // korábban más nyelven magolt nevek
+    c->playlists.seedOnce(library::defaultSmartLists(aq_i18n::code()));
+    library::relocalizeDefaultSmartLists(c->playlists, aq_i18n::code());   // korábban más nyelven magolt nevek
 
     c->musicLibrary.setCacheStorage([] { return linux_store::loadLibraryCache(); },
                                     [](const std::string& doc) {
@@ -1384,7 +1384,7 @@ struct Core {
     cb.setLanguage = [weakSelf, c](const std::string& l) {
         if (aq_i18n::set(l)) {
             if (!aq_i18n::saveLanguage(l)) std::cerr << "[Nyelv] Figyelem: a language.txt nem írható.\n";
-            library::relocalizeDefaultSmartLists(c->playlists, aq_i18n::code() == "hu");
+            library::relocalizeDefaultSmartLists(c->playlists, aq_i18n::code());
         }
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf languageChanged]; });
     };

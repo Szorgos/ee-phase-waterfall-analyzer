@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify behandler systemlyden (EQ, crossfeed, convolver, limiter) og viser den i analysatoren. Lyden forlader aldrig denne Mac.";
+"NSMicrophoneUsageDescription" = "Aqulify optager kun fra mikrofonen under en rummåling, du selv starter, for at måle dine højttalere i rummet. Den optager aldrig på andre tidspunkter. Hvis din lydenhed også har en mikrofon, beder macOS også om denne tilladelse til afspilning.";
+"NSDocumentsFolderUsageDescription" = "Aqulify læser kun lydfiler fra de mapper, du vælger i Musikmapper, for at indeksere og afspille dit lokale bibliotek.";
+"NSDesktopFolderUsageDescription" = "Aqulify læser kun lydfiler fra de mapper, du vælger i Musikmapper, for at indeksere og afspille dit lokale bibliotek.";
+"NSDownloadsFolderUsageDescription" = "Aqulify læser kun lydfiler fra de mapper, du vælger i Musikmapper, for at indeksere og afspille dit lokale bibliotek.";
+"NSRemovableVolumesUsageDescription" = "Aqulify læser kun lydfiler fra flytbare drev, når du tilføjer en mappe derfra i Musikmapper, for at indeksere og afspille dit lokale bibliotek.";
+"NSNetworkVolumesUsageDescription" = "Aqulify læser kun lydfiler fra netværksdelinger, når du tilføjer en mappe derfra i Musikmapper, for at indeksere og afspille dit lokale bibliotek.";

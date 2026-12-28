@@ -135,7 +135,7 @@ describe("P1: a „Hallod” váltó az EQ-fejléc sorában", () => {
     expect(sent.filter((m) => m.type.endsWith("_compare")).at(-1)).toEqual({ type: "set_eq_compare", compare: 0 });
     // ha semmi nem szól feldolgozva: letiltva, halványan, és a buboréksúgó megmondja, miért
     act(() => useDspStore.setState({ modules: { ...useDspStore.getState().modules, eq: false, convolver: false } }));
-    expect(q<HTMLButtonElement>("btn-eq-ab-original")!.disabled).toBe(true);
+    expect(q<HTMLButtonElement>("btn-eq-ab-original")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("listen-switch")!.getAttribute("data-active")).toBe("false");
     expect(q("listen-switch")!.getAttribute("title")).toContain("kapcsold be az Equalizert vagy a Convolvert");
   });

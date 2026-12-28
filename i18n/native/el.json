@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Εξαίρεση κατά την εκκαθάριση του remote.json: {err}",
   "cli.headlessBootReadOnly": "Το διαμέρισμα εκκίνησης είναι μόνο για ανάγνωση· το aqulify-reset δεν μπορεί να διαγραφεί ({path}). Διαγράψτε το χειροκίνητα από την κάρτα SD, αλλιώς οι συζεύξεις θα διαγραφούν και στην επόμενη εκκίνηση.",
   "cli.headlessBootPermission": "Δεν υπάρχουν δικαιώματα εγγραφής για τη διαγραφή του aqulify-reset ({path}). Ελέγξτε την υπηρεσία aqulify-reset ή διαγράψτε το αρχείο από την κάρτα SD.",
-  "cli.headlessResetRemoveFail": "Αδυναμία διαγραφής του aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Αδυναμία διαγραφής του aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "Απομακρυσμένη συσκευή",
+  "remote.computer": "Απομακρυσμένος υπολογιστής",
+  "device.unknown": "Άγνωστη συσκευή",
+  "library.unknownArtist": "Άγνωστος καλλιτέχνης",
+  "library.unknownAlbum": "Άγνωστο άλμπουμ",
+  "smart.recentlyAdded": "Πρόσφατες προσθήκες",
+  "smart.mostPlayed": "Πιο δημοφιλή",
+  "smart.recentlyPlayed": "Πρόσφατη αναπαραγωγή",
+  "smart.neverPlayed": "Χωρίς αναπαραγωγή"
 }

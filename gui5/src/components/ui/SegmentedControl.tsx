@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ReasonButton } from "@/components/ReasonButton";
 
 /**
  * Szegmentált váltó (DESIGN.md 2.0, R19 bővítés): a háttér csak a szegmensekig ér, a szegmensek egyforma szélesek.
@@ -21,6 +22,8 @@ export interface SegmentedControlProps<T extends string> {
   className?: string;
   testId?: string;
   disabled?: boolean;
+  /** Ha meg van adva, ReasonButton-t használ (aria-disabled + aria-describedby + title). */
+  reason?: string | null;
 }
 
 export function SegmentedControl<T extends string>({
@@ -31,6 +34,7 @@ export function SegmentedControl<T extends string>({
   className,
   testId,
   disabled = false,
+  reason,
 }: SegmentedControlProps<T>) {
   return (
     <div
@@ -39,21 +43,36 @@ export function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       data-testid={testId}
     >
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={o.value === value}
-          disabled={disabled || o.disabled}
-          title={o.title}
-          data-testid={o.testId}
-          onClick={() => {
-            if (o.value !== value) onChange(o.value);
-          }}
-        >
-          {o.label}
-        </button>
-      ))}
+      {options.map((o) =>
+        reason !== undefined ? (
+          <ReasonButton
+            key={o.value}
+            aria-pressed={o.value === value}
+            reason={reason}
+            title={o.title}
+            data-testid={o.testId}
+            onClick={() => {
+              if (o.value !== value) onChange(o.value);
+            }}
+          >
+            {o.label}
+          </ReasonButton>
+        ) : (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={o.value === value}
+            disabled={disabled || o.disabled}
+            title={o.title}
+            data-testid={o.testId}
+            onClick={() => {
+              if (o.value !== value) onChange(o.value);
+            }}
+          >
+            {o.label}
+          </button>
+        )
+      )}
     </div>
   );
 }

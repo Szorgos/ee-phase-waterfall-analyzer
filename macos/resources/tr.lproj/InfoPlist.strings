@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify sistem sesini işler (EQ, crossfeed, convolver, sınırlayıcı) ve analizörde gösterir. Ses bu Mac’ten dışarı çıkmaz.";
+"NSMicrophoneUsageDescription" = "Aqulify yalnızca sizin başlattığınız oda ölçümü sırasında hoparlörlerinizi odada ölçmek için mikrofondan kayıt yapar. Başka hiçbir zaman mikrofondan kayıt yapmaz. Çıkış cihazınızda mikrofon da varsa macOS bu izni oynatma için de ister.";
+"NSDocumentsFolderUsageDescription" = "Aqulify yerel arşivinizi dizinlemek ve çalmak için yalnızca Müzik Klasörleri bölümünde seçtiğiniz klasörlerdeki ses dosyalarını okur.";
+"NSDesktopFolderUsageDescription" = "Aqulify yerel arşivinizi dizinlemek ve çalmak için yalnızca Müzik Klasörleri bölümünde seçtiğiniz klasörlerdeki ses dosyalarını okur.";
+"NSDownloadsFolderUsageDescription" = "Aqulify yerel arşivinizi dizinlemek ve çalmak için yalnızca Müzik Klasörleri bölümünde seçtiğiniz klasörlerdeki ses dosyalarını okur.";
+"NSRemovableVolumesUsageDescription" = "Aqulify çıkarılabilir sürücülerdeki ses dosyalarını yalnızca bu sürücülerden bir klasörü Müzik Klasörleri bölümüne eklediğinizde okur.";
+"NSNetworkVolumesUsageDescription" = "Aqulify ağ paylaşımlarındaki ses dosyalarını yalnızca bu paylaşımlardan bir klasörü Müzik Klasörleri bölümüne eklediğinizde okur.";

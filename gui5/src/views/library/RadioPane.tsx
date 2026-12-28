@@ -339,9 +339,9 @@ export function RadioPane() {
                       aria-label={t("lib.radioSearch")}
                     />
                   </label>
-                  <button type="submit" className="aq-btn" disabled={!typed}>
+                  <ReasonButton type="submit" className="aq-btn" reason={!typed ? t("why.valueEmpty") : null}>
                     {radioSearching ? t("lib.radioSearching") : t("lib.radioSearch")}
-                  </button>
+                  </ReasonButton>
                 </form>
 
                 {radioSearchError && (

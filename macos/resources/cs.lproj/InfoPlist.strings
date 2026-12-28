@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify zpracovává systémový zvuk (EQ, crossfeed, konvolvér, limiter) a zobrazuje jej v analyzátoru. Zvuk nikdy neopouští tento Mac.";
+"NSMicrophoneUsageDescription" = "Aqulify nahrává z mikrofonu pouze během měření místnosti, které sami spustíte, aby změřilo vaše reproduktory v místnosti. Jindy z mikrofonu nenahrává. Pokud má vaše výstupní zařízení také mikrofon, macOS vyžaduje toto oprávnění i pro přehrávání.";
+"NSDocumentsFolderUsageDescription" = "Aqulify čte zvukové soubory pouze ze složek vybraných v Hudebních složkách pro indexaci a přehrávání místní knihovny.";
+"NSDesktopFolderUsageDescription" = "Aqulify čte zvukové soubory pouze ze složek vybraných v Hudebních složkách pro indexaci a přehrávání místní knihovny.";
+"NSDownloadsFolderUsageDescription" = "Aqulify čte zvukové soubory pouze ze složek vybraných v Hudebních složkách pro indexaci a přehrávání místní knihovny.";
+"NSRemovableVolumesUsageDescription" = "Aqulify čte zvukové soubory z vyměnitelných jednotek pouze tehdy, když složku z nich přidáte v Hudebních složkách pro indexaci a přehrávání místní knihovny.";
+"NSNetworkVolumesUsageDescription" = "Aqulify čte zvukové soubory ze síťových sdílení pouze tehdy, když složku z nich přidáte v Hudebních složkách pro indexaci a přehrávání místní knihovny.";

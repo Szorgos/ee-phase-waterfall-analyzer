@@ -4,6 +4,7 @@ import { ChartImageDialog, type ChartImageSource } from "@/components/chart/Char
 import { formatMs, formatValue } from "@/components/chart/chartModel";
 import { resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
 import { ChartRangeButton, useChartView } from "@/components/chart/ChartRangeButton";
+import { ReasonButton } from "@/components/ReasonButton";
 import type { Range } from "@/components/chart/chartRange";
 import { CursorSettings } from "@/components/chart/CursorSettings";
 import { chartInnerBox, readColors, type ChartColors, type ChartWheelZoom } from "@/components/chart/MeasureChart";
@@ -664,9 +665,9 @@ function WaterfallPlot({
                   </button>
                 ))}
               </div>
-              <button type="button" className="aq-btn aq-btn-ghost" disabled={view.home} onClick={goHome} data-testid="csd-view-home">
+              <ReasonButton className="aq-btn aq-btn-ghost" reason={view.home ? t("why.range") : null} onClick={goHome} data-testid="csd-view-home">
                 {t("wf3d.home")}
-              </button>
+              </ReasonButton>
             </>
           )}
           {tools}

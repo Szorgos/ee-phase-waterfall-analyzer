@@ -72,7 +72,7 @@ export function ListenSwitch({ place }: { place: "toolbar" | "eq-header" | "nowp
       <SegmentedControl
         ariaLabel={t("mt.abTitle")}
         value={abOriginal ? "original" : "processed"}
-        disabled={offline || !abActive}
+        reason={offline ? t("mcal.err.not_sent") : !abActive ? t("why.moduleOff") : null}
         onChange={(v) => abTargets.forEach((m) => setModuleCompare(m, v === "original"))}
         options={
           np

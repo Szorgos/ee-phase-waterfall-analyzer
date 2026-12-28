@@ -270,7 +270,7 @@ describe("G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló", () => {
       </>
     );
     const orig = q<HTMLButtonElement>("btn-eq-ab-original")!;
-    expect(orig.disabled).toBe(false);
+    expect(orig.getAttribute("aria-disabled")).toBeNull();
     act(() => orig.click());
     expect(sent.filter((m) => m.type.endsWith("_compare"))).toEqual([{ type: "set_conv_compare", compare: 1 }]);
     expect(q("ab-scope-note")!.textContent).toContain("Convolver");
@@ -285,7 +285,7 @@ describe("G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló", () => {
       "set_eq_compare",
     ]);
     act(() => useDspStore.setState({ modules: { ...useDspStore.getState().modules, eq: false, convolver: false } }));
-    expect(q<HTMLButtonElement>("btn-eq-ab-original")!.disabled).toBe(true);
+    expect(q<HTMLButtonElement>("btn-eq-ab-original")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("ab-scope-note")).toBeNull();
   });
 });

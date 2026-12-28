@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify はシステムオーディオを処理（EQ、クロスフィード、コンボルバー、リミッター）し、アナライザーに表示します。音声がこの Mac の外に出ることはありません。";
+"NSMicrophoneUsageDescription" = "Aqulify は、お客様が手動で開始したルーム測定中にのみマイクから録音し、室内のスピーカーを測定します。それ以外の時にマイクから録音することはありません。出力デバイスにマイクが含まれる場合、macOS は再生時にもこの許可を求めることがあります。";
+"NSDocumentsFolderUsageDescription" = "Aqulify は、ローカルライブラリのインデックス作成と再生のために、「ミュージックフォルダー」で選択したフォルダーからのみ音声ファイルを読み込みます。";
+"NSDesktopFolderUsageDescription" = "Aqulify は、ローカルライブラリのインデックス作成と再生のために、「ミュージックフォルダー」で選択したフォルダーからのみ音声ファイルを読み込みます。";
+"NSDownloadsFolderUsageDescription" = "Aqulify は、ローカルライブラリのインデックス作成と再生のために、「ミュージックフォルダー」で選択したフォルダーからのみ音声ファイルを読み込みます。";
+"NSRemovableVolumesUsageDescription" = "Aqulify は、「ミュージックフォルダー」にリムーバブルドライブのフォルダーを追加した場合にのみ、ローカルライブラリのインデックス作成と再生のためにそこから音声ファイルを読み込みます。";
+"NSNetworkVolumesUsageDescription" = "Aqulify は、「ミュージックフォルダー」にネットワーク共有のフォルダーを追加した場合にのみ、ローカルライブラリのインデックス作成と再生のためにそこから音声ファイルを読み込みます。";

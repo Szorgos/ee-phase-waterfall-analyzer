@@ -1399,8 +1399,18 @@ static void testSmart() {
         player::PlaylistStore fresh([&](const std::string&) { ++cleanSaves; });
         fresh.seedOnce(hu);
         const bool noWrite = !library::relocalizeDefaultSmartLists(fresh, true) && cleanSaves == 1;   // csak a magolás mentett
-        CHECK(toHu && updatedKept && again && toEn && kept && noWrite,
-              "alaplisták nyelve: átnevezés magyarra és angolra, az átnevezett, átszabott és kézi lista marad, "
+        // 23 nyelvű alaplisták: németről görögre váltás, átnevezett lista változatlan marad
+        player::PlaylistStore multi;
+        multi.seedOnce(library::defaultSmartLists(std::string("de")));
+        const auto de = library::defaultSmartLists(std::string("de"));
+        const auto el = library::defaultSmartLists(std::string("el"));
+        multi.rename(multi.all()[0].id, "Saját név");
+        const bool deToEl = library::relocalizeDefaultSmartLists(multi, std::string("el")) &&
+                            multi.all()[0].name == "Saját név" && multi.all()[1].name == el[1].first &&
+                            multi.all()[2].name == el[2].first && multi.all()[3].name == el[3].first &&
+                            de[0].first != en[0].first && el[0].first != en[0].first;
+        CHECK(toHu && updatedKept && again && toEn && kept && noWrite && deToEl,
+              "alaplisták nyelve: átnevezés minden nyelvre, az átnevezett, átszabott és kézi lista marad, "
               "ismételve és egyező nyelven nem ment");
     }
 

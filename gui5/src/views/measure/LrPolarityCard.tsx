@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Info, Undo2 } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { outstageRestNeutral, writeOutstageAutoOn } from "@/dsp/outstageNeutral";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -144,6 +145,17 @@ export function LrPolarityCard({ t }: { t: T }) {
     askEngineState();
   };
   const canChange = known && !zoneEdit && !fromFile && !sweepRunning;
+  const changeReason = canChange
+    ? null
+    : !connected
+      ? t("mcal.err.not_sent")
+      : sweepRunning
+        ? t("why.sweepRunning")
+        : zoneEdit
+          ? t("lrpol.zone")
+          : fromFile
+            ? t("why.loadedFromFile")
+            : t("why.busy");
   // Felajánlás: csak ha mindkét jel fordított bekötésre utal, és még egyik csatorna sincs megfordítva
   const offer = f.level === "both" && !fromFile && engine !== null && !engine.invertL && !engine.invertR;
   const undo = !fromFile && engine !== null && engine.invertR;
@@ -205,15 +217,14 @@ export function LrPolarityCard({ t }: { t: T }) {
 
       {offer && !swapped && (engine.on || offerModule) && (
         <>
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn self-start"
-            disabled={!canChange}
+            reason={changeReason}
             onClick={() => request(true)}
             data-testid="btn-lrpol-invert"
           >
             <span>{t("lrpol.invertBtn")}</span>
-          </button>
+          </ReasonButton>
           <span className="text-[11px] text-ink-muted" data-testid="lrpol-invert-hint">
             {offerModule && `${t("lrpol.invertModuleHint", { module: t("os.title") })} `}
             {t("lrpol.invertHint")}
@@ -237,16 +248,15 @@ export function LrPolarityCard({ t }: { t: T }) {
         </div>
       )}
       {undo && !pending && (
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn self-start"
-          disabled={!canChange}
+          reason={changeReason}
           onClick={() => request(false)}
           data-testid="btn-lrpol-undo"
         >
           <Undo2 size={13} aria-hidden="true" />
           <span>{t("lrpol.undoBtn")}</span>
-        </button>
+        </ReasonButton>
       )}
       {undoModule && !pending && (
         <span className="text-[11px] text-ink-muted" data-testid="lrpol-undo-module">

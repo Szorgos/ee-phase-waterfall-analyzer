@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Kivétel a remote.json törlésekor: {err}",
   "cli.headlessBootReadOnly": "A boot partíció írásvédett, az aqulify-reset fájl nem törölhető ({path}). Távolítsd el kézzel az SD-kártyáról, különben a következő indításkor is törlődnek a párosítások.",
   "cli.headlessBootPermission": "Nincs írási jogosultság az aqulify-reset fájl törléséhez ({path}). Ellenőrizd az aqulify-reset szolgáltatást vagy töröld a fájlt az SD-kártyáról.",
-  "cli.headlessResetRemoveFail": "Az aqulify-reset fájl nem törölhető ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Az aqulify-reset fájl nem törölhető ({path}): {err}",
+  "ws.remoteDevice": "Távoli eszköz",
+  "remote.computer": "Távoli gép",
+  "device.unknown": "Ismeretlen eszköz",
+  "library.unknownArtist": "Ismeretlen előadó",
+  "library.unknownAlbum": "Ismeretlen album",
+  "smart.recentlyAdded": "Legutóbb hozzáadott",
+  "smart.mostPlayed": "Legtöbbet játszott",
+  "smart.recentlyPlayed": "Nemrég játszott",
+  "smart.neverPlayed": "Soha nem játszott"
 }

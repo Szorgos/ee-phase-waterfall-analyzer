@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "aq_i18n.hpp"
 #include "mini_json.hpp"
 #include "music_library.hpp"
 #include "play_queue.hpp"
@@ -66,12 +67,29 @@ std::vector<player::QueueItem> evaluateSmart(const SmartRules& r, const Index& i
 /** Kisbetűs alak (ASCII, Latin-1 és Latin Extended-A, pl. „Ő” -> „ő”) a kis- és nagybetűt nem figyelő összevetéshez. */
 std::string foldCase(const std::string& s);
 
-/** A beépített alaplisták (név, szabályok JSON), az első induláskor kerülnek a listák közé. hungarian: a nevek nyelve. */
-std::vector<std::pair<std::string, std::string>> defaultSmartLists(bool hungarian);
+/** A beépített alaplisták (név, szabályok JSON), az első induláskor kerülnek a listák közé. langCode: nyelvkód (23 nyelv). */
+std::vector<std::pair<std::string, std::string>> defaultSmartLists(const std::string& langCode);
+
+/** Régebbi hívókhoz: magyar vagy angol alaplisták. */
+inline std::vector<std::pair<std::string, std::string>> defaultSmartLists(bool hungarian) {
+    return defaultSmartLists(hungarian ? std::string("hu") : std::string("en"));
+}
 
 /** A felhasználó által át nem nevezett alaplisták a motor nyelvére (induláskor és nyelvváltáskor). true: volt átnevezés. */
+inline bool relocalizeDefaultSmartLists(player::PlaylistStore& store, const std::string& langCode) {
+    const std::string norm = aq_i18n::normalize(langCode);
+    const std::string targetCode = norm.empty() ? std::string("en") : norm;
+    const auto target = defaultSmartLists(targetCode);
+    bool changed = false;
+    for (int i = 0; i < aq_i18n::kLangCount; ++i) {
+        if (targetCode == aq_i18n::kLangCodes[i]) continue;
+        if (store.relocalizeDefaults(target, defaultSmartLists(std::string(aq_i18n::kLangCodes[i])))) changed = true;
+    }
+    return changed;
+}
+
 inline bool relocalizeDefaultSmartLists(player::PlaylistStore& store, bool hungarian) {
-    return store.relocalizeDefaults(defaultSmartLists(hungarian), defaultSmartLists(!hungarian));
+    return relocalizeDefaultSmartLists(store, hungarian ? std::string("hu") : std::string("en"));
 }
 
 } // namespace ee_analyzer::library

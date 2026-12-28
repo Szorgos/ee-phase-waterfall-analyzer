@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Undantag vid rensning av remote.json: {err}",
   "cli.headlessBootReadOnly": "Startpartitionen är skrivskyddad, så aqulify-reset kan inte tas bort ({path}). Ta bort den manuellt från SD-kortet, annars rensas parkopplingarna igen vid nästa start.",
   "cli.headlessBootPermission": "Saknar skrivbehörighet för att ta bort aqulify-reset ({path}). Kontrollera tjänsten aqulify-reset eller ta bort filen från SD-kortet.",
-  "cli.headlessResetRemoveFail": "Kan inte ta bort aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Kan inte ta bort aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "Fjärrenhet",
+  "remote.computer": "Fjärrdator",
+  "device.unknown": "Okänd enhet",
+  "library.unknownArtist": "Okänd artist",
+  "library.unknownAlbum": "Okänt album",
+  "smart.recentlyAdded": "Senast tillagda",
+  "smart.mostPlayed": "Mest spelade",
+  "smart.recentlyPlayed": "Senast spelade",
+  "smart.neverPlayed": "Aldrig spelade"
 }

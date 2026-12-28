@@ -84,3 +84,93 @@ describe("Natív CLI / headless visszaállítás: nincs beégetett magyar üzene
     }
   );
 });
+
+describe("Lokalizált szövegek őre: ne kerüljön vissza beégetett szöveg", () => {
+  const readRepo = (relPath: string) => fs.readFileSync(path.resolve(__dirname, "../..", relPath), "utf8");
+  const stripComments = (src: string) =>
+    src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
+  it("ws_bridge.hpp, remote_relay.hpp, wasapi_loopback.hpp, music_library.cpp, smart_lists.cpp nem tartalmaz beégetett UI-szöveget", () => {
+    const ws = stripComments(readRepo("include/ws_bridge.hpp"));
+    expect(ws).not.toContain('name = "Távoli eszköz"');
+    expect(ws).toContain("aq_i18n::Msg::ws_remoteDevice");
+
+    const rr = stripComments(readRepo("include/remote_relay.hpp"));
+    expect(rr).not.toContain('"Távoli gép"');
+    expect(rr).toContain("aq_i18n::Msg::remote_computer");
+
+    const wl = stripComments(readRepo("windows/engine/wasapi_loopback.hpp"));
+    expect(wl).not.toContain('"Ismeretlen eszköz"');
+    expect(wl).toContain("aq_i18n::Msg::device_unknown");
+
+    const ml = stripComments(readRepo("src/music_library.cpp"));
+    expect(ml).not.toContain('"Ismeretlen előadó"');
+    expect(ml).not.toContain('"Ismeretlen album"');
+    expect(ml).toContain("aq_i18n::Msg::library_unknownArtist");
+    expect(ml).toContain("aq_i18n::Msg::library_unknownAlbum");
+
+    const sl = stripComments(readRepo("src/smart_lists.cpp"));
+    expect(sl).not.toContain('"Legutóbb hozzáadott"');
+    expect(sl).not.toContain('"Recently added"');
+    expect(sl).toContain("aq_i18n::Msg::smart_recentlyAdded");
+  });
+
+  it("aiCopy.ts a szótárból (help.ai.*) olvassa a sablonszövegeket", () => {
+    const ai = stripComments(readRepo("gui5/src/help/aiCopy.ts"));
+    expect(ai).not.toContain("CURRENT STATE OF THE PROGRAM");
+    expect(ai).not.toContain("A KÉRDÉSEM");
+    expect(ai).not.toContain("Aqulify-verzió");
+    expect(ai).toContain("help.ai.");
+  });
+});
+
+describe("macOS InfoPlist.strings: mind a 23 nyelv érvényes formátumú és lefordított", () => {
+  const REQUIRED_KEYS = [
+    "NSAudioCaptureUsageDescription",
+    "NSMicrophoneUsageDescription",
+    "NSDocumentsFolderUsageDescription",
+    "NSDesktopFolderUsageDescription",
+    "NSDownloadsFolderUsageDescription",
+    "NSRemovableVolumesUsageDescription",
+    "NSNetworkVolumesUsageDescription",
+  ];
+
+  const parseStrings = (content: string): Record<string, string> => {
+    const stripped = content.replace(/\/\*[\s\S]*?\*\//g, "");
+    const out: Record<string, string> = {};
+    for (const rawLine of stripped.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const m = line.match(/^"([A-Za-z0-9_]+)"\s*=\s*"((?:[^"\\]|\\.)*)";$/);
+      if (!m) throw new Error(`Érvénytelen .strings sor: ${line}`);
+      out[m[1]!] = m[2]!;
+    }
+    return out;
+  };
+
+  it("mind a 23 nyelvhez létezik érvényes InfoPlist.strings mind a 7 kulccsal, angolul hagyott szöveg nélkül", () => {
+    const enPath = path.resolve(__dirname, "../../macos/resources/en.lproj/InfoPlist.strings");
+    const enMap = parseStrings(fs.readFileSync(enPath, "utf8"));
+    for (const k of REQUIRED_KEYS) expect(enMap[k]).toBeTruthy();
+
+    for (const lang of LANG_CODES) {
+      const p = path.resolve(__dirname, `../../macos/resources/${lang}.lproj/InfoPlist.strings`);
+      expect(fs.existsSync(p), `hiányzik: ${lang}.lproj/InfoPlist.strings`).toBe(true);
+      const map = parseStrings(fs.readFileSync(p, "utf8"));
+      for (const k of REQUIRED_KEYS) {
+        expect(map[k], `${lang}: hiányzó kulcs ${k}`).toBeTruthy();
+        if (lang !== "en") {
+          expect(map[k], `${lang}: angolul maradt ${k}`).not.toBe(enMap[k]);
+        }
+      }
+    }
+  });
+
+  it("a CMakeLists.txt mind a 23 nyelvet csomagolja", () => {
+    const cmake = fs.readFileSync(path.resolve(__dirname, "../../CMakeLists.txt"), "utf8");
+    const m = cmake.match(/set\(AQ_MAC_LPROJ_LANGS\s+([^)]+)\)/);
+    expect(m).not.toBeNull();
+    const langs = m![1]!.trim().split(/\s+/).sort();
+    expect(langs).toEqual([...LANG_CODES].sort());
+  });
+});

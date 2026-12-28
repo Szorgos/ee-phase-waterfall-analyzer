@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Poikkeus tiedostoa remote.json tyhjennettäessä: {err}",
   "cli.headlessBootReadOnly": "Käynnistysosio on vain luku -tilassa, joten aqulify-reset-tiedostoa ei voi poistaa ({path}). Poista se käsin SD-kortilta, muuten pariliitokset tyhjennetään myös seuraavassa käynnistyksessä.",
   "cli.headlessBootPermission": "Ei kirjoitusoikeutta tiedoston aqulify-reset poistamiseen ({path}). Tarkista aqulify-reset-palvelu tai poista tiedosto SD-kortilta.",
-  "cli.headlessResetRemoveFail": "Tiedostoa aqulify-reset ei voi poistaa ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Tiedostoa aqulify-reset ei voi poistaa ({path}): {err}",
+  "ws.remoteDevice": "Etälaite",
+  "remote.computer": "Etätietokone",
+  "device.unknown": "Tuntematon laite",
+  "library.unknownArtist": "Tuntematon artisti",
+  "library.unknownAlbum": "Tuntematon albumi",
+  "smart.recentlyAdded": "Viimeksi lisätyt",
+  "smart.mostPlayed": "Eniten soitetut",
+  "smart.recentlyPlayed": "Viimeksi soitetut",
+  "smart.neverPlayed": "Ei koskaan soitetut"
 }
