@@ -97,5 +97,23 @@ inline void sanitize(MultiConfig& c) {
     }
 }
 
+/**
+ * Változtat-e a több kimenet a jelen (a „Bitpontos” jelzéshez). Keresztváltóban mindig; független zónákban, ha bármelyik
+ * bekapcsolt kimenet szintje, késleltetése vagy polaritása nem alapállás, vagy a 2–4. kimenet saját lánca módosít. Az 1.
+ * kimenet lánca a fő lánc, azt a hívó nézi. chainModifies: ParamData -> bool.
+ */
+template <class F>
+inline bool altersSignal(const MultiConfig& c, F&& chainModifies) {
+    if (!c.enabled) return false;
+    if (c.mode == Mode::Crossover) return true;
+    if (!c.outputs[0].enabled) return true;
+    for (int k = 0; k < std::clamp(c.numOutputs, 1, kMaxOutputs); ++k) {
+        const OutputConfig& o = c.outputs[k];
+        if (!o.enabled) continue;
+        if (o.gainDb != 0.0f || o.delayMs != 0.0f || o.invert || (k > 0 && chainModifies(o.chain))) return true;
+    }
+    return false;
+}
+
 } // namespace multiout
 } // namespace ee_analyzer

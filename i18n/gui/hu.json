@@ -162,6 +162,7 @@
   "lim.ovsTitle": "A túlmintavételezés a Túlmintavételezés választóban állítható",
   "lim.ovsLabel": "Túlmintavételezés:",
   "lim.truePeakOff": "{rate} mintavételen a True Peak túlmintavételezés nem fut ({limit}-től a limiter nem túlmintavételez).",
+  "lim.fullOvershoot": "A „Full” fokozatok a küszöböt legfeljebb kb. 2 dB-lel túlléphetik. A „Half” és a „True Peak” pontosan tartja.",
   "lim.desc": "Megakadályozza, hogy az EQ-ban vagy a szobakorrekcióban végzett emelések miatt a DAC analóg rekonstrukciós szűrője digitális túlvezérlésbe fusson. A túlvezérlés ellen elsősorban a helyes (a teljes EQ-görbéhez igazított) előerősítés véd; a limiter <strong>biztonsági háló</strong> (negatív preampú profil betöltésekor automatikusan bekapcsol), és nem hallásvédelmi eszköz.",
   "lim.meterTitle": "Valós Idejű Dinamika & Csillapítás (Gain Reduction)",
   "lim.thresholdMark": "Küszöb",

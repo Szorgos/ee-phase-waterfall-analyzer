@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Il sovracampionamento può essere impostato nel selettore apposito",
   "lim.ovsLabel": "Sovracampionamento:",
   "lim.truePeakOff": "A {rate}, il sovracampionamento True Peak non è attivo (da {limit} in su il limitatore non effettua il sovracampionamento).",
+  "lim.fullOvershoot": "Le modalità «Full» possono superare la soglia di circa 2 dB al massimo. «Half» e «True Peak» la rispettano con precisione.",
   "lim.desc": "Impedisce che gli incrementi nell'EQ o nella correzione della stanza spingano il filtro di ricostruzione analogico del DAC in clipping digitale. La protezione primaria dal clipping è un preamp corretto (adattato all'intera curva EQ); il limitatore è una <strong>rete di sicurezza</strong> (si attiva automaticamente caricando un profilo con preamp negativo) e non è un dispositivo di protezione dell'udito.",
   "lim.meterTitle": "Dinamica in tempo reale e riduzione guadagno (GR)",
   "lim.thresholdMark": "Soglia",

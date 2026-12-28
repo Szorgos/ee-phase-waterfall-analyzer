@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Aşırı örnekleme, Aşırı Örnekleme sekmesinden ayarlanabilir",
   "lim.ovsLabel": "Aşırı örnekleme:",
   "lim.truePeakOff": "{rate} örnekleme hızında True Peak aşırı örneklemesi çalışmaz ({limit} ve üzerinde sınırlayıcı aşırı örnekleme yapmaz).",
+  "lim.fullOvershoot": "“Full” kademeleri eşiği en fazla yaklaşık 2 dB aşabilir. “Half” ve “True Peak” eşiğe tam olarak uyar.",
   "lim.desc": "EQ veya oda düzeltmesindeki artışların DAC'ın analog rekonstrüksiyon filtresinde dijital kırpılmaya yol açmasını önler. Birincil koruma doğru ön amfidir; sınırlayıcı bir <strong>güvenlik ağıdır</strong> (negatif ön amfili profil yüklendiğinde otomatik açılır) ve bir işitme koruma cihazı değildir.",
   "lim.meterTitle": "Gerçek zamanlı dinamik ve kazanç azaltma",
   "lim.thresholdMark": "Eşik",

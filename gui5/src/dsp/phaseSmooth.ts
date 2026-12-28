@@ -61,6 +61,11 @@ export interface PhaseSmoothState extends PhaseSmoothConfig {
   blocked: "zones" | null;
 }
 
+/** Fut-e a közös fázissimítás (a motor állapota szerint; zónás módban nem hat). */
+export function isPhaseSmoothOn(s: { phaseSmooth: PhaseSmoothState }): boolean {
+  return s.phaseSmooth.enabled && s.phaseSmooth.sections.length > 0 && s.phaseSmooth.blocked === null;
+}
+
 export const PHASE_SMOOTH_OFF: PhaseSmoothState = { enabled: false, sections: [], blocked: null };
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

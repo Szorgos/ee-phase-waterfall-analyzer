@@ -2573,8 +2573,11 @@ int main(int argc, char* argv[]) {
             const uint32_t q = node.actualQuantum();
             ParamData p;
             { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
-            bool crossover = false;
-            { std::lock_guard<std::mutex> lk(multiMutex); crossover = multiState.enabled && multiState.mode == multiout::Mode::Crossover; }
+            bool multiAlters = false;
+            {
+                std::lock_guard<std::mutex> lk(multiMutex);
+                multiAlters = multiout::altersSignal(multiState, [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
+            }
             const size_t eqLat = p.has(kFlagEq) ? node.chain.eqLatencySamples() : 0;
             const size_t limLat = p.has(kFlagLimiter) ? node.chain.limiterLatencySamples() : 0;
             const size_t convLat = p.has(kFlagConvolver) && q ? node.chain.convolverLatencySamples() : 0;
@@ -2601,7 +2604,7 @@ int main(int argc, char* argv[]) {
 #endif
             // Bluetooth-kimeneten nincs bitpontos átvitel (tömörített codec: SBC/AAC/aptX stb.)
             const bool isBtOutput = sinkKind(cachedCurrentSink) == "bluetooth";
-            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !crossover));
+            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !multiAlters));
             const bool dspTransparent = dopActive || !node.chain.modifiesSignalHere(p);
             char buf[720];
             std::snprintf(buf, sizeof(buf),

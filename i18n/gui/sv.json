@@ -258,6 +258,7 @@
   "lim.ovsTitle": "Översampling kan ställas in i översamplingsväljaren",
   "lim.ovsLabel": "Översampling:",
   "lim.truePeakOff": "Vid {rate} körs inte True Peak-översampling (från {limit} och uppåt översamplar inte limitern).",
+  "lim.fullOvershoot": "”Full”-lägena kan överskrida tröskeln med högst cirka 2 dB. ”Half” och ”True Peak” håller den exakt.",
   "lim.desc": "Förhindrar att förstärkningar i EQ eller rumskorrigering driver DAC:ens analoga rekonstruktionsfilter till digital distorsion. Det primära skyddet mot klippning är en korrekt förförstärkning (anpassad till hela EQ-kurvan); limitern är ett <strong>säkerhetsnät</strong> (den aktiveras automatiskt när en profil med negativ preamp läses in) och är inte ett hörselskydd.",
   "lim.meterTitle": "Realtidsdynamik & dämpning (Gain Reduction)",
   "lim.thresholdMark": "Tröskel",

@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Oversampling kan worden ingesteld in het oversampling-menu",
   "lim.ovsLabel": "Oversampling:",
   "lim.truePeakOff": "Bij {rate} draait True Peak-oversampling niet (vanaf {limit} oversampelt de limiter niet meer).",
+  "lim.fullOvershoot": "De ‘Full’-standen kunnen de drempel met hoogstens ongeveer 2 dB overschrijden. ‘Half’ en ‘True Peak’ houden zich er precies aan.",
   "lim.desc": "Voorkomt dat verhogingen in de EQ of kamercorrectie het analoge reconstructiefilter van de DAC in digitale clipping drijven. De primaire bescherming tegen clipping is een correcte preamp (afgestemd op de volledige EQ-curve); de limiter is een <strong>veiligheidsnet</strong> (schakelt automatisch in bij het laden van een profiel met negatieve preamp) en is geen gehoorbescherming.",
   "lim.meterTitle": "Realtime dynamiek & gainreductie (GR)",
   "lim.thresholdMark": "Drempel",

@@ -6,6 +6,7 @@
  * - Automatikus Limiter-védelem (-1.0 dB threshold, oversampling 22, boost 0; negatív preampnál BE)
  * - Delay/Outstage bekapcsolás, Split L/R EQ, IR-hivatkozás (AEIR/AEIS), 12 MB profiltár-korlát.
  */
+import { readDelayMemory, rememberDelay, writeDelayMemory } from "@/dsp/profileDelay";
 import { computeAutoPreamp, computePreampGuard } from "@/dsp/eqMath";
 import {
   buildAeirFrame,
@@ -411,6 +412,12 @@ export async function applyImportedConfig(
   dsp.setModuleEnabled("eq", hasEq);
 
   // 4. Delay / Outstage (L13236–13239)
+  // A késleltetést a most készülő profil hozza: a következő, késleltetés nélküli profilnál a mostani állapot jön vissza
+  writeDelayMemory(
+    hasDelay
+      ? rememberDelay(readDelayMemory(), { on: dsp.modules.outstage, outstage: dsp.outstage }, [parsed.delayLMs, parsed.delayRMs])
+      : null
+  );
   if (hasDelay) {
     withoutChainAutosave(() => dsp.setModuleEnabled("outstage", true));
   }

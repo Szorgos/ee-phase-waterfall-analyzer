@@ -162,6 +162,7 @@
   "lim.ovsTitle": "过采样可在过采样选择器中设置",
   "lim.ovsLabel": "过采样：",
   "lim.truePeakOff": "在 {rate} 采样率下，True Peak 过采样不会运行（自 {limit} 起限幅器不再过采样）。",
+  "lim.fullOvershoot": "“Full”各档最多可能超出阈值约 2 dB。“Half”和“True Peak”会精确保持在阈值内。",
   "lim.desc": "防止 EQ 或房间校正的增益提升导致 DAC 的模拟重建滤波器发生数字削波。防止削波的主要手段是设置正确的前级增益（与完整 EQ 曲线匹配）；限幅器是<strong>安全防护网</strong>（加载带有负前级增益的配置时自动开启），并非听力保护设备。",
   "lim.meterTitle": "实时动态与衰减（增益削减）",
   "lim.thresholdMark": "阈值",

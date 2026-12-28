@@ -511,8 +511,11 @@ struct Core {
         // Jelút és késleltetés: az IO-puffer, a DSP saját késleltetése, terhelés, bitpontosság
         ParamData p;
         { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
-        bool crossover = false;
-        { std::lock_guard<std::mutex> lk(multiMutex); crossover = multiState.enabled && multiState.mode == multiout::Mode::Crossover; }
+        bool multiAlters = false;
+        {
+            std::lock_guard<std::mutex> lk(multiMutex);
+            multiAlters = multiout::altersSignal(multiState, [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
+        }
         const double sr = std::max<uint32_t>(1, engine.sampleRate());
         const uint32_t q = engine.bufferFrames();
         const size_t eqLat = p.has(kFlagEq) ? engine.chain.eqLatencySamples() : 0;
@@ -530,7 +533,7 @@ struct Core {
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
                       100.0 * engine.takeDspPeak(), engine.overruns(),
                       // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
-                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !crossover ? "true" : "false",
+                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !multiAlters ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();

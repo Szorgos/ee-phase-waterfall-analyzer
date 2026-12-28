@@ -73,6 +73,7 @@ beforeEach(() => {
   useAppStore.setState({ connectionPhase: "connected", lang: "hu", masterBypass: false });
   useSystemStore.setState({ lastStatus: { type: "status", sr: 48000 } as never });
   useInspectorDockStore.setState({ dock: "end", isDrawer: false } as never);
+  act(() => dsp().resetEngineState());
   useDspStore.setState({
     hasEngineState: true, caps: ["subsonic_1hz", "profile_chain"], editZone: 0, modules: { ...OFF }, selectedModule: "eq", moduleParamsOpen: false,
     monoBass: { subsonicHz: 0, amount: 0, freqHz: 100, mode: 0, subMode: 0 }, monoRuntime: null, monoPresetPrev: null, multiout: null,

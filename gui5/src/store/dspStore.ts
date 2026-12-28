@@ -12,6 +12,13 @@ import {
 } from "@/dsp/harmonics";
 import type { HarmonicsModelMessage } from "@/ws/protocol";
 import { compressorFields, DEFAULT_COMPRESSOR, parseCompressor, type CompressorParams, type CompressorPatch } from "@/dsp/compressor";
+import {
+  delayToRestore,
+  presetDelay,
+  readDelayMemory,
+  rememberDelay,
+  writeDelayMemory,
+} from "@/dsp/profileDelay";
 import { create } from "zustand";
 import {
   buildAeirFrame,
@@ -963,6 +970,41 @@ function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
   return snap;
 }
 
+/**
+ * Kattintás után ennyi ideig a felület a kapcsoló saját állását tartja. A motor minden késésváltozás után visszaküldi a teljes
+ * állapotát, és az a még úton lévő, újabb kattintásról nem tud: anélkül a kapcsoló visszaugrana, és a következő kattintás a
+ * régi állást fordítaná meg. Ha közben eltérő állapot jött, a végén a motor friss állapota dönt.
+ */
+const SWITCH_HOLD_MS = 1200;
+const heldSwitches = new Map<string, { value: boolean; at: number }>();
+let heldCheckTimer: ReturnType<typeof setTimeout> | null = null;
+
+function holdSwitch(key: string, value: boolean): void {
+  heldSwitches.set(key, { value, at: Date.now() });
+}
+
+function releaseSwitches(): void {
+  heldSwitches.clear();
+  if (heldCheckTimer) clearTimeout(heldCheckTimer);
+  heldCheckTimer = null;
+}
+
+function checkHeldSwitches(): void {
+  const left = Math.max(0, ...[...heldSwitches.values()].map((h) => h.at + SWITCH_HOLD_MS - Date.now()));
+  heldCheckTimer = left > 0 ? setTimeout(checkHeldSwitches, left) : null;
+  if (left > 0) return;
+  heldSwitches.clear();
+  sendEngineMessage({ type: "get_state" });
+}
+
+/** A kapcsoló állása egy beérkezett állapotból: friss kattintás után a kattintásé. */
+function settledSwitch(key: string, incoming: boolean): boolean {
+  const h = heldSwitches.get(key);
+  if (!h || Date.now() - h.at >= SWITCH_HOLD_MS) return incoming;
+  if (incoming !== h.value && !heldCheckTimer) heldCheckTimer = setTimeout(checkHeldSwitches, h.at + SWITCH_HOLD_MS - Date.now());
+  return h.value;
+}
+
 function persistPresetsToEngine(doc: PresetsDoc): void {
   persistLocalPresetsDoc(doc);
   sendEngineMessage({ type: "save_presets", data: JSON.stringify(doc) });
@@ -1547,17 +1589,20 @@ export const useDspStore = create<DspState>((set, get) => ({
       const m = msg as EngineStateMessage;
       const prev = get();
 
+      // Csak a profilok nélküli `sync` lehet egy kattintás késett válasza; a többi (lekérdezés, profilváltás, másik zóna) a motor szava
+      const late = m.reason === "sync" && m.presets === undefined;
+      if (!late) releaseSwitches();
       const nextModules: Record<DspModuleId, boolean> = { ...prev.modules };
       if (m.modules && typeof m.modules === "object") {
         for (const k of Object.keys(DEFAULT_MODULES) as DspModuleId[]) {
-          if (k in m.modules) nextModules[k] = toBool(m.modules[k], nextModules[k]);
+          if (k in m.modules) nextModules[k] = settledSwitch(k, toBool(m.modules[k], nextModules[k]));
         }
       }
 
       const nextAb: AbState = { ...prev.ab };
       if (m.ab && typeof m.ab === "object") {
         for (const k of Object.keys(DEFAULT_AB) as Array<keyof AbState>) {
-          if (k in m.ab) nextAb[k] = toBool(m.ab[k], nextAb[k]);
+          if (k in m.ab) nextAb[k] = settledSwitch(`ab.${k}`, toBool(m.ab[k], nextAb[k]));
         }
       }
 
@@ -1587,6 +1632,12 @@ export const useDspStore = create<DspState>((set, get) => ({
       }
       if (m.presets !== undefined) {
         persistLocalPresetsDoc(nextPresets);
+      }
+
+      // A motor töltött be profilt (láncos, automatikus vagy másik kliens): a késleltetés előtti állapotot itt jegyezzük meg
+      if (m.presets !== undefined && prev.hasEngineState && nextPresets.active !== prev.presetsDoc.active) {
+        const d = presetDelay(nextPresets.presets[nextPresets.active ?? ""]);
+        writeDelayMemory(d ? rememberDelay(readDelayMemory(), { on: prev.modules.outstage, outstage: prev.outstage }, d) : null);
       }
 
       const nextPreamp = typeof m.preamp === "number" ? m.preamp : prev.preamp;
@@ -1738,7 +1789,9 @@ export const useDspStore = create<DspState>((set, get) => ({
           : prev.stereo,
         monoBass: m.monoBass
           ? {
-              subsonicHz: toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz),
+              subsonicHz: ((hz) => (settledSwitch("subsonic", hz > 0) === hz > 0 ? hz : prev.monoBass.subsonicHz))(
+                toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz)
+              ),
               amount: toNum(m.monoBass.amount, prev.monoBass.amount),
               freqHz: toNum(m.monoBass.freqHz, prev.monoBass.freqHz),
               mode: typeof m.monoBass.mode === "number" ? m.monoBass.mode : undefined,
@@ -1899,13 +1952,14 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (msg.type === "ir_missing") {
       const id = String((msg as { id?: string }).id ?? "");
       set((s) => ({
-        irMissingId: id,
+        irMissingId: (heldSwitches.delete("convolver"), id),
         modules: { ...s.modules, convolver: false },
       }));
     }
   },
 
   resetEngineState: () => {
+    releaseSwitches();
     latestEqResponse = null;
     lastEqRespFitKey = "";
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
@@ -2177,6 +2231,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     if (mod === "subsonic") {
+      holdSwitch("subsonic", enabled);
       const { monoBass, subsonicLastHz, caps } = get();
       if (!enabled) get().setMono({ subsonicHz: 0 });
       else {
@@ -2190,6 +2245,12 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     const magicCompareWas = mod === "magic" && !enabled && get().magic.compare;
+    holdSwitch(mod, enabled);
+    if (!enabled) holdSwitch(`ab.${mod === "convolver" ? "conv" : mod}`, false);
+    if (enabled && (mod === "eq" || mod === "convolver")) {
+      holdSwitch(mod === "eq" ? "convolver" : "eq", false);
+      holdSwitch(mod === "eq" ? "ab.conv" : "ab.eq", false);
+    }
 
     set((s) => {
       const nextModules = { ...s.modules, [mod]: enabled };
@@ -2197,6 +2258,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       let nextMagic = s.magic;
       let nextHarmonics = s.harmonics;
       let nextCompressor = s.compressor;
+      let nextBass = s.bass;
       // EQ <-> Convolver kölcsönös kizárás
       if (mod === "eq" && enabled) {
         nextModules.convolver = false;
@@ -2208,7 +2270,10 @@ export const useDspStore = create<DspState>((set, get) => ({
       if (!enabled) {
         if (mod === "eq") nextAb.eq = false;
         if (mod === "convolver") nextAb.conv = false;
-        if (mod === "bass") nextAb.bass = false;
+        if (mod === "bass") {
+          nextAb.bass = false;
+          nextBass = { ...s.bass, listen: false };
+        }
         if (mod === "mono") nextAb.mono = false;
         if (mod === "loudness") nextAb.loudness = false;
         if (mod === "stereo") nextAb.stereo = false;
@@ -2216,7 +2281,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         if (mod === "harmonics") nextHarmonics = { ...s.harmonics, compare: false, solo: 0 };
         if (mod === "compressor") nextCompressor = { ...s.compressor, compare: false };
       }
-      return { modules: nextModules, ab: nextAb, magic: nextMagic, harmonics: nextHarmonics, compressor: nextCompressor };
+      return { modules: nextModules, ab: nextAb, magic: nextMagic, harmonics: nextHarmonics, compressor: nextCompressor, bass: nextBass };
     });
 
     sendEngineMessage({
@@ -2232,6 +2297,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setModuleCompare: (mod, compare) => {
+    holdSwitch(`ab.${mod}`, compare);
     set((s) => ({ ab: { ...s.ab, [mod]: compare } }));
     const typeMap: Record<keyof AbState, `set_${string}_compare`> = {
       eq: "set_eq_compare",
@@ -2249,6 +2315,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     // A fő kimenet még el nem mentett sáv- és késleltetésmódosítása a váltás előtt mentődik
     if (z > 0) flushPendingPresetEdits();
+    releaseSwitches();
     set((s) => ({ editZone: z, eqUndoEpoch: s.eqUndoEpoch + 1 }));
     sendEngineMessage({ type: "set_edit_zone", zone: z });
   },
@@ -2980,6 +3047,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     // szerkesztésekor és régebbi motornál csak a hangszín megy, a mai úton.
     const hasChain = readProfileChain(p) !== null;
     if (hasChain && s.editZone === 0 && s.caps.includes(PROFILE_CHAIN_CAP)) {
+      releaseSwitches();
       const edits = takePendingPresetEdits(s);
       useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
       if (edits && name !== s.presetsDoc.active) {
@@ -3018,7 +3086,19 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     // Csatornánkénti késleltetés (delayLMs / delayRMs) alkalmazása a 4.0 applyPresetData szerint
-    if (p.delayLMs !== undefined || p.delayRMs !== undefined) {
+    // Ha az előző profil hozta a mostani késleltetést, a késleltetés nélküli profilnál az azelőtti jön vissza
+    const delay = presetDelay(p);
+    const outNow = { on: s.modules.outstage, outstage: s.outstage };
+    const delayMemory = s.editZone > 0 ? null : readDelayMemory();
+    const restore = delay ? null : delayToRestore(delayMemory, outNow);
+    if (s.editZone === 0) writeDelayMemory(delay ? rememberDelay(delayMemory, outNow, delay) : null);
+    if (restore) {
+      if (restore.turnOff) get().setModuleEnabled("outstage", false);
+      get().setOutstage({ delayL: restore.delayL, delayR: restore.delayR });
+      // A visszaállított érték nem az új profil állítása: nem mentődhet bele
+      if (presetDelayTimer) clearTimeout(presetDelayTimer);
+      presetDelayTimer = null;
+    } else if (p.delayLMs !== undefined || p.delayRMs !== undefined) {
       const dL = Number.isFinite(Number(p.delayLMs)) ? Math.max(0, Math.min(50, Number(p.delayLMs))) : 0;
       const dR = Number.isFinite(Number(p.delayRMs)) ? Math.max(0, Math.min(50, Number(p.delayRMs))) : 0;
       if (dL > 0 || dR > 0) {

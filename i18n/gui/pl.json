@@ -162,6 +162,7 @@
   "lim.ovsTitle": "Nadpróbkowanie można ustawić w menu nadpróbkowania",
   "lim.ovsLabel": "Nadpróbkowanie:",
   "lim.truePeakOff": "Przy {rate} nadpróbkowanie True Peak nie działa (od {limit} wzwyż limiter nie stosuje nadpróbkowania).",
+  "lim.fullOvershoot": "Tryby „Full” mogą przekroczyć próg o najwyżej ok. 2 dB. „Half” i „True Peak” utrzymują go dokładnie.",
   "lim.desc": "Zapobiega doprowadzeniu analogowego filtra rekonstrukcyjnego DAC-a do cyfrowego przesterowania przez podbicia w korektorze lub korekcji pomieszczenia. Podstawową ochroną przed przesterowaniem jest właściwy preamp (dopasowany do pełnej krzywej EQ); limiter to <strong>siatka bezpieczeństwa</strong> (włącza się automatycznie po wczytaniu profilu z ujemnym preampem) i nie służy do ochrony słuchu.",
   "lim.meterTitle": "Dynamika w czasie rzeczywistym i redukcja wzmocnienia (GR)",
   "lim.thresholdMark": "Próg",

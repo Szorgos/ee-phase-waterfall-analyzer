@@ -162,6 +162,7 @@
   "lim.ovsTitle": "O oversampling pode ser configurado na aba Oversampling",
   "lim.ovsLabel": "Sobreamostragem:",
   "lim.truePeakOff": "Em {rate}, a sobreamostragem True Peak não funciona (a partir de {limit}, o limiter não faz sobreamostragem).",
+  "lim.fullOvershoot": "Os modos “Full” podem ultrapassar o limiar em no máximo cerca de 2 dB. “Half” e “True Peak” o respeitam com exatidão.",
   "lim.desc": "Evita que aumentos de ganho no EQ ou na correção de sala levem o filtro de reconstrução analógica do DAC ao clipping digital. A proteção primária é uma pré-amplificação correta; o limiter é uma <strong>rede de segurança</strong> (liga automaticamente ao carregar um perfil com pré-amp negativa) e não um protetor auditivo.",
   "lim.meterTitle": "Dinâmica e redução de ganho em tempo real",
   "lim.thresholdMark": "Limite",
