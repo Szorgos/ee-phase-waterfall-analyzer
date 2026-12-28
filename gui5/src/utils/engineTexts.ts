@@ -8,11 +8,11 @@ import { translate, type LangCode } from "@/i18n";
 const SOURCES: Record<string, (t: (key: string) => string) => string> = {
   "System audio bridge": (t) => t("analog.src.system"),
   "WASAPI loopback": (t) => `${t("analog.src.system")} (WASAPI)`,
-  "Core Audio Tap": (t) => `${t("analog.src.system")} (Core Audio)`,
+  "Core Audio Tap": (t) => `${t("analog.src.system")} (macOS)`,
   "WASAPI exclusive": (t) => `WASAPI · ${t("engine.exclusive")}`,
-  "WASAPI exclusive (DoP)": (t) => `WASAPI (DoP) · ${t("engine.exclusive")}`,
+  "WASAPI exclusive (DoP)": (t) => `WASAPI DoP · ${t("engine.exclusive")}`,
   "ALSA (kizárólagos)": (t) => `ALSA · ${t("engine.exclusive")}`,
-  "ALSA exclusive (DoP)": (t) => `ALSA (DoP) · ${t("engine.exclusive")}`,
+  "ALSA exclusive (DoP)": (t) => `ALSA DoP · ${t("engine.exclusive")}`,
   "Core Audio (hog mode)": (t) => `Core Audio · ${t("engine.exclusive")}`,
 };
 

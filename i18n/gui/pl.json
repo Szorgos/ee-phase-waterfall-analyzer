@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Uruchom silnik: w systemie Linux systemctl --user start aqulify, w Windows Aqulify.exe",
   "engine.openFromApp": "Tę stronę trzeba otworzyć z okna Aqulify. Jeśli program właśnie się zaktualizował, zamknij to okno i otwórz je ponownie.",
   "engine.src": "Silnik",
-  "engine.exclusive": "Tryb wyłączny",
+  "engine.exclusive": "wyłączny",
   "engine.liveAnalysis": "Analiza w czasie rzeczywistym – {src}{sr}",
   "engine.device": "Urządzenie: {device}",
   "engine.analysisOnly": "Tylko analiza: ustawienia DSP wpływają na dźwięk po zainstalowaniu wtyczki Aqulify EQ APO.",

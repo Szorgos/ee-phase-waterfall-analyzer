@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Démarrez le moteur : sous Linux systemctl --user start aqulify, sous Windows Aqulify.exe",
   "engine.openFromApp": "Cette page doit être ouverte depuis la fenêtre d'Aqulify. Si le programme vient d'être mis à jour, fermez cette fenêtre et rouvrez-la.",
   "engine.src": "Moteur",
-  "engine.exclusive": "Mode exclusif",
+  "engine.exclusive": "exclusif",
   "engine.liveAnalysis": "Analyse en direct – {src}{sr}",
   "engine.device": "Périphérique : {device}",
   "engine.analysisOnly": "Analyse uniquement : les réglages DSP affectent le son une fois le plugin EQ APO d'Aqulify installé.",

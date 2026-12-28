@@ -393,7 +393,7 @@
   "engine.offlineTitle": "Запустіть звукове ядро: на Linux systemctl --user start aqulify, на Windows Aqulify.exe",
   "engine.openFromApp": "Цю сторінку потрібно відкривати з вікна Aqulify. Якщо програму щойно оновили, закрийте це вікно й відкрийте його знову.",
   "engine.src": "Ядро",
-  "engine.exclusive": "Монопольний режим",
+  "engine.exclusive": "монопольний",
   "engine.liveAnalysis": "Живий аналіз – {src}{sr}",
   "engine.device": "Пристрій: {device}",
   "engine.analysisOnly": "Лише аналіз: налаштування DSP впливають на звук після встановлення плагіна Aqulify EQ APO.",

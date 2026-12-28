@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Запустите движок: в Linux systemctl --user start aqulify, в Windows Aqulify.exe",
   "engine.openFromApp": "Эту страницу нужно открывать из окна Aqulify. Если программа только что обновилась, закройте это окно и откройте его снова.",
   "engine.src": "Движок",
-  "engine.exclusive": "Монопольный режим",
+  "engine.exclusive": "монопольный",
   "engine.liveAnalysis": "Анализ в реальном времени – {src}{sr}",
   "engine.device": "Устройство: {device}",
   "engine.analysisOnly": "Только анализ: настройки DSP влияют на звук после установки плагина Aqulify EQ APO.",

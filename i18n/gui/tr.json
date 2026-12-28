@@ -366,7 +366,7 @@
   "engine.offlineTitle": "DSP motoru çalışmıyor. Windows'ta Aqulify'ı başlatın veya Equalizer APO'yu yeniden yükleyin.",
   "engine.openFromApp": "Bu sayfa Aqulify penceresinden açılmalıdır. Program az önce güncellendiyse bu pencereyi kapatıp yeniden açın.",
   "engine.src": "Motor",
-  "engine.exclusive": "Özel mod",
+  "engine.exclusive": "özel mod",
   "engine.liveAnalysis": "Canlı analiz – {src}{sr}",
   "engine.device": "Aygıt: {device}",
   "engine.analysisOnly": "Yalnızca analiz: DSP ayarları Aqulify EQ APO eklentisi kurulduktan sonra sese etki eder.",

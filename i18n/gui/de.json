@@ -366,7 +366,7 @@
   "engine.offlineTitle": "Engine starten: Unter Linux systemctl --user start aqulify, unter Windows Aqulify.exe",
   "engine.openFromApp": "Diese Seite muss aus dem Aqulify-Fenster geöffnet werden. Falls das Programm gerade aktualisiert wurde, schließen Sie dieses Fenster und öffnen Sie es erneut.",
   "engine.src": "Engine",
-  "engine.exclusive": "Exklusiver Modus",
+  "engine.exclusive": "exklusiv",
   "engine.liveAnalysis": "Echtzeit-Analyse – {src}{sr}",
   "engine.device": "Gerät: {device}",
   "engine.analysisOnly": "Nur Analyse: Die DSP-Einstellungen wirken sich auf den Ton aus, sobald das Aqulify EQ APO Plugin installiert ist.",

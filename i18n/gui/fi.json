@@ -366,7 +366,7 @@
   "engine.offlineTitle": "DSP-moottori ei ole käynnissä. Windowsissa käynnistä Aqulify tai asenna Equalizer APO uudelleen.",
   "engine.openFromApp": "Tämä sivu on avattava Aqulify-ikkunasta. Jos ohjelma juuri päivittyi, sulje tämä ikkuna ja avaa se uudelleen.",
   "engine.src": "Moottori",
-  "engine.exclusive": "Yksinoikeustila",
+  "engine.exclusive": "yksinoikeus",
   "engine.liveAnalysis": "Reaaliaikainen analyysi – {src}{sr}",
   "engine.device": "Laite: {device}",
   "engine.analysisOnly": "Vain analyysi: DSP-asetukset vaikuttavat ääneen vasta Aqulifyn EQ APO -liitännäisen asennuksen jälkeen.",
