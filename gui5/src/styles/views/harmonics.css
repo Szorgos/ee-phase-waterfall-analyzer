@@ -84,6 +84,9 @@
 .aq-harm-scale { display: grid; margin-top: -4px; font-size: 11px; color: var(--ink-muted); }
 .aq-harm-scale > span { padding-top: 6px; border-top: 3px solid var(--border-strong); }
 .aq-harm-scale > span[data-over="true"] { padding-inline-start: 8px; border-top-color: transparent; background: repeating-linear-gradient(-45deg, var(--harm-even) 0 3px, transparent 3px 7px) top / 100% 3px no-repeat; }
+.aq-harm-eased { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.aq-harm-eased:empty { display: none; }
+.aq-harm-eased > .aq-btn { flex: none; }
 
 /* Hangulat- és választókártyák */
 .aq-harm-moods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

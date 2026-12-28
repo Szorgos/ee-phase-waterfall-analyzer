@@ -2,7 +2,7 @@ import { CircleHelp } from "lucide-react";
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, tubeLimit, type MoodId } from "@/dsp/harmonics";
+import { easedNow, EVEN_AMOUNT, hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, tubeLimit, type MoodId } from "@/dsp/harmonics";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { About } from "./About";
@@ -36,9 +36,13 @@ function Moods() {
   const on = useDspStore((s) => s.modules.harmonics);
   const setHarmonics = useDspStore((s) => s.setHarmonics);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+  const setBehaviour = useDspStore((s) => s.setHarmonicsBehaviour);
+  const eased = useDspStore((s) => (easedNow(s.harmonics, s.harmonicsEased, s.presetsDoc.active) ? s.harmonicsEased : null));
   const mood = moodOf(p);
   const pick = (id: MoodId) => {
-    setHarmonics({ ...moodPatch(id), ...(p.amount === 0 ? { amount: 100 } : {}) });
+    // Az Egyenletes miatt levitt mérték a hangulattal visszaáll: a hangulat a saját viselkedését hozza
+    const amount = p.amount === 0 ? 100 : (eased?.from ?? p.amount);
+    setHarmonics({ ...moodPatch(id), ...(amount !== p.amount ? { amount } : {}) });
     if (!on) setModuleEnabled("harmonics", true);
   };
   return (
@@ -51,6 +55,17 @@ function Moods() {
         onChange={(amount) => setHarmonics({ amount })}
         testId="harm-amount"
       />
+      {/* Az átállás ott látszik, ahol az érték megváltozott; a panel gombja ilyenkor a képernyőn kívül is lehet */}
+      <div role="status" className="aq-harm-eased">
+        {eased && (
+          <>
+            <p className="aq-harm-hint" data-testid="harm-eased">{t("harm.eased", { from: Math.round(eased.from), to: EVEN_AMOUNT })}</p>
+            <button type="button" className="aq-btn aq-eq-ctl-sm" onClick={() => setBehaviour(1)} data-testid="btn-harm-eased-undo">
+              {t("la.undo")}
+            </button>
+          </>
+        )}
+      </div>
       <div className="aq-harm-moods" role="group" aria-label={t("harm.tabMoods")}>
         {MOODS.map((m) => (
           <button key={m.id} type="button" aria-pressed={mood === m.id} onClick={() => pick(m.id)} data-testid={`harm-mood-${m.id}`}>

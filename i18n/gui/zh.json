@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "轻柔和响亮段落的添加量相同。",
   "harm.dynLoud": "随响度增强",
   "harm.dynLoudD": "轻柔段落保持干净，响亮段落色彩更浓。",
+  "harm.eased": "“恒定”在安静的部分也会全力作用，因此用量已从 {from}% 调到 {to}%。",
+  "harm.peakHint": "如果添加的谐波会使模块输出超过 0 dBFS，模块会短暂减弱这些谐波。原始信号不受影响。",
   "harm.more": "更多设置（{n}）",
   "harm.bandCount": "频段数量",
   "harm.reset": "重置",

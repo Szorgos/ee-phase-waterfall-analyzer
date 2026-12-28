@@ -20,6 +20,9 @@
  *  - A hangszóró visszahatása (harmTubeLoad, alapból ki): a kimeneti ellenállás hatása egy tipikus kétutas hangsugárzó
  *    impedanciáján. Lineáris szűrő, késleltetés nélkül; csak a végfok-modell módban hat.
  *
+ * Csúcsszint (Hangulatok): ha a hozzáadott rész a modul kimenetét 0 dBFS fölé vinné, a Retreat rövid időre visszavesz belőle. A
+ * száraz jelhez nem nyúl, és ahol nincs túllépés, ott semmit nem változtat.
+ *
  * Valós idejű szabályok: a process(), az update(), a reset() és a setSampleRate() nem foglal, nem zárol, nem ír naplót és
  * nem dob kivételt. A mértékek, a sávhatárok, a kivezérlés és a szorzó simítva állnak át; a szerkezeti váltást (mód,
  * sávszám, kapcsolás, csőpár-eltérés, visszahatás) a lánc le-fel úsztatja (needsFade, aether_chain.hpp).
@@ -57,10 +60,10 @@ constexpr double kShapeKnee = 1.2, kShapeSpan = 0.2;       // |u| eddig egyenes,
 constexpr double kEnvFloor = 0.007943282347242816;   // -42 dBFS: ez alatt a hatás lágyan elhal
 constexpr double kDynRef = 0.251188643150958;        // -12 dBFS: a „Hangerővel erősödő” mód viszonyítási szintje
 constexpr double kDynCap = 1.25;
-constexpr double kGuardKnee = 0.6, kGuardSpan = 0.2;   // a hozzáadott rész végső, lágy korlátja: ±0,8; a hangulatok hangos zenén sem érik el
+constexpr double kGuardKnee = 1.2, kGuardSpan = 0.3;   // a hozzáadott rész végső, lágy korlátja: ±1,5; a hangulatok 0 dBFS-es jelen sem érik el (a csúcsot a Retreat tartja)
 constexpr double kSmoothMs = 5.0;          // a mértékek és a szorzó simítása
 constexpr double kGlideOctPerSec = 2.0;    // a sávhatárok csúszása: ilyen lassan a burkoló követni tudja
-constexpr double kGlideMs = 300.0, kGlideTubeMs = 120.0;   // 0 % és a működő állapot között ennyi idő alatt ér a helyére a késés és a hatás
+constexpr double kGlideMs = 400.0, kGlideTubeMs = 120.0;   // 0 % és a működő állapot között ennyi idő alatt ér a helyére a késés és a hatás
 constexpr double kWarmMs = 30.0;           // egy most megszólaló sáv burkolója eddig csak mér, a hang utána úszik be
 constexpr double kTubeRealistic = 200.0 / 3.0;   // a „Kivezérlés” itt adja a névleges teljes kivezérlést (x = 1); egyvégűnél eddig valósághű
 constexpr double kTubeLimitPushPull = 59.0;      // ellenüteműnél eddig valósághű: itt éri el a torzítás teljes szinusznál az adatlap legnagyobb értékét (1,8 %)
@@ -100,6 +103,11 @@ inline uint32_t oversampling(uint32_t sr) { return sr <= 50000 ? 4u : sr <= 1000
 inline size_t lookSteps(uint32_t sr) {
     return static_cast<size_t>(std::max(2L, std::lround(kLookMs * 1e-3 * static_cast<double>(sr) * oversampling(sr) / static_cast<double>(kCtl))));
 }
+/** A csúcsszint-visszavétel (Retreat) szakaszhossza és késése alap rátájú mintában (kb. 1,1 ms). */
+constexpr size_t kRetreatSegs = 12;        // az átmenet hossza szakaszban
+constexpr double kRetreatBackMs = 40.0;    // a visszaengedés időállandója
+inline size_t retreatSeg(uint32_t sr) { return sr <= 50000 ? 4 : sr <= 100000 ? 8 : sr <= 200000 ? 16 : 32; }
+inline size_t retreatDelay(uint32_t sr) { return (kRetreatSegs + 1) * retreatSeg(sr); }
 inline double sideLpHz(double fsInt) { return std::min(kSideLpHz, 0.45 * fsInt); }
 
 /** A mellékági aluláteresztő kisfrekvenciás késésének kiegyenlítése a végfok-modellhez. */
@@ -123,7 +131,7 @@ inline Align tubeAlign(uint32_t sr) {
 inline size_t latencyFor(const ParamData& d, uint32_t sr) {
     if (sr == 0 || !active(d)) return 0;
     const uint32_t os = oversampling(sr);
-    return (os == 4 ? 55u : os == 2 ? 47u : 0u) + (d.harmMode != 0 ? tubeAlign(sr).base : lookSteps(sr) * kCtl / os);
+    return (os == 4 ? 55u : os == 2 ? 47u : 0u) + (d.harmMode != 0 ? tubeAlign(sr).base : lookSteps(sr) * kCtl / os + retreatDelay(sr));
 }
 
 // ------------------------------------------------------------------ szűrők
@@ -388,6 +396,85 @@ inline double loadDb(int load, double f) {
     return 20.0 * std::log10(mag(f) / mag(1000.0));
 }
 
+// ------------------------------------------------------------------ csúcsszint
+
+/**
+ * A hozzáadott rész szorzója (0..1, a két csatornán közös), hogy a kimenet ne lépje túl a 0 dBFS-t. Szakaszonként a legszigorúbb
+ * igényt nézi, ezt a túllépés előtt simán eléri, utána lassan enged vissza. Ahol a száraz jel maga is 0 dBFS fölött van, ott a
+ * hozzáadott rész csak nem növeli tovább. Túllépés nélkül a szorzó pontosan 1.
+ */
+class Retreat {
+public:
+    void setSampleRate(uint32_t sr) {
+        seg_ = retreatSeg(sr);
+        back_ = 1.0 - std::exp(-static_cast<double>(seg_) / (kRetreatBackMs * 1e-3 * sr));
+        double sum = 0.0;
+        for (size_t k = 0; k < kRetreatSegs; ++k) sum += static_cast<double>(std::min(k + 1, kRetreatSegs - k));
+        for (size_t k = 0; k < kRetreatSegs; ++k) w_[k] = static_cast<double>(std::min(k + 1, kRetreatSegs - k)) / sum;
+        clear();
+    }
+    void clear() {
+        std::fill(need_, need_ + kSlots, 1.0);
+        std::fill(hold_, hold_ + kSlots, 1.0);
+        for (auto& a : add_) std::fill(a, a + kRing, 0.0);
+        cur_ = 1.0;
+        g0_ = g1_ = 1.0;
+        slot_ = at_ = pos_ = 0;
+    }
+    /** Egy minta: dry a hozzáadott résszel egyidejű száraz jel, add a hozzáadott rész, g a kimenő szorzó. Kimenet: a késleltetett, szorzott rész. */
+    void step(const double dry[2], double add[2], double g) {
+        for (int c = 0; c < 2; ++c) {
+            const double d = dry[c] * g, a = add[c] * g, y = d + a, top = std::max(1.0, std::fabs(d));
+            if (std::fabs(y) > top) {   // ilyenkor a és y előjele azonos, |a| > 0
+                const double r = (top - std::copysign(1.0, y) * d) / std::fabs(a);
+                cur_ = std::min(cur_, r > 0.0 ? r : 0.0);
+            }
+        }
+        const size_t from = (pos_ + kRing - (kRetreatSegs + 1) * seg_) & (kRing - 1);
+        const double r = g0_ == 1.0 && g1_ == 1.0 ? 1.0 : g0_ + (g1_ - g0_) * static_cast<double>(at_) / static_cast<double>(seg_);
+        for (int c = 0; c < 2; ++c) {
+            add_[c][pos_] = add[c];
+            add[c] = r == 1.0 ? add_[c][from] : r * add_[c][from];
+        }
+        pos_ = (pos_ + 1) & (kRing - 1);
+        if (++at_ >= seg_) next();
+    }
+    /** Hány szakaszban kellett visszavenni (teszteknek). */
+    uint32_t segments() const { return hits_; }
+
+private:
+    static constexpr size_t kRing = 512;    // > (kRetreatSegs + 1) · 32
+    static constexpr size_t kSlots = 32;    // > kRetreatSegs
+
+    void next() {
+        at_ = 0;
+        const double before = hold_[slot_];
+        slot_ = (slot_ + 1) & (kSlots - 1);
+        if (cur_ < 1.0) ++hits_;
+        need_[slot_] = cur_;
+        cur_ = 1.0;
+        double low = 1.0;
+        for (size_t k = 0; k <= kRetreatSegs; ++k) low = std::min(low, need_[(slot_ + kSlots - k) & (kSlots - 1)]);
+        double h = before >= 1.0 ? 1.0 : before + back_ * (1.0 - before);
+        if (h > 1.0 - 1e-6) h = 1.0;
+        hold_[slot_] = std::min(low, h);
+        double g = 0.0;
+        bool one = true;
+        for (size_t k = 0; k < kRetreatSegs; ++k) {
+            const double v = hold_[(slot_ + kSlots - k) & (kSlots - 1)];
+            one = one && v == 1.0;
+            g += w_[k] * v;
+        }
+        g0_ = g1_;
+        g1_ = one ? 1.0 : std::min(g, 1.0);
+    }
+
+    size_t seg_ = 4, slot_ = 0, at_ = 0, pos_ = 0;
+    double back_ = 0.0, cur_ = 1.0, g0_ = 1.0, g1_ = 1.0;
+    double w_[kRetreatSegs] = {}, need_[kSlots], hold_[kSlots], add_[2][kRing];
+    uint32_t hits_ = 0;
+};
+
 // ------------------------------------------------------------------ a modul
 
 class Harmonics {
@@ -419,6 +506,7 @@ public:
         for (size_t j = 0; j < look_; ++j) sum += lookW_[j];
         for (size_t j = 0; j < look_; ++j) lookW_[j] /= sum;
         align_ = tubeAlign(sr_);
+        retreat_.setSampleRate(sr_);
         designLoad();
         setLatency();
         reset();
@@ -499,11 +587,13 @@ public:
     double matchGainTarget() const { return gT_; }
     /** Hányszor kellett a hozzáadott részt nem véges érték miatt eldobni (teszteknek). */
     uint32_t guardTrips() const { return trips_; }
+    /** Hány szakaszban kellett a hozzáadott részből visszavenni (teszteknek). */
+    uint32_t retreats() const { return retreat_.segments(); }
 
 private:
     static constexpr size_t kBase = 64;             // alap rátájú minta egy menetben
     static constexpr size_t kMaxInt = kBase * 4;
-    static constexpr size_t kDry = 1024;            // 2 hatványa, > a legnagyobb késés + kBase
+    static constexpr size_t kDry = 2048;            // 2 hatványa, > a legnagyobb késés + kBase
     static constexpr size_t kLookSlots = 32;        // 2 hatványa, > a legnagyobb előretekintés lépésben (384 kHz: 24)
 
     static constexpr int kHold = 8;                 // ennyi szakaszból áll a csúcstartás ablaka
@@ -574,13 +664,14 @@ private:
         holdPos_ = 0;
         hold_ = 0;
         lookPos_ = 0;
+        retreat_.clear();
         peak_ = 0.0;
         inPeak_.store(0.0f, std::memory_order_relaxed);
         snap();
     }
 
     void setLatency() {
-        latency_ = (os_ == 4 ? 55u : os_ == 2 ? 47u : 0u) + (mode_ ? align_.base : look_ * kCtl / os_);
+        latency_ = (os_ == 4 ? 55u : os_ == 2 ? 47u : 0u) + (mode_ ? align_.base : look_ * kCtl / os_ + retreatDelay(sr_));
         glideStep_ = 1.0 / std::ceil((mode_ ? kGlideTubeMs : kGlideMs) * 1e-3 * sr_);
     }
 
@@ -923,6 +1014,17 @@ private:
             keep.restore(*this);
             std::memset(add, 0, sizeof add);
         }
+        if (!mode_) {   // a hozzáadott rész ezután retreatDelay mintával később szól, a száraz jel késése ezt már tartalmazza
+            const size_t ahead = latency_ - retreatDelay(sr_);
+            const double g = std::max(g_, gT_);
+            for (size_t i = 0; i < m; ++i) {
+                double dry[2], a[2] = { add[0][i], add[1][i] };
+                for (int c = 0; c < 2; ++c) dry[c] = i >= ahead ? static_cast<double>(io[c][i - ahead]) : static_cast<double>(dry_[c][(pos_ + i + kDry - ahead) & (kDry - 1)]);
+                retreat_.step(dry, a, g);
+                add[0][i] = a[0];
+                add[1][i] = a[1];
+            }
+        }
         if (!on_ || glide_ < 1.0) { glideOut(L, R, m, add); return; }
         for (size_t i = 0; i < m; ++i) {
             const size_t w = (pos_ + i) & (kDry - 1), r = (pos_ + i + kDry - latency_) & (kDry - 1);
@@ -998,6 +1100,7 @@ private:
     static constexpr size_t kH1 = 47, kH2 = 15, kH3 = 16;   // a FIR-ek előzménye
 
     const Tables& t_;
+    Retreat retreat_;
     uint32_t sr_ = 48000, os_ = 4;
     double fsInt_ = 192000.0;
     size_t latency_ = 55;

@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Tyle samo w cichych i głośnych fragmentach.",
   "harm.dynLoud": "Rośnie z głośnością",
   "harm.dynLoudD": "Ciche fragmenty pozostają czyste, głośne nabierają barwy.",
+  "harm.eased": "„Stale” działa z pełną siłą także w cichych fragmentach, dlatego ilość zmieniono z {from}% na {to}%.",
+  "harm.peakHint": "Gdyby dodane harmoniczne miały podnieść wyjście modułu powyżej 0 dBFS, moduł na krótko je zmniejsza. Oryginalny sygnał pozostaje nietknięty.",
   "harm.more": "Więcej ustawień ({n})",
   "harm.bandCount": "Liczba pasm",
   "harm.reset": "Resetuj",

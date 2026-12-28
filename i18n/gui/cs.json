@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Stejně v tichých i hlasitých částech.",
   "harm.dynLoud": "Sílí s hlasitostí",
   "harm.dynLoudD": "Tiché části zůstávají čisté, hlasité získají více barvy.",
+  "harm.eased": "„Stálé“ působí plnou silou i v tichých pasážích, proto se míra změnila z {from} % na {to} %.",
+  "harm.peakHint": "Pokud by přidané harmonické zvedly výstup modulu nad 0 dBFS, modul je na krátkou dobu ztlumí. Původní signál zůstává beze změny.",
   "harm.more": "Další nastavení ({n})",
   "harm.bandCount": "Počet pásem",
   "harm.reset": "Obnovit",

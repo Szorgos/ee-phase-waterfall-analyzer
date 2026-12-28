@@ -1,9 +1,11 @@
 import {
+  behaviourPatch,
   DEFAULT_HARMONICS,
   harmonicsFields,
   harmonicsForProfile,
   mergeHarmonics,
   parseHarmonics,
+  type HarmonicsEased,
   type HarmonicsModel,
   type HarmonicsParams,
   type HarmonicsPatch,
@@ -734,6 +736,10 @@ export interface DspState {
   setBass: (patch: Partial<BassParams>) => void;
   /** Felharmonikusok: részleges beállítás (`set_harmonics`), és az A/B. */
   setHarmonics: (patch: HarmonicsPatch) => void;
+  /** Az Egyenletesre váltás miatti átállás, amíg visszavonható (csak a felületé, nem mentődik). */
+  harmonicsEased: HarmonicsEased | null;
+  /** A viselkedés kézi váltása (behaviourPatch); a visszavonás az erősödőre váltással azonos. */
+  setHarmonicsBehaviour: (dynamics: 0 | 1) => void;
   setHarmonicsCompare: (compare: boolean) => void;
   /** Kompresszor: részleges beállítás (`set_compressor`), és az A/B. */
   setCompressor: (patch: CompressorPatch) => void;
@@ -1443,6 +1449,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   harmonics: DEFAULT_HARMONICS,
   harmonicsModel: null,
   harmonicsLatencyMs: null,
+  harmonicsEased: null,
   compressor: DEFAULT_COMPRESSOR,
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
@@ -2662,6 +2669,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     set({ harmonics: next });
     sendEngineMessage({ type: "set_harmonics", ...harmonicsFields(patch) });
     noteChainEdit(get, set, { harmonics: harmonicsForProfile(next) });
+  },
+
+  setHarmonicsBehaviour: (dynamics) => {
+    const s = get();
+    const { patch, eased } = behaviourPatch(s.harmonics, dynamics, s.harmonicsEased, s.presetsDoc.active);
+    set({ harmonicsEased: eased });
+    s.setHarmonics(patch);
   },
 
   setCompressor: (patch) => {

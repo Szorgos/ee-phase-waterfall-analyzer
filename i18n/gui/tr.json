@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Kısık ve yüksek bölümlerde aynı miktarda.",
   "harm.dynLoud": "Sesle artan",
   "harm.dynLoudD": "Kısık bölümler temiz kalır, yüksek olanlar daha renkli olur.",
+  "harm.eased": "“Sabit” sessiz bölümlerde de tam güçle etki eder, bu yüzden miktar %{from} değerinden %{to} değerine alındı.",
+  "harm.peakHint": "Eklenen harmonikler modülün çıkışını 0 dBFS üzerine çıkaracak olursa modül onları kısa süreliğine azaltır. Özgün sinyale dokunulmaz.",
   "harm.more": "Diğer ayarlar ({n})",
   "harm.bandCount": "Bant sayısı",
   "harm.reset": "Sıfırla",

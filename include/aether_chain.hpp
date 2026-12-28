@@ -633,7 +633,7 @@ public:
     }
 
 private:
-    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok, Kompresszor, Magic Touch vagy Limiter (legfeljebb 0,3 s). */
+    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok, Kompresszor, Magic Touch vagy Limiter (legfeljebb 0,4 s). */
     bool tailRT() const {
         return !dspBypass_ && (harm_.running() || comp_.running() || magicRunning() ||
                                (!stageOutside_.load(std::memory_order_relaxed) && limiter_.running()));

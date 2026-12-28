@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "La stessa quantità nei passaggi deboli e forti.",
   "harm.dynLoud": "Cresce col volume",
   "harm.dynLoudD": "Le parti deboli restano pulite, quelle forti prendono più colore.",
+  "harm.eased": "“Costante” agisce a piena forza anche nei passaggi piano, perciò la quantità è passata dal {from}% al {to}%.",
+  "harm.peakHint": "Se gli armonici aggiunti portassero l'uscita del modulo oltre 0 dBFS, il modulo li riduce per un breve momento. Il segnale originale non viene toccato.",
   "harm.more": "Altre impostazioni ({n})",
   "harm.bandCount": "Numero di bande",
   "harm.reset": "Ripristina",

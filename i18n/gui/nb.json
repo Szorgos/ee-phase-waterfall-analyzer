@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Like mye i svake og sterke partier.",
   "harm.dynLoud": "Øker med styrken",
   "harm.dynLoudD": "Svake partier forblir rene, sterke får mer farge.",
+  "harm.eased": "«Jevn» virker med full styrke også i svake partier, derfor ble mengden endret fra {from} % til {to} %.",
+  "harm.peakHint": "Hvis de tilførte overtonene ville løftet modulens utgang over 0 dBFS, demper modulen dem et kort øyeblikk. Originalsignalet røres ikke.",
   "harm.more": "Flere innstillinger ({n})",
   "harm.bandCount": "Antall bånd",
   "harm.reset": "Tilbakestill",
