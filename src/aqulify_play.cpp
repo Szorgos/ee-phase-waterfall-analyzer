@@ -48,6 +48,8 @@ static const sock_t kBadSock = -1;
 #include <string>
 #include <vector>
 
+#include "../include/video_types.hpp"
+
 namespace {
 
 const int kPorts[] = { 47810, 47811, 47812, 47813, 47814, 8080 };
@@ -229,6 +231,8 @@ int run(int argc, char** argv) {
         while (std::chrono::steady_clock::now() < deadline && readText(fd, text, 5000)) {
             if (text.find("\"player_result\"") == std::string::npos) continue;
             if (text.find("\"ok\":true") != std::string::npos) rc = 0;
+            else if (ee_analyzer::player::isVideoFile(cmd))   // filmet csak az Aqulify saját ablaka játszhat le
+                std::fprintf(stderr, "Ez film, a parancssorból nem indítható. Nyisd meg az Aqulify ablakában: Most szól → Megnyitás → Fájl…\n");
             else {
                 const size_t e = text.find("\"error\":\"");
                 std::fprintf(stderr, "A motor nem tudta lejátszani: %s\n",
