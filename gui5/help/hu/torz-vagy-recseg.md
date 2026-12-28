@@ -27,8 +27,9 @@ checked: 15b7bf5
    [Pufferméret](ui:ao.buffer) értékét. A **puffer** előre elkészített hangtartalék: nagyobb pufferrel ritkább az akadás, de
    nő a késés. Windowson ezt a rendszer szabja meg.
 5. Ha a zene külső lemezről vagy hálózatról jön, próbáld ki egy, a gépen lévő fájllal. Ha az jó, a beolvasás lassú.
-   Számváltáskor segíthet a [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon a
-   [Következő szám átmásolása előre](ui:ao.preload) (a [További beállítások](ui:set.more) alatt). A már szóló szám akadozásán nem segít.
+   Segíthet a [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon a
+   [Szám betöltése a memóriába](ui:ao.preload) (a [További beállítások](ui:set.more) alatt). Amíg a szám nem töltődött be
+   teljesen, a szám eleje még akadozhat.
 
 ## Ha torz
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és válaszd az [Equalizer](ui:mod.eq) modult.
