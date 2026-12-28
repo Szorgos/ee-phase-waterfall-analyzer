@@ -481,6 +481,20 @@ describe("Rádió", () => {
     expect(utolso("radio_catalog")).toMatchObject({ on: false });
   });
 
+  it("a keresési találatok listájában is csak a veszteséges adásnál áll bitráta", () => {
+    render("radio", {
+      radioItems: ALLOMASOK,
+      radioCatalog: true,
+      radioSearchedQ: "jazz",
+      radioSearchResults: [
+        { name: "Jazz a Parton", url: "https://jazzaparton.example/elo", codec: "MP3", bitrate: 128, country: "HU" },
+        { name: "Jávorfa FM", url: "https://javorfa.example/elo", codec: "FLAC", bitrate: 1411, country: "HU" },
+      ],
+    });
+    const adatok = [...q("radio-catalog-search")!.querySelectorAll(".aq-zt-talalat small")].map((x) => x.textContent);
+    expect(adatok).toEqual(["MP3 · 128 kbps · HU", "FLAC · HU"]);
+  });
+
   describe("gépelés közbeni állomáskeresés", () => {
     const mezo = () => q("radio-catalog-search")!.querySelector("input")!;
     const ir = (szoveg: string) =>
