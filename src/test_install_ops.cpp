@@ -1487,6 +1487,11 @@ int main() {
                 const size_t len = aq_i18n::trw(m).size();
                 CHECK(len > 0 && len + 1 <= kText, "%s: az értesítés szövege elfér (%zu / %zu)", code, len, kText - 1);
             }
+            // A tálcaikon buboréksúgója rendszerhangnál: a felirat az adott nyelvű, és a legnagyobb mintavétellel is elfér
+            const std::wstring tip = win::trayTip(win::systemAudioLabel(768.0));
+            const std::wstring name = aq_i18n::trw(aq_i18n::Msg::tray_systemAudio);
+            CHECK(!name.empty() && tip == L"Aqulify – " + name + L" (768.0 kHz)", "%s: a buboréksúgó a lefordított feliratot mutatja", code);
+            CHECK(tip.size() + 1 <= ARRAYSIZE(NOTIFYICONDATAW{}.szTip), "%s: a buboréksúgó elfér (%zu / 127)", code, tip.size());
         }
         aq_i18n::set(lang);
     }

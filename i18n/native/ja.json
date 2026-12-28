@@ -1,5 +1,6 @@
 {
   "tray.source": "ソース: {src}",
+  "tray.systemAudio": "システム音声",
   "tray.open": "UIを開く",
   "tray.autostart": "Windows起動時に実行",
   "tray.log": "ログを開く",
@@ -8,6 +9,9 @@
   "engine.portOwner": "ポート {port} は次のプロセスが使用中: {owner}",
   "engine.portsHint": "該当プログラムを終了してから、Aqulifyを再起動してください。",
   "gui.filesMissing": "UIファイル (gui\\gui5\\index.html) が見つかりませんでした。\nAqulifyを再インストールしてください。",
+  "linux.pickFolder": "フォルダーの参照",
+  "linux.pickFile": "ファイルを参照",
+  "linux.pickSelect": "選択",
   "linux.guiMissing": "[エラー] gui5/index.html が見つかりません（再インストール: ./install.sh）。",
   "linux.browserFallback": "[情報] アプリウィンドウを起動できませんでした ({err})。ブラウザで開きます。",
   "pw.outputNode": "出力 {name}",

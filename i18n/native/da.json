@@ -1,5 +1,6 @@
 {
   "tray.source": "Kilde: {src}",
+  "tray.systemAudio": "Systemlyd",
   "tray.open": "Åbn brugerflade",
   "tray.autostart": "Start med Windows",
   "tray.log": "Åbn logfil",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Port {port} bruges af: {owner}",
   "engine.portsHint": "Luk programmet, og start derefter Aqulify igen.",
   "gui.filesMissing": "Brugerfladefilerne (gui\\gui5\\index.html) blev ikke fundet.\nGeninstaller venligst Aqulify.",
+  "linux.pickFolder": "Gennemse mappe",
+  "linux.pickFile": "Gennemse fil",
+  "linux.pickSelect": "Vælg",
   "linux.guiMissing": "[Fejl] gui5/index.html blev ikke fundet (geninstaller: ./install.sh).",
   "linux.browserFallback": "[Info] Programvinduet kunne ikke starte ({err}), åbner i browseren.",
   "pw.outputNode": "Udgang {name}",

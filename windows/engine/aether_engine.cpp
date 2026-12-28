@@ -718,9 +718,7 @@ public:
             return buf;
         }
         if (bridgeActive_) {
-            wchar_t buf[96];
-            swprintf(buf, 96, L"Rendszerhang-híd (%.1f kHz)", player_.sampleRate() / 1000.0);
-            return buf;
+            return win::systemAudioLabel(player_.sampleRate() / 1000.0);
         }
         if (pluginActive_ && mapping_.state()) {
             wchar_t buf[96];

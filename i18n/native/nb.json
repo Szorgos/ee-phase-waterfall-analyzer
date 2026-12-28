@@ -1,5 +1,6 @@
 {
   "tray.source": "Kilde: {src}",
+  "tray.systemAudio": "Systemlyd",
   "tray.open": "Åpne grensesnitt",
   "tray.autostart": "Start med Windows",
   "tray.log": "Åpne loggfil",
@@ -8,6 +9,9 @@
   "engine.portOwner": "Port {port} brukes av: {owner}",
   "engine.portsHint": "Lukk det programmet og start deretter Aqulify på nytt.",
   "gui.filesMissing": "Grensesnittfilene (gui\\gui5\\index.html) ble ikke funnet.\nVennligst installer Aqulify på nytt.",
+  "linux.pickFolder": "Bla gjennom mappe",
+  "linux.pickFile": "Bla gjennom fil",
+  "linux.pickSelect": "Velg",
   "linux.guiMissing": "[Feil] gui5/index.html ble ikke funnet (installer på nytt: ./install.sh).",
   "linux.browserFallback": "[Info] App-vinduet kunne ikke starte ({err}), åpnes i nettleseren.",
   "pw.outputNode": "Utgang {name}",
