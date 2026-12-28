@@ -434,6 +434,7 @@ describe("7. dupla kattintás: vissza az alapértékre", () => {
   ];
   it.each(PANELS)("%s: minden csúszka a saját alapértékére áll, a buborék a számot írja, és a motor megkapja", async (_n, panel, slot, defKey, extra) => {
     const def = { ...(dspModule[defKey] as object), ...extra } as Record<string, unknown>;
+    const { modules, preamp, preampOrigin, bands } = useDspStore.getState();
     useDspStore.setState({ [slot]: { ...def } } as never);
     await show(panel());
     const sliders = () => [...host.querySelectorAll<HTMLInputElement>('input[type="range"]')];
@@ -448,6 +449,8 @@ describe("7. dupla kattintás: vissza az alapértékre", () => {
     send.mockClear();
     for (let i = 0; i < start.length; i++) await dblclick(sliders()[i]!);
     expect(useDspStore.getState()[slot as "bass"]).toEqual(def);
+    // Máshol nem hagy nyomot: a kapcsolók, a preamp és a sávok a régiek
+    expect(useDspStore.getState()).toMatchObject({ modules, preamp, preampOrigin, bands });
     expect(send.mock.calls.length).toBeGreaterThanOrEqual(start.length);
     for (const s of sliders()) {
       const shown = s.parentElement!.previousElementSibling!.querySelector(".tabular-nums")!.textContent;
@@ -514,6 +517,115 @@ describe("7. dupla kattintás: vissza az alapértékre", () => {
     await show(<fieldset disabled><EqInspectorPanel /></fieldset>);
     await dblclick(q("slider-band-gain")!);
     expect(useDspStore.getState().bands[0]!.gain).toBe(3);
+  });
+});
+
+describe("7. a dupla kattintás máshol sem hagy nyomot", () => {
+  const st = () => useDspStore.getState();
+  const down = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+  /** Valódi sorrend: az első lenyomás a kattintás helyére viszi a csúszkát, a második után jön a dupla kattintás. */
+  const doubleAt = async (id: string, value: string, between?: () => void) => {
+    await down(q(id)!);
+    await setValue(q<HTMLInputElement>(id)!, value);
+    if (between) act(between);
+    await down(q(id)!);
+    await dblclick(q(id)!);
+  };
+  const eq = (bands: EqBandPayload[], patch: object = {}, limiter = false) =>
+    act(() => useDspStore.setState({ bands, selectedBandIndex: 0, preamp: 0, preampOrigin: "clean", modules: { ...DSP.modules, eq: true, limiter }, ...patch }));
+
+  it("EQ-erősítés: a védelem által levitt preamp és a bekapcsolt Limiter visszaáll, a motor is ezt kapja", async () => {
+    eq([band(1000, -3)]);
+    await show(<EqInspectorPanel />);
+    await down(q("slider-band-gain")!);
+    await setValue(q<HTMLInputElement>("slider-band-gain")!, "20");
+    expect(st().preamp).toBeLessThan(-19);
+    expect(st().modules.limiter).toBe(true);
+    await down(q("slider-band-gain")!);
+    await dblclick(q("slider-band-gain")!);
+    expect(st()).toMatchObject({ preamp: 0, preampOrigin: "clean", modules: { limiter: false } });
+    expect(st().bands[0]!.gain).toBe(0);
+    dspModule.flushPendingDspSends();
+    const sent = send.mock.calls.map(([m]) => m as { type: string; val?: number; preamp?: number; bands?: EqBandPayload[] });
+    expect(sent.filter((m) => m.type === "set_module_limiter").map((m) => m.val)).toEqual([1, 0]);
+    const last = sent.filter((m) => m.type === "set_eq").at(-1)!;
+    expect([last.preamp, last.bands![0]!.gain]).toEqual([0, 0]);
+  });
+
+  it("a kézi preamp és a kézzel bekapcsolt Limiter marad", async () => {
+    eq([band(1000, -3)], { preamp: -2, preampOrigin: "manual" }, true);
+    await show(<EqInspectorPanel />);
+    await doubleAt("slider-band-gain", "20");
+    expect(st()).toMatchObject({ preamp: -2, preampOrigin: "manual", modules: { limiter: true } });
+    // Amit a két kattintás közt a felhasználó (vagy másik kliens) állított, azt nem írja felül
+    eq([band(1000, -3)]);
+    await doubleAt("slider-band-gain", "20", () => {
+      st().setPreamp(-24, "manual");
+      st().setModuleEnabled("limiter", false);
+      st().setModuleEnabled("limiter", true);
+    });
+    expect(st()).toMatchObject({ preamp: -24, preampOrigin: "manual", modules: { limiter: true } });
+  });
+
+  it("ha más sáv miatt tényleg kell a védelem, a szokásos számítás dönt: a preamp ahhoz igazodik, a Limiter bekapcsolva marad", async () => {
+    eq([band(1000, -3), band(80, 6)]);
+    await show(<EqInspectorPanel />);
+    await doubleAt("slider-band-gain", "20");
+    expect(st().bands.map((b) => b.gain)).toEqual([0, 6]);
+    expect(st().preamp).toBeLessThanOrEqual(-6);
+    expect(st().preamp).toBeGreaterThan(-8);
+    expect(st()).toMatchObject({ preampOrigin: "auto", modules: { limiter: true } });
+  });
+
+  it("importált profilnál, ha az érték eleve az alap volt, nem készül miatta új profil", async () => {
+    vi.useFakeTimers();
+    try {
+      const bands = [band(1000, 0)];
+      eq(bands, { presetsDoc: { ...st().presetsDoc, active: "HP", presets: { HP: { kind: "import", bands, preamp: 0, eqMode: 0 } as never } } });
+      await show(<EqInspectorPanel />);
+      await doubleAt("slider-band-gain", "20");
+      act(() => void vi.advanceTimersByTime(2000));
+      expect(Object.keys(st().presetsDoc.presets)).toEqual(["HP"]);
+      expect(send.mock.calls.some(([m]) => (m as { type: string }).type === "save_presets")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("húzás utáni dupla kattintásnál a dupla kattintás előtti állapot számít", async () => {
+    eq([band(1000, 0)]);
+    await show(<EqInspectorPanel />);
+    // Előbb egy szándékos húzás +5 dB-re: a védelem ekkor bekapcsolta a Limitert
+    await down(q("slider-band-gain")!);
+    await setValue(q<HTMLInputElement>("slider-band-gain")!, "5");
+    expect(st().modules.limiter).toBe(true);
+    await doubleAt("slider-band-gain", "20");
+    expect(st()).toMatchObject({ preamp: 0, preampOrigin: "clean", modules: { limiter: true } });
+  });
+
+  it("szobarajz: a belmagasság pillanatnyi kis értéke nem szorítja össze a ferde mennyezetet és a nyílásokat", async () => {
+    const { useRoomShapeStore } = await import("@/views/measure/roomShapeStore");
+    const { RoomPlanView } = await import("@/views/measure/RoomPlanView");
+    const room = useRoomShapeStore.getState();
+    act(() => {
+      room.setActive(true);
+      room.setHeight(3);
+      room.addOpening(0, false);
+      room.updateOpening(0, { height: 2.7 });
+      room.setSlope(1, { low: 2.4 });
+    });
+    const before = useRoomShapeStore.getState().shape;
+    await show(<RoomPlanView />);
+    await down(q("shape-height-range")!);
+    await setValue(q<HTMLInputElement>("shape-height-range")!, "2");
+    expect(useRoomShapeStore.getState().shape.openings![0]!.height).toBeLessThan(2.1);
+    await down(q("shape-height-range")!);
+    await dblclick(q("shape-height-range")!);
+    const after = useRoomShapeStore.getState().shape;
+    expect(after.height).toBe(2.6);
+    expect(after.slopes).toEqual(before.slopes);
+    expect(after.openings![0]).toEqual({ ...before.openings![0], height: 2.6 });
+    act(() => useRoomShapeStore.setState(room, true));
   });
 });
 

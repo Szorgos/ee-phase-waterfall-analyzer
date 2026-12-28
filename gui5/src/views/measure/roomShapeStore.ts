@@ -608,3 +608,16 @@ export const useRoomShapeStore = create<ShapeState>((set, get) => {
     },
   };
 });
+
+/**
+ * A szobarajz csúszkáihoz (`sliderReset`): egy pillanatnyi kis méret a ferde mennyezetet, a nyílásokat, a bútorokat és a
+ * helyeket is odébb szorítja. Dupla kattintásnál a lenyomás előtti rajzból indul a visszaállítás.
+ */
+export function traceShapeRoom(): (reset: () => void) => void {
+  const before = useRoomShapeStore.getState();
+  return (reset) => {
+    useRoomShapeStore.setState(before, true);
+    before.setDragging(before.dragging); // el is menti
+    reset();
+  };
+}

@@ -13,7 +13,7 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { DEFAULT_EQ_BAND, emptiestFreq, useDspStore } from "@/store/dspStore";
+import { DEFAULT_EQ_BAND, emptiestFreq, traceEqGuard, useDspStore } from "@/store/dspStore";
 import { deleteSelectedBandWithUndo } from "./deleteBandWithUndo";
 import { PreampControl } from "./PreampControl";
 
@@ -277,7 +277,7 @@ export function EqInspectorPanel() {
             value={Math.log10(Math.min(24000, Math.max(10, band.freq)))}
             onChange={(e) => patchBand({ freq: Math.round(10 ** Number(e.target.value)) })}
             aria-label={t("band.sliderHint", { name: plainName(t("band.freq")) })}
-            {...sliderReset(t, `${defFreq} Hz`, () => patchBand({ freq: defFreq }))}
+            {...sliderReset(t, `${defFreq} Hz`, () => patchBand({ freq: defFreq }), undefined, traceEqGuard)}
             data-testid="slider-band-freq"
           />
 
@@ -307,7 +307,7 @@ export function EqInspectorPanel() {
                 value={band.gain}
                 onChange={(e) => patchBand({ gain: Number(e.target.value) })}
                 aria-label={t("band.sliderHint", { name: plainName(t("band.gain")) })}
-                {...sliderReset(t, `${DEFAULT_EQ_BAND.gain} dB`, () => patchBand({ gain: DEFAULT_EQ_BAND.gain }))}
+                {...sliderReset(t, `${DEFAULT_EQ_BAND.gain} dB`, () => patchBand({ gain: DEFAULT_EQ_BAND.gain }), undefined, traceEqGuard)}
                 data-testid="slider-band-gain"
               />
             </>
@@ -338,7 +338,7 @@ export function EqInspectorPanel() {
             value={Math.log10(Math.min(100, Math.max(0.05, band.q)))}
             onChange={(e) => patchBand({ q: Number((10 ** Number(e.target.value)).toFixed(2)) })}
             aria-label={t("band.sliderHint", { name: "Q" })}
-            {...sliderReset(t, `Q ${DEFAULT_EQ_BAND.q}`, () => patchBand({ q: DEFAULT_EQ_BAND.q }))}
+            {...sliderReset(t, `Q ${DEFAULT_EQ_BAND.q}`, () => patchBand({ q: DEFAULT_EQ_BAND.q }), undefined, traceEqGuard)}
             data-testid="slider-band-q"
           />
 

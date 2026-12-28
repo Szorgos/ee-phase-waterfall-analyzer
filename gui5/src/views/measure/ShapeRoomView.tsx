@@ -60,7 +60,7 @@ import { useAppStore } from "@/store/appStore";
 import { PLACE_LABEL_KEY } from "@/views/measure/RoomPlanDrawing";
 import { alignMeasured, type RoomPlanViewProps } from "@/views/measure/RoomPlanView";
 import { DEFAULT_ROOM_PLAN } from "@/views/measure/roomPlanStore";
-import { MAX_FURNITURE, NEW_DOOR, NEW_WINDOW, newSlope, roomText, shapeKind, useRoomShapeStore } from "@/views/measure/roomShapeStore";
+import { MAX_FURNITURE, NEW_DOOR, NEW_WINDOW, newSlope, roomText, shapeKind, traceShapeRoom, useRoomShapeStore } from "@/views/measure/roomShapeStore";
 import { ShapePlanEditor } from "@/views/measure/ShapePlanEditor";
 import { ShapeRoom3d, type HeatLayer } from "@/views/measure/ShapeRoom3d";
 import { useT, type T } from "@/views/measure/useMeasureModel";
@@ -81,7 +81,7 @@ function Row({ label, value, def, min, max, onChange, testId, unit = "m" }: { la
   return (
     <div className="aq-shape-row">
       <span>{label}</span>
-      <input type="range" className="aq-range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} {...(start !== null && sliderReset(t, `${format(start)}${unit === "°" ? "" : " "}${unit}`, () => onChange(start)))} data-testid={`${testId}-range`} />
+      <input type="range" className="aq-range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} {...(start !== null && sliderReset(t, `${format(start)}${unit === "°" ? "" : " "}${unit}`, () => onChange(start), undefined, traceShapeRoom))} data-testid={`${testId}-range`} />
       <NumberField value={value} min={min} max={max} step={step} format={format} onChange={onChange} className="aq-num-input w-[76px]" aria-label={`${label} (${unit})`} data-testid={testId} />
       <span className="text-ink-muted">{unit}</span>
     </div>

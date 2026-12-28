@@ -937,7 +937,31 @@ function preampGuardPatch(
 /** Ha a védelem a preampot 0 dB alá vitte, a limiter is bekapcsol a mintaközi csúcsok ellen (4.x: `drawEq`). */
 function armLimiterAfterGuard(get: () => DspState, prevPreamp: number): void {
   const s = get();
-  if (s.preamp < 0 && prevPreamp >= 0 && !s.modules.limiter) s.setModuleEnabled("limiter", true);
+  if (s.preamp < 0 && prevPreamp >= 0 && !s.modules.limiter) {
+    s.setModuleEnabled("limiter", true);
+    guardLog.limiterAt = ++guardLog.seq;
+  }
+}
+
+/** Mikor és mit írt utoljára a védelem sávállításkor; 0: azóta a felhasználó maga állította. */
+const guardLog = { seq: 0, preampAt: 0, preamp: 0, limiterAt: 0 };
+
+/**
+ * Az EQ-sávok csúszkáihoz (`sliderReset`): a dupla kattintás első kattintása egy pillanatra nagy kiemelést állíthat, és a
+ * védelem ettől lejjebb viszi a preampot, és bekapcsolja a Limitert. A visszaállítás a lenyomás előtti preampból indul, így
+ * a visszaállított sávokra a szokásos számítás dönt; a Limiter csak akkor marad bekapcsolva, ha a védelem most is kéri.
+ * Amit közben nem a védelem írt, az marad.
+ */
+export function traceEqGuard(): (reset: () => void) => void {
+  const { preamp, preampOrigin, modules } = useDspStore.getState();
+  const from = guardLog.seq;
+  return (reset) => {
+    const { getState: get, setState: set } = useDspStore;
+    if (guardLog.preampAt > from && Math.abs(get().preamp - guardLog.preamp) < 0.006) set({ preamp, preampOrigin });
+    reset();
+    const needed = preamp >= 0 && get().preamp < 0;
+    if (guardLog.limiterAt > from && !modules.limiter && get().modules.limiter && !needed) get().setModuleEnabled("limiter", false);
+  };
 }
 
 /** A mély sávok kezelése a profilba; régebbi motornál nincs mező. */
@@ -2192,6 +2216,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setModuleEnabled: (mod, enabled) => {
+    if (mod === "limiter") guardLog.limiterAt = 0; // a védelem utána jegyzi be magát
     if (mod === "mono") set({ monoRuntime: null }); // a régi késleltetés már nem érvényes
     if (mod === "outstage" && get().outstageAutoOn !== null) {
       set({ outstageAutoOn: null }); // innentől a felhasználó kapcsolója dönt
@@ -2354,6 +2379,7 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   setPreamp: (val, origin = "manual") => {
     if (!Number.isFinite(val)) return; // gépelés közben (pl. csak „-”)
+    guardLog.preampAt = 0;
     const prevPreamp = get().preamp;
     const clamped = Number(clamp(val, -36, 12).toFixed(2));
     set({
@@ -2389,13 +2415,17 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   updateActiveBands: (updater, immediate = false) => {
-    const prevPreamp = get().preamp;
+    const { preamp: prevPreamp, preampOrigin: prevOrigin } = get();
     set((s) => {
       const patch =
         s.eqSplit && s.eqActiveChannel === "R" ? { bandsR: updater(s.bandsR) } : { bands: updater(s.bands) };
       // A preamp a sávokkal együtt (ugyanabban a set_eq üzenetben) megy a motornak
       return { ...patch, ...preampGuardPatch({ ...s, ...patch }) };
     });
+    if (get().preamp !== prevPreamp || get().preampOrigin !== prevOrigin) {
+      guardLog.preampAt = ++guardLog.seq;
+      guardLog.preamp = get().preamp;
+    }
     armLimiterAfterGuard(get, prevPreamp);
 
     const flush = () => {
