@@ -14,6 +14,7 @@ import { useStreamerStore } from "@/store/streamerStore";
 import { forgetAudioOptsRequests, useSystemStore } from "@/store/systemStore";
 import { restoreRoomAppliedIfChainMatches, startRoomAppliedPersistence } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
+import { bindNativeVideo, useVideoStore } from "@/store/videoStore";
 import { AqulifyWsClient } from "@/ws/client";
 import { bindPageLeaveFlush, closeWindowSafely } from "@/ws/closeFlow";
 import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
@@ -113,6 +114,7 @@ export function getLastEqResponse(): EqResponseMessage | null {
 let cleanupRoomPersist: (() => void) | null = null;
 let cleanupPageLeave: (() => void) | null = null;
 let cleanupDetailed: (() => void) | null = null;
+let cleanupVideo: (() => void) | null = null;
 
 export function startEngineSession(): () => void {
   if (wsClient) {
@@ -134,6 +136,7 @@ export function startEngineSession(): () => void {
         useSubAlignStore.getState().onDisconnected();
         useArchiveStore.getState().onDisconnected();
         useStreamerStore.getState().reset();
+        useVideoStore.getState().onDisconnected();
         usePlayerStore.getState().markAlbumsStale();
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
         useMicStore.getState().reset();
@@ -150,6 +153,7 @@ export function startEngineSession(): () => void {
         wsClient?.send({ type: "get_remote" });
         // F3: a motorban megtartott mérési pontok új ablakban és újracsatlakozás után is látszanak
         useToolsStore.getState().syncMeasurementPoints();
+        useVideoStore.getState().onConnected();
       }
     },
     onMessage: (msg) => {
@@ -173,6 +177,7 @@ export function startEngineSession(): () => void {
       useMicStore.getState().ingestServerMessage(msg);
       usePiStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
+      useVideoStore.getState().ingestServerMessage(msg);
       // Utómérés, újratöltés: a fő zóna első állapota után (a dspStore már a motor láncát tartja) a tárolt
       // alkalmazott állapot visszaáll, ha a lánc ugyanaz (egy lapbetöltés alatt egyszer)
       if (msg.type === "state" && !isZoneState(msg)) restoreRoomAppliedIfChainMatches();
@@ -191,6 +196,7 @@ export function startEngineSession(): () => void {
   cleanupPageLeave = bindPageLeaveFlush();
   cleanupRoomPersist = startRoomAppliedPersistence();
   cleanupDetailed = startDetailedCorrection();
+  cleanupVideo = bindNativeVideo();
   wsClient.start();
 
   cleanupLifecycle = bindNativeLifecycle({
@@ -246,6 +252,10 @@ export function stopEngineSession(): void {
   if (cleanupDetailed) {
     cleanupDetailed();
     cleanupDetailed = null;
+  }
+  if (cleanupVideo) {
+    cleanupVideo();
+    cleanupVideo = null;
   }
   if (cleanupRoomPersist) {
     cleanupRoomPersist();

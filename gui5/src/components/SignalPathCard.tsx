@@ -8,6 +8,7 @@ import { useListeningOriginal } from "@/views/sound/ListenSwitch";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { codecName, useVideoStore } from "@/store/videoStore";
 import { formatDsdName } from "@/utils/dsdName";
 import { engineSourceText } from "@/utils/engineTexts";
 import { computeSignalBadge, detectSignalConversion, detectVolumeDoubt } from "@/utils/signalPathBadge";
@@ -60,6 +61,9 @@ export function useSignalPath() {
   const target = useStreamerStore((s) => s.target);
   const streaming = isStreaming(target);
 
+  // Film: a hang dekódolva, sztereóra keverve érkezik a láncra, ezért soha nem „Bitpontos”
+  const video = useVideoStore((s) => (s.engine && s.engine.status !== "idle" ? s.engine : null));
+
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
   const activeCount = DSP_MODULE_KEYS.filter((id) => modules[id]).length + (subsonicOn ? 1 : 0) + (phaseSmoothOn ? 1 : 0);
@@ -73,7 +77,7 @@ export function useSignalPath() {
   // Közös jelút-jelvény számítás (a DSP-kártya fejléce és a SignalPathCard ugyanazt a függvényt használja).
   // Az érintetlen lánc még nem bitpontos kimenet: DSD → PCM, felmintavételezés és rátaváltás mellett nem az (L10).
   // Ha a kimenet hangereje nem 100%, és nem biztos, hogy a hangkártya maga halkít, szintén nem az.
-  const conversion = detectSignalConversion(lastStatus, media.fmt);
+  const conversion = video ? "video" : detectSignalConversion(lastStatus, media.fmt);
   const volumeDoubt = detectVolumeDoubt(lastStatus);
   const badgeFor = (obstacle: typeof conversion | typeof volumeDoubt) =>
     computeSignalBadge(phase === "connected", streaming, path?.transparent, obstacle);
@@ -90,12 +94,15 @@ export function useSignalPath() {
 
   // Forrás leírás
   const srcParts: string[] = [];
-  if (media.available && media.app) srcParts.push(media.app);
+  if (video) srcParts.push(t("video.picture"));
+  else if (media.available && media.app) srcParts.push(media.app);
   else if (lastStatus?.source) srcParts.push(engineSourceText(lang, lastStatus.source));
   else srcParts.push(t("engine.src"));
 
   const dsdName = formatDsdName(media.fmt?.dsd);
-  if (dsdName) {
+  if (video) {
+    if (video.acodec) srcParts.push(codecName(video.acodec));
+  } else if (dsdName) {
     srcParts.push(dsdName);
   } else {
     const playerRate = typeof path?.playerRate === "number" && Number.isFinite(path.playerRate) ? path.playerRate : 0;

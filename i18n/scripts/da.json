@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Ukendt distribution (%s). Påkrævet: C/C++20-compiler, cmake, pkg-config, libpipewire-0.3 og fftw3 (float) udviklingspakker;",
   "inst.unknownDistro2": "til applikationsvinduet: gtk3 og webkit2gtk-4.1 (eller 4.0) udviklingspakker.",
   "inst.noWebkit": "WebKitGTK-pakken blev ikke installeret: brugerfladen åbnes i browseren.",
+  "inst.noVideoLib": "libmpv blev ikke installeret: uden det kan videoer ikke afspilles, alt andet virker.",
   "inst.noPwCli": "pw-cli blev ikke fundet. Er PipeWire virkelig dit lydsystem?",
   "inst.systemPkg": "En pakket Aqulify er også installeret (/usr/bin). Denne installation (~/.local) har forrang; kør ./uninstall.sh senere for at bruge den pakkede version.",
   "inst.step2": "[2/6] Kompilerer...",

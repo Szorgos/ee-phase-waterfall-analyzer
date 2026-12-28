@@ -1,0 +1,414 @@
+import { ArrowRight, Maximize2 } from "lucide-react";
+import { type CSSProperties, Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSignalPath } from "@/components/SignalPathCard";
+import { Card } from "@/components/ui/Card";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { usePlayerStore } from "@/store/playerStore";
+import { codecName, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
+import { useActiveDspNames } from "@/views/nowplaying/DspCard";
+import {
+  CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
+} from "@/views/nowplaying/VideoPanels";
+import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
+import { StageFullscreen } from "@/views/sound/StageFullscreen";
+import { ScreenCard } from "@/views/nowplaying/VideoScreen";
+import { nativeVideoCall, setKeepDisplayAwake } from "@/ws/nativeBridge";
+import type { VideoStateMessage } from "@/ws/protocol";
+import "@/styles/views/video.css";
+
+/** A képen lévő vezérlők ennyi mozdulatlanság után tűnnek el (lejátszás közben). */
+export const VIDEO_IDLE_MS = 3000;
+const RADIUS = 16;
+/** Ennyi képpontot foglalnak el alul a vezérlők: [semmi, gombsor, gombsor és léptető]; ugyanez a video.css-ben */
+const LIFT = { window: [0, 60, 112], full: [0, 128, 180] } as const;
+type Raise = 0 | 1 | 2;
+
+/**
+ * A kép helye. A natív ablak a webes felület ALATT rajzol; itt a felület háttere kap egy lekerekített lyukat (`--aq-hole`,
+ * video.css), és a natív rész megtudja, hová rajzoljon. Egyszerre egy ilyen lehet a lapon.
+ */
+function VideoSurface({ radius, children }: { radius: number; children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    let last = "";
+    const measure = () => {
+      const el = ref.current;
+      if (!el) return;
+      const b = el.getBoundingClientRect();
+      const x = Math.round(b.left), y = Math.round(b.top), w = Math.round(b.width), h = Math.round(b.height);
+      const key = `${x} ${y} ${w} ${h} ${window.innerWidth} ${window.innerHeight}`;
+      if (key === last || w <= 0 || h <= 0) return;
+      last = key;
+      const r = Math.min(radius, w / 2, h / 2);
+      const arc = (dx: number, dy: number) => `a${r} ${r} 0 0 1 ${dx} ${dy}`;
+      const hole =
+        `M${x + r} ${y}h${w - 2 * r}${arc(r, r)}v${h - 2 * r}${arc(-r, r)}h${-(w - 2 * r)}${arc(-r, -r)}v${-(h - 2 * r)}${arc(r, -r)}z`;
+      root.style.setProperty("--aq-hole", `path(evenodd, "M0 0h${window.innerWidth}v${window.innerHeight}h${-window.innerWidth}z${hole}")`);
+      void nativeVideoCall({ op: "rect", x, y, w, h, shown: true });
+    };
+    root.setAttribute("data-video", radius > 0 ? "window" : "full");
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ref.current) ro?.observe(ref.current);
+    ro?.observe(root);
+    window.addEventListener("resize", measure);
+    document.addEventListener("scroll", measure, true);
+    // a szomszéd kártyák (pl. a DSP-sáv) nyitása a kép helyét méretváltozás nélkül is elmozdíthatja
+    const timer = window.setInterval(measure, 250);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+      document.removeEventListener("scroll", measure, true);
+      window.clearInterval(timer);
+      root.removeAttribute("data-video");
+      root.style.removeProperty("--aq-hole");
+      void nativeVideoCall({ op: "rect", x: 0, y: 0, w: 0, h: 0, shown: false });
+    };
+  }, [radius]);
+  return (
+    <div ref={ref} className="aq-vid-surface" data-testid="video-surface">
+      {children}
+    </div>
+  );
+}
+
+function Subtitle({ raise, full, beside }: { raise: Raise; full: boolean; beside: boolean }) {
+  const text = useVideoStore((s) => s.subtitle);
+  const scale = useVideoStore((s) => subScale(s.engine));
+  const top = useVideoStore((s) => subAtTop(s.engine));
+  // a formázott és a képes feliratot a natív rész rajzolja: az is feljebb kerül, amíg a gombok látszanak
+  const px = LIFT[full ? "full" : "window"][raise];
+  useEffect(() => {
+    void nativeVideoCall({ op: "lift", px });
+  }, [px]);
+  if (!text) return null;
+  return (
+    <p
+      className="aq-vid-sub"
+      data-raised={raise}
+      data-top={top}
+      data-beside={beside}
+      style={{ "--sub-scale": scale } as CSSProperties}
+      dir="auto"
+      data-testid="video-subtitle"
+    >
+      {text}
+    </p>
+  );
+}
+
+/**
+ * A videó billentyűi ablakban és teljes képernyőn: ← → 5 mp, ↑ ↓ hangerő, C felirat, M némítás, S pillanatkép, szünetben
+ * vessző és pont képkockánként léptet. Szövegmezőben, csúszkán, nyitott lapon és párbeszédben nem élnek.
+ */
+function useVideoKeys(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"], [data-stage-panel]')) return;
+      if (document.querySelector('[role="dialog"]:not(.aq-vid-fs), [role="alertdialog"]')) return;
+      const { engine, set } = useVideoStore.getState();
+      const p = usePlayerStore.getState();
+      const paused = engine?.status === "paused";
+      const act: Record<string, (() => void) | undefined> = {
+        arrowleft: () => p.seekTo(mediaPos() - 5),
+        arrowright: () => p.seekTo(mediaPos() + 5),
+        arrowup: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel + 0.05) : undefined,
+        arrowdown: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel - 0.05) : undefined,
+        c: tracksOf(engine, "sub").length ? () => set("sid", (engine?.sid ?? 0) > 0 ? -1 : 0) : undefined,
+        m: p.volumeAvailable ? () => p.toggleMute() : undefined,
+        s: () => set("snapshot", true),
+        ",": paused ? () => set("step", -1) : undefined,
+        ".": paused ? () => set("step", 1) : undefined,
+      };
+      const f = act[e.key.toLowerCase()];
+      if (!f || (e.repeat && !e.key.startsWith("Arrow") && e.key !== "," && e.key !== ".")) return;
+      e.preventDefault();
+      f();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [on]);
+}
+
+export function videoErrorText(error: string, codec: string | undefined, t: T): string {
+  switch (error) {
+    case "not_found":
+    case "file":
+      return t("video.err.notFound");
+    case "not_media":
+    case "not_video":
+      return t("video.err.notMedia");
+    case "no_decoder":
+      return t("video.err.noDecoder", { codec: codecName(codec) || "?" });
+    case "network":
+      return t("video.err.network");
+    case "bad_url":
+      return t("video.urlBad");
+    case "no_player":
+      return t("video.err.noPlayer");
+    case "no_host":
+    case "no_video":
+      return t("video.err.noHost");
+    case "host_lost":
+    case "read":
+      return t("video.err.hostLost");
+    default:
+      return t("video.err.failed");
+  }
+}
+
+/** A film adatai és alatta a jelút, egy kártyában; a dekódolás módja, a modulok és a szinkron a tényleges állapot. */
+function InfoCard({ engine }: { engine: VideoStateMessage }) {
+  const { t, masterBypass, sourceText, outputText } = useSignalPath();
+  const active = useActiveDspNames(t);
+  const parts = specParts(engine, t);
+  const names = masterBypass ? [t("sig.dspOff")] : active;
+  const steps = [sourceText, ...(names.length ? names : [t("sig.noActiveDsp")]), outputText];
+  return (
+    <Card as="div" className="aq-vid-info">
+      <div className="aq-vid-film">
+        <h2 title={engine.title} data-testid="np-title">{engine.title}</h2>
+        {parts.length > 0 && (
+          <span className="aq-vid-specs" data-testid="video-specs">
+            <bdi>{parts.join(" · ")}</bdi>
+            {" · "}
+            <strong>{engine.hwdec ? t("video.hw") : t("video.sw")}</strong>
+          </span>
+        )}
+      </div>
+      <div className="aq-vid-path">
+        <span className="aq-vid-steps" role="group" aria-label={t("sig.pathAria")} data-testid="video-path">
+          {steps.map((x, i) => (
+            <Fragment key={i}>
+              {i > 0 && <ArrowRight size={12} className="rtl:rotate-180" aria-hidden="true" />}
+              <span data-on={i > 0 && i <= names.length && !masterBypass}>{x}</span>
+            </Fragment>
+          ))}
+        </span>
+        <SyncState t={t} />
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Videó a Most szól nézetben: a borító helyén a kép, alatta a film adatai és a megszokott jelút. A lejátszás, a tekerés és
+ * a hangerő a közös lejátszósávban van; a képen csak a videó saját gombjai.
+ */
+export function VideoStage() {
+  const lang = useAppStore((s) => s.lang);
+  const t = useCallback<T>((key, vars) => translate(lang, key, vars), [lang]);
+  const engine = useVideoStore((s) => s.engine)!;
+  const here = useVideoStore((s) => s.hereToken !== 0 && s.hereToken === s.engine?.token);
+  const fullscreen = useVideoStore((s) => s.fullscreen);
+  const setFullscreen = useVideoStore((s) => s.setFullscreen);
+  const canNext = usePlayerStore((s) => s.queueIndex >= 0 && s.queueIndex + 1 < s.queueCount);
+  const queueIndex = usePlayerStore((s) => s.queueIndex);
+  const queueJump = usePlayerStore((s) => s.queueJump);
+
+  const [idle, setIdle] = useState(false);
+  const [panel, setPanel] = useState<VideoPanelId | null>(null);
+  const [details, setDetails] = useState(false);
+  const token = engine.token;
+  useEffect(() => setPanel(null), [token]);   // másik film: a nyitott lap az előzőé volt
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playing = engine.playing === true;
+  const wake = useCallback(() => {
+    setIdle(false);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setIdle(true), VIDEO_IDLE_MS);
+  }, []);
+  useEffect(() => {
+    wake();
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [wake, playing]);
+
+  const ready = here && ["playing", "paused", "ended"].includes(engine.status);
+  const outside = useVideoStore((s) => s.screen.id !== "");   // a kép másik kijelzőn megy
+  const live = useVideoStore((s) => s.screen.live);
+  const controls = ready && (outside || !playing || !idle || panel !== null);
+  const paused = engine.status === "paused";
+  const closeFullscreen = useCallback(() => setFullscreen(false), [setFullscreen]);
+
+  // F: teljes képernyő (szövegmezőben és nyitott párbeszédben nem)
+  useEffect(() => {
+    if (!ready || fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (e.key.toLowerCase() !== "f" || e.ctrlKey || e.altKey || e.metaKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      setFullscreen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ready, fullscreen, setFullscreen]);
+
+  useVideoKeys(ready);
+  // a lejátszósáv ebben a nézetben különálló, kerek kártya (video.css)
+  useEffect(() => {
+    document.documentElement.setAttribute("data-video-view", "");
+    return () => document.documentElement.removeAttribute("data-video-view");
+  }, []);
+
+  // másik kijelzőn a film nem az ablak teljes képernyője, de az a kijelző sem sötétülhet el
+  useEffect(() => {
+    if (!ready || !outside) return;
+    setKeepDisplayAwake(playing);
+    return () => setKeepDisplayAwake(false);
+  }, [ready, outside, playing]);
+
+  const justStopped = useVideoStore((s) => s.stoppedToken !== 0 && s.stoppedToken === s.engine?.token);
+  const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
+
+  return (
+    <div className="aq-np aq-vid" data-testid="now-playing-stage">
+      <section
+        className="aq-vid-card"
+        aria-label={t("video.picture")}
+        data-idle={ready && !controls}
+        onPointerMove={wake}
+        onPointerLeave={() => panel === null && setIdle(true)}
+        onFocusCapture={wake}
+        onDoubleClick={(e) => {
+          if (ready && !outside && !(e.target as HTMLElement).closest(NOT_PICTURE)) setFullscreen(true);
+        }}
+        data-testid="video-card"
+      >
+        {ready && outside ? (
+          <div className="aq-vid-outside">
+            <ScreenCard>{live && <VideoSurface radius={12} />}</ScreenCard>
+            {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
+            <CornerCards t={t} />
+            <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
+            <div className="aq-vid-controls" data-testid="video-controls">
+              <VideoButtons t={t} panel={panel} setPanel={setPanel} />
+            </div>
+          </div>
+        ) : ready && !fullscreen ? (
+          <VideoSurface radius={RADIUS}>
+            <Subtitle raise={controls ? (paused ? 2 : 1) : 0} full={false} beside={panel !== null} />
+            {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
+            <CornerCards t={t} />
+            <WaitPill t={t} />
+            {paused && <StepCard t={t} />}
+            <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
+            <div className="aq-vid-controls" data-hidden={!controls} data-testid="video-controls">
+              <VideoButtons t={t} panel={panel} setPanel={setPanel} />
+              <span className="aq-vid-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="aq-vid-btn"
+                aria-label={t("analog.fullscreen.enter")}
+                title={t("analog.fullscreen.enter")}
+                onClick={() => { setPanel(null); setFullscreen(true); }}
+                data-testid="btn-video-fullscreen"
+              >
+                <Maximize2 size={15} aria-hidden="true" />
+                <span>{t("analog.fullscreen.enter")}</span>
+              </button>
+            </div>
+          </VideoSurface>
+        ) : (
+          <div className="aq-vid-message" role="status" data-testid="video-message">
+            {failed ? (
+              <>
+                {engine.error === "no_player" ? (
+                  <VideoPackageNeed
+                    fallback={videoErrorText("no_player", undefined, t)}
+                    resume={queueIndex >= 0 ? () => whenVideoReady(() => queueJump(queueIndex)) : undefined}
+                  />
+                ) : (
+                  <p>{videoErrorText(engine.error ?? "", engine.codec, t)}</p>
+                )}
+                {engine.status === "error" && canNext && (
+                  <button type="button" className="aq-btn" onClick={() => queueJump(queueIndex + 1)} data-testid="btn-video-next">
+                    {t("video.next")}
+                  </button>
+                )}
+              </>
+            ) : fullscreen ? null : here || engine.status === "opening" ? (
+              <>
+                <p className="aq-vid-loading-title">{engine.title}</p>
+                <p>{t("np.loading")}</p>
+              </>
+            ) : (
+              <>
+                <p className="aq-vid-loading-title">{engine.title}</p>
+                {!justStopped && <p>{t("video.elsewhere")}</p>}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+      {engine.title && <InfoCard engine={engine} />}
+      {ready && fullscreen && (
+        <VideoFullscreen t={t} title={engine.title ?? ""} paused={paused} details={details} setDetails={setDetails} onClose={closeFullscreen} />
+      )}
+    </div>
+  );
+}
+
+/** Dupla kattintás itt nem a képnek szól */
+const NOT_PICTURE = "button, [data-stage-panel], .aq-vid-details, .aq-vid-controls, .aq-vid-step";
+
+/** Teljes képernyőn: a közös keret (vezérlősáv, Esc / F11 / Kilépés, elhalványulás), mögötte csak a kép. */
+function VideoFullscreen({ t, title, paused, details, setDetails, onClose }: {
+  t: T; title: string; paused: boolean; details: boolean; setDetails: (v: boolean) => void; onClose: () => void;
+}) {
+  const [panel, setPanel] = useState<VideoPanelId | null>(null);
+  const token = useVideoStore((s) => s.hereToken);
+  useEffect(() => setPanel(null), [token]);
+  const [raised, setRaised] = useState(true);
+  const ref = useRef<HTMLDivElement | null>(null);
+  // a keret a vezérlősáv eltűnését a párbeszéd data-idle jelzésével mutatja
+  useEffect(() => {
+    const dlg = ref.current?.closest('[role="dialog"]');
+    if (!dlg) return;
+    const read = () => setRaised(dlg.getAttribute("data-idle") !== "true");
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(dlg, { attributes: true, attributeFilter: ["data-idle"] });
+    return () => mo.disconnect();
+  }, []);
+  return (
+    <StageFullscreen
+      dialogLabel={t("video.dialogLabel")}
+      dialogTestId="video-fullscreen"
+      dialogClassName="aq-vid-fs"
+      barTestIdPrefix="video-fs"
+      exitBtnTestId="btn-video-fs-exit"
+      t={t}
+      onClose={onClose}
+      hold={panel !== null}
+      barExtra={<VideoButtons t={t} panel={panel} setPanel={setPanel} />}
+    >
+      {({ exit }) => (
+        <div
+          ref={ref}
+          className="aq-vid-fs-stage"
+          onDoubleClick={(e) => {
+            if (!(e.target as HTMLElement).closest(NOT_PICTURE)) exit();
+          }}
+        >
+          <VideoSurface radius={0}>
+            <div className="aq-vid-fs-title" data-hidden={!raised} dir="auto" data-testid="video-fs-title">{title}</div>
+            <Subtitle raise={raised ? (paused ? 2 : 1) : 0} full beside={panel !== null} />
+            {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
+            <CornerCards t={t} />
+            <WaitPill t={t} />
+            {paused && raised && <StepCard t={t} />}
+            <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
+          </VideoSurface>
+        </div>
+      )}
+    </StageFullscreen>
+  );
+}

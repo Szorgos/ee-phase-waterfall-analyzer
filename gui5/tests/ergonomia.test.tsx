@@ -525,7 +525,7 @@ describe("7. dupla kattintás: vissza az alapértékre", () => {
       for (const m of src.matchAll(/<input\s[^]*?\/>/g)) {
         if (!m[0].includes('type="range"')) continue;
         all++;
-        if (!m[0].includes("sliderReset(") && !m[0].includes("resetVisual(")) without.push(`${path.basename(f)}: ${/np\.(seek|volume)/.exec(m[0])?.[0]}`);
+        if (!m[0].includes("sliderReset(") && !m[0].includes("{...reset}") && !m[0].includes("resetVisual(")) without.push(`${path.basename(f)}: ${/np\.(seek|volume)/.exec(m[0])?.[0]}`);
       }
     }
     expect(all).toBeGreaterThan(30);

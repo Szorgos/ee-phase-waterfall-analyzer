@@ -30,6 +30,7 @@ inline std::string statusJson(const Decision& d, bool detection, const std::vect
     s += ",\"sources\":[";
     bool first = true;
     for (const auto& src : sources) {
+        if (src.ownVideo()) continue;   // nem más program: a felület nem kínálja besorolásra
         const std::string key = sourceKey(src);
         if (key.empty()) continue;
         auto ov = apps.find(key);

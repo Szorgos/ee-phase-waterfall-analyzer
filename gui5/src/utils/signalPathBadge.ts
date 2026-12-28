@@ -9,7 +9,7 @@ export interface SignalBadgeState {
 }
 
 /** Miért nem azonos a kimenet a forrással akkor sem, ha a DSP-lánc érintetlen. */
-export type SignalConversion = "dsd" | "upsample" | "resample";
+export type SignalConversion = "dsd" | "upsample" | "resample" | "video";
 
 /** Miért nem állítható a bitpontosság a kimenet hangereje miatt: nem 100% (vagy némítva), illetve nem ismert. */
 export type VolumeDoubt = "volume" | "volumeUnknown";

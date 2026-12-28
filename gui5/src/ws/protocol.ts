@@ -1833,6 +1833,69 @@ export interface StreamerTargetMessage {
   skipped?: { seq?: number; count?: number; reason?: string; title?: string };
 }
 
+export interface VideoTrack {
+  id: number;
+  kind: "audio" | "sub" | "video";
+  lang?: string;
+  title?: string;
+  codec?: string;
+  channels?: number;
+  /** false: ezen a gépen nincs hozzá dekóder (különben a mező hiányzik) */
+  playable?: false;
+}
+
+export interface VideoScreen {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  primary: boolean;
+  hdr?: boolean;
+  /** A kijelző helye az asztalon (csak a natív ablaktól) */
+  x?: number;
+  y?: number;
+  /** Ezen van az Aqulify ablaka */
+  here?: boolean;
+}
+
+/** A sorból szóló videó állapota; útvonal nincs benne. A hely a `status.media` mezőben halad. */
+export interface VideoStateMessage {
+  type: "video_state";
+  /** Van-e nyitott, videót lejátszani tudó Aqulify-ablak */
+  host: boolean;
+  ready: boolean;
+  token: number;
+  status: "idle" | "opening" | "playing" | "paused" | "ended" | "error";
+  error?: string;
+  codec?: string;
+  id?: string;
+  title?: string;
+  duration?: number;
+  position?: number;
+  playing?: boolean;
+  resumedAt?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  vcodec?: string;
+  acodec?: string;
+  hdr?: boolean;
+  /** Üres: a processzor dekódol */
+  hwdec?: string;
+  /** A most szóló hangsáv, illetve látszó felirat (0: nincs) */
+  aid?: number;
+  sid?: number;
+  tracks?: VideoTrack[];
+  /** A hang a DSP-lánc előtt túlment a teljes kivezérlésen (a mostani hangsávval és lekeveréssel) */
+  tooLoud?: boolean;
+  chapters?: Array<{ t: number; title: string }>;
+  settings?: Record<string, unknown>;
+  fullscreen?: boolean;
+  screen?: string;
+  decoders?: string[];
+  resume?: boolean;
+}
+
 export interface StreamerDevice {
   id: string;
   name: string;
@@ -1956,6 +2019,7 @@ export type ServerMessage =
   | PlayerStatusMessage
   | StreamersMessage
   | StreamerTargetMessage
+  | VideoStateMessage
   | UnknownServerMessage;
 
 // Kliens -> Motor parancsok (ws-protokoll.md szerint)
@@ -2151,6 +2215,10 @@ export type ClientMessage =
   | { type: "discover" }
   | { type: "discover_streamers"; timeoutMs?: number }
   | { type: "streamer_select"; id: string; mode?: "file" }
+  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; screens: VideoScreen[]; token?: number }
+  | { type: "video_event"; token: number; event: string; fullscreen?: boolean; screen?: string }
+  | { type: "video_list" }
+  | { type: "video_set"; key: string; value: number | string | boolean }
   | { type: "target_pair"; host: string; port: number; code: string; name?: string }
   | { type: "target_forget"; id: string }
   | { type: "get_remote" }
@@ -2390,7 +2458,7 @@ export type ClientMessage =
   | { type: "library_folder"; id: string }
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
-  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[]; start?: string }
+  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
   | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }

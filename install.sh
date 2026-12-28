@@ -41,6 +41,7 @@ msg_text() {
         inst.unknownDistro1) f='Ismeretlen disztribúció (%s). Kell: C/C++20 fordító, cmake, pkg-config, libpipewire-0.3 és fftw3 (float) fejlesztői csomag;' ;;
         inst.unknownDistro2) f='a saját ablakhoz: gtk3 és webkit2gtk-4.1 (vagy 4.0) fejlesztői csomag.' ;;
         inst.noWebkit) f='A WebKitGTK csomag nem települt: a felület böngészőben fog megnyílni.' ;;
+        inst.noVideoLib) f='A libmpv nem települt: a videók lejátszása enélkül nem megy, minden más igen.' ;;
         inst.noPwCli) f='A pw-cli nem található. Biztosan PipeWire a hangrendszered?' ;;
         inst.systemPkg) f='Csomagból telepített Aqulify is van a gépen (/usr/bin/aqulify-engine). A két párhuzamos telepítés összeakadhat; javasolt a csomagkezelővel frissíteni a script helyett.' ;;
         inst.systemPkgAsk) f='Biztosan mellé telepíted a ~/.local alá? [i/N] ' ;;
@@ -90,6 +91,7 @@ msg_text() {
         inst.unknownDistro1) f='Distribución desconocida (%s). Necesario: compilador C/C++20, cmake, pkg-config, paquetes de desarrollo de libpipewire-0.3 y fftw3 (float);' ;;
         inst.unknownDistro2) f='para la ventana de la aplicación: paquetes de desarrollo gtk3 y webkit2gtk-4.1 (o 4.0).' ;;
         inst.noWebkit) f='El paquete WebKitGTK no está instalado: la interfaz se abrirá en un navegador.' ;;
+        inst.noVideoLib) f='No se instaló libmpv: sin ella no se pueden reproducir vídeos; todo lo demás funciona.' ;;
         inst.noPwCli) f='No se encontró pw-cli. ¿Tu sistema de sonido es realmente PipeWire?' ;;
         inst.systemPkg) f='También hay un paquete de Aqulify instalado (/usr/bin). Esta instalación (~/.local) tendrá prioridad a partir de ahora; para usar la empaquetada, ejecuta ./uninstall.sh después.' ;;
         inst.systemPkgAsk) f='¿Instalar de todos modos junto a él en ~/.local? [y/N]' ;;
@@ -139,6 +141,7 @@ msg_text() {
         inst.unknownDistro1) f='Distribution inconnue (%s). Requis : compilateur C/C++20, cmake, pkg-config, paquets de développement libpipewire-0.3 et fftw3 (float) ;' ;;
         inst.unknownDistro2) f='pour la fenêtre de l'"'"'application : paquets de développement gtk3 et webkit2gtk-4.1 (ou 4.0).' ;;
         inst.noWebkit) f='Le paquet WebKitGTK n'"'"'est pas installé : l'"'"'interface s'"'"'ouvrira dans un navigateur.' ;;
+        inst.noVideoLib) f='libmpv n’a pas été installée : sans elle, les vidéos ne peuvent pas être lues, tout le reste fonctionne.' ;;
         inst.noPwCli) f='pw-cli est introuvable. Votre système audio est-il bien PipeWire ?' ;;
         inst.systemPkg) f='Une version empaquetée d'"'"'Aqulify est également installée (/usr/bin). Cette installation (~/.local) est désormais prioritaire ; pour utiliser la version empaquetée, lancez ./uninstall.sh par la suite.' ;;
         inst.systemPkgAsk) f='Installer quand même à côté, dans ~/.local ? [y/N]' ;;
@@ -188,6 +191,7 @@ msg_text() {
         inst.unknownDistro1) f='未知发行版（%s）。需要：C/C++20 编译器、cmake、pkg-config、libpipewire-0.3 及 fftw3（float）开发包；' ;;
         inst.unknownDistro2) f='应用程序窗口需要：gtk3 与 webkit2gtk-4.1（或 4.0）开发包。' ;;
         inst.noWebkit) f='未安装 WebKitGTK 软件包：界面将在浏览器中打开。' ;;
+        inst.noVideoLib) f='未安装 libmpv：没有它就无法播放视频，其他功能均正常。' ;;
         inst.noPwCli) f='未找到 pw-cli。你的声音系统确实是 PipeWire 吗？' ;;
         inst.systemPkg) f='系统还安装了打包版 Aqulify（/usr/bin）。此安装（~/.local）自此具有更高优先级；如需使用打包版，请在此后运行 ./uninstall.sh。' ;;
         inst.systemPkgAsk) f='仍要安装到 ~/.local 下与之并存吗？[y/N]' ;;
@@ -237,6 +241,7 @@ msg_text() {
         inst.unknownDistro1) f='Unbekannte Distribution (%s). Erforderlich: C/C++20-Compiler, cmake, pkg-config, Entwicklungspakete für libpipewire-0.3 und fftw3 (float);' ;;
         inst.unknownDistro2) f='für das Anwendungsfenster: Entwicklungspakete für gtk3 und webkit2gtk-4.1 (oder 4.0).' ;;
         inst.noWebkit) f='Das WebKitGTK-Paket wurde nicht installiert: Die Benutzeroberfläche wird im Browser geöffnet.' ;;
+        inst.noVideoLib) f='libmpv wurde nicht installiert: Videos lassen sich ohne sie nicht abspielen, alles andere funktioniert.' ;;
         inst.noPwCli) f='pw-cli wurde nicht gefunden. Ist PipeWire wirklich Ihr Soundsystem?' ;;
         inst.systemPkg) f='Ein paketiertes Aqulify ist ebenfalls installiert (/usr/bin). Diese Installation (~/.local) hat ab jetzt Vorrang; um die paketierte Version zu nutzen, führen Sie danach ./uninstall.sh aus.' ;;
         inst.systemPkgAsk) f='Trotzdem daneben unter ~/.local installieren? [y/N]' ;;
@@ -286,6 +291,7 @@ msg_text() {
         inst.unknownDistro1) f='Distribuzione sconosciuta (%s). Richiesti: compilatore C/C++20, cmake, pkg-config, pacchetti di sviluppo per libpipewire-0.3 e fftw3 (float);' ;;
         inst.unknownDistro2) f='per la finestra dell'"'"'applicazione: pacchetti di sviluppo per gtk3 e webkit2gtk-4.1 (o 4.0).' ;;
         inst.noWebkit) f='Il pacchetto WebKitGTK non è installato: l'"'"'interfaccia si aprirà nel browser.' ;;
+        inst.noVideoLib) f='libmpv non è stata installata: senza di essa i video non si riproducono, tutto il resto funziona.' ;;
         inst.noPwCli) f='pw-cli non trovato. Il tuo sistema audio è davvero PipeWire?' ;;
         inst.systemPkg) f='È installata anche una versione di sistema di Aqulify (/usr/bin). Questa installazione (~/.local) ha la priorità d'"'"'ora in avanti; per usare quella di sistema, esegui successivamente ./uninstall.sh.' ;;
         inst.systemPkgAsk) f='Installare comunque accanto, in ~/.local? [y/N]' ;;
@@ -335,6 +341,7 @@ msg_text() {
         inst.unknownDistro1) f='Onbekende distributie (%s). Vereist: C/C++20-compiler, cmake, pkg-config, ontwikkelpakketten voor libpipewire-0.3 en fftw3 (float);' ;;
         inst.unknownDistro2) f='voor het applicatievenster: ontwikkelpakketten voor gtk3 en webkit2gtk-4.1 (of 4.0).' ;;
         inst.noWebkit) f='Het WebKitGTK-pakket is niet geïnstalleerd: de interface wordt geopend in een browser.' ;;
+        inst.noVideoLib) f='libmpv is niet geïnstalleerd: zonder deze bibliotheek werken video’s niet, al het andere wel.' ;;
         inst.noPwCli) f='pw-cli niet gevonden. Is PipeWire werkelijk uw geluidssysteem?' ;;
         inst.systemPkg) f='Er is ook een pakketversie van Aqulify geïnstalleerd (/usr/bin). Deze installatie (~/.local) heeft vanaf nu voorrang; om de pakketversie te gebruiken, voert u daarna ./uninstall.sh uit.' ;;
         inst.systemPkgAsk) f='Toch ernaast installeren onder ~/.local? [y/N]' ;;
@@ -384,6 +391,7 @@ msg_text() {
         inst.unknownDistro1) f='Nieznana dystrybucja (%s). Wymagane: kompilator C/C++20, cmake, pkg-config, pakiety deweloperskie libpipewire-0.3 i fftw3 (float);' ;;
         inst.unknownDistro2) f='dla okna aplikacji: pakiety deweloperskie gtk3 i webkit2gtk-4.1 (lub 4.0).' ;;
         inst.noWebkit) f='Pakiet WebKitGTK nie został zainstalowany: interfejs otworzy się w przeglądarce.' ;;
+        inst.noVideoLib) f='Nie zainstalowano libmpv: bez niej wideo nie będzie odtwarzane, wszystko inne działa.' ;;
         inst.noPwCli) f='Nie znaleziono pw-cli. Czy Twoim serwerem dźwięku na pewno jest PipeWire?' ;;
         inst.systemPkg) f='W systemie zainstalowany jest również Aqulify z pakietu (/usr/bin). Ta instalacja (~/.local) ma od teraz pierwszeństwo; aby używać wersji z pakietu, uruchom potem ./uninstall.sh.' ;;
         inst.systemPkgAsk) f='Zainstalować mimo to obok, w ~/.local? [y/N]' ;;
@@ -433,6 +441,7 @@ msg_text() {
         inst.unknownDistro1) f='Неизвестный дистрибутив (%s). Требуются: компилятор C/C++20, cmake, pkg-config, пакеты разработки libpipewire-0.3 и fftw3 (float);' ;;
         inst.unknownDistro2) f='для окна приложения: пакеты разработки gtk3 и webkit2gtk-4.1 (или 4.0).' ;;
         inst.noWebkit) f='Пакет WebKitGTK не установлен: интерфейс откроется в браузере.' ;;
+        inst.noVideoLib) f='Библиотека libmpv не установлена: без неё видео не воспроизводится, всё остальное работает.' ;;
         inst.noPwCli) f='Утилита pw-cli не найдена. Ваша звуковая система точно PipeWire?' ;;
         inst.systemPkg) f='В системе также установлен пакет Aqulify (/usr/bin). Эта установка (~/.local) теперь имеет приоритет; чтобы использовать пакетную версию, выполните затем ./uninstall.sh.' ;;
         inst.systemPkgAsk) f='Всё равно установить рядом, в ~/.local? [y/N]' ;;
@@ -482,6 +491,7 @@ msg_text() {
         inst.unknownDistro1) f='Distribuição desconhecida (%s). Necessário: compilador C/C++20, cmake, pkg-config, pacotes de desenvolvimento libpipewire-0.3 e fftw3 (float);' ;;
         inst.unknownDistro2) f='para a janela da aplicação: pacotes de desenvolvimento gtk3 e webkit2gtk-4.1 (ou 4.0).' ;;
         inst.noWebkit) f='O pacote WebKitGTK não foi instalado: a interface será aberta no navegador.' ;;
+        inst.noVideoLib) f='A libmpv não foi instalada: sem ela os vídeos não são reproduzidos, tudo o resto funciona.' ;;
         inst.noPwCli) f='pw-cli não encontrado. O PipeWire é realmente o seu sistema de som?' ;;
         inst.systemPkg) f='Um Aqulify empacotado também está instalado (/usr/bin). Esta instalação (~/.local) tem precedência; para usar a versão empacotada, execute ./uninstall.sh depois.' ;;
         inst.systemPkgAsk) f='Instalar mesmo assim ao lado, em ~/.local? [y/N]' ;;
@@ -531,6 +541,7 @@ msg_text() {
         inst.unknownDistro1) f='Distribuție necunoscută (%s). Necesar: compilator C/C++20, cmake, pkg-config, pachete de dezvoltare libpipewire-0.3 și fftw3 (float);' ;;
         inst.unknownDistro2) f='pentru fereastra aplicației: pachete de dezvoltare gtk3 și webkit2gtk-4.1 (sau 4.0).' ;;
         inst.noWebkit) f='Pachetul WebKitGTK nu a fost instalat: interfața se va deschide în browser.' ;;
+        inst.noVideoLib) f='libmpv nu a fost instalată: fără ea videoclipurile nu pot fi redate, restul funcționează.' ;;
         inst.noPwCli) f='pw-cli nu a fost găsit. PipeWire este într-adevăr sistemul dvs. de sunet?' ;;
         inst.systemPkg) f='Este instalat și un Aqulify din pachet (/usr/bin). Această instalare (~/.local) are prioritate; pentru a utiliza versiunea împachetată, rulați ./uninstall.sh ulterior.' ;;
         inst.systemPkgAsk) f='Instalezi totuși alături, în ~/.local? [y/N]' ;;
@@ -580,6 +591,7 @@ msg_text() {
         inst.unknownDistro1) f='Άγνωστη διανομή (%s). Απαιτούνται: μεταγλωττιστής C/C++20, cmake, pkg-config, πακέτα ανάπτυξης libpipewire-0.3 και fftw3 (float)·' ;;
         inst.unknownDistro2) f='για το παράθυρο της εφαρμογής: πακέτα ανάπτυξης gtk3 και webkit2gtk-4.1 (ή 4.0).' ;;
         inst.noWebkit) f='Το πακέτο WebKitGTK δεν εγκαταστάθηκε: η διεπαφή θα ανοίξει στο πρόγραμμα περιήγησης.' ;;
+        inst.noVideoLib) f='Η libmpv δεν εγκαταστάθηκε: χωρίς αυτήν δεν αναπαράγονται βίντεο, όλα τα άλλα λειτουργούν.' ;;
         inst.noPwCli) f='Το pw-cli δεν βρέθηκε. Είναι πράγματι το PipeWire το σύστημα ήχου σας;' ;;
         inst.systemPkg) f='Είναι επίσης εγκατεστημένο ένα πακέτο Aqulify (/usr/bin). Αυτή η εγκατάσταση (~/.local) έχει προτεραιότητα· για να χρησιμοποιήσετε την έκδοση πακέτου, εκτελέστε το ./uninstall.sh αργότερα.' ;;
         inst.systemPkgAsk) f='Να γίνει παρ'"'"' όλα αυτά εγκατάσταση δίπλα, στο ~/.local; [y/N]' ;;
@@ -629,6 +641,7 @@ msg_text() {
         inst.unknownDistro1) f='Bilinmeyen dağıtım (%s). Gerekli: C/C++20 derleyici, cmake, pkg-config, libpipewire-0.3 ve fftw3 (float) geliştirme paketleri;' ;;
         inst.unknownDistro2) f='uygulama penceresi için: gtk3 ve webkit2gtk-4.1 (veya 4.0) geliştirme paketleri.' ;;
         inst.noWebkit) f='WebKitGTK paketi yüklenmedi: arayüz tarayıcıda açılacak.' ;;
+        inst.noVideoLib) f='libmpv kurulmadı: bu olmadan videolar oynatılamaz, diğer her şey çalışır.' ;;
         inst.noPwCli) f='pw-cli bulunamadı. PipeWire gerçekten ses sisteminiz mi?' ;;
         inst.systemPkg) f='Paketlenmiş bir Aqulify da kurulu (/usr/bin). Bu kurulum (~/.local) artık önceliklidir; paketlenmiş sürümü kullanmak için daha sonra ./uninstall.sh çalıştırın.' ;;
         inst.systemPkgAsk) f='Yine de yanına, ~/.local altına kurulsun mu? [y/N]' ;;
@@ -678,6 +691,7 @@ msg_text() {
         inst.unknownDistro1) f='Tuntematon jakelu (%s). Tarvitaan: C/C++20-kääntäjä, cmake, pkg-config, kehityspaketit libpipewire-0.3 ja fftw3 (float);' ;;
         inst.unknownDistro2) f='sovellusikkunaa varten: gtk3 ja webkit2gtk-4.1 (tai 4.0) -kehityspaketit.' ;;
         inst.noWebkit) f='WebKitGTK-pakettia ei asennettu: käyttöliittymä avataan selaimessa.' ;;
+        inst.noVideoLib) f='libmpv ei asentunut: ilman sitä videoita ei voi toistaa, kaikki muu toimii.' ;;
         inst.noPwCli) f='Komentoa pw-cli ei löytynyt. Onko PipeWire varmasti äänijärjestelmäsi?' ;;
         inst.systemPkg) f='Myös paketoitu Aqulify on asennettuna (/usr/bin). Tämä asennus (~/.local) on ensisijainen; käyttääksesi paketoitua versiota suorita myöhemmin ./uninstall.sh.' ;;
         inst.systemPkgAsk) f='Asennetaanko silti sen rinnalle hakemistoon ~/.local? [y/N]' ;;
@@ -727,6 +741,7 @@ msg_text() {
         inst.unknownDistro1) f='Ukendt distribution (%s). Påkrævet: C/C++20-compiler, cmake, pkg-config, libpipewire-0.3 og fftw3 (float) udviklingspakker;' ;;
         inst.unknownDistro2) f='til applikationsvinduet: gtk3 og webkit2gtk-4.1 (eller 4.0) udviklingspakker.' ;;
         inst.noWebkit) f='WebKitGTK-pakken blev ikke installeret: brugerfladen åbnes i browseren.' ;;
+        inst.noVideoLib) f='libmpv blev ikke installeret: uden det kan videoer ikke afspilles, alt andet virker.' ;;
         inst.noPwCli) f='pw-cli blev ikke fundet. Er PipeWire virkelig dit lydsystem?' ;;
         inst.systemPkg) f='En pakket Aqulify er også installeret (/usr/bin). Denne installation (~/.local) har forrang; kør ./uninstall.sh senere for at bruge den pakkede version.' ;;
         inst.systemPkgAsk) f='Installér alligevel ved siden af under ~/.local? [y/N]' ;;
@@ -776,6 +791,7 @@ msg_text() {
         inst.unknownDistro1) f='Ukjent distribusjon (%s). Nødvendig: C/C++20-kompilator, cmake, pkg-config, libpipewire-0.3 og fftw3 (float) utviklingspakker;' ;;
         inst.unknownDistro2) f='for applikasjonsvinduet: gtk3 og webkit2gtk-4.1 (eller 4.0) utviklingspakker.' ;;
         inst.noWebkit) f='WebKitGTK-pakken ble ikke installert: brukergrensesnittet åpnes i nettleseren.' ;;
+        inst.noVideoLib) f='libmpv ble ikke installert: uten det kan ikke videoer spilles av, alt annet virker.' ;;
         inst.noPwCli) f='pw-cli ble ikke funnet. Er PipeWire virkelig lydsystemet ditt?' ;;
         inst.systemPkg) f='En pakket Aqulify er også installert (/usr/bin). Denne installasjonen (~/.local) har nå forrang; kjør ./uninstall.sh senere for å bruke den pakkede versjonen.' ;;
         inst.systemPkgAsk) f='Installere likevel ved siden av under ~/.local? [y/N]' ;;
@@ -825,6 +841,7 @@ msg_text() {
         inst.unknownDistro1) f='Okänd distribution (%s). Krävs: C/C++20-kompilator, cmake, pkg-config, utvecklingspaket för libpipewire-0.3 och fftw3 (float);' ;;
         inst.unknownDistro2) f='för programfönstret: utvecklingspaket för gtk3 och webkit2gtk-4.1 (eller 4.0).' ;;
         inst.noWebkit) f='WebKitGTK-paketet installerades inte: gränssnittet öppnas i webbläsaren.' ;;
+        inst.noVideoLib) f='libmpv installerades inte: utan det kan videor inte spelas upp, allt annat fungerar.' ;;
         inst.noPwCli) f='pw-cli hittades inte. Är PipeWire verkligen ditt ljudsystem?' ;;
         inst.systemPkg) f='Ett paketerat Aqulify är också installerat (/usr/bin). Denna installation (~/.local) har företräde; kör ./uninstall.sh senare för att använda den paketerade versionen.' ;;
         inst.systemPkgAsk) f='Installera ändå bredvid under ~/.local? [y/N]' ;;
@@ -874,6 +891,7 @@ msg_text() {
         inst.unknownDistro1) f='הפצה לא מוכרת (%s). נדרש: מהדר C/C++20, cmake, pkg-config, חבילות פיתוח של libpipewire-0.3 ו-fftw3 (float);' ;;
         inst.unknownDistro2) f='עבור חלון היישום: חבילות פיתוח gtk3 ו-webkit2gtk-4.1 (או 4.0).' ;;
         inst.noWebkit) f='חבילת WebKitGTK לא הותקנה: הממשק ייפתח בדפדפן.' ;;
+        inst.noVideoLib) f='libmpv לא הותקנה: בלעדיה לא ניתן לנגן סרטונים, כל השאר עובד.' ;;
         inst.noPwCli) f='pw-cli לא נמצא. האם PipeWire היא אכן מערכת השמע שלך?' ;;
         inst.systemPkg) f='מותקנת גם חבילת Aqulify מהפצה (/usr/bin). התקנה זו (~/.local) מקבלת עדיפות; כדי להשתמש בגרסת החבילה, הפעל את ./uninstall.sh מאוחר יותר.' ;;
         inst.systemPkgAsk) f='להתקין בכל זאת לצדה ב-~/.local? [y/N]' ;;
@@ -923,6 +941,7 @@ msg_text() {
         inst.unknownDistro1) f='未知のディストリビューションです (%s)。必要: C/C++20コンパイラ、cmake、pkg-config、libpipewire-0.3およびfftw3 (float) の開発パッケージ;' ;;
         inst.unknownDistro2) f='アプリケーションウィンドウ用: gtk3およびwebkit2gtk-4.1 (または4.0) の開発パッケージ。' ;;
         inst.noWebkit) f='WebKitGTKパッケージがインストールされませんでした: UIはブラウザで開きます。' ;;
+        inst.noVideoLib) f='libmpv はインストールされませんでした。動画は再生できませんが、その他の機能は使えます。' ;;
         inst.noPwCli) f='pw-cliが見つかりません。PipeWireは本当にオーディオシステムとして動作していますか？' ;;
         inst.systemPkg) f='パッケージ版のAqulifyもインストールされています (/usr/bin)。このインストール (~/.local) が優先されます。パッケージ版を使用するには、後で ./uninstall.sh を実行してください。' ;;
         inst.systemPkgAsk) f='それでも並行して ~/.local にインストールしますか？ [y/N]' ;;
@@ -972,6 +991,7 @@ msg_text() {
         inst.unknownDistro1) f='알 수 없는 배포판입니다 (%s). 필요 항목: C/C++20 컴파일러, cmake, pkg-config, libpipewire-0.3 및 fftw3 (float) 개발 패키지;' ;;
         inst.unknownDistro2) f='애플리케이션 창을 위해: gtk3 및 webkit2gtk-4.1 (또는 4.0) 개발 패키지.' ;;
         inst.noWebkit) f='WebKitGTK 패키지가 설치되지 않았습니다: 브라우저에서 UI가 열립니다.' ;;
+        inst.noVideoLib) f='libmpv가 설치되지 않았습니다. 동영상은 재생할 수 없지만 나머지 기능은 모두 작동합니다.' ;;
         inst.noPwCli) f='pw-cli를 찾을 수 없습니다. 오디오 시스템으로 PipeWire를 사용하고 계십니까?' ;;
         inst.systemPkg) f='패키지된 Aqulify도 설치되어 있습니다 (/usr/bin). 이 설치본(~/.local)이 우선권을 가집니다. 패키지 버전을 사용하려면 나중에 ./uninstall.sh 를 실행하십시오.' ;;
         inst.systemPkgAsk) f='그래도 ~/.local 아래에 함께 설치하시겠습니까? [y/N]' ;;
@@ -1021,6 +1041,7 @@ msg_text() {
         inst.unknownDistro1) f='Neznámá distribuce (%s). Požadováno: C/C++20 kompilátor, cmake, pkg-config, vývojové balíčky libpipewire-0.3 a fftw3 (float);' ;;
         inst.unknownDistro2) f='pro aplikační okno: vývojové balíčky gtk3 a webkit2gtk-4.1 (nebo 4.0).' ;;
         inst.noWebkit) f='Balíček WebKitGTK nebyl nainstalován: rozhraní se otevře v prohlížeči.' ;;
+        inst.noVideoLib) f='Knihovna libmpv se nenainstalovala: bez ní se videa nepřehrají, vše ostatní funguje.' ;;
         inst.noPwCli) f='pw-cli nebyl nalezen. Používáte skutečně PipeWire jako zvukový systém?' ;;
         inst.systemPkg) f='V systému je nainstalována také balíčková verze Aqulify (/usr/bin). Tato instalace (~/.local) má nyní přednost; pro použití balíčkové verze spusťte později ./uninstall.sh.' ;;
         inst.systemPkgAsk) f='Přesto nainstalovat vedle, do ~/.local? [y/N]' ;;
@@ -1070,6 +1091,7 @@ msg_text() {
         inst.unknownDistro1) f='Невідомий дистрибутив (%s). Потрібні: компілятор C/C++20, cmake, pkg-config, пакети розробки libpipewire-0.3 та fftw3 (float);' ;;
         inst.unknownDistro2) f='для вікна програми: пакети розробки gtk3 та webkit2gtk-4.1 (або 4.0).' ;;
         inst.noWebkit) f='Пакет WebKitGTK не встановлено: інтерфейс відкриється у веб-переглядачі.' ;;
+        inst.noVideoLib) f='Бібліотеку libmpv не встановлено: без неї відео не відтворюється, усе інше працює.' ;;
         inst.noPwCli) f='pw-cli не знайдено. Чи дійсно PipeWire є вашою звуковою системою?' ;;
         inst.systemPkg) f='Також знайдено пакетну версію Aqulify (/usr/bin). Ця інсталяція (~/.local) тепер має пріоритет; щоб використовувати версію з пакета, виконайте пізніше ./uninstall.sh.' ;;
         inst.systemPkgAsk) f='Усе одно встановити поруч, у ~/.local? [y/N]' ;;
@@ -1121,6 +1143,7 @@ msg_text() {
         inst.unknownDistro1) f='Unknown distribution (%s). Required: C/C++20 compiler, cmake, pkg-config, libpipewire-0.3 and fftw3 (float) development packages;' ;;
         inst.unknownDistro2) f='for the app window: gtk3 and webkit2gtk-4.1 (or 4.0) development packages.' ;;
         inst.noWebkit) f='The WebKitGTK package was not installed: the interface will open in a browser.' ;;
+        inst.noVideoLib) f='libmpv was not installed: videos will not play without it, everything else works.' ;;
         inst.noPwCli) f='pw-cli was not found. Is your sound system really PipeWire?' ;;
         inst.systemPkg) f='A packaged Aqulify is already installed (/usr/bin/aqulify-engine). Two installations can conflict; updating via your package manager is recommended.' ;;
         inst.systemPkgAsk) f='Install alongside it under ~/.local anyway? [y/N] ' ;;
@@ -1228,6 +1251,7 @@ say "\n$(msg inst.step1)"
 . /etc/os-release 2>/dev/null || die "$(msg inst.noOsRelease)"
 ID_ALL="${ID:-} ${ID_LIKE:-}"
 GUI_PKGS_OK=1
+VIDEO_OK=1   # a videó nem kötelező: a libmpv nélkül minden más működik
 case "$ID_ALL" in
     *ubuntu*|*debian*)
         sudo apt-get update
@@ -1236,18 +1260,22 @@ case "$ID_ALL" in
         sudo apt-get install -y librnnoise-dev 2>/dev/null || true
         sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev \
             || sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev || GUI_PKGS_OK=0
+        sudo apt-get install -y libepoxy-dev libwayland-dev libmpv2 || VIDEO_OK=0
         ;;
     *fedora*|*rhel*|*centos*)
         sudo dnf install -y gcc gcc-c++ cmake pkgconf pipewire-devel fftw-devel pipewire
         sudo dnf install -y gtk3-devel webkit2gtk4.1-devel || GUI_PKGS_OK=0
+        sudo dnf install -y libepoxy-devel wayland-devel mpv-libs || VIDEO_OK=0
         ;;
     *arch*|*manjaro*|*endeavouros*)
         sudo pacman -S --needed --noconfirm base-devel cmake pkgconf pipewire fftw
         sudo pacman -S --needed --noconfirm gtk3 webkit2gtk-4.1 || GUI_PKGS_OK=0
+        sudo pacman -S --needed --noconfirm libepoxy wayland mpv || VIDEO_OK=0
         ;;
     *suse*)
         sudo zypper install -y gcc gcc-c++ cmake pkg-config pipewire-devel fftw3-devel pipewire
         sudo zypper install -y gtk3-devel webkit2gtk3-devel || GUI_PKGS_OK=0
+        sudo zypper install -y libepoxy-devel wayland-devel libmpv2 || VIDEO_OK=0
         ;;
     *)
         warn "$(msg inst.unknownDistro1 "${ID:-?}")"
@@ -1255,6 +1283,7 @@ case "$ID_ALL" in
         ;;
 esac
 [ "$GUI_PKGS_OK" = 1 ] || warn "$(msg inst.noWebkit)"
+[ "$VIDEO_OK" = 1 ] || warn "$(msg inst.noVideoLib)"
 
 command -v pw-cli >/dev/null 2>&1 || warn "$(msg inst.noPwCli)"
 

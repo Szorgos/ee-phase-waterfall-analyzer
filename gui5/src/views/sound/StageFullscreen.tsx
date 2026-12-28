@@ -9,6 +9,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { useQuietStore } from "@/store/quietStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
+import { TimeField, VideoTimeline } from "@/views/nowplaying/VideoTimeline";
 import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
 
 /** Ennyi tétlenség (ms) után halványul el a vezérlősáv és az egérmutató lejátszás közben. */
@@ -45,6 +46,10 @@ export interface StageFullscreenProps {
   live?: boolean;
   t: (key: string, vars?: Record<string, string | number>) => string;
   onClose: () => void;
+  /** További gombok a sávban, a Kilépés előtt (a videó saját vezérlői). */
+  barExtra?: ReactNode;
+  /** Igaz: a sáv nem halványul el (pl. nyitott lap mellett). */
+  hold?: boolean;
   /** A teljes képernyős színpad tartalma; az `exit` függvénnyel (pl. dupla kattintásra) kiléphet. */
   children: ReactNode | ((helpers: { exit: () => void }) => ReactNode);
 }
@@ -67,6 +72,8 @@ export function StageFullscreen({
   live = true,
   t,
   onClose,
+  barExtra,
+  hold = false,
   children,
 }: StageFullscreenProps) {
   const connected = useAppStore((s) => s.connectionPhase === "connected");
@@ -162,7 +169,7 @@ export function StageFullscreen({
   useEffect(() => () => setKeepDisplayAwake(false), []);
 
   // Elhalványulás időzítője: 3 s tétlenség után csak lejátszás közben, ha nincs fókusz a vezérlősávon
-  const shouldAutoHide = media.playing && !barFocused;
+  const shouldAutoHide = media.playing && !barFocused && !hold;
   const resetIdle = useCallback(() => {
     setIdle(false);
     if (idleTimerRef.current) {
@@ -233,6 +240,8 @@ export function StageFullscreen({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       resetIdle();
+      // a képen nyitott lapot az Esc előbb bezárja (a lap maga kezeli), csak a következő lép ki
+      if (e.key === "Escape" && dialogRef.current?.querySelector("[data-stage-panel]")) return;
       if (e.key === "Escape" || e.key === "F11") {
         e.preventDefault();
         e.stopPropagation();
@@ -425,9 +434,8 @@ export function StageFullscreen({
 
         {!media.live && (
           <div className="aq-analog-fs-seek">
-            <span className="aq-analog-fs-time" data-testid={`${barTestIdPrefix}-pos`}>
-              {formatDuration(shownPos)}
-            </span>
+            <TimeField pos={shownPos} canSeek={canSeek} className="aq-analog-fs-time" testId={`${barTestIdPrefix}-pos`} />
+            <VideoTimeline duration={media.duration}>
             <input
               type="range"
               className="aq-seek-range aq-analog-fs-range"
@@ -445,6 +453,7 @@ export function StageFullscreen({
               onKeyUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
               data-testid={`${barTestIdPrefix}-seek`}
             />
+            </VideoTimeline>
             <span className="aq-analog-fs-time" data-testid={`${barTestIdPrefix}-dur`}>
               {formatDuration(media.duration)}
             </span>
@@ -502,6 +511,8 @@ export function StageFullscreen({
         </div>
 
         <span className="aq-analog-fs-sep" aria-hidden="true" />
+
+        {barExtra}
 
         <button
           type="button"

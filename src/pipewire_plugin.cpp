@@ -1282,6 +1282,22 @@ int main(int argc, char* argv[]) {
     playStats.load(linux_store::loadStats());
     // Telefonos zeneátvitel gyorsítótára (4b)
     player::PhoneCache phoneCache(linux_store::configDir(true) + "/phone-cache");
+    // Videó a sorban (video_controller.hpp): a képet a felület játssza, a hangja az aqulify_sink-re megy. A sor előtt jön
+    // létre, mert a sor a megszűnéséig hívja; a sort és a rádiót a visszahívások csak futás közben érik el.
+    player::VideoStore videoStore([](const std::string& doc) {
+        if (!linux_store::saveVideos(doc)) std::cerr << "[Videó] Figyelem: a videos.json nem írható.\n";
+    });
+    videoStore.load(linux_store::loadVideos());
+    std::function<void()> beforeVideo;
+    player::PlayQueue* queueForVideo = nullptr;
+    player::VideoController::Config videoCfg;
+    videoCfg.send = [relay = cb.relay](uint64_t client, const std::string& text) { relay->sendTo(client, text); };
+    videoCfg.beforePlay = [&] { if (beforeVideo) beforeVideo(); };
+    videoCfg.silenced = [&] { if (!filePlayer.isPlaying()) node.requestQuietFlush(); };
+    videoCfg.ended = [&](uint64_t token) { if (queueForVideo) queueForVideo->videoEnded(token); };
+    videoCfg.failed = [&](uint64_t token, bool fatal) { if (queueForVideo) queueForVideo->videoFailed(token, fatal); };
+    videoCfg.inputPeak = [&] { return static_cast<double>(node.takeInputPeak()); };
+    player::VideoController videoCtl(videoStore, videoCfg);
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
     player::PlayQueue playQueue(
         filePlayer, [&](const std::string& id, std::string& path) -> bool {
@@ -1290,12 +1306,21 @@ int main(int argc, char* argv[]) {
                 cb.send("{\"type\":\"phone_track_demand\",\"id\":\"" + media::jsonEscape(id) + "\"}");
                 return phoneCache.waitForTrack(id, std::chrono::milliseconds(2500), path);
             }
+            if (player::VideoStore::isVideoId(id)) return videoStore.resolve(id, path);
             return musicLibrary.trackPath(id, path);
         },
         [](const std::string& doc) {
             if (!linux_store::saveQueue(doc)) std::cerr << "[Lejátszó] Figyelem: a queue.json nem írható.\n";
         });
+    queueForVideo = &playQueue;
+    playQueue.setVideoOutput(&videoCtl);
     playQueue.restore(linux_store::loadQueue());
+    cb.videoHost = [&](uint64_t client, const std::string& type, const json::Value& msg) { videoCtl.hostMessage(client, type, msg); };
+    cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
+    cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
+    cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
+    cb.videoStateJson = [&] { return videoCtl.stateJson(); };
+    cb.videoVersion = [&] { return videoCtl.version(); };
     // Lejátszási listák (3c): a motor tárolja (playlists.json)
     player::PlaylistStore playlists([](const std::string& doc) {
         if (!linux_store::savePlaylists(doc)) std::cerr << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
@@ -1310,7 +1335,8 @@ int main(int argc, char* argv[]) {
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
     media::SourcePicker mediaPick;
     auto mediaUsePlayer = [&](const media::Info& ext) {
-        return mediaPick.usePlayer(filePlayer.hasTrack(), filePlayer.isPlaying(), ext.available, ext.playing);
+        const media::Info v = videoCtl.info();
+        return mediaPick.usePlayer(v.available || filePlayer.hasTrack(), v.playing || filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [&]() {
         const media::Info ext = mediaSession.snapshot();
@@ -1328,13 +1354,18 @@ int main(int argc, char* argv[]) {
         return mediaSession.art(id, mime, bytes, url);
     };
     cb.mediaLyrics = [&](const std::string& id) { return lyricsService.reply(id); };
-    cb.playerOpen = [&](const std::string& path, std::string& error) {
+    auto openFile = [&](const std::string& path, std::string& error) {
         if (!filePlayer.open(path, &error)) {
             std::cerr << "[Lejátszó] " << path << ": " << error << "\n";
             return false;
         }
         std::cout << "[Lejátszó] Szól: " << path << "\n";
         return true;
+    };
+    cb.playerOpen = [&, openFile](const std::string& path, std::string& error) {
+        // Videó közben előbb az áll le; a híd szála nem várhat rá, ezért a fájlt a sor szála nyitja meg
+        if (playQueue.runAfterVideo([openFile, path] { std::string e; openFile(path, e); })) return true;
+        return openFile(path, error);
     };
     cb.playerOpenBypass = [&](const std::string& path, std::string& error) {
         if (!filePlayer.open(path, &error, 0, /*bypassUpsample=*/true)) {
@@ -1428,7 +1459,7 @@ int main(int argc, char* argv[]) {
     }
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
-    }, &phoneCache);
+    }, &phoneCache, &videoStore);
     // Internetrádió: a felhasználó állomáslistája (radio.json); a lejátszás a beépített lejátszón, a DSP-láncon át
     radio::StationStore radioStations([](const std::string& doc) {
         if (!linux_store::saveRadio(doc)) std::cerr << "[Rádió] Figyelem: a radio.json nem írható.\n";
@@ -1441,7 +1472,12 @@ int main(int argc, char* argv[]) {
     filePlayer.setBeforePlayCallback([&]() {
         radioCtl.cancelPendingIfExternal();
         mediaSession.pauseAllPlaying();
+        videoCtl.stopForOther();   // rádió, UPnP, mérőjel: a videó előbb leáll
     });
+    beforeVideo = [&] {
+        radioCtl.stop();
+        mediaSession.pauseAllPlaying();
+    };
     cb.loadRemote = [] { return linux_store::loadRemote(); };
     cb.saveRemote = [](const std::string& doc) { return linux_store::saveRemote(doc); };
     cb.localKey = bridge_key::engineProvider();
@@ -1635,6 +1671,7 @@ int main(int argc, char* argv[]) {
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
+        if (m.video) return media::toJson(m);   // a hely már a hallott hangé: a lejátszó számol a jelzett késéssel
         upnpService.patchInfo(m);
         // Megosztott módban a hang a virtuális eszköz láncán megy át: a kiírt hely (és a szöveg) a hallott hanghoz igazodik.
         // A konvolver impulzusválaszának saját késése is számít. Kizárólagos módban a lánc késését a FilePlayer már
@@ -1650,7 +1687,9 @@ int main(int argc, char* argv[]) {
     };
     cb.mediaCommand = [&](const std::string& action, double value) {
         if (streamerTarget.mediaCommand(action, value)) return;
-        if (mediaUsePlayer(mediaSession.snapshot())) playQueue.command(action, value);
+        const media::Info ext = mediaSession.snapshot();
+        // (bezárt ablak után a sor videója várhat: más lejátszó híján a „lejátszás” azt folytatja)
+        if (mediaUsePlayer(ext) || (!ext.available && playQueue.videoWaiting())) playQueue.command(action, value);
         else mediaSession.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     auto optsToJsonWithDop = [](const audioopt::AudioOptions& o, bool dop) {
@@ -2865,6 +2904,8 @@ int main(int argc, char* argv[]) {
 
     std::cout << "[Info] Leállítás...\n";
     bridge->stop();
+    videoCtl.stop();                      // a félbehagyott film helye megmarad
+    playQueue.setVideoOutput(nullptr);
     // A figyelő szál a forrásai (lejátszó, csomópont, láncok) lebontása ELŐTT áll le: a stop() megvárja a futó ütemet,
     // utána a forrásolvasó többé nem fut. A híd (a json() egyetlen hívója) ekkor már áll.
     loadWatcher.stop();

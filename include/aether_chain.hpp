@@ -550,6 +550,17 @@ public:
         return n;
     }
 
+    /**
+     * Mennyivel később szól a jel a láncon át (ms; bármely szálról): a lánc saját késleltetése, az impulzusválasz késése és
+     * a két csatorna beállított késleltetésének közös része. A kép és a hang szinkronjához (av_delay_export.hpp).
+     */
+    double audibleDelayMs(uint32_t quantum) const {
+        const double sr = sampleRate();
+        if (dspBypassedForRate() || sr <= 0) return 0.0;
+        return 1000.0 * (static_cast<double>(dspLatencySamples(quantum)) / sr + irDelaySeconds(current_)) +
+               (current_.has(kFlagOutStage) ? std::min(current_.chDelayMs[0], current_.chDelayMs[1]) : 0.0f);
+    }
+
     /** A process() hívások méretének változásai (diagnosztika): hányszor változott, és legutóbb miről mire. */
     struct CallSizeInfo {
         uint64_t changes = 0;

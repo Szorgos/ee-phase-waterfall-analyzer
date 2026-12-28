@@ -86,6 +86,14 @@ function subscribeOpen(f: () => void) {
   };
 }
 
+/** A bekapcsolt feldolgozások neve a lánc sorrendjében: ugyanez a lista a DSP-sávban és a film adatai alatt. */
+export function useActiveDspNames(t: (key: string) => string): string[] {
+  const modules = useDspStore((s) => s.modules);
+  const subsonicOn = useDspStore(isSubsonicOn);
+  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
+  return MODULE_NAME_KEYS.filter(([id]) => (id === "subsonic" ? subsonicOn : id === "phaseSmooth" ? phaseSmoothOn : modules[id])).map(([, key]) => t(key));
+}
+
 /** A Most szól DSP-sávja nyitva van-e (a mentett állapot szerint). */
 export function useNpDspOpen(): boolean {
   return useSyncExternalStore(subscribeOpen, readStoredOpen, readStoredOpen);
@@ -103,8 +111,6 @@ export function DspCard() {
   const offline = !connected;
 
   const modules = useDspStore((s) => s.modules);
-  const subsonicOn = useDspStore(isSubsonicOn);
-  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const playing = usePlayerStore((s) => s.media.playing);
 
@@ -114,7 +120,7 @@ export function DspCard() {
 
   const open = useNpDspOpen();
 
-  const activeNames = MODULE_NAME_KEYS.filter(([id]) => (id === "subsonic" ? subsonicOn : id === "phaseSmooth" ? phaseSmoothOn : modules[id])).map(([, key]) => t(key));
+  const activeNames = useActiveDspNames(t);
   const dspLine = streaming
     ? t("streamer.originalFile")
     : masterBypass

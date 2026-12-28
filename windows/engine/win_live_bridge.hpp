@@ -29,6 +29,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,6 +41,7 @@
 #include "live_upsample_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
+#include "pw_latency_policy.hpp"
 #include "upsample_engine.hpp"
 #include "wasapi_loopback.hpp"
 #include "win_cable_format.hpp"
@@ -384,6 +386,15 @@ public:
         teardownPipelineLocked();
     }
 
+    /**
+     * Videó indul a zene után: a lejátszó már áll, és a film hangja a hídon jön, ezért a híd a kPlayerGrace kivárása nélkül
+     * veszi vissza a DAC-ot (különben a film eleje néma volna).
+     */
+    void handOverToSystem() {
+        skipGrace_.store(true, std::memory_order_release);
+        resumeAfterPlayer();
+    }
+
     /** A beépített lejátszó bezárása után a figyelőszál újranyithatja a rendszerhang-hidat. */
     void resumeAfterPlayer() {
         suspendedForPlayer_.store(false, std::memory_order_release);
@@ -417,6 +428,19 @@ public:
     bool isIdle() const { return idle_.load(std::memory_order_acquire); }
     /** A híd fut, és a kimenete kizárólagos (WASAPI exclusive vagy ASIO): a DSP-lánc ilyenkor a hídban fut. */
     bool dspInEngine() const { return active_.load(std::memory_order_acquire) && output_.exclusiveActive(); }
+    /**
+     * A híd és a kimeneti puffer késése (ms), a lánc nélkül: ennyivel később szól a hang a kábelhez képest. nullopt: nem fut,
+     * csend miatt áll, vagy még nincs elég leolvasás. A motor főszála hívja, kb. 250 ms-onként (av_delay_export.hpp).
+     */
+    std::optional<double> sampleRouteDelayMs() {
+        const auto st = bridge_.status();
+        const uint64_t rates = (static_cast<uint64_t>(st.srcRate) << 32) | st.dstRate;
+        if (!isActive() || rates != delayRates_) { delayAvg_.reset(); delayRates_ = rates; }
+        if (!isActive() || isIdle() || !st.prefilled) return std::nullopt;
+        delayAvg_.add(st.latencyMs, st.underruns + st.overruns);
+        if (delayAvg_.ms() <= 0.0) return std::nullopt;
+        return delayAvg_.ms() + output_.bufferDelayMs();
+    }
     uint32_t actualRate() const { return active_.load(std::memory_order_acquire) ? appliedDstRate_.load(std::memory_order_relaxed) : 0; }
 
     // ---- Túlterhelés-figyelő (1w): a közös híd és a híd kimenetének halmozott mérőszámai. Bármely szálról (a
@@ -540,6 +564,7 @@ private:
     bool playerHolds() {
         const auto now = std::chrono::steady_clock::now();
         const bool playing = isPlayerActive_ && isPlayerActive_();
+        if (skipGrace_.exchange(false, std::memory_order_acq_rel) && !playing) playerEverPlayed_ = false;
         if (playing) {
             lastPlayerPlaying_ = now;
             playerEverPlayed_ = true;
@@ -1154,6 +1179,7 @@ private:
     std::function<bool()> releasePlayer_;    // a nem szóló lejátszó engedje el a kimenetét (true: a DAC szabad)
     std::chrono::steady_clock::time_point lastPlayerPlaying_{};   // csak a figyelőszál
     bool playerEverPlayed_ = false;
+    std::atomic<bool> skipGrace_{false};   // handOverToSystem()
     std::atomic<std::chrono::steady_clock::rep> suspendSince_{0};
     WasapiLoopback loopback_;
     livebridge::LiveUpsampleBridge bridge_;
@@ -1177,6 +1203,8 @@ private:
     bool outputPaused_ = false;                  // a kimenet tényleg áll (csak pipeMu_ alatt)
     std::atomic<bool> active_{false};
     std::atomic<uint32_t> appliedDstRate_{0};
+    pw_latency::BridgeAverage delayAvg_;   // csak a sampleRouteDelayMs hívója
+    uint64_t delayRates_ = 0;
 
     std::mutex pipeMu_;
     bool loopbackRunning_ = false;

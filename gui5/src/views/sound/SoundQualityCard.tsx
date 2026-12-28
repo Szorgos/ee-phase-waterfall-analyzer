@@ -67,7 +67,7 @@ export function browserCapPlatform(status: Pick<EngineStatusMessage, "platform">
   return status?.platform === "windows" || status?.platform === "macos";
 }
 
-/** Az élő út késése: a lánc becsült késése; Windowson és macOS-en a futó rendszerhang-híd mért késésével együtt. */
+/** Az élő út késése: a láncé (a motor AetherChain::audibleDelayMs-e, hang nélkül becslés); Windowson és macOS-en a futó rendszerhang-híd mért késésével együtt. */
 export function livePathMs(q: QualityState, status: Pick<EngineStatusMessage, "platform" | "liveUpsample"> | null | undefined): number {
   const lu = status?.liveUpsample;
   const bridge = browserCapPlatform(status) && lu?.active ? (lu.latencyMs ?? 0) : 0;

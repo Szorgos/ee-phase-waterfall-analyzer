@@ -5,7 +5,7 @@
 # Használat (a Pi-n, a tároló gyökeréből):
 #   sudo apt install --no-install-recommends build-essential cmake ninja-build pkg-config xz-utils dpkg-dev \
 #        fakeroot git python3 curl ca-certificates libpipewire-0.3-dev libfftw3-dev libsystemd-dev libasound2-dev \
-#        libgtk-3-dev libwebkit2gtk-4.1-dev
+#        libgtk-3-dev libwebkit2gtk-4.1-dev libepoxy-dev libwayland-dev
 #   bash tools/pi/pi_deb_build.sh [a motor forrásmappája, alap: a tároló gyökere] [git-ref, alap: HEAD] [kimeneti mappa]
 #
 # Mit csinál: a megadott ref tiszta másolatából (git archive) a meglévő debian/ csomagolással épít

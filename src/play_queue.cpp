@@ -26,7 +26,7 @@ std::string num(double v) {
 
 std::string itemJson(const QueueItem& it) {
     return "{\"id\":" + q(it.id) + ",\"title\":" + q(it.title) + ",\"artist\":" + q(it.artist) + ",\"album\":" +
-           q(it.album) + ",\"duration\":" + num(it.duration) + "}";
+           q(it.album) + ",\"duration\":" + num(it.duration) + (it.kind == QueueItem::Kind::Video ? ",\"kind\":\"video\"}" : "}");
 }
 } // namespace
 
@@ -59,7 +59,7 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
             std::lock_guard<std::mutex> lk(m_);
             const int i = indexOfLocked(after);
             const int j = i < 0 ? -1 : nextIndexLocked(static_cast<size_t>(i));
-            if (j < 0) return false;
+            if (j < 0 || items_[static_cast<size_t>(j)].item.kind == QueueItem::Kind::Video) return false;
             id = items_[static_cast<size_t>(j)].item.id;
         }
         return id.rfind("p_", 0) != 0 && resolve_ && resolve_(id, path) && !path.empty();
@@ -82,6 +82,7 @@ int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, Que
         const int next = nextIndexLocked(static_cast<size_t>(i));
         if (next < 0) return 0;
         const size_t j = static_cast<size_t>(next);
+        if (items_[j].item.kind == QueueItem::Kind::Video) return 0;   // videó: a sor szála indítja, a zene vége után
         id = items_[j].item.id;
         token = items_[j].uid;
         if (item) *item = items_[j].item;
@@ -128,12 +129,24 @@ void PlayQueue::trackLoop() {
     while (!quit_) {
         tickCv_.wait_for(lk, std::chrono::milliseconds(250));
         if (quit_) break;
+        while (!tasks_.empty() && !quit_) {
+            auto task = std::move(tasks_.front());
+            tasks_.erase(tasks_.begin());
+            lk.unlock();
+            task();
+            lk.lock();
+        }
+        if (quit_) break;
         const auto now = std::chrono::steady_clock::now();
         const double dt = std::chrono::duration<double>(now - last).count();
         last = now;
         auto cb = played_;
         lk.unlock();
         // a lejátszó és a sor zárja a mérőszál saját zárja nélkül (a zárak sorrendje: lejátszó, utána a sor)
+        if (QueueOutput* v = video_.load()) {
+            v->queueTick();
+            stepFromMusicEnd();
+        }
         const uint64_t token = out().currentToken();
         const media::Info info = out().info();
         if (tracker_.update(token, info.position, info.duration, info.playing, dt) && cb) {
@@ -143,7 +156,7 @@ void PlayQueue::trackLoop() {
                 const int i = indexOfLocked(token);
                 if (i >= 0) id = items_[static_cast<size_t>(i)].item.id;
             }
-            if (!id.empty()) cb(id);
+            if (!id.empty() && QueueItem::kindOf(id) == QueueItem::Kind::Music) cb(id);   // a napló a zenetáré
         }
         lk.lock();
     }
@@ -205,7 +218,10 @@ void PlayQueue::changedLocked() {
 std::vector<PlayQueue::Entry> PlayQueue::makeEntriesLocked(std::vector<QueueItem> items) {
     std::vector<Entry> v;
     v.reserve(items.size());
-    for (auto& it : items) v.push_back(Entry{ std::move(it), nextUid_++ });
+    for (auto& it : items) {
+        it.kind = QueueItem::kindOf(it.id);
+        v.push_back(Entry{ std::move(it), nextUid_++ });
+    }
     return v;
 }
 
@@ -218,9 +234,83 @@ void PlayQueue::refreshPlayer() {
     if (out().hasTrack()) out().dropPrefetched();
 }
 
+void PlayQueue::setVideoOutput(QueueOutput* out) { video_.store(out); }
+
+void PlayQueue::post(std::function<void()> task) {
+    {
+        std::lock_guard<std::mutex> lk(tickM_);
+        tasks_.push_back(std::move(task));
+    }
+    tickCv_.notify_all();
+}
+
+void PlayQueue::setCurrentUid(uint64_t uid) {
+    std::lock_guard<std::mutex> lk(m_);
+    currentUid_ = uid;
+    if (save_) { save_(docLocked(indexOfLocked(uid))); savedUid_ = uid; }
+}
+
+bool PlayQueue::runAfterVideo(std::function<void()> fn) {
+    QueueOutput* v = video_.load();
+    if (!v || !v->running()) return false;
+    const uint64_t gen = ++openGen_;
+    if (v->hasTrack()) v->stop();
+    post([this, v, gen, fn = std::move(fn)] {
+        if (v->waitStopped(kVideoStopMs) && openGen_.load() == gen) fn();
+    });
+    return true;
+}
+
+/** Zene után videó: a lejátszó nem kapott következőt, a szám végigszólt; a videót a sor szála indítja (egyszer). */
+void PlayQueue::stepFromMusicEnd() {
+    if (&out() != &musicOut()) return;
+    const uint64_t token = musicOut().currentToken();
+    if (!musicOut().ended()) { endHandled_ = 0; return; }
+    if (token == 0 || token == endHandled_) return;
+    endHandled_ = token;   // ha most nincs folytatás, egy később hozzáadott videó sem indul el magától
+    int next = -1;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        const int i = indexOfLocked(token);
+        next = i < 0 ? -1 : nextIndexLocked(static_cast<size_t>(i));
+        if (next < 0 || items_[static_cast<size_t>(next)].item.kind != QueueItem::Kind::Video) return;
+    }
+    openIndex(static_cast<size_t>(next), +1, nullptr);
+}
+
+void PlayQueue::videoEnded(uint64_t token) {
+    post([this, token] { afterVideo(token, false, false); });
+}
+void PlayQueue::videoFailed(uint64_t token, bool fatal) {
+    post([this, token, fatal] { afterVideo(token, true, fatal); });
+}
+
+void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
+    int next = -1;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        const int i = indexOfLocked(token);
+        if (i < 0 || currentUid_ != token) return;   // közben más indult
+        if (!failed) {
+            videoFails_ = 0;
+            next = nextIndexLocked(static_cast<size_t>(i));
+        } else if (!fatal && ++videoFails_ < kMaxSkip) {   // hibás fájl: a következő, egy tétel ismétlésénél is
+            next = static_cast<size_t>(i) + 1 < items_.size() ? i + 1 : repeat_ == Repeat::All && items_.size() > 1 ? 0 : -1;
+        }
+    }
+    if (next >= 0) openIndex(static_cast<size_t>(next), +1, nullptr);
+}
+
 bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
+    return openNow(index, dir, error, ++openGen_);
+}
+
+bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen) {
+    std::lock_guard<std::mutex> open(openM_);
+    if (openGen_.load() != gen) return true;   // újabb indítás előzte meg
     std::string lastError = "unknown";
     std::vector<std::pair<QueueItem, std::string>> skipped;   // az átugrott tételek és okuk
+    QueueOutput* const video = video_.load();
     for (int tries = 0; tries < kMaxSkip; ++tries) {
         QueueItem item;
         uint64_t uid;
@@ -231,11 +321,36 @@ bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
             uid = items_[index].uid;
         }
         std::string path, e;
-        if (resolve_ && resolve_(item.id, path) && out().open(path, item, uid, &e)) {
+        bool ok = false;
+        if (item.kind == QueueItem::Kind::Video) {
+            if (!video) e = "no_video";
+            else if (video->canOpen(&e) && resolve_ && resolve_(item.id, path)) {
+                // a zene leáll, mielőtt a videó elindul (a rádió és a UPnP is a gép lejátszóján szól)
+                if (player_.hasTrack()) player_.stop();
+                if (QueueOutput* o = out_.load(); o && o->hasTrack()) o->stop();
+                setCurrentUid(uid);   // előbb: a hiba jelzése azonnal is jöhet
+                videoCurrent_ = true;
+                ok = video->open(path, item, uid, &e);
+            }
+        } else {
+            if (video && video->running()) {
+                // a zene csak a videó visszajelzett leállása után: a sor szálán, hogy a hívó (a híd szála) ne várjon
+                if (video->hasTrack()) video->stop();
+                setCurrentUid(uid);
+                post([this, video, uid, dir, gen] {
+                    if (!video->waitStopped(kVideoStopMs)) return;   // nem állt le: a zene nem indul rá
+                    int i;
+                    { std::lock_guard<std::mutex> lk(m_); i = indexOfLocked(uid); }
+                    if (i >= 0) openNow(static_cast<size_t>(i), dir, nullptr, gen);
+                });
+                return true;
+            }
+            ok = resolve_ && resolve_(item.id, path) && musicOut().open(path, item, uid, &e);
+            if (ok) { videoCurrent_ = false; videoFails_ = 0; }
+        }
+        if (ok) {
             for (const auto& s : skipped) out().skipped(s.first, s.second);
-            std::lock_guard<std::mutex> lk(m_);
-            currentUid_ = uid;
-            if (save_) { save_(docLocked(indexOfLocked(uid))); savedUid_ = uid; }
+            setCurrentUid(uid);
             return true;
         }
         if (!e.empty()) lastError = e;
@@ -244,10 +359,14 @@ bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
         index = dir < 0 ? index - 1 : index + 1;
     }
     if (error) *error = lastError;
-    if (!skipped.empty()) out().nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
+    if (!skipped.empty()) {
+        out().nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
+        // a videó oka a videó állapotába is (a távirányító ebből tudja, hogy pl. nincs nyitott ablak)
+        if (video && &out() != video && skipped.front().first.kind == QueueItem::Kind::Video)
+            video->nothingOpened(skipped.front().first, skipped.front().second, skipped.size());
+    }
     return false;
 }
-
 bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* error) {
     if (items.empty()) {
         if (error) *error = "empty";
@@ -334,14 +453,21 @@ bool PlayQueue::previous() {
     return openIndex(static_cast<size_t>(i) - 1, -1, nullptr);
 }
 
+bool PlayQueue::videoWaiting() const {
+    if (!video_.load() || out().hasTrack()) return false;
+    const int i = currentIndex();
+    std::lock_guard<std::mutex> lk(m_);
+    return i >= 0 && static_cast<size_t>(i) < items_.size() && items_[static_cast<size_t>(i)].item.kind == QueueItem::Kind::Video;
+}
+
 void PlayQueue::command(const std::string& action, double value) {
     if (action == "next") next();
     else if (action == "previous") previous();
-    else if ((action == "play" || action == "toggle") && redirected() && !out().hasTrack()) {
-        // Streamer-cél, betöltött szám nélkül (pl. kiválasztás vagy Stop után): a sor hallott tétele indul. A helyi
-        // lejátszó viselkedése nem változik (ott a "play" betöltött szám nélkül nem csinál semmit).
+    else if ((action == "play" || action == "toggle") && !out().hasTrack()) {
+        // Streamer-cél vagy videó, betöltött tétel nélkül (pl. kiválasztás, Stop vagy bezárt ablak után): a sor hallott
+        // tétele indul. A helyi zene viselkedése nem változik (ott a "play" betöltött szám nélkül nem csinál semmit).
         const int i = currentIndex();
-        if (i >= 0) openIndex(static_cast<size_t>(i), +1, nullptr);
+        if (i >= 0 && (redirected() || videoWaiting())) openIndex(static_cast<size_t>(i), +1, nullptr);
     } else {
         out().command(action, value);
     }

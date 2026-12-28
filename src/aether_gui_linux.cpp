@@ -21,6 +21,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
@@ -38,6 +39,10 @@
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
+#include "video_types.hpp"
+#ifdef AQ_HAVE_VIDEO_WINDOW
+#include "video_window_linux.hpp"
+#endif
 
 extern char** environ;
 
@@ -243,6 +248,9 @@ webview::webview* g_wv = nullptr;
 bool g_closeAllowed = false;
 bool g_closePending = false;
 bool g_closeAcked = false;
+#ifdef AQ_HAVE_VIDEO_WINDOW
+std::unique_ptr<aq_video::VideoWindow> g_video;   // az ablak előtt szűnik meg (onWindowDelete)
+#endif
 
 gboolean closeWindowIdle(gpointer window) {
     g_closeAllowed = true;
@@ -265,6 +273,9 @@ gboolean onWindowDelete(GtkWidget* window, GdkEvent*, gpointer view) {
         }
         return TRUE;   // a felület válaszáig az ablak nyitva marad
     }
+#ifdef AQ_HAVE_VIDEO_WINDOW
+    g_video.reset();   // a film és a képréteg az ablak előtt
+#endif
 #if WEBKIT_CHECK_VERSION(2, 34, 0)
     if (view) webkit_web_view_terminate_web_process(WEBKIT_WEB_VIEW(view));
 #else
@@ -338,18 +349,27 @@ bool g_piFullscreen = false;   // a teljes képernyőt a Pi-terv kapcsolta be (k
 
 int64_t nowMs() { return g_get_monotonic_time() / 1000; }
 
+bool g_awakeAsked = false;   // a lap legutóbbi aetherKeepDisplayAwake kérése
+
 void applyFullscreen(GtkWindow* win, const aq_window_fullscreen::Step& s) {
     if (win && s.command == 1) gtk_window_fullscreen(win);
     else if (win && s.command == 0) gtk_window_unfullscreen(win);
     if (s.notifyExit && g_wv) g_wv->eval(aq_window_fullscreen::kExitEventJs);
     g_displayAwake.wanted = g_fullscreen.displayAwake();
+#ifdef AQ_HAVE_VIDEO_WINDOW
+    if (g_video && g_video->onOtherScreen()) g_displayAwake.wanted = g_awakeAsked;   // film a másik kijelzőn
+#endif
     syncDisplayAwake();
 }
 
 gboolean onWindowState(GtkWidget* win, GdkEventWindowState* ev, gpointer) {
-    if (ev->changed_mask & GDK_WINDOW_STATE_FULLSCREEN)
-        applyFullscreen(GTK_WINDOW(win), g_fullscreen.windowChanged(
-            (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0, nowMs()));
+    if (ev->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) {
+        const bool full = (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+        applyFullscreen(GTK_WINDOW(win), g_fullscreen.windowChanged(full, nowMs()));
+#ifdef AQ_HAVE_VIDEO_WINDOW
+        if (g_video) g_video->windowFullscreen(full);
+#endif
+    }
     return FALSE;
 }
 
@@ -392,7 +412,7 @@ std::string jsonQuoteLinux(const std::string& s) {
     return out;
 }
 
-std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder) {
+std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video = false) {
     std::string res;
     aq_i18n::init();   // a felületen közben váltott nyelv is érvényesüljön
     GtkFileChooserNative* dlg = gtk_file_chooser_native_new(
@@ -401,6 +421,13 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder) {
         pickFolder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN,
         aq_i18n::tr(aq_i18n::Msg::linux_pickSelect), aq_i18n::tr(aq_i18n::Msg::btn_cancel));
     if (!dlg) return res;
+    if (video) {
+        GtkFileFilter* f = gtk_file_filter_new();
+        gtk_file_filter_set_name(f, "Video");
+        gtk_file_filter_add_mime_type(f, "video/*");
+        for (const char* e : ee_analyzer::player::kVideoExtensions) gtk_file_filter_add_pattern(f, (std::string("*.") + e).c_str());
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), f);   // a párbeszédé lesz
+    }
     if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
         if (fn) {
@@ -556,6 +583,18 @@ int main(int argc, char** argv) {
         w.bind("aetherPickAudioFile", [gtkWin](const std::string&) -> std::string {
             return jsonQuoteLinux(pickPathDialogLinux(gtkWin, false));
         });
+#ifdef AQ_HAVE_VIDEO_WINDOW
+        // Videó az ablakban (video_window_linux.hpp): a lap parancsai, és az események vissza a lapnak
+        if (auto view = w.browser_controller(); gtkWin && view.ok()) {
+            g_video = std::make_unique<aq_video::VideoWindow>(GTK_WIDGET(gtkWin), GTK_WIDGET(view.value()), [](const std::string& ev) {
+                if (g_wv) g_wv->eval("window.aqVideoEvent && window.aqVideoEvent(" + ev + ")");
+            });
+            w.bind("aqVideoNative", [](const std::string& req) -> std::string { return g_video ? g_video->call(req) : "null"; });
+            w.bind("aetherPickVideoFile", [gtkWin](const std::string&) -> std::string {
+                return jsonQuoteLinux(pickPathDialogLinux(gtkWin, false, true));
+            });
+        }
+#endif
         w.bind("aetherSetTheme", [](const std::string& req) -> std::string {
             applyTitlebar(req.find("\"light\"") != std::string::npos);
             return "null";
@@ -604,7 +643,8 @@ int main(int argc, char** argv) {
             return "null";
         });
         w.bind("aetherKeepDisplayAwake", [gtkWin](const std::string& req) -> std::string {
-            g_fullscreen.requestDisplayAwake(aq_window_fullscreen::parseRequest(req) == 1);
+            g_awakeAsked = aq_window_fullscreen::parseRequest(req) == 1;
+            g_fullscreen.requestDisplayAwake(g_awakeAsked);
             applyFullscreen(gtkWin, {});
             return "null";
         });
@@ -646,6 +686,9 @@ int main(int argc, char** argv) {
         g_wv = &w;
         w.navigate(url);
         w.run();
+#ifdef AQ_HAVE_VIDEO_WINDOW
+        g_video.reset();
+#endif
         g_wv = nullptr;
         return 0;
     } catch (const std::exception& e) {

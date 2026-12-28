@@ -186,12 +186,19 @@ inline std::string browserFromBundleId(const std::string& bundleId) {
     return {};
 }
 
+/**
+ * A saját videólejátszónk hangfolyamának neve (application.name; a felület adja meg). Nem kap korlátot: a kép a lánc
+ * jelzett késéséhez igazodik, a hangminőségből nem veszünk el.
+ */
+inline constexpr const char* kOwnVideoName = "Aqulify Video";
+
 /** Egy felismert hangforrás (a platform tölti ki). */
 struct Source {
     std::string binary;   // pl. application.process.binary (lehet üres)
     std::string name;     // pl. application.name (a felületen ez látszik)
     bool active = false;  // most szól (Linux: RUNNING és a saját nyelőre kötve)
     bool sounding = false;   // ebben a pillanatban is hallható; csak a Policy::browserShort szabály nézi (SourceTracker)
+    bool ownVideo() const { return name == kOwnVideoName; }
 };
 
 /** Az azonosító, amire a felhasználó felülbírálása vonatkozik: a program fájlneve, ha ismert, különben a neve. */
@@ -282,17 +289,19 @@ public:
         // váltása azonnal hat; ha videó szól, alább rögtön visszakapcsol)
         if (prev == Mode::Short) { cap_ = false; releaseSince_ = -1; }
         if (policy.browserShort) return updateQuietRelease(nowMs, sources, overrides, policy);
-        bool any = false, video = false, unknown = false;
+        bool any = false, video = false, unknown = false, own = false;
         for (const Source& s : sources) {
             if (!s.active) continue;
             any = true;
+            if (s.ownVideo()) { own = true; continue; }
             const Kind k = classify(s, overrides);
             if (k == Kind::Video) video = true;
             else if (k == Kind::Unknown) unknown = true;
         }
         if (!any) { releaseSince_ = -1; return Decision{ cap_, Reason::Idle }; }
         if (video) return set(true, Reason::Video);
-        const Reason why = unknown ? Reason::Unknown : Reason::Music;
+        const Reason why = unknown || own ? Reason::Unknown : Reason::Music;
+        if (own) return set(false, why);   // egy korábbi videós forrás miatti korlát se maradjon rajta
         if (!cap_) return set(false, why);
         // A videó megszűnt, de a korlát még él: kReleaseMs nem videós lejátszás után old fel
         if (releaseSince_ < 0) releaseSince_ = nowMs;
@@ -306,8 +315,14 @@ private:
     Decision updateQuietRelease(int64_t nowMs, const std::vector<Source>& sources,
                                 const std::map<std::string, int>& overrides, const Policy& policy) {
         if (overrides != lastOverrides_) { lastOverrides_ = overrides; cap_ = false; }   // a felhasználó átírta: azonnal hat
-        bool any = false, sounding = false, video = false, browser = false, unknown = false, other = false, browserNow = false;
+        bool any = false, sounding = false, video = false, browser = false, unknown = false, other = false, browserNow = false, own = false;
         for (const Source& s : sources) {
+            if (s.ownVideo()) {   // a kép a lánc késéséhez igazodik
+                sounding = sounding || s.sounding;
+                any = any || s.active;
+                own = own || s.active;
+                continue;
+            }
             const bool br = browserSource(s, overrides, policy);
             const Kind k = classify(s, overrides);
             const bool cause = k == Kind::Video || (br && !policy.browserSyncsItself);
@@ -335,6 +350,7 @@ private:
         if (sounding) quietSince_ = -1;
         else if (quietSince_ < 0) quietSince_ = nowMs;
         if (browser || video) return set(true, browser ? Reason::Browser : Reason::Video);
+        if (own) return set(false, Reason::Unknown);   // mint Linuxon: a korábbi forrás korlátja ne maradjon a filmen
         const Reason why = !any || (!other && !unknown) ? Reason::Idle : unknown ? Reason::Unknown : Reason::Music;
         if (!cap_) return set(false, why);
         const bool quiet = quietSince_ >= 0 && nowMs - quietSince_ >= kQuietMs;

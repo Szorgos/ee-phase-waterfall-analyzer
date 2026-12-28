@@ -1,0 +1,165 @@
+#pragma once
+/**
+ * @file video_film.hpp
+ * @brief Egy film vezérlése a libmpv-vel, ablakrendszer nélkül: megnyitás, tekerés, sávok, felirat, hibák, a hang láncának
+ *        késése. A lap parancsait (video_open, video_cmd) hajtja végre, és ugyanazokat az eseményeket adja, mint a linuxos
+ *        ablak (video_window_linux.cpp); az ablak (rajzolás, kijelzők, párbeszédek) a Host visszahívásain át kapcsolódik.
+ *        Most a windowsos ablak használja (windows/gui/video_window_win.cpp).
+ *
+ * A hang láncának késése (setChainDelay): ahol a rendszer nem tudja, mennyit késik a hang a lejátszó után (Windows, az
+ * Equalizer APO alatti lánc), a kép ennyivel később jön (audio-delay). A felhasználó saját hangeltolása ehhez adódik.
+ *
+ * Minden hívás az ablak szálán jön; a Host::wake bármely szálról hívódhat, és a drain()-t kell az ablak szálán futtatnia.
+ */
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "mini_json.hpp"
+#include "mpv_api.hpp"
+
+namespace aq_video {
+
+/** Az UTF-8 útvonal a rendszer saját formájában. */
+inline std::filesystem::path u8Path(const std::string& p) { return std::filesystem::path(std::u8string(p.begin(), p.end())); }
+inline std::string u8Text(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+class Film {
+public:
+    struct Host {
+        std::function<void(const std::string& json)> emit;          // esemény a lapnak
+        std::function<void()> wake;                                 // a libmpv üzenete vár: drain() az ablak szálán
+        std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
+        std::function<void(const std::string& id)> setScreen;       // "": az ablakban, különben a kijelző azonosítója
+        std::function<bool()> onOtherScreen;                        // másik kijelzőn megy-e a kép (ott a lap nem rajzol feliratot)
+        std::function<void()> changed;                              // film nyílt vagy állt le: a kép helye változhat
+        std::function<void()> finished;                             // nincs több film (a másik kijelző hamarosan bezárható)
+        std::function<void(uint64_t token, const std::string& path)> thumbs;   // a most játszott film (0: nincs)
+        std::function<std::string(const std::string& device)> audioDevice;     // a motor eszközneve -> libmpv-eszköznév
+        std::function<std::pair<std::filesystem::path, bool>()> shotDir;       // pillanatképek mappája; second: a Képek-e
+        std::function<void(const std::filesystem::path& file)> shotSaved;
+    };
+    using Options = std::vector<std::pair<std::string, std::string>>;
+
+    /** options: a rendszer saját libmpv-beállításai (ao, tanúsítványok…); crashMark: a jel fájlja, amíg film megy. */
+    Film(Host host, Options options, std::filesystem::path crashMark);
+    ~Film();
+    Film(const Film&) = delete;
+    Film& operator=(const Film&) = delete;
+
+    /** A betöltött könyvtár; az ensure() előtt kell. */
+    void setApi(const aq_mpv::Api& api) { api_ = api; haveApi_ = true; }
+    bool haveApi() const { return haveApi_; }
+    const aq_mpv::Api& api() const { return api_; }
+    /** A libmpv-példány létrehozása (ha még nincs); false: nem jött létre. */
+    bool ensure();
+    aq_mpv::Handle* mpv() const { return mpv_; }
+    /** A legutóbbi futás film közben állt le: gyorsítás nélkül indul (az ensure() előtt érvényes). */
+    bool safeMode() const { return safe_; }
+
+    void open(const ee_analyzer::json::Value& request);
+    void command(const ee_analyzer::json::Value& request);
+    /** A lap megszűnt vagy bezárul: leállás visszajelzés nélkül. */
+    void abandon();
+    /** A rajzoló eszköz megszűnt: a film hibával leáll, a következő megnyitás újat kér. */
+    void outputLost();
+    /** A libmpv várakozó eseményei. */
+    void drain();
+    /** Időzített teendők; kb. 50 ms-onként, amíg a busy() igaz. */
+    void tick();
+    bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
+    /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
+    void shutdown();
+
+    uint64_t token() const { return token_; }
+    bool loaded() const { return loaded_; }
+    bool stopping() const { return stopping_ != 0; }
+    const std::string& path() const { return path_; }
+    double timePos() const { return dbl(prop("time-pos")); }
+
+    /** A felirat helye: ennyi képpontot takarnak alul a vezérlők, a kép magassága ugyanebben az egységben. */
+    void setLift(double px, double height) { lift_ = px; height_ = height; applySubPos(); }
+    /** A kép átkerült az ablak és a másik kijelző között. */
+    void screenChanged() { if (mpv_) { chooseSubRenderer(); applySubPos(); } }
+
+    /** A hang láncának késése másodpercben. Film közben nagyobb változásnál a mostani helyre újra összehangol. */
+    void setChainDelay(double seconds);
+    double chainDelay() const { return chain_; }
+    static constexpr double kResyncSeconds = 0.06;   // ekkora változástól ugrik; alatta a libmpv magától simul bele
+
+    std::string prop(const char* name) const;
+    void set(const char* name, const std::string& value) { if (mpv_) api_.set_property_string(mpv_, name, value.c_str()); }
+    void cmd(std::initializer_list<std::string> args);
+    void event(uint64_t token, const std::string& body);
+    /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
+    std::string decodersJson();
+
+    static double dbl(const std::string& s);
+    static std::string num(double v);
+    static std::string quote(const std::string& s);
+    static bool isUrl(const std::string& p) { return p.find("://") != std::string::npos; }
+
+private:
+    using clock = std::chrono::steady_clock;
+    static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
+    static constexpr uint64_t kShotReply = 7, kAskReply = 100;
+    static constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna alapállása: nincs a lekeverésben
+
+    void onProperty(const aq_mpv::EventProperty& p);
+    void onOpened();
+    void onRestart();
+    void onEnd(const aq_mpv::EventEndFile& e);
+    void finishLoad();
+    void noPicture(const std::string& missing);
+    void sendLoaded();
+    void position();
+    void answer(const aq_mpv::Event& e);
+    std::string waiting(double pos, const std::string& audioPts);
+    bool lostSource();
+    bool decodable(const std::string& codec);
+    bool slowH264();
+    void chooseSubRenderer();
+    void applySubPos();
+    void applyMix();
+    void applyDelay() { set("audio-delay", num(userDelay_ - chain_)); }
+    void setKey(const std::string& key, const ee_analyzer::json::Value& v);
+    void stop(uint64_t token);
+    void idle();
+    void snapshot();
+    void shotDone(bool ok);
+
+    Host h_;
+    Options options_;
+    std::filesystem::path mark_;
+    aq_mpv::Api api_;
+    aq_mpv::Handle* mpv_ = nullptr;
+    bool haveApi_ = false, safe_ = false;
+
+    uint64_t token_ = 0, stopping_ = 0;
+    std::string path_, title_, decoders_, hwdec_;
+    bool startPaused_ = false, slowSeek_ = false;
+    bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
+    clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
+    double lastPos_ = 0, seekTo_ = -1;
+    double centerDb_ = 0, lfeDb_ = kLfeOff;
+    double stillPos_ = -1;
+    bool stillAudio_ = false;
+    double subPos_ = 100, lift_ = 0, height_ = 0;
+    double chain_ = 0, userDelay_ = 0;
+    std::filesystem::path shotFile_;
+    bool shotInPictures_ = false;
+    std::array<std::string, 5> answers_;
+    int asked_ = 0;
+    bool askAgain_ = false;
+    uint64_t askedFor_ = 0;
+};
+
+} // namespace aq_video

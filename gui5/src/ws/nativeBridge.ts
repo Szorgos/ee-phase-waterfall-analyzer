@@ -2,6 +2,8 @@
  * Egységes natív JS híd Windows (WebView2), Linux (WebKitGTK) és macOS (WKWebView) alá (F-021).
  */
 
+import type { VideoScreen } from "@/ws/protocol";
+
 export function isOwnWindow(): boolean {
   if (typeof window === "undefined") return false;
   return Boolean(
@@ -185,6 +187,48 @@ export async function pickNativeAudioFile(): Promise<string | null> {
   try {
     const res = await window.aetherPickAudioFile();
     return typeof res === "string" && res.trim() ? res.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Mit tud az ablak videóból (`aqVideoNative({op:"init"})`); null: böngésző vagy videó nélkül fordított ablak. */
+export interface NativeVideoInfo {
+  ready: boolean;
+  mpv: string;
+  decoders: string[];
+  screens: VideoScreen[];
+}
+
+/** Kérés a natív videórésznek (src/video_window_linux.cpp). Ahol nincs ilyen, null, hatás nélkül. */
+export async function nativeVideoCall(req: { op: string; [key: string]: unknown }): Promise<NativeVideoInfo | null> {
+  if (typeof window === "undefined" || typeof window.aqVideoNative !== "function") return null;
+  try {
+    return ((await window.aqVideoNative(req)) as NativeVideoInfo | null) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A natív videórész eseményei (`window.aqVideoEvent`). */
+export function onNativeVideoEvent(handler: (ev: Record<string, unknown>) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const own = (ev: Record<string, unknown>) => handler(ev);
+  window.aqVideoEvent = own;
+  return () => {
+    if (window.aqVideoEvent === own) delete window.aqVideoEvent;
+  };
+}
+
+export function hasNativeVideoPicker(): boolean {
+  return typeof window !== "undefined" && typeof window.aetherPickVideoFile === "function";
+}
+
+export async function pickNativeVideoFile(): Promise<string | null> {
+  if (typeof window === "undefined" || typeof window.aetherPickVideoFile !== "function") return null;
+  try {
+    const res = await window.aetherPickVideoFile();
+    return typeof res === "string" && res.trim() ? res : null;
   } catch {
     return null;
   }

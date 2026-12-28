@@ -205,7 +205,7 @@ if(NOT WIN32)
     target_link_libraries(aq_faad PUBLIC m)
 endif()
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/play_queue.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/lyrics.cpp src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_faad soxr Threads::Threads)
@@ -281,6 +281,20 @@ if(WIN32)
     target_link_libraries(test_player PRIVATE ws2_32 iphlpapi)
 endif()
 target_compile_definitions(test_player PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+
+# 9v2. Tesztalkalmazás: videó a sorban (motoroldal): elosztó, leállás megvárása, gazda, üzenetek, folytatás, régi mentés
+add_executable(test_video_queue src/test_video_queue.cpp)
+target_link_libraries(test_video_queue PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_video_queue PRIVATE ws2_32 iphlpapi)
+endif()
+
+# 9v3. Tesztalkalmazás: a film vezérlése utánzott libmpv-vel
+add_executable(test_video_film src/test_video_film.cpp src/video_film.cpp)
+target_link_libraries(test_video_film PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_video_film PRIVATE dl)
+endif()
 
 # 9b1. Tesztalkalmazás: dalszöveg (LRC, kódolások, címkék a valódi dekóderekkel, források sorrendje, betöltő, híd)
 add_executable(test_lyrics src/test_lyrics.cpp)
@@ -465,6 +479,14 @@ target_include_directories(test_silence_watchdog PRIVATE ${CMAKE_CURRENT_SOURCE_
 add_executable(test_pw_latency src/test_pw_latency.cpp)
 target_include_directories(test_pw_latency PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# A hang késésének átadása a böngészőbővítménynek (Windows, macOS): a böngésző indítja, a motor által kiírt számot adja
+# tovább. Linuxon csak a teszteknek fordul, ott a rendszer jelzi a késést.
+add_executable(aqulify-av-delay src/av_delay_host.cpp)
+target_include_directories(aqulify-av-delay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(aqulify-av-delay PRIVATE Threads::Threads)
+add_executable(test_av_delay src/test_av_delay.cpp)
+target_link_libraries(test_av_delay PRIVATE ee_dsp_core Threads::Threads)
+
 # 9b. Tesztalkalmazás: DSD (.dsf/.dff) fejléc, FIR szűrő, PCM dekódolás, tekerés, ID3v2, DST elutasítás, DoP 1.1
 add_executable(test_dsd src/test_dsd.cpp)
 target_link_libraries(test_dsd PRIVATE aq_player Threads::Threads)
@@ -546,7 +568,14 @@ if(WIN32)
 
     # Grafikus felület saját ablakban (WebView2; a webview/webview 0.12.0 beépített betöltőjével, WebView2Loader.dll nélkül)
     if(BUILD_WINDOWS_ENGINE)
-        add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp ${EE_RES_DIR}/gui.rc)
+        # Videó az ablakban (libmpv, futás közben, ellenőrzötten betöltve): a Direct3D és a DirectComposition a rendszer része
+        set(AQ_VIDEO_WIN_SRC windows/gui/video_surface_win.cpp windows/gui/video_platform_win.cpp windows/gui/video_package_win.cpp)
+        set_source_files_properties(windows/gui/video_window_win.cpp windows/tools/video_layer_check.cpp
+            windows/tools/video_film_check.cpp windows/tools/video_size_check.cpp ${AQ_VIDEO_WIN_SRC} PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;WINVER=0x0A00")   # Windows 10: GetDpiForWindow, DirectComposition-ablak
+        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
+        add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
+            src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
+        target_link_libraries(AqulifyGui PRIVATE ${AQ_VIDEO_WIN_LIB})
         target_include_directories(AqulifyGui PRIVATE ${EE_RES_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${EE_INCLUDE_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/webview2)
         target_compile_definitions(AqulifyGui PRIVATE UNICODE _UNICODE AQULIFY_VERSION="${PROJECT_VERSION}")
@@ -558,6 +587,38 @@ if(WIN32)
             target_link_options(AqulifyGui PRIVATE /MANIFEST:NO)
             set_property(TARGET AqulifyGui PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
         endif()
+
+        # A videó windowsos részeinek tesztje; a betöltőhöz két saját próba-DLL (2-es és 3-as főverzió) a tesztbe ágyazva
+        foreach(major 2 3)
+            add_library(video_fake_mpv${major} SHARED src/test_video_fake_dll.cpp)
+            target_include_directories(video_fake_mpv${major} PRIVATE ${EE_INCLUDE_DIR})
+            target_compile_definitions(video_fake_mpv${major} PRIVATE AQ_FAKE_MAJOR=${major})
+            set_target_properties(video_fake_mpv${major} PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        endforeach()
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/test_video_win_dll.rc
+            "1 10 \"${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv2.dll\"\n2 10 \"${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv3.dll\"\n")
+        set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/test_video_win_dll.rc PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv2.dll;${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv3.dll")
+        add_executable(test_video_win src/test_video_win.cpp src/video_film.cpp ${AQ_VIDEO_WIN_SRC}
+            ${CMAKE_CURRENT_BINARY_DIR}/test_video_win_dll.rc)
+        add_dependencies(test_video_win video_fake_mpv2 video_fake_mpv3)
+        target_include_directories(test_video_win PRIVATE ${EE_INCLUDE_DIR})
+        target_compile_definitions(test_video_win PRIVATE UNICODE _UNICODE)
+        target_link_libraries(test_video_win PRIVATE ${AQ_VIDEO_WIN_LIB})
+        # Kézi próbák bejelentkezett asztalon (a tesztkörben nem futnak): a rétegek utánzott filmmel, és valódi film, hang nélkül
+        add_executable(video_layer_check WIN32 EXCLUDE_FROM_ALL windows/tools/video_layer_check.cpp windows/gui/video_surface_win.cpp ${EE_RES_DIR}/gui.rc)
+        add_executable(video_film_check WIN32 EXCLUDE_FROM_ALL windows/tools/video_film_check.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
+            src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
+        add_executable(video_size_check EXCLUDE_FROM_ALL windows/tools/video_size_check.cpp src/video_film.cpp)   # ablak nélkül
+        foreach(tool video_layer_check video_film_check video_size_check)
+            target_include_directories(${tool} PRIVATE ${EE_RES_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${EE_INCLUDE_DIR}
+                ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/webview2)
+            target_compile_definitions(${tool} PRIVATE UNICODE _UNICODE)
+            target_link_libraries(${tool} PRIVATE advapi32 version dwmapi ${AQ_VIDEO_WIN_LIB})
+            if(MINGW)
+                target_link_options(${tool} PRIVATE -municode -static)
+            endif()
+        endforeach()
     endif()
 
     option(BUILD_WINDOWS_SETUP "Aqulify-Setup.exe telepítő (a motort és a plugint is beágyazza)" ON)
@@ -758,6 +819,7 @@ endif()
 
 # Linux: PipeWire motor (virtuális "Aqulify" kimeneti eszköz) és saját ablakos felület
 option(BUILD_PIPEWIRE_PLUGIN "Aqulify PipeWire motor Linuxra" ON)
+option(AQULIFY_REQUIRE_VIDEO "Hiba, ha a linuxos ablak videó nélkül épülne (a csomagokhoz)" OFF)
 option(BUILD_LINUX_GUI "Saját ablakos felület (WebKitGTK), ha a fejlesztői csomag elérhető" ON)
 
 if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
@@ -882,8 +944,23 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
                                        ${CMAKE_CURRENT_SOURCE_DIR}/include)
             target_link_libraries(aqulify-gui PRIVATE PkgConfig::GTK3 PkgConfig::WEBKITGTK dl)
             target_compile_definitions(aqulify-gui PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}")
+            # Videó az ablakban (libmpv, futás közben betöltve): a kép rajzolásához a GTK saját függőségei kellenek
+            pkg_check_modules(AQ_VIDEO_WINDOW IMPORTED_TARGET epoxy wayland-client wayland-egl)
+            if(AQ_VIDEO_WINDOW_FOUND)
+                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp src/video_thumbs.cpp src/video_platform_linux.cpp)
+                target_link_libraries(aqulify-gui PRIVATE PkgConfig::AQ_VIDEO_WINDOW Threads::Threads)
+                target_compile_definitions(aqulify-gui PRIVATE AQ_HAVE_VIDEO_WINDOW)
+            else()
+                if(AQULIFY_REQUIRE_VIDEO)   # a kiadott csomagokból nem maradhat ki észrevétlenül
+                    message(FATAL_ERROR "Videó az ablakban: az epoxy, a wayland-client vagy a wayland-egl fejlesztői csomag hiányzik")
+                endif()
+                message(STATUS "Videó az ablakban: kimarad (epoxy, wayland-client vagy wayland-egl fejlesztői csomag hiányzik)")
+            endif()
             message(STATUS "Saját ablakos felület (WebKitGTK) építése engedélyezve")
         else()
+            if(AQULIFY_REQUIRE_VIDEO)
+                message(FATAL_ERROR "Videó az ablakban: a GTK 3 vagy a WebKitGTK fejlesztői csomagja hiányzik, saját ablak nem épülne")
+            endif()
             message(STATUS "WebKitGTK nem található: a felület böngészőben nyílik (aqulify-gui.sh)")
         endif()
     endif()

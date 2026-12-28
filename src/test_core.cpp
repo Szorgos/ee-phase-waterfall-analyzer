@@ -5267,6 +5267,36 @@ static void testLiveSourceBrowser() {
     cap.tick(t, false, {});
     CHECK(!cap.active() && has("\"reason\":\"no_detection\",\"detection\":false"), "felismerés nélkül nincs korlát (%s)", cap.status().c_str());
 
+    // A saját film (Windowson és macOS-en is): a kép a hang késéséhez igazodik, ezért nincs korlát, és a listában sincs ott
+    cap.setPolicy(t, 0, {});
+    run(500, { src("chrome", true) });
+    CHECK(cap.active(), "böngésző: rövid");
+    run(2500, { src("chrome", false), src(kOwnVideoName, true) });
+    CHECK(!cap.active() && !has("aqulify video"), "a böngésző után a saját film: a beállított minőség (%s)", cap.status().c_str());
+    run(500, { src("chrome", true), src(kOwnVideoName, true) });
+    CHECK(cap.active(), "film mellett a szóló böngésző megint rövid");
+    {
+        // A felületre a futó lánc késése megy, és a változását a motor magától elküldi
+        std::atomic<double> ms{ 123.5 };
+        BridgeCallbacks cb;
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.sampleRate = [] { return 48000.0; };
+        cb.getParams = [] { return transparentParams(); };
+        cb.setParams = [](const ParamData&) {};
+        cb.audioOptionsJson = [] { return "{\"opts\":" + audioopt::toJson(audioopt::AudioOptions{}) + ",\"caps\":{}}"; };
+        cb.liveChainDelayMs = [&]() -> std::optional<double> { const double v = ms.load(); return v < 0 ? std::nullopt : std::optional<double>(v); };
+        WebSocketBridge bridge(28996);
+        CHECK(bridge.start(cb), "a híd elindul");
+        net::socket_t s = wsConnectLive(28996, "/");
+        CHECK(!wsWaitFor(s, "\"live\":{\"ms\":123.5", 2000).empty(), "live.ms: a futó lánc késése");
+        ms = 7.5;
+        CHECK(!wsWaitFor(s, "\"live\":{\"ms\":7.5", 2000).empty(), "a megváltozott késés magától kimegy");
+        ms = -1.0;
+        CHECK(!wsWaitFor(s, "\"live\":{\"ms\":0.0", 2000).empty(), "hang nélkül a beállítás becslése");
+        net::closeSocket(s);
+        bridge.stop();
+    }
+
     // Windows, Equalizer APO: a pluginnak küldött, léptetett beállítás a korlát alatt van, a mentett nem változik
     ParamData p = transparentParams();
     p.set(kFlagEq, true); p.set(kFlagMono, true); p.set(kFlagLoudness, true); p.set(kFlagLimiter, true);
@@ -7974,6 +8004,9 @@ static void testBridgeLocalKeyK43() {
     const std::string key = bk::ensure(file, err);
     CHECK(bk::initScript(key).find("'" + key + "'") != std::string::npos && bk::initScript("x';alert(1)//").empty(),
           "az ablak szkriptje csak ép kulcsból készül");
+    CHECK(bk::initScript(key).find("location.protocol==='file:'") != std::string::npos &&
+              bk::initScript(key, "https://aqulify.local").find("location.origin==='https://aqulify.local'&&window===window.top") != std::string::npos,
+          "a kulcsot csak a saját lap fő kerete kapja meg");
     const fsx::path page = bk::launchPage("file:///C:/a \"b\"</script>/index.html?mode=pi", dir, err);
     const std::string html = page.empty() ? std::string() : content(page);
     CHECK(html.find("/index.html?mode=pi#aqkey=" + key + "\")") != std::string::npos, "az indítólap a felület címére lép, a kulccsal");

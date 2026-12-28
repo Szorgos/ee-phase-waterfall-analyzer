@@ -116,6 +116,9 @@ public:
     // utoljára nem néma hang az Aqulify eszközre. A valós idejű szálak csak atomikus értéket írnak.
     std::atomic<int> playbackState{PW_STREAM_STATE_UNCONNECTED};
     std::atomic<int64_t> lastInputSignalNs{0};   // CLOCK_MONOTONIC; 0: még nem jött hang
+    std::atomic<float> inputPeak_{0.0f};         // a lánc bemenetének legnagyobb mintája a legutóbbi takeInputPeak() óta
+    /** A lánc bemenetének csúcsa az előző hívás óta (1,0 = teljes kivezérlés). Csak a videó figyeli, egyetlen helyről. */
+    float takeInputPeak() { return inputPeak_.exchange(0.0f, std::memory_order_relaxed); }
     /** A fő kimenet céleszközének node.name-je; üres: a PipeWire alapértelmezett kimenete. */
     std::string outputTarget() const { std::lock_guard<std::mutex> lk(diagMu_); return outputTarget_; }
     /** A kimeneti stream állapota szövegesen (a jelentéshez). */
@@ -469,6 +472,17 @@ public:
         if (loop && targetEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), targetEvent_);
     }
 
+    /**
+     * A láncban lévő hang elhalkítása (10 ms) és ürítése, ha más program nem szól rajta (bármely szálról): a saját videó
+     * szünetekor hosszú láncnál különben még másodpercekig szólna a hang az álló kép mellett. A rendszerhang-
+     * felmintavételező híd pufferét nem üríti.
+     */
+    void requestQuietFlush() {
+        if (loop && flushEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), flushEvent_);
+    }
+    /** Hányszor ürült a lánc a requestQuietFlush kérésére (diagnosztika, tesztek). */
+    uint32_t quietFlushes() const { return quietFlushes_.load(std::memory_order_relaxed); }
+
     /** A legutóbbi feldolgozott blokk hossza (a gráf tényleges quantuma) mintában. */
     uint32_t actualQuantum() const { return lastQuantum_.load(std::memory_order_relaxed); }
     /** A feldolgozás átlagos terhelése a quantum idejéhez képest (0–1, csúszó átlag). */
@@ -593,6 +607,7 @@ public:
         optsEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onOptsEvent, this);
         liveUpsEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onLiveUpsEvent, this);
         targetEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onTargetEvent, this);
+        flushEvent_ = pw_loop_add_event(pw_main_loop_get_loop(loop), onFlushEvent, this);
         appliedLatency_ = latencyReq_.load();
 
         // Formátum: 32 bites lebegőpontos, sztereó, nem-interleaved; a mintavételt a gráf adja (rate = 0)
@@ -688,6 +703,7 @@ public:
             if (latencyTimer_) { pw_loop_destroy_source(l, latencyTimer_); latencyTimer_ = nullptr; }
             if (liveUpsEvent_) { pw_loop_destroy_source(l, liveUpsEvent_); liveUpsEvent_ = nullptr; }
             if (targetEvent_) { pw_loop_destroy_source(l, targetEvent_); targetEvent_ = nullptr; }
+            if (flushEvent_) { pw_loop_destroy_source(l, flushEvent_); flushEvent_ = nullptr; }
         }
         for (auto& z : zones_) if (z && z->stream) { pw_stream_destroy(z->stream); z->stream = nullptr; }
         destroyKeepAlive();
@@ -753,6 +769,10 @@ private:
     struct spa_source* latencyTimer_ = nullptr;       // csak a fő hurok szála: a lánc késésének követése szóló hangnál
     struct spa_source* reconnectTimer_ = nullptr;     // csak a fő hurok szála (lejátszó stream újracsatlakozás)
     struct spa_source* targetEvent_ = nullptr;        // csak a fő hurok szála (célváltozás / ALSA elengedés ébresztése)
+    struct spa_source* flushEvent_ = nullptr;         // csak a fő hurok szála (requestQuietFlush)
+    std::atomic<bool> flushWanted_{false};            // fő hurok -> valós idejű szál: halkítás, majd ürítés
+    std::atomic<uint32_t> quietFlushes_{0};
+    uint32_t flushFadePos_ = 0;                       // csak a valós idejű szál: a halkításból már lefutott minták
     pw_reconnect::State reconnect_;                   // csak a fő hurok szála
     mutable std::mutex sinksMu_;
     std::unordered_map<uint32_t, pw_reconnect::SinkCandidate> knownSinksById_; // külső (nem aqulify*, nem dummy) Audio/Sink csomópontok
@@ -820,6 +840,7 @@ private:
         float pk = 0.0f;
         for (uint32_t i = 0; i < n; ++i) pk = std::max(pk, std::max(std::fabs(a[i]), std::fabs(b[i])));
         if (pk > 1e-5f) lastInputSignalNs.store(monoNs(), std::memory_order_relaxed);
+        if (pk > inputPeak_.load(std::memory_order_relaxed)) inputPeak_.store(pk, std::memory_order_relaxed);
         return pk;
     }
     std::vector<uint32_t> aqulifySinkIds_;            // látott aqulify_sink csomópontok (dupla példány jelzéséhez)
@@ -1095,15 +1116,17 @@ private:
         liveStatusJson_ = livesrc::statusJson(d, true, liveSources_, liveApps_);
     }
 
-    /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). */
-    bool hasRunningFeeder() const {
+    /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). otherThanVideo: a saját
+     *  videólejátszónkon kívül. */
+    bool hasRunningFeeder(bool otherThanVideo = false) const {
         const uint32_t own = ownSinkNodeId_.load(std::memory_order_acquire);
         if (own == 0) return false;
         for (const auto& [lid, ends] : registryLinks_) {
             (void)lid;
             if (ends.inNode != own) continue;
             auto it = feederNodes_.find(ends.outNode);
-            if (it != feederNodes_.end() && it->second->state == PW_NODE_STATE_RUNNING) return true;
+            if (it == feederNodes_.end() || it->second->state != PW_NODE_STATE_RUNNING) continue;
+            if (!otherThanVideo || it->second->appName != livesrc::kOwnVideoName) return true;
         }
         return false;
     }
@@ -2044,8 +2067,13 @@ private:
         if (!silent) std::cout << "[PipeWire] Hangkártya ébren tartása: ki\n" << std::flush;
     }
 
-    /** Lejátszó stream létrehozása és csatlakoztatása (a fő hurok szálán: induláskor és újracsatlakozáskor). */
-    bool createAndConnectPlayback() {
+    /**
+     * Lejátszó stream létrehozása és csatlakoztatása (a fő hurok szálán: induláskor és újracsatlakozáskor).
+     * sameDevice: a stream ugyanarra a rendben működő eszközre épül újra (a keresztváltó be- vagy kikapcsolása). Ilyenkor a
+     * capture formátuma érvényes marad, és nem kap Suspend parancsot: PipeWire 1.6.2-n az a szóló forrás egyik csatornájának
+     * összekötését paused állapotban hagyta, ha a forrást más is hallgatta, és az a csatorna néma maradt.
+     */
+    bool createAndConnectPlayback(bool sameDevice = false) {
         if (!core) return false;
         const std::string target = resolveMainTarget();
         const bool locked = mainOutputLocked();
@@ -2081,7 +2109,7 @@ private:
             PW_KEY_MEDIA_ROLE, "DSP",
             nullptr);
         if (!decoupled) {
-            if (playbackCreatedOnce_) suspendOwnCaptureNode(/*retrigger=*/false);
+            if (playbackCreatedOnce_ && !sameDevice) suspendOwnCaptureNode(/*retrigger=*/false);
             pw_properties_set(pprops, PW_KEY_NODE_GROUP, group_.c_str());
             pw_properties_set(pprops, PW_KEY_NODE_LINK_GROUP, group_.c_str());
         } else {
@@ -2202,8 +2230,11 @@ private:
         const int st = self->playbackState.load(std::memory_order_relaxed);
         const std::string cur = self->outputTarget();
         if (wantRebuild && !self->liveUpsActive_.load(std::memory_order_acquire)) {
+            const bool healthy = st == PW_STREAM_STATE_PAUSED || st == PW_STREAM_STATE_STREAMING;
+            const bool sameDevice = healthy && !self->reconnect_.pending() && !self->playbackDecoupled_ && !cur.empty() &&
+                                    cur == self->resolveMainTarget();
             self->destroyPlaybackSafe();
-            if (!self->createAndConnectPlayback()) {
+            if (!self->createAndConnectPlayback(sameDevice)) {
                 const auto a = self->reconnect_.onAttemptFailed();
                 if (a.schedule) self->scheduleReconnect(a.delayMs);
             }
@@ -2683,6 +2714,32 @@ private:
         }
     }
 
+    static void onFlushEvent(void* data, uint64_t) {
+        auto* self = static_cast<AetherSinkNode*>(data);
+        // Álló gráfnál a kérés a következő program elejét halkítaná el, ezért csak futó kimenetnél él
+        if (self->playbackStreaming.load(std::memory_order_acquire) && !self->hasRunningFeeder(true))
+            self->flushWanted_.store(true, std::memory_order_release);
+    }
+
+    /** Valós idejű: a kért ürítés előtti lineáris halkítás a kész kimeneteken; a végén a láncok üresen folytatják (a
+     *  felúsztatás a láncé, AetherChain::flushRT). Kérés nélkül a jelhez nem nyúl. */
+    void quietFlushRT(float* const* L, float* const* R, int outputs, uint32_t n, uint32_t sr) {
+        if (!flushWanted_.load(std::memory_order_acquire)) return;
+        const uint32_t len = std::max<uint32_t>(64, sr / 100);
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint32_t p = std::min(len, flushFadePos_ + i);
+            const float g = static_cast<float>(len - p) / static_cast<float>(len);
+            for (int k = 0; k < outputs; ++k) { L[k][i] *= g; R[k][i] *= g; }
+        }
+        flushFadePos_ += n;
+        if (flushFadePos_ < len) return;
+        flushFadePos_ = 0;
+        flushWanted_.store(false, std::memory_order_relaxed);
+        chain.requestFlush();
+        for (int k = 1; k < multiout::kMaxOutputs; ++k) multi_.chain(k).requestFlush();
+        quietFlushes_.fetch_add(1, std::memory_order_relaxed);
+    }
+
     static void onPlaybackProcess(void* data) {
         auto* self = static_cast<AetherSinkNode*>(data);
         RtInFlightGuard rtGuard(self->playbackInFlight_);
@@ -2840,6 +2897,7 @@ private:
             self->multi_.process(self->inL_.data(), self->inR_.data(), oL, oR, n);
             // A futó beállításból, a feldolgozás után: módváltásnál a régi mód az úsztatás végéig él
             const auto& cfg = self->multi_.config();
+            self->quietFlushRT(oL, oR, multiout::kMaxOutputs, n, sr);
             self->bus_->publish(cfg.mode == multiout::Mode::Crossover, cfg.numOutputs, oL, oR, n, pwt.now, sr);
         } else if (self->crossoverOn_) {
             // A munkapuffernél nagyobb quantum: a keresztváltó nem fut le, teljes sáv helyett csend (hangszóróvédelem)
@@ -2848,6 +2906,7 @@ private:
             self->bus_->bypass(outL, outR, n, sr);
         } else {
             self->chain.process(outL, outR, n);
+            self->quietFlushRT(&outL, &outR, 1, n, sr);
             self->bus_->bypass(outL, outR, n, sr);
         }
         self->visualizerTap.write(outL, outR, n);

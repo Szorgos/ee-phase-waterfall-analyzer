@@ -28,12 +28,14 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "aq_i18n.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "audio_options.hpp"
+#include "av_delay_export.hpp"
 #include "external_url_allow.hpp"
 #include "live_quality.hpp"
 #include "live_source_cap.hpp"
@@ -42,6 +44,7 @@
 #include "linux_store.hpp"
 #include "mac_engine.hpp"
 #include "multi_output.hpp"
+#include "pw_latency_policy.hpp"
 #include "mac_media.hpp"
 #include "ws_bridge.hpp"
 #include "crossover_guard.hpp"
@@ -771,6 +774,43 @@ struct Core {
         if (!linux_store::saveOutputSink(uid)) std::cerr << "[Beállítások] Figyelem: az output_sink.txt nem írható.\n";
     }
 
+    /**
+     * A böngészőbővítménynek: mennyivel később szól a programok hangja (av_delay_export.hpp). A fő szál hívja másodpercenként.
+     * A saját utunk a tap mögött: egy bemeneti és egy kimeneti puffer, a lánc, és ha fut, a felmintavételező híd. Az eszköz
+     * késését a böngésző tap mellett maga is ismeri. NINCS MEGVALÓSÍTVA: BlackHole módban a böngésző csak a BlackHole-t
+     * látja, a valódi eszköz (például Bluetooth) késése itt hiányzik a számból.
+     */
+    void avDelayTick() {
+        std::optional<int> ms;
+        if (!engine.processing()) {
+            avBridge.reset();
+            ms = 0;
+        } else {
+            const double sr = std::max<uint32_t>(1, engine.sampleRate());
+            const uint32_t q = engine.bufferFrames();
+            avdelay::Path p{ engine.chain.audibleDelayMs(q), 0.0, 2000.0 * q / sr };
+            {
+                std::lock_guard<std::mutex> lk(multiMutex);
+                if (multiState.enabled) p.chainMs += multiState.outputs[0].delayMs + (xguard::crossoverLive(multiState) ? 1000.0 * q / sr : 0.0);
+            }
+            bool known = true;
+            if (engine.liveUpsampleActive()) {
+                const auto st = engine.liveUpsampleStatus();
+                if (st.prefilled) avBridge.add(st.latencyMs, st.underruns + st.overruns);
+                p.bridgeMs = avBridge.ms();
+                known = st.prefilled && p.bridgeMs > 0.0;
+            } else {
+                avBridge.reset();
+            }
+            if (known) ms = avdelay::totalMs(p);
+        }
+        avDelay.update(ms, std::chrono::steady_clock::now());
+    }
+    pw_latency::BridgeAverage avBridge;   // csak a fő szál
+    avdelay::Publisher avDelay{ [](const std::string& s) {
+        return linux_store::writeAtomic(linux_store::configDir(true) + "/av-delay.txt", std::vector<char>(s.begin(), s.end()));
+    } };
+
     void saveTick() {
         ParamData snapshot;
         {
@@ -930,9 +970,11 @@ struct Core {
     menu.autoenablesItems = NO;
     statusItem_.menu = menu;
 
+    c->avDelay.reset();
     saveTimer_ = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) {
         c->saveTick();
         c->saveMultiTick();
+        c->avDelayTick();
         c->healthTick();
     }];
 
@@ -977,6 +1019,10 @@ struct Core {
     cb.liveCap = true;   // a rendszerhang (tap) és a zónák láncán fut a késési korlát (mac_engine.mm)
     cb.liveCapActive = [c]() { return c->liveCap.active(); };
     cb.liveCapStatus = [c]() { return c->liveCap.status(); };
+    cb.liveChainDelayMs = [c]() -> std::optional<double> {
+        if (!c->engine.processing()) return std::nullopt;
+        return c->engine.chain.audibleDelayMs(c->engine.bufferFrames());
+    };
     cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp) a hosszú EQ-szűrővel fut
     cb.pullAudio = [c](float* lr, size_t maxFrames) {
         if (c->playerOwnChain()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
@@ -1497,6 +1543,7 @@ struct Core {
     if (!core_) return;
     [saveTimer_ invalidate];
     if (liveSourceTimer_) dispatch_source_cancel(liveSourceTimer_);
+    core_->avDelay.reset();
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
     if (core_->loadWatcher) core_->loadWatcher->stop();   // a híd után, a lejátszó és a motor leállítása előtt

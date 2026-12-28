@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Tuntematon jakelu (%s). Tarvitaan: C/C++20-kääntäjä, cmake, pkg-config, kehityspaketit libpipewire-0.3 ja fftw3 (float);",
   "inst.unknownDistro2": "sovellusikkunaa varten: gtk3 ja webkit2gtk-4.1 (tai 4.0) -kehityspaketit.",
   "inst.noWebkit": "WebKitGTK-pakettia ei asennettu: käyttöliittymä avataan selaimessa.",
+  "inst.noVideoLib": "libmpv ei asentunut: ilman sitä videoita ei voi toistaa, kaikki muu toimii.",
   "inst.noPwCli": "Komentoa pw-cli ei löytynyt. Onko PipeWire varmasti äänijärjestelmäsi?",
   "inst.systemPkg": "Myös paketoitu Aqulify on asennettuna (/usr/bin). Tämä asennus (~/.local) on ensisijainen; käyttääksesi paketoitua versiota suorita myöhemmin ./uninstall.sh.",
   "inst.step2": "[2/6] Käännetään...",

@@ -41,6 +41,9 @@ struct AudioMeter : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* peak) = 0;
 };
 
+/** A saját ablak programja (AqulifyGui.exe): a videólejátszó hangja innen szól. */
+constexpr const char* kOwnWindowKey = "aqulifygui";
+
 /** Ennél halkabb csúcs (−80 dBFS) csendnek számít. */
 constexpr float kAudiblePeak = 1e-4f;
 /** A szintek lekérdezésének üteme, amíg fut valamelyik program hangfolyama: a rövid késés fél másodpercen belül beáll. */
@@ -144,7 +147,9 @@ public:
             if (FAILED(s.control->GetState(&st)) || st == AudioSessionStateExpired) continue;
             livesrc::Source src;
             src.name = src.binary = s.name;
-            if (const char* t = livesrc::browserTitle(livesrc::appKey(src.binary))) src.name = t;   // „msedge” helyett „Edge”
+            const std::string key = livesrc::appKey(src.binary);
+            if (const char* t = livesrc::browserTitle(key)) src.name = t;   // „msedge” helyett „Edge”
+            else if (key == kOwnWindowKey) src.name = livesrc::kOwnVideoName;   // a saját ablak hangja a film
             if (st == AudioSessionStateActive) {
                 float peak = 0.0f;
                 src.sounding = s.meter && SUCCEEDED(s.meter->GetPeakValue(&peak)) && peak > kAudiblePeak;

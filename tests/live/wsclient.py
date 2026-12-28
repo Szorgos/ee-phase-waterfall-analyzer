@@ -1,5 +1,5 @@
 """Minimális WebSocket-kliens a motor hídjához (szöveges keretek), a tesztekhez."""
-import base64, json, os, socket, struct, sys
+import base64, json, os, socket, struct, subprocess, sys
 
 def aq_port():
     """A próbált motor portja az AQ_PORT környezeti változóból. Alapérték szándékosan nincs: a 47810-es port a
@@ -13,11 +13,32 @@ def aq_port():
         sys.exit(2)
     return int(v)
 
+def parse_pw_dump(text):
+    """A pw-dump kimenetének objektumai. Ha a gráf a kiírás közben változik, a pw-dump a teljes lista után további JSON-tömbökben
+    adja a változásokat: egy objektumnak az utolsó leírása érvényes, a null infójú megszűnt."""
+    dec, objs, i = json.JSONDecoder(), {}, 0
+    while True:
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i >= len(text):
+            return list(objs.values())
+        part, i = dec.raw_decode(text, i)
+        for o in part:
+            if "info" in o and o["info"] is None:
+                objs.pop(o.get("id"), None)
+            else:
+                objs[o.get("id")] = o
+
+
+def pw_dump():
+    return parse_pw_dump(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout)
+
+
 class WS:
-    def __init__(self, port):
+    def __init__(self, port, path="/"):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
         key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        self.s.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
         buf = b""
         while b"\r\n\r\n" not in buf:

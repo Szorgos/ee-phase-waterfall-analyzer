@@ -18,6 +18,10 @@
  * - Kimenet: alapból a helyi FilePlayer. A streamer-cél (streamer_bridge.hpp) a setOutput-tal a saját kimenetét
  *   állítja be: ilyenkor a sor a streamert vezérli (megnyitás, szünet, tekerés, következő / előző a sorban), a
  *   „most szól” és a hallott tétel a streamertől jön. A sor a kimenetet sem a saját zárja alatt hívja.
+ * - Videó (setVideoOutput): a tétel fajtája dönti el, hol szól. Zene és videó soha nem szól egyszerre: videó előtt a zene
+ *   azonnal leáll; zene előtt a videó leállítást kap, és a zene csak a visszajelzése után indul, a sor saját szálán (a
+ *   hívó, pl. a híd szála nem vár). A film vége után, és ha zene után videó következik, szintén a saját szál lép tovább;
+ *   a FilePlayer (és a streamer) ilyenkor „nincs következő” választ kap.
  */
 #include <atomic>
 #include <condition_variable>
@@ -36,8 +40,12 @@
 namespace ee_analyzer::player {
 
 struct QueueItem {
+    enum class Kind : uint8_t { Music, Video };
     std::string id, title, artist, album;
     double duration = 0.0;
+    /** A sorban mindig az azonosítóból jön (kindOf): a „v_” kezdetű a VideoStore videója. */
+    Kind kind = Kind::Music;
+    static Kind kindOf(const std::string& id) { return id.rfind("v_", 0) == 0 ? Kind::Video : Kind::Music; }
 };
 
 /**
@@ -66,6 +74,17 @@ public:
     virtual void nothingOpened(const QueueItem& item, const std::string& error, size_t count) {
         (void)item; (void)error; (void)count;
     }
+    // ---- a zene és a videó közti váltáshoz
+    /** Indulhat-e most itt tétel (error: miért nem); a másik kimenet csak ezután áll le. */
+    virtual bool canOpen(std::string* error) const { (void)error; return true; }
+    /** Végigszólt-e a mostani tétel úgy, hogy a kimenet nem kapott következőt. */
+    virtual bool ended() const { return false; }
+    /** Szólhat-e még (a leállítás visszajelzéséig igaz). */
+    virtual bool running() const { return hasTrack(); }
+    /** Legfeljebb ms ideig vár a leállásra; false: nem állt le. */
+    virtual bool waitStopped(int ms) { (void)ms; return true; }
+    /** Kb. 250 ms-onként, a sor saját szálán. */
+    virtual void queueTick() {}
 };
 
 class PlayQueue {
@@ -79,6 +98,8 @@ public:
     static constexpr size_t kMaxItems = 10000;
     /** Az „előző” ennyi másodperc lejátszás után a szám elejére ugrik (előtte az előző számra). */
     static constexpr double kRestartSeconds = 3.0;
+    /** A videó leállására ennyit vár a sor, mielőtt zene indulna; ha nem áll le, a zene nem indul. */
+    static constexpr int kVideoStopMs = 2500;
 
     PlayQueue(FilePlayer& player, Resolve resolve, Save save = nullptr);
     ~PlayQueue();
@@ -147,6 +168,18 @@ public:
      * a helyi lejátszót nem állítja le (azt a hívó dönti el).
      */
     void setOutput(QueueOutput* out);
+    /** A videótételek kimenete (nullptr: nincs, a videók kimaradnak). A sor megszűnéséig vagy a következő hívásig él. */
+    void setVideoOutput(QueueOutput* out);
+    /** A videó kimenete jelzi: a film véget ért, illetve nem játszható (fatal: a következő videó sem menne). Bármely szálról. */
+    void videoEnded(uint64_t token);
+    void videoFailed(uint64_t token, bool fatal);
+    /**
+     * Ha videó megy: leállítja, és az fn-t a leállása után futtatja, a sor saját szálán (a híd szála nem várhat rá).
+     * false: nem megy videó, az fn nem futott (a hívó azonnal indíthat).
+     */
+    bool runAfterVideo(std::function<void()> fn);
+    /** Betöltött tétel nélkül a sor mostani tétele videó-e (pl. bezárt ablak után): a "play" ezt indítja. */
+    bool videoWaiting() const;
     /** Átirányított-e a sor (streamer-cél). */
     bool redirected() const { return out_.load() != nullptr; }
 
@@ -175,13 +208,20 @@ private:
         double position() const override { return p_.position(); }
         media::Info info() const override { return p_.info(); }
         void dropPrefetched() override { p_.dropPrefetched(); }
+        bool ended() const override { return p_.state() == FilePlayer::State::Ended; }
 
     private:
         FilePlayer& p_;
     };
-    QueueOutput& out() const {
+    /** A zene kimenete: a gép lejátszója vagy a streamer. */
+    QueueOutput& musicOut() const {
         QueueOutput* o = out_.load();
         return o ? *o : local_;
+    }
+    /** A mostani kimenet: a videóé, amíg legutóbb videó indult (és közben más, pl. a rádió, nem vette át a lejátszót). */
+    QueueOutput& out() const {
+        QueueOutput* v = video_.load();
+        return v && videoCurrent_.load() && (v->hasTrack() || !player_.hasTrack()) ? *v : musicOut();
     }
 
     struct Entry {
@@ -195,6 +235,12 @@ private:
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
     /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át). */
     bool openIndex(size_t index, int dir, std::string* error);
+    /** Az openIndex törzse; gen: ha közben újabb indítás jött, nem csinál semmit. */
+    bool openNow(size_t index, int dir, std::string* error, uint64_t gen);
+    void setCurrentUid(uint64_t uid);
+    void post(std::function<void()> task);        // a sor saját szálára
+    void stepFromMusicEnd();
+    void afterVideo(uint64_t token, bool failed, bool fatal);
     void reindexLocked();
     void changedLocked();            // rev++, mentés
     std::string docLocked(int index) const;
@@ -206,6 +252,13 @@ private:
     FilePlayer& player_;
     mutable LocalOutput local_{ player_ };
     std::atomic<QueueOutput*> out_{ nullptr };
+    std::atomic<QueueOutput*> video_{ nullptr };
+    std::atomic<bool> videoCurrent_{ false };
+    std::atomic<uint64_t> openGen_{ 0 };         // minden indítás növeli: a várakozó régebbi elavul
+    std::mutex openM_;                           // egyszerre egy indítás (a lejátszó és a sor zárja előtt)
+    std::vector<std::function<void()>> tasks_;   // a tickM_ alatt
+    uint64_t endHandled_ = 0;                    // csak a sor szála: e zene végét már feldolgozta
+    std::atomic<int> videoFails_{ 0 };           // egymás után nem játszható videók
     Resolve resolve_;
     Save save_;
     mutable std::mutex m_;

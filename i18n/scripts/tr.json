@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Bilinmeyen dağıtım (%s). Gerekli: C/C++20 derleyici, cmake, pkg-config, libpipewire-0.3 ve fftw3 (float) geliştirme paketleri;",
   "inst.unknownDistro2": "uygulama penceresi için: gtk3 ve webkit2gtk-4.1 (veya 4.0) geliştirme paketleri.",
   "inst.noWebkit": "WebKitGTK paketi yüklenmedi: arayüz tarayıcıda açılacak.",
+  "inst.noVideoLib": "libmpv kurulmadı: bu olmadan videolar oynatılamaz, diğer her şey çalışır.",
   "inst.noPwCli": "pw-cli bulunamadı. PipeWire gerçekten ses sisteminiz mi?",
   "inst.systemPkg": "Paketlenmiş bir Aqulify da kurulu (/usr/bin). Bu kurulum (~/.local) artık önceliklidir; paketlenmiş sürümü kullanmak için daha sonra ./uninstall.sh çalıştırın.",
   "inst.step2": "[2/6] Derleniyor...",

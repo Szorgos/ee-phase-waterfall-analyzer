@@ -17,6 +17,12 @@ import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { retryOpen, useVideoStore } from "@/store/videoStore";
+import { VideoOpenMenu } from "@/views/nowplaying/VideoOpen";
+import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
+import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
+import { videoErrorText } from "@/views/nowplaying/VideoStage";
+import { hasNativeVideoPicker } from "@/ws/nativeBridge";
 
 export interface QueuePanelProps {
   /** Hangzás nézet inspektorában megjeleníti a „Vissza a lánchoz” gombot (F-048) */
@@ -46,6 +52,9 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   const setQueuePanelInSound = usePlayerStore((s) => s.setQueuePanelInSound);
 
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  // Videó megnyitása: csak ott, ahol az ablak le is tudja játszani
+  const videoHere = useVideoStore((s) => s.engine !== null) && hasNativeVideoPicker();
+  const openError = useVideoStore((s) => s.openError);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -61,12 +70,17 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       {/* Fejléc */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-border shrink-0 e2-queue-head">
         <div className="flex items-center gap-2 min-w-0">
-          <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />
+          {/* a „Megnyitás” gomb mellett a cím a fontosabb: az ikon csak nélküle fér el */}
+          {!(videoHere && !showBackToChain) && <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />}
           <span className="text-[13px] font-semibold text-ink truncate" title={t("queue.title")}>{t("queue.title")}</span>
           <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-            {t("queue.tracksCount", { n: queueItems.length })}
+            {t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })}
           </span>
         </div>
+
+        {videoHere && !showBackToChain && (
+          <VideoOpenMenu />
+        )}
 
         {showBackToChain && (
           <button
@@ -80,6 +94,18 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           </button>
         )}
       </div>
+
+      {openError && (
+        <div className="flex flex-col items-start gap-2 text-[12px] text-danger shrink-0" role="alert" data-testid="video-open-error">
+          {openError === "no_player" ? (
+            <VideoPackageNeed fallback={videoErrorText(openError, undefined, t)} resume={retryOpen()} />
+          ) : (
+            videoErrorText(openError, undefined, t)
+          )}
+        </div>
+      )}
+
+      {!showBackToChain && <ResumeRow />}
 
       {/* Keverés / ismétlés / ürítés */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0 e2-queue-actions">
@@ -181,6 +207,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                       idx + 1
                     )}
                   </span>
+                  {item.kind === "video" && <FilmThumb id={item.id} />}
                   <div className="min-w-0 flex-1 e2-queue-meta">
                     <div className="truncate font-medium leading-tight">{item.title}</div>
                     {item.artist && (
@@ -242,7 +269,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         open={confirmClearOpen}
         onOpenChange={setConfirmClearOpen}
         title={t("lib.clear")}
-        description={`${t("queue.title")} (${t("queue.tracksCount", { n: queueItems.length })})`}
+        description={`${t("queue.title")} (${t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })})`}
         confirmLabel={t("lib.clear")}
         danger
         onConfirm={queueClear}

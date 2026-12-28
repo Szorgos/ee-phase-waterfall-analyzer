@@ -79,6 +79,8 @@ function skipHoldBlocks(
 
 export interface QueueItem {
   id: string;
+  /** Zenénél nincs ilyen mező */
+  kind?: "video";
   title: string;
   artist?: string;
   album?: string;

@@ -7,6 +7,7 @@
   "inst.unknownDistro1": "Distribuție necunoscută (%s). Necesar: compilator C/C++20, cmake, pkg-config, pachete de dezvoltare libpipewire-0.3 și fftw3 (float);",
   "inst.unknownDistro2": "pentru fereastra aplicației: pachete de dezvoltare gtk3 și webkit2gtk-4.1 (sau 4.0).",
   "inst.noWebkit": "Pachetul WebKitGTK nu a fost instalat: interfața se va deschide în browser.",
+  "inst.noVideoLib": "libmpv nu a fost instalată: fără ea videoclipurile nu pot fi redate, restul funcționează.",
   "inst.noPwCli": "pw-cli nu a fost găsit. PipeWire este într-adevăr sistemul dvs. de sunet?",
   "inst.systemPkg": "Este instalat și un Aqulify din pachet (/usr/bin). Această instalare (~/.local) are prioritate; pentru a utiliza versiunea împachetată, rulați ./uninstall.sh ulterior.",
   "inst.step2": "[2/6] Compilare...",

@@ -30,6 +30,7 @@ struct Info {
     uint32_t fmtRate = 0;          // Hz; 0: nincs adat
     uint32_t fmtDsd = 0;           // az eredeti DSD-mintavétel Hz-ben (pl. 2822400); 0: nem DSD
     bool live = false;             // élő folyam (internetrádió): nincs hossza, a cím menet közben változik
+    bool video = false;            // a sorból szóló videó (a képet a felület játssza)
     std::string lyricsId;          // a dalszöveg azonosítója (lyrics::LyricsService); üres: nincs szöveg
     std::string path;              // a szóló fájl útvonala, csak a motoron belül: a protokollba nem kerül ki
 };
@@ -117,6 +118,7 @@ inline std::string toJson(const Info& m) {
         s += ",\"fmt\":{\"bits\":" + std::to_string(m.fmtBits) + ",\"rate\":" + std::to_string(m.fmtRate) +
              ",\"dsd\":" + std::to_string(m.fmtDsd) + "}";
     if (m.live) s += ",\"live\":true";
+    if (m.video) s += ",\"kind\":\"video\"";
     if (!m.lyricsId.empty()) s += ",\"lyrics\":\"" + jsonEscape(m.lyricsId) + "\"";
     s += "}";
     return s;
