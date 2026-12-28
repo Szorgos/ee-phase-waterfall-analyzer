@@ -3561,6 +3561,7 @@
   "verify.engineEqUnknown": "De EQ is actief in de engine, maar is in deze sessie niet hieruit toegepast (bijvoorbeeld na het herladen van de pagina of vanaf een ander apparaat), dus het is niet bekend welke correctie of ronde dit is. De controlemeting meet de huidige instellingen.",
   "verify.inChainAlready": "Het voorstel (ronde {round}) zit al in de engineketen. Een nieuwe controlemeting toont het effect.",
   "os.bestBitsNote": "In het niveau Beste richt de dither zich op 24 bits (behalve bij een bekende 16-bits exclusieve uitvoer, waar 16 bits wordt gebruikt; je opgeslagen waarde blijft behouden).",
+  "os.bestDitherWhileOff": "Op het niveau Beste blijft uitgangsdither actief terwijl deze module is uitgeschakeld (kanaalvertraging, niveau en polariteit blijven inactief).",
   "lim.bestDitherNote": "In het niveau Beste is de ruisgevormde dither aan het eind van de keten actief, daarom is de eigen dither van de limiter tijdelijk uitgeschakeld (je opgeslagen waarde blijft behouden).",
   "ao.rateHint": "Kies ‘Volg de bron’ voor upsampling en gemengde samplefrequenties, anders kan het systeem de audio opnieuw samplen.",
   "ups.taps": "Filterlengte (taps)",

@@ -67,3 +67,20 @@ describe.each(["gui", "native"] as const)("i18n/%s: nincs fordítatlan szöveg",
     expect(elteroHelyorzo({ ...hu, [k]: hu[k]!.replace(/\{\w+\}/, "") }, hu)).toEqual([k]);
   });
 });
+
+describe("Natív CLI / headless visszaállítás: nincs beégetett magyar üzenet", () => {
+  const stripComments = (src: string) =>
+    src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
+  it.each(["include/pair_cli.hpp", "include/headless_reset.hpp"])(
+    "%s nem tartalmaz beégetett magyar szövegliterált (minden felhasználói szöveg aq_i18n-ből jön)",
+    (relPath) => {
+      const full = path.resolve(__dirname, "../..", relPath);
+      const code = stripComments(fs.readFileSync(full, "utf8"));
+      const literals = code.match(/"(?:[^"\\]|\\.)*"/g) ?? [];
+      const bad = literals.filter((lit) => /[áéíóöőúüűÁÉÍÓÖŐÚÜŰ]/.test(lit));
+      expect(bad).toEqual([]);
+      expect(code).toContain("aq_i18n::");
+    }
+  );
+});

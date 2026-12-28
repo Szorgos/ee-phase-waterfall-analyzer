@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "aq_i18n.hpp"
 #include "mini_json.hpp"
 #include "net_compat.hpp"
 #include "update_logic.hpp"
@@ -114,12 +115,15 @@ inline bool parseRemote(const std::string& text, PairInfo& out) {
     return true;
 }
 
-/** A kiírandó szöveg (a felhasználónak, magyarul). */
+/** A kiírandó szöveg (a felhasználónak, az aktuális aq_i18n nyelven). */
 inline std::string formatPairInfo(const PairInfo& p, bool enabledNow, bool admin = false) {
+    using aq_i18n::Msg;
     std::string s;
-    if (enabledNow) s += "A hálózati elérés ki volt kapcsolva: most bekapcsoltam (enélkül a telefon nem éri el a gépet).\n";
-    s += "Párosító kód: " + p.code + "\n";
-    if (p.codeSeconds > 0) s += "Érvényes még: " + std::to_string((p.codeSeconds + 59) / 60) + " percig.\n";
+    if (enabledNow) s += std::string(aq_i18n::tr(Msg::cli_pairEnabledNow)) + "\n";
+    s += aq_i18n::fmt(Msg::cli_pairCode, { { "code", p.code } }) + "\n";
+    if (p.codeSeconds > 0) {
+        s += aq_i18n::fmt(Msg::cli_pairValid, { { "minutes", std::to_string((p.codeSeconds + 59) / 60) } }) + "\n";
+    }
     if (!p.addresses.empty()) {
         // A jellemző otthoni tartományok elöl, a virtuális hálózati kártyák (172.16–31.) hátul – mint a felületen
         auto rank = [](const std::string& a) {
@@ -130,13 +134,13 @@ inline std::string formatPairInfo(const PairInfo& p, bool enabledNow, bool admin
         };
         std::vector<std::string> addrs = p.addresses;
         std::stable_sort(addrs.begin(), addrs.end(), [&](const std::string& x, const std::string& y) { return rank(x) < rank(y); });
-        s += "A gép címe:";
-        for (size_t i = 0; i < addrs.size() && i < 4; ++i) s += (i ? ", " : " ") + addrs[i] + ":" + std::to_string(p.port);
-        s += "\n";
+        std::string list;
+        for (size_t i = 0; i < addrs.size() && i < 4; ++i) list += (i ? ", " : "") + addrs[i] + ":" + std::to_string(p.port);
+        s += aq_i18n::fmt(Msg::cli_pairAddresses, { { "addresses", list } }) + "\n";
     }
-    if (admin) s += "Adminisztrátori jogosultsággal: az eszköz a zenetárat és a beállításokat is kezelheti.\n";
-    if (!p.updateVer.empty()) s += "Elérhető egy frissebb Aqulify: " + p.updateVer + ".\n";
-    s += "A telefonon: Aqulify Remote → Új gép párosítása: a gép címe, a port, a 6 jegyű kód → Párosítás kóddal.\n";
+    if (admin) s += std::string(aq_i18n::tr(Msg::cli_pairAdmin)) + "\n";
+    if (!p.updateVer.empty()) s += aq_i18n::fmt(Msg::cli_pairUpdate, { { "ver", p.updateVer } }) + "\n";
+    s += std::string(aq_i18n::tr(Msg::cli_pairPhoneHint)) + "\n";
     return s;
 }
 
@@ -231,12 +235,17 @@ inline bool waitRemote(LocalClient& c, PairInfo& info, int ms, Pred ok) {
  * nem indult el (pl. foglalt port), 3 a motor nem adott kódot. A kimenet a megadott fájlba (alapból stdout).
  */
 inline int run(const std::vector<int>& ports, const char* startHint, std::FILE* out = stdout, bool admin = false) {
-    if (!net::startup()) { std::fprintf(out, "A hálózat nem indítható.\n"); return 1; }
+    using aq_i18n::Msg;
+    if (!net::startup()) { std::fprintf(out, "%s\n", aq_i18n::tr(Msg::cli_pairNetInit)); return 1; }
     LocalClient c;
     bool ok = false;
     for (int p : ports) if ((ok = c.connect(p))) break;
     if (!ok) {
-        std::fprintf(out, "A motor nem fut ezen a gépen (vagy nem érhető el). %s\n", startHint ? startHint : "");
+        if (startHint && startHint[0] != '\0') {
+            std::fprintf(out, "%s %s\n", aq_i18n::tr(Msg::cli_pairNotRunning), startHint);
+        } else {
+            std::fprintf(out, "%s\n", aq_i18n::tr(Msg::cli_pairNotRunning));
+        }
         net::cleanup();
         return 1;
     }
@@ -244,7 +253,7 @@ inline int run(const std::vector<int>& ports, const char* startHint, std::FILE* 
     c.sendText("{\"type\":\"get_remote\"}");
     PairInfo info;
     if (!waitRemote(c, info, 5000, [](const PairInfo&) { return true; })) {
-        std::fprintf(out, "A motor nem válaszolt (régebbi változat?).\n");
+        std::fprintf(out, "%s\n", aq_i18n::tr(Msg::cli_pairNoReply));
         net::cleanup();
         return 1;
     }
@@ -253,19 +262,20 @@ inline int run(const std::vector<int>& ports, const char* startHint, std::FILE* 
         c.sendText("{\"type\":\"set_remote\",\"enabled\":1}");
         enabledNow = true;
         if (!waitRemote(c, info, 5000, [](const PairInfo& p) { return p.enabled; })) {
-            std::fprintf(out, "A hálózati elérést nem sikerült bekapcsolni.\n");
+            std::fprintf(out, "%s\n", aq_i18n::tr(Msg::cli_pairEnableFailed));
             net::cleanup();
             return 2;
         }
     }
     if (!info.listening) {
-        std::fprintf(out, "A hálózati elérés be van kapcsolva, de a port (%d) nem nyitható meg.\n", info.port);
+        const std::string msg = aq_i18n::fmt(Msg::cli_pairPortBlocked, { { "port", std::to_string(info.port) } });
+        std::fprintf(out, "%s\n", msg.c_str());
         net::cleanup();
         return 2;
     }
     c.sendText(admin ? "{\"type\":\"remote_new_code\",\"admin\":true}" : "{\"type\":\"remote_new_code\"}");
     if (!waitRemote(c, info, 5000, [](const PairInfo& p) { return !p.code.empty(); })) {
-        std::fprintf(out, "A motor nem adott párosító kódot.\n");
+        std::fprintf(out, "%s\n", aq_i18n::tr(Msg::cli_pairNoCode));
         net::cleanup();
         return 3;
     }

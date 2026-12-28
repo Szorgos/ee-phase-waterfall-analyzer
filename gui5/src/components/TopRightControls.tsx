@@ -22,6 +22,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { useTopbarStore } from "@/store/topbarStore";
 import { nextToggleTheme, switchThemeWithTransition, toggleStateOf } from "@/theme/themes";
 import { engineSourceText } from "@/utils/engineTexts";
+import { isDopActive } from "@/utils/signalPathBadge";
 import { openedWithoutKey } from "@/ws/localKey";
 import { changeLanguageAndSync, changeTargetAndReconnect } from "@/ws/session";
 
@@ -83,8 +84,7 @@ export function TopRightControls() {
     lastStatus?.path?.dop && typeof lastStatus.path.dop === "object"
       ? lastStatus.path.dop
       : null;
-  const dopActive =
-    lastStatus?.path?.dop === true || Boolean(dopInfo?.active);
+  const dopActive = isDopActive(lastStatus?.path);
   const rateLabel = dopActive && dopInfo?.dsd
     ? dopInfo.dsd
     : rateHz
@@ -96,11 +96,15 @@ export function TopRightControls() {
     lastStatus?.platform === "windows" &&
     lastStatus?.dspActive === false &&
     lastStatus?.dspState === "idle";
+  // DoP / natív DSD lejátszáskor a motor szándékosan dspActive=false értéket küld (a DSD jel DSP nélkül megy ki),
+  // ezért ez nem „csak analízis” állapot.
   const isWinAnalysisOnly =
     phase === "connected" &&
     lastStatus?.platform === "windows" &&
     lastStatus?.dspActive === false &&
-    !isWinIdle;
+    !isWinIdle &&
+    !dopActive &&
+    lastStatus?.dspState !== "active";
   const isMacProblem =
     phase === "connected" &&
     lastStatus?.platform === "macos" &&
@@ -157,6 +161,10 @@ export function TopRightControls() {
       : t("engine.live", { src: srcName, sr: "" });
     const parts: string[] = [];
     if (lastStatus?.device) parts.push(t("engine.device", { device: lastStatus.device }));
+    if (dopActive) {
+      const dopText = dopInfo?.native ? t("ao.asioDsdNative") : t("ao.asioDsdDop");
+      parts.push(lastStatus?.path?.transparent === true ? `${dopText} · ${t("sig.bitperfect")}` : dopText);
+    }
     if (typeof lastStatus?.gr === "number" && lastStatus.gr < -0.05) {
       parts.push(t("engine.grTitle", { v: lastStatus.gr.toFixed(1) }));
     }

@@ -3561,6 +3561,7 @@
   "verify.engineEqUnknown": "In der Engine ist ein EQ aktiv, der in dieser Sitzung aber nicht von hier angewendet wurde (z. B. nach Neuladen der Seite oder von einem anderen Gerät); daher ist unklar, welche Korrektur oder Runde es ist. Die Prüfmessung misst die aktuellen Einstellungen.",
   "verify.inChainAlready": "Der Vorschlag (Runde {round}) ist bereits in der Engine-Kette aktiv. Eine weitere Prüfmessung zeigt die Wirkung.",
   "os.bestBitsNote": "Auf der Stufe „Beste“ arbeitet das Dither mit 24 Bit (außer auf einem bekannten 16-Bit-Exklusivausgang, dort mit 16 Bit; Ihr gespeicherter Wert bleibt erhalten).",
+  "os.bestDitherWhileOff": "Auf der Stufe „Beste“ läuft das Ausgangs-Dither auch dann weiter, wenn dieses Modul ausgeschaltet ist (Kanalverzögerung, Pegel und Polarität bleiben inaktiv).",
   "lim.bestDitherNote": "Auf der Stufe „Beste“ ist das rauschgeformte Dither am Kettenende aktiv, daher ist das eigene Dither des Limiters vorübergehend aus (Ihr gespeicherter Wert bleibt erhalten).",
   "ao.rateHint": "Wählen Sie für Upsampling und gemischte Abtastraten „Quelle folgen“, sonst kann das System das Audio erneut umwandeln.",
   "ups.taps": "Filterlänge (Taps)",

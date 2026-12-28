@@ -94,26 +94,26 @@ export function RestoreDialog() {
           <div className="flex flex-col gap-2">
             <button
               type="button"
-              className="aq-btn aq-btn-primary justify-start h-auto py-2 px-3 text-start"
+              className="aq-btn aq-btn-primary justify-start aq-btn-multiline"
               onClick={() => choose("restore")}
               data-testid="btn-restore-yes"
             >
-              <RotateCcw size={14} className="shrink-0" aria-hidden="true" />
-              <div className="flex flex-col">
-                <span className="font-medium text-[13px]">{t("restore.restore")}</span>
-                <span className="text-[11px] opacity-85 font-normal">{t("restore.restoreHint")}</span>
+              <RotateCcw size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex flex-col gap-1 min-w-0 flex-1">
+                <span className="font-medium text-[13px] leading-snug">{t("restore.restore")}</span>
+                <span className="text-[11px] opacity-85 font-normal leading-snug">{t("restore.restoreHint")}</span>
               </div>
             </button>
             <button
               type="button"
-              className="aq-btn justify-start h-auto py-2 px-3 text-start"
+              className="aq-btn justify-start aq-btn-multiline"
               onClick={() => choose("default")}
               data-testid="btn-restore-default"
             >
-              <Sparkles size={14} className="shrink-0 text-ink-muted" aria-hidden="true" />
-              <div className="flex flex-col">
-                <span className="font-medium text-[13px]">{t("restore.default")}</span>
-                <span className="text-[11px] text-ink-muted font-normal">
+              <Sparkles size={14} className="shrink-0 mt-0.5 text-ink-muted" aria-hidden="true" />
+              <div className="flex flex-col gap-1 min-w-0 flex-1">
+                <span className="font-medium text-[13px] leading-snug">{t("restore.default")}</span>
+                <span className="text-[11px] text-ink-muted font-normal leading-snug">
                   {t("restore.defaultHint")}
                 </span>
               </div>

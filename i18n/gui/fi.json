@@ -3561,6 +3561,7 @@
   "verify.engineEqUnknown": "EQ on aktiivinen moottorissa, mutta sitä ei otettu käyttöön täältä tässä istunnossa (esimerkiksi sivun uudelleenlatauksen jälkeen tai toisesta laitteesta), joten ei tiedetä, mikä korjaus tai kierros se on. Tarkistusmittaus mittaa nykyiset asetukset.",
   "verify.inChainAlready": "Ehdotus (kierros {round}) on jo moottorin ketjussa. Toinen tarkistusmittaus näyttää sen vaikutuksen.",
   "os.bestBitsNote": "Paras-tasolla dither tähtää 24 bittiin (paitsi tunnetussa 16-bittisessä yksinoikeuslähdössä, jossa se käyttää 16 bittiä; tallennettu arvosi säilyy).",
+  "os.bestDitherWhileOff": "Paras-tasolla lähtödither pysyy käynnissä, vaikka tämä moduuli on pois päältä (kanavaviive, taso ja napaisuus pysyvät poissa käytöstä).",
   "lim.bestDitherNote": "Paras-tasolla ketjun lopun kohinamuotoiltu dither on aktiivinen, joten rajoittimen oma dither on tilapäisesti pois päältä (tallennettu arvosi säilyy).",
   "ao.rateHint": "Valitse 'Seuraa lähdettä' ylinäytteistykselle ja vaihteleville näytteenottotaajuuksille, muuten järjestelmä voi uudelleennäytteistää äänen.",
   "ups.taps": "Suodattimen pituus (taps)",

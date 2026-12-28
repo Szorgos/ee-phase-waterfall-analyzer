@@ -1745,6 +1745,7 @@ static std::string readAllFile(std::FILE* f) {
 static void testPairCli() {
     std::printf("[15] Párosítás kijelző nélkül (--pair, pair_cli.hpp)\n");
     using namespace paircli;
+    aq_i18n::set("hu");
     // 1. Keretezés: a kliens kerete maszkolt, a szerverét a FrameReader darabokban is összerakja
     {
         const uint8_t mask[4] = { 1, 2, 3, 4 };
@@ -1791,6 +1792,14 @@ static void testPairCli() {
         CHECK(txt.find("Párosító kód: 123456") != std::string::npos && txt.find("192.168.1.20:47820") != std::string::npos &&
               txt.find("5 percig") != std::string::npos && txt.find("most bekapcsoltam") != std::string::npos,
               "kiírás: kód, cím:port, érvényesség percben, a bekapcsolás jelzése");
+        aq_i18n::set("en");
+        const std::string txtEn = formatPairInfo(p, true);
+        CHECK(txtEn.find("Pairing code: 123456") != std::string::npos && txtEn.find("5 min") != std::string::npos,
+              "kiírás angolul (aq_i18n)");
+        aq_i18n::set("de");
+        const std::string txtDe = formatPairInfo(p, false);
+        CHECK(txtDe.find("Kopplungscode: 123456") != std::string::npos, "kiírás németül (aq_i18n)");
+        aq_i18n::set("hu");
     }
     // 3. Élő próba a valódi híddal: a hálózati elérés ki van kapcsolva, a --pair bekapcsolja és kódot kér
     {
@@ -2877,6 +2886,7 @@ static void testVersionCheck() {
     bridge2.stop();
 
     // 6. A --pair kiírja a frissebb verziót
+    aq_i18n::set("hu");
     paircli::PairInfo pi;
     CHECK(paircli::parseRemote("{\"type\":\"remote\",\"code\":\"123456\",\"update_available\":{\"ver\":\"2.3.0\"}}", pi) &&
               pi.updateVer == "2.3.0" && paircli::formatPairInfo(pi, false).find("frissebb Aqulify: 2.3.0") != std::string::npos,

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { translate } from "@/i18n";
 import { takeClassicUiRetiredNotice } from "@/utils/classicUiRetired";
+import { isDopActive } from "@/utils/signalPathBadge";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
 import {
   BANNER_MIN_DISPLAY_MS,
@@ -243,11 +244,12 @@ export function GlobalBanners() {
     laUndo();
   };
 
-  // F-017: Windows APO DSP figyelmeztetés (a régi updateDspWarn feltételeivel azonos)
+  // F-017: Windows APO DSP figyelmeztetés (a régi updateDspWarn feltételeivel azonos; DoP-nál sosem jelenik meg)
   const showWinApoWarn =
     phase === "connected" &&
     lastStatus?.platform === "windows" &&
     lastStatus?.dspActive === false &&
+    !isDopActive(lastStatus?.path) &&
     Boolean(lastStatus?.pluginExpected) &&
     lastStatus?.dspState !== "idle" &&
     lastStatus?.dspState !== "active";

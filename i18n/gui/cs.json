@@ -3561,6 +3561,7 @@
   "verify.engineEqUnknown": "EQ je ve zvukovém jádře aktivní, ale v této relaci nebyl použit odsud (například po opětovném načtení stránky nebo z jiného zařízení), takže není známo, o jakou korekci nebo kolo jde. Kontrolní měření měří aktuální nastavení.",
   "verify.inChainAlready": "Návrh ({round}. kolo) už je v řetězci zvukového jádra. Jeho účinek ukáže další kontrolní měření.",
   "os.bestBitsNote": "V úrovni Nejlepší cílí dither na 24 bitů (kromě známého 16bitového výhradního výstupu, kde používá 16 bitů; vaše uložená hodnota zůstává zachována).",
+  "os.bestDitherWhileOff": "V úrovni Nejlepší zůstává výstupní dither aktivní i při vypnutém modulu (zpoždění kanálů, úroveň a polarita zůstávají neaktivní).",
   "lim.bestDitherNote": "V úrovni Nejlepší je aktivní šumově tvarovaný dither na konci řetězce, takže vlastní dither limiteru je dočasně vypnutý (vaše uložená hodnota zůstává zachována).",
   "ao.rateHint": "Pro převzorkování a různé vzorkovací frekvence zvolte „Podle zdroje“, jinak může systém zvuk znovu převzorkovat.",
   "ups.taps": "Délka filtru (taps)",

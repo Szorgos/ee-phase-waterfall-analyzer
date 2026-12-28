@@ -6,6 +6,7 @@ import {
   ParamToggle,
   stripInlineHtml,
 } from "@/components/ParamControls";
+import { isTierDitherOnly } from "@/dsp/outstageNeutral";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { DEFAULT_OUTSTAGE, useDspStore } from "@/store/dspStore";
@@ -25,6 +26,7 @@ export function OutstagePanel() {
   const setOutstage = useDspStore((s) => s.setOutstage);
 
   const t = (key: string) => translate(lang, key);
+  const tierDitherOnly = isTierDitherOnly(enabled, qualityTier, os);
 
   return (
     <section className="flex flex-col gap-3" data-testid="panel-outstage">
@@ -110,6 +112,11 @@ export function OutstagePanel() {
           testId="select-os-dither"
         />
         <QualityNote id="dither" />
+        {tierDitherOnly && (
+          <p className="m-0 text-[11px] leading-relaxed text-ink-muted" data-testid="os-best-dither-off-note">
+            {t("os.bestDitherWhileOff")}
+          </p>
+        )}
         <ParamSelect
           label={t("ctl.osBits")}
           value={os.bits}
