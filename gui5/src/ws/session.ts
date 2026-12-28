@@ -8,6 +8,7 @@ import { convolverDisconnected, convolverIngest } from "@/store/roomConvolver";
 import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePiStore } from "@/store/piStore";
+import { quietPausedNow, watchQuiet } from "@/store/quietStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { forgetAudioOptsRequests, useSystemStore } from "@/store/systemStore";
@@ -51,11 +52,15 @@ export function setSpectrumDetail(detail: SpectrumDetail | null): void {
   activeSpectrumGate?.setDetail(detail);
 }
 
-/** Egyetlen helyen dől el, mikor „nem látszik” az ablak: rejtett lap vagy a natív héj takarás-jelzése. */
+/**
+ * Egyetlen helyen dől el, mikor nem kell spektrum: rejtett lap, a natív héj takarás-jelzése, vagy az „Audiofil úri
+ * huncutság” szünetelteti a grafikonokat.
+ */
 function startSpectrumGate(): SpectrumGate {
   const gate = createSpectrumGate({
     send: sendEngineMessage,
-    isHidden: () => (typeof document !== "undefined" && document.hidden) || useAppStore.getState().occluded,
+    isHidden: () =>
+      (typeof document !== "undefined" && document.hidden) || useAppStore.getState().occluded || quietPausedNow(),
     onPaused: () => {
       if (lastSpectrumMsg) publishSpectrum(silentSpectrum(lastSpectrumMsg));
     },
@@ -67,9 +72,11 @@ function startSpectrumGate(): SpectrumGate {
   const unsubApp = useAppStore.subscribe((s, prev) => {
     if (s.occluded !== prev.occluded) gate.update();
   });
+  const unwatchQuiet = watchQuiet(() => gate.update());
   cleanupSpectrumGate = () => {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     unsubApp();
+    unwatchQuiet();
     gate.dispose();
     if (activeSpectrumGate === gate) activeSpectrumGate = null;
   };

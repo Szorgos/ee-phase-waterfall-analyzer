@@ -4,6 +4,7 @@ import { dbToCompactFraction } from "@/analog/analogMath";
 import { isStageVisible, ledNeedsFrames, shouldDrawFrame } from "@/analog/useAnalogFeed";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useQuietPaused } from "@/store/quietStore";
 import { subscribeSpectrum } from "@/ws/session";
 
 /**
@@ -35,8 +36,10 @@ export function CompactLevelMeter() {
   const peakRef = useRef<[SVGRectElement | null, SVGRectElement | null]>([null, null]);
   const clipRef = useRef<[SVGRectElement | null, SVGRectElement | null]>([null, null]);
   const [legacy, setLegacy] = useState(false);
+  const quiet = useQuietPaused();
 
-  const t = (key: string) => translate(lang, key);
+  const t = (key: string, vars?: Record<string, string>) => translate(lang, key, vars);
+  const label = quiet ? t("quiet.paused", { name: t("quiet.name") }) : t("player.levelMeterAria");
 
   useEffect(() => {
     const model = new AnalogFeedModel();
@@ -166,10 +169,10 @@ export function CompactLevelMeter() {
     <div
       ref={hostRef}
       className={`flex items-center shrink-0 w-[132px] xl:w-[172px] h-[30px] px-1.5 rounded-[var(--r-md)] border border-border bg-surface-0 ${
-        legacy ? "opacity-55" : ""
+        legacy || quiet ? "opacity-55" : ""
       }`}
       dir="ltr"
-      title={legacy ? t("analog.cap.noChannel") : t("player.levelMeterAria")}
+      title={legacy && !quiet ? t("analog.cap.noChannel") : label}
       data-testid="player-level-meter"
       data-legacy={legacy ? "1" : "0"}
     >
@@ -177,7 +180,7 @@ export function CompactLevelMeter() {
         viewBox="0 0 226 32"
         className="w-full h-full block"
         role="img"
-        aria-label={t("player.levelMeterAria")}
+        aria-label={label}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">

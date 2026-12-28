@@ -5,6 +5,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { DEFAULT_HARMONICS, easedNow, EVEN_AMOUNT, hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, tubeLimit, type MoodId } from "@/dsp/harmonics";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { QuietNotice } from "../QuietNotice";
 import { About } from "./About";
 import { MoodStage } from "./MoodStage";
 import { ClipWarning, HarmSlider, KindLegend, useClipping, useNumbers, useT } from "./parts";
@@ -160,6 +161,7 @@ export function HarmonicsStage() {
         </header>
         <div className="aq-harm-view">
           {about ? <About key={String(tube)} pages={tube ? TUBE_PAGES : MOOD_PAGES} onClose={() => setAbout(false)} /> : tube ? <TubeStage /> : <MoodStage />}
+          <QuietNotice place="over" />
         </div>
         <footer className="aq-harm-foot">
           {warn ? (

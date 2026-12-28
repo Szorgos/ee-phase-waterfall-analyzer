@@ -164,6 +164,7 @@ export function buildAudioOptsPayload(
     out.rgPreamp = Number.isFinite(rgp) ? Math.max(-15, Math.min(15, rgp)) : DEFAULT_AUDIO_OPTS.rgPreamp;
     out.rgClip = opts.rgClip !== false;
     out.preload = Boolean(opts.preload);
+    if (caps.quietPlayback === true) out.quietPlayback = Boolean(opts.quietPlayback);
     out.loadAdvisor = opts.loadAdvisor !== false;
 
     out.upsampleRule = Number.isFinite(Number(opts.upsampleRule)) ? Number(opts.upsampleRule) : 0;

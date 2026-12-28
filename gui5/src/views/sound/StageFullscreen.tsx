@@ -6,6 +6,7 @@ import { ReasonButton } from "@/components/ReasonButton";
 import { playerReasons } from "@/utils/playerReasons";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { useQuietStore } from "@/store/quietStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
@@ -40,6 +41,8 @@ export interface StageFullscreenProps {
   barTestIdPrefix?: string;
   /** A Kilépés gomb `data-testid` értéke (pl. `"btn-analog-fs-exit"`). */
   exitBtnTestId?: string;
+  /** Élő grafikon van-e benne: amíg nyitva van, a szüneteltetés nem veszi el (a dalszöveg nem az). */
+  live?: boolean;
   t: (key: string, vars?: Record<string, string | number>) => string;
   onClose: () => void;
   /** A teljes képernyős színpad tartalma; az `exit` függvénnyel (pl. dupla kattintásra) kiléphet. */
@@ -61,6 +64,7 @@ export function StageFullscreen({
   dataStyle,
   barTestIdPrefix = "stage-fs",
   exitBtnTestId = "btn-stage-fs-exit",
+  live = true,
   t,
   onClose,
   children,
@@ -148,6 +152,8 @@ export function StageFullscreen({
       if (!closedRef.current) setWindowFullscreen(false);
     };
   }, [exitFullscreen]);
+
+  useEffect(() => (live ? useQuietStore.getState().hold() : undefined), [live]);
 
   // Lejátszás közben a kijelző ne sötétüljön el; szünetben és kilépéskor igen
   useEffect(() => {

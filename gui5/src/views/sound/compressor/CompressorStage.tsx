@@ -2,6 +2,7 @@ import { Card } from "@/components/ui/Card";
 import { COMP_PRESETS, compDefaults, compHasEffect, compPresetOf, compPresetPatch, type CompPresetId } from "@/dsp/compressor";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { QuietNotice } from "../QuietNotice";
 import { ClipWarning, HarmSlider, useClipping, useNumbers, useT } from "../harmonics/parts";
 import { TimeStage } from "./TimeStage";
 
@@ -77,6 +78,7 @@ export function CompressorStage() {
         </header>
         <div className="aq-harm-view">
           <TimeStage />
+          <QuietNotice place="over" />
         </div>
         <footer className="aq-harm-foot">
           {warn ? <ClipWarning testId="comp-clip" /> : <span>{t("comp.note")}</span>}

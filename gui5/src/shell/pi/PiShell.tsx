@@ -7,11 +7,13 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePiStore } from "@/store/piStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { useQuietPaused } from "@/store/quietStore";
 import { readUrlHideCursor } from "@/utils/displayMode";
 import type { GfxMode } from "@/utils/hostEnv";
 import { PI_MACHINES, presetOf, stepMachine } from "@/utils/piLayout";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 import { AnalogStage } from "@/views/sound/AnalogStage";
+import { QuietNotice } from "@/views/sound/QuietNotice";
 
 /**
  * Kis kijelző (Pi, 800×480) keret (terv-pi-kis-kijelzo-2026-12-21, 1. lépés).
@@ -40,6 +42,7 @@ export function PiShell() {
   const connection = useAppStore((s) => s.connectionPhase);
   const connected = connection === "connected";
   const occluded = useAppStore((s) => s.occluded);
+  const quiet = useQuietPaused();
   const setDisplayModePref = useAppStore((s) => s.setDisplayModePref);
   const gfxMode = useAppStore((s) => s.gfxMode);
   const setGfxMode = useAppStore((s) => s.setGfxMode);
@@ -249,7 +252,11 @@ export function PiShell() {
             </div>
           )}
           <div className="aq-pi-stage" data-testid="pi-stage" data-machine={layout.machine}>
-            <AnalogStage variant="pi" machine={layout.machine} showReadout={layout.dbfs} />
+            {quiet ? (
+              <QuietNotice place="stage" />
+            ) : (
+              <AnalogStage variant="pi" machine={layout.machine} showReadout={layout.dbfs} />
+            )}
           </div>
         </section>
       </div>

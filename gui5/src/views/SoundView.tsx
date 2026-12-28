@@ -9,6 +9,7 @@ import { HelpLink } from "@/help/HelpLink";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { useQuietPaused } from "@/store/quietStore";
 import type { ViewSlots } from "@/types/layout";
 import type { ChainModuleId } from "@/ws/protocol";
 import { AnalogStage } from "./sound/AnalogStage";
@@ -26,6 +27,7 @@ import {
 } from "./sound/ModuleStageCanvas";
 import { ConvolverStage } from "./sound/ConvolverStage";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
+import { QuietNotice } from "./sound/QuietNotice";
 import { SoundStatusRow } from "./sound/SoundStatusRow";
 import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
 import { SpectrogramStage } from "./sound/spectrogram/SpectrogramStage";
@@ -79,6 +81,7 @@ function EqStageCard() {
           />
         )}
         <EqSpectrumCanvas onCursorReadout={setCursor} notesBelow />
+        <QuietNotice place="over" />
       </div>
       <TargetDownloadNotice />
       <CompareCurves cursor={cursor} />
@@ -93,6 +96,18 @@ function SoundStage() {
   const harmonics = useDspStore((s) => s.caps.includes(HARMONICS_CAP));
   const compressor = useDspStore((s) => s.caps.includes(COMPRESSOR_CAP));
   const stageMode = useDspStore((s) => s.stageMode);
+
+  const quiet = useQuietPaused();
+
+  // „Audiofil úri huncutság”: a folyamatosan mozgó nézetek szünetben el sem készülnek
+  if (quiet && stageMode !== "curve") {
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <QuietNotice place="stage" />
+        <SoundStatusRow />
+      </Card>
+    );
+  }
 
   // R5: egyszerre kizárólag egy színpadvászon mountolódik és rajzol
   if (stageMode === "waterfall") {
@@ -154,6 +169,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <LimiterMetersCanvas />
+        <QuietNotice place="row" />
         <SoundStatusRow />
       </Card>
     );
@@ -163,6 +179,7 @@ function SoundStage() {
     return (
       <Card as="section" className="aq-sound-stage-card">
         <BassMetersCanvas />
+        <QuietNotice place="row" />
         <SoundStatusRow />
       </Card>
     );
@@ -171,6 +188,7 @@ function SoundStage() {
   return (
     <Card as="section" className="aq-sound-stage-card">
       <LiveSpectrumCanvas />
+      <QuietNotice place="row" />
       <SoundStatusRow />
     </Card>
   );

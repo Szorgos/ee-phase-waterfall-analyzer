@@ -59,6 +59,7 @@ export const SETTINGS_SEARCH_KEYS = {
     "ao.rgClip",
     "ao.preload",
     "ao.dsdDop",
+    "quiet.name",
     "ao.enableBtn",
   ],
   rate: [

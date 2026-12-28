@@ -12,6 +12,7 @@ import { closeHelp, useHelpStore } from "./helpStore";
 import { liveHelpLines } from "./liveStatus";
 import type { Block, Inline, LabelOf } from "./markdown";
 import { goToPlace, helpPlace, placeLabel } from "./places";
+import { QuietResults } from "./quietResults";
 import { searchHelp } from "./search";
 import "./help.css";
 
@@ -174,6 +175,7 @@ function ArticleView({ article, t, onOpen }: { article: HelpArticle; t: T; onOpe
         </p>
       )}
       <Blocks blocks={article.blocks} labelOf={labelOf} />
+      {article.id === "audiofil-huncutsag" && <QuietResults />}
       {related.length > 0 && (
         <nav className="aq-help-related" aria-label={t("help.related")}>
           <h3 lang={lang}>{t("help.related")}</h3>
