@@ -17,8 +17,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type QueueItem } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useVideoStore } from "@/store/videoStore";
-import { FilmThumb } from "@/views/nowplaying/VideoQueue";
-import { FolderFilms } from "./FolderFilms";
+import { FolderFilms, LibraryThumb } from "./FolderFilms";
 import { LongList, rowAttrs, type RowSlot } from "./LongList";
 
 /** A számsor magassága (px), a zenetar.css szerint (.aq-zt-szam-nagy). */
@@ -203,7 +202,7 @@ export function FoldersPane() {
                       >
                         <span className="aq-zt-mforma" aria-hidden="true">
                           <span className="aq-zt-gerincek" data-film={n.films !== null ? "true" : undefined}>
-                            {onlyFilms && (f.videoIds ?? []).slice(0, 3).map((id) => <FilmThumb key={id} id={id} library />)}
+                            {onlyFilms && (f.videoIds ?? []).slice(0, 3).map((id) => <LibraryThumb key={id} id={id} />)}
                             {folderSpines(f.id, f.tracks).map((g, i) => (
                               <i key={i} data-tone={g.tone || undefined} style={{ height: g.height }} />
                             ))}

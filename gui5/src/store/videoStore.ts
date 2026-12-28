@@ -8,6 +8,7 @@
  */
 import { create } from "zustand";
 import { useAppStore } from "@/store/appStore";
+import { posterDone, postersHosted, pumpPosters, takePaths } from "@/store/libraryPosters";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
@@ -47,19 +48,6 @@ export function previewKey(t: number, duration: number): string {
   return (Math.floor(t / step) * step).toFixed(1);
 }
 const askedPosters = new Set<string>();
-/** A Zenetár filmjeinek kis képe: a kérések egy rövid ideig gyűlnek, hogy egy görgetés ne filmenként kérdezzen. */
-const POSTER_WAIT_MS = 60, POSTER_BATCH = 100;
-let posterWant: string[] = [];
-let posterTimer: ReturnType<typeof setTimeout> | null = null;
-/** Elment-e a `video_host`: útvonalat a motor csak a bejelentkezett ablaknak ad, a korábbi kérésre nem jön válasz. */
-let hosted = false;
-function askPaths(): void {
-  posterTimer = null;
-  if (!hosted) return;   // a bejelentkezés után magától elindul
-  const ids = posterWant.splice(0, POSTER_BATCH);
-  if (ids.length) sendEngineMessage({ type: "video_paths", ids });
-  if (posterWant.length) posterTimer = setTimeout(askPaths, POSTER_WAIT_MS);
-}
 
 /** A megjegyzett válasz arra, hol menjen a film. A kijelzőt a neve és a mérete azonosítja, mert a sorszáma változhat. */
 export const STORAGE_VIDEO_SCREEN = "aqulify_video_screen";
@@ -138,8 +126,6 @@ export interface VideoState {
   playKnown: (id: string) => void;
   askPreview: (t: number, duration: number) => void;
   askPoster: (id: string) => void;
-  /** Ugyanaz a Zenetár filmjére, amelyet az ablak még nem ismer: előbb a motor mondja meg neki, hol van */
-  askLibraryPoster: (id: string) => void;
   copySnapshot: () => void;
   dropFiles: () => void;
   openUrl: (url: string) => void;
@@ -194,6 +180,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         if (get().engine?.token !== st.token || (get().engine?.status === "idle") !== (st.status === "idle")) sendEngineMessage({ type: "video_list" });
         set({ engine: st, ...(st.status !== "idle" ? { openError: "" } : {}) });
         if (st.status === "idle") screenDecided = false;
+        pumpPosters();   // film végén a félretett kis képek folytatódnak
         if (get().askScreen && (st.status === "idle" || st.status === "error")) set({ askScreen: null });
         if (st.status === "idle" && get().fullscreen) get().setFullscreen(false);
         return;
@@ -238,8 +225,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       }
       case "video_paths": {   // az útvonal csak átmegy az ablakhoz: sem a tárolóba, sem a naplóba nem kerül
         const got = ((msg as { items?: Array<{ id?: unknown; path?: unknown }> }).items ?? []).filter((x): x is { id: string; path: string } => typeof x.id === "string" && typeof x.path === "string");
-        if (got.length === 0) return;
-        void nativeVideoCall({ op: "learn", paths: got.map((x) => x.path) }).then(() => nativeVideoCall({ op: "poster", ids: got.map((x) => x.id) }));
+        takePaths(got);
         return;
       }
       case "queue_result": {
@@ -264,12 +250,11 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       const { codecGuide, ...host } = info;
       set({ screens: info.screens, codecGuide: codecGuide ?? "" });
       sendEngineMessage({ type: "video_host", ...host, ...(hereToken ? { token: hereToken } : {}) });
-      hosted = true;
-      if (posterWant.length) askPaths();
+      postersHosted(true);
     });
   },
   onDisconnected: () => {
-    hosted = false;
+    postersHosted(false);
     set({ engine: null });
   },
 
@@ -299,12 +284,6 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     if (get().posters[id] || askedPosters.has(id)) return;
     askedPosters.add(id);
     void nativeVideoCall({ op: "poster", ids: [id] });
-  },
-  askLibraryPoster: (id) => {
-    if (get().posters[id] || askedPosters.has(id) || typeof window.aqVideoNative !== "function" || useAppStore.getState().activeTargetId !== "local") return;
-    askedPosters.add(id);
-    posterWant.push(id);
-    posterTimer ??= setTimeout(askPaths, POSTER_WAIT_MS);
   },
   copySnapshot: () => void nativeVideoCall({ op: "copy" }),
   dropFiles: () => {
@@ -408,6 +387,7 @@ export function bindNativeVideo(): () => void {
           for (const id of askedPosters) if (!posters[id] && Object.keys(posters).length >= MAX_IMAGES) askedPosters.delete(id);   // a kiszorult kép újra kérhető
         }
         else askedPosters.delete(str(ev.id));   // később, a film megnyitása után már lehet
+        posterDone(str(ev.id), Boolean(ev.src));
         return;
       case "shot":
         useVideoStore.setState({ shot: { src: str(ev.src), copied: false } });

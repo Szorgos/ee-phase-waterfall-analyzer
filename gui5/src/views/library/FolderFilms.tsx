@@ -2,8 +2,9 @@ import { Clapperboard, Play } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { translate, type LangCode } from "@/i18n";
+import { wantPoster } from "@/store/libraryPosters";
 import { usePlayerStore, type FolderFilm } from "@/store/playerStore";
-import { FilmThumb } from "@/views/nowplaying/VideoQueue";
+import { useVideoStore } from "@/store/videoStore";
 
 /** Egyszerre ennyi film kártyája épül fel; görgetéskor jön a következő adag. */
 export const FILMS_PAGE = 120;
@@ -21,10 +22,31 @@ function useNear<T extends HTMLElement>(margin: string) {
   return [ref, near] as const;
 }
 
+/** Film kis képe a Zenetárban: csak addig kér képet, amíg látszik (figyelő nélküli környezetben mindig). */
+export function LibraryThumb({ id }: { id: string }) {
+  const src = useVideoStore((s) => s.posters[id]);
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => setSeen(es[es.length - 1]!.isIntersecting), { rootMargin: "120px" });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!seen || src) return;
+    wantPoster(id, true);
+    return () => wantPoster(id, false);
+  }, [id, seen, src]);
+  return (
+    <span ref={ref} className="aq-vid-thumb" aria-hidden="true" data-testid="video-thumb">
+      {src ? <img src={src} alt="" /> : <Clapperboard size={13} />}
+    </span>
+  );
+}
+
 const FilmCard = memo(function FilmCard({ film, lang }: { film: FolderFilm; lang: LangCode }) {
   const playFilms = usePlayerStore((s) => s.playFilms);
-  // a kép csak a látható kártyához készül: egy kép elkészítése időbe telik
-  const [ref, near] = useNear<HTMLButtonElement>("120px");
   const part = film.position > 0 && film.duration > 0;
   const left = Math.max(1, Math.ceil((film.duration - film.position) / 60));
   const info = part
@@ -35,9 +57,9 @@ const FilmCard = memo(function FilmCard({ film, lang }: { film: FolderFilm; lang
       ? formatDuration(film.duration)
       : "";
   return (
-    <button ref={ref} type="button" className="aq-zt-film" title={film.title} onClick={() => playFilms([film.id])} data-testid="folder-film">
+    <button type="button" className="aq-zt-film" title={film.title} onClick={() => playFilms([film.id])} data-testid="folder-film">
       <span className="aq-zt-film-kep">
-        {near ? <FilmThumb id={film.id} library /> : <span className="aq-vid-thumb" aria-hidden="true"><Clapperboard size={13} /></span>}
+        <LibraryThumb id={film.id} />
         <em aria-hidden="true"><Play size={17} /></em>
         {part && <i aria-hidden="true"><i style={{ width: `${Math.min(100, (100 * film.position) / film.duration)}%` }} /></i>}
       </span>

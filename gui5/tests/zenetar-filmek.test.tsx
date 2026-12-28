@@ -45,6 +45,7 @@ beforeEach(async () => {
   await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });   // az ablak bejelentkezett
   sent = [];
   native = [];
+  act(() => usePlayerStore.setState((x) => ({ media: { ...x.media, playing: false } })));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   act(() => root.render(<FoldersPane />));
@@ -98,7 +99,7 @@ describe("filmek a Zenetár mappáiban", () => {
     folder({ videos: [film("v_p1"), film("v_p2")] });
     act(() => vi.advanceTimersByTime(100));
     expect(sent.filter((m) => m.type === "video_paths")).toEqual([]);
-    await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });
+    await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(100); });
     expect(sent.map((m) => m.type).filter((x) => /^video_/.test(String(x)))).toEqual(["video_host", "video_paths"]);
     native = [];
     expect(sent.filter((m) => m.type === "video_paths")).toEqual([{ type: "video_paths", ids: ["v_p1", "v_p2"] }]);
@@ -108,6 +109,70 @@ describe("filmek a Zenetár mappáiban", () => {
     act(() => (window as unknown as { aqVideoEvent: (e: unknown) => void }).aqVideoEvent({ event: "poster", id: "v_p1", src: "data:image/jpeg;base64,AAAA" }));
     expect(all(".aq-zt-film").map((e) => e.querySelector("img") !== null)).toEqual([true, false]);
     expect(JSON.stringify([useVideoStore.getState(), usePlayerStore.getState()])).not.toContain("titkos");
+  });
+
+  it("nagy mappa: csak a látszó filmek képe készül, egyszerre kettő, zene közben egy; film alatt szünetel", async () => {
+    const seen = new Map<Element, (on: boolean) => void>();
+    vi.stubGlobal("IntersectionObserver", class {
+      cb: (es: unknown[]) => void;
+      constructor(cb: (es: unknown[]) => void) { this.cb = cb; }
+      observe(el: Element) { seen.set(el, (on) => this.cb([{ isIntersecting: on }])); }
+      disconnect() {}
+    });
+    const see = (from: number, to: number, on: boolean) => act(() => { all(".aq-zt-film .aq-vid-thumb").slice(from, to).forEach((e) => seen.get(e)!(on)); });
+    const wait = (ms = 100) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `v_n${from + i}`);
+    const asks = () => sent.filter((m) => m.type === "video_paths").flatMap((m) => m.ids as string[]);
+    const paths = (list: string[]) => answer({ type: "video_paths", items: list.map((id) => ({ id, path: `/f/${id}.mkv` })) });
+    const posters = () => native.filter((n) => n.op === "poster").flatMap((n) => n.ids as string[]);
+    const done = (id: string, src = "data:image/jpeg;base64,AAAA") => act(() => (window as unknown as { aqVideoEvent: (e: unknown) => void }).aqVideoEvent({ event: "poster", id, src }));
+
+    folder({ videos: ids(0, 400).map((id) => film(id)) });
+    await wait();
+    expect(asks()).toEqual([]);
+    see(0, 10, true);
+    await wait();
+    expect(asks()).toEqual(ids(0, 10));
+    paths(ids(0, 10));
+    await wait();
+    expect(posters()).toEqual(ids(0, 2));
+    // továbbgörgetve a kigördültek kiesnek, az újak következnek
+    see(0, 10, false);
+    see(20, 30, true);
+    await wait();
+    see(20, 30, false);
+    see(50, 60, true);
+    await wait();
+    paths(ids(20, 30));   // a korábbi kérés válasza a közben láthatóvá vált filmeket nem ejti ki
+    await wait();
+    expect(asks().slice(-10)).toEqual(ids(50, 60));
+    paths(ids(50, 60));
+    await wait();
+    done("v_n0");
+    done("v_n1", "");
+    expect(posters()).toEqual([...ids(0, 2), ...ids(50, 52)]);
+    // zene közben egyszerre egy
+    act(() => usePlayerStore.setState((x) => ({ media: { ...x.media, playing: true } })));
+    done("v_n50");
+    expect(posters()).toHaveLength(4);
+    done("v_n51");
+    expect(posters().slice(4)).toEqual(["v_n52"]);
+    // film alatt nem indul új; a végén folytatódik
+    answer({ type: "video_state", status: "playing", token: 5 });
+    done("v_n52");
+    await wait(1000);
+    expect(posters()).toHaveLength(5);
+    answer({ type: "video_state", status: "idle", token: 0 });
+    expect(posters().slice(5)).toEqual(["v_n53"]);
+    // válasz nélkül sem akad el
+    await wait(21_000);
+    expect(posters().at(-1)).toBe("v_n54");
+    // a kép nélkül maradt film újra látszva ismét sorra kerül
+    see(50, 60, false);
+    see(1, 2, true);
+    await wait();
+    expect(asks().at(-1)).toBe("v_n1");
+    vi.unstubAllGlobals();
   });
 
   it("böngészőben és távoli gépnél nem kér útvonalat", () => {
