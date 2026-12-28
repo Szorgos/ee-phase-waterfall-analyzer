@@ -386,6 +386,13 @@
   user-select: none;
 }
 
+/* a tányér peremének pöttysávja (lemezjátszó): a hely és a háttérkép a rajzból jön */
+.an-photo-strobe {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
 .an-photo-plane {
   position: absolute;
   left: 0;

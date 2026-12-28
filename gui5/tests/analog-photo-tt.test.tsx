@@ -9,12 +9,21 @@ import vm from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { armTargetAngle, TT } from "@/analog/analogMath";
+import { armTargetAngle, PLATTER_DEG_PER_S, TT } from "@/analog/analogMath";
 import {
   PHOTO_TURNTABLE_ARM_CALIBRATION,
   PHOTO_TURNTABLE_PLATE_CALIBRATION,
   type Point2D,
 } from "@/analog/photoCalibration";
+import {
+  STROBE_ARC,
+  STROBE_DRIFT_DOTS,
+  STROBE_PITCH_DEG,
+  strobePhaseDeg,
+  strobePoint,
+  strobeRowAngles,
+} from "@/analog/photoStrobe";
+import { ANALOG_LOW_GFX_FPS } from "@/analog/useAnalogFeed";
 import { PHOTO_ARM_FRAME_COUNT, PHOTO_ARM_PHASE_MAX, photoArmFrame, photoArmPhase } from "@/analog/photoTurntable";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -131,6 +140,46 @@ describe("„Fotó – élő” lemezjátszó (F5): tiszta számítás", () => {
   });
 });
 
+describe("photoStrobe – a perem vándorló pöttysora", () => {
+  const BAND = PHOTO_TURNTABLE_PLATE_CALIBRATION.strobeBand;
+
+  it("a tányérszöggel arányosan, a forgás irányába halad, és a teljes fordulatnál nincs ugrás", () => {
+    expect(Number.isInteger(STROBE_DRIFT_DOTS)).toBe(true);
+    expect(strobePhaseDeg(0)).toBe(0);
+    expect(strobePhaseDeg(9)).toBeCloseTo((9 / 360) * STROBE_DRIFT_DOTS * STROBE_PITCH_DEG, 9);
+    // a 360° → 0° váltás két oldalán a minta azonos (az osztás egész számú többszöröse)
+    const before = strobePhaseDeg(359.999);
+    expect(Math.min(before, STROBE_PITCH_DEG - before)).toBeLessThan(0.001);
+    // elöl balra (az óramutató szerint forgó tányér közelebbi oldala balra megy), hátrafelé soha
+    expect(strobePoint(0.5, 91).x).toBeLessThan(strobePoint(0.5, 90).x);
+  });
+
+  it("képkockánként jóval fél osztás alatt lép 15 kép/s mellett is, ezért nem látszik visszafelé forogni", () => {
+    const perFrame = (PLATTER_DEG_PER_S / 360) * STROBE_DRIFT_DOTS * (1 / ANALOG_LOW_GFX_FPS);
+    expect(perFrame).toBeGreaterThan(0);
+    expect(perFrame).toBeLessThan(0.25);
+  });
+
+  it("a pontok a két kalibrált peremellipszis közt vannak; oldalt sűrűbbek, mint elöl", () => {
+    for (let deg = 0; deg <= 180; deg += 5) {
+      for (const [v, e] of [[0, BAND.top], [1, BAND.bottom]] as const) {
+        const p = strobePoint(v, deg);
+        const rx = p.x < e.cx ? e.rxLeft : e.rxRight;
+        expect(((p.x - e.cx) / rx) ** 2 + ((p.y - e.cy) / e.ry) ** 2).toBeCloseTo(1, 6);
+      }
+    }
+    const gap = (deg: number) => {
+      const a = strobePoint(0.55, deg);
+      const b = strobePoint(0.55, deg + STROBE_PITCH_DEG);
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    expect(gap(90)).toBeGreaterThan(gap(30) * 1.1);
+    expect(gap(30)).toBeGreaterThan(gap(5) * 1.3);
+    // a középső sor fél osztással eltolva
+    expect(strobeRowAngles(1, 0)[0]! - strobeRowAngles(0, 0)[0]!).toBeCloseTo(STROBE_PITCH_DEG / 2, 9);
+  });
+});
+
 describe("„Fotó – élő” lemezjátszó (F5): a valódi AnalogStage", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -157,6 +206,8 @@ describe("„Fotó – élő” lemezjátszó (F5): a valódi AnalogStage", () =
     reduced = false;
     vi.spyOn(wsSession, "subscribeSpectrum").mockImplementation(() => () => {});
     vi.spyOn(wsSession, "sendEngineMessage").mockReturnValue(true);
+    // a jsdom-ban nincs vászon: a pöttysor saját tesztje ad helyette rögzítőt
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
       rafQueue.push(cb);
       return rafQueue.length;
@@ -283,6 +334,132 @@ describe("„Fotó – élő” lemezjátszó (F5): a valódi AnalogStage", () =
     expect(q('[data-testid="analog-drawing"]')?.getAttribute("data-state")).toBe("paused");
   });
 
+  describe("a perem pöttysora a vásznon", () => {
+    type Quad = Point2D[];
+    /** a látható vásznon lévő pöttyök (az alaplap koordinátáiban): a két bekevert állás súlyozott közepe */
+    let quads: Quad[];
+    let paints: number;
+    let loads: Array<() => void>;
+    const RECT = PHOTO_TURNTABLE_PLATE_CALIBRATION.strobeBand.rect;
+
+    beforeEach(() => {
+      quads = [];
+      paints = 0;
+      loads = [];
+      // vásznanként egy rögzítő: az állások vásznára útvonal kerül, a látható vászonra ezek másolata
+      const kept = new WeakMap<object, { dots: Quad[]; ctx: object }>();
+      const make = (canvas: HTMLCanvasElement) => {
+        let path: Quad[] = [];
+        const rec = { dots: [] as Quad[], ctx: {} as object };
+        const layers: Array<{ dots: Quad[]; w: number }> = [];
+        rec.ctx = {
+          globalAlpha: 1,
+          clearRect: () => {
+            expect(canvas.dataset.part).toBe("strobe");
+            paints++;
+            layers.length = 0;
+          },
+          drawImage(this: { globalAlpha: number }, src: HTMLCanvasElement) {
+            layers.push({ dots: kept.get(src)!.dots, w: this.globalAlpha });
+            // a két állás közt a pötty egy lépést halad; a következő osztásba átforduló állásnál a sorok eltolódnak
+            const [p, q] = layers;
+            quads = p!.dots;
+            if (q && q.dots.length === p!.dots.length && Math.abs(q.dots[60]![0]!.x - p!.dots[60]![0]!.x) < 2) {
+              quads = p!.dots.map((d, i) => d.map((c, k) => ({ x: c.x * p!.w + q.dots[i]![k]!.x * q.w, y: c.y * p!.w + q.dots[i]![k]!.y * q.w })));
+            }
+          },
+          beginPath: () => (path = []),
+          moveTo: (x: number, y: number) => path.push([{ x: x + RECT.x, y: y + RECT.y }]),
+          lineTo: (x: number, y: number) => path[path.length - 1]!.push({ x: x + RECT.x, y: y + RECT.y }),
+          closePath: () => {},
+          fill: () => (rec.dots = path),
+          createPattern: () => ({}),
+        };
+        kept.set(canvas, rec);
+        return rec;
+      };
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+        return (kept.get(this) ?? make(this)).ctx;
+      } as never);
+      vi.stubGlobal(
+        "Image",
+        class {
+          onload: (() => void) | null = null;
+          src = "";
+          constructor() {
+            loads.push(() => this.onload?.());
+          }
+        }
+      );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const mid = (d: Quad): Point2D => ({ x: d.reduce((a, p) => a + p.x, 0) / d.length, y: d.reduce((a, p) => a + p.y, 0) / d.length });
+    /** a felső sor elöl lévő (a középhez legközelebbi) pöttyének helye */
+    const front = () => quads.map(mid).filter((p) => p.y < 503).reduce((a, p) => (Math.abs(p.x - 712) < Math.abs(a.x - 712) ? p : a));
+    const start = () => {
+      act(() => root.render(<AnalogStage />));
+      act(() => loads.forEach((f) => f()));
+    };
+
+    it("lejátszás közben a forgás irányába halad, szünetben a tányérral együtt lassul és megáll", () => {
+      start();
+      runFrames(120);
+      const pitch = strobePoint(0.24, 90).x - strobePoint(0.24, 90 + STROBE_PITCH_DEG).x;
+      let sum = 0;
+      for (let i = 0; i < 30; i++) {
+        const a = front().x;
+        runFrames(2);
+        // két kocka közt a pötty balra lép; ha közben a következő pötty lett a középső, egy osztás a különbség
+        let d = front().x - a;
+        if (d > pitch / 2) d -= pitch;
+        expect(d).toBeLessThan(0.5);
+        sum -= d;
+      }
+      // 1 s alatt (200/360) · STROBE_DRIFT_DOTS osztás
+      expect(sum / pitch).toBeCloseTo((PLATTER_DEG_PER_S / 360) * STROBE_DRIFT_DOTS, 0);
+      setMedia({ playing: false, position: 30 });
+      runFrames(300);
+      const stopped = JSON.stringify(quads);
+      const n = paints;
+      runFrames(30);
+      expect(JSON.stringify(quads)).toBe(stopped);
+      expect(paints).toBe(n);
+    });
+
+    it("minden pötty a kalibrált sávban van, és a vászon a sáv helyén áll a fotó és az SVG között", () => {
+      start();
+      runFrames(20);
+      const { top, bottom } = PHOTO_TURNTABLE_PLATE_CALIBRATION.strobeBand;
+      expect(quads.length).toBeGreaterThan(3 * 90);
+      const r2 = (p: Point2D, e: { cx: number; cy: number; rxLeft: number; rxRight: number; ry: number }) =>
+        ((p.x - e.cx) / (p.x < e.cx ? e.rxLeft : e.rxRight)) ** 2 + ((p.y - e.cy) / e.ry) ** 2;
+      for (const p of quads.map(mid).filter((c) => c.y > 420)) {
+        expect(r2(p, top)).toBeGreaterThan(1);
+        expect(r2(p, bottom)).toBeLessThan(1);
+      }
+      const canvas = part("strobe") as unknown as HTMLCanvasElement;
+      expect([canvas.width, canvas.height]).toEqual([RECT.width, RECT.height]);
+      expect(canvas.style.left).toBe(`${RECT.x}px`);
+      expect(canvas.style.top).toBe(`${RECT.y}px`);
+      expect(canvas.previousElementSibling?.tagName).toBe("IMG");
+      expect(canvas.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
+      expect(STROBE_ARC.from).toBeLessThan(0);
+      expect(STROBE_ARC.to).toBeGreaterThan(180);
+    });
+
+    it("kevesebb mozgásnál és álló lemeznél a pöttyök láthatók, de állnak", () => {
+      reduced = true;
+      start();
+      runFrames(3);
+      const first = JSON.stringify(quads);
+      expect(quads.length).toBeGreaterThan(0);
+      runFrames(60);
+      expect(JSON.stringify(quads)).toBe(first);
+      expect(paints).toBe(1);
+    });
+  });
+
   it("tekerés: a kar simán (stepArm) az új pozícióhoz megy; a szám végén a belső kifutásnál, megállításkor parkol", () => {
     act(() => root.render(<AnalogStage />));
     runFrames(90);
@@ -369,7 +546,7 @@ describe("„Fotó – élő” lemezjátszó (F5): a valódi AnalogStage", () =
   });
 
   it("a fotós lemezjátszó forrásában nincs álszignál, saját hurok, gomb, tekerősáv, CSS-átmenet vagy bizonyítatlan állítás", () => {
-    for (const f of ["src/views/sound/analog/PhotoTurntableDrawing.tsx", "src/analog/photoTurntable.ts"]) {
+    for (const f of ["src/views/sound/analog/PhotoTurntableDrawing.tsx", "src/analog/photoTurntable.ts", "src/analog/photoStrobe.ts"]) {
       const src = fs.readFileSync(path.resolve(GUI5, f), "utf8");
       expect(src, f).not.toMatch(
         /meterSignal|AudioContext|requestAnimationFrame|onTogglePlay|onSeek|transition\s*:|willChange|will-change\s*:|ANSI|WCAG|Calibrated|STEREO LP/
