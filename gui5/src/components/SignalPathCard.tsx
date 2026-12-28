@@ -1,4 +1,5 @@
 import { ArrowRight, Bluetooth, CheckCircle2, Cpu, Radio, Speaker } from "lucide-react";
+import { isPhaseSmoothOn } from "@/dsp/phaseSmooth";
 import { isSubsonicOn } from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -47,6 +48,7 @@ export function useSignalPath() {
 
   const modules = useDspStore((s) => s.modules);
   const subsonicOn = useDspStore(isSubsonicOn);
+  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
   const activePreset = useDspStore((s) => s.presetsDoc.active);
   const currentSink = useDspStore((s) => s.currentSink);
   const outputSinks = useDspStore((s) => s.outputSinks);
@@ -59,7 +61,7 @@ export function useSignalPath() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const activeCount = DSP_MODULE_KEYS.filter((id) => modules[id]).length + (subsonicOn ? 1 : 0);
+  const activeCount = DSP_MODULE_KEYS.filter((id) => modules[id]).length + (subsonicOn ? 1 : 0) + (phaseSmoothOn ? 1 : 0);
   const path = lastStatus?.path;
   const dopInfo = path?.dop && typeof path.dop === "object" ? path.dop : null;
   const dopActive = path?.dop === true || Boolean(dopInfo?.active);

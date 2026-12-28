@@ -89,6 +89,10 @@ target_link_libraries(test_harmonics PRIVATE ee_dsp_core Threads::Threads)
 add_executable(test_dynamics src/test_dynamics.cpp)
 target_link_libraries(test_dynamics PRIVATE ee_dsp_core Threads::Threads)
 
+# 6f. Tesztalkalmazás: csúszkák húzása szóló hang közben (kattanás, kiesés, blokkméret, álló beállítás ujjlenyomata; --bench: CPU-idő)
+add_executable(test_drag src/test_drag.cpp)
+target_link_libraries(test_drag PRIVATE ee_dsp_core Threads::Threads)
+
 # 7. Tesztalkalmazás: mintavételi frekvencia × blokkméret mátrix (átlátszóság, blokkfüggetlenség, szintek)
 add_executable(test_matrix src/test_matrix.cpp)
 target_link_libraries(test_matrix PRIVATE ee_dsp_core Threads::Threads)

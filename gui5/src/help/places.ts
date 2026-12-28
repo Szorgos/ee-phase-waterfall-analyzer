@@ -55,6 +55,7 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   vizeses: { at: "stage", id: "waterfall" },
   "analog-nezet": { at: "stage", id: "analog" },
   "latvany-nezet": { at: "stage", id: "visual" },
+  "elo-spektrogram": { at: "stage", id: "spectrogram" },
   "eredeti-feldolgozott": { at: "sound" },
   "profil-mentese": { at: "sound" },
   "celgorbe-profil": { at: "sound" },
@@ -122,6 +123,7 @@ const STAGE_LABELS: Record<StageMode, string> = {
   waterfall: "ui5.stageWaterfall",
   analog: "analog.tab",
   visual: "vis.tab",
+  spectrogram: "meas.view.spectrogram",
 };
 const LIBRARY_LABELS: Record<LibrarySubTab, string> = {
   albums: "lib.albums",

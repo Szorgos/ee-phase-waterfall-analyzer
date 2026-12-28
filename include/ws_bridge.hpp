@@ -3855,6 +3855,8 @@ private:
             json::Value check;
             if (!doc.empty() && doc.size() <= kBridgeMaxPresetBytes && json::parse(doc, check) &&
                 check.type == json::Value::Type::Object && cb_.setPresets) {
+                // A felület a lánc nélküli profilt maga tölti be, és előbb a dokumentumot küldi: itt derül ki, mi szólt előtte
+                if (cb_.getPresets && cb_.getParams) autoprofile::noteActiveChange(cb_.getPresets(), check, cb_.getParams(), profileDelay_);
                 cb_.setPresets(doc);
                 markSync(true);
             }
@@ -3948,11 +3950,11 @@ private:
             else if (mod == "compressor") p.set(kFlagCompressor, on);
             else changed = false;
             // Az EQ és a Konvolver egymást kizárja: a másik kikapcsolódik
-            if (on && mod == "eq") p.set(kFlagConvolver, false);
-            if (on && mod == "convolver") p.set(kFlagEq, false);
+            if (on && mod == "eq") { p.set(kFlagConvolver, false); p.convCompare = 0; }
+            if (on && mod == "convolver") { p.set(kFlagEq, false); p.eqCompare = 0; }
             if (!on && mod == "eq") p.eqCompare = 0;              // kikapcsolt modulnál az A/B is kikapcsol
             if (!on && mod == "convolver") p.convCompare = 0;
-            if (!on && mod == "bass") p.bassCompare = 0;
+            if (!on && mod == "bass") p.bassCompare = p.bassListen = 0;
             if (!on && mod == "mono") p.monoCompare = 0;
             if (!on && mod == "loudness") p.loudCompare = 0;
             if (!on && mod == "stereo") p.stCompare = 0;
@@ -4843,6 +4845,7 @@ private:
     Client* cur_ = nullptr;             // akinek az üzenetét éppen feldolgozzuk
     bool syncPending_ = false, syncPresets_ = false;
     const Client* syncSource_ = nullptr;
+    autoprofile::ProfileDelay profileDelay_;   // a profillal jött csatornakésleltetés előtti állapot (csak a motor futásáig)
     bool qualitySyncPending_ = false;
     Client* qualitySyncClient_ = nullptr;
     int qualitySyncZone_ = 0;
@@ -6725,6 +6728,9 @@ private:
         const ParamData before = p;
         std::string irId;
         if (!autoprofile::applyProfile(*entry, p, irId, r.chain)) return r;
+        if (!p.has(kFlagEq)) p.eqCompare = 0;   // szűrőprofil: a kikapcsolt Equalizer A/B-je is kikapcsol (mint a set_module_*)
+        autoprofile::ProfileDelay delayMem = profileDelay_;
+        autoprofile::settleProfileDelay(*entry, r.chain, before, p, delayMem);
         p.set(kFlagInitialized, true);
         sanitizeParams(p);
         IrData ir;
@@ -6734,6 +6740,7 @@ private:
             r.chain = false;
             return r;
         }
+        profileDelay_ = delayMem;
         // Láncos profil: a lánc a számlálóból tudja, hogy lassan kell felfutnia (hallásvédelem). A változatlan újratöltés nem számít.
         if (r.chain && (std::memcmp(&p, &before, sizeof(ParamData)) != 0 || (!irId.empty() && !r.irMissing && irId != activeIrId_)))
             markProfileLoad(p);

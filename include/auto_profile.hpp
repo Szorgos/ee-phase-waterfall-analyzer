@@ -616,6 +616,7 @@ inline bool applyChain(const json::Value& preset, const ParamData& before, Param
     module("loudness", kFlagLoudness, &p.loudCompare);
     module("crossfeed", kFlagCrossfeed, nullptr);
     module("bass", kFlagBass, &p.bassCompare);
+    if (!p.has(kFlagBass)) p.bassListen = 0;
     module("stereo", kFlagStereoTools, &p.stCompare);
     module("mono", kFlagMono, &p.monoCompare);
     module("magic", kFlagMagic, &p.magicCompare);
@@ -651,6 +652,91 @@ inline bool applyProfile(const json::Value& preset, ParamData& p, std::string& i
     if (!applyPreset(preset, p, irId)) return false;
     chainApplied = applyChain(preset, before, p);
     return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A profillal jött csatornakésleltetés visszavétele
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Mi volt a kimeneti fokozatban, mielőtt egy profil csatornakésleltetést hozott. Ugyanez a szabály a felületen:
+ * gui5/src/dsp/profileDelay.ts. Csak addig érvényes, amíg a profil értéke szól: a kézzel állított késleltetés marad.
+ */
+struct ProfileDelay {
+    bool valid = false;
+    bool on = false;                       // be volt-e kapcsolva a kimeneti fokozat
+    float before[2] = { 0.0f, 0.0f };
+    float applied[2] = { 0.0f, 0.0f };     // amit a profil hozott
+    float gain[2] = { 0.0f, 0.0f };
+    int32_t invert[2] = { 0, 0 };
+    int32_t dither = 0;
+};
+
+/** A profil (lánc nélküli) késleltetése; false: nincs, vagy 0. */
+inline bool presetDelay(const json::Value& e, float (&d)[2]) {
+    if (e.type != json::Value::Type::Object || e.get("chain")) return false;
+    const char* const key[2] = { "delayLMs", "delayRMs" };
+    for (int c = 0; c < 2; ++c) {
+        const json::Value* v = e.get(key[c]);
+        const double n = v ? jsNumber(v) : 0.0;
+        d[c] = std::isfinite(n) ? static_cast<float>(std::clamp(n, 0.0, 50.0)) : 0.0f;
+    }
+    return d[0] > 0.0f || d[1] > 0.0f;
+}
+
+/** A profil értéke szól-e még (a felület kerekítésén belül). */
+inline bool delayFromProfile(const ProfileDelay& m, const ParamData& p) {
+    return m.valid && std::fabs(p.chDelayMs[0] - m.applied[0]) <= 0.011f && std::fabs(p.chDelayMs[1] - m.applied[1]) <= 0.011f;
+}
+
+/**
+ * Profilváltás után (applyProfile): késleltetést hozó profilnál megjegyzi az előtte szólót; késleltetés nélkülinél visszaadja,
+ * ha a mostani még a profilé. A kimeneti fokozat akkor kapcsol ki, ha a profil kapcsolta be, és más nem változott benne.
+ * Láncos profilnál a kimeneti fokozat a láncé, ott nincs mit visszaadni. before: a váltás előtti paraméterek.
+ */
+inline void settleProfileDelay(const json::Value& entry, bool chain, const ParamData& before, ParamData& p, ProfileDelay& m) {
+    const bool ours = delayFromProfile(m, before);
+    float d[2];
+    if (!chain && presetDelay(entry, d)) {
+        if (!ours) {
+            m.on = before.has(kFlagOutStage);
+            m.dither = before.ditherMode;
+            for (int c = 0; c < 2; ++c) {
+                m.before[c] = before.chDelayMs[c];
+                m.gain[c] = before.chGainDb[c];
+                m.invert[c] = before.chInvert[c];
+            }
+        }
+        m.applied[0] = d[0];
+        m.applied[1] = d[1];
+        m.valid = true;
+        return;
+    }
+    if (!chain && ours) {
+        bool same = p.ditherMode == m.dither;
+        for (int c = 0; c < 2; ++c) {
+            p.chDelayMs[c] = m.before[c];
+            same = same && p.chGainDb[c] == m.gain[c] && p.chInvert[c] == m.invert[c];
+        }
+        if (!m.on && same) p.set(kFlagOutStage, false);
+    }
+    m = ProfileDelay{};
+}
+
+/** A felület új aktív profilt mentett (a paramétereket maga küldi utána): csak a megjegyzés frissül. */
+inline void noteActiveChange(const std::string& oldDoc, const json::Value& next, const ParamData& now, ProfileDelay& m) {
+    const auto active = [](const json::Value& root) {
+        const json::Value* a = root.get("active");
+        return a && a->type == json::Value::Type::String ? a->str : std::string();
+    };
+    json::Value old;
+    if (!oldDoc.empty() && !json::parse(oldDoc, old)) return;
+    const std::string name = active(next);
+    if (old.type == json::Value::Type::Object && active(old) == name) return;
+    const json::Value* presets = next.get("presets");
+    const json::Value* entry = presets && !name.empty() ? presets->get(name) : nullptr;
+    ParamData scratch = now;
+    settleProfileDelay(entry ? *entry : json::Value{}, entry && entry->get("chain"), now, scratch, m);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

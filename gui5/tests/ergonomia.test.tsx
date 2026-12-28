@@ -644,7 +644,7 @@ describe("8. a törlés távolabb", () => {
     expect(items.map((b) => b.textContent!.trim())).toEqual([
       hu("preset.saveAs"), hu("preset.rename"), hu("chainp.add"), hu("preset.deviceAssignPlain"),
       hu("quick.set", { role: hu("quick.speaker") }), hu("quick.set", { role: hu("quick.headphone") }),
-      hu("eq.exportApo"), hu("room.wizardBtn"), hu("preset.delete"),
+      hu("eq.exportApo"), hu("room.wizardBtn"), hu("sgram.menu"), hu("preset.delete"),
     ]);
     await click(del);
     expect(document.querySelector('[role="alertdialog"], [role="dialog"]')!.textContent).toContain(hu("preset.confirmDelete", { name: "A" }));

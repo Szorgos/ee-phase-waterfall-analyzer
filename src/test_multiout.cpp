@@ -274,6 +274,26 @@ static void testBlockIndependence(double sr) {
     CHECK(worst == 0.0, "%5.0f Hz: keresztváltó + mélyvágás + késleltetés: blokkmérettől független (eltérés %.3g)", sr, worst);
 }
 
+/** „Bitpontos” jelzés több kimenetnél (a kikapcsolási bejárás lelete, 2026-12-28): zónáknál sem maradhat kint, ha változik a jel. */
+static void testAltersSignal() {
+    const auto mod = [](const ParamData& p) { return AetherChain::modifiesSignal(p); };
+    MultiConfig z;
+    CHECK(!altersSignal(z, mod), "kikapcsolt több kimenet nem változtat");
+    z.outputs[0].gainDb = -4.0f;
+    CHECK(!altersSignal(z, mod), "kikapcsolva az eltett szint sem számít");
+    z.enabled = true;
+    CHECK(altersSignal(z, mod), "zónák: az 1. kimenet szintje változtat");
+    const auto one = [&](auto&& set) { MultiConfig c; c.enabled = true; set(c); return altersSignal(c, mod); };
+    CHECK(!one([](MultiConfig&) {}), "zónák alapállásban: nem változtat");
+    CHECK(one([](MultiConfig& c) { c.outputs[0].delayMs = 3.0f; }) && one([](MultiConfig& c) { c.outputs[0].invert = true; }) &&
+              one([](MultiConfig& c) { c.outputs[0].enabled = false; }), "az 1. kimenet késleltetése, polaritása, kikapcsolása is");
+    CHECK(one([](MultiConfig& c) { c.outputs[1].gainDb = 2.0f; }) && one([](MultiConfig& c) { c.outputs[1].chain.set(kFlagCrossfeed, true); }),
+          "a 2. zóna szintje és saját lánca is");
+    CHECK(!one([](MultiConfig& c) { c.outputs[1].gainDb = 2.0f; c.outputs[1].enabled = false; c.outputs[3].gainDb = 2.0f; }),
+          "a kikapcsolt és a nem használt kimenet nem számít");
+    CHECK(one([](MultiConfig& c) { c.mode = Mode::Crossover; }), "keresztváltóban mindig");
+}
+
 static void testSanitize() {
     MultiConfig c;
     c.numOutputs = 9;
@@ -2401,6 +2421,7 @@ int main() {
     for (int slope : { 12, 24, 48 }) testBandSwap(48000.0, slope);
     testBandSwap(192000.0, 24);
     std::printf("\n-- beállítások ellenőrzése --\n");
+    alone(testAltersSignal);
     alone(testSanitize);
     alone(testWayEqK1K4K5Impl);
     alone(testWayEqK2ShelvesImpl);

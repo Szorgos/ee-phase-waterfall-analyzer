@@ -2,6 +2,7 @@ import { ChevronRight, X } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { COMPRESSOR_CAP } from "@/dsp/compressor";
 import { HARMONICS_CAP } from "@/dsp/harmonics";
+import { isPhaseSmoothOn } from "@/dsp/phaseSmooth";
 import { isSubsonicOn } from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -112,6 +113,7 @@ export function DspChainInspector({
   const multiout = useDspStore((s) => s.multiout);
   // A Mélyvágás a Mono kapcsolójától függetlenül szól, ezért saját sora van; az állása a `set_mono` értékéből jön
   const subsonicOn = useDspStore(isSubsonicOn);
+  const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
   const selectedModule = useDspStore((s) => s.selectedModule);
   const paramsOpen = useDspStore((s) => s.moduleParamsOpen);
   const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
@@ -137,7 +139,7 @@ export function DspChainInspector({
     id === "outputs" ? Boolean(multiout?.enabled) : id === "subsonic" ? subsonicOn : Boolean(modules[id]);
 
   const activeCount =
-    Object.values(modules).filter(Boolean).length + (subsonicOn ? 1 : 0) + (hasMultiout && multiout?.enabled ? 1 : 0);
+    Object.values(modules).filter(Boolean).length + (subsonicOn ? 1 : 0) + (phaseSmoothOn ? 1 : 0) + (hasMultiout && multiout?.enabled ? 1 : 0);
 
   const closeDetail = () => {
     if (!openMod) return;
@@ -154,8 +156,18 @@ export function DspChainInspector({
         <h2 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
           {t("chain.title")}
         </h2>
+        {/* A közös fázissimításnak nincs sora a láncban (a Mérés nézetben állítható), ezért a neve a szám mellett áll */}
+        {hasEngineState && phaseSmoothOn && (
+          <span
+            className="min-w-0 flex-1 truncate text-end text-[11px] text-ink-muted"
+            title={t("phase.smooth.enable")}
+            data-testid="dsp-chain-phase-smooth"
+          >
+            {t("phase.smooth.enable")}
+          </span>
+        )}
         <span
-          className="font-mono text-[11px] text-ink-muted tabular-nums"
+          className="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums"
           data-testid="dsp-chain-status"
         >
           {hasEngineState

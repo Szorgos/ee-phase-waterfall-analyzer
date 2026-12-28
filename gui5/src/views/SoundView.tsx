@@ -28,6 +28,7 @@ import { ConvolverStage } from "./sound/ConvolverStage";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
 import { SoundStatusRow } from "./sound/SoundStatusRow";
 import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
+import { SpectrogramStage } from "./sound/spectrogram/SpectrogramStage";
 import { VisualStage } from "./sound/VisualStage";
 import { WaterfallCanvas } from "./sound/WaterfallCanvas";
 import { AutogainPanel } from "./sound/modules/AutogainPanel";
@@ -116,6 +117,14 @@ function SoundStage() {
       <Card as="section" className="aq-sound-stage-card">
         <VisualStage />
         <SoundStatusRow />
+      </Card>
+    );
+  }
+
+  if (stageMode === "spectrogram") {
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <SpectrogramStage />
       </Card>
     );
   }
