@@ -11,6 +11,9 @@ export interface SignalBadgeState {
 /** Miért nem azonos a kimenet a forrással akkor sem, ha a DSP-lánc érintetlen. */
 export type SignalConversion = "dsd" | "upsample" | "resample";
 
+/** Miért nem állítható a bitpontosság a kimenet hangereje miatt: nem 100% (vagy némítva), illetve nem ismert. */
+export type VolumeDoubt = "volume" | "volumeUnknown";
+
 type ConversionStatus = Pick<EngineStatusMessage, "path" | "upsample" | "liveUpsample">;
 type SourceFmt = { rate?: number; bits?: number; dsd?: number } | null | undefined;
 
@@ -33,9 +36,7 @@ const pos = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
  */
 export function detectSignalConversion(status: ConversionStatus | null | undefined, fmt: SourceFmt): SignalConversion | null {
   const path = status?.path;
-  const dop = path?.dop;
-  const dopActive = dop === true || (typeof dop === "object" && dop !== null && dop.active === true);
-  if (dopActive) return null;
+  if (isDopActive(path)) return null;
 
   if (pos(fmt?.dsd) > 0) return "dsd";
 
@@ -58,23 +59,53 @@ export function detectSignalConversion(status: ConversionStatus | null | undefin
   return null;
 }
 
+/** DoP vagy natív DSD megy-e ki (a motor `path.dop` mezője). */
+function isDopActive(path: EngineStatusMessage["path"]): boolean {
+  const dop = path?.dop;
+  return dop === true || (typeof dop === "object" && dop !== null && dop.active === true);
+}
+
+/**
+ * Módosíthatja-e a kimenet hangereje a jelet. A motor `path.transparent` mezője a rendszer hangerejét nem nézi.
+ *   - DoP / natív DSD: a DSD-adatot hangerő nem szorozza, nincs kétség.
+ *   - `volume.level` = 1 és nincs némítás: nincs kétség.
+ *   - `volume.digital: true`: a program maga halkít.
+ *   - Kizárólagos mód `digital` nélkül (Windows, „Hardveres” hangerő): a motor csak akkor jelent így, ha a hangkártya
+ *     hardveres hangerejét állítja (`aether_engine.cpp`, `digitalVolume`), tehát a jel érintetlenül megy ki.
+ *   - Minden más esetben (megosztott mód, PipeWire, Core Audio) nem tudható, hogy a rendszer vagy a hangkártya halkít.
+ * Ha a motor nem küld hangerőt (nem olvasható, vagy az eszköznek nincs), a bitpontosság szintén nem állítható.
+ */
+export function detectVolumeDoubt(status: Pick<EngineStatusMessage, "path" | "volume"> | null | undefined): VolumeDoubt | null {
+  const path = status?.path;
+  if (isDopActive(path)) return null;
+  const volume = status?.volume;
+  const level = volume?.level;
+  if (typeof level !== "number" || !Number.isFinite(level)) return "volumeUnknown";
+  if (Math.abs(level - 1) < 0.0005 && volume?.muted !== true) return null;
+  const excl = path?.exclusive;
+  const exclusive = excl === true || (typeof excl === "object" && excl !== null && excl.active === true);
+  if (exclusive && volume?.digital !== true) return null;
+  return "volume";
+}
+
 /**
  * Közös jelút-állapot számítás a Most szól DSP-kártya fejléce és a SignalPathCard számára (V3 2. lépés):
  * - Offline (nem connected): „Offline” (`sig.offline`)
  * - Streamelt hang (streaming === true): SOHA nem bitpontos → „Élő” (`sig.live`)
  * - „Bitpontos” (`sig.bitperfect`) kizárólag akkor, ha connected && !streaming && pathTransparent === true, ÉS a
- *   láncon kívül sincs átalakítás (`conversion` = null: nincs DSD → PCM, felmintavételezés vagy rátaváltás, L10).
+ *   láncon kívül sincs akadálya (`obstacle` = null: nincs DSD → PCM, felmintavételezés vagy rátaváltás (L10), és a
+ *   kimenet hangereje sem kérdőjelezi meg, `detectVolumeDoubt`).
  */
 export function computeSignalBadge(
   connected: boolean,
   streaming: boolean,
   pathTransparent: boolean | undefined | null,
-  conversion: SignalConversion | null = null
+  obstacle: SignalConversion | VolumeDoubt | null = null
 ): SignalBadgeState {
   if (!connected) {
     return { kind: "offline", i18nKey: "sig.offline", isBitperfect: false };
   }
-  const isBitperfect = !streaming && pathTransparent === true && conversion === null;
+  const isBitperfect = !streaming && pathTransparent === true && obstacle === null;
   if (isBitperfect) {
     return { kind: "bitperfect", i18nKey: "sig.bitperfect", isBitperfect: true };
   }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { HelpCircle, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -42,7 +42,8 @@ function bandNameForWay(
  * Útonkénti EQ (Way EQ) modális dialógus (F-045, Base UI Dialog, R11 + R12 + R16).
  */
 export function WayEqDialog() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Állapot, nem ref: az ablak tartalma a nyitás UTÁN kerül a DOM-ba, és a rajzolásnak akkor kell elindulnia
+  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const [draftBands, setDraftBands] = useState<WayEqBand[]>([]);
   const [draftOn, setDraftOn] = useState(true);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
@@ -73,11 +74,10 @@ export function WayEqDialog() {
   // 2D átviteli görbe rajzolása (-36..+12 dB, 20..20k Hz, RTL-ben is LTR)
   useEffect(() => {
     if (!open || outputIndex === null) return;
-    const canvas = canvasRef.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(240, rect.width || 560);
-    const h = Math.max(150, rect.height || 180);
+    // Elrendezési méret: a nyitó animáció nagyítása nem számít bele
+    const w = Math.max(240, canvas.clientWidth || 560);
+    const h = Math.max(150, canvas.clientHeight || 180);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -201,7 +201,7 @@ export function WayEqDialog() {
 
       ctx.restore();
     }
-  }, [open, outputIndex, mo?.response, theme, eqFreqRange]);
+  }, [canvas, open, outputIndex, mo?.response, theme, eqFreqRange]);
 
   const anyInvalid = draftBands.some((b) => !isBandValid(b));
 
@@ -299,7 +299,7 @@ export function WayEqDialog() {
             {/* 2D görbe */}
             <div dir="ltr" className="rounded-md border border-border bg-surface-0 overflow-hidden">
               <canvas
-                ref={canvasRef}
+                ref={setCanvas}
                 className="block w-full h-[180px]"
                 data-testid="wayeq-canvas"
               />

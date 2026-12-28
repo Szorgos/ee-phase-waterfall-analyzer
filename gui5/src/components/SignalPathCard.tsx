@@ -7,7 +7,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { formatDsdName } from "@/utils/dsdName";
-import { computeSignalBadge, detectSignalConversion } from "@/utils/signalPathBadge";
+import { computeSignalBadge, detectSignalConversion, detectVolumeDoubt } from "@/utils/signalPathBadge";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
 import type { DspModuleId } from "@/ws/protocol";
 
@@ -65,13 +65,18 @@ export function useSignalPath() {
 
   // Közös jelút-jelvény számítás (a DSP-kártya fejléce és a SignalPathCard ugyanazt a függvényt használja).
   // Az érintetlen lánc még nem bitpontos kimenet: DSD → PCM, felmintavételezés és rátaváltás mellett nem az (L10).
-  const badge = computeSignalBadge(
-    phase === "connected",
-    streaming,
-    path?.transparent,
-    detectSignalConversion(lastStatus, media.fmt)
-  );
+  // Ha a kimenet hangereje nem 100%, és nem biztos, hogy a hangkártya maga halkít, szintén nem az.
+  const conversion = detectSignalConversion(lastStatus, media.fmt);
+  const volumeDoubt = detectVolumeDoubt(lastStatus);
+  const badgeFor = (obstacle: typeof conversion | typeof volumeDoubt) =>
+    computeSignalBadge(phase === "connected", streaming, path?.transparent, obstacle);
+  const badge = badgeFor(conversion ?? volumeDoubt);
   const isBitperfect = badge.isBitperfect;
+  // Csak akkor magyarázunk, ha egyedül a hangerő miatt nincs „Bitpontos” jelvény
+  const volumeNote =
+    volumeDoubt && badgeFor(conversion).isBitperfect
+      ? t(volumeDoubt === "volume" ? "sig.volNotFull" : "sig.volUnknown")
+      : null;
 
   // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
   const isBtSink = !streaming && isOutputBluetooth(currentSink, outputSinks);
@@ -131,14 +136,15 @@ export function useSignalPath() {
   if (outRateStr) outTags.push(outRateStr);
   const outputText = streaming ? target.name || target.id : outTags.join(" · ");
 
-  return { t, badge, isBitperfect, isBtSink, streaming, masterBypass, activeModules, activePreset, sourceText, dspText, outputText };
+  return { t, badge, isBitperfect, volumeNote, isBtSink, streaming, masterBypass, activeModules, activePreset, sourceText, dspText, outputText };
 }
 
 /**
  * Aktív jelút kártya (F-005, F-050):
  * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
  * Szabály: Bitpontos jelzés CSAK akkor jelenik meg, ha a motor `path.transparent === true`-t jelent, ÉS a láncon
- * kívül sincs átalakítás (DSD → PCM, felmintavételezés, rátaváltás; `detectSignalConversion`).
+ * kívül sincs átalakítás (DSD → PCM, felmintavételezés, rátaváltás; `detectSignalConversion`), ÉS a kimenet hangereje
+ * sem módosíthatja a jelet (`detectVolumeDoubt`; az okot a Kimenet doboza kiírja).
  */
 export function SignalPathCard({
   compact = false,
@@ -149,7 +155,7 @@ export function SignalPathCard({
   stacked?: boolean;
   embedded?: boolean;
 }) {
-  const { t, badge, isBitperfect, isBtSink, streaming, activePreset, sourceText, dspText, outputText } = useSignalPath();
+  const { t, badge, isBitperfect, volumeNote, isBtSink, streaming, activePreset, sourceText, dspText, outputText } = useSignalPath();
   const listeningOriginal = useListeningOriginal() && !streaming;
 
   return (
@@ -184,6 +190,7 @@ export function SignalPathCard({
                     ? "aq-signal-live-pill"
                     : "border-border bg-surface-2 text-ink-muted"
             }`}
+            title={volumeNote ?? undefined}
             data-testid="signal-path-badge"
             data-signal-kind={badge.kind}
           >
@@ -284,6 +291,14 @@ export function SignalPathCard({
             <div className={`truncate font-mono text-[11px] ${embedded ? "aq-signal-v" : "text-ink"}`}>
               {outputText}
             </div>
+            {volumeNote && (
+              <div
+                className={`text-[10px] mt-0.5 leading-snug ${embedded ? "aq-signal-k" : "text-ink-muted"}`}
+                data-testid="signal-path-volume-note"
+              >
+                {volumeNote}
+              </div>
+            )}
             {isBtSink && (
               <div
                 className={`flex items-center gap-1 text-[10px] mt-0.5 font-mono ${

@@ -380,7 +380,8 @@ export interface EngineStatusMessage {
       seek?: boolean;
     };
   };
-  volume?: { level?: number; muted?: boolean };
+  /** `digital: true`: a hangerőt a program szorozza a jelbe; ha hiányzik, a kimeneti eszközé (hogy ki halkít, nem derül ki) */
+  volume?: { level?: number; muted?: boolean; digital?: boolean };
   queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
   library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };

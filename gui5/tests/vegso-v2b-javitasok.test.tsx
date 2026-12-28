@@ -183,6 +183,7 @@ describe("L10 – „Bitpontos” csak átalakítás nélkül", () => {
   const pcm = { rate: 96000, bits: 24, dsd: 0 };
   const untouched = {
     path: { transparent: true, playerRate: 96000, dop: { want: false, active: false } },
+    volume: { level: 1, muted: false },
     upsample: { active: false, srcRate: 96000, targetRate: 96000, actualDacRate: 96000, resampleWarning: false, reason: "off" },
   };
 

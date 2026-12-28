@@ -285,7 +285,10 @@ function writeStorage(key: string, val: string): void {
 }
 
 let eqSeqCounter = 1;
-let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+/** Húzás közben legfeljebb ilyen sűrűn megy új EQ-beállítás a motornak. */
+export const EQ_SEND_INTERVAL_MS = 40;
+/** Fut, amíg a sávok utolsó állapota még nem ment ki; a lejárta a pillanatnyi (legfrissebb) állapotot küldi. */
+let eqSendTimer: ReturnType<typeof setTimeout> | null = null;
 /** A Kimenetek kapcsoló kért állása, amíg a több kimenet állapota (multiout) még nem érkezett meg (F6). */
 let pendingMultioutEnable: boolean | null = null;
 let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1342,9 +1345,9 @@ function docWithDelayEdit(s: DspState): PresetsDoc | null {
  */
 export function flushPendingDspSends(): void {
   const { getState: get, setState: set } = useDspStore;
-  if (eqDebounceTimer) {
-    clearTimeout(eqDebounceTimer);
-    eqDebounceTimer = null;
+  if (eqSendTimer) {
+    clearTimeout(eqSendTimer);
+    eqSendTimer = null;
     set({ lastEqSeq: sendEqNow(get()) });
   }
   flushPendingPresetEdits();
@@ -2281,15 +2284,15 @@ export const useDspStore = create<DspState>((set, get) => ({
       set({ lastEqSeq: seq });
     };
     if (immediate) {
-      if (eqDebounceTimer) clearTimeout(eqDebounceTimer);
-      eqDebounceTimer = null;
+      if (eqSendTimer) clearTimeout(eqSendTimer);
+      eqSendTimer = null;
       flush();
-    } else {
-      if (eqDebounceTimer) clearTimeout(eqDebounceTimer);
-      eqDebounceTimer = setTimeout(() => {
-        eqDebounceTimer = null;
+    } else if (!eqSendTimer) {
+      // A már futó időzítő nem indul újra: különben a 40 ms-nál sűrűbb mozdulatok a húzás végéig visszatartanák a küldést
+      eqSendTimer = setTimeout(() => {
+        eqSendTimer = null;
         flush();
-      }, 40);
+      }, EQ_SEND_INTERVAL_MS);
     }
     schedulePresetAutosave(get, set);
   },
@@ -2387,9 +2390,9 @@ export const useDspStore = create<DspState>((set, get) => ({
       ...curList.slice(insertIdx),
     ];
 
-    if (eqDebounceTimer) {
-      clearTimeout(eqDebounceTimer);
-      eqDebounceTimer = null;
+    if (eqSendTimer) {
+      clearTimeout(eqSendTimer);
+      eqSendTimer = null;
     }
 
     const sameChannelVisible = !s.eqSplit || s.eqActiveChannel === undo.channel;

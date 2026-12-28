@@ -257,6 +257,8 @@ export function EqBandTable() {
     }, 0);
   };
 
+  const addLabel = t("eq.addBand").replace(/^\+\s*/, "");
+
   const side = (ch: Ch, list: typeof bands, title: string) => {
     const activeHere = eqSplit ? eqActiveChannel === ch : true;
     return (
@@ -274,11 +276,11 @@ export function EqBandTable() {
             data-testid={`btn-tbl-${ch.toLowerCase()}-add`}
           >
             <Plus size={12} aria-hidden="true" />
-            <span>{t("eq.addBand").replace(/^\+\s*/, "")}</span>
+            <span>{addLabel}</span>
           </button>
         </div>
         {list.length === 0 ? (
-          <p className="aq-eq-table-empty">{t("eq.tableEmpty")}</p>
+          <p className="aq-eq-table-empty">{t("eq.tableEmpty", { btn: addLabel })}</p>
         ) : (
           <div role="table" aria-label={`${t("eq.table")} – ${title}`} className="aq-eq-table-grid">
             <div role="row" className="aq-eq-table-head">

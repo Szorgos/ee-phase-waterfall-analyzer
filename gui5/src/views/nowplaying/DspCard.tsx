@@ -101,8 +101,8 @@ export function DspCard() {
   const playing = usePlayerStore((s) => s.media.playing);
 
   // Közös jelvény és szövegek a jelút-kártyával (soha nem térhetnek el; streamingnél soha nem bitpontos, és
-  // DSD → PCM, felmintavételezés vagy rátaváltás mellett sem az, L10)
-  const { t, badge, streaming, masterBypass, sourceText, outputText } = useSignalPath();
+  // DSD → PCM, felmintavételezés vagy rátaváltás mellett sem az, L10; 100% alatti hangerőnél a buborék mondja az okot)
+  const { t, badge, volumeNote, streaming, masterBypass, sourceText, outputText } = useSignalPath();
 
   const open = useNpDspOpen();
 
@@ -161,6 +161,7 @@ export function DspCard() {
                     ? "border-danger/60 bg-danger/15 text-ink"
                     : "border-border bg-surface-2 text-ink-muted"
               }`}
+              title={volumeNote ?? undefined}
               data-testid="np-dsp-state-badge"
               data-signal-kind={badge.kind}
             >
