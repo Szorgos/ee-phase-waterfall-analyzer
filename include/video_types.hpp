@@ -3,6 +3,7 @@
  * @file video_types.hpp
  * @brief Mi számít videófájlnak: a motor sora, a fájlválasztó és az ablakra húzás ugyanezt a listát használja.
  */
+#include <cstdint>
 #include <string>
 
 namespace ee_analyzer::player {
@@ -18,6 +19,24 @@ inline bool isVideoFile(const std::string& path) {
     for (char c : path.substr(dot + 1)) e += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
     for (const char* k : kVideoExtensions) if (e == k) return true;
     return false;
+}
+
+/** Érvényes UTF-8-e: a híd szöveges kerete mást nem vihet (a böngésző bontaná a kapcsolatot). */
+inline bool validUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        const int n = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : -1;
+        if (n < 0 || i + static_cast<size_t>(n) >= s.size()) return false;
+        uint32_t cp = n == 0 ? c : c & (0x3Fu >> n);
+        for (int k = 1; k <= n; ++k) {
+            const unsigned char d = static_cast<unsigned char>(s[i + static_cast<size_t>(k)]);
+            if ((d & 0xC0) != 0x80) return false;
+            cp = cp << 6 | (d & 0x3Fu);
+        }
+        if ((n == 2 && (cp < 0x800 || (cp >= 0xD800 && cp < 0xE000))) || (n == 3 && (cp < 0x10000 || cp > 0x10FFFF))) return false;
+        i += static_cast<size_t>(n) + 1;
+    }
+    return true;
 }
 
 /**

@@ -46,6 +46,13 @@ public:
     static constexpr double kEndFraction = 0.95;      // a film végéhez közel (stáblista) sincs
 
     explicit VideoStore(Save save = nullptr) : save_(std::move(save)) {}
+    /**
+     * A zenetár filmjei: azonosítóból útvonal (false: nem az övé). Ezek megnyitás nélkül is kérhetők, de a mentett listába csak
+     * akkor kerülnek, amikor a film tényleg elindult (started). Indulás előtt hívandó; a saját zár nélkül hívódik.
+     */
+    void setLibrary(std::function<bool(const std::string& id, std::string& path)> f) { library_ = std::move(f); }
+    /** A film betöltődött: ha még nem volt a listában (a zenetárból jött), bekerül az elejére. */
+    void started(const std::string& id);
 
     /** Videófájl-e a kiterjesztése alapján. */
     /** Hálózati cím felvétele (isVideoUrl); nem mentődik, és a címét csak a lejátszó kapja meg. Hiba: "bad_url". */
@@ -57,7 +64,13 @@ public:
     bool add(const std::string& path, QueueItem& item, std::string* error);
     bool resolve(const std::string& id, std::string& path) const;
     /** Egy már ismert videó a sorhoz (a hálózatról is kérhető: útvonal nem kell hozzá); false: ismeretlen azonosító. */
-    bool item(const std::string& id, QueueItem& out) const;
+    /** library: a zenetár még meg nem nyitott filmje is jó-e. */
+    bool item(const std::string& id, QueueItem& out, bool library = true) const;
+    /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
+    void known(const std::string& id, double& duration, double& position) const;
+    /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */
+    std::string pathsJson(const std::vector<std::string>& ids) const;
+    static constexpr size_t kMaxPaths = 100;
     /** A legutóbb megnyitott videók üzenete ("video_list"), útvonal és mappanév nélkül. Megnézi, megvannak-e a fájlok
      *  (hálózati meghajtónál lassú lehet): a híd szálán ne hívd. */
     std::string listJson() const;
@@ -86,6 +99,7 @@ private:
 
     mutable std::mutex m_;
     Save save_;
+    std::function<bool(const std::string&, std::string&)> library_;
     std::vector<Entry> items_;   // elöl a legutóbb használt
     bool resume_ = true;
 };
@@ -119,7 +133,7 @@ public:
     ~VideoController() override;
 
     // ---- a híd felől
-    /** video_host / video_event a client kapcsolatról (a híd csak helyi, kulccsal azonosított kliensét adja át). */
+    /** video_host / video_event / video_paths a client kapcsolatról (a híd csak helyi, kulccsal azonosított kliensét adja át). */
     void hostMessage(uint64_t client, const std::string& type, const json::Value& msg);
     /** Egy kapcsolat megszűnt. */
     void hostGone(uint64_t client);
@@ -170,6 +184,7 @@ private:
         bool fatal = false;
     };
     void run(Out& o);                  // a zár nélkül
+    void listThreadLocked();           // a listM_ alatt: a listákat készítő szál indítása
     Host* hostLocked(uint64_t client);
     Host* bestHostLocked();
     void cmdLocked(Out& o, const std::string& body);
@@ -218,6 +233,7 @@ private:
     std::mutex listM_;
     std::condition_variable listCv_;
     std::vector<uint64_t> listFor_;    // a listára váró kapcsolatok
+    std::vector<std::pair<uint64_t, std::vector<std::string>>> pathsFor_;   // útvonalkérések (csak a gazdától)
     bool listQuit_ = false;
     std::thread listTh_;               // az első kérés indítja
     // leállítás alatt álló tétel

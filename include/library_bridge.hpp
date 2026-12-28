@@ -176,13 +176,14 @@ inline std::vector<player::QueueItem> listItems(const player::Playlist& p, Music
  * Az üzenet forrásának tételei: a zenetárból (album, folder, tracks), egy listából (playlist) vagy a mostani sorból
  * (queue). start: a "start" azonosítójú tétel indexe (különben 0).
  * Videó (videos nem null): "files" + "paths" a helyben megnyitott fájlok (útvonal a hálózatról nem jöhet), "videos" + "ids"
- * a már ismertek, bárhonnan; "url" + "url" egy http(s) cím, helyből. error: az első hiba ("remote", "file", "not_video",
- * "unknown", "no_video", "full", "bad_url").
+ * a már ismertek és a zenetár filmjei, bárhonnan; "url" + "url" egy http(s) cím, helyből. error: az első hiba ("remote", "file", "not_video",
+ * "unknown", "no_video", "full", "bad_url"). guest: nem rendszergazda távoli eszköz; a zenetár még meg nem nyitott filmjeit nem
+ * indíthatja ("unknown").
  */
 inline std::vector<player::QueueItem> messageItems(const json::Value& msg, MusicLibrary& lib, player::PlayQueue& queue,
                                                    player::PlaylistStore& lists, const player::PlayStats& stats,
                                                    size_t& start, player::VideoStore* videos = nullptr,
-                                                   bool remote = true, std::string* error = nullptr) {
+                                                   bool remote = true, std::string* error = nullptr, bool guest = true) {
     auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
     const std::string source = str("source"), startId = str("start");
     std::vector<player::QueueItem> items;
@@ -200,7 +201,7 @@ inline std::vector<player::QueueItem> messageItems(const json::Value& msg, Music
                 player::QueueItem it;
                 std::string e = "unknown";
                 if (items.size() >= 1000) { if (first.empty()) first = "full"; break; }
-                if (files ? videos->add(v.stringOr(""), it, &e) : videos->item(v.stringOr(""), it)) items.push_back(std::move(it));
+                if (files ? videos->add(v.stringOr(""), it, &e) : videos->item(v.stringOr(""), it, !guest)) items.push_back(std::move(it));
                 else if (first.empty()) first = e;
             }
         if (error) *error = first;
@@ -333,6 +334,7 @@ inline std::string playlistJson(const player::Playlist& l, const std::vector<pla
 inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQueue& queue, player::PlaylistStore& lists,
                           player::PlayStats& stats, std::function<void(const std::string& doc)> saveRoots,
                           player::PhoneCache* phoneCache = nullptr, player::VideoStore* videos = nullptr) {
+    if (videos) videos->setLibrary([&lib](const std::string& id, std::string& path) { return lib.videoPath(id, path); });
     cb.libraryArt = [&lib, phoneCache](const std::string& id, std::string& mime, std::string& bytes) {
         if (id.rfind("p_", 0) == 0 && phoneCache) {
             std::string path;
@@ -354,8 +356,9 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                ",\"stats\":" + std::to_string(stats.rev()) + "}";
     };
     cb.libraryStatus = [&lib] { return lib.statusJson(); };
-    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, &cb](const std::string& type, const json::Value& msg, bool remote) -> std::string {
+    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, &cb, admin = cb.senderIsAdmin](const std::string& type, const json::Value& msg, bool remote) -> std::string {
         std::string srcErr;   // a videóforrások (files, videos) első hibája
+        const bool guest = remote && !(admin && admin->load());
         auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
         auto idx = [&](const char* k) { const json::Value* v = msg.get(k); const double d = v ? v->numberOr(-1.0) : -1.0;
                                         return d >= 0 && d < 1e9 ? static_cast<long>(d) : -1L; };
@@ -443,7 +446,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
         if (type == "queue_play" || type == "queue_load" || type == "queue_set") {
             const bool doPlay = (type == "queue_play");
             size_t start = 0;
-            auto items = messageItems(msg, lib, queue, lists, stats, start, videos, remote, &srcErr);
+            auto items = messageItems(msg, lib, queue, lists, stats, start, videos, remote, &srcErr, guest);
             if (items.empty()) return fail("queue", srcErr.empty() ? "empty" : srcErr);
             for (const auto& it : items) {
                 if (it.id.rfind("p_", 0) == 0) {
@@ -468,7 +471,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
         }
         if (type == "queue_add") {
             size_t start = 0;
-            auto items = messageItems(msg, lib, queue, lists, stats, start, videos, remote, &srcErr);
+            auto items = messageItems(msg, lib, queue, lists, stats, start, videos, remote, &srcErr, guest);
             const json::Value* n = msg.get("next");
             const bool next = n && n->type == json::Value::Type::Bool && n->b;
             if (items.empty()) return fail("queue", srcErr.empty() ? "empty" : srcErr);
@@ -512,11 +515,12 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
         }
         return fail("queue", "unsupported");
     };
-    cb.libraryRequest = [&lib, &queue, saveRoots](const std::string& type, const json::Value& msg, bool remote) -> std::string {
+    // remote itt: távoli és nem rendszergazda (a híd így hívja); neki a filmekről semmi nem megy ki
+    cb.libraryRequest = [&lib, &queue, saveRoots, videos](const std::string& type, const json::Value& msg, bool remote) -> std::string {
         auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
         auto num = [&](const char* k, double d) { const json::Value* v = msg.get(k); return v ? v->numberOr(d) : d; };
         auto err = [](const char* what) { return std::string("{\"type\":\"library_error\",\"error\":\"") + what + "\"}"; };
-        if (type == "library" || type == "library_info") return lib.infoJson(!remote);
+        if (type == "library" || type == "library_info") return lib.infoJson(!remote, videos && !remote);
         if (type == "library_set_roots") {
             if (remote) return err("remote");
             std::vector<std::string> roots;
@@ -525,7 +529,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                     if (e.type == json::Value::Type::String && !e.str.empty() && e.str.size() < 4096) roots.push_back(e.str);
             lib.setRoots(roots);
             if (saveRoots) saveRoots(rootsDoc(lib.roots()));
-            return lib.infoJson(true);
+            return lib.infoJson(true, videos != nullptr);
         }
         if (type == "library_browse") {
             if (remote) return err("remote");
@@ -632,7 +636,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
         if (type == "library_rescan") {
             if (remote) return err("remote");
             lib.rescan();
-            return lib.infoJson(true);
+            return lib.infoJson(true, videos != nullptr);
         }
         if (type == "library_albums")
             return lib.albumsJson(static_cast<size_t>(std::max(0.0, num("offset", 0))), static_cast<size_t>(std::max(1.0, num("limit", 100))));
@@ -641,7 +645,9 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
             return s.empty() ? err("unknown") : s;
         }
         if (type == "library_folder") {
-            const std::string s = lib.folderJson(str("id"));
+            const json::Value* want = msg.get("videos");
+            const bool films = videos && !remote && want && want->type == json::Value::Type::Bool && want->b;
+            const std::string s = lib.folderJson(str("id"), films, [&](const std::string& id, double& d, double& p) { videos->known(id, d, p); });
             return s.empty() ? err("unknown") : s;
         }
         if (type == "library_play") {
