@@ -461,6 +461,14 @@ target_include_directories(test_silence_watchdog PRIVATE ${CMAKE_CURRENT_SOURCE_
 add_executable(test_pw_latency src/test_pw_latency.cpp)
 target_include_directories(test_pw_latency PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# A hang késésének átadása a böngészőbővítménynek (Windows, macOS): a böngésző indítja, a motor által kiírt számot adja
+# tovább. Linuxon csak a teszteknek fordul, ott a rendszer jelzi a késést.
+add_executable(aqulify-av-delay src/av_delay_host.cpp)
+target_include_directories(aqulify-av-delay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(aqulify-av-delay PRIVATE Threads::Threads)
+add_executable(test_av_delay src/test_av_delay.cpp)
+target_link_libraries(test_av_delay PRIVATE ee_dsp_core Threads::Threads)
+
 # 9b. Tesztalkalmazás: DSD (.dsf/.dff) fejléc, FIR szűrő, PCM dekódolás, tekerés, ID3v2, DST elutasítás, DoP 1.1
 add_executable(test_dsd src/test_dsd.cpp)
 target_link_libraries(test_dsd PRIVATE aq_player Threads::Threads)
