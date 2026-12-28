@@ -4761,5 +4761,7 @@
   "why.allFiltersOn": "Kaikki suodattimet ovat jo päällä.",
   "why.noMorePages": "Ei enempää sivuja.",
   "why.maxSections": "Osioiden enimmäismäärä on saavutettu.",
-  "why.needTest": "Suorita ensin mikrofonin reittitesti."
+  "why.needTest": "Suorita ensin mikrofonin reittitesti.",
+  "open.refused": "Tätä tiedostoa ei voi avata: sitä ei löydy, sen tyyppi on tuntematon tai se on verkkopolussa.",
+  "open.otherMachine": "Ohjaat nyt toista tietokonetta. Palaa tähän tietokoneeseen, jotta voit avata tiedoston."
 }

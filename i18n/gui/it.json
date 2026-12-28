@@ -4761,5 +4761,7 @@
   "why.allFiltersOn": "Tutti i filtri sono già attivi.",
   "why.noMorePages": "Nessun’altra pagina.",
   "why.maxSections": "Numero massimo di sezioni raggiunto.",
-  "why.needTest": "Esegui prima il test del percorso del microfono."
+  "why.needTest": "Esegui prima il test del percorso del microfono.",
+  "open.refused": "Impossibile aprire questo file: non è stato trovato, il tipo è sconosciuto o si trova su un percorso di rete.",
+  "open.otherMachine": "Stai controllando un altro computer. Torna a questo computer per aprire il file."
 }

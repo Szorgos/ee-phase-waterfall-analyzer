@@ -4761,5 +4761,7 @@
   "why.allFiltersOn": "All filters are already on.",
   "why.noMorePages": "No more pages.",
   "why.maxSections": "Maximum number of sections reached.",
-  "why.needTest": "Run the microphone path test first."
+  "why.needTest": "Run the microphone path test first.",
+  "open.refused": "This file can't be opened: it wasn't found, its type is unknown, or it is on a network path.",
+  "open.otherMachine": "You are controlling another computer. Switch back to this computer to open the file."
 }

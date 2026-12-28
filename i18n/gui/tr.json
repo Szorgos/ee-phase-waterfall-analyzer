@@ -4761,5 +4761,7 @@
   "why.allFiltersOn": "Tüm filtreler zaten açık.",
   "why.noMorePages": "Başka sayfa yok.",
   "why.maxSections": "En fazla bölüm sayısına ulaşıldı.",
-  "why.needTest": "Önce mikrofon yol testini çalıştırın."
+  "why.needTest": "Önce mikrofon yol testini çalıştırın.",
+  "open.refused": "Bu dosya açılamıyor: bulunamadı, türü bilinmiyor veya bir ağ yolunda.",
+  "open.otherMachine": "Şu anda başka bir bilgisayarı denetliyorsun. Dosyayı açmak için bu bilgisayara geri dön."
 }

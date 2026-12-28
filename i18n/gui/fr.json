@@ -4761,5 +4761,7 @@
   "why.allFiltersOn": "Tous les filtres sont déjà activés.",
   "why.noMorePages": "Aucune autre page.",
   "why.maxSections": "Nombre maximal de sections atteint.",
-  "why.needTest": "Lancez d’abord le test de trajet du microphone."
+  "why.needTest": "Lancez d’abord le test de trajet du microphone.",
+  "open.refused": "Impossible d'ouvrir ce fichier : il est introuvable, son type est inconnu ou il se trouve sur un chemin réseau.",
+  "open.otherMachine": "Vous contrôlez un autre ordinateur. Revenez à cet ordinateur pour ouvrir le fichier."
 }

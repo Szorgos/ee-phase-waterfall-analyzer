@@ -4761,5 +4761,7 @@
   "why.allFiltersOn": "Alle filtre er allerede slået til.",
   "why.noMorePages": "Ingen flere sider.",
   "why.maxSections": "Maksimalt antal sektioner er nået.",
-  "why.needTest": "Kør først mikrofonens stitest."
+  "why.needTest": "Kør først mikrofonens stitest.",
+  "open.refused": "Filen kan ikke åbnes: den blev ikke fundet, typen er ukendt, eller den ligger på en netværkssti.",
+  "open.otherMachine": "Du styrer lige nu en anden computer. Skift tilbage til denne computer for at åbne filen."
 }

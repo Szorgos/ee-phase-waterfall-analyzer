@@ -35,6 +35,9 @@ declare global {
     aqVideoNative?: (req: Record<string, unknown>) => Promise<unknown>;
     aqVideoEvent?: (ev: Record<string, unknown>) => void;
     aetherPickVideoFile?: () => Promise<string | null>;
+    /** „Megnyitás ezzel”: a várakozó fájlok átvétele; az ablak az aqOpenPending hívással szól, ha új érkezett */
+    aqTakeOpenFiles?: () => Promise<unknown>;
+    aqOpenPending?: () => void;
     aetherKeepDisplayAwake?: (on: boolean) => void; // teljes képernyőn, lejátszás közben a kijelző ébren marad
     aetherOpenUrl?: (url: string) => void;
     aetherOpenApoConfigurator?: () => boolean | Promise<boolean>;
