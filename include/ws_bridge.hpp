@@ -11,6 +11,9 @@
  *
  * Ugyanez a kód fut Linuxon (PipeWire csomópont) és Windowson (Aqulify.exe).
  */
+#include <array>
+#include <condition_variable>
+#include <map>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -788,6 +791,7 @@ public:
         if (cb_.relay) cb_.relay->bind(nullptr);   // előbb a platform szálai felé zárul a csatorna
         if (!running_.exchange(false)) return;
         if (thread_.joinable()) thread_.join();
+        stopEqRespWorker();
         measure_.reset();   // egy futó mérés leáll, a lánc visszaáll
         if (discoveryWorker_.joinable()) discoveryWorker_.join();
         stopStreamerDiscovery();
@@ -795,6 +799,10 @@ public:
         relayManager_.closeAll();
         for (auto& c : clients_) net::closeSocket(c->sock);
         clients_.clear();
+        // A függő állapotküldés címzettje is megszűnt: újraindítás után nem mutathat rá
+        qualitySyncPending_ = syncPending_ = syncPresets_ = false;
+        qualitySyncClient_ = nullptr;
+        syncSource_ = nullptr;
         for (auto& p : pending_) net::closeSocket(p.sock);
         pending_.clear();
         closeRemoteListener(true);
@@ -1072,6 +1080,7 @@ private:
             drainOutbox();
             drainRemoteMic();
             deliverIrCurves();
+            deliverEqResponses();
             hb.beat("bridge: autoProfile");
             pollAutoProfile();
 
@@ -3083,7 +3092,7 @@ private:
             markSync();   // a többi kliens state.quality-je is az új fokozatot mutassa
         }
         if (!paramsFirst) writeParams();
-        sendText(buildEqResponseMessage(p));
+        requestEqResponse(p);
         sendText(buildStateMessage("sync", false, zone));
     }
 
@@ -3138,7 +3147,7 @@ private:
         if (r.paramsChanged) {
             markSync();
             const int zone = editZone();
-            if (zone == 0 && cb_.getParams) sendText(buildEqResponseMessage(cb_.getParams()));
+            if (zone == 0 && cb_.getParams) requestEqResponse(cb_.getParams());
             sendText(buildStateMessage("sync", false, zone));
         } else if (r.optsChanged) {
             markSync();   // a többi kliens state.quality-je is a mostani beállítást mutassa
@@ -4152,7 +4161,7 @@ private:
                 if (cv->str == "R" || cv->str == "1") ch = 1;
                 else if (cv->str == "L" || cv->str == "0") ch = 0;
             }
-            sendText(buildEqResponseMessage(p, reqSeq, ch));
+            requestEqResponse(p, reqSeq, ch);
             return;
         } else if (type == "set_eq") {
             const json::Value* bands = msg.get("bands");
@@ -4217,7 +4226,7 @@ private:
                     markSync();
                 }
             }
-            if (eqChanged) sendText(buildEqResponseMessage(p, reqSeq));
+            if (eqChanged) requestEqResponse(p, reqSeq);
             // A fokozat („Egyéni”), az élő út léptetése és a becsült késés a motor számítása: ha változott, a küldő is
             // megkapja az új state.quality-t (tiszta késésváltozásnál 120 ms-os összevonással, hogy húzás közben ne
             // menjen minden lépésnél teljes állapot).
@@ -4381,46 +4390,141 @@ private:
         return harmLive_;
     }
 
+    /** Egy EQ-görbe kérése: minden, ami a számoláshoz kell (a szál a hidat és a motort nem kérdezi). */
+    struct EqRespRequest {
+        uint64_t serial = 0;
+        uint32_t rate = 48000;
+        ParamData params{};      // az élő úton futó beállítás
+        double seq = -1.0;
+        int channel = -1;
+    };
+
     /**
      * Az EQ eredő frekvenciamenete az LSP szűrőkkel (a felület görbéje ebből rajzol). Az élő úton ténylegesen futó
      * beállításból számol: ha a késési korlát lelépteti az EQ-t, a lelépett móddal (a mode mező is azt adja), hogy a
      * görbe és a késleltetés azt mutassa, ami szól.
+     *
+     * A számolás lineáris fázisú módban drága, ezért saját szálon fut, és a híd nem vár rá: húzás közben különben az
+     * üzenetek feltorlódnának, és a híd addig új kapcsolatot sem fogadna. Kliensenként (és csatornánként) mindig csak a
+     * legutolsó kérés számít: a még sorban álló helyére az új lép, így a legutolsó beállításra mindig jön válasz.
      */
-    std::string buildEqResponseMessage(const ParamData& saved, double seq = -1.0, int channel = -1) const {
-        const uint32_t rate = qualityRate();
-        const ParamData p = qualityLiveParams(saved, rate);
+    void requestEqResponse(const ParamData& saved, double seq = -1.0, int channel = -1) {
+        if (!cur_) return;
+        EqRespRequest rq;
+        rq.serial = cur_->serial;
+        rq.rate = qualityRate();
+        rq.params = qualityLiveParams(saved, rq.rate);
+        rq.seq = seq;
+        rq.channel = channel;
+        {
+            std::lock_guard<std::mutex> lk(eqRespMu_);
+            auto it = std::find_if(eqRespQueue_.begin(), eqRespQueue_.end(),
+                                   [&](const EqRespRequest& q) { return q.serial == rq.serial && q.channel == rq.channel; });
+            if (it != eqRespQueue_.end()) *it = rq;
+            else eqRespQueue_.push_back(rq);
+        }
+        if (!eqRespThread_.joinable()) eqRespThread_ = std::thread([this] { runEqRespWorker(); });
+        eqRespCv_.notify_one();
+    }
+
+    void runEqRespWorker() {
+        // Csak ez a szál használja: az utolsó kész görbe (a set_eq és az utána küldött get_eq_response egyszer számol), és a
+        // késleltetés, amely csak a módtól, a decramptól és a rátától függ
+        EqRespRequest last;
+        std::string head, tail;
+        bool haveLast = false;
+        std::map<std::array<int64_t, 3>, size_t> latencies;
+        for (;;) {
+            EqRespRequest rq;
+            {
+                std::unique_lock<std::mutex> lk(eqRespMu_);
+                eqRespCv_.wait(lk, [&] { return !running_ || !eqRespQueue_.empty(); });
+                if (!running_) return;
+                rq = eqRespQueue_.front();
+                eqRespQueue_.erase(eqRespQueue_.begin());
+            }
+            std::string msg;
+            try {
+                if (!haveLast || last.rate != rq.rate || last.channel != rq.channel ||
+                    std::memcmp(&last.params, &rq.params, sizeof(ParamData)) != 0) {
+                    haveLast = false;
+                    buildEqResponse(rq, latencies, head, tail);
+                    last = rq;
+                    haveLast = true;
+                    ++eqRespComputed_;
+                }
+                msg = head;
+                if (rq.seq >= 0.0) { msg += ",\"seq\":"; appendFloat(msg, rq.seq, 0); }
+                msg += tail;
+            } catch (const std::exception& e) {
+                logWorkerException("az EQ görbéje", e.what());
+                continue;
+            } catch (...) {
+                logWorkerException("az EQ görbéje", nullptr);
+                continue;
+            }
+            std::lock_guard<std::mutex> lk(eqRespMu_);
+            eqRespReady_.emplace_back(rq.serial, std::move(msg));
+        }
+    }
+
+    /** Az eq_response a sorszám előtti (head) és utáni (tail) része; a számoló szálon fut, a hidat nem hívja. */
+    static void buildEqResponse(const EqRespRequest& rq, std::map<std::array<int64_t, 3>, size_t>& latencies, std::string& head,
+                                std::string& tail) {
+        const ParamData& p = rq.params;
         constexpr size_t kPoints = 256;
-        const double sr = static_cast<double>(rate);
         float f[kPoints], mag[kPoints], ph[kPoints];
         for (size_t i = 0; i < kPoints; ++i)
             f[i] = static_cast<float>(10.0 * std::pow(2200.0, static_cast<double>(i) / (kPoints - 1))); // 10 Hz .. 22 kHz
-        size_t latency = 0;
-        ee::Equalizer::response(p, static_cast<uint32_t>(sr), f, kPoints, mag, ph, &latency, channel >= 0 ? channel : 0);
-        std::string s = "{\"type\":\"eq_response\",\"sr\":";
-        appendFloat(s, sr, 0);
-        s += ",\"mode\":" + std::to_string(p.eqMode);
-        s += ",\"latency\":" + std::to_string(latency);
-        s += ",\"split\":" + std::to_string(p.eqSplit);
-        if (channel >= 0) s += ",\"channel\":" + std::to_string(channel);
-        if (seq >= 0.0) { s += ",\"seq\":"; appendFloat(s, seq, 0); }
-        s += ",\"freq\":[";
-        for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, f[i], 2); }
-        s += "],\"mag\":[";
-        for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, mag[i], 3); }
-        s += "],\"phase\":[";
-        for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, ph[i], 2); }
-        s += ']';
-        if (p.eqSplit && channel < 0) {
-            float magR[kPoints], phR[kPoints];
-            ee::Equalizer::response(p, static_cast<uint32_t>(sr), f, kPoints, magR, phR, nullptr, 1);
-            s += ",\"magR\":[";
-            for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, magR[i], 3); }
-            s += "],\"phaseR\":[";
-            for (size_t i = 0; i < kPoints; ++i) { if (i) s += ','; appendFloat(s, phR[i], 2); }
-            s += ']';
+        const auto it = latencies.find({ p.eqMode, p.eqDecramp, rq.rate });
+        size_t latency = it != latencies.end() ? it->second : 0;
+        // A késleltetést a response() egy teljes próba-EQ-n méri ki (szűrőépítéssel): módonként egyszer elég
+        ee::Equalizer::response(p, rq.rate, f, kPoints, mag, ph, it != latencies.end() ? nullptr : &latency, std::max(rq.channel, 0));
+        latencies[{ p.eqMode, p.eqDecramp, rq.rate }] = latency;
+        head = "{\"type\":\"eq_response\",\"sr\":";
+        appendFloat(head, static_cast<double>(rq.rate), 0);
+        head += ",\"mode\":" + std::to_string(p.eqMode);
+        head += ",\"latency\":" + std::to_string(latency);
+        head += ",\"split\":" + std::to_string(p.eqSplit);
+        if (rq.channel >= 0) head += ",\"channel\":" + std::to_string(rq.channel);
+        tail.clear();
+        const auto list = [&](const char* key, const float* v, int decimals) {
+            tail += ",\"" + std::string(key) + "\":[";
+            for (size_t i = 0; i < kPoints; ++i) { if (i) tail += ','; appendFloat(tail, v[i], decimals); }
+            tail += ']';
+        };
+        list("freq", f, 2);
+        list("mag", mag, 3);
+        list("phase", ph, 2);
+        if (p.eqSplit && rq.channel < 0) {
+            ee::Equalizer::response(p, rq.rate, f, kPoints, mag, ph, nullptr, 1);
+            list("magR", mag, 3);
+            list("phaseR", ph, 2);
         }
-        s += '}';
-        return s;
+        tail += '}';
+    }
+
+    /** A kész EQ-görbék kiküldése a kérőknek (a híd szálán); a közben lecsatlakozott kérőé elvész. */
+    void deliverEqResponses() {
+        std::vector<std::pair<uint64_t, std::string>> ready;
+        {
+            std::lock_guard<std::mutex> lk(eqRespMu_);
+            if (eqRespReady_.empty()) return;
+            ready.swap(eqRespReady_);
+        }
+        for (const auto& r : ready)
+            for (auto& c : clients_)
+                if (c->serial == r.first && !c->dead) { queueText(*c, r.second); break; }
+    }
+
+    /** Leállítás: a híd szála már nem fut, a running_ hamis; a számoló szál a folyamatban lévő görbe után kilép. */
+    void stopEqRespWorker() {
+        { std::lock_guard<std::mutex> lk(eqRespMu_); }   // a várakozó szál vagy már látja a running_-ot, vagy megkapja a jelzést
+        eqRespCv_.notify_all();
+        if (eqRespThread_.joinable()) eqRespThread_.join();
+        eqRespThread_ = std::thread();
+        eqRespQueue_.clear();
+        eqRespReady_.clear();
     }
 
     std::string buildStatusMessage() const {
@@ -5298,6 +5402,14 @@ private:
     bool irCurveRunning_ = false;                                    // irCurveMu_ védi
     IrCurveCache irCurveCache_;                                      // csak a munkaszál (egyszerre legfeljebb egy fut)
     std::atomic<uint64_t> irCurvesComputed_{0};
+
+    // Az EQ-görbe számoló szála (requestEqResponse); a stop() állítja le, a híd szála után
+    std::mutex eqRespMu_;
+    std::condition_variable eqRespCv_;
+    std::vector<EqRespRequest> eqRespQueue_;                         // eqRespMu_ védi; kliensenként és csatornánként egy
+    std::vector<std::pair<uint64_t, std::string>> eqRespReady_;      // eqRespMu_ védi; a kész válaszok a címzettel
+    std::thread eqRespThread_;                                       // a híd szála indítja, az első kérésnél
+    std::atomic<uint64_t> eqRespComputed_{0};
     std::atomic<uint64_t> testStereoSpectrumCount_{0};
 
     // Szobamérés és automatikus profilkezelés (E, H feladat)
@@ -5317,6 +5429,8 @@ private:
 public:
     /** Csak a tesztekhez: ennyi görbe számolása futott le (a gyorsítótárból adott válasz nem számít). */
     uint64_t testIrCurvesComputed() const { return irCurvesComputed_.load(); }
+    /** Csak a tesztekhez: ennyi EQ-görbe számolása futott le. */
+    uint64_t testEqResponsesComputed() const { return eqRespComputed_.load(); }
 
 private:
     /** Van-e betöltöttszűrő-adat, amiből a görbe számolható (mindhárom motorban van). */

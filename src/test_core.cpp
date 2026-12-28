@@ -3164,6 +3164,124 @@ static void testKikapcsolas() {
     bridge.stop();
 }
 
+/**
+ * EQ-húzás lineáris fázisú módban (régi laptop, 2026-12-28): a görbe számolása nem tarthatja fel a hidat. Sok set_eq mellett is
+ * azonnal fogad új kapcsolatot, a legutolsó beállításra mindig jön válasz, és a görbe, a késés ugyanaz, mint a közvetlen számolás.
+ */
+static void testBridgeEqResponseAsync() {
+    std::printf("[EG] EQ-görbe a híd szálán kívül: torlódás, utolsó válasz, egyezés, leállás\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::atomic<double> rate{ 192000.0 };
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [&] { return rate.load(); };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    const auto snap = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    const auto setEq = [](int seq, double gain, int bands) {
+        std::string m = "{\"type\":\"set_eq\",\"seq\":" + std::to_string(seq) + ",\"preamp\":-1,\"split\":0,\"bands\":[";
+        for (int i = 0; i < bands; ++i)
+            m += (i ? "," : "") + std::string("{\"type\":1,\"freq\":") + std::to_string(30 * (i + 1) * (i + 1)) + ",\"gain\":" + std::to_string(i ? 2.0 : gain) + ",\"q\":2}";
+        return m + "]}";
+    };
+    const auto ms = [](auto t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+    WebSocketBridge bridge(28987);
+    const bool started = bridge.start(cb);
+    CHECK(started, "EG: a híd elindul");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28987, "/", nullptr, 3000), tel = wsConnectLive(28987, "/", nullptr, 3000);
+    CHECK(s != net::kInvalidSocket && tel != net::kInvalidSocket, "EG: két kliens csatlakozik");
+    if (s == net::kInvalidSocket || tel == net::kInvalidSocket) { bridge.stop(); return; }
+    wsSendText(s, R"({"type":"set_module_eq","val":1})");
+    wsSendText(s, R"({"type":"set_decramp","val":1})");
+    wsSendText(s, R"({"type":"set_eq_mode","val":1})");
+
+    // 1. 200 mozdulat egyszerre, ahogy a felület küldi (set_eq + get_eq_response), közben a telefon is húz (sorszám nélkül)
+    for (int i = 1; i <= 200; ++i) {
+        wsSendText(s, setEq(i, -6.0 + 0.05 * i, 20));
+        wsSendText(s, "{\"type\":\"get_eq_response\",\"seq\":" + std::to_string(i) + "}");
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    // A kapcsolat akkor érkezzen, amikor a híd már a sorban álló üzeneteken dolgozik
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const auto tc = std::chrono::steady_clock::now();
+    net::socket_t uj = wsConnectLive(28987, "/", nullptr, 20000);
+    const double connectMs = ms(tc);
+    CHECK(uj != net::kInvalidSocket && connectMs < 1000.0, "EG: 200 set_eq közben az új kapcsolat 1 s-on belül megvan (%.0f ms)", connectMs);
+    wsSendText(tel, R"({"type":"get_eq_response"})");
+    const std::string lastMsg = wsWaitFor(s, "\"seq\":200,", 20000);
+    CHECK(!lastMsg.empty(), "EG: a legutolsó beállításra jön válasz (%.0f ms)", ms(t0));
+    CHECK(!wsWaitFor(tel, "\"type\":\"eq_response\"", 20000).empty(), "EG: a sorszám nélkül kérő telefon is választ kap");
+    const uint64_t n = bridge.testEqResponsesComputed();
+    CHECK(n >= 1 && n < 200, "EG: összevonás: 400 kérésből %llu görbe készült", static_cast<unsigned long long>(n));
+
+    // 2. A görbe és a késés számra ugyanaz, mint a közvetlen számolás; minden módban, két rátán, más sávokkal is
+    const auto same = [&](const std::string& msg, const ParamData& d, double sr) {
+        json::Value v;
+        if (!json::parse(msg, v) || !v.get("mag") || !v.get("freq") || !v.get("latency")) return false;
+        const auto& m = v.get("mag")->arr;
+        const auto& f = v.get("freq")->arr;
+        std::vector<float> fr(m.size()), mag(m.size()), ph(m.size());
+        for (size_t i = 0; i < fr.size(); ++i) fr[i] = static_cast<float>(10.0 * std::pow(2200.0, static_cast<double>(i) / 255.0));
+        size_t lat = 0;
+        ee::Equalizer::response(d, static_cast<uint32_t>(sr), fr.data(), fr.size(), mag.data(), ph.data(), &lat, 0);
+        bool ok = m.size() == 256 && f.size() == 256 && v.get("latency")->numberOr(-1) == static_cast<double>(lat) &&
+                  v.get("mode")->numberOr(-1) == d.eqMode;
+        for (size_t i = 0; ok && i < m.size(); ++i) ok = std::fabs(m[i].numberOr(1e9) - mag[i]) <= 0.0011;
+        return ok;
+    };
+    CHECK(same(lastMsg, snap(), 192000.0), "EG: a legutolsó válasz a legutolsó beállítás görbéje, a közvetlenül számolttal egyezik");
+    int seq = 1000;
+    for (const double sr : { 48000.0, 192000.0 }) {
+        rate = sr;
+        for (int mode = 0; mode < 4; ++mode) {
+            wsSendText(s, "{\"type\":\"set_eq_mode\",\"val\":" + std::to_string(mode) + "}");
+            for (const int bands : { 3, 12 }) {
+                ++seq;
+                wsSendText(s, setEq(seq, -4.0, bands));
+                const std::string r = wsWaitFor(s, "\"seq\":" + std::to_string(seq) + ",", 20000);
+                CHECK(same(r, snap(), sr), "EG: egyezik: %.0f Hz, mód %d, %d sáv", sr, mode, bands);
+            }
+        }
+    }
+
+    // 3. A set_eq és a mögé küldött get_eq_response egyszer számol
+    const uint64_t before = bridge.testEqResponsesComputed();
+    ++seq;
+    wsSendText(s, setEq(seq, 5.0, 12));
+    wsSendText(s, "{\"type\":\"get_eq_response\",\"seq\":" + std::to_string(seq) + "}");
+    CHECK(!wsWaitFor(s, "\"seq\":" + std::to_string(seq) + ",", 20000).empty(), "EG: a pár választ kap");
+    wsSendText(s, "{\"type\":\"get_eq_response\",\"seq\":" + std::to_string(++seq) + "}");
+    CHECK(!wsWaitFor(s, "\"seq\":" + std::to_string(seq) + ",", 20000).empty() && bridge.testEqResponsesComputed() == before + 1,
+          "EG: ugyanarra a beállításra egyszer számol");
+
+    // 4. Leállás számolás közben, többször egymás után: nem akad el, és újraindítás után is válaszol
+    wsSendText(s, R"({"type":"set_eq_mode","val":1})");
+    for (int k = 0; k < 4; ++k) {
+        for (int i = 0; i < 20; ++i) wsSendText(s, setEq(++seq, 0.1 * i, 20));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10 * k));
+        const auto t1 = std::chrono::steady_clock::now();
+        bridge.stop();
+        CHECK(ms(t1) < 3000.0, "EG: leállás számolás közben (%.0f ms)", ms(t1));
+        net::closeSocket(s);
+        const bool again = bridge.start(cb);
+        CHECK(again, "EG: újraindul");
+        if (!again) return;
+        s = wsConnectLive(28987, "/", nullptr, 3000);
+        CHECK(s != net::kInvalidSocket, "EG: újra csatlakozik");
+        if (s == net::kInvalidSocket) break;
+    }
+    if (s != net::kInvalidSocket) {
+        wsSendText(s, "{\"type\":\"get_eq_response\",\"seq\":" + std::to_string(++seq) + "}");
+        CHECK(!wsWaitFor(s, "\"seq\":" + std::to_string(seq) + ",", 20000).empty(), "EG: újraindítás után is jön görbe");
+        net::closeSocket(s);
+    }
+    net::closeSocket(tel);
+    if (uj != net::kInvalidSocket) net::closeSocket(uj);
+    bridge.stop();
+}
+
 static void testBridgeLoudnessStereo() {
     std::printf("[16] Híd: Loudness és Stereo Tools üzenetek, állapot, A/B és érvényesítés\n");
     std::mutex mu;
@@ -9888,6 +10006,12 @@ int main(int argc, char** argv) {
         return g_fail ? 1 : 0;
     }
     // "test_core a9": csak a teljes hanglánc a profilban (chain, load_profile)
+    // "test_core eqgorbe": csak az EQ-görbe számoló szála
+    if (argc > 1 && std::string(argv[1]) == "eqgorbe") {
+        testBridgeEqResponseAsync();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "HIBA" : "SIKER", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core kikapcs": csak a kikapcsolási bejárás leletei
     if (argc > 1 && std::string(argv[1]) == "kikapcs") {
         testKikapcsolas();
@@ -9965,6 +10089,7 @@ int main(int argc, char** argv) {
     testBluetoothLine();
     testBridgeCloseDrain();
     testPairCli();
+    testBridgeEqResponseAsync();
     testKikapcsolas();
     testBridgeLoudnessStereo();
     testBridgePhaseSmoothM2();
