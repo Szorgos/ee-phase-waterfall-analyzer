@@ -653,6 +653,7 @@
   "os.modeShaped": "<strong>Zajformált:</strong> a maradék zajt a legmagasabb hangok felé tolja, ahol a hallás a legkevésbé érzékeny; 16 bitnél ez adja a legtisztább hangot.",
   "os.modeTip": "<strong>Melyiket?</strong> 24 bites hangkártyához a TPDF tökéletes. 16 bitnél (régebbi USB DAC, 16 bites S/PDIF) a zajformált a jobb. A Legjobb fokozat automatikusan bekapcsolja a zajformált dithert és a kimeneti fokozatot.",
   "os.bestBitsNote": "Legjobb fokozatnál a dither 24 bitre számol (kivétel: ismerten 16 bites kizárólagos kimeneten 16 bitre; a mentett értéked megmarad).",
+  "os.bestDitherWhileOff": "Legjobb fokozatnál a kimeneti dither akkor is fut, amikor ez a modul ki van kapcsolva (a csatornakésleltetés, a szint és a polaritás inaktív marad).",
   "lim.bestDitherNote": "Legjobb fokozatnál a lánc végi zajformált dither aktív, ezért a limiter saját dithere átmenetileg ki van kapcsolva (a mentett értéked megmarad).",
   "ctl.osBitsHint": "Amit a hangkártya ténylegesen fogad. Ha nem tudod, hagyd 24 biten.",
   "ctl.osDither": "Dither",

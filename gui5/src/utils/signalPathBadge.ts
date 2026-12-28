@@ -60,7 +60,7 @@ export function detectSignalConversion(status: ConversionStatus | null | undefin
 }
 
 /** DoP vagy natív DSD megy-e ki (a motor `path.dop` mezője). */
-function isDopActive(path: EngineStatusMessage["path"]): boolean {
+export function isDopActive(path: EngineStatusMessage["path"]): boolean {
   const dop = path?.dop;
   return dop === true || (typeof dop === "object" && dop !== null && dop.active === true);
 }

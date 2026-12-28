@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "El Ecualizador está activo en el motor, pero no se aplicó desde aquí en esta sesión (por ejemplo, tras recargar la página o desde otro dispositivo), así que no se sabe qué corrección o ronda es. La medición de verificación mide los ajustes actuales.",
   "verify.inChainAlready": "La propuesta (ronda {round}) ya está en la cadena del motor. Otra medición de verificación mostrará su efecto.",
   "os.bestBitsNote": "En el nivel Mejor, el dither trabaja a 24 bits (salvo en una salida exclusiva conocida de 16 bits, donde usa 16 bits; tu valor guardado se conserva).",
+  "os.bestDitherWhileOff": "En el nivel Óptimo, el dither de salida sigue activo aunque este módulo esté desactivado (el retardo de canal, el nivel y la polaridad permanecen inactivos).",
   "lim.bestDitherNote": "En el nivel Mejor, el dither con modelado de ruido al final de la cadena está activo, por lo que el dither propio del limitador está desactivado temporalmente (tu valor guardado se conserva).",
   "ao.rateHint": "Elige «Seguir la fuente» para el remuestreo ascendente y frecuencias mixtas; de lo contrario, el sistema puede remuestrear el audio.",
   "ups.taps": "Longitud del filtro (taps)",

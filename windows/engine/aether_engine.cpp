@@ -1015,7 +1015,8 @@ int main(int argc, char** argv) {
         for (int i = 1; i + 1 < argc; ++i)
             if (std::strcmp(argv[i], "--port") == 0) pairPorts = { std::atoi(argv[i + 1]) };
         const bool admin = hasArg(argc, argv, "--admin");
-        return paircli::run(pairPorts, "Indítsd el az Aqulify-t.", out ? out : stdout, admin);
+        aq_i18n::init();
+        return paircli::run(pairPorts, aq_i18n::tr(aq_i18n::Msg::cli_pairStartWindows), out ? out : stdout, admin);
     }
     const bool console = hasArg(argc, argv, "--console");
     win::LogSink log(console);

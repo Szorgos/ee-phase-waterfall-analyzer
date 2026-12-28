@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "L'EQ est actif dans le moteur, mais il n'a pas été appliqué d'ici lors de cette session (par exemple après rechargement de la page ou depuis un autre appareil) ; on ne sait donc pas de quelle correction ni de quel tour il s'agit. La mesure de vérification mesure les réglages actuels.",
   "verify.inChainAlready": "La proposition (tour {round}) est déjà dans la chaîne du moteur. Une autre mesure de vérification en montrera l'effet.",
   "os.bestBitsNote": "Au niveau Meilleur, le dither vise 24 bits (sauf sur une sortie exclusive connue de 16 bits, où il utilise 16 bits ; votre valeur enregistrée est conservée).",
+  "os.bestDitherWhileOff": "Au niveau Meilleur, le dither de sortie reste actif même lorsque ce module est désactivé (le délai de canal, le niveau et la polarité restent inactifs).",
   "lim.bestDitherNote": "Au niveau Meilleur, le dither à mise en forme de bruit en fin de chaîne est actif ; le dither propre au limiteur est donc temporairement désactivé (votre valeur enregistrée est conservée).",
   "ao.rateHint": "Choisissez « Suivre la source » pour le suréchantillonnage et les fréquences mixtes, sinon le système peut rééchantillonner l'audio.",
   "ups.taps": "Longueur de filtre (taps)",

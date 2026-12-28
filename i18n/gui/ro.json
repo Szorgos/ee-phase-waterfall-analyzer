@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "EQ este activ în motor, dar nu a fost aplicat de aici în această sesiune (de exemplu după reîncărcarea paginii sau de pe alt dispozitiv), așa că nu se știe ce corecție sau rundă este. Măsurătoarea de verificare măsoară setările curente.",
   "verify.inChainAlready": "Propunerea (runda {round}) este deja în lanțul motorului. O nouă măsurătoare de verificare îi arată efectul.",
   "os.bestBitsNote": "La nivelul Cel mai bun, ditherul vizează 24 de biți (cu excepția unei ieșiri exclusive cunoscute pe 16 biți, unde folosește 16 biți; valoarea ta salvată se păstrează).",
+  "os.bestDitherWhileOff": "La nivelul Maxim, ditherul de ieșire continuă să ruleze chiar și când acest modul este oprit (întârzierea pe canal, nivelul și polaritatea rămân inactive).",
   "lim.bestDitherNote": "La nivelul Cel mai bun, ditherul cu modelarea zgomotului de la capătul lanțului este activ, astfel încât propriul dither al limitatorului este oprit temporar (valoarea ta salvată se păstrează).",
   "ao.rateHint": "Alege «Urmează sursa» pentru supraeșantionare și rate mixte, altfel sistemul poate reeșantiona sunetul.",
   "ups.taps": "Lungime filtru (taps)",

@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "O EQ está ativo no motor, mas não foi aplicado daqui nesta sessão (por exemplo, após recarregar a página ou de outro dispositivo), portanto não se sabe qual correção ou rodada é. A medição de verificação mede as configurações atuais.",
   "verify.inChainAlready": "A proposta (rodada {round}) já está na cadeia do motor. Outra medição de verificação mostra seu efeito.",
   "os.bestBitsNote": "No nível Melhor, o dither usa 24 bits (exceto em uma saída exclusiva conhecidamente de 16 bits, onde usa 16 bits; o seu valor salvo é mantido).",
+  "os.bestDitherWhileOff": "No nível Melhor, o dither de saída continua ativo mesmo com este módulo desligado (atraso de canal, nível e polaridade permanecem inativos).",
   "lim.bestDitherNote": "No nível Melhor, o dither com modelagem de ruído no final da cadeia está ativo, então o próprio dither do limiter fica temporariamente desligado (o seu valor salvo é mantido).",
   "ao.rateHint": "Escolha 'Seguir a fonte' para sobreamostragem e taxas de amostragem mistas, caso contrário o sistema pode reamostrar o áudio.",
   "ups.taps": "Comprimento do filtro (taps)",

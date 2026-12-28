@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #endif
 
+#include "aq_i18n.hpp"
 #include "mini_json.hpp"
 
 namespace ee_analyzer::headless {
@@ -66,7 +67,8 @@ inline bool removeNoAudioClaimFlag(const std::vector<std::string>& bootDirs, std
     if (std::remove(p.c_str()) == 0) return true;
     const int err = errno;
     if (errOut) {
-        *errOut = "Az aqulify-claim-no-audio fájl nem törölhető (" + p + "): " + std::strerror(err);
+        *errOut = aq_i18n::fmt(aq_i18n::Msg::cli_headlessNoAudioRemoveFail,
+                               { { "path", p }, { "err", std::strerror(err) } });
     }
     return false;
 }
@@ -136,12 +138,12 @@ inline ResetOutcome applyBootReset(const std::vector<std::string>& bootDirs, con
         {
             std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
             if (!out) {
-                cfgErr = "A remote.json nem írható (" + remoteJsonPath + ").";
+                cfgErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessRemoteOpenFail, { { "path", remoteJsonPath } });
             } else {
                 out.write(newDoc.data(), static_cast<std::streamsize>(newDoc.size()));
                 out.flush();
                 if (!out.good()) {
-                    cfgErr = "Írási hiba a remote.json frissítésekor (" + remoteJsonPath + ").";
+                    cfgErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessRemoteWriteFail, { { "path", remoteJsonPath } });
                 }
             }
         }
@@ -152,7 +154,8 @@ inline ResetOutcome applyBootReset(const std::vector<std::string>& bootDirs, con
             std::filesystem::rename(tmpPath, target, ec);
             if (ec) {
                 std::remove(tmpPath.c_str());
-                cfgErr = "A remote.json cseréje sikertelen (" + remoteJsonPath + "): " + ec.message();
+                cfgErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessRemoteRenameFail,
+                                      { { "path", remoteJsonPath }, { "err", ec.message() } });
             } else {
 #ifndef _WIN32
                 chmod(remoteJsonPath.c_str(), 0600);
@@ -161,7 +164,7 @@ inline ResetOutcome applyBootReset(const std::vector<std::string>& bootDirs, con
             }
         }
     } catch (const std::exception& ex) {
-        cfgErr = std::string("Kivétel a remote.json törlésekor: ") + ex.what();
+        cfgErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessRemoteException, { { "err", ex.what() } });
     }
 
     // A reset fájlt akkor is töröljük, ha a remote.json törlése hibázott, nehogy végtelen reset-ciklus legyen.
@@ -172,13 +175,12 @@ inline ResetOutcome applyBootReset(const std::vector<std::string>& bootDirs, con
         const int err = errno;
         std::string flagErr;
         if (err == EROFS) {
-            flagErr = "A boot partíció írásvédett, az aqulify-reset fájl nem törölhető (" + res.flagPath +
-                      "). Távolítsd el kézzel az SD-kártyáról, különben a következő indításkor is törlődnek a párosítások.";
+            flagErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessBootReadOnly, { { "path", res.flagPath } });
         } else if (err == EACCES || err == EPERM) {
-            flagErr = "Nincs írási jogosultság az aqulify-reset fájl törléséhez (" + res.flagPath +
-                      "). Ellenőrizd az aqulify-reset szolgáltatást vagy töröld a fájlt az SD-kártyáról.";
+            flagErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessBootPermission, { { "path", res.flagPath } });
         } else {
-            flagErr = "Az aqulify-reset fájl nem törölhető (" + res.flagPath + "): " + std::strerror(err);
+            flagErr = aq_i18n::fmt(aq_i18n::Msg::cli_headlessResetRemoveFail,
+                                   { { "path", res.flagPath }, { "err", std::strerror(err) } });
         }
         res.error = cfgErr.empty() ? flagErr : (cfgErr + " | " + flagErr);
     }

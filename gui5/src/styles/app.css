@@ -184,6 +184,19 @@
   padding: 0;
 }
 
+/* Többsoros választógomb (pl. RestoreDialog): az .aq-btn rétegen kívüli padding: 0 11px, line-height: 1 és
+ * white-space: nowrap szabályai összezsúfolnák a sorokat, és hosszabb nyelveken (de, el) levágnák a szöveget. */
+.aq-btn.aq-btn-multiline {
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  padding: 10px 12px;
+  gap: 10px;
+  line-height: var(--lh-base);
+  white-space: normal;
+  text-align: var(--text-start);
+}
+
 /* Legördülő választó (R4: natív dropdown színöröklés).
  * Saját rajzolású (2026-12-20, kapszula-select): a natív legördülő kirajzolása motoronként más. Egyes motorokban a
  * szöveg a doboz tetejére ül, a nyíl nem a közepén áll, és a dobozt a rendszertéma magassága is megnyújthatja (a

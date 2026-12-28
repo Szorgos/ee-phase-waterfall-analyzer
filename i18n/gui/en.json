@@ -653,6 +653,7 @@
   "os.modeShaped": "<strong>Noise-shaped:</strong> moves the remaining noise up to the highest frequencies, where hearing is least sensitive; at 16 bits this gives the cleanest sound.",
   "os.modeTip": "<strong>Which one?</strong> For a 24-bit sound card TPDF is perfect. At 16 bits (older USB DACs, 16-bit S/PDIF) noise-shaped is the better choice. The Best tier automatically turns on noise-shaped dither and the output stage.",
   "os.bestBitsNote": "In Best tier, dither targets 24 bits (except on a known 16-bit exclusive output, where it uses 16 bits; your saved value is kept).",
+  "os.bestDitherWhileOff": "On the Best tier, output dither still runs while this module is turned off (channel delay, level, and polarity remain inactive).",
   "lim.bestDitherNote": "In Best tier, the chain-end noise-shaped dither is active, so the limiter's own dither is temporarily off (your saved value is kept).",
   "ctl.osBitsHint": "What the sound card actually receives. If unsure, leave it at 24 bit.",
   "ctl.osDither": "Dither",

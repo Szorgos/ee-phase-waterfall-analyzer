@@ -266,18 +266,24 @@ void testBootReset() {
     check(!std::filesystem::exists(bootDir + "/aqulify-reset"), "aqulify-reset fájl hibás config mellett is eltűnt");
 
 #ifndef _WIN32
-    // 3c. Írásvédett boot mappa -> értelmes hibaüzenet
+    // 3c. Írásvédett boot mappa -> értelmes hibaüzenet (a választott natív nyelven)
     const std::string roBoot = dir + "/ro_boot";
     std::filesystem::create_directories(roBoot);
     {
         std::ofstream f(roBoot + "/aqulify-reset");
     }
     chmod(roBoot.c_str(), 0500);
+    aq_i18n::set("en");
     auto r3 = headless::applyBootReset({ roBoot }, cfgPath);
+    aq_i18n::set("hu");
+    auto r3hu = headless::applyBootReset({ roBoot }, cfgPath);
     chmod(roBoot.c_str(), 0700);
     if (geteuid() != 0) {
-        check(r3.triggered && !r3.flagRemoved && !r3.error.empty(),
-              "írásvédett boot partíciónál értelmes hibaüzenetet ad");
+        check(r3.triggered && !r3.flagRemoved && !r3.error.empty() &&
+                  r3.error.find("permission") != std::string::npos,
+              "írásvédett boot partíciónál angolul is lefordított hibaüzenetet ad");
+        check(r3hu.triggered && !r3hu.flagRemoved && r3hu.error != r3.error,
+              "magyar nyelven eltérő, magyar hibaüzenetet ad");
     }
 #endif
 

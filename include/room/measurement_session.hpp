@@ -75,6 +75,20 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace aqulify::room {
 
 struct SessionDeps {
@@ -133,18 +147,207 @@ inline std::string jsonStr(const std::string& s) {
     return o + "\"";
 }
 
+/** 32 bites lebegőpontos, sztereó WAV fejléc összeállítása (44 bájt). */
+inline void buildStereoFloatWavHeader(uint8_t hdr[44], uint32_t dataBytes, uint32_t sr) {
+    auto put32 = [&](size_t off, uint32_t v) {
+        hdr[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+        hdr[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        hdr[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        hdr[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+    auto put16 = [&](size_t off, uint16_t v) {
+        hdr[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+        hdr[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    };
+    std::memcpy(hdr + 0, "RIFF", 4);
+    put32(4, 36u + dataBytes);
+    std::memcpy(hdr + 8, "WAVE", 4);
+    std::memcpy(hdr + 12, "fmt ", 4);
+    put32(16, 16u);
+    put16(20, 3u);      // IEEE float
+    put16(22, 2u);      // sztereó
+    put32(24, sr);
+    put32(28, sr * 8u);
+    put16(32, 8u);
+    put16(34, 32u);
+    std::memcpy(hdr + 36, "data", 4);
+    put32(40, dataBytes);
+}
+
+/**
+ * 32 bites lebegőpontos, sztereó WAV kizárólagos létrehozása és írása:
+ * meglévő fájlt vagy szimbolikus hivatkozást nem ír felül (POSIX: O_CREAT|O_EXCL|O_NOFOLLOW,
+ * Windows: CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT).
+ */
+inline bool writeStereoFloatWavExclusive(const std::string& path, const std::vector<float>& interleaved, uint32_t sr,
+                                         bool* alreadyExists = nullptr) {
+    if (alreadyExists) *alreadyExists = false;
+    const uint32_t dataBytes = static_cast<uint32_t>(interleaved.size() * sizeof(float));
+    uint8_t hdr[44];
+    buildStereoFloatWavHeader(hdr, dataBytes, sr);
+
+#ifdef _WIN32
+    const int wn = MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
+    if (wn <= 0) return false;
+    std::wstring wpath(static_cast<size_t>(wn), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), wpath.data(), wn);
+    HANDLE h = CreateFileW(wpath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        if (alreadyExists && (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS)) *alreadyExists = true;
+        return false;
+    }
+    auto writeAll = [&](const uint8_t* p, size_t n) -> bool {
+        size_t off = 0;
+        while (off < n) {
+            const DWORD chunk = static_cast<DWORD>((std::min)(n - off, size_t{ 1u << 24 }));
+            DWORD written = 0;
+            if (!WriteFile(h, p + off, chunk, &written, nullptr) || written == 0) return false;
+            off += written;
+        }
+        return true;
+    };
+    const bool ok = writeAll(hdr, sizeof(hdr)) &&
+                    writeAll(reinterpret_cast<const uint8_t*>(interleaved.data()), dataBytes);
+    CloseHandle(h);
+    if (!ok) DeleteFileW(wpath.c_str());
+    return ok;
+#else
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        if (alreadyExists && errno == EEXIST) *alreadyExists = true;
+        return false;
+    }
+    auto writeAll = [&](const uint8_t* p, size_t n) -> bool {
+        size_t off = 0;
+        while (off < n) {
+            const ssize_t w = ::write(fd, p + off, n - off);
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            if (w == 0) return false;
+            off += static_cast<size_t>(w);
+        }
+        return true;
+    };
+    const bool ok = writeAll(hdr, sizeof(hdr)) &&
+                    writeAll(reinterpret_cast<const uint8_t*>(interleaved.data()), dataBytes);
+    const int closeRc = ::close(fd);
+    if (!ok || closeRc != 0) {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+        return false;
+    }
+    return true;
+#endif
+}
+
 /** 32 bites lebegőpontos, sztereó WAV írása. */
 inline bool writeStereoFloatWav(const std::string& path, const std::vector<float>& interleaved, uint32_t sr) {
     std::ofstream f(path, std::ios::binary);
     if (!f) return false;
     const uint32_t dataBytes = static_cast<uint32_t>(interleaved.size() * sizeof(float));
-    auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
-    auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
-    f.write("RIFF", 4); u32(36 + dataBytes); f.write("WAVE", 4);
-    f.write("fmt ", 4); u32(16); u16(3); u16(2); u32(sr); u32(sr * 8); u16(8); u16(32);
-    f.write("data", 4); u32(dataBytes);
+    uint8_t hdr[44];
+    buildStereoFloatWavHeader(hdr, dataBytes, sr);
+    f.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
     f.write(reinterpret_cast<const char*>(interleaved.data()), dataBytes);
     return static_cast<bool>(f);
+}
+
+/** RAII őr ideiglenes mérőjel-WAV fájlhoz: kilépéskor, hibánál és megszakításnál is törli a fájlt. */
+struct TempWavGuard {
+    std::string path;
+    TempWavGuard() = default;
+    explicit TempWavGuard(std::string p) : path(std::move(p)) {}
+    TempWavGuard(const TempWavGuard&) = delete;
+    TempWavGuard& operator=(const TempWavGuard&) = delete;
+    TempWavGuard(TempWavGuard&& o) noexcept : path(std::move(o.path)) { o.path.clear(); }
+    TempWavGuard& operator=(TempWavGuard&& o) noexcept {
+        if (this != &o) {
+            remove();
+            path = std::move(o.path);
+            o.path.clear();
+        }
+        return *this;
+    }
+    ~TempWavGuard() { remove(); }
+    bool empty() const { return path.empty(); }
+    void remove() {
+        if (path.empty()) return;
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+        path.clear();
+    }
+};
+
+/** Folyamatonként és mérésenként egyedi, kizárólagosan létrehozott ideiglenes WAV fájl. */
+inline TempWavGuard createUniqueTempWav(const std::filesystem::path& dir, const char* prefix,
+                                        const std::vector<float>& interleaved, uint32_t sr) {
+    static std::atomic<uint64_t> gSeq{ 0 };
+#ifdef _WIN32
+    const uint64_t pid = static_cast<uint64_t>(GetCurrentProcessId());
+#else
+    const uint64_t pid = static_cast<uint64_t>(::getpid());
+#endif
+    std::random_device rd;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const uint64_t seq = ++gSeq;
+        const uint64_t rnd = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd()) ^
+                             static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        char nameBuf[128];
+        std::snprintf(nameBuf, sizeof(nameBuf), "aqulify-%s-%llu-%llu-%08llx.wav", prefix,
+                      static_cast<unsigned long long>(pid), static_cast<unsigned long long>(seq),
+                      static_cast<unsigned long long>(rnd & 0xFFFFFFFFull));
+        const std::string full = (dir / nameBuf).string();
+        bool exists = false;
+        if (writeStereoFloatWavExclusive(full, interleaved, sr, &exists)) {
+            return TempWavGuard(full);
+        }
+        if (!exists) return TempWavGuard{};
+    }
+    return TempWavGuard{};
+}
+
+/** A saját mérési ideiglenes WAV fájlnév felismerése (takarításhoz). */
+inline bool isOwnTempWavName(const std::string& name) {
+    if (name.size() < 12 || name.rfind(".wav") != name.size() - 4) return false;
+    static constexpr const char* kPrefixes[] = {
+        "aqulify-meresi-jel",
+        "aqulify-subalign-jel",
+        "aqulify-szintproba",
+        "aqulify-utvonalproba",
+    };
+    for (const char* pref : kPrefixes) {
+        const size_t plen = std::strlen(pref);
+        if (name.rfind(pref, 0) == 0 && (name.size() == plen + 4 || name[plen] == '-')) return true;
+    }
+    return false;
+}
+
+/** Induláskor törli az egy napnál régebbi, bent maradt saját ideiglenes mérőjel-fájlokat (symlinkhez nem nyúl). */
+inline void cleanupOldTempWavs(const std::filesystem::path& dir,
+                               std::chrono::hours maxAge = std::chrono::hours(24)) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (dir.empty() || !fs::exists(dir, ec) || ec) return;
+    const auto now = fs::file_time_type::clock::now();
+    for (fs::directory_iterator it(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        const fs::path p = it->path();
+        const std::string name = p.filename().string();
+        if (!isOwnTempWavName(name)) continue;
+        std::error_code stEc;
+        const fs::file_status st = fs::symlink_status(p, stEc);
+        if (stEc || fs::is_symlink(st) || !fs::is_regular_file(st)) continue;
+        std::error_code tmEc;
+        const auto mtime = fs::last_write_time(p, tmEc);
+        if (tmEc) continue;
+        if (now > mtime && (now - mtime) > maxAge) {
+            std::error_code rmEc;
+            fs::remove(p, rmEc);
+        }
+    }
 }
 
 class MeasurementSession {
@@ -246,6 +449,7 @@ public:
     }
 
     explicit MeasurementSession(SessionDeps d) : d_(std::move(d)) {
+        try { cleanupOldTempWavs(tempDir()); } catch (...) {}   // egy olvashatatlan nevű idegen fájl ne akadályozza az indulást
         if (!d_.storeDir.empty()) restore();
     }
     ~MeasurementSession() {
@@ -1552,11 +1756,14 @@ private:
         postError("analysis", r.errorCode.empty() ? "ANALYSIS_FAILED" : r.errorCode, prefix + r.errorMessage, o.str());
     }
 
-    std::string tempPath(const char* name) const {
+    std::filesystem::path tempDir() const {
         namespace fs = std::filesystem;
         std::error_code ec;
-        fs::path dir = d_.tempDir.empty() ? fs::temp_directory_path(ec) : fs::path(d_.tempDir);
-        return (dir / name).string();
+        return d_.tempDir.empty() ? fs::temp_directory_path(ec) : fs::path(d_.tempDir);
+    }
+
+    TempWavGuard createTempWav(const char* prefix, const std::vector<float>& interleaved, uint32_t sr) const {
+        return createUniqueTempWav(tempDir(), prefix, interleaved, sr);
     }
 
     static bool wantL(const std::string& ch) { return ch != "right"; }
@@ -1892,11 +2099,12 @@ private:
                 st[(sweepStart + i) * 2 + (cfg.channel == "right" ? 1 : 0)] = sweep[i];
             }
         }
-        const std::string wav = tempPath("aqulify-meresi-jel.wav");
-        if (!writeStereoFloatWav(wav, st, kRate)) {
+        TempWavGuard wavGuard = createTempWav("meresi-jel", st, kRate);
+        if (wavGuard.empty()) {
             postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
             return;
         }
+        const std::string& wav = wavGuard.path;
         // A felvétel hossza a bemelegítéssel nő (a signalEnd már tartalmazza); a 2. pilotig (csippanásig) és utána
         const double evalSec = static_cast<double>(signalEnd) / kRate + tailSec;   // helyi mérésnél a kiértékelt rész vége
         const double recordSec = pilotFrames > 0 ? static_cast<double>(p2 + pilotFrames) / kRate + pilotTailSec : evalSec;
@@ -2423,11 +2631,12 @@ private:
             }
         }
 
-        const std::string wav = tempPath("aqulify-subalign-jel.wav");
-        if (!writeStereoFloatWav(wav, st, kRate)) {
+        TempWavGuard wavGuard = createTempWav("subalign-jel", st, kRate);
+        if (wavGuard.empty()) {
             postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
             return;
         }
+        const std::string& wav = wavGuard.path;
 
         const double evalSec = static_cast<double>(contentEnd) / kRate;
         const double recordSec = evalSec;
@@ -3274,11 +3483,12 @@ private:
             if (wantL(channel)) st[(warm + i) * 2] = v;
             if (wantR(channel)) st[(warm + i) * 2 + 1] = v;
         }
-        const std::string wav = tempPath("aqulify-szintproba.wav");
-        if (!writeStereoFloatWav(wav, st, kRate)) {
+        TempWavGuard wavGuard = createTempWav("szintproba", st, kRate);
+        if (wavGuard.empty()) {
             postError("level_check", "TEMP_FILE", "Az ideiglenes tesztjel-fájl nem írható.");
             return;
         }
+        const std::string& wav = wavGuard.path;
         std::vector<float> rec;
         size_t atPlay = 0;
         std::string step;
@@ -3403,11 +3613,12 @@ private:
             return;
         }
         PathPlan plan = buildPathTest(levelDb, channel, d_.warmup);
-        const std::string wav = tempPath("aqulify-utvonalproba.wav");
-        if (!writeStereoFloatWav(wav, plan.stereo, kRate)) {
+        TempWavGuard wavGuard = createTempWav("utvonalproba", plan.stereo, kRate);
+        if (wavGuard.empty()) {
             postPathResult(key, false, "", "temp_file");
             return;
         }
+        const std::string& wav = wavGuard.path;
         plan.stereo = std::vector<float>();
         const double recordSec = static_cast<double>(plan.end) / kRate;
         std::vector<float> rec;

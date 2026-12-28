@@ -63,3 +63,32 @@ export function nextOutstageAutoOn(
   if (engine.on && engine.invertR && engine.restNeutral === true) return "on";
   return cur === "pending" ? "pending" : null;
 }
+
+/**
+ * A motor `liveq::tierDitherOnly` (include/live_quality.hpp) feltétele:
+ * „Legjobb” fokozatnál, ha a Csatornák és dither modul KI állásban van, de van eltett csatorna-késleltetés,
+ * szint vagy polaritás, a modul kikapcsolva marad, a kimeneti zajformált dither (dither === 2) viszont fut.
+ */
+export function isTierDitherOnly(
+  enabled: boolean,
+  qualityTier: string | undefined,
+  os: {
+    delayL: number;
+    delayR: number;
+    gainL: number;
+    gainR: number;
+    invertL: boolean;
+    invertR: boolean;
+    dither: number;
+  }
+): boolean {
+  if (enabled || qualityTier !== "best" || os.dither !== 2) return false;
+  const neutral =
+    os.delayL <= 0 &&
+    os.delayR <= 0 &&
+    os.gainL === 0 &&
+    os.gainR === 0 &&
+    !os.invertL &&
+    !os.invertR;
+  return !neutral;
+}

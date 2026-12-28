@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "Motorda EQ etkin ancak bu oturumda buradan uygulanmadı (örneğin sayfa yenilendikten sonra veya başka bir cihazdan), bu nedenle hangi düzeltme veya tur olduğu bilinmiyor. Doğrulama ölçümü mevcut ayarları ölçer.",
   "verify.inChainAlready": "Öneri ({round}. tur) zaten motor zincirinde. Etkisini başka bir doğrulama ölçümü gösterir.",
   "os.bestBitsNote": "En iyi kademesinde dither 24 bit hedefler (bilinen bir 16 bit özel çıkışta ise 16 bit kullanır; kayıtlı değeriniz korunur).",
+  "os.bestDitherWhileOff": "En İyi kademede bu modül kapalıyken de çıkış dither işlemi çalışmaya devam eder (kanal gecikmesi, seviye ve polarite etkin olmaz).",
   "lim.bestDitherNote": "En iyi kademesinde zincir sonu gürültü şekillendirmeli dither etkinken sınırlayıcının kendi dither'ı geçici olarak kapatılır (kayıtlı değeriniz korunur).",
   "ao.rateHint": "Yukarı örnekleme ve karışık örnekleme hızları için 'Kaynağı takip et' seçeneğini seçin, aksi hâlde sistem sesi yeniden örnekleyebilir.",
   "ups.taps": "Filtre uzunluğu (taps)",

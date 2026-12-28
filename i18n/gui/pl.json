@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "EQ jest aktywne w silniku, ale nie zostało zastosowane stąd w tej sesji (np. po przeładowaniu strony lub z innego urządzenia), więc nie wiadomo, która to korekcja ani runda. Pomiar kontrolny mierzy bieżące ustawienia.",
   "verify.inChainAlready": "Propozycja (runda {round}) jest już w łańcuchu silnika. Kolejny pomiar kontrolny pokaże jej efekt.",
   "os.bestBitsNote": "W stopniu Najlepszy dither celuje w 24 bity (z wyjątkiem znanego 16-bitowego wyjścia wyłącznego, gdzie używa 16 bitów; zapisana wartość zostaje zachowana).",
+  "os.bestDitherWhileOff": "Na poziomie Najlepsza wyjściowy dither nadal działa, gdy ten moduł jest wyłączony (opóźnienie kanałów, poziom i polaryzacja pozostają nieaktywne).",
   "lim.bestDitherNote": "W stopniu Najlepszy aktywny jest dither z kształtowaniem szumu na końcu łańcucha, dlatego własny dither limitera jest tymczasowo wyłączony (zapisana wartość zostaje zachowana).",
   "ao.rateHint": "Dla nadpróbkowania i różnych częstotliwości próbkowania wybierz „Podążaj za źródłem”, w przeciwnym razie system może ponownie próbkować dźwięk.",
   "ups.taps": "Długość filtra (tapy)",

@@ -10657,6 +10657,143 @@ static void testLrLevelWarning() {
     }
 }
 
+static void testUniqueTempWavs() {
+    std::printf("[TempWav] Egyedi, kizárólagos mérőjel-fájlok, párhuzamos mérés és 24 órás takarítás\n");
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() /
+                         ("aq-test-unique-wav-" + std::to_string(AQ_TEST_GETPID()) + "-" +
+                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct DirClean {
+        fs::path d;
+        ~DirClean() { std::error_code ec; fs::remove_all(d, ec); }
+    } clean{ dir };
+
+    // 1. Kizárólagos létrehozás: meglévő fájlt és symlinket nem ír felül
+    {
+        const fs::path existing = dir / "mar-letezik.wav";
+        {
+            std::ofstream f(existing, std::ios::binary);
+            f << "EREDETI";
+        }
+        bool exists = false;
+        const std::vector<float> dummy(16, 0.25f);
+        CHECK(!writeStereoFloatWavExclusive(existing.string(), dummy, 48000, &exists) && exists,
+              "meglévő fájl felülírását el kell utasítani");
+        std::ifstream in(existing, std::ios::binary);
+        std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(content == "EREDETI", "a meglévő fájl tartalma nem változhat");
+#ifndef _WIN32
+        const fs::path target = dir / "symlink-cel.txt";
+        {
+            std::ofstream f(target, std::ios::binary);
+            f << "CEL";
+        }
+        const fs::path link = dir / "symlink.wav";
+        std::error_code ec;
+        fs::create_symlink(target, link, ec);
+        if (!ec) {
+            bool symExists = false;
+            CHECK(!writeStereoFloatWavExclusive(link.string(), dummy, 48000, &symExists),
+                  "szimbolikus hivatkozáson át nem írhat");
+            std::ifstream tin(target, std::ios::binary);
+            std::string tcontent((std::istreambuf_iterator<char>(tin)), std::istreambuf_iterator<char>());
+            CHECK(tcontent == "CEL", "a symlink célja érintetlen maradt");
+        }
+#endif
+    }
+
+    // 2. Induláskori takarítás: csak 1 napnál régebbi saját fájl törlődik
+    {
+        const fs::path oldOwn = dir / "aqulify-meresi-jel-999-1-deadbeef.wav";
+        const fs::path freshOwn = dir / "aqulify-szintproba-999-2-cafebabe.wav";
+        const fs::path oldForeign = dir / "mas-program.wav";
+        for (const auto& p : { oldOwn, freshOwn, oldForeign }) {
+            std::ofstream f(p, std::ios::binary);
+            f << "x";
+        }
+        const auto now = fs::file_time_type::clock::now();
+        std::error_code ec;
+        fs::last_write_time(oldOwn, now - std::chrono::hours(25), ec);
+        CHECK(!ec, "mtime beállítása oldOwn-ra");
+        fs::last_write_time(freshOwn, now - std::chrono::hours(1), ec);
+        fs::last_write_time(oldForeign, now - std::chrono::hours(48), ec);
+
+        // A MeasurementSession konstruktor induláskor takarít
+        FakeWorld wClean;
+        auto dClean = fakeDeps(wClean);
+        dClean.tempDir = dir.string();
+        {
+            MeasurementSession sClean(std::move(dClean));
+            (void)sClean;
+        }
+        CHECK(!fs::exists(oldOwn), "25 órás saját ideiglenes WAV törlődött induláskor");
+        CHECK(fs::exists(freshOwn), "1 órás saját ideiglenes WAV megmaradt");
+        CHECK(fs::exists(oldForeign), "48 órás idegen WAV megmaradt");
+        fs::remove(freshOwn, ec);
+        fs::remove(oldForeign, ec);
+    }
+
+    // 3. Két párhuzamos mérés közös ideiglenes mappával (a régi fix nevű kódon elbukna)
+    {
+        FakeWorld w1, w2;
+        auto d1 = fakeDeps(w1);
+        auto d2 = fakeDeps(w2);
+        d1.tempDir = dir.string();
+        d2.tempDir = dir.string();
+
+        std::mutex barMu;
+        std::condition_variable barCv;
+        int arrived = 0;
+        std::string wav1, wav2;
+        bool bothExistTogether = false;
+
+        auto wrapPlay = [&](std::function<bool(const std::string&, std::string&)> orig, std::string& slot) {
+            return [&, orig = std::move(orig)](const std::string& p, std::string& err) -> bool {
+                {
+                    std::unique_lock<std::mutex> lk(barMu);
+                    slot = p;
+                    ++arrived;
+                    barCv.notify_all();
+                    barCv.wait_for(lk, std::chrono::seconds(5), [&] { return arrived >= 2; });
+                    if (arrived >= 2 && !wav1.empty() && !wav2.empty()) {
+                        bothExistTogether = fs::exists(wav1) && fs::exists(wav2);
+                    }
+                }
+                return orig(p, err);
+            };
+        };
+        d1.playFile = wrapPlay(std::move(d1.playFile), wav1);
+        d2.playFile = wrapPlay(std::move(d2.playFile), wav2);
+
+        MeasurementSession s1(std::move(d1));
+        MeasurementSession s2(std::move(d2));
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = "left";
+        cfg.targetType = "flat";
+        std::string e1, e2;
+        CHECK(s1.startMeasurement(cfg, "mic1", e1), "1. mérés elindult (%s)", e1.c_str());
+        CHECK(s2.startMeasurement(cfg, "mic1", e2), "2. mérés elindult (%s)", e2.c_str());
+
+        // Megvárjuk, hogy mindkettő eljusson a playFile-ig, majd megszakítjuk a másodikat, az elsőt lefutni hagyjuk
+        {
+            std::unique_lock<std::mutex> lk(barMu);
+            barCv.wait_for(lk, std::chrono::seconds(5), [&] { return arrived >= 2; });
+        }
+        s2.stop();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while ((s1.busy() || s2.busy()) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(!s1.busy() && !s2.busy(), "mindkét mérés lezárult");
+        CHECK(!wav1.empty() && !wav2.empty(), "mindkét mérés létrehozta a WAV fájlt");
+        CHECK(wav1 != wav2, "a két párhuzamos mérés különböző fájlnéven futott (%s vs %s)", wav1.c_str(), wav2.c_str());
+        CHECK(bothExistTogether, "a két WAV fájl egyszerre létezett a közös mappában");
+        CHECK(!fs::exists(wav1) && !fs::exists(wav2), "a mérés végén és megszakításnál is törlődött mindkét fájl");
+    }
+}
+
 int main(int argc, char** argv) {
     // "test_room persist": csak a mérések megőrzése (a mutánspróbákhoz; "persist fast": a valós idejű mérések nélkül, "persist restart": csak az újraindítás)
     if (argc > 1 && std::string(argv[1]) == "persist") {
@@ -10941,6 +11078,7 @@ int main(int argc, char** argv) {
     k2remote::sessionWithFakePhone();
     k2remote::testK25DigitalSilence();
     k2remote::testK30PhoneViewOnly();
+    testUniqueTempWavs();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

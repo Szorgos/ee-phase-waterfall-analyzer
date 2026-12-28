@@ -3571,6 +3571,7 @@
   "verify.engineEqUnknown": "EQ er aktiv i motoren, men blev ikke anvendt herfra i denne session (f.eks. efter genindlæsning af siden eller fra en anden enhed), så det vides ikke, hvilken korrektion eller runde det er. Kontrolmålingen måler de nuværende indstillinger.",
   "verify.inChainAlready": "Forslaget (runde {round}) er allerede i motorkæden. Endnu en kontrolmåling viser dens effekt.",
   "os.bestBitsNote": "På niveauet Bedst sigter dither mod 24 bit (undtagen på en kendt 16-bit eksklusiv udgang, hvor den bruger 16 bit; din gemte værdi beholdes).",
+  "os.bestDitherWhileOff": "På niveauet Bedst kører udgangs-dither stadig, mens dette modul er slået fra (kanalforsinkelse, niveau og polaritet forbliver inaktive).",
   "lim.bestDitherNote": "På niveauet Bedst er kædens afsluttende støjformede dither aktiv, så limiterens egen dither er midlertidigt slået fra (din gemte værdi beholdes).",
   "ao.rateHint": "Vælg 'Følg kilden' ved upsampling og blandede sample rates, ellers kan systemet resample lyden.",
   "ups.taps": "Filterlængde (taps)",
