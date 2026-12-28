@@ -156,6 +156,8 @@ public:
     /** Késleltetés mintában (FIR/FFT/SPM mód és decramp túlmintavételezés). */
     size_t latency() const;
     void reset();
+    /** IIR módban a legutóbb kapott sávok azonnal élnek, átúsztatás nélkül (néma pillanatban; a reset() is ezt teszi). */
+    void settle();
 
     /**
      * Az EQ eredő átviteli függvénye, ahogy ténylegesen szól, ugyanazzal a decramp mintavételi frekvenciával, mint a
@@ -202,8 +204,21 @@ public:
     Limiter& operator=(const Limiter&) = delete;
 
     void setSampleRate(uint32_t sr);
+    /**
+     * Beállítások. Szóló hang közben az erősítések simulnak, minden más (az előretekintés is) átúsztatva lép életbe; csak a
+     * túlmintavételezés módja vált azonnal, azt a lánc úsztatja. A latency() rögtön az új beállításé.
+     */
     void update(const ParamData& d);
     void process(float* L, float* R, size_t n);
+    /**
+     * Be- és kikapcsolás (alapból be). snap = false: szóló hang közben; bekapcsoláskor a bemenet szól, amíg a késleltető vonal
+     * meg nem telik, utána átúszik a limiterre, kikapcsoláskor vissza. A process() a kikapcsolt jelet ±1,0-ra vágja.
+     */
+    void setOn(bool on, bool snap);
+    /** Fut-e: be van kapcsolva, vagy még átúszik. Ha hamis, nem kell hívni. */
+    bool running() const;
+    /** A legutóbb kapott beállítás azonnal él, átúsztatás nélkül (néma pillanatban; a reset() is ezt teszi). */
+    void settle();
     size_t latency() const;
     /** A legutóbbi blokk legnagyobb erősítéscsökkentése dB-ben (pozitív szám). */
     float gainReductionDb() const { return grDb_.load(std::memory_order_relaxed); }
@@ -230,6 +245,8 @@ public:
     void update(const ParamData& d);
     void process(float* L, float* R, size_t n);
     void reset();
+    /** A legutóbb kapott beállítás azonnal él, átúsztatás nélkül (néma pillanatban; a reset() is ezt teszi). */
+    void settle();
     /** A Calf "meter_drive" kimenete (harmonikus szint, dB). */
     float harmonicsDb() const { return harmonicsDb_.load(std::memory_order_relaxed); }
 
@@ -251,6 +268,8 @@ public:
     void update(const ParamData& d);
     void process(float* L, float* R, size_t n);
     void reset();
+    /** A legutóbb kapott beállítás azonnal él, átúsztatás nélkül (néma pillanatban; a reset() is ezt teszi). */
+    void settle();
     size_t latency() const { return 0; }
     /** A Calf "meter_phase" kimenete (fáziskorreláció, 0..1). */
     float phaseCorrelation() const { return phaseCorrelation_.load(std::memory_order_relaxed); }
@@ -273,6 +292,8 @@ public:
     void update(const ParamData& d);
     void process(float* L, float* R, size_t n);
     void reset();
+    /** A legutóbb kapott beállítás azonnal él, átúsztatás nélkül (néma pillanatban; a reset() is ezt teszi). */
+    void settle();
 
 private:
     struct Impl;
@@ -385,6 +406,8 @@ public:
     /** A biztonsági őr ennyiszer nullázott (NaN vagy végtelen a kimeneten; bármely szálról). */
     uint64_t guardTrips() const;
     void reset();
+    /** A legutóbb kapott beállítás azonnal él, átúsztatás nélkül (néma pillanatban; a reset() is ezt teszi). */
+    void settle();
     /** A görbe számított kimeneti maximális erősítése lineárisan (EasyEffects outGain). */
     float outputGain() const;
     /** Hard-clipping határolás történt-e (a jelzés bekapcsolva marad, amíg nem törlik, mint az LSP-ben). */

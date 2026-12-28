@@ -818,7 +818,7 @@ static void testProfileSoftStart() {
               "%.1f kHz: a felfutás után a jel bitre érintetlen", sr / 1000.0);
     }
 
-    // 2. Puszta szintváltozás (ugyanazok a modulok, -12 -> 0 dB): profilként lépcső nélkül, kézi állításként a mai módon
+    // 2. Puszta szintváltozás (ugyanazok a modulok, -12 -> 0 dB): profilként 1 s alatti felfutás, kézi állításként 20 ms-os átúsztatás
     {
         const double sr = 48000.0;
         Run load(sr), manual(sr);
@@ -830,8 +830,8 @@ static void testProfileSoftStart() {
         load.feed(62400);
         manual.feed(62400);
         const double up = load.steps(at).first, upManual = manual.steps(at).first;
-        CHECK(up <= kUp / sr && upManual > 100.0 * up,
-              "puszta szintváltozás: betöltésnél legfeljebb %.2e mintánként; kézi állításnál, mint eddig, %.2e", up, upManual);
+        CHECK(up <= kUp / sr && upManual > 20.0 * up && upManual < 2.0 / (0.020 * sr),
+              "puszta szintváltozás: betöltésnél legfeljebb %.2e mintánként; kézi állításnál (20 ms-os átúsztatás) %.2e", up, upManual);
     }
 
     // 3. Valódi Autogain: a hangos filmet halkítja, a zeneprofil kikapcsolja
@@ -4458,6 +4458,7 @@ static void testStereoTools() {
         ParamData d = transparentParams();
         d.set(kFlagStereoTools, true);
         st.update(d);
+        st.settle();
         CHECK(st.latency() == 0, "Stereo Tools statikus késleltetése pontosan 0 minta (Zero Latency)");
     }
 
@@ -4477,6 +4478,7 @@ static void testStereoTools() {
             d.stBalanceIn = inVals[i];
             d.stBalanceOut = 0.0f;
             st.update(d);
+            st.settle();
             std::vector<float> L = { 1.0f }, R = { 1.0f };
             st.process(L.data(), R.data(), 1);
             CHECK(std::abs(L[0] - expInL[i]) < 1e-5f && std::abs(R[0] - expInR[i]) < 1e-5f,
@@ -4493,6 +4495,7 @@ static void testStereoTools() {
         for (int i = 0; i < 4; ++i) {
             d.stBalanceOut = outVals[i];
             st.update(d);
+            st.settle();
             std::vector<float> L = { 1.0f }, R = { 1.0f };
             st.process(L.data(), R.data(), 1);
             CHECK(std::abs(L[0] - expOutL[i]) < 1e-5f && std::abs(R[0] - expOutR[i]) < 1e-5f,
@@ -4518,6 +4521,7 @@ static void testStereoTools() {
             d.stSbal = sbalVals[i];
             d.stMpan = 0.0f;
             st.update(d);
+            st.settle();
             std::vector<float> L = { 1.0f }, R = { -1.0f };
             st.process(L.data(), R.data(), 1);
             CHECK(std::abs(L[0] - expSbL[i]) < 1e-5f && std::abs(R[0] - expSbR[i]) < 1e-5f,
@@ -4534,6 +4538,7 @@ static void testStereoTools() {
         for (int i = 0; i < 4; ++i) {
             d.stMpan = mpanVals[i];
             st.update(d);
+            st.settle();
             std::vector<float> L = { 1.0f }, R = { 1.0f };
             st.process(L.data(), R.data(), 1);
             CHECK(std::abs(L[0] - expMpL[i]) < 1e-5f && std::abs(R[0] - expMpR[i]) < 1e-5f,
@@ -4553,6 +4558,7 @@ static void testStereoTools() {
         // mlev +6 dB (x2.0) és -6 dB (x0.5) tiszta Mid jelen (L=1.0, R=1.0)
         d.stMlevDb = 6.0205999f;
         st.update(d);
+        st.settle();
         std::vector<float> L = { 1.0f }, R = { 1.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 2.0f) < 1e-4f && std::abs(R[0] - 2.0f) < 1e-4f,
@@ -4560,6 +4566,7 @@ static void testStereoTools() {
 
         d.stMlevDb = -6.0205999f;
         st.update(d);
+        st.settle();
         L = { 1.0f }; R = { 1.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.5f) < 1e-4f && std::abs(R[0] - 0.5f) < 1e-4f,
@@ -4570,6 +4577,7 @@ static void testStereoTools() {
         // slev +6 dB (x2.0) és -6 dB (x0.5) tiszta Side jelen (L=1.0, R=-1.0)
         d.stSlevDb = 6.0205999f;
         st.update(d);
+        st.settle();
         L = { 1.0f }; R = { -1.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 2.0f) < 1e-4f && std::abs(R[0] - (-2.0f)) < 1e-4f,
@@ -4577,6 +4585,7 @@ static void testStereoTools() {
 
         d.stSlevDb = -6.0205999f;
         st.update(d);
+        st.settle();
         L = { 1.0f }; R = { -1.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.5f) < 1e-4f && std::abs(R[0] - (-0.5f)) < 1e-4f,
@@ -4596,6 +4605,7 @@ static void testStereoTools() {
         // Mode 0: LR > LR -> m = 0.5, s = 0.3 -> l = m + s = 0.80, r = m - s = 0.20
         d.stMode = 0;
         st.update(d);
+        st.settle();
         std::vector<float> L = { inL }, R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.80f) < 1e-5f && std::abs(R[0] - 0.20f) < 1e-5f,
@@ -4604,6 +4614,7 @@ static void testStereoTools() {
         // Mode 1: LR > MS -> L' = (L+R)*0.5 = 0.50 (Mid), R' = (L-R)*0.5 = 0.30 (Side)
         d.stMode = 1;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.50f) < 1e-5f && std::abs(R[0] - 0.30f) < 1e-5f,
@@ -4612,6 +4623,7 @@ static void testStereoTools() {
         // Mode 2: MS > LR -> bemenet Mid = 0.50, Side = 0.30 -> L' = M+S = 0.80, R' = M-S = 0.20
         d.stMode = 2;
         st.update(d);
+        st.settle();
         L = { 0.50f }; R = { 0.30f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.80f) < 1e-5f && std::abs(R[0] - 0.20f) < 1e-5f,
@@ -4620,6 +4632,7 @@ static void testStereoTools() {
         // Mode 3: LR > LL -> mindkét kimeneten L (0.80, 0.80)
         d.stMode = 3;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.80f) < 1e-5f && std::abs(R[0] - 0.80f) < 1e-5f,
@@ -4628,6 +4641,7 @@ static void testStereoTools() {
         // Mode 4: LR > RR -> mindkét kimeneten R (0.20, 0.20)
         d.stMode = 4;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.20f) < 1e-5f && std::abs(R[0] - 0.20f) < 1e-5f,
@@ -4636,6 +4650,7 @@ static void testStereoTools() {
         // Mode 5: LR > L+R -> monó összeg L' = R' = (0.80 + 0.20)*0.5 = 0.50
         d.stMode = 5;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.50f) < 1e-5f && std::abs(R[0] - 0.50f) < 1e-5f,
@@ -4644,6 +4659,7 @@ static void testStereoTools() {
         // Mode 6: LR > RL -> felcserélt csatornák: L' = 0.20, R' = 0.80
         d.stMode = 6;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.20f) < 1e-5f && std::abs(R[0] - 0.80f) < 1e-5f,
@@ -4657,10 +4673,12 @@ static void testStereoTools() {
         dEnc.set(kFlagStereoTools, true);
         dEnc.stMode = 1; // LR > MS
         stEnc.update(dEnc);
+        stEnc.settle();
         ParamData dDec = transparentParams();
         dDec.set(kFlagStereoTools, true);
         dDec.stMode = 2; // MS > LR
         stDec.update(dDec);
+        stDec.settle();
 
         std::vector<float> origL = { 0.7314f, -0.4289f, 0.1234f, -0.9876f };
         std::vector<float> origR = { -0.1982f, 0.6543f, -0.5678f, 0.4321f };
@@ -4688,6 +4706,7 @@ static void testStereoTools() {
         // mutel külön
         d.stMutel = 1; d.stMuter = 0; d.stPhasel = 0; d.stPhaser = 0;
         st.update(d);
+        st.settle();
         std::vector<float> L = { inL }, R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(L[0] == 0.0f && std::abs(R[0] - inR) < 1e-5f, "mutel külön: L = 0.00, R = 0.80 változatlan");
@@ -4695,6 +4714,7 @@ static void testStereoTools() {
         // muter külön
         d.stMutel = 0; d.stMuter = 1; d.stPhasel = 0; d.stPhaser = 0;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - inL) < 1e-5f && R[0] == 0.0f, "muter külön: L = 0.60 változatlan, R = 0.00");
@@ -4702,6 +4722,7 @@ static void testStereoTools() {
         // phasel külön
         d.stMutel = 0; d.stMuter = 0; d.stPhasel = 1; d.stPhaser = 0;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - (-inL)) < 1e-5f && std::abs(R[0] - inR) < 1e-5f,
@@ -4710,6 +4731,7 @@ static void testStereoTools() {
         // phaser külön
         d.stMutel = 0; d.stMuter = 0; d.stPhasel = 0; d.stPhaser = 1;
         st.update(d);
+        st.settle();
         L = { inL }; R = { inR };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - inL) < 1e-5f && std::abs(R[0] - (-inR)) < 1e-5f,
@@ -4730,6 +4752,7 @@ static void testStereoTools() {
         // sc_level = 1.0f
         d.stScLevel = 1.0f;
         st.update(d);
+        st.settle();
         const float exp1 = (1.0f / std::atan(1.0f)) * std::atan(testIn * 1.0f);
         std::vector<float> L = { testIn }, R = { testIn };
         st.process(L.data(), R.data(), 1);
@@ -4739,6 +4762,7 @@ static void testStereoTools() {
         // sc_level = 10.0f
         d.stScLevel = 10.0f;
         st.update(d);
+        st.settle();
         const float exp10 = (1.0f / std::atan(10.0f)) * std::atan(testIn * 10.0f);
         L = { testIn }; R = { testIn };
         st.process(L.data(), R.data(), 1);
@@ -4758,6 +4782,7 @@ static void testStereoTools() {
         d.stWetDb = 0.0f;
         d.stDryDb = -100.0f;
         st.update(d);
+        st.settle();
         std::vector<float> L = { 1.0f }, R = { 0.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(L[0] == 0.0f && std::abs(R[0] - 1.0f) < 1e-5f,
@@ -4768,6 +4793,7 @@ static void testStereoTools() {
         d.stDryDb = 0.0f;
         d.stInputGainDb = 0.0f;
         st.update(d);
+        st.settle();
         L = { 0.70f }; R = { 0.30f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.70f) < 1e-5f && std::abs(R[0] - 0.30f) < 1e-5f,
@@ -4776,6 +4802,7 @@ static void testStereoTools() {
         // B2) dry 0 dB + wet <= -100 dB bemeneti erősítéssel (+6.02 dB -> x2.0)
         d.stInputGainDb = 6.0205999f;
         st.update(d);
+        st.settle();
         L = { 0.70f }; R = { 0.30f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 1.40f) < 1e-4f && std::abs(R[0] - 0.60f) < 1e-4f,
@@ -4786,6 +4813,7 @@ static void testStereoTools() {
         d.stWetDb = -6.0205999f;
         d.stDryDb = -6.0205999f;
         st.update(d);
+        st.settle();
         L = { 1.0f }; R = { 0.0f };
         st.process(L.data(), R.data(), 1);
         // L = wet*0 + dry*1 = 0.5, R = wet*1 + dry*0 = 0.5
@@ -4805,6 +4833,7 @@ static void testStereoTools() {
         d.stWetDb = -6.0205999f;        // wet = 0.5
         d.stOutputGainDb = 9.542425f;   // outGain = 3.0 (20*log10(3) ~ 9.542425 dB)
         st.update(d);
+        st.settle();
 
         // Bemenet: L = 1.0, R = 0.0
         // inGain után: L = 2.0, R = 0.0
@@ -4829,6 +4858,7 @@ static void testStereoTools() {
         // L=1, R=0 esetén: L' = 2.0, R' = -1.0
         d.stStereoBase = 1.0f;
         st.update(d);
+        st.settle();
         std::vector<float> L = { 1.0f }, R = { 0.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 2.0f) < 1e-5f && std::abs(R[0] - (-1.0f)) < 1e-5f,
@@ -4837,6 +4867,7 @@ static void testStereoTools() {
         // stereo_base = -1.0: sb < 0 -> sb *= 0.5 (-0.5) -> L' = 0.5, R' = 0.5 (monó)
         d.stStereoBase = -1.0f;
         st.update(d);
+        st.settle();
         L = { 1.0f }; R = { 0.0f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - 0.5f) < 1e-5f && std::abs(R[0] - 0.5f) < 1e-5f,
@@ -4853,6 +4884,7 @@ static void testStereoTools() {
         // 90 fok: cos(90) = 0, sin(90) = 1 -> L' = -R, R' = L
         d.stStereoPhase = 90.0f;
         st.update(d);
+        st.settle();
         std::vector<float> L = { 0.6f }, R = { 0.4f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - (-0.4f)) < 1e-4f && std::abs(R[0] - 0.6f) < 1e-4f,
@@ -4861,6 +4893,7 @@ static void testStereoTools() {
         // 180 fok: cos(180) = -1, sin(180) = 0 -> L' = -L, R' = -R
         d.stStereoPhase = 180.0f;
         st.update(d);
+        st.settle();
         L = { 0.6f }; R = { 0.4f };
         st.process(L.data(), R.data(), 1);
         CHECK(std::abs(L[0] - (-0.6f)) < 1e-4f && std::abs(R[0] - (-0.4f)) < 1e-4f,
@@ -4992,6 +5025,7 @@ static void testStereoTools() {
             d.set(kFlagStereoTools, true);
             d.stDelayMs = 10.0f; // +10.0 ms delay a jobb csatornára
             st.update(d);
+            st.settle();
 
             // Calf delay képlet:
             // nbuf = (int)(r * 0.010); nbuf -= nbuf % 2;
@@ -5059,6 +5093,7 @@ static void testStereoTools() {
         ParamData d = transparentParams();
         d.set(kFlagStereoTools, true);
         st.update(d);
+        st.settle();
         std::vector<float> Lov = sine(100.0, 50.0, 4800, sr), Rov = Lov;
         st.process(Lov.data(), Rov.data(), Lov.size());
         bool allFinite = true;
