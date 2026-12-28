@@ -185,7 +185,7 @@ describe("U3b: ellenőrző mód a párbeszédablak 3. lépésében", () => {
     enterVerify();
     renderDialog();
     expect(q("room-verify-mic-mismatch")?.textContent).toBe(tt("verify.micMismatch"));
-    expect((q("btn-room-start-sweep") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-room-start-sweep")!.getAttribute("aria-disabled")).toBeNull();
     setRoom({ rawMeasureMic: { micId: "default", calKey: null } });
     expect(q("room-verify-mic-mismatch")).toBeNull();
   });
@@ -259,7 +259,7 @@ describe("U3b: ellenőrző mód a párbeszédablak 3. lépésében", () => {
     enterVerify();
     act(() => useDspStore.setState({ caps: ["room_analysis"] }));
     renderDialog();
-    expect((q("btn-room-start-sweep") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-room-start-sweep")!.getAttribute("aria-disabled")).toBe("true");
   });
 });
 

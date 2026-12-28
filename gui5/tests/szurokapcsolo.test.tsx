@@ -137,7 +137,7 @@ describe("Javasolt szűrők kapcsolói", () => {
     expect(q("room-filter-common-1")!.textContent).toContain("300,0 Hz");
     expect(q("room-filter-common-1")!.textContent).toContain("+3,0 dB");
     expect(q("room-filter-common-1")!.textContent).toContain("Q 2,00");
-    expect((q("btn-room-filters-all-on") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-room-filters-all-on")!.getAttribute("aria-disabled")).toBe("true");
     click(applyBtn());
     expect(lastApply()).toEqual({
       type: "apply_measurement",

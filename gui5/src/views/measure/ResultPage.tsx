@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Ear, SlidersHorizontal } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { ChartRangeButton, useChartView } from "@/components/chart/ChartRangeButton";
 import { clipSeries, type ChartAxes } from "@/components/chart/chartRange";
 import { MeasureChart, rangeNote, uiColor, type ChartLayers, type ChartWheelZoom } from "@/components/chart/MeasureChart";
@@ -196,24 +197,22 @@ export function RoomListenBar({ t }: { t: T }) {
         {t("res.listen.title")}
       </span>
       <div className="aq-seg aq-res-listen-seg" role="group" aria-label={t("res.listen.title")}>
-        <button
-          type="button"
+        <ReasonButton
           aria-pressed={applied && abOriginal}
-          disabled={!applied}
+          reason={!applied ? t("why.applyFirst") : null}
           onClick={() => pick(true)}
           data-testid="btn-res-listen-original"
         >
           {t("res.listen.original")}
-        </button>
-        <button
-          type="button"
+        </ReasonButton>
+        <ReasonButton
           aria-pressed={applied && !abOriginal}
-          disabled={!applied}
+          reason={!applied ? t("why.applyFirst") : null}
           onClick={() => pick(false)}
           data-testid="btn-res-listen-corrected"
         >
           {t("res.listen.corrected")}
-        </button>
+        </ReasonButton>
       </div>
       <span className="aq-res-listen-note" role="status" data-testid="res-listen-note">
         {!applied

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Bug, Download, FileText, Radio, RefreshCw, Smartphone } from "lucide-react";
 import { useReducedMotion } from "@/analog/useAnalogFeed";
 import { DisplayModeSettings, PiLayoutSettings } from "@/components/PiLayoutSettings";
+import { ReasonButton } from "@/components/ReasonButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import {
@@ -181,17 +182,15 @@ export function GeneralTab({
         aside={<span className="aq-set-value">{engineVersion ? `v${engineVersion}` : ""}</span>}
       >
         <SetRow label={t("upd.auto")} hint={t("upd.autoHint")}>
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn"
-            disabled={offline || isRemote || updChecking}
-            aria-disabled={offline || isRemote || updChecking || undefined}
+            reason={offline ? t("mcal.err.not_sent") : isRemote ? t("why.readOnly") : updChecking ? t("why.busy") : null}
             onClick={handleManualUpdateCheck}
             data-testid="btn-update-check"
           >
             <RefreshCw size={12} aria-hidden="true" />
             <span>{updChecking ? t("upd.checking") : t("upd.checkNow")}</span>
-          </button>
+          </ReasonButton>
           <SetSwitch
             disabled={isRemote}
             checked={updAuto}

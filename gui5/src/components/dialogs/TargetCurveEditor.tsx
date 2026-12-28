@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
+import { ReasonButton } from "@/components/ReasonButton";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -569,18 +570,18 @@ export function TargetCurveEditor({
             <Upload size={12} aria-hidden="true" />
             <span className="truncate">{t("tgt.import")}</span>
           </button>
-          <button type="button" className="aq-btn h-[28px] text-[12px] justify-center" disabled={!savedDoc || readOnly} onClick={handleCopy} data-testid="tgt-copy">
+          <ReasonButton className="aq-btn h-[28px] text-[12px] justify-center" reason={readOnly ? t("why.readOnly") : !savedDoc ? t("why.saveFirst") : null} onClick={handleCopy} data-testid="tgt-copy">
             <Copy size={12} aria-hidden="true" />
             <span className="truncate">{t("tgt.copy")}</span>
-          </button>
-          <button type="button" className="aq-btn h-[28px] text-[12px] justify-center" disabled={!savedDoc || readOnly} onClick={() => setRenameOpen(true)} data-testid="tgt-rename">
+          </ReasonButton>
+          <ReasonButton className="aq-btn h-[28px] text-[12px] justify-center" reason={readOnly ? t("why.readOnly") : !savedDoc ? t("why.saveFirst") : null} onClick={() => setRenameOpen(true)} data-testid="tgt-rename">
             <Pencil size={12} aria-hidden="true" />
             <span className="truncate">{t("tgt.rename")}</span>
-          </button>
-          <button type="button" className="aq-btn aq-btn-danger-led h-[28px] text-[12px] justify-center" disabled={!savedDoc || readOnly} onClick={() => setConfirm({ kind: "delete" })} data-testid="tgt-delete">
+          </ReasonButton>
+          <ReasonButton className="aq-btn aq-btn-danger-led h-[28px] text-[12px] justify-center" reason={readOnly ? t("why.readOnly") : !savedDoc ? t("why.saveFirst") : null} onClick={() => setConfirm({ kind: "delete" })} data-testid="tgt-delete">
             <Trash2 size={12} aria-hidden="true" />
             <span className="truncate">{t("tgt.delete")}</span>
-          </button>
+          </ReasonButton>
         </div>
         <input
           ref={importRef}
@@ -730,14 +731,14 @@ export function TargetCurveEditor({
               {t("tgt.thin")}
             </button>
             <span className="flex-1" />
-            <button type="button" className="aq-btn h-[26px] text-[11px]" disabled={!canUndo} onClick={() => { setFeedback(null); setHist(historyUndo); }} data-testid="tgt-undo">
+            <ReasonButton className="aq-btn h-[26px] text-[11px]" reason={!canUndo ? t("why.nothingToUndo") : null} onClick={() => { setFeedback(null); setHist(historyUndo); }} data-testid="tgt-undo">
               <Undo2 size={11} aria-hidden="true" />
               <span>{t("tgt.undo")}</span>
-            </button>
-            <button type="button" className="aq-btn h-[26px] text-[11px]" disabled={!canRedo} onClick={() => { setFeedback(null); setHist(historyRedo); }} data-testid="tgt-redo">
+            </ReasonButton>
+            <ReasonButton className="aq-btn h-[26px] text-[11px]" reason={!canRedo ? t("why.nothingToRedo") : null} onClick={() => { setFeedback(null); setHist(historyRedo); }} data-testid="tgt-redo">
               <Redo2 size={11} aria-hidden="true" />
               <span>{t("tgt.redo")}</span>
-            </button>
+            </ReasonButton>
           </div>
           <p className="m-0 text-[11px] leading-snug text-ink-subtle" data-testid="tgt-point-hint">
             {handlesShown ? t("tgt.pointHint") : t("tgt.tooManyPoints", { n: pts.freq.length })}
@@ -856,10 +857,10 @@ export function TargetCurveEditor({
             </button>
           </ParamGroup>
 
-          <button type="button" className="aq-btn h-[28px] text-[12px] w-full justify-center" disabled={neutral} onClick={() => { push(bakeTarget(draft)); setSel(null); }} data-testid="tgt-bake">
+          <ReasonButton className="aq-btn h-[28px] text-[12px] w-full justify-center" reason={neutral ? t("why.defaultSettings") : null} onClick={() => { push(bakeTarget(draft)); setSel(null); }} data-testid="tgt-bake">
             <Flame size={12} aria-hidden="true" />
             <span>{t("tgt.bake")}</span>
-          </button>
+          </ReasonButton>
           <p className="m-0 text-[11px] leading-snug text-ink-subtle">{t("tgt.bakeHint")}</p>
         </div>
       </div>
@@ -959,16 +960,15 @@ export function TargetCurveEditor({
             </button>
           ))}
         </div>
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-btn-primary h-[30px] text-[12px] w-full justify-center"
-          disabled={readOnly || (!dirty && savedId !== null)}
+          reason={readOnly ? t("why.readOnly") : !dirty && savedId !== null ? t("why.noChanges") : null}
           onClick={handleSave}
           data-testid="tgt-save"
         >
           <Save size={13} aria-hidden="true" />
           <span>{t("tgt.save")}</span>
-        </button>
+        </ReasonButton>
       </div>
 
       {feedback && (

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { Cpu, X } from "lucide-react";
 import { isPhaseSmoothOn } from "@/dsp/phaseSmooth";
 import { isSubsonicOn } from "@/dsp/subsonic";
@@ -182,15 +183,14 @@ export function LoadAdvisorOptionsDialog() {
               >
                 {t("common.cancel")}
               </button>
-              <button
-                type="button"
+              <ReasonButton
                 className="aq-btn aq-btn-primary"
-                disabled={offline || laPending || !selectedOption}
+                reason={offline ? t("mcal.err.not_sent") : laPending ? t("why.busy") : !selectedOption ? t("why.selectOne") : null}
                 onClick={handleApply}
                 data-testid="btn-la-opt-apply"
               >
                 {t("la2.apply")}
-              </button>
+              </ReasonButton>
             </div>
           </div>
         </Dialog.Popup>

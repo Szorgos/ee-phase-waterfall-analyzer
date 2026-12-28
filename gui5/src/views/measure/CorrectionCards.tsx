@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Calculator, Check, ChevronRight, Ear, SlidersHorizontal, Square } from "lucide-react";
 import { uiColor, type ChartLayers } from "@/components/chart/MeasureChart";
+import { ReasonButton } from "@/components/ReasonButton";
 import {
   buildDetailedView,
   cardDeviation,
@@ -133,17 +134,16 @@ export function CorrectionCards({
         )}
         <div className="aq-res-card-actions">
           {result && (
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn aq-res-details-btn"
               aria-pressed={picked}
-              disabled={!ready}
+              reason={!ready ? t("why.notReady") : null}
               onClick={() => choose(id)}
               data-testid={`btn-res-choose-${id}`}
             >
               {picked && <Check size={13} aria-hidden="true" />}
               <span>{t(picked ? "res.card.picked" : "res.card.pick")}</span>
-            </button>
+            </ReasonButton>
           )}
           {(picked || (!result && id === "simple")) && (
             <button type="button" className="aq-btn aq-res-details-btn" onClick={onDetails} data-testid="btn-res-details">
@@ -242,16 +242,25 @@ export function ListenTrialBar({ t }: { t: T }) {
       </span>
       <div ref={seg} className="aq-seg aq-res-listen-seg" role="group" aria-label={t("res.listen.title")} aria-describedby="res-listen-note">
         {states.map((s) => (
-          <button
+          <ReasonButton
             key={s}
-            type="button"
             aria-pressed={listening === s}
-            disabled={busy || !connected || block !== null || (s === "detailed" && !detailedSelectable(result))}
+            reason={
+              !connected
+                ? t("mcal.err.not_sent")
+                : busy
+                  ? t("why.busy")
+                  : block !== null
+                    ? t(`res.listen.block.${block}`)
+                    : s === "detailed" && !detailedSelectable(result)
+                      ? t("why.notReady")
+                      : null
+            }
             onClick={() => void listen(s)}
             data-testid={`btn-res-listen-${s}`}
           >
             {t(s === "original" ? "res.listen.original" : `res.card.${s}`)}
-          </button>
+          </ReasonButton>
         ))}
       </div>
       {listening !== null && (

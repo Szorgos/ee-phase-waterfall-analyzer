@@ -182,7 +182,7 @@ describe("2.1 mélynyomó-illesztés (L3)", () => {
     expect(useSubAlignStore.getState().availableSlopes).toEqual([12, 24, 48]);
 
     // Szintpróba nélkül a tovább gomb tiltott
-    expect((q("subalign-s1-next") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("subalign-s1-next")!.getAttribute("aria-disabled")).toBe("true");
 
     // Szintpróba indítása + érvényes mic_level → tovább engedélyezve
     click(q("subalign-level-start")!);
@@ -195,7 +195,7 @@ describe("2.1 mélynyomó-illesztés (L3)", () => {
       });
     });
     expect(q("subalign-level-ok")).not.toBeNull();
-    expect((q("subalign-s1-next") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("subalign-s1-next")!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("1. lépés külön állapotok: nincs mikrofon és telefonos mikrofon", () => {
@@ -204,7 +204,7 @@ describe("2.1 mélynyomó-illesztés (L3)", () => {
     }));
     const c = mountSubAlign();
     expect(q("subalign-no-mic")).not.toBeNull();
-    expect((q("subalign-level-start") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("subalign-level-start")!.getAttribute("aria-disabled")).toBe("true");
 
     act(() => {
       useToolsStore.setState((prev) => ({

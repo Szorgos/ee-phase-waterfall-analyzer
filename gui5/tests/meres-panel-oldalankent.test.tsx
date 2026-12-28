@@ -319,8 +319,8 @@ describe("„Hallgasd meg” kártya: alkalmazás és visszavonás a panellel k�
     expect(cardUndo().textContent).toBe(panelUndo().textContent);
     expect(cardApply().disabled).toBe(panelApply().disabled);
     expect(cardApply().disabled).toBe(false);
-    expect(cardUndo().disabled).toBe(true);
-    expect(panelUndo().disabled).toBe(true);
+    expect(cardUndo().getAttribute("aria-disabled")).toBe("true");
+    expect(panelUndo().getAttribute("aria-disabled")).toBe("true");
   });
 
   it("egyszerre egy kiemelt gomb látszik: csukott panelnél a kártyáé, nyitottnál a panelé", () => {
@@ -344,24 +344,24 @@ describe("„Hallgasd meg” kártya: alkalmazás és visszavonás a panellel k�
     const fromPanel = applies()[0];
     expect(useToolsStore.getState().room.applied).toBe(true);
     // az alkalmazott állapot mindkét helyen látszik: a visszavonás élő
-    expect(cardUndo().disabled).toBe(false);
-    expect(panelUndo().disabled).toBe(false);
+    expect(cardUndo().getAttribute("aria-disabled")).toBeNull();
+    expect(panelUndo().getAttribute("aria-disabled")).toBeNull();
 
     click(cardUndo());
     expect(useToolsStore.getState().room.applied).toBe(false);
-    expect(cardUndo().disabled).toBe(true);
-    expect(panelUndo().disabled).toBe(true);
+    expect(cardUndo().getAttribute("aria-disabled")).toBe("true");
+    expect(panelUndo().getAttribute("aria-disabled")).toBe("true");
 
     sent.length = 0;
     click(cardApply());
     expect(applies()).toHaveLength(1);
     expect(applies()[0]).toEqual(fromPanel);
     expect(useToolsStore.getState().room.applied).toBe(true);
-    expect(panelUndo().disabled).toBe(false);
+    expect(panelUndo().getAttribute("aria-disabled")).toBeNull();
 
     click(panelUndo());
     expect(useToolsStore.getState().room.applied).toBe(false);
-    expect(cardUndo().disabled).toBe(true);
+    expect(cardUndo().getAttribute("aria-disabled")).toBe("true");
   });
 
   it("mérés nélkül nincs gombsor a kártyán (nincs mit alkalmazni)", () => {

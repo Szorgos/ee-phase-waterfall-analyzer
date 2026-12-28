@@ -240,7 +240,7 @@ std::vector<player::QueueItem> evaluateSmart(const SmartRules& r, const Index& i
     return items;
 }
 
-std::vector<std::pair<std::string, std::string>> defaultSmartLists(bool hu) {
+std::vector<std::pair<std::string, std::string>> defaultSmartLists(const std::string& langCode) {
     auto rules = [](const char* field, const char* op, double value, const char* sort, size_t limit) {
         SmartRules r;
         SmartCondition c;
@@ -253,11 +253,17 @@ std::vector<std::pair<std::string, std::string>> defaultSmartLists(bool hu) {
         r.limit = limit;
         return smartRulesJson(r);
     };
+    int idx = aq_i18n::indexOf(aq_i18n::normalize(langCode));
+    if (idx < 0) idx = aq_i18n::indexOf("en");
+    if (idx < 0) idx = 0;
+    const auto str = [idx](aq_i18n::Msg m) -> std::string {
+        return aq_i18n::kStrings[idx][static_cast<int>(m)];
+    };
     return {
-        { hu ? "Legutóbb hozzáadott" : "Recently added", rules("added", "inLast", 30, "added", 100) },
-        { hu ? "Legtöbbet játszott" : "Most played", rules("plays", "gt", 0, "plays", 100) },
-        { hu ? "Nemrég játszott" : "Recently played", rules("lastPlayed", "inLast", 14, "lastPlayed", 50) },
-        { hu ? "Soha nem játszott" : "Never played", rules("lastPlayed", "never", 0, "added", 100) },
+        { str(aq_i18n::Msg::smart_recentlyAdded), rules("added", "inLast", 30, "added", 100) },
+        { str(aq_i18n::Msg::smart_mostPlayed), rules("plays", "gt", 0, "plays", 100) },
+        { str(aq_i18n::Msg::smart_recentlyPlayed), rules("lastPlayed", "inLast", 14, "lastPlayed", 50) },
+        { str(aq_i18n::Msg::smart_neverPlayed), rules("lastPlayed", "never", 0, "added", 100) },
     };
 }
 

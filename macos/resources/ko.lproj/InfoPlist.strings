@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify는 시스템 오디오를 처리(EQ, 크로스피드, 컨볼버, 리미터)하고 분석기에 표시합니다. 오디오는 이 Mac 밖으로 전송되지 않습니다.";
+"NSMicrophoneUsageDescription" = "Aqulify는 사용자가 직접 시작한 실내 측정 중에만 마이크에서 녹음하여 실내 스피커를 측정합니다. 그 외의 시간에는 마이크에서 녹음하지 않습니다. 출력 장치에 마이크가 함께 있는 경우 macOS가 재생 시에도 이 권한을 요청할 수 있습니다.";
+"NSDocumentsFolderUsageDescription" = "Aqulify는 로컬 라이브러리를 색인하고 재생하기 위해 음악 폴더에서 선택한 폴더의 오디오 파일만 읽습니다.";
+"NSDesktopFolderUsageDescription" = "Aqulify는 로컬 라이브러리를 색인하고 재생하기 위해 음악 폴더에서 선택한 폴더의 오디오 파일만 읽습니다.";
+"NSDownloadsFolderUsageDescription" = "Aqulify는 로컬 라이브러리를 색인하고 재생하기 위해 음악 폴더에서 선택한 폴더의 오디오 파일만 읽습니다.";
+"NSRemovableVolumesUsageDescription" = "Aqulify는 이동식 드라이브의 폴더를 음악 폴더에 추가한 경우에만 로컬 라이브러리를 색인하고 재생하기 위해 해당 오디오 파일을 읽습니다.";
+"NSNetworkVolumesUsageDescription" = "Aqulify는 네트워크 공유의 폴더를 음악 폴더에 추가한 경우에만 로컬 라이브러리를 색인하고 재생하기 위해 해당 오디오 파일을 읽습니다.";

@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Exception lors de la réinitialisation de remote.json : {err}",
   "cli.headlessBootReadOnly": "La partition de démarrage est en lecture seule, aqulify-reset ne peut pas être supprimé ({path}). Supprimez-le manuellement de la carte SD, sinon les appairages seront encore effacés au prochain démarrage.",
   "cli.headlessBootPermission": "Aucune autorisation d’écriture pour supprimer aqulify-reset ({path}). Vérifiez le service aqulify-reset ou supprimez le fichier de la carte SD.",
-  "cli.headlessResetRemoveFail": "Impossible de supprimer aqulify-reset ({path}) : {err}"
+  "cli.headlessResetRemoveFail": "Impossible de supprimer aqulify-reset ({path}) : {err}",
+  "ws.remoteDevice": "Appareil distant",
+  "remote.computer": "Ordinateur distant",
+  "device.unknown": "Appareil inconnu",
+  "library.unknownArtist": "Artiste inconnu",
+  "library.unknownAlbum": "Album inconnu",
+  "smart.recentlyAdded": "Ajoutés récemment",
+  "smart.mostPlayed": "Les plus écoutés",
+  "smart.recentlyPlayed": "Écoutés récemment",
+  "smart.neverPlayed": "Jamais écoutés"
 }

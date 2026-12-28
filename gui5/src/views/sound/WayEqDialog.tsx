@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { HelpCircle, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -450,16 +451,15 @@ export function WayEqDialog() {
                   <Plus size={13} aria-hidden="true" />
                   <span>{t("way.addBand").replace(/^\+\s*/, "")}</span>
                 </button>
-                <button
-                  type="button"
+                <ReasonButton
                   className="aq-btn aq-btn-danger-led"
-                  disabled={draftBands.length === 0}
+                  reason={draftBands.length === 0 ? t("why.noBands") : null}
                   onClick={() => setResetConfirmOpen(true)}
                   data-testid="btn-wayeq-reset"
                 >
                   <RotateCcw size={13} aria-hidden="true" />
                   <span>{t("way.reset")}</span>
-                </button>
+                </ReasonButton>
               </div>
               <Dialog.Close className="aq-btn" data-testid="btn-wayeq-close">
                 {t("common.close")}

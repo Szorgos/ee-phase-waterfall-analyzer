@@ -413,15 +413,15 @@ describe("Részletes korrekció: a két kártya", () => {
     expect(q("res-recommended-simple")).not.toBeNull();
     expect(q("res-why")!.textContent).toBe("Az Egyszerű ajánlott: arrébb ülve a kettő közel egyforma, a Részletes nem ad többet.");
     expect(q("btn-res-choose-simple")!.getAttribute("aria-pressed")).toBe("true");
-    expect((q("btn-res-choose-detailed") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-res-choose-detailed")!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("2 használható pontból a Részletes nem választható, és nem is szólal meg", async () => {
     e.fixture = FIX2;
     await computed();
     expect(q("res-why")!.textContent).toContain("Háromnál kevesebb");
-    expect((q("btn-res-choose-detailed") as HTMLButtonElement).disabled).toBe(true);
-    expect((q("btn-res-listen-detailed") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-res-choose-detailed")!.getAttribute("aria-disabled")).toBe("true");
+    expect(q("btn-res-listen-detailed")!.getAttribute("aria-disabled")).toBe("true");
     act(() => useDetailedStore.getState().choose("detailed"));
     expect(useDetailedStore.getState().choice).toBe("simple");
     expect(await useDetailedStore.getState().apply()).toBe(false);
@@ -787,7 +787,7 @@ describe("Hallásvédelem: szűrőváltás közben semmi nem hangosabb a két v�
   }
 
   const LISTEN = ["original", "simple", "detailed"].map((k) => `btn-res-listen-${k}`);
-  const disabled = (ids: string[]) => ids.map((id) => (q(id) as HTMLButtonElement).disabled);
+  const disabled = (ids: string[]) => ids.map((id) => { const el = q(id) as HTMLButtonElement; return el.disabled || el.getAttribute("aria-disabled") === "true"; });
   const pressed = () => LISTEN.map((id) => q(id)!.getAttribute("aria-pressed"));
   const irProfiles = () => Object.values(useDspStore.getState().presetsDoc.presets).filter((p) => p.kind === "ir");
   /** A felhasználó szűrőjét egyetlen profil sem használja; `inLibrary: false`: a motor tárában sincs benne. */

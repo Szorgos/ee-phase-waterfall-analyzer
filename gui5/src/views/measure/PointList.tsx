@@ -5,6 +5,7 @@ import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
 import { SeriesSwatch } from "@/components/chart/ChartLegend";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { ROOM_PHASE_CAP } from "@/dsp/roomAnalysis";
 import { measIrKey } from "@/dsp/roomIrExport";
 import { useToolsStore, type RoomIrOp } from "@/store/toolsStore";
@@ -159,16 +160,15 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
                 </div>
                 {/* B1 (2026-12-18): a mért IR letöltése feliratos gombbal a kijelölt pontnál; ugyanaz a művelet, mint a ⋯ menüben */}
                 {selected && p.has_ir && (
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn self-start ms-6 h-7 px-2.5 text-[12px]"
-                    disabled={room.irBusy !== null || !model.connected}
+                    reason={!model.connected ? t("mcal.err.not_sent") : room.irBusy !== null ? t("why.busy") : null}
                     onClick={() => runOp(p.id, ch, "wav", model.pointNo(p.id))}
                     data-testid={`meas-point-wav-${p.id}-${ch}`}
                   >
                     <Download size={14} aria-hidden="true" />
                     {t("room.ir.downloadWav")}
-                  </button>
+                  </ReasonButton>
                 )}
                 {busy && (
                   <span className="flex items-center gap-1 ps-6 text-[11px] text-ink-muted" role="status">
@@ -243,17 +243,24 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
                   SNR {p.snr_db.toFixed(0)} dB
                 </span>
                 {admin && (
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn w-7 p-0 shrink-0"
                     aria-label={t("verify.deletePointNamed", { n: idx + 1 })}
                     title={t("verify.deletePoint")}
-                    disabled={!model.connected || room.loadedFromFile || room.sweepRunning}
+                    reason={
+                      !model.connected
+                        ? t("mcal.err.not_sent")
+                        : room.loadedFromFile
+                          ? t("why.loadedFromFile")
+                          : room.sweepRunning
+                            ? t("why.sweepRunning")
+                            : null
+                    }
                     onClick={() => setVerifyDelete({ id: p.id, no: idx + 1 })}
                     data-testid={`meas-verify-delete-${p.id}`}
                   >
                     <Trash2 size={13} aria-hidden="true" />
-                  </button>
+                  </ReasonButton>
                 )}
               </li>
             ))}
@@ -269,16 +276,15 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
 
       {/* N8: az összes pont végleges törlése; fájlból betöltött mérésnél nincs (az nem a motor mérése) */}
       {admin && model.points.length > 0 && !room.loadedFromFile && (
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn self-start"
-          disabled={!model.connected || room.sweepRunning}
+          reason={!model.connected ? t("mcal.err.not_sent") : room.sweepRunning ? t("why.sweepRunning") : null}
           onClick={() => setClearOpen(true)}
           data-testid="btn-meas-delete-all"
         >
           <Trash2 size={13} aria-hidden="true" />
           {t("meas.deleteAll")}
-        </button>
+        </ReasonButton>
       )}
 
       <ConfirmDialog

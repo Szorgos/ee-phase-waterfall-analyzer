@@ -705,12 +705,17 @@ if(APPLE)
     add_executable(test_mic_basic src/test_mic_basic.cpp src/mic_capture.cpp)
     target_include_directories(test_mic_basic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(test_mic_basic PRIVATE "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")
+    set(AQ_MAC_LPROJ_LANGS hu en es fr zh de it nl pl ru pt ro el tr fi da nb sv he ja ko cs uk)
+    set(AQ_MAC_LPROJ_FILES)
+    foreach(_lang ${AQ_MAC_LPROJ_LANGS})
+        set(_f ${AQ_MAC_RES}/${_lang}.lproj/InfoPlist.strings)
+        list(APPEND AQ_MAC_LPROJ_FILES ${_f})
+        set_source_files_properties(${_f} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/${_lang}.lproj)
+    endforeach()
     add_executable(Aqulify MACOSX_BUNDLE macos/app/main.mm macos/engine/mac_engine.mm macos/engine/mac_media.mm src/mic_capture.cpp ${AQ_MAC_GUI}
-        ${AQ_MAC_RES}/Aqulify.icns ${AQ_MAC_RES}/en.lproj/InfoPlist.strings ${AQ_MAC_RES}/hu.lproj/InfoPlist.strings)
+        ${AQ_MAC_RES}/Aqulify.icns ${AQ_MAC_LPROJ_FILES})
     set_source_files_properties(${AQ_MAC_GUI} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/gui)
     set_source_files_properties(${AQ_MAC_RES}/Aqulify.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    set_source_files_properties(${AQ_MAC_RES}/en.lproj/InfoPlist.strings PROPERTIES MACOSX_PACKAGE_LOCATION Resources/en.lproj)
-    set_source_files_properties(${AQ_MAC_RES}/hu.lproj/InfoPlist.strings PROPERTIES MACOSX_PACKAGE_LOCATION Resources/hu.lproj)
     set_target_properties(Aqulify PROPERTIES
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist.in
         MACOSX_BUNDLE_GUI_IDENTIFIER io.github.szorgos.Aqulify

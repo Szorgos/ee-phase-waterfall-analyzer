@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "O Aqulify processa o áudio do sistema (EQ, crossfeed, convolver, limiter) e mostra-o no analisador. O áudio nunca sai deste Mac.";
+"NSMicrophoneUsageDescription" = "O Aqulify grava do microfone apenas durante uma medição de sala iniciada por si, para medir as colunas na sala. Nunca grava noutros momentos. Se o dispositivo de saída também tiver microfone, o macOS pede esta permissão também para a reprodução.";
+"NSDocumentsFolderUsageDescription" = "O Aqulify lê ficheiros de áudio apenas das pastas escolhidas em Pastas de música, para indexar e reproduzir a sua biblioteca local.";
+"NSDesktopFolderUsageDescription" = "O Aqulify lê ficheiros de áudio apenas das pastas escolhidas em Pastas de música, para indexar e reproduzir a sua biblioteca local.";
+"NSDownloadsFolderUsageDescription" = "O Aqulify lê ficheiros de áudio apenas das pastas escolhidas em Pastas de música, para indexar e reproduzir a sua biblioteca local.";
+"NSRemovableVolumesUsageDescription" = "O Aqulify lê ficheiros de áudio de unidades amovíveis apenas quando adiciona uma pasta delas em Pastas de música, para indexar e reproduzir a sua biblioteca local.";
+"NSNetworkVolumesUsageDescription" = "O Aqulify lê ficheiros de áudio de partilhas de rede apenas quando adiciona uma pasta delas em Pastas de música, para indexar e reproduzir a sua biblioteca local.";

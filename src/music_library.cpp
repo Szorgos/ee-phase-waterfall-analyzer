@@ -29,6 +29,7 @@
 #include <shlobj.h>
 #endif
 
+#include "aq_i18n.hpp"
 #include "audio_decoder.hpp"
 #include "cue_sheet.hpp"
 #include "media_session.hpp"
@@ -1413,8 +1414,8 @@ bool MusicLibrary::importTrack(const std::string& sourcePath, const std::string&
     if (targetRoot.empty()) targetRoot = defaultMusicDir();
     if (targetRoot.empty()) return false;
 
-    const std::string safeArtist = sanitizePathSegment(artist, "Ismeretlen előadó");
-    const std::string safeAlbum = sanitizePathSegment(album, "Ismeretlen album");
+    const std::string safeArtist = sanitizePathSegment(artist, aq_i18n::tr(aq_i18n::Msg::library_unknownArtist));
+    const std::string safeAlbum = sanitizePathSegment(album, aq_i18n::tr(aq_i18n::Msg::library_unknownAlbum));
     std::string safeFilename = sanitizePathSegment(filename, utf8(src.filename()));
     if (safeFilename.empty()) safeFilename = "track.flac";
 

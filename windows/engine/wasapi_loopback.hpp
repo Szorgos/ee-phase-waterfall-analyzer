@@ -29,6 +29,7 @@
 #include <thread>
 #include <vector>
 
+#include "aq_i18n.hpp"
 #include "live_upsample_bridge.hpp"
 #include "tap_ring.hpp"
 #include "watchdog.hpp"
@@ -512,7 +513,7 @@ private:
         }
         {
             ComPtr<IPropertyStore> props;
-            std::string name = "Ismeretlen eszköz";
+            std::string name = aq_i18n::tr(aq_i18n::Msg::device_unknown);
             if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, props.put()))) {
                 PROPVARIANT pv;
                 PropVariantInit(&pv);

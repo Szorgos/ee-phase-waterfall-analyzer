@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify procesează sunetul sistemului (EQ, crossfeed, convolver, limiter) și îl afișează în analizor. Sunetul nu părăsește niciodată acest Mac.";
+"NSMicrophoneUsageDescription" = "Aqulify înregistrează de la microfon doar în timpul unei măsurători de cameră pornite de tine, pentru a măsura boxele în încăpere. Nu înregistrează în alte momente. Dacă dispozitivul tău de ieșire are și microfon, macOS cere această permisiune și pentru redare.";
+"NSDocumentsFolderUsageDescription" = "Aqulify citește fișiere audio doar din folderele alese în Foldere muzicale, pentru a indexa și reda biblioteca locală.";
+"NSDesktopFolderUsageDescription" = "Aqulify citește fișiere audio doar din folderele alese în Foldere muzicale, pentru a indexa și reda biblioteca locală.";
+"NSDownloadsFolderUsageDescription" = "Aqulify citește fișiere audio doar din folderele alese în Foldere muzicale, pentru a indexa și reda biblioteca locală.";
+"NSRemovableVolumesUsageDescription" = "Aqulify citește fișiere audio de pe unități amovibile doar când adaugi un folder de pe acestea în Foldere muzicale, pentru a indexa și reda biblioteca locală.";
+"NSNetworkVolumesUsageDescription" = "Aqulify citește fișiere audio din partajări de rețea doar când adaugi un folder din acestea în Foldere muzicale, pentru a indexa și reda biblioteca locală.";

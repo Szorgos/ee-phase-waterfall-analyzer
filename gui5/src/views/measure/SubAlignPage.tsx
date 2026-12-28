@@ -14,6 +14,7 @@ import {
   Volume2,
 } from "lucide-react";
 import type { ChartWheelZoom } from "@/components/chart/MeasureChart";
+import { ReasonButton } from "@/components/ReasonButton";
 import { roomMeasureErrorText } from "@/components/dialogs/RoomCorrectionDialog";
 import {
   SUB_ALIGN_DEFAULT_MAX_HZ,
@@ -209,19 +210,18 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
             const allowed = canVisitStep(st.id);
             return (
               <li key={st.id}>
-                <button
-                  type="button"
+                <ReasonButton
                   className="aq-sub-step-pill"
                   data-active={active || undefined}
                   data-done={done || undefined}
                   aria-current={active ? "step" : undefined}
-                  disabled={!allowed}
+                  reason={!allowed ? (busy ? t("why.sweep") : t("why.finishPrevStep")) : null}
                   onClick={() => goToStep(st.id)}
                   data-testid={`subalign-step-${st.id}`}
                 >
                   {done && <Check size={12} className="aq-sub-step-check" aria-hidden="true" />}
                   <span>{t(st.key)}</span>
-                </button>
+                </ReasonButton>
               </li>
             );
           })}
@@ -426,17 +426,16 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                       ))
                     )}
                   </select>
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn"
-                    disabled={!connected || room.levelCheckRunning}
+                    reason={!connected ? t("mcal.err.not_sent") : room.levelCheckRunning ? t("why.sweepRunning") : null}
                     onClick={() => sendEngineMessage({ type: "list_audio_devices" })}
                     title={t("rw.micRefresh")}
                     aria-label={t("rw.micRefresh")}
                     data-testid="subalign-mic-refresh"
                   >
                     <RefreshCw size={13} aria-hidden="true" />
-                  </button>
+                  </ReasonButton>
                 </div>
 
                 {!hasMic && connected && (
@@ -500,16 +499,15 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                       <span>{t("subalign.s1.levelStop")}</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
+                    <ReasonButton
                       className="aq-btn"
-                      disabled={!connected || !hasMic}
+                      reason={!connected ? t("mcal.err.not_sent") : !hasMic ? t("why.needMic") : null}
                       onClick={() => startLevelCheck()}
                       data-testid="subalign-level-start"
                     >
                       <Play size={13} aria-hidden="true" />
                       <span>{t("subalign.s1.levelStart")}</span>
-                    </button>
+                    </ReasonButton>
                   )}
                   {sa.levelChecked && (
                     <span className="aq-sub-ok-inline" role="status" data-testid="subalign-level-ok">
@@ -531,10 +529,9 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
               </p>
 
               <div className="aq-sub-foot-actions">
-                <button
-                  type="button"
+                <ReasonButton
                   className="aq-btn aq-btn-primary aq-sub-primary-btn"
-                  disabled={!connected || !hasMic || !sa.levelChecked}
+                  reason={!connected ? t("mcal.err.not_sent") : !hasMic ? t("why.needMic") : !sa.levelChecked ? t("why.finishPrevStep") : null}
                   onClick={() => {
                     if (room.levelCheckRunning) stopLevelCheck();
                     sa.setStep(2);
@@ -543,7 +540,7 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                 >
                   <span>{t("subalign.s1.next")}</span>
                   <ArrowRight size={14} aria-hidden="true" />
-                </button>
+                </ReasonButton>
               </div>
             </section>
           )}
@@ -601,16 +598,15 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
               <ArrowLeft size={14} aria-hidden="true" />
               <span>{t("subalign.back")}</span>
             </button>
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn aq-btn-primary aq-sub-primary-btn"
-              disabled={!sa.mains || busy}
+              reason={busy ? t("why.sweepRunning") : !sa.mains ? t("why.finishPrevStep") : null}
               onClick={() => sa.setStep(3)}
               data-testid="subalign-s2-next"
             >
               <span>{t("subalign.s2.next")}</span>
               <ArrowRight size={14} aria-hidden="true" />
-            </button>
+            </ReasonButton>
           </div>
         </section>
       )}
@@ -664,10 +660,9 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
               <ArrowLeft size={14} aria-hidden="true" />
               <span>{t("subalign.back")}</span>
             </button>
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn aq-btn-primary aq-sub-primary-btn"
-              disabled={!sa.sub || busy}
+              reason={busy ? t("why.sweepRunning") : !sa.sub ? t("why.finishPrevStep") : null}
               onClick={() => {
                 sa.setStep(4);
                 sa.requestAnalysis();
@@ -676,7 +671,7 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
             >
               <span>{t("subalign.s3.next")}</span>
               <ArrowRight size={14} aria-hidden="true" />
-            </button>
+            </ReasonButton>
           </div>
         </section>
       )}
@@ -850,15 +845,14 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                 <p className="aq-sub-hint">{t("subalign.s4.noKnobAction")}</p>
               )}
 
-              <button
-                type="button"
+              <ReasonButton
                 className="aq-btn aq-btn-primary aq-sub-go-btn"
-                disabled={!sa.analysisResult}
+                reason={!sa.analysisResult ? t("why.notReady") : null}
                 onClick={() => sa.setStep(5)}
                 data-testid="subalign-s4-next"
               >
                 {t("subalign.s4.goVerify")}
-              </button>
+              </ReasonButton>
               <p className="aq-sub-hint">{t("subalign.s4.manualNote")}</p>
             </section>
           </div>
@@ -936,16 +930,15 @@ export function SubAlignPage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Cha
                 </div>
                 <p className="aq-sub-hint">{t("subalign.s5.deg180Hint")}</p>
                 <div className="aq-sub-btn-row">
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn"
-                    disabled={!connected || busy || !sa.together0}
+                    reason={!connected ? t("mcal.err.not_sent") : busy ? t("why.sweepRunning") : !sa.together0 ? t("why.finishPrevStep") : null}
                     onClick={() => sa.startRoleMeasurement("together_180")}
                     data-testid="subalign-s5-measure-180"
                   >
                     <Mic size={13} aria-hidden="true" />
                     <span>{t(sa.together180 ? "subalign.s5.remeasure180" : "subalign.s5.measure180")}</span>
-                  </button>
+                  </ReasonButton>
                   {sa.measuringRole === "together_180" && (
                     <button
                       type="button"

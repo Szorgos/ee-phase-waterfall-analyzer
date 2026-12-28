@@ -301,7 +301,7 @@ describe("K2: útvonal-próba", () => {
     expect(running.textContent).toContain("Útvonal-próba fut (kb. 25 s)");
     expect(running.textContent).toContain("nincs haladásjelzés");
     // közben minden más gomb és rádió tiltott, egy második próba nem indul
-    expect((within(rowOf("phone:dev1:jack"), "rmic-test") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(rowOf("phone:dev1:jack"), "rmic-test")!.getAttribute("aria-disabled")).toBe("true");
     expect((within(rowOf("phone:dev1:jack"), "rmic-radio") as HTMLInputElement).disabled).toBe(true);
     act(() => {
       vi.advanceTimersByTime(10_000);
@@ -433,7 +433,7 @@ describe("K2: útvonal-próba", () => {
     });
     expect(useMicStore.getState().pathTest).toBeNull();
     expect(within(rowOf("phone:dev1:usb:umik-1"), "rmic-timeout")!.textContent).toContain("nem kapott választ (75 s)");
-    expect((within(rowOf("phone:dev1:usb:umik-1"), "rmic-test") as HTMLButtonElement).disabled).toBe(false);
+    expect(within(rowOf("phone:dev1:usb:umik-1"), "rmic-test")!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("a Megszakítás leállítja a próbát (stop_measurement)", () => {
@@ -465,9 +465,9 @@ describe("K2: mérés telefonos mikrofonnal", () => {
     renderDialog();
     selectRemote(USB);
     act(() => useToolsStore.getState().setRoomStep(2));
-    expect((q("btn-room-level-check") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-room-level-check")!.getAttribute("aria-disabled")).toBeNull();
     act(() => useToolsStore.getState().setRoomStep(3));
-    expect((q("btn-room-start-sweep") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-room-start-sweep")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("room-remote-needtest")!.textContent).toContain("Futtasd le az útvonal-próbát az 1. lépésben");
   });
 
@@ -476,7 +476,7 @@ describe("K2: mérés telefonos mikrofonnal", () => {
     renderDialog();
     selectRemote(JACK);
     act(() => useToolsStore.getState().setRoomStep(3));
-    expect((q("btn-room-start-sweep") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("btn-room-start-sweep")!.getAttribute("aria-disabled")).toBeNull();
     click(q("btn-room-start-sweep"));
     const start = sent.find((m) => m.type === "start_measurement") as Extract<ClientMessage, { type: "start_measurement" }>;
     expect(start.input_device).toBe("remote:phone:dev1:jack");

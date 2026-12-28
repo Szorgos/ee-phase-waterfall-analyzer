@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Výjimka při mazání remote.json: {err}",
   "cli.headlessBootReadOnly": "Spouštěcí oddíl je jen pro čtení, soubor aqulify-reset nelze smazat ({path}). Odstraňte jej ručně z SD karty, jinak se párování smaže i při dalším spuštění.",
   "cli.headlessBootPermission": "Chybí oprávnění k zápisu pro smazání aqulify-reset ({path}). Zkontrolujte službu aqulify-reset nebo soubor smažte z SD karty.",
-  "cli.headlessResetRemoveFail": "Soubor aqulify-reset nelze smazat ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Soubor aqulify-reset nelze smazat ({path}): {err}",
+  "ws.remoteDevice": "Vzdálené zařízení",
+  "remote.computer": "Vzdálený počítač",
+  "device.unknown": "Neznámé zařízení",
+  "library.unknownArtist": "Neznámý interpret",
+  "library.unknownAlbum": "Neznámé album",
+  "smart.recentlyAdded": "Nedávno přidané",
+  "smart.mostPlayed": "Nejhranější",
+  "smart.recentlyPlayed": "Nedávno přehrané",
+  "smart.neverPlayed": "Nikdy nepřehrané"
 }

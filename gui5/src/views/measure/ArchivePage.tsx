@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowLeftRight, Download, FolderOpen, Loader2, Pencil, S
 import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { Card } from "@/components/ui/Card";
 import { compareMeasurements, curveText, itemTime, matches, megabytes, type ArchiveCurve, type ArchiveItem } from "@/dsp/measurementArchive";
 import { triggerTextDownload } from "@/dsp/presets";
@@ -171,9 +172,9 @@ export function ArchivePage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Char
                 {(mark || i.broken) && !edit && (
                   <div className="aq-arch-actions">
                     {!i.broken && i.id !== currentId && (
-                      <button type="button" className="aq-btn" disabled={!connected || opening !== null} onClick={() => st.open(i.id)} data-testid={`arch-open-${i.id}`}>
+                      <ReasonButton className="aq-btn" reason={!connected ? t("mcal.err.not_sent") : opening !== null ? t("why.busy") : null} onClick={() => st.open(i.id)} data-testid={`arch-open-${i.id}`}>
                         {opening === i.id ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <FolderOpen size={13} aria-hidden="true" />} {t("arch.open")}
-                      </button>
+                      </ReasonButton>
                     )}
                     {admin && !i.broken && (
                       <button type="button" className="aq-btn" disabled={!connected} onClick={() => setRenaming({ id: i.id, name: i.name })} data-testid={`arch-rename-${i.id}`}>
@@ -212,9 +213,9 @@ export function ArchivePage({ t, wheelZoom = "plain" }: { t: T; wheelZoom?: Char
                 </span>
               </div>
             ))}
-            <button type="button" className="aq-btn" disabled={!a || !b} onClick={st.swap} data-testid="arch-swap">
+            <ReasonButton className="aq-btn" reason={!a || !b ? t("why.pickTwo") : null} onClick={st.swap} data-testid="arch-swap">
               <ArrowLeftRight size={13} aria-hidden="true" /> {t("arch.swap")}
-            </button>
+            </ReasonButton>
           </div>
           <MeasureChart testId="arch-chart" label={t("arch.compare")} xAxis={xAxis} yAxis={yAxis} series={series} state={{ kind: series.length > 0 ? "ready" : (a && !(a in curves)) || (b && !(b in curves)) ? "loading" : "ready" }} wheelZoom={wheelZoom} exportName="aqulify_measurements" imageTitle={t("arch.compare")} cursor={cursor} onCursorChange={setCursor} heightClass="flex-1 min-h-[220px]" className="flex-1 min-h-0" />
         </Card>

@@ -194,7 +194,7 @@ describe("célgörbe-szerkesztő az import ablakban", { timeout: 90000 }, () => 
     await click(q("tgt-save"));
     expect(text("tgt-feedback")).toBe("Mentve a tárba: Kitalalt cel");
     expect(text("tgt-status")).toBe("Mentve");
-    expect(q<HTMLButtonElement>("tgt-save")!.disabled).toBe(true);
+    expect(q<HTMLButtonElement>("tgt-save")!.getAttribute("aria-disabled")).toBe("true");
     expect(storedNames()).toEqual(["Kitalalt cel"]);
 
     // Újranyitás: a tár a localStorage-ból töltődik.
@@ -264,7 +264,7 @@ describe("célgörbe-szerkesztő az import ablakban", { timeout: 90000 }, () => 
     expect(qa("tgt-peak")).toHaveLength(0);
     expect(text("tgt-points")).toContain("241 pont");
     expect(curvePath()).toBe(before);
-    expect(q<HTMLButtonElement>("tgt-bake")!.disabled).toBe(true);
+    expect(q<HTMLButtonElement>("tgt-bake")!.getAttribute("aria-disabled")).toBe("true");
     // A sütés is visszavonható.
     await click(q("tgt-undo"));
     expect(qa("tgt-peak")).toHaveLength(1);

@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify procesa el audio del sistema (EQ, crossfeed, convolver, limitador) y lo muestra en el analizador. El audio nunca sale de este Mac.";
+"NSMicrophoneUsageDescription" = "Aqulify graba desde el micrófono solo durante una medición de sala que tú inicias, para medir tus altavoces en la sala. En ningún otro momento graba desde el micrófono. Si tu dispositivo de salida también tiene micrófono, macOS solicita este permiso también para la reproducción.";
+"NSDocumentsFolderUsageDescription" = "Aqulify lee archivos de audio solo de las carpetas que eliges en Carpetas de música, para indexar y reproducir tu biblioteca local.";
+"NSDesktopFolderUsageDescription" = "Aqulify lee archivos de audio solo de las carpetas que eliges en Carpetas de música, para indexar y reproducir tu biblioteca local.";
+"NSDownloadsFolderUsageDescription" = "Aqulify lee archivos de audio solo de las carpetas que eliges en Carpetas de música, para indexar y reproducir tu biblioteca local.";
+"NSRemovableVolumesUsageDescription" = "Aqulify lee archivos de audio de unidades extraíbles solo cuando añades una carpeta de ellas en Carpetas de música, para indexar y reproducir tu biblioteca local.";
+"NSNetworkVolumesUsageDescription" = "Aqulify lee archivos de audio de recursos compartidos de red solo cuando añades una carpeta de ellos en Carpetas de música, para indexar y reproducir tu biblioteca local.";

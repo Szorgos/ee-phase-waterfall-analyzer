@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Uitzondering bij wissen van remote.json: {err}",
   "cli.headlessBootReadOnly": "De opstartpartitie is alleen-lezen, dus aqulify-reset kan niet worden verwijderd ({path}). Verwijder het handmatig van de SD-kaart, anders worden koppelingen bij de volgende start opnieuw gewist.",
   "cli.headlessBootPermission": "Geen schrijfrechten om aqulify-reset te verwijderen ({path}). Controleer de service aqulify-reset of verwijder het bestand van de SD-kaart.",
-  "cli.headlessResetRemoveFail": "Kan aqulify-reset niet verwijderen ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Kan aqulify-reset niet verwijderen ({path}): {err}",
+  "ws.remoteDevice": "Extern apparaat",
+  "remote.computer": "Externe computer",
+  "device.unknown": "Onbekend apparaat",
+  "library.unknownArtist": "Onbekende artiest",
+  "library.unknownAlbum": "Onbekend album",
+  "smart.recentlyAdded": "Recent toegevoegd",
+  "smart.mostPlayed": "Meest afgespeeld",
+  "smart.recentlyPlayed": "Recent afgespeeld",
+  "smart.neverPlayed": "Nooit afgespeeld"
 }

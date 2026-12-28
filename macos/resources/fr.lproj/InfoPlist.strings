@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify traite l’audio du système (EQ, crossfeed, convolueur, limiteur) et l’affiche dans l’analyseur. L’audio ne quitte jamais ce Mac.";
+"NSMicrophoneUsageDescription" = "Aqulify n’enregistre depuis le microphone que pendant une mesure de pièce que vous lancez vous-même, afin de mesurer vos enceintes dans la pièce. Il n’enregistre jamais à un autre moment. Si votre périphérique de sortie dispose aussi d’un microphone, macOS demande également cette autorisation pour la lecture.";
+"NSDocumentsFolderUsageDescription" = "Aqulify lit les fichiers audio uniquement dans les dossiers choisis dans Dossiers de musique, afin d’indexer et de lire votre bibliothèque locale.";
+"NSDesktopFolderUsageDescription" = "Aqulify lit les fichiers audio uniquement dans les dossiers choisis dans Dossiers de musique, afin d’indexer et de lire votre bibliothèque locale.";
+"NSDownloadsFolderUsageDescription" = "Aqulify lit les fichiers audio uniquement dans les dossiers choisis dans Dossiers de musique, afin d’indexer et de lire votre bibliothèque locale.";
+"NSRemovableVolumesUsageDescription" = "Aqulify ne lit les fichiers audio sur des volumes amovibles que lorsque vous ajoutez un de leurs dossiers dans Dossiers de musique, afin d’indexer et de lire votre bibliothèque locale.";
+"NSNetworkVolumesUsageDescription" = "Aqulify ne lit les fichiers audio sur des partages réseau que lorsque vous ajoutez un de leurs dossiers dans Dossiers de musique, afin d’indexer et de lire votre bibliothèque locale.";

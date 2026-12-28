@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify מעבדת את שמע המערכת (EQ, crossfeed, קונבולבר, מגביל) ומציגה אותו בנתח. השמע לעולם אינו עוזב את ה-Mac הזה.";
+"NSMicrophoneUsageDescription" = "Aqulify מקליטה מהמיקרופון רק במהלך מדידת חדר שאתה מפעיל בעצמך, כדי למדוד את הרמקולים שלך בחדר. בשום זמן אחר אין הקלטה מהמיקרופון. אם להתקן הפלט שלך יש גם מיקרופון, macOS מבקשת הרשאה זו גם עבור השמעה.";
+"NSDocumentsFolderUsageDescription" = "Aqulify קוראת קובצי שמע רק מהתיקיות שבחרת בתיקיות המוזיקה, כדי לאנדקס ולנגן את הספרייה המקומית שלך.";
+"NSDesktopFolderUsageDescription" = "Aqulify קוראת קובצי שמע רק מהתיקיות שבחרת בתיקיות המוזיקה, כדי לאנדקס ולנגן את הספרייה המקומית שלך.";
+"NSDownloadsFolderUsageDescription" = "Aqulify קוראת קובצי שמע רק מהתיקיות שבחרת בתיקיות המוזיקה, כדי לאנדקס ולנגן את הספרייה המקומית שלך.";
+"NSRemovableVolumesUsageDescription" = "Aqulify קוראת קובצי שמע מכוננים נשלפים רק כאשר אתה מוסיף תיקייה מהם בתיקיות המוזיקה, כדי לאנדקס ולנגן את הספרייה המקומית שלך.";
+"NSNetworkVolumesUsageDescription" = "Aqulify קוראת קובצי שמע משיתופי רשת רק כאשר אתה מוסיף תיקייה מהם בתיקיות המוזיקה, כדי לאנדקס ולנגן את הספרייה המקומית שלך.";

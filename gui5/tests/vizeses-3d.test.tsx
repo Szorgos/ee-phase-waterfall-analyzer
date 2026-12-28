@@ -517,10 +517,10 @@ describe("Önálló nézet, 3D", () => {
     const c = useMeasureStore.getState().csdCamera;
     expect(c.zoom / z3).toBeCloseTo(1.5, 2);
     expect(c.az).toBeCloseTo(10, 6); // két ujj nem forgat
-    expect((q("csd-view-home") as HTMLButtonElement).disabled).toBe(false);
+    expect(q("csd-view-home")!.getAttribute("aria-disabled")).toBeNull();
     act(() => void wrap().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })));
     await frames(700);
-    expect((q("csd-view-home") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("csd-view-home")!.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("görgethető oldalon (wheelZoom „ctrl”) a sima görgő az oldalé", async () => {

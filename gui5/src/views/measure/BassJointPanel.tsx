@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { CheckCircle2, RotateCcw } from "lucide-react";
 import { MeasureChart } from "@/components/chart/MeasureChart";
+import { ReasonButton } from "@/components/ReasonButton";
 import type { ChartSeries } from "@/components/chart/chartModel";
 import {
   BASS_JOINT_F_HI,
@@ -299,16 +300,15 @@ export function BassJointPanel({ t }: { t: T }) {
               <CheckCircle2 size={14} aria-hidden="true" />
               {t("bj.apply")}
             </button>
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn h-[30px]"
-              disabled={!bj.undo || editZone !== 0}
+              reason={editZone !== 0 ? t("bj.plan.zone") : !bj.undo ? t("why.nothingToUndo") : null}
               onClick={() => bj.revert()}
               data-testid="bj-undo"
             >
               <RotateCcw size={14} aria-hidden="true" />
               {t("bj.undo")}
-            </button>
+            </ReasonButton>
           </div>
         </div>
       )}

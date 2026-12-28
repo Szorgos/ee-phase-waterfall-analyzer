@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Ausnahme beim Zurücksetzen von remote.json: {err}",
   "cli.headlessBootReadOnly": "Die Boot-Partition ist schreibgeschützt; aqulify-reset kann nicht gelöscht werden ({path}). Entfernen Sie die Datei manuell von der SD-Karte, sonst werden die Kopplungen beim nächsten Start erneut gelöscht.",
   "cli.headlessBootPermission": "Keine Schreibberechtigung zum Löschen von aqulify-reset ({path}). Prüfen Sie den Dienst aqulify-reset oder löschen Sie die Datei von der SD-Karte.",
-  "cli.headlessResetRemoveFail": "Die Datei aqulify-reset konnte nicht gelöscht werden ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Die Datei aqulify-reset konnte nicht gelöscht werden ({path}): {err}",
+  "ws.remoteDevice": "Entferntes Gerät",
+  "remote.computer": "Entfernter Computer",
+  "device.unknown": "Unbekanntes Gerät",
+  "library.unknownArtist": "Unbekannter Künstler",
+  "library.unknownAlbum": "Unbekanntes Album",
+  "smart.recentlyAdded": "Zuletzt hinzugefügt",
+  "smart.mostPlayed": "Am häufigsten gespielt",
+  "smart.recentlyPlayed": "Zuletzt gespielt",
+  "smart.neverPlayed": "Noch nie gespielt"
 }

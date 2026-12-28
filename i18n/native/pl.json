@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Wyjątek podczas czyszczenia remote.json: {err}",
   "cli.headlessBootReadOnly": "Partycja rozruchowa jest tylko do odczytu, więc nie można usunąć pliku aqulify-reset ({path}). Usuń go ręcznie z karty SD, inaczej parowania zostaną wyczyszczone także przy kolejnym uruchomieniu.",
   "cli.headlessBootPermission": "Brak uprawnień zapisu do usunięcia pliku aqulify-reset ({path}). Sprawdź usługę aqulify-reset lub usuń plik z karty SD.",
-  "cli.headlessResetRemoveFail": "Nie można usunąć pliku aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Nie można usunąć pliku aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "Urządzenie zdalne",
+  "remote.computer": "Komputer zdalny",
+  "device.unknown": "Nieznane urządzenie",
+  "library.unknownArtist": "Nieznany wykonawca",
+  "library.unknownAlbum": "Nieznany album",
+  "smart.recentlyAdded": "Ostatnio dodane",
+  "smart.mostPlayed": "Najczęściej odtwarzane",
+  "smart.recentlyPlayed": "Ostatnio odtwarzane",
+  "smart.neverPlayed": "Nigdy nieodtwarzane"
 }

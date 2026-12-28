@@ -1296,8 +1296,8 @@ int main(int argc, char* argv[]) {
     playlists.load(linux_store::loadPlaylists());
     // Okos listák (3c2): az alaplisták az első induláskor, a felület nyelvén; a napló a sor mérőjéből
     playQueue.setPlayedCallback([&](const std::string& id) { playStats.record(id); });
-    playlists.seedOnce(library::defaultSmartLists(aq_i18n::code() == "hu"));
-    library::relocalizeDefaultSmartLists(playlists, aq_i18n::code() == "hu");   // korábban más nyelven magolt nevek
+    playlists.seedOnce(library::defaultSmartLists(aq_i18n::code()));
+    library::relocalizeDefaultSmartLists(playlists, aq_i18n::code());   // korábban más nyelven magolt nevek
     // Dalszöveg a szóló fájl mellől vagy a címkéjéből (saját szálon olvas, a lejátszás nem vár rá)
     lyrics::LyricsService lyricsService;
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
@@ -2697,7 +2697,7 @@ int main(int argc, char* argv[]) {
     cb.setLanguage = [&playlists](const std::string& l) {
         if (!aq_i18n::set(l)) return;
         if (!aq_i18n::saveLanguage(l)) std::cerr << "[Nyelv] Figyelem: a language.txt nem írható.\n";
-        library::relocalizeDefaultSmartLists(playlists, aq_i18n::code() == "hu");
+        library::relocalizeDefaultSmartLists(playlists, aq_i18n::code());
     };
     // A legújabb kiadás ellenőrzése (6 óránként, a rendszer curl programjával; AQULIFY_NO_UPDATE_CHECK=1: kikapcsolva).
     // A híd előtt jön létre, így utána szűnik meg (a híd a statusJson-t hívja).

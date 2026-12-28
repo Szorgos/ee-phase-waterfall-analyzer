@@ -145,16 +145,15 @@ export function LibraryRootsDialog() {
                     folders: libraryInfo.folders,
                   })}
             </span>
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn h-[26px] text-[11px]"
-              disabled={isRemoteNonAdmin || libraryInfo.scanning}
+              reason={isRemoteNonAdmin ? t("why.readOnly") : libraryInfo.scanning ? t("why.scanning") : null}
               onClick={rescanLibrary}
               data-testid="btn-library-rescan"
             >
               <RefreshCw size={12} aria-hidden="true" />
               <span>{t("library.btnRescan")}</span>
-            </button>
+            </ReasonButton>
           </div>
 
           {libraryInfo.errors.length > 0 && (
@@ -180,31 +179,29 @@ export function LibraryRootsDialog() {
             <div className="flex flex-col gap-2.5 border border-border rounded-md p-3 bg-surface-0 mb-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn h-[26px] text-[11px]"
-                    disabled={!browsePath || browseLoading}
+                    reason={!browsePath ? t("why.atRoot") : browseLoading ? t("why.busy") : null}
                     onClick={goParentBrowse}
                   >
                     <ArrowUp size={12} aria-hidden="true" />
                     <span>{t("library.browseUp")}</span>
-                  </button>
+                  </ReasonButton>
                   <span className="font-mono text-[11px] text-ink truncate">
                     {browsePath || "/"}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
+                  <ReasonButton
                     className="aq-btn aq-btn-primary h-[26px] text-[11px]"
-                    disabled={!browsePath}
+                    reason={!browsePath ? t("why.pickFolder") : null}
                     onClick={() => {
                       addRootPath(browsePath);
                       setServerBrowserOpen(false);
                     }}
                   >
                     {t("library.browseSelect")}
-                  </button>
+                  </ReasonButton>
                   <button
                     type="button"
                     className="aq-btn aq-btn-ghost h-[26px] text-[11px]"

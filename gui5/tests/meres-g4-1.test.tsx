@@ -291,7 +291,7 @@ describe("G4-1: a Mérés oldalai", () => {
     load(lrResult());
     act(() => useMeasureStore.setState({ page: "result" }));
     act(() => root.render(<View />));
-    expect((q("btn-res-listen-original") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-res-listen-original")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("res-listen-note")!.textContent).toContain("előbb alkalmazd");
     setRoom({ applied: true, abOriginal: false });
     expect(q("btn-res-listen-corrected")!.getAttribute("aria-pressed")).toBe("true");

@@ -177,7 +177,7 @@ describe("P10: a „Hallod” váltó egyszer látszik", () => {
   it("kikapcsolt Convolvernél a panel váltója a régi (letiltott) állapotában megmarad", () => {
     modules(true, false);
     act(() => root.render(<ConvolverPanel />));
-    expect((q("conv-ab-original") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("conv-ab-original")!.getAttribute("aria-disabled")).toBe("true");
   });
 });
 
@@ -224,7 +224,7 @@ describe("P17: „Hallod” váltó a Most szól kinyitott DSP-sávjában", () =
   it("ha sem az Equalizer, sem a Convolver nem szól, a váltó le van tiltva, a meglévő magyarázattal", async () => {
     modules(false, false);
     await renderCard(true);
-    expect((q("btn-np-ab-original") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-np-ab-original")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("np-listen-switch")!.getAttribute("title")).toBe("Az összehasonlításhoz kapcsold be az Equalizert vagy a Convolvert");
     expect(q("signal-path-ab-original")).toBeNull();
   });
@@ -233,7 +233,7 @@ describe("P17: „Hallod” váltó a Most szól kinyitott DSP-sávjában", () =
     modules(true, false);
     act(() => useAppStore.setState({ connectionPhase: "disconnected" }));
     await renderCard(true);
-    expect((q("btn-np-ab-original") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-np-ab-original")!.getAttribute("aria-disabled")).toBe("true");
   });
 });
 

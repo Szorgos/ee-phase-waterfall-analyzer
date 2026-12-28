@@ -139,7 +139,7 @@ it("műfaj a katalógusból: a kérés a címkével, az országgal, a minőségg
   expect(searches().at(-1)).toMatchObject({ tag: "jazz", offset: 24 });
   answer([HIT(3)], false);
   expect(names()).toEqual(["Adó 3"]);
-  expect((q("radio-page-next") as HTMLButtonElement).disabled).toBe(true);
+  expect(q("radio-page-next")!.getAttribute("aria-disabled")).toBe("true");
   choose("radio-country", "HU");
   wait(0);
   choose("radio-quality", "192");

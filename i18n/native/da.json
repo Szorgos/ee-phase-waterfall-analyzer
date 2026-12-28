@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Undtagelse ved rydning af remote.json: {err}",
   "cli.headlessBootReadOnly": "Boot-partitionen er skrivebeskyttet, så aqulify-reset kan ikke slettes ({path}). Slet den manuelt fra SD-kortet, ellers ryddes parringer også ved næste opstart.",
   "cli.headlessBootPermission": "Ingen skriverettighed til at slette aqulify-reset ({path}). Tjek tjenesten aqulify-reset eller slet filen fra SD-kortet.",
-  "cli.headlessResetRemoveFail": "Kan ikke slette aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Kan ikke slette aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "Fjernenhed",
+  "remote.computer": "Fjerncomputer",
+  "device.unknown": "Ukendt enhed",
+  "library.unknownArtist": "Ukendt kunstner",
+  "library.unknownAlbum": "Ukendt album",
+  "smart.recentlyAdded": "Senest tilføjet",
+  "smart.mostPlayed": "Mest afspillet",
+  "smart.recentlyPlayed": "Senest afspillet",
+  "smart.neverPlayed": "Aldrig afspillet"
 }

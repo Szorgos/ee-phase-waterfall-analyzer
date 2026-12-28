@@ -16,7 +16,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import type { EngineStatusMessage, SinkInfo } from "@/ws/protocol";
-import { helpLangOf, makeLabelOf, type HelpArticle, type HelpLang } from "./articles";
+import { makeLabelOf, type HelpArticle } from "./articles";
 import { blocksText } from "./markdown";
 
 /** Ennyi cikk kerül legfeljebb a szövegbe. */
@@ -40,123 +40,6 @@ export interface HelpState {
   sinks: readonly SinkInfo[];
   roomPoints: unknown;
 }
-
-const T = {
-  hu: {
-    yes: "igen",
-    no: "nem",
-    on: "be",
-    off: "ki",
-    version: "Aqulify-verzió",
-    platform: "Rendszer",
-    engine: "Motor",
-    connected: "fut, kapcsolódva",
-    connecting: "kapcsolódás folyamatban",
-    disconnected: "nem érhető el",
-    remote: "A felület másik gépet vezérel",
-    problem: "A motor hibát jelez",
-    permission: "hiányzik a rendszer engedélye a hang felvételéhez",
-    nosource: "nincs hangforrás",
-    device: "a hangeszköz nem használható",
-    processing: "Hangfeldolgozás ezen az eszközön",
-    idle: "készenlétben, nincs lejátszás",
-    output: "Kimenet fajtája",
-    rate: "Mintavétel",
-    volume: "Hangerő",
-    muted: "Némítva",
-    playing: "Szól zene",
-    bypass: "Az eredeti hang szól (feldolgozás nélkül)",
-    modules: "Bekapcsolt modulok",
-    none: "egyik sem",
-    eq: "EQ",
-    bands: "{n} sáv, legnagyobb kiemelés {g} dB, Preamp {p} dB, mód: {m}",
-    ir: "Convolver-fájl betöltve",
-    limiter: "A Limiter most csökkent",
-    quality: "Hangminőség-fokozat",
-    latency: "Késés az élő hangnál",
-    player: "Lejátszó",
-    exclusive: "kizárólagos mód",
-    asio: "ASIO",
-    dop: "DSD átalakítás nélkül",
-    upsample: "Felmintavételezés",
-    buffer: "Puffer",
-    frames: "minta",
-    auto: "automatikus",
-    load: "Terhelés",
-    underruns: "Akadások a motor számlálója szerint",
-    multi: "Több kimenet",
-    zones: "zónák",
-    crossover: "keresztváltó",
-    outputs: "{n} kimenet",
-    points: "Szobamérés pontjai",
-    removed: "[kihagyva]",
-    head: "Segíts az Aqulify nevű program használatában. Az Aqulify hangjavító és zenelejátszó program.",
-    rules:
-      "A válaszodhoz az alábbi súgórészt és állapotot használd. Ha a válasz nincs benne, mondd meg, és ne találj ki gombot vagy beállítást. Rövid lépésekben, magyarul válaszolj.",
-    question: "A KÉRDÉSEM",
-    noQuestion: "(Ide írd a kérdésedet.)",
-    state: "A PROGRAM MOSTANI ÁLLAPOTA",
-    help: "A PROGRAM SÚGÓJÁBÓL",
-    noHelp: "(A súgóban nem volt illő cikk.)",
-  },
-  en: {
-    yes: "yes",
-    no: "no",
-    on: "on",
-    off: "off",
-    version: "Aqulify version",
-    platform: "System",
-    engine: "Engine",
-    connected: "running, connected",
-    connecting: "connecting",
-    disconnected: "not reachable",
-    remote: "The window controls another computer",
-    problem: "The engine reports a problem",
-    permission: "the system permission for capturing sound is missing",
-    nosource: "no sound source",
-    device: "the audio device cannot be used",
-    processing: "Sound processing on this device",
-    idle: "on standby, nothing is playing",
-    output: "Type of output",
-    rate: "Sample rate",
-    volume: "Volume",
-    muted: "Muted",
-    playing: "Music is playing",
-    bypass: "The original sound is playing (no processing)",
-    modules: "Modules switched on",
-    none: "none",
-    eq: "EQ",
-    bands: "{n} bands, largest boost {g} dB, Preamp {p} dB, mode: {m}",
-    ir: "Convolver file loaded",
-    limiter: "The Limiter is reducing by",
-    quality: "Sound quality level",
-    latency: "Delay of live sound",
-    player: "Player",
-    exclusive: "exclusive mode",
-    asio: "ASIO",
-    dop: "DSD without conversion",
-    upsample: "Upsampling",
-    buffer: "Buffer",
-    frames: "samples",
-    auto: "automatic",
-    load: "Load",
-    underruns: "Dropouts counted by the engine",
-    multi: "Multiple outputs",
-    zones: "zones",
-    crossover: "crossover",
-    outputs: "{n} outputs",
-    points: "Room measurement points",
-    removed: "[removed]",
-    head: "Please help me use a program called Aqulify. Aqulify is a sound improvement and music player program.",
-    rules:
-      "Base your answer on the help text and the state below. If the answer is not there, say so, and do not invent buttons or settings. Answer in short steps, in {language}.",
-    question: "MY QUESTION",
-    noQuestion: "(Write your question here.)",
-    state: "CURRENT STATE OF THE PROGRAM",
-    help: "FROM THE PROGRAM'S HELP",
-    noHelp: "(No matching help article was found.)",
-  },
-} as const;
 
 const PLATFORMS: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const SINK_KINDS: Record<string, string> = { usb: "USB", bluetooth: "Bluetooth", hdmi: "HDMI" };
@@ -193,83 +76,82 @@ function pick<V>(map: Record<string, V>, v: unknown): V | null {
 
 /** Változó nélküli, csak ismert mezőkből álló sorok a program állapotáról. */
 export function stateSummary(s: HelpState, uiLang: LangCode): string[] {
-  const lang = helpLangOf(uiLang);
-  const t = T[lang];
+  const ai = (key: string) => translate(uiLang, `help.ai.${key}`);
   const label = (key: string) => translate(uiLang, key);
   const out: string[] = [];
   const line = (name: string, value: string | null) => {
     if (value !== null) out.push(`${name}: ${value}`);
   };
-  const yesNo = (v: unknown) => (typeof v === "boolean" ? (v ? t.yes : t.no) : null);
+  const yesNo = (v: unknown) => (typeof v === "boolean" ? (v ? ai("yes") : ai("no")) : null);
   const st = s.status;
 
-  line(t.version, typeof s.version === "string" && /^\d{1,3}(\.\d{1,3}){1,2}$/.test(s.version) ? s.version : null);
-  line(t.platform, pick(PLATFORMS, st?.platform));
-  line(t.engine, pick({ connected: t.connected, connecting: t.connecting, disconnected: t.disconnected }, s.phase));
-  if (s.remoteTarget) out.push(`${t.remote}: ${t.yes}`);
+  line(ai("version"), typeof s.version === "string" && /^\d{1,3}(\.\d{1,3}){1,2}$/.test(s.version) ? s.version : null);
+  line(ai("platform"), pick(PLATFORMS, st?.platform));
+  line(ai("engine"), pick({ connected: ai("connected"), connecting: ai("connecting"), disconnected: ai("disconnected") }, s.phase));
+  if (s.remoteTarget) out.push(`${ai("remote")}: ${ai("yes")}`);
   // Kapcsolat nélkül a többi érték régi lenne: nem írjuk ki mostani állapotként
   if (s.phase !== "connected") return out;
 
-  line(t.problem, pick({ permission: t.permission, nosource: t.nosource, device: t.device }, st?.problem));
-  line(t.processing, st?.dspState === "idle" ? t.idle : yesNo(st?.dspActive));
+  line(ai("problem"), pick({ permission: ai("permission"), nosource: ai("nosource"), device: ai("device") }, st?.problem));
+  line(ai("processing"), st?.dspState === "idle" ? ai("idle") : yesNo(st?.dspActive));
   const sink = s.sinks.find((x) => x.name === s.currentSink);
-  line(t.output, pick(SINK_KINDS, sink?.name === "default" ? sink.devKind : sink?.kind));
+  line(ai("output"), pick(SINK_KINDS, sink?.name === "default" ? sink.devKind : sink?.kind));
   const rate = num(st?.sr);
-  line(t.rate, rate ? `${fmt(rate / 1000)} kHz` : null);
+  line(ai("rate"), rate ? `${fmt(rate / 1000)} kHz` : null);
   const vol = num(st?.volume?.level);
-  line(t.volume, vol === null ? null : `${Math.round(vol * 100)}%`);
-  if (st?.volume?.muted === true) out.push(`${t.muted}: ${t.yes}`);
-  line(t.playing, yesNo(st?.media?.playing));
-  if (s.masterBypass === true) out.push(`${t.bypass}: ${t.yes}`);
+  line(ai("volume"), vol === null ? null : `${Math.round(vol * 100)}%`);
+  if (st?.volume?.muted === true) out.push(`${ai("muted")}: ${ai("yes")}`);
+  line(ai("playing"), yesNo(st?.media?.playing));
+  if (s.masterBypass === true) out.push(`${ai("bypass")}: ${ai("yes")}`);
 
   const on = MODULE_KEYS.filter(([id]) => s.modules[id] === true).map(([, key]) => label(key));
-  out.push(`${t.modules}: ${on.length > 0 ? on.join(", ") : t.none}`);
+  out.push(`${ai("modules")}: ${on.length > 0 ? on.join(", ") : ai("none")}`);
   const preamp = num(s.preamp);
   if (s.modules.eq === true && preamp !== null) {
     const boost = Math.max(0, ...s.eqBands.map((b) => num(b.gain) ?? 0));
     out.push(
-      `${t.eq}: ${t.bands
+      `${ai("eq")}: ${ai("bands")
         .replace("{n}", String(s.eqBands.length))
         .replace("{g}", fmt(boost))
         .replace("{p}", fmt(preamp))
         .replace("{m}", pick(EQ_MODES, s.eqMode) ?? "?")}`
     );
   }
-  if (s.modules.convolver === true) out.push(`${t.ir}: ${s.irLoaded ? t.yes : t.no}`);
+  if (s.modules.convolver === true) out.push(`${ai("ir")}: ${s.irLoaded ? ai("yes") : ai("no")}`);
   const gr = num(st?.gr);
-  if (gr !== null && gr < -0.05) out.push(`${t.limiter}: ${fmt(-gr)} dB`);
+  if (gr !== null && gr < -0.05) out.push(`${ai("limiter")}: ${fmt(-gr)} dB`);
   line(
-    t.quality,
+    ai("quality"),
     pick(
       { low: label("sq.tierLow"), balanced: label("sq.tierBalanced"), best: label("sq.tierBest"), custom: label("sq.badgeCustom") },
       s.quality?.tier
     )
   );
   const live = num(s.quality?.live?.ms);
-  line(t.latency, live === null ? null : `${fmt(live)} ms`);
+  line(ai("latency"), live === null ? null : `${fmt(live)} ms`);
 
   const player = [
-    s.audio.exclusive === true && t.exclusive,
-    s.audio.asio === true && t.asio,
-    s.audio.dsdDop === true && t.dop,
+    s.audio.exclusive === true && ai("exclusive"),
+    s.audio.asio === true && ai("asio"),
+    s.audio.dsdDop === true && ai("dop"),
   ].filter(Boolean);
-  if (player.length > 0) out.push(`${t.player}: ${player.join(", ")}`);
+  if (player.length > 0) out.push(`${ai("player")}: ${player.join(", ")}`);
   const src = num(st?.upsample?.srcRate);
   const dst = num(st?.upsample?.targetRate);
-  if (st?.upsample?.active === true && src && dst) out.push(`${t.upsample}: ${fmt(src / 1000)} → ${fmt(dst / 1000)} kHz`);
+  if (st?.upsample?.active === true && src && dst) out.push(`${ai("upsample")}: ${fmt(src / 1000)} → ${fmt(dst / 1000)} kHz`);
   const buffer = num(s.audio.buffer);
-  line(t.buffer, buffer === null ? null : buffer > 0 ? `${buffer} ${t.frames}` : t.auto);
+  line(ai("buffer"), buffer === null ? null : buffer > 0 ? `${buffer} ${ai("frames")}` : ai("auto"));
   const load = num(st?.path?.loadPct);
-  line(t.load, load === null ? null : `${fmt(load, 0)}%`);
+  line(ai("load"), load === null ? null : `${fmt(load, 0)}%`);
   const under = num(st?.loadAdvisor?.underruns);
-  line(t.underruns, under ? String(under) : null);
+  line(ai("underruns"), under ? String(under) : null);
   if (s.multiout?.enabled === true) {
-    const mode = pick({ zones: t.zones, crossover: t.crossover }, s.multiout.mode);
-    const n = t.outputs.replace("{n}", String(s.multiout.outputs?.length ?? 0));
-    out.push(`${t.multi}: ${mode ? `${mode}, ` : ""}${n}`);
+    const mode = pick({ zones: ai("zones"), crossover: ai("crossover") }, s.multiout.mode);
+    const n = ai("outputs").replace("{n}", String(s.multiout.outputs?.length ?? 0));
+    out.push(`${ai("multi")}: ${mode ? `${mode}, ` : ""}${n}`);
   }
   const points = num(s.roomPoints);
-  line(t.points, points ? String(points) : null);
+  line(ai("points"), points ? String(points) : null);
   return out;
 }
 
@@ -294,8 +176,8 @@ const PATTERNS: readonly RegExp[] = [
 ];
 
 /** Személyes adat eltávolítása szabad szövegből. `names`: a program által ismert gép- és fájlnevek. */
-export function scrubPrivate(text: string, names: readonly string[], lang: HelpLang): string {
-  const mark = T[lang].removed;
+export function scrubPrivate(text: string, names: readonly string[], uiLang: LangCode): string {
+  const mark = translate(uiLang, "help.ai.removed");
   let out = text;
   for (const p of PATTERNS) out = out.replace(p, mark);
   for (const name of [...names].sort((a, b) => b.length - a.length)) {
@@ -320,16 +202,15 @@ export function buildAiText(input: {
   privateNames: readonly string[];
   uiLang: LangCode;
 }): string {
-  const lang = helpLangOf(input.uiLang);
-  const t = T[lang];
+  const ai = (key: string) => translate(input.uiLang, `help.ai.${key}`);
   const language = LANG_LIST.find((l) => l.code === input.uiLang)?.nativeName ?? "English";
-  const question = scrubPrivate(input.question.trim(), input.privateNames, lang);
+  const question = scrubPrivate(input.question.trim(), input.privateNames, input.uiLang);
   const articles = input.articles.slice(0, AI_MAX_ARTICLES).map((a) => articleText(a, input.uiLang));
   return [
-    `${t.head}\n${t.rules.replace("{language}", language)}`,
-    `${t.question}:\n${question || t.noQuestion}`,
-    `${t.state}:\n${stateSummary(input.state, input.uiLang).map((l) => `- ${l}`).join("\n")}`,
-    `${t.help}:\n${articles.length > 0 ? articles.join("\n\n") : t.noHelp}`,
+    `${ai("head")}\n${ai("rules").replace("{language}", language)}`,
+    `${ai("question")}:\n${question || ai("noQuestion")}`,
+    `${ai("state")}:\n${stateSummary(input.state, input.uiLang).map((l) => `- ${l}`).join("\n")}`,
+    `${ai("help")}:\n${articles.length > 0 ? articles.join("\n\n") : ai("noHelp")}`,
   ].join("\n\n");
 }
 

@@ -1,5 +1,6 @@
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { NumberField } from "@/components/NumberField";
+import { ReasonButton } from "@/components/ReasonButton";
 import { classifyExcessCommon } from "@/dsp/excessCommon";
 import {
   evaluatePhaseSmooth,
@@ -204,16 +205,15 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
           ))}
         </ol>
       )}
-      <button
-        type="button"
+      <ReasonButton
         className="aq-btn self-start"
         onClick={addSection}
-        disabled={disabled || cfg.sections.length >= PS_LIMITS.maxSections}
+        reason={disabled ? t("why.sweepRunning") : cfg.sections.length >= PS_LIMITS.maxSections ? t("why.maxSections") : null}
         data-testid="ps-add"
       >
         <Plus size={12} aria-hidden="true" />
         <span>{t("phase.smooth.add")}</span>
-      </button>
+      </ReasonButton>
 
       {ev && ev.warnings.length > 0 && (
         <ul className="m-0 p-0 list-none flex flex-col gap-1 text-[11px]" role="status" data-testid="ps-warnings">

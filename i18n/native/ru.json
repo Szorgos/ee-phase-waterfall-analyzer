@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Исключение при очистке remote.json: {err}",
   "cli.headlessBootReadOnly": "Загрузочный раздел доступен только для чтения, файл aqulify-reset нельзя удалить ({path}). Удалите его вручную с SD-карты, иначе сопряжения снова сбросятся при следующем запуске.",
   "cli.headlessBootPermission": "Нет прав записи для удаления aqulify-reset ({path}). Проверьте службу aqulify-reset или удалите файл с SD-карты.",
-  "cli.headlessResetRemoveFail": "Не удалось удалить aqulify-reset ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Не удалось удалить aqulify-reset ({path}): {err}",
+  "ws.remoteDevice": "Удалённое устройство",
+  "remote.computer": "Удалённый компьютер",
+  "device.unknown": "Неизвестное устройство",
+  "library.unknownArtist": "Неизвестный исполнитель",
+  "library.unknownAlbum": "Неизвестный альбом",
+  "smart.recentlyAdded": "Недавно добавленные",
+  "smart.mostPlayed": "Часто воспроизводимые",
+  "smart.recentlyPlayed": "Недавно воспроизведённые",
+  "smart.neverPlayed": "Никогда не воспроизводились"
 }

@@ -19,6 +19,7 @@
 #include <netdb.h>
 #endif
 
+#include "aq_i18n.hpp"
 #include "net_compat.hpp"
 #include "mini_json.hpp"
 #include "sha1_base64.hpp"
@@ -405,7 +406,7 @@ public:
         }
 
         outTarget.id = devId.empty() ? ("t_" + localMachineId.substr(0, 8)) : devId;
-        outTarget.name = localName.empty() ? (computer.empty() ? "Távoli gép" : computer) : localName;
+        outTarget.name = localName.empty() ? (computer.empty() ? aq_i18n::tr(aq_i18n::Msg::remote_computer) : computer) : localName;
         outTarget.host = host;
         outTarget.port = port;
         outTarget.token = token;

@@ -159,13 +159,13 @@ describe("B1: IR letöltése (WAV) gomb a kijelölt pontnál", () => {
     expect(sent.at(-1)).toEqual({ type: "measurement_ir_get", point_id: P1, channel: "left" });
     expect(useToolsStore.getState().room.irBusy).toMatch(new RegExp(`^${P1}:left:wav`));
     // számolás közben tiltott
-    expect((q(`meas-point-wav-${P1}-left`) as HTMLButtonElement).disabled).toBe(true);
+    expect(q(`meas-point-wav-${P1}-left`)!.getAttribute("aria-disabled")).toBe("true");
     const a = new Float32Array(480).map((_, i) => Math.exp(-i / 50));
     const frame = buildAeirFrame({ name: `aqmeas:${P1}:left`, sr: 48000, channels: [a], frames: a.length });
     act(() => useToolsStore.getState().ingestBinary(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer));
     expect(downloads).toHaveLength(1);
     expect(downloads[0]!.name).toMatch(/^aqulify_room_p\d+_left\.wav$/);
-    expect((q(`meas-point-wav-${P1}-left`) as HTMLButtonElement).disabled).toBe(false);
+    expect(q(`meas-point-wav-${P1}-left`)!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("kapcsolat nélkül tiltott, és nem küld semmit", () => {
@@ -173,7 +173,7 @@ describe("B1: IR letöltése (WAV) gomb a kijelölt pontnál", () => {
     renderMeasure(root);
     act(() => useMeasureStore.getState().selectPoint(P1));
     const btn = q(`meas-point-wav-${P1}-left`) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
     click(btn);
     expect(sent.filter((m) => m.type === "measurement_ir_get")).toHaveLength(0);
   });

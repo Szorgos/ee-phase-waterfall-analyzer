@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, FileUp, Plus, Search, Sliders, X } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { buildBrandIndex, filterBrandModels } from "@/dsp/brandIndex";
 import { BUILTIN_HP_TARGETS } from "@/dsp/builtinTargets";
 import type { FrCurve } from "@/dsp/headphoneTarget";
@@ -196,7 +197,6 @@ export function CompareInspector() {
                 ownHeadphone && item.indexItem && ownHeadphone.path === item.indexItem.path
               );
               const tok = seriesToken(item.colorIndex);
-              const canFit = Boolean(item.rawCurve && item.targetId && !item.fitting);
               return (
                 <div
                   key={item.id}
@@ -277,17 +277,15 @@ export function CompareInspector() {
 
                   {/* Javítás számolása (getHpFitRunner) + saját fejhallgatónál aktív EQ kapcsoló */}
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                    <button
-                      type="button"
+                    <ReasonButton
                       className="aq-btn aq-eq-ctl-sm flex-1 justify-center"
-                      disabled={!canFit}
-                      aria-disabled={!canFit || undefined}
+                      reason={item.fitting ? t("why.busy") : !item.targetId ? t("why.target") : !item.rawCurve ? t("why.notReady") : null}
                       onClick={() => void computeCorrectionFor(item.id, sampleRate, libItems)}
                       data-testid={`btn-hpc-fit-${idx}`}
                     >
                       <Calculator size={12} aria-hidden="true" />
                       <span>{item.fitting ? t("hpc.fitting") : t("hpc.computeFit")}</span>
-                    </button>
+                    </ReasonButton>
 
                     {isOwn && (
                       <button

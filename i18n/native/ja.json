@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "remote.json の初期化中に例外が発生しました: {err}",
   "cli.headlessBootReadOnly": "ブートパーティションが読み取り専用のため aqulify-reset を削除できません ({path})。SDカードから手動で削除しないと、次回起動時にもペアリングが消去されます。",
   "cli.headlessBootPermission": "aqulify-reset を削除する書き込み権限がありません ({path})。aqulify-reset サービスを確認するか、SDカードから手動で削除してください。",
-  "cli.headlessResetRemoveFail": "aqulify-reset を削除できません ({path}): {err}"
+  "cli.headlessResetRemoveFail": "aqulify-reset を削除できません ({path}): {err}",
+  "ws.remoteDevice": "リモートデバイス",
+  "remote.computer": "リモートコンピューター",
+  "device.unknown": "不明なデバイス",
+  "library.unknownArtist": "不明なアーティスト",
+  "library.unknownAlbum": "不明なアルバム",
+  "smart.recentlyAdded": "最近追加した項目",
+  "smart.mostPlayed": "最も再生された項目",
+  "smart.recentlyPlayed": "最近再生した項目",
+  "smart.neverPlayed": "未再生の項目"
 }

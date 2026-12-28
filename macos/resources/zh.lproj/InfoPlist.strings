@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify 会处理系统音频（EQ、交叉馈送、卷积器、限幅器）并在分析仪中显示。音频绝不会离开这台 Mac。";
+"NSMicrophoneUsageDescription" = "Aqulify 仅在您主动开始房间测量时通过麦克风录音，用于测量扬声器在房间中的表现。其他时间不会使用麦克风录音。如果您的输出设备同时带有麦克风，macOS 也会在播放时请求此权限。";
+"NSDocumentsFolderUsageDescription" = "Aqulify 仅从您在“音乐文件夹”中选择的文件夹读取音频文件，用于索引和播放您的本地音乐库。";
+"NSDesktopFolderUsageDescription" = "Aqulify 仅从您在“音乐文件夹”中选择的文件夹读取音频文件，用于索引和播放您的本地音乐库。";
+"NSDownloadsFolderUsageDescription" = "Aqulify 仅从您在“音乐文件夹”中选择的文件夹读取音频文件，用于索引和播放您的本地音乐库。";
+"NSRemovableVolumesUsageDescription" = "仅当您在“音乐文件夹”中添加了可移动驱动器上的文件夹时，Aqulify 才会从中读取音频文件，用于索引和播放您的本地音乐库。";
+"NSNetworkVolumesUsageDescription" = "仅当您在“音乐文件夹”中添加了网络共享中的文件夹时，Aqulify 才会从中读取音频文件，用于索引和播放您的本地音乐库。";

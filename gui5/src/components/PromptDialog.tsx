@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 
@@ -80,9 +81,9 @@ export function PromptDialog({
             />
             <div className="flex items-center justify-end gap-2 aq-actions">
               <Dialog.Close className="aq-btn">{t("common.cancel")}</Dialog.Close>
-              <button type="submit" className="aq-btn aq-btn-primary" disabled={!value.trim()}>
+              <ReasonButton type="submit" className="aq-btn aq-btn-primary" reason={!value.trim() ? t("why.valueEmpty") : null}>
                 {confirmLabel ?? t("lib.ok")}
-              </button>
+              </ReasonButton>
             </div>
           </form>
         </Dialog.Popup>

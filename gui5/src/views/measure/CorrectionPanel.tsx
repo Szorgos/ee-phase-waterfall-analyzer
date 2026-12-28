@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { sliderReset } from "@/components/sliderReset";
 import { saveCurrentRoomAsProfile, saveDetailedRoomAsProfile } from "@/dsp/importApply";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
@@ -302,10 +303,9 @@ export function CorrectionPanel({ t }: { t: T }) {
             <span>{t(detailedChosen ? "rw.det.applyBtn" : "room.applyBtn")}</span>
           </button>
           {/* G4-1b: az eredeti / korrigált váltás egy helyen van, az Eredmény oldalon a grafikonok alatt (RoomListenBar) */}
-          <button
-            type="button"
+          <ReasonButton
             className="aq-btn h-[30px] text-[12px]"
-            disabled={!roomApply.canUndo}
+            reason={!roomApply.canUndo ? t("why.nothingToUndo") : null}
             onClick={roomApply.undo}
             data-testid="btn-room-undo"
           >
@@ -314,17 +314,16 @@ export function CorrectionPanel({ t }: { t: T }) {
             <span>
               {undoTarget?.kind === "round" ? t("verify.undoToRound", { round: undoTarget.round }) : t("room.undoBtn")}
             </span>
-          </button>
-          <button
-            type="button"
+          </ReasonButton>
+          <ReasonButton
             className={`aq-btn ${primary === "save" ? "aq-btn-primary" : ""} col-span-2 h-[30px] text-[12px]`}
-            disabled={!room.applied || phoneSeries}
+            reason={phoneSeries ? t("why.phoneOnly") : !room.applied ? t("why.applyFirst") : null}
             onClick={() => setSaveProfileOpen(true)}
             data-testid="btn-room-save-profile"
           >
             <Save size={13} aria-hidden="true" />
             <span className="truncate">{t("room.saveProfileBtn")}</span>
-          </button>
+          </ReasonButton>
         </div>
         {room.applied && (
           <div className="rounded-sm border border-ok/60 bg-ok/15 p-2 text-ink flex flex-col gap-1" role="status">

@@ -350,7 +350,10 @@ describe("S10-M3: a valódi panel és a profil", () => {
           room: { ...s.room, result: { points: mics.map((mic_id, i) => ({ id: i + 1, snr_db: 40, peak_db: -6, mic_id })) } as never },
         }))
       );
-    const disabled = (id: string) => (byTestId(id) as HTMLButtonElement | HTMLInputElement).disabled;
+    const disabled = (id: string) => {
+      const el = byTestId(id) as HTMLButtonElement | HTMLInputElement;
+      return el.disabled || el.getAttribute("aria-disabled") === "true";
+    };
     putResult(fixture());
     useDspStore.setState({ phaseSmooth: { enabled: false, sections: [{ f0: 60, q: 1 }], blocked: null } });
     setMics("mic1", "remote:phone:d:jack");

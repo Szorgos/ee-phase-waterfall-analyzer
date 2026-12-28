@@ -192,5 +192,14 @@
   "cli.headlessRemoteException": "Excepție la golirea remote.json: {err}",
   "cli.headlessBootReadOnly": "Partiția de boot este doar citire, deci aqulify-reset nu poate fi șters ({path}). Șterge-l manual de pe cardul SD, altfel asocierile vor fi șterse și la următoarea pornire.",
   "cli.headlessBootPermission": "Lipsă permisiune de scriere pentru ștergerea aqulify-reset ({path}). Verifică serviciul aqulify-reset sau șterge fișierul de pe cardul SD.",
-  "cli.headlessResetRemoveFail": "Fișierul aqulify-reset nu poate fi șters ({path}): {err}"
+  "cli.headlessResetRemoveFail": "Fișierul aqulify-reset nu poate fi șters ({path}): {err}",
+  "ws.remoteDevice": "Dispozitiv la distanță",
+  "remote.computer": "Calculator la distanță",
+  "device.unknown": "Dispozitiv necunoscut",
+  "library.unknownArtist": "Artist necunoscut",
+  "library.unknownAlbum": "Album necunoscut",
+  "smart.recentlyAdded": "Adăugate recent",
+  "smart.mostPlayed": "Cele mai redate",
+  "smart.recentlyPlayed": "Redate recent",
+  "smart.neverPlayed": "Niciodată redate"
 }

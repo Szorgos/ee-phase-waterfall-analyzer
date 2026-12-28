@@ -1,0 +1,8 @@
+/* Core Audio Tap & permissions */
+"NSAudioCaptureUsageDescription" = "Aqulify käsittelee järjestelmän ääntä (EQ, crossfeed, konvolveri, rajoitin) ja näyttää sen analysaattorissa. Ääni ei koskaan poistu tästä Macista.";
+"NSMicrophoneUsageDescription" = "Aqulify tallentaa mikrofonista vain itse käynnistämäsi huonemittauksen aikana mitatakseen kaiuttimesi huoneessa. Muulloin se ei tallenna mikrofonista. Jos äänilähdössäsi on myös mikrofoni, macOS kysyy tätä lupaa myös toistoa varten.";
+"NSDocumentsFolderUsageDescription" = "Aqulify lukee äänitiedostoja vain Musiikkikansiot-ikkunassa valitsemistasi kansioista paikallisen kirjastosi indeksointia ja toistoa varten.";
+"NSDesktopFolderUsageDescription" = "Aqulify lukee äänitiedostoja vain Musiikkikansiot-ikkunassa valitsemistasi kansioista paikallisen kirjastosi indeksointia ja toistoa varten.";
+"NSDownloadsFolderUsageDescription" = "Aqulify lukee äänitiedostoja vain Musiikkikansiot-ikkunassa valitsemistasi kansioista paikallisen kirjastosi indeksointia ja toistoa varten.";
+"NSRemovableVolumesUsageDescription" = "Aqulify lukee äänitiedostoja irrotettavilta asemilta vain, kun lisäät sieltä kansion Musiikkikansiot-luetteloon paikallisen kirjastosi indeksointia ja toistoa varten.";
+"NSNetworkVolumesUsageDescription" = "Aqulify lukee äänitiedostoja verkkojaoista vain, kun lisäät sieltä kansion Musiikkikansiot-luetteloon paikallisen kirjastosi indeksointia ja toistoa varten.";
