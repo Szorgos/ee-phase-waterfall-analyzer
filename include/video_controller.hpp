@@ -63,9 +63,8 @@ public:
     /** Felvétel a sorhoz; false: nem létező vagy nem videófájl (error: "file" / "not_video"). */
     bool add(const std::string& path, QueueItem& item, std::string* error);
     bool resolve(const std::string& id, std::string& path) const;
-    /** Egy már ismert videó a sorhoz (a hálózatról is kérhető: útvonal nem kell hozzá); false: ismeretlen azonosító. */
-    /** library: a zenetár még meg nem nyitott filmje is jó-e. */
-    bool item(const std::string& id, QueueItem& out, bool library = true) const;
+    /** Egy már ismert videó a sorhoz (távolról is kérhető: útvonal nem kell hozzá; a jogot a hívó nézi); false: ismeretlen azonosító. */
+    bool item(const std::string& id, QueueItem& out) const;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
     /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */
@@ -143,7 +142,7 @@ public:
     std::string stateJson() const;
     uint64_t version() const { return version_.load(); }
 
-    /** "video_list" kérés bármely klienstől: a válasz saját szálon készül, és a send visszahívással megy ki. */
+    /** "video_list" kérés (a híd távolról csak rendszergazdától adja át): a válasz saját szálon készül, és a send visszahívással megy ki. */
     void sendList(uint64_t client);
 
     /** Más hang indul a gépen (rádió, fájl): a videó leáll. A híd szálán nem vár, máshol a visszajelzésig. */

@@ -176,9 +176,9 @@ inline std::vector<player::QueueItem> listItems(const player::Playlist& p, Music
  * Az üzenet forrásának tételei: a zenetárból (album, folder, tracks), egy listából (playlist) vagy a mostani sorból
  * (queue). start: a "start" azonosítójú tétel indexe (különben 0).
  * Videó (videos nem null): "files" + "paths" a helyben megnyitott fájlok (útvonal a hálózatról nem jöhet), "videos" + "ids"
- * a már ismertek és a zenetár filmjei, bárhonnan; "url" + "url" egy http(s) cím, helyből. error: az első hiba ("remote", "file", "not_video",
- * "unknown", "no_video", "full", "bad_url"). guest: nem rendszergazda távoli eszköz; a zenetár még meg nem nyitott filmjeit nem
- * indíthatja ("unknown").
+ * a már ismertek és a zenetár filmjei, a saját gépről vagy rendszergazda jogú eszközről; "url" + "url" egy http(s) cím, helyből. error: az első hiba ("remote", "file", "not_video",
+ * "unknown", "no_video", "full", "bad_url"). guest: nem rendszergazda távoli eszköz, filmet nem
+ * indíthat ("remote").
  */
 inline std::vector<player::QueueItem> messageItems(const json::Value& msg, MusicLibrary& lib, player::PlayQueue& queue,
                                                    player::PlaylistStore& lists, const player::PlayStats& stats,
@@ -195,13 +195,13 @@ inline std::vector<player::QueueItem> messageItems(const json::Value& msg, Music
         items = queue.items();
     } else if (source == "files" || source == "videos") {
         const bool files = source == "files";
-        std::string first = !videos ? "no_video" : files && remote ? "remote" : "";
+        std::string first = !videos ? "no_video" : (files ? remote : guest) ? "remote" : "";
         if (const json::Value* a = msg.get(files ? "paths" : "ids"); first.empty() && a && a->type == json::Value::Type::Array)
             for (const auto& v : a->arr) {
                 player::QueueItem it;
                 std::string e = "unknown";
                 if (items.size() >= 1000) { if (first.empty()) first = "full"; break; }
-                if (files ? videos->add(v.stringOr(""), it, &e) : videos->item(v.stringOr(""), it, !guest)) items.push_back(std::move(it));
+                if (files ? videos->add(v.stringOr(""), it, &e) : videos->item(v.stringOr(""), it)) items.push_back(std::move(it));
                 else if (first.empty()) first = e;
             }
         if (error) *error = first;
@@ -356,7 +356,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                ",\"stats\":" + std::to_string(stats.rev()) + "}";
     };
     cb.libraryStatus = [&lib] { return lib.statusJson(); };
-    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, &cb, admin = cb.senderIsAdmin](const std::string& type, const json::Value& msg, bool remote) -> std::string {
+    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, admin = cb.senderIsAdmin, connected = cb.hasRemoteClient](const std::string& type, const json::Value& msg, bool remote) -> std::string {
         std::string srcErr;   // a videóforrások (files, videos) első hibája
         const bool guest = remote && !(admin && admin->load());
         auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
@@ -371,7 +371,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                 player::Playlist p;
                 if (!lists.get(id, p)) return fail("playlist", "unknown");
                 return playlistJson(p, listItems(p, lib, stats), *lib.snapshot(), lib.scanning(),
-                                    &lib, phoneCache, cb.hasRemoteClient ? cb.hasRemoteClient() : false);
+                                    &lib, phoneCache, connected && connected->load());
             };
             // okos lista szabályai az üzenetből: ellenőrzés, egységes alak (rulesOut); hibánál a hiba kódja
             auto rulesOf = [&](const json::Value& v, std::string& rulesOut) -> std::string {

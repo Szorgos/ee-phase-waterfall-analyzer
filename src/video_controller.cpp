@@ -155,7 +155,7 @@ void VideoStore::started(const std::string& id) {
     saveLocked();
 }
 
-bool VideoStore::item(const std::string& id, QueueItem& out, bool library) const {
+bool VideoStore::item(const std::string& id, QueueItem& out) const {
     std::unique_lock<std::mutex> lk(m_);
     for (const auto& e : items_)
         if (e.id == id) {
@@ -168,7 +168,7 @@ bool VideoStore::item(const std::string& id, QueueItem& out, bool library) const
         }
     lk.unlock();
     std::string path;
-    if (!library || !library_ || !library_(id, path)) return false;
+    if (!library_ || !library_(id, path)) return false;
     out = QueueItem{};
     out.id = id;
     out.title = stem(path);
