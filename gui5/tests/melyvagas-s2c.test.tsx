@@ -1,5 +1,5 @@
 /**
- * S2c: 1 Hz-es mélyvágás a Mono panelen (csak „subsonic_1hz” képességgel, csak elengedéskor küld) és a mérés utáni
+ * S2c: 1 Hz-es mélyvágás a Mélyvágás paneljén (csak „subsonic_1hz” képességgel, csak elengedéskor küld) és a mérés utáni
  * „Védő mélyvágás” javaslat (alkalmazás, visszavonás, a motor állapotából jövő felirat).
  */
 import fs from "node:fs";
@@ -20,7 +20,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { useT } from "@/views/measure/useMeasureModel";
-import { MonoPanel } from "@/views/sound/modules/MonoPanel";
+import { SubsonicPanel } from "@/views/sound/modules/SubsonicPanel";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 import * as wsSession from "@/ws/session";
 
@@ -95,16 +95,16 @@ describe("S2c: segédfüggvények", () => {
   });
 });
 
-describe("S2c: Mono panel, 1 Hz-es mélyvágás", () => {
+describe("S2c: 1 Hz-es mélyvágás a panelen", () => {
   it("képesség nélkül a régi választó marad, 1 Hz-es vezérlő nincs", () => {
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<SubsonicPanel />));
     expect(q("select-mono-subsonic")).not.toBeNull();
     expect(q("subsonic-1hz")).toBeNull();
   });
 
   it("képességgel: húzás közben nem küld, elengedéskor egyszer; ki/be a legutóbbi értékkel", () => {
     useDspStore.setState({ caps: ["subsonic_1hz"], monoBass: { subsonicHz: 20, amount: 0, freqHz: 100, mode: 0, subMode: 0 } });
-    act(() => root.render(<MonoPanel />));
+    act(() => root.render(<SubsonicPanel />));
     expect(q("select-mono-subsonic")).toBeNull();
     const range = q("range-mono-subsonic") as HTMLInputElement;
     drag(range, 25);
@@ -118,10 +118,10 @@ describe("S2c: Mono panel, 1 Hz-es mélyvágás", () => {
     release(range);
     expect(setMonoCalls()).toHaveLength(1); // nincs új érték: nem küld újra
 
-    act(() => q("toggle-mono-subsonic")?.click());
+    act(() => q("subsonic-toggle")?.click());
     expect(setMonoCalls().at(-1)).toMatchObject({ subsonic: 0 });
-    expect(q("range-mono-subsonic")).toBeNull();
-    act(() => q("toggle-mono-subsonic")?.click());
+    expect((q("range-mono-subsonic") as HTMLInputElement).value).toBe("33"); // kikapcsolva is a legutóbbi érték látszik
+    act(() => q("subsonic-toggle")?.click());
     expect(setMonoCalls().at(-1)).toMatchObject({ subsonic: 33 });
   });
 });

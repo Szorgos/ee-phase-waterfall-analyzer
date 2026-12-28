@@ -1,3 +1,17 @@
+import {
+  behaviourPatch,
+  DEFAULT_HARMONICS,
+  harmonicsFields,
+  harmonicsForProfile,
+  mergeHarmonics,
+  parseHarmonics,
+  type HarmonicsEased,
+  type HarmonicsModel,
+  type HarmonicsParams,
+  type HarmonicsPatch,
+} from "@/dsp/harmonics";
+import type { HarmonicsModelMessage } from "@/ws/protocol";
+import { compressorFields, DEFAULT_COMPRESSOR, parseCompressor, type CompressorParams, type CompressorPatch } from "@/dsp/compressor";
 import { create } from "zustand";
 import {
   buildAeirFrame,
@@ -85,7 +99,15 @@ import {
   writeOutstageAutoOn,
   type OutstageAutoOn,
 } from "@/dsp/outstageNeutral";
-import { clampSubsonicHz, readSubsonicUndo, writeSubsonicUndo, type SubsonicSnapshot } from "@/dsp/subsonic";
+import {
+  clampSubsonicHz,
+  readSubsonicLastHz,
+  readSubsonicUndo,
+  subsonicOnHz,
+  writeSubsonicLastHz,
+  writeSubsonicUndo,
+  type SubsonicSnapshot,
+} from "@/dsp/subsonic";
 import {
   computeEqTargetOverlay,
   computeOverlayExtent,
@@ -305,8 +327,14 @@ let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingChain: { profile: string; patch: ProfileChainPatch } | null = null;
 let chainAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let chainAutosaveMuted = 0;
-/** Belső jelző: a szobamérés mélyvágás-művelete hívja a setMono-t, nem a Mono panel kézi állítása. */
+/** Belső jelző: a szobamérés mélyvágás-művelete hívja a setMono-t, nem a Mélyvágás sorának kézi állítása. */
 let subsonicInternal = false;
+/** Bekapcsolt vágásnál megjegyzi a frekvenciát; kikapcsolva (0) a korábbi marad. */
+function rememberSubsonic(hz: number, last: number): number {
+  if (!(hz > 0) || hz === last) return last;
+  writeSubsonicLastHz(hz);
+  return hz;
+}
 /** Az utolsó motor `eq_response` válasz a J1 automatikus igazításhoz (a meglévő subscribeEqResponse úton érkezik). */
 let latestEqResponse: EqResponseMessage | null = null;
 let lastEqRespFitKey = "";
@@ -523,6 +551,12 @@ export interface DspState {
   limiterGr: number;
   loudness: LoudnessParams;
   bass: BassParams;
+  harmonics: HarmonicsParams;
+  /** A motor által küldött jelleggörbe; `null`: még nem jött. */
+  harmonicsModel: HarmonicsModel | null;
+  /** A modul késése (ms), ha hat. */
+  harmonicsLatencyMs: number | null;
+  compressor: CompressorParams;
   stereo: StereoParams;
   monoBass: MonoParams;
   /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
@@ -549,6 +583,8 @@ export interface DspState {
    * azonnal frissülő értéke). A „Beállítva” felirat ebből dől el. null: még nem jött állapot.
    */
   subsonicEngineHz: number | null;
+  /** A legutóbbi bekapcsolt mélyvágás (Hz): kikapcsolva is megmarad, és a bekapcsoláskor ez megy a motornak. */
+  subsonicLastHz: number;
   autogain: AutogainParams;
   outstage: OutstageParams;
   /**
@@ -722,6 +758,16 @@ export interface DspState {
   setLimiter: (patch: Partial<LimiterParams>) => void;
   setLoudness: (patch: Partial<LoudnessParams>) => void;
   setBass: (patch: Partial<BassParams>) => void;
+  /** Felharmonikusok: részleges beállítás (`set_harmonics`), és az A/B. */
+  setHarmonics: (patch: HarmonicsPatch) => void;
+  /** Az Egyenletesre váltás miatti átállás, amíg visszavonható (csak a felületé, nem mentődik). */
+  harmonicsEased: HarmonicsEased | null;
+  /** A viselkedés kézi váltása (behaviourPatch); a visszavonás az erősödőre váltással azonos. */
+  setHarmonicsBehaviour: (dynamics: 0 | 1) => void;
+  setHarmonicsCompare: (compare: boolean) => void;
+  /** Kompresszor: részleges beállítás (`set_compressor`), és az A/B. */
+  setCompressor: (patch: CompressorPatch) => void;
+  setCompressorCompare: (compare: boolean) => void;
   setStereo: (patch: Partial<StereoParams>) => void;
   setMono: (patch: Partial<MonoParams>) => void;
   /** S10-M3: piszkozat gépelés közben (csak előnézet; a motorba nem megy). */
@@ -732,6 +778,8 @@ export interface DspState {
    * S2c: a mérés javasolta mélyvágás beállítása egy kattintással. A mostani mélyvágás (Hz és mód) pillanatképe a
    * visszavonáshoz kerül (ha már van korábbi, az marad: a visszavonás az első alkalmazás előtti állapotra visz).
    */
+  /** A Mélyvágás frekvenciája. Kikapcsolva csak megjegyzi (a motornál a 0 fölötti érték bekapcsolna). */
+  setSubsonicHz: (hz: number) => void;
   applySubsonicRecommendation: (hz: number, opts?: { withRoom?: boolean }) => void;
   /** S2c: pontosan a pillanatkép visszaállítása (mélyvágás Hz és mód); a többi mono-mező a mostani marad. */
   undoSubsonicRecommendation: () => void;
@@ -1367,6 +1415,8 @@ const DEFAULT_MODULES: Record<DspModuleId, boolean> = {
   crossfeed: false,
   stereo: false,
   bass: false,
+  harmonics: false,
+  compressor: false,
   mono: false,
   autogain: false,
   limiter: false,
@@ -1423,6 +1473,11 @@ export const useDspStore = create<DspState>((set, get) => ({
   limiterGr: 0,
   loudness: { ...DEFAULT_LOUDNESS },
   bass: { ...DEFAULT_BASS },
+  harmonics: DEFAULT_HARMONICS,
+  harmonicsModel: null,
+  harmonicsLatencyMs: null,
+  harmonicsEased: null,
+  compressor: DEFAULT_COMPRESSOR,
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
   phaseSmooth: PHASE_SMOOTH_OFF,
@@ -1431,6 +1486,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   monoPresetPrev: null,
   subsonicUndo: readSubsonicUndo(),
   subsonicEngineHz: null,
+  subsonicLastHz: readSubsonicLastHz(),
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   engineOutstage: null,
@@ -1487,6 +1543,12 @@ export const useDspStore = create<DspState>((set, get) => ({
   visual: loadVisualSettings(),
 
   ingestServerMessage: (msg) => {
+    if (msg.type === "harmonics_model") {
+      const m = msg as HarmonicsModelMessage;
+      if (Array.isArray(m.x) && Array.isArray(m.y) && m.x.length === m.y.length && m.x.length > 1)
+        set({ harmonicsModel: { drive: m.drive, topology: m.topology, x: m.x, y: m.y, shifts: m.shifts, curves: m.curves, load: m.load ?? null } });
+      return;
+    }
     if (msg.type === "state") {
       const m = msg as EngineStateMessage;
       const prev = get();
@@ -1692,6 +1754,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
         subsonicEngineHz:
           m.monoBass && typeof m.monoBass.subsonicHz === "number" ? m.monoBass.subsonicHz : prev.subsonicEngineHz,
+        subsonicLastHz: rememberSubsonic(toNum(m.monoBass?.subsonicHz, 0), prev.subsonicLastHz),
         // Ha a motor korábban már visszaigazolta a szobaméréssel beállított értéket, és azóta máshonnan (pl. távirányító)
         // más értékre állt át, a visszavonási pillanatkép érvénytelenné válik: a kézi beállítás az erősebb.
         subsonicUndo: (() => {
@@ -1738,6 +1801,8 @@ export const useDspStore = create<DspState>((set, get) => ({
               compare: toBool(m.magic.compare, prev.magic.compare),
             }
           : prev.magic,
+        harmonics: parseHarmonics(m.harmonics, prev.harmonics),
+        compressor: parseCompressor(m.compressor, prev.compressor),
         presetsDoc: nextPresets,
       });
 
@@ -1778,6 +1843,8 @@ export const useDspStore = create<DspState>((set, get) => ({
       const patch: Partial<DspState> = {};
       if (typeof m.gr === "number") patch.limiterGr = m.gr;
       if (m.magic && typeof m.magic === "object") patch.magicDiag = m.magic;
+      const harmLatency = typeof m.harmonics?.latencyMs === "number" ? m.harmonics.latencyMs : null;
+      if (harmLatency !== get().harmonicsLatencyMs) patch.harmonicsLatencyMs = harmLatency;
       if (Array.isArray(m.outputSinks)) patch.outputSinks = m.outputSinks;
       if (typeof m.currentSink === "string") patch.currentSink = m.currentSink;
       if (Object.keys(patch).length > 0) set(patch);
@@ -2121,12 +2188,27 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
 
+    if (mod === "subsonic") {
+      const { monoBass, subsonicLastHz, caps } = get();
+      if (!enabled) get().setMono({ subsonicHz: 0 });
+      else {
+        if (monoBass.subsonicHz <= 0) get().setMono({ subsonicHz: subsonicOnHz(subsonicLastHz, caps) });
+        // A módválasztó előtti motor csak bekapcsolt Mono mellett vág
+        if (monoBass.subMode === undefined && !get().modules.mono) get().setModuleEnabled("mono", true);
+      }
+      // A motor a set_mono után nem küld állapotot; a késleltetés és a szobamérés „szól” felirata a válaszából jön
+      sendEngineMessage({ type: "get_state" });
+      return;
+    }
+
     const magicCompareWas = mod === "magic" && !enabled && get().magic.compare;
 
     set((s) => {
       const nextModules = { ...s.modules, [mod]: enabled };
       const nextAb = { ...s.ab };
       let nextMagic = s.magic;
+      let nextHarmonics = s.harmonics;
+      let nextCompressor = s.compressor;
       // EQ <-> Convolver kölcsönös kizárás
       if (mod === "eq" && enabled) {
         nextModules.convolver = false;
@@ -2143,8 +2225,10 @@ export const useDspStore = create<DspState>((set, get) => ({
         if (mod === "loudness") nextAb.loudness = false;
         if (mod === "stereo") nextAb.stereo = false;
         if (mod === "magic") nextMagic = { ...s.magic, compare: false };
+        if (mod === "harmonics") nextHarmonics = { ...s.harmonics, compare: false, solo: 0 };
+        if (mod === "compressor") nextCompressor = { ...s.compressor, compare: false };
       }
-      return { modules: nextModules, ab: nextAb, magic: nextMagic };
+      return { modules: nextModules, ab: nextAb, magic: nextMagic, harmonics: nextHarmonics, compressor: nextCompressor };
     });
 
     sendEngineMessage({
@@ -2628,6 +2712,37 @@ export const useDspStore = create<DspState>((set, get) => ({
     noteChainEdit(get, set, { bass: chainSection("bass", patch) });
   },
 
+  setHarmonics: (patch) => {
+    const next = mergeHarmonics(get().harmonics, patch);
+    set({ harmonics: next });
+    sendEngineMessage({ type: "set_harmonics", ...harmonicsFields(patch) });
+    noteChainEdit(get, set, { harmonics: harmonicsForProfile(next) });
+  },
+
+  setHarmonicsBehaviour: (dynamics) => {
+    const s = get();
+    const { patch, eased } = behaviourPatch(s.harmonics, dynamics, s.harmonicsEased, s.presetsDoc.active);
+    set({ harmonicsEased: eased });
+    s.setHarmonics(patch);
+  },
+
+  setCompressor: (patch) => {
+    const next = { ...get().compressor, ...patch };
+    set({ compressor: next });
+    sendEngineMessage({ type: "set_compressor", ...compressorFields(patch) });
+    noteChainEdit(get, set, { compressor: compressorFields(next) });
+  },
+
+  setCompressorCompare: (compare) => {
+    set((s) => ({ compressor: { ...s.compressor, compare } }));
+    sendEngineMessage({ type: "set_compressor_compare", compare: compare ? 1 : 0 });
+  },
+
+  setHarmonicsCompare: (compare) => {
+    set((s) => ({ harmonics: { ...s.harmonics, compare } }));
+    sendEngineMessage({ type: "set_harmonics_compare", compare: compare ? 1 : 0 });
+  },
+
   setStereo: (patch) => {
     const next = { ...get().stereo, ...patch };
     set({ stereo: next });
@@ -2689,12 +2804,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     const next = { ...prev, ...patch };
     // Mélyvágás- vagy módváltás után a korábban jelentett futásidejű állapot elavult
     const stale = next.subsonicHz !== prev.subsonicHz || next.mode !== prev.mode || next.subMode !== prev.subMode;
-    // Ha a felhasználó máshol (pl. Mono és mélyvágás modulban) átállítja a mélyvágást, a szobamérés visszavonása már
+    // Ha a felhasználó máshol (pl. a Mélyvágás sorában) átállítja a mélyvágást, a szobamérés visszavonása már
     // ne nyúljon hozzá: a friss kézi beállítás az erősebb.
     const manualSubChange = !subsonicInternal && (patch.subsonicHz !== undefined || patch.subMode !== undefined);
     if (manualSubChange && get().subsonicUndo !== null) writeSubsonicUndo(null);
     set({
       monoBass: next,
+      subsonicLastHz: rememberSubsonic(next.subsonicHz, get().subsonicLastHz),
       ...(stale ? { monoRuntime: null } : {}),
       ...(manualSubChange && get().subsonicUndo !== null ? { subsonicUndo: null } : {}),
     });
@@ -2707,6 +2823,11 @@ export const useDspStore = create<DspState>((set, get) => ({
       ...(next.subMode === undefined ? {} : { subMode: next.subMode }),
     });
     noteChainEdit(get, set, { monoBass: chainSection("monoBass", patch) });
+  },
+
+  setSubsonicHz: (hz) => {
+    if (get().monoBass.subsonicHz > 0) get().setMono({ subsonicHz: hz });
+    else set({ subsonicLastHz: rememberSubsonic(clampSubsonicHz(hz), get().subsonicLastHz) });
   },
 
   applySubsonicRecommendation: (hz, opts) => {

@@ -251,6 +251,31 @@ describe("profilváltás", () => {
     expect(curves()).toBe("measured target expected");
   });
 
+  it("a hanglánc és a mérés megfér egy profilban: egyik mentése sem viszi el a másikat", async () => {
+    let release: (v: string) => void = () => {};
+    net.push(["Minta%20Egy.csv", new Promise<string>((r) => (release = r))], ["Harman%20over-ear%202018.csv", csv(HARMAN)]);
+    await loadFromList(OVER);
+    const chain = { v: 1, modules: { harmonics: 1, compressor: 1, mono: 1 }, monoBass: { subsonicHz: 25 }, jovo: 1 };
+    const name = dsp().presetsDoc.active!;
+    act(() => {
+      const doc = dsp().presetsDoc;
+      const presets = { ...doc.presets, [name]: { ...doc.presets[name]!, chain } };
+      useDspStore.setState({ caps: ["profile_chain"], presetsDoc: { ...doc, presets } });
+    });
+    release(csv(RAW, HARMAN));
+    await curvesDone();
+    expect(active().chain).toEqual(chain);
+    expect(readProfileMeasurement(active())!.target).toBe(HARMAN_OE);
+
+    act(() => dsp().setHarmonics({ amount: 60 }));
+    act(() => dsp().setCompressor({ amount: 40 }));
+    act(() => flushPendingPresetEdits());
+    expect(active().chain).toMatchObject({ ...chain, harmonics: { amount: 60 }, compressor: { amount: 40 } });
+    expect(readProfileMeasurement(active())!.target).toBe(HARMAN_OE);
+    expect(curves()).toBe("measured target expected");
+    act(() => useDspStore.setState({ caps: [] }));
+  });
+
   it("mérés nélküli profil: az ok kiírva; a „Cél” menüből a legutóbbi fejhallgató mérése felvehető", async () => {
     net.push(["Minta%20Egy.csv", csv(RAW, HARMAN)], ["Harman%20over-ear%202018.csv", csv(HARMAN)]);
     await loadFromList(OVER);

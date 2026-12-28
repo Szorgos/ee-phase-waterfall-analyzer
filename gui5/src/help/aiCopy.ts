@@ -8,6 +8,7 @@
  *  2. A kérdésből – azt a felhasználó írja – `scrubPrivate` kiveszi az útvonalat, fájlnevet, webcímet, hálózati címet,
  *     sorozatszámot és a program által ismert gépneveket. A kész szöveg másolás előtt látszik.
  */
+import { isSubsonicOn } from "@/dsp/subsonic";
 import { LANG_LIST, translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -169,7 +170,10 @@ const MODULE_KEYS: ReadonlyArray<[id: string, key: string]> = [
   ["crossfeed", "mod.crossfeed"],
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
+  ["harmonics", "mod.harmonics"],
+  ["compressor", "mod.compressor"],
   ["mono", "mod.mono"],
+  ["subsonic", "ctl.monoSubsonic"],
   ["autogain", "mod.autogain"],
   ["limiter", "mod.limiter"],
   ["outstage", "os.tab"],
@@ -337,7 +341,7 @@ export function currentHelpState(): HelpState {
     remoteTarget: app.activeTargetId !== "local",
     version: app.engineVersion ?? __AQULIFY_APP_VERSION__,
     status: sys.lastStatus,
-    modules: dsp.modules,
+    modules: { ...dsp.modules, subsonic: isSubsonicOn(dsp) },
     masterBypass: app.masterBypass,
     eqMode: dsp.eqMode,
     eqBands: dsp.eqSplit ? [...dsp.bands, ...dsp.bandsR] : dsp.bands,

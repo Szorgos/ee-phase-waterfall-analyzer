@@ -407,6 +407,7 @@ public:
         tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
+        harmIn_.store(chain_.harmonicsInput(), std::memory_order_relaxed);
         latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
@@ -421,12 +422,15 @@ public:
         if (!transparent_.load(std::memory_order_relaxed) || latencySamples() > 0) chain_.requestFlush();
     }
     void setInputModified(bool modified) noexcept override { chain_.setInputModified(modified); }
+    void newTrack() noexcept override { chain_.newTrack(); }
 
     // ---- a motornak (bármely szálról)
     const SharedTapRing& tap() const { return *tap_; }
     uint32_t sampleRate() const { return rate_.load(); }
     double gainReductionDb() const { return gr_.load(); }
     double bassHarmonicsDb() const { return bass_.load(); }
+    HarmonicsLive harmonicsInput() const { return harmIn_.load(); }
+    CompressorLive compressorLive() const { return chain_.compressorLive(); }
     bool transparent() const { return transparent_.load(); }
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     uint64_t lastDataMs() const { return lastData_.load(); }
@@ -457,6 +461,7 @@ private:
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};
     std::atomic<float> gr_{0.0f}, bass_{-100.0f};
+    std::atomic<HarmonicsLive> harmIn_{HarmonicsLive{}};
     std::atomic<bool> transparent_{true};
     std::atomic<size_t> latency_{0};
     std::atomic<uint64_t> lastData_{0};
@@ -633,6 +638,24 @@ public:
         if (bridgeActive_) return player_.bassHarmonicsDb();
         if (pluginActive_ && mapping_.state()) return mapping_.state()->bassHarmonicsDb.load();
         return -100.0;
+    }
+
+    /** A Felharmonikusok végfok-modelljének élő értékei a szóló láncból; in = -1: nem fut. */
+    HarmonicsLive harmonicsInput() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (playerActive_) return playerOut_.dopActive() ? HarmonicsLive{} : player_.harmonicsInput();
+        if (bridgeActive_) return player_.harmonicsInput();
+        if (pluginActive_ && mapping_.state()) return mapping_.state()->harmonicsInput.load();
+        return {};
+    }
+
+    /** A Kompresszor élő értékei a szóló láncból; bands = 0: nem fut. */
+    CompressorLive compressorLive() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (playerActive_) return playerOut_.dopActive() ? CompressorLive{} : player_.compressorLive();
+        if (bridgeActive_) return player_.compressorLive();
+        if (pluginActive_ && mapping_.state()) return comp::load(mapping_.state()->compressorLive);
+        return {};
     }
 
     /** Új konvolver IR a GUI-ból: tárolás, mentés a pluginnak, és átadás a közös memórián. */
@@ -1025,6 +1048,8 @@ int main(int argc, char** argv) {
     cb.pullAudio = [&](float* lr, size_t maxFrames) { return sources.pull(lr, maxFrames); };
     cb.sampleRate = [&]() { return sources.sampleRate(); };
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
+    cb.harmonicsInput = [&]() { return sources.harmonicsInput(); };
+    cb.compressorLive = [&]() { return sources.compressorLive(); };
     cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
@@ -1092,6 +1117,8 @@ int main(int argc, char** argv) {
     // Kizárólagos módban (Hangkimenet, haladó) a lejátszó egyedül használja az eszközt: az APO kimarad, a lánc a motorban fut.
     player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
     player::FilePlayer filePlayer(std::move(playerOutOwned));
+    // A rendszer DSP-útján (Equalizer APO) szóló számokról a plugin nem tud: ott a Kompresszor magától áll át az új szintre
+    filePlayer.setTrackStartSink([](void* ctx) noexcept { static_cast<player::ExclusiveDsp*>(ctx)->newTrack(); }, &playerDsp);
     filePlayer.setInputModifiedSink(
         [](void* ctx, bool m) noexcept { static_cast<player::ExclusiveDsp*>(ctx)->setInputModified(m); },
         &playerDsp);

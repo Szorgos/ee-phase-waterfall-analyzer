@@ -1,4 +1,5 @@
 import { ArrowRight, Bluetooth, CheckCircle2, Cpu, Radio, Speaker } from "lucide-react";
+import { isSubsonicOn } from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -19,6 +20,8 @@ const DSP_MODULE_KEYS: readonly DspModuleId[] = [
   "crossfeed",
   "stereo",
   "bass",
+  "harmonics",
+  "compressor",
   "mono",
   "autogain",
   "limiter",
@@ -43,6 +46,7 @@ export function useSignalPath() {
   const masterBypass = useAppStore((s) => s.masterBypass);
 
   const modules = useDspStore((s) => s.modules);
+  const subsonicOn = useDspStore(isSubsonicOn);
   const activePreset = useDspStore((s) => s.presetsDoc.active);
   const currentSink = useDspStore((s) => s.currentSink);
   const outputSinks = useDspStore((s) => s.outputSinks);
@@ -55,7 +59,7 @@ export function useSignalPath() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const activeModules = DSP_MODULE_KEYS.filter((id) => modules[id]);
+  const activeCount = DSP_MODULE_KEYS.filter((id) => modules[id]).length + (subsonicOn ? 1 : 0);
   const path = lastStatus?.path;
   const dopInfo = path?.dop && typeof path.dop === "object" ? path.dop : null;
   const dopActive = path?.dop === true || Boolean(dopInfo?.active);
@@ -117,8 +121,8 @@ export function useSignalPath() {
     dspText = t("sig.bitperfect");
   } else if (masterBypass) {
     dspText = t("sig.dspOff");
-  } else if (activeModules.length > 0) {
-    dspText = t("sig.activeMods", { n: activeModules.length });
+  } else if (activeCount > 0) {
+    dspText = t("sig.activeMods", { n: activeCount });
   } else {
     dspText = t("sig.noActiveDsp");
   }
@@ -136,7 +140,7 @@ export function useSignalPath() {
   if (outRateStr) outTags.push(outRateStr);
   const outputText = streaming ? target.name || target.id : outTags.join(" · ");
 
-  return { t, badge, isBitperfect, volumeNote, isBtSink, streaming, masterBypass, activeModules, activePreset, sourceText, dspText, outputText };
+  return { t, badge, isBitperfect, volumeNote, isBtSink, streaming, masterBypass, activePreset, sourceText, dspText, outputText };
 }
 
 /**
