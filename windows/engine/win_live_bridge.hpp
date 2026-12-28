@@ -29,6 +29,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,6 +41,7 @@
 #include "live_upsample_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
+#include "pw_latency_policy.hpp"
 #include "upsample_engine.hpp"
 #include "wasapi_loopback.hpp"
 #include "win_cable_format.hpp"
@@ -417,6 +419,25 @@ public:
     bool isIdle() const { return idle_.load(std::memory_order_acquire); }
     /** A híd fut, és a kimenete kizárólagos (WASAPI exclusive vagy ASIO): a DSP-lánc ilyenkor a hídban fut. */
     bool dspInEngine() const { return active_.load(std::memory_order_acquire) && output_.exclusiveActive(); }
+    /**
+     * A rögzítés, a híd és a kimeneti puffer késése (ms), a lánc nélkül: ennyivel később szól a hang a kábelhez képest. nullopt: nem fut,
+     * csend miatt áll, vagy még nincs elég leolvasás. A motor főszála hívja, kb. 250 ms-onként (av_delay_export.hpp).
+     */
+    std::optional<double> sampleRouteDelayMs() {
+        const auto st = bridge_.status();
+        const uint64_t rates = (static_cast<uint64_t>(st.srcRate) << 32) | st.dstRate;
+        if (!isActive() || rates != delayRates_) {
+            delayAvg_.reset();
+            delayRates_ = rates;
+            bridgeMs_.store(0.0, std::memory_order_relaxed);
+        }
+        if (!isActive() || isIdle() || !st.prefilled) return std::nullopt;
+        delayAvg_.add(st.latencyMs, st.delayEpoch);
+        if (delayAvg_.ms() <= 0.0) return std::nullopt;
+        const double ms = delayAvg_.ms() + kCaptureMs;
+        bridgeMs_.store(ms, std::memory_order_relaxed);
+        return ms + output_.bufferDelayMs();
+    }
     uint32_t actualRate() const { return active_.load(std::memory_order_acquire) ? appliedDstRate_.load(std::memory_order_relaxed) : 0; }
 
     // ---- Túlterhelés-figyelő (1w): a közös híd és a híd kimenetének halmozott mérőszámai. Bármely szálról (a
@@ -486,6 +507,8 @@ public:
             src = lastSrcRate_;
             tgt = lastTargetRate_;
         }
+        // Az átlagos késés, amelyet a böngészőbővítmény is kap (sampleRouteDelayMs); amíg nincs elég leolvasás, a pillanatnyi
+        const double known = bridgeMs_.load(std::memory_order_relaxed), bridgeMs = !act ? 0.0 : known > 0.0 ? known : st.latencyMs + kCaptureMs;
         // Átengedés (a DAC nem tud többet, mint a kábel): a hang átalakítás nélkül, a DSP-láncon át megy a DAC-ra
         const char* conv = (act && st.srcRate != st.dstRate)
             ? audioopt::upsampleConverterCode(st.engineType)
@@ -509,7 +532,7 @@ public:
                       act ? st.srcRate : src,
                       act ? st.dstRate : tgt,
                       act ? output_.actualRate() : 0u,
-                      act ? st.latencyMs : 0.0,
+                      bridgeMs,
                       act ? st.driftPpm : 0.0,
                       static_cast<unsigned long long>(act ? st.underruns : 0),
                       audioopt::jsonStringBody(reason).c_str(),
@@ -517,10 +540,15 @@ public:
                       mode,
                       audioopt::jsonStringBody(capName).c_str(),
                       audioopt::jsonStringBody(outName).c_str());
-        return buf;
+        if (!act) return buf;
+        char out[48];
+        std::snprintf(out, sizeof(out), ",\"liveOutputMs\":%.1f", output_.bufferDelayMs());   // a kizárólagos kimenet puffere
+        return std::string(buf) + out;
     }
 
 private:
+    static constexpr double kCaptureMs = 10.0;   // a loopback 10 ms-os adagokban ad (test_bridge_delay.cpp méri)
+
     void setStatus(const std::string& reason, const std::string& capName, const std::string& outName,
                    uint32_t srcRate, uint32_t targetRate) {
         std::lock_guard<std::mutex> lk(statusMu_);
@@ -1177,6 +1205,9 @@ private:
     bool outputPaused_ = false;                  // a kimenet tényleg áll (csak pipeMu_ alatt)
     std::atomic<bool> active_{false};
     std::atomic<uint32_t> appliedDstRate_{0};
+    pw_latency::BridgeAverage delayAvg_;   // csak a sampleRouteDelayMs hívója
+    uint64_t delayRates_ = 0;
+    std::atomic<double> bridgeMs_{0.0};    // a legutóbbi átlagos késés az állapot-JSON-nak (0: még nincs)
 
     std::mutex pipeMu_;
     bool loopbackRunning_ = false;

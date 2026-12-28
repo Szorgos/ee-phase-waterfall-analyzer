@@ -244,6 +244,10 @@ private:
                 st->bassHarmonicsDb.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
                 st->harmonicsInput.store(chain_.harmonicsInput(), std::memory_order_relaxed);
                 comp::store(st->compressorLive, chain_.compressorLive());
+                st->chainDelayMs.store(bypass_.load(std::memory_order_relaxed)
+                                           ? 0.0f
+                                           : static_cast<float>(chain_.audibleDelayMs(static_cast<uint32_t>(n))),
+                                       std::memory_order_relaxed);
                 st->ownerTickMs.store(now, std::memory_order_release);
             }
         }

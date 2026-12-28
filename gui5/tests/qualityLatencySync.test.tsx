@@ -58,7 +58,7 @@ describe("SoundQualityCard és dspStore quality.live.ms szinkron", () => {
       useDspStore.getState().ingestServerMessage(initial);
       root.render(<SoundQualityCard />);
     });
-    expect(host.textContent).toContain("136 ms");
+    expect(host.textContent).toContain("≈ 140 ms");
 
     // A motor minden modul kikapcsolása után sync state-et küld 0 ms késéssel
     const syncOff: EngineStateMessage = {
@@ -71,7 +71,7 @@ describe("SoundQualityCard és dspStore quality.live.ms szinkron", () => {
       useDspStore.getState().ingestServerMessage(syncOff);
     });
     expect(useDspStore.getState().quality?.live.ms).toBe(0);
-    expect(host.textContent).toContain("0 ms");
-    expect(host.textContent).not.toContain("136 ms");
+    expect(host.textContent).toContain("≈ 0 ms");
+    expect(host.textContent).not.toContain("140 ms");
   });
 });

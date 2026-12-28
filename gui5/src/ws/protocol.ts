@@ -442,6 +442,8 @@ export interface EngineStatusMessage {
   loadAdvisor?: LoadAdvisorState;
   upsample?: UpsampleStatus;
   liveUpsample?: LiveUpsampleState;
+  /** A kimenet puffere az élő úton (ms); Linuxon a rendszer által jelzett kimeneti késés. Hiányzik: a motor nem ismeri. */
+  liveOutputMs?: number;
   preload?: PreloadStatus;
   quiet?: QuietStatus;
   [key: string]: unknown;

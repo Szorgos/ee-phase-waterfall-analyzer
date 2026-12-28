@@ -147,12 +147,36 @@ describe("#14: élő korlát – kijelzés és választó a motor állapotából
     expect(q("sound-quality-video-warn")).toBeNull();
   });
 
+  it("Élő út: a kártyán a teljes késés áll, a Részletek ablakban a részei és az, ami nincs benne", () => {
+    const text = (id: string) => q(id)?.textContent ?? null;
+    const QUALITY = { ...LINUX_AUTO, live: { ...LINUX_AUTO.live, ms: 270.2 } };
+    // Windows, „Minden hang” be (a tulajdonos esete, 2026-12-28): lánc + híd + kizárólagos kimenet
+    useSystemStore.setState({ lastStatus: { platform: "windows", path: { mixer: true }, liveUpsample: { active: true, latencyMs: 738.9 }, liveOutputMs: 20 } as never });
+    ingest(QUALITY);
+    renderDialog();
+    expect(text("sound-quality-card")).toContain("Élő út: ≈ 1030 ms");
+    expect(text("sound-quality-live-ms")).toBe("≈ 1030 ms");
+    expect(text("sound-quality-live-modules")).toBe("Modulok≈ 270 ms");
+    expect(text("sound-quality-live-bridge")).toBe("Minden hang≈ 740 ms");
+    expect(text("sound-quality-live-output")).toBe("Kimenet puffere≈ 20 ms");
+    expect(text("sound-quality-live-missing")).toBe("Nincs benne a hangkártya és a Windows saját késése.");
+    // „Minden hang” ki: az Equalizer APO útján a kimenet nem ismert, ezért nincs sora
+    act(() => useSystemStore.setState({ lastStatus: { platform: "windows", path: { mixer: true }, liveUpsample: { active: false, latencyMs: 0 } } as never }));
+    expect(text("sound-quality-live-ms")).toBe("≈ 270 ms");
+    expect(q("sound-quality-live-bridge")).toBeNull();
+    expect(q("sound-quality-live-output")).toBeNull();
+    // Linux: a híd és a rendszer által jelzett kimeneti késés is beleszámít
+    act(() => useSystemStore.setState({ lastStatus: { platform: "linux", liveUpsample: { active: true, latencyMs: 105 }, liveOutputMs: 180.4 } as never }));
+    expect(text("sound-quality-live-ms")).toBe("≈ 560 ms");
+    expect(text("sound-quality-live-missing")).toContain("ha a meghajtója nem jelzi");
+  });
+
   it("Windows, böngésző szól: a kártya kimondja az okot és a teljes késést; a böngésző átírható zenére és vissza", () => {
     useSystemStore.setState({ lastStatus: { platform: "windows", liveUpsample: { active: true, latencyMs: 90 } } as never });
     ingest(WIN_BROWSER);
     renderDialog();
     expect(q("sound-quality-cap-badge")?.textContent).toContain("Böngésző szól: rövid késés");
-    expect(q("sound-quality-live-ms")?.textContent).toBe("98 ms");
+    expect(q("sound-quality-live-ms")?.textContent).toBe("≈ 98 ms");
     expect(q("sound-quality-card")?.textContent).toContain("98 ms");
     expect(q("sound-quality-live-cap-state")?.textContent).toBe("Most korlátoz (30 ms) – böngésző szól");
     expect(q("sound-quality-video-warn")?.textContent).toContain("Böngészőnél és videólejátszónál");

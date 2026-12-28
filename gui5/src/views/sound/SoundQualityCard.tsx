@@ -67,11 +67,34 @@ export function browserCapPlatform(status: Pick<EngineStatusMessage, "platform">
   return status?.platform === "windows" || status?.platform === "macos";
 }
 
-/** Az élő út késése: a lánc becsült késése; Windowson és macOS-en a futó rendszerhang-híd mért késésével együtt. */
-export function livePathMs(q: QualityState, status: Pick<EngineStatusMessage, "platform" | "liveUpsample"> | null | undefined): number {
+type LiveDelayStatus = Pick<EngineStatusMessage, "liveUpsample" | "liveOutputMs"> | null | undefined;
+
+/** Az élő út késésének részei (ms). `null`: ez a rész nem fut, vagy a motor nem ismeri. */
+export interface LivePathParts {
+  /** a DSP-lánc moduljai */
+  modules: number;
+  /** a „Minden hang”: rögzítés, pufferek és felmintavételezés; a motor átlagolja */
+  bridge: number | null;
+  /** a kimenet puffere, Linuxon a rendszer által jelzett teljes kimeneti késés */
+  output: number | null;
+}
+
+export function livePathParts(q: QualityState, status: LiveDelayStatus): LivePathParts {
   const lu = status?.liveUpsample;
-  const bridge = browserCapPlatform(status) && lu?.active ? (lu.latencyMs ?? 0) : 0;
-  return q.live.ms + bridge;
+  const known = (v: number | undefined): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const bridge = lu?.active ? known(lu.latencyMs) : null;
+  return { modules: q.live.ms, bridge: bridge === 0 ? null : bridge, output: known(status?.liveOutputMs) };
+}
+
+/** Mennyivel később szól meg egy másik program hangja: a részek összege, amennyit a motor ismer. */
+export function livePathMs(q: QualityState, status: LiveDelayStatus): number {
+  const p = livePathParts(q, status);
+  return p.modules + (p.bridge ?? 0) + (p.output ?? 0);
+}
+
+/** Késés kiírva, a valódi pontossága szerint: 100 ms fölött tízesre kerekítve. */
+export function aboutMs(ms: number): string {
+  return `≈ ${ms >= 100 ? 10 * Math.round(ms / 10) : Math.round(ms)} ms`;
 }
 
 /**
@@ -84,7 +107,6 @@ export function SoundQualityCard() {
   const quality = useDspStore((s) => s.quality);
   const openModal = useSystemStore((s) => s.openModal);
   const lastStatus = useSystemStore((s) => s.lastStatus);
-  const isMixer = lastStatus?.path?.mixer === true;
   const la = lastStatus?.loadAdvisor;
   const tierApplied = isLoadAdvisorV2(la)
     ? la?.applied?.find((step) => step.id === "tier")
@@ -94,7 +116,7 @@ export function SoundQualityCard() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const msText = isMixer ? t("sq.msMixer") : `${Math.round(livePathMs(quality, lastStatus))} ms`;
+  const msText = aboutMs(livePathMs(quality, lastStatus));
   const reliefTo = tierApplied?.to ? tierNameLabel(tierApplied.to, t) : "";
   const reliefFrom = tierApplied?.from ? tierNameLabel(tierApplied.from, t) : "";
 

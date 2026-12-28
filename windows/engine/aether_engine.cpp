@@ -54,6 +54,7 @@
 #include "aether_chain.hpp"
 #include "shared_state.hpp"
 #include "aq_i18n.hpp"
+#include "av_delay_export.hpp"
 #include "../common/win_shared.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "../common/plugin_reboot.hpp"
@@ -340,6 +341,8 @@ public:
 
     void setParams(const ParamData& p) { params_.write(p); }
     void submitIr(IrData ir) { chain_.submitIr(std::move(ir)); }
+    /** A betöltött impulzusválasz saját késése (ms); a pluginé ugyanez, mert ugyanazt a szűrőt kapja. */
+    double irDelayMs(const ParamData& d) const { return 1000.0 * chain_.irDelaySeconds(d); }
     /** Élő korlát: csak amíg a rendszerhang-híd hangja megy a láncon; a lejátszó a teljes beállítással szól. */
     void setLiveCap(bool on) { chain_.setLiveCap(on); }
     /** A felhasználó választása: a DAC hardveres hangereje (true) vagy a digitális (false). A következő számtól hat. */
@@ -413,11 +416,14 @@ public:
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
         harmIn_.store(chain_.harmonicsInput(), std::memory_order_relaxed);
         latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
+        delayMs_.store(static_cast<float>(chain_.audibleDelayMs(static_cast<uint32_t>(n))), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
     }
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+    /** Mennyivel később szól a jel a láncon át (ms; av_delay_export.hpp). */
+    double audibleDelayMs() const { return delayMs_.load(std::memory_order_relaxed); }
     /**
      * Tekerés, szünet, kézi számváltás: a lánc a következő blokk előtt üres. Csak ha a lánc módosítja a jelet (vagy a
      * kikapcsolása még folyik, és késleltet): az ürítés 5 ms-os felúsztatást indít, a bitpontos út pedig érintetlen marad.
@@ -471,6 +477,7 @@ private:
     std::atomic<HarmonicsLive> harmIn_{HarmonicsLive{}};
     std::atomic<bool> transparent_{true};
     std::atomic<size_t> latency_{0};
+    std::atomic<float> delayMs_{0.0f};
     std::atomic<uint64_t> lastData_{0};
     std::atomic<float> level_{1.0f};
     std::atomic<bool> muted_{false};
@@ -697,6 +704,12 @@ public:
         if (bridgeActive_) return player_.compressorLive();
         if (pluginActive_ && mapping_.state()) return comp::load(mapping_.state()->compressorLive);
         return {};
+    }
+
+    /** A programok hangját feldolgozó plugin láncának késése (ms); 0, ha a mostani eszközön nem az dolgozik. */
+    double pluginDelayMs() {
+        std::lock_guard<std::mutex> lk(mutex_);
+        return pluginActive_ && !bridgeActive_ && mapping_.state() ? mapping_.state()->chainDelayMs.load() : 0.0;
     }
 
     /** Új konvolver IR a GUI-ból: tárolás, mentés a pluginnak, és átadás a közös memórián. */
@@ -1117,6 +1130,7 @@ int main(int argc, char** argv) {
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
     cb.harmonicsInput = [&]() { return sources.harmonicsInput(); };
     cb.compressorLive = [&]() { return sources.compressorLive(); };
+    cb.irDelayMs = [&](const ParamData& d) { return playerDsp.irDelayMs(d); };
     cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
@@ -2055,6 +2069,21 @@ int main(int argc, char** argv) {
         }
     };
 
+    // A böngészőbővítménynek: mennyivel később szól a programok hangja (av_delay_export.hpp). „Minden hang” módban a híd,
+    // a motor lánca és a kizárólagos kimenet puffere, egyébként a plugin lánca.
+    avdelay::Publisher avDelay([](const std::string& s) { return writeFileAtomic(userFilePath(L"av-delay.txt", true), s); });
+    avDelay.reset();
+    auto publishAvDelay = [&] {
+        std::optional<int> ms;
+        if (winLiveBridge.dspInEngine()) {
+            if (const auto route = winLiveBridge.sampleRouteDelayMs())
+                ms = avdelay::totalMs({ playerDsp.audibleDelayMs(), *route, 0.0 });
+        } else {
+            ms = avdelay::totalMs({ sources.pluginDelayMs(), 0.0, 0.0 });
+        }
+        avDelay.update(ms, std::chrono::steady_clock::now());
+    };
+
     // Beépített hibajelentés: őrszál, állapotfájl (%LOCALAPPDATA%\Aqulify\diag), az előző futás rendellenes végének
     // helyi jelentése. Küldés nincs (3. szakasz).
     {
@@ -2151,6 +2180,7 @@ int main(int argc, char** argv) {
     };
     tcb.onTimer = [&] {
         saveIfDue(false);
+        publishAvDelay();
         healthTick();
         rebootNotice.tick([] {
             win::TrayApp* t = s_tray.load();
@@ -2177,6 +2207,7 @@ int main(int argc, char** argv) {
     tcb.onEndSession = [&] {
         std::cout << "[Info] Munkamenet vége (WM_ENDSESSION), leállítás...\n";
         health.markClean();
+        avDelay.reset();
         saveIfDue(true);
         paramGate.updateAndEndMeasure([&](ParamData& user) { user = transparentParams(); dirty = false; });   // futó mérésnél is
         win::saveParamFile(current);
@@ -2227,6 +2258,7 @@ int main(int argc, char** argv) {
     saveIfDue(true);
     paramGate.updateAndEndMeasure([&](ParamData& user) { user = transparentParams(); dirty = false; });
     if (!win::saveParamFile(current)) std::cout << "[Beállítások] Figyelem: a params.bin nem állítható alapra.\n";
+    avDelay.reset();
     reportService.stop(); // nem vár hálózati időkorlátra
     health.stopClean();   // a „rendben leállt” jel: a következő indítás nem készít rendellenes-vég jelentést
     if (single) { ReleaseMutex(single); CloseHandle(single); }
