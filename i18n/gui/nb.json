@@ -4474,5 +4474,13 @@
   "why.busy": "Den forrige handlingen pågår fortsatt",
   "why.nameEmpty": "Skriv først inn et navn",
   "why.nameSame": "Dette er allerede det nåværende navnet",
-  "why.compare": "Velg først minst én profil å sammenligne med"
+  "why.compare": "Velg først minst én profil å sammenligne med",
+  "why.noMedia": "Ingen musikk er lastet inn. Velg noe i biblioteket.",
+  "why.noPrev": "Denne kilden har ikke noe forrige spor",
+  "why.noNext": "Denne kilden har ikke noe neste spor",
+  "why.lastTrack": "Dette er det siste sporet i køen",
+  "why.noPlayCtl": "Denne kilden kan ikke startes eller stoppes herfra",
+  "why.sgram": "Det finnes ikke noe bilde å fryse ennå. Start litt musikk.",
+  "why.target": "Velg først en målkurve fra listen ved siden av",
+  "why.listEmpty": "Denne listen er fortsatt tom"
 }

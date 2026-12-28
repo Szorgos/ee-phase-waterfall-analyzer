@@ -329,7 +329,8 @@ export function InspektorShell({
           tag === "input" ||
           tag === "textarea" ||
           tag === "select" ||
-          tag === "button" ||
+          // A nem nyomható gomb (ReasonButton) fókuszban sem veszi el a szóközt: a Következő a sor végén ilyenné válik
+          (tag === "button" && target?.getAttribute("aria-disabled") !== "true") ||
           tag === "a" ||
           Boolean(target?.isContentEditable) ||
           target?.getAttribute("role") === "slider" ||

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { formatDuration } from "@/components/PlayerBar";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -113,18 +114,16 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           </button>
         </div>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
-          disabled={offline || queueItems.length === 0}
-          aria-disabled={offline || queueItems.length === 0 || undefined}
+          reason={offline ? t("mcal.err.not_sent") : queueItems.length === 0 ? t("why.queueClear") : null}
           onClick={() => setConfirmClearOpen(true)}
           title={t("lib.clear")}
           data-testid="btn-queue-clear"
         >
           <Trash2 size={12} aria-hidden="true" />
           <span>{t("lib.clear")}</span>
-        </button>
+        </ReasonButton>
       </div>
 
       {/* Lejátszási lista-pillék (F-049) */}

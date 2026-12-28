@@ -4476,5 +4476,13 @@
   "why.busy": "The previous operation is still running",
   "why.nameEmpty": "Enter a name first",
   "why.nameSame": "This is already the current name",
-  "why.compare": "Choose at least one profile to compare first"
+  "why.compare": "Choose at least one profile to compare first",
+  "why.noMedia": "No music is loaded. Choose some in the Library.",
+  "why.noPrev": "This source has no previous track",
+  "why.noNext": "This source has no next track",
+  "why.lastTrack": "This is the last track in the queue",
+  "why.noPlayCtl": "This source cannot be started or stopped from here",
+  "why.sgram": "There is no picture to freeze yet. Start some music.",
+  "why.target": "Choose a target curve from the list next to it first",
+  "why.listEmpty": "This list is still empty"
 }

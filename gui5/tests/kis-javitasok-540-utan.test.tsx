@@ -177,7 +177,7 @@ describe("A7: a Convolver nézete", () => {
     const x0 = viewOf("x");
     const y0 = viewOf("y");
     expect(x0).toEqual([20, 20000]);
-    expect((q("btn-conv-fit") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-conv-fit")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("btn-conv-fit")!.textContent).toBe("Igazítás");
 
     click(q("btn-conv-zoom-in"));

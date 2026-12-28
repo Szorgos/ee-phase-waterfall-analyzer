@@ -3,6 +3,7 @@ import { ZoomIn, ZoomOut } from "lucide-react";
 import { useChartPrefs } from "@/components/chart/chartPrefs";
 import { ChartRangeButton } from "@/components/chart/ChartRangeButton";
 import { CONV_CHART_ID, convZoom } from "@/dsp/convolverView";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -79,17 +80,16 @@ export function ConvolverStage() {
               >
                 <ZoomIn size={13} aria-hidden="true" />
               </button>
-              <button
-                type="button"
+              <ReasonButton
                 className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-fit-btn"
                 onClick={() => setZoom(CONV_CHART_ID, null)}
-                disabled={!stage.view.zoomed}
+                reason={stage.view.zoomed ? null : t("why.range")}
                 data-attn={stage.outOfView ? "true" : undefined}
                 title={t(stage.outOfView ? "zoom.fitAttnTitle" : "cv.stage.fitTitle")}
                 data-testid="btn-conv-fit"
               >
                 {t("cv.stage.fit")}
-              </button>
+              </ReasonButton>
               <ChartRangeButton
                 chartId={CONV_CHART_ID}
                 axes={stage.axes}

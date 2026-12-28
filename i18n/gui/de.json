@@ -4474,5 +4474,13 @@
   "why.busy": "Der vorherige Vorgang läuft noch",
   "why.nameEmpty": "Zuerst einen Namen eingeben",
   "why.nameSame": "Das ist bereits der aktuelle Name",
-  "why.compare": "Zuerst mindestens ein Profil zum Vergleichen auswählen"
+  "why.compare": "Zuerst mindestens ein Profil zum Vergleichen auswählen",
+  "why.noMedia": "Keine Musik geladen. Wähle etwas in der Bibliothek aus.",
+  "why.noPrev": "Diese Quelle hat keinen vorherigen Titel",
+  "why.noNext": "Diese Quelle hat keinen nächsten Titel",
+  "why.lastTrack": "Das ist der letzte Titel der Warteschlange",
+  "why.noPlayCtl": "Diese Quelle kann von hier aus nicht gestartet oder angehalten werden",
+  "why.sgram": "Es gibt noch kein Bild zum Einfrieren. Starte Musik.",
+  "why.target": "Zuerst eine Zielkurve aus der Liste daneben auswählen",
+  "why.listEmpty": "Diese Liste ist noch leer"
 }

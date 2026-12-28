@@ -4474,5 +4474,13 @@
   "why.busy": "Operațiunea anterioară este încă în curs",
   "why.nameEmpty": "Introdu mai întâi un nume",
   "why.nameSame": "Acesta este deja numele actual",
-  "why.compare": "Alege mai întâi cel puțin un profil pentru comparare"
+  "why.compare": "Alege mai întâi cel puțin un profil pentru comparare",
+  "why.noMedia": "Nu este încărcată nicio melodie. Alege una din bibliotecă.",
+  "why.noPrev": "Această sursă nu are o piesă anterioară",
+  "why.noNext": "Această sursă nu are o piesă următoare",
+  "why.lastTrack": "Aceasta este ultima piesă din coadă",
+  "why.noPlayCtl": "Această sursă nu poate fi pornită sau oprită de aici",
+  "why.sgram": "Încă nu există o imagine de înghețat. Pornește muzică.",
+  "why.target": "Alege mai întâi o curbă țintă din lista alăturată",
+  "why.listEmpty": "Această listă este încă goală"
 }

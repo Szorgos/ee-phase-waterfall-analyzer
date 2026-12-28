@@ -4474,5 +4474,13 @@
   "why.busy": "Den föregående åtgärden pågår fortfarande",
   "why.nameEmpty": "Ange först ett namn",
   "why.nameSame": "Det här är redan det nuvarande namnet",
-  "why.compare": "Välj först minst en profil att jämföra med"
+  "why.compare": "Välj först minst en profil att jämföra med",
+  "why.noMedia": "Ingen musik är inläst. Välj något i biblioteket.",
+  "why.noPrev": "Den här källan har inget föregående spår",
+  "why.noNext": "Den här källan har inget nästa spår",
+  "why.lastTrack": "Det här är det sista spåret i kön",
+  "why.noPlayCtl": "Den här källan kan inte startas eller stoppas härifrån",
+  "why.sgram": "Det finns ingen bild att frysa ännu. Starta musik.",
+  "why.target": "Välj först en målkurva i listan bredvid",
+  "why.listEmpty": "Den här listan är fortfarande tom"
 }

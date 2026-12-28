@@ -4474,5 +4474,13 @@
   "why.busy": "Önceki işlem hâlâ sürüyor",
   "why.nameEmpty": "Önce bir ad girin",
   "why.nameSame": "Bu zaten şu anki ad",
-  "why.compare": "Önce karşılaştırmak için en az bir profil seçin"
+  "why.compare": "Önce karşılaştırmak için en az bir profil seçin",
+  "why.noMedia": "Yüklü müzik yok. Kitaplıktan bir şey seçin.",
+  "why.noPrev": "Bu kaynağın önceki parçası yok",
+  "why.noNext": "Bu kaynağın sonraki parçası yok",
+  "why.lastTrack": "Bu, sıradaki son parça",
+  "why.noPlayCtl": "Bu kaynak buradan başlatılamaz veya durdurulamaz",
+  "why.sgram": "Henüz dondurulacak bir görüntü yok. Müzik başlatın.",
+  "why.target": "Önce yanındaki listeden bir hedef eğri seçin",
+  "why.listEmpty": "Bu liste henüz boş"
 }

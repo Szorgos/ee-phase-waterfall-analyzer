@@ -313,7 +313,7 @@ describe("A nézet", () => {
 
   it("megállítva a kép áll, nem kér adatot; folytatáskor újra kéri", () => {
     show(<SpectrogramStage />);
-    expect(q<HTMLButtonElement>("btn-sgram-freeze")!.disabled).toBe(true);
+    expect(q("btn-sgram-freeze")!.getAttribute("aria-disabled")).toBe("true");
     play(1000);
     expect(q("sgram-empty")).toBeNull();
     click("btn-sgram-freeze");

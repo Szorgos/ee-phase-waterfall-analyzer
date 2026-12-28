@@ -82,6 +82,27 @@ const button = (text: string) => [...document.querySelectorAll("button")].filter
 const item = (id: string) => (id === "rename" ? button(hu("preset.rename")) : id === "delete" ? button(hu("preset.delete")) : q(id));
 const css = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
 
+/** A Hangzás nézet a valódi keretben; a szóköz kezelője figyelt. */
+const space = vi.fn();
+function Frame() {
+  return (
+    <InspektorShell
+      navItems={[]}
+      activeView={useAppStore((s) => s.activeView)}
+      onSelectView={() => {}}
+      slots={buildSoundViewSlots()}
+      playerBar={<PlayerBar />}
+      inspectorOpen={useAppStore((s) => s.inspectorOpen)}
+      onToggleInspector={() => {}}
+      onCloseInspector={() => {}}
+      onSpacePlayPause={space}
+      inspectorToggleLabel="Inspektor"
+      mainNavAriaLabel="Fő navigáció"
+      closeLabel="Bezárás"
+    />
+  );
+}
+
 beforeAll(() => loadI18nAndRo());
 
 beforeEach(() => {
@@ -270,6 +291,77 @@ describe("3. a letiltott gomb megmondja az okát", () => {
     blocked(q("btn-room-prev"), "Mérés közben nem lehet lépést váltani");
   });
 
+  it("lejátszósáv: Előző, Lejátszás, Következő, Leállítás a saját okával; a szóköz a régi módon működik", async () => {
+    const media = (patch: object, can: object = {}) => {
+      const m = { ...PLAYER.media, app: "Aqulify", available: true, title: "Dal", ...patch };
+      act(() => usePlayerStore.setState({ media: { ...m, can: { ...PLAYER.media.can, play: true, pause: true, next: true, previous: true, seek: true, ...can } } as never }));
+    };
+    // Az EQ-fejléc csukott menüi is ablaknak számítanak a szóköz kezelőjénél, ezért másik modul színpada áll itt
+    act(() => useDspStore.setState({ selectedModule: "crossfeed" }));
+    const all = ["prev", "play", "next", "stop"].map((x) => `player-${x}`);
+    await show(<Frame />);
+    for (const id of all) {
+      blocked(q(id), "Nincs betöltött zene. Válassz egyet a Zenetárban.");
+      expect(q(id)!.getAttribute("aria-label")!.length).toBeGreaterThan(3);
+    }
+    expect(q("player-play")!.className).toBe("aq-btn aq-btn-primary aq-player-play");
+    // Üres lejátszónál a Lejátszás a sort folytatja, ha van benne szám
+    act(() => usePlayerStore.setState({ queueCount: 3, queueIndex: 1 }));
+    free(q("player-play"));
+    blocked(q("player-next"), "Nincs betöltött zene. Válassz egyet a Zenetárban.");
+    media({});
+    for (const id of all) free(q(id));
+    // A sor végén; más forrásnál a forrás a határ
+    act(() => usePlayerStore.setState({ queueIndex: 2 }));
+    media({}, { next: false });
+    blocked(q("player-next"), "Ez a sor utolsó száma");
+    media({ app: "Más lejátszó" }, { next: false, previous: false, play: false, pause: false });
+    blocked(q("player-next"), "Ennél a forrásnál nincs következő szám");
+    blocked(q("player-prev"), "Ennél a forrásnál nincs előző szám");
+    blocked(q("player-play"), "Ezt a forrást innen nem lehet elindítani vagy megállítani");
+    act(() => useAppStore.setState({ connectionPhase: "disconnected" }));
+    for (const id of all) blocked(q(id), "Nincs kapcsolat a motorral.");
+
+    // Szóköz: a letiltott gombon állva is a lejátszást kapcsolja; az élő gombé marad a gomb
+    act(() => useAppStore.setState({ connectionPhase: "connected" }));
+    media({}, { next: false });
+    space.mockClear();
+    const press = async (el: HTMLElement) => {
+      act(() => el.focus());
+      await act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true })));
+    };
+    blocked(q("player-next"), "Ez a sor utolsó száma");
+    await press(q("player-next")!);
+    expect(space).toHaveBeenCalledTimes(1);
+    await press(q("player-play")!);
+    expect(space).toHaveBeenCalledTimes(1);
+  });
+
+  it("teljes képernyő: ugyanaz a három ok", async () => {
+    const { StageFullscreen } = await import("@/views/sound/StageFullscreen");
+    await show(<StageFullscreen dialogLabel="x" dialogTestId="fs" barTestIdPrefix="fs" t={hu} onClose={() => {}}>{null}</StageFullscreen>);
+    for (const id of ["fs-prev", "fs-play", "fs-next"]) blocked(q(id), "Nincs betöltött zene. Válassz egyet a Zenetárban.");
+    expect(css("src/styles/analog.css")).toMatch(/\.aq-analog-fs-playbtn:is\(:disabled, \[aria-disabled="true"\]\)/);
+  });
+
+  it("„Cél:” kapcsoló, a sor Ürítése, a Spektrogram és a Convolver-grafikon gombja", async () => {
+    const { useTargetOverlayStore } = await import("@/store/targetOverlayStore");
+    const { CurveSwitches } = await import("@/views/sound/CurveSwitches");
+    const { QueuePanel } = await import("@/components/QueuePanel");
+    const slots = useTargetOverlayStore.getState().slots;
+    act(() => useTargetOverlayStore.setState({ slots: [null, null, null] }));
+    await show(<><CurveSwitches /><QueuePanel /></>);
+    blocked(q("switch-curve-target"), "Előbb válassz célgörbét a mellette lévő listából");
+    act(() => useTargetOverlayStore.setState({ slots: ["builtin:room_flat", null, null] as never }));
+    free(q("switch-curve-target"));
+    act(() => useTargetOverlayStore.setState({ slots }));
+    blocked(q("btn-queue-clear"), "A sor már üres");
+    act(() => usePlayerStore.setState({ queueItems: [{ id: 1, title: "Dal" }] as never, queueCount: 1 }));
+    free(q("btn-queue-clear"));
+    act(() => useAppStore.setState({ connectionPhase: "disconnected" }));
+    blocked(q("btn-queue-clear"), "Nincs kapcsolat a motorral.");
+  });
+
   it("a letiltott küldőgomb az űrlapot sem küldi el, és ugyanúgy néz ki, mint a többi letiltott gomb", () => {
     const app = css("src/styles/app.css");
     expect(app).toMatch(/\.aq-btn:is\(:disabled, \[aria-disabled="true"\]\) \{\s*opacity: 0\.48;\s*cursor: not-allowed;/);
@@ -289,23 +381,6 @@ describe("4. Keverés", () => {
 });
 
 describe("5. Ugrás a DSP-lánchoz", () => {
-  function Frame() {
-    return (
-      <InspektorShell
-        navItems={[]}
-        activeView={useAppStore((s) => s.activeView)}
-        onSelectView={() => {}}
-        slots={buildSoundViewSlots()}
-        playerBar={<PlayerBar />}
-        inspectorOpen={useAppStore((s) => s.inspectorOpen)}
-        onToggleInspector={() => {}}
-        onCloseInspector={() => {}}
-        inspectorToggleLabel="Inspektor"
-        mainNavAriaLabel="Fő navigáció"
-        closeLabel="Bezárás"
-      />
-    );
-  }
   const jump = async () => {
     await click(q("btn-skip-to-chain"));
     await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
@@ -550,6 +625,9 @@ describe("7. a dupla kattintás máshol sem hagy nyomot", () => {
     expect(sent.filter((m) => m.type === "set_module_limiter").map((m) => m.val)).toEqual([1, 0]);
     const last = sent.filter((m) => m.type === "set_eq").at(-1)!;
     expect([last.preamp, last.bands![0]!.gain]).toEqual([0, 0]);
+    // Egy késve érkező motorállapot (a védelem bekapcsolásának visszhangja) sem kapcsolja vissza a Limitert
+    act(() => st().ingestServerMessage({ type: "state", reason: "sync", modules: { limiter: 1 } } as never));
+    expect(st().modules.limiter).toBe(false);
   });
 
   it("a kézi preamp és a kézzel bekapcsolt Limiter marad", async () => {
@@ -626,7 +704,8 @@ describe("7. a dupla kattintás máshol sem hagy nyomot", () => {
     expect(after.slopes).toEqual(before.slopes);
     expect(after.openings![0]).toEqual({ ...before.openings![0], height: 2.6 });
     act(() => useRoomShapeStore.setState(room, true));
-  });
+    // A nézet a szoba görbéit is számolja (magában kb. 4 s): terhelt gépen az alap 5 s-os határ kevés
+  }, 30_000);
 });
 
 describe("8. a törlés távolabb", () => {

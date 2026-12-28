@@ -4474,5 +4474,13 @@
   "why.busy": "Den forrige handling er stadig i gang",
   "why.nameEmpty": "Indtast først et navn",
   "why.nameSame": "Dette er allerede det nuværende navn",
-  "why.compare": "Vælg først mindst én profil at sammenligne med"
+  "why.compare": "Vælg først mindst én profil at sammenligne med",
+  "why.noMedia": "Ingen musik er indlæst. Vælg noget i biblioteket.",
+  "why.noPrev": "Denne kilde har intet forrige nummer",
+  "why.noNext": "Denne kilde har intet næste nummer",
+  "why.lastTrack": "Dette er det sidste nummer i køen",
+  "why.noPlayCtl": "Denne kilde kan ikke startes eller stoppes herfra",
+  "why.sgram": "Der er endnu intet billede at fryse. Start noget musik.",
+  "why.target": "Vælg først en målkurve på listen ved siden af",
+  "why.listEmpty": "Denne liste er stadig tom"
 }

@@ -2,6 +2,8 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 import { createPortal } from "react-dom";
 import { Disc3, Minimize2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { formatDuration, VOLUME_WHEEL_STEP_PCT } from "@/components/PlayerBar";
+import { ReasonButton } from "@/components/ReasonButton";
+import { playerReasons } from "@/utils/playerReasons";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
@@ -206,8 +208,7 @@ export function StageFullscreen({
   const canTogglePlay =
     hasMedia &&
     (isExternal ? media.can.play || media.can.pause : media.playing ? media.can.pause : media.can.play);
-  const canPrev = hasMedia && media.can.previous;
-  const canNext = hasMedia && media.can.next;
+  const why = playerReasons(t, { connected, media, queueIndex, queueCount });
   const canSeek = hasMedia && !media.live && media.can.seek && media.duration > 0;
   const showResume = connected && !hasMedia && queueCount > 0;
 
@@ -233,7 +234,9 @@ export function StageFullscreen({
         return;
       }
       if (e.key === " " || e.code === "Space") {
-        const tag = (e.target as HTMLElement | null)?.tagName;
+        const el = e.target as HTMLElement | null;
+        // A nem nyomható gomb (ReasonButton) nem veszi el a szóközt
+        const tag = el?.getAttribute?.("aria-disabled") === "true" ? "" : el?.tagName;
         if (tag !== "BUTTON" && tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") {
           e.preventDefault();
           handlePlayToggle();
@@ -380,41 +383,38 @@ export function StageFullscreen({
         </div>
 
         <div className="aq-analog-fs-transport">
-          <button
-            type="button"
+          <ReasonButton
             className="aq-analog-fs-iconbtn"
-            disabled={!canPrev}
+            reason={why.prev}
             onClick={() => mediaAction("previous")}
             aria-label={t("np.prev")}
             title={t("np.prev")}
             data-testid={`${barTestIdPrefix}-prev`}
           >
             <SkipBack size={16} aria-hidden="true" />
-          </button>
+          </ReasonButton>
 
-          <button
-            type="button"
+          <ReasonButton
             className="aq-analog-fs-playbtn"
-            disabled={!canTogglePlay && !showResume}
+            reason={why.play}
             onClick={handlePlayToggle}
             aria-label={media.playing ? t("np.pause") : t("np.play")}
             title={media.playing ? t("np.pause") : t("np.play")}
             data-testid={`${barTestIdPrefix}-play`}
           >
             {media.playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
-          </button>
+          </ReasonButton>
 
-          <button
-            type="button"
+          <ReasonButton
             className="aq-analog-fs-iconbtn"
-            disabled={!canNext}
+            reason={why.next}
             onClick={() => mediaAction("next")}
             aria-label={t("np.next")}
             title={t("np.next")}
             data-testid={`${barTestIdPrefix}-next`}
           >
             <SkipForward size={16} aria-hidden="true" />
-          </button>
+          </ReasonButton>
         </div>
 
         {!media.live && (

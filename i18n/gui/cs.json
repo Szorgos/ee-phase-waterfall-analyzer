@@ -4474,5 +4474,13 @@
   "why.busy": "Předchozí operace ještě probíhá",
   "why.nameEmpty": "Nejprve zadejte název",
   "why.nameSame": "Toto už je současný název",
-  "why.compare": "Nejprve vyberte alespoň jeden profil k porovnání"
+  "why.compare": "Nejprve vyberte alespoň jeden profil k porovnání",
+  "why.noMedia": "Není načtena žádná hudba. Vyberte něco v hudební knihovně.",
+  "why.noPrev": "Tento zdroj nemá předchozí skladbu",
+  "why.noNext": "Tento zdroj nemá následující skladbu",
+  "why.lastTrack": "Toto je poslední skladba ve frontě",
+  "why.noPlayCtl": "Tento zdroj odtud nelze spustit ani zastavit",
+  "why.sgram": "Zatím není obraz, který by šlo zastavit. Spusťte hudbu.",
+  "why.target": "Nejprve vyberte cílovou křivku ze seznamu vedle",
+  "why.listEmpty": "Tento seznam je zatím prázdný"
 }

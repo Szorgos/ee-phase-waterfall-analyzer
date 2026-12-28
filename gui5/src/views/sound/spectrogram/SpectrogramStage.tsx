@@ -13,6 +13,7 @@ import {
   sgPos,
   sgRowAt,
 } from "@/dsp/liveSpectrogram";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { heatColors } from "@/theme/heatRamp";
@@ -278,16 +279,15 @@ export function SpectrogramStage() {
   const scaleDb = (db: number) => `−${-db} dB`;
 
   const freezeButton = (
-    <button
-      type="button"
+    <ReasonButton
       className="aq-btn"
-      disabled={!frozen && !hasPicture}
+      reason={frozen || hasPicture ? null : t("why.sgram")}
       onClick={() => setFrozen((f) => !f)}
       data-testid="btn-sgram-freeze"
     >
       {frozen ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
       <span>{t(frozen ? "sgram.resume" : "sgram.freeze")}</span>
-    </button>
+    </ReasonButton>
   );
 
   const body = (onDoubleClick: () => void, buttons: ReactNode) => (

@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { targetKindOfId } from "@/dsp/profileTarget";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -100,17 +101,16 @@ export function CurveSwitches() {
         />
       )}
       <div className="aq-curve-switch" data-on={(vis.target && Boolean(targetId)) || undefined} data-attn={(hpShown && !targetId) || undefined}>
-        <button
-          type="button"
+        <ReasonButton
           className="aq-curve-switch-toggle"
           aria-pressed={vis.target && Boolean(targetId)}
-          disabled={!targetId}
+          reason={targetId ? null : t("why.target")}
           onClick={() => setVisibility({ target: !vis.target })}
           data-testid="switch-curve-target"
         >
           <Swatch color="--series-4" />
           <span>{t("eqTarget.btn")}:</span>
-        </button>
+        </ReasonButton>
         <span className="aq-curve-pick">
           <b title={targetName ?? undefined}>{targetName ?? t("eqTarget.choose")}</b>
           <ChevronDown size={13} aria-hidden="true" />
