@@ -88,7 +88,7 @@ html[data-video="full"] .e2-atmo {
   display: grid;
   gap: 14px;
   width: min(720px, 100%);
-  text-align: start;
+  text-align: var(--text-start);
   font-size: 13px;
   line-height: 1.5;
 }

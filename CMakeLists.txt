@@ -33,7 +33,7 @@ endif()
 set(EE_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # 1. DSP Mag Könyvtár (Platformfüggetlen Interface könyvtár)
-add_library(aqulify_ee STATIC src/ee_dsp_lsp.cpp src/eq_double_cascade.cpp src/ee_dsp_loudness.cpp src/ee_dsp_stereo_tools.cpp src/ee_dsp_misc.cpp src/ee_dsp_convolver.cpp src/rnn_denoise.cpp)
+add_library(aqulify_ee STATIC src/ee_dsp_lsp.cpp src/eq_double_cascade.cpp src/ee_dsp_loudness.cpp src/ee_dsp_stereo_tools.cpp src/ee_dsp_misc.cpp src/ee_dsp_convolver.cpp src/rnn_denoise.cpp src/work_signal.cpp)
 target_include_directories(aqulify_ee PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aqulify_ee PUBLIC aq_lsp aq_calf aq_bs2b aq_speex aq_zita aq_ebur128)
 target_link_libraries(aqulify_ee PRIVATE aq_rnnoise)
@@ -92,6 +92,10 @@ target_link_libraries(test_dynamics PRIVATE ee_dsp_core Threads::Threads)
 # 6f. Tesztalkalmazás: a Spektrogram „Mit változtat?” képe (igazítás, különbség, elfedés; --bench: terhelés)
 add_executable(test_change_view src/test_change_view.cpp)
 target_link_libraries(test_change_view PRIVATE ee_dsp_core Threads::Threads)
+
+# 6e/2. Tesztalkalmazás: a háttérszálak jelzésre ébrednek (elveszett jelzés, fölösleges körök, leállítás)
+add_executable(test_wakeups src/test_wakeups.cpp)
+target_link_libraries(test_wakeups PRIVATE ee_dsp_core Threads::Threads)
 
 # 6f. Tesztalkalmazás: csúszkák húzása szóló hang közben (kattanás, kiesés, blokkméret, álló beállítás ujjlenyomata; --bench: CPU-idő)
 add_executable(test_drag src/test_drag.cpp)
@@ -205,7 +209,7 @@ if(NOT WIN32)
     target_link_libraries(aq_faad PUBLIC m)
 endif()
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/lyrics.cpp src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_faad soxr Threads::Threads)

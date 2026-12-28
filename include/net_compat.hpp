@@ -3,6 +3,7 @@
  * @file net_compat.hpp
  * @brief Vékony socket-réteg: ugyanaz a kód fordul Linuxon (BSD socket) és Windowson (Winsock2).
  */
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 
@@ -26,6 +27,7 @@
   #include <cerrno>
   #include <csignal>
 #endif
+#include <vector>
 
 namespace ee_analyzer::net {
 
@@ -142,6 +144,85 @@ inline bool writableNow(socket_t s) {
     return ::poll(&p, 1, 0) > 0 && (p.revents & POLLOUT);
 #endif
 }
+
+/** Várakozás több foglalatra: olvasható-e valamelyik (illetve írható, ha azt kérték). */
+class PollSet {
+public:
+    void clear() { fds_.clear(); }
+    void add(socket_t s, bool write = false) {
+        if (s == kInvalidSocket) return;
+        fds_.push_back({ s, static_cast<short>(write ? POLLIN | POLLOUT : POLLIN), 0 });
+    }
+    /** Legfeljebb ms ideig vár. 1: van teendő, 0: letelt az idő, -1: hiba (ilyenkor nem várt). */
+    int wait(int ms) {
+#ifdef _WIN32
+        const int r = ::WSAPoll(fds_.data(), static_cast<ULONG>(fds_.size()), ms);
+#else
+        const int r = ::poll(fds_.data(), static_cast<nfds_t>(fds_.size()), ms);
+        if (r < 0 && errno == EINTR) return 0;
+#endif
+        return r > 0 ? 1 : r;
+    }
+
+private:
+    std::vector<pollfd> fds_;
+};
+
+/**
+ * Ébresztő egy foglalatokra váró szálnak, más szálakból: önmagához kötött helyi UDP-foglalat, mert a Windows a foglalatok mellett
+ * mást nem tud várni. Ha nem jön létre, a socket() érvénytelen, és a várakozónak rövid idővel kell körülnéznie.
+ */
+class Waker {
+public:
+    Waker() = default;
+    ~Waker() { closeSocket(sock_.load()); }
+    Waker(const Waker&) = delete;
+    Waker& operator=(const Waker&) = delete;
+    /**
+     * A foglalat megnyitása (a várakozó szál indulása előtt). Ha már nyitva van, megmarad: egy másik szál épp küldhet rá. Windowson a
+     * WSACleanup megszünteti a foglalatokat, ott az újraindításkor új készül.
+     */
+    bool open() {
+        sockaddr_in cur{};
+        socklen_compat_t curLen = sizeof(cur);
+        if (const socket_t old = sock_.load(); old != kInvalidSocket && ::getsockname(old, reinterpret_cast<sockaddr*>(&cur), &curLen) == 0) return true;
+        const socket_t s = openSocket(AF_INET, SOCK_DGRAM, 0);
+        if (s == kInvalidSocket) return false;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_compat_t len = sizeof(a);
+        // A connect miatt csak a saját csomagjait fogadja
+        if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || ::getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) != 0 ||
+            ::connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || !setNonBlocking(s, true)) {
+            closeSocket(s);
+            return false;
+        }
+        sock_ = s;
+        return true;
+    }
+    socket_t socket() const { return sock_.load(); }
+    /** Bármely szálról (nem valós idejűről), bármikor; a több egymás utáni jelzés összevonódik. */
+    void wake() {
+        const socket_t s = sock_.load();
+        if (s != kInvalidSocket && !pending_.exchange(true)) ::send(s, "", 1, 0);
+    }
+    /** A várakozó szálról, a munka megnézése előtt. */
+    void begin() {
+        const socket_t s = sock_.load();
+        if (s == kInvalidSocket || !pending_.load()) return;
+        // Előbb az ürítés: fordítva egy közben érkező wake() csomagja is elveszne úgy, hogy a pending_ igaz marad, és a következő
+        // jelzések már nem küldenének. Így legfeljebb egy felesleges kör marad. Az exchange (nem store) olvassa is a jelzést: a wake()
+        // előtt közzétett munka ettől biztosan látszik.
+        char b[16];
+        while (::recv(s, b, sizeof(b), 0) > 0) {}
+        pending_.exchange(false);
+    }
+
+private:
+    std::atomic<socket_t> sock_{ kInvalidSocket };
+    std::atomic<bool> pending_{ false };
+};
 
 /** recv, ami mindkét platformon ptrdiff_t-t ad vissza. */
 inline long long recvSome(socket_t s, char* buf, size_t len) {

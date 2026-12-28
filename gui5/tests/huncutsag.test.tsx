@@ -179,8 +179,12 @@ describe("az állapotsor csak azt írja, ami igaz", () => {
   it("régi motornál nincs állapot; az előtöltés új állapotai is olvashatók", () => {
     expect(quietStatusText("hu", undefined, undefined)).toBeNull();
     expect(preloadStatusText("hu", { state: "memory", mb: 5.25 })).toBe("RAM-ban: 5,3 MB");
-    expect(preloadStatusText("hu", { state: "loading", pct: 7 })).toBe("betöltés a RAM-ba: 7%");
+    expect(preloadStatusText("hu", { state: "loading", pct: 7 })).toBe("Betöltés a RAM-ba: 7%");
     expect(preloadStatusText("hu", { state: "copied", mb: 12 })).toBe("Ez a szám átmásolva: 12 MB.");
+    expect(preloadStatusText("hu", { state: "skipped", reason: "direct" })).toBe("Ez a szám az eredeti helyéről szól.");
+    expect(preloadStatusText("hu", { state: "skipped", reason: "too_big", mb: 2600 })).toBe(
+      "Ez a szám az eredeti helyéről szól: a fájl (2600 MB) nem fér a zenének szánt memóriába."
+    );
   });
 });
 

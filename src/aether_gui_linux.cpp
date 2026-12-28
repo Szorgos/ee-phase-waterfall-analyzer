@@ -412,6 +412,17 @@ std::string jsonQuoteLinux(const std::string& s) {
     return out;
 }
 
+/** A legutóbb használt filmes mappa (a beállítások mellett); ha nincs vagy nem érhető el: a Videók, végül a saját mappa. */
+static std::string videoFolderFile() { return std::string(g_get_user_config_dir()) + "/aqulify/video-folder"; }
+static std::string videoFolder() {
+    char* text = nullptr;
+    std::string dir;
+    if (g_file_get_contents(videoFolderFile().c_str(), &text, nullptr, nullptr)) { dir = text; g_free(text); }
+    if (!dir.empty() && g_file_test(dir.c_str(), G_FILE_TEST_IS_DIR)) return dir;
+    const char* videos = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
+    return videos && g_file_test(videos, G_FILE_TEST_IS_DIR) ? videos : g_get_home_dir();
+}
+
 std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video = false) {
     std::string res;
     aq_i18n::init();   // a felületen közben váltott nyelv is érvényesüljön
@@ -427,13 +438,25 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video =
         gtk_file_filter_add_mime_type(f, "video/*");
         for (const char* e : ee_analyzer::player::kVideoExtensions) gtk_file_filter_add_pattern(f, (std::string("*.") + e).c_str());
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), f);   // a párbeszédé lesz
+        gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), videoFolder().c_str());   // enélkül a „Legutóbbi” nézet nyílna
     }
-    if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+    while (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
-        if (fn) {
-            res = fn;
-            g_free(fn);
+        if (!fn) break;
+        const std::string chosen = fn;
+        g_free(fn);
+        if (!pickFolder && g_file_test(chosen.c_str(), G_FILE_TEST_IS_DIR)) {
+            // a „Legutóbbi” és a keresés nézetben mappa is kiválasztható: ez a mappa megnyitása, nem fájl
+            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), chosen.c_str());
+            continue;
         }
+        res = chosen;
+        if (video) {
+            char* dir = g_path_get_dirname(chosen.c_str());
+            g_file_set_contents(videoFolderFile().c_str(), dir, -1, nullptr);   // ha nem írható, legközelebb a Videók nyílik
+            g_free(dir);
+        }
+        break;
     }
     g_object_unref(dlg);
     return res;

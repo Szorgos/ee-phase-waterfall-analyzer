@@ -453,11 +453,11 @@ export interface EngineStatusMessage {
  */
 export interface PreloadStatus {
   /**
-   * `off`: kikapcsolva vagy nem szól szám; `copied`: a másolatból szól; `skipped`: az eredetiről. Új motornál `loading`:
-   * a szám töltődik a memóriába (`pct`); `memory`: teljesen a memóriában van.
+   * `off`: kikapcsolva vagy nem szól szám; `skipped`: az eredetiről szól; `loading`: a szám töltődik a memóriába
+   * (`pct`); `memory`: teljesen a memóriában van. `copied`: csak régi motornál, a lemezre készült másolatból szól.
    */
   state?: string;
-  /** `skipped` oka: direct, late, too_big, no_space, read_error, write_error, sacd, cue, live */
+  /** `skipped` oka: direct, too_big, no_space, read_error, sacd, cue, live; csak régi motornál: late, write_error */
   reason?: string;
   pct?: number;
   /** A hallott fájl mérete (2^20 bájt); 0: nem ismert */

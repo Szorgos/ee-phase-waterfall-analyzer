@@ -25,7 +25,7 @@ export function asioErrorReason(lang: LangCode, code: string): string {
 /**
  * Beállítások → Lejátszó fül (F-076):
  * - ReplayGain (off/track/album, előerősítés −15..+15 dB, túlvezérlés elleni védelem)
- * - Következő szám átmásolása előre (preload) és a hallott szám másolatának állapota (status.preload)
+ * - Szám betöltése a memóriába (preload) és a hallott szám betöltésének állapota (status.preload)
  * - Kizárólagos mód (WASAPI / ALSA / hog mode), hardveres hangerő (F-022 távoli tiltás)
  * - ASIO kimenet (Windows), Natív DSD / DoP (R12 ConfirmDialog figyelmeztetéssel!)
  */

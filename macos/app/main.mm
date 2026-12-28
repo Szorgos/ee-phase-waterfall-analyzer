@@ -52,6 +52,7 @@
 #include "file_player.hpp"
 #include "chain_player_dsp.hpp"
 #include "player_output_coreaudio.hpp"
+#include "preload_copy.hpp"
 #include "player_output_coreaudio_exclusive.hpp"
 #include "player_output_select.hpp"
 #include "music_library.hpp"

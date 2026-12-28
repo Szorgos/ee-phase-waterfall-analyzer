@@ -46,6 +46,7 @@
 #include "rt_load_stats.hpp"
 #include "thread_cpu_clock.hpp"
 #include "watchdog.hpp"
+#include "work_signal.hpp"
 
 namespace ee_analyzer {
 
@@ -89,6 +90,7 @@ public:
         prepareSampleRate(sr);
         setSampleRateInternal(static_cast<uint32_t>(std::lround(sr)));
         if (workerRunning_.load()) eq_.serviceWorker();
+        signalWorkRT();
     }
 
     /**
@@ -109,6 +111,7 @@ public:
     void setSampleRateRT(double sr) {
         if (sr <= 0) return;
         setSampleRateInternal(static_cast<uint32_t>(std::lround(sr)));
+        signalWorkRT();
     }
 
     /** Az EQ futó FIR/FFT/SPM rangja (teszteknek; a feldolgozó szálról vagy leállított láncnál olvasd). */
@@ -173,6 +176,7 @@ public:
         irDelaySec_.store(delay, std::memory_order_relaxed);
         irEmpty_.store(ir_.empty(), std::memory_order_relaxed);
         irVersion_.fetch_add(1);
+        if (!dropSignals_) work_.post();
     }
 
     IrData irCopy() const {
@@ -181,7 +185,8 @@ public:
     }
 
     /**
-     * Háttérszál indítása. A tick (opcionális) minden körben lefut (pl. közös memória figyelése). Innentől az EQ
+     * Háttérszál indítása. A tick (opcionális) kb. 15 ms-onként lefut (pl. közös memória figyelése, amelyről nem jön jelzés).
+     * Tick nélkül a szál a jelzésig alszik (work_): álló láncnál csak kWorkerIdleMs-onként néz körül. Innentől az EQ
      * FIR / FFT / SPM kernelét is a háttérszál építi (ee::Equalizer::setAsync), a feldolgozó szál csak átveszi.
      */
     void startWorker(std::function<void()> tick = {}) {
@@ -194,6 +199,7 @@ public:
     /** A háttérszál leállítása. Utána az EQ kernele újra a feldolgozó szálon épül (ami függőben maradt, az is). */
     void stopWorker() {
         if (!workerRunning_.exchange(false)) return;
+        work_.post();
         if (worker_.joinable()) worker_.join();
         eq_.setAsync(false);
     }
@@ -232,6 +238,10 @@ public:
      * fájlból induló plugin megkapja a motor számlálóját). Két átlátszó beállítás között a jel végig érintetlen.
      */
     void applyParamsRT(const ParamData& in) {
+        struct AtTheEnd {
+            AetherChain& c;
+            ~AtTheEnd() { c.signalWorkRT(); }
+        } signal{ *this };
         ParamData d = in;
         sanitizeParams(d);
         // Más-e a beállítás a betöltés-számlálón kívül. Bekapcsolt konvolvernél igen: ott a szűrő változhat, és az nem itt jön.
@@ -477,6 +487,8 @@ public:
         }
         irSeen_ = irVersion_.load(std::memory_order_acquire);   // a hívó a következő beállítást már ezután olvassa
         irSeenValid_ = true;
+        if (magicRunning()) magicDue_ += n;
+        signalWorkRT();
     }
 
     /** Limiter erősítéscsökkentés dB-ben (negatív szám, 0 = nincs csillapítás). */
@@ -627,6 +639,13 @@ public:
     bool convolverRebuilding() const { return convHold_; }
     /** Teszteknek: a háttérszál következő konvolver-építései sikertelenek (mintha a példány nem férne a memóriába). */
     void setConvolverBuildFailForTest(bool fail) { convFailForTest_.store(fail); }
+    /** Teszteknek: a háttérszál ennyi ideig alszik jelzés nélkül; drop: a jelzések elmaradnak. Az indítás előtt hívandó. */
+    void setWorkerSignalForTest(int idleMs, bool drop) {
+        workerIdleMs_ = idleMs;
+        dropSignals_ = drop;
+    }
+    /** A háttérszál köreinek száma (diagnosztika). */
+    uint64_t workerRounds() const noexcept { return workerRounds_.load(std::memory_order_relaxed); }
 
     /** A Magic Touch mérései és beavatkozásai (bármely szálról). false, ha még nincs adat. */
     bool magicDiag(magic::MagicDiag& out) const { return magic_.diag(out); }
@@ -1498,6 +1517,29 @@ private:
         return lost;
     }
 
+    /**
+     * Van-e a háttérszálnak dolga: minden, amit a hangszál változtat, és amit a háttérszál a körében megnéz. A hangszál a
+     * háttérszál nyugtáihoz (workerSeen*) hasonlít, ezért amíg a munka nincs elvégezve, a jelzés blokkonként megismétlődik.
+     */
+    bool workNeededRT() {
+        if (workerParams_.currentSeq() != workerSeenSeq_.load(std::memory_order_relaxed) ||
+            quantum_.load(std::memory_order_relaxed) != workerSeenQuantum_.load(std::memory_order_relaxed) ||
+            sampleRate_.load(std::memory_order_relaxed) != workerSeenRate_.load(std::memory_order_relaxed) ||
+            convRebuild_.load(std::memory_order_relaxed) != workerSeenRebuild_.load(std::memory_order_relaxed) ||
+            irStage_.retired.load(std::memory_order_relaxed) != nullptr || !eq_.workerIdle())
+            return true;
+        if (irStage_.active && irStage_.active->failed() && irStage_.pending.load(std::memory_order_relaxed) == nullptr) return true;
+        // A Magic Touch elemzése a szóló jelből dolgozik, kb. 15 ms-onként
+        if (magicDue_ >= static_cast<size_t>(sampleRate_.load(std::memory_order_relaxed)) * 15 / 1000) return true;
+        return monoBass_.workerNeededRT(!dspBypass_);
+    }
+    /** A hangszálról: ha van dolga, a háttérszál ébresztése (nem vár, nem zárol; WorkSignal). */
+    void signalWorkRT() {
+        if (!workerRunning_.load(std::memory_order_relaxed) || dropSignals_ || !workNeededRT()) return;
+        magicDue_ = 0;
+        work_.post();
+    }
+
     /** A valós idejű szál által visszaadott csere: a régi példány és az esetleg félbemaradt warming törlése. */
     static void deleteRetired(Update* r) {
         if (!r) return;
@@ -1510,7 +1552,7 @@ private:
     }
 
     void workerLoop() {
-        aq::wd::Heartbeat hb("dsp-worker");   // őrszem: a DSP háttérszála (kb. 15 ms-onként jelez)
+        aq::wd::Heartbeat hb("dsp-worker");   // őrszem: a DSP háttérszála (legalább kWorkerIdleMs-onként jelez)
         IrKey lastIr;
         ee::ConvKernel kernel;
         uint32_t builtQuantum = 0;
@@ -1520,7 +1562,11 @@ private:
         uint32_t publishedSr = 0;
         uint64_t publishedIr = 0;
         bool returned = false;   // a hangszál a közzétett példányt elavultként visszaadta: újat kell készíteni
+        int eqTries = 0;         // hányszor nem lehetett egymás után kiszolgálni az EQ kérését
         while (workerRunning_) {
+            const auto roundStart = std::chrono::steady_clock::now();
+            work_.begin();   // előbb a jelzés átvétele, és csak utána a munka megnézése: így egy jelzés sem vész el
+            workerRounds_.fetch_add(1, std::memory_order_relaxed);
             hb.beat("dsp: loop");
             workerIdle_ = false;
             if (tick_) tick_();
@@ -1540,6 +1586,7 @@ private:
             }
             const uint32_t sr = sampleRate_.load();
             const uint32_t quantum = quantum_.load(std::memory_order_relaxed);
+            const uint32_t rebuildNow = convRebuild_.load(std::memory_order_acquire);
 
             // Mono / Mélyvágás FIR: a kért beállításhoz tartozó kernel és zita-példány (384 kHz fölött csak felszabadítás)
             hb.beat("dsp: mono fir");
@@ -1547,7 +1594,7 @@ private:
 
             // EQ: a feldolgozó szál által kért FIR / FFT / SPM kernel (a legutolsó beállításé)
             hb.beat("dsp: eq kernel");
-            eq_.serviceWorker();
+            const bool eqDone = eq_.serviceWorker();   // hamis: a hangszál épp ír vagy átvesz, hamarosan újra
             // Az EQ biztonsági őre a feldolgozó szálon csak számol; a napló innen, a háttérszálról íródik, legfeljebb
             // 10 másodpercenként egy sor (az azóta gyűlt esetek számával), hogy egy tartós hiba ne árassza el a naplót
             if (const uint64_t trips = eq_.guardTrips(); trips != loggedEqGuardTrips_) {
@@ -1681,13 +1728,19 @@ private:
             workerSeenSeq_ = haveParams ? seq : seqNow;
             workerSeenIr_ = irVer;
             workerSeenQuantum_ = quantum;
+            workerSeenRate_ = sr;
+            workerSeenRebuild_ = rebuildNow;
             workerIdle_ = true; // minden ismert változás feldolgozva (az átvétel a valós idejű szálon történik)
-            // 15 ms pihenő, közben 5 ms-onként az EQ kérése: szerkezetváltás után a kernelnek az első keret végéig
-            // (élő úton kb. 43 ms) meg kell érkeznie, különben a feldolgozó szál építi meg. Kérés nélkül ez két atomi olvasás.
-            for (int i = 0; i < 3 && workerRunning_; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                if (i < 2) eq_.serviceWorker();
-            }
+            // Alvás a következő jelzésig (signalWorkRT, submitIr, setSampleRate, stopWorker). Az EQ kernelének szerkezetváltás után
+            // az első keret végéig (élő úton kb. 43 ms) meg kell érkeznie, különben a feldolgozó szál építi meg. Az idő letelte csak
+            // tartalék: a naplósorok, és az álló láncban maradt példányok felszabadítása.
+            // Ha az EQ kérése most nem volt kiszolgálható, 5 ms múlva újra; álló hangszálnál ez nem oldódik meg, ezért csak párszor
+            eqTries = eqDone ? 0 : eqTries + 1;
+            const int restMs = eqTries > 0 && eqTries <= 20 ? 5 : (tick_ || !work_.ok()) ? 15 : workerIdleMs_;
+            // Az első kérés azonnal sorra kerül, a rá kWorkerMergeMs-on belül jövők egy körbe esnek: gyors húzásnál nem épül minden
+            // köztes állásra külön szűrő
+            if (workerRunning_ && work_.wait(restMs) && workerRunning_)
+                std::this_thread::sleep_until(roundStart + std::chrono::milliseconds(kWorkerMergeMs));
         }
     }
 
@@ -1823,6 +1876,14 @@ private:
     std::atomic<uint32_t> workerSeenQuantum_{0};
     std::atomic<bool> convFailed_{false};       // T4 reteszelt jelző (konvolver): írja: hangszál / háttérszál; olvassa: figyelő szál
     std::function<void()> tick_;
+    static constexpr int kWorkerIdleMs = 500;       // jelzés nélkül ennyi időnként néz körül a háttérszál
+    static constexpr int kWorkerMergeMs = 5;        // két köre között legalább ennyi idő telik el
+    WorkSignal work_;                               // a háttérszál ébresztője
+    std::atomic<uint32_t> workerSeenRate_{0}, workerSeenRebuild_{0};
+    std::atomic<uint64_t> workerRounds_{0};
+    size_t magicDue_ = 0;                           // hangszál: ennyi minta szólt a Magic Touch legutóbbi jelzése óta
+    int workerIdleMs_ = kWorkerIdleMs;              // csak a teszt írja át (setWorkerSignalForTest)
+    bool dropSignals_ = false;
     std::thread worker_;
 };
 

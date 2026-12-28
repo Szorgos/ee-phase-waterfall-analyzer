@@ -42,10 +42,11 @@ A saját zenéidet, a bekapcsolt hangbeállításokkal együtt.
 - **macOS-en nem olvasható a mappa.** Engedélyezd itt: Rendszerbeállítások → Adatvédelem és biztonság → Fájlok és mappák.
 - **A hálózati tároló (NAS) nem látszik.** Előbb a rendszerben kell csatlakoztatni. Windowson hálózati meghajtóként,
   Linuxon és Raspberry Pi-n a rendszer fájlkezelésében felcsatolva.
-- **Elalszik a külső lemez, vagy lassú a hálózat, és számváltáskor megakad a zene.** Kapcsold be a
+- **Elalszik a külső lemez, vagy lassú a hálózat, és megakad a zene.** Kapcsold be a
   [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon a
-  [Következő szám átmásolása előre](ui:ao.preload) lehetőséget (a [További beállítások](ui:set.more) alatt). A program a sor következő számát a mostani alatt a gépre
-  másolja. Az elsőként indított szám az eredeti helyéről szól, és 400 MB-nál nagyobb fájlt nem másol.
+  [Szám betöltése a memóriába](ui:ao.preload) lehetőséget (a [További beállítások](ui:set.more) alatt). A szóló szám
+  lejátszás közben a memóriába töltődik, utána a sor következő száma is. A kettő együtt legfeljebb a gép memóriájának
+  nyolcadát, de legfeljebb 2 GB-ot foglal. Ami nem fér be, az az eredeti helyéről szól.
 
 ## Korlátok
 - Lejátszható formátumok: FLAC, WAV, AIFF, ALAC, MP3, AAC, Ogg Vorbis, Opus, WavPack és DSD.
