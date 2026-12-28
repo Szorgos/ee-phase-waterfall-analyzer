@@ -155,6 +155,32 @@ export function moodPatch(id: MoodId): HarmonicsPatch {
   return { mode: 0, bands: 4, xover: xover4(4), on: [true, true, true, true, true], pct: five(m.pct), dynamics: m.dynamics, solo: 0 };
 }
 
+/** Egyenletes viselkedésnél a hatás halk résznél is teljes erővel szól: 30 % ott kb. akkora, mint 100 % az erősödőnél (mérve). */
+export const EVEN_AMOUNT = 30;
+
+/** Az Egyenletesre váltás levitte a mértéket: `from` %-ról, és melyik profil szólt akkor. */
+export interface HarmonicsEased {
+  from: number;
+  profile: string | null;
+}
+
+/** Érvényes-e még az átállás jelzése és visszavonása: a felhasználó azóta nem nyúlt hozzá, és nem váltott profilt. */
+export function easedNow(p: Pick<HarmonicsParams, "mode" | "dynamics" | "amount">, eased: HarmonicsEased | null, profile: string | null): boolean {
+  return eased !== null && eased.profile === profile && p.mode === 0 && p.dynamics === 0 && p.amount === EVEN_AMOUNT;
+}
+
+/**
+ * Kézi váltás a két viselkedés közt. Egyenletesre a mérték legfeljebb EVEN_AMOUNT marad, vissza pedig a régi, ha közben nem
+ * változott. Az eleve Egyenletesre hangolt hangulathoz (Fényes magas) nem nyúl.
+ */
+export function behaviourPatch(p: HarmonicsParams, dynamics: 0 | 1, eased: HarmonicsEased | null, profile: string | null): { patch: HarmonicsPatch; eased: HarmonicsEased | null } {
+  if (dynamics === 1) return { patch: easedNow(p, eased, profile) ? { dynamics, amount: eased!.from } : { dynamics }, eased: null };
+  const mood = moodOf(p);
+  const tuned = mood !== null && MOODS.find((m) => m.id === mood)!.dynamics === 0;
+  if (p.dynamics === 0) return { patch: { dynamics }, eased };
+  return tuned || p.amount <= EVEN_AMOUNT ? { patch: { dynamics }, eased: null } : { patch: { dynamics, amount: EVEN_AMOUNT }, eased: { from: p.amount, profile } };
+}
+
 /** Melyik hangulat szól; `null`: saját beállítás. */
 export function moodOf(p: HarmonicsParams): MoodId | null {
   if (p.bands !== 4 || p.on.slice(0, 4).some((v) => !v)) return null;

@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Aceeași cantitate în pasajele încete și cele tari.",
   "harm.dynLoud": "Crește cu volumul",
   "harm.dynLoudD": "Pasajele încete rămân curate, cele tari primesc mai multă culoare.",
+  "harm.eased": "„Constant” acționează cu toată forța și în pasajele liniștite, de aceea cantitatea a trecut de la {from}% la {to}%.",
+  "harm.peakHint": "Dacă armonicele adăugate ar duce ieșirea modulului peste 0 dBFS, modulul le reduce pentru scurt timp. Semnalul original nu este modificat.",
   "harm.more": "Mai multe setări ({n})",
   "harm.bandCount": "Număr de benzi",
   "harm.reset": "Resetare",

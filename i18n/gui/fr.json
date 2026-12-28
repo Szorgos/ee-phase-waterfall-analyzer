@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Autant dans les passages doux que forts.",
   "harm.dynLoud": "Suit le volume",
   "harm.dynLoudD": "Les passages doux restent nets, les forts prennent plus de couleur.",
+  "harm.eased": "« Constant » agit à pleine force même dans les passages calmes ; la dose est donc passée de {from} % à {to} %.",
+  "harm.peakHint": "Si les harmoniques ajoutées devaient faire dépasser 0 dBFS à la sortie du module, le module les réduit brièvement. Le signal d'origine n'est pas modifié.",
   "harm.more": "Plus de réglages ({n})",
   "harm.bandCount": "Nombre de bandes",
   "harm.reset": "Réinitialiser",

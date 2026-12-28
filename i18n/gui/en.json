@@ -4332,6 +4332,8 @@
   "harm.dynEvenD": "The same amount in quiet and loud parts.",
   "harm.dynLoud": "Grows with loudness",
   "harm.dynLoudD": "Quiet parts stay clean, loud ones get more colour.",
+  "harm.eased": "“Constant” keeps its full strength in quiet parts too, so the amount moved from {from}% to {to}%.",
+  "harm.peakHint": "If the added harmonics would push the module's output above 0 dBFS, the module briefly reduces them. The original signal is left alone.",
   "harm.more": "More settings ({n})",
   "harm.bandCount": "Number of bands",
   "harm.reset": "Reset",

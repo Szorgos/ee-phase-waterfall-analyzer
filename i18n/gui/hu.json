@@ -4332,6 +4332,8 @@
   "harm.dynEvenD": "Halk és hangos résznél ugyanannyi.",
   "harm.dynLoud": "Hangerővel erősödő",
   "harm.dynLoudD": "A halk részek tiszták maradnak, a hangosak színesebbek.",
+  "harm.eased": "Az Egyenletes a halk résznél is teljes erővel szól, ezért a mérték {from}%-ról {to}%-ra állt.",
+  "harm.peakHint": "Ha a kísérőhangok 0 dBFS fölé vinnék a modul kimenetét, a modul rövid időre visszavesz belőlük. Az eredeti jelhez nem nyúl.",
   "harm.more": "További beállítások ({n})",
   "harm.bandCount": "Sávok száma",
   "harm.reset": "Alaphelyzet",

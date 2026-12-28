@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "In leisen und lauten Stellen gleich viel.",
   "harm.dynLoud": "Wächst mit Pegel",
   "harm.dynLoudD": "Leise Stellen bleiben sauber, laute bekommen mehr Farbe.",
+  "harm.eased": "„Konstant“ wirkt auch in leisen Passagen mit voller Stärke, daher wurde die Menge von {from} % auf {to} % gesetzt.",
+  "harm.peakHint": "Würden die hinzugefügten Obertöne den Ausgang des Moduls über 0 dBFS bringen, nimmt das Modul sie kurz zurück. Das Originalsignal bleibt unberührt.",
   "harm.more": "Weitere Einstellungen ({n})",
   "harm.bandCount": "Anzahl der Bänder",
   "harm.reset": "Zurücksetzen",

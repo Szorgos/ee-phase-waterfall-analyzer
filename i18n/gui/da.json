@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Lige meget i svage og kraftige passager.",
   "harm.dynLoud": "Vokser med styrken",
   "harm.dynLoudD": "Svage passager forbliver rene, kraftige får mere farve.",
+  "harm.eased": "»Konstant« virker med fuld styrke også i svage passager, derfor blev mængden ændret fra {from} % til {to} %.",
+  "harm.peakHint": "Hvis de tilføjede overtoner ville løfte modulets udgang over 0 dBFS, dæmper modulet dem kortvarigt. Det originale signal røres ikke.",
   "harm.more": "Flere indstillinger ({n})",
   "harm.bandCount": "Antal bånd",
   "harm.reset": "Nulstil",

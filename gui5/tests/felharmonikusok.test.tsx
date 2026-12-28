@@ -30,6 +30,7 @@ import {
   addedRatio,
   audiblePct,
   bandAt,
+  behaviourPatch,
   curveNow,
   DEFAULT_HARMONICS,
   harmonicsForProfile,
@@ -117,6 +118,22 @@ describe("számoló réteg", () => {
     const rows = /harmPct\[kHarmMaxBands\]\[4\] = \{(.*)\};/.exec(src)![1]!.match(/\{[^{}]+\}/g)!.map((r) => r.replace(/[{}f\s]/g, "").split(",").map(Number));
     expect(rows).toEqual(DEFAULT_HARMONICS.pct);
     expect(Number(/harmDynamics = (\d);/.exec(src)![1])).toBe(DEFAULT_HARMONICS.dynamics);
+  });
+
+  it("Egyenletesre váltva a mérték 30 %-ra áll, visszavonható; a Fényes magashoz nem nyúl", () => {
+    const loud = mergeHarmonics(DEFAULT_HARMONICS, { ...moodPatch("lowmid"), amount: 80 });
+    const a = behaviourPatch(loud, 0, null, "P");
+    expect(a).toEqual({ patch: { dynamics: 0, amount: 30 }, eased: { from: 80, profile: "P" } });
+    const even = mergeHarmonics(loud, a.patch);
+    // vissza: a régi mérték, de csak ha közben nem nyúlt hozzá, és nem váltott profilt
+    expect(behaviourPatch(even, 1, a.eased, "P").patch).toEqual({ dynamics: 1, amount: 80 });
+    expect(behaviourPatch({ ...even, amount: 45 }, 1, a.eased, "P").patch).toEqual({ dynamics: 1 });
+    expect(behaviourPatch(even, 1, a.eased, "Q").patch).toEqual({ dynamics: 1 });
+    // újra rákattintva nem veszti el a régit; 30 % alatt nem emel
+    expect(behaviourPatch(even, 0, a.eased, "P").eased).toEqual(a.eased);
+    expect(behaviourPatch({ ...loud, amount: 20 }, 0, null, "P")).toEqual({ patch: { dynamics: 0 }, eased: null });
+    const bright = mergeHarmonics(DEFAULT_HARMONICS, { ...moodPatch("bright"), amount: 100, dynamics: 1 });
+    expect(behaviourPatch(bright, 0, null, "P")).toEqual({ patch: { dynamics: 0 }, eased: null });
   });
 
   it("a sávhatár a szomszédnál megáll (1,25-szörös távolság), a széleken 40 Hz és 14 kHz", () => {
@@ -326,6 +343,26 @@ describe("színpad és panel", () => {
     click("harm-bands-5");
     expect(of("set_harmonics").at(-1)).toMatchObject({ bands: 5, xover: [120, 500, 2200, 7000] });
     expect(q("harm-band-4").textContent).toBe("Magas");
+  });
+
+  it("az Egyenletesre váltás a csúszka alatt kiírja, hogy a mérték átállt, és egy gombbal visszavonható; hangulatváltás is visszaadja", () => {
+    act(() => useDspStore.getState().setHarmonics({ ...moodPatch("lowmid"), amount: 80 }));
+    show(<><HarmonicsStage /><HarmonicsInspector /></>);
+    expect(q("harm-eased")).toBeNull();
+    click("harm-dynEven");
+    expect(of("set_harmonics").at(-1)).toEqual({ type: "set_harmonics", dynamics: 0, amount: 30 });
+    expect(q("harm-eased").textContent).toContain("ezért a mérték 80%-ról 30%-ra állt.");
+    click("btn-harm-eased-undo");
+    expect(of("set_harmonics").at(-1)).toEqual({ type: "set_harmonics", dynamics: 1, amount: 80 });
+    expect(q("harm-eased")).toBeNull();
+    // Kézi állítás után a jelzés eltűnik
+    click("harm-dynEven");
+    act(() => useDspStore.getState().setHarmonics({ amount: 50 }));
+    expect(q("harm-eased")).toBeNull();
+    act(() => useDspStore.getState().setHarmonics({ dynamics: 1, amount: 80 }));
+    click("harm-dynEven");
+    click("harm-mood-tape");
+    expect(useDspStore.getState().harmonics).toMatchObject({ dynamics: 1, amount: 80 });
   });
 
   it("új hangulatnál a legtöbbet hozzáadó sáv nyílik ki; a kézzel választott sáv és a módosítás közben is marad", () => {

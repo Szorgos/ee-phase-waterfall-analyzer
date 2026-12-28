@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Yhtä paljon hiljaisissa ja kovissa kohdissa.",
   "harm.dynLoud": "Kasvaa tason mukaan",
   "harm.dynLoudD": "Hiljaiset kohdat pysyvät puhtaina, kovat saavat lisää väriä.",
+  "harm.eased": "”Tasainen” vaikuttaa täydellä voimalla myös hiljaisissa kohdissa, joten määrä siirtyi arvosta {from} % arvoon {to} %.",
+  "harm.peakHint": "Jos lisätyt yläsävelet nostaisivat moduulin lähdön yli 0 dBFS:n, moduuli vähentää niitä hetkeksi. Alkuperäiseen signaaliin ei kosketa.",
   "harm.more": "Lisää asetuksia ({n})",
   "harm.bandCount": "Kaistojen määrä",
   "harm.reset": "Palauta",

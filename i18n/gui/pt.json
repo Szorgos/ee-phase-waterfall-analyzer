@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "A mesma quantidade nas partes suaves e altas.",
   "harm.dynLoud": "Cresce com o volume",
   "harm.dynLoudD": "As partes suaves ficam limpas, as altas ganham mais cor.",
+  "harm.eased": "“Constante” atua com toda a força também nas partes suaves, por isso a quantidade passou de {from}% para {to}%.",
+  "harm.peakHint": "Se os harmônicos adicionados levassem a saída do módulo acima de 0 dBFS, o módulo os reduz por um instante. O sinal original não é alterado.",
   "harm.more": "Mais ajustes ({n})",
   "harm.bandCount": "Número de bandas",
   "harm.reset": "Redefinir",

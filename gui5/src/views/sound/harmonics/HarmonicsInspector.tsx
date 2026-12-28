@@ -59,6 +59,7 @@ function MoodCards() {
   const t = useT();
   const p = useDspStore((s) => s.harmonics);
   const setHarmonics = useDspStore((s) => s.setHarmonics);
+  const setBehaviour = useDspStore((s) => s.setHarmonicsBehaviour);
   return (
     <>
       <BandCard />
@@ -66,7 +67,7 @@ function MoodCards() {
         <h3>{t("harm.behave")}</h3>
         <div className="aq-harm-behave" role="group" aria-label={t("harm.behave")}>
           {(["dynEven", "dynLoud"] as const).map((id, v) => (
-            <button key={id} type="button" aria-pressed={p.dynamics === v} onClick={() => setHarmonics({ dynamics: v })} data-testid={`harm-${id}`}>
+            <button key={id} type="button" aria-pressed={p.dynamics === v} onClick={() => setBehaviour(v as 0 | 1)} data-testid={`harm-${id}`}>
               <svg viewBox="0 0 40 20" aria-hidden="true">
                 <path d={v === 0 ? "M2 10H38" : "M2 17Q26 16 38 3"} />
               </svg>
@@ -109,6 +110,7 @@ function MoodCards() {
         >
           {t("harm.reset")}
         </button>
+        <p className="aq-harm-hint" data-testid="harm-peak-hint">{t("harm.peakHint")}</p>
       </MoreCard>
     </>
   );

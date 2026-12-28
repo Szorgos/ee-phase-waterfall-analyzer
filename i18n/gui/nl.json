@@ -4330,6 +4330,8 @@
   "harm.dynEvenD": "Evenveel in zachte en luide passages.",
   "harm.dynLoud": "Groeit met volume",
   "harm.dynLoudD": "Zachte delen blijven zuiver, luide krijgen meer kleur.",
+  "harm.eased": "‘Constant’ werkt ook in zachte passages op volle sterkte; daarom is de hoeveelheid van {from}% naar {to}% gezet.",
+  "harm.peakHint": "Als de toegevoegde boventonen de uitgang van de module boven 0 dBFS zouden brengen, neemt de module ze kort terug. Het originele signaal blijft ongemoeid.",
   "harm.more": "Meer instellingen ({n})",
   "harm.bandCount": "Aantal banden",
   "harm.reset": "Herstellen",
