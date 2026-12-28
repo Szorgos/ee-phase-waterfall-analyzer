@@ -73,6 +73,9 @@ export interface RoomPlan {
 export const CORNER_DISTANCE = 0.45;
 /** Ha mindkét hangfal ugyanahhoz a sarokhoz kerül, legalább ennyire állnak egymástól (m). */
 export const SAME_CORNER_MIN_GAP = 0.6;
+/** A nyomástérkép kezdő frekvenciája (Hz). */
+export const DEFAULT_MAP_FREQ = 60;
+
 /** Az új nyílás szélessége (m). */
 const NEW_OPENING_WIDTH = 2;
 
@@ -237,7 +240,7 @@ export const useRoomPlanStore = create<RoomPlanState>((set, get) => {
     ...readRoomPlan(),
     dragging: false,
     map: "off",
-    mapFreq: 60,
+    mapFreq: DEFAULT_MAP_FREQ,
     panels: false,
     panel: readRoomPanel(),
     setPanels: (panels) => set(panels ? { panels, map: "off" } : { panels }),

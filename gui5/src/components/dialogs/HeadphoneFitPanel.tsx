@@ -930,9 +930,9 @@ export function HeadphoneFitPanel({
             </>
           )}
 
-          <ParamSlider label={t("hpc.tilt")} value={tilt} min={-1.5} max={1.5} step={0.1} unit="dB/oct" sign onChange={setTilt} testId="hpc-tilt" />
-          <ParamSlider label={t("hpc.bass", { hz: BASS_SHELF_HZ })} value={bass} min={-6} max={12} step={0.5} unit="dB" sign onChange={setBass} testId="hpc-bass" />
-          <ParamSlider label={t("hpc.treble", { khz: TREBLE_SHELF_HZ / 1000 })} value={treble} min={-6} max={6} step={0.5} unit="dB" sign onChange={setTreble} testId="hpc-treble" />
+          <ParamSlider label={t("hpc.tilt")} value={tilt} def={TILT_DEFAULT} min={-1.5} max={1.5} step={0.1} unit="dB/oct" sign onChange={setTilt} testId="hpc-tilt" />
+          <ParamSlider label={t("hpc.bass", { hz: BASS_SHELF_HZ })} value={bass} def={BASS_DEFAULT} min={-6} max={12} step={0.5} unit="dB" sign onChange={setBass} testId="hpc-bass" />
+          <ParamSlider label={t("hpc.treble", { khz: TREBLE_SHELF_HZ / 1000 })} value={treble} def={TREBLE_DEFAULT} min={-6} max={6} step={0.5} unit="dB" sign onChange={setTreble} testId="hpc-treble" />
           <button type="button" className="aq-btn h-[28px] text-[12px] w-full" onClick={resetTuning} disabled={!tuned} data-testid="hpc-reset">
             <RotateCcw size={12} aria-hidden="true" />
             <span>{t("hpc.reset")}</span>

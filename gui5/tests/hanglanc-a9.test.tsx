@@ -366,7 +366,7 @@ describe("A9: felület", () => {
     start({ Zene: entry() }, "Zene", { caps: [] });
     render(ui);
     openMenu();
-    expect(q<HTMLButtonElement>("btn-preset-chain")!.disabled).toBe(true);
+    expect(q("btn-preset-chain")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("btn-preset-chain")!.title).toContain("régebbi");
     click(menuSave());
     expect(q<HTMLInputElement>("radio-profile-chain")!.disabled).toBe(true);

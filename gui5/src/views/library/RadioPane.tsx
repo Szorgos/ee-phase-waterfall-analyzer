@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { radioErrorText, usePlayerStore, type RadioStation, type RadioStatus } from "@/store/playerStore";
@@ -465,13 +466,13 @@ export function RadioPane() {
                 </label>
                 <div className="flex justify-end gap-2 aq-actions pt-2">
                   <Dialog.Close className="aq-btn">{t("lib.cancel")}</Dialog.Close>
-                  <button
+                  <ReasonButton
                     type="submit"
                     className="aq-btn aq-btn-primary"
-                    disabled={!stationModal.name.trim() || !stationModal.url.trim()}
+                    reason={stationModal.name.trim() && stationModal.url.trim() ? null : t("why.station")}
                   >
                     {t("lib.save")}
-                  </button>
+                  </ReasonButton>
                 </div>
               </form>
             )}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useReducedMotion } from "@/analog/useAnalogFeed";
 import { sampleSpectrumAtFreq } from "@/dsp/eqMath";
-import { addedRatio, audiblePct, bandAt, bandEdges, magnify, moveXover, type HarmonicsParams } from "@/dsp/harmonics";
+import { DEFAULT_XOVER, addedRatio, audiblePct, bandAt, bandEdges, magnify, moveXover, type HarmonicsParams } from "@/dsp/harmonics";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
@@ -256,6 +257,7 @@ export function MoodStage() {
           aria-valuetext={hz(f)}
           aria-disabled={offline || undefined}
           onKeyDown={xoverKey(i)}
+          {...sliderReset(t, hz(DEFAULT_XOVER[p.bands]![i]!), () => setHarmonics({ xover: moveXover(p, i, DEFAULT_XOVER[p.bands]![i]!) }))}
           onPointerDown={(e) => {
             if (offline) return;
             e.currentTarget.setPointerCapture(e.pointerId);

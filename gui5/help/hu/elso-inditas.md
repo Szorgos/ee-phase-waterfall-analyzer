@@ -43,7 +43,8 @@ Ha most látod először a programot, vagy nem találsz benne valamit.
 Ha egy beállítást nem találsz, írd be a nevét a [Beállítások](ui:nav.settings) lapon a [Keresés a beállítások között](ui:set.search) mezőbe. A ritkábban
 használtak a [További beállítások](ui:set.more) alatt vannak.
 
-Billentyűvel is válthatsz: Alt+1-től Alt+5-ig. Az [Eszközök](ui:nav.tools) lap ott nyílik meg, ahol legutóbb jártál; a
+Billentyűvel is válthatsz: Alt+1-től Alt+5-ig. A Hangzás lapon az első Tab az [Ugrás a DSP-lánchoz](ui:chain.skip) gombot
+mutatja meg; Enterrel a modulokhoz lépsz. Az [Eszközök](ui:nav.tools) lap ott nyílik meg, ahol legutóbb jártál; a
 teljes listához a bal felső [Eszközök](ui:nav.tools) gomb visz vissza.
 
 Az ablak szélén álló **oldalsó panelen** vannak a részletes beállítások, például a hangmodulok listája. Kis ablakban

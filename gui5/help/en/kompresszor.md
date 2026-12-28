@@ -21,7 +21,8 @@ of the recording itself, so it behaves similarly with a quiet film and with a lo
 1. Open the [Sound](ui:view.sound) page and choose the [Compressor](ui:mod.compressor) module.
 2. Choose a mode: [Evening film](ui:comp.p.night), [Background music](ui:comp.p.background) or [Noisy place](ui:comp.p.noisy).
    This also turns the module on.
-3. Set the [How even should it be?](ui:comp.amount) slider.
+3. Set the [How even should it be?](ui:comp.amount) slider, or type the number next to it. Double-click it
+   to go back to the value of the chosen mode.
 4. If a warning appears below the picture, turn on the [Limiter](ui:mod.limiter) module.
 
 ## The picture

@@ -156,8 +156,8 @@ export function buildAudioOptsPayload(
   if (caps.player === true) {
     out.replayGain =
       opts.replayGain === "track" || opts.replayGain === "album" ? opts.replayGain : "off";
-    const rgp = Number(opts.rgPreamp ?? 0);
-    out.rgPreamp = Number.isFinite(rgp) ? Math.max(-15, Math.min(15, rgp)) : 0;
+    const rgp = Number(opts.rgPreamp ?? DEFAULT_AUDIO_OPTS.rgPreamp);
+    out.rgPreamp = Number.isFinite(rgp) ? Math.max(-15, Math.min(15, rgp)) : DEFAULT_AUDIO_OPTS.rgPreamp;
     out.rgClip = opts.rgClip !== false;
     out.preload = Boolean(opts.preload);
     out.loadAdvisor = opts.loadAdvisor !== false;
@@ -185,8 +185,8 @@ export function buildAudioOptsPayload(
     out.upsampleStopbandBegin = Number.isFinite(sb) ? Math.max(1.0, Math.min(1.5, sb)) : 1.0;
     const prec = Number(opts.upsamplePrecision ?? 28);
     out.upsamplePrecision = [20, 24, 28, 32].includes(prec) ? prec : 28;
-    const ph = Number(opts.upsamplePhase ?? 25);
-    out.upsamplePhase = Number.isFinite(ph) ? Math.max(0, Math.min(50, ph)) : 25;
+    const ph = Number(opts.upsamplePhase ?? DEFAULT_AUDIO_OPTS.upsamplePhase);
+    out.upsamplePhase = Number.isFinite(ph) ? Math.max(0, Math.min(50, ph)) : DEFAULT_AUDIO_OPTS.upsamplePhase;
     const hr = Number(opts.upsampleHeadroomDb ?? -1);
     out.upsampleHeadroomDb = [0, -1, -3, -6].includes(hr) ? hr : -1;
     out.upsampleTaps = sanitizeUpsampleTaps(opts.upsampleTaps);
@@ -433,32 +433,35 @@ export function forgetAudioOptsRequests(): void {
   audioOptsAnswered = audioOptsSent;
 }
 
+/** A hangbeállítások kezdőértékei, amíg a motor a sajátját el nem küldi. */
+export const DEFAULT_AUDIO_OPTS = {
+  buffer: 0,
+  rateMode: "system",
+  fixedRate: 48000,
+  resampleQuality: -1,
+  keepAwake: false,
+  replayGain: "off",
+  rgPreamp: 0,
+  rgClip: true,
+  preload: false,
+  loadAdvisor: true,
+  upsampleRule: 0,
+  upsampleEngine: 0,
+  downsampleEngine: -1,
+  upsamplePreset: 1,
+  upsamplePassbandEnd: 0.95,
+  upsampleStopbandBegin: 1.0,
+  upsamplePrecision: 28,
+  upsamplePhase: 25,
+  upsampleHeadroomDb: -1,
+  upsampleCustom: {},
+  upsampleThreads: 0,
+  upsampleMaxRate: 0,
+  dedicatedCore: -1,
+} satisfies AudioOptsData;
+
 export const useSystemStore = create<SystemState>((set, get) => ({
-  audioOpts: {
-    buffer: 0,
-    rateMode: "system",
-    fixedRate: 48000,
-    resampleQuality: -1,
-    keepAwake: false,
-    replayGain: "off",
-    rgPreamp: 0,
-    rgClip: true,
-    preload: false,
-    loadAdvisor: true,
-    upsampleRule: 0,
-    upsampleEngine: 0,
-    downsampleEngine: -1,
-    upsamplePreset: 1,
-    upsamplePassbandEnd: 0.95,
-    upsampleStopbandBegin: 1.0,
-    upsamplePrecision: 28,
-    upsamplePhase: 25,
-    upsampleHeadroomDb: -1,
-    upsampleCustom: {},
-    upsampleThreads: 0,
-    upsampleMaxRate: 0,
-    dedicatedCore: -1,
-  },
+  audioOpts: DEFAULT_AUDIO_OPTS,
   audioCaps: {},
   netRecvState: null,
   upnpState: null,

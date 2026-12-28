@@ -21,7 +21,8 @@ igazodik, ezért egy halk filmnél és egy hangos felvételnél is hasonlóan vi
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és válaszd a [Kompresszor](ui:mod.compressor) modult.
 2. Válassz egy módot: [Esti film](ui:comp.p.night), [Háttérzene](ui:comp.p.background) vagy [Zajos hely](ui:comp.p.noisy).
    Ezzel a modul be is kapcsol.
-3. Állítsd be a [Mennyire legyen egyenletes?](ui:comp.amount) csúszkát.
+3. Állítsd be a [Mennyire legyen egyenletes?](ui:comp.amount) csúszkát, vagy írd be mellé a számot. Dupla
+   kattintásra a választott mód értéke jön vissza.
 4. Ha a kép alatt figyelmeztetés jelenik meg, kapcsold be a [Limiter](ui:mod.limiter) modult.
 
 ## A kép

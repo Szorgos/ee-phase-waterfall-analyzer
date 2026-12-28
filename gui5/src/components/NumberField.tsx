@@ -38,6 +38,11 @@ export interface NumberFieldProps {
    * a korlátot, hogy az átírás ne szó nélkül történjen. Az `onChange` után hívódik.
    */
   onLimit?: (typed: number, applied: number) => void;
+  /**
+   * Szöveges mező, amelyik a tizedesvesszőt és a pontot is érti (a böngésző számmezője csak az egyiket fogadja, a saját
+   * nyelve szerint). A ↑ / ↓ itt is a lépéssel állít.
+   */
+  decimalText?: boolean;
   id?: string;
   className?: string;
   disabled?: boolean;
@@ -64,6 +69,7 @@ export function NumberField({
   format = defaultFormat,
   onChange,
   onLimit,
+  decimalText = false,
   id,
   className = "aq-num-input",
   disabled,
@@ -90,12 +96,13 @@ export function NumberField({
     dirtyRef.current = false;
   }, [value]);
 
-  const parsed = draft !== null ? parseNumberDraft(draft, min, max) : null;
+  const parse = (raw: string) => parseNumberDraft(decimalText ? raw.replace(",", ".") : raw, min, max);
+  const parsed = draft !== null ? parse(draft) : null;
   const invalid = parsed !== null && parsed.kind !== "ok";
   const displayValue = draft !== null ? draft : format(value);
 
   const commitDraft = (raw: string, keepFocus: boolean) => {
-    const res = parseNumberDraft(raw, min, max);
+    const res = parse(raw);
     dirtyRef.current = false;
     if (res.kind === "ok") {
       lastCommittedRef.current = res.value;
@@ -140,10 +147,9 @@ export function NumberField({
     <input
       ref={inputRef}
       id={id}
-      type="number"
-      min={min}
-      max={max}
-      step={step}
+      {...(decimalText
+        ? { type: "text", inputMode: "decimal", role: "spinbutton", "aria-valuemin": min, "aria-valuemax": max, "aria-valuenow": value, autoComplete: "off" }
+        : { type: "number", min, max, step })}
       disabled={disabled}
       aria-label={ariaLabel}
       aria-invalid={invalid || undefined}
@@ -160,7 +166,7 @@ export function NumberField({
         if (focusStartValueRef.current === null) focusStartValueRef.current = value;
         dirtyRef.current = true;
         setDraft(raw);
-        const res = parseNumberDraft(raw, min, max);
+        const res = parse(raw);
         if (res.kind === "ok") {
           lastCommittedRef.current = res.value;
           onChange(res.value);
@@ -184,6 +190,17 @@ export function NumberField({
           if (dirtyRef.current && draft !== null) {
             commitDraft(draft, focusedRef.current);
           }
+          return;
+        }
+        if (decimalText && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          const from = draft !== null ? parse(draft) : null;
+          const base = from?.kind === "ok" ? from.value : value;
+          const next = Math.min(max, Math.max(min, Number((base + (e.key === "ArrowUp" ? 1 : -1) * (step ?? 1)).toFixed(6))));
+          dirtyRef.current = false;
+          lastCommittedRef.current = next;
+          setDraft(format(next));
+          if (!Object.is(next, value)) onChange(next);
           return;
         }
         if (e.key === "Escape") {

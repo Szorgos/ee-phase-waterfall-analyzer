@@ -154,7 +154,7 @@ describe("Tartomány: az ablak és a grafikon", () => {
     chart();
     await open();
     expect(value("c-range-x-lo")).toBe("20");
-    expect((q("c-range-reset") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("c-range-reset")!.getAttribute("aria-disabled")).toBe("true");
     click(q("c-range-bass"));
     expect(xOf()).toEqual([10, 200]);
     expect(value("c-range-x-lo")).toBe("10");

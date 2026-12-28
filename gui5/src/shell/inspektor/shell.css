@@ -1396,7 +1396,25 @@
   }
 }
 
-/* K2 – a lejátszósáv az elfogadott A terv szerint: egyetlen sor a kártyák felületén, vékony felső vonallal.
+/* „Ugrás a DSP-lánchoz”: a színpad bal felső sarka fölött, csak billentyűs fókuszban látszik */
+.e2-skip {
+  position: fixed;
+  z-index: var(--z-popover);
+  inset-block-start: calc(var(--topbar-h) + 60px);
+  inset-inline-start: 14px;
+  gap: 0;
+  white-space: pre;
+  background-color: var(--surface-2);
+  box-shadow: var(--shadow-pop);
+}
+
+.e2-skip:not(:focus) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* K2 – a lejátszósáv az elfogadott A terv szerint: egyetlen sor egy kerek kártyán (2026-12-28), a többi kártyával
+ * egyforma réssel és sarokkal; fölötte a törzs saját rése van.
  * Balra a szám (borító, cím, előadó, formátum), utána a szállítógombok, a pozíció (a csúszka kapja az összes
  * felszabaduló helyet), végül a kimenet és a hangerő. A négy rész a PlayerBar négy gyereke, ebben a sorrendben. */
 .e2-playerbar {
@@ -1405,9 +1423,11 @@
   gap: 18px;
   height: var(--playerbar-h);
   flex-shrink: 0;
+  margin: 0 var(--frame-gap) var(--frame-gap);
   padding-inline: 14px;
   background-color: var(--card-bg);
-  border-top: var(--stroke) solid var(--card-edge);
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: var(--r-card);
   z-index: var(--z-sticky);
   min-width: 0;
 }

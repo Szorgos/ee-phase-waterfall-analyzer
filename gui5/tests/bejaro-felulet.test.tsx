@@ -234,6 +234,8 @@ describe("„Bitpontos” jelvény és a kimenet hangereje", () => {
 describe("Üres sávtáblázat", () => {
   it("a saját gombjára is utal, a gomb tényleges feliratával, minden nyelven", () => {
     useDspStore.setState((s) => ({ hasEngineState: true, modules: { ...s.modules, eq: true }, bands: [] }));
+    // Üresen magától csukva van; a felhasználó kinyitotta
+    localStorage.setItem("aqulify_eq_band_table_open", "1");
     render(<EqBandTable />);
     const langs = Object.keys(window.AQ_I18N!);
     expect(langs.length).toBe(23);

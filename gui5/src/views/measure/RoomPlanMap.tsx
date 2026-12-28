@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { shouldDrawFrame, isStageVisible, useReducedMotion } from "@/analog/useAnalogFeed";
+import { sliderReset } from "@/components/sliderReset";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
   contourSegments,
@@ -18,7 +19,7 @@ import type { RoomLayout, RoomPoint, RoomSize } from "@/dsp/roomModes";
 import type { RoomOpening } from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
 import { planGeometry, VIEW_H, VIEW_W, viewScale } from "@/views/measure/RoomPlanDrawing";
-import type { RoomPlanChannel, RoomPlanMap } from "@/views/measure/roomPlanStore";
+import { DEFAULT_MAP_FREQ, type RoomPlanChannel, type RoomPlanMap } from "@/views/measure/roomPlanStore";
 import type { T } from "@/views/measure/useMeasureModel";
 
 /** A hangerőtérkép szintvonalainak távolsága és a színskála hossza (dB). */
@@ -515,6 +516,7 @@ export function RoomMapPanel({
           value={freq}
           onChange={(e) => onFreq(Number(e.target.value))}
           aria-valuetext={hz(freq)}
+          {...sliderReset(t, hz(DEFAULT_MAP_FREQ), () => onFreq(DEFAULT_MAP_FREQ))}
           data-testid="room-plan-map-freq"
         />
         <strong className="w-[68px] shrink-0 text-end text-ink tabular-nums" data-testid="room-plan-map-hz">

@@ -2,7 +2,7 @@ import { CircleHelp } from "lucide-react";
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { easedNow, EVEN_AMOUNT, hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, tubeLimit, type MoodId } from "@/dsp/harmonics";
+import { DEFAULT_HARMONICS, easedNow, EVEN_AMOUNT, hasEffect, MAX_PCT, MOODS, moodOf, moodPatch, tubeLimit, type MoodId } from "@/dsp/harmonics";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { About } from "./About";
@@ -50,6 +50,7 @@ function Moods() {
       <HarmSlider
         label={t("harm.amount")}
         value={p.amount}
+        def={DEFAULT_HARMONICS.amount}
         max={100}
         kind="both"
         onChange={(amount) => setHarmonics({ amount })}
@@ -110,7 +111,7 @@ function Topologies() {
           </button>
         ))}
       </div>
-      <HarmSlider label={t("harm.drive")} value={tube.drive} max={100} kind="odd" onChange={(drive) => setHarmonics({ tube: { drive } })} testId="harm-drive">
+      <HarmSlider label={t("harm.drive")} value={tube.drive} def={DEFAULT_HARMONICS.tube.drive} max={100} kind="odd" onChange={(drive) => setHarmonics({ tube: { drive } })} testId="harm-drive">
         <div className="aq-harm-scale" style={{ gridTemplateColumns: `${tubeLimit(tube.topology)}% 1fr` }}>
           <span>{t("harm.realistic")}</span>
           <span data-over="true">{t("harm.stronger")}</span>

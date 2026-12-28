@@ -20,11 +20,14 @@ import {
 } from "lucide-react";
 import { translate, type LangCode } from "@/i18n";
 import { ageDays, calDiffers, measuredSpan, micDiffers, phoneNoticeKey, resolvedMicId } from "@/dsp/storedMeasurement";
+import { sliderReset } from "@/components/sliderReset";
+import { ReasonButton } from "@/components/ReasonButton";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
+  DEFAULT_ROOM_LEVEL_DB,
   calFieldsForMeasurement,
   hasRoomVerifyCap,
   ROOM_SWEEP_SECS,
@@ -758,6 +761,7 @@ export function RoomCorrectionDialog() {
                       step={1}
                       value={room.levelDb}
                       onChange={(e) => setRoomLevelDb(Number(e.target.value))}
+                      {...sliderReset(t, `${DEFAULT_ROOM_LEVEL_DB} dBFS`, () => setRoomLevelDb(DEFAULT_ROOM_LEVEL_DB))}
                       data-testid="room-level-slider"
                     />
                   </label>
@@ -1222,16 +1226,15 @@ export function RoomCorrectionDialog() {
 
           {/* Lábléc: Vissza / Bezárás / Tovább (a 3. lépésen a mérés gombjai az elsődlegesek) */}
           <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-border shrink-0">
-            <button
-              type="button"
+            <ReasonButton
               className="aq-btn h-[30px] text-[12px]"
-              disabled={room.step <= 1 || room.sweepRunning}
+              reason={room.sweepRunning ? t("why.sweep") : room.step <= 1 ? t("why.firstStep") : null}
               onClick={() => setRoomStep((room.step - 1) as 1 | 2 | 3)}
               data-testid="btn-room-prev"
             >
               <ArrowLeft size={13} className="rtl:rotate-180" aria-hidden="true" />
               <span>{t("rw.navBack")}</span>
-            </button>
+            </ReasonButton>
 
             <div className="flex items-center gap-2 aq-actions">
               <button type="button" className="aq-btn h-[30px] text-[12px]" onClick={handleClose}>

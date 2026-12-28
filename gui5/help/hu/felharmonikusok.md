@@ -19,11 +19,12 @@ színét. A modul ebből tesz hozzá egy keveset. A **páros** kísérőhangok b
 ## Lépések
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és válaszd a [Felharmonikusok](ui:mod.harmonics) modult.
 2. Válassz egy hangulatot. Ezzel a modul be is kapcsol.
-3. Állítsd be a [Mennyi legyen?](ui:harm.amount) csúszkát.
+3. Állítsd be a [Mennyi legyen?](ui:harm.amount) csúszkát, vagy írd be mellé a számot. Dupla kattintásra visszaáll 100%-ra.
 4. Váltogass a [Feldolgozott](ui:ab.processed) és az [Eredeti](ui:ab.original) között.
 
 ## A többi beállítás
 - **Sávok:** a mély, a közép és a magas hangok külön állíthatók. A határok a képen húzhatók.
+  Dupla kattintásra egy sáv csúszkája a választott hangulat értékére áll vissza.
 - [Csak ez a sáv hasson](ui:harm.solo) – a zene teljes marad, csak a többi sáv hatása hallgat el.
 - [Azonos hangerővel](ui:harm.match) – hagyd bekapcsolva, különben a hangosabb tűnik jobbnak.
 - [Hangerővel erősödő](ui:harm.dynLoud) – a halk részek tiszták maradnak, a hangosak színesebbek.

@@ -26,6 +26,9 @@ import {
 } from "@/dsp/rigMap";
 import type { TargetNormOption, TolerancePreset } from "@/dsp/targetBand";
 
+/** A célgörbe hozzáadott dőlésének alapértéke (dB/oktáv). */
+export const DEFAULT_TARGET_TILT = 0;
+
 export const EQ_TARGETS_STORAGE_KEY = "aqulify_eq_targets";
 export const OWN_HEADPHONE_STORAGE_KEY = "aqulify_hp_own";
 
@@ -100,7 +103,7 @@ function readPersistedTargets(): Omit<PersistedEqTargets, "v"> {
     showAllKinds: false,
     tolerance: "normal",
     norm: "band",
-    tiltDbPerOct: 0,
+    tiltDbPerOct: DEFAULT_TARGET_TILT,
     visibility: { measured: true, target: true, expected: true },
     showEqWithMeasurement: false,
   };
@@ -547,7 +550,7 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
         showAllKinds: false,
         tolerance: "normal",
         norm: "band",
-        tiltDbPerOct: 0,
+        tiltDbPerOct: DEFAULT_TARGET_TILT,
         visibility: { measured: true, target: true, expected: true },
         showEqWithMeasurement: false,
         lastHeadphone: null,

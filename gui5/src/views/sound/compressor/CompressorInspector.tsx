@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ParamSlider } from "@/components/ParamControls";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { compBandsPatch, readCompressorLive, type CompressorLive } from "@/dsp/compressor";
+import { compBandsPatch, compDefaults, readCompressorLive, type CompressorLive } from "@/dsp/compressor";
 import { bandEdges } from "@/dsp/harmonics";
 import { useDspStore } from "@/store/dspStore";
 import { subscribeSpectrum } from "@/ws/session";
@@ -90,6 +90,7 @@ function BandsCard() {
               label={t("comp.bandAmount")}
               ariaLabel={`${name(b)}: ${t("comp.bandAmount")}`}
               value={p.pct[b]!}
+              def={compDefaults(p).pct[b]!}
               max={100}
               onChange={(v) => setCompressor({ pct: p.pct.map((x, i) => (i === b ? v : x)) })}
               testId="comp-band-pct"
@@ -108,6 +109,7 @@ export function CompressorCards({ header = true }: { header?: boolean }) {
   const p = useDspStore((s) => s.compressor);
   const setCompressor = useDspStore((s) => s.setCompressor);
   const setCompare = useDspStore((s) => s.setCompressorCompare);
+  const def = compDefaults(p);
   return (
     <>
       <ModuleHead
@@ -123,10 +125,10 @@ export function CompressorCards({ header = true }: { header?: boolean }) {
       <div className="aq-harm-rest">
         <BandsCard />
         <MoreCard n={4} testId="btn-comp-more">
-          <ParamSlider label={t("comp.attack")} value={p.attack} min={1} max={200} step={1} unit="ms" onChange={(attack) => setCompressor({ attack })} testId="input-comp-attack" />
-          <ParamSlider label={t("comp.release")} value={p.release} min={50} max={3000} step={10} unit="ms" onChange={(release) => setCompressor({ release })} testId="input-comp-release" />
-          <ParamSlider label={t("comp.maxUp")} value={p.maxUp} min={0} max={24} step={1} unit="dB" onChange={(maxUp) => setCompressor({ maxUp })} testId="input-comp-maxup" />
-          <ParamSlider label={t("comp.floor")} value={-p.floor} min={-80} max={-20} step={1} unit="dB" onChange={(v) => setCompressor({ floor: -v })} testId="input-comp-floor" />
+          <ParamSlider label={t("comp.attack")} value={p.attack} def={def.attack} min={1} max={200} step={1} unit="ms" onChange={(attack) => setCompressor({ attack })} testId="input-comp-attack" />
+          <ParamSlider label={t("comp.release")} value={p.release} def={def.release} min={50} max={3000} step={10} unit="ms" onChange={(release) => setCompressor({ release })} testId="input-comp-release" />
+          <ParamSlider label={t("comp.maxUp")} value={p.maxUp} def={def.maxUp} min={0} max={24} step={1} unit="dB" onChange={(maxUp) => setCompressor({ maxUp })} testId="input-comp-maxup" />
+          <ParamSlider label={t("comp.floor")} value={-p.floor} def={-def.floor} min={-80} max={-20} step={1} unit="dB" onChange={(v) => setCompressor({ floor: -v })} testId="input-comp-floor" />
           <p className="aq-harm-hint">{t("comp.floorHint")}</p>
         </MoreCard>
       </div>

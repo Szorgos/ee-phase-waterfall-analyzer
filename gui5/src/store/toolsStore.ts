@@ -673,6 +673,17 @@ async function releaseBurnAudioResources(): Promise<void> {
   setNativeKeepAwake(false);
 }
 
+/** A kész szobai célgörbék kezdőértékei. */
+export const ROOM_TARGET_DEFAULTS: Readonly<Record<RoomTargetModel, Readonly<{ bassDb: number; trebleDb: number; kneeHz: number }>>> = {
+  room_balanced: { bassDb: 4.0, trebleDb: -3.0, kneeHz: 160 },
+  room_warm: { bassDb: 6.0, trebleDb: -3.0, kneeHz: 160 },
+  flat: { bassDb: 0.0, trebleDb: 0.0, kneeHz: 160 },
+  room_preserve: { bassDb: 0.0, trebleDb: 0.0, kneeHz: 160 },
+};
+/** A mérőhang szintje (dBFS) és a hangerő-tartalék (dB) alapértéke. */
+export const DEFAULT_ROOM_LEVEL_DB = -20;
+export const DEFAULT_ROOM_HEADROOM_DB = -4;
+
 const DEFAULT_ROOM: RoomCorrectionState = {
   step: 1,
   devicesAvailable: true,
@@ -685,7 +696,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   cal: readMicCalStorage(readRoomMicStorage() ?? "default"),
   calError: null,
 
-  levelDb: -20,
+  levelDb: DEFAULT_ROOM_LEVEL_DB,
   levelCheckRunning: false,
   micPeakDb: null,
   micHoldDb: null,
@@ -710,12 +721,10 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   lrPolarityCheck: null,
   eqMode: "split",
   target: "room_balanced",
-  bassDb: 4.0,
-  trebleDb: -3.0,
-  kneeHz: 160,
+  ...ROOM_TARGET_DEFAULTS.room_balanced,
   smoothing: "var",
   loadedSmoothing: null,
-  headroomDb: -4.0,
+  headroomDb: DEFAULT_ROOM_HEADROOM_DB,
   bandOff: ROOM_BANDS_ALL_ON,
   appliedBandOff: ROOM_BANDS_ALL_ON,
 
@@ -2396,13 +2405,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   },
 
   setRoomTargetPreset: (target) => {
-    const defaults: Record<RoomTargetModel, { bassDb: number; trebleDb: number; kneeHz: number }> = {
-      room_balanced: { bassDb: 4.0, trebleDb: -3.0, kneeHz: 160 },
-      room_warm: { bassDb: 6.0, trebleDb: -3.0, kneeHz: 160 },
-      flat: { bassDb: 0.0, trebleDb: 0.0, kneeHz: 160 },
-      room_preserve: { bassDb: 0.0, trebleDb: 0.0, kneeHz: 160 },
-    };
-    const d = defaults[target];
+    const d = ROOM_TARGET_DEFAULTS[target];
     set((prev) => ({
       room: {
         ...prev.room,

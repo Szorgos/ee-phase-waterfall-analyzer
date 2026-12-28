@@ -8,7 +8,7 @@ import {
 } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_OUTSTAGE, useDspStore } from "@/store/dspStore";
 import { QualityNote } from "../SoundQualityCard";
 
 const DITHER_KEYS = ["os.ditherOff", "os.ditherTpdf", "os.ditherShaped"] as const;
@@ -41,6 +41,7 @@ export function OutstagePanel() {
         <ParamSlider
           label={t("ctl.osDelay")}
           value={os.delayL}
+          def={DEFAULT_OUTSTAGE.delayL}
           min={0}
           max={50}
           step={0.01}
@@ -51,6 +52,7 @@ export function OutstagePanel() {
         <ParamSlider
           label={t("ctl.osGain")}
           value={os.gainL}
+          def={DEFAULT_OUTSTAGE.gainL}
           min={-24}
           max={6}
           step={0.1}
@@ -71,6 +73,7 @@ export function OutstagePanel() {
         <ParamSlider
           label={t("ctl.osDelay")}
           value={os.delayR}
+          def={DEFAULT_OUTSTAGE.delayR}
           min={0}
           max={50}
           step={0.01}
@@ -81,6 +84,7 @@ export function OutstagePanel() {
         <ParamSlider
           label={t("ctl.osGain")}
           value={os.gainR}
+          def={DEFAULT_OUTSTAGE.gainR}
           min={-24}
           max={6}
           step={0.1}
