@@ -935,7 +935,21 @@ struct VideoWindow::Impl {
                  std::to_string(g.width * sc) + ",\"height\":" + std::to_string(g.height * sc) + ",\"primary\":" +
                  (gdk_monitor_is_primary(m) ? "true" : "false") + ",\"here\":" + (m == here ? "true" : "false") + "}";   // a HDR-képességet a GDK nem mondja meg
         }
-        return s + "]" + "}";
+        return s + "]" + (plainFedora() ? ",\"codecGuide\":\"fedora\"" : "") + "}";
+    }
+
+    /**
+     * Sima Fedora-e: ott a rendszer csomagjaiból kimarad a H.264 és a H.265 teljes dekódere, és a lap megmondja, honnan
+     * pótolható. A Fedorára épülő, de saját néven futó rendszerek mást adnak, a képfájlból frissülőkön (ostree) pedig a parancsok
+     * nem működnek: ezeken a lap nem jelenik meg.
+     */
+    static bool plainFedora() {
+        std::error_code ec;
+        if (std::filesystem::exists("/run/ostree-booted", ec)) return false;
+        std::ifstream f("/etc/os-release");
+        for (std::string l; std::getline(f, l);)
+            if (l == "ID=fedora" || l == "ID=\"fedora\"") return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ átlátszó ablak, a kép helye
@@ -1380,7 +1394,11 @@ std::string VideoWindow::call(const std::string& request) {
         d_->applySubPos();
     } else if (op == "subfile") d_->subtitleFile();
     else if (op == "copy") d_->copyShot();
-    else if (op == "drop") d_->drop();
+    else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja
+        const std::string text = r.get("text") ? r.get("text")->stringOr("") : "";
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.c_str(), static_cast<gint>(text.size()));
+        return text.empty() ? "null" : "{\"ok\":true}";
+    } else if (op == "drop") d_->drop();
     else if (op == "lines") {
         const std::string e = d_->prop("current-tracks/sub/external-filename");
         const int sid = static_cast<int>(dbl(d_->prop("current-tracks/sub/id")));
