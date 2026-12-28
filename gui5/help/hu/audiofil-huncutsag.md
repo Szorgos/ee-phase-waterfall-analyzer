@@ -1,16 +1,16 @@
 ---
 id: audiofil-huncutsag
-title: "Audiofil úri huncutság: csak a zene fut"
+title: "Audiofil úri huncutság: ami várhat, az vár"
 lang: hu
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM-lejátszás, memóriarögzítés, mlock, VirtualLock, valós idejű hangszál, SCHED_FIFO, MMCSS, háttérmunka, NAS, audiofil]
+keywords: [RAM-lejátszás, memóriarögzítés, mlock, VirtualLock, valós idejű hangszál, hangszál elsőbbsége, SCHED_FIFO, MMCSS, háttérmunka, NAS, audiofil]
 phrases: [zene lejátszása memóriából, a grafikon szünetel, eltűnt a spektrum, kevesebb terhelés zenehallgatás közben]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
 ---
-**Röviden:** amíg szól a zene, a program félreteszi a hanghoz nem kellő munkáit. A hangmintákhoz nem nyúl.
+**Röviden:** amíg szól a zene, a program félretesz néhány, a hanghoz nem kellő munkát. A hangmintákhoz nem nyúl.
 
 ## Hol van?
 A [Beállítások](ui:nav.settings) [Lejátszó](ui:dev.tabPlayer) lapjának legalján, a ritkán kellő beállítások között, a neve
@@ -26,8 +26,8 @@ A [Beállítások](ui:nav.settings) [Lejátszó](ui:dev.tabPlayer) lapjának leg
   végét. A grafikont a [Mutasd most](ui:quiet.showNow) gomb hozza vissza, amíg a zene szól.
 
 ## Ami kikapcsolva is így van
-- **Valós idejű hangszál** (Linuxon SCHED_FIFO, Windowson MMCSS „Pro Audio”): a hangot adó programrész elsőbbséget kér a
-  többivel szemben. Hogy megkapta-e, a rendszer dönti el, és a kapcsoló alatt látod.
+- **Hangszál elsőbbsége:** Linuxon közvetlen ALSA-kimeneten SCHED_FIFO-t, Windowson WASAPI-kimeneten MMCSS-t kérünk. Linuxon
+  a megosztott kimeneten a hangszál normál elsőbbségű. Amit a rendszer visszajelez, azt a kapcsoló alatt látod.
 - **Önálló hangmotor:** Linuxon és Windowson a hang külön folyamatban készül, ezért a felület bezárása nem állítja le. macOS-en
   a motor és a felület egy alkalmazás.
 
@@ -48,5 +48,4 @@ Az ok: a rendszeredbe nem nyúlunk bele. A telefonos vezérlés, a hálózati le
 Nagyon nagy fájlnál vagy kevés szabad memóriánál a szám az eredeti helyéről szól. A többi rész akkor is működik.
 
 ## Akkor minek van?
-Mert jóleső érzés, hogy a program lejátszás közben csak a szükségessel foglalkozik. Úri huncutság. Azt nem állítjuk, hogy
-jobban szól tőle.
+Mert jóleső érzés, hogy ami várhat, az megvárja a zene végét. Úri huncutság. Azt nem állítjuk, hogy jobban szól tőle.

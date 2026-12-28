@@ -906,17 +906,17 @@ Nothing. The view does not touch the sound and does not add an “analog” soun
 - It is not a calibrated instrument for setting recording levels.
 `,Fge=`---
 id: audiofil-huncutsag
-title: "Audiophile indulgence: only the music runs"
+title: "Audiophile indulgence: what can wait, waits"
 lang: en
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM playback, memory locking, mlock, VirtualLock, real-time audio thread, SCHED_FIFO, MMCSS, background work, NAS, audiophile]
+keywords: [RAM playback, memory locking, mlock, VirtualLock, real-time audio thread, audio thread priority, SCHED_FIFO, MMCSS, background work, NAS, audiophile]
 phrases: [play music from memory, the graph is paused, the spectrum disappeared, less load while listening]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
 ---
-**In short:** while music plays, the program puts aside work that the sound does not need. It does not touch the audio samples.
+**In short:** while music plays, the program puts aside some work that the sound does not need. It does not touch the audio samples.
 
 ## Where is it?
 At the bottom of the [Player](ui:dev.tabPlayer) page in [Settings](ui:nav.settings), among the rarely needed options. It is
@@ -932,8 +932,9 @@ called [Audiophile indulgence](ui:quiet.name).
   ends. The [Show it now](ui:quiet.showNow) button brings the graph back while the music plays.
 
 ## What works this way even when it is off
-- **Real-time audio thread** (SCHED_FIFO on Linux, MMCSS "Pro Audio" on Windows): the part that delivers the sound asks for
-  priority over the rest. The system decides whether it gets it, and you can see the answer below the switch.
+- **Audio thread priority:** we ask for SCHED_FIFO on Linux with direct ALSA output, and for MMCSS on Windows with WASAPI
+  output. On Linux with shared output, the audio thread has normal priority. What the system reports back is shown below the
+  switch.
 - **Separate audio engine:** on Linux and Windows the sound is made in its own process, so closing the window does not stop it.
   On macOS the engine and the window are one application.
 
@@ -954,8 +955,8 @@ The reason: we do not interfere with your system. Phone control, network playbac
 With a very large file or little free memory, the track plays from its original location. The rest still works.
 
 ## Then what is it for?
-Because it feels good to know that the program only does what is needed while music plays. An indulgence. We do not claim that
-it sounds better.
+Because it feels good to know that whatever can wait, waits until the music ends. An indulgence. We do not claim that it
+sounds better.
 `,Hge=`---
 id: auto-profil
 title: "Auto Profile: switching by itself"
@@ -5136,17 +5137,17 @@ Semmit. A nézet nem nyúl a hanghoz, és nem ad hozzá „analóg” hangzást.
 - Hangfelvételi szintbeállításhoz nem hitelesített műszer.
 `,uxe=`---
 id: audiofil-huncutsag
-title: "Audiofil úri huncutság: csak a zene fut"
+title: "Audiofil úri huncutság: ami várhat, az vár"
 lang: hu
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM-lejátszás, memóriarögzítés, mlock, VirtualLock, valós idejű hangszál, SCHED_FIFO, MMCSS, háttérmunka, NAS, audiofil]
+keywords: [RAM-lejátszás, memóriarögzítés, mlock, VirtualLock, valós idejű hangszál, hangszál elsőbbsége, SCHED_FIFO, MMCSS, háttérmunka, NAS, audiofil]
 phrases: [zene lejátszása memóriából, a grafikon szünetel, eltűnt a spektrum, kevesebb terhelés zenehallgatás közben]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
 ---
-**Röviden:** amíg szól a zene, a program félreteszi a hanghoz nem kellő munkáit. A hangmintákhoz nem nyúl.
+**Röviden:** amíg szól a zene, a program félretesz néhány, a hanghoz nem kellő munkát. A hangmintákhoz nem nyúl.
 
 ## Hol van?
 A [Beállítások](ui:nav.settings) [Lejátszó](ui:dev.tabPlayer) lapjának legalján, a ritkán kellő beállítások között, a neve
@@ -5162,8 +5163,8 @@ A [Beállítások](ui:nav.settings) [Lejátszó](ui:dev.tabPlayer) lapjának leg
   végét. A grafikont a [Mutasd most](ui:quiet.showNow) gomb hozza vissza, amíg a zene szól.
 
 ## Ami kikapcsolva is így van
-- **Valós idejű hangszál** (Linuxon SCHED_FIFO, Windowson MMCSS „Pro Audio”): a hangot adó programrész elsőbbséget kér a
-  többivel szemben. Hogy megkapta-e, a rendszer dönti el, és a kapcsoló alatt látod.
+- **Hangszál elsőbbsége:** Linuxon közvetlen ALSA-kimeneten SCHED_FIFO-t, Windowson WASAPI-kimeneten MMCSS-t kérünk. Linuxon
+  a megosztott kimeneten a hangszál normál elsőbbségű. Amit a rendszer visszajelez, azt a kapcsoló alatt látod.
 - **Önálló hangmotor:** Linuxon és Windowson a hang külön folyamatban készül, ezért a felület bezárása nem állítja le. macOS-en
   a motor és a felület egy alkalmazás.
 
@@ -5184,8 +5185,7 @@ Az ok: a rendszeredbe nem nyúlunk bele. A telefonos vezérlés, a hálózati le
 Nagyon nagy fájlnál vagy kevés szabad memóriánál a szám az eredeti helyéről szól. A többi rész akkor is működik.
 
 ## Akkor minek van?
-Mert jóleső érzés, hogy a program lejátszás közben csak a szükségessel foglalkozik. Úri huncutság. Azt nem állítjuk, hogy
-jobban szól tőle.
+Mert jóleső érzés, hogy ami várhat, az megvárja a zene végét. Úri huncutság. Azt nem állítjuk, hogy jobban szól tőle.
 `,dxe=`---
 id: auto-profil
 title: "Auto Profil: magától vált"
