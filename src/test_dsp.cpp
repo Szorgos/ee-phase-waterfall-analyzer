@@ -5962,7 +5962,7 @@ static void testMonoFirChain() {
               minWin, before, stepAfter, stepBefore, lat0, rEnd, A150 / 2.0);
     }
 
-    // 6. Mélyvágás frekvenciaváltása FIR-ben (20 -> 30 Hz): le-fel úsztatás (a késleltetés változik), ugrás nélkül
+    // 6. Mélyvágás frekvenciaváltása FIR-ben (20 -> 30 Hz): az új példány a régi mellett telik meg, utána 20 ms-os áttűnés; nincs csend
     {
         const auto chainOwner = makeChain();
         AetherChain& chain = *chainOwner;
@@ -5998,10 +5998,10 @@ static void testMonoFirChain() {
         size_t silent = 0;
         for (size_t i = change; i < n; ++i) silent += L[i] == 0.0f ? 1 : 0;
         const double endAmp = toneAmp(L, n - static_cast<size_t>(sr / 2), 200.0, sr) / 0.5;
-        CHECK(ok && ready && stepAfter < 1.1 * stepBefore && std::fabs(endAmp - 1.0) < 0.01 &&
+        CHECK(ok && ready && stepAfter < 1.1 * stepBefore && 1000.0 * silent / sr < 1.0 && std::fabs(endAmp - 1.0) < 0.01 &&
                   chain.monoBass().subLatency() == chain.monoBass().subFirLatency(30),
-              "mélyvágás 20 -> 30 Hz FIR-ben: legnagyobb lépés %.4f (előtte %.4f), néma rész %.1f ms (úsztatás és az új "
-              "késleltető vonal; a gép sebességétől függ), az új példány kész %.0f ms után, utána 200 Hz szintje %.3f, késleltetés %zu",
+              "mélyvágás 20 -> 30 Hz FIR-ben: legnagyobb lépés %.4f (előtte %.4f), néma rész %.1f ms, az új "
+              "példány kész %.0f ms után, utána 200 Hz szintje %.3f, késleltetés %zu",
               stepAfter, stepBefore, 1000.0 * silent / sr, readyAt ? 1000.0 * (readyAt - change) / sr : -1.0, endAmp,
               chain.monoBass().subLatency());
     }
