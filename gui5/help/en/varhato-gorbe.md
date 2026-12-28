@@ -19,14 +19,16 @@ The EQ curve alone only shows what the program changes. The **expected curve** t
 measured room, so you can see whether you get closer to the target.
 
 ## What do you need?
-- A room measurement.
-- A target curve made for rooms on the graph. With a headphone target the room measurement is not used.
+- For speakers: a room measurement, and a target curve made for rooms. With a headphone target the room measurement is not used.
+- For headphones: a profile loaded from the AutoEq list. If a raw measurement exists, it comes with the profile.
 - A correction: EQ bands, or a filter file in the [Convolver](ui:mod.convolver) module.
 
 ## Steps
 1. Open the [Sound](ui:view.sound) page, and choose the [Equalizer](ui:mod.eq) module.
-2. In the [View](ui:eq.viewMenu) menu above the graph, use the [Target](ui:eqTarget.btn) button to choose a target made for rooms.
-3. Read the label on the graph.
+2. In the row above the graph, choose a target curve at [Target](ui:eqTarget.btn).
+3. In the same row you can switch what is shown: [Measured](ui:eqTarget.measured), [Target](ui:eqTarget.btn),
+   [Expected result](ui:eqTarget.expected), [EQ curve](ui:eqTarget.eqCurve). For headphones the EQ curve and its handles are
+   hidden at first.
 
 ## What does the label mean?
 - [Expected: measured + EQ](ui:eqTarget.expectedBadge) – the measurement and your current EQ bands together.
@@ -44,6 +46,7 @@ curve appears.
 Nothing. This is only a picture; the correction is what changes the sound.
 
 ## Common mistakes
+- **You take the headphone curve for your own pair.** Another pair was measured; yours may differ.
 - **You take it for a measurement.** Reality can differ. For a sure answer, use
   [Verification measurement…](ui:verify.openBtn) in the measurement view.
 - **You compare with an old measurement.** If you have rearranged the room since then, the expected curve is not true either.

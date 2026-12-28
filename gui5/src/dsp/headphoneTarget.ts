@@ -332,9 +332,10 @@ function parsePair(fRaw: string | undefined, dRaw: string | undefined, lineNo: n
 
 /**
  * AutoEq CSV (mérés: `results/.../<név>.csv`, célgörbe: `targets/<név>.csv`). A fejlécben kötelező a `frequency` és a
- * `raw` oszlop; a többi oszlop (smoothed, error, target …) nem számít.
+ * választott oszlop (alapból `raw`); a többi oszlop (smoothed, error …) nem számít. A mérésfájl `target` oszlopa az a cél,
+ * amelyikre az AutoEq a kész EQ-t készítette.
  */
-export function parseAutoEqCsv(text: string): FrCurve {
+export function parseAutoEqCsv(text: string, column: "raw" | "target" = "raw"): FrCurve {
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
   let headerIdx = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -346,11 +347,11 @@ export function parseAutoEqCsv(text: string): FrCurve {
   if (headerIdx < 0) throw new FrParseError("empty", "Üres CSV");
   const header = lines[headerIdx]!.split(",").map((s) => s.trim().toLowerCase());
   const fCol = header.indexOf("frequency");
-  const rCol = header.indexOf("raw");
+  const rCol = header.indexOf(column);
   if (fCol < 0 || rCol < 0) {
     throw new FrParseError(
       "no_raw_column",
-      "A CSV fejlécében nincs `frequency` és `raw` oszlop",
+      `A CSV fejlécében nincs \`frequency\` és \`${column}\` oszlop`,
       headerIdx + 1
     );
   }

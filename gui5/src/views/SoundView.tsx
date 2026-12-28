@@ -13,6 +13,7 @@ import type { ViewSlots } from "@/types/layout";
 import type { ChainModuleId } from "@/ws/protocol";
 import { AnalogStage } from "./sound/AnalogStage";
 import { CompareCurves, type EqCompareCursorReadout } from "./sound/CompareCurves";
+import { CurveSwitches } from "./sound/CurveSwitches";
 import { DspChainInspector } from "./sound/DspChainInspector";
 import { EqBandTable } from "./sound/EqBandTable";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
@@ -47,6 +48,7 @@ function EqStageCard() {
   const eqZoomX = useDspStore((s) => s.eqZoomX);
   const eqPanCenterU = useDspStore((s) => s.eqPanCenterU);
   const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
+  const eqExpanded = useDspStore((s) => s.eqExpanded);
   const [cursor, setCursor] = useState<EqCompareCursorReadout | null>(null);
 
   const axis = makeFreqAxis(eqFreqRange);
@@ -55,17 +57,20 @@ function EqStageCard() {
   return (
     <Card as="section" className="aq-sound-stage-card aq-sound-stage-card-eq">
       <EqHeaderControls />
-      {showBandLabelsEq && (
-        <BandLabelStrip
-          axis={axis}
-          uMin={uMin}
-          uMax={uMax}
-          padL={EQ_CANVAS_PAD_L}
-          padR={EQ_CANVAS_PAD_R}
-          testId="eq-band-label-strip"
-        />
-      )}
-      <EqSpectrumCanvas onCursorReadout={setCursor} />
+      <CurveSwitches />
+      <div className="aq-eq-frame" data-expanded={eqExpanded || undefined}>
+        {showBandLabelsEq && (
+          <BandLabelStrip
+            axis={axis}
+            uMin={uMin}
+            uMax={uMax}
+            padL={EQ_CANVAS_PAD_L}
+            padR={EQ_CANVAS_PAD_R}
+            testId="eq-band-label-strip"
+          />
+        )}
+        <EqSpectrumCanvas onCursorReadout={setCursor} notesBelow />
+      </div>
       <TargetDownloadNotice />
       <CompareCurves cursor={cursor} />
       <EqBandTable />

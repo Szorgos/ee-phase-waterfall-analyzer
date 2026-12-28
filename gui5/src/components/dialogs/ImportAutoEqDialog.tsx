@@ -45,7 +45,9 @@ import {
   type NormalizedImportResult,
 } from "@/dsp/importApply";
 import { translate } from "@/i18n";
+import { loadAutoEqCurveSet, type AutoEqCurveSet } from "@/dsp/autoEqCurves";
 import { useAppStore } from "@/store/appStore";
+import { attachAutoEqCurves } from "@/store/autoEqCurves";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { folderInputAccept } from "@/ws/nativeBridge";
@@ -106,6 +108,9 @@ export function ImportAutoEqDialog() {
   const [rigFilter, setRigFilter] = useState<RigFilterKey>("all");
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
   const [onlineFeedback, setOnlineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  /** A mért és a célgörbe letöltésének állása a legutóbb betöltött EQ-hoz (az EQ-tól függetlenül). */
+  const [curveState, setCurveState] = useState<"loading" | AutoEqCurveSet | null>(null);
+  const curveReqRef = useRef(0);
   // A „saját célhoz igazítás” nézet modellje (null: találatlista)
   const [fitItem, setFitItem] = useState<AutoEqIndexItem | null>(null);
   // Ugyanaz a nézet a felhasználó saját mérésfájljaival (AutoEq-modell nélkül)
@@ -129,6 +134,7 @@ export function ImportAutoEqDialog() {
     if (!open) return;
     let alive = true;
     setOnlineFeedback(null);
+    setCurveState(null);
     setManualFeedback(null);
     setFitItem(null);
     setOwnFit(false);
@@ -194,6 +200,10 @@ export function ImportAutoEqDialog() {
     if (!api) return;
     setDownloadingPath(hp.path);
     setOnlineFeedback(null);
+    setCurveState(null);
+    // Ugyanarra a kattintásra a mért és a célgörbe is; az EQ nem vár rájuk, és a hibájuk nem buktatja el
+    const req = ++curveReqRef.current;
+    const curves = loadAutoEqCurveSet(hp);
     try {
       const text = await downloadAutoEqProfileText(hp);
       const parsed = parseImportText(text, api);
@@ -206,12 +216,17 @@ export function ImportAutoEqDialog() {
         resetOtherModules: false,
         kind: "autoeq",
         presetName,
+        measurement: { name: hp.name, path: hp.path, source: hp.source },
       });
       if (res.ok) {
         const note = skippedNote(parsed);
         const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${guardNote(res)}${note}`;
         setOnlineFeedback({ ok: true, text: msg });
         showToast(msg, note ? "warn" : "ok");
+        setCurveState("loading");
+        void attachAutoEqCurves(res.savedPresetName ?? presetName, hp, curves).then((set) => {
+          if (curveReqRef.current === req) setCurveState(set);
+        });
       }
     } catch (e) {
       const err = e instanceof Error ? e.message : "?";
@@ -219,6 +234,17 @@ export function ImportAutoEqDialog() {
     } finally {
       setDownloadingPath(null);
     }
+  };
+
+  const curveText = (c: "loading" | AutoEqCurveSet): string => {
+    if (c === "loading") return t("imp.curvesLoading");
+    const view = t("view.sound");
+    const noRaw = c.measurementError?.kind === "no_raw";
+    if (!c.targetName && (noRaw || c.measurement)) {
+      return `${noRaw ? t("hpc.noRaw") : t("imp.curvesMeasOnly", { view })} ${t("hpc.targetUnknownRig")}`;
+    }
+    if (!c.targetCurve || (!c.measurement && !noRaw)) return t("imp.curvesFail", { view });
+    return noRaw ? t("imp.curvesNoRaw") : t("imp.curvesOk", { view });
   };
 
   const ingestFileList = async (files: FileList | null) => {
@@ -589,6 +615,12 @@ export function ImportAutoEqDialog() {
                     )}
                     <span>{onlineFeedback.text}</span>
                   </div>
+                )}
+
+                {curveState && (
+                  <p className="m-0 px-3 text-[12px] text-ink-muted" role="status" data-testid="autoeq-curves-status">
+                    {curveText(curveState)}
+                  </p>
                 )}
 
                 {/* Találatlista (első 60 elem, mint 4.0 L12855) */}

@@ -11,6 +11,7 @@ import {
   type BuiltinRoomTargetDef,
   type RoomTargetModel,
 } from "@/dsp/builtinTargets";
+import { autoEqTargetKind } from "@/dsp/rigMap";
 import { interpolateLogF, smoothVariableOctave, type FrCurve } from "@/dsp/headphoneTarget";
 import {
   buildTargetBand,
@@ -110,6 +111,15 @@ export interface ComputeEqTargetOverlayInput {
    * görbét, a várható görbe `mért + szűrő`; az EQ ilyenkor nem szól (az Equalizer és a Convolver kizárja egymást).
    */
   filterResponse?: ((grid: readonly number[]) => FrCurve | null) | null;
+  /** Cél nélkül (nincs kiválasztva, vagy nincs letöltve) is készüljön mért és várható görbe a fejhallgató méréséből. */
+  soloMeasurement?: boolean;
+}
+
+/** A grafikonon bekapcsolt görbék (a kapcsolók a grafikon fölött állnak). */
+export interface OverlayVisibility {
+  measured: boolean;
+  target: boolean;
+  expected: boolean;
 }
 
 function targetKindOfId(
@@ -125,8 +135,7 @@ function targetKindOfId(
     return doc ? targetKindFromMeta(doc.meta) : null;
   }
   if (id.startsWith("autoeq:")) {
-    const name = id.slice("autoeq:".length).toLowerCase();
-    return name.includes("in-ear") ? "iem" : "headphone";
+    return autoEqTargetKind(id.slice("autoeq:".length));
   }
   return null;
 }
@@ -161,7 +170,8 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
     activeEntries.push({ slot: i as 0 | 1 | 2, id, kind });
   }
 
-  if (activeEntries.length === 0) {
+  const solo = Boolean(input.soloMeasurement && input.ownHpCurve);
+  if (activeEntries.length === 0 && !solo) {
     return {
       bands: [],
       activeBand: null,
@@ -176,8 +186,8 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
 
   // Aktív sáv kiválasztása (ha az activeSlot üres, az első érvényes sáv nyer)
   const chosenEntry =
-    activeEntries.find((e) => e.slot === input.activeSlot) ?? activeEntries[0]!;
-  const primaryKind = chosenEntry.kind;
+    activeEntries.find((e) => e.slot === input.activeSlot) ?? activeEntries[0];
+  const primaryKind: TargetKind = chosenEntry?.kind ?? "headphone";
 
   // Mérés forrása a fő (aktív) cél fajtája szerint:
   // szobacélnál a szobamérés, fejhallgató/IEM célnál a saját fejhallgató gyorsítótárazott mérése
@@ -260,14 +270,14 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
       id: entry.id,
       slot: entry.slot,
       kind: entry.kind,
-      active: entry.slot === chosenEntry.slot,
+      active: entry.slot === chosenEntry?.slot,
       builtinRoom,
       isApproximation,
       isAutoEq,
     });
   }
 
-  if (bands.length === 0) {
+  if (bands.length === 0 && !(solo && measurementSource === "headphone")) {
     return {
       bands: [],
       activeBand: null,
@@ -281,10 +291,10 @@ export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTa
   }
 
   // Ha az eredeti chosenEntry betöltés alatt állt (pl. még letöltődő AutoEq cél), az első kész sáv legyen aktív
-  if (!bands.some((b) => b.active)) {
+  if (bands.length > 0 && !bands.some((b) => b.active)) {
     bands[0] = { ...bands[0]!, active: true };
   }
-  const activeBand = bands.find((b) => b.active) ?? bands[0]!;
+  const activeBand = bands.find((b) => b.active) ?? null;
 
   const filter = measurement && input.filterResponse ? input.filterResponse(grid) : null;
   const expected = measurement
@@ -322,14 +332,20 @@ export function computeOverlayExtent(
   overlay: EqTargetOverlayResult,
   fMin: number,
   fMax: number,
-  nyquist: number
+  nyquist: number,
+  vis: OverlayVisibility = { measured: false, target: true, expected: true }
 ): { lo: number; hi: number } | null {
-  if (overlay.mode === "none" || overlay.bands.length === 0) return null;
-  return targetOverlayExtent(
-    overlay.bands,
-    overlay.expected ? { freq: overlay.expected.freq, db: overlay.expected.expectedDb } : null,
+  if (overlay.mode === "none") return null;
+  const e = overlay.expected;
+  const main = targetOverlayExtent(
+    vis.target ? overlay.bands : [],
+    e && vis.expected ? { freq: e.freq, db: e.expectedDb } : null,
     fMin,
     fMax,
     nyquist
   );
+  const meas =
+    e && vis.measured ? targetOverlayExtent([], { freq: e.freq, db: e.measuredNormDb }, fMin, fMax, nyquist) : null;
+  if (!main || !meas) return main ?? meas;
+  return { lo: Math.min(main.lo, meas.lo), hi: Math.max(main.hi, meas.hi) };
 }

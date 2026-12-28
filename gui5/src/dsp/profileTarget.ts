@@ -9,16 +9,49 @@
  * - `compare`: az összehasonlításra felvett további célok (legfeljebb 2), nem kötelező.
  *
  * Hiányzó mező: a profilnak nincs célja.
+ *
+ * A `measurement` mező ugyanígy működik: a profil EQ-jához tartozó AutoEq-mérés azonosítója (`{ name, path, source }`).
+ * A görbe maga nem kerül a profilba.
  */
 import { BUILTIN_ROOM_TARGETS, getBuiltinTarget } from "@/dsp/builtinTargets";
 import { MAX_TARGET_BANDS } from "@/dsp/eqTargetOverlay";
 import type { PresetEntry } from "@/dsp/presets";
+import { autoEqTargetKind, type IndexItemLike } from "@/dsp/rigMap";
 import { targetKindFromMeta, type TargetCurveDoc, type TargetKind } from "@/dsp/targetLibrary";
 
 export interface ProfileTarget {
   id: string;
   kind: TargetKind;
   compare?: string[];
+}
+
+export interface ProfileMeasurement extends IndexItemLike {
+  /** A cél azonosítója, amelyikre az AutoEq az EQ-t készítette (a mérésfájlból, biztosan). */
+  target?: string;
+  /** A betöltéskor beállított cél csak a mérőfejhez ajánlott volt. */
+  recommended?: boolean;
+}
+
+/** AutoEq-útvonal: relatív, visszalépés nélkül (letöltési cím készül belőle). */
+function validPath(v: unknown): v is string {
+  return (
+    typeof v === "string" && v.length > 0 && v.length <= 280 && !/^\/|[\\?#]|:\/\/|(^|\/)(\.|%2e){1,2}(\/|$)/i.test(v)
+  );
+}
+
+/** A profil EQ-jához tartozó mérés azonosítója; hibás vagy hiányzó mezőnél null. */
+export function readProfileMeasurement(entry: PresetEntry | undefined | null): ProfileMeasurement | null {
+  const raw = entry?.measurement;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.name !== "string" || !o.name || typeof o.source !== "string" || !validPath(o.path)) return null;
+  return {
+    name: o.name,
+    path: o.path,
+    source: o.source,
+    ...(validId(o.target) ? { target: o.target } : {}),
+    ...(o.recommended === true ? { recommended: true } : {}),
+  };
 }
 
 const KINDS: readonly TargetKind[] = ["room", "headphone", "iem"];
@@ -47,7 +80,7 @@ export function readProfileTarget(entry: PresetEntry | undefined | null): Profil
  */
 export function targetKindOfId(id: string, libItems: readonly TargetCurveDoc[]): TargetKind | null {
   if (id.startsWith("builtin:")) return getBuiltinTarget(id.slice("builtin:".length))?.kind ?? null;
-  if (id.startsWith("autoeq:")) return id.toLowerCase().includes("in-ear") ? "iem" : "headphone";
+  if (id.startsWith("autoeq:")) return autoEqTargetKind(id.slice("autoeq:".length));
   if (id.startsWith("lib:")) {
     const doc = libItems.find((d) => d.id === id.slice("lib:".length));
     return doc ? targetKindFromMeta(doc.meta) : null;
