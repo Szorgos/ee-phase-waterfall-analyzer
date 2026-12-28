@@ -43,10 +43,11 @@ Your own music, with the sound settings you have turned on.
 - **On macOS the folder cannot be read.** Allow it here: System Settings → Privacy & Security → Files & Folders.
 - **The network storage (NAS) does not appear.** Connect it in the system first: as a network drive on Windows, or mounted
   in the file system on Linux and Raspberry Pi.
-- **The external drive goes to sleep or the network is slow, and the music stops between tracks.** On the
+- **The external drive goes to sleep or the network is slow, and the music stutters.** On the
   [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer) tab turn on
-  [Copy the next track in advance](ui:ao.preload) (under [More settings](ui:set.more)). The program copies the next track in the queue to the computer while the
-  current one plays. The first track you start plays from its original place, and files over 400 MB are not copied.
+  [Load the track into memory](ui:ao.preload) (under [More settings](ui:set.more)). The current track is loaded into memory
+  while it plays, then the next one in the queue. Together they take at most one eighth of the computer's memory, and never
+  more than 2 GB. What does not fit plays from its original place.
 
 ## Limits
 - Supported formats: FLAC, WAV, AIFF, ALAC, MP3, AAC, Ogg Vorbis, Opus, WavPack and DSD.
