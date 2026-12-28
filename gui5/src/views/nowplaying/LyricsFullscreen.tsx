@@ -28,6 +28,7 @@ export function LyricsFullscreen({
       dialogClassName="aq-ly-fs"
       barTestIdPrefix="lyrics-fs"
       exitBtnTestId="btn-lyrics-fs-exit"
+      live={false}
       t={t}
       onClose={onClose}
     >

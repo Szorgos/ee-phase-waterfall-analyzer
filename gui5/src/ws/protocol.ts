@@ -432,6 +432,7 @@ export interface EngineStatusMessage {
   upsample?: UpsampleStatus;
   liveUpsample?: LiveUpsampleState;
   preload?: PreloadStatus;
+  quiet?: QuietStatus;
   [key: string]: unknown;
 }
 
@@ -440,13 +441,36 @@ export interface EngineStatusMessage {
  * motornál a mező hiányzik.
  */
 export interface PreloadStatus {
-  /** `off`: kikapcsolva vagy nem szól szám; `copied`: a másolatból szól; `skipped`: az eredetiről. A `loading` fenntartva. */
+  /**
+   * `off`: kikapcsolva vagy nem szól szám; `copied`: a másolatból szól; `skipped`: az eredetiről. Új motornál `loading`:
+   * a szám töltődik a memóriába (`pct`); `memory`: teljesen a memóriában van.
+   */
   state?: string;
   /** `skipped` oka: direct, late, too_big, no_space, read_error, write_error, sacd, cue, live */
   reason?: string;
   pct?: number;
   /** A hallott fájl mérete (2^20 bájt); 0: nem ismert */
   mb?: number;
+}
+
+/**
+ * Az „Audiofil úri huncutság” (`audio_opts.quietPlayback`) tényleges hatása (`status.quiet`). Régi motornál hiányzik. Amit
+ * a motor nem tud igazul megmondani, azt kihagyja, és a felület sem írja ki.
+ */
+export interface QuietStatus {
+  /** A saját lejátszó szól, és a háttérmunka tényleg szünetel */
+  active?: boolean;
+  /** Miért nem hat: off, idle, live, other_source, measuring */
+  reason?: string;
+  /** A zene memóriájának rögzítése */
+  memory?: "full" | "partial" | "failed" | "off";
+  lockedMb?: number;
+  wantMb?: number;
+  /** `noswap`: a motor szolgáltatásának lapozása van tiltva (nem mlock) */
+  lockBy?: "mlock" | "virtuallock" | "noswap" | "";
+  /** A hangszál visszaolvasott elsőbbsége */
+  rt?: "realtime" | "normal" | "unknown";
+  underruns?: number;
 }
 
 /**
@@ -748,6 +772,8 @@ export interface AudioOptsData {
   rgPreamp?: number;
   rgClip?: boolean;
   preload?: boolean;
+  /** „Audiofil úri huncutság”; csak az a motor ismeri, amelyik a `caps.quietPlayback`-et küldi */
+  quietPlayback?: boolean;
   loadAdvisor?: boolean;
   upsampleRule?: number;
   upsampleEngine?: number;
@@ -790,6 +816,7 @@ export interface AudioOptsCaps {
   asio?: boolean;
   asioDrivers?: Array<{ id: string; name: string }>;
   dop?: boolean;
+  quietPlayback?: boolean;
   [key: string]: unknown;
 }
 

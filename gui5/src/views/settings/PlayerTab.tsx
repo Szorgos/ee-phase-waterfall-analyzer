@@ -6,6 +6,7 @@ import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { DEFAULT_AUDIO_OPTS, useSystemStore } from "@/store/systemStore";
 import { preloadStatusText } from "@/utils/preloadStatus";
+import { QuietRow } from "./QuietRow";
 import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 
 /**
@@ -70,6 +71,7 @@ export function PlayerTab({
   const asioPath = lastStatus?.path?.asio;
   const preloadText = preloadStatusText(lang, lastStatus?.preload);
   const hasDop = caps.exclusive === true && caps.dop === true;
+  const hasQuiet = caps.quietPlayback === true;
   const rgPreamp = opts.rgPreamp ?? DEFAULT_AUDIO_OPTS.rgPreamp;
 
   return (
@@ -215,9 +217,9 @@ export function PlayerTab({
         )}
       </SetCard>
 
-      {/* Ritkán kell: a ReplayGain finomítása, előre másolás, natív DSD */}
+      {/* Ritkán kell: a ReplayGain finomítása, előre másolás, natív DSD, „Audiofil úri huncutság” */}
       <div className="aq-card aq-set-card">
-        <SetMore count={hasDop ? 4 : 3}>
+        <SetMore count={3 + Number(hasDop) + Number(hasQuiet)}>
           <SetRow as="label" label={t("ao.rgPreamp")}>
             <span className="aq-set-slider">
               <input
@@ -299,6 +301,8 @@ export function PlayerTab({
               />
             </SetRow>
           )}
+
+          {hasQuiet && <QuietRow name={t("quiet.name")} disabled={playerDisabled} />}
         </SetMore>
       </div>
 

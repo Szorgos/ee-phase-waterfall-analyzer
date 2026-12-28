@@ -1,0 +1,103 @@
+/* „Audiofil úri huncutság”: a beállítás kérdőjele és kis ablaka, és a szünetelő grafikon jelzése */
+.aq-quiet-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aq-quiet-name > label {
+  cursor: pointer;
+}
+
+.aq-quiet-help {
+  display: inline-flex;
+  margin-block: -5px;
+  padding: 5px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.aq-quiet-help:hover,
+.aq-quiet-help[data-popup-open] {
+  background-color: var(--accent-soft);
+}
+
+.aq-quiet-help:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.aq-popover-panel.aq-quiet-pop {
+  width: min(500px, calc(100vw - 16px));
+  max-height: var(--available-height);
+  padding: 18px 20px;
+  overflow-y: auto;
+  border-radius: var(--r-card);
+}
+
+.aq-quiet-pop > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.aq-quiet {
+  display: flex;
+  justify-content: center;
+}
+
+.aq-quiet > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 7px 8px 7px 13px;
+  border: var(--stroke) solid var(--border-strong);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-1);
+  color: var(--ink);
+  font-size: var(--fs-base);
+}
+
+.aq-quiet svg {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+:is(.aq-eq-frame, .aq-harm-view):has(> .aq-quiet) {
+  position: relative;
+}
+
+/* A rajz fölött: csak a jelzés fogja meg az egeret, mellette a görbe szerkeszthető marad */
+.aq-quiet[data-place="over"] {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 34px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.aq-quiet[data-place="over"] > div {
+  pointer-events: auto;
+}
+
+.aq-quiet[data-place="row"] {
+  flex: none;
+  padding-block: 8px;
+}
+
+.aq-quiet[data-place="stage"] {
+  flex: 1 1 auto;
+  align-items: center;
+  min-height: 220px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-0);
+}

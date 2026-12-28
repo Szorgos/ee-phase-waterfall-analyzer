@@ -71,6 +71,7 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   "halozati-vevo-upnp": { at: "settings", id: "output" },
   "kizarolagos-mod-asio": { at: "settings", id: "player" },
   "mashogy-szol": { at: "settings", id: "player" },
+  "audiofil-huncutsag": { at: "settings", id: "player" },
   dsd: { at: "settings", id: "player" },
   felmintavetelezes: { at: "settings", id: "rate" },
   terhelesjelzo: { at: "settings", id: "rate" },
