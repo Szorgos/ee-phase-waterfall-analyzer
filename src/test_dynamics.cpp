@@ -1376,6 +1376,58 @@ static void testChainSwitching() {
     }
 }
 
+/**
+ * 0 % és érték között, a valódi láncon, zengő akkordon, amely közben 14 dB-t halkul (így a Kompresszor emel): nem kattan, a
+ * hang nem marad ki, és 0 %-on előtte is, utána is bitre a bemenet szól.
+ */
+static void testFromZero() {
+    std::printf("[16b] 0 %% -> érték és érték -> 0 %%, zengő akkordon, a teljes láncon\n");
+    constexpr double sr = 48000.0;
+    static const double f[] = { 220.0, 277.18, 329.63, 440.0, 554.37, 659.26, 880.0 };
+    Vec x(static_cast<size_t>(7.0 * sr), 0.0f);
+    for (int k = 0; k * 0.3 < 6.5; ++k)
+        for (size_t i = static_cast<size_t>(k * 0.3 * sr), at = i; i < x.size(); ++i) {
+            const double t = static_cast<double>(i - at) / sr, in = std::min(t / 0.03, 1.0);
+            x[i] += static_cast<float>(0.05 * (0.5 - 0.5 * std::cos(kPi * in)) * std::exp(-t / 1.2) * std::sin(2.0 * kPi * f[k * 3 % 7] * t));
+        }
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double u = std::clamp((static_cast<double>(i) / sr - 3.5) / 0.3, 0.0, 1.0);
+        x[i] *= static_cast<float>(std::pow(10.0, -0.7 * (0.5 - 0.5 * std::cos(kPi * u))));
+    }
+    const size_t t0 = 72000, t1 = 216000;
+    double worst = -300.0, low = 0.0, gain = 0.0;
+    bool exact = true;
+    for (int bands : { 1, 3, 4 })
+        for (int w = 0; w < 3; ++w)
+            for (size_t phase : { size_t{0}, size_t{17}, size_t{31} }) {
+                ParamData d = compParams(bands, 0.0f);
+                const auto set = [&](float v) {
+                    if (w == 2) d.set(kFlagCompressor, v > 0.0f);
+                    d.compAmount = w == 2 ? 90.0f : v;
+                };
+                set(0.0f);
+                const auto c = makeChain(d);
+                Vec L(x.begin() + static_cast<ptrdiff_t>(phase), x.end()), R = L;
+                const Vec in = L;
+                for (size_t i = 0; i < L.size(); i += 480) {
+                    const size_t from = i >= t1 ? t1 : t0;
+                    if (i >= t0 && (w == 1 ? i <= from + 28800 : i == from)) {
+                        const float u = w == 1 ? static_cast<float>(i - from) / 28800.0f : 1.0f;
+                        set(std::round(90.0f * (from == t0 ? u : 1.0f - u)));
+                        c->applyParamsRT(d);
+                    }
+                    if (i == t1 - 480) gain = std::max(gain, static_cast<double>(c->compressorLive().gain[0]));
+                    c->process(&L[i], &R[i], std::min<size_t>(480, L.size() - i));
+                }
+                const size_t back = t1 + (w == 1 ? 28800 : 0) + 1920;
+                for (size_t i = 0; i < L.size(); ++i) if ((i < t0 || i >= back) && (L[i] != in[i] || R[i] != in[i])) exact = false;
+                worst = std::max(worst, hfPeak8k(L, sr, t0));
+                for (size_t i = t0 - 480; i + 480 < L.size(); i += 120) low = std::min(low, rmsDb(L, i, i + 480) - rmsDb(in, i, i + 480));
+            }
+    CHECK(worst < -80.0 && gain > 3.0, "1 / 3 / 4 sáv; ugrással, húzva, kapcsolóval (a mélysáv emelése %.1f dB): a 8 kHz fölötti csúcs legfeljebb %.1f dBFS", gain, worst);
+    CHECK(low > -2.5 && exact, "a hang nem marad ki (a 10 ms-os szint legfeljebb %.1f dB-lel kisebb a bemenetnél); 0 %%-on előtte és utána bitre a bemenet", low);
+}
+
 /** Autogain a Kompresszor után: a változó hangerejű, 60 s-os anyagon egyik se rángassa a másikat. */
 static void testWithAutogain() {
     std::printf("[17] Autogainnel együtt, 60 s-os, változó hangerejű anyag\n");
@@ -1530,6 +1582,7 @@ int main(int argc, char** argv) {
     testUnlockEvent();
     testChainTransparent();
     testChainSwitching();
+    testFromZero();
     testWithAutogain();
     testParams();
     runBench(10.0, 1);

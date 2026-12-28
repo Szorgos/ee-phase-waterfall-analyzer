@@ -249,7 +249,7 @@ public:
         loadSeenValid_ = true;
         softPending_ = softPending_ || soft;
         if (fade_ == Fade::Out) { pending_ = d; pendingOv_ = ov; return; }   // a leúsztatás végén ez lép életbe
-        if (soft || needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed))) {
+        if (soft || needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed)) || harm_.needsFade(d)) {
             pending_ = d;
             pendingOv_ = ov;
             // Felúsztatás közben a pillanatnyi szintről indul a leúsztatás (néma várakozásnál azonnal vált)
@@ -257,6 +257,9 @@ public:
             fade_ = Fade::Out;
             return;
         }
+        // A 0 %-ról induló Felharmonikusok és Kompresszor úsztatás nélkül, a modulban áll be; az A/B ága üresen indul
+        if (harm::active(d) && !harm_.running()) abHarm_.reset();
+        if (comp::active(d) && !comp_.running()) abComp_.reset();
         current_ = d;
         activeOv_.store(ov, std::memory_order_relaxed);
         applyParamsInternal(d);
@@ -360,7 +363,7 @@ public:
      */
     bool passThroughRT() const {
         return fade_ == Fade::None && !softStartRT() && preampCur_ == 1.0f && preampTarget_ == 1.0f && outGainCur_ == 1.0f && postCur_ == 1.0f &&
-               !modifiesSignal(current_);
+               !modifiesSignal(current_) && !tailRT();
     }
 
     /** Tart-e még a láncos profil betöltése utáni felfutás (a feldolgozó szálon). */
@@ -616,6 +619,9 @@ public:
     }
 
 private:
+    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok vagy Kompresszor (legfeljebb 0,12 s). */
+    bool tailRT() const { return !dspBypass_ && (harm_.running() || comp_.running()); }
+
     /** Miből készült egy példány: a betöltött szűrő és a kernelébe épített beállítások. */
     struct ConvBuild {
         uint64_t irVersion = 0;
@@ -798,10 +804,10 @@ private:
         if (b.has(kFlagMono) && a.monoMode != b.monoMode) return true;
         // Közös fázissimítás: be/ki és a szakaszszám váltása úsztat (az f0 / Q változása a modulban csúszik)
         if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
-        // Felharmonikusok: be/ki (a 0 %-os hatás is ki) és a szerkezeti váltás úsztat, a mértékek a modulban simulnak
-        if (harm::active(a) != harm::active(b) || (harm::active(b) && harm::structureDiffers(a, b))) return true;
-        // Kompresszor: csak a be/ki úsztat (a 0 %-os mérték is ki); a sávszám és a többi a modulban simul
-        if (comp::active(a) != comp::active(b)) return true;
+        // Felharmonikusok és Kompresszor: a be/ki (a 0 %-os mérték is ki) a modulban simul, itt csak akkor úsztat, ha közben az
+        // eredeti jel szól (A/B). A Felharmonikusok szerkezeti váltását a needsFade jelzi (applyParamsRT).
+        if (harm::active(a) != harm::active(b) && (a.harmCompare != 0 || b.harmCompare != 0)) return true;
+        if (comp::active(a) != comp::active(b) && (a.compCompare != 0 || b.compCompare != 0)) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
         return limiterHere && stageNeedsDeclick(a, b);
@@ -827,7 +833,9 @@ private:
         if (current_.has(kFlagBass) && !old.has(kFlagBass)) bass_.reset();
         harmWasReset_ = harm::active(current_) && (!harm::active(old) || harm::structureDiffers(old, current_));
         if (harmWasReset_) { harm_.reset(); abHarm_.reset(); }
+        else if (!harm::active(current_)) harm_.reset();   // a néma pillanatban nincs mit kiúsztatni
         if (comp::active(current_) && !comp::active(old)) { comp_.reset(); abComp_.reset(); }
+        else if (!comp::active(current_)) comp_.reset();
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
         if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
@@ -1249,7 +1257,7 @@ private:
         // mono, A/B-szintmérő, EQ …) állapotába kerülne, és ott a lánc ürítéséig bent ragadna. Csak az adott minta
         // változik; a véges minták (a nagyon nagyok is) bitre érintetlenek. Kikapcsolt DSP mellett (modifiesSignal
         // hamis) nem fut: ott nincs rekurzív állapot, és a jel útjához nem nyúlunk.
-        if (modifiesSignal(d)) {
+        if (modifiesSignal(d) || tailRT()) {
             const uint32_t bad = zeroNonFinite(L, m) + zeroNonFinite(R, m);
             if (bad != 0) inputNonFinite_.fetch_add(bad, std::memory_order_relaxed);
         }
@@ -1293,10 +1301,10 @@ private:
         // A Bass Enhancer nem késleltet; a Mono FIR-ben a saját (állandó) késleltetésével illeszkedik
         if (d.has(kFlagBass)) abBass_.process(L, R, m, 0, d.bassCompare != 0,
                                               [this](float* a, float* b, size_t n) { bass_.process(a, b, n); });
-        if (harm::active(d)) abHarm_.process(L, R, m, harm_.latency(), d.harmCompare != 0,
+        if (harm_.running()) abHarm_.process(L, R, m, harm_.latency(), d.harmCompare != 0,
                                              [this](float* a, float* b, size_t n) { harm_.process(a, b, n); });
         if (newTrack_.load(std::memory_order_relaxed) && newTrack_.exchange(false, std::memory_order_acq_rel)) comp_.resetReference();
-        if (comp::active(d)) abComp_.process(L, R, m, 0, d.compCompare != 0,
+        if (comp_.running()) abComp_.process(L, R, m, 0, d.compCompare != 0,
                                              [this](float* a, float* b, size_t n) { comp_.process(a, b, n); }, d.compMatch != 0);
         if (d.has(kFlagStereoTools)) abStereoTools_.process(L, R, m, 0, d.stCompare != 0,
                                                             [this](float* a, float* b, size_t n) { stereoTools_.process(a, b, n); });
@@ -1338,7 +1346,7 @@ private:
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
         // Dither a legvégén, csak ha a lánc vagy az előtte lévő feldolgozás módosítja a jelet (érintetlen jelnél bitpontos marad)
         if (liveq::endDitherOn(d) &&
-            (modifiesSignal(d) || softNow || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
+            (modifiesSignal(d) || tailRT() || softNow || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
     }
 

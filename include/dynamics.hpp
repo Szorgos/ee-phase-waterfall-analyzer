@@ -43,7 +43,7 @@ constexpr double kDetTauSec = 0.020;      // 20 ms RMS figyelés
 constexpr double kCurveDeadbandDb = 3.0;  // ±3 dB-en belül nem nyúl hozzá
 constexpr double kNoiseFadeSpanDb = 15.0; // zajhatár fölötti fokozatos átmenet (45 - 30 = 15 dB)
 constexpr double kMinXoverRatio = 1.25;
-constexpr double kFadeMs = 10.0;          // be/kikapcsolás átúsztatása
+constexpr double kFadeMs = 30.0;          // be/kikapcsolás átúsztatása (a 0 %-os mérték is ki), lágy indulással és érkezéssel
 constexpr double kXfadeMs = 15.0;         // sávszámváltás átúsztatása
 constexpr double kBandSpreadDb = 1.5;      // 3 és 4 sávnál a sávok ennél jobban nem térnek el a közös mozgástól
 constexpr double kBandPullUpDb = 2.0;      // de a közös mozgás egy sávot a saját céljánál legfeljebb ennyivel emelhet tovább (zaj)
@@ -394,7 +394,7 @@ public:
             return;
         }
 
-        // Kikapcsolás: a wet ág még az előző aktív paraméterekkel fut ki 10 ms alatt, majd leáll
+        // Kikapcsolás: a wet ág kFadeMs alatt úszik ki, addig a running() igaz
         if (wasActive && !nowActive) {
             params_ = p;
             wetTarget_ = 0.0;
@@ -410,8 +410,10 @@ public:
             activeBands_ = p.bands;
             updateTimingCoeffs();
             designSidechainFilters();
-            if (wet_ <= 0.0) {
+            if (wet_ <= 0.0 || bank_.bands != p.bands) {
                 resetFiltersAndEnvelopes();
+                resetReference();
+                snapBankToCurrentGain();
             }
             wetTarget_ = 1.0;
             wetLeft_ = fadeLen_;
@@ -508,6 +510,9 @@ public:
 
     size_t stepSamples() const noexcept { return stepSamples_; }
 
+    /** Fut-e: hat, vagy kikapcsolás után még kiúszik. Ha hamis, a process() a jelhez nem nyúl. */
+    bool running() const noexcept { return wet_ > 0.0 || wetLeft_ > 0 || wetTarget_ > 0.0; }
+
     /** Késés mintában: mindig 0. */
     size_t latency() const noexcept { return 0; }
 
@@ -554,7 +559,7 @@ public:
         primed_ = true;
 
         // Teljesen kikapcsolt (vagy 0%-os) nyugalmi állapot: bitre azonos, nem nyúlunk a pufferekhez
-        if (wet_ <= 0.0 && wetLeft_ == 0 && wetTarget_ <= 0.0) {
+        if (!running()) {
             return;
         }
 
@@ -618,8 +623,9 @@ public:
             }
 
             if (!pureZeroGain) {
-                double outL = (wet_ >= 1.0) ? wetL : (inL + wet_ * (wetL - inL));
-                double outR = (wet_ >= 1.0) ? wetR : (inR + wet_ * (wetR - inR));
+                const double w = wet_ * wet_ * (3.0 - 2.0 * wet_);
+                double outL = (wet_ >= 1.0) ? wetL : (inL + w * (wetL - inL));
+                double outR = (wet_ >= 1.0) ? wetR : (inR + w * (wetR - inR));
                 if (!std::isfinite(outL)) outL = 0.0;
                 if (!std::isfinite(outR)) outR = 0.0;
                 L[i] = static_cast<float>(outL);

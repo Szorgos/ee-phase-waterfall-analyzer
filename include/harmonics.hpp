@@ -22,9 +22,11 @@
  *
  * Valós idejű szabályok: a process(), az update(), a reset() és a setSampleRate() nem foglal, nem zárol, nem ír naplót és
  * nem dob kivételt. A mértékek, a sávhatárok, a kivezérlés és a szorzó simítva állnak át; a szerkezeti váltást (mód,
- * sávszám, kapcsolás, csőpár-eltérés, visszahatás) a lánc le-fel úsztatja (structureDiffers, aether_chain.hpp needsDeclick).
+ * sávszám, kapcsolás, csőpár-eltérés, visszahatás) a lánc le-fel úsztatja (needsFade, aether_chain.hpp).
  *
- * Kikapcsolva és 0 %-os hatásnál (active() hamis) a lánc nem hívja: a jel érintetlen, a késés 0.
+ * Kikapcsolva és 0 %-os hatásnál (active() hamis) a jel érintetlen, a késés 0. A kettő között (0 % -> érték és vissza) a
+ * száraz jel késése és a hozzáadott rész kGlideMs alatt simán áll be, a hang közben végig szól; ezért kikapcsolás után a
+ * lánc még addig hívja, amíg a running() igaz. A lánc le-fel úsztatása itt kattanásként hallatszott.
  */
 #include <algorithm>
 #include <array>
@@ -55,6 +57,7 @@ constexpr double kDynCap = 1.25;
 constexpr double kGuardKnee = 0.25, kGuardSpan = 0.10;   // a hozzáadott rész lágy korlátja: ±0,35
 constexpr double kSmoothMs = 5.0;          // a mértékek és a szorzó simítása
 constexpr double kGlideOctPerSec = 2.0;    // a sávhatárok csúszása: ilyen lassan a burkoló követni tudja
+constexpr double kGlideMs = 120.0;         // 0 % és a működő állapot között ennyi idő alatt ér a helyére a késés és a hatás
 constexpr double kWarmMs = 30.0;           // egy most megszólaló sáv burkolója eddig csak mér, a hang utána úszik be
 constexpr double kTubeRealistic = 200.0 / 3.0;   // a „Kivezérlés” itt adja a névleges teljes kivezérlést (x = 1); egyvégűnél eddig valósághű
 constexpr double kTubeLimitPushPull = 59.0;      // ellenüteműnél eddig valósághű: itt éri el a torzítás teljes szinusznál az adatlap legnagyobb értékét (1,8 %)
@@ -404,14 +407,33 @@ public:
         dcR_ = std::exp(-2.0 * kPi * kDcHz / fsInt_);
         kBias_ = kBiasStride / (curves::kBiasTau * fsInt_);
         rampLen_ = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(kSmoothMs * 1e-3 * sr_)));
+        glideStep_ = 1.0 / std::ceil(kGlideMs * 1e-3 * sr_);
         align_ = tubeAlign(sr_);
         designLoad();
         setLatency();
         reset();
     }
 
-    /** Új beállítás (a feldolgozó szálon is). A szerkezeti váltást a hívó úsztatja, és reset()-et hív utána. */
+    /** Fut-e: hat, vagy kikapcsolás után még a helyére áll. Ha hamis, a process() a jelhez nem nyúl. */
+    bool running() const { return on_ || glide_ > 0.0; }
+
+    /** Le-fel kell-e úsztatni a d-re váltást: a most futó szerkezet más, vagy a visszahatás szűrője kerül be vagy ki. */
+    bool needsFade(const ParamData& d) const {
+        const int load = d.harmMode != 0 ? std::clamp(d.harmTubeLoad, 0, curves::kLoads) : 0;
+        if (!active(d)) return on_ && mode_ && load_ != 0;
+        if (!running()) return load != 0;
+        if ((d.harmMode != 0) != (mode_ != 0)) return true;
+        return mode_ ? curveIndex(d) != curve_ || load != load_ : std::clamp(d.harmBands, 3, kHarmMaxBands) != nb_;
+    }
+
+    /**
+     * Új beállítás (a feldolgozó szálon is). A szerkezeti váltást a hívó úsztatja, és reset()-et hív utána. Ha a d nem hat,
+     * a modul az utolsó beállítással úszik ki.
+     */
     void update(const ParamData& d) {
+        const bool idle = !running();
+        on_ = active(d);
+        if (!on_) { primed_ = true; return; }
         mode_ = d.harmMode != 0 ? 1 : 0;
         const int32_t nb = std::clamp(d.harmBands, 3, kHarmMaxBands);
         const int curve = curveIndex(d);
@@ -433,34 +455,19 @@ public:
             gLeft_ = rampLen_;
             gStep_ = (g - g_) / rampLen_;
         }
-        if (!primed_) { primed_ = true; snap(); }
+        if (!primed_) { primed_ = true; glide_ = 1.0; snap(); }
+        else if (idle) clear();
     }
 
-    /** Üres állapot, a simított értékek a célon. */
+    /** Üres állapot, a simított értékek a célon, a be- vagy kiúszás befejezve. */
     void reset() {
-        for (Bq& q : lp_) q.clear();
-        for (Band& b : band_) b.clear();
-        for (auto& p : hp_) for (Bq& q : p) q.clear();
-        for (Bq& q : loadBq_) q.clear();
-        std::memset(in1_, 0, sizeof in1_); std::memset(in2_, 0, sizeof in2_);
-        std::memset(dnE1_, 0, sizeof dnE1_); std::memset(dnO1_, 0, sizeof dnO1_);
-        std::memset(dnE2_, 0, sizeof dnE2_); std::memset(dnO2_, 0, sizeof dnO2_);
-        std::memset(dry_, 0, sizeof dry_);
-        std::memset(sideTail_, 0, sizeof sideTail_);
-        dcX_[0] = dcX_[1] = dcY_[0] = dcY_[1] = 0.0;
-        shift_[0] = shift_[1] = 0.0;
-        inShift_.store(0.0f, std::memory_order_relaxed);
-        pos_ = 0;
-        ctl_ = 0;
-        holdPos_ = 0;
-        hold_ = 0;
-        peak_ = 0.0;
-        inPeak_.store(0.0f, std::memory_order_relaxed);
-        snap();
+        clear();
+        glide_ = on_ ? 1.0 : 0.0;
     }
 
     /** Feldolgozás helyben (valós idejű). A hívás méretétől független, bitre azonos eredmény. */
     void process(float* L, float* R, size_t n) {
+        if (!running()) return;
         while (n > 0) {
             const size_t m = std::min(n, kBase - pos_ % kBase);
             chunk(L, R, m);
@@ -531,6 +538,29 @@ private:
         for (auto& p : hp_) for (Bq& q : p) q.floorState();
         for (Band& b : band_) b.floorState();
         for (int c = 0; c < 2; ++c) if (std::fabs(dcY_[c]) < kDenormFloor) dcY_[c] = 0.0;
+    }
+
+    /** Üres állapot, a simított értékek a célon; a be- és kiúszás helye marad. */
+    void clear() {
+        for (Bq& q : lp_) q.clear();
+        for (Band& b : band_) b.clear();
+        for (auto& p : hp_) for (Bq& q : p) q.clear();
+        for (Bq& q : loadBq_) q.clear();
+        std::memset(in1_, 0, sizeof in1_); std::memset(in2_, 0, sizeof in2_);
+        std::memset(dnE1_, 0, sizeof dnE1_); std::memset(dnO1_, 0, sizeof dnO1_);
+        std::memset(dnE2_, 0, sizeof dnE2_); std::memset(dnO2_, 0, sizeof dnO2_);
+        std::memset(dry_, 0, sizeof dry_);
+        std::memset(sideTail_, 0, sizeof sideTail_);
+        dcX_[0] = dcX_[1] = dcY_[0] = dcY_[1] = 0.0;
+        shift_[0] = shift_[1] = 0.0;
+        inShift_.store(0.0f, std::memory_order_relaxed);
+        pos_ = 0;
+        ctl_ = 0;
+        holdPos_ = 0;
+        hold_ = 0;
+        peak_ = 0.0;
+        inPeak_.store(0.0f, std::memory_order_relaxed);
+        snap();
     }
 
     void setLatency() { latency_ = (os_ == 4 ? 55u : os_ == 2 ? 47u : 0u) + (mode_ ? align_.base : 0); }
@@ -862,10 +892,11 @@ private:
         if (!finite) {   // sérült jel a lánc korábbi részéből: a hozzáadott rész kimarad, az állapota nullázva
             ++trips_;
             const Snapshot keep(*this);
-            reset();
+            clear();
             keep.restore(*this);
             std::memset(add, 0, sizeof add);
         }
+        if (!on_ || glide_ < 1.0) { glideOut(L, R, m, add); return; }
         for (size_t i = 0; i < m; ++i) {
             const size_t w = (pos_ + i) & (kDry - 1), r = (pos_ + i + kDry - latency_) & (kDry - 1);
             dry_[0][w] = L[i];
@@ -881,6 +912,39 @@ private:
             L[i] = static_cast<float>(out_[0][i] * g_);
             R[i] = static_cast<float>(out_[1][i] * g_);
         }
+    }
+
+    /**
+     * Átmenet a 0 % (érintetlen jel, 0 késés) és a működő állapot között: a száraz jel késése, a hozzáadott rész és a szorzó
+     * együtt, simán úszik. A tört késést 6 pontos Lagrange-interpoláció adja; a két végponton a minta pontos.
+     */
+    void glideOut(float* L, float* R, size_t m, const double (&add)[2][kBase]) {
+        static constexpr double den[6] = { -120, 24, -12, 12, -24, 120 };
+        for (size_t i = 0; i < m; ++i) {
+            const size_t w = (pos_ + i) & (kDry - 1);
+            dry_[0][w] = L[i];
+            dry_[1][w] = R[i];
+            glide_ = on_ ? std::min(1.0, glide_ + glideStep_) : std::max(0.0, glide_ - glideStep_);
+            if (gLeft_ > 0) g_ = --gLeft_ == 0 ? gT_ : g_ + gStep_;
+            const double s = glide_ >= 1.0 ? 1.0 : glide_ * glide_ * glide_ * (glide_ * (glide_ * 6.0 - 15.0) + 10.0);
+            const double at = s * static_cast<double>(latency_);
+            const int whole = static_cast<int>(at), k = std::max(0, whole - 2);
+            double v[2];
+            if (at == whole) {
+                for (int c = 0; c < 2; ++c) v[c] = dry_[c][(w + kDry - static_cast<size_t>(whole)) & (kDry - 1)];
+            } else {
+                v[0] = v[1] = 0.0;
+                for (int j = 0; j < 6; ++j) {
+                    double h = 1.0 / den[j];
+                    for (int q = 0; q < 6; ++q) if (q != j) h *= at - k - q;
+                    for (int c = 0; c < 2; ++c) v[c] += h * dry_[c][(w + kDry - static_cast<size_t>(k + j)) & (kDry - 1)];
+                }
+            }
+            const double g = 1.0 + (g_ - 1.0) * s;
+            L[i] = static_cast<float>((v[0] + s * add[0][i]) * g);
+            R[i] = static_cast<float>((v[1] + s * add[1][i]) * g);
+        }
+        pos_ = (pos_ + m) & (kDry - 1);
     }
 
     /** A mellékág belső rátájú késleltetése a száraz ág egész mintájához (legfeljebb 4 minta). */
@@ -912,7 +976,8 @@ private:
     size_t latency_ = 55;
     Align align_;
     int mode_ = 0, nb_ = 4, curve_ = 0, load_ = 0;
-    bool primed_ = false;
+    bool primed_ = false, on_ = false;       // on_: a beállítás hat
+    double glide_ = 0.0, glideStep_ = 0.0;   // 0: érintetlen jel, 1: működik
 
     double hT_[kHarmMaxBands][4] = {};
     double fT_[kHarmMaxBands - 1] = { 150.0, 1000.0, 5000.0, 10000.0 }, f_[kHarmMaxBands - 1] = { 150.0, 1000.0, 5000.0, 10000.0 };

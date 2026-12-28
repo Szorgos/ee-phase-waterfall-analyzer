@@ -123,11 +123,12 @@ static Vec left(const ParamData& d, uint32_t sr, const Vec& x, size_t blk = 512)
     return L;
 }
 
-/** A valódi lánc: a beállítás a process előtt, utána végig. */
-static void runChain(const ParamData& d, uint32_t sr, Vec& L, Vec& R, size_t blk = 480, size_t* lat = nullptr) {
+/** A valódi lánc: a beállítás a process előtt, utána végig. flush: a modulok a legelső mintán, készen állva indulnak. */
+static void runChain(const ParamData& d, uint32_t sr, Vec& L, Vec& R, size_t blk = 480, size_t* lat = nullptr, bool flush = false) {
     const auto c = std::make_unique<AetherChain>();
     c->setSampleRate(sr);
     c->applyParamsRT(d);
+    if (flush) c->requestFlush();
     for (size_t i = 0; i < L.size(); i += blk) c->process(&L[i], &R[i], std::min(blk, L.size() - i));
     if (lat) *lat = c->dspLatencySamples(static_cast<uint32_t>(blk));
 }
@@ -466,7 +467,7 @@ static void testOrder() {
     // A részek sorban, külön láncokon; az utolsó 24 000 mintán (a bekapcsolás átmenete után) vetjük össze
     const auto seq = [&](std::initializer_list<const ParamData*> order) {
         Vec L = x, R = y;
-        for (const ParamData* p : order) runChain(*p, 48000, L, R);
+        for (const ParamData* p : order) runChain(*p, 48000, L, R, 480, nullptr, true);   // a csúcstartás ablaka mindenhol ugyanott kezdődjön
         return L;
     };
     const auto err = [&](const Vec& a, const Vec& b) {
@@ -498,7 +499,7 @@ static void testClicks() {
     std::printf("[10] Kattanás paraméterváltásnál (1 kHz, -12 dBFS, a teljes láncon; a 8 kHz fölötti csúcs)\n");
     struct Step { const char* name; void (*edit)(ParamData&); bool fade; };
     static const Step steps[] = {
-        { "bekapcsolás", [](ParamData& d) { d.set(kFlagHarmonics, true); }, true },
+        { "bekapcsolás", [](ParamData& d) { d.set(kFlagHarmonics, true); }, false },
         { "mértékek 5 -> 20 %", [](ParamData& d) { all(d, 20, 3, 0, 0); }, false },
         { "Mennyi legyen? 100 -> 10 %", [](ParamData& d) { d.harmAmount = 10.0f; }, false },
         { "Mennyi legyen? 10 -> 100 %", [](ParamData& d) { d.harmAmount = 100.0f; }, false },
@@ -516,7 +517,7 @@ static void testClicks() {
         { "csőpár-eltérés 10 %", [](ParamData& d) { d.harmTubeMismatch = 2; }, true },
         { "visszahatás erős", [](ParamData& d) { d.harmTubeLoad = 3; }, true },
         { "Hallod: Eredeti", [](ParamData& d) { d.harmCompare = 1; }, false },
-        { "kikapcsolás", [](ParamData& d) { d.set(kFlagHarmonics, false); }, true },
+        { "kikapcsolás", [](ParamData& d) { d.set(kFlagHarmonics, false); }, true },   // közben az eredeti szól (A/B)
     };
     const size_t seg = 48000;
     const Vec x = tone(48000, 1.0 * (std::size(steps) + 1), { { 1000, -12 } });
@@ -612,6 +613,73 @@ static void testCrackle() {
             std::printf("         %s, %s: %.1f\n", dyn ? "Hangerővel erősödő" : "Egyenletes", name[move], v);
         }
     CHECK(worst < -75.0, "zengő akkord (csúcs %.1f dBFS): a hozzáadott részben legfeljebb %.1f dBFS a 8 kHz fölötti csúcs", toDb(top), worst);
+}
+
+/**
+ * 0 % és érték között, a valódi láncon, zengő akkordon: nem kattan, a hang nem halkul el közben (a lánc le-fel úsztatása itt
+ * 11–15 dB-es, 5–10 ms-os kihagyást adott), és 0 %-on előtte is, utána is bitre a bemenet szól, késés nélkül.
+ */
+static void testFromZero() {
+    std::printf("[10c] 0 %% -> érték és érték -> 0 %%, zengő akkordon, a teljes láncon\n");
+    const Vec x = ringing(4.0), y = [&] { Vec v = x; for (float& s : v) s *= 0.7f; return v; }();
+    const size_t t0 = 72000, t1 = 132000;   // itt indul el 0 %-ról, és itt megy vissza
+    static const char* const way[] = { "ugrással", "1 %-onként húzva", "a kapcsolóval" };
+    double worst = -300.0, dip = 0.0, still = -300.0;
+    bool exact = true, lat = true;
+    const char* bad = "";
+    const auto c = std::make_unique<AetherChain>();
+    for (int mode = 0; mode < 3; ++mode)
+        for (int w = 0; w < 3; ++w)
+            for (size_t phase : { size_t{0}, size_t{17}, size_t{31} }) {   // a hullám különböző pontjain
+                ParamData d = mode ? tubeParams(mode - 1, 1, 0.0f) : base();
+                if (!mode) all(d, 10, 5, 3, 2);
+                d.harmMatch = 1;
+                const auto set = [&](float v) {
+                    if (w == 2) d.set(kFlagHarmonics, v > 0.0f);
+                    (mode ? d.harmTubeDrive : d.harmAmount) = w == 2 ? 60.0f : v;
+                    c->applyParamsRT(d);
+                };
+                const size_t in = x.size() - phase;
+                Vec L(x.begin() + static_cast<ptrdiff_t>(phase), x.end()), R(y.begin() + static_cast<ptrdiff_t>(phase), y.end());
+                c->setSampleRate(44100);
+                c->setSampleRate(48000);
+                set(0.0f);
+                size_t rep[3] = {};
+                for (size_t i = 0; i < in; i += 480) {
+                    if (i == t0 - 480) rep[0] = c->dspLatencySamples(480);
+                    if (i == t1 - 480) rep[1] = c->dspLatencySamples(480);
+                    const size_t from = i >= t1 ? t1 : t0;
+                    if (i >= t0 && (w == 1 ? i <= from + 28800 : i == from)) {
+                        const float u = w == 1 ? static_cast<float>(i - from) / 28800.0f : 1.0f;
+                        set(std::round(60.0f * (from == t0 ? u : 1.0f - u)));
+                    }
+                    c->process(&L[i], &R[i], std::min<size_t>(480, in - i));
+                }
+                rep[2] = c->dspLatencySamples(480);
+                lat = lat && rep[0] == 0 && rep[2] == 0 && rep[1] == harm::latencyFor([&] { ParamData q = d; q.set(kFlagHarmonics, true); (mode ? q.harmTubeDrive : q.harmAmount) = 60.0f; return q; }(), 48000);
+                // Előtte és a kiúszás (0,12 s) után bitre a bemenet
+                const size_t back = t1 + (w == 1 ? 28800 : 0) + 6000;
+                for (size_t i = 0; i < in; ++i)
+                    if ((i < t0 || i >= back) && (std::memcmp(&L[i], &x[i + phase], 4) != 0 || std::memcmp(&R[i], &y[i + phase], 4) != 0)) { exact = false; bad = way[w]; }
+                for (size_t from : { t0, t1 }) {
+                    const double v = hfPeak(L, from, from + 40000);
+                    if (v > worst) worst = v;
+                }
+                still = std::max(still, hfPeak(L, t1 - 12000, t1 - 480));
+                for (size_t i = t0 - 480; i + 960 < in; i += 120) {   // 10 ms-os szint a (0 és a teljes késés között illesztett) bemenetéhez képest
+                    double a = 0.0, e = 300.0;
+                    for (size_t j = i; j < i + 480; ++j) a += std::pow(static_cast<double>(L[j]), 2);
+                    for (size_t k = 0; k <= 60; k += 10) {
+                        double b = 0.0;
+                        for (size_t j = i; j < i + 480; ++j) b += std::pow(static_cast<double>(x[j + phase - k]), 2);
+                        if (const double q = 10.0 * std::log10(a / b); std::fabs(q) < std::fabs(e)) e = q;
+                    }
+                    if (std::fabs(e) > std::fabs(dip)) dip = e;
+                }
+            }
+    CHECK(worst < -80.0, "Hangulatok, egyvégű és ellenütemű végfok; ugrással, húzva, kapcsolóval: a 8 kHz fölötti csúcs legfeljebb %.1f dBFS (álló beállítással %.1f)", worst, still);
+    CHECK(std::fabs(dip) < 1.5, "a hang közben végig szól: a 10 ms-os szint legfeljebb %+.2f dB-lel tér el a bemenetétől", dip);
+    CHECK(exact && lat, "0 %%-on előtte és utána bitre a bemenet, a késés 0; értékkel a szokásos %s", bad);
 }
 
 // ------------------------------------------------------------------ végfok-modell
@@ -949,6 +1017,7 @@ int main(int argc, char** argv) {
     testOrder();
     testClicks();
     testCrackle();
+    testFromZero();
     testTube();
     testLive();
     testBias();
