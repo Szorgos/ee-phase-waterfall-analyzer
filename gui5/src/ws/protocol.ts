@@ -2459,6 +2459,7 @@ export type ClientMessage =
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
+  | { type: "player_open"; path: string }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
   | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }

@@ -120,6 +120,11 @@
    "uzenet": null,
    "megj": "a sor panelt nyitja és zárja; nyitáskor queue_get megy ki"
   },
+  "player-open": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a Megnyitás menü; a pontjait a megnyitas.test.tsx nézi"
+  },
   "player-seek": {
    "fajta": "ertek",
    "uzenet": null,

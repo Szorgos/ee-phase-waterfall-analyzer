@@ -17,12 +17,10 @@ import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { retryOpen, useVideoStore } from "@/store/videoStore";
-import { VideoOpenMenu } from "@/views/nowplaying/VideoOpen";
+import { retryOpen, useVideoStore, videoVisible } from "@/store/videoStore";
 import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { videoErrorText } from "@/views/nowplaying/VideoStage";
-import { hasNativeVideoPicker } from "@/ws/nativeBridge";
 
 export interface QueuePanelProps {
   /** Hangzás nézet inspektorában megjeleníti a „Vissza a lánchoz” gombot (F-048) */
@@ -52,8 +50,9 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   const setQueuePanelInSound = usePlayerStore((s) => s.setQueuePanelInSound);
 
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-  // Videó megnyitása: csak ott, ahol az ablak le is tudja játszani
-  const videoHere = useVideoStore((s) => s.engine !== null) && hasNativeVideoPicker();
+  // Ha nem szól semmi, a félbehagyott film a színpadon van (EmptyStage), itt nem ismétlődik
+  const mediaAvailable = usePlayerStore((s) => s.media.available);
+  const videoOn = useVideoStore((s) => videoVisible(s.engine, mediaAvailable));
   const openError = useVideoStore((s) => s.openError);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -70,17 +69,12 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       {/* Fejléc */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-border shrink-0 e2-queue-head">
         <div className="flex items-center gap-2 min-w-0">
-          {/* a „Megnyitás” gomb mellett a cím a fontosabb: az ikon csak nélküle fér el */}
-          {!(videoHere && !showBackToChain) && <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />}
+          <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />
           <span className="text-[13px] font-semibold text-ink truncate" title={t("queue.title")}>{t("queue.title")}</span>
           <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
             {t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })}
           </span>
         </div>
-
-        {videoHere && !showBackToChain && (
-          <VideoOpenMenu />
-        )}
 
         {showBackToChain && (
           <button
@@ -105,7 +99,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         </div>
       )}
 
-      {!showBackToChain && <ResumeRow />}
+      {!showBackToChain && (mediaAvailable || videoOn) && <ResumeRow />}
 
       {/* Keverés / ismétlés / ürítés */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0 e2-queue-actions">

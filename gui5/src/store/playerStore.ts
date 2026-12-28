@@ -328,6 +328,8 @@ export interface PlayerLibraryState {
   // Sor akciók
   requestQueue: () => void;
   queueJump: (index: number) => void;
+  /** Zenefájl megnyitása erről a gépről, a Zenetáron kívülről is */
+  openMusicFile: (path: string) => void;
   queueMove: (from: number, to: number) => void;
   queueRemove: (index: number) => void;
   queueClear: () => void;
@@ -462,6 +464,12 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
 
   ingestServerMessage: (msg) => {
     const now = Date.now();
+
+    if (msg.type === "player_result") {   // a zenefájl megnyitásának válasza
+      if ((msg as { ok?: boolean }).ok === true) useAppStore.getState().setActiveView("cover");
+      else useSystemStore.getState().showToast(translate(useAppStore.getState().lang, "open.musicFailed"), "error", 6000);
+      return;
+    }
 
     if (msg.type === "status") {
       const st = msg as EngineStatusMessage;
@@ -913,6 +921,10 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   // --- Sor ---
   requestQueue: () => {
     sendEngineMessage({ type: "queue_get" });
+  },
+
+  openMusicFile: (path) => {
+    sendEngineMessage({ type: "player_open", path });
   },
 
   queueJump: (index) => {

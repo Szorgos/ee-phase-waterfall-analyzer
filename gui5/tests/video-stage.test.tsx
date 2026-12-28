@@ -17,7 +17,7 @@ import { bindNativeVideo, codecName, STORAGE_VIDEO_SCREEN, useVideoStore, videoV
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { REACTION_S, RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
 import { FEDORA_COMMANDS } from "@/views/nowplaying/CodecGuide";
-import { isVideoUrl } from "@/views/nowplaying/VideoOpen";
+import { isVideoUrl } from "@/components/OpenMenu";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
 import { ASK_IDLE_MS, ScreenChooser } from "@/views/nowplaying/VideoScreen";
 import { VIDEO_IDLE_MS } from "@/views/nowplaying/VideoStage";
@@ -113,7 +113,7 @@ const media = (m: Record<string, unknown>) =>
   act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, available: true, playing: false, live: false, position: 0, duration: 6000, can: { ...usePlayerStore.getState().media.can, seek: true }, ...m } }));
 
 const menu = async (item: string) => {
-  await act(async () => { q("btn-video-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
+  await act(async () => { q("player-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
   await act(async () => { q(item)!.click(); await vi.advanceTimersByTimeAsync(50); });
 };
 const type = (id: string, v: string) => act(() => {
@@ -133,9 +133,9 @@ describe("videó a Most szól nézetben", () => {
     const box = document.createElement("div");
     document.body.appendChild(box);
     const r2 = createRoot(box);
-    act(() => r2.render(<QueuePanel />));
+    act(() => r2.render(<PlayerBar />));
     state({ status: "idle", token: 0 });
-    await menu("video-open-url");
+    await menu("open-url");
     type("video-url-input", "file:///etc/passwd");
     act(() => q("btn-video-url-open")!.click());
     expect(q("video-url-bad")).not.toBeNull();
@@ -352,6 +352,7 @@ describe("videó a Most szól nézetben", () => {
     state({ status: "idle", token: 0 });
     expect(listAsked).toBeGreaterThan(0);
     ingest({ type: "video_list", items: [item("v_a", { available: false }), item("v_b", { position: 0 }), item("v_c", { title: "Hajnali vonat" }), item("v_d", { title: "Másik", position: 4000 })] });
+    media({ title: "Zene" });   // zene közben a sor panelján van; ha nem szól semmi, a színpadon (megnyitas.test.tsx)
     beside(<QueuePanel />, () => {
       expect(q("btn-video-resume-row")!.textContent).toBe("FolytatásHátravan 1 óra 5 percHajnali vonat");
       expect(native.filter((n) => n.op === "poster")).toEqual([{ op: "poster", ids: ["v_c"] }]);
@@ -814,12 +815,14 @@ describe("videó a Most szól nézetben", () => {
     const other = document.createElement("div");
     document.body.appendChild(other);
     const r2 = createRoot(other);
-    act(() => r2.render(<QueuePanel />));
-    expect(q("btn-video-open")).toBeNull();
+    act(() => r2.render(<><PlayerBar /><QueuePanel /></>));
+    await act(async () => { q("player-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
+    expect(q("open-film")).toBeNull();
+    await act(async () => { q("player-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
     window.aetherPickVideoFile = async () => PATH;
     state({ status: "idle", token: 0 });
     sent = [];
-    await menu("video-open-file");
+    await menu("open-film");
     expect(sent).toContainEqual({ type: "queue_play", source: "files", paths: [PATH] });
     ingest({ type: "queue_result", ok: false, error: "not_video" });
     expect(q("video-open-error")!.textContent).toContain("nem videó");

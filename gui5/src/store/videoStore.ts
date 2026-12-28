@@ -226,7 +226,10 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url"].includes(m.error ?? "")) {
           set({ openError: m.error ?? "" });
           // az ok a Most szól nézetben olvasható: a sikertelen megnyitás is oda visz, ahová a sikeres (a cím hibája a saját ablakában látszik)
-          if (m.error !== "bad_url") useAppStore.getState().setActiveView("cover");
+          if (m.error !== "bad_url") {
+            useAppStore.getState().setActiveView("cover");
+            useAppStore.getState().setInspectorOpen(true);   // az ok a sor panelján van, és a megnyitás bármelyik lapról jöhet
+          }
         }
         return;
       }
