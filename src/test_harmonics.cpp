@@ -548,18 +548,6 @@ static void testClicks() {
         refFade = std::max(refFade, hfPeak(a, 24000, 34000));
         }
     }
-    // Viszonyítás a sávhatárhoz: állandó beállítás, a hang maga erősödik fel 0,1 s alatt (az alakító lágy korlátja szól meg)
-    double refOnset = 0.0;
-    {
-        ParamData p = base();
-        all(p, 20, 3, 0, 0);
-        Vec a = tone(48000, 1.5, { { 1000, -12 } });
-        for (size_t i = 0; i < a.size(); ++i) {
-            const double t = std::clamp((static_cast<double>(i) - 24000.0) / 4800.0, 0.0, 1.0);
-            a[i] *= static_cast<float>(0.01 + 0.99 * (0.5 - 0.5 * std::cos(kPi * t)));
-        }
-        refOnset = hfPeak(left(p, 48000, a), 23000, 60000);
-    }
     double worstGlide = -300.0, worstSmooth = -300.0, worstFade = -300.0;
     const char *ns = "", *nf = "";
     for (size_t s = 1; s <= std::size(steps); ++s) {
@@ -570,9 +558,60 @@ static void testClicks() {
         else if (v > worstSmooth) { worstSmooth = v; ns = steps[s - 1].name; }
     }
     CHECK(worstSmooth < -75.0, "simított változás: legfeljebb %.1f dBFS (%s)", worstSmooth, ns);
-    CHECK(worstGlide < refOnset - 6.0, "sávhatár húzása: legfeljebb %.1f dBFS; egy 0,1 s alatt belépő hang változatlan beállításnál %.1f dBFS",
-          worstGlide, refOnset);
+    CHECK(worstGlide < -90.0, "sávhatár húzása: legfeljebb %.1f dBFS", worstGlide);
     CHECK(worstFade < refFade + 3.0, "úsztatott váltás: legfeljebb %.1f dBFS (%s), a lánc szokásos kapcsolása %.1f dBFS", worstFade, nf, refFade);
+}
+
+/**
+ * Zengő akkord: hét egymásba érő, lassan elhaló hang (220–880 Hz), ahogy egy zongora vagy hárfa szól. A csúcsa az átlagának
+ * többszöröse; a hangok ötszöröse (4,4 kHz) alatt van minden, amit a modulnak hozzá szabad adnia.
+ */
+static Vec ringing(double sec, double sr = 48000.0) {
+    static const double f[] = { 220.0, 277.18, 329.63, 440.0, 554.37, 659.26, 880.0 };
+    Vec v(static_cast<size_t>(sr * sec), 0.0f);
+    for (int k = 0; k * 0.3 < sec - 0.5; ++k) {
+        const size_t at = static_cast<size_t>(k * 0.3 * sr);
+        for (size_t i = at; i < v.size(); ++i) {
+            const double t = static_cast<double>(i - at) / sr, in = std::min(t / 0.03, 1.0);
+            v[i] += static_cast<float>(0.05 * (0.5 - 0.5 * std::cos(kPi * in)) * std::exp(-t / 1.2) * std::sin(2.0 * kPi * f[k * 3 % 7] * t));
+        }
+    }
+    return v;
+}
+
+/**
+ * A hozzáadott rész 8 kHz fölötti rövid csúcsai, ahogy hallatszanak: a kimenet és az igazított száraz jel különbsége. Álló
+ * beállítással, és közben a sávhatárt, a mértéket vagy mindkettőt húzva, 10 ms-onként állítva (a hallgatási próba 9. tétele).
+ */
+static void testCrackle() {
+    std::printf("[10b] Serceg-e a hozzáadott rész zengő akkordon (8 kHz fölött, csúcs dBFS)\n");
+    const Vec x = ringing(8.0);
+    double top = 0.0;
+    for (float v : x) top = std::max(top, static_cast<double>(std::fabs(v)));
+    static const float mid[4][4] = { { 3, 0, 0, 0 }, { 10, 1, 3, 0 }, { 7, 1, 2, 0 }, { 1, 0, 0, 0 } };   // Meleg középhang
+    double worst = -300.0;
+    for (int dyn = 0; dyn < 2; ++dyn)
+        for (int move = 0; move < 4; ++move) {
+            ParamData d = base();
+            std::memcpy(d.harmPct, mid, sizeof mid);
+            d.harmDynamics = dyn;
+            const auto h = std::make_unique<harm::Harmonics>();
+            const size_t lat = harm::latencyFor(d, 48000);
+            Vec L = x, R = x;
+            for (size_t i = 0; i < L.size(); i += 480) {
+                const double t = static_cast<double>(i) / 48000.0;
+                if (move & 1) d.harmXoverHz[1] = static_cast<float>(std::round(400.0 * std::pow(7.5, 0.5 - 0.5 * std::cos(2.0 * kPi * t / 6.0))));
+                if (move & 2) d.harmAmount = static_cast<float>(std::round(60.0 + 40.0 * std::sin(2.0 * kPi * t / 4.0)));
+                h->update(d);
+                h->process(&L[i], &R[i], std::min<size_t>(480, L.size() - i));
+            }
+            for (size_t i = L.size(); i-- > lat;) L[i] -= x[i - lat];
+            const double v = hfPeak(L, 4800, L.size());
+            worst = std::max(worst, v);
+            static const char* const name[] = { "álló beállítás", "sávhatár 400 – 3000 Hz között húzva", "mérték 20 – 100 % között húzva", "mindkettő húzva" };
+            std::printf("         %s, %s: %.1f\n", dyn ? "Hangerővel erősödő" : "Egyenletes", name[move], v);
+        }
+    CHECK(worst < -75.0, "zengő akkord (csúcs %.1f dBFS): a hozzáadott részben legfeljebb %.1f dBFS a 8 kHz fölötti csúcs", toDb(top), worst);
 }
 
 // ------------------------------------------------------------------ végfok-modell
@@ -909,6 +948,7 @@ int main(int argc, char** argv) {
     testBlocks();
     testOrder();
     testClicks();
+    testCrackle();
     testTube();
     testLive();
     testBias();

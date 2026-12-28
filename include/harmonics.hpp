@@ -43,6 +43,12 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kSideLpHz = 16000.0;      // a hozzáadott rész bemenetének felső határa
 constexpr double kDcHz = 12.0;
 constexpr double kEnvSlowMs = 40.0, kEnvFastMs = 10.0;
+// Az alakító bemenetét a sáv friss csúcsa osztja, nem az átlagos szintje: sok együtt szóló hangnál és hangindításkor a csúcs az
+// átlag többszöröse, és a levágása folyamatos sercegésként hallatszott (hallgatási próba, 2026-12-27).
+constexpr double kPeakHoldMs = 60.0;       // legalább ennyi idő legnagyobb csúcsa számít (20 Hz-en is több fél hullám)
+constexpr double kNormRiseMs = 3.0, kPeakFallMs = 150.0;   // az osztó emelkedése és csökkenése (lépcső nélkül)
+constexpr double kOutRiseMs = 40.0, kOutLimit = 2.0;       // a hozzáadott rész szintje lassan nő, és legfeljebb ennyiszerese az átlagosnak
+constexpr double kShapeKnee = 1.2, kShapeSpan = 0.2;       // |u| eddig egyenes, onnan lágy korlát (legfeljebb 1,4)
 constexpr double kEnvFloor = 0.007943282347242816;   // -42 dBFS: ez alatt a hatás lágyan elhal
 constexpr double kDynRef = 0.251188643150958;        // -12 dBFS: a „Hangerővel erősödő” mód viszonyítási szintje
 constexpr double kDynCap = 1.25;
@@ -389,6 +395,10 @@ public:
         kSlow_ = coef(kEnvSlowMs);
         kFast_ = coef(kEnvFastMs);
         kSmooth_ = coef(kSmoothMs);
+        kNorm_ = coef(kNormRiseMs);
+        kFall_ = coef(kPeakFallMs);
+        kRise_ = coef(kOutRiseMs);
+        holdLen_ = static_cast<uint32_t>(std::ceil(kPeakHoldMs * 1e-3 * fsInt_ / kCtl / (kHold - 1)));
         kGlide_ = kGlideOctPerSec * std::log(2.0) * kCtl / fsInt_;
         warm_ = static_cast<uint32_t>(std::ceil(kWarmMs * 1e-3 * fsInt_ / kCtl));
         dcR_ = std::exp(-2.0 * kPi * kDcHz / fsInt_);
@@ -442,6 +452,8 @@ public:
         inShift_.store(0.0f, std::memory_order_relaxed);
         pos_ = 0;
         ctl_ = 0;
+        holdPos_ = 0;
+        hold_ = 0;
         peak_ = 0.0;
         inPeak_.store(0.0f, std::memory_order_relaxed);
         snap();
@@ -476,11 +488,15 @@ private:
     static constexpr size_t kMaxInt = kBase * 4;
     static constexpr size_t kDry = 256;             // 2 hatványa, > a legnagyobb késés + kBase
 
+    static constexpr int kHold = 8;                 // ennyi szakaszból áll a csúcstartás ablaka
+
     struct Band {
         Bq lp[2], ap[kHarmMaxBands - 2];
         double h[4] = { 0, 0, 0, 0 };               // a pillanatnyi mérték
         double acc[2] = { 0, 0 }, e1[2] = { 0, 0 }, e2[2] = { 0, 0 };
-        // A lépés elején és végén érvényes értékek: s, 1/s, α² csatornánként, és a négy szorzó
+        double now[2] = { 0, 0 }, held[2][kHold] = {};             // a lépés csúcsa, és az utolsó kPeakHoldMs csúcsai szakaszonként
+        double norm[2] = { kEnvFloor, kEnvFloor }, out[2] = { kEnvFloor, kEnvFloor };   // az alakító osztója és a kimenő szint
+        // A lépés elején és végén érvényes értékek: a kimenő szint, 1/osztó, α² csatornánként, és a négy szorzó
         double s0[2], s1[2], i0[2], i1[2], a0[2], a1[2], c0[4], c1[4];
         bool on = false;
         uint32_t age = 0;                           // ennyi lépés óta szól (a burkoló bemelegedése)
@@ -488,7 +504,9 @@ private:
             for (Bq& q : lp) q.clear();
             for (Bq& q : ap) q.clear();
             for (int c = 0; c < 2; ++c) {
-                acc[c] = e1[c] = e2[c] = a0[c] = a1[c] = 0.0;
+                acc[c] = e1[c] = e2[c] = a0[c] = a1[c] = now[c] = 0.0;
+                std::fill(held[c], held[c] + kHold, 0.0);
+                norm[c] = out[c] = kEnvFloor;
                 s0[c] = s1[c] = kEnvFloor;
                 i0[c] = i1[c] = 1.0 / kEnvFloor;
             }
@@ -645,6 +663,8 @@ private:
         if (moved) designSplit();
         // Csúszás közben a burkoló gyorsabban követi a sávból sávba átkerülő hangot
         if (moved) for (Band& s : band_) s.age = std::min(s.age, warm_);
+        const bool turn = ++holdPos_ >= holdLen_;   // új szakasz: a legrégebbi csúcsai kiesnek
+        if (turn) { holdPos_ = 0; hold_ = (hold_ + 1) % kHold; }
         dyn_ = std::fabs(dynT_ - dyn_) < 1e-6 ? dynT_ : dyn_ + kSmooth_ * (dynT_ - dyn_);
         for (int b = 0; b < nb_; ++b) {
             Band& s = band_[b];
@@ -669,9 +689,17 @@ private:
                 s.e2[c] += k2 * (s.e1[c] - s.e2[c]);
                 s.acc[c] = 0.0;
                 e2[c] = 2.0 * s.e2[c];
-                const double t2 = e2[c] + kEnvFloor * kEnvFloor, v = std::sqrt(t2);
+                if (turn) s.held[c][hold_] = 0.0;
+                s.held[c][hold_] = std::max(s.held[c][hold_], s.now[c]);
+                s.now[c] = 0.0;
+                double top = 0.0;
+                for (const double h : s.held[c]) top = std::max(top, h);
+                const double want = std::sqrt(top * top + kEnvFloor * kEnvFloor);
+                s.norm[c] += (want > s.norm[c] ? kNorm_ : kFall_) * (want - s.norm[c]);
+                s.out[c] = std::min({ s.norm[c], kOutLimit * std::sqrt(e2[c]) + kEnvFloor, s.out[c] + kRise_ * (s.norm[c] - s.out[c]) });
+                const double v = s.norm[c];
                 s.s0[c] = s.s1[c]; s.i0[c] = s.i1[c]; s.a0[c] = s.a1[c];
-                s.s1[c] = v; s.i1[c] = 1.0 / v; s.a1[c] = e2[c] / t2;
+                s.s1[c] = s.out[c]; s.i1[c] = 1.0 / v; s.a1[c] = e2[c] / (v * v);
             }
             double g[4] = { 1, 1, 1, 1 };
             if (dyn_ > 0.0) {
@@ -685,9 +713,11 @@ private:
 
     /** Egy sáv kísérőhangjai egy csatornára, hozzáadva a delta-hoz. */
     static void shape(Band& s, int c, const double* x, double* y, size_t from, size_t n) {
-        double acc = s.acc[c];
+        double acc = s.acc[c], top = s.now[c];
         for (size_t i = 0; i < n; ++i) acc += x[i] * x[i];
+        for (size_t i = 0; i < n; ++i) top = std::max(top, std::fabs(x[i]));
         s.acc[c] = acc;
+        s.now[c] = top;
         constexpr double inv = 1.0 / kCtl;
         const double s0 = s.s0[c], ds = (s.s1[c] - s0) * inv, i0 = s.i0[c], di = (s.i1[c] - i0) * inv;
         const double a0 = s.a0[c], da = (s.a1[c] - a0) * inv;
@@ -697,8 +727,8 @@ private:
             const double t = static_cast<double>(static_cast<int>(from + i + 1));
             const double a = a0 + da * t, a2 = a * a;
             const double r = x[i] * (i0 + di * t), m = std::fabs(r);
-            const double ov = 20.0 * std::max(m - 1.0, 0.0);   // |u| legfeljebb 1,05: tranziensnél lágy korlát
-            const double u = std::copysign(std::min(m, 1.0) + 0.05 * ov / std::sqrt(1.0 + ov * ov), r), q = u * u;
+            const double ov = (1.0 / kShapeSpan) * std::max(m - kShapeKnee, 0.0);   // lágy korlát egy hang legelső hullámaira
+            const double u = std::copysign(std::min(m, kShapeKnee) + kShapeSpan * ov / std::sqrt(1.0 + ov * ov), r), q = u * u;
             const double even = (p2 + d2 * t) * (2 * q - a) + (p4 + d4 * t) * (8 * q * (q - a) + a2);
             const double odd = u * ((p3 + d3 * t) * (4 * q - 3 * a) + (p5 + d5 * t) * (16 * q * q - 20 * a * q + 5 * a2));
             y[i] += (s0 + ds * t) * (even + odd);
@@ -888,8 +918,9 @@ private:
     double fT_[kHarmMaxBands - 1] = { 150.0, 1000.0, 5000.0, 10000.0 }, f_[kHarmMaxBands - 1] = { 150.0, 1000.0, 5000.0, 10000.0 };
     double dynT_ = 0.0, dyn_ = 0.0, driveT_ = 0.0, drive_ = 0.0, drive0_ = 0.0, drive1_ = 0.0;
     double gT_ = 1.0, g_ = 1.0, gStep_ = 0.0;
-    uint32_t gLeft_ = 0, rampLen_ = 240, warm_ = 60;
-    double kSlow_ = 0, kFast_ = 0, kSmooth_ = 0, kGlide_ = 0, dcR_ = 0, kBias_ = 0;
+    uint32_t gLeft_ = 0, rampLen_ = 240, warm_ = 60, holdLen_ = 52, holdPos_ = 0;
+    int hold_ = 0;
+    double kSlow_ = 0, kFast_ = 0, kSmooth_ = 0, kNorm_ = 0, kFall_ = 0, kRise_ = 0, kGlide_ = 0, dcR_ = 0, kBias_ = 0;
 
     Bq lp_[4], hp_[kHarmMaxBands - 1][2], loadBq_[curves::kLoadSections];
     Band band_[kHarmMaxBands];
