@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Nie wykryto sygnału testowego lub urwało się nagranie. Sprawdź głośność i zmierz ponownie.",
   "meas.advice.lowSnr": "Stosunek sygnału do szumu wynosi {snr} dB, to niewiele. Głośniejszy sygnał testowy lub cichszy pokój mogą dać dokładniejszą krzywą.",
   "meas.advice.unsmoothed": "Bez wygładzania widać każde drobne wahanie. Z wygładzaniem łatwiej ocenić ogólny przebieg.",
-  "meas.advice.useVar": "Wygładzanie zmienne"
+  "meas.advice.useVar": "Wygładzanie zmienne",
+  "preset.filterAria": "Filtruj według typu",
+  "preset.filterAll": "Wszystkie",
+  "preset.filterFile": "Plik filtra",
+  "preset.noBands": "Brak pasm EQ"
 }

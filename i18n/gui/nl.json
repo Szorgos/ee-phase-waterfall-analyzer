@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Het testsignaal was niet hoorbaar of het einde ontbrak. Controleer het volume en meet opnieuw.",
   "meas.advice.lowSnr": "De signaal-ruisverhouding is {snr} dB, dat is laag. Een luider testsignaal of een stillere kamer kan een nauwkeurigere curve geven.",
   "meas.advice.unsmoothed": "Zonder afvlakking is elke kleine schommeling zichtbaar. Met afvlakking is het totaalbeeld makkelijker te overzien.",
-  "meas.advice.useVar": "Variabele afvlakking"
+  "meas.advice.useVar": "Variabele afvlakking",
+  "preset.filterAria": "Filteren op type",
+  "preset.filterAll": "Alle",
+  "preset.filterFile": "Filterbestand",
+  "preset.noBands": "Geen EQ-banden"
 }

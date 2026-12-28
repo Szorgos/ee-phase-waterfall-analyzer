@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Test sinyali duyulmadı veya kaydın sonu kesildi. Sesi kontrol edip tekrar ölç.",
   "meas.advice.lowSnr": "Sinyal-gürültü oranı {snr} dB, bu düşük. Daha yüksek bir test sinyali veya daha sessiz bir oda daha doğru bir eğri verebilir.",
   "meas.advice.unsmoothed": "Yumuşatma olmadan her küçük dalgalanma görünür. Yumuşatma ile genel görünüm daha kolay anlaşılır.",
-  "meas.advice.useVar": "Değişken yumuşatma"
+  "meas.advice.useVar": "Değişken yumuşatma",
+  "preset.filterAria": "Türe göre filtrele",
+  "preset.filterAll": "Tümü",
+  "preset.filterFile": "Filtre dosyası",
+  "preset.noBands": "EQ bandı yok"
 }

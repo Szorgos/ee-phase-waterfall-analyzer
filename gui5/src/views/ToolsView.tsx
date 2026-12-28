@@ -6,6 +6,7 @@ import { buildRoomResultView, sideDeviation, type RoomResultView } from "@/dsp/r
 import { updatedText } from "@/dsp/storedMeasurement";
 import type { HelpTopic } from "@/help/topics";
 import { profileOptionText } from "@/views/sound/ProfileChainUi";
+import { sortProfileNames } from "@/dsp/profileList";
 import { translate } from "@/i18n";
 import { useAppStore, type ToolsPage } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -204,7 +205,10 @@ function ToolsStage() {
       })
     : t("tools.roomStateNone");
 
-  const presetNames = useMemo(() => Object.keys(presetsDoc.presets), [presetsDoc.presets]);
+  const presetNames = useMemo(
+    () => sortProfileNames(Object.keys(presetsDoc.presets), lang),
+    [presetsDoc.presets, lang]
+  );
   const needle = query.trim().toLocaleLowerCase(lang);
   const shownPresets = needle ? presetNames.filter((n) => n.toLocaleLowerCase(lang).includes(needle)) : presetNames;
   const presetMeta = (name: string): string => {

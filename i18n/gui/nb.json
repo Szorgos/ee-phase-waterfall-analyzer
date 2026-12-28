@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Testsignalet ble ikke hørt eller slutten manglet. Sjekk volumet og mål på nytt.",
   "meas.advice.lowSnr": "Signal-støy-forholdet er {snr} dB, som er lavt. Et kraftigere testsignal eller et stillere rom kan gi en mer nøyaktig kurve.",
   "meas.advice.unsmoothed": "Uten utjevning synes hver minste svingning. Med utjevning er helhetsbildet lettere å lese.",
-  "meas.advice.useVar": "Variabel utjevning"
+  "meas.advice.useVar": "Variabel utjevning",
+  "preset.filterAria": "Filtrer etter type",
+  "preset.filterAll": "Alle",
+  "preset.filterFile": "Filterfil",
+  "preset.noBands": "Ingen EQ-bånd"
 }

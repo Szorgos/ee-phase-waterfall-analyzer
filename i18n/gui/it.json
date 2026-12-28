@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Segnale di prova non rilevato o finale troncato. Controlla il volume e rimisura.",
   "meas.advice.lowSnr": "Il rapporto segnale/rumore è di {snr} dB, un valore basso. Un segnale di prova più forte o una stanza più silenziosa può offrire una curva più precisa.",
   "meas.advice.unsmoothed": "Senza attenuazione si vede ogni minima oscillazione. L'attenuazione rende più facile leggere l'andamento generale.",
-  "meas.advice.useVar": "Attenuazione variabile"
+  "meas.advice.useVar": "Attenuazione variabile",
+  "preset.filterAria": "Filtra per tipo",
+  "preset.filterAll": "Tutti",
+  "preset.filterFile": "File filtro",
+  "preset.noBands": "Nessuna banda EQ"
 }

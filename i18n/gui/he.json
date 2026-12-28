@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "אות הבדיקה לא נשמע או שסוף ההקלטה נקטע. בדוק את העוצמה ומדוד שוב.",
   "meas.advice.lowSnr": "יחס האות לרעש הוא {snr} dB, וזה נמוך. אות בדיקה חזק יותר או חדר שקט יותר עשויים לתת עקומה מדויקת יותר.",
   "meas.advice.unsmoothed": "ללא החלקה נראית כל תנודה קטנה. עם החלקה קל יותר לראות את התמונה הכללית.",
-  "meas.advice.useVar": "החלקה משתנה"
+  "meas.advice.useVar": "החלקה משתנה",
+  "preset.filterAria": "סינון לפי סוג",
+  "preset.filterAll": "הכול",
+  "preset.filterFile": "קובץ מסנן",
+  "preset.noBands": "אין פסי EQ"
 }

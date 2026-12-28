@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "The test signal was not heard or the end of the recording was cut off. Check the volume and measure again.",
   "meas.advice.lowSnr": "Signal-to-noise ratio is {snr} dB, which is low. A louder test signal or a quieter room can give a more accurate curve.",
   "meas.advice.unsmoothed": "Without smoothing, every tiny fluctuation is visible. Smoothing makes the overall trend easier to read.",
-  "meas.advice.useVar": "Variable smoothing"
+  "meas.advice.useVar": "Variable smoothing",
+  "preset.filterAria": "Filter by type",
+  "preset.filterAll": "All",
+  "preset.filterFile": "Filter file",
+  "preset.noBands": "No EQ bands"
 }

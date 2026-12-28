@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Le signal de test n'a pas été capté ou la fin manque. Vérifiez le volume et remesurez.",
   "meas.advice.lowSnr": "Le rapport signal/bruit est de {snr} dB, ce qui est faible. Un signal de test plus fort ou une pièce plus calme peut donner une courbe plus précise.",
   "meas.advice.unsmoothed": "Sans lissage, chaque petite fluctuation est visible. Le lissage rend la tendance générale plus facile à lire.",
-  "meas.advice.useVar": "Lissage variable"
+  "meas.advice.useVar": "Lissage variable",
+  "preset.filterAria": "Filtrer par type",
+  "preset.filterAll": "Tous",
+  "preset.filterFile": "Fichier de filtre",
+  "preset.noBands": "Aucune bande EQ"
 }

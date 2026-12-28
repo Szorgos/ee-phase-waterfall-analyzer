@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "テスト信号が聞こえないか録音の末尾が欠けました。音量を確認して再測定してください。",
   "meas.advice.lowSnr": "信号対雑音比は {snr} dB で低めです。テスト信号の音量を上げるか、より静かな部屋で測定すると正確な曲線が得られます。",
   "meas.advice.unsmoothed": "スムージングなしでは細かい揺らぎがすべて表示されます。スムージングを使うと全体の傾向が見やすくなります。",
-  "meas.advice.useVar": "可変スムージング"
+  "meas.advice.useVar": "可変スムージング",
+  "preset.filterAria": "種類で絞り込む",
+  "preset.filterAll": "すべて",
+  "preset.filterFile": "フィルターファイル",
+  "preset.noBands": "EQバンドなし"
 }

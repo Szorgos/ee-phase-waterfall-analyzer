@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Semnalul de test nu s-a auzit sau finalul a fost tăiat. Verifică volumul și măsoară din nou.",
   "meas.advice.lowSnr": "Raportul semnal-zgomot este {snr} dB, ceea ce este scăzut. Un semnal de test mai puternic sau o cameră mai liniștită poate oferi o curbă mai precisă.",
   "meas.advice.unsmoothed": "Fără netezire se vede fiecare mică fluctuație. Cu netezire, imaginea de ansamblu este mai ușor de urmărit.",
-  "meas.advice.useVar": "Netezire variabilă"
+  "meas.advice.useVar": "Netezire variabilă",
+  "preset.filterAria": "Filtrare după tip",
+  "preset.filterAll": "Toate",
+  "preset.filterFile": "Fișier de filtru",
+  "preset.noBands": "Fără benzi EQ"
 }

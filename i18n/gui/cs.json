@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Měřicí signál nebyl slyšet nebo chyběl konec záznamu. Zkontroluj hlasitost a změř znovu.",
   "meas.advice.lowSnr": "Odstup signálu od šumu je {snr} dB, což je málo. Hlasitější měřicí signál nebo tišší místnost mohou dát přesnější křivku.",
   "meas.advice.unsmoothed": "Bez vyhlazení je vidět každé drobné kolísání. S vyhlazením je celkový průběh přehlednější.",
-  "meas.advice.useVar": "Proměnné vyhlazení"
+  "meas.advice.useVar": "Proměnné vyhlazení",
+  "preset.filterAria": "Filtrovat podle typu",
+  "preset.filterAll": "Vše",
+  "preset.filterFile": "Soubor filtru",
+  "preset.noBands": "Žádná pásma EQ"
 }

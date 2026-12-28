@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "No se oyó la señal de prueba o se cortó el final. Comprueba el volumen y mide de nuevo.",
   "meas.advice.lowSnr": "La relación señal-ruido es de {snr} dB, lo cual es bajo. Una señal de prueba más alta o una habitación más silenciosa puede dar una curva más precisa.",
   "meas.advice.unsmoothed": "Sin suavizado se ven todas las pequeñas fluctuaciones. Con suavizado es más fácil ver la tendencia general.",
-  "meas.advice.useVar": "Suavizado variable"
+  "meas.advice.useVar": "Suavizado variable",
+  "preset.filterAria": "Filtrar por tipo",
+  "preset.filterAll": "Todos",
+  "preset.filterFile": "Archivo de filtro",
+  "preset.noBands": "Sin bandas de EQ"
 }

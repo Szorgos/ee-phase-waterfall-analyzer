@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { Diff, FileUp, X } from "lucide-react";
 import { importBaseName, parseImportText } from "@/dsp/importApply";
+import { sortProfileNames } from "@/dsp/profileList";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { MAX_COMPARE_CURVES, useDspStore } from "@/store/dspStore";
@@ -55,7 +56,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
   const atLimit = compareCurves.length >= MAX_COMPARE_CURVES;
 
   // Csak EQ-sávval rendelkező, még nem hozzáadott mentett profilok (tiszta IR-profilok kiszűrve)
-  const availablePresets = Object.entries(presetsDoc.presets)
+  const comparable = Object.entries(presetsDoc.presets)
     .filter(([name, entry]) => {
       if (compareCurves.some((c) => c.id === `preset:${name}`)) return false;
       const hasL = Array.isArray(entry.bands) && entry.bands.length > 0;
@@ -63,6 +64,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
       return hasL || hasR;
     })
     .map(([name]) => name);
+  const availablePresets = sortProfileNames(comparable, lang);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

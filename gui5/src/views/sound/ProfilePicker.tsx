@@ -1,18 +1,26 @@
 /**
- * Profilválasztó lenyíló lista kis EQ-görbékkel, csoportokkal (Hangfal, Fejhallgató, Többi),
- * keresővel és helyben átnevezéssel (F2 vagy ceruza ikon).
+ * Profilválasztó lenyíló lista: soronként típusjel (EQ, Convolver, EQ + Convolver) és kis EQ-görbe, elöl a Hangfal és
+ * a Fejhallgató csoport, utána ABC-sorrend betűfejlécekkel; kereső, típusszűrő és helyben átnevezés (F2 vagy ceruza).
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { Check, ChevronDown, Pencil, Search, X } from "lucide-react";
+import { Activity, ChevronDown, Pencil, SlidersVertical, X } from "lucide-react";
 import type { PresetEntry, PresetsDoc } from "@/dsp/presets";
 import { readProfileChain } from "@/dsp/profileChain";
 import {
   buildMiniCurvePath,
   computeProfileMiniCurve,
   describeMiniCurve,
-  profileHasConvolver,
 } from "@/dsp/profileMiniCurve";
+import {
+  profileBandCount,
+  profileInitial,
+  profileMatchesFilter,
+  profileType,
+  sortProfileNames,
+  type ProfileTypeFilter,
+  type ProfileTypeId,
+} from "@/dsp/profileList";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -30,11 +38,11 @@ export interface ProfileGroup {
   names: string[];
 }
 
-const ROW_HEIGHT = 54;
+const ROW_HEIGHT = 52;
 const HEADER_HEIGHT = 28;
 const OVERSCAN = 4;
 const DEFAULT_VIEWPORT_H = 420;
-const CURVE_W = 92;
+const CURVE_W = 84;
 const CURVE_H = 30;
 
 type TranslateFn = (key: string, vars?: Record<string, string | number>) => string;
@@ -94,42 +102,40 @@ export function buildProfileGroups(
     .map((g) => ({ id: g.id, labelKey: g.labelKey, names: buckets[g.id] }));
 }
 
-/** Rövid leíró sor a profil neve alá: sávok száma, Convolver, „csak hangszín” vagy „teljes lánc”. */
+/** Rövid leíró sor a profil neve alá: sávok száma, szűrőfájl, „Teljes lánc”. A típust külön jel mutatja. */
 export function buildProfileSubtitle(t: TranslateFn, entry: PresetEntry | undefined): string {
   if (!entry) return "";
   const parts: string[] = [];
-  const hasConv = profileHasConvolver(entry);
-  const hasChain = Boolean(readProfileChain(entry));
-  const rawChain = entry.chain as Record<string, unknown> | undefined;
-  const eqOff =
-    entry.kind === "ir" ||
-    rawChain?.eq === false ||
-    rawChain?.eq === 0 ||
-    (rawChain?.modules as Record<string, unknown> | undefined)?.eq === 0 ||
-    (rawChain?.modules as Record<string, unknown> | undefined)?.eq === false;
-
-  const activeL = Array.isArray(entry.bands) ? entry.bands.filter((b) => b && b.type !== 0).length : 0;
-  const activeR =
-    entry.eqSplit && Array.isArray(entry.bandsR)
-      ? entry.bandsR.filter((b) => b && b.type !== 0).length
-      : 0;
-  const bandCount = eqOff ? 0 : activeL + activeR;
-
-  if (bandCount > 0) {
-    parts.push(t("preset.bandsCount", { n: bandCount }));
-  }
-  if (hasConv) {
-    parts.push(t("mod.convolver"));
-  }
-  if (bandCount === 0 && !hasConv && !hasChain) {
-    return t("preset.curveFlat");
-  }
-  parts.push(hasChain ? t("chainp.tag") : t("chainp.toneOnly"));
+  const bandCount = profileBandCount(entry);
+  const type = profileType(entry);
+  if (bandCount > 0) parts.push(t("preset.bandsCount", { n: bandCount }));
+  if (type !== "eq") parts.push(t("preset.filterFile"));
+  if (parts.length === 0) parts.push(t("preset.noBands"));
+  if (readProfileChain(entry)) parts.push(t("chainp.tag"));
   return parts.join(" · ");
 }
 
+export function profileTypeLabel(t: TranslateFn, type: ProfileTypeId): string {
+  if (type === "eq") return "EQ";
+  return type === "conv" ? t("mod.convolver") : `EQ + ${t("mod.convolver")}`;
+}
+
+/** Típusjel: ikon és felirat; a szűrőfájlos profil kerete szaggatott, így szín nélkül is elválik. */
+function ProfileTypeTag({ type, t }: { type: ProfileTypeId; t: TranslateFn }) {
+  return (
+    <span className="aq-profile-type" data-type={type} aria-hidden="true" data-testid="preset-type">
+      {type !== "conv" && <SlidersVertical size={14} className="aq-profile-type-eq" />}
+      {type !== "eq" && <Activity size={14} className="aq-profile-type-conv" />}
+      <span>{profileTypeLabel(t, type)}</span>
+    </span>
+  );
+}
+
+const TYPE_FILTERS: readonly ProfileTypeFilter[] = ["all", "eq", "conv"];
+
 type VirtualItem =
   | { kind: "header"; id: ProfileGroupId; label: string; top: number; height: number }
+  | { kind: "letter"; label: string; key: string; top: number; height: number }
   | { kind: "option"; name: string; optionIndex: number; top: number; height: number };
 
 interface ProfilePickerProps {
@@ -140,22 +146,14 @@ interface ProfilePickerProps {
   };
 }
 
-function MiniCurveSvg({
-  entry,
-  active,
-  t,
-}: {
-  entry: PresetEntry;
-  active: boolean;
-  t: TranslateFn;
-}) {
+function MiniCurveSvg({ entry, t }: { entry: PresetEntry; t: TranslateFn }) {
   const curve = computeProfileMiniCurve(entry);
   const pathL = buildMiniCurvePath(curve.clampedL, CURVE_W, CURVE_H, 2);
   const pathR = curve.clampedR ? buildMiniCurvePath(curve.clampedR, CURVE_W, CURVE_H, 2) : null;
 
   return (
     <span className="aq-profile-curve-col" aria-hidden="true">
-      <span className="aq-profile-curve-box" data-active={active || undefined}>
+      <span className="aq-profile-curve-box">
         <svg
           className="aq-profile-curve-svg"
           viewBox={`0 0 ${CURVE_W} ${CURVE_H}`}
@@ -234,8 +232,11 @@ function ProfileOptionRow({
 }) {
   const curve = computeProfileMiniCurve(entry);
   const subtitle = buildProfileSubtitle(t, entry);
-  const curveDesc = describeMiniCurve(curve, t);
-  const accessibleName = subtitle ? `${name}, ${subtitle}, ${curveDesc}` : `${name}, ${curveDesc}`;
+  const type = profileType(entry);
+  // Szűrőfájlos profilnál nincs EQ-görbe: a „nem módosít” sem állna meg, a szűrő hatása itt nem látszik
+  const accessibleName = [name, profileTypeLabel(t, type), subtitle, type === "conv" ? "" : describeMiniCurve(curve, t)]
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <div
@@ -256,9 +257,7 @@ function ProfileOptionRow({
         if (!renaming) onSelect(name);
       }}
     >
-      <span className="aq-profile-check-slot" aria-hidden="true">
-        {isLiveActive && <Check size={14} className="aq-profile-check" />}
-      </span>
+      <ProfileTypeTag type={type} t={t} />
 
       <span className="aq-profile-text">
         {renaming ? (
@@ -325,7 +324,7 @@ function ProfileOptionRow({
         </button>
       )}
 
-      <MiniCurveSvg entry={entry} active={isLiveActive} t={t} />
+      {type !== "conv" && <MiniCurveSvg entry={entry} t={t} />}
     </div>
   );
 }
@@ -357,6 +356,7 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<ProfileTypeFilter>("all");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(DEFAULT_VIEWPORT_H);
@@ -366,16 +366,26 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
   const [renameDraft, setRenameDraft] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
 
-  const presetNames = useMemo(() => Object.keys(presetsDoc.presets), [presetsDoc.presets]);
+  const presetNames = useMemo(
+    () => sortProfileNames(Object.keys(presetsDoc.presets), lang),
+    [presetsDoc.presets, lang]
+  );
   const activePreset = presetsDoc.active;
   const activeEntry = activePreset ? presetsDoc.presets[activePreset] : undefined;
   const chainFace = Boolean(readProfileChain(activeEntry)) && !profile.mismatch;
 
   const needle = query.trim().toLocaleLowerCase();
-  const filteredNames = useMemo(
+  const foundNames = useMemo(
     () => (needle ? presetNames.filter((n) => n.toLocaleLowerCase().includes(needle)) : presetNames),
     [presetNames, needle]
   );
+  /** A típusszűrők a keresés találatain belül számolnak. */
+  const namesByFilter = useMemo(() => {
+    const pick = (f: ProfileTypeFilter) =>
+      foundNames.filter((n) => profileMatchesFilter(presetsDoc.presets[n]!, f));
+    return { all: foundNames, eq: pick("eq"), conv: pick("conv") };
+  }, [foundNames, presetsDoc.presets]);
+  const filteredNames = namesByFilter[typeFilter];
 
   const groups = useMemo(
     () => buildProfileGroups(filteredNames, quickSpeaker, quickHeadphone, autoProfile, outputSinks),
@@ -394,7 +404,14 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
         out.push({ kind: "header", id: g.id, label: t(g.labelKey), top: y, height: HEADER_HEIGHT });
         y += HEADER_HEIGHT;
       }
+      let letter = "";
       for (const name of g.names) {
+        const initial = g.id === "other" ? profileInitial(name, lang) : "";
+        if (initial !== letter) {
+          letter = initial;
+          out.push({ kind: "letter", label: initial, key: `${initial}-${opts.length}`, top: y, height: HEADER_HEIGHT });
+          y += HEADER_HEIGHT;
+        }
         const optionIndex = opts.length;
         out.push({ kind: "option", name, optionIndex, top: y, height: ROW_HEIGHT });
         opts.push({ name, top: y, height: ROW_HEIGHT });
@@ -402,7 +419,7 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
       }
     }
     return { items: out, flatOptions: opts, totalHeight: y };
-  }, [groups, showHeaders, t]);
+  }, [groups, showHeaders, lang, t]);
 
   // Kijelölés határain belül tartása szűrés után
   useEffect(() => {
@@ -437,6 +454,7 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
     setRenamingName(null);
     setRenameError(null);
     setQuery("");
+    setTypeFilter("all");
     // Fókusz visszaállítása a profilválasztó gombra
     requestAnimationFrame(() => {
       triggerRef.current?.focus();
@@ -458,24 +476,27 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
         setRenamingName(null);
         setRenameError(null);
         setQuery("");
+        setTypeFilter("all");
       }
     },
     [offline, activePreset, flatOptions]
   );
 
-  // Megnyitáskor mérjük a lista magasságát és a listára tesszük a fókuszt (így a nyilak, F2, betűre ugrás azonnal él)
-  useEffect(() => {
-    if (!open) return;
-    const el = listRef.current;
-    if (el) {
-      if (el.clientHeight > 0) setViewportH(el.clientHeight);
-      el.focus({ preventScroll: true });
-      const activeIdx = activePreset ? flatOptions.findIndex((o) => o.name === activePreset) : -1;
-      if (activeIdx >= 0) scrollOptionIntoView(activeIdx);
-    }
-    // Csak nyitáskor fusson
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  // A felugró ablak a nyitás után kerül a lapra: a lista a felcsatolásakor áll az aktív sorra (középre)
+  const openStateRef = useRef({ flatOptions, activePreset });
+  openStateRef.current = { flatOptions, activePreset };
+  const attachList = useCallback((el: HTMLDivElement | null) => {
+    listRef.current = el;
+    if (!el) return;
+    const vh = el.clientHeight || DEFAULT_VIEWPORT_H;
+    setViewportH(vh);
+    const { flatOptions: opts, activePreset: name } = openStateRef.current;
+    const opt = opts.find((o) => o.name === name);
+    if (!opt) return;
+    const top = Math.max(0, opt.top - (vh - opt.height) / 2);
+    el.scrollTop = top;
+    setScrollTop(top);
+  }, []);
 
   // Helyben átnevezés elindításakor fókusz + szöveg kijelölése
   useEffect(() => {
@@ -703,16 +724,16 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
         <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="start">
           <Popover.Popup
             className="aq-popover-panel aq-profile-popover"
+            initialFocus={listRef}
             data-testid="profile-picker-popup"
           >
             <div className="aq-profile-search-bar">
-              <Search size={14} className="aq-profile-search-icon" aria-hidden="true" />
               <input
                 ref={searchRef}
                 type="search"
                 className="aq-profile-search-input"
                 value={query}
-                placeholder={t("preset.search")}
+                placeholder={t("preset.searchPh")}
                 aria-label={t("preset.search")}
                 title={t("preset.searchTitle")}
                 data-testid="input-preset-search"
@@ -739,6 +760,26 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
               )}
             </div>
 
+            <div className="aq-profile-filters" role="group" aria-label={t("preset.filterAria")}>
+              {TYPE_FILTERS.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  className="aq-profile-filter"
+                  aria-pressed={typeFilter === f}
+                  data-testid={`btn-preset-filter-${f}`}
+                  onClick={() => {
+                    setTypeFilter(f);
+                    setHighlightedIndex(0);
+                    setScrollTop(0);
+                    if (listRef.current) listRef.current.scrollTop = 0;
+                  }}
+                >
+                  {f === "all" ? t("preset.filterAll") : profileTypeLabel(t, f)} {namesByFilter[f].length}
+                </button>
+              ))}
+            </div>
+
             {needle && (
               <div
                 className="aq-profile-search-status"
@@ -750,7 +791,7 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
             )}
 
             <div
-              ref={listRef}
+              ref={attachList}
               id={listboxId}
               role="listbox"
               tabIndex={0}
@@ -782,6 +823,19 @@ export function ProfilePicker({ profile }: ProfilePickerProps) {
                           role="presentation"
                           style={{ position: "absolute", top: item.top, left: 0, right: 0, height: item.height }}
                           data-testid={`preset-group-${item.id}`}
+                        >
+                          {item.label}
+                        </div>
+                      );
+                    }
+                    if (item.kind === "letter") {
+                      return (
+                        <div
+                          key={`letter-${item.key}`}
+                          className="aq-profile-letter"
+                          role="presentation"
+                          style={{ position: "absolute", top: item.top, left: 0, right: 0, height: item.height }}
+                          data-testid="preset-letter"
                         >
                           {item.label}
                         </div>

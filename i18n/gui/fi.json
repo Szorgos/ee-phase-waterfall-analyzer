@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Testisignaalia ei kuultu tai loppu leikkautui. Tarkista äänenvoimakkuus ja mittaa uudelleen.",
   "meas.advice.lowSnr": "Signaali-kohinasuhde on {snr} dB, mikä on vähän. Voimakkaampi testisignaali tai hiljaisempi huone voi antaa tarkemman käyrän.",
   "meas.advice.unsmoothed": "Ilman tasoitusta jokainen pieni vaihtelu näkyy. Tasoitettuna kokonaiskuva on helpompi hahmottaa.",
-  "meas.advice.useVar": "Muuttuva tasoitus"
+  "meas.advice.useVar": "Muuttuva tasoitus",
+  "preset.filterAria": "Suodata tyypin mukaan",
+  "preset.filterAll": "Kaikki",
+  "preset.filterFile": "Suodatintiedosto",
+  "preset.noBands": "Ei EQ-kaistoja"
 }

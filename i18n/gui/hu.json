@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "A mérőjel nem hallatszott vagy a felvétel vége lemaradt. Ellenőrizd a hangerőt és mérd újra.",
   "meas.advice.lowSnr": "A jel-zaj viszony {snr} dB, ez kevés. Hangosabb mérőjellel vagy csendesebb szobában pontosabb lehet a görbe.",
   "meas.advice.unsmoothed": "Simítás nélkül minden apró ingadozás látszik. Az összkép simítva könnyebben áttekinthető.",
-  "meas.advice.useVar": "Változó simítás"
+  "meas.advice.useVar": "Változó simítás",
+  "preset.filterAria": "Szűrés típus szerint",
+  "preset.filterAll": "Mind",
+  "preset.filterFile": "Szűrőfájl",
+  "preset.noBands": "Nincs benne EQ-sáv"
 }

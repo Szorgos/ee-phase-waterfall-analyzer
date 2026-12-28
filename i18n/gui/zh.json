@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "未检测到测试信号或录音结尾缺失。请检查音量后重试。",
   "meas.advice.lowSnr": "信噪比为 {snr} dB，偏低。提高测试信号音量或在更安静的房间中测量可获得更准确的曲线。",
   "meas.advice.unsmoothed": "不开启平滑时会显示每一处细微波动。开启平滑后更容易看清整体趋势。",
-  "meas.advice.useVar": "可变平滑"
+  "meas.advice.useVar": "可变平滑",
+  "preset.filterAria": "按类型筛选",
+  "preset.filterAll": "全部",
+  "preset.filterFile": "滤波器文件",
+  "preset.noBands": "没有 EQ 频段"
 }

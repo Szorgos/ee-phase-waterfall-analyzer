@@ -4277,5 +4277,9 @@
   "subalign.err.noSignal": "Testsignalen hördes inte eller slutet klipptes. Kontrollera volymen och mät igen.",
   "meas.advice.lowSnr": "Signal-brusförhållandet är {snr} dB, vilket är lågt. En starkare testsignal eller ett tystare rum kan ge en mer exakt kurva.",
   "meas.advice.unsmoothed": "Utan utjämning syns varje liten skiftning. Med utjämning är helheten lättare att överblicka.",
-  "meas.advice.useVar": "Variabel utjämning"
+  "meas.advice.useVar": "Variabel utjämning",
+  "preset.filterAria": "Filtrera efter typ",
+  "preset.filterAll": "Alla",
+  "preset.filterFile": "Filterfil",
+  "preset.noBands": "Inga EQ-band"
 }
