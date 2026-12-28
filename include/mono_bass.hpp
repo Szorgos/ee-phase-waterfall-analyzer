@@ -56,7 +56,9 @@
  * CPU-túlterhelésből nem áll le és nem vált IIR-re (túlterheléskor a hangszál vár, ami T3-ként jelentkezik).
  *
  * Kikapcsolt résznél (a láncban nem hívjuk) és IIR módban 0 % keverésnél a kimenet bit-pontosan a bemenet. A 0 % és a
- * bekapcsolt keverés között a váltás 20 ms-os áttűnéssel megy.
+ * bekapcsolt keverés között a váltás 20 ms-os áttűnéssel megy. A mérték változása és az áttűnések simán indulnak és érkeznek
+ * (param_glide.hpp). IIR-ben új határfrekvenciánál a régi és az új szűrősor együtt fut 20 ms-ig; a két sor kimenetét a középső
+ * és az oldalsó ág azonos súllyal keveri, ezért a két ág közti fázis közben sem tér el.
  */
 #include <algorithm>
 #include <atomic>
@@ -70,6 +72,7 @@
 
 #include "ee_dsp.hpp"
 #include "param_block.hpp"
+#include "param_glide.hpp"
 #include "rt_load_stats.hpp"
 #include "src_fft64.hpp"
 
@@ -420,10 +423,12 @@ public:
     void setSampleRate(uint32_t sr) {
         sr_ = sr > 0 ? static_cast<double>(sr) : 48000.0;
         srU_ = static_cast<uint32_t>(std::lround(sr_));
-        designMix();
-        apM_.reset();
-        apS_.reset();
-        lpS_.reset();
+        mix_.design(monoHz_, sr_);
+        mix_.reset();
+        fadeLeft_ = 0;
+        fadeLen_ = glideSamples(sr_, kMixRampMs);
+        a_.setLength(fadeLen_);
+        g_.setLength(fadeLen_);
         aStep_ = 1.0 / (kMixRampMs * 0.001 * sr_);
         primeStep_ = 1.0 / (kPrimeRampMs * 0.001 * sr_);
         const int32_t hz = subsonicHz();
@@ -473,7 +478,7 @@ public:
 
     /** A beállítás életbe lépésekor (valós idejű szálból, foglalás nélkül). */
     void update(const ParamData& d) {
-        aTarget_ = std::clamp(static_cast<double>(d.monoAmount) / 100.0, 0.0, 1.0);
+        a_.set(std::clamp(static_cast<double>(d.monoAmount) / 100.0, 0.0, 1.0));
 
         // Mélyvágás
         const int32_t subMode = d.subsonicMode >= kModeFir ? kModeFir : kModeIir;
@@ -494,15 +499,16 @@ public:
         const double hz = mixHzOf(d);
         if (on != mixOn_ || mixMode != mixMode_) {
             mixFailed_.store(false, std::memory_order_relaxed);
-            if (mixMode != mixMode_) { apM_.reset(); apS_.reset(); lpS_.reset(); }
+            if (mixMode != mixMode_) { mix_.reset(); fadeLeft_ = 0; }
         } else if (hz != monoHz_) {
             mixFailed_.store(false, std::memory_order_relaxed);
         }
         mixOn_ = on;
         mixMode_ = mixMode;
-        // Új határfrekvencia: IIR-ben csak az együtthatók cserélődnek, az állapot marad (a csúszka húzása közben sincs
-        // kattanás); FIR-ben az új példány a háttérben készül, és áttűnéssel veszi át (processMix)
-        if (hz != monoHz_) { monoHz_ = hz; designMix(); }
+        // Új határfrekvencia: IIR-ben az új szűrősor a régi állapotából indul, és áttűnéssel veszi át (processMixIir); FIR-ben az
+        // új példány a háttérben készül, és ugyanígy áttűnik (processMix)
+        monoHz_ = hz;
+        if (!mixLive_) settle();
         if (!mixFirWanted()) dropMixUnits();
         refreshStatus();
     }
@@ -556,6 +562,7 @@ public:
      * keverés be- és kikapcsolása nem indít tranzienst. g: a nyers és a feldolgozott ág közti áttűnés (0 = nyers).
      */
     void processMix(float* L, float* R, size_t n) {
+        mixLive_ = true;
         if (!mixFirWanted()) { processMixIir(L, R, n); return; }
         for (size_t off = 0; off < n;) {
             const size_t c = std::min(kWork, n - off);
@@ -579,11 +586,19 @@ public:
         refreshStatus();
     }
     void resetMix() {
-        apM_.reset();
-        apS_.reset();
-        lpS_.reset();
+        settle();
+        mix_.reset();
         dropMixUnits();
         refreshStatus();
+    }
+
+    /** A keverés mértéke és (IIR-ben) a határfrekvenciája azonnal a beállított, áttűnés nélkül (néma pillanatban). */
+    void settle() {
+        a_.snap();
+        g_.snap(a_.value() > 0.0 ? 1.0 : 0.0);
+        mix_.design(monoHz_, sr_);
+        fadeLeft_ = 0;
+        mixLive_ = false;
     }
 
     int32_t subsonicHz() const { return subHz_ < 0 ? 0 : subHz_; }
@@ -656,11 +671,31 @@ private:
         subR_.reset();
     }
 
-    /** A mono-keverés szűrői a határfrekvencián; csak az együtthatók cserélődnek, az állapot marad. */
-    void designMix() {
-        apM_.design(Biquad::Kind::AllPass, monoHz_, sr_);
-        apS_.design(Biquad::Kind::AllPass, monoHz_, sr_);
-        lpS_.design(Biquad::Kind::LowPass, monoHz_, sr_);
+    /** A mono-keverés IIR-szűrői egy határfrekvencián. */
+    struct MixFilters {
+        Biquad apM, apS;         // LR4 felül- + aluláteresztő összege = másodrendű mindenáteresztő (M és S azonosan)
+        LinkwitzRiley4 lpS;      // az oldalsó jel mély része, ezt vesszük el a keveréssel
+        double hz = 0.0;
+        /** Csak az együtthatók cserélődnek, az állapot marad. */
+        void design(double fc, double sr) {
+            hz = fc;
+            apM.design(Biquad::Kind::AllPass, fc, sr);
+            apS.design(Biquad::Kind::AllPass, fc, sr);
+            lpS.design(Biquad::Kind::LowPass, fc, sr);
+        }
+        void reset() {
+            apM.reset();
+            apS.reset();
+            lpS.reset();
+        }
+    };
+
+    /** A keverés és a nyers / feldolgozott áttűnés következő értéke. Az utóbbi a keveréssel együtt indul, és csak akkor tér
+     *  vissza a nyers jelre, ha a keverés már 0. */
+    void stepAmount(double& a, double& g) {
+        a = a_.next();
+        g_.set(a_.target() > 0.0 || a > 0.0 ? 1.0 : 0.0);
+        g = g_.next();
     }
 
     /** A késleltetések és a futó mód közzététele (más szálaknak). */
@@ -754,9 +789,8 @@ private:
         if (!mixFailed_.exchange(true, std::memory_order_relaxed)) {
             helperStops_.add(1);
         }
-        apM_.reset();
-        apS_.reset();
-        lpS_.reset();
+        settle();
+        mix_.reset();
         mixPrime_ = 0.0;
         refreshStatus();
     }
@@ -766,17 +800,27 @@ private:
             const double l = L[i], r = R[i];
             const double m = 0.5 * (l + r);
             const double s = 0.5 * (l - r);
-            const double mAp = apM_.process(m);
-            const double sAp = apS_.process(s);
-            const double sLp = lpS_.process(s);
-            if (aCur_ != aTarget_) aCur_ += std::clamp(aTarget_ - aCur_, -aStep_, aStep_);
-            // Az áttűnés a keveréssel együtt indul, és csak akkor tér vissza a nyers jelre, ha a keverés már 0
-            const double gTarget = (aTarget_ > 0.0 || aCur_ > 0.0) ? 1.0 : 0.0;
-            if (gCur_ != gTarget) gCur_ += std::clamp(gTarget - gCur_, -aStep_, aStep_);
-            if (gCur_ <= 0.0) continue;   // 0 %: a jel érintetlen (bit-pontos)
-            const double sOut = sAp - aCur_ * sLp;
+            if (fadeLeft_ == 0 && mix_.hz != monoHz_) {
+                old_ = mix_;
+                mix_.design(monoHz_, sr_);
+                fadeLeft_ = fadeLen_;
+            }
+            double mAp = mix_.apM.process(m);
+            double sAp = mix_.apS.process(s);
+            double sLp = mix_.lpS.process(s);
+            if (fadeLeft_ > 0) {
+                const double w = glideShape(1.0 - static_cast<double>(--fadeLeft_) / static_cast<double>(fadeLen_));
+                const double m0 = old_.apM.process(m), s0 = old_.apS.process(s), l0 = old_.lpS.process(s);
+                mAp = m0 + w * (mAp - m0);
+                sAp = s0 + w * (sAp - s0);
+                sLp = l0 + w * (sLp - l0);
+            }
+            double a, g;
+            stepAmount(a, g);
+            if (g <= 0.0) continue;   // 0 %: a jel érintetlen (bit-pontos)
+            const double sOut = sAp - a * sLp;
             double lo = mAp + sOut, ro = mAp - sOut;
-            if (gCur_ < 1.0) { lo = l + gCur_ * (lo - l); ro = r + gCur_ * (ro - r); }
+            if (g < 1.0) { lo = l + g * (lo - l); ro = r + g * (ro - r); }
             L[i] = static_cast<float>(lo);
             R[i] = static_cast<float>(ro);
         }
@@ -812,20 +856,19 @@ private:
             const float ld = dlL_[rd], rdv = dlR_[rd];
             double lp = lpBuf_[i];
             if (xfading) {
-                lp += xf_ * (static_cast<double>(lpWarm_[i]) - lp);
+                lp += glideShape(xf_) * (static_cast<double>(lpWarm_[i]) - lp);
                 xf_ = std::min(1.0, xf_ + aStep_);
             }
-            if (aCur_ != aTarget_) aCur_ += std::clamp(aTarget_ - aCur_, -aStep_, aStep_);
-            const double gTarget = (aTarget_ > 0.0 || aCur_ > 0.0) ? 1.0 : 0.0;
-            if (gCur_ != gTarget) gCur_ += std::clamp(gTarget - gCur_, -aStep_, aStep_);
-            if (gCur_ <= 0.0) {   // 0 %: a késleltetett bemenet, bitre azonosan
+            double a, g;
+            stepAmount(a, g);
+            if (g <= 0.0) {   // 0 %: a késleltetett bemenet, bitre azonosan
                 L[i] = ld;
                 R[i] = rdv;
                 continue;
             }
             // L = M + S_out = késl(L) − a·LP(S),  R = M − S_out = késl(R) + a·LP(S)
-            double lo = ld - aCur_ * lp, ro = rdv + aCur_ * lp;
-            if (gCur_ < 1.0) { lo = ld + gCur_ * (lo - ld); ro = rdv + gCur_ * (ro - rdv); }
+            double lo = ld - a * lp, ro = rdv + a * lp;
+            if (g < 1.0) { lo = ld + g * (lo - ld); ro = rdv + g * (ro - rdv); }
             L[i] = static_cast<float>(lo);
             R[i] = static_cast<float>(ro);
         }
@@ -895,10 +938,11 @@ private:
     int32_t subMode_ = kModeIir, mixMode_ = kModeIir;
     bool mixOn_ = false;
     Butterworth4Hp subL_, subR_;    // a mélyvágás (S2 óta Butterworth-4; a keverés LR4 marad)
-    Biquad apM_, apS_;         // LR4 felül- + aluláteresztő összege = másodrendű mindenáteresztő (M és S azonosan)
-    LinkwitzRiley4 lpS_;        // az oldalsó jel mély része, ezt vesszük el a keveréssel
-    double aTarget_ = 0.0, aCur_ = 0.0, aStep_ = 0.0;
-    double gCur_ = 0.0;
+    MixFilters mix_, old_;      // a futó szűrősor, és áttűnés közben a régi határfrekvenciájú
+    uint32_t fadeLen_ = 960, fadeLeft_ = 0;
+    GlideT<double> a_{ 0.0 }, g_{ 0.0 };   // a keverés mértéke (0..1), és a nyers (0) / feldolgozott (1) ág
+    bool mixLive_ = false;      // szólt-e a keverés az indulás vagy a legutóbbi settle() óta
+    double aStep_ = 0.0;        // a FIR-példányok áttűnésének lépése (kMixRampMs)
     double primeStep_ = 0.0, subPrime_ = 1.0, mixPrime_ = 1.0;
 
     // FIR (valós idejű szál)

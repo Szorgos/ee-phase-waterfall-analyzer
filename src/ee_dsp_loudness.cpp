@@ -25,6 +25,7 @@
  */
 #include "ee_dsp.hpp"
 #include "loudness_iir.hpp"
+#include "param_glide.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -150,8 +151,8 @@ struct Loudness::Impl {
     int32_t currentApprox_ = 2; // IIR fokozat (alapérték: 2 = Normal, 32 szűrő)
     float currentVolume_ = -999.0f; // Hangerőszint
 
-    float inGain_ = 1.0f;
-    float outGain_ = 1.0f;
+    Glide inGain_, outGain_;     // húzás közben simulnak (param_glide.hpp)
+    bool live_ = false;          // szólt-e az indulás vagy a legutóbbi settle() óta
     float curveMaxGain_ = 1.0f;
     bool hclip_ = false;
     float hclipRangeDb_ = 6.0f;
@@ -195,6 +196,8 @@ struct Loudness::Impl {
         sr = sr > 0 ? sr : 48000;
         if (sampleRate_ == sr) return;
         sampleRate_ = sr;
+        inGain_.setLength(glideSamples(sr));
+        outGain_.setLength(glideSamples(sr));
         rankShift_ = rankShiftFor(sampleRate_);
         buildBinTables();
         const float vol = (currentVolume_ < -500.0f) ? 0.0f : currentVolume_;
@@ -386,8 +389,9 @@ struct Loudness::Impl {
     }
 
     void update(const ParamData& d) {
-        inGain_ = dbToGain(d.loudInputDb);
-        outGain_ = dbToGain(d.loudOutputDb);
+        inGain_.set(dbToGain(d.loudInputDb));
+        outGain_.set(dbToGain(d.loudOutputDb));
+        if (!live_) settle();
         hclip_ = (d.loudHclip != 0);
         hclipRangeDb_ = d.loudHclipRangeDb;
 
@@ -434,14 +438,24 @@ struct Loudness::Impl {
         return bad == 0;
     }
 
+    /** A be- és a kimeneti erősítés azonnal a beállított értéken. */
+    void settle() {
+        inGain_.snap();
+        outGain_.snap();
+        live_ = false;
+    }
+
     void process(float* L, float* R, size_t n) {
         DspScope scope;
         if (n == 0) return;
+        live_ = true;
 
         // 1. Bemeneti erősítés
-        if (inGain_ != 1.0f) {
-            dsp::mul_k2(L, inGain_, n);
-            dsp::mul_k2(R, inGain_, n);
+        if (!inGain_.still()) {
+            inGain_.apply(L, R, n);
+        } else if (const float g = inGain_.value(); g != 1.0f) {
+            dsp::mul_k2(L, g, n);
+            dsp::mul_k2(R, g, n);
         }
 
         // 2. Loudness kompenzáció (IIR vagy FFT)
@@ -470,9 +484,12 @@ struct Loudness::Impl {
         }
 
         // 5. Kimeneti erősítés (float-túlcsordulás itt is lehet)
-        if (outGain_ != 1.0f) {
-            dsp::mul_k2(L, outGain_, n);
-            dsp::mul_k2(R, outGain_, n);
+        if (!outGain_.still()) {
+            outGain_.apply(L, R, n);
+            guard(L, R, n);
+        } else if (const float g = outGain_.value(); g != 1.0f) {
+            dsp::mul_k2(L, g, n);
+            dsp::mul_k2(R, g, n);
             guard(L, R, n);
         }
     }
@@ -482,6 +499,7 @@ struct Loudness::Impl {
     }
 
     void reset() {
+        settle();
         iir_.reset();
         for (int ch = 0; ch < 2; ++ch) proc_[ch].reset();
         clipping_.store(false, std::memory_order_relaxed);
@@ -517,6 +535,10 @@ size_t Loudness::latency() const {
 
 void Loudness::reset() {
     p_->reset();
+}
+
+void Loudness::settle() {
+    p_->settle();
 }
 
 float Loudness::outputGain() const {

@@ -14,6 +14,7 @@
  */
 #include "ee_dsp.hpp"
 #include "eq_double_cascade.hpp"
+#include "param_glide.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +25,7 @@
 #include <mutex>
 #include <new>
 #include <thread>
+#include <vector>
 
 #include <lsp-plug.in/common/alloc.h>
 #include <lsp-plug.in/dsp/dsp.h>
@@ -31,7 +33,6 @@
 #include <lsp-plug.in/dsp-units/filters/Equalizer.h>
 #include <lsp-plug.in/dsp-units/misc/windows.h>
 #include <lsp-plug.in/dsp-units/util/Oversampler.h>
-#include <lsp-plug.in/dsp-units/util/Delay.h>
 #include <lsp-plug.in/dsp-units/util/Dither.h>
 #include <lsp-plug.in/dsp-units/dynamics/Limiter.h>
 
@@ -55,7 +56,6 @@ namespace {
 
 constexpr size_t EQ_BUFFER_SIZE = 0x400U;
 constexpr size_t EQ_RANK = 12;   // a FIR/FFT/SPM kernel rangja 88,2 kHz alatt (Equalizer::firRankFor)
-constexpr size_t EQ_SMOOTH_STEP = 32;
 constexpr size_t EQ_FILTERS = kMaxEqBands;
 
 // meta::para_equalizer_metadata
@@ -561,6 +561,17 @@ public:
     bool ok() const { return ok_; }
     size_t sections() const { return n_; }
 
+    /** Az `o` szűrő és memóriájának másolata. */
+    void copyFrom(const DoubleIir& o) {
+        n_ = o.n_;
+        nFilters_ = o.nFilters_;
+        ok_ = o.ok_;
+        std::memcpy(layout_, o.layout_, sizeof(layout_));
+        std::copy(o.sec_, o.sec_ + n_, sec_);
+        std::copy(o.d0_, o.d0_ + n_, d0_);
+        std::copy(o.d1_, o.d1_ + n_, d1_);
+    }
+
     /** Bitre ugyanez a szűrő-e (a memóriát nem nézi). */
     bool sameSections(const DoubleIir& o) const {
         return n_ == o.n_ && std::memcmp(sec_, o.sec_, n_ * sizeof(DblSection)) == 0;
@@ -804,6 +815,7 @@ public:
         if (nMode == dspu::EQM_IIR) {
             if (!dirty && !dblStale_) return;
             const bool clear = (nFlags & EF_CLEAR) != 0;
+            if (holdIir_ && !clear) return;
             dspu::Equalizer::reconfigure();
             dbl_.build(vFilters, nFilters, clear);
             dblStale_ = false;
@@ -845,6 +857,26 @@ public:
         if (nMode == dspu::EQM_FIR || nMode == dspu::EQM_FFT) nFlags |= EF_REBUILD;
     }
     bool allLinear() const { return allLinear_; }
+
+    // ---- IIR, szóló hang közbeni sávállítás: az új szűrő a régi memóriájából indul, és a kimenet arra úszik át (Impl::stepIir)
+
+    /** true: az új sávok nem lépnek maguktól életbe, csak a changeIir() hívásakor (mód- és rátaváltásnál mindig). */
+    void holdIir(bool on) { holdIir_ = on; }
+    /** Vár-e új beállítás a changeIir()-re. */
+    bool iirStale() const { return nMode == dspu::EQM_IIR && (dblStale_ || (nFlags & (EF_REBUILD | EF_CLEAR)) != 0); }
+    /** Valós idejű: az új sávok életbe lépnek; a régi szűrő a memóriájával együtt megmarad (oldIir_). true: más lett a szűrő. */
+    bool changeIir() {
+        oldIir().copyFrom(dbl_);
+        holdIir_ = false;
+        aqReconfigure();
+        holdIir_ = true;
+        return dbl_.ok() && oldIir().ok() && !dbl_.sameSections(oldIir());
+    }
+    /** Valós idejű: a két csatorna a changeIir() előtti szűrőkkel. */
+    static void processStereoOld(AqEq& l, AqEq& r, float* outL, float* outR, const float* inL, const float* inR, size_t samples,
+                                 eqdbl::Path path) {
+        DoubleIir::processStereo(l.oldIir(), r.oldIir(), outL, outR, inL, inR, samples, path);
+    }
 
     /** Teszthez, nem valós idejű: IIR módban a double kaszkád szakaszonként sorosan. */
     void processDoubleSequential(float* out, const float* in, size_t samples) {
@@ -1353,7 +1385,11 @@ private:
         nFlags &= ~static_cast<size_t>(EF_XFADE);
     }
 
+    /** IIR módban a kernel előtti rész következő példánya szabad: az tartja a régi szűrőt. (A kernelépítés mindig újraírja.) */
+    DoubleIir& oldIir() { return *preNext_; }
+
     DoubleIir dbl_;
+    bool holdIir_ = false;   // holdIir()
     bool dblStale_ = true;   // a double kaszkád együtthatói nem a mostani beállításé
     // A kernel előtti IIR rész: a futó, és a következő (építéskor és átállásnál). Foglalás csak az init()-ben.
     std::unique_ptr<DoubleIir> preCur_, preNext_;
@@ -1486,10 +1522,13 @@ struct Equalizer::Impl {
     };
     Channel ch[2];
     float vBuffer[2][EQ_BUFFER_SIZE];          // a túlmintavételezett blokk, csatornánként
+    float vFadeBuf[2][EQ_BUFFER_SIZE];         // IIR-átúsztatás: a régi szűrő kimenete, csatornánként
     eqdbl::Path iirPath = eqdbl::Path::kAuto;  // a double kaszkád útja (Equalizer::setIirPathForTest)
+    // IIR mód: szóló hang közben az új sávok kGlideMs alatt, átúsztatva lépnek életbe (stepIir)
+    bool iirLive = false;                      // szólt-e az IIR-szűrő a legutóbbi settleIir() óta
+    uint32_t iirFade = 0;                      // az átúsztatásból hátralévő minták (az eredeti rátán)
     uint32_t fSampleRate = 0;
     uint32_t nDecramp = 1;
-    bool bSmoothMode = false;
     size_t latency = 0;
 
     // Rangcsere. A prepare() (nem valós idejű) tesz a `spare` helyre egy kész példánypárt; a setSampleRate()
@@ -1554,6 +1593,7 @@ struct Equalizer::Impl {
             }
         }
         std::memset(vBuffer, 0, sizeof(vBuffer));
+        std::memset(vFadeBuf, 0, sizeof(vFadeBuf));
     }
 
     ~Impl() {
@@ -1610,7 +1650,8 @@ struct Equalizer::Impl {
             activeShared.store(s);
             activeRank.store(rank);
             retired.store(old);
-            bSmoothMode = false;
+            iirLive = false;
+            iirFade = 0;
             physValid = false;    // az új példányoknak még nincs kernelük: a következő update() rendezi
             haveKernel = false;
         }
@@ -1779,7 +1820,6 @@ struct Equalizer::Impl {
         const bool useAsync = kernelMode && asyncOn.load(std::memory_order_relaxed);
         bool mode_changed = false;
         bool decramp_changed = false;
-        bSmoothMode = false;
         const uint32_t decramp = Equalizer::decrampFactor(d.eqDecramp, fSampleRate);
         const dspu::over_mode_t over_mode = calc_oversampler_mode(eq_mode, decramp);
         if (decramp != nDecramp) {
@@ -1805,6 +1845,7 @@ struct Equalizer::Impl {
                 c.pEq->set_mode(eq_mode);
                 mode_changed = true;
             }
+            if (mode_changed || decramp_changed) settleIir();   // más szerkezet: a lánc néma pillanatban küldi
             c.pEq->set_sample_rate(fSampleRate * nDecramp);
             c.pEq->set_actual_sample_rate(fSampleRate);
             c.pEq->setAllLinear(s.allLinear != 0);
@@ -1823,13 +1864,9 @@ struct Equalizer::Impl {
                 if (type_changed || param_changed || decramp_changed) {
                     c.pEq->set_params(j, fp);
                     if (type_changed) mode_changed = true;
-                    if (param_changed) bSmoothMode = true;
                 }
             }
         }
-        // Do not enable smooth mode if significant changes have been applied
-        if (mode_changed || (eq_mode != dspu::EQM_IIR))
-            bSmoothMode = false;
 
         if (useAsync) {
             // Háttérszálas út: itt nem épül kernel. Sávállításnál a régi kernel szól tovább, amíg az új meg nem érkezik;
@@ -1892,31 +1929,47 @@ struct Equalizer::Impl {
         publishWant(s, false);
     }
 
-    /** Egy blokk mindkét csatornán, a vOutBuffer-ekbe. `start`: a blokk helye a teljes, total_samples hosszú hívásban. */
-    void process_block(const float* inL, const float* inR, size_t start, size_t samples, size_t total_samples) {
-        if (bSmoothMode) {
-            dspu::filter_params_t fp;
-            const float den = 1.0f / total_samples;
-            for (size_t offset = 0; offset < samples;) {
-                const size_t count = std::min(samples - offset, EQ_SMOOTH_STEP);
-                const float k = float(start + offset) * den;
-                for (Channel& c : ch) {
-                    for (size_t j = 0; j < EQ_FILTERS; ++j) {
-                        Filter& f = c.vFilters[j];
-                        fp.nType = f.sFP.nType;
-                        fp.fFreq = f.sOldFP.fFreq * expf(logf(f.sFP.fFreq / f.sOldFP.fFreq) * k);
-                        fp.fFreq2 = f.sOldFP.fFreq2 * expf(logf(f.sFP.fFreq2 / f.sOldFP.fFreq2) * k);
-                        fp.nSlope = f.sFP.nSlope;
-                        fp.fGain = f.sOldFP.fGain * expf(logf(f.sFP.fGain / f.sOldFP.fGain) * k);
-                        fp.fQuality = f.sOldFP.fQuality + (f.sFP.fQuality - f.sOldFP.fQuality) * k;
-                        c.pEq->set_params(j, &fp);
-                    }
-                }
-                process_filters(inL, inR, offset, count);
-                offset += count;
+    /** IIR: a legutóbbi sávok azonnal élnek, a szűrők memóriája marad (néma pillanatban, és mód- vagy rátaváltáskor). */
+    void settleIir() {
+        iirLive = false;
+        iirFade = 0;
+        for (Channel& c : ch) {
+            c.pEq->holdIir(false);
+            if (c.pEq->mode() == dspu::EQM_IIR) c.pEq->aqReconfigure();
+        }
+    }
+
+    /**
+     * IIR, szóló hang közben: ha új beállítás vár, és nincs átúsztatás folyamatban, most lép életbe, és a két szűrősor kimenete
+     * között átúsztatás indul. Átúsztatás közben az újabb beállítás megvárja a végét. Az eredmény a hívások méretétől független.
+     */
+    void stepIir() {
+        AqEq &l = *ch[0].pEq, &r = *ch[1].pEq;
+        if (!iirLive) {
+            iirLive = true;
+            l.aqReconfigure();
+            r.aqReconfigure();
+            l.holdIir(true);
+            r.holdIir(true);
+            return;
+        }
+        if (iirFade > 0 || !(l.iirStale() || r.iirStale())) return;
+        const bool cl = l.changeIir(), cr = r.changeIir();
+        if ((cl || cr) && l.doubleOk() && r.doubleOk()) iirFade = glideSamples(fSampleRate);
+    }
+
+    /** Egy blokk mindkét csatornán, a vOutBuffer-ekbe. */
+    void process_block(const float* inL, const float* inR, size_t samples) {
+        const bool iir = ch[0].pEq->mode() == dspu::EQM_IIR;
+        for (size_t offset = 0; offset < samples;) {
+            size_t count = samples - offset;
+            if (iir) {
+                stepIir();
+                if (iirFade > 0) count = std::min<size_t>(count, iirFade);
             }
-        } else {
-            process_filters(inL, inR, 0, samples);
+            process_filters(inL, inR, offset, count);
+            if (iirFade > 0) iirFade -= static_cast<uint32_t>(count);
+            offset += count;
         }
     }
 
@@ -1925,8 +1978,7 @@ struct Equalizer::Impl {
         Channel &l = ch[0], &r = ch[1];
         const size_t oversampling = l.sOversampler.get_oversampling();   // a két csatornáé azonos (update())
         if (oversampling <= 1) {
-            AqEq::processStereo(*l.pEq, *r.pEq, &l.vOutBuffer[offset], &r.vOutBuffer[offset], &inL[offset], &inR[offset],
-                                samples, iirPath);
+            filterStep(&l.vOutBuffer[offset], &r.vOutBuffer[offset], &inL[offset], &inR[offset], samples, 0, 1);
             return;
         }
         const size_t ovs_count = EQ_BUFFER_SIZE / oversampling;
@@ -1934,12 +1986,29 @@ struct Equalizer::Impl {
             const size_t to_do = std::min(samples - j, ovs_count);
             l.sOversampler.upsample(vBuffer[0], &inL[offset + j], to_do);
             r.sOversampler.upsample(vBuffer[1], &inR[offset + j], to_do);
-            AqEq::processStereo(*l.pEq, *r.pEq, vBuffer[0], vBuffer[1], vBuffer[0], vBuffer[1], to_do * oversampling, iirPath);
+            filterStep(vBuffer[0], vBuffer[1], vBuffer[0], vBuffer[1], to_do * oversampling, j, oversampling);
             l.sOversampler.downsample(&l.vOutBuffer[offset + j], vBuffer[0], to_do);
             r.sOversampler.downsample(&r.vOutBuffer[offset + j], vBuffer[1], to_do);
             j += to_do;
         }
     }
+
+    /** A két csatorna szűrői; IIR-átúsztatás közben a régi szűrősorral együtt. `at`: a szakasz eleje az eredeti rátán. */
+    void filterStep(float* outL, float* outR, const float* inL, const float* inR, size_t n, size_t at, size_t oversampling) {
+        AqEq &l = *ch[0].pEq, &r = *ch[1].pEq;
+        if (iirFade > 0) AqEq::processStereoOld(l, r, vFadeBuf[0], vFadeBuf[1], inL, inR, n, iirPath);
+        AqEq::processStereo(l, r, outL, outR, inL, inR, n, iirPath);
+        if (iirFade == 0) return;
+        const uint32_t len = glideSamples(fSampleRate);
+        const double step = 1.0 / static_cast<double>(size_t{len} * oversampling);
+        const size_t from = (len - iirFade + at) * oversampling;
+        for (size_t i = 0; i < n; ++i) {
+            const float w = static_cast<float>(glideShape(static_cast<double>(from + i) * step));
+            outL[i] = vFadeBuf[0][i] + w * (outL[i] - vFadeBuf[0][i]);
+            outR[i] = vFadeBuf[1][i] + w * (outR[i] - vFadeBuf[1][i]);
+        }
+    }
+
     void process(float* L, float* R, size_t samples) {
         if (asyncRegime) {
             if (!asyncOn.load(std::memory_order_relaxed)) {
@@ -1960,16 +2029,10 @@ struct Equalizer::Impl {
 
         for (size_t offset = 0; offset < samples;) {
             const size_t to_process = std::min(samples - offset, EQ_BUFFER_SIZE);
-            process_block(L + offset, R + offset, offset, to_process, samples);
+            process_block(L + offset, R + offset, to_process);
             std::memcpy(L + offset, ch[0].vOutBuffer, to_process * sizeof(float));
             std::memcpy(R + offset, ch[1].vOutBuffer, to_process * sizeof(float));
             offset += to_process;
-        }
-        // Reset smooth mode: apply actual settings of equalizer at the end
-        if (bSmoothMode) {
-            for (Channel& c : ch)
-                for (size_t j = 0; j < EQ_FILTERS; ++j) c.pEq->set_params(j, &c.vFilters[j].sFP);
-            bSmoothMode = false;
         }
         guard(L, R, samples);
     }
@@ -1986,6 +2049,7 @@ struct Equalizer::Impl {
         std::memset(L, 0, samples * sizeof(float));
         std::memset(R, 0, samples * sizeof(float));
         for (Channel& c : ch) c.pEq->reset();
+        iirFade = 0;
         guardTrips.fetch_add(1, std::memory_order_relaxed);
     }
 
@@ -2006,6 +2070,7 @@ Equalizer::~Equalizer() = default;
 
 bool Equalizer::prepare(uint32_t sr) { return p_->prepare(rankFor(sr, p_->rankBase.load())); }
 void Equalizer::setSampleRate(uint32_t sr) {
+    p_->settleIir();
     p_->fSampleRate = sr;
     for (auto& c : p_->ch) c.sOversampler.set_sample_rate(sr);
     p_->adoptSpare(rankFor(sr, p_->rankBase.load()));
@@ -2099,7 +2164,9 @@ void Equalizer::process(float* L, float* R, size_t n) {
     p_->latency = lat;
 }
 size_t Equalizer::latency() const { return p_->latency; }
+void Equalizer::settle() { p_->settleIir(); }
 void Equalizer::reset() {
+    p_->settleIir();
     for (auto& c : p_->ch) c.pEq->reset();
 }
 
@@ -2227,24 +2294,87 @@ size_t get_dithering(size_t mode) {
 
 } // namespace
 
+/**
+ * Szóló hang közben az LSP limiter új beállítása egy másik példányban lép életbe, amely az előző erősítésmenetéből indul
+ * (continueFrom). A változása az előretekintés idejével később ér a kimenetre, ezért addig csak bemelegszik; utána a kimenet
+ * kGlideMs alatt átúszik rá. Mindkettő a saját küszöbe alatt tartja a
+ * csúcsokat, a kettő súlyozott átlaga ezért a nagyobb küszöb alatt marad.
+ *
+ * FIGYELEM: az LSP védett tagjaira támaszkodik (lsp-dsp-units 1.0.38, dynamics/Limiter.cpp): az erősítésmenet a vGainBuf-ban
+ * van, a feldolgozás helye nHead + nMaxLookahead, a már kiszámolt erősítés legfeljebb a lecsengés hosszával (2 · előretekintés)
+ * nyúlik elé. Az LSP frissítésekor ezt újra ellenőrizni kell.
+ */
+class AqLimiter : public dspu::Limiter {
+public:
+    /** newLook: az új beállítás előretekintése mintában. Ez a példány korábbi menetét felülírja. */
+    void continueFrom(const AqLimiter& o, size_t newLook) {
+        const size_t maxLook = std::max({ newLook, nLookahead, o.nLookahead });
+        const size_t back = std::min(maxLook + 16, nMaxLookahead), ahead = std::min(2 * maxLook + 32, 3 * nMaxLookahead);
+        std::memcpy(&vGainBuf[nHead + nMaxLookahead - back], &o.vGainBuf[o.nHead + nMaxLookahead - back], (back + ahead) * sizeof(float));
+        sALR.fEnvelope = o.sALR.fEnvelope;
+        fThreshold = o.fThreshold;
+        fReqThreshold = o.fReqThreshold;
+        nUpdate |= UP_ALR | UP_OTHER;   // a küszöb átvétele miatt a görbéket újra kell számolni
+    }
+};
+
+/** Késleltető vonal, amelyből egyszerre több késleltetés is olvasható. */
+class TapDelay {
+public:
+    void init(size_t n) { buf_.assign(n, 0.0f); }   // nem valós idejű
+    void clear() { std::fill(buf_.begin(), buf_.end(), 0.0f); }
+    void write(const float* x, size_t n) {
+        const size_t a = std::min(n, buf_.size() - head_);
+        std::memcpy(&buf_[head_], x, a * sizeof(float));
+        std::memcpy(buf_.data(), x + a, (n - a) * sizeof(float));
+        head_ = (head_ + n) % buf_.size();
+    }
+    /** A legutóbb beírt n minta, `delay` mintával késleltetve (n + delay legfeljebb a méret). */
+    void read(float* y, size_t delay, size_t n) const {
+        const size_t from = (head_ + 2 * buf_.size() - n - delay) % buf_.size(), a = std::min(n, buf_.size() - from);
+        std::memcpy(y, &buf_[from], a * sizeof(float));
+        std::memcpy(y + a, buf_.data(), (n - a) * sizeof(float));
+    }
+
+private:
+    std::vector<float> buf_;
+    size_t head_ = 0;
+};
+
 struct Limiter::Impl {
+    /** Ami szóló hang közben átúsztatva válthat. */
+    struct Setting {
+        float thresh = 1.0f, look = 5.0f, attack = 5.0f, release = 5.0f, knee = 1.0f, kneeSmooth = 1.0f, alrAttack = 5.0f, alrRelease = 50.0f, link = 1.0f;
+        bool alr = false, boost = false;
+        int32_t mode = 0;
+        bool operator==(const Setting&) const = default;
+    };
     struct Channel {
         dspu::Oversampler sOver;
         dspu::Oversampler sScOver;
-        dspu::Limiter sLimit;
-        dspu::Delay sDataDelay;
+        AqLimiter sLimit[2];       // a futó (cur) és átmenet közben az új beállítású
+        TapDelay sDataDelay;
         float vDataBuf[LIMIT_BUFSIZE];
-        float vScBuf[LIMIT_BUFSIZE];
-        float vGainBuf[LIMIT_BUFSIZE];
+        float vNextBuf[LIMIT_BUFSIZE];       // átmenet közben: a jel az új előretekintéssel
+        float vGainBuf[2][LIMIT_BUFSIZE];
         float vOutBuf[LIMIT_BUFSIZE];
     };
+    static constexpr size_t kDryChunk = 256;
+
     Channel ch[2];
     dspu::Dither sDither;
     uint32_t fSampleRate = 0;
-    float fOutGain = 1.0f;
-    float fStereoLink = 1.0f;
-    float inGain = 1.0f, outGain = 1.0f; // EasyEffects bemeneti / kimeneti erősítés
+    Glide inGain, outGain; // EasyEffects bemeneti / kimeneti erősítés
     size_t latency = 0;
+    Setting want, now, next;   // a kért, a futó, és átmenet közben az új példányé
+    size_t wantOvs = 0;        // a túlmintavételezés módja (a váltása azonnali: a lánc néma pillanatban küldi)
+    int cur = 0;
+    uint32_t fadeLen = 960, fadeLeft = 0;   // az átmenetből hátralévő minták; fadeLen fölött az új példány még bemelegszik
+    bool live = false;         // szólt-e az indulás vagy a legutóbbi settle() óta
+    // Be- és kikapcsolás szóló hang közben: 0 = a bemenet szól (±1,0-ra vágva), 1 = a limiter
+    Glide mix{ 1.0f };
+    size_t warm = 0;           // bekapcsoláskor ennyi minta alatt telik meg a késleltető vonal; addig a bemenet szól
+    float dry[2][kDryChunk] = {};
 
     Impl() {
         initDsp();
@@ -2253,10 +2383,10 @@ struct Limiter::Impl {
             Channel& c = ch[c_idx];
             c.sOver.init();
             c.sScOver.init();
-            c.sLimit.init(MAX_SAMPLE_RATE * OVERSAMPLING_MAX, lk_latency);
-            c.sDataDelay.init(dspu::millis_to_samples(MAX_SAMPLE_RATE * OVERSAMPLING_MAX, lk_latency) + LIMIT_BUFSIZE);
+            for (AqLimiter& l : c.sLimit) l.init(MAX_SAMPLE_RATE * OVERSAMPLING_MAX, lk_latency);
+            c.sDataDelay.init(dspu::millis_to_samples(MAX_SAMPLE_RATE * OVERSAMPLING_MAX, lk_latency) + LIMIT_BUFSIZE + 1);
             std::memset(c.vDataBuf, 0, sizeof(c.vDataBuf));
-            std::memset(c.vScBuf, 0, sizeof(c.vScBuf));
+            std::memset(c.vNextBuf, 0, sizeof(c.vNextBuf));
             std::memset(c.vGainBuf, 0, sizeof(c.vGainBuf));
             std::memset(c.vOutBuf, 0, sizeof(c.vOutBuf));
         }
@@ -2265,40 +2395,75 @@ struct Limiter::Impl {
 
     void update_sample_rate(uint32_t sr) {
         fSampleRate = sr;
+        fadeLen = glideSamples(sr);
+        fadeLeft = 0;
+        live = false;
+        for (Glide* g : { &inGain, &outGain, &mix }) g->setLength(fadeLen);
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             c.sOver.set_sample_rate(sr);
             c.sScOver.set_sample_rate(sr);
             const size_t real_sample_rate = c.sOver.get_oversampling() * sr;
-            c.sLimit.set_mode(dspu::LM_HERM_THIN);
-            c.sLimit.set_sample_rate(real_sample_rate);
+            c.sLimit[cur].set_mode(dspu::LM_HERM_THIN);
+            c.sLimit[cur].set_sample_rate(real_sample_rate);
         }
+    }
+
+    size_t realRate() const { return ch[0].sOver.get_oversampling() * fSampleRate; }
+    /** Az előretekintés az LSP-nek: a túlmintavételezés késleltetésével együtt. */
+    float lookFor(const Setting& s) const { return s.look + dspu::samples_to_millis(fSampleRate, ch[0].sScOver.latency()); }
+
+    /** Egy LSP-példány beállítása. */
+    void configure(AqLimiter& l, const Setting& s) {
+        l.set_mode(get_limiter_mode(static_cast<size_t>(s.mode)));
+        l.set_sample_rate(realRate());
+        l.set_lookahead(lookFor(s));
+        l.set_threshold(s.thresh, !s.boost);
+        l.set_attack(s.attack);
+        l.set_release(s.release);
+        l.set_knee(s.knee);
+        l.set_alr_knee(s.kneeSmooth);
+        l.set_alr(s.alr);
+        l.set_alr_attack(s.alrAttack);
+        l.set_alr_release(s.alrRelease);
+        l.update_settings();
     }
 
     void update(const ParamData& d) {
         if (fSampleRate == 0) return;
-        const size_t ovs_mode = static_cast<size_t>(d.limOversampling);
-        const dspu::over_mode_t mode = get_oversampling_mode(ovs_mode, fSampleRate);
-        const bool filtering = get_filtering(ovs_mode);
-        const size_t dither = get_dithering(static_cast<size_t>(d.limDither));
-        const float thresh = dspu::db_to_gain(d.limThresholdDb);      // EasyEffects: BIND_LV2_PORT_DB("th")
-        const float lk_ahead = d.limLookaheadMs;
-        const float attack = d.limAttackMs;
-        const float release = d.limReleaseMs;
-        const float knee_level = dspu::db_to_gain(d.limAlrKneeDb);    // "knee" (dB -> lineáris)
-        const float knee_smooth = dspu::db_to_gain(d.limAlrKneeSmoothDb);
-        const bool alr_on = d.limAlr != 0;
-        const float alr_attack = d.limAlrAttackMs;
-        const float alr_release = d.limAlrReleaseMs;
-        fStereoLink = d.limStereoLink * 0.01f;
-        const bool boost = d.limGainBoost != 0;
-        fOutGain = 1.0f;                                              // a plugin "g_out" portja (EasyEffects: 1)
-        if (boost) fOutGain /= thresh;
-        const dspu::limiter_mode_t op_mode = get_limiter_mode(static_cast<size_t>(d.limMode));
-        inGain = dbToGain(d.limInputGainDb);
-        outGain = dbToGain(d.limOutputGainDb);
+        want.thresh = dspu::db_to_gain(d.limThresholdDb);      // EasyEffects: BIND_LV2_PORT_DB("th")
+        want.look = d.limLookaheadMs;
+        want.attack = d.limAttackMs;
+        want.release = d.limReleaseMs;
+        want.knee = dspu::db_to_gain(d.limAlrKneeDb);          // "knee" (dB -> lineáris)
+        want.kneeSmooth = dspu::db_to_gain(d.limAlrKneeSmoothDb);
+        want.alr = d.limAlr != 0;
+        want.alrAttack = d.limAlrAttackMs;
+        want.alrRelease = d.limAlrReleaseMs;
+        want.link = d.limStereoLink * 0.01f;
+        want.boost = d.limGainBoost != 0;
+        want.mode = d.limMode;
+        inGain.set(dbToGain(d.limInputGainDb));
+        outGain.set(dbToGain(d.limOutputGainDb));
+        sDither.set_bits(get_dithering(static_cast<size_t>(d.limDither)));
 
-        sDither.set_bits(dither);
+        const size_t ovs = static_cast<size_t>(d.limOversampling);
+        const bool rebuild = ovs != wantOvs || get_oversampling_mode(ovs, fSampleRate) != ch[0].sOver.mode();
+        wantOvs = ovs;
+        if (rebuild || !live) settle();
+        // sync_latency()
+        latency = static_cast<size_t>(dspu::millis_to_samples(realRate(), lookFor(want))) / ch[0].sScOver.get_oversampling() + ch[0].sScOver.latency();
+    }
+
+    /** A legutóbbi beállítás azonnal él: néma pillanatban, vagy amíg a limiter még nem szólt. */
+    void settle() {
+        if (fSampleRate == 0) return;
+        inGain.snap();
+        outGain.snap();
+        fadeLeft = 0;
+        live = false;
+        const dspu::over_mode_t mode = get_oversampling_mode(wantOvs, fSampleRate);
+        const bool filtering = get_filtering(wantOvs);
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             c.sOver.set_mode(mode);
@@ -2307,77 +2472,148 @@ struct Limiter::Impl {
             c.sScOver.set_mode(mode);
             c.sScOver.set_filtering(false);
             if (c.sScOver.modified()) c.sScOver.update_settings();
-
-            const size_t real_sample_rate = c.sOver.get_oversampling() * fSampleRate;
-            // Update lookahead because oversampling adds extra latency
-            const float lk_ahead_ch = lk_ahead + dspu::samples_to_millis(fSampleRate, c.sScOver.latency());
             // Cleanup the data delay if limiter's sample rate is going to change
-            if (c.sLimit.sample_rate() != real_sample_rate) c.sDataDelay.clear();
-
-            c.sLimit.set_mode(op_mode);
-            c.sLimit.set_sample_rate(real_sample_rate);
-            c.sLimit.set_lookahead(lk_ahead_ch);
-            c.sLimit.set_threshold(thresh, !boost);
-            c.sLimit.set_attack(attack);
-            c.sLimit.set_release(release);
-            c.sLimit.set_knee(knee_level);
-            c.sLimit.set_alr_knee(knee_smooth);
-            c.sLimit.set_alr(alr_on);
-            c.sLimit.set_alr_attack(alr_attack);
-            c.sLimit.set_alr_release(alr_release);
-            c.sLimit.update_settings();
-
-            c.sDataDelay.set_delay(c.sLimit.get_latency());
+            if (c.sLimit[cur].sample_rate() != realRate()) c.sDataDelay.clear();
+            configure(c.sLimit[cur], want);
         }
-        // sync_latency()
-        const Channel& c0 = ch[0];
-        latency = c0.sLimit.get_latency() / c0.sScOver.get_oversampling() + c0.sScOver.latency();
+        now = want;
     }
 
+    /** Az új beállítás példánya a futó állapotából indul. */
+    void beginFade() {
+        const size_t look = static_cast<size_t>(dspu::millis_to_samples(realRate(), lookFor(want)));
+        for (Channel& c : ch) {
+            AqLimiter& n = c.sLimit[cur ^ 1];
+            n.set_sample_rate(realRate());
+            if (n.modified()) n.update_settings();   // új rátánál az erősítésmenete egységre töltődik
+            n.continueFrom(c.sLimit[cur], look);
+            configure(n, want);
+        }
+        next = want;
+        const size_t times = ch[0].sOver.get_oversampling();
+        fadeLeft = fadeLen + static_cast<uint32_t>(std::max(ch[0].sLimit[0].get_latency(), ch[0].sLimit[1].get_latency()) / times + 1);
+    }
+
+    static void link(float* cl, float* cr, float amount, size_t n) {
+        for (size_t i = 0; i < n; ++i) {
+            const float gl = cl[i];
+            const float gr = cr[i];
+            if (gl < gr) cr[i] = gr + (gl - gr) * amount;
+            else cl[i] = gl + (gr - gl) * amount;
+        }
+    }
+    /** A plugin "g_out" portja (EasyEffects: 1), Gain Boost mellett a küszöbbel osztva. */
+    static float outFactor(const Setting& s) { return s.boost ? 1.0f / s.thresh : 1.0f; }
+
     float process(float* L, float* R, size_t samples) {
+        live = true;
         float* io[2] = { L, R };
-        if (inGain != 1.0f)
-            for (float* p : io) for (size_t i = 0; i < samples; ++i) p[i] *= inGain;
+        inGain.apply(L, R, samples);
 
         const size_t times = ch[0].sOver.get_oversampling();
         const size_t buf_size = (LIMIT_BUFSIZE / times) & (~(LIMIT_BUFMULTIPLE - 1));
         float minGain = 1.0f;
         size_t done = 0;
         for (size_t nsamples = samples; nsamples > 0;) {
+            if (fadeLeft == 0 && !(want == now)) beginFade();
+            const bool fade = fadeLeft > 0;
+            // Az átmenet a szakaszhatárokat nem mozdítja el: az LSP a csúcsokat szakaszonként keresi, és a szokatlan felosztás is hallatszana
             const size_t to_do = std::min(buf_size, nsamples);
             const size_t to_doxn = to_do * times;
+            const bool mixing = fade && fadeLeft < fadeLen + to_do;
             for (size_t i = 0; i < 2; ++i) {
                 Channel& c = ch[i];
                 c.sOver.upsample(c.vDataBuf, io[i] + done, to_do);
                 // Internal sidechain (fPreamp == 1)
-                dsp::copy(c.vScBuf, c.vDataBuf, to_doxn);
-                c.sLimit.process(c.vGainBuf, c.vScBuf, to_doxn);
-                c.sDataDelay.process(c.vDataBuf, c.vDataBuf, to_doxn);
+                c.sLimit[cur].process(c.vGainBuf[cur], c.vDataBuf, to_doxn);
+                if (fade) c.sLimit[cur ^ 1].process(c.vGainBuf[cur ^ 1], c.vDataBuf, to_doxn);
+                c.sDataDelay.write(c.vDataBuf, to_doxn);
+                c.sDataDelay.read(c.vDataBuf, c.sLimit[cur].get_latency(), to_doxn);
+                if (mixing) c.sDataDelay.read(c.vNextBuf, c.sLimit[cur ^ 1].get_latency(), to_doxn);
             }
             // Perform stereo linking
-            {
-                float* cl = ch[0].vGainBuf;
-                float* cr = ch[1].vGainBuf;
-                for (size_t i = 0; i < to_doxn; ++i) {
-                    const float gl = cl[i];
-                    const float gr = cr[i];
-                    if (gl < gr) cr[i] = gr + (gl - gr) * fStereoLink;
-                    else cl[i] = gl + (gr - gl) * fStereoLink;
-                }
-            }
+            link(ch[0].vGainBuf[cur], ch[1].vGainBuf[cur], now.link, to_doxn);
+            if (mixing) link(ch[0].vGainBuf[cur ^ 1], ch[1].vGainBuf[cur ^ 1], next.link, to_doxn);
             for (size_t i = 0; i < 2; ++i) {
                 Channel& c = ch[i];
-                dsp::fmmul_k3(c.vDataBuf, c.vGainBuf, fOutGain, to_doxn);
-                minGain = std::min(minGain, dsp::min(c.vGainBuf, to_doxn));
+                dsp::fmmul_k3(c.vDataBuf, c.vGainBuf[cur], outFactor(now), to_doxn);
+                minGain = std::min(minGain, dsp::min(c.vGainBuf[cur], to_doxn));
+                if (mixing) {
+                    dsp::fmmul_k3(c.vNextBuf, c.vGainBuf[cur ^ 1], outFactor(next), to_doxn);
+                    minGain = std::min(minGain, dsp::min(c.vGainBuf[cur ^ 1], to_doxn));
+                    const double step = 1.0 / static_cast<double>(size_t{fadeLen} * times);
+                    const double at = (static_cast<double>(fadeLen) - static_cast<double>(fadeLeft)) * static_cast<double>(times);
+                    for (size_t k = 0; k < to_doxn; ++k) {
+                        const double x = std::clamp((at + static_cast<double>(k)) * step, 0.0, 1.0);
+                        c.vDataBuf[k] += static_cast<float>(glideShape(x)) * (c.vNextBuf[k] - c.vDataBuf[k]);
+                    }
+                }
                 c.sOver.downsample(c.vOutBuf, c.vDataBuf, to_do);
                 sDither.process(c.vOutBuf, c.vOutBuf, to_do);
                 std::memcpy(io[i] + done, c.vOutBuf, to_do * sizeof(float));
             }
+            if (fade && (fadeLeft -= static_cast<uint32_t>(std::min<size_t>(to_do, fadeLeft))) == 0) {
+                cur ^= 1;
+                now = next;
+            }
             done += to_do;
             nsamples -= to_do;
         }
-        if (outGain != 1.0f)
-            for (float* p : io) for (size_t i = 0; i < samples; ++i) p[i] *= outGain;
+        outGain.apply(L, R, samples);
+        return minGain;
+    }
+
+    // ---- be- és kikapcsolás
+
+    bool running() const { return !(mix.still() && mix.value() == 0.0f); }
+
+    void setOn(bool on, bool snap) {
+        if (snap) {
+            mix.snap(on ? 1.0f : 0.0f);
+            warm = 0;
+            return;
+        }
+        if (on && !running()) {   // üres késleltető vonallal indul; amíg megtelik, a bemenet szól tovább
+            settle();
+            for (Channel& c : ch) c.sDataDelay.clear();
+            warm = latency;
+        }
+        if (!on && warm > 0) {    // még a bemenet szólt
+            mix.snap(0.0f);
+            warm = 0;
+            return;
+        }
+        mix.set(on ? 1.0f : 0.0f);
+    }
+
+    /** A bemenet és a limiter közti átúsztatás; a végén a jel a limiteré, illetve a (±1,0-ra vágott) bemenet. */
+    float processMixed(float* L, float* R, size_t n) {
+        float minGain = 1.0f;
+        for (size_t off = 0; off < n;) {
+            if (warm == 0 && mix.still()) {
+                if (mix.value() == 1.0f) return std::min(minGain, process(L + off, R + off, n - off));
+                for (size_t i = off; i < n; ++i) { L[i] = std::clamp(L[i], -1.0f, 1.0f); R[i] = std::clamp(R[i], -1.0f, 1.0f); }
+                return minGain;
+            }
+            const size_t m = std::min({ n - off, kDryChunk, warm > 0 ? warm : kDryChunk });
+            float *l = L + off, *r = R + off;
+            for (size_t i = 0; i < m; ++i) { dry[0][i] = std::clamp(l[i], -1.0f, 1.0f); dry[1][i] = std::clamp(r[i], -1.0f, 1.0f); }
+            const float g = process(l, r, m);
+            if (warm > 0) {
+                warm -= m;
+                std::memcpy(l, dry[0], m * sizeof(float));
+                std::memcpy(r, dry[1], m * sizeof(float));
+            } else {
+                minGain = std::min(minGain, g);
+                for (size_t i = 0; i < m; ++i) {
+                    const float w = mix.next();
+                    if (w == 1.0f) continue;
+                    l[i] = dry[0][i] + w * (l[i] - dry[0][i]);
+                    r[i] = dry[1][i] + w * (r[i] - dry[1][i]);
+                }
+            }
+            off += m;
+        }
         return minGain;
     }
 };
@@ -2387,15 +2623,20 @@ Limiter::~Limiter() = default;
 void Limiter::setSampleRate(uint32_t sr) { p_->update_sample_rate(sr); }
 void Limiter::update(const ParamData& d) { p_->update(d); }
 void Limiter::process(float* L, float* R, size_t n) {
-    const float g = p_->process(L, R, n);
+    const float g = p_->processMixed(L, R, n);
     grDb_.store(g < 1.0f ? -20.0f * std::log10(std::max(g, 1e-6f)) : 0.0f, std::memory_order_relaxed);
 }
 size_t Limiter::latency() const { return p_->latency; }
+void Limiter::setOn(bool on, bool snap) { p_->setOn(on, snap); }
+bool Limiter::running() const { return p_->running(); }
+void Limiter::settle() { p_->settle(); }
 void Limiter::reset() {
+    p_->settle();
     for (auto& c : p_->ch) c.sDataDelay.clear();
 }
 void Limiter::clearState() {
     if (p_->fSampleRate == 0) return;
+    p_->settle();
     for (auto& c : p_->ch) {
         // Az LSP-nek nincs ürítő hívása: a mintavétel oda-vissza állítása törli a túlmintavételező pufferét, illetve
         // egységre tölti a limiter erősítését (UP_SAMPLE_RATE, UP_SR); az ALR burkolóját a kikapcsolása nullázza
@@ -2404,15 +2645,15 @@ void Limiter::clearState() {
             o->set_sample_rate(p_->fSampleRate);
             o->update_settings();
         }
-        const size_t sr = c.sLimit.sample_rate();
-        c.sLimit.set_sample_rate(sr + 1);
-        c.sLimit.set_sample_rate(sr);
-        const bool alr = c.sLimit.set_alr(false);
-        c.sLimit.set_alr(alr);
-        c.sLimit.update_settings();
+        AqLimiter& l = c.sLimit[p_->cur];
+        const size_t sr = l.sample_rate();
+        l.set_sample_rate(sr + 1);
+        l.set_sample_rate(sr);
+        const bool alr = l.set_alr(false);
+        l.set_alr(alr);
+        l.update_settings();
         c.sDataDelay.clear();
     }
     grDb_.store(0.0f, std::memory_order_relaxed);
 }
-
 } // namespace ee_analyzer::ee
