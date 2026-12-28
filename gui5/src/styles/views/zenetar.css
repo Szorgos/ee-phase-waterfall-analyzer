@@ -875,6 +875,152 @@
   color: var(--ink-muted);
 }
 
+.aq-zt-mdb > span + span::before {
+  content: "·";
+}
+
+.aq-zt-mdb > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* Filmes mappánál a felirat hosszabb: a gerincek és a kis képek fölé kerülnek */
+.aq-zt-gerincek[data-film="true"] {
+  bottom: 38px;
+}
+
+.aq-zt-gerincek .aq-vid-thumb {
+  width: 38px;
+  height: 23px;
+  border-radius: 4px;
+}
+
+/* A megnyitott mappa részei: Filmek és Számok */
+.aq-zt-resz {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 2px 4px 8px;
+  font-size: var(--fs-h);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.aq-zt-resz > small {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.aq-zt-mossz {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.aq-zt-filmek {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.aq-zt-film {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px 7px 9px;
+  border: var(--stroke) solid transparent;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: var(--text-start);
+  cursor: pointer;
+}
+
+.aq-zt-film:hover,
+.aq-zt-film:focus-visible {
+  border-color: var(--border);
+  background-color: var(--surface-2);
+}
+
+.aq-zt-film:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.aq-zt-film > b {
+  overflow: hidden;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-zt-film > small {
+  min-height: 1.3em;
+  font: var(--fs-xs) var(--font-mono);
+  color: var(--ink-muted);
+}
+
+.aq-zt-film-kep {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 7px;
+}
+
+.aq-zt-film-kep > .aq-vid-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.aq-zt-film-kep > .aq-vid-thumb > svg {
+  width: 26px;
+  height: 26px;
+}
+
+.aq-zt-film-kep > em {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin: auto;
+  border-radius: 50%;
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  opacity: 0;
+}
+
+.aq-zt-film:hover .aq-zt-film-kep > em,
+.aq-zt-film:focus-visible .aq-zt-film-kep > em {
+  opacity: 1;
+}
+
+.aq-zt-film-kep > i,
+.aq-zt-film-kep > i > i {
+  position: absolute;
+  inset: auto auto 0 0;
+  inset-inline-start: 0;
+  width: 100%;
+  height: 4px;
+  background-color: var(--prog-track);
+}
+
+.aq-zt-film-kep > i > i {
+  background-color: var(--prog-fill);
+}
+
 .aq-zt-mcsempe-menu {
   position: absolute;
   inset-block-end: 8px;

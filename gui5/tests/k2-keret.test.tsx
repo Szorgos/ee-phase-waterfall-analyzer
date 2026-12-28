@@ -299,6 +299,7 @@ describe("K2 – lejátszósáv egy sorban", () => {
       "player-stop",
       "player-repeat",
       "player-queue-btn",
+      "player-open",
     ]);
     for (const b of transport.querySelectorAll("button")) {
       expect(b.getAttribute("aria-label")!.length, b.dataset.testid).toBeGreaterThan(2);

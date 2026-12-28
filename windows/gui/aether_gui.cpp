@@ -32,6 +32,7 @@
 #include "aq_i18n.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
+#include "open_files_win.hpp"
 #include "external_url_allow.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "keep_awake.hpp"
@@ -125,20 +126,50 @@ int openInBrowser(const std::wstring& guiFolder) {
     return 0;
 }
 
-/** Ha már nyitva van egy ablakunk, előtérbe hozzuk. */
-bool activateExistingWindow() {
+/** A már nyitott ablakunk (bármelyik verzióé); nullptr: nincs. */
+HWND findExistingWindow() {
     HWND w = nullptr;
     // A címsorban a verzió is ott van: a saját (webview) ablakot a cím eleje azonosítja, bármelyik verzióé
     while ((w = FindWindowExW(nullptr, w, L"webview", nullptr)) != nullptr) {
         wchar_t title[64];
         GetWindowTextW(w, title, 64);
         if (wcsncmp(title, kTitle, wcslen(kTitle)) != 0) continue;
-        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
-        else ShowWindow(w, SW_SHOW);
-        SetForegroundWindow(w);
-        return true;
+        return w;
     }
+    return nullptr;
+}
+
+/** Ha már nyitva van egy ablakunk, előtérbe hozzuk. */
+bool activateExistingWindow() {
+    const HWND w = findExistingWindow();
+    if (!w) return false;
+    if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+    else ShowWindow(w, SW_SHOW);
+    SetForegroundWindow(w);
+    return true;
+}
+
+/** A fájlok átadása a futó ablaknak. Ha az még csak most indul, legfeljebb 10 másodpercig várunk rá. */
+bool handOver(const aq_open::Request& r) {
+    for (int i = 0; i < 100; ++i, Sleep(100))
+        if (const HWND w = findExistingWindow(); w && aq_open::sameUser(w) && aq_open::send(w, r.files)) return true;
     return false;
+}
+
+/** Fájllal indítva a motor még nem biztos, hogy fut: ilyenkor az ablak indítja el, a háttérben. */
+void ensureEngine() {
+    if (const HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\AqulifyEngine")) { CloseHandle(m); return; }
+    const std::wstring dir = exeDirectory(), exe = dir + L"\\Aqulify.exe";
+    std::wstring cmd = L"\"" + exe + L"\" --background";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+        guiLog("A motor nem indítható (Windows-hibakód " + std::to_string(GetLastError()) + ").");
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
 }
 
 /** A címsor a felület témáját követi; régebbi Windowson (10) csak a sötét / világos mód hat, a szín nem. */
@@ -325,7 +356,23 @@ void CALLBACK closeTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
     }
 }
 
+// „Megnyitás ezzel”: a lapra váró fájlok (open_files_win.hpp)
+aq_open::Inbox g_opened;
+constexpr UINT_PTR kOpenTimerId = 0xA0C3;
+
+void CALLBACK openTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
+    KillTimer(hwnd, id);
+    if (g_view) g_view->eval("window.aqOpenPending && window.aqOpenPending()");   // ha a lap még tölt, kapcsolódáskor magától kéri
+}
+
 LRESULT CALLBACK closeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_COPYDATA) {
+        aq_open::Request r;
+        if (!aq_open::sameUser(reinterpret_cast<HWND>(wp)) || !aq_open::unpack(reinterpret_cast<const COPYDATASTRUCT*>(lp), r)) return FALSE;
+        g_opened.put(r);
+        SetTimer(hwnd, kOpenTimerId, aq_open::Inbox::kGatherMs, openTimer);
+        return TRUE;
+    }
     if (msg == WM_CLOSE && !g_closeAllowed) {
         if (!g_closePending && g_view) {
             g_closePending = true;
@@ -415,6 +462,7 @@ void runWindow(const std::wstring& guiFolder) {
     w.bind("aetherPickFolder", [hwnd](const std::string&) -> std::string {
         return jsonQuoteUtf8(pickPathDialog(hwnd, true));
     });
+    w.bind("aqTakeOpenFiles", [](const std::string&) -> std::string { return g_opened.take(GetTickCount64(), jsonQuoteUtf8); });
     w.bind("aetherPickAudioFile", [hwnd](const std::string&) -> std::string {
         return jsonQuoteUtf8(pickPathDialog(hwnd, false));
     });
@@ -552,13 +600,18 @@ void useWebViewDataFolder(const wchar_t* name, bool reset) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Próbapéldány: a letöltött videókönyvtár betölthető-e (video_package_win.hpp); ablakot nem nyit
     if (__argc == 3 && wcscmp(__wargv[1], aq_video::kVideoTrialArg) == 0) return aq_video::runVideoTrial(__wargv[2], aq_video::trustedLibs());
+    const aq_open::Request asked = aq_open::fromArgs(__argc, __wargv);
     HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AqulifyGui");
-    if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
+    const bool running = single && GetLastError() == ERROR_ALREADY_EXISTS;
+    if (!asked.files.empty()) ensureEngine();
+    if (running) {
+        if (asked.asked) handOver(asked);
         activateExistingWindow();
         CloseHandle(single);
         return 0;
     }
 
+    g_opened.put(asked);
     const std::wstring guiFolder = findGuiFolder();
     if (guiFolder.empty()) return openInBrowser(guiFolder);
 

@@ -14,6 +14,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CompactLevelMeter } from "@/components/CompactLevelMeter";
+import { OpenMenu } from "@/components/OpenMenu";
 import { OutputPicker } from "@/components/OutputPicker";
 import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
@@ -54,7 +55,7 @@ export function formatMediaFmt(fmt: { rate?: number; bits?: number; dsd?: number
  * Fix alsó lejátszósáv (F-046, F-047, F-048), az elfogadott A terv szerint egyetlen sorban (K2, 2026-12-24).
  * Négy rész, ebben a sorrendben (a stílus: shell/inspektor/shell.css, „K2 – a lejátszósáv”):
  * 1. a szám: kattintható borító → Most szól, cím, alatta előadó és formátumcímke / LIVE jelvény;
- * 2. szállítógombok, keverés, ismétlés, sor gomb (F-048);
+ * 2. szállítógombok, keverés, ismétlés, sor gomb (F-048), és a „Megnyitás” menü (minden lapon elérhető);
  * 3. eltelt idő, hosszú tekerősáv (R5), teljes idő;
  * 4. kimenetválasztó, némítás és hangerőcsúszka (60 ms ritkítás, görgő ±1%).
  */
@@ -418,6 +419,7 @@ export function PlayerBar() {
           <ListMusic size={15} aria-hidden="true" />
           {queueCount > 0 && <span className="font-mono text-[10px] tabular-nums">{queueCount}</span>}
         </button>
+        <OpenMenu />
       </div>
 
       {/* 3. Pozíció: eltelt idő, hosszú csúszka (a sáv összes szabad helye az övé), teljes idő. Élő rádiónál nincs. */}

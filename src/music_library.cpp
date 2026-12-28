@@ -35,6 +35,7 @@
 #include "media_session.hpp"
 #include "mini_json.hpp"
 #include "sacd_iso.hpp"
+#include "video_types.hpp"
 
 namespace fs = std::filesystem;
 
@@ -50,6 +51,7 @@ struct CueEntry {
 namespace {
 
 constexpr size_t kMaxTracks = 200000;          // ennél több fájlt nem indexelünk (védelem)
+constexpr size_t kMaxVideos = 20000;
 constexpr int kMaxDepth = 32;
 constexpr size_t kMaxCoverBytes = 8u << 20;
 
@@ -451,7 +453,7 @@ void MusicLibrary::setRoots(std::vector<std::string> roots) {
         if (loadCache_) {
             const std::string doc = loadCache_();
             auto cachedIdx = parseCache(doc, roots_);
-            if (cachedIdx && !cachedIdx->tracks.empty()) {
+            if (cachedIdx && (!cachedIdx->tracks.empty() || !cachedIdx->videos.empty())) {
                 index_ = std::move(cachedIdx);
                 cached_ = true;
             } else {
@@ -577,6 +579,29 @@ std::shared_ptr<const Index> MusicLibrary::snapshot() const {
 }
 
 static void buildAlbumsAndMaps(Index& idx);
+
+/** Egy film felvétele a mappájába. */
+static void addVideo(Index& idx, size_t folder, const fs::path& file) {
+    if (idx.videos.size() >= kMaxVideos) return;
+    Video v;
+    v.path = utf8(file);
+    if (!player::validUtf8(v.path)) { ++idx.skipped; return; }   // a megnyitás is elutasítaná
+    v.id = "v_" + media::hashId(v.path);   // ugyanaz, mint a VideoStore-ban
+    v.title = utf8(file.stem());
+    idx.folders[folder].videos.push_back(idx.videos.size());
+    idx.videoById.emplace(v.id, idx.videos.size());
+    idx.videos.push_back(std::move(v));
+}
+
+/** A filmek száma részfánként, majd az üres részfák kihagyása (szám és film sincs bennük). Az almappa indexe mindig nagyobb a szülőjénél. */
+static void finishFolders(Index& idx) {
+    for (size_t i = idx.folders.size(); i-- > 0;) {
+        Folder& f = idx.folders[i];
+        f.totalVideos = f.videos.size();
+        for (size_t c : f.folders) f.totalVideos += idx.folders[c].totalVideos;
+        std::erase_if(f.folders, [&](size_t c) { return idx.folders[c].totalTracks == 0 && idx.folders[c].totalVideos == 0; });
+    }
+}
 
 std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots) {
     auto idx = std::make_shared<Index>();
@@ -724,7 +749,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             const size_t self = idx->folders.size();
             idx->folders.push_back(f);
 
-            std::vector<fs::path> dirs, files, cues;
+            std::vector<fs::path> dirs, files, cues, videos;
             fs::directory_iterator end;
             while (!openEc && it != end) {
                 if (cancel_.load()) break;
@@ -744,6 +769,8 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
                         files.push_back(entryPath);
                     } else if (fs::is_regular_file(st) && cue::isCueFileName(name)) {
                         cues.push_back(entryPath);
+                    } else if (fs::is_regular_file(st) && player::isVideoFile(name)) {
+                        videos.push_back(entryPath);
                     }
                 }
                 std::error_code incEc;
@@ -757,6 +784,8 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             std::sort(dirs.begin(), dirs.end(), [](const fs::path& a, const fs::path& b) { return naturalLess(utf8(a.filename()), utf8(b.filename())); });
             std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) { return naturalLess(utf8(a.filename()), utf8(b.filename())); });
             std::sort(cues.begin(), cues.end());
+            std::sort(videos.begin(), videos.end(), [](const fs::path& a, const fs::path& b) { return naturalLess(utf8(a.filename()), utf8(b.filename())); });
+            for (const auto& v : videos) addVideo(*idx, self, v);
             cue::DirCache listed;
             for (const auto& c : cues) {
                 if (cancel_.load()) break;
@@ -917,12 +946,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
         expandCues();
 
         // üres részfák nem látszanak (a gyökér igen, hogy a felhasználó lássa a beállított mappát)
-        for (auto& f : idx->folders) {
-            std::vector<size_t> keep;
-            for (size_t c : f.folders)
-                if (idx->folders[c].totalTracks > 0) keep.push_back(c);
-            f.folders = std::move(keep);
-        }
+        finishFolders(*idx);
 
         if (!cancel_.load()) cueCache_ = std::move(cuesSeen);
         buildAlbumsAndMaps(*idx);
@@ -995,7 +1019,7 @@ static void buildAlbumsAndMaps(Index& idx) {
     idx.folderById = std::move(folderIdx);
 }
 
-std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& roots, std::vector<Track> tracks) {
+std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& roots, std::vector<Track> tracks, std::vector<std::string> videoPaths) {
     auto idx = std::make_shared<Index>();
     if (roots.empty()) return idx;
 
@@ -1045,6 +1069,10 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
         fs::path dir = p.parent_path();
         if (!dir.empty()) ensureFolder(dir, 0);
     }
+    for (const auto& v : videoPaths) {
+        const fs::path file = fromUtf8(v), dir = file.parent_path();
+        if (!dir.empty()) addVideo(*idx, ensureFolder(dir, 0), file);
+    }
 
     for (size_t i = 0; i < idx->folders.size(); ++i) {
         fs::path dir = fromUtf8(idx->folders[i].path);
@@ -1081,12 +1109,7 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
         }
     }
 
-    for (auto& f : idx->folders) {
-        std::vector<size_t> keep;
-        for (size_t c : f.folders)
-            if (idx->folders[c].totalTracks > 0) keep.push_back(c);
-        f.folders = std::move(keep);
-    }
+    finishFolders(*idx);
 
     buildAlbumsAndMaps(*idx);
     return idx;
@@ -1118,6 +1141,8 @@ std::string serializeCache(const Index& idx, const std::vector<std::string>& roo
              (t.whole ? ",\"whole\":true" : "") +
              (t.audioPath.empty() ? std::string() : ",\"audio\":" + q(t.audioPath)) + "}";
     }
+    s += "],\"videos\":[";
+    for (size_t i = 0; i < idx.videos.size(); ++i) s += (i ? "," : "") + q(idx.videos[i].path);
     s += "]}";
     return s;
 }
@@ -1187,14 +1212,18 @@ std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std:
         t.file = (slash == std::string::npos) ? rp : rp.substr(slash + 1);
         tracks.push_back(std::move(t));
     }
-    if (tracks.empty()) return nullptr;
+    std::vector<std::string> videos;   // a régi gyorsítótárból hiányzik: a filmek az első bejárás után jelennek meg
+    if (const json::Value* a = rootVal.get("videos"); a && a->type == json::Value::Type::Array)
+        for (const auto& v : a->arr)
+            if (v.type == json::Value::Type::String && player::isVideoFile(v.str)) videos.push_back(v.str);
+    if (tracks.empty() && videos.empty()) return nullptr;
 
-    return buildIndexFromTracks(roots, std::move(tracks));
+    return buildIndexFromTracks(roots, std::move(tracks), std::move(videos));
 }
 
 // ---------------------------------------------------------------- lekérdezések
 
-std::string MusicLibrary::infoJson(bool includeRoots) const {
+std::string MusicLibrary::infoJson(bool includeRoots, bool videos) const {
     const auto idx = snapshot();
     std::string s = "{\"type\":\"library\",\"rev\":" + std::to_string(rev_.load()) + ",\"scanning\":";
     s += scanning_.load() ? "true" : "false";
@@ -1203,6 +1232,7 @@ std::string MusicLibrary::infoJson(bool includeRoots) const {
          ",\"cached\":" + (cached_.load() ? "true" : "false") +
          ",\"skipped\":" + std::to_string(idx->skipped) +
          ",\"errorCount\":" + std::to_string(idx->errors.size());
+    if (videos) s += ",\"videos\":" + std::to_string(idx->videos.size());
     if (includeRoots) {
         s += ",\"roots\":[";
         const auto r = roots();
@@ -1257,16 +1287,33 @@ std::string MusicLibrary::albumJson(const std::string& id) const {
     return s + "]}";
 }
 
-std::string MusicLibrary::folderJson(const std::string& id) const {
+/** A részfa első (legfeljebb max) filmjének azonosítója a csempe kis képeihez. */
+static void firstVideos(const Index& idx, const Folder& f, size_t max, std::vector<std::string>& out) {
+    for (size_t k = 0; k < f.videos.size() && out.size() < max; ++k) out.push_back(idx.videos[f.videos[k]].id);
+    for (size_t k = 0; k < f.folders.size() && out.size() < max; ++k) firstVideos(idx, idx.folders[f.folders[k]], max, out);
+}
+
+std::string MusicLibrary::folderJson(const std::string& id, bool videos, const KnownVideo& known) const {
     const auto idx = snapshot();
     auto folderEntry = [&](const Folder& f) {
-        return "{\"id\":" + q(f.id) + ",\"name\":" + q(f.name) + ",\"tracks\":" + std::to_string(f.totalTracks) +
-               ",\"art\":" + (f.coverFile.empty() ? "false" : "true") + "}";
+        std::string s = "{\"id\":" + q(f.id) + ",\"name\":" + q(f.name) + ",\"tracks\":" + std::to_string(f.totalTracks) +
+                        ",\"art\":" + (f.coverFile.empty() ? "false" : "true");
+        if (videos) {
+            s += ",\"videos\":" + std::to_string(f.totalVideos);
+            if (f.totalTracks == 0 && f.totalVideos > 0) {
+                std::vector<std::string> ids;
+                firstVideos(*idx, f, 3, ids);
+                s += ",\"videoIds\":[";
+                for (size_t k = 0; k < ids.size(); ++k) s += (k ? "," : "") + q(ids[k]);
+                s += "]";
+            }
+        }
+        return s + "}";
     };
     if (id.empty()) {
         std::string s = "{\"type\":\"library_folder\",\"id\":\"\",\"name\":\"\",\"parent\":null,\"folders\":[";
         for (size_t k = 0; k < idx->roots.size(); ++k) s += (k ? "," : "") + folderEntry(idx->folders[idx->roots[k]]);
-        return s + "],\"tracks\":[]}";
+        return s + "],\"tracks\":[]" + (videos ? ",\"videos\":[]" : "") + "}";
     }
     auto it = idx->folderById.find(id);
     if (it == idx->folderById.end()) return {};
@@ -1274,9 +1321,26 @@ std::string MusicLibrary::folderJson(const std::string& id) const {
     std::string s = "{\"type\":\"library_folder\",\"id\":" + q(f.id) + ",\"name\":" + q(f.name) + ",\"parent\":" +
                     (f.parentId.empty() ? std::string("\"\"") : q(f.parentId)) + ",\"art\":" +
                     (f.coverFile.empty() ? "false" : "true") + ",\"folders\":[";
-    for (size_t k = 0; k < f.folders.size(); ++k) s += (k ? "," : "") + folderEntry(idx->folders[f.folders[k]]);
+    bool first = true;
+    for (size_t k : f.folders) {
+        if (idx->folders[k].totalTracks == 0 && !videos) continue;   // csak filmek vannak benne
+        s += (first ? "" : ",") + folderEntry(idx->folders[k]);
+        first = false;
+    }
     s += "],\"tracks\":[";
     for (size_t k = 0; k < f.tracks.size(); ++k) s += (k ? "," : "") + trackJson(idx->tracks[f.tracks[k]]);
+    if (videos) {
+        s += "],\"videos\":[";
+        for (size_t k = 0; k < f.videos.size(); ++k) {
+            const Video& v = idx->videos[f.videos[k]];
+            double duration = 0.0, position = 0.0;
+            if (known) known(v.id, duration, position);
+            s += (k ? ",{" : "{") + std::string("\"id\":") + q(v.id) + ",\"title\":" + q(v.title);
+            appendNum(s, "duration", duration);
+            appendNum(s, "position", position);
+            s += "}";
+        }
+    }
     return s + "]}";
 }
 
@@ -1309,6 +1373,20 @@ bool MusicLibrary::trackPath(const std::string& id, std::string& path) const {
     }
     if (!isPathWithinRoots(realPath, curRoots)) return false;
     path = cand;
+    return true;
+}
+
+bool MusicLibrary::videoPath(const std::string& id, std::string& path) const {
+    std::shared_ptr<const Index> idx;
+    std::vector<std::string> curRoots;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        idx = index_;
+        curRoots = roots_;
+    }
+    const auto it = idx->videoById.find(id);
+    if (it == idx->videoById.end() || !isPathWithinRoots(idx->videos[it->second].path, curRoots)) return false;
+    path = idx->videos[it->second].path;
     return true;
 }
 

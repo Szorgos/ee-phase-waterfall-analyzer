@@ -135,7 +135,7 @@ describe("1. lejátszósáv", () => {
     expect(bar).toMatch(/border:\s*var\(--stroke\) solid var\(--card-edge\)/);
     await show(<PlayerBar />);
     const ids = [...host.querySelectorAll<HTMLElement>(".aq-pb-transport > button")].map((b) => b.dataset.testid);
-    expect(ids).toEqual(["player-shuffle", "player-prev", "player-play", "player-next", "player-stop", "player-repeat", "player-queue-btn"]);
+    expect(ids).toEqual(["player-shuffle", "player-prev", "player-play", "player-next", "player-stop", "player-repeat", "player-queue-btn", "player-open"]);
   });
 });
 

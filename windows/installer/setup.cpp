@@ -17,6 +17,7 @@
 #define _UNICODE
 #endif
 #include "install_ops.hpp"
+#include "open_with.hpp"
 #include "cable_ops.hpp"
 #include "default_devices.hpp"
 #include "wizard_layout.hpp"
@@ -270,6 +271,9 @@ public:
         if (opt.autostart) regWriteString(HKEY_CURRENT_USER, kRunKey, L"Aqulify", L"\"" + exe + L"\" --background");
         else regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
 
+        // „Megnyitás ezzel” lista (open_with.hpp); az alapértelmezett programhoz nem nyúlunk
+        log(registerOpenWith(joinPath(opt.installDir, L"AqulifyGui.exe")) ? L"  Open with: Aqulify" : L"  Open with: not added");
+
         // Tűzfal: a telefonos távirányító elérje a gépet, és a kiválasztott streamer letölthesse a számot (firewall.hpp)
         log(addRemoteFirewallRules(exe) ? L"  Windows Firewall: Aqulify Remote (TCP 47820-47824, UDP 5353), streamer playback (TCP 47825)"
                                         : L"  Windows Firewall: rule not added");
@@ -435,6 +439,7 @@ int runUninstall(bool silent) {
     removeDir(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
     regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
     regDeleteValue(HKEY_LOCAL_MACHINE, kRunKey, L"Aqulify");
+    unregisterOpenWith();
     regDeleteValue(HKEY_CURRENT_USER, L"Software\\Aqulify", L"ApoDevice");   // a motor jegyzi meg (az eszköz neve)
     regDeleteTree(HKEY_LOCAL_MACHINE, kUninstallKey);
     regDeleteTree(HKEY_LOCAL_MACHINE, kAppKey);

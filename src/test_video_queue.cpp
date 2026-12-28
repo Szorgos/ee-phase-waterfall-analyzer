@@ -584,6 +584,27 @@ static void testStore() {
           "videós sor mentése és visszatöltése");
 }
 
+/** A zenetár filmje: megnyitás nélkül is indul, de a listába csak akkor kerül, amikor tényleg elindult. */
+static void testLibraryVideo() {
+    std::printf("[9b] Film a zenetárból\n");
+    Rig r;
+    std::ofstream(g_dir / "polcrol.mkv") << "x";
+    const std::string path = file("polcrol.mkv"), id = "v_" + media::hashId(path);
+    r.store.setLibrary([&](const std::string& i, std::string& p) { if (i != id) return false; p = path; return true; });
+    QueueItem it, none;
+    CHECK(r.store.item(id, it) && it.title == "polcrol" && it.kind == QueueItem::Kind::Video && !r.store.item("v_nincs", none), "azonosítóval kérhető; az ismeretlen nem");
+    CHECK(r.store.doc().find("polcrol") == std::string::npos, "a kéréstől még nem kerül a megnyitottak közé");
+    r.q.play({ it }, 0);
+    CHECK(r.error() == "no_host" && r.store.doc().find("polcrol") == std::string::npos, "nyitott ablak nélkül nem indul, és a listába sem kerül");
+    r.host();
+    r.q.command("play", 0);
+    CHECK(r.videoPlays(0) && r.a.last("video_open").find("polcrol.mkv") != std::string::npos, "ablakkal elindul");
+    CHECK(waitUntil([&] { return r.store.doc().find("polcrol") != std::string::npos; }), "elindulás után ott van a megnyitottak között");
+    r.store.remember(id, 300, 600);
+    CHECK(r.store.resumeAt(id) == 300, "a helye is megjegyezhető");
+    r.q.command("stop", 0);
+}
+
 /** Hálózati cím: csak http(s); a tárolóba (lemezre) és a listába nem kerül, a cím kulcsa a címben sem látszik. */
 static void testUrl() {
     std::printf("[8b] Hálózati cím\n");
@@ -640,6 +661,7 @@ int main() {
     testStress();
     testSameAgain();
     testStore();
+    testLibraryVideo();
     testUrl();
     testLiveCap();
     std::error_code ec;

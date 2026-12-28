@@ -209,7 +209,12 @@ struct BridgeCallbacks {
     std::shared_ptr<Relay> relay = std::make_shared<Relay>();
     void send(const std::string& text) const { if (broadcast) broadcast(text); else relay->send(text); }
     /** Van-e csatlakozott távoli (telefonos) kliens (4d). */
-    std::function<bool()> hasRemoteClient;
+    std::shared_ptr<std::atomic<bool>> hasRemoteClient = std::make_shared<std::atomic<bool>>(false);
+    /**
+     * A most kiszolgált queueRequest küldője a saját gép vagy rendszergazda jogú párosított eszköz-e. A híd írja a hívás előtt;
+     * megosztott, mert a híd a visszahívások másolatával dolgozik, a zenetár pedig az eredetit látja.
+     */
+    std::shared_ptr<std::atomic<bool>> senderIsAdmin = std::make_shared<std::atomic<bool>>(false);
     /**
      * A saját gép UPnP-vevőjének UDN-je ("uuid:…"), hogy a streamer-felderítés ("discover_streamers") ne mutassa
      * önmagát (opcionális; ahol nincs vevő, nincs mit kiszűrni). A híd szálán hívódik.
@@ -227,8 +232,8 @@ struct BridgeCallbacks {
     std::function<void(const std::vector<streamer::Device>& devices)> streamersFound;
     std::function<std::string(const std::string& id)> streamerSinkJson;
     /**
-     * Videó (video_controller.hpp; ha be van kötve, a "caps" mezőben "video" áll). videoHost: "video_host" és
-     * "video_event", csak helyi, a helyi kulccsal azonosított klienstől (client: a kapcsolat sorszáma); videoHostGone: egy
+     * Videó (video_controller.hpp; ha be van kötve, a "caps" mezőben "video" áll). videoHost: "video_host",
+     * "video_event" és "video_paths", csak helyi, a helyi kulccsal azonosított klienstől (client: a kapcsolat sorszáma); videoHostGone: egy
      * kapcsolat megszűnt; videoSet: "video_set" bármely klienstől; videoStateJson: a "video_state" üzenet, amit
      * csatlakozáskor és a videoVersion növekedésekor mindenki megkap (Bluetooth-kliens nem). Az útvonal csak a relay
      * sendTo()-ján, a gazdának megy ki.
@@ -236,7 +241,7 @@ struct BridgeCallbacks {
     std::function<void(uint64_t client, const std::string& type, const json::Value& msg)> videoHost;
     std::function<void(uint64_t client)> videoHostGone;
     std::function<void(const json::Value& msg, bool remote)> videoSet;
-    /** "video_list" bármely klienstől; a válasz a relay sendTo()-ján jön, amikor kész. */
+    /** "video_list" a saját gépről vagy rendszergazda jogú eszközről; a válasz a relay sendTo()-ján jön, amikor kész. */
     std::function<void(uint64_t client)> videoList;
     std::function<std::string()> videoStateJson;
     std::function<uint64_t()> videoVersion;
@@ -742,7 +747,6 @@ public:
     bool start(BridgeCallbacks cb) {
         cb_ = std::move(cb);
         if (!cb_.broadcast) cb_.broadcast = [this](const std::string& text) { broadcast(text); };
-        if (!cb_.hasRemoteClient) cb_.hasRemoteClient = [this]() -> bool { return hasRemoteClient(); };
         if (!net::startup()) {
             std::cerr << "[WS Bridge] Socket alrendszer indítása sikertelen!\n";
             return false;
@@ -3901,13 +3905,15 @@ private:
             if (media::validAction(action) && cb_.mediaCommand) cb_.mediaCommand(action, num(msg, "position", 0.0));
             return;
         }
-        if (type == "video_host" || type == "video_event") {
+        if (type == "video_host" || type == "video_event" || type == "video_paths") {
             // A videó gazdája csak a saját felület lehet: a hálózatról és kulcs nélkül a kérésnek nincs hatása
             if (cur_ && !remote && cur_->keyed && cb_.videoHost) cb_.videoHost(cur_->serial, type, msg);
             return;
         }
         if (type == "video_list") {
-            if (cur_ && cb_.videoList) cb_.videoList(cur_->serial);
+            // a filmek címe személyesebb a zenénél: távolról csak rendszergazda jogú, párosított eszköznek
+            if (remote && !curIsAdmin()) sendText("{\"type\":\"video_list\",\"items\":[],\"error\":\"remote\"}");
+            else if (cur_ && cb_.videoList) cb_.videoList(cur_->serial);
             return;
         }
         if (type == "video_set") {
@@ -3974,6 +3980,8 @@ private:
             return;
         }
         if ((type.rfind("queue_", 0) == 0 || type.rfind("playlist_", 0) == 0) && cb_.queueRequest) {
+            if (cb_.senderIsAdmin) *cb_.senderIsAdmin = curIsAdmin();
+            if (cb_.hasRemoteClient) *cb_.hasRemoteClient = hasRemoteClient();
             const std::string reply = cb_.queueRequest(type, msg, remote);
             if (!reply.empty()) sendText(reply);
             return;
