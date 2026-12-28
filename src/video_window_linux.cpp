@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -53,8 +54,13 @@ std::string num(double v) {
 }
 double dbl(const std::string& s) { return s.empty() ? 0.0 : g_ascii_strtod(s.c_str(), nullptr); }
 
-/** A kép ennyivel nagyobb a lyuknál minden oldalon, feketével: átméretezéskor a lyuk egy kockával megelőzheti. */
+/** A kép legfeljebb ennyivel nagyobb a lyuknál minden oldalon, feketével: átméretezéskor a lyuk egy kockával megelőzheti. */
 constexpr int kEdge = 48;
+/** A perem oldalanként; a webes nézet szélén túl nem mehet, mert ott már az ablakon kívül látszana. */
+struct Edges {
+    int l = 0, t = 0, r = 0, b = 0;
+    bool operator==(const Edges&) const = default;
+};
 /** A pillanatkép kérésének jele a libmpv válaszában. */
 constexpr uint64_t kShotReply = 7;
 constexpr uint64_t kAskReply = 100;
@@ -119,6 +125,10 @@ struct VideoWindow::Impl {
 
     Rect rect;
     bool transparent = false;
+    gulong drawHook = 0;
+    std::atomic<gint64> frameAsked{ 0 };     // X11: mikor szólt a lejátszó a mostani kockáért (bármely szálról)
+    double late = 0, leadSet = 0;            // X11: ennyi idő alatt készül el egy kocka, és ennyivel adjuk később a hangot
+    double userDelay = 0;                    // a hang eltolása, ahogy a felhasználó beállította
     double subPos = 100, lift = 0;   // lift: ennyi képpontot takarnak alul a lap vezérlői
     GtkCssProvider* css = nullptr;
 
@@ -135,6 +145,7 @@ struct VideoWindow::Impl {
     std::condition_variable cv;
     bool wake = false, quit = false, shown = false, rcReady = false, rcFailed = false;
     int w = 16, h = 16, scale = 1;
+    Edges edge;                              // az m alatt, a lap képpontjaiban
     // a másik kijelző képrétege; az m alatt: xwant, xhas, xw, xh, xscale
     wl_surface* xsurf = nullptr;
     wl_subsurface* xsub = nullptr;
@@ -193,6 +204,7 @@ struct VideoWindow::Impl {
         opt("osd-level", "0");
         opt("access-references", "no");         // a film nem nyithat meg más fájlokat
         opt("vo", "libmpv");
+        opt("framedrop", "decoder+vo");         // ha a gép nem bírja, a kép ritkul, de a hangtól nem marad le
         opt("video-timing-offset", "0");        // a képkocka a kitűzött időben jön, nem 50 ms-mal előbb
         opt("hwdec", safeMode ? "no" : "auto-safe");
         opt("ao", "pipewire");
@@ -541,9 +553,11 @@ struct VideoWindow::Impl {
         centerDb = 0;
         lfeDb = kLfeOff;
         // az előző film beállításai nem öröklődnek
-        for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "audio-delay", "0" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" },
+        for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" },
                                     { "panscan", "0" }, { "keepaspect", "yes" }, { "video-rotate", "0" }, { "vf", "" }, { "af", "" } })
             set(k, v);
+        userDelay = 0;
+        set("audio-delay", num(leadSet));
         set("audio-device", "pipewire/" + str("device"));
         set("aid", track(r.get("aid")));
         set("sid", track(r.get("sid")));
@@ -611,7 +625,7 @@ struct VideoWindow::Impl {
         else if (k == "sid") set("sid", track(&v));
         else if (k == "chapter") set("chapter", std::to_string(static_cast<int>(d)));
         else if (k == "speed") set("speed", num(d));
-        else if (k == "audioDelayMs") set("audio-delay", num(d / 1000));
+        else if (k == "audioDelayMs") { userDelay = d / 1000; set("audio-delay", num(userDelay + leadSet)); }
         else if (k == "subDelayMs") set("sub-delay", num(d / 1000));
         else if (k == "subPos") { subPos = d; applySubPos(); }
         else if (k == "subScale") set("sub-scale", num(d));
@@ -921,7 +935,7 @@ struct VideoWindow::Impl {
                  std::to_string(g.width * sc) + ",\"height\":" + std::to_string(g.height * sc) + ",\"primary\":" +
                  (gdk_monitor_is_primary(m) ? "true" : "false") + ",\"here\":" + (m == here ? "true" : "false") + "}";   // a HDR-képességet a GDK nem mondja meg
         }
-        return s + "]}";
+        return s + "]" + "}";
     }
 
     // ------------------------------------------------------------------ átlátszó ablak, a kép helye
@@ -933,6 +947,17 @@ struct VideoWindow::Impl {
         }
         if (on == transparent) return;
         transparent = on;
+        if (wayland() && !drawHook)
+            // OpenGL nélkül (régi videókártya) a GTK a tartós képpufferre rajzol: átlátszó háttérnél a korábbi tartalom ott maradna
+            drawHook = g_signal_connect(win, "draw", G_CALLBACK(+[](GtkWidget*, cairo_t* cr, gpointer p) -> gboolean {
+                if (static_cast<Impl*>(p)->transparent) {
+                    cairo_save(cr);
+                    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+                    cairo_paint(cr);
+                    cairo_restore(cr);
+                }
+                return FALSE;
+            }), this);
         GtkStyleContext* sc = gtk_widget_get_style_context(win);
         const char* cls = wayland() ? "aq-video" : "aq-video-gl";
         if (on) gtk_style_context_add_class(sc, cls);
@@ -954,11 +979,14 @@ struct VideoWindow::Impl {
         if (wayland() && sub) {
             int tx = 0, ty = 0;
             gtk_widget_translate_coordinates(view, win, rect.x, rect.y, &tx, &ty);
-            if (on) wl_subsurface_set_position(sub, tx - kEdge, ty - kEdge);
+            const auto fit = [](int room) { return std::clamp(room, 0, kEdge); };
+            const Edges e{ fit(rect.x), fit(rect.y), fit(gtk_widget_get_allocated_width(view) - rect.x - rect.w),
+                           fit(gtk_widget_get_allocated_height(view) - rect.y - rect.h) };
+            if (on) wl_subsurface_set_position(sub, tx - e.l, ty - e.t);
             {
                 std::lock_guard<std::mutex> l(m);
                 shown = on;
-                if (on) { w = rect.w * s; h = rect.h * s; scale = s; }
+                if (on) { w = rect.w * s; h = rect.h * s; scale = s; edge = e; }
                 wake = true;
             }
             cv.notify_one();
@@ -1023,8 +1051,10 @@ struct VideoWindow::Impl {
                 glClearColor(0, 0, 0, 1);
                 glClear(GL_COLOR_BUFFER_BIT);
                 if (s->rc) {
-                    s->api.render_context_update(s->rc);
+                    const bool frame = s->api.render_context_update(s->rc) & aq_mpv::kUpdateFrame;
+                    const gint64 t0 = s->frameAsked.exchange(0);
                     s->render(fbo, gtk_widget_get_allocated_width(wd) * sc, gtk_widget_get_allocated_height(wd) * sc, false);
+                    if (frame && t0) { glFinish(); s->lead(static_cast<double>(g_get_monotonic_time() - t0) / 1e6); }
                 }
                 return TRUE;
             }), this);
@@ -1032,6 +1062,17 @@ struct VideoWindow::Impl {
             gtk_widget_grab_focus(view);
         }
         return areaContext();
+    }
+
+    /**
+     * Itt a kép az ablak rajzolási körére vár, ezért a jelzés után mérhetően később készül el, és a hang megelőzné. A hangot a
+     * mért (simított) idővel később adjuk. Waylanden a külön szál a jelzésre azonnal rajzol, ott nincs rá szükség.
+     */
+    void lead(double sec) {
+        late += (std::min(sec, 0.1) - late) * 0.1;
+        if (std::abs(late - leadSet) < 0.010) return;
+        leadSet = late;
+        cmd({ "set", "audio-delay", num(userDelay + leadSet) });
     }
 
     /** A libmpv rajzolókörnyezete a GtkGLArea mostani GL-környezetében. */
@@ -1051,6 +1092,8 @@ struct VideoWindow::Impl {
         }, aq_mpv::kX11Display, dpy);
         if (ok)
             api.render_context_set_update_callback(rc, [](void* p) {
+                gint64 none = 0;
+                static_cast<Impl*>(p)->frameAsked.compare_exchange_strong(none, g_get_monotonic_time());
                 g_idle_add_full(G_PRIORITY_HIGH_IDLE, +[](gpointer d) -> gboolean {
                     auto* s = static_cast<Impl*>(d);
                     if (s->area) gtk_gl_area_queue_render(GTK_GL_AREA(s->area));
@@ -1119,6 +1162,8 @@ struct VideoWindow::Impl {
         if (!c && n > 0) c = cfgs[0];
         const EGLint xa[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE };
         EGLContext x = c ? eglCreateContext(d, c, EGL_NO_CONTEXT, xa) : EGL_NO_CONTEXT;
+        // régi videókártya (kb. 2012 előtt): csak a 2.1-es OpenGL megy; a libmpv-nek és a másolásnak az is elég
+        if (c && x == EGL_NO_CONTEXT) x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
         EGLSurface s = x != EGL_NO_CONTEXT ? eglCreateWindowSurface(d, c, reinterpret_cast<EGLNativeWindowType>(eglWin), nullptr) : EGL_NO_SURFACE;
         if (s == EGL_NO_SURFACE || !eglMakeCurrent(d, s, s, x)) return fail();
         eglSwapInterval(d, 0);   // rejtett ablaknál se álljon meg a szál; az ütem a libmpv-é
@@ -1134,17 +1179,19 @@ struct VideoWindow::Impl {
         GLuint tex = 0, fbo = 0;
         int cw = 0, ch = 0, aw = 0, ah = 0, bw = 0, bh = 0;
         bool visible = false;
+        Edges ae;
         EGLSurface xs = EGL_NO_SURFACE;   // a másik kijelző
         unsigned count = 0;
         for (;;) {
             int fw, fh, sc, ow, oh, osc;
             bool on, ext, held;
+            Edges e;
             {
                 std::unique_lock<std::mutex> l(m);
                 cv.wait(l, [this] { return wake || quit; });
                 if (quit) break;
                 wake = false;
-                fw = w; fh = h; sc = scale; on = shown;
+                fw = w; fh = h; sc = scale; on = shown; e = edge;
                 ow = xw; oh = xh; osc = xscale; ext = xwant; held = xhas;
             }
             if (ext != (xs != EGL_NO_SURFACE)) {
@@ -1174,14 +1221,13 @@ struct VideoWindow::Impl {
             }
             // a film a nagyobbik, másik kijelző méretében készül; a főablak akkor kicsinyített másolatot kap
             const int rw = ext ? ow : fw, rh = ext ? oh : fh;
-            const bool moved = on && (fw != aw || fh != ah), extMoved = ext && (ow != bw || oh != bh);
+            const bool moved = on && (fw != aw || fh != ah || e != ae), extMoved = ext && (ow != bw || oh != bh);
             const bool resized = rw != cw || rh != ch;
             if (!frame && !resized && !moved && !extMoved && (visible || !on)) continue;
-            const int e = kEdge * sc;
             if (moved) {
-                aw = fw; ah = fh;
+                aw = fw; ah = fh; ae = e;
                 wl_surface_set_buffer_scale(surf, sc);
-                wl_egl_window_resize(eglWin, fw + 2 * e, fh + 2 * e, 0, 0);
+                wl_egl_window_resize(eglWin, fw + (e.l + e.r) * sc, fh + (e.t + e.b) * sc, 0, 0);
             }
             if (extMoved) {
                 bw = ow; bh = oh;
@@ -1212,7 +1258,8 @@ struct VideoWindow::Impl {
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-            glBlitFramebuffer(0, 0, rw, rh, e, e, e + fw, e + fh, GL_COLOR_BUFFER_BIT, ext ? GL_LINEAR : GL_NEAREST);
+            const int x0 = e.l * sc, y0 = e.b * sc;   // az OpenGL alulról számol
+            glBlitFramebuffer(0, 0, rw, rh, x0, y0, x0 + fw, y0 + fh, GL_COLOR_BUFFER_BIT, ext ? GL_LINEAR : GL_NEAREST);
             eglSwapBuffers(d, s);
             visible = true;
         }
@@ -1230,6 +1277,8 @@ struct VideoWindow::Impl {
 
     void shutdown() {
         thumbs.reset();
+        if (drawHook && G_IS_OBJECT(win)) g_signal_handler_disconnect(win, drawHook);
+        drawHook = 0;
         if (outTimer) { g_source_remove(outTimer); outTimer = 0; }
         closeOut();
         if (mpv) api.set_wakeup_callback(mpv, nullptr, nullptr);
@@ -1254,6 +1303,28 @@ struct VideoWindow::Impl {
         while (g_idle_remove_by_data(this)) {}
     }
 };
+
+void chooseGl() {
+    const char *wl = g_getenv("WAYLAND_DISPLAY"), *backend = g_getenv("GDK_BACKEND");
+    if (g_getenv("GDK_GL") || !wl || !*wl || (backend && !strstr(backend, "wayland"))) return;
+    if (!epoxy_has_egl_extension(EGL_NO_DISPLAY, "EGL_EXT_platform_base") || !epoxy_has_egl_extension(EGL_NO_DISPLAY, "EGL_MESA_platform_surfaceless")) return;
+    const EGLDisplay d = eglGetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+    if (d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return;
+    const auto can = [d](EGLenum api, EGLint bit, const EGLint* attr) {
+        const EGLint ca[] = { EGL_SURFACE_TYPE, EGL_DONT_CARE, EGL_RENDERABLE_TYPE, bit, EGL_NONE };
+        EGLConfig c = nullptr;
+        EGLint n = 0;
+        if (!eglBindAPI(api) || !eglChooseConfig(d, ca, &c, 1, &n) || n < 1) return false;
+        const EGLContext x = eglCreateContext(d, c, EGL_NO_CONTEXT, attr);
+        if (x == EGL_NO_CONTEXT) return false;
+        eglDestroyContext(d, x);
+        return true;
+    };
+    const EGLint gl[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE }, es[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    if (!can(EGL_OPENGL_API, EGL_OPENGL_BIT, gl) && can(EGL_OPENGL_ES_API, EGL_OPENGL_ES2_BIT, es)) g_setenv("GDK_GL", "gles", FALSE);
+    eglTerminate(d);
+    eglReleaseThread();
+}
 
 VideoWindow::VideoWindow(GtkWidget* window, GtkWidget* view, std::function<void(const std::string&)> emit) : d_(new Impl) {
     d_->win = window;

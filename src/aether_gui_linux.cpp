@@ -521,6 +521,9 @@ int main(int argc, char** argv) {
 
     // X11: a WM_CLASS osztálya a .desktop fájl StartupWMClass=Aqulify sorához illeszkedjen (a GTK indítása előtt)
     gdk_set_program_class("Aqulify");
+#ifdef AQ_HAVE_VIDEO_WINDOW
+    aq_video::chooseGl();
+#endif
 
     try {
         webview::webview w(false, nullptr);
