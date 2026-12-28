@@ -13,6 +13,7 @@
 
 #include "test_video_fake_mpv.hpp"
 #include "video_film.hpp"
+#include "video_gpu_pick.hpp"
 
 using namespace aq_video;
 namespace fs = std::filesystem;
@@ -36,6 +37,7 @@ struct Window {
     std::vector<std::string> events;
     std::string screen, device = "auto";
     bool outside = false, output = true;
+    std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
     std::vector<fs::path> shots;
     std::unique_ptr<Film> film;
@@ -52,6 +54,8 @@ struct Window {
         h.emit = [this](const std::string& s) { events.push_back(s); };
         h.wake = [] {};
         h.ensureOutput = [this] { return output; };
+        h.pickOutput = [this](const std::string& c, int x, int y) { picks.push_back(c + " " + std::to_string(x) + "x" + std::to_string(y)); return output; };
+        h.gpu = [] { return std::string("Kártya"); };
         h.setScreen = [this](const std::string& s) { screen = s; };
         h.onOtherScreen = [this] { return outside; };
         h.changed = [this] { ++changed; };
@@ -272,6 +276,56 @@ static void testCrash() {
     CHECK(str(w.lastEvent("error"), "code") == "failed" && w.film->token() == 0, "megszűnt videókártya-eszköz: hiba, a film leáll");
 }
 
+static void testGpu() {
+    std::printf("6. Videókártya: melyik dekódol, és mi történik, ha megszűnik\n");
+    // d: kijelző, t: takarékos, x: már kiesett, h: hardveresen dekódolja a filmet
+    struct Case { const char* what; std::vector<const char*> cards; bool battery; size_t want; bool hardware; };
+    const Case cases[] = {
+        { "egy kártya, tudja", { "dth" }, false, 0, true },
+        { "egy kártya, nem tudja: a processzor", { "dt" }, false, 0, false },
+        { "mindkettő tudja, hálózatról: a kijelzőé", { "th", "dh" }, false, 1, true },
+        { "mindkettő tudja, akkumulátorról: a takarékos", { "dh", "th" }, true, 1, true },
+        { "AV1 csak a beépítetten", { "d", "th" }, false, 1, true },
+        { "akkumulátorról, csak a nagy kártya tudja", { "dt", "h" }, true, 1, true },
+        { "egyik sem tudja: a kijelzőé, a processzorral", { "t", "d" }, true, 1, false },
+        { "a kijelzőé kiesett, a másik tudja", { "dhx", "th" }, false, 1, true },
+        { "a kijelzőé kiesett, a másik nem tudja: ott, a processzorral", { "dhx", "t" }, false, 1, false },
+        { "az egyetlen kiesett: újra megpróbálja", { "dhx" }, false, 0, true },
+        { "nincs kártya", {}, false, 0, false },
+    };
+    for (const Case& c : cases) {
+        std::vector<GpuCard> v;
+        const auto has = [&](size_t i, char k) { return std::string(c.cards[i]).find(k) != std::string::npos; };
+        for (size_t i = 0; i < c.cards.size(); ++i) v.push_back({ has(i, 'd'), has(i, 't'), has(i, 'x') });
+        const GpuPick p = pickGpu(v, c.battery, [&](size_t i) { return has(i, 'h'); });
+        CHECK(p.card == c.want && p.hardware == c.hardware, "%s", c.what);
+    }
+    int asked = 0;
+    pickGpu({ { true, true, false }, { false, false, false } }, false, [&](size_t) { ++asked; return true; });
+    CHECK(asked == 1, "ha a kijelzőé tudja, a másikat meg sem kérdezi");
+
+    Window w;
+    w.open(w.file("film.mkv"), 5);
+    w.run();
+    fake::Mpv& m = *fake::last;
+    CHECK(w.picks.size() == 1 && w.picks[0].find(" 3840x2160") != std::string::npos, "a kártyát a film kodekjéhez és méretéhez kéri (%s)", w.picks.empty() ? "" : w.picks[0].c_str());
+    { std::lock_guard<std::mutex> l(m.m); m.put("hwdec-current", "d3d11va"); }
+    w.run();
+    CHECK(str(w.lastEvent("loaded"), "gpu") == "Kártya", "a lap megkapja a dekódoló kártya nevét");
+    { std::lock_guard<std::mutex> l(m.m); m.put("hwdec-current", "no"); }
+    w.run();
+    CHECK(!w.lastEvent("loaded").get("gpu"), "processzoros dekódolásnál nincs kártyanév");
+    w.cmd("\"action\":\"seek\",\"position\":33", 5);
+    w.cmd("\"action\":\"pause\"", 5);
+    w.run();
+    const int errors = w.count("error");
+    CHECK(w.film->reopen(), "megszűnt eszköz: a film újranyílik");
+    w.run(50);
+    CHECK(w.film->token() == 5 && w.film->loaded() && m.props["pause"] == "yes" && Film::dbl(m.props["start"]) == 33 && w.count("error") == errors && w.picks.size() == 2,
+          "ugyanonnan, szünetelve, hiba nélkül, és a kártyát újra választja");
+    CHECK(w.film->reopen() && !w.film->reopen(), "harmadszorra már nem próbálja");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -279,6 +333,7 @@ int main() {
     testCommands();
     testDelay();
     testCrash();
+    testGpu();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

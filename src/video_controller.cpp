@@ -645,7 +645,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
                         ",\"height\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("height")), 0.0, 100000.0))) +
                         ",\"fps\":" + num(number(msg.get("fps"))) + ",\"vcodec\":" + q(text(msg.get("vcodec"), 32)) +
                         ",\"acodec\":" + q(text(msg.get("acodec"), 32)) + ",\"hdr\":" + (boolean(msg.get("hdr")) ? "true" : "false") +
-                        ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) +
+                        ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) + (msg.get("gpu") ? ",\"gpu\":" + q(text(msg.get("gpu"), 80)) : "") +
                         ",\"aid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("aid")), 0.0, 9999.0))) +
                         ",\"sid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("sid")), 0.0, 9999.0))) + ",\"tracks\":[";
         size_t n = 0;

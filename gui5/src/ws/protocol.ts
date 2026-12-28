@@ -1840,6 +1840,8 @@ export interface VideoStateMessage {
   hdr?: boolean;
   /** Üres: a processzor dekódol */
   hwdec?: string;
+  /** A dekódoló videókártya neve (Windows) */
+  gpu?: string;
   /** A most szóló hangsáv, illetve látszó felirat (0: nincs) */
   aid?: number;
   sid?: number;

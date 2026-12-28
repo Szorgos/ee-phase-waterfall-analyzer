@@ -171,11 +171,11 @@ static void testSurface() {
     aq_mpv::Handle* mpv = api.create();
     VideoSurface s;
     std::string why;
-    CHECK(!s.start(w, api, mpv, why) && !why.empty() && !s.running(), "nincs rajzolófelület: hibával visszatér (%s)", why.c_str());
+    CHECK(!s.start(w, api, mpv, LUID{}, why) && !why.empty() && !s.running(), "nincs rajzolófelület: hibával visszatér (%s)", why.c_str());
     s.place(true, RECT{ 0, 0, 100, 100 });
     s.showOut(w, 100, 100);
     s.hideOut();
-    CHECK(!s.start(w, api, mpv, why), "újra próbálható");
+    CHECK(!s.start(w, api, mpv, LUID{}, why), "újra próbálható");
     s.stop();
     DestroyWindow(w);
 }

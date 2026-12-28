@@ -502,7 +502,7 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
   const rows: Array<[string, string, boolean?]> = [
     [t("video.d.file"), [file.container.split(",")[0]!.toUpperCase(), fileSize(file.bytes, lang)].filter(Boolean).join(" · ")],
     [t("video.pic"), specParts(engine, t).join(" · ")],
-    [t("video.d.decoding"), engine.hwdec ? t("video.hw") : t("video.sw")],
+    [t("video.d.decoding"), engine.hwdec ? [t("video.hw"), engine.gpu].filter(Boolean).join(" · ") : t("video.sw")],
     [t("video.d.sound"), audio ? `${codecName(audio.codec)} ${channelsName(ch)}${ch > 2 ? ` → ${t("video.d.stereo")}` : ""}${rate ? ` · ${local(rate / 1000, lang, rate % 1000 ? 1 : 0)} kHz` : ""}` : soundless(engine, t)],
     [t("video.d.dspDelay"), typeof dspMs === "number" && audio ? (together ? t("video.d.compensated", { ms: Math.round(dspMs) }) : `${Math.round(dspMs)} ms`) : ""],
     [t("video.d.avOffset"), live.avsyncMs === null || !audio ? "" : `${Math.round(live.avsyncMs)} ms`],
