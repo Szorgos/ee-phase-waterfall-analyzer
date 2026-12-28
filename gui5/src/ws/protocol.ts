@@ -464,12 +464,16 @@ export interface QuietStatus {
   reason?: string;
   /** A zene memóriájának rögzítése */
   memory?: "full" | "partial" | "failed" | "off";
+  /** Csak mlock és virtuallock mellett */
   lockedMb?: number;
   wantMb?: number;
   /** `noswap`: a motor szolgáltatásának lapozása van tiltva (nem mlock) */
   lockBy?: "mlock" | "virtuallock" | "noswap" | "";
   /** A hangszál visszaolvasott elsőbbsége */
   rt?: "realtime" | "normal" | "unknown";
+  /** A valós idejű ütemezés módja; a szintje csak sched_fifo és sched_rr mellett */
+  rtBy?: "sched_fifo" | "sched_rr" | "mmcss" | "";
+  rtPrio?: number;
   underruns?: number;
 }
 
