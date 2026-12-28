@@ -50,7 +50,7 @@ Ez a kiadás a hang alakításáról szól: két új hangmodul, simább csúszk�
 - Az üres sávtáblázat összecsukva vár, az első sávnál magától kinyílik. A törlés gombjai távolabb kerültek a többitől.
 - A szobamérés eredményénél a program szól, ha túl nagy volt a zaj, vagy ha simítással könnyebben olvasható a görbe.
 - A „Fotó – élő” lemezjátszó tányérjának peremén újra mozognak a pöttyök.
-- A telepítő és a parancssor eddig angolul maradt szövegei is a te nyelveden jelennek meg.
+- A telepítő, a parancssor, a Windows-tálca, a Linux-fájltallózó és a rendszerüzenetek eddig magyarul vagy angolul maradt szövegei is a te nyelveden jelennek meg.
 
 **Javítások**
 - A „Bitpontos” jelzés szigorúbb lett: nem jelenik meg, ha a program nem lehet biztos benne, például mert a kimenet hangereje nem 100%.
@@ -60,6 +60,10 @@ Ez a kiadás a hang alakításáról szól: két új hangmodul, simább csúszk�
 - A dalszöveg hosszú Convolver-szűrőnél sem szalad előre a hanghoz képest (megosztott módban).
 - A lánc kijelzett késése magától frissül, ha változtatsz a beállításokon.
 - Az egérgörgő nem írja át véletlenül a kijelölt számmezőt.
+- A Mélyvágás be- és kikapcsolása és módváltása, a csatornák késleltetésének állítása és a Limiter bekapcsolása nem jár csenddel vagy kattanással.
+- Lineáris fázisú (FIR) módban az Equalizer húzása nem torlaszolja el a felületet és a többi csatlakozott eszközt.
+- Az „Eredeti” állás az Equalizer és a Convolver közti váltáskor és újraindítás után sem marad bent.
+- A hangutankénti EQ görbéje már az ablak megnyitásakor megjelenik.
 
 **Jó tudni**
 - A két új modul bekapcsolva szándékosan módosítja a hangot, ezért ilyenkor a lejátszás nem bitpontos. Kikapcsolva a jelet változatlanul engedik át.
