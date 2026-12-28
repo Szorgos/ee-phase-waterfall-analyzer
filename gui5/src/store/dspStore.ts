@@ -971,37 +971,43 @@ function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
 }
 
 /**
- * Kattintás után ennyi ideig a felület a kapcsoló saját állását tartja. A motor minden késésváltozás után visszaküldi a teljes
- * állapotát, és az a még úton lévő, újabb kattintásról nem tud: anélkül a kapcsoló visszaugrana, és a következő kattintás a
- * régi állást fordítaná meg. Ha közben eltérő állapot jött, a végén a motor friss állapota dönt.
+ * Friss kattintás után a felület a kapcsoló saját állását tartja, ha a motortól eltérő állapot jön. A motor minden késésváltozás
+ * után visszaküldi a teljes állapotát, és az a még úton lévő, újabb kattintásról nem tud: a kapcsoló visszaugrana, és a
+ * következő kattintás a régi állást fordítaná meg. Eltérésnél a felület rögtön megkérdezi a motort: a válasz már a kattintás
+ * utáni állapot, így egy másik eszközről jött valódi változás is egy kérdés-válasz alatt megjelenik.
  */
 const SWITCH_HOLD_MS = 1200;
-const heldSwitches = new Map<string, { value: boolean; at: number }>();
-let heldCheckTimer: ReturnType<typeof setTimeout> | null = null;
+const heldSwitches = new Map<string, { value: boolean; at: number; order: number }>();
+let switchOrder = 0;   // a kattintások és a kérdések sorrendje
+let switchAskedAt = 0; // a függő kérdés sorszáma; 0: nincs
 
 function holdSwitch(key: string, value: boolean): void {
-  heldSwitches.set(key, { value, at: Date.now() });
+  heldSwitches.set(key, { value, at: Date.now(), order: ++switchOrder });
 }
 
 function releaseSwitches(): void {
   heldSwitches.clear();
-  if (heldCheckTimer) clearTimeout(heldCheckTimer);
-  heldCheckTimer = null;
+  switchAskedAt = 0;
 }
 
-function checkHeldSwitches(): void {
-  const left = Math.max(0, ...[...heldSwitches.values()].map((h) => h.at + SWITCH_HOLD_MS - Date.now()));
-  heldCheckTimer = left > 0 ? setTimeout(checkHeldSwitches, left) : null;
-  if (left > 0) return;
-  heldSwitches.clear();
-  sendEngineMessage({ type: "get_state" });
+/** Egy beérkezett állapot előtt: melyik kapcsolónál dönt már a motor. */
+function settleSwitches(reason: string | undefined, withPresets: boolean): void {
+  // Csak a profilok nélküli `sync` lehet egy kattintás késett válasza; a többi (profilváltás, másik zóna) a motor szava
+  if (reason === "sync" && !withPresets) return;
+  if (reason !== "full" || switchAskedAt === 0) return releaseSwitches();
+  // A kérdésre jött válasz: a kérdés után kattintott kapcsolót még nem ismerheti
+  for (const [key, h] of heldSwitches) if (h.order < switchAskedAt) heldSwitches.delete(key);
+  switchAskedAt = 0;
 }
 
 /** A kapcsoló állása egy beérkezett állapotból: friss kattintás után a kattintásé. */
 function settledSwitch(key: string, incoming: boolean): boolean {
   const h = heldSwitches.get(key);
   if (!h || Date.now() - h.at >= SWITCH_HOLD_MS) return incoming;
-  if (incoming !== h.value && !heldCheckTimer) heldCheckTimer = setTimeout(checkHeldSwitches, h.at + SWITCH_HOLD_MS - Date.now());
+  if (incoming !== h.value && switchAskedAt < h.order) {
+    switchAskedAt = ++switchOrder;
+    sendEngineMessage({ type: "get_state" });
+  }
   return h.value;
 }
 
@@ -1589,9 +1595,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       const m = msg as EngineStateMessage;
       const prev = get();
 
-      // Csak a profilok nélküli `sync` lehet egy kattintás késett válasza; a többi (lekérdezés, profilváltás, másik zóna) a motor szava
-      const late = m.reason === "sync" && m.presets === undefined;
-      if (!late) releaseSwitches();
+      settleSwitches(m.reason, m.presets !== undefined);
       const nextModules: Record<DspModuleId, boolean> = { ...prev.modules };
       if (m.modules && typeof m.modules === "object") {
         for (const k of Object.keys(DEFAULT_MODULES) as DspModuleId[]) {

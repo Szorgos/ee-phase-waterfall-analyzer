@@ -145,14 +145,44 @@ describe("5. gyors ki-be kattintás", () => {
     expect(dsp().limiter.threshold).toBe(-3);
   });
 
-  it("eltérő állapot után a motor friss szava dönt; más eszköz kapcsolása legfeljebb ennyit késik", () => {
-    act(() => dsp().setModuleEnabled("loudness", true));
-    sent.length = 0;
+  it("telefonról vagy másik ablakból jövő változás azonnal látszik, ha ahhoz a kapcsolóhoz itt nem nyúltak", () => {
+    render(<div>{buildSoundViewSlots().inspector}</div>);
+    katt("loudness");
+    motor({ modules: { ...OFF, loudness: true, crossfeed: true }, monoBass: { subsonicHz: 25, amount: 0, freqHz: 100, mode: 0, subMode: 0 } });
+    expect([be("crossfeed"), be("subsonic"), be("loudness")]).toEqual([true, true, true]);
+    motor({ modules: { ...OFF, loudness: true } });
+    expect(be("crossfeed")).toBe(false);
+    expect(kuldott("get_state")).toHaveLength(0);
+  });
+
+  it("ugyanazt a kapcsolót a telefonról visszaváltva is: eltérésnél azonnal kérdez, és a válasz dönt, várakozás nélkül", () => {
+    render(<div>{buildSoundViewSlots().inspector}</div>);
+    katt("loudness");
+    varj(50);
     motor({ modules: { ...OFF, loudness: false } });
-    varj(1300);
+    expect(be("loudness")).toBe(true);
+    motor({ modules: { ...OFF, loudness: false } });
     expect(kuldott("get_state")).toHaveLength(1);
     motor({ modules: { ...OFF, loudness: false } }, "full");
-    expect(dsp().modules.loudness).toBe(false);
+    expect(be("loudness")).toBe(false);
+    // onnantól a következő távoli változás is azonnali
+    motor({ modules: { ...OFF, loudness: true } });
+    expect(be("loudness")).toBe(true);
+  });
+
+  it("a kérdés után, de a válasz előtt jött kattintást a válasz sem fordítja vissza; arra új kérdés megy", () => {
+    render(<div>{buildSoundViewSlots().inspector}</div>);
+    katt("loudness"); // BE
+    varj(150);
+    katt("loudness"); // KI
+    motor({ modules: { ...OFF, loudness: true } }); // késett: kérdez
+    katt("loudness"); // BE
+    motor({ modules: { ...OFF, loudness: false } }, "full"); // a kérdésre jött válasz még a KI-t mutatja
+    expect(be("loudness")).toBe(true);
+    expect(kuldott("get_state")).toHaveLength(2);
+    motor({ modules: { ...OFF, loudness: true } }, "full");
+    expect(be("loudness")).toBe(true);
+    expect(kuldott("set_module_loudness").map((m) => m.val)).toEqual([1, 0, 1]);
   });
 
   it("egyező állapot után nincs fölös lekérdezés; profilváltás állapotát azonnal átveszi", () => {
