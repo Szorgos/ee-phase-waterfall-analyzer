@@ -200,6 +200,8 @@ export interface NativeVideoInfo {
   screens: VideoScreen[];
   /** Van-e útmutató a hiányzó dekóderek pótlásához ezen a rendszeren (csak a lapé, a motor nem kapja meg) */
   codecGuide?: "fedora";
+  /** Az ablak a behúzott zenefájlt is átadja (csak a lapé) */
+  audioDrop?: boolean;
 }
 
 /** Kérés a natív videórésznek (src/video_window_linux.cpp). Ahol nincs ilyen, null, hatás nélkül. */

@@ -4534,6 +4534,7 @@
   "open.folder": "Adaugă un folder în bibliotecă…",
   "open.recent": "Filme recente",
   "open.drop": "Trage un film aici",
+  "open.dropAny": "Trage aici un film sau muzică",
   "open.library": "sau alege din [bibliotecă]",
   "open.musicFailed": "Fișierul de muzică nu a putut fi deschis.",
   "video.openUrl": "Adresă de rețea…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Toate filtrele sunt deja pornite.",
   "why.noMorePages": "Nu mai sunt pagini.",
   "why.maxSections": "Ai atins numărul maxim de secțiuni.",
-  "why.needTest": "Rulează mai întâi testul căii microfonului."
+  "why.needTest": "Rulează mai întâi testul căii microfonului.",
+  "open.refused": "Acest fișier nu poate fi deschis: nu a fost găsit, are un tip necunoscut sau se află pe o cale de rețea.",
+  "open.otherMachine": "Acum controlezi alt computer. Pentru a deschide fișierul, revino la acest computer."
 }

@@ -4534,6 +4534,7 @@
   "open.folder": "Mappa hozzáadása a Zenetárhoz…",
   "open.recent": "Legutóbbi filmek",
   "open.drop": "Húzz ide egy filmet",
+  "open.dropAny": "Húzz ide egy filmet vagy zenét",
   "open.library": "vagy válassz a [Zenetárból]",
   "open.musicFailed": "Ezt a zenefájlt nem sikerült megnyitni.",
   "video.openUrl": "Hálózati cím…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Már minden szűrő be van kapcsolva.",
   "why.noMorePages": "Nincs több oldal.",
   "why.maxSections": "Elérted a szakaszok felső határát.",
-  "why.needTest": "Előbb futtasd le a mikrofon útvonaltesztjét."
+  "why.needTest": "Előbb futtasd le a mikrofon útvonaltesztjét.",
+  "open.refused": "Ezt a fájlt nem tudjuk megnyitni: nem található, ismeretlen típusú, vagy hálózati útvonalon van.",
+  "open.otherMachine": "Most egy másik gépet irányítasz. A fájl megnyitásához előbb válts vissza erre a gépre."
 }

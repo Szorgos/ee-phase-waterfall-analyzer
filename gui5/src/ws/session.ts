@@ -10,6 +10,7 @@ import { useMicStore } from "@/store/micStore";
 import { usePiStore } from "@/store/piStore";
 import { quietPausedNow, watchQuiet } from "@/store/quietStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { takeOpenedFiles } from "@/store/openedFiles";
 import { useStreamerStore } from "@/store/streamerStore";
 import { forgetAudioOptsRequests, useSystemStore } from "@/store/systemStore";
 import { restoreRoomAppliedIfChainMatches, startRoomAppliedPersistence } from "@/store/roomAppliedPersist";
@@ -154,6 +155,7 @@ export function startEngineSession(): () => void {
         // F3: a motorban megtartott mérési pontok új ablakban és újracsatlakozás után is látszanak
         useToolsStore.getState().syncMeasurementPoints();
         useVideoStore.getState().onConnected();
+        void takeOpenedFiles();   // „Megnyitás ezzel”: az indításkor kapott fájl
       }
     },
     onMessage: (msg) => {

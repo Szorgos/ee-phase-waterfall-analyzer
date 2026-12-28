@@ -4534,6 +4534,7 @@
   "open.folder": "Map toevoegen aan de bibliotheek…",
   "open.recent": "Recente films",
   "open.drop": "Sleep een film hierheen",
+  "open.dropAny": "Sleep een film of muziek hierheen",
   "open.library": "of kies uit de [bibliotheek]",
   "open.musicFailed": "Dit muziekbestand kan niet worden geopend.",
   "video.openUrl": "Netwerkadres…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Alle filters staan al aan.",
   "why.noMorePages": "Geen verdere pagina’s.",
   "why.maxSections": "Maximumaantal secties bereikt.",
-  "why.needTest": "Voer eerst de microfoonpadtest uit."
+  "why.needTest": "Voer eerst de microfoonpadtest uit.",
+  "open.refused": "Dit bestand kan niet worden geopend: het is niet gevonden, het type is onbekend of het staat op een netwerkpad.",
+  "open.otherMachine": "Je bedient nu een andere computer. Schakel terug naar deze computer om het bestand te openen."
 }

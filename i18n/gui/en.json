@@ -4534,6 +4534,7 @@
   "open.folder": "Add a folder to the Library…",
   "open.recent": "Recent films",
   "open.drop": "Drop a film here",
+  "open.dropAny": "Drop a film or music here",
   "open.library": "or choose from the [Library]",
   "open.musicFailed": "This music file could not be opened.",
   "video.openUrl": "Network address…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "All filters are already on.",
   "why.noMorePages": "No more pages.",
   "why.maxSections": "Maximum number of sections reached.",
-  "why.needTest": "Run the microphone path test first."
+  "why.needTest": "Run the microphone path test first.",
+  "open.refused": "This file can't be opened: it wasn't found, its type is unknown, or it is on a network path.",
+  "open.otherMachine": "You are controlling another computer. Switch back to this computer to open the file."
 }

@@ -4534,6 +4534,7 @@
   "open.folder": "Añadir una carpeta a la Biblioteca…",
   "open.recent": "Películas recientes",
   "open.drop": "Arrastra aquí una película",
+  "open.dropAny": "Arrastra aquí una película o música",
   "open.library": "o elige en la [Biblioteca]",
   "open.musicFailed": "No se pudo abrir este archivo de música.",
   "video.openUrl": "Dirección de red…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Todos los filtros ya están activados.",
   "why.noMorePages": "No hay más páginas.",
   "why.maxSections": "Se alcanzó el límite máximo de secciones.",
-  "why.needTest": "Ejecuta primero la prueba de ruta del micrófono."
+  "why.needTest": "Ejecuta primero la prueba de ruta del micrófono.",
+  "open.refused": "No se puede abrir este archivo: no se encuentra, su tipo es desconocido o está en una ruta de red.",
+  "open.otherMachine": "Ahora controlas otro equipo. Vuelve a este equipo para abrir el archivo."
 }

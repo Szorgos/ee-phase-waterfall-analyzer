@@ -4534,6 +4534,7 @@
   "open.folder": "Adicionar uma pasta à Biblioteca…",
   "open.recent": "Filmes recentes",
   "open.drop": "Arraste um filme para cá",
+  "open.dropAny": "Arraste um filme ou música para cá",
   "open.library": "ou escolha na [Biblioteca]",
   "open.musicFailed": "Não foi possível abrir este arquivo de música.",
   "video.openUrl": "Endereço de rede…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Todos os filtros já estão ligados.",
   "why.noMorePages": "Não há mais páginas.",
   "why.maxSections": "Número máximo de secções atingido.",
-  "why.needTest": "Execute primeiro o teste de percurso do microfone."
+  "why.needTest": "Execute primeiro o teste de percurso do microfone.",
+  "open.refused": "Não é possível abrir este ficheiro: não foi encontrado, o tipo é desconhecido ou está num caminho de rede.",
+  "open.otherMachine": "Está a controlar outro computador. Volte a este computador para abrir o ficheiro."
 }

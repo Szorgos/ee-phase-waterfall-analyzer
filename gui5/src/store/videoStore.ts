@@ -9,6 +9,7 @@
 import { create } from "zustand";
 import { useAppStore } from "@/store/appStore";
 import { posterDone, postersHosted, pumpPosters, takePaths } from "@/store/libraryPosters";
+import { receiveFiles, type Opened } from "@/store/openedFiles";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
@@ -100,8 +101,10 @@ export interface VideoState {
   previews: Record<string, string>;
   posters: Record<string, string>;
   recent: KnownVideo[];
-  /** Videófájlt húznak az ablak fölött */
+  /** Megnyitható fájlt (filmet vagy zenét) húznak az ablak fölött */
   dragVideo: boolean;
+  /** Az ablak a behúzott zenét is átadja */
+  audioDrop: boolean;
   screens: VideoScreen[];
   /** Melyik rendszer útmutatója mutatható hiányzó dekódernél ("" = egyiké sem) */
   codecGuide: "" | "fedora";
@@ -165,6 +168,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   posters: {},
   recent: [],
   dragVideo: false,
+  audioDrop: false,
   screens: [],
   codecGuide: "",
   screen: { id: "", name: "", live: false },
@@ -247,8 +251,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "init" }).then((info) => {
       if (!info) return;   // böngésző vagy videó nélküli ablak
       const { hereToken } = get();
-      const { codecGuide, ...host } = info;
-      set({ screens: info.screens, codecGuide: codecGuide ?? "" });
+      const { codecGuide, audioDrop, ...host } = info;
+      set({ screens: info.screens, codecGuide: codecGuide ?? "", audioDrop: audioDrop === true });
       sendEngineMessage({ type: "video_host", ...host, ...(hereToken ? { token: hereToken } : {}) });
       postersHosted(true);
     });
@@ -420,9 +424,11 @@ export function bindNativeVideo(): () => void {
         return;
       }
       case "drag":
-        useVideoStore.setState({ dragVideo: ev.video === true });
+        useVideoStore.setState({ dragVideo: ev.video === true || ev.audio === true });
         return;
       case "drop":
+        if (Array.isArray(ev.files)) { receiveFiles(ev as unknown as Opened); return; }
+        // régebbi ablak: csak filmek, útvonalként
         useVideoStore.getState().openFiles((Array.isArray(ev.paths) ? ev.paths : []).filter((p): p is string => typeof p === "string"));
         return;
     }

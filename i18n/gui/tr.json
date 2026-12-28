@@ -4534,6 +4534,7 @@
   "open.folder": "Kütüphaneye klasör ekle…",
   "open.recent": "Son filmler",
   "open.drop": "Buraya bir film sürükleyin",
+  "open.dropAny": "Buraya bir film veya müzik sürükleyin",
   "open.library": "veya [kütüphaneden] seçin",
   "open.musicFailed": "Bu müzik dosyası açılamadı.",
   "video.openUrl": "Ağ adresi…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Tüm filtreler zaten açık.",
   "why.noMorePages": "Başka sayfa yok.",
   "why.maxSections": "En fazla bölüm sayısına ulaşıldı.",
-  "why.needTest": "Önce mikrofon yol testini çalıştırın."
+  "why.needTest": "Önce mikrofon yol testini çalıştırın.",
+  "open.refused": "Bu dosya açılamıyor: bulunamadı, türü bilinmiyor veya bir ağ yolunda.",
+  "open.otherMachine": "Şu anda başka bir bilgisayarı denetliyorsun. Dosyayı açmak için bu bilgisayara geri dön."
 }

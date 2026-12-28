@@ -2460,12 +2460,13 @@ export type ClientMessage =
   | { type: "library_folder"; id: string; videos?: boolean }
   | { type: "video_paths"; ids: string[] }
   | { type: "library_art"; id: string }
+  | { type: "player_open"; path: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
   | { type: "player_open"; path: string }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
-  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }
+  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks" | "files"; id?: string; ids?: string[]; paths?: string[] }
   | { type: "queue_remove"; index: number }
   | { type: "queue_move"; from: number; to: number }
   | { type: "queue_clear" }

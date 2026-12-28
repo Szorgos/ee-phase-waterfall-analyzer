@@ -9,7 +9,7 @@ import { PlayerBar } from "@/components/PlayerBar";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useVideoStore } from "@/store/videoStore";
+import { bindNativeVideo, useVideoStore } from "@/store/videoStore";
 import { buildNowPlayingViewSlots, EMPTY_AFTER_MS } from "@/views/NowPlayingView";
 import type { ServerMessage, VideoStateMessage } from "@/ws/protocol";
 import * as session from "@/ws/session";
@@ -39,7 +39,7 @@ beforeEach(() => {
   usePlayerStore.setState(player0, true);
   useSystemStore.setState(system0, true);
   useAppStore.setState({ lang: "hu", activeView: "sound", connectionPhase: "connected", activeTargetId: "local", inspectorOpen: false });
-  useVideoStore.setState({ engine: IDLE, recent: [], openError: "", fullscreen: false });
+  useVideoStore.setState({ engine: IDLE, recent: [], openError: "", fullscreen: false, audioDrop: false, dragVideo: false });
   window.aetherPickVideoFile = async () => "/f/a.mkv";
   window.aetherPickAudioFile = async () => "/z/a.flac";
   host = document.body.appendChild(document.createElement("div"));
@@ -143,6 +143,32 @@ describe("üres Most szól", () => {
     expect(q("np-empty")).toBeNull();
     await wait(200);
     expect(q("np-empty")).not.toBeNull();
+  });
+
+  it("behúzás: zenét csak akkor ígér, ha az ablak azt is átadja; a fájlok a „Megnyitás ezzel” útján mennek", async () => {
+    const unbind = bindNativeVideo();
+    const native = (ev: Record<string, unknown>) => act(() => (window as unknown as { aqVideoEvent: (e: unknown) => void }).aqVideoEvent(ev));
+    window.aqVideoNative = async (r) => (r.op === "init" ? { ready: true, mpv: "", decoders: [], screens: [], audioDrop: true } : null);
+    useVideoStore.setState({ engine: { ...IDLE, host: true, ready: true } });
+    show(stage());
+    expect(q("np-title")!.textContent).toBe("Húzz ide egy filmet");
+    act(() => useVideoStore.getState().onConnected());
+    await wait();
+    expect(q("np-title")!.textContent).toBe("Húzz ide egy filmet vagy zenét");
+    expect(JSON.stringify(sent.find((m) => (m as { type: string }).type === "video_host"))).not.toContain("audioDrop");
+    native({ event: "drag", video: false, audio: true });
+    expect(useVideoStore.getState().dragVideo).toBe(true);
+    const drop = async (...files: Array<[string, string]>) => {
+      sent = [];
+      native({ event: "drop", files: files.map(([path, kind]) => ({ path, kind })), add: false, refused: files.length === 0 });
+      await wait();
+      return sent.filter((m) => /^(queue_play|player_open)$/.test((m as { type: string }).type));
+    };
+    expect(await drop(["/z/1.flac", "music"], ["/z/2.flac", "music"])).toEqual([{ type: "player_open", path: "/z/1.flac" }]);
+    expect(await drop(["/f/1.mkv", "video"], ["/z/2.flac", "music"], ["/f/3.mkv", "video"])).toEqual([{ type: "queue_play", source: "files", paths: ["/f/1.mkv", "/f/3.mkv"] }]);
+    expect(await drop()).toEqual([]);
+    unbind();
+    delete window.aqVideoNative;
   });
 
   it("ahol film nem nyitható, nem ígér behúzást", () => {

@@ -4534,6 +4534,7 @@
   "open.folder": "Dodaj folder do biblioteki…",
   "open.recent": "Ostatnie filmy",
   "open.drop": "Przeciągnij tutaj film",
+  "open.dropAny": "Przeciągnij tutaj film lub muzykę",
   "open.library": "lub wybierz z [biblioteki]",
   "open.musicFailed": "Nie udało się otworzyć tego pliku muzycznego.",
   "video.openUrl": "Adres sieciowy…",
@@ -4769,5 +4770,7 @@
   "why.allFiltersOn": "Wszystkie filtry są już włączone.",
   "why.noMorePages": "Nie ma więcej stron.",
   "why.maxSections": "Osiągnięto maksymalną liczbę sekcji.",
-  "why.needTest": "Najpierw uruchom test toru mikrofonu."
+  "why.needTest": "Najpierw uruchom test toru mikrofonu.",
+  "open.refused": "Nie można otworzyć tego pliku: nie znaleziono go, ma nieznany typ lub znajduje się w ścieżce sieciowej.",
+  "open.otherMachine": "Sterujesz teraz innym komputerem. Aby otworzyć plik, wróć do tego komputera."
 }
