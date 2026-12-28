@@ -1021,6 +1021,17 @@ function settledSwitch(key: string, incoming: boolean): boolean {
   return h.value;
 }
 
+/**
+ * Profilválasztás után minden modul „Feldolgozott”: aki profilt választ, azt akarja hallani; bent maradó „Eredeti” állásnál a
+ * profil nem hatna. A motor a maga betöltésénél (`load_profile`, automatikus váltás) ugyanezt teszi: param_block.hpp, clearCompare.
+ */
+function hearProcessed(s: DspState): void {
+  for (const mod of Object.keys(DEFAULT_AB) as Array<keyof AbState>) if (s.ab[mod]) s.setModuleCompare(mod, false);
+  if (s.magic.compare) s.setMagic({ compare: false });
+  if (s.harmonics.compare) s.setHarmonicsCompare(false);
+  if (s.compressor.compare) s.setCompressorCompare(false);
+}
+
 function persistPresetsToEngine(doc: PresetsDoc): void {
   persistLocalPresetsDoc(doc);
   sendEngineMessage({ type: "save_presets", data: JSON.stringify(doc) });
@@ -3137,6 +3148,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       // A konvolver bekapcsolása (set_module_convolver) megelőzi az ir_select üzenetet,
       // hogy a motor state-szórása után a felület ne mutasson kikapcsolt konvolvert.
       get().setModuleEnabled("convolver", true);
+      hearProcessed(get());
       sendEngineMessage({ type: "ir_select", id: p.ir.id });
       return;
     }
@@ -3184,6 +3196,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     // A bekapcsolt EQ kizárja a Konvolvert; sáv nélküli profilnál külön kell kikapcsolni, különben az előző (IR-)profil
     // impulzusválasza szólna tovább az új profil neve alatt
     if (!eqOn) get().setModuleEnabled("convolver", false);
+    hearProcessed(get());
     // Negatív preampnál a limiter bekapcsol (4.x: armLimiterForProfile)
     if (get().preamp < 0 && !get().modules.limiter) get().setModuleEnabled("limiter", true);
     get().autoFitEqView();

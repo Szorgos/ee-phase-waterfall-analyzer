@@ -6728,7 +6728,7 @@ private:
         const ParamData before = p;
         std::string irId;
         if (!autoprofile::applyProfile(*entry, p, irId, r.chain)) return r;
-        if (!p.has(kFlagEq)) p.eqCompare = 0;   // szűrőprofil: a kikapcsolt Equalizer A/B-je is kikapcsol (mint a set_module_*)
+        clearCompare(p);   // aki profilt választ, azt akarja hallani: bent maradó „Eredeti” állásnál a profil nem hatna
         autoprofile::ProfileDelay delayMem = profileDelay_;
         autoprofile::settleProfileDelay(*entry, r.chain, before, p, delayMem);
         p.set(kFlagInitialized, true);
