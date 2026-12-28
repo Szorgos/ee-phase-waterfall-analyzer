@@ -1,13 +1,12 @@
 /**
  * @file preload_copy.cpp
- * @brief A lejátszó előre készített fájlmásolatai (a leírás: preload_copy.hpp).
+ * @brief A korábbi verziók fájlmásolatainak takarítása (a leírás: preload_copy.hpp).
  */
 #include "preload_copy.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <random>
 #include <system_error>
 #include <vector>
@@ -101,21 +100,6 @@ std::string tagOfLock(const std::string& name) {
 
 } // namespace
 
-const char* skipName(Skip s) noexcept {
-    switch (s) {
-    case Skip::Direct: return "direct";
-    case Skip::Late: return "late";
-    case Skip::TooBig: return "too_big";
-    case Skip::NoSpace: return "no_space";
-    case Skip::ReadError: return "read_error";
-    case Skip::WriteError: return "write_error";
-    case Skip::Sacd: return "sacd";
-    case Skip::Cue: return "cue";
-    case Skip::Live: return "live";
-    default: return "";
-    }
-}
-
 fs::path directory() {
     std::error_code ec;
     if (const char* x = std::getenv("XDG_RUNTIME_DIR"); x && *x && fs::is_directory(x, ec)) return fs::path(x) / "aqulify-preload";
@@ -163,61 +147,10 @@ fs::path Owner::nextPath(const fs::path& ext) {
     return p;
 }
 
-TempCopy::~TempCopy() {
-    std::error_code ec;
-    fs::remove(path_, ec);
-}
-
-std::string TempCopy::path() const { return pathToUtf8(path_); }
-
 uint64_t fileBytes(const std::string& path) {
     std::error_code ec;
     const uint64_t n = fs::file_size(pathFromUtf8(path), ec);
     return ec ? 0 : n;
-}
-
-std::shared_ptr<TempCopy> copyFile(const std::string& src, std::shared_ptr<Owner>& owner, const Options& opt,
-                                   const std::function<bool()>& aborted, Skip& why) {
-    why = Skip::None;
-    const fs::path from = pathFromUtf8(src);
-    const uint64_t size = fileBytes(src);
-    if (size == 0) { why = Skip::ReadError; return nullptr; }
-    if (size > opt.maxBytes) { why = Skip::TooBig; return nullptr; }
-    if (!owner) owner = Owner::create(directory());
-    if (!owner) { why = Skip::WriteError; return nullptr; }
-    const auto hasRoom = [&](uint64_t need, uint64_t reserve) {
-        std::error_code ec;
-        const fs::space_info sp = fs::space(owner->dir(), ec);
-        return ec || (sp.available >= need && sp.available - need >= reserve);   // ha nem tudható, az írás dönti el
-    };
-    if (!hasRoom(size, opt.reserveBytes)) { why = Skip::NoSpace; return nullptr; }
-
-    const fs::path to = owner->nextPath(from.extension());
-    // Innen minden kilépésnél törlődik a félkész fájl; siker esetén ez az objektum megy tovább. A fájlok előtte bezárulnak.
-    auto copy = std::make_shared<TempCopy>(to, size, owner);
-    {
-        std::ifstream in(from, std::ios::binary);
-        if (!in) { why = Skip::ReadError; return nullptr; }
-        std::ofstream out(to, std::ios::binary | std::ios::trunc);
-        std::vector<char> buf(kChunkBytes);
-        uint64_t done = 0;
-        while (out && done < size) {
-            if (opt.onChunk) opt.onChunk(done, size);
-            if (aborted && aborted()) {
-                in.close();
-                out.close();
-                return nullptr;
-            }
-            const uint64_t want = std::min<uint64_t>(buf.size(), size - done);
-            in.read(buf.data(), static_cast<std::streamsize>(want));
-            if (static_cast<uint64_t>(in.gcount()) != want) { why = Skip::ReadError; break; }   // közben rövidült vagy elveszett
-            out.write(buf.data(), static_cast<std::streamsize>(want));
-            done += want;
-        }
-        out.close();
-        if (why == Skip::None && !out) why = hasRoom(size - std::min(done, size), 1u << 20) ? Skip::WriteError : Skip::NoSpace;
-    }
-    return why == Skip::None ? copy : nullptr;
 }
 
 size_t removeStale(const fs::path& dir) {

@@ -13,6 +13,8 @@
 #include <memory>
 #include <string>
 
+#include "track_memory.hpp"
+
 namespace ee_analyzer::player {
 
 /** A fájl címkéi. Az üres mező: nincs ilyen címke (a cím helyett a lejátszó a fájlnevet mutatja). */
@@ -81,7 +83,9 @@ bool isSupportedFile(const std::string& path);
  * (különben 0, ismeretlen), a fájlt nem olvassa végig.
  * A CUE-s lemezek számai (<lemez.cue>#<N>, <lemez.flac>#<N>; cue_sheet.hpp) is így nyílnak meg.
  */
-std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error = nullptr, bool probe = false);
+/** src: ha adott, a dekóder a fájl bájtjait innen olvassa (a path ilyenkor csak a formátumot adja); CUE-hoz és SACD ISO-hoz nem használt. */
+std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error = nullptr, bool probe = false,
+                                          std::shared_ptr<ByteSource> src = nullptr);
 
 /** Belső segédek (a tesztek is használják). */
 namespace detail {

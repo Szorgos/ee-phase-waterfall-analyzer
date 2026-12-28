@@ -45,6 +45,7 @@
 #if defined(AQ_HAVE_ALSA)
 #include "chain_player_dsp.hpp"
 #include "player_output_alsa.hpp"
+#include "preload_copy.hpp"
 #include "player_output_select.hpp"
 #endif
 #include "pipewire_sink_node.hpp"
@@ -2568,7 +2569,7 @@ int main(int argc, char* argv[]) {
         auto base = cb.statusFields;
         cb.statusFields = [&, base]() {
             std::string s = base ? base() : std::string();
-            s += ",\"preload\":" + filePlayer.preloadJson();   // a következő szám átmásolása előre: állapot, a kimaradás oka
+            s += ",\"preload\":" + filePlayer.preloadJson();   // a szám betöltése a memóriába: állapot, a kimaradás oka
             const double sr = std::max<uint32_t>(1, node.sampleRate.load());
             const uint32_t q = node.actualQuantum();
             ParamData p;

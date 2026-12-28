@@ -25,6 +25,7 @@
 #include "music_library.hpp"
 #include "play_queue.hpp"
 #include "play_stats.hpp"
+#include "preload_copy.hpp"
 #include "playlists.hpp"
 #include "smart_lists.hpp"
 #include "test_tmpdir.hpp"
@@ -4694,146 +4695,30 @@ static std::vector<float> noiseTrack(uint32_t sr, double sec, uint32_t seed) {
     return x;
 }
 
-/** Lassú forrás: az adott méretű fájl másolása kb. ms ideig tart. */
-static std::function<void(uint64_t, uint64_t)> slowCopy(uint64_t onlySize, int ms) {
-    auto t0 = std::make_shared<std::chrono::steady_clock::time_point>();
-    return [=](uint64_t done, uint64_t total) {
-        if (total != onlySize) return;
-        if (done == 0) *t0 = std::chrono::steady_clock::now();
-        const double part = std::min(1.0, static_cast<double>(done + (256u << 10)) / static_cast<double>(total));
-        std::this_thread::sleep_until(*t0 + std::chrono::microseconds(static_cast<int64_t>(part * ms * 1000.0)));
-    };
-}
+/** A memóriába töltés próbái közben a tényleges fájlolvasások: lassított vagy felpörgő forrás, és számlálás. */
+struct SourceSim {
+    double bytesPerSec = 0.0;               // 0: nincs lassítás
+    std::string sleepy;                     // ennek a fájlnak az első olvasása előtt a „lemez” felpörög
+    int spinUpMs = 0;
+    std::atomic<bool> spun{false};
+    std::atomic<uint64_t> bytes{0};         // az összes ténylegesen olvasott bájt
+    std::atomic<int> reads{0};
+    preload::Options options() {
+        preload::Options o;
+        // A gép pillanatnyi memóriája a próbát nem befolyásolhatja
+        o.memory = [] { return preload::MemoryInfo{ 16ull << 30, 12ull << 30 }; };
+        o.onFileRead = [this](const std::string& path, uint64_t, size_t n) {
+            ++reads;
+            bytes += n;
+            if (!sleepy.empty() && path == sleepy && !spun.exchange(true)) std::this_thread::sleep_for(std::chrono::milliseconds(spinUpMs));
+            if (bytesPerSec > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(static_cast<double>(n) / bytesPerSec));
+        };
+        return o;
+    }
+};
 
 static double msSince(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-}
-
-static void testPreloadSlowSource() {
-    std::printf("[PL1] A következő szám másolása lassú (3 s-os) forrásról: kihagyás, vezérlés, indulás\n");
-    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl1");
-    const uint32_t sr = 48000;
-    const std::vector<float> a = noiseTrack(sr, 2.5, 1), b = noiseTrack(sr, 2.0, 2);
-    const std::string pa = tmpPath("aq_pl_a.wav"), pb = tmpPath("aq_pl_b.wav");
-    writeWavFloat(pa, sr, 2, a);
-    writeWavFloat(pb, sr, 2, b);
-    const uint64_t sizeA = fs::file_size(pa), sizeB = fs::file_size(pb);
-    for (int run = 0; run < 2; ++run) {   // 0: végighallgatva; 1: szünet a másolás közben
-        auto* out = new FakeOutput;
-        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
-        preload::Options opt;
-        opt.onChunk = slowCopy(sizeB, 3000);
-        p.setPreloadOptions(opt);
-        p.setPreload(true);
-        p.setNextProvider([&](uint64_t after, std::string& path, uint64_t& token) {
-            if (after != 1) return false;
-            path = pb; token = 2;
-            return true;
-        });
-        p.setPreloadProvider([&](uint64_t after, std::string& path) { path = pb; return after == 1; });
-        CHECK(p.open(pa, nullptr, 1), "az első szám megnyílt");
-        double worstPoll = 0.0, pauseMs = 0.0;
-        RealtimePull rt(*out, sr);
-        const auto t0 = std::chrono::steady_clock::now();
-        bool paused = false;
-        const bool ended = waitFor([&] {
-            if (run == 0 || paused) {   // a szünet előtt nincs lekérdezés: az maga is elakadhatna, és elfedné a szünet várakozását
-                const auto t = std::chrono::steady_clock::now();
-                (void)p.position();                    // az állapotüzenet is ezt a zárat veszi
-                worstPoll = std::max(worstPoll, msSince(t));
-            }
-            if (run == 1 && !paused && msSince(t0) >= 2000.0) {
-                const auto tp = std::chrono::steady_clock::now();
-                p.pause();
-                pauseMs = msSince(tp);
-                paused = true;
-                p.play();
-            }
-            return p.state() == FilePlayer::State::Ended;
-        }, 20000);
-        rt.join();
-        const uint64_t und = p.underruns();
-        std::printf("  [mérés] %s: kihagyott blokk %llu (10 ms-os), leghosszabb állapotlekérdezés %.0f ms", run ? "szünettel" : "végig",
-                    static_cast<unsigned long long>(und), worstPoll);
-        if (run) std::printf(", a szünet válaszideje %.0f ms", pauseMs);
-        std::printf("\n");
-        CHECK(ended && und == 0, "a számváltás alatt nincs kihagyás (%llu)", static_cast<unsigned long long>(und));
-        if (run == 0) {
-            std::vector<float> want = a;
-            want.insert(want.end(), b.begin(), b.end());
-            CHECK(rt.audio.size() >= want.size() && std::equal(want.begin(), want.end(), rt.audio.begin()),
-                  "a két szám bitre pontosan, hézag nélkül szólt egymás után");
-        } else {
-            CHECK(paused && pauseMs < 700.0 && worstPoll < 700.0, "a másolás közben a szünet és az állapot is válaszol");
-        }
-    }
-    {
-        auto* out = new FakeOutput;
-        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
-        preload::Options opt;
-        opt.onChunk = slowCopy(sizeA, 3000);
-        p.setPreloadOptions(opt);
-        p.setPreload(true);
-        const auto t = std::chrono::steady_clock::now();
-        const bool ok = p.open(pa, nullptr, 1);
-        const double ms = msSince(t);
-        std::printf("  [mérés] a felhasználó által indított szám %.0f ms alatt indult\n", ms);
-        CHECK(ok && ms < 1500.0, "az első szám nem vár a másolásra");
-    }
-}
-
-/** Előtöltés és felmintavételezés közben az állapotüzenet összeállítása a lejátszó zárjára várt (több másodperces megállás). */
-static void testPreloadUpsampleStatus() {
-    std::printf("[PL6] Előre másolás és felmintavételezés (44,1 -> 352,8 kHz, Referencia), hosszú következő szám: az állapot válaszideje\n");
-    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl6");
-    const uint32_t sr = 44100;
-    const std::string pa = tmpPath("aq_pl6_a.wav"), pb = tmpPath("aq_pl6_b.wav");
-    writeWavFloat(pa, sr, 2, noiseTrack(sr, 5.0, 61));
-    writeWavFloat(pb, sr, 2, noiseTrack(sr, 60.0, 62));
-    struct Out352 : FakeOutput {
-        std::vector<uint32_t> supportedRates() const override { return { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 }; }
-    };
-    auto* out = new Out352;
-    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
-    audioopt::AudioOptions o;
-    o.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
-    o.upsamplePreset = audioopt::kUpsamplePresetReference;
-    p.setUpsampleOptions(o);
-    preload::Options opt;
-    opt.onChunk = slowCopy(fs::file_size(pb), 3000);
-    p.setPreloadOptions(opt);
-    p.setPreload(true);
-    p.setNextProvider([&](uint64_t after, std::string& path, uint64_t& token) {
-        if (after != 1) return false;
-        path = pb; token = 2;
-        return true;
-    });
-    p.setPreloadProvider([&](uint64_t after, std::string& path) { path = pb; return after == 1; });
-    CHECK(p.open(pa, nullptr, 1) && out->rate == 352800, "az első szám felmintavételezve szól (%u Hz)", out->rate);
-    RealtimePull rt(*out, out->rate);
-    double worst = 0.0;
-    const bool inB = waitFor([&] {   // a status ugyanezeket kérdezi: mindegyik a lejátszó zárját veszi
-        const auto t = std::chrono::steady_clock::now();
-        const double pos = p.position();
-        (void)p.info(); (void)p.streamRate(); (void)p.upsampleReason(); (void)p.upsampleDelayMs();
-        worst = std::max(worst, msSince(t));
-        return p.currentToken() == 2 && pos > 3.0;
-    }, 30000);
-    rt.join();
-    std::printf("  [mérés] a leghosszabb állapotlekérdezés %.0f ms, kihagyott blokk %llu\n", worst, static_cast<unsigned long long>(p.underruns()));
-    CHECK(inB, "a hosszú második szám szól");
-    CHECK(worst < 1000.0, "az állapot a másolás és a számváltás alatt is válaszol (%.0f ms)", worst);
-    p.stop();
-}
-
-#ifndef AQ_PRELOAD_OLD
-/** A másolatok (zárfájl nélkül) és a zárfájlok száma a teszt mappájában. */
-static size_t countCopies(bool locks = false) {
-    std::error_code ec;
-    size_t n = 0;
-    for (fs::directory_iterator it(preload::directory(), ec), end; !ec && it != end; it.increment(ec))
-        n += (it->path().extension() == ".lock") == locks;
-    return n;
 }
 
 static bool plHas(const FilePlayer& p, const char* state, const char* reason) {
@@ -4859,24 +4744,197 @@ struct Chain {
     }
 };
 
-/** Az adagok közt megállítható másolás. */
-struct CopyGate {
-    std::atomic<bool> open{false};
-    std::atomic<int> starts{0}, chunks{0};
-    preload::Options options() {
-        preload::Options o;
-        o.onChunk = [this](uint64_t done, uint64_t) {
-            if (done == 0) ++starts;
-            ++chunks;
-            while (!open.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        };
-        return o;
+static void testPreloadSlowSource() {
+    std::printf("[PL1] Lassú forrás (800 kB/s): kihagyás, vezérlés, indulás a betöltés közben\n");
+    const uint32_t sr = 48000;
+    const std::vector<float> a = noiseTrack(sr, 3.0, 1), b = noiseTrack(sr, 2.0, 2);
+    const std::string pa = tmpPath("aq_pl_a.wav"), pb = tmpPath("aq_pl_b.wav");
+    writeWavFloat(pa, sr, 2, a);
+    writeWavFloat(pb, sr, 2, b);
+    for (int run = 0; run < 2; ++run) {   // 0: végighallgatva; 1: szünet a betöltés közben
+        SourceSim src;
+        src.bytesPerSec = 800e3;
+        Chain q;
+        q.files = { pa, pb };
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(src.options());
+        p.setPreload(true);
+        q.attach(p);
+        const auto tOpen = std::chrono::steady_clock::now();
+        CHECK(p.open(pa, nullptr, 1), "az első szám megnyílt");
+        const double openMs = msSince(tOpen);
+        CHECK(plHas(p, "loading", ""), "indulás után még töltődik: %s", p.preloadJson().c_str());
+        double worstPoll = 0.0, pauseMs = 0.0;
+        RealtimePull rt(*out, sr);
+        const auto t0 = std::chrono::steady_clock::now();
+        bool paused = false;
+        const bool ended = waitFor([&] {
+            const auto t = std::chrono::steady_clock::now();
+            (void)p.position();                    // az állapotüzenet is ezt a zárat veszi
+            (void)p.preloadJson();
+            worstPoll = std::max(worstPoll, msSince(t));
+            if (run == 1 && !paused && msSince(t0) >= 1500.0) {
+                const auto tp = std::chrono::steady_clock::now();
+                p.pause();
+                pauseMs = msSince(tp);
+                paused = true;
+                p.play();
+            }
+            return p.state() == FilePlayer::State::Ended;
+        }, 20000);
+        rt.join();
+        const uint64_t und = p.underruns();
+        std::printf("  [mérés] %s: megnyitás %.0f ms, kihagyott blokk %llu (10 ms-os), leghosszabb állapotlekérdezés %.0f ms, szünet %.0f ms\n",
+                    run ? "szünettel" : "végig", openMs, static_cast<unsigned long long>(und), worstPoll, pauseMs);
+        CHECK(ended && und == 0, "a számváltás alatt nincs kihagyás (%llu)", static_cast<unsigned long long>(und));
+        if (run == 0) {
+            std::vector<float> want = a;
+            want.insert(want.end(), b.begin(), b.end());
+            CHECK(rt.audio.size() >= want.size() && std::equal(want.begin(), want.end(), rt.audio.begin()),
+                  "a két szám bitre pontosan, hézag nélkül szólt egymás után");
+        } else {
+            CHECK(paused && pauseMs < 700.0 && worstPoll < 700.0, "a betöltés közben a szünet és az állapot is válaszol");
+        }
+        // A dekóder és a betöltő szál osztozik a beolvasott részeken. Kivétel az induló szám eleje (a gyűrű első 1 s-a): azt a dekóder még
+        // közvetlenül olvassa, hogy az indítás ne várjon a memória lefoglalására
+        CHECK(src.bytes.load() < fs::file_size(pa) + fs::file_size(pb) + sr * 8 * 2, "az induló szám elején kívül minden rész egyszer jött a lemezről (%llu bájt)",
+              static_cast<unsigned long long>(src.bytes.load()));
     }
-};
+}
+
+/** A lemez a mostani szám alatt leállt, és a következő szám első olvasása előtt 2,5 s-ig pörög fel. */
+static void testPreloadSpinUp() {
+    std::printf("[PL7] Felpörgő lemez a számváltáskor: az idejében betöltött következő szám nem hagy ki\n");
+    const uint32_t sr = 96000;
+    const std::vector<float> a = noiseTrack(sr, 5.0, 71), b = noiseTrack(sr, 24.0, 72);   // b: 17,6 MB, a fejnél (16 MB) nagyobb
+    const std::string pa = tmpPath("aq_pl7_a.wav"), pb = tmpPath("aq_pl7_b.wav");
+    writeWavFloat(pa, sr, 2, a);
+    writeWavFloat(pb, sr, 2, b);
+    const char* names[] = { "betöltés nélkül", "az egész befér", "csak az eleje fér be" };
+    for (int run = 0; run < 3; ++run) {
+        SourceSim src;
+        src.sleepy = pb;
+        src.spinUpMs = 2500;
+        preload::Options o = src.options();
+        if (run == 2) o.maxBytes = 10u << 20;      // a.wav (3,7 MB) befér, b.wav nem
+        Chain q;
+        q.files = { pa, pb };
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(o);
+        p.setPreload(run > 0);
+        q.attach(p);
+        if (run == 0) {   // a mai út: a dekóder maga nyitja meg a fájlt a váltás előtt kb. 1 s-mal, és vár a lemezre
+            p.setNextProvider([&](uint64_t after, std::string& path, uint64_t& token) {
+                if (after != 1) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+                path = pb;
+                token = 2;
+                return true;
+            });
+        }
+        CHECK(p.open(pa, nullptr, 1), "%s: megnyílt", names[run]);
+        RealtimePull rt(*out, sr);
+        const bool inB = waitFor([&] { return p.currentToken() == 2 && p.position() > 1.0; }, 20000);
+        const std::string j = p.preloadJson();
+        rt.join();
+        const uint64_t und = p.underruns();
+        std::printf("  [mérés] %s: kihagyott blokk %llu, állapot %s\n", names[run], static_cast<unsigned long long>(und), j.c_str());
+        if (run == 0) {
+            CHECK(inB && und > 0, "%s: a felpörgés kihagyást okoz (a próba valóban ezt méri)", names[run]);
+            continue;
+        }
+        CHECK(inB && und == 0, "%s: nincs kihagyás (%llu)", names[run], static_cast<unsigned long long>(und));
+        CHECK(run == 1 ? j.find("\"memory\"") != std::string::npos : j.find("\"skipped\",\"reason\":\"too_big\"") != std::string::npos,
+              "%s: az állapot igaz (%s)", names[run], j.c_str());
+        std::vector<float> want = a;
+        want.insert(want.end(), b.begin(), b.begin() + sr);
+        CHECK(rt.audio.size() >= want.size() && std::equal(want.begin(), want.end(), rt.audio.begin()), "%s: bitre pontos, hézag nélkül", names[run]);
+        p.stop();
+    }
+}
+
+/** Betöltés és felmintavételezés közben az állapotüzenet összeállítása a lejátszó zárjára vár. */
+static void testPreloadUpsampleStatus() {
+    std::printf("[PL6] Betöltés és felmintavételezés (44,1 -> 352,8 kHz, Referencia), hosszú következő szám: az állapot válaszideje\n");
+    const uint32_t sr = 44100;
+    const std::string pa = tmpPath("aq_pl6_a.wav"), pb = tmpPath("aq_pl6_b.wav");
+    writeWavFloat(pa, sr, 2, noiseTrack(sr, 5.0, 61));
+    writeWavFloat(pb, sr, 2, noiseTrack(sr, 60.0, 62));
+    struct Out352 : FakeOutput {
+        std::vector<uint32_t> supportedRates() const override { return { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 }; }
+    };
+    auto* out = new Out352;
+    SourceSim src;
+    src.bytesPerSec = 5e6;
+    Chain q;
+    q.files = { pa, pb };
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    audioopt::AudioOptions o;
+    o.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+    o.upsamplePreset = audioopt::kUpsamplePresetReference;
+    p.setUpsampleOptions(o);
+    p.setPreloadOptions(src.options());
+    p.setPreload(true);
+    q.attach(p);
+    CHECK(p.open(pa, nullptr, 1) && out->rate == 352800, "az első szám felmintavételezve szól (%u Hz)", out->rate);
+    RealtimePull rt(*out, out->rate);
+    double worst = 0.0;
+    const bool inB = waitFor([&] {   // a status ugyanezeket kérdezi: mindegyik a lejátszó zárját veszi
+        const auto t = std::chrono::steady_clock::now();
+        const double pos = p.position();
+        (void)p.info(); (void)p.streamRate(); (void)p.upsampleReason(); (void)p.upsampleDelayMs(); (void)p.preloadJson();
+        worst = std::max(worst, msSince(t));
+        return p.currentToken() == 2 && pos > 3.0;
+    }, 30000);
+    rt.join();
+    std::printf("  [mérés] a leghosszabb állapotlekérdezés %.0f ms, kihagyott blokk %llu\n", worst, static_cast<unsigned long long>(p.underruns()));
+    CHECK(inB, "a hosszú második szám szól");
+    CHECK(worst < 1000.0, "az állapot a betöltés és a számváltás alatt is válaszol (%.0f ms)", worst);
+    p.stop();
+}
+
+/** Minden dekóder: ugyanaz a kimenet a fájlból, töltődő és teljesen betöltött memóriából; tekerés is. */
+static void testPreloadDecoders() {
+    std::printf("[PL8] Dekóderek a memóriából: bitre ugyanaz, mint a fájlból (folyamatos olvasás és tekerés)\n");
+    std::vector<std::string> files;
+    for (const char* f : { "player_stereo44.flac", "player_mono48.flac", "player_stereo44.ogg", "player_stereo44.mp3", "player_stereo44.m4a",
+                           "player_stereo44.aac", "player_stereo48.opus", "player_stereo44.wv" })
+        files.push_back(kData + "/" + f);
+    files.push_back(tmpPath("aq_pl8.wav"));
+    writeWavFloat(files.back(), 48000, 2, noiseTrack(48000, 1.0, 81));
+    std::vector<std::vector<uint8_t>> ch(2, std::vector<uint8_t>(4096 * 60));
+    for (size_t i = 0; i < ch[0].size(); ++i) { ch[0][i] = static_cast<uint8_t>(i * 37u + 11u); ch[1][i] = static_cast<uint8_t>(i * 73u + 5u); }
+    files.push_back(tmpPath("aq_pl8.dsf"));
+    writeDsfTestFile(files.back(), 2822400, 2, ch, {});
+    for (const std::string& f : files) {
+        const std::string name = f.substr(f.find_last_of("/\\") + 1);
+        auto ref = openDecoder(f);
+        if (!ref) { CHECK(false, "%s: nem nyitható", name.c_str()); continue; }
+        const std::vector<float> want = decodeAll(*ref);
+        for (int full = 0; full < 2; ++full) {   // 0: a dekóder maga kéri a blokkokat; 1: előbb minden bent van
+            SourceSim src;
+            auto mem = std::make_shared<preload::TrackMemory>(f, fs::file_size(f), std::make_shared<preload::Budget>(), src.options());
+            CHECK(mem->grant(), "%s: van hely", name.c_str());
+            if (full) mem->load({});
+            const int before = src.reads.load();
+            auto d = openDecoder(f, nullptr, false, mem);
+            if (!d) { CHECK(false, "%s: a memóriából nem nyitható (%d)", name.c_str(), full); continue; }
+            const std::vector<float> got = decodeAll(*d);
+            bool same = got == want && d->tags().title == ref->tags().title && d->tags().art == ref->tags().art && d->totalFrames() == ref->totalFrames();
+            const uint64_t at = d->totalFrames() / 3;
+            std::vector<float> x(2048 * d->channels()), y(x.size());
+            const size_t nx = d->seek(at) ? d->read(x.data(), 2048) : 0, ny = ref->seek(at) ? ref->read(y.data(), 2048) : 0;
+            same = same && nx == ny && nx > 0 && x == y;
+            CHECK(same && !want.empty(), "%s (%s): azonos kimenet és tekerés, %zu minta", name.c_str(), full ? "betöltve" : "töltődve", got.size());
+            if (full) CHECK(mem->complete() && src.reads.load() == before, "%s: betöltve a fájlt többé nem olvassa", name.c_str());
+        }
+    }
+}
 
 static void testPreloadBitExact() {
-    std::printf("[PL2] Előre másolva és anélkül bitre azonos kimenet (PCM hézagmentesen, DoP, tekerés)\n");
-    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl2");
+    std::printf("[PL2] A memóriából és anélkül bitre azonos kimenet (PCM hézagmentesen, DoP, tekerés); a fájl betöltés után nem kell\n");
     const uint32_t sr = 48000;
     std::vector<std::string> files;
     std::vector<float> want;
@@ -4888,39 +4946,40 @@ static void testPreloadBitExact() {
     }
     std::vector<float> got[2];
     for (int on = 0; on < 2; ++on) {
+        SourceSim src;
         Chain c;
         c.files = files;
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(src.options());
         p.setPreload(on == 1);
         c.attach(p);
         p.open(files[0], nullptr, 1);
-        CHECK(plHas(p, on ? "skipped" : "off", on ? "direct" : ""), "%s: az első szám állapota %s", on ? "be" : "ki", p.preloadJson().c_str());
-        size_t copied = 0;
+        if (on) CHECK(waitFor([&] { return plHas(p, "memory", ""); }), "az elsőként indított szám is a memóriába kerül");
+        size_t inMemory = 0;
         for (size_t k = 0; k < 3; ++k) {
-            // a váltás előtt megvárjuk a másolatot; utána a szám középső részén nézzük az állapotot
             const bool ready = on && k < 2 ? waitFor([&] { return p.preloadReady(files[k + 1]); }) : true;
-            CHECK(ready, "%s: a %zu. szám alatt a következő másolata elkészült", on ? "be" : "ki", k + 1);
+            CHECK(ready, "%s: a %zu. szám alatt a következő betöltődött", on ? "be" : "ki", k + 1);
+            if (on && k < 2) fs::rename(files[k + 1], files[k + 1] + ".el");   // a betöltött szám fájlja eltűnik (lehúzott lemez, NAS)
             for (int half = 0; half < 2; ++half) {
                 const std::vector<float> x = pullFrames(p, *out, static_cast<size_t>(sr * 0.75));
                 got[on].insert(got[on].end(), x.begin(), x.end());
-                if (half == 0 && plHas(p, "copied", "")) ++copied;
+                if (half == 0 && plHas(p, "memory", "")) ++inMemory;
             }
         }
-        CHECK(copied == (on ? 2u : 0u) && out->opens.load() == 1, "%s: %zu szám szólt a másolatából, egyetlen hangfolyamon",
-              on ? "be" : "ki", copied);
+        CHECK(inMemory == (on ? 3u : 0u) && out->opens.load() == 1 && plHas(p, on ? "memory" : "off", ""), "%s: %zu szám szólt a memóriából, egyetlen hangfolyamon",
+              on ? "be" : "ki", inMemory);
         if (on) {
-            p.seek(0.25);   // tekerés a másolatból szóló számban
+            p.seek(0.25);   // tekerés a memóriából szóló számban (a fájlja már nincs meg)
             const std::vector<float> x = pullFrames(p, *out, 4096);
             const size_t at = (static_cast<size_t>(sr * 1.5) * 2 + sr / 4) * 2;
             CHECK(x.size() == 8192 && std::equal(x.begin(), x.end(), want.begin() + static_cast<std::ptrdiff_t>(at)),
-                  "tekerés a másolatból szóló számban: bitre pontos");
+                  "tekerés a memóriából szóló számban: bitre pontos");
+            for (size_t k = 1; k < 3; ++k) fs::rename(files[k] + ".el", files[k]);
         }
         p.stop();
-        CHECK(waitFor([] { return countCopies() == 0; }), "%s: leállítás után nem marad másolat", on ? "be" : "ki");
     }
     CHECK(got[0] == want && got[1] == want, "PCM: a kimenet be- és kikapcsolva is bitre a három fájl, hézag nélkül");
-    CHECK(countCopies(true) == 0, "a lejátszó megszűnése után a zárfájl is törlődött");
 
     // DoP: két DSF egymás után
     constexpr uint32_t kDsd64 = 2822400;
@@ -4936,20 +4995,21 @@ static void testPreloadBitExact() {
     }
     std::vector<int32_t> dop[2];
     for (int on = 0; on < 2; ++on) {
+        SourceSim src;
         Chain c;
         c.files = dsf;
         auto* out = new FakeOutput;
         out->allowDop = true;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
         p.setDsdDop(true);
+        p.setPreloadOptions(src.options());
         p.setPreload(on == 1);
         c.attach(p);
         p.open(dsf[0], nullptr, 1);
         const size_t per = 4096 * 86;   // DoP-keret számonként (2 s, a gyűrű 1 s)
-        if (on) CHECK(waitFor([&] { return p.preloadReady(dsf[1]); }), "DoP: a következő szám másolata elkészült");
+        if (on) CHECK(waitFor([&] { return p.preloadReady(dsf[1]); }), "DoP: a következő szám betöltődött");
         dop[on] = pullDopFrames(p, *out, per + per / 2);
-        CHECK(p.isDopActive() && plHas(p, on ? "copied" : "off", ""), "DoP %s: a második szám állapota %s",
-              on ? "be" : "ki", p.preloadJson().c_str());
+        CHECK(p.isDopActive() && plHas(p, on ? "memory" : "off", ""), "DoP %s: a második szám állapota %s", on ? "be" : "ki", p.preloadJson().c_str());
         const std::vector<int32_t> rest = pullDopFrames(p, *out, per / 2);
         dop[on].insert(dop[on].end(), rest.begin(), rest.end());
     }
@@ -4957,73 +5017,95 @@ static void testPreloadBitExact() {
 }
 
 static void testPreloadInterrupt() {
-    std::printf("[PL3] Sormódosítás, tekerés, leállítás és kilépés másolás közben\n");
-    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl3");
+    std::printf("[PL3] Sormódosítás, tekerés, leállítás és kilépés betöltés közben\n");
     const uint32_t sr = 48000;
     const std::vector<float> a = noiseTrack(sr, 3.0, 21), b = noiseTrack(sr, 2.0, 22), c = noiseTrack(sr, 2.0, 23);
     const std::string pa = tmpPath("aq_pl_i_a.wav"), pb = tmpPath("aq_pl_i_b.wav"), pc = tmpPath("aq_pl_i_c.wav");
     writeWavFloat(pa, sr, 2, a);
     writeWavFloat(pb, sr, 2, b);
     writeWavFloat(pc, sr, 2, c);
+    /** Az adagok közt megállítható betöltés: a teljes méret szerint megkülönböztetve csak a következő számot fogja. */
+    struct Gate {
+        std::atomic<bool> open{false};
+        std::atomic<int> chunks{0};
+        uint64_t onlySize;
+        preload::Options options(SourceSim& src) {
+            preload::Options o = src.options();
+            o.onChunk = [this](uint64_t, uint64_t total) {
+                if (total != onlySize) return;
+                ++chunks;
+                while (!open.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            };
+            return o;
+        }
+    };
     {
-        CopyGate g;
+        SourceSim src;
+        Gate g;
+        g.onlySize = fs::file_size(pb);
         Chain q;
         q.files = { pa, pb };
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
-        p.setPreloadOptions(g.options());
+        p.setPreloadOptions(g.options(src));
         p.setPreload(true);
         q.attach(p);
         p.open(pa, nullptr, 1);
-        CHECK(waitFor([&] { return g.starts.load() == 1; }) && countCopies() == 1, "a következő szám másolása elindult, félkész fájl van");
+        CHECK(waitFor([&] { return g.chunks.load() == 1; }), "a következő szám betöltése elindult");
         p.seek(1.0);
         const std::vector<float> x = pullFrames(p, *out, 4096);
         CHECK(x.size() == 8192 && std::equal(x.begin(), x.end(), a.begin() + static_cast<std::ptrdiff_t>(sr * 2)),
-              "tekerés másolás közben: azonnal hat, bitre pontos");
+              "tekerés betöltés közben: azonnal hat, bitre pontos");
         q.set(1, pc);
         p.dropPrefetched();          // a sor változott: más szám következik
+        waitFor([&] { return false; }, 60);   // a kérés a 20 ms-os körben ér a betöltő szálhoz
         g.open = true;
-        CHECK(waitFor([&] { return p.preloadReady(pc); }) && !p.preloadReady(pb), "a régi másolás megszakadt, az új szám elkészült");
-        CHECK(countCopies() == 1 && g.starts.load() == 2, "a félkész fájl törlődött (1 másolat, %d indított másolás)", g.starts.load());
-        const int before = g.starts.load();
+        CHECK(waitFor([&] { return p.preloadReady(pc) && plHas(p, "memory", ""); }), "a régi betöltése megszakadt, az új és a mostani szám is bent van");
+        const uint64_t before = src.bytes.load();
         p.dropPrefetched();          // a sor úgy változott, hogy ugyanaz a szám következik
         p.seek(1.5);
         const std::vector<float> y = pullFrames(p, *out, static_cast<size_t>(sr * 2.5));
         CHECK(y.size() == static_cast<size_t>(sr * 5) && std::equal(y.begin(), y.begin() + sr * 3, a.begin() + sr * 3) &&
-                  std::equal(y.begin() + sr * 3, y.end(), c.begin()) && plHas(p, "copied", ""),
-              "a módosított sor száma szól, a másolatából, hézag nélkül");
-        CHECK(g.starts.load() == before, "változatlan következő számnál nincs új másolás");
+                  std::equal(y.begin() + sr * 3, y.end(), c.begin()) && plHas(p, "memory", ""),
+              "a módosított sor száma szól, a memóriából, hézag nélkül");
+        CHECK(src.bytes.load() == before, "változatlan következő számnál nincs új olvasás");
     }
     {
-        CopyGate g;
+        SourceSim src;
+        Gate g;
+        g.onlySize = fs::file_size(pb);
         Chain q;
         q.files = { pa, pb };
         auto* out = new FakeOutput;
         auto p = std::make_unique<FilePlayer>(std::unique_ptr<PlayerOutput>(out));
-        p->setPreloadOptions(g.options());
+        p->setPreloadOptions(g.options(src));
         p->setPreload(true);
         q.attach(*p);
         p->open(pa, nullptr, 1);
-        waitFor([&] { return g.starts.load() == 1; });
+        waitFor([&] { return g.chunks.load() == 1; });
         const auto t = std::chrono::steady_clock::now();
         p->stop();
         const double ms = msSince(t);
-        g.open = true;
-        CHECK(ms < 700.0 && waitFor([] { return countCopies() == 0; }), "leállítás másolás közben: %.0f ms, a félkész fájl törlődik", ms);
-        CHECK(g.chunks.load() == 1, "a leállítás után nem másol tovább (%d adag)", g.chunks.load());
+        CHECK(ms < 700.0 && plHas(*p, "off", ""), "leállítás betöltés közben: %.0f ms", ms);
+        std::thread opener([&] { std::this_thread::sleep_for(std::chrono::milliseconds(60)); g.open = true; });
+        waitFor([&] { return g.open.load(); });
+        opener.join();
+        waitFor([&] { return false; }, 50);   // nemleges állítás: ennyi idő alatt töltene tovább
+        CHECK(g.chunks.load() == 1, "a leállítás után nem tölt tovább (%d adag)", g.chunks.load());
         g.open = false;
         p->open(pa, nullptr, 1);
-        CHECK(waitFor([&] { return g.starts.load() == 2; }), "újraindítás után újra másol");
-        std::thread opener([&] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); g.open = true; });
+        CHECK(waitFor([&] { return g.chunks.load() == 2; }), "újraindítás után újra tölt");
+        std::thread opener2([&] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); g.open = true; });
         p.reset();
-        opener.join();
-        CHECK(countCopies() == 0 && countCopies(true) == 0, "kilépés másolás közben: sem másolat, sem zárfájl nem marad");
+        opener2.join();
     }
     {   // a sorral: ismétlés, telefonos szám
         std::map<std::string, std::string> paths = { { "a", pa }, { "b", pb } };
         std::atomic<int> phoneAsks{0};
+        SourceSim src;
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(src.options());
         p.setPreload(true);
         PlayQueue q(p, [&](const std::string& id, std::string& path) {
             if (id.rfind("p_", 0) == 0) { ++phoneAsks; return false; }
@@ -5034,35 +5116,33 @@ static void testPreloadInterrupt() {
         }, nullptr);
         auto item = [](const char* id) { QueueItem it; it.id = id; it.title = id; return it; };
         q.play({ item("a"), item("b"), item("p_x") }, 0);
-        CHECK(waitFor([&] { return p.preloadReady(pb); }), "sor: a következő tétel másolata elkészült");
-        CHECK(q.next() && plHas(p, "copied", ""), "sor: kézi továbblépés a kész másolatra (%s)", p.preloadJson().c_str());
+        CHECK(waitFor([&] { return p.preloadReady(pb); }), "sor: a következő tétel betöltődött");
+        CHECK(q.next() && plHas(p, "memory", ""), "sor: kézi továbblépés a betöltött számra (%s)", p.preloadJson().c_str());
         q.setRepeat(PlayQueue::Repeat::All);
         q.move(2, 0);                // a, b sorrend: p_x, a, b -> b után a telefonos szám jön
         std::this_thread::sleep_for(std::chrono::milliseconds(100));   // nemleges állítás: ennyi idő alatt kérdezné
-        CHECK(phoneAsks.load() == 0, "a telefonos számot az előre másolás nem kéri el (%d kérés)", phoneAsks.load());
+        CHECK(phoneAsks.load() == 0, "a telefonos számot a betöltés nem kéri el (%d kérés)", phoneAsks.load());
+        const uint64_t before = src.bytes.load();
         q.setRepeat(PlayQueue::Repeat::One);
-        CHECK(waitFor([&] { return p.preloadReady(pb); }), "egy szám ismétlése: a szám saját másolata kész");
+        CHECK(waitFor([&] { return p.preloadReady(pb); }) && src.bytes.load() == before, "egy szám ismétlése: ugyanaz a memória, új olvasás nélkül");
     }
 }
 
 static void testPreloadSkipReasons() {
     std::printf("[PL4] A kimaradás oka; a szám ilyenkor az eredetiről szól, bitre pontosan\n");
-    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl4");
     const uint32_t sr = 48000;
     const std::vector<float> a = noiseTrack(sr, 1.5, 31), b = noiseTrack(sr, 1.5, 32);
     const std::string pa = tmpPath("aq_pl_s_a.wav"), pb = tmpPath("aq_pl_s_b.wav");
     writeWavFloat(pa, sr, 2, a);
     writeWavFloat(pb, sr, 2, b);
-    const std::vector<uint8_t> rawB = readFile(pb);
-    enum Case { Big, Space, Read, Lost };
-    const char* reasons[] = { "too_big", "no_space", "read_error", "write_error" };
-    for (int k = Big; k <= Lost; ++k) {
-        preload::Options opt;
-        if (k == Big) opt.maxBytes = rawB.size() - 1;
+    const uint64_t size = fs::file_size(pb);
+    enum Case { Big, Space };
+    const char* reasons[] = { "too_big", "no_space" };
+    for (int k = Big; k <= Space; ++k) {
+        SourceSim src;
+        preload::Options opt = src.options();
+        if (k == Big) opt.maxBytes = size - 1;
         if (k == Space) opt.reserveBytes = UINT64_MAX / 2;
-        if (k == Read) opt.onChunk = [&](uint64_t done, uint64_t) {
-            if (done == 0) fs::resize_file(pb, rawB.size() / 2);   // a forrás másolás közben megrövidül
-        };
         Chain q;
         q.files = { pa, pb };
         auto* out = new FakeOutput;
@@ -5071,39 +5151,123 @@ static void testPreloadSkipReasons() {
         p.setPreload(true);
         q.attach(p);
         p.open(pa, nullptr, 1);
-        CHECK(waitFor([&] { return p.preloadReady(pb, /*failed=*/k != Lost); }), "%s: a másolás eldőlt", reasons[k]);
-        if (k == Read) {
-            std::ofstream f(pb, std::ios::binary);
-            f.write(reinterpret_cast<const char*>(rawB.data()), static_cast<std::streamsize>(rawB.size()));
-        }
-        if (k == Lost) {   // a kész másolatot valami letörli a váltás előtt
-            for (const auto& e : fs::directory_iterator(preload::directory()))
-                if (e.path().extension() == ".wav") { fs::remove(e.path()); break; }
-        } else {
-            CHECK(countCopies() == 0, "%s: nem marad félkész fájl", reasons[k]);
-        }
+        CHECK(waitFor([&] { return p.preloadReady(pb, /*failed=*/true); }) && plHas(p, "skipped", reasons[k]), "%s: eldőlt, az első szám is az eredetiről szól: %s",
+              reasons[k], p.preloadJson().c_str());
         pullFrames(p, *out, a.size() / 2);
         const std::vector<float> x = pullFrames(p, *out, sr);
-        CHECK(plHas(p, "skipped", reasons[k]) && p.preloadJson().find("\"mb\":0.5") != std::string::npos,
+        CHECK(waitFor([&] { return plHas(p, "skipped", reasons[k]); }) && p.preloadJson().find("\"mb\":0.5") != std::string::npos,
               "%s: %s", reasons[k], p.preloadJson().c_str());
         CHECK(x.size() == sr * 2 && std::equal(x.begin(), x.end(), b.begin()), "%s: a szám az eredetiről bitre pontos", reasons[k]);
     }
-    {   // élő folyam; kikapcsolás a másolatból szóló szám alatt
+    {   // a fájl a betöltés közben megrövidül: a betöltés leáll, a meglévő rész hibátlanul szól
+        SourceSim src;
+        const std::vector<uint8_t> raw = readFile(pb);
+        fs::resize_file(pb, size / 2);
+        auto mem = std::make_shared<preload::TrackMemory>(pb, size, std::make_shared<preload::Budget>(), src.options());
+        CHECK(mem->grant() && mem->load({}) == preload::TrackMemory::Load::Failed && !mem->complete(), "megrövidült fájl: a betöltés hibát jelez");
+        std::vector<uint8_t> x(raw.size());
+        const size_t got = mem->readAt(0, x.data(), x.size());
+        CHECK(got == size / 2 && std::equal(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(got), raw.begin()), "a fájlban lévő rész teljes és pontos (%zu bájt)", got);
+        std::ofstream f(pb, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+    }
+    {   // élő folyam; kikapcsolás a memóriából szóló szám alatt
+        SourceSim src;
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(src.options());
+        p.setPreload(true);
+        CHECK(p.openStream(openDecoder(pa), "Adó") && plHas(p, "skipped", "live"), "folyam: %s", p.preloadJson().c_str());
+        p.open(pb, nullptr, 2);
+        CHECK(waitFor([&] { return plHas(p, "memory", ""); }), "a szám betöltődött");
+        p.setPreload(false);
+        CHECK(plHas(p, "memory", ""), "a kapcsoló kikapcsolása után a szóló szám állapota igaz marad: %s", p.preloadJson().c_str());
+        p.stop();
+        CHECK(plHas(p, "off", ""), "leállítva: %s", p.preloadJson().c_str());
+    }
+}
+
+/** Kevés memória lejátszás közben, és a korlát, amelybe két szám együtt nem fér be. */
+static void testPreloadPressure() {
+    std::printf("[PL9] Elfogyó memória: előbb a következő, aztán a szóló szám szabadul fel; a hang bitre azonos\n");
+    const uint32_t sr = 48000;
+    const std::vector<float> a = noiseTrack(sr, 12.0, 91), b = noiseTrack(sr, 2.0, 92);
+    const std::string pa = tmpPath("aq_pl9_a.wav"), pb = tmpPath("aq_pl9_b.wav");
+    writeWavFloat(pa, sr, 2, a);
+    writeWavFloat(pb, sr, 2, b);
+    {
+        std::atomic<uint64_t> avail{ 12ull << 30 };
+        preload::Options o;
+        o.memory = [&] { return preload::MemoryInfo{ 16ull << 30, avail.load() }; };
         Chain q;
         q.files = { pa, pb };
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(o);
         p.setPreload(true);
-        CHECK(p.openStream(openDecoder(pa), "Adó") && plHas(p, "skipped", "live"), "folyam: %s", p.preloadJson().c_str());
         q.attach(p);
         p.open(pa, nullptr, 1);
-        waitFor([&] { return p.preloadReady(pb); });
-        p.open(pb, nullptr, 2);
-        p.setPreload(false);
-        CHECK(plHas(p, "copied", ""), "a kapcsoló kikapcsolása után a szóló szám állapota igaz marad: %s", p.preloadJson().c_str());
-        p.stop();
-        CHECK(plHas(p, "off", ""), "leállítva: %s", p.preloadJson().c_str());
+        CHECK(waitFor([&] { return p.preloadReady(pb); }), "mindkét szám bent van");
+        std::vector<float> got = pullFrames(p, *out, sr);
+        avail = 1ull << 30;
+        CHECK(waitFor([&] { return p.preloadReady(pb, /*failed=*/true); }) && plHas(p, "memory", ""), "először a következő szám szabadul fel: %s", p.preloadJson().c_str());
+        CHECK(waitFor([&] { return plHas(p, "skipped", "no_space"); }), "utána a szóló is, és ez látszik: %s", p.preloadJson().c_str());
+        const std::vector<float> rest = pullFrames(p, *out, static_cast<size_t>(sr * 13));
+        got.insert(got.end(), rest.begin(), rest.end());
+        std::vector<float> want = a;
+        want.insert(want.end(), b.begin(), b.end());
+        CHECK(got == want, "a felszabadítás közben is bitre pontos, hézag nélkül (%zu minta)", got.size());
     }
+    {   // A korlát alatt egyenként befér, együtt nem: a váltás után a következő is teljesen a memóriába kerül
+        const std::vector<float> c = noiseTrack(sr, 60.0, 93);   // 22 MB
+        const std::string p1 = tmpPath("aq_pl9_c.wav"), p2 = tmpPath("aq_pl9_d.wav");
+        writeWavFloat(p1, sr, 2, c);
+        writeWavFloat(p2, sr, 2, c);
+        SourceSim src;
+        preload::Options o = src.options();
+        o.maxBytes = 30u << 20;
+        Chain q;
+        q.files = { p1, p2 };
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(o);
+        p.setPreload(true);
+        q.attach(p);
+        p.open(p1, nullptr, 1);
+        CHECK(waitFor([&] { return p.preloadReady(p2, /*failed=*/true); }) && plHas(p, "memory", ""), "az első bent van, a második mellé nem fér be");
+        const uint64_t one = src.bytes.load();
+        pullFrames(p, *out, static_cast<size_t>(sr * 35));
+        CHECK(waitFor([&] { return src.bytes.load() >= one + preload::kHeadBytes; }), "a váltás előtt a második eleje betöltődik");
+        const std::vector<float> x = pullFrames(p, *out, static_cast<size_t>(sr * 27));
+        CHECK(waitFor([&] { return p.currentToken() == 2 && plHas(p, "memory", ""); }), "a váltás után a második is teljesen a memóriában van: %s", p.preloadJson().c_str());
+        const std::vector<float> y = pullFrames(p, *out, static_cast<size_t>(sr * 30));
+        CHECK(x.size() == static_cast<size_t>(sr * 54) && std::equal(x.begin() + sr * 50, x.end(), c.begin()) &&
+                  std::equal(y.begin(), y.end(), c.begin() + sr * 4), "a bővítés közben is bitre pontos");
+        CHECK(src.bytes.load() < (fs::file_size(p1) + fs::file_size(p2)) * 102 / 100, "a betöltött részt a bővítés nem olvassa újra");
+    }
+    CHECK(preload::resolveLimits({}, { 8ull << 30, 0 }).maxBytes == 1ull << 30 && preload::resolveLimits({}, { 64ull << 30, 0 }).maxBytes == 2ull << 30 &&
+              preload::resolveLimits({}, { 1ull << 28, 0 }).maxBytes == 64ull << 20 && preload::resolveLimits({}, { 2ull << 30, 0 }).reserveBytes == 256ull << 20 &&
+              preload::resolveLimits({}, { 8ull << 30, 0 }).reserveBytes == 2ull << 30, "korlátok: a RAM nyolcada, 64 MB és 2 GB között; a RAM negyede marad szabadon");
+#if defined(__linux__)
+    {   // korlátozott vezérlőcsoport: a legszűkebb szülő számít, a fájlgyorsítótár régi része szabadnak
+        const fs::path root = aq_test::tempRoot("aq_player") / "cg";
+        fs::create_directories(root / "a" / "b");
+        const auto put = [](const fs::path& f, const std::string& x) { std::ofstream o(f); o << x; };
+        put(root / "self", "0::/a/b\n");
+        put(root / "a" / "memory.max", "1000000\n");
+        put(root / "a" / "memory.current", "700000\n");
+        put(root / "a" / "memory.stat", "anon 5\ninactive_file 200000\nactive_file 9\n");
+        put(root / "a" / "b" / "memory.max", "max\n");
+        put(root / "a" / "b" / "memory.current", "700000\n");
+        const preload::MemoryInfo c = preload::cgroupMemory((root / "self").string(), root.string());
+        CHECK(c.total == 1000000 && c.available == 500000, "vezérlőcsoport: a korlát %llu, szabad %llu", static_cast<unsigned long long>(c.total),
+              static_cast<unsigned long long>(c.available));
+        CHECK(preload::cgroupMemory((root / "nincs").string(), root.string()).total == UINT64_MAX, "vezérlőcsoport nélkül nincs korlát");
+    }
+#endif
+    const preload::MemoryInfo m = preload::systemMemory();
+    CHECK(m.total > (256ull << 20) && m.available > 0 && m.available <= m.total, "a gép memóriája lekérdezhető (%llu / %llu MB szabad)",
+          static_cast<unsigned long long>(m.available >> 20), static_cast<unsigned long long>(m.total >> 20));
 }
 
 static void testPreloadStaleCleanup() {
@@ -5166,7 +5330,6 @@ static void testPreloadStaleCleanup() {
     CHECK(preload::removeStale(link) == 0 && fs::exists(dir / ("aq-" + dead + ".lock")), "hivatkozásként megadott mappát nem takarít");
 #endif
 }
-#endif
 
 // A megnyitási horgok beállítása (openOptions): egy megnyitáson belül egységes és változatlan, utána a legutóbbi látszik
 static void testOpenOptionsSnapshot() {
@@ -5216,20 +5379,21 @@ int main(int argc, char** argv) {
     std::printf("========================================================\n");
     const auto preloadTests = [] {
         testPreloadSlowSource();
+        testPreloadSpinUp();
         testPreloadUpsampleStatus();
-#ifndef AQ_PRELOAD_OLD
+        testPreloadDecoders();
         testPreloadBitExact();
         testPreloadInterrupt();
         testPreloadSkipReasons();
+        testPreloadPressure();
         testPreloadStaleCleanup();
-#endif
     };
     if (argc > 1 && std::strcmp(argv[1], "tulterheles") == 0) {   // csak a [24] (ismétléshez)
         testOverloadedDecoderKeepsControl();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
-    if (argc > 1 && std::strcmp(argv[1], "preload") == 0) {   // csak az előre másolás (ismétléshez)
+    if (argc > 1 && std::strcmp(argv[1], "preload") == 0) {   // csak a memóriába töltés (ismétléshez)
         preloadTests();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
