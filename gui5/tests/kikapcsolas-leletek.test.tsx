@@ -199,6 +199,68 @@ describe("5. gyors ki-be kattintás", () => {
   });
 });
 
+describe("5b. a saját kérdésre jött, régi válasz sem fordítja vissza a kapcsolót (bejáró próba, 2026-12-28)", () => {
+  const MB = { amount: 0, freqHz: 100, mode: 0, subMode: 0 };
+  const allapot = (over: object, reason: string) => motor({ modules: OFF, monoBass: { subsonicHz: 0, ...MB }, ...over }, reason);
+
+  it("Mélyvágás: KI, BE, majd az első kérdés régi válasza; a második válasz dönt", () => {
+    render(<div>{buildSoundViewSlots().inspector}</div>);
+    allapot({ monoBass: { subsonicHz: 20, ...MB } }, "full");
+    katt("subsonic"); // KI, és vele az első kérdés
+    varj(40);
+    katt("subsonic"); // BE, és a második kérdés
+    allapot({}, "full"); // az első kérdésre: a motor még csak a KI-t ismeri
+    expect(be("subsonic")).toBe(true);
+    katt("subsonic"); // KI: a kattintás a látott állást fordítja meg
+    expect(kuldott("set_mono").map((m) => m.subsonic)).toEqual([0, 20, 0]);
+    allapot({ monoBass: { subsonicHz: 20, ...MB } }, "full"); // a második kérdésre
+    expect(be("subsonic")).toBe(false);
+    allapot({}, "full"); // a harmadikra
+    expect(be("subsonic")).toBe(false);
+    // Nincs több függő kérdés: a telefonról jött változás azonnal látszik
+    allapot({ monoBass: { subsonicHz: 30, ...MB } }, "sync");
+    varj(1300);
+    allapot({ monoBass: { subsonicHz: 30, ...MB } }, "sync");
+    expect(be("subsonic")).toBe(true);
+  });
+
+  it("más modul kattintását sem fordítja vissza a Mélyvágás korábbi kérdésére jött válasz", () => {
+    render(<div>{buildSoundViewSlots().inspector}</div>);
+    katt("subsonic");
+    katt("loudness");
+    allapot({ monoBass: { subsonicHz: 20, ...MB } }, "full");
+    expect([be("subsonic"), be("loudness")]).toEqual([true, true]);
+  });
+
+  it("közös fázissimítás: a kattintás előtti állapot nem kapcsolja vissza", () => {
+    motor({ modules: OFF, phase_smooth: PS_ON }, "full");
+    act(() => dsp().commitPhaseSmooth({ ...PS_ON, enabled: false } as never));
+    act(() => dsp().commitPhaseSmooth({ ...PS_ON, enabled: true } as never));
+    motor({ modules: OFF, phase_smooth: { ...PS_ON, enabled: false } });
+    expect(dsp().phaseSmooth.enabled).toBe(true);
+    motor({ modules: OFF, phase_smooth: { ...PS_ON, enabled: false } }, "full");
+    expect(dsp().phaseSmooth.enabled).toBe(false);
+  });
+
+  it("Kimenetek: két gyors kattintás első válasza nem kapcsolja vissza; a távoli változás utána azonnal látszik", () => {
+    const st = (enabled: boolean) => ({
+      enabled, mode: "crossover", slope: 24, crossovers: [2000], sinks: [],
+      outputs: [0, 1].map((b) => ({ sink: `s${b}`, band: b, gain: 0, delay: 0, invert: false, enabled: true })),
+    });
+    const kim = (enabled: boolean) => act(() => dsp().ingestServerMessage({ type: "multiout", status: st(enabled) } as never));
+    useDspStore.setState({ caps: ["multiout"], multiout: st(false) as never });
+    render(<div>{buildSoundViewSlots().inspector}</div>);
+    katt("outputs"); // BE
+    katt("outputs"); // KI
+    kim(true); // az első kattintás válasza
+    expect(be("outputs")).toBe(false);
+    kim(false);
+    expect(be("outputs")).toBe(false);
+    kim(true); // a telefonról
+    expect(be("outputs")).toBe(true);
+  });
+});
+
 describe("6. a profil csatornakésleltetése", () => {
   const doc = (active: string | null): PresetsDoc =>
     ({ version: 1, active, presets: {

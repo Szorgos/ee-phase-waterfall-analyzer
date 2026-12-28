@@ -95,6 +95,7 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+import { askEngineState, forgetAsks, lastAskOrder, nextOrder, takeAnsweredAsk } from "@/ws/stateAsks";
 import { profileMismatch } from "@/store/profileMatch";
 import { ROOM_DETAILED_CAP } from "@/dsp/detailedCorrection";
 import { computePreampGuard, type LinearKernel } from "@/dsp/eqMath";
@@ -1035,37 +1036,46 @@ function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
  */
 const SWITCH_HOLD_MS = 1200;
 const heldSwitches = new Map<string, { value: boolean; at: number; order: number }>();
-let switchOrder = 0;   // a kattintások és a kérdések sorrendje
-let switchAskedAt = 0; // a függő kérdés sorszáma; 0: nincs
 
 function holdSwitch(key: string, value: boolean): void {
-  heldSwitches.set(key, { value, at: Date.now(), order: ++switchOrder });
+  heldSwitches.set(key, { value, at: Date.now(), order: nextOrder() });
 }
 
 function releaseSwitches(): void {
   heldSwitches.clear();
-  switchAskedAt = 0;
 }
 
 /** Egy beérkezett állapot előtt: melyik kapcsolónál dönt már a motor. */
 function settleSwitches(reason: string | undefined, withPresets: boolean): void {
+  const answered = reason === "full" ? takeAnsweredAsk() : null;
   // Csak a profilok nélküli `sync` lehet egy kattintás késett válasza; a többi (profilváltás, másik zóna) a motor szava
   if (reason === "sync" && !withPresets) return;
-  if (reason !== "full" || switchAskedAt === 0) return releaseSwitches();
-  // A kérdésre jött válasz: a kérdés után kattintott kapcsolót még nem ismerheti
-  for (const [key, h] of heldSwitches) if (h.order < switchAskedAt) heldSwitches.delete(key);
-  switchAskedAt = 0;
+  if (answered === null) return releaseSwitches();
+  // A kérdésre jött válasz: a kérdés után megnyomott kapcsolót még nem ismerheti
+  for (const [key, h] of heldSwitches) if (h.order < answered) heldSwitches.delete(key);
 }
 
 /** A kapcsoló állása egy beérkezett állapotból: friss kattintás után a kattintásé. */
 function settledSwitch(key: string, incoming: boolean): boolean {
   const h = heldSwitches.get(key);
   if (!h || Date.now() - h.at >= SWITCH_HOLD_MS) return incoming;
-  if (incoming !== h.value && switchAskedAt < h.order) {
-    switchAskedAt = ++switchOrder;
-    sendEngineMessage({ type: "get_state" });
-  }
+  if (incoming !== h.value && lastAskOrder() < h.order) askEngineState();
   return h.value;
+}
+
+/**
+ * Kimenetek: a motor minden `set_multiout` / `get_multiout` után mindenkinek visszaküldi az állapotot. Amíg a saját kérések közül
+ * van megválaszolatlan, a jött állapot a legutóbbi kattintás előtti lehet: a kapcsoló a kattintásé, a többi mező a motoré.
+ */
+const multioutAsks = { open: 0, at: 0 };
+function multioutSent(): void {
+  const now = Date.now();
+  multioutAsks.open = (now - multioutAsks.at < SWITCH_HOLD_MS ? multioutAsks.open : 0) + 1;
+  multioutAsks.at = now;
+}
+function multioutIsLate(): boolean {
+  multioutAsks.open = Date.now() - multioutAsks.at < SWITCH_HOLD_MS ? Math.max(0, multioutAsks.open - 1) : 0;
+  return multioutAsks.open > 0;
 }
 
 /**
@@ -1154,7 +1164,7 @@ function afterFreshState(run: () => void, fail: () => void): void {
     }, ENGINE_REPLY_MAX_MS),
   };
   stateWaiters.push(waiter);
-  if (sendEngineMessage({ type: "get_state" }) === false) {
+  if (!askEngineState()) {
     clearTimeout(waiter.timer);
     stateWaiters = stateWaiters.filter((w) => w !== waiter);
     fail();
@@ -1893,7 +1903,9 @@ export const useDspStore = create<DspState>((set, get) => ({
           return prev.subsonicUndo;
         })(),
         // S10-M3: csak a fő lánc state-jében jön; a zóna-state-ben hiányzik, ilyenkor marad az előző
-        phaseSmooth: parsePhaseSmoothState(m.phase_smooth) ?? prev.phaseSmooth,
+        phaseSmooth: ((ps) => (ps && settledSwitch("phaseSmooth", ps.enabled) === ps.enabled ? ps : prev.phaseSmooth))(
+          parsePhaseSmoothState(m.phase_smooth)
+        ),
         autogain: m.autogain
           ? {
               target: toNum(m.autogain.target, prev.autogain.target),
@@ -1973,9 +1985,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     if (msg.type === "multiout") {
-      const status = (msg as { status?: MultiOutStatus }).status;
-      if (status && typeof status === "object") {
+      const got = (msg as { status?: MultiOutStatus }).status;
+      if (got && typeof got === "object") {
         const prev = get();
+        const status = multioutIsLate() && prev.multiout ? { ...got, enabled: prev.multiout.enabled } : got;
         const resetZone =
           !status.enabled || status.mode !== "zones" || (status.outputs?.length ?? 0) <= 1;
         set({
@@ -2034,6 +2047,8 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   resetEngineState: () => {
     releaseSwitches();
+    forgetAsks();
+    multioutAsks.open = 0;
     latestEqResponse = null;
     lastEqRespFitKey = "";
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
@@ -2307,6 +2322,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         // Még nincs több kimenet állapot: lekérjük, és a kért állást a válasz (multiout) érkezésekor küldjük el,
         // így az első kattintás sem vész el (F6).
         pendingMultioutEnable = enabled;
+        multioutSent();
         sendEngineMessage({ type: "get_multiout" });
         return;
       }
@@ -2325,7 +2341,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         if (monoBass.subMode === undefined && !get().modules.mono) get().setModuleEnabled("mono", true);
       }
       // A motor a set_mono után nem küld állapotot; a késleltetés és a szobamérés „szól” felirata a válaszából jön
-      sendEngineMessage({ type: "get_state" });
+      askEngineState();
       return;
     }
 
@@ -2981,7 +2997,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       subsonicInternal = false;
     }
     // A motor a set_mono után nem küld állapotot; a „szól” felirat a motor válaszából jön
-    sendEngineMessage({ type: "get_state" });
+    askEngineState();
   },
 
   undoSubsonicRecommendation: () => {
@@ -2995,7 +3011,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     } finally {
       subsonicInternal = false;
     }
-    sendEngineMessage({ type: "get_state" });
+    askEngineState();
   },
 
   editPhaseSmooth: (cfg) => {
@@ -3012,6 +3028,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
     const next: PhaseSmoothConfig = { enabled: src.enabled, sections: src.sections.slice(0, 4).map(clampSection) };
+    if (next.enabled !== s.phaseSmooth.enabled) holdSwitch("phaseSmooth", next.enabled);
     set({ phaseSmooth: { ...next, blocked: null }, phaseSmoothDraft: null });
     sendEngineMessage({ type: "set_phase_smooth", enabled: next.enabled, sections: next.sections });
     schedulePresetAutosave(get, set);
@@ -3073,11 +3090,13 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   requestMultiout: () => {
+    multioutSent();
     sendEngineMessage({ type: "get_multiout" });
   },
 
   updateMultiout: (next) => {
     set({ multiout: next });
+    multioutSent();
     sendEngineMessage({
       type: "set_multiout",
       enabled: next.enabled,

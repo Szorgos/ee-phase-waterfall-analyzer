@@ -56,6 +56,7 @@ const engine = (msg: Msg) => act(() => dsp().ingestServerMessage(msg as never));
 const state = (over: Record<string, unknown> = {}) => engine({ type: "state", reason: "sync", ...over });
 
 function start(presets: Record<string, PresetEntry>, active: string | null, over: Record<string, unknown> = {}): void {
+  act(() => dsp().resetEngineState()); // az előző eset kattintásai és függő kérdései ne érjenek át
   act(() =>
     useDspStore.setState({
       hasEngineState: true, caps: ["profile_chain"], editZone: 0, presetsDoc: { version: 1, active, presets },

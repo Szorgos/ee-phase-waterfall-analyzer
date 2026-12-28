@@ -19,6 +19,7 @@ import {
   type ReserveHistory,
 } from "@/utils/loadAdvisor";
 import { sendEngineMessage } from "@/ws/session";
+import { askEngineState } from "@/ws/stateAsks";
 
 export type ActiveModalId =
   | null
@@ -617,7 +618,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       }));
       if (pendingAudioOptsSync) {
         pendingAudioOptsSync = false;
-        sendEngineMessage({ type: "get_state" });
+        askEngineState();
       }
       return;
     }

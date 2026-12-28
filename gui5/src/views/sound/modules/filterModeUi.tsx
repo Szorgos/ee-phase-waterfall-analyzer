@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useSystemStore } from "@/store/systemStore";
-import { sendEngineMessage } from "@/ws/session";
+import { askEngineState } from "@/ws/stateAsks";
 
 /** A Mono és a Mélyvágás paneljének közös részei: szűrőmód, futó mód és késleltetés. */
 export const MODE_IIR = 0;
@@ -22,7 +22,7 @@ export function useRuntimeRefresh(needed: boolean, unknown: boolean, fir: boolea
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     const request = () => {
-      if (!pressed) sendEngineMessage({ type: "get_state" });
+      if (!pressed) askEngineState();
     };
     const first = setTimeout(request, 600);
     const repeat = unknown || fir ? setInterval(request, unknown ? 2000 : 10000) : undefined;
