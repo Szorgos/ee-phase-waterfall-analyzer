@@ -32,16 +32,19 @@ beforeAll(() => {
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../../gui_i18n.js"), "utf8"), sandbox);
   window.AQ_I18N = sandbox.window.AQ_I18N as typeof window.AQ_I18N;
 });
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   sent = [];
   native = [];
   vi.spyOn(session, "sendEngineMessage").mockImplementation((m) => { sent.push(m as unknown as Record<string, unknown>); return true; });
-  window.aqVideoNative = vi.fn(async (r: Record<string, unknown>) => { native.push(r); return null; });
+  window.aqVideoNative = vi.fn(async (r: Record<string, unknown>) => { native.push(r); return r.op === "init" ? { ready: true, mpv: "", decoders: [], screens: [] } : null; });
   usePlayerStore.setState(player0, true);
   useAppStore.setState({ lang: "hu", connectionPhase: "connected", activeTargetId: "local" });
   useVideoStore.setState({ engine: null, posters: {}, recent: [] });
   unbind = bindNativeVideo();
+  await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });   // az ablak bejelentkezett
+  sent = [];
+  native = [];
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   act(() => root.render(<FoldersPane />));
@@ -90,10 +93,14 @@ describe("filmek a Zenetár mappáiban", () => {
     expect(sent.at(-2)).toEqual({ type: "queue_shuffle", on: true });
   });
 
-  it("kis kép: egy kérés a látható filmekre; az útvonal csak az ablakhoz megy, a tárolóba nem", async () => {
+  it("kis kép: egy kérés a látható filmekre, de csak a bejelentkezés után; az útvonal csak az ablakhoz megy, a tárolóba nem", async () => {
+    useVideoStore.getState().onDisconnected();
     folder({ videos: [film("v_p1"), film("v_p2")] });
-    expect(sent.filter((m) => m.type === "video_paths")).toEqual([]);
     act(() => vi.advanceTimersByTime(100));
+    expect(sent.filter((m) => m.type === "video_paths")).toEqual([]);
+    await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });
+    expect(sent.map((m) => m.type).filter((x) => /^video_/.test(String(x)))).toEqual(["video_host", "video_paths"]);
+    native = [];
     expect(sent.filter((m) => m.type === "video_paths")).toEqual([{ type: "video_paths", ids: ["v_p1", "v_p2"] }]);
     answer({ type: "video_paths", items: [{ id: "v_p1", path: "/titkos/a.mkv" }] });
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });

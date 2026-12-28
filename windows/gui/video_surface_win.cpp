@@ -38,17 +38,24 @@ struct VideoSurface::Gpu {
     ComPtr<ID3D11Texture2D> dummy;      // ide „rajzol” a libmpv, amíg a kép sehol nem látszik
     int w = 0, h = 0;
     bool hdr = false;
+    std::string name;
 
-    HRESULT create(HWND window, std::string& why) {
+    HRESULT create(HWND window, const LUID& card, std::string& why) {
         const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
         HRESULT hr = E_FAIL;
-        // előbb a videókártya dekódolással; ha nincs ilyen, dekódolás nélkül, végül szoftveres rajzolással
+        ComPtr<IDXGIFactory4> f4;
+        ComPtr<IDXGIAdapter> wanted;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f4)))) f4->EnumAdapterByLuid(card, IID_PPV_ARGS(&wanted));
+        // előbb a választott videókártya dekódolással; ha nem megy, a rendszeré, dekódolás nélkül, végül szoftveres rajzolással
         const struct { D3D_DRIVER_TYPE type; UINT flags; } tries[] = {
+            { D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT },
             { D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT },
             { D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT },
             { D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT } };
         for (const auto& t : tries) {
-            hr = D3D11CreateDevice(nullptr, t.type, nullptr, t.flags, levels, 2, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+            const bool own = t.type == D3D_DRIVER_TYPE_UNKNOWN;
+            if (own && !wanted) continue;
+            hr = D3D11CreateDevice(own ? wanted.Get() : nullptr, t.type, nullptr, t.flags, levels, 2, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
             if (SUCCEEDED(hr)) break;
         }
         if (FAILED(hr)) { why = hex("D3D11-eszköz", hr); return hr; }
@@ -59,6 +66,12 @@ struct VideoSurface::Gpu {
         if (FAILED(hr = dev.As(&dxgi)) || FAILED(hr = dxgi->GetAdapter(&adapter)) || FAILED(hr = adapter->GetParent(IID_PPV_ARGS(&factory)))) {
             why = hex("DXGI", hr);
             return hr;
+        }
+        DXGI_ADAPTER_DESC desc{};
+        if (SUCCEEDED(adapter->GetDesc(&desc)) && desc.VendorId != 0x1414) {   // 0x1414: a szoftveres megjelenítő
+            char b[256] = {};
+            WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, b, sizeof b - 1, nullptr, nullptr);
+            name = b;
         }
         dxgi->SetMaximumFrameLatency(1);   // a kész kép a következő frissítéskor látszik, nem áll sorban
         if (FAILED(hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&comp))) ||
@@ -142,16 +155,23 @@ void VideoSurface::wake() {
     cv_.notify_all();
 }
 
+std::string VideoSurface::cardName() const {
+    std::lock_guard<std::mutex> l(m_);
+    return name_;
+}
+
 bool VideoSurface::running() const {
     std::lock_guard<std::mutex> l(m_);
     return ready_ && !failed_;
 }
 
-bool VideoSurface::start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, std::string& why) {
-    if (running()) return true;
+bool VideoSurface::start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, const LUID& card, std::string& why) {
+    if (running() && card.LowPart == card_.LowPart && card.HighPart == card_.HighPart) return true;
     stop();
+    card_ = card;
     ready_ = failed_ = quit_ = wake_ = false;
-    th_ = std::thread([this, window, &api, mpv] { run(window, api, mpv); });
+    name_.clear();
+    th_ = std::thread([this, window, &api, mpv, card] { run(window, api, mpv, card); });
     std::unique_lock<std::mutex> l(m_);
     cv_.wait(l, [this] { return ready_ || failed_; });
     why = why_;
@@ -188,14 +208,14 @@ void VideoSurface::stop() {
     ready_ = false;
 }
 
-void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv) {
+void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, LUID card) {
     const auto finish = [this](bool ok, const std::string& why) {
         { std::lock_guard<std::mutex> l(m_); (ok ? ready_ : failed_) = true; why_ = why; outHeld_ = false; }
         cv_.notify_all();
     };
     Gpu g;
     std::string why;
-    if (FAILED(g.create(window, why))) return finish(false, why);
+    if (FAILED(g.create(window, card, why))) return finish(false, why);
     aq_mpv::RenderContext* rc = nullptr;
     {
         aq_mpv::D3d11Init init{ g.dev.Get() };
@@ -203,6 +223,7 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv)
         if (const int r = api.render_context_create(&rc, mpv, p); r < 0) return finish(false, std::string("rajzolófelület: ") + api.error_string(r));
     }
     api.render_context_set_update_callback(rc, [](void* p) { static_cast<VideoSurface*>(p)->wake(); }, this);
+    { std::lock_guard<std::mutex> l(m_); name_ = g.name; }
     finish(true, "");
 
     const auto render = [&](ID3D11Texture2D* tex, bool skip) {

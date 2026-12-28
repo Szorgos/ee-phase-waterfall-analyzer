@@ -69,6 +69,7 @@ bool Film::ensure() {
     opt("vo", "libmpv");
     opt("video-timing-offset", "0");        // a képkocka a kitűzött időben jön, nem 50 ms-mal előbb
     opt("hwdec", safe_ ? "no" : "auto-safe");
+    opt("framedrop", "decoder+vo");         // ha a gép nem bírja, a kép ritkul, de a hangtól nem marad le
     opt("audio-client-name", "Aqulify Video");
     opt("audio-channels", "stereo");        // a DSP-lánc kétcsatornás
     opt("audio-format", "float");           // egész mintás 5.1-nél a lekeverés különben már a lánc előtt levágna 1,0-nál
@@ -173,11 +174,17 @@ void Film::onOpened() {
     if (token_ == 0) return;
     std::string missing;
     bool picture = false, allAudio = true, soundDefault = false;
-    int sound = 0;
+    std::string codecOfPicture;
+    int sound = 0, width = 0, height = 0;
     for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
         const std::string t = "track-list/" + std::to_string(i) + "/", type = prop((t + "type").c_str()), codec = prop((t + "codec").c_str());
         const bool ok = decodable(codec);
         if (type == "video" && prop((t + "albumart").c_str()) != "yes") {
+            if (ok && !picture) {
+                codecOfPicture = codec;
+                width = static_cast<int>(dbl(prop((t + "demux-w").c_str())));
+                height = static_cast<int>(dbl(prop((t + "demux-h").c_str())));
+            }
             if (ok) picture = true;
             else if (missing.empty()) missing = codec;
         } else if (type == "audio") {
@@ -187,6 +194,7 @@ void Film::onOpened() {
         }
     }
     if (!picture && !missing.empty()) { noPicture(missing); return; }
+    if (picture && h_.pickOutput && !h_.pickOutput(codecOfPicture, width, height)) { outputLost(); return; }
     if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
 }
 
@@ -332,7 +340,8 @@ void Film::sendLoaded() {
     std::string s = "\"event\":\"loaded\",\"duration\":" + num(dbl(prop("duration"))) + ",\"width\":" + whole(prop("width")) + ",\"height\":" +
                     whole(prop("height")) + ",\"fps\":" + num(dbl(prop("container-fps"))) + ",\"vcodec\":" + quote(prop("current-tracks/video/codec")) +
                     ",\"acodec\":" + quote(prop("current-tracks/audio/codec")) + ",\"hdr\":" + (gamma == "pq" || gamma == "hlg" ? "true" : "false") +
-                    ",\"hwdec\":" + quote(hwdec_ == "no" ? "" : hwdec_) + (slowH264() ? ",\"slowDecoder\":true" : "") + ",\"container\":" +
+                    ",\"hwdec\":" + quote(hwdec_ == "no" ? "" : hwdec_) +
+                    (hwdec_ == "d3d11va" && h_.gpu ? ",\"gpu\":" + quote(h_.gpu()) : "") + (slowH264() ? ",\"slowDecoder\":true" : "") + ",\"container\":" +
                     quote(prop("file-format")) + ",\"bytes\":" + whole(prop("file-size")) + ",\"aid\":" + whole(prop("current-tracks/audio/id")) +
                     ",\"sid\":" + whole(prop("current-tracks/sub/id")) + ",\"tracks\":[";
     bool first = true;
@@ -436,6 +445,7 @@ void Film::open(const json::Value& r) {
     seekTo_ = -1;
     seekAt_ = {};
     startPaused_ = r.get("paused") && r.get("paused")->b;
+    reopened_ = 0;
     set("pause", "yes");   // állva töltődik be: a hang nem indulhat el kép nélkül (onOpened, finishLoad)
     h_.setScreen(str("screen"));
     std::ofstream(mark_) << "1";
@@ -553,6 +563,21 @@ void Film::shotDone(bool ok) {
     ok = ok && fs::exists(shotFile_, ec);
     event(token_, std::string("\"event\":\"snapshot\",\"ok\":") + (ok ? "true" : "false") + ",\"where\":" + (shotInPictures_ ? "\"pictures\"" : "\"home\""));
     if (ok) h_.shotSaved(shotFile_);
+}
+
+bool Film::reopen() {
+    if (!token_ || ended_ || ++reopened_ > 2 || !h_.ensureOutput()) return false;
+    if (loaded_) startPaused_ = paused_;
+    loaded_ = false;
+    loadBy_ = {};
+    hwdec_.clear();
+    seekTo_ = -1;
+    seekAt_ = {};
+    set("start", num(lastPos_));
+    set("pause", "yes");
+    cmd({ "loadfile", path_, "replace" });
+    posNext_ = clock::now() + std::chrono::milliseconds(250);
+    return true;
 }
 
 void Film::outputLost() {

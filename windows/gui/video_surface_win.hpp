@@ -28,8 +28,15 @@ public:
     VideoSurface(const VideoSurface&) = delete;
     VideoSurface& operator=(const VideoSurface&) = delete;
 
-    /** A rajzolás indítása a window ablakban; megvárja, hogy kiderüljön, megy-e. Az ablak a stop()-ig él. */
-    bool start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, std::string& why);
+    /**
+     * A rajzolás indítása a window ablakban, a card videókártyán (video_gpu_win.hpp); megvárja, hogy kiderüljön, megy-e. Ha már
+     * fut, de másik kártyán, átköltözik. Ha a kártya nem indul, a rendszer alapértelmezettje jön. Az ablak a stop()-ig él.
+     */
+    bool start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, const LUID& card, std::string& why);
+    /** A kért kártya; mindegy, hogy a rajzolás él-e még. */
+    LUID card() const { return card_; }
+    /** A kártya neve, amelyiken a kép tényleg készül; üres: szoftveres rajzolás. */
+    std::string cardName() const;
     /** false: nem indult el, vagy a videókártya-eszköz közben megszűnt (meghajtófrissítés, kihúzott kártya). */
     bool running() const;
     /** A film helye az ablak ügyfélterületén, valódi képpontban; on = false: nem látszik. */
@@ -49,14 +56,15 @@ private:
         HWND out = nullptr;
         int outW = 0, outH = 0;
     };
-    void run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv);
+    void run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, LUID card);
     void wake();
 
+    LUID card_{};
     std::thread th_;
     mutable std::mutex m_;
     std::condition_variable cv_;
     bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, outHeld_ = false;
-    std::string why_;
+    std::string why_, name_;
     Want want_;
 };
 

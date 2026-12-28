@@ -211,6 +211,11 @@ struct BridgeCallbacks {
     /** Van-e csatlakozott távoli (telefonos) kliens (4d). */
     std::function<bool()> hasRemoteClient;
     /**
+     * A most kiszolgált queueRequest küldője a saját gép vagy rendszergazda jogú párosított eszköz-e. A híd írja a hívás előtt;
+     * megosztott, mert a híd a visszahívások másolatával dolgozik, a zenetár pedig az eredetit látja.
+     */
+    std::shared_ptr<std::atomic<bool>> senderIsAdmin = std::make_shared<std::atomic<bool>>(false);
+    /**
      * A saját gép UPnP-vevőjének UDN-je ("uuid:…"), hogy a streamer-felderítés ("discover_streamers") ne mutassa
      * önmagát (opcionális; ahol nincs vevő, nincs mit kiszűrni). A híd szálán hívódik.
      */
@@ -227,8 +232,8 @@ struct BridgeCallbacks {
     std::function<void(const std::vector<streamer::Device>& devices)> streamersFound;
     std::function<std::string(const std::string& id)> streamerSinkJson;
     /**
-     * Videó (video_controller.hpp; ha be van kötve, a "caps" mezőben "video" áll). videoHost: "video_host" és
-     * "video_event", csak helyi, a helyi kulccsal azonosított klienstől (client: a kapcsolat sorszáma); videoHostGone: egy
+     * Videó (video_controller.hpp; ha be van kötve, a "caps" mezőben "video" áll). videoHost: "video_host",
+     * "video_event" és "video_paths", csak helyi, a helyi kulccsal azonosított klienstől (client: a kapcsolat sorszáma); videoHostGone: egy
      * kapcsolat megszűnt; videoSet: "video_set" bármely klienstől; videoStateJson: a "video_state" üzenet, amit
      * csatlakozáskor és a videoVersion növekedésekor mindenki megkap (Bluetooth-kliens nem). Az útvonal csak a relay
      * sendTo()-ján, a gazdának megy ki.
@@ -3855,7 +3860,7 @@ private:
             if (media::validAction(action) && cb_.mediaCommand) cb_.mediaCommand(action, num(msg, "position", 0.0));
             return;
         }
-        if (type == "video_host" || type == "video_event") {
+        if (type == "video_host" || type == "video_event" || type == "video_paths") {
             // A videó gazdája csak a saját felület lehet: a hálózatról és kulcs nélkül a kérésnek nincs hatása
             if (cur_ && !remote && cur_->keyed && cb_.videoHost) cb_.videoHost(cur_->serial, type, msg);
             return;
@@ -3928,6 +3933,7 @@ private:
             return;
         }
         if ((type.rfind("queue_", 0) == 0 || type.rfind("playlist_", 0) == 0) && cb_.queueRequest) {
+            if (cb_.senderIsAdmin) *cb_.senderIsAdmin = curIsAdmin();
             const std::string reply = cb_.queueRequest(type, msg, remote);
             if (!reply.empty()) sendText(reply);
             return;

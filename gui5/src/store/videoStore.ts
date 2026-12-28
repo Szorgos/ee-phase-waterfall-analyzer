@@ -51,8 +51,11 @@ const askedPosters = new Set<string>();
 const POSTER_WAIT_MS = 60, POSTER_BATCH = 100;
 let posterWant: string[] = [];
 let posterTimer: ReturnType<typeof setTimeout> | null = null;
+/** Elment-e a `video_host`: útvonalat a motor csak a bejelentkezett ablaknak ad, a korábbi kérésre nem jön válasz. */
+let hosted = false;
 function askPaths(): void {
   posterTimer = null;
+  if (!hosted) return;   // a bejelentkezés után magától elindul
   const ids = posterWant.splice(0, POSTER_BATCH);
   if (ids.length) sendEngineMessage({ type: "video_paths", ids });
   if (posterWant.length) posterTimer = setTimeout(askPaths, POSTER_WAIT_MS);
@@ -261,9 +264,14 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       const { codecGuide, ...host } = info;
       set({ screens: info.screens, codecGuide: codecGuide ?? "" });
       sendEngineMessage({ type: "video_host", ...host, ...(hereToken ? { token: hereToken } : {}) });
+      hosted = true;
+      if (posterWant.length) askPaths();
     });
   },
-  onDisconnected: () => set({ engine: null }),
+  onDisconnected: () => {
+    hosted = false;
+    set({ engine: null });
+  },
 
   setFullscreen: (on) => {
     if (on === get().fullscreen || (on && (!get().hereToken || get().screen.id))) return;   // másik kijelzőn már az egészet kitölti

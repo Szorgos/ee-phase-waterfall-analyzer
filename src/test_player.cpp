@@ -717,6 +717,51 @@ static void testLibrary() {
     CHECK(rootJson.find("\"library_folder\"") != std::string::npos && firstFolder.find(u8s(fs::path(u8"Szinuszok"))) != std::string::npos &&
           firstFolder.find(u8s(fs::path(u8"Üres"))) == std::string::npos, "mappanézet: a gyökér és az almappák (az üres nélkül)");
 
+    // filmek: a számok, az albumok és a mai mappaválaszok bájtra ugyanazok maradnak
+    {
+        const auto answers = [&] {
+            std::string s = lib.albumsJson(0, 500) + lib.folderJson("");
+            const auto now = lib.snapshot();
+            for (const auto& f : now->folders) if (f.totalTracks) s += lib.folderJson(f.id);
+            return s;
+        };
+        const std::string before = answers();
+        fs::create_directories(root / "Csak film" / "Resz");
+        const auto touch = [&](const fs::path& p) { std::ofstream f(p, std::ios::binary); f << "film"; };
+        touch(root / u8"Szinuszok" / u8"Árvíz 10.MKV");
+        touch(root / u8"Szinuszok" / u8"Árvíz 2.mp4");
+        touch(root / "Csak film" / "Resz" / "utolso.webm");
+        touch(root / ".rejtett" / "titok.mkv");
+        lib.rescan();
+        const bool again = lib.waitIdle(20000);
+        const auto now = lib.snapshot();
+        const library::Folder *mixed = nullptr, *only = nullptr;
+        for (const auto& f : now->folders) { if (f.name == "Szinuszok") mixed = &f; if (f.name == "Csak film") only = &f; }
+        const library::Folder& top = now->folders[now->roots[0]];
+        CHECK(again && now->videos.size() == 3 && now->tracks.size() == 5 && top.totalVideos == 3 && top.totalTracks == 5, "filmek: 3 film, a számok száma változatlan");
+        CHECK(mixed && mixed->videos.size() == 2 && now->videos[mixed->videos[0]].title == u8s(fs::path(u8"Árvíz 2")) && only && only->totalVideos == 1 && only->totalTracks == 0 &&
+              std::count_if(top.folders.begin(), top.folders.end(), [&](size_t i) { return &now->folders[i] == only; }) == 1, "név szerint, számként rendezve; a csak filmes almappa is megvan");
+        CHECK(answers() == before, "a mai kérések válasza bájtra ugyanaz, a csak filmes almappa nem jelenik meg");
+        const std::string shown = lib.folderJson(top.id, true, {}), inside = lib.folderJson(mixed ? mixed->id : "", true, [](const std::string&, double& d, double& p) { d = 600; p = 90; });
+        CHECK(shown.find("\"name\":\"Csak film\",\"tracks\":0,\"art\":false,\"videos\":1,\"videoIds\":[\"v_") != std::string::npos && shown.find("\"videos\":[]") != std::string::npos &&
+              inside.find("\"duration\":600") != std::string::npos && inside.find("\"position\":90") != std::string::npos && inside.find(".mp4") == std::string::npos &&
+              lib.infoJson(true, true).find("\"videos\":3") != std::string::npos && lib.infoJson(true).find("videos") == std::string::npos, "külön kérésre: filmszám, filmlista hosszal és hellyel, fájlnév nélkül");
+        std::string vp;
+        const library::Video& v = now->videos[mixed ? mixed->videos[1] : 0];
+        CHECK(lib.videoPath(v.id, vp) && vp == v.path && v.id == "v_" + media::hashId(v.path) && !lib.videoPath("v_0", vp), "azonosítóból útvonal; ismeretlenhez nincs");
+        const auto cached = library::parseCache(library::serializeCache(*now, lib.roots()), lib.roots());
+        CHECK(cached && cached->videos.size() == 3 && cached->tracks.size() == 5 && cached->folders[cached->roots[0]].totalVideos == 3 && cached->videoById.count(v.id) == 1, "a gyorsítótár a filmeket is visszaadja");
+        std::string old = library::serializeCache(*now, lib.roots());
+        old.replace(old.rfind(",\"videos\":"), std::string::npos, "}");
+        const auto oldIdx = library::parseCache(old, lib.roots());
+        CHECK(oldIdx && oldIdx->videos.empty() && oldIdx->tracks.size() == 5, "a régi, filmek nélküli gyorsítótár olvasható");
+        fs::remove_all(root / "Csak film", ec);
+        fs::remove(root / u8"Szinuszok" / u8"Árvíz 10.MKV", ec);
+        fs::remove(root / u8"Szinuszok" / u8"Árvíz 2.mp4", ec);
+        lib.rescan();
+        CHECK(lib.waitIdle(20000) && lib.snapshot()->videos.empty(), "a törölt filmek kikerülnek");
+    }
+
     // a híd üzenetei: a hálózatról a mappák nem állíthatók, a lejátszás azonosítóval megy
     auto* out = new FakeOutput;
     player::FilePlayer fp{ std::unique_ptr<PlayerOutput>(out) };

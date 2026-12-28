@@ -24,24 +24,6 @@ std::string num(double v) {
     return b;
 }
 
-/** Érvényes UTF-8-e: a híd szöveges kerete mást nem vihet (a böngésző bontaná a kapcsolatot). */
-bool validUtf8(const std::string& s) {
-    for (size_t i = 0; i < s.size();) {
-        const unsigned char c = static_cast<unsigned char>(s[i]);
-        const int n = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : -1;
-        if (n < 0 || i + static_cast<size_t>(n) >= s.size()) return false;
-        uint32_t cp = n == 0 ? c : c & (0x3Fu >> n);
-        for (int k = 1; k <= n; ++k) {
-            const unsigned char d = static_cast<unsigned char>(s[i + static_cast<size_t>(k)]);
-            if ((d & 0xC0) != 0x80) return false;
-            cp = cp << 6 | (d & 0x3Fu);
-        }
-        if ((n == 2 && (cp < 0x800 || (cp >= 0xD800 && cp < 0xE000))) || (n == 3 && (cp < 0x10000 || cp > 0x10FFFF))) return false;
-        i += static_cast<size_t>(n) + 1;
-    }
-    return true;
-}
-
 /** Szöveg a gazdától: hosszkorlát karakterhatáron; hibás UTF-8: üres. */
 std::string text(const json::Value* v, size_t max = kMaxText) {
     std::string s = v ? v->stringOr("") : "";
@@ -146,14 +128,35 @@ bool VideoStore::addUrl(const std::string& url, QueueItem& item, std::string* er
 }
 
 bool VideoStore::resolve(const std::string& id, std::string& path) const {
-    std::lock_guard<std::mutex> lk(m_);
-    for (const auto& e : items_)
-        if (e.id == id) { path = e.path; return true; }
-    return false;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        for (const auto& e : items_)
+            if (e.id == id) { path = e.path; return true; }
+    }
+    return library_ && library_(id, path);
 }
 
-bool VideoStore::item(const std::string& id, QueueItem& out) const {
+void VideoStore::started(const std::string& id) {
+    std::string path;
+    if (!library_) return;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (findLocked(id)) return;
+    }
+    if (!library_(id, path)) return;
     std::lock_guard<std::mutex> lk(m_);
+    if (findLocked(id)) return;
+    Entry e;
+    e.id = id;
+    e.path = path;
+    e.title = stem(path);
+    items_.insert(items_.begin(), std::move(e));
+    if (items_.size() > kMaxItems) items_.resize(kMaxItems);
+    saveLocked();
+}
+
+bool VideoStore::item(const std::string& id, QueueItem& out, bool library) const {
+    std::unique_lock<std::mutex> lk(m_);
     for (const auto& e : items_)
         if (e.id == id) {
             out = QueueItem{};
@@ -163,7 +166,32 @@ bool VideoStore::item(const std::string& id, QueueItem& out) const {
             out.kind = QueueItem::Kind::Video;
             return true;
         }
-    return false;
+    lk.unlock();
+    std::string path;
+    if (!library || !library_ || !library_(id, path)) return false;
+    out = QueueItem{};
+    out.id = id;
+    out.title = stem(path);
+    out.kind = QueueItem::Kind::Video;
+    return true;
+}
+
+void VideoStore::known(const std::string& id, double& duration, double& position) const {
+    std::lock_guard<std::mutex> lk(m_);
+    for (const auto& e : items_)
+        if (e.id == id) { duration = e.duration; position = e.position; return; }
+}
+
+std::string VideoStore::pathsJson(const std::vector<std::string>& ids) const {
+    std::string s = "{\"type\":\"video_paths\",\"items\":[";
+    bool first = true;
+    for (const auto& id : ids) {
+        std::string path;
+        if (!resolve(id, path) || isVideoUrl(path) || !validUtf8(path)) continue;
+        s += (first ? "{\"id\":" : ",{\"id\":") + q(id) + ",\"path\":" + q(path) + "}";
+        first = false;
+    }
+    return s + "]}";
 }
 
 std::string VideoStore::listJson() const {
@@ -268,24 +296,33 @@ VideoController::~VideoController() {
     if (listTh_.joinable()) listTh_.join();
 }
 
+void VideoController::listThreadLocked() {
+    if (listTh_.joinable()) return;
+    listTh_ = std::thread([this] {
+        std::unique_lock<std::mutex> l(listM_);
+        for (;;) {
+            listCv_.wait(l, [this] { return listQuit_ || !listFor_.empty() || !pathsFor_.empty(); });
+            if (listQuit_) return;
+            std::vector<uint64_t> to;
+            decltype(pathsFor_) paths;
+            to.swap(listFor_);
+            paths.swap(pathsFor_);
+            l.unlock();
+            if (cfg_.send && !to.empty()) {
+                const std::string s = store_.listJson();
+                for (uint64_t c : to) cfg_.send(c, s);
+            }
+            if (cfg_.send) for (const auto& [c, ids] : paths) cfg_.send(c, store_.pathsJson(ids));
+            l.lock();
+        }
+    });
+}
+
 void VideoController::sendList(uint64_t client) {
     {
         std::lock_guard<std::mutex> lk(listM_);
         if (std::find(listFor_.begin(), listFor_.end(), client) == listFor_.end()) listFor_.push_back(client);
-        if (!listTh_.joinable())
-            listTh_ = std::thread([this] {
-                std::unique_lock<std::mutex> l(listM_);
-                for (;;) {
-                    listCv_.wait(l, [this] { return listQuit_ || !listFor_.empty(); });
-                    if (listQuit_) return;
-                    std::vector<uint64_t> to;
-                    to.swap(listFor_);
-                    l.unlock();
-                    const std::string s = store_.listJson();
-                    if (cfg_.send) for (uint64_t c : to) cfg_.send(c, s);
-                    l.lock();
-                }
-            });
+        listThreadLocked();
     }
     listCv_.notify_all();
 }
@@ -575,6 +612,23 @@ void VideoController::hostGone(uint64_t client) {
 }
 
 void VideoController::hostMessage(uint64_t client, const std::string& type, const json::Value& msg) {
+    if (type == "video_paths") {
+        {   // csak a bejelentkezett gazda kérheti (a híd már kiszűrte a távoli és a kulcs nélküli kapcsolatot)
+            std::lock_guard<std::mutex> lk(m_);
+            if (!hostLocked(client)) return;
+        }
+        std::vector<std::string> ids;
+        if (const json::Value* a = msg.get("ids"); a && a->type == json::Value::Type::Array)
+            for (const auto& v : a->arr) if (ids.size() < VideoStore::kMaxPaths) ids.push_back(v.stringOr(""));
+        {
+            std::lock_guard<std::mutex> lk(listM_);
+            if (pathsFor_.size() >= 32) return;   // elárasztás ellen: a korábbiak még készülnek
+            pathsFor_.emplace_back(client, std::move(ids));
+            listThreadLocked();
+        }
+        listCv_.notify_all();
+        return;
+    }
     hostThread_.store(std::this_thread::get_id());
     Out o;
     {
@@ -645,7 +699,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
                         ",\"height\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("height")), 0.0, 100000.0))) +
                         ",\"fps\":" + num(number(msg.get("fps"))) + ",\"vcodec\":" + q(text(msg.get("vcodec"), 32)) +
                         ",\"acodec\":" + q(text(msg.get("acodec"), 32)) + ",\"hdr\":" + (boolean(msg.get("hdr")) ? "true" : "false") +
-                        ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) +
+                        ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) + (msg.get("gpu") ? ",\"gpu\":" + q(text(msg.get("gpu"), 80)) : "") +
                         ",\"aid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("aid")), 0.0, 9999.0))) +
                         ",\"sid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("sid")), 0.0, 9999.0))) + ",\"tracks\":[";
         size_t n = 0;
@@ -668,6 +722,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
             }
         detailsJson_ = s + "]";
         if (st_ == St::Opening) {
+            store_.started(item_.id);
             st_ = wantPlay_ ? St::Playing : St::Paused;
             restartPeakLocked();
         }
