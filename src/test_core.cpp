@@ -8,7 +8,9 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <future>
 #include <iterator>
 #include <map>
@@ -9913,7 +9915,34 @@ static void testBridgeQualityLatencySync() {
     bridge.stop();
 }
 
+/**
+ * A teszt saját ideiglenes mappája. A szobamérés a mérőjelet rögzített nevű fájlba írja a rendszer ideiglenes mappájában
+ * (measurement_session.hpp, tempPath), és a lejátszás után törli. Ha a gépen közben más is mér (egy másik teszt vagy motor), a
+ * két folyamat egymás jelét írná felül vagy törölné.
+ */
+struct OwnTempDir {
+    std::filesystem::path dir;
+    OwnTempDir() {
+        std::error_code ec;
+        std::random_device rd;
+        const auto d = std::filesystem::temp_directory_path(ec) / ("aq-test-core-" + std::to_string(rd()) + "-" + std::to_string(rd()));
+        if (!ec) std::filesystem::create_directory(d, ec);
+        if (ec) { std::printf("Saját ideiglenes mappa nem készült: %s\n", ec.message().c_str()); return; }
+        dir = d;
+#ifdef _WIN32
+        _putenv_s("TMP", dir.string().c_str());
+#else
+        ::setenv("TMPDIR", dir.c_str(), 1);
+#endif
+    }
+    ~OwnTempDir() {
+        std::error_code ec;
+        if (!dir.empty()) std::filesystem::remove_all(dir, ec);
+    }
+};
+
 int main(int argc, char** argv) {
+    const OwnTempDir ownTemp;
     // "test_core xguard": csak a hangszóróvédelem döntései
     if (argc > 1 && std::string(argv[1]) == "xguard") {
         testCrossoverGuard();
