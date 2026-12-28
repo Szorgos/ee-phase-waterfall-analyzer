@@ -2460,7 +2460,6 @@ export type ClientMessage =
   | { type: "library_folder"; id: string; videos?: boolean }
   | { type: "video_paths"; ids: string[] }
   | { type: "library_art"; id: string }
-  | { type: "player_open"; path: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
   | { type: "player_open"; path: string }
