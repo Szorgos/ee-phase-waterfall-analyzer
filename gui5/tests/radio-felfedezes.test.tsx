@@ -104,13 +104,13 @@ it("üres saját listánál a Felfedezés nyílik; saját állomásokkal a Sajá
 it("az ajánlottak műfajonként csoportosítva látszanak, katalóguskérés nélkül; ország és minőség szerint szűrhetők", () => {
   render({ radioCatalog: false });
   wait(2000);
-  expect(names()).toEqual(["Kék Lámpás", "Délibáb Jazz", "Kék Óra"]);
-  expect([...document.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Jazz", "Klasszikus"]);
+  expect(names()).toEqual(["Kék Óra", "Kék Lámpás", "Délibáb Jazz", "Kék Óra"]);
+  expect([...document.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Veszteségmentes", "Jazz", "Klasszikus"]);
   choose("radio-country", "HU");
   expect(names()).toEqual(["Délibáb Jazz"]);
   choose("radio-country", "");
   choose("radio-quality", "320");
-  expect(names()).toEqual(["Délibáb Jazz", "Kék Óra"]);
+  expect(names()).toEqual(["Kék Óra", "Délibáb Jazz", "Kék Óra"]);
   expect(searches()).toEqual([]);
 });
 
@@ -167,7 +167,7 @@ it("gépelés közben két betűtől, szünet után keres; műfajon belül is; a
   expect(names()).toEqual(["Adó 8"]);
   type("");
   wait(500);
-  expect(names()).toEqual(["Kék Lámpás", "Délibáb Jazz", "Kék Óra"]);
+  expect(names()).toEqual(["Kék Óra", "Kék Lámpás", "Délibáb Jazz", "Kék Óra"]);
 });
 
 it("műfajnál állva a gépelés az összes állomás között keres, utána a műfaj szűkít; üres találatnál nincs rangsor-felirat", () => {
@@ -195,8 +195,8 @@ it("műfajnál állva a gépelés az összes állomás között keres, utána a 
 it("a saját ország adói külön csoportban elöl állnak, és a katalógusból mind megkérhető; más ország is választható", () => {
   hely.orszag = "HU";
   render({ radioCatalog: false });
-  expect([...document.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Magyarország", "Jazz", "Klasszikus"]);
-  expect(names()).toEqual(["Délibáb Jazz", "Kék Lámpás", "Kék Óra"]); // a hazai nem ismétlődik a műfajánál
+  expect([...document.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Magyarország", "Veszteségmentes", "Jazz", "Klasszikus"]);
+  expect(names()).toEqual(["Délibáb Jazz", "Kék Óra", "Kék Lámpás", "Kék Óra"]); // a hazai nem ismétlődik a műfajánál
   click(q("radio-genre-hazai"));
   expect(q("radio-genre-hazai")!.textContent).toBe("Magyarország");
   expect(names()).toEqual(["Délibáb Jazz"]);
@@ -240,27 +240,28 @@ it("elmaradó válasznál és hibánál szöveg és Újra gomb; a régi kérés 
 
 it("belehallgatás a listára vétel nélkül; a szóló kártya kiemelt és leállítható; a plusz a sajátok közé veszi", () => {
   render();
-  const c = cards()[0]!;
+  const c = cards().find((x) => x.querySelector("b")!.textContent === "Kék Lámpás")!;
   const [play, add] = [...c.querySelectorAll("button")];
   click(play);
   expect(sent.at(-1)).toEqual({ type: "radio_try", name: "Kék Lámpás", url: "https://keklampas.example/s" });
   act(() => usePlayerStore.setState({ radioStatus: { browse: true, state: "playing", station: "try", url: "https://keklampas.example/s" } } as never));
-  expect(cards().map((x) => x.dataset.on)).toEqual(["true", undefined, undefined]);
+  expect(cards().map((x) => x.dataset.on)).toEqual([undefined, "true", undefined, undefined]);
   expect(play!.getAttribute("aria-label")).toBe("Leállítás: Kék Lámpás");
   click(play);
   expect(sent.at(-1)).toEqual({ type: "radio_stop" });
   click(add);
   expect(sent.at(-1)).toEqual({ type: "radio_add", name: "Kék Lámpás", url: "https://keklampas.example/s" });
   act(() => usePlayerStore.setState({ radioItems: [{ id: "r9", name: "Kék Lámpás", url: "https://keklampas.example/s" }] } as never));
-  expect((cards()[0]!.querySelectorAll("button")[1] as HTMLButtonElement).disabled).toBe(true);
+  expect((c.querySelectorAll("button")[1] as HTMLButtonElement).disabled).toBe(true);
   // A már felvett állomás a listából indul
   act(() => usePlayerStore.setState({ radioStatus: { browse: true, state: "idle" } } as never));
-  click(cards()[0]!.querySelector("button"));
+  click(c.querySelector("button"));
   expect(sent.at(-1)).toEqual({ type: "radio_play", id: "r9" });
 });
 
 it("ha az adó nem érhető el, a kártyáján ez olvasható", () => {
   render({}, { state: "error", station: "try", url: "https://delibab.example/s", error: "connect" });
-  expect(cards()[1]!.textContent).toContain("A szerver nem érhető el.");
-  expect(cards()[1]!.dataset.on).toBeUndefined();
+  const c = cards().find((x) => x.querySelector("b")!.textContent === "Délibáb Jazz")!;
+  expect(c.textContent).toContain("A szerver nem érhető el.");
+  expect(c.dataset.on).toBeUndefined();
 });
