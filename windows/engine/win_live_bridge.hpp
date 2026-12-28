@@ -384,6 +384,17 @@ public:
         teardownPipelineLocked();
     }
 
+    /**
+     * Videó indul a zene után: a lejátszó már áll, és a film hangja a hídon jön, ezért a híd a kPlayerGrace kivárása nélkül
+     * veszi vissza a DAC-ot (különben a film eleje néma volna).
+     */
+    void handOverToSystem() {
+        skipGrace_.store(true, std::memory_order_release);
+        resumeAfterPlayer();
+    }
+    /** A híd kimenetének pufferei (ms); a videó késéséhez. */
+    double outputBufferedMs() const { return output_.bufferedMs(); }
+
     /** A beépített lejátszó bezárása után a figyelőszál újranyithatja a rendszerhang-hidat. */
     void resumeAfterPlayer() {
         suspendedForPlayer_.store(false, std::memory_order_release);
@@ -540,6 +551,7 @@ private:
     bool playerHolds() {
         const auto now = std::chrono::steady_clock::now();
         const bool playing = isPlayerActive_ && isPlayerActive_();
+        if (skipGrace_.exchange(false, std::memory_order_acq_rel) && !playing) playerEverPlayed_ = false;
         if (playing) {
             lastPlayerPlaying_ = now;
             playerEverPlayed_ = true;
@@ -1154,6 +1166,7 @@ private:
     std::function<bool()> releasePlayer_;    // a nem szóló lejátszó engedje el a kimenetét (true: a DAC szabad)
     std::chrono::steady_clock::time_point lastPlayerPlaying_{};   // csak a figyelőszál
     bool playerEverPlayed_ = false;
+    std::atomic<bool> skipGrace_{false};   // handOverToSystem()
     std::atomic<std::chrono::steady_clock::rep> suspendSince_{0};
     WasapiLoopback loopback_;
     livebridge::LiveUpsampleBridge bridge_;

@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -29,7 +30,7 @@ public:
     static constexpr int kWidth = 256, kSpareSeconds = 20;
     static constexpr size_t kMaxFiles = 300, kMaxBytes = 8 * 1024 * 1024;
 
-    /** emit: egy JSON-objektum a lapnak, a GTK fő szálán: {"event":"preview","token","t","src"}, {"event":"poster","id","src"},
+    /** emit: egy JSON-objektum a lapnak, az ablak szálán: {"event":"preview","token","t","src"}, {"event":"poster","id","src"},
      *  {"event":"shot","src"}. Üres src: nincs kép. */
     Thumbs(const aq_mpv::Api& api, std::function<void(const std::string& json)> emit);
     ~Thumbs();
@@ -47,7 +48,7 @@ public:
     /** Mentett pillanatkép kicsiben. */
     void shot(const std::string& file);
     /** A legrégebben használt képek törlése a korlátig; a tesztek közvetlenül is hívják. */
-    static void prune(const std::string& dir, size_t maxFiles, size_t maxBytes);
+    static void prune(const std::filesystem::path& dir, size_t maxFiles, size_t maxBytes);
 
 private:
     struct Alive;

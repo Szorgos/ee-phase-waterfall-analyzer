@@ -1,0 +1,258 @@
+/**
+ * @file test_video_win.cpp
+ * @brief A videó windowsos részei, amelyekhez nem kell képernyő: a könyvtár ellenőrzött betöltése (saját próba-DLL-lel), a
+ *        lánc késésének átadása két folyamatrész között, a kis képek kódolása, és hogy a rajzolás hibája nem akaszt meg semmit.
+ *        A rétegek (a kép a felület alatt) a windows/tools/video_layer_check programmal nézhetők meg, bejelentkezett asztalon.
+ */
+#include <windows.h>
+#include <shellapi.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../windows/common/video_delay.hpp"
+#include "../windows/gui/video_mpv_load.hpp"
+#include "../windows/gui/video_package_win.hpp"
+#include "../windows/gui/video_platform_win.hpp"
+#include "../windows/gui/video_surface_win.hpp"
+#include "external_url_allow.hpp"
+#include "test_video_fake_mpv.hpp"
+#include "video_film.hpp"
+
+using namespace aq_video;
+namespace fs = std::filesystem;
+
+static int g_fail = 0;
+#define CHECK(ok, ...) do { const bool r_ = (ok); std::printf("  [%s] ", r_ ? "OK" : "HIBA"); std::printf(__VA_ARGS__); \
+                            std::printf("\n"); if (!r_) ++g_fail; } while (0)
+
+static std::string bytes(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+}
+static void write(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary).write(s.data(), static_cast<std::streamsize>(s.size())); }
+static std::string sum(const std::string& s) {
+    ee_analyzer::Sha256 h;
+    h.update(s.data(), s.size());
+    return h.hexDigest();
+}
+/** A programba ágyazott próba-DLL (1: 2-es, 2: 3-as főverzió). */
+static std::string resource(int id) {
+    const HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+    const HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+    return g ? std::string(static_cast<const char*>(LockResource(g)), SizeofResource(nullptr, r)) : std::string();
+}
+
+static void testLoad(const fs::path& dir) {
+    std::printf("1. A könyvtár ellenőrzött betöltése\n");
+    const fs::path dll = dir / L"árvíz" / L"libmpv-2.dll";
+    fs::create_directories(dll.parent_path());
+    const std::string good = resource(1), other = resource(2);
+    CHECK(!good.empty() && !other.empty(), "a próba-DLL-ek megvannak (%zu és %zu bájt)", good.size(), other.size());
+    const std::string goodSum = sum(good), otherSum = sum(other);
+    const TrustedLib list[] = { { goodSum.c_str(), "próba" }, { otherSum.c_str(), "próba 3" } };
+    aq_mpv::Api api;
+    std::string why;
+    CHECK(loadMpvLibrary(dll.wstring(), list, api, why) == LibLoad::Missing, "hiányzó fájl: nincs (%s)", why.c_str());
+    CHECK(loadMpvLibrary(L"", list, api, why) == LibLoad::Missing, "ismeretlen hely: nincs");
+
+    write(dll, good);
+    CHECK(loadMpvLibrary(dll.wstring(), {}, api, why) == LibLoad::Unknown && !GetModuleHandleW(dll.c_str()), "a listán nem szereplő fájl be sem töltődik");
+    std::string bad = good;
+    bad[bad.size() / 2] = static_cast<char>(bad[bad.size() / 2] ^ 1);
+    write(dll, bad);
+    CHECK(loadMpvLibrary(dll.wstring(), list, api, why) == LibLoad::Unknown && !GetModuleHandleW(dll.c_str()), "egyetlen megváltozott bit: nem töltődik be");
+    write(dll, good + "x");
+    CHECK(loadMpvLibrary(dll.wstring(), list, api, why) == LibLoad::Unknown, "hozzáfűzött bájt: nem töltődik be");
+    write(dll, good);
+    {
+        const HANDLE writer = CreateFileW(dll.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(writer != INVALID_HANDLE_VALUE && loadMpvLibrary(dll.wstring(), list, api, why) == LibLoad::Missing, "amíg más írja, nem töltődik be");
+        CloseHandle(writer);
+    }
+    {
+        const std::string text = "ez nem DLL", textSum = sum(text);
+        const fs::path p = dir / L"szoveg.dll";
+        write(p, text);
+        const TrustedLib t[] = { { textSum.c_str(), "szöveg" } };
+        CHECK(loadMpvLibrary(p.wstring(), t, api, why) == LibLoad::Incomplete, "ismert összegű, de nem betölthető fájl: hiba (%s)", why.c_str());
+        wchar_t sys[MAX_PATH];
+        GetSystemDirectoryW(sys, MAX_PATH);
+        const fs::path v = dir / L"masik.dll";
+        fs::copy_file(fs::path(sys) / L"version.dll", v);
+        const std::string vSum = sum(bytes(v));
+        const TrustedLib vt[] = { { vSum.c_str(), "más könyvtár" } };
+        CHECK(loadMpvLibrary(v.wstring(), vt, api, why) == LibLoad::Incomplete && why == "mpv_client_api_version", "más könyvtár: hiányzik a függvény (%s)", why.c_str());
+        const fs::path o = dir / L"harmas.dll";
+        write(o, other);
+        CHECK(loadMpvLibrary(o.wstring(), list, api, why) == LibLoad::WrongVersion && !GetModuleHandleW(o.c_str()), "másik főverzió: nem használjuk (%s)", why.c_str());
+        CHECK(!api.create, "a sikertelen próbák után sincs félig feltöltött felület");
+    }
+    CHECK(loadMpvLibrary(dll.wstring(), list, api, why) == LibLoad::Ok && api.create && api.render_context_render, "az ismert fájl betöltődik");
+    CHECK(api.client_api_version && api.client_api_version() >> 16 == 2, "a betöltött könyvtár hívható");
+    CHECK(!trustedLibs().empty() && std::string(trustedLibs()[0].sha256).size() == 64 && std::string(trustedLibs()[0].zipSha256).size() == 64 &&
+          loadMpvLibrary(dll.wstring(), trustedLibs(), api, why) == LibLoad::Unknown, "a programba épített lista a próba-DLL-t nem fogadja el");
+}
+
+static void testDelay() {
+    std::printf("2. A lánc késésének átadása\n");
+    using namespace ee_analyzer::win;
+    const std::wstring name = L"Local\\AqVideoProba" + std::to_wstring(GetCurrentProcessId());
+    VideoDelayLink reader(false, name.c_str());
+    CHECK(!reader.read(), "a motor nélkül nincs érték");
+    {
+        VideoDelayLink writer(true, name.c_str());
+        CHECK(!reader.read(), "amíg a motor nem számolt, nincs érték");
+        writer.publish(128.375);
+        CHECK(reader.read() && std::abs(*reader.read() - 128.375) < 0.001, "az érték átmegy");
+        writer.publish(-5);
+        CHECK(*reader.read() == 0.0, "negatív késés nincs");
+        writer.publish(std::nan(""));
+        CHECK(*reader.read() == 0.0, "hibás érték nem íródik ki");
+        writer.publish(60000);
+        CHECK(*reader.read() == 15000.0, "a határ 15 másodperc");
+        const HANDLE h = OpenFileMappingW(FILE_MAP_WRITE, FALSE, name.c_str());
+        auto* raw = h ? static_cast<VideoDelayBlock*>(MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, sizeof(VideoDelayBlock))) : nullptr;
+        CHECK(raw != nullptr, "a saját felhasználó megnyithatja");
+        if (raw) {
+            raw->micros.store(4000000000u);
+            CHECK(!reader.read(), "képtelen szám: az ablak nem veszi figyelembe");
+            raw->micros.store(1000);
+            raw->version.store(7);
+            CHECK(!reader.read(), "más szerkezetű blokk: az ablak nem veszi figyelembe");
+            UnmapViewOfFile(raw);
+        }
+        if (h) CloseHandle(h);
+    }
+    CHECK(!reader.read(), "a motor kilépése után nincs érték");
+    VideoDelayLink again(true, name.c_str());
+    again.publish(42);
+    CHECK(reader.read() && *reader.read() == 42.0, "az újraindult motor értéke is megérkezik");
+
+    VideoDelayFollower f;
+    CHECK(f.update(100) && f.ms() == 100, "az első érték azonnal számít");
+    CHECK(!f.update(104) && !f.update(104) && f.ms() == 100, "10 ms alatti változás nem mozdítja a képet");
+    CHECK(!f.update(400) && f.ms() == 100, "egyetlen leolvasás még lehet átmenet");
+    CHECK(f.update(400) && f.ms() == 400, "a beállt új érték számít");
+    CHECK(!f.update(900) && !f.update(400) && !f.update(400) && f.ms() == 400, "egy kiugrás nem");
+    f.restart();
+    CHECK(f.update(0) && f.ms() == 0 && !f.update(5), "új film: ismét azonnal");
+}
+
+static void testImages(const fs::path& dir) {
+    std::printf("3. Kis képek\n");
+    std::vector<unsigned char> rgb(256 * 144 * 3);
+    for (size_t i = 0; i < rgb.size(); i += 3) { rgb[i] = 200; rgb[i + 1] = 40; rgb[i + 2] = 10; }
+    const std::string j = platform::jpegFromRgb(rgb.data(), 256, 144);
+    CHECK(j.size() > 300 && static_cast<unsigned char>(j[0]) == 0xFF && static_cast<unsigned char>(j[1]) == 0xD8, "JPEG RGB képpontokból (%zu bájt)", j.size());
+    const fs::path p = dir / L"kép.jpg";
+    write(p, j);
+    const std::string s = platform::jpegFromFile(u8Text(p), 64);
+    CHECK(!s.empty() && s.size() < j.size(), "képfájl kicsinyítve, ékezetes néven (%zu bájt)", s.size());
+    write(dir / L"rossz.png", "nem kép");
+    CHECK(platform::jpegFromFile(u8Text(dir / L"rossz.png"), 64).empty() && platform::jpegFromFile(u8Text(dir / L"nincs.png"), 64).empty(), "hibás és hiányzó kép: üres");
+    CHECK(platform::jpegFromRgb(rgb.data(), 0, 10).empty(), "nulla méret: üres");
+    CHECK(platform::makePrivateDir(dir / L"a" / L"b") && fs::is_directory(dir / L"a" / L"b"), "mappa létrehozása");
+    std::string fromThread;
+    std::thread([&] { fromThread = platform::jpegFromRgb(rgb.data(), 256, 144); }).join();
+    CHECK(fromThread == j, "háttérszálról is, ugyanaz az eredmény");
+}
+
+static void testSurface() {
+    std::printf("4. A rajzolás hibája nem akaszt meg semmit\n");
+    const HWND w = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    const aq_mpv::Api api = fake::api();
+    aq_mpv::Handle* mpv = api.create();
+    VideoSurface s;
+    std::string why;
+    CHECK(!s.start(w, api, mpv, why) && !why.empty() && !s.running(), "nincs rajzolófelület: hibával visszatér (%s)", why.c_str());
+    s.place(true, RECT{ 0, 0, 100, 100 });
+    s.showOut(w, 100, 100);
+    s.hideOut();
+    CHECK(!s.start(w, api, mpv, why), "újra próbálható");
+    s.stop();
+    DestroyWindow(w);
+}
+
+static void testPackage(const fs::path& dir) {
+    std::printf("5. A letöltött csomag beállítása\n");
+    const fs::path src = dir / L"csomag", lib = dir / L"könyvtár";
+    fs::create_directories(src);
+    write(src / L"libmpv-2.dll", resource(1));
+    write(src / L"LICENSE.GPL", "licenc");
+    // ZIP készítése a rendszer saját programjával, ahogy a kibontás is azzal megy
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    const fs::path zip = dir / L"libmpv-próba.zip";
+    const std::wstring cmd = L"\"\"" + std::wstring(sys) + L"\\tar.exe\" -a -cf \"" + zip.wstring() + L"\" -C \"" + src.wstring() + L"\" LICENSE.GPL libmpv-2.dll\"";
+    CHECK(_wsystem(cmd.c_str()) == 0 && fs::file_size(zip) > 1000, "a próbacsomag elkészült");
+    const std::string all = bytes(zip), dllSum = sum(resource(1)), zipSum = sum(all), name = u8Text(zip.filename());
+    const TrustedLib list[] = { { dllSum.c_str(), "próba", resource(1).size(), name.c_str(), zipSum.c_str(), all.size() } };
+    std::string why;
+    int trials = 0;
+    const auto good = [&](const std::wstring&, std::string&) { ++trials; return true; };
+    const auto bad = [&](const std::wstring&, std::string& w) { ++trials; w = "próba"; return false; };
+    const auto put = [&](const fs::path& p, const auto& trial) { return installPackage(p.wstring(), lib.wstring(), list, trial, why); };
+    const auto clean = [&] {   // a helyén legfeljebb a könyvtár maradhat
+        for (const auto& e : fs::directory_iterator(lib)) if (e.path().filename() != L"libmpv-2.dll") return false;
+        return true;
+    };
+    fs::create_directories(lib);
+    write(lib / L"libmpv-2.dll", "a régi");
+    CHECK(put(dir / L"nincs.zip", good) == PackageResult::Unreadable, "hiányzó fájl: unreadable");
+    const fs::path half = dir / L"fel";
+    fs::create_directories(half);
+    write(half / zip.filename(), all.substr(0, all.size() / 2));
+    CHECK(put(half / zip.filename(), good) == PackageResult::Truncated, "félbemaradt letöltés: truncated (%s)", why.c_str());
+    write(dir / L"mas.zip", all.substr(0, all.size() / 2));
+    CHECK(put(dir / L"mas.zip", good) == PackageResult::Wrong, "más fájl: wrong");
+    std::string changed = all;
+    changed[changed.size() / 3] = static_cast<char>(changed[changed.size() / 3] ^ 1);
+    write(dir / L"mas.zip", changed);
+    CHECK(put(dir / L"mas.zip", good) == PackageResult::Wrong && trials == 0, "egyetlen megváltozott bit: wrong, ki sem bontja");
+    CHECK(put(zip, bad) == PackageResult::LoadFailed && trials == 1, "sikertelen próbabetöltés: load_failed");
+    CHECK(bytes(lib / L"libmpv-2.dll") == "a régi" && clean(), "hibánál a meglévő könyvtár marad, ideiglenes fájl nem");
+    CHECK(put(zip, trialInOwnProcess) == PackageResult::Ok && bytes(lib / L"libmpv-2.dll") == resource(1) && clean(), "jó csomag, valódi próbabetöltéssel: ok (%s)", why.c_str());
+    write(src / L"rossz.dll", "nem könyvtár");
+    CHECK(!trialInOwnProcess((src / L"rossz.dll").wstring(), why), "a próbabetöltés a rossz könyvtárat elutasítja (%s)", why.c_str());
+
+    const std::string info = packageInfoJson(trustedLibs(), "missing");
+    CHECK(info.find("\"bytes\":65742725") != std::string::npos && info.find("libmpv-v0.42.0-x86_64-w64-mingw32-gpl.zip") != std::string::npos && packageInfoJson({}, "missing") == "null",
+          "a lap a listából kapja az adatokat");
+    for (const TrustedLib& t : trustedLibs())
+        CHECK(aqulify::isAllowedExternalUrl(t.pageUrl) && aqulify::isAllowedExternalUrl(t.helpUrl) && !aqulify::isAllowedExternalUrl(std::string(t.pageUrl) + "/x") &&
+              !aqulify::isAllowedExternalUrl("https://github.com/mpv-player/"), "%s: a két cím megnyitható, más ugyanott nem", t.version);
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--video-proba") {   // a próbabetöltés saját folyamata
+        static const std::string s = sum(resource(1));
+        const TrustedLib t[] = { { s.c_str(), "próba" } };
+        int n = 0;
+        LPWSTR* a = CommandLineToArgvW(GetCommandLineW(), &n);
+        return runVideoTrial(a[2], t);
+    }
+    SetConsoleOutputCP(CP_UTF8);
+    quietRuntime(L"");
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    const fs::path dir = fs::temp_directory_path() / (L"aq-video-" + std::to_wstring(std::random_device{}()));
+    fs::create_directories(dir);
+    testLoad(dir);
+    testDelay();
+    testImages(dir);
+    testSurface();
+    testPackage(dir);
+    // a program végéig betöltve maradna: itt elengedjük, hogy a fájlja törölhető legyen
+    if (const HMODULE h = GetModuleHandleW((dir / L"árvíz" / L"libmpv-2.dll").c_str())) FreeLibrary(h);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    CHECK(!fs::exists(dir), "a próba nem hagy maga után fájlt");
+    std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
+    return g_fail ? 1 : 0;
+}

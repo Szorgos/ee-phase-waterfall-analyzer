@@ -28,6 +28,12 @@ inline constexpr std::array<std::string_view, 8> kAllowedExternalUrlPrefixes = {
     "https://creativecommons.org/licenses/",
 };
 
+/** Pontos címek: az alattuk lévő többi cím nem engedélyezett. A videócsomag kiadója (windows/gui/video_trusted_libs.hpp). */
+inline constexpr std::array<std::string_view, 2> kAllowedExternalUrls = {
+    "https://github.com/mpv-player/mpv/releases/tag/v0.42.0",
+    "https://mpv.io/installation/",
+};
+
 /**
  * Tiltott karakterek (shell-metakarakterek, idézőjelek, szóköz), mivel Linuxon
  * végső tartalékként shellen át (`xdg-open`) nyílik meg a cím.
@@ -36,11 +42,13 @@ inline constexpr std::string_view kForbiddenExternalUrlChars = "'\\ \"<>`$;&|";
 
 /**
  * Igaz, ha a külső hivatkozás biztonságosan megnyitható a rendszer böngészőjében:
- * - valamelyik engedélyezett `https://.../` előtaggal kezdődik;
+ * - a pontos címek egyike, vagy valamelyik engedélyezett `https://.../` előtaggal kezdődik;
  * - nem tartalmazza a tiltott karakterek egyikét;
  * - nem tartalmaz 0x20 alatti vezérlőkaraktert vagy 0x7F-et (DEL).
  */
 inline constexpr bool isAllowedExternalUrl(std::string_view url) noexcept {
+    for (std::string_view exact : kAllowedExternalUrls)
+        if (url == exact) return true;
     bool prefixOk = false;
     for (std::string_view prefix : kAllowedExternalUrlPrefixes) {
         if (url.size() >= prefix.size() && url.compare(0, prefix.size(), prefix) == 0) {

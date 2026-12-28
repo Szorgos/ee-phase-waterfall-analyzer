@@ -2,15 +2,18 @@
 /**
  * @file mpv_api.hpp
  * @brief A libmpv nyilvános felületének (client.h, render.h, render_gl.h; ISC licenc) az a része, amit a videó használ,
- *        futás közben betöltve (dlopen). Így a program a könyvtár nélkül is fordul és elindul; ha hiányzik, a videó
- *        helyén az látszik, hogy mi kell hozzá.
+ *        futás közben betöltve (dlopen; Windowson windows/gui/video_mpv_load.hpp). Így a program a könyvtár nélkül is
+ *        fordul és elindul; ha hiányzik, a videó helyén az látszik, hogy mi kell hozzá.
  *
  * A számértékek a 2-es főverzió (libmpv.so.2) állandó felületei; más főverziót nem töltünk be.
  */
+#ifndef _WIN32
 #include <dlfcn.h>
+#endif
 
 #include <cstdint>
 #include <string>
+#include <type_traits>
 
 namespace aq_mpv {
 
@@ -22,7 +25,7 @@ enum EventId { kNone = 0, kShutdown = 1, kGetPropertyReply = 3, kCommandReply = 
 enum EndReason { kEof = 0, kStop = 2, kQuit = 3, kError = 4 };
 enum Error { kLoadingFailed = -13, kNothingToPlay = -16, kUnknownFormat = -17 };
 enum RenderParamType { kInvalid = 0, kApiType = 1, kGlInit = 2, kGlFbo = 3, kFlipY = 4, kX11Display = 8, kWlDisplay = 9,
-                       kBlockForTargetTime = 12, kSkipRendering = 13 };
+                       kBlockForTargetTime = 12, kSkipRendering = 13, kD3d11Init = 21, kD3d11Fbo = 22 };   // a két utolsó 0.42.0-tól
 inline constexpr uint64_t kUpdateFrame = 1;
 
 struct EventProperty { const char* name; int format; void* data; };
@@ -32,6 +35,8 @@ struct Event { int id; int error; uint64_t userdata; void* data; };
 struct RenderParam { int type; void* data; };
 struct GlInit { void* (*getProc)(void* ctx, const char* name); void* ctx; };
 struct GlFbo { int fbo, w, h, internalFormat; };
+struct D3d11Init { void* device; };   // ID3D11Device*
+struct D3d11Fbo { void* tex; };       // ID3D11Texture2D*
 
 struct Api {
     unsigned long (*client_api_version)() = nullptr;
@@ -57,6 +62,7 @@ struct Api {
     int (*render_context_render)(RenderContext*, RenderParam*) = nullptr;
     void (*render_context_free)(RenderContext*) = nullptr;
 
+#ifndef _WIN32
     /** false: nincs a gépen (vagy hiányos) libmpv; az ok az err-ben. */
     bool load(std::string& err) {
         void* so = dlopen("libmpv.so.2", RTLD_NOW | RTLD_LOCAL);
@@ -65,8 +71,16 @@ struct Api {
             err = e ? e : "libmpv.so.2";
             return false;
         }
+        return bind([so](const char* name) { return dlsym(so, name); }, err);   // a könyvtár a program végéig betöltve marad
+    }
+#endif
+
+    /** A függvények felvétele a betöltött könyvtárból (sym: név -> cím); false: valamelyik hiányzik, a neve az err-ben. */
+    template <class Sym>
+    bool bind(Sym&& sym, std::string& err) {
+        err.clear();
         const auto get = [&](auto& fn, const char* name) {
-            fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(so, name));
+            fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(sym(name));
             if (!fn && err.empty()) err = name;
         };
         get(client_api_version, "mpv_client_api_version");
@@ -91,7 +105,7 @@ struct Api {
         get(render_context_update, "mpv_render_context_update");
         get(render_context_render, "mpv_render_context_render");
         get(render_context_free, "mpv_render_context_free");
-        return err.empty();   // a könyvtár a program végéig betöltve marad
+        return err.empty();
     }
 };
 

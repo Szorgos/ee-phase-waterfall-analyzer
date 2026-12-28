@@ -57,6 +57,7 @@
 #include "../common/win_shared.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "../common/plugin_reboot.hpp"
+#include "../common/video_delay.hpp"
 #include "dsp_state.hpp"
 #include "wasapi_loopback.hpp"
 #include "apo_detect.hpp"
@@ -74,6 +75,8 @@
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
 #include "streamer_bridge.hpp"
+#include "video_controller.hpp"
+#include "video_link_win.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
@@ -413,6 +416,8 @@ public:
     }
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+    /** A betöltött impulzusválasz saját késése a d beállítással (s); a mintavételtől nem függ. */
+    double irDelaySeconds(const ParamData& d) const { return chain_.irDelaySeconds(d); }
     /**
      * Tekerés, szünet, kézi számváltás: a lánc a következő blokk előtt üres. Csak ha a lánc módosítja a jelet (vagy a
      * kikapcsolása még folyik, és késleltet): az ürítés 5 ms-os felúsztatást indít, a bitpontos út pedig érintetlen marad.
@@ -679,6 +684,51 @@ public:
         if (mapping_.state()) mapping_.state()->params.write(pluginParamsFor(p, bridgeActive_));
     }
 
+    /**
+     * Ennyivel később szól egy másik program (a videó) hangja az eszközön (üres: az alapértelmezett), mert a lánc az Equalizer
+     * APO-ban fut. 0: az eszközön nincs bekapcsolva az APO, vagy a plugin nincs beillesztve. Csak egy szál hívja.
+     */
+    double pluginDelayMs(const std::wstring& deviceId) {
+        ParamData d;
+        uint32_t rate = 48000;
+        ApoOnDevice apo;
+        {
+            std::lock_guard<std::mutex> lk(mutex_);
+            d = lastParams_;
+            if (mapping_.state()) rate = mapping_.state()->sampleRate.load();
+            apo = apoOnDevice_;
+        }
+        const uint64_t now = GetTickCount64();
+        if (videoCheckedAt_ == 0 || now - videoCheckedAt_ > 5000 || deviceId != videoDevice_) {
+            videoCheckedAt_ = now;
+            videoDevice_ = deviceId;
+            videoIntegrated_ = pluginIntegrated();
+            videoApo_ = deviceId.empty() ? ApoOnDevice::Unknown : win::apoOnRenderDevice(deviceId);
+        }
+        if (!videoIntegrated_ || (deviceId.empty() ? apo : videoApo_) == ApoOnDevice::No) return 0.0;
+        if (rate != videoFirRate_) {
+            videoFirRate_ = rate;
+            videoFir_ = liveq::firLatencyFor(rate);
+        }
+        bool hasIr = false;
+        {
+            std::lock_guard<std::mutex> ik(irMutex_);
+            hasIr = !ir_.empty();
+        }
+        return win::pluginChainDelayMs(d, rate, videoFir_, hasIr, player_.irDelaySeconds(d));
+    }
+
+    /** A motorban futó lánc késése a hídnál: a mért és az impulzusválaszé. */
+    double engineChainDelayMs() {
+        ParamData d;
+        {
+            std::lock_guard<std::mutex> lk(mutex_);
+            d = lastParams_;
+        }
+        const uint32_t sr = std::max<uint32_t>(1, player_.sampleRate());
+        return 1000.0 * (static_cast<double>(player_.latencySamples()) / sr + player_.irDelaySeconds(d));
+    }
+
     /** Rövid, emberi leírás a tálcaikonhoz. */
     std::wstring label() {
         std::lock_guard<std::mutex> lk(mutex_);
@@ -865,6 +915,13 @@ private:
     aq::log::StableStateLogger sourceLog_{ 2500 };
     std::mutex irMutex_;
     IrData ir_;
+    // a pluginDelayMs() szálának gyorsítótára
+    std::wstring videoDevice_;
+    ApoOnDevice videoApo_ = ApoOnDevice::Unknown;
+    bool videoIntegrated_ = false;
+    uint64_t videoCheckedAt_ = 0;
+    uint32_t videoFirRate_ = 0;
+    liveq::FirLatency videoFir_{};
 };
 
 /** A parancssor UTF-8-ban. A main argv-je a rendszer kódlapján jön, ott az „ő” és az „ű” elveszhet. */
@@ -1245,9 +1302,34 @@ int main(int argc, char** argv) {
     playStats.load(readSmallFile(userFilePath(L"stats.json", false), 64u << 20));
     // Telefonos zeneátvitel gyorsítótára (4b)
     player::PhoneCache phoneCache(player::toUtf8Path(std::filesystem::path(userFilePath(L"phone-cache", true))));
+    // Videó a sorban (video_controller.hpp): a képet az ablak játssza, a hangja megosztott módban a Windows kimenetére megy.
+    // A sor előtt jön létre, mert a sor a megszűnéséig hívja; a sort és a rádiót a visszahívások csak futás közben érik el.
+    player::VideoStore videoStore([](const std::string& doc) {
+        if (!writeFileAtomic(userFilePath(L"videos.json", true), doc)) std::cout << "[Videó] Figyelem: a videos.json nem írható.\n";
+    });
+    videoStore.load(readSmallFile(userFilePath(L"videos.json", false), 16u << 20));
+    std::function<void()> beforeVideo;
+    player::PlayQueue* queueForVideo = nullptr;
+    // Ahová a film szól: a felületen választott kimenet. Amíg a Windows kimenete a kábelen áll („Minden hang”), az
+    // alapértelmezett eszköz (üres), mert a hang onnan jut a hídba.
+    auto videoDeviceId = [&]() -> std::wstring {
+        if (!winLiveBridge.playerDeviceId().empty()) return {};
+        return outputSel.resolve(win::WasapiLoopback::listRenderEndpoints()).id;
+    };
+    player::VideoController::Config videoCfg;
+    videoCfg.send = [relay = cb.relay](uint64_t client, const std::string& text) { relay->sendTo(client, text); };
+    videoCfg.beforePlay = [&] { if (beforeVideo) beforeVideo(); };
+    // A hídnál a láncban maradt hang ürül; az Equalizer APO alatti lánc nem üríthető, a maradéka a folytatáskor szól ki
+    videoCfg.silenced = [&] { if (!filePlayer.isPlaying() && winLiveBridge.dspInEngine()) playerDsp.flush(); };
+    videoCfg.ended = [&](uint64_t token) { if (queueForVideo) queueForVideo->videoEnded(token); };
+    videoCfg.failed = [&](uint64_t token, bool fatal) { if (queueForVideo) queueForVideo->videoFailed(token, fatal); };
+    videoCfg.deviceNow = [&] { return aq_i18n::narrow(videoDeviceId()); };
+    // NINCS MEGVALÓSÍTVA Windowson: inputPeak (a túlvezérelt filmhang jelzése), mert a plugin a bemenetét nem méri
+    player::VideoController videoCtl(videoStore, videoCfg);
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
     player::PlayQueue playQueue(
         filePlayer, [&](const std::string& id, std::string& path) -> bool {
+            if (player::VideoStore::isVideoId(id)) return videoStore.resolve(id, path);   // a hidat a film nem függeszti fel
             // A beépített lejátszó sorból nyíló száma elsőbbséget élvez a rendszerhang-híddal szemben (streamer-célnál
             // a szám a streameren szól: a gép DAC-ja a hídé marad)
             const bool local = !playQueue.redirected();
@@ -1268,7 +1350,15 @@ int main(int argc, char** argv) {
         [](const std::string& doc) {
             if (!writeFileAtomic(userFilePath(L"queue.json", true), doc)) std::cout << "[Lejátszó] Figyelem: a queue.json nem írható.\n";
         });
+    queueForVideo = &playQueue;
+    playQueue.setVideoOutput(&videoCtl);
     playQueue.restore(readSmallFile(userFilePath(L"queue.json", false), 16u << 20));
+    cb.videoHost = [&](uint64_t client, const std::string& type, const json::Value& msg) { videoCtl.hostMessage(client, type, msg); };
+    cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
+    cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
+    cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
+    cb.videoStateJson = [&] { return videoCtl.stateJson(); };
+    cb.videoVersion = [&] { return videoCtl.version(); };
     // Lejátszási listák (3c): a motor tárolja (%APPDATA%\Aqulify\playlists.json)
     player::PlaylistStore playlists([](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"playlists.json", true), doc)) std::cout << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
@@ -1283,7 +1373,8 @@ int main(int argc, char** argv) {
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
     media::SourcePicker mediaPick;
     auto mediaUsePlayer = [&](const media::Info& ext) {
-        return mediaPick.usePlayer(filePlayer.hasTrack(), filePlayer.isPlaying(), ext.available, ext.playing);
+        const media::Info v = videoCtl.info();
+        return mediaPick.usePlayer(v.available || filePlayer.hasTrack(), v.playing || filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [&]() {
         const media::Info ext = mediaSession.snapshot();
@@ -1293,7 +1384,9 @@ int main(int argc, char** argv) {
         return media::toJson(m);
     };
     cb.mediaCommand = [&](const std::string& action, double value) {
-        if (mediaUsePlayer(mediaSession.snapshot())) {
+        const media::Info ext = mediaSession.snapshot();
+        // (bezárt ablak után a sor videója várhat: más lejátszó híján a „lejátszás” azt folytatja)
+        if (mediaUsePlayer(ext) || (!ext.available && playQueue.videoWaiting())) {
             playQueue.command(action, value);
             // Szünet / leállás: a híd (kPlayerGrace múlva) visszaveheti a DAC-ot
             if (action == "stop" || !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
@@ -1306,7 +1399,7 @@ int main(int argc, char** argv) {
         return mediaSession.art(id, mime, bytes, url);
     };
     cb.mediaLyrics = [&](const std::string& id) { return lyricsService.reply(id); };
-    cb.playerOpen = [&](const std::string& path, std::string& error) {
+    auto openFile = [&](const std::string& path, std::string& error) {
         winLiveBridge.suspendForPlayer();
         if (!filePlayer.open(path, &error)) {
             winLiveBridge.resumeAfterPlayer();
@@ -1315,6 +1408,11 @@ int main(int argc, char** argv) {
         }
         std::cout << "[Lejátszó] Szól: " << path << "\n";
         return true;
+    };
+    cb.playerOpen = [&, openFile](const std::string& path, std::string& error) {
+        // Videó közben előbb az áll le; a híd szála nem várhat rá, ezért a fájlt a sor szála nyitja meg
+        if (playQueue.runAfterVideo([openFile, path] { std::string e; openFile(path, e); })) return true;
+        return openFile(path, error);
     };
     cb.playerOpenBypass = [&](const std::string& path, std::string& error) {
         winLiveBridge.suspendForPlayer();
@@ -1438,7 +1536,7 @@ int main(int argc, char** argv) {
     }
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"library.json", true), doc)) std::cout << "[Zenetár] Figyelem: a library.json nem írható.\n";
-    }, &phoneCache);
+    }, &phoneCache, &videoStore);
     // Internetrádió: a felhasználó állomáslistája (%APPDATA%\Aqulify\radio.json); a lejátszás a beépített lejátszón
     radio::StationStore radioStations([](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"radio.json", true), doc)) std::cout << "[Rádió] Figyelem: a radio.json nem írható.\n";
@@ -1451,12 +1549,19 @@ int main(int argc, char** argv) {
     filePlayer.setBeforePlayCallback([&]() {
         radioCtl.cancelPendingIfExternal();
         mediaSession.pauseAllPlaying();
+        videoCtl.stopForOther();   // rádió, UPnP, mérőjel: a videó előbb leáll
         // A rendszerhang-híd a lejátszó nyitása (vagy szünetből folytatása) előtt engedi el a DAC-ot: az eszköz nem
         // nyílik meg kétszer, és a külső lejátszó már áll, így a híd csendben zár (nincs kattanás). A lejátszó a választott
         // kimenetre szól; választás nélkül, amíg a Windows kimenete a kábelen áll, a híd valódi DAC-jára.
         winLiveBridge.suspendForPlayer();
         playerOut.wasapi().setTargetDeviceId(playerTargetId());
     });
+    beforeVideo = [&] {
+        radioCtl.stop();
+        mediaSession.pauseAllPlaying();
+        filePlayer.releaseOutput();   // kizárólagos módban a szünetelő zene is fogná az eszközt
+        winLiveBridge.handOverToSystem();
+    };
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a telefonos vezérlők (BubbleUPnP, mconnect, foobar2000, …) a beépített
     // lejátszón át, a teljes láncon (kizárólagos WASAPI / ASIO, DoP / natív DSD). Alapból ki (audio.json).
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
@@ -1490,6 +1595,7 @@ int main(int argc, char** argv) {
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
+        if (m.video) return media::toJson(m);   // a hely már a hallott hangé: az ablak számol a lánc késésével
         upnpService.patchInfo(m);
         lyricsService.annotate(m);
         return media::toJson(m);
@@ -1922,6 +2028,26 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // A film képe a hang láncának késéséhez igazodik: a motor folyamatosan kiírja, az ablak olvassa (video_delay.hpp)
+    std::atomic<bool> videoDelayQuit{ false };
+    std::thread videoDelayThread([&] {
+        win::VideoDelayLink link(true);
+        win::BridgeDelay viaBridge;
+        std::wstring device;
+        for (unsigned n = 0; !videoDelayQuit; ++n) {
+            if (winLiveBridge.dspInEngine() && !winLiveBridge.isIdle()) {
+                const livebridge::BridgeStatus st = winLiveBridge.bridgeStatus();
+                if (st.active && st.prefilled) viaBridge.sample(st.latencyMs, st.underruns + st.overruns);
+            }
+            if (n % 5 == 0) {
+                if (n % 20 == 0) device = videoDeviceId();   // az eszközlista lekérdezése drágább
+                if (winLiveBridge.playerDeviceId().empty()) link.publish(sources.pluginDelayMs(device));
+                else if (viaBridge.known()) link.publish(viaBridge.ms(sources.engineChainDelayMs(), winLiveBridge.outputBufferedMs()));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    });
+
     auto saveIfDue = [&](bool force) {
         ParamData snapshot;
         bool save = false;
@@ -2091,6 +2217,10 @@ int main(int argc, char** argv) {
     SetConsoleCtrlHandler(&ConsoleCtrl::handle, FALSE);
     s_health.store(nullptr);
     bridge->stop();
+    videoDelayQuit = true;
+    videoDelayThread.join();
+    videoCtl.stop();                      // a félbehagyott film helye megmarad
+    playQueue.setVideoOutput(nullptr);
     updater.stop();
     // A figyelő szál a forrásai (a rendszerhang-híd, a lejátszó, a PlayerDsp) lebontása ELŐTT áll le: a stop()
     // megvárja a futó ütemet, utána a forrásolvasó többé nem fut. A WebSocket-híd (a json() hívója) ekkor már áll.

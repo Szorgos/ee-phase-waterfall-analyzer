@@ -273,6 +273,13 @@ if(WIN32)
     target_link_libraries(test_video_queue PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9v3. Tesztalkalmazás: a film vezérlése utánzott libmpv-vel, és a hang láncának számított késése a valódi láncéval összevetve
+add_executable(test_video_film src/test_video_film.cpp src/video_film.cpp)
+target_link_libraries(test_video_film PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_video_film PRIVATE dl)
+endif()
+
 # 9b1. Tesztalkalmazás: dalszöveg (LRC, kódolások, címkék a valódi dekóderekkel, források sorrendje, betöltő, híd)
 add_executable(test_lyrics src/test_lyrics.cpp)
 target_link_libraries(test_lyrics PRIVATE aq_player ee_dsp_core Threads::Threads)
@@ -533,7 +540,14 @@ if(WIN32)
 
     # Grafikus felület saját ablakban (WebView2; a webview/webview 0.12.0 beépített betöltőjével, WebView2Loader.dll nélkül)
     if(BUILD_WINDOWS_ENGINE)
-        add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp ${EE_RES_DIR}/gui.rc)
+        # Videó az ablakban (libmpv, futás közben, ellenőrzötten betöltve): a Direct3D és a DirectComposition a rendszer része
+        set(AQ_VIDEO_WIN_SRC windows/gui/video_surface_win.cpp windows/gui/video_platform_win.cpp windows/gui/video_package_win.cpp)
+        set_source_files_properties(windows/gui/video_window_win.cpp windows/tools/video_layer_check.cpp
+            windows/tools/video_film_check.cpp windows/tools/video_size_check.cpp ${AQ_VIDEO_WIN_SRC} PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;WINVER=0x0A00")   # Windows 10: GetDpiForWindow, DirectComposition-ablak
+        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
+        add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
+            src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
+        target_link_libraries(AqulifyGui PRIVATE ${AQ_VIDEO_WIN_LIB})
         target_include_directories(AqulifyGui PRIVATE ${EE_RES_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${EE_INCLUDE_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/webview2)
         target_compile_definitions(AqulifyGui PRIVATE UNICODE _UNICODE AQULIFY_VERSION="${PROJECT_VERSION}")
@@ -545,6 +559,38 @@ if(WIN32)
             target_link_options(AqulifyGui PRIVATE /MANIFEST:NO)
             set_property(TARGET AqulifyGui PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
         endif()
+
+        # A videó windowsos részeinek tesztje; a betöltőhöz két saját próba-DLL (2-es és 3-as főverzió) a tesztbe ágyazva
+        foreach(major 2 3)
+            add_library(video_fake_mpv${major} SHARED src/test_video_fake_dll.cpp)
+            target_include_directories(video_fake_mpv${major} PRIVATE ${EE_INCLUDE_DIR})
+            target_compile_definitions(video_fake_mpv${major} PRIVATE AQ_FAKE_MAJOR=${major})
+            set_target_properties(video_fake_mpv${major} PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        endforeach()
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/test_video_win_dll.rc
+            "1 10 \"${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv2.dll\"\n2 10 \"${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv3.dll\"\n")
+        set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/test_video_win_dll.rc PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv2.dll;${CMAKE_CURRENT_BINARY_DIR}/video_fake_mpv3.dll")
+        add_executable(test_video_win src/test_video_win.cpp src/video_film.cpp ${AQ_VIDEO_WIN_SRC}
+            ${CMAKE_CURRENT_BINARY_DIR}/test_video_win_dll.rc)
+        add_dependencies(test_video_win video_fake_mpv2 video_fake_mpv3)
+        target_include_directories(test_video_win PRIVATE ${EE_INCLUDE_DIR})
+        target_compile_definitions(test_video_win PRIVATE UNICODE _UNICODE)
+        target_link_libraries(test_video_win PRIVATE ${AQ_VIDEO_WIN_LIB})
+        # Kézi próbák bejelentkezett asztalon (a tesztkörben nem futnak): a rétegek utánzott filmmel, és valódi film, hang nélkül
+        add_executable(video_layer_check WIN32 EXCLUDE_FROM_ALL windows/tools/video_layer_check.cpp windows/gui/video_surface_win.cpp ${EE_RES_DIR}/gui.rc)
+        add_executable(video_film_check WIN32 EXCLUDE_FROM_ALL windows/tools/video_film_check.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
+            src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
+        add_executable(video_size_check EXCLUDE_FROM_ALL windows/tools/video_size_check.cpp src/video_film.cpp)   # ablak nélkül
+        foreach(tool video_layer_check video_film_check video_size_check)
+            target_include_directories(${tool} PRIVATE ${EE_RES_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${EE_INCLUDE_DIR}
+                ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/webview2)
+            target_compile_definitions(${tool} PRIVATE UNICODE _UNICODE)
+            target_link_libraries(${tool} PRIVATE advapi32 version dwmapi ${AQ_VIDEO_WIN_LIB})
+            if(MINGW)
+                target_link_options(${tool} PRIVATE -municode -static)
+            endif()
+        endforeach()
     endif()
 
     option(BUILD_WINDOWS_SETUP "Aqulify-Setup.exe telepítő (a motort és a plugint is beágyazza)" ON)
@@ -872,7 +918,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
             # Videó az ablakban (libmpv, futás közben betöltve): a kép rajzolásához a GTK saját függőségei kellenek
             pkg_check_modules(AQ_VIDEO_WINDOW IMPORTED_TARGET epoxy wayland-client wayland-egl)
             if(AQ_VIDEO_WINDOW_FOUND)
-                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp src/video_thumbs.cpp)
+                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp src/video_thumbs.cpp src/video_platform_linux.cpp)
                 target_link_libraries(aqulify-gui PRIVATE PkgConfig::AQ_VIDEO_WINDOW Threads::Threads)
                 target_compile_definitions(aqulify-gui PRIVATE AQ_HAVE_VIDEO_WINDOW)
             else()

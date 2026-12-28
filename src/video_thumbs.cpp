@@ -4,16 +4,13 @@
  */
 #include "video_thumbs.hpp"
 #include "media_session.hpp"
-
-#include <gdk-pixbuf/gdk-pixbuf.h>
-#include <glib.h>
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
+#include "video_platform.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -25,22 +22,18 @@ namespace fs = std::filesystem;
 namespace {
 constexpr int kSwSize = 17, kSwFormat = 18, kSwStride = 19, kSwPointer = 20;   // render.h, a 2-es főverzió állandói
 
-std::string cacheDir() { return std::string(g_get_user_cache_dir()) + "/aqulify/video-kepek"; }
-
-std::string dataUrl(const char* bytes, size_t n) {
-    char* b = g_base64_encode(reinterpret_cast<const guchar*>(bytes), n);
-    std::string s = std::string("data:image/jpeg;base64,") + b;
-    g_free(b);
-    return s;
-}
-std::string dataUrl(const std::string& jpeg) { return jpeg.empty() ? "" : dataUrl(jpeg.data(), jpeg.size()); }
-
-std::string jpeg(GdkPixbuf* p) {
-    char* buf = nullptr;
-    gsize n = 0;
-    std::string s;
-    if (p && gdk_pixbuf_save_to_buffer(p, &buf, &n, "jpeg", nullptr, "quality", "78", nullptr)) s.assign(buf, n);
-    g_free(buf);
+std::string dataUrl(const std::string& jpeg) {
+    static const char k[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (jpeg.empty()) return "";
+    std::string s = "data:image/jpeg;base64,";
+    for (size_t i = 0; i < jpeg.size(); i += 3) {
+        const auto at = [&](size_t j) { return j < jpeg.size() ? static_cast<unsigned char>(jpeg[j]) : 0u; };
+        const unsigned v = at(i) << 16 | at(i + 1) << 8 | at(i + 2);
+        s += k[v >> 18];
+        s += k[v >> 12 & 63];
+        s += i + 1 < jpeg.size() ? k[v >> 6 & 63] : '=';
+        s += i + 2 < jpeg.size() ? k[v & 63] : '=';
+    }
     return s;
 }
 
@@ -50,9 +43,10 @@ bool validId(const std::string& id) {
 }
 std::string num(double v) {
     char b[40];
-    g_ascii_formatd(b, sizeof b, "%.3f", std::isfinite(v) ? v : 0.0);
+    std::snprintf(b, sizeof b, "%.3f", std::isfinite(v) ? v : 0.0);   // LC_NUMERIC "C": a libmpv megköveteli
     return b;
 }
+double dbl(const char* s) { return s ? std::strtod(s, nullptr) : 0.0; }
 } // namespace
 
 struct Thumbs::Alive { std::function<void(const std::string&)> emit; };   // csak a fő szál olvassa és üríti
@@ -105,19 +99,13 @@ void Thumbs::shot(const std::string& file) {
 }
 
 void Thumbs::post(std::string json) {
-    struct Msg { std::shared_ptr<Alive> a; std::string s; };
-    g_idle_add(+[](gpointer d) -> gboolean {
-        std::unique_ptr<Msg> m(static_cast<Msg*>(d));
-        if (m->a->emit) m->a->emit(m->s);
-        return G_SOURCE_REMOVE;
-    }, new Msg{ alive_, std::move(json) });
+    platform::post([a = alive_, s = std::move(json)] { if (a->emit) a->emit(s); });
 }
 
 void Thumbs::run() {
     // a libmpv itt létrejövő szálai ezt öröklik: a lejátszás és a hang mindig előbb jut a processzorhoz és a lemezhez
-    setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 19);
-    syscall(SYS_ioprio_set, 1, 0, 3 << 13);
-    const std::string dir = cacheDir();
+    platform::backgroundThread();
+    const fs::path dir = platform::thumbDir();
     std::unique_lock<std::mutex> l(m_);
     for (;;) {
         const auto work = [this] { return quit_ || wantPreview_ || wantLines_ || !posters_.empty() || !shots_.empty(); };
@@ -131,9 +119,7 @@ void Thumbs::run() {
             const std::string f = shots_.front();
             shots_.pop_front();
             l.unlock();
-            GdkPixbuf* p = gdk_pixbuf_new_from_file_at_scale(f.c_str(), kWidth, kWidth, TRUE, nullptr);
-            post("{\"event\":\"shot\",\"src\":\"" + dataUrl(jpeg(p)) + "\"}");
-            if (p) g_object_unref(p);
+            post("{\"event\":\"shot\",\"src\":\"" + dataUrl(platform::jpegFromFile(f, kWidth)) + "\"}");
             l.lock();
         } else if (wantPreview_) {
             wantPreview_ = false;
@@ -161,7 +147,7 @@ void Thumbs::run() {
             const auto it = paths_.find(id);
             const std::string path = it == paths_.end() ? "" : it->second;
             l.unlock();
-            const fs::path file = fs::path(dir) / (id + ".jpg");
+            const fs::path file = dir / (id + ".jpg");
             std::string img;
             std::error_code ec;
             if (std::ifstream in(file, std::ios::binary); in) {
@@ -169,10 +155,10 @@ void Thumbs::run() {
                 fs::last_write_time(file, fs::file_time_type::clock::now(), ec);   // a legrégebben használt törlődik előbb
             } else if (!path.empty() && open(path)) {
                 char* d = api_.get_property_string(mpv_, "duration");
-                const double dur = d ? g_ascii_strtod(d, nullptr) : 0;
+                const double dur = dbl(d);
                 if (d) api_.free(d);
                 img = grab(std::min(dur * 0.1, 300.0));   // az eleje gyakran fekete
-                if (!img.empty() && g_mkdir_with_parents(dir.c_str(), 0700) == 0) {
+                if (!img.empty() && platform::makePrivateDir(dir)) {
                     { std::ofstream(file, std::ios::binary) << img; }
                     prune(dir, kMaxFiles, kMaxBytes);
                 }
@@ -216,17 +202,17 @@ std::string Thumbs::readLines(const std::string& path, double from, double to, i
             const std::string t = get("sub-start"), text = get("sub-text");
             if (!t.empty() && !text.empty() && t != last && t == get("sub-start")) {   // közben nem váltott
                 last = t;
-                const double at = g_ascii_strtod(t.c_str(), nullptr);
+                const double at = dbl(t.c_str());
                 if (at >= from && at <= to) out += (out.empty() ? "{\"t\":" : ",{\"t\":") + num(at) + ",\"text\":\"" + ee_analyzer::media::jsonEscape(text.substr(0, 400)) + "\"}";
             }
-            if (const std::string p = get("time-pos"); !p.empty() && g_ascii_strtod(p.c_str(), nullptr) > to) break;
+            if (const std::string p = get("time-pos"); !p.empty() && dbl(p.c_str()) > to) break;
         }
     }
     api_.terminate_destroy(h);
     return out;
 }
 
-void Thumbs::prune(const std::string& dir, size_t maxFiles, size_t maxBytes) {
+void Thumbs::prune(const fs::path& dir, size_t maxFiles, size_t maxBytes) {
     struct F { fs::path p; fs::file_time_type t; uintmax_t n; };
     std::vector<F> v;
     std::error_code ec;
@@ -259,6 +245,11 @@ bool Thumbs::open(const std::string& path) {
                                     { "vd-lavc-fast", "yes" }, { "sws-fast", "yes" }, { "demuxer-max-bytes", "4MiB" }, { "demuxer-max-back-bytes", "0" },
                                     { "cache", "no" }, { "keep-open", "yes" } })
             api_.set_option_string(mpv_, k, v);
+#ifdef _WIN32
+        // A hivatalos 0.42.0 beépített átméretezője (zimg) 1920x1080-ról 256x144-re páratlan oszloptartományt kér, és a könyvtár
+        // saját ellenőrzése ettől leállítja az egész programot (repack.c 887; windows/tools/video_size_check). A másik átméretező jó.
+        api_.set_option_string(mpv_, "sws-allow-zimg", "no");
+#endif
         aq_mpv::RenderParam p[] = { { aq_mpv::kApiType, const_cast<char*>("sw") }, { aq_mpv::kInvalid, nullptr } };
         if (api_.initialize(mpv_) < 0 || api_.render_context_create(&rc_, mpv_, p) < 0) { rc_ = nullptr; close(); return false; }
     }
@@ -269,7 +260,7 @@ bool Thumbs::open(const std::string& path) {
         bad_ = path;   // sérült vagy dekóder nélküli film: nem próbáljuk újra minden mozdulatnál
         return false;
     }
-    const auto get = [&](const char* k) { char* s = api_.get_property_string(mpv_, k); const double v = s ? g_ascii_strtod(s, nullptr) : 0; if (s) api_.free(s); return v; };
+    const auto get = [&](const char* k) { char* s = api_.get_property_string(mpv_, k); const double v = dbl(s); if (s) api_.free(s); return v; };
     const double dw = get("dwidth"), dh = get("dheight");
     w_ = kWidth;
     h_ = dw > 0 && dh > 0 ? std::clamp(static_cast<int>(std::lround(kWidth * dh / dw / 2)) * 2, 64, 400) : 144;
@@ -317,10 +308,7 @@ std::string Thumbs::grab(double t) {
     if (px_.size() != n * 4) return {};
     std::string rgb(n * 3, '\0');
     for (size_t i = 0; i < n; ++i) for (size_t k = 0; k < 3; ++k) rgb[i * 3 + k] = px_[i * 4 + k];
-    GdkPixbuf* p = gdk_pixbuf_new_from_data(reinterpret_cast<const guchar*>(rgb.data()), GDK_COLORSPACE_RGB, FALSE, 8, w_, h_, w_ * 3, nullptr, nullptr);
-    std::string s = jpeg(p);
-    g_object_unref(p);
-    return s;
+    return platform::jpegFromRgb(reinterpret_cast<const unsigned char*>(rgb.data()), w_, h_);
 }
 
 } // namespace aq_video

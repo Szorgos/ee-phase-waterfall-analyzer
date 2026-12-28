@@ -8,7 +8,7 @@
  *   játszani (video_host). A film útvonala csak neki megy ki, egyetlen kapcsolatra; naplóba, állapotüzenetbe és
  *   hibajelentésbe soha.
  * - Üzenetek: a gazdának video_open és video_cmd; tőle video_event (loaded, position, stopped, ended, error). Minden
- *   esemény a tétel jelét (token) viszi; a régi jelű esemény kiesik.
+ *   esemény a megnyitás jelét (token) viszi; a régi jelű esemény kiesik. Ugyanaz a film újra megnyitva új jelet kap.
  * - A leállás akkor kész, ha a gazda visszajelezte (stopped / ended / error), vagy a kapcsolata megszűnt. A sor a zenét
  *   csak ezután indítja (waitStopped), így a kettő nem szól egyszerre.
  * - A tényleges megjelenést (teljes képernyő, kijelző) a gazda "view" eseménye mondja meg; az állapotban ez áll, nem a kérés.
@@ -106,6 +106,8 @@ public:
         std::function<double()> inputPeak;
         /** A hangkimenet neve, ahová a gazda játsszon. */
         std::string device = "aqulify_sink";
+        /** Ha van, minden megnyitáskor ez adja a kimenet nevét (Windows: a választott végpont; üres: az alapértelmezett). */
+        std::function<std::string()> deviceNow;
     };
     static constexpr int kHostGraceMs = 1500;     // ennyi idő után számít leálltnak, ha a gazda kapcsolata megszűnt
     static constexpr int kSilentMs = 2500;        // élő, de néma gazda: az állapot ezután „nem játszik”
@@ -194,7 +196,9 @@ private:
     // a mostani tétel
     St st_ = St::Idle;
     uint64_t client_ = 0;              // aki játssza (0: a kapcsolata megszűnt, a türelmi időben)
-    uint64_t token_ = 0;
+    uint64_t token_ = 0;                // a megnyitás jele a gazdának: minden megnyitásnál új
+    uint64_t uid_ = 0;                  // a tétel jele a sornak (currentToken, ended, failed)
+    uint64_t opens_ = 0;
     QueueItem item_;
     std::string error_, errorCodec_;
     double pos_ = 0.0, duration_ = 0.0, startedAt_ = 0.0;

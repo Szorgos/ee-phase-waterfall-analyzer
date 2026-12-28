@@ -26,6 +26,7 @@
 #include <shlobj.h>
 
 #include <cstdio>
+#include <memory>
 #include <string>
 
 #include "aq_i18n.hpp"
@@ -34,6 +35,8 @@
 #include "external_url_allow.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "keep_awake.hpp"
+#include "video_package_win.hpp"
+#include "video_window_win.hpp"
 #include "window_fullscreen.hpp"
 
 namespace {
@@ -274,11 +277,15 @@ void CALLBACK occlusionTimer(HWND, UINT, UINT_PTR, DWORD) {
 // window_fullscreen.hpp-ban. Lejátszás közben, teljes képernyőn a kijelző sem sötétül el (aetherKeepDisplayAwake).
 aq_window_fullscreen::Controller g_fullscreen;
 aq_win_fullscreen::BorderlessWindow g_borderless;
+/** Videó az ablakban (video_window_win.hpp); az ablak előtt szűnik meg. */
+std::unique_ptr<aq_video::VideoWindow> g_video;
+bool g_displayAsked = false;   // a felület kérése: lejátszás közben ne sötétüljön el a kijelző
 
 int64_t nowMs() { return static_cast<int64_t>(GetTickCount64()); }
 
 void applyFullscreen(HWND hwnd, aq_window_fullscreen::Step s) {
     bool notify = s.notifyExit;
+    const bool was = g_borderless.active();
     if (s.command >= 0) {
         if (s.command == 1) {
             if (g_borderless.enter(hwnd)) g_fullscreen.windowChanged(true, nowMs());
@@ -293,7 +300,10 @@ void applyFullscreen(HWND hwnd, aq_window_fullscreen::Step s) {
                 static_cast<ICoreWebView2Controller*>(c.value())->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }
     if (notify && g_view) g_view->eval(aq_window_fullscreen::kExitEventJs);
-    if (const bool awake = g_fullscreen.displayAwake(); awake != ee_analyzer::keepawake::requests().display)
+    if (g_video && g_borderless.active() != was) g_video->windowFullscreen(!was);
+    // másik kijelzőn futó filmnél az ablak nem teljes képernyős, de az a kijelző sem sötétülhet el
+    const bool outside = g_displayAsked && g_video && g_video->onOtherScreen();
+    if (const bool awake = outside || g_fullscreen.displayAwake(); awake != ee_analyzer::keepawake::requests().display)
         ee_analyzer::keepawake::setDisplay(awake);
 }
 
@@ -324,8 +334,10 @@ LRESULT CALLBACK closeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    if (msg == WM_DESTROY) g_video.reset();   // a film és a képréteg az ablak előtt
     const LRESULT r = CallWindowProcW(g_origWndProc, hwnd, msg, wp, lp);
     g_borderless.afterMessage(hwnd, msg, lp);
+    if (g_video) g_video->afterMessage(msg);
     return r;
 }
 
@@ -433,11 +445,31 @@ void runWindow(const std::wstring& guiFolder) {
         return "null";
     });
     w.bind("aetherKeepDisplayAwake", [hwnd](const std::string& req) -> std::string {
-        g_fullscreen.requestDisplayAwake(aq_window_fullscreen::parseRequest(req) == 1);
+        g_displayAsked = aq_window_fullscreen::parseRequest(req) == 1;
+        g_fullscreen.requestDisplayAwake(g_displayAsked);
         applyFullscreen(hwnd, {});
         return "null";
     });
     w.init(aq_window_fullscreen::kPageStartJs);
+    // Videó: a lap parancsai, és az események vissza a lapnak
+    if (auto c = w.browser_controller(); hwnd && c.ok()) {
+        g_video = std::make_unique<aq_video::VideoWindow>(
+            hwnd, static_cast<ICoreWebView2Controller*>(c.value()),
+            [&w](const std::string& ev) { w.eval("window.aqVideoEvent && window.aqVideoEvent(" + ev + ")"); }, guiLog);
+        w.init(aq_video::VideoWindow::pageScript());
+        w.bind("aqVideoNative", [](const std::string& req) -> std::string { return g_video ? g_video->call(req) : "null"; });
+        // A letöltött videócsomag: adatai, kiválasztása, ellenőrzése és beállítása (a válasz a végén jön)
+        w.bind("aqVideoPackageInfo", [&w](std::string id, std::string, void*) {
+            if (g_video) g_video->packageInfo([&w, id](const std::string& r) { w.resolve(id, 0, r); });
+            else w.resolve(id, 0, "null");
+        }, nullptr);
+        w.bind("aqVideoPackagePick", [](const std::string&) -> std::string { return g_video ? g_video->packagePick() : "null"; });
+        w.bind("aqVideoPackageInstall", [&w](std::string id, std::string, void*) {
+            if (g_video) g_video->packageInstall([&w, id](const std::string& r) { w.resolve(id, 0, r); });
+            else w.resolve(id, 0, "{\"result\":\"unreadable\"}");
+        }, nullptr);
+        w.bind("aetherPickVideoFile", [hwnd](const std::string&) -> std::string { return jsonQuoteUtf8(aq_video::pickVideoFile(hwnd)); });
+    }
     // Az Equalizer APO eszközválasztója (pl. új USB hangkártya bekapcsolásához): rendszergazdaként indul (UAC)
     w.bind("aetherOpenApoConfigurator", [](const std::string&) -> std::string {
         const std::wstring exe = ee_analyzer::win::eqApoConfiguratorPath();
@@ -480,6 +512,7 @@ void runWindow(const std::wstring& guiFolder) {
     if (hwnd) SetTimer(hwnd, 0xA0C1, 500, occlusionTimer);
     if (hwnd) g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(closeWndProc)));
     w.run();
+    g_video.reset();
     if (hwnd) KillTimer(hwnd, 0xA0C1);
     g_view = nullptr;
     g_viewHwnd = nullptr;
@@ -511,6 +544,8 @@ void useWebViewDataFolder(const wchar_t* name, bool reset) {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    // Próbapéldány: a letöltött videókönyvtár betölthető-e (video_package_win.hpp); ablakot nem nyit
+    if (__argc == 3 && wcscmp(__wargv[1], aq_video::kVideoTrialArg) == 0) return aq_video::runVideoTrial(__wargv[2], aq_video::trustedLibs());
     HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AqulifyGui");
     if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
         activateExistingWindow();

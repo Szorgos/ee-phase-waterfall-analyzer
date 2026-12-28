@@ -95,6 +95,13 @@ public:
         return wasapi_->quantExact();
     }
 
+    /** Ennyi hang van úton a kimenet puffereiben (PCM-nél). */
+    double bufferedMs() const {
+        if (active_.load() == Active::Asio && asio_->isOpen())
+            return 2000.0 * static_cast<double>(asio_->bufferSize()) / (rate_.load() ? rate_.load() : 48000);
+        return wasapi_->bufferedMs();
+    }
+
     /** A jelút adatai a felületnek (a "path" objektum mezői, vessző nélkül kezdve), az "asio" objektummal együtt. */
     std::string statusJson(double dspMs) const {
         const Active act = active_.load();
