@@ -209,7 +209,7 @@ struct BridgeCallbacks {
     std::shared_ptr<Relay> relay = std::make_shared<Relay>();
     void send(const std::string& text) const { if (broadcast) broadcast(text); else relay->send(text); }
     /** Van-e csatlakozott távoli (telefonos) kliens (4d). */
-    std::function<bool()> hasRemoteClient;
+    std::shared_ptr<std::atomic<bool>> hasRemoteClient = std::make_shared<std::atomic<bool>>(false);
     /**
      * A most kiszolgált queueRequest küldője a saját gép vagy rendszergazda jogú párosított eszköz-e. A híd írja a hívás előtt;
      * megosztott, mert a híd a visszahívások másolatával dolgozik, a zenetár pedig az eredetit látja.
@@ -747,7 +747,6 @@ public:
     bool start(BridgeCallbacks cb) {
         cb_ = std::move(cb);
         if (!cb_.broadcast) cb_.broadcast = [this](const std::string& text) { broadcast(text); };
-        if (!cb_.hasRemoteClient) cb_.hasRemoteClient = [this]() -> bool { return hasRemoteClient(); };
         if (!net::startup()) {
             std::cerr << "[WS Bridge] Socket alrendszer indítása sikertelen!\n";
             return false;
@@ -3936,6 +3935,7 @@ private:
         }
         if ((type.rfind("queue_", 0) == 0 || type.rfind("playlist_", 0) == 0) && cb_.queueRequest) {
             if (cb_.senderIsAdmin) *cb_.senderIsAdmin = curIsAdmin();
+            if (cb_.hasRemoteClient) *cb_.hasRemoteClient = hasRemoteClient();
             const std::string reply = cb_.queueRequest(type, msg, remote);
             if (!reply.empty()) sendText(reply);
             return;

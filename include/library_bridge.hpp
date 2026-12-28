@@ -356,7 +356,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                ",\"stats\":" + std::to_string(stats.rev()) + "}";
     };
     cb.libraryStatus = [&lib] { return lib.statusJson(); };
-    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, &cb, admin = cb.senderIsAdmin](const std::string& type, const json::Value& msg, bool remote) -> std::string {
+    cb.queueRequest = [&lib, &queue, &lists, &stats, phoneCache, videos, admin = cb.senderIsAdmin, connected = cb.hasRemoteClient](const std::string& type, const json::Value& msg, bool remote) -> std::string {
         std::string srcErr;   // a videóforrások (files, videos) első hibája
         const bool guest = remote && !(admin && admin->load());
         auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
@@ -371,7 +371,7 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                 player::Playlist p;
                 if (!lists.get(id, p)) return fail("playlist", "unknown");
                 return playlistJson(p, listItems(p, lib, stats), *lib.snapshot(), lib.scanning(),
-                                    &lib, phoneCache, cb.hasRemoteClient ? cb.hasRemoteClient() : false);
+                                    &lib, phoneCache, connected && connected->load());
             };
             // okos lista szabályai az üzenetből: ellenőrzés, egységes alak (rulesOut); hibánál a hiba kódja
             auto rulesOf = [&](const json::Value& v, std::string& rulesOut) -> std::string {

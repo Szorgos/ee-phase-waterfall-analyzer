@@ -183,6 +183,14 @@ print("  2000 szám: %.2f s, ugyanez és még 5000 film: %.2f s" % (rescan, many
 check(many < rescan + 1.5, "a bejárás nem nő érezhetően")
 with open(os.path.join(WORK, "engine.log"), errors="replace") as f:
     check("Titkos" not in f.read(), "a motor naplójában nincs filmcím")
+
+print("[6] Telefonos szám a listában: elérhető, amíg a telefon csatlakozik")
+pl = c.ask("playlist", type="playlist_create", name="Proba")["id"]
+c.ask("playlist", type="playlist_add", id=pl, source="phone_track", track_id="p_0123456789abcdef", title="Telefonos", artist="E", album="A")
+there = c.ask("playlist", type="playlist_get", id=pl)["items"]
+p.ws.s.close()
+gone = until(lambda: not c.ask("playlist", type="playlist_get", id=pl)["items"][0]["available"])
+check(len(there) == 1 and there[0]["available"] is True and gone, "csatlakozva elérhető, lekapcsolódás után nem")
 c.send(type="set_remote", enabled=False)
 time.sleep(0.3)
 print("SIKERTELEN (%d)" % fails if fails else "MINDEN SIKERES")
