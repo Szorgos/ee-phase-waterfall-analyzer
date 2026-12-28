@@ -4,6 +4,7 @@
  * Bass „csak a hatás”), az szándékosan nincs itt; az EQ és a Convolver kapcsolóját a profil fajtája dönti el.
  */
 import type { PresetEntry } from "@/dsp/presets";
+import { isSubsonicOn } from "@/dsp/subsonic";
 import type {
   AutogainParams,
   BassParams,
@@ -171,9 +172,12 @@ export function sameChain(a: ProfileChain, b: ProfileChain): boolean {
   return true;
 }
 
-/** A bekapcsolt modulok felirata (a mentési ablakhoz). */
-export function activeChainLabels(modules: Record<DspModuleId, boolean>): string[] {
-  return CHAIN_MODULES.filter((m) => modules[m.id]).map((m) => m.labelKey);
+/** A bekapcsolt modulok felirata (a mentési ablakhoz); a Mélyvágás a Mono után, mint a DSP-láncban. */
+export function activeChainLabels(s: Pick<ChainSource, "modules" | "monoBass">): string[] {
+  return CHAIN_MODULES.flatMap((m) => [
+    ...(s.modules[m.id] ? [m.labelKey] : []),
+    ...(m.id === "mono" && isSubsonicOn(s) ? ["ctl.monoSubsonic"] : []),
+  ]);
 }
 
 /** Emel-e valamelyik bekapcsolt modul a jel szintjén, miközben a Limiter ki van kapcsolva (figyelmeztetés mentéskor). */

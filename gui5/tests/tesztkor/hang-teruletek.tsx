@@ -168,7 +168,7 @@ export const TERULETEK: HangTerulet[] = [
   { nev: "Színpad – vízesés", mit: "szinpad", allapot: { stageMode: "waterfall" } },
   { nev: "Vízesés – beállítások", mit: "szinpad", allapot: { stageMode: "waterfall" }, nyit: ["btn-wf-settings"], belul: ".aq-popover-panel" },
   { nev: "DSP-lánc", mit: "inspektor", allapot: { moduleParamsOpen: false } },
-  ...[...MODULOK, "outputs" as const].map(
+  ...[...MODULOK, "subsonic" as const, "outputs" as const].map(
     (m): HangTerulet => ({
       nev: `Modul – ${m}`,
       mit: "inspektor",

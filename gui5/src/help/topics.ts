@@ -40,6 +40,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "module.stereo": "stereo-tools",
   "module.bass": "bass-enhancer",
   "module.mono": "mono-melyvagas",
+  "module.subsonic": "melyvagas",
   "module.autogain": "autogain",
   "module.limiter": "limiter",
   "module.outstage": "csatornak-dither",

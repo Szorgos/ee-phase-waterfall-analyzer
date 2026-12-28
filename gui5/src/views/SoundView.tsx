@@ -40,6 +40,7 @@ import { MonoPanel } from "./sound/modules/MonoPanel";
 import { OutputsPanel } from "./sound/modules/OutputsPanel";
 import { OutstagePanel } from "./sound/modules/OutstagePanel";
 import { StereoPanel } from "./sound/modules/StereoPanel";
+import { SubsonicPanel } from "./sound/modules/SubsonicPanel";
 import { WayEqDialog } from "./sound/WayEqDialog";
 
 function EqStageCard() {
@@ -165,6 +166,8 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
         return <StereoPanel />;
       case "mono":
         return <MonoPanel />;
+      case "subsonic":
+        return <SubsonicPanel />;
       case "autogain":
         return <AutogainPanel />;
       case "outstage":

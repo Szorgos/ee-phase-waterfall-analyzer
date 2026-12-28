@@ -1,5 +1,6 @@
 import { ChevronRight, X } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
+import { isSubsonicOn } from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -29,6 +30,7 @@ const CHAIN_GROUPS: readonly ChainGroupDef[] = [
       { id: "stereo", labelKey: "mod.stereo" },
       { id: "bass", labelKey: "mod.bass" },
       { id: "mono", labelKey: "mod.mono" },
+      { id: "subsonic", labelKey: "ctl.monoSubsonic" },
     ],
   },
   {
@@ -85,7 +87,7 @@ function ModuleParamsRegion({
 }
 
 /**
- * DSP-lánc az inspektorban (DESIGN.md 2. pont, 3 csoport × 4 modul).
+ * DSP-lánc az inspektorban (DESIGN.md 2. pont, 3 csoport).
  * - A modul nevére kattintás nem kapcsol: más modulnál kijelöl és lenyitja a beállításait,
  *   a kijelöltnél nyit/csuk (harmonika, egyszerre egy; induláskor becsukva, 5.1.1).
  * - A beállítás tartalmát a szülő adja (`renderParams`), a lánc nem importálja a paneleket (DESIGN 2.1).
@@ -104,7 +106,8 @@ export function DspChainInspector({
   const modules = useDspStore((s) => s.modules);
   const caps = useDspStore((s) => s.caps);
   const multiout = useDspStore((s) => s.multiout);
-  const subsonicHz = useDspStore((s) => s.monoBass.subsonicHz);
+  // A Mélyvágás a Mono kapcsolójától függetlenül szól, ezért saját sora van; az állása a `set_mono` értékéből jön
+  const subsonicOn = useDspStore(isSubsonicOn);
   const selectedModule = useDspStore((s) => s.selectedModule);
   const paramsOpen = useDspStore((s) => s.moduleParamsOpen);
   const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
@@ -125,10 +128,10 @@ export function DspChainInspector({
       : null;
 
   const isOn = (id: ChainModuleId): boolean =>
-    id === "outputs" ? Boolean(multiout?.enabled) : Boolean(modules[id]);
+    id === "outputs" ? Boolean(multiout?.enabled) : id === "subsonic" ? subsonicOn : Boolean(modules[id]);
 
   const activeCount =
-    Object.values(modules).filter(Boolean).length + (hasMultiout && multiout?.enabled ? 1 : 0);
+    Object.values(modules).filter(Boolean).length + (subsonicOn ? 1 : 0) + (hasMultiout && multiout?.enabled ? 1 : 0);
 
   const closeDetail = () => {
     if (!openMod) return;
@@ -211,15 +214,6 @@ export function DspChainInspector({
                         />
                       )}
                       <span className="min-w-0 truncate">{label}</span>
-                      {/* A mélyvágás a Mono kapcsolójától függetlenül szól: „KI” mellett is látszania kell */}
-                      {mod.id === "mono" && hasEngineState && subsonicHz > 0 && (
-                        <span
-                          className="min-w-0 truncate text-[11px] font-normal text-ink-muted tabular-nums"
-                          data-testid="dsp-subsonic-badge"
-                        >
-                          {t("mono.subBadge", { hz: subsonicHz })}
-                        </span>
-                      )}
                     </button>
                     <button
                       type="button"

@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2, ChevronUp } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { SignalPathCard, useSignalPath } from "@/components/SignalPathCard";
+import { isSubsonicOn } from "@/dsp/subsonic";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -12,7 +13,7 @@ export const STORAGE_NP_DSP_OPEN = "aqulify_np_dsp_open";
 interface QuickModuleDef {
   id: DspModuleId;
   labelKey: string;
-  /** Teljes modulnév buborékhoz és képernyőolvasóhoz (pl. Mono → „Mono és mélyvágás”) */
+  /** Teljes modulnév buborékhoz és képernyőolvasóhoz (pl. Mono → „Mono basszus”) */
   fullLabelKey?: string;
 }
 
@@ -33,7 +34,7 @@ export const EXTRA_DSP_MODULES: readonly QuickModuleDef[] = [
 ];
 
 /** A jelút sorában a bekapcsolt modulok neve (a lánc sorrendjében); a Hangzás nézet ugyanezeket a neveket használja */
-const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
+const MODULE_NAME_KEYS: readonly (readonly [DspModuleId | "subsonic", string])[] = [
   ["eq", "mod.eq"],
   ["convolver", "mod.convolver"],
   ["loudness", "mod.loudness"],
@@ -42,6 +43,7 @@ const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
   ["stereo", "mod.stereo"],
   ["bass", "mod.bass"],
   ["mono", "mod.mono"],
+  ["subsonic", "ctl.monoSubsonic"],
   ["autogain", "mod.autogain"],
   ["limiter", "mod.limiter"],
   ["outstage", "os.tab"],
@@ -97,6 +99,7 @@ export function DspCard() {
   const offline = !connected;
 
   const modules = useDspStore((s) => s.modules);
+  const subsonicOn = useDspStore(isSubsonicOn);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const playing = usePlayerStore((s) => s.media.playing);
 
@@ -106,7 +109,7 @@ export function DspCard() {
 
   const open = useNpDspOpen();
 
-  const activeNames = MODULE_NAME_KEYS.filter(([id]) => modules[id]).map(([, key]) => t(key));
+  const activeNames = MODULE_NAME_KEYS.filter(([id]) => (id === "subsonic" ? subsonicOn : modules[id])).map(([, key]) => t(key));
   const dspLine = streaming
     ? t("streamer.originalFile")
     : masterBypass

@@ -18,7 +18,8 @@ export type DspModuleId =
   | "limiter"
   | "outstage";
 
-export type ChainModuleId = DspModuleId | "outputs";
+/** A DSP-lánc sorai. A „subsonic” (Mélyvágás) kapcsolója a `set_mono` üzenet `subsonic` mezője (0 = ki), nincs `set_module_*` párja. */
+export type ChainModuleId = DspModuleId | "outputs" | "subsonic";
 
 export interface TargetInfo {
   id: string;

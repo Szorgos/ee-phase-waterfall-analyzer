@@ -293,16 +293,17 @@ describe("1.6 élő mélyvágás kikapcsolt Mono mellett", () => {
       useDspStore.setState((s) => ({
         hasEngineState: true,
         modules: { ...s.modules, mono: false },
-        monoBass: { ...s.monoBass, subsonicHz },
+        monoBass: { ...s.monoBass, subsonicHz, mode: 0, subMode: 0 },
       }))
     );
-  it("a Mono sora kiírja a frekvenciát, 0-nál nincs jelzés", () => {
+  it("a Mélyvágás saját sora BE, 0-nál KI; a Mono sora nem beszél róla (2026-12-28)", () => {
+    const be = (id: string) => host.querySelector(`[data-dsp-switch="${id}"]`)!.getAttribute("aria-checked");
     setSub(38);
     render(<div>{buildSoundViewSlots().inspector}</div>);
-    expect(q("dsp-subsonic-badge")!.textContent).toBe("Mélyvágás 38 Hz");
-    expect(q("dsp-subsonic-badge")!.closest("[data-dsp-row]")!.getAttribute("data-dsp-row")).toBe("mono");
+    expect([be("mono"), be("subsonic")]).toEqual(["false", "true"]);
+    expect(host.querySelector('[data-dsp-row="mono"]')!.textContent).not.toContain("Mélyvágás");
     setSub(0);
-    expect(q("dsp-subsonic-badge")).toBeNull();
+    expect(be("subsonic")).toBe("false");
     expect(hu("mono.subHint1hz")).toContain("Mono kapcsolójától függetlenül");
   });
 });
