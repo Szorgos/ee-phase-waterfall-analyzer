@@ -291,6 +291,32 @@ describe("videó a Most szól nézetben", () => {
     expect(q("video-too-loud")).toBeNull();
   });
 
+  it("lassú H.264-dekóder: gomb a kodeklaphoz, de csak mért lemaradásnál, és csak Fedorán", () => {
+    const megy = (slowDecoder: boolean, codecGuide: "" | "fedora", avsyncMs: number) => {
+      act(() => useVideoStore.setState({ codecGuide }));
+      start();
+      nativeEvent({ token: 7, event: "loaded", container: "matroska", bytes: 1e9, slowDecoder });
+      for (let i = 0; i < 20; i++) nativeEvent({ token: 7, event: "position", position: i / 4, playing: true, avsyncMs, dropped: 0, frame: i * 6, wait: "" });
+    };
+    megy(true, "fedora", 5);
+    expect(q("video-slow")).toBeNull();   // a lassú dekóder is bírja ezt a filmet: nincs jelzés
+    megy(false, "fedora", 900);
+    expect(q("video-slow")).not.toBeNull();
+    expect(q("btn-codec-guide-slow")).toBeNull();   // a gép lassú, nem a dekóder
+    megy(true, "", 900);
+    expect(q("btn-codec-guide-slow")).toBeNull();   // máshol a két parancs nem segít
+    megy(true, "fedora", 900);
+    expect(q("video-slow")!.textContent).toContain("a kép elmaradhat a hangtól");
+    expect(q("btn-codec-guide-slow")!.textContent).toBe("H.264: mit tehetek?");
+    click("btn-codec-guide-slow");
+    const lap = document.querySelector('[data-testid="dialog-codec-guide"]')!;
+    expect(lap.querySelector("h3")!.textContent).toBe("A H.264-dekóder lassú ehhez a filmhez");
+    expect([...lap.querySelectorAll("code")].map((c) => c.textContent)).toEqual([...FEDORA_COMMANDS]);
+    act(() => lap.querySelector<HTMLButtonElement>('[data-testid="btn-codec-back"]')!.click());
+    expect(document.querySelector('[data-testid="codec-guide"]')).toBeNull();
+    act(() => useVideoStore.setState({ codecGuide: "" }));
+  });
+
   it("akadozás a szűkített H.264-dekóderrel: nem a gépet hibáztatja", () => {
     start();
     nativeEvent({ token: 7, event: "loaded", container: "matroska", bytes: 1e9, slowDecoder: true });

@@ -4455,6 +4455,7 @@
   "video.fed.intro": "Fedoras egen pakke mangler H.265, og dens H.264 er langsom. Det fulde sæt kommer fra pakkekilden RPM Fusion. Det kræver to kommandoer i en terminal:",
   "video.fed.titleSound": "Dekoderen til filmens lyd mangler: {codec}",
   "video.fed.introSound": "Fedoras egen pakke indeholder ikke dette lydformat. Det fulde sæt kommer fra RPM Fusion-arkivet. Det kræver to kommandoer i en terminal:",
+  "video.fed.titleSlow": "H.264-dekoderen er for langsom til denne film",
   "video.fed.step1": "Slå RPM Fusion til",
   "video.fed.step2": "Skift til det fulde sæt",
   "video.fed.note": "RPM Fusion er hverken en del af Fedora eller Aqulify. Skiftet gælder hele computeren. Aqulify kører ingen af kommandoerne selv. Genstart Aqulify bagefter.",
@@ -4601,5 +4602,5 @@
   "why.listEmpty": "Denne liste er stadig tom",
   "video.tooLoud": "Lyden i denne film er for kraftig nogle steder og kan forvrænge. Limiter beskytter mod det.",
   "video.limiterOn": "Slå Limiter til",
-  "video.d.slowDecoder": "Filmen hakker, sandsynligvis ikke på grund af computeren: systemets H.264-dekoder er for langsom til den. Med et komplet sæt codecs kan den måske køre jævnt."
+  "video.d.slowDecoder": "Filmen hakker, og billedet kan komme bagud i forhold til lyden, sandsynligvis ikke på grund af computeren: systemets H.264-dekoder er for langsom til den. Med et komplet sæt codecs kan den måske køre jævnt."
 }

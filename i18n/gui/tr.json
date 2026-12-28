@@ -4455,6 +4455,7 @@
   "video.fed.intro": "Fedora'nın kendi paketinde H.265 yok, H.264 ise yavaş. Tam set RPM Fusion deposundan gelir. Terminalde iki komut gerekir:",
   "video.fed.titleSound": "Bu filmin sesi için kod çözücü eksik: {codec}",
   "video.fed.introSound": "Fedora'nın kendi paketi bu ses biçimini içermez. Tam set RPM Fusion deposundan gelir. Terminalde iki komut gerekir:",
+  "video.fed.titleSlow": "H.264 kod çözücü bu film için çok yavaş",
   "video.fed.step1": "RPM Fusion'ı açma",
   "video.fed.step2": "Tam sete geçme",
   "video.fed.note": "RPM Fusion ne Fedora'nın ne de Aqulify'ın parçasıdır. Değişiklik tüm bilgisayarı etkiler. Aqulify bu komutların hiçbirini kendiliğinden çalıştırmaz. Ardından Aqulify'ı yeniden başlatın.",
@@ -4601,5 +4602,5 @@
   "why.listEmpty": "Bu liste henüz boş",
   "video.tooLoud": "Bu filmin sesi yer yer fazla yüksek ve bozulabilir. Limiter buna karşı korur.",
   "video.limiterOn": "Limiter'ı aç",
-  "video.d.slowDecoder": "Film takılıyor, büyük olasılıkla bilgisayar yüzünden değil: sistemin H.264 kod çözücüsü bu film için çok yavaş. Tam bir kodek setiyle akıcı oynatılabilir."
+  "video.d.slowDecoder": "Film takılıyor ve görüntü sesin gerisinde kalabilir, büyük olasılıkla bilgisayar yüzünden değil: sistemin H.264 kod çözücüsü bu film için çok yavaş. Tam bir kodek setiyle akıcı oynatılabilir."
 }

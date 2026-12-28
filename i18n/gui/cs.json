@@ -4455,6 +4455,7 @@
   "video.fed.intro": "Vlastní balíček Fedory neobsahuje H.265 a jeho H.264 je pomalý. Úplná sada pochází z repozitáře RPM Fusion. Jsou potřeba dva příkazy v terminálu:",
   "video.fed.titleSound": "Pro zvuk tohoto filmu chybí dekodér: {codec}",
   "video.fed.introSound": "Vlastní balíček Fedory tento zvukový formát neobsahuje. Úplná sada pochází z repozitáře RPM Fusion. Jsou potřeba dva příkazy v terminálu:",
+  "video.fed.titleSlow": "Dekodér H.264 je pro tento film příliš pomalý",
   "video.fed.step1": "Zapnutí RPM Fusion",
   "video.fed.step2": "Přechod na úplnou sadu",
   "video.fed.note": "RPM Fusion není součástí Fedory ani Aqulify. Změna platí pro celý počítač. Aqulify žádný z příkazů samo nespouští. Potom Aqulify restartujte.",
@@ -4601,5 +4602,5 @@
   "why.listEmpty": "Tento seznam je zatím prázdný",
   "video.tooLoud": "Zvuk tohoto filmu je místy příliš silný a může se zkreslovat. Limiter před tím chrání.",
   "video.limiterOn": "Zapnout Limiter",
-  "video.d.slowDecoder": "Film se zasekává, pravděpodobně ne kvůli počítači: systémový dekodér H.264 je pro něj příliš pomalý. S úplnou sadou kodeků může běžet plynule."
+  "video.d.slowDecoder": "Film se zasekává a obraz se může opožďovat za zvukem, pravděpodobně ne kvůli počítači: systémový dekodér H.264 je pro něj příliš pomalý. S úplnou sadou kodeků může běžet plynule."
 }

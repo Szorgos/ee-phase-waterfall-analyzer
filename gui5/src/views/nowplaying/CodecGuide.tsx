@@ -49,13 +49,16 @@ function Command({ n, title, text, t }: { n: number; title: string; text: string
   );
 }
 
-/** sound: a kép megy, csak a film hangjához hiányzik a dekóder. */
-export function CodecGuide({ codec, t, onBack, sound = false }: { codec: string; t: T; onBack: () => void; sound?: boolean }) {
-  const title = t(sound ? "video.fed.titleSound" : "video.fed.title", { codec });
+/** Miért kell a lap: a képhez hiányzik a dekóder, csak a hanghoz hiányzik, vagy megvan, de lassú (a szűkített H.264). */
+export type GuideReason = "picture" | "sound" | "slow";
+export const GUIDE_TITLE: Record<GuideReason, string> = { picture: "video.fed.title", sound: "video.fed.titleSound", slow: "video.fed.titleSlow" };
+
+export function CodecGuide({ codec, t, onBack, reason = "picture" }: { codec: string; t: T; onBack: () => void; reason?: GuideReason }) {
+  const title = t(GUIDE_TITLE[reason], { codec });
   return (
     <section className="aq-vid-guide" aria-label={title} data-testid="codec-guide">
       <h3>{title}</h3>
-      <p>{t(sound ? "video.fed.introSound" : "video.fed.intro")}</p>
+      <p>{t(reason === "sound" ? "video.fed.introSound" : "video.fed.intro")}</p>
       <ol>
         <Command n={1} title={t("video.fed.step1")} text={FEDORA_COMMANDS[0]} t={t} />
         <Command n={2} title={t("video.fed.step2")} text={FEDORA_COMMANDS[1]} t={t} />

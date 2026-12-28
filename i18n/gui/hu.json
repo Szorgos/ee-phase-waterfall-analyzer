@@ -4457,6 +4457,7 @@
   "video.fed.intro": "A Fedora saját csomagjából kimarad a H.265, a H.264 pedig lassú. A teljes készlet az RPM Fusion csomagtárból jön. Két parancs kell hozzá, terminálban:",
   "video.fed.titleSound": "A film hangjához hiányzik a dekóder: {codec}",
   "video.fed.introSound": "A Fedora saját csomagjából ez a hangformátum kimarad. A teljes készlet az RPM Fusion csomagtárból jön. Két parancs kell hozzá, terminálban:",
+  "video.fed.titleSlow": "A H.264-dekóder lassú ehhez a filmhez",
   "video.fed.step1": "Az RPM Fusion bekapcsolása",
   "video.fed.step2": "Csere a teljes készletre",
   "video.fed.note": "Az RPM Fusion nem a Fedora és nem az Aqulify része. A csere az egész gépre vonatkozik. Az Aqulify egyik parancsot sem futtatja le magától. Utána indítsd újra az Aqulify-t.",
@@ -4603,5 +4604,5 @@
   "why.listEmpty": "Ez a lista még üres",
   "video.tooLoud": "Ennek a filmnek a hangja helyenként túl erős, és torzíthat. A Limiter ettől véd.",
   "video.limiterOn": "Limiter bekapcsolása",
-  "video.d.slowDecoder": "A film akadozik, valószínűleg nem a gép miatt: a rendszer H.264-dekódere lassú hozzá. Teljes kodekkészlettel folyamatos lehet."
+  "video.d.slowDecoder": "A film akadozik, és a kép elmaradhat a hangtól, valószínűleg nem a gép miatt: a rendszer H.264-dekódere lassú hozzá. Teljes kodekkészlettel folyamatos lehet."
 }
