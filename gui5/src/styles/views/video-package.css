@@ -1,0 +1,175 @@
+/* „Csomag a videóhoz” (elfogadott rajz: _eszkozok/rajzok-2026-12-28/3-csomag-beszerzese-windows.png) */
+.aq-dialog-popup.aq-vpk {
+  width: min(560px, calc(100vw - 32px));
+  padding: 18px 20px;
+  border-radius: var(--r-card);
+  font-size: var(--fs-base);
+}
+
+.aq-vpk > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.aq-vpk-text {
+  margin: 0 0 12px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+
+.aq-vpk strong {
+  font-size: var(--fs-h);
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.aq-vpk code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.aq-vpk-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px 20px;
+  margin: 0;
+  padding: 13px 14px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-0);
+  line-height: 1.45;
+}
+
+.aq-vpk-facts dt {
+  color: var(--ink-muted);
+}
+
+.aq-vpk-facts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.aq-vpk-facts dd > code {
+  display: block;
+}
+
+.aq-vpk-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.aq-vpk-file > .aq-btn {
+  flex: none;
+}
+
+.aq-vpk-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: vpk;
+}
+
+.aq-vpk-steps > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 13px;
+  border-bottom: var(--stroke) solid var(--border);
+  font-size: var(--fs-h);
+  counter-increment: vpk;
+}
+
+.aq-vpk-steps > li::before {
+  content: counter(vpk);
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: var(--stroke) solid var(--border-strong);
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.aq-vpk-steps > li > span {
+  flex: 1 1 180px;
+}
+
+.aq-vpk small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.aq-vpk small > code {
+  color: var(--ink);
+}
+
+.aq-vpk-help {
+  margin: 12px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-muted);
+}
+
+.aq-vpk-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.aq-vpk-result {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: var(--stroke) solid color-mix(in oklab, var(--ok) 60%, transparent);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-2);
+  line-height: 1.5;
+}
+
+.aq-vpk-result > svg {
+  flex: none;
+  color: var(--ok-text);
+}
+
+.aq-vpk-result strong,
+.aq-vpk-result span {
+  display: block;
+}
+
+.aq-vpk-result[data-ok="false"] {
+  border-color: color-mix(in oklab, var(--danger) 60%, transparent);
+}
+
+.aq-vpk-result[data-ok="false"] > svg {
+  color: var(--danger-text);
+}
+
+.aq-vpk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.aq-vpk-actions > .aq-btn,
+.aq-vpk-steps .aq-btn {
+  min-height: 34px;
+}

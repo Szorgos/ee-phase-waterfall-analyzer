@@ -17,9 +17,10 @@ import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { useVideoStore } from "@/store/videoStore";
+import { retryOpen, useVideoStore } from "@/store/videoStore";
 import { VideoOpenMenu } from "@/views/nowplaying/VideoOpen";
 import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
+import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { videoErrorText } from "@/views/nowplaying/VideoStage";
 import { hasNativeVideoPicker } from "@/ws/nativeBridge";
 
@@ -95,9 +96,13 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       </div>
 
       {openError && (
-        <p className="m-0 text-[12px] text-danger shrink-0" role="alert" data-testid="video-open-error">
-          {videoErrorText(openError, undefined, t)}
-        </p>
+        <div className="flex flex-col items-start gap-2 text-[12px] text-danger shrink-0" role="alert" data-testid="video-open-error">
+          {openError === "no_player" ? (
+            <VideoPackageNeed fallback={videoErrorText(openError, undefined, t)} resume={retryOpen()} />
+          ) : (
+            videoErrorText(openError, undefined, t)
+          )}
+        </div>
       )}
 
       {!showBackToChain && <ResumeRow />}
