@@ -19,11 +19,12 @@ module adds a little of these. **Even** overtones blend in, **odd** ones stand o
 ## Steps
 1. Open the [Sound](ui:view.sound) page and choose the [Harmonics](ui:mod.harmonics) module.
 2. Pick a mood. This also turns the module on.
-3. Set the [How much?](ui:harm.amount) slider.
+3. Set the [How much?](ui:harm.amount) slider, or type the number next to it. Double-click it to go back to 100%.
 4. Switch between [Processed](ui:ab.processed) and [Original](ui:ab.original).
 
 ## Other settings
 - **Bands:** lows, mids and highs are set separately. You can drag the limits on the picture.
+  Double-clicking a band's slider puts it back to the value of the chosen mood.
 - [Only this band acts](ui:harm.solo) – the music stays complete; only the effect of the other bands goes silent.
 - [At equal loudness](ui:harm.match) – leave it on, otherwise the louder one seems better.
 - [Grows with loudness](ui:harm.dynLoud) – quiet parts stay clean, loud ones get more colour.

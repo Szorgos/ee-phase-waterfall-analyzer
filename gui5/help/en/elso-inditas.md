@@ -43,7 +43,8 @@ If you are seeing the program for the first time, or cannot find something in it
 If you cannot find a setting, type its name into the [Search settings](ui:set.search) field on the [Settings](ui:nav.settings) page. The ones you
 need less often are under [More settings](ui:set.more).
 
-You can also switch with the keyboard: Alt+1 to Alt+5. The [Tools](ui:nav.tools) page opens where you last left it; the
+You can also switch with the keyboard: Alt+1 to Alt+5. On the Sound page the first Tab shows the [Skip to the DSP chain](ui:chain.skip)
+button; Enter takes you to the modules. The [Tools](ui:nav.tools) page opens where you last left it; the
 [Tools](ui:nav.tools) button at the top left takes you back to the full list.
 
 The **side panel** at the edge of the window holds the detailed settings, for example the list of sound modules. In a

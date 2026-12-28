@@ -6,8 +6,9 @@ import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { EQ_ZOOM_MAX } from "@/dsp/eqView";
 import { FREQ_RANGE_OPTIONS, type FreqRangeId } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_EQ_ZOOM, useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
 import { useEqCurveSwitch } from "./CurveSwitches";
 import { EqTargetPopover } from "./EqTargetPopover";
@@ -420,7 +421,7 @@ export function EqHeaderControls() {
                       onChange={(e) => setEqGraphOption({ eqZoomX: Number(e.target.value), eqAutoFit: false })}
                       className="aq-range aq-eq-zoom-slider"
                       aria-label={t("zoom.sliderTitle")}
-                      title={t("zoom.sliderTitle")}
+                      {...sliderReset(t, `${DEFAULT_EQ_ZOOM.toFixed(1)}×`, () => setEqGraphOption({ eqZoomX: DEFAULT_EQ_ZOOM, eqAutoFit: false }), t("zoom.sliderTitle"))}
                       data-testid="slider-eq-zoom"
                     />
                     <button

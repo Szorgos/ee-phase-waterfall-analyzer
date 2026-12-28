@@ -1,7 +1,7 @@
 import { ModulePanelHeader, ParamSlider } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_AUTOGAIN, useDspStore } from "@/store/dspStore";
 
 /**
  * Autogain paraméterpanel (F-041): célhangosság + legnagyobb korrekció.
@@ -30,6 +30,7 @@ export function AutogainPanel() {
         <ParamSlider
           label={t("agc.target")}
           value={agc.target}
+          def={DEFAULT_AUTOGAIN.target}
           min={-30}
           max={-6}
           step={0.5}
@@ -41,6 +42,7 @@ export function AutogainPanel() {
         <ParamSlider
           label={t("agc.maxGain")}
           value={agc.maxGain}
+          def={DEFAULT_AUTOGAIN.maxGain}
           min={0.5}
           max={12}
           step={0.5}

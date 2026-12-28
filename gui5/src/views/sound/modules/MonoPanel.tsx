@@ -1,7 +1,7 @@
 import { ModulePanelHeader, ParamSlider } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_MONO, useDspStore } from "@/store/dspStore";
 import { QualityNote } from "../SoundQualityCard";
 import {
   MODE_FIR,
@@ -119,6 +119,7 @@ export function MonoPanel() {
         <ParamSlider
           label={t("ctl.monoAmount")}
           value={mono.amount}
+          def={DEFAULT_MONO.amount}
           min={0}
           max={100}
           step={1}
@@ -131,6 +132,7 @@ export function MonoPanel() {
         <ParamSlider
           label={t("ctl.monoFreq")}
           value={mono.freqHz}
+          def={DEFAULT_MONO.freqHz}
           min={40}
           max={250}
           step={1}

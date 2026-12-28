@@ -189,6 +189,23 @@ export function moodOf(p: HarmonicsParams): MoodId | null {
   return MOODS.find((m) => same(m.pct))?.id ?? null;
 }
 
+/**
+ * A sávok alapértékei a dupla kattintáshoz: a mostani beállításhoz legközelebbi hangulaté. Egy elhúzott csúszka után a
+ * `moodOf` már „Saját”-ot mond, ezért itt az dönt, melyik hangulattal egyezik a legtöbb érték (egyenlőnél a kisebb eltérés).
+ * 3 és 5 sávnál a hangulat átosztott értékei számítanak. Állapot nélküli, így mentett profilnál és újraindítás után is jó.
+ */
+export function defaultPct(p: HarmonicsParams): number[][] {
+  let best: number[][] = [], hits = -1, diff = 0;
+  for (const m of MOODS) {
+    const mood = mergeHarmonics(DEFAULT_HARMONICS, moodPatch(m.id));
+    const pct = (p.bands === mood.bands ? mood.pct : rebandPatch(mood, p.bands).pct!).slice(0, p.bands);
+    const d = pct.flatMap((r, b) => r.map((v, k) => Math.abs(v - p.pct[b]![k]!)));
+    const h = d.filter((v) => v < 0.05).length, sum = d.reduce((a, v) => a + v, 0);
+    if (h > hits || (h === hits && sum < diff)) [best, hits, diff] = [pct, h, sum];
+  }
+  return best;
+}
+
 /** A pillanatnyi jelleggörbe: a két szomszédos munkapont görbéje között, ahogy a motor is számol. */
 export function curveNow(m: Pick<HarmonicsModel, "y" | "shifts" | "curves">, shift = 0): number[] {
   const { shifts, curves } = m;

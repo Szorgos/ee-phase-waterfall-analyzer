@@ -28,10 +28,12 @@ For headphones, it is best to start with a ready-made profile. For speakers in a
 2. Double-click the curve where you want a change. A new band appears and the EQ turns on.
 3. Drag the point up (louder) or down (quieter). Drag it sideways to choose a different part of the sound.
 4. **Q** sets the width. A small number is a wide change, a large number is a narrow one.
+   Double-click one of the band's sliders to go back to its default, such as 0 dB.
 5. Listen, then switch between [Processed](ui:ab.processed) and [Original](ui:ab.original).
 
 2–3 dB can be a good start; let your ears decide. The dB is the unit for differences in loudness. The [Delete](ui:band.delete) button removes a
-band you don't want; you can undo this for a few seconds.
+band you don't want; you can undo this for a few seconds. The [Band table](ui:eq.table) below the chart also lists the bands as numbers; it
+opens by itself with the first band.
 
 ## Which band type does what?
 Choose from the [Type:](ui:band.type) list in the band's settings. You will mostly need these:

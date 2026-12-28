@@ -1,5 +1,5 @@
 import { Card } from "@/components/ui/Card";
-import { COMP_PRESETS, compHasEffect, compPresetOf, compPresetPatch, type CompPresetId } from "@/dsp/compressor";
+import { COMP_PRESETS, compDefaults, compHasEffect, compPresetOf, compPresetPatch, type CompPresetId } from "@/dsp/compressor";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { ClipWarning, HarmSlider, useClipping, useNumbers, useT } from "../harmonics/parts";
@@ -32,7 +32,7 @@ function Presets() {
   };
   return (
     <>
-      <HarmSlider label={t("comp.amount")} value={p.amount} max={100} kind="flat" onChange={(amount) => setCompressor({ amount })} testId="comp-amount" />
+      <HarmSlider label={t("comp.amount")} value={p.amount} def={compDefaults(p).amount} max={100} kind="flat" onChange={(amount) => setCompressor({ amount })} testId="comp-amount" />
       <div className="aq-harm-moods" role="group" aria-label={t("comp.modes")}>
         {COMP_PRESETS.map((m) => (
           <button key={m.id} type="button" aria-pressed={cur === m.id} onClick={() => pick(m.id)} data-testid={`comp-preset-${m.id}`}>

@@ -1,3 +1,4 @@
+import { sliderReset } from "@/components/sliderReset";
 import { useState, type KeyboardEvent } from "react";
 import { AlertTriangle, CheckCircle2, RotateCcw } from "lucide-react";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
@@ -141,6 +142,7 @@ export function SubsonicQuestionCard({
             onPointerCancel={() => setDragging(false)}
             onBlur={() => setDragging(false)}
             onChange={(e) => setSubsonicCustomHz(seriesKey, Number(e.target.value))}
+            {...sliderReset(t, `${SUBSONIC_DEFAULT_HZ} Hz`, () => setSubsonicCustomHz(seriesKey, SUBSONIC_DEFAULT_HZ))}
             data-testid="subsonic-custom-range"
           />
           <span className="aq-subq-hz" data-testid="subsonic-custom-hz">

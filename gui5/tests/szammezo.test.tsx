@@ -406,6 +406,7 @@ describe("Számmezők (NumberField) – EqInspectorPanel, OutputsPanel, ParamSli
         <ParamSlider
           label="Teszt frekvencia"
           value={val}
+          def={50}
           min={10}
           max={200}
           step={0.5}

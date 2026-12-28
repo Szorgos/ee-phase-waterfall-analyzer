@@ -111,6 +111,9 @@ export const NEUTRAL_COMPONENTS: TargetComponents = {
   peaks: [],
 };
 
+/** Az új púp kezdőértékei. */
+export const NEW_PEAK: Readonly<ShelfSpec> = { freqHz: 1000, gainDb: 0, q: 1 };
+
 export function neutralComponents(): TargetComponents {
   return {
     ...NEUTRAL_COMPONENTS,

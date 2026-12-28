@@ -72,6 +72,18 @@ export function compPresetOf(p: CompressorParams): CompPresetId | null {
   return hit?.id ?? null;
 }
 
+/**
+ * A csúszkák alapértékei a dupla kattintáshoz: a legközelebbi módé. Egy elállított érték után a `compPresetOf` már nem
+ * talál módot, ezért itt az dönt, melyikkel egyezik a legtöbb (egyenlőnél az első). A mód sávszámától eltérő sávozásnál a
+ * sávok mértéke az új sávozás kezdőértéke.
+ */
+export function compDefaults(p: CompressorParams): Pick<CompressorParams, "amount" | "pct" | "attack" | "release" | "maxUp" | "floor"> {
+  const hits = (q: (typeof COMP_PRESETS)[number]) =>
+    (["attack", "release", "maxUp", "maxDown", "floor", "sidechain"] as const).filter((k) => Math.abs(q[k] - p[k]) < 0.05).length;
+  const q = COMP_PRESETS.reduce((a, b) => (hits(b) > hits(a) ? b : a));
+  return { ...q, pct: q.bands === p.bands ? [...q.pct] : compBandsPatch(p.bands).pct! };
+}
+
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const flag = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : typeof v === "number" ? v !== 0 : d);
 const row = (v: unknown, d: number[]) => (Array.isArray(v) && v.length === d.length && v.every((x) => typeof x === "number" && Number.isFinite(x)) ? (v as number[]).slice() : d);

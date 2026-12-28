@@ -249,7 +249,7 @@ describe("színpad és panel", () => {
     expect(host.textContent).toContain("Számított kép, a hozzáadott részt felnagyítva mutatjuk.");
     slide("harm-amount", 55);
     expect(of("set_harmonics").at(-1)).toEqual({ type: "set_harmonics", amount: 55 });
-    expect(q("harm-amount-value").textContent).toBe("55%");
+    expect(q<HTMLInputElement>("harm-amount-num").value).toBe("55");
   });
 
   it("a kép billentyűzettel is használható: alaphang nyíllal, sávhatár nyíllal", () => {
@@ -376,7 +376,7 @@ describe("színpad és panel", () => {
     }
     click("harm-band-3");
     slide("harm-pct-2", 4.5);
-    expect(q("harm-pct-2-value").textContent).toBe("4,5%");
+    expect(q<HTMLInputElement>("harm-pct-2-num").value).toBe("4,5");
     slide("harm-amount", 40);
     expect(open()).toBe(3);
     click("harm-mood-bass");

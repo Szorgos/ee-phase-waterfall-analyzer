@@ -302,7 +302,9 @@ describe("K2 – lejátszósáv egy sorban", () => {
     ]);
     for (const b of transport.querySelectorAll("button")) {
       expect(b.getAttribute("aria-label")!.length, b.dataset.testid).toBeGreaterThan(2);
-      expect(b.getAttribute("title"), b.dataset.testid).toBe(b.getAttribute("aria-label"));
+      // A Keverés buboréka az állapotát is kiírja („Keverés: ki”); a nevében az aria-pressed mondja
+      const label = b.getAttribute("aria-label")!;
+      expect(b.getAttribute("title"), b.dataset.testid).toBe(b.dataset.testid === "player-shuffle" ? `${label}: ki` : label);
     }
     expect(q("player-play")!.classList.contains("aq-btn-primary")).toBe(true);
 

@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { Diff, FileUp, X } from "lucide-react";
+import { ReasonButton } from "@/components/ReasonButton";
 import { importBaseName, parseImportText } from "@/dsp/importApply";
 import { sortProfileNames } from "@/dsp/profileList";
 import { translate } from "@/i18n";
@@ -149,11 +150,9 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
           <span>{t("eq.compareAddFile")}</span>
         </button>
 
-        <button
-          type="button"
+        <ReasonButton
           className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
-          disabled={compareCurves.length === 0}
-          aria-disabled={compareCurves.length === 0 || undefined}
+          reason={compareCurves.length === 0 ? t("why.compare") : null}
           aria-pressed={compareDiffMode}
           title={t("eq.compareDiffTitle")}
           onClick={() => setCompareDiffMode(!compareDiffMode)}
@@ -161,7 +160,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
         >
           <Diff size={12} aria-hidden="true" />
           <span>{t("eq.compareDiff")}</span>
-        </button>
+        </ReasonButton>
 
         {cursor && compareCurves.length > 0 && (
           <span

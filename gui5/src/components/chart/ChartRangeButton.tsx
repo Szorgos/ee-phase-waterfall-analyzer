@@ -16,6 +16,7 @@ import {
   type Range,
   type RangeAxis,
 } from "@/components/chart/chartRange";
+import { ReasonButton } from "@/components/ReasonButton";
 import { useAppStore } from "@/store/appStore";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -184,15 +185,14 @@ export function ChartRangeButton({
                   {t("chart.range.fit")}
                 </button>
               )}
-              <button
-                type="button"
+              <ReasonButton
                 className={btn}
-                disabled={!view.zoomed}
+                reason={view.zoomed ? null : t("why.range")}
                 onClick={() => setZoom(chartId, null)}
                 data-testid={`${testId}-range-reset`}
               >
                 {t("chart.range.reset")}
-              </button>
+              </ReasonButton>
             </div>
           </Popover.Popup>
         </Popover.Positioner>

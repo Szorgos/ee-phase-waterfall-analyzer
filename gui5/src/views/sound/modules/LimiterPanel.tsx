@@ -8,7 +8,7 @@ import {
 } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_LIMITER, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { formatKhzLabel } from "@/utils/loadAdvisor";
 import { QualityNote } from "../SoundQualityCard";
@@ -94,6 +94,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.limThreshold")}
           value={lim.threshold}
+          def={DEFAULT_LIMITER.threshold}
           min={-48}
           max={0}
           step={0.1}
@@ -104,6 +105,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.limLookahead")}
           value={lim.lookahead}
+          def={DEFAULT_LIMITER.lookahead}
           min={0.1}
           max={20}
           step={0.01}
@@ -114,6 +116,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.limAttack")}
           value={lim.attack}
+          def={DEFAULT_LIMITER.attack}
           min={0.25}
           max={20}
           step={0.01}
@@ -124,6 +127,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.limRelease")}
           value={lim.release}
+          def={DEFAULT_LIMITER.release}
           min={0.25}
           max={20}
           step={0.01}
@@ -134,6 +138,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.limLink")}
           value={lim.stereoLink}
+          def={DEFAULT_LIMITER.stereoLink}
           min={0}
           max={100}
           step={1}
@@ -181,6 +186,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.inGain")}
           value={lim.inputGain}
+          def={DEFAULT_LIMITER.inputGain}
           min={-36}
           max={36}
           step={0.1}
@@ -192,6 +198,7 @@ export function LimiterPanel() {
         <ParamSlider
           label={t("ctl.outGain")}
           value={lim.outputGain}
+          def={DEFAULT_LIMITER.outputGain}
           min={-36}
           max={36}
           step={0.1}
@@ -215,6 +222,7 @@ export function LimiterPanel() {
             <ParamSlider
               label={t("ctl.limAlrAttack")}
               value={lim.alrAttack}
+              def={DEFAULT_LIMITER.alrAttack}
               min={0.1}
               max={200}
               step={0.1}
@@ -225,6 +233,7 @@ export function LimiterPanel() {
             <ParamSlider
               label={t("ctl.limAlrRelease")}
               value={lim.alrRelease}
+              def={DEFAULT_LIMITER.alrRelease}
               min={10}
               max={1000}
               step={1}
@@ -235,6 +244,7 @@ export function LimiterPanel() {
             <ParamSlider
               label="ALR knee"
               value={lim.alrKnee}
+              def={DEFAULT_LIMITER.alrKnee}
               min={-12}
               max={12}
               step={0.1}
@@ -246,6 +256,7 @@ export function LimiterPanel() {
             <ParamSlider
               label={t("ctl.limAlrKneeSmooth")}
               value={lim.alrKneeSmooth}
+              def={DEFAULT_LIMITER.alrKneeSmooth}
               min={-48}
               max={0}
               step={0.1}

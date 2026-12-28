@@ -28,10 +28,12 @@ Fejhallgatóhoz érdemes kész profillal kezdeni. Szobában álló hangfalhoz el
 2. Kattints duplán a görbén ott, ahol változtatni akarsz. Új sáv jön létre, és az EQ bekapcsol.
 3. Húzd a pontot felfelé (hangosabb) vagy lefelé (halkabb). Oldalra húzva más hangtartományt állítasz.
 4. A szélességet a **Q** adja meg. A kis szám széles, a nagy szám keskeny változás.
+   A sáv csúszkáira duplán kattintva az alapérték áll vissza, például 0 dB.
 5. Hallgasd meg, majd váltogass a [Feldolgozott](ui:ab.processed) és az [Eredeti](ui:ab.original) között.
 
 Kezdésnek 2–3 dB jó lehet; a füled döntsön. A dB a hangerő-különbség mértéke. A rossz sávot a [Törlés](ui:band.delete) gomb veszi ki; ezt
-néhány másodpercig vissza is vonhatod.
+néhány másodpercig vissza is vonhatod. A sávokat a grafikon alatti [Sávtáblázat](ui:eq.table) is mutatja, számokkal; ez
+az első sávnál magától kinyílik.
 
 ## Melyik sávtípus mire való?
 A sáv beállításainál a [Típus:](ui:band.type) listából választhatsz. A legtöbbször ezek kellenek:

@@ -1,9 +1,11 @@
 import { useId, useState } from "react";
 import { NumberField } from "@/components/NumberField";
 import { ModulePanelHeader, ParamSelect } from "@/components/ParamControls";
+import { sliderReset } from "@/components/sliderReset";
 import {
   hasSubsonic1HzCap,
   isSubsonicOn,
+  SUBSONIC_DEFAULT_HZ,
   SUBSONIC_MAX_HZ,
   SUBSONIC_MIN_HZ,
 } from "@/dsp/subsonic";
@@ -63,6 +65,10 @@ function FrequencyControl({ t, value, onCommit }: { t: T; value: number; onCommi
             onBlur={commit}
             className="aq-range flex-1 min-w-0"
             aria-label={t("mono.subFreq")}
+            {...sliderReset(t, `${SUBSONIC_DEFAULT_HZ} Hz`, () => {
+              setDraft(null);
+              if (value !== SUBSONIC_DEFAULT_HZ) onCommit(SUBSONIC_DEFAULT_HZ);
+            })}
             data-testid="range-mono-subsonic"
           />
           <NumberField

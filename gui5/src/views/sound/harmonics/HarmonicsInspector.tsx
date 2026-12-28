@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ParamSlider } from "@/components/ParamControls";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { bandEdges, DEFAULT_HARMONICS, MAX_PCT, moodOf, moodPatch, moveXover, rebandPatch, strongestBand, TUBE_MISMATCH_PCT } from "@/dsp/harmonics";
+import { bandEdges, DEFAULT_HARMONICS, DEFAULT_XOVER, defaultPct, MAX_PCT, moodOf, moodPatch, moveXover, rebandPatch, strongestBand, TUBE_MISMATCH_PCT } from "@/dsp/harmonics";
 import { useDspStore } from "@/store/dspStore";
 import { bandKey, BandTabs, HarmSlider, kindKey, KindMark, LedSwitch, ModuleHead, ModuleInspector, MoreCard, ORDERS, useHarmonicsModel, useNumbers, useT } from "./parts";
 
@@ -17,6 +17,7 @@ function BandCard() {
   const setPicked = (band: number) => setSel((s) => ({ ...s, band }));
   const b = Math.min(sel.band, p.bands - 1);
   const e = bandEdges(p);
+  const def = defaultPct(p);
   const name = (i: number) => t(bandKey(p.bands, i));
   const range = b === 0 ? t("harm.below", { f: hz(e[1]!) }) : b === p.bands - 1 ? t("harm.above", { f: hz(e[b]!) }) : `${hz(e[b]!)} – ${hz(e[b + 1]!)}`;
   return (
@@ -44,6 +45,7 @@ function BandCard() {
             mark={<KindMark even={o.even} />}
             kind={o.even ? "even" : "odd"}
             value={p.pct[b]![k]!}
+            def={def[b]![k]!}
             max={MAX_PCT[k]!}
             step={0.5}
             onChange={(v) => setHarmonics({ pct: p.pct.map((r, i) => (i === b ? r.map((x, j) => (j === k ? v : x)) : r)) })}
@@ -94,6 +96,7 @@ function MoodCards() {
             key={i}
             label={t("harm.xoverBetween", { a: t(bandKey(p.bands, i)), b: t(bandKey(p.bands, i + 1)) })}
             value={Math.round(f)}
+            def={DEFAULT_XOVER[p.bands]![i]!}
             min={40}
             max={14000}
             step={1}

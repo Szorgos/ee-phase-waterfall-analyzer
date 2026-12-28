@@ -346,8 +346,8 @@ describe("Sor", () => {
   it("üres sor: szóval jelez, a mentés és az ürítés le van tiltva, szalag nincs", () => {
     render("queue", { queueItems: [], queueCount: 0, queueIndex: -1 });
     expect(q("queue-full-pane")!.textContent).toContain("A sor üres. Indíts el egy albumot, mappát vagy listát.");
-    expect((q("btn-queue-save-list") as HTMLButtonElement).disabled).toBe(true);
-    expect((q("btn-queue-full-clear") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("btn-queue-save-list")!.getAttribute("aria-disabled")).toBe("true");
+    expect(q("btn-queue-full-clear")!.getAttribute("aria-disabled")).toBe("true");
     expect(q("queue-strip")).toBeNull();
   });
 });

@@ -111,18 +111,23 @@
   transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease, transform 70ms ease;
 }
 
-.aq-btn:hover:not(:disabled) {
+.aq-btn:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--surface-3);
   border-color: var(--border-strong);
 }
 
-.aq-btn:active:not(:disabled) {
+.aq-btn:active:not(:disabled, [aria-disabled="true"]) {
   transform: translateY(0.5px);
 }
 
-.aq-btn:disabled {
+.aq-btn:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+/* Az okát megmondó gomb (ReasonButton) Tabbal elérhető: fókuszban a felirat és a keret jobban látszik */
+.aq-btn[aria-disabled="true"]:focus-visible {
+  opacity: 0.8;
 }
 
 .aq-btn-primary {
@@ -131,7 +136,7 @@
   color: var(--accent-ink);
 }
 
-.aq-btn-primary:hover:not(:disabled) {
+.aq-btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--accent-hover);
   border-color: var(--accent-hover);
 }
@@ -142,7 +147,7 @@
   color: var(--ink-muted);
 }
 
-.aq-btn-ghost:hover:not(:disabled) {
+.aq-btn-ghost:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--surface-2);
   border-color: var(--border);
   color: var(--ink);
@@ -156,7 +161,7 @@
   font-weight: 600;
 }
 
-.aq-btn-ghost:is([aria-pressed="true"], [data-on="true"], .aq-btn-active):hover:not(:disabled) {
+.aq-btn-ghost:is([aria-pressed="true"], [data-on="true"], .aq-btn-active):hover:not(:disabled, [aria-disabled="true"]) {
   background-color: color-mix(in oklab, var(--accent) 19%, var(--card-bg));
   border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
 }
@@ -622,7 +627,7 @@
 .aq-toast-host {
   position: fixed;
   inset-inline: 0;
-  bottom: calc(var(--playerbar-h) + 16px);
+  bottom: calc(var(--playerbar-h) + var(--frame-gap, 0px) + 16px);
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -1316,7 +1321,7 @@
   transition: transform 90ms var(--ease-out), box-shadow 90ms var(--ease-out), filter 90ms var(--ease-out);
 }
 
-[data-btn="metal"] .aq-btn:not(.aq-btn-ghost):hover:not(:disabled),
+[data-btn="metal"] .aq-btn:not(.aq-btn-ghost):hover:not(:disabled, [aria-disabled="true"]),
 [data-btn="metal"] .aq-seg > button:hover:not(:disabled),
 [data-btn="metal"] .e2-tab:hover,
 [data-btn="metal"] .aq-led-switch:hover:not(:disabled) {
@@ -1338,7 +1343,7 @@
 }
 
 /* A kiemelt gombon a világosítás rontaná a fehér felirat kontrasztját: rámutatásra az árnyék erősödik */
-[data-btn="metal"] .aq-btn.aq-btn-primary:hover:not(:disabled) {
+[data-btn="metal"] .aq-btn.aq-btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
   filter: none;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.5),
@@ -1396,7 +1401,7 @@
 }
 
 /* Lenyomás (a félig benyomott állapotot is felülírja) */
-[data-btn="metal"] .aq-btn:active:not(:disabled):not(:disabled),
+[data-btn="metal"] .aq-btn:active:not(:disabled, [aria-disabled="true"]):not(:disabled),
 [data-btn="metal"] .aq-seg > button:active:not(:disabled):not(:disabled),
 [data-btn="metal"] .e2-tab:active:not(:disabled):not(:disabled),
 [data-btn="metal"] .aq-led-switch:active:not(:disabled):not(:disabled) {
@@ -2830,6 +2835,7 @@ textarea.aq-text-input {
 }
 
 .aq-eq-table-body[data-split="true"] .aq-eq-table-sides {
+  --del-w: 44px;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
@@ -2886,7 +2892,7 @@ textarea.aq-text-input {
   display: grid;
   /* P3: a számoszlopok legkisebb szélessége a leghosszabb értékre mérve (5–6 karakter és a léptetőnyilak):
    * frekvencia „24000”, erősítés „-36.0”, Q „100.00” */
-  grid-template-columns: 22px minmax(88px, 1.3fr) minmax(72px, 1fr) minmax(72px, 1fr) minmax(78px, 0.8fr) 22px;
+  grid-template-columns: 22px minmax(88px, 1.3fr) minmax(72px, 1fr) minmax(72px, 1fr) minmax(78px, 0.8fr) var(--del-w, 64px);
   align-items: center;
   gap: 6px;
 }
@@ -2934,6 +2940,14 @@ textarea.aq-text-input {
   min-height: 0;
   padding: 0 8px;
   font-weight: 500;
+}
+
+/* A törlés saját, vonallal elválasztott oszlopa: a Q mezőtől távol, hogy ne lehessen véletlenül eltalálni */
+.aq-eq-table-row > [data-col="del"] {
+  display: flex;
+  justify-content: flex-end;
+  margin-inline-start: 10px;
+  border-inline-start: var(--stroke) solid var(--card-edge, var(--border));
 }
 
 .aq-eq-table .aq-eq-table-del {

@@ -8,10 +8,11 @@ import type { TargetNormOption, TolerancePreset } from "@/dsp/targetBand";
 import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
 import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
-import { useTargetOverlayStore } from "@/store/targetOverlayStore";
+import { DEFAULT_TARGET_TILT, useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { useTargetOptions } from "@/views/sound/targetOptions";
 import { openCompareView } from "@/views/tools/compare/CompareView";
@@ -264,7 +265,7 @@ export function EqTargetPopover() {
                     <button
                       type="button"
                       className="aq-btn aq-btn-ghost aq-eq-icon-btn h-[20px] min-h-[20px]"
-                      onClick={() => setTiltDbPerOct(0)}
+                      onClick={() => setTiltDbPerOct(DEFAULT_TARGET_TILT)}
                       aria-label={t("eqTarget.tiltReset")}
                       title={t("eqTarget.tiltReset")}
                       data-testid="btn-eq-target-tilt-reset"
@@ -283,7 +284,7 @@ export function EqTargetPopover() {
                 value={tiltDbPerOct}
                 onChange={(e) => setTiltDbPerOct(Number(e.target.value))}
                 className="aq-range w-full"
-                title={t("eqTarget.tiltHint")}
+                {...sliderReset(t, `${DEFAULT_TARGET_TILT} dB/oct`, () => setTiltDbPerOct(DEFAULT_TARGET_TILT), t("eqTarget.tiltHint"))}
                 data-testid="input-eq-target-tilt"
               />
             </div>

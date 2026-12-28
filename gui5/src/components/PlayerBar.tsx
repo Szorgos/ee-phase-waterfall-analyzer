@@ -341,7 +341,7 @@ export function PlayerBar() {
           onClick={toggleShuffle}
           aria-pressed={queueShuffle}
           aria-label={t("np.shuffle")}
-          title={t("np.shuffle")}
+          title={t(queueShuffle ? "lib.shuffleOn" : "lib.shuffleOff")}
           data-testid="player-shuffle"
         >
           <Shuffle size={15} aria-hidden="true" />

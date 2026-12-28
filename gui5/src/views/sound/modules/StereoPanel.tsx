@@ -7,7 +7,7 @@ import {
 } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { DEFAULT_STEREO, useDspStore } from "@/store/dspStore";
 
 const STEREO_MODE_KEYS = [
   "st.modeLrLr",
@@ -56,6 +56,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stStereoBase")}
           value={st.stereoBase}
+          def={DEFAULT_STEREO.stereoBase}
           min={-1}
           max={1}
           step={0.01}
@@ -66,6 +67,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stStereoPhase")}
           value={st.stereoPhase}
+          def={DEFAULT_STEREO.stereoPhase}
           min={0}
           max={360}
           step={1}
@@ -76,6 +78,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stDelay")}
           value={st.delay}
+          def={DEFAULT_STEREO.delay}
           min={-20}
           max={20}
           step={0.01}
@@ -91,6 +94,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stMlev")}
           value={st.mlev}
+          def={DEFAULT_STEREO.mlev}
           min={-36}
           max={36}
           step={0.1}
@@ -102,6 +106,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stMpan")}
           value={st.mpan}
+          def={DEFAULT_STEREO.mpan}
           min={-1}
           max={1}
           step={0.01}
@@ -112,6 +117,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stSlev")}
           value={st.slev}
+          def={DEFAULT_STEREO.slev}
           min={-36}
           max={36}
           step={0.1}
@@ -123,6 +129,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stSbal")}
           value={st.sbal}
+          def={DEFAULT_STEREO.sbal}
           min={-1}
           max={1}
           step={0.01}
@@ -168,6 +175,7 @@ export function StereoPanel() {
           <ParamSlider
             label={t("ctl.stScLevel")}
             value={st.scLevel}
+            def={DEFAULT_STEREO.scLevel}
             min={1}
             max={100}
             step={0.1}
@@ -182,6 +190,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stBalanceIn")}
           value={st.balanceIn}
+          def={DEFAULT_STEREO.balanceIn}
           min={-1}
           max={1}
           step={0.01}
@@ -192,6 +201,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.stBalanceOut")}
           value={st.balanceOut}
+          def={DEFAULT_STEREO.balanceOut}
           min={-1}
           max={1}
           step={0.01}
@@ -202,6 +212,7 @@ export function StereoPanel() {
         <ParamSlider
           label="Dry"
           value={st.dry}
+          def={DEFAULT_STEREO.dry}
           min={-100}
           max={20}
           step={0.1}
@@ -214,6 +225,7 @@ export function StereoPanel() {
         <ParamSlider
           label="Wet"
           value={st.wet}
+          def={DEFAULT_STEREO.wet}
           min={-100}
           max={20}
           step={0.1}
@@ -226,6 +238,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.inGain")}
           value={st.inputGain}
+          def={DEFAULT_STEREO.inputGain}
           min={-36}
           max={36}
           step={0.1}
@@ -237,6 +250,7 @@ export function StereoPanel() {
         <ParamSlider
           label={t("ctl.outGain")}
           value={st.outputGain}
+          def={DEFAULT_STEREO.outputGain}
           min={-36}
           max={36}
           step={0.1}

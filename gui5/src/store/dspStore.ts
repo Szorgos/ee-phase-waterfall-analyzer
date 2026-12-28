@@ -187,7 +187,30 @@ export const EQ_BAND_PALETTE = [
   "#f87171",
 ] as const;
 
+/** Az új EQ-sáv kezdőértékei (a frekvenciáját az `emptiestFreq` adja). */
+export const DEFAULT_EQ_BAND = { type: 1, mode: 0, slope: 0, gain: 0, q: 1.0, width: 4.0 } as const;
+
+/** Az új sáv helye: a legnagyobb log10 rés mértani közepe a [20, …sávok, 20000] pontok között. */
+export function emptiestFreq(list: ReadonlyArray<Pick<EqBandPayload, "freq">>): number {
+  const fs = [20, ...list.map((b) => clamp(b.freq, 20, 20000)).sort((a, b) => a - b), 20000];
+  let bestGap = -1;
+  let bestMid = 1000;
+  for (let i = 0; i < fs.length - 1; i++) {
+    const l0 = Math.log10(fs[i]!);
+    const l1 = Math.log10(fs[i + 1]!);
+    if (l1 - l0 > bestGap) {
+      bestGap = l1 - l0;
+      bestMid = Math.round(Math.pow(10, 0.5 * (l0 + l1)));
+    }
+  }
+  return bestMid;
+}
+
 export const DEFAULT_CROSSFEED: CrossfeedParams = { fcut: 700, feed: 4.5 };
+/** Az EQ-grafikon alapnagyítása (×). */
+export const DEFAULT_EQ_ZOOM = 1;
+/** A 3D vízesés elhalványulása (%). */
+export const DEFAULT_WF_FADE = 100;
 export const DEFAULT_CONVOLVER: ConvolverParams = {
   irWidth: 100,
   autogain: true,
@@ -1515,7 +1538,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   eqAutoFit: true,
   eqFitAttn: false,
   eqDraggingBand: false,
-  eqZoomX: 1,
+  eqZoomX: DEFAULT_EQ_ZOOM,
   eqPanCenterU: 0.5,
   eqFreqRange: loadFreqRange(),
   showBandLabelsEq: readBoolStorage(STORAGE_BAND_LABELS_EQ, true),
@@ -1536,7 +1559,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   wfTimeSteps: 120,
   wfCamera: "iso",
   wfKeystone: readNumStorage("aqulify_wf_keystone", 0, -6, 12),
-  wfFade: readNumStorage("aqulify_wf_fade", 100, 0, 100),
+  wfFade: readNumStorage("aqulify_wf_fade", DEFAULT_WF_FADE, 0, 100),
   analogMachine: loadAnalogMachine(),
   analogStyles: loadAnalogStyles(),
   vuRef: loadVuRef(),
@@ -2393,36 +2416,17 @@ export const useDspStore = create<DspState>((set, get) => ({
     schedulePresetAutosave(get, set);
   },
 
-  addEqBand: (freq, gain = 0) => {
+  addEqBand: (freq, gain = DEFAULT_EQ_BAND.gain) => {
     const s = get();
     const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
     if (list.length >= 32) return;
 
-    let f = freq;
-    if (f === undefined) {
-      // Legnagyobb log10 rés mértani közepe [20, ...fs, 20000] között
-      const fs = [20, ...list.map((b) => clamp(b.freq, 20, 20000)).sort((a, b) => a - b), 20000];
-      let bestGap = -1;
-      let bestMid = 1000;
-      for (let i = 0; i < fs.length - 1; i++) {
-        const l0 = Math.log10(fs[i]!);
-        const l1 = Math.log10(fs[i + 1]!);
-        if (l1 - l0 > bestGap) {
-          bestGap = l1 - l0;
-          bestMid = Math.round(Math.pow(10, 0.5 * (l0 + l1)));
-        }
-      }
-      f = bestMid;
-    }
+    const f = freq ?? emptiestFreq(list);
 
     const newBand: EqBandPayload = {
-      type: 1,
-      mode: 0,
-      slope: 0,
+      ...DEFAULT_EQ_BAND,
       freq: clamp(Math.round(f), 10, 24000),
       gain: Number(clamp(gain, -24, 24).toFixed(1)),
-      q: 1.0,
-      width: 4.0,
     };
 
     const nextIdx = list.length;

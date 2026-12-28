@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
+import { sliderReset } from "@/components/sliderReset";
 import { saveCurrentRoomAsProfile, saveDetailedRoomAsProfile } from "@/dsp/importApply";
 import { effectiveChoice, useDetailedStore } from "@/store/detailedStore";
 import { fmtDb } from "@/views/measure/roomFormat";
@@ -24,6 +25,8 @@ import { useDspStore } from "@/store/dspStore";
 import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useSystemStore } from "@/store/systemStore";
 import {
+  ROOM_TARGET_DEFAULTS,
+  DEFAULT_ROOM_HEADROOM_DB,
   hasRoomVerifyCap,
   roomCurveSmoothing,
   roomUndoTarget,
@@ -100,6 +103,8 @@ export function CorrectionPanel({ t }: { t: T }) {
   // Kalibráció nélküli mérésnél ajánljuk, de magától soha nem kapcsol be. Visszatöltött mérésnél a hiányzó fájlnév nem
   // jelenti, hogy nem volt kalibráció; fájlból betöltött mérést a motor nem számol újra.
   const preserve = room.target === "room_preserve";
+  /** A csúszkák alapértékei: a választott célgörbéé. */
+  const def = ROOM_TARGET_DEFAULTS[room.target];
   const uncalibrated = !result.cal_file && !result.cal_id && !result.restored;
 
   const saveSession = () => {
@@ -202,6 +207,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             value={room.bassDb}
             disabled={preserve}
             onChange={(e) => updateRoomTune({ bassDb: Number(e.target.value) }, true)}
+            {...sliderReset(t, `${signed(def.bassDb)} dB`, () => updateRoomTune({ bassDb: def.bassDb }, true))}
             data-testid="room-bass-slider"
           />
         </label>
@@ -219,6 +225,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             value={room.trebleDb}
             disabled={preserve}
             onChange={(e) => updateRoomTune({ trebleDb: Number(e.target.value) }, true)}
+            {...sliderReset(t, `${signed(def.trebleDb)} dB`, () => updateRoomTune({ trebleDb: def.trebleDb }, true))}
             data-testid="room-treble-slider"
           />
         </label>
@@ -235,6 +242,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             step={0.5}
             value={room.headroomDb}
             onChange={(e) => updateRoomTune({ headroomDb: Number(e.target.value) }, false)}
+            {...sliderReset(t, `${DEFAULT_ROOM_HEADROOM_DB.toFixed(1)} dB`, () => updateRoomTune({ headroomDb: DEFAULT_ROOM_HEADROOM_DB }, false))}
             data-testid="room-headroom-slider"
           />
         </label>}
@@ -430,6 +438,7 @@ export function CorrectionPanel({ t }: { t: T }) {
                 value={room.kneeHz}
                 disabled={preserve}
                 onChange={(e) => updateRoomTune({ kneeHz: Number(e.target.value) }, true)}
+                {...sliderReset(t, `${def.kneeHz} Hz`, () => updateRoomTune({ kneeHz: def.kneeHz }, true))}
                 data-testid="room-knee-slider"
               />
             </label>

@@ -16,6 +16,7 @@ import { hasLinuxWindowBridge, isWebKitGtk } from "@/utils/hostEnv";
 import { runStaggerEnter } from "@/utils/staggerEnter";
 import { InspectorDockMenu } from "./InspectorDock";
 import { InspectorResizer } from "./InspectorResizer";
+import { SkipToChain } from "./SkipToChain";
 import {
   dockToVisualSide,
   useInspectorDock,
@@ -356,6 +357,7 @@ export function InspektorShell({
     >
       {/* R23: egyetlen álló atmoszféra-réteg a kártyák alatt; alacsony grafikánál rejtett */}
       <div className="e2-atmo" aria-hidden="true" data-testid="shell-atmosphere" />
+      <SkipToChain />
       <header ref={headerRef} className="e2-topbar" data-topbar-tier={topbarTier}>
         {/* K2 (A terv): a márka szöveg, mellette a motor verziója; színes logódoboz nincs. Az „Aq” rövidítés csak a
             legkeskenyebb fokozatokban látszik, ahol a teljes név már nem fér el. */}

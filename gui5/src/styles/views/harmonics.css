@@ -64,9 +64,11 @@
 
 /* Csúszkák: a kitöltés színe a fajtáé */
 .aq-harm-slider { display: flex; flex-direction: column; gap: 3px; }
-.aq-harm-slider-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.aq-harm-slider-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink); }
 .aq-harm-slider-head label { display: inline-flex; align-items: center; gap: 6px; }
-.aq-harm-slider-head output { font-family: var(--font-mono); color: var(--ink); }
+.aq-harm-num { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-weight: 400; color: var(--ink-muted); }
+.aq-harm-num > .aq-num-input { width: 60px; }
+.aq-harm-num > span { font-family: var(--font-ui); font-size: 12px; }
 .aq-harm-slider { --g0: var(--harm-even); --g1: var(--harm-odd); }
 .aq-harm-slider[data-kind="flat"] { --g0: var(--harm-odd); --g1: var(--harm-even); }
 .aq-harm-slider[data-kind="even"] .aq-range { --prog-fill: var(--harm-even); }
@@ -76,7 +78,7 @@
 .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
 .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) > .aq-harm-slider-head { display: contents; }
 .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) > .aq-range { grid-area: 1 / 2; }
-.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) output { grid-area: 1 / 3; min-width: 4ch; text-align: right; font-size: 12px; font-weight: 600; }
+.aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-harm-num { grid-area: 1 / 3; font-size: 12px; }
 .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-runnable-track { background: linear-gradient(to right, var(--g0), var(--g1)); }
 .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-thumb { --rest: color-mix(in oklab, var(--ink) 16%, var(--card-bg)); border-image: linear-gradient(var(--rest), var(--rest)) 0 1 0 0 / calc(50% - 2px) 100vw calc(50% - 2px) 0 / 0 100vw 0 0; }
 [dir="rtl"] .aq-harm-slider:is([data-kind="both"], [data-kind="flat"]) .aq-range::-webkit-slider-runnable-track { background: linear-gradient(to left, var(--g0), var(--g1)); }

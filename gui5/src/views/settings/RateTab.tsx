@@ -4,9 +4,10 @@ import { LoadAdvisorCard } from "./LoadAdvisorCard";
 import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 import { EQ_DECRAMP_MODES } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { UPSAMPLE_TAPS_MAX, UPSAMPLE_TAPS_MIN, useSystemStore } from "@/store/systemStore";
+import { DEFAULT_AUDIO_OPTS, UPSAMPLE_TAPS_MAX, UPSAMPLE_TAPS_MIN, useSystemStore } from "@/store/systemStore";
 import { formatKhz as fmtKhz, liveUsesLinearFilter, rateRatioText, upsampleChainLines, upsampleStatusLines } from "@/utils/upsampleStatus";
 
 const CUSTOM_SRC_RATES = [44100, 48000, 88200, 96000, 176400, 192000] as const;
@@ -578,11 +579,12 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                     max={50}
                     step={1}
                     disabled={readOnly}
-                    value={opts.upsamplePhase ?? 25}
+                    value={opts.upsamplePhase ?? DEFAULT_AUDIO_OPTS.upsamplePhase}
                     onChange={(e) => updateAudioOpts({ upsamplePreset: 3, upsamplePhase: Number(e.target.value) })}
+                    {...sliderReset(t, String(DEFAULT_AUDIO_OPTS.upsamplePhase), () => updateAudioOpts({ upsamplePreset: 3, upsamplePhase: DEFAULT_AUDIO_OPTS.upsamplePhase }))}
                     data-testid="ups-phase-slider"
                   />
-                  <b>{opts.upsamplePhase ?? 25}</b>
+                  <b>{opts.upsamplePhase ?? DEFAULT_AUDIO_OPTS.upsamplePhase}</b>
                 </span>
               </SetRow>
 

@@ -25,6 +25,7 @@ import { tubeLabelPoint, TubeRenderer } from "@/dsp/visual/tubeRenderer";
 import { TunnelRenderer } from "@/dsp/visual/tunnelRenderer";
 import {
   clampView,
+  DEFAULT_VISUAL_SETTINGS,
   DEFAULT_VISUAL_VIEWS,
   VISUAL_KINDS,
   visualNeedsStereo,
@@ -34,6 +35,7 @@ import {
   type VisualView,
 } from "@/dsp/visual/types";
 import { translate } from "@/i18n";
+import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
@@ -105,6 +107,11 @@ export function VisualStage() {
   const setVisualActive = useDspStore((s) => s.setVisualActive);
   const setVisualPalette = useDspStore((s) => s.setVisualPalette);
   const setVisualOption = useDspStore((s) => s.setVisualOption);
+  /** Dupla kattintás egy látványbeállítás csúszkáján: vissza az alapértékre. */
+  const resetVisual = (
+    key: "tunnelSpeed" | "tubeDiameter" | "pearltubeDiameter" | "tubeTurnSec" | "pearltubeTurnSec" | "funnelSpeed" | "pearlsSpeed",
+    shown: (v: number) => string
+  ) => sliderReset(t, shown(DEFAULT_VISUAL_SETTINGS[key]), () => setVisualOption({ [key]: DEFAULT_VISUAL_SETTINGS[key] }));
 
   const t = useCallback((key: string, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
 
@@ -924,6 +931,7 @@ export function VisualStage() {
                         value={visual.tunnelSpeed}
                         onChange={(e) => setVisualOption({ tunnelSpeed: Number(e.target.value) })}
                         className="aq-range aq-vis-range"
+                        {...resetVisual("tunnelSpeed", (v) => t(speedTextKey(v)))}
                         data-testid="slider-vis-tunnel-speed"
                       />
                     </label>
@@ -951,6 +959,7 @@ export function VisualStage() {
                             : setVisualOption({ pearltubeDiameter: Number(e.target.value) })
                         }
                         className="aq-range aq-vis-range"
+                        {...resetVisual(active === "tube" ? "tubeDiameter" : "pearltubeDiameter", (v) => `${Math.round(v * 100)}%`)}
                         data-testid="slider-vis-diameter"
                       />
                     </label>
@@ -998,6 +1007,7 @@ export function VisualStage() {
                             : setVisualOption({ pearltubeTurnSec: Number(e.target.value) })
                         }
                         className="aq-range aq-vis-range"
+                        {...resetVisual(active === "tube" ? "tubeTurnSec" : "pearltubeTurnSec", (n) => t("vis.turnSecVal", { n }))}
                         data-testid="slider-vis-turn-sec"
                       />
                     </label>
@@ -1024,6 +1034,7 @@ export function VisualStage() {
                           : setVisualOption({ pearlsSpeed: Number(e.target.value) })
                       }
                       className="aq-range aq-vis-range"
+                      {...resetVisual(active === "funnel" ? "funnelSpeed" : "pearlsSpeed", (v) => t(speedTextKey(v)))}
                       data-testid="slider-vis-speed"
                     />
                   </label>

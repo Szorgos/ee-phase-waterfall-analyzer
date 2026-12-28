@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronLeft } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnalogFeedModel } from "@/analog/analogFeed";
+import { NumberField } from "@/components/NumberField";
+import { sliderReset } from "@/components/sliderReset";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { HelpLink } from "@/help/HelpLink";
 import type { HelpTopic } from "@/help/topics";
@@ -105,12 +107,13 @@ export function useHarmonicsModel(): void {
   }, [online, zone, tube.topology, tube.drive, tube.mismatch, tube.load]);
 }
 
-/** Csúszka felirattal és értékkel a jobb szélén; a kitöltés színe a fajtáé. Natív range: billentyűvel is állítható. */
+/** Csúszka felirattal és beírható számmal a jobb szélén; a kitöltés színe a fajtáé. Natív range: billentyűvel is állítható. */
 export function HarmSlider({
   label,
   ariaLabel,
   mark,
   value,
+  def,
   max,
   step = 1,
   onChange,
@@ -118,10 +121,12 @@ export function HarmSlider({
   kind,
   children,
 }: {
-  label: ReactNode;
+  label: string;
   ariaLabel?: string;
   mark?: ReactNode;
   value: number;
+  /** Az alapérték (dupla kattintás); hangulathoz kötött értéknél a hangulaté. */
+  def: number;
   max: number;
   step?: number;
   onChange: (v: number) => void;
@@ -131,6 +136,7 @@ export function HarmSlider({
   children?: ReactNode;
 }) {
   const id = useId();
+  const t = useT();
   const { num } = useNumbers();
   return (
     <div className="aq-harm-slider" data-kind={kind}>
@@ -139,9 +145,21 @@ export function HarmSlider({
           {mark}
           {label}
         </label>
-        <output htmlFor={id} data-testid={`${testId}-value`}>
-          {num(value)}%
-        </output>
+        <span className="aq-harm-num">
+          {/* A szám egy tizedesre kerekül, ahogy a mező ki is írja */}
+          <NumberField
+            decimalText
+            min={0}
+            max={max}
+            step={step}
+            value={value}
+            format={(v) => num(v)}
+            onChange={(v) => onChange(Math.round(v * 10) / 10)}
+            aria-label={`${ariaLabel ?? label} (%)`}
+            data-testid={`${testId}-num`}
+          />
+          <span aria-hidden="true">%</span>
+        </span>
       </div>
       <input
         id={id}
@@ -154,6 +172,7 @@ export function HarmSlider({
         aria-label={ariaLabel}
         aria-valuetext={`${num(value)}%`}
         onChange={(e) => onChange(Number(e.target.value))}
+        {...sliderReset(t, `${num(def)}%`, () => onChange(def))}
         data-testid={testId}
       />
       {children}
