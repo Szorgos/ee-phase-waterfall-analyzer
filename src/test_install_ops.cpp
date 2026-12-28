@@ -1475,14 +1475,20 @@ int main() {
         CHECK(tray.create(GetModuleHandleW(nullptr), L"AqulifyTesztK37Wnd", false) && !tray.balloon(L"Aqulify", L"-", NIIF_WARNING),
               "tálcaikon nélkül a kísérlet sikertelennek számít (nem jelenik meg semmi)");
         DestroyWindow(tray.hwnd());
-        size_t longest = 0;
+        // A tálca minden értesítése, minden nyelven: a Windows a hosszabb szöveg végét szó nélkül levágja. Új értesítés szövegét
+        // (TrayApp::balloon) ide is fel kell venni. A korlát UTF-16 egységben értendő, a záró nullával együtt.
+        const aq_i18n::Msg balloons[] = { aq_i18n::Msg::setup_donePluginReboot };
+        constexpr size_t kText = ARRAYSIZE(NOTIFYICONDATAW{}.szInfo);
+        static_assert(kText == 256 && ARRAYSIZE(NOTIFYICONDATAW{}.szInfoTitle) == 64 && ARRAYSIZE(NOTIFYICONDATAW{}.szTip) == 128);
         const std::string lang = aq_i18n::code();
         for (const char* code : aq_i18n::kLangCodes) {
             aq_i18n::set(code);
-            longest = std::max(longest, aq_i18n::trw(aq_i18n::Msg::setup_donePluginReboot).size());
+            for (const aq_i18n::Msg m : balloons) {
+                const size_t len = aq_i18n::trw(m).size();
+                CHECK(len > 0 && len + 1 <= kText, "%s: az értesítés szövege elfér (%zu / %zu)", code, len, kText - 1);
+            }
         }
         aq_i18n::set(lang);
-        CHECK(longest > 0 && longest < ARRAYSIZE(NOTIFYICONDATAW{}.szInfo), "a szöveg minden nyelven elfér az értesítésben (leghosszabb: %zu)", longest);
     }
 
     deleteTree(tmp);
