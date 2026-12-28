@@ -633,9 +633,9 @@ public:
     }
 
 private:
-    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok, Kompresszor, Magic Touch vagy Limiter (legfeljebb 0,4 s). */
+    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok, Kompresszor, Magic Touch, Mélyvágás vagy Limiter (legfeljebb 0,4 s). */
     bool tailRT() const {
-        return !dspBypass_ && (harm_.running() || comp_.running() || magicRunning() ||
+        return !dspBypass_ && (harm_.running() || comp_.running() || magicRunning() || monoBass_.subRunning() ||
                                (!stageOutside_.load(std::memory_order_relaxed) && limiter_.running()));
     }
     /** Fut-e a Magic Touch: hat, vagy még kiúszik. */
@@ -817,8 +817,12 @@ private:
         // A kFlagOutStage önmagában (semleges csatornákkal, csak ditherhez) nem változtat késést vagy szintet; bekapcsolva a
         // csatornák késleltetése, szintje és polaritása a modulban simul
         if (a.has(kFlagOutStage) != b.has(kFlagOutStage) && !outstage::OutStage::neutral(a.has(kFlagOutStage) ? a : b)) return true;
-        // A mélyvágás a Mono modultól független; FIR-ben a késleltetése fc-függő, ezért a frekvencia és a mód váltása is úsztat
-        if (a.subsonicHz != b.subsonicHz || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode)) return true;
+        // A mélyvágás be/ki, a frekvenciája és a módja a modulban úszik át (mono_bass.hpp). Itt csak akkor úsztat, ha a Mono A/B-je
+        // miatt közben az eredeti jel szól, és annak a késleltetése is változik
+        if (b.has(kFlagMono) && (a.monoCompare != 0 || b.monoCompare != 0) &&
+            ((a.subsonicHz > 0) != (b.subsonicHz > 0) || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode) ||
+             (b.subsonicMode != 0 && a.subsonicHz != b.subsonicHz)))
+            return true;
         if (b.has(kFlagMono) && a.monoMode != b.monoMode) return true;
         // Közös fázissimítás: be/ki és a szakaszszám váltása úsztat (az f0 / Q változása a modulban csúszik)
         if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
@@ -858,7 +862,6 @@ private:
         else if (!comp::active(current_)) comp_.reset();
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
-        if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
         if (phase::active(current_) && (!phase::active(old) || old.psCount != current_.psCount)) phaseSmooth_.reset();
         if (current_.has(kFlagAutogain) && !old.has(kFlagAutogain)) autogain_.reset();
         if (current_.has(kFlagCrossfeed) && !old.has(kFlagCrossfeed)) crossfeed_.reset();
@@ -879,6 +882,7 @@ private:
         bass_.settle();
         stereoTools_.settle();
         monoBass_.settle();
+        monoBass_.settleSub(current_.has(kFlagMono) && current_.monoCompare != 0);   // A/B közben az eredeti ág késése nem léphet
         crossfeed_.settle();
         outStage_.settle();
         if (stageOutside_.load(std::memory_order_relaxed)) return;
@@ -943,8 +947,8 @@ private:
      * Váltás után ennyi mintáig néma a kimenet: csak az újraindított (üres késleltető vonalú) modulok
      * késleltetése számít. A változatlanul futó EQ (pl. FIR módban, más modul kapcsolásakor) folytatja
      * a jelet, ott nem kell kivárni a késleltetését. Az EQ a pontos értéket a feldolgozás után adja meg.
-     * A Mono és a Mélyvágás FIR-ága ezt maga kezeli: amíg az új példány el nem készül és a késleltető vonala ki nem
-     * telik, a kimenete néma, utána 5 ms alatt felúsztat (mono_bass.hpp), így itt nem kell kivárni.
+     * A Mono és a Mélyvágás FIR-ága ezt maga kezeli: induláskor, amíg az új példány el nem készül és a késleltető vonala ki
+     * nem telik, a kimenete néma, utána 5 ms alatt felúsztat (mono_bass.hpp), így itt nem kell kivárni.
      */
     size_t chainLatency() const {
         return (eqWasReset_ && current_.has(kFlagEq) ? eq_.latency() : 0) +
@@ -1326,8 +1330,10 @@ private:
         // Mono mellett a Mono A/B-je hat rá, mint eddig. Az eredeti ág a mélyvágás késleltetésével illeszkedik.
         // U5: modulonként külön jelző, mert a segédszál-hányad modulonként számolódik
         bool helperSub = false, helperMix = false, helperConv = false;
-        if (d.subsonicHz > 0) {
-            abSub_.process(L, R, m, monoBass_.subLatency(), d.has(kFlagMono) && d.monoCompare != 0,
+        if (!monoBass_.subRunning()) {
+            monoBass_.subIdle();
+        } else {
+            abSub_.process(L, R, m, monoBass_.subPlayingLatency(), d.has(kFlagMono) && d.monoCompare != 0,
                            [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
             helperSub = monoBass_.hasActiveSubFir();
         }

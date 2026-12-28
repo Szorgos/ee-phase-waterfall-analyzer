@@ -437,6 +437,39 @@ static std::vector<Huzas> tobbiLista() {
     };
 }
 
+/** Mélyvágás IIR-ben és FIR-ben: húzás, egyetlen ugrás (a felület a csúszka elengedésekor is küld értéket), be- és kikapcsolás, módváltás. */
+static std::vector<Huzas> melyLista() {
+    std::vector<Huzas> v;
+    for (int m = 0; m < 2; ++m) {
+        const std::string n = m ? "Mélyvágás FIR: " : "Mélyvágás IIR: ";
+        const double t = m ? 1.8 : 0.6;   // FIR-ben az új példány 15 Hz-en 0,7 s alatt telik meg
+        ParamData d = be(0);
+        d.subsonicMode = m;
+        const Allit huz = [](ParamData& p, float x) { p.subsonicHz = static_cast<int32_t>(std::lround(x)); };
+        const auto lepcso = [](int a, int b) { return [a, b](ParamData& p, float x) { p.subsonicHz = x < 0.5f ? a : b; }; };
+        v.push_back({ n + "húzás", d, huz, 15, 55, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "húzás, vissza", d, huz, 55, 15, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "elengedés, 15-55 Hz", d, lepcso(15, 55), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "elengedés, 55-15 Hz", d, lepcso(55, 15), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "be", d, lepcso(0, 40), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "ki", d, lepcso(40, 0), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "20 Hz be", d, lepcso(0, 20), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "20 Hz ki", d, lepcso(20, 0), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "20-25 Hz", d, lepcso(20, 25), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "25-20 Hz", d, lepcso(25, 20), 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "ki és be", d, [](ParamData& p, float x) { p.subsonicHz = x > 0.1f && x < 0.6f ? 0 : 40; }, 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ n + "gyors ki-be", d, [](ParamData& p, float x) { p.subsonicHz = static_cast<int>(x * 48.0f + 0.5f) % 2 ? 0 : 40; }, 0, 1, kMely, m != 0, t, -90.0 });
+        v.push_back({ m ? "Mélyvágás: FIR-ből IIR-be" : "Mélyvágás: IIR-ből FIR-be", d,
+                      [m](ParamData& p, float x) { p.subsonicHz = 30; p.subsonicMode = x < 0.5f ? m : 1 - m; }, 0, 1, kMely, true, 1.8, -90.0 });
+        if (m == 0) {   // a Mono A/B-je a mélyvágásra is hat: közben az eredeti jel szól
+            ParamData ab = be(kFlagMono);
+            ab.monoCompare = 1;
+            v.push_back({ n + "húzás, A/B", ab, huz, 15, 55, kMely, false, 0.6, 0.0 });
+        }
+    }
+    return v;
+}
+
 // ------------------------------------------------------------------ Magic Touch
 
 /**
@@ -548,7 +581,7 @@ static void testEgymasUtan() {
 // ------------------------------------------------------------------ blokkméret-függetlenség
 
 /** Ugyanazok a beállítások ugyanazoknál a mintáknál, más blokkmérettel: a kimenet azonos (−100 dBFS-en belül). (A Limiter erősítése eleve blokkonként
- *  keresi a csúcsokat, ezért az kimarad.) */
+ *  keresi a csúcsokat, és az A/B szintkiegyenlítése is blokkonként számol, ezért ezek kimaradnak.) */
 static void testBlokkok(const std::vector<Huzas>& lista) {
     std::printf("[Blokkméret] Húzás 2048 mintánként, 2048-as, 64-es és vegyes blokkokkal\n");
     static const std::vector<size_t> vagas[3] = { { 2048 }, { 64 }, { 480, 1, 543, 1024 } };
@@ -556,7 +589,7 @@ static void testBlokkok(const std::vector<Huzas>& lista) {
     double legn = 0.0;
     size_t db = 0;
     for (const Huzas& h : lista) {
-        if (h.munkas || h.alap.has(kFlagLimiter) || h.nev.find("Limiter") != std::string::npos) continue;
+        if (h.munkas || h.alap.monoCompare != 0 || h.alap.has(kFlagLimiter) || h.nev.find("Limiter") != std::string::npos) continue;
         const size_t n = 2048 * 40;
         Vec ki[3];
         for (int v = 0; v < 3; ++v) {
@@ -616,11 +649,21 @@ static void ujjlenyomat() {
     { ParamData d = be(kFlagOutStage); d.chDelayMs[0] = 1.7f; d.chGainDb[1] = -3; d.chInvert[1] = 1; v.push_back({ "Csatornák", d }); }
     { ParamData d = be(kFlagOutStage); d.chGainDb[0] = 2; d.ditherMode = 1; d.ditherBits = 16; v.push_back({ "Csatornák, dither", d }); }
     { ParamData d = be(kFlagMagic); v.push_back({ "Magic Touch", d }); }
+    for (int m = 0; m < 2; ++m)
+        for (int hz : { 20, 33, 60 }) {
+            ParamData d = be(0);
+            d.subsonicHz = hz;
+            d.subsonicMode = m;
+            v.push_back({ std::string("Mélyvágás ") + (m ? "FIR " : "IIR ") + std::to_string(hz) + " Hz", d });
+        }
     { ParamData d = eqAlap(0); d.set(kFlagLimiter | kFlagBass | kFlagStereoTools | kFlagCrossfeed | kFlagMono | kFlagLoudness | kFlagOutStage, true); d.bassAmountDb = 5; d.monoAmount = 80; d.stSlevDb = 2;
       d.loudVolumeDb = -15; d.chDelayMs[1] = 0.8f; d.preampDb = -6; v.push_back({ "minden modul be", d }); }
     for (size_t sr : { size_t{48000}, size_t{192000} })
         for (const auto& [nev, d] : v) {
-            const size_t csend = sr / 4, n = csend + sr / 2;
+            // A FIR-példány a háttérszálon készül, és akkor kezd töltődni, amikor a lánc átveszi. A csend és a blokk ezért a zita
+            // legnagyobb egységéhez (8192) igazodik: így mindegy, hogy az első vagy a második hívásban veszi-e át
+            const bool fir = d.subsonicHz > 0 && d.subsonicMode != 0;
+            const size_t blk = fir ? 8192 : 480, csend = fir ? 8192 * (sr / 6000) : sr / 4, n = fir ? 2 * csend : csend + sr / 2;
             std::mt19937 rng(5);
             Vec L(n, 0.0f), R(n, 0.0f);
             for (size_t i = csend; i < n; ++i) {
@@ -630,8 +673,10 @@ static void ujjlenyomat() {
             }
             auto c = std::make_unique<AetherChain>();
             c->setSampleRate(static_cast<double>(sr));
+            if (fir) c->startWorker();
             c->applyParamsRT(d);
-            for (size_t i = 0; i < n; i += 480) c->process(&L[i], &R[i], std::min<size_t>(480, n - i));
+            if (fir) c->waitIdle();
+            for (size_t i = 0; i < n; i += blk) c->process(&L[i], &R[i], std::min(blk, n - i));
             uint64_t h = 1469598103934665603ull;
             for (const Vec* x : { &L, &R })
                 for (size_t i = csend; i < n; ++i) {
@@ -698,12 +743,19 @@ static void cpu(const std::vector<Huzas>&) {}
 
 int main(int argc, char** argv) {
     std::printf("=== Csúszkák húzása szóló hang közben (256-os / 1024-es blokk, 25 ms-onként új érték) ===\n");
-    const auto eq = eqLista(), st = stereoLista(), li = limiterLista(), t = tobbiLista();
+    const auto eq = eqLista(), st = stereoLista(), li = limiterLista(), t = tobbiLista(), me = melyLista();
     std::vector<Huzas> mind;
-    for (const auto* v : { &eq, &st, &li, &t }) mind.insert(mind.end(), v->begin(), v->end());
+    for (const auto* v : { &eq, &st, &li, &t, &me }) mind.insert(mind.end(), v->begin(), v->end());
     if (argc > 1 && std::strcmp(argv[1], "--bench") == 0) {
         cpu(mind);
         return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "--mely") == 0) {   // csak a mélyvágás
+        probald(me);
+        testBlokkok(me);
+        ujjlenyomat();
+        std::printf("=== Összesen: %d OK, %d HIBA ===\n", g_ok, g_fail);
+        return g_fail == 0 ? 0 : 1;
     }
     probald(mind);
     testMagic();
