@@ -3949,6 +3949,14 @@ static float maxStereoStepJump(const std::vector<float>& stereo, size_t fromFram
     return worst;
 }
 
+/**
+ * Kb. 1 ms két adag között. A lejátszó legfeljebb 60 ms-ig (kPauseFadeTimeoutMs) vár a négy adagnyi halkításra; a sleep_for(1 ms)
+ * Windowson 15,6 ms is lehet, és akkor a négy adag nem fér bele.
+ */
+static void blockPause() {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+    while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+}
 static void testPauseResumeDeclick() {
     std::printf("[25] Kattanásmentes szünet (10 ms leúsztatás) és folytatás (5 ms felúsztatás), késleltetett DSP-lánc, rádió, DoP\n");
     const uint32_t sr = 48000;
@@ -4017,7 +4025,7 @@ static void testPauseResumeDeclick() {
                         }
                     }
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                blockPause();
             }
         });
 
@@ -4166,7 +4174,7 @@ static void testPauseResumeDeclick() {
                         silentAfterPause.fetch_add(1, std::memory_order_release);
                     }
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                blockPause();
             }
         });
 
@@ -4238,7 +4246,7 @@ static void testPauseResumeDeclick() {
                         radioSilent.fetch_add(1, std::memory_order_release);
                     }
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                blockPause();
             }
         });
         CHECK(waitUntil([&] { return radioBlocks.load(std::memory_order_acquire) >= 10; }, 5000),
@@ -4287,7 +4295,7 @@ static void testPauseResumeDeclick() {
                     if (dopStage.load(std::memory_order_acquire) == 0) dopPulled.fetch_add(64, std::memory_order_release);
                     else dopAfterResume.fetch_add(64, std::memory_order_release);
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                blockPause();
             }
         });
 
