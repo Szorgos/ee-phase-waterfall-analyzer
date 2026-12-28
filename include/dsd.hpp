@@ -30,6 +30,8 @@
 #include <string>
 #include <vector>
 
+namespace ee_analyzer::player { class ByteSource; }   // track_memory.hpp
+
 namespace ee_analyzer::dsd {
 
 enum class ContainerType {
@@ -969,6 +971,7 @@ public:
  * DSD (.dsf / .dff, beleértve a DST-tömörített .dff-et) fájl megnyitása nyers DSD bájt-olvasásra (DoP-csomagoláshoz).
  * Hibás vagy csonka fájl esetén nullptr-t ad vissza és kitölti az `error`-t.
  */
-std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error = nullptr);
+std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error = nullptr,
+                                             std::shared_ptr<ee_analyzer::player::ByteSource> source = nullptr);
 
 } // namespace ee_analyzer::dsd
