@@ -4762,6 +4762,6 @@
   "why.noMorePages": "Aucune autre page.",
   "why.maxSections": "Nombre maximal de sections atteint.",
   "why.needTest": "Lancez d’abord le test de trajet du microphone.",
-  "open.refused": "Impossible d'ouvrir ce fichier : il est introuvable, son type est inconnu ou il se trouve sur un chemin réseau.",
+  "open.refused": "Impossible d'ouvrir ce fichier : il n'est pas accessible ou son type est inconnu.",
   "open.otherMachine": "Vous contrôlez un autre ordinateur. Revenez à cet ordinateur pour ouvrir le fichier."
 }

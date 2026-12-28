@@ -4762,6 +4762,6 @@
   "why.noMorePages": "没有更多页面。",
   "why.maxSections": "已达到最大分段数量。",
   "why.needTest": "请先运行麦克风通路测试。",
-  "open.refused": "无法打开此文件：找不到文件、类型未知，或文件位于网络路径上。",
+  "open.refused": "无法打开此文件：文件不可用，或类型未知。",
   "open.otherMachine": "你正在控制另一台电脑。请先切换回这台电脑再打开文件。"
 }

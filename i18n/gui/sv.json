@@ -4762,6 +4762,6 @@
   "why.noMorePages": "Inga fler sidor.",
   "why.maxSections": "Max antal sektioner har nåtts.",
   "why.needTest": "Kör mikrofonens vägtest först.",
-  "open.refused": "Filen kan inte öppnas: den hittades inte, typen är okänd eller så ligger den på en nätverkssökväg.",
+  "open.refused": "Filen kan inte öppnas: den är inte tillgänglig eller så är typen okänd.",
   "open.otherMachine": "Du styr just nu en annan dator. Växla tillbaka till den här datorn för att öppna filen."
 }

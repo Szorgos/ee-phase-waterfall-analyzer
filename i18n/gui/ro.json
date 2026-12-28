@@ -4762,6 +4762,6 @@
   "why.noMorePages": "Nu mai sunt pagini.",
   "why.maxSections": "Ai atins numărul maxim de secțiuni.",
   "why.needTest": "Rulează mai întâi testul căii microfonului.",
-  "open.refused": "Acest fișier nu poate fi deschis: nu a fost găsit, are un tip necunoscut sau se află pe o cale de rețea.",
+  "open.refused": "Acest fișier nu poate fi deschis: nu este disponibil sau are un tip necunoscut.",
   "open.otherMachine": "Acum controlezi alt computer. Pentru a deschide fișierul, revino la acest computer."
 }

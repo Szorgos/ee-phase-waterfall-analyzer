@@ -4762,6 +4762,6 @@
   "why.noMorePages": "Keine weiteren Seiten.",
   "why.maxSections": "Maximale Anzahl an Abschnitten erreicht.",
   "why.needTest": "Führe zuerst den Mikrofon-Pfadtest aus.",
-  "open.refused": "Diese Datei kann nicht geöffnet werden: Sie wurde nicht gefunden, ihr Typ ist unbekannt oder sie liegt auf einem Netzwerkpfad.",
+  "open.refused": "Diese Datei kann nicht geöffnet werden: Sie ist nicht verfügbar oder ihr Typ ist unbekannt.",
   "open.otherMachine": "Du steuerst gerade einen anderen Computer. Wechsle zum Öffnen der Datei zurück zu diesem Computer."
 }

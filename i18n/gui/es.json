@@ -4762,6 +4762,6 @@
   "why.noMorePages": "No hay más páginas.",
   "why.maxSections": "Se alcanzó el límite máximo de secciones.",
   "why.needTest": "Ejecuta primero la prueba de ruta del micrófono.",
-  "open.refused": "No se puede abrir este archivo: no se encuentra, su tipo es desconocido o está en una ruta de red.",
+  "open.refused": "No se puede abrir este archivo: no está disponible o su tipo es desconocido.",
   "open.otherMachine": "Ahora controlas otro equipo. Vuelve a este equipo para abrir el archivo."
 }

@@ -4762,6 +4762,6 @@
   "why.noMorePages": "Geen verdere pagina’s.",
   "why.maxSections": "Maximumaantal secties bereikt.",
   "why.needTest": "Voer eerst de microfoonpadtest uit.",
-  "open.refused": "Dit bestand kan niet worden geopend: het is niet gevonden, het type is onbekend of het staat op een netwerkpad.",
+  "open.refused": "Dit bestand kan niet worden geopend: het is niet beschikbaar of het type is onbekend.",
   "open.otherMachine": "Je bedient nu een andere computer. Schakel terug naar deze computer om het bestand te openen."
 }
