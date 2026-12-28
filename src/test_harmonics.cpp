@@ -393,14 +393,15 @@ static void testLatency() {
             runChain(d, sr, L, R, 480, &rep[mode]);
             // A legkisebb eltérésű egész eltolás a jel végén
             double best = 1e30;
-            for (size_t k = 0; k < 200; ++k) {
+            for (size_t k = 0; k < 1000; ++k) {
                 double e = 0.0;
                 for (size_t i = x.size() - 4096; i < x.size(); ++i) e += std::pow(static_cast<double>(L[i]) - x[i - k], 2);
                 if (e < best) { best = e; got[mode] = k; }
             }
             ok = ok && got[mode] == rep[mode] && rep[mode] == harm::latencyFor(d, sr) && best < 1e-6;
         }
-        const size_t want = sr <= 50000 ? 55 : sr <= 100000 ? 47 : 0;
+        // A túlmintavételezésé, és a 2 ms-os előretekintés 32 belső mintára kerekítve
+        const size_t os = harm::oversampling(sr), want = (os == 4 ? 55 : os == 2 ? 47 : 0) + static_cast<size_t>(std::lround(0.002 * sr * static_cast<double>(os) / 32.0)) * 32 / os;
         CHECK(ok && got[0] == want, "%u Hz: Hangulatok %zu minta (%.2f ms), végfok-modell %zu minta (%.2f ms)", sr, got[0],
               1000.0 * static_cast<double>(got[0]) / sr, got[1], 1000.0 * static_cast<double>(got[1]) / sr);
     }
@@ -616,6 +617,68 @@ static void testCrackle() {
 }
 
 /**
+ * Hangindítás: a hangok ötszöröse (4,4 kHz) alatt van minden, amit a modulnak hozzá szabad adnia; ami 7 kHz fölött megszólal, az
+ * zörej. Zengő akkord rendes és -1 dBFS-es csúccsal, és csendből, 10 ms alatt induló, pengetett hangok, mind a hét hangulattal,
+ * mindkét módban. A mérték a hozzáadott rész legzajosabb 5 ms-a a jel átlagos szintjéhez képest.
+ */
+static void testOnsets() {
+    std::printf("[10d] Hangindítás: zörej 7 kHz fölött, 7 hangulat, Egyenletes és Hangerővel erősödő\n");
+    static const struct { const char* name; float h[4][4]; } moods[] = {
+        { "Finom melegség", { { 2, 0, 0, 0 }, { 5, 0, 1, 0 }, { 3, 0, 0, 0 }, { 1, 0, 0, 0 } } },
+        { "Meleg középhang", { { 3, 0, 0, 0 }, { 10, 1, 3, 0 }, { 7, 1, 2, 0 }, { 1, 0, 0, 0 } } },
+        { "Fényes magasak", { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 3, 2, 0, 0 }, { 8, 5, 1, 0 } } },
+        { "Telt mélyek", { { 12, 6, 2, 0 }, { 3, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } } },
+        { "Élénk jelenlét", { { 0, 0, 0, 0 }, { 2, 2, 0, 0 }, { 4, 8, 0, 2 }, { 3, 3, 0, 0 } } },
+        { "Sűrű mélyközép", { { 6, 2, 2, 0 }, { 12, 4, 5, 1 }, { 6, 3, 2, 0 }, { 0, 0, 0, 0 } } },
+        { "Szalagos telítés", { { 2, 8, 0, 2 }, { 2, 9, 0, 3 }, { 1, 5, 0, 2 }, { 0, 2, 0, 0 } } },
+    };
+    for (uint32_t sr : { 44100u, 48000u, 96000u, 384000u }) {
+        Vec sig[3] = { ringing(3.0, sr), {}, Vec(static_cast<size_t>(2.4 * sr), 0.0f) };
+        float top = 0.0f;
+        for (float v : sig[0]) top = std::max(top, std::fabs(v));
+        sig[1] = sig[0];
+        for (float& v : sig[0]) v *= 0.35f / top;
+        for (float& v : sig[1]) v *= 0.891f / top;
+        for (size_t i = 0; i < sig[2].size(); ++i) {
+            static const double f[] = { 440.0, 660.0, 880.0 };
+            const size_t k = i / static_cast<size_t>(0.4 * sr);
+            const double t = static_cast<double>(i) / sr - 0.4 * static_cast<double>(k);
+            if (t < 0.38) sig[2][i] = static_cast<float>(0.35 * (0.5 - 0.5 * std::cos(kPi * std::min(t / 0.01, 1.0))) * std::exp(-t / 0.1) * std::min(1.0, (0.38 - t) / 0.03) * std::sin(2.0 * kPi * f[k % 3] * t));
+        }
+        static const char* const names[] = { "zengő akkord", "zengő akkord, -1 dBFS", "pengetés, 10 ms" };
+        for (int n = 0; n < 3; ++n) {
+            double worst = -300.0;
+            const char* who = "";
+            double e = 0.0;
+            for (float v : sig[n]) e += static_cast<double>(v) * v;
+            const double ref = 10.0 * std::log10(e / static_cast<double>(sig[n].size()));
+            for (int dyn = 0; dyn < 2; ++dyn)
+                for (const auto& q : moods) {
+                    ParamData d = base();
+                    std::memcpy(d.harmPct, q.h, sizeof q.h);
+                    d.harmDynamics = dyn;
+                    const Vec y = left(d, sr, sig[n]);
+                    const size_t lat = harm::latencyFor(d, sr), win = sr / 200;
+                    harm::Bq hp[8];
+                    for (int k = 0; k < 8; ++k) hp[k].highpass(7000.0, sr, 1.0 / (2.0 * std::cos(kPi * (2 * k + 1) / 32.0)));
+                    double sum = 0.0;
+                    for (size_t i = lat; i < y.size(); ++i) {
+                        double v = static_cast<double>(y[i]) - sig[n][i - lat];
+                        for (auto& b : hp) v = b.step(0, v);
+                        sum += v * v;
+                        if ((i - lat) % win == win - 1) {
+                            const double r = 10.0 * std::log10(sum / static_cast<double>(win) + 1e-30) - ref;
+                            if (r > worst) { worst = r; who = q.name; }
+                            sum = 0.0;
+                        }
+                    }
+                }
+            CHECK(worst < -75.0, "%u Hz, %s: a legzajosabb 5 ms %.1f dB a jelhez képest (%s)", sr, names[n], worst, who);
+        }
+    }
+}
+
+/**
  * 0 % és érték között, a valódi láncon, zengő akkordon: nem kattan, a hang nem halkul el közben (a lánc le-fel úsztatása itt
  * 11–15 dB-es, 5–10 ms-os kihagyást adott), és 0 %-on előtte is, utána is bitre a bemenet szól, késés nélkül.
  */
@@ -657,8 +720,8 @@ static void testFromZero() {
                 }
                 rep[2] = c->dspLatencySamples(480);
                 lat = lat && rep[0] == 0 && rep[2] == 0 && rep[1] == harm::latencyFor([&] { ParamData q = d; q.set(kFlagHarmonics, true); (mode ? q.harmTubeDrive : q.harmAmount) = 60.0f; return q; }(), 48000);
-                // Előtte és a kiúszás (0,12 s) után bitre a bemenet
-                const size_t back = t1 + (w == 1 ? 28800 : 0) + 6000;
+                // Előtte és a kiúszás (0,3 s) után bitre a bemenet
+                const size_t back = t1 + (w == 1 ? 28800 : 0) + 14880;
                 for (size_t i = 0; i < in; ++i)
                     if ((i < t0 || i >= back) && (std::memcmp(&L[i], &x[i + phase], 4) != 0 || std::memcmp(&R[i], &y[i + phase], 4) != 0)) { exact = false; bad = way[w]; }
                 for (size_t from : { t0, t1 }) {
@@ -669,7 +732,7 @@ static void testFromZero() {
                 for (size_t i = t0 - 480; i + 960 < in; i += 120) {   // 10 ms-os szint a (0 és a teljes késés között illesztett) bemenetéhez képest
                     double a = 0.0, e = 300.0;
                     for (size_t j = i; j < i + 480; ++j) a += std::pow(static_cast<double>(L[j]), 2);
-                    for (size_t k = 0; k <= 60; k += 10) {
+                    for (size_t k = 0; k <= 160; k += 10) {
                         double b = 0.0;
                         for (size_t j = i; j < i + 480; ++j) b += std::pow(static_cast<double>(x[j + phase - k]), 2);
                         if (const double q = 10.0 * std::log10(a / b); std::fabs(q) < std::fabs(e)) e = q;
@@ -1017,6 +1080,7 @@ int main(int argc, char** argv) {
     testOrder();
     testClicks();
     testCrackle();
+    testOnsets();
     testFromZero();
     testTube();
     testLive();

@@ -619,7 +619,7 @@ public:
     }
 
 private:
-    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok vagy Kompresszor (legfeljebb 0,12 s). */
+    /** Kiúszik-e még a 0 %-ra állított vagy kikapcsolt Felharmonikusok vagy Kompresszor (legfeljebb 0,3 s). */
     bool tailRT() const { return !dspBypass_ && (harm_.running() || comp_.running()); }
 
     /** Miből készült egy példány: a betöltött szűrő és a kernelébe épített beállítások. */

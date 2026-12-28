@@ -9644,7 +9644,7 @@ static void testBridgeQualityLatencySync() {
     CHECK(wantHarm > 0.5 && std::fabs(msHarm - wantHarm) < 0.06, "Q-LAT: Felharmonikusok be -> live.ms magától (%.2f, várt %.2f ms)",
           msHarm, wantHarm);
     const double msTube = nextMs(R"({"type":"set_harmonics","mode":1,"tube":{"drive":40}})"), wantTube = harmMs();
-    CHECK(wantTube > wantHarm && std::fabs(msTube - wantTube) < 0.06, "Q-LAT: végfok-modell -> live.ms magától (%.2f, várt %.2f ms)",
+    CHECK(std::fabs(wantTube - wantHarm) > 0.5 && std::fabs(msTube - wantTube) < 0.06, "Q-LAT: végfok-modell -> live.ms magától (%.2f, várt %.2f ms)",
           msTube, wantTube);
     // Kompresszor be, majd ki: a lekérdezett érték ugyanaz marad
     for (const int on : { 1, 0 }) {
