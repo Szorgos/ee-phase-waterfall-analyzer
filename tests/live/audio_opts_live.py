@@ -6,7 +6,7 @@ Indítás: tests/live/multiout_live.sh <build> python3 -I tests/live/audio_opts_
 """
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wsclient import WS, aq_port  # noqa: E402
+from wsclient import WS, aq_port, pw_dump  # noqa: E402
 
 PORT = aq_port()
 WORK = os.environ.get("AQ_WORK", "/tmp")
@@ -70,9 +70,8 @@ def status():
 
 
 def nodes():
-    out = subprocess.run(["pw-dump"], capture_output=True, text=True).stdout
     res = {}
-    for o in json.loads(out or "[]"):
+    for o in pw_dump():
         if o.get("type") != "PipeWire:Interface:Node":
             continue
         info = o.get("info", {})

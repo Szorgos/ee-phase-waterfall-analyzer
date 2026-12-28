@@ -17,7 +17,7 @@ import array, ctypes, json, math, os, statistics, struct, subprocess, sys, threa
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from wsclient import WS, aq_port  # noqa: E402
+from wsclient import WS, aq_port, pw_dump  # noqa: E402
 import multiout_live as ml        # noqa: E402
 
 PORT = aq_port()
@@ -222,7 +222,7 @@ XO = {"type": "set_multiout", "enabled": True, "mode": "crossover", "crossovers"
 
 
 def nodes():
-    return json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout)
+    return pw_dump()
 
 
 def node_id(name, objs=None):
