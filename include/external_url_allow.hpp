@@ -29,9 +29,11 @@ inline constexpr std::array<std::string_view, 8> kAllowedExternalUrlPrefixes = {
 };
 
 /** Pontos címek: az alattuk lévő többi cím nem engedélyezett. A videócsomag kiadója (windows/gui/video_trusted_libs.hpp). */
-inline constexpr std::array<std::string_view, 2> kAllowedExternalUrls = {
+inline constexpr std::array<std::string_view, 3> kAllowedExternalUrls = {
     "https://github.com/mpv-player/mpv/releases/tag/v0.42.0",
     "https://mpv.io/installation/",
+    // a fedorás kodeklap (gui5: CodecGuide.tsx)
+    "https://rpmfusion.org/Howto/Multimedia",
 };
 
 /**

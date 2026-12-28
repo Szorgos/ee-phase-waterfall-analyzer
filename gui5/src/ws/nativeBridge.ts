@@ -198,6 +198,8 @@ export interface NativeVideoInfo {
   mpv: string;
   decoders: string[];
   screens: VideoScreen[];
+  /** Van-e útmutató a hiányzó dekóderek pótlásához ezen a rendszeren (csak a lapé, a motor nem kapja meg) */
+  codecGuide?: "fedora";
 }
 
 /** Kérés a natív videórésznek (src/video_window_linux.cpp). Ahol nincs ilyen, null, hatás nélkül. */
@@ -207,6 +209,18 @@ export async function nativeVideoCall(req: { op: string; [key: string]: unknown 
     return ((await window.aqVideoNative(req)) as NativeVideoInfo | null) ?? null;
   } catch {
     return null;
+  }
+}
+
+/** Szöveg a rendszer vágólapjára; hamis, ha egyik út sem működött. A natív út azért kell, mert file:// címen a WebKit nem ad vágólapot. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (typeof window.aqVideoNative === "function" && ((await window.aqVideoNative({ op: "copytext", text })) as { ok?: boolean } | null)?.ok) return true;
+    if (!navigator.clipboard) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
   }
 }
 

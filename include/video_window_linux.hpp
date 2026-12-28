@@ -18,6 +18,13 @@
 
 namespace aq_video {
 
+/**
+ * A GTK indulása előtt hívandó. A GTK 3 legalább OpenGL 3.2-t kér; ha a videókártya csak OpenGL ES-t tud hozzá (kb. 2012 előtti
+ * gépek), a webes nézet gyorsítás nélkül indulna, és azon az átlátszó lyukon át a film nem látszana. Ilyenkor (és csak ilyenkor,
+ * Waylanden) a GTK-t OpenGL ES-re állítja. A felhasználó saját GDK_GL beállítását nem írja felül.
+ */
+void chooseGl();
+
 class VideoWindow {
 public:
     /** emit: egy JSON-objektum a lapnak (window.aqVideoEvent), a fő szálon hívódik. */

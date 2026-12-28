@@ -6,6 +6,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { codecName, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
+import { CodecGuide, guideFits } from "@/views/nowplaying/CodecGuide";
 import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
   CornerCards, DetailsCard, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
@@ -267,6 +268,9 @@ export function VideoStage() {
 
   const justStopped = useVideoStore((s) => s.stoppedToken !== 0 && s.stoppedToken === s.engine?.token);
   const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
+  const codecGuide = useVideoStore((s) => s.codecGuide);
+  const [guideFor, setGuideFor] = useState(0);   // annak a megnyitásnak a jele, amelyiknél a kodeklapot kinyitották
+  const fillable = failed && guideFits(codecGuide, engine.error, engine.codec);
 
   return (
     <div className="aq-np aq-vid" data-testid="now-playing-stage">
@@ -318,7 +322,9 @@ export function VideoStage() {
           </VideoSurface>
         ) : (
           <div className="aq-vid-message" role="status" data-testid="video-message">
-            {failed ? (
+            {fillable && guideFor === (engine.token || -1) ? (
+              <CodecGuide codec={codecName(engine.codec)} t={t} onBack={() => setGuideFor(0)} />
+            ) : failed ? (
               <>
                 {engine.error === "no_player" ? (
                   <VideoPackageNeed
@@ -327,6 +333,11 @@ export function VideoStage() {
                   />
                 ) : (
                   <p>{videoErrorText(engine.error ?? "", engine.codec, t)}</p>
+                )}
+                {fillable && (
+                  <button type="button" className="aq-btn aq-btn-primary" onClick={() => setGuideFor(engine.token || -1)} data-testid="btn-codec-guide">
+                    {t("video.fed.help", { codec: codecName(engine.codec) })}
+                  </button>
                 )}
                 {engine.status === "error" && canNext && (
                   <button type="button" className="aq-btn" onClick={() => queueJump(queueIndex + 1)} data-testid="btn-video-next">

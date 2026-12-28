@@ -16,6 +16,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { bindNativeVideo, codecName, STORAGE_VIDEO_SCREEN, useVideoStore, videoVisible } from "@/store/videoStore";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { REACTION_S, RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
+import { FEDORA_COMMANDS } from "@/views/nowplaying/CodecGuide";
 import { isVideoUrl } from "@/views/nowplaying/VideoOpen";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
 import { ASK_IDLE_MS, ScreenChooser } from "@/views/nowplaying/VideoScreen";
@@ -573,6 +574,53 @@ describe("videó a Most szól nézetben", () => {
       const uzenet = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../i18n/gui", f), "utf8"))["video.err.noPlayer"] as string;
       expect(uzenet, f).toContain("mpv-libs (Fedora), libmpv2 (Debian, Ubuntu), mpv (Arch)");
     }
+  });
+
+  it("fedorás kodeklap: csak ott, csak pótolható dekódernél; a hiányzó dekódert nevezi meg, a másolás visszajelez", async () => {
+    const hiba = (codec: string, codecGuide: "" | "fedora") => {
+      act(() => useVideoStore.setState({ codecGuide }));
+      start({ status: "error", playing: false, error: "no_decoder", codec });
+    };
+    hiba("hevc", "");
+    expect(q("btn-codec-guide")).toBeNull();
+    hiba("cinepak", "fedora");
+    expect(q("btn-codec-guide")).toBeNull();
+    hiba("hevc", "fedora");
+    expect(q("btn-codec-guide")!.textContent).toBe("H.265: mit tehetek?");
+    click("btn-codec-guide");
+    expect(q("codec-guide")!.querySelector("h3")!.textContent).toBe("Ehhez a filmhez hiányzik a dekóder: H.265");
+    expect([q("codec-cmd-1")!.textContent, q("codec-cmd-2")!.textContent]).toEqual([...FEDORA_COMMANDS]);
+    // a parancs csak a vágólapra megy, máshová nem
+    native.length = 0; sent.length = 0;
+    window.aqVideoNative = vi.fn(async (r: Record<string, unknown>) => { native.push(r); return { ok: true }; });
+    await act(async () => { q("btn-codec-copy-2")!.click(); await vi.advanceTimersByTimeAsync(10); });
+    expect(native).toEqual([{ op: "copytext", text: FEDORA_COMMANDS[1] }]);
+    expect(sent).toEqual([]);
+    expect(q("btn-codec-copy-2")!.textContent).toBe("Másolva");
+    expect(q("btn-codec-copy-1")!.textContent).toBe("Másolás");
+    // ha egyik út sem megy, kimondja, és kijelöli a parancsot
+    window.aqVideoNative = vi.fn(async () => null);
+    await act(async () => { q("btn-codec-copy-1")!.click(); await vi.advanceTimersByTimeAsync(10); });
+    expect(q("codec-guide")!.textContent).toContain("Ctrl+C-vel másolható");
+    click("btn-codec-back");
+    expect(q("codec-guide")).toBeNull();
+    // új hiba nem nyitja ki magától
+    click("btn-codec-guide");
+    ingest({ type: "video_open", token: 8, path: PATH, start: 0, paused: false, device: "aqulify_sink", aid: 0, sid: 0, screen: "" });
+    state({ token: 8, status: "error", playing: false, error: "no_decoder", codec: "h264" });
+    expect(q("codec-guide")).toBeNull();
+    expect(q("btn-codec-guide")!.textContent).toBe("H.264: mit tehetek?");
+    act(() => useVideoStore.setState({ codecGuide: "" }));
+  });
+
+  it("a rendszer útmutatója a lapé: a motornak küldött bejelentkezésben nincs benne", async () => {
+    window.aqVideoNative = vi.fn(async () => ({ ready: true, mpv: "", decoders: [], screens: [], codecGuide: "fedora" }));
+    await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });
+    expect(useVideoStore.getState().codecGuide).toBe("fedora");
+    const host = sent.find((m) => m.type === "video_host")!;
+    expect(host).toBeDefined();
+    expect("codecGuide" in host).toBe(false);
+    act(() => useVideoStore.setState({ codecGuide: "" }));
   });
 
   it("más nézetből indított, sikertelen megnyitás is a Most szól nézetre visz, ahol az ok olvasható", () => {

@@ -10,6 +10,7 @@ import { EXTERNAL_MEASUREMENT_SOURCES } from "@/components/dialogs/ExternalMeasu
 import { SUPPORT_URL } from "@/components/dialogs/SupportDialog";
 import { OPRA_LICENSE_URL, OPRA_REPO_URL } from "@/dsp/opraDb";
 import { UPD_PAGE } from "@/utils/updateCheck";
+import { RPMFUSION_GUIDE_URL } from "@/views/nowplaying/CodecGuide";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const readRepo = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
@@ -49,6 +50,12 @@ describe("Külső linkek közös natív engedélyezőlistája", () => {
         `Nincs engedélyezve az include/external_url_allow.hpp-ben: ${url}`
       ).toBe(true);
     }
+  });
+
+  it("a fedorás kodeklap leírása pontos címként van engedélyezve, az oldal többi része nem", () => {
+    const pontos = readRepo("include/external_url_allow.hpp").match(/kAllowedExternalUrls\s*=\s*\{([\s\S]*?)\};/)![1]!;
+    expect([...pontos.matchAll(/^[ \t]*"([^"]+)"/gm)].map((m) => m[1])).toContain(RPMFUSION_GUIDE_URL);
+    expect(readAllowedPrefixes().some((p) => RPMFUSION_GUIDE_URL.startsWith(p))).toBe(false);
   });
 
   it("elutasítja a hasonló nevű hamis domaint és a http sémát", () => {

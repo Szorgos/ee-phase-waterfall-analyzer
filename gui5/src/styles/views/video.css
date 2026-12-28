@@ -79,6 +79,74 @@ html[data-video="full"] .e2-atmo {
   margin: 0;
   max-width: 52ch;
 }
+/* Fedorás kodeklap a film helyén (CodecGuide.tsx); kis ablakban görgethető */
+.aq-vid-message:has(> .aq-vid-guide) {
+  overflow: auto;
+  justify-content: safe center;
+}
+.aq-vid-guide {
+  display: grid;
+  gap: 14px;
+  width: min(720px, 100%);
+  text-align: start;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.aq-vid-guide h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+}
+.aq-vid-guide p {
+  max-width: none;
+}
+.aq-vid-guide ol {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.aq-vid-guide li {
+  display: grid;
+  gap: 6px;
+}
+.aq-vid-guide b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.aq-vid-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+  padding-inline: 12px 8px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-0);
+}
+.aq-vid-cmd code {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.aq-vid-cmd .aq-btn {
+  flex: none;
+}
+.aq-vid-guide-note {
+  padding-top: 12px;
+  border-top: var(--stroke) solid var(--border);
+}
+.aq-vid-guide-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .aq-vid-loading-title {
   color: var(--ink);
   font-size: 20px;
