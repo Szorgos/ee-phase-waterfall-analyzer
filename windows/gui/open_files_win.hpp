@@ -146,6 +146,15 @@ inline bool send(HWND target, const std::vector<std::wstring>& files) {
     return ok && taken == TRUE;
 }
 
+/** A lapnak átadott alak, „Megnyitás ezzel” és behúzás után is. A quote az útvonal JSON-alakja. */
+template <class Quote>
+std::string filesJson(const std::vector<std::wstring>& files, bool add, bool refused, Quote&& quote) {
+    std::string s = "{\"files\":[";
+    for (size_t i = 0; i < files.size(); ++i)
+        s += (i ? ",{\"path\":" : "{\"path\":") + quote(files[i]) + ",\"kind\":\"" + (ee_analyzer::player::isVideoFile(utf8(files[i])) ? "video" : "music") + "\"}";
+    return s + "],\"add\":" + (add ? "true" : "false") + ",\"refused\":" + (refused ? "true" : "false") + "}";
+}
+
 /**
  * A fájlok létezésének ellenőrzése, kérésenként külön szálon. Ha kész, a target ablak a message üzenetet kapja (tartalom
  * nélkül, így idegen üzenet legfeljebb egy üres átvételt okoz), és a collect() adja át az eredményt. A szál a bezárást sem
@@ -184,15 +193,11 @@ public:
             if (files_.size() < kMaxFiles && std::find(files_.begin(), files_.end(), f) == files_.end()) files_.push_back(f);
         refused_ = refused_ || (r.asked && r.files.empty());
     }
-    /** JSON a lapnak, és a doboz kiürül. A quote az útvonal JSON-alakja. */
+    /** A várakozók a lapnak (filesJson), és a doboz kiürül. */
     template <class Quote>
     std::string take(ULONGLONG now, Quote&& quote) {
         std::sort(files_.begin(), files_.end(), [](const std::wstring& a, const std::wstring& b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; });
-        std::string s = "{\"files\":[";
-        for (size_t i = 0; i < files_.size(); ++i)
-            s += (i ? ",{\"path\":" : "{\"path\":") + quote(files_[i]) + ",\"kind\":\"" + (ee_analyzer::player::isVideoFile(utf8(files_[i])) ? "video" : "music") + "\"}";
-        s += std::string("],\"add\":") + (!files_.empty() && taken_ && now - taken_ < kSameChoiceMs ? "true" : "false") + ",\"refused\":" +
-             (refused_ && files_.empty() ? "true" : "false") + "}";
+        const std::string s = filesJson(files_, !files_.empty() && taken_ && now - taken_ < kSameChoiceMs, refused_ && files_.empty(), quote);
         if (!files_.empty()) taken_ = now;
         files_.clear();
         refused_ = false;

@@ -1577,6 +1577,9 @@ int main() {
         const std::string first = box.take(100000, quote);
         CHECK(first == "{\"files\":[{\"path\":\"árvíztűrő 2.mkv\",\"kind\":\"video\"},{\"path\":\"árvíztűrő 10.mkv\",\"kind\":\"video\"}],\"add\":false,\"refused\":false}",
               "a külön érkezők egy csomagban, név szerint, ismétlés nélkül: %s", first.c_str());
+        CHECK(aq_open::filesJson({ song, film10, film }, false, false, quote) ==
+                  "{\"files\":[{\"path\":\"dal.FLAC\",\"kind\":\"music\"},{\"path\":\"árvíztűrő 10.mkv\",\"kind\":\"video\"},{\"path\":\"árvíztűrő 2.mkv\",\"kind\":\"video\"}],\"add\":false,\"refused\":false}" &&
+              aq_open::filesJson({}, false, true, quote) == "{\"files\":[],\"add\":false,\"refused\":true}", "behúzás: ugyanez az alak, a húzás sorrendjében");
         CHECK(box.take(100001, quote) == "{\"files\":[],\"add\":false,\"refused\":false}", "az átvétel után üres");
         box.put({ { song }, true });
         CHECK(box.take(102000, quote).find("\"kind\":\"music\"}],\"add\":true") != std::string::npos, "a rögtön utána érkező ugyanahhoz a kijelöléshez tartozik");
