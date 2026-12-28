@@ -104,7 +104,7 @@ function MoodCards() {
         <button
           type="button"
           className="aq-btn"
-          onClick={() => setHarmonics({ ...moodPatch("warmth"), amount: DEFAULT_HARMONICS.amount, dynamics: DEFAULT_HARMONICS.dynamics })}
+          onClick={() => setHarmonics({ ...moodPatch("warmth"), amount: DEFAULT_HARMONICS.amount })}
           data-testid="btn-harm-reset"
         >
           {t("harm.reset")}

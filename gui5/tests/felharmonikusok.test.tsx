@@ -34,6 +34,7 @@ import {
   DEFAULT_HARMONICS,
   harmonicsForProfile,
   hasEffect,
+  MAX_PCT,
   mergeHarmonics,
   MOODS,
   moodOf,
@@ -98,7 +99,24 @@ describe("számoló réteg", () => {
     const p = mergeHarmonics(DEFAULT_HARMONICS, moodPatch("tape"));
     expect(moodOf({ ...p, pct: p.pct.map((r, b) => (b === 1 ? [2, 9.5, 0, 3] : r)) })).toBeNull();
     expect(moodOf({ ...p, xover: [150, 1100, 5000, 10000] })).toBeNull();
-    expect(moodOf({ ...p, amount: 40, dynamics: 1 })).toBe("tape");
+    expect(moodOf({ ...p, amount: 40, dynamics: 0 })).toBe("tape");
+    // A hangulat a viselkedést is hozza: a Fényes magas Egyenletes, a többi Hangerővel erősödő; a mértékek a motor határán belül
+    expect(MOODS.filter((m) => moodPatch(m.id).dynamics === 0).map((m) => m.id)).toEqual(["bright"]);
+    // A Meleg középhang ereje az alsó középsávban van, a 3. sávban (2–4,5 kHz-re eső kísérőhangok) csak kevés
+    const mid = MOODS.find((m) => m.id === "midrange")!.pct;
+    expect(mid[2]![0]).toBeLessThanOrEqual(mid[1]![0]! / 4);
+    // A C++ zörejpróbája (test_harmonics.cpp, testOnsets) ugyanezeket a számokat méri
+    const cpp = fs.readFileSync(path.resolve(__dirname, "../../src/test_harmonics.cpp"), "utf8");
+    const table = cpp.slice(cpp.indexOf("a gui5/src/dsp/harmonics.ts MOODS táblája")).split("};")[0]!.split("\n").slice(1, 8);
+    expect(table.map((l) => l.match(/\{ [\d.f, ]+ \}/g)!.map((r) => r.replace(/[{}f\s]/g, "").split(",").map(Number)))).toEqual(MOODS.map((m) => m.pct));
+    expect(MOODS.every((m) => m.pct.every((r) => r.every((v, k) => v <= MAX_PCT[k]!)))).toBe(true);
+  });
+
+  it("az alapbeállítás a motoréval azonos (param_block.hpp)", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../include/param_block.hpp"), "utf8");
+    const rows = /harmPct\[kHarmMaxBands\]\[4\] = \{(.*)\};/.exec(src)![1]!.match(/\{[^{}]+\}/g)!.map((r) => r.replace(/[{}f\s]/g, "").split(",").map(Number));
+    expect(rows).toEqual(DEFAULT_HARMONICS.pct);
+    expect(Number(/harmDynamics = (\d);/.exec(src)![1])).toBe(DEFAULT_HARMONICS.dynamics);
   });
 
   it("a sávhatár a szomszédnál megáll (1,25-szörös távolság), a széleken 40 Hz és 14 kHz", () => {
@@ -208,7 +226,7 @@ describe("színpad és panel", () => {
     expect(host.textContent).toContain("Kapcsold be, vagy válassz egy hangulatot.");
     expect(q("harm-mood-lowmid").textContent).toContain("Sűrű mélyközép");
     click("harm-mood-tape");
-    expect(of("set_harmonics")[0]).toMatchObject({ bands: 4, solo: 0, pct: [[2, 8, 0, 2], [2, 9, 0, 3], [1, 5, 0, 2], [0, 2, 0, 0], [0, 2, 0, 0]] });
+    expect(of("set_harmonics")[0]).toMatchObject({ bands: 4, solo: 0, pct: [[2.5, 10, 0, 2.5], [2.5, 11, 0, 3.5], [1, 6, 0, 2.5], [0, 2.5, 0, 0], [0, 2.5, 0, 0]], dynamics: 1 });
     expect(of("set_module_harmonics")).toEqual([{ type: "set_module_harmonics", val: 1 }]);
     expect(q("harm-mood-tape").getAttribute("aria-pressed")).toBe("true");
     expect(host.textContent).toContain("Számított kép, a hozzáadott részt felnagyítva mutatjuk.");
@@ -296,7 +314,7 @@ describe("színpad és panel", () => {
     expect(q("harm-band-1").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(q("harm-band-1"));
     slide("harm-pct-3", 7.5);
-    expect((of("set_harmonics").at(-1)!.pct as number[][])[1]).toEqual([5, 7.5, 1, 0]);
+    expect((of("set_harmonics").at(-1)!.pct as number[][])[1]).toEqual([8, 7.5, 1.5, 0]);
     expect(q<HTMLInputElement>("harm-pct-5").max).toBe("6");
     click("btn-harm-solo");
     expect(of("set_harmonics").at(-1)).toEqual({ type: "set_harmonics", solo: 2 });

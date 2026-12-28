@@ -93,6 +93,7 @@ static ParamData base() {
     ParamData d = transparentParams();
     d.set(kFlagHarmonics, true);
     d.harmMatch = 0;
+    d.harmDynamics = 0;
     std::memset(d.harmPct, 0, sizeof d.harmPct);
     return d;
 }
@@ -623,14 +624,14 @@ static void testCrackle() {
  */
 static void testOnsets() {
     std::printf("[10d] Hangindítás: zörej 7 kHz fölött, 7 hangulat, Egyenletes és Hangerővel erősödő\n");
-    static const struct { const char* name; float h[4][4]; } moods[] = {
-        { "Finom melegség", { { 2, 0, 0, 0 }, { 5, 0, 1, 0 }, { 3, 0, 0, 0 }, { 1, 0, 0, 0 } } },
-        { "Meleg középhang", { { 3, 0, 0, 0 }, { 10, 1, 3, 0 }, { 7, 1, 2, 0 }, { 1, 0, 0, 0 } } },
-        { "Fényes magasak", { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 3, 2, 0, 0 }, { 8, 5, 1, 0 } } },
-        { "Telt mélyek", { { 12, 6, 2, 0 }, { 3, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } } },
-        { "Élénk jelenlét", { { 0, 0, 0, 0 }, { 2, 2, 0, 0 }, { 4, 8, 0, 2 }, { 3, 3, 0, 0 } } },
+    static const struct { const char* name; float h[4][4]; } moods[] = {   // a gui5/src/dsp/harmonics.ts MOODS táblája
+        { "Finom melegség", { { 3, 0, 0, 0 }, { 8, 0, 1.5f, 0 }, { 5, 0, 0, 0 }, { 2, 0, 0, 0 } } },
+        { "Meleg középhang", { { 5, 0, 0, 0 }, { 16, 2, 5, 0 }, { 4, 1.5f, 1, 0 }, { 0, 0, 0, 0 } } },
+        { "Fényes magasak", { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 4.5f, 3, 0, 0 }, { 12, 7.5f, 1.5f, 0 } } },
+        { "Telt mélyek", { { 20, 15, 8, 4 }, { 15, 7, 3, 1 }, { 3, 0, 0, 0 }, { 0, 0, 0, 0 } } },
+        { "Élénk jelenlét", { { 0, 0, 0, 0 }, { 6, 6, 2, 1 }, { 14, 12, 2, 3 }, { 6, 4, 0, 0 } } },
         { "Sűrű mélyközép", { { 6, 2, 2, 0 }, { 12, 4, 5, 1 }, { 6, 3, 2, 0 }, { 0, 0, 0, 0 } } },
-        { "Szalagos telítés", { { 2, 8, 0, 2 }, { 2, 9, 0, 3 }, { 1, 5, 0, 2 }, { 0, 2, 0, 0 } } },
+        { "Szalagos telítés", { { 2.5f, 10, 0, 2.5f }, { 2.5f, 11, 0, 3.5f }, { 1, 6, 0, 2.5f }, { 0, 2.5f, 0, 0 } } },
     };
     for (uint32_t sr : { 44100u, 48000u, 96000u, 384000u }) {
         Vec sig[3] = { ringing(3.0, sr), {}, Vec(static_cast<size_t>(2.4 * sr), 0.0f) };

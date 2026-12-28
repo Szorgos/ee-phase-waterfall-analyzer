@@ -278,9 +278,9 @@ struct ParamData {
     int32_t harmBands = 4;                 // 3 .. 5 sáv
     float harmXoverHz[kHarmMaxBands - 1] = { 150.0f, 1000.0f, 5000.0f, 10000.0f };   // az első harmBands - 1 él
     int32_t harmBandOn = 0x1F;             // sávonként egy bit
-    float harmPct[kHarmMaxBands][4] = { { 2, 0, 0, 0 }, { 5, 0, 1, 0 }, { 3, 0, 0, 0 }, { 1, 0, 0, 0 }, { 1, 0, 0, 0 } };
+    float harmPct[kHarmMaxBands][4] = { { 3, 0, 0, 0 }, { 8, 0, 1.5f, 0 }, { 5, 0, 0, 0 }, { 2, 0, 0, 0 }, { 2, 0, 0, 0 } };
                                            // sávonként a 2., 3., 4., 5. felharmonikus %-ban (alap: „Finom melegség”)
-    int32_t harmDynamics = 0;              // 0 = Egyenletes, 1 = Hangerővel erősödő
+    int32_t harmDynamics = 1;              // 0 = Egyenletes, 1 = Hangerővel erősödő
     int32_t harmMatch = 1;                 // állandó hangerő-kiegyenlítés
     int32_t harmSolo = 0;                  // 0 = nincs, 1 .. 5: csak ennek a sávnak a kísérőhangjai szólnak (nem marad meg)
     int32_t harmCompare = 0;               // A/B: 1 = az eredeti jel szól, kiegyenlítve (nem marad meg)

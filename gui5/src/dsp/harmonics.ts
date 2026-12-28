@@ -65,15 +65,20 @@ export const DEFAULT_XOVER: Readonly<Record<number, readonly number[]>> = {
 
 export type MoodId = "warmth" | "midrange" | "bright" | "bass" | "presence" | "lowmid" | "tape";
 
-/** A hangulatok a négy ajánlott sávra (proba.py teljes listája; a mérések ezekkel készültek). */
-export const MOODS: ReadonlyArray<{ id: MoodId; pct: readonly (readonly number[])[] }> = [
-  { id: "warmth", pct: [[2, 0, 0, 0], [5, 0, 1, 0], [3, 0, 0, 0], [1, 0, 0, 0]] },
-  { id: "midrange", pct: [[3, 0, 0, 0], [10, 1, 3, 0], [7, 1, 2, 0], [1, 0, 0, 0]] },
-  { id: "bright", pct: [[0, 0, 0, 0], [0, 0, 0, 0], [3, 2, 0, 0], [8, 5, 1, 0]] },
-  { id: "bass", pct: [[12, 6, 2, 0], [3, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]] },
-  { id: "presence", pct: [[0, 0, 0, 0], [2, 2, 0, 0], [4, 8, 0, 2], [3, 3, 0, 0]] },
-  { id: "lowmid", pct: [[6, 2, 2, 0], [12, 4, 5, 1], [6, 3, 2, 0], [0, 0, 0, 0]] },
-  { id: "tape", pct: [[2, 8, 0, 2], [2, 9, 0, 3], [1, 5, 0, 2], [0, 2, 0, 0]] },
+/**
+ * A hangulatok a négy ajánlott sávra, a hallgatási próbák (2026-12-27 és 28) szerint hangolva: 100 %-on se legyen zavaros. A
+ * viselkedésük „Hangerővel erősödő”, mert halk részeken az Egyenletes mellékhangjait nem fedi el semmi. A Fényes magas kivétel:
+ * ott a sáv maga olyan halk, hogy az erősödő módban nem hallatszana. A Meleg középhang ereje az alsó középsávban van: a
+ * 2–4,5 kHz-re eső kísérőhangokat ott nem fedi el a zene, és 100 %-on zavartak.
+ */
+export const MOODS: ReadonlyArray<{ id: MoodId; dynamics: 0 | 1; pct: readonly (readonly number[])[] }> = [
+  { id: "warmth", dynamics: 1, pct: [[3, 0, 0, 0], [8, 0, 1.5, 0], [5, 0, 0, 0], [2, 0, 0, 0]] },
+  { id: "midrange", dynamics: 1, pct: [[5, 0, 0, 0], [16, 2, 5, 0], [4, 1.5, 1, 0], [0, 0, 0, 0]] },
+  { id: "bright", dynamics: 0, pct: [[0, 0, 0, 0], [0, 0, 0, 0], [4.5, 3, 0, 0], [12, 7.5, 1.5, 0]] },
+  { id: "bass", dynamics: 1, pct: [[20, 15, 8, 4], [15, 7, 3, 1], [3, 0, 0, 0], [0, 0, 0, 0]] },
+  { id: "presence", dynamics: 1, pct: [[0, 0, 0, 0], [6, 6, 2, 1], [14, 12, 2, 3], [6, 4, 0, 0]] },
+  { id: "lowmid", dynamics: 1, pct: [[6, 2, 2, 0], [12, 4, 5, 1], [6, 3, 2, 0], [0, 0, 0, 0]] },
+  { id: "tape", dynamics: 1, pct: [[2.5, 10, 0, 2.5], [2.5, 11, 0, 3.5], [1, 6, 0, 2.5], [0, 2.5, 0, 0]] },
 ];
 
 const five = (pct: readonly (readonly number[])[]): number[][] =>
@@ -91,7 +96,7 @@ export const DEFAULT_HARMONICS: HarmonicsParams = {
   xover: [150, 1000, 5000, 10000],
   on: [true, true, true, true, true],
   pct: five(MOODS[0]!.pct),
-  dynamics: 0,
+  dynamics: MOODS[0]!.dynamics,
   match: true,
   solo: 0,
   compare: false,
@@ -144,10 +149,10 @@ export function harmonicsForProfile({ solo: _solo, ...rest }: HarmonicsParams): 
   return harmonicsFields(rest);
 }
 
-/** Egy hangulat beállítása: négy sáv az ajánlott határokkal. A „Mennyi legyen?” és a viselkedés marad. */
+/** Egy hangulat beállítása: négy sáv az ajánlott határokkal. A „Mennyi legyen?” marad; a viselkedés a hangulaté. */
 export function moodPatch(id: MoodId): HarmonicsPatch {
   const m = MOODS.find((x) => x.id === id)!;
-  return { mode: 0, bands: 4, xover: xover4(4), on: [true, true, true, true, true], pct: five(m.pct), solo: 0 };
+  return { mode: 0, bands: 4, xover: xover4(4), on: [true, true, true, true, true], pct: five(m.pct), dynamics: m.dynamics, solo: 0 };
 }
 
 /** Melyik hangulat szól; `null`: saját beállítás. */

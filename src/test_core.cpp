@@ -8401,7 +8401,7 @@ static void testBridgeHarmonics() {
     wsWaitFor(s2, "\"modules\"", 2000);
     CHECK(st0.find(",\"harmonics\"") < st0.find("\"display\"") && st0.find("\"harmonics\":0") != std::string::npos &&
               st0.find("\"harmonics\":{\"mode\":0,\"amount\":100,\"bands\":4,\"xover\":[150,1000,5000,10000],\"on\":[1,1,1,1,1],"
-                       "\"pct\":[[2,0,0,0],[5,0,1,0],[3,0,0,0],[1,0,0,0],[1,0,0,0]],\"dynamics\":0,\"match\":1,\"solo\":0,\"compare\":0,"
+                       "\"pct\":[[3,0,0,0],[8,0,1.5,0],[5,0,0,0],[2,0,0,0],[2,0,0,0]],\"dynamics\":1,\"match\":1,\"solo\":0,\"compare\":0,"
                        "\"tube\":{\"topology\":0,\"drive\":40,\"mismatch\":1,\"load\":0}}") != std::string::npos,
           "M3: képesség a caps-ban, alapállapot a javaslat szerinti mezőkkel");
     const auto get = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
