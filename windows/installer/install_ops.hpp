@@ -24,6 +24,7 @@
 #include <shlguid.h>
 #include <winhttp.h>
 #include <tlhelp32.h>
+#include "../common/browser_data.hpp"
 #include "../common/plugin_reboot.hpp"
 #include "../common/win_download.hpp"
 #include "verified_fetch.hpp"
@@ -856,27 +857,42 @@ inline RunningAs runningAs(HWND shell = GetShellWindow()) {
 }
 
 /**
- * Az `Aqulify` nevű adatmappák törölhető szülői: a plugin adatai mindig; a naplók, a felület adatai, a profilok és a
- * listák csak akkor, ha biztosan a bejelentkezett felhasználó fiókjával futunk.
+ * A mentett beállítások törölhető mappái, teljes úttal: a plugin adatai mindig; a naplók, a profilok, a listák és a
+ * felület böngészőjének adatai (browser_data.hpp) csak akkor, ha biztosan a bejelentkezett felhasználó fiókjával futunk.
+ * Az ismeretlen (üres) szülőmappa kimarad. A szülők a teszthez adhatók meg; élesben az alapértékek érvényesek.
  */
-inline std::vector<std::wstring> savedDataParents(RunningAs who) {
-    std::vector<std::wstring> dirs = { knownFolder(FOLDERID_ProgramData) };
-    if (who == RunningAs::SignedInUser) {
-        dirs.push_back(knownFolder(FOLDERID_LocalAppData));
-        dirs.push_back(knownFolder(FOLDERID_RoamingAppData));
+inline std::vector<std::wstring> savedDataDirs(RunningAs who, const std::wstring& programData = knownFolder(FOLDERID_ProgramData),
+                                               const std::wstring& local = knownFolder(FOLDERID_LocalAppData),
+                                               const std::wstring& roaming = knownFolder(FOLDERID_RoamingAppData)) {
+    std::vector<std::wstring> dirs;
+    if (!programData.empty()) dirs.push_back(joinPath(programData, L"Aqulify"));
+    if (who != RunningAs::SignedInUser) return dirs;
+    if (!local.empty()) dirs.push_back(joinPath(local, L"Aqulify"));
+    if (!roaming.empty()) {
+        dirs.push_back(joinPath(roaming, L"Aqulify"));
+        dirs.push_back(ee_analyzer::win::browserDataDir(false, roaming, local));
     }
     return dirs;
 }
 
 /**
- * A mentett beállítások törlése: minden szülőmappában csak az `Aqulify` nevű mappa, a deleteTree biztonságos útján
- * (hivatkozást nem követ, a tényleges helyet ellenőrzi). Az ismeretlen (üres) szülő kimarad.
+ * A mentett beállítások törlése: csak a megadott mappák (savedDataDirs), a deleteTree biztonságos útján (hivatkozást
+ * nem követ, a tényleges helyet ellenőrzi). A böngésző segédfolyamatai az ablak leállítása után még rövid ideig nyitva
+ * tarthatják a fájljaikat: ami elsőre nem törölhető, azt összesen legfeljebb `waitMs` ideig újrapróbálja.
  * @return a helyükön maradt mappák szövege; üres, ha minden törlődött.
  */
-inline std::vector<std::wstring> removeSavedData(const std::vector<std::wstring>& parents) {
+inline std::vector<std::wstring> removeSavedData(const std::vector<std::wstring>& dirs, DWORD waitMs = 5000) {
     std::vector<std::wstring> left;
-    for (const auto& p : parents)
-        if (!p.empty()) deleteTreeLogged(joinPath(p, L"Aqulify"), nullptr, &left);
+    const ULONGLONG until = GetTickCount64() + waitMs;
+    for (const auto& d : dirs) {
+        if (d.empty()) continue;
+        bool misplaced = false, gone = deleteTree(d, &misplaced);
+        while (!gone && !misplaced && GetTickCount64() < until) {
+            Sleep(100);
+            gone = deleteTree(d, &misplaced);
+        }
+        if (!gone) left.push_back(leftBehindText(d, misplaced));
+    }
     return left;
 }
 

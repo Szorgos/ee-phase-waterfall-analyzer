@@ -524,7 +524,7 @@ int runUninstall(bool silent) {
     }
     const RunningAs who = removeData ? runningAs() : RunningAs::Unknown;
     if (removeData)
-        for (const auto& line : removeSavedData(savedDataParents(who))) leftBehind += L"\n" + line;
+        for (const auto& line : removeSavedData(savedDataDirs(who))) leftBehind += L"\n" + line;
     CoUninitialize();
     if (!silent) {
         std::wstring done = T(Msg::uninst_done);

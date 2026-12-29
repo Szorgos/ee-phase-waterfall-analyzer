@@ -20,6 +20,11 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 
+#include <string>
+
+/** A beágyazott böngésző adatmappája a következő ablakhoz; a webview.h az ablak létrehozásakor olvassa ki. */
+static std::wstring g_browserDataDir;
+#define WEBVIEW_DATA_FOLDER g_browserDataDir
 #define WEBVIEW_MSWEBVIEW2_BUILTIN_IMPL 1
 #include "webview/webview.h"
 
@@ -27,13 +32,13 @@
 
 #include <cstdio>
 #include <memory>
-#include <string>
 
 #include "aq_i18n.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "open_files_win.hpp"
 #include "external_url_allow.hpp"
+#include "../common/browser_data.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "keep_awake.hpp"
 #include "video_package_win.hpp"
@@ -593,20 +598,21 @@ void runWindow(const std::wstring& guiFolder) {
 }
 
 /**
- * A WebView2 adatmappája: %LOCALAPPDATA%\Aqulify\<név>. A WEBVIEW2_USER_DATA_FOLDER felülírja a
- * webview könyvtár alapértelmezését (%APPDATA%\AqulifyGui.exe), amely egy korábbi, rendszergazdaként
- * futott példány után nem írható lehet, és ilyenkor a WebView2 nem indul.
+ * A WebView2 adatmappájának kiválasztása (a két hely: browser_data.hpp). Az első kísérlet a rendes mappát kapja
+ * (%APPDATA%\AqulifyGui.exe): ott vannak a felület böngészőben tárolt beállításai. A második a tartalékot, üresen.
  */
-void useWebViewDataFolder(const wchar_t* name, bool reset) {
-    PWSTR p = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)) || !p) return;
-    std::wstring dir = std::wstring(p) + L"\\Aqulify";
-    CoTaskMemFree(p);
-    CreateDirectoryW(dir.c_str(), nullptr);
-    dir += L"\\";
-    dir += name;
-    if (reset) {
-        std::wstring from = dir;
+void chooseBrowserDataDir(bool spare) {
+    auto known = [](REFKNOWNFOLDERID id) {
+        PWSTR p = nullptr;
+        const std::wstring dir = SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p)) && p ? p : L"";
+        CoTaskMemFree(p);
+        return dir;
+    };
+    const std::wstring local = known(FOLDERID_LocalAppData);
+    g_browserDataDir = ee_analyzer::win::browserDataDir(spare, known(FOLDERID_RoamingAppData), local);
+    if (spare && !g_browserDataDir.empty()) {
+        CreateDirectoryW((local + L"\\Aqulify").c_str(), nullptr);
+        std::wstring from = g_browserDataDir;
         from.push_back(L'\0'); // SHFileOperation: dupla nullával lezárt lista
         SHFILEOPSTRUCTW op{};
         op.wFunc = FO_DELETE;
@@ -614,7 +620,6 @@ void useWebViewDataFolder(const wchar_t* name, bool reset) {
         op.fFlags = FOF_NO_UI;
         SHFileOperationW(&op);
     }
-    SetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", dir.c_str());
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -638,8 +643,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int rc = 0;
     bool shown = false;
     for (int attempt = 0; attempt < 2 && !shown; ++attempt) {
-        // 2. kísérlet: friss, üres adatmappa (sérült vagy nem írható profil esetére)
-        useWebViewDataFolder(attempt == 0 ? L"WebView2" : L"WebView2-uj", attempt > 0);
+        // 2. kísérlet: másik, üres adatmappa (sérült vagy nem írható profil esetére)
+        chooseBrowserDataDir(attempt > 0);
         try {
             runWindow(guiFolder);
             shown = true;

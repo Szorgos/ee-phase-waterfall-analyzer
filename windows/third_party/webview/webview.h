@@ -4198,6 +4198,13 @@ private:
     }
     wchar_t userDataFolder[MAX_PATH];
     PathCombineW(userDataFolder, dataPath, currentExeName);
+    PCWSTR chosenDataFolder = userDataFolder;
+#ifdef WEBVIEW_DATA_FOLDER
+    // Aqulify: a program más adatmappát is megadhat (std::wstring); üresen marad a fenti alapértelmezés
+    if (!(WEBVIEW_DATA_FOLDER).empty()) {
+      chosenDataFolder = (WEBVIEW_DATA_FOLDER).c_str();
+    }
+#endif
 
     m_com_handler = new webview2_com_handler(
         wnd, cb,
@@ -4215,7 +4222,7 @@ private:
 
     m_com_handler->set_attempt_handler([&] {
       return m_webview2_loader.create_environment_with_options(
-          nullptr, userDataFolder, nullptr, m_com_handler);
+          nullptr, chosenDataFolder, nullptr, m_com_handler);
     });
     m_com_handler->try_create_environment();
 
