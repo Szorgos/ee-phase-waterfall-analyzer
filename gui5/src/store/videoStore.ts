@@ -307,7 +307,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       }
       case "queue_result": {
         const m = msg as { ok?: boolean; error?: string };
-        if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url", "crossover"].includes(m.error ?? "")) {
+        if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url", "crossover", "measuring"].includes(m.error ?? "")) {
           set({ openError: m.error ?? "" });
           // az ok a Most szól nézetben olvasható: a sikertelen megnyitás is oda visz, ahová a sikeres (a cím hibája a saját ablakában látszik)
           if (m.error !== "bad_url") {

@@ -169,7 +169,10 @@ struct Rig {
     Out* out = new Out;
     FilePlayer fp{ std::unique_ptr<player::PlayerOutput>(out) };
     std::string videosDoc, queueDoc;
-    VideoStore store{ [this](const std::string& d) { videosDoc = d; } };
+    std::mutex docM;   // a tárat a sor szála is írja
+    std::atomic<int> saves{ 0 };
+    bool saved(const std::string& part) { std::lock_guard<std::mutex> lk(docM); return videosDoc.find(part) != std::string::npos; }
+    VideoStore store{ [this](const std::string& d) { { std::lock_guard<std::mutex> lk(docM); videosDoc = d; } ++saves; } };
     std::atomic<int> silenced{ 0 }, resolvedVideoAsMusic{ 0 };
     std::atomic<double> peak{ 0.0 };
     PlayQueue* qp = nullptr;
@@ -189,8 +192,9 @@ struct Rig {
         q.setVideoOutput(&ctl);
         out->videoAudible = [this] { return a.audible || b.audible; };
         fp.setBeforePlayCallback([this] { ctl.stopForOther(); });
+        fp.setPlayGate([this] { return std::string(ctl.running() ? "stop_timeout" : ""); });
     }
-    ~Rig() { fp.setBeforePlayCallback(nullptr); a.halt(); b.halt(); q.setVideoOutput(nullptr); fp.stop(); }   // a híd előbb áll le, mint a sor
+    ~Rig() { fp.setPlayGate(nullptr); fp.setBeforePlayCallback(nullptr); a.halt(); b.halt(); q.setVideoOutput(nullptr); fp.stop(); }   // a híd előbb áll le, mint a sor
     VideoController::Config config() {
         VideoController::Config c;
         c.send = [this](uint64_t to, const std::string& t) { (to == 1 ? a : b).receive(t); };
@@ -289,6 +293,14 @@ static void testRefuse() {
     ctl.queueTick();
     CHECK(!ctl.hasTrack() && sent.size() == 1 && sent[0].find("\"action\":\"stop\"") != std::string::npos && ctl.stateJson().find("\"crossover\"") != std::string::npos,
           "film közben bekapcsolva: a film leáll, az ok az állapotban van");
+    why.clear();
+    json::Value stopped;
+    json::parse(R"({"token":1,"event":"stopped"})", stopped);
+    ctl.hostMessage(1, "video_event", stopped);
+    CHECK(ctl.open("/film.mkv", item, 2, &e), "a tiltás végén újra indul");
+    why = "measuring";
+    ctl.stopForOther();
+    CHECK(!ctl.hasTrack() && ctl.stateJson().find("\"measuring\"") != std::string::npos, "ha a mérőjel megnyitása előzi meg, az ok akkor is látszik");
 }
 
 static void testEndPolicy() {
@@ -890,6 +902,39 @@ static void testSubtitles() {
     CHECK(old.videoPlays(0) && !J(old.ctl.stateJson()).get("prefs") && !J(old.a.last("video_open")).get("prefs") && old.a.count("subStyle") == 0 && old.a.count("sid2") == 0, "régi ablak: nem kap és nem mutat ilyet");
 }
 
+static void testOtherSoundWaits() {
+    std::printf("[15] Rádió, UPnP és mérőjel nem indul a még szóló filmre\n");
+    Rig r; r.host();
+    r.q.play({ r.v("film.mkv") }, 0);
+    CHECK(r.videoPlays(0), "a film szól");
+    r.a.deaf = true;   // az ablak nem jelez vissza
+    std::string e;
+    CHECK(!r.fp.open(file("hosszu.wav"), &e, 0, true) && e == "stop_timeout" && !r.fp.isPlaying(), "a mérőjel hibát kap (%s)", e.c_str());
+    e.clear();
+    CHECK(!r.fp.openStream(player::openDecoder(file("hosszu.wav")), "Adó", &e) && e == "stop_timeout" && !r.fp.hasTrack() && r.out->overlaps == 0, "a rádió is, és semmi nem szólt a film alatt");
+    r.a.deaf = false;
+    r.a.event(r.a.token, "\"event\":\"stopped\"");
+    CHECK(waitUntil([&] { return !r.ctl.running(); }) && r.fp.open(file("hosszu.wav"), &e) && r.fp.isPlaying(), "a visszajelzés után már indul");
+}
+
+static void testPausedSettings() {
+    std::printf("[16] Szünetben állított beállítás is megmarad\n");
+    Rig r; r.host(",\"features\":[\"remember\"]");
+    const auto set = [&](const std::string& k, const std::string& v) { r.ctl.set(J("{\"key\":\"" + k + "\",\"value\":" + v + "}"), false); };
+    r.q.play({ r.v("film.mkv") }, 0);
+    r.videoPlays(0);
+    r.q.command("pause", 0);
+    CHECK(waitUntil([&] { return r.status() == "paused"; }), "szünet");
+    sleepMs(300);
+    const int before = r.saves;
+    for (int i = 1; i <= 40; ++i) { set("subDelayMs", std::to_string(i * 50)); sleepMs(10); }
+    CHECK(r.saves == before, "húzott csúszka: lépésenként nincs fájlírás (%d)", r.saves - before);
+    CHECK(waitUntil([&] { return r.saved("\"subDelayMs\":2000"); }, 3000) && r.saves == before + 1, "a végén egyszer mentődik, a film elindítása nélkül");
+    set("rotate", "90");
+    r.a.event(r.a.token, "\"event\":\"error\",\"code\":\"failed\"");
+    CHECK(waitUntil([&] { return r.saved("\"rotate\":90"); }), "hibával végződő filmnél sem vész el");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -918,6 +963,8 @@ int main() {
     testLoop();
     testPicture();
     testSubtitles();
+    testOtherSoundWaits();
+    testPausedSettings();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

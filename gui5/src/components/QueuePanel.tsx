@@ -55,7 +55,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   const mediaAvailable = usePlayerStore((s) => s.media.available);
   const videoOn = useVideoStore((s) => videoVisible(s.engine, mediaAvailable));
   const openError = useVideoStore((s) => s.openError);
-  const onStage = useVideoStore((s) => s.engine?.error === "crossover") && videoOn;
+  const onStage = useVideoStore((s) => s.engine?.error === s.openError && ["crossover", "measuring"].includes(s.openError)) && videoOn;
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -91,8 +91,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         )}
       </div>
 
-      {/* a keresztváltó hosszabb szövege csak egy helyen: ha a film helyén már ott van, itt nem ismétlődik */}
-      {openError && !(openError === "crossover" && onStage) && (
+      {/* a keresztváltó és a szobamérés szövege csak egy helyen: ha a film helyén már ott van, itt nem ismétlődik */}
+      {openError && !onStage && (
         <div className="flex flex-col items-start gap-2 text-[12px] text-danger shrink-0" role="alert" data-testid="video-open-error">
           {openError === "no_player" ? (
             <VideoPackageNeed fallback={videoErrorText(openError, undefined, t)} resume={retryOpen()} />

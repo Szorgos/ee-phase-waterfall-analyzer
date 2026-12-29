@@ -138,6 +138,8 @@ public:
 
     /** Visszahívás regisztrálása (vagy törlése: nullptr) felhasználói lejátszásindítás elé. */
     void setBeforePlayCallback(BeforePlayCallback cb);
+    /** A BeforePlayCallback után hívódik: ha hibakódot ad, a lejátszás nem indul (az open ezt adja vissza, a play nem tesz semmit). Üres: mehet. */
+    void setPlayGate(std::function<std::string()> gate);
 
     /**
      * A fájl megnyitása és lejátszása (az előző leáll). token: a sor jele a számhoz (0: nem a sorból).
@@ -489,7 +491,7 @@ private:
     /** Az idővonalon lévő szám memóriája, ha a path épp abból szól (a m_ alatt). */
     std::shared_ptr<preload::TrackMemory> memoryInUseLocked(const std::string& path) const;
     /** A felhasználói indítás előtti visszahívás futtatása a m_ zár nélkül. */
-    void invokeBeforePlay();
+    std::string invokeBeforePlay();   // a setPlayGate válasza
     /** Belső megnyitás: runBeforePlay=false, ha szüneteltetett szám kimenetét nyitjuk újra. */
     bool openInternal(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample, bool runBeforePlay);
     /** A kész szakasz lejátszása (open és openStream közös része). */
@@ -559,6 +561,7 @@ private:
     std::unique_ptr<PlayerOutput> out_;
     mutable std::mutex beforePlayMu_;
     BeforePlayCallback beforePlay_;
+    std::function<std::string()> playGate_;
     mutable std::mutex m_;
     std::condition_variable cv_;
     std::thread thread_;

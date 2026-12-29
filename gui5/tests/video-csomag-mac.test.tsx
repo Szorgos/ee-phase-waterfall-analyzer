@@ -232,6 +232,12 @@ describe("film", () => {
     }
   });
 
+  it.each(["error", "idle"] as const)("szobamérés közben (%s): a film helyén az ok olvasható", async (status) => {
+    engine({ status, error: "measuring" });
+    await render(<VideoStage />);
+    expect(q("video-message")!.textContent).toContain("Szobamérés közben film nem játszható. A mérés után újra indítható.");
+  });
+
   it.each([
     ["error", "A film most nem indul el"],
     ["idle", "A film leállt"],

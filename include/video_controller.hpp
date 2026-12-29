@@ -159,6 +159,7 @@ public:
     static constexpr int kHostGraceMs = 1500;     // ennyi idő után számít leálltnak, ha a gazda kapcsolata megszűnt
     static constexpr int kSilentMs = 2500;        // élő, de néma gazda: az állapot ezután „nem játszik”
     static constexpr int kOpenTimeoutMs = 30000;  // eddig kell betöltenie a filmet
+    static constexpr int kSettingsMs = 1000;      // ennyivel az utolsó változás után mentődik egy beállítás (húzott csúszka)
     static constexpr int kSaveEveryMs = 10000;    // a folytatás helyének mentése lejátszás közben
     static constexpr int kPeakSettleMs = 1000;    // indulás és sávváltás után ennyivel később számít a csúcs (addig a régi hang is szólhat)
 
@@ -237,6 +238,7 @@ private:
     void restartPeakLocked() { tooLoud_ = false; peakFrom_ = clock::now() + std::chrono::milliseconds(kPeakSettleMs); }
     double positionLocked() const;
     void rememberLocked();
+    void saveSettingsLocked();         // a film megjegyzett beállításai a tárba
     void eventLocked(uint64_t client, const json::Value& msg, Out& o);
     void hostInfoLocked(uint64_t client, const json::Value& msg, Out& o);
     void failLocked(Out& o, const std::string& code, const std::string& codec);
@@ -272,6 +274,7 @@ private:
     bool audioMissing_ = false;        // nem nyitható meg: a film saját hangja szól
     bool tooLoud_ = false;             // a hang a lánc előtt 1,0 fölé ment (a mostani sávval és lekeveréssel)
     clock::time_point peakFrom_{};
+    clock::time_point settingsAt_{};   // a legutóbbi, még nem mentett beállítás ideje (0: mind mentve)
     double loopA_ = -1.0, loopB_ = -1.0;   // a mostani film ismétlődő részlete (setLoop)
     bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)
     std::string viewScreen_;

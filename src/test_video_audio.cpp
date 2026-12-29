@@ -404,13 +404,15 @@ static void testFilm() {
     fake::last->change("time-pos", "3599.9");
     fake::last->change("eof-reached", "yes");
     run();
-    CHECK(!film.resting(), "amíg a lánc szól, az óra is jár");
+    CHECK(film.ticking(), "amíg a lánc szól, az óra is jár");
     CHECK(!has("ended") && log().find("hang: vége") != std::string::npos, "a film végén megvárja, amíg a lánc is kiszól");
     done = true;
     run();
-    CHECK(has("ended") && film.resting(), "  és csak utána jelzi a végét, akkor pihen");
+    CHECK(has("ended"), "  és csak utána jelzi a végét");
+    for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(4); film.ticking() && std::chrono::steady_clock::now() < end;) run();
+    CHECK(!film.ticking() && film.busy(), "  és onnan az óra sem jár");
     cmd("\"action\":\"seek\",\"position\":20");
-    CHECK(!film.resting(), "  tekerésre felébred");
+    CHECK(film.ticking(), "  tekerésre felébred");
     run();
     log();
     film.command(J("{\"token\":1,\"action\":\"stop\"}"));

@@ -177,6 +177,8 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
     case "no_host":
     case "no_video":
       return t("video.err.noHost");
+    case "measuring":
+      return t("video.err.measuring");
     case "host_lost":
     case "read":
       return t("video.err.hostLost");
@@ -441,7 +443,7 @@ function VideoFullscreen({ t, panel, setPanel, title, stepping, details, setDeta
           }}
         >
           <VideoSurface radius={0}>
-            <div className="aq-vid-fs-title" data-hidden={!raised} dir="auto" data-testid="video-fs-title">{title}</div>
+            <div className="aq-vid-fs-title" data-hidden={!raised} data-testid="video-fs-title"><bdi>{title}</bdi></div>
             <CompareLine t={t} />
             <Subtitle raise={raised ? (stepping ? 2 : 1) : 0} full beside={panel !== null} />
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}

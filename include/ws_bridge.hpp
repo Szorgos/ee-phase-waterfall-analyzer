@@ -3938,6 +3938,8 @@ private:
             return;
         }
         if (type == "video_set") {
+            // A pillanatkép fájlt ír a gépre: távolról csak rendszergazda kérheti
+            if (remote && !curIsAdmin() && msg.get("key") && msg.get("key")->stringOr("") == "snapshot") return;
             if (cb_.videoSet) cb_.videoSet(msg, remote);
             return;
         }

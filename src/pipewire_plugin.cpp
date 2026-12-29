@@ -1284,10 +1284,12 @@ int main(int argc, char* argv[]) {
     musicLibrary.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
     versionChecker.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
+    std::atomic<bool> measuring{ false };   // szól-e épp mérőjel (a lánc mérési módban)
     {
         const auto base = cb.setMeasureMode;
         cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
-            quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+            measuring = mode != aqulify::room::MeasureBypass::Off;
+            quiet.setMeasuring(measuring);
             if (base) base(mode);
         };
     }
@@ -1308,6 +1310,7 @@ int main(int argc, char* argv[]) {
     player::PlayQueue* queueForVideo = nullptr;
     player::VideoController::Config videoCfg;
     videoCfg.send = [relay = cb.relay](uint64_t client, const std::string& text) { relay->sendTo(client, text); };
+    videoCfg.refuse = [&] { return std::string(measuring ? "measuring" : ""); };   // a mérőjelre és a felvételbe film ne szóljon
     videoCfg.beforePlay = [&] { if (beforeVideo) beforeVideo(); };
     videoCfg.silenced = [&] { if (!filePlayer.isPlaying()) node.requestQuietFlush(); };
     videoCfg.ended = [&](uint64_t token) { if (queueForVideo) queueForVideo->videoEnded(token); };
@@ -1370,7 +1373,9 @@ int main(int argc, char* argv[]) {
         return media::toJson(m);
     };
     cb.mediaCommand = [&](const std::string& action, double value) {
-        if (mediaUsePlayer(mediaSession.snapshot())) playQueue.command(action, value);
+        const media::Info ext = mediaSession.snapshot();
+        // (bezárt ablak után a sor videója várhat: más lejátszó híján a „lejátszás” azt folytatja)
+        if (mediaUsePlayer(ext) || (!ext.available && playQueue.videoWaiting())) playQueue.command(action, value);
         else mediaSession.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     cb.mediaArt = [&](const std::string& id, std::string& mime, std::string& bytes, std::string& url) {
@@ -1503,6 +1508,8 @@ int main(int argc, char* argv[]) {
         mediaSession.pauseAllPlaying();
         videoCtl.stopForOther();   // rádió, UPnP, mérőjel: a videó előbb leáll
     });
+    // Ha a film ennyi idő alatt sem állt le, a zene, a rádió, az UPnP és a mérőjel nem indul rá
+    filePlayer.setPlayGate([&] { return std::string(videoCtl.running() ? "stop_timeout" : ""); });
     beforeVideo = [&] {
         radioCtl.stop();
         mediaSession.pauseAllPlaying();
@@ -2205,6 +2212,7 @@ int main(int argc, char* argv[]) {
         }
     });
     auto stopLiveThread = [&] {
+        filePlayer.setPlayGate(nullptr);
         filePlayer.setBeforePlayCallback(nullptr);
 #if defined(AQ_HAVE_ALSA)
         if (playerSel) playerSel->setExclusiveChangedCallback(nullptr);
@@ -2959,6 +2967,7 @@ int main(int argc, char* argv[]) {
     loadWatcher.stop();
     s_engineQuit = true;
     quiet.stop();                         // a memória védelme visszaáll
+    filePlayer.setPlayGate(nullptr);
     filePlayer.setBeforePlayCallback(nullptr);
 #if defined(AQ_HAVE_ALSA)
     if (playerSel) playerSel->setExclusiveChangedCallback(nullptr);
