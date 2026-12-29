@@ -756,6 +756,20 @@ public:
     WebSocketBridge(const WebSocketBridge&) = delete;
     WebSocketBridge& operator=(const WebSocketBridge&) = delete;
 
+    /** Mi legyen a hálózati eléréssel a start() alatt, a mentett beállításon felül. */
+    enum class RemoteAtStart {
+        AsSaved,       // csak ami mentve van
+        On,            // mindenképp be (--listen lan); képernyős gépen párosító kóddal
+        OnIfNew        // csak ha még nincs mentett beállítás (képernyő nélküli gép első indítása), párosító kód nélkül
+    };
+    /**
+     * A start() előtt hívandó: a bekapcsolást a start() végzi el, a híd szálának indulása előtt. Futó hídnál kívülről nem kapcsolható
+     * be: a figyelő foglalat, a Bluetooth-csatorna és a kliensek listája onnantól csak a híd szálán változhat, zár nélkül.
+     */
+    void setRemoteAtStart(RemoteAtStart mode) { remoteAtStart_ = mode; }
+    /** A start() kapcsolta-e be a hálózati elérést az OnIfNew kérésre. */
+    bool remoteStartedAsNew() const { return remoteStartedAsNew_; }
+
     bool start(BridgeCallbacks cb) {
         cb_ = std::move(cb);
         if (!cb_.broadcast) cb_.broadcast = [this](const std::string& text) { broadcast(text); };
@@ -771,7 +785,7 @@ public:
         }
         std::cout << "[WS Bridge] Élő WebSocket híd: ws://127.0.0.1:" << port_ << "\n";
         if (lineTestPort_ > 0) lineTestListener_ = openListener(INADDR_LOOPBACK, lineTestPort_);
-        loadRemoteConfig();
+        applyRemoteAtStart(loadRemoteConfig());   // a szál még nem fut: a Bluetooth-csatornát két szál nem nyithatja egyszerre
         if (cb_.loadAutoProfile) autoProfile_ = autoprofile::parseConfig(cb_.loadAutoProfile());
         relayManager_.setStorage(
             [this]() { return cb_.loadTargets ? cb_.loadTargets() : std::string(); },
@@ -872,19 +886,9 @@ public:
     bool hasClient() const { return clientCount_.load() > 0; }
     bool hasRemoteClient() const { return remoteClientCount_.load() > 0; }
 
-    void setRemoteEnabled(bool on, bool openPairCode = true) {
-        if (remoteEnabled_ == on && (remoteListener_ != net::kInvalidSocket) == on) return;
-        remoteEnabled_ = on;
-        if (on) {
-            if (openRemoteListener() && openPairCode) newPairCode();
-        } else {
-            closeRemoteListener();
-            pairCode_.clear();
-        }
-        saveRemoteConfig();
-        broadcastRemoteState();
-    }
     bool remoteEnabled() const { return remoteEnabled_; }
+    /** Teszteknek: a mentetlen beállítás portja (a start() előtt), hogy a próba ne a program saját portját nyissa meg. */
+    void setRemotePortForTest(int port) { remotePort_ = port; }
     std::string currentPairCode() const { return pairCode_; }
     bool pairingOpen() const { return remoteListener_ != net::kInvalidSocket && !pairCode_.empty() && clock::now() < pairUntil_; }
     /** Headless (kijelző nélküli Pi) mód bekapcsolása. Alapértelmezett: false (asztali gépen nincs claimable mód). */
@@ -2400,11 +2404,23 @@ private:
         if (!quiet) std::cout << "[WS Bridge] Hálózati elérés kikapcsolva.\n";
     }
 
-    void loadRemoteConfig() {
-        if (!cb_.loadRemote) return;
+    /** A setRemoteAtStart kérése (a hívó szálán, a híd szála előtt; kliens még nincs). saved: volt-e mentett beállítás. */
+    void applyRemoteAtStart(bool saved) {
+        remoteStartedAsNew_ = remoteAtStart_ == RemoteAtStart::OnIfNew && !saved;
+        if (remoteAtStart_ != RemoteAtStart::On && !remoteStartedAsNew_) return;
+        if (remoteEnabled_ && remoteListener_ != net::kInvalidSocket) return;
+        remoteEnabled_ = true;
+        if (openRemoteListener() && remoteAtStart_ == RemoteAtStart::On && !headlessMode_) newPairCode();
+        saveRemoteConfig();
+    }
+
+    /** Hamis: nincs mentett beállítás. */
+    bool loadRemoteConfig() {
+        if (!cb_.loadRemote) return false;
         json::Value v;
         const std::string doc = cb_.loadRemote();
-        if (doc.empty() || !json::parse(doc, v) || v.type != json::Value::Type::Object) return;
+        if (doc.empty()) return false;
+        if (!json::parse(doc, v) || v.type != json::Value::Type::Object) return true;
         remoteEnabled_ = num(v, "enabled", 0.0) != 0.0;
         btEnabled_ = num(v, "bluetooth", 1.0) != 0.0;
         if (const json::Value* m = v.get("machine")) {
@@ -2452,6 +2468,7 @@ private:
         }
         if (needSave) saveRemoteConfig();
         if (remoteEnabled_) openRemoteListener();
+        return true;
     }
 
     void saveRemoteConfig() {
@@ -5217,6 +5234,8 @@ private:
     clock::time_point lastChange_{};
     // hálózati elérés
     bool remoteEnabled_ = false;
+    RemoteAtStart remoteAtStart_ = RemoteAtStart::AsSaved;
+    bool remoteStartedAsNew_ = false;
     int remotePort_ = kRemotePortFirst;
     int remoteListenPort_ = 0;
     net::socket_t remoteListener_ = net::kInvalidSocket;
