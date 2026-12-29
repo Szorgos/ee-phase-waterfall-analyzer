@@ -18,6 +18,7 @@
 
 #include "WebView2.h"
 #include "../common/video_delay.hpp"
+#include "open_files_win.hpp"
 #include "video_film.hpp"
 #include "video_gpu_win.hpp"
 #include "video_mpv_load.hpp"
@@ -205,7 +206,8 @@ struct VideoWindow::Impl {
     Film film;
     std::unique_ptr<Thumbs> thumbs;
     fs::path lastShot;
-    std::vector<std::string> dragged;    // az elengedett videófájlok, amíg a lap el nem kéri
+    std::vector<std::wstring> dragged;   // az elengedett filmek és zenék a húzás sorrendjében, amíg a lap el nem kéri
+    bool droppedAny = false;             // elengedtek valamit; ha a dragged üres, egyik sem nyitható meg
 
     ee_analyzer::win::VideoDelayLink delay{ false };
     ee_analyzer::win::VideoDelayFollower follow;
@@ -457,22 +459,22 @@ struct VideoWindow::Impl {
             FAILED(a2->get_AdditionalObjects(&list)) || !list || FAILED(list->get_Count(&n)))
             return;
         dragged.clear();
-        for (UINT32 i = 0; i < n && dragged.size() < 200; ++i) {
+        droppedAny = n > 0;
+        for (UINT32 i = 0; i < n && dragged.size() < aq_open::kMaxFiles; ++i) {
             ComPtr<IUnknown> u;
             ComPtr<ICoreWebView2File> f;
             LPWSTR p = nullptr;
             if (FAILED(list->GetValueAtIndex(i, &u)) || !u || FAILED(u->QueryInterface(IID_ICoreWebView2File, reinterpret_cast<void**>(f.GetAddressOf()))) ||
                 FAILED(f->get_Path(&p)) || !p)
                 continue;
-            if (const std::string s = narrow(p); ee_analyzer::player::isVideoFile(s)) dragged.push_back(s);
+            if (aq_open::wellFormed(p)) dragged.emplace_back(p);
             CoTaskMemFree(p);
         }
     }
     void drop() {
-        std::string s = "{\"event\":\"drop\",\"paths\":[";
-        for (size_t i = 0; i < dragged.size(); ++i) s += (i ? "," : "") + Film::quote(dragged[i]);
+        const std::string s = aq_open::filesJson(dragged, false, std::exchange(droppedAny, false) && dragged.empty(), [](const std::wstring& p) { return Film::quote(narrow(p.c_str())); });
         dragged.clear();
-        emit(s + "]}");
+        emit("{\"event\":\"drop\"," + s.substr(1));
     }
     void pageLost() {
         film.abandon();
@@ -595,7 +597,7 @@ struct VideoWindow::Impl {
             thumbs = std::make_unique<Thumbs>(film.api(), emit);
         }
         const auto b = [](bool v) { return v ? "true" : "false"; };
-        std::string s = std::string("{\"ready\":") + b(ok) + ",\"mpv\":\"\",\"decoders\":" + (ok ? film.decodersJson() : "[]") + ",\"screens\":[";
+        std::string s = std::string("{\"ready\":") + b(ok) + ",\"mpv\":\"\",\"decoders\":" + (ok ? film.decodersJson() : "[]") + ",\"audioDrop\":true,\"screens\":[";   // audioDrop: zenét is be lehet húzni
         const HMONITOR here = MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST);   // ahol az Aqulify ablaka van
         const auto list = screens();
         for (size_t i = 0; i < list.size() && i < 16; ++i) {
@@ -695,7 +697,8 @@ const char* VideoWindow::pageScript() {
   window.addEventListener("dragenter", function (e) {
     if (e.relatedTarget !== null || !e.dataTransfer || !window.aqVideoEvent) return;
     var f = Array.from(e.dataTransfer.items).filter(function (i) { return i.kind === "file"; });
-    if (f.length) window.aqVideoEvent({ event: "drag", video: f.some(function (i) { return i.type.indexOf("video/") === 0; }) });
+    var any = function (kind) { return f.some(function (i) { return i.type.indexOf(kind) === 0; }); };
+    if (f.length) window.aqVideoEvent({ event: "drag", video: any("video/"), audio: any("audio/") });
   }, true);
   window.addEventListener("drop", function (e) {
     if (e.dataTransfer && e.dataTransfer.files.length && window.chrome.webview.postMessageWithAdditionalObjects)

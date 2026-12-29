@@ -42,17 +42,28 @@ export function ResumeRow() {
   );
 }
 
-/** Videófájl húzása az ablak fölött: nagy célterület. Csak akkor jelenik meg, ha a húzottak között van videó. */
+/** Fájl húzása az ablak fölött: nagy célterület, ha a húzottak között van film vagy zene, vagy olyan fájl, amelynek a
+ *  rendszer nem ismeri a típusát (Windowson a DSD és a WavPack). Elengedéskor az ablak dönti el, mi nyitható meg. */
 export function VideoDrop() {
   const lang = useAppStore((s) => s.lang);
   const drag = useVideoStore((s) => s.dragVideo);
   const drop = useVideoStore((s) => s.dropFiles);
   const [over, setOver] = useState(false);
-  // Fájl elengedése ott, ahol semmi nem várja: a WebKit különben a fájlt nyitná meg az Aqulify helyén
+  const [unknown, setUnknown] = useState(false);
+  // Fájl elengedése ott, ahol semmi nem várja: a WebKit különben a fájlt nyitná meg az Aqulify helyén.
+  // Ha az ablak zenét is átad, minden elengedett fájl hozzá kerül: az útvonalból dönt, és megmondja, ha nem nyitható.
   useEffect(() => {
     const block = (e: DragEvent) => {
       if (e.defaultPrevented || !Array.from(e.dataTransfer?.types ?? []).some((x) => x === "Files" || x === "text/uri-list")) return;
       e.preventDefault();
+      if (useVideoStore.getState().audioDrop && Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
+        if (e.type === "drop") useVideoStore.getState().dropFiles();
+        else if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.kind === "file" && i.type === "")) {
+          setUnknown(true);
+          useVideoStore.setState({ dragVideo: true });
+        }
+        return;
+      }
       if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
     };
     window.addEventListener("dragover", block);
@@ -63,7 +74,7 @@ export function VideoDrop() {
     };
   }, []);
   useEffect(() => {
-    if (!drag) return;
+    if (!drag) { setUnknown(false); return; }
     setOver(false);
     const allow = (e: DragEvent) => { e.preventDefault(); setOver(true); };
     const take = (e: DragEvent) => { e.preventDefault(); e.stopPropagation(); drop(); };
@@ -82,7 +93,7 @@ export function VideoDrop() {
   return (
     <div className="aq-vid-drop" data-over={over} data-testid="video-drop">
       <Clapperboard size={34} aria-hidden="true" />
-      <p>{translate(lang, "video.drop")}</p>
+      <p>{translate(lang, unknown ? "video.open" : "video.drop")}</p>
     </div>
   );
 }

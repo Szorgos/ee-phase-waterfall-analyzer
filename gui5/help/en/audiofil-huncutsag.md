@@ -1,16 +1,16 @@
 ---
 id: audiofil-huncutsag
-title: "Audiophile indulgence: only the music runs"
+title: "Audiophile indulgence: what can wait, waits"
 lang: en
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM playback, memory locking, mlock, VirtualLock, real-time audio thread, SCHED_FIFO, MMCSS, background work, NAS, audiophile]
+keywords: [RAM playback, memory locking, mlock, VirtualLock, real-time audio thread, audio thread priority, SCHED_FIFO, MMCSS, background work, NAS, audiophile]
 phrases: [play music from memory, the graph is paused, the spectrum disappeared, less load while listening]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
 ---
-**In short:** while music plays, the program puts aside work that the sound does not need. It does not touch the audio samples.
+**In short:** while music plays, the program puts aside some work that the sound does not need. It does not touch the audio samples.
 
 ## Where is it?
 At the bottom of the [Player](ui:dev.tabPlayer) page in [Settings](ui:nav.settings), among the rarely needed options. It is
@@ -26,8 +26,9 @@ called [Audiophile indulgence](ui:quiet.name).
   ends. The [Show it now](ui:quiet.showNow) button brings the graph back while the music plays.
 
 ## What works this way even when it is off
-- **Real-time audio thread** (SCHED_FIFO on Linux, MMCSS "Pro Audio" on Windows): the part that delivers the sound asks for
-  priority over the rest. The system decides whether it gets it, and you can see the answer below the switch.
+- **Audio thread priority:** we ask for SCHED_FIFO on Linux with direct ALSA output, and for MMCSS on Windows with WASAPI
+  output. On Linux with shared output, the audio thread has normal priority. What the system reports back is shown below the
+  switch.
 - **Separate audio engine:** on Linux and Windows the sound is made in its own process, so closing the window does not stop it.
   On macOS the engine and the window are one application.
 
@@ -48,5 +49,5 @@ The reason: we do not interfere with your system. Phone control, network playbac
 With a very large file or little free memory, the track plays from its original location. The rest still works.
 
 ## Then what is it for?
-Because it feels good to know that the program only does what is needed while music plays. An indulgence. We do not claim that
-it sounds better.
+Because it feels good to know that whatever can wait, waits until the music ends. An indulgence. We do not claim that it
+sounds better.

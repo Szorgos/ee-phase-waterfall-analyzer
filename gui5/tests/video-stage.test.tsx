@@ -377,6 +377,26 @@ describe("videó a Most szól nézetben", () => {
       };
       expect([other(["Files"]), other(["text/plain"])]).toEqual([true, false]);   // idegen fájl nem veszi át az ablak helyét
       expect(q("video-drop")).toBeNull();
+      expect(native.some((n) => n.op === "drop")).toBe(false);
+      // zenét is átadó ablaknál a fel nem ismert típus (DSD) célterület nélkül is az ablakhoz kerül; a húzott hivatkozás nem
+      act(() => useVideoStore.setState({ audioDrop: true }));
+      expect(other(["text/uri-list"])).toBe(true);
+      expect(native.some((n) => n.op === "drop")).toBe(false);
+      expect(other(["Files"])).toBe(true);
+      expect(native.filter((n) => n.op === "drop")).toHaveLength(1);
+      // húzás közben az ismeretlen típus célterületet kap, semleges felirattal; a kép és a szöveg nem
+      const over = (type: string) => {
+        const e = new Event("dragover", { cancelable: true }) as Event & { dataTransfer?: unknown };
+        e.dataTransfer = { types: ["Files"], items: [{ kind: "file", type }], dropEffect: "copy" };
+        act(() => { window.dispatchEvent(e); });
+        return q("video-drop")?.textContent;
+      };
+      expect([over("image/png"), over("text/plain"), over("")]).toEqual([undefined, undefined, "Megnyitás"]);
+      act(() => { window.dispatchEvent(new Event("drop", { cancelable: true })); });
+      expect(native.filter((n) => n.op === "drop")).toHaveLength(2);
+      expect(q("video-drop")).toBeNull();
+      act(() => useVideoStore.setState({ audioDrop: false }));
+      expect(over("")).toBeUndefined();
       nativeEvent({ event: "drag", video: true });
       expect(q("video-drop")!.textContent).toBe("Engedd el a lejátszáshoz");
       act(() => { window.dispatchEvent(new Event("drop", { cancelable: true })); });
