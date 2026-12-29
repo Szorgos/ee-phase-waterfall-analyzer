@@ -1,8 +1,8 @@
 #pragma once
 /**
  * @file video_package_win.hpp
- * @brief A felhasználó által letöltött videócsomag (ZIP) ellenőrzése és beállítása. Az elfogadott csomagok adatai:
- *        video_trusted_libs.hpp. Az Aqulify nem tölt le semmit: a fájlt a felhasználó hozza a kiadó oldaláról.
+ * @brief A felhasználó által letöltött videócsomag (ZIP) ellenőrzése és beállítása, és a már meglévő könyvtár betöltése. Az
+ *        elfogadott csomagok adatai: video_trusted_libs.hpp.
  *
  * Sorrend: a ZIP mérete és összege; csak a libmpv-2.dll kibontása ideiglenes mappába (a Windows saját tar.exe-jével, a ZIP
  * közben zárolva); a DLL összege; próbabetöltés KÜLÖN folyamatban, hogy egy hibás könyvtár ne vigye magával az ablakot;
@@ -12,9 +12,24 @@
 #include <span>
 #include <string>
 
+#include "video_mpv_load.hpp"
 #include "video_trusted_libs.hpp"
 
 namespace aq_video {
+
+/**
+ * Egy mappa, ahol a könyvtár lehet. trial: az első használat előtt próbabetöltés kell. A közös helyre a telepítő teszi, és ő
+ * rendszergazdaként fut, ezért nem töltheti be; a saját helyre az ablak már kipróbált könyvtárat tesz.
+ */
+struct LibraryPlace { std::wstring dir; bool trial = false; };
+
+/**
+ * Az első használható könyvtár betöltése a megadott sorrendben. marker: ebbe a fájlba kerül a sikeresen kipróbált könyvtár
+ * összege, hogy a próba csak egyszer fusson; sikertelen próba nem kerül bele. Ha egyik hely sem jó: Missing, ha sehol nincs
+ * fájl, különben az első hiba.
+ */
+LibLoad loadInstalledLibrary(std::span<const LibraryPlace> places, const std::wstring& marker, std::span<const TrustedLib> trusted,
+                             const std::function<bool(const std::wstring& dll, std::string& why)>& trial, aq_mpv::Api& api, std::string& why);
 
 enum class PackageResult { Ok, Wrong, Truncated, Unreadable, WriteFailed, LoadFailed };
 /** A lap ezt a nevet kapja: "ok", "wrong", "truncated", "unreadable", "write_failed", "load_failed". */

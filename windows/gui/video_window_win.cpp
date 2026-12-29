@@ -324,12 +324,16 @@ struct VideoWindow::Impl {
     }
 
     static fs::path libraryDir() { return platform::dataDir() / L"video"; }
-    /** A könyvtár ellenőrzése és betöltése. A teljes fájlt végigolvassa, ezért háttérszálon: az ablak indulását nem lassítja. */
+    /**
+     * A könyvtár ellenőrzése és betöltése, előbb a közös, utána a saját helyről. A teljes fájlt végigolvassa, és a közös
+     * példányt az első alkalommal ki is próbálja, ezért háttérszálon: az ablak indulását nem lassítja.
+     */
     void checkLibrary() {
         if (loader.joinable()) loader.join();
         lib = Lib::Checking;
         loader = std::thread([this] {
-            const LibLoad r = loadMpvLibrary((libraryDir() / L"libmpv-2.dll").wstring(), trustedLibs(), loadedApi, loadWhy);
+            const LibraryPlace places[] = { { platform::sharedVideoDir().wstring(), true }, { libraryDir().wstring(), false } };
+            const LibLoad r = loadInstalledLibrary(places, (libraryDir() / L"kozos-proba.txt").wstring(), trustedLibs(), trialInOwnProcess, loadedApi, loadWhy);
             platform::post([this, r] {
                 lib = r == LibLoad::Ok ? Lib::Ready : r == LibLoad::Missing ? Lib::Missing : Lib::Damaged;
                 if (lib == Lib::Ready) {

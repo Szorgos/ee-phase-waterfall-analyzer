@@ -8,11 +8,12 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
+#include "../common/video_place.hpp"
 #include "sha256.hpp"
 #include "video_film.hpp"
-#include "video_mpv_load.hpp"
 
 namespace aq_video {
 
@@ -20,7 +21,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const wchar_t* kDllName = L"libmpv-2.dll";
+constexpr const wchar_t* kDllName = ee_analyzer::win::kVideoDll;
 
 /** Olvasásra megnyitott fájl; amíg él, más nem írhatja, nem törölheti. */
 struct Locked {
@@ -124,6 +125,31 @@ PackageResult installPackage(const std::wstring& zip, const std::wstring& librar
         return PackageResult::WriteFailed;
     }
     return PackageResult::Ok;
+}
+
+LibLoad loadInstalledLibrary(std::span<const LibraryPlace> places, const std::wstring& marker, std::span<const TrustedLib> trusted,
+                             const std::function<bool(const std::wstring&, std::string&)>& trial, aq_mpv::Api& api, std::string& why) {
+    LibLoad result = LibLoad::Missing;
+    why.clear();
+    for (const LibraryPlace& p : places) {
+        if (p.dir.empty()) continue;
+        const std::wstring dll = (fs::path(p.dir) / kDllName).wstring();
+        std::string here;
+        const LibLoad r = loadMpvLibrary(dll, trusted, api, here, [&](const std::string& digest, std::string& bad) {
+            if (!p.trial) return true;
+            std::string tried;
+            std::getline(std::ifstream(fs::path(marker)), tried);
+            if (tried == digest) return true;
+            if (!trial(dll, bad)) return false;
+            std::error_code ec;
+            fs::create_directories(fs::path(marker).parent_path(), ec);
+            std::ofstream(fs::path(marker), std::ios::trunc) << digest << '\n';   // ha nem írható, legközelebb ismét kipróbáljuk
+            return true;
+        });
+        if (r == LibLoad::Ok) return r;
+        if (result == LibLoad::Missing) { result = r; why = here; }
+    }
+    return result;
 }
 
 std::string packageInfoJson(std::span<const TrustedLib> trusted, const char* state) {

@@ -2,6 +2,7 @@
 /** @file video_platform_win.hpp  @brief A video_platform.hpp windowsos kiegészítései (az ablakhoz). */
 #include <windows.h>
 
+#include <string>
 #include <utility>
 
 #include "video_platform.hpp"
@@ -17,6 +18,8 @@ void dropPosted(LPARAM lp);
 /** Az Aqulify helyi adatmappája (%LOCALAPPDATA%\Aqulify); a próbaprogramok másikat adnak meg, még az ablak előtt. */
 std::filesystem::path dataDir();
 void setDataDir(const std::filesystem::path& dir);
+/** A videókönyvtár közös mappája, ahová a telepítő teszi (video_place.hpp); próbánál, más adatmappával üres. */
+std::filesystem::path sharedVideoDir();
 /** A pillanatképek mappája; second: a Képek mappa-e (különben a felhasználó saját mappája, próbánál a megadott adatmappa). */
 std::pair<std::filesystem::path, bool> shotDir();
 
