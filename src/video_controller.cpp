@@ -465,6 +465,12 @@ void VideoController::failLocked(Out& o, const std::string& code, const std::str
 }
 
 bool VideoController::canOpen(std::string* error) const {
+    if (cfg_.refuse) {   // a zár nélkül: a motor állapotát kérdezi
+        if (const std::string why = cfg_.refuse(); !why.empty()) {
+            if (error) *error = why;
+            return false;
+        }
+    }
     std::lock_guard<std::mutex> lk(m_);
     const Host* h = const_cast<VideoController*>(this)->bestHostLocked();
     if (h && h->ready) return true;
@@ -627,6 +633,15 @@ void VideoController::peakLocked() {
 
 void VideoController::queueTick() {
     Out o;
+    if (cfg_.refuse && hasTrack()) {   // közben tiltottá vált (a motor állapotát a zár nélkül kérdezzük)
+        if (const std::string why = cfg_.refuse(); !why.empty()) {
+            {
+                std::lock_guard<std::mutex> lk(m_);
+                if (st_ != St::Error) stopLocked(o, why.c_str());
+            }
+            return run(o);
+        }
+    }
     {
         std::lock_guard<std::mutex> lk(m_);
         const auto now = clock::now();

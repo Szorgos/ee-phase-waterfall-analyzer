@@ -131,6 +131,11 @@ public:
         std::string device = "aqulify_sink";
         /** Ha van, minden megnyitáskor ez adja a kimenet nevét (Windows: a választott végpont; üres: az alapértelmezett). */
         std::function<std::string()> deviceNow;
+        /**
+         * Ha van: miért nem szólhat most film ezen a gépen (hibakód; üres: szólhat). Megnyitáskor és menet közben is számít: a
+         * szóló film leáll. macOS: aktív keresztváltónál a film teljes sávot adna minden hangszóróra ("crossover").
+         */
+        std::function<std::string()> refuse;
     };
     static constexpr int kHostGraceMs = 1500;     // ennyi idő után számít leálltnak, ha a gazda kapcsolata megszűnt
     static constexpr int kSilentMs = 2500;        // élő, de néma gazda: az állapot ezután „nem játszik”

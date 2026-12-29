@@ -58,6 +58,8 @@
 #include "player_output_select.hpp"
 #include "music_library.hpp"
 #include "library_bridge.hpp"
+#include "video_controller.hpp"
+#include "video_library.hpp"
 #include "lyrics.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
@@ -142,6 +144,9 @@ void redirectLog() {
     if (std::freopen(path.c_str(), "a", stdout)) setvbuf(stdout, nullptr, _IOLBF, 0);
     if (std::freopen(path.c_str(), "a", stderr)) setvbuf(stderr, nullptr, _IOLBF, 0);
 }
+
+/** A videót lejátszó külön folyamat (XPC-szolgáltatás) azonosítója; a fájlja: Contents/XPCServices/<azonosító>.xpc. */
+#define AQ_MAC_VIDEO_SERVICE @"io.github.szorgos.Aqulify.video"
 
 /** A motor és a híd állapota (a híd szálából és a fő szálból is elérhető). */
 struct Core {
@@ -395,6 +400,37 @@ struct Core {
         if (!linux_store::saveStats(doc)) std::cerr << "[Lejátszó] Figyelem: a stats.json nem írható.\n";
     }};
     player::PhoneCache phoneCache{linux_store::configDir(true) + "/phone-cache"};
+    /**
+     * Videó a sorban (video_controller.hpp). A képet a libmpv egy külön folyamatban rajzolja, a hang a lejátszó láncán szól.
+     * Ha az alkalmazásban nincs benne ez a folyamat, a videó be sincs kötve: a felület ilyenkor nem kínálja fel ("caps").
+     * A sor előtt áll, mert a sor a megszűnéséig hívja.
+     */
+    const bool videoBuiltIn = [] {
+        NSURL* x = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/XPCServices/" AQ_MAC_VIDEO_SERVICE @".xpc"];
+        return static_cast<bool>([NSFileManager.defaultManager fileExistsAtPath:x.path]);
+    }();
+    std::function<void(uint64_t client, const std::string& text)> videoSend;   // a híd beállításakor kap értéket
+    player::VideoStore videoStore{[](const std::string& doc) {
+        if (!linux_store::saveVideos(doc)) std::cerr << "[Videó] Figyelem: a videos.json nem írható.\n";
+    }};
+    player::VideoController videoCtl{videoStore, [this] {
+        player::VideoController::Config v;
+        v.send = [this](uint64_t client, const std::string& text) { if (videoSend) videoSend(client, text); };
+        v.beforePlay = [this] {
+            radioCtl.stop();
+            media.pauseIfPlaying();
+        };
+        v.ended = [this](uint64_t token) { playQueue.videoEnded(token); };
+        v.failed = [this](uint64_t token, bool fatal) { playQueue.videoFailed(token, fatal); };
+        // Hangszóróvédelem: a film a lejátszó megosztott kimenetén teljes sávban szólna (a rendszerhang-tap a saját folyamatot
+        // kizárja, a keresztváltón tehát nem menne át), ezért élő keresztváltónál nem indul, a szóló film pedig leáll
+        v.refuse = [this] {
+            std::lock_guard<std::mutex> lk(multiMutex);
+            return std::string(xguard::crossoverLive(multiState) ? "crossover" : "");
+        };
+        v.device = "";   // a gazda a csőbe játszik, nem hangeszközre
+        return v;
+    }()};
     player::PlayQueue playQueue{
         filePlayer, [this](const std::string& id, std::string& path) -> bool {
             if (id.rfind("p_", 0) == 0) {
@@ -402,6 +438,7 @@ struct Core {
                 if (broadcast) broadcast("{\"type\":\"phone_track_demand\",\"id\":\"" + media::jsonEscape(id) + "\"}");
                 return phoneCache.waitForTrack(id, std::chrono::milliseconds(2500), path);
             }
+            if (player::VideoStore::isVideoId(id)) return videoStore.resolve(id, path);
             return musicLibrary.trackPath(id, path);
         },
         [](const std::string& doc) {
@@ -1136,6 +1173,21 @@ struct Core {
         return ok ? magic::diagToJson(d) : std::string();
     };
     c->playStats.load(linux_store::loadStats());
+    if (c->videoBuiltIn) {
+        c->videoStore.load(linux_store::loadVideos());
+        c->videoSend = [relay = cb.relay](uint64_t client, const std::string& text) { relay->sendTo(client, text); };
+        c->playQueue.setVideoOutput(&c->videoCtl);
+        cb.videoHost = [c](uint64_t client, const std::string& type, const json::Value& msg) { c->videoCtl.hostMessage(client, type, msg); };
+        cb.videoHostGone = [c](uint64_t client) { c->videoCtl.hostGone(client); };
+        cb.videoSet = [c](const json::Value& msg, bool remote) { c->videoCtl.set(msg, remote); };
+        cb.videoList = [c](uint64_t client) { c->videoCtl.sendList(client); };
+        cb.videoStateJson = [c] { return c->videoCtl.stateJson(); };
+        cb.videoVersion = [c] { return c->videoCtl.version(); };
+        const aq_mac_video::Library lib = aq_mac_video::find();
+        std::cout << "[Videó] A libmpv " << (lib.state == aq_mac_video::Library::State::Found ? "megvan (" + lib.source + ")."
+                                            : lib.state == aq_mac_video::Library::State::Unsafe ? "nem használható: más is írhatja, vagy rossz helyre mutat."
+                                                                                                : "nincs a gépen.") << "\n";
+    }
     c->playQueue.restore(linux_store::loadQueue());
     c->playlists.load(linux_store::loadPlaylists());
     c->playQueue.setPlayedCallback([c](const std::string& id) { c->playStats.record(id); });
@@ -1152,8 +1204,9 @@ struct Core {
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
     auto mediaPick = std::make_shared<media::SourcePicker>();
     auto mediaUsePlayer = [c, mediaPick](const media::Info& ext) {
-        c->quiet.setOtherPlaying(ext.playing);
-        return mediaPick->usePlayer(c->filePlayer.hasTrack(), c->filePlayer.isPlaying(), ext.available, ext.playing);
+        const media::Info v = c->videoCtl.info();
+        c->quiet.setOtherPlaying(ext.playing || v.playing);
+        return mediaPick->usePlayer(v.available || c->filePlayer.hasTrack(), v.playing || c->filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [c, mediaUsePlayer]() {
         if (c->streamerTarget && c->streamerTarget->active()) {   // a streamer szól (vagy áll)
@@ -1215,9 +1268,9 @@ struct Core {
 
     library::attachLibrary(cb, c->musicLibrary, c->playQueue, c->playlists, c->playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
-    }, &c->phoneCache);
+    }, &c->phoneCache, c->videoBuiltIn ? &c->videoStore : nullptr);
     c->marks.load(linux_store::loadMarks());
-    library::attachPlayback(cb, c->musicLibrary, c->playQueue, c->marks);
+    library::attachPlayback(cb, c->musicLibrary, c->playQueue, c->marks, c->videoBuiltIn ? &c->videoStore : nullptr);
     c->radioStations.load(linux_store::loadRadio());
     radio::attachRadio(cb, c->radioCtl, c->radioStations);
     // Helyi zene / rádió / UPnP indítása előtt a szóló külső lejátszót (MediaRemote) szüneteltetjük,
@@ -1225,6 +1278,7 @@ struct Core {
     c->filePlayer.setBeforePlayCallback([c]() {
         c->radioCtl.cancelPendingIfExternal();
         c->media.pauseIfPlaying();
+        c->videoCtl.stopForOther();   // rádió, UPnP, mérőjel: a videó előbb leáll
     });
     cb.loadRemote = [] { return linux_store::loadRemote(); };
     cb.saveRemote = [](const std::string& doc) { return linux_store::saveRemote(doc); };
@@ -1575,6 +1629,8 @@ struct Core {
     core_->avDelay.reset();
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
+    core_->videoCtl.stop();   // a félbehagyott film helye megmarad
+    core_->playQueue.setVideoOutput(nullptr);
     if (core_->loadWatcher) core_->loadWatcher->stop();   // a híd után, a lejátszó és a motor leállítása előtt
     core_->streamerTarget.reset();   // a híd után (a visszahívásai már nem futnak); a streamer megáll, a sor visszaáll a gépre
     core_->updater.stop();

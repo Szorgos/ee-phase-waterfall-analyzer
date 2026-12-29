@@ -52,6 +52,17 @@ public:
         std::function<std::pair<std::filesystem::path, bool>()> shotDir;       // pillanatképek mappája; second: a Képek-e
         std::function<void(const std::filesystem::path& file)> shotSaved;
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
+        /**
+         * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
+         * indulás és ugrás álló filmmel történik: hold, ugrás, arm, és csak utána indul újra. Ahol nincs, semmi nem változik.
+         */
+        struct Audio {
+            std::function<void()> hold;     // elhallgat, és a már úton lévő hang elvész
+            std::function<void()> arm;      // üres út: a következő minta a film mostani helye
+            std::function<void()> finish;   // a film végén: több hang nem jön
+            std::function<bool()> done;     // minden hang kiszólt
+            std::function<bool()> lost;     // elfogyott vagy elcsúszott a hang: újra össze kell hangolni
+        } audio;
     };
     using Options = std::vector<std::pair<std::string, std::string>>;
 
@@ -84,6 +95,7 @@ public:
     /** Időzített teendők; kb. 50 ms-onként, amíg a busy() igaz. */
     void tick();
     bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
+    static constexpr int kJumpMs = 10000, kRetryMs = 3000;   // csövön menő hangnál: meddig vár egy ugrásra, és milyen sűrűn hangol újra
     /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
     void shutdown();
 
@@ -150,6 +162,13 @@ private:
     void idle();
     void snapshot();
     void shotDone(bool ok);
+    // csövön menő hang
+    bool piped() const { return static_cast<bool>(h_.audio.arm); }
+    void quiet() { if (piped()) h_.audio.hold(); }
+    void jump(const std::string& to, const std::string& how, bool play);
+    void landed();
+    void resync() { if (loaded_ && !ended_ && !jumping_) jump("0", "relative+exact", !still()); }   // egy úton lévő ugrás úgyis összehangol
+    bool still() const { return jumping_ ? !jumpPlay_ : paused_; }
 
     Host h_;
     Options options_;
@@ -177,6 +196,10 @@ private:
     int asked_ = 0;
     bool askAgain_ = false;
     uint64_t askedFor_ = 0;
+    // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
+    bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    std::string nextTo_, nextHow_;
+    clock::time_point jumpBy_{}, retryAt_{};
 };
 
 } // namespace aq_video
