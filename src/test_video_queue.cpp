@@ -174,8 +174,8 @@ struct Rig {
     PlayQueue* qp = nullptr;
     static inline bool askDevice = false;   // a kimenet neve megnyitáskor derül ki (Windows)
     std::string device;
+    Host a{ 1 }, b{ 2 };   // a ctl előtt: a listákat küldő szála a megszűnéséig írhat nekik
     VideoController ctl;
-    Host a{ 1 }, b{ 2 };
     PlayQueue q;
     Rig() : ctl(store, config()),
             q(fp, [this](const std::string& id, std::string& p) {
@@ -714,6 +714,25 @@ static void testRemembered() {
     CHECK(back.load(bad) && back.settings(r.v("film.mkv").id) == good, "kézzel elrontott fájl: a hibás és az ismeretlen kiesik");
     CHECK(back.load("{\"version\":1,\"items\":[{\"path\":\"/a.mkv\",\"duration\":10,\"position\":0}]}") && back.settings("v_" + media::hashId("/a.mkv")).empty(), "a régi fájl beolvasható");
     CHECK(back.load("{\"version\":1,\"items\":[{\"path\":\"/a.mkv\",\"settings\":[1]}]}"), "nem objektum: nem számít");
+    {   // csatornamód: öt érték, filmenként megjegyezve
+        r.q.play({ r.v("masik.mp4") }, 0);
+        r.videoPlays(0);
+        for (const char* v : { "\"bal\"", "1", "true", "\"\"" }) set(std::string("\"key\":\"channels\",\"value\":") + v);
+        CHECK(!settings().get("channels"), "ismeretlen csatornamód hatástalan");
+        for (const char* v : { "mono", "swap", "left", "right" }) {
+            set(std::string("\"key\":\"channels\",\"value\":\"") + v + "\"");
+            CHECK(settings().get("channels") && settings().get("channels")->str == v && J(r.a.last("video_cmd")).get("value")->str == v, "csatornamód: %s", v);
+        }
+        r.q.clear();
+        waitUntil([&] { return r.status() == "idle"; });
+        CHECK(r.store.settings(r.v("masik.mp4").id) == VideoStore::Settings({ { "channels", "\"right\"" } }), "a film megjegyzi");
+        r.q.play({ r.v("masik.mp4") }, 0);
+        CHECK(r.videoPlays(0) && opened().get("settings") && opened().get("settings")->get("channels") && opened().get("settings")->get("channels")->str == "right", "a következő megnyitás viszi");
+        set("\"key\":\"channels\",\"value\":\"stereo\"");
+        r.q.clear();
+        waitUntil([&] { return r.status() == "idle"; });
+        CHECK(r.store.settings(r.v("masik.mp4").id).empty(), "az alapállás nem marad a fájlban");
+    }
     {   // az ablak film közben eltűnik
         r.q.play({ r.v("film.mkv") }, 0);
         r.videoPlays(0);
@@ -731,6 +750,32 @@ static void testRemembered() {
         waitUntil([&] { return old.status() == "idle"; });
         CHECK(old.store.settings(old.v("film.mkv").id).count("audioDelayMs") == 1, "és nem is törli, amit a mostani ablak megjegyzett");
     }
+}
+
+static void testLoop() {
+    std::printf("[12] Részlet ismétlése filmnél\n");
+    double a = 0, b = 0;
+    {
+        Rig old; old.host(",\"features\":[\"remember\"]");
+        old.q.play({ old.v("film.mkv") }, 0);
+        CHECK(old.videoPlays(0) && !old.q.setLoop(10, 20) && old.q.loopJson().empty() && old.a.count("\"loop\"") == 0, "az ablak nem tudja: nincs parancs, és az állapot sem állítja");
+    }
+    Rig r; r.host(",\"features\":[\"loop\"]");
+    CHECK(!r.ctl.setLoop(1, 2) && !r.ctl.loopPoints(a, b), "film nélkül nincs");
+    r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+    CHECK(r.videoPlays(0) && r.q.setLoop(100, -1) && r.q.loopJson() == "{\"a\":100.000}", "csak az A pont: %s", r.q.loopJson().c_str());
+    CHECK(r.q.setLoop(100, 700) && r.q.loopJson() == "{\"a\":100.000,\"b\":600.000}", "a B legfeljebb a film vége (600 s)");
+    CHECK(waitUntil([&] { return r.a.count("\"action\":\"loop\"") == 2; }) && r.a.last("\"loop\"").find("\"a\":100.000,\"b\":600.000}") != std::string::npos, "a parancs: %s", r.a.last("\"loop\"").c_str());
+    CHECK(!r.q.setLoop(5, 5.2) && !r.q.setLoop(700, 800) && r.ctl.loopPoints(a, b) && a == 100 && b == 600, "túl rövid vagy a filmen kívüli: semmi nem változik");
+    CHECK(r.q.setLoop(-1, -1) && r.q.loopJson().empty() && waitUntil([&] { return r.a.last("\"loop\"").find("\"a\":-1}") != std::string::npos; }), "vége: %s", r.a.last("\"loop\"").c_str());
+    r.q.setLoop(10, 20);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.videoPlays(1); }) && r.q.loopJson().empty(), "a következő film nem örökli");
+    r.q.setRepeat(PlayQueue::Repeat::Off);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.status() == "ended"; }) && r.q.setLoop(10, 20) && r.status() == "playing", "a végén álló film az A-tól újra megy");
+    r.q.clear();
+    CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.q.loopJson().empty() && r.videosDoc.find("loop") == std::string::npos, "leállítva megszűnik, a filmhez nem jegyezzük meg");
 }
 
 int main() {
@@ -758,6 +803,7 @@ int main() {
     testUrl();
     testLiveCap();
     testRemembered();
+    testLoop();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

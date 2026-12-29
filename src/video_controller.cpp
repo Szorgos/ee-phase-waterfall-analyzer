@@ -60,6 +60,10 @@ std::string settingJson(const std::string& key, const json::Value& v) {
         const std::string a = text(&v, 16);
         return a == "original" || a == "fill" || a == "stretch" ? q(a) : "";
     }
+    if (key == "channels") {   // csak kétcsatornás hangnál hat; a választást a gazda végzi
+        const std::string c = text(&v, 16);
+        return c == "stereo" || c == "mono" || c == "swap" || c == "left" || c == "right" ? q(c) : "";
+    }
     if (key == "mirror") return v.type != json::Value::Type::Bool ? "" : v.b ? "true" : "false";
     if (v.type != json::Value::Type::Number || !std::isfinite(v.num)) return {};
     if (key == "rotate") return v.num == 0 || v.num == 90 || v.num == 180 || v.num == 270 ? std::to_string(static_cast<int>(v.num)) : "";
@@ -72,7 +76,7 @@ std::string settingJson(const std::string& key, const json::Value& v) {
 /** Amit filmenként megjegyzünk, az alapértékével: az alapértékűt nem írjuk ki. A sebesség és a felirat mérete nem ilyen. */
 const std::pair<const char*, std::string> kRemembered[] = {
     { "aid", "0" }, { "sid", "0" }, { "audioDelayMs", "0" }, { "subDelayMs", "0" }, { "aspect", "\"original\"" }, { "rotate", "0" },
-    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) },
+    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) }, { "channels", "\"stereo\"" },
 };
 std::string settingsJson(const VideoStore::Settings& m) {
     std::string s = "{";
@@ -483,6 +487,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     advancing_ = wantPlay_ = false;
     pos_ = duration_ = 0.0;
     tooLoud_ = false;
+    loopA_ = loopB_ = -1.0;
     detailsJson_.clear();
     chapters_ = 0;
     settings_.clear();
@@ -582,6 +587,38 @@ void VideoController::seek(double seconds) {
         bumpLocked();
     }
     run(o);
+}
+
+bool VideoController::setLoop(double a, double b) {
+    if (!std::isfinite(a) || !std::isfinite(b)) return false;
+    Out o;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        const Host* h = hostLocked(client_);
+        if (!h || !can(*h, "loop") || duration_ <= 0 || (st_ != St::Playing && st_ != St::Paused && st_ != St::Ended)) return false;
+        if (a >= 0.0 && b >= 0.0) b = std::min(b, duration_);
+        if (a >= duration_ || (a >= 0.0 && b >= 0.0 && b - a < FilePlayer::kMinLoopSeconds)) return false;
+        loopA_ = a < 0.0 ? -1.0 : a;
+        loopB_ = a < 0.0 || b < 0.0 ? -1.0 : b;
+        cmdLocked(o, "\"action\":\"loop\",\"a\":" + (loopA_ < 0.0 ? "-1" : num(loopA_)) + (loopB_ < 0.0 ? "" : ",\"b\":" + num(loopB_)));
+        if (st_ == St::Ended && loopB_ >= 0.0) {   // a film a végén áll: az A-tól újra megy, mint a tekerésnél
+            st_ = St::Playing;
+            wantPlay_ = true;
+            pos_ = loopA_;
+            posAt_ = clock::now();
+            bumpLocked();
+        }
+    }
+    run(o);
+    return true;
+}
+
+bool VideoController::loopPoints(double& a, double& b) const {
+    std::lock_guard<std::mutex> lk(m_);
+    if (token_ == 0 || st_ == St::Error || loopA_ < 0.0) return false;
+    a = loopA_;
+    b = loopB_;
+    return true;
 }
 
 void VideoController::command(const std::string& action, double value) {
@@ -949,7 +986,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
                 settings_[key] = val;
-                if (key == "aid" || key == "centerDb" || key == "lfeDb") restartPeakLocked();   // más hang: újra kell nézni
+                if (key == "aid" || key == "centerDb" || key == "lfeDb" || key == "channels") restartPeakLocked();   // más hang: újra kell nézni
                 bumpLocked();
             }
         }

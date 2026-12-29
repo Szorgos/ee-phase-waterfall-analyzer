@@ -40,6 +40,8 @@ public:
         std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
         // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
         std::function<bool(const std::string& codec, int width, int height)> pickOutput;
+        // Nem kötelező. Él-e a rajzoló eszköz; ha megszűnt, a libmpv hibával zárja le a filmet, és azt újra kell nyitni
+        std::function<bool()> outputAlive;
         std::function<std::string()> gpu;                           // nem kötelező: a dekódoló videókártya neve
         // Nem kötelező. Túl sok-e ennyi képpont másodpercenként a videókártya dekóderének: akkor a processzor dekódol
         std::function<bool(double pixelsPerSecond)> tooMuchForGpu;
@@ -124,8 +126,8 @@ public:
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai;
-     *  "substext": a teljes felirat olvasása (Thumbs::allLines). */
-    static const char* featuresJson() { return "[\"remember\",\"substext\"]"; }
+     *  "channels": csatornamód; "loop": részlet ismétlése; "substext": a teljes felirat olvasása (Thumbs::allLines). */
+    static const char* featuresJson() { return "[\"remember\",\"channels\",\"loop\",\"substext\"]"; }
 
     static double dbl(const std::string& s);
     static std::string num(double v);
@@ -135,13 +137,14 @@ public:
 private:
     using clock = std::chrono::steady_clock;
     static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
-    static constexpr uint64_t kShotReply = 7, kAskReply = 100;
+    static constexpr uint64_t kShotReply = 7, kAskReply = 100, kLoadReply = 1000;   // a kLoadReply fölött minden betöltés más
     static constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna alapállása: nincs a lekeverésben
 
     void onProperty(const aq_mpv::EventProperty& p);
     void onOpened();
     void onRestart();
     void onEnd(const aq_mpv::EventEndFile& e);
+    void load();
     void finishLoad();
     void noPicture(const std::string& missing);
     void sendLoaded();
@@ -155,7 +158,13 @@ private:
     void chooseSubRenderer();
     void applySubPos();
     void applyMix();
+    std::string mixFilter() const;       // a hangszűrő a mostani beállításokhoz; üres: nem kell
+    std::string channelFilter() const;
+    void startSound();
+    void startNow();
     void applyMirror(bool on);
+    void applyLoop(double a, double b);
+    void loopTick();
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
     void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
@@ -182,11 +191,18 @@ private:
     std::string path_, title_, decoders_, hwdec_;
     bool startPaused_ = false, slowSeek_ = false, cpuOnly_ = false;
     int reopened_ = 0;
+    uint64_t loadReply_ = kLoadReply;
+    int64_t entry_ = 0;               // a legutóbbi betöltés azonosítója a libmpv-ben (kLoading: még nincs meg; 0: nem ismert)
+    int64_t started_ = 0;             // amelyik betöltés eseményei most jönnek
+    bool ours() const { return entry_ == 0 || started_ == entry_; }   // különben egy korábbi film késve érkező eseménye
+    static constexpr int64_t kLoading = -1;
     int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
     double lastPos_ = 0, seekTo_ = -1;
     double centerDb_ = 0, lfeDb_ = kLfeOff;
+    clock::time_point startBy_{};         // a film egy tekerés végére vár az induláshoz, legfeljebb eddig
+    std::string channels_ = "stereo";   // csatornamód; csak kétcsatornás hangnál hat
     double stillPos_ = -1;
     bool stillAudio_ = false;
     double subPos_ = 100, lift_ = 0, height_ = 0;
@@ -199,6 +215,8 @@ private:
     uint64_t askedFor_ = 0;
     // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
     bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    double loopA_ = -1, loopB_ = -1;  // részlet ismétlése (a libmpv sajátja a cső ürítését kihagyná)
+    bool loopIn_ = false;             // a film a B előtt járt: ha eléri, az A-ra ugrik; a B mögé tekerve nem
     std::string nextTo_, nextHow_;
     clock::time_point jumpBy_{}, retryAt_{};
 };

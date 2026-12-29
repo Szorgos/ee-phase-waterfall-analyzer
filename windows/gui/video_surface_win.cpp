@@ -162,14 +162,14 @@ std::string VideoSurface::cardName() const {
 
 bool VideoSurface::running() const {
     std::lock_guard<std::mutex> l(m_);
-    return ready_ && !failed_;
+    return ready_ && !failed_ && !lost_;
 }
 
 bool VideoSurface::start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, const LUID& card, std::string& why) {
     if (running() && card.LowPart == card_.LowPart && card.HighPart == card_.HighPart) return true;
     stop();
     card_ = card;
-    ready_ = failed_ = quit_ = wake_ = false;
+    ready_ = failed_ = lost_ = quit_ = wake_ = false;
     name_.clear();
     th_ = std::thread([this, window, &api, mpv, card] { run(window, api, mpv, card); });
     std::unique_lock<std::mutex> l(m_);
@@ -291,6 +291,10 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
             { std::lock_guard<std::mutex> l(m_); if (!want_.out) outHeld_ = false; }
             cv_.notify_all();
         }
+    }
+    if (FAILED(bad)) {   // még a felszabadítás előtt: arra a libmpv hibával zárja a filmet, és az ablak ebből tudja, hogy nem a film a hibás
+        std::lock_guard<std::mutex> l(m_);
+        lost_ = true;
     }
     api.render_context_set_update_callback(rc, nullptr, nullptr);
     api.render_context_free(rc);

@@ -88,6 +88,7 @@ dmg_ver=$(basename "$dmg" | sed -n 's/^Aqulify-\([0-9][0-9.]*\)-macOS\.dmg$/\1/p
 min=$(pl LSMinimumSystemVersion)
 [ -n "$min" ] || err "hiányzik az LSMinimumSystemVersion"
 echo "LSMinimumSystemVersion: $min"
+[ "$(pl LSRequiresNativeExecution)" = true ] || err "LSRequiresNativeExecution nem igaz: Apple Siliconon Rosettával is indulhatna"
 for k in NSAudioCaptureUsageDescription NSMicrophoneUsageDescription; do
     [ -n "$(pl "$k")" ] || err "hiányzik: $k (enélkül a macOS nem kér engedélyt, és a hangrögzítés csendben sikertelen)"
 done

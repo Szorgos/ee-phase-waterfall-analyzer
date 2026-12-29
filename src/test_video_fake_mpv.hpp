@@ -6,7 +6,7 @@
  *        betöltő tesztjéhez ugyanebből készül a próba-DLL (test_video_fake_dll.cpp).
  *
  * Jelenetek a fájl nevében: "ismeretlen" (nem médiafájl), "nincsdekoder" (a kép kodekjéhez nincs dekóder), "ketsav" (az első
- * hangsáv nem játszható), "csakhang" (nincs kép), minden más: rendes film.
+ * hangsáv nem játszható), "csakhang" (nincs kép), "sztereo" (kétcsatornás hang), minden más: rendes film, 5.1-es hanggal.
  */
 #include <algorithm>
 #include <chrono>
@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mpv_api.hpp"
@@ -32,6 +33,11 @@ struct Item {   // egy várakozó esemény a saját adatával
     aq_mpv::EventProperty prop{};
     aq_mpv::EventEndFile end{};
     aq_mpv::EventHook hook{};
+    aq_mpv::EventStartFile start{};
+    aq_mpv::EventCommand result{};
+    aq_mpv::Node value{};
+    aq_mpv::NodeList list{};
+    char* key = const_cast<char*>("playlist_entry_id");
     std::string name, text;
     char* textPtr = nullptr;
     int flag = 0;
@@ -50,6 +56,7 @@ struct Mpv {
     void* wakeCtx = nullptr;
     bool initialized = false, destroyed = false;
     std::string loading;             // a horog visszajelzésére vár
+    int64_t entry = 0, entries = 0;  // a mostani film (0: nincs) és az eddigi betöltések száma
 
     void push(std::unique_ptr<Item> i) {   // a zár alatt
         queue.push_back(std::move(i));
@@ -87,9 +94,23 @@ struct Mpv {
         i->e.error = error;
         push(std::move(i));
     }
+    /** A loadfile válasza: a betöltés azonosítója. */
+    void loadReply(uint64_t userdata) {
+        auto i = std::make_unique<Item>();
+        i->e.id = aq_mpv::kCommandReply;
+        i->e.userdata = userdata;
+        i->value.format = aq_mpv::kInt64;
+        i->value.u.int64 = entries;
+        i->list = { 1, &i->value, &i->key };
+        i->result.result.format = aq_mpv::kNodeMap;
+        i->result.result.u.list = &i->list;
+        push(std::move(i));
+    }
+    /** A mostani film vége. */
     void endFile(int reason, int error = 0) {
         auto i = std::make_unique<Item>();
         i->e.id = aq_mpv::kEndFile;
+        i->end.entryId = std::exchange(entry, 0);
         i->end.reason = reason;
         i->end.error = error;
         push(std::move(i));
@@ -157,12 +178,13 @@ struct Mpv {
     }
     void loaded() {   // a horog után, a zár alatt
         if (loading.empty()) return;
-        const bool picture = loading.find("csakhang") == std::string::npos;
+        const bool picture = loading.find("csakhang") == std::string::npos, two = loading.find("sztereo") != std::string::npos;
         loading.clear();
         select();
         if (picture && props["track-list/0/selected"] == "yes") { props["video-params/w"] = "1920"; props["video-params/gamma"] = "bt.1886"; }
         put("time-pos", props["start"]);
-        put("audio-params/channels", "5.1(side)");
+        props["audio-params/channel-count"] = two ? "2" : "6";
+        put("audio-params/channels", two ? "stereo" : "5.1(side)");
         put("eof-reached", "no");
         simple(aq_mpv::kPlaybackRestart);
     }
@@ -171,7 +193,18 @@ struct Mpv {
         for (const auto& x : a) s += " " + x;
         log.push_back(s);
         int error = 0;
-        if (a[0] == "loadfile") { props.erase("video-params/w"); load(a[1]); }
+        if (a[0] == "loadfile") {   // a válasz után jön a régi film vége, aztán az új
+            props.erase("video-params/w");
+            ++entries;
+            if (reply) loadReply(std::exchange(reply, 0));
+            if (entry) endFile(aq_mpv::kStop);
+            entry = entries;
+            auto i = std::make_unique<Item>();
+            i->e.id = aq_mpv::kStartFile;
+            i->start.entryId = entry;
+            push(std::move(i));
+            load(a[1]);
+        }
         else if (a[0] == "stop") { loading.clear(); endFile(aq_mpv::kStop); }
         else if (a[0] == "seek") {
             const double to = std::atof(a[1].c_str()) + (a.size() > 2 && a[2].rfind("relative", 0) == 0 ? std::atof(props["time-pos"].c_str()) : 0.0);
@@ -191,6 +224,8 @@ struct Mpv {
     }
     // ---- a tesztnek
     std::string get(const std::string& k) { std::lock_guard<std::mutex> l(m); return props.count(k) ? props[k] : ""; }
+    /** A rajzolókörnyezet megszűnt a film alatt: a valódi libmpv ilyenkor hibával zárja le a filmet. */
+    void outputGone() { { std::lock_guard<std::mutex> l(m); endFile(aq_mpv::kError, -15); } notify(); }
     void change(const std::string& k, const std::string& v) { { std::lock_guard<std::mutex> l(m); put(k, v); } notify(); }
     int count(const std::string& start) {
         std::lock_guard<std::mutex> l(m);
@@ -287,6 +322,8 @@ inline aq_mpv::Event* wait_event(aq_mpv::Handle* h, double seconds) {
     i.prop.data = i.prop.format == aq_mpv::kFlag ? static_cast<void*>(&i.flag) : i.prop.format == aq_mpv::kString ? static_cast<void*>(&i.textPtr) : nullptr;
     if (i.e.id == aq_mpv::kPropertyChange || i.e.id == aq_mpv::kGetPropertyReply) i.e.data = &i.prop;
     else if (i.e.id == aq_mpv::kEndFile) i.e.data = &i.end;
+    else if (i.e.id == aq_mpv::kCommandReply) i.e.data = &i.result;
+    else if (i.e.id == aq_mpv::kStartFile) i.e.data = &i.start;
     else if (i.e.id == aq_mpv::kHook) i.e.data = &i.hook;
     return &i.e;
 }

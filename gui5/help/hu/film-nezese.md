@@ -51,6 +51,11 @@ A [Jelölés ide](ui:video.markHere) megjegyzi a helyet. A jelölések a [Fejeze
 - **A második felirat felül van.** Ha az első formázott vagy képes, a kettő takarná egymást.
 - **Ismét a film saját hangja szól.** A külön hangfájlt áthelyezték vagy törölték.
 
+## Videó Macen
+- A videó Macen még kísérleti. Egy külön csomag kell hozzá; a zene nélküle is szól.
+- Ha a csomag hiányzik, a [Csomag beszerzése…](ui:video.pkg.get) gomb megmutatja a teendőt. Később a [Beállítások](ui:nav.settings) → [Lejátszó](ui:dev.tabPlayer) lapon találod.
+- **A film nem indul el, és a keresztváltóról ír.** Az aktív keresztváltó a film hangjára nem hat, ezért a magassugárzó a mély hangokat is megkapná. Előbb csatlakoztass teljes sávú hangszórót vagy fejhallgatót, és válaszd ki a rendszer kimeneteként is. A keresztváltót csak utána kapcsold ki.
+
 ## Korlátok
 - A jelölések és a megjegyzett beállítások csak ezen a gépen vannak meg. Hálózati címről nyitott filmnél nincsenek.
 - A beállítások a filmfájlt nem változtatják meg.
