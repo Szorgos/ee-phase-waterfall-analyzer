@@ -4900,6 +4900,7 @@
   "video.readPicture": "Bunlar resimli altyazı, okunacak metin yok.",
   "video.readNone": "Bu filmden altyazının tamamı okunamıyor. Ağ üzerindeki filmlerde bu her zaman böyledir.",
   "video.readStopped": "Okuma yarıda kaldı.",
+  "video.readHint": "Bir satıra tıkla, film oraya atlasın.",
   "video.sub2Top": "İlk altyazı biçimli olduğu için ikincisi üstte gösteriliyor.",
   "video.c.white": "beyaz",
   "video.c.cream": "krem",

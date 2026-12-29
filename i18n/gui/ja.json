@@ -4900,6 +4900,7 @@
   "video.readPicture": "画像の字幕のため、読めるテキストがありません。",
   "video.readNone": "この映画からは字幕全体を読み取れません。ネットワーク上の映画では常にそうなります。",
   "video.readStopped": "読み込みが中断されました。",
+  "video.readHint": "行をクリックすると、映画がその位置に移動します。",
   "video.sub2Top": "1 つ目の字幕が書式つきのため、2 つ目は上に表示されます。",
   "video.c.white": "白",
   "video.c.cream": "クリーム",
