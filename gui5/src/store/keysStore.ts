@@ -20,6 +20,7 @@ export const KEY_DEFAULTS = {
   framePrev: ",",
   frameNext: ".",
   subtitles: "C",
+  compare: "E",
   viewSound: "Alt+1",
   viewLibrary: "Alt+2",
   viewCover: "Alt+3",
@@ -28,6 +29,8 @@ export const KEY_DEFAULTS = {
 } as const;
 export type KeyAction = keyof typeof KEY_DEFAULTS;
 export const KEY_ACTIONS = Object.keys(KEY_DEFAULTS) as KeyAction[];
+/** Csak akkor léteznek, ha az ablak vagy a motor tudja őket (`setOptionalKeys`); addig a billentyűjük szabad. */
+const OPTIONAL: ReadonlySet<KeyAction> = new Set<KeyAction>(["compare"]);
 /** A nézetváltó műveletek és a nézetük */
 export const VIEW_KEYS = { sound: "viewSound", library: "viewLibrary", cover: "viewCover", tools: "viewTools", settings: "viewSettings" } as const;
 
@@ -102,6 +105,8 @@ interface KeysState {
   keys: Record<KeyAction, string>;
   /** A billentyű a műveleté lesz; akinél eddig volt, billentyű nélkül marad. */
   assign: (action: KeyAction, combo: string) => void;
+  /** Az elérhető választható műveletek */
+  optional: readonly KeyAction[];
   resetAll: () => void;
 }
 
@@ -114,6 +119,7 @@ export const useKeysStore = create<KeysState>((set, get) => {
   return {
     own,
     keys: resolveKeys(own),
+    optional: [],
     assign: (action, combo) => {
       if (!assignable(combo)) return;
       const next = { ...get().own };
@@ -128,10 +134,18 @@ export const useKeysStore = create<KeysState>((set, get) => {
   };
 });
 
+export const isListed = (a: KeyAction, optional: readonly KeyAction[]): boolean => !OPTIONAL.has(a) || optional.includes(a);
+export function setOptionalKeys(optional: KeyAction[]): void {
+  if (useKeysStore.getState().optional.join() !== optional.join()) useKeysStore.setState({ optional });
+}
+/** Hány elérhető művelet billentyűje más, mint az eredeti */
+export const changedCount = (s: Pick<KeysState, "keys" | "optional">): number =>
+  KEY_ACTIONS.filter((a) => isListed(a, s.optional) && s.keys[a] !== KEY_DEFAULTS[a]).length;
+
 /** Kié most ez a billentyű; null: senkié */
 export function ownerOf(combo: string, except?: KeyAction): KeyAction | null {
-  const { keys } = useKeysStore.getState();
-  return KEY_ACTIONS.find((a) => a !== except && keys[a] === combo) ?? null;
+  const { keys, optional } = useKeysStore.getState();
+  return KEY_ACTIONS.find((a) => a !== except && keys[a] === combo && isListed(a, optional)) ?? null;
 }
 
 /** Írható mező: gépelés közben karaktert adó billentyű nem indíthat el műveletet. */

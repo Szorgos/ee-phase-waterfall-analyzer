@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "@/store/appStore";
-import { assignable, comboOf, KEY_ACTIONS, KEY_DEFAULTS, keyActionOf, keyLabel, STORAGE_KEYS, useKeysStore } from "@/store/keysStore";
+import { assignable, comboOf, isListed, KEY_ACTIONS, KEY_DEFAULTS, keyActionOf, keyLabel, setOptionalKeys, STORAGE_KEYS, useKeysStore } from "@/store/keysStore";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import { loadI18nAndRo } from "./measureHarness";
@@ -28,6 +28,8 @@ const type = (id: string, value: string) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
+/** Film és új képességek nélkül ennyi művelet látszik */
+const LISTED = KEY_ACTIONS.filter((a) => isListed(a, []));
 const keys = () => useKeysStore.getState().keys;
 const ev = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
 
@@ -35,7 +37,7 @@ beforeAll(() => loadI18nAndRo());
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem("aqDevPane", "keys");
-  act(() => useKeysStore.getState().resetAll());
+  act(() => { useKeysStore.getState().resetAll(); setOptionalKeys([]); });
   useAppStore.setState({ lang: "hu", connectionPhase: "connected", activeView: "settings", activeTargetId: "local" });
   box = document.createElement("div");
   document.body.appendChild(box);
@@ -134,7 +136,7 @@ describe("a billentyűk tárolója", () => {
 describe("Beállítások › Billentyűk", () => {
   it("minden meglévő műveletnek van sora a mai billentyűjével; átírás előtt nincs mit visszaállítani", () => {
     render();
-    for (const a of KEY_ACTIONS) expect(q(`key-${a}`)!.textContent, a).toBe(keyLabel(KEY_DEFAULTS[a], "Szóköz"));
+    for (const a of LISTED) expect(q(`key-${a}`)!.textContent, a).toBe(keyLabel(KEY_DEFAULTS[a], "Szóköz"));
     expect(q("key-volumeUp")!.getAttribute("aria-label")).toBe("Hangerő (fel): ↑");
     expect((q("keys-reset-all") as HTMLButtonElement).disabled).toBe(true);
     expect(q("settings-subtab-status-keys")!.textContent).toBe("Mind eredeti");
@@ -160,6 +162,19 @@ describe("Beállítások › Billentyűk", () => {
     click("key-orig-mute");
     expect(keys().mute).toBe("M");
     expect(q("key-orig-mute")).toBeNull();
+  });
+
+  it("az Előtte / Utána csak akkor művelet, ha az ablak tudja; addig az E szabad, és aki megkapta, annál marad", () => {
+    render();
+    expect(q("key-compare")).toBeNull();
+    click("key-mute");
+    press({ key: "e" });
+    expect(keys().mute).toBe("E");
+    expect(q("settings-subtab-status-keys")!.textContent).toBe("1 átírva");
+    act(() => setOptionalKeys(["compare"]));
+    expect(q("key-compare")!.textContent).toBe("—");
+    click("keys-reset-all");
+    expect(q("key-compare")!.textContent).toBe("E");
   });
 
   it("az Esc, a Tab és a máshová kattintás változtatás nélkül kilép", () => {
@@ -225,7 +240,7 @@ describe("Beállítások › Billentyűk", () => {
     type("keys-search", "xyz");
     expect(q("keys-foot")!.textContent).toBe("0 találat");
     click("keys-search-clear");
-    expect(box.querySelectorAll(".aq-key").length).toBe(KEY_ACTIONS.length);
+    expect(box.querySelectorAll(".aq-key").length).toBe(LISTED.length);
   });
 });
 

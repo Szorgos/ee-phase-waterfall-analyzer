@@ -4,7 +4,7 @@ import { HelpLink } from "@/help/HelpLink";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { KEY_ACTIONS, KEY_DEFAULTS, useKeysStore } from "@/store/keysStore";
+import { changedCount, useKeysStore } from "@/store/keysStore";
 import { useSystemStore } from "@/store/systemStore";
 import { THEME_OPTIONS } from "@/theme/themes";
 import type { ViewSlots } from "@/types/layout";
@@ -65,7 +65,7 @@ function useGroupStatus(): Record<SettingsTabId, string> {
   const outputSinks = useDspStore((s) => s.outputSinks);
   const opts = useSystemStore((s) => s.audioOpts);
   const statusRate = useSystemStore((s) => s.lastStatus?.sr);
-  const changedKeys = useKeysStore((s) => KEY_ACTIONS.filter((a) => s.keys[a] !== KEY_DEFAULTS[a]).length);
+  const changedKeys = useKeysStore(changedCount);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 

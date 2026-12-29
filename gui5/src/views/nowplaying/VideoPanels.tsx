@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Loader2, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
+import { AudioLines, Camera, Captions, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Image, Info, List, Loader2, Minus, MoreHorizontal, MoveHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
 import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { sliderReset } from "@/components/sliderReset";
@@ -13,7 +13,10 @@ import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { keyLabel, useKeysStore } from "@/store/keysStore";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
-export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more" | "align";
+export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more" | "align" | "fine";
+/** Egy lappal beljebb: melyik gomb alá tartozik */
+const PARENT: Partial<Record<VideoPanelId, VideoPanelId>> = { align: "subs", fine: "picture" };
+const buttonOf = (p: VideoPanelId | null) => (p && PARENT[p]) ?? p;
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
 /** A megnyitott film elején ennyi ideig látszik a „Folytatás innen” kártya. */
@@ -82,12 +85,12 @@ export function VideoButtons({ t, panel, setPanel }: PanelProps) {
       type="button"
       className="aq-vid-btn"
       aria-haspopup="true"
-      aria-expanded={panel === id || (id === "subs" && panel === "align")}
+      aria-expanded={buttonOf(panel) === id}
       aria-label={label}
       title={label}
-      data-active={on || panel === id}
+      data-active={on || panel === id || (panel === "fine" && id === "picture")}
       disabled={disabled}
-      onClick={() => setPanel(panel === id || (id === "subs" && panel === "align") ? null : id)}
+      onClick={() => setPanel(buttonOf(panel) === id ? null : id)}
       data-testid={`btn-video-${id}`}
     >
       <Icon size={15} aria-hidden="true" />
@@ -311,7 +314,7 @@ function MixSlider({ label, value, min, max, off, onCommit, testId, lang, t }: {
 }
 const LFE_OFF = -100;
 
-function PicturePanel({ t, lang, engine, onScreen }: { t: T; lang: string; engine: VideoStateMessage; onScreen: () => void }) {
+function PicturePanel({ t, lang, engine, onScreen, onFine }: { t: T; lang: string; engine: VideoStateMessage; onScreen: () => void; onFine: () => void }) {
   const screens = useVideoStore((s) => s.screens);
   const screen = useVideoStore((s) => s.screen);
   const set = useVideoStore((s) => s.set);
@@ -323,10 +326,27 @@ function PicturePanel({ t, lang, engine, onScreen }: { t: T; lang: string; engin
       <span className="aq-vid-k">{t("video.aspect")}</span>
       <Seg cols={3} label={t("video.aspect")} value={aspect} testId="video-aspect" onChange={(v) => set("aspect", v)}
         options={(["original", "fill", "stretch"] as const).map((k) => [k as string, t(`video.aspect.${k}`)] as const)} />
+      {hasFeature(engine, "crop") && (
+        <>
+          <PanelSwitch t={t} label={t("video.crop")} on={engine.settings?.crop === "auto"} onChange={(on) => set("crop", on ? "auto" : "off")} testId="video-crop" />
+          {engine.settings?.crop === "auto" && (!engine.crop || engine.crop.w <= 0) && (
+            <p className="aq-vid-hint" role="status" data-testid="video-crop-state">{t(engine.crop ? "video.cropNone" : "video.cropSearch")}</p>
+          )}
+        </>
+      )}
       <span className="aq-vid-k">{t("vis.speed")}</span>
       <Seg cols={3} label={t("vis.speed")} value={setting(engine, "speed", 1)} testId="video-speed" onChange={(v) => set("speed", v)}
         options={SPEEDS.map((v) => [v as number, `${v.toLocaleString(lang)}×`] as const)} />
       <hr />
+      {(hasFeature(engine, "picture") || hasFeature(engine, "repair")) && (
+        <>
+          <button type="button" className="aq-vid-chip aq-vid-wide" onClick={onFine} data-testid="btn-video-fine">
+            <span className="aq-vid-grow">{t("video.fine")}</span>
+            <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />
+          </button>
+          <hr />
+        </>
+      )}
       <div className="aq-vid-line">
         <span className="aq-vid-k">{t("video.rotate")}</span>
         <button type="button" className="aq-vid-chip" disabled={rotate === 0 && !mirror} onClick={() => { set("rotate", 0); set("mirror", false); }} data-testid="video-rotate-reset">
@@ -349,6 +369,165 @@ function PicturePanel({ t, lang, engine, onScreen }: { t: T; lang: string; engin
         </>
       )}
     </>
+  );
+}
+
+export const hasFeature = (e: VideoStateMessage | null, f: string): boolean => e?.features?.includes(f) === true;
+
+function PanelSwitch({ t, label, on, onChange, disabled, testId }: { t: T; label: string; on: boolean; onChange: (on: boolean) => void; disabled?: boolean; testId: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} disabled={disabled} className="aq-vid-switch" onClick={() => onChange(!on)} data-testid={testId}>
+      <span className="aq-vid-grow">{label}</span>
+      <i aria-hidden="true">{t(on ? "mod.btnOn" : "mod.btnOff")}</i>
+    </button>
+  );
+}
+
+/** Húzás közben legfeljebb ennyi időnként megy ki új érték (ms). */
+const LIVE_MS = 80;
+/** Elengedés után ennyi ideig várjuk a visszajelzett értéket; utána mindenképp az látszik, amit a motor mond. */
+const ECHO_MS = 1000;
+/** Csúszka, ami húzás közben is küld: a kép azonnal követi. Elengedve a motor visszajelzett értékét mutatja. */
+function LiveSlider({ t, label, value, min, max, step = 1, def, text, onSend, wide = false, testId }: {
+  t: T; label: string; value: number; min: number; max: number; step?: number; def: number; text: (v: number) => string; onSend: (v: number) => void; wide?: boolean; testId: string;
+}) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const [held, setHeld] = useState(false);
+  const timer = useRef(0);
+  const next = useRef<number | null>(null);
+  const flush = () => {
+    window.clearTimeout(timer.current);
+    timer.current = 0;
+    if (next.current !== null) onSend(next.current);
+    next.current = null;
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => () => flushRef.current(), []);   // a lap bezárásakor az utolsó érték sem vész el
+  useEffect(() => {
+    if (held || drag === null) return;
+    if (Math.abs(drag - value) < step / 2) { setDrag(null); return; }
+    const id = window.setTimeout(() => setDrag(null), ECHO_MS);
+    return () => window.clearTimeout(id);
+  }, [held, drag, value, step]);
+  const send = (v: number) => {
+    setDrag(v);
+    next.current = v;
+    if (!timer.current) {
+      flush();
+      timer.current = window.setTimeout(() => { timer.current = 0; flushRef.current(); }, LIVE_MS);
+    }
+  };
+  const release = () => { setHeld(false); flush(); };
+  const shown = drag ?? value;
+  const reset = sliderReset(t, text(def), () => { send(def); release(); });
+  return (
+    <label className="aq-vid-tune" data-wide={wide || undefined}>
+      <span>{label}</span>
+      <input type="range" className="aq-seek-range" min={min} max={max} step={step} value={shown} aria-valuetext={text(shown)}
+        style={{ "--seek": (shown - min) / (max - min) } as CSSProperties} {...reset}
+        onPointerDown={() => setHeld(true)} onChange={(e) => send(Number(e.target.value))} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={release} data-testid={testId} />
+      <output data-testid={`${testId}-value`}>{text(shown)}</output>
+    </label>
+  );
+}
+
+/** A kép kulcsai és alapértékük: a „Visszaállítás” ezeket küldi. */
+const PICTURE_KEYS = { brightness: 0, contrast: 0, saturation: 0, gamma: 1 } as const;
+const REPAIR_KEYS = { sharpness: 0, denoise: 0, deband: 0 } as const;
+
+/** „Kép finomítása”: színek, és ha az ablak tudja, a régi felvétel javítása és az Előtte / Utána vonal. */
+function FinePanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStateMessage }) {
+  const set = useVideoStore((s) => s.set);
+  const compare = useVideoStore((s) => s.compare);
+  const startCompare = useVideoStore((s) => s.startCompare);
+  const stopCompare = useVideoStore((s) => s.stopCompare);
+  const outside = useVideoStore((s) => s.screen.id !== "");
+  const [more, setMore] = useState(false);
+  useEffect(() => () => useVideoStore.getState().stopCompare(), []);   // a lap bezárásával a vonal is eltűnik, a film folytatódik
+  const color = hasFeature(engine, "picture"), repair = hasFeature(engine, "repair");
+  const plain = (v: number) => signed(v, lang, 0), pct = (v: number) => `${local(v, lang, 0)} %`;
+  const tune = (key: keyof typeof PICTURE_KEYS, name: string) => (
+    <LiveSlider t={t} label={name} value={setting(engine, key, 0)} min={-50} max={50} def={0} text={plain} onSend={(v) => set(key, v)} testId={`video-${key}`} />
+  );
+  // a gamma szorzó: a csúszka közepe az 1,00, balra a fele, jobbra a kétszerese
+  const gammaOf = (p: number) => Math.round(2 ** p * 100) / 100;
+  const gamma = color && (
+    <LiveSlider t={t} label={t("video.gamma")} value={Math.log2(Math.min(2, Math.max(0.5, setting(engine, "gamma", 1))))} min={-1} max={1} step={0.05} def={0}
+      text={(p) => local(gammaOf(p), lang, 2)} onSend={(p) => set("gamma", gammaOf(p))} testId="video-gamma" />
+  );
+  const amount = (key: keyof typeof REPAIR_KEYS, name: string) => (
+    <LiveSlider t={t} label={name} value={setting(engine, key, 0)} min={0} max={100} def={0} text={pct} onSend={(v) => set(key, v)} testId={`video-${key}`} />
+  );
+  return (
+    <>
+      {color && <>{tune("brightness", t("video.brightness"))}{tune("contrast", t("video.contrast"))}{tune("saturation", t("video.saturation"))}</>}
+      {!repair && gamma}
+      {repair && (
+        <>
+          <LiveSlider t={t} wide label={t("video.repair")} value={Math.round((setting(engine, "denoise", 0) + setting(engine, "deband", 0)) / 2)} min={0} max={100} def={0} text={pct}
+            onSend={(v) => { set("denoise", v); set("deband", v); }} testId="video-repair" />
+          <p className="aq-vid-hint" data-warn={engine.repairOff || undefined}>{t(engine.repairOff ? "video.repairOff" : "video.repairHint")}</p>
+        </>
+      )}
+      <hr />
+      {hasFeature(engine, "compare") && !outside && (
+        <>
+          <PanelSwitch t={t} label={t("video.compareLine")} on={compare?.state === "on"} onChange={() => (compare ? stopCompare() : startCompare())} testId="video-compare" />
+          <p className="aq-vid-hint">{t("video.compareHint")}</p>
+        </>
+      )}
+      <PanelSwitch t={t} label={t("video.keepPicture")} on={engine.settings?.keepPicture === true} onChange={(on) => set("keepPicture", on)} testId="video-keep-picture" />
+      {repair && (
+        <>
+          <hr />
+          <button type="button" className="aq-vid-more" aria-expanded={more} onClick={() => setMore((v) => !v)} data-testid="btn-video-fine-more">
+            <span className="aq-vid-grow">{t("eq.moreMenu")}</span>
+            {more ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+          </button>
+          {more && <>{gamma}{amount("sharpness", t("video.sharpness"))}{amount("denoise", t("video.denoise"))}{amount("deband", t("video.deband"))}</>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** Vissza az alapértékekre; csak azt küldi, ami eltér. */
+function FineReset({ t, engine }: { t: T; engine: VideoStateMessage }) {
+  const set = useVideoStore((s) => s.set);
+  const all = Object.entries({ ...(hasFeature(engine, "picture") && PICTURE_KEYS), ...(hasFeature(engine, "repair") && REPAIR_KEYS) }) as Array<[string, number]>;
+  const changed = all.filter(([k, d]) => Math.abs(setting(engine, k, d) - d) > 1e-6);
+  return (
+    <button type="button" className="aq-vid-chip" disabled={changed.length === 0} onClick={() => changed.forEach(([k, d]) => set(k, d))} data-testid="btn-video-fine-reset">{t("way.reset")}</button>
+  );
+}
+
+/** Az Előtte / Utána vonal a megállt képen: egérrel és nyilakkal húzható. A két képet az ablak rajzolja, itt csak a vonal van. */
+export function CompareLine({ t }: { t: T }) {
+  const compare = useVideoStore((s) => s.compare);
+  const move = useVideoStore((s) => s.moveCompare);
+  const ref = useRef<HTMLDivElement | null>(null);
+  if (compare?.state !== "on") return null;
+  const at = (clientX: number) => {
+    const b = ref.current?.parentElement?.getBoundingClientRect();
+    if (b && b.width > 0) move((clientX - b.left) / b.width);
+  };
+  const pct = Math.round(compare.x * 100);
+  return (
+    <div ref={ref} className="aq-vid-compare" style={{ left: `${compare.x * 100}%` }} role="slider" tabIndex={0} aria-label={t("video.compare")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture?.(e.pointerId); }}
+      onPointerMove={(e) => { if (e.buttons & 1) at(e.clientX); }}
+      onKeyDown={(e) => {
+        const to = { ArrowLeft: compare.x - 0.02, ArrowRight: compare.x + 0.02, Home: 0, End: 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        move(to);
+      }}
+      data-testid="video-compare-line">
+      <span>{t("res.before")}</span>
+      <b aria-hidden="true"><MoveHorizontal size={19} /></b>
+      <span>{t("shape.after")}</span>
+    </div>
   );
 }
 
@@ -406,11 +585,11 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
       e.preventDefault();
       e.stopImmediatePropagation();   // ne a teljes képernyő záródjon be
       setPanel(null);
-      document.querySelector<HTMLElement>(`[data-testid="btn-video-${panel === "align" ? "subs" : panel}"]`)?.focus();
+      document.querySelector<HTMLElement>(`[data-testid="btn-video-${buttonOf(panel)}"]`)?.focus();
     };
     const onDown = (e: PointerEvent) => {
       const el = e.target as HTMLElement;
-      if (!ref.current?.contains(el) && !el.closest?.("[data-vid-buttons]")) setPanel(null);
+      if (!ref.current?.contains(el) && !el.closest?.("[data-vid-buttons], .aq-vid-compare")) setPanel(null);
     };
     window.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onDown);
@@ -421,14 +600,23 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
   }, [panel, setPanel]);
 
   if (!panel || !engine) return null;
-  const title = { subs: "video.subtitles", audio: "video.audio", picture: "video.pic", chapters: "video.chapters", dsp: "sig.dsp", more: "video.more", align: "video.alignTitle" }[panel];
+  const title = { subs: "video.subtitles", audio: "video.audio", picture: "video.pic", chapters: "video.chapters", dsp: "sig.dsp", more: "video.more", align: "video.alignTitle", fine: "video.fine" }[panel];
   return (
     <div ref={ref} className="aq-vid-panel" role="group" aria-label={t(title)} data-stage-panel="" data-panel={panel} data-testid={`video-panel-${panel}`}>
-      <span className="aq-vid-k aq-vid-title">{t(title)}</span>
+      {panel === "fine" ? (
+        <div className="aq-vid-head">
+          <button type="button" className="aq-vid-x" aria-label={t("rw.navBack")} title={t("rw.navBack")} onClick={() => setPanel("picture")} data-testid="btn-video-back"><ChevronLeft size={16} className="rtl:rotate-180" aria-hidden="true" /></button>
+          <strong className="aq-vid-grow">{t(title)}</strong>
+          <FineReset t={t} engine={engine} />
+        </div>
+      ) : (
+        <span className="aq-vid-k aq-vid-title">{t(title)}</span>
+      )}
       {panel === "subs" && <SubsPanel t={t} lang={lang} engine={engine} onAlign={() => setPanel("align")} />}
       {panel === "align" && <AlignPanel t={t} lang={lang} engine={engine} />}
       {panel === "audio" && <AudioPanel t={t} lang={lang} engine={engine} />}
-      {panel === "picture" && <PicturePanel t={t} lang={lang} engine={engine} onScreen={() => { setPanel(null); changeScreen(); }} />}
+      {panel === "picture" && <PicturePanel t={t} lang={lang} engine={engine} onScreen={() => { setPanel(null); changeScreen(); }} onFine={() => setPanel("fine")} />}
+      {panel === "fine" && <FinePanel t={t} lang={lang} engine={engine} />}
       {panel === "chapters" && <ChaptersPanel t={t} engine={engine} />}
       {panel === "dsp" && <DspPanel t={t} />}
       {panel === "more" && (

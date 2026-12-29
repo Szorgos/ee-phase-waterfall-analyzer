@@ -2,7 +2,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, u
 import { CircleAlert, RotateCcw, Search, X } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { assignable, comboOf, KEY_ACTIONS, KEY_DEFAULTS, type KeyAction, keyLabel, ownerOf, useKeysStore } from "@/store/keysStore";
+import { assignable, changedCount, comboOf, isListed, KEY_DEFAULTS, type KeyAction, keyLabel, ownerOf, useKeysStore } from "@/store/keysStore";
 import { SetCard } from "./SettingsRows";
 
 interface KeyRow {
@@ -27,6 +27,8 @@ interface Editing {
 export function KeysTab() {
   const lang = useAppStore((s) => s.lang);
   const keys = useKeysStore((s) => s.keys);
+  const optional = useKeysStore((s) => s.optional);
+  const changed = useKeysStore(changedCount);
   const assign = useKeysStore((s) => s.assign);
   const resetAll = useKeysStore((s) => s.resetAll);
   const [query, setQuery] = useState("");
@@ -53,6 +55,7 @@ export function KeysTab() {
         rows: [
           { label: t("analog.fullscreen.enter"), actions: ["fullscreen"], film: true },
           { label: t("video.snapshot"), actions: ["snapshot"], film: true },
+          ...(isListed("compare", optional) ? [{ label: t("video.compare"), actions: ["compare"], film: true } satisfies KeyRow] : []),
           { label: t("keys.frames"), actions: ["framePrev", "frameNext"], parts: [t("video.framePrev"), t("video.frameNext")], film: true },
         ],
       },
@@ -192,7 +195,7 @@ export function KeysTab() {
       <SetCard
         title={t("keys.title")}
         aside={
-          <button type="button" className="aq-btn" disabled={KEY_ACTIONS.every((a) => keys[a] === KEY_DEFAULTS[a])} onClick={() => { setEdit(null); resetAll(); }} data-testid="keys-reset-all">
+          <button type="button" className="aq-btn" disabled={changed === 0} onClick={() => { setEdit(null); resetAll(); }} data-testid="keys-reset-all">
             <RotateCcw size={13} aria-hidden="true" />
             <span>{t("keys.resetAll")}</span>
           </button>

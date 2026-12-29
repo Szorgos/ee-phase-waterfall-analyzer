@@ -188,6 +188,7 @@ export const SETTINGS_SEARCH_KEYS = {
     "video.pic",
     "analog.fullscreen.enter",
     "video.snapshot",
+    "video.compare",
     "keys.frames",
     "video.framePrev",
     "video.frameNext",

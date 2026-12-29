@@ -11,6 +11,7 @@ import { useAppStore } from "@/store/appStore";
 import { posterDone, postersHosted, pumpPosters, takePaths } from "@/store/libraryPosters";
 import { receiveFiles, type Opened } from "@/store/openedFiles";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
+import { setOptionalKeys } from "@/store/keysStore";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
@@ -115,6 +116,8 @@ export interface VideoState {
   lostScreen: string;
   /** A feliratsorok a hely körül („Igazítás hallás után”); null: még készül */
   lines: { from: number; to: number; list: Array<{ t: number; text: string }> } | null;
+  /** Az Előtte / Utána vonal; null: nincs. A film a vonalhoz megáll: `wait` amíg áll meg, `ask` amíg az ablak elkészíti a két képet */
+  compare: { state: "wait" | "ask" | "on"; x: number; resume: boolean } | null;
 
   ingestServerMessage: (msg: ServerMessage) => void;
   /** Kapcsolat a motorral: bejelentkezés gazdaként; megszakadáskor a motor állapota ismeretlen */
@@ -137,6 +140,10 @@ export interface VideoState {
   /** A kijelzők újraolvasása (melyiken van most az ablak) */
   refreshScreens: () => void;
   askLines: () => void;
+  startCompare: () => void;
+  moveCompare: (x: number) => void;
+  /** A vonal vége; ha a film miatta állt meg, folytatódik */
+  stopCompare: () => void;
 }
 
 /** Az ablak tényleges teljes képernyős állapota (a natív rész jelzi). */
@@ -175,6 +182,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   askScreen: null,
   lostScreen: "",
   lines: null,
+  compare: null,
 
   ingestServerMessage: (msg) => {
     switch (msg.type) {
@@ -184,6 +192,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         if (get().engine?.token !== st.token || (get().engine?.status === "idle") !== (st.status === "idle")) sendEngineMessage({ type: "video_list" });
         set({ engine: st, ...(st.status !== "idle" ? { openError: "" } : {}) });
         if (st.status === "idle") screenDecided = false;
+        setOptionalKeys(st.features?.includes("compare") ? ["compare"] : []);
+        followCompare(st);
         pumpPosters();   // film végén a félretett kis képek folytatódnak
         if (get().askScreen && (st.status === "idle" || st.status === "error")) set({ askScreen: null });
         if (st.status === "idle" && get().fullscreen) get().setFullscreen(false);
@@ -199,7 +209,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         if (typeof m.token !== "number") return;
         avSamples = [];
         slowSamples = [];
-        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0, slowDecoder: false }, toast: null, previews: {} });
+        set({ hereToken: m.token, subtitle: "", openError: "", live: NO_LIVE, file: { container: "", bytes: 0, slowDecoder: false }, toast: null, previews: {}, compare: null });
         lastView = "";
         const req = msg as unknown as Record<string, unknown>;
         const { screens } = get();
@@ -325,7 +335,48 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     set({ lines: null });
     void nativeVideoCall({ op: "lines" });
   },
+  startCompare: () => {
+    const { engine, compare, hereToken } = get();
+    if (compare || !hereToken || engine?.token !== hereToken || !engine.features?.includes("compare")) return;
+    const playing = engine.status === "playing";
+    set({ compare: { state: playing ? "wait" : "ask", x: COMPARE_START, resume: playing } });
+    if (playing) sendEngineMessage({ type: "media", action: "pause" });
+    else void nativeVideoCall({ op: "compare", on: true, x: COMPARE_START });
+  },
+  moveCompare: (x) => {
+    const { compare } = get();
+    if (compare?.state !== "on") return;
+    const to = Math.min(1, Math.max(0, x));
+    set({ compare: { ...compare, x: to } });
+    void nativeVideoCall({ op: "compare", on: true, x: to });
+  },
+  stopCompare: () => {
+    const { compare } = get();
+    if (!compare) return;
+    set({ compare: null });
+    if (compare.state !== "wait") void nativeVideoCall({ op: "compare", on: false });
+    if (compare.resume) sendEngineMessage({ type: "media", action: "play" });
+  },
 }));
+
+const COMPARE_START = 0.4;
+/** A vonal csak a megállt filmen él: ha megállt, az ablak elkészíti a két képet; ha máshonnan elindították vagy vége, eltűnik. */
+function followCompare(st: VideoStateMessage): void {
+  const { compare, hereToken } = useVideoStore.getState();
+  if (!compare) return;
+  const waiting = compare.state === "wait";
+  const over = st.token !== hereToken || ["ended", "error", "idle"].includes(st.status);
+  if (!over && st.status === "paused") {
+    if (!waiting) return;
+    useVideoStore.setState({ compare: { ...compare, state: "ask" } });
+    void nativeVideoCall({ op: "compare", on: true, x: compare.x });
+    return;
+  }
+  // amíg a szünet meg nem jön, és átmeneti állapotban (pl. töltés) a kérés érvényben marad
+  if (!over && (waiting || st.status !== "playing")) return;
+  useVideoStore.setState({ compare: null });
+  if (!waiting) void nativeVideoCall({ op: "compare", on: false });
+}
 
 /** Ennyit várunk a motor jelzésére; utána a kérés elmegy, és a motor mondja meg, mi a baj. */
 export const READY_WAIT_MS = 10_000;
@@ -405,6 +456,13 @@ export function bindNativeVideo(): () => void {
           useVideoStore.setState({ lines: { from: num(ev.from), to: num(ev.to), list } });
         }
         return;
+      case "compare": {
+        const { compare } = useVideoStore.getState();
+        if (!compare || compare.state === "wait") return;
+        if (ev.on === true) useVideoStore.setState({ compare: { ...compare, state: "on" } });
+        else useVideoStore.getState().stopCompare();   // az ablak nem tudta elkészíteni, vagy maga zárta be
+        return;
+      }
       case "screen":
         useVideoStore.setState({ screen: { id: str(ev.id), name: str(ev.name), live: ev.live === true } });
         reportView();

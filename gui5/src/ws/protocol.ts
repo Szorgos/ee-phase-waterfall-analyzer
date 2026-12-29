@@ -1898,6 +1898,12 @@ export interface VideoStateMessage {
   tooLoud?: boolean;
   chapters?: Array<{ t: number; title: string }>;
   settings?: Record<string, unknown>;
+  /** Mit tud az ablak a képpel, a felirattal és a hanggal a 2. körből (video-2-kor-mezok); hiányzik: régi ablak vagy motor */
+  features?: string[];
+  /** A megtartott kép a csíkok levágásakor; w: 0 = nincs levágható csík; hiányzik `settings.crop` = "auto" mellett: még keres */
+  crop?: { x?: number; y?: number; w: number; h?: number };
+  /** Az ablak a kép javítását a gép lassúsága miatt kikapcsolta */
+  repairOff?: boolean;
   fullscreen?: boolean;
   screen?: string;
   decoders?: string[];
@@ -2223,7 +2229,7 @@ export type ClientMessage =
   | { type: "discover" }
   | { type: "discover_streamers"; timeoutMs?: number }
   | { type: "streamer_select"; id: string; mode?: "file" }
-  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; screens: VideoScreen[]; token?: number }
+  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; screens: VideoScreen[]; features?: string[]; token?: number }
   | { type: "video_event"; token: number; event: string; fullscreen?: boolean; screen?: string }
   | { type: "video_list" }
   | { type: "video_set"; key: string; value: number | string | boolean }
