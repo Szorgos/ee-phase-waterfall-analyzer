@@ -130,6 +130,12 @@ class Gep:
         except (ValueError, IndexError):
             return {"ok": False, "hiba": (r.stderr or "nincs válasz")[-160:]}
 
+    def visszakovetes(self, fajl, pid):
+        """Hol áll a folyamat minden szála (a háttérben fut, 1 s). Rendszergazdaként biztosan belelát."""
+        if pid:
+            subprocess.Popen(["bash", "-c", '(lsof -n -P -p "$1"; ps -M -p "$1") > "$2.fajlok" 2>&1 & sudo -n sample "$1" 1 -file "$2" && sudo -n chmod a+r "$2" || sample "$1" 1 -file "$2"', "_", str(pid), fajl],
+                             stdout=open(fajl + ".ki", "w"), stderr=subprocess.STDOUT)
+
     def cpu(self, pid):
         """A folyamat eddigi processzorideje (s)."""
         t = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -145,7 +151,7 @@ class Gep:
 class Proba:
     def __init__(self, port, ki, gep, film, rovid, zene, lassu=1.0):
         self.port, self.ki, self.gep, self.film, self.rovid, self.zene, self.lassu = port, ki, gep, film, rovid, zene, lassu
-        self.sorok, self.h, self.appid = [], None, 0
+        self.sorok, self.h, self.appid, self.nyomok = [], None, 0, 0
 
     def allit(self, nev, ok, reszlet="", kotelezo=True):
         self.sorok.append((nev, ok, kotelezo, str(reszlet)))
@@ -194,9 +200,22 @@ class Proba:
         t = time.monotonic()
         regi = self.h.video().get("token", 0)
         self.h.send({"type": "queue_play", "source": "files", "paths": [film or self.film]})
-        ok = self.var(lambda: self.h.video().get("status") == "playing" and self.h.video().get("playing") and self.h.video().get("token") != regi, mp)
+        megy = lambda: self.h.video().get("status") == "playing" and self.h.video().get("playing") and self.h.video().get("token") != regi
+        ok = self.var(lambda: megy() or self.hibas_film(regi), 3)
+        if not megy():   # a felügyelő 6 s után leállítja a lefagyott folyamatot: előtte kell megnézni, hol áll
+            self.nyomok += 1
+            if self.nyomok <= 3:
+                for nev, pid in (("video", self.gep.pid(VIDEO)), ("aqulify", self.gep.pid())):
+                    self.gep.visszakovetes(os.path.join(self.ki, f"nem-megy-{self.nyomok}-{nev}.txt"), pid)
+            self.var(lambda: megy() or self.hibas_film(regi), mp - 3)
+        ok = megy()
         v = self.h.video()
         return self.allit(mi, ok, "%.1f s, %s%s" % (time.monotonic() - t, v.get("status"), ", hiba: " + v["error"] if v.get("error") else ""))
+
+    def hibas_film(self, regi):
+        """Az új film hibával leállt: nincs mire várni."""
+        v = self.h.video()
+        return v.get("status") == "error" and v.get("token") != regi
 
     def kepek(self, nev, db=5, teljes=False):
         """Olvasható-e a film az ablakban, halad-e, és a hely a kockához képest hol tart. Ha az ablakról nem készül használható
@@ -258,6 +277,16 @@ class Proba:
         ok = self.var(lambda: m().get("playing") and m().get("kind") != "video", 10)
         self.alszik(1.5)
         return ok and bool(m().get("playing"))
+
+    def resz_inditas(self):
+        """Vizsgálathoz: csak az AQ_FILM elindítása, semmi más."""
+        if not self.nyit():
+            return
+        self.var(lambda: self.h.video().get("ready"), 60)
+        if self.jatszik("A film elindul (%s)" % os.path.basename(os.environ["AQ_FILM"]), 20, os.environ["AQ_FILM"]):
+            self.alszik(3)
+        self.kep_hibanal("vege")
+        self.zar()
 
     def resz_film(self):
         if not self.nyit():
