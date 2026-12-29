@@ -747,6 +747,72 @@ inline bool deleteTreeLogged(const std::wstring& dir, const Logger& log, std::ve
     return gone;
 }
 
+// ------------------------------------------------------------------ félbemaradt telepítések munkamappái
+/** A WorkDir által adott név-e: a rögzített előtag és pontosan 32 kisbetűs hexa jegy. */
+inline bool isWorkDirName(const std::wstring& name) {
+    const std::wstring prefix = fetch::kWorkDirPrefix;
+    return name.size() == prefix.size() + 32 && name.compare(0, prefix.size(), prefix) == 0 &&
+           name.find_first_not_of(L"0123456789abcdef", prefix.size()) == std::wstring::npos;
+}
+
+/** Ennél fiatalabb munkamappa egy másik, éppen futó telepítőé is lehet: a helyén marad. */
+inline constexpr uint64_t kStaleWorkDirMs = 24ull * 60 * 60 * 1000;
+
+/**
+ * Egy közben leállított telepítő munkamappája a letöltött fájllal együtt (legfeljebb kb. 66 MB) a gépen marad. A következő
+ * telepítés törli, ha biztosan a miénk: a védett munkamappák helyén van, a neve a miénk, rendszergazdai tulajdonú és
+ * jogosultságú (isProtectedDir: ilyet átlagos jogú program nem hozhat létre, és nem cserélhet ki), és egy napja nem változott.
+ * A törlő hivatkozást nem követ, és újraindításkori törlést nem jegyez be; ami nem törölhető, a helyén marad.
+ * A paraméterek a teszthez kellenek; élesben az alapértékek érvényesek. @return a törölt mappák száma.
+ */
+inline int removeStaleWorkDirs(const std::wstring& base = fetch::programDataDir(), bool (*ours)(const std::wstring&) = &fetch::isProtectedDir,
+                               uint64_t minAgeMs = kStaleWorkDirMs) {
+    if (base.empty()) return 0;
+    const auto ticks = [](const FILETIME& t) { return (static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    const uint64_t now = ticks(ft), age = minAgeMs * 10000;   // a FILETIME egysége 100 ns
+    const auto old = [&](const FILETIME& t) { return ticks(t) < now && now - ticks(t) > age; };
+    WIN32_FIND_DATAW fd{};
+    const HANDLE h = FindFirstFileW(joinPath(base, std::wstring(fetch::kWorkDirPrefix) + L"*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int removed = 0;
+    do {
+        const std::wstring dir = joinPath(base, fd.cFileName);
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && isWorkDirName(fd.cFileName) &&
+            old(fd.ftCreationTime) && old(fd.ftLastWriteTime) && ours(dir) && deleteTreeImpl(dir, Defer::Never))
+            ++removed;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return removed;
+}
+
+// ------------------------------------------------------------------ csendes telepítés: a mappa a parancssorból
+/**
+ * A /D= kapcsoló mappája; a kapcsoló az utolsó, ezért a mappa a parancssor végéig tart, belső szóközökkel együtt. A végi
+ * szóköz (a PowerShell Start-Process magától odateszi) és a körülvevő idézőjelpár nem része a névnek; az idézőjel az egész
+ * kapcsoló körül is állhat ("/D=C:\\Egy mappa"). Kapcsoló nélkül a fallback. Üres eredmény: a megadott mappa nem használható, a
+ * telepítő ilyenkor hibával áll meg, és nem választ helyette másikat.
+ */
+inline std::wstring silentInstallDir(const std::wstring& cmd, const std::wstring& fallback) {
+    const size_t at = cmd.find(L"/D=");
+    if (at == std::wstring::npos) return fallback;
+    std::wstring d = cmd.substr(at + 3);
+    const auto trim = [&d](const wchar_t* chars) { d.erase(d.find_last_not_of(chars) + 1); };
+    trim(L" \t");
+    if (!d.empty() && d.back() == L'"') {
+        const bool inner = d.size() > 1 && d.front() == L'"';
+        if (!inner && (at == 0 || cmd[at - 1] != L'"')) return {};   // páratlan idézőjel
+        d = d.substr(inner ? 1 : 0, d.size() - (inner ? 2 : 1));
+    }
+    trim(L" \t\\");
+    const bool drive = d.size() > 3 && iswalpha(d[0]) && d[1] == L':' && (d[2] == L'\\' || d[2] == L'/');
+    const bool share = d.size() > 4 && d.compare(0, 2, L"\\\\") == 0;
+    // „ /” a mappa után: a /D= nem az utolsó kapcsoló volt
+    if ((!drive && !share) || d.find_first_of(L"\"<>|?*") != std::wstring::npos || d.find(L" /") != std::wstring::npos || d.find(L':', 2) != std::wstring::npos) return {};
+    return d;
+}
+
 // ------------------------------------------------------------------ eltávolítás: a mentett beállítások
 /** Csendes eltávolításnál nincs kérdés, és semmi nem törlődik; különben csak a kifejezett „Igen” számít. */
 inline bool savedDataRemovalWanted(bool silent, const std::function<int()>& ask) { return !silent && ask() == IDYES; }
