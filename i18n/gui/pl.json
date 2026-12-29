@@ -4897,6 +4897,8 @@
   "video.readSearch": "Szukaj w napisach",
   "video.readProgress": "Wczytano: {p}%",
   "video.readPicture": "To napisy obrazkowe, nie ma tekstu do czytania.",
+  "video.readNone": "Z tego filmu nie można odczytać pełnych napisów. W przypadku filmów sieciowych zawsze tak jest.",
+  "video.readStopped": "Wczytywanie zostało przerwane.",
   "video.sub2Top": "Drugie napisy są u góry, bo pierwsze są sformatowane.",
   "video.c.white": "biały",
   "video.c.cream": "kremowy",

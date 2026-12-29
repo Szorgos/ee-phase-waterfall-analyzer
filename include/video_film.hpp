@@ -139,9 +139,9 @@ public:
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód;
-     *  "loop": részlet ismétlése. */
+     *  "loop": részlet ismétlése; "substext": a teljes felirat olvasása (Thumbs::allLines). */
     std::string featuresJson() const {
-        return std::string("[\"remember\",\"channels\",\"loop\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + "]";
+        return std::string("[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + "]";
     }
 
     /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */

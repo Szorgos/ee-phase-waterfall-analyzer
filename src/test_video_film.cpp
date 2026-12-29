@@ -505,8 +505,8 @@ static void testRemembered() {
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
-    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\",\"crop\",\"compare\"]", "a képességek");
-    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\",\"crop\",\"compare\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;

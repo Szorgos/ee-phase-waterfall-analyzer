@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { useAppStore } from "@/store/appStore";
 import { useKeysStore } from "@/store/keysStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { bindNativeVideo, useVideoStore } from "@/store/videoStore";
+import { bindNativeVideo, TEXT_STALL_MS, useVideoStore } from "@/store/videoStore";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import type { ServerMessage, VideoStateMessage } from "@/ws/protocol";
 import * as session from "@/ws/session";
@@ -179,6 +179,55 @@ describe("Felirat lap, 2. kör", () => {
     expect(asked()).toBe(2);
     event({ event: "lines", token: 7, from: 0, to: 0, lines: [], done: true, picture: true });
     expect(q("video-read-none")!.textContent).toBe("Ez képes felirat, nincs olvasható szövege.");
+  });
+
+  it("felirat olvasása: ami nem olvasható ki, arról mondat szól, nem üres lista", () => {
+    start(SUB);
+    key("t");
+    event({ event: "lines", token: 7, from: 0, to: 0, lines: [], done: true, picture: false });
+    expect(q("video-read-none")!.textContent).toBe("Ebből a filmből a teljes felirat nem olvasható ki. Hálózati filmnél ez mindig így van.");
+    expect(q("video-read-lines")).toBeNull();
+  });
+
+  it("felirat olvasása: végigolvasott, de szöveg nélküli feliratnál nem ez a mondat jön", () => {
+    start(SUB);
+    key("t");
+    event({ event: "lines", token: 7, from: 0, to: 1000, lines: [], done: true, picture: false });
+    expect(q("video-read-none")).toBeNull();
+  });
+
+  it("felirat olvasása: ha megszakad, ezt írja ki; az Újra a sorokat megtartva újrakezdi", () => {
+    vi.useFakeTimers();
+    try {
+      const asked = () => native.filter((n) => n.op === "lines" && n.all).length;
+      const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+      start(SUB);
+      key("t");
+      wait(TEXT_STALL_MS - 1000);
+      event({ event: "lines", token: 7, from: 0, to: 100, lines: [{ t: 20, text: "Minden reggel?" }], done: false });
+      wait(TEXT_STALL_MS - 1000);
+      expect(q("video-read-state")!.textContent).toBe("Beolvasva: 10%");
+      expect(q("btn-video-read-again")).toBeNull();
+      wait(1000);
+      expect(q("video-read-state")!.textContent).toBe("Az olvasás megszakadt.");
+      expect(q("video-read-lines")!.children.length).toBe(1);
+      click("btn-video-read-again");
+      expect(asked()).toBe(2);
+      expect(q("video-read-state")!.textContent).toBe("Beolvasva: 0%");
+      expect(q("video-read-lines")!.children.length).toBe(1);
+      // egy megkésett darab a kiírást is eltünteti, a vége után pedig nincs több figyelés
+      wait(TEXT_STALL_MS);
+      expect(q("btn-video-read-again")).not.toBeNull();
+      event({ event: "lines", token: 7, from: 0, to: 100, lines: [{ t: 20, text: "Minden reggel?" }], done: false });
+      expect(q("btn-video-read-again")).toBeNull();
+      expect(q("video-read-lines")!.children.length).toBe(1);
+      event({ event: "lines", token: 7, from: 100, to: 1000, lines: [], done: true });
+      wait(TEXT_STALL_MS * 2);
+      expect(q("video-read-state")!.textContent).toBe("");
+      expect(q("btn-video-read-again")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("az igazítás darabja és az olvasásé nem keveredik", () => {

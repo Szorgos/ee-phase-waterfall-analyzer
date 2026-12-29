@@ -4897,6 +4897,8 @@
   "video.readSearch": "Søk i underteksten",
   "video.readProgress": "Lest inn: {p}%",
   "video.readPicture": "Dette er bildeundertekster, det finnes ingen tekst å lese.",
+  "video.readNone": "Alle undertekstene kan ikke leses fra denne filmen. Slik er det alltid med nettverksfilmer.",
+  "video.readStopped": "Innlesingen ble avbrutt.",
   "video.sub2Top": "Den andre underteksten vises øverst fordi den første er formatert.",
   "video.c.white": "hvit",
   "video.c.cream": "krem",
