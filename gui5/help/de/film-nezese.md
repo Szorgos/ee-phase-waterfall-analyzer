@@ -1,0 +1,57 @@
+---
+id: film-nezese
+title: "Filme ansehen"
+lang: de
+group: zene
+order: 7
+platforms: [linux, windows, macos]
+keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Timer]
+phrases: [zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
+related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
+checked: 2c4b0b6
+source: 49c93d832ba3
+---
+
+**Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf ihren Ton. Alles andere steckt hinter den Knöpfen im Bild.
+
+## Schritte
+1. Öffne den Film mit dem Knopf [Öffnen](ui:video.open) in der unteren Leiste oder zieh ihn auf das Fenster.
+2. Bewege die Maus über das Bild: Die Knöpfe erscheinen. Nach ein paar Sekunden verschwinden sie.
+3. Klicke auf einen Knopf und stelle auf seiner Seite ein, was du möchtest. Esc schließt die Seite.
+
+Es sind nur die Zeilen zu sehen, die dein Computer und die Engine beherrschen.
+
+## Untertitel
+- **Aussehen:** Wähle einen von drei fertigen Stilen, oder stelle mit [Eigener](ui:video.st.custom) Schrift, Farbe, Umriss und Hintergrund selbst ein.
+- **[Zweiter Untertitel](ui:video.sub2):** zwei Sprachen gleichzeitig. Bilduntertitel gehen nicht als zweite.
+- **[Untertitel lesen](ui:video.read):** der Text des Films als Liste, mit Suche. Klicke auf eine Zeile, und der Film springt dorthin. Bei langen Filmen lädt der Text nach und nach.
+- **[Nach Gehör ausrichten](ui:video.alignTitle):** Wenn die Untertitel nicht passen, klicke auf die Zeile, die du gerade hörst.
+
+## Tonspur
+- **[Nachtmodus](ui:video.night):** Leise Sprache wird lauter, Explosionen werden leiser. Das macht das Modul [Kompressor](ui:mod.compressor). War der [Limiter](ui:mod.limiter) aus, schaltet das Programm ihn ein, damit der Ton nicht verzerrt.
+- **Eigene Tondatei:** zum Beispiel eine andere Sprache aus einer anderen Datei. Das X bringt den Ton des Films zurück.
+- **[Kanäle](ui:os.tab):** unter [Weitere Einstellungen](ui:eq.moreMenu). Bei zweisprachigen Filmen wählst du hier die linke oder die rechte Seite.
+- **[Ton zu spät / zu früh](ui:video.audioDelay):** nur bei fehlerhaften Filmen nötig, die eigene Verzögerung gleicht das Programm selbst aus.
+
+## Bild
+- **[Schwarze Balken abschneiden](ui:video.crop):** entfernt schwarze Ränder, die Teil des Bildes sind.
+- **[Bild feinabstimmen](ui:video.fine):** Helligkeit, Kontrast, Sättigung und Gamma. Die [Vorher-/Nachher-Linie](ui:video.compareLine) zeigt links das Original, rechts deine Einstellung und hält den Film so lange an.
+- **[Für diesen Film merken](ui:video.keepPicture):** Ohne das gilt die Einstellung nur bis zum Ende des Films.
+
+## Kapitel und Lesezeichen
+[Lesezeichen hier](ui:video.markHere) merkt sich die Stelle. Die Lesezeichen stehen mit Bild unter dem Knopf [Kapitel](ui:video.chapters); du kannst sie umbenennen und löschen. Auf der Zeitleiste zeigt sie eine kleine Raute.
+
+## Mehr
+- **[Abschnitt wiederholen](ui:video.loop):** Der erste Klick ist der Anfang des Abschnitts, der zweite sein Ende. Die beiden Griffe auf der Zeitleiste lassen sich ziehen.
+- **[Einschlaftimer](ui:video.sleep):** Nach der gewählten Zeit hält die Wiedergabe an. Eine Minute vorher kommt ein Hinweis, und mit einem Knopf verlängerst du.
+- **[Am Filmende anhalten](ui:video.stopAtEnd):** Der nächste Titel der Warteschlange startet nicht.
+- Die Tasten findest du auf der Seite [Einstellungen](ui:nav.settings) → [Tastenkürzel](ui:keys.title).
+
+## Häufige Fehler
+- **Der schwarze Balken bleibt.** Ist der Film breiter als der Bildschirm, gehört der Balken nicht zum Film. In der Zeile [Seitenverhältnis](ui:video.aspect) hilft [Füllen](ui:video.aspect.fill), dabei gehen aber die Bildränder verloren.
+- **Der zweite Untertitel steht oben.** Ist der erste formatiert oder ein Bild, würden sich beide verdecken.
+- **Es läuft wieder der Ton des Films.** Die eigene Tondatei wurde verschoben oder gelöscht.
+
+## Grenzen
+- Lesezeichen und gemerkte Einstellungen gibt es nur auf diesem Computer. Bei Filmen von einer Netzwerkadresse gibt es sie nicht.
+- Die Einstellungen verändern die Filmdatei nicht.

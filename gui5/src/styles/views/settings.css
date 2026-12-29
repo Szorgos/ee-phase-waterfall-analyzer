@@ -852,3 +852,135 @@ label.aq-set-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------------------------------------------------------------- Billentyűk (rajz: rajzok-2026-12-29-video2/7-billentyuk.png) */
+.aq-set-search.aq-key-search {
+  margin-block: 4px 2px;
+}
+.aq-key-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.aq-key-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 34px;
+}
+.aq-key-cols h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 14px 0 4px;
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.aq-key-cols h3 small,
+.aq-key-name small {
+  font-size: var(--fs-xs, 11px);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.aq-key-name small {
+  margin-inline-start: 8px;
+}
+.aq-key-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.aq-key-found {
+  margin-top: 10px;
+}
+.aq-key-row {
+  padding-block: 4px;
+  border-top: var(--stroke, 1px) solid var(--border);
+}
+.aq-key-row[data-edit="reserved"],
+.aq-key-row[data-edit="taken"] {
+  margin-block: 6px;
+  padding: 10px 14px;
+  border: var(--stroke, 1px) solid var(--accent-text);
+  border-radius: var(--r-ctl, 10px);
+  background-color: color-mix(in oklab, var(--accent) 13%, transparent);
+}
+.aq-key-row[data-edit="taken"] .aq-key-name {
+  font-weight: 600;
+}
+.aq-key-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.aq-key-name {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+[data-btn] .aq-set .aq-key-orig,
+.aq-key-orig {
+  min-height: 26px;
+  font-size: var(--fs-sm, 12px);
+}
+.aq-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 26px;
+  padding-inline: 9px;
+  border: var(--stroke, 1px) solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 7px;
+  background-color: var(--surface-2);
+  color: var(--ink);
+  font: 600 12px var(--font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aq-key:hover {
+  background-color: var(--surface-3);
+}
+.aq-key[data-own],
+.aq-key[data-now] {
+  border-color: var(--accent-text);
+  color: var(--accent-text);
+}
+.aq-key[data-now] {
+  background-color: color-mix(in oklab, var(--accent) 13%, transparent);
+}
+.aq-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.aq-key-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin: 9px 0 0;
+  color: var(--warn-text, var(--warn));
+  font-weight: 600;
+}
+.aq-key-warn > span {
+  flex: 1 1 200px;
+}
+.aq-key-note {
+  margin: 7px 0 0;
+  font-size: var(--fs-sm, 12px);
+  color: var(--ink-muted);
+}
+.aq-key-foot {
+  margin-top: 8px;
+}
+@container (max-width: 900px) {
+  .aq-key-cols {
+    grid-template-columns: 1fr;
+  }
+}

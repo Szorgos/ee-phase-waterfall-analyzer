@@ -1,4 +1,4 @@
-// A Beállítások az elfogadott terv szerint (asztal-A-beallitasok-5.png): bal oldalt kereső és az öt csoport a
+// A Beállítások az elfogadott terv szerint (asztal-A-beallitasok-5.png): bal oldalt kereső és a hat csoport a
 // mostani állapot sorával, jobbra kártyák sorokkal, a ritkán kellő sorok „További beállítások (n)” mögött.
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +14,7 @@ import { loadI18nAndRo } from "./measureHarness";
 
 const INITIAL_SYS = useSystemStore.getState();
 const INITIAL_DSP = useDspStore.getState();
+/** A terv öt csoportja; a hatodik, a Billentyűk (rajzok-2026-12-29-video2/7-billentyuk.png) egyetlen kártya: billentyuk.test.tsx */
 const TABS = ["device", "output", "player", "rate", "general"] as const;
 let container: HTMLDivElement;
 let root: Root;
@@ -67,7 +68,7 @@ afterEach(() => {
 });
 
 describe("Beállítások az elfogadott terv szerint", () => {
-  it("öt csoport a bal oldalon, mindegyik alatt a mostani állapot; oldalsó panel nincs", () => {
+  it("hat csoport a bal oldalon, mindegyik alatt a mostani állapot; oldalsó panel nincs", () => {
     act(() =>
       useDspStore.setState({
         currentSink: "dac0",
@@ -83,13 +84,14 @@ describe("Beállítások az elfogadott terv szerint", () => {
     expect(slots.inspector).toBeUndefined();
 
     const tabs = [...container.querySelectorAll<HTMLElement>('[role="tab"]')];
-    expect(tabs.map((b) => b.dataset.testid)).toEqual(TABS.map((id) => `settings-subtab-${id}`));
+    expect(tabs.map((b) => b.dataset.testid)).toEqual([...TABS, "keys"].map((id) => `settings-subtab-${id}`));
     expect(tabs.map((b) => b.querySelector("span")!.textContent)).toEqual([
       "Eszköz",
       "Hangkimenet",
       "Lejátszó",
       "Mintavételezés",
       "Általános",
+      "Billentyűk",
     ]);
     expect(q("settings-tablist")!.getAttribute("aria-orientation")).toBe("vertical");
 
@@ -127,13 +129,13 @@ describe("Beállítások az elfogadott terv szerint", () => {
     key(tabs[1]!, "ArrowLeft");
     expect(selected()).toBe("settings-subtab-device");
     key(tabs[0]!, "ArrowUp");
-    expect(selected()).toBe("settings-subtab-general");
-    key(tabs[4]!, "Home");
+    expect(selected()).toBe("settings-subtab-keys");
+    key(tabs[5]!, "Home");
     expect(selected()).toBe("settings-subtab-device");
     key(tabs[0]!, "End");
-    expect(selected()).toBe("settings-subtab-general");
-    expect(localStorage.getItem("aqDevPane")).toBe("general");
-    expect(tabs[4]!.tabIndex).toBe(0);
+    expect(selected()).toBe("settings-subtab-keys");
+    expect(localStorage.getItem("aqDevPane")).toBe("keys");
+    expect(tabs[5]!.tabIndex).toBe(0);
     expect(tabs[0]!.tabIndex).toBe(-1);
   });
 
@@ -282,6 +284,7 @@ describe("Beállítások az elfogadott terv szerint", () => {
       player: ["PlayerTab"],
       rate: ["RateTab", "LoadAdvisorCard"],
       general: ["GeneralTab"],
+      keys: ["KeysTab"],
     };
     for (const [tab, names] of Object.entries(files)) {
       const keys: string[] = [];

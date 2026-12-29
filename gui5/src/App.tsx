@@ -22,6 +22,7 @@ import { VideoPackageDialog } from "@/views/nowplaying/VideoPackage";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
 import { ScreenChooser } from "@/views/nowplaying/VideoScreen";
 import { startEngineSession } from "@/ws/session";
+import { type KeyAction, keyLabel, useKeysStore } from "@/store/keysStore";
 
 function getSlotsForView(view: WorkspaceId, toolsPage: ToolsPage) {
   switch (view) {
@@ -54,41 +55,42 @@ export function App() {
 
   useNativeFullscreenSync();
 
-  const navItems: readonly ShellNavItem[] = useMemo(
-    () => [
+  const keys = useKeysStore((s) => s.keys);
+  const navItems: readonly ShellNavItem[] = useMemo(() => {
+    const key = (a: KeyAction) => keyLabel(keys[a], translate(lang, "key.space"));
+    return [
       {
         id: "sound",
         label: translate(lang, "view.sound"),
-        shortcut: "Alt+1",
+        shortcut: key("viewSound"),
         icon: <SlidersHorizontal size={14} />,
       },
       {
         id: "library",
         label: translate(lang, "view.library"),
-        shortcut: "Alt+2",
+        shortcut: key("viewLibrary"),
         icon: <Library size={14} />,
       },
       {
         id: "cover",
         label: translate(lang, "nav.cover"),
-        shortcut: "Alt+3",
+        shortcut: key("viewCover"),
         icon: <Disc3 size={14} />,
       },
       {
         id: "tools",
         label: translate(lang, "nav.tools"),
-        shortcut: "Alt+4",
+        shortcut: key("viewTools"),
         icon: <Wrench size={14} />,
       },
       {
         id: "settings",
         label: translate(lang, "nav.settings"),
-        shortcut: "Alt+5",
+        shortcut: key("viewSettings"),
         icon: <Settings size={14} />,
       },
-    ],
-    [lang]
-  );
+    ];
+  }, [lang, keys]);
 
   const slots = useMemo(() => getSlotsForView(activeView, toolsPage), [activeView, toolsPage]);
 

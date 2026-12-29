@@ -26,7 +26,7 @@ Wenn der Ton stockt oder wenn Sie auf einem schwächeren Computer wie einem Rasp
 1. Starten Sie Musik. Das Programm misst nur während der Wiedergabe.
 2. Öffnen Sie den Reiter [Einstellungen](ui:nav.settings) → [Abtastrate](ui:dev.tabRate) und suchen Sie die Karte
    [Auslastung](ui:la2.cardTitle).
-3. Schauen Sie auf den Status: [OK](ui:la2.statusOk), [Wenig Headroom](ui:la2.statusWatch) oder
+3. Schauen Sie auf den Status: [OK](ui:la2.statusOk), [Wenig Reserve](ui:la2.statusWatch) oder
    [Überlastet](ui:la2.statusOverload).
 4. Erscheint beim Stocken ein Vorschlag, können Sie ihn mit [Anwenden](ui:la2.apply) übernehmen.
 5. Wenn Sie lieber etwas anderes zurücknehmen möchten, drücken Sie [Weitere Optionen…](ui:la2.moreBtn). Jede Zeile zeigt, ob
