@@ -47,11 +47,12 @@ Comment[ja]=リアルタイム3Dウォーターフォールアナライザーを
 Comment[ko]=실시간 3D 폭포 분석기를 갖춘 PipeWire용 파라메트릭 EQ, 컨볼버, 크로스피드 및 True Peak 리미터
 Comment[cs]=Parametrický EQ, konvoluce, crossfeed a true peak limiter pro PipeWire s 3D vodopádovým analyzátorem v reálném čase
 Comment[uk]=Параметричний EQ, конволюція, crossfeed та true peak лімітер для PipeWire з 3D-аналізатором водоспаду в реальному часі
-Exec=aqulify-gui
+Exec=aqulify-gui %F
 Icon=aqulify
 Terminal=false
 Categories=AudioVideo;Audio;Mixer;
 Keywords=equalizer;eq;autoeq;pipewire;headphone;crossfeed;convolver;limiter;spectrum;analyzer;
+MimeType=audio/flac;audio/x-flac;audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/x-wav;audio/vnd.wave;audio/x-aiff;audio/x-caf;audio/x-wavpack;audio/x-dsf;audio/x-dff;video/x-matroska;video/mp4;video/webm;video/quicktime;video/x-m4v;video/x-msvideo;video/vnd.avi;video/mp2t;video/mpeg;video/x-ms-wmv;video/x-flv;video/ogg;video/3gpp;
 StartupWMClass=Aqulify
 
 Actions=Quit;

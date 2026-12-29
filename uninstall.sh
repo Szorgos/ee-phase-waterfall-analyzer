@@ -163,7 +163,7 @@ rm -f "$PREFIX/share/applications/io.github.szorgos.Aqulify.desktop" "$PREFIX/sh
 rm -f "$PREFIX/share/icons/hicolor/256x256/apps/aqulify.png" "$PREFIX/share/pixmaps/aqulify.png"
 # Az asztali ikon: csak a sajátunkat (ami a mi programunkra mutat)
 for d in "$HOME/Asztal" "$HOME/Desktop"; do
-    grep -qsxF "Exec=$PREFIX/bin/aqulify-gui" "$d/aqulify.desktop" && rm -f "$d/aqulify.desktop"
+    grep -qsxF -e "Exec=$PREFIX/bin/aqulify-gui" -e "Exec=$PREFIX/bin/aqulify-gui %F" "$d/aqulify.desktop" && rm -f "$d/aqulify.desktop"
 done
 update-desktop-database "$PREFIX/share/applications" >/dev/null 2>&1 || true
 

@@ -1432,6 +1432,12 @@ say "\n$(msg inst.step5)"
 # A fájlnév az ablak alkalmazás-azonosítója (aether_gui_linux.cpp: kAppId): Waylanden ez alapján kapja az ablak
 # az ikonját. A 2.1.5-ig használt aqulify.desktop nevet lecseréljük.
 DESKTOP_ID="io.github.szorgos.Aqulify.desktop"
+# „Megnyitás ezzel”: csak a saját ablak tud fájlt átvenni (a böngészős indító nem). Az alapértelmezett lejátszót nem állítjuk át.
+DESKTOP_FILES="" DESKTOP_MIME=""
+if [ "$HAVE_GUI" = 1 ]; then
+    DESKTOP_FILES=" %F"
+    DESKTOP_MIME="$(sed -n '/^MimeType=/p' linux/io.github.szorgos.Aqulify.desktop)"
+fi
 rm -f "$APP_DIR/aqulify.desktop"
 cat > "$APP_DIR/$DESKTOP_ID" <<EOF
 [Desktop Entry]
@@ -1441,11 +1447,12 @@ GenericName=$(msg_text en inst.desktopGeneric)
 $(desktop_l10n GenericName inst.desktopGeneric)
 Comment=$(msg_text en inst.desktopComment)
 $(desktop_l10n Comment inst.desktopComment)
-Exec=${BIN_DIR}/aqulify-gui
+Exec=${BIN_DIR}/aqulify-gui${DESKTOP_FILES}
 Icon=${ICON_DIR}/aqulify.png
 Terminal=false
 Categories=AudioVideo;Audio;
 StartupWMClass=Aqulify
+${DESKTOP_MIME}
 EOF
 chmod +x "$APP_DIR/$DESKTOP_ID"
 

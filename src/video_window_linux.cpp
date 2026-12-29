@@ -9,6 +9,7 @@
 #include "media_session.hpp"
 #include "mini_json.hpp"
 #include "mpv_api.hpp"
+#include "opened_files.hpp"
 #include "video_thumbs.hpp"
 #include "video_types.hpp"
 
@@ -102,6 +103,7 @@ struct VideoWindow::Impl {
     static constexpr gint64 kSlowSeekUs = 1500000;
     bool loaded = false, ended = false, paused = false, wantVideo = true, webSubs = false;
     std::string hwdec;
+    bool oldCard = false;                    // a videókártya nem tud OpenGL 3.2-t (kb. 2012 előtti)
     std::unique_ptr<Thumbs> thumbs;          // csak ha van libmpv
     std::filesystem::path shotFile, lastShot; // az éppen mentett és a legutóbb elmentett pillanatkép
     bool shotInPictures = false;
@@ -112,7 +114,8 @@ struct VideoWindow::Impl {
     int outNumber = 0;                       // a kijelző sorszáma a megnyitáskor (névtelen kijelző kiírásához)
     guint outTimer = 0;
     double centerDb = 0, lfeDb = kLfeOff;    // 5.1-es hang lekeverése
-    std::vector<std::string> dragged;        // az ablak fölött húzott videófájlok
+    std::vector<std::string> dragged;        // az ablak fölött húzott film- és hangfájlok
+    bool draggedAny = false;                 // húztak-e egyáltalán fájlt
     double stillPos = -1;                    // a hely, amíg nem halad
     gint64 stillSince = 0;
     bool stillAudio = false;
@@ -314,11 +317,15 @@ struct VideoWindow::Impl {
         bool picture = false, allAudio = true;
         int sound = 0;
         bool soundDefault = false;
+        double load = 0;   // a legnagyobb képsáv képpontja másodpercenként
         for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
             const std::string t = "track-list/" + std::to_string(i) + "/", type = prop((t + "type").c_str()), codec = prop((t + "codec").c_str());
             const bool ok = decodable(codec);
             if (type == "video" && prop((t + "albumart").c_str()) != "yes") {
-                if (ok) picture = true;
+                if (ok) {
+                    picture = true;
+                    load = std::max(load, dbl(prop((t + "demux-w").c_str())) * dbl(prop((t + "demux-h").c_str())) * dbl(prop((t + "demux-fps").c_str())));
+                }
                 else if (missing.empty()) missing = codec;
             } else if (type == "audio") {
                 if (!ok) { allAudio = false; continue; }
@@ -327,6 +334,9 @@ struct VideoWindow::Impl {
             }
         }
         if (!picture && !missing.empty()) { noPicture(missing); return; }
+        // Régi kártya: 1080p-nél a dekódere kb. 56 képet bír (i5-520M, mérve), a processzor ennek többszörösét. Efölött a kép
+        // lemaradna a hangtól. Itt dől el, a dekóder indulása előtt: film közben a váltás elnémítaná a hangot.
+        if (oldCard && !safeMode) set("hwdec", load > 1920.0 * 1088 * 40 ? "no" : "auto-safe");
         if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
     }
 
@@ -880,26 +890,31 @@ struct VideoWindow::Impl {
     }
 
     /**
-     * Fájlok az ablak fölött: a WebKit a húzás közben elkéri a listát, mi is megnézzük. Ha van benne videó, a lap mutatja a
-     * célterületet, és az elengedésnél ("drop") kapja meg az útvonalakat; minden más húzás a lapé marad.
+     * Fájlok az ablak fölött: a WebKit a húzás közben elkéri a listát, mi is megnézzük. Ha van benne film vagy hangfájl, a lap
+     * mutatja a célterületet, és az elengedésnél ("drop") kapja meg az útvonalakat; minden más húzás a lapé marad.
      */
     void dragData(GtkSelectionData* data) {
         char** uris = gtk_selection_data_get_uris(data);
         if (!uris) return;
         dragged.clear();
+        draggedAny = *uris != nullptr;
+        bool video = false, audio = false;
         for (char** u = uris; *u && dragged.size() < 200; ++u)
             if (char* f = g_filename_from_uri(*u, nullptr, nullptr)) {
-                if (ee_analyzer::player::isVideoFile(f)) dragged.emplace_back(f);
+                if (ee_analyzer::player::isOpenable(f) && g_utf8_validate(f, -1, nullptr)) {
+                    dragged.emplace_back(f);
+                    (ee_analyzer::player::isVideoFile(f) ? video : audio) = true;
+                }
                 g_free(f);
             }
         g_strfreev(uris);
-        emit(std::string("{\"event\":\"drag\",\"video\":") + (dragged.empty() ? "false" : "true") + "}");
+        emit(std::string("{\"event\":\"drag\",\"video\":") + (video ? "true" : "false") + ",\"audio\":" + (audio ? "true" : "false") + "}");
     }
     void drop() {
-        std::string s = "{\"event\":\"drop\",\"paths\":[";
-        for (size_t i = 0; i < dragged.size(); ++i) s += (i ? "," : "") + q(dragged[i]);
+        const std::string fields = ee_analyzer::player::openedFilesFields(dragged, draggedAny && dragged.empty());
         dragged.clear();
-        emit(s + "]}");
+        draggedAny = false;
+        emit("{\"event\":\"drop\"," + fields + "}");
     }
 
     std::string info() {
@@ -935,7 +950,7 @@ struct VideoWindow::Impl {
                  std::to_string(g.width * sc) + ",\"height\":" + std::to_string(g.height * sc) + ",\"primary\":" +
                  (gdk_monitor_is_primary(m) ? "true" : "false") + ",\"here\":" + (m == here ? "true" : "false") + "}";   // a HDR-képességet a GDK nem mondja meg
         }
-        return s + "]" + (plainFedora() ? ",\"codecGuide\":\"fedora\"" : "") + "}";
+        return s + "],\"audioDrop\":true" + (plainFedora() ? ",\"codecGuide\":\"fedora\"" : "") + "}";
     }
 
     /**
@@ -1093,6 +1108,7 @@ struct VideoWindow::Impl {
     bool areaContext() {
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         if (gtk_gl_area_get_error(GTK_GL_AREA(area))) return false;
+        oldCard = epoxy_is_desktop_gl() && epoxy_gl_version() < 32;
         void* dpy = nullptr;
 #ifdef GDK_WINDOWING_X11
         if (GDK_IS_X11_DISPLAY(gtk_widget_get_display(win))) dpy = gdk_x11_display_get_xdisplay(gtk_widget_get_display(win));
@@ -1177,7 +1193,10 @@ struct VideoWindow::Impl {
         const EGLint xa[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE };
         EGLContext x = c ? eglCreateContext(d, c, EGL_NO_CONTEXT, xa) : EGL_NO_CONTEXT;
         // régi videókártya (kb. 2012 előtt): csak a 2.1-es OpenGL megy; a libmpv-nek és a másolásnak az is elég
-        if (c && x == EGL_NO_CONTEXT) x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
+        if (c && x == EGL_NO_CONTEXT) {
+            x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
+            oldCard = true;   // a főszál az rcReady után olvassa
+        }
         EGLSurface s = x != EGL_NO_CONTEXT ? eglCreateWindowSurface(d, c, reinterpret_cast<EGLNativeWindowType>(eglWin), nullptr) : EGL_NO_SURFACE;
         if (s == EGL_NO_SURFACE || !eglMakeCurrent(d, s, s, x)) return fail();
         eglSwapInterval(d, 0);   // rejtett ablaknál se álljon meg a szál; az ütem a libmpv-é
