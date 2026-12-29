@@ -817,6 +817,7 @@ struct Core {
     }
     pw_latency::BridgeAverage avBridge;   // csak a fő szál
     std::atomic<double> avBridgeMs{0.0};  // a híd átlagos késése az állapot-JSON-nak (0: még nincs)
+    avdelay::RunLock avRunning{ linux_store::configDir(true) };   // a segédprogram ebből tudja, hogy fut az Aqulify
     avdelay::Publisher avDelay{ [](const std::string& s) {
         return linux_store::writeAtomic(linux_store::configDir(true) + "/av-delay.txt", std::vector<char>(s.begin(), s.end()));
     } };

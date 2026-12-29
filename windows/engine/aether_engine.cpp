@@ -1084,7 +1084,7 @@ int main(int argc, char** argv) {
     const bool background = hasArg(argc, argv, "--background") || hasArg(argc, argv, "--no-gui");
 
     // Egy példány felhasználónként: a második indítás csak a felületet nyitja meg
-    HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AqulifyEngine");
+    HANDLE single = CreateMutexW(nullptr, TRUE, avdelay::kEngineMutex);
     if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
         std::cout << "[Info] Már fut egy példány; csak a felület nyílik meg.\n";
         if (!background) openGui();
