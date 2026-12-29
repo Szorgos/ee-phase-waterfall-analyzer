@@ -428,6 +428,7 @@ struct Core {
     player::VideoStore videoStore{[](const std::string& doc) {
         if (!linux_store::saveVideos(doc)) std::cerr << "[Videó] Figyelem: a videos.json nem írható.\n";
     }};
+    std::atomic<bool> measuring{ false };   // szól-e épp mérőjel (a lánc mérési módban)
     player::VideoController videoCtl{videoStore, [this] {
         player::VideoController::Config v;
         v.send = [this](uint64_t client, const std::string& text) { if (videoSend) videoSend(client, text); };
@@ -439,7 +440,9 @@ struct Core {
         v.failed = [this](uint64_t token, bool fatal) { playQueue.videoFailed(token, fatal); };
         // Hangszóróvédelem: a film a lejátszó megosztott kimenetén teljes sávban szólna (a rendszerhang-tap a saját folyamatot
         // kizárja, a keresztváltón tehát nem menne át), ezért élő keresztváltónál nem indul, a szóló film pedig leáll
+        // A mérőjelre és a felvételbe se szóljon film
         v.refuse = [this] {
+            if (measuring) return std::string("measuring");
             std::lock_guard<std::mutex> lk(multiMutex);
             return std::string(xguard::crossoverLive(multiState) ? "crossover" : "");
         };
@@ -1129,7 +1132,8 @@ struct Core {
         });
     };
     cb.setMeasureMode = [c](aqulify::room::MeasureBypass mode) {
-        c->quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+        c->measuring = mode != aqulify::room::MeasureBypass::Off;
+        c->quiet.setMeasuring(c->measuring);
         c->paramGate.setMode(mode);
     };
     cb.irDelayMs = [c](const ParamData& d) { return 1000.0 * c->engine.chain.irDelaySeconds(d); };
@@ -1244,7 +1248,9 @@ struct Core {
     };
     cb.mediaCommand = [c, mediaUsePlayer](const std::string& action, double value) {
         if (c->streamerTarget && c->streamerTarget->mediaCommand(action, value)) return;
-        if (mediaUsePlayer(c->media.snapshot())) c->playQueue.command(action, value);
+        const media::Info ext = c->media.snapshot();
+        // (bezárt ablak után a sor videója várhat: más lejátszó híján a „lejátszás” azt folytatja)
+        if (mediaUsePlayer(ext) || (!ext.available && c->playQueue.videoWaiting())) c->playQueue.command(action, value);
         else c->media.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     cb.mediaArt = [c](const std::string& id, std::string& mime, std::string& bytes, std::string& url) {
@@ -1301,6 +1307,7 @@ struct Core {
         c->media.pauseIfPlaying();
         c->videoCtl.stopForOther();   // rádió, UPnP, mérőjel: a videó előbb leáll
     });
+    // setPlayGate itt nem kell: a film hangja a mi kimenetünkön szól, és a zene a le nem állt filmtől is elveszi (output_turns.hpp)
     cb.loadRemote = [] { return linux_store::loadRemote(); };
     cb.saveRemote = [](const std::string& doc) { return linux_store::saveRemote(doc); };
     cb.localKey = [] { return windowKey(); };
