@@ -63,18 +63,25 @@ int edge(int w, int h, double scale, double x, double y);
 
 constexpr int kMinSide = 200;   // a hosszabb oldal legalább ennyi egység
 
-/** A megjegyzett hely: a bal felső sarok és a hosszabb oldal; side = 0: még nincs. */
+/** A megjegyzett hely: a bal felső sarok és a hosszabb oldal; side = 0: még nincs. known: hamis, ha csak a méret ismert. */
 struct Place {
     int x = 0, y = 0, side = 0;
+    bool known = true;
     bool operator==(const Place&) const = default;
 };
 Place load(const std::filesystem::path& file);
 bool save(const std::filesystem::path& file, const Place& p);
 inline Place placeOf(const Rect& r) { return { r.x, r.y, r.w > r.h ? r.w : r.h }; }
+/** Amit bezáráskor mentünk. Ha az ablak nem tudja, hol van (Wayland), a korábban megjegyzett hely marad, új csak a méret. */
+inline Place remember(const Place& was, const Rect& now, bool knowsPlace) {
+    Place p = placeOf(now);
+    if (!knowsPlace) { p.x = was.x; p.y = was.y; p.known = was.side > 0 && was.known; }
+    return p;
+}
 
 /**
  * Hol nyíljon az ablak. areas: a kijelzők szabad területe, here: amelyiken az Aqulify van; ratio: a kép oldalaránya.
- * Megjegyzett hely nélkül a jobb alsó sarokban; ha a megjegyzett hely kijelzője már nincs meg, a legközelebbin, teljesen látszva.
+ * Megjegyzett hely nélkül a jobb alsó sarokban (ha a méret ismert, akkorában); ha a megjegyzett hely kijelzője már nincs meg, a legközelebbin, teljesen látszva.
  */
 Rect place(const Place& saved, const std::vector<Rect>& areas, size_t here, double ratio, double scale);
 

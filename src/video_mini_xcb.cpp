@@ -71,18 +71,7 @@ struct XcbShell final : MiniShell {
         xcb_change_property(c, XCB_PROP_MODE_REPLACE, win, atom(name), type, 32, static_cast<uint32_t>(v.size()), v.data());
     }
 
-    bool start() {
-        const char* name = g_getenv("DISPLAY");
-        if (!name || !*name) return false;
-        int n = 0;
-        c = xcb_connect(name, &n);
-        if (xcb_connection_has_error(c)) return false;
-        xcb_screen_iterator_t it = xcb_setup_roots_iterator(xcb_get_setup(c));
-        for (; n > 0 && it.rem > 1; --n) xcb_screen_next(&it);
-        scr = it.data;
-        if (!scr) return false;
-        const auto can = property(scr->root, "_NET_SUPPORTED", XCB_ATOM_ATOM);
-        top = std::find(can.begin(), can.end(), atom("_NET_WM_STATE_ABOVE")) != can.end();
+    double scaleNow() {
         // a GTK felülete és az X képpontjai közti arány: az XWayland a rendszer beállítása szerint kicsinyítve vagy képpontonként látja a kijelzőt
         int right = 1;
         GdkDisplay* d = gtk_widget_get_display(owner);
@@ -91,9 +80,30 @@ struct XcbShell final : MiniShell {
             gdk_monitor_get_geometry(gdk_display_get_monitor(d, i), &g);
             right = std::max(right, g.x + g.width);
         }
-        k = std::clamp(static_cast<double>(scr->width_in_pixels) / right, 0.5, 4.0);
+        const Reply<xcb_get_geometry_reply_t> r(xcb_get_geometry_reply(c, xcb_get_geometry(c, scr->root), nullptr));   // a kapcsolódáskor kapott méret nem frissül
+        return std::clamp(static_cast<double>(r ? r->width : scr->width_in_pixels) / right, 0.5, 4.0);
+    }
+    double displayChanged() override {
+        const double was = k;
+        k = scaleNow();
+        return k / was;
+    }
+
+    bool start() {
+        const char* name = g_getenv("DISPLAY");
+        if (!name || !*name) return false;
+        int n = 0;
+        c = xcb_connect(name, &n);
+        if (xcb_connection_has_error(c)) return false;
+        xcb_screen_iterator_t it = xcb_setup_roots_iterator(xcb_get_setup(c));
+        for (int i = n; i > 0 && it.rem > 1; --i) xcb_screen_next(&it);
+        scr = it.data;
+        if (!scr) return false;
+        const auto can = property(scr->root, "_NET_SUPPORTED", XCB_ATOM_ATOM);
+        top = std::find(can.begin(), can.end(), atom("_NET_WM_STATE_ABOVE")) != can.end();
+        k = scaleNow();
         // átlátszó sarkok csak akkor, ha az asztal összeállítja az ablakokat
-        const Reply<xcb_get_selection_owner_reply_t> comp(xcb_get_selection_owner_reply(c, xcb_get_selection_owner(c, atom("_NET_WM_CM_S" + std::to_string(0))), nullptr));
+        const Reply<xcb_get_selection_owner_reply_t> comp(xcb_get_selection_owner_reply(c, xcb_get_selection_owner(c, atom("_NET_WM_CM_S" + std::to_string(n))), nullptr));
         xcb_visualid_t visual = scr->root_visual;
         depth = scr->root_depth;
         if (comp && comp->owner)
@@ -304,7 +314,7 @@ struct XcbShell final : MiniShell {
             case XCB_MOTION_NOTIFY: { const auto* v = reinterpret_cast<const xcb_motion_notify_event_t*>(e); on.move(v->event_x, v->event_y, v->time); break; }
             case XCB_LEAVE_NOTIFY: if (reinterpret_cast<const xcb_leave_notify_event_t*>(e)->mode == XCB_NOTIFY_MODE_NORMAL) on.leave(); break;
             case XCB_BUTTON_PRESS: { const auto* v = reinterpret_cast<const xcb_button_press_event_t*>(e); if (v->detail == 1) on.press(v->event_x, v->event_y, v->root_x, v->root_y, v->time); break; }
-            case XCB_BUTTON_RELEASE: { const auto* v = reinterpret_cast<const xcb_button_release_event_t*>(e); if (v->detail == 1) on.release(v->event_x, v->event_y); break; }
+            case XCB_BUTTON_RELEASE: { const auto* v = reinterpret_cast<const xcb_button_release_event_t*>(e); const auto f = on.release; if (v->detail == 1) f(v->event_x, v->event_y); break; }
             case XCB_KEY_RELEASE: {
                 const auto* v = reinterpret_cast<const xcb_key_release_event_t*>(e);
                 if (v->detail == held) held = -1;
@@ -321,9 +331,11 @@ struct XcbShell final : MiniShell {
                 gdk_keymap_translate_keyboard_state(gdk_keymap_get_for_display(gtk_widget_get_display(owner)), v->detail, static_cast<GdkModifierType>(v->state & 0xFF), v->state >> 13 & 3, &g.keyval, nullptr, nullptr, nullptr);
                 const bool repeat = v->detail == held || (v->detail == up && v->time == upAt);
                 held = v->detail;
-                on.key(&g, repeat);
+                const auto f = on.key;
+                f(&g, repeat);
                 break;
             }
+            case XCB_DESTROY_NOTIFY: { const auto close = on.close; close(); break; }   // más szüntette meg
             case XCB_CLIENT_MESSAGE:
                 if (reinterpret_cast<const xcb_client_message_event_t*>(e)->data.data32[0] == atom("WM_DELETE_WINDOW")) { const auto close = on.close; close(); }
                 break;

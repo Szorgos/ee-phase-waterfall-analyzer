@@ -51,6 +51,8 @@ public:
     MiniWindow& operator=(const MiniWindow&) = delete;
 
     bool onTop() const;
+    /** Kijelző tűnt el vagy változott a felbontás: az ablak teljesen látható helyre kerül. */
+    void displayChanged();
     int pixelWidth() const;
     int pixelHeight() const;
     /** A film egy kockája: BGRX, felülről lefelé; a tartalmát átveszi. */

@@ -46,6 +46,16 @@ mini::Mask textMask(const std::string& s, int px) {
     return m;
 }
 
+/** Az Aqulify kijelzőjének sorszáma. */
+size_t areaOf(GtkWidget* owner) {
+    size_t here = 0;
+    GdkDisplay* dpy = gtk_widget_get_display(owner);
+    if (GdkWindow* w = gtk_widget_get_window(owner))
+        for (int i = 0, n = gdk_display_get_n_monitors(dpy); i < n; ++i)
+            if (gdk_display_get_monitor(dpy, i) == gdk_display_get_monitor_at_window(dpy, w)) here = static_cast<size_t>(i);
+    return here;
+}
+
 /** Ha nincs X-kiszolgáló: sima ablak, amelyet a többi eltakarhat, és a helyét nem mi választjuk. */
 struct GtkShell final : MiniShell {
     GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -68,8 +78,8 @@ struct GtkShell final : MiniShell {
             if (e->button == 1 && e->type == GDK_BUTTON_PRESS) self(p)->on.press(e->x, e->y, e->x_root, e->y_root, e->time);
             return TRUE;
         }));
-        connect("button-release-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* e, gpointer p) -> gboolean { if (e->button == 1) self(p)->on.release(e->x, e->y); return TRUE; }));
-        connect("key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean { self(p)->on.key(e, self(p)->held.press(e)); return TRUE; }));
+        connect("button-release-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* e, gpointer p) -> gboolean { const auto f = self(p)->on.release; if (e->button == 1) f(e->x, e->y); return TRUE; }));
+        connect("key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean { const auto f = self(p)->on.key; f(e, self(p)->held.press(e)); return TRUE; }));
         held.watch(win);
         connect("delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean { const auto f = self(p)->on.close; f(); return TRUE; }));
     }
@@ -265,22 +275,25 @@ MiniWindow::MiniWindow(GtkWidget* owner, double ratio, mini::Look look, Host hos
     on.placed = [&d](const mini::Rect& r) { d.placed(r); };
     on.close = [&d] { const auto press = d.host.press; press(mini::Button::Back); };
 
-    size_t here = 0;
-    GdkDisplay* dpy = gtk_widget_get_display(owner);
-    if (GdkWindow* w = gtk_widget_get_window(owner))
-        for (int i = 0, n = gdk_display_get_n_monitors(dpy); i < n; ++i)
-            if (gdk_display_get_monitor(dpy, i) == gdk_display_get_monitor_at_window(dpy, w)) here = static_cast<size_t>(i);
-    d.at = mini::place(mini::load(placeFile()), d.shell->areas(), here, d.ratio, d.shell->unit());
+    d.at = mini::place(mini::load(placeFile()), d.shell->areas(), areaOf(owner), d.ratio, d.shell->unit());
     d.shell->show(d.at, d.ratio);
 }
 
 MiniWindow::~MiniWindow() {
     Impl& d = *d_;
     if (d.hide) g_source_remove(d.hide);
-    if (!d.sized) return;
+    if (d.sized) mini::save(placeFile(), mini::remember(mini::load(placeFile()), d.at, d.shell->knowsPlace()));
+}
+
+void MiniWindow::displayChanged() {
+    Impl& d = *d_;
+    const double k = d.shell->displayChanged();
+    if (!d.shell->knowsPlace()) return;   // a rendszer helyezi el
     mini::Place p = mini::placeOf(d.at);
-    if (!d.shell->knowsPlace()) { const mini::Place was = mini::load(placeFile()); p.x = was.x; p.y = was.y; }   // csak a mérete új
-    mini::save(placeFile(), p);
+    p.x = static_cast<int>(std::lround(p.x * k));
+    p.y = static_cast<int>(std::lround(p.y * k));
+    p.side = static_cast<int>(std::lround(p.side * k));
+    if (const mini::Rect r = mini::place(p, d.shell->areas(), 0, d.ratio, d.shell->unit()); r != d.at) d.shell->reshape(r, d.ratio);
 }
 
 bool MiniWindow::onTop() const { return d_->shell->onTop(); }
