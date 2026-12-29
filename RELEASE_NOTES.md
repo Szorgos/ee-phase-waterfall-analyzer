@@ -1,3 +1,64 @@
+### Újdonságok (5.7.0)
+
+**Letöltés (5.7.0):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.7.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Setup-5.7.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Setup-5.7.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.7.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-5.7.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-5.7.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.7.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Linux-5.7.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Linux-5.7.0.tar.gz.sha256))
+- Fedora: [aqulify-5.7.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/aqulify-5.7.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.7.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/aqulify_5.7.0-1_amd64.deb) · Arch: [aqulify-5.7.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/aqulify-5.7.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.7.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/aqulify_5.7.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/aqulify_5.7.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.9.1 (változatlan, az 5.6.0-s kiadásban): [Aqulify-Remote-1.9.1.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-Remote-1.9.1.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-Remote-1.9.1.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Az Aqulify mostantól videót is lejátszik: nézhetsz benne koncertfelvételt vagy filmet, a saját hangzásoddal. Ha a fejhallgatódhoz beállítást töltöttél be, az a koncert hangjára is hat, így a felvétel közelebb kerülhet ahhoz a hangzáshoz, amit zenehallgatáskor szeretsz. Emellett könnyebb megnyitni a fájlokat, és böngészős videónál kisebb lehet a késés. Köszönjük a visszajelzéseket!
+
+**Videólejátszó (új; Windows és Linux, macOS-en kísérleti)**
+- **Koncertfelvétel és film a te hangoddal:** a fejhallgatódhoz betöltött beállítás, az Equalizer és a többi hangmodul a koncert és a film hangjára is hat. Hogy mennyit változtat, az a felvételtől és a fejhallgatótól is függhet. A képet a program a hang késéséhez igazítja.
+- **Videókártyával dolgozik, ha tudja.** Ha Windowson két kártya van a gépben, a program magától választja azt, amelyik a filmet jobban bírja. Ha a gép nem bírja a filmet, képkockákat hagy ki, hogy a hang folyamatos maradjon.
+- **Felirat, hangsávok, fejezetek,** és onnan folytathatod, ahol abbahagytad.
+- **Feliratok:** két nyelv egyszerre, három kész stílus és egy saját. A szöveges felirat kereshetően végigolvasható; egy sorra kattintva a film odaugrik.
+- **Éjszakai mód:** a halk beszéd hangosabb, a robbanás halkabb. A saját kompresszorbeállításodat nem írja át.
+- **Kép:** fényerő, kontraszt, telítettség és gamma, húzható Előtte / Utána vonallal, és a fekete csíkok levágása.
+- **Kisablak (Windows és Linux):** a film egy kis, külön ablakban megy tovább, a többi program fölött. Néhány Linux-asztalon nem maradhat felül, ilyenkor a program ezt kiírja.
+- **Részlet ismétlése, saját jelölések képpel, külön hangfájl a filmhez.** A helyi filmeknél a program megjegyzi, hol tartottál, és melyik hangot és feliratot választottad.
+- **Egy külön videócsomag kell hozzá.** Windowson a telepítő vagy maga a program letölti, ha kéred. Linuxon a dekódereket a rendszer adja; ha egy formátumhoz hiányzik valami, a program jelzi.
+- **macOS-en a videó még kísérleti.** Ha valami nem működik jól, írj nekünk.
+
+**Zenehallgatáshoz**
+- **Elalvásidőzítő** 15–90 percre, zenéhez, rádióhoz és filmhez. Egy perccel előtte szól, és egy gombbal kitolhatod. A szám vagy a film végén is megállíthatod a lejátszást.
+- **Részlet ismétlése:** két húzható pont közt, a hang megszakítása nélkül.
+- **Jelölések** a számok kedvenc pontjain. Csak a te gépeden maradnak.
+- **Átírható billentyűk:** Beállítások › Billentyűk.
+
+**Könnyebb megnyitás**
+- **Megnyitás gomb minden lapon,** zenéhez, filmhez és mappához (Ctrl+O).
+- **Filmek a Zenetár mappáiban:** kis képpel, hosszal és a hátralévő idővel.
+- **„Megnyitás ezzel”** a fájlkezelőből, Windowson és Linuxon, és zenét is ráhúzhatsz az ablakra. Az alapértelmezett lejátszódat nem írjuk át.
+
+**Kisebb késés böngészős videónál**
+- **Magától rövid útra vált,** amikor böngésző szól (Windows; macOS-en a 14.2-es rendszertől). „Minden hang” módban, néma linuxos próbán, hosszú szűrővel a teljes késés 905 ms-ról 133 ms-ra csökkent; a te gépeden ettől eltérhet. macOS-en a „Minden hang” mód nem vált rövidre.
+- Ilyenkor egyszerűbb szűrő dolgozik. Ha a böngészőben zenét hallgatsz, a **„Zenét hallgatok benne”** gomb visszaadja a beállított szűrőt.
+- **Egyetlen késésszám:** a kártyán a teljes ismert késés áll, a Részletekben részekre bontva.
+
+**Nyugodtabb háttér**
+- **A szám a memóriából szól:** ha befér, a végéig nem kell hozzá a lemezt vagy a NAS-t olvasni. A CUE-lemezeknél és az SACD ISO-nál ez nem működik.
+- **Optimalizált háttérmunka:** amíg szól a zene, a zenetár magától induló átnézése és a frissítés keresése vár, legfeljebb 2 órát.
+- **Audiofil úri huncutság (kapcsoló, alapból ki):** zene közben a grafikonok is megállnak, és a program kéri a rendszertől, hogy a zenét ne tegye ki a memóriából. A hangmintákhoz nem nyúl, és nem állítjuk, hogy jobban szól tőle.
+- **Tétlenül kevesebbet dolgozik a gép:** a motor kb. tizedannyiszor ébreszti a processzort (Linuxon mérve).
+
+**Javítások**
+- Ha zene közben szűrőt váltasz a „Minden hang” módban, a kiírt késés gyorsabban beáll; Linuxon a videólejátszók is a helyes számot kapják.
+- A lejátszási listákban a telefonon lévő számok újra elérhetőnek látszanak, amíg a telefon csatlakozik.
+- Több szöveg jelenik meg a saját nyelveden, és a szürke gombok megmondják, miért nem használhatók.
+- Apple Silicon Macen az Aqulify mostantól mindig natívan indul, Rosetta nélkül.
+
+**Jó tudni**
+- **Windowson frissítés után indítsd újra a gépet.**
+- Régebbi, X11-es Linux-munkamenetben egy 60 képes filmnél néhány képkocka kimaradhat; a hang közben szinkronban marad.
+- Raspberry Pi-n a film kísérleti, és asztali felület kell hozzá.
+- Hálózati címről nyitott filmnél a teljes felirat nem olvasható végig, és a jelölések csak a program bezárásáig élnek.
+
+Ha kipróbálod, örülünk a visszajelzésnek.
+
 ### Újdonságok (5.6.0)
 
 **Letöltés (5.6.0):**

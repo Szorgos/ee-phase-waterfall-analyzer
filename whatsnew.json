@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.7.0",
+      "date": "2026-12-29",
+      "notes": {
+        "hu": [
+          "Nézz koncertfelvételt vagy filmet a saját hangzásoddal: az új videólejátszóban a fejhallgatód beállítása, az Equalizer és a többi hangmodul a kép alatt szóló hangra is hat. Van felirat, éjszakai mód, Windowson és Linuxon kisablak is. macOS-en a videó még kísérleti.",
+          "Aludj el nyugodtan a zenére: az elalvásidőzítő a megadott idő után megállítja a lejátszást, és egy perccel előtte szól. A kedvenc részletedet ismételheted, vagy megjelölheted, hogy könnyen visszatalálj.",
+          "Hamarabb indul, amit hallgatnál: minden lapon ott a Megnyitás gomb, és a filmjeid is látszanak a Zenetár mappáiban. Windowson és Linuxon a fájlkezelőből is megnyithatod a zenét és a filmet az Aqulifyjal.",
+          "Kisebb késés böngészős videónál: Windowson a program magától rövidebb útra vált, amikor böngésző szól. Windowson a frissítés után indítsd újra a gépet."
+        ],
+        "en": [
+          "Watch a concert recording or a film with your own sound: in the new video player, your headphone setting, the Equalizer and the other sound modules work on the sound of the video too. There are subtitles, a night mode and, on Windows and Linux, a mini window. Video on macOS is still experimental.",
+          "Fall asleep to music without worry: the sleep timer stops playback after the time you set and lets you know one minute before. You can repeat your favourite part, or bookmark it so it is easy to find again.",
+          "Get to your music sooner: there is an Open button on every page, and your films show up in the Library folders too. On Windows and Linux you can also open music and films with Aqulify from the file manager.",
+          "Less delay with videos in the browser: on Windows the program switches to a shorter path by itself when a browser is playing. On Windows, please restart the computer after the update."
+        ],
+        "es": [
+          "Mira un concierto grabado o una película con tu propio sonido: en el nuevo reproductor de vídeo, el ajuste de tus auriculares, el Ecualizador y los demás módulos también actúan sobre el sonido del vídeo. Hay subtítulos, modo nocturno y, en Windows y Linux, una ventana pequeña. En macOS el vídeo todavía es experimental.",
+          "Duérmete con música sin preocuparte: el temporizador para dormir detiene la reproducción pasado el tiempo que elijas y te avisa un minuto antes. Puedes repetir tu parte favorita o marcarla para encontrarla fácilmente.",
+          "Llega antes a tu música: hay un botón Abrir en todas las páginas y tus películas también aparecen en las carpetas de la biblioteca. En Windows y Linux también puedes abrir música y películas con Aqulify desde el gestor de archivos.",
+          "Menos retraso en los vídeos del navegador: en Windows, el programa cambia solo a una ruta más corta cuando suena un navegador. En Windows, reinicia el equipo después de actualizar."
+        ],
+        "fr": [
+          "Regardez un concert enregistré ou un film avec votre propre son : dans le nouveau lecteur vidéo, le réglage de votre casque, l’Égaliseur et les autres modules agissent aussi sur le son de la vidéo. Il y a des sous-titres, un mode nuit et, sous Windows et Linux, une petite fenêtre. Sous macOS, la vidéo est encore expérimentale.",
+          "Endormez-vous en musique l’esprit tranquille : la minuterie de sommeil arrête la lecture après la durée choisie et vous prévient une minute avant. Vous pouvez répéter votre passage préféré ou le marquer pour le retrouver facilement.",
+          "Accédez plus vite à votre musique : le bouton Ouvrir est présent sur chaque page, et vos films apparaissent aussi dans les dossiers de la bibliothèque. Sous Windows et Linux, vous pouvez aussi ouvrir musique et films avec Aqulify depuis le gestionnaire de fichiers.",
+          "Moins de retard avec les vidéos du navigateur : sous Windows, le programme passe de lui-même à un trajet plus court quand un navigateur joue du son. Sous Windows, redémarrez l’ordinateur après la mise à jour."
+        ],
+        "zh": [
+          "用您自己的音色观看音乐会录像或电影：在新的视频播放器中，您的耳机设置、均衡器和其他声音模块也会作用于视频的声音。支持字幕和夜间模式，在 Windows 和 Linux 上还有小窗口。macOS 上的视频功能仍处于实验阶段。",
+          "放心听着音乐入睡：睡眠定时器会在设定的时间后停止播放，并提前一分钟提醒您。您可以重复播放喜欢的片段，也可以做标记，方便以后找到。",
+          "更快开始播放：每个页面都有“打开”按钮，音乐库的文件夹中也会显示您的影片。在 Windows 和 Linux 上，还可以从文件管理器用 Aqulify 打开音乐和影片。",
+          "浏览器视频的延迟更小：在 Windows 上，浏览器播放声音时，程序会自动切换到更短的路径。在 Windows 上更新后，请重新启动电脑。"
+        ],
+        "de": [
+          "Sieh Konzertaufnahmen oder Filme mit deinem eigenen Klang: Im neuen Videoplayer wirken die Einstellung für deinen Kopfhörer, der Equalizer und die anderen Klangmodule auch auf den Ton des Videos. Es gibt Untertitel, einen Nachtmodus und unter Windows und Linux ein kleines Fenster. Unter macOS ist Video noch experimentell.",
+          "Schlaf beruhigt bei Musik ein: Der Einschlaftimer hält die Wiedergabe nach der gewählten Zeit an und meldet sich eine Minute vorher. Deine Lieblingsstelle kannst du wiederholen oder markieren, damit du sie leicht wiederfindest.",
+          "Schneller bei deiner Musik: Auf jeder Seite gibt es die Schaltfläche Öffnen, und deine Filme erscheinen auch in den Ordnern der Bibliothek. Unter Windows und Linux kannst du Musik und Filme auch aus dem Dateimanager mit Aqulify öffnen.",
+          "Weniger Verzögerung bei Videos im Browser: Unter Windows wechselt das Programm von selbst auf einen kürzeren Weg, wenn ein Browser spielt. Starte den Computer unter Windows nach dem Update bitte neu."
+        ],
+        "it": [
+          "Guarda la registrazione di un concerto o un film con il tuo suono: nel nuovo lettore video l’impostazione delle tue cuffie, l’Equalizzatore e gli altri moduli agiscono anche sull’audio del video. Ci sono i sottotitoli, una modalità notturna e, su Windows e Linux, una finestra piccola. Su macOS il video è ancora sperimentale.",
+          "Addormentati con la musica senza pensieri: il timer di spegnimento ferma la riproduzione dopo il tempo scelto e ti avvisa un minuto prima. Puoi ripetere il tuo passaggio preferito o segnarlo per ritrovarlo facilmente.",
+          "Arrivi prima alla tua musica: in ogni pagina c’è il pulsante Apri e i tuoi film compaiono anche nelle cartelle della libreria. Su Windows e Linux puoi aprire musica e film con Aqulify anche dal gestore dei file.",
+          "Meno ritardo con i video nel browser: su Windows il programma passa da solo a un percorso più breve quando suona un browser. Su Windows, riavvia il computer dopo l’aggiornamento."
+        ],
+        "nl": [
+          "Kijk een concertopname of film met je eigen klank: in de nieuwe videospeler werken de instelling voor je hoofdtelefoon, de Equalizer en de andere klankmodules ook op het geluid van de video. Er zijn ondertitels, een nachtmodus en op Windows en Linux een klein venster. Op macOS is video nog experimenteel.",
+          "Val gerust in slaap met muziek: de slaaptimer stopt het afspelen na de gekozen tijd en waarschuwt een minuut van tevoren. Je favoriete stuk kun je herhalen of markeren, zodat je het makkelijk terugvindt.",
+          "Sneller bij je muziek: op elke pagina staat de knop Openen en je films verschijnen ook in de mappen van de bibliotheek. Op Windows en Linux kun je muziek en films ook vanuit het bestandsbeheer met Aqulify openen.",
+          "Minder vertraging bij video’s in de browser: op Windows schakelt het programma vanzelf over op een kortere route als er een browser speelt. Start de computer op Windows na de update opnieuw op."
+        ],
+        "pl": [
+          "Obejrzyj nagranie koncertu albo film z własnym brzmieniem: w nowym odtwarzaczu wideo ustawienie twoich słuchawek, Korektor i pozostałe moduły działają także na dźwięk wideo. Są napisy, tryb nocny, a w Windows i Linuksie także małe okno. W macOS wideo jest jeszcze eksperymentalne.",
+          "Zasypiaj spokojnie przy muzyce: wyłącznik czasowy zatrzyma odtwarzanie po wybranym czasie i uprzedzi o tym minutę wcześniej. Ulubiony fragment możesz powtarzać albo oznaczyć, żeby łatwo do niego wrócić.",
+          "Szybciej włączysz swoją muzykę: na każdej stronie jest przycisk Otwórz, a filmy widać też w folderach biblioteki. W Windows i Linuksie muzykę i filmy otworzysz w Aqulify również z menedżera plików.",
+          "Mniejsze opóźnienie przy filmach w przeglądarce: w Windows program sam przełącza się na krótszy tor, gdy gra przeglądarka. W Windows po aktualizacji uruchom komputer ponownie."
+        ],
+        "ru": [
+          "Смотрите запись концерта или фильм со своим звучанием: в новом видеоплеере настройка ваших наушников, Эквалайзер и другие модули действуют и на звук видео. Есть субтитры, ночной режим, а в Windows и Linux ещё и маленькое окно. В macOS видео пока экспериментальное.",
+          "Спокойно засыпайте под музыку: таймер сна остановит воспроизведение через заданное время и предупредит за минуту. Любимый фрагмент можно повторять или отметить, чтобы легко к нему вернуться.",
+          "Быстрее к вашей музыке: кнопка «Открыть» есть на каждой странице, а фильмы видны и в папках библиотеки. В Windows и Linux музыку и фильмы можно открыть в Aqulify и из файлового менеджера.",
+          "Меньше задержка у видео в браузере: в Windows программа сама переходит на более короткий путь, когда играет браузер. В Windows после обновления перезагрузите компьютер."
+        ],
+        "pt": [
+          "Veja a gravação de um concerto ou um filme com o seu próprio som: no novo leitor de vídeo, a definição dos seus auscultadores, o Equalizador e os outros módulos também atuam no som do vídeo. Há legendas, modo noturno e, no Windows e no Linux, uma janela pequena. No macOS, o vídeo ainda é experimental.",
+          "Adormeça com música sem preocupações: o temporizador para dormir para a reprodução após o tempo escolhido e avisa um minuto antes. Pode repetir a sua parte favorita ou marcá-la para a encontrar facilmente.",
+          "Chegue mais depressa à sua música: há um botão Abrir em todas as páginas e os seus filmes também aparecem nas pastas da biblioteca. No Windows e no Linux, também pode abrir música e filmes com o Aqulify a partir do gestor de ficheiros.",
+          "Menos atraso nos vídeos do navegador: no Windows, o programa muda sozinho para um percurso mais curto quando um navegador está a tocar. No Windows, reinicie o computador depois da atualização."
+        ],
+        "ro": [
+          "Vezi înregistrarea unui concert sau un film cu sunetul tău: în noul player video, setarea căștilor tale, Egalizatorul și celelalte module acționează și asupra sunetului din video. Există subtitrări, mod de noapte și, pe Windows și Linux, o fereastră mică. Pe macOS, partea video este încă experimentală.",
+          "Adormi liniștit pe muzică: temporizatorul de somn oprește redarea după timpul ales și te anunță cu un minut înainte. Îți poți repeta fragmentul preferat sau îl poți marca, ca să-l găsești ușor.",
+          "Ajungi mai repede la muzica ta: pe fiecare pagină există butonul Deschide, iar filmele tale apar și în dosarele bibliotecii. Pe Windows și Linux poți deschide muzică și filme cu Aqulify și din managerul de fișiere.",
+          "Întârziere mai mică la videoclipurile din browser: pe Windows, programul trece singur pe un traseu mai scurt când redă un browser. Pe Windows, repornește calculatorul după actualizare."
+        ],
+        "el": [
+          "Δείτε μια βιντεοσκοπημένη συναυλία ή μια ταινία με τον δικό σας ήχο: στο νέο πρόγραμμα αναπαραγωγής βίντεο, η ρύθμιση των ακουστικών σας, ο Ισοσταθμιστής και οι άλλες μονάδες επιδρούν και στον ήχο του βίντεο. Υπάρχουν υπότιτλοι, νυχτερινή λειτουργία και, σε Windows και Linux, ένα μικρό παράθυρο. Στο macOS το βίντεο είναι ακόμη πειραματικό.",
+          "Κοιμηθείτε ήσυχα με μουσική: ο χρονοδιακόπτης ύπνου σταματά την αναπαραγωγή μετά τον χρόνο που ορίζετε και σας ειδοποιεί ένα λεπτό πριν. Μπορείτε να επαναλάβετε το αγαπημένο σας σημείο ή να το σημειώσετε, για να το βρίσκετε εύκολα.",
+          "Πιο γρήγορα στη μουσική σας: σε κάθε σελίδα υπάρχει το κουμπί Άνοιγμα και οι ταινίες σας εμφανίζονται και στους φακέλους της βιβλιοθήκης. Σε Windows και Linux μπορείτε να ανοίξετε μουσική και ταινίες με το Aqulify και από τη διαχείριση αρχείων.",
+          "Μικρότερη καθυστέρηση στα βίντεο του προγράμματος περιήγησης: στα Windows το πρόγραμμα περνά μόνο του σε συντομότερη διαδρομή όταν παίζει πρόγραμμα περιήγησης. Στα Windows, επανεκκινήστε τον υπολογιστή μετά την ενημέρωση."
+        ],
+        "tr": [
+          "Konser kaydını ya da filmi kendi sesinle izle: yeni video oynatıcıda kulaklığının ayarı, Ekolayzer ve diğer ses modülleri videonun sesine de etki eder. Altyazı, gece modu, Windows ve Linux’ta küçük pencere de var. macOS’ta video henüz deneysel.",
+          "Müzikle gönül rahatlığıyla uyu: uyku zamanlayıcısı seçtiğin süre sonunda çalmayı durdurur ve bir dakika önce haber verir. Sevdiğin bölümü tekrarlatabilir ya da kolayca bulmak için işaretleyebilirsin.",
+          "Müziğine daha çabuk ulaş: her sayfada Aç düğmesi var, filmlerin de kitaplık klasörlerinde görünüyor. Windows ve Linux’ta müzik ve filmleri dosya yöneticisinden de Aqulify ile açabilirsin.",
+          "Tarayıcı videolarında daha az gecikme: Windows’ta tarayıcı ses çalarken program kendiliğinden daha kısa yola geçer. Windows’ta güncellemeden sonra bilgisayarı yeniden başlat."
+        ],
+        "fi": [
+          "Katso konserttitallenne tai elokuva omalla äänelläsi: uudessa videosoittimessa kuulokkeidesi asetus, Taajuuskorjain ja muut äänimoduulit vaikuttavat myös videon ääneen. Mukana ovat tekstitykset, yötila sekä Windowsissa ja Linuxissa pikkuikkuna. macOS:ssä video on vielä kokeellinen.",
+          "Nukahda musiikkiin huoletta: uniajastin pysäyttää toiston valitsemasi ajan jälkeen ja ilmoittaa siitä minuuttia ennen. Voit toistaa lempikohtaasi tai merkitä sen, jotta löydät sen helposti.",
+          "Pääset nopeammin musiikkiisi: joka sivulla on Avaa-painike, ja elokuvasi näkyvät myös kirjaston kansioissa. Windowsissa ja Linuxissa voit avata musiikin ja elokuvat Aqulifylla myös tiedostonhallinnasta.",
+          "Pienempi viive selaimen videoissa: Windowsissa ohjelma siirtyy itsestään lyhyemmälle polulle, kun selain toistaa ääntä. Käynnistä tietokone Windowsissa uudelleen päivityksen jälkeen."
+        ],
+        "da": [
+          "Se en koncertoptagelse eller en film med din egen lyd: i den nye videoafspiller virker indstillingen til dine hovedtelefoner, Equalizeren og de andre lydmoduler også på videoens lyd. Der er undertekster, en nattilstand og på Windows og Linux et lille vindue. På macOS er video stadig eksperimentel.",
+          "Fald trygt i søvn til musik: sovetimeren stopper afspilningen efter den valgte tid og giver besked et minut før. Du kan gentage dit yndlingssted eller markere det, så det er let at finde igen.",
+          "Hurtigere frem til din musik: der er en Åbn-knap på alle sider, og dine film vises også i bibliotekets mapper. På Windows og Linux kan du også åbne musik og film med Aqulify fra filhåndteringen.",
+          "Mindre forsinkelse ved videoer i browseren: på Windows skifter programmet selv til en kortere vej, når en browser afspiller lyd. Genstart computeren på Windows efter opdateringen."
+        ],
+        "nb": [
+          "Se et konsertopptak eller en film med din egen lyd: i den nye videospilleren virker innstillingen for hodetelefonene dine, Equalizeren og de andre lydmodulene også på lyden i videoen. Det finnes undertekster, en nattmodus og på Windows og Linux et lite vindu. På macOS er video fortsatt eksperimentelt.",
+          "Sovn trygt til musikk: innsovningstimeren stopper avspillingen etter tiden du velger, og sier fra ett minutt før. Du kan gjenta favorittstedet ditt eller merke det, så det er lett å finne igjen.",
+          "Raskere fram til musikken din: det er en Åpne-knapp på alle sider, og filmene dine vises også i mappene i biblioteket. På Windows og Linux kan du også åpne musikk og film med Aqulify fra filbehandleren.",
+          "Mindre forsinkelse på videoer i nettleseren: på Windows bytter programmet selv til en kortere vei når en nettleser spiller lyd. Start datamaskinen på nytt på Windows etter oppdateringen."
+        ],
+        "sv": [
+          "Se en konsertinspelning eller en film med ditt eget ljud: i den nya videospelaren verkar inställningen för dina hörlurar, Equalizern och de andra ljudmodulerna även på videons ljud. Det finns undertexter, ett nattläge och på Windows och Linux ett litet fönster. På macOS är video fortfarande experimentellt.",
+          "Somna lugnt till musik: insomningstimern stoppar uppspelningen efter tiden du väljer och säger till en minut innan. Du kan upprepa ditt favoritställe eller märka det så att det är lätt att hitta igen.",
+          "Snabbare fram till din musik: det finns en Öppna-knapp på varje sida, och dina filmer syns även i bibliotekets mappar. På Windows och Linux kan du också öppna musik och film med Aqulify från filhanteraren.",
+          "Mindre fördröjning för videor i webbläsaren: på Windows byter programmet själv till en kortare väg när en webbläsare spelar ljud. Starta om datorn på Windows efter uppdateringen."
+        ],
+        "he": [
+          "לצפות בהקלטת הופעה או בסרט עם הצליל שלכם: בנגן הווידאו החדש, ההגדרה של האוזניות שלכם, האקולייזר ושאר מודולי הצליל פועלים גם על הקול של הווידאו. יש כתוביות, מצב לילה, וב-Windows וב-Linux גם חלון קטן. ב-macOS הווידאו עדיין ניסיוני.",
+          "להירדם עם מוזיקה בלי דאגה: טיימר השינה עוצר את הנגינה אחרי הזמן שבחרתם ומודיע דקה לפני כן. אפשר לחזור על הקטע האהוב עליכם, או לסמן אותו כדי למצוא אותו בקלות.",
+          "להגיע מהר יותר למוזיקה: בכל דף יש כפתור פתיחה, והסרטים שלכם מופיעים גם בתיקיות הספרייה. ב-Windows וב-Linux אפשר לפתוח מוזיקה וסרטים ב-Aqulify גם ממנהל הקבצים.",
+          "פחות השהיה בסרטונים בדפדפן: ב-Windows התוכנה עוברת מעצמה לנתיב קצר יותר כשדפדפן מנגן. ב-Windows, הפעילו מחדש את המחשב אחרי העדכון."
+        ],
+        "ja": [
+          "自分好みの音でコンサート映像や映画を楽しめます。新しい動画プレーヤーでは、お使いのヘッドホン用の設定、イコライザーなどの音声モジュールが動画の音にも効きます。字幕とナイトモードがあり、WindowsとLinuxでは小窓も使えます。macOSの動画はまだ実験的な機能です。",
+          "音楽を聴きながら安心して眠れます。スリープタイマーが設定した時間のあとに再生を止め、1分前にお知らせします。お気に入りの部分は繰り返し再生したり、印を付けてすぐに見つけたりできます。",
+          "聴きたい曲をすぐに開けます。すべてのページに「開く」ボタンがあり、映画もライブラリのフォルダーに表示されます。WindowsとLinuxでは、ファイルマネージャーからも音楽や映画をAqulifyで開けます。",
+          "ブラウザーの動画の遅れが小さくなります。Windowsでは、ブラウザーが音を出すと自動で短い経路に切り替わります。Windowsでは、更新後にパソコンを再起動してください。"
+        ],
+        "ko": [
+          "나만의 소리로 공연 영상이나 영화를 보세요. 새 동영상 플레이어에서는 헤드폰 설정, 이퀄라이저와 다른 소리 모듈이 동영상 소리에도 적용됩니다. 자막과 야간 모드가 있고, Windows와 Linux에서는 작은 창도 쓸 수 있습니다. macOS의 동영상은 아직 실험적입니다.",
+          "음악을 들으며 편히 잠드세요. 취침 타이머가 정한 시간이 지나면 재생을 멈추고, 1분 전에 알려 줍니다. 좋아하는 부분을 반복하거나 표시해 두고 쉽게 다시 찾을 수 있습니다.",
+          "듣고 싶은 음악을 더 빨리 여세요. 모든 페이지에 열기 버튼이 있고, 영화도 라이브러리 폴더에 나타납니다. Windows와 Linux에서는 파일 관리자에서도 음악과 영화를 Aqulify로 열 수 있습니다.",
+          "브라우저 동영상의 지연이 줄어듭니다. Windows에서는 브라우저가 소리를 내면 프로그램이 스스로 더 짧은 경로로 바꿉니다. Windows에서는 업데이트 후 컴퓨터를 다시 시작하세요."
+        ],
+        "cs": [
+          "Sledujte záznam koncertu nebo film s vlastním zvukem: v novém přehrávači videa působí nastavení vašich sluchátek, Ekvalizér a ostatní moduly i na zvuk videa. Jsou tu titulky, noční režim a ve Windows a Linuxu i malé okno. V macOS je video zatím experimentální.",
+          "Usínejte u hudby v klidu: časovač spánku po zvolené době zastaví přehrávání a minutu předem dá vědět. Oblíbenou část si můžete opakovat nebo označit, abyste ji snadno našli.",
+          "Rychleji ke své hudbě: tlačítko Otevřít je na každé stránce a vaše filmy se zobrazují i ve složkách knihovny. Ve Windows a Linuxu můžete hudbu a filmy otevřít v Aqulify i ze správce souborů.",
+          "Menší zpoždění u videí v prohlížeči: ve Windows program sám přejde na kratší cestu, když hraje prohlížeč. Ve Windows po aktualizaci restartujte počítač."
+        ],
+        "uk": [
+          "Дивіться запис концерту або фільм зі своїм звучанням: у новому відеоплеєрі налаштування ваших навушників, Еквалайзер та інші модулі діють і на звук відео. Є субтитри, нічний режим, а у Windows і Linux ще й маленьке вікно. У macOS відео поки експериментальне.",
+          "Спокійно засинайте під музику: таймер сну зупинить відтворення через заданий час і попередить за хвилину. Улюблений фрагмент можна повторювати або позначити, щоб легко до нього повернутися.",
+          "Швидше до вашої музики: кнопка «Відкрити» є на кожній сторінці, а фільми видно й у папках бібліотеки. У Windows і Linux музику та фільми можна відкрити в Aqulify і з файлового менеджера.",
+          "Менша затримка відео в браузері: у Windows програма сама переходить на коротший шлях, коли грає браузер. У Windows після оновлення перезавантажте комп’ютер."
+        ]
+      }
+    },
+    {
       "version": "5.6.0",
       "date": "2026-12-28",
       "notes": {
