@@ -49,5 +49,8 @@ ugyanúgy állítják, de az időzítésük más, ezért a hangzás kissé vált
 ## Korlátok
 - Teljesen késés nélkül egyetlen hangfeldolgozó sem dolgozik, de néhány ezredmásodperc nem észrevehető.
 - A videó után kb. 10 másodperccel, csendes pillanatban áll vissza a beállított minőség.
-- A „Minden hang” mód a virtuális kábel miatt magában is késik. Ott a rövid szűrőkkel is maradhat eltérés.
+- A „Minden hang” mód magában is késik. Videónál ez is rövidre vált, de kb. egytized másodperc megmarad.
+- Ha a „Minden hang” módban zene közben szólal meg a videó, a váltáskor kb. 0,7 másodperc kimarad a hangból. Ha
+  előtte csend volt, ebből semmi nem hallatszik.
+- Ha a „Zenét hallgatok benne” gombot szóló hangnál nyomod meg, az utolsó kb. 0,7 másodperc megismétlődik.
 - macOS-en a hangforrás felismeréséhez legalább 14.2-es rendszer kell.

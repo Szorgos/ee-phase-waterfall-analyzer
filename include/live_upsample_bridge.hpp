@@ -27,6 +27,13 @@
 #include "thread_cpu_clock.hpp"
 #include "upsample_engine.hpp"
 
+#if defined(_WIN32)
+extern "C" {
+__declspec(dllimport) void* __stdcall GetCurrentThread(void);
+__declspec(dllimport) int __stdcall SetThreadPriority(void* hThread, int nPriority);
+}
+#endif
+
 namespace ee_analyzer::livebridge {
 
 /** Kisbetűs ASCII-keresés: virtuális hangkábel / loopback eszköz felismerése (Windows / macOS). */
@@ -246,6 +253,8 @@ struct BridgeStatus {
     uint64_t clipped = 0;
     /** Változik, ha a késés újra beáll (új beállítás, újratöltés, ki- vagy túlcsordulás): az átlagot ilyenkor elölről kell kezdeni. */
     uint64_t delayEpoch = 0;
+    bool shortPath = false;    // LiveBridgePair: most a rövid út szól
+    bool shortFailed = false;  // LiveBridgePair: a rövid út elakadt, ezért böngészőnél is a beállított szűrő szól
     std::string reason;
 };
 
@@ -272,9 +281,10 @@ public:
     /**
      * Híd beállítása új mintavételpárra és szűrőopciókra. Leállítja az esetleges futó munkaszálat.
      * Ha srcRate == dstRate, átengedő módban (UpsampleEngine nélkül, csak opcionális DSP + drift) fut.
+     * prefillMs > 0: a szűrőhöz tartozó gyári előtöltés helyett ennyi (a rövid út, live_bridge_pair.hpp).
      */
     bool configure(uint32_t srcRate, uint32_t dstRate, const audioopt::AudioOptions& optsIn,
-                   DspCallback dspCb = nullptr, bool enableDriftControl = true) {
+                   DspCallback dspCb = nullptr, bool enableDriftControl = true, double prefillMs = 0.0) {
         std::lock_guard<std::mutex> lk(cfgMu_);
         configured_.store(false, std::memory_order_release);
         stopLocked();
@@ -351,8 +361,8 @@ public:
             target = static_cast<size_t>(std::ceil(static_cast<double>(dstRate) * targetMs / 1000.0));
             target = std::max<size_t>(target, sharpSoxr ? 16384u : 8192u);
         }
-        targetFillFrames_ = std::clamp<size_t>(target, 4096, outRing_.capacity() / 2);
-        prefillFrames_ = targetFillFrames_;
+        targetFillFrames_ = prefillMs > 0.0 ? prefillFramesFor(prefillMs) : std::clamp<size_t>(target, 4096, outRing_.capacity() / 2);
+        prefillFrames_.store(targetFillFrames_, std::memory_order_relaxed);
         minOutFreeFrames_ = (isFft || sharpSoxr) ? 65536u : 16384u;
         minOutFreeFramesAtomic_.store(minOutFreeFrames_, std::memory_order_relaxed);
 
@@ -412,6 +422,24 @@ public:
         return true;
     }
 
+    /** Megvan-e az előtöltés (a kimenet szálán): a pullOutput() már hangot adna. */
+    bool readyToPlay() const {
+        return prefilled_.load(std::memory_order_acquire) || outRing_.available() >= prefillFrames_.load(std::memory_order_relaxed);
+    }
+    /** A munkaszál előbb jusson szóhoz terhelt gépen (a rövid út kis tartaléka miatt); a start() előtt. Csak Windowson hat. */
+    void setUrgent(bool on) { urgent_ = on; }
+    /** Új előtöltés futás közben (nem valós idejű szálról): a híd újratölt. */
+    void setPrefillMs(double ms) {
+        targetFillFrames_ = prefillFramesFor(ms);
+        prefillFrames_.store(targetFillFrames_, std::memory_order_relaxed);
+        reprime();
+    }
+    /** A várható késés alsó becslése a configure() után (előtöltés és szűrő), ms. */
+    double expectedLatencyMs() const {
+        const double d = statusDstRate_.load(std::memory_order_relaxed);
+        return d > 0.0 ? 1000.0 * (static_cast<double>(targetFillFrames_) + statusDelayFrames_.load(std::memory_order_relaxed)) / d : 0.0;
+    }
+
     bool isConfigured() const { return configured_.load(std::memory_order_acquire); }
     bool isRunning() const { return running_.load(std::memory_order_acquire); }
     uint32_t srcRate() const { return statusSrcRate_.load(std::memory_order_relaxed); }
@@ -464,7 +492,7 @@ public:
             return 0;
         }
         if (!prefilled_.load(std::memory_order_acquire)) {
-            if (outRing_.available() >= prefillFrames_) {
+            if (readyToPlay()) {
                 delayGen_.fetch_add(1, std::memory_order_relaxed);
                 prefilled_.store(true, std::memory_order_release);
             } else {
@@ -650,6 +678,10 @@ public:
 private:
     static constexpr size_t kWorkChunk = 1024;
 
+    size_t prefillFramesFor(double ms) const {
+        return std::min(static_cast<size_t>(std::ceil(static_cast<double>(dstRate_) * ms / 1000.0)), outRing_.capacity() / 2);
+    }
+
     void stopLocked() {
         if (!running_.exchange(false)) return;
         {
@@ -661,6 +693,9 @@ private:
     }
 
     void workerLoop() {
+#if defined(_WIN32)
+        if (urgent_) SetThreadPriority(GetCurrentThread(), 2);   // THREAD_PRIORITY_HIGHEST
+#endif
         while (running_.load(std::memory_order_acquire)) {
             bool didWork = false;
             while (running_.load(std::memory_order_acquire) && stepOnce()) {
@@ -689,7 +724,7 @@ private:
     uint32_t dstRate_ = 0;
     audioopt::AudioOptions opts_;
     size_t targetFillFrames_ = 4096;
-    size_t prefillFrames_ = 4096;
+    std::atomic<size_t> prefillFrames_{4096};   // írja: configure() / setPrefillMs(); olvassa: a kimenet szála
     size_t minOutFreeFrames_ = 16384;
     std::atomic<size_t> minOutFreeFramesAtomic_{16384}; // írja: configure() (configured_==false); olvassa: pushInput RT-szál
 
@@ -722,6 +757,7 @@ private:
     std::vector<float> upStage_;
     std::vector<float> driftStage_;
 
+    bool urgent_ = false;
     std::atomic<bool> running_{false};
     std::mutex wakeMu_;
     std::condition_variable wakeCv_;

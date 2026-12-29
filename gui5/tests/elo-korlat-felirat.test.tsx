@@ -171,6 +171,22 @@ describe("#14: élő korlát – kijelzés és választó a motor állapotából
     expect(text("sound-quality-live-missing")).toContain("ha a meghajtója nem jelzi");
   });
 
+  it("Rövid híd: a kártyán a rövid út száma, a Részletekben az oka és a szűrője; elakadásnál az is látszik", () => {
+    const status = (over: object) => ({ platform: "windows", liveUpsample: { active: true, latencyMs: 94, ...over }, liveOutputMs: 20 }) as never;
+    useSystemStore.setState({ lastStatus: status({ shortPath: true }) });
+    ingest(WIN_BROWSER);
+    renderDialog();
+    expect(q("sound-quality-live-ms")?.textContent).toBe("≈ 120 ms");
+    expect(q("sound-quality-live-bridge")?.textContent).toBe("Minden hang≈ 94 ms");
+    expect(q("sound-quality-live-bridge-note")?.textContent).toBe(
+      "Böngésző szól, ezért most rövid úton megy: a beállított szűrő helyett a libsoxr lineáris fázisú szűrője dolgozik."
+    );
+    act(() => useSystemStore.setState({ lastStatus: status({ latencyMs: 740, shortFailed: true }) }));
+    expect(q("sound-quality-live-bridge-note")?.textContent).toContain("ezen a gépen akadozott");
+    act(() => useSystemStore.setState({ lastStatus: status({ latencyMs: 740 }) }));
+    expect(q("sound-quality-live-bridge-note")).toBeNull();
+  });
+
   it("Windows, böngésző szól: a kártya kimondja az okot és a teljes késést; a böngésző átírható zenére és vissza", () => {
     useSystemStore.setState({ lastStatus: { platform: "windows", liveUpsample: { active: true, latencyMs: 90 } } as never });
     ingest(WIN_BROWSER);

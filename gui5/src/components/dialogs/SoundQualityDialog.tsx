@@ -53,8 +53,10 @@ export function SoundQualityDialog() {
   const cap = quality.liveCap;
   const browserCaps = browserCapPlatform(lastStatus);
   const videoWarnKey = videoWarnKeyFor(cap, browserCaps);
-  // Windowson és macOS-en a motor nem figyeli a hangforrást, ha a lánc késése eleve a korlát alatt van
-  const capNotNeeded = browserCaps && cap?.reason === "idle" && !cap.active && quality.live.ms <= quality.liveCapMs;
+  // Az élő út részei: csak az látszik, amelyik fut, és amelyiket a motor ismeri
+  const parts = livePathParts(quality, lastStatus);
+  // Windowson és macOS-en a motor nem figyeli a hangforrást, ha a lánc késése eleve a korlát alatt van, és a „Minden hang” útja is rövid
+  const capNotNeeded = browserCaps && cap?.reason === "idle" && !cap.active && quality.live.ms <= quality.liveCapMs && (parts.bridge ?? 0) <= 150;
   const capReasonKey = capNotNeeded
     ? "sq.cap.reason.notNeeded"
     : cap?.reason === "settling" && browserCaps
@@ -67,11 +69,17 @@ export function SoundQualityDialog() {
   const isCustom = quality.tier === "custom";
   const activeTier = isCustom ? null : (quality.tier as Tier);
 
-  // Az élő út részei: csak az látszik, amelyik fut, és amelyiket a motor ismeri
-  const parts = livePathParts(quality, lastStatus);
-  const partRows: { id: string; label: string; ms: number | null }[] = [
+  const lu = lastStatus?.liveUpsample;
+  const bridgeNote = !lu?.active
+    ? null
+    : lu.shortPath
+      ? t(cap?.reason === "browser" ? "sq.path.shortBrowser" : "sq.path.short")
+      : lu.shortFailed
+        ? t("sq.path.shortFailed")
+        : null;
+  const partRows: { id: string; label: string; ms: number | null; note?: string | null }[] = [
     { id: "modules", label: t("sq.path.modules"), ms: parts.modules },
-    { id: "bridge", label: t("ups.chainLive"), ms: parts.bridge },
+    { id: "bridge", label: t("ups.chainLive"), ms: parts.bridge, note: bridgeNote },
     { id: "output", label: t("sq.path.output"), ms: parts.output },
   ];
 
@@ -246,9 +254,14 @@ export function SoundQualityDialog() {
                   </span>
                 </div>
                 {partRows.map((r) => r.ms !== null && (
-                  <div key={r.id} className="flex items-center justify-between gap-2 ps-3" data-testid={`sound-quality-live-${r.id}`}>
-                    <span className="text-ink-muted">{r.label}</span>
-                    <span className="font-mono tabular-nums text-ink-muted">{aboutMs(r.ms)}</span>
+                  <div key={r.id} className="ps-3">
+                    <div className="flex items-center justify-between gap-2" data-testid={`sound-quality-live-${r.id}`}>
+                      <span className="text-ink-muted">{r.label}</span>
+                      <span className="font-mono tabular-nums text-ink-muted">{aboutMs(r.ms)}</span>
+                    </div>
+                    {r.note && (
+                      <p className="m-0 text-[11px] text-ink-muted" data-testid={`sound-quality-live-${r.id}-note`}>{r.note}</p>
+                    )}
                   </div>
                 ))}
                 <p className="m-0 mb-1 ps-3 text-[11px] text-ink-muted" data-testid="sound-quality-live-missing">

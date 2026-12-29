@@ -2706,11 +2706,13 @@ int main(int argc, char* argv[]) {
                           static_cast<unsigned long long>(uProcessed), uDelayMs);
             // Élő út (más programból az Aqulify eszközre szóló hang): saját motor (libsoxr / Aqulify FFT64 / FFT-DD) vagy PipeWire
             char lbuf[384];
-            bool liveSafetyOff = false;
+            bool liveSafetyOff = false, liveShort = false, liveShortFailed = false;
             {
                 std::lock_guard<std::mutex> lk(liveMu);
                 const bool ownOn = node.liveUpsampleActive() && liveOwnTarget > 0;
                 const auto bst = ownOn ? node.liveUpsampleStatus() : livebridge::BridgeStatus{};
+                liveShort = bst.shortPath;
+                liveShortFailed = bst.shortFailed;
                 const std::string guardReason = (!ownOn && liveOwnTarget > 0) ? node.liveUpsampleGuardReason() : std::string();
                 const bool active = ownOn || liveForced > 0;
                 const char* conv = ownOn
@@ -2738,6 +2740,9 @@ int main(int argc, char* argv[]) {
                 liveSafetyOff = !ownOn && node.liveUpsampleSafetyOff();
             }
             std::string liveJson = lbuf;
+            // Új mezők, csak amikor igazak: a híd rövid úton szól, illetve a rövid út ezen a gépen elakadt
+            for (const auto& [on, key] : { std::pair<bool, const char*>{ liveShort, "shortPath" }, { liveShortFailed, "shortFailed" } })
+                if (on && !liveJson.empty() && liveJson.back() == '}') liveJson.insert(liveJson.size() - 1, std::string(",\"") + key + "\":true");
             // Új mező, csak amikor igaz (terv 5.1); a tanácsadó kapcsolójától független.
             if (liveSafetyOff && !liveJson.empty() && liveJson.back() == '}') {
                 liveJson.insert(liveJson.size() - 1, ",\"safetyOff\":true");
