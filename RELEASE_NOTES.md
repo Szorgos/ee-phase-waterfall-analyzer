@@ -29,10 +29,14 @@ Az Aqulify mostantól videót is lejátszik: nézhetsz benne koncertfelvételt v
 - **Jelölések** a számok kedvenc pontjain. Csak a te gépeden maradnak.
 - **Átírható billentyűk:** Beállítások › Billentyűk.
 
+**Szobamérés**
+- **Bal–jobb igazítás:** ha a mérés szerint az egyik hangfal később vagy halkabban szól, egy gombbal kiegyenlítheted. A mérés helyén ülve a középre kevert hangok, például az énekes, pontosabban középre kerülhetnek. Hogy mennyit hallasz belőle, az a szobától és az elhelyezéstől is függ.
+- **Mérés egyszerű mikrofonnal:** ha a mikrofonodhoz nincs kalibrációs fájl, az új mérés a „Hangzást megőrző” céllal indul, mert ez egyszerű mikrofonnal is megbízhatóbb. Másikat bármikor választhatsz.
+
 **Könnyebb megnyitás**
-- **Megnyitás gomb minden lapon,** zenéhez, filmhez és mappához (Ctrl+O).
+- **Megnyitás gomb minden lapon,** zenéhez, filmhez és mappához (Ctrl+O, macOS-en Cmd+O).
 - **Filmek a Zenetár mappáiban:** kis képpel, hosszal és a hátralévő idővel.
-- **„Megnyitás ezzel”** a fájlkezelőből, Windowson és Linuxon, és zenét is ráhúzhatsz az ablakra. Az alapértelmezett lejátszódat nem írjuk át.
+- **„Megnyitás ezzel”** a fájlkezelőből, és zenét is ráhúzhatsz az ablakra (Windows és Linux). Az alapértelmezett lejátszódat nem írjuk át.
 
 **Kisebb késés böngészős videónál**
 - **Magától rövid útra vált,** amikor böngésző szól (Windows; macOS-en a 14.2-es rendszertől). „Minden hang” módban, néma linuxos próbán, hosszú szűrővel a teljes késés 905 ms-ról 133 ms-ra csökkent; a te gépeden ettől eltérhet. macOS-en a „Minden hang” mód nem vált rövidre.
