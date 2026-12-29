@@ -2847,6 +2847,9 @@ int main(int argc, char* argv[]) {
     for (int p : ports) {
         auto b = std::make_unique<WebSocketBridge>(p);
         b->setHeadlessMode(headlessDec.headless);
+        // Képernyő nélküli (headless) első indítás: automatikusan gazdátlan (claimable) módban indul
+        b->setRemoteAtStart(listenLan ? WebSocketBridge::RemoteAtStart::On
+                            : headlessDec.headless ? WebSocketBridge::RemoteAtStart::OnIfNew : WebSocketBridge::RemoteAtStart::AsSaved);
         if (b->start(cb)) {
             if (ports.size() > 1 && p != kEnginePorts[0]) defaultPortBusy.store(true, std::memory_order_relaxed);
             bridge = std::move(b);
@@ -2862,11 +2865,8 @@ int main(int argc, char* argv[]) {
     }
 
     if (listenLan) {
-        bridge->setRemoteEnabled(true, /*openPairCode=*/!headlessDec.headless);
         std::cout << "[Hálózat] Távvezérlés parancssorból bekapcsolva (--listen lan).\n";
-    } else if (headlessDec.headless && !bridge->remoteEnabled() && linux_store::loadRemote().empty()) {
-        // Képernyő nélküli (headless) első indítás: automatikusan gazdátlan (claimable) módban indul
-        bridge->setRemoteEnabled(true, /*openPairCode=*/false);
+    } else if (bridge->remoteStartedAsNew()) {
         std::cout << "[Headless] Képernyő nélküli mód: gazdátlan beállítás aktív (mDNS claimable=1).\n";
     }
 

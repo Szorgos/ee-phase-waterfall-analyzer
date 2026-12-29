@@ -965,6 +965,60 @@ void testPiDisplayProtocol() {
     bridge.stop();
 }
 
+/** A hálózati elérés bekapcsolása indításkor: a híd szálának indulása előtt, a hívó szálán. */
+void testRemoteAtStart() {
+    std::cout << "[10] Hálózati elérés bekapcsolása indításkor...\n";
+    using At = WebSocketBridge::RemoteAtStart;
+    std::string store;
+    int saves = 0;
+    std::thread::id savedBy;
+    BridgeCallbacks cb;
+    cb.loadRemote = [&] { return store; };
+    cb.saveRemote = [&](const std::string& d) { store = d; ++saves; savedBy = std::this_thread::get_id(); return true; };
+    const auto prepare = [](WebSocketBridge& b, At mode, bool headless) {
+        b.setHeadlessMode(headless);
+        b.setRemotePortForTest(27988);
+        b.setRemoteAtStart(mode);
+    };
+    {
+        WebSocketBridge b(27987);
+        prepare(b, At::OnIfNew, true);
+        check(b.start(cb), "[10] első indítás: a híd elindult");
+        check(b.remoteStartedAsNew() && b.isClaimable() && b.mdnsClaimable() && !b.pairingOpen(), "[10] visszatéréskor már gazdátlan, párosító kód nélkül");
+        check(saves == 1 && store.find("\"enabled\":true") != std::string::npos && savedBy == std::this_thread::get_id(),
+              "[10] egyszer mentve, a hívó szálán");
+        const net::socket_t s = connectLoopback(27988);
+        check(s != net::kInvalidSocket, "[10] a hálózati port figyel");
+        net::closeSocket(s);
+
+        // foglalt port: a sikertelen példány nem ment, és nem nyit portot
+        const std::string before = store;
+        store.clear();
+        WebSocketBridge busy(27987);
+        prepare(busy, At::OnIfNew, true);
+        check(!busy.start(cb) && saves == 1 && store.empty() && !busy.remoteEnabled() && !busy.isClaimable(), "[10] foglalt port: semmi nem változik");
+        store = before;
+        b.stop();
+    }
+    {
+        // a felhasználó kikapcsolta: a képernyő nélküli indítás nem írja felül
+        const std::string off = "{\"enabled\":false,\"port\":27988,\"machine\":\"deadbeef12345678\",\"devices\":[]}";
+        store = off;
+        saves = 0;
+        WebSocketBridge b(27987);
+        prepare(b, At::OnIfNew, true);
+        check(b.start(cb) && !b.remoteEnabled() && !b.remoteStartedAsNew() && saves == 0 && store == off, "[10] mentett beállításnál marad, ami volt");
+        b.stop();
+    }
+    {
+        // --listen lan: a mentettet is bekapcsolja, képernyős gépen párosító kóddal
+        WebSocketBridge b(27987);
+        prepare(b, At::On, false);
+        check(b.start(cb) && b.remoteEnabled() && b.pairingOpen() && saves == 1 && savedBy == std::this_thread::get_id(), "[10] --listen lan: bekapcsol, kóddal");
+        b.stop();
+    }
+}
+
 } // namespace
 
 int main() {
@@ -978,6 +1032,7 @@ int main() {
     testClaimAudioWavBuild();
     testDesktopNotClaimable();
     testPiDisplayProtocol();
+    testRemoteAtStart();
     net::cleanup();
 
     std::cout << "\nEredmény: " << g_pass << " OK, " << g_fail << " HIBA.\n";
