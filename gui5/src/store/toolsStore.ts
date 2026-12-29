@@ -8,6 +8,7 @@ import { translate } from "@/i18n";
 import { withoutBidiMarks } from "@/i18n/bidi";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore, withoutChainAutosave } from "@/store/dspStore";
+import { delaysWithoutAlign, useLrAlignStore } from "@/store/lrAlignStore";
 import { registerProfileRenameHook } from "@/store/profileRenameHooks";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -20,6 +21,7 @@ import {
   type LastSeenMic,
 } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
+import { pointLr } from "@/dsp/lrAlign";
 import { csdRequest, spectrogramRequest } from "@/dsp/noiseRing";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import {
@@ -771,8 +773,7 @@ function takeRoomSnapshot(limiterAutoOn: boolean): RoomPreApplySnapshot {
     eqOn: dsp.modules.eq,
     limiterOn: dsp.modules.limiter,
     limiterAutoOn,
-    delayL: dsp.outstage.delayL,
-    delayR: dsp.outstage.delayR,
+    ...delaysWithoutAlign(),
     invertL: dsp.outstage.invertL,
     invertR: dsp.outstage.invertR,
     conv: takeConvolver(),
@@ -832,10 +833,12 @@ function restoreRoomSnapshot(snap: RoomPreApplySnapshot, abOriginal: boolean): v
   if (snap.limiterAutoOn) withoutChainAutosave(() => dsp.setModuleEnabled("limiter", snap.limiterOn));
   // Késleltetés és polaritás: az alkalmazás a mérés értékeit írta be. Mindig megy (a motor a változatlan
   // értéket nem alkalmazza újra), így akkor is helyreáll, ha az alkalmazás utáni állapot még nem ért ide.
+  // Az élő bal–jobb igazítás a korrekció visszavonása után is megmarad
+  const delays = useLrAlignStore.getState().delaysAfterUndo(snap);
   withoutChainAutosave(() =>
     dsp.setOutstage({
-      delayL: snap.delayL,
-      delayR: snap.delayR,
+      delayL: delays.delayL,
+      delayR: delays.delayR,
       invertL: snap.invertL,
       invertR: snap.invertR,
     })
@@ -1441,6 +1444,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       const before = get().room;
       const known = !freshRaw && isEngineMeasurement(before, Array.isArray(m.points) ? m.points : []);
       const kept = freshRaw || known ? null : loadRoomFilters(m);
+      if (m.verify === true) useLrAlignStore.getState().noteVerify(pointLr(m.points?.[0]), m.verify_points ?? []);
       const carry = (off: RoomBandOff) => carryRoomBandOff(before.result, m, off);
       const filters = known
         ? { bandOff: carry(before.bandOff), appliedBandOff: carry(before.appliedBandOff) }
@@ -2563,6 +2567,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         bands: res.bands ?? [],
       });
     }
+    // A motor a késleltetést is felülírta (0), a megfordítást pedig törölte: az élő bal–jobb igazítás újra beáll
+    useLrAlignStore.getState().reassert({ left: ch !== "right", right: ch !== "left" });
     // A Részletes után a Convolver csak az új EQ életbe lépése után kapcsol ki: közben a nyers jel nem szólal meg
     if (r.appliedDetailed) restoreUserConvolver(snapshot, false, r.appliedDetailed.id);
 
@@ -2625,6 +2631,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         dsp.setOutstage({ delayL: os.delayL, delayR: os.delayR, invertL: os.invertL, invertR: os.invertR })
       );
     }
+    // Az alkalmazás válasza még a visszaírás előtti állapotot hozza: igazításnál a felület újra lekérdez
+    useLrAlignStore.getState().reassert();
 
     set((prev) => ({
       room: {

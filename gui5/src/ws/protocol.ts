@@ -1114,6 +1114,13 @@ export interface VerifyPointSummary {
   peak_db: number;
   /** N8: a mérés ideje (Unix-másodperc); régebbi motornál vagy ismeretlen időnél hiányzik */
   measured_at?: number;
+  /**
+   * A pont saját bal–jobb különbsége (pozitív: a jobb érkezik később, ill. a jobb a hangosabb). Hiányzik régebbi motornál, egycsatornás
+   * mérésnél, és ha a sor első pontját (a hallgatóhelyet) törölték.
+   */
+  lr_delay_ms?: number;
+  lr_level_diff_db?: number;
+  lr_polarity_differs?: boolean;
 }
 
 /** N8: a mérések lemezre mentésének állapota; amíg a mentés tart (és régebbi motornál), a mező hiányzik. */
@@ -1140,6 +1147,13 @@ export interface MeasurementPointSummary {
   mic_name?: string;
   /** a kalibrációtár azonosítója; kézzel küldött kalibrációnál és kalibráció nélkül is hiányzik */
   cal_id?: string;
+  /**
+   * A pont saját bal–jobb különbsége (pozitív: a jobb érkezik később, ill. a jobb a hangosabb). Hiányzik régebbi motornál, egycsatornás
+   * mérésnél, és ha a sor első pontját (a hallgatóhelyet) törölték.
+   */
+  lr_delay_ms?: number;
+  lr_level_diff_db?: number;
+  lr_polarity_differs?: boolean;
 }
 
 /** A mért IR csatornája: "both" mérésnél bal és jobb, egycsatornásnál "left" / "right" */
