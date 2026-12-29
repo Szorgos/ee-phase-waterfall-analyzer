@@ -7631,30 +7631,42 @@ static void testSubsonicRecommend() {
     CHECK(recommendSubsonicHz(300.0, 30.0, 10.0) == 0 && recommendSubsonicHz(NAN, 30.0, 10.0) == 0 &&
           recommendSubsonicHz(55.0, NAN, 10.0) == 0, "300 Hz (nincs alsó pont) és NaN: nincs javaslat");
 
-    // 4. A mérési eredmény mezője: alsó vágású hangfal és sík hangfal. A szintetikus szoba csak csúcs- és magas polcszűrőt
-    //    ismer, ezért a mély esést +12 dB-es magas polc adja (a középsávhoz mérve a mély 12 dB-lel lejjebb van)
-    auto measure = [](FakeWorld& w, const char* channel) {
+    // 4. A mérési eredmény mezője: kalibráció nélkül 0, kalibrálttal alsó vágású és sík hangfal. A szintetikus szoba
+    //    csak csúcs- és magas polcszűrőt ismer, ezért a mély esést +12 dB-es magas polc adja (a középsávhoz mérve a mély
+    //    12 dB-lel lejjebb van)
+    auto measure = [](FakeWorld& w, const char* channel, bool calibrated) {
         MeasurementSession s(fakeDeps(w));
         MeasureConfig cfg;
         cfg.durationSec = 1.0f;
         cfg.channel = channel;
         cfg.targetType = "flat";
         cfg.smoothingFraction = 12;
+        if (calibrated) cfg.micCal = { { 20.0f, 0.0f }, { 1000.0f, 0.0f }, { 20000.0f, 0.0f } };
         std::string err;
         const bool started = s.startMeasurement(cfg, "mic1", err);
         CHECK(started, "S2b mérés elindul (%s, %s)", channel, err.c_str());
         return started ? waitFor(w, s, "measurement_result", 20.0) : std::string();
     };
     {
+        FakeWorld wUncal;
+        wUncal.roomL.noiseLevel = wUncal.roomR.noiseLevel = 0.0f;
+        wUncal.roomL.acousticFilters = { { 3, 70.0f, +12.0f, 0.71f } };
+        const std::string resUncal = measure(wUncal, "left", false);
+        const double f6Uncal = jsonNum(resUncal, "speaker_low_cutoff_hz");
+        const double recUncal = jsonNum(resUncal, "recommended_subsonic_hz");
+        CHECK(!resUncal.empty() && f6Uncal > 24.0 && recUncal == 0.0,
+              "kalibráció nélkül (f6 %.1f Hz): recommended_subsonic_hz 0 (kapott %.0f)", f6Uncal, recUncal);
+
         FakeWorld w;
         w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
         w.roomL.acousticFilters = { { 3, 70.0f, +12.0f, 0.71f } };
-        const std::string res = measure(w, "left");
+        const std::string res = measure(w, "left", true);
         const double f6 = jsonNum(res, "speaker_low_cutoff_hz"), snr = jsonNum(res, "snr_db");
         const std::vector<double> fr = jsonArr(res, "freqs");
         const double rec = jsonNum(res, "recommended_subsonic_hz");
         const int want = fr.empty() ? -1 : recommendSubsonicHz(f6, snr, fr.front());
-        std::printf("   -> alsó vágású hangfal: f6 %.1f Hz, SNR %.1f dB, javaslat %.0f Hz\n", f6, snr, rec);
+        std::printf("   -> alsó vágású hangfal: f6 %.1f Hz, SNR %.1f dB, javaslat %.0f Hz (kalibráció nélkül: %.0f Hz)\n",
+                    f6, snr, rec, recUncal);
         CHECK(!res.empty() && f6 > 24.0 && rec > 0 && static_cast<int>(rec) == want,
               "alsó vágású hangfal: f6 %.1f Hz, SNR %.1f dB -> recommended_subsonic_hz %.0f (a függvényé: %d)", f6, snr, rec, want);
     }
@@ -7663,7 +7675,7 @@ static void testSubsonicRecommend() {
         w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
         w.roomL.acousticFilters.clear();
         w.roomR.acousticFilters.clear();
-        const std::string res = measure(w, "left");
+        const std::string res = measure(w, "left", true);
         const std::vector<double> fr = jsonArr(res, "freqs");
         CHECK(!res.empty() && jsonNum(res, "recommended_subsonic_hz") == 0.0 && !fr.empty() &&
               jsonNum(res, "speaker_low_cutoff_hz") <= fr.front() + 1e-3,
@@ -7674,7 +7686,7 @@ static void testSubsonicRecommend() {
         w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
         w.roomL.acousticFilters = { { 3, 110.0f, +12.0f, 0.71f } };
         w.roomR.acousticFilters = { { 3, 50.0f, +12.0f, 0.71f } };
-        const std::string res = measure(w, "both");
+        const std::string res = measure(w, "both", true);
         const double fl = jsonNum(res, "speaker_low_cutoff_left_hz"), fr6 = jsonNum(res, "speaker_low_cutoff_right_hz");
         const double favg = jsonNum(res, "speaker_low_cutoff_hz"), snr = jsonNum(res, "snr_db");
         const std::vector<double> fr = jsonArr(res, "freqs");

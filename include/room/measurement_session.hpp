@@ -3864,7 +3864,10 @@ private:
         o << ",\"delay_ms\":0,\"inverted\":false";
         // S2b: javasolt védő mélyvágás (Hz, 0 = nincs javaslat) a hangfal alsó pontjából; kétcsatornás mérésnél a
         // kisebbik alsó pont számít, hogy a tűrés mindkét hangfalra teljesüljön. K30: telefonos ponttal nincs javaslat.
-        if (anyPhonePoint(pts)) {
+        // Kalibráció nélküli mérésnél sincs javaslat, mert a mért alsó határ a mikrofon esését is tartalmazza.
+        const bool calibrated = !cfg.micCal.empty() || !cfg.calId.empty() ||
+            (!pts.empty() && std::all_of(pts.begin(), pts.end(), [](const StoredPoint& p) { return !p.meta.calId.empty(); }));
+        if (anyPhonePoint(pts) || !calibrated) {
             o << ",\"recommended_subsonic_hz\":0";
         } else {
             double f6 = r.speakerLowCutoffHz;

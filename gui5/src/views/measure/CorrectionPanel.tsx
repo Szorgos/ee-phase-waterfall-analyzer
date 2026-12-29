@@ -101,8 +101,9 @@ export function CorrectionPanel({ t }: { t: T }) {
   const computedPreampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
 
   // Hangzást megőrző cél: a motor a mért görbéből készíti, ezért a mély/magas/töréspont csúszkának nincs hatása.
-  // Kalibráció nélküli mérésnél ajánljuk, de magától soha nem kapcsol be. Visszatöltött mérésnél a hiányzó fájlnév nem
-  // jelenti, hogy nem volt kalibráció; fájlból betöltött mérést a motor nem számol újra.
+  // Kalibráció nélküli új méréssorozatnál automatikusan ezzel indul (ha a felhasználó még nem választott célt); ha
+  // másik célt választ kalibráció nélkül, a figyelmeztetés és a gomb megjelenik. Visszatöltött mérésnél a hiányzó
+  // fájlnév nem jelenti, hogy nem volt kalibráció; fájlból betöltött mérést a motor nem számol újra.
   const preserve = room.target === "room_preserve";
   /** A csúszkák alapértékei: a választott célgörbéé. */
   const def = ROOM_TARGET_DEFAULTS[room.target];
@@ -170,11 +171,18 @@ export function CorrectionPanel({ t }: { t: T }) {
       )}
 
       {preserve ? (
-        <p className="m-0 text-[11px] text-ink-muted" data-testid="room-preserve-help">
-          <span className="font-medium text-ink">{t("rw.targetPreserve")}</span>
-          <br />
-          {t("rw.preserveHelp")}
-        </p>
+        <div className="flex flex-col gap-1" data-testid="room-preserve-help">
+          <p className="m-0 text-[11px] text-ink-muted">
+            <span className="font-medium text-ink">{t("rw.targetPreserve")}</span>
+            <br />
+            {t("rw.preserveHelp")}
+          </p>
+          {room.targetAuto && uncalibrated && !phoneSeries && !room.loadedFromFile && (
+            <p className="m-0 text-[11px] text-ink-muted" data-testid="room-preserve-auto-note">
+              {t("rw.preserveAutoNote")}
+            </p>
+          )}
+        </div>
       ) : (
         uncalibrated &&
         !phoneSeries &&

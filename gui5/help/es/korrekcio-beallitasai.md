@@ -9,7 +9,7 @@ keywords: [corrección, curva objetivo, graves, agudos, headroom, A/B]
 phrases: [demasiada o poca corrección, ajustes de corrección de sala, cuántos graves conservar]
 related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, profil-mentese, preamp-tulvezerles]
 checked: 8362dfa
-source: 76921fc45f77
+source: b9dd38186db1
 ---
 
 **En resumen:** después de medir, aquí decides cómo debe ser la corrección antes de aplicarla.
@@ -46,7 +46,7 @@ Menos retumbe y graves más uniformes. En [Escuchar](ui:res.listen.title) puedes
 ## Límites
 - No se crea corrección a partir de una serie medida con micrófono de teléfono.
 - El programa recorta sobre todo picos por debajo de 500 Hz. Realza como máximo 3 dB en total.
-- Con el objetivo [Conservar el sonido (solo problemas de sala)](ui:rw.targetPreserve), no se pueden cambiar graves, agudos
+- Con el objetivo [Conservar el sonido (solo problemas de sala) – también con micrófono sencillo](ui:rw.targetPreserve), no se pueden cambiar graves, agudos
   ni codo.
 - Si la corrección necesita reducir el preamp (bajar el sonido general), el programa también activa el limitador para evitar
   distorsión.

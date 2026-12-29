@@ -44,6 +44,6 @@ Kevesebb dübörgést és egyenletesebb mélyet. A [Hallgasd meg](ui:res.listen.
 ## Korlátok
 - Telefonos mikrofonnal mért sorozatból nem készül korrekció.
 - A program főleg az 500 Hz alatti kiemeléseket vágja. Emelni legfeljebb 3 dB-t emel összesen.
-- A [Hangzást megőrző (csak a szoba hibái)](ui:rw.targetPreserve) célnál a mélyek, magasak és a töréspont nem állítható.
+- A [Hangzást megőrző (csak a szoba hibái) – egyszerű mikrofonnal is](ui:rw.targetPreserve) célnál a mélyek, magasak és a töréspont nem állítható.
 - Ha a korrekció előerősítést (a teljes hang halkítását) kér, a program a limitert is bekapcsolja, hogy ne torzítson.
 - A [Mélyvágás](ui:subrec.title) javaslat magától nem kapcsol be.

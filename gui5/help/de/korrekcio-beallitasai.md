@@ -9,7 +9,7 @@ keywords: [Korrektur, Zielkurve, Bass, Höhen, Headroom, A/B]
 phrases: [zu viel oder zu wenig Korrektur, Einstellungen der Raumkorrektur, wie viel Bass behalten]
 related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, profil-mentese, preamp-tulvezerles]
 checked: 8362dfa
-source: 76921fc45f77
+source: b9dd38186db1
 ---
 
 **Kurz gesagt:** Nach dem Messen legen Sie hier fest, wie die Korrektur aussehen soll, bevor Sie sie anwenden.
@@ -47,7 +47,7 @@ Weniger Dröhnen und gleichmäßigeren Bass. Unter [Anhören](ui:res.listen.titl
 ## Grenzen
 - Aus einer mit einem Telefonmikrofon gemessenen Reihe wird keine Korrektur erstellt.
 - Das Programm senkt vor allem Spitzen unter 500 Hz ab. Insgesamt hebt es höchstens um 3 dB an.
-- Bei der Zielkurve [Klang bewahren (nur Raumprobleme)](ui:rw.targetPreserve) lassen sich Bass, Höhen und Übergang nicht
+- Bei der Zielkurve [Klang bewahren (nur Raumprobleme) – auch mit einfachem Mikrofon](ui:rw.targetPreserve) lassen sich Bass, Höhen und Übergang nicht
   ändern.
 - Wenn die Korrektur eine Preamp-Absenkung (Leiserstellen des gesamten Tons) braucht, schaltet das Programm auch den Limiter
   ein, um Verzerrungen zu vermeiden.
