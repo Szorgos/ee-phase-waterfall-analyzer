@@ -10297,6 +10297,105 @@ static void testBridgeChangeView() {
     rt.join();
 }
 
+/**
+ * Jelölések élő továbbítása (helyi, admin távoli, vendég távoli kliens):
+ * - zene jelölésénél minden csatlakozott kliens megkapja a `marks` üzenetet;
+ * - film jelölésénél a helyi és a rendszergazda távoli kliens igen, a vendég nem.
+ */
+static void testBridgeMarksBroadcast() {
+    std::printf("\n[Jelölések élő továbbítása: helyi, admin, vendég]\n");
+    const std::string adminTok = bridge_detail::randomHex(32);
+    const std::string guestTok = bridge_detail::randomHex(32);
+    const std::string remoteDoc =
+        "{\"enabled\":true,\"port\":28999,\"devices\":["
+        "{\"id\":\"a1a2a3a4\",\"name\":\"AdminTel\",\"hash\":\"" + bridge_detail::sha1Hex(adminTok) + "\",\"admin\":true,\"created\":0,\"last\":0},"
+        "{\"id\":\"b1b2b3b4\",\"name\":\"VendegTel\",\"hash\":\"" + bridge_detail::sha1Hex(guestTok) + "\",\"admin\":false,\"created\":0,\"last\":0}"
+        "]}";
+
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [] { return transparentParams(); };
+    cb.setParams = [](const ParamData&) {};
+    cb.loadRemote = [&] { return remoteDoc; };
+    cb.saveRemote = [](const std::string&) { return true; };
+    cb.playbackRequest = [](const std::string&, const json::Value& msg, bool guest) -> std::string {
+        const std::string id = msg.get("id") ? msg.get("id")->stringOr("") : "";
+        const std::string title = msg.get("title") ? msg.get("title")->stringOr("") : "";
+        const bool video = id.rfind("v_", 0) == 0;
+        if (video && guest)
+            return "{\"type\":\"marks\",\"id\":\"" + id + "\",\"items\":[],\"error\":\"remote\"}";
+        return "{\"type\":\"marks\",\"id\":\"" + id + "\",\"items\":[{\"n\":1,\"t\":12,\"title\":\"" + title + "\"}]}";
+    };
+
+    WebSocketBridge bridge(28998);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul a jelölés-továbbítás tesztjéhez (28998)");
+    if (!started) return;
+
+    net::socket_t local = wsConnectLive(28998, "/");
+    CHECK(local != net::kInvalidSocket, "helyi kliens csatlakozik");
+    const int remotePort = liveRemotePort(local, 28999);
+    net::socket_t admin = remotePort ? wsConnectLive(remotePort, "/?token=" + adminTok + "&client=aqulify_remote&name=AdminTel")
+                                     : net::kInvalidSocket;
+    net::socket_t guest = remotePort ? wsConnectLive(remotePort, "/?token=" + guestTok + "&client=aqulify_remote&name=VendegTel")
+                                     : net::kInvalidSocket;
+    CHECK(admin != net::kInvalidSocket && guest != net::kInvalidSocket, "admin és vendég távoli kliens csatlakozik");
+
+    if (local != net::kInvalidSocket && admin != net::kInvalidSocket && guest != net::kInvalidSocket) {
+        // A kezdeti state / paired üzenetek elnyelése
+        recvFor(local, 250);
+        recvFor(admin, 250);
+        recvFor(guest, 250);
+
+        // 1. Zene jelölése helyi kliensről -> minden csatlakozott kliens megkapja (helyi válasz + admin + vendég)
+        wsSendText(local, "{\"type\":\"mark_add\",\"id\":\"t_1\",\"t\":12,\"title\":\"Refren\"}");
+        const std::string l1 = wsWaitFor(local, "\"type\":\"marks\"", 1500);
+        const std::string a1 = wsWaitFor(admin, "\"type\":\"marks\"", 1500);
+        const std::string g1 = wsWaitFor(guest, "\"type\":\"marks\"", 1500);
+        CHECK(l1.find("\"id\":\"t_1\"") != std::string::npos && l1.find("Refren") != std::string::npos,
+              "zene jelölése: a helyi küldő megkapja a választ");
+        CHECK(a1.find("\"id\":\"t_1\"") != std::string::npos && a1.find("Refren") != std::string::npos,
+              "zene jelölése: az admin telefon élőben megkapja");
+        CHECK(g1.find("\"id\":\"t_1\"") != std::string::npos && g1.find("Refren") != std::string::npos,
+              "zene jelölése: a vendég telefon is élőben megkapja");
+
+        // 2. Film jelölése helyi kliensről -> az admin megkapja, a vendég NEM
+        wsSendText(local, "{\"type\":\"mark_add\",\"id\":\"v_1\",\"t\":60,\"title\":\"Jelenet\"}");
+        const std::string l2 = wsWaitFor(local, "\"id\":\"v_1\"", 1500);
+        const std::string a2 = wsWaitFor(admin, "\"id\":\"v_1\"", 1500);
+        const std::string g2 = recvFor(guest, 350);
+        CHECK(l2.find("Jelenet") != std::string::npos && a2.find("Jelenet") != std::string::npos,
+              "film jelölése (helyi): a helyi és az admin telefon megkapja");
+        CHECK(g2.find("\"id\":\"v_1\"") == std::string::npos && g2.find("Jelenet") == std::string::npos,
+              "film jelölése (helyi): a vendég telefon nem kapja meg");
+
+        // 3. Film jelölésének átnevezése admin telefonról -> a helyi megkapja, a vendég NEM
+        wsSendText(admin, "{\"type\":\"mark_rename\",\"id\":\"v_1\",\"n\":1,\"title\":\"UjCim\"}");
+        const std::string a3 = wsWaitFor(admin, "UjCim", 1500);
+        const std::string l3 = wsWaitFor(local, "UjCim", 1500);
+        const std::string g3 = recvFor(guest, 350);
+        CHECK(a3.find("\"id\":\"v_1\"") != std::string::npos && l3.find("\"id\":\"v_1\"") != std::string::npos,
+              "film átnevezése (admin): az admin és a helyi kliens megkapja");
+        CHECK(g3.find("UjCim") == std::string::npos && g3.find("\"id\":\"v_1\"") == std::string::npos,
+              "film átnevezése (admin): a vendég telefon nem kapja meg");
+
+        // 4. Vendég film-jelölése hibát ad, és nem továbbítódik senkinek
+        wsSendText(guest, "{\"type\":\"mark_add\",\"id\":\"v_1\",\"t\":90,\"title\":\"Tiltott\"}");
+        const std::string g4 = wsWaitFor(guest, "\"error\":\"remote\"", 1500);
+        const std::string l4 = recvFor(local, 300);
+        const std::string a4 = recvFor(admin, 300);
+        CHECK(g4.find("\"error\":\"remote\"") != std::string::npos,
+              "film jelölése (vendég): remote hibát kap");
+        CHECK(l4.find("Tiltott") == std::string::npos && a4.find("Tiltott") == std::string::npos,
+              "film jelölése (vendég): hibás kérés nem továbbítódik");
+    }
+    if (local != net::kInvalidSocket) net::closeSocket(local);
+    if (admin != net::kInvalidSocket) net::closeSocket(admin);
+    if (guest != net::kInvalidSocket) net::closeSocket(guest);
+    bridge.stop();
+}
+
 int main(int argc, char** argv) {
     const OwnTempDir ownTemp;
     // "test_core xguard": csak a hangszóróvédelem döntései
@@ -10531,6 +10630,7 @@ int main(int argc, char** argv) {
     testBridgeHarmonics();
     testBridgeCompressor();
     testBridgeChangeView();
+    testBridgeMarksBroadcast();
     testProfileCliA9();
 #ifdef __linux__
     testTerminateOwnProcesses();
