@@ -157,11 +157,16 @@ public:
      *  "loop": részlet ismétlése; "substyle": a feliratok kinézete; "sub2": második felirat;
      *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója. */
     std::string featuresJson() const {
-        return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + "]";
+        return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\"") + (colorsUsable_ ? ",\"picture\"" : "") + (h_.findCrop ? ",\"crop\"" : "") + (colorsUsable_ && h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + "]";
     }
 
     /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */
     void compare(bool on, double x);
+    /**
+     * Használhatók-e a színek és az Előtte / Utána vonal. HDR-kimeneten nem: a libmpv skálája ott a jel fényességét sokszorozza
+     * (fényerő +10: 100 helyett 263 nit). A beállított értékek megmaradnak, csak nem hatnak; a képességek listája is követi.
+     */
+    void setColorsUsable(bool on);
     /** Változott a kép helye vagy mérete: az Előtte / Utána kép újra elkészül. */
     void pictureMoved() { if (comparing_) comparePages(true); }
     /** A findCrop válasza. */
@@ -209,6 +214,8 @@ private:
     void startNow();
     void applyMirror(bool on);
     void applyColors(bool on);
+    void applyPeak();
+    void settleColors();
     void applyCrop(const Crop& c);
     void applyRotation(int degrees);
     void redrawPaused();
@@ -274,6 +281,7 @@ private:
     Crop crop_;                         // ami most a libmpv-nél van (w = 0: nincs levágás)
     int rotate_ = 0, rotateShown_ = 0;  // a kért forgatás, és a kirajzolt kép várt állása a film saját forgatásával együtt
     int redraws_ = 0;                   // álló képnél ennyiszer kérhető még újra ugyanaz a kocka
+    bool colorsUsable_ = true, peakOff_ = false;   // peakOff_: a HDR-film csúcskeresése most ki van kapcsolva
     bool comparing_ = false, pagesBoth_ = false;
     double compareX_ = 0;
     clock::time_point pagesAt_{};       // ekkor készül el újra az Előtte / Utána kép (0: naprakész)
