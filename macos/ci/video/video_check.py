@@ -374,6 +374,7 @@ class Proba:
     def fut(self, reszek):
         for r in reszek:
             print("== " + r, flush=True)
+            elozo = sum(1 for s in self.sorok if s[2] and not s[1])
             try:
                 # ha egy korábbi rész magával vitte a programot, a többi attól még kiderülhet
                 if r not in ("konyvtar_nelkul", "film") and not (self.h and self.h.is_alive() and self.gep.pid()) and not self.nyit():
@@ -381,6 +382,11 @@ class Proba:
                 getattr(self, "resz_" + r)()
             except Exception as e:   # a szkript hibája se vigye el a többi rész eredményét
                 self.allit(r + ": a próba hibázott", False, f"{type(e).__name__}: {e}")
+            if sum(1 for s in self.sorok if s[2] and not s[1]) > elozo:   # bukott: kép és visszakövetés, hogy egy futásból kiderüljön az ok
+                self.kep_hibanal(r + "-hiba")
+                for nev, pid in (("video", self.gep.pid(VIDEO)), ("aqulify", self.gep.pid())):
+                    self.gep.visszakovetes(os.path.join(self.ki, f"{r}-hiba-{nev}.txt"), pid)
+                self.alszik(3)
             if self.h and self.h.video():
                 with open(os.path.join(self.ki, "allapot-" + r + ".json"), "w", encoding="utf-8") as f:
                     json.dump({k: self.h.last.get(k) for k in ("video_state", "queue_result", "status")}, f, ensure_ascii=False, indent=1)

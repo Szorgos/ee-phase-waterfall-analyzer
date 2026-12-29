@@ -371,6 +371,11 @@ NSString* cacheDir() {
         token_ = 0;   // a videófolyamat még indul: a film ne nyíljon meg utólag, és a sor ne várjon hiába
         return [self tell:ns("{\"token\":" + std::to_string(t) + ",\"event\":\"stopped\"}")];
     }
+    // a végéről újrainduló filmnél az életjel már a tekerés alatt is járjon, ne csak az Arm-tól
+    if (const std::string a = op == "cmd" && r.get("action") ? r.get("action")->stringOr("") : ""; ready_ && ended_ && t != 0 && t == token_ && (a == "seek" || a == "play")) {
+        ended_ = NO;
+        [self startClock];
+    }
     if (ready_) [[conn_ remoteObjectProxy] request:text fifo:@""];
     else if (op == "learn" || op == "poster")   // a kis képek film nélkül is kellenek
         [self connect:^(NSString* error) { if (!error) [[self->conn_ remoteObjectProxy] request:text fifo:@""]; }];
@@ -501,7 +506,7 @@ NSString* cacheDir() {
         brew_ = nullptr;
     }
     [self answerInstall:"cancelled"];
-    if (quitting) dispatch_sync(audio_, ^{});   // a kimenet lezárása a lejátszó megszűnése előtt
+    dispatch_sync(audio_, ^{});   // a kimenet lezárása a lejátszó megszűnése előtt; az ablak bezárása után azonnal kiléphet a program
 }
 
 // ------------------------------------------------------------------ a könyvtár beszerzése (mac-csomag-mezok-javaslat)
