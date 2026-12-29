@@ -117,7 +117,7 @@ struct VideoWindow::Impl {
     bool apiTried = false, saidSafe = false;
     aq_mpv::RenderContext* rc = nullptr;
 
-    bool oldCard = false;                    // a videókártya nem tud OpenGL 3.2-t (kb. 2012 előtti)
+    bool oldCard = false;                    // a videókártya OpenGL 3.0-t sem tud (kb. 2010 előtti); a Raspberry Pi tudomásunk szerint 3.1-et tud
     std::unique_ptr<Thumbs> thumbs;          // csak ha van libmpv
     std::filesystem::path lastShot;          // a legutóbb elmentett pillanatkép
     // a kép másik kijelzőn: saját, teljes képernyős ablak; a főablakban (Waylanden) kis élő kép marad
@@ -707,7 +707,7 @@ struct VideoWindow::Impl {
     bool areaContext() {
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         if (gtk_gl_area_get_error(GTK_GL_AREA(area))) return false;
-        oldCard = epoxy_is_desktop_gl() && epoxy_gl_version() < 32;
+        oldCard = epoxy_is_desktop_gl() && epoxy_gl_version() < 30;
         void* dpy = nullptr;
 #ifdef GDK_WINDOWING_X11
         if (GDK_IS_X11_DISPLAY(gtk_widget_get_display(win))) dpy = gdk_x11_display_get_xdisplay(gtk_widget_get_display(win));
@@ -791,13 +791,11 @@ struct VideoWindow::Impl {
         if (!c && n > 0) c = cfgs[0];
         const EGLint xa[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE };
         EGLContext x = c ? eglCreateContext(d, c, EGL_NO_CONTEXT, xa) : EGL_NO_CONTEXT;
-        // régi videókártya (kb. 2012 előtt): csak a 2.1-es OpenGL megy; a libmpv-nek és a másolásnak az is elég
-        if (c && x == EGL_NO_CONTEXT) {
-            x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
-            oldCard = true;   // a főszál az rcReady után olvassa
-        }
+        // Régi videókártyán csak a 2.1-es OpenGL megy, a Raspberry Pi-n tudomásunk szerint a 3.1-es; a libmpv-nek és a másolásnak az is elég
+        if (c && x == EGL_NO_CONTEXT) x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
         EGLSurface s = x != EGL_NO_CONTEXT ? eglCreateWindowSurface(d, c, reinterpret_cast<EGLNativeWindowType>(eglWin), nullptr) : EGL_NO_SURFACE;
         if (s == EGL_NO_SURFACE || !eglMakeCurrent(d, s, s, x)) return fail();
+        oldCard = epoxy_gl_version() < 30;   // a főszál az rcReady után olvassa
         eglSwapInterval(d, 0);   // rejtett ablaknál se álljon meg a szál; az ütem a libmpv-é
         if (!createRc(+[](void*, const char* p) { return reinterpret_cast<void*>(eglGetProcAddress(p)); }, aq_mpv::kWlDisplay, wd)) return fail();
         api.render_context_set_update_callback(rc, [](void* p) {
