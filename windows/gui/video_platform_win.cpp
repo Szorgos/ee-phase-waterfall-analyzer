@@ -3,6 +3,7 @@
  * @brief A kis képek és a pillanatkép windowsos része (lásd video_platform.hpp): WIC, az ablak szálának üzenetsora.
  */
 #include "video_platform_win.hpp"
+#include "../common/video_place.hpp"
 
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -83,6 +84,10 @@ std::filesystem::path knownFolder(const GUID& id) {
 
 std::filesystem::path dataDir() { return g_data.empty() ? knownFolder(FOLDERID_LocalAppData) / L"Aqulify" : g_data; }
 void setDataDir(const std::filesystem::path& dir) { g_data = dir; }
+std::filesystem::path sharedVideoDir() {
+    const std::filesystem::path base = g_data.empty() ? knownFolder(FOLDERID_ProgramFiles) : std::filesystem::path();
+    return base.empty() ? base : base / ee_analyzer::win::kVideoSubdir;
+}
 std::pair<std::filesystem::path, bool> shotDir() {
     if (!g_data.empty()) return { g_data, false };
     const std::filesystem::path pics = knownFolder(FOLDERID_Pictures);

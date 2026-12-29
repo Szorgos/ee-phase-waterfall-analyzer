@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { useAppStore } from "@/store/appStore";
 import { posterDone, postersHosted, pumpPosters, takePaths } from "@/store/libraryPosters";
 import { receiveFiles, type Opened } from "@/store/openedFiles";
+import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
 import { setOptionalKeys } from "@/store/keysStore";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
@@ -481,6 +482,9 @@ export function bindNativeVideo(): () => void {
         window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === " " ? "Space" : "", bubbles: true, cancelable: true }));
         return;
       }
+      case "package":
+        useVideoPackageStore.getState().progress(ev);
+        return;
       case "drag":
         useVideoStore.setState({ dragVideo: ev.video === true || ev.audio === true });
         return;
