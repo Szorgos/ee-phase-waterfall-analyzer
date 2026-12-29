@@ -4900,6 +4900,7 @@
   "video.readPicture": "Nämä ovat kuvatekstityksiä, luettavaa tekstiä ei ole.",
   "video.readNone": "Tästä elokuvasta ei voi lukea koko tekstitystä. Verkkoelokuvissa näin on aina.",
   "video.readStopped": "Lukeminen keskeytyi.",
+  "video.readHint": "Napsauta riviä, niin elokuva siirtyy siihen kohtaan.",
   "video.sub2Top": "Toinen tekstitys näkyy ylhäällä, koska ensimmäinen on muotoiltu.",
   "video.c.white": "valkoinen",
   "video.c.cream": "kerma",

@@ -4900,6 +4900,7 @@
   "video.readPicture": "Dette er bildeundertekster, det finnes ingen tekst å lese.",
   "video.readNone": "Alle undertekstene kan ikke leses fra denne filmen. Slik er det alltid med nettverksfilmer.",
   "video.readStopped": "Innlesingen ble avbrutt.",
+  "video.readHint": "Klikk på en linje, så hopper filmen dit.",
   "video.sub2Top": "Den andre underteksten vises øverst fordi den første er formatert.",
   "video.c.white": "hvit",
   "video.c.cream": "krem",
