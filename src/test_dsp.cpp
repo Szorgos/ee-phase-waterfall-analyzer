@@ -7348,7 +7348,9 @@ static void testEqKernelWorker() {
               modeName(mode), sp.dsp.eqRank(), static_cast<unsigned long long>(builds));
     }
 
-    // 6. Csak a legutolsó számít: 30 állítás egymás után, várakozás nélkül (blokkonként egy), 16-os rangon
+    // 6. Csak a legutolsó számít: 30 állítás egymás után, várakozás nélkül (blokkonként egy), 16-os rangon. Az 5 ms-on belüli
+    //    kérések egy körbe esnek (AetherChain::kWorkerMergeMs), ezért az eltelt időhöz mérjük, hány kernel épülhetett: lassú
+    //    gépen, ahol egy állítás maga is 5 ms, mind a 30 külön épülhet
     {
         const double sr = 48000.0;
         const size_t blk = 480;
@@ -7356,11 +7358,14 @@ static void testEqKernelWorker() {
         SinePair sp(p, sr, blk);
         for (size_t k = 0; k < (size_t{2} << 16) / blk + 20; ++k) sp.block(true);
         const uint64_t w0 = sp.dsp.eqWorkerKernelBuilds();
+        const auto t0 = std::chrono::steady_clock::now();
         for (int k = 1; k <= 30; ++k) {
             p.bands[0].gainDb = 3.0f - 0.05f * static_cast<float>(k);
             sp.setParams(p);
             sp.block(false);
         }
+        const double setMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const uint64_t mostBuilds = std::min<uint64_t>(30, static_cast<uint64_t>(setMs / 5.0) + 2);
         bool reached = false;
         for (int k = 0; k < 500 && !reached; ++k) {
             sp.dsp.waitWorkerIdle(5000);
@@ -7371,10 +7376,10 @@ static void testEqKernelWorker() {
         for (size_t k = 0; k < (size_t{4} << 16) / blk + 1; ++k) sp.block(false);
         const size_t settled = sp.pos;
         for (int k = 0; k < 20; ++k) sp.block(false);
-        CHECK(reached && builds >= 1 && builds < 30 && sp.lastDiff <= settled && sp.dsp.eqRtKernelBuilds() == 0,
-              "30 gyors sávállítás (SPM, rang 16): a háttérszálon %llu kernel épült (< 30), a futó a legutolsó beállításé, "
-              "a kimenet a kitelés után a referenciáé",
-              static_cast<unsigned long long>(builds));
+        CHECK(reached && builds >= 1 && builds <= mostBuilds && sp.lastDiff <= settled && sp.dsp.eqRtKernelBuilds() == 0,
+              "30 gyors sávállítás (SPM, rang 16): %.0f ms alatt a háttérszálon %llu kernel épült (<= %llu), a futó a "
+              "legutolsó beállításé, a kimenet a kitelés után a referenciáé",
+              setMs, static_cast<unsigned long long>(builds), static_cast<unsigned long long>(mostBuilds));
     }
 
     testEqKernelBlockTime();
