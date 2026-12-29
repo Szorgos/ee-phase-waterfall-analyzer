@@ -29,6 +29,8 @@ namespace {
 constexpr uint32_t kRate = 48000;
 constexpr double kFrozenSeconds = 6, kStartSeconds = 25;   // az első indításkor a rendszer minden függőséget ellenőriz: mérve 9 s
 
+constexpr long long kBrewBytes = 489'000'000;   // a brew install mpv a függőségeivel, a lemezen (Apple Silicon, macOS 26, 39 csomag, mérve)
+
 double now() { return CACurrentMediaTime(); }
 NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
 std::string q(const std::string& s) { return "\"" + ee_analyzer::media::jsonEscape(s) + "\""; }
@@ -402,7 +404,7 @@ NSString* cacheDir() {
     const bool brew = p.source == "homebrew" && aq_mac_video::kNative;
     const bool manager = ::access((p.prefix + (brew ? "/bin/brew" : "/bin/port")).c_str(), X_OK) == 0;
     const long os = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
-    std::string s = "{\"system\":\"mac\",\"file\":\"mpv\",\"bytes\":0,\"helpUrl\":\"\",\"state\":" + q(error.empty() ? "ready" : error == "missing" ? "missing" : "damaged");
+    std::string s = "{\"system\":\"mac\",\"file\":\"mpv\",\"bytes\":" + std::to_string(brew ? kBrewBytes : 0) + ",\"helpUrl\":\"\",\"state\":" + q(error.empty() ? "ready" : error == "missing" ? "missing" : "damaged");
     if (error == "unsafe" || error == "load_failed") s += ",\"reason\":" + q(error);
     if (error.empty()) s += ",\"version\":" + q(version_) + ",\"dir\":" + q(dir_);
     s += std::string(",\"cpu\":") + (aq_mac_video::kNative ? "\"arm64\"" : "\"x86_64\"") + ",\"osMajor\":" + std::to_string(os) + ",\"manager\":" + (manager ? "true" : "false");

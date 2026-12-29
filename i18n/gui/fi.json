@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Tätä pakettia ei tee Aqulify.",
   "video.pkg.intro": "Sitä tarvitaan videon toistoon. Musiikki soi ilmankin.",
   "video.pkg.source": "Lähde",
+  "video.pkg.sizeAbout": "noin {mb} MB",
   "video.pkg.sourceName": "mpv-projekti",
   "video.pkg.file": "Tiedosto",
   "video.pkg.version": "Versio",

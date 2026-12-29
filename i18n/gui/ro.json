@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Acest pachet nu este realizat de Aqulify.",
   "video.pkg.intro": "Este necesar pentru redarea video. Muzica se redă și fără el.",
   "video.pkg.source": "Sursă",
+  "video.pkg.sizeAbout": "aprox. {mb} MB",
   "video.pkg.sourceName": "proiectul mpv",
   "video.pkg.file": "Fișier",
   "video.pkg.version": "Versiune",
