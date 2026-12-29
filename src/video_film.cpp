@@ -576,7 +576,12 @@ void Film::setKey(const std::string& k, const json::Value& v) {
         if (piped()) resync();   // a régi hangsáv maradéka ne szóljon
     }
     else if (k == "sid") set("sid", track(&v));
-    else if (k == "chapter") set("chapter", std::to_string(static_cast<int>(d)));
+    else if (k == "chapter") {
+        const std::string n = std::to_string(static_cast<int>(d));
+        // csövön menő hangnál ez is ugrás: álló filmmel, a hang útja közben ürül
+        if (piped() && loaded_) jump(num(dbl(prop(("chapter-list/" + n + "/time").c_str()))), "absolute+exact", ended_ || !still());
+        else set("chapter", n);
+    }
     else if (k == "speed") set("speed", num(d));
     else if (k == "audioDelayMs") { userDelay_ = d / 1000; applyDelay(); }
     else if (k == "subDelayMs") set("sub-delay", num(d / 1000));

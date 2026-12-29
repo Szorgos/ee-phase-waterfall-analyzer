@@ -341,6 +341,9 @@ static void testFilm() {
     cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":1");
     run();
     want("set pause=yes | hang: csend | cmd seek 0 relative+exact | hang: indul | set pause=no", "hangsávváltás: a régi sáv maradéka nem szól");
+    cmd("\"action\":\"set\",\"key\":\"chapter\",\"value\":1");
+    run();
+    want("set pause=yes | hang: csend | cmd seek 600.500 absolute+exact | hang: indul | set pause=no", "fejezetugrás: ugyanúgy, mint a tekerés");
     film.setChainDelay(0.5);
     run();
     CHECK(fake::last->get("audio-delay") == "-0.500" && log().find("hang: csend | cmd seek 0 relative+exact | hang: indul") != std::string::npos, "láncváltás: új összehangolás");

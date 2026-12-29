@@ -315,6 +315,11 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(test_video_film PRIVATE dl)
 endif()
 
+# 9v5. Tesztalkalmazás: a libmpv megkeresése macOS-en; Linuxon is fut, utánzott mappákkal
+if(UNIX)
+    add_executable(test_video_library src/test_video_library.cpp)
+endif()
+
 # 9v4. Tesztalkalmazás: a film hangja a lejátszó láncába (órajel, cső, tekerés, vége, hangerő); a cső része csak POSIX-on
 add_executable(test_video_audio src/test_video_audio.cpp src/video_film.cpp)
 target_link_libraries(test_video_audio PRIVATE aq_player ee_dsp_core Threads::Threads)
