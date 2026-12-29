@@ -10,6 +10,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { AV_TOGETHER_MS, channelsName, codecName, hasSound, tracksOf, useVideoStore } from "@/store/videoStore";
 import { CodecGuide, GUIDE_TITLE, soundFillable } from "@/views/nowplaying/CodecGuide";
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
+import { keyLabel, useKeysStore } from "@/store/keysStore";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
 export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more" | "align";
@@ -395,6 +396,7 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
   const engine = useVideoStore((s) => s.engine);
   const set = useVideoStore((s) => s.set);
   const changeScreen = useVideoStore((s) => s.changeScreen);
+  const snapKey = useKeysStore((s) => s.keys.snapshot);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -432,7 +434,7 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
       {panel === "more" && (
         <div className="aq-vid-list">
           <button type="button" className="aq-vid-row" onClick={() => { set("snapshot", true); setPanel(null); }} data-testid="btn-video-snapshot">
-            <Camera size={14} aria-hidden="true" /><span className="aq-vid-grow">{t("video.snapshot")}</span><kbd>S</kbd>
+            <Camera size={14} aria-hidden="true" /><span className="aq-vid-grow">{t("video.snapshot")}</span>{snapKey && <kbd>{keyLabel(snapKey, t("key.space"))}</kbd>}
           </button>
           <button type="button" className="aq-vid-row" onClick={() => { onDetails(); setPanel(null); }} data-testid="btn-video-details">
             <Info size={14} aria-hidden="true" /><span className="aq-vid-grow">{t("meas.details")}</span>
@@ -550,14 +552,16 @@ export function WaitPill({ t }: { t: T }) {
 export function StepCard({ t }: { t: T }) {
   const lang = useAppStore((s) => s.lang);
   const frame = useVideoStore((s) => s.live.frame);
+  const keys = useKeysStore((s) => s.keys);
+  const withKey = (name: string, combo: string) => (combo ? `${name} ( ${keyLabel(combo, t("key.space"))} )` : name);
   const set = useVideoStore((s) => s.set);
   return (
     <div className="aq-vid-step" role="group" aria-label={t("video.frameStep")} data-testid="video-step">
-      <button type="button" className="aq-vid-btn" aria-label={t("video.framePrev")} title={`${t("video.framePrev")} ( , )`} onClick={() => set("step", -1)} data-testid="btn-video-step-prev">
+      <button type="button" className="aq-vid-btn" aria-label={t("video.framePrev")} title={withKey(t("video.framePrev"), keys.framePrev)} onClick={() => set("step", -1)} data-testid="btn-video-step-prev">
         <ChevronLeft size={14} aria-hidden="true" /><b>{t("video.frameStep")}</b>
       </button>
       <output className="aq-vid-time" data-testid="video-frame">{t("video.frameN", { n: frame.toLocaleString(lang) })}</output>
-      <button type="button" className="aq-vid-btn" aria-label={t("video.frameNext")} title={`${t("video.frameNext")} ( . )`} onClick={() => set("step", 1)} data-testid="btn-video-step-next">
+      <button type="button" className="aq-vid-btn" aria-label={t("video.frameNext")} title={withKey(t("video.frameNext"), keys.frameNext)} onClick={() => set("step", 1)} data-testid="btn-video-step-next">
         <b>{t("video.frameStep")}</b><ChevronRight size={14} aria-hidden="true" />
       </button>
     </div>

@@ -17,6 +17,7 @@ import { ScreenCard } from "@/views/nowplaying/VideoScreen";
 import { nativeVideoCall, setKeepDisplayAwake } from "@/ws/nativeBridge";
 import type { VideoStateMessage } from "@/ws/protocol";
 import "@/styles/views/video.css";
+import { type KeyAction, keyActionOf } from "@/store/keysStore";
 
 /** A képen lévő vezérlők ennyi mozdulatlanság után tűnnek el (lejátszás közben). */
 export const VIDEO_IDLE_MS = 3000;
@@ -100,34 +101,38 @@ function Subtitle({ raise, full, beside }: { raise: Raise; full: boolean; beside
   );
 }
 
+/** Nyomva tartva ismétlődő műveletek */
+const HELD: ReadonlySet<KeyAction> = new Set<KeyAction>(["seekBack", "seekForward", "volumeUp", "volumeDown", "framePrev", "frameNext"]);
+
 /**
- * A videó billentyűi ablakban és teljes képernyőn: ← → 5 mp, ↑ ↓ hangerő, C felirat, M némítás, S pillanatkép, szünetben
- * vessző és pont képkockánként léptet. Szövegmezőben, csúszkán, nyitott lapon és párbeszédben nem élnek.
+ * A videó billentyűi ablakban és teljes képernyőn (átírhatók, keysStore): ugrás 5 mp-et, hangerő, felirat, némítás,
+ * pillanatkép, szünetben képkockánkénti léptetés. Szövegmezőben, csúszkán, nyitott lapon és párbeszédben nem élnek.
  */
 function useVideoKeys(on: boolean) {
   useEffect(() => {
     if (!on) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest?.('input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"], [data-stage-panel]')) return;
       if (document.querySelector('[role="dialog"]:not(.aq-vid-fs), [role="alertdialog"]')) return;
       const { engine, set } = useVideoStore.getState();
       const p = usePlayerStore.getState();
       const paused = engine?.status === "paused";
-      const act: Record<string, (() => void) | undefined> = {
-        arrowleft: () => p.seekTo(mediaPos() - 5),
-        arrowright: () => p.seekTo(mediaPos() + 5),
-        arrowup: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel + 0.05) : undefined,
-        arrowdown: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel - 0.05) : undefined,
-        c: tracksOf(engine, "sub").length ? () => set("sid", (engine?.sid ?? 0) > 0 ? -1 : 0) : undefined,
-        m: p.volumeAvailable ? () => p.toggleMute() : undefined,
-        s: () => set("snapshot", true),
-        ",": paused ? () => set("step", -1) : undefined,
-        ".": paused ? () => set("step", 1) : undefined,
+      const act: Partial<Record<KeyAction, () => void>> = {
+        seekBack: () => p.seekTo(mediaPos() - 5),
+        seekForward: () => p.seekTo(mediaPos() + 5),
+        volumeUp: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel + 0.05) : undefined,
+        volumeDown: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel - 0.05) : undefined,
+        subtitles: tracksOf(engine, "sub").length ? () => set("sid", (engine?.sid ?? 0) > 0 ? -1 : 0) : undefined,
+        mute: p.volumeAvailable ? () => p.toggleMute() : undefined,
+        snapshot: () => set("snapshot", true),
+        framePrev: paused ? () => set("step", -1) : undefined,
+        frameNext: paused ? () => set("step", 1) : undefined,
       };
-      const f = act[e.key.toLowerCase()];
-      if (!f || (e.repeat && !e.key.startsWith("Arrow") && e.key !== "," && e.key !== ".")) return;
+      const action = keyActionOf(e, true);
+      const f = action && act[action];
+      if (!f || (e.repeat && !HELD.has(action))) return;
       e.preventDefault();
       f();
     };
@@ -238,12 +243,11 @@ export function VideoStage() {
   const paused = engine.status === "paused";
   const closeFullscreen = useCallback(() => setFullscreen(false), [setFullscreen]);
 
-  // F: teljes képernyő (szövegmezőben és nyitott párbeszédben nem)
+  // Teljes képernyő (szövegmezőben és nyitott párbeszédben nem)
   useEffect(() => {
     if (!ready || fullscreen) return;
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (e.key.toLowerCase() !== "f" || e.ctrlKey || e.altKey || e.metaKey || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.defaultPrevented || keyActionOf(e, true) !== "fullscreen") return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       e.preventDefault();
       setFullscreen(true);

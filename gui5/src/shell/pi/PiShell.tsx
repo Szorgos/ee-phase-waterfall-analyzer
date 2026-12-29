@@ -16,6 +16,7 @@ import { PI_MACHINES, presetOf, stepMachine } from "@/utils/piLayout";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 import { AnalogStage } from "@/views/sound/AnalogStage";
 import { QuietNotice } from "@/views/sound/QuietNotice";
+import { keyActionOf } from "@/store/keysStore";
 
 /**
  * Kis kijelző (Pi, 800×480) keret (terv-pi-kis-kijelzo-2026-12-21, 1. lépés).
@@ -105,16 +106,14 @@ export function PiShell() {
     };
   }, []);
 
-  // Szóköz: lejátszás / szünet (billentyűzettel használt Pi-n), nem gépelés és nem gomb közben; Escape: a panel bezárása
+  // Lejátszás / szünet, alapból a szóköz (billentyűzettel használt Pi-n), nem gépelés és nem gomb közben; Escape: a panel bezárása
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSettingsOpen(false);
         return;
       }
-      if (e.code !== "Space" || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName))) return;
+      if (e.repeat || keyActionOf(e) !== "play") return;
       e.preventDefault();
       usePlayerStore.getState().togglePlay();
     };

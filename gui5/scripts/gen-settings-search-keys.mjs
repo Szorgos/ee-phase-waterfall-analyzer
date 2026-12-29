@@ -18,6 +18,7 @@ const FILES = {
   player: ["PlayerTab"],
   rate: ["RateTab", "LoadAdvisorCard"],
   general: ["GeneralTab"],
+  keys: ["KeysTab"],
 };
 
 let out =

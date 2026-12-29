@@ -62,6 +62,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "settings.player": "kizarolagos-mod-asio",
   "settings.rate": "felmintavetelezes",
   "settings.general": "megjelenes-nyelv",
+  "settings.keys": "billentyuk",
   "tool.autoeq": "kesz-profil-fejhallgatohoz",
   "tool.room": "elso-szobameres",
   "tool.measure": "gorbek-olvasasa",

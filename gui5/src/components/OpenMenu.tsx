@@ -10,6 +10,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { useVideoStore } from "@/store/videoStore";
 import { FilmThumb } from "@/views/nowplaying/VideoQueue";
 import { hasNativeAudioFilePicker, hasNativeVideoPicker, pickNativeAudioFile, pickNativeVideoFile } from "@/ws/nativeBridge";
+import { comboOf, keyActionOf, keyLabel, useKeysStore } from "@/store/keysStore";
 
 /** Csak http és https nyitható; a motor és a lejátszó is ellenőrzi (include/video_types.hpp). */
 export function isVideoUrl(text: string): boolean {
@@ -30,12 +31,9 @@ export function useCanOpenFilm(): boolean {
   return useVideoStore((s) => s.engine !== null) && here && hasNativeVideoPicker();
 }
 
-/** Cmd+O a Macen, máshol Ctrl+O. */
-export const openShortcut = () => (typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘O" : "Ctrl+O");
-
 /**
  * „Megnyitás”: film, zene, hálózati cím, mappa a Zenetárba és a legutóbbi filmek. Az alsó sávon minden lapon ott van
- * (Ctrl+O is ezt nyitja), és az üres Most szól lapon is. Csak az a pont látszik, ami ebben az ablakban működik:
+ * (alapból a Ctrl+O is ezt nyitja), és az üres Most szól lapon is. Csak az a pont látszik, ami ebben az ablakban működik:
  * böngészőben és távoli gépnél fájl nem nyitható, videó nélküli rendszeren film sem.
  */
 export function OpenMenu({ stage = false }: { stage?: boolean }) {
@@ -57,13 +55,16 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
   const canMusic = local && connected && hasNativeAudioFilePicker();
   const films = hasEngine && connected ? recent.filter((x) => x.available).slice(0, MAX_RECENT) : [];
   const t = (key: string) => translate(lang, key);
-  const keys = openShortcut();
+  const combo = useKeysStore((s) => s.keys.open);
+  const keys = keyLabel(combo, t("key.space"));
+  const tip = keys ? `${t("video.open")} (${keys})` : t("video.open");
 
   useEffect(() => {
     if (stage) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "o") return;
-      e.preventDefault();   // a webnézet saját fájlmegnyitása a program helyére töltené a fájlt
+      if (comboOf(e) === "Mod+O") e.preventDefault();   // a webnézet saját fájlmegnyitása a program helyére töltené a fájlt
+      if (keyActionOf(e) !== "open") return;
+      e.preventDefault();
       if (useVideoStore.getState().fullscreen || document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([data-closed])')) return;
       setOpen(true);
     };
@@ -78,8 +79,8 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
       <Menu.Root open={open} onOpenChange={setOpen}>
         <Menu.Trigger
           className={stage ? "aq-btn aq-btn-primary aq-open-stage" : "aq-btn aq-pb-btn aq-open-bar"}
-          title={stage ? undefined : `${t("video.open")} (${keys})`}
-          aria-label={stage ? undefined : `${t("video.open")} (${keys})`}
+          title={stage ? undefined : tip}
+          aria-label={stage ? undefined : tip}
           data-testid={stage ? "btn-open-stage" : "player-open"}
         >
           <FolderOpen size={stage ? 17 : 15} aria-hidden="true" />

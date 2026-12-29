@@ -72,6 +72,7 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   "kizarolagos-mod-asio": { at: "settings", id: "player" },
   "mashogy-szol": { at: "settings", id: "player" },
   "audiofil-huncutsag": { at: "settings", id: "player" },
+  billentyuk: { at: "settings", id: "keys" },
   dsd: { at: "settings", id: "player" },
   felmintavetelezes: { at: "settings", id: "rate" },
   terhelesjelzo: { at: "settings", id: "rate" },
@@ -139,6 +140,7 @@ const SETTINGS_LABELS: Record<SettingsTabId, string> = {
   player: "dev.tabPlayer",
   rate: "dev.tabRate",
   general: "dev.tabGeneral",
+  keys: "keys.title",
 };
 const MEASURE_LABELS: Record<MeasurePage, string> = {
   result: "meas.page.result",

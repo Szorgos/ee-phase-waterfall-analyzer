@@ -1,3 +1,4 @@
+import { comboOf, ownerOf } from "@/store/keysStore";
 import { LocateFixed } from "lucide-react";
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useReducedMotion } from "@/analog/useAnalogFeed";
@@ -214,7 +215,7 @@ const SyncedLyrics = memo(function SyncedLyrics({ doc }: { doc: LyricsDoc }) {
     if (isSpace(e)) {
       // A gomb a Szóközre kattintana, vagyis egérkattintás után szünet helyett visszatekerne
       e.preventDefault();
-      if (!e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) togglePlay();
+      if (!e.repeat && ownerOf(comboOf(e.nativeEvent) ?? "") === "play") togglePlay();
       return;
     }
     const from = cursor ?? Math.max(0, active);
