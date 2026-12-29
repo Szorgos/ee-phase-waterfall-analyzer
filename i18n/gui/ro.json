@@ -4797,6 +4797,7 @@
   "why.noMorePages": "Nu mai sunt pagini.",
   "why.maxSections": "Ai atins numărul maxim de secțiuni.",
   "why.needTest": "Rulează mai întâi testul căii microfonului.",
+  "why.importParserMissing": "Fișierul de procesare a profilurilor (import_parser.js) nu a putut fi încărcat.",
   "open.refused": "Acest fișier nu poate fi deschis: nu este disponibil sau are un tip necunoscut.",
   "open.otherMachine": "Acum controlezi alt computer. Pentru a deschide fișierul, revino la acest computer.",
   "keys.title": "Comenzi rapide",

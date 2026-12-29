@@ -4797,6 +4797,7 @@
   "why.noMorePages": "No more pages.",
   "why.maxSections": "Maximum number of sections reached.",
   "why.needTest": "Run the microphone path test first.",
+  "why.importParserMissing": "The profile parser file (import_parser.js) failed to load.",
   "open.refused": "This file can't be opened: it isn't available, or its type is unknown.",
   "open.otherMachine": "You are controlling another computer. Switch back to this computer to open the file.",
   "keys.title": "Keyboard shortcuts",

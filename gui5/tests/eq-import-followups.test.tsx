@@ -20,6 +20,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { AqulifyImportApi } from "@/utils/sharedScripts";
+import * as sharedScripts from "@/utils/sharedScripts";
 import type { EqBandPayload } from "@/ws/protocol";
 import * as wsSession from "@/ws/session";
 
@@ -216,5 +217,70 @@ describe("mappás import: a kihagyott sorok jelzése", { timeout: 60000 }, () =>
     expect(text).toContain(
       " – lines skipped: 2 (first-order (6 dB/oct) shelf is not supported: the engine only has second-order (12 dB/oct) shelves)"
     );
+  });
+
+  it("kézi profil létrehozása: betöltött import_parser.js mellett aktív, hiányzó fájlnál tiltott és okot ad", async () => {
+    const sampleEq = "Preamp: -3 dB\nFilter 1: ON PK Fc 100 Hz Gain 3 dB Q 1\n";
+    const setTextarea = async (el: HTMLTextAreaElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(el, val);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    // 1. Betöltött import_parser.js: a gomb aktív, és létrehozza a profilt
+    await act(async () => {
+      root.render(<ImportAutoEqDialog />);
+    });
+    await act(async () => {
+      useSystemStore.setState({ activeModal: "importAutoEq" });
+    });
+    await act(async () => {
+      q("import-tab-manual")!.click();
+    });
+    const ta = q("manual-eq-textarea") as HTMLTextAreaElement;
+    await setTextarea(ta, sampleEq);
+    await waitFor(() => q("btn-manual-apply")?.getAttribute("aria-disabled") === null, "aktív gomb");
+    await act(async () => {
+      q("btn-manual-apply")!.click();
+    });
+    await waitFor(() => q("manual-feedback") !== null, "sikeres profil létrehozás");
+    expect(q("manual-feedback")!.textContent).toContain("Preamp");
+
+    // 2. Hiányzó import_parser.js: a gomb tiltott (ReasonButton), megmondja az okát, kattintásra nem tesz semmit
+    await act(async () => {
+      useSystemStore.setState({ activeModal: null });
+    });
+    const prevImport = window.AqulifyImport;
+    delete (window as unknown as { AqulifyImport?: unknown }).AqulifyImport;
+    vi.spyOn(sharedScripts, "ensureImportParserLoaded").mockResolvedValue(null);
+    try {
+      await act(async () => {
+        useSystemStore.setState({ activeModal: "importAutoEq" });
+      });
+      await act(async () => {
+        q("import-tab-manual")!.click();
+      });
+      const ta2 = q("manual-eq-textarea") as HTMLTextAreaElement;
+      await setTextarea(ta2, sampleEq);
+      await waitFor(
+        () => q("btn-manual-apply")?.getAttribute("title") === "A profilfeldolgozó fájl (import_parser.js) nem töltődött be.",
+        "hiányzó parser oka"
+      );
+      const btn = q("btn-manual-apply")!;
+      expect(btn.getAttribute("aria-disabled")).toBe("true");
+      const descId = btn.getAttribute("aria-describedby");
+      expect(descId).toBeTruthy();
+      expect(document.getElementById(descId!)?.textContent).toBe(
+        "A profilfeldolgozó fájl (import_parser.js) nem töltődött be."
+      );
+      await act(async () => {
+        btn.click();
+      });
+      expect(q("manual-feedback")).toBeNull();
+    } finally {
+      window.AqulifyImport = prevImport;
+    }
   });
 });

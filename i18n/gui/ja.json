@@ -4797,6 +4797,7 @@
   "why.noMorePages": "これ以上ページはありません。",
   "why.maxSections": "セクション数の上限に達しました。",
   "why.needTest": "先にマイク経路テストを実行してください。",
+  "why.importParserMissing": "プロファイル解析ファイル (import_parser.js) を読み込めませんでした。",
   "open.refused": "このファイルを開けません。利用できないか、種類が不明です。",
   "open.otherMachine": "現在、別のコンピューターを操作しています。ファイルを開くには、このコンピューターに切り替えてください。",
   "keys.title": "キーボードショートカット",

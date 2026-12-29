@@ -4797,6 +4797,7 @@
   "why.noMorePages": "Başka sayfa yok.",
   "why.maxSections": "En fazla bölüm sayısına ulaşıldı.",
   "why.needTest": "Önce mikrofon yol testini çalıştırın.",
+  "why.importParserMissing": "Profil ayrıştırıcı dosyası (import_parser.js) yüklenemedi.",
   "open.refused": "Bu dosya açılamıyor: erişilebilir değil veya türü bilinmiyor.",
   "open.otherMachine": "Şu anda başka bir bilgisayarı denetliyorsun. Dosyayı açmak için bu bilgisayara geri dön.",
   "keys.title": "Klavye kısayolları",
