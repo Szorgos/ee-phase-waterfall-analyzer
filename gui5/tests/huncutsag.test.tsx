@@ -113,6 +113,9 @@ describe("a kapcsoló", () => {
     await act(async () => q("btn-quiet-help")!.click());
     const pop = q("quiet-help")!;
     expect(pop.textContent).toContain("A hangmintákhoz nem nyúl.");
+    // a háttérmunka a kapcsoló nélkül is vár: a kapcsoló szövege nem ígérheti a magáénak
+    expect(pop.textContent).toContain("a grafikonok és a kivezérlésmérők állnak");
+    expect(pop.textContent! + q("row-quiet")!.textContent!).not.toMatch(/háttérmunka|zenetár|frissítés/);
     expect(pop.textContent).toContain("6,86 ms");
     expect(pop.textContent).toContain("Igazolt különbséget nem mértünk");
     // a kérdőjel nem kapcsol

@@ -1,20 +1,21 @@
 #pragma once
 /**
  * @file quiet_mode.hpp
- * @brief Az „Audiofil úri huncutság” (audio_opts.quietPlayback) motorrésze: amíg a saját lejátszó egy számot szólaltat meg, a hanghoz
- *        nem kellő háttérmunka szünetel, és a zene memóriája védett a lapozás ellen. A hangmintákhoz nem nyúl.
+ * @brief Mi történjen a motorban, amíg a saját lejátszó egy számot szólaltat meg. Két része van; a hangmintákhoz egyik sem nyúl.
  *
- * Mi történik, amíg hat: a zenetár magától induló bejárása és a frissítéskeresés vár (a kézi indítás nem); a szám a memóriába töltődik
- * (ezt a motor a setPreload-dal kéri); a memória: Linuxon a motor saját szolgáltatásának lapozástiltása, ha az nem megy (és más
- * rendszeren), a hangpuffer és a betöltött számok rögzítése. Szünet vagy megállás után 30 s-mal, élő adásnál, szobamérésnél és
- * kikapcsoláskor azonnal minden visszaáll. Más programhoz és a rendszer tartós beállításaihoz nem nyúl.
+ * 1. Mindig, beállítás nélkül: a zenetár magától induló bejárása és a frissítéskeresés vár (a kézi indítás nem). Ehhez nincs külön szál:
+ *    a két háttérmunka a saját szálán, amikor esedékes, a backgroundWait()-ből tudja meg, mennyit várjon.
+ * 2. Az „Audiofil úri huncutság” kapcsolóval (audio_opts.quietPlayback): a zene memóriája védett a lapozás ellen. Linuxon a motor saját
+ *    szolgáltatásának lapozástiltásával; ha az nem megy (és más rendszeren), a hangpuffer és a betöltött számok rögzítésével. A szám a
+ *    memóriába töltődik (ezt a motor a setPreload-dal kéri), a grafikonokat pedig a felület szünetelteti a status.quiet.active szerint.
+ *    Saját szál, amely csak bekapcsolva él; másodpercenként néz körül. A status.quiet a tényleges, visszaolvasott állapotot adja.
  *
- * Saját szál, amely csak bekapcsolva él; másodpercenként néz körül. A status.quiet a tényleges, visszaolvasott állapotot adja.
+ * Szünet vagy megállás után 30 s-mal, élő adásnál, szobamérésnél és (a 2. résznél) kikapcsoláskor azonnal minden visszaáll. Más
+ * programhoz és a rendszer tartós beállításaihoz nem nyúl.
  */
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -27,8 +28,8 @@ class FilePlayer;
 
 class QuietMode {
 public:
-    /** hold(true): a háttérmunkák szüneteltetése, hold(false): folytatásuk. A mód szála hívja. grace: ennyivel a szünet után áll vissza. */
-    QuietMode(FilePlayer& player, std::function<void(bool)> hold, std::chrono::milliseconds grace = std::chrono::seconds(30),
+    /** grace: ennyivel a szünet után áll vissza minden. */
+    explicit QuietMode(FilePlayer& player, std::chrono::milliseconds grace = std::chrono::seconds(30),
               std::string cgroupFile = "/proc/self/cgroup", std::string cgroupRoot = "/sys/fs/cgroup");
     ~QuietMode() { stop(); }
     QuietMode(const QuietMode&) = delete;
@@ -42,6 +43,12 @@ public:
     /** Minden visszaállítása és a szál leállítása (a lejátszó megszűnése előtt). */
     void stop();
 
+    /**
+     * Mennyit várjon egy magától induló háttérmunka, mielőtt újra megkérdezi (0: mehet). A kapcsolótól független. Bármely szálról, az
+     * objektum élettartamán belül. Zene közben legfeljebb 10 s, a szünet után a türelmi idő maradéka.
+     */
+    std::chrono::milliseconds backgroundWait() const;
+
     /** A status.quiet mező. Bármely szálról. */
     std::string json() const;
 
@@ -51,7 +58,6 @@ private:
     void leave();
 
     FilePlayer& player_;
-    const std::function<void(bool)> hold_;
     const std::chrono::milliseconds grace_;
     std::mutex m_;
     std::condition_variable cv_;

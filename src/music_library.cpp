@@ -27,6 +27,13 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#include <pthread/qos.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 #include "aq_i18n.hpp"
@@ -466,7 +473,7 @@ void MusicLibrary::setRoots(std::vector<std::string> roots) {
         }
     }
     rev_.fetch_add(1);
-    manual_ = rootsSet_;
+    manual_ = rootsSet_ || !cached_.load();   // gyorsítótár nélkül üres volna a zenetár: az első bejárás nem várhat
     rootsSet_ = true;
     startScan();
 }
@@ -476,18 +483,35 @@ std::vector<std::string> MusicLibrary::roots() const {
     return roots_;
 }
 
-void MusicLibrary::setHold(bool on) {
-    {
-        std::lock_guard<std::mutex> lk(cvMutex_);
-        hold_ = on;
-    }
-    cv_.notify_all();
+/** A hívó szál a végéig csak a többi munka mellett maradó időt kapja, a lemezhez is. */
+static void lowPriorityThread() {
+#if defined(_WIN32)
+    ::SetThreadPriority(::GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+#elif defined(__APPLE__)
+    ::pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+#elif defined(__linux__)
+    ::setpriority(PRIO_PROCESS, static_cast<id_t>(::syscall(SYS_gettid)), 19);   // a lemez-elsőbbség is ebből adódik
+#endif
 }
 
 void MusicLibrary::waitHeld() {
-    if (!hold_.load() || manual_.load()) return;
+    using Clock = std::chrono::steady_clock;
+    if (!holdCheck_ || manual_.load() || holdLeft_ <= Clock::duration::zero()) return;
+    Clock::duration wait = holdCheck_();
+    if (wait <= Clock::duration::zero()) return;
+    held_ = true;
+    const auto go = [this] { return manual_.load() || cancel_.load(); };
     std::unique_lock<std::mutex> lk(cvMutex_);
-    cv_.wait(lk, [this] { return !hold_.load() || manual_.load() || cancel_.load(); });
+    while (wait > Clock::duration::zero() && holdLeft_ > Clock::duration::zero() && !go()) {
+        const auto t = Clock::now();
+        cv_.wait_for(lk, (std::min)(wait, holdLeft_), go);
+        holdLeft_ -= Clock::now() - t;
+        lk.unlock();
+        wait = holdCheck_();
+        lk.lock();
+    }
+    if (wait > Clock::duration::zero() && !go()) lowPriorityThread();   // letelt a leghosszabb várakozás, de a zene még szól
+    held_ = false;
 }
 
 void MusicLibrary::rescan() {
@@ -531,12 +555,16 @@ void MusicLibrary::startScan() {
             std::unique_lock<std::mutex> lk(cvMutex_);
             cv_.wait_for(lk, scanStartDelay_, [this] { return cancel_.load() || rescanRequested_.load(); });
         }
-        waitHeld();
-        rescanRequested_ = false;   // az első bejárás most indul: a kérés teljesül
         while (!cancel_.load()) {
             scanned_ = 0;
-            const auto r = roots();
-            auto idx = scan(r);
+            holdLeft_ = maxHold_;
+            std::shared_ptr<Index> idx;
+            // Külön szálon: az alacsony elsőbbség ezzel a bejárással véget ér (Linuxon egy szál nem veheti vissza)
+            std::thread([&] {
+                waitHeld();
+                rescanRequested_ = false;   // a bejárás most indul: az addigi kérés teljesül
+                if (!cancel_.load()) idx = scan(roots());
+            }).join();
             if (!cancel_.load()) {
                 std::string errSig;
                 for (const auto& re : idx->errors) errSig += re.path + "|" + re.error + ";";
@@ -576,11 +604,7 @@ void MusicLibrary::startScan() {
             cv_.wait_for(lk, std::chrono::minutes(10), [this] {
                 return cancel_.load() || rescanRequested_.load();
             });
-            lk.unlock();
-            waitHeld();   // szüneteltetve az időszakos bejárás el sem indul
-            lk.lock();
             if (cancel_.load()) break;
-            rescanRequested_ = false;
             scanning_ = true;
         }
         scanning_ = false;
@@ -1252,7 +1276,7 @@ std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std:
 std::string MusicLibrary::infoJson(bool includeRoots, bool videos) const {
     const auto idx = snapshot();
     std::string s = "{\"type\":\"library\",\"rev\":" + std::to_string(rev_.load()) + ",\"scanning\":";
-    s += scanning_.load() ? "true" : "false";
+    s += scanning() ? "true" : "false";
     s += ",\"scanned\":" + std::to_string(scanned_.load()) + ",\"tracks\":" + std::to_string(idx->tracks.size() - idx->wholeFiles) +
          ",\"albums\":" + std::to_string(idx->albums.size()) + ",\"folders\":" + std::to_string(idx->folders.size()) +
          ",\"cached\":" + (cached_.load() ? "true" : "false") +
@@ -1276,7 +1300,7 @@ std::string MusicLibrary::infoJson(bool includeRoots, bool videos) const {
 std::string MusicLibrary::statusJson() const {
     const auto idx = snapshot();
     return "{\"rev\":" + std::to_string(rev_.load()) +
-           ",\"scanning\":" + (scanning_.load() ? "true" : "false") +
+           ",\"scanning\":" + (scanning() ? "true" : "false") +
            ",\"scanned\":" + std::to_string(scanned_.load()) +
            ",\"tracks\":" + std::to_string(idx->tracks.size() - idx->wholeFiles) +
            ",\"albums\":" + std::to_string(idx->albums.size()) +
