@@ -455,12 +455,15 @@ int runUninstall(bool silent) {
         if (rm.misplaced || rm.ownLeft) leftBehind += L"\n" + leftBehindText(installDir, rm.misplaced);
         if (rm.foreignLeft) leftBehind += L"\n" + T(Msg::uninst_foreignLeft, "path", installDir);
     }
+    const RunningAs who = removeData ? runningAs() : RunningAs::Unknown;
     if (removeData)
-        for (const auto& line : removeSavedData(savedDataParents())) leftBehind += L"\n" + line;
+        for (const auto& line : removeSavedData(savedDataParents(who))) leftBehind += L"\n" + line;
     CoUninitialize();
     if (!silent) {
         std::wstring done = T(Msg::uninst_done);
         if (!leftBehind.empty()) done += L"\n" + leftBehind;
+        if (removeData && who != RunningAs::SignedInUser)   // a változós alak a felhasználó fiókjában a saját mappáját nyitja meg
+            done += L"\n\n" + T(Msg::uninst_dataKept, "paths", L"%APPDATA%\\Aqulify\n%LOCALAPPDATA%\\Aqulify");
         if (cableLeft) {
             done += L"\n\n" + aq_i18n::fmtw(Msg::uninst_cableNote, { { "name", aq_i18n::narrow(cableName) },
                                                                     { "url", aq_i18n::narrow(std::wstring(cable::kVbCablePage)) } });

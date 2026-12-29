@@ -62,6 +62,7 @@
   "setup.phaseDone": "Terminé.",
   "uninst.confirm": "Voulez-vous vraiment désinstaller Aqulify ?\n\nEqualizer APO reste installé ; seul le plugin Aqulify est retiré de sa chaîne.",
   "uninst.removeData": "Supprimer également les paramètres enregistrés ? Cette suppression est définitive et irréversible.\n\nVous perdrez les réglages EQ, les profils, les listes de lecture, les mesures de pièce enregistrées et les appareils appairés.\n\nVos fichiers de musique restent à leur place.",
+  "uninst.dataKept": "Les profils, les listes de lecture et les autres réglages de l'utilisateur ont été conservés, car la désinstallation ne s'est pas exécutée avec le compte de l'utilisateur connecté, ou cela n'a pas pu être déterminé. Cet utilisateur peut supprimer lui-même ces deux dossiers depuis son propre compte :\n{paths}",
   "uninst.done": "Aqulify a été désinstallé.",
   "uninst.foreignLeft": "Le dossier d'installation contenait aussi des fichiers étrangers à Aqulify, il a donc été conservé avec ces fichiers : {path}",
   "uninst.cableNote": "Le câble audio VB-CABLE a été laissé sur l'ordinateur, car il ne fait pas partie d'Aqulify. Si vous n'en avez plus besoin, vous pouvez le supprimer dans les applications installées de Windows (« {name} ») ou avec l'installateur de l'éditeur ({url}).",

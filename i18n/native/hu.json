@@ -62,6 +62,7 @@
   "setup.phaseDone": "Kész.",
   "uninst.confirm": "Biztosan eltávolítod az Aqulify-t?\n\nAz Equalizer APO megmarad, csak az Aqulify plugin kerül ki a láncából.",
   "uninst.removeData": "Törlődjenek a mentett beállítások is? Ez végleges, nem vonható vissza.\n\nElvesznek az EQ-beállítások, a profilok, a lejátszási listák, a mentett szobamérések és a párosított eszközök.\n\nA zenefájljaid a helyükön maradnak.",
+  "uninst.dataKept": "A profilok, a lejátszási listák és a többi felhasználói beállítás megmaradt, mert az eltávolítás nem a bejelentkezett felhasználó fiókjával futott, vagy ezt nem lehetett megállapítani. A felhasználó a saját fiókjából, kézzel törölheti ezt a két mappát:\n{paths}",
   "uninst.done": "Az Aqulify eltávolítása kész.",
   "uninst.foreignLeft": "A telepítési mappában nem csak az Aqulify fájljai voltak, ezért a mappa a többi fájllal együtt megmaradt: {path}",
   "uninst.cableNote": "A VB-CABLE hangkábel a gépen maradt, mert nem az Aqulify része. Ha már nincs rá szükséged, a Windows telepített alkalmazásai között („{name}”) vagy a gyártó telepítőjével ({url}) távolíthatod el.",

@@ -62,6 +62,7 @@
   "setup.phaseDone": "Klaar.",
   "uninst.confirm": "Weet u zeker dat u Aqulify wilt verwijderen?\n\nEqualizer APO blijft behouden; alleen de Aqulify-plugin wordt uit de keten verwijderd.",
   "uninst.removeData": "Wilt u ook de opgeslagen instellingen verwijderen? Dit is definitief en kan niet ongedaan worden gemaakt.\n\nU verliest de EQ-instellingen, profielen, afspeellijsten, opgeslagen ruimtemetingen en gekoppelde apparaten.\n\nUw muziekbestanden blijven staan waar ze staan.",
+  "uninst.dataKept": "Profielen, afspeellijsten en andere gebruikersinstellingen zijn bewaard, omdat het verwijderen niet met het account van de aangemelde gebruiker is uitgevoerd of dit niet kon worden vastgesteld. Die gebruiker kan deze twee mappen handmatig verwijderen vanuit het eigen account:\n{paths}",
   "uninst.done": "Aqulify is succesvol verwijderd.",
   "uninst.foreignLeft": "De installatiemap bevatte ook bestanden die niet bij Aqulify horen, daarom is de map samen met die bestanden behouden: {path}",
   "uninst.cableNote": "De audiokabel VB-CABLE is op de computer gebleven, omdat deze geen onderdeel van Aqulify is. Als u hem niet meer nodig hebt, kunt u hem verwijderen bij de geïnstalleerde apps in Windows (“{name}”) of met het installatieprogramma van de fabrikant ({url}).",

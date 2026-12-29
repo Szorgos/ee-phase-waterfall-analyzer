@@ -62,6 +62,7 @@
   "setup.phaseDone": "Gotowe.",
   "uninst.confirm": "Czy na pewno chcesz odinstalować Aqulify?\n\nEqualizer APO pozostanie; z jego łańcucha zostanie usunięta tylko wtyczka Aqulify.",
   "uninst.removeData": "Czy usunąć również zapisane ustawienia? Jest to trwałe i nie można tego cofnąć.\n\nUtracisz ustawienia EQ, profile, listy odtwarzania, zapisane pomiary pokoju i sparowane urządzenia.\n\nTwoje pliki muzyczne pozostaną na swoim miejscu.",
+  "uninst.dataKept": "Profile, listy odtwarzania i inne ustawienia użytkownika zostały zachowane, ponieważ odinstalowanie nie przebiegło na koncie zalogowanego użytkownika lub nie udało się tego ustalić. Użytkownik może ręcznie usunąć te dwa foldery ze swojego konta:\n{paths}",
   "uninst.done": "Odinstalowywanie Aqulify zakończone.",
   "uninst.foreignLeft": "Folder instalacyjny zawierał też pliki nienależące do Aqulify, dlatego został zachowany razem z nimi: {path}",
   "uninst.cableNote": "Kabel audio VB-CABLE pozostał na komputerze, ponieważ nie jest częścią Aqulify. Jeśli już go nie potrzebujesz, możesz go usunąć w zainstalowanych aplikacjach Windows („{name}”) lub za pomocą instalatora producenta ({url}).",

@@ -62,6 +62,7 @@
   "setup.phaseDone": "Gata.",
   "uninst.confirm": "Sigur doriți să dezinstalați Aqulify?\n\nEqualizer APO rămâne; doar pluginul Aqulify este eliminat din lanțul său.",
   "uninst.removeData": "Ștergeți și setările salvate? Ștergerea este definitivă și nu poate fi anulată.\n\nSe vor pierde setările EQ, profilurile, playlisturile, măsurătorile de cameră salvate și dispozitivele asociate.\n\nFișierele dvs. muzicale rămân la locul lor.",
+  "uninst.dataKept": "Profilurile, playlisturile și celelalte setări ale utilizatorului au fost păstrate, deoarece dezinstalarea nu a rulat cu contul utilizatorului conectat sau acest lucru nu a putut fi stabilit. Utilizatorul poate șterge manual aceste două foldere din propriul cont:\n{paths}",
   "uninst.done": "Aqulify a fost dezinstalat.",
   "uninst.foreignLeft": "Folderul de instalare conținea și fișiere care nu aparțin de Aqulify, așa că a fost păstrat împreună cu ele: {path}",
   "uninst.cableNote": "Cablul audio VB-CABLE a rămas pe computer deoarece nu face parte din Aqulify. Dacă nu mai aveți nevoie de el, îl puteți elimina din aplicațiile instalate în Windows („{name}”) sau cu programul de instalare al producătorului ({url}).",

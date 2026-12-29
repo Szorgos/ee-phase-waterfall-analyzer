@@ -62,6 +62,7 @@
   "setup.phaseDone": "完成。",
   "uninst.confirm": "确定要卸载 Aqulify 吗？\n\nEqualizer APO 将保留；仅从其链路中移除 Aqulify 插件。",
   "uninst.removeData": "是否同时删除已保存的设置？删除后无法恢复。\n\nEQ 设置、配置、播放列表、已保存的房间测量和已配对设备都将丢失。\n\n您的音乐文件会保留在原处。",
+  "uninst.dataKept": "由于卸载程序未以当前登录用户的帐户运行，或无法确定这一点，配置、播放列表和其他用户设置已保留。该用户可以在自己的帐户中手动删除以下两个文件夹：\n{paths}",
   "uninst.done": "Aqulify 已成功卸载。",
   "uninst.foreignLeft": "安装文件夹中还有不属于 Aqulify 的文件，因此该文件夹连同这些文件一起保留：{path}",
   "uninst.cableNote": "VB-CABLE 音频线不是 Aqulify 的一部分，因此保留在此电脑上。如果不再需要，可以在 Windows 的已安装应用中（“{name}”）或使用厂商的安装程序（{url}）将其移除。",

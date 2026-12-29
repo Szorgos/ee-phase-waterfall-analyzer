@@ -62,6 +62,7 @@
   "setup.phaseDone": "Tamamlandı.",
   "uninst.confirm": "Aqulify'ı kaldırmak istediğinizden emin misiniz?\n\nEqualizer APO kalır; yalnızca Aqulify eklentisi zincirinden kaldırılır.",
   "uninst.removeData": "Kaydedilen ayarlar da silinsin mi? Bu işlem kalıcıdır ve geri alınamaz.\n\nEQ ayarları, profiller, çalma listeleri, kaydedilen oda ölçümleri ve eşleştirilmiş cihazlar kaybolur.\n\nMüzik dosyalarınız yerinde kalır.",
+  "uninst.dataKept": "Kaldırma işlemi oturum açmış kullanıcının hesabıyla çalışmadığı veya bu belirlenemediği için profiller, çalma listeleri ve diğer kullanıcı ayarları korundu. Kullanıcı bu iki klasörü kendi hesabından elle silebilir:\n{paths}",
   "uninst.done": "Aqulify kaldırıldı.",
   "uninst.foreignLeft": "Kurulum klasöründe Aqulify'a ait olmayan dosyalar da vardı, bu nedenle klasör bu dosyalarla birlikte korundu: {path}",
   "uninst.cableNote": "VB-CABLE ses kablosu, Aqulify'ın parçası olmadığı için bu bilgisayarda bırakıldı. Artık ihtiyacınız yoksa Windows'taki yüklü uygulamalardan (“{name}”) veya üreticinin yükleyicisiyle ({url}) kaldırabilirsiniz.",

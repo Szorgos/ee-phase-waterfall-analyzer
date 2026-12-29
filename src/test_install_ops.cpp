@@ -1194,8 +1194,26 @@ int main() {
               "hivatkozáson át elért szülőmappa: nem töröl, és megnevezi a helyén maradt mappát");
         RemoveDirectoryW(gate.c_str());
 
-        const std::vector<std::wstring> real = savedDataParents();   // csak a lista, törlés nélkül
-        CHECK(real.size() == 3 && real[2] == knownFolder(FOLDERID_RoamingAppData) && !real[2].empty(), "a valódi lista a profilok mappáját is tartalmazza");
+        // Kinek a fiókjával futunk: azonos, eltérő, ismeretlen. A valódi mappáknak csak a listája készül el, törlés nélkül.
+        const std::vector<BYTE> me = processUserSid(GetCurrentProcess());
+        std::vector<BYTE> sys(SECURITY_MAX_SID_SIZE);
+        DWORD sysLen = SECURITY_MAX_SID_SIZE;
+        const bool haveSys = CreateWellKnownSid(WinLocalSystemSid, nullptr, sys.data(), &sysLen) != 0;
+        CHECK(!me.empty() && compareUsers(me, me) == RunningAs::SignedInUser, "azonos fiók: a bejelentkezett felhasználó");
+        CHECK(haveSys && compareUsers(me, sys) == RunningAs::OtherUser && compareUsers(sys, me) == RunningAs::OtherUser, "eltérő fiók: másik felhasználó");
+        CHECK(compareUsers(me, {}) == RunningAs::Unknown && compareUsers({}, me) == RunningAs::Unknown && compareUsers({}, {}) == RunningAs::Unknown &&
+              processUserSid(nullptr).empty() && runningAs(nullptr) == RunningAs::Unknown, "hiányzó azonosító vagy asztal: ismeretlen");
+        HWND own = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        CHECK(own && runningAs(own) == RunningAs::SignedInUser, "az ablak folyamatából olvasva is azonos");
+        if (own) DestroyWindow(own);
+        const std::vector<std::wstring> mine = savedDataParents(RunningAs::SignedInUser);
+        CHECK(mine.size() == 3 && mine[1] == knownFolder(FOLDERID_LocalAppData) && mine[2] == knownFolder(FOLDERID_RoamingAppData) && !mine[1].empty() && !mine[2].empty(),
+              "azonos fióknál a két felhasználói mappa is törölhető");
+        for (const RunningAs who : { RunningAs::OtherUser, RunningAs::Unknown }) {
+            const std::vector<std::wstring> common = savedDataParents(who);
+            CHECK(common.size() == 1 && common[0] == knownFolder(FOLDERID_ProgramData), "%s fióknál csak a ProgramData törölhető",
+                  who == RunningAs::OtherUser ? "eltérő" : "ismeretlen");
+        }
         deleteTreeImpl(home, Defer::Never);
         g_scheduled.clear();
     }
