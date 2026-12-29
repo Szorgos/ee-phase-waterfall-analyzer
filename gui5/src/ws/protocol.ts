@@ -1901,6 +1901,8 @@ export interface VideoStateMessage {
   fullscreen?: boolean;
   screen?: string;
   decoders?: string[];
+  /** Amit az ablak a videó alapjain túl tud; régi ablaknál vagy motornál hiányzik */
+  features?: string[];
   resume?: boolean;
 }
 
@@ -2223,7 +2225,7 @@ export type ClientMessage =
   | { type: "discover" }
   | { type: "discover_streamers"; timeoutMs?: number }
   | { type: "streamer_select"; id: string; mode?: "file" }
-  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; screens: VideoScreen[]; token?: number }
+  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; features?: string[]; screens: VideoScreen[]; token?: number }
   | { type: "video_event"; token: number; event: string; fullscreen?: boolean; screen?: string }
   | { type: "video_list" }
   | { type: "video_set"; key: string; value: number | string | boolean }

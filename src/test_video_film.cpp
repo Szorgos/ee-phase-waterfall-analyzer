@@ -37,8 +37,10 @@ struct Window {
     std::vector<std::string> events;
     std::string screen, device = "auto";
     bool outside = false, output = true;
+    double gpuLimit = 1e12;              // ennyi képpontot bír másodpercenként a videókártya dekódere
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
+    std::vector<std::string> logged;
     std::vector<fs::path> shots;
     std::unique_ptr<Film> film;
 
@@ -56,6 +58,7 @@ struct Window {
         h.ensureOutput = [this] { return output; };
         h.pickOutput = [this](const std::string& c, int x, int y) { picks.push_back(c + " " + std::to_string(x) + "x" + std::to_string(y)); return output; };
         h.gpu = [] { return std::string("Kártya"); };
+        h.tooMuchForGpu = [this](double load) { return load > gpuLimit; };
         h.setScreen = [this](const std::string& s) { screen = s; };
         h.onOtherScreen = [this] { return outside; };
         h.changed = [this] { ++changed; };
@@ -64,6 +67,7 @@ struct Window {
         h.audioDevice = [this](const std::string& d) { return d.empty() ? "auto" : "wasapi/" + d; };
         h.shotDir = [this] { return std::pair{ dir, true }; };
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
+        h.log = [this](const std::string& s) { logged.push_back(s); };
         film = std::make_unique<Film>(h, Film::Options{ { "ao", "wasapi" } }, dir / "video-fut");
         film->setApi(fake::api());
     }
@@ -326,6 +330,104 @@ static void testGpu() {
     CHECK(w.film->reopen() && !w.film->reopen(), "harmadszorra már nem próbálja");
 }
 
+static std::string readFile(const std::string& p) {
+    std::ifstream f(u8Path(p), std::ios::binary);
+    return { std::istreambuf_iterator<char>(f), {} };
+}
+
+static void testPicture() {
+    std::printf("7. Tükrözés, régi videókártya, késve rajzoló ablak\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    CHECK(m.get("glsl-shaders").empty(), "alapból nincs szűrő a képen");
+    w.cmd("\"action\":\"set\",\"key\":\"mirror\",\"value\":true");
+    const std::string shader = m.get("glsl-shaders");
+    CHECK(shader == u8Text(w.dir / "aqulify-tukor.glsl") && readFile(shader).find("//!HOOK OUTPUT") == 0 && m.get("vf").empty(),
+          "a tükrözés a videókártyán készül: videókártyás dekódolásnál is hat");
+    w.cmd("\"action\":\"set\",\"key\":\"mirror\",\"value\":true");
+    CHECK(m.get("glsl-shaders") == shader, "kétszer bekapcsolva is egyszer tükröz");
+    w.cmd("\"action\":\"set\",\"key\":\"mirror\",\"value\":false");
+    CHECK(m.get("glsl-shaders").empty(), "kikapcsolva megszűnik");
+    w.cmd("\"action\":\"set\",\"key\":\"mirror\",\"value\":true");
+    w.open(w.file("masik.mkv"), 2);
+    CHECK(m.get("glsl-shaders").empty(), "a következő film nem örökli");
+
+    {   // a szűrő fájlja nem írható: ugyanazon a néven mappa van
+        fs::remove(u8Path(shader));
+        fs::create_directories(u8Path(shader));
+        w.cmd("\"action\":\"set\",\"key\":\"mirror\",\"value\":true", 2);
+        CHECK(m.get("glsl-shaders").empty() && m.get("vf") == "hflip" && w.logged.size() == 1 && w.logged[0].find(u8Text(w.dir)) == std::string::npos,
+              "ha a szűrő nem írható ki: a libmpv saját tükrözése, naplóbejegyzéssel, útvonal nélkül");
+        w.cmd("\"action\":\"set\",\"key\":\"mirror\",\"value\":false", 2);
+        CHECK(m.get("vf").empty(), "az is kikapcsolható");
+        fs::remove(u8Path(shader));
+    }
+
+    // a libmpv a set-et azonnal, a parancsot sorban hajtja végre: ha a kettő keveredne, a „be, majd ki” megfordulhatna
+    CHECK(m.count("set glsl-shaders") == 0 && m.count("set vf") == 0 && m.count("cmd change-list glsl-shaders clr") >= 5, "a tükör be- és kikapcsolása, a film nyitásakor is, egy sorban megy");
+
+    CHECK(!m.props.count("hwdec"), "amíg a kártya bírja, a dekódolás módjához nem nyúl");
+    w.gpuLimit = 1e8;
+    w.open(w.file("nagy.mkv"), 3);
+    w.run();
+    CHECK(m.get("hwdec") == "no" && m.at("set hwdec=no") < m.at("set pause=no", m.at("cmd loadfile " + u8Text(w.dir / "nagy.mkv"))), "a kártyának túl nagy film: a processzor, még az indulás előtt");
+    w.gpuLimit = 1e12;
+    w.open(w.file("kicsi.mkv"), 4);
+    w.run();
+    CHECK(m.get("hwdec") == "auto-safe", "a következőnél, amit bír, ismét a kártya");
+    Window safe;
+    std::ofstream(safe.dir / "video-fut") << "1";
+    safe.make();
+    safe.gpuLimit = 1e8;
+    safe.open(safe.file("nagy.mkv"));
+    safe.run();
+    safe.gpuLimit = 1e12;
+    safe.open(safe.file("kicsi.mkv"), 2);
+    safe.run();
+    CHECK(fake::last->get("hwdec") == "no", "összeomlás után akkor is gyorsítás nélkül");
+
+    w.film->setDrawDelay(0.03);
+    CHECK(m.get("audio-delay") == "0.030" && m.at("cmd set audio-delay 0.030") >= 0, "késve rajzoló ablak: a hang is később jön, a libmpv-re nem várva");
+    w.cmd("\"action\":\"set\",\"key\":\"audioDelayMs\",\"value\":100", 4);
+    w.film->setChainDelay(0.05);
+    CHECK(m.get("audio-delay") == "0.080", "a felhasználó eltolása, a rajzolásé és a láncé összeadódik");
+    w.open(w.file("film.mkv"), 5);
+    CHECK(m.get("audio-delay") == "-0.020", "új filmnél a felhasználóé nem marad, a másik kettő igen");
+}
+
+static void testRemembered() {
+    std::printf("8. A film megjegyzett beállításai\n");
+    Window w;
+    const std::string shader = u8Text(w.dir / "aqulify-tukor.glsl");
+    const auto open = [&](int token, int aid, int sid, const char* settings) {
+        w.film->open(J("{\"token\":" + std::to_string(token) + ",\"path\":" + Film::quote(w.file("film.mkv")) + ",\"start\":0,\"device\":\"\",\"aid\":" + std::to_string(aid) +
+                       ",\"sid\":" + std::to_string(sid) + ",\"screen\":\"\",\"settings\":" + settings + "}"));
+        w.run();
+    };
+    open(1, 1, 2, "{\"aid\":1,\"sid\":2,\"aspect\":\"fill\",\"rotate\":90,\"mirror\":true,\"audioDelayMs\":-250,\"subDelayMs\":1500,\"centerDb\":6.000}");
+    fake::Mpv& m = *fake::last;
+    const int load = m.at("cmd loadfile");
+    CHECK(m.get("panscan") == "1" && m.get("video-rotate") == "90" && m.get("glsl-shaders") == shader && m.at("cmd change-list") < load && m.at("set video-rotate=90") < load,
+          "arány, forgatás, tükrözés: már az első kocka előtt");
+    CHECK(m.get("audio-delay") == "-0.250" && m.get("sub-delay") == "1.500" && m.get("af").find("1.995*c2") != std::string::npos, "igazítások és a beszéd szintje");
+    CHECK(num(w.lastEvent("loaded"), "sid") == 2 && num(w.lastEvent("loaded"), "aid") == 1, "a legutóbbi hangsáv és felirat");
+    open(2, 9, 9, "{\"aid\":9,\"sid\":9}");
+    CHECK(num(w.lastEvent("loaded"), "aid") == 1 && num(w.lastEvent("loaded"), "sid") == 1, "már nem létező sáv: a libmpv választ, a film nem marad néma");
+    CHECK(m.get("panscan") == "0" && m.get("video-rotate") == "0" && m.get("glsl-shaders").empty() && m.get("audio-delay") == "0.000", "az előző filmé nem öröklődik");
+    {   // a felhasználó azóta mást választott, és a rajzoló eszköz megszűnt
+        w.cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":-1", 2);
+        w.cmd("\"action\":\"set\",\"key\":\"sid\",\"value\":2", 2);
+        w.run();
+        CHECK(w.film->reopen(), "újranyitás ugyanott");
+        w.run(50);
+        CHECK(m.get("aid") == "no" && m.get("sid") == "2", "a felhasználó választása marad, nem a megnyitáskori");
+    }
+    open(3, 0, -1, "{\"sid\":-1}");
+    CHECK(num(w.lastEvent("loaded"), "sid") == 0 && num(w.lastEvent("loaded"), "aid") == 1, "kikapcsolt felirat kikapcsolva marad");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -334,6 +436,8 @@ int main() {
     testDelay();
     testCrash();
     testGpu();
+    testPicture();
+    testRemembered();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

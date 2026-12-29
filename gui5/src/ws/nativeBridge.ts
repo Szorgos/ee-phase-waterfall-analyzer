@@ -197,6 +197,7 @@ export interface NativeVideoInfo {
   ready: boolean;
   mpv: string;
   decoders: string[];
+  features?: string[];
   screens: VideoScreen[];
   /** Van-e útmutató a hiányzó dekóderek pótlásához ezen a rendszeren (csak a lapé, a motor nem kapja meg) */
   codecGuide?: "fedora";
