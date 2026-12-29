@@ -83,11 +83,7 @@ struct XcbShell final : MiniShell {
         const Reply<xcb_get_geometry_reply_t> r(xcb_get_geometry_reply(c, xcb_get_geometry(c, scr->root), nullptr));   // a kapcsolódáskor kapott méret nem frissül
         return std::clamp(static_cast<double>(r ? r->width : scr->width_in_pixels) / right, 0.5, 4.0);
     }
-    double displayChanged() override {
-        const double was = k;
-        k = scaleNow();
-        return k / was;
-    }
+    void displayChanged() override { k = scaleNow(); }
 
     bool start() {
         const char* name = g_getenv("DISPLAY");

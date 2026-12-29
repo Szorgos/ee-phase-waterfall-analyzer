@@ -151,6 +151,10 @@ struct MiniWindow::Impl {
     double ratio = 16.0 / 9;
     mini::Rect at;                    // a hely és a méret az ablak egységében
     bool shown = false, sized = false;
+    // A választott méret a felület egységében. Nagyításváltáskor az ablakkezelő maga is átméretezheti az ablakot, ezért nem a mostani
+    // méretet szorozzuk, hanem ebből számolunk; csak a felhasználó méretezése (sizing) írja át.
+    double side = 0;
+    bool sizing = false;
     guint32 shownAt = 0;              // annak az eseménynek az ideje, amelyik előhozta a gombokat
     guint hide = 0;
     mini::Button down = mini::Button::Nothing;
@@ -179,6 +183,7 @@ struct MiniWindow::Impl {
     mini::Button hit(double x, double y) const { const int s = shell->density(); return mini::hit(mini::layout(pixels(at.w), pixels(at.h), scale()), x * s, y * s); }
 
     void moved(double x, double y, guint32 time) {
+        sizing = false;   // méretezés közben az egér az ablakkezelőé
         if (!shown) shownAt = time;
         const mini::Button b = hit(x, y);
         const bool other = b != look.hover;
@@ -192,13 +197,17 @@ struct MiniWindow::Impl {
         moved(x, y, time);
         const bool first = time - shownAt < kFirstTouchMs;   // az események saját ideje: ha az ablak közben elakadt, a jó kattintás se vesszen el
         down = first ? mini::Button::Nothing : look.hover;
-        if (look.hover == mini::Button::Nothing) shell->drag(mini::edge(at.w, at.h, shell->unit(), x, y), rootX, rootY, time);
+        if (look.hover != mini::Button::Nothing) return;
+        const int part = mini::edge(at.w, at.h, shell->unit(), x, y);
+        sizing = part != mini::kInside;
+        shell->drag(part, rootX, rootY, time);
     }
 
     void placed(const mini::Rect& r) {
         const bool other = r.w != at.w || r.h != at.h;
         at = r;
         sized = true;
+        if (sizing) side = std::max(r.w, r.h) / shell->unit();
         if (other) { over.clear(); host.resized(); }
     }
 
@@ -276,6 +285,7 @@ MiniWindow::MiniWindow(GtkWidget* owner, double ratio, mini::Look look, Host hos
     on.close = [&d] { const auto press = d.host.press; press(mini::Button::Back); };
 
     d.at = mini::place(mini::load(placeFile()), d.shell->areas(), areaOf(owner), d.ratio, d.shell->unit());
+    d.side = std::max(d.at.w, d.at.h) / d.shell->unit();
     d.shell->show(d.at, d.ratio);
 }
 
@@ -287,10 +297,10 @@ MiniWindow::~MiniWindow() {
 
 void MiniWindow::displayChanged() {
     Impl& d = *d_;
-    const double k = d.shell->displayChanged();
+    d.shell->displayChanged();
     if (!d.shell->knowsPlace()) return;   // a rendszer helyezi el
-    mini::Place p = mini::placeOf(d.at);
-    p.side = static_cast<int>(std::lround(p.side * k));   // a hely marad: nagyításváltáskor és új kijelzőnél az X képpontjai nem mozdulnak; ami kilógna, azt a place visszahozza
+    mini::Place p = mini::placeOf(d.at);  // a hely marad; ami kilógna, azt a place visszahozza
+    p.side = static_cast<int>(std::lround(d.side * d.shell->unit()));
     if (const mini::Rect r = mini::place(p, d.shell->areas(), 0, d.ratio, d.shell->unit()); r != d.at) d.shell->reshape(r, d.ratio);
 }
 

@@ -39,8 +39,8 @@ struct MiniShell {
     virtual void cursor(int edge, bool button) = 0;
     virtual void drag(int edge, double rootX, double rootY, guint32 time) = 0;   // kInside: az egész ablak
     virtual void reshape(const mini::Rect& r, double ratio) = 0;
-    /** Változtak a kijelzők: az új egység a régihez képest (1: nem változott). Ahol az ablakot a rendszer helyezi el, nincs teendő. */
-    virtual double displayChanged() { return 1; }
+    /** Változtak a kijelzők: a unit() értékét újra kell számolni. Ahol az ablakot a rendszer helyezi el, nincs teendő. */
+    virtual void displayChanged() {}
 };
 
 /** nullptr: nincs elérhető X-kiszolgáló. */
