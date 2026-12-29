@@ -4836,6 +4836,7 @@
   "why.noMorePages": "Ei enempää sivuja.",
   "why.maxSections": "Osioiden enimmäismäärä on saavutettu.",
   "why.needTest": "Suorita ensin mikrofonin reittitesti.",
+  "why.importParserMissing": "Profiilin jäsennintiedostoa (import_parser.js) ei voitu ladata.",
   "open.refused": "Tätä tiedostoa ei voi avata: se ei ole käytettävissä tai sen tyyppi on tuntematon.",
   "open.otherMachine": "Ohjaat nyt toista tietokonetta. Palaa tähän tietokoneeseen, jotta voit avata tiedoston.",
   "keys.title": "Pikanäppäimet",

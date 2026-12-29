@@ -99,6 +99,7 @@ export function ImportAutoEqDialog() {
 
   const [tab, setTab] = useState<"online" | "opra" | "manual">("online");
   const [parserApi, setParserApi] = useState<AqulifyImportApi | null>(null);
+  const [parserState, setParserState] = useState<"loading" | "ready" | "missing">("loading");
 
   // Online fül állapot
   const [indexItems, setIndexItems] = useState<AutoEqIndexItem[]>([]);
@@ -141,8 +142,11 @@ export function ImportAutoEqDialog() {
     setOwnFit(false);
     setEditor(null);
 
+    setParserState("loading");
     void ensureImportParserLoaded().then((api) => {
-      if (alive) setParserApi(api);
+      if (!alive) return;
+      setParserApi(api);
+      setParserState(api ? "ready" : "missing");
     });
 
     if (indexItems.length === 0) {
@@ -403,6 +407,11 @@ export function ImportAutoEqDialog() {
   };
 
   const selectedBatchCount = batchItems.filter((b) => b.selected).length;
+  const parserReason = !parserApi
+    ? parserState === "missing"
+      ? t("why.importParserMissing")
+      : t("np.loading")
+    : null;
 
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && closeModal()}>
@@ -822,7 +831,7 @@ export function ImportAutoEqDialog() {
                     <div className="flex justify-end">
                       <ReasonButton
                         className="aq-btn aq-btn-primary h-[28px] text-[12px]"
-                        reason={batchBusy ? t("why.busy") : selectedBatchCount === 0 ? t("why.selectOne") : null}
+                        reason={parserReason ?? (batchBusy ? t("why.busy") : selectedBatchCount === 0 ? t("why.selectOne") : null)}
                         onClick={() => void handleApplyBatch()}
                         data-testid="btn-batch-import"
                       >
@@ -886,7 +895,7 @@ export function ImportAutoEqDialog() {
                 <div className="flex justify-end gap-2 aq-actions">
                   <ReasonButton
                     className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-                    reason={!manualText.trim() ? t("why.valueEmpty") : null}
+                    reason={parserReason ?? (!manualText.trim() ? t("why.valueEmpty") : null)}
                     onClick={() => void handleApplyManualText()}
                     data-testid="btn-manual-apply"
                   >

@@ -4836,6 +4836,7 @@
   "why.noMorePages": "Nessun’altra pagina.",
   "why.maxSections": "Numero massimo di sezioni raggiunto.",
   "why.needTest": "Esegui prima il test del percorso del microfono.",
+  "why.importParserMissing": "Impossibile caricare il file di analisi dei profili (import_parser.js).",
   "open.refused": "Impossibile aprire questo file: non è disponibile o il tipo è sconosciuto.",
   "open.otherMachine": "Stai controllando un altro computer. Torna a questo computer per aprire il file.",
   "keys.title": "Scorciatoie da tastiera",

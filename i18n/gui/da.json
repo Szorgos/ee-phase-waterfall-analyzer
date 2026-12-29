@@ -4836,6 +4836,7 @@
   "why.noMorePages": "Ingen flere sider.",
   "why.maxSections": "Maksimalt antal sektioner er nået.",
   "why.needTest": "Kør først mikrofonens stitest.",
+  "why.importParserMissing": "Profilfortolkerfilen (import_parser.js) kunne ikke indlæses.",
   "open.refused": "Filen kan ikke åbnes: den er ikke tilgængelig, eller typen er ukendt.",
   "open.otherMachine": "Du styrer lige nu en anden computer. Skift tilbage til denne computer for at åbne filen.",
   "keys.title": "Tastaturgenveje",

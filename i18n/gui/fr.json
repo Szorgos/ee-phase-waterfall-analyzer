@@ -4836,6 +4836,7 @@
   "why.noMorePages": "Aucune autre page.",
   "why.maxSections": "Nombre maximal de sections atteint.",
   "why.needTest": "Lancez d’abord le test de trajet du microphone.",
+  "why.importParserMissing": "Le fichier d'analyse de profils (import_parser.js) n'a pas pu être chargé.",
   "open.refused": "Impossible d'ouvrir ce fichier : il n'est pas accessible ou son type est inconnu.",
   "open.otherMachine": "Vous contrôlez un autre ordinateur. Revenez à cet ordinateur pour ouvrir le fichier.",
   "keys.title": "Raccourcis clavier",

@@ -4031,9 +4031,12 @@ private:
             const std::string reply = cb_.playbackRequest(type, msg, remote && !curIsAdmin());
             if (reply.empty()) { statusNow_ = true; return; }
             sendText(reply);
-            if (marking && reply.find(",\"error\":\"") == std::string::npos)
+            if (marking && reply.find(",\"error\":\"") == std::string::npos) {
+                const std::string id = msg.get("id") ? msg.get("id")->stringOr("") : "";
+                const bool video = id.rfind("v_", 0) == 0;
                 for (auto& c : clients_)
-                    if (c.get() != cur_ && !c->remote) queueText(*c, reply);
+                    if (c.get() != cur_ && !c->claimPending && (!video || isClientAdmin(*c))) queueText(*c, reply);
+            }
             return;
         }
         if (type.rfind("radio_", 0) == 0 && cb_.radioRequest) {

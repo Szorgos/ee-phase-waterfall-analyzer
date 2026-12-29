@@ -277,7 +277,15 @@ struct Mpv {
     std::string get(const std::string& k) { std::lock_guard<std::mutex> l(m); return props.count(k) ? props[k] : ""; }
     /** A rajzolókörnyezet megszűnt a film alatt: a valódi libmpv ilyenkor hibával zárja le a filmet. */
     void outputGone() { { std::lock_guard<std::mutex> l(m); endFile(aq_mpv::kError, -15); } notify(); }
-    void change(const std::string& k, const std::string& v) { { std::lock_guard<std::mutex> l(m); put(k, v); } notify(); }
+    void change(const std::string& k, const std::string& v) {
+        {
+            std::lock_guard<std::mutex> l(m);
+            // keep-open: a valódi a film végén magától is szünetre vált, hacsak ki nincs kapcsolva
+            if (k == "eof-reached" && v == "yes" && options["keep-open"] == "yes" && options["keep-open-pause"] != "no") put("pause", "yes");
+            put(k, v);
+        }
+        notify();
+    }
     int count(const std::string& start) {
         std::lock_guard<std::mutex> l(m);
         int n = 0;

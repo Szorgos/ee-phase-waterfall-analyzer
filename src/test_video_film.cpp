@@ -1100,6 +1100,97 @@ static void testSnapshotFull() {
     CHECK(w.lastEvent("snapshot").get("ok")->b && w.shots.size() == 1 && u8Text(w.shots[0].filename()) == "film 0-00-00 (7).png", "a szabad névre ment");
 }
 
+static void testEndPause() {
+    std::printf("16. Szünet a film utolsó pillanatában (endWaits_)\n");
+    Window w;
+    bool done = false;
+    int finishes = 0, arms = 0;
+    Film::Host h;
+    h.emit = [&](const std::string& s) { w.events.push_back(s); };
+    h.wake = [] {};
+    h.awake = [&] { ++w.awake; };
+    h.ensureOutput = [] { return true; };
+    h.setScreen = [](const std::string&) {};
+    h.onOtherScreen = [] { return false; };
+    h.changed = h.finished = [] {};
+    h.thumbs = [](uint64_t, const std::string&) {};
+    h.audioDevice = [](const std::string&) { return "auto"; };
+    h.shotDir = [&] { return std::pair{ w.dir, true }; };
+    h.shotSaved = [](const fs::path&) {};
+    h.audio.hold = [] {};
+    h.audio.arm = [&] { ++arms; };
+    h.audio.finish = [&] { ++finishes; };
+    h.audio.done = [&] { return done; };
+    h.audio.lost = [] { return false; };
+    w.film = std::make_unique<Film>(h, Film::Options{}, w.dir / "video-fut");
+    w.film->setApi(fake::api());
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+
+    // A film eléri a végét, de a maradék hang még úton van (endWaits_)
+    m.change("time-pos", "3599.9");
+    m.change("eof-reached", "yes");
+    w.run();
+    CHECK(w.count("ended") == 0 && finishes == 1, "végén vár a láncra, még nincs ended");
+
+    // Szünet a várakozás alatt: akkor sincs ended, ha a hang közben leállt és az időkorlát lejárna
+    w.cmd("\"action\":\"pause\"");
+    done = true;
+    w.run(1200);
+    CHECK(w.count("ended") == 0 && m.get("pause") == "yes", "szünetben nincs ended az időkorlát után sem");
+
+    // Folytatás: a maradék hang újra lejátszódik, az időkorlát újraindul, és utána pontosan egy ended jön
+    done = false;
+    const int armsBefore = arms;
+    w.cmd("\"action\":\"play\"");
+    w.run();
+    CHECK(arms > armsBefore && m.get("pause") == "no" && w.count("ended") == 0, "folytatáskor elindul a maradék hang");
+    m.change("time-pos", "3599.95");
+    m.change("eof-reached", "yes");
+    w.run(200);
+    CHECK(w.count("ended") == 0, "az időkorlát újraindult, done=false alatt még nincs ended");
+    done = true;
+    w.run();
+    w.run(200);
+    CHECK(w.count("ended") == 1, "a maradék hang végén pontosan egy ended jön (%d)", w.count("ended"));
+
+    // Menet közben visszatekerve a végéről: a film megy tovább, és nem jelez véget
+    w.events.clear();
+    done = false;
+    w.cmd("\"action\":\"seek\",\"position\":3590");
+    w.run();
+    m.change("time-pos", "3599.9");
+    m.change("eof-reached", "yes");
+    w.run();
+    w.cmd("\"action\":\"seek\",\"position\":50");
+    done = true;
+    w.run(1300);
+    CHECK(w.count("ended") == 0 && m.get("pause") == "no", "menet közben visszatekerve megy tovább, vége-jelzés nélkül");
+
+    // Egy ugrás után a libmpv nem mindig szól újra a végről: az állapotát is nézzük
+    w.cmd("\"action\":\"seek\",\"position\":3599");
+    w.run();
+    { std::lock_guard<std::mutex> l(m.m); m.props["eof-reached"] = "yes"; }   // üzenet nélkül
+    w.run(200);
+    CHECK(w.count("ended") == 1, "a vége üzenet nélkül is kiderül (%d)", w.count("ended"));
+
+    // Tekerés visszafelé szünetben a várakozás alatt: nincs ended, és szünetben marad
+    w.events.clear();
+    done = false;
+    w.cmd("\"action\":\"seek\",\"position\":3590");
+    w.run();
+    m.change("time-pos", "3599.9");
+    m.change("eof-reached", "yes");
+    w.run();
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    w.cmd("\"action\":\"seek\",\"position\":100");
+    done = true;
+    w.run(1200);
+    CHECK(w.count("ended") == 0 && m.get("pause") == "yes", "tekerés visszafelé szünetben: nincs ended, állva marad");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -1122,6 +1213,7 @@ int main() {
     testSnapshotFull();
     testLostSound();
     testMini();
+    testEndPause();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

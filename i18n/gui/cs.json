@@ -4836,6 +4836,7 @@
   "why.noMorePages": "Další stránky nejsou.",
   "why.maxSections": "Dosažen maximální počet sekcí.",
   "why.needTest": "Nejprve spusť test cesty mikrofonu.",
+  "why.importParserMissing": "Soubor pro zpracování profilů (import_parser.js) se nepodařilo načíst.",
   "open.refused": "Tento soubor nelze otevřít: není dostupný nebo má neznámý typ.",
   "open.otherMachine": "Právě ovládáš jiný počítač. Pro otevření souboru se přepni zpět na tento počítač.",
   "keys.title": "Klávesové zkratky",

@@ -123,7 +123,7 @@ public:
     /** Kell-e most az időzítő: tölt, megy, vagy van hátralévő teendő. Álló filmnél az utolsó művelet után 1 s-mal hamis; a Host::awake ébreszti. */
     bool ticking() const {
         const clock::time_point none{};
-        return (token_ != 0 && (!loaded_ || (!paused_ && !ended_) || jumping_ || endWaits_)) || loadBy_ != none || startBy_ != none ||
+        return (token_ != 0 && (!loaded_ || (!paused_ && (!ended_ || endWaits_)) || jumping_)) || loadBy_ != none || startBy_ != none ||
                pagesAt_ != none || clock::now() < linger_;
     }
     bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
@@ -324,6 +324,8 @@ private:
     uint64_t askedFor_ = 0;
     // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
     bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    clock::time_point endCheck_{};    // egy ugrás után eddig kérdezzük, hogy a film a végén jár-e
+    void atEnd();
     double loopA_ = -1, loopB_ = -1;  // részlet ismétlése (a libmpv sajátja a cső ürítését kihagyná)
     bool loopIn_ = false;             // a film a B előtt járt: ha eléri, az A-ra ugrik; a B mögé tekerve nem
     std::string nextTo_, nextHow_;

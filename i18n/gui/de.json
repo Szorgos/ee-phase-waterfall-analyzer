@@ -4836,6 +4836,7 @@
   "why.noMorePages": "Keine weiteren Seiten.",
   "why.maxSections": "Maximale Anzahl an Abschnitten erreicht.",
   "why.needTest": "Führe zuerst den Mikrofon-Pfadtest aus.",
+  "why.importParserMissing": "Die Profil-Parser-Datei (import_parser.js) konnte nicht geladen werden.",
   "open.refused": "Diese Datei kann nicht geöffnet werden: Sie ist nicht verfügbar oder ihr Typ ist unbekannt.",
   "open.otherMachine": "Du steuerst gerade einen anderen Computer. Wechsle zum Öffnen der Datei zurück zu diesem Computer.",
   "keys.title": "Tastenkürzel",
