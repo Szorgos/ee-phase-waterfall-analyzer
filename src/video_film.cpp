@@ -136,8 +136,10 @@ void Film::answer(const aq_mpv::Event& e) {
     if (--asked_ > 0) return;
     if (askAgain_ || token_ != askedFor_) { position(); return; }   // közben változott valami (szünet, másik film)
     if (token_ == 0 || !loaded_) return;
-    const double pos = dbl(answers_[0]);
-    if (seekTo_ < 0 || std::abs(pos - seekTo_) < 30) { lastPos_ = pos; seekTo_ = -1; }   // a kért helytől messze: a tekerés nem sikerült
+    double pos = dbl(answers_[0]);
+    // Amíg a tekerés úton van, a libmpv még a régi helyet mondhatja: a csúszka visszaugrana, ezért a kért hely megy ki
+    if (seekTo_ >= 0 && (jumping_ || (seekAt_ != clock::time_point{} && clock::now() - seekAt_ < std::chrono::seconds(5)))) pos = seekTo_;
+    else if (seekTo_ < 0 || std::abs(pos - seekTo_) < 30) { lastPos_ = pos; seekTo_ = -1; }   // a kért helytől messze: a tekerés nem sikerült
     event(token_, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos, answers_[1]) + "\",\"playing\":" +
                       (!still() && !ended_ ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(answers_[2])) +
                       ",\"dropped\":" + std::to_string(static_cast<int>(dbl(answers_[3]))) +

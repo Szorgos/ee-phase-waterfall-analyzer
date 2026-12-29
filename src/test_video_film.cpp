@@ -207,6 +207,17 @@ static void testCommands() {
     w.cmd("\"action\":\"seek\",\"position\":1000");
     w.run();
     CHECK(num(w.lastEvent("position"), "position") == 1000, "tekerés");
+    m.slowSeek = true;
+    const size_t from = w.events.size();
+    w.cmd("\"action\":\"seek\",\"position\":1015");
+    w.run(600);
+    bool old = false;
+    for (size_t i = from; i < w.events.size(); ++i) old |= w.events[i].find("\"event\":\"position\"") != std::string::npos && num(J(w.events[i]), "position") != 1015;
+    CHECK(!old, "amíg a tekerés úton van, a régi hely nem megy ki");
+    m.slowSeek = false;
+    w.cmd("\"action\":\"seek\",\"position\":1000");
+    w.run(300);
+    CHECK(num(w.lastEvent("position"), "position") == 1000, "megérkezés után megint a libmpv helye");
     w.cmd("\"action\":\"seek\",\"position\":5", 99);
     CHECK(m.count("cmd seek 5.000") == 0, "más tétel parancsa hatástalan");
     m.change("sub-text", "Első \"sor\"\nmásodik");

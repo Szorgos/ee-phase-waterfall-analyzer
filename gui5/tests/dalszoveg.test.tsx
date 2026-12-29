@@ -73,7 +73,7 @@ beforeEach(() => {
   });
   useAppStore.setState({ lang: "hu", activeView: "cover", connectionPhase: "connected", occluded: false, gfxMode: "full" });
   useLyricsStore.setState({ id: "", doc: null, requestedAt: 0 });
-  usePlayerStore.setState({ mediaSwitchPos: null, skipHoldUntil: 0, playHoldUntil: 0, mediaArtUrl: null });
+  usePlayerStore.setState({ mediaSwitchPos: null, skipHoldUntil: 0, playHoldUntil: 0, seekHold: null, mediaArtUrl: null });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);

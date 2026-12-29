@@ -34,6 +34,9 @@ export type LibrarySubTab = "albums" | "folders" | "lists" | "queue" | "radio";
 export const SKIP_HOLD_MS = 8000;
 /** A tartás alatt egy új dalnak ennyi ideig változatlanul „szól” állapotban kell lennie, hogy megjelenjen. */
 export const SKIP_CONFIRM_MS = 900;
+/** Tekerés után ennyi ideig nem hisszük el a kért helytől eltérő jelentést: az még a tekerés előtt indulhatott. */
+export const SEEK_HOLD_MS = 1500;
+const SEEK_HOLD_TOLERANCE_S = 1;
 
 /** Egy dal azonosítása a kijelzéshez: alkalmazás + cím + előadó. */
 function mediaTrackKey(md: { app?: unknown; title?: unknown; artist?: unknown }): string {
@@ -45,6 +48,18 @@ function mediaTrackKey(md: { app?: unknown; title?: unknown; artist?: unknown })
 // és az a jelölt, amelyik épp „szól”, de még nem volt elég ideig változatlan.
 const skipSeenPaused = new Set<string>();
 let skipCandidate: { key: string; since: number } | null = null;
+
+/** A csúszka helye: friss tekerés után a kért hely marad, amíg a motor jelentése oda nem ér (vagy le nem jár a tartás). */
+function positionAfterSeek(md: { app?: unknown; title?: unknown; artist?: unknown }, reported: number, playing: boolean, now: number): number {
+  const { seekHold } = usePlayerStore.getState();
+  if (!seekHold) return reported;
+  const expected = seekHold.pos + (playing ? (now - seekHold.at) / 1000 : 0);
+  if (now - seekHold.at >= SEEK_HOLD_MS || mediaTrackKey(md) !== seekHold.key || Math.abs(reported - expected) <= SEEK_HOLD_TOLERANCE_S) {
+    usePlayerStore.setState({ seekHold: null });
+    return reported;
+  }
+  return expected;
+}
 
 function resetSkipHold() {
   skipSeenPaused.clear();
@@ -280,6 +295,8 @@ export interface PlayerLibraryState {
   skipHoldUntil: number;
   /** Léptetés közben a megállított lejátszási pozíció (mp); null, ha nincs folyamatban léptetés. */
   mediaSwitchPos: number | null;
+  /** Az utolsó tekerés kért helye, amíg a motor vissza nem igazolta; lásd SEEK_HOLD_MS. */
+  seekHold: { key: string; pos: number; at: number } | null;
   volHoldUntil: number;
 
   // Sor (F-048, F-049, F-055)
@@ -445,6 +462,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   playHoldVal: false,
   skipHoldUntil: 0,
   mediaSwitchPos: null,
+  seekHold: null,
   volHoldUntil: 0,
 
   queueRev: -1,
@@ -533,7 +551,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
             artist: typeof md.artist === "string" ? md.artist : "",
             album: typeof md.album === "string" ? md.album : "",
             playing: nextPlaying,
-            position: typeof md.position === "number" ? md.position : 0,
+            position: positionAfterSeek(md, typeof md.position === "number" ? md.position : 0, nextPlaying, now),
             positionAtMs: now,
             duration: typeof md.duration === "number" ? md.duration : 0,
             artId: nextArtId,
@@ -896,6 +914,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
 
   mediaAction: (action) => {
     sendEngineMessage({ type: "media", action });
+    if (action === "next" || action === "previous") set({ seekHold: null });
     const md = get().media;
     const external = Boolean(md.app) && md.app !== "Aqulify";
     if ((action === "next" || action === "previous") && external && md.playing) {
@@ -910,8 +929,9 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   seekTo: (positionSec) => {
     const md = get().media;
     const pos = Math.max(0, Math.min(md.duration || positionSec, positionSec));
+    const now = Date.now();
     sendEngineMessage({ type: "media", action: "seek", position: pos });
-    set({ media: { ...md, position: pos, positionAtMs: Date.now() } });
+    set({ media: { ...md, position: pos, positionAtMs: now }, seekHold: { key: mediaTrackKey(md), pos, at: now } });
   },
 
   setVolumeLevel: (level01) => {

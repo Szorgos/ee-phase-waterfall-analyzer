@@ -90,6 +90,7 @@ struct Mpv {
     }
     /** A kirajzolt kép állása: álló képnél egy kockát késik, mint a valódi (staleFrames). */
     int staleFrames = 0;
+    bool slowSeek = false;           // a tekerés még úton van: sem az új hely, sem a jelzés nem jön meg
     void geometry(bool seek) {
         if (seek && staleFrames > 0) { --staleFrames; return; }
         props["video-out-params/rotate"] = props["video-rotate"].empty() ? "0" : props["video-rotate"];
@@ -235,6 +236,7 @@ struct Mpv {
             load(a[1]);
         }
         else if (a[0] == "stop") { loading.clear(); endFile(aq_mpv::kStop); }
+        else if (a[0] == "seek" && slowSeek) {}
         else if (a[0] == "seek") {
             const double to = std::atof(a[1].c_str()) + (a.size() > 2 && a[2].rfind("relative", 0) == 0 ? std::atof(props["time-pos"].c_str()) : 0.0);
             put("time-pos", std::to_string(to));
