@@ -296,7 +296,7 @@ function SubsPanel({ t, lang, engine, onAlign, onStyle, onRead }: { t: T; lang: 
         <>
           <label className="aq-vid-line">
             <span className="aq-vid-grow">{t("video.sub2")}</span>
-            <select className="aq-vid-chip aq-vid-select" disabled={sid <= 0} value={sid2} onChange={(e) => set("sid2", Number(e.target.value))} data-testid="video-sub2">
+            <select className="aq-select aq-vid-select" disabled={sid <= 0} value={sid2} onChange={(e) => set("sid2", Number(e.target.value))} data-testid="video-sub2">
               <option value={-1}>{t("video.subOff")}</option>
               {second.map((x) => <option key={x.id} value={x.id}>{trackLabel(x, tracks.indexOf(x), lang, t)}</option>)}
             </select>
@@ -882,7 +882,7 @@ function MorePanel({ t, engine, onDetails, close }: { t: T; engine: VideoStateMe
           <hr />
           <label className="aq-vid-line">
             <span className="aq-vid-grow">{t("video.sleep")}</span>
-            <select className="aq-vid-chip aq-vid-select" value={timed ? "on" : "off"}
+            <select className="aq-select aq-vid-select" value={timed ? "on" : "off"}
               onChange={(e) => sendEngineMessage(e.target.value === "off" ? { type: "stop_after", mode: "off" } : { type: "stop_after", mode: "time", minutes: Number(e.target.value) })} data-testid="video-sleep">
               <option value="off">{t("video.subOff")}</option>
               {timed && <option value="on">{t("video.sleepLeft", { n: minutesLeft(stop.left) })}</option>}

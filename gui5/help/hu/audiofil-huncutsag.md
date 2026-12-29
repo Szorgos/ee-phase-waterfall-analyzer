@@ -5,7 +5,7 @@ lang: hu
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM-lejátszás, memóriarögzítés, mlock, VirtualLock, valós idejű hangszál, hangszál elsőbbsége, SCHED_FIFO, MMCSS, háttérmunka, NAS, audiofil]
+keywords: [RAM-lejátszás, memóriarögzítés, mlock, VirtualLock, valós idejű hangszál, hangszál elsőbbsége, SCHED_FIFO, MMCSS, szünetelő grafikon, háttérmunka, NAS, audiofil]
 phrases: [zene lejátszása memóriából, a grafikon szünetel, eltűnt a spektrum, kevesebb terhelés zenehallgatás közben]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
@@ -22,10 +22,12 @@ A [Beállítások](ui:nav.settings) [Lejátszó](ui:dev.tabPlayer) lapjának leg
 - **Előtöltés NAS-ról:** a sor következő száma is előre betöltődik, így váltáskor nem a hálózatra vár.
 - **Memóriarögzítés** (Linuxon mlock vagy a lapozás tiltása, Windowson VirtualLock): azt kérjük a rendszertől, hogy a zenét ne
   tegye ki a memóriából a lemezre. A rendszer ezt korlátozhatja.
-- **Szünetelő háttérmunka:** a grafikonok és a kivezérlésmérők állnak, a zenetár átnézése és a frissítéskeresés megvárja a zene
-  végét. A grafikont a [Mutasd most](ui:quiet.showNow) gomb hozza vissza, amíg a zene szól.
+- **Szünetelő grafikonok:** amíg szól a zene, a grafikonok és a kivezérlésmérők állnak. A grafikont a
+  [Mutasd most](ui:quiet.showNow) gomb hozza vissza.
 
 ## Ami kikapcsolva is így van
+- **Háttérmunka:** a zenetár magától induló átnézése és a frissítéskeresés megvárja a zene végét, de legfeljebb 2 órát. Amit te
+  indítasz el, az zene közben is azonnal fut.
 - **Hangszál elsőbbsége:** Linuxon közvetlen ALSA-kimeneten SCHED_FIFO-t, Windowson WASAPI-kimeneten MMCSS-t kérünk. Linuxon
   a megosztott kimeneten a hangszál normál elsőbbségű. Amit a rendszer visszajelez, azt a kapcsoló alatt látod.
 - **Önálló hangmotor:** Linuxon és Windowson a hang külön folyamatban készül, ezért a felület bezárása nem állítja le. macOS-en

@@ -9,7 +9,7 @@ keywords: [biblioteca, carpeta, álbum, NAS, FLAC, MP3, cola]
 phrases: [dónde añado mi música, reproducir mi propia música, añadir una carpeta, reproducir mp3, música en disco externo]
 related: [internetradio, nem-szol-semmi, mashogy-szol]
 checked: 15b7bf5
-source: 9f1389436ea5
+source: 2b608afa8779
 ---
 
 **En resumen:** dile al programa dónde está tu música y la reproducirá ordenada por álbum.
@@ -23,8 +23,8 @@ navegador o en una app de música, no necesitas esto: el programa trata su sonid
 
 ## Pasos
 1. Abre la pestaña [Biblioteca](ui:view.library) y pulsa [Carpetas de música](ui:lib.roots).
-2. Pulsa [Examinar carpeta…](ui:library.btnBrowseFolder) y elige la carpeta. Si no ves este botón, usa
-   [Examinar…](ui:library.browseBtn).
+2. Pulsa [Carpeta de este equipo…](ui:library.btnBrowseFolder) y elige la carpeta. Si no ves este botón, usa
+   [Carpeta del equipo que reproduce…](ui:library.browseBtn).
 3. Pulsa [Guardar](ui:library.btnSave). El programa recorre la carpeta; con una colección grande tarda un poco.
 4. En la pestaña [Álbumes](ui:lib.albums) haz clic en un álbum y luego en [Reproducir](ui:lib.play) a su lado. Si prefieres
    mirar por carpetas, elige la pestaña [Carpetas](ui:lib.folders).

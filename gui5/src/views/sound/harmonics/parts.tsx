@@ -246,7 +246,7 @@ export function BandTabs({ id, label, names, off, value, onChange }: { id: strin
   );
 }
 
-/** Egy saját nézetű modul első kártyája: vissza a lánchoz, be/ki, „Hallod”, azonos hangerő. */
+/** Egy saját nézetű modul első kártyája: vissza a lánchoz, be/ki, a modul neve (másik színpadnál csak innen látszik), „Hallod”, azonos hangerő. */
 export function ModuleHead({ mod, prefix, header, compare, onCompare, match, onMatch, hint }: {
   mod: "harmonics" | "compressor";
   prefix: string;
@@ -272,6 +272,7 @@ export function ModuleHead({ mod, prefix, header, compare, onCompare, match, onM
           <LedSwitch on={on} label={t(`mod.${mod}`)} onChange={(v) => setModuleEnabled(mod, v)} testId={`${prefix}-power`} />
         </div>
       )}
+      {header && <h2 className="aq-harm-name" data-testid={`${prefix}-name`}>{t(`mod.${mod}`)}</h2>}
       <div className="aq-harm-row">
         <span>{t("ab.hear")}</span>
         <SegmentedControl

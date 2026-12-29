@@ -5,11 +5,11 @@ lang: es
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [reproducción en RAM, bloqueo de memoria, mlock, VirtualLock, hilo de audio en tiempo real, prioridad del hilo de audio, SCHED_FIFO, MMCSS, tareas en segundo plano, NAS, audiófilo]
+keywords: [reproducción en RAM, bloqueo de memoria, mlock, VirtualLock, hilo de audio en tiempo real, prioridad del hilo de audio, SCHED_FIFO, MMCSS, gráficos en pausa, tareas en segundo plano, NAS, audiófilo]
 phrases: [reproducir música desde la memoria, el gráfico está en pausa, desapareció el espectro, menos carga al escuchar]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
-source: 88f90078fc62
+source: 0bd04ecd2e2c
 ---
 **En resumen:** mientras suena la música, el programa aparta algunas tareas que el sonido no necesita. No toca las muestras de audio.
 
@@ -23,11 +23,12 @@ necesitan pocas veces. Se llama [Audiophile indulgence](ui:quiet.name).
 - **Precarga desde un NAS:** la siguiente pista de la cola también se carga antes, para que el cambio no espere a la red.
 - **Bloqueo de memoria** (mlock o intercambio desactivado en Linux, VirtualLock en Windows): se pide al sistema que no mueva
   la música de la memoria al disco. El sistema puede limitarlo.
-- **Tareas en segundo plano en pausa:** los gráficos y medidores de nivel se detienen, y el escaneo de la biblioteca y la
-  búsqueda de actualizaciones esperan hasta que termine la música. El botón [Mostrar ahora](ui:quiet.showNow) vuelve a
-  mostrar el gráfico mientras suena la música.
+- **Gráficos en pausa:** los gráficos y los medidores de nivel se detienen mientras suena la música. El botón
+  [Mostrar ahora](ui:quiet.showNow) vuelve a mostrar el gráfico.
 
 ## Qué funciona así incluso estando desactivado
+- **Tareas en segundo plano:** el escaneo automático de la biblioteca y la búsqueda de actualizaciones esperan a que termine la
+  música, pero como máximo 2 horas. Lo que inicias tú se ejecuta enseguida, también mientras suena la música.
 - **Prioridad del hilo de audio:** pedimos SCHED_FIFO en Linux con salida ALSA directa y MMCSS en Windows con salida WASAPI.
   En Linux con salida compartida, el hilo de audio tiene prioridad normal. Lo que responde el sistema aparece debajo del
   interruptor.

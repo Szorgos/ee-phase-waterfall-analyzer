@@ -5,6 +5,7 @@ import { translate, type LangCode } from "@/i18n";
 import { wantPoster } from "@/store/libraryPosters";
 import { usePlayerStore, type FolderFilm } from "@/store/playerStore";
 import { useVideoStore } from "@/store/videoStore";
+import { filmLeftText } from "@/utils/filmLeft";
 
 /** Egyszerre ennyi film kártyája épül fel; görgetéskor jön a következő adag. */
 export const FILMS_PAGE = 120;
@@ -48,11 +49,8 @@ export function LibraryThumb({ id }: { id: string }) {
 const FilmCard = memo(function FilmCard({ film, lang }: { film: FolderFilm; lang: LangCode }) {
   const playFilms = usePlayerStore((s) => s.playFilms);
   const part = film.position > 0 && film.duration > 0;
-  const left = Math.max(1, Math.ceil((film.duration - film.position) / 60));
   const info = part
-    ? left >= 60
-      ? translate(lang, "video.leftHM", { h: Math.floor(left / 60), m: left % 60 })
-      : translate(lang, "video.leftM", { m: left })
+    ? filmLeftText(lang, film.duration, film.position)
     : film.duration > 0
       ? formatDuration(film.duration)
       : "";

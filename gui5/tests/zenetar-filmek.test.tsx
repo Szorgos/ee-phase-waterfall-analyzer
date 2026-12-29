@@ -11,6 +11,7 @@ import { bindNativeVideo, useVideoStore } from "@/store/videoStore";
 import { FILMS_PAGE } from "@/views/library/FolderFilms";
 import { FoldersPane } from "@/views/library/FoldersPane";
 import type { ServerMessage } from "@/ws/protocol";
+import { filmLeftText } from "@/utils/filmLeft";
 import * as session from "@/ws/session";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +76,9 @@ describe("filmek a Zenetár mappáiban", () => {
     folder({ videos: [film("v_a", { duration: 7641, position: 3801 }), film("v_b", { duration: 5885 }), film("v_c")], tracks: [track("t1")] });
     expect(text(".aq-zt-resz")).toEqual(["Filmek 3 film", "Számok 1 szám"]);
     expect(text(".aq-zt-film > small")).toEqual(["Hátravan 1 óra 4 perc", "1:38:05", ""]);
+    // egész óránál nincs „0 perc”, egy óra alatt csak perc; más nyelven is
+    expect([filmLeftText("hu", 5420, 1840), filmLeftText("hu", 7200, 0), filmLeftText("hu", 100, 90), filmLeftText("de", 3600, 0), filmLeftText("ja", 3660, 0)])
+      .toEqual(["Hátravan 1 óra", "Hátravan 2 óra", "Hátravan 1 perc", "Noch 1 Std.", "残り 1 時間 1 分"]);
     expect(text('[data-testid="folder-counts"]')).toEqual(["1 szám · 3 film"]);
     sent = [];
     act(() => all(".aq-zt-film")[1]!.click());

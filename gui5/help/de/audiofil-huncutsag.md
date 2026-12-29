@@ -5,11 +5,11 @@ lang: de
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM-Wiedergabe, Speicher sperren, mlock, VirtualLock, Echtzeit-Audiothread, Priorität des Audiothreads, SCHED_FIFO, MMCSS, Hintergrundarbeit, NAS, audiophil]
+keywords: [RAM-Wiedergabe, Speicher sperren, mlock, VirtualLock, Echtzeit-Audiothread, Priorität des Audiothreads, SCHED_FIFO, MMCSS, pausierte Grafiken, Hintergrundarbeit, NAS, audiophil]
 phrases: [Musik aus dem Speicher abspielen, Grafik ist pausiert, Spektrum verschwunden, weniger Last beim Hören]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
-source: 88f90078fc62
+source: 0bd04ecd2e2c
 ---
 **Kurz gesagt:** Während Musik läuft, legt das Programm einige Arbeiten beiseite, die der Ton nicht braucht. Die
 Audiosamples bleiben unangetastet.
@@ -25,11 +25,12 @@ Optionen. Es heißt [Audiophile indulgence](ui:quiet.name).
   Netzwerk wartet.
 - **Speicher sperren** (mlock oder deaktiviertes Swapping unter Linux, VirtualLock unter Windows): Das System wird gebeten,
   die Musik nicht vom Speicher auf die Festplatte auszulagern. Das System kann dies begrenzen.
-- **Pausierte Hintergrundarbeit:** Grafiken und Pegelanzeigen stoppen, und das Einlesen der Bibliothek sowie die
-  Update-Prüfung warten, bis die Musik endet. Die Schaltfläche [Jetzt zeigen](ui:quiet.showNow) holt die Grafik während der
-  Wiedergabe zurück.
+- **Pausierte Grafiken:** Grafiken und Pegelanzeigen stehen, solange Musik läuft. Die Schaltfläche
+  [Jetzt zeigen](ui:quiet.showNow) holt die Grafik zurück.
 
 ## Was auch im ausgeschalteten Zustand so läuft
+- **Hintergrundarbeit:** Das automatische Einlesen der Bibliothek und die Update-Prüfung warten, bis die Musik endet, höchstens
+  aber 2 Stunden. Was Sie selbst starten, läuft auch während der Musik sofort.
 - **Priorität des Audiothreads:** Unter Linux fordern wir bei direkter ALSA-Ausgabe SCHED_FIFO an, unter Windows bei
   WASAPI-Ausgabe MMCSS. Unter Linux mit gemeinsam genutzter Ausgabe hat der Audiothread normale Priorität. Was das System
   zurückmeldet, steht unter dem Schalter.

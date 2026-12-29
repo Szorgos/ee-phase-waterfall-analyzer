@@ -1,4 +1,5 @@
 import { useDspStore } from "@/store/dspStore";
+import { useQuietPaused } from "@/store/quietStore";
 import { curveNow, tubeLimit, TUBE_REALISTIC, type HarmonicsModel } from "@/dsp/harmonics";
 import { kindKey, KindMark, ORDERS, useHarmonicsLive, useHarmonicsModel, useT } from "./parts";
 
@@ -19,6 +20,7 @@ export function TubeStage() {
   const t = useT();
   useHarmonicsModel();
   const live = useHarmonicsLive();
+  const quiet = useQuietPaused();
   const model = useDspStore((s) => s.harmonicsModel);
   const on = useDspStore((s) => s.modules.harmonics && !s.harmonics.compare);
   const tube = useDspStore((s) => s.harmonics.tube);
@@ -100,7 +102,8 @@ export function TubeStage() {
           })}
         </div>
         <span className="aq-harm-axis-x" data-testid="harm-bars-note">
-          {t(db === null ? "harm.noSignal" : "harm.barsNote")}
+          {/* szünetelő grafikonnál a zene szólhat: az okot a kártya alsó sora mondja meg; a szóköz a sor magasságát tartja */}
+          {db !== null ? t("harm.barsNote") : quiet ? "\u00a0" : t("harm.noSignal")}
         </span>
       </figure>
     </div>

@@ -10,6 +10,7 @@
  * ellenőrzés csendben kimarad. A letöltést a platform adja (Windows: WinHTTP; Linux / Pi és macOS: a rendszer curl
  * programja); a feldolgozás itt van, rendszerfüggetlenül, hogy a tesztek is ellenőrizzék.
  */
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -131,9 +132,8 @@ public:
                 {
                     std::unique_lock<std::mutex> lk(cvM_);
                     if (cv_.wait_for(lk, wait, [this] { return quit_; })) return;
-                    cv_.wait(lk, [this] { return quit_ || !hold_; });
-                    if (quit_) return;
                 }
+                if (!waitHeld()) return;
                 const Latest l = parseVersions(fetch ? fetch(versionsUrl()) : std::string());
                 if (l.ok) apply(l);
                 wait = period;
@@ -141,13 +141,11 @@ public:
         });
     }
 
-    /** Szüneteltetés: az esedékes keresés a feloldásig vár. */
-    void setHold(bool on) {
-        {
-            std::lock_guard<std::mutex> lk(cvM_);
-            hold_ = on;
-        }
-        cv_.notify_all();
+    /** Várakozás zene közben. check: az esedékes keresés mennyit várjon még, mielőtt újra kérdez (0: mehet); a kereső szál hívja.
+     *  maxWait után akkor is lefut. A start() előtt hívandó. */
+    void setHoldCheck(std::function<std::chrono::milliseconds()> check, std::chrono::milliseconds maxWait = std::chrono::hours(2)) {
+        holdCheck_ = std::move(check);
+        maxHold_ = maxWait;
     }
 
     void stop() {
@@ -192,12 +190,26 @@ public:
     }
 
 private:
+    /** Hamis: közben leállították. */
+    bool waitHeld() {
+        const std::chrono::steady_clock::time_point until = std::chrono::steady_clock::now() + maxHold_;
+        while (holdCheck_ && std::chrono::steady_clock::now() < until) {
+            const auto wait = holdCheck_();
+            if (wait <= std::chrono::milliseconds(0)) break;
+            std::unique_lock<std::mutex> lk(cvM_);
+            if (cv_.wait_until(lk, (std::min)(std::chrono::steady_clock::now() + wait, until), [this] { return quit_; })) return false;
+        }
+        return true;
+    }
+
     mutable std::mutex m_;
     Latest latest_;
     std::string current_, logged_;
     std::mutex cvM_;
     std::condition_variable cv_;
-    bool quit_ = false, hold_ = false;   // cvM_ alatt
+    bool quit_ = false;   // cvM_ alatt
+    std::function<std::chrono::milliseconds()> holdCheck_;
+    std::chrono::milliseconds maxHold_{0};
     std::thread thread_;
 };
 

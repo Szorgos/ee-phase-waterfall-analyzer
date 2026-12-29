@@ -352,10 +352,22 @@ html[data-video="full"] .e2-atmo {
 .aq-vid-delay output {
   white-space: nowrap;
 }
-.aq-vid-select {
-  padding-inline: 10px;
-  color-scheme: dark;
-  background-color: #1f1b17;
+.aq-select.aq-vid-select {
+  --aq-select-h: 28px;
+  --aq-select-arrow: 9px;
+  --surface-2: #1f1b17;
+  --border-strong: rgb(255 255 255 / 0.2);
+  --ink: #f1ece5;
+  --ink-muted: #b9b0a5;
+  max-width: 160px;
+  padding-inline: 10px 24px;
+  border-radius: 8px;
+  color: #f1ece5;
+  font-size: 12px;
+  font-weight: 600;
+}
+.aq-vid-select:disabled {
+  color: #9a938a;
 }
 /* Feliratstílusok mintái és a saját stílus */
 .aq-vid-panel > .aq-vid-styles > .aq-vid-chip {

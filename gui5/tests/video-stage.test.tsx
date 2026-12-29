@@ -136,6 +136,9 @@ describe("videó a Most szól nézetben", () => {
     act(() => r2.render(<PlayerBar />));
     state({ status: "idle", token: 0 });
     await menu("open-url");
+    act(() => q("btn-video-url-close")!.click());
+    expect(q("dialog-video-url")).toBeNull();
+    await menu("open-url");
     type("video-url-input", "file:///etc/passwd");
     act(() => q("btn-video-url-open")!.click());
     expect(q("video-url-bad")).not.toBeNull();
