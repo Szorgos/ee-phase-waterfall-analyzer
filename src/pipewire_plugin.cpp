@@ -1313,6 +1313,12 @@ int main(int argc, char* argv[]) {
     videoCfg.ended = [&](uint64_t token) { if (queueForVideo) queueForVideo->videoEnded(token); };
     videoCfg.failed = [&](uint64_t token, bool fatal) { if (queueForVideo) queueForVideo->videoFailed(token, fatal); };
     videoCfg.inputPeak = [&] { return static_cast<double>(node.takeInputPeak()); };
+    std::function<void()> nightZones;   // a zónák lánca is megkapja; lent kap értéket
+    videoCfg.night = [&](bool on) {
+        paramGate.setNight(on);
+        if (nightZones) nightZones();
+    };
+    videoCfg.nightLimiter = [&] { return paramGate.nightLimiter(); };
     player::VideoController videoCtl(videoStore, videoCfg);
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
     player::PlayQueue playQueue(
@@ -1337,6 +1343,7 @@ int main(int argc, char* argv[]) {
     cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
     cb.videoStateJson = [&] { return videoCtl.stateJson(); };
     cb.videoVersion = [&] { return videoCtl.version(); };
+    cb.compressorTouched = [&] { videoCtl.compressorTouched(); };
     // Lejátszási listák (3c): a motor tárolja (playlists.json)
     player::PlaylistStore playlists([](const std::string& doc) {
         if (!linux_store::savePlaylists(doc)) std::cerr << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
@@ -1523,11 +1530,22 @@ int main(int argc, char* argv[]) {
     static std::atomic<bool> s_multiDirty{ false };
     std::atomic<bool> crossoverLive{ false };     // a multiState szerint él-e a keresztváltó
     std::atomic<bool> autoCrossover{ false };     // induláskor kérdés nélkül visszaállt, és azóta nem módosították
+    // A zónák élő beállítása: a felhasználóé, a film alatt az éjszakai réteggel (a keresztváltó útjai a fő láncból kapják)
+    auto liveMulti = [&] {
+        multiout::MultiConfig m = multiState;
+        if (paramGate.night() && m.mode == multiout::Mode::Zones)
+            for (int k = 1; k < multiout::kMaxOutputs; ++k) m.outputs[k].chain = night::apply(m.outputs[k].chain);
+        return m;
+    };
     auto applyMulti = [&] {
-        node.setMultiOutput(multiState, multiTargets);
+        node.setMultiOutput(liveMulti(), multiTargets);
         crossoverLive = xguard::crossoverLive(multiState);
     };
     auto pushMulti = [&] { applyMulti(); s_multiDirty = true; };
+    nightZones = [&] {
+        std::lock_guard<std::mutex> lk(multiMutex);
+        if (multiState.enabled && multiState.mode == multiout::Mode::Zones) applyMulti();
+    };
     // A lejátszó kizárólagos kimenetének tiltása és feloldása a keresztváltóval együtt (lent kap értéket); multiMutex nélkül hívandó
     std::function<void()> syncExclusiveGuard;
     struct MultiSaver { std::mutex* m; multiout::MultiConfig* c; std::array<std::string, 3>* t; };
@@ -2279,8 +2297,7 @@ int main(int argc, char* argv[]) {
         ov::WatchSample w;
         audioopt::AudioOptions o;
         { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
-        ParamData p;
-        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        ParamData p = paramGate.effective();
         bool zonesOn = false;
         { std::lock_guard<std::mutex> lk(multiMutex); zonesOn = multiState.enabled; }
         uint32_t ownTarget = 0;
@@ -2641,12 +2658,11 @@ int main(int argc, char* argv[]) {
             s += ",\"preload\":" + filePlayer.preloadJson() + ",\"quiet\":" + quiet.json();   // a szám betöltése a memóriába: állapot, a kimaradás oka
             const double sr = std::max<uint32_t>(1, node.sampleRate.load());
             const uint32_t q = node.actualQuantum();
-            ParamData p;
-            { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+            ParamData p = paramGate.effective();
             bool multiAlters = false;
             {
                 std::lock_guard<std::mutex> lk(multiMutex);
-                multiAlters = multiout::altersSignal(multiState, [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
+                multiAlters = multiout::altersSignal(liveMulti(), [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
             }
             const size_t eqLat = p.has(kFlagEq) ? node.chain.eqLatencySamples() : 0;
             const size_t limLat = p.has(kFlagLimiter) ? node.chain.limiterLatencySamples() : 0;
