@@ -47,6 +47,8 @@ declare global {
     aqVideoPackageInfo?: () => unknown;
     aqVideoPackagePick?: () => unknown;
     aqVideoPackageInstall?: () => unknown;
+    aqVideoPackageDownload?: () => unknown;
+    aqVideoPackageCancel?: () => unknown;
     chrome?: { webview?: unknown };
     Capacitor?: unknown;
     // Natív héj által hívott visszahívások

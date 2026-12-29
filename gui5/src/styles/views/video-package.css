@@ -75,6 +75,10 @@
   counter-reset: vpk;
 }
 
+.aq-vpk-steps[hidden] {
+  display: none;
+}
+
 .aq-vpk-steps > li {
   display: flex;
   flex-wrap: wrap;
@@ -172,4 +176,45 @@
 .aq-vpk-actions > .aq-btn,
 .aq-vpk-steps .aq-btn {
   min-height: 34px;
+}
+
+.aq-vpk-dl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 14px;
+  font-size: var(--fs-h);
+}
+
+.aq-vpk-dl > span {
+  flex: 1 1 180px;
+}
+
+.aq-vpk-dl > .aq-btn {
+  min-height: 34px;
+}
+
+.aq-vpk-bar {
+  flex: 1 0 100%;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--surface-0);
+  box-shadow: inset 0 0 0 var(--stroke) var(--border);
+  overflow: hidden;
+}
+
+.aq-vpk-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--accent);
+}
+
+.aq-vpk-or {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: var(--stroke) solid var(--border);
+  font-size: var(--fs-sm);
+  color: var(--ink-muted);
 }

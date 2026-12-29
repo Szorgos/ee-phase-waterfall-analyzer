@@ -5,7 +5,7 @@
  *        módon. A könyvtár a közös helyre kerül (video_place.hpp).
  *
  * A telepítő rendszergazdaként fut, ezért a könyvtárat soha nem tölti be; az első próbát az ablak végzi, a felhasználó jogaival
- * (loadInstalledLibrary). A lépés hibája az Aqulify telepítését nem állítja meg. Teszt: src/test_video_win.cpp.
+ * (loadInstalledLibrary). A lépés hibája az Aqulify telepítését nem állítja meg. Teszt: src/test_video_setup.cpp.
  */
 #include "../common/video_download.hpp"
 #include "../common/video_package.hpp"
@@ -110,7 +110,14 @@ struct Hooks {
 
 inline Outcome fromPackage(aq_video::PackageResult r) {
     using R = aq_video::PackageResult;
-    return r == R::Ok ? Outcome::Installed : r == R::Wrong || r == R::Truncated ? Outcome::WrongFile : Outcome::InstallFailed;
+    switch (r) {
+        case R::Ok: return Outcome::Installed;
+        case R::Wrong: case R::Truncated: return Outcome::WrongFile;
+        case R::Offline: return Outcome::DownloadFailed;
+        case R::Cancelled: return Outcome::Skipped;
+        case R::Unreadable: case R::WriteFailed: case R::LoadFailed: break;
+    }
+    return Outcome::InstallFailed;
 }
 
 /** A könyvtár beszerzése és a közös helyre tétele. A file a Mode::File és a talált csomag vagy könyvtár útvonala. */
@@ -128,22 +135,9 @@ inline Outcome install(Mode mode, const Found& found, const std::wstring& file, 
                                                                                            : aq_video::installPackage(from, shared, trusted, {}, why));
     }
     if (hooks.step) hooks.step(true);
-    const aq_video::TrustedLib& lib = trusted.front();
     const std::wstring zip = hooks.workFile ? hooks.workFile() : std::wstring();
     if (zip.empty()) return Outcome::InstallFailed;
-    switch (aq_video::fetchVideoZip(aq_video::package::widen(lib.zipUrl), zip, lib.zipBytes, stop, hooks.progress, hooks.allowed)) {
-        case aq_video::Fetch::Ok: break;
-        case aq_video::Fetch::Cancelled: return Outcome::Skipped;
-        case aq_video::Fetch::Wrong: return Outcome::WrongFile;
-        case aq_video::Fetch::Disk: return Outcome::InstallFailed;
-        case aq_video::Fetch::Refused:
-        case aq_video::Fetch::Timeout:
-        case aq_video::Fetch::Network: return Outcome::DownloadFailed;
-    }
-    if (hooks.step) hooks.step(false);
-    const Outcome o = fromPackage(aq_video::installPackage(zip, shared, trusted, {}, why));
-    DeleteFileW(zip.c_str());
-    return o;
+    return fromPackage(aq_video::downloadPackage(zip, shared, trusted, {}, stop, hooks.progress, [&] { if (hooks.step) hooks.step(false); }, why, hooks.allowed));
 }
 
 /**

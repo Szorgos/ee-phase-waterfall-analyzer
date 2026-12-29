@@ -1,11 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Check, Copy, ExternalLink, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { openExternalUrl } from "@/ws/nativeBridge";
-import type { VideoPackageInfo, VideoPackageResult } from "@/ws/videoPackage";
+import { canDownloadVideoPackage, type VideoPackageInfo, type VideoPackageResult } from "@/ws/videoPackage";
 import "@/styles/views/video-package.css";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -15,7 +15,8 @@ function useT(): T {
   return (key, vars) => translate(lang, key, vars);
 }
 
-const BAD_KEYS: Record<Exclude<VideoPackageResult, "ok">, string> = {
+const BAD_KEYS: Record<Exclude<VideoPackageResult, "ok" | "cancelled">, string> = {
+  offline: "video.pkg.offline",
   wrong: "video.pkg.wrong",
   truncated: "video.pkg.truncated",
   unreadable: "video.pkg.unreadable",
@@ -41,11 +42,52 @@ function FileName({ info, t }: { info: VideoPackageInfo; t: T }) {
   );
 }
 
+/** Letöltés vagy a letöltött fájl ellenőrzése megy (a kézzel választott fájlé nem ez). */
+const useDownloadBusy = () => useVideoPackageStore((s) => s.busy === "download" || (s.busy === "check" && !s.picked));
+
+/** „Letöltés most”: a gomb, letöltés közben a haladás és a megszakítás, utána az ellenőrzés. */
+function DownloadNow({ info, t }: { info: VideoPackageInfo; t: T }) {
+  const lang = useAppStore((s) => s.lang);
+  const { busy, got, download, stop } = useVideoPackageStore();
+  const running = busy === "download";
+  const checking = useDownloadBusy() && !running;
+  const mb = (n: number) => Math.round(n / 1e6).toLocaleString(lang);
+  const share = info.bytes > 0 ? Math.min(1, got / info.bytes) : 0;
+  const amount = t("video.pkg.dlProgress", { got: mb(got), total: mb(info.bytes) });
+  return (
+    <div className="aq-vpk-dl" data-running={running} data-testid="vpk-dl">
+      <span>
+        {t(running ? "video.pkg.dlRunning" : checking ? "video.pkg.checking" : "video.pkg.dlTitle")}
+        <small role={checking ? "status" : undefined}>{running ? amount : t(checking ? "video.pkg.checkHint" : "video.pkg.dlHint")}</small>
+      </span>
+      {checking ? (
+        <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+      ) : running ? (
+        <button type="button" className="aq-btn" onClick={stop} data-testid="btn-vpk-stop">
+          {t("subalign.abort")}
+        </button>
+      ) : (
+        <button type="button" className="aq-btn aq-btn-primary" disabled={busy !== null} onClick={() => void download()} data-testid="btn-vpk-download">
+          <Download size={13} aria-hidden="true" />
+          <span>{t("video.pkg.dlNow")}</span>
+        </button>
+      )}
+      {running && (
+        <div className="aq-vpk-bar" role="progressbar" aria-label={t("video.pkg.dlRunning")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={amount}>
+          <i style={{ inlineSize: `${share * 100}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Steps({ info, t }: { info: VideoPackageInfo; t: T }) {
   const lang = useAppStore((s) => s.lang);
   const busy = useVideoPackageStore((s) => s.busy);
   const pick = useVideoPackageStore((s) => s.pick);
   const resume = useVideoPackageStore((s) => s.resume);
+  const direct = canDownloadVideoPackage();
+  const downloading = useDownloadBusy();
   const rows = [
     ["version", info.version],
     ["size", info.bytes > 0 ? `${Math.round(info.bytes / 1e6).toLocaleString(lang)} MB` : ""],
@@ -72,13 +114,16 @@ function Steps({ info, t }: { info: VideoPackageInfo; t: T }) {
         <FileName info={info} t={t} />
         {rows.map(([k, v]) => [<dt key={k}>{t(`video.pkg.${k}`)}</dt>, <dd key={`${k}-v`}>{v}</dd>])}
       </dl>
-      <ol className="aq-vpk-steps">
+      {direct && <DownloadNow info={info} t={t} />}
+      {direct && !downloading && <p className="aq-vpk-or">{t("video.pkg.dlOr")}</p>}
+      {/* letöltés közben a kézi út nem választható, ezért nem is látszik */}
+      <ol className="aq-vpk-steps" hidden={downloading}>
         <li>
           <span>
             {t("video.pkg.step1")}
             <small>{t("video.pkg.step1Hint")}</small>
           </span>
-          <button type="button" className="aq-btn aq-btn-primary" onClick={() => openExternalUrl(info.pageUrl)} data-testid="btn-vpk-page">
+          <button type="button" className={direct ? "aq-btn" : "aq-btn aq-btn-primary"} onClick={() => openExternalUrl(info.pageUrl)} data-testid="btn-vpk-page">
             <ExternalLink size={13} aria-hidden="true" />
             <span>{t("video.pkg.openPage")}</span>
           </button>
@@ -94,7 +139,7 @@ function Steps({ info, t }: { info: VideoPackageInfo; t: T }) {
           </button>
         </li>
       </ol>
-      {info.helpUrl && (
+      {info.helpUrl && !downloading && (
         <p className="aq-vpk-help">
           {t("video.pkg.notFound")}{" "}
           <button type="button" className="aq-vpk-link" onClick={() => openExternalUrl(info.helpUrl)} data-testid="btn-vpk-help">
@@ -115,16 +160,18 @@ function Steps({ info, t }: { info: VideoPackageInfo; t: T }) {
 }
 
 function Result({ info, result, t }: { info: VideoPackageInfo; result: VideoPackageResult; t: T }) {
-  const { picked, busy, pick, resume, close } = useVideoPackageStore();
+  const { picked, busy, pick, resume, close, download } = useVideoPackageStore();
   const ok = result === "ok";
+  // letöltés után nincs kiválasztott fájl: ott az újrapróbálás a fő gomb
+  const again = !picked && canDownloadVideoPackage();
   return (
     <>
       <div className="aq-vpk-result" data-ok={ok} role={ok ? "status" : "alert"} data-testid="vpk-result" data-result={result}>
         {ok ? <Check size={19} aria-hidden="true" /> : <TriangleAlert size={19} aria-hidden="true" />}
         <div>
-          <strong>{t(ok ? "video.pkg.ok" : BAD_KEYS[result])}</strong>
+          <strong>{t(result === "ok" || result === "cancelled" ? "video.pkg.ok" : BAD_KEYS[result])}</strong>
           {ok && <span>{t("video.pkg.okText", { version: info.version })}</span>}
-          {(result === "wrong" || result === "truncated") && (
+          {picked && (result === "wrong" || result === "truncated") && (
             <>
               <small>
                 {t("video.pkg.chosen")} <code dir="ltr">{picked}</code>
@@ -151,9 +198,14 @@ function Result({ info, result, t }: { info: VideoPackageInfo; result: VideoPack
             <button type="button" className="aq-btn" onClick={() => openExternalUrl(info.pageUrl)} data-testid="btn-vpk-page">
               {t("video.pkg.openPage")}
             </button>
-            <button type="button" className="aq-btn aq-btn-primary" disabled={busy !== null} onClick={() => void pick()} data-testid="btn-vpk-other">
-              {t("video.pkg.other")}
+            <button type="button" className={again ? "aq-btn" : "aq-btn aq-btn-primary"} disabled={busy !== null} onClick={() => void pick()} data-testid="btn-vpk-other">
+              {t(again ? "video.pkg.pick" : "video.pkg.other")}
             </button>
+            {again && (
+              <button type="button" className="aq-btn aq-btn-primary" disabled={busy !== null} onClick={() => void download()} data-testid="btn-vpk-again">
+                {t("chart.retry")}
+              </button>
+            )}
           </>
         )}
       </div>
@@ -164,11 +216,20 @@ function Result({ info, result, t }: { info: VideoPackageInfo; result: VideoPack
 /** Az ablak; egy példányban, az App-ban. */
 export function VideoPackageDialog() {
   const t = useT();
-  const { info, open, result, close, refresh } = useVideoPackageStore();
+  const { info, open, result, close, refresh, busy, stop } = useVideoPackageStore();
   useEffect(() => void refresh(), [refresh]);
   if (!info) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={(o) => !o && close()}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(o, e) => {
+        if (o) return;
+        // egy véletlen Esc vagy mellékattintás ne dobja el a félig kész letöltést; a bezáró gombok igen
+        if (busy === "download" && e.reason !== "close-press") return e.cancel();
+        stop();
+        close();
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Backdrop className="aq-dialog-backdrop" />
         <Dialog.Popup className="aq-dialog-popup aq-vpk" data-testid="dialog-video-package">

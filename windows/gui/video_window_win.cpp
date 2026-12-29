@@ -200,6 +200,7 @@ struct VideoWindow::Impl {
     std::thread installer;
     std::vector<std::function<void(const std::string&)>> installFor;   // a futó beállításra várók; üres: nem fut
     std::wstring chosenZip;
+    std::shared_ptr<FetchStop> download;                       // a futó letöltés megszakítása; üres: nem tölt
 
     VideoSurface surface;
     std::vector<std::pair<uint64_t, LUID>> lostGpus;           // melyik film alól melyik videókártya szűnt meg
@@ -368,15 +369,46 @@ struct VideoWindow::Impl {
     void packageInstall(std::function<void(const std::string&)> reply) {
         if (lib == Lib::Ready) return reply(installResult(PackageResult::Ok));   // egy betöltött jó könyvtárat nem cserélünk
         if (chosenZip.empty() || !msg) return reply(installResult(PackageResult::Unreadable));
+        startInstall(std::move(reply), [zip = chosenZip](std::string& why) {
+            return installPackage(zip, libraryDir().wstring(), trustedLibs(), trialInOwnProcess, why);
+        });
+    }
+    /** Letöltés a kiadótól a saját mappába, ellenőrzés, próba; a haladás eseményekben megy a lapnak, legfeljebb száz lépésben. */
+    void packageDownload(std::function<void(const std::string&)> reply) {
+        if (lib == Lib::Ready) return reply(installResult(PackageResult::Ok));
+        if (!msg) return reply(installResult(PackageResult::WriteFailed));
+        if (installFor.empty()) download = std::make_shared<FetchStop>();
+        startInstall(std::move(reply), [this, stop = download](std::string& why) {
+            const fs::path dir = libraryDir();
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            for (const auto& e : fs::directory_iterator(dir, ec))   // egy korábbi, megszakadt futás maradéka; a másik ablak fájlja zárolt
+                if (e.path().filename().wstring().starts_with(L"letoltes-")) { std::error_code x; fs::remove(e.path(), x); }
+            int last = -1;
+            const auto tell = [this](const std::string& ev) { platform::post([this, ev] { emit("{\"event\":\"package\"," + ev + "}"); }); };
+            return downloadPackage((dir / (L"letoltes-" + std::to_wstring(GetCurrentProcessId()) + L".zip")).wstring(), dir.wstring(), trustedLibs(), trialInOwnProcess, *stop,
+                                   [&](uint64_t got, uint64_t total) {
+                                       if (const int p = static_cast<int>(100 * got / total); p != last) {
+                                           last = p;
+                                           tell("\"got\":" + std::to_string(got) + ",\"total\":" + std::to_string(total));
+                                       }
+                                   },
+                                   [&] { tell("\"checking\":true"); }, why);
+        });
+    }
+    void packageCancel() { if (download) download->cancel(); }
+    /** Egyszerre egy beállítás fut; aki közben kéri, ugyanazt az eredményt kapja. */
+    void startInstall(std::function<void(const std::string&)> reply, std::function<PackageResult(std::string& why)> work) {
         installFor.push_back(std::move(reply));
-        if (installFor.size() > 1) return;   // már fut: ugyanazt az eredményt kapja
+        if (installFor.size() > 1) return;
         if (installer.joinable()) installer.join();
-        installer = std::thread([this, zip = chosenZip] {
+        installer = std::thread([this, work = std::move(work)] {
             std::string why;
-            const PackageResult r = installPackage(zip, libraryDir().wstring(), trustedLibs(), trialInOwnProcess, why);
+            const PackageResult r = work(why);
             platform::post([this, r, why] {
+                download.reset();
                 if (r != PackageResult::Ok) {
-                    log("[Videó] A kiválasztott csomag nem használható: " + why);
+                    if (r != PackageResult::Cancelled) log("[Videó] A videócsomag nem került a helyére: " + why);
                     return installDone(r);
                 }
                 log("[Videó] A videócsomag a helyére került.");
@@ -668,7 +700,8 @@ struct VideoWindow::Impl {
 
     void end() {
         unhookPage();
-        cancelPackageWork();   // a futó kibontás vagy próbabetöltés nem tartja fel a bezárást
+        packageCancel();
+        cancelPackageWork();   // a futó letöltés, kibontás vagy próbabetöltés nem tartja fel a bezárást
         if (installer.joinable()) installer.join();
         if (loader.joinable()) loader.join();
         thumbs.reset();
@@ -718,6 +751,8 @@ void VideoWindow::pageLost() { d_->pageLost(); }
 void VideoWindow::packageInfo(std::function<void(const std::string&)> reply) { d_->packageInfo(std::move(reply)); }
 std::string VideoWindow::packagePick() { return d_->packagePick(); }
 void VideoWindow::packageInstall(std::function<void(const std::string&)> reply) { d_->packageInstall(std::move(reply)); }
+void VideoWindow::packageDownload(std::function<void(const std::string&)> reply) { d_->packageDownload(std::move(reply)); }
+void VideoWindow::packageCancel() { d_->packageCancel(); }
 void VideoWindow::usePackage(const std::wstring& zip) { d_->chosenZip = zip; }
 void VideoWindow::afterMessage(UINT msg) {
     if (msg == WM_DISPLAYCHANGE) d_->displayChanged();

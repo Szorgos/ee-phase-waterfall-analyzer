@@ -586,7 +586,7 @@ if(WIN32)
         set(AQ_VIDEO_WIN_SRC windows/gui/video_surface_win.cpp windows/gui/video_gpu_win.cpp windows/gui/video_platform_win.cpp windows/gui/video_package_win.cpp)
         set_source_files_properties(windows/gui/video_window_win.cpp windows/tools/video_layer_check.cpp
             windows/tools/video_film_check.cpp windows/tools/video_size_check.cpp ${AQ_VIDEO_WIN_SRC} PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;WINVER=0x0A00")   # Windows 10: GetDpiForWindow, DirectComposition-ablak
-        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
+        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs winhttp ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
         add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
             src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
         target_link_libraries(AqulifyGui PRIVATE ${AQ_VIDEO_WIN_LIB})

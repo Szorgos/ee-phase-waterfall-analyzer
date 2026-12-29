@@ -50,11 +50,14 @@ public:
     /**
      * A letöltött videócsomag beállítása (video_package_win.hpp); a válaszok JSON-ok, az ablak szálán. Info: a csomag adatai és
      * állapota (missing, ready, damaged). Pick: fájlválasztó; az útvonalat a lap nem kapja meg. Install: az utoljára választott
-     * fájl; siker után a könyvtár azonnal használható.
+     * fájl; siker után a könyvtár azonnal használható. Download: ugyanez a kiadótól letöltve; közben "package" események jönnek
+     * a haladásról ({"got","total"} bájtban; "checking": a letöltés kész, az ellenőrzés fut). Cancel: a letöltés megszakítása.
      */
     void packageInfo(std::function<void(const std::string& json)> reply);
     std::string packagePick();
     void packageInstall(std::function<void(const std::string& json)> reply);
+    void packageDownload(std::function<void(const std::string& json)> reply);
+    void packageCancel();
     /** Fájlválasztó nélkül, a próbaprogramoknak. */
     void usePackage(const std::wstring& zip);
     /** Az ablak üzenetei, az eredeti kezelő után (méretezés, kijelzőváltozás). */

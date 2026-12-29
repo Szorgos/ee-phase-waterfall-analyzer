@@ -526,6 +526,15 @@ void runWindow(const std::wstring& guiFolder) {
             if (g_video) g_video->packageInstall([&w, id](const std::string& r) { w.resolve(id, 0, r); });
             else w.resolve(id, 0, "{\"result\":\"unreadable\"}");
         }, nullptr);
+        // „Letöltés most”: a cím a programba épített listából jön, a lap nem adhat meg mást
+        w.bind("aqVideoPackageDownload", [&w](std::string id, std::string, void*) {
+            if (g_video) g_video->packageDownload([&w, id](const std::string& r) { w.resolve(id, 0, r); });
+            else w.resolve(id, 0, "{\"result\":\"unreadable\"}");
+        }, nullptr);
+        w.bind("aqVideoPackageCancel", [](const std::string&) -> std::string {
+            if (g_video) g_video->packageCancel();
+            return "null";
+        });
         w.bind("aetherPickVideoFile", [hwnd](const std::string&) -> std::string { return jsonQuoteUtf8(aq_video::pickVideoFile(hwnd)); });
     }
     // Az Equalizer APO eszközválasztója (pl. új USB hangkártya bekapcsolásához): rendszergazdaként indul (UAC)

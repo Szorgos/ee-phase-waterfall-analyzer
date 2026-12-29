@@ -20,11 +20,12 @@
 
 #include "../gui/video_trusted_libs.hpp"
 #include "sha256.hpp"
+#include "video_download.hpp"
 #include "video_place.hpp"
 
 namespace aq_video {
 
-enum class PackageResult { Ok, Wrong, Truncated, Unreadable, WriteFailed, LoadFailed };
+enum class PackageResult { Ok, Wrong, Truncated, Unreadable, WriteFailed, LoadFailed, Offline, Cancelled };
 
 /** trial: próbabetöltés (a DLL útvonalával); why: az ok a naplóba, útvonal nélkül. */
 using LibraryTrial = std::function<bool(const std::wstring& dll, std::string& why)>;
@@ -166,6 +167,31 @@ inline PackageResult installPackage(const std::wstring& zip, const std::wstring&
     }
     if (trial && !trial(dll.wstring(), why)) return PackageResult::LoadFailed;
     return package::putInPlace(dll, libraryDir, why) ? PackageResult::Ok : PackageResult::WriteFailed;
+}
+
+/**
+ * A lista első csomagjának letöltése a megadott helyre, majd a beállítása. A letöltött ZIP a végén mindig törlődik.
+ * downloaded: a letöltés kész, az ellenőrzés és a kibontás kezdődik (innentől nem szakítható meg a stoppal).
+ */
+inline PackageResult downloadPackage(const std::wstring& zip, const std::wstring& libraryDir, std::span<const TrustedLib> trusted, const LibraryTrial& trial,
+                                     FetchStop& stop, const std::function<void(uint64_t, uint64_t)>& progress, const std::function<void()>& downloaded,
+                                     std::string& why, const UrlPolicy& allowed = videoUrlAllowed) {
+    why.clear();
+    if (trusted.empty()) { why = "nincs elfogadott csomag"; return PackageResult::Wrong; }
+    const TrustedLib& lib = trusted.front();
+    switch (fetchVideoZip(package::widen(lib.zipUrl), zip, lib.zipBytes, stop, progress, allowed)) {
+        case Fetch::Ok: break;
+        case Fetch::Network: why = "a letöltés nem sikerült vagy félbeszakadt"; return PackageResult::Offline;
+        case Fetch::Timeout: why = "a letöltés nem ért véget időben"; return PackageResult::Offline;
+        case Fetch::Refused: why = "a letöltés nem elfogadott címre vezetett"; return PackageResult::Offline;
+        case Fetch::Cancelled: why = "megszakítva"; return PackageResult::Cancelled;
+        case Fetch::Wrong: why = "a letöltött fájl mérete más"; return PackageResult::Wrong;
+        case Fetch::Disk: why = "a letöltött fájl nem írható"; return PackageResult::WriteFailed;
+    }
+    if (downloaded) downloaded();
+    const PackageResult r = installPackage(zip, libraryDir, trusted, trial, why);
+    DeleteFileW(zip.c_str());
+    return r;
 }
 
 /** Máshol talált, elfogadott könyvtár másolása a helyére; a MÁSOLAT összegét nézi meg, nem a forrásét. */

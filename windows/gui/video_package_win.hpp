@@ -28,7 +28,7 @@ struct LibraryPlace { std::wstring dir; bool trial = false; };
 LibLoad loadInstalledLibrary(std::span<const LibraryPlace> places, const std::wstring& marker, std::span<const TrustedLib> trusted,
                              const std::function<bool(const std::wstring& dll, std::string& why)>& trial, aq_mpv::Api& api, std::string& why);
 
-/** A lap ezt a nevet kapja: "ok", "wrong", "truncated", "unreadable", "write_failed", "load_failed". */
+/** A lap ezt a nevet kapja: "ok", "wrong", "truncated", "unreadable", "write_failed", "load_failed", "offline", "cancelled". */
 const char* packageResultName(PackageResult r);
 
 /** A csomag adatai a lapnak (a lista első eleme); state: "missing", "ready", "damaged". Üres listánál "null". */

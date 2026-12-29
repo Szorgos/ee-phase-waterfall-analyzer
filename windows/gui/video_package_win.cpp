@@ -23,6 +23,8 @@ const char* packageResultName(PackageResult r) {
     case PackageResult::Unreadable: return "unreadable";
     case PackageResult::WriteFailed: return "write_failed";
     case PackageResult::LoadFailed: return "load_failed";
+    case PackageResult::Offline: return "offline";
+    case PackageResult::Cancelled: return "cancelled";
     }
     return "unreadable";
 }
