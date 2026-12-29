@@ -38,6 +38,7 @@
 #include "audio_options.hpp"
 #include "exclusive_dsp.hpp"
 #include "live_quality.hpp"
+#include "live_bridge_pair.hpp"
 #include "live_upsample_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
@@ -358,6 +359,14 @@ public:
     }
 
     /**
+     * Böngésző vagy videó szól (az élő korlát döntése; bármely szálról): a híd is kis késésű szűrőre vált (live_bridge_pair.hpp).
+     * now: a felhasználó saját kapcsolása, nem vár csendre.
+     */
+    void setShortPath(bool on, bool now = false) { bridge_.setShort(on, now); }
+    /** Fut-e olyan híd, amelynek a késését a rövid út csökkentené. */
+    bool shortPathMatters() const { return isActive() && bridge_.shortWouldHelp(); }
+
+    /**
      * A felületen választott kimeneti eszköz (start() előtt; a motor élettartamáig él). Ha csatlakoztatva van, ez a
      * híd kimenete; különben a megjegyzett valódi eszköz (amelyről a Windows kimenetét a kábelre állítottuk).
      */
@@ -519,13 +528,13 @@ public:
         const char* mode = !captureEndpointActive_.load(std::memory_order_acquire) ? "loopback"
                            : loopback_.exclusiveCapture()                         ? "exclusive"
                                                                                   : "capture";
-        char buf[560];
+        char buf[640];
         std::snprintf(buf, sizeof(buf),
                       ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                       "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
                       "\"reason\":\"%s\",\"converter\":\"%s\",\"captureMode\":\"%s\","
-                      "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\"}",
+                      "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\"%s%s}",
                       act ? "true" : "false",
                       act ? "true" : "false",
                       act ? st.engineType : 0,
@@ -539,7 +548,9 @@ public:
                       conv,
                       mode,
                       audioopt::jsonStringBody(capName).c_str(),
-                      audioopt::jsonStringBody(outName).c_str());
+                      audioopt::jsonStringBody(outName).c_str(),
+                      st.shortPath ? ",\"shortPath\":true" : "",
+                      st.shortFailed ? ",\"shortFailed\":true" : "");
         if (!act) return buf;
         char out[48];
         std::snprintf(out, sizeof(out), ",\"liveOutputMs\":%.1f", output_.bufferDelayMs());   // a kizárólagos kimenet puffere
@@ -1184,7 +1195,7 @@ private:
     bool playerEverPlayed_ = false;
     std::atomic<std::chrono::steady_clock::rep> suspendSince_{0};
     WasapiLoopback loopback_;
-    livebridge::LiveUpsampleBridge bridge_;
+    livebridge::LiveBridgePair bridge_{ 10.0 };   // a loopback és a kizárólagos kimenet is kb. 10 ms-os adagokban jár
     player::BasicWinPlayerOutput<player::WasapiPlayerOutput> output_;
 
     std::mutex mu_;

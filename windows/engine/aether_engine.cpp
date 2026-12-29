@@ -1638,10 +1638,16 @@ int main(int argc, char** argv) {
     // A pufferméretet és a mintavételt a Windows hangmotorja határozza meg (az Equalizer APO abban fut); kizárólagos
     // módban a fájl mintavétele szól.
     // Élő korlát a hangforrás szerint: a böngészőnél és a videónál rövid késés (live_source.hpp, Policy)
-    livesrc::SourceCap liveCap([&](bool on) { sources.setLiveCap(on); });
+    std::atomic<bool> liveCapByUser{false};   // a korlát most a felhasználó kapcsolása miatt változik
+    livesrc::SourceCap liveCap([&](bool on) {
+        sources.setLiveCap(on);
+        winLiveBridge.setShortPath(on, liveCapByUser.load(std::memory_order_relaxed));   // a „Minden hang” hídja is ugyanerre vált
+    });
     std::atomic<bool> liveCapAuto{true};
     const auto setLiveCapPolicy = [&](const audioopt::AudioOptions& o) {
+        liveCapByUser.store(true, std::memory_order_relaxed);
         liveCap.setPolicy(static_cast<int64_t>(GetTickCount64()), o.liveCapMode, o.liveCapApps);
+        liveCapByUser.store(false, std::memory_order_relaxed);
         liveCapAuto.store(o.liveCapMode == 0, std::memory_order_relaxed);
         liveSources.recheck();
     };
@@ -2056,6 +2062,12 @@ int main(int argc, char** argv) {
             }
         }
         sources.poll();
+        // Hosszú híd indult vagy állt le: a hangforrás-figyelő azonnal nézze meg újra, van-e dolga
+        static bool shortMattered = false;
+        if (const bool m = winLiveBridge.shortPathMatters(); m != shortMattered) {
+            shortMattered = m;
+            liveSources.recheck();
+        }
         // ASIO: a meghajtó resetet kért (pl. pufferméret- vagy mintavétel-váltás a saját paneljén), vagy a hangfolyam
         // megszakadt: a szóló szám a mostani helyről újranyílik (ASIO-n, ha megy; különben WASAPI-n)
         if (playerOut.asioNeedsReopen()) {
@@ -2170,7 +2182,7 @@ int main(int argc, char** argv) {
                           }
                           liveCap.tick(now, ok, all);
                       },
-                      [&] { return liveCapAuto.load(std::memory_order_relaxed) && sources.liveCapMatters(); },
+                      [&] { return liveCapAuto.load(std::memory_order_relaxed) && (sources.liveCapMatters() || winLiveBridge.shortPathMatters()); },
                       [&liveCap] { return liveCap.pending(); });
 
     win::TrayApp::Callbacks tcb;

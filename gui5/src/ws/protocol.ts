@@ -659,6 +659,10 @@ export interface LiveUpsampleState {
   captureMode?: string;
   captureDevice?: string;
   safetyOff?: boolean;
+  /** Csak ha igaz: a híd most kis késésű úton szól (libsoxr, lineáris fázis), mert böngésző vagy videó szól. */
+  shortPath?: boolean;
+  /** Csak ha igaz: a rövid út ezen a gépen elakadt, ezért ilyenkor is a beállított szűrő szól. */
+  shortFailed?: boolean;
 }
 
 export interface SpectrumMessage {

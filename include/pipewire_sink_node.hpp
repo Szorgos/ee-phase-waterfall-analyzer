@@ -58,6 +58,7 @@
 #include "aether_chain.hpp"
 #include "audio_options.hpp"
 #include "crossover_guard.hpp"
+#include "live_bridge_pair.hpp"
 #include "live_source.hpp"
 #include "live_source_cap.hpp"
 #include "live_upsample.hpp"
@@ -657,7 +658,7 @@ public:
         std::lock_guard<std::mutex> lk(liveSrcMu_);
         liveMode_ = std::clamp(mode, 0, 2);
         liveApps_ = std::move(apps);
-        decideLiveCapLocked();
+        decideLiveCapLocked(true);
     }
     /** Fut-e most az élő korlát (bármely szálról). */
     bool liveCapActive() const { return liveCapOn_.load(std::memory_order_acquire); }
@@ -898,7 +899,7 @@ private:
         uint32_t dstRate = 0;
         audioopt::AudioOptions opts;
     };
-    livebridge::LiveUpsampleBridge liveBridge_;
+    livebridge::LiveBridgePair liveBridge_;
     std::atomic<bool> liveUpsActive_{false};          // true: capture -> liveBridge_ -> playback (szétválasztott)
     std::atomic<bool> liveBridgeRateMatched_{false};  // RT kapu: csak ha captureRate == bridgeSrc és playbackRate == bridgeDst
     std::atomic<uint32_t> captureRate_{48000};        // a capture stream aktuális mintavétele (SPA_PARAM_Format)
@@ -1085,7 +1086,7 @@ private:
     }
 
     /** A döntés (liveSrcMu_ alatt) és a láncok korlátjának átkapcsolása, ha változott. */
-    void decideLiveCapLocked() {
+    void decideLiveCapLocked(bool byUser = false) {
         const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count();
         const livesrc::Decision d =
@@ -1094,6 +1095,7 @@ private:
             liveCapOn_.store(d.cap, std::memory_order_release);
             chain.setLiveCap(d.cap, liveLowPower_);
             multi_.setLiveCap(d.cap, liveLowPower_);
+            liveBridge_.setShort(d.cap, byUser);   // a „Minden hang” hídja is ugyanerre vált
             std::cout << "[Hangminőség] Az élő út késési korlátja: " << (d.cap ? "be" : "ki")
                       << " (" << livesrc::reasonName(d.reason) << ")\n";
         }
