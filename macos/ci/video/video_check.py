@@ -131,9 +131,10 @@ class Gep:
             return {"ok": False, "hiba": (r.stderr or "nincs válasz")[-160:]}
 
     def visszakovetes(self, fajl, pid):
-        """Hol áll a folyamat minden szála (a háttérben fut, 2 s)."""
+        """Hol áll a folyamat minden szála (a háttérben fut, 1 s). Rendszergazdaként biztosan belelát."""
         if pid:
-            subprocess.Popen(["sample", str(pid), "2", "-file", fajl], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(["bash", "-c", 'sudo -n sample "$1" 1 -file "$2" && sudo -n chmod a+r "$2" || sample "$1" 1 -file "$2"', "_", str(pid), fajl],
+                             stdout=open(fajl + ".ki", "w"), stderr=subprocess.STDOUT)
 
     def cpu(self, pid):
         """A folyamat eddigi processzorideje (s)."""
