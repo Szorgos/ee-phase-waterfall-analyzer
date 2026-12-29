@@ -223,6 +223,8 @@ function ReadPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
   }, [now, following, needle, list.length]);
   if (sid <= 0) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.alignNone")}</p>;
   if (text?.picture) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.readPicture")}</p>;
+  // egyetlen darab sem jött, de vége: az ablak nem tudja olvasni (hálózati film, eltűnt fájl)
+  if (text?.done && text.read === 0 && text.list.length === 0) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.readNone")}</p>;
   const dur = engine.duration ?? 0;
   const percent = text && dur > 0 ? Math.min(99, Math.max(0, Math.round((text.read / dur) * 100))) : 0;
   return (
@@ -241,8 +243,9 @@ function ReadPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
       </div>
       <div className="aq-vid-line">
         <span className="aq-vid-hint" role="status" data-testid="video-read-state">
-          {[needle && t("keys.found", { n: shown.length }), !text?.done && t("video.readProgress", { p: percent })].filter(Boolean).join(" · ")}
+          {[needle && t("keys.found", { n: shown.length }), !text?.done && (text?.stalled ? t("video.readStopped") : t("video.readProgress", { p: percent }))].filter(Boolean).join(" · ")}
         </span>
+        {text?.stalled && <button type="button" className="aq-vid-chip" onClick={() => ask(true)} data-testid="btn-video-read-again">{t("chart.retry")}</button>}
         {!following && !needle && <button type="button" className="aq-vid-chip" onClick={() => setFollowing(true)} data-testid="btn-video-read-now">{t("lyrics.back")}</button>}
       </div>
     </>

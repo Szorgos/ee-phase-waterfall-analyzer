@@ -4901,6 +4901,8 @@
   "video.readSearch": "Keresés a feliratban",
   "video.readProgress": "Beolvasva: {p}%",
   "video.readPicture": "Ez képes felirat, nincs olvasható szövege.",
+  "video.readNone": "Ebből a filmből a teljes felirat nem olvasható ki. Hálózati filmnél ez mindig így van.",
+  "video.readStopped": "Az olvasás megszakadt.",
   "video.sub2Top": "A második felirat felül látszik, mert az első formázott.",
   "video.c.white": "fehér",
   "video.c.cream": "krém",

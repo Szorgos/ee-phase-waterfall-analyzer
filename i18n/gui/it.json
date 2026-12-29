@@ -4901,6 +4901,8 @@
   "video.readSearch": "Cerca nei sottotitoli",
   "video.readProgress": "Letto: {p}%",
   "video.readPicture": "Sono sottotitoli a immagine, non c’è testo da leggere.",
+  "video.readNone": "Da questo film non è possibile leggere tutti i sottotitoli. Con i film di rete è sempre così.",
+  "video.readStopped": "La lettura si è interrotta.",
   "video.sub2Top": "Il secondo sottotitolo è in alto perché il primo è formattato.",
   "video.c.white": "bianco",
   "video.c.cream": "crema",

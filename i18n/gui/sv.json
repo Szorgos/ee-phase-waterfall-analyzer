@@ -4901,6 +4901,8 @@
   "video.readSearch": "Sök i undertexten",
   "video.readProgress": "Inläst: {p}%",
   "video.readPicture": "Det här är bildundertexter, det finns ingen text att läsa.",
+  "video.readNone": "Det går inte att läsa alla undertexter från den här filmen. Så är det alltid med nätverksfilmer.",
+  "video.readStopped": "Inläsningen avbröts.",
   "video.sub2Top": "Den andra undertexten visas överst eftersom den första är formaterad.",
   "video.c.white": "vit",
   "video.c.cream": "kräm",

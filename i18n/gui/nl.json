@@ -4901,6 +4901,8 @@
   "video.readSearch": "Zoeken in de ondertitels",
   "video.readProgress": "Ingelezen: {p}%",
   "video.readPicture": "Dit zijn beeldondertitels, er is geen tekst om te lezen.",
+  "video.readNone": "De volledige ondertitels kunnen niet uit deze film worden gelezen. Bij netwerkfilms is dat altijd zo.",
+  "video.readStopped": "Het inlezen is onderbroken.",
   "video.sub2Top": "De tweede ondertitel staat bovenaan omdat de eerste is opgemaakt.",
   "video.c.white": "wit",
   "video.c.cream": "crème",

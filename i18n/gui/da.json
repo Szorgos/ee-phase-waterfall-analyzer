@@ -4901,6 +4901,8 @@
   "video.readSearch": "Søg i underteksterne",
   "video.readProgress": "Indlæst: {p}%",
   "video.readPicture": "Det er billedundertekster, der er ingen tekst at læse.",
+  "video.readNone": "De fulde undertekster kan ikke læses fra denne film. Sådan er det altid med netværksfilm.",
+  "video.readStopped": "Indlæsningen blev afbrudt.",
   "video.sub2Top": "Den anden undertekst vises øverst, fordi den første er formateret.",
   "video.c.white": "hvid",
   "video.c.cream": "creme",

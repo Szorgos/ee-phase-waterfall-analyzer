@@ -42,7 +42,7 @@ struct Window {
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
     std::vector<std::string> logged, drawn;   // drawn: a két lap és a vonal, a színekkel, ahogy készültek
-    bool canCrop = true, canGrab = true, grabOk = true;
+    bool canCrop = true, canGrab = true, canPick = true, grabOk = true;
     std::vector<uint64_t> cropAsked;
     std::vector<fs::path> shots;
     std::unique_ptr<Film> film;
@@ -71,6 +71,7 @@ struct Window {
         h.audioDevice = [this](const std::string& d) { return d.empty() ? "auto" : "wasapi/" + d; };
         h.shotDir = [this] { return std::pair{ dir, true }; };
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
+        h.audioFiles = canPick;
         h.log = [this](const std::string& s) { logged.push_back(s); };
         if (canCrop) h.findCrop = [this](uint64_t t) { cropAsked.push_back(t); };
         if (canGrab) {
@@ -505,8 +506,8 @@ static void testRemembered() {
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
-    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\",\"crop\",\"compare\"]", "a képességek");
-    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\",\"crop\",\"compare\",\"audiofile\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = o.canPick = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;
@@ -678,6 +679,63 @@ static void testChannels() {
           "a megjegyzett csatornamód már az első hang előtt él");
 }
 
+static void testAudioFile() {
+    std::printf("11. Külön hangfájl\n");
+    Window w;
+    const std::string path = w.file("film.mkv"), a = w.file("Rendezői: hang;1.flac"), b = w.file("masik.mka");
+    w.open(path);
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto last = [&](const char* k) { return w.lastEvent(k); };
+    const auto aid = [&] { return num(last("loaded"), "aid"); };
+    CHECK(w.count("audiotrack") == 0 && w.film->audioFolder() == w.dir, "külön hangfájl nélkül nincs róla jelzés; a párbeszéd a film mellett nyílik");
+    w.film->addAudioFile(a);
+    w.run();
+    CHECK(last("audiofile").get("ok")->b && str(last("audiotrack"), "path") == a && aid() == 2 && m.get("audio-files") == a, "hozzáadva: szól, és a motor megkapja az útvonalat");
+    CHECK(last("loaded").get("tracks")->arr.size() == 4, "a film sávjai között nem szerepel");
+    w.film->addAudioFile(b);
+    w.run();
+    CHECK(aid() == 3 && m.count("cmd audio-remove 2") == 1 && m.get("audio-files") == b, "másik fájl: a régi sávja megszűnik");
+    for (const char* bad : { "nemhang.txt", "nemjatszhato.dts" }) {
+        w.film->addAudioFile(w.file(bad));
+        w.run();
+        CHECK(!last("audiofile").get("ok")->b && aid() == 3 && m.get("audio-files") == b && str(last("audiotrack"), "path") == b, "nem játszható fájl (%s): az eddigi szól tovább", bad);
+    }
+    CHECK(w.film->reopen(), "újranyitás");
+    w.run(50);
+    CHECK(aid() == 2 && !last("audiotrack").get("missing")->b, "újranyitás után is a külön hangfájl szól");
+    w.film->clearAudioFile();
+    w.run();
+    CHECK(aid() == 1 && str(last("audiotrack"), "path").empty() && last("audiofile").get("ok")->b && m.get("audio-files").empty(), "vissza a film saját hangjára");
+    w.film->addAudioFile(a);
+    w.run();
+    w.cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":1");
+    w.run();
+    CHECK(aid() == 1 && m.get("audio-files").empty(), "a film sávját választva is");
+
+    w.open(path, 2, ",\"audioFile\":" + Film::quote(a));
+    const int load = m.at("cmd loadfile", m.at("cmd change-list audio-files append"));
+    w.run();
+    CHECK(load > 0 && aid() == 2 && m.at("set aid=2", load) < m.at("set pause=no", load) && !last("audiotrack").get("missing")->b && !last("audiotrack").get("path"), "megjegyezve: már az első hangtól ez szól");
+    w.open(path, 3);
+    w.run();
+    CHECK(aid() == 1 && m.get("audio-files").empty(), "a következő film nem örökli");
+    const int seen = w.count("audiotrack");
+    fs::remove(u8Path(a));
+    w.open(path, 4, ",\"audioFile\":" + Film::quote(a));
+    w.run();
+    CHECK(aid() == 1 && w.count("audiotrack") == seen + 1 && last("audiotrack").get("missing")->b && num(last("audiotrack"), "token") == 4, "eltűnt fájl: a film a saját hangjával megy, és jelzi");
+    w.open(path, 5, ",\"audioFile\":\"relativ.flac\"");
+    CHECK(m.get("audio-files").empty(), "relatív útvonal nem nyílik meg");
+    w.film->addAudioFile(b);   // még nincs betöltve
+    w.run();
+    CHECK(m.get("audio-files").empty(), "betöltés közben nem adható hozzá");
+    w.film->addAudioFile(b);
+    w.open(path, 6);
+    w.run();
+    CHECK(aid() == 1 && str(last("audiotrack"), "path") != b, "közben másik film nyílt: a késve érkező válasz nem számít");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -693,6 +751,7 @@ int main() {
     testCompare();
     testChannels();
     testLoop();
+    testAudioFile();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

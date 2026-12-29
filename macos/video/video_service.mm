@@ -414,12 +414,17 @@ private:
         const std::string op = r.get("op") ? r.get("op")->stringOr("") : "";
         Film& f = *self->film_;
         const auto n = [&](const char* k) { return r.get(k) ? r.get(k)->numberOr(0) : 0.0; };
+        const aq_video::Thumbs::Prop prop = [&f](const char* k) { return f.prop(k); };
+        // változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll
+        const auto textTracks = [&] { if (self->thumbs_) self->thumbs_->tracks(prop); };
         if (op == "open") {
             f.set("ao-pcm-file", pipe);
             f.open(r);
             [self tickWhileBusy];
-        } else if (op == "cmd") f.command(r);
-        else if (op == "lift") { self->lift_ = std::clamp(n("px"), 0.0, 2000.0); f.setLift(self->lift_, self->height_); }
+        } else if (op == "cmd") {
+            f.command(r);
+            textTracks();
+        } else if (op == "lift") { self->lift_ = std::clamp(n("px"), 0.0, 2000.0); f.setLift(self->lift_, self->height_); }
         else if (op == "rect") {
             const int w = static_cast<int>(n("w")), h = static_cast<int>(n("h"));
             const bool other = std::exchange(self->width_, w) != w || std::exchange(self->height_, h) != h;
@@ -430,8 +435,10 @@ private:
             const std::string path = r.get("path") ? r.get("path")->stringOr("") : "";
             const char* a[] = { "sub-add", path.c_str(), "select", nullptr };
             if (f.token()) f.event(f.token(), std::string("\"event\":\"subfile\",\"ok\":") + (self->api_.command(f.mpv(), a) >= 0 ? "true" : "false"));
+            textTracks();
         }
         else if (!self->thumbs_) return;
+        else if (op == "lines" && r.get("all") && r.get("all")->b) self->thumbs_->allLines(f.token(), f.timePos(), prop);
         else if (op == "lines") {
             const int sid = static_cast<int>(Film::dbl(f.prop("current-tracks/sub/id")));
             if (sid > 0 && f.token()) self->thumbs_->lines(f.timePos(), sid, f.prop("current-tracks/sub/external-filename"));

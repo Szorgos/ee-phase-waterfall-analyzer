@@ -4901,6 +4901,8 @@
   "video.readSearch": "Buscar en los subtítulos",
   "video.readProgress": "Leído: {p}%",
   "video.readPicture": "Son subtítulos de imagen, no hay texto que leer.",
+  "video.readNone": "No se pueden leer los subtítulos completos de esta película. Con las películas de red siempre es así.",
+  "video.readStopped": "La lectura se interrumpió.",
   "video.sub2Top": "El segundo subtítulo se ve arriba porque el primero tiene formato.",
   "video.c.white": "blanco",
   "video.c.cream": "crema",
