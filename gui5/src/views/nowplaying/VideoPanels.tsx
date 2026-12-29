@@ -7,7 +7,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { AV_TOGETHER_MS, channelsName, codecName, filmPos, hasSound, isPictureSub, isStyledSub, previewKey, sid2Of, stepLoop, tracksOf, useVideoStore, type VideoMark } from "@/store/videoStore";
+import { AV_TOGETHER_MS, channelsName, codecName, filmPos, hasSound, isPictureSub, isStyledSub, loopFits, previewKey, sid2Of, stepLoop, tracksOf, useVideoStore, type VideoMark } from "@/store/videoStore";
 import { requestSettingsTab } from "@/views/settings/settingsTabRequest";
 import { CodecGuide, GUIDE_TITLE, soundFillable } from "@/views/nowplaying/CodecGuide";
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
@@ -224,7 +224,7 @@ function ReadPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
   if (sid <= 0) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.alignNone")}</p>;
   if (text?.picture) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.readPicture")}</p>;
   const dur = engine.duration ?? 0;
-  const percent = text && dur > 0 ? Math.min(99, Math.max(0, Math.round(((text.to - text.from) / dur) * 100))) : 0;
+  const percent = text && dur > 0 ? Math.min(99, Math.max(0, Math.round((text.read / dur) * 100))) : 0;
   return (
     <>
       <label className="aq-vid-search">
@@ -749,7 +749,8 @@ export function CompareLine({ t }: { t: T }) {
   );
 }
 
-function MarkRow({ t, mark, index, duration, here }: { t: T; mark: VideoMark; index: number; duration: number; here: boolean }) {
+/** Egy saját jelölés sora; `plain`: kép nélkül (a lejátszósáv menüjében) */
+export function MarkRow({ t, mark, index, duration, here, plain = false }: { t: T; mark: VideoMark; index: number; duration: number; here: boolean; plain?: boolean }) {
   const seekTo = usePlayerStore((s) => s.seekTo);
   const rename = useVideoStore((s) => s.renameMark);
   const remove = useVideoStore((s) => s.removeMark);
@@ -765,7 +766,7 @@ function MarkRow({ t, mark, index, duration, here }: { t: T; mark: VideoMark; in
   return (
     <li className="aq-vid-mark" data-testid={`video-mark-${mark.n}`}>
       <button type="button" className="aq-vid-mark-go" aria-label={`${name}, ${formatDuration(mark.t)}`} onClick={() => seekTo(mark.t)} data-testid={`btn-video-mark-${mark.n}`}>
-        {src ? <img src={src} alt="" /> : <i aria-hidden="true"><Bookmark size={14} /></i>}
+        {!plain && (src ? <img src={src} alt="" /> : <i aria-hidden="true"><Bookmark size={14} /></i>)}
         {text === null && <span className="aq-vid-grow"><b dir="auto">{name}</b><small>{formatDuration(mark.t)}</small></span>}
       </button>
       {text !== null && (
@@ -854,8 +855,8 @@ function DspPanel({ t }: { t: T }) {
   );
 }
 
-const SLEEP_MINUTES = [15, 30, 45, 60, 90] as const;
-const minutesLeft = (left: number | undefined) => Math.max(1, Math.ceil((left ?? 0) / 60));
+export const SLEEP_MINUTES = [15, 30, 45, 60, 90] as const;
+export const minutesLeft = (left: number | undefined) => Math.max(1, Math.ceil((left ?? 0) / 60));
 
 function MorePanel({ t, engine, onDetails, close }: { t: T; engine: VideoStateMessage; onDetails: () => void; close: () => void }) {
   const set = useVideoStore((s) => s.set);
@@ -874,7 +875,7 @@ function MorePanel({ t, engine, onDetails, close }: { t: T; engine: VideoStateMe
       <div className="aq-vid-list">
         {row("snapshot", Camera, t("video.snapshot"), () => set("snapshot", true), keys.snapshot)}
         {caps.includes("marks") && engine.id && row("mark", Bookmark, t("video.markHere"), addMark, keys.mark)}
-        {caps.includes("loop") && row("loop", Repeat, t("video.loop"), stepLoop, keys.loop)}
+        {loopFits(caps, engine) && row("loop", Repeat, t("video.loop"), stepLoop, keys.loop)}
         {hasFeature(engine, "mini") && row("mini", PictureInPicture2, t("video.mini"), () => set("mini", true))}
       </div>
       {caps.includes("stop_after") && (
@@ -1100,7 +1101,7 @@ export function CornerCards({ t }: { t: T }) {
   const seekTo = usePlayerStore((s) => s.seekTo);
   const loop = useSystemStore((s) => s.lastStatus?.loop);
   const stop = useSystemStore((s) => s.lastStatus?.stopAfter);
-  const canLoop = useDspStore((s) => s.caps.includes("loop")), canStop = useDspStore((s) => s.caps.includes("stop_after"));
+  const canLoop = loopFits(useDspStore((s) => s.caps), engine), canStop = useDspStore((s) => s.caps.includes("stop_after"));
   const [resumeDone, setResumeDone] = useState(resumeSeen === token);
   useEffect(() => {
     setResumeDone(resumeSeen === token);

@@ -4907,5 +4907,12 @@
   "video.audioFrom": "din fișier",
   "video.audioMissing": "Fișierul audio separat nu a fost găsit, se aude sunetul filmului.",
   "video.audioFailed": "Fișierul audio nu a putut fi deschis.",
-  "video.audioBack": "Înapoi la sunetul filmului"
+  "video.audioBack": "Înapoi la sunetul filmului",
+  "np.extras": "Temporizator, repetare, semne",
+  "np.stopAtEnd": "Oprește la sfârșitul piesei",
+  "np.stopsIn": "Se oprește peste {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Nu ai încă semne în această piesă.",
+  "np.markFailed": "Semnul nu a putut fi salvat.",
+  "np.turnOff": "Dezactivează"
 }

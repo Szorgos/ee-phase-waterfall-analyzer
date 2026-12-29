@@ -4907,5 +4907,12 @@
   "video.audioFrom": "מקובץ",
   "video.audioMissing": "קובץ הקול הנפרד לא נמצא, מתנגן הקול של הסרט.",
   "video.audioFailed": "לא ניתן לפתוח את קובץ הקול הזה.",
-  "video.audioBack": "חזרה לקול של הסרט"
+  "video.audioBack": "חזרה לקול של הסרט",
+  "np.extras": "טיימר, חזרה, סימניות",
+  "np.stopAtEnd": "עצירה בסוף הרצועה",
+  "np.stopsIn": "ייעצר בעוד {n} דק׳",
+  "np.minShort": "{n} ד׳",
+  "np.noMarks": "עדיין אין סימניות ברצועה הזו.",
+  "np.markFailed": "לא ניתן לשמור את הסימנייה.",
+  "np.turnOff": "כיבוי"
 }

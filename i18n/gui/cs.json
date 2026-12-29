@@ -4907,5 +4907,12 @@
   "video.audioFrom": "ze souboru",
   "video.audioMissing": "Samostatný zvukový soubor nebyl nalezen, hraje vlastní zvuk filmu.",
   "video.audioFailed": "Tento zvukový soubor se nepodařilo otevřít.",
-  "video.audioBack": "Zpět na vlastní zvuk filmu"
+  "video.audioBack": "Zpět na vlastní zvuk filmu",
+  "np.extras": "Časovač, opakování, záložky",
+  "np.stopAtEnd": "Zastavit na konci skladby",
+  "np.stopsIn": "Zastaví se za {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "V této skladbě ještě nemáte žádnou záložku.",
+  "np.markFailed": "Záložku se nepodařilo uložit.",
+  "np.turnOff": "Vypnout"
 }

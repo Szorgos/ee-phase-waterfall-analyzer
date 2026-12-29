@@ -1,5 +1,6 @@
 import { Disc3, Maximize2, MicVocal } from "lucide-react";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { ActiveExtras } from "@/components/PlayExtras";
 import { formatMediaFmt } from "@/components/PlayerBar";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -222,6 +223,7 @@ export function CoverCard() {
             <span>{t("lyrics.title")}</span>
           </button>
         )}
+        <ActiveExtras />
       </div>
 
       {split && (

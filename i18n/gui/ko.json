@@ -4907,5 +4907,12 @@
   "video.audioFrom": "파일",
   "video.audioMissing": "별도 소리 파일을 찾을 수 없어 영화의 소리가 나옵니다.",
   "video.audioFailed": "이 소리 파일을 열 수 없습니다.",
-  "video.audioBack": "영화의 소리로 돌아가기"
+  "video.audioBack": "영화의 소리로 돌아가기",
+  "np.extras": "타이머, 반복, 책갈피",
+  "np.stopAtEnd": "곡이 끝나면 멈추기",
+  "np.stopsIn": "{n}분 후에 멈춤",
+  "np.minShort": "{n}분",
+  "np.noMarks": "이 곡에는 아직 책갈피가 없습니다.",
+  "np.markFailed": "책갈피를 저장하지 못했습니다.",
+  "np.turnOff": "끄기"
 }

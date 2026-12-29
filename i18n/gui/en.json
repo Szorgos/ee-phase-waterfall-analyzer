@@ -4907,5 +4907,12 @@
   "video.audioFrom": "from a file",
   "video.audioMissing": "The separate audio file was not found, the film’s own sound is playing.",
   "video.audioFailed": "This audio file could not be opened.",
-  "video.audioBack": "Back to the film’s own sound"
+  "video.audioBack": "Back to the film’s own sound",
+  "np.extras": "Timer, repeat, bookmarks",
+  "np.stopAtEnd": "Stop at the end of the track",
+  "np.stopsIn": "Stops in {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "You have no bookmarks in this track yet.",
+  "np.markFailed": "The bookmark could not be saved.",
+  "np.turnOff": "Turn off"
 }

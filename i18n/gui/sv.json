@@ -4907,5 +4907,12 @@
   "video.audioFrom": "från fil",
   "video.audioMissing": "Den separata ljudfilen hittades inte, filmens eget ljud spelas.",
   "video.audioFailed": "Ljudfilen kunde inte öppnas.",
-  "video.audioBack": "Tillbaka till filmens eget ljud"
+  "video.audioBack": "Tillbaka till filmens eget ljud",
+  "np.extras": "Timer, upprepning, bokmärken",
+  "np.stopAtEnd": "Stanna när spåret är slut",
+  "np.stopsIn": "Stannar om {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Du har inga bokmärken i det här spåret än.",
+  "np.markFailed": "Bokmärket kunde inte sparas.",
+  "np.turnOff": "Stäng av"
 }

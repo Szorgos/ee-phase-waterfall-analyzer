@@ -536,11 +536,13 @@ html[data-video="full"] .e2-atmo {
 .aq-vid-mark:focus-within {
   background-color: rgb(255 255 255 / 0.06);
 }
-/* az átnevezés és a törlés rámutatáskor és billentyűzettel jelenik meg, így a név kifér */
-.aq-vid-mark:not(:hover, :focus-within) > .aq-vid-x {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
+/* az átnevezés és a törlés rámutatáskor és billentyűzettel jelenik meg, így a név kifér; érintőképernyőn mindig látszik */
+@media (hover: hover) {
+  .aq-vid-mark:not(:hover, :focus-within) > .aq-vid-x {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .aq-vid-mark-go {
   display: flex;

@@ -4907,5 +4907,12 @@
   "video.audioFrom": "z pliku",
   "video.audioMissing": "Nie znaleziono osobnego pliku dźwiękowego, gra dźwięk filmu.",
   "video.audioFailed": "Nie udało się otworzyć tego pliku dźwiękowego.",
-  "video.audioBack": "Wróć do dźwięku filmu"
+  "video.audioBack": "Wróć do dźwięku filmu",
+  "np.extras": "Wyłącznik, powtarzanie, zakładki",
+  "np.stopAtEnd": "Zatrzymaj na końcu utworu",
+  "np.stopsIn": "Zatrzyma się za {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "W tym utworze nie masz jeszcze zakładek.",
+  "np.markFailed": "Nie udało się zapisać zakładki.",
+  "np.turnOff": "Wyłącz"
 }

@@ -4,6 +4,7 @@ import { DiagFpsBadge } from "@/components/DiagFpsBadge";
 import { GlobalDialogs } from "@/components/dialogs/GlobalDialogs";
 import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
+import { StopSoon } from "@/components/PlayExtras";
 import { ToastHost } from "@/components/ToastHost";
 import { TopRightControls } from "@/components/TopRightControls";
 import { translate } from "@/i18n";
@@ -123,6 +124,7 @@ export function App() {
           <VideoDrop />
           <VideoPackageDialog />
           <ScreenChooser />
+          <StopSoon />
           <ToastHost />
           <GlobalDialogs />
           <DiagFpsBadge />

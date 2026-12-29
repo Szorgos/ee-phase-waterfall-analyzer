@@ -4907,5 +4907,12 @@
   "video.audioFrom": "du fichier",
   "video.audioMissing": "Le fichier son à part est introuvable, le son du film est utilisé.",
   "video.audioFailed": "Impossible d’ouvrir ce fichier son.",
-  "video.audioBack": "Revenir au son du film"
+  "video.audioBack": "Revenir au son du film",
+  "np.extras": "Minuterie, répétition, repères",
+  "np.stopAtEnd": "Arrêter à la fin du morceau",
+  "np.stopsIn": "Arrêt dans {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Vous n’avez pas encore de repère dans ce morceau.",
+  "np.markFailed": "Impossible d’enregistrer le repère.",
+  "np.turnOff": "Désactiver"
 }

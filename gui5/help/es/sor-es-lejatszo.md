@@ -9,7 +9,7 @@ keywords: [cola de reproducción, aleatorio, repetir, lista, sin pausas, ReplayG
 phrases: [reproducción aleatoria, repetir, siguiente pista, pausa entre pistas, qué suena después]
 related: [zenelejatszas, zenetar, listak-okos-listak]
 checked: cad1727
-source: 2def300e8713
+source: 2c49b3c9ca2b
 ---
 
 **En resumen:** la cola de reproducción muestra qué suena ahora y qué viene después.
@@ -36,6 +36,16 @@ En la sección [Cola](ui:lib.queue) de la Biblioteca una franja sobre la lista m
 las pistas más largas son más anchas. Lo ya reproducido aparece relleno; la pista que suena ahora se resalta. Si no se conoce
 la duración de una pista, su tramo sale rayado. En una cola larga los tramos se tocan y debajo ves qué pista suena de cuántas
 en total.
+
+## Temporizador, repetición, marcadores
+Están en los tres puntos de la barra de reproducción, si el motor los admite.
+
+- **[Temporizador para dormir](ui:video.sleep):** la música se detiene tras el tiempo elegido. Avisa un minuto antes y puedes alargarlo. [Desactivados](ui:video.subOff) lo desactiva.
+- **[Detener al final de la pista](ui:np.stopAtEnd):** la siguiente pista no empieza.
+- **[Repetir un fragmento](ui:video.loop):** el primer clic es el inicio del fragmento, el segundo es el final y el tercero lo termina. Puedes arrastrar los dos tiradores de la línea de tiempo.
+- **[Marcador aquí](ui:video.markHere):** recuerda el punto. En [Mis marcadores](ui:video.myMarks) puedes saltar allí, cambiarle el nombre o eliminarlo.
+
+Con la radio solo se puede detener, y con un reproductor de red no hay repetición. Con el sonido de otro programa el botón no se ve.
 
 ## ¿Qué vas a oír?
 Si las pistas tienen la misma frecuencia de muestreo (número de muestras de sonido por segundo), no hay pausa entre ellas. Si

@@ -4907,5 +4907,12 @@
   "video.audioFrom": "uit bestand",
   "video.audioMissing": "Het aparte geluidsbestand is niet gevonden, het filmgeluid speelt.",
   "video.audioFailed": "Dit geluidsbestand kon niet worden geopend.",
-  "video.audioBack": "Terug naar het filmgeluid"
+  "video.audioBack": "Terug naar het filmgeluid",
+  "np.extras": "Timer, herhalen, bladwijzers",
+  "np.stopAtEnd": "Stoppen aan het einde van het nummer",
+  "np.stopsIn": "Stopt over {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Je hebt nog geen bladwijzers in dit nummer.",
+  "np.markFailed": "De bladwijzer kon niet worden opgeslagen.",
+  "np.turnOff": "Uitschakelen"
 }
