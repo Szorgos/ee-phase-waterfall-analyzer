@@ -1631,6 +1631,18 @@ html[data-video-view] .e2-playerbar {
   max-width: 60%;
 }
 
+/* A film a kisablakban megy */
+.aq-vid-inmini > img {
+  flex: 0 1 auto;
+  width: 250px;
+  max-width: 60%;
+  min-height: 0;
+  max-height: 50%;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
 /* Teljes képernyő: a közös keret átlátszó, a kép mögötte van */
 .aq-analog-fs.aq-vid-fs {
   --an-fs-bar-bg: #171411;

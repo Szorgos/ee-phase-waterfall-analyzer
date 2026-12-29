@@ -6,7 +6,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useDspStore } from "@/store/dspStore";
-import { codecName, hasCap, isStyledSub, loopFits, stepLoop, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
+import { codecName, hasCap, isStyledSub, loopFits, miniOn, stepLoop, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
 import { CodecGuide, guideFits } from "@/views/nowplaying/CodecGuide";
 import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
@@ -15,7 +15,7 @@ import {
 import { CrossoverStop } from "@/views/nowplaying/CrossoverStop";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
-import { ScreenCard } from "@/views/nowplaying/VideoScreen";
+import { MiniCard, ScreenCard } from "@/views/nowplaying/VideoScreen";
 import { nativeVideoCall, setKeepDisplayAwake } from "@/ws/nativeBridge";
 import type { VideoStateMessage } from "@/ws/protocol";
 import "@/styles/views/video.css";
@@ -146,6 +146,7 @@ function useVideoKeys(on: boolean, onCompare: () => void, onRead: () => void) {
         loop: loopFits(useDspStore.getState().caps, engine) ? stepLoop : undefined,
         night: hasFeature(engine, "night") ? () => set("night", engine?.prefs?.night !== true) : undefined,
         compare: hasFeature(engine, "compare") ? onCompare : undefined,
+        mini: hasFeature(engine, "mini") ? () => set("mini", !miniOn(engine)) : undefined,
       };
       const action = keyActionOf(e, true);
       const f = action && act[action];
@@ -241,7 +242,8 @@ export function VideoStage() {
   const [panel, setPanel] = useState<VideoPanelId | null>(null);
   const [details, setDetails] = useState(false);
   const token = engine.token;
-  useEffect(() => setPanel(null), [token, fullscreen]);   // másik film, másik keret: a nyitott lap az előzőé volt
+  const mini = miniOn(engine);
+  useEffect(() => setPanel(null), [token, fullscreen, mini]);   // másik film, másik keret: a nyitott lap az előzőé volt
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playing = engine.playing === true;
   const wake = useCallback(() => {
@@ -282,7 +284,7 @@ export function VideoStage() {
   const toggleCompare = useCallback(() => {
     const v = useVideoStore.getState();
     if (v.compare) v.stopCompare();
-    else if (!v.screen.id) { setPanel("fine"); v.startCompare(); }
+    else if (!v.screen.id && !miniOn(v.engine)) { setPanel("fine"); v.startCompare(); }
   }, []);
   const toggleRead = useCallback(() => setPanel((p) => (p === "read" ? null : "read")), []);
   useVideoKeys(ready, toggleCompare, toggleRead);
@@ -315,7 +317,7 @@ export function VideoStage() {
         onPointerLeave={() => panel === null && setIdle(true)}
         onFocusCapture={wake}
         onDoubleClick={(e) => {
-          if (ready && !outside && !(e.target as HTMLElement).closest(NOT_PICTURE)) setFullscreen(true);
+          if (ready && !outside && !mini && !(e.target as HTMLElement).closest(NOT_PICTURE)) setFullscreen(true);
         }}
         data-testid="video-card"
       >
@@ -329,6 +331,8 @@ export function VideoStage() {
               <VideoButtons t={t} panel={panel} setPanel={setPanel} />
             </div>
           </div>
+        ) : ready && mini ? (
+          <MiniCard engine={engine} t={t}><CornerCards t={t} /></MiniCard>
         ) : ready && !fullscreen ? (
           <VideoSurface radius={RADIUS}>
             <CompareLine t={t} />
@@ -396,7 +400,7 @@ export function VideoStage() {
         )}
       </section>
       {engine.title && <InfoCard engine={engine} />}
-      {ready && fullscreen && (
+      {ready && fullscreen && !mini && (
         <VideoFullscreen t={t} panel={panel} setPanel={setPanel} title={engine.title ?? ""} stepping={stepping} details={details} setDetails={setDetails} onClose={closeFullscreen} />
       )}
     </div>

@@ -35,6 +35,9 @@ inline std::string u8Text(const std::filesystem::path& p) {
     return std::string(s.begin(), s.end());
 }
 
+/** A kisablak állása. Plain: nyitva van, de ezen az asztalon nem maradhat a többi ablak fölött. */
+enum class Mini { Off, Plain, OnTop };
+
 class Film {
 public:
     struct Host {
@@ -50,7 +53,7 @@ public:
         // Nem kötelező. Túl sok-e ennyi képpont másodpercenként a videókártya dekóderének: akkor a processzor dekódol
         std::function<bool(double pixelsPerSecond)> tooMuchForGpu;
         std::function<void(const std::string& id)> setScreen;       // "": az ablakban, különben a kijelző azonosítója
-        std::function<bool()> onOtherScreen;                        // másik kijelzőn megy-e a kép (ott a lap nem rajzol feliratot)
+        std::function<bool()> onOtherScreen;                        // másik kijelzőn vagy a kisablakban megy-e a kép (ott a lap nem rajzol feliratot)
         std::function<void()> changed;                              // film nyílt vagy állt le: a kép helye változhat
         std::function<void()> finished;                             // nincs több film (a másik kijelző hamarosan bezárható)
         std::function<void(uint64_t token, const std::string& path)> thumbs;   // a most játszott film (0: nincs)
@@ -69,6 +72,8 @@ public:
         // Nem kötelező: az általános betűnévhez (sans-serif, serif, monospace) a rendszer valódi készletének neve; üres: nem ismert
         std::function<std::string(const std::string& generic)> font;
         bool audioFiles = false;                                    // tud-e fájlt választatni a filmhez (addAudioFile)
+        /** Nem kötelező: a kisablak nyitása és zárása, a film megállása nélkül; a tényleges állást adja vissza. A kép és a gombok: video_mini.hpp. */
+        std::function<Mini(bool on)> setMini;
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
         /**
          * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
@@ -160,10 +165,16 @@ public:
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód;
      *  "loop": részlet ismétlése; "substyle": a feliratok kinézete; "sub2": második felirat;
-     *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója. */
+     *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója; "mini": kisablak. */
     std::string featuresJson() const {
-        return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\"") + (colorsUsable_ ? ",\"picture\"" : "") + (h_.findCrop ? ",\"crop\"" : "") + (colorsUsable_ && h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + "]";
+        return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\"") + (colorsUsable_ ? ",\"picture\"" : "") + (h_.findCrop ? ",\"crop\"" : "") + (colorsUsable_ && h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + (h_.setMini ? ",\"mini\"" : "") + "]";
     }
+
+    /** A kisablak nyitása vagy zárása; az ablak saját „Vissza” gombja is ezt hívja. A tényleges állás a "mini" esemény. */
+    void mini(bool on);
+    Mini miniNow() const { return mini_; }
+    /** A látható kép oldalaránya, a levágással és a forgatással együtt; amíg nem ismert, 16 : 9. */
+    double pictureRatio() const;
 
     /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */
     void compare(bool on, double x);
@@ -230,6 +241,7 @@ private:
     void comparePages(bool both);
     void compareEnd();
     void applyLoop(double a, double b);
+    void miniEvent();
     void loopTick();
     void rouse() { linger_ = clock::now() + std::chrono::seconds(1); if (h_.awake) h_.awake(); }
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
@@ -290,6 +302,7 @@ private:
     int redraws_ = 0;                   // álló képnél ennyiszer kérhető még újra ugyanaz a kocka
     bool colorsUsable_ = true, peakOff_ = false;   // peakOff_: a HDR-film csúcskeresése most ki van kapcsolva
     bool comparing_ = false, pagesBoth_ = false;
+    Mini mini_ = Mini::Off;
     double compareX_ = 0;
     clock::time_point linger_{};        // eddig álló filmnél is jár az időzítő: az utolsó hely és kép még kimegy
     clock::time_point pagesAt_{};       // ekkor készül el újra az Előtte / Utána kép (0: naprakész)

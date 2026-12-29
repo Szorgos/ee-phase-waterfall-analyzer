@@ -278,6 +278,7 @@ private:
     double loopA_ = -1.0, loopB_ = -1.0;   // a mostani film ismétlődő részlete (setLoop)
     bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)
     std::string viewScreen_;
+    bool mini_ = false, miniTop_ = false;   // a kisablak tényleges állása, és hogy a többi ablak fölött marad-e
     std::string screen_;               // a kért kijelző a következő megnyitáshoz
     std::string heldId_;               // a gazda eltűnésekor szóló tétel és a helye (a folytatástól függetlenül)
     double heldPos_ = 0.0;

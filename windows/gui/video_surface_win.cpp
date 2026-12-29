@@ -34,8 +34,10 @@ struct VideoSurface::Gpu {
     ComPtr<IDXGIFactory2> factory;
     ComPtr<IDCompositionDevice> comp;
     ComPtr<IDCompositionTarget> mainTarget, outTarget;
-    ComPtr<IDCompositionVisual> mainRoot, black, film, outFilm;
-    ComPtr<IDXGISwapChain1> chain, blackChain;
+    ComPtr<IDCompositionVisual> mainRoot, black, film, outRoot, outFilm, outLayer;
+    ComPtr<IDXGISwapChain1> chain, blackChain, layerChain;   // layerChain: a külön ablak képe fölötti réteg
+    int layerW = 0, layerH = 0;
+    bool layerOn = false;
     ComPtr<ID3D11Texture2D> page[2];    // Előtte / Utána, a képlánc méretében és formátumában
     bool pageReady[2] = {};
     ComPtr<ID3D11Texture2D> dummy;      // ide „rajzol” a libmpv, amíg a kép sehol nem látszik
@@ -148,7 +150,7 @@ struct VideoSurface::Gpu {
         return m;
     }
 
-    HRESULT makeChain(int cw, int ch, ComPtr<IDXGISwapChain1>& out) {
+    HRESULT makeChain(int cw, int ch, ComPtr<IDXGISwapChain1>& out, DXGI_ALPHA_MODE alpha = DXGI_ALPHA_MODE_IGNORE) {
         DXGI_SWAP_CHAIN_DESC1 d{};
         d.Width = static_cast<UINT>(cw);
         d.Height = static_cast<UINT>(ch);
@@ -158,8 +160,26 @@ struct VideoSurface::Gpu {
         d.BufferCount = 3;
         d.Scaling = DXGI_SCALING_STRETCH;
         d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        d.AlphaMode = alpha;
         return factory->CreateSwapChainForComposition(dev.Get(), &d, nullptr, &out);
+    }
+
+    void setLayer(const std::vector<unsigned char>& px, int lw, int lh) {
+        layerOn = false;
+        if (px.empty() || px.size() < static_cast<size_t>(lw) * static_cast<size_t>(lh) * 4) return;
+        if (!layerChain) {
+            if (FAILED(makeChain(lw, lh, layerChain, DXGI_ALPHA_MODE_PREMULTIPLIED))) return;
+        } else if ((lw != layerW || lh != layerH) && FAILED(layerChain->ResizeBuffers(3, static_cast<UINT>(lw), static_cast<UINT>(lh), DXGI_FORMAT_B8G8R8A8_UNORM, 0))) {
+            layerChain.Reset();
+            return;
+        }
+        layerW = lw;
+        layerH = lh;
+        ComPtr<ID3D11Texture2D> back;
+        if (FAILED(layerChain->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
+        ctx->UpdateSubresource(back.Get(), 0, nullptr, px.data(), static_cast<UINT>(lw) * 4, 0);
+        back.Reset();
+        layerOn = SUCCEEDED(layerChain->Present(0, 0));
     }
 
     void clear(IDXGISwapChain1* c) {
@@ -249,6 +269,10 @@ void VideoSurface::showOut(HWND window, int w, int h) {
     { std::lock_guard<std::mutex> l(m_); want_.out = window; want_.outW = std::max(16, w); want_.outH = std::max(16, h); wake_ = true; }
     cv_.notify_all();
 }
+void VideoSurface::layer(std::vector<unsigned char> bgra, int w, int h) {
+    { std::lock_guard<std::mutex> l(m_); layer_ = std::move(bgra); layerW_ = w; layerH_ = h; ++layerSeq_; wake_ = true; }
+    cv_.notify_all();
+}
 void VideoSurface::hideOut() {
     std::unique_lock<std::mutex> l(m_);
     if (!want_.out) return;
@@ -298,12 +322,16 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
     };
     Want now;
     double lineNow = -1;   // az Előtte / Utána vonal, ahogy most látszik
+    unsigned layerNow = 0;
+    std::vector<unsigned char> layerPx;
     HRESULT bad = S_OK;
     while (SUCCEEDED(bad)) {
         Want w;
         int page;
         unsigned seq;
         double line;
+        bool layered;
+        int lw = 0, lh = 0;
         {
             std::unique_lock<std::mutex> l(m_);
             cv_.wait(l, [this] { return wake_ || quit_; });
@@ -314,6 +342,8 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
             page = grabPage_;
             seq = grabSeq_;
             line = split_;
+            layered = layerSeq_ != layerNow;
+            if (layered) { layerPx = layer_; lw = layerW_; lh = layerH_; layerNow = layerSeq_; }
         }
         const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
         const bool moved = !same(w, now), any = w.on || w.out;
@@ -347,15 +377,22 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
         } else if (frame) {
             render(g.dummy.Get(), true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
         }
-        if (!moved) continue;
+        if (!moved && !layered) continue;
+        if (layered) g.setLayer(layerPx, lw, lh);
         if (w.out != now.out) {
             g.outFilm.Reset();
+            g.outLayer.Reset();
+            g.outRoot.Reset();
             g.outTarget.Reset();
-            if (w.out && SUCCEEDED(g.comp->CreateTargetForHwnd(w.out, FALSE, &g.outTarget)) && SUCCEEDED(g.comp->CreateVisual(&g.outFilm))) {
+            if (w.out && SUCCEEDED(g.comp->CreateTargetForHwnd(w.out, FALSE, &g.outTarget)) && SUCCEEDED(g.comp->CreateVisual(&g.outRoot)) &&
+                SUCCEEDED(g.comp->CreateVisual(&g.outFilm)) && SUCCEEDED(g.comp->CreateVisual(&g.outLayer))) {
                 g.outFilm->SetContent(g.chain.Get());
-                g.outTarget->SetRoot(g.outFilm.Get());
+                g.outRoot->AddVisual(g.outFilm.Get(), FALSE, nullptr);
+                g.outRoot->AddVisual(g.outLayer.Get(), TRUE, g.outFilm.Get());
+                g.outTarget->SetRoot(g.outRoot.Get());
             }
         }
+        if (g.outLayer) g.outLayer->SetContent(g.layerOn ? g.layerChain.Get() : nullptr);
         if (w.on != now.on) {
             g.mainRoot->RemoveAllVisuals();
             if (w.on) {

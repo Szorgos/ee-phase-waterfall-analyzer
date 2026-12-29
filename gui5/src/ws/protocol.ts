@@ -1914,6 +1914,10 @@ export interface VideoStateMessage {
   audioFile?: { name: string; missing?: boolean };
   /** Az ablak a kép javítását a gép lassúsága miatt kikapcsolta */
   repairOff?: boolean;
+  /** A film a kisablakban megy (csak a „mini” képességnél van ott) */
+  mini?: boolean;
+  /** false: a kisablak nyitva van, de ezen az asztalon nem maradhat a többi ablak fölött */
+  miniTop?: boolean;
   fullscreen?: boolean;
   screen?: string;
   decoders?: string[];

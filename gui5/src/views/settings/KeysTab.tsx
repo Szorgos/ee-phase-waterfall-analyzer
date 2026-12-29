@@ -54,6 +54,7 @@ export function KeysTab() {
         film: true,
         rows: [
           { label: t("analog.fullscreen.enter"), actions: ["fullscreen"], film: true },
+          ...(isListed("mini", optional) ? [{ label: t("video.mini"), actions: ["mini"], film: true } satisfies KeyRow] : []),
           { label: t("video.snapshot"), actions: ["snapshot"], film: true },
           ...(isListed("compare", optional) ? [{ label: t("video.compare"), actions: ["compare"], film: true } satisfies KeyRow] : []),
           { label: t("keys.frames"), actions: ["framePrev", "frameNext"], parts: [t("video.framePrev"), t("video.frameNext")], film: true },

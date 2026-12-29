@@ -5,11 +5,11 @@ lang: es
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [película, vídeo, subtítulos, pista de audio, imagen, marcador, repetición, temporizador]
+keywords: [película, vídeo, subtítulos, pista de audio, imagen, marcador, repetición, temporizador, ventana pequeña]
 phrases: [dos subtítulos a la vez, la película está oscura, bandas negras en la imagen, voces bajas en la película, parar al dormirme, repetir una escena, otro audio para la película, subtítulos más grandes]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: 3ab315ce2766
+source: 7ff9040b8a1b
 ---
 
 **En resumen:** las películas se ven en la página [En reproducción](ui:nav.cover), y tu EQ y tu corrección también actúan sobre su sonido. Todo lo demás está tras los botones de la imagen.
@@ -42,10 +42,11 @@ Solo se ven las filas que tu equipo y el motor admiten.
 [Marcador aquí](ui:video.markHere) recuerda el punto. Los marcadores están en el botón [Capítulos](ui:video.chapters), con una imagen; puedes cambiarles el nombre y eliminarlos. En la línea de tiempo los señala un pequeño rombo.
 
 ## Más
+- **[Ventana pequeña](ui:video.mini):** la película se ve en una ventana pequeña aparte, por encima de los demás programas; la recuperas con el botón que aparece en el lugar de la imagen. En algunos escritorios Linux no puede quedarse encima, y el programa te avisa.
 - **[Repetir un fragmento](ui:video.loop):** el primer clic es el inicio del fragmento y el segundo, el final. Puedes arrastrar los dos tiradores de la línea de tiempo. El tercer clic lo termina. El programa no lo recuerda.
 - **[Temporizador para dormir](ui:video.sleep):** la reproducción se detiene tras el tiempo elegido. Avisa un minuto antes, y con un botón puedes alargarlo.
 - **[Detener al final de la película](ui:video.stopAtEnd):** el siguiente elemento de la cola no empieza.
-- **Teclas durante la película:** Espacio: pausa, ← y →: 5 segundos, F: pantalla completa, C: subtítulos, D: segundo subtítulo, T: leer los subtítulos, E: Antes / Después, N: modo nocturno, J: marcador, R: repetición, M: silenciar, S: captura.
+- **Teclas durante la película:** Espacio: pausa, ← y →: 5 segundos, F: pantalla completa, K: ventana pequeña, C: subtítulos, D: segundo subtítulo, T: leer los subtítulos, E: Antes / Después, N: modo nocturno, J: marcador, R: repetición, M: silenciar, S: captura.
 - Puedes cambiarlas todas en la página [Ajustes](ui:nav.settings) → [Atajos de teclado](ui:keys.title).
 
 ## Errores frecuentes

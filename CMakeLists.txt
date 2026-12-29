@@ -342,6 +342,8 @@ if(NOT WIN32)
 endif()
 
 # 9v4. Tesztalkalmazás: a film hangja a lejátszó láncába (órajel, cső, tekerés, vége, hangerő); a cső része csak POSIX-on
+add_executable(test_video_mini src/test_video_mini.cpp src/video_mini.cpp)   # a kisablak gombjai és helye
+target_link_libraries(test_video_mini PRIVATE aq_player)
 add_executable(test_video_audio src/test_video_audio.cpp src/video_film.cpp)
 target_link_libraries(test_video_audio PRIVATE aq_player ee_dsp_core Threads::Threads)
 if(NOT WIN32)
@@ -625,10 +627,11 @@ if(WIN32)
     # Grafikus felület saját ablakban (WebView2; a webview/webview 0.12.0 beépített betöltőjével, WebView2Loader.dll nélkül)
     if(BUILD_WINDOWS_ENGINE)
         # Videó az ablakban (libmpv, futás közben, ellenőrzötten betöltve): a Direct3D és a DirectComposition a rendszer része
-        set(AQ_VIDEO_WIN_SRC windows/gui/video_surface_win.cpp windows/gui/video_gpu_win.cpp windows/gui/video_platform_win.cpp windows/gui/video_package_win.cpp)
+        set(AQ_VIDEO_WIN_SRC windows/gui/video_surface_win.cpp windows/gui/video_gpu_win.cpp windows/gui/video_platform_win.cpp windows/gui/video_package_win.cpp
+            windows/gui/video_mini_win.cpp src/video_mini.cpp)
         set_source_files_properties(windows/gui/video_window_win.cpp windows/tools/video_layer_check.cpp
-            windows/tools/video_film_check.cpp windows/tools/video_size_check.cpp ${AQ_VIDEO_WIN_SRC} PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;WINVER=0x0A00")   # Windows 10: GetDpiForWindow, DirectComposition-ablak
-        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs winhttp ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
+            windows/tools/video_film_check.cpp windows/tools/video_size_check.cpp src/test_video_win.cpp ${AQ_VIDEO_WIN_SRC} PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;WINVER=0x0A00")   # Windows 10: GetDpiForWindow, DirectComposition-ablak
+        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp dwmapi windowscodecs winhttp ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
         add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
             src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
         target_link_libraries(AqulifyGui PRIVATE ${AQ_VIDEO_WIN_LIB})
