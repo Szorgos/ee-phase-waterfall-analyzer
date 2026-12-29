@@ -37,6 +37,7 @@ struct Window {
     std::vector<std::string> events;
     std::string screen, device = "auto";
     bool outside = false, output = true;
+    bool alive = false;                  // él-e a rajzoló eszköz
     double gpuLimit = 1e12;              // ennyi képpontot bír másodpercenként a videókártya dekódere
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
@@ -57,7 +58,8 @@ struct Window {
         Film::Host h;
         h.emit = [this](const std::string& s) { events.push_back(s); };
         h.wake = [] {};
-        h.ensureOutput = [this] { return output; };
+        h.ensureOutput = [this] { return alive = output; };
+        h.outputAlive = [this] { return alive; };
         h.pickOutput = [this](const std::string& c, int x, int y) { picks.push_back(c + " " + std::to_string(x) + "x" + std::to_string(y)); return output; };
         h.gpu = [] { return std::string("Kártya"); };
         h.tooMuchForGpu = [this](double load) { return load > gpuLimit; };
@@ -337,6 +339,69 @@ static void testGpu() {
     CHECK(w.film->reopen() && !w.film->reopen(), "harmadszorra már nem próbálja");
 }
 
+/** A rajzoló eszköz film közben megszűnik: a libmpv a filmet hibával zárja le, és ennek jelzése az újranyitás előtt és után is jöhet. */
+static void testOutputLost() {
+    std::printf("6b. Film közben megszűnő videókártya\n");
+    Window w;
+    const auto start = [&](int token, const char* name = "film.mkv") {
+        w.events.clear();
+        w.open(w.file(name), token);
+        w.run();
+        w.cmd("\"action\":\"seek\",\"position\":33", token);
+        w.run();
+    };
+    const auto going = [&](int token) {
+        return w.film->token() == static_cast<uint64_t>(token) && w.film->loaded() && w.count("error") == 0 && Film::dbl(fake::last->get("start")) == 33 && fake::last->get("pause") == "no";
+    };
+    const auto lose = [&] { w.alive = false; fake::last->outputGone(); };
+
+    start(1);
+    fake::Mpv& m = *fake::last;
+    lose();
+    w.run(50);
+    CHECK(going(1) && m.count("cmd loadfile") == 2, "a film vége ér ide előbb: újranyílik, ugyanonnan megy tovább");
+    lose();
+    CHECK(w.film->reopen(), "az ablak veszi észre előbb");
+    w.run(50);
+    CHECK(going(1) && m.count("cmd loadfile") == 3, "a régi film késve érkező vége nem az újranyitotté");
+    lose();
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "failed" && m.count("cmd loadfile") == 3, "harmadszorra hibával leáll");
+
+    start(2);
+    lose();
+    w.output = false;
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "failed" && w.count("error") == 1, "nincs új eszköz: egyetlen hibajelzés");
+    w.output = true;
+
+    start(3, "elmozditott.mkv");
+    lose();
+    fs::remove(w.dir / "elmozditott.mkv");
+    CHECK(w.film->reopen(), "újranyitás, de a fájl már nincs meg");
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "not_found" && w.count("error") == 1, "az újranyitott film saját hibája nem vész el");
+
+    start(4);
+    fake::last->outputGone();   // az eszköz él: ez tényleg a film hibája
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "failed", "élő eszköznél a hiba a filmé");
+
+    start(5);
+    fake::last->outputGone();
+    w.events.clear();
+    w.open(w.file("masik.mkv"), 6);
+    w.run();
+    CHECK(w.film->token() == 6 && w.film->loaded() && w.count("error") == 0, "az előző film késve érkező hibája az új filmet nem állítja le");
+
+    // egy tekerés visszajelzése is késhet: az új film adatai (sávok, kép) ekkor még nem ismertek
+    { std::lock_guard<std::mutex> l(m.m); m.simple(aq_mpv::kPlaybackRestart); }
+    w.events.clear();
+    w.open(w.file("harmadik.mkv"), 7);
+    w.run();
+    CHECK(w.film->token() == 7 && w.film->loaded() && w.count("error") == 0 && w.count("loaded") == 1, "az előző film késve érkező indulása nem az új filmé");
+}
+
 static std::string readFile(const std::string& p) {
     std::ifstream f(u8Path(p), std::ios::binary);
     return { std::istreambuf_iterator<char>(f), {} };
@@ -419,6 +484,8 @@ static void testRemembered() {
     CHECK(m.get("panscan") == "1" && m.get("video-rotate") == "90" && m.get("glsl-shaders") == shader && m.at("cmd change-list") < load && m.at("set video-rotate=90") < load,
           "arány, forgatás, tükrözés: már az első kocka előtt");
     CHECK(m.get("audio-delay") == "-0.250" && m.get("sub-delay") == "1.500" && m.get("af").find("1.995*c2") != std::string::npos, "igazítások és a beszéd szintje");
+    CHECK(m.at("cmd seek 0 relative+exact") > m.at("set af=lavfi", load) && m.at("set pause=no") > m.at("cmd seek 0 relative+exact") && m.count("set pause=no") == 1, "a beszéd szintje már az első hangtól él");
+    CHECK(w.lastEvent("position").get("playing")->b, "és a lap szerint is megy");
     CHECK(num(w.lastEvent("loaded"), "sid") == 2 && num(w.lastEvent("loaded"), "aid") == 1, "a legutóbbi hangsáv és felirat");
     open(2, 9, 9, "{\"aid\":9,\"sid\":9}");
     CHECK(num(w.lastEvent("loaded"), "aid") == 1 && num(w.lastEvent("loaded"), "sid") == 1, "már nem létező sáv: a libmpv választ, a film nem marad néma");
@@ -438,8 +505,8 @@ static void testRemembered() {
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
-    CHECK(w.film->featuresJson() == "[\"remember\",\"picture\",\"crop\",\"compare\"]", "a képességek");
-    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"picture\",\"crop\",\"compare\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;
@@ -544,6 +611,37 @@ static void testCompare() {
     CHECK(w.drawn.size() == 1, "film nélkül nem csinál semmit");
 }
 
+static void testChannels() {
+    std::printf("11. Csatornamód\n");
+    Window w;
+    w.open(w.file("sztereo.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto set = [&](const char* v, int token = 1) { w.cmd(std::string("\"action\":\"set\",\"key\":\"channels\",\"value\":\"") + v + "\"", token); return m.get("af"); };
+    CHECK(m.count("set af=lavfi") == 0 && m.get("af").empty(), "alapállásban nincs szűrő a hang útjában");
+    CHECK(set("mono").find("pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1") != std::string::npos && set("swap").find("|c0=c1|c1=c0") != std::string::npos &&
+          set("left").find("|c0=c0|c1=c0") != std::string::npos && set("right").find("|c0=c1|c1=c1") != std::string::npos, "mono, csere, csak bal, csak jobb");
+    { std::lock_guard<std::mutex> l(m.m); m.props["audio-params/channel-count"] = "6"; m.put("audio-params/channels", "5.1"); }
+    w.run();
+    CHECK(m.get("af").empty(), "5.1-es hangsávra váltva nem hat");
+    { std::lock_guard<std::mutex> l(m.m); m.props["audio-params/channel-count"] = "1"; m.put("audio-params/channels", "mono"); }
+    w.run();
+    CHECK(m.get("af").empty(), "egycsatornásnál sem: ott nincs miből választani");
+    { std::lock_guard<std::mutex> l(m.m); m.props["audio-params/channel-count"] = "2"; m.put("audio-params/channels", "stereo"); }
+    w.run();
+    CHECK(m.get("af").find("|c0=c1|c1=c1") != std::string::npos, "visszaváltva ismét a választott oldal szól");
+    CHECK(set("stereo").empty(), "visszaállítva nincs szűrő");
+    set("mono");
+    w.open(w.file("film.mkv"), 2);
+    w.run();
+    CHECK(m.get("af").empty(), "a következő film nem örökli");
+    w.open(w.file("sztereo.mkv"), 3, ",\"settings\":{\"channels\":\"left\"}");
+    w.run();
+    const int load = m.at("cmd loadfile " + u8Text(w.dir / "sztereo.mkv"), m.at("cmd loadfile " + u8Text(w.dir / "film.mkv")));
+    CHECK(m.get("af").find("|c0=c0|c1=c0") != std::string::npos && m.at("set af=lavfi", load) > load && m.at("set af=lavfi", load) < m.at("cmd seek 0 relative+exact", load) && m.at("cmd seek 0 relative+exact", load) < m.at("set pause=no", load),
+          "a megjegyzett csatornamód már az első hang előtt él");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -552,10 +650,12 @@ int main() {
     testDelay();
     testCrash();
     testGpu();
+    testOutputLost();
     testPicture();
     testRemembered();
     testColors();
     testCompare();
+    testChannels();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

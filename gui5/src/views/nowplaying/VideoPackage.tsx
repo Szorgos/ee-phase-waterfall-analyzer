@@ -1,21 +1,21 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Check, Copy, Download, ExternalLink, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Download, ExternalLink, FolderOpen, Loader2, TriangleAlert, X } from "lucide-react";
+import { useEffect } from "react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { openExternalUrl } from "@/ws/nativeBridge";
+import { MacResult, MacSteps } from "@/views/nowplaying/VideoPackageMac";
 import { canDownloadVideoPackage, type VideoPackageInfo, type VideoPackageResult } from "@/ws/videoPackage";
+import { CopyButton, type T } from "@/views/nowplaying/VideoPackageCopy";
 import "@/styles/views/video-package.css";
-
-type T = (key: string, vars?: Record<string, string | number>) => string;
 
 function useT(): T {
   const lang = useAppStore((s) => s.lang);
   return (key, vars) => translate(lang, key, vars);
 }
 
-const BAD_KEYS: Record<Exclude<VideoPackageResult, "ok" | "cancelled">, string> = {
+const BAD_KEYS: Partial<Record<VideoPackageResult, string>> = {
   offline: "video.pkg.offline",
   wrong: "video.pkg.wrong",
   truncated: "video.pkg.truncated",
@@ -25,19 +25,10 @@ const BAD_KEYS: Record<Exclude<VideoPackageResult, "ok" | "cancelled">, string> 
 };
 
 function FileName({ info, t }: { info: VideoPackageInfo; t: T }) {
-  const [copied, setCopied] = useState(false);
   return (
     <dd className="aq-vpk-file">
       <code dir="ltr">{info.file}</code>
-      <button
-        type="button"
-        className="aq-btn"
-        onClick={() => void navigator.clipboard?.writeText(info.file).then(() => setCopied(true), () => setCopied(false))}
-        data-testid="btn-vpk-copy"
-      >
-        {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-        <span role="status">{t(copied ? "upd.copied" : "upd.copy")}</span>
-      </button>
+      <CopyButton text={info.file} t={t} />
     </dd>
   );
 }
@@ -169,7 +160,7 @@ function Result({ info, result, t }: { info: VideoPackageInfo; result: VideoPack
       <div className="aq-vpk-result" data-ok={ok} role={ok ? "status" : "alert"} data-testid="vpk-result" data-result={result}>
         {ok ? <Check size={19} aria-hidden="true" /> : <TriangleAlert size={19} aria-hidden="true" />}
         <div>
-          <strong>{t(result === "ok" || result === "cancelled" ? "video.pkg.ok" : BAD_KEYS[result])}</strong>
+          <strong>{t(result === "ok" || result === "cancelled" ? "video.pkg.ok" : BAD_KEYS[result] ?? "video.pkg.unreadable")}</strong>
           {ok && <span>{t("video.pkg.okText", { version: info.version })}</span>}
           {picked && (result === "wrong" || result === "truncated") && (
             <>
@@ -234,12 +225,17 @@ export function VideoPackageDialog() {
         <Dialog.Backdrop className="aq-dialog-backdrop" />
         <Dialog.Popup className="aq-dialog-popup aq-vpk" data-testid="dialog-video-package">
           <header>
-            <Dialog.Title className="m-0 text-[15px] font-semibold text-ink">{t("video.pkg.title")}</Dialog.Title>
+            <div className="aq-vpk-title">
+              <Dialog.Title className="m-0 text-[15px] font-semibold text-ink">{t("video.pkg.title")}</Dialog.Title>
+              {info.mac && <span className="aq-sub-exp-badge" data-testid="vpk-experimental">{t("rmic.experimental")}</span>}
+            </div>
             <Dialog.Close className="aq-btn aq-btn-ghost" aria-label={t("common.close")}>
               <X size={14} aria-hidden="true" />
             </Dialog.Close>
           </header>
-          {result ? <Result info={info} result={result} t={t} /> : <Steps info={info} t={t} />}
+          {info.mac ? (
+            result === "ok" || result === "not_found" ? <MacResult info={info} ok={result === "ok"} t={t} /> : <MacSteps info={info} mac={info.mac} result={result} t={t} />
+          ) : result ? <Result info={info} result={result} t={t} /> : <Steps info={info} t={t} />}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

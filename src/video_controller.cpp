@@ -63,6 +63,10 @@ std::string settingJson(const std::string& key, const json::Value& v) {
     }
     if (key == "crop") { const std::string a = text(&v, 8); return a == "off" || a == "auto" ? q(a) : ""; }
     if (key == "mirror" || key == "keepPicture") return v.type != json::Value::Type::Bool ? "" : v.b ? "true" : "false";
+    if (key == "channels") {   // csak kétcsatornás hangnál hat; a választást a gazda végzi
+        const std::string c = text(&v, 16);
+        return c == "stereo" || c == "mono" || c == "swap" || c == "left" || c == "right" ? q(c) : "";
+    }
     if (v.type != json::Value::Type::Number || !std::isfinite(v.num)) return {};
     if (key == "rotate") return v.num == 0 || v.num == 90 || v.num == 180 || v.num == 270 ? std::to_string(static_cast<int>(v.num)) : "";
     for (const auto& r : kRanges)
@@ -74,12 +78,13 @@ std::string settingJson(const std::string& key, const json::Value& v) {
 /** Amit filmenként megjegyzünk, az alapértékével: az alapértékűt nem írjuk ki. A sebesség és a felirat mérete nem ilyen. */
 const std::pair<const char*, std::string> kRemembered[] = {
     { "aid", "0" }, { "sid", "0" }, { "audioDelayMs", "0" }, { "subDelayMs", "0" }, { "aspect", "\"original\"" }, { "rotate", "0" },
-    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) }, { "crop", "\"off\"" }, { "keepPicture", "false" },
+    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) }, { "channels", "\"stereo\"" },
+    { "crop", "\"off\"" }, { "keepPicture", "false" },
     { "brightness", "0" }, { "contrast", "0" }, { "saturation", "0" }, { "gamma", num(1) },
 };
 /** Melyik képesség kell a beállításhoz (üres: minden ablak tudja). A színek csak a „Jegyezd meg ennél a filmnél” kérésre maradnak meg. */
 bool isColor(const std::string& key) { return key == "brightness" || key == "contrast" || key == "saturation" || key == "gamma"; }
-const char* needs(const std::string& key) { return isColor(key) || key == "keepPicture" ? "picture" : key == "crop" ? "crop" : ""; }
+const char* needs(const std::string& key) { return isColor(key) || key == "keepPicture" ? "picture" : key == "crop" ? "crop" : key == "channels" ? "channels" : ""; }
 std::string settingsJson(const VideoStore::Settings& m) {
     std::string s = "{";
     for (const auto& [k, v] : m) s += (s.size() > 1 ? ",\"" : "\"") + k + "\":" + v;
@@ -964,7 +969,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
                 settings_[key] = val;
-                if (key == "aid" || key == "centerDb" || key == "lfeDb") restartPeakLocked();   // más hang: újra kell nézni
+                if (key == "aid" || key == "centerDb" || key == "lfeDb" || key == "channels") restartPeakLocked();   // más hang: újra kell nézni
                 bumpLocked();
             }
         }

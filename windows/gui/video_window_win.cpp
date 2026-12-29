@@ -241,6 +241,7 @@ struct VideoWindow::Impl {
             return surface.running() || startSurface("", 0, 0);   // a film adatai még nem ismertek: egyelőre a kijelző kártyája
         };
         h.pickOutput = [this](const std::string& codec, int w, int hh) { return startSurface(codec, w, hh); };
+        h.outputAlive = [this] { return surfaceAlive(); };
         h.gpu = [this] { return surface.cardName(); };
         h.setScreen = [this](const std::string& id) { setScreen(id); };
         h.onOtherScreen = [this] { return out != nullptr; };
@@ -274,6 +275,15 @@ struct VideoWindow::Impl {
         const bool ok = surface.start(win, film.api(), film.mpv(), p.card < cards.size() ? cards[p.card].id : LUID{}, why);
         if (!ok) log("[Videó] A kép nem jeleníthető meg: " + why);
         return ok;
+    }
+
+    /** Él-e még a rajzolás. Ha a videókártya-eszköz megszűnt (meghajtófrissítés, kihúzott kártya), feljegyzi: a film folytatása másik kártyát kap. */
+    bool surfaceAlive() {
+        if (surface.running()) return true;
+        log("[Videó] A videókártya-eszköz megszűnt (" + surface.cardName() + ").");
+        if (!lostGpus.empty() && lostGpus.front().first != film.token()) lostGpus.clear();
+        lostGpus.emplace_back(film.token(), surface.card());
+        return false;
     }
 
     // ------------------------------------------------------------------ üzenetablak, időzítő
@@ -437,12 +447,7 @@ struct VideoWindow::Impl {
             readDelay();
         }
         film.tick();
-        if (film.token() && !surface.running()) {   // meghajtófrissítés, kihúzott kártya; a következő film újat kér
-            log("[Videó] A videókártya-eszköz megszűnt (" + surface.cardName() + ").");
-            if (!lostGpus.empty() && lostGpus.front().first != film.token()) lostGpus.clear();
-            lostGpus.emplace_back(film.token(), surface.card());
-            if (!film.reopen()) film.outputLost();
-        }
+        if (film.token() && !surfaceAlive() && !film.reopen()) film.outputLost();
         if (outCloseAt && now >= outCloseAt) {
             outCloseAt = 0;
             if (!film.token()) { closeOut(); applyRect(); screenEvent(); }

@@ -202,14 +202,14 @@ std::string VideoSurface::cardName() const {
 
 bool VideoSurface::running() const {
     std::lock_guard<std::mutex> l(m_);
-    return ready_ && !failed_;
+    return ready_ && !failed_ && !lost_;
 }
 
 bool VideoSurface::start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv, const LUID& card, std::string& why) {
     if (running() && card.LowPart == card_.LowPart && card.HighPart == card_.HighPart) return true;
     stop();
     card_ = card;
-    ready_ = failed_ = quit_ = wake_ = grabOk_ = false;
+    ready_ = failed_ = lost_ = quit_ = wake_ = grabOk_ = false;
     grabPage_ = -1;
     split_ = -1;
     name_.clear();
@@ -230,13 +230,13 @@ void VideoSurface::setHdr(bool on) {
 }
 bool VideoSurface::grab(int page, int waitMs) {
     std::unique_lock<std::mutex> l(m_);
-    if (!ready_ || failed_ || quit_) return false;
+    if (!ready_ || failed_ || lost_ || quit_) return false;
     grabPage_ = page;
     grabOk_ = false;
     ++grabSeq_;
     wake_ = true;
     cv_.notify_all();
-    const bool done = cv_.wait_for(l, std::chrono::milliseconds(waitMs), [this] { return grabPage_ < 0 || failed_ || !ready_; });
+    const bool done = cv_.wait_for(l, std::chrono::milliseconds(waitMs), [this] { return grabPage_ < 0 || failed_ || lost_ || !ready_; });
     grabPage_ = -1;
     ++grabSeq_;
     return done && grabOk_;
@@ -372,6 +372,10 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
             { std::lock_guard<std::mutex> l(m_); if (!want_.out) outHeld_ = false; }
             cv_.notify_all();
         }
+    }
+    if (FAILED(bad)) {   // még a felszabadítás előtt: arra a libmpv hibával zárja a filmet, és az ablak ebből tudja, hogy nem a film a hibás
+        { std::lock_guard<std::mutex> l(m_); lost_ = true; }
+        cv_.notify_all();   // a grab ne várja ki az időkorlátot
     }
     api.render_context_set_update_callback(rc, nullptr, nullptr);
     api.render_context_free(rc);

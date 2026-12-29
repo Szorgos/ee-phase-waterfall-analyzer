@@ -66,7 +66,7 @@ private:
     std::thread th_;
     mutable std::mutex m_;
     std::condition_variable cv_;
-    bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, outHeld_ = false, grabOk_ = false;
+    bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, lost_ = false, outHeld_ = false, grabOk_ = false;   // lost_: menet közben szűnt meg az eszköz
     int grabPage_ = -1;      // ezt a lapot kéri az ablak szála (-1: kész)
     unsigned grabSeq_ = 0;   // hányadik kérés: a késve elkészült lap nem válaszolhat egy későbbi kérésre
     double split_ = -1;
