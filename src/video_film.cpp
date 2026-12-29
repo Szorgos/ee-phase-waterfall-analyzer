@@ -230,6 +230,22 @@ void Film::noPicture(const std::string& missing) {
                              : "\"event\":\"error\",\"code\":\"no_decoder\",\"codec\":" + quote(missing));
 }
 
+/** A loadfile válaszából a betöltött film azonosítója (0: nincs benne). */
+static int64_t entryOf(const aq_mpv::Event& e) {
+    const aq_mpv::Node* r = e.data ? &static_cast<aq_mpv::EventCommand*>(e.data)->result : nullptr;
+    if (e.error < 0 || !r || r->format != aq_mpv::kNodeMap || !r->u.list) return 0;
+    for (int i = 0; i < r->u.list->num; ++i)
+        if (r->u.list->values[i].format == aq_mpv::kInt64 && std::string(r->u.list->keys[i]) == "playlist_entry_id") return r->u.list->values[i].u.int64;
+    return 0;
+}
+
+/** A path_ betöltése. A válasz a libmpv sorában megelőzi az új film eseményeit, így egy korábbi film vége nem téveszthető össze az övével. */
+void Film::load() {
+    entry_ = kLoading;
+    const char* a[] = { "loadfile", path_.c_str(), "replace", nullptr };
+    if (api_.command_async(mpv_, ++loadReply_, a) < 0) entry_ = 0;
+}
+
 void Film::drain() {
     while (mpv_) {
         const aq_mpv::Event* e = api_.wait_event(mpv_, 0);
@@ -237,12 +253,14 @@ void Film::drain() {
         if (e->id == aq_mpv::kPropertyChange) onProperty(*static_cast<aq_mpv::EventProperty*>(e->data));
         else if (e->id == aq_mpv::kHook) {
             const uint64_t id = static_cast<aq_mpv::EventHook*>(e->data)->id;   // az esemény a következő hívásig érvényes
-            onOpened();
+            if (ours()) onOpened();
             api_.hook_continue(mpv_, id);
         }
-        else if (e->id == aq_mpv::kPlaybackRestart) onRestart();
+        else if (e->id == aq_mpv::kStartFile) started_ = static_cast<aq_mpv::EventStartFile*>(e->data)->entryId;
+        else if (e->id == aq_mpv::kPlaybackRestart) { if (ours()) onRestart(); }
         else if (e->id == aq_mpv::kGetPropertyReply && e->userdata >= kAskReply && e->userdata < kAskReply + kAsk.size()) answer(*e);
         else if (e->id == aq_mpv::kCommandReply && e->userdata == kShotReply) shotDone(e->error >= 0);
+        else if (e->id == aq_mpv::kCommandReply && e->userdata == loadReply_) entry_ = entryOf(*e);
         else if (e->id == aq_mpv::kEndFile) onEnd(*static_cast<aq_mpv::EventEndFile*>(e->data));
     }
 }
@@ -394,6 +412,8 @@ void Film::onEnd(const aq_mpv::EventEndFile& e) {
         return;
     }
     if (token_ == 0 || e.reason != aq_mpv::kError) return;   // egy új megnyitás váltotta le
+    if (entry_ == kLoading || (entry_ && e.entryId != entry_)) return;   // egy korábbi betöltésé
+    if (h_.outputAlive && !h_.outputAlive() && reopen()) return;   // nem a film hibás: a rajzoló eszköz szűnt meg alatta
     std::error_code ec;
     const char* code = isUrl(path_) ? "network" : !fs::is_regular_file(u8Path(path_), ec) ? "not_found"
                      : e.error == aq_mpv::kUnknownFormat || e.error == aq_mpv::kNothingToPlay ? "not_media" : "failed";
@@ -478,7 +498,7 @@ void Film::open(const json::Value& r) {
     set("pause", "yes");   // állva töltődik be: a hang nem indulhat el kép nélkül (onOpened, finishLoad)
     h_.setScreen(str("screen"));
     std::ofstream(mark_) << "1";
-    cmd({ "loadfile", path_, "replace" });
+    load();
     posNext_ = clock::now() + std::chrono::milliseconds(250);
     h_.changed();
 }
@@ -631,7 +651,7 @@ bool Film::reopen() {
     seekAt_ = {};
     set("start", num(lastPos_));
     set("pause", "yes");
-    cmd({ "loadfile", path_, "replace" });
+    load();
     posNext_ = clock::now() + std::chrono::milliseconds(250);
     return true;
 }
