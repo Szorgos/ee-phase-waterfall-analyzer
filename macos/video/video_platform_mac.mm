@@ -1,6 +1,6 @@
 /**
  * @file video_platform_mac.mm
- * @brief A kis képek macOS-es része (video_platform.hpp): ImageIO, a videófolyamat fő szála.
+ * @brief A kis képek macOS-es része (video_platform.hpp): ImageIO, a videófolyamat sora (film_queue.h).
  */
 #include "video_platform.hpp"
 
@@ -8,6 +8,8 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #include <pthread/qos.h>
+
+#include "film_queue.h"
 
 namespace aq_video::platform {
 
@@ -60,6 +62,7 @@ std::string jpegFromFile(const std::string& file, int side) {
 }
 
 void backgroundThread() { pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0); }
-void post(std::function<void()> fn) { dispatch_async(dispatch_get_main_queue(), ^{ fn(); }); }
+// Ugyanaz a sor, amelyen a Thumbs megszűnik: egy kései válasz így nem találkozhat a megszűnésével
+void post(std::function<void()> fn) { dispatch_async(filmQueue(), ^{ fn(); }); }
 
 } // namespace aq_video::platform

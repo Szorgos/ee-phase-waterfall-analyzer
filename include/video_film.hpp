@@ -110,6 +110,10 @@ public:
     /** Időzített teendők; kb. 50 ms-onként, amíg a busy() igaz. */
     void tick();
     bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
+    /** A film a végén áll, és semmi nincs folyamatban: a tick() a következő kérésig vagy eseményig szüneteltethető. */
+    bool resting() const {
+        return token_ != 0 && loaded_ && ended_ && !endWaits_ && !jumping_ && !comparing_ && pagesAt_ == clock::time_point{} && startBy_ == clock::time_point{};
+    }
     static constexpr int kJumpMs = 10000, kRetryMs = 3000;   // csövön menő hangnál: meddig vár egy ugrásra, és milyen sűrűn hangol újra
     /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
     void shutdown();

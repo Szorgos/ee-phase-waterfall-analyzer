@@ -56,19 +56,25 @@ bool FilmAudioPipe::open(uint32_t rate, std::string& err) {
         ::fcntl(fd, F_SETFL, O_NONBLOCK);
     }
     calls_ = dryAt_ = 0;
+    if (!openOutput(err)) {
+        close();
+        return false;
+    }
+    quit_ = wantArm_ = resting_ = false;
+    reader_ = std::thread([this] { run(); });
+    return true;
+}
+
+bool FilmAudioPipe::openOutput(std::string& err) {
     if (!output_.open(audio_.rate(), [this](float* out, size_t n) {
             audio_.render(out, n);
             const uint64_t at = calls_.fetch_add(n, std::memory_order_relaxed) + n;
             if (dryAt_.load(std::memory_order_relaxed) == 0 && audio_.drained()) dryAt_.store(at, std::memory_order_release);
-        }, &err)) {
-        close();
-        return false;
-    }
-    quit_ = wantArm_ = false;
-    reader_ = std::thread([this] { run(); });
+        }, &err)) return false;
     // néhány néma blokk: a lánc a saját késését csak feldolgozás közben tudja meg
+    const uint64_t from = calls_.load(std::memory_order_relaxed);
     output_.setActive(true);
-    waitFor([this] { return calls_.load(std::memory_order_relaxed) >= audio_.rate() / 50; });
+    waitFor([this, from] { return calls_.load(std::memory_order_relaxed) >= from + audio_.rate() / 50; });
     output_.setActive(false);
     return true;
 }
@@ -107,8 +113,22 @@ void FilmAudioPipe::hold() {
     output_.clearDspPauseFade();
 }
 
+void FilmAudioPipe::rest() {
+    if (!reader_.joinable() || resting_) return;
+    hold();
+    output_.close();
+    resting_ = true;
+}
+
+bool FilmAudioPipe::wake(std::string& err) {
+    if (resting_ && !openOutput(err)) return false;
+    resting_ = false;
+    return true;
+}
+
 void FilmAudioPipe::arm() {
     if (!reader_.joinable()) return;
+    if (std::string err; !wake(err)) return;   // közben zene szól: a film néma marad, amíg le nem áll
     hold();
     std::unique_lock<std::mutex> l(m_);
     wantArm_ = true;
@@ -142,7 +162,7 @@ void FilmAudioPipe::run() {
     };
     for (;;) {
         pollfd p[2] = { { rd_, POLLIN, 0 }, { wake_[0], POLLIN, 0 } };
-        if (::poll(p, 2, 1000) < 0 && errno != EINTR) return;
+        if (::poll(p, 2, -1) < 0 && errno != EINTR) return;
         if (p[1].revents) {
             char c[16];
             while (::read(wake_[0], c, sizeof c) > 0) {}

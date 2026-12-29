@@ -332,6 +332,13 @@ endif()
 # 9v5. Tesztalkalmazás: a libmpv megkeresése macOS-en; Linuxon is fut, utánzott mappákkal
 if(UNIX)
     add_executable(test_video_library src/test_video_library.cpp)
+    target_link_libraries(test_video_library PRIVATE Threads::Threads)
+endif()
+
+# 9v6. Tesztalkalmazás: kié a hangkimenet, a zenéé vagy a filmé (macOS); Linuxon is fut, utánzott kimenettel
+if(NOT WIN32)
+    add_executable(test_output_turns src/test_output_turns.cpp)
+    target_link_libraries(test_output_turns PRIVATE aq_player ee_dsp_core Threads::Threads)
 endif()
 
 # 9v4. Tesztalkalmazás: a film hangja a lejátszó láncába (órajel, cső, tekerés, vége, hangerő); a cső része csak POSIX-on
