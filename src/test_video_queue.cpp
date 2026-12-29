@@ -174,8 +174,8 @@ struct Rig {
     PlayQueue* qp = nullptr;
     static inline bool askDevice = false;   // a kimenet neve megnyitáskor derül ki (Windows)
     std::string device;
+    Host a{ 1 }, b{ 2 };   // a ctl előtt: a listákat küldő szála a megszűnéséig írhat nekik
     VideoController ctl;
-    Host a{ 1 }, b{ 2 };
     PlayQueue q;
     Rig() : ctl(store, config()),
             q(fp, [this](const std::string& id, std::string& p) {
@@ -752,6 +752,32 @@ static void testRemembered() {
     }
 }
 
+static void testLoop() {
+    std::printf("[12] Részlet ismétlése filmnél\n");
+    double a = 0, b = 0;
+    {
+        Rig old; old.host(",\"features\":[\"remember\"]");
+        old.q.play({ old.v("film.mkv") }, 0);
+        CHECK(old.videoPlays(0) && !old.q.setLoop(10, 20) && old.q.loopJson().empty() && old.a.count("\"loop\"") == 0, "az ablak nem tudja: nincs parancs, és az állapot sem állítja");
+    }
+    Rig r; r.host(",\"features\":[\"loop\"]");
+    CHECK(!r.ctl.setLoop(1, 2) && !r.ctl.loopPoints(a, b), "film nélkül nincs");
+    r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+    CHECK(r.videoPlays(0) && r.q.setLoop(100, -1) && r.q.loopJson() == "{\"a\":100.000}", "csak az A pont: %s", r.q.loopJson().c_str());
+    CHECK(r.q.setLoop(100, 700) && r.q.loopJson() == "{\"a\":100.000,\"b\":600.000}", "a B legfeljebb a film vége (600 s)");
+    CHECK(waitUntil([&] { return r.a.count("\"action\":\"loop\"") == 2; }) && r.a.last("\"loop\"").find("\"a\":100.000,\"b\":600.000}") != std::string::npos, "a parancs: %s", r.a.last("\"loop\"").c_str());
+    CHECK(!r.q.setLoop(5, 5.2) && !r.q.setLoop(700, 800) && r.ctl.loopPoints(a, b) && a == 100 && b == 600, "túl rövid vagy a filmen kívüli: semmi nem változik");
+    CHECK(r.q.setLoop(-1, -1) && r.q.loopJson().empty() && waitUntil([&] { return r.a.last("\"loop\"").find("\"a\":-1}") != std::string::npos; }), "vége: %s", r.a.last("\"loop\"").c_str());
+    r.q.setLoop(10, 20);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.videoPlays(1); }) && r.q.loopJson().empty(), "a következő film nem örökli");
+    r.q.setRepeat(PlayQueue::Repeat::Off);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.status() == "ended"; }) && r.q.setLoop(10, 20) && r.status() == "playing", "a végén álló film az A-tól újra megy");
+    r.q.clear();
+    CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.q.loopJson().empty() && r.videosDoc.find("loop") == std::string::npos, "leállítva megszűnik, a filmhez nem jegyezzük meg");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -777,6 +803,7 @@ int main() {
     testUrl();
     testLiveCap();
     testRemembered();
+    testLoop();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

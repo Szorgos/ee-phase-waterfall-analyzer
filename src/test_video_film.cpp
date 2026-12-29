@@ -495,6 +495,42 @@ static void testRemembered() {
     CHECK(num(w.lastEvent("loaded"), "sid") == 0 && num(w.lastEvent("loaded"), "aid") == 1, "kikapcsolt felirat kikapcsolva marad");
 }
 
+static void testLoop() {
+    std::printf("10. Részlet ismétlése\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto seeks = [&] { return m.count("cmd seek"); };
+    const auto pair = [&] { return m.get("ab-loop-a") + "-" + m.get("ab-loop-b"); };
+    CHECK(pair() == "no-no" && std::string(Film::featuresJson()).find("\"loop\"") != std::string::npos, "alapból nincs; az ablak jelzi, hogy tudja");
+    w.cmd("\"action\":\"loop\",\"a\":60");
+    CHECK(pair() == "no-no", "csak az A pont: még nem ismétel");
+    w.cmd("\"action\":\"loop\",\"a\":60,\"b\":90.5");
+    CHECK(pair() == "60.000-90.500" && seeks() == 0, "a libmpv ismétel, a hely (12,5) a B előtt van: nincs ugrás");
+    const int from = m.at("set ab-loop-a=60.000");
+    CHECK(from > 0 && m.at("set ab-loop-b=90.500", from) > from && m.at("set ab-loop-b=no", from - 1) == from - 1, "sorrend: régi B ki, új A, új B");
+    w.cmd("\"action\":\"loop\",\"a\":2,\"b\":12.52");
+    w.run();
+    CHECK(seeks() == 1 && m.at("cmd seek 2.000 absolute+exact") > 0 && m.get("pause") == "no", "a B a mostani helyen: azonnal az A-ra");
+    w.cmd("\"action\":\"pause\"");
+    m.change("time-pos", "300");
+    w.cmd("\"action\":\"loop\",\"a\":100,\"b\":200");
+    w.run();
+    CHECK(m.at("cmd seek 100.000 absolute+exact") > 0 && m.get("pause") == "yes", "szünetben is ugrik, és szünetben marad");
+    w.cmd("\"action\":\"loop\",\"a\":-1");
+    CHECK(pair() == "no-no" && seeks() == 2, "vége: ugrás nélkül");
+    w.cmd("\"action\":\"loop\",\"a\":10,\"b\":20");
+    CHECK(w.film->reopen(), "a rajzoló eszköz megszűnt");
+    w.run(50);
+    CHECK(pair() == "10.000-20.000", "ugyanannál a filmnél megmarad");
+    w.open(w.file("masik.mkv"), 2);
+    w.run();
+    CHECK(pair() == "no-no", "az új film nem örökli");
+    w.cmd("\"action\":\"loop\",\"a\":10,\"b\":20", 1);
+    CHECK(pair() == "no-no", "az előző filmnek szóló parancs hatástalan");
+}
+
 static void testChannels() {
     std::printf("9. Csatornamód\n");
     Window w;
@@ -538,6 +574,7 @@ int main() {
     testPicture();
     testRemembered();
     testChannels();
+    testLoop();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }
