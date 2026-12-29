@@ -13,14 +13,35 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace aq_video {
+
+/**
+ * A GTK nem jelzi, ha egy billentyűt nyomva tartanak: újabb lenyomás jön felengedés nélkül. Az ablakon kívül felengedettről nem
+ * tudunk, ezért fókuszvesztéskor el kell felejteni (watch), különben a következő leütés ismétlésnek látszana.
+ */
+class HeldKey {
+public:
+    /** A lenyomáskor: ismétlés-e. */
+    bool press(const GdkEventKey* e) { return std::exchange(code_, static_cast<int>(e->hardware_keycode)) == static_cast<int>(e->hardware_keycode); }
+    void release(const GdkEventKey* e) { if (code_ == static_cast<int>(e->hardware_keycode)) code_ = -1; }
+    void forget() { code_ = -1; }
+    /** A felengedés és a fókuszvesztés figyelése; a HeldKey az ablakkal együtt vagy tovább él. */
+    void watch(GtkWidget* window) {
+        g_signal_connect(window, "key-release-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean { static_cast<HeldKey*>(p)->release(e); return FALSE; }), this);
+        g_signal_connect(window, "focus-out-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean { static_cast<HeldKey*>(p)->forget(); return FALSE; }), this);
+    }
+
+private:
+    int code_ = -1;
+};
 
 class MiniWindow {
 public:
     struct Host {
         std::function<void(mini::Button)> press;     // megnyomták a gombot (bezáráskor és Escnél is: Back)
-        std::function<void(GdkEventKey*)> key;       // más billentyű: a lapé
+        std::function<void(GdkEventKey*, bool repeat)> key;   // más billentyű: a lapé
         std::function<void()> resized;               // más méretű kép kell
     };
     /** owner: az Aqulify ablaka (melyik kijelzőn nyíljon). */

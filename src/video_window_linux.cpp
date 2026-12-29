@@ -111,8 +111,8 @@ void readPixels(std::vector<uint8_t>& to, std::vector<uint8_t>& raw, int w, int 
     if (!gl) for (size_t i = 0; i < to.size(); i += 4) std::swap(to[i], to[i + 2]);
 }
 
-/** A "key" esemény a lapnak: a billentyű neve, a módosítókkal; üres: nem továbbítható. */
-std::string keyEvent(const GdkEventKey* e) {
+/** A "key" esemény a lapnak: a billentyű neve, a módosítókkal, és hogy nyomva tartják-e; üres: nem továbbítható. */
+std::string keyEvent(const GdkEventKey* e, bool repeat) {
     const guint u = gdk_keyval_to_unicode(e->keyval);
     std::string n;
     switch (e->keyval) {
@@ -127,7 +127,7 @@ std::string keyEvent(const GdkEventKey* e) {
     }
     if (n.empty()) return {};
     const auto mod = [&](const char* k, guint bit) { return std::string(",\"") + k + "\":" + (e->state & bit ? "true" : "false"); };
-    return "{\"event\":\"key\",\"key\":" + q(n) + mod("ctrl", GDK_CONTROL_MASK) + mod("shift", GDK_SHIFT_MASK) + mod("alt", GDK_MOD1_MASK) + "}";
+    return "{\"event\":\"key\",\"key\":" + q(n) + mod("ctrl", GDK_CONTROL_MASK) + mod("shift", GDK_SHIFT_MASK) + mod("alt", GDK_MOD1_MASK) + ",\"repeat\":" + (repeat ? "true}" : "false}");
 }
 
 /** Az általános betűnév valódi készlete, ahogy a rendszer (Pango) választja; üres: nem derült ki. */
@@ -172,6 +172,7 @@ struct VideoWindow::Impl {
     GtkWidget* out = nullptr;
     GdkMonitor* outMonitor = nullptr;
     std::string outId, outName;
+    HeldKey outHeld;                         // a másik kijelző ablakában nyomva tartott billentyű
     int outNumber = 0;                       // a kijelző sorszáma a megnyitáskor (névtelen kijelző kiírásához)
     guint outTimer = 0;
     // kisablak: a kép a rajzoló GL-környezetből a memórián át megy bele, ezért a nyitása és a zárása a filmet nem érinti
@@ -354,7 +355,7 @@ struct VideoWindow::Impl {
             if (b == mini::Button::Back) film.mini(false);
             else emit(std::string("{\"event\":\"mini_button\",\"button\":\"") + (b == mini::Button::Sound ? "sound" : "play") + "\"}");
         };
-        h.key = [this](GdkEventKey* e) { if (const std::string s = keyEvent(e); !s.empty()) emit(s); };
+        h.key = [this](GdkEventKey* e, bool repeat) { if (const std::string s = keyEvent(e, repeat); !s.empty()) emit(s); };
         h.resized = [this] { sizeMini(); };
         mini = std::make_unique<MiniWindow>(win, film.pictureRatio(), miniLook, std::move(h));
         sizeMini();
@@ -486,9 +487,12 @@ struct VideoWindow::Impl {
         gtk_style_context_add_class(gtk_widget_get_style_context(out), "aq-video-out");
         g_signal_connect(out, "key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean {
             // a lap kezeli, mintha a főablakban nyomták volna meg
-            if (const std::string s = keyEvent(e); !s.empty()) static_cast<Impl*>(p)->emit(s);
+            auto* i = static_cast<Impl*>(p);
+            if (const std::string s = keyEvent(e, i->outHeld.press(e)); !s.empty()) i->emit(s);
             return TRUE;
         }), this);
+        outHeld.forget();
+        outHeld.watch(out);
         g_signal_connect(out, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean {
             static_cast<Impl*>(p)->emit("{\"event\":\"key\",\"key\":\"Escape\"}");
             return TRUE;

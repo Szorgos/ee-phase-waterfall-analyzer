@@ -20,7 +20,7 @@ struct ShellEvents {
     std::function<void()> leave;
     std::function<void(double x, double y, double rootX, double rootY, guint32 time)> press;   // bal gomb
     std::function<void(double x, double y)> release;
-    std::function<void(GdkEventKey*)> key;
+    std::function<void(GdkEventKey*, bool repeat)> key;   // repeat: a billentyűt nyomva tartják
     std::function<void(const mini::Rect&)> placed;
     std::function<void()> close;
 };

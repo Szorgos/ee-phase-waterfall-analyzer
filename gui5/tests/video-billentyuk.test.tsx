@@ -33,7 +33,7 @@ const film = (extra: Record<string, unknown> = {}) => {
   sent = [];
 };
 /** A film ablakának jelzése, ahogy a natív rész küldi */
-const small = (key: string, mod: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => act(() => window.aqVideoEvent!({ event: "key", key, ctrl: false, shift: false, alt: false, ...mod }));
+const small = (key: string, mod: { ctrl?: boolean; shift?: boolean; alt?: boolean; repeat?: boolean } = {}) => act(() => window.aqVideoEvent!({ event: "key", key, ctrl: false, shift: false, alt: false, ...mod }));
 const main = (key: string) => act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
 const sets = () => sent.filter((m) => m.type !== "video_list");
 const listen = (e: KeyboardEvent) => { heard.push(comboOf(e) ?? "?"); };
@@ -138,6 +138,23 @@ describe("a film saját ablakának billentyűi", () => {
     small("m");
     expect(mute).not.toHaveBeenCalled();
     expect(heard).toEqual(["K", "M", "ArrowRight", "ArrowUp", "S", "M"]);
+  });
+
+  it("nyomva tartva a némítás és a kisablak egyszer vált, a tekerés és a hangerő ismétlődik", () => {
+    film();
+    other();
+    const hold = (key: string) => { small(key, { repeat: false }); for (let i = 0; i < 4; ++i) small(key, { repeat: true }); };
+    hold("m");
+    expect(mute).toHaveBeenCalledTimes(1);
+    hold("k");
+    expect(sets().filter((m) => m.key === "mini")).toHaveLength(1);
+    hold("ArrowRight");
+    expect(seek).toHaveBeenCalledTimes(5);
+    hold("ArrowUp");
+    expect(volume).toHaveBeenCalledTimes(5);
+    small("m");   // régebbi ablak: a hiányzó mező nem ismétlés
+    small("m");
+    expect(mute).toHaveBeenCalledTimes(3);
   });
 
   it("nyitott párbeszédnél nem fut le, csukva a lapon maradónál igen", () => {

@@ -50,6 +50,7 @@ mini::Mask textMask(const std::string& s, int px) {
 struct GtkShell final : MiniShell {
     GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     bool alpha = false;
+    HeldKey held;
 
     GtkShell() {
         gtk_window_set_title(GTK_WINDOW(win), "Aqulify");
@@ -68,11 +69,13 @@ struct GtkShell final : MiniShell {
             return TRUE;
         }));
         connect("button-release-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* e, gpointer p) -> gboolean { if (e->button == 1) self(p)->on.release(e->x, e->y); return TRUE; }));
-        connect("key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean { self(p)->on.key(e); return TRUE; }));
+        connect("key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean { self(p)->on.key(e, self(p)->held.press(e)); return TRUE; }));
+        held.watch(win);
         connect("delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean { const auto f = self(p)->on.close; f(); return TRUE; }));
     }
     ~GtkShell() override {
         g_signal_handlers_disconnect_by_data(win, this);
+        g_signal_handlers_disconnect_by_data(win, &held);
         gtk_widget_hide(win);   // a saját eseménykezelőjéből is zárhatjuk: a megszüntetés azután jön
         g_idle_add(+[](gpointer w) -> gboolean { gtk_widget_destroy(GTK_WIDGET(w)); return G_SOURCE_REMOVE; }, win);
     }
@@ -254,10 +257,10 @@ MiniWindow::MiniWindow(GtkWidget* owner, double ratio, mini::Look look, Host hos
         const auto press = d.host.press;
         press(b);
     };
-    on.key = [&d](GdkEventKey* e) {
+    on.key = [&d](GdkEventKey* e, bool repeat) {
         const Host h = d.host;
         if (e->keyval == GDK_KEY_Escape) h.press(mini::Button::Back);
-        else h.key(e);
+        else h.key(e, repeat);
     };
     on.placed = [&d](const mini::Rect& r) { d.placed(r); };
     on.close = [&d] { const auto press = d.host.press; press(mini::Button::Back); };
