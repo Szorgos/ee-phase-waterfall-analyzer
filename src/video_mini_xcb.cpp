@@ -9,7 +9,7 @@
 #include "video_mini_shell.hpp"
 
 #include <dlfcn.h>
-#include <glib-unix.h>
+#include <glib.h>
 #include <xcb/xcb.h>
 
 #include <algorithm>
@@ -17,7 +17,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <utility>
 
 namespace aq_video {
 namespace {
@@ -121,9 +120,7 @@ struct XcbShell final : MiniShell {
         gc = xcb_generate_id(c);
         xcb_create_gc(c, gc, win, 0, nullptr);
         loadCursors();
-        watch = g_unix_fd_add(xcb_get_file_descriptor(c), static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR), +[](gint, GIOCondition, gpointer p) -> gboolean {
-            return static_cast<XcbShell*>(p)->pump() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
-        }, this);
+        startWatch();
         return true;
     }
 
@@ -255,7 +252,6 @@ struct XcbShell final : MiniShell {
             auto* s = static_cast<XcbShell*>(p);
             s->paint = 0;
             s->put();
-            s->pump();   // a nagy kép küldése közben az xcb eseményt is beolvashat: arra a watch már nem ébredne, a kattintás a következő eseményig várna
             return G_SOURCE_REMOVE;
         }, this, nullptr);
     }
@@ -279,15 +275,40 @@ struct XcbShell final : MiniShell {
         xcb_flush(c);
     }
 
+    /**
+     * Az eseményhurok forrása. A kapcsolat fájlleíróját figyelni kevés: a válaszra váró hívások (xcb_…_reply) és a nagy kép küldése közben
+     * az xcb az érkező eseményeket is beolvassa a saját sorába. Azokra a fájlleíró már nem ébreszt, és a kattintás a következő eseményig várna.
+     */
+    struct Watch { GSource base; XcbShell* shell; gpointer fd; };
+    Reply<xcb_generic_event_t> next;       // a sor eleje, ha a figyelő már kivette
+    bool waiting() {
+        if (!next) next.reset(xcb_poll_for_queued_event(c));
+        return next || xcb_connection_has_error(c);
+    }
+    void startWatch() {
+        static GSourceFuncs f = {
+            +[](GSource* g, gint* wait) -> gboolean { *wait = -1; return reinterpret_cast<Watch*>(g)->shell->waiting(); },
+            +[](GSource* g) -> gboolean { auto* w = reinterpret_cast<Watch*>(g); return g_source_query_unix_fd(g, w->fd) != 0 || w->shell->waiting(); },
+            +[](GSource* g, GSourceFunc, gpointer) -> gboolean { return reinterpret_cast<Watch*>(g)->shell->pump() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE; },
+            nullptr, nullptr, nullptr
+        };
+        GSource* g = g_source_new(&f, sizeof(Watch));
+        auto* w = reinterpret_cast<Watch*>(g);
+        w->shell = this;
+        w->fd = g_source_add_unix_fd(g, xcb_get_file_descriptor(c), static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR));
+        watch = g_source_attach(g, nullptr);
+        g_source_unref(g);
+    }
+
     /** false: megszakadt a kapcsolat, vagy az ablak bezárult; ilyenkor a this már nem él. */
     bool pump() {
         const std::weak_ptr<int> life = alive;
-        while (const Reply<xcb_generic_event_t> e{ xcb_poll_for_event(c) }) {
+        while (const Reply<xcb_generic_event_t> e{ next ? next.release() : xcb_poll_for_event(c) }) {
             handle(e.get());
             if (life.expired()) return false;
         }
         if (!xcb_connection_has_error(c)) return true;
-        g_source_remove(std::exchange(watch, 0));   // a rajzolásból is jöhet, nem csak a watch hívásából
+        watch = 0;   // a visszatérés veszi le
         const auto close = on.close;
         close();
         return false;
