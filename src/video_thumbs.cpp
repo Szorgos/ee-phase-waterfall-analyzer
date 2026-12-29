@@ -174,14 +174,15 @@ void Thumbs::run() {
             l.lock();
         } else if (wantLines_) {
             wantLines_ = false;
-            const double from = std::max(0.0, linesAt_ - 45), to = linesAt_ + 75;
-            const uint64_t tok = token_;
-            const int sid = linesSid_;
-            const std::string path = film_, ext = linesExt_;
+            TextJob job;
+            job.token = token_;
+            job.path = film_;
+            job.ext = linesExt_;
+            job.at = std::max(0.0, linesAt_ - 45);
+            job.until = linesAt_ + 75;
+            job.sid = linesSid_;
             l.unlock();
-            std::string v = readLines(path, from, to, sid, ext, false);
-            if (v.empty()) v = readLines(path, from, to, sid, ext, true);   // hangsáv nélküli film
-            post("{\"event\":\"lines\",\"token\":" + std::to_string(tok) + ",\"from\":" + num(from) + ",\"to\":" + num(to) + ",\"lines\":[" + v + "]}");
+            if (!readText(job, false)) readText(job, true);   // hangsáv nélküli film
             l.lock();
         } else {
             const std::string id = posters_.front();
@@ -214,51 +215,17 @@ void Thumbs::run() {
 }
 
 /** Hang és kép nélküli, gyorsított példány a feliratok olvasásához; a megnyitás és a sáv kiválasztása a hívóé. */
-aq_mpv::Handle* Thumbs::reader(double start, bool video, bool keepOpen) {
+aq_mpv::Handle* Thumbs::reader(double start, bool video) {
     aq_mpv::Handle* h = api_.create();
     if (!h) return nullptr;
     const std::string at = num(start);
     for (const auto& [k, v] : { std::pair<const char*, const char*>{ "config", "no" }, { "load-scripts", "no" }, { "ytdl", "no" }, { "terminal", "no" }, { "osd-level", "0" },
                                 { "access-references", "no" }, { "sub-auto", "no" }, { "vo", "null" }, { "ao", "null" }, { "vid", video ? "auto" : "no" },
                                 { "aid", video ? "no" : "auto" }, { "sid", "no" }, { "hwdec", "no" }, { "vd-lavc-threads", "2" }, { "vd-lavc-skipframe", "nonref" },
-                                { "audio-pitch-correction", "no" }, { "speed", keepOpen ? "100" : "60" }, { "start", at.c_str() }, { "pause", "yes" },
-                                { "demuxer-mkv-subtitle-preroll", "yes" }, { "demuxer-max-bytes", "8MiB" }, { "keep-open", keepOpen ? "yes" : "no" } })
+                                { "audio-pitch-correction", "no" }, { "speed", "60" }, { "start", at.c_str() }, { "pause", "yes" },
+                                { "demuxer-mkv-subtitle-preroll", "yes" }, { "demuxer-max-bytes", "8MiB" }, { "keep-open", "yes" } })
         api_.set_option_string(h, k, v);
     return h;
-}
-
-/**
- * A feliratsorok két időpont között. A libmpv kész listát nem ad, ezért egy harmadik, hang és kép nélküli példány gyorsítva
- * végigmegy a szakaszon, és közben olvassuk, mi látszana. Két perc kb. két másodperc alatt megvan.
- */
-std::string Thumbs::readLines(const std::string& path, double from, double to, int sid, const std::string& ext, bool video) {
-    aq_mpv::Handle* h = reader(std::max(0.0, from - 3), video, false);   // az első sorok az indulás alatt elvesznének
-    if (!h) return {};
-    std::string out;
-    const auto get = [&](const char* k) { char* s = api_.get_property_string(h, k); std::string r = s ? s : ""; if (s) api_.free(s); return r; };
-    const char* load[] = { "loadfile", path.c_str(), nullptr };
-    if (api_.initialize(h) >= 0 && api_.command(h, load) >= 0) {
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12);
-        std::string last;
-        while (std::chrono::steady_clock::now() < end && !quitting()) {
-            const aq_mpv::Event* e = api_.wait_event(h, 0.004);
-            if (e->id == aq_mpv::kEndFile || e->id == aq_mpv::kShutdown) break;
-            if (e->id == aq_mpv::kFileLoaded) {
-                if (ext.empty()) api_.set_property_string(h, "sid", std::to_string(sid).c_str());
-                else { const char* add[] = { "sub-add", ext.c_str(), "select", nullptr }; api_.command(h, add); }
-                api_.set_property_string(h, "pause", "no");
-            }
-            const std::string t = get("sub-start"), text = get("sub-text");
-            if (!t.empty() && !text.empty() && t != last && t == get("sub-start")) {   // közben nem váltott
-                last = t;
-                const double at = dbl(t.c_str());
-                if (at >= from && at <= to) out += (out.empty() ? "{\"t\":" : ",{\"t\":") + num(at) + ",\"text\":\"" + ee_analyzer::media::jsonEscape(text.substr(0, 400)) + "\"}";
-            }
-            if (const std::string p = get("time-pos"); !p.empty() && dbl(p.c_str()) > to) break;
-        }
-    }
-    api_.terminate_destroy(h);
-    return out;
 }
 
 void Thumbs::runText() {
@@ -269,7 +236,7 @@ void Thumbs::runText() {
         if (quit_) return;
         const TextJob job = std::exchange(textJob_, {});
         l.unlock();
-        if (!readAll(job, false)) readAll(job, true);   // hangsáv nélküli film
+        if (!readText(job, false)) readText(job, true);   // hangsáv nélküli film
         l.lock();
         if (job.gen == alive_->text) alive_->reading = false;
     }
@@ -352,31 +319,38 @@ std::vector<SubLine> Thumbs::pairLines(std::vector<SubLine> first, const std::ve
 }
 
 /**
- * Az egész film felirata: a hely elől a film végéig, utána az elejétől a kezdőhelyig. Egy hang és kép nélküli példány gyorsítva
- * megy, közben a libmpv megjegyzi a feliratsorokat. A lejátszás órája ilyenkor másodperceket ugrik, ezért nem az számít, ami
+ * Az egész film felirata: a hely elől a film végéig, utána az elejétől a kezdőhelyig; vagy csak egy rövid
+ * szakaszé. Egy hang és kép nélküli példány gyorsítva megy, közben a libmpv megjegyzi a feliratsorokat. A lejátszás órája ilyenkor másodperceket ugrik, ezért nem az számít, ami
  * épp látszik: időnként megállunk, és a megtett részt sorról sorra végigléptetjük (sub-step). Külső feliratfájlból minden sor
  * azonnal megvan, ott a filmet nem is kell végigolvasni. false: a film ezen a módon nem indult el.
  */
-bool Thumbs::readAll(const TextJob& job, bool video) {
+bool Thumbs::readText(const TextJob& job, bool video) {
     using clock = std::chrono::steady_clock;
-    const auto stopped = [&] { return alive_->text != job.gen; };
+    const bool part = job.until > 0;
+    const auto stopped = [&] {
+        if (!part) return alive_->text != job.gen;
+        std::lock_guard<std::mutex> l(m_);
+        return quit_ || token_ != job.token;
+    };
     if (stopped()) return true;
     // a sorok kezdete ezredmásodperc, a részek határa fél ezreddel odébb van: egy sor így pontosan egy részbe esik
     const auto border = [](double t) { return t > 0 ? std::floor(t * 1000) / 1000 + 0.0005 : 0.0; };
-    const double begin = border(job.at - 30);
+    const double begin = border(part ? job.at : job.at - 30);
     constexpr double kBehind = 15;   // ennyivel a lejátszás mögött olvasunk: a legutóbbi sorok még úton lehetnek a libmpv szálai között
+    bool answered = false;
     const auto send = [&](double from, double to, const std::vector<SubLine>& lines, bool done, bool picture) {
         std::string s = "{\"event\":\"lines\",\"token\":" + std::to_string(job.token) + ",\"from\":" + num(from) + ",\"to\":" + num(to) + ",\"lines\":[";
         for (const SubLine& x : lines) {
             s += (s.back() == '[' ? "{\"t\":" : ",{\"t\":") + num(x.t) + ",\"text\":\"" + ee_analyzer::media::jsonEscape(x.text) + "\"";
             s += x.text2.empty() ? "}" : ",\"text2\":\"" + ee_analyzer::media::jsonEscape(x.text2) + "\"}";
         }
+        if (part) { answered = true; post(s + "]}"); return; }
         s += std::string("],\"done\":") + (done ? "true" : "false") + ",\"picture\":" + (picture ? "true" : "false") + "}";
         // a már elavult darab a sorból sem jut a laphoz
         platform::post([a = alive_, gen = job.gen, s = std::move(s)] { if (a->emit && a->text == gen) a->emit(s); });
     };
-    const auto failed = [&] { if (video && !stopped()) send(0, 0, {}, true, false); return false; };   // egyik módon sem nyílt meg
-    aq_mpv::Handle* h = reader(std::max(0.0, begin - 3), video, true);
+    const auto failed = [&] { if (video && !stopped()) send(part ? job.at : 0, part ? job.until : 0, {}, true, false); return false; };   // egyik módon sem nyílt meg
+    aq_mpv::Handle* h = reader(std::max(0.0, begin - 3), video);
     if (!h) return failed();
     const auto get = [&](const char* k) { char* s = api_.get_property_string(h, k); std::string r = s ? s : ""; if (s) api_.free(s); return r; };
     const auto value = [&](const char* k) { return dbl(get(k).c_str()); };
@@ -421,6 +395,7 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
         }
         set(r.delayKey.c_str(), "0");
     };
+    double speed = 60;   // a rövid szakasznál ez marad
     double sent = begin, read = begin;   // eddig ment ki; eddig vannak meg a sorok
     const auto collect = [&](double until) {
         const double to = until == begin ? begin : border(until);
@@ -437,7 +412,7 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
                     for (const SubLine& x : *v) if (x.t < cut && x.end > cut) { cut = x.t; again = true; }
             }
             if (cut <= sent) {
-                if (read - sent < 180) return;
+                if (read - sent < std::min(180.0, 10 * speed)) return;
                 cut = read;   // végig látszó felirat: nem várunk rá
             }
         }
@@ -452,6 +427,10 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
         sent = cut;
     };
     const auto fromStart = [&] { sent = read = 0; first.restart(); second.restart(); };
+    const auto finishPart = [&] {
+        collect(job.until);
+        if (!stopped()) send(job.at, job.until, first.lines, true, false);
+    };
     bool opened = false, moving = false, tail = true;   // tail: a kezdőhelytől a film végéig tartó rész
     double pos = -1;
     auto alive = clock::now();
@@ -463,7 +442,7 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
             if (job.sid2 > 0) choose("secondary-sid", job.sid2, job.ext2);
             const std::string c = get("current-tracks/sub/codec");
             if (c == "hdmv_pgs_subtitle" || c == "dvd_subtitle" || c == "dvb_subtitle" || c == "xsub") {
-                send(0, 0, {}, true, true);
+                send(part ? job.at : 0, part ? job.until : 0, {}, true, true);
                 close();
                 return true;
             }
@@ -471,6 +450,7 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
         if (e->id == aq_mpv::kPlaybackRestart && !moving) {
             opened = moving = true;
             alive = clock::now();
+            if (files && part) { finishPart(); break; }
             if (files) {
                 collect(std::max(begin, value("duration")));
                 flush(true, begin <= 0);
@@ -478,7 +458,7 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
                 if (begin > 0) { collect(begin); flush(true, true); }
                 break;
             }
-            set("speed", num(readSpeed(value("file-size"), value("duration"))));
+            if (!part) set("speed", num(speed = readSpeed(value("file-size"), value("duration"))));
             set("pause", "no");
         }
         if (!moving) continue;
@@ -486,6 +466,12 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
         const bool still = p.empty() || dbl(p.c_str()) == pos;
         if (!still) { pos = dbl(p.c_str()); alive = clock::now(); }
         const bool over = still && get("eof-reached") == "yes";   // a végén a film magától megáll
+        if (part) {
+            if (!over && pos <= job.until + kBehind) continue;
+            set("pause", "yes");
+            finishPart();
+            break;
+        }
         if (over && tail) {
             collect(std::max({ pos, begin, value("duration") }));
             flush(true, begin <= 0);
@@ -501,13 +487,14 @@ bool Thumbs::readAll(const TextJob& job, bool video) {
             collect(begin);
             flush(true, true);
             break;
-        } else if (pos - kBehind - read > (tail && read == begin ? 20 : 60)) {   // az első darab hamar kell
+        } else if (pos - kBehind - read > (tail && read == begin ? 20 : std::min(60.0, 5 * speed))) {   // az első darab hamar kell, a többi néhány másodpercenként
             set("pause", "yes");
             collect(pos - kBehind);
             flush(false, false);
             set("pause", "no");
         }
     }
+    if (part && opened && !answered && !stopped()) send(job.at, job.until, {}, true, false);   // elakadt: a lap ne várjon rá
     close();
     return opened || stopped() || failed();
 }

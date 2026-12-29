@@ -276,11 +276,25 @@ static void testReal(const aq_mpv::Api& api, const fs::path& dir) {
     r.ask(5, 300);
     r.bad.clear();
     r.th->lines(100, 1, "");
-    CHECK(r.wait([&] { return !r.bad.empty(); }, 20) && r.bad.find("\"done\"") == std::string::npos && r.bad.find("\"t\":") != std::string::npos && r.bad.find("text2") == std::string::npos,
-          "a régi válasz a régi mezőkkel jön (%zu sor a 30-ból)", [&] { size_t k = 0; for (size_t i = 0; (i = r.bad.find("{\"t\":", i)) != std::string::npos; ++i) ++k; return k; }());
+    CHECK(r.wait([&] { return !r.bad.empty(); }, 20) && r.bad.find("\"done\"") == std::string::npos && r.bad.find("sor\\\" 24") != std::string::npos && r.bad.find("text2") == std::string::npos,
+          "a régi válasz a régi mezőkkel jön (%zu sor)", [&] { size_t k = 0; for (size_t i = 0; (i = r.bad.find("{\"t\":", i)) != std::string::npos; ++i) ++k; return k; }());
+    CHECK([&] { size_t k = 0; for (size_t i = 0; (i = r.bad.find("{\"t\":", i)) != std::string::npos; ++i) ++k; return k; }() == 30, "és mind a 30 sor megvan");
     r.bad.clear();
     CHECK(r.done(60), "közben a teljes olvasás is végigért");
     compare(r, asLines(hu, en), "hiánytalan");
+    const auto part = [&](double at, int sid, const std::string& ext) {
+        r.bad.clear();
+        r.th->lines(at, sid, ext);
+        r.wait([&] { return !r.bad.empty(); }, 20);
+        json::Value v;
+        return !r.bad.empty() && json::parse(r.bad, v) && v.get("lines") && !v.get("done") ? static_cast<int>(v.get("lines")->arr.size()) : -1;
+    };
+    int n1 = part(10, 1, ""), n2 = part(590, 2, "");
+    CHECK(n1 == 22 && n2 == 13, "a film elején és végén is (%d, %d sor)", n1, n2);
+    n1 = part(100, 5, a.string());
+    n2 = part(100, 4, "");
+    CHECK(n1 == 30 && n2 == 0, "külső fájlból; képes feliratnál üres (%d, %d sor)", n1, n2);
+    r.bad.clear();
 
     std::printf("[9] Ami nem olvasható\n");
     r.choose(0);

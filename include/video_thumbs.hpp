@@ -82,15 +82,14 @@ private:
     struct TextJob {
         uint64_t token = 0, gen = 0;
         std::string path, ext, ext2;
-        double at = 0;
+        double at = 0, until = 0;   // until > 0: csak az [at, until] szakasz kell, egy válaszban (lines)
         int sid = 0, sid2 = 0;
     };
     void run();
     void runText();
-    bool readAll(const TextJob& job, bool video);
-    aq_mpv::Handle* reader(double start, bool video, bool keepOpen);
+    bool readText(const TextJob& job, bool video);
+    aq_mpv::Handle* reader(double start, bool video);
     void stopText();
-    std::string readLines(const std::string& path, double from, double to, int sid, const std::string& ext, bool video);
     bool open(const std::string& path);
     void close();
     bool waitFor(int event, double seconds);
