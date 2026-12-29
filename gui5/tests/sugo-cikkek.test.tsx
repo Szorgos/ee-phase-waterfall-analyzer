@@ -43,9 +43,9 @@ function labelOk(written: string, label: string | undefined): boolean {
 }
 
 describe("súgócikkek", () => {
-  it("mindkét nyelven ugyanaz a 79 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
+  it("mindkét nyelven ugyanaz a 80 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
     const [hu, en] = LANGS.map(helpArticles) as [ReturnType<typeof helpArticles>, ReturnType<typeof helpArticles>];
-    expect(hu.length).toBe(79);
+    expect(hu.length).toBe(80);
     const shape = (list: typeof hu) =>
       list.map((a) => ({
         id: a.id,
@@ -163,7 +163,7 @@ describe("súgócikkek", () => {
     const ownIds = new Set(own.map((a) => a.id));
     const merged = helpArticles(l);
 
-    // Mindig megvan mind a 79 cikk, a hiányzók angol tartalékkal
+    // Mindig megvan mind a 80 cikk, a hiányzók angol tartalékkal
     expect(merged.map((a) => a.id)).toEqual(en.map((a) => a.id));
     for (const a of merged) {
       expect(a.lang, `${l}/${a.id}`).toBe(ownIds.has(a.id) ? l : "en");

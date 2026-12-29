@@ -51,7 +51,7 @@ describe("Súgó ablak", () => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-  it("a felső sáv „?” gombja motor nélkül is megnyitja, a tartalomjegyzékben 78 cikk van (a 79. csak caps.quietPlayback mellett)", async () => {
+  it("a felső sáv „?” gombja motor nélkül is megnyitja, a tartalomjegyzékben 79 cikk van (a 80. csak caps.quietPlayback mellett)", async () => {
     act(() => root.render(<><TopRightControls /><HelpDialog /></>));
     // K2 (A terv): a Súgó a sávban áll, menünyitás nélkül; csak ikon, ezért a neve a buboréksúgóban és az aria-labelben van
     const item = q("btn-open-help");
@@ -61,7 +61,7 @@ describe("Súgó ablak", () => {
     await click(item);
     expect(q("dialog-help")).not.toBeNull();
     expect(q("help-welcome")).not.toBeNull();
-    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(78);
+    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(79);
   });
 
   it("a nézetbeli hivatkozás feliratos, és egy kattintással a témához illő cikket nyitja", async () => {

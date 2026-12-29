@@ -29,7 +29,8 @@ export type HelpTopic =
   | `library.${LibrarySubTab}`
   | `settings.${SettingsTabId}`
   | `tool.${ToolTopic}`
-  | "cover";
+  | "cover"
+  | "film";
 
 export const HELP_TOPICS: Record<HelpTopic, string> = {
   "module.eq": "parametrikus-eq",
@@ -78,4 +79,5 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "tool.autoprofile": "auto-profil",
   "tool.quality": "hangminoseg-fokozatok",
   cover: "most-szol-jelut",
+  film: "film-nezese",
 };
