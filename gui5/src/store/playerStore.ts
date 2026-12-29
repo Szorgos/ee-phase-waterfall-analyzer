@@ -100,6 +100,8 @@ export interface LibraryInfo {
   tracks: number;
   albums: number;
   folders: number;
+  /** Az összes film; hiányzik, ha a motor nem ad filmet */
+  videos?: number;
   roots: string[];
   errors: LibraryRootError[];
   errorCount: number;
@@ -139,6 +141,10 @@ export interface FolderChild {
   name: string;
   tracks?: number;
   art?: boolean;
+  /** Filmek az almappákkal együtt; hiányzik, ha a motor nem ad filmet */
+  videos?: number;
+  /** Csak filmes mappánál legfeljebb három film, a csempe kis képeihez */
+  videoIds?: string[];
 }
 
 export interface FolderTrack {
@@ -155,6 +161,16 @@ export interface FolderDetail {
   name: string;
   folders: FolderChild[];
   tracks: FolderTrack[];
+  /** A közvetlenül itt lévő filmek; hiányzik, ha a motor nem ad filmet (régi motor, macOS, vendég távirányító) */
+  videos?: FolderFilm[];
+}
+
+/** Film a Zenetár egy mappájában. duration, position: 0, amíg nem játszották. */
+export interface FolderFilm {
+  id: string;
+  title: string;
+  duration: number;
+  position: number;
 }
 
 export interface PlaylistSummary {
@@ -328,6 +344,8 @@ export interface PlayerLibraryState {
   // Sor akciók
   requestQueue: () => void;
   queueJump: (index: number) => void;
+  /** Zenefájl megnyitása erről a gépről, a Zenetáron kívülről is */
+  openMusicFile: (path: string) => void;
   queueMove: (from: number, to: number) => void;
   queueRemove: (index: number) => void;
   queueClear: () => void;
@@ -349,6 +367,10 @@ export interface PlayerLibraryState {
   closeAlbum: () => void;
   openFolder: (id: string, name?: string) => void;
   goFolderUp: () => void;
+  /** A nyitott mappa újrakérése (a zenetár változott, vagy egy film helye) */
+  refreshFolder: () => void;
+  /** Filmek indítása az azonosítójukkal, a megadott sorrendben */
+  playFilms: (ids: string[], shuffle?: boolean) => void;
   requestArt: (id: string) => void;
   saveLibraryRoots: (roots: string[]) => void;
   rescanLibrary: () => void;
@@ -394,6 +416,11 @@ const DEFAULT_MEDIA: PlayerMediaSnapshot = {
   fmt: null,
   can: { play: false, pause: false, previous: false, next: false, seek: false },
 };
+
+/** A motor egy kérésben ennyi tételt vesz a sorba (library_bridge.hpp, messageItems). */
+const MAX_FILMS_PLAY = 1000;
+/** A `videos` kérése nélkül a motor a filmeket nem sorolja fel (a régi kliensek miatt). */
+const askFolder = (id: string) => sendEngineMessage({ type: "library_folder", id, videos: true });
 
 const DEFAULT_LIB_INFO: LibraryInfo = {
   rev: 0,
@@ -462,6 +489,12 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
 
   ingestServerMessage: (msg) => {
     const now = Date.now();
+
+    if (msg.type === "player_result") {   // a zenefájl megnyitásának válasza
+      if ((msg as { ok?: boolean }).ok === true) useAppStore.getState().setActiveView("cover");
+      else useSystemStore.getState().showToast(translate(useAppStore.getState().lang, "open.musicFailed"), "error", 6000);
+      return;
+    }
 
     if (msg.type === "status") {
       const st = msg as EngineStatusMessage;
@@ -566,6 +599,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
             scanned: typeof lib.scanned === "number" ? lib.scanned : prev.libraryInfo.scanned,
             tracks: typeof lib.tracks === "number" ? lib.tracks : prev.libraryInfo.tracks,
             albums: typeof lib.albums === "number" ? lib.albums : prev.libraryInfo.albums,
+            videos: typeof lib.videos === "number" ? lib.videos : prev.libraryInfo.videos,
             errorCount: typeof lib.errorCount === "number" ? lib.errorCount : prev.libraryInfo.errorCount,
             skipped: typeof lib.skipped === "number" ? lib.skipped : prev.libraryInfo.skipped,
           },
@@ -652,6 +686,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
           tracks: typeof m.tracks === "number" ? m.tracks : 0,
           albums: typeof m.albums === "number" ? m.albums : 0,
           folders: typeof m.folders === "number" ? m.folders : 0,
+          videos: typeof m.videos === "number" ? m.videos : undefined,
           roots: Array.isArray(m.roots) ? m.roots : prev.libraryInfo.roots,
           errors: Array.isArray(m.errors) ? m.errors : [],
           errorCount: typeof m.errorCount === "number" ? m.errorCount : 0,
@@ -712,6 +747,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
           name: m.name || "",
           folders: Array.isArray(m.folders) ? m.folders : [],
           tracks: Array.isArray(m.tracks) ? m.tracks : [],
+          videos: Array.isArray(m.videos) ? m.videos : undefined,
         },
       });
       return;
@@ -915,6 +951,10 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     sendEngineMessage({ type: "queue_get" });
   },
 
+  openMusicFile: (path) => {
+    sendEngineMessage({ type: "player_open", path });
+  },
+
   queueJump: (index) => {
     sendEngineMessage({ type: "queue_jump", index });
   },
@@ -1018,20 +1058,31 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
         folderTrail: [...prev.folderTrail.filter((x) => x.id !== id), { id, name: name || id }],
       }));
     }
-    sendEngineMessage({ type: "library_folder", id });
+    askFolder(id);
   },
 
   goFolderUp: () => {
     const trail = get().folderTrail;
     if (trail.length <= 1) {
       set({ folderTrail: [] });
-      sendEngineMessage({ type: "library_folder", id: "" });
+      askFolder("");
       return;
     }
     const nextTrail = trail.slice(0, -1);
     const parent = nextTrail[nextTrail.length - 1]!;
     set({ folderTrail: nextTrail });
-    sendEngineMessage({ type: "library_folder", id: parent.id });
+    askFolder(parent.id);
+  },
+
+  refreshFolder: () => {
+    const { currentFolder, folderTrail } = get();
+    // lépés közben a régi mappa még a lapon van: a friss kérés a célmappáé
+    if (currentFolder) askFolder(folderTrail[folderTrail.length - 1]?.id ?? "");
+  },
+
+  playFilms: (ids, shuffle = false) => {
+    sendEngineMessage({ type: "queue_shuffle", on: shuffle });
+    sendEngineMessage({ type: "queue_play", source: "videos", ids: ids.slice(0, MAX_FILMS_PLAY) });
   },
 
   requestArt: (id) => {

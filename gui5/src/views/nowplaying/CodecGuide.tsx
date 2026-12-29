@@ -16,6 +16,9 @@ const FILLABLE = new Set(["h264", "hevc", "vc1"]);
 export const guideFits = (guide: string, error: string | undefined, codec: string | undefined) =>
   guide === "fedora" && error === "no_decoder" && FILLABLE.has(codec ?? "");
 
+/** A hangformátumok közül csak ez hiányzik; a többit (AC-3, DTS, TrueHD, AAC) a Fedora csomagja is tudja. */
+export const soundFillable = (guide: string, codecs: string[]) => guide === "fedora" && codecs.includes("eac3");
+
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
 function Command({ n, title, text, t }: { n: number; title: string; text: string; t: T }) {
@@ -46,11 +49,16 @@ function Command({ n, title, text, t }: { n: number; title: string; text: string
   );
 }
 
-export function CodecGuide({ codec, t, onBack }: { codec: string; t: T; onBack: () => void }) {
+/** Miért kell a lap: a képhez hiányzik a dekóder, csak a hanghoz hiányzik, vagy megvan, de lassú (a szűkített H.264). */
+export type GuideReason = "picture" | "sound" | "slow";
+export const GUIDE_TITLE: Record<GuideReason, string> = { picture: "video.fed.title", sound: "video.fed.titleSound", slow: "video.fed.titleSlow" };
+
+export function CodecGuide({ codec, t, onBack, reason = "picture" }: { codec: string; t: T; onBack: () => void; reason?: GuideReason }) {
+  const title = t(GUIDE_TITLE[reason], { codec });
   return (
-    <section className="aq-vid-guide" aria-label={t("video.fed.title", { codec })} data-testid="codec-guide">
-      <h3>{t("video.fed.title", { codec })}</h3>
-      <p>{t("video.fed.intro")}</p>
+    <section className="aq-vid-guide" aria-label={title} data-testid="codec-guide">
+      <h3>{title}</h3>
+      <p>{t(reason === "sound" ? "video.fed.introSound" : "video.fed.intro")}</p>
       <ol>
         <Command n={1} title={t("video.fed.step1")} text={FEDORA_COMMANDS[0]} t={t} />
         <Command n={2} title={t("video.fed.step2")} text={FEDORA_COMMANDS[1]} t={t} />

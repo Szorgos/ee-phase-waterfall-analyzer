@@ -39,6 +39,7 @@
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
+#include "opened_files.hpp"
 #include "video_types.hpp"
 #ifdef AQ_HAVE_VIDEO_WINDOW
 #include "video_window_linux.hpp"
@@ -412,6 +413,17 @@ std::string jsonQuoteLinux(const std::string& s) {
     return out;
 }
 
+/** A legutóbb használt filmes mappa (a beállítások mellett); ha nincs vagy nem érhető el: a Videók, végül a saját mappa. */
+static std::string videoFolderFile() { return std::string(g_get_user_config_dir()) + "/aqulify/video-folder"; }
+static std::string videoFolder() {
+    char* text = nullptr;
+    std::string dir;
+    if (g_file_get_contents(videoFolderFile().c_str(), &text, nullptr, nullptr)) { dir = text; g_free(text); }
+    if (!dir.empty() && g_file_test(dir.c_str(), G_FILE_TEST_IS_DIR)) return dir;
+    const char* videos = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
+    return videos && g_file_test(videos, G_FILE_TEST_IS_DIR) ? videos : g_get_home_dir();
+}
+
 std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video = false) {
     std::string res;
     aq_i18n::init();   // a felületen közben váltott nyelv is érvényesüljön
@@ -427,13 +439,25 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder, bool video =
         gtk_file_filter_add_mime_type(f, "video/*");
         for (const char* e : ee_analyzer::player::kVideoExtensions) gtk_file_filter_add_pattern(f, (std::string("*.") + e).c_str());
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), f);   // a párbeszédé lesz
+        gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), videoFolder().c_str());   // enélkül a „Legutóbbi” nézet nyílna
     }
-    if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+    while (gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
         char* fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
-        if (fn) {
-            res = fn;
-            g_free(fn);
+        if (!fn) break;
+        const std::string chosen = fn;
+        g_free(fn);
+        if (!pickFolder && g_file_test(chosen.c_str(), G_FILE_TEST_IS_DIR)) {
+            // a „Legutóbbi” és a keresés nézetben mappa is kiválasztható: ez a mappa megnyitása, nem fájl
+            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dlg), chosen.c_str());
+            continue;
         }
+        res = chosen;
+        if (video) {
+            char* dir = g_path_get_dirname(chosen.c_str());
+            g_file_set_contents(videoFolderFile().c_str(), dir, -1, nullptr);   // ha nem írható, legközelebb a Videók nyílik
+            g_free(dir);
+        }
+        break;
     }
     g_object_unref(dlg);
     return res;
@@ -498,12 +522,129 @@ static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* reque
     return TRUE;
 }
 
+// ------------------------------------------------------------------ „Megnyitás ezzel”: fájlok a fájlkezelőből
+//
+// A fájlok az ablakhoz jönnek, és ugyanazon az úton mennek tovább, mint a ráhúzás: a motor filmet csak a helyi kulccsal azonosított
+// ablaktól fogad el. Ha már van nyitva ablak, a D-Buson (a felhasználó saját buszán) az kapja meg, és ez a folyamat kilép.
+// A lap: window.aqOpenPending() jelzi, hogy van mit átvenni; aqTakeOpenFiles() egyszer adja oda (az alakja: opened_files.hpp).
+
+namespace {
+
+constexpr const char* kOpenName = "io.github.szorgos.Aqulify.Window";
+constexpr const char* kOpenPath = "/io/github/szorgos/Aqulify/Window";
+constexpr size_t kMaxOpenFiles = 1000;   // ennyi fér a lejátszási sorba
+
+std::vector<std::string> g_openFiles;
+bool g_openRefused = false;   // fájlt kértek, de egyiket sem lehet megnyitni: a lap kiírja
+GtkWindow* g_openWindow = nullptr;
+
+/** Helyi fájl teljes útvonala, ha a kiterjesztése ismert; bármi más: üres. A fájlt nem nézi meg. */
+std::string openablePath(const char* arg) {
+    GFile* f = g_file_new_for_commandline_arg(arg);
+    char* p = g_file_get_path(f);
+    g_object_unref(f);
+    std::string path = p ? p : "";
+    g_free(p);
+    const bool ok = !path.empty() && g_utf8_validate(path.c_str(), static_cast<gssize>(path.size()), nullptr) && ee_analyzer::player::isOpenable(path);
+    return ok ? path : std::string();
+}
+
+/** Csak a létező fájlok; nem válaszoló hálózati tárolónál sokáig tarthat. */
+std::vector<std::string> existing(std::vector<std::string> files) {
+    std::erase_if(files, [](const std::string& f) { return !g_file_test(f.c_str(), G_FILE_TEST_IS_REGULAR); });
+    if (files.size() > kMaxOpenFiles) files.resize(kMaxOpenFiles);
+    return files;
+}
+
+/** Az új kérés leváltja a még át nem vettet: mindig az utoljára megnyitott szóljon. */
+void setOpenFiles(std::vector<std::string> files) {
+    g_openFiles = std::move(files);
+    g_openRefused = g_openFiles.empty();
+}
+
+std::string takeOpenFiles() {
+    const std::string s = "{" + ee_analyzer::player::openedFilesFields(g_openFiles, g_openRefused) + "}";
+    g_openFiles.clear();
+    g_openRefused = false;
+    return s;
+}
+
+/** A nyitott ablaknak adja át a fájlokat; false: nincs ilyen (vagy nem válaszolt). */
+bool sendToOpenWindow(const std::vector<std::string>& files) {
+    GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return false;
+    const char* token = g_getenv("XDG_ACTIVATION_TOKEN");   // ezzel kerülhet előre a nyitott ablak
+    if (!token) token = g_getenv("DESKTOP_STARTUP_ID");
+    GVariantBuilder b;
+    g_variant_builder_init(&b, G_VARIANT_TYPE("as"));
+    for (const std::string& f : files) g_variant_builder_add(&b, "s", f.c_str());
+    GVariant* r = g_dbus_connection_call_sync(bus, kOpenName, kOpenPath, kOpenName, "OpenFiles", g_variant_new("(ass)", &b, token ? token : ""),
+                                              G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, nullptr, nullptr);
+    gboolean ok = FALSE;
+    if (r) { g_variant_get(r, "(b)", &ok); g_variant_unref(r); }
+    g_object_unref(bus);
+    return ok;
+}
+
+void onOpenCall(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* args, GDBusMethodInvocation* call, gpointer) {
+    GVariantIter* it = nullptr;
+    const char *file = nullptr, *token = nullptr;
+    auto* files = new std::vector<std::string>;
+    g_variant_get(args, "(as&s)", &it, &token);
+    while (g_variant_iter_next(it, "&s", &file))   // a hívóban nem bízunk: ugyanaz az ellenőrzés
+        if (const std::string f = openablePath(file); !f.empty() && files->size() < kMaxOpenFiles) files->push_back(f);
+    g_variant_iter_free(it);
+    if (g_openWindow) {
+        if (token && *token) gtk_window_set_startup_id(g_openWindow, token);
+        gtk_window_deiconify(g_openWindow);
+        gtk_window_present(g_openWindow);
+    }
+    // a fájlok megnézése külön szálon: egy nem válaszoló hálózati tároló nem akaszthatja meg az ablakot
+    std::thread([files] {
+        *files = existing(std::move(*files));
+        g_idle_add(+[](gpointer p) -> gboolean {
+            std::unique_ptr<std::vector<std::string>> f(static_cast<std::vector<std::string>*>(p));
+            setOpenFiles(std::move(*f));
+            if (g_wv) g_wv->eval("window.aqOpenPending && window.aqOpenPending()");
+            return G_SOURCE_REMOVE;
+        }, files);
+    }).detach();
+    g_dbus_method_invocation_return_value(call, g_variant_new("(b)", TRUE));
+}
+
+/** Az első ablak veszi fel a nevet; ha az bezárul, a következő indulásé lesz. */
+void ownOpenName() {
+    static const char kXml[] = "<node><interface name='io.github.szorgos.Aqulify.Window'><method name='OpenFiles'><arg type='as' direction='in'/>"
+                               "<arg type='s' direction='in'/><arg type='b' direction='out'/></method></interface></node>";
+    static GDBusNodeInfo* info = g_dbus_node_info_new_for_xml(kXml, nullptr);
+    static const GDBusInterfaceVTable vt = { onOpenCall, nullptr, nullptr, {} };
+    g_bus_own_name(G_BUS_TYPE_SESSION, kOpenName, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,
+                   +[](GDBusConnection* bus, const gchar*, gpointer) { g_dbus_connection_register_object(bus, kOpenPath, info->interfaces[0], &vt, nullptr, nullptr, nullptr); },
+                   nullptr, nullptr, nullptr, nullptr);
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
     const aq_pi_window::Options winOpts = aq_pi_window::parseOptions(argc, argv, std::getenv("AQULIFY_KIOSK"));
     // Örökölt leírók bezárása: ha egy régebbi motor a saját socketjeivel (47810-es WebSocket-port, mDNS) együtt
     // indította a felületet, a motor újraindítása után a felület tartaná foglalva a portot.
     for (int fd = STDERR_FILENO + 1, maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX)); fd < maxFd && fd < 65536; ++fd)
         close(fd);
+    {
+        std::vector<std::string> files;
+        bool asked = false;
+        for (int i = 1; i < argc; ++i) {
+            if (argv[i][0] == '-') continue;
+            asked = true;
+            if (const std::string f = openablePath(argv[i]); !f.empty()) files.push_back(f);
+        }
+        if (asked) {
+            files = existing(std::move(files));
+            if (sendToOpenWindow(files)) return 0;
+            setOpenFiles(std::move(files));   // még nincs ablak: ez nyílik meg, és a lap indulás után átveszi
+        }
+    }
     const std::string folder = findGuiFolder();
     if (folder.empty()) {
         aq_i18n::init();
@@ -580,6 +721,9 @@ int main(int argc, char** argv) {
         // A felület témája (req: ["light"] vagy ["dark"]): a címsor ugyanazt a színt kapja
         auto winRes = w.window();
         GtkWindow* gtkWin = winRes.ok() ? GTK_WINDOW(winRes.value()) : nullptr;
+        g_openWindow = gtkWin;
+        w.bind("aqTakeOpenFiles", [](const std::string&) -> std::string { return takeOpenFiles(); });
+        ownOpenName();
         w.bind("aetherPickFolder", [gtkWin](const std::string&) -> std::string {
             return jsonQuoteLinux(pickPathDialogLinux(gtkWin, true));
         });
@@ -689,6 +833,7 @@ int main(int argc, char** argv) {
         g_wv = &w;
         w.navigate(url);
         w.run();
+        g_openWindow = nullptr;
 #ifdef AQ_HAVE_VIDEO_WINDOW
         g_video.reset();
 #endif

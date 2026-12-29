@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "イコライザー＆音響ウォーターフォールアナライザー",
   "inst.desktopComment": "リアルタイム3Dウォーターフォールアナライザーを備えた、PipeWire用のパラメトリックEQ、コンボルバー、クロスフィード、True Peakリミッター",
   "inst.menuOk": "メニューおよびデスクトップ: Aqulify",
+  "inst.playerKept": "音楽と動画の既定のプレーヤーは変わっていません。Aqulify は「アプリケーションで開く」の一覧にあります。",
+  "inst.openWithSkipped": "次のファイル形式は、現在のプレーヤーを維持するため「アプリケーションで開く」の一覧に追加していません: %s",
   "inst.step6": "[6/6] デフォルトのオーディオ出力",
   "inst.defaultExplain": "出力デバイスとして「Aqulify」が設定されている場合、アプリのオーディオはAqulify経由で再生されます。",
   "inst.legacyDefault": "以前はAetherAudioがデフォルトでした: Aqulifyが引き継ぎます。",

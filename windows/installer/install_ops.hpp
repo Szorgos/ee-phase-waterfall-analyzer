@@ -747,6 +747,73 @@ inline bool deleteTreeLogged(const std::wstring& dir, const Logger& log, std::ve
     return gone;
 }
 
+// ------------------------------------------------------------------ eltávolítás: a mentett beállítások
+/** Csendes eltávolításnál nincs kérdés, és semmi nem törlődik; különben csak a kifejezett „Igen” számít. */
+inline bool savedDataRemovalWanted(bool silent, const std::function<int()>& ask) { return !silent && ask() == IDYES; }
+
+/** Kinek a fiókjával fut az eltávolító a bejelentkezett felhasználóhoz képest. */
+enum class RunningAs { SignedInUser, OtherUser, Unknown };
+
+/** A folyamat felhasználójának azonosítója (SID); üres, ha nem olvasható ki. */
+inline std::vector<BYTE> processUserSid(HANDLE process) {
+    std::vector<BYTE> sid;
+    HANDLE token = nullptr;
+    if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return sid;
+    DWORD n = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+    std::vector<BYTE> user(n);
+    if (n && GetTokenInformation(token, TokenUser, user.data(), n, &n)) {
+        const PSID s = reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid;
+        sid.resize(GetLengthSid(s));
+        if (!CopySid(static_cast<DWORD>(sid.size()), sid.data(), s)) sid.clear();
+    }
+    CloseHandle(token);
+    return sid;
+}
+
+inline RunningAs compareUsers(std::vector<BYTE> own, std::vector<BYTE> signedIn) {
+    if (own.empty() || signedIn.empty()) return RunningAs::Unknown;
+    return EqualSid(own.data(), signedIn.data()) ? RunningAs::SignedInUser : RunningAs::OtherUser;
+}
+
+/**
+ * A bejelentkezett felhasználó az, akié a rendszerhéj (az asztal) ablaka. Ha az eltávolítást egy másik fiók
+ * rendszergazdai jelszavával hagyták jóvá, a „saját” mappáink annak a fióknak a mappái: azokat nem törölhetjük.
+ */
+inline RunningAs runningAs(HWND shell = GetShellWindow()) {
+    DWORD pid = 0;
+    if (!shell || !GetWindowThreadProcessId(shell, &pid) || !pid) return RunningAs::Unknown;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    const RunningAs r = compareUsers(processUserSid(GetCurrentProcess()), processUserSid(p));
+    if (p) CloseHandle(p);
+    return r;
+}
+
+/**
+ * Az `Aqulify` nevű adatmappák törölhető szülői: a plugin adatai mindig; a naplók, a felület adatai, a profilok és a
+ * listák csak akkor, ha biztosan a bejelentkezett felhasználó fiókjával futunk.
+ */
+inline std::vector<std::wstring> savedDataParents(RunningAs who) {
+    std::vector<std::wstring> dirs = { knownFolder(FOLDERID_ProgramData) };
+    if (who == RunningAs::SignedInUser) {
+        dirs.push_back(knownFolder(FOLDERID_LocalAppData));
+        dirs.push_back(knownFolder(FOLDERID_RoamingAppData));
+    }
+    return dirs;
+}
+
+/**
+ * A mentett beállítások törlése: minden szülőmappában csak az `Aqulify` nevű mappa, a deleteTree biztonságos útján
+ * (hivatkozást nem követ, a tényleges helyet ellenőrzi). Az ismeretlen (üres) szülő kimarad.
+ * @return a helyükön maradt mappák szövege; üres, ha minden törlődött.
+ */
+inline std::vector<std::wstring> removeSavedData(const std::vector<std::wstring>& parents) {
+    std::vector<std::wstring> left;
+    for (const auto& p : parents)
+        if (!p.empty()) deleteTreeLogged(joinPath(p, L"Aqulify"), nullptr, &left);
+    return left;
+}
+
 // ------------------------------------------------------------------ eltávolítás: csak a saját fájlok
 /**
  * A régi verziók által telepített, a mostani csomagban már nem szereplő fájlok (a telepítési mappához képest).

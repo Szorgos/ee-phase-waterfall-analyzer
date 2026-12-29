@@ -21,6 +21,20 @@ def check(ok, text):
     fails += not ok; print(("  [OK]   " if ok else "  [HIBA] ") + text, flush=True)
 
 
+class Engine:
+    """A futó motor jele: Windowson a mutexe (külön kis folyamatban), máshol a zárolt fájl."""
+    def __init__(self):
+        if win:
+            ps = "$m = New-Object Threading.Mutex($false, 'Local\\AqulifyEngine'); [Console]::Out.WriteLine('kesz'); [void][Console]::In.ReadLine(); $m.Dispose()"
+            self.p = subprocess.Popen(["/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe" if wsl else "powershell", "-NoProfile", "-Command", ps], stdin=subprocess.PIPE, stdout=subprocess.PIPE); self.p.stdout.readline()
+        else:
+            import fcntl
+            self.f = open(os.path.join(home, "av-delay.lock"), "w"); fcntl.flock(self.f, fcntl.LOCK_EX)
+    def stop(self):
+        if win: self.p.stdin.write(b"\n"); self.p.stdin.close(); self.p.wait(10)
+        else: self.f.close()
+
+
 def put(b):
     """Atomi csere, mint a motorban. Windowson az éppen olvasott fájl cseréje elbukhat: a motor is újrapróbálja."""
     with open(path + ".tmp", "wb") as f: f.write(b)
@@ -42,10 +56,10 @@ class Host:
             if n > 64: self.raw += h; return                    # ekkora üzenet nem jöhet: ez már hiba
             self.got.append(self.p.stdout.read(n))
     def last(self): return json.loads(self.got[-1]) if self.got else None
-    def wait(self, ms, limit=5):
+    def wait(self, ms, limit=5, on=True):
         end = time.monotonic() + limit
         while time.monotonic() < end:
-            if self.last() == {"v": 1, "ms": ms}: return True
+            if self.last() == {"v": 1, "on": on, "ms": ms}: return True
             time.sleep(0.05)
         return False
     def end(self):
@@ -56,7 +70,10 @@ class Host:
 
 
 try:
-    h = Host(); check(h.wait(0), "hiányzó fájl: 0")
+    h = Host(); fut = win and h.wait(0, 2)     # a gépen épp fut egy telepített Aqulify: a „nem fut” esetek itt nem próbálhatók
+    if fut: print("  [KIHAGYVA] ezen a gépen most fut az Aqulify, ezért a leállított motor esete nem próbálható")
+    check(fut or h.wait(0, on=False), "nem fut a motor: on = false, 0")
+    e = Engine(); check(h.wait(0), "elindul a motor, de még nincs fájl: on = true, 0")
     put(b"478\n"); check(h.wait(478), "új szám: 478")
     n = len(h.got); put(b"478\n"); time.sleep(1.3); check(len(h.got) == n, "ugyanaz a szám: nem küldi újra")
     for bad in (b"", b"\n", b"-5\n", b"9999\n", b"12a\n", b'5,"x":1\n', b"1" * 100000, b"\x00\x01\x02", b"\xff\xfe4\x007\x00"):
@@ -68,7 +85,8 @@ try:
         h.p.stdin.write(blob); h.p.stdin.flush()
     put(b"700\n"); check(h.wait(700) and h.p.poll() is None, "3 MB szemét a bemeneten: figyelmen kívül hagyja, a szám közben is átmegy")
     os.remove(path); check(h.wait(0), "törölt fájl: 0")
-    check(all(json.loads(x).keys() == {"v", "ms"} and 0 <= json.loads(x)["ms"] <= 8000 for x in h.got) and not h.raw, f"mind a {len(h.got)} üzenet szabályos, más bájt nem ment ki")
+    put(b"333\n"); h.wait(333); e.stop(); check(fut or h.wait(0, on=False), "a motor leállt vagy összeomlott: a régi szám nem marad érvényben"); e = Engine(); check(h.wait(333), "a motor újra fut: visszatér")
+    check(all(json.loads(x).keys() == {"v", "on", "ms"} and 0 <= json.loads(x)["ms"] <= 8000 for x in h.got) and not h.raw, f"mind a {len(h.got)} üzenet szabályos, más bájt nem ment ki")
     check(h.end() and h.p.stderr.read() == b"", "a bemenet lezárására kilép, hibaüzenet nélkül")
     put(b"150\n"); h = Host(); check(h.wait(150), "induláskor a meglévő számot küldi")
     check(h.end(), "második indítás és kilépés is rendben")
@@ -79,6 +97,7 @@ try:
     if not wsl:
         h = Host(); time.sleep(3); u0 = open(f"/proc/{h.p.pid}/stat").read().split()[13:15]; time.sleep(10); u1 = open(f"/proc/{h.p.pid}/stat").read().split()[13:15]
         used = (sum(map(int, u1)) - sum(map(int, u0))) * 1000 / os.sysconf("SC_CLK_TCK"); check(used <= 20, f"CPU-idő 10 s alatt: {used:.0f} ms"); h.end()
+    e.stop()
 finally:
     shutil.rmtree(root, ignore_errors=True)
 print("MINDEN OK" if not fails else f"{fails} HIBA"); sys.exit(1 if fails else 0)

@@ -4,8 +4,8 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { browserCapPlatform, livePathMs, tierLabel } from "@/views/sound/SoundQualityCard";
-import type { LiveCapMode, LiveCapState, QualityState } from "@/ws/protocol";
+import { aboutMs, browserCapPlatform, livePathMs, livePathParts, tierLabel } from "@/views/sound/SoundQualityCard";
+import type { LiveCapMode, LiveCapState } from "@/ws/protocol";
 
 type Tier = "low" | "balanced" | "best";
 const TIERS: Tier[] = ["low", "balanced", "best"];
@@ -50,12 +50,13 @@ export function SoundQualityDialog() {
 
   if (!quality) return null;
 
-  const isMixer = lastStatus?.path?.mixer === true;
   const cap = quality.liveCap;
   const browserCaps = browserCapPlatform(lastStatus);
   const videoWarnKey = videoWarnKeyFor(cap, browserCaps);
-  // Windowson és macOS-en a motor nem figyeli a hangforrást, ha a lánc késése eleve a korlát alatt van
-  const capNotNeeded = browserCaps && cap?.reason === "idle" && !cap.active && quality.live.ms <= quality.liveCapMs;
+  // Az élő út részei: csak az látszik, amelyik fut, és amelyiket a motor ismeri
+  const parts = livePathParts(quality, lastStatus);
+  // Windowson és macOS-en a motor nem figyeli a hangforrást, ha a lánc késése eleve a korlát alatt van, és a „Minden hang” útja is rövid
+  const capNotNeeded = browserCaps && cap?.reason === "idle" && !cap.active && quality.live.ms <= quality.liveCapMs && (parts.bridge ?? 0) <= 150;
   const capReasonKey = capNotNeeded
     ? "sq.cap.reason.notNeeded"
     : cap?.reason === "settling" && browserCaps
@@ -68,14 +69,19 @@ export function SoundQualityDialog() {
   const isCustom = quality.tier === "custom";
   const activeTier = isCustom ? null : (quality.tier as Tier);
 
-  const formatMs = (q: QualityState, path: "live" | "player"): string => {
-    if (isMixer && path === "live") return t("sq.msMixer");
-    const ms = path === "live" ? livePathMs(q, lastStatus) : q.player.ms;
-    if (ms >= 1000) {
-      return `${(ms / 1000).toFixed(1)} s`;
-    }
-    return `${Math.round(ms)} ms`;
-  };
+  const lu = lastStatus?.liveUpsample;
+  const bridgeNote = !lu?.active
+    ? null
+    : lu.shortPath
+      ? t(cap?.reason === "browser" ? "sq.path.shortBrowser" : "sq.path.short")
+      : lu.shortFailed
+        ? t("sq.path.shortFailed")
+        : null;
+  const partRows: { id: string; label: string; ms: number | null; note?: string | null }[] = [
+    { id: "modules", label: t("sq.path.modules"), ms: parts.modules },
+    { id: "bridge", label: t("ups.chainLive"), ms: parts.bridge, note: bridgeNote },
+    { id: "output", label: t("sq.path.output"), ms: parts.output },
+  ];
 
   // A „lejátszóban saját DSP-lánc” nem hiányosság a felhasználó szemében: a késleltetés résznél a
   // „Lejátszó (megosztott lánc)” sor ugyanezt megmondja
@@ -239,14 +245,28 @@ export function SoundQualityDialog() {
               <div className="rounded-md border border-border bg-surface-1 p-3 flex flex-col gap-1">
                 {/* Élő út */}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-ink-muted">{t("sq.liveMs")}</span>
+                  <span className="text-ink">{t("sq.path.total")}</span>
                   <span
                     className="font-mono tabular-nums text-ink"
                     data-testid="sound-quality-live-ms"
                   >
-                    {formatMs(quality, "live")}
+                    {aboutMs(livePathMs(quality, lastStatus))}
                   </span>
                 </div>
+                {partRows.map((r) => r.ms !== null && (
+                  <div key={r.id} className="ps-3">
+                    <div className="flex items-center justify-between gap-2" data-testid={`sound-quality-live-${r.id}`}>
+                      <span className="text-ink-muted">{r.label}</span>
+                      <span className="font-mono tabular-nums text-ink-muted">{aboutMs(r.ms)}</span>
+                    </div>
+                    {r.note && (
+                      <p className="m-0 text-[11px] text-ink-muted" data-testid={`sound-quality-live-${r.id}-note`}>{r.note}</p>
+                    )}
+                  </div>
+                ))}
+                <p className="m-0 mb-1 ps-3 text-[11px] text-ink-muted" data-testid="sound-quality-live-missing">
+                  {t(lastStatus?.platform === "windows" ? "sq.path.missingWindows" : "sq.path.missing")}
+                </p>
                 {/* Lejátszó */}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-ink-muted">
@@ -256,7 +276,7 @@ export function SoundQualityDialog() {
                     className="font-mono tabular-nums text-ink"
                     data-testid="sound-quality-player-ms"
                   >
-                    {formatMs(quality, "player")}
+                    {aboutMs(quality.player.ms)}
                   </span>
                 </div>
               </div>

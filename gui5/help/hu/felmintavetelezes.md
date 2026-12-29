@@ -38,7 +38,7 @@ Modern DAC-kal valószínűleg semmit. Ha hallasz különbséget, az finom lesz,
 ## Gyakori hibák
 - **Azt várod, hogy hi-res lesz a fájlból.** Ami nincs a felvételen, azt nem teszi hozzá.
 - **Lassú a géped, és akadozik a hang.** Válassz kisebb célt, vagy kapcsold ki. Már a kétszeres mintavétel is elég.
-- **Késik a hang videónál.** A [Minden hang (rendszerhang is)](ui:ups.systemAudio) kb. 100–250 ms késést ad. Videóhoz
+- **Késik a hang videónál.** A [Minden hang (rendszerhang is)](ui:ups.systemAudio) kb. 100–1100 ms késést ad. Videóhoz
   kapcsold ki.
 - **Mégis az eredeti mintavétel látszik a DAC-on.** A rendszer visszaalakítja. Használj kizárólagos módot, Linuxon pedig
   [A forrást követi](ui:ao.rateFollow) módot.

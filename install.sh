@@ -69,6 +69,8 @@ msg_text() {
         inst.desktopGeneric) f='Hangkorrekció és akusztikai vízesés' ;;
         inst.desktopComment) f='Parametrikus EQ, konvolver, crossfeed és true peak limiter a PipeWire-hez, élő 3D vízesés-analizátorral' ;;
         inst.menuOk) f='A menüben és az asztalon: Aqulify' ;;
+        inst.playerKept) f='A zenék és filmek eddigi alapértelmezett lejátszója nem változott; az Aqulify a „Megnyitás ezzel” listában van.' ;;
+        inst.openWithSkipped) f='Ezek a fájltípusok kimaradtak a „Megnyitás ezzel” listából, hogy az eddigi lejátszójuk maradjon: %s' ;;
         inst.step6) f='[6/6] Alapértelmezett hangkimenet' ;;
         inst.defaultExplain) f='Az alkalmazások hangja akkor megy át az Aqulify-n, ha az "Aqulify" a kimeneti eszköz.' ;;
         inst.legacyDefault) f='A korábbi AetherAudio volt az alapértelmezett kimenet: az Aqulify veszi át.' ;;
@@ -119,6 +121,8 @@ msg_text() {
         inst.desktopGeneric) f='Ecualizador y analizador acústico en cascada' ;;
         inst.desktopComment) f='EQ paramétrico, convolucionador, crossfeed y limitador True Peak para PipeWire con analizador en cascada 3D en vivo' ;;
         inst.menuOk) f='En el menú y en el escritorio: Aqulify' ;;
+        inst.playerKept) f='El reproductor predeterminado de música y vídeo no ha cambiado; Aqulify está en la lista «Abrir con».' ;;
+        inst.openWithSkipped) f='Estos tipos de archivo no se añadieron a la lista «Abrir con» para que conserven su reproductor actual: %s' ;;
         inst.step6) f='[6/6] Salida de audio predeterminada' ;;
         inst.defaultExplain) f='El audio de las aplicaciones pasa por Aqulify cuando «Aqulify» es el dispositivo de salida.' ;;
         inst.legacyDefault) f='La versión anterior AetherAudio era la salida predeterminada: Aqulify toma el relevo.' ;;
@@ -169,6 +173,8 @@ msg_text() {
         inst.desktopGeneric) f='Égaliseur et analyseur à cascade acoustique' ;;
         inst.desktopComment) f='EQ paramétrique, convolueur, crossfeed et limiteur True Peak pour PipeWire avec analyseur cascade 3D en direct' ;;
         inst.menuOk) f='Dans le menu et sur le bureau : Aqulify' ;;
+        inst.playerKept) f='Le lecteur par défaut pour la musique et les vidéos n’a pas changé ; Aqulify figure dans la liste « Ouvrir avec ».' ;;
+        inst.openWithSkipped) f='Ces types de fichiers n’ont pas été ajoutés à la liste « Ouvrir avec », afin de garder leur lecteur actuel : %s' ;;
         inst.step6) f='[6/6] Sortie audio par défaut' ;;
         inst.defaultExplain) f='L'"'"'audio des applications passe par Aqulify quand « Aqulify » est le périphérique de sortie.' ;;
         inst.legacyDefault) f='L'"'"'ancienne version AetherAudio était la sortie par défaut : Aqulify prend le relais.' ;;
@@ -219,6 +225,8 @@ msg_text() {
         inst.desktopGeneric) f='均衡器与声学瀑布图分析器' ;;
         inst.desktopComment) f='适用于 PipeWire 的参数 EQ、卷积器、crossfeed 及 True Peak 限幅器，配备实时 3D 瀑布图分析器' ;;
         inst.menuOk) f='已在菜单和桌面上添加：Aqulify' ;;
+        inst.playerKept) f='音乐和视频的默认播放器没有改变；Aqulify 在“打开方式”列表中。' ;;
+        inst.openWithSkipped) f='以下文件类型未加入“打开方式”列表，以保留其当前播放器：%s' ;;
         inst.step6) f='[6/6] 默认音频输出' ;;
         inst.defaultExplain) f='当“Aqulify”设为输出设备时，应用程序音频将流经 Aqulify。' ;;
         inst.legacyDefault) f='原先的 AetherAudio 是默认输出：Aqulify 已接管。' ;;
@@ -269,6 +277,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizer und akustischer Wasserfall-Analysator' ;;
         inst.desktopComment) f='Parametrischer EQ, Convolver, Crossfeed und True-Peak-Limiter für PipeWire mit 3D-Echtzeit-Wasserfallanalysator' ;;
         inst.menuOk) f='Im Menü und auf dem Desktop: Aqulify' ;;
+        inst.playerKept) f='Der bisherige Standardplayer für Musik und Videos ist unverändert; Aqulify steht in der Liste „Öffnen mit“.' ;;
+        inst.openWithSkipped) f='Diese Dateitypen fehlen in der Liste „Öffnen mit“, damit ihr bisheriger Player erhalten bleibt: %s' ;;
         inst.step6) f='[6/6] Standard-Audioausgang' ;;
         inst.defaultExplain) f='Der Ton von Anwendungen wird über Aqulify wiedergegeben, wenn "Aqulify" als Ausgabegerät festgelegt ist.' ;;
         inst.legacyDefault) f='Zuvor war AetherAudio der Standardausgang: Aqulify übernimmt.' ;;
@@ -319,6 +329,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizzatore e analizzatore a cascata acustica' ;;
         inst.desktopComment) f='EQ parametrico, convolutore, crossfeed e true peak limiter per PipeWire con analizzatore 3D waterfall in tempo reale' ;;
         inst.menuOk) f='Nel menu e sul desktop: Aqulify' ;;
+        inst.playerKept) f='Il lettore predefinito per musica e video non è cambiato; Aqulify è nell’elenco «Apri con».' ;;
+        inst.openWithSkipped) f='Questi tipi di file non sono stati aggiunti all’elenco «Apri con», così mantengono il lettore attuale: %s' ;;
         inst.step6) f='[6/6] Uscita audio predefinita' ;;
         inst.defaultExplain) f='L'"'"'audio delle applicazioni passa attraverso Aqulify quando "Aqulify" è il dispositivo di uscita.' ;;
         inst.legacyDefault) f='La precedente installazione di AetherAudio era l'"'"'uscita predefinita: Aqulify ne prende il posto.' ;;
@@ -369,6 +381,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizer en akoestische waterval-analyser' ;;
         inst.desktopComment) f='Parametrische EQ, convolver, crossfeed en true peak limiter voor PipeWire met live 3D-watervalanalyser' ;;
         inst.menuOk) f='In het menu en op het bureaublad: Aqulify' ;;
+        inst.playerKept) f='De standaardspeler voor muziek en video is niet gewijzigd; Aqulify staat in de lijst ‘Openen met’.' ;;
+        inst.openWithSkipped) f='Deze bestandstypen staan niet in de lijst ‘Openen met’, zodat ze hun huidige speler houden: %s' ;;
         inst.step6) f='[6/6] Standaard audio-uitvoer' ;;
         inst.defaultExplain) f='Geluid van toepassingen loopt via Aqulify wanneer "Aqulify" het uitvoerapparaat is.' ;;
         inst.legacyDefault) f='Voorheen was AetherAudio de standaarduitvoer: Aqulify neemt dit over.' ;;
@@ -419,6 +433,8 @@ msg_text() {
         inst.desktopGeneric) f='Korektor i analizator wodospadowy akustyki' ;;
         inst.desktopComment) f='Parametryczny korektor, konwolwer, crossfeed i limiter true-peak dla PipeWire z analizatorem wodospadowym 3D na żywo' ;;
         inst.menuOk) f='W menu i na pulpicie: Aqulify' ;;
+        inst.playerKept) f='Domyślny odtwarzacz muzyki i wideo nie zmienił się; Aqulify jest na liście „Otwórz za pomocą”.' ;;
+        inst.openWithSkipped) f='Tych typów plików nie dodano do listy „Otwórz za pomocą”, aby zachowały dotychczasowy odtwarzacz: %s' ;;
         inst.step6) f='[6/6] Domyślne wyjście audio' ;;
         inst.defaultExplain) f='Dźwięk aplikacji przechodzi przez Aqulify, gdy "Aqulify" jest wybranym urządzeniem wyjściowym.' ;;
         inst.legacyDefault) f='Poprzednio domyślnym wyjściem było AetherAudio: Aqulify przejmuje tę rolę.' ;;
@@ -469,6 +485,8 @@ msg_text() {
         inst.desktopGeneric) f='Эквалайзер и акустический спектральный водопад' ;;
         inst.desktopComment) f='Параметрический эквалайзер, конволвер, кроссфид и true-peak лимитер для PipeWire с 3D-водопадом в реальном времени' ;;
         inst.menuOk) f='В меню и на рабочем столе: Aqulify' ;;
+        inst.playerKept) f='Проигрыватель музыки и видео по умолчанию не изменился; Aqulify есть в списке «Открыть с помощью».' ;;
+        inst.openWithSkipped) f='Эти типы файлов не добавлены в список «Открыть с помощью», чтобы для них остался прежний проигрыватель: %s' ;;
         inst.step6) f='[6/6] Аудиовыход по умолчанию' ;;
         inst.defaultExplain) f='Звук приложений идет через Aqulify, когда "Aqulify" выбран устройством вывода.' ;;
         inst.legacyDefault) f='Ранее выходом по умолчанию был AetherAudio: Aqulify принимает управление.' ;;
@@ -519,6 +537,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizador e analisador acústico em cascata' ;;
         inst.desktopComment) f='EQ paramétrico, convolucionador, crossfeed e limitador true peak para PipeWire com analisador em cascata 3D em tempo real' ;;
         inst.menuOk) f='No menu e na área de trabalho: Aqulify' ;;
+        inst.playerKept) f='O leitor predefinido de música e vídeo não mudou; o Aqulify está na lista «Abrir com».' ;;
+        inst.openWithSkipped) f='Estes tipos de ficheiro não foram adicionados à lista «Abrir com», para manterem o leitor atual: %s' ;;
         inst.step6) f='[6/6] Saída de áudio padrão' ;;
         inst.defaultExplain) f='O áudio dos aplicativos é reproduzido pelo Aqulify quando "Aqulify" estiver definido como dispositivo de saída.' ;;
         inst.legacyDefault) f='Anteriormente o AetherAudio era a saída padrão: o Aqulify assume.' ;;
@@ -569,6 +589,8 @@ msg_text() {
         inst.desktopGeneric) f='Egalizator și analizor acustic în cascadă' ;;
         inst.desktopComment) f='EQ parametric, convolutor, crossfeed și limitator true peak pentru PipeWire cu analizor în cascadă 3D în timp real' ;;
         inst.menuOk) f='În meniu și pe desktop: Aqulify' ;;
+        inst.playerKept) f='Playerul implicit pentru muzică și video nu s-a schimbat; Aqulify este în lista „Deschide cu”.' ;;
+        inst.openWithSkipped) f='Aceste tipuri de fișiere nu au fost adăugate în lista „Deschide cu”, ca să își păstreze playerul actual: %s' ;;
         inst.step6) f='[6/6] Ieșire audio implicită' ;;
         inst.defaultExplain) f='Sunetul aplicațiilor este redat prin Aqulify atunci când „Aqulify” este setat ca dispozitiv de ieșire.' ;;
         inst.legacyDefault) f='Anterior, AetherAudio era ieșirea implicită: Aqulify preia controlul.' ;;
@@ -619,6 +641,8 @@ msg_text() {
         inst.desktopGeneric) f='Ισοσταθμιστής και ακουστικός αναλυτής καταρράκτη' ;;
         inst.desktopComment) f='Παραμετρικό EQ, συνελικτής, crossfeed και περιοριστής true peak για PipeWire με ζωντανό αναλυτή καταρράκτη 3D' ;;
         inst.menuOk) f='Στο μενού και στην επιφάνεια εργασίας: Aqulify' ;;
+        inst.playerKept) f='Το προεπιλεγμένο πρόγραμμα αναπαραγωγής μουσικής και βίντεο δεν άλλαξε· το Aqulify βρίσκεται στη λίστα «Άνοιγμα με».' ;;
+        inst.openWithSkipped) f='Αυτοί οι τύποι αρχείων δεν προστέθηκαν στη λίστα «Άνοιγμα με», ώστε να διατηρήσουν το τωρινό τους πρόγραμμα: %s' ;;
         inst.step6) f='[6/6] Προεπιλεγμένη έξοδος ήχου' ;;
         inst.defaultExplain) f='Ο ήχος των εφαρμογών αναπαράγεται μέσω του Aqulify όταν το "Aqulify" έχει οριστεί ως συσκευή εξόδου.' ;;
         inst.legacyDefault) f='Προηγουμένως το AetherAudio ήταν η προεπιλογή: το Aqulify αναλαμβάνει.' ;;
@@ -669,6 +693,8 @@ msg_text() {
         inst.desktopGeneric) f='Ekolayzer ve akustik şelale analizörü' ;;
         inst.desktopComment) f='PipeWire için parametrik EQ, konvolüsyon, crossfeed ve gerçek tepe sınırlayıcı ile gerçek zamanlı 3D şelale analizörü' ;;
         inst.menuOk) f='Menüde ve masaüstünde: Aqulify' ;;
+        inst.playerKept) f='Varsayılan müzik ve video oynatıcınız değişmedi; Aqulify “Birlikte aç” listesinde.' ;;
+        inst.openWithSkipped) f='Şu dosya türleri, mevcut oynatıcıları korunsun diye “Birlikte aç” listesine eklenmedi: %s' ;;
         inst.step6) f='[6/6] Varsayılan ses çıkışı' ;;
         inst.defaultExplain) f='Çıkış aygıtı olarak "Aqulify" seçildiğinde uygulama sesleri Aqulify üzerinden iletilir.' ;;
         inst.legacyDefault) f='Daha önce varsayılan çıkış AetherAudio idi: Aqulify devralır.' ;;
@@ -719,6 +745,8 @@ msg_text() {
         inst.desktopGeneric) f='Taajuuskorjain ja akustinen vesiputousanalysaattori' ;;
         inst.desktopComment) f='Parametrinen EQ, konvolveri, crossfeed ja true peak -rajoitin PipeWirelle reaaliaikaisella 3D-vesiputousanalysaattorilla' ;;
         inst.menuOk) f='Valikossa ja työpöydällä: Aqulify' ;;
+        inst.playerKept) f='Musiikin ja videoiden oletussoitin ei muuttunut; Aqulify on Avaa sovelluksella -luettelossa.' ;;
+        inst.openWithSkipped) f='Näitä tiedostotyyppejä ei lisätty Avaa sovelluksella -luetteloon, jotta niiden nykyinen soitin säilyy: %s' ;;
         inst.step6) f='[6/6] Oletusäänilähtö' ;;
         inst.defaultExplain) f='Sovellusten ääni toistetaan Aqulifyn kautta, kun "Aqulify" on asetettu äänilähdöksi.' ;;
         inst.legacyDefault) f='Aiemmin AetherAudio oli oletuslähtö: Aqulify ottaa ohjat.' ;;
@@ -769,6 +797,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizer og akustisk vandfaldsanalysator' ;;
         inst.desktopComment) f='Parametrisk EQ, konvolver, crossfeed og true peak-limiter til PipeWire med realtids 3D-vandfaldsanalysator' ;;
         inst.menuOk) f='I menuen og på skrivebordet: Aqulify' ;;
+        inst.playerKept) f='Standardafspilleren til musik og video er ikke ændret; Aqulify er på listen »Åbn med«.' ;;
+        inst.openWithSkipped) f='Disse filtyper er ikke føjet til listen »Åbn med«, så de beholder deres nuværende afspiller: %s' ;;
         inst.step6) f='[6/6] Standard lydudgang' ;;
         inst.defaultExplain) f='Applikationslyd afspilles via Aqulify, når "Aqulify" er valgt som outputenhed.' ;;
         inst.legacyDefault) f='Tidligere var AetherAudio standard: Aqulify overtager.' ;;
@@ -819,6 +849,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizer og akustisk fossanalysator' ;;
         inst.desktopComment) f='Parametrisk EQ, konvolver, crossfeed og true peak-limiter for PipeWire med 3D-fossanalysator i sanntid' ;;
         inst.menuOk) f='I menyen og på skrivebordet: Aqulify' ;;
+        inst.playerKept) f='Standardspilleren for musikk og video er ikke endret; Aqulify er i listen «Åpne med».' ;;
+        inst.openWithSkipped) f='Disse filtypene ble ikke lagt til i listen «Åpne med», slik at de beholder dagens spiller: %s' ;;
         inst.step6) f='[6/6] Standard lydutgang' ;;
         inst.defaultExplain) f='Applikasjonslyd spilles av via Aqulify når "Aqulify" er valgt som utgangsenhet.' ;;
         inst.legacyDefault) f='Tidligere var AetherAudio standard: Aqulify overtar.' ;;
@@ -869,6 +901,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizer och akustisk vattenfallsanalysator' ;;
         inst.desktopComment) f='Parametrisk EQ, faltning, crossfeed och true peak-limiter för PipeWire med 3D-vattenfallsanalysator i realtid' ;;
         inst.menuOk) f='I menyn och på skrivbordet: Aqulify' ;;
+        inst.playerKept) f='Standardspelaren för musik och video har inte ändrats; Aqulify finns i listan ”Öppna med”.' ;;
+        inst.openWithSkipped) f='De här filtyperna lades inte till i listan ”Öppna med”, så att de behåller sin nuvarande spelare: %s' ;;
         inst.step6) f='[6/6] Standard ljudutgång' ;;
         inst.defaultExplain) f='Programljud spelas via Aqulify när "Aqulify" är vald som utgångsenhet.' ;;
         inst.legacyDefault) f='Tidigare var AetherAudio standard: Aqulify tar över.' ;;
@@ -919,6 +953,8 @@ msg_text() {
         inst.desktopGeneric) f='אקולייזר ומנתח אקוסטיקה במפל מים' ;;
         inst.desktopComment) f='EQ פרמטרי, קונבולבר, crossfeed ולימיטר true peak עבור PipeWire עם מנתח מפל תלת-ממדי בזמן אמת' ;;
         inst.menuOk) f='בתפריט ובשולחן העבודה: Aqulify' ;;
+        inst.playerKept) f='נגן ברירת המחדל למוזיקה ולסרטונים לא השתנה; Aqulify נמצא ברשימה "פתיחה באמצעות".' ;;
+        inst.openWithSkipped) f='סוגי הקבצים האלה לא נוספו לרשימה "פתיחה באמצעות", כדי שיישמר הנגן הנוכחי שלהם: %s' ;;
         inst.step6) f='[6/6] פלט שמע ברירת מחדל' ;;
         inst.defaultExplain) f='שמע של יישומים מושמע דרך Aqulify כאשר "Aqulify" מוגדר כהתקן הפלט.' ;;
         inst.legacyDefault) f='בעבר AetherAudio היה ברירת המחדל: Aqulify תופס את מקומו.' ;;
@@ -969,6 +1005,8 @@ msg_text() {
         inst.desktopGeneric) f='イコライザー＆音響ウォーターフォールアナライザー' ;;
         inst.desktopComment) f='リアルタイム3Dウォーターフォールアナライザーを備えた、PipeWire用のパラメトリックEQ、コンボルバー、クロスフィード、True Peakリミッター' ;;
         inst.menuOk) f='メニューおよびデスクトップ: Aqulify' ;;
+        inst.playerKept) f='音楽と動画の既定のプレーヤーは変わっていません。Aqulify は「アプリケーションで開く」の一覧にあります。' ;;
+        inst.openWithSkipped) f='次のファイル形式は、現在のプレーヤーを維持するため「アプリケーションで開く」の一覧に追加していません: %s' ;;
         inst.step6) f='[6/6] デフォルトのオーディオ出力' ;;
         inst.defaultExplain) f='出力デバイスとして「Aqulify」が設定されている場合、アプリのオーディオはAqulify経由で再生されます。' ;;
         inst.legacyDefault) f='以前はAetherAudioがデフォルトでした: Aqulifyが引き継ぎます。' ;;
@@ -1019,6 +1057,8 @@ msg_text() {
         inst.desktopGeneric) f='이퀄라이저 및 음향 폭포 분석기' ;;
         inst.desktopComment) f='실시간 3D 폭포 분석기를 갖춘 PipeWire용 파라메트릭 EQ, 컨볼버, 크로스피드 및 True Peak 리미터' ;;
         inst.menuOk) f='메뉴 및 바탕화면: Aqulify' ;;
+        inst.playerKept) f='음악과 동영상의 기본 플레이어는 바뀌지 않았습니다. Aqulify는 ‘다른 프로그램으로 열기’ 목록에 있습니다.' ;;
+        inst.openWithSkipped) f='다음 파일 형식은 현재 플레이어를 유지하기 위해 ‘다른 프로그램으로 열기’ 목록에 추가하지 않았습니다: %s' ;;
         inst.step6) f='[6/6] 기본 오디오 출력' ;;
         inst.defaultExplain) f='출력 장치로 "Aqulify"가 설정되어 있을 때 앱의 오디오가 Aqulify를 통해 재생됩니다.' ;;
         inst.legacyDefault) f='이전에는 AetherAudio가 기본값이었습니다: 이제 Aqulify가 이어받습니다.' ;;
@@ -1069,6 +1109,8 @@ msg_text() {
         inst.desktopGeneric) f='Ekvalizér a akustický vodopádový analyzátor' ;;
         inst.desktopComment) f='Parametrický EQ, konvoluce, crossfeed a true peak limiter pro PipeWire s 3D vodopádovým analyzátorem v reálném čase' ;;
         inst.menuOk) f='V nabídce a na ploše: Aqulify' ;;
+        inst.playerKept) f='Výchozí přehrávač hudby a videa se nezměnil; Aqulify je v seznamu „Otevřít pomocí“.' ;;
+        inst.openWithSkipped) f='Tyto typy souborů nebyly přidány do seznamu „Otevřít pomocí“, aby si ponechaly dosavadní přehrávač: %s' ;;
         inst.step6) f='[6/6] Výchozí zvukový výstup' ;;
         inst.defaultExplain) f='Zvuk z aplikací prochází přes Aqulify, když je jako výstupní zařízení nastaveno "Aqulify".' ;;
         inst.legacyDefault) f='Dříve bylo výchozím zařízením AetherAudio: Aqulify jej nahrazuje.' ;;
@@ -1119,6 +1161,8 @@ msg_text() {
         inst.desktopGeneric) f='Еквалайзер та акустичний водоспадний аналізатор' ;;
         inst.desktopComment) f='Параметричний EQ, конволюція, crossfeed та true peak лімітер для PipeWire з 3D-аналізатором водоспаду в реальному часі' ;;
         inst.menuOk) f='У меню та на робочому столі: Aqulify' ;;
+        inst.playerKept) f='Програвач музики та відео за замовчуванням не змінився; Aqulify є у списку «Відкрити за допомогою».' ;;
+        inst.openWithSkipped) f='Ці типи файлів не додано до списку «Відкрити за допомогою», щоб для них залишився поточний програвач: %s' ;;
         inst.step6) f='[6/6] Типовий аудіовихід' ;;
         inst.defaultExplain) f='Звук програм проходитиме через Aqulify, якщо вибрано "Aqulify" як вихідний пристрій.' ;;
         inst.legacyDefault) f='Раніше типовим виходом був AetherAudio: Aqulify переймає налаштування.' ;;
@@ -1171,6 +1215,8 @@ msg_text() {
         inst.desktopGeneric) f='Equalizer and acoustic waterfall analyzer' ;;
         inst.desktopComment) f='Parametric EQ, convolver, crossfeed and true peak limiter for PipeWire with a live 3D waterfall analyzer' ;;
         inst.menuOk) f='In the menu and on the desktop: Aqulify' ;;
+        inst.playerKept) f='Your default music and video player has not changed; Aqulify is in the “Open with” list.' ;;
+        inst.openWithSkipped) f='These file types were left out of the “Open with” list so that they keep their current player: %s' ;;
         inst.step6) f='[6/6] Default audio output' ;;
         inst.defaultExplain) f='Application audio goes through Aqulify when "Aqulify" is the output device.' ;;
         inst.legacyDefault) f='The previous AetherAudio was the default output: Aqulify takes over.' ;;
@@ -1432,6 +1478,89 @@ say "\n$(msg inst.step5)"
 # A fájlnév az ablak alkalmazás-azonosítója (aether_gui_linux.cpp: kAppId): Waylanden ez alapján kapja az ablak
 # az ikonját. A 2.1.5-ig használt aqulify.desktop nevet lecseréljük.
 DESKTOP_ID="io.github.szorgos.Aqulify.desktop"
+# „Megnyitás ezzel”: csak a saját ablak tud fájlt átvenni (a böngészős indító nem). A fájltípusok külön, a menüben nem látszó
+# bejegyzésben vannak (miért: linux/zz-aqulify-open.desktop). A saját mappa bejegyzése a GTK-s programoknál így is megelőzné a
+# rendszerét, ezért ahol eddig más volt az alapértelmezett, azt a felhasználó mimeapps.list fájljába egy-egy új sorral rögzítjük.
+OPEN_ID="zz-aqulify-open.desktop"
+MIMEAPPS="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+DESKTOP_FILES="" OPEN_TYPES="" OPEN_SKIPPED=""
+declare -A MIME_BEFORE=()
+# A típus alapértelmezett programja ezen az asztalon (üres, ha nincs)
+mime_default() { LC_ALL=C gio mime "$1" 2>/dev/null | sed -n '1s/^Default application for .*: \(.*\.desktop\)$/\1/p' || true; }
+is_ours() { [ "$1" = "$OPEN_ID" ] || [ "$1" = "$DESKTOP_ID" ]; }
+# A felhasználó saját sorában kiválasztott program (üres, ha ehhez a típushoz nincs sora)
+user_choice() {
+    if [ -f "$MIMEAPPS" ]; then
+        awk -v p="$1=" '/^\[/{d=(index($0,"[Default Applications]")==1)} d && index($0,p)==1{split(substr($0,length(p)+1),a,";"); print a[1]; exit}' "$MIMEAPPS"
+    fi
+}
+write_open_entry() { # típusok szóközzel; ha nincs egy sem, bejegyzés sem kell
+    if [ -z "${1// /}" ]; then
+        rm -f "$APP_DIR/$OPEN_ID"
+    else
+        cat > "$APP_DIR/$OPEN_ID" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Aqulify
+NoDisplay=true
+Exec=${BIN_DIR}/aqulify-gui %F
+Icon=${ICON_DIR}/aqulify.png
+Terminal=false
+MimeType=$(printf '%s;' $1)
+EOF
+    fi
+    update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+}
+# Igaz, ha a rögzítés mást írna elő, mint amit a felhasználó eddig kapott: van már saját sora ehhez a típushoz (például egy
+# eltávolított programmal), vagy a KDE mást indít, mint a GTK-s programok (a KDE a névsorban elsőt).
+keep_is_risky() { # típus, eddigi program
+    [ -n "$(user_choice "$1")" ] && return 0
+    case ":${XDG_CURRENT_DESKTOP:-}:" in
+        *:KDE:*) [ "$(LC_ALL=C gio mime "$1" 2>/dev/null | sed -n '/^Registered/,/^Recommended/s/^\t//p' | grep -vxF -e "$OPEN_ID" -e "$DESKTOP_ID" | LC_ALL=C sort | head -n 1)" != "$2" ] && return 0 ;;
+    esac
+    return 1
+}
+register_open_with() {
+    local t old saved="" skip=" " keep=""
+    write_open_entry "$OPEN_TYPES"
+    if [ -f "$MIMEAPPS" ]; then saved="$(mktemp)"; cat "$MIMEAPPS" > "$saved"; fi
+    for t in $OPEN_TYPES; do
+        old="${MIME_BEFORE[$t]}"
+        # Nem volt alapértelmezett, vagy a felhasználó maga választotta az Aqulify-t: nincs mit visszaállítani
+        if [ -z "$old" ] || is_ours "$old" || ! is_ours "$(mime_default "$t")"; then continue; fi
+        # Általános módban az xdg-mime egyetlen sort ír (a KDE-módja a felhasználó más sorait is átrendezné)
+        if keep_is_risky "$t" "$old" || ! env -u KDE_FULL_SESSION -u KDE_SESSION_VERSION XDG_CURRENT_DESKTOP=X-Generic xdg-mime default "$old" "$t" >/dev/null 2>&1; then
+            skip+="$t "
+        fi
+    done
+    if [ "$skip" != " " ]; then
+        for t in $OPEN_TYPES; do case "$skip" in *" $t "*) ;; *) keep+="$t " ;; esac; done
+        write_open_entry "$keep"
+        OPEN_SKIPPED="${skip:1:-1}"
+    fi
+    # Ellenőrzés: minden típusnál az eddigi program maradt, és a felhasználó egyetlen sora sem tűnt el. Ha nem: vissza az egész.
+    local ok=1
+    for t in $OPEN_TYPES; do
+        old="${MIME_BEFORE[$t]}"
+        if [ -n "$old" ] && ! is_ours "$old" && [ "$(mime_default "$t")" != "$old" ]; then ok=0; fi
+    done
+    if [ -n "$saved" ] && [ -n "$(diff <(awk 1 "$saved") <(awk 1 "$MIMEAPPS") | sed -n '/^</p')" ]; then ok=0; fi
+    if [ "$ok" = 0 ]; then
+        write_open_entry ""
+        if [ -n "$saved" ]; then cat "$saved" > "$MIMEAPPS"; else rm -f "$MIMEAPPS"; fi
+        OPEN_SKIPPED="audio/*, video/*"
+    fi
+    if [ -n "$saved" ]; then rm -f "$saved"; fi
+}
+if [ "$HAVE_GUI" = 1 ]; then
+    DESKTOP_FILES=" %F"
+    OPEN_TYPES="$(sed -n 's/^MimeType=//p' "linux/$OPEN_ID" | tr ';' ' ')"
+    for t in $OPEN_TYPES; do
+        # Aki az Aqulify-t választotta, annál a választás egy korábbi eltávolítás után is érvényes marad
+        MIME_BEFORE[$t]="$(user_choice "$t")"
+        is_ours "${MIME_BEFORE[$t]}" || MIME_BEFORE[$t]="$(mime_default "$t")"
+    done
+fi
 rm -f "$APP_DIR/aqulify.desktop"
 cat > "$APP_DIR/$DESKTOP_ID" <<EOF
 [Desktop Entry]
@@ -1441,7 +1570,7 @@ GenericName=$(msg_text en inst.desktopGeneric)
 $(desktop_l10n GenericName inst.desktopGeneric)
 Comment=$(msg_text en inst.desktopComment)
 $(desktop_l10n Comment inst.desktopComment)
-Exec=${BIN_DIR}/aqulify-gui
+Exec=${BIN_DIR}/aqulify-gui${DESKTOP_FILES}
 Icon=${ICON_DIR}/aqulify.png
 Terminal=false
 Categories=AudioVideo;Audio;
@@ -1458,12 +1587,23 @@ for d in "$HOME/Asztal" "$HOME/Desktop"; do
     fi
 done
 
-update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+if [ "$HAVE_GUI" = 0 ]; then
+    write_open_entry ""
+elif command -v gio >/dev/null 2>&1 && command -v xdg-mime >/dev/null 2>&1 && command -v update-desktop-database >/dev/null 2>&1; then
+    register_open_with
+else # e nélkül nem tudjuk megnézni, mi az alapértelmezett: inkább ne kerüljünk a listába
+    write_open_entry ""
+    OPEN_SKIPPED="audio/*, video/*"
+fi
 gtk-update-icon-cache -q "${PREFIX}/share/icons/hicolor" >/dev/null 2>&1 || true
 kbuildsycoca6 >/dev/null 2>&1 || kbuildsycoca5 >/dev/null 2>&1 || true
 # régi (0.x) telepítés maradványa
 rm -f "$PROJECT_DIR/run.sh" 2>/dev/null || true
 ok "$(msg inst.menuOk)"
+if [ "$HAVE_GUI" = 1 ]; then
+    if [ -e "$APP_DIR/$OPEN_ID" ]; then ok "$(msg inst.playerKept)"; fi
+    if [ -n "$OPEN_SKIPPED" ]; then warn "$(msg inst.openWithSkipped "$OPEN_SKIPPED")"; fi
+fi
 
 # ------------------------------------------------------------------ 6. alapértelmezett kimenet
 say "\n$(msg inst.step6)"

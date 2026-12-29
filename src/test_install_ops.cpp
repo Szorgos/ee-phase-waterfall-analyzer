@@ -21,14 +21,19 @@
 #define _UNICODE
 #endif
 #include "../windows/installer/install_ops.hpp"
+#include "../windows/installer/open_with.hpp"
+#include "../windows/gui/open_files_win.hpp"
 #include "../windows/engine/tray.hpp"
 
 #include <winioctl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cwctype>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace aether_setup;
@@ -1138,6 +1143,81 @@ int main() {
         g_scheduled.clear();
     }
 
+    // ---------------------------------------------------------------- 4b. eltávolítás: a mentett beállítások
+    {
+        std::printf("\nEltávolítás: a mentett beállítások (a gép valódi adatmappáihoz nem nyúl)\n");
+        const std::wstring home = joinPath(tmp, L"adatok");
+        const std::vector<std::wstring> parents = { joinPath(home, L"ProgramData"), joinPath(home, L"Local"), L"", joinPath(home, L"Roaming") };
+        const std::wstring roam = parents[3], ours = joinPath(roam, L"Aqulify"), other = joinPath(roam, L"Aqulify Remote"),
+                           music = joinPath(home, L"Zene");
+        for (const auto& d : { joinPath(parents[0], L"Aqulify"), joinPath(parents[1], L"Aqulify"), joinPath(ours, L"measurements"), other, music }) createDirs(d);
+        writeText(joinPath(parents[0], L"Aqulify\\params.bin"), "x");
+        writeText(joinPath(ours, L"presets.json"), "{}");
+        writeText(joinPath(ours, L"measurements\\1.json"), "{}");
+        writeText(joinPath(other, L"idegen.txt"), "idegen");
+        writeText(joinPath(music, L"szam.flac"), "zene");
+        const bool link = makeJunction(joinPath(ours, L"zene-hivatkozas"), music);
+
+        // Ugyanaz a két lépés, mint az eltávolítóban: kérdés, majd csak igen esetén törlés
+        int asked = 0;
+        auto uninstall = [&](bool silent, int answer) {
+            return savedDataRemovalWanted(silent, [&] { ++asked; return answer; }) ? removeSavedData(parents) : std::vector<std::wstring>{};
+        };
+        auto intact = [&] {
+            return exists(joinPath(parents[0], L"Aqulify\\params.bin")) && exists(joinPath(parents[1], L"Aqulify")) &&
+                   exists(joinPath(ours, L"presets.json")) && exists(joinPath(ours, L"measurements\\1.json"));
+        };
+        uninstall(true, IDYES);
+        CHECK(asked == 0 && intact(), "csendes eltávolítás: nem kérdez, és minden beállítás megmarad");
+        uninstall(false, IDNO);
+        CHECK(asked == 1 && intact(), "„Nem” válasznál minden beállítás megmarad");
+        uninstall(false, IDCANCEL);
+        CHECK(intact(), "ami nem „Igen”, attól sem töröl");
+        std::vector<std::wstring> left = uninstall(false, IDYES);
+        CHECK(left.empty() && !exists(ours) && !exists(joinPath(parents[0], L"Aqulify")) && !exists(joinPath(parents[1], L"Aqulify")),
+              "„Igen” válasznál mindhárom adatmappa törlődik, a profiloké is");
+        CHECK(readText(joinPath(other, L"idegen.txt")) == "idegen" && exists(parents[0]) && exists(parents[1]), "a mellettük lévő idegen mappa és a szülőmappák megmaradnak");
+        CHECK(link && readText(joinPath(music, L"szam.flac")) == "zene", "a mappából kifelé mutató hivatkozást nem követi: a zenefájl megmarad");
+        CHECK(uninstall(false, IDYES).empty(), "hiányzó adatmappák: nincs teendő");
+
+        // Ha maga az adatmappa hivatkozás, csak a hivatkozás tűnik el; ha a szülője az, nem töröl, és ezt meg is mondja
+        const bool swapped = makeJunction(ours, music);
+        left = uninstall(false, IDYES);
+        CHECK(swapped && left.empty() && !exists(ours) && readText(joinPath(music, L"szam.flac")) == "zene",
+              "hivatkozásra cserélt adatmappa: csak a hivatkozás törlődik, a célja nem");
+        const std::wstring gate = joinPath(home, L"Atjaro");
+        createDirs(ours);
+        writeText(joinPath(ours, L"presets.json"), "{}");
+        const bool gated = makeJunction(gate, roam);
+        left = removeSavedData({ gate });
+        CHECK(gated && left.size() == 1 && left[0] == leftBehindText(joinPath(gate, L"Aqulify"), true) && exists(joinPath(ours, L"presets.json")),
+              "hivatkozáson át elért szülőmappa: nem töröl, és megnevezi a helyén maradt mappát");
+        RemoveDirectoryW(gate.c_str());
+
+        // Kinek a fiókjával futunk: azonos, eltérő, ismeretlen. A valódi mappáknak csak a listája készül el, törlés nélkül.
+        const std::vector<BYTE> me = processUserSid(GetCurrentProcess());
+        std::vector<BYTE> sys(SECURITY_MAX_SID_SIZE);
+        DWORD sysLen = SECURITY_MAX_SID_SIZE;
+        const bool haveSys = CreateWellKnownSid(WinLocalSystemSid, nullptr, sys.data(), &sysLen) != 0;
+        CHECK(!me.empty() && compareUsers(me, me) == RunningAs::SignedInUser, "azonos fiók: a bejelentkezett felhasználó");
+        CHECK(haveSys && compareUsers(me, sys) == RunningAs::OtherUser && compareUsers(sys, me) == RunningAs::OtherUser, "eltérő fiók: másik felhasználó");
+        CHECK(compareUsers(me, {}) == RunningAs::Unknown && compareUsers({}, me) == RunningAs::Unknown && compareUsers({}, {}) == RunningAs::Unknown &&
+              processUserSid(nullptr).empty() && runningAs(nullptr) == RunningAs::Unknown, "hiányzó azonosító vagy asztal: ismeretlen");
+        HWND own = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        CHECK(own && runningAs(own) == RunningAs::SignedInUser, "az ablak folyamatából olvasva is azonos");
+        if (own) DestroyWindow(own);
+        const std::vector<std::wstring> mine = savedDataParents(RunningAs::SignedInUser);
+        CHECK(mine.size() == 3 && mine[1] == knownFolder(FOLDERID_LocalAppData) && mine[2] == knownFolder(FOLDERID_RoamingAppData) && !mine[1].empty() && !mine[2].empty(),
+              "azonos fióknál a két felhasználói mappa is törölhető");
+        for (const RunningAs who : { RunningAs::OtherUser, RunningAs::Unknown }) {
+            const std::vector<std::wstring> common = savedDataParents(who);
+            CHECK(common.size() == 1 && common[0] == knownFolder(FOLDERID_ProgramData), "%s fióknál csak a ProgramData törölhető",
+                  who == RunningAs::OtherUser ? "eltérő" : "ismeretlen");
+        }
+        deleteTreeImpl(home, Defer::Never);
+        g_scheduled.clear();
+    }
+
     // ---------------------------------------------------------------- 5. régi program: beállítások és telepítési mappa
     std::printf("\n[5] Régi program: a beállítások átvétele és a régi telepítési mappa\n");
     {
@@ -1418,6 +1498,172 @@ int main() {
     }
 
     // ---------------------------------------------------------------- csendes frissítés: a gépet újra kell indítani (K37)
+    std::printf("\n[K38] „Megnyitás ezzel”: bejegyzések, és a fájl átadása a futó ablaknak\n");
+    {
+        const std::wstring classes = L"Software\\Aqulify-teszt-k38-" + std::to_wstring(GetCurrentProcessId());
+        const auto value = [&](const std::wstring& sub, const wchar_t* name) { return regReadString(HKEY_CURRENT_USER, (classes + L"\\" + sub).c_str(), name); };
+        const auto has = [&](const std::wstring& sub, const wchar_t* name) {
+            return RegGetValueW(HKEY_CURRENT_USER, (classes + L"\\" + sub).c_str(), name, RRF_RT_ANY, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+        };
+        // a kulcs teljes tartalma szövegként: így látszik minden, ami maradt vagy megváltozott
+        std::function<std::wstring(const std::wstring&)> dump = [&](const std::wstring& key) {
+            std::wstring out;
+            HKEY k;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return out;
+            wchar_t n[512];
+            for (DWORD i = 0, c = 512; RegEnumValueW(k, i, n, &c, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, c = 512)
+                out += key + L" | " + n + L" = " + regReadString(HKEY_CURRENT_USER, key.c_str(), n) + L"\n";
+            for (DWORD i = 0, c = 512; RegEnumKeyExW(k, i, n, &c, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, c = 512) {
+                const std::wstring sub = key + L"\\" + n;
+                out += sub + L"\n" + dump(sub);
+            }
+            RegCloseKey(k);
+            return out;
+        };
+        const auto put = [&](const std::wstring& sub, const wchar_t* name, const wchar_t* v) { regWriteString(HKEY_CURRENT_USER, (classes + L"\\" + sub).c_str(), name, v); };
+        regDeleteTree(HKEY_CURRENT_USER, classes.c_str());
+        // idegen bejegyzések: ezeknek mindenhol érintetlenül kell maradniuk
+        put(L".mkv", nullptr, L"Masik.Lejatszo");
+        put(L".mkv\\OpenWithProgids", L"Masik.Lejatszo", L"");
+        put(L".flac", L"PerceivedType", L"audio");
+        put(L"Applications\\masik.exe\\shell\\open\\command", nullptr, L"masik.exe %1");
+        const std::wstring before = dump(classes);
+
+        const std::wstring exe = L"C:\\Program Files\\Aqulify\\AqulifyGui.exe";
+        CHECK(registerOpenWith(exe, HKEY_CURRENT_USER, classes, false), "a bejegyzés sikerül");
+        const std::wstring once = dump(classes);
+        CHECK(value(L"Aqulify.Media\\shell\\open\\command", nullptr) == L"\"" + exe + L"\" \"%1\"" &&
+              value(L"Applications\\AqulifyGui.exe\\shell\\open\\command", nullptr) == L"\"" + exe + L"\" \"%1\"", "a parancs: az ablak programja, idézőjelek közt a fájl");
+        CHECK(has(L".mkv\\OpenWithProgids", kOpenProgId) && has(L".flac\\OpenWithProgids", kOpenProgId) && has(L"Applications\\AqulifyGui.exe\\SupportedTypes", L".dsf"),
+              "film és zene is felkerül a listára");
+        CHECK(value(L".mkv", nullptr) == L"Masik.Lejatszo" && has(L".mkv\\OpenWithProgids", L"Masik.Lejatszo"), "a meglévő társítás és a másik program a helyén marad");
+        CHECK(!has(L".mp4", nullptr) && !has(L".txt\\OpenWithProgids", kOpenProgId), "alapértelmezettet nem állít, más fájltípushoz nem nyúl");
+        registerOpenWith(exe, HKEY_CURRENT_USER, classes, false);
+        CHECK(dump(classes) == once, "frissítés: ugyanaz az állapot, semmi nem duplázódik");
+        put(L".régi\\OpenWithProgids", L"x", L"");
+        unregisterOpenWith(HKEY_CURRENT_USER, classes, false);
+        regDeleteTree(HKEY_CURRENT_USER, (classes + L"\\.régi").c_str());
+        CHECK(dump(classes) == before, "eltávolítás után pontosan az eredeti állapot marad");
+        regDeleteTree(HKEY_CURRENT_USER, classes.c_str());
+
+        // --- mit nyithat meg
+        const std::wstring dir = joinPath(tmp, L"k38 – próba");
+        createDirs(joinPath(dir, L"mappa.mkv"));
+        const auto file = [&](const wchar_t* n) { const std::wstring p = joinPath(dir, n); writeFileBytes(p, "x", 1); return p; };
+        const std::wstring film = file(L"árvíztűrő 2.mkv"), film10 = file(L"árvíztűrő 10.mkv"), song = file(L"dal.FLAC"), text = file(L"jegyzet.txt");
+        CHECK(aq_open::wellFormed(film) && aq_open::wellFormed(song) && aq_open::existsFile(film), "film és zene, ékezettel, nagybetűs kiterjesztéssel is");
+        CHECK(!aq_open::wellFormed(text) && !aq_open::wellFormed(L"C:\\zene\\a.ape") && !aq_open::existsFile(joinPath(dir, L"nincs.mkv")) &&
+              !aq_open::existsFile(joinPath(dir, L"mappa.mkv")), "más típus, a lejátszó által nem ismert zene, hiányzó fájl és mappa nem");
+        const std::wstring nas = L"\\\\NAS\\zene\\Előadó\\a.flac";
+        CHECK(aq_open::wellFormed(nas) && aq_open::wellFormed(L"\\\\192.168.1.5\\film\\b.mkv"), "hálózati megosztás fájlja igen");
+        CHECK(!aq_open::wellFormed(L"\\\\?\\" + film) && !aq_open::wellFormed(L"\\\\.\\C:\\a.mkv") && !aq_open::wellFormed(L"\\\\?\\UNC\\NAS\\zene\\a.flac") &&
+              !aq_open::wellFormed(L"\\\\NAS\\a.flac") && !aq_open::wellFormed(L"\\\\\\zene\\a.flac") && !aq_open::wellFormed(L"\\\\NAS\\\\a.flac"),
+              "eszközútvonal, és ami nem \\\\gép\\megosztás\\fájl alakú, nem");
+        CHECK(!aq_open::wellFormed(L"https://pelda.hu/a.mkv") && !aq_open::wellFormed(L"file:///C:/a.mkv") && !aq_open::wellFormed(L"\\\\pelda.hu@SSL\\dav\\a.mkv") &&
+              !aq_open::wellFormed(L"\\\\pelda.hu@8080\\dav\\a.mkv"), "webcím és webes megosztás nem");
+        CHECK(!aq_open::wellFormed(film + L":adat.mkv") && !aq_open::wellFormed(dir + L"\\mappa.mkv\\..\\dal.FLAC") && !aq_open::wellFormed(L""),
+              "másik adatfolyam és feloldatlan útvonal nem");
+        std::wstring a0 = L"AqulifyGui.exe", a1 = L"--valami", a2 = film, a3 = text;
+        wchar_t* args[] = { a0.data(), a1.data(), a2.data(), a3.data() };
+        const aq_open::Request r = aq_open::fromArgs(4, args);
+        CHECK(r.asked && r.files.size() == 1 && r.files[0] == film, "a paraméterekből csak a megnyitható fájl marad");
+        CHECK(!aq_open::fromArgs(2, args).asked, "kapcsoló nem fájl");
+        std::wstring a4 = nas;
+        wchar_t* share[] = { a0.data(), a4.data() };
+        CHECK(aq_open::fromArgs(2, share).files == std::vector<std::wstring>{ nas }, "parancssorból a megosztott fájl is átjut");
+        wchar_t* bad[] = { a0.data(), a3.data() };
+        const aq_open::Request refused = aq_open::fromArgs(2, bad);
+        CHECK(refused.asked && refused.files.empty(), "csak elutasított fájl: a kérés megvan, a lap szólhat róla");
+
+        // --- átadás valódi üzenettel, egy másik szál ablakának
+        struct Seen { aq_open::Request r; bool user = false, taken = false; int count = 0; };
+        static Seen seen;
+        std::atomic<HWND> window{ nullptr };
+        std::thread host([&] {
+            WNDCLASSW c{};
+            c.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+                if (m == WM_COPYDATA) {
+                    ++seen.count;
+                    seen.user = aq_open::sameUser(reinterpret_cast<HWND>(w));
+                    seen.taken = aq_open::unpack(reinterpret_cast<const COPYDATASTRUCT*>(l), seen.r);
+                    return seen.user && seen.taken;
+                }
+                if (m == WM_CLOSE) { DestroyWindow(h); PostQuitMessage(0); return 0; }
+                return DefWindowProcW(h, m, w, l);
+            };
+            c.hInstance = GetModuleHandleW(nullptr);
+            c.lpszClassName = L"AqTesztK38";
+            RegisterClassW(&c);
+            window = CreateWindowExW(0, c.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, c.hInstance, nullptr);
+            MSG m;
+            while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        });
+        while (!window) Sleep(1);
+        CHECK(aq_open::send(window, { film10, film, text }) && seen.user && seen.r.files.size() == 2 && seen.r.files[0] == film10,
+              "az átadás megérkezik, és a fogadó is kiszűri, ami nem nyitható meg");
+        CHECK(aq_open::send(window, { nas }) && seen.r.files == std::vector<std::wstring>{ nas }, "üzenetben is átjut a megosztott fájl");
+        CHECK(aq_open::send(window, {}) && seen.r.asked && seen.r.files.empty(), "üres kérés is átmegy (elutasított fájl)");
+        const auto raw = [&](ULONG_PTR id, const void* p, DWORD n, HWND from) {
+            COPYDATASTRUCT c{ id, n, const_cast<void*>(p) };
+            return SendMessageW(window, WM_COPYDATA, reinterpret_cast<WPARAM>(from), reinterpret_cast<LPARAM>(&c));
+        };
+        const std::wstring good = aq_open::pack({ film });
+        CHECK(!raw(1, good.data(), static_cast<DWORD>(good.size() * 2), window) && !raw(aq_open::kCopyId, good.data(), static_cast<DWORD>(good.size() * 2 - 1), window) &&
+              !raw(aq_open::kCopyId, good.data(), static_cast<DWORD>(good.size() * 2 - 2), window) && !raw(aq_open::kCopyId, nullptr, 0, window),
+              "idegen azonosító, csonka, lezáratlan és üres üzenet: elutasítva");
+        CHECK(!raw(aq_open::kCopyId, good.data(), static_cast<DWORD>(good.size() * 2), nullptr), "küldő nélküli üzenet: elutasítva");
+        const std::wstring big(aq_open::kMaxChars + 1, L'\0');
+        CHECK(!raw(aq_open::kCopyId, big.data(), static_cast<DWORD>(big.size() * 2), window), "túl nagy üzenet: elutasítva");
+        PostMessageW(window, WM_CLOSE, 0, 0);
+        host.join();
+
+        // --- a létezés ellenőrzése: egy nem válaszoló tároló sem tartja fel az ablakot, és más fájlt sem
+        MSG drained;
+        PeekMessageW(&drained, nullptr, 0, 0, PM_NOREMOVE);
+        const HWND mine = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        const auto next = [&](aq_open::Checker& c) {   // a következő kész kérés
+            for (const ULONGLONG until = GetTickCount64() + 20000; GetTickCount64() < until; Sleep(2)) {
+                MSG m;
+                while (PeekMessageW(&m, mine, WM_APP, WM_APP, PM_REMOVE))
+                    if (auto l = c.collect(); !l.empty()) return l.front();
+            }
+            return aq_open::Request{};
+        };
+        aq_open::Checker check;
+        const HANDLE answer = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        check.start(mine, WM_APP, { { nas }, true }, [&](const std::wstring&) { return WaitForSingleObject(answer, 20000) == WAIT_OBJECT_0; });
+        check.start(mine, WM_APP, { { film, joinPath(dir, L"nincs.mkv") }, true });
+        const aq_open::Request local = next(check);
+        CHECK(WaitForSingleObject(answer, 0) == WAIT_TIMEOUT && local.files == std::vector<std::wstring>{ film }, "a helyi fájl átjut, amíg a tároló hallgat; a hiányzó kimarad");
+        SetEvent(answer);
+        CHECK(next(check).files == std::vector<std::wstring>{ nas }, "a tároló válasza után az ott lévő fájl is átjut");
+        check.start(mine, WM_APP, { { nas }, true }, [](const std::wstring&) { return false; });
+        const aq_open::Request gone = next(check);
+        CHECK(gone.asked && gone.files.empty(), "elérhetetlen tároló: elutasított kérés, a lap szól róla");
+        CloseHandle(answer);
+        DestroyWindow(mine);
+
+        // --- a lap dobozában
+        const auto quote = [](const std::wstring& w) { return "\"" + aq_open::utf8(w.substr(w.find_last_of(L'\\') + 1)) + "\""; };
+        aq_open::Inbox box;
+        box.put({ { film10 }, true });
+        box.put({ { film }, true });
+        box.put({ { film }, true });
+        const std::string first = box.take(100000, quote);
+        CHECK(first == "{\"files\":[{\"path\":\"árvíztűrő 2.mkv\",\"kind\":\"video\"},{\"path\":\"árvíztűrő 10.mkv\",\"kind\":\"video\"}],\"add\":false,\"refused\":false}",
+              "a külön érkezők egy csomagban, név szerint, ismétlés nélkül: %s", first.c_str());
+        CHECK(aq_open::filesJson({ song, film10, film }, false, false, quote) ==
+                  "{\"files\":[{\"path\":\"dal.FLAC\",\"kind\":\"music\"},{\"path\":\"árvíztűrő 10.mkv\",\"kind\":\"video\"},{\"path\":\"árvíztűrő 2.mkv\",\"kind\":\"video\"}],\"add\":false,\"refused\":false}" &&
+              aq_open::filesJson({}, false, true, quote) == "{\"files\":[],\"add\":false,\"refused\":true}", "behúzás: ugyanez az alak, a húzás sorrendjében");
+        CHECK(box.take(100001, quote) == "{\"files\":[],\"add\":false,\"refused\":false}", "az átvétel után üres");
+        box.put({ { song }, true });
+        CHECK(box.take(102000, quote).find("\"kind\":\"music\"}],\"add\":true") != std::string::npos, "a rögtön utána érkező ugyanahhoz a kijelöléshez tartozik");
+        box.put({ { film }, true });
+        CHECK(box.take(200000, quote).find("\"add\":false") != std::string::npos, "a későbbi új megnyitás");
+        box.put({ {}, true });
+        CHECK(box.take(300000, quote) == "{\"files\":[],\"add\":false,\"refused\":true}", "elutasított fájl: a lap megtudja");
+    }
+
     std::printf("\n[K37] Csendes frissítés: jelzés a motornak, ha a hangszolgáltatás nem indult újra\n");
     {
         using namespace ee_analyzer;

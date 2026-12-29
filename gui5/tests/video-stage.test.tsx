@@ -17,7 +17,7 @@ import { bindNativeVideo, codecName, STORAGE_VIDEO_SCREEN, useVideoStore, videoV
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { REACTION_S, RESUME_CARD_MS } from "@/views/nowplaying/VideoPanels";
 import { FEDORA_COMMANDS } from "@/views/nowplaying/CodecGuide";
-import { isVideoUrl } from "@/views/nowplaying/VideoOpen";
+import { isVideoUrl } from "@/components/OpenMenu";
 import { VideoDrop } from "@/views/nowplaying/VideoQueue";
 import { ASK_IDLE_MS, ScreenChooser } from "@/views/nowplaying/VideoScreen";
 import { VIDEO_IDLE_MS } from "@/views/nowplaying/VideoStage";
@@ -113,7 +113,7 @@ const media = (m: Record<string, unknown>) =>
   act(() => usePlayerStore.setState({ media: { ...usePlayerStore.getState().media, available: true, playing: false, live: false, position: 0, duration: 6000, can: { ...usePlayerStore.getState().media.can, seek: true }, ...m } }));
 
 const menu = async (item: string) => {
-  await act(async () => { q("btn-video-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
+  await act(async () => { q("player-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
   await act(async () => { q(item)!.click(); await vi.advanceTimersByTimeAsync(50); });
 };
 const type = (id: string, v: string) => act(() => {
@@ -133,9 +133,9 @@ describe("videó a Most szól nézetben", () => {
     const box = document.createElement("div");
     document.body.appendChild(box);
     const r2 = createRoot(box);
-    act(() => r2.render(<QueuePanel />));
+    act(() => r2.render(<PlayerBar />));
     state({ status: "idle", token: 0 });
-    await menu("video-open-url");
+    await menu("open-url");
     type("video-url-input", "file:///etc/passwd");
     act(() => q("btn-video-url-open")!.click());
     expect(q("video-url-bad")).not.toBeNull();
@@ -291,6 +291,32 @@ describe("videó a Most szól nézetben", () => {
     expect(q("video-too-loud")).toBeNull();
   });
 
+  it("lassú H.264-dekóder: gomb a kodeklaphoz, de csak mért lemaradásnál, és csak Fedorán", () => {
+    const megy = (slowDecoder: boolean, codecGuide: "" | "fedora", avsyncMs: number) => {
+      act(() => useVideoStore.setState({ codecGuide }));
+      start();
+      nativeEvent({ token: 7, event: "loaded", container: "matroska", bytes: 1e9, slowDecoder });
+      for (let i = 0; i < 20; i++) nativeEvent({ token: 7, event: "position", position: i / 4, playing: true, avsyncMs, dropped: 0, frame: i * 6, wait: "" });
+    };
+    megy(true, "fedora", 5);
+    expect(q("video-slow")).toBeNull();   // a lassú dekóder is bírja ezt a filmet: nincs jelzés
+    megy(false, "fedora", 900);
+    expect(q("video-slow")).not.toBeNull();
+    expect(q("btn-codec-guide-slow")).toBeNull();   // a gép lassú, nem a dekóder
+    megy(true, "", 900);
+    expect(q("btn-codec-guide-slow")).toBeNull();   // máshol a két parancs nem segít
+    megy(true, "fedora", 900);
+    expect(q("video-slow")!.textContent).toContain("a kép elmaradhat a hangtól");
+    expect(q("btn-codec-guide-slow")!.textContent).toBe("H.264: mit tehetek?");
+    click("btn-codec-guide-slow");
+    const lap = document.querySelector('[data-testid="dialog-codec-guide"]')!;
+    expect(lap.querySelector("h3")!.textContent).toBe("A H.264-dekóder lassú ehhez a filmhez");
+    expect([...lap.querySelectorAll("code")].map((c) => c.textContent)).toEqual([...FEDORA_COMMANDS]);
+    act(() => lap.querySelector<HTMLButtonElement>('[data-testid="btn-codec-back"]')!.click());
+    expect(document.querySelector('[data-testid="codec-guide"]')).toBeNull();
+    act(() => useVideoStore.setState({ codecGuide: "" }));
+  });
+
   it("akadozás a szűkített H.264-dekóderrel: nem a gépet hibáztatja", () => {
     start();
     nativeEvent({ token: 7, event: "loaded", container: "matroska", bytes: 1e9, slowDecoder: true });
@@ -352,6 +378,7 @@ describe("videó a Most szól nézetben", () => {
     state({ status: "idle", token: 0 });
     expect(listAsked).toBeGreaterThan(0);
     ingest({ type: "video_list", items: [item("v_a", { available: false }), item("v_b", { position: 0 }), item("v_c", { title: "Hajnali vonat" }), item("v_d", { title: "Másik", position: 4000 })] });
+    media({ title: "Zene" });   // zene közben a sor panelján van; ha nem szól semmi, a színpadon (megnyitas.test.tsx)
     beside(<QueuePanel />, () => {
       expect(q("btn-video-resume-row")!.textContent).toBe("FolytatásHátravan 1 óra 5 percHajnali vonat");
       expect(native.filter((n) => n.op === "poster")).toEqual([{ op: "poster", ids: ["v_c"] }]);
@@ -376,6 +403,26 @@ describe("videó a Most szól nézetben", () => {
       };
       expect([other(["Files"]), other(["text/plain"])]).toEqual([true, false]);   // idegen fájl nem veszi át az ablak helyét
       expect(q("video-drop")).toBeNull();
+      expect(native.some((n) => n.op === "drop")).toBe(false);
+      // zenét is átadó ablaknál a fel nem ismert típus (DSD) célterület nélkül is az ablakhoz kerül; a húzott hivatkozás nem
+      act(() => useVideoStore.setState({ audioDrop: true }));
+      expect(other(["text/uri-list"])).toBe(true);
+      expect(native.some((n) => n.op === "drop")).toBe(false);
+      expect(other(["Files"])).toBe(true);
+      expect(native.filter((n) => n.op === "drop")).toHaveLength(1);
+      // húzás közben az ismeretlen típus célterületet kap, semleges felirattal; a kép és a szöveg nem
+      const over = (type: string) => {
+        const e = new Event("dragover", { cancelable: true }) as Event & { dataTransfer?: unknown };
+        e.dataTransfer = { types: ["Files"], items: [{ kind: "file", type }], dropEffect: "copy" };
+        act(() => { window.dispatchEvent(e); });
+        return q("video-drop")?.textContent;
+      };
+      expect([over("image/png"), over("text/plain"), over("")]).toEqual([undefined, undefined, "Megnyitás"]);
+      act(() => { window.dispatchEvent(new Event("drop", { cancelable: true })); });
+      expect(native.filter((n) => n.op === "drop")).toHaveLength(2);
+      expect(q("video-drop")).toBeNull();
+      act(() => useVideoStore.setState({ audioDrop: false }));
+      expect(over("")).toBeUndefined();
       nativeEvent({ event: "drag", video: true });
       expect(q("video-drop")!.textContent).toBe("Engedd el a lejátszáshoz");
       act(() => { window.dispatchEvent(new Event("drop", { cancelable: true })); });
@@ -613,6 +660,31 @@ describe("videó a Most szól nézetben", () => {
     act(() => useVideoStore.setState({ codecGuide: "" }));
   });
 
+  it("fedorás kodeklap a hanghoz: csak akkor, ha egyik hangsáv sem megy, és a hangot nevezi meg", () => {
+    const sav = (id: number, codec: string, playable?: false) => ({ id, kind: "audio", codec, channels: 6, ...(playable === false ? { playable } : {}) });
+    const nyit = (tracks: unknown[], codecGuide: "" | "fedora") => {
+      act(() => useVideoStore.setState({ codecGuide }));
+      start({ aid: 0, tracks: tracks as VideoStateMessage["tracks"] });
+    };
+    nyit([sav(1, "eac3", false)], "");
+    expect(q("video-no-audio")).not.toBeNull();
+    expect(q("btn-codec-guide-sound")).toBeNull();   // máshol a két parancs nem segít
+    nyit([sav(1, "eac3", false), sav(2, "ac3")], "fedora");
+    expect(q("btn-codec-guide-sound")).toBeNull();   // van lejátszható sáv
+    nyit([sav(1, "cook", false)], "fedora");
+    expect(q("btn-codec-guide-sound")).toBeNull();   // ezt a teljes készlet sem pótolja biztosan
+    nyit([sav(1, "eac3", false)], "fedora");
+    expect(q("btn-codec-guide-sound")!.textContent).toBe("E-AC-3: mit tehetek?");
+    click("btn-codec-guide-sound");
+    const lap = document.querySelector('[data-testid="dialog-codec-guide"]')!;
+    expect(lap.querySelector("h3")!.textContent).toBe("A film hangjához hiányzik a dekóder: E-AC-3");
+    expect(lap.textContent).not.toContain("H.265");
+    expect([...lap.querySelectorAll("code")].map((c) => c.textContent)).toEqual([...FEDORA_COMMANDS]);
+    act(() => lap.querySelector<HTMLButtonElement>('[data-testid="btn-codec-back"]')!.click());
+    expect(document.querySelector('[data-testid="codec-guide"]')).toBeNull();
+    act(() => useVideoStore.setState({ codecGuide: "" }));
+  });
+
   it("a rendszer útmutatója a lapé: a motornak küldött bejelentkezésben nincs benne", async () => {
     window.aqVideoNative = vi.fn(async () => ({ ready: true, mpv: "", decoders: [], screens: [], codecGuide: "fedora" }));
     await act(async () => { useVideoStore.getState().onConnected(); await vi.advanceTimersByTimeAsync(10); });
@@ -814,12 +886,14 @@ describe("videó a Most szól nézetben", () => {
     const other = document.createElement("div");
     document.body.appendChild(other);
     const r2 = createRoot(other);
-    act(() => r2.render(<QueuePanel />));
-    expect(q("btn-video-open")).toBeNull();
+    act(() => r2.render(<><PlayerBar /><QueuePanel /></>));
+    await act(async () => { q("player-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
+    expect(q("open-film")).toBeNull();
+    await act(async () => { q("player-open")!.click(); await vi.advanceTimersByTimeAsync(50); });
     window.aetherPickVideoFile = async () => PATH;
     state({ status: "idle", token: 0 });
     sent = [];
-    await menu("video-open-file");
+    await menu("open-film");
     expect(sent).toContainEqual({ type: "queue_play", source: "files", paths: [PATH] });
     ingest({ type: "queue_result", ok: false, error: "not_video" });
     expect(q("video-open-error")!.textContent).toContain("nem videó");

@@ -148,7 +148,8 @@ export function upsampleStatusLines(status: UpsampleSource | null | undefined, l
         key: "ups.liveOwnActive",
         vars: { src: lsrc, dst: ldst, engine: liveConverterLabel(lu.converter), ms: Math.round(pos(lu.latencyMs)) },
       });
-      if (liveLinear && lu.converter !== "none") lines.push({ id: "liveLinear", tone: "plain", key: "ups.liveBestLinear" });
+      if (lu.shortPath) lines.push({ id: "liveShort", tone: "plain", key: "sq.path.short" });
+      else if (liveLinear && lu.converter !== "none") lines.push({ id: "liveLinear", tone: "plain", key: "ups.liveBestLinear" });
       // Honnan jön a hang (Windows): a kábel keverése után, vagy kizárólagos lejátszótól a forrás saját rátáján
       if (lu.captureMode) {
         const key =

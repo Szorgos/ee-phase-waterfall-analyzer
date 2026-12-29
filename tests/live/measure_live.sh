@@ -24,7 +24,8 @@ pipewire > "$W/pipewire.log" 2>&1 &
 sleep 1.5
 wireplumber > "$W/wireplumber.log" 2>&1 &
 sleep 2.5
-"$TEST"
+# A teszt csak ezzel a jelzéssel indul el (src/live_test_guard.hpp): itt a hang a fenti null-kimenetre megy
+AQ_LIVE_ISOLATED=1 "$TEST"
 rc=$?
 [ $rc -ne 0 ] && { echo "--- pipewire napló ---"; tail -n 20 "$W/pipewire.log"; echo "--- wireplumber napló ---"; tail -n 20 "$W/wireplumber.log"; }
 exit $rc

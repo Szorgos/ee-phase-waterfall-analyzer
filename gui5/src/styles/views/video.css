@@ -88,7 +88,7 @@ html[data-video="full"] .e2-atmo {
   display: grid;
   gap: 14px;
   width: min(720px, 100%);
-  text-align: start;
+  text-align: var(--text-start);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -509,11 +509,117 @@ html[data-video="full"] .e2-atmo {
   left: calc((100% + var(--vid-panel-w) + 12px) / 2);
 }
 
-/* A sor fejlécének „Megnyitás” gombja */
-.aq-btn.aq-vid-open {
+/* „Megnyitás”: az alsó sáv gombja, az üres Most szól lap gombja és a közös menü */
+.e2-playerbar .aq-btn.aq-open-bar {
+  gap: 7px;
+  max-width: 176px;
+  margin-inline-start: 6px;
+  padding-inline: 12px;
+}
+.aq-open-bar > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.aq-open-bar > svg {
   flex-shrink: 0;
-  height: 26px;
-  font-size: 11px;
+}
+.aq-btn.aq-open-bar[data-popup-open] {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+@media (max-width: 1180px) {
+  .aq-open-bar > span,
+  .aq-open-bar > span + svg {
+    display: none;
+  }
+  .e2-playerbar .aq-btn.aq-open-bar {
+    padding-inline: 8px;
+  }
+}
+.aq-menu-popup.aq-open-menu {
+  width: min(320px, calc(100vw - 24px));
+  padding: 6px;
+  border-radius: var(--r-card);
+}
+.aq-open-menu .aq-menu-item {
+  gap: 10px;
+  min-height: 34px;
+}
+.aq-open-menu .aq-menu-item > svg {
+  flex-shrink: 0;
+}
+.aq-open-menu .aq-menu-item > small {
+  margin-inline-start: auto;
+  font: var(--fs-xs) var(--font-mono);
+  color: var(--ink-muted);
+}
+.aq-open-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aq-open-label {
+  padding: 6px 10px 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.aq-np-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 13px;
+  min-height: 0;
+  margin: 16px;
+  padding: 24px;
+  overflow-y: auto;
+  border: 2px dashed transparent;
+  border-radius: var(--r-card);
+  color: var(--ink-muted);
+  text-align: center;
+}
+.aq-np-empty[data-drop="true"] {
+  border-color: var(--border-strong);
+}
+.aq-np-empty > svg {
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
+.aq-np-empty > h2 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.aq-np-empty > p {
+  margin: 0;
+  font-size: var(--fs-h);
+}
+.aq-np-empty > p > button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.aq-np-empty .aq-open-stage {
+  min-height: 40px;
+  padding-inline: 20px;
+  font-size: 15px;
+}
+.aq-np-empty > .aq-vid-resume {
+  width: min(320px, 100%);
+  margin-top: 10px;
+}
+.aq-np-empty > .aq-vid-resume .aq-vid-thumb {
+  width: 96px;
+  height: 54px;
 }
 
 .aq-vid-info.aq-card {

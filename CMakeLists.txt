@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 project(aqulify 
-    VERSION 5.5.1
+    VERSION 5.6.0
     DESCRIPTION "Aqulify - Real-time Phase, Group Delay & Acoustic Waterfall DSP Suite"
     LANGUAGES C CXX
 )
@@ -33,7 +33,7 @@ endif()
 set(EE_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # 1. DSP Mag Könyvtár (Platformfüggetlen Interface könyvtár)
-add_library(aqulify_ee STATIC src/ee_dsp_lsp.cpp src/eq_double_cascade.cpp src/ee_dsp_loudness.cpp src/ee_dsp_stereo_tools.cpp src/ee_dsp_misc.cpp src/ee_dsp_convolver.cpp src/rnn_denoise.cpp)
+add_library(aqulify_ee STATIC src/ee_dsp_lsp.cpp src/eq_double_cascade.cpp src/ee_dsp_loudness.cpp src/ee_dsp_stereo_tools.cpp src/ee_dsp_misc.cpp src/ee_dsp_convolver.cpp src/rnn_denoise.cpp src/work_signal.cpp)
 target_include_directories(aqulify_ee PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aqulify_ee PUBLIC aq_lsp aq_calf aq_bs2b aq_speex aq_zita aq_ebur128)
 target_link_libraries(aqulify_ee PRIVATE aq_rnnoise)
@@ -92,6 +92,10 @@ target_link_libraries(test_dynamics PRIVATE ee_dsp_core Threads::Threads)
 # 6f. Tesztalkalmazás: a Spektrogram „Mit változtat?” képe (igazítás, különbség, elfedés; --bench: terhelés)
 add_executable(test_change_view src/test_change_view.cpp)
 target_link_libraries(test_change_view PRIVATE ee_dsp_core Threads::Threads)
+
+# 6e/2. Tesztalkalmazás: a háttérszálak jelzésre ébrednek (elveszett jelzés, fölösleges körök, leállítás)
+add_executable(test_wakeups src/test_wakeups.cpp)
+target_link_libraries(test_wakeups PRIVATE ee_dsp_core Threads::Threads)
 
 # 6f. Tesztalkalmazás: csúszkák húzása szóló hang közben (kattanás, kiesés, blokkméret, álló beállítás ujjlenyomata; --bench: CPU-idő)
 add_executable(test_drag src/test_drag.cpp)
@@ -205,7 +209,7 @@ if(NOT WIN32)
     target_link_libraries(aq_faad PUBLIC m)
 endif()
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/lyrics.cpp src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_faad soxr Threads::Threads)
@@ -282,6 +286,13 @@ if(WIN32)
 endif()
 target_compile_definitions(test_player PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
+# 9a. Tesztalkalmazás: az „Audiofil úri huncutság” motorrésze (szüneteltetés, lapozástiltás, rögzítés, visszaállás)
+add_executable(test_quiet src/test_quiet.cpp)
+target_link_libraries(test_quiet PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_quiet PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9v2. Tesztalkalmazás: videó a sorban (motoroldal): elosztó, leállás megvárása, gazda, üzenetek, folytatás, régi mentés
 add_executable(test_video_queue src/test_video_queue.cpp)
 target_link_libraries(test_video_queue PRIVATE aq_player ee_dsp_core Threads::Threads)
@@ -346,6 +357,9 @@ target_link_libraries(test_src_ref PRIVATE aq_player soxr Threads::Threads)
 target_include_directories(test_src_ref PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_executable(test_live_upsample_bridge src/test_live_upsample_bridge.cpp)
 target_link_libraries(test_live_upsample_bridge PRIVATE aq_player soxr Threads::Threads)
+# A híd kiírt késése a valódihoz mérve (impulzus, virtuális időben)
+add_executable(test_bridge_delay src/test_bridge_delay.cpp)
+target_link_libraries(test_bridge_delay PRIVATE aq_player soxr Threads::Threads)
 target_include_directories(test_live_upsample_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_executable(test_pw_live_upsample src/test_pw_live_upsample.cpp)
 target_link_libraries(test_pw_live_upsample PRIVATE aq_player soxr Threads::Threads)
@@ -996,7 +1010,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
 install(FILES third_party/faad2/COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME faad2-COPYING.txt)
     install(FILES third_party/fonts/Inter-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME Inter-OFL.txt)
     install(FILES third_party/THIRD-PARTY-LICENSES.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui)
-    install(FILES linux/io.github.szorgos.Aqulify.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES linux/io.github.szorgos.Aqulify.desktop linux/zz-aqulify-open.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.szorgos.Aqulify.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     install(FILES linux/aqulify.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aqulify.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)

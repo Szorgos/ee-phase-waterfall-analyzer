@@ -223,6 +223,7 @@
     }
   ],
   "i18n": [
+    {"regi": "sq.msMixer", "uj": "sq.path.total", "ok": "Az Élő út mindig a teljes, ténylegesen ismert késést írja; a „nem mérhető (APO)” megszűnt, mert a lánc késése Equalizer APO mellett is ismert. Ami nincs benne, azt a Részletek ablak mondja meg (sq.path.missingWindows). A kulcs a fordításokból is kikerült.", "dontes": "2026-12-28, a tulajdonos: „szerintem ebbe a sarokba, ami mindig látszik, ide tényleg a valósat kéne írni”"},
     {"regi": "mono.subBadge", "uj": "ctl.monoSubsonic", "ok": "A Mono sorában álló halvány „Mélyvágás … Hz” felirat helyett a Mélyvágásnak saját sora van, BE/KI kapcsolóval; a frekvenciát a panelje mutatja. A kulcs a fordításokból is kikerült.", "dontes": "2026-12-28, a tulajdonos („Kapjon a Mélyvágás külön sort, saját kapcsolóval?” – „Igen, külön sort”)"},
     {
       "regi": "eq.preampFocusTitle",

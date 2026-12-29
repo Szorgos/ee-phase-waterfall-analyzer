@@ -26,8 +26,8 @@ If the sound comes later than the picture in films, games or calls.
    switches to low latency by itself for browsers and known video players. For other programs choose
    [Always short](ui:sq.cap.mode.short).
 3. **On Linux and Raspberry Pi:** if the sound is late in a browser, choose “Always short”.
-4. Further down, under [Latency](ui:sq.latencySection), check the value of [Live path](ui:sq.liveMs). It shows how much the
-   sound of other programs is delayed. **ms** means thousandths of a second.
+4. Further down, under [Latency](ui:sq.latencySection), check the value of [Live path in total](ui:sq.path.total). It shows how much the
+   sound of other programs is delayed; the parts are listed below it. **ms** means thousandths of a second.
 5. Restart the video and watch a face that is speaking.
 
 For listening to music you can switch back here at any time.
@@ -50,6 +50,9 @@ switching.
 ## Limits
 - No sound processor works entirely without delay, but a few thousandths of a second are not noticeable.
 - About 10 seconds after the video, at a quiet moment, your chosen quality comes back.
-- The “All sound” mode has a delay of its own because of the virtual cable. A difference may remain there even with short
-  filters.
+- The “All audio” mode has a delay of its own. For video it also switches to a short one, but about a tenth of a second
+  remains.
+- If a video starts in “All audio” mode while music is playing, about 0.7 seconds of sound are skipped at the switch. If
+  it was silent before, you hear nothing of this.
+- If you press “I listen to music in it” while sound is playing, about the last 0.7 seconds are repeated.
 - On macOS, recognising the sound source needs at least version 14.2.

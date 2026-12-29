@@ -137,6 +137,7 @@ const dbRange = (page) => page.getAttribute('[data-testid="select-eq-db-range"]'
       localStorage.setItem("aqulify_lang", "hu");
       localStorage.setItem("aqulify_whatsnew_seen", "99.0.0");
       localStorage.setItem("aqulify_upd_auto", "0");
+      localStorage.setItem("aqulify_upd_auto", "0");
     } catch (_e) {}
   });
   await page.goto(uiUrl(port));

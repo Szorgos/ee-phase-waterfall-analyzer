@@ -209,7 +209,12 @@ struct BridgeCallbacks {
     std::shared_ptr<Relay> relay = std::make_shared<Relay>();
     void send(const std::string& text) const { if (broadcast) broadcast(text); else relay->send(text); }
     /** Van-e csatlakozott távoli (telefonos) kliens (4d). */
-    std::function<bool()> hasRemoteClient;
+    std::shared_ptr<std::atomic<bool>> hasRemoteClient = std::make_shared<std::atomic<bool>>(false);
+    /**
+     * A most kiszolgált queueRequest küldője a saját gép vagy rendszergazda jogú párosított eszköz-e. A híd írja a hívás előtt;
+     * megosztott, mert a híd a visszahívások másolatával dolgozik, a zenetár pedig az eredetit látja.
+     */
+    std::shared_ptr<std::atomic<bool>> senderIsAdmin = std::make_shared<std::atomic<bool>>(false);
     /**
      * A saját gép UPnP-vevőjének UDN-je ("uuid:…"), hogy a streamer-felderítés ("discover_streamers") ne mutassa
      * önmagát (opcionális; ahol nincs vevő, nincs mit kiszűrni). A híd szálán hívódik.
@@ -227,8 +232,8 @@ struct BridgeCallbacks {
     std::function<void(const std::vector<streamer::Device>& devices)> streamersFound;
     std::function<std::string(const std::string& id)> streamerSinkJson;
     /**
-     * Videó (video_controller.hpp; ha be van kötve, a "caps" mezőben "video" áll). videoHost: "video_host" és
-     * "video_event", csak helyi, a helyi kulccsal azonosított klienstől (client: a kapcsolat sorszáma); videoHostGone: egy
+     * Videó (video_controller.hpp; ha be van kötve, a "caps" mezőben "video" áll). videoHost: "video_host",
+     * "video_event" és "video_paths", csak helyi, a helyi kulccsal azonosított klienstől (client: a kapcsolat sorszáma); videoHostGone: egy
      * kapcsolat megszűnt; videoSet: "video_set" bármely klienstől; videoStateJson: a "video_state" üzenet, amit
      * csatlakozáskor és a videoVersion növekedésekor mindenki megkap (Bluetooth-kliens nem). Az útvonal csak a relay
      * sendTo()-ján, a gazdának megy ki.
@@ -236,7 +241,7 @@ struct BridgeCallbacks {
     std::function<void(uint64_t client, const std::string& type, const json::Value& msg)> videoHost;
     std::function<void(uint64_t client)> videoHostGone;
     std::function<void(const json::Value& msg, bool remote)> videoSet;
-    /** "video_list" bármely klienstől; a válasz a relay sendTo()-ján jön, amikor kész. */
+    /** "video_list" a saját gépről vagy rendszergazda jogú eszközről; a válasz a relay sendTo()-ján jön, amikor kész. */
     std::function<void(uint64_t client)> videoList;
     std::function<std::string()> videoStateJson;
     std::function<uint64_t()> videoVersion;
@@ -300,6 +305,8 @@ struct BridgeCallbacks {
      * a híd a hangopciók üzemmódjából dönt (felismerés nélkül csak a Mindig rövid korlátoz, livesrc::capWithoutDetection).
      */
     std::function<bool()> liveCapActive;
+    /** A betöltött impulzusválasz saját késése ezzel a beállítással (ms; AetherChain::irDelaySeconds). Ha nincs, 0. */
+    std::function<double(const ParamData&)> irDelayMs;
     std::function<std::string()> liveCapStatus;
     /**
      * Az élő út láncának tényleges késése (ms; AetherChain::audibleDelayMs), ugyanaz, amit a videó és a böngészőbővítmény
@@ -742,7 +749,6 @@ public:
     bool start(BridgeCallbacks cb) {
         cb_ = std::move(cb);
         if (!cb_.broadcast) cb_.broadcast = [this](const std::string& text) { broadcast(text); };
-        if (!cb_.hasRemoteClient) cb_.hasRemoteClient = [this]() -> bool { return hasRemoteClient(); };
         if (!net::startup()) {
             std::cerr << "[WS Bridge] Socket alrendszer indítása sikertelen!\n";
             return false;
@@ -805,9 +811,13 @@ public:
         streamerCancel_ = false;
         cb_.relay->bind([this](const std::string& text) { postBroadcast(text); });
         cb_.relay->bindTo([this](uint64_t client, const std::string& text) {
-            std::lock_guard<std::mutex> lk(outboxMu_);
-            outboxTo_.emplace_back(client, text);
+            {
+                std::lock_guard<std::mutex> lk(outboxMu_);
+                outboxTo_.emplace_back(client, text);
+            }
+            waker_.wake();
         });
+        waker_.open();
         running_ = true;
         thread_ = std::thread(&WebSocketBridge::run, this);
         return true;
@@ -815,13 +825,17 @@ public:
 
     /** Szálbiztos üzenet mindenkinek: a híd szála küldi ki (pl. a mérés munkaszálából). */
     void postBroadcast(const std::string& text) {
-        std::lock_guard<std::mutex> lk(outboxMu_);
-        outbox_.push_back(text);
+        {
+            std::lock_guard<std::mutex> lk(outboxMu_);
+            outbox_.push_back(text);
+        }
+        waker_.wake();
     }
 
     void stop() {
         if (cb_.relay) { cb_.relay->bind(nullptr); cb_.relay->bindTo(nullptr); }   // előbb a platform szálai felé zárul a csatorna
         if (!running_.exchange(false)) return;
+        waker_.wake();
         if (thread_.joinable()) thread_.join();
         stopEqRespWorker();
         measure_.reset();   // egy futó mérés leáll, a lánc visszaáll
@@ -1082,7 +1096,8 @@ private:
     void run() {
         SpectrumAnalyzer analyzer(4096, 160);
         SpectrumAnalyzer fineAnalyzer(4096, kFineSpectrumBands);   // csak akkor dolgozik, ha van kérő kliens
-        bool fineActive = false;
+        bool fineActive = false, analyzing = true;
+        net::PollSet waitSet;
         std::vector<float> chunk(8192 * 2);
         auto lastSpectrum = clock::now();
         auto lastStatus = clock::now();
@@ -1101,6 +1116,8 @@ private:
         aq::wd::Heartbeat hb("bridge");
 
         while (running_) {
+            waker_.begin();   // előbb a jelzés átvétele, és csak utána a munka megnézése
+            const auto roundStart = clock::now();
             hb.beat("bridge: loop");
             acceptNew(listener_, false);
             if (remoteListener_ != net::kInvalidSocket) acceptNew(remoteListener_, true);
@@ -1131,6 +1148,13 @@ private:
                 hb.beat("bridge: pullAudio");
                 const double inSr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
                 const double sr = inSr > 0 ? inSr : 48000.0;
+                // Spektrumkérő nélkül a hang elemzés nélkül ürül; a következő kérő üres elemzővel kezd, nem egy régi hanggal
+                const bool analyze = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum; });
+                if (analyze && !analyzing) {
+                    analyzer = SpectrumAnalyzer(4096, 160);
+                    fineAnalyzer = SpectrumAnalyzer(4096, kFineSpectrumBands);
+                }
+                analyzing = analyze;
                 analyzer.setSampleRate(sr);   // a mély sávok decimálásához
                 fineActive = std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum && c->spectrumFine; });
                 if (fineActive) fineAnalyzer.setSampleRate(sr);
@@ -1140,9 +1164,9 @@ private:
                 size_t budget = static_cast<size_t>(elapsed * sr * 2.0) + 1;
                 size_t got;
                 while (budget > 0 && (got = cb_.pullAudio(chunk.data(), std::min(chunk.size() / 2, budget))) > 0) {
-                    analyzer.push(chunk.data(), got);
+                    if (analyzing) analyzer.push(chunk.data(), got);
                     if (fineActive) fineAnalyzer.push(chunk.data(), got);
-                    freshAudio = true;
+                    freshAudio = freshAudio || analyzing;
                     budget -= std::min(budget, got);
                     if (clock::now() - pullStart >= kBridgePullBudget) break;
                 }
@@ -1259,7 +1283,8 @@ private:
                 removeDead();
             }
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            hb.beat("bridge: wait");
+            waitForWork(waitSet, roundStart);
         }
         changeView.stop();
     }
@@ -1328,6 +1353,33 @@ private:
         bool fresh_ = false;
         std::chrono::steady_clock::time_point last_{};
     };
+
+    /**
+     * Várakozás a következő körig: egy foglalat eseményéig vagy a waker_ jelzéséig, de legfeljebb addig, amíg az időhöz kötött
+     * munkák (állapot, jelzés nélküli háttérmunkák) engedik. Ha sok kör követi egymást szinte várakozás nélkül (sűrűn küldő kliens,
+     * hibás foglalat), körönként alszik egyet, hogy ne pörögjön. Egy-egy gyors kör után nem: Windowson a legrövidebb alvás is kb. 15 ms.
+     */
+    void waitForWork(net::PollSet& set, clock::time_point roundStart) {
+        constexpr auto kQuickRound = std::chrono::milliseconds(2);
+        constexpr int kMaxQuickRounds = 10;
+        // Amiről nem jön jelzés, azt a megszokott ütemben nézzük: a spektrum a hang ütemében kell, a relé foglalatai, a
+        // félkész kapcsolatok és a futó háttérmunkák nincsenek a várakozásban
+        const bool busy = waker_.socket() == net::kInvalidSocket || relayManager_.activeRelayCount() > 0 || !pending_.empty() ||
+                          !linePending_.empty() || !pendingPairRequests_.empty() || !asyncWorkers_.empty() || discoveryRunning_.load() ||
+                          streamerRunning_ || (measure_ && measure_->busy()) ||
+                          std::any_of(clients_.begin(), clients_.end(), [](const auto& c) { return c->spectrum; });
+        const int ms = busy ? 5 : clients_.empty() && !bt_.isOpen() ? 50 : 20;
+        set.clear();
+        set.add(waker_.socket());
+        set.add(listener_);
+        set.add(remoteListener_);
+        set.add(lineTestListener_);
+        for (const auto& c : clients_)
+            if (!c->dead) set.add(c->sock, c->outPos < c->out.size());
+        if (set.wait(ms) < 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        quickRounds_ = clock::now() - roundStart < kQuickRound ? quickRounds_ + 1 : 0;
+        if (quickRounds_ > kMaxQuickRounds) std::this_thread::sleep_for(kQuickRound);
+    }
 
     void acceptNew(net::socket_t listener, bool remote) {
         for (int k = 0; k < 4; ++k) {
@@ -3059,15 +3111,23 @@ private:
         uint32_t ov = 0;
         const ParamData live = qualityLiveParams(saved, sr, &ov);
         const liveq::FirLatency fir = qualityFirLatency(sr);
-        const std::optional<double> running = cb_.liveChainDelayMs ? cb_.liveChainDelayMs() : std::nullopt;
-        const double liveMs = running ? *running : liveq::toMs(liveq::chainLatency(live, sr, fir), sr);
+        // A modulok becsült késése, és amit a hallgató ezen felül kap: az impulzusválasz ideje és a két csatorna közös
+        // késleltetése. Így ugyanaz a szám látszik, mint amennyi a böngészőbővítménynek megy (AetherChain::audibleDelayMs).
+        const auto audible = [&](const ParamData& d, bool playerRank) {
+            if (sr == 0 || sr > audioopt::kMaxDspRate) return 0.0;
+            return liveq::toMs(liveq::chainLatency(d, sr, fir, playerRank), sr) + (cb_.irDelayMs ? cb_.irDelayMs(d) : 0.0) +
+                   (d.has(kFlagOutStage) ? static_cast<double>(std::min(d.chDelayMs[0], d.chDelayMs[1])) : 0.0);
+        };
+        // Windowson és macOS-en a futó láncé (audibleDelayMs), amíg hang megy rajta; különben a beállításból számolt
+        const std::optional<double> running = zone == 0 && cb_.liveChainDelayMs ? cb_.liveChainDelayMs() : std::nullopt;
+        const double liveMs = running ? *running : audible(live, false);
         // A lejátszó saját lánca (kizárólagos mód, ASIO) a teljes beállítással fut; osztott módban a rendszerhang (élő)
         // útján szól
         const bool ownChain = haveOpts && (opts.exclusive || opts.asio);
         ParamData full = saved;
         sanitizeParams(full);
         const double playerMs =
-            ownChain ? liveq::toMs(liveq::chainLatency(full, sr, fir, cb_.playerLongFilter), sr) : liveMs;
+            ownChain ? audible(full, cb_.playerLongFilter) : liveMs;
 
         std::string s = "{\"tier\":\"";
         s += liveq::tierName(tier);
@@ -3855,13 +3915,15 @@ private:
             if (media::validAction(action) && cb_.mediaCommand) cb_.mediaCommand(action, num(msg, "position", 0.0));
             return;
         }
-        if (type == "video_host" || type == "video_event") {
+        if (type == "video_host" || type == "video_event" || type == "video_paths") {
             // A videó gazdája csak a saját felület lehet: a hálózatról és kulcs nélkül a kérésnek nincs hatása
             if (cur_ && !remote && cur_->keyed && cb_.videoHost) cb_.videoHost(cur_->serial, type, msg);
             return;
         }
         if (type == "video_list") {
-            if (cur_ && cb_.videoList) cb_.videoList(cur_->serial);
+            // a filmek címe személyesebb a zenénél: távolról csak rendszergazda jogú, párosított eszköznek
+            if (remote && !curIsAdmin()) sendText("{\"type\":\"video_list\",\"items\":[],\"error\":\"remote\"}");
+            else if (cur_ && cb_.videoList) cb_.videoList(cur_->serial);
             return;
         }
         if (type == "video_set") {
@@ -3928,6 +3990,8 @@ private:
             return;
         }
         if ((type.rfind("queue_", 0) == 0 || type.rfind("playlist_", 0) == 0) && cb_.queueRequest) {
+            if (cb_.senderIsAdmin) *cb_.senderIsAdmin = curIsAdmin();
+            if (cb_.hasRemoteClient) *cb_.hasRemoteClient = hasRemoteClient();
             const std::string reply = cb_.queueRequest(type, msg, remote);
             if (!reply.empty()) sendText(reply);
             return;
@@ -4615,8 +4679,11 @@ private:
                 logWorkerException("az EQ görbéje", nullptr);
                 continue;
             }
-            std::lock_guard<std::mutex> lk(eqRespMu_);
-            eqRespReady_.emplace_back(rq.serial, std::move(msg));
+            {
+                std::lock_guard<std::mutex> lk(eqRespMu_);
+                eqRespReady_.emplace_back(rq.serial, std::move(msg));
+            }
+            waker_.wake();
         }
     }
 
@@ -5423,7 +5490,7 @@ private:
     template <class F>
     void startAsync(F&& fn) {
         auto done = std::make_shared<std::atomic<bool>>(false);
-        asyncWorkers_.push_back({ std::thread([f = std::forward<F>(fn), done]() mutable {
+        asyncWorkers_.push_back({ std::thread([this, f = std::forward<F>(fn), done]() mutable {
                                       // Kifutó kivétel a szálon std::terminate lenne; a `done` mindig beáll, így a
                                       // híd szála lezárja a szálat (reapAsync)
                                       try {
@@ -5434,6 +5501,7 @@ private:
                                           logWorkerException("háttérmunka", nullptr);
                                       }
                                       done->store(true);
+                                      waker_.wake();   // a leállítás megvárja a szálat (joinAsync), az ébresztő addig él
                                   }),
                                   done });
     }
@@ -5577,6 +5645,8 @@ private:
     OutputWatch autoWatch_;
     clock::time_point autoLastPoll_{};
     aqulify::room::MeasureConfig lastMeasureConfig_{};
+    net::Waker waker_;   // a híd szálának ébresztője: kimenő üzenet, kész számolás, leállítás
+    int quickRounds_ = 0;   // csak a híd szála: egymás utáni körök, amelyek alig vártak (waitForWork)
     std::mutex outboxMu_;
     std::vector<std::string> outbox_;
     std::vector<std::pair<uint64_t, std::string>> outboxTo_;       // egyetlen kapcsolatnak (Client::serial)
@@ -5648,8 +5718,11 @@ private:
                 msg.clear();
             }
             if (msg.empty()) msg = irCurveJson(failed);
-            std::lock_guard<std::mutex> lk(irCurveMu_);
-            irCurveReady_.emplace_back(rq.serial, std::move(msg));
+            {
+                std::lock_guard<std::mutex> lk(irCurveMu_);
+                irCurveReady_.emplace_back(rq.serial, std::move(msg));
+            }
+            waker_.wake();
         }
     }
 

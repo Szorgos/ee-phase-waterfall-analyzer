@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "live_test_guard.hpp"
 #include "room/mic_capture.hpp"
 
 using namespace aqulify::room;
@@ -148,6 +149,7 @@ static void bestMatch(const std::vector<float>& ref, const std::vector<float>& r
 }
 
 int main() {
+    if (!liveTestIsolated("tests/live/mic_live.sh")) return kLiveTestNotIsolated;
     std::printf("[1] Felvételi puffer (foglalás nélküli írás, túlcsordulás, csúcs)\n");
     {
         CaptureBuffer cb;

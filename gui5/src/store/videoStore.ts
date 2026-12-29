@@ -8,6 +8,8 @@
  */
 import { create } from "zustand";
 import { useAppStore } from "@/store/appStore";
+import { posterDone, postersHosted, pumpPosters, takePaths } from "@/store/libraryPosters";
+import { receiveFiles, type Opened } from "@/store/openedFiles";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
@@ -99,8 +101,10 @@ export interface VideoState {
   previews: Record<string, string>;
   posters: Record<string, string>;
   recent: KnownVideo[];
-  /** Videófájlt húznak az ablak fölött */
+  /** Megnyitható fájlt (filmet vagy zenét) húznak az ablak fölött */
   dragVideo: boolean;
+  /** Az ablak a behúzott zenét is átadja */
+  audioDrop: boolean;
   screens: VideoScreen[];
   /** Melyik rendszer útmutatója mutatható hiányzó dekódernél ("" = egyiké sem) */
   codecGuide: "" | "fedora";
@@ -164,6 +168,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   posters: {},
   recent: [],
   dragVideo: false,
+  audioDrop: false,
   screens: [],
   codecGuide: "",
   screen: { id: "", name: "", live: false },
@@ -179,6 +184,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         if (get().engine?.token !== st.token || (get().engine?.status === "idle") !== (st.status === "idle")) sendEngineMessage({ type: "video_list" });
         set({ engine: st, ...(st.status !== "idle" ? { openError: "" } : {}) });
         if (st.status === "idle") screenDecided = false;
+        pumpPosters();   // film végén a félretett kis képek folytatódnak
         if (get().askScreen && (st.status === "idle" || st.status === "error")) set({ askScreen: null });
         if (st.status === "idle" && get().fullscreen) get().setFullscreen(false);
         return;
@@ -221,12 +227,20 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         void nativeVideoCall({ op: "cmd", ...(msg as unknown as Record<string, unknown>) });
         return;
       }
+      case "video_paths": {   // az útvonal csak átmegy az ablakhoz: sem a tárolóba, sem a naplóba nem kerül
+        const got = ((msg as { items?: Array<{ id?: unknown; path?: unknown }> }).items ?? []).filter((x): x is { id: string; path: string } => typeof x.id === "string" && typeof x.path === "string");
+        takePaths(got);
+        return;
+      }
       case "queue_result": {
         const m = msg as { ok?: boolean; error?: string };
         if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url"].includes(m.error ?? "")) {
           set({ openError: m.error ?? "" });
           // az ok a Most szól nézetben olvasható: a sikertelen megnyitás is oda visz, ahová a sikeres (a cím hibája a saját ablakában látszik)
-          if (m.error !== "bad_url") useAppStore.getState().setActiveView("cover");
+          if (m.error !== "bad_url") {
+            useAppStore.getState().setActiveView("cover");
+            useAppStore.getState().setInspectorOpen(true);   // az ok a sor panelján van, és a megnyitás bármelyik lapról jöhet
+          }
         }
         return;
       }
@@ -237,12 +251,16 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "init" }).then((info) => {
       if (!info) return;   // böngésző vagy videó nélküli ablak
       const { hereToken } = get();
-      const { codecGuide, ...host } = info;
-      set({ screens: info.screens, codecGuide: codecGuide ?? "" });
+      const { codecGuide, audioDrop, ...host } = info;
+      set({ screens: info.screens, codecGuide: codecGuide ?? "", audioDrop: audioDrop === true });
       sendEngineMessage({ type: "video_host", ...host, ...(hereToken ? { token: hereToken } : {}) });
+      postersHosted(true);
     });
   },
-  onDisconnected: () => set({ engine: null }),
+  onDisconnected: () => {
+    postersHosted(false);
+    set({ engine: null });
+  },
 
   setFullscreen: (on) => {
     if (on === get().fullscreen || (on && (!get().hereToken || get().screen.id))) return;   // másik kijelzőn már az egészet kitölti
@@ -367,8 +385,13 @@ export function bindNativeVideo(): () => void {
         }
         return;
       case "poster":
-        if (ev.src) useVideoStore.setState((s) => ({ posters: remember(s.posters, str(ev.id), str(ev.src)) }));
+        if (ev.src) {
+          useVideoStore.setState((s) => ({ posters: remember(s.posters, str(ev.id), str(ev.src)) }));
+          const { posters } = useVideoStore.getState();
+          for (const id of askedPosters) if (!posters[id] && Object.keys(posters).length >= MAX_IMAGES) askedPosters.delete(id);   // a kiszorult kép újra kérhető
+        }
         else askedPosters.delete(str(ev.id));   // később, a film megnyitása után már lehet
+        posterDone(str(ev.id), Boolean(ev.src));
         return;
       case "shot":
         useVideoStore.setState({ shot: { src: str(ev.src), copied: false } });
@@ -401,9 +424,11 @@ export function bindNativeVideo(): () => void {
         return;
       }
       case "drag":
-        useVideoStore.setState({ dragVideo: ev.video === true });
+        useVideoStore.setState({ dragVideo: ev.video === true || ev.audio === true });
         return;
       case "drop":
+        if (Array.isArray(ev.files)) { receiveFiles(ev as unknown as Opened); return; }
+        // régebbi ablak: csak filmek, útvonalként
         useVideoStore.getState().openFiles((Array.isArray(ev.paths) ? ev.paths : []).filter((p): p is string => typeof p === "string"));
         return;
     }

@@ -4,6 +4,7 @@
  *        PICTURE) feldolgozása. A könyvtárak megvalósítását a src/decoders_impl.c fordítja.
  */
 #include "audio_decoder.hpp"
+#include "audio_types.hpp"
 #include "cue_sheet.hpp"
 #include "dsd.hpp"
 #include "lyrics.hpp"
@@ -96,6 +97,43 @@ FILE* openBinaryFile(const std::string& path) {
     return std::fopen(path.c_str(), "rb");
 #endif
 }
+
+/** Olvasóhely a saját tárolókezelőknek (MP4, AAC, DSD): a fájlban, vagy ha a hívó adott, a bájtforrásban (track_memory.hpp). */
+class InFile {
+public:
+    InFile() = default;
+    ~InFile() { close(); }
+    InFile(const InFile&) = delete;
+    InFile& operator=(const InFile&) = delete;
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
+        close();
+        if (src) cur_ = ByteCursor(std::move(src));
+        else f_ = openBinaryFile(path);
+        return static_cast<bool>(*this);
+    }
+    void close() {
+        if (f_) std::fclose(f_);
+        f_ = nullptr;
+        cur_ = ByteCursor();
+    }
+    explicit operator bool() const { return f_ || cur_; }
+    size_t read(void* dst, size_t n) { return f_ ? std::fread(dst, 1, n, f_) : cur_ ? cur_.read(dst, n) : 0; }
+    bool seek(uint64_t off, int whence) { return f_ ? fileSeek64(f_, off, whence) : cur_ && cur_.seek(static_cast<int64_t>(off), whence); }
+    uint64_t tell() const { return f_ ? fileTell64(f_) : cur_.tell(); }
+
+private:
+    FILE* f_ = nullptr;
+    ByteCursor cur_;
+};
+
+// A külső dekóderek visszahívásai egy ByteCursor fölött (a dr_libs három könyvtárának eltérő típusaival)
+template <class Origin, int Set, int Cur>
+struct DrIo {
+    static size_t read(void* u, void* dst, size_t n) { return static_cast<ByteCursor*>(u)->read(dst, n); }
+    static bool seekAt(void* u, int off, Origin o) {
+        return static_cast<ByteCursor*>(u)->seek(off, static_cast<int>(o) == Set ? SEEK_SET : static_cast<int>(o) == Cur ? SEEK_CUR : SEEK_END);
+    }
+};
 
 void appendUtf8(std::string& out, uint32_t cp) {
     if (cp < 0x80) out += static_cast<char>(cp);
@@ -283,7 +321,15 @@ bool startsWithNoCase(const char* s, size_t len, const char* key) {
 class WavDecoder : public AudioDecoder {
 public:
     ~WavDecoder() override { if (ok_) drwav_uninit(&wav_); }
-    bool open(const std::string& path) {
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
+        if (src) {
+            using Io = DrIo<drwav_seek_origin, DRWAV_SEEK_SET, DRWAV_SEEK_CUR>;
+            cur_ = ByteCursor(std::move(src));
+            ok_ = drwav_init(&wav_, &Io::read, [](void* u, int off, drwav_seek_origin o) -> drwav_bool32 { return Io::seekAt(u, off, o); },
+                             [](void* u, drwav_int64* pos) -> drwav_bool32 { *pos = static_cast<drwav_int64>(static_cast<ByteCursor*>(u)->tell()); return DRWAV_TRUE; },
+                             &cur_, nullptr);
+            return ok_ && wav_.channels > 0;
+        }
 #ifdef _WIN32
         ok_ = drwav_init_file_w(&wav_, widePath(path).c_str(), nullptr);
 #else
@@ -299,6 +345,7 @@ public:
     bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame); }
 
 private:
+    ByteCursor cur_;
     drwav wav_{};
     bool ok_ = false;
 };
@@ -306,7 +353,19 @@ private:
 class FlacDecoder : public AudioDecoder {
 public:
     ~FlacDecoder() override { if (flac_) drflac_close(flac_); }
-    bool open(const std::string& path) {
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
+        if (src) {
+            using Io = DrIo<drflac_seek_origin, DRFLAC_SEEK_SET, DRFLAC_SEEK_CUR>;
+            cur_ = ByteCursor(std::move(src));
+            // A visszahívások közös mutatója ez az objektum (a címkéké is)
+            flac_ = drflac_open_with_metadata(
+                [](void* u, void* dst, size_t n) { return static_cast<FlacDecoder*>(u)->cur_.read(dst, n); },
+                [](void* u, int off, drflac_seek_origin o) -> drflac_bool32 { return Io::seekAt(&static_cast<FlacDecoder*>(u)->cur_, off, o); },
+                [](void* u, drflac_int64* pos) -> drflac_bool32 { *pos = static_cast<drflac_int64>(static_cast<FlacDecoder*>(u)->cur_.tell()); return DRFLAC_TRUE; },
+                &FlacDecoder::onMeta, this, nullptr);
+            detail::finalizeTags(tags_);
+            return flac_ && flac_->channels > 0;
+        }
 #ifdef _WIN32
         flac_ = drflac_open_file_with_metadata_w(widePath(path).c_str(), &FlacDecoder::onMeta, this, nullptr);
 #else
@@ -336,6 +395,7 @@ private:
                      m->data.picture.pictureDataSize);
         }
     }
+    ByteCursor cur_;
     drflac* flac_ = nullptr;
     uint32_t artType_ = 0;
 };
@@ -343,12 +403,22 @@ private:
 class Mp3Decoder : public AudioDecoder {
 public:
     ~Mp3Decoder() override { if (ok_) drmp3_uninit(&mp3_); }
-    bool open(const std::string& path, bool probe) {
+    bool open(const std::string& path, bool probe, std::shared_ptr<ByteSource> src) {
+        if (src) {
+            using Io = DrIo<drmp3_seek_origin, DRMP3_SEEK_SET, DRMP3_SEEK_CUR>;
+            cur_ = ByteCursor(std::move(src));
+            ok_ = drmp3_init(
+                &mp3_, [](void* u, void* dst, size_t n) { return static_cast<Mp3Decoder*>(u)->cur_.read(dst, n); },
+                [](void* u, int off, drmp3_seek_origin o) -> drmp3_bool32 { return Io::seekAt(&static_cast<Mp3Decoder*>(u)->cur_, off, o); },
+                [](void* u, drmp3_int64* pos) -> drmp3_bool32 { *pos = static_cast<drmp3_int64>(static_cast<Mp3Decoder*>(u)->cur_.tell()); return DRMP3_TRUE; },
+                &Mp3Decoder::onMeta, this, nullptr);
+        } else {
 #ifdef _WIN32
-        ok_ = drmp3_init_file_with_metadata_w(&mp3_, widePath(path).c_str(), &Mp3Decoder::onMeta, this, nullptr);
+            ok_ = drmp3_init_file_with_metadata_w(&mp3_, widePath(path).c_str(), &Mp3Decoder::onMeta, this, nullptr);
 #else
-        ok_ = drmp3_init_file_with_metadata(&mp3_, path.c_str(), &Mp3Decoder::onMeta, this, nullptr);
+            ok_ = drmp3_init_file_with_metadata(&mp3_, path.c_str(), &Mp3Decoder::onMeta, this, nullptr);
 #endif
+        }
         if (!ok_ || mp3_.channels == 0) return false;
         // az ID3v1 (a fájl végén, a dr_mp3 ezt jelzi elsőként) csak tartalék: az ID3v2 pontosabb (Unicode, hosszabb)
         if (tags_.title.empty()) tags_.title = v1_.title;
@@ -387,6 +457,7 @@ private:
             self->v1_.genre = detail::id3v1Genre(p[127]);
         }
     }
+    ByteCursor cur_;
     drmp3 mp3_{};
     TrackTags v1_;
     bool ok_ = false;
@@ -396,15 +467,22 @@ private:
 class VorbisDecoder : public AudioDecoder {
 public:
     ~VorbisDecoder() override { if (v_) stb_vorbis_close(v_); }
-    bool open(const std::string& path) {
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
         int err = 0;
+        // Ez a könyvtár a memóriából csak egyben tud olvasni: amíg a fájl nincs teljesen bent, a lemezről megy
+        const uint8_t* mem = src && src->size() <= static_cast<uint64_t>(INT32_MAX) ? src->contiguous() : nullptr;
+        if (mem) {
+            src_ = std::move(src);
+            v_ = stb_vorbis_open_memory(mem, static_cast<int>(src_->size()), &err, nullptr);
+        } else {
 #ifdef _WIN32
-        FILE* f = _wfopen(widePath(path).c_str(), L"rb");
-        v_ = f ? stb_vorbis_open_file(f, 1, &err, nullptr) : nullptr;   // 1: a fájlt a stb_vorbis_close zárja
-        if (!v_ && f) std::fclose(f);
+            FILE* f = _wfopen(widePath(path).c_str(), L"rb");
+            v_ = f ? stb_vorbis_open_file(f, 1, &err, nullptr) : nullptr;   // 1: a fájlt a stb_vorbis_close zárja
+            if (!v_ && f) std::fclose(f);
 #else
-        v_ = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
+            v_ = stb_vorbis_open_filename(path.c_str(), &err, nullptr);
 #endif
+        }
         if (!v_) return false;
         const stb_vorbis_info info = stb_vorbis_get_info(v_);
         rate_ = info.sample_rate;
@@ -426,6 +504,7 @@ public:
     bool seek(uint64_t frame) override { return stb_vorbis_seek(v_, static_cast<unsigned int>(frame)) != 0; }
 
 private:
+    std::shared_ptr<ByteSource> src_;   // a v_ ennek a memóriájából olvas
     stb_vorbis* v_ = nullptr;
     uint32_t rate_ = 0, ch_ = 0;
     uint64_t total_ = 0;
@@ -439,18 +518,17 @@ class Mp4AudioDecoder : public AudioDecoder {
 public:
     ~Mp4AudioDecoder() override { closeHandles(); }
 
-    bool open(const std::string& path, bool probe = false) {
-        file_ = openBinaryFile(path);
-        if (!file_) return false;
+    bool open(const std::string& path, bool probe = false, std::shared_ptr<ByteSource> src = nullptr) {
+        if (!file_.open(path, std::move(src))) return false;
 
-        if (!fileSeek64(file_, 0, SEEK_END)) return false;
-        const uint64_t fileSize = fileTell64(file_);
+        if (!file_.seek(0, SEEK_END)) return false;
+        const uint64_t fileSize = file_.tell();
         if (fileSize <= 8) return false;
-        if (!fileSeek64(file_, 0, SEEK_SET)) return false;
+        if (!file_.seek(0, SEEK_SET)) return false;
 
         uint8_t magic[4] = {};
-        if (std::fread(magic, 1, 4, file_) != 4) return false;
-        fileSeek64(file_, 0, SEEK_SET);
+        if (file_.read(magic, 4) != 4) return false;
+        file_.seek(0, SEEK_SET);
 
         bool ok = false;
         if (std::memcmp(magic, "caff", 4) == 0) {
@@ -650,7 +728,7 @@ private:
 
     void closeHandles() {
         if (aac_) { NeAACDecClose(aac_); aac_ = nullptr; }
-        if (file_) { std::fclose(file_); file_ = nullptr; }
+        file_.close();
     }
 
     bool initAac() {
@@ -679,9 +757,9 @@ private:
         if (idx >= packets_.size() || !file_ || !aac_) return false;
         const auto& pkt = packets_[idx];
         if (pkt.byteSize == 0 || pkt.byteSize > (1u << 20)) return false;
-        if (!fileSeek64(file_, pkt.fileOffset, SEEK_SET)) return false;
+        if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
         inBuf_.resize(pkt.byteSize);
-        if (std::fread(inBuf_.data(), 1, pkt.byteSize, file_) != pkt.byteSize) return false;
+        if (file_.read(inBuf_.data(), pkt.byteSize) != pkt.byteSize) return false;
 
         NeAACDecFrameInfo fi{};
         void* pcm = NeAACDecDecode(aac_, &fi, inBuf_.data(), static_cast<unsigned long>(inBuf_.size()));
@@ -715,11 +793,11 @@ private:
     bool decodeAlacPacket(size_t idx) {
         if (idx >= packets_.size() || !file_) return false;
         const auto& pkt = packets_[idx];
-        if (!fileSeek64(file_, pkt.fileOffset, SEEK_SET)) return false;
+        if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
         // Az ALAC-dekóder négybájtos olvasása a csomag vége után is olvas néhány bájtot: nullázott ráhagyás kell
         constexpr size_t kReadAhead = 16;
         inBuf_.resize(static_cast<size_t>(pkt.byteSize) + kReadAhead);
-        if (std::fread(inBuf_.data(), 1, pkt.byteSize, file_) != pkt.byteSize) return false;
+        if (file_.read(inBuf_.data(), pkt.byteSize) != pkt.byteSize) return false;
         std::fill(inBuf_.end() - kReadAhead, inBuf_.end(), static_cast<uint8_t>(0));
         BitBuffer bits;
         BitBufferInit(&bits, inBuf_.data(), pkt.byteSize);
@@ -839,20 +917,20 @@ private:
     bool parseCaf(uint64_t fileSize) {
         if (fileSize < 12) return false;
         uint8_t hdr[8];
-        if (std::fread(hdr, 1, 8, file_) != 8) return false;
+        if (file_.read(hdr, 8) != 8) return false;
         std::vector<uint32_t> paktSizes;
         uint64_t dataOffset = 0;
-        while (fileTell64(file_) + 12 <= fileSize) {
+        while (file_.tell() + 12 <= fileSize) {
             uint8_t chdr[12];
-            if (std::fread(chdr, 1, 12, file_) != 12) break;
+            if (file_.read(chdr, 12) != 12) break;
             const uint32_t ctype = be32(chdr);
             const int64_t csize = static_cast<int64_t>(be64(chdr + 4));
-            const uint64_t curPos = fileTell64(file_);
+            const uint64_t curPos = file_.tell();
             const uint64_t nextPos = (csize < 0) ? fileSize : std::min<uint64_t>(fileSize, curPos + static_cast<uint64_t>(csize));
 
             if (ctype == 0x64657363 && csize >= 32) { // "desc"
                 uint8_t desc[32];
-                if (std::fread(desc, 1, 32, file_) == 32) {
+                if (file_.read(desc, 32) == 32) {
                     double sr = 0.0;
                     uint64_t srBits = be64(desc);
                     std::memcpy(&sr, &srBits, sizeof(double));
@@ -864,7 +942,7 @@ private:
                 }
             } else if (ctype == 0x6b756b69 && csize >= 24 && csize <= (1 << 20)) { // "kuki"
                 cookie_.resize(static_cast<size_t>(csize));
-                if (std::fread(cookie_.data(), 1, cookie_.size(), file_) == cookie_.size()) {
+                if (file_.read(cookie_.data(), cookie_.size()) == cookie_.size()) {
                     if (cookie_.size() >= 24) {
                         bitDepth_ = cookie_[5];
                         channels_ = cookie_[9];
@@ -873,7 +951,7 @@ private:
                 }
             } else if (ctype == 0x70616b74 && csize >= 24 && csize <= (32 << 20)) { // "pakt"
                 std::vector<uint8_t> pdata(static_cast<size_t>(csize));
-                if (std::fread(pdata.data(), 1, pdata.size(), file_) == pdata.size()) {
+                if (file_.read(pdata.data(), pdata.size()) == pdata.size()) {
                     const int64_t numPkts = static_cast<int64_t>(be64(pdata.data()));
                     const int64_t validFrames = static_cast<int64_t>(be64(pdata.data() + 8));
                     totalFrames_ = validFrames > 0 ? static_cast<uint64_t>(validFrames) : 0;
@@ -889,10 +967,10 @@ private:
                     }
                 }
             } else if (ctype == 0x64617461) { // "data"
-                dataOffset = fileTell64(file_) + 4;
+                dataOffset = file_.tell() + 4;
             }
             if (csize < 0) break;
-            fileSeek64(file_, nextPos, SEEK_SET);
+            file_.seek(nextPos, SEEK_SET);
         }
 
         if (paktSizes.empty() || dataOffset == 0) return false;
@@ -916,10 +994,10 @@ private:
     }
 
     void parseIlst(uint64_t endPos) {
-        while (fileTell64(file_) + 8 <= endPos) {
-            const uint64_t boxStart = fileTell64(file_);
+        while (file_.tell() + 8 <= endPos) {
+            const uint64_t boxStart = file_.tell();
             uint8_t hdr[8];
-            if (std::fread(hdr, 1, 8, file_) != 8) break;
+            if (file_.read(hdr, 8) != 8) break;
             const uint32_t boxSize = be32(hdr);
             if (boxSize < 8) break;
             const uint32_t tagCode = be32(hdr + 4);
@@ -927,23 +1005,23 @@ private:
 
             if (tagCode == 0x2d2d2d2d) { // "----" freeform atom (iTunSMPB, ReplayGain)
                 std::string name, val;
-                while (fileTell64(file_) + 8 <= nextBox) {
-                    const uint64_t sStart = fileTell64(file_);
+                while (file_.tell() + 8 <= nextBox) {
+                    const uint64_t sStart = file_.tell();
                     uint8_t shdr[8];
-                    if (std::fread(shdr, 1, 8, file_) != 8) break;
+                    if (file_.read(shdr, 8) != 8) break;
                     const uint32_t ssz = be32(shdr);
                     const uint32_t stype = be32(shdr + 4);
                     if (ssz < 8 || sStart + ssz > nextBox) break;
                     if (stype == 0x6e616d65 && ssz > 12 && ssz < 1024) { // "name"
-                        fileSeek64(file_, sStart + 12, SEEK_SET);
+                        file_.seek(sStart + 12, SEEK_SET);
                         name.resize(ssz - 12);
-                        if (std::fread(name.data(), 1, name.size(), file_) != name.size()) name.clear();
+                        if (file_.read(name.data(), name.size()) != name.size()) name.clear();
                     } else if (stype == 0x64617461 && ssz > 16 && ssz < 4096) { // "data"
-                        fileSeek64(file_, sStart + 16, SEEK_SET);
+                        file_.seek(sStart + 16, SEEK_SET);
                         val.resize(ssz - 16);
-                        if (std::fread(val.data(), 1, val.size(), file_) != val.size()) val.clear();
+                        if (file_.read(val.data(), val.size()) != val.size()) val.clear();
                     }
-                    fileSeek64(file_, sStart + ssz, SEEK_SET);
+                    file_.seek(sStart + ssz, SEEK_SET);
                 }
                 if (name == "iTunSMPB" && !val.empty()) {
                     unsigned long long z = 0, d = 0, pad = 0, valid = 0;
@@ -954,25 +1032,25 @@ private:
                 } else if (!name.empty() && !val.empty()) {
                     detail::applyReplayGain(name, val, tags_);
                 }
-                fileSeek64(file_, nextBox, SEEK_SET);
+                file_.seek(nextBox, SEEK_SET);
                 continue;
             }
 
-            while (fileTell64(file_) + 8 <= nextBox) {
-                const uint64_t dataStart = fileTell64(file_);
+            while (file_.tell() + 8 <= nextBox) {
+                const uint64_t dataStart = file_.tell();
                 uint8_t dhdr[8];
-                if (std::fread(dhdr, 1, 8, file_) != 8) break;
+                if (file_.read(dhdr, 8) != 8) break;
                 const uint32_t dsz = be32(dhdr);
                 if (dsz < 16 || dataStart + dsz > nextBox) break;
                 const uint32_t dtype = be32(dhdr + 4);
                 if (dtype == 0x64617461) { // "data"
                     uint8_t flags[8];
-                    if (std::fread(flags, 1, 8, file_) == 8) {
+                    if (file_.read(flags, 8) == 8) {
                         const uint32_t type = be32(flags);
                         const size_t psize = dsz - 16;
                         if (psize <= kMaxArtBytes) {
                             std::vector<uint8_t> pbuf(psize);
-                            if (std::fread(pbuf.data(), 1, psize, file_) == psize) {
+                            if (file_.read(pbuf.data(), psize) == psize) {
                                 if (type == 1) { // UTF-8 text
                                     const std::string str(pbuf.begin(), pbuf.end());
                                     if (tagCode == 0xa96e616d && tags_.title.empty()) tags_.title = str;
@@ -997,24 +1075,24 @@ private:
                         }
                     }
                 }
-                fileSeek64(file_, dataStart + dsz, SEEK_SET);
+                file_.seek(dataStart + dsz, SEEK_SET);
             }
-            fileSeek64(file_, nextBox, SEEK_SET);
+            file_.seek(nextBox, SEEK_SET);
         }
     }
 
     void walkMp4(uint64_t endPos, std::vector<Mp4Track>& tracks, Mp4Track* cur) {
         constexpr uint64_t kMaxBoxRead = 32u << 20;
-        while (fileTell64(file_) + 8 <= endPos) {
-            const uint64_t boxStart = fileTell64(file_);
+        while (file_.tell() + 8 <= endPos) {
+            const uint64_t boxStart = file_.tell();
             uint8_t hdr[8];
-            if (std::fread(hdr, 1, 8, file_) != 8) break;
+            if (file_.read(hdr, 8) != 8) break;
             const uint32_t sz32 = be32(hdr);
             uint64_t boxSize = sz32;
             uint32_t hdrLen = 8;
             if (sz32 == 1) {
                 uint8_t hdr64[8];
-                if (std::fread(hdr64, 1, 8, file_) != 8) break;
+                if (file_.read(hdr64, 8) != 8) break;
                 boxSize = be64(hdr64);
                 hdrLen = 16;
             } else if (sz32 == 0) {
@@ -1033,25 +1111,25 @@ private:
                 walkMp4(nextBox, tracks, cur);
             } else if (type == 0x6d657461) { // "meta": ISO FullBox (+4 bájt) vagy ritka QuickTime konténer (+0)
                 if (payloadSize >= 8) {
-                    const uint64_t metaBody = fileTell64(file_);
+                    const uint64_t metaBody = file_.tell();
                     uint8_t peek[8] = {};
-                    if (std::fread(peek, 1, 8, file_) == 8) {
+                    if (file_.read(peek, 8) == 8) {
                         const uint32_t t0 = be32(peek + 4);
                         const bool nonFull = (t0 == 0x68646c72 || t0 == 0x696c7374 || t0 == 0x6b657973);
-                        fileSeek64(file_, metaBody + (nonFull ? 0 : 4), SEEK_SET);
+                        file_.seek(metaBody + (nonFull ? 0 : 4), SEEK_SET);
                         walkMp4(nextBox, tracks, cur);
                     }
                 }
             } else if (type == 0x6d646864 && cur && payloadSize >= 16 && payloadSize <= 1024) { // "mdhd"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint8_t ver = buf[0];
                     if (ver == 0 && buf.size() >= 16) cur->timescale = be32(buf.data() + 12);
                     else if (ver == 1 && buf.size() >= 24) cur->timescale = be32(buf.data() + 20);
                 }
             } else if (type == 0x73747364 && cur && payloadSize >= 8 && payloadSize <= kMaxBoxRead) { // "stsd"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint32_t count = be32(buf.data() + 4);
                     size_t pos = 8;
                     for (uint32_t e = 0; e < count && pos + 8 <= buf.size(); ++e) {
@@ -1078,7 +1156,7 @@ private:
                 }
             } else if (type == 0x73747473 && cur && payloadSize >= 8 && payloadSize <= kMaxBoxRead) { // "stts"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint32_t count = be32(buf.data() + 4);
                     size_t pos = 8;
                     for (uint32_t i = 0; i < count && pos + 8 <= buf.size(); ++i, pos += 8) {
@@ -1087,7 +1165,7 @@ private:
                 }
             } else if (type == 0x73747363 && cur && payloadSize >= 8 && payloadSize <= kMaxBoxRead) { // "stsc"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint32_t count = be32(buf.data() + 4);
                     size_t pos = 8;
                     for (uint32_t i = 0; i < count && pos + 12 <= buf.size(); ++i, pos += 12) {
@@ -1096,7 +1174,7 @@ private:
                 }
             } else if (type == 0x7374737a && cur && payloadSize >= 12 && payloadSize <= kMaxBoxRead) { // "stsz"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint32_t uniformSize = be32(buf.data() + 4);
                     const uint32_t count = be32(buf.data() + 8);
                     if (uniformSize != 0) {
@@ -1110,7 +1188,7 @@ private:
                 }
             } else if (type == 0x7374636f && cur && payloadSize >= 8 && payloadSize <= kMaxBoxRead) { // "stco"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint32_t count = be32(buf.data() + 4);
                     size_t pos = 8;
                     for (uint32_t i = 0; i < count && pos + 4 <= buf.size(); ++i, pos += 4) {
@@ -1119,7 +1197,7 @@ private:
                 }
             } else if (type == 0x636f3634 && cur && payloadSize >= 8 && payloadSize <= kMaxBoxRead) { // "co64"
                 std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
-                if (std::fread(buf.data(), 1, buf.size(), file_) == buf.size()) {
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
                     const uint32_t count = be32(buf.data() + 4);
                     size_t pos = 8;
                     for (uint32_t i = 0; i < count && pos + 8 <= buf.size(); ++i, pos += 8) {
@@ -1129,7 +1207,7 @@ private:
             } else if (type == 0x696c7374) {
                 parseIlst(nextBox);
             }
-            fileSeek64(file_, nextBox, SEEK_SET);
+            file_.seek(nextBox, SEEK_SET);
         }
     }
 
@@ -1199,7 +1277,7 @@ private:
         return !packets_.empty();
     }
 
-    FILE* file_ = nullptr;
+    InFile file_;
     Codec codec_ = Codec::None;
     ALACDecoder alac_;
     NeAACDecHandle aac_ = nullptr;
@@ -1227,25 +1305,24 @@ class AdtsAacDecoder : public AudioDecoder {
 public:
     ~AdtsAacDecoder() override { closeHandles(); }
 
-    bool open(const std::string& path, bool probe = false) {
-        file_ = openBinaryFile(path);
-        if (!file_) return false;
-        if (!fileSeek64(file_, 0, SEEK_END)) return false;
-        const uint64_t fileSize = fileTell64(file_);
+    bool open(const std::string& path, bool probe = false, std::shared_ptr<ByteSource> src = nullptr) {
+        if (!file_.open(path, std::move(src))) return false;
+        if (!file_.seek(0, SEEK_END)) return false;
+        const uint64_t fileSize = file_.tell();
         if (fileSize < 7) return false;
-        fileSeek64(file_, 0, SEEK_SET);
+        file_.seek(0, SEEK_SET);
 
         // Opcionális ID3v2 címke a fájl elején
         uint64_t audioStart = 0;
         uint8_t id3Hdr[10] = {};
-        if (fileSize >= 10 && std::fread(id3Hdr, 1, 10, file_) == 10 && std::memcmp(id3Hdr, "ID3", 3) == 0) {
+        if (fileSize >= 10 && file_.read(id3Hdr, 10) == 10 && std::memcmp(id3Hdr, "ID3", 3) == 0) {
             const uint32_t bodyLen = synchsafe(id3Hdr + 6);
             const uint32_t footer = (id3Hdr[5] & 0x10u) ? 10u : 0u;
             const uint64_t totalTag = 10ull + bodyLen + footer;
             if (totalTag <= fileSize && totalTag <= (16u << 20)) {
                 std::vector<uint8_t> tagBuf(static_cast<size_t>(10ull + bodyLen));
                 std::memcpy(tagBuf.data(), id3Hdr, 10);
-                if (bodyLen == 0 || std::fread(tagBuf.data() + 10, 1, bodyLen, file_) == bodyLen) {
+                if (bodyLen == 0 || file_.read(tagBuf.data() + 10, bodyLen) == bodyLen) {
                     detail::parseId3v2(tagBuf.data(), tagBuf.size(), tags_);
                 }
                 audioStart = totalTag;
@@ -1366,7 +1443,7 @@ private:
 
     void closeHandles() {
         if (aac_) { NeAACDecClose(aac_); aac_ = nullptr; }
-        if (file_) { std::fclose(file_); file_ = nullptr; }
+        file_.close();
     }
 
     static bool validAdtsHeader(const uint8_t h[7], uint32_t& frameLenOut) {
@@ -1386,9 +1463,9 @@ private:
         // Első érvényes ADTS szinkron megkeresése (max 64 KB átugrása)
         uint64_t pos = startOff;
         const uint64_t searchLim = std::min<uint64_t>(fileSize, startOff + 65536ull);
-        if (!fileSeek64(file_, pos, SEEK_SET)) return false;
+        if (!file_.seek(pos, SEEK_SET)) return false;
         std::vector<uint8_t> probeBuf(static_cast<size_t>(searchLim - pos));
-        if (probeBuf.size() < 7 || std::fread(probeBuf.data(), 1, probeBuf.size(), file_) != probeBuf.size()) return false;
+        if (probeBuf.size() < 7 || file_.read(probeBuf.data(), probeBuf.size()) != probeBuf.size()) return false;
 
         bool found = false;
         for (size_t i = 0; i + 7 <= probeBuf.size(); ++i) {
@@ -1410,7 +1487,7 @@ private:
                 }
             } else {
                 uint8_t nextH[7] = {};
-                if (fileSeek64(file_, pos + i + flen, SEEK_SET) && std::fread(nextH, 1, 7, file_) == 7) {
+                if (file_.seek(pos + i + flen, SEEK_SET) && file_.read(nextH, 7) == 7) {
                     uint32_t flen2 = 0;
                     if (validAdtsHeader(nextH, flen2)) {
                         pos += i;
@@ -1426,7 +1503,7 @@ private:
         packets_.clear();
         while (pos + 7 <= fileSize) {
             uint8_t h[7] = {};
-            if (!fileSeek64(file_, pos, SEEK_SET) || std::fread(h, 1, 7, file_) != 7) break;
+            if (!file_.seek(pos, SEEK_SET) || file_.read(h, 7) != 7) break;
             uint32_t flen = 0;
             if (!validAdtsHeader(h, flen) || pos + flen > fileSize) break;
             packets_.push_back({ pos, flen, 1024, 0 });
@@ -1450,8 +1527,8 @@ private:
             const auto& p = packets_[i];
             const size_t old = initBuf.size();
             initBuf.resize(old + p.byteSize);
-            if (!fileSeek64(file_, p.fileOffset, SEEK_SET) ||
-                std::fread(initBuf.data() + old, 1, p.byteSize, file_) != p.byteSize) {
+            if (!file_.seek(p.fileOffset, SEEK_SET) ||
+                file_.read(initBuf.data() + old, p.byteSize) != p.byteSize) {
                 initBuf.resize(old);
                 break;
             }
@@ -1470,9 +1547,9 @@ private:
     bool decodePacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr, size_t* outFrames = nullptr) {
         if (idx >= packets_.size() || !file_ || !aac_) return false;
         const auto& pkt = packets_[idx];
-        if (!fileSeek64(file_, pkt.fileOffset, SEEK_SET)) return false;
+        if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
         inBuf_.resize(pkt.byteSize);
-        if (std::fread(inBuf_.data(), 1, pkt.byteSize, file_) != pkt.byteSize) return false;
+        if (file_.read(inBuf_.data(), pkt.byteSize) != pkt.byteSize) return false;
 
         NeAACDecFrameInfo fi{};
         void* pcm = NeAACDecDecode(aac_, &fi, inBuf_.data(), static_cast<unsigned long>(inBuf_.size()));
@@ -1502,7 +1579,7 @@ private:
         return true;
     }
 
-    FILE* file_ = nullptr;
+    InFile file_;
     NeAACDecHandle aac_ = nullptr;
     uint32_t sampleRate_ = 0, channels_ = 0;
     uint64_t totalFrames_ = 0;
@@ -1522,9 +1599,19 @@ public:
         if (of_) op_free(of_);
     }
 
-    bool open(const std::string& path) {
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
         int err = 0;
-        of_ = op_open_file(path.c_str(), &err);
+        if (src) {
+            cur_ = ByteCursor(std::move(src));
+            static const OpusFileCallbacks io = {
+                [](void* u, unsigned char* dst, int n) { return static_cast<int>(static_cast<ByteCursor*>(u)->read(dst, static_cast<size_t>(std::max(n, 0)))); },
+                [](void* u, opus_int64 off, int whence) { return static_cast<ByteCursor*>(u)->seek(off, whence) ? 0 : -1; },
+                [](void* u) { return static_cast<opus_int64>(static_cast<ByteCursor*>(u)->tell()); }, nullptr
+            };
+            of_ = op_open_callbacks(&cur_, &io, nullptr, 0, &err);
+        } else {
+            of_ = op_open_file(path.c_str(), &err);
+        }
         if (!of_) return false;
         const OpusHead* head = op_head(of_, -1);
         if (!head || head->channel_count <= 0) return false;
@@ -1568,6 +1655,7 @@ public:
     }
 
 private:
+    ByteCursor cur_;
     OggOpusFile* of_ = nullptr;
     uint32_t rate_ = 48000, ch_ = 0;
     uint64_t total_ = 0;
@@ -1580,10 +1668,22 @@ public:
         if (wpc_) WavpackCloseFile(wpc_);
     }
 
-    bool open(const std::string& path, bool probe = false) {
-        (void)probe;
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
         char error[80] = {0};
-        wpc_ = WavpackOpenFileInput(path.c_str(), error, OPEN_TAGS, 0);
+        if (src) {
+            cur_ = ByteCursor(std::move(src));
+            static WavpackStreamReader64 io = {
+                [](void* u, void* dst, int32_t n) { return static_cast<int32_t>(static_cast<ByteCursor*>(u)->read(dst, static_cast<size_t>(std::max(n, 0)))); },
+                nullptr, [](void* u) { return static_cast<int64_t>(static_cast<ByteCursor*>(u)->tell()); },
+                [](void* u, int64_t pos) { return static_cast<ByteCursor*>(u)->seek(pos, SEEK_SET) ? 0 : -1; },
+                [](void* u, int64_t d, int mode) { return static_cast<ByteCursor*>(u)->seek(d, mode) ? 0 : -1; },
+                [](void* u, int c) { return static_cast<ByteCursor*>(u)->seek(-1, SEEK_CUR) ? c : EOF; },
+                [](void* u) { return static_cast<int64_t>(static_cast<ByteCursor*>(u)->size()); }, [](void*) { return 1; }, nullptr, nullptr
+            };
+            wpc_ = WavpackOpenFileInputEx64(&io, &cur_, nullptr, error, OPEN_TAGS, 0);
+        } else {
+            wpc_ = WavpackOpenFileInput(path.c_str(), error, OPEN_TAGS, 0);
+        }
         if (!wpc_) return false;
 
         ch_ = static_cast<uint32_t>(WavpackGetNumChannels(wpc_));
@@ -1721,6 +1821,7 @@ private:
     int bitsPerSample_ = 0;
     bool isFloat_ = false;
     std::vector<int32_t> rawBuf_;
+    ByteCursor cur_;
 };
 
 // ---------------------------------------------------------------- DSD (.dsf / .dff)
@@ -1729,16 +1830,10 @@ class FileDsdRawSource final : public dsd::DsdRawSource {
 public:
     ~FileDsdRawSource() override {
         if (dstDec_) aq_dst_decoder_destroy(dstDec_);
-        if (fp_) std::fclose(fp_);
     }
 
-    bool open(const std::string& path, std::string& error, bool probe = false) {
-#ifdef _WIN32
-        fp_ = _wfopen(widePath(path).c_str(), L"rb");
-#else
-        fp_ = std::fopen(path.c_str(), "rb");
-#endif
-        if (!fp_) {
+    bool open(const std::string& path, std::string& error, bool probe = false, std::shared_ptr<ByteSource> source = nullptr) {
+        if (!fp_.open(path, std::move(source))) {
             error = "A DSD fájl nem nyitható meg.";
             return false;
         }
@@ -1770,7 +1865,7 @@ public:
     bool readBytesAt(uint64_t offset, void* dst, size_t len) {
         if (!fp_) return false;
         if (!seekAbs(offset)) return false;
-        return len == 0 || std::fread(dst, 1, len, fp_) == len;
+        return len == 0 || fp_.read(dst, len) == len;
     }
 
     const dsd::DsdFileInfo& info() const override { return dstMode_ ? dstInfo_ : stream_.info(); }
@@ -1944,33 +2039,16 @@ private:
         return static_cast<FileDsdRawSource*>(ctx)->readBytesAt(offset, dst, len);
     }
 
-    bool seekAbs(uint64_t off) {
-#ifdef _WIN32
-        return _fseeki64(fp_, static_cast<__int64>(off), SEEK_SET) == 0;
-#else
-        return fseeko(fp_, static_cast<off_t>(off), SEEK_SET) == 0;
-#endif
-    }
+    bool seekAbs(uint64_t off) { return fp_.seek(off, SEEK_SET); }
 
     int64_t seekEnd() {
-#ifdef _WIN32
-        if (_fseeki64(fp_, 0, SEEK_END) != 0) return -1;
-        const __int64 sz = _ftelli64(fp_);
-        if (sz < 0) return -1;
-        fileSize_ = static_cast<uint64_t>(sz);
-        _fseeki64(fp_, 0, SEEK_SET);
-        return static_cast<int64_t>(sz);
-#else
-        if (fseeko(fp_, 0, SEEK_END) != 0) return -1;
-        const off_t sz = ftello(fp_);
-        if (sz < 0) return -1;
-        fileSize_ = static_cast<uint64_t>(sz);
-        fseeko(fp_, 0, SEEK_SET);
-        return static_cast<int64_t>(sz);
-#endif
+        if (!fp_.seek(0, SEEK_END)) return -1;
+        fileSize_ = fp_.tell();
+        fp_.seek(0, SEEK_SET);
+        return static_cast<int64_t>(fileSize_);
     }
 
-    FILE* fp_ = nullptr;
+    InFile fp_;
     uint64_t fileSize_ = 0;
     dsd::DsdRawStream stream_;
 
@@ -1999,9 +2077,9 @@ namespace {
 
 class DsdDecoder final : public AudioDecoder {
 public:
-    bool open(const std::string& path, std::string& error, bool probe = false) {
+    bool open(const std::string& path, std::string& error, bool probe = false, std::shared_ptr<ByteSource> source = nullptr) {
         auto src = std::make_unique<FileDsdRawSource>();
-        if (!src->open(path, error, probe)) return false;
+        if (!src->open(path, error, probe, std::move(source))) return false;
 
         const dsd::DsdFileInfo info = src->info();
         if (info.channels == 0 || info.pcmSampleRate == 0 || info.dsdSampleRate < info.pcmSampleRate) {
@@ -2399,13 +2477,10 @@ bool isSupportedFile(const std::string& path) {
     std::string iso;
     uint32_t trk = 0;
     if (splitVirtualPath(path, iso, trk, true)) return true;
-    const std::string e = lowerExt(path);
-    return e == "flac" || e == "wav" || e == "mp3" || e == "ogg" || e == "oga" ||
-           e == "m4a" || e == "aac" || e == "alac" || e == "caf" || e == "opus" || e == "wv" ||
-           e == "aif" || e == "aiff" || e == "aifc" || e == "dsf" || e == "dff" || e == "iso";
+    return isAudioFile(path) || lowerExt(path) == "iso";
 }
 
-std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error, bool probe) {
+std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error, bool probe, std::shared_ptr<ByteSource> src) {
     auto fail = [&](const char* why) -> std::unique_ptr<AudioDecoder> { if (error) *error = why; return nullptr; };
     if (cue::isTrackPath(path)) return cue::openTrack(path, error, probe);   // egy fájlba mentett lemez egyik száma
     std::string isoPath;
@@ -2420,36 +2495,36 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
     if (e == "iso") {
         return fail("Az SACD ISO számok a zenetárból (<fájl>.iso#<sorszám>) nyithatók meg.");
     }
-    if (e == "flac") { auto d = std::make_unique<FlacDecoder>(); if (d->open(path)) return d; return fail("A FLAC fájl nem nyitható meg."); }
-    if (e == "wav") { auto d = std::make_unique<WavDecoder>(); if (d->open(path)) return d; return fail("A WAV fájl nem nyitható meg."); }
+    if (e == "flac") { auto d = std::make_unique<FlacDecoder>(); if (d->open(path, src)) return d; return fail("A FLAC fájl nem nyitható meg."); }
+    if (e == "wav") { auto d = std::make_unique<WavDecoder>(); if (d->open(path, src)) return d; return fail("A WAV fájl nem nyitható meg."); }
     // AIFF / AIFF-C: ugyanaz a dekóder (dr_wav; a tárolót a fájl fejlécéből ismeri fel), 768 kHz-ig
-    if (e == "aif" || e == "aiff" || e == "aifc") { auto d = std::make_unique<WavDecoder>(); if (d->open(path)) return d; return fail("Az AIFF fájl nem nyitható meg."); }
-    if (e == "mp3") { auto d = std::make_unique<Mp3Decoder>(); if (d->open(path, probe)) return d; return fail("Az MP3 fájl nem nyitható meg."); }
+    if (e == "aif" || e == "aiff" || e == "aifc") { auto d = std::make_unique<WavDecoder>(); if (d->open(path, src)) return d; return fail("Az AIFF fájl nem nyitható meg."); }
+    if (e == "mp3") { auto d = std::make_unique<Mp3Decoder>(); if (d->open(path, probe, src)) return d; return fail("Az MP3 fájl nem nyitható meg."); }
     if (e == "ogg" || e == "oga") {
         auto d = std::make_unique<VorbisDecoder>();
-        if (d->open(path)) return d;
+        if (d->open(path, src)) return d;
         auto dopus = std::make_unique<OpusDecoder>();
-        if (dopus->open(path)) return dopus;
+        if (dopus->open(path, src)) return dopus;
         return fail("Az Ogg fájl nem nyitható meg (nem Vorbis vagy Opus adatfolyam).");
     }
     if (e == "m4a" || e == "alac" || e == "caf") {
         auto d = std::make_unique<Mp4AudioDecoder>();
-        if (d->open(path, probe)) return d;
+        if (d->open(path, probe, src)) return d;
         return fail("Az M4A / ALAC / AAC fájl nem nyitható meg.");
     }
     if (e == "aac") {
         auto d = std::make_unique<AdtsAacDecoder>();
-        if (d->open(path, probe)) return d;
+        if (d->open(path, probe, src)) return d;
         auto mp4 = std::make_unique<Mp4AudioDecoder>();
-        if (mp4->open(path, probe)) return mp4;
+        if (mp4->open(path, probe, src)) return mp4;
         return fail("Az AAC fájl nem nyitható meg.");
     }
-    if (e == "opus") { auto d = std::make_unique<OpusDecoder>(); if (d->open(path)) return d; return fail("Az Opus fájl nem nyitható meg."); }
-    if (e == "wv") { auto d = std::make_unique<WavpackDecoder>(); if (d->open(path, probe)) return d; return fail("A WavPack (.wv) fájl nem nyitható meg."); }
+    if (e == "opus") { auto d = std::make_unique<OpusDecoder>(); if (d->open(path, src)) return d; return fail("Az Opus fájl nem nyitható meg."); }
+    if (e == "wv") { auto d = std::make_unique<WavpackDecoder>(); if (d->open(path, src)) return d; return fail("A WavPack (.wv) fájl nem nyitható meg."); }
     if (e == "dsf" || e == "dff") {
         auto d = std::make_unique<DsdDecoder>();
         std::string dsdErr;
-        if (d->open(path, dsdErr, probe)) return d;
+        if (d->open(path, dsdErr, probe, src)) return d;
         return fail(dsdErr.empty() ? "A DSD fájl nem nyitható meg." : dsdErr.c_str());
     }
     return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, DSF, DFF, SACD ISO).");
@@ -2459,7 +2534,7 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
 
 namespace ee_analyzer::dsd {
 
-std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error) {
+std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error, std::shared_ptr<ee_analyzer::player::ByteSource> source) {
     if (ee_analyzer::cue::isTrackPath(path)) return ee_analyzer::cue::openRawTrack(path, error);
     std::string isoPath;
     uint32_t trackNo = 0;
@@ -2471,7 +2546,7 @@ std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::strin
     }
     auto src = std::make_unique<ee_analyzer::player::FileDsdRawSource>();
     std::string err;
-    if (!src->open(path, err)) {
+    if (!src->open(path, err, false, std::move(source))) {
         if (error) *error = err;
         return nullptr;
     }

@@ -27,8 +27,8 @@ Ha filmnél, játéknál vagy hívásnál a hang később jön, mint a kép.
    böngészőnél és ismert videólejátszónál magától kis késésre vált. Más programhoz válaszd a
    [Mindig rövid](ui:sq.cap.mode.short) gombot.
 3. **Linuxon és Raspberry Pi-n:** ha a böngészőben késik a hang, válaszd a „Mindig rövid” gombot.
-4. Nézd meg lejjebb a [Késleltetés](ui:sq.latencySection) résznél az [Élő út](ui:sq.liveMs) értékét. Ez mutatja, mennyit
-   késik más programok hangja. Az **ms** ezredmásodperc.
+4. Nézd meg lejjebb a [Késleltetés](ui:sq.latencySection) résznél az [Élő út összesen](ui:sq.path.total) értékét. Ez mutatja, mennyit
+   késik más programok hangja; alatta látszik, miből áll össze. Az **ms** ezredmásodperc.
 5. Indítsd újra a videót, és nézz egy beszélő arcot.
 
 Zenehallgatáshoz ugyanitt bármikor visszaválthatsz.
@@ -49,5 +49,8 @@ ugyanúgy állítják, de az időzítésük más, ezért a hangzás kissé vált
 ## Korlátok
 - Teljesen késés nélkül egyetlen hangfeldolgozó sem dolgozik, de néhány ezredmásodperc nem észrevehető.
 - A videó után kb. 10 másodperccel, csendes pillanatban áll vissza a beállított minőség.
-- A „Minden hang” mód a virtuális kábel miatt magában is késik. Ott a rövid szűrőkkel is maradhat eltérés.
+- A „Minden hang” mód magában is késik. Videónál ez is rövidre vált, de kb. egytized másodperc megmarad.
+- Ha a „Minden hang” módban zene közben szólal meg a videó, a váltáskor kb. 0,7 másodperc kimarad a hangból. Ha
+  előtte csend volt, ebből semmi nem hallatszik.
+- Ha a „Zenét hallgatok benne” gombot szóló hangnál nyomod meg, az utolsó kb. 0,7 másodperc megismétlődik.
 - macOS-en a hangforrás felismeréséhez legalább 14.2-es rendszer kell.

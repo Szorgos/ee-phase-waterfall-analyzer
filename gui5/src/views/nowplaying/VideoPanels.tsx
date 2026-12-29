@@ -1,3 +1,4 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { AudioLines, Camera, Captions, Check, ChevronLeft, ChevronRight, Image, Info, List, Loader2, Minus, MoreHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
 import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
@@ -7,6 +8,7 @@ import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { AV_TOGETHER_MS, channelsName, codecName, hasSound, tracksOf, useVideoStore } from "@/store/videoStore";
+import { CodecGuide, GUIDE_TITLE, soundFillable } from "@/views/nowplaying/CodecGuide";
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
@@ -574,6 +576,11 @@ export function CornerCards({ t }: { t: T }) {
   // melyik kodek miatt nincs hang; "" = van, vagy a film eleve néma
   const silent = engine && soundless(engine, (_k, v) => String(v?.codec ?? ""));
   const [silentClosed, setSilentClosed] = useState(0);
+  const codecGuide = useVideoStore((s) => s.codecGuide);
+  // melyik megnyitásnál és miért nyitották ki a kodeklapot
+  const [guide, setGuide] = useState<{ token: number; reason: "sound" | "slow" } | null>(null);
+  const guideCodec = guide?.reason === "slow" ? "H.264" : codecName("eac3");
+  const canFill = Boolean(silent) && engine !== null && soundFillable(codecGuide, tracksOf(engine, "audio").map((x) => x.codec ?? ""));
   const slow = useVideoStore((s) => s.live.slow);
   const slowDecoder = useVideoStore((s) => s.file.slowDecoder);
   const [slowClosed, setSlowClosed] = useState(0);
@@ -602,6 +609,9 @@ export function CornerCards({ t }: { t: T }) {
       {slow && slowClosed !== token && (
         <div className="aq-vid-note" data-testid="video-slow">
           <span>{t(slowDecoder ? "video.d.slowDecoder" : "video.d.slow")}</span>
+          {slowDecoder && codecGuide === "fedora" && (
+            <button type="button" className="aq-vid-chip" onClick={() => setGuide({ token, reason: "slow" })} data-testid="btn-codec-guide-slow">{t("video.fed.help", { codec: "H.264" })}</button>
+          )}
           <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => setSlowClosed(token)}>
             <X size={14} aria-hidden="true" />
           </button>
@@ -610,11 +620,22 @@ export function CornerCards({ t }: { t: T }) {
       {silent && silentClosed !== token && (
         <div className="aq-vid-note" data-testid="video-no-audio">
           <span>{t("video.noSound", { codec: silent })}</span>
+          {canFill && (
+            <button type="button" className="aq-vid-chip" onClick={() => setGuide({ token, reason: "sound" })} data-testid="btn-codec-guide-sound">{t("video.fed.help", { codec: codecName("eac3") })}</button>
+          )}
           <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={() => setSilentClosed(token)}>
             <X size={14} aria-hidden="true" />
           </button>
         </div>
       )}
+      <Dialog.Root open={guide?.token === token} onOpenChange={(open) => { if (!open) setGuide(null); }}>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="aq-dialog-backdrop" />
+          <Dialog.Popup className="aq-dialog-popup" aria-label={t(GUIDE_TITLE[guide?.reason ?? "sound"], { codec: guideCodec })} data-testid="dialog-codec-guide">
+            <CodecGuide reason={guide?.reason ?? "sound"} codec={guideCodec} t={t} onBack={() => setGuide(null)} />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
       {lost && (
         <div className="aq-vid-note" data-testid="video-screen-lost">
           <span>{t("video.scr.lost", { name: lost.startsWith("#") ? t("video.scr.n", { n: lost.slice(1) }) : lost })}</span>

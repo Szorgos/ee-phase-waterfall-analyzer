@@ -58,6 +58,7 @@
 #include "aether_chain.hpp"
 #include "audio_options.hpp"
 #include "crossover_guard.hpp"
+#include "live_bridge_pair.hpp"
 #include "live_source.hpp"
 #include "live_source_cap.hpp"
 #include "live_upsample.hpp"
@@ -353,6 +354,10 @@ public:
     uint32_t playbackRate() const { return playbackRate_.load(std::memory_order_relaxed); }
 
     /** A saját motoros élő felmintavételező híd telemetriája (szálbiztos). */
+    /** A felmintavételező híd átlagos késése (ms), amelyet a rendszernek is jelzünk; amíg nincs, a most mért. */
+    double bridgeDelayMs(double now) const { const double v = bridgeDelayMs_.load(std::memory_order_relaxed); return v > 0.0 ? v : now; }
+    /** A kimenet (hangkártya, Bluetooth) jelzett késése (ms); -1: most nem ismert. */
+    double outputDelayMs() const { return outputDelayMs_.load(std::memory_order_relaxed); }
     livebridge::BridgeStatus liveUpsampleStatus() const { return liveBridge_.status(); }
 
     /** A felhasználó által választott kimeneti eszköz (bármely szálról). Saját aqulify* vagy dummy csomópont elutasítva. */
@@ -668,7 +673,7 @@ public:
         std::lock_guard<std::mutex> lk(liveSrcMu_);
         liveMode_ = std::clamp(mode, 0, 2);
         liveApps_ = std::move(apps);
-        decideLiveCapLocked();
+        decideLiveCapLocked(true);
     }
     /** Fut-e most az élő korlát (bármely szálról). */
     bool liveCapActive() const { return liveCapOn_.load(std::memory_order_acquire); }
@@ -867,6 +872,7 @@ private:
     pw_latency::Latency sentLatency_{};               // az Aqulify eszközön legutóbb jelzett késés
     pw_latency::ChangeFilter ownLatency_;
     pw_latency::BridgeAverage bridgeLatency_;
+    std::atomic<double> bridgeDelayMs_{0.0}, outputDelayMs_{-1.0};   // az állapotsornak; írja: a fő hurok (evaluateLatency)
     bool latencyDecoupled_ = false;                   // a legutóbbi kiértékelés szétválasztott módban futott
     uint32_t latencyParamSeq_ = 0;                    // a szóló lánc által már átvett beállítás sorszáma
     bool latencyLiveCap_ = false;                     // ugyanakkor az élő késési korlát
@@ -914,7 +920,7 @@ private:
         uint32_t dstRate = 0;
         audioopt::AudioOptions opts;
     };
-    livebridge::LiveUpsampleBridge liveBridge_;
+    livebridge::LiveBridgePair liveBridge_;
     std::atomic<bool> liveUpsActive_{false};          // true: capture -> liveBridge_ -> playback (szétválasztott)
     std::atomic<bool> liveBridgeRateMatched_{false};  // RT kapu: csak ha captureRate == bridgeSrc és playbackRate == bridgeDst
     std::atomic<uint32_t> captureRate_{48000};        // a capture stream aktuális mintavétele (SPA_PARAM_Format)
@@ -1101,7 +1107,7 @@ private:
     }
 
     /** A döntés (liveSrcMu_ alatt) és a láncok korlátjának átkapcsolása, ha változott. */
-    void decideLiveCapLocked() {
+    void decideLiveCapLocked(bool byUser = false) {
         const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count();
         const livesrc::Decision d =
@@ -1110,6 +1116,7 @@ private:
             liveCapOn_.store(d.cap, std::memory_order_release);
             chain.setLiveCap(d.cap, liveLowPower_);
             multi_.setLiveCap(d.cap, liveLowPower_);
+            liveBridge_.setShort(d.cap, byUser);   // a „Minden hang” hídja is ugyanerre vált
             std::cout << "[Hangminőség] Az élő út késési korlátja: " << (d.cap ? "be" : "ki")
                       << " (" << livesrc::reasonName(d.reason) << ")\n";
         }
@@ -2425,8 +2432,15 @@ private:
         }
         if (decoupled) {
             const livebridge::BridgeStatus st = liveBridge_.status();
-            if (st.active && st.prefilled) bridgeLatency_.add(st.latencyMs, st.underruns + st.overruns);
+            if (st.active && st.prefilled) bridgeLatency_.add(st.latencyMs, st.delayEpoch);
             in.bridgeMs = bridgeLatency_.ms();
+        }
+        bridgeDelayMs_.store(in.bridgeMs, std::memory_order_relaxed);
+        {
+            const double rate = playbackRate_.load(std::memory_order_relaxed), q = lastQuantum_.load(std::memory_order_relaxed);
+            const double ms = 1e-6 * static_cast<double>(downLatency_.maxNs) +
+                              (rate > 0.0 ? 1000.0 * (static_cast<double>(downLatency_.maxQuantum) * q + downLatency_.maxRate) / rate : 0.0);
+            outputDelayMs_.store(playbackStreaming.load(std::memory_order_acquire) ? ms : -1.0, std::memory_order_relaxed);
         }
         ownLatency_.update(pw_latency::ownLatency(in),
                            decoupled ? pw_latency::kBridgeToleranceNs : pw_latency::kToleranceNs);

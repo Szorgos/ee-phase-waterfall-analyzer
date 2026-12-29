@@ -13,6 +13,8 @@
  *   album / albumart .jpg / .jpeg / .png).
  * - Egy fájlba mentett lemez (külső .cue vagy ágyazott CUESHEET, cue_sheet.hpp): az albumokban, az okos listákban és a
  *   számlálókban a számai látszanak; a nagy fájl maga (Track::whole) csak a Mappák nézetben, ott egyben indítható.
+ * - Filmek (video_types.hpp kiterjesztései): külön listában (Index::videos), megnyitás nélkül felvéve. A számok, az albumok és
+ *   a számlálóik nem tudnak róluk. Az azonosítójuk ugyanaz, mint a megnyitott filmeké (VideoStore), így a megjegyzett hely közös.
  * Az útvonalak UTF-8 szövegek (Windowson is).
  */
 #include <atomic>
@@ -44,6 +46,10 @@ struct Track {
     int8_t sheet = -1;                   // van-e a fájlban CUESHEET címke: 1 igen, 0 nem, -1 még nem néztük (régi gyorsítótár)
 };
 
+struct Video {
+    std::string id, path, title;         // cím: a fájl neve kiterjesztés nélkül
+};
+
 struct Album {
     std::string id, title, artist;       // artist üres és various = true, ha több előadóé és nincs albumelőadó
     bool various = false;
@@ -59,6 +65,8 @@ struct Folder {
     std::vector<size_t> folders;         // az Index::folders indexei
     std::vector<size_t> tracks;          // közvetlenül ebben a mappában
     size_t totalTracks = 0;              // az egész részfában
+    std::vector<size_t> videos;          // az Index::videos indexei, közvetlenül ebben a mappában, név szerint
+    size_t totalVideos = 0;              // az egész részfában
     std::string coverFile;
 };
 
@@ -73,7 +81,8 @@ struct Index {
     std::vector<Album> albums;           // előadó, év, cím szerint
     std::vector<Folder> folders;
     std::vector<size_t> roots;
-    std::unordered_map<std::string, size_t> trackById, albumById, folderById;
+    std::vector<Video> videos;
+    std::unordered_map<std::string, size_t> trackById, albumById, folderById, videoById;
     std::vector<RootError> errors;       // sikertelen gyökérmappák (jogosultság, hiányzó mappa, I/O hiba)
     size_t wholeFiles = 0;               // a számokra bontott nagy fájlok (Track::whole) száma: a számlálókból kimaradnak
     size_t skipped = 0;                  // jogosultsági / olvasási / dekódolási hiba miatt kihagyott elemek
@@ -92,6 +101,8 @@ public:
     void setRoots(std::vector<std::string> roots);
     std::vector<std::string> roots() const;
     void rescan();
+    /** A magától induló bejárás szüneteltetése (a megkezdetté is, fájlhatáron). A kézi rescan() és a mappák módosítása közben is fut. */
+    void setHold(bool on);
     bool scanning() const { return scanning_.load(); }
     /** A gyorsítótárból van-e az index (amíg a háttérbejárás nem zárult le). */
     bool cached() const { return cached_.load(); }
@@ -112,7 +123,8 @@ public:
 
     // ---- a protokoll üzenetei (JSON, "type" mezővel)
     /** {"type":"library", rev, scanning, scanned, tracks, albums, folders, skipped, errorCount[, roots, errors]}; a mappák/hibás útvonalak csak helyi kliensnek. */
-    std::string infoJson(bool includeRoots) const;
+    /** videos: az összes film száma is ("videos"); csak a saját gépnek és a rendszergazdának jár. */
+    std::string infoJson(bool includeRoots, bool videos = false) const;
     /** Könnyűsúlyú állapot-összefoglaló a periodikus status üzenethez (útvonalak nélkül, távoli kliensnek is biztonságos). */
     std::string statusJson() const;
     /** {"type":"library_albums", offset, total, items:[…]} */
@@ -120,9 +132,18 @@ public:
     /** {"type":"library_album", …, tracks:[…]}; üres: ismeretlen azonosító. */
     std::string albumJson(const std::string& id) const;
     /** {"type":"library_folder", id, name, parent, folders:[…], tracks:[…]}; az üres azonosító a gyökér (a mappák). */
-    std::string folderJson(const std::string& id) const;
+    std::string folderJson(const std::string& id) const { return folderJson(id, false, {}); }
+    /**
+     * videos: a filmek is: a mappáknál a számuk ("videos") és csak filmes mappánál legfeljebb 3 azonosító ("videoIds"), a
+     * megnyitott mappánál a listájuk ("videos":[{id, title, duration, position}]). known: a már játszott film hossza és helye
+     * (másodperc). videos nélkül a csak filmes almappa sem látszik.
+     */
+    using KnownVideo = std::function<void(const std::string& id, double& duration, double& position)>;
+    std::string folderJson(const std::string& id, bool videos, const KnownVideo& known) const;
     /** A szám fájlja (csak indexelt szám, a megadott mappákon belül); false: ismeretlen. */
     bool trackPath(const std::string& id, std::string& path) const;
+    /** A film fájlja (csak indexelt film, a megadott mappákon belül, ahogy a trackPath); false: ismeretlen. */
+    bool videoPath(const std::string& id, std::string& path) const;
     /** Borító album, mappa vagy szám azonosítójához; false: nincs. */
     bool art(const std::string& id, std::string& mime, std::string& bytes) const;
     /** Okos párosítás (4b): megegyezik-e a telefonos szám egy helyi számmal (cím, előadó, időtartam ±2.5s). */
@@ -143,6 +164,7 @@ public:
 private:
     void startScan();
     void stopScan();
+    void waitHeld();   // a bejáró szál: a szüneteltetés végéig vár
     std::shared_ptr<Index> scan(const std::vector<std::string>& roots);
 
     mutable std::mutex m_;
@@ -151,6 +173,8 @@ private:
     std::thread thread_;
     std::atomic<bool> scanning_{false}, cancel_{false};
     std::atomic<bool> rescanRequested_{false}, cached_{false};
+    std::atomic<bool> hold_{false}, manual_{false};   // manual_: a futó vagy kért bejárást a felhasználó indította
+    bool rootsSet_ = false;                           // az első setRoots az indulásé, nem a felhasználóé
     std::atomic<size_t> scanned_{0};
     std::atomic<uint64_t> rev_{0};
     std::string lastErrorLogSig_;
@@ -169,7 +193,7 @@ std::string serializeCache(const Index& idx, const std::vector<std::string>& roo
 /** Gyorsítótár deszerializálás JSON-ból; nullptr, ha sérült vagy nem egyezik a verzió / gyökér. */
 std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std::string>& roots);
 /** Teljes Index felépítése meglévő Track listából (gyorsítótár azonnali betöltéséhez). */
-std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& roots, std::vector<Track> tracks);
+std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& roots, std::vector<Track> tracks, std::vector<std::string> videoPaths = {});
 
 /**
  * A hangfájl mappájának képe (cover / folder / front / album / albumart .jpg / .jpeg / .png), ugyanúgy, mint a

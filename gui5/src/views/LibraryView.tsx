@@ -127,7 +127,7 @@ function LibraryStatus() {
     <div className="aq-zt-allapot" data-testid="lib-status">
       <span>
         <span className="sr-only">{t("view.library")}: </span>
-        <b data-testid="lib-status-size">{t("lib.stats", { tracks: info.tracks, albums: info.albums })}</b>
+        <b data-testid="lib-status-size">{t("lib.stats", { tracks: info.tracks, albums: info.albums })}{info.videos ? ` · ${t("lib.films", { n: info.videos })}` : ""}</b>
       </span>
       <span data-state={rootsState}>
         <span className="sr-only">{t("lib.roots")}: </span>

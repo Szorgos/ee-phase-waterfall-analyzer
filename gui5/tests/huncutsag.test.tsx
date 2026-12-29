@@ -113,8 +113,8 @@ describe("a kapcsoló", () => {
     await act(async () => q("btn-quiet-help")!.click());
     const pop = q("quiet-help")!;
     expect(pop.textContent).toContain("A hangmintákhoz nem nyúl.");
-    expect(pop.textContent).toContain("____ ms");
-    expect(pop.textContent).toContain("A mérés még nem készült el.");
+    expect(pop.textContent).toContain("6,86 ms");
+    expect(pop.textContent).toContain("Igazolt különbséget nem mértünk");
     // a kérdőjel nem kapcsol
     expect(useSystemStore.getState().audioOpts.quietPlayback ?? false).toBe(false);
     await act(async () => q("btn-quiet-article")!.click());
@@ -179,19 +179,35 @@ describe("az állapotsor csak azt írja, ami igaz", () => {
   it("régi motornál nincs állapot; az előtöltés új állapotai is olvashatók", () => {
     expect(quietStatusText("hu", undefined, undefined)).toBeNull();
     expect(preloadStatusText("hu", { state: "memory", mb: 5.25 })).toBe("RAM-ban: 5,3 MB");
-    expect(preloadStatusText("hu", { state: "loading", pct: 7 })).toBe("betöltés a RAM-ba: 7%");
+    expect(preloadStatusText("hu", { state: "loading", pct: 7 })).toBe("Betöltés a RAM-ba: 7%");
     expect(preloadStatusText("hu", { state: "copied", mb: 12 })).toBe("Ez a szám átmásolva: 12 MB.");
+    expect(preloadStatusText("hu", { state: "skipped", reason: "direct" })).toBe("Ez a szám az eredeti helyéről szól.");
+    expect(preloadStatusText("hu", { state: "skipped", reason: "too_big", mb: 2600 })).toBe(
+      "Ez a szám az eredeti helyéről szól: a fájl (2600 MB) nem fér a zenének szánt memóriába."
+    );
   });
 });
 
 describe("a mérési eredmény", () => {
+  it("mérés nélkül a helyek üresek, és ezt ki is írja", () => {
+    act(() => root.render(<QuietResults result={null} />));
+    expect(container.textContent).toContain("____ ms");
+    expect(container.textContent).toContain("A mérés még nem készült el.");
+  });
+  it("a valódi számok kerekítés nélkül, a „igazolt különbséget nem mértünk” mondattal; javulást semmi nem állít", () => {
+    act(() => root.render(<QuietResults />));
+    expect([...container.querySelectorAll("td")].slice(1).map((e) => e.textContent)).toEqual(["6,86 ms", "7,35 ms", "0", "0", "11,1 %", "2,8 %"]);
+    const text = container.textContent!.replace(/\u00a0/g, " ");
+    for (const part of ["Igazolt különbséget nem mértünk", "Részben azért kisebb", "12 mérési pár", "0,38 ms volt kikapcsolva és 1,00 ms bekapcsolva", "sem javulást, sem romlást nem állítunk", "Bekapcsolva néha egy-egy hangadag kicsit többet késett. Ez lehet véletlen. Hangkihagyás nem volt", "processzoridő 12,7 → 3,7 %", "legfeljebb ennyit késett", "Windowson, macOS-en és Raspberry Pi-n nem mértük"]) expect(text).toContain(part);
+    expect(text).not.toMatch(/simább|pontosabb|jobb hang|nem ront|nincs hatás|1,37|\{|____/);
+  });
   const base = { where: "Próbagép", lateMs: [0.21, 0.2], dropouts: [0, 0], cpuPct: [10.4, 3.6] } as const;
   it("ha nem mértünk különbséget, azt írja", () => {
     act(() => root.render(<QuietResults result={{ ...base, difference: false }} />));
     expect(container.textContent).toContain("10,4 %");
-    expect(container.textContent).toContain("Nem mértünk különbséget");
+    expect(container.textContent).toContain("Igazolt különbséget nem mértünk");
     act(() => root.render(<QuietResults result={{ ...base, difference: true }} />));
-    expect(container.textContent).not.toContain("Nem mértünk különbséget");
+    expect(container.textContent).not.toContain("Igazolt különbséget nem mértünk");
     expect(container.textContent).not.toContain("____");
   });
 });

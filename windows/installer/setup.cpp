@@ -17,6 +17,7 @@
 #define _UNICODE
 #endif
 #include "install_ops.hpp"
+#include "open_with.hpp"
 #include "cable_ops.hpp"
 #include "default_devices.hpp"
 #include "wizard_layout.hpp"
@@ -270,6 +271,9 @@ public:
         if (opt.autostart) regWriteString(HKEY_CURRENT_USER, kRunKey, L"Aqulify", L"\"" + exe + L"\" --background");
         else regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
 
+        // „Megnyitás ezzel” lista (open_with.hpp); az alapértelmezett programhoz nem nyúlunk
+        log(registerOpenWith(joinPath(opt.installDir, L"AqulifyGui.exe")) ? L"  Open with: Aqulify" : L"  Open with: not added");
+
         // Tűzfal: a telefonos távirányító elérje a gépet, és a kiválasztott streamer letölthesse a számot (firewall.hpp)
         log(addRemoteFirewallRules(exe) ? L"  Windows Firewall: Aqulify Remote (TCP 47820-47824, UDP 5353), streamer playback (TCP 47825)"
                                         : L"  Windows Firewall: rule not added");
@@ -401,9 +405,10 @@ int runUninstall(bool silent) {
         MessageBoxW(nullptr, T(Msg::uninst_confirm).c_str(), T(Msg::setup_uninstallName).c_str(), MB_ICONQUESTION | MB_YESNO) != IDYES) {
         return 1;
     }
-    const bool removeData =
-        !silent && MessageBoxW(nullptr, T(Msg::uninst_removeData).c_str(), T(Msg::setup_uninstallName).c_str(),
-                               MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES;
+    const bool removeData = savedDataRemovalWanted(silent, [] {   // végleges törlés: a „Nem” az alapértelmezett gomb
+        return MessageBoxW(nullptr, T(Msg::uninst_removeData).c_str(), T(Msg::setup_uninstallName).c_str(),
+                           MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2);
+    });
 
     // A hangkábel nem az Aqulify része: nem távolítjuk el, és a gyártó eltávolítóját sem hívjuk. Ha a mi telepítőnk
     // tette fel, és még a gépen van, a záró üzenet megmondja, hol távolítható el. (A jelzőt a kAppKey törlése előtt olvassuk.)
@@ -435,6 +440,7 @@ int runUninstall(bool silent) {
     removeDir(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
     regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
     regDeleteValue(HKEY_LOCAL_MACHINE, kRunKey, L"Aqulify");
+    unregisterOpenWith();
     regDeleteValue(HKEY_CURRENT_USER, L"Software\\Aqulify", L"ApoDevice");   // a motor jegyzi meg (az eszköz neve)
     regDeleteTree(HKEY_LOCAL_MACHINE, kUninstallKey);
     regDeleteTree(HKEY_LOCAL_MACHINE, kAppKey);
@@ -449,14 +455,15 @@ int runUninstall(bool silent) {
         if (rm.misplaced || rm.ownLeft) leftBehind += L"\n" + leftBehindText(installDir, rm.misplaced);
         if (rm.foreignLeft) leftBehind += L"\n" + T(Msg::uninst_foreignLeft, "path", installDir);
     }
-    if (removeData) {
-        removeDir(joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"));
-        removeDir(joinPath(knownFolder(FOLDERID_LocalAppData), L"Aqulify"));
-    }
+    const RunningAs who = removeData ? runningAs() : RunningAs::Unknown;
+    if (removeData)
+        for (const auto& line : removeSavedData(savedDataParents(who))) leftBehind += L"\n" + line;
     CoUninitialize();
     if (!silent) {
         std::wstring done = T(Msg::uninst_done);
         if (!leftBehind.empty()) done += L"\n" + leftBehind;
+        if (removeData && who != RunningAs::SignedInUser)   // a változós alak a felhasználó fiókjában a saját mappáját nyitja meg
+            done += L"\n\n" + T(Msg::uninst_dataKept, "paths", L"%APPDATA%\\Aqulify\n%LOCALAPPDATA%\\Aqulify");
         if (cableLeft) {
             done += L"\n\n" + aq_i18n::fmtw(Msg::uninst_cableNote, { { "name", aq_i18n::narrow(cableName) },
                                                                     { "url", aq_i18n::narrow(std::wstring(cable::kVbCablePage)) } });

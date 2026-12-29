@@ -37,7 +37,7 @@ bash tools/pi/pi_deb_build.sh [a motor forrásmappája, alap: a tároló gyöker
 A kész csomagot a Debian csomagkezelőjével (`apt`) telepítsd, hogy a futásidejű függőségeket (`pipewire`, `hicolor-icon-theme` és a szükséges megosztott könyvtárak – `debian/control` 12. sor) automatikusan feloldja:
 
 ```bash
-sudo apt install ./aqulify_5.5.1-1~pi1_arm64.deb
+sudo apt install ./aqulify_5.6.0-1~pi1_arm64.deb
 ```
 
 ### Telepített fájlok (`debian/rules`)
@@ -51,6 +51,7 @@ sudo apt install ./aqulify_5.5.1-1~pi1_arm64.deb
 - `/usr/lib/systemd/user/aqulify.service` – felhasználói systemd-szolgáltatás (`linux/aqulify.service.in`)
 - `/usr/lib/systemd/user-preset/80-aqulify.preset` – systemd előbeállítás (`enable aqulify.service`)
 - `/usr/share/applications/io.github.szorgos.Aqulify.desktop` – asztali menübejegyzés
+- `/usr/share/applications/zz-aqulify-open.desktop` – a „Megnyitás ezzel” lista bejegyzése (a menüben nem látszik)
 
 ---
 

@@ -38,6 +38,7 @@
 #include "audio_options.hpp"
 #include "exclusive_dsp.hpp"
 #include "live_quality.hpp"
+#include "live_bridge_pair.hpp"
 #include "live_upsample_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
@@ -358,6 +359,14 @@ public:
     }
 
     /**
+     * Böngésző vagy videó szól (az élő korlát döntése; bármely szálról): a híd is kis késésű szűrőre vált (live_bridge_pair.hpp).
+     * now: a felhasználó saját kapcsolása, nem vár csendre.
+     */
+    void setShortPath(bool on, bool now = false) { bridge_.setShort(on, now); }
+    /** Fut-e olyan híd, amelynek a késését a rövid út csökkentené. */
+    bool shortPathMatters() const { return isActive() && bridge_.shortWouldHelp(); }
+
+    /**
      * A felületen választott kimeneti eszköz (start() előtt; a motor élettartamáig él). Ha csatlakoztatva van, ez a
      * híd kimenete; különben a megjegyzett valódi eszköz (amelyről a Windows kimenetét a kábelre állítottuk).
      */
@@ -429,17 +438,23 @@ public:
     /** A híd fut, és a kimenete kizárólagos (WASAPI exclusive vagy ASIO): a DSP-lánc ilyenkor a hídban fut. */
     bool dspInEngine() const { return active_.load(std::memory_order_acquire) && output_.exclusiveActive(); }
     /**
-     * A híd és a kimeneti puffer késése (ms), a lánc nélkül: ennyivel később szól a hang a kábelhez képest. nullopt: nem fut,
+     * A rögzítés, a híd és a kimeneti puffer késése (ms), a lánc nélkül: ennyivel később szól a hang a kábelhez képest. nullopt: nem fut,
      * csend miatt áll, vagy még nincs elég leolvasás. A motor főszála hívja, kb. 250 ms-onként (av_delay_export.hpp).
      */
     std::optional<double> sampleRouteDelayMs() {
         const auto st = bridge_.status();
         const uint64_t rates = (static_cast<uint64_t>(st.srcRate) << 32) | st.dstRate;
-        if (!isActive() || rates != delayRates_) { delayAvg_.reset(); delayRates_ = rates; }
+        if (!isActive() || rates != delayRates_) {
+            delayAvg_.reset();
+            delayRates_ = rates;
+            bridgeMs_.store(0.0, std::memory_order_relaxed);
+        }
         if (!isActive() || isIdle() || !st.prefilled) return std::nullopt;
-        delayAvg_.add(st.latencyMs, st.underruns + st.overruns);
+        delayAvg_.add(st.latencyMs, st.delayEpoch);
         if (delayAvg_.ms() <= 0.0) return std::nullopt;
-        return delayAvg_.ms() + output_.bufferDelayMs();
+        const double ms = delayAvg_.ms() + kCaptureMs;
+        bridgeMs_.store(ms, std::memory_order_relaxed);
+        return ms + output_.bufferDelayMs();
     }
     uint32_t actualRate() const { return active_.load(std::memory_order_acquire) ? appliedDstRate_.load(std::memory_order_relaxed) : 0; }
 
@@ -510,6 +525,8 @@ public:
             src = lastSrcRate_;
             tgt = lastTargetRate_;
         }
+        // Az átlagos késés, amelyet a böngészőbővítmény is kap (sampleRouteDelayMs); amíg nincs elég leolvasás, a pillanatnyi
+        const double known = bridgeMs_.load(std::memory_order_relaxed), bridgeMs = !act ? 0.0 : known > 0.0 ? known : st.latencyMs + kCaptureMs;
         // Átengedés (a DAC nem tud többet, mint a kábel): a hang átalakítás nélkül, a DSP-láncon át megy a DAC-ra
         const char* conv = (act && st.srcRate != st.dstRate)
             ? audioopt::upsampleConverterCode(st.engineType)
@@ -520,31 +537,38 @@ public:
         const char* mode = !captureEndpointActive_.load(std::memory_order_acquire) ? "loopback"
                            : loopback_.exclusiveCapture()                         ? "exclusive"
                                                                                   : "capture";
-        char buf[560];
+        char buf[640];
         std::snprintf(buf, sizeof(buf),
                       ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                       "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
                       "\"reason\":\"%s\",\"converter\":\"%s\",\"captureMode\":\"%s\","
-                      "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\"}",
+                      "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\"%s%s}",
                       act ? "true" : "false",
                       act ? "true" : "false",
                       act ? st.engineType : 0,
                       act ? st.srcRate : src,
                       act ? st.dstRate : tgt,
                       act ? output_.actualRate() : 0u,
-                      act ? st.latencyMs : 0.0,
+                      bridgeMs,
                       act ? st.driftPpm : 0.0,
                       static_cast<unsigned long long>(act ? st.underruns : 0),
                       audioopt::jsonStringBody(reason).c_str(),
                       conv,
                       mode,
                       audioopt::jsonStringBody(capName).c_str(),
-                      audioopt::jsonStringBody(outName).c_str());
-        return buf;
+                      audioopt::jsonStringBody(outName).c_str(),
+                      st.shortPath ? ",\"shortPath\":true" : "",
+                      st.shortFailed ? ",\"shortFailed\":true" : "");
+        if (!act) return buf;
+        char out[48];
+        std::snprintf(out, sizeof(out), ",\"liveOutputMs\":%.1f", output_.bufferDelayMs());   // a kizárólagos kimenet puffere
+        return std::string(buf) + out;
     }
 
 private:
+    static constexpr double kCaptureMs = 10.0;   // a loopback 10 ms-os adagokban ad (test_bridge_delay.cpp méri)
+
     void setStatus(const std::string& reason, const std::string& capName, const std::string& outName,
                    uint32_t srcRate, uint32_t targetRate) {
         std::lock_guard<std::mutex> lk(statusMu_);
@@ -1182,7 +1206,7 @@ private:
     std::atomic<bool> skipGrace_{false};   // handOverToSystem()
     std::atomic<std::chrono::steady_clock::rep> suspendSince_{0};
     WasapiLoopback loopback_;
-    livebridge::LiveUpsampleBridge bridge_;
+    livebridge::LiveBridgePair bridge_{ 10.0 };   // a loopback és a kizárólagos kimenet is kb. 10 ms-os adagokban jár
     player::BasicWinPlayerOutput<player::WasapiPlayerOutput> output_;
 
     std::mutex mu_;
@@ -1205,6 +1229,7 @@ private:
     std::atomic<uint32_t> appliedDstRate_{0};
     pw_latency::BridgeAverage delayAvg_;   // csak a sampleRouteDelayMs hívója
     uint64_t delayRates_ = 0;
+    std::atomic<double> bridgeMs_{0.0};    // a legutóbbi átlagos késés az állapot-JSON-nak (0: még nincs)
 
     std::mutex pipeMu_;
     bool loopbackRunning_ = false;

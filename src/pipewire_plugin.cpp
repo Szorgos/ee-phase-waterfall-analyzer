@@ -24,6 +24,7 @@
 
 #include "audio_options.hpp"
 #include "file_player.hpp"
+#include "quiet_mode.hpp"
 #include "health_monitor.hpp"
 #include "report_sender.hpp"
 #include "library_bridge.hpp"
@@ -45,6 +46,7 @@
 #if defined(AQ_HAVE_ALSA)
 #include "chain_player_dsp.hpp"
 #include "player_output_alsa.hpp"
+#include "preload_copy.hpp"
 #include "player_output_select.hpp"
 #endif
 #include "pipewire_sink_node.hpp"
@@ -1028,6 +1030,7 @@ int main(int argc, char* argv[]) {
         });
     };
     cb.setMeasureMode = [&](aqulify::room::MeasureBypass mode) { paramGate.setMode(mode); };
+    cb.irDelayMs = [&](const ParamData& d) { return 1000.0 * node.chain.irDelaySeconds(d); };
     cb.monoRuntime = [&](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
 #if defined(AQ_HAVE_ALSA)
@@ -1275,6 +1278,16 @@ int main(int argc, char* argv[]) {
 #endif
     // Zenetár (2.x): a mentett zenei mappák, különben a Zene mappa; a bejárás a háttérben indul
     library::MusicLibrary musicLibrary;
+    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
+    player::QuietMode quiet(filePlayer, [&](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); });
+    {
+        const auto base = cb.setMeasureMode;
+        cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
+            quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+            if (base) base(mode);
+        };
+    }
     // A lejátszási napló (3c2, stats.json): a sor előtt, mert a sor mérőszála a megszűnéséig hívhatja
     player::PlayStats playStats([](const std::string& doc) {
         if (!linux_store::saveStats(doc)) std::cerr << "[Lejátszó] Figyelem: a stats.json nem írható.\n";
@@ -1336,6 +1349,7 @@ int main(int argc, char* argv[]) {
     media::SourcePicker mediaPick;
     auto mediaUsePlayer = [&](const media::Info& ext) {
         const media::Info v = videoCtl.info();
+        quiet.setOtherPlaying(ext.playing || v.playing);
         return mediaPick.usePlayer(v.available || filePlayer.hasTrack(), v.playing || filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [&]() {
@@ -1732,7 +1746,8 @@ int main(int argc, char* argv[]) {
         netReceiver.requestApply(o.netRecv, o.netRecvName);
         upnpService.apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
         filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
-        filePlayer.setPreload(o.preload);
+        filePlayer.setPreload(o.preload || o.quietPlayback);   // a mód a RAM-lejátszást is kéri, a saját kapcsoló állása marad
+        quiet.setEnabled(o.quietPlayback);
 #if defined(AQ_HAVE_ALSA)
         // A DoP-ot a syncDsdDop állítja, az audioMutex elengedése után (a szóló DSD-számot újranyitja)
         if (playerSel && playerSel->wantExclusive() != o.exclusive) {
@@ -2199,7 +2214,7 @@ int main(int argc, char* argv[]) {
         if (audioOpts.netRecv && netReceiver.state() == aq::netrecv::State::Missing)
             netReceiver.requestApply(true, audioOpts.netRecvName);
         return "{\"opts\":" + optsToJsonWithDop(audioOpts, dsdDop) +
-               ",\"caps\":{\"buffer\":true,\"keepAwake\":true,\"rate\":true,\"resample\":true,\"player\":true,\"upsample\":true,\"systemUpsample\":true" +
+               ",\"caps\":{\"buffer\":true,\"keepAwake\":true,\"rate\":true,\"resample\":true,\"player\":true,\"upsample\":true,\"systemUpsample\":true,\"quietPlayback\":true" +
                exclCap + ",\"netRecv\":true,\"upnp\":true},\"netRecvState\":" + netReceiver.statusJson() +
                ",\"upnpState\":" + upnpService.statusJson() + "}";
     };
@@ -2615,7 +2630,7 @@ int main(int argc, char* argv[]) {
         auto base = cb.statusFields;
         cb.statusFields = [&, base]() {
             std::string s = base ? base() : std::string();
-            s += ",\"preload\":" + filePlayer.preloadJson();   // a következő szám átmásolása előre: állapot, a kimaradás oka
+            s += ",\"preload\":" + filePlayer.preloadJson() + ",\"quiet\":" + quiet.json();   // a szám betöltése a memóriába: állapot, a kimaradás oka
             const double sr = std::max<uint32_t>(1, node.sampleRate.load());
             const uint32_t q = node.actualQuantum();
             ParamData p;
@@ -2691,11 +2706,13 @@ int main(int argc, char* argv[]) {
                           static_cast<unsigned long long>(uProcessed), uDelayMs);
             // Élő út (más programból az Aqulify eszközre szóló hang): saját motor (libsoxr / Aqulify FFT64 / FFT-DD) vagy PipeWire
             char lbuf[384];
-            bool liveSafetyOff = false;
+            bool liveSafetyOff = false, liveShort = false, liveShortFailed = false;
             {
                 std::lock_guard<std::mutex> lk(liveMu);
                 const bool ownOn = node.liveUpsampleActive() && liveOwnTarget > 0;
                 const auto bst = ownOn ? node.liveUpsampleStatus() : livebridge::BridgeStatus{};
+                liveShort = bst.shortPath;
+                liveShortFailed = bst.shortFailed;
                 const std::string guardReason = (!ownOn && liveOwnTarget > 0) ? node.liveUpsampleGuardReason() : std::string();
                 const bool active = ownOn || liveForced > 0;
                 const char* conv = ownOn
@@ -2714,7 +2731,7 @@ int main(int argc, char* argv[]) {
                               ownOn ? bst.engineType : 0,
                               ownOn ? bst.srcRate : liveState.srcRate,
                               tgtRate, node.actualGraphRate(),
-                              ownOn ? bst.latencyMs : 0.0,
+                              ownOn ? node.bridgeDelayMs(bst.latencyMs) : 0.0,
                               ownOn ? bst.driftPpm : 0.0,
                               static_cast<unsigned long long>(ownOn ? bst.underruns : 0),
                               jsonEscape(effectiveReason).c_str(), liveDacKnown ? "true" : "false", conv);
@@ -2723,9 +2740,17 @@ int main(int argc, char* argv[]) {
                 liveSafetyOff = !ownOn && node.liveUpsampleSafetyOff();
             }
             std::string liveJson = lbuf;
+            // Új mezők, csak amikor igazak: a híd rövid úton szól, illetve a rövid út ezen a gépen elakadt
+            for (const auto& [on, key] : { std::pair<bool, const char*>{ liveShort, "shortPath" }, { liveShortFailed, "shortFailed" } })
+                if (on && !liveJson.empty() && liveJson.back() == '}') liveJson.insert(liveJson.size() - 1, std::string(",\"") + key + "\":true");
             // Új mező, csak amikor igaz (terv 5.1); a tanácsadó kapcsolójától független.
             if (liveSafetyOff && !liveJson.empty() && liveJson.back() == '}') {
                 liveJson.insert(liveJson.size() - 1, ",\"safetyOff\":true");
+            }
+            {   // a kimenet késése, ahogy a rendszer jelzi (ismeretlen, amíg nincs hangfolyam)
+                char obuf[48];
+                const double outMs = node.outputDelayMs();
+                if (outMs >= 0.0 && std::snprintf(obuf, sizeof(obuf), ",\"liveOutputMs\":%.1f", outMs) > 0) liveJson += obuf;
             }
             const bool dspBypassed = node.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
             // A figyelő json()-ja csak olvas: az állapot a saját ütemén lép, nem a kliensek kérésein. Az érvényben
@@ -2747,7 +2772,6 @@ int main(int argc, char* argv[]) {
     };
     // A legújabb kiadás ellenőrzése (6 óránként, a rendszer curl programjával; AQULIFY_NO_UPDATE_CHECK=1: kikapcsolva).
     // A híd előtt jön létre, így utána szűnik meg (a híd a statusJson-t hívja).
-    vercheck::Checker versionChecker;
     if (!std::getenv("AQULIFY_NO_UPDATE_CHECK")) {
         versionChecker.start(vercheck::fetchWithCurl, AQULIFY_VERSION);
         cb.versionStatus = [&versionChecker] { return versionChecker.statusJson(); };
@@ -2910,6 +2934,7 @@ int main(int argc, char* argv[]) {
     // utána a forrásolvasó többé nem fut. A híd (a json() egyetlen hívója) ekkor már áll.
     loadWatcher.stop();
     s_engineQuit = true;
+    quiet.stop();                         // a lapozástiltás és a szüneteltetés visszaáll
     filePlayer.setBeforePlayCallback(nullptr);
 #if defined(AQ_HAVE_ALSA)
     if (playerSel) playerSel->setExclusiveChangedCallback(nullptr);

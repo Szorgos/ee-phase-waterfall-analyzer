@@ -60,7 +60,12 @@ describe("status.preload állapotsor", () => {
     const texts = reasons.map((r) => row(skipped(r, 512)));
     expect(new Set(texts).size).toBe(reasons.length);
     for (const s of texts) expect(s).not.toMatch(/ao\.|\{mb\}/);
-    expect(texts[2]).toContain("400 MB-nál (512 MB)");
+    expect(texts[2]).toContain("a fájl (512 MB) nem fér");
+  });
+
+  it("új motor: a betöltés állása, majd a memóriában lévő szám mérete", () => {
+    expect(row({ state: "loading", reason: "", pct: 41, mb: 212 })).toBe("Betöltés a RAM-ba: 41%");
+    expect(row({ state: "memory", reason: "", pct: 100, mb: 212 })).toBe("RAM-ban: 212 MB");
   });
 
   it("régi motor, kikapcsolt állapot, ismeretlen állapot vagy ok: nincs sor", () => {

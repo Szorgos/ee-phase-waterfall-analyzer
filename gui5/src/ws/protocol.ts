@@ -399,7 +399,7 @@ export interface EngineStatusMessage {
   /** `digital: true`: a hangerőt a program szorozza a jelbe; ha hiányzik, a kimeneti eszközé (hogy ki halkít, nem derül ki) */
   volume?: { level?: number; muted?: boolean; digital?: boolean };
   queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
-  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; errorCount?: number; skipped?: number };
+  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
   radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean; url?: string; browse?: boolean };
   path?: {
@@ -442,6 +442,8 @@ export interface EngineStatusMessage {
   loadAdvisor?: LoadAdvisorState;
   upsample?: UpsampleStatus;
   liveUpsample?: LiveUpsampleState;
+  /** A kimenet puffere az élő úton (ms); Linuxon a rendszer által jelzett kimeneti késés. Hiányzik: a motor nem ismeri. */
+  liveOutputMs?: number;
   preload?: PreloadStatus;
   quiet?: QuietStatus;
   [key: string]: unknown;
@@ -453,11 +455,11 @@ export interface EngineStatusMessage {
  */
 export interface PreloadStatus {
   /**
-   * `off`: kikapcsolva vagy nem szól szám; `copied`: a másolatból szól; `skipped`: az eredetiről. Új motornál `loading`:
-   * a szám töltődik a memóriába (`pct`); `memory`: teljesen a memóriában van.
+   * `off`: kikapcsolva vagy nem szól szám; `skipped`: az eredetiről szól; `loading`: a szám töltődik a memóriába
+   * (`pct`); `memory`: teljesen a memóriában van. `copied`: csak régi motornál, a lemezre készült másolatból szól.
    */
   state?: string;
-  /** `skipped` oka: direct, late, too_big, no_space, read_error, write_error, sacd, cue, live */
+  /** `skipped` oka: direct, too_big, no_space, read_error, sacd, cue, live; csak régi motornál: late, write_error */
   reason?: string;
   pct?: number;
   /** A hallott fájl mérete (2^20 bájt); 0: nem ismert */
@@ -657,6 +659,10 @@ export interface LiveUpsampleState {
   captureMode?: string;
   captureDevice?: string;
   safetyOff?: boolean;
+  /** Csak ha igaz: a híd most kis késésű úton szól (libsoxr, lineáris fázis), mert böngésző vagy videó szól. */
+  shortPath?: boolean;
+  /** Csak ha igaz: a rövid út ezen a gépen elakadt, ezért ilyenkor is a beállított szűrő szól. */
+  shortFailed?: boolean;
 }
 
 export interface SpectrumMessage {
@@ -2457,13 +2463,15 @@ export type ClientMessage =
   | { type: "library_rescan" }
   | { type: "library_albums"; offset: number; limit: number }
   | { type: "library_album"; id: string }
-  | { type: "library_folder"; id: string }
+  | { type: "library_folder"; id: string; videos?: boolean }
+  | { type: "video_paths"; ids: string[] }
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
+  | { type: "player_open"; path: string }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
-  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }
+  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks" | "files"; id?: string; ids?: string[]; paths?: string[] }
   | { type: "queue_remove"; index: number }
   | { type: "queue_move"; from: number; to: number }
   | { type: "queue_clear" }

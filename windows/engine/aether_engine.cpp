@@ -71,6 +71,7 @@
 #include "load_watcher.hpp"
 #include "load_advisor_engine.hpp"
 #include "file_player.hpp"
+#include "quiet_mode.hpp"
 #include "library_bridge.hpp"
 #include "lyrics.hpp"
 #include "radio_bridge.hpp"
@@ -78,6 +79,7 @@
 #include "streamer_bridge.hpp"
 #include "video_controller.hpp"
 #include "player_output_wasapi.hpp"
+#include "preload_copy.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
 #include "win_live_source.hpp"
@@ -343,6 +345,8 @@ public:
 
     void setParams(const ParamData& p) { params_.write(p); }
     void submitIr(IrData ir) { chain_.submitIr(std::move(ir)); }
+    /** A betöltött impulzusválasz saját késése (ms); a pluginé ugyanez, mert ugyanazt a szűrőt kapja. */
+    double irDelayMs(const ParamData& d) const { return 1000.0 * chain_.irDelaySeconds(d); }
     /** Élő korlát: csak amíg a rendszerhang-híd hangja megy a láncon; a lejátszó a teljes beállítással szól. */
     void setLiveCap(bool on) { chain_.setLiveCap(on); }
     /** A felhasználó választása: a DAC hardveres hangereje (true) vagy a digitális (false). A következő számtól hat. */
@@ -1080,7 +1084,7 @@ int main(int argc, char** argv) {
     const bool background = hasArg(argc, argv, "--background") || hasArg(argc, argv, "--no-gui");
 
     // Egy példány felhasználónként: a második indítás csak a felületet nyitja meg
-    HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\AqulifyEngine");
+    HANDLE single = CreateMutexW(nullptr, TRUE, avdelay::kEngineMutex);
     if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
         std::cout << "[Info] Már fut egy példány; csak a felület nyílik meg.\n";
         if (!background) openGui();
@@ -1155,6 +1159,7 @@ int main(int argc, char** argv) {
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
     cb.harmonicsInput = [&]() { return sources.harmonicsInput(); };
     cb.compressorLive = [&]() { return sources.compressorLive(); };
+    cb.irDelayMs = [&](const ParamData& d) { return playerDsp.irDelayMs(d); };
     cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
@@ -1370,6 +1375,16 @@ int main(int argc, char** argv) {
     };
     // Zenetár (2.x): a mentett zenei mappák (%APPDATA%\Aqulify\library.json), különben a Zene mappa
     library::MusicLibrary musicLibrary;
+    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
+    player::QuietMode quiet(filePlayer, [&](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); });
+    {
+        const auto base = cb.setMeasureMode;
+        cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
+            quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+            if (base) base(mode);
+        };
+    }
     // A lejátszási napló (3c2, %APPDATA%\Aqulify\stats.json): a sor előtt, mert a sor mérőszála a megszűnéséig hívhatja
     player::PlayStats playStats([](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"stats.json", true), doc)) std::cout << "[Lejátszó] Figyelem: a stats.json nem írható.\n";
@@ -1449,6 +1464,7 @@ int main(int argc, char** argv) {
     media::SourcePicker mediaPick;
     auto mediaUsePlayer = [&](const media::Info& ext) {
         const media::Info v = videoCtl.info();
+        quiet.setOtherPlaying(ext.playing || v.playing);
         return mediaPick.usePlayer(v.available || filePlayer.hasTrack(), v.playing || filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [&]() {
@@ -1548,7 +1564,7 @@ int main(int argc, char** argv) {
     };
     cb.statusFields = [&]() {
         std::string s = sources.statusFields() + updater.statusJson() + outputSinkFields();
-        s += ",\"preload\":" + filePlayer.preloadJson();   // a következő szám átmásolása előre: állapot, a kimaradás oka
+        s += ",\"preload\":" + filePlayer.preloadJson() + ",\"quiet\":" + quiet.json();   // a szám betöltése a memóriába: állapot, a kimaradás oka
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive();
         const bool dop = playerOut.dopActive() || filePlayer.isDopActive();
@@ -1711,10 +1727,16 @@ int main(int argc, char** argv) {
     // A pufferméretet és a mintavételt a Windows hangmotorja határozza meg (az Equalizer APO abban fut); kizárólagos
     // módban a fájl mintavétele szól.
     // Élő korlát a hangforrás szerint: a böngészőnél és a videónál rövid késés (live_source.hpp, Policy)
-    livesrc::SourceCap liveCap([&](bool on) { sources.setLiveCap(on); });
+    std::atomic<bool> liveCapByUser{false};   // a korlát most a felhasználó kapcsolása miatt változik
+    livesrc::SourceCap liveCap([&](bool on) {
+        sources.setLiveCap(on);
+        winLiveBridge.setShortPath(on, liveCapByUser.load(std::memory_order_relaxed));   // a „Minden hang” hídja is ugyanerre vált
+    });
     std::atomic<bool> liveCapAuto{true};
     const auto setLiveCapPolicy = [&](const audioopt::AudioOptions& o) {
+        liveCapByUser.store(true, std::memory_order_relaxed);
         liveCap.setPolicy(static_cast<int64_t>(GetTickCount64()), o.liveCapMode, o.liveCapApps);
+        liveCapByUser.store(false, std::memory_order_relaxed);
         liveCapAuto.store(o.liveCapMode == 0, std::memory_order_relaxed);
         liveSources.recheck();
     };
@@ -1753,7 +1775,8 @@ int main(int argc, char** argv) {
             audioOpts = playerOnly(audioopt::newInstallDefaults());
         }
         filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
-        filePlayer.setPreload(audioOpts.preload);
+        filePlayer.setPreload(audioOpts.preload || audioOpts.quietPlayback);
+        quiet.setEnabled(audioOpts.quietPlayback);
         filePlayer.setUpsampleOptions(audioOpts);
         winLiveBridge.setQualityTier(cb.getParams().qualityTier);
         winLiveBridge.setOptions(audioOpts);
@@ -1797,7 +1820,7 @@ int main(int argc, char** argv) {
         }
         drivers += "]";
         return "{\"opts\":" + optsToJsonWithDop(audioOpts, dsdDop) +
-               ",\"caps\":{\"buffer\":false,\"keepAwake\":false,\"rate\":false,\"resample\":false,\"player\":true,\"upsample\":true,"
+               ",\"caps\":{\"buffer\":false,\"keepAwake\":false,\"rate\":false,\"resample\":false,\"player\":true,\"upsample\":true,\"quietPlayback\":true,"
                "\"systemUpsample\":true,\"virtualCables\":" + win::WinLiveBridge::virtualCablesJson() +
                ",\"exclusive\":true,\"dop\":true,\"asio\":true,\"asioDrivers\":" + drivers + ",\"upnp\":true}" +
                ",\"upnpState\":" + upnpService.statusJson() + "}";
@@ -1810,7 +1833,8 @@ int main(int argc, char** argv) {
         health.setEnabled(o.errorReports);
         reportService.setEnabled(o.errorReports);
         filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
-        filePlayer.setPreload(o.preload);
+        filePlayer.setPreload(o.preload || o.quietPlayback);   // a mód a RAM-lejátszást is kéri, a saját kapcsoló állása marad
+        quiet.setEnabled(o.quietPlayback);
         filePlayer.setUpsampleOptions(o);
         winLiveBridge.setOptions(o);
         setLiveCapPolicy(o);
@@ -2066,7 +2090,6 @@ int main(int argc, char** argv) {
     };
     // A legújabb kiadás ellenőrzése (6 óránként, WinHTTP-vel; AQULIFY_NO_UPDATE_CHECK=1: kikapcsolva). A híd előtt
     // jön létre, így utána szűnik meg (a híd a statusJson-t hívja).
-    vercheck::Checker versionChecker;
     if (!std::getenv("AQULIFY_NO_UPDATE_CHECK")) {
         versionChecker.start([](const std::string& url) -> std::string {
             const std::wstring tmp = userFilePath(L"latest-versions.json", true);
@@ -2130,6 +2153,12 @@ int main(int argc, char** argv) {
             }
         }
         sources.poll();
+        // Hosszú híd indult vagy állt le: a hangforrás-figyelő azonnal nézze meg újra, van-e dolga
+        static bool shortMattered = false;
+        if (const bool m = winLiveBridge.shortPathMatters(); m != shortMattered) {
+            shortMattered = m;
+            liveSources.recheck();
+        }
         // ASIO: a meghajtó resetet kért (pl. pufferméret- vagy mintavétel-váltás a saját paneljén), vagy a hangfolyam
         // megszakadt: a szóló szám a mostani helyről újranyílik (ASIO-n, ha megy; különben WASAPI-n)
         if (playerOut.asioNeedsReopen()) {
@@ -2254,7 +2283,7 @@ int main(int argc, char** argv) {
                           }
                           liveCap.tick(now, ok, all);
                       },
-                      [&] { return liveCapAuto.load(std::memory_order_relaxed) && sources.liveCapMatters(); },
+                      [&] { return liveCapAuto.load(std::memory_order_relaxed) && (sources.liveCapMatters() || winLiveBridge.shortPathMatters()); },
                       [&liveCap] { return liveCap.pending(); });
 
     win::TrayApp::Callbacks tcb;
@@ -2334,6 +2363,7 @@ int main(int argc, char** argv) {
     // A figyelő szál a forrásai (a rendszerhang-híd, a lejátszó, a PlayerDsp) lebontása ELŐTT áll le: a stop()
     // megvárja a futó ütemet, utána a forrásolvasó többé nem fut. A WebSocket-híd (a json() hívója) ekkor már áll.
     loadWatcher.stop();
+    quiet.stop();   // a rögzítés és a szüneteltetés visszaáll
     winLiveBridge.stop();
     filePlayer.setBeforePlayCallback(nullptr);
     filePlayer.stop();

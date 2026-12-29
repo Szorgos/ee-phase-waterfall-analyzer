@@ -22,6 +22,7 @@
 
 #include <unistd.h>
 
+#include "live_test_guard.hpp"
 #include "chain_player_dsp.hpp"
 #include "file_player.hpp"
 #include "player_output_pw.hpp"
@@ -226,6 +227,7 @@ static void testU1VerifyLive() {
 }
 
 int main(int argc, char** argv) {
+    if (!liveTestIsolated("tests/live/measure_live.sh")) return kLiveTestNotIsolated;
     // "test_measure_live u1": csak az U1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "u1") {
         testU1VerifyLive();

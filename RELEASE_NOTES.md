@@ -1,3 +1,79 @@
+### Újdonságok (5.6.0)
+
+**Letöltés (5.6.0):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.6.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-Setup-5.6.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-Setup-5.6.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.6.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-5.6.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-5.6.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.6.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-Linux-5.6.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/Aqulify-Linux-5.6.0.tar.gz.sha256))
+- Fedora: [aqulify-5.6.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/aqulify-5.6.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.6.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/aqulify_5.6.0-1_amd64.deb) · Arch: [aqulify-5.6.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/aqulify-5.6.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.6.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/aqulify_5.6.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.6.0/aqulify_5.6.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Ez a kiadás a hang alakításáról szól: két új hangmodul, simább csúszkák, és több segítség ahhoz, hogy lásd is, mit állítasz. Sok apró javítás is bekerült, köztük olyan, amelyet ti jeleztetek. Köszönjük!
+
+**Felharmonikusok (új hangmodul)**
+- **Hét kész hangulat:** Finom melegség, Meleg középhang, Fényes magas, Telt mélyek, Élénk jelenlét, Sűrű mélyközép és Szalagos telítés. Egy csúszkával adod meg, mennyi legyen belőle.
+- **Sávonként is állítható,** és a képen látod, mit tesz hozzá a zenéhez.
+- **Csöves modell:** két csöves felépítés számított modellje, nem egy konkrét erősítő hangja. Valósághű beállításnál a hatása finom, sokszor alig hallható.
+- **Könnyű összevetni:** az Eredeti és a Feldolgozott azonos hangerőn is váltható.
+- Ez ízlés kérdése, ezért alapból ki van kapcsolva.
+
+**Kompresszor (új hangmodul)**
+- **Kisebb különbség a halk és a hangos részek között.** Három kész mód: Esti film, Háttérzene és Zajos hely.
+- **A felvétel saját átlagához igazodik,** és a képen az utolsó 20 másodpercben követheted, mikor emel és mikor vesz vissza.
+- Figyelmes zenehallgatáshoz érdemes kikapcsolni, mert a dinamika is a zene része.
+
+**Simább állítás**
+- **Kattogás nélkül:** az Equalizer, a Limiter, a Bass Enhancer, a Stereo Tools, a Loudness, a Crossfeed, a Magic Touch, a Mono, a Mélyvágás és a Csatornák csúszkái húzás közben átúsztatva veszik át az új értéket. Méréseink szerint így nem kattannak, és nem hagynak ki.
+- **Húzás közben is hallod** az Equalizer változását, nem csak elengedés után.
+- **Dupla kattintás a csúszkán:** visszaáll az alapérték. A Felharmonikusok és a Kompresszor csúszkái mellé számot is beírhatsz.
+- **Mélyvágás külön sorban,** saját kapcsolóval. Eddig a Mono modulban volt, és könnyű volt nem észrevenni, hogy működik.
+
+**Fejhallgató és profilok**
+- **Mért görbe és célgörbe egyből:** ha az AutoEq listájából töltesz be beállítást, a grafikon a mérést, a célt és a várható eredményt is mutatja, ha az adatok elérhetők. A várható eredmény számított, a te fejhallgatód eltérhet a mért példánytól.
+- **Áttekinthetőbb profillista:** ABC-sorrendben, betűfejlécekkel. Minden sor elején látszik, hogy a profil EQ, Convolver vagy mindkettő, és erre szűrni is lehet.
+- **Profilváltás után mindig az új profilt hallod,** akkor is, ha előtte „Eredeti” állásban hallgattál.
+
+**Spektrogram (új nézet)**
+- **Az utolsó 15 másodperc zenéje felülnézetből:** balról jobbra az idő, lentről fölfelé a hangmagasság, a szín pedig a hangerő. Megállítható és teljes képernyőre is nagyítható.
+- Alapból rejtett: a Hangzás lapon, a profilválasztó melletti „…” menüben kapcsolod be.
+
+**Internetrádió**
+- **Veszteségmentes kategória:** a FLAC formátumban sugárzó ajánlott adók egy helyen, hat új adóval.
+
+**Linux és Raspberry Pi**
+- **Pontosabb kép és hang videónézéskor:** a program jelzi a rendszernek, mennyit késik nála a hang, így a videólejátszó ehhez igazíthatja a képet. Két böngészővel, virtuális kimeneten mérve az eltérés 100 ms fölöttiről 20 ms alá csökkent.
+- **Képernyő nélküli gépen** (például Raspberry Pi-n) a mentett hangbeállítás újraindítás után magától visszaáll.
+
+**Kényelem**
+- **A szürke gombok megmondják, mi hiányzik** a használatukhoz, ha föléjük viszed az egeret.
+- Az üres sávtáblázat összecsukva vár, az első sávnál magától kinyílik. A törlés gombjai távolabb kerültek a többitől.
+- A szobamérés eredményénél a program szól, ha túl nagy volt a zaj, vagy ha simítással könnyebben olvasható a görbe.
+- A „Fotó – élő” lemezjátszó tányérjának peremén újra mozognak a pöttyök.
+- A telepítő, a parancssor, a Windows-tálca, a Linux-fájltallózó és a rendszerüzenetek eddig magyarul vagy angolul maradt szövegei is a te nyelveden jelennek meg.
+
+**Javítások**
+- A „Bitpontos” jelzés szigorúbb lett: nem jelenik meg, ha a program nem lehet biztos benne, például mert a kimenet hangereje nem 100%.
+- A kapcsolók gyors ki-be kattintásnál sem ugranak vissza.
+- Egy profillal érkezett csatornakésleltetés nem marad bent a következő profilnál.
+- A szóköz a Hangzás nézetben kijelölt Equalizernél is indítja és megállítja a zenét.
+- A dalszöveg hosszú Convolver-szűrőnél sem szalad előre a hanghoz képest (megosztott módban).
+- A lánc kijelzett késése magától frissül, ha változtatsz a beállításokon.
+- Az egérgörgő nem írja át véletlenül a kijelölt számmezőt.
+- A Mélyvágás be- és kikapcsolása és módváltása, a csatornák késleltetésének állítása és a Limiter bekapcsolása nem jár csenddel vagy kattanással.
+- Lineáris fázisú (FIR) módban az Equalizer húzása nem torlaszolja el a felületet és a többi csatlakozott eszközt.
+- Az „Eredeti” állás az Equalizer és a Convolver közti váltáskor és újraindítás után sem marad bent.
+- A hangutankénti EQ görbéje már az ablak megnyitásakor megjelenik.
+
+**Jó tudni**
+- A két új modul bekapcsolva szándékosan módosítja a hangot, ezért ilyenkor a lejátszás nem bitpontos. Kikapcsolva a jelet változatlanul engedik át.
+- 384 kHz fölött a hangmodulok nem futnak, a jel érintetlenül megy tovább.
+- A Limiter „Full” fokozatai a küszöböt legfeljebb kb. 2 dB-lel túlléphetik, ezt mostantól a program is kiírja. A „Half” és a „True Peak” pontosan tartja.
+- Az összes külső összetevő licencszövegét egy fájlban, a telepített programmal együtt is megtalálod.
+- Az Android-alkalmazás nem változott (1.8.0).
+
+Ha kipróbálod, örülünk a visszajelzésnek.
+
 ### Újdonságok (5.5.1)
 
 **Letöltés (5.5.1):**

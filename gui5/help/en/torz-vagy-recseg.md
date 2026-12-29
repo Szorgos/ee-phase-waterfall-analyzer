@@ -30,8 +30,9 @@ fixes.
    On Windows the system decides this.
 5. If the music comes from an external drive or the network, try a file stored on the computer. If that is fine, reading the
    file is too slow.
-   For gaps between tracks, on the [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer) tab
-   [Copy the next track in advance](ui:ao.preload) (under [More settings](ui:set.more)) can help. It does not help a track that is already playing.
+   On the [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer) tab
+   [Load the track into memory](ui:ao.preload) (under [More settings](ui:set.more)) can help. Until the whole track is loaded,
+   its beginning may still stutter.
 
 ## If it is distorted
 1. Open the [Sound](ui:view.sound) tab and select the [Equalizer](ui:mod.eq) module.

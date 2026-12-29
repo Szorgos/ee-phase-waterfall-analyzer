@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Equalizer en akoestische waterval-analyser",
   "inst.desktopComment": "Parametrische EQ, convolver, crossfeed en true peak limiter voor PipeWire met live 3D-watervalanalyser",
   "inst.menuOk": "In het menu en op het bureaublad: Aqulify",
+  "inst.playerKept": "De standaardspeler voor muziek en video is niet gewijzigd; Aqulify staat in de lijst ‘Openen met’.",
+  "inst.openWithSkipped": "Deze bestandstypen staan niet in de lijst ‘Openen met’, zodat ze hun huidige speler houden: %s",
   "inst.step6": "[6/6] Standaard audio-uitvoer",
   "inst.defaultExplain": "Geluid van toepassingen loopt via Aqulify wanneer \"Aqulify\" het uitvoerapparaat is.",
   "inst.legacyDefault": "Voorheen was AetherAudio de standaarduitvoer: Aqulify neemt dit over.",

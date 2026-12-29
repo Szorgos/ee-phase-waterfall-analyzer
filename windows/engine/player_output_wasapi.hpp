@@ -167,6 +167,7 @@ public:
      */
     /** T3 (1w): elkésett kizárólagos PCM-periódusok, halmozottan (a megnyitás nem nullázza; figyelő szál olvassa). */
     uint64_t lateAudioPeriods() const noexcept override { return lateAudioPeriods_.load(); }
+    bool threadIsMmcss() const noexcept override { return mmcssOn_.load(std::memory_order_relaxed); }
     /** A kimeneti szál CPU-ideje a kizárólagos PCM-periódusok kitöltésére (szakasz-mód; figyelő szál olvassa). */
     load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return rtCpuMeter_.snapshot(); }
 
@@ -739,6 +740,7 @@ private:
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         DWORD taskIndex = 0;
         HANDLE mmcss = AvSetMmThreadCharacteristicsW(wantExclusive_ ? L"Pro Audio" : L"Audio", &taskIndex);
+        mmcssOn_.store(mmcss != nullptr, std::memory_order_relaxed);
         auto stream = std::make_unique<Stream>();
         const bool ok = openStream(*stream);
         {
@@ -828,6 +830,7 @@ private:
         en.reset();
         exclusiveOn_ = false;
         dopOn_ = false;
+        mmcssOn_.store(false, std::memory_order_relaxed);
         if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
         CoUninitialize();
         hbRunning_ = false;
@@ -868,6 +871,7 @@ private:
     mutable std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
     std::atomic<uint32_t> overruns_{0};
     // Túlterhelés-figyelő (1w): írja a kimeneti szál (fill, a render zárja alatt), olvassa a figyelő szál
+    std::atomic<bool> mmcssOn_{false};         // a hangszál írja
     load::AtomicCounter lateAudioPeriods_;     // T3, halmozott: sem a megnyitás, sem az olvasás nem nullázza
     load::PlatformThreadCpuMeter rtCpuMeter_;  // a kitöltés CPU-ideje és hangideje (szakasz-mód)
 };

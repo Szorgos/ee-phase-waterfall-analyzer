@@ -248,6 +248,8 @@ until(lambda: any(len(str(m.get("code", ""))) == 6 for m in c.of("remote")))
 r = next(m for m in reversed(c.of("remote")) if len(str(m.get("code", ""))) == 6)
 p = Client(f"/?pair={r['code']}&client=aqulify_remote&name=Teszt&app=" + "ab" * 16, port=r.get("port", RPORT))
 check(until(lambda: "paired" in p.last and "video_state" in p.last), "párosítva, a videó állapotát megkapta")
+c.send({"type": "remote_set_admin", "id": p.last["paired"]["id"], "admin": True})   # filmet távolról csak rendszergazda lát és indít
+until(lambda: any(m.get("admin") is True for m in p.of("machine")))
 p.send({"type": "video_list"})
 until(lambda: "video_list" in p.last)
 items = (p.last.get("video_list") or {}).get("items") or [{}]
