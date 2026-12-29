@@ -1,8 +1,10 @@
 /**
  * @file test_video_library.cpp
- * @brief A libmpv megkeresése macOS-en (macos/engine/video_library.hpp), ideiglenes mappákban utánzott csomagkezelőkkel.
+ * @brief A macOS-es videó rendszerfüggetlen részei: a libmpv megkeresése (macos/engine/video_library.hpp) ideiglenes mappákban
+ *        utánzott csomagkezelőkkel, és a rajzolás mérete lassú gépen (macos/video/render_scale.hpp).
  */
 #include "../macos/engine/video_library.hpp"
+#include "../macos/video/render_scale.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -43,6 +45,7 @@ int main() {
     check(state() == State::Missing, "a csomagkezelő megvan, a könyvtár nincs");
     brew(h);
     Library l = aq_mac_video::find(both);
+    check(l.dir == (h / "lib").string(), "a felületnek a megszokott mappa");
     check(l.state == State::Found && l.source == "homebrew" && l.path == (h / "Cellar/mpv/0.42.0/lib/libmpv.2.dylib").string(), "Homebrew: a fájl valódi helye");
     check(aq_mac_video::find(both, ::getuid() + 1).state == (::getuid() == 0 ? State::Found : State::Unsafe), "más felhasználóé: nem jó");
 
@@ -79,6 +82,35 @@ int main() {
     fs::remove(h / "lib/libmpv.2.dylib");
     fs::create_directory(h / "lib/libmpv.2.dylib");
     check(state() == State::Unsafe, "mappa a fájl helyén: nem jó");
+
+    std::printf("A telepítés haladása (a sorok a valódi kimenetből)\n");
+    using aq_mac_video::brewItem;
+    check(brewItem("\x1b[32m==>\x1b[0m \x1b[1mInstalling mpv dependency: \x1b[32mmolten-vk\x1b[39m (1.4.2)\x1b[0m") == "molten-vk", "függőség neve");
+    check(brewItem("\x1b[32m==>\x1b[0m \x1b[1mInstalling \x1b[32mmpv\x1b[39m\x1b[0m") == "mpv" && brewItem("==> Installing mpv") == "mpv", "maga a csomag, színekkel és nélkülük");
+    check(brewItem("==> Installing dependencies for mpv: dav1d, mpg123").empty() && brewItem("==> Pouring mpv--0.42.0_1.arm64_tahoe.bottle.tar.gz").empty() &&
+          brewItem("==> Installing <b>x</b>").empty() && brewItem("").empty(), "más sorból nem lesz név");
+
+    std::printf("A rajzolás mérete\n");
+    aq_mac_video::RenderScale r;
+    r.film(30);
+    int steps = 0;
+    for (int i = 0; i < 3000; ++i) steps += r.add(i % 20 == 0 ? 0.2 : 0.010);
+    check(steps == 0 && r.size(1920) == 1920, "gyors gép, egy-egy akadással: teljes méret");
+    const auto settle = [&r](double fullCost) { for (int i = 0; i < 200; ++i) r.add(fullCost * r.scale() * r.scale()); return fullCost * r.scale() * r.scale(); };
+    for (const double cost : { 0.060, 0.100, 0.200 }) {
+        r.film(30);
+        check(settle(cost) <= 0.8 / 30, (std::to_string(static_cast<int>(cost * 1000)) + " ms-os kocka: addig kicsinyít, amíg belefér").c_str());
+    }
+    settle(0.001);
+    check(r.scale() < 1, "film közben nem nő vissza");
+    r.film(24);
+    check(r.scale() == 1, "új filmnél teljes mérettel kezd");
+    r.film(60);
+    r.add(0.020);
+    settle(0.020);
+    check(r.scale() == 0.75, "60 kép/s-nál szűkebb a határ");
+    settle(5);
+    check(r.scale() == 0.25 && r.size(0) == 0 && r.size(20) == 16, "a legkisebbnél megáll; a nem látszó kép mérete 0 marad");
 
     std::error_code ec;
     fs::remove_all(t, ec);
