@@ -418,9 +418,59 @@ static void testMarks() {
     CHECK(has(ask("marks_get", "\"id\":\"" + url.id + "\""), "Hálózati") && !has(m.doc(), "Hálózati") && !has(m.doc(), "pelda.hu"), "hálózati film jelölése nem kerül a fájlba");
 }
 
+/** Egy valódi FLAC fájl másolata megnövelt STREAMINFO keretszámmal: a dekóder ennyit jelent, de hamarabb elfogy. */
+static std::string writeInflatedFlac(const char* name, uint64_t claimedFrames) {
+    std::ifstream in(kData + "/player_stereo44.flac", std::ios::binary | std::ios::ate);
+    std::vector<unsigned char> buf(static_cast<size_t>(std::max<std::streamoff>(0, in.tellg())));
+    in.seekg(0);
+    if (!buf.empty()) in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    // FLAC STREAMINFO: a 21. bájt alsó 4 bitje + 22..25. bájt a 36 bites totalSamples (big-endian)
+    if (buf.size() >= 26) {
+        buf[21] = static_cast<unsigned char>((buf[21] & 0xF0u) | ((claimedFrames >> 32) & 0x0Fu));
+        buf[22] = static_cast<unsigned char>((claimedFrames >> 24) & 0xFFu);
+        buf[23] = static_cast<unsigned char>((claimedFrames >> 16) & 0xFFu);
+        buf[24] = static_cast<unsigned char>((claimedFrames >> 8) & 0xFFu);
+        buf[25] = static_cast<unsigned char>(claimedFrames & 0xFFu);
+    }
+    const std::string path = (root() / name).string();
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    return path;
+}
+
+static void testLoopShortHeader() {
+    std::printf("[1b] Pontatlan hosszúságú fájl ismétlése a végéig\n");
+    constexpr size_t kRate = 44100;
+    auto refDec = openDecoder(kData + "/player_stereo44.flac");
+    std::vector<float> src, tmp(4096 * 2);
+    for (size_t g; refDec && (g = refDec->read(tmp.data(), 4096)) > 0;)
+        src.insert(src.end(), tmp.begin(), tmp.begin() + static_cast<std::ptrdiff_t>(g * 2));
+    const size_t actualFrames = src.size() / 2;   // 1,0 s valódi adat; a fejléc 6,0 s-ot mond
+    const std::string flac = writeInflatedFlac("pontatlan_hossz.flac", kRate * 6);
+    Rig r;
+    CHECK(r.p.open(flac) && r.p.setLoop(0.2, 6.0), "pontatlan fejlécű fájl megnyitva, ismétlés 0,2–6,0 s");
+    const size_t in = static_cast<size_t>(std::llround(0.2 * kRate));
+    // 4,0 s: 0..1,0 s + 3 teljes kör (0,2..1,0 s = 2,4 s) + 0,6 s (0,2..0,8 s)
+    const auto x = r.take(kRate * 4);
+    const size_t bad = mismatches(x, src, 0, in, actualFrames, 0, false);
+    CHECK(x.size() == kRate * 8 && bad == 0 && r.p.isPlaying(),
+          "legalább három kör, a minták a helyükön, a szám nem ér véget (%zu eltérés)", bad);
+    CHECK(std::fabs(r.p.position() - 0.8) < 0.02, "a hallott hely a részleten belül: %.3f s", r.p.position());
+
+    // Egyetlen minta sem jön a visszaugrás után (A pont a valós adaton túl): végtelen ciklus nélkül lezárul
+    Rig r2;
+    CHECK(r2.p.open(flac), "pontatlan fejlécű fájl megnyitva az üres visszaugráshoz");
+    r2.p.pause();
+    CHECK(r2.p.setLoop(2.0, 6.0), "A pont a valós adaton túl (2 s)");
+    r2.p.play();
+    r2.take(kRate * 2);
+    CHECK(waitFor([&] { return r2.p.decodeAtEnd(); }, 2000), "ha visszaugrás után sem jön minta, a szám lezárul");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     testLoopPcm();
+    testLoopShortHeader();
     testLoopFormats();
     testLoopUpsampled();
     testLoopDop();
