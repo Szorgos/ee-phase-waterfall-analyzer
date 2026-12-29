@@ -43,8 +43,11 @@ public:
     std::string call(const std::string& request);
     /** Az ablak tényleges teljes képernyős állapota. */
     void windowFullscreen(bool on);
-    /** Másik kijelzőn megy-e a kép (ilyenkor lejátszás közben az sem sötétülhet el). */
+    /** Másik kijelzőn vagy a kisablakban megy-e a kép (ilyenkor lejátszás közben az sem sötétülhet el). */
     bool onOtherScreen() const;
+    /** A kisablakban épp megy-e a film; a changed a változásakor jön, az ablak szálán. */
+    bool miniPlaying() const;
+    void onMiniPlaying(std::function<void()> changed);
     /** A lap megszűnt vagy újratöltődik: a film leáll, a kép eltűnik. */
     void pageLost();
     /**

@@ -333,8 +333,8 @@ void applyFullscreen(HWND hwnd, aq_window_fullscreen::Step s) {
     }
     if (notify && g_view) g_view->eval(aq_window_fullscreen::kExitEventJs);
     if (g_video && g_borderless.active() != was) g_video->windowFullscreen(!was);
-    // másik kijelzőn futó filmnél az ablak nem teljes képernyős, de az a kijelző sem sötétülhet el
-    const bool outside = g_displayAsked && g_video && g_video->onOtherScreen();
+    // másik kijelzőn vagy a kisablakban futó filmnél az ablak nem teljes képernyős, de a kijelző akkor sem sötétülhet el
+    const bool outside = g_video && ((g_displayAsked && g_video->onOtherScreen()) || g_video->miniPlaying());
     if (const bool awake = outside || g_fullscreen.displayAwake(); awake != ee_analyzer::keepawake::requests().display)
         ee_analyzer::keepawake::setDisplay(awake);
 }
@@ -514,6 +514,7 @@ void runWindow(const std::wstring& guiFolder) {
         g_video = std::make_unique<aq_video::VideoWindow>(
             hwnd, static_cast<ICoreWebView2Controller*>(c.value()),
             [&w](const std::string& ev) { w.eval("window.aqVideoEvent && window.aqVideoEvent(" + ev + ")"); }, guiLog);
+        g_video->onMiniPlaying([hwnd] { applyFullscreen(hwnd, {}); });
         w.init(aq_video::VideoWindow::pageScript());
         w.bind("aqVideoNative", [](const std::string& req) -> std::string { return g_video ? g_video->call(req) : "null"; });
         // A letöltött videócsomag: adatai, kiválasztása, ellenőrzése és beállítása (a válasz a végén jön)

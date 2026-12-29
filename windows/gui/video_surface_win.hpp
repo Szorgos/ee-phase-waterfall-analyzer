@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "mpv_api.hpp"
 
@@ -44,6 +45,8 @@ public:
     /** A film a másik kijelző ablakában is (w × h képpont); a hideOut() után az ablak megszüntethető. */
     void showOut(HWND window, int w, int h);
     void hideOut();
+    /** Réteg a külön ablak képe fölé (a kisablak gombjai): BGRA, előszorzott, w × h; üres: nem látszik. */
+    void layer(std::vector<unsigned char> bgra, int w, int h);
     /** 10 bites PQ-kimenet (HDR-kijelző és HDR-film); különben a szokásos 8 bites. */
     void setHdr(bool on);
     /** Előtte / Utána (Film::Host): a mostani kép a page lapra, megvárva; és a két lap mutatása x-ig, negatív x-nél ismét a film. */
@@ -70,6 +73,9 @@ private:
     int grabPage_ = -1;      // ezt a lapot kéri az ablak szála (-1: kész)
     unsigned grabSeq_ = 0;   // hányadik kérés: a késve elkészült lap nem válaszolhat egy későbbi kérésre
     double split_ = -1;
+    std::vector<unsigned char> layer_;
+    int layerW_ = 0, layerH_ = 0;
+    unsigned layerSeq_ = 0;
     std::string why_, name_;
     Want want_;
 };

@@ -22,6 +22,7 @@
 #include "open_files_win.hpp"
 #include "video_film.hpp"
 #include "video_gpu_win.hpp"
+#include "video_mini_win.hpp"
 #include "video_mpv_load.hpp"
 #include "video_package_win.hpp"
 #include "video_platform_win.hpp"
@@ -48,6 +49,35 @@ std::string narrow(const wchar_t* w) {
     std::string s(n > 1 ? static_cast<size_t>(n - 1) : 0, '\0');
     if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
     return s;
+}
+
+/** A "key" esemény a lapnak egy billentyűüzenetből, a módosítókkal; üres: nem továbbítható (a rendszeré vagy a WM_CHAR hozza). */
+std::string keyEvent(UINT m, WPARAM w) {
+    const auto down = [](int vk) { return GetKeyState(vk) < 0; };
+    bool ctrl = down(VK_CONTROL), alt = down(VK_MENU);
+    std::string n;
+    if (m == WM_CHAR) {
+        if (ctrl && !alt) return {};        // a Ctrl-os betűt a WM_KEYDOWN küldi
+        ctrl = alt = false;                 // AltGr: maga a karakter számít
+        if (w >= 0x20 && w < 0x7F) n = std::string(1, static_cast<char>(w));
+    } else if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) {
+        if (alt && (w == VK_F4 || w == VK_SPACE)) return {};
+        switch (w) {
+        case VK_ESCAPE: n = "Escape"; break;
+        case VK_LEFT: n = "ArrowLeft"; break;
+        case VK_RIGHT: n = "ArrowRight"; break;
+        case VK_UP: n = "ArrowUp"; break;
+        case VK_DOWN: n = "ArrowDown"; break;
+        default:
+            if (w >= VK_F1 && w <= VK_F12) n = "F" + std::to_string(w - VK_F1 + 1);
+            else if (ctrl != alt)
+                if (const UINT c = MapVirtualKeyW(static_cast<UINT>(w), MAPVK_VK_TO_CHAR) & 0xFFFF; c > 0x20 && c < 0x7F)
+                    n = std::string(1, static_cast<char>(down(VK_SHIFT) ? c : std::tolower(static_cast<int>(c))));
+        }
+    }
+    if (n.empty()) return {};
+    const auto mod = [](const char* k, bool on) { return std::string(",\"") + k + "\":" + (on ? "true" : "false"); };
+    return "{\"event\":\"key\",\"key\":" + Film::quote(n) + mod("ctrl", ctrl) + mod("shift", down(VK_SHIFT)) + mod("alt", alt) + "}";
 }
 
 /** Egy WebView2-esemény kezelője egy függvényből. */
@@ -223,7 +253,11 @@ struct VideoWindow::Impl {
     HMONITOR outMon = nullptr;
     std::string outId, outName;
     int outNumber = 0;
-    ULONGLONG outCloseAt = 0;
+    ULONGLONG outCloseAt = 0;            // a másik kijelző vagy a kisablak ekkor zárul be, ha addig nem jön újabb film
+    std::unique_ptr<MiniWindow> small;   // a kisablak; a képét ugyanaz a felület adja, mint a másik kijelzőét
+    mini::Look miniLook;                 // a lap adatai (némítás, téma, feliratok) és a film állása
+    bool miniPlays = false;              // a kisablakban megy a film
+    std::function<void()> miniChanged;
     std::vector<HMONITOR> known;
     EventRegistrationToken navToken{}, failToken{}, msgToken{};
 
@@ -236,6 +270,7 @@ struct VideoWindow::Impl {
         h.emit = [this](const std::string& s) {
             emit(s);
             if (s.find("\"event\":\"loaded\"") != std::string::npos) applyHdr();   // hogy a film HDR-e, csak itt derül ki
+            refreshMini();
         };
         h.wake = [this] { PostMessageW(msg, WM_APP, 0, 0); };
         h.awake = [this] { ensureTick(); };
@@ -246,9 +281,10 @@ struct VideoWindow::Impl {
         h.outputAlive = [this] { return surfaceAlive(); };
         h.gpu = [this] { return surface.cardName(); };
         h.setScreen = [this](const std::string& id) { setScreen(id); };
-        h.onOtherScreen = [this] { return out != nullptr; };
+        h.onOtherScreen = [this] { return out || small; };
+        h.setMini = [this](bool on) { return setMini(on); };
         h.changed = [this] { ensureTick(); applyRect(); };
-        h.finished = [this] { if (out && !outCloseAt) { outCloseAt = GetTickCount64() + 2500; ensureTick(); } };   // a sor következő filmje ugyanott folytatódik
+        h.finished = [this] { if ((out || small) && !outCloseAt) { outCloseAt = GetTickCount64() + 2500; ensureTick(); } };   // a sor következő filmje ugyanott folytatódik
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
         h.audioFiles = true;
         h.log = [this](const std::string& s) { log(s); };
@@ -266,7 +302,7 @@ struct VideoWindow::Impl {
 
     /** A rajzolás azon a videókártyán, amelyik a filmhez a legjobb (video_gpu_pick.hpp); üres codec: még nem tudni, milyen a film. */
     bool startSurface(const std::string& codec, int w, int h) {
-        auto cards = videoCards(out ? outMon : MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST));
+        auto cards = videoCards(filmMonitor());
         std::vector<GpuCard> list;
         for (const GpuInfo& g : cards) {
             list.push_back(g.card);
@@ -279,6 +315,9 @@ struct VideoWindow::Impl {
         if (!ok) log("[Videó] A kép nem jeleníthető meg: " + why);
         return ok;
     }
+
+    /** A kijelző, amelyiken a film látszik. */
+    HMONITOR filmMonitor() const { return out ? outMon : MonitorFromWindow(small ? small->window() : win, MONITOR_DEFAULTTONEAREST); }
 
     /** Él-e még a rajzolás. Ha a videókártya-eszköz megszűnt (meghajtófrissítés, kihúzott kártya), feljegyzi: a film folytatása másik kártyát kap. */
     bool surfaceAlive() {
@@ -301,19 +340,12 @@ struct VideoWindow::Impl {
     static LRESULT CALLBACK outProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* s = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         if (!s) return DefWindowProcW(h, m, w, l);
-        const auto key = [&](const std::string& k) { s->emit("{\"event\":\"key\",\"key\":" + Film::quote(k) + "}"); return LRESULT{ 0 }; };
         switch (m) {
-        case WM_KEYDOWN:
-            if (w == VK_ESCAPE) return key("Escape");
-            if (w == VK_LEFT) return key("ArrowLeft");
-            if (w == VK_RIGHT) return key("ArrowRight");
-            if (w == VK_UP) return key("ArrowUp");
-            if (w == VK_DOWN) return key("ArrowDown");
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_CHAR: case WM_SYSCHAR:
+            if (const std::string k = keyEvent(m, w); !k.empty()) { s->emit(k); return 0; }
+            if (m == WM_CHAR || m == WM_SYSCHAR) return 0;   // különben a rendszer hibahangot adna
             break;
-        case WM_CHAR:
-            if (w >= 0x20 && w < 0x7F) return key(std::string(1, static_cast<char>(w)));
-            return 0;
-        case WM_CLOSE: return key("Escape");
+        case WM_CLOSE: s->emit("{\"event\":\"key\",\"key\":\"Escape\"}"); return 0;
         case WM_SETCURSOR: SetCursor(nullptr); return TRUE;
         case WM_ERASEBKGND: return 1;
         default: break;
@@ -453,7 +485,11 @@ struct VideoWindow::Impl {
         if (film.token() && !surfaceAlive() && !film.reopen()) film.outputLost();
         if (outCloseAt && now >= outCloseAt) {
             outCloseAt = 0;
-            if (!film.token()) { closeOut(); applyRect(); screenEvent(); }
+            if (!film.token()) {
+                film.mini(false);
+                if (out) { closeOut(); screenEvent(); }
+                applyRect();
+            }
         }
         // Szünetben és a film végén sem jár; a film műveletei újraindítják (Host::awake)
         if (!film.ticking() && !outCloseAt) { KillTimer(msg, kTick); ticking = false; }
@@ -468,7 +504,7 @@ struct VideoWindow::Impl {
         bool on = false;
         float peak = 0;
         if (const std::string g = film.prop("video-params/gamma"); film.token() && (g == "pq" || g == "hlg")) {
-            const HMONITOR here = out ? outMon : MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST);
+            const HMONITOR here = filmMonitor();
             for (const Screen& s : screens())
                 if (s.mon == here) { on = s.hdr; peak = s.peak; }
         }
@@ -534,6 +570,7 @@ struct VideoWindow::Impl {
     void pageLost() {
         film.abandon();
         rect.shown = false;
+        film.mini(false);
         closeOut();
         applyRect();
     }
@@ -574,6 +611,59 @@ struct VideoWindow::Impl {
             }
         log("[Videó] A választott kimeneti eszközt a lejátszó nem látja; a film az alapértelmezett eszközön szól.");
         return "auto";
+    }
+
+    // ------------------------------------------------------------------ kisablak
+    Mini setMini(bool on) {
+        if (!on) { closeMini(); return Mini::Off; }
+        if (small) return Mini::OnTop;
+        if (!surface.running() && !startSurface("", 0, 0)) return Mini::Off;
+        if (out) { closeOut(); screenEvent(); }
+        MiniWindow::Host h;
+        h.press = [this](mini::Button b) {
+            if (b == mini::Button::Back) film.mini(false);
+            else emit(std::string("{\"event\":\"mini_button\",\"button\":\"") + (b == mini::Button::Sound ? "sound" : "play") + "\"}");
+        };
+        h.key = [this](UINT m, WPARAM w) {
+            const std::string k = keyEvent(m, w);
+            if (!k.empty()) emit(k);
+            return !k.empty() || m == WM_CHAR || m == WM_SYSCHAR;
+        };
+        h.resized = [this](int w, int hh) { if (small) surface.showOut(small->window(), w, hh); };
+        h.layer = [this](std::vector<uint8_t> px, int w, int hh) { surface.layer(std::move(px), w, hh); };
+        h.moved = [this] { applyHdr(); };
+        surface.layer({}, 0, 0);
+        auto made = std::make_unique<MiniWindow>(win, film.pictureRatio(), miniLook, platform::dataDir() / L"video-mini.json", std::move(h));
+        if (!made->window()) { log("[Videó] A kisablak nem nyílt meg."); return Mini::Off; }
+        outCloseAt = 0;
+        small = std::move(made);
+        surface.showOut(small->window(), small->width(), small->height());
+        applyHdr();
+        refreshMini();
+        return Mini::OnTop;
+    }
+    void closeMini() {
+        if (!small) return;
+        surface.hideOut();   // a rajzolószál előbb elengedi az ablakot
+        small.reset();
+        surface.layer({}, 0, 0);
+        setMiniPlays(false);
+        applyHdr();
+    }
+    void setMiniPlays(bool on) {
+        if (on == miniPlays) return;
+        miniPlays = on;
+        if (miniChanged) miniChanged();
+    }
+    /** A film állása és aránya a kisablaknak. A film minden eseménye után jön, így szünetben külön időzítő nem kell hozzá. */
+    void refreshMini() {
+        if (!small) return;
+        const bool here = film.token() != 0 && film.loaded();
+        const double all = here ? Film::dbl(film.prop("duration")) : 0;
+        miniLook.playing = film.prop("pause") == "no" && film.prop("eof-reached") != "yes";
+        miniLook.done = all > 0 ? std::clamp(film.timePos() / all, 0.0, 1.0) : -1;
+        setMiniPlays(here && miniLook.playing);
+        small->update(here ? film.pictureRatio() : small->ratio(), miniLook);   // amíg a következő film tölt, a méret marad
     }
 
     // ------------------------------------------------------------------ másik kijelző
@@ -639,6 +729,7 @@ struct VideoWindow::Impl {
                     surface.showOut(out, w, h);
                 }
         }
+        if (small) small->displayChanged();
         applyRect();
         applyHdr();
         if (now != known) { known = now; emit("{\"event\":\"screens\"}"); }
@@ -708,6 +799,9 @@ struct VideoWindow::Impl {
             film.setLift(lift, rect.h);
         } else if (op == "compare") {
             film.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
+        } else if (op == "mini") {
+            miniLook.read(r);
+            refreshMini();
         } else if (op == "subfile") {
             subtitleFile();
             textTracks();
@@ -747,6 +841,8 @@ struct VideoWindow::Impl {
         if (loader.joinable()) loader.join();
         thumbs.reset();
         film.abandon();
+        miniChanged = nullptr;   // a főablak már bezárul
+        closeMini();
         closeOut();
         surface.stop();   // a rajzolókörnyezet a libmpv előtt szűnik meg
         film.shutdown();
@@ -787,7 +883,9 @@ const char* VideoWindow::pageScript() {
 
 std::string VideoWindow::call(const std::string& request) { return d_->call(request); }
 void VideoWindow::windowFullscreen(bool on) { d_->emit(std::string("{\"event\":\"window\",\"fullscreen\":") + (on ? "true" : "false") + "}"); }
-bool VideoWindow::onOtherScreen() const { return d_->out != nullptr; }
+bool VideoWindow::onOtherScreen() const { return d_->out || d_->small; }
+bool VideoWindow::miniPlaying() const { return d_->miniPlays; }
+void VideoWindow::onMiniPlaying(std::function<void()> changed) { d_->miniChanged = std::move(changed); }
 void VideoWindow::pageLost() { d_->pageLost(); }
 void VideoWindow::packageInfo(std::function<void(const std::string&)> reply) { d_->packageInfo(std::move(reply)); }
 std::string VideoWindow::packagePick() { return d_->packagePick(); }
