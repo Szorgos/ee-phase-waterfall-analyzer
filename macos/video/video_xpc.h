@@ -34,6 +34,10 @@ typedef NS_ENUM(NSInteger, AqVideoAudio) { AqVideoAudioHold, AqVideoAudioArm, Aq
 @protocol AqVideoHost
 - (void)emit:(NSString*)json;
 - (void)frame:(IOSurface*)surface;
+/** Előtte (0) / Utána (1) lap egy álló képről; mindegyik külön képpuffer, amelybe többé nem rajzol senki. */
+- (void)page:(int)page surface:(IOSurface*)surface;
+/** A két lap látszik, x-ig (0…1, balról) az Előtte; negatív x: ismét a film. */
+- (void)split:(double)x;
 /** A hangút vezérlése; a videófolyamat a válaszig vár. */
 - (void)audio:(AqVideoAudio)what reply:(void (^)(uint64_t epoch))reply;
 - (void)shot:(NSString*)path;

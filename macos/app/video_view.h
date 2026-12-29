@@ -19,6 +19,8 @@
                              emit:(void (^)(NSString* json))emit;
 /** A lap kérése (aqVideoNative, és a csomaglap hívásai "pkg:" előtaggal); a válasz JSON. */
 - (void)request:(NSString*)json reply:(void (^)(NSString* json))reply;
+/** Az ablak teljes képernyős állapota megváltozott (a lap ebből tudja, mit jelentsen a motornak). */
+- (void)windowFullscreen:(BOOL)on;
 /** A lap összeomlott vagy újratöltődik: a film megáll. */
 - (void)pageGone;
 /** Kilépés: a film megáll, a futó telepítés megszakad. */

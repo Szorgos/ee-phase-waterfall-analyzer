@@ -74,6 +74,8 @@ NSString* cacheDir() {
 @implementation AqVideoView {
     NSView* box_;
     CALayer* picture_;
+    CALayer *after_, *beforeBox_, *before_;   // Előtte / Utána: két álló kép a film fölött; a beforeBox_ a vonalig vág
+    double split_;                            // a vonal helye; negatív: a film látszik
     void (^emit_)(NSString*);
     NSTimer* clock_;
     NSString* shot_;
@@ -113,6 +115,16 @@ NSString* cacheDir() {
     picture_.backgroundColor = NSColor.blackColor.CGColor;
     picture_.hidden = YES;
     [box_.layer addSublayer:picture_];
+    after_ = [CALayer layer];
+    beforeBox_ = [CALayer layer];
+    before_ = [CALayer layer];
+    beforeBox_.masksToBounds = YES;
+    for (CALayer* l in @[ after_, before_ ]) l.contentsGravity = kCAGravityResize;
+    after_.hidden = beforeBox_.hidden = YES;
+    [beforeBox_ addSublayer:before_];
+    [box_.layer addSublayer:after_];
+    [box_.layer addSublayer:beforeBox_];
+    split_ = -1;
     return self;
 }
 
@@ -188,7 +200,7 @@ NSString* cacheDir() {
     conn_ = nil;
     ready_ = NO;
     [c invalidate];
-    picture_.contents = nil;
+    [self clearPicture];
     dispatch_async(audio_, ^{ self->pipe_->close(); });
 }
 
@@ -244,7 +256,7 @@ NSString* cacheDir() {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (over && t == self->token_) {   // egy közben megnyitott másik film útja maradjon nyitva
             self->token_ = 0;
-            self->picture_.contents = nil;
+            [self clearPicture];
             dispatch_async(self->audio_, ^{ self->pipe_->close(); });
         }
         [self tell:text];
@@ -257,6 +269,22 @@ NSString* cacheDir() {
         CATransaction.disableActions = YES;
         self->picture_.contents = surface;
         [CATransaction commit];
+    });
+}
+- (void)page:(int)page surface:(IOSurface*)surface {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->token_) return;
+        [CATransaction begin];
+        CATransaction.disableActions = YES;
+        (page == 0 ? self->before_ : self->after_).contents = surface;
+        [CATransaction commit];
+    });
+}
+- (void)split:(double)x {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->split_ = self->token_ ? x : -1;
+        [self layoutPicture];
+        if (self->split_ < 0) self->before_.contents = self->after_.contents = nil;   // a képpufferek felszabadulnak
     });
 }
 - (void)audio:(AqVideoAudio)what reply:(void (^)(uint64_t))reply {
@@ -340,19 +368,34 @@ NSString* cacheDir() {
     }];
 }
 
-/** A lap megmondja, hol van a film helye (CSS-képpont, felülről). */
-- (void)place {
-    const double s = box_.window.backingScaleFactor ?: 1;
+/** A film rétege, és ha az Előtte / Utána látszik, a két lap. A vonal mozgatása csak ennyi: újrarajzolás nem kell hozzá. */
+- (void)layoutPicture {
+    const CGRect r = CGRectMake(x_, box_.bounds.size.height - y_ - h_, w_, h_);
+    const BOOL pages = shown_ && split_ >= 0 && before_.contents && after_.contents;
     [CATransaction begin];
     CATransaction.disableActions = YES;
     picture_.hidden = !shown_;
-    picture_.contentsScale = s;
-    picture_.frame = CGRectMake(x_, box_.bounds.size.height - y_ - h_, w_, h_);
+    picture_.frame = r;
+    after_.hidden = beforeBox_.hidden = !pages;
+    after_.frame = r;
+    beforeBox_.frame = CGRectMake(r.origin.x, r.origin.y, r.size.width * std::clamp(split_, 0.0, 1.0), r.size.height);
+    before_.frame = CGRectMake(0, 0, r.size.width, r.size.height);
     [CATransaction commit];
+}
+- (void)clearPicture {
+    split_ = -1;
+    picture_.contents = before_.contents = after_.contents = nil;
+    [self layoutPicture];
+}
+
+/** A lap megmondja, hol van a film helye (CSS-képpont, felülről). */
+- (void)place {
+    const double s = box_.window.backingScaleFactor ?: 1;
+    [self layoutPicture];
     if (!ready_) return;
     id<AqVideoService> v = [conn_ remoteObjectProxy];
     [v width:shown_ ? static_cast<int>(std::lround(w_ * s)) : 0 height:shown_ ? static_cast<int>(std::lround(h_ * s)) : 0];
-    [v request:ns("{\"op\":\"rect\",\"h\":" + std::to_string(static_cast<int>(h_)) + "}") fifo:@""];
+    [v request:ns("{\"op\":\"rect\",\"w\":" + std::to_string(static_cast<int>(w_)) + ",\"h\":" + std::to_string(static_cast<int>(h_)) + "}") fifo:@""];
 }
 
 - (void)pickSubtitle {
@@ -366,6 +409,8 @@ NSString* cacheDir() {
         [[self->conn_ remoteObjectProxy] request:ns("{\"op\":\"subadd\",\"path\":" + q(p.URL.path.UTF8String) + "}") fifo:@""];
     }];
 }
+
+- (void)windowFullscreen:(BOOL)on { emit_(on ? @"{\"event\":\"window\",\"fullscreen\":true}" : @"{\"event\":\"window\",\"fullscreen\":false}"); }
 
 - (void)pageGone {
     token_ = 0;
