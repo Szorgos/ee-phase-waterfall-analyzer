@@ -65,19 +65,30 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rnnoise-model"
           tar -xJf /tmp/rnnoise.tar.xz -C "$RUNNER_TEMP/rnnoise-model" --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h
 
+      # Szokásosan 8-12 perc a két fajta együtt. A felügyelő percenként kiírja, mely fájlok fordulnak, és a beragadt fordítót leállítja
       - name: Fordítás (arm64 és x86_64)
+        timeout-minutes: 25
         run: |
           for arch in arm64 x86_64; do
             cmake -B build-$arch -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_OSX_ARCHITECTURES=$arch -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
               -DAQULIFY_FFTW_SOURCE_DIR="$RUNNER_TEMP/fftw-3.3.10" -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
-            cmake --build build-$arch -j"$(sysctl -n hw.ncpu)" -- -k 0 > build-$arch.log 2>&1 || {
-              grep -E -B2 -A12 "error:|Undefined symbols|^ld: " build-$arch.log | head -n 200
-              msg=$(grep -E "error|Error" build-$arch.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            bash macos/ci/build_watch.sh build-$arch naplok $((22 - SECONDS / 60)) 8 || {
+              grep -E -B2 -A12 "error:|Undefined symbols|^ld: " naplok/build-$arch.log | head -n 200
+              msg=$(grep -E "error|Error" naplok/build-$arch.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
               echo "::error title=macOS build ($arch)::${msg}"; exit 1; }
-            grep -E "warning:" build-$arch.log | grep -E "macos/" | head -n 40 || true
+            grep -E "warning:" naplok/build-$arch.log | grep -E "macos/" | head -n 40 || true
             test -x build-$arch/Aqulify.app/Contents/MacOS/Aqulify
           done
+
+      - name: A fordítás naplói (hiba vagy időtúllépés után)
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 7
+          name: macos-build-naplok
+          path: naplok
+          if-no-files-found: ignore
 
       - name: Tesztek (arm64 natívan, x86_64 Rosettán)
         env:
