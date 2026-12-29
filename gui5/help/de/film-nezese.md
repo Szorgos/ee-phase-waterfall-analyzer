@@ -8,8 +8,8 @@ platforms: [linux, windows, macos]
 keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Timer, kleines Fenster]
 phrases: [zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
-checked: 2c4b0b6
-source: f0365a0e68d8
+checked: 049115a
+source: 7ff9040b8a1b
 ---
 
 **Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf deren Ton. Alles andere steckt hinter den Knöpfen im Bild.
@@ -22,31 +22,32 @@ source: f0365a0e68d8
 Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 
 ## Untertitel
-- **Aussehen:** Wählen Sie einen von drei fertigen Stilen, oder stellen Sie mit [Eigener](ui:video.st.custom) Schrift, Farbe, Umriss und Hintergrund selbst ein.
+- **Aussehen:** Wählen Sie einen von drei fertigen Stilen, oder stellen Sie mit [Eigener](ui:video.st.custom) Schrift, Farbe, Umriss und Hintergrund selbst ein. Das Aussehen gilt für alle Filme; formatierte Untertitel behalten ihr eigenes.
 - **[Zweiter Untertitel](ui:video.sub2):** zwei Sprachen gleichzeitig. Bilduntertitel gehen nicht als zweite.
-- **[Untertitel lesen](ui:video.read):** der Text des Films als Liste, mit Suche. Klicken Sie auf eine Zeile, und der Film springt dorthin. Bei langen Filmen lädt der Text nach und nach.
+- **[Untertitel lesen](ui:video.read):** der Text des Films als Liste, mit Suche. Klicken Sie auf eine Zeile, und der Film springt dorthin. Bei langen Filmen lädt der Text nach und nach. Bricht das ab, starten Sie es mit dem Knopf [Erneut](ui:chart.retry) neu. Bilduntertitel haben keinen lesbaren Text.
 - **[Nach Gehör ausrichten](ui:video.alignTitle):** Wenn die Untertitel nicht passen, klicken Sie auf die Zeile, die Sie gerade hören.
 
 ## Tonspur
-- **[Nachtmodus](ui:video.night):** Leise Sprache wird lauter, Explosionen werden leiser. Das macht das Modul [Kompressor](ui:mod.compressor). War der [Limiter](ui:mod.limiter) aus, schaltet das Programm ihn ein, damit der Ton nicht verzerrt.
-- **Eigene Tondatei:** zum Beispiel eine andere Sprache aus einer anderen Datei. Das X bringt den Ton des Films zurück.
-- **[Kanäle](ui:os.tab):** unter [Weitere Einstellungen](ui:eq.moreMenu). Bei zweisprachigen Filmen wählen Sie hier die linke oder die rechte Seite.
-- **[Ton zu spät / zu früh](ui:video.audioDelay):** nur bei fehlerhaften Filmen nötig, die eigene Verzögerung gleicht das Programm selbst aus.
+- **[Nachtmodus](ui:video.night):** Leise Sprache wird lauter, Explosionen werden leiser. Das macht das Modul [Kompressor](ui:mod.compressor). War der [Limiter](ui:mod.limiter) aus, schaltet das Programm ihn ein, damit der Ton nicht verzerrt. Der Modus gilt für alle Filme und ändert Ihre eigenen Kompressor-Einstellungen nicht. Verstellen Sie während eines Films den Kompressor, schaltet er sich aus.
+- **[Eigene Tondatei zum Film…](ui:video.audioFile):** zum Beispiel eine andere Sprache aus einer anderen Datei. Das X bringt den Ton des Films zurück. Das Programm nimmt die Datei bei diesem Film auch beim nächsten Mal. Bei einer MP3-Datei kann der Ton etwa 25 Millisekunden zu spät kommen; stört Sie das, gleichen Sie es in der Zeile [Ton zu spät / zu früh](ui:video.audioDelay) aus.
+- **[Kanäle](ui:os.tab):** unter [Weitere Einstellungen](ui:eq.moreMenu). Bei zweisprachigen Filmen wählen Sie hier die linke oder die rechte Seite. Sie können die Seiten auch tauschen oder [Mono](ui:video.ch.mono) wählen. Bei Mehrkanalton ist dieser Teil nicht zu sehen.
+- **[Ton zu spät / zu früh](ui:video.audioDelay):** nur bei fehlerhaften Filmen oder einer eigenen Tondatei nötig, die eigene Verzögerung gleicht das Programm selbst aus.
 
 ## Bild
 - **[Schwarze Balken abschneiden](ui:video.crop):** entfernt schwarze Ränder, die Teil des Bildes sind.
-- **[Bild feinabstimmen](ui:video.fine):** Helligkeit, Kontrast, Sättigung und Gamma. Die [Vorher-/Nachher-Linie](ui:video.compareLine) zeigt links das Original, rechts Ihre Einstellung und hält den Film so lange an.
-- **[Für diesen Film merken](ui:video.keepPicture):** Ohne das gilt die Einstellung nur bis zum Ende des Films.
+- **[Bild feinabstimmen](ui:video.fine):** Helligkeit, Kontrast, Sättigung und Gamma. Die [Vorher-/Nachher-Linie](ui:video.compareLine) zeigt links das Original, rechts Ihre Einstellung und hält den Film so lange an. Die Linie lässt sich ziehen.
+- **[Für diesen Film merken](ui:video.keepPicture):** Ohne das gilt die Feinabstimmung nur bis zum Ende des Films.
 
 ## Kapitel und Lesezeichen
 [Lesezeichen hier](ui:video.markHere) merkt sich die Stelle. Die Lesezeichen stehen mit Bild unter dem Knopf [Kapitel](ui:video.chapters); Sie können sie umbenennen und löschen. Auf der Zeitleiste zeigt sie eine kleine Raute.
 
 ## Mehr
-- **[Kleines Fenster](ui:video.mini):** Der Film läuft in einem kleinen eigenen Fenster über den anderen Programmen; mit dem Knopf an der Stelle des Bildes holen Sie ihn zurück. Standardmäßig schaltet auch die Taste K es ein und aus. Auf manchen Linux-Desktops kann es nicht oben bleiben, dann sagt das Programm das.
-- **[Abschnitt wiederholen](ui:video.loop):** Der erste Klick ist der Anfang des Abschnitts, der zweite sein Ende. Die beiden Griffe auf der Zeitleiste lassen sich ziehen.
+- **[Kleines Fenster](ui:video.mini):** Der Film läuft in einem kleinen eigenen Fenster über den anderen Programmen; mit dem Knopf an der Stelle des Bildes holen Sie ihn zurück. Auf manchen Linux-Desktops kann es nicht oben bleiben, dann sagt das Programm das.
+- **[Abschnitt wiederholen](ui:video.loop):** Der erste Klick ist der Anfang des Abschnitts, der zweite sein Ende. Die beiden Griffe auf der Zeitleiste lassen sich ziehen. Der dritte Klick beendet es. Das Programm merkt sich den Abschnitt nicht.
 - **[Einschlaftimer](ui:video.sleep):** Nach der gewählten Zeit hält die Wiedergabe an. Eine Minute vorher kommt ein Hinweis, und mit einem Knopf verlängern Sie.
 - **[Am Filmende anhalten](ui:video.stopAtEnd):** Der nächste Titel der Warteschlange startet nicht.
-- Die Tasten finden Sie auf der Seite [Einstellungen](ui:nav.settings) → [Tastenkürzel](ui:keys.title).
+- **Tasten während des Films:** Leertaste: Pause, ← und →: 5 Sekunden, F: Vollbild, K: kleines Fenster, C: Untertitel, D: zweiter Untertitel, T: Untertitel lesen, E: Vorher / Nachher, N: Nachtmodus, J: Lesezeichen, R: Wiederholung, M: Stummschaltung, S: Schnappschuss.
+- Alle lassen sich auf der Seite [Einstellungen](ui:nav.settings) → [Tastenkürzel](ui:keys.title) ändern.
 
 ## Häufige Fehler
 - **Der schwarze Balken bleibt.** Ist der Film breiter als der Bildschirm, gehört der Balken nicht zum Film. In der Zeile [Seitenverhältnis](ui:video.aspect) hilft [Füllen](ui:video.aspect.fill), dabei gehen aber die Bildränder verloren.
@@ -59,5 +60,6 @@ Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 - **Der Film startet nicht, und die Meldung nennt die Frequenzweiche.** Die aktive Frequenzweiche wirkt nicht auf den Filmton, deshalb bekäme der Hochtöner auch die tiefen Töne. Schließen Sie zuerst einen Breitbandlautsprecher oder Kopfhörer an, und wählen Sie ihn auch als Systemausgang. Schalten Sie die Frequenzweiche erst danach aus.
 
 ## Grenzen
-- Lesezeichen und gemerkte Einstellungen gibt es nur auf diesem Computer. Bei Filmen von einer Netzwerkadresse gibt es sie nicht.
+- Lesezeichen und gemerkte Einstellungen gibt es nur auf diesem Computer.
+- Bei Filmen von einer Netzwerkadresse bleiben Lesezeichen nur bis zum Schließen des Programms, und Einstellungen merkt es sich nicht. Ihre Untertitel lassen sich nicht vollständig lesen, und schwarze Balken sucht das Programm dort nicht.
 - Die Einstellungen verändern die Filmdatei nicht.
