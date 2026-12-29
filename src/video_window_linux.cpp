@@ -343,6 +343,9 @@ struct VideoWindow::Impl {
         film.set("vid", vid.empty() || vid == "no" ? "auto" : vid);
     }
 
+    /** Változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll. */
+    void textTracks() { if (thumbs) thumbs->tracks([this](const char* k) { return film.prop(k); }); }
+
     /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
     void subtitleFile() {
         if (!film.token() || !film.loaded()) return;
@@ -877,18 +880,24 @@ std::string VideoWindow::call(const std::string& request) {
     const std::string op = r.get("op") ? r.get("op")->stringOr("") : "";
     if (op == "init") return d_->info();
     if (op == "open") d_->open(r);
-    else if (op == "cmd") d_->film.command(r);
-    else if (op == "lift") {
+    else if (op == "cmd") {
+        d_->film.command(r);
+        d_->textTracks();
+    } else if (op == "lift") {
         d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
         d_->film.setLift(d_->lift, d_->rect.h);
-    } else if (op == "subfile") d_->subtitleFile();
-    else if (op == "copy") d_->copyShot();
+    } else if (op == "subfile") {
+        d_->subtitleFile();
+        d_->textTracks();
+    } else if (op == "copy") d_->copyShot();
     else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja
         const std::string text = r.get("text") ? r.get("text")->stringOr("") : "";
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.c_str(), static_cast<gint>(text.size()));
         return text.empty() ? "null" : "{\"ok\":true}";
     } else if (op == "drop") d_->drop();
-    else if (op == "lines") {
+    else if (op == "lines" && r.get("all") && r.get("all")->b) {
+        if (d_->thumbs) d_->thumbs->allLines(d_->film.token(), d_->film.timePos(), [&](const char* k) { return d_->film.prop(k); });
+    } else if (op == "lines") {
         const int sid = static_cast<int>(Film::dbl(d_->film.prop("current-tracks/sub/id")));
         if (d_->thumbs && sid > 0 && d_->film.token()) d_->thumbs->lines(d_->film.timePos(), sid, d_->film.prop("current-tracks/sub/external-filename"));
         else d_->emit("{\"event\":\"lines\",\"token\":" + std::to_string(d_->film.token()) + ",\"from\":0,\"to\":0,\"lines\":[]}");

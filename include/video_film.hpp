@@ -123,8 +123,9 @@ public:
     void event(uint64_t token, const std::string& body);
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
-    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai. */
-    static const char* featuresJson() { return "[\"remember\"]"; }
+    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai;
+     *  "substext": a teljes felirat olvasása (Thumbs::allLines). */
+    static const char* featuresJson() { return "[\"remember\",\"substext\"]"; }
 
     static double dbl(const std::string& s);
     static std::string num(double v);

@@ -645,6 +645,8 @@ struct VideoWindow::Impl {
         }
         return s + "]}";
     }
+    /** Változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll. */
+    void textTracks() { if (thumbs) thumbs->tracks([this](const char* k) { return film.prop(k); }); }
     /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
     void subtitleFile() {
         if (!film.token() || !film.loaded()) return;
@@ -671,16 +673,20 @@ struct VideoWindow::Impl {
             film.open(r);
         } else if (op == "cmd") {
             film.command(r);
+            textTracks();
         } else if (op == "lift") {
             lift = number("px", 0, 2000);
             film.setLift(lift, rect.h);
         } else if (op == "subfile") {
             subtitleFile();
+            textTracks();
         } else if (op == "copy") {
             const bool ok = !lastShot.empty() && platform::copyImage(win, lastShot);
             emit(std::string("{\"event\":\"copied\",\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (op == "drop") {
             drop();
+        } else if (op == "lines" && r.get("all") && r.get("all")->b) {
+            if (thumbs) thumbs->allLines(film.token(), film.timePos(), [&](const char* k) { return film.prop(k); });
         } else if (op == "lines") {
             const int sid = static_cast<int>(Film::dbl(film.prop("current-tracks/sub/id")));
             if (thumbs && sid > 0 && film.token()) thumbs->lines(film.timePos(), sid, film.prop("current-tracks/sub/external-filename"));
