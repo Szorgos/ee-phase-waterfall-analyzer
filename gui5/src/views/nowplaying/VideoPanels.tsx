@@ -876,7 +876,7 @@ function MorePanel({ t, engine, onDetails, close }: { t: T; engine: VideoStateMe
         {row("snapshot", Camera, t("video.snapshot"), () => set("snapshot", true), keys.snapshot)}
         {caps.includes("marks") && engine.id && row("mark", Bookmark, t("video.markHere"), addMark, keys.mark)}
         {loopFits(caps, engine) && row("loop", Repeat, t("video.loop"), stepLoop, keys.loop)}
-        {hasFeature(engine, "mini") && row("mini", PictureInPicture2, t("video.mini"), () => set("mini", true))}
+        {hasFeature(engine, "mini") && row("mini", PictureInPicture2, t("video.mini"), () => set("mini", true), keys.mini)}
       </div>
       {caps.includes("stop_after") && (
         <>

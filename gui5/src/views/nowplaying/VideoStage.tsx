@@ -146,6 +146,7 @@ function useVideoKeys(on: boolean, onCompare: () => void, onRead: () => void) {
         loop: loopFits(useDspStore.getState().caps, engine) ? stepLoop : undefined,
         night: hasFeature(engine, "night") ? () => set("night", engine?.prefs?.night !== true) : undefined,
         compare: hasFeature(engine, "compare") ? onCompare : undefined,
+        mini: hasFeature(engine, "mini") ? () => set("mini", !miniOn(engine)) : undefined,
       };
       const action = keyActionOf(e, true);
       const f = action && act[action];

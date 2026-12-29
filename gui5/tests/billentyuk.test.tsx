@@ -171,7 +171,9 @@ describe("Beállítások › Billentyűk", () => {
     press({ key: "e" });
     expect(keys().mute).toBe("E");
     expect(q("settings-subtab-status-keys")!.textContent).toBe("1 átírva");
-    act(() => setOptionalKeys(["compare"]));
+    expect(q("key-mini")).toBeNull();
+    act(() => setOptionalKeys(["compare", "mini"]));
+    expect(q("key-mini")!.textContent).toBe("K");
     expect(q("key-compare")!.textContent).toBe("—");
     click("keys-reset-all");
     expect(q("key-compare")!.textContent).toBe("E");

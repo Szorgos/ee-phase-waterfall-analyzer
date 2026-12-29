@@ -190,6 +190,7 @@ export const SETTINGS_SEARCH_KEYS = {
     "np.mute",
     "video.pic",
     "analog.fullscreen.enter",
+    "video.mini",
     "video.snapshot",
     "video.compare",
     "keys.frames",

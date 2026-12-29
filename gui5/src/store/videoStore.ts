@@ -485,7 +485,7 @@ function syncMini(): void {
 
 export const hasCap = (cap: string): boolean => useDspStore.getState().caps.includes(cap);
 /** Ezeknek a képességeknek saját billentyűjük van (a két név ugyanaz) */
-const FEATURE_KEYS = ["compare", "night", "sub2"] as const;
+const FEATURE_KEYS = ["mini", "compare", "night", "sub2"] as const;
 /** A legutóbb használt második felirat: a billentyű ezt kapcsolja vissza */
 let lastSid2 = 0;
 const textOf = (e: VideoStateMessage | null): string => (e && (e.sid ?? 0) > 0 ? `${e.token}|${e.sid}|${sid2Of(e)}` : "");

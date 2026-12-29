@@ -102,6 +102,27 @@ describe("Kisablak", () => {
     expect(q("video-surface")).not.toBeNull();
   });
 
+  it("a K a kisablakot ki- és bekapcsolja; képesség nélkül és szövegmezőben nem csinál semmit", () => {
+    start();
+    sent.length = 0;
+    key("k");
+    expect(sent).toEqual([]);
+    state({ features: ["mini"] });
+    const field = document.createElement("input");
+    host.append(field);
+    key("k", field);
+    field.remove();
+    expect(sent).toEqual([]);
+    key("k");
+    expect(sent).toEqual([{ type: "video_set", key: "mini", value: true }]);
+    state(MINI);
+    key("k");
+    expect(sent.at(-1)).toEqual({ type: "video_set", key: "mini", value: false });
+    state({ features: ["mini"] });
+    click("btn-video-more");
+    expect(q("btn-video-mini")!.querySelector("kbd")!.textContent).toBe("K");
+  });
+
   it("ha nem maradhat felül, kiírja; a teljes képernyő közben nem nyílik, és nyitva bezárul", () => {
     start({ features: ["mini"] });
     key("f");
