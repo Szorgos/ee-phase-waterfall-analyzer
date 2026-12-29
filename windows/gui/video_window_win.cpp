@@ -474,10 +474,13 @@ struct VideoWindow::Impl {
         }
         if (on == hdrOn) return;
         hdrOn = on;
+        if (on) film.setColorsUsable(false);   // előbb a színek, utána a HDR: a felerősített kép egy kockára se látsszon
         film.set("target-prim", on ? "bt.2020" : "auto");
         film.set("target-trc", on ? "pq" : "auto");
         film.set("target-peak", on && peak >= 100 ? std::to_string(static_cast<int>(std::lround(peak))) : "auto");
         surface.setHdr(on);
+        if (!on) film.setColorsUsable(true);
+        emit("{\"event\":\"screens\"}");   // a lap újra elkéri a képességeket (picture, compare)
     }
 
     // ------------------------------------------------------------------ a lap

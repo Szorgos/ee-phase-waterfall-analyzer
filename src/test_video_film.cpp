@@ -800,6 +800,63 @@ static void testSubtitles() {
     CHECK(m.get("secondary-sid") == "no", "a következő film nem örökli");
 }
 
+/** A libmpv álló képen elveszíthet egy színváltozást, a HDR-film csúcskeresése pedig megjegyzi az állított képet. */
+static void testColorsSettle() {
+    std::printf("9b. Színek álló képen, HDR-film, HDR-kimenet\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto set = [&](const std::string& k, const std::string& v) { w.cmd("\"action\":\"set\",\"key\":\"" + k + "\",\"value\":" + v); };
+    CHECK(m.at("set hdr-compute-peak") < 0, "alapállásban a csúcskereséshez nem nyúl");
+    set("brightness", "20");
+    w.run(250);
+    CHECK(m.count("cmd seek") == 0 && m.get("hdr-compute-peak") == "no", "menő filmnél nem ugrik; a csúcskeresés kikapcsol");
+    set("brightness", "0");
+    CHECK(m.get("hdr-compute-peak") == "auto", "minden szín alapértéken: visszakapcsol");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    for (int i = 1; i <= 5; ++i) set("gamma", "1." + std::to_string(i));
+    w.run();
+    CHECK(m.count("cmd seek") == 0, "álló képen a gyors állítást kivárja");
+    w.run(250);
+    CHECK(m.count("cmd seek 0 relative+exact") == 1 && m.get("pause") == "yes", "utána egyszer újrakéri a kockát (%d)", m.count("cmd seek"));
+    set("contrast", "5");
+    w.cmd("\"action\":\"play\"");
+    w.run(250);
+    CHECK(m.count("cmd seek 0 relative+exact") == 1, "ha közben elindul, már nem kéri");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    for (const char* k : { "contrast", "gamma" }) set(k, *k == 'g' ? "1" : "0");
+    w.run(250);
+    w.film->compare(true, 0.5);
+    CHECK(m.get("hdr-compute-peak") == "no" && w.lastEvent("compare").get("on")->b, "a vonal alatt is ki van kapcsolva");
+    w.film->compare(false, 0);
+    CHECK(m.get("hdr-compute-peak") == "auto", "a vonal után vissza");
+    w.grabOk = false;
+    w.film->compare(true, 0.5);
+    CHECK(m.get("hdr-compute-peak") == "auto" && !w.lastEvent("compare").get("on")->b, "nem indult vonal után is vissza");
+    w.grabOk = true;
+
+    set("brightness", "30");
+    w.film->compare(true, 0.5);
+    w.film->setColorsUsable(false);
+    CHECK(!w.lastEvent("compare").get("on")->b && m.get("brightness") == "0" && m.get("hdr-compute-peak") == "auto", "HDR-kimeneten a vonal bezárul, a színek nem hatnak");
+    const std::string f = w.film->featuresJson();
+    CHECK(f.find("\"picture\"") == std::string::npos && f.find("\"compare\"") == std::string::npos && f.find("\"crop\"") != std::string::npos, "a képességekből is eltűnnek, a csíklevágás marad");
+    w.film->compare(true, 0.5);
+    set("contrast", "10");
+    CHECK(!w.lastEvent("compare").get("on")->b && m.get("contrast") == "0", "ott sem a vonal, sem egy késve érkező beállítás nem hat");
+    w.film->setColorsUsable(true);
+    CHECK(m.get("brightness") == "30" && m.get("contrast") == "10" && w.film->featuresJson().find("\"picture\"") != std::string::npos, "sima kimeneten a beállítások visszatérnek");
+    w.film->setColorsUsable(false);
+    w.film->open(J("{\"token\":2,\"path\":" + Film::quote(w.file("film.mkv")) + ",\"start\":0,\"settings\":{\"brightness\":7}}"));
+    w.run();
+    CHECK(m.get("brightness") == "0", "a filmhez megjegyzett szín sem");
+    w.film->setColorsUsable(true);
+    CHECK(m.get("brightness") == "7", "de nem vész el");
+}
+
 static void testTicking() {
     std::printf("14. Álló filmnél az ablak időzítője is leállhat\n");
     Window w;
@@ -827,6 +884,13 @@ static void testTicking() {
     CHECK(wakes([&] { w.film->pictureMoved(); }), "az Előtte / Utána kép későbbi elkészítése is elindítja");
     w.run(400);
     CHECK(quiet(), "  és utána leáll");
+    const auto redraws = [&] { return m.count("cmd seek 0 relative+exact"); };
+    int was = redraws();
+    CHECK(wakes([&] { w.film->compare(false, 0); }) && quiet() && redraws() == was + 1, "a vonal kikapcsolása után a kocka újrarajzolása is megtörténik");
+    was = redraws();
+    CHECK(wakes([&] { w.film->setColorsUsable(false); }) && quiet() && redraws() == was + 1, "HDR-kimenetre váltva is");
+    w.film->setColorsUsable(true);
+    quiet();
     CHECK(wakes([&] { w.cmd("\"action\":\"play\""); w.run(); }), "indítás");
     w.run(1200);
     CHECK(w.film->ticking(), "  és jár tovább");
@@ -870,6 +934,7 @@ int main() {
     testPicture();
     testRemembered();
     testColors();
+    testColorsSettle();
     testCompare();
     testChannels();
     testLoop();
