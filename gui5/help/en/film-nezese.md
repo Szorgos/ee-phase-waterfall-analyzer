@@ -5,7 +5,7 @@ lang: en
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [film, video, subtitles, audio track, picture, bookmark, repeat, timer]
+keywords: [film, video, subtitles, audio track, picture, bookmark, repeat, timer, mini window]
 phrases: [two subtitles at once, the film is too dark, black bars on the picture, quiet speech in a film, stop when I fall asleep, repeat a scene, another sound for the film, bigger subtitles]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
@@ -41,10 +41,11 @@ You only see the rows that your computer and the engine can handle.
 [Bookmark here](ui:video.markHere) remembers the place. Bookmarks are under the [Chapters](ui:video.chapters) button, with a picture; you can rename and delete them. A small diamond marks each one on the timeline.
 
 ## More
+- **[Mini window](ui:video.mini):** the film plays in a small separate window above your other programs; bring it back with the button in place of the picture. On some Linux desktops it can’t stay on top, and the program tells you so.
 - **[Repeat a section](ui:video.loop):** the first click is the start of the section, the second is its end. You can drag the two handles on the timeline. The third click ends it. The program does not remember it.
 - **[Sleep timer](ui:video.sleep):** playback stops after the time you choose. It tells you one minute before, and one button gives you more time.
 - **[Stop at the end of the film](ui:video.stopAtEnd):** the next item of the queue does not start.
-- **Keys during a film:** Space: pause, ← and →: 5 seconds, F: fullscreen, C: subtitles, D: second subtitle, T: read subtitles, E: Before / After, N: night mode, J: bookmark, R: repeat, M: mute, S: snapshot.
+- **Keys during a film:** Space: pause, ← and →: 5 seconds, F: fullscreen, K: mini window, C: subtitles, D: second subtitle, T: read subtitles, E: Before / After, N: night mode, J: bookmark, R: repeat, M: mute, S: snapshot.
 - You can change them all on the [Settings](ui:nav.settings) → [Keyboard shortcuts](ui:keys.title) page.
 
 ## Common problems

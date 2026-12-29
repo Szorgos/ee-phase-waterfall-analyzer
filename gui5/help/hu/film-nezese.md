@@ -5,7 +5,7 @@ lang: hu
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [film, videó, felirat, hangsáv, kép, jelölés, ismétlés, időzítő]
+keywords: [film, videó, felirat, hangsáv, kép, jelölés, ismétlés, időzítő, kisablak]
 phrases: [két felirat egyszerre, sötét a film, fekete csík a képen, halk a beszéd a filmben, magától álljon le elalváskor, egy jelenetet ismételni, másik hang a filmhez, nagyobb felirat]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
@@ -41,10 +41,11 @@ Csak azok a sorok látszanak, amelyeket a géped és a motor is tud.
 A [Jelölés ide](ui:video.markHere) megjegyzi a helyet. A jelölések a [Fejezetek](ui:video.chapters) gomb alatt vannak, képpel; átnevezheted és törölheted őket. Az idővonalon kis rombusz jelzi mindegyiket.
 
 ## Több
+- **[Kisablak](ui:video.mini):** a film egy kis, külön ablakban megy, a többi program fölött; a kép helyén lévő gombbal hozod vissza. Néhány Linux-asztalon nem maradhat felül, ilyenkor a program ezt kiírja.
 - **[Részlet ismétlése](ui:video.loop):** az első kattintás a részlet kezdete, a második a vége. A két fogantyú az idővonalon húzható. A harmadik kattintás befejezi. A program nem jegyzi meg.
 - **[Elalvásidőzítő](ui:video.sleep):** a megadott idő után megáll a lejátszás. Egy perccel előtte szól, és egy gombbal kitolhatod.
 - **[Megállás a film végén](ui:video.stopAtEnd):** a sor következő darabja nem indul el.
-- **Billentyűk film közben:** Szóköz: szünet, ← és →: 5 másodperc, F: teljes képernyő, C: felirat, D: második felirat, T: felirat olvasása, E: Előtte / Utána, N: éjszakai mód, J: jelölés, R: ismétlés, M: némítás, S: pillanatkép.
+- **Billentyűk film közben:** Szóköz: szünet, ← és →: 5 másodperc, F: teljes képernyő, K: kisablak, C: felirat, D: második felirat, T: felirat olvasása, E: Előtte / Utána, N: éjszakai mód, J: jelölés, R: ismétlés, M: némítás, S: pillanatkép.
 - Mindet átírhatod a [Beállítások](ui:nav.settings) → [Billentyűk](ui:keys.title) lapon.
 
 ## Gyakori hibák
