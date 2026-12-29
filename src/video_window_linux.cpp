@@ -187,6 +187,7 @@ struct VideoWindow::Impl {
         Film::Host h;
         h.emit = [this](const std::string& s) { emit(s); };
         h.wake = [this] { g_idle_add(+[](gpointer d) -> gboolean { static_cast<Impl*>(d)->film.drain(); return G_SOURCE_REMOVE; }, this); };
+        h.awake = [this] { ensureTick(); };
         h.ensureOutput = [this] { return ensureOutput(); };
         // Régi kártya: 1080p-nél a dekódere kb. 56 képet bír (i5-520M, mérve), a processzor ennek többszörösét. Efölött a kép
         // lemaradna a hangtól.
@@ -226,14 +227,17 @@ struct VideoWindow::Impl {
     void open(const json::Value& r) {
         ensureApi();
         film.open(r);
-        if (!filmTimer && film.busy())
-            filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
-                auto* s = static_cast<Impl*>(d);
-                s->film.tick();
-                if (s->film.busy()) return G_SOURCE_CONTINUE;
-                s->filmTimer = 0;
-                return G_SOURCE_REMOVE;
-            }, this);
+    }
+    /** A film időzítője; szünetben és a film végén leáll, a film műveletei újraindítják (Host::awake). */
+    void ensureTick() {
+        if (filmTimer) return;
+        filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
+            auto* s = static_cast<Impl*>(d);
+            s->film.tick();
+            if (s->film.ticking()) return G_SOURCE_CONTINUE;
+            s->filmTimer = 0;
+            return G_SOURCE_REMOVE;
+        }, this);
     }
 
     // ------------------------------------------------------------------ Előtte / Utána
@@ -469,7 +473,8 @@ struct VideoWindow::Impl {
     }
     void subtitleFile() {
         if (!film.token() || !film.loaded()) return;
-        const std::string file = filmFile("SRT, ASS, VTT, SUB, SUP", { "srt", "ass", "ssa", "vtt", "sub", "sup" }, std::filesystem::path(film.path()).parent_path().string(), false);
+        const std::string file = filmFile("SRT, ASS, VTT, SUB, SUP", { "srt", "ass", "ssa", "vtt", "sub", "sup" },
+                                          Film::isUrl(film.path()) ? std::string() : std::filesystem::path(film.path()).parent_path().string(), false);
         if (file.empty()) return;
         const char* a[] = { "sub-add", file.c_str(), "select", nullptr };
         const bool ok = api.command(film.mpv(), a) >= 0;
@@ -525,7 +530,7 @@ struct VideoWindow::Impl {
         if (ok && film.safeMode() && !std::exchange(saidSafe, true)) std::cerr << "[Videó] A felület a legutóbb videó közben állt le: most gyorsítás nélkül indul.\n";
         const bool made = ok && film.ensure();
         if (made && !thumbs) thumbs = std::make_unique<Thumbs>(api, emit);
-        std::string s = std::string("{\"ready\":") + (ok ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":" + (made ? film.decodersJson() : "[]") +
+        std::string s = std::string("{\"ready\":") + (made ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":" + (made ? film.decodersJson() : "[]") +
                         ",\"features\":" + film.featuresJson() + ",\"screens\":[";
         GdkDisplay* dpy = gtk_widget_get_display(win);
         const int n = gdk_display_get_n_monitors(dpy);

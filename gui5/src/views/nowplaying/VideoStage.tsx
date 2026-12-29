@@ -177,6 +177,8 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
     case "no_host":
     case "no_video":
       return t("video.err.noHost");
+    case "measuring":
+      return t("video.err.measuring");
     case "host_lost":
     case "read":
       return t("video.err.hostLost");

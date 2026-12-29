@@ -39,6 +39,7 @@ class Film {
 public:
     struct Host {
         std::function<void(const std::string& json)> emit;          // esemény a lapnak
+        std::function<void()> awake;                                // nem kötelező: a ticking() igaz lett, az időzítő induljon (az ablak szálán)
         std::function<void()> wake;                                 // a libmpv üzenete vár: drain() az ablak szálán
         std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
         // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
@@ -107,13 +108,15 @@ public:
     void outputLost();
     /** A libmpv várakozó eseményei. */
     void drain();
-    /** Időzített teendők; kb. 50 ms-onként, amíg a busy() igaz. */
+    /** Időzített teendők; kb. 50 ms-onként, amíg a ticking() igaz. */
     void tick();
-    bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
-    /** A film a végén áll, és semmi nincs folyamatban: a tick() a következő kérésig vagy eseményig szüneteltethető. */
-    bool resting() const {
-        return token_ != 0 && loaded_ && ended_ && !endWaits_ && !jumping_ && !comparing_ && pagesAt_ == clock::time_point{} && startBy_ == clock::time_point{};
+    /** Kell-e most az időzítő: tölt, megy, vagy van hátralévő teendő. Álló filmnél az utolsó művelet után 1 s-mal hamis; a Host::awake ébreszti. */
+    bool ticking() const {
+        const clock::time_point none{};
+        return (token_ != 0 && (!loaded_ || (!paused_ && !ended_) || jumping_ || endWaits_)) || loadBy_ != none || startBy_ != none ||
+               pagesAt_ != none || clock::now() < linger_;
     }
+    bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
     static constexpr int kJumpMs = 10000, kRetryMs = 3000;   // csövön menő hangnál: meddig vár egy ugrásra, és milyen sűrűn hangol újra
     /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
     void shutdown();
@@ -225,6 +228,7 @@ private:
     void compareEnd();
     void applyLoop(double a, double b);
     void loopTick();
+    void rouse() { linger_ = clock::now() + std::chrono::seconds(1); if (h_.awake) h_.awake(); }
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
     void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
@@ -284,6 +288,7 @@ private:
     bool colorsUsable_ = true, peakOff_ = false;   // peakOff_: a HDR-film csúcskeresése most ki van kapcsolva
     bool comparing_ = false, pagesBoth_ = false;
     double compareX_ = 0;
+    clock::time_point linger_{};        // eddig álló filmnél is jár az időzítő: az utolsó hely és kép még kimegy
     clock::time_point pagesAt_{};       // ekkor készül el újra az Előtte / Utána kép (0: naprakész)
     std::filesystem::path shotFile_;
     bool shotInPictures_ = false;

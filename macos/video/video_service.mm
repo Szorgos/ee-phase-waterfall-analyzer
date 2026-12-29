@@ -376,8 +376,9 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
     };
     h.wake = [self] {   // bármely szálról
         if (self->drainAsked_.exchange(true)) return;
-        dispatch_async(self->queue_, ^{ self->drainAsked_ = false; if (self->film_) self->film_->drain(); if (self->film_ && !self->film_->resting()) [self tickWhileBusy]; });
+        dispatch_async(self->queue_, ^{ self->drainAsked_ = false; if (self->film_) self->film_->drain(); if (self->film_ && self->film_->ticking()) [self tickWhileBusy]; });
     };
+    h.awake = [self] { [self tickWhileBusy]; };   // a Film sorában hívódik
     h.ensureOutput = [self] { return self->picture_.start(self->api_, self->film_->mpv()); };
     h.setScreen = [](const std::string&) {};   // NINCS MEGVALÓSÍTVA: a kép másik kijelzőn; a kijelzők listája ezért üres
     h.onOtherScreen = [] { return false; };
@@ -425,7 +426,7 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
         const aq_video::Thumbs::Prop prop = [&f](const char* k) { return f.prop(k); };
         // változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll
         const auto textTracks = [&] { if (self->thumbs_) self->thumbs_->tracks(prop); };
-        [self tickWhileBusy];   // a végén álló filmnél is újraindul
+        [self tickWhileBusy];   // álló filmnél is újraindul
         if (op == "open") {
             f.set("ao-pcm-file", pipe);
             f.open(r);
@@ -462,14 +463,14 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
     });
 }
 
-/** Csak film közben jár; a végén álló filmnél a következő kérésig szünetel. */
+/** Csak film közben jár; szünetben és a végén álló filmnél a következő kérésig szünetel. */
 - (void)tickWhileBusy {
     if (timer_ || !film_ || !film_->busy()) return;
     timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue_);
     dispatch_source_set_timer(timer_, DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(timer_, ^{
         if (self->film_) self->film_->tick();
-        if (self->film_ && self->film_->busy() && !self->film_->resting()) return;
+        if (self->film_ && self->film_->ticking()) return;
         dispatch_source_cancel(self->timer_);
         self->timer_ = nil;
     });
