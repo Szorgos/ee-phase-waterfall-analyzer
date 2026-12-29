@@ -20,6 +20,10 @@
    "fajta": "valaszto",
    "uzenet": null
   },
+  "settings-subtab-keys": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
   "settings-sink-select": {
    "fajta": "lista",
    "uzenet": "set_output_sink",
@@ -545,6 +549,116 @@
    "uzenet": "set_audio_opts",
    "mezo": "opts.dsdDop",
    "ertek": true
+  }
+ },
+ "Beállítások – keys": {
+  "settings-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a beállítások saját szövegeiben keres; a motornak nem üzen"
+  },
+  "keys-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a műveletek nevében és billentyűiben keres"
+  },
+  "keys-reset-all": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "key-orig-mute": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "key-play": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-open": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-seekBack": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-seekForward": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-volumeUp": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-volumeDown": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-mute": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-fullscreen": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-snapshot": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-framePrev": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-frameNext": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-subtitles": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-viewSound": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-viewLibrary": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-viewCover": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-viewTools": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-viewSettings": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "help-link-settings.keys": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  }
 }

@@ -1143,6 +1143,94 @@ int main() {
         g_scheduled.clear();
     }
 
+    // ---------------------------------------------------------------- 4a. félbemaradt telepítések munkamappái
+    {
+        std::printf("\nFélbemaradt telepítések munkamappái\n");
+        const std::wstring base = joinPath(tmp, L"munkamappak"), outside = joinPath(tmp, L"munkamappak-kint"), prefix = fetch::kWorkDirPrefix;
+        createDirs(base);
+        createDirs(outside);
+        writeText(joinPath(outside, L"fontos.txt"), "kint marad");
+        const auto name = [&](wchar_t c) { return prefix + std::wstring(32, c); };
+        const auto age = [](const std::wstring& p, uint64_t hours) {   // a létrehozás és az utolsó módosítás ideje is
+            FILETIME t{};
+            GetSystemTimeAsFileTime(&t);
+            const uint64_t v = ((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) - hours * 36000000000ull;
+            t = { static_cast<DWORD>(v), static_cast<DWORD>(v >> 32) };
+            const HANDLE h = CreateFileW(p.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            const bool ok = h != INVALID_HANDLE_VALUE && SetFileTime(h, &t, nullptr, &t);
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            return ok;
+        };
+        const auto make = [&](const std::wstring& n, uint64_t hours) {
+            const std::wstring d = joinPath(base, n);
+            createDirs(joinPath(d, L"csomag"));
+            writeText(joinPath(d, L"video.zip"), "félkész");
+            writeText(joinPath(d, L"csomag\\a.dll"), "x");
+            CHECK(age(d, hours), "%s: %llu órás próbamappa", narrowUtf8(n.substr(0, prefix.size() + 1)).c_str(), static_cast<unsigned long long>(hours));
+            return d;
+        };
+        bool (*const mine)(const std::wstring&) = [](const std::wstring&) { return true; };
+        bool (*const foreign)(const std::wstring&) = [](const std::wstring&) { return false; };
+
+        const std::wstring stale = make(name(L'a'), 25), fresh = make(name(L'b'), 23);
+        const std::wstring shortName = make(prefix + std::wstring(31, L'c'), 100), badName = make(prefix + std::wstring(31, L'c') + L"g", 100), upper = make(prefix + std::wstring(32, L'C'), 100),
+                           other = make(L"Aqulify", 100);
+        const std::wstring inner = make(name(L'd'), 100);
+        const bool in = makeJunction(joinPath(inner, L"hivatkozas"), outside) && age(inner, 100);
+        const std::wstring link = joinPath(base, name(L'e'));
+        const bool top = makeJunction(link, outside) && age(link, 100);
+        writeText(joinPath(base, name(L'f')), "ez fájl");
+        CHECK(age(joinPath(base, name(L'f')), 100) && in && top, "hivatkozások és egy azonos nevű fájl");
+
+        CHECK(removeStaleWorkDirs(base, foreign) == 0 && exists(stale) && exists(inner), "nem rendszergazdai mappa: a helyén marad");
+        g_scheduled.clear();
+        CHECK(removeStaleWorkDirs(base, mine) == 2 && !exists(stale) && !exists(inner), "a két régi munkamappa törlődik, a benne lévő hivatkozással együtt");
+        CHECK(exists(joinPath(fresh, L"video.zip")), "a 23 órás (akár éppen futó telepítőé) megmarad");
+        CHECK(exists(shortName) && exists(badName) && exists(upper) && exists(other) && exists(joinPath(base, name(L'f'))), "más nevű mappához és azonos nevű fájlhoz nem nyúl");
+        CHECK(isReparse(link) && readText(joinPath(outside, L"fontos.txt")) == "kint marad", "hivatkozás a mappa helyén: marad, és egyik hivatkozás célja sem sérül");
+
+        const std::wstring busy = make(name(L'1'), 100), after = make(name(L'2'), 100);
+        HANDLE lk = lockFile(joinPath(busy, L"video.zip"));
+        CHECK(age(busy, 100) && lk != INVALID_HANDLE_VALUE && removeStaleWorkDirs(base, mine) == 1 && exists(joinPath(busy, L"video.zip")) && !exists(after) && g_scheduled.empty(),
+              "használatban lévő mappa: a helyén marad, a többi törlődik, újraindításkori bejegyzés nincs");
+        if (lk != INVALID_HANDLE_VALUE) CloseHandle(lk);
+        CHECK(removeStaleWorkDirs(joinPath(tmp, L"nincs-ilyen")) == 0 && removeStaleWorkDirs(L"") == 0, "hiányzó vagy ismeretlen hely: nincs teendő");
+
+        // Az éles szabállyal: átlagos jogú program által létrehozott, jó nevű mappa marad; a valódi munkamappa törlődik
+        const std::wstring planted = make(name(L'3'), 100);
+        CHECK(removeStaleWorkDirs(base) == 0 && exists(planted), "éles szabály: a nem védett, de jó nevű mappa marad");
+        fetch::WorkDir work;
+        if (work.createIn(base)) {
+            const std::wstring real = work.path();
+            writeText(work.file(L"video.zip"), "félkész");
+            CHECK(removeStaleWorkDirs(base) == 0 && exists(real), "éles szabály: a friss, valódi munkamappa marad");
+            CHECK(age(real, 25) && removeStaleWorkDirs(base) == 1 && !exists(real) && exists(planted), "éles szabály: a régi, valódi munkamappa törlődik");
+        } else {
+            ++g_skip;
+            std::printf("  [KIHAGYVA] valódi védett munkamappa itt nem hozható létre (rendszergazdai jog kell)\n");
+        }
+        RemoveDirectoryW(link.c_str());
+        deleteTreeImpl(base, Defer::Never);
+        deleteTreeImpl(outside, Defer::Never);
+        g_scheduled.clear();
+    }
+
+    // ---------------------------------------------------------------- 4a2. csendes telepítés: a /D= kapcsoló
+    {
+        std::printf("\nCsendes telepítés: a /D= mappája\n");
+        const std::wstring def = L"C:\\Program Files\\Aqulify";
+        const auto dir = [&](const wchar_t* tail) { return silentInstallDir(std::wstring(L"\"C:\\le toltve\\Aqulify-Setup.exe\" /S /NOAPO") + tail, def); };
+        CHECK(dir(L"") == def, "kapcsoló nélkül az alapértelmezett mappa");
+        const std::wstring want = L"D:\\Zene programok\\Aqulify";
+        for (const wchar_t* t : { L" /D=D:\\Zene programok\\Aqulify", L" /D=D:\\Zene programok\\Aqulify ", L" /D=D:\\Zene programok\\Aqulify\\ \t ", L" /D=\"D:\\Zene programok\\Aqulify\"",
+                                 L" /D=\"D:\\Zene programok\\Aqulify\\\" ", L" \"/D=D:\\Zene programok\\Aqulify\"", L" \"/D=D:\\Zene programok\\Aqulify \" " })
+            CHECK(dir(t) == want, "a mappa: [%s]", narrowUtf8(t).c_str());
+        CHECK(dir(L" /D=C:/Aqulify") == L"C:/Aqulify" && dir(L" /D=\\\\gep\\megosztas\\Aqulify") == L"\\\\gep\\megosztas\\Aqulify", "perjellel írt és hálózati út: változatlan");
+        for (const wchar_t* t : { L" /D=", L" /D= ", L" /D=\"\"", L" /D=\"", L" /D=D:", L" /D=D:\\", L" /D=Aqulify", L" /D=\\Aqulify", L" /D=..\\Aqulify", L" /D=\"D:\\Aqulify", L" /D=D:\\Aqulify\"",
+                                 L" /D=D:\\Aqu|lify", L" /D=D:\\Aqulify /LAUNCH", L" /D=D:\\a:b" })
+            CHECK(dir(t).empty(), "használhatatlan, nem telepít máshová: [%s]", narrowUtf8(t).c_str());
+    }
+
     // ---------------------------------------------------------------- 4b. eltávolítás: a mentett beállítások
     {
         std::printf("\nEltávolítás: a mentett beállítások (a gép valódi adatmappáihoz nem nyúl)\n");

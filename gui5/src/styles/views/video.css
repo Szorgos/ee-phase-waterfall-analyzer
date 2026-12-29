@@ -253,6 +253,467 @@ html[data-video="full"] .e2-atmo {
 .aq-vid-surface {
   --vid-panel-w: min(300px, calc(100% - 24px));
 }
+/* A lap minden témában sötét: a csúszkák is a lap színeit kapják, nem a témáét */
+.aq-vid-panel {
+  --prog-fill: #ffc44d;
+  --prog-track: #3a332d;
+  --card-bg: #171411;
+}
+.aq-vid-panel > * {
+  flex-shrink: 0;
+}
+.aq-vid-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 0;
+  margin-inline-start: -6px;
+}
+.aq-vid-tune {
+  display: grid;
+  grid-template-columns: 88px 1fr 46px;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+.aq-vid-tune > span {
+  overflow-wrap: anywhere;
+}
+.aq-vid-tune > input {
+  width: 100%;
+  min-width: 0;
+}
+.aq-vid-tune > output {
+  font: 600 12px var(--font-mono);
+  text-align: var(--text-end);
+}
+.aq-vid-tune[data-wide] {
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+}
+.aq-vid-tune[data-wide] > input {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+.aq-vid-switch,
+.aq-vid-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: var(--text-start);
+  cursor: pointer;
+}
+.aq-vid-more {
+  color: #ffc44d;
+  font-weight: 550;
+}
+.aq-vid-switch > i {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 52px;
+  height: 24px;
+  padding-inline: 9px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 999px;
+  color: #b9b0a5;
+  font: 700 11px var(--font-mono);
+}
+.aq-vid-switch > i::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.aq-vid-switch[aria-checked="true"] > i {
+  border-color: #d89a2b;
+  background-color: #33260f;
+  color: #ffc44d;
+}
+.aq-vid-delay {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.aq-vid-delay .aq-vid-stepper {
+  gap: 6px;
+}
+.aq-vid-delay .aq-vid-chip {
+  padding-inline: 7px;
+}
+.aq-vid-delay output {
+  white-space: nowrap;
+}
+.aq-select.aq-vid-select {
+  --aq-select-h: 28px;
+  --aq-select-arrow: 9px;
+  --surface-2: #1f1b17;
+  --border-strong: rgb(255 255 255 / 0.2);
+  --ink: #f1ece5;
+  --ink-muted: #b9b0a5;
+  max-width: 160px;
+  padding-inline: 10px 24px;
+  border-radius: 8px;
+  color: #f1ece5;
+  font-size: 12px;
+  font-weight: 600;
+}
+.aq-vid-select:disabled {
+  color: #9a938a;
+}
+/* Feliratstílusok mintái és a saját stílus */
+.aq-vid-panel > .aq-vid-styles > .aq-vid-chip {
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 2px 5px;
+  font-size: 11px;
+}
+.aq-vid-styles i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 24px;
+  border-radius: 5px;
+  background: linear-gradient(#6d6470, #c98a58);
+  color: #fff;
+  font-size: 13px;
+  font-style: normal;
+}
+.aq-vid-styles b {
+  padding-inline: 5px;
+  border-radius: 4px;
+  line-height: 1.25;
+}
+.aq-vid-styles i[data-style="box"] b {
+  background-color: #0c0b0a;
+}
+.aq-vid-styles i[data-style="yellow"] {
+  color: #ffc44d;
+}
+.aq-vid-styles i[data-style="custom"] {
+  font-family: var(--sub-serif);
+}
+.aq-vid-styles i:is([data-style="outline"], [data-style="yellow"]) {
+  text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000, 1px 1px #000, -1px -1px #000, 1px -1px #000, -1px 1px #000;
+}
+.aq-vid-surface,
+.aq-vid-outside {
+  --sub-serif: Georgia, "Noto Serif", "DejaVu Serif", serif;
+}
+.aq-vid-colors {
+  display: flex;
+  gap: 9px;
+  margin-bottom: 3px;
+}
+.aq-vid-colors > button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.aq-vid-colors > button[aria-checked="true"] {
+  outline: 2px solid #ffc44d;
+  outline-offset: 2px;
+}
+.aq-vid-sub[data-back] {
+  color: var(--sub-color, #fff);
+}
+.aq-vid-sub[data-back="none"] {
+  background-color: transparent;
+}
+.aq-vid-sub[data-back="half"] {
+  background-color: rgb(12 11 10 / 0.5);
+}
+.aq-vid-sub[data-back="solid"] {
+  background-color: #0c0b0a;
+}
+.aq-vid-sub[data-font="serif"] {
+  font-family: var(--sub-serif);
+}
+.aq-vid-sub[data-font="mono"] {
+  font-family: var(--font-mono);
+}
+.aq-vid-sub[data-edge="thin"] {
+  text-shadow: 1px 0 #000, -1px 0 #000, 0 1px #000, 0 -1px #000, 0 0 3px #000;
+}
+.aq-vid-sub[data-edge="thick"] {
+  text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 1.5px 1.5px #000, -1.5px -1.5px #000, 1.5px -1.5px #000, -1.5px 1.5px #000, 0 0 4px #000;
+}
+.aq-vid-sub2 {
+  display: block;
+  font-size: 0.74em;
+  font-weight: 500;
+  opacity: 0.86;
+}
+/* Felirat olvasása */
+.aq-vid-panel[data-panel="read"] {
+  height: calc(100% - 82px);
+  overflow: hidden;
+}
+.aq-vid-fs .aq-vid-panel[data-panel="read"] {
+  height: min(560px, calc(100% - 164px));
+}
+.aq-vid-panel > .aq-vid-lines {
+  flex-shrink: 1;
+  scrollbar-color: #756b63 transparent;
+  scrollbar-width: thin;
+}
+.aq-vid-lines small {
+  display: block;
+  margin-top: 1px;
+  color: #b9b0a5;
+  font-size: 12px;
+}
+[data-panel="read"] .aq-vid-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
+}
+.aq-vid-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding-inline: 10px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 9px;
+  color: #b9b0a5;
+}
+.aq-vid-search:focus-within {
+  border-color: #ffc44d;
+}
+.aq-vid-search > input {
+  flex: 1 1 0%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #f1ece5;
+  font-size: 13px;
+  outline: none;
+}
+.aq-vid-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.aq-vid-file > .aq-vid-row {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.aq-vid-file .aq-vid-grow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Saját jelölések */
+.aq-vid-marks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.aq-vid-mark {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 9px;
+}
+.aq-vid-mark:hover,
+.aq-vid-mark:focus-within {
+  background-color: rgb(255 255 255 / 0.06);
+}
+/* az átnevezés és a törlés rámutatáskor és billentyűzettel jelenik meg, így a név kifér; érintőképernyőn mindig látszik */
+@media (hover: hover) {
+  .aq-vid-mark:not(:hover, :focus-within) > .aq-vid-x {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.aq-vid-mark-go {
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: var(--text-start);
+  cursor: pointer;
+}
+.aq-vid-mark-go:has(+ input) {
+  flex: none;
+}
+.aq-vid-mark-go > img,
+.aq-vid-mark-go > i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 74px;
+  height: 40px;
+  border-radius: 6px;
+  background-color: #000;
+  object-fit: cover;
+}
+.aq-vid-mark-go b {
+  display: block;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aq-vid-mark-go small {
+  font: 12px var(--font-mono);
+  color: #b9b0a5;
+}
+.aq-vid-mark-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 30px;
+  margin-inline-start: 8px;
+  padding-inline: 8px;
+  border: 1px solid #d89a2b;
+  border-radius: 7px;
+  background-color: #0f0d0c;
+  color: inherit;
+  outline: none;
+}
+.aq-vid-chip > kbd {
+  font: 600 11px var(--font-mono);
+  color: #b9b0a5;
+}
+/* Az idővonalon: jelölések (rombusz) és az ismételt részlet két fogantyúja */
+.aq-vid-timeline > u {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -17px -4px;
+  border-radius: 2px;
+  background-color: var(--accent-text);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.aq-vid-loop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.aq-vid-loop-range {
+  position: absolute;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background-color: var(--accent-text);
+  opacity: 0.45;
+}
+.aq-vid-loop-end {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 26px;
+  margin: -13px -9.5px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background-color: var(--accent-text);
+  box-shadow: 0 0 0 2px var(--card-bg);
+  color: var(--card-bg);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+.aq-vid-loop-end:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.aq-vid-fs .aq-vid-timeline {
+  --accent-text: #ffc44d;
+  --card-bg: #171411;
+}
+/* Az ismétlés jelzése nézés közben a gombokkal együtt eltűnik */
+.aq-vid-card[data-idle="true"] .aq-vid-note[data-quiet],
+.aq-vid-fs[data-idle="true"] .aq-vid-note[data-quiet] {
+  visibility: hidden;
+}
+/* Előtte / Utána: a vonal fizikai irányú (jobbról balra írt nyelven is balra az eredeti) */
+.aq-vid-compare {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30px;
+  margin-left: -15px;
+  outline: none;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.aq-vid-compare::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 14px;
+  width: 2px;
+  background-color: #ffc44d;
+}
+.aq-vid-compare > b {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin: -19px;
+  border: 2px solid #ffc44d;
+  border-radius: 50%;
+  background-color: #171411;
+  color: #ffc44d;
+}
+.aq-vid-compare:focus-visible > b {
+  outline: 2px solid #ffc44d;
+  outline-offset: 3px;
+}
+.aq-vid-compare > span {
+  position: absolute;
+  top: 14px;
+  padding: 5px 11px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 9px;
+  background-color: #171411;
+  color: #f1ece5;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.aq-vid-compare > span:first-child {
+  right: calc(50% + 14px);
+}
+.aq-vid-compare > span:last-child {
+  left: calc(50% + 14px);
+}
 .aq-vid-panel > hr {
   width: 100%;
   margin: 2px 0;
@@ -334,6 +795,9 @@ html[data-video="full"] .e2-atmo {
 .aq-vid-wide {
   justify-content: flex-start;
   min-height: 32px;
+}
+.aq-vid-wide > .aq-vid-grow {
+  text-align: var(--text-start);
 }
 .aq-vid-row:hover:not(:disabled),
 .aq-vid-chip:hover:not(:disabled) {

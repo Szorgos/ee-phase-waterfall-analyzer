@@ -40,6 +40,8 @@ public:
         std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
         // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
         std::function<bool(const std::string& codec, int width, int height)> pickOutput;
+        // Nem kötelező. Él-e a rajzoló eszköz; ha megszűnt, a libmpv hibával zárja le a filmet, és azt újra kell nyitni
+        std::function<bool()> outputAlive;
         std::function<std::string()> gpu;                           // nem kötelező: a dekódoló videókártya neve
         // Nem kötelező. Túl sok-e ennyi képpont másodpercenként a videókártya dekóderének: akkor a processzor dekódol
         std::function<bool(double pixelsPerSecond)> tooMuchForGpu;
@@ -52,6 +54,17 @@ public:
         std::function<std::pair<std::filesystem::path, bool>()> shotDir;       // pillanatképek mappája; second: a Képek-e
         std::function<void(const std::filesystem::path& file)> shotSaved;
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
+        /**
+         * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
+         * indulás és ugrás álló filmmel történik: hold, ugrás, arm, és csak utána indul újra. Ahol nincs, semmi nem változik.
+         */
+        struct Audio {
+            std::function<void()> hold;     // elhallgat, és a már úton lévő hang elvész
+            std::function<void()> arm;      // üres út: a következő minta a film mostani helye
+            std::function<void()> finish;   // a film végén: több hang nem jön
+            std::function<bool()> done;     // minden hang kiszólt
+            std::function<bool()> lost;     // elfogyott vagy elcsúszott a hang: újra össze kell hangolni
+        } audio;
     };
     using Options = std::vector<std::pair<std::string, std::string>>;
 
@@ -84,6 +97,7 @@ public:
     /** Időzített teendők; kb. 50 ms-onként, amíg a busy() igaz. */
     void tick();
     bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
+    static constexpr int kJumpMs = 10000, kRetryMs = 3000;   // csövön menő hangnál: meddig vár egy ugrásra, és milyen sűrűn hangol újra
     /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
     void shutdown();
 
@@ -122,13 +136,14 @@ public:
 private:
     using clock = std::chrono::steady_clock;
     static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
-    static constexpr uint64_t kShotReply = 7, kAskReply = 100;
+    static constexpr uint64_t kShotReply = 7, kAskReply = 100, kLoadReply = 1000;   // a kLoadReply fölött minden betöltés más
     static constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna alapállása: nincs a lekeverésben
 
     void onProperty(const aq_mpv::EventProperty& p);
     void onOpened();
     void onRestart();
     void onEnd(const aq_mpv::EventEndFile& e);
+    void load();
     void finishLoad();
     void noPicture(const std::string& missing);
     void sendLoaded();
@@ -150,6 +165,13 @@ private:
     void idle();
     void snapshot();
     void shotDone(bool ok);
+    // csövön menő hang
+    bool piped() const { return static_cast<bool>(h_.audio.arm); }
+    void quiet() { if (piped()) h_.audio.hold(); }
+    void jump(const std::string& to, const std::string& how, bool play);
+    void landed();
+    void resync() { if (loaded_ && !ended_ && !jumping_) jump("0", "relative+exact", !still()); }   // egy úton lévő ugrás úgyis összehangol
+    bool still() const { return jumping_ ? !jumpPlay_ : paused_; }
 
     Host h_;
     Options options_;
@@ -162,6 +184,11 @@ private:
     std::string path_, title_, decoders_, hwdec_;
     bool startPaused_ = false, slowSeek_ = false, cpuOnly_ = false;
     int reopened_ = 0;
+    uint64_t loadReply_ = kLoadReply;
+    int64_t entry_ = 0;               // a legutóbbi betöltés azonosítója a libmpv-ben (kLoading: még nincs meg; 0: nem ismert)
+    int64_t started_ = 0;             // amelyik betöltés eseményei most jönnek
+    bool ours() const { return entry_ == 0 || started_ == entry_; }   // különben egy korábbi film késve érkező eseménye
+    static constexpr int64_t kLoading = -1;
     int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
@@ -177,6 +204,10 @@ private:
     int asked_ = 0;
     bool askAgain_ = false;
     uint64_t askedFor_ = 0;
+    // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
+    bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    std::string nextTo_, nextHow_;
+    clock::time_point jumpBy_{}, retryAt_{};
 };
 
 } // namespace aq_video

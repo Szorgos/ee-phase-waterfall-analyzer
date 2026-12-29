@@ -1,7 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
-import { ChevronUp, Clapperboard, FolderOpen, FolderPlus, Globe, Music } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronUp, Clapperboard, FolderOpen, FolderPlus, Globe, Music, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -10,6 +10,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { useVideoStore } from "@/store/videoStore";
 import { FilmThumb } from "@/views/nowplaying/VideoQueue";
 import { hasNativeAudioFilePicker, hasNativeVideoPicker, pickNativeAudioFile, pickNativeVideoFile } from "@/ws/nativeBridge";
+import { comboOf, keyActionOf, keyLabel, useKeysStore } from "@/store/keysStore";
 
 /** Csak http és https nyitható; a motor és a lejátszó is ellenőrzi (include/video_types.hpp). */
 export function isVideoUrl(text: string): boolean {
@@ -30,12 +31,9 @@ export function useCanOpenFilm(): boolean {
   return useVideoStore((s) => s.engine !== null) && here && hasNativeVideoPicker();
 }
 
-/** Cmd+O a Macen, máshol Ctrl+O. */
-export const openShortcut = () => (typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘O" : "Ctrl+O");
-
 /**
  * „Megnyitás”: film, zene, hálózati cím, mappa a Zenetárba és a legutóbbi filmek. Az alsó sávon minden lapon ott van
- * (Ctrl+O is ezt nyitja), és az üres Most szól lapon is. Csak az a pont látszik, ami ebben az ablakban működik:
+ * (alapból a Ctrl+O is ezt nyitja), és az üres Most szól lapon is. Csak az a pont látszik, ami ebben az ablakban működik:
  * böngészőben és távoli gépnél fájl nem nyitható, videó nélküli rendszeren film sem.
  */
 export function OpenMenu({ stage = false }: { stage?: boolean }) {
@@ -53,17 +51,21 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
   const [asking, setAsking] = useState(false);
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
+  const urlInput = useRef<HTMLInputElement | null>(null);
   const canFilm = useCanOpenFilm() && connected;
   const canMusic = local && connected && hasNativeAudioFilePicker();
   const films = hasEngine && connected ? recent.filter((x) => x.available).slice(0, MAX_RECENT) : [];
   const t = (key: string) => translate(lang, key);
-  const keys = openShortcut();
+  const combo = useKeysStore((s) => s.keys.open);
+  const keys = keyLabel(combo, t("key.space"));
+  const tip = keys ? `${t("video.open")} (${keys})` : t("video.open");
 
   useEffect(() => {
     if (stage) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "o") return;
-      e.preventDefault();   // a webnézet saját fájlmegnyitása a program helyére töltené a fájlt
+      if (comboOf(e) === "Mod+O") e.preventDefault();   // a webnézet saját fájlmegnyitása a program helyére töltené a fájlt
+      if (keyActionOf(e) !== "open") return;
+      e.preventDefault();
       if (useVideoStore.getState().fullscreen || document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([data-closed])')) return;
       setOpen(true);
     };
@@ -78,8 +80,8 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
       <Menu.Root open={open} onOpenChange={setOpen}>
         <Menu.Trigger
           className={stage ? "aq-btn aq-btn-primary aq-open-stage" : "aq-btn aq-pb-btn aq-open-bar"}
-          title={stage ? undefined : `${t("video.open")} (${keys})`}
-          aria-label={stage ? undefined : `${t("video.open")} (${keys})`}
+          title={stage ? undefined : tip}
+          aria-label={stage ? undefined : tip}
           data-testid={stage ? "btn-open-stage" : "player-open"}
         >
           <FolderOpen size={stage ? 17 : 15} aria-hidden="true" />
@@ -118,8 +120,13 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
       <Dialog.Root open={asking} onOpenChange={setAsking}>
         <Dialog.Portal>
           <Dialog.Backdrop className="aq-dialog-backdrop" />
-          <Dialog.Popup className="aq-dialog-popup" data-testid="dialog-video-url">
-            <Dialog.Title className="m-0 text-[15px] font-semibold text-ink">{t("video.urlTitle")}</Dialog.Title>
+          <Dialog.Popup className="aq-dialog-popup" initialFocus={urlInput} data-testid="dialog-video-url">
+            <div className="flex items-center justify-between gap-2">
+              <Dialog.Title className="m-0 text-[15px] font-semibold text-ink">{t("video.urlTitle")}</Dialog.Title>
+              <Dialog.Close className="aq-btn aq-btn-ghost" aria-label={t("np.close")} data-testid="btn-video-url-close">
+                <X size={14} aria-hidden="true" />
+              </Dialog.Close>
+            </div>
             <Dialog.Description className="m-0 mt-2 text-[13px] text-ink-muted">{t("video.urlHint")}</Dialog.Description>
             <form
               onSubmit={(e) => {
@@ -131,6 +138,7 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
               }}
             >
               <input
+                ref={urlInput}
                 className="aq-input w-full aq-vid-url"
                 value={text}
                 dir="ltr"

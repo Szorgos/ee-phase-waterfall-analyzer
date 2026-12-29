@@ -101,9 +101,17 @@ public:
     void setRoots(std::vector<std::string> roots);
     std::vector<std::string> roots() const;
     void rescan();
-    /** A magától induló bejárás szüneteltetése (a megkezdetté is, fájlhatáron). A kézi rescan() és a mappák módosítása közben is fut. */
-    void setHold(bool on);
-    bool scanning() const { return scanning_.load(); }
+    /**
+     * A magától induló bejárás várakozása zene közben (a megkezdetté is, fájlhatáron). check: mennyit várjon még, mielőtt újra kérdez
+     * (0: mehet); a bejáró szál hívja. A kézi rescan(), a mappák módosítása és az első bejárás (amíg nincs mit mutatni) nem vár.
+     * maxWait: egy bejárás összesen ennyit várhat, utána a hátralévő része alacsony elsőbbséggel lefut. Az első setRoots előtt hívandó.
+     */
+    void setHoldCheck(std::function<std::chrono::milliseconds()> check, std::chrono::milliseconds maxWait = std::chrono::hours(2)) {
+        holdCheck_ = std::move(check);
+        maxHold_ = maxWait;
+    }
+    /** Fut-e bejárás. Amíg a zene végére vár, nem: a felület ilyenkor a meglévő zenetárat mutatja, és engedi a kézi keresést. */
+    bool scanning() const { return scanning_.load() && !held_.load(); }
     /** A gyorsítótárból van-e az index (amíg a háttérbejárás nem zárult le). */
     bool cached() const { return cached_.load(); }
     /** Minden befejezett bejáráskor vagy gyökérváltáskor növekvő számláló (a felület automatikus frissítéséhez). */
@@ -164,7 +172,7 @@ public:
 private:
     void startScan();
     void stopScan();
-    void waitHeld();   // a bejáró szál: a szüneteltetés végéig vár
+    void waitHeld();   // a bejáró szál: vár, amíg a holdCheck_ kéri
     std::shared_ptr<Index> scan(const std::vector<std::string>& roots);
 
     mutable std::mutex m_;
@@ -173,7 +181,10 @@ private:
     std::thread thread_;
     std::atomic<bool> scanning_{false}, cancel_{false};
     std::atomic<bool> rescanRequested_{false}, cached_{false};
-    std::atomic<bool> hold_{false}, manual_{false};   // manual_: a futó vagy kért bejárást a felhasználó indította
+    std::atomic<bool> held_{false}, manual_{false};   // held_: a bejárás a zene végére vár; manual_: a futó vagy kért bejárás nem várhat
+    std::function<std::chrono::milliseconds()> holdCheck_;
+    std::chrono::milliseconds maxHold_{0};
+    std::chrono::steady_clock::duration holdLeft_{};  // a bejáró szál: a mostani bejárás ennyit várhat még
     bool rootsSet_ = false;                           // az első setRoots az indulásé, nem a felhasználóé
     std::atomic<size_t> scanned_{0};
     std::atomic<uint64_t> rev_{0};

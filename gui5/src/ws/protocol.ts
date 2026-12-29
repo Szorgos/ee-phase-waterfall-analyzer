@@ -398,6 +398,10 @@ export interface EngineStatusMessage {
   };
   /** `digital: true`: a hangerőt a program szorozza a jelbe; ha hiányzik, a kimeneti eszközé (hogy ki halkít, nem derül ki) */
   volume?: { level?: number; muted?: boolean; digital?: boolean };
+  /** Részlet ismétlése (caps „loop”), másodpercben; `b` hiányzik: csak a kezdete van meg; nincs mező: nincs ismétlés */
+  loop?: { a: number; b?: number };
+  /** Megállás a tétel végén vagy időre (caps „stop_after”); `left` másodperc, csak "time" mellett */
+  stopAfter?: { mode: "off" | "item" | "time"; left?: number };
   queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
   library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
@@ -471,7 +475,7 @@ export interface PreloadStatus {
  * a motor nem tud igazul megmondani, azt kihagyja, és a felület sem írja ki.
  */
 export interface QuietStatus {
-  /** A saját lejátszó szól, és a háttérmunka tényleg szünetel */
+  /** A saját lejátszó szól, és a mód tényleg hat (védett memória; a felület erre állítja le a grafikonokat) */
   active?: boolean;
   /** Miért nem hat: off, idle, live, other_source, measuring */
   reason?: string;
@@ -1898,11 +1902,19 @@ export interface VideoStateMessage {
   tooLoud?: boolean;
   chapters?: Array<{ t: number; title: string }>;
   settings?: Record<string, unknown>;
+  /** Mit tud az ablak a képpel, a felirattal és a hanggal a 2. körből (video-2-kor-mezok); hiányzik: régi ablak vagy motor */
+  features?: string[];
+  /** Az egész programra szóló videóbeállítások (feliratstílus, éjszakai mód); ha van, teljes */
+  prefs?: Record<string, unknown>;
+  /** A megtartott kép a csíkok levágásakor; w: 0 = nincs levágható csík; hiányzik `settings.crop` = "auto" mellett: még keres */
+  crop?: { x?: number; y?: number; w: number; h?: number };
+  /** Külön hangfájl a filmhez: csak a neve, és csak a helyi felületnek; missing: már nincs meg, a film saját hangja szól */
+  audioFile?: { name: string; missing?: boolean };
+  /** Az ablak a kép javítását a gép lassúsága miatt kikapcsolta */
+  repairOff?: boolean;
   fullscreen?: boolean;
   screen?: string;
   decoders?: string[];
-  /** Amit az ablak a videó alapjain túl tud; régi ablaknál vagy motornál hiányzik */
-  features?: string[];
   resume?: boolean;
 }
 
@@ -2225,7 +2237,7 @@ export type ClientMessage =
   | { type: "discover" }
   | { type: "discover_streamers"; timeoutMs?: number }
   | { type: "streamer_select"; id: string; mode?: "file" }
-  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; features?: string[]; screens: VideoScreen[]; token?: number }
+  | { type: "video_host"; ready: boolean; mpv: string; decoders: string[]; screens: VideoScreen[]; features?: string[]; token?: number }
   | { type: "video_event"; token: number; event: string; fullscreen?: boolean; screen?: string }
   | { type: "video_list" }
   | { type: "video_set"; key: string; value: number | string | boolean }
@@ -2467,6 +2479,15 @@ export type ClientMessage =
   | { type: "library_album"; id: string }
   | { type: "library_folder"; id: string; videos?: boolean }
   | { type: "video_paths"; ids: string[] }
+  /** Részlet ismétlése (caps „loop”); a: -1 = vége */
+  | { type: "loop_set"; a: number; b?: number }
+  /** caps „stop_after”; minutes: 1…240, mostantól */
+  | { type: "stop_after"; mode: "off" | "item" | "time"; minutes?: number }
+  /** Saját jelölések (caps „marks”); a válasz mind a négyre `marks` */
+  | { type: "marks_get"; id: string }
+  | { type: "mark_add"; id: string; t: number; title: string }
+  | { type: "mark_rename"; id: string; n: number; title: string }
+  | { type: "mark_remove"; id: string; n: number }
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }

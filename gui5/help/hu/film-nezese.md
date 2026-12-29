@@ -1,0 +1,56 @@
+---
+id: film-nezese
+title: "Filmek nézése"
+lang: hu
+group: zene
+order: 7
+platforms: [linux, windows, macos]
+keywords: [film, videó, felirat, hangsáv, kép, jelölés, ismétlés, időzítő]
+phrases: [két felirat egyszerre, sötét a film, fekete csík a képen, halk a beszéd a filmben, magától álljon le elalváskor, egy jelenetet ismételni, másik hang a filmhez, nagyobb felirat]
+related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
+checked: 2c4b0b6
+---
+
+**Röviden:** a film a [Most szól](ui:nav.cover) lapon megy, a hangján a beállított EQ és korrekció is dolgozik. A képen lévő gombok mögött van minden más.
+
+## Lépések
+1. Nyisd meg a filmet az alsó sáv [Megnyitás](ui:video.open) gombjával, vagy húzd az ablakra.
+2. Mozdítsd meg az egeret a képen: megjelennek a gombok. Néhány másodperc után eltűnnek.
+3. Kattints egy gombra, és a lapján állítsd be, amit szeretnél. Az Esc bezárja a lapot.
+
+Csak azok a sorok látszanak, amelyeket a géped és a motor is tud.
+
+## Felirat
+- **Kinézet:** három kész stílus közül választhatsz, vagy a [Saját](ui:video.st.custom) gombbal te állítod be a betűt, a színt, a körvonalat és a hátteret.
+- **[Második felirat](ui:video.sub2):** két nyelv látszik egyszerre. Képes felirat másodiknak nem választható.
+- **[Felirat olvasása](ui:video.read):** a film szövege listában, keresővel. Egy sorra kattintva a film odaugrik. Hosszú filmnél a szöveg fokozatosan töltődik be.
+- **[Igazítás hallás után](ui:video.alignTitle):** ha a felirat csúszik, kattints arra a sorra, amit épp hallasz.
+
+## Hangsáv
+- **[Éjszakai mód](ui:video.night):** a halk beszéd hangosabb, a robbanás halkabb. A [Kompresszor](ui:mod.compressor) modul dolgozik ilyenkor. Ha a [Limiter](ui:mod.limiter) ki volt kapcsolva, a program bekapcsolja, hogy a hang ne torzítson.
+- **Külön hangfájl:** például más nyelvű hang egy másik fájlból. Az X visszaadja a film saját hangját.
+- **[Csatornák](ui:os.tab):** a [További beállítások](ui:eq.moreMenu) alatt van. Kétnyelvű filmnél itt választhatod a bal vagy a jobb oldalt.
+- **[A hang késik / siet](ui:video.audioDelay):** csak hibás filmhez kell, a program a saját késését magától kiegyenlíti.
+
+## Kép
+- **[Fekete csíkok levágása](ui:video.crop):** a képbe égetett fekete szélek eltüntetése.
+- **[Kép finomítása](ui:video.fine):** fényerő, kontraszt, telítettség és gamma. A [Előtte / Utána vonal](ui:video.compareLine) balra az eredetit, jobbra a beállítottat mutatja, és közben megállítja a filmet.
+- **[Jegyezd meg ennél a filmnél](ui:video.keepPicture):** enélkül a beállítás csak a film végéig él.
+
+## Fejezetek és jelölések
+A [Jelölés ide](ui:video.markHere) megjegyzi a helyet. A jelölések a [Fejezetek](ui:video.chapters) gomb alatt vannak, képpel; átnevezheted és törölheted őket. Az idővonalon kis rombusz jelzi mindegyiket.
+
+## Több
+- **[Részlet ismétlése](ui:video.loop):** az első kattintás a részlet kezdete, a második a vége. A két fogantyú az idővonalon húzható.
+- **[Elalvásidőzítő](ui:video.sleep):** a megadott idő után megáll a lejátszás. Egy perccel előtte szól, és egy gombbal kitolhatod.
+- **[Megállás a film végén](ui:video.stopAtEnd):** a sor következő darabja nem indul el.
+- A billentyűket a [Beállítások](ui:nav.settings) → [Billentyűk](ui:keys.title) lapon találod.
+
+## Gyakori hibák
+- **Nem tűnik el a fekete csík.** Ha a film szélesebb a képernyőnél, a csík nem a film része. Ilyenkor a [Képarány](ui:video.aspect) sorban a [Kitöltés](ui:video.aspect.fill) segít, de a kép széléből elvesz.
+- **A második felirat felül van.** Ha az első formázott vagy képes, a kettő takarná egymást.
+- **Ismét a film saját hangja szól.** A külön hangfájlt áthelyezték vagy törölték.
+
+## Korlátok
+- A jelölések és a megjegyzett beállítások csak ezen a gépen vannak meg. Hálózati címről nyitott filmnél nincsenek.
+- A beállítások a filmfájlt nem változtatják meg.

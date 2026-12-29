@@ -22,8 +22,8 @@ hallgatsz, erre nincs szükséged: azoknak a hangját a program külön lépés 
 
 ## Lépések
 1. Nyisd meg a [Zenetár](ui:view.library) lapot, és nyomd meg a [Zenei mappák](ui:lib.roots) gombot.
-2. Nyomd meg a [Mappa tallózása…](ui:library.btnBrowseFolder) gombot, és válaszd ki a mappát. Ha ez a gomb nem látszik,
-   használd a [Tallózás…](ui:library.browseBtn) gombot.
+2. Nyomd meg a [Mappa ezen a gépen…](ui:library.btnBrowseFolder) gombot, és válaszd ki a mappát. Ha ez a gomb nem látszik,
+   használd a [Mappa a lejátszó gépen…](ui:library.browseBtn) gombot.
 3. Nyomd meg a [Mentés](ui:library.btnSave) gombot. A program végignézi a mappát; nagy gyűjteménynél ez eltart egy ideig.
 4. Az [Albumok](ui:lib.albums) fülön kattints egy albumra, majd mellette a [Lejátszás](ui:lib.play) gombra.
    Ha inkább mappák szerint keresel, a [Mappák](ui:lib.folders) fület válaszd.

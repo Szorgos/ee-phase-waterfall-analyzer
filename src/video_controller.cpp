@@ -289,8 +289,16 @@ void VideoStore::setResume(bool on) {
 }
 bool VideoStore::resume() const { std::lock_guard<std::mutex> lk(m_); return resume_; }
 
+void VideoStore::setNight(bool on) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (night_ == on) return;
+    night_ = on;
+    saveLocked();
+}
+bool VideoStore::night() const { std::lock_guard<std::mutex> lk(m_); return night_; }
+
 std::string VideoStore::docLocked() const {
-    std::string s = std::string("{\"version\":1,\"resume\":") + (resume_ ? "true" : "false") + ",\"items\":[";
+    std::string s = std::string("{\"version\":1,\"resume\":") + (resume_ ? "true" : "false") + (night_ ? ",\"night\":true" : "") + ",\"items\":[";
     bool first = true;
     for (const Entry& e : items_) {
         if (e.url) continue;
@@ -308,6 +316,7 @@ bool VideoStore::load(const std::string& doc) {
     const json::Value* arr = v.get("items");
     std::lock_guard<std::mutex> lk(m_);
     if (const json::Value* r = v.get("resume"); r && r->type == json::Value::Type::Bool) resume_ = r->b;
+    night_ = boolean(v.get("night"));
     items_.clear();
     if (!arr || arr->type != json::Value::Type::Array) return true;
     for (const auto& x : arr->arr) {
@@ -391,10 +400,37 @@ void VideoController::nothingOpened(const QueueItem&, const std::string& error, 
 }
 
 void VideoController::run(Out& o) {
+    syncNight();   // előbb a lánc: a film hangja már az éjszakai móddal indul, és a megállása után ürül
     if (cfg_.send) for (const auto& [c, t] : o.msgs) cfg_.send(c, t);
     if (o.silenced && cfg_.silenced) cfg_.silenced();
     if (o.endedTok && cfg_.ended) cfg_.ended(o.endedTok);
     if (o.failedTok && cfg_.failed) cfg_.failed(o.failedTok, o.fatal);
+}
+
+void VideoController::syncNight() {
+    if (!cfg_.night) return;
+    std::lock_guard<std::mutex> order(nightM_);
+    bool on;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        on = filmLocked() && store_.night();
+    }
+    if (on != nightOn_) cfg_.night(nightOn_ = on);
+    const bool limiter = on && cfg_.nightLimiter && cfg_.nightLimiter();
+    std::lock_guard<std::mutex> lk(m_);
+    if (limiter == nightLimiter_) return;
+    nightLimiter_ = limiter;
+    bumpLocked();
+}
+
+void VideoController::compressorTouched() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!cfg_.night || !filmLocked() || !store_.night()) return;
+        store_.setNight(false);
+        bumpLocked();
+    }
+    syncNight();
 }
 
 VideoController::Host* VideoController::hostLocked(uint64_t client) {
@@ -438,6 +474,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
         cmdLocked(o, "\"action\":\"stop\"");
         stopping_ = token_;
         stoppingClient_ = client_;
+        stoppingFilm_ = st_ != St::Ended;
     }
     st_ = St::Idle;
     error_ = error;
@@ -465,6 +502,12 @@ void VideoController::failLocked(Out& o, const std::string& code, const std::str
 }
 
 bool VideoController::canOpen(std::string* error) const {
+    if (cfg_.refuse) {   // a zár nélkül: a motor állapotát kérdezi
+        if (const std::string why = cfg_.refuse(); !why.empty()) {
+            if (error) *error = why;
+            return false;
+        }
+    }
     std::lock_guard<std::mutex> lk(m_);
     const Host* h = const_cast<VideoController*>(this)->bestHostLocked();
     if (h && h->ready) return true;
@@ -606,7 +649,11 @@ bool VideoController::waitStopped(int ms) {
     std::unique_lock<std::mutex> lk(m_);
     const auto done = [&] { return stopping_ == 0; };
     if (hostThread_.load() == std::this_thread::get_id()) return done();   // itt a visszajelzés nem érkezhet meg
-    if (cv_.wait_for(lk, std::chrono::milliseconds(ms), done)) return true;
+    if (cv_.wait_for(lk, std::chrono::milliseconds(ms), done)) {
+        lk.unlock();
+        syncNight();   // a hívó most zenét indíthat: annak már a felhasználó lánca szóljon
+        return true;
+    }
     error_ = "stop_timeout";
     bumpLocked();
     return false;
@@ -626,7 +673,17 @@ void VideoController::peakLocked() {
 }
 
 void VideoController::queueTick() {
+    syncNight();   // az eltűnt gazda (hostGone, a híd zárja alatt) és a közben átállított Limiter
     Out o;
+    if (cfg_.refuse && hasTrack()) {   // közben tiltottá vált (a motor állapotát a zár nélkül kérdezzük)
+        if (const std::string why = cfg_.refuse(); !why.empty()) {
+            {
+                std::lock_guard<std::mutex> lk(m_);
+                if (st_ != St::Error) stopLocked(o, why.c_str());
+            }
+            return run(o);
+        }
+    }
     {
         std::lock_guard<std::mutex> lk(m_);
         const auto now = clock::now();
@@ -849,6 +906,13 @@ void VideoController::set(const json::Value& msg, bool remote) {
         bumpLocked();
         return;
     }
+    if (key == "night") {   // az egész programra szól, film nélkül is állítható
+        if (!cfg_.night || v->type != json::Value::Type::Bool || store_.night() == v->b) return;
+        store_.setNight(v->b);
+        bumpLocked();
+        syncNight();
+        return;
+    }
     Out o;
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -910,10 +974,17 @@ std::string VideoController::stateJson() const {
     s += std::string(",\"fullscreen\":") + (viewFull_ ? "true" : "false") + ",\"screen\":" + q(viewScreen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
     if (h) for (size_t i = 0; i < h->decoders.size(); ++i) s += (i ? "," : "") + q(h->decoders[i]);
     s += "]";
-    if (h && !h->features.empty()) {
+    // egyetlen lista: amit az ablak tud, a végén azzal, amit a motor tesz hozzá (régi ablaknál csak ez)
+    std::vector<std::string> features = h ? h->features : std::vector<std::string>{};
+    if (cfg_.night) features.push_back("night");
+    if (!features.empty()) {
         s += ",\"features\":[";
-        for (size_t i = 0; i < h->features.size(); ++i) s += (i ? "," : "") + q(h->features[i]);
+        for (size_t i = 0; i < features.size(); ++i) s += (i ? "," : "") + q(features[i]);
         s += "]";
+    }
+    if (cfg_.night) {
+        s += std::string(",\"prefs\":{\"night\":") + (store_.night() ? "true}" : "false}");
+        if (nightLimiter_) s += ",\"nightLimiter\":true";
     }
     s += std::string(",\"resume\":") + (store_.resume() ? "true" : "false");
     return s + "}";

@@ -1373,11 +1373,14 @@ int main(int argc, char** argv) {
         if (excl && !playerDsp.hardwareVolume()) playerDsp.setVolume(level, mute);
         else setEndpointVolume(level, mute, activeOutputId());
     };
+    // Zene közben a zenetár magától induló bejárása és a frissítéskeresés vár (mindig); a memória védelme az „Audiofil úri huncutság”
+    // kapcsolóé. A két háttérmunka előtt jön létre, így utánuk szűnik meg: a szálaik innen kérdezik, mennyit várjanak.
+    player::QuietMode quiet(filePlayer);
     // Zenetár (2.x): a mentett zenei mappák (%APPDATA%\Aqulify\library.json), különben a Zene mappa
     library::MusicLibrary musicLibrary;
-    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    musicLibrary.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
-    player::QuietMode quiet(filePlayer, [&](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); });
+    versionChecker.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     {
         const auto base = cb.setMeasureMode;
         cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
@@ -1414,6 +1417,8 @@ int main(int argc, char** argv) {
     videoCfg.ended = [&](uint64_t token) { if (queueForVideo) queueForVideo->videoEnded(token); };
     videoCfg.failed = [&](uint64_t token, bool fatal) { if (queueForVideo) queueForVideo->videoFailed(token, fatal); };
     videoCfg.deviceNow = [&] { return aq_i18n::narrow(videoDeviceId()); };
+    videoCfg.night = [&](bool on) { paramGate.setNight(on); };   // a hídnál a motor láncára, különben a pluginéra
+    videoCfg.nightLimiter = [&] { return paramGate.nightLimiter(); };
     // NINCS MEGVALÓSÍTVA Windowson: inputPeak (a túlvezérelt filmhang jelzése), mert a plugin a bemenetét nem méri
     player::VideoController videoCtl(videoStore, videoCfg);
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
@@ -1449,6 +1454,7 @@ int main(int argc, char** argv) {
     cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
     cb.videoStateJson = [&] { return videoCtl.stateJson(); };
     cb.videoVersion = [&] { return videoCtl.version(); };
+    cb.compressorTouched = [&] { videoCtl.compressorTouched(); };
     // Lejátszási listák (3c): a motor tárolja (%APPDATA%\Aqulify\playlists.json)
     player::PlaylistStore playlists([](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"playlists.json", true), doc)) std::cout << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
@@ -1894,8 +1900,7 @@ int main(int argc, char** argv) {
         ov::WatchSample w;
         audioopt::AudioOptions o;
         { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
-        ParamData p;
-        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        ParamData p = paramGate.effective();
         const livebridge::BridgeStatus bst = winLiveBridge.bridgeStatus();
         const bool bridgeOn = winLiveBridge.isActive() && bst.active;
         const bool exclusive = playerOut.exclusiveActive();
@@ -2368,7 +2373,7 @@ int main(int argc, char** argv) {
     // A figyelő szál a forrásai (a rendszerhang-híd, a lejátszó, a PlayerDsp) lebontása ELŐTT áll le: a stop()
     // megvárja a futó ütemet, utána a forrásolvasó többé nem fut. A WebSocket-híd (a json() hívója) ekkor már áll.
     loadWatcher.stop();
-    quiet.stop();   // a rögzítés és a szüneteltetés visszaáll
+    quiet.stop();   // a memória rögzítése visszaáll
     winLiveBridge.stop();
     filePlayer.setBeforePlayCallback(nullptr);
     filePlayer.stop();

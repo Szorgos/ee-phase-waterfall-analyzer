@@ -159,6 +159,7 @@ public:
             return res;
         }
         const std::wstring exe = joinPath(opt.installDir, L"Aqulify.exe");
+        removeStaleWorkDirs();   // egy korábban leállított telepítő letöltései; a sikere nem feltétel
 
         phase(T(Msg::setup_phaseClosing));
         closeRunningEngine(exe);
@@ -1202,9 +1203,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         rc = runUninstall(silent);
     } else if (silent) {
         Options opt;
-        opt.installDir = defaultInstallDir();
-        const size_t d = cmd.find(L"/D=");
-        if (d != std::wstring::npos) opt.installDir = cmd.substr(d + 3);
+        opt.installDir = silentInstallDir(cmd, defaultInstallDir());
+        if (opt.installDir.empty()) {   // használhatatlan /D=: nem telepítünk máshová
+            CoUninitialize();
+            return 1;
+        }
         opt.integrateApo = !hasSwitch(cmd, L"/noapo");
         opt.downloadApo = hasSwitch(cmd, L"/downloadapo");
         // A hangkábelt csak a pontos, önálló /DOWNLOADCABLE kapcsoló kéri (útvonalrész vagy részszó nem)

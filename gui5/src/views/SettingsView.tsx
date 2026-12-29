@@ -4,21 +4,23 @@ import { HelpLink } from "@/help/HelpLink";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { changedCount, useKeysStore } from "@/store/keysStore";
 import { useSystemStore } from "@/store/systemStore";
 import { THEME_OPTIONS } from "@/theme/themes";
 import type { ViewSlots } from "@/types/layout";
 import { DeviceTab } from "./settings/DeviceTab";
 import { GeneralTab } from "./settings/GeneralTab";
+import { KeysTab } from "./settings/KeysTab";
 import { OutputTab } from "./settings/OutputTab";
 import { PlayerTab } from "./settings/PlayerTab";
 import { RateTab } from "./settings/RateTab";
 import { SETTINGS_SEARCH_KEYS } from "./settings/settingsSearchKeys";
 import { useSettingsTabRequest } from "./settings/settingsTabRequest";
 
-export type SettingsTabId = "device" | "output" | "player" | "rate" | "general";
+export type SettingsTabId = "device" | "output" | "player" | "rate" | "general" | "keys";
 
 const STORAGE_PANE = "aqDevPane";
-const VALID_TABS: readonly SettingsTabId[] = ["device", "output", "player", "rate", "general"];
+const VALID_TABS: readonly SettingsTabId[] = ["device", "output", "player", "rate", "general", "keys"];
 const MAX_HITS = 8;
 
 const TAB_META: ReadonlyArray<{ id: SettingsTabId; labelKey: string }> = [
@@ -27,6 +29,7 @@ const TAB_META: ReadonlyArray<{ id: SettingsTabId; labelKey: string }> = [
   { id: "player", labelKey: "dev.tabPlayer" },
   { id: "rate", labelKey: "dev.tabRate" },
   { id: "general", labelKey: "dev.tabGeneral" },
+  { id: "keys", labelKey: "keys.title" },
 ];
 
 const RATE_MODE_KEYS = { system: "ao.rateSystem", follow: "ao.rateFollow" } as const;
@@ -62,6 +65,7 @@ function useGroupStatus(): Record<SettingsTabId, string> {
   const outputSinks = useDspStore((s) => s.outputSinks);
   const opts = useSystemStore((s) => s.audioOpts);
   const statusRate = useSystemStore((s) => s.lastStatus?.sr);
+  const changedKeys = useKeysStore(changedCount);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -83,6 +87,7 @@ function useGroupStatus(): Record<SettingsTabId, string> {
     player: `${t("ao.replayGain")}: ${t(RG_KEYS[opts.replayGain ?? "off"])}`,
     rate: t(RULE_KEYS[opts.upsampleRule ?? 0] ?? "ups.ruleOff"),
     general: `${langName} · ${themeName}`,
+    keys: changedKeys ? t("keys.changed", { n: changedKeys }) : t("keys.unchanged"),
   };
 }
 
@@ -251,7 +256,7 @@ function SettingsWorkspace() {
           </div>
         )}
 
-        {/* Az öt csoport: név és alatta a mostani állapot egy sorban */}
+        {/* A hat csoport: név és alatta a mostani állapot egy sorban */}
         <div className="aq-card aq-set-nav-card">
           <div
             className="aq-set-nav"
@@ -306,6 +311,7 @@ function SettingsWorkspace() {
           {activeTab === "player" && <PlayerTab readOnly={readOnly} isRemote={isRemote} />}
           {activeTab === "rate" && <RateTab readOnly={readOnly} />}
           {activeTab === "general" && <GeneralTab readOnly={readOnly} isRemote={isRemote} offline={offline} />}
+          {activeTab === "keys" && <KeysTab />}
         </div>
       </div>
     </div>
@@ -313,7 +319,7 @@ function SettingsWorkspace() {
 }
 
 /**
- * Beállítások munkaterület (F-071 – F-079), az elfogadott terv szerint: bal oldalt kereső és az öt csoport
+ * Beállítások munkaterület (F-071 – F-079), az elfogadott terv szerint: bal oldalt kereső és a hat csoport
  * állapotsorral (nyíllal váltható), jobbra a csoport kártyái. Oldalsó panel nincs (DESIGN.md 2. pont).
  */
 export function buildSettingsViewSlots(): ViewSlots {

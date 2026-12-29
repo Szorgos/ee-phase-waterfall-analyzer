@@ -21,8 +21,10 @@
  * beállítását és a mérési módot külön tartja, ezért a mérési lánc csak a hangszálhoz jut el, a mentett beállításhoz és
  * a kliensekhez nem.
  */
+#include "night_mode.hpp"
 #include "param_block.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -81,7 +83,7 @@ inline ee_analyzer::ParamData measureBypassParams(const ee_analyzer::ParamData& 
  * A felhasználó beállítása és az élő lánc szétválasztása (K1, K6). A motor `user` változója (ezt menti a lemezre, és ezt
  * kapják a kliensek) mindig a felhasználó beállítása; az élő láncot (hangszál, a lejátszó lánca, Windowson a plugin
  * közös memóriája) a `publish` kapja:
- *  - mérésen kívül a felhasználó beállítását;
+ *  - mérésen kívül a felhasználó beállítását, bekapcsolt éjszakai módnál (setNight) az „Esti film” rétegével;
  *  - mérés alatt a mérés kezdetén érvényes beállításból számolt mérési láncot. Ami mérés közben változik, az a `user`-be
  *    kerül (és mentődik), de csak a mérés végén szólal meg, így a futó mérést nem rontja el.
  * Bármely (nem valós idejű) szálról hívható. A kiszámítás és a kiküldés egy zár (orderMu_) alatt fut, ezért két író
@@ -110,27 +112,53 @@ public:
         ee_analyzer::ParamData live;
         {
             std::lock_guard<std::mutex> lk(userMu_);
-            live = measureBypassParams(user_, mode);
+            live = mode == MeasureBypass::Off ? liveOf(user_) : measureBypassParams(user_, mode);
         }
         publish_(live);
     }
 
-    /** Leállítás: a mérési mód megszűnik, és a módosított beállítás mérés közben is azonnal érvényes. */
+    /** Éjszakai mód (night_mode.hpp) az élő láncon; mérés közben a mérés végén lép életbe. A `user`-t nem érinti. */
+    void setNight(bool on) {
+        std::lock_guard<std::mutex> order(orderMu_);
+        if (night_.exchange(on) == on || mode_ != MeasureBypass::Off) return;
+        ee_analyzer::ParamData live;
+        {
+            std::lock_guard<std::mutex> lk(userMu_);
+            live = liveOf(user_);
+        }
+        publish_(live);
+    }
+    bool night() const { return night_.load(); }
+    /** Az éjszakai mód kapcsolta-e be a Limitert (a felhasználóé ki van kapcsolva). */
+    bool nightLimiter() const {
+        std::lock_guard<std::mutex> lk(userMu_);
+        return night_.load() && !user_.has(ee_analyzer::kFlagLimiter);
+    }
+    /** A felhasználó beállítása a rajta lévő éjszakai réteggel: a jelút állapotához (bitpontos-e, mennyit késik). */
+    ee_analyzer::ParamData effective() const {
+        std::lock_guard<std::mutex> lk(userMu_);
+        return liveOf(user_);
+    }
+
+    /** Leállítás: a mérési és az éjszakai mód megszűnik, és a módosított beállítás mérés közben is azonnal érvényes. */
     template <class Edit>
     void updateAndEndMeasure(Edit&& edit) {
         std::lock_guard<std::mutex> order(orderMu_);
+        night_ = false;
         mode_ = MeasureBypass::Off;
         updateLocked(std::forward<Edit>(edit));
     }
 
 private:
+    ee_analyzer::ParamData liveOf(const ee_analyzer::ParamData& user) const { return night_.load() ? ee_analyzer::night::apply(user) : user; }
+
     template <class Edit>
     void updateLocked(Edit&& edit) {
         ee_analyzer::ParamData live;
         {
             std::lock_guard<std::mutex> lk(userMu_);
             edit(user_);
-            live = user_;
+            live = liveOf(user_);
         }
         if (mode_ == MeasureBypass::Off) publish_(live);
     }
@@ -140,6 +168,7 @@ private:
     Publish publish_;
     std::mutex orderMu_;
     MeasureBypass mode_ = MeasureBypass::Off;   // orderMu_ alatt
+    std::atomic<bool> night_{ false };          // írni csak az orderMu_ alatt
 };
 
 } // namespace aqulify::room

@@ -20,8 +20,8 @@ namespace aq_mpv {
 struct Handle;
 struct RenderContext;
 
-enum Format { kString = 1, kFlag = 3, kDouble = 5 };
-enum EventId { kNone = 0, kShutdown = 1, kGetPropertyReply = 3, kCommandReply = 5, kEndFile = 7, kFileLoaded = 8, kPlaybackRestart = 21, kPropertyChange = 22, kHook = 25 };
+enum Format { kString = 1, kFlag = 3, kInt64 = 4, kDouble = 5, kNodeMap = 8 };
+enum EventId { kNone = 0, kShutdown = 1, kGetPropertyReply = 3, kCommandReply = 5, kStartFile = 6, kEndFile = 7, kFileLoaded = 8, kPlaybackRestart = 21, kPropertyChange = 22, kHook = 25 };
 enum EndReason { kEof = 0, kStop = 2, kQuit = 3, kError = 4 };
 enum Error { kLoadingFailed = -13, kNothingToPlay = -16, kUnknownFormat = -17 };
 enum RenderParamType { kInvalid = 0, kApiType = 1, kGlInit = 2, kGlFbo = 3, kFlipY = 4, kX11Display = 8, kWlDisplay = 9,
@@ -29,7 +29,12 @@ enum RenderParamType { kInvalid = 0, kApiType = 1, kGlInit = 2, kGlFbo = 3, kFli
 inline constexpr uint64_t kUpdateFrame = 1;
 
 struct EventProperty { const char* name; int format; void* data; };
+struct EventStartFile { int64_t entryId; };
 struct EventEndFile { int reason; int error; int64_t entryId; int64_t insertId; int insertCount; };
+struct NodeList;
+struct Node { union { char* string; int flag; int64_t int64; double number; NodeList* list; } u; int format; };
+struct NodeList { int num; Node* values; char** keys; };
+struct EventCommand { Node result; };
 struct EventHook { const char* name; uint64_t id; };
 struct Event { int id; int error; uint64_t userdata; void* data; };
 struct RenderParam { int type; void* data; };

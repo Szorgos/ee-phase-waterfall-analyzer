@@ -181,6 +181,8 @@ public:
 
     bool hasTrack() const { return state_.load() != State::Idle; }
     bool isPlaying() const { return state_.load() == State::Playing; }
+    /** Mennyi ideje nem szól: 0, ha most szól; milliseconds::max(), ha még nem szólt. Bármely szálról, zár nélkül. */
+    std::chrono::milliseconds sincePlaying() const noexcept { return state_.sincePlaying(); }
     /**
      * A kimenet elengedése szünetelő vagy véget ért számnál: a szám és a hallott hely megmarad, de a hangeszköz
      * bezárul, így más (pl. a Windowsos rendszerhang-híd) kizárólagosan megnyithatja ugyanazt a DAC-ot. A play()
@@ -606,7 +608,29 @@ private:
     std::atomic<bool> draining_{false};
     std::atomic<uint64_t> played_{0};   // a kimenetnek átadott keretek (a fájl elejétől számolva)
     std::atomic<uint64_t> base_{0};     // az utolsó tekerés (vagy a megnyitás) helye
-    std::atomic<State> state_{State::Idle};
+    /** Az állapot, és hogy mikor hagyta abba a lejátszást; így senkinek nem kell időnként ránéznie. */
+    class StateBox {
+    public:
+        State load(std::memory_order o = std::memory_order_seq_cst) const noexcept { return s_.load(o); }
+        void store(State s, std::memory_order o = std::memory_order_seq_cst) noexcept {
+            if (s != State::Playing && s_.load(std::memory_order_relaxed) == State::Playing) left_.store(now(), std::memory_order_relaxed);
+            s_.store(s, o);
+        }
+        StateBox& operator=(State s) noexcept { store(s); return *this; }
+        std::chrono::milliseconds sincePlaying() const noexcept {
+            if (s_.load() == State::Playing) return std::chrono::milliseconds(0);
+            const int64_t t = left_.load(std::memory_order_relaxed);
+            return t < 0 ? std::chrono::milliseconds::max() : std::chrono::milliseconds(now() - t);
+        }
+
+    private:
+        static int64_t now() noexcept {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+        std::atomic<State> s_{State::Idle};
+        std::atomic<int64_t> left_{-1};
+    };
+    StateBox state_;
     std::atomic<int> rgMode_{0};
     std::atomic<float> rgPreampDb_{0.0f};
     std::atomic<bool> rgPreventClip_{true};

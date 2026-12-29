@@ -109,7 +109,7 @@ bool Film::ensure() {
  */
 std::string Film::waiting(double pos, const std::string& audioPts) {
     const auto now = clock::now();
-    if (paused_ || ended_ || std::abs(pos - stillPos_) > 0.02) { stillPos_ = pos; stillSince_ = now; stillAudio_ = false; return {}; }
+    if (still() || ended_ || std::abs(pos - stillPos_) > 0.02) { stillPos_ = pos; stillSince_ = now; stillAudio_ = false; return {}; }
     if (!audioPts.empty() && dbl(audioPts) < pos - 0.1) stillAudio_ = true;   // a szakasz végéig ez az ok, a hang beértekor is
     if (now - stillSince_ < std::chrono::milliseconds(500)) return {};
     return stillAudio_ ? "audio" : "cache";
@@ -134,7 +134,7 @@ void Film::answer(const aq_mpv::Event& e) {
     const double pos = dbl(answers_[0]);
     if (seekTo_ < 0 || std::abs(pos - seekTo_) < 30) { lastPos_ = pos; seekTo_ = -1; }   // a kért helytől messze: a tekerés nem sikerült
     event(token_, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos, answers_[1]) + "\",\"playing\":" +
-                      (!paused_ && !ended_ ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(answers_[2])) +
+                      (!still() && !ended_ ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(answers_[2])) +
                       ",\"dropped\":" + std::to_string(static_cast<int>(dbl(answers_[3]))) +
                       ",\"frame\":" + std::to_string(static_cast<long long>(dbl(answers_[4]))));
 }
@@ -230,6 +230,22 @@ void Film::noPicture(const std::string& missing) {
                              : "\"event\":\"error\",\"code\":\"no_decoder\",\"codec\":" + quote(missing));
 }
 
+/** A loadfile válaszából a betöltött film azonosítója (0: nincs benne). */
+static int64_t entryOf(const aq_mpv::Event& e) {
+    const aq_mpv::Node* r = e.data ? &static_cast<aq_mpv::EventCommand*>(e.data)->result : nullptr;
+    if (e.error < 0 || !r || r->format != aq_mpv::kNodeMap || !r->u.list) return 0;
+    for (int i = 0; i < r->u.list->num; ++i)
+        if (r->u.list->values[i].format == aq_mpv::kInt64 && std::string(r->u.list->keys[i]) == "playlist_entry_id") return r->u.list->values[i].u.int64;
+    return 0;
+}
+
+/** A path_ betöltése. A válasz a libmpv sorában megelőzi az új film eseményeit, így egy korábbi film vége nem téveszthető össze az övével. */
+void Film::load() {
+    entry_ = kLoading;
+    const char* a[] = { "loadfile", path_.c_str(), "replace", nullptr };
+    if (api_.command_async(mpv_, ++loadReply_, a) < 0) entry_ = 0;
+}
+
 void Film::drain() {
     while (mpv_) {
         const aq_mpv::Event* e = api_.wait_event(mpv_, 0);
@@ -237,12 +253,14 @@ void Film::drain() {
         if (e->id == aq_mpv::kPropertyChange) onProperty(*static_cast<aq_mpv::EventProperty*>(e->data));
         else if (e->id == aq_mpv::kHook) {
             const uint64_t id = static_cast<aq_mpv::EventHook*>(e->data)->id;   // az esemény a következő hívásig érvényes
-            onOpened();
+            if (ours()) onOpened();
             api_.hook_continue(mpv_, id);
         }
-        else if (e->id == aq_mpv::kPlaybackRestart) onRestart();
+        else if (e->id == aq_mpv::kStartFile) started_ = static_cast<aq_mpv::EventStartFile*>(e->data)->entryId;
+        else if (e->id == aq_mpv::kPlaybackRestart) { if (ours()) onRestart(); }
         else if (e->id == aq_mpv::kGetPropertyReply && e->userdata >= kAskReply && e->userdata < kAskReply + kAsk.size()) answer(*e);
         else if (e->id == aq_mpv::kCommandReply && e->userdata == kShotReply) shotDone(e->error >= 0);
+        else if (e->id == aq_mpv::kCommandReply && e->userdata == loadReply_) entry_ = entryOf(*e);
         else if (e->id == aq_mpv::kEndFile) onEnd(*static_cast<aq_mpv::EventEndFile*>(e->data));
     }
 }
@@ -252,6 +270,18 @@ void Film::tick() {
     if (loadBy_ != clock::time_point{} && now >= loadBy_) {
         loadBy_ = {};
         if (token_ && !loaded_) finishLoad();
+    }
+    if (piped() && token_ && loaded_) {
+        if (jumping_ && now >= jumpBy_) landed();   // a libmpv nem jelezte az ugrás végét: a film nem ragadhat állva
+        if (endWaits_ && (h_.audio.done() || now >= jumpBy_)) {
+            endWaits_ = false;
+            quiet();
+            event(token_, "\"event\":\"ended\"");
+        }
+        if (!jumping_ && !paused_ && !ended_ && now >= retryAt_ && h_.audio.lost()) {
+            retryAt_ = now + std::chrono::milliseconds(kRetryMs);
+            resync();
+        }
     }
     if (posNext_ != clock::time_point{} && now >= posNext_) {
         posNext_ = now + std::chrono::milliseconds(250);
@@ -270,16 +300,23 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
         if (flag && token_ && loaded_ && !ended_ && lostSource()) {
             const uint64_t t = token_;
             token_ = 0;
+            quiet();
             cmd({ "stop" });
             idle();
             h_.finished();
             event(t, "\"event\":\"error\",\"code\":\"read\",\"position\":" + num(lastPos_));
         } else if (flag && token_ && loaded_ && !ended_) {
             ended_ = true;
-            event(token_, "\"event\":\"ended\"");
+            if (piped()) {   // a libmpv mindent átadott, de a vége még a csőben és a láncban van
+                h_.audio.finish();
+                endWaits_ = true;
+                jumpBy_ = clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * chain_) + 1000);
+            } else {
+                event(token_, "\"event\":\"ended\"");
+            }
         } else if (!flag && ended_) {   // visszatekerés a végéről
             ended_ = false;
-            set("pause", "no");
+            if (!piped()) set("pause", "no");   // csövön menő hangnál az ugrás vége indítja
             position();
         }
     } else if (name == "sub-text") {
@@ -314,6 +351,7 @@ void Film::onRestart() {
     // ha ennél a filmnél egy tekerés már lassú volt (nagy kulcskocka-köz, gyenge gép), utána a kulcskockáig ugrunk
     if (seekAt_ != clock::time_point{} && clock::now() - seekAt_ > std::chrono::milliseconds(1500)) slowSeek_ = true;
     seekAt_ = {};
+    if (loaded_ && jumping_) landed();
     if (loaded_) { position(); return; }
     if (!prop("video-params/w").empty()) { finishLoad(); return; }
     // még nincs kép: vagy rögtön jön, vagy nincs hozzá dekóder
@@ -335,6 +373,7 @@ void Film::finishLoad() {
     loaded_ = true;
     // a feliratnál csak itt: a film mellett lévő fájlok később kerülhetnek a listára
     if (const int s = std::exchange(wantSid_, 0); s > 0 && !hasTrack("sub", std::to_string(s))) set("sid", "auto");
+    if (piped() && !startPaused_) h_.audio.arm();
     if (!startPaused_) set("pause", "no");
     chooseSubRenderer();
     sendLoaded();
@@ -394,6 +433,8 @@ void Film::onEnd(const aq_mpv::EventEndFile& e) {
         return;
     }
     if (token_ == 0 || e.reason != aq_mpv::kError) return;   // egy új megnyitás váltotta le
+    if (entry_ == kLoading || (entry_ && e.entryId != entry_)) return;   // egy korábbi betöltésé
+    if (h_.outputAlive && !h_.outputAlive() && reopen()) return;   // nem a film hibás: a rajzoló eszköz szűnt meg alatta
     std::error_code ec;
     const char* code = isUrl(path_) ? "network" : !fs::is_regular_file(u8Path(path_), ec) ? "not_found"
                      : e.error == aq_mpv::kUnknownFormat || e.error == aq_mpv::kNothingToPlay ? "not_media" : "failed";
@@ -407,6 +448,9 @@ void Film::onEnd(const aq_mpv::EventEndFile& e) {
 /** Nincs betöltött film: a mérés és az összeomlás-jel is megszűnik. */
 void Film::idle() {
     loaded_ = ended_ = false;
+    jumping_ = endWaits_ = false;
+    nextHow_.clear();
+    quiet();
     posNext_ = loadBy_ = {};
     h_.thumbs(0, "");
     std::error_code ec;
@@ -442,8 +486,12 @@ void Film::open(const json::Value& r) {
     set("access-references", url ? "yes" : "no");
     set("demuxer-lavf-o", lavf);
     set("stream-lavf-o", lavf);
+    quiet();   // az előző film hangja
     token_ = t;
     stopping_ = 0;
+    jumping_ = endWaits_ = false;
+    nextHow_.clear();
+    retryAt_ = {};
     title_ = url ? "video" : u8Text(u8Path(path_).stem());
     loaded_ = ended_ = false;
     loadBy_ = {};
@@ -478,7 +526,7 @@ void Film::open(const json::Value& r) {
     set("pause", "yes");   // állva töltődik be: a hang nem indulhat el kép nélkül (onOpened, finishLoad)
     h_.setScreen(str("screen"));
     std::ofstream(mark_) << "1";
-    cmd({ "loadfile", path_, "replace" });
+    load();
     posNext_ = clock::now() + std::chrono::milliseconds(250);
     h_.changed();
 }
@@ -490,6 +538,7 @@ void Film::stop(uint64_t t) {
     }
     stopping_ = token_;
     token_ = 0;
+    quiet();           // a sor a visszajelzés után zenét indíthat: addigra csend van
     cmd({ "stop" });   // a visszajelzés a libmpv END_FILE eseményénél megy ki
     h_.finished();
     h_.changed();
@@ -504,6 +553,21 @@ void Film::command(const json::Value& r) {
     if (t == 0 || t != token_) return;
     if (!loaded_ && (a == "play" || a == "pause")) startPaused_ = a == "pause";   // betöltés közben érkezett
     if (!loaded_ && a == "play") return;
+    if (piped() && loaded_ && (a == "play" || a == "pause" || a == "seek")) {
+        if (a == "pause") {
+            jumpPlay_ = false;
+            set("pause", "yes");
+            quiet();
+        } else if (a == "play") {
+            // a szünetben kiürült hang helyére: a kért vagy a mostani helytől újra
+            if (at || still() || ended_) jump(num(at ? at->numberOr(0) : 0), at ? "absolute+exact" : "relative+exact", true);
+        } else if (at) {
+            jump(num(at->numberOr(0)), slowSeek_ ? "absolute+keyframes" : "absolute+exact", ended_ || !still());
+            seekAt_ = clock::now();
+            lastPos_ = seekTo_ = at->numberOr(0);
+        }
+        return;
+    }
     if (a == "play") {
         if (at) cmd({ "seek", num(at->numberOr(0)), "absolute+exact" });
         set("pause", "no");
@@ -516,6 +580,7 @@ void Film::command(const json::Value& r) {
             lastPos_ = seekTo_ = at->numberOr(0);
         }
     } else if (a == "step") {
+        quiet();
         cmd({ v && v->numberOr(1) < 0 ? "frame-back-step" : "frame-step" });
     } else if (a == "snapshot") {
         snapshot();
@@ -526,9 +591,17 @@ void Film::command(const json::Value& r) {
 
 void Film::setKey(const std::string& k, const json::Value& v) {
     const double d = v.numberOr(0);
-    if (k == "aid") set("aid", track(&v));
+    if (k == "aid") {
+        set("aid", track(&v));
+        if (piped()) resync();   // a régi hangsáv maradéka ne szóljon
+    }
     else if (k == "sid") set("sid", track(&v));
-    else if (k == "chapter") set("chapter", std::to_string(static_cast<int>(d)));
+    else if (k == "chapter") {
+        const std::string n = std::to_string(static_cast<int>(d));
+        // csövön menő hangnál ez is ugrás: álló filmmel, a hang útja közben ürül
+        if (piped() && loaded_) jump(num(dbl(prop(("chapter-list/" + n + "/time").c_str()))), "absolute+exact", ended_ || !still());
+        else set("chapter", n);
+    }
     else if (k == "speed") set("speed", num(d));
     else if (k == "audioDelayMs") { userDelay_ = d / 1000; applyDelay(); }
     else if (k == "subDelayMs") set("sub-delay", num(d / 1000));
@@ -579,8 +652,42 @@ void Film::setChainDelay(double seconds) {
     if (chain_ == was) return;
     applyDelay();
     // nagy ugrásnál a libmpv sokáig simítana (álló vagy rohanó kép): a mostani helyről újra összehangol
-    if (token_ && loaded_ && !paused_ && !ended_ && seekTo_ < 0 && std::abs(chain_ - was) >= kResyncSeconds)
-        cmd({ "seek", "0", "relative+exact" });
+    if (token_ && loaded_ && !paused_ && !ended_ && seekTo_ < 0 && std::abs(chain_ - was) >= kResyncSeconds) {
+        if (piped()) resync();
+        else cmd({ "seek", "0", "relative+exact" });
+    }
+}
+
+/** Ugrás csövön menő hangnál. A libmpv szünetben nem ír a csőbe, így az arm() után az első minta biztosan már az új helyé. */
+void Film::jump(const std::string& to, const std::string& how, bool play) {
+    jumpPlay_ = play;
+    endWaits_ = false;
+    if (jumping_) {   // egy ugrás már úton van: a végén a legutóbb kért hely következik
+        if (how.rfind("absolute", 0) == 0) {
+            nextTo_ = to;
+            nextHow_ = how;
+        }
+        return;
+    }
+    jumping_ = true;
+    jumpBy_ = clock::now() + std::chrono::milliseconds(kJumpMs);
+    set("pause", "yes");
+    quiet();
+    cmd({ "seek", to, how });
+}
+
+/** Az ugrás megérkezett, a film áll. */
+void Film::landed() {
+    jumping_ = false;
+    if (!nextHow_.empty()) {
+        const std::string how = std::exchange(nextHow_, {});
+        jump(nextTo_, how, jumpPlay_);
+        return;
+    }
+    if (!jumpPlay_) return;
+    h_.audio.arm();
+    paused_ = false;   // a libmpv visszajelzése még úton van
+    set("pause", "no");
 }
 
 /**
@@ -623,7 +730,10 @@ void Film::shotDone(bool ok) {
 
 bool Film::reopen() {
     if (!token_ || ended_ || ++reopened_ > 2 || !h_.ensureOutput()) return false;
-    if (loaded_) startPaused_ = paused_;
+    if (loaded_) startPaused_ = still();
+    quiet();
+    jumping_ = false;
+    nextHow_.clear();
     loaded_ = false;
     loadBy_ = {};
     hwdec_.clear();
@@ -631,7 +741,7 @@ bool Film::reopen() {
     seekAt_ = {};
     set("start", num(lastPos_));
     set("pause", "yes");
-    cmd({ "loadfile", path_, "replace" });
+    load();
     posNext_ = clock::now() + std::chrono::milliseconds(250);
     return true;
 }
@@ -640,6 +750,7 @@ void Film::outputLost() {
     if (!token_) return;
     const uint64_t t = token_;
     token_ = 0;
+    quiet();
     cmd({ "stop" });
     idle();
     h_.finished();
@@ -650,6 +761,7 @@ void Film::outputLost() {
 void Film::abandon() {
     if (!token_ && !stopping_) return;
     token_ = stopping_ = 0;
+    quiet();
     cmd({ "stop" });
     idle();
 }

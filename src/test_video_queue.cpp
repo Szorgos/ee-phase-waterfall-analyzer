@@ -260,6 +260,36 @@ static void testDevice() {
     Rig::askDevice = false;
 }
 
+/** macOS: aktív keresztváltónál a film nem szólhat (teljes sávot adna minden hangszóróra). */
+static void testRefuse() {
+    std::printf("Tiltott film (keresztváltó)\n");
+    std::vector<std::string> sent;
+    std::string why;
+    VideoStore store;
+    VideoController::Config c;
+    c.send = [&](uint64_t, const std::string& s) { sent.push_back(s); };
+    c.refuse = [&] { return why; };
+    VideoController ctl(store, c);
+    json::Value host;
+    json::parse(R"({"ready":true,"mpv":"0.42","decoders":[],"screens":[]})", host);
+    ctl.hostMessage(1, "video_host", host);
+    QueueItem item;
+    item.kind = QueueItem::Kind::Video;
+    item.id = "v_1";
+    std::string e;
+    why = "crossover";
+    CHECK(!ctl.canOpen(&e) && e == "crossover" && !ctl.open("/film.mkv", item, 1, &e) && sent.empty(), "bekapcsolt keresztváltónál el sem indul, és megmondja az okát");
+    why.clear();
+    CHECK(ctl.open("/film.mkv", item, 1, &e) && ctl.running(), "kikapcsolva indul");
+    ctl.queueTick();
+    CHECK(ctl.hasTrack(), "és megy tovább");
+    sent.clear();
+    why = "crossover";
+    ctl.queueTick();
+    CHECK(!ctl.hasTrack() && sent.size() == 1 && sent[0].find("\"action\":\"stop\"") != std::string::npos && ctl.stateJson().find("\"crossover\"") != std::string::npos,
+          "film közben bekapcsolva: a film leáll, az ok az állapotban van");
+}
+
 static void testEndPolicy() {
     std::printf("[2] Sor vége, ismétlés, keverés, utólag hozzáadott videó\n");
     Rig r; r.host();
@@ -713,6 +743,7 @@ int main() {
     testMixed();
     testDevice();
     testEndPolicy();
+    testRefuse();
     testErrors();
     testTooLoud();
     testStopTimeout();

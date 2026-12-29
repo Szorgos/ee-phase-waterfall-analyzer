@@ -63,7 +63,7 @@ private:
     std::thread th_;
     mutable std::mutex m_;
     std::condition_variable cv_;
-    bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, outHeld_ = false;
+    bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, lost_ = false, outHeld_ = false;   // lost_: menet közben szűnt meg az eszköz
     std::string why_, name_;
     Want want_;
 };

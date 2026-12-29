@@ -223,6 +223,41 @@ XO = {"type": "set_multiout", "enabled": True, "mode": "crossover", "crossovers"
       "outputs": [{"band": -1, "delay": 40}, {"sink": "dac_b", "band": -1}]}
 
 
+class Film(threading.Thread):
+    """Utánzott felület, amelynél film van megnyitva (a hangját a próba saját hangfolyamai adják)."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        with open(os.path.join(os.environ["XDG_CONFIG_HOME"], "aqulify", "bridge.key")) as f:
+            self.ws = WS(PORT, "/?key=" + f.read().strip())
+        self.state, self.opened = {}, threading.Event()
+        path = os.path.join(os.environ.get("AQ_WORK", "/tmp"), "proba.mkv")
+        open(path, "wb").close()
+        for m in ({"type": "hello", "client": "av_sync_live_film"}, {"type": "subscribe", "spectrum": 0},
+                  {"type": "video_host", "ready": True, "mpv": "proba", "decoders": [], "screens": []},
+                  {"type": "queue_play", "source": "files", "paths": [path]}):
+            self.ws.send(m)
+        self.start()
+        self.opened.wait(5)
+
+    def run(self):
+        try:
+            while True:
+                op, body = self.ws.recv()
+                m = json.loads(body) if op == 1 else {}
+                event = lambda **x: self.ws.send({"type": "video_event", "token": m["token"], **x})
+                if m.get("type") == "video_state":
+                    self.state = m
+                elif m.get("type") == "video_open":
+                    event(event="loaded", duration=600)
+                    event(event="position", position=1, playing=True)
+                    self.opened.set()
+                elif m.get("type") == "video_cmd" and m["action"] == "stop":
+                    event(event="stopped")
+        except (EOFError, OSError):
+            pass
+
+
 def nodes():
     return pw_dump()
 
@@ -295,6 +330,16 @@ def main():
     ml.check(q == 0 and ms == 0, f"kikapcsolt láncnál a jelzés visszaáll ({q:g} ütem, {ms:.1f} ms)")
     expect("kikapcsoltról nagyra", during=BIG)
 
+    print("[2b] Éjszakai mód: szóló film közben a kikapcsolt Limitert is bekapcsolja")
+    eng.send(*OFF)
+    film = Film()
+    _, ms = expect("film közben bekapcsolva", during=({"type": "video_set", "key": "night", "value": True},))
+    ml.check(film.state.get("status") == "playing" and film.state.get("nightLimiter") is True and ms > 0 and abs(ms - eng.dsp_ms()) < 0.5,
+             f"a Limiter késése is ki van jelezve ({ms:.1f} ms)")
+    _, ms = expect("a film leállítása után", during=({"type": "media", "action": "stop"},))
+    ml.check(film.state.get("status") == "idle" and ms == 0, f"a jelzés visszaáll ({ms:.1f} ms)")
+    eng.send({"type": "video_set", "key": "night", "value": False})
+    film.ws.s.close()
     print("[3] Keresztváltó: a fő kimenet egy ütemmel és a beállított 40 ms-mal később szól")
     q, ms = expect("keresztváltó, kikapcsolt lánc", *OFF, {"type": "set_audio_opts", "opts": {"buffer": 1024}}, XO)
     ml.check(q == 1 and abs(ms - 40) < 1, f"jelzett késés: {q:g} ütem + {ms:.1f} ms (elvárt 1 + 40)")
