@@ -1237,23 +1237,27 @@ int main() {
         const std::wstring home = joinPath(tmp, L"adatok");
         const std::vector<std::wstring> parents = { joinPath(home, L"ProgramData"), joinPath(home, L"Local"), L"", joinPath(home, L"Roaming") };
         const std::wstring roam = parents[3], ours = joinPath(roam, L"Aqulify"), other = joinPath(roam, L"Aqulify Remote"),
-                           music = joinPath(home, L"Zene");
-        for (const auto& d : { joinPath(parents[0], L"Aqulify"), joinPath(parents[1], L"Aqulify"), joinPath(ours, L"measurements"), other, music }) createDirs(d);
+                           music = joinPath(home, L"Zene"), browser = joinPath(roam, L"AqulifyGui.exe"), profile = joinPath(browser, L"EBWebView\\Default"),
+                           nearby = joinPath(roam, L"AqulifyGui.exe.regi");
+        for (const auto& d : { joinPath(parents[0], L"Aqulify"), joinPath(parents[1], L"Aqulify"), joinPath(ours, L"measurements"), other, music, profile, nearby }) createDirs(d);
+        writeText(joinPath(profile, L"Preferences"), "{}");
+        writeText(joinPath(nearby, L"idegen.txt"), "idegen");
         writeText(joinPath(parents[0], L"Aqulify\\params.bin"), "x");
         writeText(joinPath(ours, L"presets.json"), "{}");
         writeText(joinPath(ours, L"measurements\\1.json"), "{}");
         writeText(joinPath(other, L"idegen.txt"), "idegen");
         writeText(joinPath(music, L"szam.flac"), "zene");
-        const bool link = makeJunction(joinPath(ours, L"zene-hivatkozas"), music);
+        const bool link = makeJunction(joinPath(ours, L"zene-hivatkozas"), music) && makeJunction(joinPath(browser, L"zene-hivatkozas"), music);
+        const std::vector<std::wstring> dirs = savedDataDirs(RunningAs::SignedInUser, parents[0], parents[1], roam);
 
         // Ugyanaz a két lépés, mint az eltávolítóban: kérdés, majd csak igen esetén törlés
         int asked = 0;
         auto uninstall = [&](bool silent, int answer) {
-            return savedDataRemovalWanted(silent, [&] { ++asked; return answer; }) ? removeSavedData(parents) : std::vector<std::wstring>{};
+            return savedDataRemovalWanted(silent, [&] { ++asked; return answer; }) ? removeSavedData(dirs) : std::vector<std::wstring>{};
         };
         auto intact = [&] {
             return exists(joinPath(parents[0], L"Aqulify\\params.bin")) && exists(joinPath(parents[1], L"Aqulify")) &&
-                   exists(joinPath(ours, L"presets.json")) && exists(joinPath(ours, L"measurements\\1.json"));
+                   exists(joinPath(ours, L"presets.json")) && exists(joinPath(ours, L"measurements\\1.json")) && exists(joinPath(profile, L"Preferences"));
         };
         uninstall(true, IDYES);
         CHECK(asked == 0 && intact(), "csendes eltávolítás: nem kérdez, és minden beállítás megmarad");
@@ -1262,9 +1266,9 @@ int main() {
         uninstall(false, IDCANCEL);
         CHECK(intact(), "ami nem „Igen”, attól sem töröl");
         std::vector<std::wstring> left = uninstall(false, IDYES);
-        CHECK(left.empty() && !exists(ours) && !exists(joinPath(parents[0], L"Aqulify")) && !exists(joinPath(parents[1], L"Aqulify")),
-              "„Igen” válasznál mindhárom adatmappa törlődik, a profiloké is");
-        CHECK(readText(joinPath(other, L"idegen.txt")) == "idegen" && exists(parents[0]) && exists(parents[1]), "a mellettük lévő idegen mappa és a szülőmappák megmaradnak");
+        CHECK(left.empty() && !exists(ours) && !exists(joinPath(parents[0], L"Aqulify")) && !exists(joinPath(parents[1], L"Aqulify")) && !exists(browser),
+              "„Igen” válasznál mindhárom adatmappa törlődik, és a böngészőé is");
+        CHECK(readText(joinPath(nearby, L"idegen.txt")) == "idegen" && readText(joinPath(other, L"idegen.txt")) == "idegen" && exists(parents[0]) && exists(parents[1]), "a mellettük lévő idegen mappa és a szülőmappák megmaradnak");
         CHECK(link && readText(joinPath(music, L"szam.flac")) == "zene", "a mappából kifelé mutató hivatkozást nem követi: a zenefájl megmarad");
         CHECK(uninstall(false, IDYES).empty(), "hiányzó adatmappák: nincs teendő");
 
@@ -1273,11 +1277,32 @@ int main() {
         left = uninstall(false, IDYES);
         CHECK(swapped && left.empty() && !exists(ours) && readText(joinPath(music, L"szam.flac")) == "zene",
               "hivatkozásra cserélt adatmappa: csak a hivatkozás törlődik, a célja nem");
+        const bool swappedBrowser = makeJunction(browser, music);
+        left = uninstall(false, IDYES);
+        CHECK(swappedBrowser && left.empty() && !exists(browser) && readText(joinPath(music, L"szam.flac")) == "zene",
+              "hivatkozásra cserélt böngészőmappa: ugyanígy");
+
+        // A böngésző segédfolyamatai az ablak után is foghatják a fájljaikat: rövid várakozás, utána őszinte jelzés
+        auto hold = [&] {
+            createDirs(profile);
+            writeText(joinPath(profile, L"Cookies"), "x");
+            return CreateFileW(joinPath(profile, L"Cookies").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        };
+        HANDLE held = hold();
+        left = removeSavedData(dirs, 200);
+        CHECK(held != INVALID_HANDLE_VALUE && left.size() == 1 && left[0] == leftBehindText(browser, false) && exists(joinPath(profile, L"Cookies")),
+              "végig használatban lévő böngészőfájl: a mappa marad, és megnevezi");
+        CloseHandle(held);
+        held = hold();
+        std::thread letGo([held] { Sleep(400); CloseHandle(held); });
+        left = removeSavedData(dirs, 30000);
+        letGo.join();
+        CHECK(left.empty() && !exists(browser), "közben elengedett böngészőfájl: a mappa törlődik");
         const std::wstring gate = joinPath(home, L"Atjaro");
         createDirs(ours);
         writeText(joinPath(ours, L"presets.json"), "{}");
         const bool gated = makeJunction(gate, roam);
-        left = removeSavedData({ gate });
+        left = removeSavedData(savedDataDirs(RunningAs::SignedInUser, L"", L"", gate));
         CHECK(gated && left.size() == 1 && left[0] == leftBehindText(joinPath(gate, L"Aqulify"), true) && exists(joinPath(ours, L"presets.json")),
               "hivatkozáson át elért szülőmappa: nem töröl, és megnevezi a helyén maradt mappát");
         RemoveDirectoryW(gate.c_str());
@@ -1294,12 +1319,20 @@ int main() {
         HWND own = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
         CHECK(own && runningAs(own) == RunningAs::SignedInUser, "az ablak folyamatából olvasva is azonos");
         if (own) DestroyWindow(own);
-        const std::vector<std::wstring> mine = savedDataParents(RunningAs::SignedInUser);
-        CHECK(mine.size() == 3 && mine[1] == knownFolder(FOLDERID_LocalAppData) && mine[2] == knownFolder(FOLDERID_RoamingAppData) && !mine[1].empty() && !mine[2].empty(),
-              "azonos fióknál a két felhasználói mappa is törölhető");
+        const std::wstring realLocal = knownFolder(FOLDERID_LocalAppData), realRoam = knownFolder(FOLDERID_RoamingAppData);
+        const std::vector<std::wstring> mine = savedDataDirs(RunningAs::SignedInUser);
+        CHECK(!realLocal.empty() && !realRoam.empty() && mine == std::vector<std::wstring>({ joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"), joinPath(realLocal, L"Aqulify"),
+                                                                                              joinPath(realRoam, L"Aqulify"), joinPath(realRoam, L"AqulifyGui.exe") }),
+              "azonos fióknál a felhasználó mappái is törölhetők: pontosan ez a négy mappa");
+        // Az ablak ugyanebből a függvényből kapja a helyet: a rendes mappa a listán van, a tartalék az egyik listázott mappán belül
+        CHECK(ee_analyzer::win::browserDataDir(false, realRoam, realLocal) == mine[3] && ee_analyzer::win::browserDataDir(true, realRoam, realLocal) == mine[1] + L"\\WebView2-uj",
+              "az ablak mindkét böngészőmappáját eléri a törlés");
+        CHECK(savedDataDirs(RunningAs::SignedInUser, L"", L"", L"").empty() && savedDataDirs(RunningAs::SignedInUser, L"", realLocal, L"").size() == 1 &&
+              ee_analyzer::win::browserDataDir(false, L"", realLocal).empty() && ee_analyzer::win::browserDataDir(true, realRoam, L"").empty(),
+              "ismeretlen szülőmappából nem lesz törlendő út");
         for (const RunningAs who : { RunningAs::OtherUser, RunningAs::Unknown }) {
-            const std::vector<std::wstring> common = savedDataParents(who);
-            CHECK(common.size() == 1 && common[0] == knownFolder(FOLDERID_ProgramData), "%s fióknál csak a ProgramData törölhető",
+            const std::vector<std::wstring> common = savedDataDirs(who);
+            CHECK(common.size() == 1 && common[0] == joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"), "%s fióknál csak a ProgramData törölhető",
                   who == RunningAs::OtherUser ? "eltérő" : "ismeretlen");
         }
         deleteTreeImpl(home, Defer::Never);

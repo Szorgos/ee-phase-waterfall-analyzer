@@ -57,7 +57,7 @@ anyagtáblájából valók (https://github.com/LCAV/pyroomacoustics, `pyroomacou
 | dr_libs, stb_vorbis, ALAC, Opus/Ogg/opusfile, WavPack | `decoders/` (részletek: `decoders/README.md`) | ott | public domain / MIT-0 / MIT, Apache-2.0, BSD-3-Clause |
 | qrcode-generator | `qrcode-generator/` (a felületbe fordítva) | ott | MIT |
 | three.js | `../windows/third_party/three/` (a 3D vízeséshez) | ott | MIT |
-| webview/webview | `../windows/third_party/webview/` (a Windowsos és a linuxos ablak) | 0.12.0 | MIT |
+| webview/webview | `../windows/third_party/webview/` (a Windowsos és a linuxos ablak); helyi kiegészítés: `WEBVIEW_DATA_FOLDER` | 0.12.0 | MIT |
 | Microsoft WebView2 SDK fejlécek | `../windows/third_party/webview2/` | NuGet: Microsoft.Web.WebView2 | BSD-3-Clause (`webview2/LICENSE`) |
 | AutoEq profillista (`autoeq_index.js`) | https://github.com/jaakkopasanen/AutoEq | | MIT (`autoeq-LICENSE`) |
 | A felületbe csomagolt npm-csomagok (React, Base UI, Floating UI, zustand, lucide-react, Tailwind CSS …) | `gui5-npm-LICENSES.txt` | ott | MIT, ISC |
