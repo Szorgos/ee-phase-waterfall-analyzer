@@ -408,6 +408,7 @@ int main(int argc, char** argv) {
             CHECK(std::fabs(v10k - (-3.0)) < 0.8, "4: kalibráció levonása 10 kHz-en ~ -3.0 dB (%.2f)", v10k);
         }
         // Recompute új célgörbére
+        for (int i = 0; i < 100 && s.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));   // az eredmény kicsit a foglaltság vége előtt jön
         { std::lock_guard<std::mutex> lk(g_mu); g_posts.clear(); }
         MeasureConfig cfgRec = cfg;
         cfgRec.targetType = "room_balanced";
