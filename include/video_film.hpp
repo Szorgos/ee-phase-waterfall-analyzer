@@ -138,9 +138,10 @@ public:
     void event(uint64_t token, const std::string& body);
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
-    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód. */
+    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód;
+     *  "loop": részlet ismétlése. */
     std::string featuresJson() const {
-        return std::string("[\"remember\",\"channels\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + "]";
+        return std::string("[\"remember\",\"channels\",\"loop\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + "]";
     }
 
     /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */
@@ -192,6 +193,8 @@ private:
     bool geometryShown() const;
     void comparePages(bool both);
     void compareEnd();
+    void applyLoop(double a, double b);
+    void loopTick();
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
     void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
@@ -251,6 +254,8 @@ private:
     uint64_t askedFor_ = 0;
     // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
     bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    double loopA_ = -1, loopB_ = -1;  // részlet ismétlése (a libmpv sajátja a cső ürítését kihagyná)
+    bool loopIn_ = false;             // a film a B előtt járt: ha eléri, az A-ra ugrik; a B mögé tekerve nem
     std::string nextTo_, nextHow_;
     clock::time_point jumpBy_{}, retryAt_{};
 };

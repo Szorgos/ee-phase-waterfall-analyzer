@@ -274,6 +274,7 @@ void Film::tick() {
     if (startBy_ != clock::time_point{} && now >= startBy_) startNow();   // a tekerés vége nem jött meg
     if (piped() && token_ && loaded_) {
         if (jumping_ && now >= jumpBy_) landed();   // a libmpv nem jelezte az ugrás végét: a film nem ragadhat állva
+        loopTick();
         if (endWaits_ && (h_.audio.done() || now >= jumpBy_)) {
             endWaits_ = false;
             quiet();
@@ -318,6 +319,8 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
             idle();
             h_.finished();
             event(t, "\"event\":\"error\",\"code\":\"read\",\"position\":" + num(lastPos_));
+        } else if (flag && token_ && loaded_ && !ended_ && loopB_ >= 0 && loopIn_) {   // a részlet a film végéig tart
+            if (!jumping_) jump(num(loopA_), "absolute+exact", !still());
         } else if (flag && token_ && loaded_ && !ended_) {
             ended_ = true;
             if (piped()) {   // a libmpv mindent átadott, de a vége még a csőben és a láncban van
@@ -540,6 +543,7 @@ void Film::open(const json::Value& r) {
     cropWanted_ = cropKnown_ = false;
     applyCrop({});
     rotate_ = redraws_ = 0;
+    applyLoop(-1, -1);
     applyDelay();
     set("audio-device", h_.audioDevice(str("device")));
     set("aid", track(r.get("aid")));
@@ -620,6 +624,10 @@ void Film::command(const json::Value& r) {
         cmd({ v && v->numberOr(1) < 0 ? "frame-back-step" : "frame-step" });
     } else if (a == "snapshot") {
         snapshot();
+    } else if (a == "loop") {
+        const json::Value* from = r.get("a");
+        const json::Value* to = r.get("b");
+        applyLoop(from ? from->numberOr(-1) : -1, to ? to->numberOr(-1) : -1);
     } else if (a == "set" && v) {
         setKey(r.get("key") ? r.get("key")->stringOr("") : "", *v);
     }
@@ -778,6 +786,37 @@ void Film::applyMirror(bool on) {
     cmd({ "change-list", "glsl-shaders", "append", u8Text(file) });   // így az útvonalban lévő elválasztójel nem számít
 }
 
+/**
+ * Részlet ismétlése (másodperc): a B-nél a libmpv a hang megszakítása nélkül az A-ra ugrik. Csak a B előttről: ha a film már a
+ * B-n túl van, azonnal az A-ra ugrunk, a B mögé tekerve viszont ismétlés nélkül megy tovább (mint a zenénél, FilePlayer::setLoop).
+ * b < 0: csak az A van meg, még nincs ismétlés; a < 0: vége. Csövön menő hangnál (macOS) a jump() ugrik, a loopTick() szavára:
+ * a libmpv saját ugrása kihagyná a cső ürítését.
+ */
+void Film::applyLoop(double a, double b) {
+    const bool on = a >= 0 && b > a;
+    if (piped()) {
+        loopA_ = on ? a : -1;
+        loopB_ = on ? b : -1;
+        loopIn_ = on;
+    } else {
+        set("ab-loop-b", "no");   // előbb ki: a régi és az új pont párosa ne ugorjon
+        set("ab-loop-a", on ? num(a) : "no");
+        if (on) set("ab-loop-b", num(b));
+    }
+    // a felület a B-t a látott helyre teszi, a film addigra egy kicsit továbbment
+    if (!on || !loaded_ || (!ended_ && timePos() < b - 0.05)) return;
+    if (piped()) jump(num(a), "absolute+exact", ended_ || !still());
+    else cmd({ "seek", num(a), "absolute+exact" });
+    lastPos_ = seekTo_ = a;
+}
+
+/** Csövön menő hangnál, kb. 50 ms-onként: a B-t elérve ugrás az A-ra. A már úton lévő hang elvész, így a B utáni rész nem szól meg. */
+void Film::loopTick() {
+    if (loopB_ < 0 || jumping_ || ended_ || paused_) return;
+    if (timePos() < loopB_) loopIn_ = true;
+    else if (loopIn_) jump(num(loopA_), "absolute+exact", true);
+}
+
 void Film::setDrawDelay(double seconds) {
     if (!std::isfinite(seconds) || seconds == draw_) return;
     draw_ = seconds;
@@ -809,6 +848,7 @@ void Film::jump(const std::string& to, const std::string& how, bool play) {
         return;
     }
     jumping_ = true;
+    if (how.rfind("absolute", 0) == 0) loopIn_ = dbl(to) < loopB_;
     jumpBy_ = clock::now() + std::chrono::milliseconds(kJumpMs);
     set("pause", "yes");
     quiet();

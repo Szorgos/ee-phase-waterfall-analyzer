@@ -191,6 +191,9 @@ public:
     bool running() const override;
     bool waitStopped(int ms) override;
     void queueTick() override;
+    /** Csak ismert hosszú, megnyílt filmnél, és ha az ablak tudja ("loop" a features listában). Nem jegyezzük meg a filmhez. */
+    bool setLoop(double a, double b) override;
+    bool loopPoints(double& a, double& b) const override;
 
 private:
     using clock = std::chrono::steady_clock;
@@ -257,6 +260,7 @@ private:
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
     bool tooLoud_ = false;             // a hang a lánc előtt 1,0 fölé ment (a mostani sávval és lekeveréssel)
     clock::time_point peakFrom_{};
+    double loopA_ = -1.0, loopB_ = -1.0;   // a mostani film ismétlődő részlete (setLoop)
     bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)
     std::string viewScreen_;
     std::string screen_;               // a kért kijelző a következő megnyitáshoz
