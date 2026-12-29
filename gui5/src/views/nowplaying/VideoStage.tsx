@@ -190,7 +190,8 @@ export function videoErrorText(error: string, codec: string | undefined, t: T): 
 /** A film adatai és alatta a jelút, egy kártyában; a dekódolás módja, a modulok és a szinkron a tényleges állapot. */
 function InfoCard({ engine }: { engine: VideoStateMessage }) {
   const { t, masterBypass, sourceText, outputText } = useSignalPath();
-  const active = useActiveDspNames(t);
+  const night = engine.prefs?.night === true && engine.status !== "ended" && engine.status !== "error";   // a film végén kikapcsol
+  const active = useActiveDspNames(t, night ? { limiter: engine.nightLimiter === true } : undefined);
   const parts = specParts(engine, t);
   const names = masterBypass ? [t("sig.dspOff")] : active;
   const steps = [sourceText, ...(names.length ? names : [t("sig.noActiveDsp")]), outputText];

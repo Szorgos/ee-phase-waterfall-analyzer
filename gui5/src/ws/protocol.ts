@@ -1906,6 +1906,8 @@ export interface VideoStateMessage {
   features?: string[];
   /** Az egész programra szóló videóbeállítások (feliratstílus, éjszakai mód); ha van, teljes */
   prefs?: Record<string, unknown>;
+  /** A Limitert most az éjszakai mód kapcsolta be (a felhasználóé ki van kapcsolva) */
+  nightLimiter?: boolean;
   /** A megtartott kép a csíkok levágásakor; w: 0 = nincs levágható csík; hiányzik `settings.crop` = "auto" mellett: még keres */
   crop?: { x?: number; y?: number; w: number; h?: number };
   /** Külön hangfájl a filmhez: csak a neve, és csak a helyi felületnek; missing: már nincs meg, a film saját hangja szól */
