@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Equalizador e analisador acústico em cascata",
   "inst.desktopComment": "EQ paramétrico, convolucionador, crossfeed e limitador true peak para PipeWire com analisador em cascata 3D em tempo real",
   "inst.menuOk": "No menu e na área de trabalho: Aqulify",
+  "inst.playerKept": "O leitor predefinido de música e vídeo não mudou; o Aqulify está na lista «Abrir com».",
+  "inst.openWithSkipped": "Estes tipos de ficheiro não foram adicionados à lista «Abrir com», para manterem o leitor atual: %s",
   "inst.step6": "[6/6] Saída de áudio padrão",
   "inst.defaultExplain": "O áudio dos aplicativos é reproduzido pelo Aqulify quando \"Aqulify\" estiver definido como dispositivo de saída.",
   "inst.legacyDefault": "Anteriormente o AetherAudio era a saída padrão: o Aqulify assume.",

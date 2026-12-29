@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "אקולייזר ומנתח אקוסטיקה במפל מים",
   "inst.desktopComment": "EQ פרמטרי, קונבולבר, crossfeed ולימיטר true peak עבור PipeWire עם מנתח מפל תלת-ממדי בזמן אמת",
   "inst.menuOk": "בתפריט ובשולחן העבודה: Aqulify",
+  "inst.playerKept": "נגן ברירת המחדל למוזיקה ולסרטונים לא השתנה; Aqulify נמצא ברשימה \"פתיחה באמצעות\".",
+  "inst.openWithSkipped": "סוגי הקבצים האלה לא נוספו לרשימה \"פתיחה באמצעות\", כדי שיישמר הנגן הנוכחי שלהם: %s",
   "inst.step6": "[6/6] פלט שמע ברירת מחדל",
   "inst.defaultExplain": "שמע של יישומים מושמע דרך Aqulify כאשר \"Aqulify\" מוגדר כהתקן הפלט.",
   "inst.legacyDefault": "בעבר AetherAudio היה ברירת המחדל: Aqulify תופס את מקומו.",

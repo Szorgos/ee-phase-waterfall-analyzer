@@ -76,7 +76,7 @@ rm -f %{buildroot}%{_bindir}/test_*
 for t in test_ringbuffer test_core test_dsp test_upsample; do
     %{__cmake_builddir}/$t
 done
-desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.szorgos.Aqulify.desktop
+desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.szorgos.Aqulify.desktop %{buildroot}%{_datadir}/applications/zz-aqulify-open.desktop
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.szorgos.Aqulify.metainfo.xml
 
 %post
@@ -107,6 +107,7 @@ fi
 %{_libdir}/aqulify/
 %{_unitdir}/aqulify-reset.service
 %{_datadir}/applications/io.github.szorgos.Aqulify.desktop
+%{_datadir}/applications/zz-aqulify-open.desktop
 %{_metainfodir}/io.github.szorgos.Aqulify.metainfo.xml
 %{_datadir}/icons/hicolor/256x256/apps/aqulify.png
 %{_userunitdir}/aqulify.service

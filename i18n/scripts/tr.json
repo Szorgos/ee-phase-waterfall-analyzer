@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Ekolayzer ve akustik şelale analizörü",
   "inst.desktopComment": "PipeWire için parametrik EQ, konvolüsyon, crossfeed ve gerçek tepe sınırlayıcı ile gerçek zamanlı 3D şelale analizörü",
   "inst.menuOk": "Menüde ve masaüstünde: Aqulify",
+  "inst.playerKept": "Varsayılan müzik ve video oynatıcınız değişmedi; Aqulify “Birlikte aç” listesinde.",
+  "inst.openWithSkipped": "Şu dosya türleri, mevcut oynatıcıları korunsun diye “Birlikte aç” listesine eklenmedi: %s",
   "inst.step6": "[6/6] Varsayılan ses çıkışı",
   "inst.defaultExplain": "Çıkış aygıtı olarak \"Aqulify\" seçildiğinde uygulama sesleri Aqulify üzerinden iletilir.",
   "inst.legacyDefault": "Daha önce varsayılan çıkış AetherAudio idi: Aqulify devralır.",

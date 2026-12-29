@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Egalizator și analizor acustic în cascadă",
   "inst.desktopComment": "EQ parametric, convolutor, crossfeed și limitator true peak pentru PipeWire cu analizor în cascadă 3D în timp real",
   "inst.menuOk": "În meniu și pe desktop: Aqulify",
+  "inst.playerKept": "Playerul implicit pentru muzică și video nu s-a schimbat; Aqulify este în lista „Deschide cu”.",
+  "inst.openWithSkipped": "Aceste tipuri de fișiere nu au fost adăugate în lista „Deschide cu”, ca să își păstreze playerul actual: %s",
   "inst.step6": "[6/6] Ieșire audio implicită",
   "inst.defaultExplain": "Sunetul aplicațiilor este redat prin Aqulify atunci când „Aqulify” este setat ca dispozitiv de ieșire.",
   "inst.legacyDefault": "Anterior, AetherAudio era ieșirea implicită: Aqulify preia controlul.",

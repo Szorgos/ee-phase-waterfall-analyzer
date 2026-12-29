@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Ekvalizér a akustický vodopádový analyzátor",
   "inst.desktopComment": "Parametrický EQ, konvoluce, crossfeed a true peak limiter pro PipeWire s 3D vodopádovým analyzátorem v reálném čase",
   "inst.menuOk": "V nabídce a na ploše: Aqulify",
+  "inst.playerKept": "Výchozí přehrávač hudby a videa se nezměnil; Aqulify je v seznamu „Otevřít pomocí“.",
+  "inst.openWithSkipped": "Tyto typy souborů nebyly přidány do seznamu „Otevřít pomocí“, aby si ponechaly dosavadní přehrávač: %s",
   "inst.step6": "[6/6] Výchozí zvukový výstup",
   "inst.defaultExplain": "Zvuk z aplikací prochází přes Aqulify, když je jako výstupní zařízení nastaveno \"Aqulify\".",
   "inst.legacyDefault": "Dříve bylo výchozím zařízením AetherAudio: Aqulify jej nahrazuje.",

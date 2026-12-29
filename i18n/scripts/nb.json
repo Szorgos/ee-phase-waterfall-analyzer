@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Equalizer og akustisk fossanalysator",
   "inst.desktopComment": "Parametrisk EQ, konvolver, crossfeed og true peak-limiter for PipeWire med 3D-fossanalysator i sanntid",
   "inst.menuOk": "I menyen og på skrivebordet: Aqulify",
+  "inst.playerKept": "Standardspilleren for musikk og video er ikke endret; Aqulify er i listen «Åpne med».",
+  "inst.openWithSkipped": "Disse filtypene ble ikke lagt til i listen «Åpne med», slik at de beholder dagens spiller: %s",
   "inst.step6": "[6/6] Standard lydutgang",
   "inst.defaultExplain": "Applikasjonslyd spilles av via Aqulify når \"Aqulify\" er valgt som utgangsenhet.",
   "inst.legacyDefault": "Tidligere var AetherAudio standard: Aqulify overtar.",

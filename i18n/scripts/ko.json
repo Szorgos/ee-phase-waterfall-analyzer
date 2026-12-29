@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "이퀄라이저 및 음향 폭포 분석기",
   "inst.desktopComment": "실시간 3D 폭포 분석기를 갖춘 PipeWire용 파라메트릭 EQ, 컨볼버, 크로스피드 및 True Peak 리미터",
   "inst.menuOk": "메뉴 및 바탕화면: Aqulify",
+  "inst.playerKept": "음악과 동영상의 기본 플레이어는 바뀌지 않았습니다. Aqulify는 ‘다른 프로그램으로 열기’ 목록에 있습니다.",
+  "inst.openWithSkipped": "다음 파일 형식은 현재 플레이어를 유지하기 위해 ‘다른 프로그램으로 열기’ 목록에 추가하지 않았습니다: %s",
   "inst.step6": "[6/6] 기본 오디오 출력",
   "inst.defaultExplain": "출력 장치로 \"Aqulify\"가 설정되어 있을 때 앱의 오디오가 Aqulify를 통해 재생됩니다.",
   "inst.legacyDefault": "이전에는 AetherAudio가 기본값이었습니다: 이제 Aqulify가 이어받습니다.",

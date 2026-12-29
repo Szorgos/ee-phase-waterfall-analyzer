@@ -35,6 +35,8 @@
   "inst.desktopGeneric": "Equalizer and acoustic waterfall analyzer",
   "inst.desktopComment": "Parametric EQ, convolver, crossfeed and true peak limiter for PipeWire with a live 3D waterfall analyzer",
   "inst.menuOk": "In the menu and on the desktop: Aqulify",
+  "inst.playerKept": "Your default music and video player has not changed; Aqulify is in the “Open with” list.",
+  "inst.openWithSkipped": "These file types were left out of the “Open with” list so that they keep their current player: %s",
   "inst.step6": "[6/6] Default audio output",
   "inst.defaultExplain": "Application audio goes through Aqulify when \"Aqulify\" is the output device.",
   "inst.legacyDefault": "The previous AetherAudio was the default output: Aqulify takes over.",

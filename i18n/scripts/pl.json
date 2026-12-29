@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Korektor i analizator wodospadowy akustyki",
   "inst.desktopComment": "Parametryczny korektor, konwolwer, crossfeed i limiter true-peak dla PipeWire z analizatorem wodospadowym 3D na żywo",
   "inst.menuOk": "W menu i na pulpicie: Aqulify",
+  "inst.playerKept": "Domyślny odtwarzacz muzyki i wideo nie zmienił się; Aqulify jest na liście „Otwórz za pomocą”.",
+  "inst.openWithSkipped": "Tych typów plików nie dodano do listy „Otwórz za pomocą”, aby zachowały dotychczasowy odtwarzacz: %s",
   "inst.step6": "[6/6] Domyślne wyjście audio",
   "inst.defaultExplain": "Dźwięk aplikacji przechodzi przez Aqulify, gdy \"Aqulify\" jest wybranym urządzeniem wyjściowym.",
   "inst.legacyDefault": "Poprzednio domyślnym wyjściem było AetherAudio: Aqulify przejmuje tę rolę.",

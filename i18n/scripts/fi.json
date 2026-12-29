@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Taajuuskorjain ja akustinen vesiputousanalysaattori",
   "inst.desktopComment": "Parametrinen EQ, konvolveri, crossfeed ja true peak -rajoitin PipeWirelle reaaliaikaisella 3D-vesiputousanalysaattorilla",
   "inst.menuOk": "Valikossa ja työpöydällä: Aqulify",
+  "inst.playerKept": "Musiikin ja videoiden oletussoitin ei muuttunut; Aqulify on Avaa sovelluksella -luettelossa.",
+  "inst.openWithSkipped": "Näitä tiedostotyyppejä ei lisätty Avaa sovelluksella -luetteloon, jotta niiden nykyinen soitin säilyy: %s",
   "inst.step6": "[6/6] Oletusäänilähtö",
   "inst.defaultExplain": "Sovellusten ääni toistetaan Aqulifyn kautta, kun \"Aqulify\" on asetettu äänilähdöksi.",
   "inst.legacyDefault": "Aiemmin AetherAudio oli oletuslähtö: Aqulify ottaa ohjat.",
