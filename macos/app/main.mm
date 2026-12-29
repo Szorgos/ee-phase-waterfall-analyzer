@@ -171,6 +171,17 @@ struct Core {
     multiout::MultiConfig multiState;
     std::array<std::string, 3> multiTargets{};
     std::atomic<bool> multiDirty{false};
+    /**
+     * A kimenetek élő beállítása: a felhasználóé, a film alatt az éjszakai réteggel (a keresztváltó útjai a fő láncból kapják).
+     * A film BlackHole-forrásnál megy át a zónákon; rendszerhang-tapnél csak a gép más hangja. A multiMutex alatt hívandó.
+     */
+    multiout::MultiConfig liveMulti() const {
+        multiout::MultiConfig m = multiState;
+        if (paramGate.night() && m.mode == multiout::Mode::Zones)
+            for (int k = 1; k < multiout::kMaxOutputs; ++k) m.outputs[k].chain = night::apply(m.outputs[k].chain);
+        return m;
+    }
+    void applyMulti() { engine.setMultiOutput(liveMulti(), multiTargets); }   // a multiMutex alatt
 
     // Haladó hangkimenet (audio.json): macOS-en csak a pufferméret állítható (a mintavételt és az órajel-eltérést a
     // Core Audio kezeli; az IOProc folyamatosan fut, így a hangkártya nem alszik el)
@@ -278,7 +289,7 @@ struct Core {
             multiTargets = savedTargets;
             for (int k = 1; k < multiout::kMaxOutputs; ++k)
                 if (!savedZoneIr[k].empty()) engine.zoneChain(k).submitIr(IrData(savedZoneIr[k]));
-            engine.setMultiOutput(multiState, multiTargets);
+            applyMulti();
             multiDirty = true;
         }
         if (want.multi && hasMulti) syncExclusiveGuard();
@@ -428,6 +439,12 @@ struct Core {
             std::lock_guard<std::mutex> lk(multiMutex);
             return std::string(xguard::crossoverLive(multiState) ? "crossover" : "");
         };
+        v.night = [this](bool on) {   // a kapu a motor és a lejátszó láncára is kiteszi; a film az utóbbin szól
+            paramGate.setNight(on);
+            std::lock_guard<std::mutex> lk(multiMutex);
+            if (multiState.enabled && multiState.mode == multiout::Mode::Zones) applyMulti();
+        };
+        v.nightLimiter = [this] { return paramGate.nightLimiter(); };
         v.device = "";   // a gazda a csőbe játszik, nem hangeszközre
         return v;
     }()};
@@ -587,7 +604,7 @@ struct Core {
         bool multiAlters = false;
         {
             std::lock_guard<std::mutex> lk(multiMutex);
-            multiAlters = multiout::altersSignal(multiState, [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
+            multiAlters = multiout::altersSignal(liveMulti(), [](const ParamData& z) { return AetherChain::modifiesSignal(z); });
         }
         const double sr = std::max<uint32_t>(1, engine.sampleRate());
         const uint32_t q = engine.bufferFrames();
@@ -1181,6 +1198,7 @@ struct Core {
         cb.videoList = [c](uint64_t client) { c->videoCtl.sendList(client); };
         cb.videoStateJson = [c] { return c->videoCtl.stateJson(); };
         cb.videoVersion = [c] { return c->videoCtl.version(); };
+        cb.compressorTouched = [c] { c->videoCtl.compressorTouched(); };
         const aq_mac_video::Library lib = aq_mac_video::find();
         std::cout << "[Videó] A libmpv " << (lib.state == aq_mac_video::Library::State::Found ? "megvan (" + lib.source + ")."
                                             : lib.state == aq_mac_video::Library::State::Unsafe ? "nem használható: más is írhatja, vagy rossz helyre mutat."
@@ -1328,7 +1346,7 @@ struct Core {
     };
 
     // A több kimenet alapja induláskor kikapcsolt; a mentett állapot a visszaállítás (multi rész) után él
-    c->engine.setMultiOutput(c->multiState, c->multiTargets);
+    c->applyMulti();
     cb.restoreStatus = [c]() {
         std::lock_guard<std::mutex> lk(c->restoreMutex);
         // Amíg a kérdés nyitva van, a már visszaállt keresztváltó nem választható
@@ -1353,7 +1371,7 @@ struct Core {
                             c->multiTargets = {};
                             for (int k = 1; k < multiout::kMaxOutputs; ++k)
                                 if (!c->savedZoneIr[k].empty()) c->engine.zoneChain(k).submitIr(IrData{});
-                            c->engine.setMultiOutput(c->multiState, c->multiTargets);
+                            c->applyMulti();
                             c->multiDirty = false;
                         }
                     }
@@ -1389,7 +1407,7 @@ struct Core {
             c->multiTargets[k] = known ? sinks[k] : std::string();
         }
         c->multiState = cfg;
-        c->engine.setMultiOutput(cfg, c->multiTargets);
+        c->applyMulti();
         c->multiDirty = true;
         // A keresztváltó fő kimenetének eszköze a következő indításkor is ugyanaz legyen (mint Linuxon)
         if (xguard::crossoverLive(cfg) && linux_store::loadOutputSink().empty()) {
@@ -1438,7 +1456,7 @@ struct Core {
         if (output < 0 || output >= c->multiState.numOutputs || output >= multiout::kMaxOutputs) return;
         c->multiState.outputs[output].way = w;
         multiout::sanitize(c->multiState);
-        c->engine.setMultiOutput(c->multiState, c->multiTargets);
+        c->applyMulti();
         c->multiDirty = true;
     };
     cb.getZoneParams = [c](int zone) -> ParamData {
@@ -1448,7 +1466,7 @@ struct Core {
     cb.setZoneParams = [c](int zone, const ParamData& p) {
         std::lock_guard<std::mutex> lk(c->multiMutex);
         c->multiState.outputs[std::clamp(zone, 1, multiout::kMaxOutputs - 1)].chain = p;
-        c->engine.setMultiOutput(c->multiState, c->multiTargets);
+        c->applyMulti();
         c->multiDirty = true;
     };
     cb.setZoneIr = [c](int zone, IrData&& ir) {
