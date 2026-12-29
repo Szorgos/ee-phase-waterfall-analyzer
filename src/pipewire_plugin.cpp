@@ -1276,11 +1276,14 @@ int main(int argc, char* argv[]) {
     player::FilePlayer filePlayer(std::move(pwOut));
     filePlayer.setTrackStartSink([](void* ctx) noexcept { static_cast<AetherChain*>(ctx)->newTrack(); }, &node.chain);
 #endif
+    // Zene közben a zenetár magától induló bejárása és a frissítéskeresés vár (mindig); a memória védelme az „Audiofil úri huncutság”
+    // kapcsolóé. A két háttérmunka előtt jön létre, így utánuk szűnik meg: a szálaik innen kérdezik, mennyit várjanak.
+    player::QuietMode quiet(filePlayer);
     // Zenetár (2.x): a mentett zenei mappák, különben a Zene mappa; a bejárás a háttérben indul
     library::MusicLibrary musicLibrary;
-    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    musicLibrary.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
-    player::QuietMode quiet(filePlayer, [&](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); });
+    versionChecker.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     {
         const auto base = cb.setMeasureMode;
         cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
@@ -1474,6 +1477,11 @@ int main(int argc, char* argv[]) {
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
     }, &phoneCache, &videoStore);
+    player::MarkStore marks([](const std::string& doc) {
+        if (!linux_store::saveMarks(doc)) std::cerr << "[Lejátszó] Figyelem: a marks.json nem írható.\n";
+    });
+    marks.load(linux_store::loadMarks());
+    library::attachPlayback(cb, musicLibrary, playQueue, marks, &videoStore);
     // Internetrádió: a felhasználó állomáslistája (radio.json); a lejátszás a beépített lejátszón, a DSP-láncon át
     radio::StationStore radioStations([](const std::string& doc) {
         if (!linux_store::saveRadio(doc)) std::cerr << "[Rádió] Figyelem: a radio.json nem írható.\n";
@@ -2934,7 +2942,7 @@ int main(int argc, char* argv[]) {
     // utána a forrásolvasó többé nem fut. A híd (a json() egyetlen hívója) ekkor már áll.
     loadWatcher.stop();
     s_engineQuit = true;
-    quiet.stop();                         // a lapozástiltás és a szüneteltetés visszaáll
+    quiet.stop();                         // a memória védelme visszaáll
     filePlayer.setBeforePlayCallback(nullptr);
 #if defined(AQ_HAVE_ALSA)
     if (playerSel) playerSel->setExclusiveChangedCallback(nullptr);

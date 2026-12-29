@@ -9,7 +9,7 @@ keywords: [Wiedergabeschlange, Zufallswiedergabe, Wiederholen, Playlist, lücken
 phrases: [Zufallswiedergabe, wiederholen, nächster Titel, Pause zwischen Titeln, was kommt als nächstes]
 related: [zenelejatszas, zenetar, listak-okos-listak]
 checked: cad1727
-source: 2def300e8713
+source: 2c49b3c9ca2b
 ---
 
 **Kurz gesagt:** Die Wiedergabeschlange zeigt, was gerade spielt und was als Nächstes kommt.
@@ -36,6 +36,16 @@ Im Bereich [Warteschlange](ui:lib.queue) der Bibliothek zeigt ein Balken über d
 ein Abschnitt, längere Titel sind breiter. Bereits Gespieltes ist ausgefüllt; der laufende Titel ist hervorgehoben. Ist die
 Länge eines Titels unbekannt, ist sein Abschnitt gestreift. Bei einer langen Schlange berühren sich die Abschnitte, und unter
 dem Balken steht, welcher Titel von wie vielen gerade spielt.
+
+## Timer, Wiederholung, Lesezeichen
+Sie stehen unter den drei Punkten in der Wiedergabeleiste, wenn die Engine sie beherrscht.
+
+- **[Einschlaftimer](ui:video.sleep):** Nach der gewählten Zeit hält die Musik an. Eine Minute vorher kommt ein Hinweis, und die Zeit lässt sich verlängern. [Aus](ui:video.subOff) schaltet den Timer ab.
+- **[Am Titelende anhalten](ui:np.stopAtEnd):** Der nächste Titel startet nicht.
+- **[Abschnitt wiederholen](ui:video.loop):** Der erste Klick ist der Anfang des Abschnitts, der zweite sein Ende, der dritte beendet die Wiederholung. Die beiden Griffe auf der Zeitleiste lassen sich ziehen.
+- **[Lesezeichen hier](ui:video.markHere):** merkt sich die Stelle. Unter [Meine Lesezeichen](ui:video.myMarks) kann man dorthin springen, sie umbenennen oder löschen.
+
+Beim Radio gibt es nur das Anhalten, bei Netzwerkgeräten keine Wiederholung. Beim Ton anderer Programme ist der Knopf nicht zu sehen.
 
 ## Was werden Sie hören?
 Haben die Titel dieselbe Abtastrate (Anzahl der Tonproben pro Sekunde), gibt es keine Pause dazwischen. Unterscheiden sie

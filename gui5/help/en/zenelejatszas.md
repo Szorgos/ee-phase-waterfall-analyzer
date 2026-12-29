@@ -22,8 +22,8 @@ music app, you don't need this: the program handles their sound without any extr
 
 ## Steps
 1. Open the [Library](ui:view.library) tab and press [Music folders](ui:lib.roots).
-2. Press [Browse folder…](ui:library.btnBrowseFolder) and choose the folder. If you don't see this button, use
-   [Browse…](ui:library.browseBtn).
+2. Press [Folder on this computer…](ui:library.btnBrowseFolder) and choose the folder. If you don't see this button, use
+   [Folder on the playing machine…](ui:library.browseBtn).
 3. Press [Save](ui:library.btnSave). The program goes through the folder; with a large collection this takes a while.
 4. On the [Albums](ui:lib.albums) tab click an album, then [Play](ui:lib.play) next to it. If you prefer to look by
    folder, choose the [Folders](ui:lib.folders) tab.

@@ -22,12 +22,14 @@
 #include "default_devices.hpp"
 #include "wizard_layout.hpp"
 #include "firewall.hpp"
+#include "video_ops.hpp"
 #include "aq_i18n.hpp"
 
 #include <commctrl.h>
 #include <shellapi.h>
 
 #include <atomic>
+#include <future>
 #include <memory>
 #include <thread>
 
@@ -53,6 +55,12 @@ struct Options {
     // VB-CABLE (virtuális hangkábel a „Minden hang” módhoz): alapból NEM. Csak a varázsló jelölőnégyzete vagy a
     // /DOWNLOADCABLE kapcsoló állítja be; a frissítő hívása (/S /launch) soha.
     bool installCable = false;
+    // A videó lejátszókönyvtára (video_ops.hpp): csak a varázsló állítja be. Csendes telepítésnél és egykattintásos
+    // frissítésnél None: se kérdés, se letöltés, a meglévő könyvtár marad.
+    video::Mode video = video::Mode::None;
+    video::Found videoFound;
+    std::wstring videoFile;     // Mode::File: a felhasználó által kiválasztott ZIP
+    std::wstring videoShared;   // a közös mappa
 };
 
 struct Result {
@@ -64,6 +72,7 @@ struct Result {
     bool apoInstalledNow = false;
     bool pluginNeedsReboot = false;   // a régi plugin betöltve maradt: az új csak a gép újraindítása után lép életbe
     cable::Result cable;   // a hangkábel lépésének eredménye (NotRequested, ha nem kérték)
+    video::Outcome video = video::Outcome::NotRequested;
     bool defaultsLost = false;   // a Windows a kábelre váltott, és a korábbi hangeszközt nem sikerült visszaállítani
     std::wstring message;
 };
@@ -106,6 +115,21 @@ std::wstring cableUncleanText(const cable::Result& r, bool silent) {
                                                     { "url", aq_i18n::narrow(std::wstring(cable::kVbCablePage)) } });
 }
 
+/** A videó sora a naplóban és a záró oldalon; üres, ha nem volt teendő. */
+std::wstring videoText(video::Outcome o) {
+    switch (o) {
+        case video::Outcome::NotRequested: return {};
+        case video::Outcome::Present: return T(Msg::setup_videoPresent);
+        case video::Outcome::Installed: return T(Msg::setup_videoInstalled);
+        case video::Outcome::Later: return T(Msg::setup_videoLaterDone);
+        case video::Outcome::Skipped: return T(Msg::setup_videoFailed, "reason", T(Msg::setup_videoErrSkipped));
+        case video::Outcome::DownloadFailed: return T(Msg::setup_videoFailed, "reason", T(Msg::setup_cableErrDownload));
+        case video::Outcome::WrongFile: return T(Msg::setup_videoFailed, "reason", T(Msg::setup_cableErrVerify));
+        case video::Outcome::InstallFailed: return T(Msg::setup_videoFailed, "reason", T(Msg::setup_cableErrExtract));
+    }
+    return {};
+}
+
 int g_dpi = 96;
 int S(int v) { return MulDiv(v, g_dpi, 96); }
 
@@ -122,6 +146,8 @@ public:
     std::function<void(int)> progress;     // 0..100
     std::function<void(const std::wstring&)> phase;
     std::atomic<bool> cancel{false};   // a downloadFile megszakítása (atomi, a letöltés háttérszálon fut)
+    aq_video::FetchStop* videoStop = nullptr;    // a videócsomag letöltésének kihagyása
+    std::function<void(bool)> canSkip;           // látszik-e a „Kihagyás” gomb
 
     Result run(const Options& opt) {
         Result res;
@@ -133,6 +159,7 @@ public:
             return res;
         }
         const std::wstring exe = joinPath(opt.installDir, L"Aqulify.exe");
+        removeStaleWorkDirs();   // egy korábban leállított telepítő letöltései; a sikere nem feltétel
 
         phase(T(Msg::setup_phaseClosing));
         closeRunningEngine(exe);
@@ -295,6 +322,16 @@ public:
 
         // 5. VB-CABLE, csak kérésre. Az Aqulify ekkor már teljesen települt: a hangkábel hibája ezen nem változtat.
         if (opt.installCable) res.cable = installCable(opt, res.defaultsLost);
+
+        // 6. A videó lejátszókönyvtára, utolsóként: a letöltése hosszú lehet, és a hibája a telepítésen nem változtat.
+        if (opt.video != video::Mode::None) {
+            res.video = installVideo(opt);
+            video::rememberChoice(res.video);
+            log(videoText(res.video));
+        }
+        // A Gépházban kiírt méret a videó közös könyvtárával együtt, csendes frissítés után is
+        const aq_video::package::Locked lib(joinPath(joinPath(knownFolder(FOLDERID_ProgramFiles), ee_analyzer::win::kVideoSubdir), ee_analyzer::win::kVideoDll));
+        if (lib.ok()) regWriteDword(HKEY_LOCAL_MACHINE, kUninstallKey, L"EstimatedSize", 12 * 1024 + static_cast<DWORD>(lib.size() / 1024));
         progress(100);
         phase(T(Msg::setup_phaseDone));
         res.ok = true;
@@ -303,6 +340,31 @@ public:
     }
 
 private:
+    video::Outcome installVideo(const Options& opt) {
+        fetch::WorkDir work;   // csak rendszergazdának írható: a letöltött fájl az ellenőrzésig sem cserélhető ki
+        aq_video::FetchStop none;
+        video::Hooks hooks;
+        hooks.workFile = [&] { return work.create() ? work.file(L"video.zip") : std::wstring(); };
+        hooks.step = [this](bool downloading) {
+            phase(T(downloading ? Msg::setup_phaseVideo : Msg::setup_phaseVideoInstall));
+            if (downloading) {
+                log(T(Msg::setup_logDownload, "url", aq_video::package::widen(aq_video::trustedLibs().front().zipUrl)));
+                progress(0);   // ennek a letöltésnek saját haladása van: 66 MB lassú neten percekig tart
+            } else {
+                progress(100);
+            }
+            if (canSkip) canSkip(downloading);
+        };
+        int last = -1;
+        hooks.progress = [&](uint64_t a, uint64_t t) {
+            if (const int p = t ? static_cast<int>(100 * a / t) : 0; p != last) progress(last = p);
+        };
+        const video::Outcome o = video::install(opt.video, opt.videoFound, opt.videoFile, opt.videoShared, aq_video::trustedLibs(),
+                                                videoStop ? *videoStop : none, hooks);
+        if (canSkip) canSkip(false);
+        return o;
+    }
+
     /** A gyártó csomagjának letöltése, ellenőrzése és a telepítőjének futtatása (cable_ops.hpp). */
     cable::Result installCable(const Options& opt, bool& defaultsLost) {
         progress(92);
@@ -436,6 +498,11 @@ int runUninstall(bool silent) {
         bool misplaced = false;
         if (!deleteTree(d, &misplaced)) leftBehind += L"\n" + leftBehindText(d, misplaced);
     };
+    {   // a videó közös könyvtára a programmal együtt törlődik; a felhasználó saját példánya a mentett adatokkal
+        const std::wstring shared = joinPath(knownFolder(FOLDERID_ProgramFiles), ee_analyzer::win::kVideoSubdir);
+        bool misplaced = false;
+        if (!video::uninstall(shared, &misplaced)) leftBehind += L"\n" + leftBehindText(shared, misplaced);
+    }
     DeleteFileW(joinPath(knownFolder(FOLDERID_PublicDesktop), L"Aqulify.lnk").c_str());
     removeDir(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
     regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
@@ -474,11 +541,11 @@ int runUninstall(bool silent) {
 }
 
 // ------------------------------------------------------------------ varázsló ablak
-enum Page { kWelcome, kOptions, kCable, kProgress, kFinish };
+enum Page { kWelcome, kOptions, kVideo, kCable, kProgress, kFinish };
 enum Ctl : int {
     IDC_BACK = 1001, IDC_NEXT, IDC_CANCEL, IDC_BROWSE, IDC_DIR, IDC_CHK_APO, IDC_CHK_DLAPO, IDC_CHK_AUTO,
     IDC_CHK_DESK, IDC_CHK_LAUNCH, IDC_CHK_REBOOT, IDC_PROGRESS, IDC_LOG, IDC_PHASE, IDC_CHK_CABLE,
-    IDC_CABLE_LINK
+    IDC_CABLE_LINK, IDC_VIDEO_GET, IDC_VIDEO_HAVE, IDC_VIDEO_LATER, IDC_VIDEO_BROWSE
 };
 // Az ablak belső magassága és az alsó gombsor helye. A hangkábel saját oldala (a gyártó által kért sorokkal) és a
 // leghosszabb záró szöveg szabja meg: 125% fölött a betűk kerekítése miatt a szöveg az aránynál több helyet kér, és a
@@ -492,6 +559,10 @@ constexpr UINT WM_INST_LOG = WM_APP + 10;
 constexpr UINT WM_INST_PROGRESS = WM_APP + 11;
 constexpr UINT WM_INST_PHASE = WM_APP + 12;
 constexpr UINT WM_INST_DONE = WM_APP + 13;
+constexpr UINT WM_INST_SKIP = WM_APP + 14;   // wParam: látszik-e a „Kihagyás” gomb
+
+/** Mi van már a gépen a videóhoz, és hol. */
+struct VideoState { video::Places places; video::Found found; };
 
 class Wizard {
 public:
@@ -502,6 +573,13 @@ public:
         // A hangkábel oldala ARM64-en nem jelenik meg; ha a kábel már a gépen van, az oldal ezt írja ki ajánlat helyett
         cableOffered_ = !cable::isArm64Windows();
         cablePresence_ = cableOffered_ ? cable::cablePresence() : cable::Presence::Absent;
+        // A videó könyvtárának keresése háttérben: egy meglévő példány végigolvasása 160 MB
+        videoSearch_ = std::async(std::launch::async, [] {
+            VideoState s;
+            s.places = video::systemPlaces();
+            s.found = video::find(s.places, aq_video::trustedLibs());
+            return s;
+        });
 
         // Az ablak férjen el a munkaterületen (a tálca fölött): nagy nagyításnál vagy kis képernyőn az egész
         // elrendezést a betűkkel együtt arányosan kisebbre vesszük, különben a gombsor a tálca alá kerülne.
@@ -650,6 +728,8 @@ private:
                                     { "licence", "vb-audio.com/Services/licensing.htm" } });
         lblCableNote_ = add(L"STATIC", cableNote.c_str(), SS_LEFT, 28, 306, 564, 138, 0, &pCable_);
 
+        createVideoPage();
+
         // 3. Folyamat
         lblPhase_ = add(L"STATIC", T(Msg::setup_preparing).c_str(), SS_LEFT, 28, 104, 570, 22, IDC_PHASE, &pProgress_);
         prog_ = add(PROGRESS_CLASSW, L"", 0, 28, 132, 564, 20, IDC_PROGRESS, &pProgress_);
@@ -667,6 +747,83 @@ private:
                          WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 28, kSeparatorY - 42, 560, 34, IDC_CHK_REBOOT, &pFinish_);
         SendMessageW(chkLaunch_, BM_SETCHECK, BST_CHECKED, 0);
         updateApoTexts();
+    }
+
+    /** A sima betűvel írt szöveg magassága képpontban, a megadott (tervezési egységben értett) szélességen tördelve. */
+    int textHeight(const std::wstring& text, int w) const {
+        RECT r{ 0, 0, S(w), 0 };
+        HDC dc = GetDC(hwnd_);
+        HGDIOBJ old = SelectObject(dc, font_);
+        DrawTextW(dc, text.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, old);
+        ReleaseDC(hwnd_, dc);
+        return r.bottom;
+    }
+
+    /** 2c. Videó: csak akkor jelenik meg, ha a könyvtár nincs a gépen. A hosszabb bevezető a többi sort lejjebb tolja. */
+    void createVideoPage() {
+        using namespace layout;
+        const aq_video::TrustedLib& lib = aq_video::trustedLibs().front();
+        const auto mb = [](uint64_t bytes) { return std::to_string((bytes + 500000) / 1000000); };
+        add(L"STATIC", T(Msg::setup_videoTitle).c_str(), SS_LEFT, 28, 104, 560, 32, 0, &pVideo_, fontBig_);
+        const std::wstring text = T(Msg::setup_videoText);
+        const int h = MulDiv(textHeight(text, kVideoW), 96, g_dpi) + 1, dy = std::max(0, h - kVideoTextH);
+        add(L"STATIC", text.c_str(), SS_LEFT | SS_NOPREFIX, 28, kVideoTextY, kVideoW, std::max(h, kVideoTextH), 0, &pVideo_);
+        radGet_ = add(L"BUTTON", T(Msg::setup_videoGet).c_str(), WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 28, 194 + dy, kVideoW, kVideoRadioH, IDC_VIDEO_GET, &pVideo_);
+        const std::wstring info = aq_i18n::fmtw(Msg::setup_videoGetInfo, { { "mb", mb(lib.zipBytes) }, { "disk", mb(lib.bytes) }, { "source", lib.source }, { "license", lib.license } });
+        lblGetInfo_ = add(L"STATIC", info.c_str(), SS_LEFT | SS_NOPREFIX, kVideoInfoX, 219 + dy, kVideoInfoW, kVideoInfoH, 0, &pVideo_);
+        radHave_ = add(L"BUTTON", T(Msg::setup_videoHave).c_str(), BS_AUTORADIOBUTTON, 28, 252 + dy, kVideoHaveW, kVideoRadioH, IDC_VIDEO_HAVE, &pVideo_);
+        lblHaveInfo_ = add(L"STATIC", aq_video::package::widen(lib.zipName).c_str(), SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, kVideoInfoX, 277 + dy, kVideoInfoW, kVideoInfoH, 0, &pVideo_);
+        radLater_ = add(L"BUTTON", T(Msg::setup_videoLater).c_str(), BS_AUTORADIOBUTTON, 28, 310 + dy, kVideoW, kVideoRadioH, IDC_VIDEO_LATER, &pVideo_);
+        btnVideoBrowse_ = add(L"BUTTON", T(Msg::setup_browse).c_str(), WS_TABSTOP | WS_GROUP | WS_DISABLED | BS_PUSHBUTTON, 496, 250 + dy, 96, 28, IDC_VIDEO_BROWSE, &pVideo_);
+        add(L"STATIC", T(Msg::setup_videoNote).c_str(), SS_LEFT | SS_NOPREFIX, 28, kVideoNoteY + dy, kVideoW, kSeparatorY - kVideoNoteY - dy - 6, 0, &pVideo_);
+        SendMessageW(radGet_, BM_SETCHECK, BST_CHECKED, 0);
+    }
+
+    bool checked(HWND c) const { return SendMessageW(c, BM_GETCHECK, 0, 0) == BST_CHECKED; }
+
+    /** A keresés eredménye; az első híváskor megvárja (a Beállítások oldalig rendszerint kész). */
+    const VideoState& videoState() {
+        if (videoSearch_.valid()) {
+            const HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+            video_ = videoSearch_.get();
+            SetCursor(old);
+        }
+        return video_;
+    }
+    /** Kérdezünk-e: csak hiányzó könyvtárnál, és ha korábban nem a „Később” volt a válasz. */
+    bool videoAsked() { return videoState().found.kind == video::Found::Kind::None && !video::chosenLater(); }
+
+    /** A letöltött ZIP kiválasztása; azonnal kiderül, hogy a várt fájl-e. */
+    void browseVideo() {
+        IFileOpenDialog* dlg = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, reinterpret_cast<void**>(&dlg)))) return;
+        const COMDLG_FILTERSPEC zip{ L"ZIP", L"*.zip" };
+        dlg->SetFileTypes(1, &zip);
+        IShellItem* start = nullptr;
+        if (!videoState().places.downloads.empty() && SUCCEEDED(SHCreateItemFromParsingName(videoState().places.downloads.c_str(), nullptr, IID_PPV_ARGS(&start)))) {
+            dlg->SetDefaultFolder(start);
+            start->Release();
+        }
+        if (SUCCEEDED(dlg->Show(hwnd_))) {
+            IShellItem* item = nullptr;
+            PWSTR path = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item))) {
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    std::string why;
+                    const std::wstring p = path, name = std::filesystem::path(p).filename().wstring();
+                    const HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+                    const bool good = aq_video::checkPackage(p, aq_video::trustedLibs(), why) == aq_video::PackageResult::Ok;
+                    SetCursor(old);
+                    videoFile_ = good ? p : std::wstring();
+                    SetWindowTextW(lblHaveInfo_, (good ? T(Msg::setup_videoPickOk, "file", name)
+                                                       : T(Msg::setup_videoPickWrong, "file", aq_video::package::widen(aq_video::trustedLibs().front().zipName))).c_str());
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
     }
 
     void updateApoTexts() {
@@ -688,9 +845,9 @@ private:
 
     void showPage(Page p) {
         page_ = p;
-        for (auto* v : { &pWelcome_, &pOptions_, &pCable_, &pProgress_, &pFinish_ })
+        for (auto* v : { &pWelcome_, &pOptions_, &pVideo_, &pCable_, &pProgress_, &pFinish_ })
             for (HWND c : *v) ShowWindow(c, SW_HIDE);
-        std::vector<HWND>& cur = p == kWelcome ? pWelcome_ : p == kOptions ? pOptions_ : p == kCable ? pCable_
+        std::vector<HWND>& cur = p == kWelcome ? pWelcome_ : p == kOptions ? pOptions_ : p == kVideo ? pVideo_ : p == kCable ? pCable_
                                  : p == kProgress ? pProgress_ : pFinish_;
         for (HWND c : cur) ShowWindow(c, SW_SHOW);
         if (p == kOptions) updateApoTexts();
@@ -704,9 +861,9 @@ private:
         if (p == kFinish) ShowWindow(chkReboot_, rebootSuggested() ? SW_SHOW : SW_HIDE);
         if (p == kFinish) ShowWindow(chkLaunch_, result_.ok ? SW_SHOW : SW_HIDE);
 
-        // A telepítés az utolsó beállító oldalról indul: ez a hangkábel oldala, ha megjelenik, különben a Beállítások
-        const bool lastBeforeInstall = p == kCable || (p == kOptions && !cableOffered_);
-        EnableWindow(btnBack_, p == kOptions || p == kCable);
+        // A telepítés az utolsó beállító oldalról indul: ez a hangkábel oldala, ha megjelenik, különben a videóé vagy a Beállítások
+        const bool lastBeforeInstall = p == kCable || (!cableOffered_ && (p == kVideo || (p == kOptions && !videoAsked())));
+        EnableWindow(btnBack_, p == kOptions || p == kVideo || p == kCable);
         ShowWindow(btnBack_, p == kFinish || p == kProgress ? SW_HIDE : SW_SHOW);
         SetWindowTextW(btnNext_, (lastBeforeInstall ? T(Msg::btn_install) : p == kFinish ? T(Msg::btn_finish) : T(Msg::btn_next)).c_str());
         SetWindowPos(btnNext_, nullptr, S(p == kFinish ? 510 : 402), S(kButtonsY), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
@@ -764,6 +921,15 @@ private:
         // A hangkábelt csak a saját oldalán bejelölt négyzet kéri; ha az oldal nem jelent meg, vagy a kábel már megvan, nem
         opt_.installCable = cableOffered_ && cablePresence_ != cable::Presence::Working &&
                             SendMessageW(chkCable_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        const VideoState& v = videoState();
+        opt_.videoShared = v.places.shared;
+        opt_.videoFound = v.found;
+        opt_.videoFile = videoFile_;
+        opt_.video = v.found.kind != video::Found::Kind::None ? video::Mode::UseFound
+                     : !videoAsked()                          ? video::Mode::None
+                     : checked(radHave_)                      ? video::Mode::File
+                     : checked(radLater_)                     ? video::Mode::Later
+                                                              : video::Mode::Download;
         showPage(kProgress);
 
         HWND h = hwnd_;
@@ -772,6 +938,8 @@ private:
             ins.log = [h](const std::wstring& s) { PostMessageW(h, WM_INST_LOG, 0, reinterpret_cast<LPARAM>(new std::wstring(s))); };
             ins.progress = [h](int p) { PostMessageW(h, WM_INST_PROGRESS, static_cast<WPARAM>(p), 0); };
             ins.phase = [h](const std::wstring& s) { PostMessageW(h, WM_INST_PHASE, 0, reinterpret_cast<LPARAM>(new std::wstring(s))); };
+            ins.videoStop = &videoStop_;
+            ins.canSkip = [h](bool on) { PostMessageW(h, WM_INST_SKIP, on, 0); };
             auto* r = new Result(ins.run(opt_));
             PostMessageW(h, WM_INST_DONE, 0, reinterpret_cast<LPARAM>(r));
         });
@@ -820,6 +988,7 @@ private:
         SetTextColor(dc, RGB(120, 220, 255));
         const std::wstring sub = T(page_ == kWelcome ? Msg::setup_subWelcome
                                    : page_ == kOptions ? Msg::setup_subOptions
+                                   : page_ == kVideo ? Msg::setup_videoTitle
                                    : page_ == kCable ? Msg::setup_subCable
                                    : page_ == kProgress ? Msg::setup_subProgress
                                    : Msg::setup_subFinish);
@@ -851,6 +1020,7 @@ private:
             case WM_CTLCOLORSTATIC: {
                 HDC dc = reinterpret_cast<HDC>(wp);
                 SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+                if (const HWND c = reinterpret_cast<HWND>(lp); c == lblGetInfo_ || c == lblHaveInfo_) SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
                 return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
             }
             case WM_NOTIFY: {
@@ -867,6 +1037,12 @@ private:
                         if (page_ == kWelcome) showPage(kOptions);
                         else if (page_ == kOptions) {
                             if (!readOptions()) return 0;
+                            if (videoAsked()) showPage(kVideo);
+                            else if (cableOffered_) showPage(kCable);
+                            else startInstall();
+                        } else if (page_ == kVideo) {
+                            if (checked(radHave_) && videoFile_.empty()) browseVideo();   // fájl nélkül nem megyünk tovább
+                            if (checked(radHave_) && videoFile_.empty()) return 0;
                             if (cableOffered_) showPage(kCable);
                             else startInstall();
                         } else if (page_ == kCable) startInstall();
@@ -874,14 +1050,22 @@ private:
                         return 0;
                     case IDC_BACK:
                         if (page_ == kOptions) showPage(kWelcome);
-                        else if (page_ == kCable) showPage(kOptions);
+                        else if (page_ == kVideo) showPage(kOptions);
+                        else if (page_ == kCable) showPage(videoAsked() ? kVideo : kOptions);
                         return 0;
                     case IDC_CANCEL:
-                        if (page_ != kProgress &&
+                        if (page_ == kProgress) {   // ilyenkor ez a „Kihagyás”: csak a videócsomag letöltése alatt él
+                            EnableWindow(btnCancel_, FALSE);
+                            videoStop_.cancel();
+                        } else if (page_ != kProgress &&
                             MessageBoxW(hwnd_, T(Msg::setup_cancelConfirm).c_str(), L"Aqulify", MB_ICONQUESTION | MB_YESNO) == IDYES)
                             DestroyWindow(hwnd_);
                         return 0;
                     case IDC_BROWSE: browse(); return 0;
+                    case IDC_VIDEO_GET: case IDC_VIDEO_HAVE: case IDC_VIDEO_LATER:
+                        EnableWindow(btnVideoBrowse_, checked(radHave_));
+                        return 0;
+                    case IDC_VIDEO_BROWSE: browseVideo(); return 0;
                     case IDC_CHK_APO:
                         EnableWindow(chkDlApo_, SendMessageW(chkApo_, BM_GETCHECK, 0, 0) == BST_CHECKED);
                         return 0;
@@ -900,6 +1084,10 @@ private:
             }
             case WM_INST_PROGRESS:
                 SendMessageW(prog_, PBM_SETPOS, wp, 0);
+                return 0;
+            case WM_INST_SKIP:
+                SetWindowTextW(btnCancel_, T(wp ? Msg::btn_skip : Msg::btn_cancel).c_str());
+                EnableWindow(btnCancel_, wp != 0);
                 return 0;
             case WM_INST_DONE: {
                 std::unique_ptr<Result> r(reinterpret_cast<Result*>(lp));
@@ -923,8 +1111,10 @@ private:
                     if (result_.defaultsLost) cableLine += L"\n" + T(Msg::setup_defaultsNotRestored);
                     if (result_.apoInstalledNow) t += T(Msg::setup_doneReboot) + L"\n";
                     if (!cableLine.empty()) t += cableLine + L"\n";
-                    if (result_.apoInstalledNow || !cableLine.empty()) t += L"\n";
-                    t += T(Msg::setup_doneTray);
+                    if (const std::wstring v = videoText(result_.video); !v.empty()) t += v + L"\n";
+                    if (result_.apoInstalledNow || !cableLine.empty() || result_.video != video::Outcome::NotRequested) t += L"\n";
+                    // Ha több lépés is meghiúsult (pl. internet nélkül), a hibák fontosabbak a tálcáról szóló tudnivalónál
+                    if (const std::wstring all = t + T(Msg::setup_doneTray); textHeight(all, layout::kFinishTextW) <= S(kSeparatorY - 214)) t = all;
                     SetWindowTextW(lblFinText_, t.c_str());
                     if (cable::installedNow(result_.cable.outcome))
                         SetWindowTextW(chkReboot_, T(Msg::setup_chkRebootCable).c_str());
@@ -962,6 +1152,12 @@ private:
         return self ? self->handle(msg, wp, lp) : DefWindowProcW(h, msg, wp, lp);
     }
 
+    std::future<VideoState> videoSearch_;
+    VideoState video_;
+    aq_video::FetchStop videoStop_;
+    std::wstring videoFile_;   // a kiválasztott és jónak talált ZIP
+    HWND radGet_{}, radHave_{}, radLater_{}, lblGetInfo_{}, lblHaveInfo_{}, btnVideoBrowse_{};
+
     HINSTANCE inst_ = nullptr;
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr, fontBig_ = nullptr, fontTitle_ = nullptr;
@@ -971,7 +1167,7 @@ private:
     EqApoInfo apo_;
     Result result_;
     std::thread worker_;
-    std::vector<HWND> pWelcome_, pOptions_, pCable_, pProgress_, pFinish_;
+    std::vector<HWND> pWelcome_, pOptions_, pVideo_, pCable_, pProgress_, pFinish_;
     bool cableOffered_ = false;
     cable::Presence cablePresence_ = cable::Presence::Absent;
     HWND chkCable_{}, lblCablePresent_{}, lblCableNote_{};
@@ -1007,9 +1203,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         rc = runUninstall(silent);
     } else if (silent) {
         Options opt;
-        opt.installDir = defaultInstallDir();
-        const size_t d = cmd.find(L"/D=");
-        if (d != std::wstring::npos) opt.installDir = cmd.substr(d + 3);
+        opt.installDir = silentInstallDir(cmd, defaultInstallDir());
+        if (opt.installDir.empty()) {   // használhatatlan /D=: nem telepítünk máshová
+            CoUninitialize();
+            return 1;
+        }
         opt.integrateApo = !hasSwitch(cmd, L"/noapo");
         opt.downloadApo = hasSwitch(cmd, L"/downloadapo");
         // A hangkábelt csak a pontos, önálló /DOWNLOADCABLE kapcsoló kéri (útvonalrész vagy részszó nem)

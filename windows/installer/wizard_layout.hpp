@@ -15,6 +15,12 @@ namespace aether_setup::layout {
 /** Ennél kisebb nagyításra nem megyünk le (a 96 a 100%): az alatt a szöveg már olvashatatlan volna. */
 inline constexpr int kMinDpi = 60;
 
+/** A videós oldal: a bevezető alatti sorok helye kétsoros bevezetővel; ha a szöveg hosszabb, ennyivel lejjebb csúsznak. */
+inline constexpr int kVideoTextY = 144, kVideoTextH = 40, kVideoW = 564, kVideoRadioH = 24, kVideoInfoX = 46, kVideoInfoW = 546, kVideoInfoH = 20,
+                     kVideoHaveW = 460, kVideoNoteY = 352;
+/** A záró oldal szövegének magassága. */
+inline constexpr int kFinishTextW = 560;
+
 /** Tervezési egység képpontban az adott nagyításnál (ugyanaz a kerekítés, mint a MulDiv-é, nem negatív értékekre). */
 inline int scaled(int units, int dpi) { return static_cast<int>((static_cast<long long>(units) * dpi + 48) / 96); }
 

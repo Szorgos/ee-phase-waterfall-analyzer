@@ -209,7 +209,7 @@ if(NOT WIN32)
     target_link_libraries(aq_faad PUBLIC m)
 endif()
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/marks.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/lyrics.cpp src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_faad soxr Threads::Threads)
@@ -292,6 +292,14 @@ target_link_libraries(test_quiet PRIVATE aq_player ee_dsp_core Threads::Threads)
 if(WIN32)
     target_link_libraries(test_quiet PRIVATE ws2_32 iphlpapi)
 endif()
+
+# 9b. Tesztalkalmazás: részlet ismétlése, megállás a szám végén és időre, jelölések, és az üzeneteik
+add_executable(test_playback src/test_playback.cpp)
+target_link_libraries(test_playback PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_playback PRIVATE ws2_32 iphlpapi)
+endif()
+target_compile_definitions(test_playback PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
 # 9v2. Tesztalkalmazás: videó a sorban (motoroldal): elosztó, leállás megvárása, gazda, üzenetek, folytatás, régi mentés
 add_executable(test_video_queue src/test_video_queue.cpp)
@@ -594,7 +602,7 @@ if(WIN32)
         set(AQ_VIDEO_WIN_SRC windows/gui/video_surface_win.cpp windows/gui/video_gpu_win.cpp windows/gui/video_platform_win.cpp windows/gui/video_package_win.cpp)
         set_source_files_properties(windows/gui/video_window_win.cpp windows/tools/video_layer_check.cpp
             windows/tools/video_film_check.cpp windows/tools/video_size_check.cpp ${AQ_VIDEO_WIN_SRC} PROPERTIES COMPILE_DEFINITIONS "_WIN32_WINNT=0x0A00;WINVER=0x0A00")   # Windows 10: GetDpiForWindow, DirectComposition-ablak
-        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
+        set(AQ_VIDEO_WIN_LIB d3d11 dxgi dcomp windowscodecs winhttp ole32 oleaut32 shell32 shlwapi user32 gdi32 uuid)
         add_executable(AqulifyGui WIN32 windows/gui/aether_gui.cpp windows/gui/video_window_win.cpp ${AQ_VIDEO_WIN_SRC}
             src/video_film.cpp src/video_thumbs.cpp ${EE_RES_DIR}/gui.rc)
         target_link_libraries(AqulifyGui PRIVATE ${AQ_VIDEO_WIN_LIB})
@@ -974,7 +982,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
             # Videó az ablakban (libmpv, futás közben betöltve): a kép rajzolásához a GTK saját függőségei kellenek
             pkg_check_modules(AQ_VIDEO_WINDOW IMPORTED_TARGET epoxy wayland-client wayland-egl)
             if(AQ_VIDEO_WINDOW_FOUND)
-                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp src/video_thumbs.cpp src/video_platform_linux.cpp)
+                target_sources(aqulify-gui PRIVATE src/video_window_linux.cpp src/video_film.cpp src/video_thumbs.cpp src/video_platform_linux.cpp)
                 target_link_libraries(aqulify-gui PRIVATE PkgConfig::AQ_VIDEO_WINDOW Threads::Threads)
                 target_compile_definitions(aqulify-gui PRIVATE AQ_HAVE_VIDEO_WINDOW)
             else()
@@ -1060,6 +1068,10 @@ if(WIN32)
     target_include_directories(test_verified_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(test_verified_fetch PRIVATE winhttp wintrust crypt32 bcrypt advapi32 shell32 ole32)
     # A VB-CABLE felajánlott telepítése: parancssor, felismerés, kicsomagolás, rögzített lista, a telepítő ellenőrzése
+    # A videócsomag beszerzése a telepítőben: helyi próbakiszolgálóval, ideiglenes mappákban
+    add_executable(test_video_setup src/test_video_setup.cpp)
+    target_include_directories(test_video_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_video_setup PRIVATE ws2_32 winhttp wintrust crypt32 bcrypt advapi32 shell32 shlwapi ole32 oleaut32 user32 gdi32 uuid)
     add_executable(test_cable_setup src/test_cable_setup.cpp)
     target_include_directories(test_cable_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(test_cable_setup PRIVATE winhttp wintrust crypt32 bcrypt advapi32 shell32 ole32)

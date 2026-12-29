@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, CircleHelp, X } from "lucide-react";
 import { openHelp } from "@/help/helpStore";
@@ -17,13 +17,16 @@ export const QUIET_ARTICLE = "audiofil-huncutsag";
 function QuietHelp({ name }: { name: string }) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  // Az ablak a Beállítások területén belül marad: a fejlécre és a lejátszósávra hosszú szövegnél sem lóg rá
+  const [area, setArea] = useState<Element | null>(null);
   return (
-    <Popover.Root>
-      <Popover.Trigger className="aq-quiet-help" aria-label={t("help.linkTitle", { title: name })} data-testid="btn-quiet-help">
+    <Popover.Root onOpenChange={(open) => { if (open) setArea(trigger.current?.closest(".aq-set") ?? null); }}>
+      <Popover.Trigger ref={trigger} className="aq-quiet-help" aria-label={t("help.linkTitle", { title: name })} data-testid="btn-quiet-help">
         <CircleHelp size={15} aria-hidden="true" />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner className="aq-popover-positioner" sideOffset={8} align="start" collisionPadding={8}>
+        <Popover.Positioner className="aq-popover-positioner" sideOffset={8} align="start" collisionBoundary={area ?? undefined} collisionPadding={area ? 0 : 8}>
           <Popover.Popup className="aq-popover-panel aq-quiet-pop" data-testid="quiet-help">
             <header>
               <Popover.Title className="m-0 text-[15px] font-semibold text-ink">{name}</Popover.Title>

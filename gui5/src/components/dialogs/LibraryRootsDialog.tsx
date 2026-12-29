@@ -339,6 +339,7 @@ export function LibraryRootsDialog() {
                     className="aq-btn h-[28px] text-[12px]"
                     disabled={isRemoteNonAdmin}
                     onClick={openServerBrowse}
+                    title={t("library.browseBtnTitle")}
                     data-testid="btn-library-server-browse"
                   >
                     <Folder size={12} aria-hidden="true" />

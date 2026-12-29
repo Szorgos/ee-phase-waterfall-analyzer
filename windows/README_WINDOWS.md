@@ -10,9 +10,11 @@ Futtasd az **`Aqulify-Setup.exe`**-t. A varázsló:
 4. Start menü és asztali parancsikont, opcionálisan automatikus indítást hoz létre;
 5. bejegyzi magát a *Gépház → Alkalmazások* (Programok és szolgáltatások) listába, rendes eltávolítóval.
 
+**Videólejátszás:** a filmekhez egy külön lejátszócsomag kell, az mpv projekt könyvtára (libmpv, GPLv3), amelyet nem az Aqulify készít és nem tartalmaz a telepítő. A varázsló előbb megnézi, megvan-e már; ha igen, nem kérdez. Ha hiányzik, három mód közül lehet választani: a telepítő letölti a kiadó oldaláról (66 MB, a gépen 160 MB), kiválasztasz egy már letöltött fájlt, vagy az első film megnyitásakor szerzed be. Csak az a fájl kerül a helyére, amelynek a mérete és az SHA-256 összege egyezik az ellenőrzött változatéval. A helye: `C:\Program Files\Aqulify\video`. Sikertelen letöltésnél az Aqulify attól még települ. Csendes telepítésnél és egykattintásos frissítésnél nincs kérdés és nincs letöltés.
+
 Frissítéskor ugyanezt a telepítőt kell futtatni. A futó motort bezárja, és a zenelejátszás közben zárolt plugin-DLL-t is kicseréli: a régi példány félreáll, és újraindításkor törlődik.
 
-Az **eltávolító** visszavonja az `Include` sort, és törli a plugint, a parancsikonokat, az automatikus indítást és az Aqulify saját programfájljait. Ha a programmappában más fájl is van, az a mappával együtt megmarad. A hangkábelhez nem nyúl. A mentett beállítások törléséről külön rákérdez. Az Equalizer APO megmarad.
+Az **eltávolító** visszavonja az `Include` sort, és törli a plugint, a parancsikonokat, az automatikus indítást és az Aqulify saját programfájljait, a videó közös könyvtárával együtt. Ha a programmappában más fájl is van, az a mappával együtt megmarad. A hangkábelhez nem nyúl. A mentett beállítások törléséről külön rákérdez. Az Equalizer APO megmarad.
 
 Csendes telepítés (rendszergazdáknak):
 
@@ -21,7 +23,7 @@ Aqulify-Setup.exe /S [/LAUNCH] [/NOAPO] [/DOWNLOADAPO] [/DOWNLOADCABLE] [/D=C:\M
 "C:\Program Files\Aqulify\Uninstall.exe" /uninstall /S
 ```
 
-A `/D=` legyen az utolsó kapcsoló. A `/DOWNLOADCABLE` letölti és telepíti a VB-CABLE hangkábelt ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. Csendes módban a hangkábelt csak ez a kapcsoló kéri; a programon belüli frissítés soha.
+A `/D=` legyen az utolsó kapcsoló; a mappa idézőjelben is állhat, teljes útvonallal. Használhatatlan mappánál a telepítő 1-es kóddal leáll, és nem telepít máshová. A `/DOWNLOADCABLE` letölti és telepíti a VB-CABLE hangkábelt ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. Csendes módban a hangkábelt csak ez a kapcsoló kéri; a programon belüli frissítés soha.
 
 | Kilépési kód (csendes mód) | Jelentés |
 | --- | --- |

@@ -11,6 +11,9 @@
  *   esemény a megnyitás jelét (token) viszi; a régi jelű esemény kiesik. Ugyanaz a film újra megnyitva új jelet kap.
  * - A leállás akkor kész, ha a gazda visszajelezte (stopped / ended / error), vagy a kapcsolata megszűnt. A sor a zenét
  *   csak ezután indítja (waitStopped), így a kettő nem szól egyszerre.
+ * - Amit az ablak a videó alapjain túl tud, azt a video_host "features" listája mondja meg (régi ablaknál hiányzik). A
+ *   "remember": a film megjegyzett beállításait a megnyitásban (video_open "settings") veszi át; aki nem ismeri, annak nem
+ *   küldjük, és az állapotban sem szerepelnek.
  * - A tényleges megjelenést (teljes képernyő, kijelző) a gazda "view" eseménye mondja meg; az állapotban ez áll, nem a kérés.
  * - Ha a gazda eltűnik, kHostGraceMs-ig visszatérhet ugyanazzal a tétellel (a video_host "token" mezője); utána a videó
  *   leálltnak számít, a helye megmarad.
@@ -18,6 +21,7 @@
  * Zárak: minden hívás bármely szálról jöhet; a visszahívások a saját zár nélkül futnak. A waitStopped nem hívható arról a
  * szálról, amely a gazda üzeneteit kézbesíti (a híd szála): azon azonnal visszatér.
  */
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -35,12 +39,14 @@
 namespace ee_analyzer::player {
 
 /**
- * A helyben megnyitott videófájlok: azonosító („v_” + az útvonal kivonata) -> útvonal, cím, hossz, és ahol a film
- * abbamaradt. A sor csak az azonosítót látja. Mentés: videos.json (csak ezen a gépen; útvonalakat tartalmaz).
+ * A helyben megnyitott videófájlok: azonosító („v_” + az útvonal kivonata) -> útvonal, cím, hossz, ahol a film
+ * abbamaradt, és ahogy a felhasználó nézte (sávok, arány, forgatás, igazítások). A sor csak az azonosítót látja.
+ * Mentés: videos.json (csak ezen a gépen; útvonalakat tartalmaz).
  */
 class VideoStore {
 public:
     using Save = std::function<void(const std::string& doc)>;
+    using Settings = std::map<std::string, std::string>;   // kulcs -> ellenőrzött JSON-érték
     static constexpr size_t kMaxItems = 500;          // a legrégebben használt esik ki
     static constexpr double kMinResumeSeconds = 30;   // ennél korábbról nincs folytatás
     static constexpr double kEndFraction = 0.95;      // a film végéhez közel (stáblista) sincs
@@ -79,6 +85,9 @@ public:
     /** A hely megjegyzése (a határokon kívül: törlése). Kikapcsolt folytatásnál nem csinál semmit. */
     void remember(const std::string& id, double position, double duration);
     void forget(const std::string& id) { remember(id, 0.0, 0.0); }
+    /** A film megjegyzett beállításai; az alapértékűek hiányoznak. A felhasználó ezeket látja és a lapon visszaállíthatja. */
+    Settings settings(const std::string& id) const;
+    void setSettings(const std::string& id, const Settings& s);
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
@@ -90,6 +99,7 @@ private:
     struct Entry {
         std::string id, path, title;
         double duration = 0.0, position = 0.0;
+        Settings settings;
         bool url = false;   // hálózati cím: csak a memóriában él, mert jelszó vagy kulcs is lehet benne
     };
     std::string docLocked() const;
@@ -177,7 +187,7 @@ private:
         uint64_t client = 0;
         bool ready = false;
         std::string mpv;
-        std::vector<std::string> decoders;
+        std::vector<std::string> decoders, features;
         std::string screensJson = "[]";
         std::vector<std::string> screenIds;
     };
@@ -191,6 +201,7 @@ private:
     void listThreadLocked();           // a listM_ alatt: a listákat készítő szál indítása
     Host* hostLocked(uint64_t client);
     Host* bestHostLocked();
+    static bool can(const Host& h, const char* feature) { return std::find(h.features.begin(), h.features.end(), feature) != h.features.end(); }
     void cmdLocked(Out& o, const std::string& body);
     void stopLocked(Out& o, const char* error = "");
     void ackLocked();                  // a leállítás visszaigazolva
@@ -223,6 +234,7 @@ private:
     double pos_ = 0.0, duration_ = 0.0, startedAt_ = 0.0;
     bool advancing_ = false;           // a gazda szerint most megy (a hely interpolálható)
     bool wantPlay_ = false;
+    bool remember_ = false;            // a mostani gazda átveszi a megjegyzett beállításokat: a változásukat is megjegyezzük
     clock::time_point posAt_{}, lastEvent_{}, lostAt_{}, savedAt_{};
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;

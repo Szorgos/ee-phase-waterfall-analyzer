@@ -8,6 +8,7 @@
  * Jelenetek a fájl nevében: "ismeretlen" (nem médiafájl), "nincsdekoder" (a kép kodekjéhez nincs dekóder), "ketsav" (az első
  * hangsáv nem játszható), "csakhang" (nincs kép), minden más: rendes film.
  */
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -100,7 +101,7 @@ struct Mpv {
         props[t + "id"] = std::to_string(id);
         props[t + "default"] = def ? "yes" : "no";
         props[t + "selected"] = "no";
-        if (std::string(type) == "video") { props[t + "demux-w"] = "3840"; props[t + "demux-h"] = "2160"; }
+        if (std::string(type) == "video") { props[t + "demux-w"] = "3840"; props[t + "demux-h"] = "2160"; props[t + "demux-fps"] = "24"; }
         props[t + "demux-channel-count"] = std::string(type) == "audio" ? "6" : "";
     }
     /** A választott sávok a "vid", "aid", "sid" szerint; dekóder nélküli sáv nem lehet az. */
@@ -177,6 +178,12 @@ struct Mpv {
             put("time-pos", std::to_string(to));
             put("eof-reached", "no");
             simple(aq_mpv::kPlaybackRestart);
+        } else if (a[0] == "set") {
+            put(a[1], a[2]);
+        } else if (a[0] == "change-list" && a[2] == "clr") {
+            put(a[1], "");
+        } else if (a[0] == "change-list" && a[2] == "append") {
+            put(a[1], (props[a[1]].empty() ? "" : props[a[1]] + "|") + a[3]);
         } else if (a[0] == "screenshot-to-file") {
             if (!(std::ofstream(std::filesystem::path(std::u8string(a[1].begin(), a[1].end()))) << "png")) error = -1;
         }
@@ -191,10 +198,10 @@ struct Mpv {
         for (const auto& s : log) n += s.rfind(start, 0) == 0;
         return n;
     }
-    /** Az első olyan bejegyzés helye, amely így kezdődik (-1: nincs). */
-    int at(const std::string& start) {
+    /** Az első olyan bejegyzés helye a from-tól, amely így kezdődik (-1: nincs). */
+    int at(const std::string& start, int from = 0) {
         std::lock_guard<std::mutex> l(m);
-        for (size_t i = 0; i < log.size(); ++i) if (log[i].rfind(start, 0) == 0) return static_cast<int>(i);
+        for (size_t i = static_cast<size_t>(std::max(0, from)); i < log.size(); ++i) if (log[i].rfind(start, 0) == 0) return static_cast<int>(i);
         return -1;
     }
 };

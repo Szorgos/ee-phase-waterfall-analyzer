@@ -17,7 +17,8 @@
  *     ideiglenes mappája (TEMP/TMP) is a védett munkamappán belül van (WorkDir::makeTemp).
  *
  * Ismert korlátok: az elindított program gyerekfolyamatait nem fogjuk össze (nincs Job Object), ezért időkorlátnál
- * csak maga a program áll le; a megszakadt telepítés után ottmaradt régi munkamappákat nem takarítjuk; a 3010-es
+ * csak maga a program áll le; a megszakadt telepítés után ottmaradt munkamappát csak a következő telepítés törli, és
+ * csak egy nap után (removeStaleWorkDirs, install_ops.hpp); a 3010-es
  * („újraindítás kell”) kilépési kódot nem kezeljük külön.
  *
  * Minden hiba zárt: bármelyik lépés bukásánál a hívó hibakódot kap, és semmi nem indul el.
@@ -131,8 +132,11 @@ inline bool isProtectedDir(const std::wstring& path) {
     return ok;
 }
 
-/** Mappa törlése tartalmastul; csatolási pontot nem követ. Ami használatban van, újraindításkor törlődik. */
+/** Mappa törlése tartalmastul; csatolási pontot nem követ. Ami használatban van, újraindításkor törlődik; ami már nincs meg, nem kerül arra a listára. */
 inline void removeTree(const std::wstring& dir) {
+    const auto later = [](const std::wstring& p) {
+        if (const DWORD e = GetLastError(); e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    };
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
@@ -148,12 +152,12 @@ inline void removeTree(const std::wstring& dir) {
                 RemoveDirectoryW(p.c_str());
             } else {
                 SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
-                if (!DeleteFileW(p.c_str())) MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                if (!DeleteFileW(p.c_str())) later(p);
             }
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    if (!RemoveDirectoryW(dir.c_str())) MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    if (!RemoveDirectoryW(dir.c_str())) later(dir);
 }
 
 inline std::wstring programDataDir() {

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useVideoStore } from "@/store/videoStore";
+import { filmLeftText } from "@/utils/filmLeft";
 
 /** Film kis képe a sorban. A natív rész készíti és tárolja; ahol nincs (böngésző, ismeretlen fájl), filmikon látszik. */
 export function FilmThumb({ id }: { id: string }) {
@@ -24,9 +25,8 @@ export function ResumeRow() {
   const play = useVideoStore((s) => s.playKnown);
   const film = recent.find((x) => x.available && x.position > 0 && x.id !== current);
   if (!film) return null;
-  const left = Math.max(1, Math.ceil((film.duration - film.position) / 60));
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-  const text = film.duration <= 0 ? "" : left >= 60 ? t("video.leftHM", { h: Math.floor(left / 60), m: left % 60 }) : t("video.leftM", { m: left });
+  const text = film.duration <= 0 ? "" : filmLeftText(lang, film.duration, film.position);
   return (
     <button type="button" className="aq-vid-resume" onClick={() => play(film.id)} title={film.title} data-testid="btn-video-resume-row">
       <FilmThumb id={film.id} />

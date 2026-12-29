@@ -32,6 +32,10 @@
 .aq-harm-view { position: relative; flex: 1 1 0; min-height: 0; border-radius: 12px; background: var(--surface-0); box-shadow: 0 0 0 1px var(--border); overflow: hidden; }
 .aq-harm-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; font-size: 11px; color: var(--ink-muted); }
 .aq-harm-foot > [data-testid="harm-latency"] { font-family: var(--font-mono); white-space: nowrap; }
+/* A grafikon szünetének jelzése az alsó sorban áll: a tengelyfeliratokat nem takarja, és alacsony ablakban sem veszi el a kép helyét */
+.aq-harm-foot:has(> .aq-quiet) { flex-wrap: wrap; }
+.aq-harm-foot > .aq-quiet { margin-inline-start: auto; padding-block: 0; }
+.aq-harm-foot > .aq-quiet > div { padding-block: 3px; }
 .aq-harm-warn { display: inline-flex; align-items: center; gap: 10px; color: var(--warn-text); font-weight: 600; }
 .aq-harm-fieldset, .aq-harm-insp { display: contents; }
 /* Oldalt minden rész külön kártya, a keret kártyáival egyforma sarokkal (shell.css); az első sor helyet hagy a panel gombjainak */
@@ -170,6 +174,7 @@
 .aq-harm-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--ink-muted); }
 .aq-harm-split { padding-top: 10px; border-top: 1px solid var(--border); }
 .aq-harm-hint { margin: 0; font-size: 11px; line-height: 1.45; color: var(--ink-muted); }
+.aq-harm-insp .aq-harm-name { margin: 4px 0 10px; font-size: 15px; font-weight: 600; color: var(--ink); }
 .aq-harm-back, .aq-harm-more { display: inline-flex; align-items: center; gap: 5px; padding: 4px 6px; margin-inline-start: -6px; border: 0; border-radius: 8px; background: transparent; font: 600 13px var(--font-ui, inherit); color: var(--ink); cursor: pointer; }
 .aq-harm-more { justify-content: space-between; margin-inline: -6px; }
 .aq-harm-more > svg[data-open="true"] { transform: rotate(180deg); }

@@ -198,6 +198,8 @@ export interface NativeVideoInfo {
   mpv: string;
   decoders: string[];
   screens: VideoScreen[];
+  /** A 2. kör funkciói, amelyeket ez az ablak tud (video-2-kor-mezok); a motor visszajelzi a `video_state`-ben */
+  features?: string[];
   /** Van-e útmutató a hiányzó dekóderek pótlásához ezen a rendszeren (csak a lapé, a motor nem kapja meg) */
   codecGuide?: "fedora";
   /** Az ablak a behúzott zenefájlt is átadja (csak a lapé) */

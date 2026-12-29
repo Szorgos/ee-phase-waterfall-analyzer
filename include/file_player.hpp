@@ -165,11 +165,24 @@ public:
     void stop();
     /** Tekerés másodpercre (csak ismert hosszú fájlnál). */
     void seek(double seconds);
+    /** A részlet ismétlésének legrövidebb hossza (másodperc). */
+    static constexpr double kMinLoopSeconds = 0.5;
+    /**
+     * A hallott szám egy részletének ismétlése (másodperc, a szám elejétől). b < 0: csak az A pont van meg, még nincs ismétlés;
+     * a < 0: vége. A B-nél a dekóder A-ra ugrik: a hangfolyam nem szakad meg, a részlet mintapontosan ismétlődik, a varrat 5 ms-os
+     * átvezetés (DoP-nál átvezetés nélkül). Ha a hallott hely már a B-n túl van, azonnal A-ra ugrik. Új szám megnyitása törli.
+     * false: nincs szám, nem ismert a hossza (élő adás), vagy túl rövid a részlet; ilyenkor semmi nem változik.
+     */
+    bool setLoop(double a, double b);
+    /** A hallott szám ismétlése; false: nincs. b < 0: csak az A pont van meg. */
+    bool loop(double& a, double& b) const;
     /** A "media" parancsok (play / pause / toggle / seek); a next / previous a lejátszási soré (PlayQueue). */
     void command(const std::string& action, double value);
 
     bool hasTrack() const { return state_.load() != State::Idle; }
     bool isPlaying() const { return state_.load() == State::Playing; }
+    /** Mennyi ideje nem szól: 0, ha most szól; milliseconds::max(), ha még nem szólt. Bármely szálról, zár nélkül. */
+    std::chrono::milliseconds sincePlaying() const noexcept { return state_.sincePlaying(); }
     /**
      * A kimenet elengedése szünetelő vagy véget ért számnál: a szám és a hallott hely megmarad, de a hangeszköz
      * bezárul, így más (pl. a Windowsos rendszerhang-híd) kizárólagosan megnyithatja ugyanazt a DAC-ot. A play()
@@ -457,6 +470,9 @@ private:
         uint64_t total = 0;                 // a fájl hossza keretben (0: ismeretlen)
         uint64_t start = 0;                 // az idővonalon az első kerete
         uint64_t end = UINT64_MAX;          // az idővonalon az utolsó utáni kerete (a dekódolás végén derül ki)
+        uint64_t srcPos = 0;                // a dekóder helye a szám elejétől (a forrás, DoP-nál a DoP-folyam kereteiben)
+        struct Jump { uint64_t at, start; };
+        std::deque<Jump> jumps;             // részlet ismétlése: az idővonal at keretétől a szám eleje a start-ra esik
         uint64_t token = 0;
         bool bypassUpsample = false;
         bool fresh = true;                  // az első kerete még nem került a pufferbe (új szám jelzése)
@@ -507,6 +523,13 @@ private:
     void readSchedRT() noexcept;   // a hangszálon
     void stopLocked();
     void seekLocked(uint64_t frame, bool settleLead = false);
+    /** Az idővonal t kerete a számon belül hányadik (részlet ismétlésénél a varratok szerint). */
+    static uint64_t trackFrame(const Segment& s, uint64_t t);
+    /** Van-e ismétlendő részlet ebben a számban; in, out: a két pont keretben, a rate mintavételen. */
+    bool loopFramesLocked(const Segment& s, uint32_t rate, uint64_t& in, uint64_t& out) const;
+    bool loopIsForLocked(const Segment& s) const { return loopA_ >= 0.0 && s.token == loopToken_ && s.path == loopPath_; }
+    /** A következő adag a dekódertől a decodeBuf_-ba; a B pontnál átvezetés, és a dekóder A-ra áll (*jumped; *in: az A kerete). */
+    size_t readPcmLocked(Segment& s, bool* jumped, uint64_t* in);
     /** Új hangfolyam az első szakasszal (megnyitás, illetve eltérő mintavételű / módú következő szám). */
     bool startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged = false);
     /** Új szám a meglévő hangfolyamon (azonos mintavétel, kizárólagos mód); streamStopped: a kimenet állt. */
@@ -548,6 +571,10 @@ private:
 
     std::deque<Segment> segs_;             // elöl a hallott (vagy korábbi), hátul a dekódolás alatt álló szám
     std::unique_ptr<Segment> pending_;      // a következő szám eltérő mintavétellel: a mostani vége után indul
+    double loopA_ = -1.0, loopB_ = -1.0;    // részlet ismétlése (a m_ alatt), és hogy melyik számé
+    uint64_t loopToken_ = 0;
+    std::string loopPath_;
+    std::vector<float> loopBuf_;            // az A pont előtti rész az átvezetéshez
     NextProvider next_;
     uint32_t rate_ = 0;
     std::vector<float> decodeBuf_;
@@ -581,7 +608,29 @@ private:
     std::atomic<bool> draining_{false};
     std::atomic<uint64_t> played_{0};   // a kimenetnek átadott keretek (a fájl elejétől számolva)
     std::atomic<uint64_t> base_{0};     // az utolsó tekerés (vagy a megnyitás) helye
-    std::atomic<State> state_{State::Idle};
+    /** Az állapot, és hogy mikor hagyta abba a lejátszást; így senkinek nem kell időnként ránéznie. */
+    class StateBox {
+    public:
+        State load(std::memory_order o = std::memory_order_seq_cst) const noexcept { return s_.load(o); }
+        void store(State s, std::memory_order o = std::memory_order_seq_cst) noexcept {
+            if (s != State::Playing && s_.load(std::memory_order_relaxed) == State::Playing) left_.store(now(), std::memory_order_relaxed);
+            s_.store(s, o);
+        }
+        StateBox& operator=(State s) noexcept { store(s); return *this; }
+        std::chrono::milliseconds sincePlaying() const noexcept {
+            if (s_.load() == State::Playing) return std::chrono::milliseconds(0);
+            const int64_t t = left_.load(std::memory_order_relaxed);
+            return t < 0 ? std::chrono::milliseconds::max() : std::chrono::milliseconds(now() - t);
+        }
+
+    private:
+        static int64_t now() noexcept {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+        std::atomic<State> s_{State::Idle};
+        std::atomic<int64_t> left_{-1};
+    };
+    StateBox state_;
     std::atomic<int> rgMode_{0};
     std::atomic<float> rgPreampDb_{0.0f};
     std::atomic<bool> rgPreventClip_{true};

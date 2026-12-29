@@ -5,7 +5,7 @@ lang: en
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM playback, memory locking, mlock, VirtualLock, real-time audio thread, audio thread priority, SCHED_FIFO, MMCSS, background work, NAS, audiophile]
+keywords: [RAM playback, memory locking, mlock, VirtualLock, real-time audio thread, audio thread priority, SCHED_FIFO, MMCSS, paused graphs, background work, NAS, audiophile]
 phrases: [play music from memory, the graph is paused, the spectrum disappeared, less load while listening]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
@@ -22,10 +22,12 @@ called [Audiophile indulgence](ui:quiet.name).
 - **Preloading from a NAS:** the next track in the queue is loaded in advance too, so the change does not wait for the network.
 - **Memory locking** (mlock or disabled swapping on Linux, VirtualLock on Windows): we ask the system not to move the music from
   memory to disk. The system may limit this.
-- **Paused background work:** the graphs and level meters stop, and the library scan and the update check wait until the music
-  ends. The [Show it now](ui:quiet.showNow) button brings the graph back while the music plays.
+- **Paused graphs:** the graphs and level meters stop while music plays. The [Show it now](ui:quiet.showNow) button brings the
+  graph back.
 
 ## What works this way even when it is off
+- **Background work:** the automatic library scan and the update check wait until the music ends, but no longer than 2 hours.
+  Anything you start yourself runs at once, even while music plays.
 - **Audio thread priority:** we ask for SCHED_FIFO on Linux with direct ALSA output, and for MMCSS on Windows with WASAPI
   output. On Linux with shared output, the audio thread has normal priority. What the system reports back is shown below the
   switch.

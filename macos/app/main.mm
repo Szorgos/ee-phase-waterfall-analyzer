@@ -380,9 +380,17 @@ struct Core {
         filePlayer.setTrackStartSink([](void* ctx) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->newTrack(); }, &playerDsp);
         return true;
     }();
+    // Zene közben a zenetár magától induló bejárása és a frissítéskeresés vár (mindig; a bekötés: holdWired); a memória védelme az
+    // „Audiofil úri huncutság” kapcsolóé
+    player::QuietMode quiet{filePlayer};
     library::MusicLibrary musicLibrary;
-    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
-    player::QuietMode quiet{filePlayer, [this](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); }};
+    bool holdWired = [this] {
+        musicLibrary.setHoldCheck([this] { return quiet.backgroundWait(); });
+        versionChecker.setHoldCheck([this] { return quiet.backgroundWait(); });
+        return true;
+    }();
+    /** A kereső szála a quiet-et kérdezi, amely a versionChecker után jön létre, tehát előtte szűnne meg: ezért itt előbb leáll. */
+    ~Core() { versionChecker.stop(); }
     player::PlayStats playStats{[](const std::string& doc) {
         if (!linux_store::saveStats(doc)) std::cerr << "[Lejátszó] Figyelem: a stats.json nem írható.\n";
     }};
@@ -402,6 +410,9 @@ struct Core {
     };
     player::PlaylistStore playlists{[](const std::string& doc) {
         if (!linux_store::savePlaylists(doc)) std::cerr << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
+    }};
+    player::MarkStore marks{[](const std::string& doc) {
+        if (!linux_store::saveMarks(doc)) std::cerr << "[Lejátszó] Figyelem: a marks.json nem írható.\n";
     }};
     // Dalszöveg a szóló fájl mellől vagy a címkéjéből (saját szálon olvas, a lejátszás nem vár rá)
     lyrics::LyricsService lyricsService;
@@ -1205,6 +1216,8 @@ struct Core {
     library::attachLibrary(cb, c->musicLibrary, c->playQueue, c->playlists, c->playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
     }, &c->phoneCache);
+    c->marks.load(linux_store::loadMarks());
+    library::attachPlayback(cb, c->musicLibrary, c->playQueue, c->marks);
     c->radioStations.load(linux_store::loadRadio());
     radio::attachRadio(cb, c->radioCtl, c->radioStations);
     // Helyi zene / rádió / UPnP indítása előtt a szóló külső lejátszót (MediaRemote) szüneteltetjük,
@@ -1587,6 +1600,9 @@ struct Core {
     std::cout << "[Info] Leállítás.\n";
     core_->reportService.stop(); // nem vár hálózati időkorlátra
     core_->health.stopClean();   // a „rendben leállt” jel: a következő indítás nem készít rendellenes-vég jelentést
+    // A kereső szála a quiet-et és a lejátszót kérdezi. A legvégén áll le, mert egy épp futó letöltést megvár (legfeljebb 15 s);
+    // addigra minden mentve van
+    core_->versionChecker.stop();
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible {

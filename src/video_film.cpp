@@ -176,6 +176,7 @@ void Film::onOpened() {
     bool picture = false, allAudio = true, soundDefault = false;
     std::string codecOfPicture;
     int sound = 0, width = 0, height = 0;
+    double load = 0;   // a legnagyobb képsáv képpontja másodpercenként
     for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
         const std::string t = "track-list/" + std::to_string(i) + "/", type = prop((t + "type").c_str()), codec = prop((t + "codec").c_str());
         const bool ok = decodable(codec);
@@ -185,8 +186,10 @@ void Film::onOpened() {
                 width = static_cast<int>(dbl(prop((t + "demux-w").c_str())));
                 height = static_cast<int>(dbl(prop((t + "demux-h").c_str())));
             }
-            if (ok) picture = true;
-            else if (missing.empty()) missing = codec;
+            if (ok) {
+                picture = true;
+                load = std::max(load, dbl(prop((t + "demux-w").c_str())) * dbl(prop((t + "demux-h").c_str())) * dbl(prop((t + "demux-fps").c_str())));
+            } else if (missing.empty()) missing = codec;
         } else if (type == "audio") {
             if (!ok) { allAudio = false; continue; }
             const bool def = prop((t + "default").c_str()) == "yes";
@@ -195,7 +198,25 @@ void Film::onOpened() {
     }
     if (!picture && !missing.empty()) { noPicture(missing); return; }
     if (picture && h_.pickOutput && !h_.pickOutput(codecOfPicture, width, height)) { outputLost(); return; }
+    // itt dől el, a dekóder indulása előtt: film közben a váltás elnémítaná a hangot
+    if (const bool cpu = h_.tooMuchForGpu && h_.tooMuchForGpu(load); cpu != cpuOnly_) {
+        cpuOnly_ = cpu;
+        set("hwdec", cpu || safe_ ? "no" : "auto-safe");
+    }
+    // megjegyzett hangsáv, ami már nincs meg (kicserélt fájl): a film különben némán menne
+    // egyszer számít: egy újranyitásnál már a felhasználó azóta választott sávja az érvényes
+    if (const int a = std::exchange(wantAid_, 0); a > 0 && !hasTrack("audio", std::to_string(a))) set("aid", "auto");
     if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
+}
+
+/** Van-e a filmben ilyen sáv, és lejátszható-e. */
+bool Film::hasTrack(const char* type, const std::string& id) {
+    for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
+        const std::string t = "track-list/" + std::to_string(i) + "/";
+        if (prop((t + "type").c_str()) == type && prop((t + "id").c_str()) == id)
+            return *type == 's' || decodable(prop((t + "codec").c_str()));   // a feliratok dekóderei nincsenek a listában
+    }
+    return false;
 }
 
 /** Nincs mit mutatni: a film megáll, mielőtt a hangja elindulna. */
@@ -332,6 +353,8 @@ void Film::finishLoad() {
     if (!picture) { noPicture(missing); return; }   // a libmpv ilyenkor csak a hangot játszaná, hiba nélkül
     loadBy_ = {};
     loaded_ = true;
+    // a feliratnál csak itt: a film mellett lévő fájlok később kerülhetnek a listára
+    if (const int s = std::exchange(wantSid_, 0); s > 0 && !hasTrack("sub", std::to_string(s))) set("sid", "auto");
     if (piped() && !startPaused_) h_.audio.arm();
     if (!startPaused_) set("pause", "no");
     chooseSubRenderer();
@@ -461,12 +484,18 @@ void Film::open(const json::Value& r) {
     userDelay_ = 0;
     // az előző film beállításai nem öröklődnek
     for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" }, { "panscan", "0" },
-                                { "keepaspect", "yes" }, { "video-rotate", "0" }, { "vf", "" }, { "af", "" } })
+                                { "keepaspect", "yes" }, { "video-rotate", "0" }, { "af", "" } })
         set(k, v);
+    applyMirror(false);
     applyDelay();
     set("audio-device", h_.audioDevice(str("device")));
     set("aid", track(r.get("aid")));
     set("sid", track(r.get("sid")));
+    wantAid_ = r.get("aid") ? static_cast<int>(r.get("aid")->numberOr(0)) : 0;
+    wantSid_ = r.get("sid") ? static_cast<int>(r.get("sid")->numberOr(0)) : 0;
+    if (const json::Value* s = r.get("settings"); s && s->type == json::Value::Type::Object)   // ahogy a felhasználó ezt a filmet legutóbb nézte
+        for (const auto& [k, v] : s->obj)
+            if (k != "aid" && k != "sid") setKey(k, v);
     lastPos_ = std::max(0.0, r.get("start") ? r.get("start")->numberOr(0) : 0);
     set("start", num(lastPos_));
     slowSeek_ = false;
@@ -554,7 +583,7 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     else if (k == "subPos") { subPos_ = d; applySubPos(); }
     else if (k == "subScale") set("sub-scale", num(d));
     else if (k == "rotate") set("video-rotate", std::to_string(static_cast<int>(d)));
-    else if (k == "mirror") set("vf", v.b ? "hflip" : "");
+    else if (k == "mirror") applyMirror(v.b);
     else if (k == "aspect") {
         set("keepaspect", v.str == "stretch" ? "no" : "yes");
         set("panscan", v.str == "fill" ? "1" : "0");
@@ -562,6 +591,33 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     else if (k == "screen") h_.setScreen(v.str);
     else if (k == "centerDb" || k == "lfeDb") { (k == "lfeDb" ? lfeDb_ : centerDb_) = d; applyMix(); }
     // "fullscreen" a lapé
+}
+
+/**
+ * Tükrözés a kirajzolás végén, a videókártyán. A libmpv saját tükröző szűrője (vf=hflip) videókártyás dekódolásnál nem
+ * indul el: a kép változatlan maradna. A feliratot a libmpv ez után rajzolja, az tehát olvasható marad.
+ */
+void Film::applyMirror(bool on) {
+    // a törlés is a parancsok sorában megy: a set() megelőzné a még sorban álló hozzáadást, és a tükör beragadna
+    cmd({ "change-list", "glsl-shaders", "clr", "" });
+    cmd({ "set", "vf", "" });
+    if (!on) return;
+    const fs::path file = mark_.parent_path() / "aqulify-tukor.glsl";
+    std::ofstream f(file, std::ios::binary | std::ios::trunc);
+    f << "//!HOOK OUTPUT\n//!BIND HOOKED\n//!DESC aqulify-tukor\nvec4 hook() { return HOOKED_tex(vec2(1.0 - HOOKED_pos.x, HOOKED_pos.y)); }\n";
+    f.close();
+    if (!f) {   // tele a lemez, vagy nem írható a mappa: a régi út, amely legalább processzoros dekódolásnál tükröz
+        if (h_.log) h_.log("[Videó] A tükrözés szűrője nem írható ki; a libmpv saját szűrője tükröz, videókártyás dekódolásnál hatástalan lehet.");
+        cmd({ "set", "vf", "hflip" });
+        return;
+    }
+    cmd({ "change-list", "glsl-shaders", "append", u8Text(file) });   // így az útvonalban lévő elválasztójel nem számít
+}
+
+void Film::setDrawDelay(double seconds) {
+    if (!std::isfinite(seconds) || seconds == draw_) return;
+    draw_ = seconds;
+    cmd({ "set", "audio-delay", delay() });   // nem vár a libmpv-re, amely közben a rajzolásra várhat
 }
 
 void Film::setChainDelay(double seconds) {

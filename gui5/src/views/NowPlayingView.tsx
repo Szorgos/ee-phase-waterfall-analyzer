@@ -30,6 +30,13 @@ function useNothingPlaying(): boolean {
   return nothing && settled;
 }
 
+/** Film közben a súgó a filmekről szóló cikket nyitja */
+function NowPlayingHelp() {
+  const mediaAvailable = usePlayerStore((s) => s.media.available);
+  const video = useVideoStore((s) => videoVisible(s.engine, mediaAvailable));
+  return <HelpLink topic={video ? "film" : "cover"} />;
+}
+
 function NowPlayingStage() {
   const mediaAvailable = usePlayerStore((s) => s.media.available);
   const video = useVideoStore((s) => videoVisible(s.engine, mediaAvailable));
@@ -58,7 +65,7 @@ export function buildNowPlayingViewSlots(): ViewSlots {
     stage: <NowPlayingStage />,
     inspector: (
       <>
-        <HelpLink topic="cover" />
+        <NowPlayingHelp />
         <QueuePanel />
       </>
     ),

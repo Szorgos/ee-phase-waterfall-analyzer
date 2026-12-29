@@ -230,6 +230,67 @@ static void testPackage(const fs::path& dir) {
               !aqulify::isAllowedExternalUrl("https://github.com/mpv-player/"), "%s: a két cím megnyitható, más ugyanott nem", t.version);
 }
 
+static void testPlaces(const fs::path& dir) {
+    std::printf("6. A közös és a saját hely sorrendje, az első próba\n");
+    const fs::path shared = dir / L"közös hely", own = dir / L"saját", marker = own / L"kozos-proba.txt";
+    fs::create_directories(shared);
+    fs::create_directories(own);
+    // A két hely könyvtára különböző tartalmú, így látszik, melyik töltődött be (a próba-DLL végéhez fűzött bájt nem zavar)
+    const std::string a = resource(1), b = resource(1) + "saját", aSum = sum(a), bSum = sum(b);
+    const TrustedLib list[] = { { aSum.c_str(), "közös" }, { bSum.c_str(), "saját" } };
+    const LibraryPlace places[] = { { shared.wstring(), true }, { own.wstring(), false } };
+    aq_mpv::Api api;
+    std::string why;
+    int trials = 0;
+    bool trialOk = true;
+    const auto load = [&](const TrustedLib* l, size_t n) {
+        return loadInstalledLibrary(places, marker.wstring(), { l, n }, [&](const std::wstring&, std::string& w) { ++trials; w = "próba"; return trialOk; }, api, why);
+    };
+    const auto loaded = [&](const fs::path& d) { return GetModuleHandleW((d / L"libmpv-2.dll").c_str()); };
+    const auto drop = [&](const fs::path& d) { if (const HMODULE h = loaded(d)) FreeLibrary(h); };
+
+    CHECK(load(list, 2) == LibLoad::Missing && trials == 0, "sehol nincs: hiányzik");
+    write(own / L"libmpv-2.dll", b);
+    CHECK(load(list, 2) == LibLoad::Ok && loaded(own) && trials == 0, "csak a saját helyen: onnan töltődik be, próba nélkül");
+    drop(own);
+    write(shared / L"libmpv-2.dll", "nem az a fájl");
+    CHECK(load(list, 2) == LibLoad::Ok && loaded(own) && !loaded(shared) && trials == 0, "a közös helyen ismeretlen fájl: be sem töltődik, a saját megy");
+    drop(own);
+    write(shared / L"libmpv-2.dll", a);
+    trialOk = false;
+    CHECK(load(list, 2) == LibLoad::Ok && loaded(own) && !loaded(shared) && trials == 1 && !fs::exists(marker), "a közös példány próbája nem sikerül: a saját megy, és jel sem marad");
+    drop(own);
+    fs::remove(own / L"libmpv-2.dll");
+    CHECK(load(list, 2) == LibLoad::Incomplete && !loaded(shared) && why == "próba" && trials == 2, "saját nélkül a hiba oka látszik (%s)", why.c_str());
+    trialOk = true;
+    CHECK(load(list, 2) == LibLoad::Ok && loaded(shared) && trials == 3 && bytes(marker).starts_with(aSum), "sikeres próba után a közös példány töltődik be");
+    drop(shared);
+    CHECK(load(list, 2) == LibLoad::Ok && trials == 3, "másodszor már nem kell próba");
+    drop(shared);
+    CHECK(load(list + 1, 1) == LibLoad::Unknown && !loaded(shared), "a listáról lekerült változat nem töltődik be, hiába volt jó egyszer");
+    write(shared / L"libmpv-2.dll", b);
+    CHECK(load(list, 2) == LibLoad::Ok && trials == 4, "kicserélt közös könyvtár: ismét próba kell");
+    drop(shared);
+    write(shared / L"libmpv-2.dll", a);
+    CHECK(loadInstalledLibrary(places, marker.wstring(), list, [&](const std::wstring& d, std::string&) {
+              // próba közben a fájl nem cserélhető ki, de a próbafolyamat olvashatja
+              const HANDLE w = CreateFileW(d.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+              const HANDLE r = CreateFileW(d.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+              const bool ok = w == INVALID_HANDLE_VALUE && r != INVALID_HANDLE_VALUE;
+              if (w != INVALID_HANDLE_VALUE) CloseHandle(w);
+              if (r != INVALID_HANDLE_VALUE) CloseHandle(r);
+              return ok;
+          }, api, why) == LibLoad::Ok, "a próba alatt a fájl zárolva van");
+    drop(shared);
+    fs::remove(marker);
+    CHECK(loadInstalledLibrary(places, marker.wstring(), list, trialInOwnProcess, api, why) == LibLoad::Ok, "valódi próbafolyamattal is (%s)", why.c_str());
+    drop(shared);
+    CHECK(!platform::sharedVideoDir().empty() && platform::sharedVideoDir().filename() == L"video", "a közös hely ismert");
+    platform::setDataDir(dir);
+    CHECK(platform::sharedVideoDir().empty(), "más adatmappával (próbaprogram) a gép közös helyéhez nem nyúl");
+    platform::setDataDir({});
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--video-proba") {   // a próbabetöltés saját folyamata
         static const std::string s = sum(resource(1));
@@ -248,6 +309,7 @@ int main(int argc, char** argv) {
     testImages(dir);
     testSurface();
     testPackage(dir);
+    testPlaces(dir);
     // a program végéig betöltve maradna: itt elengedjük, hogy a fájlja törölhető legyen
     if (const HMODULE h = GetModuleHandleW((dir / L"árvíz" / L"libmpv-2.dll").c_str())) FreeLibrary(h);
     std::error_code ec;

@@ -2,9 +2,9 @@
 /**
  * @file video_film.hpp
  * @brief Egy film vezérlése a libmpv-vel, ablakrendszer nélkül: megnyitás, tekerés, sávok, felirat, hibák, a hang láncának
- *        késése. A lap parancsait (video_open, video_cmd) hajtja végre, és ugyanazokat az eseményeket adja, mint a linuxos
- *        ablak (video_window_linux.cpp); az ablak (rajzolás, kijelzők, párbeszédek) a Host visszahívásain át kapcsolódik.
- *        Most a windowsos ablak használja (windows/gui/video_window_win.cpp).
+ *        késése. A lap parancsait (video_open, video_cmd) hajtja végre, és az eseményeit adja; az ablak (rajzolás, kijelzők,
+ *        párbeszédek) a Host visszahívásain át kapcsolódik. A linuxos (src/video_window_linux.cpp) és a windowsos ablak
+ *        (windows/gui/video_window_win.cpp) is ezt használja: új beállítást csak itt kell megírni.
  *
  * A hang láncának késése (setChainDelay): ahol a rendszer nem tudja, mennyit késik a hang a lejátszó után (Windows, az
  * Equalizer APO alatti lánc), a kép ennyivel később jön (audio-delay). A felhasználó saját hangeltolása ehhez adódik.
@@ -41,6 +41,8 @@ public:
         // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
         std::function<bool(const std::string& codec, int width, int height)> pickOutput;
         std::function<std::string()> gpu;                           // nem kötelező: a dekódoló videókártya neve
+        // Nem kötelező. Túl sok-e ennyi képpont másodpercenként a videókártya dekóderének: akkor a processzor dekódol
+        std::function<bool(double pixelsPerSecond)> tooMuchForGpu;
         std::function<void(const std::string& id)> setScreen;       // "": az ablakban, különben a kijelző azonosítója
         std::function<bool()> onOtherScreen;                        // másik kijelzőn megy-e a kép (ott a lap nem rajzol feliratot)
         std::function<void()> changed;                              // film nyílt vagy állt le: a kép helye változhat
@@ -49,6 +51,7 @@ public:
         std::function<std::string(const std::string& device)> audioDevice;     // a motor eszközneve -> libmpv-eszköznév
         std::function<std::pair<std::filesystem::path, bool>()> shotDir;       // pillanatképek mappája; second: a Képek-e
         std::function<void(const std::filesystem::path& file)> shotSaved;
+        std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
         /**
          * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
          * indulás és ugrás álló filmmel történik: hold, ugrás, arm, és csak utána indul újra. Ahol nincs, semmi nem változik.
@@ -110,6 +113,8 @@ public:
     /** A hang láncának késése másodpercben. Film közben nagyobb változásnál a mostani helyre újra összehangol. */
     void setChainDelay(double seconds);
     double chainDelay() const { return chain_; }
+    /** Az ablak ennyivel később tud csak rajzolni (X11), ezért a hang is ennyivel később jön. Rajzolás közben is hívható. */
+    void setDrawDelay(double seconds);
     static constexpr double kResyncSeconds = 0.06;   // ekkora változástól ugrik; alatta a libmpv magától simul bele
 
     std::string prop(const char* name) const;
@@ -118,6 +123,8 @@ public:
     void event(uint64_t token, const std::string& body);
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
+    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai. */
+    static const char* featuresJson() { return "[\"remember\"]"; }
 
     static double dbl(const std::string& s);
     static std::string num(double v);
@@ -143,10 +150,13 @@ private:
     bool lostSource();
     bool decodable(const std::string& codec);
     bool slowH264();
+    bool hasTrack(const char* type, const std::string& id);
     void chooseSubRenderer();
     void applySubPos();
     void applyMix();
-    void applyDelay() { set("audio-delay", num(userDelay_ - chain_)); }
+    void applyMirror(bool on);
+    std::string delay() const { return num(userDelay_ + draw_ - chain_); }
+    void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
     void stop(uint64_t token);
     void idle();
@@ -169,8 +179,9 @@ private:
 
     uint64_t token_ = 0, stopping_ = 0;
     std::string path_, title_, decoders_, hwdec_;
-    bool startPaused_ = false, slowSeek_ = false;
+    bool startPaused_ = false, slowSeek_ = false, cpuOnly_ = false;
     int reopened_ = 0;
+    int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
     double lastPos_ = 0, seekTo_ = -1;
@@ -178,7 +189,7 @@ private:
     double stillPos_ = -1;
     bool stillAudio_ = false;
     double subPos_ = 100, lift_ = 0, height_ = 0;
-    double chain_ = 0, userDelay_ = 0;
+    double chain_ = 0, userDelay_ = 0, draw_ = 0;
     std::filesystem::path shotFile_;
     bool shotInPictures_ = false;
     std::array<std::string, 5> answers_;

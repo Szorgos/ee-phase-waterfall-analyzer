@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { CompactLevelMeter } from "@/components/CompactLevelMeter";
 import { OpenMenu } from "@/components/OpenMenu";
+import { PlayExtras } from "@/components/PlayExtras";
 import { OutputPicker } from "@/components/OutputPicker";
 import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
@@ -405,6 +406,8 @@ export function PlayerBar() {
           {queueRepeat === "one" ? <Repeat1 size={15} aria-hidden="true" /> : <Repeat size={15} aria-hidden="true" />}
         </button>
 
+        <PlayExtras />
+
         <button
           type="button"
           className={`aq-btn aq-pb-btn ${
@@ -426,7 +429,7 @@ export function PlayerBar() {
       {!media.live && (
         <div className="aq-pb-seek">
           <TimeField pos={shownPos} canSeek={canSeek} className="aq-pb-time" testId="player-pos" />
-          <VideoTimeline duration={media.duration}>
+          <VideoTimeline duration={media.duration} music>
           <input
             type="range"
             className="aq-seek-range"

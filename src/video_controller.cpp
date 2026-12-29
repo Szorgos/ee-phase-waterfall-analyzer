@@ -14,7 +14,7 @@ namespace ee_analyzer::player {
 
 namespace {
 constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna nincs a lekeverésben (alapállás)
-constexpr size_t kMaxTracks = 64, kMaxChapters = 500, kMaxText = 200, kMaxScreens = 16, kMaxHosts = 8, kMaxDecoders = 128;
+constexpr size_t kMaxTracks = 64, kMaxChapters = 500, kMaxText = 200, kMaxScreens = 16, kMaxHosts = 8, kMaxDecoders = 128, kMaxFeatures = 32;
 
 std::string q(const std::string& v) { return "\"" + media::jsonEscape(v) + "\""; }
 
@@ -48,6 +48,38 @@ uint64_t tokenOf(const json::Value& msg) {
     return d >= 1.0 && d <= 1e9 && d == std::floor(d) ? static_cast<uint64_t>(d) : 0;
 }
 
+/** Egy lejátszási beállítás ellenőrzése: a JSON-értéke, vagy üres, ha a kulcs ismeretlen vagy az érték hibás. */
+std::string settingJson(const std::string& key, const json::Value& v) {
+    struct Range { const char* key; double lo, hi; bool whole; };
+    static const Range kRanges[] = {
+        { "aid", -1, 999, true }, { "sid", -1, 999, true }, { "speed", 0.25, 4, false }, { "audioDelayMs", -10000, 10000, true },
+        { "subDelayMs", -600000, 600000, true }, { "subPos", 0, 150, false }, { "subScale", 0.2, 5, false },
+        { "centerDb", -6, 9, false }, { "lfeDb", kLfeOff, 6, false },   // csak 5.1-nél hat; a lekeverés a gazdáé
+    };
+    if (key == "aspect") {
+        const std::string a = text(&v, 16);
+        return a == "original" || a == "fill" || a == "stretch" ? q(a) : "";
+    }
+    if (key == "mirror") return v.type != json::Value::Type::Bool ? "" : v.b ? "true" : "false";
+    if (v.type != json::Value::Type::Number || !std::isfinite(v.num)) return {};
+    if (key == "rotate") return v.num == 0 || v.num == 90 || v.num == 180 || v.num == 270 ? std::to_string(static_cast<int>(v.num)) : "";
+    for (const auto& r : kRanges)
+        if (key == r.key && v.num >= r.lo && v.num <= r.hi && (!r.whole || v.num == std::floor(v.num)))
+            return r.whole ? std::to_string(static_cast<int>(v.num)) : num(v.num);
+    return {};
+}
+
+/** Amit filmenként megjegyzünk, az alapértékével: az alapértékűt nem írjuk ki. A sebesség és a felirat mérete nem ilyen. */
+const std::pair<const char*, std::string> kRemembered[] = {
+    { "aid", "0" }, { "sid", "0" }, { "audioDelayMs", "0" }, { "subDelayMs", "0" }, { "aspect", "\"original\"" }, { "rotate", "0" },
+    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) },
+};
+std::string settingsJson(const VideoStore::Settings& m) {
+    std::string s = "{";
+    for (const auto& [k, v] : m) s += (s.size() > 1 ? ",\"" : "\"") + k + "\":" + v;
+    return s + "}";
+}
+
 std::filesystem::path u8Path(const std::string& p) {
     return std::filesystem::path(std::u8string(p.begin(), p.end()));
 }
@@ -77,7 +109,7 @@ bool VideoStore::add(const std::string& path, QueueItem& item, std::string* erro
     e.path = path;
     e.title = stem(path);
     std::lock_guard<std::mutex> lk(m_);
-    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; }
+    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; e.settings = old->settings; }
     std::erase_if(items_, [&](const Entry& x) { return x.id == e.id; });
     items_.insert(items_.begin(), e);
     if (items_.size() > kMaxItems) items_.resize(kMaxItems);
@@ -115,7 +147,7 @@ bool VideoStore::addUrl(const std::string& url, QueueItem& item, std::string* er
     e.title = urlTitle(url);
     e.url = true;
     std::lock_guard<std::mutex> lk(m_);
-    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; }
+    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; e.settings = old->settings; }
     std::erase_if(items_, [&](const Entry& x) { return x.id == e.id; });
     items_.insert(items_.begin(), e);
     if (items_.size() > kMaxItems) items_.resize(kMaxItems);
@@ -230,6 +262,24 @@ void VideoStore::remember(const std::string& id, double position, double duratio
     saveLocked();
 }
 
+VideoStore::Settings VideoStore::settings(const std::string& id) const {
+    std::lock_guard<std::mutex> lk(m_);
+    for (const auto& e : items_)
+        if (e.id == id) return e.settings;
+    return {};
+}
+
+void VideoStore::setSettings(const std::string& id, const Settings& s) {
+    Settings keep;
+    for (const auto& [k, def] : kRemembered)
+        if (const auto it = s.find(k); it != s.end() && it->second != def) keep.insert(*it);
+    std::lock_guard<std::mutex> lk(m_);
+    Entry* e = findLocked(id);
+    if (!e || e->settings == keep) return;
+    e->settings = std::move(keep);
+    saveLocked();
+}
+
 void VideoStore::setResume(bool on) {
     std::lock_guard<std::mutex> lk(m_);
     if (resume_ == on) return;
@@ -244,7 +294,8 @@ std::string VideoStore::docLocked() const {
     bool first = true;
     for (const Entry& e : items_) {
         if (e.url) continue;
-        s += (first ? "{" : ",{") + std::string("\"path\":") + q(e.path) + ",\"duration\":" + num(e.duration) + ",\"position\":" + num(e.position) + "}";
+        s += (first ? "{" : ",{") + std::string("\"path\":") + q(e.path) + ",\"duration\":" + num(e.duration) + ",\"position\":" + num(e.position) +
+             (e.settings.empty() ? "" : ",\"settings\":" + settingsJson(e.settings)) + "}";
         first = false;
     }
     return s + "]}";
@@ -268,6 +319,10 @@ bool VideoStore::load(const std::string& doc) {
         e.title = stem(e.path);
         e.duration = std::max(0.0, number(x.get("duration")));
         e.position = resume_ ? std::max(0.0, number(x.get("position"))) : 0.0;
+        if (const json::Value* s = x.get("settings"))
+            for (const auto& [k, def] : kRemembered)
+                if (const json::Value* v = s->get(k))
+                    if (std::string j = settingJson(k, *v); !j.empty()) e.settings[k] = std::move(j);
         items_.push_back(std::move(e));
     }
     return true;
@@ -366,6 +421,7 @@ void VideoController::rememberLocked() {
     if (token_ == 0 || st_ == St::Idle || st_ == St::Opening || st_ == St::Error) return;
     if (st_ == St::Ended) store_.forget(item_.id);
     else store_.remember(item_.id, positionLocked(), duration_);
+    if (remember_) store_.setSettings(item_.id, settings_);
     savedAt_ = clock::now();
 }
 
@@ -426,24 +482,25 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
     if (!canOpen(error)) return false;
     if (!validUtf8(path)) { if (error) *error = "file"; return false; }
     if (cfg_.beforePlay) cfg_.beforePlay();
-    double start = store_.resumeAt(item.id);
     const std::string device = cfg_.deviceNow ? cfg_.deviceNow() : cfg_.device;   // a zár nélkül: a rendszert is kérdezheti
     Out o;
     {
         std::lock_guard<std::mutex> lk(m_);
-        if (heldId_ == item.id) start = heldPos_;   // a gazda eltűnt: onnan, ahol épp tartott
-        heldId_.clear();
         // ahol épp megy (vagy most áll le) egy videó, ott marad; különben a legutóbb jelentkezett gazdánál nyílik
         const Host* h = hostLocked(client_ ? client_ : stoppingClient_);
         if (!h || !h->ready) h = bestHostLocked();
         if (!h || !h->ready) { if (error) *error = "no_host"; return false; }
         const uint64_t to = h->client;
+        const bool remember = can(*h, "remember");
         // ugyanannál a gazdánál az új megnyitás leváltja a régit; másiknál a régit le kell állítani
         if (token_ != 0) {
             const uint64_t was = client_;
             stopLocked(o);
             if (was == to) { o.msgs.clear(); ackLocked(); }
         }
+        // csak a leállítás után: ha ugyanez a film ment, a helye és a beállításai épp most mentődtek
+        const double start = heldId_ == item.id ? heldPos_ : store_.resumeAt(item.id);   // a gazda eltűnt: onnan, ahol épp tartott
+        heldId_.clear();
         st_ = St::Opening;
         client_ = to;
         // minden megnyitás új jelet kap: ha ugyanaz a film gyorsan újra indul, a korábbi leállítás visszajelzése nem lehet az övé
@@ -456,9 +513,13 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         duration_ = item.duration;
         wantPlay_ = true;
         lastEvent_ = posAt_ = savedAt_ = clock::now();
+        remember_ = remember;
+        if (remember) settings_ = store_.settings(item.id);
+        const auto track = [&](const char* k) { const auto it = settings_.find(k); return it == settings_.end() ? std::string("0") : it->second; };
         o.msgs.emplace_back(to, "{\"type\":\"video_open\",\"token\":" + std::to_string(token_) + ",\"path\":" + q(path) +
                                     ",\"start\":" + num(start) + ",\"paused\":false,\"device\":" + q(device) +
-                                    ",\"aid\":0,\"sid\":0,\"screen\":" + q(screen_) + "}");
+                                    ",\"aid\":" + track("aid") + ",\"sid\":" + track("sid") + ",\"screen\":" + q(screen_) +
+                                    (!settings_.empty() ? ",\"settings\":" + settingsJson(settings_) : "") + "}");
         bumpLocked();
     }
     run(o);
@@ -662,6 +723,9 @@ void VideoController::hostInfoLocked(uint64_t client, const json::Value& msg, Ou
     if (const json::Value* a = msg.get("decoders"); a && a->type == json::Value::Type::Array)
         for (const auto& d : a->arr)
             if (std::string s = text(&d, 32); !s.empty() && h.decoders.size() < kMaxDecoders) h.decoders.push_back(std::move(s));
+    if (const json::Value* a = msg.get("features"); a && a->type == json::Value::Type::Array)
+        for (const auto& f : a->arr)
+            if (std::string s = text(&f, 32); !s.empty() && h.features.size() < kMaxFeatures) h.features.push_back(std::move(s));
     if (const json::Value* a = msg.get("screens"); a && a->type == json::Value::Type::Array) {
         std::string s = "[";
         for (const auto& x : a->arr) {
@@ -812,12 +876,6 @@ void VideoController::set(const json::Value& msg, bool remote) {
             bumpLocked();
         } else {
             if (st_ == St::Idle || st_ == St::Error || st_ == St::Opening) return;
-            struct Range { const char* key; double lo, hi; bool whole; };
-            static const Range kRanges[] = {
-                { "aid", -1, 999, true }, { "sid", -1, 999, true }, { "speed", 0.25, 4, false }, { "audioDelayMs", -10000, 10000, true },
-                { "subDelayMs", -600000, 600000, true }, { "subPos", 0, 150, false }, { "subScale", 0.2, 5, false },
-                { "centerDb", -6, 9, false }, { "lfeDb", kLfeOff, 6, false },   // csak 5.1-nél hat; a lekeverés a gazdáé
-            };
             std::string val;
             bool keep = true;
             if (key == "fullscreen") {   // csak kérés: az állapotba a gazda "view" jelzése kerül
@@ -831,26 +889,12 @@ void VideoController::set(const json::Value& msg, bool remote) {
                 if (v->type != json::Value::Type::Number || (v->num != 1 && v->num != -1) || wantPlay_) return;   // csak szünetben
                 cmdLocked(o, "\"action\":\"step\",\"value\":" + std::to_string(static_cast<int>(v->num)));
                 keep = false;
-            } else if (key == "aspect") {
-                const std::string a = text(v, 16);
-                if (a != "original" && a != "fill" && a != "stretch") return;
-                val = q(a);
-            } else if (key == "mirror") {
-                if (v->type != json::Value::Type::Bool) return;
-                val = v->b ? "true" : "false";
-            } else if (v->type != json::Value::Type::Number || !std::isfinite(v->num)) {
-                return;
             } else if (key == "chapter") {
-                if (v->num < 0 || v->num >= static_cast<double>(chapters_) || v->num != std::floor(v->num)) return;
+                if (v->type != json::Value::Type::Number || !std::isfinite(v->num) || v->num < 0 || v->num >= static_cast<double>(chapters_) || v->num != std::floor(v->num)) return;
                 val = std::to_string(static_cast<int>(v->num));
                 keep = false;   // ugrás, nem beállítás
-            } else if (key == "rotate") {
-                if (v->num != 0 && v->num != 90 && v->num != 180 && v->num != 270) return;
-                val = std::to_string(static_cast<int>(v->num));
             } else {
-                for (const auto& r : kRanges)
-                    if (key == r.key && v->num >= r.lo && v->num <= r.hi && (!r.whole || v->num == std::floor(v->num)))
-                        val = r.whole ? std::to_string(static_cast<int>(v->num)) : num(v->num);
+                val = settingJson(key, *v);
                 if (val.empty()) return;
             }
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
@@ -876,14 +920,17 @@ std::string VideoController::stateJson() const {
              num(positionLocked()) + ",\"playing\":" + (st_ == St::Playing && advancing_ ? "true" : "false") + ",\"resumedAt\":" + num(startedAt_);
         if (tooLoud_) s += ",\"tooLoud\":true";
         s += detailsJson_;
-        s += ",\"settings\":{";
-        bool first = true;
-        for (const auto& [k, v] : settings_) { s += (first ? "\"" : ",\"") + k + "\":" + v; first = false; }
-        s += "}";
+        s += ",\"settings\":" + settingsJson(settings_);
     }
     s += std::string(",\"fullscreen\":") + (viewFull_ ? "true" : "false") + ",\"screen\":" + q(viewScreen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
     if (h) for (size_t i = 0; i < h->decoders.size(); ++i) s += (i ? "," : "") + q(h->decoders[i]);
-    s += std::string("],\"resume\":") + (store_.resume() ? "true" : "false");
+    s += "]";
+    if (h && !h->features.empty()) {
+        s += ",\"features\":[";
+        for (size_t i = 0; i < h->features.size(); ++i) s += (i ? "," : "") + q(h->features[i]);
+        s += "]";
+    }
+    s += std::string(",\"resume\":") + (store_.resume() ? "true" : "false");
     return s + "}";
 }
 

@@ -36,6 +36,16 @@ longer track is wider. What has already played is filled in; the track playing n
 not known, its piece is striped. With a long queue the pieces touch, and below the strip you see which track is playing
 out of how many.
 
+## Timer, repeat, bookmarks
+They are under the three dots in the player bar, if the engine supports them.
+
+- **[Sleep timer](ui:video.sleep):** the music stops after the time you choose. It tells you one minute before, and you can add more time. [Off](ui:video.subOff) turns it off.
+- **[Stop at the end of the track](ui:np.stopAtEnd):** the next track does not start.
+- **[Repeat a section](ui:video.loop):** the first click is the start of the section, the second is its end, the third stops it. You can drag the two handles on the timeline.
+- **[Bookmark here](ui:video.markHere):** remembers the place. Under [My bookmarks](ui:video.myMarks) you can jump there, rename it or delete it.
+
+With radio you only have the stopping, with a network player there is no repeat. With sound from another program the button is not shown.
+
 ## What will you hear?
 If the tracks have the same sample rate (the number of sound samples per second), there is no gap between them. If they
 differ, there may be a short gap.

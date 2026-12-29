@@ -161,7 +161,6 @@ export function HarmonicsStage() {
         </header>
         <div className="aq-harm-view">
           {about ? <About key={String(tube)} pages={tube ? TUBE_PAGES : MOOD_PAGES} onClose={() => setAbout(false)} /> : tube ? <TubeStage /> : <MoodStage />}
-          <QuietNotice place="over" />
         </div>
         <footer className="aq-harm-foot">
           {warn ? (
@@ -169,6 +168,7 @@ export function HarmonicsStage() {
           ) : (
             <span>{t(tube ? "harm.tubeNote" : "harm.caption")}</span>
           )}
+          <QuietNotice place="row" />
           {latency !== null && <span data-testid="harm-latency">{t("harm.latency", { ms: num(latency, true) })}</span>}
         </footer>
       </Card>
