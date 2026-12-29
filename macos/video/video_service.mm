@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <condition_variable>
 #include <memory>
@@ -60,7 +61,12 @@ public:
         quit_ = ready_ = ok_ = false;
         th_ = std::thread([this] { @autoreleasepool { run(); } });
         std::unique_lock<std::mutex> l(m_);
-        cv_.wait(l, [this] { return ready_; });
+        if (!cv_.wait_for(l, std::chrono::seconds(kStartSeconds), [this] { return ready_; })) {
+            // a beragadt szálat nem lehet leállítani; tiszta folyamattal a következő film elindulhat
+            if (log) log("[Videó] A kép rajzolója nem indult el időben, a videófolyamat kilép.");
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));   // az üzenet még kimegy
+            std::_Exit(1);
+        }
         const bool ok = ok_;
         l.unlock();
         if (!ok) th_.join();
@@ -98,6 +104,8 @@ public:
     }
 
 private:
+    static constexpr int kStartSeconds = 5;   // a főprogram 6 s után lefagyottnak venné a folyamatot
+
     struct Buffer {
         IOSurface* surface = nil;
         GLuint tex = 0, fbo = 0;
@@ -263,6 +271,7 @@ private:
     int pageW_ = 0, pageH_ = 0;   // csak a rajzolószál
 };
 
+constexpr int64_t kReplyMs = 1500;   // a hangút lépései egyenként legfeljebb 250 ms-osak
 char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
 
 } // namespace
@@ -285,7 +294,7 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
     double lift_;
     uint64_t sized_;                 // melyik filmre indult már a rajzolás méretezése
     std::atomic<bool> drainAsked_, done_, lost_;
-    std::atomic<uint64_t> epoch_;
+    std::atomic<uint64_t> epoch_, audioAsk_;
     std::atomic<double> grabUntil_;  // eddig a queue_ egy lap rajzolására várhat: ez nem lefagyás
 }
 
@@ -321,14 +330,25 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
 
 - (id<AqVideoHost>)host { return [host_ remoteObjectProxy]; }
 
-/** A hangút vezérlése: a Film csak a válasz után megy tovább (hold után csend van, arm után üres az út). */
+/**
+ * A hangút vezérlése: a Film csak a válasz után megy tovább (hold után csend van, arm után üres az út). A válasz a kapcsolat
+ * szálán jön, és legfeljebb kReplyMs-ig várunk rá. Ha az indulásé késik, a hang elveszettnek számít: a Film később újra kéri.
+ */
 - (void)audio:(AqVideoAudio)what {
-    id<AqVideoHost> h = [host_ synchronousRemoteObjectProxyWithErrorHandler:^(NSError*) {}];
+    const uint64_t ask = ++audioAsk_;
+    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+    id<AqVideoHost> h = [host_ remoteObjectProxyWithErrorHandler:^(NSError*) { dispatch_semaphore_signal(answered); }];
     [h audio:what reply:^(uint64_t epoch) {
-        if (what != AqVideoAudioArm) return;
-        self->done_ = self->lost_ = false;
-        self->epoch_ = epoch;
+        if (what == AqVideoAudioArm && ask == self->audioAsk_) {   // egy elkésett válasz már nem számít
+            self->done_ = self->lost_ = false;
+            self->epoch_ = epoch;
+        }
+        dispatch_semaphore_signal(answered);
     }];
+    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kReplyMs * NSEC_PER_MSEC)) == 0) return;
+    ++audioAsk_;
+    [[self host] log:what == AqVideoAudioArm ? @"[Videó] A hangút nem indult el időben." : @"[Videó] A hangút nem válaszolt időben."];
+    if (what == AqVideoAudioArm) lost_ = true;
 }
 
 - (std::string)load:(const std::string&)path {
