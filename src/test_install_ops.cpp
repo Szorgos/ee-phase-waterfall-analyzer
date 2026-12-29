@@ -1476,18 +1476,26 @@ int main() {
         createDirs(joinPath(dir, L"mappa.mkv"));
         const auto file = [&](const wchar_t* n) { const std::wstring p = joinPath(dir, n); writeFileBytes(p, "x", 1); return p; };
         const std::wstring film = file(L"árvíztűrő 2.mkv"), film10 = file(L"árvíztűrő 10.mkv"), song = file(L"dal.FLAC"), text = file(L"jegyzet.txt");
-        CHECK(aq_open::openable(film) && aq_open::openable(song), "létező film és zene, ékezettel, nagybetűs kiterjesztéssel is");
-        CHECK(!aq_open::openable(text) && !aq_open::openable(joinPath(dir, L"nincs.mkv")) && !aq_open::openable(joinPath(dir, L"mappa.mkv")),
-              "más típus, hiányzó fájl és mappa nem");
-        CHECK(!aq_open::openable(L"\\\\gep\\zene\\a.flac") && !aq_open::openable(L"\\\\?\\" + film) && !aq_open::openable(L"https://pelda.hu/a.mkv") &&
-              !aq_open::openable(L"file:///C:/a.mkv"), "hálózati, eszköz- és webcím nem");
-        CHECK(!aq_open::openable(film + L":adat.mkv") && !aq_open::openable(dir + L"\\mappa.mkv\\..\\dal.FLAC") && !aq_open::openable(L""),
+        CHECK(aq_open::wellFormed(film) && aq_open::wellFormed(song) && aq_open::existsFile(film), "film és zene, ékezettel, nagybetűs kiterjesztéssel is");
+        CHECK(!aq_open::wellFormed(text) && !aq_open::wellFormed(L"C:\\zene\\a.ape") && !aq_open::existsFile(joinPath(dir, L"nincs.mkv")) &&
+              !aq_open::existsFile(joinPath(dir, L"mappa.mkv")), "más típus, a lejátszó által nem ismert zene, hiányzó fájl és mappa nem");
+        const std::wstring nas = L"\\\\NAS\\zene\\Előadó\\a.flac";
+        CHECK(aq_open::wellFormed(nas) && aq_open::wellFormed(L"\\\\192.168.1.5\\film\\b.mkv"), "hálózati megosztás fájlja igen");
+        CHECK(!aq_open::wellFormed(L"\\\\?\\" + film) && !aq_open::wellFormed(L"\\\\.\\C:\\a.mkv") && !aq_open::wellFormed(L"\\\\?\\UNC\\NAS\\zene\\a.flac") &&
+              !aq_open::wellFormed(L"\\\\NAS\\a.flac") && !aq_open::wellFormed(L"\\\\\\zene\\a.flac") && !aq_open::wellFormed(L"\\\\NAS\\\\a.flac"),
+              "eszközútvonal, és ami nem \\\\gép\\megosztás\\fájl alakú, nem");
+        CHECK(!aq_open::wellFormed(L"https://pelda.hu/a.mkv") && !aq_open::wellFormed(L"file:///C:/a.mkv") && !aq_open::wellFormed(L"\\\\pelda.hu@SSL\\dav\\a.mkv") &&
+              !aq_open::wellFormed(L"\\\\pelda.hu@8080\\dav\\a.mkv"), "webcím és webes megosztás nem");
+        CHECK(!aq_open::wellFormed(film + L":adat.mkv") && !aq_open::wellFormed(dir + L"\\mappa.mkv\\..\\dal.FLAC") && !aq_open::wellFormed(L""),
               "másik adatfolyam és feloldatlan útvonal nem");
         std::wstring a0 = L"AqulifyGui.exe", a1 = L"--valami", a2 = film, a3 = text;
         wchar_t* args[] = { a0.data(), a1.data(), a2.data(), a3.data() };
         const aq_open::Request r = aq_open::fromArgs(4, args);
         CHECK(r.asked && r.files.size() == 1 && r.files[0] == film, "a paraméterekből csak a megnyitható fájl marad");
         CHECK(!aq_open::fromArgs(2, args).asked, "kapcsoló nem fájl");
+        std::wstring a4 = nas;
+        wchar_t* share[] = { a0.data(), a4.data() };
+        CHECK(aq_open::fromArgs(2, share).files == std::vector<std::wstring>{ nas }, "parancssorból a megosztott fájl is átjut");
         wchar_t* bad[] = { a0.data(), a3.data() };
         const aq_open::Request refused = aq_open::fromArgs(2, bad);
         CHECK(refused.asked && refused.files.empty(), "csak elutasított fájl: a kérés megvan, a lap szólhat róla");
@@ -1518,6 +1526,7 @@ int main() {
         while (!window) Sleep(1);
         CHECK(aq_open::send(window, { film10, film, text }) && seen.user && seen.r.files.size() == 2 && seen.r.files[0] == film10,
               "az átadás megérkezik, és a fogadó is kiszűri, ami nem nyitható meg");
+        CHECK(aq_open::send(window, { nas }) && seen.r.files == std::vector<std::wstring>{ nas }, "üzenetben is átjut a megosztott fájl");
         CHECK(aq_open::send(window, {}) && seen.r.asked && seen.r.files.empty(), "üres kérés is átmegy (elutasított fájl)");
         const auto raw = [&](ULONG_PTR id, const void* p, DWORD n, HWND from) {
             COPYDATASTRUCT c{ id, n, const_cast<void*>(p) };
@@ -1532,6 +1541,32 @@ int main() {
         CHECK(!raw(aq_open::kCopyId, big.data(), static_cast<DWORD>(big.size() * 2), window), "túl nagy üzenet: elutasítva");
         PostMessageW(window, WM_CLOSE, 0, 0);
         host.join();
+
+        // --- a létezés ellenőrzése: egy nem válaszoló tároló sem tartja fel az ablakot, és más fájlt sem
+        MSG drained;
+        PeekMessageW(&drained, nullptr, 0, 0, PM_NOREMOVE);
+        const HWND mine = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        const auto next = [&](aq_open::Checker& c) {   // a következő kész kérés
+            for (const ULONGLONG until = GetTickCount64() + 20000; GetTickCount64() < until; Sleep(2)) {
+                MSG m;
+                while (PeekMessageW(&m, mine, WM_APP, WM_APP, PM_REMOVE))
+                    if (auto l = c.collect(); !l.empty()) return l.front();
+            }
+            return aq_open::Request{};
+        };
+        aq_open::Checker check;
+        const HANDLE answer = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        check.start(mine, WM_APP, { { nas }, true }, [&](const std::wstring&) { return WaitForSingleObject(answer, 20000) == WAIT_OBJECT_0; });
+        check.start(mine, WM_APP, { { film, joinPath(dir, L"nincs.mkv") }, true });
+        const aq_open::Request local = next(check);
+        CHECK(WaitForSingleObject(answer, 0) == WAIT_TIMEOUT && local.files == std::vector<std::wstring>{ film }, "a helyi fájl átjut, amíg a tároló hallgat; a hiányzó kimarad");
+        SetEvent(answer);
+        CHECK(next(check).files == std::vector<std::wstring>{ nas }, "a tároló válasza után az ott lévő fájl is átjut");
+        check.start(mine, WM_APP, { { nas }, true }, [](const std::wstring&) { return false; });
+        const aq_open::Request gone = next(check);
+        CHECK(gone.asked && gone.files.empty(), "elérhetetlen tároló: elutasított kérés, a lap szól róla");
+        CloseHandle(answer);
+        DestroyWindow(mine);
 
         // --- a lap dobozában
         const auto quote = [](const std::wstring& w) { return "\"" + aq_open::utf8(w.substr(w.find_last_of(L'\\') + 1)) + "\""; };

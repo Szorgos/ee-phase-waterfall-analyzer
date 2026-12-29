@@ -358,7 +358,10 @@ void CALLBACK closeTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
 
 // „Megnyitás ezzel”: a lapra váró fájlok (open_files_win.hpp)
 aq_open::Inbox g_opened;
+aq_open::Checker g_openCheck;
+aq_open::Request g_asked;   // amivel ezt a példányt indították
 constexpr UINT_PTR kOpenTimerId = 0xA0C3;
+constexpr UINT kOpenChecked = WM_APP + 0x4F;
 
 void CALLBACK openTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
     KillTimer(hwnd, id);
@@ -369,9 +372,15 @@ LRESULT CALLBACK closeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COPYDATA) {
         aq_open::Request r;
         if (!aq_open::sameUser(reinterpret_cast<HWND>(wp)) || !aq_open::unpack(reinterpret_cast<const COPYDATASTRUCT*>(lp), r)) return FALSE;
-        g_opened.put(r);
-        SetTimer(hwnd, kOpenTimerId, aq_open::Inbox::kGatherMs, openTimer);
+        g_openCheck.start(hwnd, kOpenChecked, std::move(r));
         return TRUE;
+    }
+    if (msg == kOpenChecked) {
+        for (const aq_open::Request& r : g_openCheck.collect()) {
+            g_opened.put(r);
+            SetTimer(hwnd, kOpenTimerId, aq_open::Inbox::kGatherMs, openTimer);
+        }
+        return 0;
     }
     if (msg == WM_CLOSE && !g_closeAllowed) {
         if (!g_closePending && g_view) {
@@ -565,6 +574,7 @@ void runWindow(const std::wstring& guiFolder) {
     g_viewHwnd = hwnd;
     if (hwnd) SetTimer(hwnd, 0xA0C1, 500, occlusionTimer);
     if (hwnd) g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(closeWndProc)));
+    if (hwnd && g_asked.asked) g_openCheck.start(hwnd, kOpenChecked, std::exchange(g_asked, {}));
     w.run();
     g_video.reset();
     if (hwnd) KillTimer(hwnd, 0xA0C1);
@@ -611,7 +621,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    g_opened.put(asked);
+    g_asked = asked;
     const std::wstring guiFolder = findGuiFolder();
     if (guiFolder.empty()) return openInBrowser(guiFolder);
 

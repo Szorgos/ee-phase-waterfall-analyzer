@@ -14,7 +14,8 @@
 #include <string>
 
 #include "install_ops.hpp"
-#include "open_types.hpp"
+#include "audio_types.hpp"
+#include "video_types.hpp"
 
 namespace aether_setup {
 
@@ -23,7 +24,7 @@ constexpr const wchar_t* kOpenAppKey = L"Applications\\AqulifyGui.exe";
 
 template <class Fn>
 void forOpenExtensions(Fn&& fn) {
-    for (const std::string e : ee_analyzer::player::kMusicExtensions) fn(L"." + std::wstring(e.begin(), e.end()));
+    for (const std::string e : ee_analyzer::player::kAudioExtensions) fn(L"." + std::wstring(e.begin(), e.end()));
     for (const std::string e : ee_analyzer::player::kVideoExtensions) fn(L"." + std::wstring(e.begin(), e.end()));
 }
 

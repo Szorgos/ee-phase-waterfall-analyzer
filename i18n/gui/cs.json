@@ -4771,6 +4771,6 @@
   "why.noMorePages": "Další stránky nejsou.",
   "why.maxSections": "Dosažen maximální počet sekcí.",
   "why.needTest": "Nejprve spusť test cesty mikrofonu.",
-  "open.refused": "Tento soubor nelze otevřít: nebyl nalezen, má neznámý typ nebo je na síťové cestě.",
+  "open.refused": "Tento soubor nelze otevřít: není dostupný nebo má neznámý typ.",
   "open.otherMachine": "Právě ovládáš jiný počítač. Pro otevření souboru se přepni zpět na tento počítač."
 }

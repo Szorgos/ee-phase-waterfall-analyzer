@@ -4771,6 +4771,6 @@
   "why.noMorePages": "Ingen flere sider.",
   "why.maxSections": "Maks antall seksjoner er nådd.",
   "why.needTest": "Kjør mikrofonens banetest først.",
-  "open.refused": "Filen kan ikke åpnes: den ble ikke funnet, typen er ukjent, eller den ligger på en nettverksbane.",
+  "open.refused": "Filen kan ikke åpnes: den er ikke tilgjengelig, eller typen er ukjent.",
   "open.otherMachine": "Du styrer nå en annen datamaskin. Bytt tilbake til denne datamaskinen for å åpne filen."
 }

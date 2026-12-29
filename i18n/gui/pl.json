@@ -4771,6 +4771,6 @@
   "why.noMorePages": "Nie ma więcej stron.",
   "why.maxSections": "Osiągnięto maksymalną liczbę sekcji.",
   "why.needTest": "Najpierw uruchom test toru mikrofonu.",
-  "open.refused": "Nie można otworzyć tego pliku: nie znaleziono go, ma nieznany typ lub znajduje się w ścieżce sieciowej.",
+  "open.refused": "Nie można otworzyć tego pliku: jest niedostępny lub ma nieznany typ.",
   "open.otherMachine": "Sterujesz teraz innym komputerem. Aby otworzyć plik, wróć do tego komputera."
 }
