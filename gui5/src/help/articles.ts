@@ -1,11 +1,12 @@
 /**
  * A súgócikkek a csomag részei: a `gui5/help/<nyelv>/<azonosító>.md` fájlok fordításkor a felületbe kerülnek, így
- * internet nélkül is olvashatók. Magyar és angol változat van; a többi nyelv az angolt kapja.
+ * internet nélkül is olvashatók. A támogatott nyelveken kívül (és hiányzó cikk esetén cikkenként) az angol jelenik meg.
  */
 import type { LangCode } from "@/i18n";
 import { parseMarkdown, type Block, type LabelOf } from "./markdown";
 
-export type HelpLang = "hu" | "en";
+export const HELP_LANGS = ["hu", "en", "de", "es"] as const;
+export type HelpLang = (typeof HELP_LANGS)[number];
 
 export const HELP_GROUPS = ["kezdo", "hangzas", "meres", "zene", "eszkozok", "beallitasok", "szojegyzek"] as const;
 export type HelpGroup = (typeof HELP_GROUPS)[number];
@@ -13,6 +14,8 @@ export type HelpGroup = (typeof HELP_GROUPS)[number];
 export interface HelpArticle {
   id: string;
   title: string;
+  /** A betöltött cikk tényleges nyelve (cikkenkénti tartaléknál lehet `"en"` más nyelvi nézetben is) */
+  lang: HelpLang;
   group: HelpGroup;
   order: number;
   platforms: string[];
@@ -20,6 +23,8 @@ export interface HelpArticle {
   /** Hétköznapi kifejezések, ahogy a felhasználó kérdezné (csak a kereső használja) */
   phrases: string[];
   related: string[];
+  /** Fordított cikkeknél az angol eredeti SHA-256 összegének első 12 jegye */
+  source?: string;
   blocks: Block[];
 }
 
@@ -40,31 +45,57 @@ export function parseArticle(raw: string): HelpArticle {
     const at = line.indexOf(":");
     if (at > 0) head[line.slice(0, at)] = line.slice(at + 1).trim();
   }
+  const lang = (HELP_LANGS as readonly string[]).includes(head.lang ?? "") ? (head.lang as HelpLang) : "en";
   return {
     id: head.id ?? "",
     title: (head.title ?? "").replace(/^"|"$/g, ""),
+    lang,
     group: head.group as HelpGroup,
     order: Number(head.order),
     platforms: list(head.platforms),
     keywords: list(head.keywords),
     phrases: list(head.phrases),
     related: list(head.related),
+    ...(head.source ? { source: head.source } : {}),
     blocks: parseMarkdown(m[2]!),
   };
 }
 
-export const helpLangOf = (lang: LangCode): HelpLang => (lang === "hu" ? "hu" : "en");
+export const helpLangOf = (lang: LangCode): HelpLang =>
+  (HELP_LANGS as readonly string[]).includes(lang) ? (lang as HelpLang) : "en";
 
+const ownCache = new Map<HelpLang, HelpArticle[]>();
 const cache = new Map<HelpLang, HelpArticle[]>();
 
-/** Egy nyelv összes cikke, a tartalomjegyzék sorrendjében. Az első kéréskor olvassa be (induláskor nem fut). */
-export function helpArticles(lang: HelpLang): HelpArticle[] {
-  let out = cache.get(lang);
+const byOrder = (a: HelpArticle, b: HelpArticle) =>
+  HELP_GROUPS.indexOf(a.group) - HELP_GROUPS.indexOf(b.group) || a.order - b.order;
+
+/** Csak az adott nyelv saját mappájában lévő cikkek, tartalék nélkül. */
+export function ownHelpArticles(lang: HelpLang): HelpArticle[] {
+  let out = ownCache.get(lang);
   if (!out) {
     out = Object.entries(RAW)
       .filter(([path]) => path.includes(`/help/${lang}/`))
       .map(([, raw]) => parseArticle(raw))
-      .sort((a, b) => HELP_GROUPS.indexOf(a.group) - HELP_GROUPS.indexOf(b.group) || a.order - b.order);
+      .sort(byOrder);
+    ownCache.set(lang, out);
+  }
+  return out;
+}
+
+/** Egy nyelv összes cikke, a tartalomjegyzék sorrendjében. Hiányzó cikknél az angol a tartalék. */
+export function helpArticles(lang: HelpLang): HelpArticle[] {
+  let out = cache.get(lang);
+  if (!out) {
+    const own = ownHelpArticles(lang);
+    if (lang === "hu" || lang === "en") {
+      out = own;
+    } else {
+      const byId = new Map(own.map((a) => [a.id, a]));
+      out = ownHelpArticles("en")
+        .map((en) => byId.get(en.id) ?? en)
+        .sort(byOrder);
+    }
     cache.set(lang, out);
   }
   return out;

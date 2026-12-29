@@ -1,21 +1,25 @@
 // Őrteszt a súgócikkekre: a bennük idézett feliratok egyeznek a felület szövegeivel, a két nyelv ugyanazt tartalmazza, a
 // nézetek hivatkozásai létező cikkre mutatnak, és a megjelenítő nyers HTML-t nem enged a lapra.
 // Ha itt egy átnevezett felirat miatt bukik a teszt: a cikket kell igazítani (gui5/help/hu és en), nem a tesztet.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { HELP_GROUPS, helpArticles, makeLabelOf, parseArticle, type HelpLang } from "@/help/articles";
+import { HELP_GROUPS, HELP_LANGS, helpArticles, makeLabelOf, ownHelpArticles, parseArticle, type HelpLang } from "@/help/articles";
 import { blocksText, parseMarkdown, type Block, type Inline } from "@/help/markdown";
 import { HELP_TOPICS } from "@/help/topics";
 // @ts-expect-error – ugyanaz a kigyűjtő, mint a paritástesztben
 import { currentSnapshot } from "../scripts/testid-snapshot.mjs";
 
 const LANGS: HelpLang[] = ["hu", "en"];
+const EXTRA_LANGS: HelpLang[] = HELP_LANGS.filter((l) => l !== "hu" && l !== "en");
 const root = path.resolve(process.cwd(), "..");
 const dict = (l: HelpLang): Record<string, string> =>
   JSON.parse(fs.readFileSync(path.join(root, `i18n/gui/${l}.json`), "utf8"));
 const rawOf = (l: HelpLang, id: string) => fs.readFileSync(path.resolve(process.cwd(), `help/${l}/${id}.md`), "utf8");
+const sourceHash = (raw: string) =>
+  crypto.createHash("sha256").update(raw.replace(/\r\n?/g, "\n"), "utf8").digest("hex").slice(0, 12);
 
 /**
  * A telefonos alkalmazás feliratai: nincsenek a felület szövegei között, ezért itt nem ellenőrizhetők. A cikkben álló
@@ -150,6 +154,80 @@ describe("súgócikkek", () => {
   it("minden modul, nézet és eszközkártya hivatkozása létező cikkre mutat", () => {
     const ids = helpArticles("hu").map((a) => a.id);
     for (const [topic, id] of Object.entries(HELP_TOPICS)) expect(ids, topic).toContain(id);
+  });
+
+  it.each(EXTRA_LANGS)("%s: cikkenkénti angol tartalék, szerkezet, feliratok és tisztaság", (l) => {
+    const en = helpArticles("en");
+    const enById = new Map(en.map((a) => [a.id, a]));
+    const own = ownHelpArticles(l);
+    const ownIds = new Set(own.map((a) => a.id));
+    const merged = helpArticles(l);
+
+    // Mindig megvan mind a 78 cikk, a hiányzók angol tartalékkal
+    expect(merged.map((a) => a.id)).toEqual(en.map((a) => a.id));
+    for (const a of merged) {
+      expect(a.lang, `${l}/${a.id}`).toBe(ownIds.has(a.id) ? l : "en");
+    }
+
+    const d = dict(l);
+    const badLabels: string[] = [];
+    const brands = /spotify|youtube|tidal|netflix|deezer|qobuz|apple music|chatgpt|openai|claude|gemini|copilot|varázsló/i;
+    const mics = /umik|minidsp|dayton|imm-6|umm-6/i;
+    const pendingOf = (lang: HelpLang, id: string) => /^pending: (.+)$/m.exec(rawOf(lang, id).split("\n---\n")[0]!)?.[1] ?? null;
+    const pendingNames = (lang: HelpLang, id: string) => rawOf(lang, id).split("\n---\n")[1]!.match(/\[[^\]]+\](?!\()/g) ?? [];
+
+    for (const a of own) {
+      const orig = enById.get(a.id);
+      expect(orig, `${l}/${a.id} nincs en-ben`).toBeDefined();
+      expect(a.lang, `${l}/${a.id}`).toBe(l);
+      expect(a.group, `${l}/${a.id}`).toBe(orig!.group);
+      expect(a.order, `${l}/${a.id}`).toBe(orig!.order);
+      expect(a.platforms, `${l}/${a.id}`).toEqual(orig!.platforms);
+      expect(a.related, `${l}/${a.id}`).toEqual(orig!.related);
+      expect(a.blocks.filter((b) => b.t === "h").length, `${l}/${a.id} alcímek`).toBe(
+        orig!.blocks.filter((b) => b.t === "h").length
+      );
+      expect(a.title.length, `${l}/${a.id}`).toBeGreaterThan(2);
+      expect(a.keywords.length, `${l}/${a.id}`).toBeGreaterThan(0);
+      expect(a.phrases.length, `${l}/${a.id}`).toBeGreaterThan(0);
+
+      for (const { key, v } of labels(a.blocks)) {
+        if (PHONE_LABELS.includes(key)) continue;
+        if (!labelOk(v, d[key])) {
+          badLabels.push(`${l}/${a.id}: [${v}](ui:${key}) – a felületen: ${d[key] ?? "(nincs ilyen kulcs)"}`);
+        }
+      }
+
+      const raw = rawOf(l, a.id);
+      expect(raw, `${l}/${a.id}`).not.toMatch(/<!--|-->|ELLENŐRIZNI|\r|<\/?[a-z]+[^>]*>/);
+      expect(raw, `${l}/${a.id}`).not.toMatch(brands);
+      const text = blocksText(a.blocks, (_k, v) => v);
+      expect(text, `${l}/${a.id}`).not.toMatch(/\*\*|\]\(|^#|\bui:/m);
+
+      expect(pendingOf(l, a.id), `${l}/${a.id} pending`).toBe(pendingOf("en", a.id));
+      expect(pendingNames(l, a.id).length, `${l}/${a.id} pending nevek`).toBe(pendingNames("en", a.id).length);
+
+      if (a.id === "melyik-mikrofon") {
+        expect(raw, `${l}/${a.id}`).not.toMatch(/https?:|www\.|[€$]|\b(ft|huf|eur|usd)\b|legjobb|\bbest\b|\bbeste[rn]?\b|\bmejor\b/i);
+      } else {
+        expect(raw, `${l}/${a.id}`).not.toMatch(mics);
+      }
+    }
+    expect(badLabels).toEqual([]);
+  });
+
+  it.each(EXTRA_LANGS)("%s: elavulás-őr – jelzi, ha az angol eredeti változott (figyelmeztetés, nem bukás)", (l) => {
+    const stale: string[] = [];
+    for (const a of ownHelpArticles(l)) {
+      expect(a.source, `${l}/${a.id}: hiányzó vagy hibás source mező`).toMatch(/^[0-9a-f]{12}$/);
+      const current = sourceHash(rawOf("en", a.id));
+      if (a.source !== current) {
+        stale.push(`${l}/${a.id} (source=${a.source}, angol=${current})`);
+      }
+    }
+    if (stale.length > 0) {
+      console.warn(`[súgó-elavulás] ${stale.length} fordítás angol eredetije változott:\n  - ${stale.join("\n  - ")}`);
+    }
   });
 });
 

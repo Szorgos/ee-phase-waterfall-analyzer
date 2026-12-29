@@ -17,6 +17,17 @@ const STOP: Record<HelpLang, Set<string>> = {
     ("a an the is are am be i my me it its this that these to of in on at for with and or do does did how why what " +
       "where when can could should would want there have has get from so very always aqulify program app please").split(" ")
   ),
+  de: new Set(
+    ("der die das den dem des ein eine einen einem einer eines und oder aber denn wenn weil als wie ist sind war bin " +
+      "ich du sie wir ihr mein dein mich dich sich es in im an am auf aus bei mit nach von vom zu zum zur fur uber unter " +
+      "vor hinter neben zwischen durch um ohne gegen bis seit nicht kein keine so sehr immer auch noch nur schon bitte " +
+      "kann kann ich mochte will aqulify programm app").split(" ")
+  ),
+  es: new Set(
+    ("el la los las un una unos unas y o e u pero porque aunque si como donde cuando cual cuales quien quienes que de del " +
+      "al a en con por para sin sobre entre hasta desde es son esta estan ser estar hay mi mis tu tus su sus me te se lo " +
+      "le les nos no mas muy tambien solo ya siempre quiero puedo necesito favor aqulify programa aplicacion app").split(" ")
+  ),
 };
 
 export const normalize = (s: string): string =>
@@ -24,6 +35,7 @@ export const normalize = (s: string): string =>
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ß/g, "ss")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
@@ -93,12 +105,13 @@ interface Index {
 
 const WEIGHT = { title: 6, keyword: 5, phrase: 4, heading: 2.2, body: 1 } as const;
 
-function buildIndex(articles: readonly HelpArticle[], lang: HelpLang): Index {
+function buildIndex(articles: readonly HelpArticle[], _lang: HelpLang): Index {
   const written = (_key: string, v: string) => v;
   const docs = articles.map((article): Doc => {
+    const aLang = article.lang;
     const words = new Map<string, number>();
     const add = (text: string, weight: number) => {
-      for (const w of tokens(text, lang)) if ((words.get(w) ?? 0) < weight) words.set(w, weight);
+      for (const w of tokens(text, aLang)) if ((words.get(w) ?? 0) < weight) words.set(w, weight);
     };
     const walk = (blocks: readonly Block[]) => {
       for (const b of blocks) {
@@ -113,7 +126,7 @@ function buildIndex(articles: readonly HelpArticle[], lang: HelpLang): Index {
     for (const p of article.phrases) add(p, WEIGHT.phrase);
     walk(article.blocks);
     add(blocksText(article.blocks, written), WEIGHT.body);
-    const phrases = [...article.phrases, ...article.keywords, article.title].map((p) => [...new Set(tokens(p, lang))]);
+    const phrases = [...article.phrases, ...article.keywords, article.title].map((p) => [...new Set(tokens(p, aLang))]);
     return { article, words, phrases };
   });
   const df = new Map<string, number>();

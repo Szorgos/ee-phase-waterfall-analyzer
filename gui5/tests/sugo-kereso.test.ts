@@ -1,7 +1,7 @@
 // A súgó keresője: hétköznapi kérdés → várt cikk, két nyelven. A várt cikknek az első három találat között kell lennie,
 // és a kérdések legalább négyötödénél az első helyen. A szándékosan ékezet nélküli és elírt kérdések külön jelölve.
 import { describe, expect, it } from "vitest";
-import { helpArticles, type HelpLang } from "@/help/articles";
+import { helpArticles, ownHelpArticles, type HelpLang } from "@/help/articles";
 import { normalize, searchHelp, typoDistance } from "@/help/search";
 
 type Case = [question: string, expected: string, alsoGood?: string];
@@ -138,6 +138,108 @@ const EN: Case[] = [
   ["upsampilng", "felmintavetelezes"],
 ];
 
+const DE: Case[] = [
+  ["was bedeutet mittlere Abweichung", "eredmeny-oldal"],
+  ["wo soll ich meine Lautsprecher hinstellen", "szobarajz"],
+  ["Lautsprecher in der Ecke", "szobarajz"],
+  ["zwischen Lautsprechern und Kopfhörern wechseln", "celgorbe-profil"],
+  ["was bedeutet erwartet in der Grafik", "varhato-gorbe"],
+  ["langer Streifen im Spektrogramm", "zaj-zenges"],
+  ["wofür ist der Messungs Wasserfall gut", "meres-vizeses"],
+  ["mein Raum hallt", "lecsenges-ajanlas"],
+  ["wie viel Nachhall ist gut", "lecsenges-ajanlas"],
+  ["Bereich der Messgrafik einstellen", "grafikon-tartomany"],
+  ["Musik ist zu leise", "preamp-tulvezerles"],
+  ["kein Ton auf Kopfhörern", "nem-szol-semmi"],
+  ["Mikrofon brummt", "brumm-zaj"],
+  ["Ton knistert", "torz-vagy-recseg"],
+  ["Wiedergabe stockt", "torz-vagy-recseg"],
+  ["Film nicht synchron mit dem Ton", "video-kesik"],
+  ["Ton hinkt im Browser nach", "video-kesik"],
+  ["Kopfhörer einrichten", "kesz-profil-fejhallgatohoz"],
+  ["mehr Bass aus kleinen Lautsprechern", "bass-enhancer"],
+  ["mein Raum dröhnt", "elso-szobameres"],
+  ["Handy findet den Computer nicht", "vezerles-telefonrol"],
+  ["wo füge ich meinen Musikordner hinzu", "zenelejatszas"],
+  ["neues Album erscheint nicht", "zenetar", "zenelejatszas"],
+  ["Radio hören", "internetradio"],
+  ["Einstellungen speichern", "profil-mentese"],
+  ["automatisch auf Kopfhörer umschalten", "auto-profil"],
+  ["Fehler melden", "frissites-hibabejelentes"],
+  ["dunkles Design", "megjelenes-nyelv"],
+  ["Werbung ist zu laut", "autogain"],
+  ["Kopfhörer ermüden meine Ohren", "crossfeed"],
+  ["eine Seite ist lauter", "csatornak-dither"],
+  ["welchen Kopfhörer kaufen", "fejhallgatok-osszevetese"],
+  ["was ist bitgenau", "szojegyzek", "most-szol-jelut"],
+  ["Equalizer", "parametrikus-eq"],
+  ["Impulsantwort wav laden", "convolver"],
+  ["abends leise hören", "loudness"],
+  ["DSD Datei abspielen", "dsd"],
+  ["Prozessor überlastet", "terhelesjelzo"],
+  ["Subwoofer an zweiter Soundkarte", "tobb-kimenet-keresztvalto"],
+  ["Plattenspieler rumpelt", "melyvagas"],
+  ["Browser ist stumm", "kizarolagos-mod-asio"],
+  ["wohin kommt die Mikrofondatei", "mikrofon-kalibracio"],
+  ["welches Messmikrofon kaufen", "melyik-mikrofon"],
+  // ékezet nélkül és elírva
+  ["mein raum drohnt", "elso-szobameres"],
+  ["kopfhorer profil", "kesz-profil-fejhallgatohoz"],
+  ["kalibrirung datei", "mikrofon-kalibracio"],
+  ["grosse puffer", "hangeszkoz-puffer"],
+];
+
+const ES: Case[] = [
+  ["qué significa desviación media", "eredmeny-oldal"],
+  ["dónde poner mis altavoces", "szobarajz"],
+  ["altavoz en una esquina", "szobarajz"],
+  ["cambiar entre altavoces y auriculares", "celgorbe-profil"],
+  ["qué significa esperado en el gráfico", "varhato-gorbe"],
+  ["franja larga en el espectrograma", "zaj-zenges"],
+  ["para qué sirve la cascada de medición", "meres-vizeses"],
+  ["mi sala tiene eco", "lecsenges-ajanlas"],
+  ["cuánta caída es buena", "lecsenges-ajanlas"],
+  ["ajustar rango del gráfico", "grafikon-tartomany"],
+  ["la música está demasiado baja", "preamp-tulvezerles"],
+  ["no hay sonido en los auriculares", "nem-szol-semmi"],
+  ["el micrófono zumba", "brumm-zaj"],
+  ["sonido con chasquidos", "torz-vagy-recseg"],
+  ["la música se entrecorta", "torz-vagy-recseg"],
+  ["vídeo desincronizado con el sonido", "video-kesik"],
+  ["retardo de audio en el navegador", "video-kesik"],
+  ["configurar mis auriculares", "kesz-profil-fejhallgatohoz"],
+  ["más graves en altavoces pequeños", "bass-enhancer"],
+  ["mi sala retumba", "elso-szobameres"],
+  ["el móvil no encuentra el ordenador", "vezerles-telefonrol"],
+  ["dónde añado mi carpeta de música", "zenelejatszas"],
+  ["no aparece el álbum nuevo", "zenetar", "zenelejatszas"],
+  ["escuchar la radio", "internetradio"],
+  ["guardar mis ajustes", "profil-mentese"],
+  ["cambiar automáticamente a auriculares", "auto-profil"],
+  ["informar de un fallo", "frissites-hibabejelentes"],
+  ["modo oscuro", "megjelenes-nyelv"],
+  ["anuncios demasiado fuertes", "autogain"],
+  ["los auriculares me cansan", "crossfeed"],
+  ["un lado suena más fuerte", "csatornak-dither"],
+  ["qué auriculares comprar", "fejhallgatok-osszevetese"],
+  ["qué es bit-perfecto", "szojegyzek", "most-szol-jelut"],
+  ["ecualizador", "parametrikus-eq"],
+  ["cargar respuesta al impulso wav", "convolver"],
+  ["escuchar bajito por la noche", "loudness"],
+  ["reproducir archivo dsd", "dsd"],
+  ["procesador sobrecargado", "terhelesjelzo"],
+  ["subwoofer en otra tarjeta de sonido", "tobb-kimenet-keresztvalto"],
+  ["ruido grave del tocadiscos", "melyvagas"],
+  ["el navegador se quedó mudo", "kizarolagos-mod-asio"],
+  ["dónde cargar el archivo del micrófono", "mikrofon-kalibracio"],
+  ["qué micrófono de medición comprar", "melyik-mikrofon"],
+  // ékezet nélkül és elírva
+  ["mi sala tiene eco sin tilde", "lecsenges-ajanlas"],
+  ["calibracion microfono", "mikrofon-kalibracio"],
+  ["auriculares perfil", "kesz-profil-fejhallgatohoz"],
+  ["ecualisador", "parametrikus-eq"],
+];
+
 function check(cases: Case[], lang: HelpLang) {
   const bad: string[] = [];
   const notFirst: string[] = [];
@@ -154,6 +256,8 @@ describe("súgó: kérdés → cikk", () => {
   it.each([
     ["hu", HU],
     ["en", EN],
+    ["de", DE],
+    ["es", ES],
   ] as const)("%s: a várt cikk az első három között van, és legalább 80%-ban az első", (lang, cases) => {
     expect(cases.length).toBeGreaterThanOrEqual(30);
     const { bad, notFirst } = check(cases as Case[], lang);
@@ -194,5 +298,18 @@ describe("súgó: kérdés → cikk", () => {
     expect(typoDistance("puffer", "pufefr", 2)).toBe(1);
     expect(typoDistance("puffer", "puffer", 1)).toBe(0);
     expect(typoDistance("puffer", "limiter", 1)).toBe(2);
+  });
+
+  it("a normalizálás a német ß-t és a spanyol ékezeteket is kezeli", () => {
+    expect(normalize("Größe schließen")).toBe("grosse schliessen");
+    expect(normalize("Señal básica y música")).toBe("senal basica y musica");
+  });
+
+  it("minden lefordított (de/es) cikket az első helyen talál meg a saját címe, ékezet nélkül is", () => {
+    for (const lang of ["de", "es"] as const) {
+      for (const a of ownHelpArticles(lang)) {
+        expect(searchHelp(normalize(a.title), lang)[0]?.article.id, `${lang}: ${a.title}`).toBe(a.id);
+      }
+    }
   });
 });

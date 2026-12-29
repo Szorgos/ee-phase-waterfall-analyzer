@@ -172,7 +172,7 @@ function ArticleView({ article, t, onOpen }: { article: HelpArticle; t: T; onOpe
   const visible = useArticleVisible();
   const related = article.related.filter(visible).map((id) => helpArticle(contentLang, id)).filter((a) => a !== undefined);
   return (
-    <article className="aq-help-article" lang={contentLang} dir="ltr" data-testid="help-article" data-article={article.id}>
+    <article className="aq-help-article" lang={article.lang} dir="ltr" data-testid="help-article" data-article={article.id}>
       <h2>{article.title}</h2>
       <PlaceButton articleId={article.id} t={t} />
       <LiveStatus articleId={article.id} t={t} />
@@ -311,6 +311,7 @@ function HelpContent() {
       <button
         type="button"
         className="aq-help-item"
+        lang={a.lang !== contentLang ? a.lang : undefined}
         aria-current={a.id === articleId && mode === "read" ? "page" : undefined}
         onClick={() => showArticle(a.id)}
         data-testid={`help-item-${a.id}`}
@@ -385,7 +386,9 @@ function HelpContent() {
         </div>
 
         <div className="aq-help-pane" ref={pane} tabIndex={-1}>
-          {lang !== contentLang && <p className="aq-help-note" dir="auto">{t("help.englishOnly")}</p>}
+          {(mode === "read" && article ? article.lang !== lang : lang !== contentLang) && (
+            <p className="aq-help-note" dir="auto">{t("help.englishOnly")}</p>
+          )}
           {mode === "ai" ? (
             <AiCopyView initialQuestion={query} article={article} t={t} />
           ) : article ? (

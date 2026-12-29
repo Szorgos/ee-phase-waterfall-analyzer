@@ -98,14 +98,24 @@ describe("Súgó ablak", () => {
     expect(q("help-no-results")?.textContent).toContain("nincs találat");
   });
 
-  it("más nyelven angol cikk jelenik meg, a képernyő saját felirataival, és ezt ki is mondja", async () => {
-    useAppStore.setState({ lang: "de" });
+  it("nem fordított nyelven angol cikk jelenik meg, a képernyő saját felirataival, és ezt ki is mondja", async () => {
+    useAppStore.setState({ lang: "fr" });
     act(() => root.render(<><HelpLink topic="settings.device" /><HelpDialog /></>));
     await click(q("help-link-settings.device"));
     const art = q("help-article")!;
     expect(art.lang).toBe("en");
-    expect(art.textContent).toContain(window.AQ_I18N!.de!["nav.settings"]);
-    expect(art.parentElement!.textContent).toContain(window.AQ_I18N!.de!["help.englishOnly"]);
+    expect(art.textContent).toContain(window.AQ_I18N!.fr!["nav.settings"]);
+    expect(art.parentElement!.textContent).toContain(window.AQ_I18N!.fr!["help.englishOnly"]);
+  });
+
+  it.each(["de", "es"] as const)("támogatott nyelven (%s) a fordított cikk saját nyelvű, a fejlécek a felület nyelvén", async (l) => {
+    useAppStore.setState({ lang: l });
+    act(() => root.render(<><HelpLink topic="settings.device" /><HelpDialog /></>));
+    await click(q("help-link-settings.device"));
+    const art = q("help-article")!;
+    expect(art.lang).toBe(l);
+    expect(art.textContent).toContain(window.AQ_I18N![l]!["nav.settings"]);
+    expect(art.parentElement!.textContent).not.toContain(window.AQ_I18N![l]!["help.englishOnly"]);
   });
 
   it("a másolás pontosan az előnézet szövegét teszi a vágólapra, és a motornak semmit nem küld", async () => {
