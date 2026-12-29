@@ -30,6 +30,7 @@
 #include "video_surface_win.hpp"
 #include "video_thumbs.hpp"
 #include "video_types.hpp"
+#include "virtual_cable.hpp"
 
 using Microsoft::WRL::ComPtr;
 
@@ -267,6 +268,7 @@ struct VideoWindow::Impl {
         h.grab = [this](int page) { return surface.grab(page, Film::kGrabMs); };
         h.split = [this](double p) { surface.split(p); };
         h.audioDevice = [this](const std::string& d) { return audioDevice(d); };
+        h.defaultIsCable = [] { return ee_analyzer::livebridge::isVirtualCableName(platform::defaultOutputName()); };
         h.shotDir = platform::shotDir;
         h.shotSaved = [this](const fs::path& f) { lastShot = f; if (thumbs) thumbs->shot(u8Text(f)); };
         return h;

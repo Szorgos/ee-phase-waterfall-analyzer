@@ -58,6 +58,9 @@ public:
         std::function<void()> finished;                             // nincs több film (a másik kijelző hamarosan bezárható)
         std::function<void(uint64_t token, const std::string& path)> thumbs;   // a most játszott film (0: nincs)
         std::function<std::string(const std::string& device)> audioDevice;     // a motor eszközneve -> libmpv-eszköznév
+        // Nem kötelező. Az alapértelmezett kimenet biztosan virtuális hangkábel-e (a „Minden hang” híd bemenete): az elvett hang csak ide
+        // térhet át a kért eszközről. Ha hiányzik vagy bizonytalan: false, a film nem szólalhat meg magától másik hangszórón
+        std::function<bool()> defaultIsCable;
         std::function<std::pair<std::filesystem::path, bool>()> shotDir;       // pillanatképek mappája; second: a Képek-e
         std::function<void(const std::filesystem::path& file)> shotSaved;
         // Nem kötelező: a fekete csíkok megkeresése a háttérben; a válasz a cropFound(). Ha hiányzik, a csíklevágás nem választható

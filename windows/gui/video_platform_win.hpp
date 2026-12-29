@@ -25,6 +25,8 @@ std::pair<std::filesystem::path, bool> shotDir();
 
 /** Ismert mappa (FOLDERID_…); hiba: üres. */
 std::filesystem::path knownFolder(const GUID& id);
+/** A Windows alapértelmezett kimenetének neve; üres, ha nincs, nem olvasható, vagy a zenéé és a többi hangé nem ugyanaz az eszköz. */
+std::string defaultOutputName();
 /** Képfájl a vágólapra. */
 bool copyImage(HWND owner, const std::filesystem::path& file);
 

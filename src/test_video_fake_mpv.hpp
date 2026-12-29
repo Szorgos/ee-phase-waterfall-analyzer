@@ -153,7 +153,7 @@ struct Mpv {
         return true;
     }
     std::vector<std::string> taken;   // ezeket az eszközöket más program kizárólagosan fogja: ott a film hangja nem nyílik meg
-    /** Az eszközt elvették a film alól: a libmpv a hangsávot is elengedi, a kép megy tovább. */
+    /** Az eszközt elvették a film alól: a libmpv a hangsávot is elengedi, a kép megy tovább. Ha már a nyitás sem megy, a sávot be sem jelenti (mérve, 0.42.0). */
     void loseSound(std::vector<std::string> devices) {
         { std::lock_guard<std::mutex> l(m); taken = std::move(devices); select(); }
         notify();
@@ -174,7 +174,6 @@ struct Mpv {
                 props[t + "selected"] = "yes";
             }
             if (*k == 'a' && !id.empty() && std::find(taken.begin(), taken.end(), props["audio-device"]) != taken.end()) {
-                put("current-tracks/audio/id", id);   // előbb kiválasztja a sávot, és csak a nyitás kudarca után engedi el
                 id.clear();
                 codec.clear();
                 props["aid"] = "no";

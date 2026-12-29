@@ -26,6 +26,7 @@
 #include "audio_options.hpp"
 #include "thread_cpu_clock.hpp"
 #include "upsample_engine.hpp"
+#include "virtual_cable.hpp"
 
 #if defined(_WIN32)
 extern "C" {
@@ -35,21 +36,6 @@ __declspec(dllimport) int __stdcall SetThreadPriority(void* hThread, int nPriori
 #endif
 
 namespace ee_analyzer::livebridge {
-
-/** Kisbetűs ASCII-keresés: virtuális hangkábel / loopback eszköz felismerése (Windows / macOS). */
-inline bool isVirtualCableName(const std::string& name) {
-    std::string low;
-    low.reserve(name.size());
-    for (unsigned char c : name) low.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? (c - 'A' + 'a') : c));
-    return low.find("vb-audio") != std::string::npos ||
-           low.find("cable input") != std::string::npos ||
-           low.find("cable output") != std::string::npos ||
-           low.find("virtual audio cable") != std::string::npos ||
-           low.find("voicemeeter") != std::string::npos ||
-           low.find("hi-fi cable") != std::string::npos ||
-           low.find("blackhole") != std::string::npos ||
-           low.find("loopback") != std::string::npos;
-}
 
 /**
  * Lock-free egy-író / egy-olvasó (SPSC) sztereó keret-gyűrűpuffer (2-hatvány mérettel).

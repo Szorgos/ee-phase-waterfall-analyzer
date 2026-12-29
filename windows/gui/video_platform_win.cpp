@@ -5,6 +5,7 @@
 #include "video_platform_win.hpp"
 #include "../common/video_place.hpp"
 
+#include <mmdeviceapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <wincodec.h>
@@ -80,6 +81,30 @@ std::filesystem::path knownFolder(const GUID& id) {
     std::filesystem::path r = p;
     CoTaskMemFree(p);
     return r;
+}
+
+std::string defaultOutputName() {
+    // PKEY_Device_FriendlyName
+    static constexpr PROPERTYKEY kName{ { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
+    ComPtr<IMMDeviceEnumerator> all;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&all)))) return {};
+    std::wstring id, name;
+    for (const ERole role : { eConsole, eMultimedia }) {
+        ComPtr<IMMDevice> dev;
+        LPWSTR w = nullptr;
+        if (FAILED(all->GetDefaultAudioEndpoint(eRender, role, &dev)) || !dev || FAILED(dev->GetId(&w)) || !w) return {};
+        const std::wstring now = w;
+        CoTaskMemFree(w);
+        if (role != eConsole) return now == id ? u8Text(std::filesystem::path(name)) : std::string();
+        id = now;
+        ComPtr<IPropertyStore> props;
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && SUCCEEDED(props->GetValue(kName, &v)) && v.vt == VT_LPWSTR) name = v.pwszVal;
+        PropVariantClear(&v);
+        if (name.empty()) return {};
+    }
+    return {};
 }
 
 std::filesystem::path dataDir() { return g_data.empty() ? knownFolder(FOLDERID_LocalAppData) / L"Aqulify" : g_data; }

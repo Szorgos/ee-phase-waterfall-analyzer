@@ -162,6 +162,7 @@ static void testImages(const fs::path& dir) {
     write(dir / L"rossz.png", "nem kép");
     CHECK(platform::jpegFromFile(u8Text(dir / L"rossz.png"), 64).empty() && platform::jpegFromFile(u8Text(dir / L"nincs.png"), 64).empty(), "hibás és hiányzó kép: üres");
     CHECK(platform::jpegFromRgb(rgb.data(), 0, 10).empty(), "nulla méret: üres");
+    std::printf("  (az alapértelmezett kimenet %s)\n", platform::defaultOutputName().empty() ? "nem ismert" : "neve lekérdezhető");
     CHECK(platform::makePrivateDir(dir / L"a" / L"b") && fs::is_directory(dir / L"a" / L"b"), "mappa létrehozása");
     std::string fromThread;
     std::thread([&] { fromThread = platform::jpegFromRgb(rgb.data(), 256, 144); }).join();

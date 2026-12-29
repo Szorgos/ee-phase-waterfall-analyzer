@@ -56,6 +56,7 @@ struct Window {
         make();
     }
     ~Window() { film.reset(); std::error_code ec; fs::remove_all(dir, ec); }
+    bool cable = false, knowsCable = true;   // az alapértelmezett kimenet a híd kábele-e, és meg tudja-e ezt mondani az ablak
     void make() {
         Film::Host h;
         h.emit = [this](const std::string& s) { events.push_back(s); };
@@ -72,6 +73,7 @@ struct Window {
         h.finished = [this] { ++finished; };
         h.thumbs = [](uint64_t, const std::string&) {};
         h.audioDevice = [this](const std::string& d) { return d.empty() ? "auto" : "wasapi/" + d; };
+        if (knowsCable) h.defaultIsCable = [this] { return cable; };
         h.shotDir = [this] { return std::pair{ dir, true }; };
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
         h.audioFiles = canPick;
@@ -1031,7 +1033,7 @@ static void testLostSound() {
     w.run(600);
     CHECK(sound().empty() && tries() == 4, "a felhasználó által kikapcsolt hangot nem hozza vissza");
 
-    // a kimenet már a megnyitáskor foglalt
+    // a kimenet már a megnyitáskor foglalt: a libmpv a sávot be sem jelenti
     w.open(w.file("masodik.mkv"), 2);
     m.taken = { "auto" };
     w.run(50);
@@ -1040,18 +1042,43 @@ static void testLostSound() {
     w.run(400);
     CHECK(sound() == "1", "amint a kimenet szabad, a hang megszólal");
 
-    // a választott eszközt kihúzták: a film nem ugrik át magától a másik hangszóróra
-    for (const bool there : { false, true }) {
-        const std::string dev = there ? "{aaaa-1111}" : "{kihuzva}", name = "wasapi/" + dev;
-        w.film->open(J("{\"token\":" + std::string(there ? "4" : "3") + ",\"path\":" + Film::quote(w.file("harmadik.mkv")) + ",\"start\":0,\"paused\":false,\"device\":\"" + dev +
+    // A kért eszközt elvették: a film csak a híd kábelére térhet át, másik hangszóróra magától soha
+    int tok = 10;
+    const auto opened = [&](Window& x, const std::string& dev, std::vector<std::string> taken) {
+        fake::last->taken = std::move(taken);
+        x.film->open(J("{\"token\":" + std::to_string(++tok) + ",\"path\":" + Film::quote(x.file("harmadik.mkv")) + ",\"start\":0,\"paused\":false,\"device\":\"" + dev +
                        "\",\"aid\":0,\"sid\":0,\"screen\":\"\"}"));
-        m.taken = {};
-        w.run(300);
+        x.run(100);
+    };
+    struct Case { const char* what; std::string dev; bool cable; std::string goes; };
+    for (const Case& c : { Case{ "foglalt eszköz, az alapértelmezett a kábel: ott szól tovább", "{aaaa-1111}", true, "auto" },
+                           Case{ "foglalt eszköz, az alapértelmezett másik hangszóró: nem vált át", "{aaaa-1111}", false, "" },
+                           Case{ "kihúzott eszköz: a kábelre sem vált át", "{kihuzva}", true, "" } }) {
+        const std::string name = "wasapi/" + c.dev;
+        w.cable = c.cable;
+        opened(w, c.dev, {});
         const bool before = m.get("audio-device") == name && sound() == "1";
         m.loseSound({ name });
         w.run(400);
-        CHECK(before && m.get("audio-device") == (there ? "auto" : name) && sound() == (there ? "1" : ""),
-              there ? "a foglalt eszköz helyett az alapértelmezetten szól" : "a kihúzott eszköz helyett nem szólal meg máshol");
+        CHECK(before && m.get("audio-device") == (c.goes.empty() ? name : c.goes) && sound() == (c.goes.empty() ? "" : "1"), "%s", c.what);
+        opened(w, c.dev, { name });
+        const bool dead = sound().empty();
+        w.run(400);
+        CHECK(dead && m.get("audio-device") == (c.goes.empty() ? name : c.goes) && sound() == (c.goes.empty() ? "" : "1"), "  ugyanígy, ha már a megnyitáskor foglalt");
+        m.taken = {};
+        w.run(2700);
+        CHECK(sound() == "1", "  amint a kért eszköz szabad, szól");
+    }
+    {   // ahol az ablak nem tudja megmondani (Linux): a kért eszközön marad
+        Window x;
+        x.knowsCable = false;
+        x.cable = true;
+        x.make();
+        x.open(x.file("elso.mkv"));
+        opened(x, "{aaaa-1111}", {});
+        fake::last->loseSound({ "wasapi/{aaaa-1111}" });
+        x.run(400);
+        CHECK(fake::last->get("audio-device") == "wasapi/{aaaa-1111}" && fake::last->get("current-tracks/audio/id").empty(), "bizonytalan alapértelmezett eszköznél nem vált");
     }
 }
 

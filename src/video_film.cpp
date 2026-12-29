@@ -217,6 +217,11 @@ void Film::onOpened() {
     if (const int a = std::exchange(wantAid_, 0); a > 0 && !hasTrack("audio", std::to_string(a))) set("aid", "auto");
     if (extra) set("aid", std::to_string(extra));   // a külön hangfájl
     else if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
+    // Amit vissza kell kérni, ha a kimenet már most sem nyílik meg: a libmpv ilyenkor a sávot be sem jelenti
+    if (userAid_ < 0 || (!extra && !sound)) soundId_.clear();
+    else if (extra) soundId_ = std::to_string(extra);
+    else if (userAid_ > 0 && hasTrack("audio", std::to_string(userAid_))) soundId_ = std::to_string(userAid_);
+    else soundId_ = allAudio ? "auto" : std::to_string(sound);
 }
 
 /** Van-e a filmben ilyen sáv, és lejátszható-e. A külön hangfájl nem a filmé. */
@@ -360,7 +365,7 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
         if (text != hwdec_) { hwdec_ = text; if (loaded_) sendLoaded(); }
     } else if (name == "current-tracks/sub/id" || name == "current-tracks/audio/id") {
         if (name[15] == 'a') {
-            if (!text.empty()) soundId_ = text;
+            if (!text.empty()) { if (ours()) soundId_ = text; }   // megnyitáskor még az előző film sávja is megjöhet
             else if (loaded_ && !soundId_.empty() && !piped() && soundBy_ == clock::time_point{}) soundBy_ = clock::now() + std::chrono::milliseconds(kSoundWaitMs);
         }
         if (!loaded_) return;
@@ -371,9 +376,9 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
 
 /**
  * A film hangja eltűnt, mert a kimenetét elvették (a „Minden hang” híd vagy más program kizárólagosan megnyitotta, vagy kihúzták):
- * a libmpv ilyenkor kb. 1 s után végleg hang nélkül játszik tovább. Újra kérjük a hangsávot, felváltva az alapértelmezett és a
- * motor által kért eszközön; a híd indulásakor az alapértelmezett már a kábel. Ha a választott eszközt kihúzták, csak azon
- * próbáljuk: a film ne szólaljon meg magától egy másik (hangosabb) hangszórón. Sávváltáskor a sáv közben magától megjön.
+ * a libmpv ilyenkor kb. 1 s után végleg hang nélkül játszik tovább. Újra kérjük a hangsávot a kért eszközön; ha az alapértelmezett
+ * eszköz a híd kábele, felváltva azon is. Más hangszóróra soha nem váltunk: a film ott magától, akár hangosabban szólalna meg.
+ * Kihúzott eszköznél a kábelre sem. Sávváltáskor a sáv közben magától megjön.
  */
 void Film::soundAgain() {
     soundBy_ = {};
@@ -382,8 +387,9 @@ void Film::soundAgain() {
     if (soundTries_ >= kSoundTries) return;   // a következő tekerés vagy indítás újra próbálja (command)
     if (soundTries_ == 0 && h_.log) h_.log("[Videó] A film hangkimenete megszűnt; újranyitás.");
     // nem vár a libmpv-re: egy sikertelen nyitás neki egy másodperc
-    const bool there = device_ == "auto" || prop("audio-device-list").find("\"" + device_ + "\"") != std::string::npos;
-    cmd({ "set", "audio-device", soundTries_ % 2 || !there ? device_ : "auto" });
+    const bool there = prop("audio-device-list").find("\"" + device_ + "\"") != std::string::npos;
+    const bool cable = soundTries_ % 2 == 0 && there && h_.defaultIsCable && h_.defaultIsCable();
+    cmd({ "set", "audio-device", cable ? "auto" : device_ });
     cmd({ "set", "aid", soundId_ });
     ++soundTries_;
     soundBy_ = clock::now() + std::chrono::milliseconds(kSoundRetryMs);
