@@ -55,6 +55,9 @@ export function PlayExtras() {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<"main" | "marks">("main");
   const { filmPage, loop: canLoop, marks: canMark } = x;
+  // Az élő adásnak nincs vége: a „Megállás a szám végén” ott nem teljesülne, a később indított zenét viszont megállítaná
+  const radio = x.now?.kind === "radio", endless = radio && x.stop && status?.stopAfter?.mode === "item";
+  useEffect(() => { if (endless) setTimer(0); }, [endless]);
   const id = x.now?.id ?? "";
   useEffect(() => askMarks(), [id, canMark]);   // számváltáskor az új szám jelölései kellenek
 
@@ -126,11 +129,13 @@ export function PlayExtras() {
                         </button>
                       ))}
                     </div>
-                    <label className="aq-px-row">
-                      <Square size={15} aria-hidden="true" /><span>{t(film ? "video.stopAtEnd" : "np.stopAtEnd")}</span>
-                      <input type="checkbox" className="aq-set-switch" data-on={t("mod.btnOn")} data-off={t("mod.btnOff")} checked={stop?.mode === "item"}
-                        onChange={(e) => sendEngineMessage({ type: "stop_after", mode: e.target.checked ? "item" : "off" })} data-testid="px-stop-end" />
-                    </label>
+                    {!radio && (
+                      <label className="aq-px-row">
+                        <Square size={15} aria-hidden="true" /><span>{t(film ? "video.stopAtEnd" : "np.stopAtEnd")}</span>
+                        <input type="checkbox" className="aq-set-switch" data-on={t("mod.btnOn")} data-off={t("mod.btnOff")} checked={stop?.mode === "item"}
+                          onChange={(e) => sendEngineMessage({ type: "stop_after", mode: e.target.checked ? "item" : "off" })} data-testid="px-stop-end" />
+                      </label>
+                    )}
                   </>
                 )}
                 {x.stop && (x.loop || x.marks) && <hr />}

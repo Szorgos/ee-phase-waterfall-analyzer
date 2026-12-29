@@ -54,8 +54,8 @@ export function comboOf(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "alt
   const altGr = e.getModifierState?.("AltGraph") === true && e.key.length === 1;
   const mod = !altGr && (e.ctrlKey || e.metaKey), alt = !altGr && e.altKey;
   let key = e.key === " " || e.code === "Space" ? "Space" : e.key;
-  // Macen az Option+1 már a kész jelet adja (¡): ilyenkor a billentyű helye számít
-  if (alt && key.length === 1 && !/[a-z0-9]/i.test(key)) key = /^(?:Digit|Key)([A-Z0-9])$/.exec(e.code ?? "")?.[1] ?? key;
+  // Macen az Option+1 már a kész jelet adja (¡): ilyenkor a billentyű helye számít. Máshol nem: magyar kiosztáson az Ö helye Digit0
+  if (alt && isMac() && key.length === 1 && !/[a-z0-9]/i.test(key)) key = /^(?:Digit|Key)([A-Z0-9])$/.exec(e.code ?? "")?.[1] ?? key;
   const letter = key.length === 1 && key.toLowerCase() !== key.toUpperCase();
   if (letter) key = key.toUpperCase();
   // Az írásjelek neve már a Shifttel együtt kapott jel

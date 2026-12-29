@@ -14,6 +14,7 @@
 #include <cstring>
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -524,7 +525,11 @@ inline bool saveMarks(const std::string& doc) {
 }
 
 inline std::string loadMarks() {
-    std::ifstream f(configDir(false) + "/marks.json", std::ios::binary);
+    const std::string path = configDir(false) + "/marks.json";
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > (16u << 20)) return "";   // sérült, óriási fájl ne vigye el a memóriát; Windowson ugyanez a korlát
+    std::ifstream f(path, std::ios::binary);
     if (!f) return "";
     return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
