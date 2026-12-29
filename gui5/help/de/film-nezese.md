@@ -5,11 +5,11 @@ lang: de
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Timer]
+keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Timer, kleines Fenster]
 phrases: [zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: 3ab315ce2766
+source: 7ff9040b8a1b
 ---
 
 **Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf deren Ton. Alles andere steckt hinter den Knöpfen im Bild.
@@ -42,10 +42,11 @@ Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 [Lesezeichen hier](ui:video.markHere) merkt sich die Stelle. Die Lesezeichen stehen mit Bild unter dem Knopf [Kapitel](ui:video.chapters); Sie können sie umbenennen und löschen. Auf der Zeitleiste zeigt sie eine kleine Raute.
 
 ## Mehr
+- **[Kleines Fenster](ui:video.mini):** Der Film läuft in einem kleinen eigenen Fenster über den anderen Programmen; mit dem Knopf an der Stelle des Bildes holen Sie ihn zurück. Auf manchen Linux-Desktops kann es nicht oben bleiben, dann sagt das Programm das.
 - **[Abschnitt wiederholen](ui:video.loop):** Der erste Klick ist der Anfang des Abschnitts, der zweite sein Ende. Die beiden Griffe auf der Zeitleiste lassen sich ziehen. Der dritte Klick beendet es. Das Programm merkt sich den Abschnitt nicht.
 - **[Einschlaftimer](ui:video.sleep):** Nach der gewählten Zeit hält die Wiedergabe an. Eine Minute vorher kommt ein Hinweis, und mit einem Knopf verlängern Sie.
 - **[Am Filmende anhalten](ui:video.stopAtEnd):** Der nächste Titel der Warteschlange startet nicht.
-- **Tasten während des Films:** Leertaste: Pause, ← und →: 5 Sekunden, F: Vollbild, C: Untertitel, D: zweiter Untertitel, T: Untertitel lesen, E: Vorher / Nachher, N: Nachtmodus, J: Lesezeichen, R: Wiederholung, M: Stummschaltung, S: Schnappschuss.
+- **Tasten während des Films:** Leertaste: Pause, ← und →: 5 Sekunden, F: Vollbild, K: kleines Fenster, C: Untertitel, D: zweiter Untertitel, T: Untertitel lesen, E: Vorher / Nachher, N: Nachtmodus, J: Lesezeichen, R: Wiederholung, M: Stummschaltung, S: Schnappschuss.
 - Alle lassen sich auf der Seite [Einstellungen](ui:nav.settings) → [Tastenkürzel](ui:keys.title) ändern.
 
 ## Häufige Fehler
