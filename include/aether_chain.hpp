@@ -331,6 +331,7 @@ public:
         limiter_.update(effectiveParams(current_));
         limiter_.setOn(current_.has(kFlagLimiter), true);
         limiter_.clearState();
+        publishLatencyRT();
         if (!fadeIn) return;
         if (fade_ == Fade::None) eqWasReset_ = loudnessWasReset_ = harmWasReset_ = false;
         limWasReset_ = current_.has(kFlagLimiter);
@@ -487,6 +488,7 @@ public:
         }
         irSeen_ = irVersion_.load(std::memory_order_acquire);   // a hívó a következő beállítást már ezután olvassa
         irSeenValid_ = true;
+        publishLatencyRT();
         if (magicRunning()) magicDue_ += n;
         signalWorkRT();
     }
@@ -505,27 +507,27 @@ public:
     /** Új szám kezdődik (bármely szálról): a Kompresszor a felvétel átlagát elölről méri. Hangváltozást, kattanást nem okoz. */
     void newTrack() noexcept { newTrack_.store(true, std::memory_order_release); }
     float stereoToolsPhaseCorrelation() const { return current_.has(kFlagStereoTools) ? stereoTools_.phaseCorrelation() : 0.0f; }
-    size_t stereoToolsLatencySamples() const { return current_.has(kFlagStereoTools) ? stereoTools_.latency() : 0; }
-    size_t limiterLatencySamples() const { return current_.has(kFlagLimiter) ? limiter_.latency() : 0; }
+    size_t stereoToolsLatencySamples() const { return latStereoTools_.load(std::memory_order_relaxed); }
+    size_t limiterLatencySamples() const { return latLim_.load(std::memory_order_relaxed); }
     /** Az Autogain pillanatnyi erősítése dB-ben (0 = nincs változtatás). A valós idejű szál írja, ezért csak leállított láncnál olvasd. */
     double autogainDb() const { return autogain_.gainDb(); }
-    size_t eqLatencySamples() const { return current_.has(kFlagEq) ? eq_.latency() : 0; }
-    size_t loudnessLatencySamples() const { return current_.has(kFlagLoudness) ? loudness_.latency() : 0; }
+    size_t eqLatencySamples() const { return latEq_.load(std::memory_order_relaxed); }
+    size_t loudnessLatencySamples() const { return latLoud_.load(std::memory_order_relaxed); }
     /** A mélyvágás és a mono-keverés késleltetése (FIR módban; IIR-ben 0). Bármely szálról. */
-    size_t subsonicLatencySamples() const { return current_.subsonicHz > 0 ? monoBass_.subLatency() : 0; }
-    /** A Felharmonikusok késleltetése mintában (kikapcsolva és 0 %-os hatásnál 0). */
-    size_t harmonicsLatencySamples() const { return harm::active(current_) ? harm_.latency() : 0; }
-    size_t monoLatencySamples() const { return current_.has(kFlagMono) ? monoBass_.mixLatency() : 0; }
+    size_t subsonicLatencySamples() const { return latSub_.load(std::memory_order_relaxed); }
+    /** A Felharmonikusok késleltetése mintában (kikapcsolva és 0 %-os hatásnál 0). Bármely szálról. */
+    size_t harmonicsLatencySamples() const { return latHarm_.load(std::memory_order_relaxed); }
+    size_t monoLatencySamples() const { return latMono_.load(std::memory_order_relaxed); }
     /**
-     * A lánc teljes saját késleltetése mintában: EQ, Loudness, mélyvágás, mono-keverés, konvolver (a futó példányé; még
-     * ismeretlen, 0 `quantum` mellett nem számít) és limiter. 384 kHz fölött (átengedés) 0. Az állapotsor és a
-     * lejátszó késleltetés-jelentése ezt használja.
+     * A lánc teljes saját késleltetése mintában (bármely szálról): EQ, Loudness, mélyvágás, mono-keverés, konvolver
+     * (a futó példányé; még ismeretlen, 0 `quantum` mellett nem számít) és limiter. 384 kHz fölött (átengedés) 0. Az
+     * állapotsor és a lejátszó késleltetés-jelentése ezt használja.
      */
     size_t dspLatencySamples(uint32_t quantum) const {
         if (dspBypassedForRate()) return 0;
         return eqLatencySamples() + loudnessLatencySamples() + subsonicLatencySamples() + monoLatencySamples() +
                harmonicsLatencySamples() + limiterLatencySamples() +
-               (current_.has(kFlagConvolver) && quantum ? convolverLatencySamples() : 0);
+               (latConvOn_.load(std::memory_order_relaxed) && quantum ? convolverLatencySamples() : 0);
     }
     /** A futó konvolver-példány késleltetése mintában (nincs példány: 0). Bármely szálról. */
     size_t convolverLatencySamples() const { return convLatency_.load(std::memory_order_relaxed); }
@@ -552,8 +554,8 @@ public:
      */
     size_t alignLatencyRT() const {
         const bool limiterHere = !stageOutside_.load(std::memory_order_relaxed);
-        size_t n = eqLatencySamples() + loudnessLatencySamples() + subsonicLatencySamples() + monoLatencySamples() + harmonicsLatencySamples();
-        if (limiterHere) n += limiterLatencySamples();
+        size_t n = eqLatencyRT() + loudnessLatencyRT() + subsonicLatencyRT() + monoLatencyRT() + harmonicsLatencyRT();
+        if (limiterHere) n += limiterLatencyRT();
         if (current_.has(kFlagConvolver) && irStage_.active)
             n += convolverLatencySamples() + static_cast<size_t>(std::lround(std::max(0.0, irDelaySeconds(current_)) * sampleRate()));
         if (magicRunning()) n += magic_.restoreLatency();
@@ -569,8 +571,9 @@ public:
     double audibleDelayMs(uint32_t quantum) const {
         const double sr = sampleRate();
         if (dspBypassedForRate() || sr <= 0) return 0.0;
-        return 1000.0 * (static_cast<double>(dspLatencySamples(quantum)) / sr + irDelaySeconds(current_)) +
-               (current_.has(kFlagOutStage) ? std::min(current_.chDelayMs[0], current_.chDelayMs[1]) : 0.0f);
+        const double irSec = latConvWet_.load(std::memory_order_relaxed) ? irDelaySec_.load(std::memory_order_relaxed) : 0.0;
+        return 1000.0 * (static_cast<double>(dspLatencySamples(quantum)) / sr + irSec) +
+               latChDelayMs_.load(std::memory_order_relaxed);
     }
 
     /** A process() hívások méretének változásai (diagnosztika): hányszor változott, és legutóbb miről mire. */
@@ -594,12 +597,14 @@ public:
         MonoRuntime r;
         if (dspBypassedForRate()) { r.known = true; return r; }
         const ParamData w = effectiveFor(wanted);
-        if (current_.subsonicHz != w.subsonicHz || current_.subsonicMode != w.subsonicMode ||
-            current_.monoMode != w.monoMode || current_.has(kFlagMono) != w.has(kFlagMono))
+        if (monoSubHz_.load(std::memory_order_relaxed) != w.subsonicHz ||
+            monoSubMode_.load(std::memory_order_relaxed) != w.subsonicMode ||
+            monoMixMode_.load(std::memory_order_relaxed) != w.monoMode ||
+            monoOn_.load(std::memory_order_relaxed) != w.has(kFlagMono))
             return r;
         r.known = true;
-        r.modeActive = monoBass_.mixModeActive();
-        r.subModeActive = monoBass_.subModeActive();
+        r.modeActive = monoMixActive_.load(std::memory_order_relaxed);
+        r.subModeActive = monoSubActive_.load(std::memory_order_relaxed);
         const double sr = sampleRate();
         if (sr > 0) {
             r.latencyMs = 1000.0 * static_cast<double>(monoLatencySamples()) / sr;
@@ -817,6 +822,7 @@ private:
         // A futó konvolver-példány a régi rátára készült: az új elkészültéig csend, mint ürítéskor. A háttérszál a
         // számláló miatt akkor is újat épít, ha a váltást oda-vissza kapta, és közben a másik rátát nem is látta.
         if (irStage_.active && (convHold_ || convRate_ != sr)) holdConvolver();
+        publishLatencyRT();
     }
 
     /** Valós idejű: a konvolver futó példánya elhallgat, amíg a háttérszál újat nem ad (runConvolver). */
@@ -843,6 +849,7 @@ private:
         fade_ = Fade::In;
         fadePos_ = 0;
         sinceSwitch_ = 0;
+        publishLatencyRT();
     }
 
     /**
@@ -1007,7 +1014,7 @@ private:
     size_t chainLatency() const {
         return (eqWasReset_ && current_.has(kFlagEq) ? eq_.latency() : 0) +
                (loudnessWasReset_ && current_.has(kFlagLoudness) ? loudness_.latency() : 0) +
-               (harmWasReset_ ? harmonicsLatencySamples() : 0) +
+               (harmWasReset_ ? harmonicsLatencyRT() : 0) +
                (limWasReset_ && current_.has(kFlagLimiter) && !stageOutside_.load(std::memory_order_relaxed) ? limiter_.latency() : 0);
     }
 
@@ -1075,6 +1082,37 @@ private:
         convWant_.out = ee::dbToGain(d.convOutputGainDb);
         convWant_.dry = d.convDryDb <= -100.0f ? 0.0f : ee::dbToGain(d.convDryDb);
         convWant_.wet = d.convWetDb <= -100.0f ? 0.0f : ee::dbToGain(d.convWetDb);
+        publishLatencyRT();
+    }
+
+    // Hangszálon belüli késleltetés-lekérdezések (a belső állapotot olvassák, publishLatencyRT() publikálja őket)
+    size_t stereoToolsLatencyRT() const { return current_.has(kFlagStereoTools) ? stereoTools_.latency() : 0; }
+    size_t limiterLatencyRT() const { return current_.has(kFlagLimiter) ? limiter_.latency() : 0; }
+    size_t eqLatencyRT() const { return current_.has(kFlagEq) ? eq_.latency() : 0; }
+    size_t loudnessLatencyRT() const { return current_.has(kFlagLoudness) ? loudness_.latency() : 0; }
+    size_t subsonicLatencyRT() const { return current_.subsonicHz > 0 ? monoBass_.subLatency() : 0; }
+    size_t harmonicsLatencyRT() const { return harm::active(current_) ? harm_.latency() : 0; }
+    size_t monoLatencyRT() const { return current_.has(kFlagMono) ? monoBass_.mixLatency() : 0; }
+
+    /** A késleltetés- és mono-részek kiírása atomi változókba (hangszálról, zár és foglalás nélkül). */
+    void publishLatencyRT() noexcept {
+        latStereoTools_.store(stereoToolsLatencyRT(), std::memory_order_relaxed);
+        latLim_.store(limiterLatencyRT(), std::memory_order_relaxed);
+        latEq_.store(eqLatencyRT(), std::memory_order_relaxed);
+        latLoud_.store(loudnessLatencyRT(), std::memory_order_relaxed);
+        latSub_.store(subsonicLatencyRT(), std::memory_order_relaxed);
+        latHarm_.store(harmonicsLatencyRT(), std::memory_order_relaxed);
+        latMono_.store(monoLatencyRT(), std::memory_order_relaxed);
+        latConvOn_.store(current_.has(kFlagConvolver), std::memory_order_relaxed);
+        latConvWet_.store(current_.has(kFlagConvolver) && current_.convWetDb > current_.convDryDb, std::memory_order_relaxed);
+        latChDelayMs_.store(current_.has(kFlagOutStage) ? std::min(current_.chDelayMs[0], current_.chDelayMs[1]) : 0.0f,
+                            std::memory_order_relaxed);
+        monoSubHz_.store(current_.subsonicHz, std::memory_order_relaxed);
+        monoSubMode_.store(current_.subsonicMode, std::memory_order_relaxed);
+        monoMixMode_.store(current_.monoMode, std::memory_order_relaxed);
+        monoOn_.store(current_.has(kFlagMono), std::memory_order_relaxed);
+        monoMixActive_.store(monoBass_.mixModeActive(), std::memory_order_relaxed);
+        monoSubActive_.store(monoBass_.subModeActive(), std::memory_order_relaxed);
     }
 
     /** A beállítás a hatásos ditherrel (a limiter és a kimeneti dither ezt kapja). */
@@ -1460,8 +1498,8 @@ private:
      * Puszta csúszkahúzás és a késést nem változtató kapcsolás nem ilyen.
      */
     bool viewSettlingRT() const {
-        const bool restarted = (eqWasReset_ && eqLatencySamples() > 0) || (loudnessWasReset_ && loudnessLatencySamples() > 0) ||
-                               (harmWasReset_ && harmonicsLatencySamples() > 0);
+        const bool restarted = (eqWasReset_ && eqLatencyRT() > 0) || (loudnessWasReset_ && loudnessLatencyRT() > 0) ||
+                               (harmWasReset_ && harmonicsLatencyRT() > 0);
         return (fade_ == Fade::In && restarted && sinceSwitch_ < chainLatency()) || filterBuildingRT();
     }
 
@@ -1849,6 +1887,12 @@ private:
     std::atomic<uint32_t> quantum_{0};          // a tartós hívásméret (trackCallSize): erre épül a konvolver
     std::atomic<double> irDelaySec_{0.0};       // a betöltött IR fő csúcsának ideje (submitIr)
     std::atomic<uint32_t> convLatency_{0};      // a futó konvolver-példány késleltetése (írja: a valós idejű szál)
+    // Késleltetés- és mono-pillanatkép: a hangszál írja (publishLatencyRT), bármely szál olvassa (zár nélkül)
+    std::atomic<size_t> latStereoTools_{0}, latLim_{0}, latEq_{0}, latLoud_{0}, latSub_{0}, latHarm_{0}, latMono_{0};
+    std::atomic<bool> latConvOn_{false}, latConvWet_{false};
+    std::atomic<float> latChDelayMs_{0.0f};
+    std::atomic<int32_t> monoSubHz_{0}, monoSubMode_{0}, monoMixMode_{0}, monoMixActive_{0}, monoSubActive_{0};
+    std::atomic<bool> monoOn_{false};
     uint32_t callSize_ = 0;                     // a legutóbbi process() hívás mérete (csak a valós idejű szál)
     uint64_t callRun_ = 0;                      // ennyi minta jött egyfolytában ekkora hívásokkal (csak a valós idejű szál)
     bool callFresh_ = true;                     // a következő hívás mérete azonnal a tartós méret (csak a valós idejű szál)
