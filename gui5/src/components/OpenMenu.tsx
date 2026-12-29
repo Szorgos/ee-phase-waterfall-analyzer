@@ -1,7 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
-import { ChevronUp, Clapperboard, FolderOpen, FolderPlus, Globe, Music } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronUp, Clapperboard, FolderOpen, FolderPlus, Globe, Music, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -53,6 +53,7 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
   const [asking, setAsking] = useState(false);
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
+  const urlInput = useRef<HTMLInputElement | null>(null);
   const canFilm = useCanOpenFilm() && connected;
   const canMusic = local && connected && hasNativeAudioFilePicker();
   const films = hasEngine && connected ? recent.filter((x) => x.available).slice(0, MAX_RECENT) : [];
@@ -118,8 +119,13 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
       <Dialog.Root open={asking} onOpenChange={setAsking}>
         <Dialog.Portal>
           <Dialog.Backdrop className="aq-dialog-backdrop" />
-          <Dialog.Popup className="aq-dialog-popup" data-testid="dialog-video-url">
-            <Dialog.Title className="m-0 text-[15px] font-semibold text-ink">{t("video.urlTitle")}</Dialog.Title>
+          <Dialog.Popup className="aq-dialog-popup" initialFocus={urlInput} data-testid="dialog-video-url">
+            <div className="flex items-center justify-between gap-2">
+              <Dialog.Title className="m-0 text-[15px] font-semibold text-ink">{t("video.urlTitle")}</Dialog.Title>
+              <Dialog.Close className="aq-btn aq-btn-ghost" aria-label={t("np.close")} data-testid="btn-video-url-close">
+                <X size={14} aria-hidden="true" />
+              </Dialog.Close>
+            </div>
             <Dialog.Description className="m-0 mt-2 text-[13px] text-ink-muted">{t("video.urlHint")}</Dialog.Description>
             <form
               onSubmit={(e) => {
@@ -131,6 +137,7 @@ export function OpenMenu({ stage = false }: { stage?: boolean }) {
               }}
             >
               <input
+                ref={urlInput}
                 className="aq-input w-full aq-vid-url"
                 value={text}
                 dir="ltr"

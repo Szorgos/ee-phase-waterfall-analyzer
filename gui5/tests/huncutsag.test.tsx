@@ -234,6 +234,23 @@ describe("a szünetelő grafikon", () => {
     expect(container.querySelector("canvas")).toBeNull();
   });
 
+  it("a Felharmonikusoknál a jelzés a kép alatti sorban áll, nem a tengelyfeliratokon", () => {
+    act(() => useDspStore.setState({ caps: ["harmonics"], selectedModule: "harmonics", stageMode: "curve" }));
+    quiet(ACTIVE);
+    renderSound();
+    expect(q("quiet-notice")!.dataset.place).toBe("row");
+    expect(q("quiet-notice")!.closest(".aq-harm-view")).toBeNull();
+  });
+
+  it("a Csöves modell szünetben nem kér zeneindítást; a „Mutasd most” után, jel nélkül igen", () => {
+    act(() => useDspStore.setState((s) => ({ caps: ["harmonics"], selectedModule: "harmonics", stageMode: "curve", harmonics: { ...s.harmonics, mode: 1 } })));
+    quiet(ACTIVE);
+    renderSound();
+    expect(q("harm-bars-note")!.textContent!.trim()).toBe("");
+    click("btn-quiet-show");
+    expect(q("harm-bars-note")!.textContent).toBe("Az élő értékekhez indíts el egy zenét.");
+  });
+
   it("kapcsolat nélkül és nyitott teljes képernyős grafikonnál nem szünetel", () => {
     quiet(ACTIVE);
     expect(quietPausedNow()).toBe(true);
