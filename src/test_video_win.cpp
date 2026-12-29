@@ -262,6 +262,11 @@ static void testMini(const fs::path& dir) {
     const auto fresh = [&](size_t i) { return events.size() == 5 && events[i].find("\"repeat\":false}") != std::string::npos; };
     CHECK(fresh(0) && fresh(1) && held(2) && held(3) && fresh(4) && events[3].find("\"key\":\"m\"") != std::string::npos && events[2].find("\"key\":\"ArrowLeft\"") != std::string::npos,
           "a nyomva tartott billentyű ismétlése jelölve van, az új lenyomás nem");
+    SendMessageW(w, WM_CHAR, 0x0171, 0);
+    const auto typed = [](unsigned c) { return keyEvent(WM_CHAR, c, 0); };
+    const auto is = [](const std::string& e, const char* k) { return e.find(std::string("\"key\":\"") + k + "\",") != std::string::npos; };
+    CHECK(is(events.back(), "\xC5\xB1") && is(typed(0xE9), "\xC3\xA9") && is(typed(0x20AC), "\xE2\x82\xAC") && is(typed('m'), "m") && is(typed(' '), " "), "az ékezetes és más nyomtatható karakter UTF-8-ban megy a lapnak");
+    CHECK(typed(0x08).empty() && typed(0x7F).empty() && typed(0x85).empty() && typed(0xD83D).empty() && typed(0xDE00).empty(), "a vezérlőkarakter és a helyettesítő pár fele nem");
     RECT was{};
     GetWindowRect(w, &was);
     SetWindowPos(w, nullptr, was.left - 40, was.top - 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);

@@ -21,7 +21,12 @@ inline std::string keyEvent(UINT m, WPARAM w, LPARAM l) {
     if (m == WM_CHAR) {
         if (ctrl && !alt) return {};        // a Ctrl-os betűt a WM_KEYDOWN küldi
         ctrl = alt = false;                 // AltGr: maga a karakter számít
-        if (w >= 0x20 && w < 0x7F) n = std::string(1, static_cast<char>(w));
+        // Nyomtatható karakter UTF-8-ban, az ékezetes is; a vezérlőkarakter és a két üzenetben érkező (helyettesítő páros) kimarad
+        const bool control = w < 0x20 || (w >= 0x7F && w < 0xA0), half = w >= 0xD800 && w <= 0xDFFF;
+        if (const wchar_t c = static_cast<wchar_t>(w); w <= 0xFFFF && !control && !half) {
+            char u[4];
+            n.assign(u, static_cast<size_t>(WideCharToMultiByte(CP_UTF8, 0, &c, 1, u, sizeof(u), nullptr, nullptr)));
+        }
     } else if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) {
         if (alt && (w == VK_F4 || w == VK_SPACE)) return {};
         switch (w) {
