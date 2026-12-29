@@ -76,6 +76,13 @@ Az **Aqulify** ezt egyesíti a modern digitális jelfeldolgozással:
    * **Egy fájlba mentett lemezek (CUE):** számonként látszanak, a számok szünet nélkül mennek át egymásba.
    * **Internetrádió:** Felfedezés ajánlott adókkal ország és műfaj szerint; a nem titkosított szegmentált (HLS) adás is szól.
 
+**Hangformálás és nézetek (új az 5.6.0-ban):**
+   * **Felharmonikusok:** halk kísérőhangok 3–5 sávban, hét kész hangulattal, vagy két csöves felépítés számított modelljével (nem egy konkrét erősítő hangja). Kikapcsolva a jel változatlan.
+   * **Kompresszor:** a halk és a hangos részek különbségét csökkenti, egyben vagy 3–4 sávban; kész módok: Esti film, Háttérzene, Zajos hely.
+   * **Spektrogram nézet:** az utolsó 15 másodperc felülnézetből; alapból rejtett, a Hangzás lap „…” menüjében kapcsolható be.
+   * **Mért és célgörbe:** AutoEq-beállítás betöltésekor a mérés, a cél és a számított várható eredmény is a grafikonon van, ha az adatok elérhetők.
+   * **Kép és hang (Linux):** a program jelzi a rendszernek a lánc késését, így a videólejátszó ehhez igazíthatja a képet. Windowson és macOS-en ez nincs megvalósítva.
+
 6. **Több kimenet – 2–4 hangkártya egyszerre (Linux és macOS):**
    * **Független zónák:** minden kimenet saját, teljes DSP-lánccal szól. Például az egyik DAC-on fejhallgató a saját AutoEq-profiljával, a másikon hangsugárzó szobakorrekcióval (EQ vagy impulzusválasz). A fejlécben a **„Szerkesztett kimenet: 1 | 2 | …”** választóval döntöd el, melyik kimenetet állítod: minden modul (EQ, Konvolver, Crossfeed, Limiter, Bass Enhancer, Mono, Autogain, Magic Touch), minden profil és import arra a kimenetre vonatkozik.
    * **Aktív keresztváltó (kísérleti):** a közös lánc után a jel Linkwitz–Riley szűrőkkel (12 / 24 / 48 dB/oktáv) 2–4 sávra bomlik, és minden kimenet egy sávot kap (pl. mélynyomó és szatelitek). A sávok összege amplitúdóban egyenes.
