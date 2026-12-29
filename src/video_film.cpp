@@ -138,10 +138,11 @@ void Film::answer(const aq_mpv::Event& e) {
     if (token_ == 0 || !loaded_) return;
     double pos = dbl(answers_[0]);
     // Amíg a tekerés úton van, a libmpv még a régi helyet mondhatja: a csúszka visszaugrana, ezért a kért hely megy ki
-    if (seekTo_ >= 0 && (jumping_ || (seekAt_ != clock::time_point{} && clock::now() - seekAt_ < std::chrono::seconds(5)))) pos = seekTo_;
+    const bool seeking = seekTo_ >= 0 && (jumping_ || (seekAt_ != clock::time_point{} && clock::now() - seekAt_ < std::chrono::seconds(5)));
+    if (seeking) pos = seekTo_;
     else if (seekTo_ < 0 || std::abs(pos - seekTo_) < 30) { lastPos_ = pos; seekTo_ = -1; }   // a kért helytől messze: a tekerés nem sikerült
     event(token_, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos, answers_[1]) + "\",\"playing\":" +
-                      (!still() && !ended_ ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(answers_[2])) +
+                      (!still() && !ended_ ? "true" : "false") + (seeking ? ",\"seeking\":true" : "") + ",\"avsyncMs\":" + num(1000 * dbl(answers_[2])) +
                       ",\"dropped\":" + std::to_string(static_cast<int>(dbl(answers_[3]))) +
                       ",\"frame\":" + std::to_string(static_cast<long long>(dbl(answers_[4]))));
 }

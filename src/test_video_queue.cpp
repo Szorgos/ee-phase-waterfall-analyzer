@@ -431,8 +431,14 @@ static void testHostLoss() {
     r.a.ready(",\"token\":" + std::to_string(t));
     sleepMs(1800);
     CHECK(r.ctl.currentToken() == item && r.a.count("video_open") == 1, "rövid kimaradás után ugyanaz a tétel folytatódik");
+    r.a.event(t, "\"event\":\"position\",\"position\":300,\"playing\":true,\"seeking\":true");
+    waitUntil([&] { return r.ctl.position() >= 300; });
+    sleepMs(400);
+    CHECK(r.ctl.position() == 300 && r.ctl.info().playing, "tekerés közben a hely áll, a „lejátszás” jelzés megmarad (%.2f s)", r.ctl.position());
+    r.a.event(t, "\"event\":\"position\",\"position\":300.1,\"playing\":true");
+    CHECK(waitUntil([&] { return r.ctl.position() > 300.3; }), "megérkezés után megint halad");
     r.a.event(t, "\"event\":\"position\",\"position\":13,\"playing\":true");
-    waitUntil([&] { return r.ctl.info().playing; });
+    waitUntil([&] { return r.ctl.info().playing && r.ctl.position() < 20; });
     r.ctl.hostGone(1);
     CHECK(waitUntil([&] { return !r.ctl.hasTrack(); }, 3000) && r.error() == "host_lost", "tartós kimaradás: a videó leálltnak számít");
     r.a.ready(",\"token\":" + std::to_string(t));

@@ -262,6 +262,7 @@ private:
     std::string error_, errorCodec_;
     double pos_ = 0.0, duration_ = 0.0, startedAt_ = 0.0;
     bool advancing_ = false;           // a gazda szerint most megy (a hely interpolálható)
+    bool landing_ = false;             // a tekerés úton van: a hely a megérkezésig áll
     bool wantPlay_ = false;
     bool remember_ = false;            // a mostani gazda átveszi a megjegyzett beállításokat: a változásukat is megjegyezzük
     clock::time_point posAt_{}, lastEvent_{}, lostAt_{}, savedAt_{};

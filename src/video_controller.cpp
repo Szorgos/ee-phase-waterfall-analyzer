@@ -533,7 +533,7 @@ void VideoController::cmdLocked(Out& o, const std::string& body) {
 
 double VideoController::positionLocked() const {
     double p = pos_;
-    if (advancing_ && st_ == St::Playing) p += std::chrono::duration<double>(clock::now() - posAt_).count();
+    if (advancing_ && !landing_ && st_ == St::Playing) p += std::chrono::duration<double>(clock::now() - posAt_).count();
     return duration_ > 0 ? std::min(p, duration_) : p;
 }
 
@@ -569,7 +569,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     error_ = error;
     errorCodec_.clear();
     token_ = client_ = uid_ = 0;
-    advancing_ = wantPlay_ = false;
+    advancing_ = wantPlay_ = landing_ = false;
     pos_ = duration_ = 0.0;
     tooLoud_ = false;
     loopA_ = loopB_ = -1.0;
@@ -676,6 +676,7 @@ void VideoController::seek(double seconds) {
         if (st_ == St::Idle || st_ == St::Error) return;
         pos_ = std::max(0.0, duration_ > 0 ? std::min(seconds, duration_) : seconds);
         posAt_ = clock::now();
+        landing_ = true;
         if (st_ == St::Ended) { st_ = St::Playing; wantPlay_ = true; }   // a végéről visszatekerve újra megy
         cmdLocked(o, "\"action\":\"seek\",\"position\":" + num(pos_));
         bumpLocked();
@@ -839,8 +840,8 @@ void VideoController::queueTick() {
             }
         } else if (st_ == St::Playing && advancing_) {
             if (since(lastEvent_) >= kSilentMs) {   // él a kapcsolat, de nem jelent: ne számoljuk tovább a helyet
-                pos_ = std::max(0.0, positionLocked() - static_cast<double>(since(lastEvent_)) / 1000.0);
-                advancing_ = false;
+                if (!landing_) pos_ = std::max(0.0, positionLocked() - static_cast<double>(since(lastEvent_)) / 1000.0);
+                advancing_ = landing_ = false;
                 bumpLocked();
             } else if (since(savedAt_) >= kSaveEveryMs) {
                 rememberLocked();
@@ -989,6 +990,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         bumpLocked();
     } else if (ev == "position") {
         const bool playing = boolean(msg.get("playing"));
+        landing_ = boolean(msg.get("seeking"));
         pos_ = std::max(0.0, number(msg.get("position")));
         posAt_ = lastEvent_;
         const bool was = advancing_;

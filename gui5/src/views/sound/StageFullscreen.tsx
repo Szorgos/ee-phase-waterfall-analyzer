@@ -438,7 +438,7 @@ export function StageFullscreen({
               style={{ "--seek": Math.min(1, Math.max(0, shownPos / Math.max(1, media.duration))) } as CSSProperties}
               min={0}
               max={Math.max(1, media.duration)}
-              step={0.5}
+              step={media.film ? "any" : 0.5}
               value={Math.min(Math.max(0, shownPos), Math.max(1, media.duration))}
               disabled={!canSeek}
               aria-label={t("np.seek")}
