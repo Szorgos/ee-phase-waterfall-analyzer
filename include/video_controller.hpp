@@ -13,7 +13,7 @@
  *   csak ezután indítja (waitStopped), így a kettő nem szól egyszerre.
  * - Amit az ablak a videó alapjain túl tud, azt a video_host "features" listája mondja meg (régi ablaknál hiányzik). A
  *   "remember": a film megjegyzett beállításait a megnyitásban (video_open "settings") veszi át; aki nem ismeri, annak nem
- *   küldjük, és az állapotban sem szerepelnek.
+ *   küldjük, és az állapotban sem szerepelnek. Az "audiofile": a film külön hangfájlját is (video_open "audioFile").
  * - A tényleges megjelenést (teljes képernyő, kijelző) a gazda "view" eseménye mondja meg; az állapotban ez áll, nem a kérés.
  * - Éjszakai mód (prefs.night): a motor az élő láncra teszi (Config::night), amíg film van megnyitva; a film vége, a
  *   leállás és a hiba kikapcsolja. A sor a zenét csak ezután indítja.
@@ -90,6 +90,9 @@ public:
     /** A film megjegyzett beállításai; az alapértékűek hiányoznak. A felhasználó ezeket látja és a lapon visszaállíthatja. */
     Settings settings(const std::string& id) const;
     void setSettings(const std::string& id, const Settings& s);
+    /** A filmhez választott külön hangfájl útvonala; üres: a film saját hangja. */
+    std::string audioFile(const std::string& id) const;
+    void setAudioFile(const std::string& id, const std::string& path);
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
@@ -105,6 +108,7 @@ private:
         std::string id, path, title;
         double duration = 0.0, position = 0.0;
         Settings settings;
+        std::string audioFile;
         bool url = false;   // hálózati cím: csak a memóriában él, mert jelszó vagy kulcs is lehet benne
     };
     std::string docLocked() const;
@@ -165,8 +169,8 @@ public:
     void set(const json::Value& msg, bool remote);
     /** A felhasználó a Kompresszorhoz nyúlt: ha épp az éjszakai mód szól, az kikapcsol. A saját beállítása elé hívandó. */
     void compressorTouched();
-    /** A video_state üzenet; útvonal nincs benne. A version minden látható változáskor nő (a hely nem számít annak). */
-    std::string stateJson() const;
+    /** A video_state üzenet; útvonal nincs benne, a külön hangfájl neve is csak a helyi felületnek megy (remote: false). A version minden látható változáskor nő (a hely nem számít annak). */
+    std::string stateJson(bool remote = false) const;
     uint64_t version() const { return version_.load(); }
 
     /** "video_list" kérés (a híd távolról csak rendszergazdától adja át): a válasz saját szálon készül, és a send visszahívással megy ki. */
@@ -254,6 +258,8 @@ private:
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
+    std::string audioFile_;            // a külön hangfájl útvonala; az állapotba csak a neve kerül
+    bool audioMissing_ = false;        // nem nyitható meg: a film saját hangja szól
     bool tooLoud_ = false;             // a hang a lánc előtt 1,0 fölé ment (a mostani sávval és lekeveréssel)
     clock::time_point peakFrom_{};
     bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)

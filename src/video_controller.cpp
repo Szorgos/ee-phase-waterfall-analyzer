@@ -87,6 +87,12 @@ std::string settingsJson(const VideoStore::Settings& m) {
 std::filesystem::path u8Path(const std::string& p) {
     return std::filesystem::path(std::u8string(p.begin(), p.end()));
 }
+/** Fájl teljes útvonala lehet-e; a fájl megléte nem számít. */
+bool isFilePath(const std::string& p) { return !p.empty() && p.size() < 4096 && validUtf8(p) && u8Path(p).is_absolute(); }
+std::string fileName(const std::string& path) {
+    const auto s = u8Path(path).filename().u8string();
+    return std::string(s.begin(), s.end());
+}
 std::string stem(const std::string& path) {
     const auto s = u8Path(path).stem().u8string();
     return std::string(s.begin(), s.end());
@@ -113,7 +119,7 @@ bool VideoStore::add(const std::string& path, QueueItem& item, std::string* erro
     e.path = path;
     e.title = stem(path);
     std::lock_guard<std::mutex> lk(m_);
-    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; e.settings = old->settings; }
+    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; e.settings = old->settings; e.audioFile = old->audioFile; }
     std::erase_if(items_, [&](const Entry& x) { return x.id == e.id; });
     items_.insert(items_.begin(), e);
     if (items_.size() > kMaxItems) items_.resize(kMaxItems);
@@ -151,7 +157,7 @@ bool VideoStore::addUrl(const std::string& url, QueueItem& item, std::string* er
     e.title = urlTitle(url);
     e.url = true;
     std::lock_guard<std::mutex> lk(m_);
-    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; e.settings = old->settings; }
+    if (const Entry* old = findLocked(e.id)) { e.duration = old->duration; e.position = old->position; e.settings = old->settings; e.audioFile = old->audioFile; }
     std::erase_if(items_, [&](const Entry& x) { return x.id == e.id; });
     items_.insert(items_.begin(), e);
     if (items_.size() > kMaxItems) items_.resize(kMaxItems);
@@ -284,6 +290,20 @@ void VideoStore::setSettings(const std::string& id, const Settings& s) {
     saveLocked();
 }
 
+std::string VideoStore::audioFile(const std::string& id) const {
+    std::lock_guard<std::mutex> lk(m_);
+    for (const auto& e : items_)
+        if (e.id == id) return e.audioFile;
+    return {};
+}
+void VideoStore::setAudioFile(const std::string& id, const std::string& path) {
+    std::lock_guard<std::mutex> lk(m_);
+    Entry* e = findLocked(id);
+    if (!e || e->audioFile == path) return;
+    e->audioFile = path;
+    saveLocked();
+}
+
 void VideoStore::setResume(bool on) {
     std::lock_guard<std::mutex> lk(m_);
     if (resume_ == on) return;
@@ -307,7 +327,7 @@ std::string VideoStore::docLocked() const {
     for (const Entry& e : items_) {
         if (e.url) continue;
         s += (first ? "{" : ",{") + std::string("\"path\":") + q(e.path) + ",\"duration\":" + num(e.duration) + ",\"position\":" + num(e.position) +
-             (e.settings.empty() ? "" : ",\"settings\":" + settingsJson(e.settings)) + "}";
+             (e.settings.empty() ? "" : ",\"settings\":" + settingsJson(e.settings)) + (e.audioFile.empty() ? "" : ",\"audioFile\":" + q(e.audioFile)) + "}";
         first = false;
     }
     return s + "]}";
@@ -336,6 +356,7 @@ bool VideoStore::load(const std::string& doc) {
             for (const auto& [k, def] : kRemembered)
                 if (const json::Value* v = s->get(k))
                     if (std::string j = settingJson(k, *v); !j.empty()) e.settings[k] = std::move(j);
+        if (const json::Value* a = x.get("audioFile"); a && isFilePath(a->stringOr(""))) e.audioFile = a->stringOr("");
         items_.push_back(std::move(e));
     }
     return true;
@@ -490,6 +511,8 @@ void VideoController::stopLocked(Out& o, const char* error) {
     detailsJson_.clear();
     chapters_ = 0;
     settings_.clear();
+    audioFile_.clear();
+    audioMissing_ = false;
     viewFull_ = false;
     viewScreen_.clear();
     bumpLocked();
@@ -556,11 +579,13 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         lastEvent_ = posAt_ = savedAt_ = clock::now();
         remember_ = remember;
         if (remember) settings_ = store_.settings(item.id);
+        if (can(*h, "audiofile")) audioFile_ = store_.audioFile(item.id);
         const auto track = [&](const char* k) { const auto it = settings_.find(k); return it == settings_.end() ? std::string("0") : it->second; };
         o.msgs.emplace_back(to, "{\"type\":\"video_open\",\"token\":" + std::to_string(token_) + ",\"path\":" + q(path) +
                                     ",\"start\":" + num(start) + ",\"paused\":false,\"device\":" + q(device) +
                                     ",\"aid\":" + track("aid") + ",\"sid\":" + track("sid") + ",\"screen\":" + q(screen_) +
-                                    (!settings_.empty() ? ",\"settings\":" + settingsJson(settings_) : "") + "}");
+                                    (!settings_.empty() ? ",\"settings\":" + settingsJson(settings_) : "") +
+                                    (!audioFile_.empty() ? ",\"audioFile\":" + q(audioFile_) : "") + "}");
         bumpLocked();
     }
     run(o);
@@ -873,6 +898,16 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         viewFull_ = full;
         viewScreen_ = on;
         bumpLocked();
+    } else if (ev == "audiotrack") {   // külön hangfájl: a felhasználó választotta vagy elvette ("path"), illetve megnyitáskor nem volt meg ("missing")
+        if (const json::Value* p = msg.get("path")) {
+            const std::string file = p->stringOr("");
+            if (!file.empty() && !isFilePath(file)) return;
+            audioFile_ = file;
+            store_.setAudioFile(item_.id, file);
+        }
+        audioMissing_ = !audioFile_.empty() && boolean(msg.get("missing"));
+        restartPeakLocked();   // más hang: újra kell nézni
+        bumpLocked();
     } else if (ev == "ended") {
         st_ = St::Ended;
         pos_ = duration_;
@@ -953,6 +988,11 @@ void VideoController::set(const json::Value& msg, bool remote) {
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
                 settings_[key] = val;
+                if (key == "aid" && !audioFile_.empty()) {   // a film egyik sávja a külön hangfájl helyett
+                    audioFile_.clear();
+                    audioMissing_ = false;
+                    store_.setAudioFile(item_.id, "");
+                }
                 if (key == "aid" || key == "centerDb" || key == "lfeDb" || key == "channels") restartPeakLocked();   // más hang: újra kell nézni
                 bumpLocked();
             }
@@ -961,7 +1001,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
     run(o);
 }
 
-std::string VideoController::stateJson() const {
+std::string VideoController::stateJson(bool remote) const {
     std::lock_guard<std::mutex> lk(m_);
     const Host* h = client_ ? const_cast<VideoController*>(this)->hostLocked(client_) : const_cast<VideoController*>(this)->bestHostLocked();
     std::string s = std::string("{\"type\":\"video_state\",\"host\":") + (h ? "true" : "false") + ",\"ready\":" + (h && h->ready ? "true" : "false") +
@@ -974,6 +1014,7 @@ std::string VideoController::stateJson() const {
         if (tooLoud_) s += ",\"tooLoud\":true";
         s += detailsJson_;
         s += ",\"settings\":" + settingsJson(settings_);
+        if (!remote && !audioFile_.empty()) s += ",\"audioFile\":{\"name\":" + q(fileName(audioFile_)) + (audioMissing_ ? ",\"missing\":true}" : ",\"missing\":false}");
     }
     s += std::string(",\"fullscreen\":") + (viewFull_ ? "true" : "false") + ",\"screen\":" + q(viewScreen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
     if (h) for (size_t i = 0; i < h->decoders.size(); ++i) s += (i ? "," : "") + q(h->decoders[i]);

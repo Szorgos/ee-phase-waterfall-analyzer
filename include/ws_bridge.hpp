@@ -251,7 +251,7 @@ struct BridgeCallbacks {
     std::function<void(const json::Value& msg, bool remote)> videoSet;
     /** "video_list" a saját gépről vagy rendszergazda jogú eszközről; a válasz a relay sendTo()-ján jön, amikor kész. */
     std::function<void(uint64_t client)> videoList;
-    std::function<std::string()> videoStateJson;
+    std::function<std::string(bool remote)> videoStateJson;   // remote: távoli eszköznek megy
     std::function<uint64_t()> videoVersion;
     /** A felhasználó a Kompresszorhoz nyúl (be/ki, beállítás, A/B; bármely kimeneten): a setParams előtt hívódik. */
     std::function<void()> compressorTouched;
@@ -1274,9 +1274,9 @@ private:
                     lastVideo = now;
                     if (const uint64_t v = cb_.videoVersion(); v != videoSent) {
                         videoSent = v;
-                        const std::string t = cb_.videoStateJson();
+                        const std::string here = cb_.videoStateJson(false), away = cb_.videoStateJson(true);
                         for (auto& c : clients_)
-                            if (!c->claimPending && !c->line) queueText(*c, t);
+                            if (!c->claimPending && !c->line) queueText(*c, c->remote ? away : here);
                     }
                 }
                 hb.beat("bridge: commands");
@@ -1974,7 +1974,7 @@ private:
                      "\",\"admin\":" + (curIsAdmin() ? "true" : "false") +
                      ",\"owner\":" + (curIsOwner() ? "true" : "false") + "}");
         sendText(buildStateMessage());
-        if (cb_.videoStateJson) sendText(cb_.videoStateJson());
+        if (cb_.videoStateJson) sendText(cb_.videoStateJson(cl.remote));
         cur_ = nullptr;
         if (cl.remote) broadcastRemoteState();   // a helyi felület látja, hogy az eszköz csatlakozott
         return true;

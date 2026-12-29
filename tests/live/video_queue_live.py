@@ -265,7 +265,7 @@ until(lambda: (c.last["status"].get("media") or {}).get("position", 0) >= 123)
 h.close()
 check(wait_state(c, status="idle", error="host_lost"), "a videó leálltnak számít")
 h2 = Client("/?key=" + KEY, host=True, sound=sound)
-h2.ready()
+h2.ready(features=["remember", "audiofile"])
 wait_state(c, ready=True)
 c.send({"type": "media", "action": "play"})
 check(until(lambda: h2.of("video_open")) and 122.9 <= h2.of("video_open")[0]["start"] < 127, "az új ablakban onnan folytatható (%s s)" %
@@ -314,6 +314,11 @@ check(until(lambda: abs(((p.last.get("status") or {}).get("media") or {}).get("p
       "tekerés; a hely a „media” mezőben jön")
 p.send({"type": "video_set", "key": "sid", "value": 2})
 check(until(lambda: (p.last["video_state"].get("settings") or {}).get("sid") == 2), "feliratváltás")
+extra = os.path.join(WORK, "Rendezoi hang.flac")   # külön hangfájl: a felhasználó az ablakban választja
+h2.event(event="audiotrack", path=extra)
+check(wait_state(c, audioFile={"name": "Rendezoi hang.flac", "missing": False}), "külön hangfájl: a helyi felület a nevét látja")
+p.send({"type": "queue_play", "source": "videos", "ids": [vid]})
+check(until(lambda: h2.of("video_open")[-1].get("audioFile") == extra) and wait_state(p, status="playing", playing=True), "külön hangfájl: a következő megnyitás viszi")
 p.send({"type": "media", "action": "pause"})
 check(wait_state(p, status="paused"), "szünet")
 p.send({"type": "media", "action": "play"})
@@ -333,12 +338,12 @@ until(lambda: "queue_result" in p.last)
 check(p.last.get("queue_result", {}).get("error") == "no_host" and wait_state(p, error="no_host"),
       "nyitott ablak nélkül a távirányító megkapja az okot")
 seen = json.dumps(p.msgs, ensure_ascii=False)
-check("titkos-film.mkv" not in seen and WORK not in seen and "TITOKKULCS" not in seen and "pelda.test" not in seen,
+check("titkos-film.mkv" not in seen and WORK not in seen and "TITOKKULCS" not in seen and "pelda.test" not in seen and "Rendezoi" not in seen,
       "a távoli kliens egyetlen üzenetben sem lát útvonalat (%d üzenet)" % len(p.msgs))
 c.send({"type": "set_remote", "enabled": False})
 time.sleep(0.3)
 log = open(os.path.join(WORK, "engine.log"), encoding="utf-8", errors="replace").read()
-check("titkos-film" not in log and "TITOKKULCS" not in log, "a film útvonala és címe a motor naplójában sincs")
+check("titkos-film" not in log and "TITOKKULCS" not in log and "Rendezoi" not in log, "a film és a külön hangfájl útvonala, címe a motor naplójában sincs")
 p.close(); c.close(); level.stop()
 
 print("\n%s (%d hiba)" % ("SIKERTELEN" if fails else "MINDEN ÉLŐ TESZT SIKERES", fails))
