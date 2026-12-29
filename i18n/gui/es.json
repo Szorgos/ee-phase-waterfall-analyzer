@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Aqulify no elabora este paquete.",
   "video.pkg.intro": "Hace falta para reproducir vídeo. La música suena sin él.",
   "video.pkg.source": "Origen",
+  "video.pkg.sizeAbout": "aprox. {mb} MB",
   "video.pkg.sourceName": "el proyecto mpv",
   "video.pkg.file": "Archivo",
   "video.pkg.version": "Versión",

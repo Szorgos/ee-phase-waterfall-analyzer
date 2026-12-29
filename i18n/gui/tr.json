@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Bu paketi Aqulify hazırlamaz.",
   "video.pkg.intro": "Video oynatmak için gerekir. Müzik onsuz da çalar.",
   "video.pkg.source": "Kaynak",
+  "video.pkg.sizeAbout": "yaklaşık {mb} MB",
   "video.pkg.sourceName": "mpv projesi",
   "video.pkg.file": "Dosya",
   "video.pkg.version": "Sürüm",

@@ -48,12 +48,14 @@ function InstallNow({ info, t }: { info: VideoPackageInfo; t: T }) {
     return () => window.clearInterval(id);
   }, [running]);
   const minutes = Math.floor((Date.now() - since) / 60_000);
+  // a csomag és minden függősége; kerekítve, mert változatonként más
+  const size = info.bytes > 0 ? ` (${t("video.pkg.sizeAbout", { mb: Math.round(info.bytes / 1e7) * 10 })})` : "";
   const state = [minutes > 0 ? t("video.pkg.inElapsed", { n: minutes }) : "", item ? t("video.pkg.inItem", { item }) : ""].filter(Boolean).join(" · ");
   return (
     <div className="aq-vpk-dl" data-testid="vpk-install">
       <span>
         {t(running ? "video.pkg.inRunning" : checking ? "video.pkg.checking" : "video.pkg.inTitle")}
-        {!checking && <small>{(running && state) || t("video.pkg.inHint", { source: info.source })}</small>}
+        {!checking && <small>{(running && state) || `${t("video.pkg.inHint", { source: info.source })}${size}`}</small>}
       </span>
       {checking ? (
         <Loader2 size={18} className="animate-spin" aria-hidden="true" />

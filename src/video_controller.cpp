@@ -55,16 +55,18 @@ std::string settingJson(const std::string& key, const json::Value& v) {
         { "aid", -1, 999, true }, { "sid", -1, 999, true }, { "speed", 0.25, 4, false }, { "audioDelayMs", -10000, 10000, true },
         { "subDelayMs", -600000, 600000, true }, { "subPos", 0, 150, false }, { "subScale", 0.2, 5, false },
         { "centerDb", -6, 9, false }, { "lfeDb", kLfeOff, 6, false },   // csak 5.1-nél hat; a lekeverés a gazdáé
+        { "brightness", -50, 50, true }, { "contrast", -50, 50, true }, { "saturation", -50, 50, true }, { "gamma", 0.5, 2, false },
     };
     if (key == "aspect") {
         const std::string a = text(&v, 16);
         return a == "original" || a == "fill" || a == "stretch" ? q(a) : "";
     }
+    if (key == "crop") { const std::string a = text(&v, 8); return a == "off" || a == "auto" ? q(a) : ""; }
+    if (key == "mirror" || key == "keepPicture") return v.type != json::Value::Type::Bool ? "" : v.b ? "true" : "false";
     if (key == "channels") {   // csak kétcsatornás hangnál hat; a választást a gazda végzi
         const std::string c = text(&v, 16);
         return c == "stereo" || c == "mono" || c == "swap" || c == "left" || c == "right" ? q(c) : "";
     }
-    if (key == "mirror") return v.type != json::Value::Type::Bool ? "" : v.b ? "true" : "false";
     if (v.type != json::Value::Type::Number || !std::isfinite(v.num)) return {};
     if (key == "rotate") return v.num == 0 || v.num == 90 || v.num == 180 || v.num == 270 ? std::to_string(static_cast<int>(v.num)) : "";
     for (const auto& r : kRanges)
@@ -77,7 +79,12 @@ std::string settingJson(const std::string& key, const json::Value& v) {
 const std::pair<const char*, std::string> kRemembered[] = {
     { "aid", "0" }, { "sid", "0" }, { "audioDelayMs", "0" }, { "subDelayMs", "0" }, { "aspect", "\"original\"" }, { "rotate", "0" },
     { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) }, { "channels", "\"stereo\"" },
+    { "crop", "\"off\"" }, { "keepPicture", "false" },
+    { "brightness", "0" }, { "contrast", "0" }, { "saturation", "0" }, { "gamma", num(1) },
 };
+/** Melyik képesség kell a beállításhoz (üres: minden ablak tudja). A színek csak a „Jegyezd meg ennél a filmnél” kérésre maradnak meg. */
+bool isColor(const std::string& key) { return key == "brightness" || key == "contrast" || key == "saturation" || key == "gamma"; }
+const char* needs(const std::string& key) { return isColor(key) || key == "keepPicture" ? "picture" : key == "crop" ? "crop" : key == "channels" ? "channels" : ""; }
 std::string settingsJson(const VideoStore::Settings& m) {
     std::string s = "{";
     for (const auto& [k, v] : m) s += (s.size() > 1 ? ",\"" : "\"") + k + "\":" + v;
@@ -277,6 +284,7 @@ void VideoStore::setSettings(const std::string& id, const Settings& s) {
     Settings keep;
     for (const auto& [k, def] : kRemembered)
         if (const auto it = s.find(k); it != s.end() && it->second != def) keep.insert(*it);
+    if (!keep.count("keepPicture")) std::erase_if(keep, [](const auto& e) { return isColor(e.first); });
     std::lock_guard<std::mutex> lk(m_);
     Entry* e = findLocked(id);
     if (!e || e->settings == keep) return;
@@ -491,6 +499,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     detailsJson_.clear();
     chapters_ = 0;
     settings_.clear();
+    cropJson_.clear();
     viewFull_ = false;
     viewScreen_.clear();
     bumpLocked();
@@ -899,6 +908,11 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
             rememberLocked();
         }
         if (playing != was || st_ != before) bumpLocked();   // a szünet akkor is látsszon, ha a hely már előtte sem haladt
+    } else if (ev == "crop") {   // a csíkok keresésének eredménye; w = 0: nincs mit levágni
+        std::string s;
+        for (const char* k : { "x", "y", "w", "h" }) s += (s.empty() ? "{\"" : ",\"") + std::string(k) + "\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get(k)), 0.0, 100000.0)));
+        cropJson_ = s + "}";
+        bumpLocked();
     } else if (ev == "view") {
         const bool full = boolean(msg.get("fullscreen"));
         const std::string on = text(msg.get("screen"), 128);
@@ -981,7 +995,9 @@ void VideoController::set(const json::Value& msg, bool remote) {
                 keep = false;   // ugrás, nem beállítás
             } else {
                 val = settingJson(key, *v);
-                if (val.empty()) return;
+                const Host* h = client_ ? hostLocked(client_) : nullptr;
+                if (val.empty() || (*needs(key) && !(h && can(*h, needs(key))))) return;   // az ablak nem ismeri: az állapot se állítsa
+                if (key == "crop") cropJson_.clear();
             }
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
@@ -1005,6 +1021,7 @@ std::string VideoController::stateJson() const {
         s += ",\"id\":" + q(item_.id) + ",\"title\":" + q(item_.title) + ",\"duration\":" + num(duration_) + ",\"position\":" +
              num(positionLocked()) + ",\"playing\":" + (st_ == St::Playing && advancing_ ? "true" : "false") + ",\"resumedAt\":" + num(startedAt_);
         if (tooLoud_) s += ",\"tooLoud\":true";
+        if (const auto it = settings_.find("crop"); !cropJson_.empty() && it != settings_.end() && it->second == "\"auto\"") s += ",\"crop\":" + cropJson_;
         s += detailsJson_;
         s += ",\"settings\":" + settingsJson(settings_);
     }

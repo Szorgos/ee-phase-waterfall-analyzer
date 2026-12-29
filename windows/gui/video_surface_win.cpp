@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -35,6 +36,8 @@ struct VideoSurface::Gpu {
     ComPtr<IDCompositionTarget> mainTarget, outTarget;
     ComPtr<IDCompositionVisual> mainRoot, black, film, outFilm;
     ComPtr<IDXGISwapChain1> chain, blackChain;
+    ComPtr<ID3D11Texture2D> page[2];    // Előtte / Utána, a képlánc méretében és formátumában
+    bool pageReady[2] = {};
     ComPtr<ID3D11Texture2D> dummy;      // ide „rajzol” a libmpv, amíg a kép sehol nem látszik
     int w = 0, h = 0;
     bool hdr = false;
@@ -99,6 +102,43 @@ struct VideoSurface::Gpu {
         hr = dev->CreateTexture2D(&d, nullptr, &dummy);
         if (FAILED(hr)) why = hex("textúra", hr);
         return hr;
+    }
+
+    /** A page lap a képlánc mostani méretében; méretváltás után mindkettő újra kell. */
+    ID3D11Texture2D* pageTarget(int i) {
+        D3D11_TEXTURE2D_DESC d{};
+        if (page[i]) page[i]->GetDesc(&d);
+        const DXGI_FORMAT f = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (static_cast<int>(d.Width) != w || static_cast<int>(d.Height) != h || d.Format != f) {
+            d = {};
+            d.Width = static_cast<UINT>(w);
+            d.Height = static_cast<UINT>(h);
+            d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+            d.Format = f;
+            d.Usage = D3D11_USAGE_DEFAULT;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            for (int k = 0; k < 2; ++k) {
+                page[k].Reset();
+                pageReady[k] = false;
+                if (FAILED(dev->CreateTexture2D(&d, nullptr, &page[k]))) return nullptr;
+            }
+        }
+        return page[i].Get();
+    }
+    /** x-ig az Előtte, onnan az Utána lap a képláncba. false: a lapok nem ebben a méretben készültek. */
+    bool showPages(double x) {
+        ComPtr<ID3D11Texture2D> back;
+        D3D11_TEXTURE2D_DESC a{}, b{};
+        if (!pageReady[0] || !pageReady[1] || FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+        page[0]->GetDesc(&a);
+        back->GetDesc(&b);
+        if (a.Width != b.Width || a.Height != b.Height || a.Format != b.Format) return false;
+        const UINT cut = std::min(b.Width, static_cast<UINT>(x * b.Width + 0.5));
+        for (int i = 0; i < 2; ++i) {
+            const D3D11_BOX box{ i ? cut : 0, 0, 0, i ? b.Width : cut, b.Height, 1 };
+            if (box.right > box.left) ctx->CopySubresourceRegion(back.Get(), 0, box.left, 0, 0, page[i].Get(), 0, &box);
+        }
+        return true;
     }
 
     static D2D_MATRIX_3X2_F scale(float x, float y) {
@@ -169,7 +209,9 @@ bool VideoSurface::start(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mp
     if (running() && card.LowPart == card_.LowPart && card.HighPart == card_.HighPart) return true;
     stop();
     card_ = card;
-    ready_ = failed_ = lost_ = quit_ = wake_ = false;
+    ready_ = failed_ = lost_ = quit_ = wake_ = grabOk_ = false;
+    grabPage_ = -1;
+    split_ = -1;
     name_.clear();
     th_ = std::thread([this, window, &api, mpv, card] { run(window, api, mpv, card); });
     std::unique_lock<std::mutex> l(m_);
@@ -184,6 +226,23 @@ void VideoSurface::place(bool on, const RECT& rect) {
 }
 void VideoSurface::setHdr(bool on) {
     { std::lock_guard<std::mutex> l(m_); want_.hdr = on; wake_ = true; }
+    cv_.notify_all();
+}
+bool VideoSurface::grab(int page, int waitMs) {
+    std::unique_lock<std::mutex> l(m_);
+    if (!ready_ || failed_ || lost_ || quit_) return false;
+    grabPage_ = page;
+    grabOk_ = false;
+    ++grabSeq_;
+    wake_ = true;
+    cv_.notify_all();
+    const bool done = cv_.wait_for(l, std::chrono::milliseconds(waitMs), [this] { return grabPage_ < 0 || failed_ || lost_ || !ready_; });
+    grabPage_ = -1;
+    ++grabSeq_;
+    return done && grabOk_;
+}
+void VideoSurface::split(double x) {
+    { std::lock_guard<std::mutex> l(m_); split_ = x; wake_ = true; }
     cv_.notify_all();
 }
 void VideoSurface::showOut(HWND window, int w, int h) {
@@ -238,9 +297,13 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
         return a.on == b.on && a.hdr == b.hdr && EqualRect(&a.rect, &b.rect) && a.out == b.out && a.outW == b.outW && a.outH == b.outH;
     };
     Want now;
+    double lineNow = -1;   // az Előtte / Utána vonal, ahogy most látszik
     HRESULT bad = S_OK;
     while (SUCCEEDED(bad)) {
         Want w;
+        int page;
+        unsigned seq;
+        double line;
         {
             std::unique_lock<std::mutex> l(m_);
             cv_.wait(l, [this] { return wake_ || quit_; });
@@ -248,16 +311,34 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
             wake_ = false;
             w = want_;
             outHeld_ = outHeld_ || w.out;
+            page = grabPage_;
+            seq = grabSeq_;
+            line = split_;
         }
         const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
         const bool moved = !same(w, now), any = w.on || w.out;
         // a film a nagyobbik helyen, a másik kijelzőn készül; a főablak akkor kicsinyítve mutatja
         const int rw = w.out ? w.outW : w.rect.right - w.rect.left, rh = w.out ? w.outH : w.rect.bottom - w.rect.top;
-        if (any && (frame || moved)) {
-            ComPtr<ID3D11Texture2D> back;
-            if (FAILED(bad = g.resize(rw, rh, w.hdr)) || FAILED(bad = g.chain->GetBuffer(0, IID_PPV_ARGS(&back)))) break;
-            render(back.Get(), false);
-            back.Reset();
+        if (page >= 0) {
+            bool ok = w.on && !w.out;
+            if (ok && FAILED(bad = g.resize(rw, rh, w.hdr))) break;
+            if (ID3D11Texture2D* t = ok ? g.pageTarget(page) : nullptr) { render(t, false); g.pageReady[page] = true; }
+            else ok = false;
+            { std::lock_guard<std::mutex> l(m_); if (seq == grabSeq_) { grabPage_ = -1; grabOk_ = ok; } }
+            cv_.notify_all();
+        }
+        if (!w.on || w.out || !g.pageReady[0] || !g.pageReady[1]) line = -1;
+        const bool lined = line != lineNow || (line >= 0 && page >= 0);
+        lineNow = line;
+        if (any && (frame || moved || lined)) {
+            if (FAILED(bad = g.resize(rw, rh, w.hdr))) break;
+            if (line >= 0 && g.showPages(line)) {
+                if (frame) render(g.dummy.Get(), true);   // álló kép: a két lap látszik, a kockát csak elfogyasztjuk
+            } else {
+                ComPtr<ID3D11Texture2D> back;
+                if (FAILED(bad = g.chain->GetBuffer(0, IID_PPV_ARGS(&back)))) break;
+                render(back.Get(), false);
+            }
             if (const HRESULT hr = g.chain->Present(0, 0); deviceGone(hr)) { bad = hr; break; }
         } else if (frame) {
             render(g.dummy.Get(), true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
@@ -293,8 +374,8 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
         }
     }
     if (FAILED(bad)) {   // még a felszabadítás előtt: arra a libmpv hibával zárja a filmet, és az ablak ebből tudja, hogy nem a film a hibás
-        std::lock_guard<std::mutex> l(m_);
-        lost_ = true;
+        { std::lock_guard<std::mutex> l(m_); lost_ = true; }
+        cv_.notify_all();   // a grab ne várja ki az időkorlátot
     }
     api.render_context_set_update_callback(rc, nullptr, nullptr);
     api.render_context_free(rc);

@@ -249,6 +249,12 @@ struct VideoWindow::Impl {
         h.finished = [this] { if (out && !outCloseAt) outCloseAt = GetTickCount64() + 2500; };   // a sor következő filmje ugyanott folytatódik
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
         h.log = [this](const std::string& s) { log(s); };
+        h.findCrop = [this](uint64_t t) {
+            if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });
+            else film.cropFound(t, {});
+        };
+        h.grab = [this](int page) { return surface.grab(page, Film::kGrabMs); };
+        h.split = [this](double p) { surface.split(p); };
         h.audioDevice = [this](const std::string& d) { return audioDevice(d); };
         h.shotDir = platform::shotDir;
         h.shotSaved = [this](const fs::path& f) { lastShot = f; if (thumbs) thumbs->shot(u8Text(f)); };
@@ -639,7 +645,7 @@ struct VideoWindow::Impl {
             thumbs = std::make_unique<Thumbs>(film.api(), emit);
         }
         const auto b = [](bool v) { return v ? "true" : "false"; };
-        std::string s = std::string("{\"ready\":") + b(ok) + ",\"mpv\":\"\",\"decoders\":" + (ok ? film.decodersJson() : "[]") + ",\"features\":" + Film::featuresJson() + ",\"audioDrop\":true,\"screens\":[";   // audioDrop: zenét is be lehet húzni
+        std::string s = std::string("{\"ready\":") + b(ok) + ",\"mpv\":\"\",\"decoders\":" + (ok ? film.decodersJson() : "[]") + ",\"features\":" + film.featuresJson() + ",\"audioDrop\":true,\"screens\":[";   // audioDrop: zenét is be lehet húzni
         const HMONITOR here = MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST);   // ahol az Aqulify ablaka van
         const auto list = screens();
         for (size_t i = 0; i < list.size() && i < 16; ++i) {
@@ -682,6 +688,8 @@ struct VideoWindow::Impl {
         } else if (op == "lift") {
             lift = number("px", 0, 2000);
             film.setLift(lift, rect.h);
+        } else if (op == "compare") {
+            film.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
         } else if (op == "subfile") {
             subtitleFile();
             textTracks();
@@ -705,6 +713,7 @@ struct VideoWindow::Impl {
         } else if (op == "rect") {
             rect = { number("x", -20000, 20000), number("y", -20000, 20000), number("w", 0, 20000), number("h", 0, 20000), r.get("shown") && r.get("shown")->b };
             applyRect();
+            film.pictureMoved();
             film.setLift(lift, rect.h);
         }
         return "null";

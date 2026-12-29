@@ -28,10 +28,14 @@ inline constexpr std::array<std::string_view, 8> kAllowedExternalUrlPrefixes = {
     "https://creativecommons.org/licenses/",
 };
 
-/** Pontos címek: az alattuk lévő többi cím nem engedélyezett. A videócsomag kiadója (windows/gui/video_trusted_libs.hpp). */
-inline constexpr std::array<std::string_view, 3> kAllowedExternalUrls = {
+/** Pontos címek: az alattuk lévő többi cím nem engedélyezett. A videócsomag kiadója (windows/gui/video_trusted_libs.hpp, macos/app/video_view.mm). */
+inline constexpr std::array<std::string_view, 7> kAllowedExternalUrls = {
     "https://github.com/mpv-player/mpv/releases/tag/v0.42.0",
     "https://mpv.io/installation/",
+    "https://formulae.brew.sh/formula/mpv",
+    "https://brew.sh/",
+    "https://ports.macports.org/port/mpv/",
+    "https://www.macports.org/install.php",
     // a fedorás kodeklap (gui5: CodecGuide.tsx)
     "https://rpmfusion.org/Howto/Multimedia",
 };

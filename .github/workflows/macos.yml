@@ -119,6 +119,12 @@ jobs:
           lipo -create build-arm64/Aqulify.app/Contents/MacOS/Aqulify build-x86_64/Aqulify.app/Contents/MacOS/Aqulify \
             -output dist/Aqulify.app/Contents/MacOS/Aqulify
           lipo -info dist/Aqulify.app/Contents/MacOS/Aqulify
+          v=Contents/XPCServices/io.github.szorgos.Aqulify.video.xpc/Contents
+          if [ -d "dist/Aqulify.app/$v" ]; then   # AQ_MAC_VIDEO=OFF: videó nélkül épül
+            lipo -create "build-arm64/Aqulify.app/$v/MacOS/io.github.szorgos.Aqulify.video" "build-x86_64/Aqulify.app/$v/MacOS/io.github.szorgos.Aqulify.video" \
+              -output "dist/Aqulify.app/$v/MacOS/io.github.szorgos.Aqulify.video"
+            plutil -lint "dist/Aqulify.app/$v/Info.plist"
+          else echo "::notice title=Videó::a videófolyamat nincs az alkalmazásban (AQ_MAC_VIDEO=OFF)"; fi
           codesign --force --deep --sign - --timestamp=none dist/Aqulify.app
           codesign --verify --deep --strict --verbose=2 dist/Aqulify.app
           plutil -lint dist/Aqulify.app/Contents/Info.plist

@@ -82,7 +82,7 @@ std::string Thumbs::learn(const std::string& path) {
 void Thumbs::film(uint64_t token, const std::string& path) {
     if (token) learn(path);
     stopText();
-    { std::lock_guard<std::mutex> l(m_); token_ = token; film_ = path; wantPreview_ = wantLines_ = false; }
+    { std::lock_guard<std::mutex> l(m_); token_ = token; film_ = path; wantPreview_ = wantLines_ = false; cropDone_ = nullptr; }
     cv_.notify_all();
 }
 void Thumbs::preview(double t) {
@@ -126,6 +126,16 @@ void Thumbs::tracks(const Prop& prop) {
     if (!alive_->reading) return;
     if (static_cast<int>(dbl(prop("current-tracks/sub/id").c_str())) != textSid_ || static_cast<int>(dbl(prop("current-tracks/sub2/id").c_str())) != textSid2_) stopText();
 }
+void Thumbs::crop(uint64_t token, std::function<void(uint64_t, const Crop&)> done) {
+    bool known;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        known = token != 0 && token == token_;   // hálózati filmről nem készül kis kép, így csíkot sem keresünk
+        if (known) { cropDone_ = done; cropToken_ = token; }
+    }
+    if (known) cv_.notify_all();
+    else done(token, {});
+}
 void Thumbs::poster(const std::string& id) {
     if (!validId(id)) return;
     {
@@ -150,7 +160,7 @@ void Thumbs::run() {
     const fs::path dir = platform::thumbDir();
     std::unique_lock<std::mutex> l(m_);
     for (;;) {
-        const auto work = [this] { return quit_ || wantPreview_ || wantLines_ || !posters_.empty() || !shots_.empty(); };
+        const auto work = [this] { return quit_ || wantPreview_ || wantLines_ || cropDone_ || !posters_.empty() || !shots_.empty(); };
         if (mpv_) {
             if (!cv_.wait_for(l, std::chrono::seconds(kSpareSeconds), work)) { l.unlock(); close(); l.lock(); continue; }
         } else {
@@ -171,6 +181,14 @@ void Thumbs::run() {
             l.unlock();
             const std::string img = open(path) ? grab(t) : "";
             post("{\"event\":\"preview\",\"token\":" + std::to_string(tok) + ",\"t\":" + num(t) + ",\"src\":\"" + dataUrl(img) + "\"}");
+            l.lock();
+        } else if (cropDone_) {
+            const auto done = std::exchange(cropDone_, nullptr);
+            const uint64_t tok = cropToken_;
+            const std::string path = film_;
+            l.unlock();
+            const Crop c = open(path) ? findCrop() : Crop{};
+            platform::post([a = alive_, done, tok, c] { if (a->emit) done(tok, c); });
             l.lock();
         } else if (wantLines_) {
             wantLines_ = false;
@@ -542,7 +560,8 @@ bool Thumbs::open(const std::string& path) {
     }
     opened_ = path;
     const char* c[] = { "loadfile", path.c_str(), "replace", nullptr };
-    if (api_.command(mpv_, c) < 0 || !waitFor(aq_mpv::kPlaybackRestart, 10)) {
+    // előbb a betöltés: az előző film utolsó ugrásának jelzése még a sorban lehet, és annál az új film adatai nincsenek meg
+    if (api_.command(mpv_, c) < 0 || !waitFor(aq_mpv::kFileLoaded, 10) || !waitFor(aq_mpv::kPlaybackRestart, 10)) {
         close();
         bad_ = path;   // sérült vagy dekóder nélküli film: nem próbáljuk újra minden mozdulatnál
         return false;
@@ -584,6 +603,78 @@ bool Thumbs::waitFor(int event, double seconds) {
         }
     }
     return false;
+}
+
+/**
+ * A kép első és utolsó nem fekete sora (rows) vagy oszlopa a t helyen: a kép w × h-ra nyomva készül, így a keresett irány a
+ * film valódi felbontásában marad. false: nem készült kép, vagy az egész sötét.
+ */
+bool Thumbs::darkEdges(double t, int w, int h, int& first, int& last, bool rows) {
+    // világosság szerint, mert a színzaj a fekete csíkban is erős; egyetlen világosabb pont még zaj. Ha a kép legvilágosabb sora
+    // sem éri el a kPicture-t, a kocka túl sötét a döntéshez
+    constexpr int kDark = 24, kPicture = 60;
+    w_ = w;
+    h_ = h;
+    const std::string at = num(t);
+    const char* c[] = { "seek", at.c_str(), "absolute+keyframes", nullptr };
+    if (api_.command(mpv_, c) < 0 || !waitFor(aq_mpv::kPlaybackRestart, 5)) return false;
+    frame();
+    if (px_.size() != static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return false;
+    first = last = -1;
+    int top = 0;
+    for (int i = 0, n = rows ? h : w; i < n; ++i) {
+        int bright = 0, second = 0;
+        for (int k = 0, m = rows ? w : h; k < m; ++k) {
+            const auto* p = reinterpret_cast<const unsigned char*>(px_.data()) + (static_cast<size_t>(rows ? i : k) * static_cast<size_t>(w) + static_cast<size_t>(rows ? k : i)) * 4;
+            const int y = (2 * p[0] + 5 * p[1] + p[2]) / 8;
+            if (y > bright) second = std::exchange(bright, y);
+            else second = std::max(second, y);
+        }
+        top = std::max(top, second);
+        if (second > kDark) { if (first < 0) first = i; last = i; }
+    }
+    return top >= kPicture;
+}
+
+/**
+ * A fekete csíkok: a film nyolc pontján megnézzük, hol kezdődik a kép, és a legnagyobb talált kép marad (ha a film közben
+ * képarányt vált, így semmi nem vész el). Csak akkor vágunk, ha legalább három kocka használható volt, és a csík érdemi.
+ */
+Crop Thumbs::findCrop() {
+    const auto get = [&](const char* k) { char* s = api_.get_property_string(mpv_, k); const double v = dbl(s); if (s) api_.free(s); return v; };
+    const int w = static_cast<int>(get("video-params/w")), h = static_cast<int>(get("video-params/h"));
+    const double dur = get("duration");
+    if (w < 64 || h < 64 || w > 16384 || h > 16384 || dur <= 0) return {};
+    const auto set = [&](const char* k, const char* v) { api_.set_property_string(mpv_, k, v); };
+    set("keepaspect", "no");
+    set("video-rotate", "no");          // a tárolt kép képpontjaiban számolunk, a film saját forgatása nélkül
+    set("sws-allow-zimg", "no");        // a másik átméretező ilyen arányoknál leállíthatja a programot (lásd open)
+    int x0 = w, x1 = -1, y0 = h, y1 = -1, used = 0;
+    for (int i = 0; i < 8 && !quitting(); ++i) {
+        const double t = dur * (0.08 + 0.115 * i);
+        int a, b, c, d;
+        if (!darkEdges(t, 64, h, a, b, true) || !darkEdges(t, w, 64, c, d, false)) continue;
+        ++used;
+        y0 = std::min(y0, a); y1 = std::max(y1, b);
+        x0 = std::min(x0, c); x1 = std::max(x1, d);
+        if (used >= 2 && y0 < h / 100 + 4 && h - 1 - y1 < h / 100 + 4 && x0 < w / 100 + 4 && w - 1 - x1 < w / 100 + 4) break;   // nincs csík
+    }
+#ifndef _WIN32
+    set("sws-allow-zimg", "yes");
+#endif
+    set("video-rotate", "0");
+    set("keepaspect", "yes");
+    opened_.clear();                    // a következő kis kép a saját méretével nyissa meg újra
+    if (used < 3) return {};
+    // az első nem fekete sor még kevert lehet: a következő páros helytől; a nagyon keskeny szél nem csík
+    const auto side = [](int gap, int size) { return gap < size / 100 + 4 ? 0 : (gap + 1) / 2 * 2; };
+    Crop r;
+    r.x = side(x0, w);
+    r.y = side(y0, h);
+    r.w = w - r.x - side(w - 1 - x1, w);
+    r.h = h - r.y - side(h - 1 - y1, h);
+    if ((r.w == w && r.h == h) || r.w < w * 2 / 5 || r.h < h * 2 / 5) return {};
+    return r;
 }
 
 std::string Thumbs::grab(double t) {

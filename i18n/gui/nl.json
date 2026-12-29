@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Dit pakket is niet door Aqulify gemaakt.",
   "video.pkg.intro": "Het is nodig om video af te spelen. Muziek speelt ook zonder.",
   "video.pkg.source": "Bron",
+  "video.pkg.sizeAbout": "ongeveer {mb} MB",
   "video.pkg.sourceName": "het mpv-project",
   "video.pkg.file": "Bestand",
   "video.pkg.version": "Versie",

@@ -41,7 +41,9 @@ struct Window {
     double gpuLimit = 1e12;              // ennyi képpontot bír másodpercenként a videókártya dekódere
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
-    std::vector<std::string> logged;
+    std::vector<std::string> logged, drawn;   // drawn: a két lap és a vonal, a színekkel, ahogy készültek
+    bool canCrop = true, canGrab = true, grabOk = true;
+    std::vector<uint64_t> cropAsked;
     std::vector<fs::path> shots;
     std::unique_ptr<Film> film;
 
@@ -70,6 +72,11 @@ struct Window {
         h.shotDir = [this] { return std::pair{ dir, true }; };
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
         h.log = [this](const std::string& s) { logged.push_back(s); };
+        if (canCrop) h.findCrop = [this](uint64_t t) { cropAsked.push_back(t); };
+        if (canGrab) {
+            h.grab = [this](int page) { drawn.push_back("lap" + std::to_string(page) + " fény=" + fake::last->get("brightness") + " gamma=" + fake::last->get("gamma")); return grabOk; };
+            h.split = [this](double x) { drawn.push_back(x < 0 ? "film" : "vonal " + Film::num(x)); };
+        }
         film = std::make_unique<Film>(h, Film::Options{ { "ao", "wasapi" } }, dir / "video-fut");
         film->setApi(fake::api());
     }
@@ -495,15 +502,124 @@ static void testRemembered() {
     CHECK(num(w.lastEvent("loaded"), "sid") == 0 && num(w.lastEvent("loaded"), "aid") == 1, "kikapcsolt felirat kikapcsolva marad");
 }
 
+static void testColors() {
+    std::printf("9. Színek, csíkok, forgatás álló képen\n");
+    Window w;
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\",\"crop\",\"compare\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto set = [&](const std::string& k, const std::string& v, int token = 1) { w.cmd("\"action\":\"set\",\"key\":\"" + k + "\",\"value\":" + v, token); };
+    set("brightness", "-12"); set("contrast", "20"); set("saturation", "50"); set("gamma", "2");
+    CHECK(m.get("brightness") == "-12" && m.get("contrast") == "20" && m.get("saturation") == "50" && m.get("gamma") == "33.333", "a négy szín, a gamma a libmpv skáláján (%s)", m.get("gamma").c_str());
+    set("gamma", "0.5");
+    CHECK(m.get("gamma") == "-33.333", "a fele ugyanannyi lefelé");
+    CHECK(w.cropAsked.empty(), "kérés nélkül nem keres csíkot");
+    set("crop", "\"auto\"");
+    CHECK(w.cropAsked == std::vector<uint64_t>{ 1 } && m.get("video-crop").empty(), "a keresés elindul, a kép addig marad");
+    w.film->cropFound(9, { 0, 100, 1920, 880 });
+    CHECK(m.get("video-crop").empty() && !w.count("crop"), "másik film eredménye nem számít");
+    w.film->cropFound(1, { 0, 140, 1920, 800 });
+    CHECK(m.get("video-crop") == "1920x800+0+140" && num(w.lastEvent("crop"), "y") == 140 && num(w.lastEvent("crop"), "h") == 800, "levágva, és a lap is megtudja");
+    m.geometry(false);   // a következő kocka már levágva
+    CHECK(m.count("cmd seek") == 0, "lejátszás közben nem ugrik");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    m.staleFrames = 2;   // a libmpv előbb a már kész, régi kockát adja vissza
+    set("crop", "\"off\"");
+    w.run();
+    CHECK(m.get("video-crop").empty() && m.count("cmd seek 0 relative+exact") == 4 && m.get("pause") == "yes", "álló képnél addig kéri újra a kockát, amíg a változás látszik (%d)", m.count("cmd seek"));
+    set("crop", "\"auto\"");
+    w.run();
+    CHECK(m.get("video-crop") == "1920x800+0+140" && w.cropAsked.size() == 1, "visszakapcsolva nem keres újra");
+    const int before = m.count("cmd seek");
+    m.staleFrames = 1;
+    set("rotate", "90");
+    w.run();
+    CHECK(m.get("video-rotate") == "90" && m.count("cmd seek") == before + 3 && m.get("video-out-params/rotate") == "90", "a forgatás is látszik álló képen");
+    m.staleFrames = 1000;
+    set("rotate", "180");
+    w.run();
+    CHECK(m.count("cmd seek") - before <= 10, "de nem kéri a végtelenségig (%d)", m.count("cmd seek") - before);
+    m.staleFrames = 0;
+    w.open(w.file("masik.mkv"), 2);
+    w.run();
+    CHECK(m.get("brightness") == "0" && m.get("gamma") == "0.000" && m.get("video-crop").empty() && m.get("video-rotate") == "0" && w.cropAsked.size() == 1, "a következő film semmit nem örököl");
+    set("crop", "\"auto\"", 2);
+    w.film->cropFound(2, {});
+    CHECK(m.get("video-crop").empty() && num(w.lastEvent("crop"), "w") == 0, "nincs mit levágni: a kép marad, a lap megtudja");
+    w.film->open(J("{\"token\":3,\"path\":" + Film::quote(w.file("film.mkv")) + ",\"start\":0,\"settings\":{\"crop\":\"auto\",\"brightness\":7}}"));
+    CHECK(w.cropAsked.size() == 2, "megjegyzett csíklevágás: betöltés közben még nem keres");
+    w.run();
+    CHECK(w.cropAsked.size() == 3 && w.cropAsked.back() == 3 && m.get("brightness") == "7", "csak ha a film már megy");
+}
+
+static void testCompare() {
+    std::printf("10. Előtte / Utána\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    const auto set = [&](const std::string& k, const std::string& v) { w.cmd("\"action\":\"set\",\"key\":\"" + k + "\",\"value\":" + v); };
+    const auto on = [&] { return w.lastEvent("compare").get("on") && w.lastEvent("compare").get("on")->b; };
+    set("brightness", "10"); set("gamma", "2");
+    w.film->compare(true, 0.5);
+    CHECK(w.count("compare") == 1 && !on() && w.drawn.empty(), "mozgó filmnél nem indul, és ezt meg is mondja");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    w.film->compare(true, 0.5);
+    CHECK(on() && w.drawn == (std::vector<std::string>{ "lap0 fény=0 gamma=0.000", "lap1 fény=10 gamma=33.333", "vonal 0.500" }), "az első lap a film eredeti színeivel, a második a beállítottal");
+    CHECK(fake::last->get("brightness") == "10" && fake::last->get("gamma") == "33.333", "utána a beállított színek maradnak");
+    w.drawn.clear();
+    w.film->compare(true, 0.25);
+    w.film->compare(true, 7);
+    CHECK(w.drawn == (std::vector<std::string>{ "vonal 0.250", "vonal 1.000" }) && w.count("compare") == 2, "a vonal mozgatásához nem kell új kép, és nem mehet ki a képből");
+    w.drawn.clear();
+    for (int i = 0; i < 5; ++i) set("brightness", std::to_string(i));
+    CHECK(w.drawn.empty(), "a gyors csúszkamozgást összevárja");
+    w.run(60);
+    CHECK(w.drawn == (std::vector<std::string>{ "lap1 fény=4 gamma=33.333", "vonal 1.000" }), "csak az Utána kép készül újra");
+    w.drawn.clear();
+    w.film->pictureMoved();
+    w.run(300);
+    CHECK(w.drawn.size() == 3 && w.drawn[0].rfind("lap0 fény=0", 0) == 0, "átméretezve mindkettő");
+    w.cmd("\"action\":\"seek\",\"position\":77");
+    w.drawn.clear();
+    w.run(300);
+    CHECK(w.drawn.size() == 3 && on(), "tekerés után az új kockával");
+    w.drawn.clear();
+    w.cmd("\"action\":\"play\"");
+    w.run();
+    CHECK(!on() && w.drawn == std::vector<std::string>{ "film" }, "az indítás bezárja");
+    w.run(300);
+    CHECK(w.drawn.size() == 1, "és utána nem készül több lap");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    w.grabOk = false;
+    w.film->compare(true, 0.5);
+    CHECK(!on() && fake::last->get("brightness") == "4", "ha a lap nem rajzolható meg, a vonal nem jelenik meg, a színek maradnak");
+    w.grabOk = true;
+    w.film->compare(true, 0.5);
+    w.cmd("\"action\":\"step\",\"value\":1");
+    CHECK(!on(), "a léptetés is bezárja");
+    w.film->compare(true, 0.5);
+    w.drawn.clear();
+    w.cmd("\"action\":\"stop\"");
+    w.run();
+    CHECK(!on() && w.drawn == std::vector<std::string>{ "film" }, "a film bezárása is");
+    w.film->compare(true, 0.5);
+    CHECK(w.drawn.size() == 1, "film nélkül nem csinál semmit");
+}
+
 static void testLoop() {
-    std::printf("10. Részlet ismétlése\n");
+    std::printf("12. Részlet ismétlése\n");
     Window w;
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;
     const auto seeks = [&] { return m.count("cmd seek"); };
     const auto pair = [&] { return m.get("ab-loop-a") + "-" + m.get("ab-loop-b"); };
-    CHECK(pair() == "no-no" && std::string(Film::featuresJson()).find("\"loop\"") != std::string::npos, "alapból nincs; az ablak jelzi, hogy tudja");
+    CHECK(pair() == "no-no" && w.film->featuresJson().find("\"loop\"") != std::string::npos, "alapból nincs; az ablak jelzi, hogy tudja");
     w.cmd("\"action\":\"loop\",\"a\":60");
     CHECK(pair() == "no-no", "csak az A pont: még nem ismétel");
     w.cmd("\"action\":\"loop\",\"a\":60,\"b\":90.5");
@@ -532,7 +648,7 @@ static void testLoop() {
 }
 
 static void testChannels() {
-    std::printf("9. Csatornamód\n");
+    std::printf("11. Csatornamód\n");
     Window w;
     w.open(w.file("sztereo.mkv"));
     w.run();
@@ -573,6 +689,8 @@ int main() {
     testOutputLost();
     testPicture();
     testRemembered();
+    testColors();
+    testCompare();
     testChannels();
     testLoop();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);

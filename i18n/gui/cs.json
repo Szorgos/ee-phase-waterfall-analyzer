@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Tento balíček nevytváří Aqulify.",
   "video.pkg.intro": "Je potřeba k přehrávání videa. Hudba hraje i bez něj.",
   "video.pkg.source": "Zdroj",
+  "video.pkg.sizeAbout": "asi {mb} MB",
   "video.pkg.sourceName": "projekt mpv",
   "video.pkg.file": "Soubor",
   "video.pkg.version": "Verze",

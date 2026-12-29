@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Ezt a csomagot nem az Aqulify készíti.",
   "video.pkg.intro": "A videó lejátszásához kell. A zene nélküle is szól.",
   "video.pkg.source": "Forrás",
+  "video.pkg.sizeAbout": "kb. {mb} MB",
   "video.pkg.sourceName": "az mpv projekt",
   "video.pkg.file": "Fájl",
   "video.pkg.version": "Változat",

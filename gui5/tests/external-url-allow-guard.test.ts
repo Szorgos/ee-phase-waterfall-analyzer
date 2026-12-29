@@ -58,6 +58,17 @@ describe("Külső linkek közös natív engedélyezőlistája", () => {
     expect(readAllowedPrefixes().some((p) => RPMFUSION_GUIDE_URL.startsWith(p))).toBe(false);
   });
 
+  it("a maces videócsomag címei pontos címként vannak engedélyezve, a felületbe nincsenek beégetve", () => {
+    const pontos = readRepo("include/external_url_allow.hpp").match(/kAllowedExternalUrls\s*=\s*\{([\s\S]*?)\};/)![1]!;
+    const ablak = readRepo("macos/app/video_view.mm");
+    const cimek = [...ablak.matchAll(/\\"(?:pageUrl|managerUrl)\\":\\"(https:[^\\"]+)\\"/g)].map((m) => m[1]!);
+    expect(new Set(cimek).size).toBe(4);
+    for (const url of cimek) {
+      expect([...pontos.matchAll(/^[ \t]*"([^"]+)"/gm)].map((m) => m[1])).toContain(url);
+      expect(readAllowedPrefixes().some((p) => url.startsWith(p)), url).toBe(false);
+    }
+  });
+
   it("elutasítja a hasonló nevű hamis domaint és a http sémát", () => {
     const prefixes = readAllowedPrefixes();
     for (const bad of [

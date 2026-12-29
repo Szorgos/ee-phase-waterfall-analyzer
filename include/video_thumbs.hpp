@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "mpv_api.hpp"
+#include "video_film.hpp"
 
 namespace aq_video {
 
@@ -54,6 +55,8 @@ public:
     void film(uint64_t token, const std::string& path);
     void preview(double t);
     void poster(const std::string& id);
+    /** A most játszott film képe a fekete csíkok nélkül; a válasz az ablak szálán (w = 0: nincs csík, vagy nem dönthető el). */
+    void crop(uint64_t token, std::function<void(uint64_t token, const Crop&)> done);
     /** A film feliratsorai a hely körül ({"event":"lines","token","from","to","lines":[{"t","text"}]}); ext: külső feliratfájl. */
     void lines(double at, int sid, const std::string& ext);
     /** A lejátszó tulajdonságainak lekérdezése (Film::prop). */
@@ -94,6 +97,8 @@ private:
     void close();
     bool waitFor(int event, double seconds);
     bool frame();
+    Crop findCrop();
+    bool darkEdges(double t, int w, int h, int& first, int& last, bool rows);
     std::string grab(double t);
     void post(std::string json);
     bool quitting();
@@ -103,6 +108,8 @@ private:
     std::mutex m_;
     std::condition_variable cv_;
     bool quit_ = false, wantPreview_ = false, wantLines_ = false;
+    std::function<void(uint64_t, const Crop&)> cropDone_;   // van: a mostani filmnél keresés vár
+    uint64_t cropToken_ = 0;
     double previewAt_ = 0, linesAt_ = 0;
     int linesSid_ = 0;
     std::string linesExt_;

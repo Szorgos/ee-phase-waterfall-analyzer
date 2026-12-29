@@ -285,6 +285,17 @@ void Film::tick() {
             resync();
         }
     }
+    if (pagesAt_ != clock::time_point{} && now >= pagesAt_) {
+        pagesAt_ = {};
+        const bool both = std::exchange(pagesBoth_, false);
+        if (comparing_) {
+            bool ok = true;
+            if (both) { applyColors(false); ok = h_.grab(0); applyColors(true); }
+            ok = ok && h_.grab(1);
+            if (ok) h_.split(compareX_);
+            else compareEnd();
+        }
+    }
     if (posNext_ != clock::time_point{} && now >= posNext_) {
         posNext_ = now + std::chrono::milliseconds(250);
         position();
@@ -297,6 +308,7 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
     const std::string text = p.format == aq_mpv::kString && p.data ? *static_cast<char**>(p.data) : "";
     if (name == "pause") {
         paused_ = flag;
+        if (!flag) compareEnd();   // bárki indította el: a vonal csak álló képen él
         position();
     } else if (name == "eof-reached") {
         if (flag && token_ && loaded_ && !ended_ && lostSource()) {
@@ -357,7 +369,16 @@ void Film::onRestart() {
     seekAt_ = {};
     if (loaded_ && jumping_) landed();
     if (loaded_ && startBy_ != clock::time_point{}) startNow();
-    if (loaded_) { position(); return; }
+    if (loaded_) {
+        if (still() && redraws_ > 0) {
+            // a libmpv az utoljára dekódolt kocka állását mondja, a látható még az előző lehet: a jó állás után még egyszer kérjük
+            redraws_ = geometryShown() ? std::min(redraws_ - 1, 1) : redraws_ - 1;
+            if (redraws_ > 0) sameFrame();
+        }
+        if (comparing_) comparePages(true);   // másik kocka, vagy ugyanaz újrarajzolva
+        position();
+        return;
+    }
     if (!prop("video-params/w").empty()) { finishLoad(); return; }
     // még nincs kép: vagy rögtön jön, vagy nincs hozzá dekóder
     if (loadBy_ == clock::time_point{}) loadBy_ = clock::now() + std::chrono::milliseconds(400);
@@ -376,6 +397,8 @@ void Film::finishLoad() {
     if (!picture) { noPicture(missing); return; }   // a libmpv ilyenkor csak a hangot játszaná, hiba nélkül
     loadBy_ = {};
     loaded_ = true;
+    rotateShown_ = static_cast<int>(dbl(prop("video-out-params/rotate")));
+    if (cropWanted_ && h_.findCrop) h_.findCrop(token_);   // a kis képek példánya keresi, a lejátszást nem lassítja
     // a feliratnál csak itt: a film mellett lévő fájlok később kerülhetnek a listára
     if (const int s = std::exchange(wantSid_, 0); s > 0 && !hasTrack("sub", std::to_string(s))) set("sid", "auto");
     if (!startPaused_) startSound();
@@ -451,6 +474,8 @@ void Film::onEnd(const aq_mpv::EventEndFile& e) {
 
 /** Nincs betöltött film: a mérés és az összeomlás-jel is megszűnik. */
 void Film::idle() {
+    compareEnd();
+    redraws_ = 0;
     loaded_ = ended_ = false;
     jumping_ = endWaits_ = false;
     nextHow_.clear();
@@ -512,6 +537,12 @@ void Film::open(const json::Value& r) {
                                 { "keepaspect", "yes" }, { "video-rotate", "0" }, { "af", "" } })
         set(k, v);
     applyMirror(false);
+    compareEnd();
+    colors_ = { 0, 0, 0, 1 };
+    applyColors(true);
+    cropWanted_ = cropKnown_ = false;
+    applyCrop({});
+    rotate_ = redraws_ = 0;
     applyLoop(-1, -1);
     applyDelay();
     set("audio-device", h_.audioDevice(str("device")));
@@ -542,6 +573,7 @@ void Film::stop(uint64_t t) {
         if (t && t != stopping_) event(t, "\"event\":\"stopped\"");
         return;
     }
+    compareEnd();
     stopping_ = token_;
     token_ = 0;
     quiet();           // a sor a visszajelzés után zenét indíthat: addigra csend van
@@ -588,6 +620,7 @@ void Film::command(const json::Value& r) {
         }
     } else if (a == "step") {
         quiet();
+        compareEnd();
         cmd({ v && v->numberOr(1) < 0 ? "frame-back-step" : "frame-step" });
     } else if (a == "snapshot") {
         snapshot();
@@ -618,16 +651,118 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     else if (k == "subDelayMs") set("sub-delay", num(d / 1000));
     else if (k == "subPos") { subPos_ = d; applySubPos(); }
     else if (k == "subScale") set("sub-scale", num(d));
-    else if (k == "rotate") set("video-rotate", std::to_string(static_cast<int>(d)));
+    else if (k == "rotate") applyRotation(static_cast<int>(d));
+    else if (k == "brightness" || k == "contrast" || k == "saturation" || k == "gamma") {
+        colors_[k[0] == 'b' ? 0 : k[0] == 'c' ? 1 : k[0] == 's' ? 2 : 3] = d;
+        applyColors(true);
+        if (comparing_) comparePages(false);
+    }
+    else if (k == "crop") {
+        cropWanted_ = v.str == "auto";
+        if (!cropWanted_ || cropKnown_) applyCrop(cropWanted_ ? found_ : Crop{});
+        if (cropWanted_ && cropKnown_) cropFound(token_, found_);
+        else if (cropWanted_ && loaded_ && h_.findCrop) h_.findCrop(token_);   // betöltés közben a finishLoad kéri
+    }
     else if (k == "mirror") applyMirror(v.b);
     else if (k == "aspect") {
         set("keepaspect", v.str == "stretch" ? "no" : "yes");
         set("panscan", v.str == "fill" ? "1" : "0");
     }
-    else if (k == "screen") h_.setScreen(v.str);
+    else if (k == "screen") { compareEnd(); h_.setScreen(v.str); }
     else if (k == "centerDb" || k == "lfeDb") { (k == "lfeDb" ? lfeDb_ : centerDb_) = d; applyMix(); }
     else if (k == "channels") { channels_ = v.str; applyMix(); }
     // "fullscreen" a lapé
+}
+
+/** A színek a libmpv saját beállításai: videókártyás dekódolásnál is hatnak, és nem lassítanak. on = false: a film eredeti színei. */
+void Film::applyColors(bool on) {
+    const char* const keys[] = { "brightness", "contrast", "saturation" };
+    for (size_t i = 0; i < 3; ++i) set(keys[i], std::to_string(static_cast<int>(on ? colors_[i] : 0)));
+    // a libmpv skálája: 100 a nyolcszoros gamma
+    set("gamma", num(on && colors_[3] > 0 ? 100 * std::log(colors_[3]) / std::log(8.0) : 0));
+}
+
+/** A lapok nem azonnal készülnek: a gyors csúszkamozgást és az ablak méretezését összevárjuk (tick). */
+void Film::comparePages(bool both) {
+    const auto at = clock::now() + std::chrono::milliseconds(both ? 200 : 0);
+    if (both || pagesAt_ == clock::time_point{}) pagesAt_ = at;
+    pagesBoth_ |= both;
+}
+
+void Film::compare(bool on, double x) {
+    if (!on) {
+        compareEnd();
+        return;
+    }
+    if (!(h_.grab && h_.split) || !loaded_ || !still() || ended_ || h_.onOtherScreen()) {
+        if (token_) event(token_, "\"event\":\"compare\",\"on\":false");
+        return;
+    }
+    compareX_ = std::clamp(std::isfinite(x) ? x : 0.5, 0.0, 1.0);
+    if (!comparing_) {
+        applyColors(false);
+        const bool before = h_.grab(0);
+        applyColors(true);
+        if (!before || !h_.grab(1)) {
+            event(token_, "\"event\":\"compare\",\"on\":false");
+            return;
+        }
+        comparing_ = true;
+        event(token_, "\"event\":\"compare\",\"on\":true");
+    }
+    h_.split(compareX_);
+}
+
+void Film::compareEnd() {
+    pagesAt_ = {};
+    pagesBoth_ = false;
+    if (!std::exchange(comparing_, false)) return;
+    h_.split(-1);
+    if (token_) event(token_, "\"event\":\"compare\",\"on\":false");
+}
+
+void Film::cropFound(uint64_t token, const Crop& c) {
+    if (token == 0 || token != token_) return;
+    found_ = c;
+    cropKnown_ = true;
+    if (!cropWanted_) return;   // közben kikapcsolták
+    applyCrop(c);
+    event(token_, "\"event\":\"crop\",\"x\":" + std::to_string(c.x) + ",\"y\":" + std::to_string(c.y) + ",\"w\":" + std::to_string(c.w) + ",\"h\":" + std::to_string(c.h));
+}
+
+void Film::applyCrop(const Crop& c) {
+    const bool same = c.w == crop_.w && (c.w == 0 || (c.x == crop_.x && c.y == crop_.y && c.h == crop_.h));
+    crop_ = c;
+    set("video-crop", c.w > 0 ? std::to_string(c.w) + "x" + std::to_string(c.h) + "+" + std::to_string(c.x) + "+" + std::to_string(c.y) : "");
+    if (!same) redrawPaused();
+}
+
+void Film::applyRotation(int degrees) {
+    rotateShown_ = ((rotateShown_ + degrees - rotate_) % 360 + 360) % 360;
+    rotate_ = degrees;
+    set("video-rotate", std::to_string(degrees));
+    redrawPaused();
+}
+
+/**
+ * Álló képnél a levágás és a forgatás csak a következő kockán látszana: ugyanazt a kockát újra kérjük. A libmpv előbb a már
+ * kész, régi állású kockát is visszaadhatja, ezért az onRestart ismét kéri, amíg kell.
+ */
+void Film::redrawPaused() {
+    if (!loaded_ || !still() || ended_) return;
+    redraws_ = 6;
+    sameFrame();
+}
+/** Ugyanaz a kocka újra. Csövön menő hangnál a szokásos ugrással, különben a csőben lévő hang elcsúszna a képtől. */
+void Film::sameFrame() {
+    if (piped()) resync();
+    else cmd({ "seek", "0", "relative+exact" });
+}
+bool Film::geometryShown() const {
+    const auto whole = [this](const char* k) { return static_cast<int>(dbl(prop(k))); };
+    const int w = whole("video-out-params/crop-w"), h = whole("video-out-params/crop-h");
+    return whole("video-out-params/rotate") == rotateShown_ &&
+           (crop_.w > 0 ? w == crop_.w && h == crop_.h : w == 0 || (w == whole("video-out-params/w") && h == whole("video-out-params/h")));
 }
 
 /**
@@ -813,6 +948,8 @@ bool Film::reopen() {
     quiet();
     jumping_ = false;
     nextHow_.clear();
+    compareEnd();
+    redraws_ = 0;
     loaded_ = false;
     loadBy_ = {};
     hwdec_.clear();
