@@ -8,7 +8,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useQuietStore } from "@/store/quietStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
-import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
+import { seekTrackKey, useMediaPos, useSeekDrag } from "@/utils/useSeekDrag";
 import { TimeField, VideoTimeline } from "@/views/nowplaying/VideoTimeline";
 import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
 import { keyActionOf } from "@/store/keysStore";
@@ -119,7 +119,7 @@ export function StageFullscreen({
   const [barFocused, setBarFocused] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [displayPos, setDisplayPos] = useState(media.position);
+  const displayPos = useMediaPos(media, occluded);
   const [dragVolPct, setDragVolPct] = useState<number | null>(null);
   const volThrottleRef = useRef<number>(0);
   const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -194,20 +194,6 @@ export function StageFullscreen({
       }
     };
   }, [resetIdle]);
-
-  // Pozíció-időmérő (azonos a PlayerBar-ral)
-  useEffect(() => {
-    setDisplayPos(media.position);
-    if (!media.playing || media.live || occluded || media.duration <= 0) return;
-    const tick = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      const elapsed = Math.max(0, (Date.now() - media.positionAtMs) / 1000);
-      setDisplayPos(Math.min(media.duration, media.position + elapsed));
-    };
-    tick();
-    const id = window.setInterval(tick, 250);
-    return () => window.clearInterval(id);
-  }, [media.playing, media.live, media.position, media.positionAtMs, media.duration, occluded]);
 
   useEffect(() => {
     return () => {

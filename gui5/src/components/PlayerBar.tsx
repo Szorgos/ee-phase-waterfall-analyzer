@@ -24,7 +24,7 @@ import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
 import { formatDsdName } from "@/utils/dsdName";
 import { playerReasons } from "@/utils/playerReasons";
-import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
+import { seekTrackKey, useMediaPos, useSeekDrag } from "@/utils/useSeekDrag";
 import { TimeField, VideoTimeline } from "@/views/nowplaying/VideoTimeline";
 
 export function formatDuration(sec: number): string {
@@ -109,7 +109,7 @@ export function PlayerBar() {
   const applyVolume = streaming ? setStreamerVolume : setVolumeLevel;
   const applyMute = streaming ? toggleStreamerMute : toggleMute;
 
-  const [displayPos, setDisplayPos] = useState(media.position);
+  const displayPos = useMediaPos(media, occluded);
   const [dragVolPct, setDragVolPct] = useState<number | null>(null);
   const volThrottleRef = useRef<number>(0);
   const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,22 +128,6 @@ export function PlayerBar() {
   }, []);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-
-  // R5: 250 ms sima időmérő kizárólag lejátszás közben, látható és nem takart ablakban
-  useEffect(() => {
-    setDisplayPos(media.position);
-    if (!media.playing || media.live || occluded || media.duration <= 0) {
-      return;
-    }
-    const tick = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      const elapsed = Math.max(0, (Date.now() - media.positionAtMs) / 1000);
-      setDisplayPos(Math.min(media.duration, media.position + elapsed));
-    };
-    tick();
-    const id = window.setInterval(tick, 250);
-    return () => window.clearInterval(id);
-  }, [media.playing, media.live, media.position, media.positionAtMs, media.duration, occluded]);
 
   const hasMedia = connected && media.available;
   const hasTrack = media.available && Boolean(media.title);

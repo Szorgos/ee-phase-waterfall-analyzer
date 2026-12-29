@@ -13,7 +13,7 @@ import { useQuietPaused } from "@/store/quietStore";
 import { readUrlHideCursor } from "@/utils/displayMode";
 import type { GfxMode } from "@/utils/hostEnv";
 import { PI_MACHINES, presetOf, stepMachine } from "@/utils/piLayout";
-import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
+import { seekTrackKey, useMediaPos, useSeekDrag } from "@/utils/useSeekDrag";
 import { AnalogStage } from "@/views/sound/AnalogStage";
 import { QuietNotice } from "@/views/sound/QuietNotice";
 import { keyActionOf } from "@/store/keysStore";
@@ -122,20 +122,7 @@ export function PiShell() {
   }, []);
 
   // pozíció: 250 ms-os léptetés csak lejátszás közben, látható ablakban (mint a PlayerBar, R5)
-  const [displayPos, setDisplayPos] = useState(media.position);
-  useEffect(() => {
-    setDisplayPos(media.position);
-    if (!media.playing || media.live || occluded || media.duration <= 0) return;
-    const tick = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      const elapsed = Math.max(0, (Date.now() - media.positionAtMs) / 1000);
-      setDisplayPos(Math.min(media.duration, media.position + elapsed));
-    };
-    tick();
-    const id = window.setInterval(tick, 250);
-    return () => window.clearInterval(id);
-  }, [media.playing, media.live, media.position, media.positionAtMs, media.duration, occluded]);
-
+  const displayPos = useMediaPos(media, occluded);
   const hasMedia = connected && media.available;
   const hasTrack = media.available && Boolean(media.title);
   const isExternal = Boolean(media.app) && media.app !== "Aqulify";

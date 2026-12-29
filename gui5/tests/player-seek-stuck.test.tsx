@@ -106,6 +106,23 @@ describe("Tekerősáv: a húzott pozíció nem ragad be (#114)", () => {
     expect(seeks()).toHaveLength(0);
   });
 
+  it("elengedéskor a régi hely egy rajzolásra sem villan fel", () => {
+    status(track("A", 218, 200));
+    dragTo(50);
+    const drawn: number[] = [];
+    const style = slider().style;
+    const set = style.setProperty.bind(style);
+    vi.spyOn(style, "setProperty").mockImplementation((name, value, prio) => {
+      if (name === "--seek") drawn.push(Number(value) * 218);
+      set(name, value, prio);
+    });
+    fire(slider(), new MouseEvent("mouseup", { bubbles: true }));
+    expect(seeks()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(250));
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(Math.max(...drawn)).toBeLessThan(51);
+  });
+
   it("letiltás alatt elveszett felengedés nélkül is: a letiltás magában elengedi a húzást", () => {
     status(track("A", 218, 200));
     dragTo(210);

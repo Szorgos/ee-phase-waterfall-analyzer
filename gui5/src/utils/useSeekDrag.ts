@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 
 /**
  * A tekerősáv húzásának közös logikája (#114). Minden lejátszósáv és „Most szól” nézet ezt használja, hogy a húzott
@@ -25,6 +25,26 @@ export interface SeekDrag {
 /** A szám azonosítója a húzás érvényességéhez: alkalmazás + cím + előadó + hossz. */
 export function seekTrackKey(md: { app?: string; title?: string; artist?: string; duration?: number }): string {
   return `${md.app ?? ""}\n${md.title ?? ""}\n${md.artist ?? ""}\n${md.duration ?? 0}`;
+}
+
+/**
+ * A lejátszás helye két állapotüzenet között is, 250 ms-onként újrarajzolva (csak lejátszás közben, látható ablakban).
+ * Rajzoláskor számol, nem utólag: így a húzás elengedésekor egy pillanatra sem villan fel a régi hely.
+ */
+export function useMediaPos(
+  media: { playing: boolean; live: boolean; position: number; positionAtMs: number; duration: number }, occluded: boolean,
+): number {
+  const { position, positionAtMs, duration } = media;
+  const running = media.playing && !media.live && !occluded && duration > 0;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) redraw();
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [running, position, positionAtMs, duration]);
+  return running ? Math.min(duration, position + Math.max(0, (Date.now() - positionAtMs) / 1000)) : position;
 }
 
 export function useSeekDrag(opts: { trackKey: string; enabled: boolean; commit: (pos: number) => void }): SeekDrag {
