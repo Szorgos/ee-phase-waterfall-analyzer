@@ -1631,6 +1631,11 @@ int main(int argc, char** argv) {
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"library.json", true), doc)) std::cout << "[Zenetár] Figyelem: a library.json nem írható.\n";
     }, &phoneCache, &videoStore);
+    player::MarkStore marks([](const std::string& doc) {
+        if (!writeFileAtomic(userFilePath(L"marks.json", true), doc)) std::cout << "[Lejátszó] Figyelem: a marks.json nem írható.\n";
+    });
+    marks.load(readSmallFile(userFilePath(L"marks.json", false), 16u << 20));
+    library::attachPlayback(cb, musicLibrary, playQueue, marks, &videoStore);
     // Internetrádió: a felhasználó állomáslistája (%APPDATA%\Aqulify\radio.json); a lejátszás a beépített lejátszón
     radio::StationStore radioStations([](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"radio.json", true), doc)) std::cout << "[Rádió] Figyelem: a radio.json nem írható.\n";

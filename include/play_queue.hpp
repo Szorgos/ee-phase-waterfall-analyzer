@@ -24,6 +24,7 @@
  *   a FilePlayer (és a streamer) ilyenkor „nincs következő” választ kap.
  */
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -85,6 +86,9 @@ public:
     virtual bool waitStopped(int ms) { (void)ms; return true; }
     /** Kb. 250 ms-onként, a sor saját szálán. */
     virtual void queueTick() {}
+    // ---- részlet ismétlése (FilePlayer::setLoop szerint); false: ez a kimenet, vagy ez a tétel nem tudja
+    virtual bool setLoop(double a, double b) { (void)a; (void)b; return false; }
+    virtual bool loopPoints(double& a, double& b) const { (void)a; (void)b; return false; }
 };
 
 class PlayQueue {
@@ -132,6 +136,22 @@ public:
     void setShuffle(bool on);
     Repeat repeat() const;
     bool shuffle() const;
+
+    /** A szóló tétel egy részletének ismétlése (másodperc); b < 0: csak az A pont, a < 0: vége. */
+    bool setLoop(double a, double b) { return out().setLoop(a, b); }
+    /** Az állapotüzenet "loop" mezője: {a, b?}; üres: nincs ismétlés. */
+    std::string loopJson() const;
+
+    enum class StopAfter { Off, Item, Time };
+    static constexpr double kMaxStopMinutes = 240.0;
+    /**
+     * Megállás a szóló tétel végén (Item: a következő nem indul), illetve minutes perc múlva (Time: szünet, a rádiónál és a
+     * filmnél is). Egyszer hat, utána kikapcsol; akkor is, ha kb. 2 másodpercig nincs mit megállítani. Ha az idő két tétel között jár le, a
+     * következő tétel áll meg.
+     */
+    void setStopAfter(StopAfter mode, double minutes = 0.0);
+    /** Az állapotüzenet "stopAfter" mezője: {mode, left?} (left: másodperc); üres: nincs beállítva. */
+    std::string stopAfterJson() const;
 
     /** A „most szól” adatai a sor szerinti következő / előző lehetőséggel. */
     media::Info mediaInfo() const;
@@ -209,6 +229,8 @@ private:
         media::Info info() const override { return p_.info(); }
         void dropPrefetched() override { p_.dropPrefetched(); }
         bool ended() const override { return p_.state() == FilePlayer::State::Ended; }
+        bool setLoop(double a, double b) override { return p_.setLoop(a, b); }
+        bool loopPoints(double& a, double& b) const override { return p_.loop(a, b); }
 
     private:
         FilePlayer& p_;
@@ -240,6 +262,7 @@ private:
     void setCurrentUid(uint64_t uid);
     void post(std::function<void()> task);        // a sor saját szálára
     void stepFromMusicEnd();
+    void stopAfterTick();
     void afterVideo(uint64_t token, bool failed, bool fatal);
     void reindexLocked();
     void changedLocked();            // rev++, mentés
@@ -271,6 +294,10 @@ private:
     uint64_t savedUid_ = 0;                      // a legutóbb mentett hallott tétel
     Repeat repeat_ = Repeat::Off;
     bool shuffle_ = false;
+    StopAfter stopAfter_ = StopAfter::Off;
+    std::chrono::steady_clock::time_point stopAt_{};
+    int stopIdleTicks_ = 0;                      // csak a sor szála: ennyi köre nincs mit megállítani
+    std::atomic<int> opening_{ 0 };              // folyamatban lévő megnyitások (lassú lemeznél több másodperc is lehet)
     std::mt19937 rng_{ std::random_device{}() };
 
     // a hallott idő mérése (0,25 s-onként): a lejátszási naplóhoz

@@ -35,9 +35,15 @@
  *   playlist_update {id, name?, rules?}  -> playlist (a rules csak okos listánál)
  *   Okos listához kézzel nem adható és nem törölhető szám ("smart" hiba). A "stats" a lejátszási napló változásainak
  *   száma: ha nő, az okos listák tartalma változhatott.
+ * A szóló tételről (attachPlayback):
+ *   loop_set {a, b?}                     egy részlet ismétlése, másodpercben; b nélkül csak az A pont, a: -1: vége. Állapot: "loop"
+ *   stop_after {mode: off|item|time, minutes}  megállás a tétel végén, illetve minutes perc múlva. Állapot: "stopAfter"
+ *   marks_get {id}, mark_add {id, t, title}, mark_rename {id, n, title}, mark_remove {id, n}
+ *                                        -> marks {id, items:[{n, t, title}][, error]}; film jelölése távolról csak rendszergazdának
  */
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <ctime>
@@ -46,6 +52,7 @@
 #include <vector>
 
 #include "file_player.hpp"
+#include "marks.hpp"
 #include "mini_json.hpp"
 #include "music_library.hpp"
 #include "phone_cache.hpp"
@@ -54,6 +61,7 @@
 #include "playlists.hpp"
 #include "smart_lists.hpp"
 #include "video_controller.hpp"
+#include "video_types.hpp"
 #include "ws_bridge.hpp"
 
 namespace ee_analyzer::library {
@@ -325,6 +333,53 @@ inline std::string playlistJson(const player::Playlist& l, const std::vector<pla
              (cached ? ",\"cached\":true" : "") + "}";
     }
     return s + "]}";
+}
+
+/** Részlet ismétlése, időzített megállás és jelölések a hídon (az üzenetek a fájl elején). */
+inline void attachPlayback(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQueue& queue, player::MarkStore& marks,
+                           player::VideoStore* videos = nullptr) {
+    cb.playbackStatus = [&queue] {
+        const std::string loop = queue.loopJson(), stop = queue.stopAfterJson();
+        return (loop.empty() ? "" : ",\"loop\":" + loop) + (stop.empty() ? "" : ",\"stopAfter\":" + stop);
+    };
+    cb.playbackRequest = [&lib, &queue, &marks, videos](const std::string& type, const json::Value& msg, bool guest) -> std::string {
+        auto str = [&](const char* k) { const json::Value* v = msg.get(k); return v ? v->stringOr("") : std::string(); };
+        auto num = [&](const char* k, double d) { const json::Value* v = msg.get(k); return v ? v->numberOr(d) : d; };
+        if (type == "loop_set") {
+            queue.setLoop(num("a", -1.0), num("b", -1.0));
+            return {};
+        }
+        if (type == "stop_after") {
+            using Stop = player::PlayQueue::StopAfter;
+            const std::string mode = str("mode");
+            const double minutes = num("minutes", 0.0);
+            if (mode == "off") queue.setStopAfter(Stop::Off);
+            else if (mode == "item") queue.setStopAfter(Stop::Item);
+            else if (mode == "time" && std::isfinite(minutes) && minutes > 0.0) queue.setStopAfter(Stop::Time, minutes);
+            return {};
+        }
+        const std::string id = str("id");
+        const auto reply = [&](const std::string& error) {
+            std::string s = error == "remote" ? "{\"type\":\"marks\",\"id\":\"" + media::jsonEscape(id) + "\",\"items\":[]}" : marks.json(id);
+            if (!error.empty()) s.insert(s.size() - 1, ",\"error\":\"" + error + "\"");
+            return s;
+        };
+        // a filmek jelölései személyesebbek a zenénél, ahogy a filmlista is
+        const bool video = player::VideoStore::isVideoId(id);
+        if (video && guest) return reply("remote");
+        const double nd = num("n", 0.0);
+        const uint32_t n = nd >= 1.0 && nd < 4.0e9 ? static_cast<uint32_t>(nd) : 0;
+        if (type == "marks_get") return reply({});
+        if (type == "mark_rename") return reply(marks.rename(id, n, str("title")));
+        if (type == "mark_remove") return reply(marks.remove(id, n));
+        if (type != "mark_add") return reply("unsupported");
+        player::QueueItem it;
+        std::string path;
+        const bool known = video ? videos && videos->item(id, it) : lib.snapshot()->trackById.count(id) > 0;
+        if (!known) return reply("unknown");
+        const bool url = video && videos->resolve(id, path) && player::isVideoUrl(path);   // hálózati filmhez semmit nem mentünk
+        return reply(marks.add(id, num("t", -1.0), str("title"), !url));
+    };
 }
 
 /**

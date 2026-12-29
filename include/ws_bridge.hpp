@@ -180,6 +180,14 @@ struct BridgeCallbacks {
     std::function<std::string(const std::string& type, const json::Value& msg, bool remote)> queueRequest;
     std::function<std::string()> queueStatus;
     std::function<std::string()> playlistsStatus;
+    /**
+     * Részlet ismétlése, időzített megállás és jelölések: "loop_set", "stop_after", "marks_get", "mark_*". A válasz a "marks" üzenet
+     * (a többinél üres: a hatást az állapotüzenet mutatja, amely ilyenkor azonnal kimegy); egy módosítás utáni listát a többi helyi
+     * felület is megkapja. guest: távoli és nem rendszergazda. Ha be van kötve, a "caps" mezőben "loop", "stop_after" és "marks" áll.
+     */
+    std::function<std::string(const std::string& type, const json::Value& msg, bool guest)> playbackRequest;
+    /** Az állapotüzenet "loop" és "stopAfter" mezője, vesszővel kezdve (üres: egyik sincs beállítva). */
+    std::function<std::string()> playbackStatus;
     /** 2.x zenetár összefoglaló állapota a status üzenethez (útvonalak nélkül). */
     std::function<std::string()> libraryStatus;
     /** Internetrádió (radio_bridge.hpp): a "radio_*" üzenetek és az állapotüzenet "radio" mezője. */
@@ -1217,7 +1225,8 @@ private:
                     c->spectrumSeq = spectrumSeq;
                     c->lastSpectrum = now;
                 }
-                if (now - lastStatus >= std::chrono::milliseconds(500)) {
+                if (statusNow_ || now - lastStatus >= std::chrono::milliseconds(500)) {
+                    statusNow_ = false;
                     hb.beat("bridge: status");
                     // Az élő korlát hangforrás szerinti döntése (M1b) a motorban változott (forrás indult / leállt):
                     // mindenki friss state-et kap (a futó modulmódok és a késés is változhat)
@@ -3996,6 +4005,16 @@ private:
             if (!reply.empty()) sendText(reply);
             return;
         }
+        const bool marking = type.rfind("mark_", 0) == 0;
+        if ((marking || type == "marks_get" || type == "loop_set" || type == "stop_after") && cb_.playbackRequest) {
+            const std::string reply = cb_.playbackRequest(type, msg, remote && !curIsAdmin());
+            if (reply.empty()) { statusNow_ = true; return; }
+            sendText(reply);
+            if (marking && reply.find(",\"error\":\"") == std::string::npos)
+                for (auto& c : clients_)
+                    if (c.get() != cur_ && !c->remote) queueText(*c, reply);
+            return;
+        }
         if (type.rfind("radio_", 0) == 0 && cb_.radioRequest) {
             // a lista szerkesztése: a saját gépről vagy adminisztrátor távirányítóról (mint a zenetár mappái)
             const std::string reply = cb_.radioRequest(type, msg, remote && !curIsAdmin());
@@ -4782,6 +4801,7 @@ private:
             const std::string p = cb_.playlistsStatus();
             if (!p.empty()) { s += ",\"playlists\":"; s += p; }
         }
+        if (cb_.playbackStatus) s += cb_.playbackStatus();
         if (cb_.libraryStatus) {
             const std::string l = cb_.libraryStatus();
             if (!l.empty()) { s += ",\"library\":"; s += l; }
@@ -4845,6 +4865,7 @@ public:
             caps += "\"library\"";
             hasCap = true;
             if (cb_.queueRequest) caps += ",\"queue\",\"playlists\"";
+            if (cb_.playbackRequest) caps += ",\"loop\",\"stop_after\",\"marks\"";
             if (cb_.phoneTrackRequest) caps += ",\"phone_track\"";
         }
         if (cb_.radioRequest) {
@@ -5182,6 +5203,7 @@ private:
     double lastLiveDelayMs_ = -1.0;     // az utoljára látott liveChainDelayMs (-1: nem ismert; csak a híd szála)
     std::string lastLiveCapSig_;        // az élő korlát utoljára látott döntése (M1b; csak a híd szála)
     bool lastIrFailed_ = false;                    // a kliensekkel közölt state.ir.failed
+    bool statusNow_ = false;                       // az állapotüzenet a következő körben megy ki (csak a híd szála)
     uint64_t loadAdvisorRequester_ = 0; // a legutóbbi load_advisor_apply küldőjének sorszáma (0: nincs; csak a híd szála)
     std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nincs a tárban)
     std::array<std::string, multiout::kMaxOutputs> activeIrIds_{};   // a 2–4. kimenet IR-profiljai
