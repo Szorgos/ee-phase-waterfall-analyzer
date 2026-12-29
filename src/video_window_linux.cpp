@@ -257,6 +257,7 @@ struct VideoWindow::Impl {
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         const int s = gtk_widget_get_scale_factor(area), aw = gtk_widget_get_allocated_width(area) * s, ah = gtk_widget_get_allocated_height(area) * s;
         if (aw < 16 || ah < 16) return false;
+        render(static_cast<int>(areaPages.target(page, aw, ah)), 16, 16, false);   // más méret: a libmpv nem adhatja vissza a kész, régi képet
         render(static_cast<int>(areaPages.target(page, aw, ah)), aw, ah, false);
         areaPages.ready[page] = true;
         return true;
@@ -848,6 +849,7 @@ struct VideoWindow::Impl {
             if (page >= 0) {
                 const bool can = on && !ext && fw >= 16 && fh >= 16;
                 if (can) {
+                    render(static_cast<int>(pages.target(page, fw, fh)), 16, 16, false);   // lásd a grab()-ot
                     render(static_cast<int>(pages.target(page, fw, fh)), fw, fh, false);
                     glFinish();
                     pages.ready[page] = true;

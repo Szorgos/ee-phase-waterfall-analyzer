@@ -300,6 +300,8 @@ void Film::tick() {
             ok = ok && h_.grab(1);
             if (ok) h_.split(compareX_);
             else compareEnd();
+        } else if (token_ && loaded_ && still() && !ended_) {
+            sameFrame();   // settleColors
         }
     }
     if (posNext_ != clock::time_point{} && now >= posNext_) {
@@ -741,6 +743,7 @@ void Film::setKey(const std::string& k, const json::Value& v) {
         colors_[k[0] == 'b' ? 0 : k[0] == 'c' ? 1 : k[0] == 's' ? 2 : 3] = d;
         applyColors(true);
         if (comparing_) comparePages(false);
+        else settleColors();
     }
     else if (k == "crop") {
         cropWanted_ = v.str == "auto";
@@ -761,10 +764,41 @@ void Film::setKey(const std::string& k, const json::Value& v) {
 
 /** A színek a libmpv saját beállításai: videókártyás dekódolásnál is hatnak, és nem lassítanak. on = false: a film eredeti színei. */
 void Film::applyColors(bool on) {
+    applyPeak();
+    on = on && colorsUsable_;
     const char* const keys[] = { "brightness", "contrast", "saturation" };
     for (size_t i = 0; i < 3; ++i) set(keys[i], std::to_string(static_cast<int>(on ? colors_[i] : 0)));
     // a libmpv skálája: 100 a nyolcszoros gamma
     set("gamma", num(on && colors_[3] > 0 ? 100 * std::log(colors_[3]) / std::log(8.0) : 0));
+}
+
+/**
+ * A libmpv a HDR-film legfényesebb pontját kockáról kockára követi. Álló képen ez megjegyezné az állított színekkel mért csúcsot,
+ * és az eredeti kép sötét maradna; ezért csak akkor kapcsol ki, amikor a színek vagy a vonal használatban van.
+ */
+void Film::applyPeak() {
+    const bool off = colorsUsable_ && (comparing_ || colors_ != std::array<double, 4>{ 0, 0, 0, 1 });
+    if (off == peakOff_) return;
+    peakOff_ = off;
+    set("hdr-compute-peak", off ? "no" : "auto");
+}
+
+/**
+ * A libmpv elveszíthet egy színváltozást, ha épp futó rajzolás közben érkezik: álló képnél a régi kép maradna. Az utolsó
+ * változás után ugyanazt a kockát újra kérjük; menő filmnél a következő kocka úgyis friss.
+ */
+void Film::settleColors() {
+    if (!token_ || !loaded_ || !still() || ended_ || startBy_ != clock::time_point{}) return;
+    pagesAt_ = clock::now() + std::chrono::milliseconds(150);
+    pagesBoth_ = false;
+}
+
+void Film::setColorsUsable(bool on) {
+    if (on == colorsUsable_) return;
+    if (!on) compareEnd();
+    colorsUsable_ = on;
+    applyColors(true);
+    settleColors();
 }
 
 /** A lapok nem azonnal készülnek: a gyors csúszkamozgást és az ablak méretezését összevárjuk (tick). */
@@ -779,20 +813,23 @@ void Film::compare(bool on, double x) {
         compareEnd();
         return;
     }
-    if (!(h_.grab && h_.split) || !loaded_ || !still() || ended_ || h_.onOtherScreen()) {
+    if (!(h_.grab && h_.split) || !colorsUsable_ || !loaded_ || !still() || ended_ || h_.onOtherScreen()) {
         if (token_) event(token_, "\"event\":\"compare\",\"on\":false");
         return;
     }
     compareX_ = std::clamp(std::isfinite(x) ? x : 0.5, 0.0, 1.0);
     if (!comparing_) {
+        comparing_ = true;   // a két lap már csúcskeresés nélkül készül (applyPeak)
         applyColors(false);
         const bool before = h_.grab(0);
         applyColors(true);
         if (!before || !h_.grab(1)) {
+            comparing_ = false;
+            applyPeak();
             event(token_, "\"event\":\"compare\",\"on\":false");
             return;
         }
-        comparing_ = true;
+        pagesAt_ = {};       // a színek épp várt újrarajzolása itt már megtörtént
         event(token_, "\"event\":\"compare\",\"on\":true");
     }
     h_.split(compareX_);
@@ -802,6 +839,8 @@ void Film::compareEnd() {
     pagesAt_ = {};
     pagesBoth_ = false;
     if (!std::exchange(comparing_, false)) return;
+    applyPeak();
+    settleColors();
     h_.split(-1);
     if (token_) event(token_, "\"event\":\"compare\",\"on\":false");
 }
