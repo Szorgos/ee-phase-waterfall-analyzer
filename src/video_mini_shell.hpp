@@ -20,7 +20,7 @@ struct ShellEvents {
     std::function<void()> leave;
     std::function<void(double x, double y, double rootX, double rootY, guint32 time)> press;   // bal gomb
     std::function<void(double x, double y)> release;
-    std::function<void(GdkEventKey*)> key;
+    std::function<void(GdkEventKey*, bool repeat)> key;   // repeat: a billentyűt nyomva tartják
     std::function<void(const mini::Rect&)> placed;
     std::function<void()> close;
 };
@@ -39,6 +39,8 @@ struct MiniShell {
     virtual void cursor(int edge, bool button) = 0;
     virtual void drag(int edge, double rootX, double rootY, guint32 time) = 0;   // kInside: az egész ablak
     virtual void reshape(const mini::Rect& r, double ratio) = 0;
+    /** Változtak a kijelzők: az új egység a régihez képest (1: nem változott). Ahol az ablakot a rendszer helyezi el, nincs teendő. */
+    virtual double displayChanged() { return 1; }
 };
 
 /** nullptr: nincs elérhető X-kiszolgáló. */

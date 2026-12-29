@@ -94,6 +94,13 @@ static void where() {
     std::random_device rd;
     const fs::path dir = fs::temp_directory_path() / ("aq-mini-" + std::to_string(rd())), file = dir / "uj" / "kisablak.json";
     CHECK(load(file) == Place{} && save(file, { -50, 20, 480 }) && load(file) == (Place{ -50, 20, 480 }), "mentve és visszaolvasva");
+    const Rect now{ 0, 0, 400, 225 };   // sima Wayland-ablak: a helyét nem tudja
+    CHECK(remember({ 700, 300, 480 }, now, false) == (Place{ 700, 300, 400 }) && remember({ 700, 300, 480 }, now, true) == (Place{ 0, 0, 400 }), "ahol az ablak nem tudja a helyét, a korábbi marad");
+    save(file, remember({}, now, false));
+    const Place first = load(file);
+    const Rect f = place(first, two, 0, 16.0 / 9, 1);
+    CHECK(!first.known && first.side == 400 && f.w == 400 && f.x + f.w == 1920 - 24 && f.y + f.h == 1040 - 24, "korábbi hely nélkül csak a méretet jegyzi meg: legközelebb a sarokban nyílik, nem a (0, 0) pontban");
+    CHECK(remember(first, now, false) == first, "és ez így is marad");
     std::ofstream(file) << "{\"x\":1e300,\"side\":\"a\"";
     CHECK(load(file) == Place{}, "az elrontott fájl nem számít");
     std::error_code ec;

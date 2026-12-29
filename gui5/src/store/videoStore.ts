@@ -517,7 +517,7 @@ function takeKey(ev: Record<string, unknown>): void {
   // AltGr: Windowson Ctrl+Altként is érkezhet, de csak a karakterhez kell (például magyar kiosztásnál az & és a @)
   const altGr = ev.ctrl === true && ev.alt === true && key.length === 1;
   const e = new KeyboardEvent("keydown", {
-    key, code: key === " " ? "Space" : "", ctrlKey: ev.ctrl === true && !altGr, altKey: ev.alt === true && !altGr, shiftKey: ev.shift === true, bubbles: true, cancelable: true,
+    key, code: key === " " ? "Space" : "", ctrlKey: ev.ctrl === true && !altGr, altKey: ev.alt === true && !altGr, shiftKey: ev.shift === true, repeat: ev.repeat === true, bubbles: true, cancelable: true,
   });
   const { engine, hereToken } = useVideoStore.getState();
   const film = hereToken !== 0 && hereToken === engine?.token && ["playing", "paused", "ended"].includes(engine.status);

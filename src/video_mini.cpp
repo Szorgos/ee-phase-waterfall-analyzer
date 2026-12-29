@@ -198,7 +198,7 @@ Place load(const std::filesystem::path& file) {
     json::Value v;
     if (!json::parse(s, v) || v.type != json::Value::Type::Object) return {};
     const auto n = [&](const char* k) { const json::Value* x = v.get(k); const double d = x ? x->numberOr(0) : 0; return std::isfinite(d) && std::abs(d) <= 100000 ? static_cast<int>(d) : 0; };
-    const Place p{ n("x"), n("y"), n("side") };
+    const Place p{ n("x"), n("y"), n("side"), v.get("x") && v.get("y") };
     return p.side > 0 ? p : Place{};
 }
 
@@ -206,7 +206,9 @@ bool save(const std::filesystem::path& file, const Place& p) {
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary | std::ios::trunc);
-    f << "{\"x\":" << p.x << ",\"y\":" << p.y << ",\"side\":" << p.side << "}\n";
+    f << "{";
+    if (p.known) f << "\"x\":" << p.x << ",\"y\":" << p.y << ",";
+    f << "\"side\":" << p.side << "}\n";
     return static_cast<bool>(f.flush());
 }
 
@@ -214,10 +216,10 @@ Rect place(const Place& saved, const std::vector<Rect>& areas, size_t here, doub
     const int least = static_cast<int>(std::lround(kMinSide * scale));
     Rect r{ saved.x, saved.y, 0, 0 };
     if (areas.empty()) { size(r, std::max(least, saved.side ? saved.side : 2 * least), ratio, {}); return r; }
-    if (saved.side <= 0) {
+    if (saved.side <= 0 || !saved.known) {
         const Rect& a = areas[std::min(here, areas.size() - 1)];
         const int gap = static_cast<int>(std::lround(24 * scale));
-        size(r, std::clamp(static_cast<int>(a.w * 0.24), static_cast<int>(320 * scale), static_cast<int>(560 * scale)), ratio, a);
+        size(r, saved.side > 0 ? std::max(least, saved.side) : std::clamp(static_cast<int>(a.w * 0.24), static_cast<int>(320 * scale), static_cast<int>(560 * scale)), ratio, a);
         r.x = a.x + a.w - r.w - gap;
         r.y = a.y + a.h - r.h - gap;
         into(r, a);
