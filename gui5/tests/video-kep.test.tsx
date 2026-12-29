@@ -172,6 +172,52 @@ describe("Kép lap, 2. kör", () => {
   });
 });
 
+describe("Hangsáv lap, 2. kör", () => {
+  const AUDIO = { aid: 1, tracks: [{ id: 1, kind: "audio" as const, lang: "hun", channels: 2 }] };
+  it("régi motorral a lap a mai: nincs éjszakai mód és kinyitható rész, a hangeltolás elöl van", () => {
+    start(AUDIO);
+    click("btn-video-audio");
+    for (const id of ["video-night", "btn-video-audio-more", "video-channels-stereo"]) expect(q(id), id).toBeNull();
+    expect(q("video-audiodelay-value")).not.toBeNull();
+    key("n");
+    expect(sent).toEqual([]);
+  });
+
+  it("éjszakai mód: a prefs a mérce, a lapon és az N billentyűvel is vált", () => {
+    start({ ...AUDIO, features: ["night"], prefs: { night: false } });
+    click("btn-video-audio");
+    expect(q("video-night")!.textContent).toContain("KI");
+    click("video-night");
+    expect(sets("night")).toEqual([true]);
+    expect(q("video-night")!.getAttribute("aria-checked")).toBe("false");
+    state({ ...AUDIO, features: ["night"], prefs: { night: true } });
+    expect(q("video-night")!.getAttribute("aria-checked")).toBe("true");
+    click("btn-video-audio");
+    key("n");
+    expect(sets("night")).toEqual([true, false]);
+  });
+
+  it("csatornák: csak egy- és kétcsatornás hangnál, a kinyitható részben; ott van a hangeltolás is", () => {
+    const f = { features: ["night", "channels"] };
+    start({ ...AUDIO, ...f, settings: { channels: "swap", audioDelayMs: 150 } });
+    click("btn-video-audio");
+    expect(q("video-audiodelay-value")).toBeNull();
+    click("btn-video-audio-more");
+    expect(q("video-channels-swap")!.getAttribute("aria-checked")).toBe("true");
+    click("video-channels-left");
+    expect(sets("channels")).toEqual(["left"]);
+    expect(q("video-audiodelay-value")!.textContent).toBe("+0,15");
+    click("video-audiodelay-plus");
+    click("video-audiodelay-reset");
+    expect(sets("audioDelayMs")).toEqual([200, 0]);
+    expect(q("video-downmix")).toBeNull();
+    state({ ...f, aid: 1, tracks: [{ id: 1, kind: "audio", lang: "hun", channels: 6 }], settings: {} });
+    expect(q("video-channels-stereo")).toBeNull();
+    expect(q("video-downmix")).not.toBeNull();
+    expect(q("video-speech")).not.toBeNull();
+  });
+});
+
 describe("Előtte / Utána vonal", () => {
   it("szünetet kér, megvárja, csak utána kéri az ablakot; a lap bezárása folytatja a filmet", () => {
     fine();

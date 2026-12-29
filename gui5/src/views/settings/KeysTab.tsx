@@ -61,7 +61,26 @@ export function KeysTab() {
       },
     ],
     [
-      { title: t("video.subtitles"), film: true, rows: [{ label: t("keys.subs"), actions: ["subtitles"], film: true }] },
+      {
+        title: isListed("night", optional) ? t("keys.sound") : t("video.subtitles"),
+        film: true,
+        rows: [
+          ...(isListed("night", optional) ? [{ label: t("video.night"), actions: ["night"], film: true } satisfies KeyRow] : []),
+          { label: t("keys.subs"), actions: ["subtitles"], film: true },
+          ...(isListed("sub2", optional) ? [{ label: t("video.sub2"), actions: ["sub2"], film: true } satisfies KeyRow] : []),
+          ...(isListed("read", optional) ? [{ label: t("video.read"), actions: ["read"], film: true } satisfies KeyRow] : []),
+        ],
+      },
+      ...(isListed("mark", optional) || isListed("loop", optional)
+        ? [{
+            title: t("keys.marks"),
+            film: true,
+            rows: [
+              ...(isListed("mark", optional) ? [{ label: t("video.markHere"), actions: ["mark"], film: true } satisfies KeyRow] : []),
+              ...(isListed("loop", optional) ? [{ label: t("video.loop"), actions: ["loop"], film: true } satisfies KeyRow] : []),
+            ],
+          }]
+        : []),
       {
         title: t("keys.views"),
         rows: [

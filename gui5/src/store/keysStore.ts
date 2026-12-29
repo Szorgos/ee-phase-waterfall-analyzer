@@ -21,6 +21,11 @@ export const KEY_DEFAULTS = {
   frameNext: ".",
   subtitles: "C",
   compare: "E",
+  night: "N",
+  mark: "J",
+  loop: "R",
+  sub2: "D",
+  read: "T",
   viewSound: "Alt+1",
   viewLibrary: "Alt+2",
   viewCover: "Alt+3",
@@ -30,7 +35,7 @@ export const KEY_DEFAULTS = {
 export type KeyAction = keyof typeof KEY_DEFAULTS;
 export const KEY_ACTIONS = Object.keys(KEY_DEFAULTS) as KeyAction[];
 /** Csak akkor léteznek, ha az ablak vagy a motor tudja őket (`setOptionalKeys`); addig a billentyűjük szabad. */
-const OPTIONAL: ReadonlySet<KeyAction> = new Set<KeyAction>(["compare"]);
+const OPTIONAL: ReadonlySet<KeyAction> = new Set<KeyAction>(["compare", "night", "mark", "loop", "sub2", "read"]);
 /** A nézetváltó műveletek és a nézetük */
 export const VIEW_KEYS = { sound: "viewSound", library: "viewLibrary", cover: "viewCover", tools: "viewTools", settings: "viewSettings" } as const;
 

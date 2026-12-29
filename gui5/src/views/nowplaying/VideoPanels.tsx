@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { AudioLines, Camera, Captions, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Image, Info, List, Loader2, Minus, MoreHorizontal, MoveHorizontal, Plus, RotateCcw, RotateCw, SlidersVertical, X } from "lucide-react";
+import { AudioLines, Bookmark, Camera, Captions, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Image, Info, Keyboard, List, Loader2, Minus, MoreHorizontal, MoveHorizontal, Pencil, PictureInPicture2, Plus, Repeat, RotateCcw, RotateCw, Search, SlidersVertical, Trash2, X } from "lucide-react";
 import { type ComponentType, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { formatDuration } from "@/components/PlayerBar";
 import { sliderReset } from "@/components/sliderReset";
@@ -7,15 +7,17 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { AV_TOGETHER_MS, channelsName, codecName, hasSound, tracksOf, useVideoStore } from "@/store/videoStore";
+import { AV_TOGETHER_MS, channelsName, codecName, filmPos, hasSound, isPictureSub, isStyledSub, previewKey, sid2Of, stepLoop, tracksOf, useVideoStore, type VideoMark } from "@/store/videoStore";
+import { requestSettingsTab } from "@/views/settings/settingsTabRequest";
 import { CodecGuide, GUIDE_TITLE, soundFillable } from "@/views/nowplaying/CodecGuide";
 import type { VideoStateMessage, VideoTrack } from "@/ws/protocol";
+import { sendEngineMessage } from "@/ws/session";
 import { keyLabel, useKeysStore } from "@/store/keysStore";
 
 /** A videó saját gombjai és lapjai. Ablakban a képen, teljes képernyőn a közös sávban állnak; egyszerre egy lap van nyitva. */
-export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more" | "align" | "fine";
+export type VideoPanelId = "subs" | "audio" | "picture" | "chapters" | "dsp" | "more" | "align" | "fine" | "style" | "read";
 /** Egy lappal beljebb: melyik gomb alá tartozik */
-const PARENT: Partial<Record<VideoPanelId, VideoPanelId>> = { align: "subs", fine: "picture" };
+const PARENT: Partial<Record<VideoPanelId, VideoPanelId>> = { align: "subs", style: "subs", read: "subs", fine: "picture" };
 const buttonOf = (p: VideoPanelId | null) => (p && PARENT[p]) ?? p;
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -80,6 +82,7 @@ export function VideoButtons({ t, panel, setPanel }: PanelProps) {
   const engine = useVideoStore((s) => s.engine);
   const listen = useListen();
   const masterBypass = useAppStore((s) => s.masterBypass);
+  const marks = useDspStore((s) => s.caps.includes("marks"));
   const btn = (id: VideoPanelId, label: string, Icon: ComponentType<{ size?: number }>, on = false, disabled = false) => (
     <button
       type="button"
@@ -88,7 +91,7 @@ export function VideoButtons({ t, panel, setPanel }: PanelProps) {
       aria-expanded={buttonOf(panel) === id}
       aria-label={label}
       title={label}
-      data-active={on || panel === id || (panel === "fine" && id === "picture")}
+      data-active={on || buttonOf(panel) === id}
       disabled={disabled}
       onClick={() => setPanel(buttonOf(panel) === id ? null : id)}
       data-testid={`btn-video-${id}`}
@@ -102,7 +105,7 @@ export function VideoButtons({ t, panel, setPanel }: PanelProps) {
       {btn("subs", t("video.subtitles"), Captions, (engine?.sid ?? 0) > 0)}
       {btn("audio", t("video.audio"), AudioLines, false, tracksOf(engine, "audio").length === 0)}
       {btn("picture", t("video.pic"), Image)}
-      {btn("chapters", t("video.chapters"), List, false, !engine?.chapters?.length)}
+      {btn("chapters", t("video.chapters"), List, false, !engine?.chapters?.length && !(marks && engine?.id))}
       {btn("dsp", t("sig.dsp"), SlidersVertical, listen.active && !listen.original && !masterBypass)}
       {btn("more", t("video.more"), MoreHorizontal)}
     </div>
@@ -146,35 +149,121 @@ function Stepper({ label, text, onStep, testId }: { label: string; text: string;
   );
 }
 
-function SubsPanel({ t, lang, engine, onAlign }: { t: T; lang: string; engine: VideoStateMessage; onAlign: () => void }) {
+/** A felirat kinézete: a kész stílusok és a saját részletei; hiányzó `prefs` (régi motor): null, minden a mai. */
+export interface SubLook {
+  style: string;
+  font: string;
+  color: string;
+  edge: string;
+  back: string;
+}
+const CUSTOM_DEFAULT = { subFont: "sans", subColor: "#FFFFFF", subOutline: "none", subBox: "solid" } as const;
+export function subLook(e: VideoStateMessage | null): SubLook | null {
+  if (!hasFeature(e, "substyle") || !e?.prefs) return null;
+  const p = (k: string, d: string) => (typeof e.prefs![k] === "string" ? (e.prefs![k] as string) : d);
+  const style = p("subStyle", "box");
+  if (style === "outline") return { style, font: "sans", color: "#FFFFFF", edge: "thick", back: "none" };
+  if (style === "yellow") return { style, font: "sans", color: "#FFC44D", edge: "thick", back: "none" };
+  if (style !== "custom") return { style: "box", font: "sans", color: "#FFFFFF", edge: "none", back: "box" };
+  const color = p("subColor", CUSTOM_DEFAULT.subColor);
+  return { style, font: p("subFont", CUSTOM_DEFAULT.subFont), color: /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : "#FFFFFF", edge: p("subOutline", CUSTOM_DEFAULT.subOutline), back: p("subBox", CUSTOM_DEFAULT.subBox) };
+}
+
+const SUB_STYLES = ["box", "outline", "yellow", "custom"] as const;
+const SUB_COLORS = [["#FFFFFF", "white"], ["#F0D3AE", "cream"], ["#FFC44D", "yellow"], ["#7CB0FF", "blue"], ["#4ADE80", "green"]] as const;
+
+function StylePanel({ t, engine }: { t: T; engine: VideoStateMessage }) {
+  const set = useVideoStore((s) => s.set);
+  const look = subLook(engine);
+  if (!look) return null;
+  return (
+    <>
+      <span className="aq-vid-k">{t("video.st.font")}</span>
+      <Seg cols={3} label={t("video.st.font")} value={look.font} testId="video-sub-font" onChange={(v) => set("subFont", v)} options={(["sans", "serif", "mono"] as const).map((k) => [k as string, t(`video.st.${k}`)] as const)} />
+      <span className="aq-vid-k">{t("video.st.color")}</span>
+      <div className="aq-vid-colors" role="radiogroup" aria-label={t("video.st.color")}>
+        {SUB_COLORS.map(([hex, name]) => (
+          <button key={hex} type="button" role="radio" aria-checked={look.color === hex} aria-label={t(`video.c.${name}`)} title={t(`video.c.${name}`)} style={{ backgroundColor: hex }} onClick={() => set("subColor", hex)} data-testid={`video-sub-color-${name}`} />
+        ))}
+      </div>
+      <span className="aq-vid-k">{t("video.st.edge")}</span>
+      <Seg cols={3} label={t("video.st.edge")} value={look.edge} testId="video-sub-edge" onChange={(v) => set("subOutline", v)} options={(["none", "thin", "thick"] as const).map((k) => [k as string, t(`video.st.${k}`)] as const)} />
+      <span className="aq-vid-k">{t("video.st.back")}</span>
+      <Seg cols={3} label={t("video.st.back")} value={look.back} testId="video-sub-back" onChange={(v) => set("subBox", v)} options={(["none", "half", "solid"] as const).map((k) => [k as string, t(`video.st.${k}`)] as const)} />
+      <p className="aq-vid-hint">{t("video.st.hint")}</p>
+    </>
+  );
+}
+
+function StyleReset({ t, engine }: { t: T; engine: VideoStateMessage }) {
+  const set = useVideoStore((s) => s.set);
+  const changed = Object.entries(CUSTOM_DEFAULT).filter(([k, d]) => typeof engine.prefs?.[k] === "string" && String(engine.prefs[k]).toUpperCase() !== d.toUpperCase());
+  return <button type="button" className="aq-vid-chip" disabled={changed.length === 0} onClick={() => changed.forEach(([k, d]) => set(k, d))} data-testid="btn-video-style-reset">{t("way.reset")}</button>;
+}
+
+/** „Felirat olvasása”: a film szövege görgethetően és kereshetően; kattintásra a film odaugrik. Darabonként töltődik. */
+function ReadPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStateMessage }) {
+  const text = useVideoStore((s) => s.text);
+  const ask = useVideoStore((s) => s.askText);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const pos = useMediaPos();
+  const delay = setting(engine, "subDelayMs", 0) / 1000;
+  const [query, setQuery] = useState("");
+  const [following, setFollowing] = useState(true);
+  const box = useRef<HTMLDivElement | null>(null);
+  const sid = engine.sid ?? 0, sid2 = sid2Of(engine);
+  useEffect(() => ask(), [ask, sid, sid2]);
+  const list = text?.list ?? [];
+  const now = list.reduce((k, l, i) => (l.t + delay <= pos + 0.05 ? i : k), -1);
+  const needle = query.trim().toLocaleLowerCase(lang);
+  const shown = needle ? list.filter((l) => `${l.text}\n${l.text2 ?? ""}`.toLocaleLowerCase(lang).includes(needle)) : list;
+  useEffect(() => {
+    const b = box.current, row = b?.children[Math.max(0, now)] as HTMLElement | undefined;
+    if (b && row && following && !needle) b.scrollTop = row.offsetTop - b.clientHeight / 2 + row.clientHeight / 2;
+  }, [now, following, needle, list.length]);
+  if (sid <= 0) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.alignNone")}</p>;
+  if (text?.picture) return <p className="aq-vid-hint" data-testid="video-read-none">{t("video.readPicture")}</p>;
+  const dur = engine.duration ?? 0;
+  const percent = text && dur > 0 ? Math.min(99, Math.max(0, Math.round(((text.to - text.from) / dur) * 100))) : 0;
+  return (
+    <>
+      <label className="aq-vid-search">
+        <Search size={14} aria-hidden="true" />
+        <input type="text" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("video.readSearch")} aria-label={t("video.readSearch")} data-testid="video-read-search" />
+      </label>
+      <div ref={box} className="aq-vid-lines" onWheel={() => setFollowing(false)} onPointerDown={(e) => { if (e.target === e.currentTarget) setFollowing(false); }} data-testid="video-read-lines">
+        {shown.map((l) => (
+          <button key={`${l.t}|${l.text}`} type="button" className="aq-vid-row" aria-current={list[now] === l} onClick={() => { seekTo(Math.max(0, l.t + delay)); setFollowing(true); }}>
+            <span className="aq-vid-time">{formatDuration(l.t)}</span>
+            <span className="aq-vid-grow" dir="auto">{l.text}{l.text2 && <small dir="auto">{l.text2}</small>}</span>
+          </button>
+        ))}
+      </div>
+      <div className="aq-vid-line">
+        <span className="aq-vid-hint" role="status" data-testid="video-read-state">
+          {[needle && t("keys.found", { n: shown.length }), !text?.done && t("video.readProgress", { p: percent })].filter(Boolean).join(" · ")}
+        </span>
+        {!following && !needle && <button type="button" className="aq-vid-chip" onClick={() => setFollowing(true)} data-testid="btn-video-read-now">{t("lyrics.back")}</button>}
+      </div>
+    </>
+  );
+}
+
+function SubsPanel({ t, lang, engine, onAlign, onStyle, onRead }: { t: T; lang: string; engine: VideoStateMessage; onAlign: () => void; onStyle: () => void; onRead: () => void }) {
   const set = useVideoStore((s) => s.set);
   const openFile = useVideoStore((s) => s.openSubtitleFile);
   const tracks = tracksOf(engine, "sub");
   const sid = engine.sid ?? 0;
   const size = SUB_SIZES.find(([, v]) => Math.abs(v - subScale(engine)) < 0.01)?.[0] ?? null;
   const delay = setting(engine, "subDelayMs", 0);
-  return (
+  const look = subLook(engine);
+  const two = hasFeature(engine, "sub2"), read = hasFeature(engine, "substext");
+  const folded = look !== null || two || read;   // régi motorral vagy ablakkal minden a megszokott helyén marad
+  const [more, setMore] = useState(false);
+  const second = tracks.filter((x) => x.id !== sid && !isPictureSub(x));
+  const sid2 = second.some((x) => x.id === sid2Of(engine)) ? sid2Of(engine) : -1;
+  const place = (
     <>
-      <div role="radiogroup" aria-label={t("video.subtitles")} className="aq-vid-list">
-        <Row selected={sid <= 0} onClick={() => set("sid", -1)} testId="video-sub--1">{t("video.subOff")}</Row>
-        {tracks.map((tr, i) => (
-          <Row key={tr.id} selected={tr.id === sid} onClick={() => set("sid", tr.id)} testId={`video-sub-${tr.id}`}>
-            <span dir="auto">{trackLabel(tr, i, lang, t)}</span>
-          </Row>
-        ))}
-      </div>
-      <hr />
-      <button type="button" className="aq-vid-chip aq-vid-wide" onClick={openFile} data-testid="btn-video-subfile">{t("video.subFile")}</button>
-      <button type="button" className="aq-vid-chip aq-vid-wide aq-vid-align-btn" disabled={sid <= 0} onClick={onAlign} data-testid="btn-video-align">
-        <span className="aq-vid-grow">{t("video.align")}</span>
-        <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />
-      </button>
-      <hr />
-      <div className="aq-vid-line">
-        <span>{t("video.subSize")}</span>
-        <Seg label={t("video.subSize")} value={size} testId="video-subsize" onChange={(v) => set("subScale", SUB_SIZES.find(([k]) => k === v)![1])}
-          options={SUB_SIZES.map(([k]) => [k, t(`video.size.${k}`)] as const)} />
-      </div>
       <div className="aq-vid-line">
         <span>{t("video.subPos")}</span>
         <Seg label={t("video.subPos")} value={subAtTop(engine) ? "top" : "bottom"} testId="video-subpos" onChange={(v) => set("subPos", v === "top" ? SUB_TOP : 100)}
@@ -186,30 +275,134 @@ function SubsPanel({ t, lang, engine, onAlign }: { t: T; lang: string; engine: V
       </div>
     </>
   );
+  const sizes = (
+    <div className="aq-vid-line">
+      <span>{t("video.subSize")}</span>
+      <Seg label={t("video.subSize")} value={size} testId="video-subsize" onChange={(v) => set("subScale", SUB_SIZES.find(([k]) => k === v)![1])}
+        options={SUB_SIZES.map(([k]) => [k, t(`video.size.${k}`)] as const)} />
+    </div>
+  );
+  return (
+    <>
+      <div role="radiogroup" aria-label={t("video.subtitles")} className="aq-vid-list">
+        <Row selected={sid <= 0} onClick={() => set("sid", -1)} testId="video-sub--1">{t("video.subOff")}</Row>
+        {tracks.map((tr, i) => (
+          <Row key={tr.id} selected={tr.id === sid} onClick={() => set("sid", tr.id)} testId={`video-sub-${tr.id}`}>
+            <span dir="auto">{trackLabel(tr, i, lang, t)}</span>
+          </Row>
+        ))}
+      </div>
+      {two && second.length > 0 && (
+        <>
+          <label className="aq-vid-line">
+            <span className="aq-vid-grow">{t("video.sub2")}</span>
+            <select className="aq-vid-chip aq-vid-select" disabled={sid <= 0} value={sid2} onChange={(e) => set("sid2", Number(e.target.value))} data-testid="video-sub2">
+              <option value={-1}>{t("video.subOff")}</option>
+              {second.map((x) => <option key={x.id} value={x.id}>{trackLabel(x, tracks.indexOf(x), lang, t)}</option>)}
+            </select>
+          </label>
+          {sid > 0 && sid2 > 0 && isStyledSub(tracks.find((x) => x.id === sid)) && <p className="aq-vid-hint" data-testid="video-sub2-top">{t("video.sub2Top")}</p>}
+        </>
+      )}
+      {!folded && <hr />}
+      <button type="button" className="aq-vid-chip aq-vid-wide" onClick={openFile} data-testid="btn-video-subfile">{t("video.subFile")}</button>
+      {folded && (
+        <>
+          <hr />
+          {sizes}
+          {look && (
+            <div className="aq-vid-seg aq-vid-styles" role="radiogroup" aria-label={t("video.st.title")}>
+              {SUB_STYLES.map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={look.style === k} className="aq-vid-chip" onClick={() => { if (look.style !== k) set("subStyle", k); if (k === "custom") onStyle(); }} data-testid={`video-sub-style-${k}`}>
+                  <i aria-hidden="true" data-style={k}><b>Aa</b></i>{t(`video.st.${k}`)}
+                </button>
+              ))}
+            </div>
+          )}
+          <hr />
+          {read && (
+            <button type="button" className="aq-vid-chip aq-vid-wide" disabled={sid <= 0} onClick={onRead} data-testid="btn-video-read">
+              <span className="aq-vid-grow">{t("video.read")}</span>
+              <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />
+            </button>
+          )}
+        </>
+      )}
+      <button type="button" className="aq-vid-chip aq-vid-wide aq-vid-align-btn" disabled={sid <= 0} onClick={onAlign} data-testid="btn-video-align">
+        <span className="aq-vid-grow">{t("video.align")}</span>
+        <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />
+      </button>
+      {folded ? (
+        <>
+          <MoreButton t={t} open={more} onToggle={() => setMore((v) => !v)} testId="btn-video-subs-more" />
+          {more && place}
+        </>
+      ) : (
+        <>
+          <hr />
+          {sizes}
+          {place}
+        </>
+      )}
+    </>
+  );
 }
 
 function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStateMessage }) {
   const set = useVideoStore((s) => s.set);
   const tracks = tracksOf(engine, "audio");
-  const now = tracks.find((x) => x.id === engine.aid);
+  // külön hangfájl mellett a film saját sávja nem szól: a csatornái sem érdekesek
+  const now = hasFeature(engine, "audiofile") && engine.audioFile && !engine.audioFile.missing ? undefined : tracks.find((x) => x.id === engine.aid);
   const limiter = useDspStore((s) => s.modules.limiter);
   const delay = setting(engine, "audioDelayMs", 0);
+  // a 2. kör ablakánál a ritkán kellő sorok a „További beállítások” alatt vannak; a régebbinél minden a megszokott helyén marad
+  const night = hasFeature(engine, "night"), channels = hasFeature(engine, "channels");
+  const folded = night || channels || hasFeature(engine, "audiofile");
+  const [more, setMore] = useState(false);
+  const wide = (now?.channels ?? 0) > 2;
+  const downmix = wide && <p className="aq-vid-hint" data-testid="video-downmix">{t("video.downmix")}</p>;
+  const file = hasFeature(engine, "audiofile") ? engine.audioFile : undefined;
+  const fileOn = file !== undefined && !file.missing;
+  const openAudio = useVideoStore((s) => s.openAudioFile), clearAudio = useVideoStore((s) => s.clearAudioFile);
+  const mode = typeof engine.settings?.channels === "string" ? engine.settings.channels : "stereo";
+  const modes = (keys: readonly string[], cols: number) => (
+    <Seg cols={cols} label={t("os.tab")} value={mode} testId="video-channels" onChange={(v) => set("channels", v)} options={keys.map((k) => [k, t(`video.ch.${k}`)] as const)} />
+  );
   return (
     <>
       <div role="radiogroup" aria-label={t("video.audio")} className="aq-vid-list">
         {tracks.map((tr, i) => (
-          <Row key={tr.id} selected={tr.id === engine.aid} disabled={tr.playable === false} onClick={() => set("aid", tr.id)} testId={`video-audio-${tr.id}`}>
+          <Row key={tr.id} selected={!fileOn && tr.id === engine.aid} disabled={tr.playable === false} onClick={() => { if (fileOn) clearAudio(); set("aid", tr.id); }} testId={`video-audio-${tr.id}`}>
             <span dir="auto">{`${trackLabel(tr, i, lang, t)} ${channelsName(tr.channels)}`.trim()}</span>
             {tr.playable === false && <small>{t("video.noDecoder", { codec: codecName(tr.codec) })}</small>}
           </Row>
         ))}
       </div>
-      {(now?.channels ?? 0) > 2 && <p className="aq-vid-hint" data-testid="video-downmix">{t("video.downmix")}</p>}
-      {(now?.channels ?? 0) > 2 && !limiter && engine.tooLoud && (
+      {hasFeature(engine, "audiofile") && (
+        <>
+          {fileOn && (
+            <div className="aq-vid-file">
+              <Row selected onClick={() => {}} testId="video-audio-file"><span className="aq-vid-grow" title={file.name}><bdi>{file.name}</bdi> <small>{t("video.audioFrom")}</small></span></Row>
+              <button type="button" className="aq-vid-x" aria-label={t("video.audioBack")} title={t("video.audioBack")} onClick={clearAudio} data-testid="btn-video-audio-clear"><X size={14} aria-hidden="true" /></button>
+            </div>
+          )}
+          {file?.missing && <p className="aq-vid-hint" data-warn="true" data-testid="video-audio-missing">{t("video.audioMissing")}</p>}
+          <button type="button" className="aq-vid-chip aq-vid-wide" onClick={openAudio} data-testid="btn-video-audiofile">{t(file ? "video.audioOther" : "video.audioFile")}</button>
+        </>
+      )}
+      {!folded && downmix}
+      {wide && !limiter && engine.tooLoud && (
         <div data-testid="video-too-loud">
           <p className="aq-vid-hint" data-warn="true">{t("video.tooLoud")}</p>
           <button type="button" className="aq-vid-chip aq-vid-wide" onClick={() => useDspStore.getState().setModuleEnabled("limiter", true)} data-testid="btn-video-limiter">{t("video.limiterOn")}</button>
         </div>
+      )}
+      {night && (
+        <>
+          <hr />
+          <PanelSwitch t={t} label={t("video.night")} on={engine.prefs?.night === true} onChange={(on) => set("night", on)} testId="video-night" />
+          <p className="aq-vid-hint">{t("video.nightHint")}</p>
+        </>
       )}
       {[6, 8].includes(now?.channels ?? 0) && (
         <>
@@ -220,12 +413,30 @@ function AudioPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoStat
         </>
       )}
       <hr />
-      <div className="aq-vid-line">
+      {folded && <MoreButton t={t} open={more} onToggle={() => setMore((v) => !v)} testId="btn-video-audio-more" />}
+      {folded && more && (
+        <>
+          {channels && (fileOn || (now && !wide)) && (
+            <>
+              <span className="aq-vid-k">{t("os.tab")}</span>
+              {modes(["stereo", "mono", "swap"], 3)}
+              {modes(["left", "right"], 2)}
+            </>
+          )}
+          <div className="aq-vid-line aq-vid-delay" title={t("video.audioDelayHint")}>
+            <span className="aq-vid-grow">{t("video.audioDelay")}</span>
+            <button type="button" className="aq-vid-chip" disabled={delay === 0} aria-label={t("way.reset")} title={t("way.reset")} onClick={() => set("audioDelayMs", 0)} data-testid="video-audiodelay-reset"><RotateCcw size={12} aria-hidden="true" /></button>
+            <Stepper label={t("video.audioDelay")} text={signed(delay / 1000, lang, 2)} testId="video-audiodelay" onStep={(d) => set("audioDelayMs", delay + d * 50)} />
+          </div>
+          {downmix}
+        </>
+      )}
+      {!folded && <><div className="aq-vid-line">
         <strong>{t("video.audioDelay")}</strong>
         <button type="button" className="aq-vid-chip" disabled={delay === 0} onClick={() => set("audioDelayMs", 0)} data-testid="video-audiodelay-reset">{t("way.reset")}</button>
       </div>
       <Stepper label={t("video.audioDelay")} text={t("video.sec", { n: signed(delay / 1000, lang, 2) })} testId="video-audiodelay" onStep={(d) => set("audioDelayMs", delay + d * 50)} />
-      <p className="aq-vid-hint">{t("video.audioDelayHint")}</p>
+      <p className="aq-vid-hint">{t("video.audioDelayHint")}</p></>}
     </>
   );
 }
@@ -383,6 +594,16 @@ function PanelSwitch({ t, label, on, onChange, disabled, testId }: { t: T; label
   );
 }
 
+/** „További beállítások”: a lap ritkán kellő sorai alapból csukva. */
+function MoreButton({ t, open, onToggle, testId }: { t: T; open: boolean; onToggle: () => void; testId: string }) {
+  return (
+    <button type="button" className="aq-vid-more" aria-expanded={open} onClick={onToggle} data-testid={testId}>
+      <span className="aq-vid-grow">{t("eq.moreMenu")}</span>
+      {open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+    </button>
+  );
+}
+
 /** Húzás közben legfeljebb ennyi időnként megy ki új érték (ms). */
 const LIVE_MS = 80;
 /** Elengedés után ennyi ideig várjuk a visszajelzett értéket; utána mindenképp az látszik, amit a motor mond. */
@@ -481,10 +702,7 @@ function FinePanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
       {repair && (
         <>
           <hr />
-          <button type="button" className="aq-vid-more" aria-expanded={more} onClick={() => setMore((v) => !v)} data-testid="btn-video-fine-more">
-            <span className="aq-vid-grow">{t("eq.moreMenu")}</span>
-            {more ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-          </button>
+          <MoreButton t={t} open={more} onToggle={() => setMore((v) => !v)} testId="btn-video-fine-more" />
           {more && <>{gamma}{amount("sharpness", t("video.sharpness"))}{amount("denoise", t("video.denoise"))}{amount("deband", t("video.deband"))}</>}
         </>
       )}
@@ -531,7 +749,74 @@ export function CompareLine({ t }: { t: T }) {
   );
 }
 
+function MarkRow({ t, mark, index, duration, here }: { t: T; mark: VideoMark; index: number; duration: number; here: boolean }) {
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const rename = useVideoStore((s) => s.renameMark);
+  const remove = useVideoStore((s) => s.removeMark);
+  const src = useVideoStore((s) => s.previews[previewKey(mark.t, duration)] ?? "");
+  const ask = useVideoStore((s) => s.askPreview);
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => { if (here && duration > 0) ask(mark.t, duration); }, [here, ask, mark.t, duration]);
+  const name = mark.title || t("video.markN", { n: index + 1 });
+  const save = () => {
+    if (text !== null && text.trim() !== mark.title) rename(mark.n, text);
+    setText(null);
+  };
+  return (
+    <li className="aq-vid-mark" data-testid={`video-mark-${mark.n}`}>
+      <button type="button" className="aq-vid-mark-go" aria-label={`${name}, ${formatDuration(mark.t)}`} onClick={() => seekTo(mark.t)} data-testid={`btn-video-mark-${mark.n}`}>
+        {src ? <img src={src} alt="" /> : <i aria-hidden="true"><Bookmark size={14} /></i>}
+        {text === null && <span className="aq-vid-grow"><b dir="auto">{name}</b><small>{formatDuration(mark.t)}</small></span>}
+      </button>
+      {text !== null && (
+        <input className="aq-vid-mark-name" value={text} maxLength={80} autoFocus aria-label={t("video.markName")} placeholder={name} onChange={(e) => setText(e.target.value)} onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") { e.preventDefault(); e.nativeEvent.stopImmediatePropagation(); setText(null); }
+          }}
+          data-testid={`video-mark-name-${mark.n}`} />
+      )}
+      <button type="button" className="aq-vid-x" aria-label={`${t("video.markRename")}: ${name}`} title={t("video.markRename")} onClick={() => setText(mark.title)} data-testid={`btn-video-mark-rename-${mark.n}`}><Pencil size={14} aria-hidden="true" /></button>
+      <button type="button" className="aq-vid-x" aria-label={`${t("video.markDelete")}: ${name}`} title={t("video.markDelete")} onClick={() => remove(mark.n)} data-testid={`btn-video-mark-remove-${mark.n}`}><Trash2 size={14} aria-hidden="true" /></button>
+    </li>
+  );
+}
+
+/** Saját jelölések: kis kép, név és időpont; kattintásra odaugrik. */
+function MarksList({ t, engine }: { t: T; engine: VideoStateMessage }) {
+  const items = useVideoStore((s) => s.marks?.items);
+  const addMark = useVideoStore((s) => s.addMark);
+  const here = useVideoStore((s) => s.hereToken !== 0 && s.hereToken === s.engine?.token);
+  const combo = useKeysStore((s) => s.keys.mark);
+  return (
+    <>
+      {items?.length ? (
+        <ul className="aq-vid-marks">{items.map((m, i) => <MarkRow key={m.n} t={t} mark={m} index={i} duration={engine.duration ?? 0} here={here} />)}</ul>
+      ) : (
+        <p className="aq-vid-hint" data-testid="video-no-marks">{t("video.noMarks")}</p>
+      )}
+      <button type="button" className="aq-vid-chip aq-vid-wide" onClick={addMark} data-testid="btn-video-mark-add">
+        <Bookmark size={14} aria-hidden="true" /><span className="aq-vid-grow">{t("video.markHere")}</span>{combo && <kbd>{keyLabel(combo, t("key.space"))}</kbd>}
+      </button>
+    </>
+  );
+}
+
 function ChaptersPanel({ t, engine }: { t: T; engine: VideoStateMessage }) {
+  const marks = useDspStore((s) => s.caps.includes("marks")) && Boolean(engine.id);
+  const count = useVideoStore((s) => s.marks?.items.length ?? 0);
+  const [tab, setTab] = useState<"chapters" | "marks">(engine.chapters?.length ? "chapters" : "marks");
+  if (!marks) return <ChapterList t={t} engine={engine} />;
+  if (!engine.chapters?.length) return <MarksList t={t} engine={engine} />;
+  return (
+    <>
+      <Seg cols={2} label={t("video.chapters")} value={tab} testId="video-chapter-tab" onChange={setTab} options={[["chapters", t("video.chapters")], ["marks", `${t("video.myMarks")}${count ? ` · ${count}` : ""}`]]} />
+      {tab === "chapters" ? <ChapterList t={t} engine={engine} /> : <MarksList t={t} engine={engine} />}
+    </>
+  );
+}
+
+function ChapterList({ t, engine }: { t: T; engine: VideoStateMessage }) {
   const set = useVideoStore((s) => s.set);
   const pos = useMediaPos();
   const list = engine.chapters ?? [];
@@ -569,19 +854,64 @@ function DspPanel({ t }: { t: T }) {
   );
 }
 
+const SLEEP_MINUTES = [15, 30, 45, 60, 90] as const;
+const minutesLeft = (left: number | undefined) => Math.max(1, Math.ceil((left ?? 0) / 60));
+
+function MorePanel({ t, engine, onDetails, close }: { t: T; engine: VideoStateMessage; onDetails: () => void; close: () => void }) {
+  const set = useVideoStore((s) => s.set);
+  const addMark = useVideoStore((s) => s.addMark);
+  const keys = useKeysStore((s) => s.keys);
+  const caps = useDspStore((s) => s.caps);
+  const stop = useSystemStore((s) => s.lastStatus?.stopAfter);
+  const timed = stop?.mode === "time";
+  const row = (id: string, Icon: ComponentType<{ size?: number }>, name: string, run: () => void, combo = "") => (
+    <button type="button" className="aq-vid-row" onClick={() => { run(); close(); }} data-testid={`btn-video-${id}`}>
+      <Icon size={14} aria-hidden="true" /><span className="aq-vid-grow">{name}</span>{combo && <kbd>{keyLabel(combo, t("key.space"))}</kbd>}
+    </button>
+  );
+  return (
+    <>
+      <div className="aq-vid-list">
+        {row("snapshot", Camera, t("video.snapshot"), () => set("snapshot", true), keys.snapshot)}
+        {caps.includes("marks") && engine.id && row("mark", Bookmark, t("video.markHere"), addMark, keys.mark)}
+        {caps.includes("loop") && row("loop", Repeat, t("video.loop"), stepLoop, keys.loop)}
+        {hasFeature(engine, "mini") && row("mini", PictureInPicture2, t("video.mini"), () => set("mini", true))}
+      </div>
+      {caps.includes("stop_after") && (
+        <>
+          <hr />
+          <label className="aq-vid-line">
+            <span className="aq-vid-grow">{t("video.sleep")}</span>
+            <select className="aq-vid-chip aq-vid-select" value={timed ? "on" : "off"}
+              onChange={(e) => sendEngineMessage(e.target.value === "off" ? { type: "stop_after", mode: "off" } : { type: "stop_after", mode: "time", minutes: Number(e.target.value) })} data-testid="video-sleep">
+              <option value="off">{t("video.subOff")}</option>
+              {timed && <option value="on">{t("video.sleepLeft", { n: minutesLeft(stop.left) })}</option>}
+              {SLEEP_MINUTES.map((n) => <option key={n} value={n}>{t("video.sleepMin", { n })}</option>)}
+            </select>
+          </label>
+          <PanelSwitch t={t} label={t("video.stopAtEnd")} on={stop?.mode === "item"} onChange={(on) => sendEngineMessage({ type: "stop_after", mode: on ? "item" : "off" })} testId="video-stop-end" />
+        </>
+      )}
+      <hr />
+      <div className="aq-vid-list">
+        {row("details", Info, t("meas.details"), onDetails)}
+        {row("keys", Keyboard, t("video.keysRow"), () => { requestSettingsTab("keys"); useAppStore.getState().setActiveView("settings"); })}
+      </div>
+    </>
+  );
+}
+
 /** Egy lap a kép jobb oldalán, a gombok fölött. Esc és mellé kattintás zárja; a felirat balra tér ki előle. */
 export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onDetails: () => void }) {
   const lang = useAppStore((s) => s.lang);
   const engine = useVideoStore((s) => s.engine);
-  const set = useVideoStore((s) => s.set);
   const changeScreen = useVideoStore((s) => s.changeScreen);
-  const snapKey = useKeysStore((s) => s.keys.snapshot);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!panel) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || (e.target as HTMLElement).tagName === "INPUT" && ref.current?.contains(e.target as Node) && (e.target as HTMLInputElement).type === "text") return;   // az átnevezés mezőjéből az Esc csak a mezőt hagyja el
       e.preventDefault();
       e.stopImmediatePropagation();   // ne a teljes képernyő záródjon be
       setPanel(null);
@@ -600,44 +930,35 @@ export function VideoPanel({ t, panel, setPanel, onDetails }: PanelProps & { onD
   }, [panel, setPanel]);
 
   if (!panel || !engine) return null;
-  const title = { subs: "video.subtitles", audio: "video.audio", picture: "video.pic", chapters: "video.chapters", dsp: "sig.dsp", more: "video.more", align: "video.alignTitle", fine: "video.fine" }[panel];
+  const title = { subs: "video.subtitles", audio: "video.audio", picture: "video.pic", chapters: "video.chapters", dsp: "sig.dsp", more: "video.more", align: "video.alignTitle", fine: "video.fine", style: "video.st.title", read: "video.read" }[panel];
   return (
     <div ref={ref} className="aq-vid-panel" role="group" aria-label={t(title)} data-stage-panel="" data-panel={panel} data-testid={`video-panel-${panel}`}>
-      {panel === "fine" ? (
+      {PARENT[panel] ? (
         <div className="aq-vid-head">
-          <button type="button" className="aq-vid-x" aria-label={t("rw.navBack")} title={t("rw.navBack")} onClick={() => setPanel("picture")} data-testid="btn-video-back"><ChevronLeft size={16} className="rtl:rotate-180" aria-hidden="true" /></button>
+          <button type="button" className="aq-vid-x" aria-label={t("rw.navBack")} title={t("rw.navBack")} onClick={() => setPanel(PARENT[panel]!)} data-testid="btn-video-back"><ChevronLeft size={16} className="rtl:rotate-180" aria-hidden="true" /></button>
           <strong className="aq-vid-grow">{t(title)}</strong>
-          <FineReset t={t} engine={engine} />
+          {panel === "fine" && <FineReset t={t} engine={engine} />}
+          {panel === "style" && <StyleReset t={t} engine={engine} />}
         </div>
       ) : (
         <span className="aq-vid-k aq-vid-title">{t(title)}</span>
       )}
-      {panel === "subs" && <SubsPanel t={t} lang={lang} engine={engine} onAlign={() => setPanel("align")} />}
+      {panel === "subs" && <SubsPanel t={t} lang={lang} engine={engine} onAlign={() => setPanel("align")} onStyle={() => setPanel("style")} onRead={() => setPanel("read")} />}
+      {panel === "style" && <StylePanel t={t} engine={engine} />}
+      {panel === "read" && <ReadPanel t={t} lang={lang} engine={engine} />}
       {panel === "align" && <AlignPanel t={t} lang={lang} engine={engine} />}
       {panel === "audio" && <AudioPanel t={t} lang={lang} engine={engine} />}
       {panel === "picture" && <PicturePanel t={t} lang={lang} engine={engine} onScreen={() => { setPanel(null); changeScreen(); }} onFine={() => setPanel("fine")} />}
       {panel === "fine" && <FinePanel t={t} lang={lang} engine={engine} />}
       {panel === "chapters" && <ChaptersPanel t={t} engine={engine} />}
       {panel === "dsp" && <DspPanel t={t} />}
-      {panel === "more" && (
-        <div className="aq-vid-list">
-          <button type="button" className="aq-vid-row" onClick={() => { set("snapshot", true); setPanel(null); }} data-testid="btn-video-snapshot">
-            <Camera size={14} aria-hidden="true" /><span className="aq-vid-grow">{t("video.snapshot")}</span>{snapKey && <kbd>{keyLabel(snapKey, t("key.space"))}</kbd>}
-          </button>
-          <button type="button" className="aq-vid-row" onClick={() => { onDetails(); setPanel(null); }} data-testid="btn-video-details">
-            <Info size={14} aria-hidden="true" /><span className="aq-vid-grow">{t("meas.details")}</span>
-          </button>
-        </div>
-      )}
+      {panel === "more" && <MorePanel t={t} engine={engine} onDetails={onDetails} close={() => setPanel(null)} />}
     </div>
   );
 }
 
 /** A film helye most (s), a lejátszósávéval azonos becsléssel; a motor állapotüzenetei között nem frissül. */
-export function mediaPos(): number {
-  const m = usePlayerStore.getState().media;
-  return m.playing ? m.position + Math.max(0, Date.now() - m.positionAtMs) / 1000 : m.position;
-}
+export const mediaPos = filmPos;
 function useMediaPos(): number {
   usePlayerStore((s) => s.media.position);
   return mediaPos();
@@ -777,6 +1098,9 @@ export function CornerCards({ t }: { t: T }) {
   const slowDecoder = useVideoStore((s) => s.file.slowDecoder);
   const [slowClosed, setSlowClosed] = useState(0);
   const seekTo = usePlayerStore((s) => s.seekTo);
+  const loop = useSystemStore((s) => s.lastStatus?.loop);
+  const stop = useSystemStore((s) => s.lastStatus?.stopAfter);
+  const canLoop = useDspStore((s) => s.caps.includes("loop")), canStop = useDspStore((s) => s.caps.includes("stop_after"));
   const [resumeDone, setResumeDone] = useState(resumeSeen === token);
   useEffect(() => {
     setResumeDone(resumeSeen === token);
@@ -789,13 +1113,26 @@ export function CornerCards({ t }: { t: T }) {
     const id = setTimeout(() => useVideoStore.setState((s) => (s.toast?.id === toast.id ? { toast: null } : {})), TOAST_MS);
     return () => clearTimeout(id);
   }, [toast]);
-  const text = toast && { pictures: "video.snapshotPictures", home: "video.snapshotHome", snapshotFailed: "video.snapshotFailed", subFileFailed: "video.subFileFailed" }[toast.kind];
+  const text = toast && { pictures: "video.snapshotPictures", home: "video.snapshotHome", snapshotFailed: "video.snapshotFailed", subFileFailed: "video.subFileFailed", marked: "video.marked", audioFailed: "video.audioFailed" }[toast.kind];
   return (
     <div className="aq-vid-corner" role="status">
       {resumedAt > 0 && !resumeDone && (
         <div className="aq-vid-note" data-testid="video-resume">
           <span>{t("video.resumed", { time: formatDuration(resumedAt) })}</span>
           <button type="button" className="aq-vid-chip" onClick={() => { resumeSeen = token; setResumeDone(true); seekTo(0); }} data-testid="btn-video-from-start">{t("video.fromStart")}</button>
+        </div>
+      )}
+      {canStop && stop?.mode === "time" && typeof stop.left === "number" && stop.left <= 60 && (
+        <div className="aq-vid-note" data-testid="video-sleep-soon">
+          <span>{t("video.sleepSoon")}</span>
+          <button type="button" className="aq-vid-chip" onClick={() => sendEngineMessage({ type: "stop_after", mode: "time", minutes: minutesLeft(stop.left) + 15 })} data-testid="btn-video-sleep-more">{t("video.sleepMore")}</button>
+        </div>
+      )}
+      {canLoop && loop && (
+        <div className="aq-vid-note" data-quiet="" data-testid="video-loop-note">
+          <span>{loop.b === undefined ? t("video.loopFrom", { a: formatDuration(loop.a) }) : t("video.loopRange", { a: formatDuration(loop.a), b: formatDuration(loop.b) })}</span>
+          {loop.b === undefined && <button type="button" className="aq-vid-chip" onClick={stepLoop} data-testid="btn-video-loop-end">{t("video.loopEndHere")}</button>}
+          <button type="button" className="aq-vid-chip" onClick={() => sendEngineMessage({ type: "loop_set", a: -1 })} data-testid="btn-video-loop-stop">{t("video.loopStop")}</button>
         </div>
       )}
       {slow && slowClosed !== token && (

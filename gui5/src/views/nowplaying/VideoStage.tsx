@@ -5,11 +5,11 @@ import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { codecName, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
+import { codecName, hasCap, isStyledSub, stepLoop, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
 import { CodecGuide, guideFits } from "@/views/nowplaying/CodecGuide";
 import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
-  CompareLine, CornerCards, DetailsCard, hasFeature, mediaPos, specParts, StepCard, subAtTop, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
+  CompareLine, CornerCards, DetailsCard, hasFeature, mediaPos, specParts, StepCard, subAtTop, subLook, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
@@ -78,6 +78,9 @@ function VideoSurface({ radius, children }: { radius: number; children?: ReactNo
 
 function Subtitle({ raise, full, beside }: { raise: Raise; full: boolean; beside: boolean }) {
   const text = useVideoStore((s) => s.subtitle);
+  const second = useVideoStore((s) => s.subtitle2);
+  const engine = useVideoStore((s) => s.engine);
+  const look = subLook(engine);
   const scale = useVideoStore((s) => subScale(s.engine));
   const top = useVideoStore((s) => subAtTop(s.engine));
   // a formázott és a képes feliratot a natív rész rajzolja: az is feljebb kerül, amíg a gombok látszanak
@@ -85,18 +88,24 @@ function Subtitle({ raise, full, beside }: { raise: Raise; full: boolean; beside
   useEffect(() => {
     void nativeVideoCall({ op: "lift", px });
   }, [px]);
-  if (!text) return null;
+  if (!text && !second) return null;
+  // Az első feliratot az ablak rajzolja (formázott vagy képes): a második felülre kerül, hogy ne takarják egymást
+  const alone = !text && isStyledSub(tracksOf(engine, "sub").find((x) => x.id === engine?.sid));
   return (
     <p
       className="aq-vid-sub"
       data-raised={raise}
-      data-top={top}
+      data-top={top || alone}
       data-beside={beside}
-      style={{ "--sub-scale": scale } as CSSProperties}
+      data-font={look?.font}
+      data-edge={look?.edge}
+      data-back={look?.back}
+      style={{ "--sub-scale": scale, ...(look && { "--sub-color": look.color }) } as CSSProperties}
       dir="auto"
       data-testid="video-subtitle"
     >
       {text}
+      {second && <span className="aq-vid-sub2" dir="auto" data-testid="video-subtitle2">{second}</span>}
     </p>
   );
 }
@@ -108,7 +117,7 @@ const HELD: ReadonlySet<KeyAction> = new Set<KeyAction>(["seekBack", "seekForwar
  * A videó billentyűi ablakban és teljes képernyőn (átírhatók, keysStore): ugrás 5 mp-et, hangerő, felirat, némítás,
  * pillanatkép, szünetben képkockánkénti léptetés. Szövegmezőben, csúszkán, nyitott lapon és párbeszédben nem élnek.
  */
-function useVideoKeys(on: boolean, onCompare: () => void) {
+function useVideoKeys(on: boolean, onCompare: () => void, onRead: () => void) {
   useEffect(() => {
     if (!on) return;
     const onKey = (e: KeyboardEvent) => {
@@ -129,6 +138,11 @@ function useVideoKeys(on: boolean, onCompare: () => void) {
         snapshot: () => set("snapshot", true),
         framePrev: paused ? () => set("step", -1) : undefined,
         frameNext: paused ? () => set("step", 1) : undefined,
+        sub2: hasFeature(engine, "sub2") ? () => useVideoStore.getState().toggleSub2() : undefined,
+        read: hasFeature(engine, "substext") && (engine?.sid ?? 0) > 0 ? onRead : undefined,
+        mark: hasCap("marks") && engine?.id ? () => useVideoStore.getState().addMark() : undefined,
+        loop: hasCap("loop") ? stepLoop : undefined,
+        night: hasFeature(engine, "night") ? () => set("night", engine?.prefs?.night !== true) : undefined,
         compare: hasFeature(engine, "compare") ? onCompare : undefined,
       };
       const action = keyActionOf(e, true);
@@ -139,7 +153,7 @@ function useVideoKeys(on: boolean, onCompare: () => void) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [on, onCompare]);
+  }, [on, onCompare, onRead]);
 }
 
 export function videoErrorText(error: string, codec: string | undefined, t: T): string {
@@ -265,7 +279,8 @@ export function VideoStage() {
     if (v.compare) v.stopCompare();
     else if (!v.screen.id) { setPanel("fine"); v.startCompare(); }
   }, []);
-  useVideoKeys(ready, toggleCompare);
+  const toggleRead = useCallback(() => setPanel((p) => (p === "read" ? null : "read")), []);
+  useVideoKeys(ready, toggleCompare, toggleRead);
   // a lejátszósáv ebben a nézetben különálló, kerek kártya (video.css)
   useEffect(() => {
     document.documentElement.setAttribute("data-video-view", "");
