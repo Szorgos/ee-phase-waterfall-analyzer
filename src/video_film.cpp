@@ -99,6 +99,9 @@ bool Film::ensure() {
     api_.observe_property(mpv_, 5, "current-tracks/sub/id", aq_mpv::kString);
     api_.observe_property(mpv_, 6, "current-tracks/audio/id", aq_mpv::kString);
     api_.observe_property(mpv_, 7, "audio-params/channels", aq_mpv::kString);
+    api_.observe_property(mpv_, 8, "secondary-sub-text", aq_mpv::kString);
+    plainFont_ = prop("sub-font");
+    plainEdge_ = prop("sub-border-size");
     api_.set_wakeup_callback(mpv_, [](void* p) { static_cast<Film*>(p)->h_.wake(); }, this);
     return true;
 }
@@ -335,8 +338,8 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
             if (!piped()) set("pause", "no");   // csövön menő hangnál az ugrás vége indítja
             position();
         }
-    } else if (name == "sub-text") {
-        if (token_) event(token_, "\"event\":\"subtitle\",\"text\":" + quote(webSubs_ ? text : ""));
+    } else if (name == "sub-text" || name == "secondary-sub-text") {
+        sendSubtitle();
     } else if (name == "audio-params/channels") {
         applyMix();
     } else if (name == "hwdec-current") {
@@ -350,16 +353,69 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
 
 /** A sima szöveges feliratot a lap rajzolja (a gombok fölé tud csúszni); a formázottat és a képest a libmpv a képre. */
 void Film::chooseSubRenderer() {
+    applySecondSub();
     const std::string c = prop("current-tracks/sub/codec");
     webSubs_ = !h_.onOtherScreen() && (c == "subrip" || c == "webvtt" || c == "mov_text" || c == "text");   // a másik kijelzőn nincs lap
     set("sub-visibility", webSubs_ ? "no" : "yes");
-    if (token_) event(token_, "\"event\":\"subtitle\",\"text\":" + quote(webSubs_ ? prop("sub-text") : ""));
+    set("secondary-sub-visibility", h_.onOtherScreen() ? "yes" : "no");   // az ablakban a másodikat mindig a lap írja ki
+    sendSubtitle();
+}
+
+/** A lap által kiírt feliratok; a "text2" a másodiké, és csak bekapcsolt második feliratnál szerepel. */
+void Film::sendSubtitle() {
+    if (!token_) return;
+    event(token_, "\"event\":\"subtitle\",\"text\":" + quote(webSubs_ ? prop("sub-text") : "") +
+                      (second_ && !h_.onOtherScreen() ? ",\"text2\":" + quote(prop("secondary-sub-text")) : ""));
+}
+
+/**
+ * Második felirat: csak bekapcsolt első mellett, másik sávból, és csak szöveges. Ha az első közben erre a sávra vált, a
+ * második szünetel, és később magától visszajön.
+ */
+void Film::applySecondSub() {
+    const std::string first = prop("current-tracks/sub/id"), want = std::to_string(sid2_);
+    second_ = false;
+    for (int i = 0, n = sid2_ > 0 && !first.empty() && first != want ? static_cast<int>(dbl(prop("track-list/count"))) : 0; i < n && !second_; ++i) {
+        const std::string t = "track-list/" + std::to_string(i) + "/";
+        if (prop((t + "type").c_str()) != "sub" || prop((t + "id").c_str()) != want) continue;
+        const std::string c = prop((t + "codec").c_str());
+        if (c == "hdmv_pgs_subtitle" || c == "dvd_subtitle" || c == "dvb_subtitle" || c == "xsub") return set("secondary-sid", "no");
+        second_ = true;
+    }
+    set("secondary-sid", second_ ? want : "no");
+}
+
+/**
+ * A szöveges feliratok kinézete, ha a libmpv rajzolja őket (másik kijelzőn): ugyanaz a négy stílus, mint a lapon (video.css, subLook).
+ * A formázott (ASS) felirat a sajátját tartja meg. Az alapstílusnál minden a libmpv alapértéke, a doboz az ensure()-ban beállított.
+ */
+void Film::applySubStyle() {
+    SubLook l = look_;
+    if (l.style != "custom") l = l.style == "outline" ? SubLook{ "outline", "sans", "#FFFFFF", "thick", "none" }
+                               : l.style == "yellow" ? SubLook{ "yellow", "sans", "#FFC44D", "thick", "none" } : SubLook{};
+    if (l.style == "box" && !looked_) return;
+    looked_ = true;
+#if defined(_WIN32)
+    const char *serif = "Georgia", *mono = "Consolas";
+#elif defined(__APPLE__)
+    const char *serif = "Georgia", *mono = "Menlo";
+#else
+    const char *serif = "serif", *mono = "monospace";
+#endif
+    set("sub-font", l.font == "serif" ? serif : l.font == "mono" ? mono : plainFont_);
+    set("sub-color", l.color);
+    const double size = dbl(prop("sub-font-size"));   // a körvonal a betű méretéhez igazodik: a lapon 24 képpontos betűnél 1, illetve 2
+    set("sub-border-size", l.style == "box" ? plainEdge_ : num(l.edge == "thick" ? size / 12 : l.edge == "thin" ? size / 24 : 0));
+    set("sub-border-color", "#FF000000");
+    set("sub-border-style", l.box == "none" ? "outline-and-shadow" : "background-box");
+    set("sub-back-color", l.box == "none" ? "#00000000" : l.style == "box" ? "#DB0C0B0A" : l.box == "half" ? "#800C0B0A" : "#FF0C0B0A");
 }
 
 /** A libmpv által rajzolt felirat (ASS, PGS) is a gombok fölé kerül, amíg azok látszanak. */
 void Film::applySubPos() {
     const double up = !h_.onOtherScreen() && height_ > 0 ? 100.0 * lift_ / height_ : 0;
     set("sub-pos", num(std::max(0.0, subPos_ - up)));
+    set("secondary-sub-pos", subPos_ < 50 ? "100" : "0");   // a libmpv a másodikat felülre írja; ha ott az első van, akkor alulra
 }
 
 void Film::onRestart() {
@@ -534,6 +590,7 @@ void Film::open(const json::Value& r) {
     userDelay_ = 0;
     // az előző film beállításai nem öröklődnek
     for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" }, { "panscan", "0" },
+                                { "secondary-sid", "no" }, { "secondary-sub-delay", "0" }, { "secondary-sub-pos", "0" },
                                 { "keepaspect", "yes" }, { "video-rotate", "0" }, { "af", "" } })
         set(k, v);
     applyMirror(false);
@@ -544,6 +601,8 @@ void Film::open(const json::Value& r) {
     applyCrop({});
     rotate_ = redraws_ = 0;
     applyLoop(-1, -1);
+    sid2_ = -1;
+    second_ = false;
     applyDelay();
     set("audio-device", h_.audioDevice(str("device")));
     set("aid", track(r.get("aid")));
@@ -553,6 +612,8 @@ void Film::open(const json::Value& r) {
     if (const json::Value* s = r.get("settings"); s && s->type == json::Value::Type::Object)   // ahogy a felhasználó ezt a filmet legutóbb nézte
         for (const auto& [k, v] : s->obj)
             if (k != "aid" && k != "sid") setKey(k, v);
+    if (const json::Value* p = r.get("prefs"); p && p->type == json::Value::Type::Object)   // az egész programra szóló beállítások
+        for (const auto& [k, v] : p->obj) setKey(k, v);
     lastPos_ = std::max(0.0, r.get("start") ? r.get("start")->numberOr(0) : 0);
     set("start", num(lastPos_));
     slowSeek_ = false;
@@ -639,7 +700,10 @@ void Film::setKey(const std::string& k, const json::Value& v) {
         set("aid", track(&v));
         if (piped()) resync();   // a régi hangsáv maradéka ne szóljon
     }
-    else if (k == "sid") set("sid", track(&v));
+    else if (k == "sid") {
+        if (second_ && track(&v) == std::to_string(sid2_)) set("secondary-sid", "no");   // a már kiválasztott sávot a libmpv nem veszi át
+        set("sid", track(&v));
+    }
     else if (k == "chapter") {
         const std::string n = std::to_string(static_cast<int>(d));
         // csövön menő hangnál ez is ugrás: álló filmmel, a hang útja közben ürül
@@ -648,7 +712,19 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     }
     else if (k == "speed") set("speed", num(d));
     else if (k == "audioDelayMs") { userDelay_ = d / 1000; applyDelay(); }
-    else if (k == "subDelayMs") set("sub-delay", num(d / 1000));
+    else if (k == "sid2") {
+        sid2_ = d >= 1 ? static_cast<int>(d) : -1;
+        if (loaded_) chooseSubRenderer();
+    }
+    else if (k == "subDelayMs") {
+        set("sub-delay", num(d / 1000));
+        set("secondary-sub-delay", num(d / 1000));
+    }
+    else if (k == "subStyle") { look_.style = v.str; applySubStyle(); }
+    else if (k == "subFont") { look_.font = v.str; applySubStyle(); }
+    else if (k == "subColor") { look_.color = v.str; applySubStyle(); }
+    else if (k == "subOutline") { look_.edge = v.str; applySubStyle(); }
+    else if (k == "subBox") { look_.box = v.str; applySubStyle(); }
     else if (k == "subPos") { subPos_ = d; applySubPos(); }
     else if (k == "subScale") set("sub-scale", num(d));
     else if (k == "rotate") applyRotation(static_cast<int>(d));

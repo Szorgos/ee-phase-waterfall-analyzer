@@ -96,6 +96,10 @@ public:
     /** Az éjszakai mód kapcsolója: az egész programra szól, és megmarad. */
     void setNight(bool on);
     bool night() const;
+    /** A feliratok kinézete, az egész programra: a video_set "sub…" kulcsai, mindig mind az öt. A négy részlet csak "custom" stílusnál hat. */
+    Settings subtitleStyle() const;
+    /** Egy ellenőrzött érték (JSON) beállítása; false: nem változott. */
+    bool setSubtitleStyle(const std::string& key, const std::string& value);
 
     bool load(const std::string& doc);
     std::string doc() const;
@@ -117,6 +121,7 @@ private:
     std::vector<Entry> items_;   // elöl a legutóbb használt
     bool resume_ = true;
     bool night_ = false;
+    Settings subStyle_;                               // ami eltér az alapértéktől
 };
 
 class VideoController final : public QueueOutput {
@@ -257,6 +262,7 @@ private:
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
     std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
+    std::vector<int> textSubs_;        // a szöveges feliratsávok: második feliratnak csak ilyen választható
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
     bool tooLoud_ = false;             // a hang a lánc előtt 1,0 fölé ment (a mostani sávval és lekeveréssel)
     clock::time_point peakFrom_{};

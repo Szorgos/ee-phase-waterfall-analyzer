@@ -6,7 +6,8 @@
  *        betöltő tesztjéhez ugyanebből készül a próba-DLL (test_video_fake_dll.cpp).
  *
  * Jelenetek a fájl nevében: "ismeretlen" (nem médiafájl), "nincsdekoder" (a kép kodekjéhez nincs dekóder), "ketsav" (az első
- * hangsáv nem játszható), "csakhang" (nincs kép), "sztereo" (kétcsatornás hang), minden más: rendes film, 5.1-es hanggal.
+ * hangsáv nem játszható), "csakhang" (nincs kép), "sztereo" (kétcsatornás hang),
+ * "feliratok" (négy felirat, a negyedik képes), minden más: rendes film, 5.1-es hanggal.
  */
 #include <algorithm>
 #include <chrono>
@@ -169,6 +170,7 @@ struct Mpv {
         track(n++, "audio", "ac3", has("ketsav") ? 2 : 1, !has("ketsav"));
         track(n++, "sub", "subrip", 1, true);
         track(n++, "sub", "ass", 2, false);
+        if (has("feliratok")) { track(n++, "sub", "webvtt", 3, false); track(n++, "sub", "hdmv_pgs_subtitle", 4, false); }
         props["track-list/count"] = std::to_string(n);
         props["duration"] = "3600.000";
         props["chapters"] = "2";
@@ -267,6 +269,9 @@ inline aq_mpv::Handle* create() {
     last->props["decoder-list"] = R"([{"codec":"h264","driver":"h264"},{"codec":"ac3","driver":"ac3"},{"codec":"aac","driver":"aac"}])";
     last->props["audio-device-list"] = R"([{"name":"auto","description":"Autoselect device"},{"name":"wasapi/{aaaa-1111}","description":"Hangszoro"}])";
     last->props["af"] = "";
+    last->props["sub-font"] = "sans-serif";
+    last->props["sub-font-size"] = "48";
+    last->props["sub-border-size"] = "1.65";
     return reinterpret_cast<aq_mpv::Handle*>(last);
 }
 inline int initialize(aq_mpv::Handle* h) { of(h)->initialized = true; return 0; }
@@ -277,6 +282,8 @@ inline int set_property_string(aq_mpv::Handle* h, const char* k, const char* v) 
     {
         std::lock_guard<std::mutex> l(p->m);
         p->log.push_back(std::string("set ") + k + "=" + v);
+        const auto other = p->props.find(!strcmp(k, "sid") ? "secondary-sid" : !strcmp(k, "secondary-sid") ? "sid" : "-");
+        if (other != p->props.end() && other->second == v && std::atoi(v) > 0) return -10;   // a sáv már a másik helyen van
         p->put(k, v);
         if ((!strcmp(k, "aid") || !strcmp(k, "sid")) && p->props.count("video-params/w")) p->select();
     }
