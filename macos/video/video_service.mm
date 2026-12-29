@@ -382,6 +382,7 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
     h.setScreen = [](const std::string&) {};   // NINCS MEGVALÓSÍTVA: a kép másik kijelzőn; a kijelzők listája ezért üres
     h.onOtherScreen = [] { return false; };
     h.changed = h.finished = [] {};
+    h.audioFiles = true;   // a fájlválasztó a főprogramé (video_view.mm)
     h.thumbs = [self](uint64_t t, const std::string& p) { if (self->thumbs_) self->thumbs_->film(t, p); };
     h.audioDevice = [](const std::string&) { return "auto"; };
     h.shotDir = [] {
@@ -445,6 +446,8 @@ char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
             if (f.token()) f.event(f.token(), std::string("\"event\":\"subfile\",\"ok\":") + (self->api_.command(f.mpv(), a) >= 0 ? "true" : "false"));
             textTracks();
         }
+        else if (op == "audioadd") f.addAudioFile(r.get("path") ? r.get("path")->stringOr("") : "");   // az útvonal naplóba nem kerülhet
+        else if (op == "audioclear") f.clearAudioFile();
         else if (!self->thumbs_) return;
         else if (op == "lines" && r.get("all") && r.get("all")->b) self->thumbs_->allLines(f.token(), f.timePos(), prop);
         else if (op == "lines") {
