@@ -820,6 +820,22 @@ static void testMini() {
     r.a.end();
     CHECK(waitUntil([&] { return r.videoPlays(1); }) && !state().get("mini")->b, "új filmnél az ablak jelzi újra");
     CHECK(r.videosDoc.find("mini") == std::string::npos, "a filmhez nem jegyezzük meg");
+    {   // másik kijelzőről kisablakba: csak a tényleges nyitás felejti el a kijelzőt
+        Rig x; x.host(",\"features\":[\"mini\"]");
+        const auto asked = [&] { return J(x.a.last("video_open")).get("screen")->str; };
+        x.q.play({ x.v("film.mkv"), x.v("masik.mp4"), x.v("film.mkv") }, 0);
+        x.videoPlays(0);
+        x.ctl.set(J("{\"key\":\"screen\",\"value\":\"HDMI-1\"}"), false);
+        want(x, "true");
+        x.a.end();
+        CHECK(waitUntil([&] { return x.videoPlays(1); }) && asked() == "HDMI-1", "ha a kisablak nem nyílt meg, a következő film is a választott kijelzőn megy");
+        x.a.event(x.a.token, "\"event\":\"mini\",\"on\":false,\"top\":false");
+        want(x, "true");
+        x.a.event(x.a.token, "\"event\":\"mini\",\"on\":true,\"top\":true");
+        CHECK(waitUntil([&] { return J(x.ctl.stateJson()).get("mini")->b; }), "a kisablak megnyílt");
+        x.a.end();
+        CHECK(waitUntil([&] { return x.videoPlays(2); }) && asked().empty(), "a következő film nem ugrik vissza a másik kijelzőre");
+    }
 }
 
 static void testPicture() {
