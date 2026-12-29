@@ -45,6 +45,8 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 
 ### 4. Built-in Player, High-Res PCM, DSD & Upsampling
 - **Supported Audio File Formats:** `FLAC`, `WAV`, `AIFF` / `AIFF-C` (`.aif`, `.aiff`, `.aifc`), `MP3`, `Ogg Vorbis` (`.ogg`, `.oga`), `AAC` / `ALAC` (`.m4a`, `.aac`, `.alac`, `.caf`), `Opus`, `WavPack` (`.wv`), and `DSD` (`.dsf`, `.dff` from DSD64 to DSD1024; bit-exact native DSD / DoP output on Linux and Windows only, on macOS DSD is converted to PCM).
+- **Video player (Windows and Linux; experimental on macOS and Raspberry Pi):** for concert recordings and films. The sound goes through the full DSP chain, so a setting loaded for your headphones works on it too, and the picture is adjusted to its delay. Two subtitles at once, searchable subtitle text, night mode, picture settings, repeat, bookmarks and a separate audio file; a mini window on Windows and Linux. Needs a separate video package (`libmpv`).
+- **Sleep Timer, Repeat & Bookmarks:** for music and films, plus keys you can change in *Settings -> Keyboard shortcuts*.
 - **Internet Radio & UPnP / DLNA Renderer:** play custom station streams (`MP3`, `Ogg Vorbis`, `Opus`, `FLAC`, `AAC` / `HE-AAC` / `HE-AACv2` via FAAD2, and unencrypted segmented HLS streams), browse recommended stations by country and genre, or cast from UPnP/DLNA controllers through the full DSP chain.
 - **Exclusive / Direct Outputs:**
   - **Windows:** `WASAPI Exclusive` and `ASIO` (Steinberg ASIO SDK 2.3.4, GPLv3) for the built-in player; Equalizer APO plugin (`Aqulify.dll`) for system-wide audio.
@@ -61,7 +63,7 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 - **Lyrics:** time-synced or plain lyrics from an `.lrc` / `.txt` file next to the track or from its tags, scrolling with the music; nothing is downloaded from the internet.
 - **Single-file albums (CUE):** split into tracks from an external `.cue` or an embedded `CUESHEET` tag; the samples are identical to playing the whole file in one piece (checked in automated tests).
 - **Multiple Outputs & Active Crossover (Linux & macOS):** drive 2–4 DACs simultaneously with independent DSP chains, or split bands with Linkwitz–Riley (12/24/48 dB/oct) crossovers and per-way EQ. **Protect your tweeter:** full-range sound can reach it and destroy it when the program exits, or when the crossover is off (for example after starting with defaults). On macOS the crossover does not apply to the built-in player, which plays full-range on the system's default output. Wire a protection capacitor in front of the tweeter, and try it quietly first. A saved crossover is restored at startup without asking (unless restoring is turned off), and the player's exclusive mode is paused while the crossover is on. Unplugging the main sound card with the crossover on silences every output until the card is back (not yet tried with a real sound card on macOS).
-- **Android Remote (`Aqulify-Remote-1.8.0.apk`, Android 8+):** control playback, library, radio, volume, and DSP over local Wi-Fi (QR pairing, including background and lock-screen media controls) or Bluetooth fallback (Windows, Linux, Pi), or play local music on the phone with an EQ of up to 32 bands and desktop EQ profiles transferred to the phone (DSD files are not supported on the phone yet).
+- **Android Remote (`Aqulify-Remote-1.9.1.apk`, Android 8+):** control playback, library, radio, volume, and DSP over local Wi-Fi (QR pairing, including background and lock-screen media controls) or Bluetooth fallback (Windows, Linux, Pi), or play local music on the phone with an EQ of up to 32 bands and desktop EQ profiles transferred to the phone (DSD files are not supported on the phone yet).
 
 ---
 
@@ -121,7 +123,7 @@ bash install.sh
 
 ## Limitations, Known Issues & "What It Does Not Do Yet"
 
-Honest status as of **v5.6.0**:
+Honest status as of **v5.7.0**:
 
 - **Windows multi-output:** simultaneous 2–4 DAC outputs and active multi-way crossovers work on Linux and macOS only; Windows support is not implemented yet.
 - **Room measurement & correction (experimental):** verified with automated tests and a simulated microphone. With a real measurement microphone it has been tried **on Windows, in one room, with one USB DAC**; there the effect of the correction was measured again after applying it. Results in other rooms, with other devices, and on Linux, macOS and Raspberry Pi are not verified.
@@ -137,6 +139,7 @@ Honest status as of **v5.6.0**:
 - **Linux multi-output clock sync:** outputs run at a fixed, known distance inside the engine. With the active crossover the offset is 0 samples (measured on virtual outputs), at the cost of one PipeWire quantum of extra delay (about 21 ms at 1024 / 48 kHz). In independent-zone mode, outputs 2–4 play one quantum later. The sound cards' own hardware delays may still differ; this has not been measured on real cards.
 - **Internet radio streams:** encrypted or DRM-protected HLS streams (`encrypted`) are not supported, nor are MP4-container AAC streams outside HLS. HLS playback has been tried with real stations on Linux only.
 - **Video sync:** the delay of the sound chain is reported to the system on Linux only, so that video players can adjust the picture; it was measured with two browsers on a virtual output, not on a real sound card. Not implemented on Windows and macOS.
+- **Video playback:** checked mostly with automated tests and silent test runs; few real computers and displays have been tried. On macOS and Raspberry Pi it is experimental, and the mini window is not implemented on macOS. In an X11 session on Linux, 60 fps films may skip a few frames. For films opened from a network address, the full subtitles cannot be read through and settings are not remembered.
 - **Lyrics and CUE albums:** checked with automated tests and on Linux. Word-by-word highlighting, lyrics for the single tracks of a CUE album or an SACD ISO, and sending CUE tracks to a network player are not implemented.
 - **Mobile remote:** Android 8+ only (no iOS app).
 - **Code signing:** Windows `.exe` and macOS `.dmg` are not commercially signed/notarized yet.
