@@ -541,8 +541,13 @@ void VideoController::rememberLocked() {
     if (token_ == 0 || st_ == St::Idle || st_ == St::Opening || st_ == St::Error) return;
     if (st_ == St::Ended) store_.forget(item_.id);
     else store_.remember(item_.id, positionLocked(), duration_);
-    if (remember_) store_.setSettings(item_.id, settings_);
+    saveSettingsLocked();
     savedAt_ = clock::now();
+}
+
+void VideoController::saveSettingsLocked() {
+    settingsAt_ = {};
+    if (remember_) store_.setSettings(item_.id, settings_);
 }
 
 void VideoController::ackLocked() {
@@ -580,6 +585,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
 }
 
 void VideoController::failLocked(Out& o, const std::string& code, const std::string& codec) {
+    if (settingsAt_ != clock::time_point{}) saveSettingsLocked();
     st_ = St::Error;
     error_ = code;
     errorCodec_ = codec;
@@ -639,6 +645,7 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         wantPlay_ = true;
         lastEvent_ = posAt_ = savedAt_ = clock::now();
         remember_ = remember;
+        settingsAt_ = {};
         if (remember) settings_ = store_.settings(item.id);
         if (can(*h, "audiofile")) audioFile_ = store_.audioFile(item.id);
         const auto track = [&](const char* k) { const auto it = settings_.find(k); return it == settings_.end() ? std::string("0") : it->second; };
@@ -783,7 +790,12 @@ bool VideoController::waitStopped(int ms) {
 }
 
 void VideoController::stopForOther() {
-    if (hasTrack()) stop();
+    if (hasTrack()) {
+        const std::string why = cfg_.refuse ? cfg_.refuse() : std::string();   // mérőjel: az ok akkor is látszik, ha ez előzi meg a queueTick()-et
+        Out o;
+        { std::lock_guard<std::mutex> lk(m_); stopLocked(o, why.c_str()); }
+        run(o);
+    }
     if (running()) waitStopped(2500);
 }
 
@@ -812,6 +824,7 @@ void VideoController::queueTick() {
         const auto now = clock::now();
         const auto since = [&](clock::time_point t) { return std::chrono::duration_cast<std::chrono::milliseconds>(now - t).count(); };
         if (token_ == 0) return;
+        if (settingsAt_ != clock::time_point{} && since(settingsAt_) >= kSettingsMs) saveSettingsLocked();
         peakLocked();
         if (client_ == 0) {
             if (since(lostAt_) >= kHostGraceMs) {
@@ -1104,6 +1117,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
                 settings_[key] = val;
+                settingsAt_ = clock::now();
                 if (key == "aid" && !audioFile_.empty()) {   // a film egyik sávja a külön hangfájl helyett
                     audioFile_.clear();
                     audioMissing_ = false;

@@ -673,13 +673,21 @@ void FilePlayer::setBeforePlayCallback(BeforePlayCallback cb) {
     beforePlay_ = std::move(cb);
 }
 
-void FilePlayer::invokeBeforePlay() {
+void FilePlayer::setPlayGate(std::function<std::string()> gate) {
+    std::lock_guard<std::mutex> lk(beforePlayMu_);
+    playGate_ = std::move(gate);
+}
+
+std::string FilePlayer::invokeBeforePlay() {
     BeforePlayCallback cb;
+    std::function<std::string()> gate;
     {
         std::lock_guard<std::mutex> lk(beforePlayMu_);
         cb = beforePlay_;
+        gate = playGate_;
     }
     if (cb) cb();
+    return gate ? gate() : std::string();
 }
 
 bool FilePlayer::open(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample) {
@@ -701,7 +709,11 @@ bool FilePlayer::openInternal(const std::string& path, std::string* error, uint6
         return false;
     }
     // Csak sikeres fájlmegnyitás után (és a m_ zár nélkül) állítjuk meg a külső lejátszókat
-    if (runBeforePlay) invokeBeforePlay();
+    if (runBeforePlay)
+        if (const std::string why = invokeBeforePlay(); !why.empty()) {
+            if (error) *error = why;
+            return false;
+        }
     return openSegment(std::move(seg), error);
 }
 
@@ -710,7 +722,10 @@ bool FilePlayer::openStream(std::unique_ptr<AudioDecoder> dec, const std::string
         if (error) *error = "format";
         return false;
     }
-    invokeBeforePlay();
+    if (const std::string why = invokeBeforePlay(); !why.empty()) {
+        if (error) *error = why;
+        return false;
+    }
     auto s = std::make_unique<Segment>();
     s->channels = dec->channels();
     s->total = 0;           // ismeretlen hossz: nem tekerhető
@@ -1056,7 +1071,7 @@ void FilePlayer::play() {
     const State pre = state_.load(std::memory_order_acquire);
     if (pre == State::Idle || (pre == State::Playing && !pausePending_.load(std::memory_order_acquire))) return;
     // A m_ zár nélkül állítjuk meg a külső lejátszókat szünet / végéről újraindításkor
-    invokeBeforePlay();
+    if (!invokeBeforePlay().empty()) return;
     std::lock_guard<std::mutex> lk(m_);
     const State s = state_.load(std::memory_order_acquire);
     const bool interruptingPause = (s == State::Playing && pausePending_.load(std::memory_order_acquire));

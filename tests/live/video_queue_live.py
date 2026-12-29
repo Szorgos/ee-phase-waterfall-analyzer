@@ -7,7 +7,8 @@ Ellenőrzi: videót csak a helyi kulccsal azonosított felület játszhat, az ú
 váltás megvárja a leállást; az éjszakai mód csak a futó láncon él; a saját videó hangja nem rövidíti le a láncot; szünetkor a hosszú láncban maradt hang elhallgat,
 de csak akkor, ha más program nem szól; az eltűnt felület videója leállt, a helye megmarad.
 """
-import array, json, math, os, struct, subprocess, sys, threading, time, wave
+import array, http.server, json, math, os, struct, subprocess, sys, threading, time, urllib.request, wave
+from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,6 +49,8 @@ class Client(threading.Thread):
         self.ws, self.host, self.sound = WS(port, path), host, sound
         self.lock, self.playing, self.stopped_at = threading.Lock(), False, 0.0
         self.msgs, self.last, self.play, self.token, self.pos, self.t0 = [], {}, None, 0, 0.0, 0.0
+        self.deaf = False   # igaz: a leállítást nem jelzi vissza (lefagyott ablak)
+        self.slow, self.overlap = 0.0, None   # ennyit késik a leállás; szólt-e már a motor lejátszója, amikor a film elhallgatott
         self.send({"type": "hello", "client": "video_queue_live"})
         self.send({"type": "subscribe", "spectrum": 0})
         self.start()
@@ -93,7 +96,12 @@ class Client(threading.Thread):
             self.sound_on(True)
         elif m["type"] == "video_cmd" and m["token"] == self.token:
             a = m["action"]
-            if a == "stop":
+            if a == "stop" and self.deaf:
+                pass
+            elif a == "stop":
+                if self.slow:
+                    time.sleep(self.slow)
+                    self.overlap = player_runs()
                 self.sound_on(False)
                 self.event(event="stopped")
             elif a in ("play", "pause"):
@@ -136,6 +144,13 @@ class Level(threading.Thread):
 
     def stop(self):
         self.p.terminate(); self.p.wait()
+
+
+def player_runs():
+    """Fut-e a beépített lejátszó hangfolyama."""
+    nodes = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout)
+    return any(((x.get("info") or {}).get("props") or {}).get("media.class") == "Stream/Output/Audio" and x["info"].get("state") == "running"
+               and "player" in str(x["info"]["props"].get("node.name", "")) for x in nodes)
 
 
 def wait_state(c, **want):
@@ -253,10 +268,7 @@ check(until(lambda: (c.last["status"].get("media") or {}).get("title") == "zene"
 c.send({"type": "queue_jump", "index": 0})
 check(until(lambda: h.playing) and until(lambda: (c.last["status"].get("media") or {}).get("kind") == "video"), "a videó leváltja a zenét")
 time.sleep(0.5)
-nodes = subprocess.run(["pw-dump"], capture_output=True, text=True).stdout
-runs = [x for x in json.loads(nodes) if ((x.get("info") or {}).get("props") or {}).get("media.class") == "Stream/Output/Audio"
-        and (x.get("info") or {}).get("state") == "running" and "player" in str(x["info"]["props"].get("node.name", ""))]
-check(not runs, "a beépített lejátszó hangfolyama közben nem fut")
+check(not player_runs(), "a beépített lejátszó hangfolyama közben nem fut")
 
 print("[5] Az eltűnő felület")
 h.pos = 123.0
@@ -314,6 +326,20 @@ check(until(lambda: abs(((p.last.get("status") or {}).get("media") or {}).get("p
       "tekerés; a hely a „media” mezőben jön")
 p.send({"type": "video_set", "key": "sid", "value": 2})
 check(until(lambda: (p.last["video_state"].get("settings") or {}).get("sid") == 2), "feliratváltás")
+shots = lambda: len([x for x in h2.of("video_cmd") if x["action"] == "snapshot"])
+p.send({"type": "video_set", "key": "snapshot", "value": True})
+check(until(lambda: shots() == 1), "pillanatkép: rendszergazda távolról is kérheti")
+c.send({"type": "remote_set_admin", "id": p.last["paired"]["id"], "admin": False})
+until(lambda: p.last["machine"].get("admin") is False)
+p.send({"type": "video_set", "key": "snapshot", "value": True})
+p.send({"type": "video_set", "key": "night", "value": True})   # ugyanazon a kapcsolaton később megy: ha ez megjött, az előző is
+check(until(lambda: (c.last["video_state"].get("prefs") or {}).get("night") is True) and shots() == 1,
+      "sima párosított telefon: képet nem menthet a gépre, az éjszakai mód az övé marad")
+p.send({"type": "video_set", "key": "night", "value": False})
+c.send({"type": "video_set", "key": "snapshot", "value": True})
+check(until(lambda: shots() == 2), "a gép saját felületéről menthető")
+c.send({"type": "remote_set_admin", "id": p.last["paired"]["id"], "admin": True})
+until(lambda: p.last["machine"].get("admin") is True)
 extra = os.path.join(WORK, "Rendezoi hang.flac")   # külön hangfájl: a felhasználó az ablakban választja
 h2.event(event="audiotrack", path=extra)
 check(wait_state(c, audioFile={"name": "Rendezoi hang.flac", "missing": False}), "külön hangfájl: a helyi felület a nevét látja")
@@ -330,8 +356,151 @@ before = len(p.of("video_state"))
 time.sleep(3.0)
 check(len(p.of("video_state")) - before <= 2,
       "nyugodt lejátszás alatt nem jön sorozatban állapot (%d db 3 s alatt)" % (len(p.of("video_state")) - before))
+
+print("[7] Szobamérés alatt film nem szól, utána mindig indítható")
+
+
+def film_starts():
+    c.last.pop("queue_result", None)
+    c.send({"type": "queue_play", "source": "files", "paths": [film]})
+    return wait_state(c, status="playing", playing=True)
+
+
+def film_refused():
+    c.last.pop("queue_result", None)
+    n = len(h2.of("video_open"))
+    c.send({"type": "queue_play", "source": "files", "paths": [film]})
+    until(lambda: "queue_result" in c.last)
+    return (c.last.get("queue_result") or {}).get("error") == "measuring" and len(h2.of("video_open")) == n
+
+
+def measure(sec):
+    k = Client()
+    k.send({"type": "start_measurement", "channel": "left", "duration": sec, "level_db": -30, "input_device": "dac_a"})
+    return k
+
+
+def signal(k):
+    return until(lambda: any(m.get("step_id") == "sweep_playback" for m in k.of("measurement_progress")), 15)
+
+
+def over(k):   # a mérés vége, bármelyik módon
+    return until(lambda: any(k.of(t) for t in ("measurement_result", "measurement_error", "measurement_stopped")), 30)
+
+
+check(film_starts(), "a film szól")
+k = measure(15)
+check(signal(k) and until(lambda: not h2.playing) and wait_state(c, error="measuring"), "a mérőjel előtt a film leáll, és az ok látszik")
+check(film_refused(), "mérőjel alatt film nem indul")
+k.send({"type": "stop_measurement"})
+check(over(k) and film_starts(), "leállított mérés után a film elindul")
+k.close()
+h2.deaf = True   # a film ablaka nem felel: a mérőjel nem szólalhat meg rá
+k = measure(3)
+check(over(k) and any(m.get("error") == "PLAYBACK_FAILED" for m in k.of("measurement_error")), "ha a film nem áll le, a mérés hibával ér véget")
+h2.deaf = False
+h2.sound_on(False)
+h2.event(event="stopped")
+check(film_starts(), "hibával végződött mérés után a film elindul")
+k.close()
+k = measure(3)
+check(signal(k) and film_refused(), "újabb mérés: a film ismét tiltva")
+k.close()
+check(until(film_starts, 30), "bezárt ablak után a mérés lefut, és a film elindul")
+
+print("[8] Más hang indítása szóló film közben: elsőre sikerül, és a film előbb elhallgat")
+h2.slow = 0.4
+
+
+def takes_over(what, start, done):
+    """start egyszer indítja az új hangot; done: szól-e már."""
+    film_starts()
+    h2.overlap = None
+    start()
+    ok = until(done, 8) and until(player_runs, 3)
+    check(ok and h2.overlap is False and not h2.playing, "%s (szól: %s, a film elhallgatásakor szólt-e már: %s)" % (what, ok, h2.overlap))
+
+
+def media():
+    return (c.last["status"].get("media") or {})
+
+
+takes_over("helyi fájl", lambda: c.send({"type": "player_open", "path": music}), lambda: media().get("title") == "zene" and media().get("playing"))
+ks = []
+takes_over("mérőjel", lambda: ks.append(measure(5)), lambda: signal(ks[0]))
+check(not ks[0].of("measurement_error"), "  hibaüzenet nélkül")
+ks[0].send({"type": "stop_measurement"})
+over(ks[0])
+ks[0].close()
+
+
+class Files(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        live = self.path == "/ado.mp3"   # adó: vége nincs, folyamatosan küld
+        with open(os.path.join(HERE, "..", "data", "player_stereo44.mp3") if live else os.path.join(WORK, os.path.basename(self.path)), "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg" if live else "audio/wav")
+        if not live:
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body * (10 if live else 1))
+            while live:
+                self.wfile.write(body)
+                time.sleep(0.2)
+        except OSError:
+            pass
+
+
+def serve(ip):
+    srv = http.server.ThreadingHTTPServer((ip, 0), Files)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return "http://%s:%d/" % (ip, srv.server_address[1])
+
+
+def upnp(on):
+    c.last.pop("audio_opts", None)
+    c.send({"type": "set_audio_opts", "opts": {"upnp": on}})
+    until(lambda: "audio_opts" in c.last)
+    return (c.last.get("audio_opts") or {}).get("upnpState") or {}
+
+
+def soap(action, **args):
+    avt = "urn:schemas-upnp-org:service:AVTransport:1"
+    body = ('<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:%s xmlns:u="%s">%s</u:%s></s:Body></s:Envelope>'
+            % (action, avt, "".join("<%s>%s</%s>" % (k, escape(str(v)), k) for k, v in args.items()), action))
+    r = urllib.request.Request(base + "/ctl/avt", data=body.encode(), headers={"Content-Type": "text/xml", "SOAPACTION": '"%s#%s"' % (avt, action)})
+    with urllib.request.urlopen(r, timeout=8) as a:
+        return a.read().decode()
+
+
+up = upnp(True)
+if up.get("addresses"):   # csak magánhálózati címen
+    ip = up["addresses"][0]
+    base, src = "http://%s:%d" % (ip, up["port"]), serve(ip)
+    film_starts()
+    soap("SetAVTransportURI", InstanceID=0, CurrentURI=src + "masik.wav", CurrentURIMetaData="")
+    takes_over("UPnP", lambda: soap("Play", InstanceID=0, Speed=1), lambda: "PLAYING" in soap("GetTransportInfo", InstanceID=0))
+else:
+    print("  [FIGY] nincs magánhálózati cím: az UPnP kimarad")
+upnp(False)
+# A rádió csak nyilvános címről játszik; a címet a próba saját, elszigetelt hálózata adja (AQ_RADIO_TEST_IP)
+if os.environ.get("AQ_RADIO_TEST_IP"):
+    src = serve(os.environ["AQ_RADIO_TEST_IP"])
+    radio = lambda: c.last["status"].get("radio") or {}
+    takes_over("rádió", lambda: c.send({"type": "radio_try", "name": "Próbaadó", "url": src + "ado.mp3"}), lambda: radio().get("state") == "playing")
+    check(not radio().get("error"), "  hiba nélkül: %s" % radio())
+    c.send({"type": "radio_stop"})
+else:
+    print("  [FIGY] nincs AQ_RADIO_TEST_IP: a rádió kimarad")
+h2.slow = 0.0
+film_starts()
 h2.close()
-wait_state(p, status="idle")
+wait_state(c, status="idle", error="host_lost")
 p.last.pop("queue_result", None)
 p.send({"type": "queue_play", "source": "videos", "ids": [vid]})
 until(lambda: "queue_result" in p.last)

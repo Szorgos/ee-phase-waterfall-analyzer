@@ -40,7 +40,7 @@ struct Window {
     bool alive = false;                  // él-e a rajzoló eszköz
     double gpuLimit = 1e12;              // ennyi képpontot bír másodpercenként a videókártya dekódere
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
-    int finished = 0, changed = 0;
+    int finished = 0, changed = 0, awake = 0;
     std::vector<std::string> logged, drawn;   // drawn: a két lap és a vonal, a színekkel, ahogy készültek
     bool canCrop = true, canGrab = true, canPick = true, grabOk = true;
     std::vector<uint64_t> cropAsked;
@@ -58,6 +58,7 @@ struct Window {
         Film::Host h;
         h.emit = [this](const std::string& s) { events.push_back(s); };
         h.wake = [] {};
+        h.awake = [this] { ++awake; };
         h.ensureOutput = [this] { return alive = output; };
         h.outputAlive = [this] { return alive; };
         h.pickOutput = [this](const std::string& c, int x, int y) { picks.push_back(c + " " + std::to_string(x) + "x" + std::to_string(y)); return output; };
@@ -234,7 +235,6 @@ static void testCommands() {
     m.change("eof-reached", "yes");
     w.run();
     CHECK(w.count("ended") == 1 && w.film->token() == 1, "a film vége, az utolsó kép marad");
-    CHECK(w.film->resting() && w.film->busy(), "a végén nincs mire órát járatni");
     w.film->abandon();
     w.run();
     CHECK(w.film->token() == 0 && w.count("stopped") == 0 && !fs::exists(w.dir / "video-fut"), "a lap eltűnésekor csendben leáll");
@@ -800,6 +800,64 @@ static void testSubtitles() {
     CHECK(m.get("secondary-sid") == "no", "a következő film nem örökli");
 }
 
+static void testTicking() {
+    std::printf("14. Álló filmnél az ablak időzítője is leállhat\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto quiet = [&] {   // az utolsó művelet után kb. 1 s-mal áll le
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+        while (w.film->ticking() && std::chrono::steady_clock::now() < end) w.run(20);
+        return !w.film->ticking();
+    };
+    const auto wakes = [&](auto&& act) { const int was = w.awake; act(); return w.awake > was && w.film->ticking(); };
+    w.run(1200);
+    CHECK(w.film->ticking() && w.awake > 0, "lejátszás közben jár");
+    w.cmd("\"action\":\"pause\"");
+    CHECK(quiet() && w.film->busy(), "szünetben leáll; a film közben megnyitva marad");
+    const int events = w.count("position");
+    w.run(600);
+    CHECK(num(w.lastEvent("position"), "position") >= 0 && w.lastEvent("position").get("playing") && !w.lastEvent("position").get("playing")->b && events > 0, "az utolsó jelentés már szünetet mutat");
+    CHECK(wakes([&] { w.cmd("\"action\":\"seek\",\"position\":100"); }) && quiet(), "tekerés: elindul, majd leáll");
+    CHECK(wakes([&] { w.cmd("\"action\":\"step\",\"value\":1"); }) && quiet(), "léptetés");
+    CHECK(wakes([&] { w.cmd("\"action\":\"set\",\"key\":\"brightness\",\"value\":10"); }) && quiet(), "képbeállítás");
+    w.film->compare(true, 0.5);
+    quiet();
+    CHECK(wakes([&] { w.film->pictureMoved(); }), "az Előtte / Utána kép későbbi elkészítése is elindítja");
+    w.run(400);
+    CHECK(quiet(), "  és utána leáll");
+    CHECK(wakes([&] { w.cmd("\"action\":\"play\""); w.run(); }), "indítás");
+    w.run(1200);
+    CHECK(w.film->ticking(), "  és jár tovább");
+    m.change("time-pos", "3599.9");
+    m.change("eof-reached", "yes");
+    w.run();
+    CHECK(w.count("ended") == 1 && quiet(), "a film végén leáll");
+    CHECK(wakes([&] { w.cmd("\"action\":\"seek\",\"position\":5"); w.run(); }), "a végéről visszatekerve újra jár");
+    w.cmd("\"action\":\"pause\"");
+    quiet();
+    CHECK(wakes([&] { w.film->reopen(); }), "a rajzoló eszköz megszűnt: az újranyitás elindítja");
+}
+
+static void testSnapshotFull() {
+    std::printf("15. A pillanatkép soha nem ír felül meglévő fájlt\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::last->change("time-pos", "0");
+    for (int i = 1; i < 1000; ++i) std::ofstream(w.dir / ("film 0-00-00" + (i > 1 ? " (" + std::to_string(i) + ")" : "") + ".png")) << "regi";
+    w.cmd("\"action\":\"snapshot\"");
+    w.run();
+    std::string content;
+    std::ifstream(w.dir / "film 0-00-00 (999).png") >> content;
+    CHECK(content == "regi" && w.lastEvent("snapshot").get("ok") && !w.lastEvent("snapshot").get("ok")->b && w.shots.empty(), "ha minden név foglalt: hiba, a régi kép marad");
+    fs::remove(w.dir / "film 0-00-00 (7).png");
+    w.cmd("\"action\":\"snapshot\"");
+    w.run();
+    CHECK(w.lastEvent("snapshot").get("ok")->b && w.shots.size() == 1 && u8Text(w.shots[0].filename()) == "film 0-00-00 (7).png", "a szabad névre ment");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -817,6 +875,8 @@ int main() {
     testLoop();
     testAudioFile();
     testSubtitles();
+    testTicking();
+    testSnapshotFull();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

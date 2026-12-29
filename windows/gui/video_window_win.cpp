@@ -238,6 +238,7 @@ struct VideoWindow::Impl {
             if (s.find("\"event\":\"loaded\"") != std::string::npos) applyHdr();   // hogy a film HDR-e, csak itt derül ki
         };
         h.wake = [this] { PostMessageW(msg, WM_APP, 0, 0); };
+        h.awake = [this] { ensureTick(); };
         h.ensureOutput = [this] {
             return surface.running() || startSurface("", 0, 0);   // a film adatai még nem ismertek: egyelőre a kijelző kártyája
         };
@@ -247,7 +248,7 @@ struct VideoWindow::Impl {
         h.setScreen = [this](const std::string& id) { setScreen(id); };
         h.onOtherScreen = [this] { return out != nullptr; };
         h.changed = [this] { ensureTick(); applyRect(); };
-        h.finished = [this] { if (out && !outCloseAt) outCloseAt = GetTickCount64() + 2500; };   // a sor következő filmje ugyanott folytatódik
+        h.finished = [this] { if (out && !outCloseAt) { outCloseAt = GetTickCount64() + 2500; ensureTick(); } };   // a sor következő filmje ugyanott folytatódik
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
         h.audioFiles = true;
         h.log = [this](const std::string& s) { log(s); };
@@ -454,7 +455,8 @@ struct VideoWindow::Impl {
             outCloseAt = 0;
             if (!film.token()) { closeOut(); applyRect(); screenEvent(); }
         }
-        if (!film.busy() && !outCloseAt) { KillTimer(msg, kTick); ticking = false; }
+        // Szünetben és a film végén sem jár; a film műveletei újraindítják (Host::awake)
+        if (!film.ticking() && !outCloseAt) { KillTimer(msg, kTick); ticking = false; }
     }
     /** A hang láncának késése a motortól; ha nincs új érték, a legutóbbi marad. */
     void readDelay() {
