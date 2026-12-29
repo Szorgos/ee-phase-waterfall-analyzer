@@ -6,7 +6,7 @@
  *        betöltő tesztjéhez ugyanebből készül a próba-DLL (test_video_fake_dll.cpp).
  *
  * Jelenetek a fájl nevében: "ismeretlen" (nem médiafájl), "nincsdekoder" (a kép kodekjéhez nincs dekóder), "ketsav" (az első
- * hangsáv nem játszható), "csakhang" (nincs kép), minden más: rendes film.
+ * hangsáv nem játszható), "csakhang" (nincs kép), "sztereo" (kétcsatornás hang), minden más: rendes film, 5.1-es hanggal.
  */
 #include <algorithm>
 #include <chrono>
@@ -157,12 +157,13 @@ struct Mpv {
     }
     void loaded() {   // a horog után, a zár alatt
         if (loading.empty()) return;
-        const bool picture = loading.find("csakhang") == std::string::npos;
+        const bool picture = loading.find("csakhang") == std::string::npos, two = loading.find("sztereo") != std::string::npos;
         loading.clear();
         select();
         if (picture && props["track-list/0/selected"] == "yes") { props["video-params/w"] = "1920"; props["video-params/gamma"] = "bt.1886"; }
         put("time-pos", props["start"]);
-        put("audio-params/channels", "5.1(side)");
+        props["audio-params/channel-count"] = two ? "2" : "6";
+        put("audio-params/channels", two ? "stereo" : "5.1(side)");
         put("eof-reached", "no");
         simple(aq_mpv::kPlaybackRestart);
     }
