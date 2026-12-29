@@ -352,6 +352,10 @@ target_link_libraries(test_video_audio PRIVATE aq_player ee_dsp_core Threads::Th
 if(NOT WIN32)
     target_sources(test_video_audio PRIVATE src/film_audio_pipe.cpp)
     target_link_libraries(test_video_audio PRIVATE ${CMAKE_DL_LIBS})
+    # Ugyanez úgy, hogy a poll() a hangcsőnél nem ébreszt, mint macOS-en: ott e nélkül minden hangos film lefagyott
+    add_executable(test_video_audio_mac src/test_video_audio.cpp src/video_film.cpp src/film_audio_pipe.cpp)
+    target_compile_definitions(test_video_audio_mac PRIVATE AQ_TEST_FIFO_NO_WAKE)
+    target_link_libraries(test_video_audio_mac PRIVATE aq_player ee_dsp_core Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
 # 9b1. Tesztalkalmazás: dalszöveg (LRC, kódolások, címkék a valódi dekóderekkel, források sorrendje, betöltő, híd)

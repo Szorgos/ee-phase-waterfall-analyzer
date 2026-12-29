@@ -531,6 +531,9 @@ struct Writer {
     explicit Writer(const std::string& path) {
         th = std::thread([this, path] {
             const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+#if defined(AQ_TEST_FIFO_NO_WAKE) && defined(F_SETPIPE_SZ)
+            ::fcntl(fd, F_SETPIPE_SZ, 16384);   // macOS-en ennyi fér bele
+#endif
             std::vector<float> b;
             auto next = std::chrono::steady_clock::now();
             while (run) {
