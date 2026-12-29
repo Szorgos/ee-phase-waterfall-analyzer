@@ -471,7 +471,7 @@ export interface PreloadStatus {
  * a motor nem tud igazul megmondani, azt kihagyja, és a felület sem írja ki.
  */
 export interface QuietStatus {
-  /** A saját lejátszó szól, és a háttérmunka tényleg szünetel */
+  /** A saját lejátszó szól, és a mód tényleg hat (védett memória; a felület erre állítja le a grafikonokat) */
   active?: boolean;
   /** Miért nem hat: off, idle, live, other_source, measuring */
   reason?: string;

@@ -96,7 +96,7 @@ struct AudioOptions {
     float rgPreampDb = 0.0f;     // -15 .. +15 dB
     bool rgPreventClip = true;   // a csúcs-címke szerint nem vezérel túl
     bool preload = false;        // a szóló és a következő szám fájlja a memóriába töltődik (track_memory.hpp)
-    bool quietPlayback = false;  // „Audiofil úri huncutság”: lejátszás közben szünetelő háttérmunka, védett memória (quiet_mode.hpp)
+    bool quietPlayback = false;  // „Audiofil úri huncutság”: lejátszás közben védett memória, szünetelő grafikonok (quiet_mode.hpp)
     bool exclusive = false;      // kizárólagos mód (Windows: WASAPI exclusive; Linux: közvetlen ALSA); a DSP a motorban fut
     bool exclHwVolume = false;   // Windows, kizárólagos módban: a DAC hardveres hangereje (false: digitális, a lánc végén)
 

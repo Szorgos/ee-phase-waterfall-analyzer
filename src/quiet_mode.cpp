@@ -1,16 +1,17 @@
 /**
  * @file quiet_mode.cpp
- * @brief Az „Audiofil úri huncutság” motorrésze (a leírás: quiet_mode.hpp).
+ * @brief A háttérmunka várakozása és az „Audiofil úri huncutság” motorrésze (a leírás: quiet_mode.hpp).
  */
 #include "quiet_mode.hpp"
+
+#include <algorithm>
 
 #include "file_player.hpp"
 
 namespace ee_analyzer::player {
 
-QuietMode::QuietMode(FilePlayer& player, std::function<void(bool)> hold, std::chrono::milliseconds grace, std::string cgroupFile,
-                     std::string cgroupRoot)
-    : player_(player), hold_(std::move(hold)), grace_(grace), swap_(std::move(cgroupFile), std::move(cgroupRoot)) {
+QuietMode::QuietMode(FilePlayer& player, std::chrono::milliseconds grace, std::string cgroupFile, std::string cgroupRoot)
+    : player_(player), grace_(grace), swap_(std::move(cgroupFile), std::move(cgroupRoot)) {
     swap_.recover();
 }
 
@@ -72,7 +73,6 @@ void QuietMode::step() {
         reason_ = why;
         return;
     }
-    if (!active_) hold_(true);
     noSwap_ = swap_.engage();   // minden körben: a rendszer közben felülírhatta
     player_.setMemoryLock(!noSwap_);
     player_.askThreadSched();
@@ -85,7 +85,13 @@ void QuietMode::leave() {
     noSwap_ = false;
     player_.setMemoryLock(false);
     swap_.release();
-    hold_(false);
+}
+
+std::chrono::milliseconds QuietMode::backgroundWait() const {
+    using std::chrono::milliseconds;
+    const milliseconds since = player_.sincePlaying();
+    if (since >= grace_ || measuring_ || player_.audibleIsLive()) return milliseconds(0);
+    return (std::min)(grace_ - since, milliseconds(10000));
 }
 
 std::string QuietMode::json() const {

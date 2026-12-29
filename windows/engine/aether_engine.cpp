@@ -1373,11 +1373,14 @@ int main(int argc, char** argv) {
         if (excl && !playerDsp.hardwareVolume()) playerDsp.setVolume(level, mute);
         else setEndpointVolume(level, mute, activeOutputId());
     };
+    // Zene közben a zenetár magától induló bejárása és a frissítéskeresés vár (mindig); a memória védelme az „Audiofil úri huncutság”
+    // kapcsolóé. A két háttérmunka előtt jön létre, így utánuk szűnik meg: a szálaik innen kérdezik, mennyit várjanak.
+    player::QuietMode quiet(filePlayer);
     // Zenetár (2.x): a mentett zenei mappák (%APPDATA%\Aqulify\library.json), különben a Zene mappa
     library::MusicLibrary musicLibrary;
-    // „Audiofil úri huncutság”: amíg a lejátszó szól, a magától induló bejárás és a frissítéskeresés vár, a memória védett
+    musicLibrary.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
-    player::QuietMode quiet(filePlayer, [&](bool on) { musicLibrary.setHold(on); versionChecker.setHold(on); });
+    versionChecker.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     {
         const auto base = cb.setMeasureMode;
         cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
@@ -2363,7 +2366,7 @@ int main(int argc, char** argv) {
     // A figyelő szál a forrásai (a rendszerhang-híd, a lejátszó, a PlayerDsp) lebontása ELŐTT áll le: a stop()
     // megvárja a futó ütemet, utána a forrásolvasó többé nem fut. A WebSocket-híd (a json() hívója) ekkor már áll.
     loadWatcher.stop();
-    quiet.stop();   // a rögzítés és a szüneteltetés visszaáll
+    quiet.stop();   // a memória rögzítése visszaáll
     winLiveBridge.stop();
     filePlayer.setBeforePlayCallback(nullptr);
     filePlayer.stop();
