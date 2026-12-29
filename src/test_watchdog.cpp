@@ -44,6 +44,7 @@ inline std::string describe(const uint8_t*, size_t) { return {}; }
 #include "../windows/engine/tray.hpp"
 #else
 #include <csignal>
+#include <pwd.h>
 #include <unistd.h>
 #endif
 
@@ -455,8 +456,29 @@ static void testScrub(uint32_t seed) {
     for (const auto& u : sys.users) if (u.size() >= 3 && contains(realOut, u)) anyLeft = true;
     for (const auto& h : sys.hosts) if (h.size() >= 3 && contains(realOut, h)) anyLeft = true;
     for (const auto& h : sys.homes) if (contains(realOut, h)) anyLeft = true;
-    CHECK(!sys.users.empty() && !sys.homes.empty(), "a rendszer felhasználóneve és otthoni mappája ismert (%zu / %zu)",
-          sys.users.size(), sys.homes.size());
+    // A program szándékosan csak a legalább 3 karakteres felhasználóneveket gyűjti; rövid (1–2 betűs) névnél a users
+    // üres marad, de az otthoni mappa ismert. Hosszabb névnél mindkettő kötelező.
+    bool hasLongUser = false;
+    for (const char* e : { "USER", "LOGNAME", "USERNAME" })
+        if (const char* v = std::getenv(e); v && std::strlen(v) >= 3) hasLongUser = true;
+#ifndef _WIN32
+    if (const passwd* pw = getpwuid(getuid())) {
+        if (pw->pw_name && std::strlen(pw->pw_name) >= 3) hasLongUser = true;
+        if (pw->pw_gecos && *pw->pw_gecos) {
+            std::string full = pw->pw_gecos;
+            full = full.substr(0, full.find(','));
+            if (full.size() >= 3) hasLongUser = true;
+        }
+    }
+#endif
+    if (hasLongUser) {
+        CHECK(!sys.users.empty() && !sys.homes.empty(), "a rendszer felhasználóneve és otthoni mappája ismert (%zu / %zu)",
+              sys.users.size(), sys.homes.size());
+    } else {
+        CHECK(sys.users.empty() && !sys.homes.empty(),
+              "rövid felhasználónév szándékosan kimarad, az otthoni mappa ismert (%zu / %zu)",
+              sys.users.size(), sys.homes.size());
+    }
     CHECK(!anyLeft, "a valódi felhasználónév, gépnév és otthoni mappa nincs a kimenetben");
 
     // A párosított eszközök neve a remote.json-ból
