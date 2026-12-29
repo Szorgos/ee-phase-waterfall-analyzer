@@ -283,7 +283,7 @@ void Film::tick() {
     if (piped() && token_ && loaded_) {
         if (jumping_ && now >= jumpBy_) landed();   // a libmpv nem jelezte az ugrás végét: a film nem ragadhat állva
         loopTick();
-        if (endWaits_ && (h_.audio.done() || now >= jumpBy_)) {
+        if (endWaits_ && !paused_ && (h_.audio.done() || now >= jumpBy_)) {
             endWaits_ = false;
             quiet();
             event(token_, "\"event\":\"ended\"");
@@ -317,7 +317,10 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
     const bool flag = p.format == aq_mpv::kFlag && p.data && *static_cast<int*>(p.data);
     const std::string text = p.format == aq_mpv::kString && p.data ? *static_cast<char**>(p.data) : "";
     if (name == "pause") {
+        const bool was = paused_;
         paused_ = flag;
+        if (was && !flag && endWaits_)
+            jumpBy_ = clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * chain_) + 1000);
         rouse();
         if (!flag) compareEnd();   // bárki indította el: a vonal csak álló képen él
         position();
@@ -682,13 +685,14 @@ void Film::command(const json::Value& r) {
     if (piped() && loaded_ && (a == "play" || a == "pause" || a == "seek")) {
         if (a == "pause") {
             jumpPlay_ = false;
+            paused_ = true;   // a libmpv visszajelzése még úton van, de tick() addig se küldjön ended-et
             set("pause", "yes");
             quiet();
         } else if (a == "play") {
             // a szünetben kiürült hang helyére: a kért vagy a mostani helytől újra
             if (at || still() || ended_) jump(num(at ? at->numberOr(0) : 0), at ? "absolute+exact" : "relative+exact", true);
         } else if (at) {
-            jump(num(at->numberOr(0)), slowSeek_ ? "absolute+keyframes" : "absolute+exact", ended_ || !still());
+            jump(num(at->numberOr(0)), slowSeek_ ? "absolute+keyframes" : "absolute+exact", (ended_ && !endWaits_) || !still());
             seekAt_ = clock::now();
             lastPos_ = seekTo_ = at->numberOr(0);
         }
@@ -736,7 +740,7 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     else if (k == "chapter") {
         const std::string n = std::to_string(static_cast<int>(d));
         // csövön menő hangnál ez is ugrás: álló filmmel, a hang útja közben ürül
-        if (piped() && loaded_) jump(num(dbl(prop(("chapter-list/" + n + "/time").c_str()))), "absolute+exact", ended_ || !still());
+        if (piped() && loaded_) jump(num(dbl(prop(("chapter-list/" + n + "/time").c_str()))), "absolute+exact", (ended_ && !endWaits_) || !still());
         else set("chapter", n);
     }
     else if (k == "speed") set("speed", num(d));
@@ -1054,7 +1058,7 @@ void Film::applyLoop(double a, double b) {
     }
     // a felület a B-t a látott helyre teszi, a film addigra egy kicsit továbbment
     if (!on || !loaded_ || (!ended_ && timePos() < b - 0.05)) return;
-    if (piped()) jump(num(a), "absolute+exact", ended_ || !still());
+    if (piped()) jump(num(a), "absolute+exact", (ended_ && !endWaits_) || !still());
     else cmd({ "seek", num(a), "absolute+exact" });
     lastPos_ = seekTo_ = a;
 }
@@ -1117,6 +1121,11 @@ void Film::landed() {
     h_.audio.arm();
     paused_ = false;   // a libmpv visszajelzése még úton van
     set("pause", "no");
+    if (ended_) {      // a végén maradt: a maradék hang várakozási ideje újraindul
+        h_.audio.finish();
+        endWaits_ = true;
+        jumpBy_ = clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * chain_) + 1000);
+    }
 }
 
 /**
