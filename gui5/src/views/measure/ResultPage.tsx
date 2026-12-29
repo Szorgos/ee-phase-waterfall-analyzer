@@ -30,6 +30,7 @@ import {
   ListenTrialBar,
   useDetailedCap,
 } from "@/views/measure/CorrectionCards";
+import { LrAlignStrip } from "@/views/measure/LrAlignStrip";
 import { RoomApplyRow } from "@/views/measure/roomApply";
 import { fmtDb } from "@/views/measure/roomFormat";
 import type { T } from "@/views/measure/useMeasureModel";
@@ -505,6 +506,8 @@ export function ResultPage({ t, wheelZoom }: { t: T; wheelZoom: ChartWheelZoom }
         {t("res.sameScale")}
       </p>
       </section>
+
+      <LrAlignStrip t={t} />
 
       {/* A terv alsó sora: a javaslat kártyái, mellettük a meghallgatás */}
       <div className="aq-res-bottom" data-two={twoCards || undefined}>

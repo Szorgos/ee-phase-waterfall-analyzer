@@ -324,6 +324,93 @@ button.aq-meas-step-btn:focus-visible {
 }
 
 /* Alsó sor: a javaslat kártyái, mellettük a meghallgatás */
+/* Bal–jobb igazítás: a kérdés, a kész állapot és az „ezért nem ajánljuk” sávja a grafikonok alatt */
+.aq-lral {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  padding: 12px 16px;
+  border: var(--stroke) solid var(--card-edge);
+  border-radius: var(--r-card);
+  background: var(--card-bg);
+  color: var(--ink);
+}
+.aq-lral > svg {
+  flex: none;
+  color: var(--ink-muted);
+}
+.aq-lral[data-state="ask"] {
+  border-color: color-mix(in srgb, var(--accent-text) 48%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface-1));
+}
+.aq-lral[data-state="ask"] > svg {
+  color: var(--accent-text);
+}
+.aq-lral[data-state="done"] {
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface-1));
+}
+.aq-lral[data-state="done"] > svg,
+.aq-lral[data-state="even"] > svg {
+  color: var(--ok);
+}
+.aq-lral[data-state="no"] {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface-1));
+}
+.aq-lral[data-state="no"] > svg {
+  color: var(--warn-text);
+}
+.aq-lral[data-state="even"] {
+  padding-block: 8px;
+}
+.aq-lral[data-state="even"] strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.aq-lral-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.aq-lral-text strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.aq-lral-text p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+.aq-lral-text .aq-lral-failed {
+  color: var(--ink);
+  font-weight: 600;
+}
+.aq-lral-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.aq-lral-btns .aq-btn {
+  height: 32px;
+  font-size: 12px;
+}
+.aq-btn.aq-lral-yes {
+  border-color: var(--accent);
+  background: var(--surface-1);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+@container (max-width: 860px) {
+  .aq-lral {
+    flex-wrap: wrap;
+  }
+}
+
 .aq-res-bottom {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);

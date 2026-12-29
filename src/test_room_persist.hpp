@@ -73,12 +73,13 @@ static bool same(const StoredIr& a, const StoredIr& b) {
            bits(peak, b.peak) && bits(sweep, b.sweepSec) && pre == b.pre;
 }
 static const char* diff(const StoredPoint& a, const StoredPoint& b) {
-    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone, hum, humBands, noise] = a;
+    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, added, phone, hum, humBands, noise] = a;
     const auto& [lv, ld, lp] = lr;
     const auto& [bv, bn, bi, bl] = lrBass;
     const auto& [at, mid, mname, cal, out, algo, restored] = meta;
     (void)hasIr;      // az újraszámoló másolat jelzője, nem mentődik
     (void)restored;   // a betöltés állítja
+    if (added != b.added) return "added";
     if (phone != b.phoneMic) return "phoneMic";
     if (hum.hz != b.hum.hz || !bits(hum.effectDb, b.hum.effectDb) || hum.removed != b.hum.removed || hum.rejected != b.hum.rejected) return "hum";
     if (humBands.size() != b.humBands.size()) return "humBands száma";
@@ -233,6 +234,7 @@ static MeasState fullState() {
     s.points[1].chainPreampDb = NAN;
     s.points[1].meta.micId = "remote:phone:abc:usb:mic";   // K30: a telefonos jelleg betöltés után is megvan
     s.points[1].phoneMic = true;
+    s.points[1].added = s.points[2].added = s.verifyPoints[1].added = true;
     s.points[0].hum = { 50, 0.1 + 0.2, false, true };        // a pont saját brummja és a védett sávjai
     s.points[0].humBands = { { std::nextafter(46.1f, 50.0f), 54.3f, 50.0f }, { 97.7f, 102.9f, 100.0f } };
     s.points[1].hum = { 60, NAN, true, false };              // kivont brumm: sáv nélkül

@@ -626,13 +626,17 @@ export interface DspState {
   autogain: AutogainParams;
   outstage: OutstageParams;
   /**
-   * S5-2: a fő lánc „Csatornák és dither” moduljának kapcsolója és polaritása a motor legutóbbi `state` üzenete szerint
+   * S5-2: a fő lánc „Csatornák és dither” moduljának kapcsolója, polaritása, késleltetése és szintje a motor legutóbbi `state` üzenete szerint
    * (az `outstage` és a `modules` a felület saját, azonnal frissülő értéke). null: még nem jött állapot.
    */
   engineOutstage: {
     on: boolean;
     invertL: boolean;
     invertR: boolean;
+    delayL: number;
+    delayR: number;
+    gainL: number;
+    gainR: number;
     /** A jobb csatorna megfordításán kívül minden érték alapállásban van; null: nem ismert. */
     restNeutral: boolean | null;
   } | null;
@@ -1503,7 +1507,7 @@ function docWithActivePatch(
  */
 function schedulePresetDelaySave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
   // Zónaszerkesztéskor a késleltetés a zónáé: a fő kimenetre visszaváltva sem íródhat a profilba
-  if (get().editZone > 0) return;
+  if (chainAutosaveMuted > 0 || get().editZone > 0) return;
   if (presetDelayTimer) clearTimeout(presetDelayTimer);
   presetDelayTimer = setTimeout(() => {
     presetDelayTimer = null;
@@ -1752,9 +1756,14 @@ export const useDspStore = create<DspState>((set, get) => ({
       const engineOutstage: DspState["engineOutstage"] =
         m.outstage && nextZone === 0
           ? {
-              on: nextModules.outstage,
+              // A motor nyers állása, nem a kattintás után még tartott kapcsolóé: erre épül a visszaigazolás
+              on: toBool(m.modules?.outstage, prev.engineOutstage?.on ?? nextModules.outstage),
               invertL: toBool(m.outstage.invertL, prev.engineOutstage?.invertL ?? false),
               invertR: toBool(m.outstage.invertR, prev.engineOutstage?.invertR ?? false),
+              delayL: toNum(m.outstage.delayL, prev.engineOutstage?.delayL ?? 0),
+              delayR: toNum(m.outstage.delayR, prev.engineOutstage?.delayR ?? 0),
+              gainL: toNum(m.outstage.gainL, prev.engineOutstage?.gainL ?? 0),
+              gainR: toNum(m.outstage.gainR, prev.engineOutstage?.gainR ?? 0),
               restNeutral:
                 m.modules?.outstage === undefined || m.outstage.invertR === undefined ? null : outstageRestNeutral(m.outstage),
             }

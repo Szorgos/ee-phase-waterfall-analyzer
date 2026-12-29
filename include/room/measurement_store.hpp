@@ -336,7 +336,7 @@ inline void noiseJson(std::string& o, const NoiseProfile& n) {
 /** Egy pont; az irList a kész "irs" tömb tartalma (a fájlokat a tár ismeri). */
 inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
     const auto& [id, channel, rawResponse, rawLeft, rawRight, snrDb, peakLevelDbfs, lr, lrBass, irs, hasIr, chainPreampDb, chain, hasChain,
-                 meta, phoneMic, hum, humBands, noise] = p;
+                 meta, added, phoneMic, hum, humBands, noise] = p;
     (void)phoneMic;   // K30: betöltéskor a mic_id-ből (isPhoneMicId)
     const auto& [lrValid, lrDelayMs, lrPolarityDiffers] = lr;
     const auto& [bassValid, bassJNormal, bassJInverted, bassLevel] = lrBass;
@@ -366,6 +366,7 @@ inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
     field(o, "cal_id", cleanText(calId, 128));
     field(o, "output_name", cleanText(outputName, 400));
     field(o, "algo", algo);
+    if (added) field(o, "added", true);   // az első pontnál nincs: egypontos mérés fájlja bitre a régi. A régi program átugorja.
     if (hum.hz != 0) {   // csak brummos pontnál: nélküle a fájl bitre a régi. A régi program a mezőt átugorja.
         const auto& [hz, effectDb, removed, rejected] = hum;
         key(o, "hum");
@@ -615,6 +616,7 @@ inline bool readPoint(const Value& v, StoredPoint& p) {
         !getStr(v, "mic_name", 400, p.meta.micName) || !getStr(v, "cal_id", 128, p.meta.calId) ||
         !getStr(v, "output_name", 400, p.meta.outputName) || !getInt(v, "algo", 0, 1e6, p.meta.algo) || !readPointHum(v, p))
         return false;
+    if (v.get("added") && !getBool(v, "added", p.added)) return false;
     p.phoneMic = isPhoneMicId(p.meta.micId);
     p.noise = readNoise(v, p.rawResponse);
     return true;

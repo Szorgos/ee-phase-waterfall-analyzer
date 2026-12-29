@@ -81,6 +81,7 @@ export const HELP_PLACES: Record<string, HelpPlace> = {
   "frissites-hibabejelentes": { at: "settings", id: "general" },
   "elso-szobameres": { at: "measure", id: "result" },
   "eredmeny-oldal": { at: "measure", id: "result" },
+  "bal-jobb-igazitas": { at: "measure", id: "result" },
   "korrekcio-beallitasai": { at: "measure", id: "result" },
   "ellenorzo-meres": { at: "measure", id: "result" },
   "melyik-mikrofon": { at: "measure", id: "result" },

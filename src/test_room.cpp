@@ -1920,6 +1920,127 @@ static float evalBandsAt(const std::vector<AutoEqBand>& bands, float f) {
     return sum;
 }
 
+/** A bal–jobb igazítás alapja: a pontok saját lr_* mezői, az előjelük, és hogy több pontnál a hallgatóhelyé (az első ponté) számít. */
+static void testPointLr() {
+    std::printf("[Bal–jobb igazítás] A pontok saját késés- és szintkülönbsége\n");
+    // A `list` tömb i. elemének szövege (a pontok elemeiben nincs beágyazott objektum)
+    auto item = [](const std::string& res, const char* list, int i) {
+        size_t a = res.find(std::string("\"") + list + "\":[");
+        if (a == std::string::npos) return std::string();
+        a = res.find('[', a);
+        const size_t end = res.find(']', a);
+        for (;; --i) {
+            const size_t b = res.find('{', a), e = res.find('}', a);
+            if (b == std::string::npos || e == std::string::npos || b > end) return std::string();
+            if (i == 0) return res.substr(b, e - b + 1);
+            a = e + 1;
+        }
+    };
+    auto db = [](float v) { return std::pow(10.0f, v / 20.0f); };
+    // A kimeneti fokozat, amit a felület az igazításkor beállít; csak a nem nyers (ellenőrző) mérésnél szól, mint a motorban
+    ee_analyzer::ParamData set = ee_analyzer::transparentParams();
+    auto depsOf = [&](FakeWorld& w, const std::string& store) {
+        SessionDeps d = fakeDeps(w);
+        d.playFile = [&w, &set, play = d.playFile](const std::string& path, std::string& err) {
+            if (!play(path, err)) return false;
+            std::lock_guard<std::mutex> lk(w.mu);
+            if (w.lastMode == MeasureBypass::Full) return true;
+            ee_analyzer::outstage::OutStage out;
+            out.setSampleRate(48000);
+            out.update(set);
+            out.settle();
+            out.processChannels(w.playedL.data(), w.playedR.data(), std::min(w.playedL.size(), w.playedR.size()));
+            return true;
+        };
+        d.storeDir = store;
+        return d;
+    };
+    auto run = [](FakeWorld& w, MeasurementSession& s, const MeasureConfig& cfg, bool append, bool verify = false) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err, append, verify), "a mérés elindul (%s)", err.c_str());
+        const std::string res = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(!res.empty(), "eredmény érkezett");
+        return res;
+    };
+    MeasureConfig cfg;
+    cfg.channel = "both";
+    cfg.durationSec = 0.5f;
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 12;
+
+    // 1) Előjel mind a négy esetben, a valódi kimeneti fokozattal visszamérve: az igazítás után a különbség eltűnik
+    for (const double late : { +1.0, -1.0 })         // pozitív: a jobb érkezik később
+        for (const float loud : { +2.0f, -2.0f }) {  // pozitív: a jobb a hangosabb
+            FakeWorld w;
+            w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+            w.roomL.delayMs = 3.0f + static_cast<float>(late < 0 ? 1.0 : 0.0);
+            w.roomR.delayMs = 3.0f + static_cast<float>(late > 0 ? 1.0 : 0.0);
+            w.gainR = db(loud);
+            MeasurementSession s(depsOf(w, ""));
+            const std::string res = run(w, s, cfg, false);
+            const std::string p = item(res, "points", 0);
+            const double d = jsonNum(p, "lr_delay_ms"), l = jsonNum(p, "lr_level_diff_db");
+            CHECK(std::fabs(d - late) < 0.05 && std::fabs(l - static_cast<double>(loud)) < 0.35,
+                  "a pont száma: %+.2f ms, %+.2f dB (szoba: %+.0f ms, %+.0f dB)", d, l, late, static_cast<double>(loud));
+            CHECK(p.find("\"lr_polarity_differs\":false") != std::string::npos, "a pont polaritása");
+            const std::string rest = res.substr(res.find("\"freqs\":["));
+            CHECK(jsonNum(rest, "lr_delay_ms") == d && jsonNum(rest, "lr_level_diff_db") == l, "egyetlen pontnál ugyanaz, mint az összesített mező");
+            // Ugyanez a szabály van a felületen (gui5/src/dsp/lrAlign.ts): a korábban érkező oldal késik, a hangosabb halkul
+            set.chDelayMs[0] = static_cast<float>(std::max(0.0, d));
+            set.chDelayMs[1] = static_cast<float>(std::max(0.0, -d));
+            set.chGainDb[0] = static_cast<float>(std::min(0.0, l));
+            set.chGainDb[1] = static_cast<float>(std::min(0.0, -l));
+            const std::string after = run(w, s, cfg, false, true);
+            const std::string q = item(after, "verify_points", 0);
+            const double d2 = jsonNum(q, "lr_delay_ms"), l2 = jsonNum(q, "lr_level_diff_db");
+            std::printf("   -> %+.2f ms, %+.2f dB; igazítás után %+.2f ms, %+.2f dB\n", d, l, d2, l2);
+            CHECK(std::fabs(d2) < 0.05 && std::fabs(l2) < 0.2, "igazítás után nincs különbség (%+.2f ms, %+.2f dB)", d2, l2);
+            CHECK(jsonNum(item(after, "points", 0), "lr_delay_ms") == d, "a nyers pont száma az ellenőrzés után is a régi");
+        }
+    set = ee_analyzer::transparentParams();
+
+    // 2) Több pontnál mindegyik a saját számát viszi; az első törlése után nincs mihez igazítani, újraindítás után sem
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.delayMs = 3.0f;
+        w.roomR.delayMs = 4.0f;
+        w.gainR = db(-2.0f);
+        const std::string store = testTempDir() + "/lrpont";
+        std::filesystem::remove_all(store);
+        auto s = std::make_unique<MeasurementSession>(depsOf(w, store));
+        run(w, *s, cfg, false);
+        w.roomR.delayMs = 6.0f;   // a második hely: 3 ms és +4 dB
+        w.gainR = db(4.0f);
+        const std::string res = run(w, *s, cfg, true);
+        const std::string a = item(res, "points", 0), b = item(res, "points", 1);
+        CHECK(std::fabs(jsonNum(a, "lr_delay_ms") - 1.0) < 0.05 && std::fabs(jsonNum(a, "lr_level_diff_db") + 2.0) < 0.35, "az első pont a sajátja: %s", a.c_str());
+        CHECK(std::fabs(jsonNum(b, "lr_delay_ms") - 3.0) < 0.05 && std::fabs(jsonNum(b, "lr_level_diff_db") - 4.0) < 0.35, "a második is: %s", b.c_str());
+        CHECK(std::fabs(jsonNum(res.substr(res.find("\"freqs\":[")), "lr_delay_ms") - 2.0) < 0.05, "az összesített mező továbbra is átlag");
+        auto again = [&] {   // újraindítás a mentésből
+            s.reset();
+            s = std::make_unique<MeasurementSession>(depsOf(w, store));
+            { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+            std::string err;
+            CHECK(s->recompute(cfg, err), "újraszámolás a mentésből (%s)", err.c_str());
+            return waitFor(w, *s, "measurement_result", 10.0);
+        };
+        const std::string back = again();
+        CHECK(jsonNum(item(back, "points", 0), "lr_delay_ms") == jsonNum(a, "lr_delay_ms") &&
+                  jsonNum(item(back, "points", 0), "lr_level_diff_db") == jsonNum(a, "lr_level_diff_db"), "a mentésből ugyanaz");
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        std::string err;
+        CHECK(s->deletePoint(static_cast<int>(jsonNum(a, "id")), cfg, err), "az első pont törlése (%s)", err.c_str());
+        const std::string gone = waitFor(w, *s, "measurement_result", 10.0);
+        CHECK(!item(gone, "points", 0).empty() && item(gone, "points", 0).find("lr_") == std::string::npos, "a hallgatóhely nélkül nincs pontonkénti szám");
+        CHECK(gone.find("\"lr_delay_ms\":") != std::string::npos, "a tájékoztató összesített mező marad");
+        const std::string gone2 = again();
+        CHECK(!item(gone2, "points", 0).empty() && item(gone2, "points", 0).find("lr_") == std::string::npos, "újraindítás után sem");
+        cfg.channel = "left";
+        CHECK(item(run(w, *s, cfg, false), "points", 0).find("lr_") == std::string::npos, "egy csatorna mérésénél nincs");
+    }
+}
 static void testPerChannelAutoEq() {
     std::printf("[11] Csatornánkénti auto-EQ (T1–T4): eltérő L/R módusok, normalizálás, közös preamp, recompute\n");
 
@@ -10843,6 +10964,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: az S5-1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room lr": csak a bal–jobb igazítás pontonkénti számai
+    if (argc > 1 && std::string(argv[1]) == "lr") {
+        testPointLr();
+        std::printf("\nSIKER: a bal–jobb igazítás szakasza sikeres\n");
+        return 0;
+    }
     // "test_room l4": csak a basszus-összhang L4 szakasza (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "l4") {
         testL4SumMeasure();
@@ -11033,6 +11160,7 @@ int main(int argc, char** argv) {
     testLevelCheckAgcDetection();
     testK10LevelStepNeedsSignal();
     testPerChannelAutoEq();
+    testPointLr();
     testSubsonicRecommend();
     testR0Parity();
     testPreRollFlatLoop();
