@@ -12,6 +12,7 @@ import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
   CompareLine, CornerCards, DetailsCard, hasFeature, mediaPos, specParts, StepCard, subAtTop, subLook, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
+import { CrossoverStop } from "@/views/nowplaying/CrossoverStop";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
 import { ScreenCard } from "@/views/nowplaying/VideoScreen";
@@ -361,6 +362,8 @@ export function VideoStage() {
                     fallback={videoErrorText("no_player", undefined, t)}
                     resume={queueIndex >= 0 ? () => whenVideoReady(() => queueJump(queueIndex)) : undefined}
                   />
+                ) : engine.error === "crossover" ? (
+                  <CrossoverStop t={t} stopped={engine.status === "idle"} />
                 ) : (
                   <p>{videoErrorText(engine.error ?? "", engine.codec, t)}</p>
                 )}

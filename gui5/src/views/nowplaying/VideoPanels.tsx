@@ -1008,6 +1008,7 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
   const file = useVideoStore((s) => s.file);
   const dspMs = useSystemStore((s) => s.lastStatus?.path?.dspMs);
   const rate = useSystemStore((s) => s.lastStatus?.sr);
+  const experimental = useSystemStore((s) => s.lastStatus?.platform === "macos");
   if (!engine) return null;
   const audio = tracksOf(engine, "audio").find((x) => x.id === engine.aid);
   const ch = audio?.channels ?? 0;
@@ -1026,6 +1027,7 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
     <section className="aq-vid-details" aria-label={t("meas.details")} data-testid="video-details">
       <header>
         <strong>{t("meas.details")}</strong>
+        {experimental && <span className="aq-vid-exp" data-testid="video-experimental">{t("rmic.experimental")}</span>}
         <button type="button" className="aq-vid-x" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} data-testid="btn-video-details-close">
           <X size={14} aria-hidden="true" />
         </button>
@@ -1039,6 +1041,7 @@ export function DetailsCard({ t, onClose }: { t: T; onClose: () => void }) {
         ))}
       </dl>
       {slow && <p className="aq-vid-hint" data-warn="true">{t(file.slowDecoder ? "video.d.slowDecoder" : "video.d.slow")}</p>}
+      {experimental && <p className="aq-vid-hint">{t("video.expText")}</p>}
     </section>
   );
 }

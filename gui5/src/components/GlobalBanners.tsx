@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   Info,
+  Package,
   Radio,
   RefreshCw,
   ShieldAlert,
@@ -28,6 +29,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { isStreaming, streamerErrorKey, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { openApoConfigurator } from "@/ws/nativeBridge";
 import type { LoadAdvisorState } from "@/ws/protocol";
 import { openedWithoutKey } from "@/ws/localKey";
@@ -125,6 +127,13 @@ export function GlobalBanners() {
     phase === "connected" &&
     audioOptsMsg !== null &&
     audioOpts.errorReportsAsked === false;
+
+  // Mac, első indítás: a videóhoz hiányzik a csomag. A hibajelentés kérdése után jön, és csak a saját gépről szól.
+  const videoPackage = useVideoPackageStore((s) => s.info);
+  const videoLater = useVideoPackageStore((s) => s.later);
+  const showVideoPackage =
+    phase === "connected" && audioOptsMsg !== null && !showFirstRunErrConsent && activeTargetId === "local" &&
+    Boolean(videoPackage?.mac) && videoPackage?.state === "missing" && !videoLater;
 
   // F-013: Előző összeomlás / rendellenes leállás sáv
   const showPrevCrash =
@@ -265,6 +274,7 @@ export function GlobalBanners() {
     !showOfflineBanner &&
     !isRemoteTarget &&
     !showFirstRunErrConsent &&
+    !showVideoPackage &&
     !showPrevCrash &&
     !showDual &&
     !showHiRes &&
@@ -462,6 +472,29 @@ export function GlobalBanners() {
               data-testid="btn-er-consent-yes"
             >
               {t("er.yes")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showVideoPackage && (
+        <div
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-surface-1 border-b border-border text-[12px]"
+          data-tone="neutral"
+          role="region"
+          aria-label={t("video.pkg.title")}
+          data-testid="banner-video-package"
+        >
+          <div className="flex items-center gap-2 text-ink min-w-0 flex-1 basis-64">
+            <Package size={14} className="text-accent shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("video.pkg.banner")}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button type="button" className="aq-btn h-[26px] text-[11px]" onClick={() => useVideoPackageStore.getState().postpone()} data-testid="btn-video-package-later">
+              {t("upd.later")}
+            </button>
+            <button type="button" className="aq-btn aq-btn-primary h-[26px] text-[11px]" onClick={() => useVideoPackageStore.getState().show()} data-testid="btn-video-package-get">
+              {t("video.pkg.get")}
             </button>
           </div>
         </div>
