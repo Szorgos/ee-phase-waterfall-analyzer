@@ -23,6 +23,10 @@ on:
         description: "Csak a videópróba, egy korábbi futás DMG-jével (a futás azonosítója); üresen a teljes kör"
         type: string
         default: ""
+      csak_video:
+        description: "Csak a program fordítása és a videópróba: tesztek és telepítési próba nélkül"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -94,6 +98,7 @@ jobs:
 
       - name: A tesztek fordítása (arm64 és x86_64)
         id: forditas
+        if: ${{ !inputs.csak_video }}
         continue-on-error: true
         timeout-minutes: 25
         run: |
@@ -116,10 +121,12 @@ jobs:
 
       # A tesztek külön feladatban, a telepítés és a videó próbájával párhuzamosan futnak (macos-tests)
       - name: Tesztprogramok csomagolása
+        if: ${{ !inputs.csak_video }}
         run: tar -czf tesztek.tar.gz build-arm64/test_* build-x86_64/test_*
 
       - name: Tesztprogramok átadása
         id: tesztek
+        if: ${{ !inputs.csak_video }}
         uses: actions/upload-artifact@v4
         with:
           retention-days: 1
@@ -217,7 +224,7 @@ jobs:
             ${{ steps.dmg.outputs.file }}.sha256
 
       - name: A tesztek fordításának és a füsttesztnek az eredménye
-        if: steps.forditas.outcome != 'success' || steps.fustteszt.outcome != 'success'
+        if: ${{ (!inputs.csak_video && steps.forditas.outcome != 'success') || steps.fustteszt.outcome != 'success' }}
         run: |
           echo "::error title=Mac::a tesztek fordítása: ${{ steps.forditas.outcome }}, füstteszt: ${{ steps.fustteszt.outcome }} (a részletek a lépések naplójában)"
           exit 1
@@ -268,7 +275,7 @@ jobs:
     name: Telepítés (${{ matrix.os }})
     needs: macos-app
     # Önálló futásnál hibás teszt után is, ha a DMG elkészült; kiadásnál csak hibátlan fordításból
-    if: ${{ !cancelled() && needs.macos-app.outputs.file != '' && (needs.macos-app.result == 'success' || github.workflow == 'macOS') }}
+    if: ${{ !cancelled() && !inputs.csak_video && needs.macos-app.outputs.file != '' && (needs.macos-app.result == 'success' || github.workflow == 'macOS') }}
     strategy:
       fail-fast: false
       matrix:
