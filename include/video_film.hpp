@@ -65,6 +65,8 @@ public:
          */
         std::function<bool(int page)> grab;
         std::function<void(double x)> split;
+        // Nem kötelező: az általános betűnévhez (sans-serif, serif, monospace) a rendszer valódi készletének neve; üres: nem ismert
+        std::function<std::string(const std::string& generic)> font;
         bool audioFiles = false;                                    // tud-e fájlt választatni a filmhez (addAudioFile)
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
         /**
@@ -202,6 +204,7 @@ private:
     void applySubPos();
     void applySecondSub();
     void applySubStyle();
+    std::string fontName(const std::string& generic) const;
     void sendSubtitle();
     std::string audioTrack(const std::string& file);   // a külön hangfájl lejátszható sávja (üres: nincs)
     std::string ownAudio();
@@ -272,7 +275,7 @@ private:
     bool second_ = false;             // a második felirat be van kapcsolva a libmpv-ben
     struct SubLook { std::string style = "box", font = "sans", color = "#FFFFFF", edge = "none", box = "solid"; } look_;
     bool looked_ = false;             // a kinézet már eltért az alaptól
-    std::string plainFont_, plainEdge_;   // a libmpv alapértékei
+    std::string plainFont_, plainEdge_;   // a libmpv alapértékei (a betű valódi neve, ha az ablak tudja)
     double subPos_ = 100, lift_ = 0, height_ = 0;
     double chain_ = 0, userDelay_ = 0, draw_ = 0;
     std::array<double, 4> colors_{ 0, 0, 0, 1 };   // fényerő, kontraszt, telítettség (−50…50), gamma (0,5…2)

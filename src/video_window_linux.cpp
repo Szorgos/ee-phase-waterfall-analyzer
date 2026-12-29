@@ -98,6 +98,22 @@ struct Pages {
     }
 };
 
+/** Az általános betűnév valódi készlete, ahogy a rendszer (Pango) választja; üres: nem derült ki. */
+std::string systemFont(const std::string& generic) {
+    std::string name;
+    PangoContext* c = gdk_pango_context_get();
+    PangoFontDescription* want = pango_font_description_from_string(generic.c_str());
+    if (PangoFont* f = pango_context_load_font(c, want)) {
+        PangoFontDescription* got = pango_font_describe(f);
+        if (const char* s = pango_font_description_get_family(got)) name = s;
+        pango_font_description_free(got);
+        g_object_unref(f);
+    }
+    pango_font_description_free(want);
+    g_object_unref(c);
+    return name;
+}
+
 /** Összeomlás-jel: ha a felület videó közben hal meg, a következő indulás gyorsítás nélkül próbálja. */
 std::string crashMark() {
     // Csak a felhasználó saját mappája lehet: a közös /tmp-ben más felhasználó hivatkozást tehetne a megjósolható név helyére.
@@ -204,6 +220,7 @@ struct VideoWindow::Impl {
         };
         h.shotSaved = [this](const std::filesystem::path& f) { lastShot = f; if (thumbs) thumbs->shot(f.string()); };
         h.audioFiles = true;
+        h.font = systemFont;
         h.log = [](const std::string& s) { std::cerr << s << "\n"; };
         h.findCrop = [this](uint64_t t) {
             if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });

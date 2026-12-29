@@ -126,6 +126,21 @@ const TV = { id: "1:TV", name: "Nappali tévé", width: 3840, height: 2160, prim
 const opened = () => native.filter((n) => n.op === "open").at(-1)!;
 
 describe("videó a Most szól nézetben", () => {
+  it("jelút: az éjszakai mód a nevével áll a láncban, a bekapcsolt Limiterrel, amíg a film szólhat", () => {
+    const before = useDspStore.getState().modules;
+    act(() => useDspStore.setState({ modules: Object.fromEntries(Object.keys(before).map((k) => [k, false])) as typeof before }));
+    const path = () => [...q("video-path")!.querySelectorAll("span")].map((x) => x.textContent).slice(1, -1);
+    start({ prefs: { night: false } });
+    expect(path()).toEqual(["Nincs aktív DSP"]);
+    state({ prefs: { night: true }, nightLimiter: true });
+    expect(path()).toEqual(["Éjszakai mód", "Limiter"]);
+    act(() => useDspStore.setState({ modules: { ...useDspStore.getState().modules, eq: true, compressor: true, limiter: true } }));
+    state({ prefs: { night: true } });
+    expect(path()).toEqual(["Equalizer", "Éjszakai mód", "Limiter"]);
+    state({ prefs: { night: true }, status: "ended" });
+    expect(path()).toEqual(["Equalizer", "Kompresszor", "Limiter"]);
+    act(() => useDspStore.setState({ modules: before }));
+  });
   it("hálózati cím: csak http és https megy ki, a hiba magyarul látszik", async () => {
     expect(["https://a.hu/x.mkv?y=1", "http://1.2.3.4:80/", "file:///etc/passwd", "ftp://a/b", "https://", "http://a b", "/etc/passwd", "javascript:alert(1)"].map(isVideoUrl))
       .toEqual([true, true, false, false, false, false, false, false]);

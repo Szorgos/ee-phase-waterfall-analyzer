@@ -42,7 +42,7 @@ struct Window {
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
     std::vector<std::string> logged, drawn;   // drawn: a két lap és a vonal, a színekkel, ahogy készültek
-    bool canCrop = true, canGrab = true, canPick = true, grabOk = true;
+    bool canCrop = true, canGrab = true, canPick = true, grabOk = true, realFonts = false;
     std::vector<uint64_t> cropAsked;
     std::vector<fs::path> shots;
     std::unique_ptr<Film> film;
@@ -72,6 +72,7 @@ struct Window {
         h.shotDir = [this] { return std::pair{ dir, true }; };
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
         h.audioFiles = canPick;
+        if (realFonts) h.font = [](const std::string& g) { return g == "serif" ? "" : "Valódi " + g; };
         h.log = [this](const std::string& s) { logged.push_back(s); };
         if (canCrop) h.findCrop = [this](uint64_t t) { cropAsked.push_back(t); };
         if (canGrab) {
@@ -761,6 +762,15 @@ static void testSubtitles() {
     CHECK(m.get("sub-color") == "#FFFFFF" && m.at("set sub-color=#FFFFFF") < m.at("cmd loadfile", m.at("cmd loadfile") + 1), "új film: a kinézet már a betöltés előtt él");
     key("subStyle", "\"box\"", 2);
     CHECK(m.get("sub-border-size") == "1.65" && m.get("sub-back-color") == "#DB0C0B0A" && m.get("sub-border-style") == "background-box", "vissza dobozra: a mai kinézet");
+
+    {   // az ablak tudja a rendszer valódi betűkészletét
+        Window o; o.realFonts = true; o.make(); o.open(o.file("feliratok.mkv")); o.run();
+        fake::Mpv& x = *fake::last;
+        const auto font = [&](const char* v) { o.cmd(std::string("\"action\":\"set\",\"key\":\"subFont\",\"value\":\"") + v + "\""); o.run(); return x.get("sub-font"); };
+        const std::string plainFont = x.get("sub-font");
+        o.cmd("\"action\":\"set\",\"key\":\"subStyle\",\"value\":\"custom\""); o.run();
+        CHECK(plainFont == "Valódi sans-serif" && font("mono").rfind("Valódi ", 0) == 0 && font("sans") == "Valódi sans-serif" && !font("serif").empty(), "a libmpv a készlet valódi nevét kapja; ami nem derült ki, annak az általánosat");
+    }
 
     m.change("sub-text", "Az első komp");
     m.change("secondary-sub-text", "The first ferry");

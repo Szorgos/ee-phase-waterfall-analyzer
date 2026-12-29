@@ -100,7 +100,9 @@ bool Film::ensure() {
     api_.observe_property(mpv_, 6, "current-tracks/audio/id", aq_mpv::kString);
     api_.observe_property(mpv_, 7, "audio-params/channels", aq_mpv::kString);
     api_.observe_property(mpv_, 8, "secondary-sub-text", aq_mpv::kString);
-    plainFont_ = prop("sub-font");
+    const std::string font = prop("sub-font");
+    plainFont_ = fontName(font);
+    if (plainFont_ != font) set("sub-font", plainFont_);
     plainEdge_ = prop("sub-border-size");
     api_.set_wakeup_callback(mpv_, [](void* p) { static_cast<Film*>(p)->h_.wake(); }, this);
     return true;
@@ -407,13 +409,22 @@ void Film::applySubStyle() {
 #else
     const char *serif = "serif", *mono = "monospace";
 #endif
-    set("sub-font", l.font == "serif" ? serif : l.font == "mono" ? mono : plainFont_);
+    set("sub-font", l.font == "serif" ? fontName(serif) : l.font == "mono" ? fontName(mono) : plainFont_);
     set("sub-color", l.color);
     const double size = dbl(prop("sub-font-size"));   // a körvonal a betű méretéhez igazodik: a lapon 24 képpontos betűnél 1, illetve 2
     set("sub-border-size", l.style == "box" ? plainEdge_ : num(l.edge == "thick" ? size / 12 : l.edge == "thin" ? size / 24 : 0));
     set("sub-border-color", "#FF000000");
     set("sub-border-style", l.box == "none" ? "outline-and-shadow" : "background-box");
     set("sub-back-color", l.box == "none" ? "#00000000" : l.style == "box" ? "#DB0C0B0A" : l.box == "half" ? "#800C0B0A" : "#FF0C0B0A");
+}
+
+/**
+ * Az általános névre (sans-serif) a libass Linuxon mást is elővehet, mint a rendszer: sok telepített készletnél előbb egy arab
+ * betűt, amelynek a számjegyei kisebbek. A készlet valódi nevével ez nem fordul elő.
+ */
+std::string Film::fontName(const std::string& generic) const {
+    const std::string real = h_.font ? h_.font(generic) : "";
+    return real.empty() ? generic : real;
 }
 
 /** A libmpv által rajzolt felirat (ASS, PGS) is a gombok fölé kerül, amíg azok látszanak. */

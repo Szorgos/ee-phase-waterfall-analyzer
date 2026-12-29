@@ -86,12 +86,18 @@ function subscribeOpen(f: () => void) {
   };
 }
 
-/** A bekapcsolt feldolgozások neve a lánc sorrendjében: ugyanez a lista a DSP-sávban és a film adatai alatt. */
-export function useActiveDspNames(t: (key: string) => string): string[] {
+/**
+ * A bekapcsolt feldolgozások neve a lánc sorrendjében: ugyanez a lista a DSP-sávban és a film adatai alatt.
+ * night: az éjszakai mód a futó láncon a Kompresszor helyén dolgozik (ott a saját nevén áll), és ha kell, a Limitert is bekapcsolja;
+ * a felhasználó kapcsolóit nem állítja át.
+ */
+export function useActiveDspNames(t: (key: string) => string, night?: { limiter: boolean }): string[] {
   const modules = useDspStore((s) => s.modules);
   const subsonicOn = useDspStore(isSubsonicOn);
   const phaseSmoothOn = useDspStore(isPhaseSmoothOn);
-  return MODULE_NAME_KEYS.filter(([id]) => (id === "subsonic" ? subsonicOn : id === "phaseSmooth" ? phaseSmoothOn : modules[id])).map(([, key]) => t(key));
+  const on = (id: DspModuleId | "subsonic" | "phaseSmooth") =>
+    id === "subsonic" ? subsonicOn : id === "phaseSmooth" ? phaseSmoothOn : modules[id] || (id === "compressor" && night !== undefined) || (id === "limiter" && night?.limiter === true);
+  return MODULE_NAME_KEYS.filter(([id]) => on(id)).map(([id, key]) => t(id === "compressor" && night ? "video.night" : key));
 }
 
 /** A Most szól DSP-sávja nyitva van-e (a mentett állapot szerint). */
