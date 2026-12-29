@@ -9,7 +9,7 @@ keywords: [Bibliothek, Ordner, Album, NAS, FLAC, MP3, Warteschlange]
 phrases: [wo füge ich meine Musik hinzu, eigene Musik abspielen, Ordner hinzufügen, MP3 abspielen, Musik auf externer Festplatte]
 related: [internetradio, nem-szol-semmi, mashogy-szol]
 checked: 15b7bf5
-source: 9f1389436ea5
+source: 2b608afa8779
 ---
 
 **Kurz gesagt:** Sagen Sie dem Programm, wo Ihre Musik liegt, und es spielt sie nach Alben geordnet ab.
@@ -23,8 +23,8 @@ Browser oder in einer Musik-App, brauchen Sie das nicht: das Programm verarbeite
 
 ## Schritte
 1. Öffnen Sie den Reiter [Bibliothek](ui:view.library) und drücken Sie [Musikordner](ui:lib.roots).
-2. Drücken Sie [Ordner durchsuchen…](ui:library.btnBrowseFolder) und wählen Sie den Ordner. Sehen Sie diese Schaltfläche
-   nicht, nutzen Sie [Durchsuchen…](ui:library.browseBtn).
+2. Drücken Sie [Ordner auf diesem Computer…](ui:library.btnBrowseFolder) und wählen Sie den Ordner. Sehen Sie diese Schaltfläche
+   nicht, nutzen Sie [Ordner auf dem Wiedergabegerät…](ui:library.browseBtn).
 3. Drücken Sie [Speichern](ui:library.btnSave). Das Programm geht den Ordner durch; bei einer großen Sammlung dauert das
    etwas.
 4. Klicken Sie auf dem Reiter [Alben](ui:lib.albums) ein Album an und dann [Wiedergabe](ui:lib.play) daneben. Wenn Sie

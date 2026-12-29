@@ -35,6 +35,16 @@ A Zenetár [Sor](ui:lib.queue) részén a lista fölött egy szalag mutatja az e
 szám szélesebb. Ami már elhangzott, ki van töltve; a most szóló ki van emelve. Ha egy szám hossza nem ismert, a darabja
 csíkozott. Hosszú sornál a darabok összeérnek, és a szalag alatt az áll, hányadik szám szól a hányból.
 
+## Időzítő, ismétlés, jelölés
+A lejátszósáv három pontja alatt vannak, ha a motor tudja őket.
+
+- **[Elalvásidőzítő](ui:video.sleep):** a megadott idő után megáll a zene. Egy perccel előtte szól, és kitolhatod. A [Ki](ui:video.subOff) gombbal kikapcsolod.
+- **[Megállás a szám végén](ui:np.stopAtEnd):** a következő szám nem indul el.
+- **[Részlet ismétlése](ui:video.loop):** az első kattintás a részlet kezdete, a második a vége, a harmadik abbahagyja. A két fogantyú az idővonalon húzható.
+- **[Jelölés ide](ui:video.markHere):** megjegyzi a helyet. A [Jelöléseim](ui:video.myMarks) alatt odaugorhatsz, átnevezheted vagy törölheted.
+
+Rádiónál csak a megállás van meg, hálózati lejátszónál az ismétlés nincs. Más program hangjánál a gomb nem látszik.
+
 ## Mit hallasz tőle?
 Ha a számok mintavételi frekvenciája (a másodpercenkénti hangminták száma) azonos, nincs szünet köztük. Ha eltér, rövid
 szünet lehet.

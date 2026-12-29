@@ -268,7 +268,12 @@ static void testController() {
     again.load("{\"version\":1,\"resume\":true,\"items\":[]}");
     CHECK(!again.night(), "régi videos.json: kikapcsolva");
 
+    // a képességek egyetlen listában: az ablakéi, a végén a "night"; az utolsó gazda régi ablak (nem küld listát)
+    ctl.hostMessage(1, "video_host", J("{\"ready\":true,\"decoders\":[],\"screens\":[],\"features\":[\"remember\",\"valami\"]}"));
+    const std::string st = ctl.stateJson();
+    CHECK(st.find("\"features\":[\"remember\",\"valami\",\"night\"]") != std::string::npos && st.find("\"features\"") == st.rfind("\"features\""), "az ablak képességei után áll");
     ctl.hostMessage(1, "video_host", J("{\"ready\":true,\"mpv\":\"0.41\",\"decoders\":[],\"screens\":[]}"));
+    CHECK(ctl.stateJson().find("\"features\":[\"night\"]") != std::string::npos, "régi ablaknál csak ez van a listában");
     QueueItem it;
     std::string err;
     CHECK(store.add(path, it, &err), "a film felvehető");

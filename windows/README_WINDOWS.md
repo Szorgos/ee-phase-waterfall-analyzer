@@ -23,7 +23,7 @@ Aqulify-Setup.exe /S [/LAUNCH] [/NOAPO] [/DOWNLOADAPO] [/DOWNLOADCABLE] [/D=C:\M
 "C:\Program Files\Aqulify\Uninstall.exe" /uninstall /S
 ```
 
-A `/D=` legyen az utolsó kapcsoló. A `/DOWNLOADCABLE` letölti és telepíti a VB-CABLE hangkábelt ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. Csendes módban a hangkábelt csak ez a kapcsoló kéri; a programon belüli frissítés soha.
+A `/D=` legyen az utolsó kapcsoló; a mappa idézőjelben is állhat, teljes útvonallal. Használhatatlan mappánál a telepítő 1-es kóddal leáll, és nem telepít máshová. A `/DOWNLOADCABLE` letölti és telepíti a VB-CABLE hangkábelt ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. Csendes módban a hangkábelt csak ez a kapcsoló kéri; a programon belüli frissítés soha.
 
 | Kilépési kód (csendes mód) | Jelentés |
 | --- | --- |

@@ -247,6 +247,7 @@ struct VideoWindow::Impl {
         h.changed = [this] { ensureTick(); applyRect(); };
         h.finished = [this] { if (out && !outCloseAt) outCloseAt = GetTickCount64() + 2500; };   // a sor következő filmje ugyanott folytatódik
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
+        h.log = [this](const std::string& s) { log(s); };
         h.audioDevice = [this](const std::string& d) { return audioDevice(d); };
         h.shotDir = platform::shotDir;
         h.shotSaved = [this](const fs::path& f) { lastShot = f; if (thumbs) thumbs->shot(u8Text(f)); };
@@ -633,7 +634,7 @@ struct VideoWindow::Impl {
             thumbs = std::make_unique<Thumbs>(film.api(), emit);
         }
         const auto b = [](bool v) { return v ? "true" : "false"; };
-        std::string s = std::string("{\"ready\":") + b(ok) + ",\"mpv\":\"\",\"decoders\":" + (ok ? film.decodersJson() : "[]") + ",\"audioDrop\":true,\"screens\":[";   // audioDrop: zenét is be lehet húzni
+        std::string s = std::string("{\"ready\":") + b(ok) + ",\"mpv\":\"\",\"decoders\":" + (ok ? film.decodersJson() : "[]") + ",\"features\":" + Film::featuresJson() + ",\"audioDrop\":true,\"screens\":[";   // audioDrop: zenét is be lehet húzni
         const HMONITOR here = MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST);   // ahol az Aqulify ablaka van
         const auto list = screens();
         for (size_t i = 0; i < list.size() && i < 16; ++i) {

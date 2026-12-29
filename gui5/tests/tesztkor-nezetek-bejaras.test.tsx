@@ -8,6 +8,7 @@ import { LANG_LIST, translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore, type LibrarySubTab } from "@/store/playerStore";
+import { useKeysStore } from "@/store/keysStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore, type ActiveModalId } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
@@ -394,6 +395,18 @@ const BEALLITASOK: NezetTerulet[] = (["device", "output", "player", "rate", "gen
   ...(tab === "device" ? {} : { kiveve: /^settings-subtab-/ }),
 }));
 BEALLITASOK.push(
+  {
+    fajl: "beallitasok",
+    nev: "Beállítások – keys",
+    // egy átírt billentyűvel: a visszaállító gombok csak így nyomhatók
+    felallit: () => {
+      const n = beallitas("keys")();
+      useKeysStore.getState().resetAll();
+      useKeysStore.getState().assign("mute", "B");
+      return n;
+    },
+    kiveve: /^settings-subtab-/,
+  },
   { fajl: "beallitasok", nev: "Beállítások – rate, haladó", felallit: beallitas("rate"), nyit: ["btn-ups-advanced-toggle"], kiveve: /^settings-subtab-/ },
   {
     fajl: "beallitasok",

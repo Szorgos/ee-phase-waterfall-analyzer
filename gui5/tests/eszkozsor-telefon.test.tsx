@@ -121,14 +121,14 @@ describe("Eszközsorok telefonméretben: a valódi nézetek", () => {
     expect(group!.getAttribute("role")).toBe("tablist");
   });
 
-  it("Beállítások: az 5 csoport ikon nélküli lista, telefonon tördelhető, a feliratok megmaradnak", async () => {
+  it("Beállítások: a 6 csoport ikon nélküli lista, telefonon tördelhető, a feliratok megmaradnak", async () => {
     await renderView("settings");
     const group = container.querySelector('[data-testid="settings-tablist"]');
     expect(group, "a csoportlista megvan").not.toBeNull();
     expect(group!.classList.contains("aq-set-nav")).toBe(true);
     expect(group!.getAttribute("role")).toBe("tablist");
     const buttons = [...group!.querySelectorAll(":scope > button")];
-    expect(buttons).toHaveLength(5);
+    expect(buttons).toHaveLength(6);
     for (const b of buttons) {
       // a név látható szöveg (nem ikon mögé rejtett felirat), alatta az állapotsor
       expect(b.querySelector(":scope > span")!.textContent!.trim().length).toBeGreaterThan(0);

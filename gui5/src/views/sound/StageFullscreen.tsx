@@ -11,6 +11,7 @@ import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 import { TimeField, VideoTimeline } from "@/views/nowplaying/VideoTimeline";
 import { setKeepDisplayAwake, setWindowFullscreen } from "@/ws/nativeBridge";
+import { keyActionOf } from "@/store/keysStore";
 
 /** Ennyi tétlenség (ms) után halványul el a vezérlősáv és az egérmutató lejátszás közben. */
 export const FULLSCREEN_IDLE_MS = 3000;
@@ -248,14 +249,9 @@ export function StageFullscreen({
         exitFullscreen(false);
         return;
       }
-      if (e.key === " " || e.code === "Space") {
-        const el = e.target as HTMLElement | null;
-        // A nem nyomható gomb (ReasonButton) nem veszi el a szóközt
-        const tag = el?.getAttribute?.("aria-disabled") === "true" ? "" : el?.tagName;
-        if (tag !== "BUTTON" && tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") {
-          e.preventDefault();
-          handlePlayToggle();
-        }
+      if (keyActionOf(e) === "play") {
+        e.preventDefault();
+        handlePlayToggle();
         return;
       }
       if (e.key === "Tab") {

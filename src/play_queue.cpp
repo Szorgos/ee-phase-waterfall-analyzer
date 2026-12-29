@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <unordered_set>
 
@@ -58,7 +59,7 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
         {
             std::lock_guard<std::mutex> lk(m_);
             const int i = indexOfLocked(after);
-            const int j = i < 0 ? -1 : nextIndexLocked(static_cast<size_t>(i));
+            const int j = i < 0 || stopAfter_ == StopAfter::Item ? -1 : nextIndexLocked(static_cast<size_t>(i));
             if (j < 0 || items_[static_cast<size_t>(j)].item.kind == QueueItem::Kind::Video) return false;
             id = items_[static_cast<size_t>(j)].item.id;
         }
@@ -77,6 +78,7 @@ int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, Que
     std::string id;
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (stopAfter_ == StopAfter::Item) return 0;   // a UPnP következő száma sem indul
         const int i = indexOfLocked(after);
         if (i < 0) return -1;
         const int next = nextIndexLocked(static_cast<size_t>(i));
@@ -143,6 +145,7 @@ void PlayQueue::trackLoop() {
         auto cb = played_;
         lk.unlock();
         // a lejátszó és a sor zárja a mérőszál saját zárja nélkül (a zárak sorrendje: lejátszó, utána a sor)
+        stopAfterTick();   // a stepFromMusicEnd előtt: az még a mai állapot szerint indítaná a következő videót
         if (QueueOutput* v = video_.load()) {
             v->queueTick();
             stepFromMusicEnd();
@@ -278,6 +281,63 @@ void PlayQueue::stepFromMusicEnd() {
     openIndex(static_cast<size_t>(next), +1, nullptr);
 }
 
+void PlayQueue::setStopAfter(StopAfter mode, double minutes) {
+    bool nextChanges;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        nextChanges = (stopAfter_ == StopAfter::Item) != (mode == StopAfter::Item);
+        stopAfter_ = mode;
+        if (mode == StopAfter::Time)
+            stopAt_ = std::chrono::steady_clock::now() +
+                      std::chrono::milliseconds(static_cast<int64_t>(std::clamp(minutes, 0.0, kMaxStopMinutes) * 60000.0));
+    }
+    if (nextChanges) refreshPlayer();   // a már előre dekódolt következő szám sem szólhat meg, illetve újra jöhet
+}
+
+std::string PlayQueue::stopAfterJson() const {
+    std::lock_guard<std::mutex> lk(m_);
+    if (stopAfter_ == StopAfter::Off) return "";
+    if (stopAfter_ == StopAfter::Item) return "{\"mode\":\"item\"}";
+    const double left = std::chrono::duration<double>(stopAt_ - std::chrono::steady_clock::now()).count();
+    return "{\"mode\":\"time\",\"left\":" + std::to_string(static_cast<int>(std::ceil(std::max(0.0, left)))) + "}";
+}
+
+std::string PlayQueue::loopJson() const {
+    double a = -1.0, b = -1.0;
+    if (!out().loopPoints(a, b)) return "";
+    return "{\"a\":" + num(a) + (b >= 0.0 ? ",\"b\":" + num(b) : std::string()) + "}";
+}
+
+void PlayQueue::stopAfterTick() {
+    StopAfter mode;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        mode = stopAfter_;
+        if (mode == StopAfter::Off || (mode == StopAfter::Time && std::chrono::steady_clock::now() < stopAt_)) {
+            stopIdleTicks_ = 0;
+            return;
+        }
+    }
+    QueueOutput& o = out();
+    bool done;
+    if (mode == StopAfter::Time) {
+        const bool local = &o != &local_ && player_.isPlaying();   // a gépen szóló rádió vagy UPnP, streamer-cél mellett is
+        done = local || o.info().playing;
+        if (o.info().playing || &o == video_.load()) o.command("pause", 0.0);   // a most nyíló film is szünettel induljon
+        if (local) player_.pause();
+    } else {
+        // a szám végigszólt; a filmét az afterVideo kezeli
+        done = &o == &musicOut() && o.ended();
+        if (done) endHandled_ = o.currentToken();
+        else if (o.hasTrack()) { stopIdleTicks_ = 0; return; }
+    }
+    // Két tétel között rövid ideig nincs mit megállítani: a beállítás addig él, különben a következő tétel végigszólna
+    if (!done && (opening_.load() > 0 || ++stopIdleTicks_ < 8)) return;
+    stopIdleTicks_ = 0;
+    std::lock_guard<std::mutex> lk(m_);
+    if (stopAfter_ == mode && (mode == StopAfter::Item || std::chrono::steady_clock::now() >= stopAt_)) stopAfter_ = StopAfter::Off;
+}
+
 void PlayQueue::videoEnded(uint64_t token) {
     post([this, token] { afterVideo(token, false, false); });
 }
@@ -291,6 +351,10 @@ void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
         std::lock_guard<std::mutex> lk(m_);
         const int i = indexOfLocked(token);
         if (i < 0 || currentUid_ != token) return;   // közben más indult
+        if (!failed && stopAfter_ == StopAfter::Item) {
+            stopAfter_ = StopAfter::Off;
+            return;
+        }
         if (!failed) {
             videoFails_ = 0;
             next = nextIndexLocked(static_cast<size_t>(i));
@@ -306,6 +370,11 @@ bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
 }
 
 bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen) {
+    struct Opening {
+        std::atomic<int>& n;
+        explicit Opening(std::atomic<int>& c) : n(c) { ++n; }
+        ~Opening() { --n; }
+    } opening(opening_);
     std::lock_guard<std::mutex> open(openM_);
     if (openGen_.load() != gen) return true;   // újabb indítás előzte meg
     std::string lastError = "unknown";

@@ -29,7 +29,8 @@ export type HelpTopic =
   | `library.${LibrarySubTab}`
   | `settings.${SettingsTabId}`
   | `tool.${ToolTopic}`
-  | "cover";
+  | "cover"
+  | "film";
 
 export const HELP_TOPICS: Record<HelpTopic, string> = {
   "module.eq": "parametrikus-eq",
@@ -62,6 +63,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "settings.player": "kizarolagos-mod-asio",
   "settings.rate": "felmintavetelezes",
   "settings.general": "megjelenes-nyelv",
+  "settings.keys": "billentyuk",
   "tool.autoeq": "kesz-profil-fejhallgatohoz",
   "tool.room": "elso-szobameres",
   "tool.measure": "gorbek-olvasasa",
@@ -77,4 +79,5 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "tool.autoprofile": "auto-profil",
   "tool.quality": "hangminoseg-fokozatok",
   cover: "most-szol-jelut",
+  film: "film-nezese",
 };

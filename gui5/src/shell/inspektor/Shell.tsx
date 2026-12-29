@@ -25,6 +25,7 @@ import {
   type InspectorDock,
 } from "./useInspectorDock";
 import "./shell.css";
+import { keyActionOf, VIEW_KEYS } from "@/store/keysStore";
 
 /**
  * E2 · Inspektor keret (DESIGN.md 2. és 2.1 pont + V3 1b; a fejléc és a lejátszósáv az elfogadott A terv szerint, K2)
@@ -296,50 +297,28 @@ export function InspektorShell({
     }
   }, [inspectorOpen, hasInspector, isDrawer]);
 
-  // Alt+1…5 munkaterület-váltás, Space lejátszás/szünet és Escape az inspektor fiók bezárásához (F-019)
+  // Munkaterület-váltás, lejátszás/szünet (átírható billentyűk, keysStore) és Escape az inspektor fiók bezárásához (F-019)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && inspectorOpen && !document.querySelector('[role="menu"]')) {
         onCloseInspector();
         return;
       }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        const idx = Number.parseInt(e.key, 10) - 1;
-        if (idx >= 0 && idx < navItems.length) {
-          const item = navItems[idx];
-          if (item) {
-            e.preventDefault();
-            onSelectView(item.id);
-          }
-        }
+      if (e.defaultPrevented) return;
+      const action = keyActionOf(e);
+      const item = action && navItems.find((n) => VIEW_KEYS[n.id as keyof typeof VIEW_KEYS] === action);
+      // Az EQ-fejléc menüi csukva is a lapon maradnak (keepMounted), `data-closed` jelöléssel: azok nem nyitott ablakok
+      const open = ':is([role="dialog"], [role="alertdialog"]):not([data-closed])';
+      if (item) {
+        // Nyitott párbeszéd mögött a nézet nem vált (a teljes képernyős film nem párbeszéd: onnan ma is át lehet lépni)
+        if (document.querySelector(`${open}:not(.aq-vid-fs)`)) return;
+        e.preventDefault();
+        onSelectView(item.id);
         return;
       }
-      // Szóköz: lejátszás/szünet, ha nincs aktív beviteli mező, gomb vagy nyitott dialógus
-      if (
-        e.code === "Space" &&
-        !e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.shiftKey &&
-        onSpacePlayPause
-      ) {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase() ?? "";
-        const isEditable =
-          tag === "input" ||
-          tag === "textarea" ||
-          tag === "select" ||
-          // A nem nyomható gomb (ReasonButton) fókuszban sem veszi el a szóközt: a Következő a sor végén ilyenné válik
-          (tag === "button" && target?.getAttribute("aria-disabled") !== "true") ||
-          tag === "a" ||
-          Boolean(target?.isContentEditable) ||
-          target?.getAttribute("role") === "slider" ||
-          target?.getAttribute("role") === "tab" ||
-          target?.getAttribute("role") === "menuitem" ||
-          target?.getAttribute("role") === "menuitemradio";
-        // Az EQ-fejléc menüi csukva is a lapon maradnak (keepMounted), `data-closed` jelöléssel: azok nem nyitott ablakok
-        const hasDialog = Boolean(document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([data-closed])'));
-        if (!isEditable && !hasDialog) {
+      // Lejátszás/szünet, ha nincs aktív beviteli mező, gomb vagy nyitott dialógus
+      if (onSpacePlayPause && action === "play") {
+        if (!document.querySelector(open)) {
           e.preventDefault();
           onSpacePlayPause();
         }

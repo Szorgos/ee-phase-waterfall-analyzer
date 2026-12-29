@@ -10,6 +10,7 @@
 #include "mini_json.hpp"
 #include "mpv_api.hpp"
 #include "opened_files.hpp"
+#include "video_film.hpp"
 #include "video_thumbs.hpp"
 #include "video_types.hpp"
 
@@ -48,13 +49,6 @@ namespace json = ee_analyzer::json;
 namespace {
 
 std::string q(const std::string& s) { return "\"" + ee_analyzer::media::jsonEscape(s) + "\""; }
-std::string num(double v) {
-    char b[48];
-    g_ascii_formatd(b, sizeof b, "%.3f", std::isfinite(v) ? v : 0.0);
-    return b;
-}
-double dbl(const std::string& s) { return s.empty() ? 0.0 : g_ascii_strtod(s.c_str(), nullptr); }
-
 /** A kép legfeljebb ennyivel nagyobb a lyuknál minden oldalon, feketével: átméretezéskor a lyuk egy kockával megelőzheti. */
 constexpr int kEdge = 48;
 /** A perem oldalanként; a webes nézet szélén túl nem mehet, mert ott már az ablakon kívül látszana. */
@@ -62,15 +56,6 @@ struct Edges {
     int l = 0, t = 0, r = 0, b = 0;
     bool operator==(const Edges&) const = default;
 };
-/** A pillanatkép kérésének jele a libmpv válaszában. */
-constexpr uint64_t kShotReply = 7;
-constexpr uint64_t kAskReply = 100;
-/** A mélysugárzó-csatorna alapállása: nincs a lekeverésben (ahogy a libmpv sem keveri bele). */
-constexpr double kLfeOff = -100;
-
-/** Az azonosító nem az útvonal: a lap és a motor csak ezt látja. */
-bool isUrl(const std::string& p) { return p.find("://") != std::string::npos; }
-
 struct Rect { int x = 0, y = 0, w = 0, h = 0; bool shown = false; };
 
 /** Összeomlás-jel: ha a felület videó közben hal meg, a következő indulás gyorsítás nélkül próbálja. */
@@ -89,50 +74,28 @@ struct VideoWindow::Impl {
 
     aq_mpv::Api api;
     std::string apiError;
-    bool apiTried = false, apiOk = false, safeMode = false;
-    aq_mpv::Handle* mpv = nullptr;
+    bool apiTried = false, saidSafe = false;
     aq_mpv::RenderContext* rc = nullptr;
 
-    // a mostani tétel (csak a fő szál)
-    uint64_t token = 0, stopping = 0;
-    std::string path, title;
-    std::string decoders;                    // a libmpv dekóderlistája (JSON)
-    bool startPaused = false, slowSeek = false;
-    gint64 seekAt = 0;
-    double lastPos = 0, seekTo = -1;         // az utolsó valódi hely, és a még nem teljesült tekerés célja
-    static constexpr gint64 kSlowSeekUs = 1500000;
-    bool loaded = false, ended = false, paused = false, wantVideo = true, webSubs = false;
-    std::string hwdec;
     bool oldCard = false;                    // a videókártya nem tud OpenGL 3.2-t (kb. 2012 előtti)
     std::unique_ptr<Thumbs> thumbs;          // csak ha van libmpv
-    std::filesystem::path shotFile, lastShot; // az éppen mentett és a legutóbb elmentett pillanatkép
-    bool shotInPictures = false;
+    std::filesystem::path lastShot;          // a legutóbb elmentett pillanatkép
     // a kép másik kijelzőn: saját, teljes képernyős ablak; a főablakban (Waylanden) kis élő kép marad
     GtkWidget* out = nullptr;
     GdkMonitor* outMonitor = nullptr;
     std::string outId, outName;
     int outNumber = 0;                       // a kijelző sorszáma a megnyitáskor (névtelen kijelző kiírásához)
     guint outTimer = 0;
-    double centerDb = 0, lfeDb = kLfeOff;    // 5.1-es hang lekeverése
     std::vector<std::string> dragged;        // az ablak fölött húzott film- és hangfájlok
     bool draggedAny = false;                 // húztak-e egyáltalán fájlt
-    double stillPos = -1;                    // a hely, amíg nem halad
-    gint64 stillSince = 0;
-    bool stillAudio = false;
-    static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
-    std::array<std::string, 5> answers;
-    int asked = 0;                           // ennyi válasz hiányzik még
-    bool askAgain = false;
-    uint64_t askedFor = 0;
-    guint posTimer = 0, loadTimer = 0;
+    guint filmTimer = 0;                     // csak film közben jár
 
     Rect rect;
     bool transparent = false;
     gulong drawHook = 0;
     std::atomic<gint64> frameAsked{ 0 };     // X11: mikor szólt a lejátszó a mostani kockáért (bármely szálról)
     double late = 0, leadSet = 0;            // X11: ennyi idő alatt készül el egy kocka, és ennyivel adjuk később a hangot
-    double userDelay = 0;                    // a hang eltolása, ahogy a felhasználó beállította
-    double subPos = 100, lift = 0;   // lift: ennyi képpontot takarnak alul a lap vezérlői
+    double lift = 0;                         // ennyi képpontot takarnak alul a lap vezérlői
     GtkCssProvider* css = nullptr;
 
     // X11: GtkGLArea
@@ -156,6 +119,7 @@ struct VideoWindow::Impl {
     bool xwant = false, xhas = false;
     int xw = 16, xh = 16, xscale = 1;
 #endif
+    Film film{ host(), options(), crashMark() };   // a film vezérlése: a közös kód; csak a fő szál
 
     bool wayland() const {
 #ifdef GDK_WINDOWING_WAYLAND
@@ -166,504 +130,57 @@ struct VideoWindow::Impl {
     }
 
     // ------------------------------------------------------------------ libmpv
-    std::string prop(const char* name) const {
-        if (!mpv) return {};
-        char* s = api.get_property_string(mpv, name);
-        std::string r = s ? s : "";
-        if (s) api.free(s);
-        return r;
+    static Film::Options options() {
+        Film::Options o{ { "ao", "pipewire" }, { "audio-client-name", ee_analyzer::livesrc::kOwnVideoName } };   // erről ismeri fel a motor a saját videót
+        for (const char* ca : { "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem" })
+            if (g_file_test(ca, G_FILE_TEST_EXISTS)) { o.emplace_back("tls-ca-file", ca); o.emplace_back("tls-verify", "yes"); break; }
+        return o;
     }
-    void set(const char* name, const std::string& v) { if (mpv) api.set_property_string(mpv, name, v.c_str()); }
-    void cmd(std::initializer_list<std::string> args) {
-        if (!mpv) return;
-        std::vector<const char*> a;
-        for (const auto& s : args) a.push_back(s.c_str());
-        a.push_back(nullptr);
-        api.command_async(mpv, 0, a.data());
+
+    Film::Host host() {
+        Film::Host h;
+        h.emit = [this](const std::string& s) { emit(s); };
+        h.wake = [this] { g_idle_add(+[](gpointer d) -> gboolean { static_cast<Impl*>(d)->film.drain(); return G_SOURCE_REMOVE; }, this); };
+        h.ensureOutput = [this] { return ensureOutput(); };
+        // Régi kártya: 1080p-nél a dekódere kb. 56 képet bír (i5-520M, mérve), a processzor ennek többszörösét. Efölött a kép
+        // lemaradna a hangtól.
+        h.tooMuchForGpu = [this](double load) { return oldCard && load > 1920.0 * 1088 * 40; };
+        h.setScreen = [this](const std::string& id) { setScreen(id); };
+        h.onOtherScreen = [this] { return out != nullptr; };
+        h.changed = [this] { applyRect(); };
+        h.finished = [this] { closeOutLater(); };
+        h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
+        h.audioDevice = [](const std::string& d) { return "pipewire/" + d; };
+        h.shotDir = [] {
+            const char* pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+            const bool has = pics && *pics;
+            return std::pair{ std::filesystem::path(has ? pics : g_get_home_dir()), has };
+        };
+        h.shotSaved = [this](const std::filesystem::path& f) { lastShot = f; if (thumbs) thumbs->shot(f.string()); };
+        h.log = [](const std::string& s) { std::cerr << s << "\n"; };
+        return h;
     }
 
     bool ensureApi() {
         if (!apiTried) {
             apiTried = true;
-            apiOk = api.load(apiError);
-            if (!apiOk) std::cerr << "[Videó] A lejátszókönyvtár nem elérhető: " << apiError << "\n";
+            if (api.load(apiError)) film.setApi(api);
+            else std::cerr << "[Videó] A lejátszókönyvtár nem elérhető: " << apiError << "\n";
         }
-        return apiOk;
-    }
-
-    bool ensureMpv() {
-        if (mpv) return true;
-        if (!ensureApi()) return false;
-        setlocale(LC_NUMERIC, "C");   // a libmpv megköveteli
-        mpv = api.create();
-        if (!mpv) return false;
-        const auto opt = [&](const char* k, const char* v) { api.set_option_string(mpv, k, v); };
-        opt("config", "no");
-        opt("load-scripts", "no");
-        opt("ytdl", "no");
-        opt("terminal", "no");
-        opt("input-default-bindings", "no");
-        opt("osc", "no");
-        opt("osd-level", "0");
-        opt("access-references", "no");         // a film nem nyithat meg más fájlokat
-        opt("vo", "libmpv");
-        opt("framedrop", "decoder+vo");         // ha a gép nem bírja, a kép ritkul, de a hangtól nem marad le
-        opt("video-timing-offset", "0");        // a képkocka a kitűzött időben jön, nem 50 ms-mal előbb
-        opt("hwdec", safeMode ? "no" : "auto-safe");
-        opt("ao", "pipewire");
-        opt("audio-client-name", ee_analyzer::livesrc::kOwnVideoName);   // erről ismeri fel a motor a saját videót
-        opt("audio-channels", "stereo");        // a DSP-lánc kétcsatornás
-        opt("audio-format", "float");           // egész mintás 5.1-nél a lekeverés különben már a lánc előtt levágna 1,0-nál
-        opt("keep-open", "yes");                // a végén az utolsó kocka marad; a sor léptetése a motoré
-        opt("sub-auto", "fuzzy");               // felirat a film mellől
-        // tekerés és folytatás után az épp látszó felirat is kell: a sora a hely előtt kezdődött
-        opt("demuxer-mkv-subtitle-preroll", "yes");
-        opt("demuxer-mkv-subtitle-preroll-secs", "8");
-        opt("load-unsafe-playlists", "no");
-        opt("network-timeout", "20");
-        for (const char* ca : { "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem" })
-            if (g_file_test(ca, G_FILE_TEST_EXISTS)) { opt("tls-ca-file", ca); opt("tls-verify", "yes"); break; }
-        // a szöveges felirat, ha a libmpv rajzolja (másik kijelzőn): ugyanolyan sötét dobozban, mint a lapon
-        opt("sub-border-style", "background-box");
-        opt("sub-back-color", "#DB0C0B0A");
-        opt("force-window", "no");
-        if (api.initialize(mpv) < 0) {
-            api.terminate_destroy(mpv);
-            mpv = nullptr;
-            return false;
-        }
-        api.hook_add(mpv, 0, "on_preloaded", 0);
-        api.observe_property(mpv, 1, "pause", aq_mpv::kFlag);
-        api.observe_property(mpv, 2, "eof-reached", aq_mpv::kFlag);
-        api.observe_property(mpv, 3, "sub-text", aq_mpv::kString);
-        api.observe_property(mpv, 4, "hwdec-current", aq_mpv::kString);
-        api.observe_property(mpv, 5, "current-tracks/sub/id", aq_mpv::kString);
-        api.observe_property(mpv, 6, "current-tracks/audio/id", aq_mpv::kString);
-        api.observe_property(mpv, 7, "audio-params/channels", aq_mpv::kString);
-        api.set_wakeup_callback(mpv, [](void* p) {
-            g_idle_add(+[](gpointer d) -> gboolean { static_cast<Impl*>(d)->drain(); return G_SOURCE_REMOVE; }, p);
-        }, this);
-        return true;
-    }
-
-    void event(uint64_t t, const std::string& body) { emit("{\"token\":" + std::to_string(t) + "," + body + "}"); }
-    /**
-     * Mire vár a kép: "audio" (a hosszú lánc még nem szól; a hang helye a kép mögött van), "cache" (hálózat vagy lassú
-     * lemez), "" ha halad vagy kStillMs-nál rövidebb ideje áll.
-     */
-    std::string waiting(double pos, const std::string& audioPts) {
-        constexpr int kStillMs = 500;
-        const gint64 now = g_get_monotonic_time();
-        if (paused || ended || std::abs(pos - stillPos) > 0.02) { stillPos = pos; stillSince = now; stillAudio = false; return {}; }
-        if (!audioPts.empty() && dbl(audioPts) < pos - 0.1) stillAudio = true;   // a szakasz végéig ez az ok, a hang beértekor is
-        if (now - stillSince < kStillMs * 1000) return {};
-        return stillAudio ? "audio" : "cache";
-    }
-
-    /**
-     * A hely és a mérések jelentése. A lekérdezés nem vár: X11-en ez a szál rajzol is, és a várakozó lekérdezés a libmpv-vel
-     * egymásra várva néha több képkockát késleltetett. A válaszok a drain()-be érkeznek, az utolsónál megy ki az esemény.
-     */
-    void position() {
-        if (token == 0 || !loaded) return;
-        if (asked > 0) { askAgain = true; return; }   // egy kérés már úton van: utána a legfrissebb állapot is kimegy
-        askAgain = false;
-        askedFor = token;
-        for (size_t i = 0; i < kAsk.size(); ++i)
-            if (api.get_property_async(mpv, kAskReply + i, kAsk[i], aq_mpv::kString) >= 0) ++asked;
-    }
-    void answer(const aq_mpv::Event& e) {
-        const size_t i = static_cast<size_t>(e.userdata - kAskReply);
-        const auto* p = static_cast<aq_mpv::EventProperty*>(e.data);
-        answers[i] = e.error >= 0 && p && p->format == aq_mpv::kString && p->data ? *static_cast<char**>(p->data) : "";
-        if (--asked > 0) return;
-        if (askAgain || token != askedFor) { position(); return; }   // közben változott valami (szünet, másik film)
-        if (token == 0 || !loaded) return;
-        const double pos = dbl(answers[0]);
-        if (seekTo < 0 || std::abs(pos - seekTo) < 30) { lastPos = pos; seekTo = -1; }   // a kért helytől messze: a tekerés nem sikerült
-        event(token, "\"event\":\"position\",\"position\":" + num(pos) + ",\"wait\":\"" + waiting(pos, answers[1]) + "\",\"playing\":" +
-                         (!paused && !ended ? "true" : "false") + ",\"avsyncMs\":" + num(1000 * dbl(answers[2])) +
-                         ",\"dropped\":" + std::to_string(static_cast<int>(dbl(answers[3]))) +
-                         ",\"frame\":" + std::to_string(static_cast<long long>(dbl(answers[4]))));
-    }
-
-    /**
-     * A „vége” jöhet attól is, hogy a meghajtó vagy a hálózat film közben eltűnt: a libmpv az olvasási hibát is a fájl
-     * végének veszi. Ha a film vége még messze van, megnézzük, olvasható-e a fájl vége; ha igen (csonka fájl), az tényleg a vége.
-     */
-    bool lostSource() {
-        const double d = dbl(prop("duration"));
-        if (d <= 0 || lastPos > d - std::max(10.0, d * 0.02)) return false;
-        if (isUrl(path)) return true;
-        std::ifstream f(path, std::ios::binary);
-        char c;
-        return !f || !f.seekg(-1, std::ios::end) || !f.get(c);
-    }
-
-    /** Van-e a libmpv-ben dekóder a kodekhez (a lista a program futása alatt nem változik). */
-    bool decodable(const std::string& codec) {
-        if (decoders.empty()) decoders = prop("decoder-list");
-        return codec.empty() || decoders.empty() || decoders.find("\"codec\":\"" + codec + "\"") != std::string::npos;
-    }
-
-    /**
-     * A fájl megnyílt, de a libmpv még nem választott sávot, és ránk vár ("on_preloaded" horog): mielőtt bármi megszólalna,
-     * megnézzük, van-e dekóder a képhez. Ha egy hangsávhoz nincs, az nem lehet a választott, amíg van másik lejátszható; ha
-     * egyik sem az, a film hang nélkül megy, és a lap ezt kimondja.
-     */
-    void onOpened() {
-        if (token == 0) return;
-        std::string missing;
-        bool picture = false, allAudio = true;
-        int sound = 0;
-        bool soundDefault = false;
-        double load = 0;   // a legnagyobb képsáv képpontja másodpercenként
-        for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
-            const std::string t = "track-list/" + std::to_string(i) + "/", type = prop((t + "type").c_str()), codec = prop((t + "codec").c_str());
-            const bool ok = decodable(codec);
-            if (type == "video" && prop((t + "albumart").c_str()) != "yes") {
-                if (ok) {
-                    picture = true;
-                    load = std::max(load, dbl(prop((t + "demux-w").c_str())) * dbl(prop((t + "demux-h").c_str())) * dbl(prop((t + "demux-fps").c_str())));
-                }
-                else if (missing.empty()) missing = codec;
-            } else if (type == "audio") {
-                if (!ok) { allAudio = false; continue; }
-                const bool def = prop((t + "default").c_str()) == "yes";
-                if (sound == 0 || (def && !soundDefault)) { sound = static_cast<int>(dbl(prop((t + "id").c_str()))); soundDefault = def; }
-            }
-        }
-        if (!picture && !missing.empty()) { noPicture(missing); return; }
-        // Régi kártya: 1080p-nél a dekódere kb. 56 képet bír (i5-520M, mérve), a processzor ennek többszörösét. Efölött a kép
-        // lemaradna a hangtól. Itt dől el, a dekóder indulása előtt: film közben a váltás elnémítaná a hangot.
-        if (oldCard && !safeMode) set("hwdec", load > 1920.0 * 1088 * 40 ? "no" : "auto-safe");
-        if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
-    }
-
-    /** Nincs mit mutatni: a film megáll, mielőtt a hangja elindulna. */
-    void noPicture(const std::string& missing) {
-        const uint64_t t = token;
-        token = 0;
-        cmd({ "stop" });
-        idle();
-        closeOutLater();
-        event(t, missing.empty() ? "\"event\":\"error\",\"code\":\"not_media\""
-                                 : "\"event\":\"error\",\"code\":\"no_decoder\",\"codec\":" + q(missing));
-    }
-
-    void drain() {
-        while (mpv) {
-            const aq_mpv::Event* e = api.wait_event(mpv, 0);
-            if (e->id == aq_mpv::kNone) return;
-            if (e->id == aq_mpv::kPropertyChange) onProperty(*static_cast<aq_mpv::EventProperty*>(e->data));
-            else if (e->id == aq_mpv::kHook) {
-                const uint64_t id = static_cast<aq_mpv::EventHook*>(e->data)->id;   // az esemény a következő hívásig érvényes
-                onOpened();
-                api.hook_continue(mpv, id);
-            }
-            else if (e->id == aq_mpv::kPlaybackRestart) onRestart();
-            else if (e->id == aq_mpv::kGetPropertyReply && e->userdata >= kAskReply && e->userdata < kAskReply + kAsk.size()) answer(*e);
-            else if (e->id == aq_mpv::kCommandReply && e->userdata == kShotReply) shotDone(e->error >= 0);
-            else if (e->id == aq_mpv::kEndFile) onEnd(*static_cast<aq_mpv::EventEndFile*>(e->data));
-        }
-    }
-
-    void onProperty(const aq_mpv::EventProperty& p) {
-        const std::string name = p.name;
-        const bool flag = p.format == aq_mpv::kFlag && p.data && *static_cast<int*>(p.data);
-        const std::string text = p.format == aq_mpv::kString && p.data ? *static_cast<char**>(p.data) : "";
-        if (name == "pause") {
-            paused = flag;
-            position();
-        } else if (name == "eof-reached") {
-            if (flag && token && loaded && !ended && lostSource()) {
-                const uint64_t t = token;
-                token = 0;
-                cmd({ "stop" });
-                idle();
-                closeOutLater();
-                event(t, "\"event\":\"error\",\"code\":\"read\",\"position\":" + num(lastPos));
-            } else if (flag && token && loaded && !ended) {
-                ended = true;
-                event(token, "\"event\":\"ended\"");
-            } else if (!flag && ended) {   // visszatekerés a végéről
-                ended = false;
-                set("pause", "no");
-                position();
-            }
-        } else if (name == "sub-text") {
-            if (token) event(token, "\"event\":\"subtitle\",\"text\":" + q(webSubs ? text : ""));
-        } else if (name == "audio-params/channels") {
-            applyMix();
-        } else if (name == "hwdec-current") {
-            if (text != hwdec) { hwdec = text; if (loaded) sendLoaded(); }
-        } else if (name == "current-tracks/sub/id" || name == "current-tracks/audio/id") {
-            if (!loaded) return;
-            chooseSubRenderer();
-            sendLoaded();   // a felület a tényleges sávot mutatja
-        }
-    }
-
-    /** A sima szöveges feliratot a lap rajzolja (a gombok fölé tud csúszni); a formázottat és a képest a libmpv a képre. */
-    void chooseSubRenderer() {
-        const std::string c = prop("current-tracks/sub/codec");
-        webSubs = !out && (c == "subrip" || c == "webvtt" || c == "mov_text" || c == "text");   // a másik kijelzőn nincs lap
-        set("sub-visibility", webSubs ? "no" : "yes");
-        if (token) event(token, "\"event\":\"subtitle\",\"text\":" + q(webSubs ? prop("sub-text") : ""));
-    }
-
-    void onRestart() {
-        if (token == 0) return;
-        if (seekAt && g_get_monotonic_time() - seekAt > kSlowSeekUs) slowSeek = true;
-        seekAt = 0;
-        if (loaded) { position(); return; }
-        if (!prop("video-params/w").empty()) { finishLoad(); return; }
-        // még nincs kép: vagy rögtön jön, vagy nincs hozzá dekóder
-        if (!loadTimer)
-            loadTimer = g_timeout_add(400, +[](gpointer d) -> gboolean {
-                auto* s = static_cast<Impl*>(d);
-                s->loadTimer = 0;
-                if (s->token && !s->loaded) s->finishLoad();
-                return G_SOURCE_REMOVE;
-            }, this);
-    }
-
-    void finishLoad() {
-        const int n = static_cast<int>(dbl(prop("track-list/count")));
-        std::string missing;
-        bool picture = false;
-        for (int i = 0; i < n; ++i) {
-            const std::string t = "track-list/" + std::to_string(i) + "/";
-            if (prop((t + "type").c_str()) != "video" || prop((t + "albumart").c_str()) == "yes") continue;
-            if (prop((t + "selected").c_str()) == "yes") picture = true;
-            else if (missing.empty()) missing = prop((t + "codec").c_str());
-        }
-        if (!picture) {   // a libmpv ilyenkor csak a hangot játszaná, hiba nélkül
-            noPicture(missing);
-            return;
-        }
-        loaded = true;
-        if (!startPaused) set("pause", "no");
-        chooseSubRenderer();
-        sendLoaded();
-        position();
-    }
-
-    /**
-     * A film H.264-es, a processzor dekódolja, és a rendszer lejátszókönyvtára csak a szűkített, egyetlen magot használó
-     * dekódert ismeri. Nagyobb felbontásnál ez a szűk keresztmetszet akkor is, ha a gép bírná (mérve: 24–35 kép/mp, a teljes
-     * készlettel ugyanott 134–196).
-     */
-    bool slowH264() {
-        if (!(hwdec.empty() || hwdec == "no") || prop("current-tracks/video/codec") != "h264") return false;
-        if (decoders.empty()) decoders = prop("decoder-list");
-        json::Value v;
-        if (!json::parse(decoders, v) || v.type != json::Value::Type::Array) return false;
-        bool narrow = false;
-        for (const auto& d : v.arr) {
-            const std::string codec = d.get("codec") ? d.get("codec")->stringOr("") : "", driver = d.get("driver") ? d.get("driver")->stringOr("") : "";
-            if (codec != "h264") continue;
-            if (driver == "h264") return false;   // a teljes, többszálú dekóder is megvan
-            if (driver == "libopenh264") narrow = true;
-        }
-        return narrow;
-    }
-
-    void sendLoaded() {
-        std::string s = "\"event\":\"loaded\",\"duration\":" + num(dbl(prop("duration"))) + ",\"width\":" +
-                        std::to_string(static_cast<int>(dbl(prop("width")))) + ",\"height\":" + std::to_string(static_cast<int>(dbl(prop("height")))) +
-                        ",\"fps\":" + num(dbl(prop("container-fps"))) + ",\"vcodec\":" + q(prop("current-tracks/video/codec")) +
-                        ",\"acodec\":" + q(prop("current-tracks/audio/codec")) + ",\"hdr\":" +
-                        (prop("video-params/gamma") == "pq" || prop("video-params/gamma") == "hlg" ? "true" : "false") + ",\"hwdec\":" +
-                        q(hwdec == "no" ? "" : hwdec) + (slowH264() ? ",\"slowDecoder\":true" : "") + ",\"container\":" + q(prop("file-format")) + ",\"bytes\":" +
-                        std::to_string(static_cast<long long>(dbl(prop("file-size")))) + ",\"aid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/audio/id")))) +
-                        ",\"sid\":" + std::to_string(static_cast<int>(dbl(prop("current-tracks/sub/id")))) + ",\"tracks\":[";
-        const int n = std::min(64, static_cast<int>(dbl(prop("track-list/count"))));
-        bool first = true;
-        for (int i = 0; i < n; ++i) {
-            const std::string t = "track-list/" + std::to_string(i) + "/";
-            const auto get = [&](const char* k) { return prop((t + k).c_str()); };
-            if (get("albumart") == "yes") continue;
-            s += (first ? "{" : ",{") + std::string("\"id\":") + std::to_string(static_cast<int>(dbl(get("id")))) + ",\"kind\":" + q(get("type")) +
-                 ",\"lang\":" + q(get("lang")) + ",\"title\":" + q(get("title")) + ",\"codec\":" + q(get("codec")) + ",\"channels\":" +
-                 std::to_string(static_cast<int>(dbl(get("demux-channel-count")))) + (decodable(get("codec")) ? "}" : ",\"playable\":false}");
-            first = false;
-        }
-        s += "],\"chapters\":[";
-        const int c = std::min(500, static_cast<int>(dbl(prop("chapters"))));
-        for (int i = 0; i < c; ++i) {
-            const std::string t = "chapter-list/" + std::to_string(i) + "/";
-            s += (i ? ",{" : "{") + std::string("\"t\":") + num(dbl(prop((t + "time").c_str()))) + ",\"title\":" + q(prop((t + "title").c_str())) + "}";
-        }
-        event(token, s + "]");
-    }
-
-    void onEnd(const aq_mpv::EventEndFile& e) {
-        if (stopping) {
-            const uint64_t t = stopping;
-            stopping = 0;
-            idle();
-            event(t, "\"event\":\"stopped\"");
-            return;
-        }
-        if (token == 0 || e.reason != aq_mpv::kError) return;   // egy új megnyitás váltotta le
-        std::error_code ec;
-        const bool there = std::filesystem::is_regular_file(path, ec);
-        const char* code = !there ? "not_found" : e.error == aq_mpv::kUnknownFormat || e.error == aq_mpv::kNothingToPlay ? "not_media" : "failed";
-        if (isUrl(path)) code = "network";
-        const uint64_t t = token;
-        token = 0;
-        idle();
-        closeOutLater();
-        event(t, std::string("\"event\":\"error\",\"code\":\"") + code + "\"");
-    }
-
-    /** Nincs betöltött film: a mérés és az összeomlás-jel is megszűnik. */
-    void idle() {
-        loaded = ended = false;
-        if (posTimer) { g_source_remove(posTimer); posTimer = 0; }
-        if (loadTimer) { g_source_remove(loadTimer); loadTimer = 0; }
-        if (thumbs) thumbs->film(0, "");
-        std::error_code ec;
-        std::filesystem::remove(crashMark(), ec);
-    }
-
-    // ------------------------------------------------------------------ parancsok a laptól
-    static std::string track(const json::Value* v) {
-        const double d = v ? v->numberOr(0) : 0;
-        return d < 0 ? "no" : d < 1 ? "auto" : std::to_string(static_cast<int>(d));
+        return film.haveApi();
     }
 
     void open(const json::Value& r) {
-        const auto str = [&](const char* k) { const json::Value* v = r.get(k); return v ? v->stringOr("") : std::string(); };
-        const auto t = static_cast<uint64_t>(r.get("token") ? r.get("token")->numberOr(0) : 0);
-        if (t == 0) return;
-        if (!ensureMpv() || !ensureOutput()) {
-            event(t, "\"event\":\"error\",\"code\":\"no_player\"");
-            return;
-        }
-        path = str("path");
-        const bool url = isUrl(path);
-        if (url ? !ee_analyzer::player::isVideoUrl(path) : path.empty() || path[0] != '/') {   // mást a motor sem küld
-            event(t, "\"event\":\"error\",\"code\":\"not_found\"");
-            return;
-        }
-        // hálózati film csak a hálózatról hivatkozhat tovább (pl. élő adás darabjai); helyi film semmire
-        set("access-references", url ? "yes" : "no");
-        set("demuxer-lavf-o", url ? "protocol_whitelist=%30%http,https,tcp,tls,crypto,data" : "");
-        set("stream-lavf-o", url ? "protocol_whitelist=%30%http,https,tcp,tls,crypto,data" : "");
-        token = t;
-        stopping = 0;
-        title = url ? "video" : std::filesystem::path(path).stem().string();
-        loaded = ended = false;
-        stillPos = -1;
-        if (thumbs) thumbs->film(isUrl(path) ? 0 : t, path);
-        subPos = 100;
-        hwdec.clear();
-        centerDb = 0;
-        lfeDb = kLfeOff;
-        // az előző film beállításai nem öröklődnek
-        for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" },
-                                    { "panscan", "0" }, { "keepaspect", "yes" }, { "video-rotate", "0" }, { "vf", "" }, { "af", "" } })
-            set(k, v);
-        userDelay = 0;
-        set("audio-delay", num(leadSet));
-        set("audio-device", "pipewire/" + str("device"));
-        set("aid", track(r.get("aid")));
-        set("sid", track(r.get("sid")));
-        set("start", num(r.get("start") ? r.get("start")->numberOr(0) : 0));
-        slowSeek = false;
-        seekTo = -1;
-        lastPos = r.get("start") ? r.get("start")->numberOr(0) : 0;
-        seekAt = 0;
-        startPaused = r.get("paused") && r.get("paused")->b;
-        set("pause", "yes");   // állva töltődik be: a hang nem indulhat el kép nélkül (onOpened, finishLoad)
-        setScreen(str("screen"));
-        std::ofstream(crashMark()) << "1";
-        cmd({ "loadfile", path, "replace" });
-        if (!posTimer)
-            posTimer = g_timeout_add(250, +[](gpointer d) -> gboolean { static_cast<Impl*>(d)->position(); return G_SOURCE_CONTINUE; }, this);
-        applyRect();
-    }
-
-    void stop(uint64_t t) {
-        if (token == 0 || t != token) {   // nincs betöltve (pl. hibás volt): azonnal áll
-            if (t && t != stopping) event(t, "\"event\":\"stopped\"");
-            return;
-        }
-        stopping = token;
-        token = 0;
-        cmd({ "stop" });   // a visszajelzés a libmpv END_FILE eseményénél megy ki
-        closeOutLater();
-        applyRect();
-    }
-
-    void command(const json::Value& r) {
-        const auto t = static_cast<uint64_t>(r.get("token") ? r.get("token")->numberOr(0) : 0);
-        const std::string a = r.get("action") ? r.get("action")->stringOr("") : "";
-        const json::Value* v = r.get("value");
-        const json::Value* at = r.get("position");
-        if (a == "stop") return stop(t);
-        if (t == 0 || t != token) return;
-        if (!loaded && (a == "play" || a == "pause")) startPaused = a == "pause";   // betöltés közben érkezett
-        if (!loaded && a == "play") return;
-        if (a == "play") {
-            if (at) cmd({ "seek", num(at->numberOr(0)), "absolute+exact" });
-            set("pause", "no");
-        } else if (a == "pause") {
-            set("pause", "yes");
-        } else if (a == "seek") {
-            if (at) {
-                // pontos tekerés; ha ennél a filmnél egyszer már lassú volt (nagy kulcskocka-köz, gyenge gép), a legközelebbi
-                // kulcskockáig, mert az azonnali
-                cmd({ "seek", num(at->numberOr(0)), slowSeek ? "absolute+keyframes" : "absolute+exact" });
-                seekAt = g_get_monotonic_time();
-                lastPos = seekTo = at->numberOr(0);
-            }
-        } else if (a == "step") {
-            cmd({ v && v->numberOr(1) < 0 ? "frame-back-step" : "frame-step" });
-        } else if (a == "snapshot") {
-            snapshot();
-        } else if (a == "set" && v) {
-            setKey(r.get("key") ? r.get("key")->stringOr("") : "", *v);
-        }
-    }
-
-    void setKey(const std::string& k, const json::Value& v) {
-        const double d = v.numberOr(0);
-        if (k == "aid") set("aid", track(&v));
-        else if (k == "sid") set("sid", track(&v));
-        else if (k == "chapter") set("chapter", std::to_string(static_cast<int>(d)));
-        else if (k == "speed") set("speed", num(d));
-        else if (k == "audioDelayMs") { userDelay = d / 1000; set("audio-delay", num(userDelay + leadSet)); }
-        else if (k == "subDelayMs") set("sub-delay", num(d / 1000));
-        else if (k == "subPos") { subPos = d; applySubPos(); }
-        else if (k == "subScale") set("sub-scale", num(d));
-        else if (k == "rotate") set("video-rotate", std::to_string(static_cast<int>(d)));
-        else if (k == "mirror") set("vf", v.b ? "hflip" : "");
-        else if (k == "aspect") {
-            set("keepaspect", v.str == "stretch" ? "no" : "yes");
-            set("panscan", v.str == "fill" ? "1" : "0");
-        }
-        else if (k == "screen") setScreen(v.str);
-        else if (k == "centerDb" || k == "lfeDb") { (k == "lfeDb" ? lfeDb : centerDb) = d; applyMix(); }
-        // "fullscreen" a lapé
-    }
-
-    /**
-     * Beszéd (középcsatorna) és mélysugárzó-csatorna a sztereó lekeverésben. Alapállásban nincs szűrő, a lekeverés a
-     * libmpv-é, bitre ugyanaz, mint nélküle. A szűrő lebegőpontos: emelésnél sem vág a DSP-lánc előtt.
-     * A mélysugárzó-csatorna 0 dB-en a mozis szinten szól (+10 dB), a két csatornára felezve.
-     */
-    void applyMix() {
-        const std::string lay = prop("audio-params/channels");
-        const bool lfe = lfeDb > kLfeOff;
-        if ((centerDb == 0 && !lfe) || (lay != "5.1" && lay != "5.1(side)" && lay != "7.1")) {
-            if (!prop("af").empty()) set("af", "");
-            return;
-        }
-        const std::string g = num(std::pow(10.0, centerDb / 20)), k = lfe ? "+" + num(0.5 * std::pow(10.0, (lfeDb + 10) / 20)) + "*c3" : "";
-        set("af", "lavfi=[aformat=sample_fmts=fltp,pan=" + lay + "|c0=c0" + k + "|c1=c1" + k + "|c2=" + g + "*c2|c3=c3|c4=c4|c5=c5" + (lay == "7.1" ? "|c6=c6|c7=c7" : "") + "]");
+        ensureApi();
+        film.open(r);
+        if (!filmTimer && film.busy())
+            filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
+                auto* s = static_cast<Impl*>(d);
+                s->film.tick();
+                if (s->film.busy()) return G_SOURCE_CONTINUE;
+                s->filmTimer = 0;
+                return G_SOURCE_REMOVE;
+            }, this);
     }
 
     // ------------------------------------------------------------------ másik kijelző
@@ -682,8 +199,7 @@ struct VideoWindow::Impl {
         GdkDisplay* dpy = gtk_widget_get_display(win);
         for (int i = 0, n = gdk_display_get_n_monitors(dpy); i < n && !id.empty(); ++i)
             if (GdkMonitor* m = gdk_display_get_monitor(dpy, i); monitorId(i, m) == id) { openOut(m, i, id); break; }
-        if (mpv) chooseSubRenderer();
-        applySubPos();
+        film.screenChanged();
         applyRect();
         screenEvent();
     }
@@ -785,7 +301,7 @@ struct VideoWindow::Impl {
         outTimer = g_timeout_add(2500, +[](gpointer p) -> gboolean {
             auto* s = static_cast<Impl*>(p);
             s->outTimer = 0;
-            if (s->token == 0) { s->closeOut(); s->applyRect(); s->screenEvent(); }
+            if (s->film.token() == 0) { s->closeOut(); s->applyRect(); s->screenEvent(); }
             return G_SOURCE_REMOVE;
         }, this);
     }
@@ -794,10 +310,9 @@ struct VideoWindow::Impl {
     void monitorsChanged(GdkMonitor* removed) {
         if (removed && removed == outMonitor) {
             const std::string name = outName;
-            set("pause", "yes");
+            film.set("pause", "yes");
             closeOut();
-            chooseSubRenderer();
-            applySubPos();
+            film.screenChanged();
             applyRect();
             screenEvent();
             emit("{\"event\":\"screen_lost\",\"number\":" + std::to_string(outNumber) + ",\"name\":" + q(name) + "}");
@@ -808,8 +323,8 @@ struct VideoWindow::Impl {
     /** X11: a rajzoló elem átköltöztetése. Az új ablakban új GL-környezet jön létre, ezért a kép rövid időre megszakad. */
     void moveArea(bool outside) {
         if (!area) return;
-        const std::string vid = prop("vid");
-        set("vid", "no");
+        const std::string vid = film.prop("vid");
+        film.set("vid", "no");
         if (rc) {
             gtk_gl_area_make_current(GTK_GL_AREA(area));
             api.render_context_set_update_callback(rc, nullptr, nullptr);
@@ -825,18 +340,12 @@ struct VideoWindow::Impl {
         gtk_widget_show(area);
         gtk_widget_realize(area);
         areaContext();
-        set("vid", vid.empty() || vid == "no" ? "auto" : vid);
-    }
-
-    /** A libmpv által rajzolt felirat (ASS, PGS) is a gombok fölé kerül, amíg azok látszanak. */
-    void applySubPos() {
-        const double up = !out && rect.h > 0 ? 100.0 * lift / rect.h : 0;
-        set("sub-pos", num(std::max(0.0, subPos - up)));
+        film.set("vid", vid.empty() || vid == "no" ? "auto" : vid);
     }
 
     /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
     void subtitleFile() {
-        if (token == 0 || !loaded) return;
+        if (!film.token() || !film.loaded()) return;
         GtkFileChooserNative* n = gtk_file_chooser_native_new(nullptr, GTK_WINDOW(win), GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
         GtkFileFilter* flt = gtk_file_filter_new();
         gtk_file_filter_set_name(flt, "SRT, ASS, VTT, SUB, SUP");
@@ -845,43 +354,20 @@ struct VideoWindow::Impl {
             gtk_file_filter_add_pattern(flt, (std::string("*.") + static_cast<char>(e[0] - 32) + static_cast<char>(e[1] - 32) + static_cast<char>(e[2] - 32)).c_str());
         }
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(n), flt);
-        if (const std::string dir = std::filesystem::path(path).parent_path().string(); !dir.empty())
+        if (const std::string dir = std::filesystem::path(film.path()).parent_path().string(); !dir.empty())
             gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(n), dir.c_str());
-        const uint64_t t = token;
-        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == token) {   // közben válthatott a film
+        const uint64_t t = film.token();
+        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == film.token()) {   // közben válthatott a film
             if (char* file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(n))) {
                 const char* a[] = { "sub-add", file, "select", nullptr };
-                const bool ok = api.command(mpv, a) >= 0;
-                event(t, std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
+                const bool ok = api.command(film.mpv(), a) >= 0;
+                film.event(t, std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
                 g_free(file);
             }
         }
         g_object_unref(n);
     }
 
-    void snapshot() {
-        const char* pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
-        const std::filesystem::path dir = pics && *pics ? pics : g_get_home_dir();
-        const int sec = static_cast<int>(dbl(prop("time-pos")));
-        char when[32];
-        std::snprintf(when, sizeof when, " %d-%02d-%02d", sec / 3600, sec / 60 % 60, sec % 60);
-        std::error_code ec;
-        std::filesystem::path& f = shotFile;
-        shotInPictures = pics && *pics;
-        for (int i = 1; i < 1000; ++i) {   // meglévő fájlt nem írunk felül
-            f = dir / (title + when + (i > 1 ? " (" + std::to_string(i) + ")" : "") + ".png");
-            if (!std::filesystem::exists(f, ec)) break;
-        }
-        const std::string file = f.string();
-        const char* a[] = { "screenshot-to-file", file.c_str(), "video", nullptr };
-        if (!mpv || api.command_async(mpv, kShotReply, a) < 0) shotDone(false);   // a mentés nem tartja fel az ablakot
-    }
-    void shotDone(bool ok) {
-        std::error_code ec;
-        ok = ok && std::filesystem::exists(shotFile, ec);
-        event(token, std::string("\"event\":\"snapshot\",\"ok\":") + (ok ? "true" : "false") + ",\"where\":" + (shotInPictures ? "\"pictures\"" : "\"home\""));
-        if (ok) { lastShot = shotFile; if (thumbs) thumbs->shot(lastShot.string()); }
-    }
     /** A legutóbbi pillanatkép a vágólapra. */
     void copyShot() {
         GdkPixbuf* p = lastShot.empty() ? nullptr : gdk_pixbuf_new_from_file(lastShot.string().c_str(), nullptr);
@@ -919,22 +405,11 @@ struct VideoWindow::Impl {
 
     std::string info() {
         const bool ok = ensureApi();
-        std::string s = std::string("{\"ready\":") + (ok ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":[";
-        if (ok) {
-            if (mpv == nullptr) {
-                safeMode = std::filesystem::exists(crashMark());
-                if (safeMode) std::cerr << "[Videó] A felület a legutóbb videó közben állt le: most gyorsítás nélkül indul.\n";
-            }
-            // a dekóderek listája: csak a felhasználónak fontos kodekek
-            if (ensureMpv()) {
-                if (!thumbs) thumbs = std::make_unique<Thumbs>(api, emit);
-                const std::string list = prop("decoder-list");
-                bool first = true;
-                for (const char* c : { "h264", "hevc", "av1", "vp9", "vp8", "mpeg2video", "mpeg4", "vvc", "aac", "ac3", "eac3", "dts", "truehd", "opus", "flac" })
-                    if (list.find(std::string("\"codec\":\"") + c + "\"") != std::string::npos) { s += (first ? "\"" : ",\"") + std::string(c) + "\""; first = false; }
-            }
-        }
-        s += "],\"screens\":[";
+        if (ok && film.safeMode() && !std::exchange(saidSafe, true)) std::cerr << "[Videó] A felület a legutóbb videó közben állt le: most gyorsítás nélkül indul.\n";
+        const bool made = ok && film.ensure();
+        if (made && !thumbs) thumbs = std::make_unique<Thumbs>(api, emit);
+        std::string s = std::string("{\"ready\":") + (ok ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":" + (made ? film.decodersJson() : "[]") +
+                        ",\"features\":" + Film::featuresJson() + ",\"screens\":[";
         GdkDisplay* dpy = gtk_widget_get_display(win);
         const int n = gdk_display_get_n_monitors(dpy);
         GdkWindow* gw = gtk_widget_get_window(win);
@@ -1001,7 +476,7 @@ struct VideoWindow::Impl {
     }
 
     void applyRect() {
-        const bool on = rect.shown && token != 0 && rect.w > 0 && rect.h > 0 && (!out || wayland());
+        const bool on = rect.shown && film.token() != 0 && rect.w > 0 && rect.h > 0 && (!out || wayland());
         setTransparent(on);
         const int s = gtk_widget_get_scale_factor(win);
 #ifdef GDK_WINDOWING_WAYLAND
@@ -1051,7 +526,7 @@ struct VideoWindow::Impl {
         aq_mpv::GlInit gl{ getProc, nullptr };
         aq_mpv::RenderParam p[] = { { aq_mpv::kApiType, const_cast<char*>("opengl") }, { aq_mpv::kGlInit, &gl },
                                     { display ? displayParam : aq_mpv::kInvalid, display }, { aq_mpv::kInvalid, nullptr } };
-        const int r = api.render_context_create(&rc, mpv, p);
+        const int r = api.render_context_create(&rc, film.mpv(), p);
         if (r < 0) { rc = nullptr; std::cerr << "[Videó] A kép nem jeleníthető meg: " << api.error_string(r) << "\n"; }
         return r >= 0;
     }
@@ -1101,7 +576,7 @@ struct VideoWindow::Impl {
         late += (std::min(sec, 0.1) - late) * 0.1;
         if (std::abs(late - leadSet) < 0.010) return;
         leadSet = late;
-        cmd({ "set", "audio-delay", num(userDelay + leadSet) });
+        film.setDrawDelay(leadSet);
     }
 
     /** A libmpv rajzolókörnyezete a GtkGLArea mostani GL-környezetében. */
@@ -1312,9 +787,9 @@ struct VideoWindow::Impl {
         thumbs.reset();
         if (drawHook && G_IS_OBJECT(win)) g_signal_handler_disconnect(win, drawHook);
         drawHook = 0;
-        if (outTimer) { g_source_remove(outTimer); outTimer = 0; }
+        for (guint* t : { &outTimer, &filmTimer }) if (*t) { g_source_remove(*t); *t = 0; }
         closeOut();
-        if (mpv) api.set_wakeup_callback(mpv, nullptr, nullptr);
+        if (film.mpv()) api.set_wakeup_callback(film.mpv(), nullptr, nullptr);
 #ifdef GDK_WINDOWING_WAYLAND
         if (th.joinable()) {
             { std::lock_guard<std::mutex> l(m); quit = true; }
@@ -1331,8 +806,7 @@ struct VideoWindow::Impl {
             api.render_context_free(rc);
             rc = nullptr;
         }
-        idle();
-        if (mpv) { api.terminate_destroy(mpv); mpv = nullptr; }
+        film.shutdown();
         while (g_idle_remove_by_data(this)) {}
     }
 };
@@ -1386,11 +860,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::pageLost() {
-    if (d_->token || d_->stopping) {
-        d_->token = d_->stopping = 0;
-        d_->cmd({ "stop" });
-        d_->idle();
-    }
+    d_->film.abandon();
     d_->rect.shown = false;
     d_->closeOut();
     d_->applyRect();
@@ -1407,10 +877,10 @@ std::string VideoWindow::call(const std::string& request) {
     const std::string op = r.get("op") ? r.get("op")->stringOr("") : "";
     if (op == "init") return d_->info();
     if (op == "open") d_->open(r);
-    else if (op == "cmd") d_->command(r);
+    else if (op == "cmd") d_->film.command(r);
     else if (op == "lift") {
         d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
-        d_->applySubPos();
+        d_->film.setLift(d_->lift, d_->rect.h);
     } else if (op == "subfile") d_->subtitleFile();
     else if (op == "copy") d_->copyShot();
     else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja
@@ -1419,10 +889,9 @@ std::string VideoWindow::call(const std::string& request) {
         return text.empty() ? "null" : "{\"ok\":true}";
     } else if (op == "drop") d_->drop();
     else if (op == "lines") {
-        const std::string e = d_->prop("current-tracks/sub/external-filename");
-        const int sid = static_cast<int>(dbl(d_->prop("current-tracks/sub/id")));
-        if (d_->thumbs && sid > 0 && d_->token) d_->thumbs->lines(dbl(d_->prop("time-pos")), sid, e);
-        else d_->emit("{\"event\":\"lines\",\"token\":" + std::to_string(d_->token) + ",\"from\":0,\"to\":0,\"lines\":[]}");
+        const int sid = static_cast<int>(Film::dbl(d_->film.prop("current-tracks/sub/id")));
+        if (d_->thumbs && sid > 0 && d_->film.token()) d_->thumbs->lines(d_->film.timePos(), sid, d_->film.prop("current-tracks/sub/external-filename"));
+        else d_->emit("{\"event\":\"lines\",\"token\":" + std::to_string(d_->film.token()) + ",\"from\":0,\"to\":0,\"lines\":[]}");
     } else if (op == "preview") { if (d_->thumbs) d_->thumbs->preview(r.get("t") ? r.get("t")->numberOr(0) : 0); }
     else if (op == "learn" || op == "poster") {
         const json::Value* a2 = r.get(op == "learn" ? "paths" : "ids");
@@ -1436,7 +905,7 @@ std::string VideoWindow::call(const std::string& request) {
         };
         d_->rect = { n("x"), n("y"), n("w"), n("h"), r.get("shown") && r.get("shown")->b };
         d_->applyRect();
-        d_->applySubPos();
+        d_->film.setLift(d_->lift, d_->rect.h);
     }
     return "null";
 }
