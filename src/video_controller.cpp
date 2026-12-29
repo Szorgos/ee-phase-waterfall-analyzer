@@ -561,6 +561,7 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         error_.clear();
         errorCodec_.clear();
         pos_ = startedAt_ = start;
+        mini_ = false;   // ha a kisablak nyitva maradt, az ablak ennél a filmnél is jelzi
         duration_ = item.duration;
         wantPlay_ = true;
         lastEvent_ = posAt_ = savedAt_ = clock::now();
@@ -913,6 +914,12 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         for (const char* k : { "x", "y", "w", "h" }) s += (s.empty() ? "{\"" : ",\"") + std::string(k) + "\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get(k)), 0.0, 100000.0)));
         cropJson_ = s + "}";
         bumpLocked();
+    } else if (ev == "mini") {
+        const bool on = boolean(msg.get("on")), top = boolean(msg.get("top"));
+        if (on == mini_ && top == miniTop_) return;
+        mini_ = on;
+        miniTop_ = top;
+        bumpLocked();
     } else if (ev == "view") {
         const bool full = boolean(msg.get("fullscreen"));
         const std::string on = text(msg.get("screen"), 128);
@@ -982,6 +989,11 @@ void VideoController::set(const json::Value& msg, bool remote) {
                 if (v->type != json::Value::Type::Bool) return;
                 val = v->b ? "true" : "false";
                 keep = false;
+            } else if (key == "mini") {   // ez is csak kérés: a tényleges állást az ablak "mini" eseménye mondja meg
+                const Host* h = client_ ? hostLocked(client_) : nullptr;
+                if (v->type != json::Value::Type::Bool || !(h && can(*h, "mini"))) return;
+                val = v->b ? "true" : "false";
+                keep = false;
             } else if (key == "snapshot") {
                 cmdLocked(o, "\"action\":\"snapshot\"");
                 keep = false;
@@ -1024,6 +1036,7 @@ std::string VideoController::stateJson() const {
         if (const auto it = settings_.find("crop"); !cropJson_.empty() && it != settings_.end() && it->second == "\"auto\"") s += ",\"crop\":" + cropJson_;
         s += detailsJson_;
         s += ",\"settings\":" + settingsJson(settings_);
+        if (h && can(*h, "mini")) s += std::string(",\"mini\":") + (mini_ ? "true" : "false") + (mini_ && !miniTop_ ? ",\"miniTop\":false" : "");
     }
     s += std::string(",\"fullscreen\":") + (viewFull_ ? "true" : "false") + ",\"screen\":" + q(viewScreen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
     if (h) for (size_t i = 0; i < h->decoders.size(); ++i) s += (i ? "," : "") + q(h->decoders[i]);

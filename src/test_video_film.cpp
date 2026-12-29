@@ -42,7 +42,9 @@ struct Window {
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
     std::vector<std::string> logged, drawn;   // drawn: a két lap és a vonal, a színekkel, ahogy készültek
-    bool canCrop = true, canGrab = true, grabOk = true;
+    bool canCrop = true, canGrab = true, grabOk = true, canMini = true;
+    aq_video::Mini opens = aq_video::Mini::OnTop;   // így nyílik a kisablak
+    std::vector<bool> miniAsked;
     std::vector<uint64_t> cropAsked;
     std::vector<fs::path> shots;
     std::unique_ptr<Film> film;
@@ -73,6 +75,7 @@ struct Window {
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
         h.log = [this](const std::string& s) { logged.push_back(s); };
         if (canCrop) h.findCrop = [this](uint64_t t) { cropAsked.push_back(t); };
+        if (canMini) h.setMini = [this](bool on) { miniAsked.push_back(on); outside = on && opens != aq_video::Mini::Off; return on ? opens : aq_video::Mini::Off; };
         if (canGrab) {
             h.grab = [this](int page) { drawn.push_back("lap" + std::to_string(page) + " fény=" + fake::last->get("brightness") + " gamma=" + fake::last->get("gamma")); return grabOk; };
             h.split = [this](double x) { drawn.push_back(x < 0 ? "film" : "vonal " + Film::num(x)); };
@@ -505,8 +508,8 @@ static void testRemembered() {
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
-    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\",\"crop\",\"compare\"]", "a képességek");
-    { Window o; o.canCrop = o.canGrab = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\",\"crop\",\"compare\",\"mini\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = o.canMini = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;
@@ -611,6 +614,45 @@ static void testCompare() {
     CHECK(w.drawn.size() == 1, "film nélkül nem csinál semmit");
 }
 
+static void testMini() {
+    std::printf("13. Kisablak\n");
+    using aq_video::Mini;
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto on = [&] { return w.lastEvent("mini").get("on") && w.lastEvent("mini").get("on")->b; };
+    const auto top = [&] { return w.lastEvent("mini").get("top") && w.lastEvent("mini").get("top")->b; };
+    CHECK(w.count("mini") == 0 && w.film->miniNow() == Mini::Off, "alapból nincs");
+    const int seeks = m.count("cmd seek"), pauses = m.count("set pause=yes"), vids = m.count("set vid");
+    w.cmd("\"action\":\"set\",\"key\":\"mini\",\"value\":true");
+    w.run();
+    CHECK(on() && top() && w.miniAsked == std::vector<bool>{ true } && m.get("sub-visibility") != "no", "megnyílik, és a feliratot innentől a libmpv rajzolja");
+    CHECK(m.count("cmd seek") == seeks && m.count("set pause=yes") == pauses && m.count("set vid") == vids, "közben a film nem áll meg, nem ugrik");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    w.film->compare(true, 0.5);
+    CHECK(w.drawn.empty(), "a kisablakban nincs Előtte / Utána vonal");
+    w.open(w.file("masik.mkv"), 2);
+    w.run();
+    CHECK(on() && num(w.lastEvent("mini"), "token") == 2 && w.miniAsked.size() == 1, "a következő film is ott megy, és ezt az új filmhez is jelzi");
+    w.film->mini(false);
+    CHECK(!on() && w.miniAsked.size() == 2 && !w.miniAsked.back() && w.film->miniNow() == Mini::Off, "a „Vissza” bezárja");
+    w.opens = Mini::Plain;
+    w.cmd("\"action\":\"set\",\"key\":\"mini\",\"value\":true", 2);
+    CHECK(on() && !top(), "ha nem maradhat felül, azt megmondja");
+    w.cmd("\"action\":\"set\",\"key\":\"screen\",\"value\":\"1:X\"", 2);
+    CHECK(!on() && w.screen == "1:X" && !w.miniAsked.back(), "másik kijelzőre váltva bezárul");
+    w.cmd("\"action\":\"set\",\"key\":\"screen\",\"value\":\"\"", 2);
+    w.opens = Mini::Off;
+    w.cmd("\"action\":\"set\",\"key\":\"mini\",\"value\":true", 2);
+    CHECK(!on() && w.film->miniNow() == Mini::Off, "ha nem nyitható meg, nem állítja, hogy megnyílt");
+    { std::lock_guard<std::mutex> l(m.m); m.props["video-params/w"] = "1440"; m.props["video-params/h"] = "1080"; m.props["video-params/dw"] = "1920"; m.props["video-params/dh"] = "1080"; m.props["video-out-params/rotate"] = "0"; }
+    CHECK(std::abs(w.film->pictureRatio() - 16.0 / 9) < 1e-6, "az arány a képpontok alakjával");
+    { std::lock_guard<std::mutex> l(m.m); m.props["video-out-params/rotate"] = "90"; }
+    CHECK(std::abs(w.film->pictureRatio() - 9.0 / 16) < 1e-6, "elforgatva álló");
+}
+
 static void testLoop() {
     std::printf("12. Részlet ismétlése\n");
     Window w;
@@ -693,6 +735,7 @@ int main() {
     testCompare();
     testChannels();
     testLoop();
+    testMini();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

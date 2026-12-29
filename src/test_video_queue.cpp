@@ -752,6 +752,33 @@ static void testRemembered() {
     }
 }
 
+static void testMini() {
+    std::printf("[14] Kisablak\n");
+    const auto want = [](Rig& r, const char* v) { r.ctl.set(J(std::string("{\"key\":\"mini\",\"value\":") + v + "}"), false); };
+    {
+        Rig old; old.host(",\"features\":[\"remember\"]");
+        old.q.play({ old.v("film.mkv") }, 0);
+        old.videoPlays(0);
+        want(old, "true");
+        CHECK(!old.a.count("\"key\":\"mini\"") && !J(old.ctl.stateJson()).get("mini"), "amelyik ablak nem tudja, attól nem kérjük, és az állapotban sincs");
+    }
+    Rig r; r.host(",\"features\":[\"mini\"]");
+    const auto state = [&] { return J(r.ctl.stateJson()); };
+    want(r, "true");
+    CHECK(!r.a.count("\"key\":\"mini\"") && !state().get("mini"), "film nélkül nincs");
+    r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+    r.videoPlays(0);
+    want(r, "1"); want(r, "true");
+    CHECK(r.a.count("\"key\":\"mini\"") == 1 && state().get("mini") && !state().get("mini")->b, "a kérés átmegy, de az állapot csak a tényleges nyitás után változik");
+    r.a.event(r.a.token, "\"event\":\"mini\",\"on\":true,\"top\":false");
+    CHECK(waitUntil([&] { return state().get("mini")->b; }) && state().get("miniTop") && !state().get("miniTop")->b, "nyitva, de nem maradhat felül");
+    r.a.event(r.a.token, "\"event\":\"mini\",\"on\":true,\"top\":true");
+    CHECK(waitUntil([&] { return !state().get("miniTop"); }) && state().get("mini")->b, "nyitva, felül");
+    r.a.end();
+    CHECK(waitUntil([&] { return r.videoPlays(1); }) && !state().get("mini")->b, "új filmnél az ablak jelzi újra");
+    CHECK(r.videosDoc.find("mini") == std::string::npos, "a filmhez nem jegyezzük meg");
+}
+
 static void testPicture() {
     std::printf("[13] Színek és csíklevágás\n");
     Rig r; r.host(",\"features\":[\"remember\",\"picture\",\"crop\"]");
@@ -841,6 +868,7 @@ int main() {
     testRemembered();
     testLoop();
     testPicture();
+    testMini();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
