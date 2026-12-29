@@ -49,6 +49,8 @@ declare global {
     aqVideoPackageInstall?: () => unknown;
     aqVideoPackageDownload?: () => unknown;
     aqVideoPackageCancel?: () => unknown;
+    // csak a maces ablakban
+    aqVideoPackageSearch?: () => unknown;
     chrome?: { webview?: unknown };
     Capacitor?: unknown;
     // Natív héj által hívott visszahívások
