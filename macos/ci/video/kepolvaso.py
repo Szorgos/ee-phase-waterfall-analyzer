@@ -36,7 +36,9 @@ def olvas(f, teljes=False, felulet=False):
     a = sav(bibor)
     if not a: return {**ki, "ok": False, "hiba": "a film felső (bíbor) sávja nem látszik"}
     b = sav(cian, a[0])
-    if not b: return {**ki, "hiba": "a film középső (cián) sávja nem látszik"}
+    if not b:
+        fent = sav(cian)
+        return {**ki, "hiba": "a kép FEJJEL LEFELÉ áll" if fent and fent[0] < a[0] else "a film középső (cián) sávja nem látszik"}
     y0, x0, x1 = a
     sx, sy = (x1 - x0) / 1280, (b[0] - y0) / 300
     ki["film"] = {"x": x0, "y": y0, "szelesseg": x1 - x0, "nyujtas": round(sx / sy, 3)}
