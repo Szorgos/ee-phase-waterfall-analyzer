@@ -200,7 +200,7 @@ struct Rig {
         c.failed = [this](uint64_t t, bool f) { if (qp) qp->videoFailed(t, f); };
         return c;
     }
-    void host() { a.ready(); waitUntil([&] { return ctl.canOpen(nullptr); }); }
+    void host(const std::string& extra = "") { a.ready(extra); waitUntil([&] { return ctl.canOpen(nullptr); }); }
     QueueItem v(const std::string& name) {
         QueueItem it; std::string e;
         if (!store.add(file(name), it, &e)) std::printf("  (nem vehető fel: %s: %s)\n", name.c_str(), e.c_str());
@@ -641,6 +641,68 @@ static void testLiveCap() {
     CHECK(d.update(4, Mode::Auto, true, { own, vlc }, none).cap && d.update(5, Mode::Short, true, { own }, none).cap, "más videó és a „Mindig rövid” változatlanul korlátoz");
 }
 
+static void testRemembered() {
+    std::printf("[11] A film megjegyzett beállításai\n");
+    const char* const kCan = ",\"features\":[\"remember\",\"valami\"]";
+    Rig r; r.host(kCan);
+    const auto set = [&](const std::string& body) { r.ctl.set(J("{" + body + "}"), false); };
+    const auto settings = [&] { const json::Value v = J(r.ctl.stateJson()); return v.get("settings") ? *v.get("settings") : json::Value{}; };
+    const auto opened = [&] { return J(r.a.last("video_open")); };
+    CHECK(waitUntil([&] { return r.ctl.stateJson().find("\"features\":[\"remember\",\"valami\"]") != std::string::npos; }), "az állapotban látszik, mit tud az ablak");
+    r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+    CHECK(r.videoPlays(0) && !opened().get("settings") && opened().get("aid")->num == 0, "első megnyitás: nincs mit átadni");
+    set("\"key\":\"rotate\",\"value\":90"); set("\"key\":\"mirror\",\"value\":true"); set("\"key\":\"sid\",\"value\":2"); set("\"key\":\"audioDelayMs\",\"value\":-150");
+    set("\"key\":\"speed\",\"value\":1.5"); set("\"key\":\"subScale\",\"value\":2"); set("\"key\":\"aspect\",\"value\":\"original\"");
+    r.q.command("next", 0);
+    CHECK(r.videoPlays(1) && settings().obj.empty() && !opened().get("settings"), "a másik film nem örökli");
+    r.q.command("previous", 0);
+    CHECK(r.videoPlays(0), "vissza az elsőre");
+    const json::Value o = opened(), *s = o.get("settings");
+    CHECK(s && s->get("rotate") && s->get("rotate")->num == 90 && s->get("mirror") && s->get("mirror")->b && s->get("audioDelayMs") && s->get("audioDelayMs")->num == -150 && o.get("sid")->num == 2,
+          "a megnyitás viszi a megjegyzetteket");
+    CHECK(s && s->obj.size() == 4 && settings().obj.size() == 4, "a sebesség, a felirat mérete és az alapérték nincs köztük; a lap is ezt látja");
+    {   // ugyanaz a film nyílik meg újra, miközben megy: az utolsó pillanat beállítása és helye sem veszhet el
+        r.q.command("seek", 200);
+        set("\"key\":\"subDelayMs\",\"value\":700");
+        const int opens = r.a.count("video_open");
+        r.q.jump(0);
+        CHECK(waitUntil([&] { return r.a.count("video_open") == opens + 1; }) && r.videoPlays(0) && opened().get("settings") && opened().get("settings")->get("subDelayMs") &&
+              opened().get("settings")->get("subDelayMs")->num == 700 && opened().get("start")->num >= 200, "újranyitva, menet közben: a legfrissebb beállítás és hely (%.1f)", opened().get("start")->num);
+        set("\"key\":\"subDelayMs\",\"value\":0");
+    }
+    set("\"key\":\"mirror\",\"value\":false"); set("\"key\":\"rotate\",\"value\":0"); set("\"key\":\"sid\",\"value\":0");
+    r.q.clear();
+    CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.videosDoc.find("mirror") == std::string::npos && r.videosDoc.find("\"settings\":{\"audioDelayMs\":-150}") != std::string::npos,
+          "a visszaállított érték törlődik a fájlból");
+    CHECK(r.ctl.stateJson().find("audioDelayMs") == std::string::npos, "álló állapotban nincs beállítás");
+
+    VideoStore back;
+    CHECK(back.load(r.videosDoc) && back.settings(r.v("film.mkv").id).size() == 1 && back.settings(r.v("masik.mp4").id).empty(), "újraindítás után is megvan");
+    std::string bad = r.videosDoc;
+    bad.replace(bad.find("-150"), 4, "\"x\",\"rotate\":45,\"aid\":2,\"idegen\":1");
+    const VideoStore::Settings good{ { "aid", "2" } };
+    CHECK(back.load(bad) && back.settings(r.v("film.mkv").id) == good, "kézzel elrontott fájl: a hibás és az ismeretlen kiesik");
+    CHECK(back.load("{\"version\":1,\"items\":[{\"path\":\"/a.mkv\",\"duration\":10,\"position\":0}]}") && back.settings("v_" + media::hashId("/a.mkv")).empty(), "a régi fájl beolvasható");
+    CHECK(back.load("{\"version\":1,\"items\":[{\"path\":\"/a.mkv\",\"settings\":[1]}]}"), "nem objektum: nem számít");
+    {   // az ablak film közben eltűnik
+        r.q.play({ r.v("film.mkv") }, 0);
+        r.videoPlays(0);
+        set("\"key\":\"rotate\",\"value\":180");
+        r.ctl.hostGone(1);
+        CHECK(r.store.settings(r.v("film.mkv").id).count("rotate") == 1, "bezárt ablak: a beállítás megmarad");
+    }
+    {   // régi ablak: nem küld "features" mezőt
+        Rig old; old.store.load(r.videosDoc); old.host();
+        old.q.play({ old.v("film.mkv") }, 0);
+        CHECK(old.videoPlays(0) && !J(old.a.last("video_open")).get("settings") && J(old.a.last("video_open")).get("sid")->num == 0 &&
+              J(old.ctl.stateJson()).get("settings")->obj.empty() && !J(old.ctl.stateJson()).get("features"), "régi ablak: nem kap megjegyzettet, és a lap sem mutatja");
+        old.ctl.set(J("{\"key\":\"rotate\",\"value\":270}"), false);
+        old.q.clear();
+        waitUntil([&] { return old.status() == "idle"; });
+        CHECK(old.store.settings(old.v("film.mkv").id).count("audioDelayMs") == 1, "és nem is törli, amit a mostani ablak megjegyzett");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -664,6 +726,7 @@ int main() {
     testLibraryVideo();
     testUrl();
     testLiveCap();
+    testRemembered();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
