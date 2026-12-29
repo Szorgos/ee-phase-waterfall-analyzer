@@ -198,8 +198,8 @@ describe("a mérési eredmény", () => {
     act(() => root.render(<QuietResults />));
     expect([...container.querySelectorAll("td")].slice(1).map((e) => e.textContent)).toEqual(["6,86 ms", "7,35 ms", "0", "0", "11,1 %", "2,8 %"]);
     const text = container.textContent!.replace(/\u00a0/g, " ");
-    for (const part of ["Nem mértünk különbséget", "Részben azért kisebb", "késés 0,36 → 1,37 ms, processzoridő 12,7 → 3,7 %", "Windowson, macOS-en és Raspberry Pi-n nem mértük"]) expect(text).toContain(part);
-    expect(text).not.toMatch(/simább|pontosabb|jobb hang|javul|\{|____/);
+    for (const part of ["Nem mértünk különbséget", "Részben azért kisebb", "12 mérési pár", "0,38 ms volt kikapcsolva és 1,00 ms bekapcsolva", "sem javulást, sem romlást nem állítunk", "processzoridő 12,7 → 3,7 %", "legfeljebb ennyit késett", "Windowson, macOS-en és Raspberry Pi-n nem mértük"]) expect(text).toContain(part);
+    expect(text).not.toMatch(/simább|pontosabb|jobb hang|nem ront|nincs hatás|1,37|\{|____/);
   });
   const base = { where: "Próbagép", lateMs: [0.21, 0.2], dropouts: [0, 0], cpuPct: [10.4, 3.6] } as const;
   it("ha nem mértünk különbséget, azt írja", () => {
