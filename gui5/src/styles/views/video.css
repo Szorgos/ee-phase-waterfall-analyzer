@@ -287,6 +287,9 @@ html[data-video="full"] .e2-atmo {
   --prog-fill: #ffc44d;
   --prog-track: #3a332d;
   --card-bg: #171411;
+  color-scheme: dark;
+  scrollbar-color: #756b63 transparent;
+  scrollbar-width: thin;
 }
 .aq-vid-panel > * {
   flex-shrink: 0;
@@ -487,11 +490,12 @@ html[data-video="full"] .e2-atmo {
   opacity: 0.86;
 }
 /* Felirat olvasása */
-.aq-vid-panel[data-panel="read"] {
+/* magas csak akkor, ha van benne lista; egyetlen mondathoz nem kell üres doboz */
+.aq-vid-panel[data-panel="read"]:has(> .aq-vid-lines) {
   height: calc(100% - 82px);
   overflow: hidden;
 }
-.aq-vid-fs .aq-vid-panel[data-panel="read"] {
+.aq-vid-fs .aq-vid-panel[data-panel="read"]:has(> .aq-vid-lines) {
   height: min(560px, calc(100% - 164px));
 }
 .aq-vid-panel > .aq-vid-lines {
@@ -530,6 +534,10 @@ html[data-video="full"] .e2-atmo {
   color: #f1ece5;
   font-size: 13px;
   outline: none;
+}
+.aq-vid-search > .aq-vid-x {
+  flex: none;
+  margin-inline-end: -6px;
 }
 .aq-vid-file {
   display: flex;
@@ -727,7 +735,7 @@ html[data-video="full"] .e2-atmo {
 }
 .aq-vid-compare > span {
   position: absolute;
-  top: 14px;
+  top: calc(14px + var(--vid-notes-h, 0px));
   padding: 5px 11px;
   border: 1px solid rgb(255 255 255 / 0.14);
   border-radius: 9px;
@@ -766,6 +774,17 @@ html[data-video="full"] .e2-atmo {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* sok feliratnál a sávok saját görgetést kapnak, hogy az alattuk lévő beállítások elérhetők maradjanak (a szegély a kijelölés keretének kell) */
+.aq-vid-subs {
+  max-height: 236px;
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.aq-vid-row > svg {
+  flex: none;
 }
 .aq-vid-row {
   display: flex;
@@ -945,6 +964,34 @@ html[data-video="full"] .e2-atmo {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+  max-width: calc(100% - 24px);
+}
+/* nyitott lapnál a jelzések a lap mellett, a szabad részen vannak: mindig olvashatók és kattinthatók */
+:is(.aq-vid-surface, .aq-vid-outside):has(> .aq-vid-panel) > .aq-vid-corner {
+  inset-inline-end: calc(var(--vid-panel-w) + 24px);
+  max-width: calc(100% - var(--vid-panel-w) - 36px);
+}
+:is(.aq-vid-surface, .aq-vid-outside):has(> .aq-vid-panel):has(> .aq-vid-details) > .aq-vid-corner {
+  max-width: calc(100% - var(--vid-panel-w) - 388px);
+}
+/* a képre írt többi felső elem (felülre tett felirat, Előtte / Utána) ilyenkor a jelzések alá kerül */
+.aq-vid-surface:has(> .aq-vid-panel):has(> .aq-vid-corner > .aq-vid-note) {
+  --vid-notes-h: 56px;
+}
+.aq-vid-surface:has(> .aq-vid-panel):has(> .aq-vid-corner > .aq-vid-note:nth-child(2)) {
+  --vid-notes-h: 110px;
+}
+.aq-vid-surface:has(> .aq-vid-panel):has(> .aq-vid-corner > .aq-vid-note:nth-child(3)) {
+  --vid-notes-h: 164px;
+}
+.aq-vid-corner > .aq-vid-note {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 6px;
+}
+.aq-vid-corner > .aq-vid-note > span {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .aq-vid-note {
   display: flex;
@@ -997,7 +1044,7 @@ html[data-video="full"] .e2-atmo {
   bottom: 118px;
 }
 .aq-vid-sub[data-top="true"] {
-  top: 22px;
+  top: calc(22px + var(--vid-notes-h, 0px));
   bottom: auto;
 }
 /* nyitott lapnál a felirat és a léptető a szabad részen, középen */
@@ -1683,6 +1730,17 @@ html[data-video-view] .e2-playerbar {
 .aq-vid-fs .aq-vid-corner {
   inset-inline-end: 24px;
   top: 24px;
+  max-width: calc(100% - 48px);
+}
+.aq-vid-fs .aq-vid-surface:has(> .aq-vid-panel) > .aq-vid-corner {
+  inset-inline-end: calc(var(--vid-panel-w) + 36px);
+  max-width: calc(100% - var(--vid-panel-w) - 60px);
+}
+.aq-vid-fs .aq-vid-surface:has(> .aq-vid-panel):has(> .aq-vid-details) > .aq-vid-corner {
+  max-width: calc(100% - var(--vid-panel-w) - 412px);
+}
+.aq-vid-surface:has(> .aq-vid-panel):has(> .aq-vid-corner > .aq-vid-note) > .aq-vid-fs-title {
+  max-width: min(60%, calc(100% - var(--vid-panel-w) - 420px));
 }
 .aq-vid-fs .aq-vid-panel {
   inset-inline-end: 24px;
@@ -1703,7 +1761,7 @@ html[data-video-view] .e2-playerbar {
   bottom: 190px;
 }
 .aq-vid-fs .aq-vid-sub[data-top="true"] {
-  top: 5vh;
+  top: calc(5vh + var(--vid-notes-h, 0px));
   bottom: auto;
 }
 
@@ -1711,6 +1769,15 @@ html[data-video-view] .e2-playerbar {
 @container (max-width: 740px) {
   .aq-vid-surface .aq-vid-btn > span {
     display: none;
+  }
+}
+/* itt a Részletek, a jelzések és a lap egymás mellett nem fér el: a Részletek a lap bezárásáig félreáll */
+@container (max-width: 940px) {
+  :is(.aq-vid-surface, .aq-vid-outside):has(> .aq-vid-panel):has(> .aq-vid-corner > .aq-vid-note) > .aq-vid-details {
+    display: none;
+  }
+  :is(.aq-vid-surface, .aq-vid-outside):has(> .aq-vid-panel):has(> .aq-vid-details) > .aq-vid-corner {
+    max-width: calc(100% - var(--vid-panel-w) - 36px);
   }
 }
 @media (max-width: 1160px) {

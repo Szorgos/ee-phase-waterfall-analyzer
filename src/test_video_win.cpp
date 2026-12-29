@@ -7,6 +7,8 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include "../windows/common/video_delay.hpp"
+#include "../windows/gui/video_mini_win.hpp"
 #include "../windows/gui/video_mpv_load.hpp"
 #include "../windows/gui/video_package_win.hpp"
 #include "../windows/gui/video_platform_win.hpp"
@@ -174,10 +177,94 @@ static void testSurface() {
     CHECK(!s.start(w, api, mpv, LUID{}, why) && !why.empty() && !s.running(), "nincs rajzolófelület: hibával visszatér (%s)", why.c_str());
     s.place(true, RECT{ 0, 0, 100, 100 });
     s.showOut(w, 100, 100);
+    s.layer(std::vector<unsigned char>(100 * 100 * 4), 100, 100);
+    s.layer({}, 0, 0);
     s.hideOut();
     CHECK(!s.start(w, api, mpv, LUID{}, why), "újra próbálható");
     s.stop();
     DestroyWindow(w);
+}
+
+static void testMini(const fs::path& dir) {
+    std::printf("4b. Kisablak: arány, gombok, billentyűk, hely\n");
+    const auto sized = [](RECT r, WPARAM edge, double ratio) { mini::keepRatio(r, edge, ratio, 200); return r; };
+    RECT r = sized({ 100, 100, 580, 300 }, WMSZ_RIGHT, 16.0 / 9);
+    CHECK(r.left == 100 && r.top == 100 && r.right - r.left == 480 && r.bottom - r.top == 270, "jobb szél: a szélesség dönt, a bal felső sarok marad");
+    r = sized({ 100, 100, 500, 460 }, WMSZ_TOPLEFT, 16.0 / 9);
+    CHECK(r.right == 500 && r.bottom == 460 && r.right - r.left == 640 && r.bottom - r.top == 360, "bal felső sarok: a nagyobbik irány dönt, a jobb alsó marad");
+    r = sized({ 0, 0, 60, 30 }, WMSZ_BOTTOMRIGHT, 16.0 / 9);
+    CHECK(r.right == 200, "a legkisebb méretnél nem megy lejjebb");
+    r = sized({ 0, 0, 60, 60 }, WMSZ_BOTTOM, 0.5);
+    CHECK(r.bottom == 200 && r.right == 100, "álló filmnél a magasság a hosszabb oldal");
+    const mini::Mask t = mini::textMask("Szünet – őű", 13);
+    CHECK(t.w > 20 && t.h >= 13 && t.a.size() == static_cast<size_t>(t.w * t.h) && *std::max_element(t.a.begin(), t.a.end()) > 200 && t.a[0] == 0, "a felirat a rendszer betűjével (%d × %d)", t.w, t.h);
+    CHECK(mini::textMask("", 13).w == 0, "üres felirat");
+
+    const HWND owner = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    std::vector<mini::Button> pressed;
+    std::vector<WPARAM> keys;
+    int sizes = 0, layers = 0, drops = 0;
+    size_t last = 0;
+    const auto make = [&](double ratio) {
+        MiniWindow::Host h;
+        h.press = [&](mini::Button b) { pressed.push_back(b); };
+        h.key = [&](UINT, WPARAM w) { keys.push_back(w); return true; };
+        h.resized = [&](int, int) { ++sizes; };
+        h.layer = [&](std::vector<uint8_t> px, int, int) { ++layers; last = px.size(); };
+        h.moved = [&] { ++drops; };
+        return std::make_unique<MiniWindow>(owner, ratio, mini::Look{}, dir / L"mini.json", std::move(h));
+    };
+    auto m = make(16.0 / 9);
+    const HWND w = m->window();
+    CHECK(w && std::abs(m->width() * 9.0 / 16 - m->height()) <= 1, "megnyílt, a film arányában (%d × %d)", m->width(), m->height());
+    RECT c{};
+    GetClientRect(w, &c);
+    CHECK(c.right == m->width() && c.bottom == m->height() && (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST), "keret nélkül, a többi ablak fölött");
+    const auto lp = [](int x, int y) { return MAKELPARAM(x, y); };
+    const auto hitAt = [&](int x, int y) { POINT p{ x, y }; ClientToScreen(w, &p); return SendMessageW(w, WM_NCHITTEST, 0, lp(p.x, p.y)); };
+    const double k = std::max(96u, GetDpiForWindow(w)) / 96.0;
+    const mini::Layout l = mini::layout(m->width(), m->height(), k);
+    const auto at = [&](int i) { return lp(static_cast<int>(l.button[i].x), static_cast<int>(l.button[i].y)); };
+    CHECK(hitAt(m->width() / 4, m->height() / 5) == HTCAPTION && hitAt(1, 1) == HTTOPLEFT && hitAt(m->width() - 1, m->height() / 2) == HTRIGHT &&
+          hitAt(static_cast<int>(l.button[1].x), static_cast<int>(l.button[1].y)) == HTCLIENT, "a képnél fogva mozog, a szélén méretezhető, a gomb kattintható");
+    SendMessageW(w, WM_LBUTTONDOWN, 0, at(1));
+    SendMessageW(w, WM_LBUTTONUP, 0, at(1));
+    CHECK(pressed.empty() && layers == 1 && last == static_cast<size_t>(m->width()) * static_cast<size_t>(m->height()) * 4, "az első koppintás csak a gombokat hozza elő");
+    Sleep(200);
+    SendMessageW(w, WM_LBUTTONDOWN, 0, at(1));
+    SendMessageW(w, WM_LBUTTONUP, 0, at(1));
+    SendMessageW(w, WM_LBUTTONDOWN, 0, at(0));
+    SendMessageW(w, WM_LBUTTONUP, 0, at(2));
+    SendMessageW(w, WM_LBUTTONDOWN, 0, at(0));
+    SendMessageW(w, WM_LBUTTONUP, 0, at(0));
+    CHECK(pressed == (std::vector<mini::Button>{ mini::Button::Play, mini::Button::Sound }), "a második már gomb; elhúzva nem számít");
+    const int before = layers;
+    mini::Look look;
+    look.done = 0.5;
+    look.playing = false;
+    m->update(16.0 / 9, look);
+    m->update(16.0 / 9, look);
+    CHECK(layers == before + 1, "az állás változására egyszer rajzol újra");
+    m->update(4.0 / 3, look);
+    CHECK(sizes >= 1 && std::abs(m->width() * 3.0 / 4 - m->height()) <= 1, "más arányú film: követi (%d × %d)", m->width(), m->height());
+    SendMessageW(w, WM_KEYDOWN, VK_LEFT, 0);
+    SendMessageW(w, WM_CHAR, L'm', 0);
+    SendMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(w, WM_CLOSE, 0, 0);
+    CHECK(keys == (std::vector<WPARAM>{ VK_LEFT, L'm' }) && pressed.size() == 4 && pressed[2] == mini::Button::Back && pressed[3] == mini::Button::Back && IsWindow(w), "a billentyű a lapé, az Esc és a bezárás a Vissza gomb");
+    RECT was{};
+    GetWindowRect(w, &was);
+    SetWindowPos(w, nullptr, was.left - 40, was.top - 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(w, WM_EXITSIZEMOVE, 0, 0);
+    GetWindowRect(w, &was);
+    m.reset();
+    CHECK(!IsWindow(w) && drops == 1, "bezárva");
+    m = make(4.0 / 3);
+    RECT now{};
+    GetWindowRect(m->window(), &now);
+    CHECK(EqualRect(&was, &now), "legközelebb ugyanott, ugyanakkora");
+    m.reset();
+    DestroyWindow(owner);
 }
 
 static void testPackage(const fs::path& dir) {
@@ -308,6 +395,7 @@ int main(int argc, char** argv) {
     testDelay();
     testImages(dir);
     testSurface();
+    testMini(dir);
     testPackage(dir);
     testPlaces(dir);
     // a program végéig betöltve maradna: itt elengedjük, hogy a fájlja törölhető legyen

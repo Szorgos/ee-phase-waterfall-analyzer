@@ -196,6 +196,7 @@ private:
         @autoreleasepool {
             Buffer b;
             if (!allocate(b, pageW_, pageH_, ctx)) return false;
+            draw(rc, b.fbo, 16, 16);   // más méret: a libmpv nem adhatja vissza a kész, régi színű képet
             draw(rc, b.fbo, pageW_, pageH_);
             bool wanted;
             { std::lock_guard<std::mutex> l(m_); wanted = seq == pageSeq_; }

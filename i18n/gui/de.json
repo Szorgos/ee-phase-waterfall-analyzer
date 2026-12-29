@@ -4904,6 +4904,7 @@
   "video.readPicture": "Das sind Bilduntertitel, es gibt keinen lesbaren Text.",
   "video.readNone": "Aus diesem Film lassen sich die vollständigen Untertitel nicht auslesen. Bei Netzwerkfilmen ist das immer so.",
   "video.readStopped": "Das Einlesen wurde unterbrochen.",
+  "video.readHint": "Klicke auf eine Zeile, und der Film springt dorthin.",
   "video.sub2Top": "Der zweite Untertitel steht oben, weil der erste formatiert ist.",
   "video.c.white": "weiß",
   "video.c.cream": "creme",

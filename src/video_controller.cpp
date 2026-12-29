@@ -1157,8 +1157,8 @@ std::string VideoController::stateJson(bool remote) const {
         if (const auto it = settings_.find("crop"); !cropJson_.empty() && it != settings_.end() && it->second == "\"auto\"") s += ",\"crop\":" + cropJson_;
         s += detailsJson_;
         s += ",\"settings\":" + settingsJson(settings_);
-        if (h && can(*h, "mini")) s += std::string(",\"mini\":") + (mini_ ? "true" : "false") + (mini_ && !miniTop_ ? ",\"miniTop\":false" : "");
         if (!remote && !audioFile_.empty()) s += ",\"audioFile\":{\"name\":" + q(fileName(audioFile_)) + (audioMissing_ ? ",\"missing\":true}" : ",\"missing\":false}");
+        if (h && can(*h, "mini")) s += std::string(",\"mini\":") + (mini_ ? "true" : "false") + (mini_ && !miniTop_ ? ",\"miniTop\":false" : "");
     }
     s += std::string(",\"fullscreen\":") + (viewFull_ ? "true" : "false") + ",\"screen\":" + q(viewScreen_) + ",\"screens\":" + (h ? h->screensJson : "[]") + ",\"decoders\":[";
     if (h) for (size_t i = 0; i < h->decoders.size(); ++i) s += (i ? "," : "") + q(h->decoders[i]);

@@ -4904,6 +4904,7 @@
   "video.readPicture": "Este o subtitrare cu imagini, nu are text de citit.",
   "video.readNone": "Subtitrarea completă nu poate fi citită din acest film. La filmele din rețea este întotdeauna așa.",
   "video.readStopped": "Citirea a fost întreruptă.",
+  "video.readHint": "Apasă pe un rând și filmul sare acolo.",
   "video.sub2Top": "A doua subtitrare apare sus, deoarece prima este formatată.",
   "video.c.white": "alb",
   "video.c.cream": "crem",

@@ -4904,6 +4904,7 @@
   "video.readPicture": "These are picture subtitles, there is no text to read.",
   "video.readNone": "The full subtitles can’t be read from this film. This is always the case with network films.",
   "video.readStopped": "Reading was interrupted.",
+  "video.readHint": "Click a line and the film jumps there.",
   "video.sub2Top": "The second subtitle is shown at the top because the first one is styled.",
   "video.c.white": "white",
   "video.c.cream": "cream",

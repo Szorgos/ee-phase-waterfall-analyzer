@@ -4904,6 +4904,7 @@
   "video.readPicture": "Toto jsou obrázkové titulky, nemají čitelný text.",
   "video.readNone": "Z tohoto filmu nelze načíst celé titulky. U síťových filmů je to tak vždy.",
   "video.readStopped": "Načítání bylo přerušeno.",
+  "video.readHint": "Klikněte na řádek a film na něj přeskočí.",
   "video.sub2Top": "Druhé titulky jsou nahoře, protože první jsou formátované.",
   "video.c.white": "bílá",
   "video.c.cream": "krémová",

@@ -69,9 +69,11 @@ public:
          */
         std::function<bool(int page)> grab;
         std::function<void(double x)> split;
+        // Nem kötelező: az általános betűnévhez (sans-serif, serif, monospace) a rendszer valódi készletének neve; üres: nem ismert
+        std::function<std::string(const std::string& generic)> font;
+        bool audioFiles = false;                                    // tud-e fájlt választatni a filmhez (addAudioFile)
         /** Nem kötelező: a kisablak nyitása és zárása, a film megállása nélkül; a tényleges állást adja vissza. A kép és a gombok: video_mini.hpp. */
         std::function<Mini(bool on)> setMini;
-        bool audioFiles = false;                                    // tud-e fájlt választatni a filmhez (addAudioFile)
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
         /**
          * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
@@ -162,8 +164,8 @@ public:
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód;
-     *  "loop": részlet ismétlése; "mini": kisablak; "substyle": a feliratok kinézete; "sub2": második felirat;
-     *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója. */
+     *  "loop": részlet ismétlése; "substyle": a feliratok kinézete; "sub2": második felirat;
+     *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója; "mini": kisablak. */
     std::string featuresJson() const {
         return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\"") + (colorsUsable_ ? ",\"picture\"" : "") + (h_.findCrop ? ",\"crop\"" : "") + (colorsUsable_ && h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + (h_.setMini ? ",\"mini\"" : "") + "]";
     }
@@ -216,6 +218,7 @@ private:
     void applySubPos();
     void applySecondSub();
     void applySubStyle();
+    std::string fontName(const std::string& generic) const;
     void sendSubtitle();
     std::string audioTrack(const std::string& file);   // a külön hangfájl lejátszható sávja (üres: nincs)
     std::string ownAudio();
@@ -288,7 +291,7 @@ private:
     bool second_ = false;             // a második felirat be van kapcsolva a libmpv-ben
     struct SubLook { std::string style = "box", font = "sans", color = "#FFFFFF", edge = "none", box = "solid"; } look_;
     bool looked_ = false;             // a kinézet már eltért az alaptól
-    std::string plainFont_, plainEdge_;   // a libmpv alapértékei
+    std::string plainFont_, plainEdge_;   // a libmpv alapértékei (a betű valódi neve, ha az ablak tudja)
     double subPos_ = 100, lift_ = 0, height_ = 0;
     double chain_ = 0, userDelay_ = 0, draw_ = 0;
     std::array<double, 4> colors_{ 0, 0, 0, 1 };   // fényerő, kontraszt, telítettség (−50…50), gamma (0,5…2)

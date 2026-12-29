@@ -232,6 +232,11 @@ function ReadPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
       <label className="aq-vid-search">
         <Search size={14} aria-hidden="true" />
         <input type="text" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("video.readSearch")} aria-label={t("video.readSearch")} data-testid="video-read-search" />
+        {query && (
+          <button type="button" className="aq-vid-x" aria-label={t("keys.clear")} title={t("keys.clear")} onClick={(e) => { e.currentTarget.parentElement?.querySelector("input")?.focus(); setQuery(""); }} data-testid="video-read-clear">
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
       </label>
       <div ref={box} className="aq-vid-lines" onWheel={() => setFollowing(false)} onPointerDown={(e) => { if (e.target === e.currentTarget) setFollowing(false); }} data-testid="video-read-lines">
         {shown.map((l) => (
@@ -243,7 +248,7 @@ function ReadPanel({ t, lang, engine }: { t: T; lang: string; engine: VideoState
       </div>
       <div className="aq-vid-line">
         <span className="aq-vid-hint" role="status" data-testid="video-read-state">
-          {[needle && t("keys.found", { n: shown.length }), !text?.done && (text?.stalled ? t("video.readStopped") : t("video.readProgress", { p: percent }))].filter(Boolean).join(" · ")}
+          {[needle && t("keys.found", { n: shown.length }), !text?.done && (text?.stalled ? t("video.readStopped") : t("video.readProgress", { p: percent })), text?.done && !needle && list.length > 0 && t("video.readHint")].filter(Boolean).join(" · ")}
         </span>
         {text?.stalled && <button type="button" className="aq-vid-chip" onClick={() => ask(true)} data-testid="btn-video-read-again">{t("chart.retry")}</button>}
         {!following && !needle && <button type="button" className="aq-vid-chip" onClick={() => setFollowing(true)} data-testid="btn-video-read-now">{t("lyrics.back")}</button>}
@@ -263,6 +268,12 @@ function SubsPanel({ t, lang, engine, onAlign, onStyle, onRead }: { t: T; lang: 
   const two = hasFeature(engine, "sub2"), read = hasFeature(engine, "substext");
   const folded = look !== null || two || read;   // régi motorral vagy ablakkal minden a megszokott helyén marad
   const [more, setMore] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+  // a kiválasztott sáv a lap nyitásakor akkor is látszik, ha a lista görgethető
+  useEffect(() => {
+    const b = box.current, row = b?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (b && row) b.scrollTop = row.offsetTop - b.offsetTop - b.clientHeight / 2 + row.clientHeight / 2;
+  }, []);
   const second = tracks.filter((x) => x.id !== sid && !isPictureSub(x));
   const sid2 = second.some((x) => x.id === sid2Of(engine)) ? sid2Of(engine) : -1;
   const place = (
@@ -287,7 +298,7 @@ function SubsPanel({ t, lang, engine, onAlign, onStyle, onRead }: { t: T; lang: 
   );
   return (
     <>
-      <div role="radiogroup" aria-label={t("video.subtitles")} className="aq-vid-list">
+      <div ref={box} role="radiogroup" aria-label={t("video.subtitles")} className="aq-vid-list aq-vid-subs">
         <Row selected={sid <= 0} onClick={() => set("sid", -1)} testId="video-sub--1">{t("video.subOff")}</Row>
         {tracks.map((tr, i) => (
           <Row key={tr.id} selected={tr.id === sid} onClick={() => set("sid", tr.id)} testId={`video-sub-${tr.id}`}>

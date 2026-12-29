@@ -989,10 +989,10 @@ int main() {
     testRemembered();
     testLoop();
     testPicture();
-    testMini();
     testSubtitles();
     testOtherSoundWaits();
     testPausedSettings();
+    testMini();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

@@ -4904,6 +4904,7 @@
   "video.readPicture": "Ce sont des sous-titres en image, sans texte à lire.",
   "video.readNone": "Impossible de lire l’ensemble des sous-titres de ce film. C’est toujours le cas avec les films en réseau.",
   "video.readStopped": "La lecture des sous-titres a été interrompue.",
+  "video.readHint": "Cliquez sur une ligne et le film s'y rend.",
   "video.sub2Top": "Le second sous-titre est en haut, car le premier est mis en forme.",
   "video.c.white": "blanc",
   "video.c.cream": "crème",

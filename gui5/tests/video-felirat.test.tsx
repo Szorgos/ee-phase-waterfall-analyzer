@@ -170,6 +170,11 @@ describe("Felirat lap, 2. kör", () => {
     expect(q("video-read-state")!.textContent).toBe("1 találat · Beolvasva: 25%");
     event({ event: "lines", token: 7, from: 200, to: 1000, lines: [], done: true });
     expect(q("video-read-state")!.textContent).toBe("1 találat");
+    click("video-read-clear");   // a × a teljes listát adja vissza, és a mezőben marad a kurzor
+    expect(rows()).toHaveLength(3);
+    expect(q("video-read-clear")).toBeNull();
+    expect(document.activeElement).toBe(q("video-read-search"));
+    expect(q("video-read-state")!.textContent).toBe("Kattints egy sorra, és a film odaugrik.");
     // újranyitva nem kéri még egyszer; másik sávnál igen, és a régi darab már nem kerül bele
     const asked = () => native.filter((n) => n.op === "lines" && n.all).length;
     key("t");
@@ -223,7 +228,7 @@ describe("Felirat lap, 2. kör", () => {
       expect(q("video-read-lines")!.children.length).toBe(1);
       event({ event: "lines", token: 7, from: 100, to: 1000, lines: [], done: true });
       wait(TEXT_STALL_MS * 2);
-      expect(q("video-read-state")!.textContent).toBe("");
+      expect(q("video-read-state")!.textContent).toBe("Kattints egy sorra, és a film odaugrik.");
       expect(q("btn-video-read-again")).toBeNull();
     } finally {
       vi.useRealTimers();
