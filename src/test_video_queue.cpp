@@ -94,7 +94,7 @@ struct Host {
             if (path.find("h265") != std::string::npos) return send(t, "\"event\":\"error\",\"code\":\"no_decoder\",\"codec\":\"hevc\"");
             audible = true;
             pos = v.get("start")->num;
-            send(t, "\"event\":\"loaded\",\"duration\":600,\"width\":1920,\"height\":1080,\"fps\":24,\"vcodec\":\"h264\",\"chapters\":[{\"t\":0,\"title\":\"1\"},{\"t\":60,\"title\":\"2\"}]");
+            send(t, "\"event\":\"loaded\",\"duration\":600,\"width\":1920,\"height\":1080,\"fps\":24,\"vcodec\":\"h264\",\"chapters\":[{\"t\":0,\"title\":\"1\"},{\"t\":60,\"title\":\"2\"}]" + tracks);
             position(true);
             return;
         }
@@ -118,6 +118,7 @@ struct Host {
     std::atomic<bool> audible{ false }, deaf{ false };
     std::atomic<int> stopDelayMs{ 0 }, openDelayMs{ 0 }, pauseDelayMs{ 0 };
     double pos = 0;
+    std::string tracks;              // a film sávjai a "loaded" eseményben
     std::mutex m;
     std::condition_variable cv;
     std::deque<std::string> in;
@@ -844,6 +845,51 @@ static void testLoop() {
     CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.q.loopJson().empty() && r.videosDoc.find("loop") == std::string::npos, "leállítva megszűnik, a filmhez nem jegyezzük meg");
 }
 
+static void testSubtitles() {
+    std::printf("[14] A feliratok kinézete és a második felirat\n");
+    const auto prefs = [](Rig& r) { const json::Value v = J(r.ctl.stateJson()); return v.get("prefs") ? *v.get("prefs") : json::Value{}; };
+    const auto text = [](const json::Value& v, const char* k) { return v.get(k) ? v.get(k)->stringOr("?") : std::string("-"); };
+    const auto set = [](Rig& r, const std::string& k, const std::string& v) { r.ctl.set(J("{\"key\":\"" + k + "\",\"value\":" + v + "}"), false); };
+    std::string doc;
+    {
+        Rig r;
+        r.a.tracks = ",\"tracks\":[{\"id\":1,\"kind\":\"sub\",\"codec\":\"subrip\"},{\"id\":2,\"kind\":\"sub\",\"codec\":\"hdmv_pgs_subtitle\"},{\"id\":3,\"kind\":\"sub\",\"codec\":\"ass\"},{\"id\":4,\"kind\":\"audio\",\"codec\":\"aac\"}]";
+        r.host(",\"features\":[\"remember\",\"substyle\",\"sub2\"]");
+        const json::Value p = prefs(r);
+        CHECK(text(p, "subStyle") == "box" && text(p, "subFont") == "sans" && text(p, "subColor") == "#FFFFFF" && text(p, "subOutline") == "none" && text(p, "subBox") == "solid", "film nélkül is látszik, mindig teljes");
+        const uint64_t before = r.ctl.version();
+        set(r, "subStyle", "\"custom\""); set(r, "subColor", "\"#7cb0ff\"");
+        CHECK(text(prefs(r), "subStyle") == "custom" && text(prefs(r), "subColor") == "#7CB0FF" && r.ctl.version() > before, "film nélkül is állítható; a szín egységes alakban");
+        for (const auto& [k, v] : { std::pair{ "subStyle", "\"szivárvány\"" }, { "subStyle", "3" }, { "subColor", "\"piros\"" }, { "subColor", "\"#12345G\"" }, { "subFont", "\"\"" }, { "subBox", "true" } }) set(r, k, v);
+        CHECK(text(prefs(r), "subStyle") == "custom" && text(prefs(r), "subColor") == "#7CB0FF" && text(prefs(r), "subFont") == "sans" && text(prefs(r), "subBox") == "solid", "hibás érték hatástalan");
+        r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+        const json::Value o = r.videoPlays(0) ? J(r.a.last("video_open")) : json::Value{};
+        CHECK(o.get("prefs") && text(*o.get("prefs"), "subStyle") == "custom" && text(*o.get("prefs"), "subBox") == "solid", "a megnyitás viszi, mind az ötöt");
+        set(r, "subFont", "\"mono\"");
+        CHECK(waitUntil([&] { return r.a.count("\"key\":\"subFont\",\"value\":\"mono\"") == 1; }), "film közben az ablak azonnal megkapja");
+        set(r, "sid2", "2"); set(r, "sid2", "4"); set(r, "sid2", "9"); set(r, "sid2", "0");
+        CHECK(r.a.count("\"sid2\"") == 0 && !J(r.ctl.stateJson()).get("settings")->get("sid2"), "képes, hang- vagy nem létező sáv: elutasítva");
+        set(r, "sid2", "3");
+        CHECK(waitUntil([&] { return r.a.count("\"key\":\"sid2\",\"value\":3") == 1; }) && J(r.ctl.stateJson()).get("settings")->get("sid2")->num == 3, "szöveges sáv: rendben");
+        r.q.jump(1);
+        CHECK(r.videoPlays(1) && !J(r.ctl.stateJson()).get("settings")->get("sid2") && text(prefs(r), "subFont") == "mono", "a másik film a kinézetet megkapja, a második feliratot nem");
+        r.q.jump(0);
+        CHECK(r.videoPlays(0) && J(r.a.last("video_open")).get("settings") && J(r.a.last("video_open")).get("settings")->get("sid2")->num == 3, "az elsőnél megjegyezve");
+        set(r, "sid2", "-1"); set(r, "subColor", "\"#FFFFFF\"");
+        r.q.clear();
+        CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.videosDoc.find("sid2") == std::string::npos && r.videosDoc.find("\"subtitles\":{\"subFont\":\"mono\",\"subStyle\":\"custom\"}") != std::string::npos, "a fájlba csak az alaptól eltérő kerül");
+        doc = r.videosDoc;
+    }
+    VideoStore s;
+    CHECK(s.load(doc) && s.subtitleStyle().at("subFont") == "\"mono\"" && s.subtitleStyle().size() == 5, "újraindítás után is megvan");
+    CHECK(s.load("{\"subtitles\":{\"subStyle\":7,\"subBox\":\"half\",\"idegen\":1},\"items\":[]}") && s.subtitleStyle().at("subStyle") == "\"box\"" && s.subtitleStyle().at("subBox") == "\"half\"" && s.subtitleStyle().size() == 5, "kézzel elrontott fájl: a hibás kiesik");
+    CHECK(s.load("{\"items\":[]}") && s.subtitleStyle().at("subBox") == "\"solid\"", "régi fájl: alapértékek");
+    Rig old; old.host();
+    old.q.play({ old.v("film.mkv") }, 0);
+    set(old, "subStyle", "\"yellow\""); set(old, "sid2", "1");
+    CHECK(old.videoPlays(0) && !J(old.ctl.stateJson()).get("prefs") && !J(old.a.last("video_open")).get("prefs") && old.a.count("subStyle") == 0 && old.a.count("sid2") == 0, "régi ablak: nem kap és nem mutat ilyet");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -871,6 +917,7 @@ int main() {
     testRemembered();
     testLoop();
     testPicture();
+    testSubtitles();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
