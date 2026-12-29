@@ -1520,6 +1520,8 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
     // Pontatlan hosszúságú fájl (pl. VBR MP3): a dekóder a B pont előtt elfogyott; visszaugrás az A pontra.
     // Végtelen ciklus nem lehet: ha innen sem jön minta, a szám véget ér.
     if (looping) {
+        // a valódi vég innentől a B: a következő körökben már van átvezetés
+        if (s.srcPos > *in + 2 * fade) loopB_ = static_cast<double>(s.srcPos) / rate;
         if (!s.dec->seek(*in)) {
             loopA_ = loopB_ = -1.0;
             return 0;

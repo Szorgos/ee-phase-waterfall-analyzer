@@ -450,11 +450,18 @@ static void testLoopShortHeader() {
     Rig r;
     CHECK(r.p.open(flac) && r.p.setLoop(0.2, 6.0), "pontatlan fejlécű fájl megnyitva, ismétlés 0,2–6,0 s");
     const size_t in = static_cast<size_t>(std::llround(0.2 * kRate));
-    // 4,0 s: 0..1,0 s + 3 teljes kör (0,2..1,0 s = 2,4 s) + 0,6 s (0,2..0,8 s)
+    // 4,0 s: 0..1,0 s + 3 teljes kör (0,2..1,0 s = 2,4 s) + 0,6 s (0,2..0,8 s). Az első kör végén derül ki a valódi hossz, ott a váltás
+    // még éles; onnantól az az utolsó pont, és a szokásos 5 ms-os átvezetés szól.
     const auto x = r.take(kRate * 4);
-    const size_t bad = mismatches(x, src, 0, in, actualFrames, 0, false);
-    CHECK(x.size() == kRate * 8 && bad == 0 && r.p.isPlaying(),
-          "legalább három kör, a minták a helyükön, a szám nem ér véget (%zu eltérés)", bad);
+    const size_t first = actualFrames, round = actualFrames - in, fade = kRate / 200;
+    const std::vector<float> one(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(std::min(x.size(), first * 2)));
+    const std::vector<float> rest(x.begin() + static_cast<std::ptrdiff_t>(std::min(x.size(), first * 2)), x.end());
+    const size_t bad = mismatches(one, src, 0, in, actualFrames, 0, false) + mismatches(rest, src, in, in, actualFrames, fade, false);
+    CHECK(x.size() == kRate * 8 && bad == 0 && r.p.isPlaying(), "legalább három kör, a minták a helyükön, a szám nem ér véget (%zu eltérés)", bad);
+    const auto step = [&](size_t frame) { double m = 0; for (size_t k = frame - fade; k < frame + fade; ++k) m = std::max(m, static_cast<double>(std::fabs(x[2 * k] - x[2 * k - 2]))); return m; };
+    double usual = 0;
+    for (size_t k = 1; k < first - fade; ++k) usual = std::max(usual, static_cast<double>(std::fabs(x[2 * k] - x[2 * k - 2])));
+    CHECK(step(first + round) <= usual * 1.5 && step(first + 2 * round) <= usual * 1.5, "a második körtől nincs kattanás a varratnál (%.4f, %.4f; máshol legfeljebb %.4f)", step(first + round), step(first + 2 * round), usual);
     CHECK(std::fabs(r.p.position() - 0.8) < 0.02, "a hallott hely a részleten belül: %.3f s", r.p.position());
 
     // Egyetlen minta sem jön a visszaugrás után (A pont a valós adaton túl): végtelen ciklus nélkül lezárul
