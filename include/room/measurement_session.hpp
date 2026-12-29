@@ -1693,6 +1693,7 @@ private:
         c.chain = p.chain;
         c.hasChain = p.hasChain;
         c.meta = p.meta;
+        c.added = p.added;
         c.phoneMic = p.phoneMic;
         c.hum = p.hum;
         c.humBands = p.humBands;
@@ -2493,6 +2494,7 @@ private:
                     verifyPoints_.clear();
                 }
                 pt.id = nextPointId_++;
+                pt.added = !verifyPoints_.empty();
                 verifyPoints_.push_back(std::move(pt));
                 lastAux_ = aux;
                 // F0a: az ellenőrző pontoknál is legfeljebb kMaxIrPoints IR marad (külön korlát, hogy az ellenőrzés ne
@@ -2536,6 +2538,7 @@ private:
                 currentArchiveId_.clear();
             }
             pt.id = nextPointId_++;
+            pt.added = !points_.empty();
             points_.push_back(std::move(pt));
             irDroppedPointId_ = dropOldestIrs(points_, kMaxIrPoints);
             lastAux_ = aux;
@@ -3678,6 +3681,21 @@ private:
         o << ']';
     }
 
+    /**
+     * A points / verify_points egy elemének saját bal–jobb számai (a bal–jobb igazításhoz; a lap alján lévő lr_* mezők több pontnál
+     * átlagok). Előjel, mint ott: pozitív, ha a jobb érkezik később, ill. a jobb a hangosabb. Csak "both" pontnál, és csak
+     * amíg a sor első pontja a hallgatóhely (StoredPoint::added): különben nincs mező, és a felület nem ajánl igazítást.
+     */
+    static void appendPointLr(std::ostringstream& o, const std::vector<StoredPoint>& pts, size_t i, int smoothingFraction) {
+        const StoredPoint& p = pts[i];
+        if (pts.front().added || !p.lr.valid || !std::isfinite(p.lr.delayMs) || p.rawLeft.empty() || p.rawRight.empty()) return;
+        // Ugyanúgy, mint a több pontból számolt lr_level_diff_db: egyetlen pontnál a kettő azonos
+        const float level = midbandMeanDb(smoothSpectrum(p.rawRight, smoothingFraction)) - midbandMeanDb(smoothSpectrum(p.rawLeft, smoothingFraction));
+        if (!std::isfinite(level)) return;
+        o << ",\"lr_delay_ms\":" << p.lr.delayMs << ",\"lr_level_diff_db\":" << level
+          << ",\"lr_polarity_differs\":" << (p.lr.polarityDiffers ? "true" : "false");
+    }
+
     static constexpr float kLrLevelWarnDb = 12.0f;   // ennél nagyobb bal–jobb szintkülönbségnél figyelmeztet
 
     /** Szám mező, csak ha véges (JSON-ban nincs NaN). */
@@ -3721,13 +3739,14 @@ private:
     }
 
     /** U1: az ellenőrző mérés mezői (a leírás: a jelentés WS-mezők része). */
-    static void appendVerify(std::ostringstream& o, const VerifyBlock& vb) {
+    static void appendVerify(std::ostringstream& o, const VerifyBlock& vb, int smoothingFraction) {
         if (vb.fromVerifyMeasurement) o << ",\"verify\":true";
         o << ",\"verify_point_count\":" << vb.pts.size() << ",\"verify_points\":[";
         for (size_t i = 0; i < vb.pts.size(); ++i) {
             o << (i ? "," : "") << "{\"id\":" << vb.pts[i].id << ",\"snr_db\":" << vb.pts[i].snrDb
               << ",\"peak_db\":" << vb.pts[i].peakLevelDbfs;
             if (vb.pts[i].meta.measuredAt > 0) o << ",\"measured_at\":" << vb.pts[i].meta.measuredAt;   // N8
+            appendPointLr(o, vb.pts, i, smoothingFraction);
             o << '}';
         }
         o << ']';
@@ -3817,6 +3836,7 @@ private:
             if (!m.micId.empty()) o << ",\"mic_id\":" << jsonStr(m.micId);
             if (!m.micName.empty()) o << ",\"mic_name\":" << jsonStr(m.micName);
             if (!m.calId.empty()) o << ",\"cal_id\":" << jsonStr(m.calId);
+            appendPointLr(o, pts, i, cfg.smoothingFraction);
             o << '}';
         }
         o << ']';
@@ -3872,7 +3892,7 @@ private:
             const double gridLo = r.smoothedResponse.empty() ? 0.0 : static_cast<double>(r.smoothedResponse.front().freq);
             o << ",\"recommended_subsonic_hz\":" << recommendSubsonicHz(f6, r.snrDb, gridLo);
         }
-        if (vb) appendVerify(o, *vb);   // U1: csak ha van ellenőrző pont; nélküle az eredmény bitre a régi
+        if (vb) appendVerify(o, *vb, cfg.smoothingFraction);   // U1: csak ha van ellenőrző pont; nélküle az eredmény bitre a régi
         // K2: a kalibrációtárból alkalmazott kalibráció (a cal_points útján nincs; nélküle az eredmény bitre a régi)
         if (!cfg.calId.empty()) {
             o << ",\"cal_id\":" << jsonStr(cfg.calId) << ",\"cal_file\":" << jsonStr(cfg.calFile) << ",\"cal_angle\":";

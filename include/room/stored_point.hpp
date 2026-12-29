@@ -80,6 +80,9 @@ struct StoredPoint {
     ChainEq chain;               // U2, csak ellenőrző pontnál: a lánc EQ-ja a mérés alatt (pillanatkép)
     bool hasChain = false;       // a chain ismert (SessionDeps::chainEq megvan)
     PointMeta meta;              // N8
+    // Meglévő pontsorhoz hozzáadott pont, tehát nem a hallgatóhely (az a sor első mérése). Ha az első pontot törölték, egy ilyen
+    // áll a sor elején: a bal–jobb igazításnak ekkor nincs alapja. A régi mentésekben nincs meg, ott az első pont számít annak.
+    bool added = false;
     bool phoneMic = false;       // K30: telefonos mikrofonnal készült (nem mentődik külön: a tár a mic_id-ből tudja)
     HumReport hum{};                 // a pont saját brummja (a régi mentésekben nincs: hz = 0)
     std::vector<GuardBand> humBands; // a brumm hatássávjai (hum::affectedBands); üres: nincs érdemi hatás, vagy ki lett vonva
