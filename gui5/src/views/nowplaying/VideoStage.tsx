@@ -5,12 +5,11 @@ import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { useDspStore } from "@/store/dspStore";
-import { codecName, hasCap, isStyledSub, loopFits, miniOn, stepLoop, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
+import { codecName, isStyledSub, miniOn, setPageKeys, tracksOf, useVideoStore, videoKey, whenVideoReady } from "@/store/videoStore";
 import { CodecGuide, guideFits } from "@/views/nowplaying/CodecGuide";
 import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
-  CompareLine, CornerCards, DetailsCard, hasFeature, mediaPos, specParts, StepCard, subAtTop, subLook, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
+  CompareLine, CornerCards, DetailsCard, specParts, StepCard, subAtTop, subLook, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
 import { CrossoverStop } from "@/views/nowplaying/CrossoverStop";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
@@ -19,7 +18,7 @@ import { MiniCard, ScreenCard } from "@/views/nowplaying/VideoScreen";
 import { nativeVideoCall, setKeepDisplayAwake } from "@/ws/nativeBridge";
 import type { VideoStateMessage } from "@/ws/protocol";
 import "@/styles/views/video.css";
-import { type KeyAction, keyActionOf } from "@/store/keysStore";
+import { keyActionOf } from "@/store/keysStore";
 
 /** A képen lévő vezérlők ennyi mozdulatlanság után tűnnek el (lejátszás közben). */
 export const VIDEO_IDLE_MS = 3000;
@@ -112,13 +111,7 @@ function Subtitle({ raise, full, beside }: { raise: Raise; full: boolean; beside
   );
 }
 
-/** Nyomva tartva ismétlődő műveletek */
-const HELD: ReadonlySet<KeyAction> = new Set<KeyAction>(["seekBack", "seekForward", "volumeUp", "volumeDown", "framePrev", "frameNext"]);
-
-/**
- * A videó billentyűi ablakban és teljes képernyőn (átírhatók, keysStore): ugrás 5 mp-et, hangerő, felirat, némítás,
- * pillanatkép, szünetben képkockánkénti léptetés. Szövegmezőben, csúszkán, nyitott lapon és párbeszédben nem élnek.
- */
+/** A film billentyűi ablakban és teljes képernyőn (videoKey). Szövegmezőben, csúszkán és nyitott lapon nem élnek. */
 function useVideoKeys(on: boolean, onCompare: () => void, onRead: () => void) {
   useEffect(() => {
     if (!on) return;
@@ -126,36 +119,14 @@ function useVideoKeys(on: boolean, onCompare: () => void, onRead: () => void) {
       if (e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest?.('input, textarea, select, [contenteditable="true"], [role="slider"], [role="tab"], [data-stage-panel]')) return;
-      if (document.querySelector('[role="dialog"]:not(.aq-vid-fs), [role="alertdialog"]')) return;
-      const { engine, set } = useVideoStore.getState();
-      const p = usePlayerStore.getState();
-      const paused = engine?.status === "paused" && !useVideoStore.getState().compare;
-      const act: Partial<Record<KeyAction, () => void>> = {
-        seekBack: () => p.seekTo(mediaPos() - 5),
-        seekForward: () => p.seekTo(mediaPos() + 5),
-        volumeUp: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel + 0.05) : undefined,
-        volumeDown: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel - 0.05) : undefined,
-        subtitles: tracksOf(engine, "sub").length ? () => set("sid", (engine?.sid ?? 0) > 0 ? -1 : 0) : undefined,
-        mute: p.volumeAvailable ? () => p.toggleMute() : undefined,
-        snapshot: () => set("snapshot", true),
-        framePrev: paused ? () => set("step", -1) : undefined,
-        frameNext: paused ? () => set("step", 1) : undefined,
-        sub2: hasFeature(engine, "sub2") ? () => useVideoStore.getState().toggleSub2() : undefined,
-        read: hasFeature(engine, "substext") && (engine?.sid ?? 0) > 0 ? onRead : undefined,
-        mark: hasCap("marks") && engine?.id ? () => useVideoStore.getState().addMark() : undefined,
-        loop: loopFits(useDspStore.getState().caps, engine) ? stepLoop : undefined,
-        night: hasFeature(engine, "night") ? () => set("night", engine?.prefs?.night !== true) : undefined,
-        compare: hasFeature(engine, "compare") ? onCompare : undefined,
-        mini: hasFeature(engine, "mini") ? () => set("mini", !miniOn(engine)) : undefined,
-      };
-      const action = keyActionOf(e, true);
-      const f = action && act[action];
-      if (!f || (e.repeat && !HELD.has(action))) return;
-      e.preventDefault();
-      f();
+      videoKey(e, { compare: onCompare, read: onRead });
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    setPageKeys(true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      setPageKeys(false);
+    };
   }, [on, onCompare, onRead]);
 }
 

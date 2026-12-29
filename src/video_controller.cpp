@@ -1008,6 +1008,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
         bumpLocked();
     } else if (ev == "mini") {
         const bool on = boolean(msg.get("on")), top = boolean(msg.get("top"));
+        if (on) screen_.clear();   // a kép eljött a választott kijelzőről: a sor következő filmje se oda nyíljon
         if (on == mini_ && top == miniTop_) return;
         mini_ = on;
         miniTop_ = top;

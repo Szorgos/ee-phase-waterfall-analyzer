@@ -16,7 +16,7 @@ import { useDspStore } from "@/store/dspStore";
 import { translate } from "@/i18n";
 import { type PlayerMediaSnapshot, type QueueItem, usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { setOptionalKeys } from "@/store/keysStore";
+import { type KeyAction, keyActionOf, setOptionalKeys } from "@/store/keysStore";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
@@ -463,6 +463,68 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   },
 }));
 
+/** Nyomva tartva ismétlődő műveletek */
+const HELD: ReadonlySet<KeyAction> = new Set<KeyAction>(["seekBack", "seekForward", "volumeUp", "volumeDown", "framePrev", "frameNext"]);
+
+/**
+ * A film billentyűi (átírhatók, keysStore): ugrás 5 mp-et, hangerő, felirat, némítás, pillanatkép, szünetben képkockánkénti
+ * léptetés… Nyitott párbeszédnél nem élnek. A `page` két művelete a film lapjához kötött, máshol nincs mit nyitniuk.
+ * Igaz, ha a leütés a filmé, akkor is, ha épp nem tehet semmit.
+ */
+export function videoKey(e: KeyboardEvent, page?: { compare: () => void; read: () => void }): boolean {
+  if (document.querySelector(':is([role="dialog"]:not(.aq-vid-fs), [role="alertdialog"]):not([data-closed])')) return false;
+  const { engine, set, compare } = useVideoStore.getState();
+  const p = usePlayerStore.getState();
+  const paused = engine?.status === "paused" && !compare;
+  const can = (f: string) => engine?.features?.includes(f) === true;
+  const act: Partial<Record<KeyAction, () => void>> = {
+    seekBack: () => p.seekTo(filmPos() - 5),
+    seekForward: () => p.seekTo(filmPos() + 5),
+    volumeUp: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel + 0.05) : undefined,
+    volumeDown: p.volumeAvailable ? () => p.setVolumeLevel(p.volumeLevel - 0.05) : undefined,
+    subtitles: tracksOf(engine, "sub").length ? () => set("sid", (engine?.sid ?? 0) > 0 ? -1 : 0) : undefined,
+    mute: p.volumeAvailable ? () => p.toggleMute() : undefined,
+    snapshot: () => set("snapshot", true),
+    framePrev: paused ? () => set("step", -1) : undefined,
+    frameNext: paused ? () => set("step", 1) : undefined,
+    sub2: can("sub2") ? () => useVideoStore.getState().toggleSub2() : undefined,
+    read: can("substext") && (engine?.sid ?? 0) > 0 ? page?.read : undefined,
+    mark: hasCap("marks") && engine?.id ? () => useVideoStore.getState().addMark() : undefined,
+    loop: loopFits(useDspStore.getState().caps, engine) ? stepLoop : undefined,
+    night: can("night") ? () => set("night", engine?.prefs?.night !== true) : undefined,
+    compare: can("compare") ? page?.compare : undefined,
+    mini: can("mini") ? () => set("mini", !miniOn(engine)) : undefined,
+  };
+  const action = keyActionOf(e, true);
+  if (!action || !(action in act)) return false;
+  const f = act[action];
+  if (!f || (e.repeat && !HELD.has(action))) return true;
+  e.preventDefault();
+  f();
+  return true;
+}
+
+/** A film lapja él-e: akkor a billentyűit ő figyeli (VideoStage). */
+let pageKeys = false;
+export const setPageKeys = (on: boolean): void => { pageKeys = on; };
+
+/**
+ * A film saját ablakában (kisablak, másik kijelző) leütött billentyű: a lap úgy kapja meg, mintha a főablakban nyomták volna
+ * meg. Kisablaknál a film billentyűi más nézetben is élnek; ezeket a nézet nem kapja meg, így egy leütés csak egyszer fut le.
+ */
+function takeKey(ev: Record<string, unknown>): void {
+  const key = typeof ev.key === "string" ? ev.key : "";
+  // AltGr: Windowson Ctrl+Altként is érkezhet, de csak a karakterhez kell (például magyar kiosztásnál az & és a @)
+  const altGr = ev.ctrl === true && ev.alt === true && key.length === 1;
+  const e = new KeyboardEvent("keydown", {
+    key, code: key === " " ? "Space" : "", ctrlKey: ev.ctrl === true && !altGr, altKey: ev.alt === true && !altGr, shiftKey: ev.shift === true, bubbles: true, cancelable: true,
+  });
+  const { engine, hereToken } = useVideoStore.getState();
+  const film = hereToken !== 0 && hereToken === engine?.token && ["playing", "paused", "ended"].includes(engine.status);
+  if (!pageKeys && film && miniOn(engine) && videoKey(e)) return;
+  window.dispatchEvent(e);
+}
+
 /** A film a kisablakban megy-e (a tényleges állás) */
 export const miniOn = (e: VideoStateMessage | null): boolean => e?.mini === true && e.features?.includes("mini") === true;
 /** A kisablak gombjait az ablak rajzolja: a némítás, a téma színe és a feliratok innen jutnak hozzá, ha valamelyik változott. */
@@ -708,12 +770,10 @@ function takeNative(ev: Record<string, unknown>): void {
         useVideoStore.getState().set("screen", "");
         sendEngineMessage({ type: "media", action: "pause" });
         return;
-      case "key": {   // a másik kijelző ablakában nyomták meg
-        if (ev.key === "Escape") { useVideoStore.getState().set("screen", ""); return; }
-        const key = str(ev.key);
-        window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === " " ? "Space" : "", bubbles: true, cancelable: true }));
+      case "key":   // a kisablakban vagy a másik kijelző ablakában nyomták meg
+        if (ev.key === "Escape") useVideoStore.getState().set("screen", "");
+        else takeKey(ev);
         return;
-      }
       case "mini_button": {   // a kisablak gombja ugyanaz, mint a lejátszósávé
         const p = usePlayerStore.getState();
         if (ev.button === "sound" && p.volumeAvailable) p.toggleMute();
