@@ -76,6 +76,85 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Kisablak", () => {
+  const MINI = { features: ["mini"], mini: true };
+  const asked = () => native.filter((n) => n.op === "mini");
+  const event = (ev: Record<string, unknown>) => act(() => window.aqVideoEvent!(ev));
+
+  it("a kép helyén a kártya áll, a gombja visszahozza a filmet; képesség nélkül semmi nem változik", () => {
+    start({ mini: true });
+    expect(q("video-mini-card")).toBeNull();
+    expect(q("video-surface")).not.toBeNull();
+    expect(asked()).toEqual([]);
+    state(MINI);
+    expect(q("video-surface")).toBeNull();
+    expect(asked()[0]).toEqual({ op: "mini", muted: false, labels: { sound: "Hang", play: "Lejátszás", pause: "Szünet", back: "Vissza" } });
+    expect(native).toContainEqual({ op: "rect", x: 0, y: 0, w: 0, h: 0, shown: false });
+    expect(q("video-mini-card")!.textContent).toBe("A film a kisablakban megyVissza ide");
+    event({ event: "poster", id: "v1", src: "data:image/jpeg;base64,AA" });
+    expect(q("video-mini-card")!.querySelector("img")!.getAttribute("src")).toBe("data:image/jpeg;base64,AA");
+    sent.length = 0;
+    click("btn-video-mini-back");
+    expect(sent).toEqual([{ type: "video_set", key: "mini", value: false }]);
+    expect(q("video-mini-card")).not.toBeNull();   // a tényleges állás számít, nem a kérés
+    state({ ...MINI, mini: false });
+    expect(q("video-mini-card")).toBeNull();
+    expect(q("video-surface")).not.toBeNull();
+  });
+
+  it("ha nem maradhat felül, kiírja; a teljes képernyő közben nem nyílik, és nyitva bezárul", () => {
+    start({ features: ["mini"] });
+    key("f");
+    expect(useVideoStore.getState().fullscreen).toBe(true);
+    state({ ...MINI, miniTop: false });
+    expect(useVideoStore.getState().fullscreen).toBe(false);
+    expect(q("video-mini-notop")!.textContent).toBe("Ezen az asztalon a kisablak nem maradhat a többi ablak fölött.");
+    key("f");
+    expect(useVideoStore.getState().fullscreen).toBe(false);
+    key("e");
+    expect(useVideoStore.getState().compare).toBeNull();
+  });
+
+  it("a némítás, a téma és a nyelv változása eljut az ablakhoz, változatlan állapot nem", async () => {
+    const css = document.createElement("style");
+    css.textContent = ':root[data-theme="studio-dark"]{--prog-fill:#fbbf24;--grad-on-ink:#1f1206} :root[data-theme="studio-light"]{--prog-fill:#9a4408;--grad-on-ink:#1f1206}';
+    document.head.appendChild(css);
+    const theme = async (v: string) => { document.documentElement.setAttribute("data-theme", v); await act(async () => { await Promise.resolve(); }); };
+    try {
+      start(MINI);
+      state(MINI);
+      expect(asked().length).toBe(1);
+      await theme("studio-dark");
+      expect(asked().at(-1)).toMatchObject({ accent: "#FBBF24", accentInk: "#1F1206" });
+      await theme("studio-light");
+      expect(asked().at(-1)).toMatchObject({ accent: "#9A4408", accentInk: "#FFFFFF" });
+      act(() => usePlayerStore.setState({ volumeMuted: true }));
+      expect(asked().at(-1)).toMatchObject({ muted: true });
+      act(() => useAppStore.setState({ lang: "en" }));
+      expect(asked().at(-1)).toMatchObject({ muted: true, labels: { sound: "Sound", play: "Play", pause: "Pause", back: "Back" } });
+      expect(asked().length).toBe(5);
+    } finally {
+      css.remove();
+      document.documentElement.removeAttribute("data-theme");
+      usePlayerStore.setState({ volumeMuted: false });
+    }
+  });
+
+  it("a kisablak gombjai a lejátszó útján mennek, a motornak külön esemény nem; a mini állása igen", () => {
+    const toggleMute = vi.fn(), togglePlay = vi.fn(), was = usePlayerStore.getState();
+    start(MINI);
+    act(() => usePlayerStore.setState({ toggleMute, togglePlay, volumeAvailable: true }));
+    sent.length = 0;
+    event({ event: "mini_button", token: 7, button: "sound" });
+    event({ event: "mini_button", token: 7, button: "play" });
+    expect([toggleMute.mock.calls.length, togglePlay.mock.calls.length]).toEqual([1, 1]);
+    expect(sent).toEqual([]);
+    event({ event: "mini", token: 7, on: true, top: true });
+    expect(sent).toEqual([{ type: "video_event", event: "mini", token: 7, on: true, top: true }]);
+    act(() => usePlayerStore.setState({ toggleMute: was.toggleMute, togglePlay: was.togglePlay, volumeAvailable: was.volumeAvailable }));
+  });
+});
+
 describe("Több lap, 2. kör", () => {
   it("régi motorral csak a pillanatkép, a Részletek és a Billentyűk van; J és R nem csinál semmit", () => {
     start();

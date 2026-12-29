@@ -235,6 +235,11 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         syncKeys();
         askMarks();
         followCompare(st);
+        if (miniOn(st)) {   // a kép nem itt van: ami a képre épül, bezárul
+          get().stopCompare();
+          if (get().fullscreen) get().setFullscreen(false);
+        }
+        syncMini();
         pumpPosters();   // film végén a félretett kis képek folytatódnak
         if (get().askScreen && (st.status === "idle" || st.status === "error")) set({ askScreen: null });
         if (st.status === "idle" && get().fullscreen) get().setFullscreen(false);
@@ -330,13 +335,14 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     });
   },
   onDisconnected: () => {
+    lastMini = "";
     marksFor = "";
     postersHosted(false);
     set({ engine: null });
   },
 
   setFullscreen: (on) => {
-    if (on === get().fullscreen || (on && (!get().hereToken || get().screen.id))) return;   // másik kijelzőn már az egészet kitölti
+    if (on === get().fullscreen || (on && (!get().hereToken || get().screen.id || miniOn(get().engine)))) return;   // másik kijelzőn már az egészet kitölti
     set({ fullscreen: on });
     if (!on) setWindowFullscreen(false);
     reportView();
@@ -432,7 +438,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
   clearAudioFile: () => void nativeVideoCall({ op: "audiofile", clear: true }),
   startCompare: () => {
     const { engine, compare, hereToken } = get();
-    if (compare || !hereToken || engine?.token !== hereToken || !engine.features?.includes("compare")) return;
+    if (compare || miniOn(engine) || !hereToken || engine?.token !== hereToken || !engine.features?.includes("compare")) return;
     const playing = engine.status === "playing";
     set({ compare: { state: playing ? "wait" : "ask", x: COMPARE_START, resume: playing } });
     if (playing) sendEngineMessage({ type: "media", action: "pause" });
@@ -453,6 +459,29 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     if (compare.resume) sendEngineMessage({ type: "media", action: "play" });
   },
 }));
+
+/** A film a kisablakban megy-e (a tényleges állás) */
+export const miniOn = (e: VideoStateMessage | null): boolean => e?.mini === true && e.features?.includes("mini") === true;
+/** A kisablak gombjait az ablak rajzolja: a némítás, a téma színe és a feliratok innen jutnak hozzá, ha valamelyik változott. */
+let lastMini = "";
+function syncMini(): void {
+  if (!useVideoStore.getState().engine?.features?.includes("mini")) return;
+  const css = getComputedStyle(document.documentElement);
+  const hex = (name: string) => { const v = css.getPropertyValue(name).trim().toUpperCase(); return /^#[0-9A-F]{6}$/.test(v) ? v : ""; };
+  const lum = (c: string) => [1, 3, 5].reduce((s, i, k) => s + (parseInt(c.slice(i, i + 2), 16) / 255) ** 2.2 * [0.2126, 0.7152, 0.0722][k]!, 0);
+  const accent = hex("--prog-fill"), dark = hex("--grad-on-ink");
+  // világos színen sötét, sötéten fehér jel: amelyik jobban elválik
+  const ink = accent && dark && (lum(accent) + 0.05) / (lum(dark) + 0.05) > 1.05 / (lum(accent) + 0.05) ? dark : "#FFFFFF";
+  const say = (key: string) => translate(useAppStore.getState().lang, key);
+  const req = {
+    op: "mini", muted: usePlayerStore.getState().volumeMuted, ...(accent && { accent, accentInk: ink }),
+    labels: { sound: say("video.d.sound"), play: say("np.play"), pause: say("np.pause"), back: say("video.miniBack") },
+  };
+  const key = JSON.stringify(req);
+  if (key === lastMini) return;
+  lastMini = key;
+  void nativeVideoCall(req);
+}
 
 export const hasCap = (cap: string): boolean => useDspStore.getState().caps.includes(cap);
 /** Ezeknek a képességeknek saját billentyűjük van (a két név ugyanaz) */
@@ -589,7 +618,18 @@ function takeLive(ev: Record<string, unknown>): void {
 
 /** A natív rész eseményei; a session indításakor kötjük be. */
 export function bindNativeVideo(): () => void {
-  return onNativeVideoEvent((ev) => {
+  lastMini = "";
+  const theme = new MutationObserver(syncMini);
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const offs = [
+    () => theme.disconnect(),
+    useAppStore.subscribe((s, was) => { if (s.lang !== was.lang) syncMini(); }),
+    usePlayerStore.subscribe((s, was) => { if (s.volumeMuted !== was.volumeMuted) syncMini(); }),
+    onNativeVideoEvent(takeNative),
+  ];
+  return () => offs.forEach((off) => off());
+}
+function takeNative(ev: Record<string, unknown>): void {
     if (ev.event === "window") {
       windowFullscreen = ev.fullscreen === true;
       reportView();
@@ -659,6 +699,12 @@ export function bindNativeVideo(): () => void {
         window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === " " ? "Space" : "", bubbles: true, cancelable: true }));
         return;
       }
+      case "mini_button": {   // a kisablak gombja ugyanaz, mint a lejátszósávé
+        const p = usePlayerStore.getState();
+        if (ev.button === "sound" && p.volumeAvailable) p.toggleMute();
+        else if (ev.button === "play") p.togglePlay();
+        return;
+      }
       case "package":
         useVideoPackageStore.getState().progress(ev);
         return;
@@ -688,7 +734,6 @@ export function bindNativeVideo(): () => void {
     // a natív rész eseménye változatlanul megy tovább (a mezőit a motor ellenőrzi)
     if (typeof ev.token === "number") sendEngineMessage({ ...ev, type: "video_event" } as unknown as ClientMessage);
     if (ev.event === "loaded") reportView();
-  });
 }
 
 /** Látszik-e a videó a Most szól nézetben: megy, vagy hibával állt meg, és közben más nem szól. */

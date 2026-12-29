@@ -6,7 +6,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useVideoStore } from "@/store/videoStore";
-import type { VideoScreen } from "@/ws/protocol";
+import type { VideoScreen, VideoStateMessage } from "@/ws/protocol";
 
 /** Ennyi ideig vár a film válaszra, ha közben senki nem nyúl a géphez (pl. telefonról indították): utána az ablakban indul. */
 export const ASK_IDLE_MS = 20000;
@@ -134,6 +134,24 @@ export function ScreenCard({ children }: { children: React.ReactNode }) {
         <button type="button" className="aq-btn aq-btn-primary" onClick={() => set("screen", "")} data-testid="btn-video-back">{t("video.scr.back")}</button>
         <button type="button" className="aq-btn" onClick={change} data-testid="btn-video-other-screen">{t("video.scr.other")}</button>
       </div>
+    </div>
+  );
+}
+
+/** Az ablakban, amíg a film a kisablakban megy. A kép itt álló: a film kis képe, ha van. */
+export function MiniCard({ engine, t, children }: { engine: VideoStateMessage; t: T; children?: React.ReactNode }) {
+  const id = engine.id;
+  const poster = useVideoStore((s) => (id ? s.posters[id] : undefined));
+  const askPoster = useVideoStore((s) => s.askPoster);
+  const set = useVideoStore((s) => s.set);
+  useEffect(() => { if (id) askPoster(id); }, [id, askPoster]);
+  return (
+    <div className="aq-vid-message aq-vid-inmini" data-testid="video-mini-card">
+      {poster && <img src={poster} alt="" />}
+      <p className="aq-vid-loading-title" role="status">{t("video.miniHere")}</p>
+      {engine.miniTop === false && <p data-testid="video-mini-notop">{t("video.miniNoTop")}</p>}
+      <button type="button" className="aq-btn aq-btn-primary" onClick={() => set("mini", false)} data-testid="btn-video-mini-back">{t("video.miniReturn")}</button>
+      {children}
     </div>
   );
 }
