@@ -508,6 +508,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     advancing_ = wantPlay_ = false;
     pos_ = duration_ = 0.0;
     tooLoud_ = false;
+    loopA_ = loopB_ = -1.0;
     detailsJson_.clear();
     chapters_ = 0;
     settings_.clear();
@@ -611,6 +612,38 @@ void VideoController::seek(double seconds) {
         bumpLocked();
     }
     run(o);
+}
+
+bool VideoController::setLoop(double a, double b) {
+    if (!std::isfinite(a) || !std::isfinite(b)) return false;
+    Out o;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        const Host* h = hostLocked(client_);
+        if (!h || !can(*h, "loop") || duration_ <= 0 || (st_ != St::Playing && st_ != St::Paused && st_ != St::Ended)) return false;
+        if (a >= 0.0 && b >= 0.0) b = std::min(b, duration_);
+        if (a >= duration_ || (a >= 0.0 && b >= 0.0 && b - a < FilePlayer::kMinLoopSeconds)) return false;
+        loopA_ = a < 0.0 ? -1.0 : a;
+        loopB_ = a < 0.0 || b < 0.0 ? -1.0 : b;
+        cmdLocked(o, "\"action\":\"loop\",\"a\":" + (loopA_ < 0.0 ? "-1" : num(loopA_)) + (loopB_ < 0.0 ? "" : ",\"b\":" + num(loopB_)));
+        if (st_ == St::Ended && loopB_ >= 0.0) {   // a film a végén áll: az A-tól újra megy, mint a tekerésnél
+            st_ = St::Playing;
+            wantPlay_ = true;
+            pos_ = loopA_;
+            posAt_ = clock::now();
+            bumpLocked();
+        }
+    }
+    run(o);
+    return true;
+}
+
+bool VideoController::loopPoints(double& a, double& b) const {
+    std::lock_guard<std::mutex> lk(m_);
+    if (token_ == 0 || st_ == St::Error || loopA_ < 0.0) return false;
+    a = loopA_;
+    b = loopB_;
+    return true;
 }
 
 void VideoController::command(const std::string& action, double value) {
