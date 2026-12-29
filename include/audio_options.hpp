@@ -96,6 +96,7 @@ struct AudioOptions {
     float rgPreampDb = 0.0f;     // -15 .. +15 dB
     bool rgPreventClip = true;   // a csúcs-címke szerint nem vezérel túl
     bool preload = false;        // a szóló és a következő szám fájlja a memóriába töltődik (track_memory.hpp)
+    bool quietPlayback = false;  // „Audiofil úri huncutság”: lejátszás közben szünetelő háttérmunka, védett memória (quiet_mode.hpp)
     bool exclusive = false;      // kizárólagos mód (Windows: WASAPI exclusive; Linux: közvetlen ALSA); a DSP a motorban fut
     bool exclHwVolume = false;   // Windows, kizárólagos módban: a DAC hardveres hangereje (false: digitális, a lánc végén)
 
@@ -148,7 +149,7 @@ struct AudioOptions {
     bool operator==(const AudioOptions& o) const {
         return bufferFrames == o.bufferFrames && keepAwake == o.keepAwake && rateMode == o.rateMode &&
                fixedRate == o.fixedRate && resampleQuality == o.resampleQuality && replayGain == o.replayGain &&
-               rgPreampDb == o.rgPreampDb && rgPreventClip == o.rgPreventClip && preload == o.preload &&
+               rgPreampDb == o.rgPreampDb && rgPreventClip == o.rgPreventClip && preload == o.preload && quietPlayback == o.quietPlayback &&
                exclusive == o.exclusive && exclHwVolume == o.exclHwVolume &&
                upsampleRule == o.upsampleRule && upsampleEngine == o.upsampleEngine && downsampleEngine == o.downsampleEngine &&
                upsampleSystemAudio == o.upsampleSystemAudio && systemCaptureDevice == o.systemCaptureDevice &&
@@ -331,7 +332,7 @@ inline std::string toJson(const AudioOptions& o) {
            ",\"resampleQuality\":" + std::to_string(o.resampleQuality) +
            ",\"replayGain\":\"" + (o.replayGain == 2 ? "album" : o.replayGain == 1 ? "track" : "off") +
            "\",\"rgPreamp\":" + std::to_string(o.rgPreampDb) + ",\"rgClip\":" + (o.rgPreventClip ? "true" : "false") +
-           ",\"preload\":" + (o.preload ? "true" : "false") + ",\"exclusive\":" + (o.exclusive ? "true" : "false") +
+           ",\"preload\":" + (o.preload ? "true" : "false") + ",\"quietPlayback\":" + (o.quietPlayback ? "true" : "false") + ",\"exclusive\":" + (o.exclusive ? "true" : "false") +
            ",\"exclHwVolume\":" + (o.exclHwVolume ? "true" : "false") +
            ",\"upsampleRule\":" + std::to_string(static_cast<int>(o.upsampleRule)) +
            ",\"upsampleEngine\":" + std::to_string(o.upsampleEngine) +
@@ -391,6 +392,7 @@ inline AudioOptions fromJson(const json::Value& v, AudioOptions base = {}) {
     if (const json::Value* x = v.get("rgPreamp"); x && x->type == T::Number) base.rgPreampDb = static_cast<float>(x->num);
     if (const json::Value* x = v.get("rgClip"); x && x->type == T::Bool) base.rgPreventClip = x->b;
     if (const json::Value* x = v.get("preload"); x && x->type == T::Bool) base.preload = x->b;
+    if (const json::Value* x = v.get("quietPlayback"); x && x->type == T::Bool) base.quietPlayback = x->b;
     if (const json::Value* x = v.get("exclusive"); x && x->type == T::Bool) base.exclusive = x->b;
     if (const json::Value* x = v.get("exclHwVolume"); x && x->type == T::Bool) base.exclHwVolume = x->b;
 

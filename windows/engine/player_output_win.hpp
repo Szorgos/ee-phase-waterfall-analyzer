@@ -276,6 +276,8 @@ public:
     }
     /** T3 (1w): az ASIO és a kizárólagos WASAPI elkésett periódusai együtt, halmozottan (egyszerre csak az egyik fut). */
     uint64_t lateAudioPeriods() const noexcept override { return asioLatePeriods_.load() + wasapi_->lateAudioPeriods(); }
+    /** ASIO-nál a hang a gyártó szálán készül: annak az ütemezését nem ismerjük, ezért nem állítjuk. */
+    bool threadIsMmcss() const noexcept override { return active_.load() == Active::Wasapi && wasapi_->threadIsMmcss(); }
     /** A hangszál CPU- és hangideje (1w): az ASIO-ág és a WASAPI-ág összege (egyszerre csak az egyik könyvel). */
     load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override {
         const load::ThreadCpuSnapshot a = asioCpuMeter_.snapshot();

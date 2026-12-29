@@ -135,6 +135,12 @@ public:
     /** A hely felszabadítása kevés memóriánál; a szám a fájlból folytatódik. false: nem lehet (a fájl nem nyitható meg). */
     bool release();
 
+    /** A teljesen betöltött terület rögzítése a memóriában (page_lock.hpp); sikertelenség után az unlockPages()-ig nem próbálja újra. */
+    void lockPages();
+    void unlockPages();
+    /** A rögzített bájtok száma. Bármely szálról. */
+    uint64_t lockedBytes() const { return locked_.load(std::memory_order_relaxed) ? size_ : 0; }
+
     /** Az egész fájl a memóriában van, a fájl már nem kell. */
     bool complete() const { return complete_.load(std::memory_order_acquire); }
     bool granted() const { return granted_.load(std::memory_order_acquire); }
@@ -185,6 +191,8 @@ private:
     double loadSec_ = 0.0;                 // csak a betöltő szál
     uint64_t loadBytes_ = 0;
     std::atomic<Skip> skip_{Skip::None};
+    std::atomic<bool> locked_{false};
+    bool lockTried_ = false;               // csak a betöltő szál
     mutable std::mutex coverMu_;
     bool haveCover_ = false;
     std::string coverMime_, cover_;

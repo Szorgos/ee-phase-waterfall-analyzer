@@ -4,6 +4,8 @@
  */
 #include "track_memory.hpp"
 
+#include "page_lock.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -258,6 +260,7 @@ bool TrackMemory::grow() {
 
 void TrackMemory::freeRegion() {
     if (!region_) return;
+    unlockPages();
     unmapRegion(region_, static_cast<size_t>(cap_));
     region_ = nullptr;
     state_.reset();
@@ -280,6 +283,17 @@ bool TrackMemory::release() {
     if (pinned_) return false;
     freeRegion();
     return true;
+}
+
+void TrackMemory::lockPages() {
+    if (lockTried_ || !complete()) return;
+    lockTried_ = true;
+    locked_ = pagelock::lock(region_, static_cast<size_t>(cap_));
+}
+
+void TrackMemory::unlockPages() {
+    lockTried_ = false;
+    if (locked_.exchange(false)) pagelock::unlock(region_, static_cast<size_t>(cap_));
 }
 
 const uint8_t* TrackMemory::contiguous() {

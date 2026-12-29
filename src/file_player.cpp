@@ -8,6 +8,7 @@
 
 #include "cue_sheet.hpp"
 #include "music_library.hpp"
+#include "page_lock.hpp"
 #include "load_meter.hpp"
 #include "preload_copy.hpp"
 #include "watchdog.hpp"
@@ -17,6 +18,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <system_error>
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 namespace ee_analyzer::player {
 
@@ -91,6 +95,7 @@ FilePlayer::~FilePlayer() {
     }
     preCv_.notify_all();
     if (preThread_.joinable()) preThread_.join();
+    unlockRingLocked();
 }
 
 // ---------------------------------------------------------------- a számok betöltése a memóriába
@@ -337,6 +342,93 @@ void FilePlayer::relieveMemory(std::unique_lock<std::mutex>& lk) {
     lk.lock();
 }
 
+void FilePlayer::syncMemoryLocks(std::unique_lock<std::mutex>& lk) {
+    preLockDirty_ = false;
+    const std::shared_ptr<preload::TrackMemory> mems[] = { preCur_, preMem_ };
+    lk.unlock();
+    for (const auto& m : mems) {   // a szóló és a következő lehet ugyanaz: másodszor már nincs teendő
+        if (!m) continue;
+        if (memLock_.load()) m->lockPages();
+        else m->unlockPages();
+    }
+    lk.lock();
+}
+
+void FilePlayer::setMemoryLock(bool on) {
+    if (memLock_.exchange(on) == on) return;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (on) lockRingLocked();
+        else unlockRingLocked();
+    }
+    {
+        std::lock_guard<std::mutex> lk(preMu_);
+        preLockDirty_ = true;
+    }
+    preCv_.notify_all();
+}
+
+void FilePlayer::lockRingLocked() {
+    if (!memLock_.load() || ringLockPtr_) return;
+    const bool dop = dopActive_.load();
+    void* p = dop ? static_cast<void*>(dopRing_.data()) : static_cast<void*>(ring_.data());
+    const size_t n = dop ? dopRing_.size() * sizeof(int32_t) : ring_.size() * sizeof(float);
+    if (!pagelock::lock(p, n)) return;
+    ringLockPtr_ = p;
+    ringLockBytes_ = n;
+}
+
+void FilePlayer::unlockRingLocked() {
+    if (ringLockPtr_) pagelock::unlock(ringLockPtr_, ringLockBytes_);
+    ringLockPtr_ = nullptr;
+    ringLockBytes_ = 0;
+}
+
+FilePlayer::LockInfo FilePlayer::memoryLockInfo() const {
+    std::lock_guard<std::mutex> lk(m_);
+    LockInfo k;
+    k.want = dopActive_.load() ? dopRing_.size() * sizeof(int32_t) : ring_.size() * sizeof(float);
+    k.locked = ringLockBytes_;
+    const Segment* a = state_.load() != State::Idle ? audibleLocked() : nullptr;
+    if (a && a->mem && a->mem->skip() == preload::Skip::None) {
+        k.want += a->mem->size();
+        k.locked += a->mem->lockedBytes();
+    }
+    return k;
+}
+
+bool FilePlayer::audibleIsLive() const {
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* a = state_.load() != State::Idle ? audibleLocked() : nullptr;
+    return a && a->skip == preload::Skip::Live;
+}
+
+void FilePlayer::readSchedRT() noexcept {
+    schedAsk_.store(false, std::memory_order_relaxed);
+#if defined(__linux__)
+    // A 0 a hívó szál; a glibc pthread_getschedparam-ja zárolna
+    const int policy = ::sched_getscheduler(0);
+    sched_param sp{};
+    if (policy < 0 || ::sched_getparam(0, &sp) != 0) return;
+    using K = ThreadSched::Kind;
+    const int kind = policy & ~SCHED_RESET_ON_FORK;
+    const K k = kind == SCHED_FIFO ? K::Fifo : kind == SCHED_RR ? K::Rr : K::Normal;
+    sched_.store(static_cast<uint32_t>(k) | static_cast<uint32_t>(sp.sched_priority) << 8, std::memory_order_relaxed);
+#endif
+}
+
+FilePlayer::ThreadSched FilePlayer::threadSched() const {
+    ThreadSched t;
+#if defined(__linux__)
+    const uint32_t v = sched_.load(std::memory_order_relaxed);
+    t.kind = static_cast<ThreadSched::Kind>(v & 0xff);
+    t.priority = static_cast<int>(v >> 8);
+#else
+    if (out_ && out_->threadIsMmcss()) t.kind = ThreadSched::Kind::Mmcss;
+#endif
+    return t;
+}
+
 void FilePlayer::preloadLoop() {
     std::vector<std::shared_ptr<preload::TrackMemory>> dead;
     std::unique_lock<std::mutex> lk(preMu_);
@@ -360,8 +452,10 @@ void FilePlayer::preloadLoop() {
         if (preQuit_ || preGen_ != gen) continue;
         if (std::chrono::steady_clock::now() - preMemCheck_ > kMemoryCheck) relieveMemory(lk);
         if (preQuit_ || preGen_ != gen) continue;
+        syncMemoryLocks(lk);
+        if (preQuit_ || preGen_ != gen) continue;
         if (preActive_ && loadStep(lk, gen)) continue;
-        const auto changed = [&] { return preQuit_ || preGen_ != gen; };
+        const auto changed = [&] { return preQuit_ || preGen_ != gen || preLockDirty_; };
         if (memAll_.empty()) preCv_.wait(lk, changed);
         else preCv_.wait_for(lk, kMemoryCheck, changed);   // a szabad memória, és a be nem férő szám elejének ideje
     }
@@ -715,7 +809,9 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
             pending_.reset();
             ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);
             ringCap_ = ringFrames_;
+            unlockRingLocked();
             dopRing_.assign(ringFrames_ * 2, 0);
+            lockRingLocked();
             wr_ = rd_ = played_ = base_ = 0;
             eof_ = finished_ = draining_ = false;
             dopPhase_ = 0;
@@ -793,7 +889,9 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     pending_.reset();
     ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);   // kb. 1 s
     ringCap_ = ringFrames_;
+    unlockRingLocked();
     ring_.assign(ringFrames_ * 2, 0.0f);
+    lockRingLocked();
     modRing_.assign(ringFrames_, 0u);
     preDspModified_.store(false, std::memory_order_relaxed);
     wr_ = rd_ = played_ = base_ = 0;
@@ -1475,6 +1573,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
         reportInputModified(false);
         return;
     }
+    if (schedAsk_.load(std::memory_order_relaxed)) readSchedRT();
     const uint32_t gen = fadeCmdGen_.load(std::memory_order_acquire);
     if (gen != rtFadeGen_) {
         rtFadeGen_ = gen;
@@ -1612,6 +1711,7 @@ void FilePlayer::renderDop(int32_t* stereoDop24, size_t frames) {
         dopRenderPhase_ = fillDopSilenceFrames(stereoDop24, frames, dopRenderPhase_);
         return;
     }
+    if (schedAsk_.load(std::memory_order_relaxed)) readSchedRT();
     // A hangfolyam eleji DoP-csend (kattanásmentes váltás): kDsdSilenceByte (0xAA) DoP-ba csomagolva, soha nem 0!
     if (const uint64_t lead = leadIn_.load()) {
         const size_t z = static_cast<size_t>(std::min<uint64_t>(frames, lead));

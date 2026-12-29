@@ -466,6 +466,8 @@ void MusicLibrary::setRoots(std::vector<std::string> roots) {
         }
     }
     rev_.fetch_add(1);
+    manual_ = rootsSet_;
+    rootsSet_ = true;
     startScan();
 }
 
@@ -474,8 +476,23 @@ std::vector<std::string> MusicLibrary::roots() const {
     return roots_;
 }
 
+void MusicLibrary::setHold(bool on) {
+    {
+        std::lock_guard<std::mutex> lk(cvMutex_);
+        hold_ = on;
+    }
+    cv_.notify_all();
+}
+
+void MusicLibrary::waitHeld() {
+    if (!hold_.load() || manual_.load()) return;
+    std::unique_lock<std::mutex> lk(cvMutex_);
+    cv_.wait(lk, [this] { return !hold_.load() || manual_.load() || cancel_.load(); });
+}
+
 void MusicLibrary::rescan() {
     if (!thread_.joinable()) {
+        manual_ = true;
         startScan();
     } else {
         scanning_ = true;
@@ -483,6 +500,7 @@ void MusicLibrary::rescan() {
             // a jelző a várakozás zárja alatt: a szál a feltétel ellenőrzése és az elalvás között sem maradhat le róla
             std::lock_guard<std::mutex> lk(cvMutex_);
             rescanRequested_ = true;
+            manual_ = true;
         }
         cv_.notify_all();
     }
@@ -513,6 +531,7 @@ void MusicLibrary::startScan() {
             std::unique_lock<std::mutex> lk(cvMutex_);
             cv_.wait_for(lk, scanStartDelay_, [this] { return cancel_.load() || rescanRequested_.load(); });
         }
+        waitHeld();
         rescanRequested_ = false;   // az első bejárás most indul: a kérés teljesül
         while (!cancel_.load()) {
             scanned_ = 0;
@@ -553,9 +572,13 @@ void MusicLibrary::startScan() {
 
             // Időszakos ellenőrzés (10 perc) vagy kézi újrabejárás jelzése
             std::unique_lock<std::mutex> lk(cvMutex_);
+            manual_ = rescanRequested_.load();
             cv_.wait_for(lk, std::chrono::minutes(10), [this] {
                 return cancel_.load() || rescanRequested_.load();
             });
+            lk.unlock();
+            waitHeld();   // szüneteltetve az időszakos bejárás el sem indul
+            lk.lock();
             if (cancel_.load()) break;
             rescanRequested_ = false;
             scanning_ = true;
@@ -695,6 +718,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             for (size_t i = 0; i < flat.size(); ++i) {
                 Track& w = flat[i];
                 std::vector<Track> parts;
+                waitHeld();
                 if (!cancel_.load()) parts = partsOf(w);
                 if (idx->tracks.size() + parts.size() + (flat.size() - i) > kMaxTracks) parts.clear();   // a bontás nem szoríthat ki más fájlt
                 w.whole = !parts.empty();
@@ -752,6 +776,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
             std::vector<fs::path> dirs, files, cues, videos;
             fs::directory_iterator end;
             while (!openEc && it != end) {
+                waitHeld();
                 if (cancel_.load()) break;
                 const fs::path entryPath = it->path();
                 const std::string name = utf8(entryPath.filename());
@@ -792,6 +817,7 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
                 claimFiles(c, listed);
             }
             for (const auto& p : files) {
+                waitHeld();
                 if (cancel_.load() || idx->tracks.size() >= kMaxTracks) break;
                 const std::string path = utf8(p);
                 std::error_code ecSz;

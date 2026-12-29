@@ -131,12 +131,23 @@ public:
                 {
                     std::unique_lock<std::mutex> lk(cvM_);
                     if (cv_.wait_for(lk, wait, [this] { return quit_; })) return;
+                    cv_.wait(lk, [this] { return quit_ || !hold_; });
+                    if (quit_) return;
                 }
                 const Latest l = parseVersions(fetch ? fetch(versionsUrl()) : std::string());
                 if (l.ok) apply(l);
                 wait = period;
             }
         });
+    }
+
+    /** Szüneteltetés: az esedékes keresés a feloldásig vár. */
+    void setHold(bool on) {
+        {
+            std::lock_guard<std::mutex> lk(cvM_);
+            hold_ = on;
+        }
+        cv_.notify_all();
     }
 
     void stop() {
@@ -186,7 +197,7 @@ private:
     std::string current_, logged_;
     std::mutex cvM_;
     std::condition_variable cv_;
-    bool quit_ = false;
+    bool quit_ = false, hold_ = false;   // cvM_ alatt
     std::thread thread_;
 };
 
