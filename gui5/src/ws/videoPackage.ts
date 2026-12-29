@@ -14,10 +14,10 @@ export interface VideoPackageInfo {
   helpUrl: string;
 }
 
-export const PACKAGE_RESULTS = ["ok", "wrong", "truncated", "unreadable", "write_failed", "load_failed"] as const;
+export const PACKAGE_RESULTS = ["ok", "wrong", "truncated", "unreadable", "write_failed", "load_failed", "offline", "cancelled"] as const;
 export type VideoPackageResult = (typeof PACKAGE_RESULTS)[number];
 
-type Fn = "aqVideoPackageInfo" | "aqVideoPackagePick" | "aqVideoPackageInstall";
+type Fn = "aqVideoPackageInfo" | "aqVideoPackagePick" | "aqVideoPackageInstall" | "aqVideoPackageDownload" | "aqVideoPackageCancel";
 
 /** Ismeretlen hívás vagy hiba: null. */
 async function call(name: Fn): Promise<Record<string, unknown> | null> {
@@ -58,4 +58,17 @@ export async function pickVideoPackage(): Promise<string | null> {
 export async function installVideoPackage(): Promise<VideoPackageResult> {
   const r = await call("aqVideoPackageInstall");
   return PACKAGE_RESULTS.find((x) => x === r?.result) ?? "unreadable";
+}
+
+/** Tud-e az ablak maga letölteni; régebbi ablaknál marad a kézi út. */
+export const canDownloadVideoPackage = () => typeof window !== "undefined" && typeof window.aqVideoPackageDownload === "function";
+
+/** Letöltés a kiadótól, ellenőrzés és beállítás; a haladás a „package” eseményekben jön (videoStore). */
+export async function downloadVideoPackage(): Promise<VideoPackageResult> {
+  const r = await call("aqVideoPackageDownload");
+  return PACKAGE_RESULTS.find((x) => x === r?.result) ?? "offline";
+}
+
+export function cancelVideoPackageDownload(): void {
+  void call("aqVideoPackageCancel");
 }

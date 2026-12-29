@@ -518,6 +518,17 @@ inline std::string loadPlaylists() {
     return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
+/** A számok és filmek jelölései: a marks.json-ban. */
+inline bool saveMarks(const std::string& doc) {
+    return writeAtomic(configDir(true) + "/marks.json", std::vector<char>(doc.begin(), doc.end()));
+}
+
+inline std::string loadMarks() {
+    std::ifstream f(configDir(false) + "/marks.json", std::ios::binary);
+    if (!f) return "";
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
 /** Az internetrádió állomáslistája: a radio.json-ban. */
 inline bool saveRadio(const std::string& doc) {
     return writeAtomic(configDir(true) + "/radio.json", std::vector<char>(doc.begin(), doc.end()));

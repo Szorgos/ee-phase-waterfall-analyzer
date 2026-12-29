@@ -1474,6 +1474,11 @@ int main(int argc, char* argv[]) {
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
     }, &phoneCache, &videoStore);
+    player::MarkStore marks([](const std::string& doc) {
+        if (!linux_store::saveMarks(doc)) std::cerr << "[Lejátszó] Figyelem: a marks.json nem írható.\n";
+    });
+    marks.load(linux_store::loadMarks());
+    library::attachPlayback(cb, musicLibrary, playQueue, marks, &videoStore);
     // Internetrádió: a felhasználó állomáslistája (radio.json); a lejátszás a beépített lejátszón, a DSP-láncon át
     radio::StationStore radioStations([](const std::string& doc) {
         if (!linux_store::saveRadio(doc)) std::cerr << "[Rádió] Figyelem: a radio.json nem írható.\n";

@@ -27,6 +27,8 @@ namespace ee_analyzer::player {
 namespace {
 constexpr size_t kChunkFrames = 4096;   // egyszerre ennyi keretet dekódol a szál
 constexpr size_t kFlushChunkFrames = kChunkFrames * 4;   // a szűrő kiürítésekor egy lépés legfeljebb ennyi keret
+/** Részlet ismétlése: a varrat átvezetése, 5 ms. */
+constexpr uint64_t loopFadeFrames(uint32_t rate) { return std::min<uint64_t>(rate / 200, kChunkFrames); }
 constexpr int kMaxSkip = 16;            // a sorban egymás után legfeljebb ennyi nem nyitható számot ugrik át
 
 std::string fileStem(const std::string& path) {
@@ -149,7 +151,7 @@ void FilePlayer::updatePreloadLocked() {
         return;
     }
     const Segment& last = segs_.back();
-    const uint64_t pos = base_.load() + rd_.load(), end = last.start + last.total;
+    const uint64_t pos = base_.load() + rd_.load(), end = (last.jumps.empty() ? last.start : last.jumps.back().start) + last.total;
     remainSec_ = last.total > 0 && rate_ > 0 && end > pos ? static_cast<double>(end - pos) / rate_ : 0.0;
     // Ha a következő szám már az idővonalon van (vagy új hangfolyamra vár), a kérés a váltásig marad: addig a mostani következő
     // töltődik tovább, és az előző memóriája a váltáskor szabadul fel
@@ -581,7 +583,7 @@ bool FilePlayer::reopenAudible(bool dsdOnly, bool keepLeadOnRateChange) {
             reopenPath = a->path;
             reopenToken = a->token;
             const uint64_t t = audibleFrame();
-            reopenPos = rate_ ? static_cast<double>(t > a->start ? t - a->start : 0) / rate_ : 0.0;
+            reopenPos = rate_ ? static_cast<double>(trackFrame(*a, t)) / rate_ : 0.0;
         }
     }
     if (reopenPath.empty()) return false;
@@ -681,6 +683,7 @@ void FilePlayer::invokeBeforePlay() {
 }
 
 bool FilePlayer::open(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample) {
+    { std::lock_guard<std::mutex> lk(m_); loopA_ = loopB_ = -1.0; }
     return openInternal(path, error, token, bypassUpsample, /*runBeforePlay=*/true);
 }
 
@@ -981,7 +984,7 @@ bool FilePlayer::releaseOutput() {
     bool seekable = false;
     if (a) {
         const uint64_t t = audibleFrame();
-        rel = t > a->start ? t - a->start : 0;
+        rel = trackFrame(*a, t);
         seekable = a->total > 0;
         if (seekable) rel = std::min(rel, a->total);
     }
@@ -1022,6 +1025,7 @@ bool FilePlayer::reopenReleasedLocked() {
 void FilePlayer::stop() {
     std::lock_guard<std::mutex> lk(m_);
     stopLocked();
+    loopA_ = loopB_ = -1.0;
     postPreload(false, 0, nullptr);     // a betöltő szál felszabadítja a számok memóriáját
 }
 
@@ -1136,7 +1140,7 @@ void FilePlayer::pauseInternal(bool fadeOut) {
         const Segment* a = audibleLocked();
         if (a && a->total > 0) {
             const uint64_t t = audibleFrame();
-            seekLocked(std::min(t > a->start ? t - a->start : 0, a->total));
+            seekLocked(std::min(trackFrame(*a, t), a->total));
         } else {
             out_->lock();
             base_ = played_.load();   // a kimenetnek átadott, el nem hangzott rész elveszett: a számláló innen indul
@@ -1182,11 +1186,13 @@ void FilePlayer::seekLocked(uint64_t frame, bool settleLead) {
     while (segs_.size() > 1) segs_.pop_back();
     pending_.reset();
     Segment& s = segs_.front();
+    s.jumps.clear();
     if (dopActive_.load() && s.dopRaw) {
         if (!s.dopRaw->seekByte(frame * 2ULL)) {
             s.dopRaw->seekByte(0);
             frame = 0;
         }
+        s.srcPos = frame;
     } else {
         uint64_t seekFrame = frame;
         if (upsampleActive_.load() && upsampleSrcRate_.load() > 0 && rate_ > 0) {
@@ -1194,8 +1200,9 @@ void FilePlayer::seekLocked(uint64_t frame, bool settleLead) {
         }
         if (!s.dec->seek(seekFrame)) {
             s.dec->seek(0);
-            frame = 0;
+            frame = seekFrame = 0;
         }
+        s.srcPos = seekFrame;
         if (upsampleActive_.load()) {
             upsampler_.clear();
         }
@@ -1218,6 +1225,64 @@ void FilePlayer::seekLocked(uint64_t frame, bool settleLead) {
     if (dopActive_.load()) dopPhase_ = dopRenderPhase_;
     out_->unlock();
     prefillLocked();
+}
+
+uint64_t FilePlayer::trackFrame(const Segment& s, uint64_t t) {
+    uint64_t start = s.start;
+    for (const Segment::Jump& j : s.jumps) {
+        if (t < j.at) break;
+        start = j.start;
+    }
+    return t > start ? t - start : 0;
+}
+
+bool FilePlayer::loopFramesLocked(const Segment& s, uint32_t rate, uint64_t& in, uint64_t& out) const {
+    if (loopB_ < 0.0 || rate == 0 || !loopIsForLocked(s)) return false;
+    in = static_cast<uint64_t>(std::llround(loopA_ * rate));
+    out = static_cast<uint64_t>(std::llround(loopB_ * rate));
+    return true;
+}
+
+bool FilePlayer::loop(double& a, double& b) const {
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* s = state_.load() != State::Idle ? audibleLocked() : nullptr;
+    if (!s || !loopIsForLocked(*s)) return false;
+    a = loopA_;
+    b = loopB_;
+    return true;
+}
+
+bool FilePlayer::setLoop(double a, double b) {
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* s = state_.load() != State::Idle ? audibleLocked() : nullptr;
+    if (!s || s->total == 0 || rate_ == 0 || !std::isfinite(a) || !std::isfinite(b)) return false;
+    const double length = static_cast<double>(s->total) / rate_;
+    if (a >= 0.0 && b >= 0.0) b = std::min(b, length);
+    if (a >= length || (a >= 0.0 && b >= 0.0 && b - a < kMinLoopSeconds)) return false;
+    loopA_ = a < 0.0 ? -1.0 : a;
+    loopB_ = a < 0.0 || b < 0.0 ? -1.0 : b;
+    loopToken_ = s->token;
+    loopPath_ = s->path;
+    const uint64_t at = std::min(trackFrame(*s, audibleFrame()), s->total);
+    const Segment& last = segs_.back();
+    const bool dop = dopActive_.load() && last.dopRaw;
+    uint64_t in = 0, out = 0;
+    uint64_t to = at;
+    bool redo = !last.jumps.empty();         // a pufferben a korábbi részlet varrata vár: a hallott helytől újra
+    if (loopFramesLocked(*s, dop ? s->dopRate : s->dec->sampleRate(), in, out)) {
+        if (static_cast<double>(at) / rate_ >= loopB_) {
+            to = static_cast<uint64_t>(std::llround(loopA_ * rate_));   // a B-n túl: azonnal az A-ra
+            redo = true;
+        } else if (&last != s || pending_ || eof_.load() || draining_.load() || last.srcPos + loopFadeFrames(dop ? 0 : s->dec->sampleRate()) > out) {
+            redo = true;                     // a dekóder már a B-n túl jár
+        }
+    }
+    if (redo) {
+        seekLocked(to);
+        if (state_.load() == State::Ended) state_ = State::Paused;   // mint a tekerésnél
+    }
+    cv_.notify_all();
+    return true;
 }
 
 uint64_t FilePlayer::audibleFrame() const {
@@ -1264,7 +1329,7 @@ double FilePlayer::position() const {
     const Segment* a = audibleLocked();
     if (rate_ == 0 || !a) return 0.0;
     const uint64_t t = audibleFrame();
-    const double p = static_cast<double>(t > a->start ? t - a->start : 0) / rate_;
+    const double p = static_cast<double>(trackFrame(*a, t)) / rate_;
     return a->total ? std::min(p, static_cast<double>(a->total) / rate_) : p;
 }
 
@@ -1301,7 +1366,7 @@ media::Info FilePlayer::info() const {
         m.live = true;
     }
     m.duration = rate_ ? static_cast<double>(a->total) / rate_ : 0.0;
-    m.position = rate_ ? static_cast<double>(t > a->start ? t - a->start : 0) / rate_ : 0.0;
+    m.position = rate_ ? static_cast<double>(trackFrame(*a, t)) / rate_ : 0.0;
     if (m.duration > 0.0) m.position = std::min(m.position, m.duration);
     m.positionAt = std::chrono::steady_clock::now();
     m.playing = s == State::Playing;
@@ -1388,6 +1453,51 @@ void FilePlayer::prefillLocked() {
     fillLocked(std::chrono::steady_clock::now() + std::chrono::milliseconds(kPrefillMaxMs), &more);
 }
 
+size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
+    uint64_t out = 0;
+    const uint32_t rate = s.dec->sampleRate(), ch = s.channels;
+    size_t want = kChunkFrames;
+    const uint64_t fade = loopFadeFrames(rate);
+    if (loopFramesLocked(s, rate, *in, out) && s.srcPos < out) {
+        if (s.srcPos + fade >= out) {
+            const auto readAll = [&](float* buf, size_t n) {
+                size_t have = 0;
+                while (have < n) {
+                    const size_t g = s.dec->read(buf + have * ch, n - have);
+                    if (g == 0) break;
+                    have += g;
+                }
+                return have;
+            };
+            // A B előtti utolsó 5 ms elhalkul, és közben megszólal, ami az A előtt van: így a folytatás pontosan az A mintája
+            const size_t n = readAll(decodeBuf_.data(), static_cast<size_t>(out - s.srcPos));
+            s.srcPos += n;
+            if (n == 0) return 0;
+            const size_t lead = static_cast<size_t>(std::min<uint64_t>(n, *in));
+            loopBuf_.assign(n * ch, 0.0f);   // a szám elején, az A előtt csend van
+            if (!s.dec->seek(*in - lead) || readAll(loopBuf_.data() + (n - lead) * ch, lead) != lead) {
+                loopA_ = loopB_ = -1.0;      // nem tekerhető: az ismétlés véget ér, a szám a mostani helytől megy tovább
+                s.dec->seek(s.srcPos);
+                return n;
+            }
+            for (size_t i = 0; i < n; ++i) {
+                const float g = static_cast<float>(i + 1) / static_cast<float>(n + 1);
+                for (uint32_t c = 0; c < ch; ++c) {
+                    float& x = decodeBuf_[i * ch + c];
+                    x = x * (1.0f - g) + loopBuf_[i * ch + c] * g;
+                }
+            }
+            s.srcPos = *in;
+            *jumped = true;
+            return n;
+        }
+        want = static_cast<size_t>(std::min<uint64_t>(want, out - fade - s.srcPos));
+    }
+    const size_t got = s.dec->read(decodeBuf_.data(), want);
+    s.srcPos += got;
+    return got;
+}
+
 bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool* sliceExpired) {
     // Időszelet / időkorlát: a megtelt puffer ellenőrzése UTÁN, a következő adag ELŐTT nézzük, így egy megkezdett
     // adag mindig befejeződik, és a megtelt puffer soha nem számít lejárt szeletnek.
@@ -1413,7 +1523,22 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             // 1 DoP keret = 2 DSD bájt csatornánként (MSB-first); ReplayGain és mintamódosítás nélkül
             if (dopRawBuf_.size() < kChunkFrames * 2 * srcCh)
                 dopRawBuf_.assign(kChunkFrames * 2 * srcCh, dsd::kDsdSilenceByte);
-            const size_t gotBytes = s.dopRaw->read(dopRawBuf_.data(), kChunkFrames * 2);
+            uint64_t in = 0, out = 0;
+            size_t want = kChunkFrames;
+            if (loopFramesLocked(s, rate_, in, out) && s.srcPos <= out) {
+                if (s.srcPos == out) {       // részlet ismétlése: DSD-n nem lehet átvezetni, az ugrás a két bitfolyam közt van
+                    if (s.dopRaw->seekByte(in * 2ULL)) {
+                        s.srcPos = in;
+                        s.jumps.push_back({ base_.load() + w, base_.load() + w - in });
+                    } else {
+                        loopA_ = loopB_ = -1.0;
+                        s.dopRaw->seekByte(out * 2ULL);
+                    }
+                    continue;
+                }
+                want = static_cast<size_t>(std::min<uint64_t>(want, out - s.srcPos));
+            }
+            const size_t gotBytes = s.dopRaw->read(dopRawBuf_.data(), want * 2);
             if (gotBytes == 0) {
                 s.end = base_.load() + w;
                 if (!appendNextLocked()) { eof_ = true; break; }
@@ -1424,6 +1549,7 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
                     dopRawBuf_[gotBytes * srcCh + c] = dsd::kDsdSilenceByte;
             }
             const size_t gotFrames = (gotBytes + 1) / 2;
+            s.srcPos += gotFrames;
             // A DsdRawSource bájtonként váltogatja a csatornákat ([L0, R0, L1, R1]); a packDopFrames
             // csatornánként 2 egymást követő DSD bájtot vár ([L0, L1, R0, R1]).
             if (dopPackBuf_.size() < gotFrames * 4) dopPackBuf_.resize(gotFrames * 4);
@@ -1494,7 +1620,9 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
         }
         const uint64_t cpuStart = decoderCpuMeter_.beginSpan();
         if (decodeBuf_.size() < kChunkFrames * s.channels) decodeBuf_.assign(kChunkFrames * s.channels, 0.0f);
-        const size_t got = s.dec->read(decodeBuf_.data(), kChunkFrames);
+        bool jumped = false;
+        uint64_t loopIn = 0;
+        const size_t got = readPcmLocked(s, &jumped, &loopIn);
         if (got == 0) {
             // A szám vége az idővonalon: felmintavételezéskor a libsoxr szűrő késleltetése (soxr_delay)
             // még az előző szám mintáit tartja vissza, így a számhatár ennyivel később lép ki a kimeneten (K6)
@@ -1552,7 +1680,7 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             markTrackStartsLocked(w, outFrames);
             wr_.store(w + outFrames, std::memory_order_release);
         } else {
-            const uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0) ? kFrameModified : uint8_t{0};
+            const uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0 || jumped) ? kFrameModified : uint8_t{0};
             for (size_t i = 0; i < got; ++i) {
                 const size_t pos = static_cast<size_t>((w + i) % ringFrames_);
                 const size_t idx = pos * 2;
@@ -1562,6 +1690,14 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             }
             markTrackStartsLocked(w, got);
             wr_.store(w + got, std::memory_order_release);
+        }
+        if (jumped) {
+            // A varrat az idővonalon: felmintavételezéskor a szűrő késleltetésével később (mint a szám vége)
+            const bool up = upsampleActive_.load();
+            const uint64_t at = base_.load() + wr_.load() +
+                                (up ? static_cast<uint64_t>(std::llround(std::max(0.0, upsampler_.delayFrames()))) : 0);
+            const uint64_t inOut = up && decRate > 0 ? static_cast<uint64_t>(std::llround(static_cast<double>(loopIn) * rate_ / decRate)) : loopIn;
+            s.jumps.push_back({ at, at > inOut ? at - inOut : 0 });
         }
         decoderCpuMeter_.endSpanFrames(cpuStart, got, decRate > 0 ? decRate : rate_);
     }
@@ -1780,6 +1916,9 @@ void FilePlayer::decodeLoop() {
         }
         // a már elhangzott számok kiesnek (a hallott és a később következők maradnak)
         while (segs_.size() > 1 && audibleFrame() >= segs_.front().end) segs_.pop_front();
+        // a már elhangzott varratok is: a szám eleje az utolsóhoz igazodik
+        for (Segment& s = segs_.front(); !s.jumps.empty() && audibleFrame() >= s.jumps.front().at; s.jumps.pop_front())
+            s.start = s.jumps.front().start;
         if (finished_.load() && state_.load() == State::Playing && !pausePending_.load(std::memory_order_relaxed)) {
             // a szám vége: megvárjuk, amíg a kimenet pufferéből az utolsó minta is elszól (különben a vége, pl.
             // WASAPI-nál kb. 100 ms, levágódna); utána a kimenet leáll, a pozíció a végén marad

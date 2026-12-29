@@ -2,7 +2,8 @@
 /**
  * @file video_mpv_load.hpp
  * @brief A libmpv-2.dll ellenőrzött betöltése: csak olyan fájl töltődik be, amelynek az SHA-256 összege a programba épített
- *        listán van (video_trusted_libs.hpp). A fájlt a kiadó oldaláról a felhasználó hozza; az Aqulify nem terjeszti, és máshol nem keresi.
+ *        listán van (video_trusted_libs.hpp). A fájl a kiadótól jön: a felhasználó vagy a telepítő tölti le. Az Aqulify nem
+ *        terjeszti; a két helye: common/video_place.hpp.
  *
  * - A fájl az ellenőrzés és a betöltés alatt írás, törlés és átnevezés ellen zárolva van: az töltődik be, amit megmértünk.
  * - A könyvtár függőségei csak a saját mappájából és a System32-ből jöhetnek, a PATH-ból és a munkamappából nem.
@@ -12,7 +13,7 @@
 #include <stdlib.h>
 
 #include <cstdio>
-
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -37,7 +38,9 @@ inline void quietRuntime(const std::wstring& log) {
 
 enum class LibLoad { Ok, Missing, Unknown, Incomplete, WrongVersion };
 
-inline LibLoad loadMpvLibrary(const std::wstring& path, std::span<const TrustedLib> trusted, aq_mpv::Api& api, std::string& why) {
+/** approve: az egyező összeg után, a betöltés előtt hívódik, amíg a fájl zárolva van; hamisra a könyvtár nem töltődik be. */
+inline LibLoad loadMpvLibrary(const std::wstring& path, std::span<const TrustedLib> trusted, aq_mpv::Api& api, std::string& why,
+                              const std::function<bool(const std::string& digest, std::string& why)>& approve = {}) {
     const HANDLE f = path.empty() ? INVALID_HANDLE_VALUE
                                   : CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                                 FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -59,6 +62,7 @@ inline LibLoad loadMpvLibrary(const std::wstring& path, std::span<const TrustedL
     bool known = false;
     for (const TrustedLib& t : trusted) known = known || digest == t.sha256;
     if (!known) { why = "ismeretlen változat, SHA-256: " + digest; return LibLoad::Unknown; }
+    if (approve && !approve(digest, why)) return LibLoad::Incomplete;
 
     const HMODULE so = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!so) { why = "nem tölthető be (" + std::to_string(GetLastError()) + ")"; return LibLoad::Incomplete; }
