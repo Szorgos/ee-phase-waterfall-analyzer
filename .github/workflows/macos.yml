@@ -34,8 +34,9 @@ permissions:
 jobs:
   macos-app:
     runs-on: macos-15
-    timeout-minutes: 160   # fordítás 25, tesztek legfeljebb 100 perc; e nélkül egy beragadás 6 óráig tartana
+    timeout-minutes: 90   # a fordítás legfeljebb 2 × 25 perc; e nélkül egy beragadás 6 óráig tartana
     outputs:
+      tesztek: ${{ steps.tesztek.outcome }}
       file: ${{ steps.dmg.outputs.file }}
     steps:
       - uses: actions/checkout@v4
@@ -66,8 +67,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rnnoise-model"
           tar -xJf /tmp/rnnoise.tar.xz -C "$RUNNER_TEMP/rnnoise-model" --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h
 
-      # Szokásosan 8-12 perc a két fajta együtt. A felügyelő percenként kiírja, mely fájlok fordulnak, és a beragadt fordítót leállítja
-      - name: Fordítás (arm64 és x86_64)
+      # Előbb a program, aztán a tesztek: egy tesztprogram hibája vagy beragadása így nem viszi el a DMG-t, a telepítés és a videó
+      # próbáját; a feladat a végén bukik. A felügyelő percenként kiírja, mely fájlok fordulnak, és a beragadt fordítót leállítja
+      - name: A program fordítása (arm64 és x86_64)
         timeout-minutes: 25
         run: |
           fail=0   # az egyik fajta hibája mellett a másik is lefordul: egy futásból mindkettő hibái kiderülnek
@@ -75,7 +77,7 @@ jobs:
             cmake -B build-$arch -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_OSX_ARCHITECTURES=$arch -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
               -DAQULIFY_FFTW_SOURCE_DIR="$RUNNER_TEMP/fftw-3.3.10" -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
-            bash macos/ci/build_watch.sh build-$arch naplok $((22 - SECONDS / 60)) 8 || {
+            AQ_CEL=Aqulify bash macos/ci/build_watch.sh build-$arch naplok $((22 - SECONDS / 60)) 8 || {
               grep -E -B2 -A12 "error:|Undefined symbols|^ld: " naplok/build-$arch.log | head -n 200
               msg=$(grep -E "error|Error" naplok/build-$arch.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
               echo "::error title=macOS build ($arch)::${msg}"; fail=1; continue; }
@@ -84,8 +86,21 @@ jobs:
           done
           exit $fail
 
+      - name: A tesztek fordítása (arm64 és x86_64)
+        id: forditas
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          fail=0
+          for arch in arm64 x86_64; do
+            bash macos/ci/build_watch.sh build-$arch naplok/tesztek $((22 - SECONDS / 60)) 6 || {
+              grep -E "^FAILED|error:|Undefined symbols" naplok/tesztek/build-$arch.log | cut -c1-300 | head -n 60
+              echo "::error title=Tesztek fordítása ($arch)::$(grep -E "^FAILED" naplok/tesztek/build-$arch.log | cut -c1-120 | head -n 10 | tr '\n' ' ')"; fail=1; }
+          done
+          exit $fail
+
       - name: A fordítás naplói (hiba vagy időtúllépés után)
-        if: failure() || cancelled()
+        if: ${{ failure() || cancelled() || steps.forditas.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
           retention-days: 7
@@ -93,32 +108,19 @@ jobs:
           path: naplok
           if-no-files-found: ignore
 
-      # Hibás teszt után is elkészül a DMG, hogy a telepítés és a videó próbája ugyanebben a futásban lemenjen; a végén bukik
-      - name: Tesztek (arm64 natívan, x86_64 Rosettán)
+      # A tesztek külön feladatban, a telepítés és a videó próbájával párhuzamosan futnak (macos-tests)
+      - name: Tesztprogramok csomagolása
+        run: tar -czf tesztek.tar.gz build-arm64/test_* build-x86_64/test_*
+
+      - name: Tesztprogramok átadása
         id: tesztek
-        continue-on-error: true
-        timeout-minutes: 100
-        env:
-          AQ_CP_REQUIRE_SELF: "1"   # test_upnp_cp: az önvezérlésnek (a gép magáncímén) futnia kell
-        run: |
-          arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
-          fail=0
-          korlat() { perl -e 'alarm shift; exec @ARGV or die' 1500 "$@"; }   # egy beragadt teszt ne vigye el a többit
-          for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_harmonics test_dynamics test_change_view test_drag test_wakeups test_quiet test_playback test_multiout test_dsd test_player test_video_queue test_night test_video_film test_video_audio test_video_library test_output_turns test_lyrics test_cue test_shared_player_dsp test_upsample test_hires_b test_src_ref test_watchdog test_report_sender test_mic_basic test_headless_pairing test_bt_bluez test_radio test_upnp test_upnp_cp test_media_server test_streamers test_streamer_target test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine; do
-            echo "::group::$t (arm64)"
-            if korlat ./build-arm64/$t; then echo "$t arm64: OK"; else echo "::error::$t (arm64) sikertelen"; fail=1; fi
-            echo "::endgroup::"
-            echo "::group::$t (x86_64)"
-            if korlat arch -x86_64 ./build-x86_64/$t; then echo "$t x86_64: OK"; else
-              echo "::error::$t (x86_64) sikertelen"; fail=1
-              # hol állt le: a rendszer hibajelentéséből (a hibás utasítás és a visszakövetés)
-              sleep 3
-              r=$(ls -t ~/Library/Logs/DiagnosticReports/$t*.ips 2>/dev/null | head -n1)
-              [ -n "$r" ] && head -c 6000 "$r"
-            fi
-            echo "::endgroup::"
-          done
-          exit $fail
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 1
+          name: macos-tesztprogramok
+          path: tesztek.tar.gz
+          compression-level: 0
+          if-no-files-found: error
 
       - name: Univerzális alkalmazás, ad-hoc aláírás
         run: |
@@ -208,11 +210,52 @@ jobs:
             ${{ steps.dmg.outputs.file }}
             ${{ steps.dmg.outputs.file }}.sha256
 
-      - name: A tesztek eredménye
-        if: steps.tesztek.outcome != 'success' || steps.fustteszt.outcome != 'success'
+      - name: A tesztek fordításának és a füsttesztnek az eredménye
+        if: steps.forditas.outcome != 'success' || steps.fustteszt.outcome != 'success'
         run: |
-          echo "::error title=Tesztek::tesztek: ${{ steps.tesztek.outcome }}, füstteszt: ${{ steps.fustteszt.outcome }} (a részletek a lépéseik naplójában)"
+          echo "::error title=Mac::a tesztek fordítása: ${{ steps.forditas.outcome }}, füstteszt: ${{ steps.fustteszt.outcome }} (a részletek a lépések naplójában)"
           exit 1
+
+  # A tesztek mindkét fajtán: arm64 natívan, x86_64 Rosettán. Hibájuk a kiadást is megállítja, mert a teljes munkafolyamat bukik
+  macos-tests:
+    name: Tesztek (${{ matrix.arch }})
+    needs: macos-app
+    if: ${{ !cancelled() && needs.macos-app.outputs.tesztek == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ arm64, x86_64 ]
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4   # a tesztadatok a forrásmappából, ugyanazon az útvonalon
+
+      - name: Tesztprogramok letöltése
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-tesztprogramok
+
+      - name: Tesztek
+        env:
+          AQ_CP_REQUIRE_SELF: "1"   # test_upnp_cp: az önvezérlésnek (a gép magáncímén) futnia kell
+          FAJTA: ${{ matrix.arch }}
+        run: |
+          tar -xzf tesztek.tar.gz
+          if [ "$FAJTA" = x86_64 ]; then arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license; fi
+          fail=0
+          korlat() { perl -e 'alarm shift; exec @ARGV or die' 1500 "$@"; }   # egy beragadt teszt ne vigye el a többit
+          for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_harmonics test_dynamics test_change_view test_drag test_wakeups test_quiet test_playback test_multiout test_dsd test_player test_video_queue test_night test_video_film test_video_audio test_video_text test_video_mini test_video_library test_output_turns test_lyrics test_cue test_shared_player_dsp test_upsample test_hires_b test_src_ref test_watchdog test_report_sender test_mic_basic test_headless_pairing test_bt_bluez test_radio test_upnp test_upnp_cp test_media_server test_streamers test_streamer_target test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine; do
+            echo "::group::$t ($FAJTA)"
+            if korlat arch -$FAJTA ./build-$FAJTA/$t; then echo "$t $FAJTA: OK"; else
+              echo "::error::$t ($FAJTA) sikertelen"; fail=1
+              # hol állt le: a rendszer hibajelentéséből (a hibás utasítás és a visszakövetés)
+              sleep 3
+              r=$(ls -t ~/Library/Logs/DiagnosticReports/$t*.ips 2>/dev/null | head -n1)
+              [ -n "$r" ] && head -c 6000 "$r"
+            fi
+            echo "::endgroup::"
+          done
+          exit $fail
 
   # Telepítés egy friss gépen, ahogy egy felhasználó teszi (macos/ci/install_check.sh): Apple Silicon és Intel
   macos-install:

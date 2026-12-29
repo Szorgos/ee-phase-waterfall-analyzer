@@ -4,6 +4,7 @@
 # - Percenként kiírja, hol tart a ninja, és mely fájlok fordulnak épp, mióta.
 # - Ha egy fájl túllépi a korlátját: a fordító visszakövetése (sample) és a parancssora a naplók közé kerül, a fordítót
 #   leállítja, a többi fájl megy tovább (-k 0). Az összidő leteltekor ugyanez, és vége.
+# - AQ_CEL=<célok>: csak ezek épülnek (alapból minden).
 # - A teljes kimenet: <naplók>/build-<mappa neve>.log. Kilépési kód: 0, ha minden lefordult.
 set -u
 mappa=$1; naplok=$2; osszes=$(( ${3:-20} * 60 )); egy=$(( ${4:-8} * 60 )); utem=${AQ_WATCH_SECONDS:-60}
@@ -26,7 +27,7 @@ ment() {   # $1: azonosító, $2: idő, $3: parancssor, $4: miért
 }
 gep() { { date '+%H:%M:%S'; uptime; vm_stat 2>/dev/null | head -n 12; ps -axwwo pid,ppid,etime,time,rss,command | sort -k5 -n -r | head -n 25 | cut -c1-200; } >> "$naplok/gep-${nev#build-}.txt" 2>&1; }
 
-cmake --build "$mappa" -j"$mag" -- -k 0 > "$log" 2>&1 &
+cmake --build "$mappa" -j"$mag" ${AQ_CEL:+--target $AQ_CEL} -- -k 0 > "$log" 2>&1 &
 ninja=$!; kezd=$(date +%s); kov=$((kezd + utem)); lejart=0
 while kill -0 "$ninja" 2>/dev/null; do
     sleep 1; most=$(date +%s)
