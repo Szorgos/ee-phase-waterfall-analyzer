@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace aq_video {
 namespace {
@@ -258,6 +259,7 @@ struct XcbShell final : MiniShell {
             auto* s = static_cast<XcbShell*>(p);
             s->paint = 0;
             s->put();
+            s->pump();   // a nagy kép küldése közben az xcb eseményt is beolvashat: arra a watch már nem ébredne, a kattintás a következő eseményig várna
             return G_SOURCE_REMOVE;
         }, this, nullptr);
     }
@@ -289,7 +291,7 @@ struct XcbShell final : MiniShell {
             if (life.expired()) return false;
         }
         if (!xcb_connection_has_error(c)) return true;
-        watch = 0;   // a visszatérés veszi le
+        g_source_remove(std::exchange(watch, 0));   // a rajzolásból is jöhet, nem csak a watch hívásából
         const auto close = on.close;
         close();
         return false;
