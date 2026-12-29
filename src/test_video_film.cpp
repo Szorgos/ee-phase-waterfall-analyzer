@@ -507,8 +507,8 @@ static void testRemembered() {
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
-    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\",\"crop\",\"compare\",\"audiofile\"]", "a képességek");
-    { Window o; o.canCrop = o.canGrab = o.canPick = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\",\"picture\",\"crop\",\"compare\",\"audiofile\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = o.canPick = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;
@@ -737,6 +737,69 @@ static void testAudioFile() {
     CHECK(aid() == 1 && str(last("audiotrack"), "path") != b, "közben másik film nyílt: a késve érkező válasz nem számít");
 }
 
+static void testSubtitles() {
+    std::printf("13. A feliratok kinézete és a második felirat\n");
+    Window w;
+    const auto open = [&](int token, const std::string& extra) {
+        w.film->open(J("{\"token\":" + std::to_string(token) + ",\"path\":" + Film::quote(w.file("feliratok.mkv")) + ",\"start\":0,\"device\":\"\",\"aid\":0,\"sid\":1,\"screen\":\"\"" + extra + "}"));
+        w.run();
+    };
+    const auto key = [&](const std::string& k, const std::string& v, int token) { w.cmd("\"action\":\"set\",\"key\":\"" + k + "\",\"value\":" + v, token); w.run(); };
+    const char* const plain = ",\"prefs\":{\"subStyle\":\"box\",\"subFont\":\"serif\",\"subColor\":\"#7CB0FF\",\"subOutline\":\"thin\",\"subBox\":\"half\"}";
+    open(1, plain);
+    fake::Mpv& m = *fake::last;
+    const std::string f = w.film->featuresJson();
+    CHECK(f.find("\"substyle\"") != std::string::npos && f.find("\"sub2\"") != std::string::npos, "az ablak jelzi, hogy tudja");
+    CHECK(m.count("set sub-color") == 0 && m.count("set sub-border-style") == 0, "doboz: a négy részlet hatástalan, minden a mai marad");
+    key("subStyle", "\"yellow\"", 1);
+    CHECK(m.get("sub-color") == "#FFC44D" && m.get("sub-border-style") == "outline-and-shadow" && m.get("sub-border-size") == "4.000" && m.get("sub-font") == "sans-serif", "sárga: vastag körvonal, doboz nélkül");
+    key("subStyle", "\"custom\"", 1);
+    CHECK(m.get("sub-color") == "#7CB0FF" && m.get("sub-border-style") == "background-box" && m.get("sub-back-color") == "#800C0B0A" && m.get("sub-border-size") == "2.000" && m.get("sub-font") != "sans-serif", "saját: betű, szín, vékony körvonal, félig áttetsző háttér");
+    key("subBox", "\"none\"", 1); key("subOutline", "\"none\"", 1); key("subFont", "\"sans\"", 1);
+    CHECK(m.get("sub-border-style") == "outline-and-shadow" && m.get("sub-border-size") == "0.000" && m.get("sub-font") == "sans-serif", "saját, háttér és körvonal nélkül");
+    open(2, ",\"prefs\":{\"subStyle\":\"outline\"}");
+    CHECK(m.get("sub-color") == "#FFFFFF" && m.at("set sub-color=#FFFFFF") < m.at("cmd loadfile", m.at("cmd loadfile") + 1), "új film: a kinézet már a betöltés előtt él");
+    key("subStyle", "\"box\"", 2);
+    CHECK(m.get("sub-border-size") == "1.65" && m.get("sub-back-color") == "#DB0C0B0A" && m.get("sub-border-style") == "background-box", "vissza dobozra: a mai kinézet");
+
+    m.change("sub-text", "Az első komp");
+    m.change("secondary-sub-text", "The first ferry");
+    w.run();
+    CHECK(!w.lastEvent("subtitle").get("text2") && m.get("secondary-sid") == "no", "második felirat nélkül nincs text2");
+    key("sid2", "3", 2);
+    CHECK(m.get("secondary-sid") == "3" && m.get("secondary-sub-visibility") == "no" && str(w.lastEvent("subtitle"), "text") == "Az első komp" && str(w.lastEvent("subtitle"), "text2") == "The first ferry", "a kettőt együtt a lap írja ki");
+    m.change("secondary-sub-text", "Every morning");
+    w.run();
+    CHECK(str(w.lastEvent("subtitle"), "text2") == "Every morning" && str(w.lastEvent("subtitle"), "text") == "Az első komp", "csak a második változott: az első is a helyén marad");
+    key("sid", "2", 2);
+    CHECK(m.get("secondary-sid") == "3" && m.get("sub-visibility") == "yes" && str(w.lastEvent("subtitle"), "text").empty() && str(w.lastEvent("subtitle"), "text2") == "Every morning", "formázott első: azt a libmpv, a másodikat a lap");
+    key("sid", "3", 2);
+    CHECK(m.get("secondary-sid") == "no" && !w.lastEvent("subtitle").get("text2"), "az első ugyanaz lett: a második szünetel");
+    key("sid", "1", 2);
+    CHECK(m.get("secondary-sid") == "3", "  és visszajön");
+    w.outside = true;
+    w.film->screenChanged();
+    CHECK(m.get("secondary-sub-visibility") == "yes" && m.get("sub-visibility") == "yes" && !w.lastEvent("subtitle").get("text2"), "másik kijelzőn mindkettőt a libmpv rajzolja");
+    key("subPos", "8", 2);
+    CHECK(m.get("sub-pos") == "8.000" && m.get("secondary-sub-pos") == "100", "  ha az első felül van, a második alulra kerül");
+    key("subPos", "100", 2);
+    CHECK(m.get("secondary-sub-pos") == "0", "  különben felülre");
+    w.outside = false;
+    w.film->screenChanged();
+    key("sid", "-1", 2);
+    CHECK(m.get("secondary-sid") == "no", "kikapcsolt felirat mellett nincs második");
+    key("sid", "1", 2); key("sid2", "4", 2);
+    CHECK(m.get("secondary-sid") == "no", "képes felirat nem lehet második");
+    key("sid2", "99", 2);
+    CHECK(m.get("secondary-sid") == "no", "nem létező sem");
+    key("subDelayMs", "1500", 2);
+    CHECK(m.get("sub-delay") == "1.500" && m.get("secondary-sub-delay") == "1.500", "az időigazítás mindkettőre hat");
+    open(3, ",\"settings\":{\"sid2\":3}");
+    CHECK(m.get("secondary-sid") == "3" && m.get("secondary-sub-delay") == "0", "megjegyzett második felirat: a megnyitás után él");
+    open(4, "");
+    CHECK(m.get("secondary-sid") == "no", "a következő film nem örökli");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -753,6 +816,7 @@ int main() {
     testChannels();
     testLoop();
     testAudioFile();
+    testSubtitles();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

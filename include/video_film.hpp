@@ -154,9 +154,10 @@ public:
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód;
-     *  "loop": részlet ismétlése; "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója. */
+     *  "loop": részlet ismétlése; "substyle": a feliratok kinézete; "sub2": második felirat;
+     *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója. */
     std::string featuresJson() const {
-        return std::string("[\"remember\",\"channels\",\"loop\",\"substext\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + "]";
+        return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + "]";
     }
 
     /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */
@@ -194,6 +195,9 @@ private:
     bool hasTrack(const char* type, const std::string& id);
     void chooseSubRenderer();
     void applySubPos();
+    void applySecondSub();
+    void applySubStyle();
+    void sendSubtitle();
     std::string audioTrack(const std::string& file);   // a külön hangfájl lejátszható sávja (üres: nincs)
     std::string ownAudio();
     void audioAdded(bool ok);
@@ -257,6 +261,11 @@ private:
     std::string channels_ = "stereo";   // csatornamód; csak kétcsatornás hangnál hat
     double stillPos_ = -1;
     bool stillAudio_ = false;
+    int sid2_ = -1;                   // a kért második felirat (-1: nincs)
+    bool second_ = false;             // a második felirat be van kapcsolva a libmpv-ben
+    struct SubLook { std::string style = "box", font = "sans", color = "#FFFFFF", edge = "none", box = "solid"; } look_;
+    bool looked_ = false;             // a kinézet már eltért az alaptól
+    std::string plainFont_, plainEdge_;   // a libmpv alapértékei
     double subPos_ = 100, lift_ = 0, height_ = 0;
     double chain_ = 0, userDelay_ = 0, draw_ = 0;
     std::array<double, 4> colors_{ 0, 0, 0, 1 };   // fényerő, kontraszt, telítettség (−50…50), gamma (0,5…2)

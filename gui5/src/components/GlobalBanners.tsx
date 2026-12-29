@@ -479,7 +479,7 @@ export function GlobalBanners() {
 
       {showVideoPackage && (
         <div
-          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-surface-1 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 text-[12px]"
           data-tone="neutral"
           role="region"
           aria-label={t("video.pkg.title")}
@@ -490,10 +490,10 @@ export function GlobalBanners() {
             <span className="min-w-0">{t("video.pkg.banner")}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button type="button" className="aq-btn h-[26px] text-[11px]" onClick={() => useVideoPackageStore.getState().postpone()} data-testid="btn-video-package-later">
+            <button type="button" className="aq-btn" onClick={() => useVideoPackageStore.getState().postpone()} data-testid="btn-video-package-later">
               {t("upd.later")}
             </button>
-            <button type="button" className="aq-btn aq-btn-primary h-[26px] text-[11px]" onClick={() => useVideoPackageStore.getState().show()} data-testid="btn-video-package-get">
+            <button type="button" className="aq-btn aq-btn-primary" onClick={() => useVideoPackageStore.getState().show()} data-testid="btn-video-package-get">
               {t("video.pkg.get")}
             </button>
           </div>
