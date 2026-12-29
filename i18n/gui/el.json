@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Αυτό το πακέτο δεν το φτιάχνει το Aqulify.",
   "video.pkg.intro": "Χρειάζεται για την αναπαραγωγή βίντεο. Η μουσική παίζει και χωρίς αυτό.",
   "video.pkg.source": "Πηγή",
+  "video.pkg.sizeAbout": "περίπου {mb} MB",
   "video.pkg.sourceName": "το έργο mpv",
   "video.pkg.file": "Αρχείο",
   "video.pkg.version": "Έκδοση",

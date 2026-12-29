@@ -823,7 +823,7 @@ if(APPLE)
         list(APPEND AQ_MAC_LPROJ_FILES ${_f})
         set_source_files_properties(${_f} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/${_lang}.lproj)
     endforeach()
-    add_executable(Aqulify MACOSX_BUNDLE macos/app/main.mm macos/engine/mac_engine.mm macos/engine/mac_media.mm src/mic_capture.cpp ${AQ_MAC_GUI}
+    add_executable(Aqulify MACOSX_BUNDLE macos/app/main.mm macos/app/video_view.mm src/film_audio_pipe.cpp macos/engine/mac_engine.mm macos/engine/mac_media.mm src/mic_capture.cpp ${AQ_MAC_GUI}
         ${AQ_MAC_RES}/Aqulify.icns ${AQ_MAC_LPROJ_FILES})
     set_source_files_properties(${AQ_MAC_GUI} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/gui)
     set_source_files_properties(${AQ_MAC_RES}/Aqulify.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -837,7 +837,31 @@ if(APPLE)
     target_compile_definitions(Aqulify PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}")
     target_link_libraries(Aqulify PRIVATE ee_dsp_core aq_player Threads::Threads
         "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation"
-        "-framework Foundation" "-framework ServiceManagement" "-framework UniformTypeIdentifiers" "-framework WebKit")
+        "-framework Foundation" "-framework ServiceManagement" "-framework UniformTypeIdentifiers" "-framework WebKit"
+        "-framework IOSurface" "-framework QuartzCore")
+
+    # A videófolyamat (macos/video/video_xpc.h): XPC-szolgáltatás az alkalmazásban. A libmpv csak ebbe töltődik be.
+    # Kikapcsolva nem kerül az alkalmazásba: a program videó nélkül épül, és a felület sem kínálja fel (Core::videoBuiltIn).
+    option(AQ_MAC_VIDEO "Videólejátszás macOS-en (kísérleti)" ON)
+    if(AQ_MAC_VIDEO)
+        set(AQ_MAC_VIDEO_ID io.github.szorgos.Aqulify.video)   # ugyanaz, mint az AQ_MAC_VIDEO_SERVICE
+        add_executable(AqulifyVideo MACOSX_BUNDLE macos/video/video_service.mm macos/video/video_platform_mac.mm src/video_film.cpp src/video_thumbs.cpp)
+        set_target_properties(AqulifyVideo PROPERTIES
+            BUNDLE_EXTENSION xpc
+            OUTPUT_NAME ${AQ_MAC_VIDEO_ID}
+            MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/macos/video/Info.plist.in
+            MACOSX_BUNDLE_GUI_IDENTIFIER ${AQ_MAC_VIDEO_ID}
+            MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+            MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
+        target_include_directories(AqulifyVideo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+        target_compile_options(AqulifyVideo PRIVATE -fobjc-arc)
+        target_link_libraries(AqulifyVideo PRIVATE aq_player ee_dsp_core Threads::Threads "-framework Foundation" "-framework IOSurface" "-framework OpenGL"
+            "-framework CoreGraphics" "-framework ImageIO")
+        add_dependencies(Aqulify AqulifyVideo)
+        add_custom_command(TARGET Aqulify POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory $<TARGET_BUNDLE_DIR:AqulifyVideo>
+                    $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/XPCServices/${AQ_MAC_VIDEO_ID}.xpc)
+    endif()
     add_custom_command(TARGET Aqulify POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/three/LICENSE
                 $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/three.js-LICENSE.txt

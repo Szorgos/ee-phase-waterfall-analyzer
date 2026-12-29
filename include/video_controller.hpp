@@ -260,6 +260,7 @@ private:
     clock::time_point posAt_{}, lastEvent_{}, lostAt_{}, savedAt_{};
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
+    std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
     std::string audioFile_;            // a külön hangfájl útvonala; az állapotba csak a neve kerül
     bool audioMissing_ = false;        // nem nyitható meg: a film saját hangja szól

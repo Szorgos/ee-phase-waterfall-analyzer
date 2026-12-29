@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "このパッケージはAqulifyが作成したものではありません。",
   "video.pkg.intro": "動画の再生に必要です。音楽はなくても再生できます。",
   "video.pkg.source": "入手元",
+  "video.pkg.sizeAbout": "約 {mb} MB",
   "video.pkg.sourceName": "mpvプロジェクト",
   "video.pkg.file": "ファイル",
   "video.pkg.version": "バージョン",

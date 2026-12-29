@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "החבילה הזו לא נוצרת על ידי Aqulify.",
   "video.pkg.intro": "היא דרושה לניגון וידאו. מוזיקה מתנגנת גם בלעדיה.",
   "video.pkg.source": "מקור",
+  "video.pkg.sizeAbout": "כ-{mb} MB",
   "video.pkg.sourceName": "פרויקט mpv",
   "video.pkg.file": "קובץ",
   "video.pkg.version": "גרסה",

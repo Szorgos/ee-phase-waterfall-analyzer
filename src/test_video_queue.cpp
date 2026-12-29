@@ -673,12 +673,12 @@ static void testLiveCap() {
 
 static void testRemembered() {
     std::printf("[11] A film megjegyzett beállításai\n");
-    const char* const kCan = ",\"features\":[\"remember\",\"valami\"]";
+    const char* const kCan = ",\"features\":[\"remember\",\"channels\",\"valami\"]";
     Rig r; r.host(kCan);
     const auto set = [&](const std::string& body) { r.ctl.set(J("{" + body + "}"), false); };
     const auto settings = [&] { const json::Value v = J(r.ctl.stateJson()); return v.get("settings") ? *v.get("settings") : json::Value{}; };
     const auto opened = [&] { return J(r.a.last("video_open")); };
-    CHECK(waitUntil([&] { return r.ctl.stateJson().find("\"features\":[\"remember\",\"valami\"]") != std::string::npos; }), "az állapotban látszik, mit tud az ablak");
+    CHECK(waitUntil([&] { return r.ctl.stateJson().find("\"features\":[\"remember\",\"channels\",\"valami\"]") != std::string::npos; }), "az állapotban látszik, mit tud az ablak");
     r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
     CHECK(r.videoPlays(0) && !opened().get("settings") && opened().get("aid")->num == 0, "első megnyitás: nincs mit átadni");
     set("\"key\":\"rotate\",\"value\":90"); set("\"key\":\"mirror\",\"value\":true"); set("\"key\":\"sid\",\"value\":2"); set("\"key\":\"audioDelayMs\",\"value\":-150");
@@ -782,6 +782,42 @@ static void testRemembered() {
     }
 }
 
+static void testPicture() {
+    std::printf("[13] Színek és csíklevágás\n");
+    Rig r; r.host(",\"features\":[\"remember\",\"picture\",\"crop\"]");
+    const auto set = [&](const std::string& k, const std::string& v) { r.ctl.set(J("{\"key\":\"" + k + "\",\"value\":" + v + "}"), false); };
+    const auto state = [&] { return J(r.ctl.stateJson()); };
+    const auto saved = [&] { return r.store.settings(r.v("film.mkv").id); };
+    const auto reopen = [&] { r.q.clear(); waitUntil([&] { return r.status() == "idle"; }); r.q.play({ r.v("film.mkv") }, 0); return r.videoPlays(0); };
+    r.q.play({ r.v("film.mkv") }, 0);
+    r.videoPlays(0);
+    set("brightness", "12"); set("gamma", "1.25"); set("saturation", "51"); set("contrast", "1.5"); set("gamma", "0"); set("brightness", "\"x\"");
+    const json::Value s = *state().get("settings");
+    CHECK(s.obj.size() == 2 && s.get("brightness")->num == 12 && s.get("gamma")->num == 1.25 && r.a.count("\"key\":\"gamma\"") == 1, "a jó értékek átmennek, a határon túliak nem");
+    CHECK(reopen() && state().get("settings")->obj.empty(), "a színek maguktól nem maradnak meg");
+    set("brightness", "12"); set("keepPicture", "true");
+    CHECK(reopen() && state().get("settings")->get("brightness") && J(r.a.last("video_open")).get("settings")->get("brightness")->num == 12, "kérésre igen");
+    set("keepPicture", "false");
+    CHECK(reopen() && state().get("settings")->obj.empty() && saved().empty(), "a kérés visszavonása a színeket is elfelejti");
+
+    set("crop", "\"valami\"");
+    CHECK(!state().get("settings")->get("crop"), "ismeretlen érték kiesik");
+    set("crop", "\"auto\"");
+    CHECK(state().get("settings")->get("crop")->str == "auto" && !state().get("crop"), "amíg keres, nincs eredmény");
+    r.a.event(r.a.token, "\"event\":\"crop\",\"x\":0,\"y\":140,\"w\":1920,\"h\":800");
+    CHECK(waitUntil([&] { return state().get("crop") != nullptr; }) && state().get("crop")->get("h")->num == 800, "az eredmény az állapotban");
+    set("crop", "\"off\"");
+    CHECK(!state().get("crop"), "kikapcsolva nincs ott");
+    set("crop", "\"auto\"");
+    CHECK(!state().get("crop") && reopen() && state().get("settings")->get("crop")->str == "auto" && !state().get("crop"), "a levágás megmarad, az eredményt minden megnyitás újra kéri");
+
+    Rig old; old.host(",\"features\":[\"remember\"]");
+    old.q.play({ old.v("film.mkv") }, 0);
+    old.videoPlays(0);
+    for (const char* k : { "brightness", "crop", "keepPicture" }) old.ctl.set(J(std::string("{\"key\":\"") + k + "\",\"value\":" + (k[0] == 'b' ? "5" : k[0] == 'c' ? "\"auto\"" : "true") + "}"), false);
+    CHECK(J(old.ctl.stateJson()).get("settings")->obj.empty() && !old.a.count("\"action\":\"set\""), "amit az ablak nem tud, azt az állapot sem mutatja");
+}
+
 static void testLoop() {
     std::printf("[12] Részlet ismétlése filmnél\n");
     double a = 0, b = 0;
@@ -834,6 +870,7 @@ int main() {
     testLiveCap();
     testRemembered();
     testLoop();
+    testPicture();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
