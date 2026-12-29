@@ -33,7 +33,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config xz-utils dpkg-dev \
             fakeroot git python3 curl ca-certificates libpipewire-0.3-dev libfftw3-dev libsystemd-dev libasound2-dev \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libepoxy-dev libwayland-dev
+            libgtk-3-dev libwebkit2gtk-4.1-dev libepoxy-dev libwayland-dev libxcb1-dev
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

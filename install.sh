@@ -1306,22 +1306,22 @@ case "$ID_ALL" in
         sudo apt-get install -y librnnoise-dev 2>/dev/null || true
         sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev \
             || sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev || GUI_PKGS_OK=0
-        sudo apt-get install -y libepoxy-dev libwayland-dev libmpv2 || VIDEO_OK=0
+        sudo apt-get install -y libepoxy-dev libwayland-dev libxcb1-dev libmpv2 || VIDEO_OK=0
         ;;
     *fedora*|*rhel*|*centos*)
         sudo dnf install -y gcc gcc-c++ cmake pkgconf pipewire-devel fftw-devel pipewire
         sudo dnf install -y gtk3-devel webkit2gtk4.1-devel || GUI_PKGS_OK=0
-        sudo dnf install -y libepoxy-devel wayland-devel mpv-libs || VIDEO_OK=0
+        sudo dnf install -y libepoxy-devel wayland-devel libxcb-devel mpv-libs || VIDEO_OK=0
         ;;
     *arch*|*manjaro*|*endeavouros*)
         sudo pacman -S --needed --noconfirm base-devel cmake pkgconf pipewire fftw
         sudo pacman -S --needed --noconfirm gtk3 webkit2gtk-4.1 || GUI_PKGS_OK=0
-        sudo pacman -S --needed --noconfirm libepoxy wayland mpv || VIDEO_OK=0
+        sudo pacman -S --needed --noconfirm libepoxy wayland libxcb mpv || VIDEO_OK=0
         ;;
     *suse*)
         sudo zypper install -y gcc gcc-c++ cmake pkg-config pipewire-devel fftw3-devel pipewire
         sudo zypper install -y gtk3-devel webkit2gtk3-devel || GUI_PKGS_OK=0
-        sudo zypper install -y libepoxy-devel wayland-devel libmpv2 || VIDEO_OK=0
+        sudo zypper install -y libepoxy-devel wayland-devel libxcb-devel libmpv2 || VIDEO_OK=0
         ;;
     *)
         warn "$(msg inst.unknownDistro1 "${ID:-?}")"

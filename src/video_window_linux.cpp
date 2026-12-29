@@ -11,6 +11,7 @@
 #include "mpv_api.hpp"
 #include "opened_files.hpp"
 #include "video_film.hpp"
+#include "video_mini_linux.hpp"
 #include "video_thumbs.hpp"
 #include "video_types.hpp"
 
@@ -97,6 +98,37 @@ struct Pages {
     }
 };
 
+/** A most kötött rajzolócél képe BGRX sorokban, felülről lefelé (az OpenGL alulról kezdi). */
+void readPixels(std::vector<uint8_t>& to, std::vector<uint8_t>& raw, int w, int h) {
+    const bool gl = epoxy_is_desktop_gl();
+    const size_t row = static_cast<size_t>(w) * 4;
+    raw.resize(row * static_cast<size_t>(h));
+    to.resize(raw.size());
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, w, h, gl ? GL_BGRA : GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+    for (int y = 0; y < h; ++y) std::memcpy(&to[static_cast<size_t>(y) * row], &raw[static_cast<size_t>(h - 1 - y) * row], row);
+    if (!gl) for (size_t i = 0; i < to.size(); i += 4) std::swap(to[i], to[i + 2]);
+}
+
+/** A "key" esemény a lapnak: a billentyű neve, a módosítókkal; üres: nem továbbítható. */
+std::string keyEvent(const GdkEventKey* e) {
+    const guint u = gdk_keyval_to_unicode(e->keyval);
+    std::string n;
+    switch (e->keyval) {
+        case GDK_KEY_Escape: n = "Escape"; break;
+        case GDK_KEY_Left: n = "ArrowLeft"; break;
+        case GDK_KEY_Right: n = "ArrowRight"; break;
+        case GDK_KEY_Up: n = "ArrowUp"; break;
+        case GDK_KEY_Down: n = "ArrowDown"; break;
+        default:
+            if (e->keyval >= GDK_KEY_F1 && e->keyval <= GDK_KEY_F12) n = "F" + std::to_string(e->keyval - GDK_KEY_F1 + 1);
+            else if (u >= ' ' && u < 0x7F) n = std::string(1, static_cast<char>(u));
+    }
+    if (n.empty()) return {};
+    const auto mod = [&](const char* k, guint bit) { return std::string(",\"") + k + "\":" + (e->state & bit ? "true" : "false"); };
+    return "{\"event\":\"key\",\"key\":" + q(n) + mod("ctrl", GDK_CONTROL_MASK) + mod("shift", GDK_SHIFT_MASK) + mod("alt", GDK_MOD1_MASK) + "}";
+}
+
 /** Összeomlás-jel: ha a felület videó közben hal meg, a következő indulás gyorsítás nélkül próbálja. */
 std::string crashMark() {
     // Csak a felhasználó saját mappája lehet: a közös /tmp-ben más felhasználó hivatkozást tehetne a megjósolható név helyére.
@@ -125,6 +157,16 @@ struct VideoWindow::Impl {
     std::string outId, outName;
     int outNumber = 0;                       // a kijelző sorszáma a megnyitáskor (névtelen kijelző kiírásához)
     guint outTimer = 0;
+    // kisablak: a kép a rajzoló GL-környezetből a memórián át megy bele, ezért a nyitása és a zárása a filmet nem érinti
+    std::unique_ptr<MiniWindow> mini;
+    mini::Look miniLook;                     // a lap adatai (némítás, téma, feliratok)
+    bool miniPlays = false;                  // a kisablakban megy a film
+    std::function<void()> miniChanged;
+    std::vector<uint8_t> miniFrame, miniRaw; // Waylanden a miniFrame, a miniW, a miniH és a miniSent az m alatt
+    int miniW = 0, miniH = 0;                // a kért képméret; 0: nincs kisablak
+    bool miniSent = false;                   // a kocka a fő szálra vár
+    GLuint miniTex = 0, miniFbo = 0;         // X11: a kisablak méretű kép az area GL-környezetében
+    int miniTw = 0, miniTh = 0;
     std::vector<std::string> dragged;        // az ablak fölött húzott film- és hangfájlok
     bool draggedAny = false;                 // húztak-e egyáltalán fájlt
     guint filmTimer = 0;                     // csak film közben jár
@@ -163,6 +205,7 @@ struct VideoWindow::Impl {
     wl_egl_window* xwin = nullptr;
     bool xwant = false, xhas = false;
     int xw = 16, xh = 16, xscale = 1;
+    int sentW = 0, sentH = 0;                // az m alatt: a miniFrame mérete
 #endif
     Film film{ host(), options(), crashMark() };   // a film vezérlése: a közös kód; csak a fő szál
 
@@ -191,7 +234,8 @@ struct VideoWindow::Impl {
         // lemaradna a hangtól.
         h.tooMuchForGpu = [this](double load) { return oldCard && load > 1920.0 * 1088 * 40; };
         h.setScreen = [this](const std::string& id) { setScreen(id); };
-        h.onOtherScreen = [this] { return out != nullptr; };
+        h.onOtherScreen = [this] { return out || mini; };
+        h.setMini = [this](bool on) { return setMini(on); };
         h.changed = [this] { applyRect(); };
         h.finished = [this] { closeOutLater(); };
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
@@ -228,6 +272,7 @@ struct VideoWindow::Impl {
             filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
                 auto* s = static_cast<Impl*>(d);
                 s->film.tick();
+                s->updateMini();
                 if (s->film.busy()) return G_SOURCE_CONTINUE;
                 s->filmTimer = 0;
                 return G_SOURCE_REMOVE;
@@ -271,6 +316,97 @@ struct VideoWindow::Impl {
         if (area) gtk_gl_area_queue_render(GTK_GL_AREA(area));
     }
 
+    // ------------------------------------------------------------------ kisablak
+    Mini setMini(bool on) {
+        if (!on) { closeMini(); return Mini::Off; }
+        if (mini) return mini->onTop() ? Mini::OnTop : Mini::Plain;
+        if (!ensureOutput()) return Mini::Off;
+        if (out) { closeOut(); screenEvent(); }
+        MiniWindow::Host h;
+        h.press = [this](mini::Button b) {
+            if (b == mini::Button::Back) film.mini(false);
+            else emit(std::string("{\"event\":\"mini_button\",\"button\":\"") + (b == mini::Button::Sound ? "sound" : "play") + "\"}");
+        };
+        h.key = [this](GdkEventKey* e) { if (const std::string s = keyEvent(e); !s.empty()) emit(s); };
+        h.resized = [this] { sizeMini(); };
+        mini = std::make_unique<MiniWindow>(win, film.pictureRatio(), miniLook, std::move(h));
+        sizeMini();
+        return mini->onTop() ? Mini::OnTop : Mini::Plain;
+    }
+
+    void closeMini() {
+        if (!mini) return;
+#ifdef GDK_WINDOWING_WAYLAND
+        { std::lock_guard<std::mutex> l(m); miniW = miniH = 0; wake = true; }
+        cv.notify_all();
+#else
+        miniW = miniH = 0;
+#endif
+        mini.reset();
+        setMiniPlays(false);
+        if (!wayland() && area && miniFbo) {
+            gtk_gl_area_make_current(GTK_GL_AREA(area));
+            glDeleteFramebuffers(1, &miniFbo);
+            glDeleteTextures(1, &miniTex);
+            miniFbo = miniTex = 0;
+            miniTw = miniTh = 0;
+        }
+    }
+
+    void sizeMini() {
+        if (!mini) return;   // a megnyitás közben jön: a setMini a végén maga hívja
+        const int nw = mini->pixelWidth(), nh = mini->pixelHeight();
+#ifdef GDK_WINDOWING_WAYLAND
+        if (wayland()) {
+            { std::lock_guard<std::mutex> l(m); miniW = nw; miniH = nh; wake = true; }
+            cv.notify_all();
+            return;
+        }
+#endif
+        miniW = nw;
+        miniH = nh;
+        areaMini(true);
+    }
+
+    void setMiniPlays(bool on) {
+        if (on == miniPlays) return;
+        miniPlays = on;
+        if (miniChanged) miniChanged();
+    }
+
+    void updateMini() {
+        if (!mini) return;
+        const double all = Film::dbl(film.prop("duration"));
+        miniLook.playing = film.prop("pause") == "no" && film.prop("eof-reached") != "yes";
+        miniLook.done = all > 0 && film.loaded() ? std::clamp(film.timePos() / all, 0.0, 1.0) : -1;
+        setMiniPlays(film.loaded() && miniLook.playing);
+        mini->update(film.loaded() ? film.pictureRatio() : 16.0 / 9, miniLook);
+    }
+
+    /** X11: a kocka a kisablakba. A főablak rajzolási körére nem vár: az lehet kis méretre zárva is. */
+    void areaMini(bool force) {
+        if (!mini || !area || !rc || miniW < 1) return;
+        gtk_gl_area_make_current(GTK_GL_AREA(area));
+        const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
+        const gint64 t0 = frameAsked.exchange(0);
+        if (!frame && !force) return;
+        if (!miniFbo) { glGenTextures(1, &miniTex); glGenFramebuffers(1, &miniFbo); }
+        glBindFramebuffer(GL_FRAMEBUFFER, miniFbo);
+        if (miniTw != miniW || miniTh != miniH) {
+            glBindTexture(GL_TEXTURE_2D, miniTex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, miniW, miniH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, miniTex, 0);
+            miniTw = miniW;
+            miniTh = miniH;
+        }
+        render(static_cast<int>(miniFbo), miniW, miniH, false);
+        glBindFramebuffer(GL_FRAMEBUFFER, miniFbo);
+        readPixels(miniFrame, miniRaw, miniW, miniH);
+        mini->frame(miniFrame, miniW, miniH);
+        if (frame && t0) lead(static_cast<double>(g_get_monotonic_time() - t0) / 1e6);
+        gtk_gl_area_queue_render(GTK_GL_AREA(area));   // a főablakban kis élő kép marad
+    }
+
     // ------------------------------------------------------------------ másik kijelző
     static std::string monitorName(GdkMonitor* m) { const char* s = gdk_monitor_get_model(m); return s ? s : ""; }
     static std::string monitorId(int i, GdkMonitor* m) { return std::to_string(i) + ":" + monitorName(m); }
@@ -308,11 +444,7 @@ struct VideoWindow::Impl {
         gtk_style_context_add_class(gtk_widget_get_style_context(out), "aq-video-out");
         g_signal_connect(out, "key-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventKey* e, gpointer p) -> gboolean {
             // a lap kezeli, mintha a főablakban nyomták volna meg
-            const guint u = gdk_keyval_to_unicode(e->keyval);
-            const char* n = e->keyval == GDK_KEY_Escape ? "Escape" : e->keyval == GDK_KEY_Left ? "ArrowLeft" : e->keyval == GDK_KEY_Right ? "ArrowRight"
-                          : e->keyval == GDK_KEY_Up ? "ArrowUp" : e->keyval == GDK_KEY_Down ? "ArrowDown" : nullptr;
-            const std::string c(1, static_cast<char>(u < 0x7F ? u : 0));
-            if (n || c[0] >= ' ') static_cast<Impl*>(p)->emit("{\"event\":\"key\",\"key\":" + q(n ? n : c) + "}");
+            if (const std::string s = keyEvent(e); !s.empty()) static_cast<Impl*>(p)->emit(s);
             return TRUE;
         }), this);
         g_signal_connect(out, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer p) -> gboolean {
@@ -385,11 +517,11 @@ struct VideoWindow::Impl {
     }
     /** A film vége után rövid ideig nyitva marad: a sor következő filmje ugyanott folytatódik. */
     void closeOutLater() {
-        if (!out || outTimer) return;
+        if ((!out && !mini) || outTimer) return;
         outTimer = g_timeout_add(2500, +[](gpointer p) -> gboolean {
             auto* s = static_cast<Impl*>(p);
             s->outTimer = 0;
-            if (s->film.token() == 0) { s->closeOut(); s->applyRect(); s->screenEvent(); }
+            if (s->film.token() == 0) { s->film.mini(false); if (s->out) { s->closeOut(); s->screenEvent(); } s->applyRect(); }
             return G_SOURCE_REMOVE;
         }, this);
     }
@@ -643,7 +775,12 @@ struct VideoWindow::Impl {
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
                 glClearColor(0, 0, 0, 1);
                 glClear(GL_COLOR_BUFFER_BIT);
-                if (s->rc) {
+                if (s->mini && s->miniFbo) {   // a film a kisablakban megy: ide annak a kicsinyített képe kerül
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, s->miniFbo);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(fbo));
+                    glBlitFramebuffer(0, 0, s->miniTw, s->miniTh, 0, 0, gtk_widget_get_allocated_width(wd) * sc, gtk_widget_get_allocated_height(wd) * sc, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fbo));
+                } else if (s->rc) {
                     const bool frame = s->api.render_context_update(s->rc) & aq_mpv::kUpdateFrame;
                     const gint64 t0 = s->frameAsked.exchange(0);
                     if (s->areaSplit >= 0 && s->areaPages.both()) {   // álló kép: a két lap látszik; a libmpv kockáját elfogyasztjuk
@@ -697,7 +834,8 @@ struct VideoWindow::Impl {
                 static_cast<Impl*>(p)->frameAsked.compare_exchange_strong(none, g_get_monotonic_time());
                 g_idle_add_full(G_PRIORITY_HIGH_IDLE, +[](gpointer d) -> gboolean {
                     auto* s = static_cast<Impl*>(d);
-                    if (s->area) gtk_gl_area_queue_render(GTK_GL_AREA(s->area));
+                    if (s->mini) s->areaMini(false);
+                    else if (s->area) gtk_gl_area_queue_render(GTK_GL_AREA(s->area));
                     return G_SOURCE_REMOVE;
                 }, p, nullptr);
             }, this);
@@ -744,6 +882,14 @@ struct VideoWindow::Impl {
         return !rcFailed;
     }
 
+    /** Waylanden a rajzolószál kockája a kisablakba; ha a fő szál lemarad, a köztes kockák kimaradnak. */
+    void showMini() {
+        std::vector<uint8_t> f;
+        int nw, nh;
+        { std::lock_guard<std::mutex> l(m); miniSent = false; f.swap(miniFrame); nw = sentW; nh = sentH; }
+        if (mini) mini->frame(f, nw, nh);
+    }
+
     void subThread(wl_display* wd) {
         const auto fail = [this] { { std::lock_guard<std::mutex> l(m); rcFailed = true; } cv.notify_all(); };
         EGLDisplay d = eglGetPlatformDisplayEXT(EGL_PLATFORM_WAYLAND_KHR, wd, nullptr);
@@ -788,8 +934,9 @@ struct VideoWindow::Impl {
         Pages pages;                      // Előtte / Utána
         double splitNow = -1;             // ami most látszik
         unsigned count = 0;
+        std::vector<uint8_t> ready, raw;  // a kisablak kockája
         for (;;) {
-            int fw, fh, sc, ow, oh, osc, page;
+            int fw, fh, sc, ow, oh, osc, page, mw, mh;
             unsigned seq;
             bool on, ext, held;
             double line;
@@ -802,6 +949,7 @@ struct VideoWindow::Impl {
                 fw = w; fh = h; sc = scale; on = shown; e = edge;
                 ow = xw; oh = xh; osc = xscale; ext = xwant; held = xhas;
                 page = grabPage; seq = grabSeq; line = splitAt;
+                mw = miniW; mh = miniH;
             }
             if (ext != (xs != EGL_NO_SURFACE)) {
                 if (ext) {
@@ -819,7 +967,7 @@ struct VideoWindow::Impl {
             }
             const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
             if (page >= 0) {
-                const bool can = on && !ext && fw >= 16 && fh >= 16;
+                const bool can = on && !ext && !mw && fw >= 16 && fh >= 16;
                 if (can) {
                     render(static_cast<int>(pages.target(page, fw, fh)), fw, fh, false);
                     glFinish();
@@ -829,19 +977,20 @@ struct VideoWindow::Impl {
                 cv.notify_all();
             }
             if (!on) {
-                if (frame && !ext) render(0, 1, 1, true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
+                if (frame && !ext && !mw) render(0, 1, 1, true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
                 if (visible) {
                     visible = false;
                     wl_surface_attach(surf, nullptr, 0, 0);
                     wl_surface_commit(surf);
                     wl_display_flush(wd);
                 }
-                if (!ext) continue;
+                if (!ext && !mw) continue;
             }
-            // a film a nagyobbik, másik kijelző méretében készül; a főablak akkor kicsinyített másolatot kap
-            const int rw = ext ? ow : fw, rh = ext ? oh : fh;
+            // a film a másik kijelző vagy a kisablak méretében készül; a főablak akkor átméretezett másolatot kap
+            const bool away = ext || mw > 0;
+            const int rw = ext ? ow : mw ? mw : fw, rh = ext ? oh : mw ? mh : fh;
             const bool moved = on && (fw != aw || fh != ah || e != ae), extMoved = ext && (ow != bw || oh != bh);
-            if (line < 0 || ext || !pages.both()) line = -1;
+            if (line < 0 || away || !pages.both()) line = -1;
             const bool lined = line != splitNow || (line >= 0 && page >= 0);   // a vonal mozdult, megjelent, eltűnt, vagy új lap készült
             const bool resized = rw != cw || rh != ch;
             if (!frame && !resized && !moved && !extMoved && !lined && (visible || !on)) continue;
@@ -865,6 +1014,19 @@ struct VideoWindow::Impl {
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
             }
             render(static_cast<int>(fbo), rw, rh, false);
+            if (mw && !ext) {
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                readPixels(ready, raw, rw, rh);
+                bool post;
+                {
+                    std::lock_guard<std::mutex> l(m);
+                    miniFrame.swap(ready);
+                    sentW = rw; sentH = rh;
+                    post = !std::exchange(miniSent, true);
+                }
+                if (post) g_idle_add_full(G_PRIORITY_HIGH_IDLE, +[](gpointer p) -> gboolean { static_cast<Impl*>(p)->showMini(); return G_SOURCE_REMOVE; }, this, nullptr);
+                if (!on || (visible && !moved && ++count % 2)) continue;
+            }
             if (ext) {
                 eglMakeCurrent(d, xs, xs, x);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -882,7 +1044,7 @@ struct VideoWindow::Impl {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
             const int x0 = e.l * sc, y0 = e.b * sc;   // az OpenGL alulról számol
             if (line >= 0) pages.show(line, x0, y0, fw, fh);
-            else glBlitFramebuffer(0, 0, rw, rh, x0, y0, x0 + fw, y0 + fh, GL_COLOR_BUFFER_BIT, ext ? GL_LINEAR : GL_NEAREST);
+            else glBlitFramebuffer(0, 0, rw, rh, x0, y0, x0 + fw, y0 + fh, GL_COLOR_BUFFER_BIT, away ? GL_LINEAR : GL_NEAREST);
             eglSwapBuffers(d, s);
             visible = true;
         }
@@ -904,6 +1066,7 @@ struct VideoWindow::Impl {
         drawHook = 0;
         for (guint* t : { &outTimer, &filmTimer }) if (*t) { g_source_remove(*t); *t = 0; }
         closeOut();
+        closeMini();
         if (film.mpv()) api.set_wakeup_callback(film.mpv(), nullptr, nullptr);
 #ifdef GDK_WINDOWING_WAYLAND
         if (th.joinable()) {
@@ -966,7 +1129,9 @@ VideoWindow::VideoWindow(GtkWidget* window, GtkWidget* view, std::function<void(
     }), this);
 }
 
-bool VideoWindow::onOtherScreen() const { return d_->out != nullptr; }
+bool VideoWindow::miniPlaying() const { return d_->miniPlays; }
+void VideoWindow::onMiniPlaying(std::function<void()> changed) { d_->miniChanged = std::move(changed); }
+bool VideoWindow::onOtherScreen() const { return d_->out || d_->mini; }
 
 VideoWindow::~VideoWindow() {
     g_signal_handlers_disconnect_by_data(gtk_widget_get_display(d_->win), this);
@@ -977,6 +1142,7 @@ VideoWindow::~VideoWindow() {
 void VideoWindow::pageLost() {
     d_->film.abandon();
     d_->rect.shown = false;
+    d_->film.mini(false);
     d_->closeOut();
     d_->applyRect();
 }
@@ -997,6 +1163,7 @@ std::string VideoWindow::call(const std::string& request) {
         d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
         d_->film.setLift(d_->lift, d_->rect.h);
     } else if (op == "compare") d_->film.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
+    else if (op == "mini") { d_->miniLook.read(r); d_->updateMini(); }
     else if (op == "subfile") d_->subtitleFile();
     else if (op == "copy") d_->copyShot();
     else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja

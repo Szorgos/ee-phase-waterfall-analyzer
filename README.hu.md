@@ -233,7 +233,7 @@ Ha kézzel szeretnéd lefordítani vagy módosítani a C++ motort:
 # Függőségek (Ubuntu/Debian példa):
 sudo apt install build-essential cmake libpipewire-0.3-dev libfftw3-dev libsystemd-dev pkg-config
 
-# Fordítás (a saját ablakhoz: libgtk-3-dev libwebkit2gtk-4.1-dev, videóhoz még: libepoxy-dev libwayland-dev libmpv2):
+# Fordítás (a saját ablakhoz: libgtk-3-dev libwebkit2gtk-4.1-dev, videóhoz még: libepoxy-dev libwayland-dev libxcb1-dev libmpv2):
 # A Magic Touch beszéd-zajcsökkentéséhez (RNNoise) a rendszer librnnoise-dev csomagja, vagy a modell mappája:
 #   -DAQULIFY_RNNOISE_MODEL_DIR=<mappa a rnnoise_data.c / .h fájllal> (lásd third_party/README.md)
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON
