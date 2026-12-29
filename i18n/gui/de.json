@@ -4896,6 +4896,8 @@
   "video.readSearch": "In den Untertiteln suchen",
   "video.readProgress": "Eingelesen: {p}%",
   "video.readPicture": "Das sind Bilduntertitel, es gibt keinen lesbaren Text.",
+  "video.readNone": "Aus diesem Film lassen sich die vollständigen Untertitel nicht auslesen. Bei Netzwerkfilmen ist das immer so.",
+  "video.readStopped": "Das Einlesen wurde unterbrochen.",
   "video.sub2Top": "Der zweite Untertitel steht oben, weil der erste formatiert ist.",
   "video.c.white": "weiß",
   "video.c.cream": "creme",

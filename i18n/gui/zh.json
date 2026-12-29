@@ -4896,6 +4896,8 @@
   "video.readSearch": "在字幕中搜索",
   "video.readProgress": "已读取：{p}%",
   "video.readPicture": "这是图片字幕，没有可读的文字。",
+  "video.readNone": "无法从这部影片读取完整字幕。网络影片始终如此。",
+  "video.readStopped": "读取已中断。",
   "video.sub2Top": "第一字幕带有格式，因此第二字幕显示在上方。",
   "video.c.white": "白色",
   "video.c.cream": "米色",
