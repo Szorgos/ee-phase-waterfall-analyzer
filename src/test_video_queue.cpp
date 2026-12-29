@@ -174,8 +174,8 @@ struct Rig {
     PlayQueue* qp = nullptr;
     static inline bool askDevice = false;   // a kimenet neve megnyitáskor derül ki (Windows)
     std::string device;
+    Host a{ 1 }, b{ 2 };   // a ctl előtt: a listákat küldő szála a megszűnéséig írhat nekik
     VideoController ctl;
-    Host a{ 1 }, b{ 2 };
     PlayQueue q;
     Rig() : ctl(store, config()),
             q(fp, [this](const std::string& id, std::string& p) {
