@@ -734,6 +734,36 @@ static void testRemembered() {
         waitUntil([&] { return r.status() == "idle"; });
         CHECK(r.store.settings(r.v("masik.mp4").id).empty(), "az alapállás nem marad a fájlban");
     }
+    {   // külön hangfájl: az útvonala csak a gazdáé és a mentésé, a neve csak a helyi felületé
+        Rig x; x.host(",\"features\":[\"remember\",\"audiofile\"]");
+        const std::string own = file("Rendezői hang.flac"), mine = "\"" + media::jsonEscape(own) + "\"";
+        const auto audio = [&](bool remote = false) { const json::Value v = J(x.ctl.stateJson(remote)); return v.get("audioFile") ? *v.get("audioFile") : json::Value{}; };
+        const auto asked = [&] { const json::Value v = J(x.a.last("video_open")); return v.get("audioFile") ? v.get("audioFile")->str : std::string(); };
+        const auto event = [&](const std::string& rest) { x.ctl.hostMessage(1, "video_event", J("{\"token\":" + std::to_string(static_cast<int>(J(x.a.last("video_open")).get("token")->num)) + ",\"event\":\"audiotrack\"," + rest + "}")); };
+        const auto again = [&] { x.q.clear(); waitUntil([&] { return x.status() == "idle"; }); x.q.play({ x.v("masik.mp4") }, 0); return x.videoPlays(0); };
+        x.q.play({ x.v("masik.mp4") }, 0);
+        CHECK(x.videoPlays(0) && asked().empty() && audio().obj.empty(), "alapból nincs külön hangfájl");
+        event("\"path\":\"relativ.flac\"");
+        CHECK(audio().obj.empty(), "hibás útvonal nem számít");
+        x.peak = 1.3;
+        const auto loud = [&] { return x.ctl.stateJson().find("\"tooLoud\":true") != std::string::npos; };
+        CHECK(waitUntil(loud), "a film hangja túl hangos");
+        x.peak = 0.5;
+        event("\"path\":" + mine);
+        CHECK(!loud(), "az új hangsávnál a „túl hangos” figyelés újraindul");
+        CHECK(audio().get("name") && audio().get("name")->str == "Rendezői hang.flac" && !audio().get("missing")->b, "az állapotban a fájl neve áll");
+        CHECK(audio(true).obj.empty() && x.ctl.stateJson().find(g_dir.filename().string()) == std::string::npos, "távoli eszköz a nevét sem kapja meg, útvonal sehol nincs");
+        CHECK(again() && asked() == own, "a következő megnyitás viszi");
+        event("\"missing\":true");
+        CHECK(audio().get("missing") && audio().get("missing")->b && x.store.audioFile(x.v("masik.mp4").id) == own, "eltűnt fájl: jelzi, de nem felejti el");
+        VideoStore b2;
+        CHECK(b2.load(x.videosDoc) && b2.audioFile(x.v("masik.mp4").id) == own && b2.audioFile(x.v("film.mkv").id).empty(), "újraindítás után is megvan");
+        event("\"path\":" + mine);
+        x.ctl.set(J("{\"key\":\"aid\",\"value\":1}"), true);
+        CHECK(audio().obj.empty() && again() && asked().empty(), "a film egyik sávját választva elfelejti");
+        event("\"path\":" + mine); event("\"path\":\"\"");
+        CHECK(audio().obj.empty() && x.videosDoc.find("audioFile") == std::string::npos, "visszaváltva sem marad meg");
+    }
     {   // az ablak film közben eltűnik
         r.q.play({ r.v("film.mkv") }, 0);
         r.videoPlays(0);

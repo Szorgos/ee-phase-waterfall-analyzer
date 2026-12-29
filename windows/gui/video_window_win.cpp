@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "WebView2.h"
+#include "audio_types.hpp"
 #include "../common/video_delay.hpp"
 #include "open_files_win.hpp"
 #include "video_film.hpp"
@@ -248,6 +249,7 @@ struct VideoWindow::Impl {
         h.changed = [this] { ensureTick(); applyRect(); };
         h.finished = [this] { if (out && !outCloseAt) outCloseAt = GetTickCount64() + 2500; };   // a sor következő filmje ugyanott folytatódik
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
+        h.audioFiles = true;
         h.log = [this](const std::string& s) { log(s); };
         h.findCrop = [this](uint64_t t) {
             if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });
@@ -669,6 +671,17 @@ struct VideoWindow::Impl {
         const char* a[] = { "sub-add", p.c_str(), "select", nullptr };
         film.event(t, std::string("\"event\":\"subfile\",\"ok\":") + (film.api().command(film.mpv(), a) >= 0 ? "true" : "false"));
     }
+    /** Külön hangfájl a filmhez: ugyanígy. */
+    void audioFile() {
+        if (!film.token() || !film.loaded()) return;
+        const uint64_t t = film.token();
+        std::wstring pat;
+        const auto add = [&pat](const char* e) { pat += (pat.empty() ? L"*." : L";*.") + std::wstring(e, e + strlen(e)); };
+        for (const char* e : ee_analyzer::player::kAudioExtensions) add(e);
+        for (const char* e : ee_analyzer::player::kFilmAudioExtensions) add(e);
+        const std::wstring f = openFile(win, L"FLAC, WAV, MP3, AAC, AC3, DTS, MKA", pat, film.audioFolder().wstring());
+        if (!f.empty() && t == film.token()) film.addAudioFile(narrow(f.c_str()));
+    }
 
     std::string call(const std::string& request) {
         json::Value a;
@@ -693,6 +706,8 @@ struct VideoWindow::Impl {
         } else if (op == "subfile") {
             subtitleFile();
             textTracks();
+        } else if (op == "audiofile") {
+            r.get("clear") && r.get("clear")->b ? film.clearAudioFile() : audioFile();
         } else if (op == "copy") {
             const bool ok = !lastShot.empty() && platform::copyImage(win, lastShot);
             emit(std::string("{\"event\":\"copied\",\"ok\":") + (ok ? "true" : "false") + "}");

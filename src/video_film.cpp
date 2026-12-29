@@ -178,7 +178,7 @@ void Film::onOpened() {
     std::string missing;
     bool picture = false, allAudio = true, soundDefault = false;
     std::string codecOfPicture;
-    int sound = 0, width = 0, height = 0;
+    int sound = 0, extra = 0, width = 0, height = 0;
     double load = 0;   // a legnagyobb képsáv képpontja másodpercenként
     for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
         const std::string t = "track-list/" + std::to_string(i) + "/", type = prop((t + "type").c_str()), codec = prop((t + "codec").c_str());
@@ -195,6 +195,7 @@ void Film::onOpened() {
             } else if (missing.empty()) missing = codec;
         } else if (type == "audio") {
             if (!ok) { allAudio = false; continue; }
+            if (prop((t + "external").c_str()) == "yes") { extra = static_cast<int>(dbl(prop((t + "id").c_str()))); continue; }
             const bool def = prop((t + "default").c_str()) == "yes";
             if (sound == 0 || (def && !soundDefault)) { sound = static_cast<int>(dbl(prop((t + "id").c_str()))); soundDefault = def; }
         }
@@ -209,14 +210,15 @@ void Film::onOpened() {
     // megjegyzett hangsáv, ami már nincs meg (kicserélt fájl): a film különben némán menne
     // egyszer számít: egy újranyitásnál már a felhasználó azóta választott sávja az érvényes
     if (const int a = std::exchange(wantAid_, 0); a > 0 && !hasTrack("audio", std::to_string(a))) set("aid", "auto");
-    if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
+    if (extra) set("aid", std::to_string(extra));   // a külön hangfájl
+    else if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
 }
 
-/** Van-e a filmben ilyen sáv, és lejátszható-e. */
+/** Van-e a filmben ilyen sáv, és lejátszható-e. A külön hangfájl nem a filmé. */
 bool Film::hasTrack(const char* type, const std::string& id) {
     for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
         const std::string t = "track-list/" + std::to_string(i) + "/";
-        if (prop((t + "type").c_str()) == type && prop((t + "id").c_str()) == id)
+        if (prop((t + "type").c_str()) == type && prop((t + "id").c_str()) == id && (*type == 's' || prop((t + "external").c_str()) != "yes"))
             return *type == 's' || decodable(prop((t + "codec").c_str()));   // a feliratok dekóderei nincsenek a listában
     }
     return false;
@@ -263,6 +265,7 @@ void Film::drain() {
         else if (e->id == aq_mpv::kPlaybackRestart) { if (ours()) onRestart(); }
         else if (e->id == aq_mpv::kGetPropertyReply && e->userdata >= kAskReply && e->userdata < kAskReply + kAsk.size()) answer(*e);
         else if (e->id == aq_mpv::kCommandReply && e->userdata == kShotReply) shotDone(e->error >= 0);
+        else if (e->id == aq_mpv::kCommandReply && e->userdata == kAudioReply) audioAdded(e->error >= 0);
         else if (e->id == aq_mpv::kCommandReply && e->userdata == loadReply_) entry_ = entryOf(*e);
         else if (e->id == aq_mpv::kEndFile) onEnd(*static_cast<aq_mpv::EventEndFile*>(e->data));
     }
@@ -460,6 +463,7 @@ void Film::finishLoad() {
     if (!startPaused_) startSound();
     chooseSubRenderer();
     sendLoaded();
+    if (!audioFile_.empty()) event(token_, std::string("\"event\":\"audiotrack\",\"missing\":") + (audioTrack(audioFile_).empty() ? "true" : "false"));
     position();
 }
 
@@ -493,7 +497,7 @@ void Film::sendLoaded() {
     for (int i = 0, n = std::min(64, static_cast<int>(dbl(prop("track-list/count")))); i < n; ++i) {
         const std::string t = "track-list/" + std::to_string(i) + "/";
         const auto get = [&](const char* k) { return prop((t + k).c_str()); };
-        if (get("albumart") == "yes") continue;
+        if (get("albumart") == "yes" || (get("type") == "audio" && get("external") == "yes")) continue;   // a külön hangfájlt a motor mondja meg
         s += (first ? "{" : ",{") + std::string("\"id\":") + whole(get("id")) + ",\"kind\":" + quote(get("type")) + ",\"lang\":" + quote(get("lang")) +
              ",\"title\":" + quote(get("title")) + ",\"codec\":" + quote(get("codec")) + ",\"channels\":" + whole(get("demux-channel-count")) +
              (decodable(get("codec")) ? "}" : ",\"playable\":false}");
@@ -608,6 +612,9 @@ void Film::open(const json::Value& r) {
     set("aid", track(r.get("aid")));
     set("sid", track(r.get("sid")));
     wantAid_ = r.get("aid") ? static_cast<int>(r.get("aid")->numberOr(0)) : 0;
+    userAid_ = wantAid_;
+    audioFile_ = !str("audioFile").empty() && u8Path(str("audioFile")).is_absolute() ? str("audioFile") : "";
+    dropAudioFiles(audioFile_);
     wantSid_ = r.get("sid") ? static_cast<int>(r.get("sid")->numberOr(0)) : 0;
     if (const json::Value* s = r.get("settings"); s && s->type == json::Value::Type::Object)   // ahogy a felhasználó ezt a filmet legutóbb nézte
         for (const auto& [k, v] : s->obj)
@@ -697,7 +704,9 @@ void Film::command(const json::Value& r) {
 void Film::setKey(const std::string& k, const json::Value& v) {
     const double d = v.numberOr(0);
     if (k == "aid") {
+        userAid_ = static_cast<int>(d);
         set("aid", track(&v));
+        if (!audioFile_.empty()) { audioFile_.clear(); dropAudioFiles(""); }   // a film sávja a külön hangfájl helyett
         if (piped()) resync();   // a régi hangsáv maradéka ne szóljon
     }
     else if (k == "sid") {
@@ -860,6 +869,84 @@ void Film::applyMirror(bool on) {
         return;
     }
     cmd({ "change-list", "glsl-shaders", "append", u8Text(file) });   // így az útvonalban lévő elválasztójel nem számít
+}
+
+/** Ugyanaz a fájl-e; a libmpv az útvonalat más írásmóddal is visszaadhatja (Windowson a fordított perjel). */
+static bool sameFile(const std::string& a, const std::string& b) { return !a.empty() && !b.empty() && u8Path(a).lexically_normal() == u8Path(b).lexically_normal(); }
+
+/** A libmpv listája a külön hangfájlról: a következő betöltés (újranyitás is) ezt nyitja meg; a többi ilyen sáv megszűnik. */
+void Film::dropAudioFiles(const std::string& keep) {
+    cmd({ "change-list", "audio-files", "clr", "" });
+    if (!keep.empty()) cmd({ "change-list", "audio-files", "append", keep });
+    if (!loaded_) return;
+    for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
+        const std::string t = "track-list/" + std::to_string(i) + "/";
+        if (prop((t + "type").c_str()) == "audio" && prop((t + "external").c_str()) == "yes" && !sameFile(prop((t + "external-filename").c_str()), keep))
+            cmd({ "audio-remove", prop((t + "id").c_str()) });
+    }
+}
+
+std::string Film::audioTrack(const std::string& file) {
+    for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
+        const std::string t = "track-list/" + std::to_string(i) + "/";
+        if (prop((t + "type").c_str()) == "audio" && sameFile(prop((t + "external-filename").c_str()), file) && decodable(prop((t + "codec").c_str())))
+            return prop((t + "id").c_str());
+    }
+    return {};
+}
+
+/** A film saját hangja: amit a felhasználó választott, különben az alapértelmezett vagy az első lejátszható sáv. */
+std::string Film::ownAudio() {
+    if (userAid_ > 0 && hasTrack("audio", std::to_string(userAid_))) return std::to_string(userAid_);
+    std::string first;
+    for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
+        const std::string t = "track-list/" + std::to_string(i) + "/", id = prop((t + "id").c_str());
+        if (prop((t + "type").c_str()) != "audio" || !hasTrack("audio", id)) continue;
+        if (prop((t + "default").c_str()) == "yes") return id;
+        if (first.empty()) first = id;
+    }
+    return first.empty() ? "no" : first;
+}
+
+void Film::addAudioFile(const std::string& file) {
+    if (!token_ || !loaded_) return;
+    audioAsked_ = file;
+    audioAskedFor_ = token_;
+    const char* a[] = { "audio-add", file.c_str(), "select", nullptr };
+    if (api_.command_async(mpv_, kAudioReply, a) < 0) audioAdded(false);   // lassú meghajtó: a megnyitás nem tartja fel az ablakot
+}
+void Film::audioAdded(bool ok) {
+    const std::string file = std::exchange(audioAsked_, {});
+    if (!token_ || !loaded_ || audioAskedFor_ != token_ || file.empty()) return;   // közben másik film nyílt
+    if (audioTrack(file).empty()) {   // nem hang, vagy nincs hozzá dekóder: marad, ami eddig szólt
+        if (ok) {
+            const std::string before = audioFile_.empty() ? "" : audioTrack(audioFile_);
+            set("aid", before.empty() ? ownAudio() : before);
+            dropAudioFiles(before.empty() ? "" : audioFile_);
+            if (piped()) resync();
+        }
+        event(token_, "\"event\":\"audiofile\",\"ok\":false");
+        return;
+    }
+    audioFile_ = file;
+    dropAudioFiles(file);
+    if (piped()) resync();
+    event(token_, "\"event\":\"audiofile\",\"ok\":true");
+    event(token_, "\"event\":\"audiotrack\",\"path\":" + quote(file));
+}
+
+void Film::clearAudioFile() {
+    if (!token_ || !loaded_) return;
+    set("aid", ownAudio());
+    audioFile_.clear();
+    dropAudioFiles("");
+    if (piped()) resync();
+    event(token_, "\"event\":\"audiofile\",\"ok\":true");
+    event(token_, "\"event\":\"audiotrack\",\"path\":\"\"");
+}
+
+fs::path Film::audioFolder() const {
+    return !audioFile_.empty() ? u8Path(audioFile_).parent_path() : isUrl(path_) ? fs::path() : u8Path(path_).parent_path();
 }
 
 /**
