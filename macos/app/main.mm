@@ -60,6 +60,9 @@
 #include "library_bridge.hpp"
 #include "video_controller.hpp"
 #include "video_library.hpp"
+#include "video_types.hpp"
+#import "video_view.h"
+#import "../video/video_xpc.h"
 #include "lyrics.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
@@ -144,9 +147,6 @@ void redirectLog() {
     if (std::freopen(path.c_str(), "a", stdout)) setvbuf(stdout, nullptr, _IOLBF, 0);
     if (std::freopen(path.c_str(), "a", stderr)) setvbuf(stderr, nullptr, _IOLBF, 0);
 }
-
-/** A videót lejátszó külön folyamat (XPC-szolgáltatás) azonosítója; a fájlja: Contents/XPCServices/<azonosító>.xpc. */
-#define AQ_MAC_VIDEO_SERVICE @"io.github.szorgos.Aqulify.video"
 
 /** A motor és a híd állapota (a híd szálából és a fő szálból is elérhető). */
 struct Core {
@@ -917,6 +917,7 @@ struct Core {
     NSStatusItem* statusItem_;
     NSWindow* window_;
     WKWebView* web_;
+    AqVideoView* video_;   // csak ha a videófolyamat az alkalmazásban van (Core::videoBuiltIn)
     BOOL closeAllowed_;    // ablak bezárása: a felület válaszolt (vagy nem válaszolt időben)
     BOOL closePending_;
     BOOL closeAcked_;
@@ -1646,6 +1647,7 @@ struct Core {
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
     core_->videoCtl.stop();   // a félbehagyott film helye megmarad
+    [video_ close];
     core_->playQueue.setVideoOutput(nullptr);
     if (core_->loadWatcher) core_->loadWatcher->stop();   // a híd után, a lejátszó és a motor leállítása előtt
     core_->streamerTarget.reset();   // a híd után (a visszahívásai már nem futnak); a streamer megáll, a sor visszaáll a gépre
@@ -1893,6 +1895,19 @@ struct Core {
                            initWithSource:@"window.aetherSaveFile = function (n, d) { return window.webkit.messageHandlers.aetherSaveFile.postMessage({ name: String(n), data: String(d) }); };"
                             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                          forMainFrameOnly:YES]];
+    // Film a felület alatt (video_view.h) és a hozzá kellő könyvtár beszerzése
+    if (core_->videoBuiltIn) {
+        [ucc addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"aqVideoNative"];
+        [ucc addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"aetherPickVideoFile"];
+        [ucc addUserScript:[[WKUserScript alloc]
+                               initWithSource:@"window.aqVideoNative = function (r) { return window.webkit.messageHandlers.aqVideoNative.postMessage(JSON.stringify(r))"
+                                               "  .then(function (s) { return JSON.parse(s || 'null'); }); };"
+                                               "['Info', 'Search', 'Download', 'Cancel'].forEach(function (n) {"
+                                               "  window['aqVideoPackage' + n] = function () { return window.aqVideoNative({ op: 'pkg:' + n.toLowerCase() }); }; });"
+                                               "window.aetherPickVideoFile = function () { return window.webkit.messageHandlers.aetherPickVideoFile.postMessage(null); };"
+                                injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                             forMainFrameOnly:YES]];
+    }
     cfg.userContentController = ucc;
     web_ = [[WKWebView alloc] initWithFrame:window_.contentView.bounds configuration:cfg];
     web_.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -1903,7 +1918,22 @@ struct Core {
     } @catch (NSException*) {
     }
     if (@available(macOS 12.0, *)) web_.underPageBackgroundColor = bg;
-    window_.contentView = web_;
+    if (core_->videoBuiltIn) {   // a kép a felület alatt: külön nézet, felül a webes nézet
+        NSView* both = [[NSView alloc] initWithFrame:window_.contentView.bounds];
+        both.wantsLayer = YES;
+        NSView* film = [[NSView alloc] initWithFrame:both.bounds];
+        film.wantsLayer = YES;
+        film.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [both addSubview:film];
+        [both addSubview:web_];
+        window_.contentView = both;
+        __weak WKWebView* page = web_;
+        video_ = [[AqVideoView alloc] initWithContainer:film output:core_->playerShared emit:^(NSString* json) {
+            [page evaluateJavaScript:[NSString stringWithFormat:@"window.aqVideoEvent && window.aqVideoEvent(%@)", json] completionHandler:nil];
+        }];
+    } else {
+        window_.contentView = web_;
+    }
     // Az olvasási jog a teljes gui mappára szól: a gui5 a közös fájlokat (../gui_i18n.js stb.) onnan tölti be
     [web_ loadFileURL:[dir URLByAppendingPathComponent:@"gui5/index.html"] allowingReadAccessToURL:dir];
     return YES;
@@ -2002,6 +2032,8 @@ struct Core {
     if (note.object != window_) return;
     WKWebView* web = web_;
     NSWindow* win = window_;
+    [video_ close];
+    video_ = nil;
     web_ = nil;
     window_ = nil;
     fullscreen_ = {};
@@ -2015,6 +2047,8 @@ struct Core {
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickFolder" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickAudioFile" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherSaveFile" contentWorld:WKContentWorld.pageWorld];
+    [web.configuration.userContentController removeScriptMessageHandlerForName:@"aqVideoNative" contentWorld:WKContentWorld.pageWorld];
+    [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickVideoFile" contentWorld:WKContentWorld.pageWorld];
     closeAllowed_ = NO;
     closePending_ = NO;
     web.UIDelegate = nil;
@@ -2108,15 +2142,21 @@ struct Core {
         [self saveFileFromPage:message.body reply:replyHandler];
         return;
     }
+    if ([message.name isEqualToString:@"aqVideoNative"]) {
+        if (video_ && [message.body isKindOfClass:[NSString class]]) [video_ request:message.body reply:^(NSString* json) { replyHandler(json, nil); }];
+        else replyHandler(@"null", nil);
+        return;
+    }
     const BOOL pickFolder = [message.name isEqualToString:@"aetherPickFolder"];
     const BOOL pickAudio = [message.name isEqualToString:@"aetherPickAudioFile"];
-    if (!pickFolder && !pickAudio) {
+    const BOOL pickVideo = [message.name isEqualToString:@"aetherPickVideoFile"];
+    if (!pickFolder && !pickAudio && !pickVideo) {
         replyHandler(@"", nil);
         return;
     }
     NSOpenPanel* p = [NSOpenPanel openPanel];
     p.canChooseDirectories = pickFolder;
-    p.canChooseFiles = pickAudio;
+    p.canChooseFiles = pickAudio || pickVideo;
     p.allowsMultipleSelection = NO;
     p.canCreateDirectories = NO;
     p.resolvesAliases = YES;
@@ -2133,6 +2173,12 @@ struct Core {
             }
             if (types.count > 0) p.allowedContentTypes = types;
         }
+    }
+    if (pickVideo) {
+        NSMutableArray<UTType*>* types = [NSMutableArray new];
+        for (const char* ext : ee_analyzer::player::kVideoExtensions)
+            if (UTType* t = [UTType typeWithFilenameExtension:@(ext)]) [types addObject:t];
+        if (types.count > 0) p.allowedContentTypes = types;
     }
     void (^finish)(NSModalResponse) = ^(NSModalResponse r) {
         if (r == NSModalResponseOK && p.URL && p.URL.isFileURL) {
@@ -2173,6 +2219,7 @@ struct Core {
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)webView {
     std::cerr << "[Felület] A WebKit tartalomfolyamata leállt; újratöltés.\n";
+    [video_ pageGone];
     [webView reload];
 }
 
