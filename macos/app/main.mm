@@ -583,8 +583,7 @@ struct Core {
                 s += ",\"volume\":{\"level\":" + std::to_string(lv) + ",\"muted\":" + (mu ? "true" : "false") + "}";
         }
         // Jelút és késleltetés: az IO-puffer, a DSP saját késleltetése, terhelés, bitpontosság
-        ParamData p;
-        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        ParamData p = paramGate.effective();
         bool multiAlters = false;
         {
             std::lock_guard<std::mutex> lk(multiMutex);
@@ -672,8 +671,7 @@ struct Core {
         ov::WatchSample w;
         audioopt::AudioOptions o;
         { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
-        ParamData p;
-        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        ParamData p = paramGate.effective();
         bool zonesOn = false;
         { std::lock_guard<std::mutex> lk(multiMutex); zonesOn = multiState.enabled; }
         const bool liveOn = engine.liveUpsampleActive();

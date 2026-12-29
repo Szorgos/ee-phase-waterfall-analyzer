@@ -15,6 +15,8 @@
  *   "remember": a film megjegyzett beállításait a megnyitásban (video_open "settings") veszi át; aki nem ismeri, annak nem
  *   küldjük, és az állapotban sem szerepelnek.
  * - A tényleges megjelenést (teljes képernyő, kijelző) a gazda "view" eseménye mondja meg; az állapotban ez áll, nem a kérés.
+ * - Éjszakai mód (prefs.night): a motor az élő láncra teszi (Config::night), amíg film van megnyitva; a film vége, a
+ *   leállás és a hiba kikapcsolja. A sor a zenét csak ezután indítja.
  * - Ha a gazda eltűnik, kHostGraceMs-ig visszatérhet ugyanazzal a tétellel (a video_host "token" mezője); utána a videó
  *   leálltnak számít, a helye megmarad.
  *
@@ -91,6 +93,9 @@ public:
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
+    /** Az éjszakai mód kapcsolója: az egész programra szól, és megmarad. */
+    void setNight(bool on);
+    bool night() const;
 
     bool load(const std::string& doc);
     std::string doc() const;
@@ -111,6 +116,7 @@ private:
     std::function<bool(const std::string&, std::string&)> library_;
     std::vector<Entry> items_;   // elöl a legutóbb használt
     bool resume_ = true;
+    bool night_ = false;
 };
 
 class VideoController final : public QueueOutput {
@@ -127,6 +133,10 @@ public:
         std::function<void(uint64_t token, bool fatal)> failed;
         /** A DSP-lánc bemenetének csúcsa az előző hívás óta (1,0 = teljes kivezérlés); hiányozhat. */
         std::function<double()> inputPeak;
+        /** Az éjszakai mód be- és kikapcsolása az élő láncon, változáskor; nélküle a mód nem kérhető ("features": nincs "night"). */
+        std::function<void(bool on)> night;
+        /** Az éjszakai mód kapcsolta-e be a Limitert. */
+        std::function<bool()> nightLimiter;
         /** A hangkimenet neve, ahová a gazda játsszon. */
         std::string device = "aqulify_sink";
         /** Ha van, minden megnyitáskor ez adja a kimenet nevét (Windows: a választott végpont; üres: az alapértelmezett). */
@@ -153,6 +163,8 @@ public:
     void hostGone(uint64_t client);
     /** video_set bármely klienstől: {"key", "value"}; a hibás kulcs vagy érték hatástalan. */
     void set(const json::Value& msg, bool remote);
+    /** A felhasználó a Kompresszorhoz nyúlt: ha épp az éjszakai mód szól, az kikapcsol. A saját beállítása elé hívandó. */
+    void compressorTouched();
     /** A video_state üzenet; útvonal nincs benne. A version minden látható változáskor nő (a hely nem számít annak). */
     std::string stateJson() const;
     uint64_t version() const { return version_.load(); }
@@ -198,6 +210,9 @@ private:
         bool fatal = false;
     };
     void run(Out& o);                  // a zár nélkül
+    void syncNight();                  // a zár nélkül: az éjszakai mód az élő láncon a film állapotához igazodik
+    /** Szól vagy szólhat-e film: a leállítás visszajelzéséig igen, de a végigment film leállítása már nem számít. */
+    bool filmLocked() const { return (stopping_ != 0 && stoppingFilm_) || (token_ != 0 && st_ != St::Error && st_ != St::Ended); }
     void listThreadLocked();           // a listM_ alatt: a listákat készítő szál indítása
     Host* hostLocked(uint64_t client);
     Host* bestHostLocked();
@@ -254,6 +269,10 @@ private:
     std::thread listTh_;               // az első kérés indítja
     // leállítás alatt álló tétel
     uint64_t stopping_ = 0, stoppingClient_ = 0;
+    bool stoppingFilm_ = false;        // a leállítás előtt szólhatott (nem ért véget)
+    std::mutex nightM_;                // a syncNight hívásait sorolja; az m_ előtt
+    bool nightOn_ = false;             // amit az élő lánc utoljára kapott (nightM_ alatt)
+    bool nightLimiter_ = false;        // az állapotba (m_ alatt)
 };
 
 } // namespace ee_analyzer::player
