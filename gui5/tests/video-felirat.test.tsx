@@ -166,7 +166,9 @@ describe("Felirat lap, 2. kör", () => {
     });
     expect(rows()).toEqual(["1:44Az első kompThe first ferry"]);
     expect(q("video-read-state")!.textContent).toBe("1 találat · Beolvasva: 20%");
-    event({ event: "lines", token: 7, from: 0, to: 1000, lines: [], done: true });
+    event({ event: "lines", token: 7, from: 900, to: 950, lines: [], done: false });   // a köztes rész még hiányzik
+    expect(q("video-read-state")!.textContent).toBe("1 találat · Beolvasva: 25%");
+    event({ event: "lines", token: 7, from: 200, to: 1000, lines: [], done: true });
     expect(q("video-read-state")!.textContent).toBe("1 találat");
     // újranyitva nem kéri még egyszer; másik sávnál igen, és a régi darab már nem kerül bele
     const asked = () => native.filter((n) => n.op === "lines" && n.all).length;

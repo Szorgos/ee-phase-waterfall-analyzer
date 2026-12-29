@@ -5,7 +5,8 @@ import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { codecName, hasCap, isStyledSub, stepLoop, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
+import { useDspStore } from "@/store/dspStore";
+import { codecName, hasCap, isStyledSub, loopFits, stepLoop, tracksOf, useVideoStore, whenVideoReady } from "@/store/videoStore";
 import { CodecGuide, guideFits } from "@/views/nowplaying/CodecGuide";
 import { useActiveDspNames } from "@/views/nowplaying/DspCard";
 import {
@@ -141,7 +142,7 @@ function useVideoKeys(on: boolean, onCompare: () => void, onRead: () => void) {
         sub2: hasFeature(engine, "sub2") ? () => useVideoStore.getState().toggleSub2() : undefined,
         read: hasFeature(engine, "substext") && (engine?.sid ?? 0) > 0 ? onRead : undefined,
         mark: hasCap("marks") && engine?.id ? () => useVideoStore.getState().addMark() : undefined,
-        loop: hasCap("loop") ? stepLoop : undefined,
+        loop: loopFits(useDspStore.getState().caps, engine) ? stepLoop : undefined,
         night: hasFeature(engine, "night") ? () => set("night", engine?.prefs?.night !== true) : undefined,
         compare: hasFeature(engine, "compare") ? onCompare : undefined,
       };

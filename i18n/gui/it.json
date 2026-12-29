@@ -4907,5 +4907,12 @@
   "video.audioFrom": "da file",
   "video.audioMissing": "Il file audio separato non è stato trovato, suona l’audio del film.",
   "video.audioFailed": "Impossibile aprire questo file audio.",
-  "video.audioBack": "Torna all’audio del film"
+  "video.audioBack": "Torna all’audio del film",
+  "np.extras": "Timer, ripetizione, segnalibri",
+  "np.stopAtEnd": "Ferma alla fine del brano",
+  "np.stopsIn": "Si ferma tra {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Non hai ancora segnalibri in questo brano.",
+  "np.markFailed": "Impossibile salvare il segnalibro.",
+  "np.turnOff": "Disattiva"
 }

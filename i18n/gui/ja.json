@@ -4907,5 +4907,12 @@
   "video.audioFrom": "ファイル",
   "video.audioMissing": "別の音声ファイルが見つからないため、映画の音声を再生しています。",
   "video.audioFailed": "この音声ファイルを開けませんでした。",
-  "video.audioBack": "映画の音声に戻す"
+  "video.audioBack": "映画の音声に戻す",
+  "np.extras": "タイマー、繰り返し、しおり",
+  "np.stopAtEnd": "曲の最後で停止",
+  "np.stopsIn": "{n} 分後に停止",
+  "np.minShort": "{n}分",
+  "np.noMarks": "この曲にはまだしおりがありません。",
+  "np.markFailed": "しおりを保存できませんでした。",
+  "np.turnOff": "オフにする"
 }

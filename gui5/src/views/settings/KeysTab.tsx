@@ -74,10 +74,9 @@ export function KeysTab() {
       ...(isListed("mark", optional) || isListed("loop", optional)
         ? [{
             title: t("keys.marks"),
-            film: true,
             rows: [
-              ...(isListed("mark", optional) ? [{ label: t("video.markHere"), actions: ["mark"], film: true } satisfies KeyRow] : []),
-              ...(isListed("loop", optional) ? [{ label: t("video.loop"), actions: ["loop"], film: true } satisfies KeyRow] : []),
+              ...(isListed("mark", optional) ? [{ label: t("video.markHere"), actions: ["mark"] } satisfies KeyRow] : []),
+              ...(isListed("loop", optional) ? [{ label: t("video.loop"), actions: ["loop"] } satisfies KeyRow] : []),
             ],
           }]
         : []),

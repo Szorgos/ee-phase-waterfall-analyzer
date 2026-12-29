@@ -4907,5 +4907,12 @@
   "video.audioFrom": "fra fil",
   "video.audioMissing": "Den separate lydfil blev ikke fundet, filmens egen lyd spiller.",
   "video.audioFailed": "Lydfilen kunne ikke åbnes.",
-  "video.audioBack": "Tilbage til filmens egen lyd"
+  "video.audioBack": "Tilbage til filmens egen lyd",
+  "np.extras": "Timer, gentagelse, bogmærker",
+  "np.stopAtEnd": "Stop ved nummerets slutning",
+  "np.stopsIn": "Stopper om {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Du har endnu ingen bogmærker i dette nummer.",
+  "np.markFailed": "Bogmærket kunne ikke gemmes.",
+  "np.turnOff": "Slå fra"
 }

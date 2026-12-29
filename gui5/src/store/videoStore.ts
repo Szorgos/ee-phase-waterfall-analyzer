@@ -13,7 +13,8 @@ import { receiveFiles, type Opened } from "@/store/openedFiles";
 import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { nativeVideoCall, onNativeVideoEvent, setWindowFullscreen } from "@/ws/nativeBridge";
 import { useDspStore } from "@/store/dspStore";
-import { usePlayerStore } from "@/store/playerStore";
+import { translate } from "@/i18n";
+import { type PlayerMediaSnapshot, type QueueItem, usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { setOptionalKeys } from "@/store/keysStore";
 import type { ClientMessage, ServerMessage, VideoScreen, VideoStateMessage, VideoTrack } from "@/ws/protocol";
@@ -112,8 +113,8 @@ export interface VideoState {
   subtitle: string;
   /** A második felirat most látszó szövege */
   subtitle2: string;
-  /** A teljes felirat olvasáshoz; darabonként érkezik, a hely körül kezdve. `of`: melyik filmé és sávoké */
-  text: { of: string; from: number; to: number; list: SubLine[]; done: boolean; picture: boolean } | null;
+  /** A teljes felirat olvasáshoz; külön szakaszokban érkezik, a hely körül kezdve. `of`: melyik filmé és sávoké; `read`: ennyi mp van meg */
+  text: { of: string; read: number; list: SubLine[]; done: boolean; picture: boolean } | null;
   /** Nyitva van-e a videó teljes képernyős rétege */
   fullscreen: boolean;
   /** Az utolsó `queue_result` hibája egy megnyitási kísérletnél ("" = nincs) */
@@ -245,14 +246,19 @@ export const useVideoStore = create<VideoState>((set, get) => ({
         return;
       case "marks": {
         const m = msg as { id?: unknown; items?: unknown };
-        if (typeof m.id !== "string" || m.id !== get().engine?.id || !Array.isArray(m.items)) return;
+        if (typeof m.id !== "string" || m.id !== playingId() || !Array.isArray(m.items)) return;
+        const say = (key: string, kind: "ok" | "error") => useSystemStore.getState().showToast(translate(useAppStore.getState().lang, key), kind, 3000);
+        if ((msg as { error?: unknown }).error && markAsked) { markAsked = false; say("np.markFailed", "error"); }
         const items = (m.items as Array<Partial<VideoMark>>)
           .filter((x): x is VideoMark => typeof x.n === "number" && typeof x.t === "number" && Number.isFinite(x.t))
           .map((x) => ({ n: x.n, t: x.t, title: typeof x.title === "string" ? x.title : "" }))
           .sort((a, b) => a.t - b.t);
         const more = markAsked && items.length > (get().marks?.items.length ?? 0);
         if (more) markAsked = false;
-        set((s) => ({ marks: { id: m.id as string, items }, ...(more ? { toast: { kind: "marked" as const, id: (s.toast?.id ?? 0) + 1 }, shot: { src: "", copied: false } } : {}) }));
+        // a film lapján a visszajelzés a kép sarkában van, máshol értesítés
+        const corner = useAppStore.getState().activeView === "cover" && videoVisible(get().engine, usePlayerStore.getState().media.available);
+        if (more && !corner) say("video.marked", "ok");
+        set((s) => ({ marks: { id: m.id as string, items }, ...(more && corner ? { toast: { kind: "marked" as const, id: (s.toast?.id ?? 0) + 1 }, shot: { src: "", copied: false } } : {}) }));
         return;
       }
       case "video_list": {
@@ -393,23 +399,23 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     void nativeVideoCall({ op: "lines" });
   },
   addMark: () => {
-    const { engine } = get();
-    if (!engine?.id || !hasCap("marks")) return;
+    const id = playingId();
+    if (!id || !hasCap("marks")) return;
     markAsked = true;
-    sendEngineMessage({ type: "mark_add", id: engine.id, t: Math.round(filmPos() * 10) / 10, title: "" });
+    sendEngineMessage({ type: "mark_add", id, t: Math.round(filmPos() * 10) / 10, title: "" });
   },
   renameMark: (n, title) => {
-    const id = get().engine?.id;
+    const id = playingId();
     if (id) sendEngineMessage({ type: "mark_rename", id, n, title: title.trim().slice(0, 80) });
   },
   removeMark: (n) => {
-    const id = get().engine?.id;
+    const id = playingId();
     if (id) sendEngineMessage({ type: "mark_remove", id, n });
   },
   askText: () => {
     const of = textOf(get().engine);
     if (!of || get().text?.of === of) return;
-    set({ text: { of, from: 0, to: 0, list: [], done: false, picture: false } });
+    set({ text: { of, read: 0, list: [], done: false, picture: false } });
     void nativeVideoCall({ op: "lines", all: true });
   },
   toggleSub2: () => {
@@ -461,11 +467,10 @@ function addText(ev: Record<string, unknown>): void {
   const got = (Array.isArray(ev.lines) ? ev.lines : []) as SubLine[];
   const map = new Map(text.list.map((l) => [`${l.t}|${l.text}`, l]));
   for (const l of got) if (typeof l.t === "number" && typeof l.text === "string") map.set(`${l.t}|${l.text}`, l);
-  const first = text.to <= text.from;
   useVideoStore.setState({
     text: {
       of: text.of, list: [...map.values()].sort((a, b) => a.t - b.t), done: ev.done === true, picture: ev.picture === true,
-      from: first ? num(ev.from) : Math.min(text.from, num(ev.from)), to: first ? num(ev.to) : Math.max(text.to, num(ev.to)),
+      read: text.read + Math.max(0, num(ev.to) - num(ev.from)),
     },
   });
 }
@@ -477,9 +482,25 @@ function syncKeys(): void {
 /** A saját „Jelölés ide” kérésünkre várunk választ (a visszajelzés csak ennek szól) */
 let markAsked = false;
 let marksFor = "";
-function askMarks(): void {
-  const { engine } = useVideoStore.getState();
-  const id = engine && engine.status !== "idle" && hasCap("marks") ? (engine.id ?? "") : "";
+/** Mi szól a saját lejátszónkból: film, szám vagy rádió; más program hangjánál és csendben null. Az `id` a jelölésekhez kell, üres lehet. */
+export interface NowPlaying {
+  kind: "video" | "music" | "radio";
+  id: string;
+  duration: number;
+}
+export function whatPlays(engine: VideoStateMessage | null, media: PlayerMediaSnapshot, item: QueueItem | undefined): NowPlaying | null {
+  if (isFilm(engine)) return { kind: "video", id: engine!.id ?? "", duration: engine!.duration ?? 0 };
+  if (!media.available || (media.app && media.app !== "Aqulify")) return null;
+  if (media.live) return { kind: "radio", id: "", duration: 0 };
+  return { kind: "music", id: item && item.kind !== "video" ? item.id : "", duration: media.duration };
+}
+function playingId(): string {
+  const p = usePlayerStore.getState();
+  return whatPlays(useVideoStore.getState().engine, p.media, p.queueIndex >= 0 ? p.queueItems[p.queueIndex] : undefined)?.id ?? "";
+}
+/** A most szóló film vagy szám jelöléseinek kérése, ha még nem kértük (film: állapotváltáskor, zene: PlayExtras) */
+export function askMarks(): void {
+  const id = hasCap("marks") ? playingId() : "";
   if (id === marksFor) return;
   marksFor = id;
   markAsked = false;
@@ -493,11 +514,16 @@ export function filmPos(): number {
   return m.playing ? m.position + Math.max(0, Date.now() - m.positionAtMs) / 1000 : m.position;
 }
 
+/** A film A–B ismétlését az ablak végzi, ezért ott az ő jelzése is kell; zenénél a motoré elég. */
+export const loopFits = (caps: readonly string[], engine: VideoStateMessage | null): boolean =>
+  caps.includes("loop") && (!isFilm(engine) || engine!.features?.includes("loop") === true);
+const isFilm = (e: VideoStateMessage | null) => e !== null && e.status !== "idle" && e.status !== "error";
+
 /** Legalább ennyi az ismételt részlet (s) */
 export const LOOP_MIN = 1;
 /** Részlet ismétlése: először a kezdete, másodszor a vége, harmadszor abbahagyja. */
 export function stepLoop(): void {
-  if (!hasCap("loop")) return;
+  if (!loopFits(useDspStore.getState().caps, useVideoStore.getState().engine)) return;
   const loop = useSystemStore.getState().lastStatus?.loop;
   const pos = Math.round(filmPos() * 10) / 10;
   if (loop && loop.b !== undefined) sendEngineMessage({ type: "loop_set", a: -1 });

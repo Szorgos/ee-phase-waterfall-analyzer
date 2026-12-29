@@ -4907,5 +4907,12 @@
   "video.audioFrom": "dosyadan",
   "video.audioMissing": "Ayrı ses dosyası bulunamadı, filmin kendi sesi çalıyor.",
   "video.audioFailed": "Bu ses dosyası açılamadı.",
-  "video.audioBack": "Filmin kendi sesine dön"
+  "video.audioBack": "Filmin kendi sesine dön",
+  "np.extras": "Zamanlayıcı, yineleme, yer imleri",
+  "np.stopAtEnd": "Parça bitince dur",
+  "np.stopsIn": "{n} dk sonra duracak",
+  "np.minShort": "{n} dk",
+  "np.noMarks": "Bu parçada henüz yer iminiz yok.",
+  "np.markFailed": "Yer imi kaydedilemedi.",
+  "np.turnOff": "Kapat"
 }

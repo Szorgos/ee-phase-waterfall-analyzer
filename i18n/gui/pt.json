@@ -4907,5 +4907,12 @@
   "video.audioFrom": "de ficheiro",
   "video.audioMissing": "O ficheiro de som à parte não foi encontrado; toca o som do filme.",
   "video.audioFailed": "Não foi possível abrir este ficheiro de som.",
-  "video.audioBack": "Voltar ao som do filme"
+  "video.audioBack": "Voltar ao som do filme",
+  "np.extras": "Temporizador, repetição, marcadores",
+  "np.stopAtEnd": "Parar no fim da faixa",
+  "np.stopsIn": "Para daqui a {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Ainda não tem marcadores nesta faixa.",
+  "np.markFailed": "Não foi possível guardar o marcador.",
+  "np.turnOff": "Desligar"
 }

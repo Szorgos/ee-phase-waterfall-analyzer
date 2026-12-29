@@ -5,7 +5,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { LOOP_MIN, previewKey, useVideoStore } from "@/store/videoStore";
+import { LOOP_MIN, loopFits, previewKey, useVideoStore } from "@/store/videoStore";
 import { sendEngineMessage } from "@/ws/session";
 
 /** A csúszka fogójának fele: a húzható hely ennyivel beljebb kezdődik és végződik. */
@@ -17,7 +17,9 @@ const place = (t: number, duration: number) => `calc(${THUMB}px + (100% - ${2 * 
 function LoopHandles({ duration }: { duration: number }) {
   const lang = useAppStore((s) => s.lang);
   const loop = useSystemStore((s) => s.lastStatus?.loop);
-  const can = useDspStore((s) => s.caps.includes("loop"));
+  const caps = useDspStore((s) => s.caps);
+  const engine = useVideoStore((s) => s.engine);
+  const can = loopFits(caps, engine);
   const [drag, setDrag] = useState<{ end: "a" | "b"; t: number } | null>(null);
   const boxRef = useRef<HTMLSpanElement | null>(null);
   if (!can || !loop) return null;
@@ -76,8 +78,10 @@ export function parseTime(text: string): number | null {
  * Az idővonal film közben: fejezetjelek, és rámutatásra kis kép az időponttal és a fejezet nevével. A kép csak abban az
  * ablakban van meg, amelyik a filmet játssza; máshol az időpont és a fejezet látszik.
  */
-export function VideoTimeline({ duration, children }: { duration: number; children: ReactNode }) {
+export function VideoTimeline({ duration, children, music = false }: { duration: number; children: ReactNode; music?: boolean }) {
   const film = useFilm();
+  // zenénél csak a jelölések és az ismételt részlet jele kerül rá, és csak ha a motor tudja; kis kép és fejezet nincs
+  const extras = useDspStore((s) => s.caps.includes("loop") || s.caps.includes("marks"));
   const here = useVideoStore((s) => s.hereToken !== 0 && s.hereToken === s.engine?.token);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [at, setAt] = useState<{ t: number; x: number } | null>(null);
@@ -89,7 +93,14 @@ export function VideoTimeline({ duration, children }: { duration: number; childr
   }, [src]);
   useEffect(() => { setShown(""); setAt(null); }, [film?.token]);
   const marks = useVideoStore((s) => s.marks?.items);
-  if (!film || duration <= 0) return <>{children}</>;
+  if (duration <= 0 || !(film || (music && extras))) return <>{children}</>;
+  const signs = (
+    <>
+      {marks?.map((m) => <u key={m.n} aria-hidden="true" style={{ insetInlineStart: place(m.t, duration) }} data-testid="video-mark-sign" />)}
+      <LoopHandles duration={duration} />
+    </>
+  );
+  if (!film) return <div className="aq-vid-timeline" data-testid="music-timeline">{children}{signs}</div>;
 
   const chapters = (film.chapters ?? []).filter((c) => c.t > 0.5 && c.t < duration - 0.5);
   const move = (e: PointerEvent) => {
@@ -108,8 +119,7 @@ export function VideoTimeline({ duration, children }: { duration: number; childr
       {chapters.map((c) => (
         <i key={c.t} aria-hidden="true" style={{ insetInlineStart: `calc(${THUMB}px + (100% - ${2 * THUMB}px) * ${c.t / duration})` }} data-testid="video-chapter-mark" />
       ))}
-      {marks?.map((m) => <u key={m.n} aria-hidden="true" style={{ insetInlineStart: place(m.t, duration) }} data-testid="video-mark-sign" />)}
-      <LoopHandles duration={duration} />
+      {signs}
       {at && (
         <div className="aq-vid-preview" style={{ left: `clamp(124px, ${at.x}px, calc(100% - 124px))` }} aria-hidden="true" data-testid="video-preview">
           {here && (shown ? <img src={shown} alt="" /> : <span className="aq-vid-preview-empty" />)}

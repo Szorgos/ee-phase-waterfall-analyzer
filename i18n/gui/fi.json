@@ -4907,5 +4907,12 @@
   "video.audioFrom": "tiedostosta",
   "video.audioMissing": "Erillistä äänitiedostoa ei löytynyt, elokuvan oma ääni soi.",
   "video.audioFailed": "Äänitiedostoa ei voitu avata.",
-  "video.audioBack": "Takaisin elokuvan omaan ääneen"
+  "video.audioBack": "Takaisin elokuvan omaan ääneen",
+  "np.extras": "Ajastin, toisto, kirjanmerkit",
+  "np.stopAtEnd": "Pysäytä kappaleen lopussa",
+  "np.stopsIn": "Pysähtyy {n} min kuluttua",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Tässä kappaleessa ei ole vielä kirjanmerkkejä.",
+  "np.markFailed": "Kirjanmerkkiä ei voitu tallentaa.",
+  "np.turnOff": "Poista käytöstä"
 }

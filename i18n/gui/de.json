@@ -4907,5 +4907,12 @@
   "video.audioFrom": "aus Datei",
   "video.audioMissing": "Die eigene Tondatei wurde nicht gefunden, es läuft der Ton des Films.",
   "video.audioFailed": "Diese Tondatei konnte nicht geöffnet werden.",
-  "video.audioBack": "Zurück zum Ton des Films"
+  "video.audioBack": "Zurück zum Ton des Films",
+  "np.extras": "Timer, Wiederholung, Lesezeichen",
+  "np.stopAtEnd": "Am Titelende anhalten",
+  "np.stopsIn": "Stoppt in {n} Min.",
+  "np.minShort": "{n} m",
+  "np.noMarks": "In diesem Titel hast du noch kein Lesezeichen.",
+  "np.markFailed": "Das Lesezeichen konnte nicht gespeichert werden.",
+  "np.turnOff": "Ausschalten"
 }

@@ -130,7 +130,7 @@ describe("Több lap, 2. kör", () => {
 describe("Részlet ismétlése", () => {
   it("R: kezdet, vég, befejezés; a kezdet elé tekerve új kezdet lesz", () => {
     caps("loop");
-    start();
+    start({ features: ["loop"] });
     at(2650);
     key("r");
     expect(sent.at(-1)).toEqual({ type: "loop_set", a: 2650 });
@@ -152,9 +152,25 @@ describe("Részlet ismétlése", () => {
     expect(q("video-loop-a")).toBeNull();
   });
 
-  it("a fogantyúk húzhatók; elengedéskor megy ki, és nem léphetik át egymást", () => {
+  it("filmnél csak akkor van, ha az ablak is tudja; a motor képessége egymaga a zenéé", () => {
     caps("loop");
     start();
+    status({ loop: { a: 1000, b: 2000 } });
+    click("btn-video-more");
+    expect(q("btn-video-loop")).toBeNull();
+    click("btn-video-more");
+    key("r");
+    expect(sent).toEqual([]);
+    for (const id of ["video-loop-a", "video-loop-note"]) expect(q(id), id).toBeNull();
+    state({ features: ["loop"] });
+    for (const id of ["video-loop-a", "video-loop-note"]) expect(q(id), id).not.toBeNull();
+    click("btn-video-more");
+    expect(q("btn-video-loop")).not.toBeNull();
+  });
+
+  it("a fogantyúk húzhatók; elengedéskor megy ki, és nem léphetik át egymást", () => {
+    caps("loop");
+    start({ features: ["loop"] });
     status({ loop: { a: 1000, b: 2000 } });
     const move = (id: string, xs: number[]) => {
       const el = q(id)!, p = (type: string, x: number) => act(() => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, buttons: 1 })));

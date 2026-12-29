@@ -4907,5 +4907,12 @@
   "video.audioFrom": "fájlból",
   "video.audioMissing": "A külön hangfájl nem található, a film saját hangja szól.",
   "video.audioFailed": "Ezt a hangfájlt nem sikerült megnyitni.",
-  "video.audioBack": "Vissza a film saját hangjára"
+  "video.audioBack": "Vissza a film saját hangjára",
+  "np.extras": "Időzítő, ismétlés, jelölés",
+  "np.stopAtEnd": "Megállás a szám végén",
+  "np.stopsIn": "Megáll {n} perc múlva",
+  "np.minShort": "{n} p",
+  "np.noMarks": "Még nincs jelölésed ennél a számnál.",
+  "np.markFailed": "A jelölést nem sikerült menteni.",
+  "np.turnOff": "Kikapcsolás"
 }

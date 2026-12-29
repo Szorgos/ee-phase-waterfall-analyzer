@@ -4907,5 +4907,12 @@
   "video.audioFrom": "de archivo",
   "video.audioMissing": "No se encontró el archivo de audio aparte; suena el audio de la película.",
   "video.audioFailed": "No se pudo abrir este archivo de audio.",
-  "video.audioBack": "Volver al audio de la película"
+  "video.audioBack": "Volver al audio de la película",
+  "np.extras": "Temporizador, repetición, marcadores",
+  "np.stopAtEnd": "Detener al final de la pista",
+  "np.stopsIn": "Se detiene en {n} min",
+  "np.minShort": "{n} m",
+  "np.noMarks": "Aún no tienes marcadores en esta pista.",
+  "np.markFailed": "No se pudo guardar el marcador.",
+  "np.turnOff": "Desactivar"
 }

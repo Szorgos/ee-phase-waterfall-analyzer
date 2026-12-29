@@ -4907,5 +4907,12 @@
   "video.audioFrom": "来自文件",
   "video.audioMissing": "找不到单独的音频文件，正在播放影片自带的声音。",
   "video.audioFailed": "无法打开此音频文件。",
-  "video.audioBack": "恢复影片自带的声音"
+  "video.audioBack": "恢复影片自带的声音",
+  "np.extras": "定时、重复、书签",
+  "np.stopAtEnd": "曲目结束时停止",
+  "np.stopsIn": "{n} 分钟后停止",
+  "np.minShort": "{n}分",
+  "np.noMarks": "这首曲目还没有书签。",
+  "np.markFailed": "无法保存书签。",
+  "np.turnOff": "关闭"
 }
