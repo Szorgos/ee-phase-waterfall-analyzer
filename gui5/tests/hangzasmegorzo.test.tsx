@@ -1,6 +1,7 @@
 /**
- * „Hangzást megőrző” szobacél (`room_preserve`) a Korrekció panelen: választás, ajánlás kalibráció nélküli mérésnél
- * (magától nem kapcsol be), letiltott hatástalan csúszkák, a motor `tune` mezőjének és a mentett fájlnak az átvétele.
+ * „Hangzást megőrző” szobacél (`room_preserve`) a Korrekció panelen és a mérés indításánál: kalibráció nélkül
+ * automatikusan ezzel indul az új sorozat (felhasználói választást nem ír felül, kalibrált új sorozatnál visszaáll
+ * `room_balanced`-ra), letiltott hatástalan csúszkák, a motor `tune` mezőjének és a mentett fájlnak az átvétele.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -27,7 +28,9 @@ vi.mock("@/dsp/presets", async (orig) => ({
 
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useToolsStore } from "@/store/toolsStore";
+import { useDspStore } from "@/store/dspStore";
+import { useMicStore } from "@/store/micStore";
+import { ROOM_TARGET_DEFAULTS, useToolsStore } from "@/store/toolsStore";
 import { choose, clickAsync, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const initial = useToolsStore.getState().room;
@@ -60,7 +63,19 @@ function show(res: MeasurementResultMessage, loadedFromFile = false): void {
 }
 const room = () => useToolsStore.getState().room;
 const recomputes = () => sent.filter((m) => m.type === "measurement_recompute");
+const starts = () => sent.filter((m) => m.type === "start_measurement");
 const slider = (id: string) => q(id) as HTMLInputElement;
+const fakeCal = {
+  fileName: "sajat.txt",
+  parsed: {
+    ok: true as const,
+    points: [
+      { freq: 20, db: 0 },
+      { freq: 1000, db: 0 },
+      { freq: 20000, db: 0 },
+    ],
+  },
+};
 
 describe("room_preserve: hangzást megőrző cél", () => {
   beforeAll(loadI18nAndRo);
@@ -68,6 +83,8 @@ describe("room_preserve: hangzást megőrző cél", () => {
     sent.length = 0;
     downloads.length = 0;
     useAppStore.setState({ lang: "hu" });
+    useDspStore.setState({ caps: [] });
+    useMicStore.setState({ bindings: {}, loaded: false });
     resetMeasure();
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -77,23 +94,131 @@ describe("room_preserve: hangzást megőrző cél", () => {
     act(() => root.unmount());
     host.remove();
     act(() => useToolsStore.setState({ room: initial }));
+    useDspStore.setState({ caps: [] });
+    useMicStore.setState({ bindings: {}, loaded: false });
   });
 
-  it("kalibráció nélkül ajánlja, de csak a gombra kapcsol be", async () => {
-    show(result());
-    expect(q("room-preserve-rec")).not.toBeNull();
-    expect(room().target).toBe("room_balanced");
-    expect(recomputes()).toHaveLength(0);
-    expect(slider("room-bass-slider").disabled).toBe(false);
+  it("kalibráció nélkül az új sorozat room_preserve-vel indul, jelzi a felületen; más célra váltva marad a figyelmeztetés", async () => {
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0]).toMatchObject({
+      target: "room_preserve",
+      target_bass_db: 0,
+      target_treble_db: 0,
+      target_knee_hz: 160,
+    });
+    expect(room()).toMatchObject({ target: "room_preserve", targetAuto: true, bassDb: 0, trebleDb: 0, kneeHz: 160 });
 
-    await clickAsync(q("btn-room-preserve"));
-    expect(recomputes()).toHaveLength(1);
-    expect(recomputes()[0]).toMatchObject({ target: "room_preserve", target_bass_db: 0, target_treble_db: 0 });
+    renderMeasure(root);
+    act(() =>
+      useToolsStore.getState().ingestServerMessage(
+        result({
+          tune: { target: "room_preserve", target_bass_db: 0, target_treble_db: 0, target_knee_hz: 160, smoothing: "var" },
+        } as Partial<MeasurementResultMessage>) as unknown as ServerMessage
+      )
+    );
+    expect(room().targetAuto).toBe(true);
     expect(q("room-preserve-rec")).toBeNull();
     expect(q("room-preserve-help")!.textContent).toContain(translate("hu", "rw.preserveHelp"));
+    expect(q("room-preserve-auto-note")!.textContent).toContain(translate("hu", "rw.preserveAutoNote"));
     expect(slider("room-bass-slider").disabled).toBe(true);
     expect(slider("room-treble-slider").disabled).toBe(true);
     expect(slider("room-headroom-slider").disabled).toBe(false);
+
+    // Felhasználói váltás másik célra: megjelenik a figyelmeztetés és a gomb
+    await clickAsync(q("btn-room-adv-toggle"));
+    choose(q("room-target-select"), "room_balanced");
+    expect(room()).toMatchObject({ target: "room_balanced", targetAuto: false });
+    expect(q("room-preserve-auto-note")).toBeNull();
+    expect(q("room-preserve-rec")).not.toBeNull();
+    expect(slider("room-bass-slider").disabled).toBe(false);
+
+    // A gombbal visszakapcsolva kézi választás lesz (nincs automatikus megjegyzés)
+    await clickAsync(q("btn-room-preserve"));
+    expect(recomputes()).toHaveLength(2);
+    expect(recomputes()[1]).toMatchObject({ target: "room_preserve", target_bass_db: 0, target_treble_db: 0 });
+    expect(room()).toMatchObject({ target: "room_preserve", targetAuto: false });
+    expect(q("room-preserve-rec")).toBeNull();
+    expect(q("room-preserve-auto-note")).toBeNull();
+  });
+
+  it("felhasználói választást nem ír felül kalibráció nélküli új sorozatnál", () => {
+    act(() => useToolsStore.getState().setRoomTargetPreset("room_balanced"));
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[0]).toMatchObject({ target: "room_balanced", target_bass_db: 4, target_treble_db: -3 });
+    expect(room()).toMatchObject({ target: "room_balanced", targetAuto: false });
+
+    // applyRoomTargetParams és updateRoomTune (csúszka) is felhasználói választás
+    act(() => useToolsStore.setState({ room: initial }));
+    act(() =>
+      useToolsStore.getState().applyRoomTargetParams({ target: "flat", bassDb: 0, trebleDb: 0, kneeHz: 160 })
+    );
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[1]).toMatchObject({ target: "flat" });
+
+    act(() => useToolsStore.setState({ room: initial }));
+    act(() => useToolsStore.getState().updateRoomTune({ bassDb: 2 }, false));
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[2]).toMatchObject({ target: "room_balanced", target_bass_db: 2 });
+  });
+
+  it("kalibrált mérés room_balanced-dal indul, és egy automatikus room_preserve után is visszaáll rá", () => {
+    // Kalibrált új sorozat (mic_cal_store úton)
+    useDspStore.setState({ caps: ["mic_cal_store"] });
+    useMicStore.setState({ bindings: { "pc:default": "c".repeat(64) }, loaded: true });
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[0]).toMatchObject({
+      target: "room_balanced",
+      target_bass_db: ROOM_TARGET_DEFAULTS.room_balanced.bassDb,
+      target_treble_db: ROOM_TARGET_DEFAULTS.room_balanced.trebleDb,
+      cal_id: "c".repeat(64),
+    });
+
+    // Kalibráció nélkül indul → automatikus room_preserve; utána kalibrált új sorozat → visszaáll room_balanced-ra
+    useMicStore.setState({ bindings: {}, loaded: true });
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[1]).toMatchObject({ target: "room_preserve", target_bass_db: 0, target_treble_db: 0 });
+    expect(room()).toMatchObject({ target: "room_preserve", targetAuto: true });
+
+    // Régi (cal_points) kalibrációval is visszaáll
+    useDspStore.setState({ caps: [] });
+    act(() => useToolsStore.setState({ room: { ...room(), cal: fakeCal } }));
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[2]).toMatchObject({
+      target: "room_balanced",
+      target_bass_db: ROOM_TARGET_DEFAULTS.room_balanced.bassDb,
+      target_treble_db: ROOM_TARGET_DEFAULTS.room_balanced.trebleDb,
+    });
+    expect(room()).toMatchObject({ target: "room_balanced", targetAuto: true });
+
+    // Kézzel választott room_preserve viszont kalibrált új sorozatnál sem áll vissza
+    act(() => useToolsStore.getState().setRoomTargetPreset("room_preserve"));
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[3]).toMatchObject({ target: "room_preserve" });
+    expect(room()).toMatchObject({ target: "room_preserve", targetAuto: false });
+  });
+
+  it("folytatott sorozat, ellenőrző mérés, összeg-mérés és telefonos mikrofon nem vált célt", () => {
+    useDspStore.setState({ caps: ["room_verify", "measure_sum"] });
+
+    // Folytatott sorozat (append)
+    act(() => useToolsStore.setState({ room: { ...initial, appendNextPoint: true } }));
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[0]).toMatchObject({ target: "room_balanced", append: true });
+
+    // Ellenőrző mérés (verify)
+    act(() => useToolsStore.setState({ room: { ...initial, appendNextPoint: false } }));
+    act(() => useToolsStore.getState().startMeasurement({ verify: true }));
+    expect(starts()[1]).toMatchObject({ target: "room_balanced", verify: true });
+
+    // Összeg-mérés (sum)
+    act(() => useToolsStore.getState().startMeasurement({ verify: true, sum: true }));
+    expect(starts()[2]).toMatchObject({ target: "room_balanced", channel: "sum", verify: true });
+
+    // Telefonos mikrofon
+    act(() => useToolsStore.setState({ room: { ...initial, selectedMicId: "remote:telefon1" } }));
+    act(() => useToolsStore.getState().startMeasurement());
+    expect(starts()[3]).toMatchObject({ target: "room_balanced", input_device: "remote:telefon1" });
   });
 
   it("kalibrált, visszatöltött vagy fájlból nyitott mérésnél nincs ajánlás", () => {

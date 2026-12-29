@@ -13,10 +13,12 @@ import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
   findInput,
+  isRemoteInput,
   isSelectable,
   lastSeenMic,
   micKeyForInput,
   recommendedRemote,
+  REMOTE_PREFIX,
   type LastSeenMic,
 } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
@@ -376,6 +378,12 @@ export interface RoomCorrectionState {
   lrPolarityCheck: (LrBassFields & { swapped: boolean }) | null;
   eqMode: RoomEqMode;
   target: RoomTargetModel;
+  /**
+   * Igaz, amíg a felhasználó maga nem választott célt (és nem betöltött fájlból vagy a motor `tune` mezőjéből jött):
+   * ilyenkor új, kalibráció nélküli nyers méréssorozatnál `room_preserve` lesz az alap, majd új kalibrált sorozatnál
+   * visszaáll `room_balanced`-ra.
+   */
+  targetAuto: boolean;
   bassDb: number;
   trebleDb: number;
   kneeHz: number;
@@ -721,6 +729,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   lrPolarityCheck: null,
   eqMode: "split",
   target: "room_balanced",
+  targetAuto: true,
   ...ROOM_TARGET_DEFAULTS.room_balanced,
   smoothing: "var",
   loadedSmoothing: null,
@@ -1151,6 +1160,22 @@ function tuneMatches(r: RoomCorrectionState, patch: ReturnType<typeof tunePatch>
   });
 }
 
+/** A `tune` tartalmaz-e a célgörbét érintő mezőt (a simítás nem a célgörbe része). */
+function tuneHasTarget(patch: ReturnType<typeof tunePatch>): boolean {
+  return (
+    patch.target !== undefined ||
+    patch.bassDb !== undefined ||
+    patch.trebleDb !== undefined ||
+    patch.kneeHz !== undefined
+  );
+}
+
+/** A kapott `tune` célgörbe-mezői eltérnek-e a tároló jelenlegi célgörbéjétől. */
+function tuneChangesTarget(r: RoomCorrectionState, patch: ReturnType<typeof tunePatch>): boolean {
+  const { smoothing: _s, ...targetOnly } = patch;
+  return !tuneMatches(r, targetOnly);
+}
+
 /** N8: törlési kérés ment ki, és a motor még nem válaszolt rá (az elutasítás ebből ismerhető fel). */
 let deletePending = false;
 
@@ -1423,6 +1448,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_result") {
       const m = msg as MeasurementResultMessage;
+      const wasSyncing = syncPending;
       clearSyncTimer();
       deletePending = false;
       // Friss (nem újraszámolt) mérésnél az IR-ek újak, így az egyszeri IR_NOT_FOUND őr alaphelyzetbe áll.
@@ -1484,10 +1510,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const resultAt =
           resultMeasuredAt(m) ??
           (freshMeasurement ? Date.now() : samePoints(prev.room.points, points) ? prev.room.resultAt : null);
+        // Ha a motor `tune` mezőjéből érkezett a cél (visszatöltés, szinkron vagy más beállítás), azt nem írjuk felül
+        const targetAuto =
+          tuneHasTarget(adoptTune) && (m.restored === true || wasSyncing || tuneChangesTarget(prev.room, adoptTune))
+            ? false
+            : prev.room.targetAuto;
         return {
           room: {
             ...prev.room,
             ...adoptTune,
+            targetAuto,
             saveState: m.save_state ?? null,
             sweepRunning: false,
             sweepProgress: m.recomputed && !isVerify ? prev.room.sweepProgress : 1,
@@ -2034,6 +2066,32 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       return;
     }
     const calFields = calFieldsForMeasurement(r);
+    // Új (nem hozzáfűzött) nyers mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
+    // G2: az ellenőrző mérés a nyers pontokat és IR-jeiket megtartja (U1), így az elemzéseik is maradnak.
+    const freshRaw = !r.appendNextPoint && !verify;
+    const micId = r.selectedMicId || "default";
+    const pickedMic = findInput(r.inputs, micId);
+    const isPhoneMic = micId.startsWith(REMOTE_PREFIX) || (pickedMic ? isRemoteInput(pickedMic) : false);
+    const hasCal = Boolean(calFields.cal_id || (calFields.cal_points && calFields.cal_points.length >= 3));
+    // Kalibráció nélküli új nyers sorozatnál a „Hangzást megőrző” cél az alap (ha a felhasználó még nem választott);
+    // ha a következő új sorozat már kalibrált és a `room_preserve` csak automatikusan állt be, visszaáll `room_balanced`-ra.
+    let nextTarget = r.target;
+    let nextBassDb = r.bassDb;
+    let nextTrebleDb = r.trebleDb;
+    let nextKneeHz = r.kneeHz;
+    if (freshRaw && !isPhoneMic && r.targetAuto) {
+      if (!hasCal && r.target !== "room_preserve") {
+        nextTarget = "room_preserve";
+        nextBassDb = ROOM_TARGET_DEFAULTS.room_preserve.bassDb;
+        nextTrebleDb = ROOM_TARGET_DEFAULTS.room_preserve.trebleDb;
+        nextKneeHz = ROOM_TARGET_DEFAULTS.room_preserve.kneeHz;
+      } else if (hasCal && r.target === "room_preserve") {
+        nextTarget = "room_balanced";
+        nextBassDb = ROOM_TARGET_DEFAULTS.room_balanced.bassDb;
+        nextTrebleDb = ROOM_TARGET_DEFAULTS.room_balanced.trebleDb;
+        nextKneeHz = ROOM_TARGET_DEFAULTS.room_balanced.kneeHz;
+      }
+    }
     const msg: Parameters<typeof sendEngineMessage>[0] = {
       type: "start_measurement",
       channel: sum ? "sum" : r.channel,
@@ -2042,22 +2100,19 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       // R0: az IR megtartása mindig (a motor legfeljebb 10 pontét őrzi); a lecsengés csak „zengés” módban hosszabb
       keep_ir: true,
       ...(r.reverbMode ? { tail_sec: ROOM_REVERB_TAIL_SEC } : {}),
-      target: r.target,
-      target_bass_db: r.bassDb,
-      target_treble_db: r.trebleDb,
-      target_knee_hz: r.kneeHz,
+      target: nextTarget,
+      target_bass_db: nextBassDb,
+      target_treble_db: nextTrebleDb,
+      target_knee_hz: nextKneeHz,
       // L4: az összeg-mérés az előrejelzéssel azonos (1/6 oktávos) simítással; egy hallgatóhely: a kör pontjait cseréli
       smoothing: sum ? 6 : r.smoothing,
       append: sum ? false : r.appendNextPoint,
-      input_device: r.selectedMicId || "default",
+      input_device: micId,
       ...calFields,
       ...(verify ? { verify: true } : {}),
       // S3: csak bekapcsolt kapcsolónál megy ki (nélküle az üzenet a régi)
       ...(r.removeHum ? { remove_hum: true } : {}),
     };
-    // Új (nem hozzáfűzött) nyers mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
-    // G2: az ellenőrző mérés a nyers pontokat és IR-jeiket megtartja (U1), így az elemzéseik is maradnak.
-    const freshRaw = !r.appendNextPoint && !verify;
     clearSyncTimer();
     if (freshRaw) {
       dropAllAnalysisReqs();
@@ -2066,6 +2121,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({
       room: {
         ...prev.room,
+        target: nextTarget,
+        bassDb: nextBassDb,
+        trebleDb: nextTrebleDb,
+        kneeHz: nextKneeHz,
         sweepRunning: true,
         sweepProgress: 0,
         measureError: null,
@@ -2410,6 +2469,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         target,
+        targetAuto: false,
         bassDb: d.bassDb,
         trebleDb: d.trebleDb,
         kneeHz: d.kneeHz,
@@ -2428,6 +2488,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         target: params.target,
+        targetAuto: false,
         bassDb: params.bassDb,
         trebleDb: params.trebleDb,
         kneeHz: params.kneeHz,
@@ -2440,7 +2501,15 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   },
 
   updateRoomTune: (patch, recompute = true) => {
-    set((prev) => ({ room: { ...prev.room, ...patch } }));
+    const changesTarget =
+      patch.bassDb !== undefined || patch.trebleDb !== undefined || patch.kneeHz !== undefined;
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        ...patch,
+        ...(changesTarget ? { targetAuto: false } : {}),
+      },
+    }));
     if (recompute && get().room.result) {
       tuneInFlight = true;
       if (recomputeTimer) clearTimeout(recomputeTimer);
@@ -2461,6 +2530,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       Array.isArray(data.bands_right);
     // A fájl célgörbéje, hogy a felirat a kirajzolt célról szóljon (régebbi fájlban nincs `tune`: a beállítás marad)
     const { smoothing: _tuneSmoothing, ...loadedTarget } = tunePatch(data.tune);
+    const hasLoadedTarget = tuneHasTarget(loadedTarget);
     // J1: a mentett fájl nem tartalmaz impulzusválaszt, ezért betöltéskor minden pont `has_ir: false`-t kap.
     clearSyncTimer();
     dropAllAnalysisReqs();
@@ -2472,6 +2542,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         ...loadedTarget,
+        ...(hasLoadedTarget ? { targetAuto: false } : {}),
         result: data,
         bandOff: parseRoomBandOff(filtersOff, data),
         appliedBandOff: ROOM_BANDS_ALL_ON,

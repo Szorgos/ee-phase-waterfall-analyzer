@@ -44,7 +44,7 @@ Less booming and more even bass. Under [Listen](ui:res.listen.title) you can hea
 ## Limits
 - No correction is made from a series measured with a phone microphone.
 - The program mainly cuts peaks below 500 Hz. It boosts by 3 dB at most in total.
-- With the [Keep the sound (room problems only)](ui:rw.targetPreserve) target, bass, treble and knee cannot be changed.
+- With the [Keep the sound (room problems only) – works with basic mics too](ui:rw.targetPreserve) target, bass, treble and knee cannot be changed.
 - If the correction needs a preamp cut (lowering the whole sound), the program also switches on the limiter to prevent
   distortion.
 - The [Subsonic cut](ui:subrec.title) suggestion never switches on by itself.
