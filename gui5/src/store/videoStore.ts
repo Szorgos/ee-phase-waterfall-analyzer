@@ -554,6 +554,8 @@ const FEATURE_KEYS = ["mini", "compare", "night", "sub2"] as const;
 /** A legutóbb használt második felirat: a billentyű ezt kapcsolja vissza */
 let lastSid2 = 0;
 const textOf = (e: VideoStateMessage | null): string => (e && (e.sid ?? 0) > 0 ? `${e.token}|${e.sid}|${sid2Of(e)}` : "");
+/** Legfeljebb ennyi feliratsort tart meg az olvasó (animált feliratok elleni védelem). */
+export const MAX_TEXT_LINES = 20_000;
 /** Ennyi idő után számít megszakadtnak az olvasás, ha nem jön új darab */
 export const TEXT_STALL_MS = 20_000;
 let textTimer: ReturnType<typeof setTimeout> | undefined;
@@ -569,15 +571,48 @@ function addText(ev: Record<string, unknown>): void {
   const { text, engine } = useVideoStore.getState();
   if (!text || text.of !== textOf(engine)) return;
   const got = (Array.isArray(ev.lines) ? ev.lines : []) as SubLine[];
-  const map = new Map(text.list.map((l) => [`${l.t}|${l.text}`, l]));
-  for (const l of got) if (typeof l.t === "number" && typeof l.text === "string") map.set(`${l.t}|${l.text}`, l);
+  const valid: SubLine[] = [];
+  let prevT = -Infinity;
+  let ordered = true;
+  for (const l of got) {
+    if (typeof l.t !== "number" || typeof l.text !== "string") continue;
+    if (l.t < prevT) ordered = false;
+    prevT = l.t;
+    valid.push(l);
+  }
+  let list = text.list;
+  let capped = list.length >= MAX_TEXT_LINES;
+  if (valid.length > 0 && !capped) {
+    const lastT = list.length > 0 ? list[list.length - 1]!.t : -Infinity;
+    if (ordered && valid[0]!.t > lastT) {
+      // A darab időben a végére illik: nem másoljuk és nem rendezzük újra a meglévő listát
+      const seen = new Set<string>();
+      for (const l of valid) {
+        const k = `${l.t}|${l.text}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        list.push(l);
+        if (list.length >= MAX_TEXT_LINES) { capped = true; break; }
+      }
+    } else {
+      const map = new Map(list.map((l) => [`${l.t}|${l.text}`, l]));
+      for (const l of valid) {
+        const k = `${l.t}|${l.text}`;
+        if (!map.has(k) && map.size >= MAX_TEXT_LINES) { capped = true; break; }
+        map.set(k, l);
+      }
+      if (map.size >= MAX_TEXT_LINES) capped = true;
+      list = [...map.values()].sort((a, b) => a.t - b.t);
+    }
+  }
+  const done = ev.done === true || capped;
   useVideoStore.setState({
     text: {
-      of: text.of, list: [...map.values()].sort((a, b) => a.t - b.t), done: ev.done === true, picture: ev.picture === true, stalled: false,
+      of: text.of, list, done, picture: ev.picture === true, stalled: false,
       read: text.read + Math.max(0, num(ev.to) - num(ev.from)),
     },
   });
-  if (ev.done === true) clearTimeout(textTimer);
+  if (done) clearTimeout(textTimer);
   else watchText();
 }
 function syncKeys(): void {

@@ -40,7 +40,7 @@ struct SubLine {
 class Thumbs {
 public:
     static constexpr int kWidth = 256, kSpareSeconds = 20, kStuckSeconds = 15;
-    static constexpr size_t kMaxFiles = 300, kMaxBytes = 8 * 1024 * 1024;
+    static constexpr size_t kMaxFiles = 300, kMaxBytes = 8 * 1024 * 1024, kMaxTextLines = 20000;
 
     /** emit: egy JSON-objektum a lapnak, az ablak szálán: {"event":"preview","token","t","src"}, {"event":"poster","id","src"},
      *  {"event":"shot","src"}. Üres src: nincs kép. */
