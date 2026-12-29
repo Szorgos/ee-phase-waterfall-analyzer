@@ -416,7 +416,17 @@ static void testFilm() {
     film.open(J("{\"token\":2,\"path\":" + Film::quote(path) + ",\"start\":10,\"paused\":false,\"device\":\"\",\"aid\":0,\"sid\":0,\"screen\":\"\",\"settings\":{\"centerDb\":6}}"));
     log();
     run();
-    want("set pause=yes | hang: csend | cmd seek 0 relative+exact | hang: indul | set pause=no", "megjegyzett hangszűrővel: az előre betöltött, szűretlen hang nem jut a csőbe");    film.shutdown();
+    want("set pause=yes | hang: csend | cmd seek 0 relative+exact | hang: indul | set pause=no", "megjegyzett hangszűrővel: az előre betöltött, szűretlen hang nem jut a csőbe");
+    const std::string other = u8Text(dir / "kulon.flac");
+    std::ofstream(u8Path(other)) << "proba";
+    film.addAudioFile(other);
+    run();
+    {
+        const std::string got = log();
+        const size_t at = got.find("cmd audio-add"), quiet = got.find("hang: csend", at), go = got.find("hang: indul", quiet);
+        CHECK(at != std::string::npos && quiet != std::string::npos && got.find("cmd seek 0 relative+exact", quiet) < go && go != std::string::npos, "külön hangfájl: a film hangjának maradéka nem szól, és újra összehangol");
+    }
+    film.shutdown();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

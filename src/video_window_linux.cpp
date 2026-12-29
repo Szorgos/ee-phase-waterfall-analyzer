@@ -5,6 +5,7 @@
 #include "video_window_linux.hpp"
 
 // a saját fejlécek előbb: az X11 makrói (Bool, None) az utánuk jövő neveket elrontanák
+#include "audio_types.hpp"
 #include "live_source.hpp"
 #include "media_session.hpp"
 #include "mini_json.hpp"
@@ -202,6 +203,7 @@ struct VideoWindow::Impl {
             return std::pair{ std::filesystem::path(has ? pics : g_get_home_dir()), has };
         };
         h.shotSaved = [this](const std::filesystem::path& f) { lastShot = f; if (thumbs) thumbs->shot(f.string()); };
+        h.audioFiles = true;
         h.log = [](const std::string& s) { std::cerr << s << "\n"; };
         h.findCrop = [this](uint64_t t) {
             if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });
@@ -435,29 +437,51 @@ struct VideoWindow::Impl {
     /** Változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll. */
     void textTracks() { if (thumbs) thumbs->tracks([this](const char* k) { return film.prop(k); }); }
 
-    /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
-    void subtitleFile() {
-        if (!film.token() || !film.loaded()) return;
+    /** Fájlválasztó a filmhez: a párbeszéd a natívé, a lap az útvonalat nem kapja meg. Üres: mégse, vagy közben váltott a film. */
+    std::string filmFile(const char* name, const std::vector<std::string>& types, const std::string& dir, bool any) {
         GtkFileChooserNative* n = gtk_file_chooser_native_new(nullptr, GTK_WINDOW(win), GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
         GtkFileFilter* flt = gtk_file_filter_new();
-        gtk_file_filter_set_name(flt, "SRT, ASS, VTT, SUB, SUP");
-        for (const char* e : { "srt", "ass", "ssa", "vtt", "sub", "sup" }) {
-            gtk_file_filter_add_pattern(flt, (std::string("*.") + e).c_str());
-            gtk_file_filter_add_pattern(flt, (std::string("*.") + static_cast<char>(e[0] - 32) + static_cast<char>(e[1] - 32) + static_cast<char>(e[2] - 32)).c_str());
+        gtk_file_filter_set_name(flt, name);
+        for (const std::string& e : types) {
+            std::string up = e;
+            for (char& c : up) c = g_ascii_toupper(c);
+            gtk_file_filter_add_pattern(flt, ("*." + e).c_str());
+            gtk_file_filter_add_pattern(flt, ("*." + up).c_str());
         }
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(n), flt);
-        if (const std::string dir = std::filesystem::path(film.path()).parent_path().string(); !dir.empty())
-            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(n), dir.c_str());
+        if (any) {
+            GtkFileFilter* all = gtk_file_filter_new();
+            gtk_file_filter_set_name(all, "*");
+            gtk_file_filter_add_pattern(all, "*");
+            gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(n), all);
+        }
+        if (!dir.empty()) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(n), dir.c_str());
         const uint64_t t = film.token();
-        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == film.token()) {   // közben válthatott a film
+        std::string picked;
+        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == film.token())
             if (char* file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(n))) {
-                const char* a[] = { "sub-add", file, "select", nullptr };
-                const bool ok = api.command(film.mpv(), a) >= 0;
-                film.event(t, std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
+                picked = file;
                 g_free(file);
             }
-        }
         g_object_unref(n);
+        return picked;
+    }
+    void subtitleFile() {
+        if (!film.token() || !film.loaded()) return;
+        const std::string file = filmFile("SRT, ASS, VTT, SUB, SUP", { "srt", "ass", "ssa", "vtt", "sub", "sup" }, std::filesystem::path(film.path()).parent_path().string(), false);
+        if (file.empty()) return;
+        const char* a[] = { "sub-add", file.c_str(), "select", nullptr };
+        const bool ok = api.command(film.mpv(), a) >= 0;
+        film.event(film.token(), std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
+    }
+    void audioFile() {
+        if (!film.token() || !film.loaded()) return;
+        std::vector<std::string> types(std::begin(ee_analyzer::player::kAudioExtensions), std::end(ee_analyzer::player::kAudioExtensions));
+        types.insert(types.end(), std::begin(ee_analyzer::player::kFilmAudioExtensions), std::end(ee_analyzer::player::kFilmAudioExtensions));
+        if (const std::string file = filmFile("FLAC, WAV, MP3, AAC, AC3, DTS, MKA", types, u8Text(film.audioFolder()), true); !file.empty()) {
+            if (g_utf8_validate(file.c_str(), -1, nullptr)) film.addAudioFile(file);
+            else film.event(film.token(), "\"event\":\"audiofile\",\"ok\":false");   // más kódolású név: a motor nem tudná megjegyezni
+        }
     }
 
     /** A legutóbbi pillanatkép a vágólapra. */
@@ -1005,7 +1029,8 @@ std::string VideoWindow::call(const std::string& request) {
     else if (op == "subfile") {
         d_->subtitleFile();
         d_->textTracks();
-    } else if (op == "copy") d_->copyShot();
+    } else if (op == "audiofile") r.get("clear") && r.get("clear")->b ? d_->film.clearAudioFile() : d_->audioFile();
+    else if (op == "copy") d_->copyShot();
     else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja
         const std::string text = r.get("text") ? r.get("text")->stringOr("") : "";
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.c_str(), static_cast<gint>(text.size()));

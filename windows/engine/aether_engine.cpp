@@ -1452,7 +1452,7 @@ int main(int argc, char** argv) {
     cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
     cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
     cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
-    cb.videoStateJson = [&] { return videoCtl.stateJson(); };
+    cb.videoStateJson = [&](bool remote) { return videoCtl.stateJson(remote); };
     cb.videoVersion = [&] { return videoCtl.version(); };
     cb.compressorTouched = [&] { videoCtl.compressorTouched(); };
     // Lejátszási listák (3c): a motor tárolja (%APPDATA%\Aqulify\playlists.json)
