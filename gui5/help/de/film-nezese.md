@@ -9,7 +9,7 @@ keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Ti
 phrases: [zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: 7ff9040b8a1b
+source: 4930b78ee414
 ---
 
 **Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf deren Ton. Alles andere steckt hinter den Knöpfen im Bild.
@@ -53,6 +53,7 @@ Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 - **Der schwarze Balken bleibt.** Ist der Film breiter als der Bildschirm, gehört der Balken nicht zum Film. In der Zeile [Seitenverhältnis](ui:video.aspect) hilft [Füllen](ui:video.aspect.fill), dabei gehen aber die Bildränder verloren.
 - **Der zweite Untertitel steht oben.** Ist der erste formatiert oder ein Bild, würden sich beide verdecken.
 - **Es läuft wieder der Ton des Films.** Die eigene Tondatei wurde verschoben oder gelöscht.
+- **Unter Linux läuft ein Film mit 60 Bildern pro Sekunde nicht flüssig genug.** In der älteren X11-Sitzung können einzelne Bilder ausfallen, der Ton bleibt dabei synchron. In einer Wayland-Sitzung kann es flüssiger sein.
 
 ## Video auf dem Mac
 - Video auf dem Mac ist noch experimentell. Es braucht ein eigenes Paket; Musik spielt auch ohne.

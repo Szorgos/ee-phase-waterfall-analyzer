@@ -52,6 +52,7 @@ You only see the rows that your computer and the engine can handle.
 - **The black bar does not go away.** If the film is wider than the screen, the bar is not part of the film. In the [Aspect ratio](ui:video.aspect) row [Fill](ui:video.aspect.fill) helps, but it cuts off the edges of the picture.
 - **The second subtitle is at the top.** If the first one is styled or a picture, the two would cover each other.
 - **The film’s own sound is playing again.** The separate audio file was moved or deleted.
+- **On Linux, a 60 fps film is not smooth enough.** In the older X11 session a few frames may be skipped, while the sound stays in sync. It may be smoother in a Wayland session.
 
 ## Video on the Mac
 - Video on the Mac is still experimental. It needs a separate package; music plays without it.

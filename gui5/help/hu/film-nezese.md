@@ -52,6 +52,7 @@ A [Jelölés ide](ui:video.markHere) megjegyzi a helyet. A jelölések a [Fejeze
 - **Nem tűnik el a fekete csík.** Ha a film szélesebb a képernyőnél, a csík nem a film része. Ilyenkor a [Képarány](ui:video.aspect) sorban a [Kitöltés](ui:video.aspect.fill) segít, de a kép széléből elvesz.
 - **A második felirat felül van.** Ha az első formázott vagy képes, a kettő takarná egymást.
 - **Ismét a film saját hangja szól.** A külön hangfájlt áthelyezték vagy törölték.
+- **Linuxon nem elég folyamatos egy 60 képes film.** A régebbi, X11-es munkamenetben néhány képkocka kimaradhat, a hang közben szinkronban marad. Wayland-munkamenetben simább lehet.
 
 ## Videó Macen
 - A videó Macen még kísérleti. Egy külön csomag kell hozzá; a zene nélküle is szól.

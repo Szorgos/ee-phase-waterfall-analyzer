@@ -9,7 +9,7 @@ keywords: [película, vídeo, subtítulos, pista de audio, imagen, marcador, rep
 phrases: [dos subtítulos a la vez, la película está oscura, bandas negras en la imagen, voces bajas en la película, parar al dormirme, repetir una escena, otro audio para la película, subtítulos más grandes]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: 7ff9040b8a1b
+source: 4930b78ee414
 ---
 
 **En resumen:** las películas se ven en la página [En reproducción](ui:nav.cover), y tu EQ y tu corrección también actúan sobre su sonido. Todo lo demás está tras los botones de la imagen.
@@ -53,6 +53,7 @@ Solo se ven las filas que tu equipo y el motor admiten.
 - **La banda negra no desaparece.** Si la película es más ancha que la pantalla, la banda no forma parte de ella. En la fila [Relación de aspecto](ui:video.aspect) ayuda [Rellenar](ui:video.aspect.fill), pero recorta los bordes de la imagen.
 - **El segundo subtítulo está arriba.** Si el primero tiene formato o es una imagen, se taparían.
 - **Vuelve a sonar el audio de la película.** El archivo de audio aparte se movió o se eliminó.
+- **En Linux, una película a 60 fps no se ve lo bastante fluida.** En la sesión X11, más antigua, pueden perderse algunos fotogramas; el sonido sigue sincronizado. En una sesión Wayland puede ir más fluida.
 
 ## Vídeo en Mac
 - El vídeo en Mac todavía es experimental. Necesita un paquete aparte; la música suena sin él.
