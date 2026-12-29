@@ -634,7 +634,9 @@ void Film::open(const json::Value& r) {
     startPaused_ = r.get("paused") && r.get("paused")->b;
     reopened_ = 0;
     set("pause", "yes");   // állva töltődik be: a hang nem indulhat el kép nélkül (onOpened, finishLoad)
+    if (!str("screen").empty()) mini(false);
     h_.setScreen(str("screen"));
+    if (mini_ != Mini::Off) miniEvent();   // a sor következő filmje is a kisablakban megy
     std::ofstream(mark_) << "1";
     load();
     posNext_ = clock::now() + std::chrono::milliseconds(250);
@@ -761,10 +763,37 @@ void Film::setKey(const std::string& k, const json::Value& v) {
         set("keepaspect", v.str == "stretch" ? "no" : "yes");
         set("panscan", v.str == "fill" ? "1" : "0");
     }
-    else if (k == "screen") { compareEnd(); h_.setScreen(v.str); }
+    else if (k == "screen") {
+        if (!v.str.empty()) mini(false);
+        compareEnd();
+        h_.setScreen(v.str);
+    }
+    else if (k == "mini") mini(v.b);
     else if (k == "centerDb" || k == "lfeDb") { (k == "lfeDb" ? lfeDb_ : centerDb_) = d; applyMix(); }
     else if (k == "channels") { channels_ = v.str; applyMix(); }
     // "fullscreen" a lapé
+}
+
+void Film::mini(bool on) {
+    if (h_.setMini && on != (mini_ != Mini::Off)) {
+        compareEnd();
+        mini_ = h_.setMini(on);
+        screenChanged();
+        h_.changed();
+    }
+    if (token_) miniEvent();   // ha nem sikerült, a lap akkor is a tényleges állást mutassa
+}
+
+void Film::miniEvent() {
+    event(token_, std::string("\"event\":\"mini\",\"on\":") + (mini_ != Mini::Off ? "true" : "false") + ",\"top\":" + (mini_ == Mini::OnTop ? "true" : "false"));
+}
+
+double Film::pictureRatio() const {
+    const double w = dbl(prop("video-params/w")), h = dbl(prop("video-params/h")), dw = dbl(prop("video-params/dw")), dh = dbl(prop("video-params/dh"));
+    if (w <= 0 || h <= 0) return 16.0 / 9;
+    double r = dw > 0 && dh > 0 ? dw / dh : w / h;
+    if (crop_.w > 0 && crop_.h > 0) r *= (static_cast<double>(crop_.w) / crop_.h) / (w / h);
+    return static_cast<int>(dbl(prop("video-out-params/rotate"))) % 180 == 90 ? 1 / r : r;
 }
 
 /** A színek a libmpv saját beállításai: videókártyás dekódolásnál is hatnak, és nem lassítanak. on = false: a film eredeti színei. */
@@ -1202,6 +1231,7 @@ void Film::abandon() {
 
 void Film::shutdown() {
     if (!mpv_) return;
+    mini_ = Mini::Off;
     api_.set_wakeup_callback(mpv_, nullptr, nullptr);
     token_ = stopping_ = 0;
     idle();

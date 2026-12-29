@@ -342,6 +342,8 @@ if(NOT WIN32)
 endif()
 
 # 9v4. Tesztalkalmazás: a film hangja a lejátszó láncába (órajel, cső, tekerés, vége, hangerő); a cső része csak POSIX-on
+add_executable(test_video_mini src/test_video_mini.cpp src/video_mini.cpp)   # a kisablak gombjai és helye
+target_link_libraries(test_video_mini PRIVATE aq_player)
 add_executable(test_video_audio src/test_video_audio.cpp src/video_film.cpp)
 target_link_libraries(test_video_audio PRIVATE aq_player ee_dsp_core Threads::Threads)
 if(NOT WIN32)
