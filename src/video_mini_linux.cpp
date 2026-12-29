@@ -290,9 +290,7 @@ void MiniWindow::displayChanged() {
     const double k = d.shell->displayChanged();
     if (!d.shell->knowsPlace()) return;   // a rendszer helyezi el
     mini::Place p = mini::placeOf(d.at);
-    p.x = static_cast<int>(std::lround(p.x * k));
-    p.y = static_cast<int>(std::lround(p.y * k));
-    p.side = static_cast<int>(std::lround(p.side * k));
+    p.side = static_cast<int>(std::lround(p.side * k));   // a hely marad: nagyításváltáskor és új kijelzőnél az X képpontjai nem mozdulnak; ami kilógna, azt a place visszahozza
     if (const mini::Rect r = mini::place(p, d.shell->areas(), 0, d.ratio, d.shell->unit()); r != d.at) d.shell->reshape(r, d.ratio);
 }
 

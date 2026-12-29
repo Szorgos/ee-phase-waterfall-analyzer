@@ -1039,7 +1039,7 @@ struct VideoWindow::Impl {
                 ow = xw; oh = xh; osc = xscale; ext = xwant; held = xhas;
                 page = grabPage; seq = grabSeq; line = splitAt;
                 mw = miniW; mh = miniH;
-                fresh = std::exchange(miniNew, false) && mw > 0;
+                fresh = mw > 0 && std::exchange(miniNew, false);   // amíg nincs mérete, a jel megmarad
             }
             if (ext != (xs != EGL_NO_SURFACE)) {
                 if (ext) {
