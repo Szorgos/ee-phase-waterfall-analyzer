@@ -10,12 +10,15 @@
 #import <CoreAudio/CoreAudio.h>
 #import <QuartzCore/QuartzCore.h>
 
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
 #include <signal.h>
 
 #include <cmath>
 #include <iostream>
 #include <string>
 
+#include "audio_types.hpp"
 #include "film_audio_pipe.hpp"
 #include "group_process.hpp"
 #include "mini_json.hpp"
@@ -93,6 +96,7 @@ NSString* cacheDir() {
     NSMutableArray* waiting_;     // akik a begin válaszára várnak: void (^)(NSString* error)
     std::string dir_, version_, loadError_;
     uint64_t token_;              // a megnyitott film
+    std::string film_, sound_;    // a film és a külön hangfájl útvonala: a fájlválasztók kezdő mappájához; naplóba nem kerül
     BOOL ended_;                  // a végén áll: az életjel és a kimenet pihen, az újraindulásig (Arm)
 
     // a hangút
@@ -100,6 +104,9 @@ NSString* cacheDir() {
     ee_analyzer::player::FilmOutput* output_;         // nem birtokolt
     std::unique_ptr<aq_video::FilmAudioPipe> pipe_;   // csak az audio_ soron
     uint64_t epoch_;                                  // csak az audio_ soron
+
+    NSOpenPanel* panel_;          // a hangfájl választója
+    NSArray<UTType*>* filter_;
 
     // a telepítés
     std::shared_ptr<aq_mac_video::GroupProcess> brew_;
@@ -259,9 +266,12 @@ NSString* cacheDir() {
     const std::string e = v.get("event") ? v.get("event")->stringOr("") : "";
     const uint64_t t = v.get("token") ? static_cast<uint64_t>(std::max(0.0, v.get("token")->numberOr(0))) : 0;
     const BOOL over = t != 0 && (e == "stopped" || e == "error"), end = e == "ended";
+    std::string track;   // a most szóló külön hangfájl ("-": nincs), csak a fájlválasztó kezdő mappájához
+    if (e == "audiotrack") track = v.get("path") && !v.get("path")->stringOr("").empty() ? v.get("path")->stringOr("") : "-";
     if (end) dispatch_async(audio_, ^{ self->pipe_->rest(); });   // innen, nem a fő szálon át: egy gyors visszatekerés Arm-ja csak utána jöhet
     dispatch_async(dispatch_get_main_queue(), ^{
         if (end && t == self->token_) self->ended_ = YES;
+        if (!track.empty() && t == self->token_) self->sound_ = track == "-" ? "" : track;
         if (over && t == self->token_) {   // egy közben megnyitott másik film útja maradjon nyitva
             self->token_ = 0;
             [self clearPicture];
@@ -342,6 +352,15 @@ NSString* cacheDir() {
         const BOOL ok = i && [NSPasteboard.generalPasteboard writeObjects:@[ i ]];
         return [self tell:ok ? @"{\"event\":\"copied\",\"ok\":true}" : @"{\"event\":\"copied\",\"ok\":false}"];
     } else if (op == "subfile") return [self pickSubtitle];
+    else if (op == "audiofile") {
+        if (!r.get("clear") || !r.get("clear")->b) return [self pickSound];
+        if (ready_ && token_) [[conn_ remoteObjectProxy] request:@"{\"op\":\"audioclear\"}" fifo:@""];
+        return;
+    }
+    if (op == "open") {
+        film_ = r.get("path") ? r.get("path")->stringOr("") : "";
+        sound_ = r.get("audioFile") ? r.get("audioFile")->stringOr("") : "";
+    }
     if (op == "open") return [self open:text token:static_cast<uint64_t>(std::max(0.0, r.get("token") ? r.get("token")->numberOr(0) : 0))];
     // csak a lap ismert kérései mehetnek át: fájlt megnyitni (subadd) csak a fájlválasztó adhat
     bool known = false;
@@ -424,17 +443,45 @@ NSString* cacheDir() {
     [v request:ns("{\"op\":\"rect\",\"w\":" + std::to_string(static_cast<int>(w_)) + ",\"h\":" + std::to_string(static_cast<int>(h_)) + "}") fifo:@""];
 }
 
-- (void)pickSubtitle {
+/** Fájlválasztó a filmhez; a választott fájl csak a videófolyamatnak megy, a lap legfeljebb az esemény mezőjében látja. Mégse: semmi nem történik. */
+- (void)pick:(NSOpenPanel*)p next:(const std::string&)beside done:(void (^)(const std::string& path))done {
     const uint64_t t = token_;
     if (!t || !ready_) return;
-    NSOpenPanel* p = [NSOpenPanel openPanel];
     p.allowsMultipleSelection = NO;
-    p.message = @"SRT, ASS, VTT, SUB, SUP";
+    p.canChooseDirectories = NO;
+    if (!beside.empty() && beside.find("://") == std::string::npos) p.directoryURL = [NSURL fileURLWithPath:ns(beside)].URLByDeletingLastPathComponent;
     [p beginSheetModalForWindow:box_.window completionHandler:^(NSModalResponse r) {
         if (r != NSModalResponseOK || !p.URL.isFileURL || t != self->token_ || !self->ready_) return;   // közben válthatott a film
-        [[self->conn_ remoteObjectProxy] request:ns("{\"op\":\"subadd\",\"path\":" + q(p.URL.path.UTF8String) + "}") fifo:@""];
+        done(p.URL.path.UTF8String);
     }];
 }
+- (void)pickSubtitle {
+    NSOpenPanel* p = [NSOpenPanel openPanel];
+    p.message = @"SRT, ASS, VTT, SUB, SUP";
+    [self pick:p next:film_ done:^(const std::string& path) {
+        [[self->conn_ remoteObjectProxy] request:ns("{\"op\":\"subadd\",\"path\":" + q(path) + "}") fifo:@""];
+    }];
+}
+/** Külön hangfájl. A szűrő átváltható minden fájlra ("*", mint a többi rendszeren): a kiterjesztés félrevezető is lehet. */
+- (void)pickSound {
+    NSMutableArray<UTType*>* types = [NSMutableArray new];
+    const auto add = [&](const char* ext) { if (UTType* t = [UTType typeWithFilenameExtension:@(ext)]) [types addObject:t]; };
+    for (const char* e : ee_analyzer::player::kAudioExtensions) add(e);
+    for (const char* e : ee_analyzer::player::kFilmAudioExtensions) add(e);
+    filter_ = types;
+    panel_ = [NSOpenPanel openPanel];
+    panel_.allowedContentTypes = types;
+    NSPopUpButton* kinds = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 320, 28) pullsDown:NO];
+    [kinds addItemsWithTitles:@[ @"FLAC, WAV, MP3, AAC, AC3, DTS, MKA", @"*" ]];
+    kinds.target = self;
+    kinds.action = @selector(soundKind:);
+    panel_.accessoryView = kinds;
+    panel_.accessoryViewDisclosed = YES;
+    [self pick:panel_ next:sound_.empty() ? film_ : sound_ done:^(const std::string& path) {
+        [[self->conn_ remoteObjectProxy] request:ns("{\"op\":\"audioadd\",\"path\":" + q(path) + "}") fifo:@""];
+    }];
+}
+- (void)soundKind:(NSPopUpButton*)sender { panel_.allowedContentTypes = sender.indexOfSelectedItem == 0 ? filter_ : @[]; }   // üres lista: minden fájl
 
 - (void)windowFullscreen:(BOOL)on { emit_(on ? @"{\"event\":\"window\",\"fullscreen\":true}" : @"{\"event\":\"window\",\"fullscreen\":false}"); }
 
