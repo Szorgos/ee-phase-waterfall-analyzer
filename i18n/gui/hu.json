@@ -4483,6 +4483,7 @@
   "video.err.noHost": "A videóhoz nyitva kell lennie az Aqulify ablakának ezen a gépen.",
   "video.err.hostLost": "A videó megszakadt. A Lejátszás gomb onnan folytatja, ahol tartott.",
   "video.err.failed": "Ezt a videót nem sikerült lejátszani.",
+  "video.err.measuring": "Szobamérés közben film nem játszható. A mérés után újra indítható.",
   "video.audio": "Hangsáv",
   "video.pic": "Kép",
   "video.chapters": "Fejezetek",

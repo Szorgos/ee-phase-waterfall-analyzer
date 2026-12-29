@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Aqulify-fönstret måste vara öppet på den här datorn för att visa video.",
   "video.err.hostLost": "Videon avbröts. Uppspelningsknappen fortsätter där den slutade.",
   "video.err.failed": "Den här videon kunde inte spelas.",
+  "video.err.measuring": "Filmer kan inte spelas under en rumsmätning. Du kan starta filmen igen efteråt.",
   "video.audio": "Ljud",
   "video.pic": "Bild",
   "video.chapters": "Kapitel",

@@ -4483,6 +4483,7 @@
   "video.err.noHost": "動画を再生するには、このコンピューターで Aqulify のウィンドウを開いておく必要があります。",
   "video.err.hostLost": "動画が中断されました。再生ボタンで続きから再開します。",
   "video.err.failed": "この動画を再生できませんでした。",
+  "video.err.measuring": "部屋の測定中は映画を再生できません。測定後にもう一度再生できます。",
   "video.audio": "音声",
   "video.pic": "映像",
   "video.chapters": "チャプター",

@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Per i video la finestra di Aqulify deve essere aperta su questo computer.",
   "video.err.hostLost": "Il video si è interrotto. Il pulsante Riproduci riprende da dove si era fermato.",
   "video.err.failed": "Impossibile riprodurre questo video.",
+  "video.err.measuring": "Durante una misura della stanza non si possono riprodurre film. Al termine puoi riavviare il film.",
   "video.audio": "Audio",
   "video.pic": "Immagine",
   "video.chapters": "Capitoli",

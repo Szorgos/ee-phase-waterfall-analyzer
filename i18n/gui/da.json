@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Aqulify-vinduet skal være åbent på denne computer for at vise video.",
   "video.err.hostLost": "Videoen blev afbrudt. Afspil-knappen fortsætter, hvor den slap.",
   "video.err.failed": "Denne video kunne ikke afspilles.",
+  "video.err.measuring": "Film kan ikke afspilles under en rummåling. Du kan starte filmen igen bagefter.",
   "video.audio": "Lyd",
   "video.pic": "Billede",
   "video.chapters": "Kapitler",

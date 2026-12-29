@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Pour lire des vidéos, la fenêtre Aqulify doit être ouverte sur cet ordinateur.",
   "video.err.hostLost": "La vidéo a été interrompue. Le bouton Lecture reprend là où elle s’est arrêtée.",
   "video.err.failed": "Impossible de lire cette vidéo.",
+  "video.err.measuring": "Les films ne peuvent pas être lus pendant une mesure de la pièce. Vous pourrez relancer le film ensuite.",
   "video.audio": "Audio",
   "video.pic": "Image",
   "video.chapters": "Chapitres",

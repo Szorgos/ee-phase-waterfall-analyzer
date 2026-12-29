@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Pentru videoclipuri, fereastra Aqulify trebuie să fie deschisă pe acest calculator.",
   "video.err.hostLost": "Videoclipul s-a întrerupt. Butonul Redare continuă de unde a rămas.",
   "video.err.failed": "Acest videoclip nu a putut fi redat.",
+  "video.err.measuring": "În timpul unei măsurări a camerei nu se pot reda filme. După aceea puteți porni din nou filmul.",
   "video.audio": "Sunet",
   "video.pic": "Imagine",
   "video.chapters": "Capitole",

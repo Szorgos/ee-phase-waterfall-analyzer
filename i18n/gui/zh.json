@@ -4483,6 +4483,7 @@
   "video.err.noHost": "要播放视频，此电脑上必须打开 Aqulify 窗口。",
   "video.err.hostLost": "视频已中断。按播放按钮可从中断处继续。",
   "video.err.failed": "无法播放此视频。",
+  "video.err.measuring": "房间测量期间无法播放电影。测量结束后可以重新播放。",
   "video.audio": "音频",
   "video.pic": "画面",
   "video.chapters": "章节",

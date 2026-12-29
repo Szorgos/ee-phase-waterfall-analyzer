@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Aby odtwarzać wideo, okno Aqulify musi być otwarte na tym komputerze.",
   "video.err.hostLost": "Wideo zostało przerwane. Przycisk odtwarzania wznowi je od tego samego miejsca.",
   "video.err.failed": "Nie udało się odtworzyć tego wideo.",
+  "video.err.measuring": "Podczas pomiaru pomieszczenia nie można odtwarzać filmów. Po pomiarze możesz ponownie uruchomić film.",
   "video.audio": "Dźwięk",
   "video.pic": "Obraz",
   "video.chapters": "Rozdziały",

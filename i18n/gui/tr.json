@@ -4483,6 +4483,7 @@
   "video.err.noHost": "Video için bu bilgisayarda Aqulify penceresinin açık olması gerekir.",
   "video.err.hostLost": "Video kesildi. Oynat düğmesi kaldığı yerden devam eder.",
   "video.err.failed": "Bu video oynatılamadı.",
+  "video.err.measuring": "Oda ölçümü sırasında film oynatılamaz. Ölçümden sonra filmi yeniden başlatabilirsiniz.",
   "video.audio": "Ses",
   "video.pic": "Görüntü",
   "video.chapters": "Bölümler",
