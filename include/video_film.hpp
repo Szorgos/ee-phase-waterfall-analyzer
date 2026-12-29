@@ -125,8 +125,9 @@ public:
     void event(uint64_t token, const std::string& body);
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
-    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai. */
-    static const char* featuresJson() { return "[\"remember\"]"; }
+    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai, "loop": részlet
+     *  ismétlése. */
+    static const char* featuresJson() { return "[\"remember\",\"loop\"]"; }
 
     static double dbl(const std::string& s);
     static std::string num(double v);
@@ -158,6 +159,8 @@ private:
     void applySubPos();
     void applyMix();
     void applyMirror(bool on);
+    void applyLoop(double a, double b);
+    void loopTick();
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
     void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
@@ -206,6 +209,8 @@ private:
     uint64_t askedFor_ = 0;
     // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
     bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    double loopA_ = -1, loopB_ = -1;  // részlet ismétlése (a libmpv sajátja a cső ürítését kihagyná)
+    bool loopIn_ = false;             // a film a B előtt járt: ha eléri, az A-ra ugrik; a B mögé tekerve nem
     std::string nextTo_, nextHow_;
     clock::time_point jumpBy_{}, retryAt_{};
 };
