@@ -46,6 +46,9 @@ public:
     void hideOut();
     /** 10 bites PQ-kimenet (HDR-kijelző és HDR-film); különben a szokásos 8 bites. */
     void setHdr(bool on);
+    /** Előtte / Utána (Film::Host): a mostani kép a page lapra, megvárva; és a két lap mutatása x-ig, negatív x-nél ismét a film. */
+    bool grab(int page, int waitMs);
+    void split(double x);
     void stop();
 
 private:
@@ -63,7 +66,10 @@ private:
     std::thread th_;
     mutable std::mutex m_;
     std::condition_variable cv_;
-    bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, lost_ = false, outHeld_ = false;   // lost_: menet közben szűnt meg az eszköz
+    bool wake_ = false, quit_ = false, ready_ = false, failed_ = false, lost_ = false, outHeld_ = false, grabOk_ = false;   // lost_: menet közben szűnt meg az eszköz
+    int grabPage_ = -1;      // ezt a lapot kéri az ablak szála (-1: kész)
+    unsigned grabSeq_ = 0;   // hányadik kérés: a késve elkészült lap nem válaszolhat egy későbbi kérésre
+    double split_ = -1;
     std::string why_, name_;
     Want want_;
 };

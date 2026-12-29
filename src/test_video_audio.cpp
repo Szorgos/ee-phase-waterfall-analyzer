@@ -344,6 +344,22 @@ static void testFilm() {
     cmd("\"action\":\"set\",\"key\":\"chapter\",\"value\":1");
     run();
     want("set pause=yes | hang: csend | cmd seek 600.500 absolute+exact | hang: indul | set pause=no", "fejezetugrás: ugyanúgy, mint a tekerés");
+    {   // álló képnél a forgatás és a levágás ugyanazt a kockát kéri újra: ez is a csövet ürítő úton megy, és állva marad
+        cmd("\"action\":\"pause\"");
+        run();
+        log();
+        cmd("\"action\":\"set\",\"key\":\"rotate\",\"value\":90");
+        run();
+        const std::string l = log();
+        CHECK(l.rfind("set pause=yes | hang: csend | cmd seek 0 relative+exact", 0) == 0 && l.find("hang: indul") == std::string::npos && l.find("set pause=no") == std::string::npos &&
+              fake::last->get("video-out-params/rotate") == "90", "forgatás álló képen: a hang útja ürül, a film állva marad");
+        cmd("\"action\":\"play\"");
+        run();
+        CHECK(log().find("hang: indul | set pause=no") != std::string::npos, "  utána rendben indul");
+        cmd("\"action\":\"set\",\"key\":\"rotate\",\"value\":0");
+        run();
+        want("", "  lejátszás közben nincs ugrás");
+    }
     // részlet ismétlése: a libmpv sajátja nem használható, mert a cső nem ürülne
     cmd("\"action\":\"loop\",\"a\":700,\"b\":800");
     run();

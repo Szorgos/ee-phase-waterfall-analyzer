@@ -58,6 +58,45 @@ struct Edges {
 };
 struct Rect { int x = 0, y = 0, w = 0, h = 0; bool shown = false; };
 
+/** Az Előtte / Utána két lapja a rajzoló GL-környezetben. */
+struct Pages {
+    GLuint tex[2] = {}, fbo[2] = {};
+    int w = 0, h = 0;
+    bool ready[2] = {};
+    /** A page lap rajzolócélja, w × h képpontban; ha a méret változik, mindkettő újra kell. */
+    GLuint target(int page, int nw, int nh) {
+        if (nw != w || nh != h) {
+            if (!tex[0]) { glGenTextures(2, tex); glGenFramebuffers(2, fbo); }
+            for (int i = 0; i < 2; ++i) {
+                glBindTexture(GL_TEXTURE_2D, tex[i]);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, nw, nh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo[i]);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[i], 0);
+                ready[i] = false;
+            }
+            w = nw;
+            h = nh;
+        }
+        return fbo[page];
+    }
+    bool both() const { return ready[0] && ready[1]; }
+    /** x-ig az Előtte, onnan az Utána kép a most kötött rajzolócél x0, y0 sarkától, dw × dh méretben. */
+    void show(double x, int x0, int y0, int dw, int dh) const {
+        const int cut = static_cast<int>(std::lround(x * dw)), from = static_cast<int>(std::lround(x * w));
+        glDisable(GL_SCISSOR_TEST);
+        for (int i = 0; i < 2; ++i) {
+            const int a = i ? cut : 0, b = i ? dw : cut, sa = i ? from : 0, sb = i ? w : from;
+            if (b <= a || sb <= sa) continue;
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[i]);
+            glBlitFramebuffer(sa, 0, sb, h, x0 + a, y0, x0 + b, y0 + dh, GL_COLOR_BUFFER_BIT, dw == w && dh == h ? GL_NEAREST : GL_LINEAR);
+        }
+    }
+    void drop() {
+        if (tex[0]) { glDeleteFramebuffers(2, fbo); glDeleteTextures(2, tex); }
+        *this = {};
+    }
+};
+
 /** Összeomlás-jel: ha a felület videó közben hal meg, a következő indulás gyorsítás nélkül próbálja. */
 std::string crashMark() {
     // Csak a felhasználó saját mappája lehet: a közös /tmp-ben más felhasználó hivatkozást tehetne a megjósolható név helyére.
@@ -100,6 +139,8 @@ struct VideoWindow::Impl {
 
     // X11: GtkGLArea
     GtkWidget *fixed = nullptr, *area = nullptr;
+    Pages areaPages;                         // az area GL-környezetében
+    double areaSplit = -1;
 #ifdef GDK_WINDOWING_WAYLAND
     // Wayland: képréteg saját szállal. Az m alatt: wake, quit, w, h, scale, shown.
     wl_subcompositor* subcomp = nullptr;
@@ -111,6 +152,10 @@ struct VideoWindow::Impl {
     std::condition_variable cv;
     bool wake = false, quit = false, shown = false, rcReady = false, rcFailed = false;
     int w = 16, h = 16, scale = 1;
+    int grabPage = -1;                       // az m alatt: ezt a lapot kéri a fő szál (-1: kész); splitAt: a vonal helye, vagy -1
+    bool grabOk = false;
+    unsigned grabSeq = 0;                    // hányadik kérés: a késve elkészült lap nem válaszolhat egy későbbi kérésre
+    double splitAt = -1;
     Edges edge;                              // az m alatt, a lap képpontjaiban
     // a másik kijelző képrétege; az m alatt: xwant, xhas, xw, xh, xscale
     wl_surface* xsurf = nullptr;
@@ -158,6 +203,12 @@ struct VideoWindow::Impl {
         };
         h.shotSaved = [this](const std::filesystem::path& f) { lastShot = f; if (thumbs) thumbs->shot(f.string()); };
         h.log = [](const std::string& s) { std::cerr << s << "\n"; };
+        h.findCrop = [this](uint64_t t) {
+            if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });
+            else film.cropFound(t, {});
+        };
+        h.grab = [this](int page) { return grab(page); };
+        h.split = [this](double x) { split(x); };
         return h;
     }
 
@@ -181,6 +232,43 @@ struct VideoWindow::Impl {
                 s->filmTimer = 0;
                 return G_SOURCE_REMOVE;
             }, this);
+    }
+
+    // ------------------------------------------------------------------ Előtte / Utána
+    bool grab(int page) {
+#ifdef GDK_WINDOWING_WAYLAND
+        if (wayland()) {
+            std::unique_lock<std::mutex> l(m);
+            if (!th.joinable() || !rcReady || quit) return false;
+            grabPage = page;
+            grabOk = false;
+            ++grabSeq;
+            wake = true;
+            cv.notify_all();
+            if (cv.wait_for(l, std::chrono::milliseconds(Film::kGrabMs), [this] { return grabPage < 0 || quit; })) return grabOk;
+            grabPage = -1;
+            ++grabSeq;
+            return false;
+        }
+#endif
+        if (!area || !rc) return false;
+        gtk_gl_area_make_current(GTK_GL_AREA(area));
+        const int s = gtk_widget_get_scale_factor(area), aw = gtk_widget_get_allocated_width(area) * s, ah = gtk_widget_get_allocated_height(area) * s;
+        if (aw < 16 || ah < 16) return false;
+        render(static_cast<int>(areaPages.target(page, aw, ah)), aw, ah, false);
+        areaPages.ready[page] = true;
+        return true;
+    }
+    void split(double x) {
+#ifdef GDK_WINDOWING_WAYLAND
+        if (wayland()) {
+            { std::lock_guard<std::mutex> l(m); splitAt = x; wake = true; }
+            cv.notify_all();
+            return;
+        }
+#endif
+        areaSplit = x;
+        if (area) gtk_gl_area_queue_render(GTK_GL_AREA(area));
     }
 
     // ------------------------------------------------------------------ másik kijelző
@@ -327,6 +415,7 @@ struct VideoWindow::Impl {
         film.set("vid", "no");
         if (rc) {
             gtk_gl_area_make_current(GTK_GL_AREA(area));
+            areaPages.drop();
             api.render_context_set_update_callback(rc, nullptr, nullptr);
             api.render_context_free(rc);
             rc = nullptr;
@@ -409,7 +498,7 @@ struct VideoWindow::Impl {
         const bool made = ok && film.ensure();
         if (made && !thumbs) thumbs = std::make_unique<Thumbs>(api, emit);
         std::string s = std::string("{\"ready\":") + (ok ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":" + (made ? film.decodersJson() : "[]") +
-                        ",\"features\":" + Film::featuresJson() + ",\"screens\":[";
+                        ",\"features\":" + film.featuresJson() + ",\"screens\":[";
         GdkDisplay* dpy = gtk_widget_get_display(win);
         const int n = gdk_display_get_n_monitors(dpy);
         GdkWindow* gw = gtk_widget_get_window(win);
@@ -557,6 +646,13 @@ struct VideoWindow::Impl {
                 if (s->rc) {
                     const bool frame = s->api.render_context_update(s->rc) & aq_mpv::kUpdateFrame;
                     const gint64 t0 = s->frameAsked.exchange(0);
+                    if (s->areaSplit >= 0 && s->areaPages.both()) {   // álló kép: a két lap látszik; a libmpv kockáját elfogyasztjuk
+                        if (frame) s->render(fbo, 1, 1, true);
+                        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(fbo));
+                        s->areaPages.show(s->areaSplit, 0, 0, gtk_widget_get_allocated_width(wd) * sc, gtk_widget_get_allocated_height(wd) * sc);
+                        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fbo));
+                        return TRUE;
+                    }
                     s->render(fbo, gtk_widget_get_allocated_width(wd) * sc, gtk_widget_get_allocated_height(wd) * sc, false);
                     if (frame && t0) { glFinish(); s->lead(static_cast<double>(g_get_monotonic_time() - t0) / 1e6); }
                 }
@@ -689,10 +785,14 @@ struct VideoWindow::Impl {
         bool visible = false;
         Edges ae;
         EGLSurface xs = EGL_NO_SURFACE;   // a másik kijelző
+        Pages pages;                      // Előtte / Utána
+        double splitNow = -1;             // ami most látszik
         unsigned count = 0;
         for (;;) {
-            int fw, fh, sc, ow, oh, osc;
+            int fw, fh, sc, ow, oh, osc, page;
+            unsigned seq;
             bool on, ext, held;
+            double line;
             Edges e;
             {
                 std::unique_lock<std::mutex> l(m);
@@ -701,6 +801,7 @@ struct VideoWindow::Impl {
                 wake = false;
                 fw = w; fh = h; sc = scale; on = shown; e = edge;
                 ow = xw; oh = xh; osc = xscale; ext = xwant; held = xhas;
+                page = grabPage; seq = grabSeq; line = splitAt;
             }
             if (ext != (xs != EGL_NO_SURFACE)) {
                 if (ext) {
@@ -717,6 +818,16 @@ struct VideoWindow::Impl {
                 cv.notify_all();
             }
             const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
+            if (page >= 0) {
+                const bool can = on && !ext && fw >= 16 && fh >= 16;
+                if (can) {
+                    render(static_cast<int>(pages.target(page, fw, fh)), fw, fh, false);
+                    glFinish();
+                    pages.ready[page] = true;
+                }
+                { std::lock_guard<std::mutex> l(m); if (seq == grabSeq) { grabPage = -1; grabOk = can; } }
+                cv.notify_all();
+            }
             if (!on) {
                 if (frame && !ext) render(0, 1, 1, true);   // a képkockát elfogyasztjuk, különben a lejátszás várna rá
                 if (visible) {
@@ -730,8 +841,11 @@ struct VideoWindow::Impl {
             // a film a nagyobbik, másik kijelző méretében készül; a főablak akkor kicsinyített másolatot kap
             const int rw = ext ? ow : fw, rh = ext ? oh : fh;
             const bool moved = on && (fw != aw || fh != ah || e != ae), extMoved = ext && (ow != bw || oh != bh);
+            if (line < 0 || ext || !pages.both()) line = -1;
+            const bool lined = line != splitNow || (line >= 0 && page >= 0);   // a vonal mozdult, megjelent, eltűnt, vagy új lap készült
             const bool resized = rw != cw || rh != ch;
-            if (!frame && !resized && !moved && !extMoved && (visible || !on)) continue;
+            if (!frame && !resized && !moved && !extMoved && !lined && (visible || !on)) continue;
+            splitNow = line;
             if (moved) {
                 aw = fw; ah = fh; ae = e;
                 wl_surface_set_buffer_scale(surf, sc);
@@ -767,7 +881,8 @@ struct VideoWindow::Impl {
             glClear(GL_COLOR_BUFFER_BIT);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
             const int x0 = e.l * sc, y0 = e.b * sc;   // az OpenGL alulról számol
-            glBlitFramebuffer(0, 0, rw, rh, x0, y0, x0 + fw, y0 + fh, GL_COLOR_BUFFER_BIT, ext ? GL_LINEAR : GL_NEAREST);
+            if (line >= 0) pages.show(line, x0, y0, fw, fh);
+            else glBlitFramebuffer(0, 0, rw, rh, x0, y0, x0 + fw, y0 + fh, GL_COLOR_BUFFER_BIT, ext ? GL_LINEAR : GL_NEAREST);
             eglSwapBuffers(d, s);
             visible = true;
         }
@@ -881,7 +996,8 @@ std::string VideoWindow::call(const std::string& request) {
     else if (op == "lift") {
         d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
         d_->film.setLift(d_->lift, d_->rect.h);
-    } else if (op == "subfile") d_->subtitleFile();
+    } else if (op == "compare") d_->film.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
+    else if (op == "subfile") d_->subtitleFile();
     else if (op == "copy") d_->copyShot();
     else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja
         const std::string text = r.get("text") ? r.get("text")->stringOr("") : "";
@@ -903,8 +1019,10 @@ std::string VideoWindow::call(const std::string& request) {
             const json::Value* v = r.get(k);
             return static_cast<int>(std::lround(std::clamp(v ? v->numberOr(0) : 0.0, -20000.0, 20000.0)));
         };
+        const Rect was = d_->rect;
         d_->rect = { n("x"), n("y"), n("w"), n("h"), r.get("shown") && r.get("shown")->b };
         d_->applyRect();
+        if (was.w != d_->rect.w || was.h != d_->rect.h) d_->film.pictureMoved();
         d_->film.setLift(d_->lift, d_->rect.h);
     }
     return "null";
