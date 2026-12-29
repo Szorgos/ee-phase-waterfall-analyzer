@@ -35,6 +35,8 @@
   "inst.desktopGeneric": "Hangkorrekció és akusztikai vízesés",
   "inst.desktopComment": "Parametrikus EQ, konvolver, crossfeed és true peak limiter a PipeWire-hez, élő 3D vízesés-analizátorral",
   "inst.menuOk": "A menüben és az asztalon: Aqulify",
+  "inst.playerKept": "A zenék és filmek eddigi alapértelmezett lejátszója nem változott; az Aqulify a „Megnyitás ezzel” listában van.",
+  "inst.openWithSkipped": "Ezek a fájltípusok kimaradtak a „Megnyitás ezzel” listából, hogy az eddigi lejátszójuk maradjon: %s",
   "inst.step6": "[6/6] Alapértelmezett hangkimenet",
   "inst.defaultExplain": "Az alkalmazások hangja akkor megy át az Aqulify-n, ha az \"Aqulify\" a kimeneti eszköz.",
   "inst.legacyDefault": "A korábbi AetherAudio volt az alapértelmezett kimenet: az Aqulify veszi át.",

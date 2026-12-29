@@ -51,6 +51,7 @@ sudo apt install ./aqulify_5.6.0-1~pi1_arm64.deb
 - `/usr/lib/systemd/user/aqulify.service` – felhasználói systemd-szolgáltatás (`linux/aqulify.service.in`)
 - `/usr/lib/systemd/user-preset/80-aqulify.preset` – systemd előbeállítás (`enable aqulify.service`)
 - `/usr/share/applications/io.github.szorgos.Aqulify.desktop` – asztali menübejegyzés
+- `/usr/share/applications/zz-aqulify-open.desktop` – a „Megnyitás ezzel” lista bejegyzése (a menüben nem látszik)
 
 ---
 

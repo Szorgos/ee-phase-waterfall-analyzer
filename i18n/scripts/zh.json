@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "均衡器与声学瀑布图分析器",
   "inst.desktopComment": "适用于 PipeWire 的参数 EQ、卷积器、crossfeed 及 True Peak 限幅器，配备实时 3D 瀑布图分析器",
   "inst.menuOk": "已在菜单和桌面上添加：Aqulify",
+  "inst.playerKept": "音乐和视频的默认播放器没有改变；Aqulify 在“打开方式”列表中。",
+  "inst.openWithSkipped": "以下文件类型未加入“打开方式”列表，以保留其当前播放器：%s",
   "inst.step6": "[6/6] 默认音频输出",
   "inst.defaultExplain": "当“Aqulify”设为输出设备时，应用程序音频将流经 Aqulify。",
   "inst.legacyDefault": "原先的 AetherAudio 是默认输出：Aqulify 已接管。",

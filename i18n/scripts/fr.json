@@ -32,6 +32,8 @@
   "inst.desktopGeneric": "Égaliseur et analyseur à cascade acoustique",
   "inst.desktopComment": "EQ paramétrique, convolueur, crossfeed et limiteur True Peak pour PipeWire avec analyseur cascade 3D en direct",
   "inst.menuOk": "Dans le menu et sur le bureau : Aqulify",
+  "inst.playerKept": "Le lecteur par défaut pour la musique et les vidéos n’a pas changé ; Aqulify figure dans la liste « Ouvrir avec ».",
+  "inst.openWithSkipped": "Ces types de fichiers n’ont pas été ajoutés à la liste « Ouvrir avec », afin de garder leur lecteur actuel : %s",
   "inst.step6": "[6/6] Sortie audio par défaut",
   "inst.defaultExplain": "L'audio des applications passe par Aqulify quand « Aqulify » est le périphérique de sortie.",
   "inst.legacyDefault": "L'ancienne version AetherAudio était la sortie par défaut : Aqulify prend le relais.",
