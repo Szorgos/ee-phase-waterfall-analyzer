@@ -64,6 +64,23 @@ export function comboOf(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "alt
 }
 
 const FIXED = new Set(["Escape", "Tab", "Enter", "Backspace", "ContextMenu", "PrintScreen", "Pause", "CapsLock", "NumLock", "ScrollLock", "F1", "F3", "F5", "F6", "F7", "F10", "F11", "F12"]);
+/** Több karakteres billentyűnevek, amelyeket a `comboOf()` előállíthat. */
+const NAMED_KEYS = new Set(["Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "Clear", "Help"]);
+
+/** Szabályos, a `comboOf()` által is előállítható billentyűnév-e. */
+function validCombo(combo: string): boolean {
+  const m = /^(Mod\+)?(Alt\+)?(Shift\+)?(.+)$/.exec(combo);
+  if (!m) return false;
+  const [, mod, alt, shift, key] = m;
+  if (!key || NOT_A_KEY.has(key)) return false;
+  if (key.length === 1) {
+    if (/[\s\u0000-\u001f\u007f]/.test(key)) return false;
+    const letter = key.toLowerCase() !== key.toUpperCase();
+    if (letter) return key === key.toUpperCase();
+    return !shift || Boolean(alt || mod);
+  }
+  return NAMED_KEYS.has(key) || /^F(?:[1-9]|1\d|2[0-4])$/.test(key);
+}
 /** Kiosztható-e: a rendszer, a böngésző és a program saját, nem átírható billentyűi nem. */
 export function assignable(combo: string): boolean {
   if (Object.values(KEY_DEFAULTS).includes(combo as never)) return true;
@@ -88,7 +105,7 @@ function load(): Own {
     const own: Own = {}, seen = new Set<string>();
     for (const a of KEY_ACTIONS) {
       const v = raw && Object.hasOwn(raw, a) ? raw[a] : undefined;
-      if (typeof v !== "string" || v === KEY_DEFAULTS[a] || (v && (seen.has(v) || !assignable(v)))) continue;
+      if (typeof v !== "string" || v === KEY_DEFAULTS[a] || (v && (seen.has(v) || !validCombo(v) || !assignable(v)))) continue;
       own[a] = v;
       seen.add(v);
     }

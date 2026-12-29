@@ -391,10 +391,12 @@ bool Thumbs::readText(const TextJob& job, bool video) {
     };
     const bool files = !job.ext.empty() && (job.sid2 <= 0 || !job.ext2.empty());   // minden sor külső fájlban van
 
+    size_t totalSent = 0;
+    bool capped = false;
     // A [from, to) közben kezdődő sorok; a film áll. A léptetés a következő sor kezdete után 10 ezredmásodperccel áll meg.
     const auto walk = [&](SubReader& r, double from, double to) {
         const char* step[] = { "sub-step", "1", r.which, nullptr };
-        for (double at = from - 0.005, now = at; !stopped(); at = now) {
+        for (double at = from - 0.005, now = at; !stopped() && totalSent + r.lines.size() < kMaxTextLines; at = now) {
             std::string text, start, end;
             double delay = 0, base = value("time-pos");
             for (int i = 0; i < 100 && !stopped(); ++i) {   // a megállás után a hely még ugorhat egyet: akkor ugyaninnen újra
@@ -411,6 +413,7 @@ bool Thumbs::readText(const TextJob& job, bool video) {
             if (now <= at + 0.001 || t >= to) break;   // nincs több sor
             if (t >= from) r.take(text, t, dbl(start.c_str()), dbl(end.c_str()), delay);
         }
+        if (totalSent + r.lines.size() >= kMaxTextLines) capped = true;
         set(r.delayKey.c_str(), "0");
     };
     double speed = 60;   // a rövid szakasznál ez marad
@@ -422,6 +425,7 @@ bool Thumbs::readText(const TextJob& job, bool video) {
         read = to;
     };
     const auto flush = [&](bool all, bool done) {
+        if (capped) { all = true; done = true; }
         double cut = read;
         if (!all) {
             for (bool again = true; again;) {   // egy sor és a másik nyelvű párja nem kerülhet két darabba
@@ -440,19 +444,27 @@ bool Thumbs::readText(const TextJob& job, bool video) {
             v.erase(v.begin(), rest);
             return r;
         };
-        std::vector<SubLine> a = ready(first.lines);
-        if (!stopped()) send(sent, cut, pairLines(std::move(a), ready(second.lines)), done, false);
+        std::vector<SubLine> paired = pairLines(ready(first.lines), ready(second.lines));
+        const size_t room = totalSent < kMaxTextLines ? kMaxTextLines - totalSent : 0;
+        if (paired.size() >= room) {
+            paired.resize(room);
+            capped = true;
+            done = true;
+        }
+        totalSent += paired.size();
+        if (!stopped()) send(sent, cut, paired, done, false);
         sent = cut;
     };
     const auto fromStart = [&] { sent = read = 0; first.restart(); second.restart(); };
     const auto finishPart = [&] {
         collect(job.until);
+        if (first.lines.size() > kMaxTextLines) first.lines.resize(kMaxTextLines);
         if (!stopped()) send(job.at, job.until, first.lines, true, false);
     };
     bool opened = false, moving = false, tail = true;   // tail: a kezdőhelytől a film végéig tartó rész
     double pos = -1;
     auto alive = clock::now();
-    while (!stopped() && clock::now() - alive < std::chrono::seconds(kStuckSeconds)) {
+    while (!stopped() && !capped && clock::now() - alive < std::chrono::seconds(kStuckSeconds)) {
         const aq_mpv::Event* e = api_.wait_event(h, 0.02);
         if (e->id == aq_mpv::kEndFile || e->id == aq_mpv::kShutdown) break;
         if (e->id == aq_mpv::kFileLoaded) {
@@ -472,8 +484,7 @@ bool Thumbs::readText(const TextJob& job, bool video) {
             if (files) {
                 collect(std::max(begin, value("duration")));
                 flush(true, begin <= 0);
-                fromStart();
-                if (begin > 0) { collect(begin); flush(true, true); }
+                if (!capped && begin > 0) { fromStart(); collect(begin); flush(true, true); }
                 break;
             }
             if (!part) set("speed", num(speed = readSpeed(value("file-size"), value("duration"))));
@@ -493,7 +504,7 @@ bool Thumbs::readText(const TextJob& job, bool video) {
         if (over && tail) {
             collect(std::max({ pos, begin, value("duration") }));
             flush(true, begin <= 0);
-            if (begin <= 0) break;
+            if (capped || begin <= 0) break;
             tail = moving = false;
             fromStart();
             pos = -1;
@@ -509,6 +520,7 @@ bool Thumbs::readText(const TextJob& job, bool video) {
             set("pause", "yes");
             collect(pos - kBehind);
             flush(false, false);
+            if (capped) break;
             set("pause", "no");
         }
     }

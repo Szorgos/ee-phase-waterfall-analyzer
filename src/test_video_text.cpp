@@ -317,7 +317,23 @@ static void testReal(const aq_mpv::Api& api, const fs::path& dir) {
     CHECK(r.done(60), "a végére ért");
     compare(r, asLines(few), "minden sor");
 
-    std::printf("[11] Bezárás olvasás közben\n");
+    std::printf("[11] Felső korlát (25 000 sor)\n");
+    {
+        const fs::path bigSrt = dir / "sok_sor.srt";
+        std::vector<Cue> many;
+        many.reserve(25000);
+        for (int i = 0; i < 25000; ++i) many.push_back({ i * 0.02, i * 0.02 + 0.015, "s" + std::to_string(i) });
+        writeSrt(bigSrt, many);
+        r.th->film(5, film.string());
+        r.choose(5, 0, bigSrt.string());
+        r.ask(5, 0);
+        CHECK(r.done(120), "a 25 000 soros felirat megállt a korlátnál");
+        bool ordered = true;
+        for (size_t i = 1; i < r.lines.size(); ++i) if (r.lines[i].t < r.lines[i - 1].t) ordered = false;
+        CHECK(r.lines.size() == Thumbs::kMaxTextLines && ordered, "pontosan %zu sor, jó sorrendben (jött: %zu)", Thumbs::kMaxTextLines, r.lines.size());
+    }
+
+    std::printf("[12] Bezárás olvasás közben\n");
     r.th->film(5, film.string());
     r.ask(5, 300);
     r.wait([&] { return !r.events.empty(); }, 20);

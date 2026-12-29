@@ -106,6 +106,37 @@ describe("a billentyűk tárolója", () => {
     expect((await import("@/store/keysStore")).useKeysStore.getState().keys).toEqual(KEY_DEFAULTS);
   });
 
+  it("sérült tárolt érték (kisbetűs, ismeretlen nevű, rossz sorrendű módosító) kimarad; a szabályos és ékezetes megmarad", async () => {
+    localStorage.setItem(STORAGE_KEYS, JSON.stringify({
+      play: "a",                  // kisbetűs: nem szabályos
+      mute: "Ismeretlen",         // ismeretlen billentyűnév
+      fullscreen: "Shift+Alt+F",  // rossz sorrendű módosítók
+      snapshot: "Ctrl+B",         // nem Mod+
+      subtitles: "ö",             // kisbetűs ékezetes
+      seekBack: "Shift+?",        // írásjel Shift+-szal Alt/Mod nélkül
+      seekForward: "Alt+Shift+B", // szabályos
+      volumeUp: "Ű",              // szabályos ékezetes
+      volumeDown: "Ж",            // szabályos nem latin nagybetű
+      framePrev: "あ",            // szabályos nem latin (kis/nagybetű nélküli)
+      frameNext: "F2",            // szabályos elnevezett
+    }));
+    vi.resetModules();
+    const fresh = await import("@/store/keysStore");
+    const st = fresh.useKeysStore.getState();
+    expect(st.own).toEqual({ seekForward: "Alt+Shift+B", volumeUp: "Ű", volumeDown: "Ж", framePrev: "あ", frameNext: "F2" });
+    expect(st.keys.play).toBe(KEY_DEFAULTS.play);
+    expect(st.keys.mute).toBe(KEY_DEFAULTS.mute);
+    expect(st.keys.fullscreen).toBe(KEY_DEFAULTS.fullscreen);
+    expect(st.keys.snapshot).toBe(KEY_DEFAULTS.snapshot);
+    expect(st.keys.subtitles).toBe(KEY_DEFAULTS.subtitles);
+    expect(st.keys.seekBack).toBe(KEY_DEFAULTS.seekBack);
+    expect(st.keys.seekForward).toBe("Alt+Shift+B");
+    expect(st.keys.volumeUp).toBe("Ű");
+    expect(st.keys.volumeDown).toBe("Ж");
+    expect(st.keys.framePrev).toBe("あ");
+    expect(st.keys.frameNext).toBe("F2");
+  });
+
   it("gépelés közben a karaktert adó billentyű nem művelet, a Ctrl-os és az Altos igen (Macen az Option ír); a vezérlők a saját billentyűiket megtartják", () => {
     const at = (html: string, init: KeyboardEventInit) => {
       const d = document.createElement("div");

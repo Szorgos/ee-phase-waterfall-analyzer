@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { useAppStore } from "@/store/appStore";
 import { useKeysStore } from "@/store/keysStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { bindNativeVideo, TEXT_STALL_MS, useVideoStore } from "@/store/videoStore";
+import { bindNativeVideo, MAX_TEXT_LINES, TEXT_STALL_MS, useVideoStore } from "@/store/videoStore";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import type { ServerMessage, VideoStateMessage } from "@/ws/protocol";
 import * as session from "@/ws/session";
@@ -233,6 +233,39 @@ describe("Felirat lap, 2. kör", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("felirat olvasása: 25 000 soros feliratnál a korlátnál megáll, a végére illő darabot nem másolja újra, a sorrend jó", () => {
+    const chunk = (start: number, count: number) => Array.from({ length: count }, (_, i) => ({ t: (start + i) * 0.1, text: `Sor ${start + i}` }));
+    const isOrdered = (list: ReadonlyArray<{ t: number }>) => list.every((l, i) => i === 0 || l.t >= list[i - 1]!.t);
+    start(SUB);
+    act(() => useVideoStore.getState().askText());
+    event({ event: "lines", token: 7, from: 0, to: 1000, lines: chunk(0, 10_000), done: false });
+    const refAfterFirst = useVideoStore.getState().text!.list;
+    expect(refAfterFirst).toHaveLength(10_000);
+    // Időben a végére illő darab: a lista referenciája marad (nincs teljes másolás/újrarendezés)
+    event({ event: "lines", token: 7, from: 1000, to: 1800, lines: chunk(10_000, 8_000), done: false });
+    expect(useVideoStore.getState().text!.list).toBe(refAfterFirst);
+    expect(useVideoStore.getState().text!.list).toHaveLength(18_000);
+    // A harmadik darab túllépné a 20 000-es korlátot (összesen 25 000 sor)
+    event({ event: "lines", token: 7, from: 1800, to: 2500, lines: chunk(18_000, 7_000), done: false });
+    const capped = useVideoStore.getState().text!;
+    expect(capped.list).toHaveLength(MAX_TEXT_LINES);
+    expect(capped.done).toBe(true);
+    expect(capped.list[0]).toEqual({ t: 0, text: "Sor 0" });
+    expect(capped.list[MAX_TEXT_LINES - 1]).toEqual({ t: (MAX_TEXT_LINES - 1) * 0.1, text: `Sor ${MAX_TEXT_LINES - 1}` });
+    expect(isOrdered(capped.list)).toBe(true);
+
+    // Kevert sorrendben (előbb a film vége, utána az eleje) is a korlátnál áll meg, jó időrendben
+    state({ ...SUB, sid: 4 });
+    act(() => useVideoStore.getState().askText());
+    event({ event: "lines", token: 7, from: 1000, to: 2500, lines: chunk(10_000, 15_000), done: false });
+    event({ event: "lines", token: 7, from: 0, to: 1000, lines: chunk(0, 10_000), done: false });
+    const mixed = useVideoStore.getState().text!;
+    expect(mixed.list).toHaveLength(MAX_TEXT_LINES);
+    expect(mixed.done).toBe(true);
+    expect(mixed.list[0]!.t).toBe(0);
+    expect(isOrdered(mixed.list)).toBe(true);
   });
 
   it("az igazítás darabja és az olvasásé nem keveredik", () => {
