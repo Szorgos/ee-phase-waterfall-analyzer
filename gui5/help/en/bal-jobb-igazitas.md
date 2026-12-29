@@ -31,7 +31,8 @@ You do not have to start it. If the difference is large enough in a measurement 
 ## What does it change?
 - It delays the speaker that arrives earlier and lowers the louder one. It never boosts anything.
 - It uses the [Channels and dither](ui:os.title) module, where you can also see the numbers.
-- If you already had a setting there, the measured value replaces it; the two are not added together.
+- If you already had a setting there, the measured value replaces the difference between the two sides. What both sides share, such
+  as a delay set for the subwoofer or a lower level, stays.
 - It stays in place after you apply or undo the room correction.
 
 ## What will you hear?

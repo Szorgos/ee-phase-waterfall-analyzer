@@ -21,7 +21,7 @@ vi.mock("@/ws/session", () => ({
   changeTargetAndReconnect: () => {},
 }));
 
-import { compensates, fitsMeasurement, judgeLr, LR_ALIGN_LIMITS, lrOutputs, pointLr, type LrNumbers } from "@/dsp/lrAlign";
+import { compensates, fitsMeasurement, judgeLr, LR_ALIGN_LIMITS, lrOutputs, outputsInRange, pointLr, type LrNumbers } from "@/dsp/lrAlign";
 import { PROFILE_CHAIN_CAP } from "@/dsp/profileChain";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -45,7 +45,7 @@ describe("a szabályok", () => {
     [-1, 2, { delayL: 0, delayR: 1, gainL: 0, gainR: -2 }],
     [-1, -2, { delayL: 0, delayR: 1, gainL: -2, gainR: 0 }],
   ])("előjel: %d ms, %d dB – a korábbi késik, a hangosabb halkul", (d, l, want) => {
-    const out = lrOutputs(lr(d, l), BOTH, { delayL: 9, delayR: 8, gainL: 3, gainR: 4 });
+    const out = lrOutputs(lr(d, l), BOTH, ZERO);
     expect(out).toEqual(want);
     // A beállítás épp a mért különbséget oltja ki, és egyik csatornát sem erősíti
     expect(compensates(out)).toEqual({ delayMs: d, levelDb: l });
@@ -54,6 +54,22 @@ describe("a szabályok", () => {
     expect(fitsMeasurement(out, lr(d, l))).toBe(true);
     expect(fitsMeasurement(out, lr(-d, l))).toBe(false);
     expect(fitsMeasurement(out, lr(d, -l))).toBe(false);
+  });
+
+  it.each([[1, 1], [1, -1], [-1, 1], [-1, -1]])("a közös szint és késleltetés marad: %d ms, %d dB", (d, l) => {
+    const out = lrOutputs(lr(d, l), BOTH, { delayL: 8, delayR: 8, gainL: -6, gainR: -6 });
+    expect(Math.max(out.gainL, out.gainR)).toBe(-6);
+    expect(Math.min(out.gainL, out.gainR)).toBe(-7);
+    expect(Math.min(out.delayL, out.delayR)).toBe(8);
+    expect(compensates(out)).toEqual({ delayMs: d, levelDb: l });
+    // Eltérő kézi szintnél a különbség lecserélődik, de a hangosabb oldal szintje fölé egyik sem mehet
+    expect(Math.max(...Object.values(lrOutputs(lr(d, l), { delay: false, level: true }, { delayL: 0, delayR: 0, gainL: -4, gainR: -9 })).slice(2))).toBe(-4);
+  });
+
+  it("a motor határán túl nem ajánlható", () => {
+    expect(outputsInRange({ delayL: 50, delayR: 49, gainL: -24, gainR: -20 })).toBe(true);
+    expect(outputsInRange({ ...ZERO, delayL: 50.1 })).toBe(false);
+    expect(outputsInRange({ ...ZERO, gainR: -24.1 })).toBe(false);
   });
 
   it("a nem kért rész marad", () => {
@@ -204,6 +220,7 @@ beforeEach(() => {
   useDspStore.setState(INITIAL.dsp, true);
   useToolsStore.setState(INITIAL.tools, true);
   useLrAlignStore.setState({ memory: null, phase: "idle", check: null, skipped: null });
+  vi.useRealTimers();
   useAppStore.setState({ lang: "hu", connectionPhase: "connected", activeView: "tools", toolsPage: "measure" });
   useSystemStore.setState({ activeModal: null, lastStatus: null });
   useDspStore.setState({ caps: ["room_analysis", ROOM_VERIFY_CAP, PROFILE_CHAIN_CAP] });
@@ -343,6 +360,75 @@ describe("kiegyenlítés és visszavonás", () => {
     expect(q("lral-failed")).toBeNull();
   });
 
+  it.each([
+    [0.25, -1.2, { delayL: 8.25, delayR: 8, gainL: -7.2, gainR: -6 }],
+    [-0.25, 1.2, { delayL: 8, delayR: 8.25, gainL: -6, gainR: -7.2 }],
+  ])("közös −6 dB és 8 ms: a hang nem hangosodik, a visszavonás az eredetit adja (%d ms, %d dB)", (d, l, want) => {
+    const was = { delayL: 8, delayR: 8, gainL: -6, gainR: -6 };
+    eng = { on: true, out: { ...eng.out, ...was } };
+    sendState();
+    measured(result(d, l));
+    press("btn-lral-apply");
+    expect(heard()).toEqual(want);
+    expect(state()).toBe("done");
+    press("btn-lral-undo");
+    expect(heard()).toEqual(was);
+    expect(eng.on).toBe(true);
+  });
+
+  it("a motor határán túli késleltetésnél nincs ajánlat", () => {
+    eng = { on: true, out: { ...eng.out, delayL: 49.9, delayR: 49.9 } };
+    sendState();
+    measured(result(0.25, -1.2));
+    expect(state()).toBeNull();
+  });
+
+  it("csak a kért részt nézi: a kézi szintkülönbség mellett is kész, nem kérdez újra", () => {
+    eng = { on: true, out: { ...eng.out, gainR: -3 } };
+    sendState();
+    measured(result(0.25, 0.1));
+    press("btn-lral-apply");
+    expect(state()).toBe("done");
+    expect(heard()).toEqual({ delayL: 0.25, delayR: 0, gainL: 0, gainR: -3 });
+  });
+
+  it("újraigazításnál elmaradó válasz: az előző igazítás és a visszavonása megmarad; a késve jövő válasz érvényes", () => {
+    vi.useFakeTimers();
+    measured(result(0.25, -1.2));
+    press("btn-lral-apply");
+    measured(result(-0.5, 2, {}, { id: 2, measured_at: 2000 }));
+    silent = true;
+    press("btn-lral-apply");
+    act(() => vi.advanceTimersByTime(LR_ALIGN_CONFIRM_MS + 10));
+    expect(q("lral-failed")).not.toBeNull();
+    expect(useLrAlignStore.getState().memory?.set).toEqual({ delayL: 0.25, delayR: 0, gainL: -1.2, gainR: 0 });
+    // A motor mégis megkapta: a hibajelzés eltűnik, a visszavonás az első igazítás elé visz
+    eng.out = { ...eng.out, delayL: 0, delayR: 0.5, gainL: 0, gainR: -2 };
+    sendState();
+    expect(q("lral-failed")).toBeNull();
+    expect(state()).toBe("done");
+    silent = false;
+    press("btn-lral-undo");
+    expect(heard()).toEqual(ZERO);
+    expect(eng.on).toBe(false);
+  });
+
+  it("a kapcsolónál a motor nyers állása számít, nem a kattintás után tartott", () => {
+    measured(result(0.25, -1.2));
+    click(q("btn-lral-apply"));
+    push({ type: "state", reason: "sync", modules: { outstage: 0 }, outstage: { ...eng.out, delayL: 0.25, gainL: -1.2 } });
+    expect(state()).toBe("wait");
+    engineRuns();
+    expect(state()).toBe("done");
+  });
+
+  it("helyben megfordított jobb csatorna: a kikapcsolt modult nem kapcsolja be", () => {
+    measured(result(0.25, -1.2));
+    act(() => useDspStore.getState().setOutstage({ invertR: true }));
+    expect(q("btn-lral-apply")).toBeNull();
+    expect(q("btn-lral-module")).not.toBeNull();
+  });
+
   it("felülírja a régi kézi értéket, nem adja hozzá, és ki is írja; a visszavonás azt hozza vissza", () => {
     eng = { on: true, out: { ...eng.out, delayL: 0, delayR: 0.4, gainL: 0, gainR: -3 } };
     sendState();
@@ -420,8 +506,57 @@ describe("kiegyenlítés és visszavonás", () => {
   });
 });
 
+describe("az aktív profil", () => {
+  const entry = (extra: object) => ({ bands: [], preamp: 0, ...extra });
+  const doc = (active: string, presets: object) => act(() => useDspStore.setState({ presetsDoc: { version: 1, active, presets } as never }));
+  const saves = () => sent.filter((m) => m.type === "save_presets");
+  const CHAIN = (o: object) => entry({ chain: { v: 1, modules: { outstage: 1 }, outstage: o } });
+
+  it.each([
+    ["Teljes lánc", CHAIN({ ...ZERO, invertL: 0, invertR: 0 })],
+    ["késleltetést tároló", entry({ delayLMs: 0, delayRMs: 1 })],
+  ])("%s profilba az igazítás és a visszavonás nem íródik magától", (_n, p) => {
+    vi.useFakeTimers();
+    doc("Fejhallgató", { Fejhallgató: p });
+    measured(result(0.25, -1.2));
+    press("btn-lral-apply");
+    act(() => vi.advanceTimersByTime(2000));
+    press("btn-lral-undo");
+    act(() => vi.advanceTimersByTime(2000));
+    expect(saves()).toEqual([]);
+    expect(useDspStore.getState().presetsDoc.presets["Fejhallgató"]).toEqual(p);
+    // Ellenpróba: a felhasználó saját állítása továbbra is mentődik
+    act(() => useDspStore.getState().setModuleEnabled("outstage", true));
+    act(() => useDspStore.getState().setOutstage({ delayR: 3 }));
+    act(() => vi.advanceTimersByTime(2000));
+    expect(saves().length).toBeGreaterThan(0);
+  });
+
+  it("profilváltás vagy láncos mentés után nincs visszavonás egy régi állásra, de a korrekció után is megmarad", () => {
+    doc("A", { A: entry({}), Hangfal: CHAIN({}) });
+    measured(result(0.25, -1.2));
+    press("btn-lral-apply");
+    expect(q("btn-lral-undo")).not.toBeNull();
+    const set = heard();
+    doc("Hangfal", { A: entry({}), Hangfal: CHAIN(set) });
+    expect(state()).toBe("done");
+    expect(q("btn-lral-undo")).toBeNull();
+    act(() => useLrAlignStore.getState().undo());
+    engineRuns();
+    expect(heard()).toEqual(set);
+    // Ugyanabba a profilba mentve is a profil része lett
+    doc("A", { A: CHAIN(set) });
+    expect(q("btn-lral-undo")).toBeNull();
+    applyCorrection();
+    expect(heard()).toEqual(set);
+    undoCorrection();
+    expect(heard()).toEqual(set);
+  });
+});
+
 describe("együtt a szobakorrekcióval", () => {
-  const SET = { delayL: 0.25, delayR: 0, gainL: -1.2, gainR: 0 };
+  // A kézi közös 1,5 ms-ra kerül rá a különbség
+  const SET = { delayL: 1.75, delayR: 1.5, gainL: -1.2, gainR: 0 };
   beforeEach(() => {
     // Kézi, közös késleltetés a mérés előtt: a korrekció ezt nullázza, a visszavonása visszahozza
     eng = { on: true, out: { ...eng.out, delayL: 1.5, delayR: 1.5 } };
@@ -486,6 +621,16 @@ describe("együtt a szobakorrekcióval", () => {
     expect(heard()).toEqual(SET);
   });
 
+  it("a dither közbeni kézi állítását az újraállítás nem írja vissza", () => {
+    press("btn-lral-apply");
+    act(() => useDspStore.getState().setOutstage({ dither: 1 }));
+    engineRuns();
+    applyCorrection();
+    undoCorrection();
+    expect(eng.out.dither).toBe(1);
+    expect(heard()).toEqual(SET);
+  });
+
   it("igazítás nélkül a korrekció útja a régi: egy üzenettel sem több", () => {
     applyCorrection();
     expect(sent.filter((m) => m.type === "set_outstage" || m.type === "get_state")).toHaveLength(0);
@@ -527,6 +672,15 @@ describe("ellenőrző mérés", () => {
     press("btn-lral-apply");
     expect(text("lral-text")).toContain(tt("lral.notChecked"));
     measured(verify(0.02, -0.1, 2));
+    expect(text("lral-text")).toContain(tt("lral.notChecked"));
+  });
+
+  it("telefonos ellenőrzés nem számít visszamérésnek", () => {
+    const mic = { mic_id: "helyi" };
+    measured(result(0.25, -1.2, {}, mic));
+    press("btn-lral-apply");
+    const phone = verify(0.02, -0.1);
+    measured({ ...phone, points: [{ ...phone.points![0]!, ...mic }], remote_mic: true });
     expect(text("lral-text")).toContain(tt("lral.notChecked"));
   });
 

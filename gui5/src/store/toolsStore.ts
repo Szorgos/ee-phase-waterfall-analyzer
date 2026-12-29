@@ -843,6 +843,7 @@ function restoreRoomSnapshot(snap: RoomPreApplySnapshot, abOriginal: boolean): v
       invertR: snap.invertR,
     })
   );
+  useLrAlignStore.getState().reassert();
 }
 
 /** R1: a kérés azonosítója (`req`) → az elemzés kulcsa; a válasz és a hiba ezzel párosul. */
@@ -1444,7 +1445,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       const before = get().room;
       const known = !freshRaw && isEngineMeasurement(before, Array.isArray(m.points) ? m.points : []);
       const kept = freshRaw || known ? null : loadRoomFilters(m);
-      if (m.verify === true) useLrAlignStore.getState().noteVerify(pointLr(m.points?.[0]), m.verify_points ?? []);
+      // Telefonos ellenőrző mérés nem számít visszamérésnek
+      if (m.verify === true && m.remote_mic !== true) useLrAlignStore.getState().noteVerify(pointLr(m.points?.[0]), m.verify_points ?? []);
       const carry = (off: RoomBandOff) => carryRoomBandOff(before.result, m, off);
       const filters = known
         ? { bandOff: carry(before.bandOff), appliedBandOff: carry(before.appliedBandOff) }

@@ -16,6 +16,9 @@ export const LR_ALIGN_LIMITS = {
   maxLevelDb: 6,
   /** Ennél zajosabb mérésből nem ajánl. */
   minSnrDb: 20,
+  /** A kimeneti fokozat határai (`out_stage.hpp`): ezen túl a motor levágná, és a két oldal különbsége nem lenne pontos. */
+  engineMaxDelayMs: 50,
+  engineMinGainDb: -24,
 } as const;
 
 /** A motor a `state`-ben két tizedesre kerekít. */
@@ -66,18 +69,47 @@ export function judgeLr(n: LrNumbers, snrDb: number, polarity: LrPolarityLevel |
 
 const abs2 = (v: number) => Math.round(Math.abs(v) * 100) / 100;
 
-/** A beállítandó értékek. A nem kért rész a `base`-é marad; a kért rész felülírja a régit (a mérés a nyers különbséget adja). */
-export function lrOutputs(n: LrNumbers, part: { delay: boolean; level: boolean }, base: LrOutputs): LrOutputs {
+/** A kérdésben szereplő részek: csak ezeket állítja a gomb. */
+export interface LrParts {
+  delay: boolean;
+  level: boolean;
+}
+
+/** A két oldal közös késleltetése és szintje: ezt az igazítás nem változtatja (például mélynyomóhoz állított késés, közös halkítás). */
+const commonDelay = (o: Pick<LrOutputs, "delayL" | "delayR">) => Math.min(o.delayL, o.delayR);
+const commonGain = (o: LrOutputs) => Math.max(o.gainL, o.gainR);
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * A beállítandó értékek. A nem kért rész a `base`-é marad. A kért résznél a két oldal különbsége íródik felül (a mérés a nyers
+ * különbséget adja), a közös rész marad: a késés arra adódik rá, a halkítás abból vonódik le, így egyik oldal sem lesz hangosabb nála.
+ */
+export function lrOutputs(n: LrNumbers, part: LrParts, base: LrOutputs): LrOutputs {
   const out = { ...base };
   if (part.delay) {
-    out.delayL = n.delayMs > 0 ? abs2(n.delayMs) : 0;
-    out.delayR = n.delayMs < 0 ? abs2(n.delayMs) : 0;
+    const common = commonDelay(base);
+    out.delayL = round2(common + (n.delayMs > 0 ? abs2(n.delayMs) : 0));
+    out.delayR = round2(common + (n.delayMs < 0 ? abs2(n.delayMs) : 0));
   }
   if (part.level) {
-    out.gainL = n.levelDb < 0 ? -abs2(n.levelDb) : 0;
-    out.gainR = n.levelDb > 0 ? -abs2(n.levelDb) : 0;
+    const common = commonGain(base);
+    out.gainL = round2(common - (n.levelDb < 0 ? abs2(n.levelDb) : 0));
+    out.gainR = round2(common - (n.levelDb > 0 ? abs2(n.levelDb) : 0));
   }
   return out;
+}
+
+/** Befér-e a motor határai közé; ha nem, az igazítás nem ajánlható. */
+export function outputsInRange(o: LrOutputs): boolean {
+  const L = LR_ALIGN_LIMITS;
+  return Math.max(o.delayL, o.delayR) <= L.engineMaxDelayMs && Math.min(o.gainL, o.gainR) >= L.engineMinGainDb;
+}
+
+/** Egy visszaállított késleltetés (a korrekció előtti) közös része, az igazítás bal–jobb különbségével. */
+export function delaysOnto(snap: { delayL: number; delayR: number }, set: LrOutputs): { delayL: number; delayR: number } {
+  const from = commonDelay(set);
+  const to = commonDelay(snap);
+  return { delayL: round2(to + set.delayL - from), delayR: round2(to + set.delayR - from) };
 }
 
 export function sameOutputs(a: LrOutputs, b: LrOutputs): boolean {
@@ -89,11 +121,12 @@ export function compensates(o: LrOutputs): { delayMs: number; levelDb: number } 
   return { delayMs: o.delayL - o.delayR, levelDb: o.gainL - o.gainR };
 }
 
-/** Megfelel-e a szóló beállítás a mérésnek: a maradék mindkét része a kérdezési küszöb alatt van. */
-export function fitsMeasurement(o: LrOutputs, n: LrNumbers): boolean {
+/** Megfelel-e a szóló beállítás a mérésnek: a maradék a vizsgált részekben a kérdezési küszöb alatt van. */
+export function fitsMeasurement(o: LrOutputs, n: LrNumbers, part: LrParts = { delay: true, level: true }): boolean {
   const c = compensates(o);
   return (
-    Math.abs(c.delayMs - n.delayMs) < LR_ALIGN_LIMITS.askDelayMs && Math.abs(c.levelDb - n.levelDb) < LR_ALIGN_LIMITS.askLevelDb
+    (!part.delay || Math.abs(c.delayMs - n.delayMs) < LR_ALIGN_LIMITS.askDelayMs) &&
+    (!part.level || Math.abs(c.levelDb - n.levelDb) < LR_ALIGN_LIMITS.askLevelDb)
   );
 }
 
@@ -102,7 +135,7 @@ export type LrSide = "left" | "right";
  * Egy különbség szavakba öntése: melyik oldal szól később és melyik halkabban. `null`: abban a részben nincs mit mondani.
  * A `same` / `cross` a mondat alakját dönti el (egy oldal vagy a kettő külön).
  */
-export function lrWording(delayMs: number, levelDb: number, part: { delay: boolean; level: boolean }) {
+export function lrWording(delayMs: number, levelDb: number, part: LrParts) {
   const late: LrSide = delayMs > 0 ? "right" : "left";
   const quiet: LrSide = levelDb < 0 ? "right" : "left";
   const form = part.delay && part.level ? (late === quiet ? "same" : "cross") : part.delay ? "delay" : "level";

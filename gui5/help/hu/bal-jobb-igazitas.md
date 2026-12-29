@@ -31,7 +31,8 @@ a grafikonok alatt megjelenik a kérdés.
 ## Mit állít át?
 - A korábban érkező hangfalat késlelteti, a hangosabbat halkítja. Semmit nem erősít.
 - A [Csatornák és dither](ui:os.title) modult használja, ott a számok is láthatók.
-- Ha már volt ott beállításod, a mért érték felülírja, nem adódik hozzá.
+- Ha már volt ott beállításod, a két oldal közti különbséget a mért érték felülírja. Ami mindkét oldalon közös, például a
+  mélynyomóhoz beállított késleltetés vagy a halkítás, megmarad.
 - A szobakorrekció alkalmazása és visszavonása után is megmarad.
 
 ## Mit hallasz tőle?

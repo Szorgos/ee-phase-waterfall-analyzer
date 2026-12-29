@@ -2,13 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Cable, CheckCircle2, ClipboardCheck, Info, Mic, MoveHorizontal, Save, SlidersHorizontal, TriangleAlert, Undo2 } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
 import { ReasonButton } from "@/components/ReasonButton";
-import { compensates, fitsMeasurement, judgeLr, lrOutputs, lrWording, otherSide, pointLr, sameOutputs, type LrNumbers } from "@/dsp/lrAlign";
+import { compensates, fitsMeasurement, judgeLr, lrOutputs, lrWording, otherSide, outputsInRange, pointLr, sameOutputs, type LrNumbers } from "@/dsp/lrAlign";
 import { outstageRestNeutral } from "@/dsp/outstageNeutral";
 import { PROFILE_CHAIN_CAP } from "@/dsp/profileChain";
 import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { useLrAlignStore } from "@/store/lrAlignStore";
+import { lrAlignUndoable, useLrAlignStore } from "@/store/lrAlignStore";
 import { useSubAlignStore } from "@/store/subAlignStore";
 import { useSystemStore } from "@/store/systemStore";
 import { hasRoomVerifyCap, lrBassFields, useToolsStore } from "@/store/toolsStore";
@@ -42,6 +42,7 @@ export function LrAlignStrip({ t }: { t: T }) {
   const local = useDspStore((s) => s.outstage);
   const localOn = useDspStore((s) => s.modules.outstage);
   const caps = useDspStore((s) => s.caps);
+  const presetsDoc = useDspStore((s) => s.presetsDoc);
   const zone = useDspStore((s) => s.editZone !== 0);
   const crossover = useDspStore((s) => s.multiout?.enabled === true && s.multiout.mode === "crossover");
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
@@ -53,7 +54,10 @@ export function LrAlignStrip({ t }: { t: T }) {
 
   const waiting = phase === "applying" || phase === "undoing";
   // A modul paneljén végzett helyi módosítást a motor nem küldi vissza: ilyenkor a sáv is rákérdez
-  const outOfSync = engine !== null && !zone && (engine.on !== localOn || !sameOutputs(engine, local));
+  const outOfSync =
+    engine !== null &&
+    !zone &&
+    (engine.on !== localOn || !sameOutputs(engine, local) || engine.invertL !== local.invertL || engine.invertR !== local.invertR);
   useEffect(() => {
     if (!outOfSync || !connected || waiting) return;
     const id = window.setTimeout(() => askEngineState(), 300);
@@ -68,7 +72,7 @@ export function LrAlignStrip({ t }: { t: T }) {
   if (!n && !mine) return null;
   const judged = n && point ? judgeLr(n, point.snr_db, lrBassFields(result)?.level ?? null) : null;
   const now = compensates(engine);
-  const fits = n !== null && engine.on && fitsMeasurement(engine, n);
+  const fits = n !== null && engine.on && fitsMeasurement(engine, n, judged?.kind === "ask" ? judged : undefined);
   const done = judged === null || (judged.kind !== "no" && fits && (mine || judged.kind === "ask"));
   const key = `${point?.id ?? ""}|${point?.measured_at ?? ""}`;
 
@@ -79,7 +83,7 @@ export function LrAlignStrip({ t }: { t: T }) {
   const both = (x: LrNumbers) => amount(x.delayMs, x.levelDb, BOTH);
 
   const reason = !connected ? t("mcal.err.not_sent") : sweepRunning ? t("why.sweepRunning") : waiting || outOfSync ? t("why.busy") : null;
-  const undoBtn = mine && (
+  const undoBtn = mine && lrAlignUndoable(memory, presetsDoc) && (
     <ReasonButton className="aq-btn" reason={reason} onClick={undo} data-testid="btn-lral-undo">
       <Undo2 size={13} aria-hidden="true" />
       <span>{t("room.undoBtn")}</span>
@@ -100,6 +104,20 @@ export function LrAlignStrip({ t }: { t: T }) {
     >
       <Mic size={13} aria-hidden="true" />
       <span>{t("meas.new")}</span>
+    </button>
+  );
+  const moduleBtn = (
+    <button
+      type="button"
+      className="aq-btn"
+      onClick={() => {
+        setSelectedModule("outstage");
+        setActiveView("sound");
+      }}
+      data-testid="btn-lral-module"
+    >
+      <SlidersHorizontal size={13} aria-hidden="true" />
+      <span>{t("lrpol.openModule")}</span>
     </button>
   );
   const strip = (state: "ask" | "done" | "no" | "even" | "wait", Icon: typeof Info, title: string, lines: string[], buttons?: ReactNode) => (
@@ -140,7 +158,7 @@ export function LrAlignStrip({ t }: { t: T }) {
                 ? t(still ? "lral.checkedStill" : "lral.checked", { before: both(checked.before), now: both(checked.now) })
                 : t("lral.notChecked"),
             ...(bypassed ? [] : [t("lral.notBitPerfect")]),
-            ...(mine && chain ? [t("lral.saveHint", { tag: t("chainp.tag") })] : []),
+            ...(mine && chain && lrAlignUndoable(memory, presetsDoc) ? [t("lral.saveHint", { tag: t("chainp.tag") })] : []),
             ...(subAligned ? [t("lral.subHint")] : []),
           ],
           <>
@@ -158,7 +176,7 @@ export function LrAlignStrip({ t }: { t: T }) {
                 <span>{t("verify.openBtn")}</span>
               </ReasonButton>
             )}
-            {mine && chain && (
+            {mine && chain && lrAlignUndoable(memory, presetsDoc) && (
               <ReasonButton className="aq-btn" reason={reason} onClick={() => setSaveOpen(true)} data-testid="btn-lral-save">
                 <Save size={13} aria-hidden="true" />
                 <span>{t("room.saveProfileBtn")}</span>
@@ -220,7 +238,7 @@ export function LrAlignStrip({ t }: { t: T }) {
 
   if (judged.kind === "even") {
     return mine
-      ? strip("no", Info, t("lral.stale"), [], undoBtn)
+      ? strip("no", Info, t("lral.stale"), [], undoBtn || moduleBtn)
       : strip("even", CheckCircle2, t("lral.even"), []);
   }
 
@@ -228,8 +246,9 @@ export function LrAlignStrip({ t }: { t: T }) {
   const w = lrWording(n.delayMs, n.levelDb, judged);
   // Az új beállítás alapja: élő igazításnál az előtte volt értékek, így a most nem kért rész régi igazítása is megszűnik
   const next = lrOutputs(n, judged, mine && memory ? memory.before : local);
+  if (!outputsInRange(next)) return null;
   const restOn = localOn && engine.on;
-  const canSwitchOn = restOn || (engine.restNeutral === true && !engine.invertR && outstageRestNeutral({ ...local, invertR: false }) === true);
+  const canSwitchOn = restOn || (engine.restNeutral === true && !engine.invertR && !local.invertR && outstageRestNeutral({ ...local, invertR: false }) === true);
   const old = { delay: judged.delay && said(now.delayMs), level: judged.level && said(now.levelDb) };
   return strip(
     "ask",
@@ -246,22 +265,11 @@ export function LrAlignStrip({ t }: { t: T }) {
         <span>{t("lral.notNow")}</span>
       </button>
       {canSwitchOn ? (
-        <ReasonButton className="aq-btn aq-lral-yes" reason={reason} onClick={() => apply(next)} data-testid="btn-lral-apply">
+        <ReasonButton className="aq-btn aq-lral-yes" reason={reason} onClick={() => apply(next, { delay: judged.delay, level: judged.level })} data-testid="btn-lral-apply">
           <span>{t("lral.yes")}</span>
         </ReasonButton>
       ) : (
-        <button
-          type="button"
-          className="aq-btn"
-          onClick={() => {
-            setSelectedModule("outstage");
-            setActiveView("sound");
-          }}
-          data-testid="btn-lral-module"
-        >
-          <SlidersHorizontal size={13} aria-hidden="true" />
-          <span>{t("lrpol.openModule")}</span>
-        </button>
+        moduleBtn
       )}
     </>
   );
