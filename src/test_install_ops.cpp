@@ -1143,6 +1143,63 @@ int main() {
         g_scheduled.clear();
     }
 
+    // ---------------------------------------------------------------- 4b. eltávolítás: a mentett beállítások
+    {
+        std::printf("\nEltávolítás: a mentett beállítások (a gép valódi adatmappáihoz nem nyúl)\n");
+        const std::wstring home = joinPath(tmp, L"adatok");
+        const std::vector<std::wstring> parents = { joinPath(home, L"ProgramData"), joinPath(home, L"Local"), L"", joinPath(home, L"Roaming") };
+        const std::wstring roam = parents[3], ours = joinPath(roam, L"Aqulify"), other = joinPath(roam, L"Aqulify Remote"),
+                           music = joinPath(home, L"Zene");
+        for (const auto& d : { joinPath(parents[0], L"Aqulify"), joinPath(parents[1], L"Aqulify"), joinPath(ours, L"measurements"), other, music }) createDirs(d);
+        writeText(joinPath(parents[0], L"Aqulify\\params.bin"), "x");
+        writeText(joinPath(ours, L"presets.json"), "{}");
+        writeText(joinPath(ours, L"measurements\\1.json"), "{}");
+        writeText(joinPath(other, L"idegen.txt"), "idegen");
+        writeText(joinPath(music, L"szam.flac"), "zene");
+        const bool link = makeJunction(joinPath(ours, L"zene-hivatkozas"), music);
+
+        // Ugyanaz a két lépés, mint az eltávolítóban: kérdés, majd csak igen esetén törlés
+        int asked = 0;
+        auto uninstall = [&](bool silent, int answer) {
+            return savedDataRemovalWanted(silent, [&] { ++asked; return answer; }) ? removeSavedData(parents) : std::vector<std::wstring>{};
+        };
+        auto intact = [&] {
+            return exists(joinPath(parents[0], L"Aqulify\\params.bin")) && exists(joinPath(parents[1], L"Aqulify")) &&
+                   exists(joinPath(ours, L"presets.json")) && exists(joinPath(ours, L"measurements\\1.json"));
+        };
+        uninstall(true, IDYES);
+        CHECK(asked == 0 && intact(), "csendes eltávolítás: nem kérdez, és minden beállítás megmarad");
+        uninstall(false, IDNO);
+        CHECK(asked == 1 && intact(), "„Nem” válasznál minden beállítás megmarad");
+        uninstall(false, IDCANCEL);
+        CHECK(intact(), "ami nem „Igen”, attól sem töröl");
+        std::vector<std::wstring> left = uninstall(false, IDYES);
+        CHECK(left.empty() && !exists(ours) && !exists(joinPath(parents[0], L"Aqulify")) && !exists(joinPath(parents[1], L"Aqulify")),
+              "„Igen” válasznál mindhárom adatmappa törlődik, a profiloké is");
+        CHECK(readText(joinPath(other, L"idegen.txt")) == "idegen" && exists(parents[0]) && exists(parents[1]), "a mellettük lévő idegen mappa és a szülőmappák megmaradnak");
+        CHECK(link && readText(joinPath(music, L"szam.flac")) == "zene", "a mappából kifelé mutató hivatkozást nem követi: a zenefájl megmarad");
+        CHECK(uninstall(false, IDYES).empty(), "hiányzó adatmappák: nincs teendő");
+
+        // Ha maga az adatmappa hivatkozás, csak a hivatkozás tűnik el; ha a szülője az, nem töröl, és ezt meg is mondja
+        const bool swapped = makeJunction(ours, music);
+        left = uninstall(false, IDYES);
+        CHECK(swapped && left.empty() && !exists(ours) && readText(joinPath(music, L"szam.flac")) == "zene",
+              "hivatkozásra cserélt adatmappa: csak a hivatkozás törlődik, a célja nem");
+        const std::wstring gate = joinPath(home, L"Atjaro");
+        createDirs(ours);
+        writeText(joinPath(ours, L"presets.json"), "{}");
+        const bool gated = makeJunction(gate, roam);
+        left = removeSavedData({ gate });
+        CHECK(gated && left.size() == 1 && left[0] == leftBehindText(joinPath(gate, L"Aqulify"), true) && exists(joinPath(ours, L"presets.json")),
+              "hivatkozáson át elért szülőmappa: nem töröl, és megnevezi a helyén maradt mappát");
+        RemoveDirectoryW(gate.c_str());
+
+        const std::vector<std::wstring> real = savedDataParents();   // csak a lista, törlés nélkül
+        CHECK(real.size() == 3 && real[2] == knownFolder(FOLDERID_RoamingAppData) && !real[2].empty(), "a valódi lista a profilok mappáját is tartalmazza");
+        deleteTreeImpl(home, Defer::Never);
+        g_scheduled.clear();
+    }
+
     // ---------------------------------------------------------------- 5. régi program: beállítások és telepítési mappa
     std::printf("\n[5] Régi program: a beállítások átvétele és a régi telepítési mappa\n");
     {

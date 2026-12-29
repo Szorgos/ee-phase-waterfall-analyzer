@@ -61,7 +61,7 @@
   "setup.uninstallName": "Odinstalovat Aqulify",
   "setup.phaseDone": "Hotovo.",
   "uninst.confirm": "Opravdu chcete odinstalovat Aqulify?\n\nEqualizer APO zůstane zachován; z jeho řetězce bude odstraněn pouze plugin Aqulify.",
-  "uninst.removeData": "Přejete si smazat také uložená nastavení (pásma EQ, načtenou impulsní odezvu)?",
+  "uninst.removeData": "Smazat také uložená nastavení? Je to trvalé a nelze to vrátit zpět.\n\nPřijdete o nastavení EQ, profily, seznamy skladeb, uložená měření místnosti a spárovaná zařízení.\n\nVaše hudební soubory zůstanou na svém místě.",
   "uninst.done": "Aqulify bylo úspěšně odinstalováno.",
   "uninst.foreignLeft": "Instalační složka obsahovala i soubory, které nepatří k Aqulify, proto byla spolu s nimi ponechána: {path}",
   "uninst.cableNote": "Audiokabel VB-CABLE zůstal v počítači, protože není součástí Aqulify. Pokud jej už nepotřebujete, můžete jej odebrat v nainstalovaných aplikacích Windows („{name}“) nebo instalátorem výrobce ({url}).",

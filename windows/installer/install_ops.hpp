@@ -747,6 +747,27 @@ inline bool deleteTreeLogged(const std::wstring& dir, const Logger& log, std::ve
     return gone;
 }
 
+// ------------------------------------------------------------------ eltávolítás: a mentett beállítások
+/** Csendes eltávolításnál nincs kérdés, és semmi nem törlődik; különben csak a kifejezett „Igen” számít. */
+inline bool savedDataRemovalWanted(bool silent, const std::function<int()>& ask) { return !silent && ask() == IDYES; }
+
+/** Az `Aqulify` nevű adatmappák szülői: a plugin adatai, a naplók és a felület adatai, a profilok és listák. */
+inline std::vector<std::wstring> savedDataParents() {
+    return { knownFolder(FOLDERID_ProgramData), knownFolder(FOLDERID_LocalAppData), knownFolder(FOLDERID_RoamingAppData) };
+}
+
+/**
+ * A mentett beállítások törlése: minden szülőmappában csak az `Aqulify` nevű mappa, a deleteTree biztonságos útján
+ * (hivatkozást nem követ, a tényleges helyet ellenőrzi). Az ismeretlen (üres) szülő kimarad.
+ * @return a helyükön maradt mappák szövege; üres, ha minden törlődött.
+ */
+inline std::vector<std::wstring> removeSavedData(const std::vector<std::wstring>& parents) {
+    std::vector<std::wstring> left;
+    for (const auto& p : parents)
+        if (!p.empty()) deleteTreeLogged(joinPath(p, L"Aqulify"), nullptr, &left);
+    return left;
+}
+
 // ------------------------------------------------------------------ eltávolítás: csak a saját fájlok
 /**
  * A régi verziók által telepített, a mostani csomagban már nem szereplő fájlok (a telepítési mappához képest).

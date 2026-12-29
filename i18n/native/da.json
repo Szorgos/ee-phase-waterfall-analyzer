@@ -61,7 +61,7 @@
   "setup.uninstallName": "Afinstaller Aqulify",
   "setup.phaseDone": "Færdig.",
   "uninst.confirm": "Er du sikker på, at du vil afinstallere Aqulify?\n\nEqualizer APO bevares; kun Aqulify-pluginet fjernes fra kæden.",
-  "uninst.removeData": "Vil du også slette gemte indstillinger (EQ-bånd, indlæst impulsrespons)?",
+  "uninst.removeData": "Vil du også slette de gemte indstillinger? Det er permanent og kan ikke fortrydes.\n\nDu mister dine EQ-indstillinger, profiler, playlister, gemte rummålinger og parrede enheder.\n\nDine musikfiler bliver, hvor de er.",
   "uninst.done": "Aqulify er blevet afinstalleret.",
   "uninst.foreignLeft": "Installationsmappen indeholdt også filer, der ikke hører til Aqulify, så mappen blev bevaret sammen med dem: {path}",
   "uninst.cableNote": "VB-CABLE-lydkablet blev på computeren, fordi det ikke er en del af Aqulify. Hvis du ikke længere har brug for det, kan du fjerne det under installerede apps i Windows (“{name}”) eller med producentens installationsprogram ({url}).",

@@ -61,7 +61,7 @@
   "setup.uninstallName": "Desinstalar Aqulify",
   "setup.phaseDone": "Concluído.",
   "uninst.confirm": "Tem certeza de que deseja desinstalar o Aqulify?\n\nO Equalizer APO permanece; apenas o plugin do Aqulify é removido de sua cadeia.",
-  "uninst.removeData": "Excluir também as configurações salvas (faixas de EQ, resposta ao impulso carregada)?",
+  "uninst.removeData": "Excluir também as configurações salvas? A exclusão é definitiva e não pode ser desfeita.\n\nSerão perdidos os ajustes de EQ, os perfis, as listas de reprodução, as medições de sala salvas e os dispositivos emparelhados.\n\nSeus arquivos de música ficam onde estão.",
   "uninst.done": "O Aqulify foi desinstalado.",
   "uninst.foreignLeft": "A pasta de instalação também continha arquivos que não pertencem ao Aqulify, por isso foi mantida junto com eles: {path}",
   "uninst.cableNote": "O cabo de áudio VB-CABLE foi mantido neste computador porque não faz parte do Aqulify. Se não precisar mais dele, você pode removê-lo nos aplicativos instalados do Windows (\"{name}\") ou com o instalador do fabricante ({url}).",
