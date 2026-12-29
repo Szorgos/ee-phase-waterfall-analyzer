@@ -477,6 +477,8 @@ static void testRemembered() {
     CHECK(m.get("panscan") == "1" && m.get("video-rotate") == "90" && m.get("glsl-shaders") == shader && m.at("cmd change-list") < load && m.at("set video-rotate=90") < load,
           "arány, forgatás, tükrözés: már az első kocka előtt");
     CHECK(m.get("audio-delay") == "-0.250" && m.get("sub-delay") == "1.500" && m.get("af").find("1.995*c2") != std::string::npos, "igazítások és a beszéd szintje");
+    CHECK(m.at("cmd seek 0 relative+exact") > m.at("set af=lavfi", load) && m.at("set pause=no") > m.at("cmd seek 0 relative+exact") && m.count("set pause=no") == 1, "a beszéd szintje már az első hangtól él");
+    CHECK(w.lastEvent("position").get("playing")->b, "és a lap szerint is megy");
     CHECK(num(w.lastEvent("loaded"), "sid") == 2 && num(w.lastEvent("loaded"), "aid") == 1, "a legutóbbi hangsáv és felirat");
     open(2, 9, 9, "{\"aid\":9,\"sid\":9}");
     CHECK(num(w.lastEvent("loaded"), "aid") == 1 && num(w.lastEvent("loaded"), "sid") == 1, "már nem létező sáv: a libmpv választ, a film nem marad néma");
@@ -493,6 +495,37 @@ static void testRemembered() {
     CHECK(num(w.lastEvent("loaded"), "sid") == 0 && num(w.lastEvent("loaded"), "aid") == 1, "kikapcsolt felirat kikapcsolva marad");
 }
 
+static void testChannels() {
+    std::printf("9. Csatornamód\n");
+    Window w;
+    w.open(w.file("sztereo.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto set = [&](const char* v, int token = 1) { w.cmd(std::string("\"action\":\"set\",\"key\":\"channels\",\"value\":\"") + v + "\"", token); return m.get("af"); };
+    CHECK(m.count("set af=lavfi") == 0 && m.get("af").empty(), "alapállásban nincs szűrő a hang útjában");
+    CHECK(set("mono").find("pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1") != std::string::npos && set("swap").find("|c0=c1|c1=c0") != std::string::npos &&
+          set("left").find("|c0=c0|c1=c0") != std::string::npos && set("right").find("|c0=c1|c1=c1") != std::string::npos, "mono, csere, csak bal, csak jobb");
+    { std::lock_guard<std::mutex> l(m.m); m.props["audio-params/channel-count"] = "6"; m.put("audio-params/channels", "5.1"); }
+    w.run();
+    CHECK(m.get("af").empty(), "5.1-es hangsávra váltva nem hat");
+    { std::lock_guard<std::mutex> l(m.m); m.props["audio-params/channel-count"] = "1"; m.put("audio-params/channels", "mono"); }
+    w.run();
+    CHECK(m.get("af").empty(), "egycsatornásnál sem: ott nincs miből választani");
+    { std::lock_guard<std::mutex> l(m.m); m.props["audio-params/channel-count"] = "2"; m.put("audio-params/channels", "stereo"); }
+    w.run();
+    CHECK(m.get("af").find("|c0=c1|c1=c1") != std::string::npos, "visszaváltva ismét a választott oldal szól");
+    CHECK(set("stereo").empty(), "visszaállítva nincs szűrő");
+    set("mono");
+    w.open(w.file("film.mkv"), 2);
+    w.run();
+    CHECK(m.get("af").empty(), "a következő film nem örökli");
+    w.open(w.file("sztereo.mkv"), 3, ",\"settings\":{\"channels\":\"left\"}");
+    w.run();
+    const int load = m.at("cmd loadfile " + u8Text(w.dir / "sztereo.mkv"), m.at("cmd loadfile " + u8Text(w.dir / "film.mkv")));
+    CHECK(m.get("af").find("|c0=c0|c1=c0") != std::string::npos && m.at("set af=lavfi", load) > load && m.at("set af=lavfi", load) < m.at("cmd seek 0 relative+exact", load) && m.at("cmd seek 0 relative+exact", load) < m.at("set pause=no", load),
+          "a megjegyzett csatornamód már az első hang előtt él");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -504,6 +537,7 @@ int main() {
     testOutputLost();
     testPicture();
     testRemembered();
+    testChannels();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }
