@@ -2,7 +2,7 @@
   "versions": [
     {
       "version": "5.7.0",
-      "date": "2026-12-29",
+      "date": "2026-12-30",
       "notes": {
         "hu": [
           "Nézz koncertfelvételt vagy filmet a saját hangzásoddal: az új videólejátszóban a fejhallgatód beállítása, az Equalizer és a többi hangmodul a kép alatt szóló hangra is hat. Van felirat, éjszakai mód, Windowson és Linuxon kisablak is. macOS-en a videó még kísérleti.",
