@@ -5,7 +5,9 @@ import { translate, type LangCode } from "@/i18n";
 import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { DEFAULT_AUDIO_OPTS, useSystemStore } from "@/store/systemStore";
+import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { preloadStatusText } from "@/utils/preloadStatus";
+import { macFound, macProblem } from "@/views/nowplaying/VideoPackageMac";
 import { QuietRow } from "./QuietRow";
 import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 
@@ -20,6 +22,27 @@ export function asioErrorReason(lang: LangCode, code: string): string {
   const fallbackKey = "ao.asioErr_other";
   const fallback = translate(lang, fallbackKey, { code });
   return fallback !== fallbackKey ? fallback : code;
+}
+
+/** Csak a maces ablakban: a videóhoz kellő csomag állapota, és ha hiányzik vagy nem használható, a beszerzése. */
+function VideoPackageRow({ t }: { t: (key: string, vars?: Record<string, string | number>) => string }) {
+  const info = useVideoPackageStore((s) => s.info);
+  const show = useVideoPackageStore((s) => s.show);
+  if (!info?.mac) return null;
+  const ready = info.state === "ready";
+  return (
+    <SetRow
+      label={<>{t("video.pkg.title")} <span className="aq-sub-exp-badge">{t("rmic.experimental")}</span></>}
+      hint={ready ? macFound(info, t) : macProblem(info.mac, null, t) || t("video.pkg.missing")}
+      testId="row-video-package"
+    >
+      {!ready && (
+        <button type="button" className="aq-btn" onClick={() => show()} data-testid="btn-player-video-package">
+          {t("video.pkg.get")}
+        </button>
+      )}
+    </SetRow>
+  );
 }
 
 /**
@@ -215,6 +238,7 @@ export function PlayerTab({
             )}
           </div>
         )}
+        {!isRemote && <VideoPackageRow t={t} />}
       </SetCard>
 
       {/* Ritkán kell: a ReplayGain finomítása, előre másolás, natív DSD, „Audiofil úri huncutság” */}

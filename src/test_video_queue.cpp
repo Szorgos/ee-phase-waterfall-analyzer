@@ -714,6 +714,25 @@ static void testRemembered() {
     CHECK(back.load(bad) && back.settings(r.v("film.mkv").id) == good, "kézzel elrontott fájl: a hibás és az ismeretlen kiesik");
     CHECK(back.load("{\"version\":1,\"items\":[{\"path\":\"/a.mkv\",\"duration\":10,\"position\":0}]}") && back.settings("v_" + media::hashId("/a.mkv")).empty(), "a régi fájl beolvasható");
     CHECK(back.load("{\"version\":1,\"items\":[{\"path\":\"/a.mkv\",\"settings\":[1]}]}"), "nem objektum: nem számít");
+    {   // csatornamód: öt érték, filmenként megjegyezve
+        r.q.play({ r.v("masik.mp4") }, 0);
+        r.videoPlays(0);
+        for (const char* v : { "\"bal\"", "1", "true", "\"\"" }) set(std::string("\"key\":\"channels\",\"value\":") + v);
+        CHECK(!settings().get("channels"), "ismeretlen csatornamód hatástalan");
+        for (const char* v : { "mono", "swap", "left", "right" }) {
+            set(std::string("\"key\":\"channels\",\"value\":\"") + v + "\"");
+            CHECK(settings().get("channels") && settings().get("channels")->str == v && J(r.a.last("video_cmd")).get("value")->str == v, "csatornamód: %s", v);
+        }
+        r.q.clear();
+        waitUntil([&] { return r.status() == "idle"; });
+        CHECK(r.store.settings(r.v("masik.mp4").id) == VideoStore::Settings({ { "channels", "\"right\"" } }), "a film megjegyzi");
+        r.q.play({ r.v("masik.mp4") }, 0);
+        CHECK(r.videoPlays(0) && opened().get("settings") && opened().get("settings")->get("channels") && opened().get("settings")->get("channels")->str == "right", "a következő megnyitás viszi");
+        set("\"key\":\"channels\",\"value\":\"stereo\"");
+        r.q.clear();
+        waitUntil([&] { return r.status() == "idle"; });
+        CHECK(r.store.settings(r.v("masik.mp4").id).empty(), "az alapállás nem marad a fájlban");
+    }
     {   // az ablak film közben eltűnik
         r.q.play({ r.v("film.mkv") }, 0);
         r.videoPlays(0);

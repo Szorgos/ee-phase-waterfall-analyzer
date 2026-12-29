@@ -125,9 +125,9 @@ public:
     void event(uint64_t token, const std::string& body);
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
-    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai, "loop": részlet
-     *  ismétlése. */
-    static const char* featuresJson() { return "[\"remember\",\"loop\"]"; }
+    /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai;
+     *  "channels": csatornamód; "loop": részlet ismétlése. */
+    static const char* featuresJson() { return "[\"remember\",\"channels\",\"loop\"]"; }
 
     static double dbl(const std::string& s);
     static std::string num(double v);
@@ -158,6 +158,10 @@ private:
     void chooseSubRenderer();
     void applySubPos();
     void applyMix();
+    std::string mixFilter() const;       // a hangszűrő a mostani beállításokhoz; üres: nem kell
+    std::string channelFilter() const;
+    void startSound();
+    void startNow();
     void applyMirror(bool on);
     void applyLoop(double a, double b);
     void loopTick();
@@ -197,6 +201,8 @@ private:
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
     double lastPos_ = 0, seekTo_ = -1;
     double centerDb_ = 0, lfeDb_ = kLfeOff;
+    clock::time_point startBy_{};         // a film egy tekerés végére vár az induláshoz, legfeljebb eddig
+    std::string channels_ = "stereo";   // csatornamód; csak kétcsatornás hangnál hat
     double stillPos_ = -1;
     bool stillAudio_ = false;
     double subPos_ = 100, lift_ = 0, height_ = 0;

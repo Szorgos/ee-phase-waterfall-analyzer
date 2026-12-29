@@ -51,6 +51,11 @@ You only see the rows that your computer and the engine can handle.
 - **The second subtitle is at the top.** If the first one is styled or a picture, the two would cover each other.
 - **The film’s own sound is playing again.** The separate audio file was moved or deleted.
 
+## Video on the Mac
+- Video on the Mac is still experimental. It needs a separate package; music plays without it.
+- If the package is missing, the [Get the package…](ui:video.pkg.get) button shows what to do. Later you find it under [Settings](ui:nav.settings) → [Player](ui:dev.tabPlayer).
+- **The film does not start, and the message is about the crossover.** The active crossover does not affect the sound of the film, so the tweeter would also get the low frequencies. First connect a full-range speaker or headphones, and select them as the system output too. Only then turn off the crossover.
+
 ## Limits
 - Bookmarks and remembered settings exist only on this computer. Films opened from a network address have none.
 - The settings do not change the film file.

@@ -42,6 +42,9 @@ export const SETTINGS_SEARCH_KEYS = {
     "streamer.playHere",
   ],
   player: [
+    "video.pkg.title",
+    "rmic.experimental",
+    "video.pkg.get",
     "ao.playerTitle",
     "lib.roots",
     "library.btnTitle",

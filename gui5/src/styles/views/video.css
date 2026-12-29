@@ -79,6 +79,35 @@ html[data-video="full"] .e2-atmo {
   margin: 0;
   max-width: 52ch;
 }
+/* Aktív keresztváltónál a film nem indul (Mac); a sor paneljén ugyanez kisebben */
+.aq-vid-xover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  line-height: 1.55;
+}
+.aq-vid-xover > svg {
+  color: var(--warn);
+}
+.aq-vid-xover h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 650;
+}
+.aq-vid-xover p {
+  margin: 0;
+}
+.aq-vid-xover[data-small="true"] {
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ink-muted);
+}
+.aq-vid-xover[data-small="true"] h3 {
+  font-size: 13px;
+}
 /* Fedorás kodeklap a film helyén (CodecGuide.tsx); kis ablakban görgethető */
 .aq-vid-message:has(> .aq-vid-guide) {
   overflow: auto;
@@ -873,6 +902,17 @@ html[data-video="full"] .e2-atmo {
   background: transparent;
   color: inherit;
   cursor: pointer;
+}
+.aq-vid-exp {
+  margin-inline: 8px auto;
+  padding: 1px 8px;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+}
+.aq-vid-details dl + .aq-vid-hint {
+  margin-top: 8px;
 }
 .aq-vid-details dl {
   display: flex;

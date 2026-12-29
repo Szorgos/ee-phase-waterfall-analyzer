@@ -397,7 +397,10 @@ static void testFilm() {
     run();
     want("hang: csend | cmd stop | hang: csend", "  a visszajelzéskor már biztosan nem szól");
     CHECK(has("stopped"), "  és a sor megkapja a visszajelzést");
-    film.shutdown();
+    film.open(J("{\"token\":2,\"path\":" + Film::quote(path) + ",\"start\":10,\"paused\":false,\"device\":\"\",\"aid\":0,\"sid\":0,\"screen\":\"\",\"settings\":{\"centerDb\":6}}"));
+    log();
+    run();
+    want("set pause=yes | hang: csend | cmd seek 0 relative+exact | hang: indul | set pause=no", "megjegyzett hangszűrővel: az előre betöltött, szűretlen hang nem jut a csőbe");    film.shutdown();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

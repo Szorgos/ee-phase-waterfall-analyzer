@@ -271,6 +271,7 @@ void Film::tick() {
         loadBy_ = {};
         if (token_ && !loaded_) finishLoad();
     }
+    if (startBy_ != clock::time_point{} && now >= startBy_) startNow();   // a tekerés vége nem jött meg
     if (piped() && token_ && loaded_) {
         if (jumping_ && now >= jumpBy_) landed();   // a libmpv nem jelezte az ugrás végét: a film nem ragadhat állva
         loopTick();
@@ -355,6 +356,7 @@ void Film::onRestart() {
     if (seekAt_ != clock::time_point{} && clock::now() - seekAt_ > std::chrono::milliseconds(1500)) slowSeek_ = true;
     seekAt_ = {};
     if (loaded_ && jumping_) landed();
+    if (loaded_ && startBy_ != clock::time_point{}) startNow();
     if (loaded_) { position(); return; }
     if (!prop("video-params/w").empty()) { finishLoad(); return; }
     // még nincs kép: vagy rögtön jön, vagy nincs hozzá dekóder
@@ -376,8 +378,7 @@ void Film::finishLoad() {
     loaded_ = true;
     // a feliratnál csak itt: a film mellett lévő fájlok később kerülhetnek a listára
     if (const int s = std::exchange(wantSid_, 0); s > 0 && !hasTrack("sub", std::to_string(s))) set("sid", "auto");
-    if (piped() && !startPaused_) h_.audio.arm();
-    if (!startPaused_) set("pause", "no");
+    if (!startPaused_) startSound();
     chooseSubRenderer();
     sendLoaded();
     position();
@@ -454,7 +455,7 @@ void Film::idle() {
     jumping_ = endWaits_ = false;
     nextHow_.clear();
     quiet();
-    posNext_ = loadBy_ = {};
+    posNext_ = loadBy_ = startBy_ = {};
     h_.thumbs(0, "");
     std::error_code ec;
     fs::remove(mark_, ec);
@@ -494,7 +495,7 @@ void Film::open(const json::Value& r) {
     stopping_ = 0;
     jumping_ = endWaits_ = false;
     nextHow_.clear();
-    retryAt_ = {};
+    retryAt_ = startBy_ = {};
     title_ = url ? "video" : u8Text(u8Path(path_).stem());
     loaded_ = ended_ = false;
     loadBy_ = {};
@@ -504,6 +505,7 @@ void Film::open(const json::Value& r) {
     hwdec_.clear();
     centerDb_ = 0;
     lfeDb_ = kLfeOff;
+    channels_ = "stereo";
     userDelay_ = 0;
     // az előző film beállításai nem öröklődnek
     for (const auto& [k, v] : { std::pair{ "speed", "1" }, { "sub-delay", "0" }, { "sub-pos", "100" }, { "sub-scale", "1" }, { "panscan", "0" },
@@ -572,6 +574,7 @@ void Film::command(const json::Value& r) {
         }
         return;
     }
+    if (a == "play" || a == "pause") startBy_ = {};   // a felhasználó már döntött
     if (a == "play") {
         if (at) cmd({ "seek", num(at->numberOr(0)), "absolute+exact" });
         set("pause", "no");
@@ -623,6 +626,7 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     }
     else if (k == "screen") h_.setScreen(v.str);
     else if (k == "centerDb" || k == "lfeDb") { (k == "lfeDb" ? lfeDb_ : centerDb_) = d; applyMix(); }
+    else if (k == "channels") { channels_ = v.str; applyMix(); }
     // "fullscreen" a lapé
 }
 
@@ -731,19 +735,53 @@ void Film::landed() {
 }
 
 /**
+ * Csatornamód kétcsatornás hangnál (pl. kétnyelvű film: balra az egyik, jobbra a másik nyelv). A DSP-lánc előtt választ,
+ * hogy a Kompresszor a nem hallott oldalra ne figyeljen. "stereo": üres, nincs szűrő. A mono fele-fele keverés: nem lesz
+ * hangosabb, és nem vág.
+ */
+std::string Film::channelFilter() const {
+    const char* pan = channels_ == "mono" ? "c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1" : channels_ == "swap" ? "c0=c1|c1=c0"
+                    : channels_ == "left" ? "c0=c0|c1=c0" : channels_ == "right" ? "c0=c1|c1=c1" : nullptr;
+    if (!pan || prop("audio-params/channel-count") != "2") return {};
+    return std::string("lavfi=[aformat=sample_fmts=fltp,pan=stereo|") + pan + "]";
+}
+
+/**
+ * A betöltött film elindítása. A libmpv állva is tesz félre hangot (0,2 s), még a hangszűrő (csatornamód, beszéd) nélkül:
+ * ilyenkor a tekerés eldobja. Szűrő nélkül a film egyszerűen elindul.
+ */
+void Film::startSound() {
+    const bool refill = !mixFilter().empty();
+    if (refill) applyMix();   // a hangsáv adatainak eseménye még úton lehet
+    if (piped() && refill) return jump("0", "relative+exact", true);   // a vége indítja a hangot és a filmet
+    if (refill) {   // a tekerés végén indul (onRestart): előbb a régi hang eleje még kiszólhatna
+        startBy_ = clock::now() + std::chrono::milliseconds(kJumpMs);
+        cmd({ "seek", "0", "relative+exact" });
+        return;
+    }
+    if (piped()) h_.audio.arm();
+    set("pause", "no");
+}
+void Film::startNow() {
+    startBy_ = {};
+    paused_ = false;   // a libmpv visszajelzése még úton van
+    set("pause", "no");
+}
+
+/**
  * Beszéd (középcsatorna) és mélysugárzó-csatorna a sztereó lekeverésben. Alapállásban nincs szűrő, a lekeverés a libmpv-é,
  * bitre ugyanaz, mint nélküle. A szűrő lebegőpontos: emelésnél sem vág a DSP-lánc előtt. A mélysugárzó-csatorna 0 dB-en a
  * mozis szinten szól (+10 dB), a két csatornára felezve.
  */
 void Film::applyMix() {
+    if (const std::string f = mixFilter(); !f.empty() || !prop("af").empty()) set("af", f);
+}
+std::string Film::mixFilter() const {
     const std::string lay = prop("audio-params/channels");
     const bool lfe = lfeDb_ > kLfeOff;
-    if ((centerDb_ == 0 && !lfe) || (lay != "5.1" && lay != "5.1(side)" && lay != "7.1")) {
-        if (!prop("af").empty()) set("af", "");
-        return;
-    }
+    if ((centerDb_ == 0 && !lfe) || (lay != "5.1" && lay != "5.1(side)" && lay != "7.1")) return channelFilter();
     const std::string g = num(std::pow(10.0, centerDb_ / 20)), k = lfe ? "+" + num(0.5 * std::pow(10.0, (lfeDb_ + 10) / 20)) + "*c3" : "";
-    set("af", "lavfi=[aformat=sample_fmts=fltp,pan=" + lay + "|c0=c0" + k + "|c1=c1" + k + "|c2=" + g + "*c2|c3=c3|c4=c4|c5=c5" + (lay == "7.1" ? "|c6=c6|c7=c7" : "") + "]");
+    return "lavfi=[aformat=sample_fmts=fltp,pan=" + lay + "|c0=c0" + k + "|c1=c1" + k + "|c2=" + g + "*c2|c3=c3|c4=c4|c5=c5" + (lay == "7.1" ? "|c6=c6|c7=c7" : "") + "]";
 }
 
 void Film::snapshot() {
@@ -770,7 +808,8 @@ void Film::shotDone(bool ok) {
 
 bool Film::reopen() {
     if (!token_ || ended_ || ++reopened_ > 2 || !h_.ensureOutput()) return false;
-    if (loaded_) startPaused_ = still();
+    if (loaded_) startPaused_ = still() && startBy_ == clock::time_point{};
+    startBy_ = {};
     quiet();
     jumping_ = false;
     nextHow_.clear();

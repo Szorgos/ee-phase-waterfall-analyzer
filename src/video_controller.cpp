@@ -60,6 +60,10 @@ std::string settingJson(const std::string& key, const json::Value& v) {
         const std::string a = text(&v, 16);
         return a == "original" || a == "fill" || a == "stretch" ? q(a) : "";
     }
+    if (key == "channels") {   // csak kétcsatornás hangnál hat; a választást a gazda végzi
+        const std::string c = text(&v, 16);
+        return c == "stereo" || c == "mono" || c == "swap" || c == "left" || c == "right" ? q(c) : "";
+    }
     if (key == "mirror") return v.type != json::Value::Type::Bool ? "" : v.b ? "true" : "false";
     if (v.type != json::Value::Type::Number || !std::isfinite(v.num)) return {};
     if (key == "rotate") return v.num == 0 || v.num == 90 || v.num == 180 || v.num == 270 ? std::to_string(static_cast<int>(v.num)) : "";
@@ -72,7 +76,7 @@ std::string settingJson(const std::string& key, const json::Value& v) {
 /** Amit filmenként megjegyzünk, az alapértékével: az alapértékűt nem írjuk ki. A sebesség és a felirat mérete nem ilyen. */
 const std::pair<const char*, std::string> kRemembered[] = {
     { "aid", "0" }, { "sid", "0" }, { "audioDelayMs", "0" }, { "subDelayMs", "0" }, { "aspect", "\"original\"" }, { "rotate", "0" },
-    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) },
+    { "mirror", "false" }, { "centerDb", num(0) }, { "lfeDb", num(kLfeOff) }, { "channels", "\"stereo\"" },
 };
 std::string settingsJson(const VideoStore::Settings& m) {
     std::string s = "{";
@@ -982,7 +986,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
             if (!val.empty()) cmdLocked(o, "\"action\":\"set\",\"key\":\"" + key + "\",\"value\":" + val);
             if (keep) {
                 settings_[key] = val;
-                if (key == "aid" || key == "centerDb" || key == "lfeDb") restartPeakLocked();   // más hang: újra kell nézni
+                if (key == "aid" || key == "centerDb" || key == "lfeDb" || key == "channels") restartPeakLocked();   // más hang: újra kell nézni
                 bumpLocked();
             }
         }
