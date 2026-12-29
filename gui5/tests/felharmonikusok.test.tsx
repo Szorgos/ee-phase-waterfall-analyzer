@@ -424,6 +424,7 @@ describe("színpad és panel", () => {
     expect(seen.at(-1)).toBeNull();
     act(() => usePlayerStore.setState({ queuePanelInSound: false }));
     expect(seen.at(-1)).toBe("docked");
+    expect(q("harm-name").textContent).toBe("Felharmonikusok");   // a panel megmondja, melyik modulé, bármi van a színpadon
     click("btn-harm-back");
     expect(useDspStore.getState().moduleParamsOpen).toBe(false);
     expect(seen.at(-1)).toBeNull();
