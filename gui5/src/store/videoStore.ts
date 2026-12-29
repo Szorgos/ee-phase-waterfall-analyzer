@@ -114,7 +114,7 @@ export interface VideoState {
   /** A második felirat most látszó szövege */
   subtitle2: string;
   /** A teljes felirat olvasáshoz; külön szakaszokban érkezik, a hely körül kezdve. `of`: melyik filmé és sávoké; `read`: ennyi mp van meg */
-  text: { of: string; read: number; list: SubLine[]; done: boolean; picture: boolean } | null;
+  text: { of: string; read: number; list: SubLine[]; done: boolean; picture: boolean; stalled: boolean } | null;
   /** Nyitva van-e a videó teljes képernyős rétege */
   fullscreen: boolean;
   /** Az utolsó `queue_result` hibája egy megnyitási kísérletnél ("" = nincs) */
@@ -173,7 +173,8 @@ export interface VideoState {
   renameMark: (n: number, title: string) => void;
   removeMark: (n: number) => void;
   /** A teljes felirat kérése olvasáshoz; ha már megvan vagy úton van, nem kéri újra */
-  askText: () => void;
+  /** again: a megszakadt olvasás újrakezdése, a már megjött sorok megtartásával */
+  askText: (again?: boolean) => void;
   toggleSub2: () => void;
   openAudioFile: () => void;
   clearAudioFile: () => void;
@@ -306,7 +307,7 @@ export const useVideoStore = create<VideoState>((set, get) => ({
       }
       case "queue_result": {
         const m = msg as { ok?: boolean; error?: string };
-        if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url", "crossover"].includes(m.error ?? "")) {
+        if (m.ok === false && ["not_video", "file", "no_host", "no_player", "no_video", "bad_url", "crossover", "measuring"].includes(m.error ?? "")) {
           set({ openError: m.error ?? "" });
           // az ok a Most szól nézetben olvasható: a sikertelen megnyitás is oda visz, ahová a sikeres (a cím hibája a saját ablakában látszik)
           if (m.error !== "bad_url") {
@@ -412,10 +413,12 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     const id = playingId();
     if (id) sendEngineMessage({ type: "mark_remove", id, n });
   },
-  askText: () => {
-    const of = textOf(get().engine);
-    if (!of || get().text?.of === of) return;
-    set({ text: { of, read: 0, list: [], done: false, picture: false } });
+  askText: (again = false) => {
+    const { engine, text } = get();
+    const of = textOf(engine), same = text?.of === of;
+    if (!of || (same && !again)) return;
+    set({ text: { of, read: 0, list: same ? text!.list : [], done: false, picture: false, stalled: false } });
+    watchText();
     void nativeVideoCall({ op: "lines", all: true });
   },
   toggleSub2: () => {
@@ -460,6 +463,16 @@ const FEATURE_KEYS = ["compare", "night", "sub2"] as const;
 /** A legutóbb használt második felirat: a billentyű ezt kapcsolja vissza */
 let lastSid2 = 0;
 const textOf = (e: VideoStateMessage | null): string => (e && (e.sid ?? 0) > 0 ? `${e.token}|${e.sid}|${sid2Of(e)}` : "");
+/** Ennyi idő után számít megszakadtnak az olvasás, ha nem jön új darab */
+export const TEXT_STALL_MS = 20_000;
+let textTimer: ReturnType<typeof setTimeout> | undefined;
+function watchText(): void {
+  clearTimeout(textTimer);
+  textTimer = setTimeout(() => {
+    const { text } = useVideoStore.getState();
+    if (text && !text.done) useVideoStore.setState({ text: { ...text, stalled: true } });
+  }, TEXT_STALL_MS);
+}
 /** Az érkező darab hozzáfűzése; ugyanaz a sor többször is jöhet. */
 function addText(ev: Record<string, unknown>): void {
   const { text, engine } = useVideoStore.getState();
@@ -469,10 +482,12 @@ function addText(ev: Record<string, unknown>): void {
   for (const l of got) if (typeof l.t === "number" && typeof l.text === "string") map.set(`${l.t}|${l.text}`, l);
   useVideoStore.setState({
     text: {
-      of: text.of, list: [...map.values()].sort((a, b) => a.t - b.t), done: ev.done === true, picture: ev.picture === true,
+      of: text.of, list: [...map.values()].sort((a, b) => a.t - b.t), done: ev.done === true, picture: ev.picture === true, stalled: false,
       read: text.read + Math.max(0, num(ev.to) - num(ev.from)),
     },
   });
+  if (ev.done === true) clearTimeout(textTimer);
+  else watchText();
 }
 function syncKeys(): void {
   const { engine } = useVideoStore.getState();

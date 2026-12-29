@@ -8,7 +8,7 @@ platforms: [linux, windows, macos]
 keywords: [film, video, subtitles, audio track, picture, bookmark, repeat, timer]
 phrases: [two subtitles at once, the film is too dark, black bars on the picture, quiet speech in a film, stop when I fall asleep, repeat a scene, another sound for the film, bigger subtitles]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
-checked: 2c4b0b6
+checked: 049115a
 ---
 
 **In short:** films play on the [Now Playing](ui:nav.cover) page, and your EQ and correction work on their sound too. Everything else is behind the buttons on the picture.
@@ -21,30 +21,31 @@ checked: 2c4b0b6
 You only see the rows that your computer and the engine can handle.
 
 ## Subtitles
-- **Look:** choose one of three ready styles, or use [Custom](ui:video.st.custom) to set the font, colour, outline and background yourself.
+- **Look:** choose one of three ready styles, or use [Custom](ui:video.st.custom) to set the font, colour, outline and background yourself. The look applies to every film; styled subtitles keep their own.
 - **[Second subtitle](ui:video.sub2):** two languages at once. Picture subtitles cannot be the second one.
-- **[Read subtitles](ui:video.read):** the text of the film as a list, with search. Click a line and the film jumps there. In a long film the text loads gradually.
+- **[Read subtitles](ui:video.read):** the text of the film as a list, with search. Click a line and the film jumps there. In a long film the text loads gradually. If it is interrupted, start it again with the [Retry](ui:chart.retry) button. Picture subtitles have no text to read.
 - **[Align by ear](ui:video.alignTitle):** if the subtitles are off, click the line you are hearing.
 
 ## Audio track
-- **[Night mode](ui:video.night):** quiet speech gets louder, explosions get softer. The [Compressor](ui:mod.compressor) module does this. If the [Limiter](ui:mod.limiter) was off, the program turns it on so that the sound does not distort.
-- **Separate audio file:** for example another language from another file. The X brings back the film’s own sound.
-- **[Channels](ui:os.tab):** under [More settings](ui:eq.moreMenu). In a two-language film you can pick the left or the right side here.
-- **[Sound late / early](ui:video.audioDelay):** only needed for a faulty film, the program makes up for its own delay by itself.
+- **[Night mode](ui:video.night):** quiet speech gets louder, explosions get softer. The [Compressor](ui:mod.compressor) module does this. If the [Limiter](ui:mod.limiter) was off, the program turns it on so that the sound does not distort. It applies to every film and leaves your own compressor settings alone. If you touch the Compressor during a film, the mode turns off.
+- **[Separate audio file for the film…](ui:video.audioFile):** for example another language from another file. The X brings back the film’s own sound. The program uses the same file for this film next time too. With an MP3 file the sound may come about 25 milliseconds late; if it bothers you, adjust it in the [Sound late / early](ui:video.audioDelay) row.
+- **[Channels](ui:os.tab):** under [More settings](ui:eq.moreMenu). In a two-language film you can pick the left or the right side here. You can also swap the two sides or choose [Mono](ui:video.ch.mono). With multichannel sound this part is not shown.
+- **[Sound late / early](ui:video.audioDelay):** only needed for a faulty film or a separate audio file, the program makes up for its own delay by itself.
 
 ## Picture
 - **[Crop black bars](ui:video.crop):** removes black edges that are part of the picture.
-- **[Fine-tune picture](ui:video.fine):** brightness, contrast, saturation and gamma. The [Before / After line](ui:video.compareLine) shows the original on the left and your setting on the right, and pauses the film meanwhile.
-- **[Remember for this film](ui:video.keepPicture):** without it the setting only lasts until the end of the film.
+- **[Fine-tune picture](ui:video.fine):** brightness, contrast, saturation and gamma. The [Before / After line](ui:video.compareLine) shows the original on the left and your setting on the right, and pauses the film meanwhile. You can drag the line.
+- **[Remember for this film](ui:video.keepPicture):** without it the fine-tuning only lasts until the end of the film.
 
 ## Chapters and bookmarks
 [Bookmark here](ui:video.markHere) remembers the place. Bookmarks are under the [Chapters](ui:video.chapters) button, with a picture; you can rename and delete them. A small diamond marks each one on the timeline.
 
 ## More
-- **[Repeat a section](ui:video.loop):** the first click is the start of the section, the second is its end. You can drag the two handles on the timeline.
+- **[Repeat a section](ui:video.loop):** the first click is the start of the section, the second is its end. You can drag the two handles on the timeline. The third click ends it. The program does not remember it.
 - **[Sleep timer](ui:video.sleep):** playback stops after the time you choose. It tells you one minute before, and one button gives you more time.
 - **[Stop at the end of the film](ui:video.stopAtEnd):** the next item of the queue does not start.
-- The keys are on the [Settings](ui:nav.settings) → [Keyboard shortcuts](ui:keys.title) page.
+- **Keys during a film:** Space: pause, ← and →: 5 seconds, F: fullscreen, C: subtitles, D: second subtitle, T: read subtitles, E: Before / After, N: night mode, J: bookmark, R: repeat, M: mute, S: snapshot.
+- You can change them all on the [Settings](ui:nav.settings) → [Keyboard shortcuts](ui:keys.title) page.
 
 ## Common problems
 - **The black bar does not go away.** If the film is wider than the screen, the bar is not part of the film. In the [Aspect ratio](ui:video.aspect) row [Fill](ui:video.aspect.fill) helps, but it cuts off the edges of the picture.
@@ -57,5 +58,6 @@ You only see the rows that your computer and the engine can handle.
 - **The film does not start, and the message is about the crossover.** The active crossover does not affect the sound of the film, so the tweeter would also get the low frequencies. First connect a full-range speaker or headphones, and select them as the system output too. Only then turn off the crossover.
 
 ## Limits
-- Bookmarks and remembered settings exist only on this computer. Films opened from a network address have none.
+- Bookmarks and remembered settings exist only on this computer.
+- For films opened from a network address, bookmarks only last until you close the program, and settings are not remembered. Their subtitles cannot be read in full, and the program does not look for black bars.
 - The settings do not change the film file.

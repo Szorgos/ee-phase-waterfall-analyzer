@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "WebView2.h"
+#include "audio_types.hpp"
 #include "../common/video_delay.hpp"
 #include "open_files_win.hpp"
 #include "video_film.hpp"
@@ -237,6 +238,7 @@ struct VideoWindow::Impl {
             if (s.find("\"event\":\"loaded\"") != std::string::npos) applyHdr();   // hogy a film HDR-e, csak itt derül ki
         };
         h.wake = [this] { PostMessageW(msg, WM_APP, 0, 0); };
+        h.awake = [this] { ensureTick(); };
         h.ensureOutput = [this] {
             return surface.running() || startSurface("", 0, 0);   // a film adatai még nem ismertek: egyelőre a kijelző kártyája
         };
@@ -246,8 +248,9 @@ struct VideoWindow::Impl {
         h.setScreen = [this](const std::string& id) { setScreen(id); };
         h.onOtherScreen = [this] { return out != nullptr; };
         h.changed = [this] { ensureTick(); applyRect(); };
-        h.finished = [this] { if (out && !outCloseAt) outCloseAt = GetTickCount64() + 2500; };   // a sor következő filmje ugyanott folytatódik
+        h.finished = [this] { if (out && !outCloseAt) { outCloseAt = GetTickCount64() + 2500; ensureTick(); } };   // a sor következő filmje ugyanott folytatódik
         h.thumbs = [this](uint64_t t, const std::string& p) { if (thumbs) thumbs->film(t, p); };
+        h.audioFiles = true;
         h.log = [this](const std::string& s) { log(s); };
         h.findCrop = [this](uint64_t t) {
             if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });
@@ -452,7 +455,8 @@ struct VideoWindow::Impl {
             outCloseAt = 0;
             if (!film.token()) { closeOut(); applyRect(); screenEvent(); }
         }
-        if (!film.busy() && !outCloseAt) { KillTimer(msg, kTick); ticking = false; }
+        // Szünetben és a film végén sem jár; a film műveletei újraindítják (Host::awake)
+        if (!film.ticking() && !outCloseAt) { KillTimer(msg, kTick); ticking = false; }
     }
     /** A hang láncának késése a motortól; ha nincs új érték, a legutóbbi marad. */
     void readDelay() {
@@ -470,10 +474,13 @@ struct VideoWindow::Impl {
         }
         if (on == hdrOn) return;
         hdrOn = on;
+        if (on) film.setColorsUsable(false);   // előbb a színek, utána a HDR: a felerősített kép egy kockára se látsszon
         film.set("target-prim", on ? "bt.2020" : "auto");
         film.set("target-trc", on ? "pq" : "auto");
         film.set("target-peak", on && peak >= 100 ? std::to_string(static_cast<int>(std::lround(peak))) : "auto");
         surface.setHdr(on);
+        if (!on) film.setColorsUsable(true);
+        emit("{\"event\":\"screens\"}");   // a lap újra elkéri a képességeket (picture, compare)
     }
 
     // ------------------------------------------------------------------ a lap
@@ -656,6 +663,8 @@ struct VideoWindow::Impl {
         }
         return s + "]}";
     }
+    /** Változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll. */
+    void textTracks() { if (thumbs) thumbs->tracks([this](const char* k) { return film.prop(k); }); }
     /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
     void subtitleFile() {
         if (!film.token() || !film.loaded()) return;
@@ -666,6 +675,17 @@ struct VideoWindow::Impl {
         const std::string p = narrow(f.c_str());
         const char* a[] = { "sub-add", p.c_str(), "select", nullptr };
         film.event(t, std::string("\"event\":\"subfile\",\"ok\":") + (film.api().command(film.mpv(), a) >= 0 ? "true" : "false"));
+    }
+    /** Külön hangfájl a filmhez: ugyanígy. */
+    void audioFile() {
+        if (!film.token() || !film.loaded()) return;
+        const uint64_t t = film.token();
+        std::wstring pat;
+        const auto add = [&pat](const char* e) { pat += (pat.empty() ? L"*." : L";*.") + std::wstring(e, e + strlen(e)); };
+        for (const char* e : ee_analyzer::player::kAudioExtensions) add(e);
+        for (const char* e : ee_analyzer::player::kFilmAudioExtensions) add(e);
+        const std::wstring f = openFile(win, L"FLAC, WAV, MP3, AAC, AC3, DTS, MKA", pat, film.audioFolder().wstring());
+        if (!f.empty() && t == film.token()) film.addAudioFile(narrow(f.c_str()));
     }
 
     std::string call(const std::string& request) {
@@ -682,6 +702,7 @@ struct VideoWindow::Impl {
             film.open(r);
         } else if (op == "cmd") {
             film.command(r);
+            textTracks();
         } else if (op == "lift") {
             lift = number("px", 0, 2000);
             film.setLift(lift, rect.h);
@@ -689,11 +710,16 @@ struct VideoWindow::Impl {
             film.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
         } else if (op == "subfile") {
             subtitleFile();
+            textTracks();
+        } else if (op == "audiofile") {
+            r.get("clear") && r.get("clear")->b ? film.clearAudioFile() : audioFile();
         } else if (op == "copy") {
             const bool ok = !lastShot.empty() && platform::copyImage(win, lastShot);
             emit(std::string("{\"event\":\"copied\",\"ok\":") + (ok ? "true" : "false") + "}");
         } else if (op == "drop") {
             drop();
+        } else if (op == "lines" && r.get("all") && r.get("all")->b) {
+            if (thumbs) thumbs->allLines(film.token(), film.timePos(), [&](const char* k) { return film.prop(k); });
         } else if (op == "lines") {
             const int sid = static_cast<int>(Film::dbl(film.prop("current-tracks/sub/id")));
             if (thumbs && sid > 0 && film.token()) thumbs->lines(film.timePos(), sid, film.prop("current-tracks/sub/external-filename"));

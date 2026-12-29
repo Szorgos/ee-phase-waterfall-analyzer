@@ -94,7 +94,7 @@ struct Host {
             if (path.find("h265") != std::string::npos) return send(t, "\"event\":\"error\",\"code\":\"no_decoder\",\"codec\":\"hevc\"");
             audible = true;
             pos = v.get("start")->num;
-            send(t, "\"event\":\"loaded\",\"duration\":600,\"width\":1920,\"height\":1080,\"fps\":24,\"vcodec\":\"h264\",\"chapters\":[{\"t\":0,\"title\":\"1\"},{\"t\":60,\"title\":\"2\"}]");
+            send(t, "\"event\":\"loaded\",\"duration\":600,\"width\":1920,\"height\":1080,\"fps\":24,\"vcodec\":\"h264\",\"chapters\":[{\"t\":0,\"title\":\"1\"},{\"t\":60,\"title\":\"2\"}]" + tracks);
             position(true);
             return;
         }
@@ -118,6 +118,7 @@ struct Host {
     std::atomic<bool> audible{ false }, deaf{ false };
     std::atomic<int> stopDelayMs{ 0 }, openDelayMs{ 0 }, pauseDelayMs{ 0 };
     double pos = 0;
+    std::string tracks;              // a film sávjai a "loaded" eseményben
     std::mutex m;
     std::condition_variable cv;
     std::deque<std::string> in;
@@ -168,7 +169,10 @@ struct Rig {
     Out* out = new Out;
     FilePlayer fp{ std::unique_ptr<player::PlayerOutput>(out) };
     std::string videosDoc, queueDoc;
-    VideoStore store{ [this](const std::string& d) { videosDoc = d; } };
+    std::mutex docM;   // a tárat a sor szála is írja
+    std::atomic<int> saves{ 0 };
+    bool saved(const std::string& part) { std::lock_guard<std::mutex> lk(docM); return videosDoc.find(part) != std::string::npos; }
+    VideoStore store{ [this](const std::string& d) { { std::lock_guard<std::mutex> lk(docM); videosDoc = d; } ++saves; } };
     std::atomic<int> silenced{ 0 }, resolvedVideoAsMusic{ 0 };
     std::atomic<double> peak{ 0.0 };
     PlayQueue* qp = nullptr;
@@ -188,8 +192,9 @@ struct Rig {
         q.setVideoOutput(&ctl);
         out->videoAudible = [this] { return a.audible || b.audible; };
         fp.setBeforePlayCallback([this] { ctl.stopForOther(); });
+        fp.setPlayGate([this] { return std::string(ctl.running() ? "stop_timeout" : ""); });
     }
-    ~Rig() { fp.setBeforePlayCallback(nullptr); a.halt(); b.halt(); q.setVideoOutput(nullptr); fp.stop(); }   // a híd előbb áll le, mint a sor
+    ~Rig() { fp.setPlayGate(nullptr); fp.setBeforePlayCallback(nullptr); a.halt(); b.halt(); q.setVideoOutput(nullptr); fp.stop(); }   // a híd előbb áll le, mint a sor
     VideoController::Config config() {
         VideoController::Config c;
         c.send = [this](uint64_t to, const std::string& t) { (to == 1 ? a : b).receive(t); };
@@ -288,6 +293,14 @@ static void testRefuse() {
     ctl.queueTick();
     CHECK(!ctl.hasTrack() && sent.size() == 1 && sent[0].find("\"action\":\"stop\"") != std::string::npos && ctl.stateJson().find("\"crossover\"") != std::string::npos,
           "film közben bekapcsolva: a film leáll, az ok az állapotban van");
+    why.clear();
+    json::Value stopped;
+    json::parse(R"({"token":1,"event":"stopped"})", stopped);
+    ctl.hostMessage(1, "video_event", stopped);
+    CHECK(ctl.open("/film.mkv", item, 2, &e), "a tiltás végén újra indul");
+    why = "measuring";
+    ctl.stopForOther();
+    CHECK(!ctl.hasTrack() && ctl.stateJson().find("\"measuring\"") != std::string::npos, "ha a mérőjel megnyitása előzi meg, az ok akkor is látszik");
 }
 
 static void testEndPolicy() {
@@ -733,6 +746,36 @@ static void testRemembered() {
         waitUntil([&] { return r.status() == "idle"; });
         CHECK(r.store.settings(r.v("masik.mp4").id).empty(), "az alapállás nem marad a fájlban");
     }
+    {   // külön hangfájl: az útvonala csak a gazdáé és a mentésé, a neve csak a helyi felületé
+        Rig x; x.host(",\"features\":[\"remember\",\"audiofile\"]");
+        const std::string own = file("Rendezői hang.flac"), mine = "\"" + media::jsonEscape(own) + "\"";
+        const auto audio = [&](bool remote = false) { const json::Value v = J(x.ctl.stateJson(remote)); return v.get("audioFile") ? *v.get("audioFile") : json::Value{}; };
+        const auto asked = [&] { const json::Value v = J(x.a.last("video_open")); return v.get("audioFile") ? v.get("audioFile")->str : std::string(); };
+        const auto event = [&](const std::string& rest) { x.ctl.hostMessage(1, "video_event", J("{\"token\":" + std::to_string(static_cast<int>(J(x.a.last("video_open")).get("token")->num)) + ",\"event\":\"audiotrack\"," + rest + "}")); };
+        const auto again = [&] { x.q.clear(); waitUntil([&] { return x.status() == "idle"; }); x.q.play({ x.v("masik.mp4") }, 0); return x.videoPlays(0); };
+        x.q.play({ x.v("masik.mp4") }, 0);
+        CHECK(x.videoPlays(0) && asked().empty() && audio().obj.empty(), "alapból nincs külön hangfájl");
+        event("\"path\":\"relativ.flac\"");
+        CHECK(audio().obj.empty(), "hibás útvonal nem számít");
+        x.peak = 1.3;
+        const auto loud = [&] { return x.ctl.stateJson().find("\"tooLoud\":true") != std::string::npos; };
+        CHECK(waitUntil(loud), "a film hangja túl hangos");
+        x.peak = 0.5;
+        event("\"path\":" + mine);
+        CHECK(!loud(), "az új hangsávnál a „túl hangos” figyelés újraindul");
+        CHECK(audio().get("name") && audio().get("name")->str == "Rendezői hang.flac" && !audio().get("missing")->b, "az állapotban a fájl neve áll");
+        CHECK(audio(true).obj.empty() && x.ctl.stateJson().find(g_dir.filename().string()) == std::string::npos, "távoli eszköz a nevét sem kapja meg, útvonal sehol nincs");
+        CHECK(again() && asked() == own, "a következő megnyitás viszi");
+        event("\"missing\":true");
+        CHECK(audio().get("missing") && audio().get("missing")->b && x.store.audioFile(x.v("masik.mp4").id) == own, "eltűnt fájl: jelzi, de nem felejti el");
+        VideoStore b2;
+        CHECK(b2.load(x.videosDoc) && b2.audioFile(x.v("masik.mp4").id) == own && b2.audioFile(x.v("film.mkv").id).empty(), "újraindítás után is megvan");
+        event("\"path\":" + mine);
+        x.ctl.set(J("{\"key\":\"aid\",\"value\":1}"), true);
+        CHECK(audio().obj.empty() && again() && asked().empty(), "a film egyik sávját választva elfelejti");
+        event("\"path\":" + mine); event("\"path\":\"\"");
+        CHECK(audio().obj.empty() && x.videosDoc.find("audioFile") == std::string::npos, "visszaváltva sem marad meg");
+    }
     {   // az ablak film közben eltűnik
         r.q.play({ r.v("film.mkv") }, 0);
         r.videoPlays(0);
@@ -841,6 +884,84 @@ static void testLoop() {
     CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.q.loopJson().empty() && r.videosDoc.find("loop") == std::string::npos, "leállítva megszűnik, a filmhez nem jegyezzük meg");
 }
 
+static void testSubtitles() {
+    std::printf("[14] A feliratok kinézete és a második felirat\n");
+    const auto prefs = [](Rig& r) { const json::Value v = J(r.ctl.stateJson()); return v.get("prefs") ? *v.get("prefs") : json::Value{}; };
+    const auto text = [](const json::Value& v, const char* k) { return v.get(k) ? v.get(k)->stringOr("?") : std::string("-"); };
+    const auto set = [](Rig& r, const std::string& k, const std::string& v) { r.ctl.set(J("{\"key\":\"" + k + "\",\"value\":" + v + "}"), false); };
+    std::string doc;
+    {
+        Rig r;
+        r.a.tracks = ",\"tracks\":[{\"id\":1,\"kind\":\"sub\",\"codec\":\"subrip\"},{\"id\":2,\"kind\":\"sub\",\"codec\":\"hdmv_pgs_subtitle\"},{\"id\":3,\"kind\":\"sub\",\"codec\":\"ass\"},{\"id\":4,\"kind\":\"audio\",\"codec\":\"aac\"}]";
+        r.host(",\"features\":[\"remember\",\"substyle\",\"sub2\"]");
+        const json::Value p = prefs(r);
+        CHECK(text(p, "subStyle") == "box" && text(p, "subFont") == "sans" && text(p, "subColor") == "#FFFFFF" && text(p, "subOutline") == "none" && text(p, "subBox") == "solid", "film nélkül is látszik, mindig teljes");
+        const uint64_t before = r.ctl.version();
+        set(r, "subStyle", "\"custom\""); set(r, "subColor", "\"#7cb0ff\"");
+        CHECK(text(prefs(r), "subStyle") == "custom" && text(prefs(r), "subColor") == "#7CB0FF" && r.ctl.version() > before, "film nélkül is állítható; a szín egységes alakban");
+        for (const auto& [k, v] : { std::pair{ "subStyle", "\"szivárvány\"" }, { "subStyle", "3" }, { "subColor", "\"piros\"" }, { "subColor", "\"#12345G\"" }, { "subFont", "\"\"" }, { "subBox", "true" } }) set(r, k, v);
+        CHECK(text(prefs(r), "subStyle") == "custom" && text(prefs(r), "subColor") == "#7CB0FF" && text(prefs(r), "subFont") == "sans" && text(prefs(r), "subBox") == "solid", "hibás érték hatástalan");
+        r.q.play({ r.v("film.mkv"), r.v("masik.mp4") }, 0);
+        const json::Value o = r.videoPlays(0) ? J(r.a.last("video_open")) : json::Value{};
+        CHECK(o.get("prefs") && text(*o.get("prefs"), "subStyle") == "custom" && text(*o.get("prefs"), "subBox") == "solid", "a megnyitás viszi, mind az ötöt");
+        set(r, "subFont", "\"mono\"");
+        CHECK(waitUntil([&] { return r.a.count("\"key\":\"subFont\",\"value\":\"mono\"") == 1; }), "film közben az ablak azonnal megkapja");
+        set(r, "sid2", "2"); set(r, "sid2", "4"); set(r, "sid2", "9"); set(r, "sid2", "0");
+        CHECK(r.a.count("\"sid2\"") == 0 && !J(r.ctl.stateJson()).get("settings")->get("sid2"), "képes, hang- vagy nem létező sáv: elutasítva");
+        set(r, "sid2", "3");
+        CHECK(waitUntil([&] { return r.a.count("\"key\":\"sid2\",\"value\":3") == 1; }) && J(r.ctl.stateJson()).get("settings")->get("sid2")->num == 3, "szöveges sáv: rendben");
+        r.q.jump(1);
+        CHECK(r.videoPlays(1) && !J(r.ctl.stateJson()).get("settings")->get("sid2") && text(prefs(r), "subFont") == "mono", "a másik film a kinézetet megkapja, a második feliratot nem");
+        r.q.jump(0);
+        CHECK(r.videoPlays(0) && J(r.a.last("video_open")).get("settings") && J(r.a.last("video_open")).get("settings")->get("sid2")->num == 3, "az elsőnél megjegyezve");
+        set(r, "sid2", "-1"); set(r, "subColor", "\"#FFFFFF\"");
+        r.q.clear();
+        CHECK(waitUntil([&] { return r.status() == "idle"; }) && r.videosDoc.find("sid2") == std::string::npos && r.videosDoc.find("\"subtitles\":{\"subFont\":\"mono\",\"subStyle\":\"custom\"}") != std::string::npos, "a fájlba csak az alaptól eltérő kerül");
+        doc = r.videosDoc;
+    }
+    VideoStore s;
+    CHECK(s.load(doc) && s.subtitleStyle().at("subFont") == "\"mono\"" && s.subtitleStyle().size() == 5, "újraindítás után is megvan");
+    CHECK(s.load("{\"subtitles\":{\"subStyle\":7,\"subBox\":\"half\",\"idegen\":1},\"items\":[]}") && s.subtitleStyle().at("subStyle") == "\"box\"" && s.subtitleStyle().at("subBox") == "\"half\"" && s.subtitleStyle().size() == 5, "kézzel elrontott fájl: a hibás kiesik");
+    CHECK(s.load("{\"items\":[]}") && s.subtitleStyle().at("subBox") == "\"solid\"", "régi fájl: alapértékek");
+    Rig old; old.host();
+    old.q.play({ old.v("film.mkv") }, 0);
+    set(old, "subStyle", "\"yellow\""); set(old, "sid2", "1");
+    CHECK(old.videoPlays(0) && !J(old.ctl.stateJson()).get("prefs") && !J(old.a.last("video_open")).get("prefs") && old.a.count("subStyle") == 0 && old.a.count("sid2") == 0, "régi ablak: nem kap és nem mutat ilyet");
+}
+
+static void testOtherSoundWaits() {
+    std::printf("[15] Rádió, UPnP és mérőjel nem indul a még szóló filmre\n");
+    Rig r; r.host();
+    r.q.play({ r.v("film.mkv") }, 0);
+    CHECK(r.videoPlays(0), "a film szól");
+    r.a.deaf = true;   // az ablak nem jelez vissza
+    std::string e;
+    CHECK(!r.fp.open(file("hosszu.wav"), &e, 0, true) && e == "stop_timeout" && !r.fp.isPlaying(), "a mérőjel hibát kap (%s)", e.c_str());
+    e.clear();
+    CHECK(!r.fp.openStream(player::openDecoder(file("hosszu.wav")), "Adó", &e) && e == "stop_timeout" && !r.fp.hasTrack() && r.out->overlaps == 0, "a rádió is, és semmi nem szólt a film alatt");
+    r.a.deaf = false;
+    r.a.event(r.a.token, "\"event\":\"stopped\"");
+    CHECK(waitUntil([&] { return !r.ctl.running(); }) && r.fp.open(file("hosszu.wav"), &e) && r.fp.isPlaying(), "a visszajelzés után már indul");
+}
+
+static void testPausedSettings() {
+    std::printf("[16] Szünetben állított beállítás is megmarad\n");
+    Rig r; r.host(",\"features\":[\"remember\"]");
+    const auto set = [&](const std::string& k, const std::string& v) { r.ctl.set(J("{\"key\":\"" + k + "\",\"value\":" + v + "}"), false); };
+    r.q.play({ r.v("film.mkv") }, 0);
+    r.videoPlays(0);
+    r.q.command("pause", 0);
+    CHECK(waitUntil([&] { return r.status() == "paused"; }), "szünet");
+    sleepMs(300);
+    const int before = r.saves;
+    for (int i = 1; i <= 40; ++i) { set("subDelayMs", std::to_string(i * 50)); sleepMs(10); }
+    CHECK(r.saves == before, "húzott csúszka: lépésenként nincs fájlírás (%d)", r.saves - before);
+    CHECK(waitUntil([&] { return r.saved("\"subDelayMs\":2000"); }, 3000) && r.saves == before + 1, "a végén egyszer mentődik, a film elindítása nélkül");
+    set("rotate", "90");
+    r.a.event(r.a.token, "\"event\":\"error\",\"code\":\"failed\"");
+    CHECK(waitUntil([&] { return r.saved("\"rotate\":90"); }), "hibával végződő filmnél sem vész el");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -869,6 +990,9 @@ int main() {
     testLoop();
     testPicture();
     testMini();
+    testSubtitles();
+    testOtherSoundWaits();
+    testPausedSettings();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

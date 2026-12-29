@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "film_audio_pipe.hpp"
+#include "output_turns.hpp"
 #endif
 
 using namespace aq_video;
@@ -403,10 +404,16 @@ static void testFilm() {
     fake::last->change("time-pos", "3599.9");
     fake::last->change("eof-reached", "yes");
     run();
+    CHECK(film.ticking(), "amíg a lánc szól, az óra is jár");
     CHECK(!has("ended") && log().find("hang: vége") != std::string::npos, "a film végén megvárja, amíg a lánc is kiszól");
     done = true;
     run();
     CHECK(has("ended"), "  és csak utána jelzi a végét");
+    for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(4); film.ticking() && std::chrono::steady_clock::now() < end;) run();
+    CHECK(!film.ticking() && film.busy(), "  és onnan az óra sem jár");
+    cmd("\"action\":\"seek\",\"position\":20");
+    CHECK(film.ticking(), "  tekerésre felébred");
+    run();
     log();
     film.command(J("{\"token\":1,\"action\":\"stop\"}"));
     CHECK(!has("stopped"), "leállás: előbb csend");
@@ -416,7 +423,17 @@ static void testFilm() {
     film.open(J("{\"token\":2,\"path\":" + Film::quote(path) + ",\"start\":10,\"paused\":false,\"device\":\"\",\"aid\":0,\"sid\":0,\"screen\":\"\",\"settings\":{\"centerDb\":6}}"));
     log();
     run();
-    want("set pause=yes | hang: csend | cmd seek 0 relative+exact | hang: indul | set pause=no", "megjegyzett hangszűrővel: az előre betöltött, szűretlen hang nem jut a csőbe");    film.shutdown();
+    want("set pause=yes | hang: csend | cmd seek 0 relative+exact | hang: indul | set pause=no", "megjegyzett hangszűrővel: az előre betöltött, szűretlen hang nem jut a csőbe");
+    const std::string other = u8Text(dir / "kulon.flac");
+    std::ofstream(u8Path(other)) << "proba";
+    film.addAudioFile(other);
+    run();
+    {
+        const std::string got = log();
+        const size_t at = got.find("cmd audio-add"), quiet = got.find("hang: csend", at), go = got.find("hang: indul", quiet);
+        CHECK(at != std::string::npos && quiet != std::string::npos && got.find("cmd seek 0 relative+exact", quiet) < go && go != std::string::npos, "külön hangfájl: a film hangjának maradéka nem szól, és újra összehangol");
+    }
+    film.shutdown();
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
@@ -458,6 +475,7 @@ public:
 
     /** Az eddig kiadott hang (egy csatorna), és ürítés. */
     std::vector<float> take() { std::lock_guard<std::mutex> l(m_); return std::exchange(heard_, {}); }
+    bool running() const { return run_; }
     std::function<void(float first)> onBlock;     // a hangszálon, a kiadott blokk első mintájával
     std::unique_ptr<ChainPlayerDsp> dsp;
     PlayerChainGate gate;
@@ -549,6 +567,52 @@ static float peakOf(const std::vector<float>& x, size_t from = 0) {
     float p = 0;
     for (size_t i = from; i < x.size(); ++i) p = std::max(p, std::abs(x[i]));
     return p;
+}
+
+/** A film végén a kimenet lezárul, visszatekeréskor újranyílik; és ha a zene közben elveszi, a film nem szól bele. */
+static void testRest() {
+    std::printf("7. A film vége, és a kimenet átvétele\n");
+    auto own = std::make_unique<Speaker>(longChain());
+    Speaker& sp = *own;
+    OutputTurns turns;
+    MusicOutput music(std::move(own), turns);
+    FilmOutput film(sp, turns);
+    FilmAudioPipe pipe(film);
+    std::string err;
+    CHECK(pipe.open(kSr, err), "megnyílt %s", err.c_str());
+    const std::string path = pipe.mpvOptions()[1].second;
+    Writer w(path);
+    pipe.arm();
+    w.start(0.6f);
+    sleepMs(700);
+    const double chain = pipe.latencySeconds();
+    w.paused = true;
+    pipe.rest();
+    pipe.rest();
+    CHECK(!sp.running() && pipe.isOpen() && fs::exists(path), "a végén a kimenet zárva, a cső megvan");
+    sp.take();
+    pipe.arm();
+    w.start(-0.4f);
+    sleepMs(900);
+    const auto again = sp.take();
+    CHECK(sp.running() && peakOf(again) > 0.3f && *std::max_element(again.begin(), again.end()) < 0.05f && steepest(again) < 0.4f / 150,
+          "visszatekerés: újranyílik, felúszással, a régi hang nélkül");
+    CHECK(std::abs(pipe.latencySeconds() - chain) < 0.001, "a lánc késése ugyanaz (%.1f ms)", pipe.latencySeconds() * 1000);
+    CHECK(music.open(kSr, [](float* o, size_t n) { std::fill(o, o + 2 * n, 0.2f); }, &err) && film.taken(), "a zene elveszi");
+    sp.take();
+    music.setActive(true);
+    pipe.arm();
+    pipe.hold();
+    pipe.rest();
+    pipe.arm();
+    sleepMs(500);
+    const auto m = sp.take();
+    CHECK(sp.running() && !m.empty() && *std::min_element(m.begin(), m.end()) > -0.001f && peakOf(m, m.size() / 2) > 0.15f, "a film kései parancsai alatt is csak a zene szól");
+    pipe.close();
+    CHECK(sp.running(), "a film útjának lezárása a zenét nem zárja le");
+    w.paused = true;
+    music.close();
+    CHECK(!sp.running(), "a zene vége");
 }
 
 static void testPipe() {
@@ -785,6 +849,7 @@ int main(int argc, char** argv) {
     testFilm();
 #ifndef _WIN32
     testPipe();
+    testRest();
 #endif
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;

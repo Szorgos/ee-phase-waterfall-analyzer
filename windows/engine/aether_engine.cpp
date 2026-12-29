@@ -1381,10 +1381,12 @@ int main(int argc, char** argv) {
     musicLibrary.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
     vercheck::Checker versionChecker;   // a híd előtt jön létre, így utána szűnik meg; lent indul
     versionChecker.setHoldCheck([&quiet] { return quiet.backgroundWait(); });
+    std::atomic<bool> measuring{ false };   // szól-e épp mérőjel (a lánc mérési módban)
     {
         const auto base = cb.setMeasureMode;
         cb.setMeasureMode = [&, base](aqulify::room::MeasureBypass mode) {
-            quiet.setMeasuring(mode != aqulify::room::MeasureBypass::Off);
+            measuring = mode != aqulify::room::MeasureBypass::Off;
+            quiet.setMeasuring(measuring);
             if (base) base(mode);
         };
     }
@@ -1411,6 +1413,7 @@ int main(int argc, char** argv) {
     };
     player::VideoController::Config videoCfg;
     videoCfg.send = [relay = cb.relay](uint64_t client, const std::string& text) { relay->sendTo(client, text); };
+    videoCfg.refuse = [&] { return std::string(measuring ? "measuring" : ""); };   // a mérőjelre és a felvételbe film ne szóljon
     videoCfg.beforePlay = [&] { if (beforeVideo) beforeVideo(); };
     // A hídnál a láncban maradt hang ürül; az Equalizer APO alatti lánc nem üríthető, a maradéka a folytatáskor szól ki
     videoCfg.silenced = [&] { if (!filePlayer.isPlaying() && winLiveBridge.dspInEngine()) playerDsp.flush(); };
@@ -1452,7 +1455,7 @@ int main(int argc, char** argv) {
     cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
     cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
     cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
-    cb.videoStateJson = [&] { return videoCtl.stateJson(); };
+    cb.videoStateJson = [&](bool remote) { return videoCtl.stateJson(remote); };
     cb.videoVersion = [&] { return videoCtl.version(); };
     cb.compressorTouched = [&] { videoCtl.compressorTouched(); };
     // Lejátszási listák (3c): a motor tárolja (%APPDATA%\Aqulify\playlists.json)
@@ -1659,6 +1662,8 @@ int main(int argc, char** argv) {
         sources.playerTakesChain();
         playerOut.wasapi().setTargetDeviceId(playerTargetId());
     });
+    // Ha a film ennyi idő alatt sem állt le, a zene, a rádió, az UPnP és a mérőjel nem indul rá
+    filePlayer.setPlayGate([&] { return std::string(videoCtl.running() ? "stop_timeout" : ""); });
     beforeVideo = [&] {
         radioCtl.stop();
         mediaSession.pauseAllPlaying();
@@ -2375,6 +2380,7 @@ int main(int argc, char** argv) {
     loadWatcher.stop();
     quiet.stop();   // a memória rögzítése visszaáll
     winLiveBridge.stop();
+    filePlayer.setPlayGate(nullptr);
     filePlayer.setBeforePlayCallback(nullptr);
     filePlayer.stop();
     mediaSession.stop();

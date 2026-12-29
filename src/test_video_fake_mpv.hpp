@@ -6,7 +6,8 @@
  *        betöltő tesztjéhez ugyanebből készül a próba-DLL (test_video_fake_dll.cpp).
  *
  * Jelenetek a fájl nevében: "ismeretlen" (nem médiafájl), "nincsdekoder" (a kép kodekjéhez nincs dekóder), "ketsav" (az első
- * hangsáv nem játszható), "csakhang" (nincs kép), "sztereo" (kétcsatornás hang), minden más: rendes film, 5.1-es hanggal.
+ * hangsáv nem játszható), "csakhang" (nincs kép), "sztereo" (kétcsatornás hang),
+ * "feliratok" (négy felirat, a negyedik képes), minden más: rendes film, 5.1-es hanggal.
  */
 #include <algorithm>
 #include <chrono>
@@ -135,6 +136,20 @@ struct Mpv {
         props[t + "selected"] = "no";
         if (std::string(type) == "video") { props[t + "demux-w"] = "3840"; props[t + "demux-h"] = "2160"; props[t + "demux-fps"] = "24"; }
         props[t + "demux-channel-count"] = std::string(type) == "audio" ? "6" : "";
+        props.erase(t + "external");
+        props.erase(t + "external-filename");
+    }
+    /** Külön hangfájl ("nemjatszhato" a nevében: nincs hozzá dekóder); hamis: nincs ilyen fájl, vagy nem hang ("nemhang"). */
+    bool extraAudio(const std::string& path) {
+        if (path.find("nemhang") != std::string::npos || !std::ifstream(std::filesystem::path(std::u8string(path.begin(), path.end())))) return false;
+        const int n = std::atoi(props["track-list/count"].c_str());
+        int id = 0;
+        for (int i = 0; i < n; ++i) if (props["track-list/" + std::to_string(i) + "/type"] == "audio") id = std::max(id, std::atoi(props["track-list/" + std::to_string(i) + "/id"].c_str()));
+        track(n, "audio", path.find("nemjatszhato") != std::string::npos ? "dst" : "aac", id + 1, false);
+        props["track-list/" + std::to_string(n) + "/external"] = "yes";
+        props["track-list/" + std::to_string(n) + "/external-filename"] = path;
+        props["track-list/count"] = std::to_string(n + 1);
+        return true;
     }
     /** A választott sávok a "vid", "aid", "sid" szerint; dekóder nélküli sáv nem lehet az. */
     void select() {
@@ -169,7 +184,9 @@ struct Mpv {
         track(n++, "audio", "ac3", has("ketsav") ? 2 : 1, !has("ketsav"));
         track(n++, "sub", "subrip", 1, true);
         track(n++, "sub", "ass", 2, false);
+        if (has("feliratok")) { track(n++, "sub", "webvtt", 3, false); track(n++, "sub", "hdmv_pgs_subtitle", 4, false); }
         props["track-list/count"] = std::to_string(n);
+        if (!props["audio-files"].empty()) extraAudio(props["audio-files"]);   // ha nem nyitható meg, a libmpv nélküle folytatja
         props["duration"] = "3600.000";
         props["chapters"] = "2";
         props["chapter-list/0/time"] = "0";
@@ -230,6 +247,13 @@ struct Mpv {
             put(a[1], "");
         } else if (a[0] == "change-list" && a[2] == "append") {
             put(a[1], (props[a[1]].empty() ? "" : props[a[1]] + "|") + a[3]);
+        } else if (a[0] == "audio-add") {
+            if (!extraAudio(a[1])) error = -12;
+            else { props["aid"] = props["track-list/" + std::to_string(std::atoi(props["track-list/count"].c_str()) - 1) + "/id"]; select(); }
+        } else if (a[0] == "audio-remove") {
+            for (int i = 0; i < std::atoi(props["track-list/count"].c_str()); ++i)
+                if (const std::string t = "track-list/" + std::to_string(i) + "/"; props[t + "type"] == "audio" && props[t + "id"] == a[1]) props[t + "type"] = "torolt";
+            select();
         } else if (a[0] == "screenshot-to-file") {
             if (!(std::ofstream(std::filesystem::path(std::u8string(a[1].begin(), a[1].end()))) << "png")) error = -1;
         }
@@ -267,6 +291,9 @@ inline aq_mpv::Handle* create() {
     last->props["decoder-list"] = R"([{"codec":"h264","driver":"h264"},{"codec":"ac3","driver":"ac3"},{"codec":"aac","driver":"aac"}])";
     last->props["audio-device-list"] = R"([{"name":"auto","description":"Autoselect device"},{"name":"wasapi/{aaaa-1111}","description":"Hangszoro"}])";
     last->props["af"] = "";
+    last->props["sub-font"] = "sans-serif";
+    last->props["sub-font-size"] = "48";
+    last->props["sub-border-size"] = "1.65";
     return reinterpret_cast<aq_mpv::Handle*>(last);
 }
 inline int initialize(aq_mpv::Handle* h) { of(h)->initialized = true; return 0; }
@@ -277,6 +304,8 @@ inline int set_property_string(aq_mpv::Handle* h, const char* k, const char* v) 
     {
         std::lock_guard<std::mutex> l(p->m);
         p->log.push_back(std::string("set ") + k + "=" + v);
+        const auto other = p->props.find(!strcmp(k, "sid") ? "secondary-sid" : !strcmp(k, "secondary-sid") ? "sid" : "-");
+        if (other != p->props.end() && other->second == v && std::atoi(v) > 0) return -10;   // a sáv már a másik helyen van
         p->put(k, v);
         if ((!strcmp(k, "aid") || !strcmp(k, "sid")) && p->props.count("video-params/w")) p->select();
     }

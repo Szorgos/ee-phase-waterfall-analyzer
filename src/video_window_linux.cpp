@@ -5,6 +5,7 @@
 #include "video_window_linux.hpp"
 
 // a saját fejlécek előbb: az X11 makrói (Bool, None) az utánuk jövő neveket elrontanák
+#include "audio_types.hpp"
 #include "live_source.hpp"
 #include "media_session.hpp"
 #include "mini_json.hpp"
@@ -148,7 +149,7 @@ struct VideoWindow::Impl {
     bool apiTried = false, saidSafe = false;
     aq_mpv::RenderContext* rc = nullptr;
 
-    bool oldCard = false;                    // a videókártya nem tud OpenGL 3.2-t (kb. 2012 előtti)
+    bool oldCard = false;                    // a videókártya OpenGL 3.0-t sem tud (kb. 2010 előtti); a Raspberry Pi tudomásunk szerint 3.1-et tud
     std::unique_ptr<Thumbs> thumbs;          // csak ha van libmpv
     std::filesystem::path lastShot;          // a legutóbb elmentett pillanatkép
     // a kép másik kijelzőn: saját, teljes képernyős ablak; a főablakban (Waylanden) kis élő kép marad
@@ -229,6 +230,7 @@ struct VideoWindow::Impl {
         Film::Host h;
         h.emit = [this](const std::string& s) { emit(s); };
         h.wake = [this] { g_idle_add(+[](gpointer d) -> gboolean { static_cast<Impl*>(d)->film.drain(); return G_SOURCE_REMOVE; }, this); };
+        h.awake = [this] { ensureTick(); };
         h.ensureOutput = [this] { return ensureOutput(); };
         // Régi kártya: 1080p-nél a dekódere kb. 56 képet bír (i5-520M, mérve), a processzor ennek többszörösét. Efölött a kép
         // lemaradna a hangtól.
@@ -246,6 +248,7 @@ struct VideoWindow::Impl {
             return std::pair{ std::filesystem::path(has ? pics : g_get_home_dir()), has };
         };
         h.shotSaved = [this](const std::filesystem::path& f) { lastShot = f; if (thumbs) thumbs->shot(f.string()); };
+        h.audioFiles = true;
         h.log = [](const std::string& s) { std::cerr << s << "\n"; };
         h.findCrop = [this](uint64_t t) {
             if (thumbs) thumbs->crop(t, [this](uint64_t tok, const Crop& c) { film.cropFound(tok, c); });
@@ -268,15 +271,18 @@ struct VideoWindow::Impl {
     void open(const json::Value& r) {
         ensureApi();
         film.open(r);
-        if (!filmTimer && film.busy())
-            filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
-                auto* s = static_cast<Impl*>(d);
-                s->film.tick();
-                s->updateMini();
-                if (s->film.busy()) return G_SOURCE_CONTINUE;
-                s->filmTimer = 0;
-                return G_SOURCE_REMOVE;
-            }, this);
+    }
+    /** A film időzítője; szünetben és a film végén leáll, a film műveletei újraindítják (Host::awake). A kisablak is ebből frissül. */
+    void ensureTick() {
+        if (filmTimer) return;
+        filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
+            auto* s = static_cast<Impl*>(d);
+            s->film.tick();
+            s->updateMini();
+            if (s->film.ticking()) return G_SOURCE_CONTINUE;
+            s->filmTimer = 0;
+            return G_SOURCE_REMOVE;
+        }, this);
     }
 
     // ------------------------------------------------------------------ Előtte / Utána
@@ -300,6 +306,7 @@ struct VideoWindow::Impl {
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         const int s = gtk_widget_get_scale_factor(area), aw = gtk_widget_get_allocated_width(area) * s, ah = gtk_widget_get_allocated_height(area) * s;
         if (aw < 16 || ah < 16) return false;
+        render(static_cast<int>(areaPages.target(page, aw, ah)), 16, 16, false);   // más méret: a libmpv nem adhatja vissza a kész, régi képet
         render(static_cast<int>(areaPages.target(page, aw, ah)), aw, ah, false);
         areaPages.ready[page] = true;
         return true;
@@ -331,6 +338,7 @@ struct VideoWindow::Impl {
         h.resized = [this] { sizeMini(); };
         mini = std::make_unique<MiniWindow>(win, film.pictureRatio(), miniLook, std::move(h));
         sizeMini();
+        ensureTick();   // szünetben az időzítő már állhat
         return mini->onTop() ? Mini::OnTop : Mini::Plain;
     }
 
@@ -564,29 +572,55 @@ struct VideoWindow::Impl {
         film.set("vid", vid.empty() || vid == "no" ? "auto" : vid);
     }
 
-    /** Külső feliratfájl: a választó a natívé, a lap az útvonalat nem kapja meg. */
-    void subtitleFile() {
-        if (!film.token() || !film.loaded()) return;
+    /** Változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll. */
+    void textTracks() { if (thumbs) thumbs->tracks([this](const char* k) { return film.prop(k); }); }
+
+    /** Fájlválasztó a filmhez: a párbeszéd a natívé, a lap az útvonalat nem kapja meg. Üres: mégse, vagy közben váltott a film. */
+    std::string filmFile(const char* name, const std::vector<std::string>& types, const std::string& dir, bool any) {
         GtkFileChooserNative* n = gtk_file_chooser_native_new(nullptr, GTK_WINDOW(win), GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
         GtkFileFilter* flt = gtk_file_filter_new();
-        gtk_file_filter_set_name(flt, "SRT, ASS, VTT, SUB, SUP");
-        for (const char* e : { "srt", "ass", "ssa", "vtt", "sub", "sup" }) {
-            gtk_file_filter_add_pattern(flt, (std::string("*.") + e).c_str());
-            gtk_file_filter_add_pattern(flt, (std::string("*.") + static_cast<char>(e[0] - 32) + static_cast<char>(e[1] - 32) + static_cast<char>(e[2] - 32)).c_str());
+        gtk_file_filter_set_name(flt, name);
+        for (const std::string& e : types) {
+            std::string up = e;
+            for (char& c : up) c = g_ascii_toupper(c);
+            gtk_file_filter_add_pattern(flt, ("*." + e).c_str());
+            gtk_file_filter_add_pattern(flt, ("*." + up).c_str());
         }
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(n), flt);
-        if (const std::string dir = std::filesystem::path(film.path()).parent_path().string(); !dir.empty())
-            gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(n), dir.c_str());
+        if (any) {
+            GtkFileFilter* all = gtk_file_filter_new();
+            gtk_file_filter_set_name(all, "*");
+            gtk_file_filter_add_pattern(all, "*");
+            gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(n), all);
+        }
+        if (!dir.empty()) gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(n), dir.c_str());
         const uint64_t t = film.token();
-        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == film.token()) {   // közben válthatott a film
+        std::string picked;
+        if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT && t == film.token())
             if (char* file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(n))) {
-                const char* a[] = { "sub-add", file, "select", nullptr };
-                const bool ok = api.command(film.mpv(), a) >= 0;
-                film.event(t, std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
+                picked = file;
                 g_free(file);
             }
-        }
         g_object_unref(n);
+        return picked;
+    }
+    void subtitleFile() {
+        if (!film.token() || !film.loaded()) return;
+        const std::string file = filmFile("SRT, ASS, VTT, SUB, SUP", { "srt", "ass", "ssa", "vtt", "sub", "sup" },
+                                          Film::isUrl(film.path()) ? std::string() : std::filesystem::path(film.path()).parent_path().string(), false);
+        if (file.empty()) return;
+        const char* a[] = { "sub-add", file.c_str(), "select", nullptr };
+        const bool ok = api.command(film.mpv(), a) >= 0;
+        film.event(film.token(), std::string("\"event\":\"subfile\",\"ok\":") + (ok ? "true" : "false"));
+    }
+    void audioFile() {
+        if (!film.token() || !film.loaded()) return;
+        std::vector<std::string> types(std::begin(ee_analyzer::player::kAudioExtensions), std::end(ee_analyzer::player::kAudioExtensions));
+        types.insert(types.end(), std::begin(ee_analyzer::player::kFilmAudioExtensions), std::end(ee_analyzer::player::kFilmAudioExtensions));
+        if (const std::string file = filmFile("FLAC, WAV, MP3, AAC, AC3, DTS, MKA", types, u8Text(film.audioFolder()), true); !file.empty()) {
+            if (g_utf8_validate(file.c_str(), -1, nullptr)) film.addAudioFile(file);
+            else film.event(film.token(), "\"event\":\"audiofile\",\"ok\":false");   // más kódolású név: a motor nem tudná megjegyezni
+        }
     }
 
     /** A legutóbbi pillanatkép a vágólapra. */
@@ -629,7 +663,7 @@ struct VideoWindow::Impl {
         if (ok && film.safeMode() && !std::exchange(saidSafe, true)) std::cerr << "[Videó] A felület a legutóbb videó közben állt le: most gyorsítás nélkül indul.\n";
         const bool made = ok && film.ensure();
         if (made && !thumbs) thumbs = std::make_unique<Thumbs>(api, emit);
-        std::string s = std::string("{\"ready\":") + (ok ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":" + (made ? film.decodersJson() : "[]") +
+        std::string s = std::string("{\"ready\":") + (made ? "true" : "false") + ",\"mpv\":\"\",\"decoders\":" + (made ? film.decodersJson() : "[]") +
                         ",\"features\":" + film.featuresJson() + ",\"screens\":[";
         GdkDisplay* dpy = gtk_widget_get_display(win);
         const int n = gdk_display_get_n_monitors(dpy);
@@ -816,7 +850,7 @@ struct VideoWindow::Impl {
     bool areaContext() {
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         if (gtk_gl_area_get_error(GTK_GL_AREA(area))) return false;
-        oldCard = epoxy_is_desktop_gl() && epoxy_gl_version() < 32;
+        oldCard = epoxy_is_desktop_gl() && epoxy_gl_version() < 30;
         void* dpy = nullptr;
 #ifdef GDK_WINDOWING_X11
         if (GDK_IS_X11_DISPLAY(gtk_widget_get_display(win))) dpy = gdk_x11_display_get_xdisplay(gtk_widget_get_display(win));
@@ -909,13 +943,11 @@ struct VideoWindow::Impl {
         if (!c && n > 0) c = cfgs[0];
         const EGLint xa[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE };
         EGLContext x = c ? eglCreateContext(d, c, EGL_NO_CONTEXT, xa) : EGL_NO_CONTEXT;
-        // régi videókártya (kb. 2012 előtt): csak a 2.1-es OpenGL megy; a libmpv-nek és a másolásnak az is elég
-        if (c && x == EGL_NO_CONTEXT) {
-            x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
-            oldCard = true;   // a főszál az rcReady után olvassa
-        }
+        // Régi videókártyán csak a 2.1-es OpenGL megy, a Raspberry Pi-n tudomásunk szerint a 3.1-es; a libmpv-nek és a másolásnak az is elég
+        if (c && x == EGL_NO_CONTEXT) x = eglCreateContext(d, c, EGL_NO_CONTEXT, nullptr);
         EGLSurface s = x != EGL_NO_CONTEXT ? eglCreateWindowSurface(d, c, reinterpret_cast<EGLNativeWindowType>(eglWin), nullptr) : EGL_NO_SURFACE;
         if (s == EGL_NO_SURFACE || !eglMakeCurrent(d, s, s, x)) return fail();
+        oldCard = epoxy_gl_version() < 30;   // a főszál az rcReady után olvassa
         eglSwapInterval(d, 0);   // rejtett ablaknál se álljon meg a szál; az ütem a libmpv-é
         if (!createRc(+[](void*, const char* p) { return reinterpret_cast<void*>(eglGetProcAddress(p)); }, aq_mpv::kWlDisplay, wd)) return fail();
         api.render_context_set_update_callback(rc, [](void* p) {
@@ -969,6 +1001,7 @@ struct VideoWindow::Impl {
             if (page >= 0) {
                 const bool can = on && !ext && !mw && fw >= 16 && fh >= 16;
                 if (can) {
+                    render(static_cast<int>(pages.target(page, fw, fh)), 16, 16, false);   // lásd a grab()-ot
                     render(static_cast<int>(pages.target(page, fw, fh)), fw, fh, false);
                     glFinish();
                     pages.ready[page] = true;
@@ -1158,20 +1191,27 @@ std::string VideoWindow::call(const std::string& request) {
     const std::string op = r.get("op") ? r.get("op")->stringOr("") : "";
     if (op == "init") return d_->info();
     if (op == "open") d_->open(r);
-    else if (op == "cmd") d_->film.command(r);
-    else if (op == "lift") {
+    else if (op == "cmd") {
+        d_->film.command(r);
+        d_->textTracks();
+    } else if (op == "lift") {
         d_->lift = r.get("px") ? std::clamp(r.get("px")->numberOr(0), 0.0, 2000.0) : 0;
         d_->film.setLift(d_->lift, d_->rect.h);
     } else if (op == "compare") d_->film.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
     else if (op == "mini") { d_->miniLook.read(r); d_->updateMini(); }
-    else if (op == "subfile") d_->subtitleFile();
+    else if (op == "subfile") {
+        d_->subtitleFile();
+        d_->textTracks();
+    } else if (op == "audiofile") r.get("clear") && r.get("clear")->b ? d_->film.clearAudioFile() : d_->audioFile();
     else if (op == "copy") d_->copyShot();
     else if (op == "copytext") {   // a lapnak file:// címen nem mindig van vágólapja
         const std::string text = r.get("text") ? r.get("text")->stringOr("") : "";
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text.c_str(), static_cast<gint>(text.size()));
         return text.empty() ? "null" : "{\"ok\":true}";
     } else if (op == "drop") d_->drop();
-    else if (op == "lines") {
+    else if (op == "lines" && r.get("all") && r.get("all")->b) {
+        if (d_->thumbs) d_->thumbs->allLines(d_->film.token(), d_->film.timePos(), [&](const char* k) { return d_->film.prop(k); });
+    } else if (op == "lines") {
         const int sid = static_cast<int>(Film::dbl(d_->film.prop("current-tracks/sub/id")));
         if (d_->thumbs && sid > 0 && d_->film.token()) d_->thumbs->lines(d_->film.timePos(), sid, d_->film.prop("current-tracks/sub/external-filename"));
         else d_->emit("{\"event\":\"lines\",\"token\":" + std::to_string(d_->film.token()) + ",\"from\":0,\"to\":0,\"lines\":[]}");

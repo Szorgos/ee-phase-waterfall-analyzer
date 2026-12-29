@@ -322,7 +322,11 @@ void VideoSurface::run(HWND window, const aq_mpv::Api& api, aq_mpv::Handle* mpv,
         if (page >= 0) {
             bool ok = w.on && !w.out;
             if (ok && FAILED(bad = g.resize(rw, rh, w.hdr))) break;
-            if (ID3D11Texture2D* t = ok ? g.pageTarget(page) : nullptr) { render(t, false); g.pageReady[page] = true; }
+            if (ID3D11Texture2D* t = ok ? g.pageTarget(page) : nullptr) {
+                render(g.dummy.Get(), false);   // más méret: a libmpv nem adhatja vissza a kész, régi színű képet
+                render(t, false);
+                g.pageReady[page] = true;
+            }
             else ok = false;
             { std::lock_guard<std::mutex> l(m_); if (seq == grabSeq_) { grabPage_ = -1; grabOk_ = ok; } }
             cv_.notify_all();

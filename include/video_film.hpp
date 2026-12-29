@@ -42,6 +42,7 @@ class Film {
 public:
     struct Host {
         std::function<void(const std::string& json)> emit;          // esemény a lapnak
+        std::function<void()> awake;                                // nem kötelező: a ticking() igaz lett, az időzítő induljon (az ablak szálán)
         std::function<void()> wake;                                 // a libmpv üzenete vár: drain() az ablak szálán
         std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
         // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
@@ -70,6 +71,7 @@ public:
         std::function<void(double x)> split;
         /** Nem kötelező: a kisablak nyitása és zárása, a film megállása nélkül; a tényleges állást adja vissza. A kép és a gombok: video_mini.hpp. */
         std::function<Mini(bool on)> setMini;
+        bool audioFiles = false;                                    // tud-e fájlt választatni a filmhez (addAudioFile)
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
         /**
          * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
@@ -111,8 +113,14 @@ public:
     void outputLost();
     /** A libmpv várakozó eseményei. */
     void drain();
-    /** Időzített teendők; kb. 50 ms-onként, amíg a busy() igaz. */
+    /** Időzített teendők; kb. 50 ms-onként, amíg a ticking() igaz. */
     void tick();
+    /** Kell-e most az időzítő: tölt, megy, vagy van hátralévő teendő. Álló filmnél az utolsó művelet után 1 s-mal hamis; a Host::awake ébreszti. */
+    bool ticking() const {
+        const clock::time_point none{};
+        return (token_ != 0 && (!loaded_ || (!paused_ && !ended_) || jumping_ || endWaits_)) || loadBy_ != none || startBy_ != none ||
+               pagesAt_ != none || clock::now() < linger_;
+    }
     bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
     static constexpr int kJumpMs = 10000, kRetryMs = 3000;   // csövön menő hangnál: meddig vár egy ugrásra, és milyen sűrűn hangol újra
     /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
@@ -123,6 +131,16 @@ public:
     bool stopping() const { return stopping_ != 0; }
     const std::string& path() const { return path_; }
     double timePos() const { return dbl(prop("time-pos")); }
+
+    /**
+     * Külön hangfájl a betöltött filmhez (a párbeszéd az ablaké). A lap az "audiofile" eseményt kapja (ok); a motor az
+     * "audiotrack" eseményből jegyzi meg az útvonalat, amelyet a következő megnyitásban ("audioFile") visszaad. Ha ott már
+     * nem nyitható meg, a film a saját hangjával megy, és az "audiotrack" ezt mondja (missing).
+     */
+    void addAudioFile(const std::string& file);
+    void clearAudioFile();      // vissza a film saját hangjára
+    /** Ahol a hangfájl párbeszéde nyíljon: a mostani hangfájl, különben a film mellett (hálózati filmnél üres). */
+    std::filesystem::path audioFolder() const;
 
     /** A felirat helye: ennyi képpontot takarnak alul a vezérlők, a kép magassága ugyanebben az egységben. */
     void setLift(double px, double height) { lift_ = px; height_ = height; applySubPos(); }
@@ -144,9 +162,10 @@ public:
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai; "channels": csatornamód;
-     *  "loop": részlet ismétlése; "mini": kisablak. */
+     *  "loop": részlet ismétlése; "mini": kisablak; "substyle": a feliratok kinézete; "sub2": második felirat;
+     *  "substext": a teljes felirat olvasása (Thumbs::allLines); "audiofile": külön hangfájl, ahol az ablaknak van hozzá fájlválasztója. */
     std::string featuresJson() const {
-        return std::string("[\"remember\",\"channels\",\"loop\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + (h_.setMini ? ",\"mini\"" : "") + "]";
+        return std::string("[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\"") + (colorsUsable_ ? ",\"picture\"" : "") + (h_.findCrop ? ",\"crop\"" : "") + (colorsUsable_ && h_.grab && h_.split ? ",\"compare\"" : "") + (h_.audioFiles ? ",\"audiofile\"" : "") + (h_.setMini ? ",\"mini\"" : "") + "]";
     }
 
     /** A kisablak nyitása vagy zárása; az ablak saját „Vissza” gombja is ezt hívja. A tényleges állás a "mini" esemény. */
@@ -157,6 +176,11 @@ public:
 
     /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */
     void compare(bool on, double x);
+    /**
+     * Használhatók-e a színek és az Előtte / Utána vonal. HDR-kimeneten nem: a libmpv skálája ott a jel fényességét sokszorozza
+     * (fényerő +10: 100 helyett 263 nit). A beállított értékek megmaradnak, csak nem hatnak; a képességek listája is követi.
+     */
+    void setColorsUsable(bool on);
     /** Változott a kép helye vagy mérete: az Előtte / Utána kép újra elkészül. */
     void pictureMoved() { if (comparing_) comparePages(true); }
     /** A findCrop válasza. */
@@ -170,7 +194,7 @@ public:
 private:
     using clock = std::chrono::steady_clock;
     static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
-    static constexpr uint64_t kShotReply = 7, kAskReply = 100, kLoadReply = 1000;   // a kLoadReply fölött minden betöltés más
+    static constexpr uint64_t kShotReply = 7, kAudioReply = 8, kAskReply = 100, kLoadReply = 1000;   // a kLoadReply fölött minden betöltés más
     static constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna alapállása: nincs a lekeverésben
 
     void onProperty(const aq_mpv::EventProperty& p);
@@ -190,6 +214,13 @@ private:
     bool hasTrack(const char* type, const std::string& id);
     void chooseSubRenderer();
     void applySubPos();
+    void applySecondSub();
+    void applySubStyle();
+    void sendSubtitle();
+    std::string audioTrack(const std::string& file);   // a külön hangfájl lejátszható sávja (üres: nincs)
+    std::string ownAudio();
+    void audioAdded(bool ok);
+    void dropAudioFiles(const std::string& keep);
     void applyMix();
     std::string mixFilter() const;       // a hangszűrő a mostani beállításokhoz; üres: nem kell
     std::string channelFilter() const;
@@ -197,6 +228,8 @@ private:
     void startNow();
     void applyMirror(bool on);
     void applyColors(bool on);
+    void applyPeak();
+    void settleColors();
     void applyCrop(const Crop& c);
     void applyRotation(int degrees);
     void redrawPaused();
@@ -207,6 +240,7 @@ private:
     void applyLoop(double a, double b);
     void miniEvent();
     void loopTick();
+    void rouse() { linger_ = clock::now() + std::chrono::seconds(1); if (h_.awake) h_.awake(); }
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
     void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
@@ -239,6 +273,9 @@ private:
     bool ours() const { return entry_ == 0 || started_ == entry_; }   // különben egy korábbi film késve érkező eseménye
     static constexpr int64_t kLoading = -1;
     int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
+    int userAid_ = 0;                 // a film saját sávjai közül választott (0: a libmpv választ)
+    std::string audioFile_, audioAsked_;   // a szóló és a most hozzáadott külön hangfájl
+    uint64_t audioAskedFor_ = 0;
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};
     double lastPos_ = 0, seekTo_ = -1;
@@ -247,6 +284,11 @@ private:
     std::string channels_ = "stereo";   // csatornamód; csak kétcsatornás hangnál hat
     double stillPos_ = -1;
     bool stillAudio_ = false;
+    int sid2_ = -1;                   // a kért második felirat (-1: nincs)
+    bool second_ = false;             // a második felirat be van kapcsolva a libmpv-ben
+    struct SubLook { std::string style = "box", font = "sans", color = "#FFFFFF", edge = "none", box = "solid"; } look_;
+    bool looked_ = false;             // a kinézet már eltért az alaptól
+    std::string plainFont_, plainEdge_;   // a libmpv alapértékei
     double subPos_ = 100, lift_ = 0, height_ = 0;
     double chain_ = 0, userDelay_ = 0, draw_ = 0;
     std::array<double, 4> colors_{ 0, 0, 0, 1 };   // fényerő, kontraszt, telítettség (−50…50), gamma (0,5…2)
@@ -255,9 +297,11 @@ private:
     Crop crop_;                         // ami most a libmpv-nél van (w = 0: nincs levágás)
     int rotate_ = 0, rotateShown_ = 0;  // a kért forgatás, és a kirajzolt kép várt állása a film saját forgatásával együtt
     int redraws_ = 0;                   // álló képnél ennyiszer kérhető még újra ugyanaz a kocka
+    bool colorsUsable_ = true, peakOff_ = false;   // peakOff_: a HDR-film csúcskeresése most ki van kapcsolva
     bool comparing_ = false, pagesBoth_ = false;
     Mini mini_ = Mini::Off;
     double compareX_ = 0;
+    clock::time_point linger_{};        // eddig álló filmnél is jár az időzítő: az utolsó hely és kép még kimegy
     clock::time_point pagesAt_{};       // ekkor készül el újra az Előtte / Utána kép (0: naprakész)
     std::filesystem::path shotFile_;
     bool shotInPictures_ = false;

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <initializer_list>
 #include <string>
@@ -28,10 +29,17 @@ struct Library {
     };
     State state = State::Missing;
     std::string path;     // Found: a betöltendő fájl; Unsafe: a gyanús fájl vagy mappa (naplóba, felületre nem)
+    std::string dir;      // Found: a csomagkezelő lib mappája, ahogy a felhasználó ismeri
     std::string source;   // "homebrew" | "macports"
 };
 
 struct Place { std::string prefix, source; };
+
+#if defined(__x86_64__)
+inline constexpr bool kNative = false;   // Intel: a Homebrew nem ad kész csomagot
+#else
+inline constexpr bool kNative = true;    // Apple Silicon; Rosettával a program nem indul (LSRequiresNativeExecution)
+#endif
 
 /** Ahol a futó program fajtájához (Apple Silicon vagy Intel) való könyvtár lehet. */
 inline std::vector<Place> places() {
@@ -84,12 +92,35 @@ inline Library find(const std::vector<Place>& where = places(), uid_t me = ::get
         }
         if (ok) {
             l.path = real.string();
+            l.dir = link.parent_path().string();
             l.state = Library::State::Found;
             return l;
         }
         if (bad.state == Library::State::Missing) bad = l;   // a másik helyen még lehet jó
     }
     return bad;
+}
+
+/** A brew install egy kimeneti sorából a most települő csomag neve; üres, ha a sor nem erről szól. */
+inline std::string brewItem(const std::string& line) {
+    std::string s;
+    for (size_t i = 0; i < line.size(); ++i) {   // a színkódok nélkül
+        if (line[i] == '\x1b' && i + 1 < line.size() && line[i + 1] == '[') {
+            while (i < line.size() && line[i] != 'm') ++i;
+            continue;
+        }
+        s += line[i];
+    }
+    for (const char* start : { "==> Installing mpv dependency: ", "==> Installing " }) {
+        const std::string p = start;
+        if (s.rfind(p, 0) != 0) continue;
+        const std::string rest = s.substr(p.size()), name = rest.substr(0, rest.find_first_of(" \r"));
+        if (name == "dependencies" || name.empty() || name.size() > 60) return {};
+        for (const char c : name)
+            if (!std::isalnum(static_cast<unsigned char>(c)) && std::string("-_.+@").find(c) == std::string::npos) return {};
+        return name;
+    }
+    return {};
 }
 
 } // namespace aq_mac_video

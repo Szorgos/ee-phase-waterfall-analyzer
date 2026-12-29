@@ -9,7 +9,11 @@
  * helyen (kMaxFiles, kMaxBytes; a legrégebben használt megy). Hálózati filmből nem készül kép.
  *
  * A képek "data:" címként mennek a lapnak, így az útvonalat a lap itt sem látja.
+ *
+ * A teljes felirat olvasása (allLines) percekig tarthat, ezért külön szálon fut, ugyanilyen kis elsőbbséggel: az előnézetek
+ * közben is jönnek.
  */
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -20,15 +24,22 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include "mpv_api.hpp"
 #include "video_film.hpp"
 
 namespace aq_video {
 
+/** Egy feliratsor; a text2 a második felirat ugyanakkor látszó szövege. */
+struct SubLine {
+    double t = 0, end = 0;
+    std::string text, text2;
+};
+
 class Thumbs {
 public:
-    static constexpr int kWidth = 256, kSpareSeconds = 20;
+    static constexpr int kWidth = 256, kSpareSeconds = 20, kStuckSeconds = 15;
     static constexpr size_t kMaxFiles = 300, kMaxBytes = 8 * 1024 * 1024;
 
     /** emit: egy JSON-objektum a lapnak, az ablak szálán: {"event":"preview","token","t","src"}, {"event":"poster","id","src"},
@@ -48,6 +59,22 @@ public:
     void crop(uint64_t token, std::function<void(uint64_t token, const Crop&)> done);
     /** A film feliratsorai a hely körül ({"event":"lines","token","from","to","lines":[{"t","text"}]}); ext: külső feliratfájl. */
     void lines(double at, int sid, const std::string& ext);
+    /** A lejátszó tulajdonságainak lekérdezése (Film::prop). */
+    using Prop = std::function<std::string(const char*)>;
+    /**
+     * Az egész film felirata, az at hely körül kezdve, darabokban: {"event":"lines","token","from","to","lines":[{"t","text",
+     * "text2"?}],"done","picture"}. A most választott egy vagy két feliratot olvassa. Ha az olvasás elakad, "done" nem jön.
+     * Új film, új kérés és a tracks() leállítja; ez és a tracks() csak az ablak szálán hívható.
+     */
+    void allLines(uint64_t token, double at, const Prop& prop);
+    /** Változhatott a választott felirat: ha már nem az, amit olvasunk, az olvasás leáll. */
+    void tracks(const Prop& prop);
+    /** A második felirat sorai az elsőéihez, a leghosszabb közös idő szerint; amelyiknek nincs párja, külön sor üres text-tel. */
+    static std::vector<SubLine> pairLines(std::vector<SubLine> first, const std::vector<SubLine>& second);
+    /** Hányszoros sebességgel olvasható a film felirata: a lemezről legfeljebb kb. kReadBytes jöjjön másodpercenként, mert a
+     *  libmpv szálaira nem mindenhol öröklődik a kis elsőbbség, és a lejátszott film ugyanarról a lemezről megy. */
+    static double readSpeed(double bytes, double seconds);
+    static constexpr double kReadBytes = 60e6;
     /** Mentett pillanatkép kicsiben. */
     void shot(const std::string& file);
     /** A legrégebben használt képek törlése a korlátig; a tesztek közvetlenül is hívják. */
@@ -55,8 +82,17 @@ public:
 
 private:
     struct Alive;
+    struct TextJob {
+        uint64_t token = 0, gen = 0;
+        std::string path, ext, ext2;
+        double at = 0, until = 0;   // until > 0: csak az [at, until] szakasz kell, egy válaszban (lines)
+        int sid = 0, sid2 = 0;
+    };
     void run();
-    std::string readLines(const std::string& path, double from, double to, int sid, const std::string& ext, bool video);
+    void runText();
+    bool readText(const TextJob& job, bool video);
+    aq_mpv::Handle* reader(double start, bool video);
+    void stopText();
     bool open(const std::string& path);
     void close();
     bool waitFor(int event, double seconds);
@@ -87,7 +123,10 @@ private:
     std::string opened_, bad_;
     int w_ = 0, h_ = 0;
     std::string px_;
-    std::thread th_;
+    // a teljes felirat olvasása
+    TextJob textJob_;                    // m_ alatt; token == 0: nincs új kérés
+    int textSid_ = 0, textSid2_ = 0;     // csak az ablak szála
+    std::thread th_, textTh_;
 };
 
 } // namespace aq_video

@@ -13,7 +13,7 @@
  *   csak ezután indítja (waitStopped), így a kettő nem szól egyszerre.
  * - Amit az ablak a videó alapjain túl tud, azt a video_host "features" listája mondja meg (régi ablaknál hiányzik). A
  *   "remember": a film megjegyzett beállításait a megnyitásban (video_open "settings") veszi át; aki nem ismeri, annak nem
- *   küldjük, és az állapotban sem szerepelnek.
+ *   küldjük, és az állapotban sem szerepelnek. Az "audiofile": a film külön hangfájlját is (video_open "audioFile").
  * - A tényleges megjelenést (teljes képernyő, kijelző) a gazda "view" eseménye mondja meg; az állapotban ez áll, nem a kérés.
  * - Éjszakai mód (prefs.night): a motor az élő láncra teszi (Config::night), amíg film van megnyitva; a film vége, a
  *   leállás és a hiba kikapcsolja. A sor a zenét csak ezután indítja.
@@ -90,12 +90,19 @@ public:
     /** A film megjegyzett beállításai; az alapértékűek hiányoznak. A felhasználó ezeket látja és a lapon visszaállíthatja. */
     Settings settings(const std::string& id) const;
     void setSettings(const std::string& id, const Settings& s);
+    /** A filmhez választott külön hangfájl útvonala; üres: a film saját hangja. */
+    std::string audioFile(const std::string& id) const;
+    void setAudioFile(const std::string& id, const std::string& path);
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
     /** Az éjszakai mód kapcsolója: az egész programra szól, és megmarad. */
     void setNight(bool on);
     bool night() const;
+    /** A feliratok kinézete, az egész programra: a video_set "sub…" kulcsai, mindig mind az öt. A négy részlet csak "custom" stílusnál hat. */
+    Settings subtitleStyle() const;
+    /** Egy ellenőrzött érték (JSON) beállítása; false: nem változott. */
+    bool setSubtitleStyle(const std::string& key, const std::string& value);
 
     bool load(const std::string& doc);
     std::string doc() const;
@@ -105,6 +112,7 @@ private:
         std::string id, path, title;
         double duration = 0.0, position = 0.0;
         Settings settings;
+        std::string audioFile;
         bool url = false;   // hálózati cím: csak a memóriában él, mert jelszó vagy kulcs is lehet benne
     };
     std::string docLocked() const;
@@ -117,6 +125,7 @@ private:
     std::vector<Entry> items_;   // elöl a legutóbb használt
     bool resume_ = true;
     bool night_ = false;
+    Settings subStyle_;                               // ami eltér az alapértéktől
 };
 
 class VideoController final : public QueueOutput {
@@ -150,6 +159,7 @@ public:
     static constexpr int kHostGraceMs = 1500;     // ennyi idő után számít leálltnak, ha a gazda kapcsolata megszűnt
     static constexpr int kSilentMs = 2500;        // élő, de néma gazda: az állapot ezután „nem játszik”
     static constexpr int kOpenTimeoutMs = 30000;  // eddig kell betöltenie a filmet
+    static constexpr int kSettingsMs = 1000;      // ennyivel az utolsó változás után mentődik egy beállítás (húzott csúszka)
     static constexpr int kSaveEveryMs = 10000;    // a folytatás helyének mentése lejátszás közben
     static constexpr int kPeakSettleMs = 1000;    // indulás és sávváltás után ennyivel később számít a csúcs (addig a régi hang is szólhat)
 
@@ -165,8 +175,8 @@ public:
     void set(const json::Value& msg, bool remote);
     /** A felhasználó a Kompresszorhoz nyúlt: ha épp az éjszakai mód szól, az kikapcsol. A saját beállítása elé hívandó. */
     void compressorTouched();
-    /** A video_state üzenet; útvonal nincs benne. A version minden látható változáskor nő (a hely nem számít annak). */
-    std::string stateJson() const;
+    /** A video_state üzenet; útvonal nincs benne, a külön hangfájl neve is csak a helyi felületnek megy (remote: false). A version minden látható változáskor nő (a hely nem számít annak). */
+    std::string stateJson(bool remote = false) const;
     uint64_t version() const { return version_.load(); }
 
     /** "video_list" kérés (a híd távolról csak rendszergazdától adja át): a válasz saját szálon készül, és a send visszahívással megy ki. */
@@ -228,6 +238,7 @@ private:
     void restartPeakLocked() { tooLoud_ = false; peakFrom_ = clock::now() + std::chrono::milliseconds(kPeakSettleMs); }
     double positionLocked() const;
     void rememberLocked();
+    void saveSettingsLocked();         // a film megjegyzett beállításai a tárba
     void eventLocked(uint64_t client, const json::Value& msg, Out& o);
     void hostInfoLocked(uint64_t client, const json::Value& msg, Out& o);
     void failLocked(Out& o, const std::string& code, const std::string& codec);
@@ -257,9 +268,13 @@ private:
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
     std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
+    std::vector<int> textSubs_;        // a szöveges feliratsávok: második feliratnak csak ilyen választható
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
+    std::string audioFile_;            // a külön hangfájl útvonala; az állapotba csak a neve kerül
+    bool audioMissing_ = false;        // nem nyitható meg: a film saját hangja szól
     bool tooLoud_ = false;             // a hang a lánc előtt 1,0 fölé ment (a mostani sávval és lekeveréssel)
     clock::time_point peakFrom_{};
+    clock::time_point settingsAt_{};   // a legutóbbi, még nem mentett beállítás ideje (0: mind mentve)
     double loopA_ = -1.0, loopB_ = -1.0;   // a mostani film ismétlődő részlete (setLoop)
     bool viewFull_ = false;            // a gazda jelzése: teljes képernyőn van-e, és melyik kijelzőn ("": az ablakban)
     std::string viewScreen_;

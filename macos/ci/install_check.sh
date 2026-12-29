@@ -95,6 +95,11 @@ done
 exe="$app/Contents/MacOS/$(pl CFBundleExecutable)"
 [ -x "$exe" ] || err "a futtatható fájl hiányzik: $exe"
 [ -f "$app/Contents/Resources/$(pl CFBundleIconFile).icns" ] || err "hiányzik az ikon"
+vid=io.github.szorgos.Aqulify.video   # a videófolyamat; AQ_MAC_VIDEO=OFF fordításban nincs
+if [ -d "$app/Contents/XPCServices/$vid.xpc" ]; then
+    [ -x "$app/Contents/XPCServices/$vid.xpc/Contents/MacOS/$vid" ] || err "a videófolyamat futtatható fájlja hiányzik"
+    [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Contents/XPCServices/$vid.xpc/Contents/Info.plist" 2>/dev/null)" = "$vid" ] || err "a videófolyamat azonosítója hibás"
+else note "az alkalmazás videó nélkül épült"; fi
 for f5 in index.html app.js app.css; do
     [ -f "$app/Contents/Resources/gui/gui5/$f5" ] || err "hiányzik az 5.0 felület fájlja (Resources/gui/gui5/$f5)"
 done

@@ -40,9 +40,10 @@ struct Window {
     bool alive = false;                  // él-e a rajzoló eszköz
     double gpuLimit = 1e12;              // ennyi képpontot bír másodpercenként a videókártya dekódere
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
-    int finished = 0, changed = 0;
+    int finished = 0, changed = 0, awake = 0;
     std::vector<std::string> logged, drawn;   // drawn: a két lap és a vonal, a színekkel, ahogy készültek
-    bool canCrop = true, canGrab = true, grabOk = true, canMini = true;
+    bool canCrop = true, canGrab = true, canPick = true, grabOk = true;
+    bool canMini = true;
     aq_video::Mini opens = aq_video::Mini::OnTop;   // így nyílik a kisablak
     std::vector<bool> miniAsked;
     std::vector<uint64_t> cropAsked;
@@ -60,6 +61,7 @@ struct Window {
         Film::Host h;
         h.emit = [this](const std::string& s) { events.push_back(s); };
         h.wake = [] {};
+        h.awake = [this] { ++awake; };
         h.ensureOutput = [this] { return alive = output; };
         h.outputAlive = [this] { return alive; };
         h.pickOutput = [this](const std::string& c, int x, int y) { picks.push_back(c + " " + std::to_string(x) + "x" + std::to_string(y)); return output; };
@@ -73,6 +75,7 @@ struct Window {
         h.audioDevice = [this](const std::string& d) { return d.empty() ? "auto" : "wasapi/" + d; };
         h.shotDir = [this] { return std::pair{ dir, true }; };
         h.shotSaved = [this](const fs::path& p) { shots.push_back(p); };
+        h.audioFiles = canPick;
         h.log = [this](const std::string& s) { logged.push_back(s); };
         if (canCrop) h.findCrop = [this](uint64_t t) { cropAsked.push_back(t); };
         if (canMini) h.setMini = [this](bool on) { miniAsked.push_back(on); outside = on && opens != aq_video::Mini::Off; return on ? opens : aq_video::Mini::Off; };
@@ -508,8 +511,8 @@ static void testRemembered() {
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
-    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\",\"crop\",\"compare\",\"mini\"]", "a képességek");
-    { Window o; o.canCrop = o.canGrab = o.canMini = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
+    CHECK(w.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\",\"picture\",\"crop\",\"compare\",\"audiofile\",\"mini\"]", "a képességek");
+    { Window o; o.canCrop = o.canGrab = o.canPick = o.canMini = false; o.make(); CHECK(o.film->featuresJson() == "[\"remember\",\"channels\",\"loop\",\"substyle\",\"sub2\",\"substext\",\"picture\"]", "ami az ablakból hiányzik, az a listából is"); }
     w.open(w.file("film.mkv"));
     w.run();
     fake::Mpv& m = *fake::last;
@@ -720,6 +723,248 @@ static void testChannels() {
           "a megjegyzett csatornamód már az első hang előtt él");
 }
 
+static void testAudioFile() {
+    std::printf("11. Külön hangfájl\n");
+    Window w;
+    const std::string path = w.file("film.mkv"), a = w.file("Rendezői: hang;1.flac"), b = w.file("masik.mka");
+    w.open(path);
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto last = [&](const char* k) { return w.lastEvent(k); };
+    const auto aid = [&] { return num(last("loaded"), "aid"); };
+    CHECK(w.count("audiotrack") == 0 && w.film->audioFolder() == w.dir, "külön hangfájl nélkül nincs róla jelzés; a párbeszéd a film mellett nyílik");
+    w.film->addAudioFile(a);
+    w.run();
+    CHECK(last("audiofile").get("ok")->b && str(last("audiotrack"), "path") == a && aid() == 2 && m.get("audio-files") == a, "hozzáadva: szól, és a motor megkapja az útvonalat");
+    CHECK(last("loaded").get("tracks")->arr.size() == 4, "a film sávjai között nem szerepel");
+    w.film->addAudioFile(b);
+    w.run();
+    CHECK(aid() == 3 && m.count("cmd audio-remove 2") == 1 && m.get("audio-files") == b, "másik fájl: a régi sávja megszűnik");
+    for (const char* bad : { "nemhang.txt", "nemjatszhato.dts" }) {
+        w.film->addAudioFile(w.file(bad));
+        w.run();
+        CHECK(!last("audiofile").get("ok")->b && aid() == 3 && m.get("audio-files") == b && str(last("audiotrack"), "path") == b, "nem játszható fájl (%s): az eddigi szól tovább", bad);
+    }
+    CHECK(w.film->reopen(), "újranyitás");
+    w.run(50);
+    CHECK(aid() == 2 && !last("audiotrack").get("missing")->b, "újranyitás után is a külön hangfájl szól");
+    w.film->clearAudioFile();
+    w.run();
+    CHECK(aid() == 1 && str(last("audiotrack"), "path").empty() && last("audiofile").get("ok")->b && m.get("audio-files").empty(), "vissza a film saját hangjára");
+    w.film->addAudioFile(a);
+    w.run();
+    w.cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":1");
+    w.run();
+    CHECK(aid() == 1 && m.get("audio-files").empty(), "a film sávját választva is");
+
+    w.open(path, 2, ",\"audioFile\":" + Film::quote(a));
+    const int load = m.at("cmd loadfile", m.at("cmd change-list audio-files append"));
+    w.run();
+    CHECK(load > 0 && aid() == 2 && m.at("set aid=2", load) < m.at("set pause=no", load) && !last("audiotrack").get("missing")->b && !last("audiotrack").get("path"), "megjegyezve: már az első hangtól ez szól");
+    w.open(path, 3);
+    w.run();
+    CHECK(aid() == 1 && m.get("audio-files").empty(), "a következő film nem örökli");
+    const int seen = w.count("audiotrack");
+    fs::remove(u8Path(a));
+    w.open(path, 4, ",\"audioFile\":" + Film::quote(a));
+    w.run();
+    CHECK(aid() == 1 && w.count("audiotrack") == seen + 1 && last("audiotrack").get("missing")->b && num(last("audiotrack"), "token") == 4, "eltűnt fájl: a film a saját hangjával megy, és jelzi");
+    w.open(path, 5, ",\"audioFile\":\"relativ.flac\"");
+    CHECK(m.get("audio-files").empty(), "relatív útvonal nem nyílik meg");
+    w.film->addAudioFile(b);   // még nincs betöltve
+    w.run();
+    CHECK(m.get("audio-files").empty(), "betöltés közben nem adható hozzá");
+    w.film->addAudioFile(b);
+    w.open(path, 6);
+    w.run();
+    CHECK(aid() == 1 && str(last("audiotrack"), "path") != b, "közben másik film nyílt: a késve érkező válasz nem számít");
+}
+
+static void testSubtitles() {
+    std::printf("13. A feliratok kinézete és a második felirat\n");
+    Window w;
+    const auto open = [&](int token, const std::string& extra) {
+        w.film->open(J("{\"token\":" + std::to_string(token) + ",\"path\":" + Film::quote(w.file("feliratok.mkv")) + ",\"start\":0,\"device\":\"\",\"aid\":0,\"sid\":1,\"screen\":\"\"" + extra + "}"));
+        w.run();
+    };
+    const auto key = [&](const std::string& k, const std::string& v, int token) { w.cmd("\"action\":\"set\",\"key\":\"" + k + "\",\"value\":" + v, token); w.run(); };
+    const char* const plain = ",\"prefs\":{\"subStyle\":\"box\",\"subFont\":\"serif\",\"subColor\":\"#7CB0FF\",\"subOutline\":\"thin\",\"subBox\":\"half\"}";
+    open(1, plain);
+    fake::Mpv& m = *fake::last;
+    const std::string f = w.film->featuresJson();
+    CHECK(f.find("\"substyle\"") != std::string::npos && f.find("\"sub2\"") != std::string::npos, "az ablak jelzi, hogy tudja");
+    CHECK(m.count("set sub-color") == 0 && m.count("set sub-border-style") == 0, "doboz: a négy részlet hatástalan, minden a mai marad");
+    key("subStyle", "\"yellow\"", 1);
+    CHECK(m.get("sub-color") == "#FFC44D" && m.get("sub-border-style") == "outline-and-shadow" && m.get("sub-border-size") == "4.000" && m.get("sub-font") == "sans-serif", "sárga: vastag körvonal, doboz nélkül");
+    key("subStyle", "\"custom\"", 1);
+    CHECK(m.get("sub-color") == "#7CB0FF" && m.get("sub-border-style") == "background-box" && m.get("sub-back-color") == "#800C0B0A" && m.get("sub-border-size") == "2.000" && m.get("sub-font") != "sans-serif", "saját: betű, szín, vékony körvonal, félig áttetsző háttér");
+    key("subBox", "\"none\"", 1); key("subOutline", "\"none\"", 1); key("subFont", "\"sans\"", 1);
+    CHECK(m.get("sub-border-style") == "outline-and-shadow" && m.get("sub-border-size") == "0.000" && m.get("sub-font") == "sans-serif", "saját, háttér és körvonal nélkül");
+    open(2, ",\"prefs\":{\"subStyle\":\"outline\"}");
+    CHECK(m.get("sub-color") == "#FFFFFF" && m.at("set sub-color=#FFFFFF") < m.at("cmd loadfile", m.at("cmd loadfile") + 1), "új film: a kinézet már a betöltés előtt él");
+    key("subStyle", "\"box\"", 2);
+    CHECK(m.get("sub-border-size") == "1.65" && m.get("sub-back-color") == "#DB0C0B0A" && m.get("sub-border-style") == "background-box", "vissza dobozra: a mai kinézet");
+
+    m.change("sub-text", "Az első komp");
+    m.change("secondary-sub-text", "The first ferry");
+    w.run();
+    CHECK(!w.lastEvent("subtitle").get("text2") && m.get("secondary-sid") == "no", "második felirat nélkül nincs text2");
+    key("sid2", "3", 2);
+    CHECK(m.get("secondary-sid") == "3" && m.get("secondary-sub-visibility") == "no" && str(w.lastEvent("subtitle"), "text") == "Az első komp" && str(w.lastEvent("subtitle"), "text2") == "The first ferry", "a kettőt együtt a lap írja ki");
+    m.change("secondary-sub-text", "Every morning");
+    w.run();
+    CHECK(str(w.lastEvent("subtitle"), "text2") == "Every morning" && str(w.lastEvent("subtitle"), "text") == "Az első komp", "csak a második változott: az első is a helyén marad");
+    key("sid", "2", 2);
+    CHECK(m.get("secondary-sid") == "3" && m.get("sub-visibility") == "yes" && str(w.lastEvent("subtitle"), "text").empty() && str(w.lastEvent("subtitle"), "text2") == "Every morning", "formázott első: azt a libmpv, a másodikat a lap");
+    key("sid", "3", 2);
+    CHECK(m.get("secondary-sid") == "no" && !w.lastEvent("subtitle").get("text2"), "az első ugyanaz lett: a második szünetel");
+    key("sid", "1", 2);
+    CHECK(m.get("secondary-sid") == "3", "  és visszajön");
+    w.outside = true;
+    w.film->screenChanged();
+    CHECK(m.get("secondary-sub-visibility") == "yes" && m.get("sub-visibility") == "yes" && !w.lastEvent("subtitle").get("text2"), "másik kijelzőn mindkettőt a libmpv rajzolja");
+    key("subPos", "8", 2);
+    CHECK(m.get("sub-pos") == "8.000" && m.get("secondary-sub-pos") == "100", "  ha az első felül van, a második alulra kerül");
+    key("subPos", "100", 2);
+    CHECK(m.get("secondary-sub-pos") == "0", "  különben felülre");
+    w.outside = false;
+    w.film->screenChanged();
+    key("sid", "-1", 2);
+    CHECK(m.get("secondary-sid") == "no", "kikapcsolt felirat mellett nincs második");
+    key("sid", "1", 2); key("sid2", "4", 2);
+    CHECK(m.get("secondary-sid") == "no", "képes felirat nem lehet második");
+    key("sid2", "99", 2);
+    CHECK(m.get("secondary-sid") == "no", "nem létező sem");
+    key("subDelayMs", "1500", 2);
+    CHECK(m.get("sub-delay") == "1.500" && m.get("secondary-sub-delay") == "1.500", "az időigazítás mindkettőre hat");
+    open(3, ",\"settings\":{\"sid2\":3}");
+    CHECK(m.get("secondary-sid") == "3" && m.get("secondary-sub-delay") == "0", "megjegyzett második felirat: a megnyitás után él");
+    open(4, "");
+    CHECK(m.get("secondary-sid") == "no", "a következő film nem örökli");
+}
+
+/** A libmpv álló képen elveszíthet egy színváltozást, a HDR-film csúcskeresése pedig megjegyzi az állított képet. */
+static void testColorsSettle() {
+    std::printf("9b. Színek álló képen, HDR-film, HDR-kimenet\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto set = [&](const std::string& k, const std::string& v) { w.cmd("\"action\":\"set\",\"key\":\"" + k + "\",\"value\":" + v); };
+    CHECK(m.at("set hdr-compute-peak") < 0, "alapállásban a csúcskereséshez nem nyúl");
+    set("brightness", "20");
+    w.run(250);
+    CHECK(m.count("cmd seek") == 0 && m.get("hdr-compute-peak") == "no", "menő filmnél nem ugrik; a csúcskeresés kikapcsol");
+    set("brightness", "0");
+    CHECK(m.get("hdr-compute-peak") == "auto", "minden szín alapértéken: visszakapcsol");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    for (int i = 1; i <= 5; ++i) set("gamma", "1." + std::to_string(i));
+    w.run();
+    CHECK(m.count("cmd seek") == 0, "álló képen a gyors állítást kivárja");
+    w.run(250);
+    CHECK(m.count("cmd seek 0 relative+exact") == 1 && m.get("pause") == "yes", "utána egyszer újrakéri a kockát (%d)", m.count("cmd seek"));
+    set("contrast", "5");
+    w.cmd("\"action\":\"play\"");
+    w.run(250);
+    CHECK(m.count("cmd seek 0 relative+exact") == 1, "ha közben elindul, már nem kéri");
+    w.cmd("\"action\":\"pause\"");
+    w.run();
+    for (const char* k : { "contrast", "gamma" }) set(k, *k == 'g' ? "1" : "0");
+    w.run(250);
+    w.film->compare(true, 0.5);
+    CHECK(m.get("hdr-compute-peak") == "no" && w.lastEvent("compare").get("on")->b, "a vonal alatt is ki van kapcsolva");
+    w.film->compare(false, 0);
+    CHECK(m.get("hdr-compute-peak") == "auto", "a vonal után vissza");
+    w.grabOk = false;
+    w.film->compare(true, 0.5);
+    CHECK(m.get("hdr-compute-peak") == "auto" && !w.lastEvent("compare").get("on")->b, "nem indult vonal után is vissza");
+    w.grabOk = true;
+
+    set("brightness", "30");
+    w.film->compare(true, 0.5);
+    w.film->setColorsUsable(false);
+    CHECK(!w.lastEvent("compare").get("on")->b && m.get("brightness") == "0" && m.get("hdr-compute-peak") == "auto", "HDR-kimeneten a vonal bezárul, a színek nem hatnak");
+    const std::string f = w.film->featuresJson();
+    CHECK(f.find("\"picture\"") == std::string::npos && f.find("\"compare\"") == std::string::npos && f.find("\"crop\"") != std::string::npos, "a képességekből is eltűnnek, a csíklevágás marad");
+    w.film->compare(true, 0.5);
+    set("contrast", "10");
+    CHECK(!w.lastEvent("compare").get("on")->b && m.get("contrast") == "0", "ott sem a vonal, sem egy késve érkező beállítás nem hat");
+    w.film->setColorsUsable(true);
+    CHECK(m.get("brightness") == "30" && m.get("contrast") == "10" && w.film->featuresJson().find("\"picture\"") != std::string::npos, "sima kimeneten a beállítások visszatérnek");
+    w.film->setColorsUsable(false);
+    w.film->open(J("{\"token\":2,\"path\":" + Film::quote(w.file("film.mkv")) + ",\"start\":0,\"settings\":{\"brightness\":7}}"));
+    w.run();
+    CHECK(m.get("brightness") == "0", "a filmhez megjegyzett szín sem");
+    w.film->setColorsUsable(true);
+    CHECK(m.get("brightness") == "7", "de nem vész el");
+}
+
+static void testTicking() {
+    std::printf("14. Álló filmnél az ablak időzítője is leállhat\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::Mpv& m = *fake::last;
+    const auto quiet = [&] {   // az utolsó művelet után kb. 1 s-mal áll le
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+        while (w.film->ticking() && std::chrono::steady_clock::now() < end) w.run(20);
+        return !w.film->ticking();
+    };
+    const auto wakes = [&](auto&& act) { const int was = w.awake; act(); return w.awake > was && w.film->ticking(); };
+    w.run(1200);
+    CHECK(w.film->ticking() && w.awake > 0, "lejátszás közben jár");
+    w.cmd("\"action\":\"pause\"");
+    CHECK(quiet() && w.film->busy(), "szünetben leáll; a film közben megnyitva marad");
+    const int events = w.count("position");
+    w.run(600);
+    CHECK(num(w.lastEvent("position"), "position") >= 0 && w.lastEvent("position").get("playing") && !w.lastEvent("position").get("playing")->b && events > 0, "az utolsó jelentés már szünetet mutat");
+    CHECK(wakes([&] { w.cmd("\"action\":\"seek\",\"position\":100"); }) && quiet(), "tekerés: elindul, majd leáll");
+    CHECK(wakes([&] { w.cmd("\"action\":\"step\",\"value\":1"); }) && quiet(), "léptetés");
+    CHECK(wakes([&] { w.cmd("\"action\":\"set\",\"key\":\"brightness\",\"value\":10"); }) && quiet(), "képbeállítás");
+    w.film->compare(true, 0.5);
+    quiet();
+    CHECK(wakes([&] { w.film->pictureMoved(); }), "az Előtte / Utána kép későbbi elkészítése is elindítja");
+    w.run(400);
+    CHECK(quiet(), "  és utána leáll");
+    const auto redraws = [&] { return m.count("cmd seek 0 relative+exact"); };
+    int was = redraws();
+    CHECK(wakes([&] { w.film->compare(false, 0); }) && quiet() && redraws() == was + 1, "a vonal kikapcsolása után a kocka újrarajzolása is megtörténik");
+    was = redraws();
+    CHECK(wakes([&] { w.film->setColorsUsable(false); }) && quiet() && redraws() == was + 1, "HDR-kimenetre váltva is");
+    w.film->setColorsUsable(true);
+    quiet();
+    CHECK(wakes([&] { w.cmd("\"action\":\"play\""); w.run(); }), "indítás");
+    w.run(1200);
+    CHECK(w.film->ticking(), "  és jár tovább");
+    m.change("time-pos", "3599.9");
+    m.change("eof-reached", "yes");
+    w.run();
+    CHECK(w.count("ended") == 1 && quiet(), "a film végén leáll");
+    CHECK(wakes([&] { w.cmd("\"action\":\"seek\",\"position\":5"); w.run(); }), "a végéről visszatekerve újra jár");
+    w.cmd("\"action\":\"pause\"");
+    quiet();
+    CHECK(wakes([&] { w.film->reopen(); }), "a rajzoló eszköz megszűnt: az újranyitás elindítja");
+}
+
+static void testSnapshotFull() {
+    std::printf("15. A pillanatkép soha nem ír felül meglévő fájlt\n");
+    Window w;
+    w.open(w.file("film.mkv"));
+    w.run();
+    fake::last->change("time-pos", "0");
+    for (int i = 1; i < 1000; ++i) std::ofstream(w.dir / ("film 0-00-00" + (i > 1 ? " (" + std::to_string(i) + ")" : "") + ".png")) << "regi";
+    w.cmd("\"action\":\"snapshot\"");
+    w.run();
+    std::string content;
+    std::ifstream(w.dir / "film 0-00-00 (999).png") >> content;
+    CHECK(content == "regi" && w.lastEvent("snapshot").get("ok") && !w.lastEvent("snapshot").get("ok")->b && w.shots.empty(), "ha minden név foglalt: hiba, a régi kép marad");
+    fs::remove(w.dir / "film 0-00-00 (7).png");
+    w.cmd("\"action\":\"snapshot\"");
+    w.run();
+    CHECK(w.lastEvent("snapshot").get("ok")->b && w.shots.size() == 1 && u8Text(w.shots[0].filename()) == "film 0-00-00 (7).png", "a szabad névre ment");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
     testOpen();
@@ -732,10 +977,15 @@ int main() {
     testPicture();
     testRemembered();
     testColors();
+    testColorsSettle();
     testCompare();
     testChannels();
     testLoop();
     testMini();
+    testAudioFile();
+    testSubtitles();
+    testTicking();
+    testSnapshotFull();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

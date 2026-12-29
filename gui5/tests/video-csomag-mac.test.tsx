@@ -114,6 +114,16 @@ describe("az ablak", () => {
     expect(opened).toEqual(["https://masik.hu/proba/"]);
   });
 
+  it("a méret kerekítve, „kb.” szóval, a felület nyelvén", async () => {
+    await open({ bytes: 489_000_000 });
+    expect(q("vpk-install")!.textContent).toContain("(kb. 490 MB)");
+    await act(async () => useAppStore.setState({ lang: "en" }));
+    expect(q("vpk-install")!.textContent).toContain("(about 490 MB)");
+  });
+  it("ha az ablak nem tudja a méretet, nem írunk ki semmit", async () => {
+    await open();
+    expect(q("vpk-install")!.textContent).not.toContain("MB");
+  });
   it("canInstall nélkül kézi út; ha a csomagkezelő sincs meg, az az első lépés", async () => {
     await open({ canInstall: false, manager: false });
     expect(q("vpk-install")).toBeNull();
@@ -220,6 +230,12 @@ describe("film", () => {
       expect(q("video-experimental") !== null, platform).toBe(on);
       expect(q("video-details")!.textContent!.includes("még kísérleti"), platform).toBe(on);
     }
+  });
+
+  it.each(["error", "idle"] as const)("szobamérés közben (%s): a film helyén az ok olvasható", async (status) => {
+    engine({ status, error: "measuring" });
+    await render(<VideoStage />);
+    expect(q("video-message")!.textContent).toContain("Szobamérés közben film nem játszható. A mérés után újra indítható.");
   });
 
   it.each([
