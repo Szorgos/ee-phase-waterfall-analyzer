@@ -16,7 +16,7 @@ source: 178668d72d1a
 con ellos.
 
 ## ¿Para qué sirve?
-Los altavoces hacen un esfuerzo inútil con sonidos muy graves, apenas audibles, y eso puede ensuciar también los demás
+Los altavoces hacen un esfuerzo inútil con sonidos muy graves, apenas audibles, y eso puede perjudicar también los demás
 sonidos. El corte subsónico los elimina.
 
 ## Cuándo usarlo

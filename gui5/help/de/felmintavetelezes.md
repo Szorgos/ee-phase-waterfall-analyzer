@@ -9,7 +9,7 @@ keywords: [Upsampling, Abtastrate, Filter, 96 kHz, DAC]
 phrases: [höhere Auflösung, 96 statt 44100, Musik hochrechnen, Hi-Res Ton, Upsampling]
 related: [hangeszkoz-puffer, terhelesjelzo, most-szol-jelut]
 checked: cad1727
-source: 9c614d2dc991
+source: bbf411c11e71
 ---
 
 **Kurz gesagt:** Wandelt die Musik vor der Wiedergabe in eine höhere Abtastrate um. Bei einer Neuinstallation ist es
@@ -41,7 +41,7 @@ Mit einem modernen DAC wahrscheinlich nichts. Wenn Sie einen Unterschied hören,
 - **Sie erwarten, dass die Datei zu Hi-Res wird.** Es fügt nichts hinzu, was nicht auf der Aufnahme ist.
 - **Ihr Computer ist langsam und der Ton stockt.** Wählen Sie ein niedrigeres Ziel oder schalten Sie es aus. Die doppelte
   Rate reicht schon aus.
-- **Der Ton hinkt hinter einem Video her.** [Gesamter Ton (auch Systemaudio)](ui:ups.systemAudio) fügt etwa 100–250 ms
+- **Der Ton hinkt hinter einem Video her.** [Gesamter Ton (auch Systemaudio)](ui:ups.systemAudio) fügt etwa 100–1100 ms
   Verzögerung hinzu. Schalten Sie es für Videos aus.
 - **Der DAC zeigt noch die ursprüngliche Rate.** Das System rechnet zurück. Nutzen Sie den Exklusivmodus oder unter Linux
   [Der Quelle folgen](ui:ao.rateFollow).

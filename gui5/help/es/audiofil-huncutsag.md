@@ -1,17 +1,17 @@
 ---
 id: audiofil-huncutsag
-title: "Audiophile indulgence: solo corre la música"
+title: "Audiophile indulgence: lo que puede esperar, espera"
 lang: es
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [reproducción en RAM, bloqueo de memoria, mlock, VirtualLock, hilo de audio en tiempo real, SCHED_FIFO, MMCSS, tareas en segundo plano, NAS, audiófilo]
+keywords: [reproducción en RAM, bloqueo de memoria, mlock, VirtualLock, hilo de audio en tiempo real, prioridad del hilo de audio, SCHED_FIFO, MMCSS, tareas en segundo plano, NAS, audiófilo]
 phrases: [reproducir música desde la memoria, el gráfico está en pausa, desapareció el espectro, menos carga al escuchar]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
-source: bca4971cd533
+source: 88f90078fc62
 ---
-**En resumen:** mientras suena la música, el programa aparta tareas que el sonido no necesita. No toca las muestras de audio.
+**En resumen:** mientras suena la música, el programa aparta algunas tareas que el sonido no necesita. No toca las muestras de audio.
 
 ## ¿Dónde está?
 Abajo de todo en la página [Reproductor](ui:dev.tabPlayer) dentro de [Ajustes](ui:nav.settings), entre las opciones que se
@@ -28,8 +28,9 @@ necesitan pocas veces. Se llama [Audiophile indulgence](ui:quiet.name).
   mostrar el gráfico mientras suena la música.
 
 ## Qué funciona así incluso estando desactivado
-- **Hilo de audio en tiempo real** (SCHED_FIFO en Linux, MMCSS «Pro Audio» en Windows): la parte que entrega el sonido pide
-  prioridad sobre el resto. El sistema decide si la concede, y la respuesta aparece debajo del interruptor.
+- **Prioridad del hilo de audio:** pedimos SCHED_FIFO en Linux con salida ALSA directa y MMCSS en Windows con salida WASAPI.
+  En Linux con salida compartida, el hilo de audio tiene prioridad normal. Lo que responde el sistema aparece debajo del
+  interruptor.
 - **Motor de audio separado:** en Linux y Windows el sonido se genera en su propio proceso, así que cerrar la ventana no lo
   detiene. En macOS el motor y la ventana son una sola aplicación.
 
@@ -52,5 +53,5 @@ funcionando.
 Con un archivo muy grande o poca memoria libre, la pista suena desde su ubicación original. Todo lo demás sigue funcionando.
 
 ## ¿Entonces para qué sirve?
-Porque sienta bien saber que el programa solo hace lo necesario mientras suena la música. Un capricho. No afirmamos que suene
-mejor.
+Porque sienta bien saber que todo lo que puede esperar espera hasta que termine la música. Un capricho. No afirmamos que
+suene mejor.

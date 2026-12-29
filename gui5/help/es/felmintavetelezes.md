@@ -9,7 +9,7 @@ keywords: [sobremuestreo, upsampling, frecuencia de muestreo, filtro, 96 kHz, DA
 phrases: [sonido de mayor resolución, 96 en vez de 44100, escalar música, sonido hi-res, sobremuestreo]
 related: [hangeszkoz-puffer, terhelesjelzo, most-szol-jelut]
 checked: cad1727
-source: 9c614d2dc991
+source: bbf411c11e71
 ---
 
 **En resumen:** convierte la música a una frecuencia de muestreo más alta antes de reproducirla. Viene activado en una
@@ -41,7 +41,7 @@ Con un DAC moderno, probablemente nada. Si notas alguna diferencia, será sutil,
 - **Tu equipo es lento y el sonido se entrecorta.** Elige un objetivo más bajo o desactívalo. El doble de frecuencia ya
   basta.
 - **El sonido se retrasa respecto a un vídeo.** [Todo el audio (también del sistema)](ui:ups.systemAudio) añade unos
-  100–250 ms de retardo. Desactívalo para vídeo.
+  100–1100 ms de retardo. Desactívalo para vídeo.
 - **El DAC sigue mostrando la frecuencia original.** El sistema la convierte de vuelta. Usa modo exclusivo o, en Linux,
   [Seguir la fuente](ui:ao.rateFollow).
 

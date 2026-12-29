@@ -9,7 +9,7 @@ keywords: [biblioteca, carpeta, álbum, NAS, FLAC, MP3, cola]
 phrases: [dónde añado mi música, reproducir mi propia música, añadir una carpeta, reproducir mp3, música en disco externo]
 related: [internetradio, nem-szol-semmi, mashogy-szol]
 checked: 15b7bf5
-source: b08af7934d34
+source: 9f1389436ea5
 ---
 
 **En resumen:** dile al programa dónde está tu música y la reproducirá ordenada por álbum.
@@ -45,11 +45,11 @@ Tu propia música, con los ajustes de sonido que hayas activado.
   carpetas.
 - **El almacenamiento en red (NAS) no aparece.** Conéctalo primero en el sistema: como unidad de red en Windows o montado en
   el sistema de archivos en Linux y Raspberry Pi.
-- **El disco externo se duerme o la red va lenta y la música se detiene entre pistas.** En la pestaña
+- **El disco externo se duerme o la red va lenta y la música se entrecorta.** En la pestaña
   [Ajustes](ui:nav.settings) → [Reproductor](ui:dev.tabPlayer) activa
-  [Copiar por adelantado la siguiente pista](ui:ao.preload) (en [Más ajustes](ui:set.more)). El programa copia al ordenador
-  la siguiente pista de la cola mientras suena la actual. La primera pista suena desde su sitio original y los archivos de
-  más de 400 MB no se copian.
+  [Cargar la pista en la memoria](ui:ao.preload) (en [Más ajustes](ui:set.more)). La pista actual se carga en la memoria
+  mientras suena, y después la siguiente de la cola. Juntas ocupan como máximo una octava parte de la memoria del equipo, y
+  nunca más de 2 GB. Lo que no cabe suena desde su sitio original.
 
 ## Límites
 - Formatos admitidos: FLAC, WAV, AIFF, ALAC, MP3, AAC, Ogg Vorbis, Opus, WavPack y DSD.

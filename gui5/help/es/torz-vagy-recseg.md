@@ -9,7 +9,7 @@ keywords: [chisporroteo, chasquidos, cortes, distorsión, búfer, limitador]
 phrases: [sonido con chasquidos, la música se entrecorta, sonido cortado, distorsión, microcortes, la reproducción se detiene un momento]
 related: [video-kesik, nem-szol-semmi, kesz-profil-fejhallgatohoz]
 checked: 15b7bf5
-source: 35f8f7d803e9
+source: f5128bd97c84
 ---
 
 **En resumen:** si se entrecorta, el equipo está demasiado ocupado; si distorsiona, la señal es demasiado fuerte. Ambos
@@ -30,9 +30,9 @@ necesitan soluciones distintas.
    [Tamaño del búfer](ui:ao.buffer). El **búfer** es sonido preparado de antemano: uno mayor significa menos cortes pero más
    retardo. En Windows lo decide el sistema.
 5. Si la música viene de un disco externo o de la red, prueba un archivo guardado en el ordenador. Si ese va bien, la lectura
-   del archivo es demasiado lenta. Para pausas entre pistas, en la pestaña [Ajustes](ui:nav.settings) →
-   [Reproductor](ui:dev.tabPlayer) puede ayudar [Copiar por adelantado la siguiente pista](ui:ao.preload) (en
-   [Más ajustes](ui:set.more)). No ayuda a una pista que ya está sonando.
+   del archivo es demasiado lenta. En la pestaña [Ajustes](ui:nav.settings) → [Reproductor](ui:dev.tabPlayer) puede ayudar
+   [Cargar la pista en la memoria](ui:ao.preload) (en [Más ajustes](ui:set.more)). Hasta que se cargue toda la pista, el
+   principio aún puede entrecortarse.
 
 ## Si distorsiona
 1. Abre la pestaña [Sonido](ui:view.sound) y selecciona el módulo [Ecualizador](ui:mod.eq).

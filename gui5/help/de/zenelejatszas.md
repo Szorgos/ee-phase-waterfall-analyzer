@@ -9,7 +9,7 @@ keywords: [Bibliothek, Ordner, Album, NAS, FLAC, MP3, Warteschlange]
 phrases: [wo füge ich meine Musik hinzu, eigene Musik abspielen, Ordner hinzufügen, MP3 abspielen, Musik auf externer Festplatte]
 related: [internetradio, nem-szol-semmi, mashogy-szol]
 checked: 15b7bf5
-source: b08af7934d34
+source: 9f1389436ea5
 ---
 
 **Kurz gesagt:** Sagen Sie dem Programm, wo Ihre Musik liegt, und es spielt sie nach Alben geordnet ab.
@@ -46,11 +46,11 @@ Ihre eigene Musik mit den von Ihnen eingeschalteten Klangeinstellungen.
   Dateien und Ordner.
 - **Der Netzwerkspeicher (NAS) erscheint nicht.** Verbinden Sie ihn zuerst im System: als Netzlaufwerk unter Windows oder
   eingebunden im Dateisystem unter Linux und Raspberry Pi.
-- **Die externe Festplatte schläft ein oder das Netzwerk ist langsam, und die Musik stoppt zwischen Titeln.** Schalten Sie
+- **Die externe Festplatte schläft ein oder das Netzwerk ist langsam, und die Musik stockt.** Schalten Sie
   auf dem Reiter [Einstellungen](ui:nav.settings) → [Player](ui:dev.tabPlayer) die Option
-  [Nächsten Titel vorab kopieren](ui:ao.preload) (unter [Weitere Einstellungen](ui:set.more)) ein. Das Programm kopiert den
-  nächsten Titel der Schlange auf den Computer, während der aktuelle spielt. Der erste gestartete Titel spielt vom
-  ursprünglichen Ort, und Dateien über 400 MB werden nicht kopiert.
+  [Titel in den Arbeitsspeicher laden](ui:ao.preload) (unter [Weitere Einstellungen](ui:set.more)) ein. Der aktuelle Titel
+  wird während der Wiedergabe in den Arbeitsspeicher geladen, danach der nächste in der Warteschlange. Zusammen belegen sie
+  höchstens ein Achtel des Arbeitsspeichers und nie mehr als 2 GB. Was nicht hineinpasst, spielt vom ursprünglichen Ort.
 
 ## Grenzen
 - Unterstützte Formate: FLAC, WAV, AIFF, ALAC, MP3, AAC, Ogg Vorbis, Opus, WavPack und DSD.

@@ -24,7 +24,7 @@ geworden ist. Das Programm betrachtet den Durchschnitt der Töne zwischen 200 Hz
    [Abklingen](ui:meas.page.decay).
 2. Öffnen Sie die Ansicht [Nachhallzeiten](ui:meas.view.acoustics).
 3. Wählen Sie den Vergleich: [Zuhause hören](ui:decay.home) oder [Studio (EBU / ITU)](ui:decay.studio).
-4. Schauen Sie, wo die gemessene Kurve im Vergleich zum [empfohlener Bereich](ui:decay.band) verläuft, und lesen Sie den Satz
+4. Vergleichen Sie die gemessene Kurve mit dem markierten Band ([empfohlener Bereich](ui:decay.band)) und lesen Sie den Satz
    darunter.
 
 Der Studio-Vergleich braucht außerdem das Raumvolumen. Das Programm berechnet es aus den Maßen im

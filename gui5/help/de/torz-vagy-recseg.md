@@ -9,7 +9,7 @@ keywords: [Knistern, Knacken, Aussetzer, Verzerrung, Puffer, Limiter]
 phrases: [knisternder Ton, Musik stockt, abgehackt, Knacken, verzerrter Ton, Aussetzer, Wiedergabe stoppt kurz]
 related: [video-kesik, nem-szol-semmi, kesz-profil-fejhallgatohoz]
 checked: 15b7bf5
-source: 35f8f7d803e9
+source: f5128bd97c84
 ---
 
 **Kurz gesagt:** Wenn es stockt, ist der Computer zu beschäftigt; wenn es verzerrt, ist das Signal zu laut. Beides braucht
@@ -30,9 +30,10 @@ unterschiedliche Lösungen.
    die [Puffergröße](ui:ao.buffer). Der **Puffer** ist im Voraus vorbereiteter Ton: ein größerer bedeutet weniger Aussetzer,
    aber mehr Verzögerung. Unter Windows entscheidet das System darüber.
 5. Kommt die Musik von einer externen Festplatte oder aus dem Netzwerk, probieren Sie eine auf dem Computer gespeicherte
-   Datei. Läuft diese sauber, ist das Lesen der Datei zu langsam. Bei Pausen zwischen Titeln kann auf dem Reiter
-   [Einstellungen](ui:nav.settings) → [Player](ui:dev.tabPlayer) die Option [Nächsten Titel vorab kopieren](ui:ao.preload)
-   (unter [Weitere Einstellungen](ui:set.more)) helfen. Einem bereits laufenden Titel hilft das nicht.
+   Datei. Läuft diese sauber, ist das Lesen der Datei zu langsam. Dann kann auf dem Reiter
+   [Einstellungen](ui:nav.settings) → [Player](ui:dev.tabPlayer) die Option
+   [Titel in den Arbeitsspeicher laden](ui:ao.preload) (unter [Weitere Einstellungen](ui:set.more)) helfen. Bis der ganze
+   Titel geladen ist, kann sein Anfang noch stocken.
 
 ## Wenn es verzerrt
 1. Öffnen Sie den Reiter [Klang](ui:view.sound) und wählen Sie das Modul [Equalizer](ui:mod.eq).

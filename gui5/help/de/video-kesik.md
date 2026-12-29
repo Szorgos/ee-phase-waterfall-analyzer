@@ -9,7 +9,7 @@ keywords: [Verzögerung, Latenz, Video, Synchron, Lippensynchron, Browser]
 phrases: [Video nicht synchron, Ton kommt später als das Bild, Lippen passen nicht, Verzögerung in Spielen, Audio Latenz]
 related: [torz-vagy-recseg, mashogy-szol]
 checked: 15b7bf5
-source: fc4191ec5dc8
+source: 901ee13c28d8
 ---
 
 **Kurz gesagt:** Genauere Klangverarbeitung braucht Zeit. Schalten Sie zum Videoschauen auf geringe Latenz um.
@@ -28,8 +28,8 @@ Wenn der Ton in Filmen, Spielen oder Gesprächen später kommt als das Bild.
    [Automatisch](ui:sq.cap.mode.auto) bei Browsern und bekannten Videoplayern von selbst auf geringe Latenz um. Für andere
    Programme wählen Sie [Immer kurz](ui:sq.cap.mode.short).
 3. **Unter Linux und Raspberry Pi:** Kommt der Ton im Browser zu spät, wählen Sie „Immer kurz“.
-4. Prüfen Sie weiter unten unter [Latenz](ui:sq.latencySection) den Wert von [Live-Pfad](ui:sq.liveMs). Er zeigt, wie stark
-   der Ton anderer Programme verzögert ist. **ms** sind Tausendstelsekunden.
+4. Prüfen Sie weiter unten unter [Latenz](ui:sq.latencySection) den Wert von [Live-Weg gesamt](ui:sq.path.total). Er zeigt,
+   wie stark der Ton anderer Programme verzögert ist; die einzelnen Teile stehen darunter. **ms** sind Tausendstelsekunden.
 5. Starten Sie das Video neu und achten Sie auf ein sprechendes Gesicht.
 
 Zum Musikhören können Sie hier jederzeit zurückschalten.
@@ -41,7 +41,7 @@ kurz leiser werden.
 
 ## Häufige Fehler
 - **Sie hören Musik im Browser (Windows, macOS).** Das Programm erkennt nicht, ob Video oder Musik läuft. Drücken Sie unter
-  der Zeile „Live-Latenzbegrenzung“ neben dem Browser auf die entsprechende Option für Musik. Die Wahl wird gemerkt.
+  der Zeile „Live-Latenzbegrenzung“ neben dem Browser auf „Ich höre darin Musik“. Die Wahl wird gemerkt.
 - **Unter Linux im Browser auf Automatisch verlassen.** Dort erkennt es nur bekannte Videoplayer.
 - **Sie nutzen Bluetooth-Kopfhörer.** Bluetooth hat eine eigene Verzögerung. Probieren Sie ein Kabel; passt es dort, liegt
   es nicht am Programm.
@@ -52,6 +52,9 @@ kurz leiser werden.
 ## Grenzen
 - Kein Klangprozessor arbeitet völlig ohne Verzögerung, aber wenige Tausendstelsekunden sind nicht wahrnehmbar.
 - Etwa 10 Sekunden nach dem Video, in einem ruhigen Moment, kehrt Ihre gewählte Qualität zurück.
-- Der Modus „Gesamter Ton“ hat wegen des virtuellen Kabels eine eigene Verzögerung. Ein Unterschied kann dort auch mit
-  kurzen Filtern bleiben.
+- Der Modus „Gesamter Ton“ hat eine eigene Verzögerung. Bei Videos schaltet auch er auf eine kurze um, etwa eine
+  Zehntelsekunde bleibt aber.
+- Startet im Modus „Gesamter Ton“ ein Video, während Musik läuft, werden beim Umschalten etwa 0,7 Sekunden Ton übersprungen.
+  War es vorher still, hören Sie davon nichts.
+- Drücken Sie „Ich höre darin Musik“, während Ton läuft, werden etwa die letzten 0,7 Sekunden wiederholt.
 - Unter macOS braucht das Erkennen der Tonquelle mindestens Version 14.2.

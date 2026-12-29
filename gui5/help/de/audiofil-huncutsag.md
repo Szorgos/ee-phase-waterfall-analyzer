@@ -1,18 +1,18 @@
 ---
 id: audiofil-huncutsag
-title: "Audiophile indulgence: nur die Musik läuft"
+title: "Audiophile indulgence: Was warten kann, wartet"
 lang: de
 group: beallitasok
 order: 20
 platforms: [linux, pi, windows, macos]
-keywords: [RAM-Wiedergabe, Speicher sperren, mlock, VirtualLock, Echtzeit-Audiothread, SCHED_FIFO, MMCSS, Hintergrundarbeit, NAS, audiophil]
+keywords: [RAM-Wiedergabe, Speicher sperren, mlock, VirtualLock, Echtzeit-Audiothread, Priorität des Audiothreads, SCHED_FIFO, MMCSS, Hintergrundarbeit, NAS, audiophil]
 phrases: [Musik aus dem Speicher abspielen, Grafik ist pausiert, Spektrum verschwunden, weniger Last beim Hören]
 related: [grafikon-kezelese, kizarolagos-mod-asio, terhelesjelzo, zenelejatszas]
 checked: 25014c61
-source: bca4971cd533
+source: 88f90078fc62
 ---
-**Kurz gesagt:** Während Musik läuft, legt das Programm Arbeiten beiseite, die der Ton nicht braucht. Die Audiosamples
-bleiben unangetastet.
+**Kurz gesagt:** Während Musik läuft, legt das Programm einige Arbeiten beiseite, die der Ton nicht braucht. Die
+Audiosamples bleiben unangetastet.
 
 ## Wo ist es?
 Ganz unten auf der Seite [Player](ui:dev.tabPlayer) unter [Einstellungen](ui:nav.settings), bei den selten benötigten
@@ -30,8 +30,9 @@ Optionen. Es heißt [Audiophile indulgence](ui:quiet.name).
   Wiedergabe zurück.
 
 ## Was auch im ausgeschalteten Zustand so läuft
-- **Echtzeit-Audiothread** (SCHED_FIFO unter Linux, MMCSS „Pro Audio“ unter Windows): Der Teil, der den Ton ausgibt, bittet
-  um Vorrang vor dem Rest. Das System entscheidet, ob er ihn bekommt, und die Antwort steht unter dem Schalter.
+- **Priorität des Audiothreads:** Unter Linux fordern wir bei direkter ALSA-Ausgabe SCHED_FIFO an, unter Windows bei
+  WASAPI-Ausgabe MMCSS. Unter Linux mit gemeinsam genutzter Ausgabe hat der Audiothread normale Priorität. Was das System
+  zurückmeldet, steht unter dem Schalter.
 - **Eigene Audio-Engine:** Unter Linux und Windows entsteht der Ton in einem eigenen Prozess, sodass das Schließen des
   Fensters ihn nicht stoppt. Unter macOS bilden Engine und Fenster eine einzige Anwendung.
 
@@ -55,5 +56,5 @@ Bei einer sehr großen Datei oder wenig freiem Speicher wird der Titel vom urspr
 trotzdem.
 
 ## Wofür ist es dann gut?
-Weil es ein gutes Gefühl ist zu wissen, dass das Programm während der Musik nur das Nötigste tut. Eine kleine Spielerei. Wir
-behaupten nicht, dass es besser klingt.
+Weil es ein gutes Gefühl ist zu wissen, dass alles, was warten kann, bis zum Ende der Musik wartet. Eine kleine Liebhaberei.
+Wir behaupten nicht, dass es besser klingt.
