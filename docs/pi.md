@@ -165,6 +165,21 @@ Az Aqulify hálózati vevőként is megjelenhet: a telefon vagy a számítógép
 
 ---
 
+## 6b. Filmek lejátszása (kísérleti)
+
+Az Aqulify ablaka filmet is lejátszik, a hangja az Aqulify DSP-láncán át szól. Ez a rész kísérleti; az alábbiak a hivatalos leírásokból következnek.
+
+- **Mi kell hozzá:** asztali felülettel telepített Raspberry Pi OS, képernyő, és az `aqulify-gui` ablaka. Képernyő nélküli Pi-n (Lite változat) film nem játszható le, minden más igen.
+- **Csomag:** a `libmpv2`. A `.deb` ajánlott csomagként kéri, ezért az `apt` rendesen magával hozza. Ha kimaradt (például `--no-install-recommends` mellett):
+  ```bash
+  sudo apt install libmpv2
+  ```
+  Utána az ablakot be kell zárni, és újra megnyitni.
+- **Mire számíthatsz:** a Pi 4 és a Pi 5 leírása szerint 4K-s HEVC-dekóder van a gépben. Hogy a lejátszó ezt használni tudja-e, a rendszer FFmpeg-csomagjától is függ. Más formátumnál, például H.264-nél, várhatóan a processzor dekódol: ez 1080p-ig elég lehet, nagyobb felbontásnál a kép akadozhat. A hang ilyenkor is megy, a lejátszó inkább képkockát hagy ki.
+- **Ha akadozik:** próbáld a filmet 1080p-ben vagy HEVC-ben, és zárd be a többi, sokat számoló programot.
+
+---
+
 ## 7. Eltávolítás
 
 ```bash
