@@ -297,7 +297,7 @@ struct XcbShell final : MiniShell {
                 break;
             }
             // a belépés (EnterNotify) nem számít: az XWayland a megnyíló ablaknak a régi egérhelyet is belépésként jelenti
-            case XCB_MOTION_NOTIFY: { const auto* v = reinterpret_cast<const xcb_motion_notify_event_t*>(e); on.move(v->event_x, v->event_y); break; }
+            case XCB_MOTION_NOTIFY: { const auto* v = reinterpret_cast<const xcb_motion_notify_event_t*>(e); on.move(v->event_x, v->event_y, v->time); break; }
             case XCB_LEAVE_NOTIFY: if (reinterpret_cast<const xcb_leave_notify_event_t*>(e)->mode == XCB_NOTIFY_MODE_NORMAL) on.leave(); break;
             case XCB_BUTTON_PRESS: { const auto* v = reinterpret_cast<const xcb_button_press_event_t*>(e); if (v->detail == 1) on.press(v->event_x, v->event_y, v->root_x, v->root_y, v->time); break; }
             case XCB_BUTTON_RELEASE: { const auto* v = reinterpret_cast<const xcb_button_release_event_t*>(e); if (v->detail == 1) on.release(v->event_x, v->event_y); break; }
