@@ -307,6 +307,14 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(test_video_film PRIVATE dl)
 endif()
 
+# 9v4. Tesztalkalmazás: a film hangja a lejátszó láncába (órajel, cső, tekerés, vége, hangerő); a cső része csak POSIX-on
+add_executable(test_video_audio src/test_video_audio.cpp src/video_film.cpp)
+target_link_libraries(test_video_audio PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(NOT WIN32)
+    target_sources(test_video_audio PRIVATE src/film_audio_pipe.cpp)
+    target_link_libraries(test_video_audio PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
 # 9b1. Tesztalkalmazás: dalszöveg (LRC, kódolások, címkék a valódi dekóderekkel, források sorrendje, betöltő, híd)
 add_executable(test_lyrics src/test_lyrics.cpp)
 target_link_libraries(test_lyrics PRIVATE aq_player ee_dsp_core Threads::Threads)
