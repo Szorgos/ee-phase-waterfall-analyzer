@@ -73,6 +73,7 @@ bool Film::ensure() {
     opt("audio-client-name", "Aqulify Video");
     opt("audio-channels", "stereo");        // a DSP-lánc kétcsatornás
     opt("audio-format", "float");           // egész mintás 5.1-nél a lekeverés különben már a lánc előtt levágna 1,0-nál
+    if (piped()) opt("keep-open-pause", "no");   // a végén a libmpv ne állítsa meg magától: a paused_ a felhasználóé
     opt("keep-open", "yes");                // a végén az utolsó kocka marad; a sor léptetése a motoré
     opt("sub-auto", "fuzzy");               // felirat a film mellől
     opt("demuxer-mkv-subtitle-preroll", "yes");   // tekerés után az épp látszó felirat is kell
@@ -273,6 +274,35 @@ void Film::drain() {
     }
 }
 
+/** A libmpv a film végén áll. */
+void Film::atEnd() {
+    endCheck_ = {};
+    if (lostSource()) {
+        const uint64_t t = token_;
+        token_ = 0;
+        quiet();
+        cmd({ "stop" });
+        idle();
+        h_.finished();
+        event(t, "\"event\":\"error\",\"code\":\"read\",\"position\":" + num(lastPos_));
+        return;
+    }
+    if (loopB_ >= 0 && loopIn_) {   // a részlet a film végéig tart
+        if (!jumping_) jump(num(loopA_), "absolute+exact", !still());
+        return;
+    }
+    ended_ = true;
+    rouse();
+    if (!piped()) {
+        event(token_, "\"event\":\"ended\"");
+        return;
+    }
+    // a libmpv mindent átadott, de a vége még a csőben és a láncban van
+    h_.audio.finish();
+    endWaits_ = true;
+    jumpBy_ = clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * chain_) + 1000);
+}
+
 void Film::tick() {
     const auto now = clock::now();
     if (loadBy_ != clock::time_point{} && now >= loadBy_) {
@@ -283,6 +313,10 @@ void Film::tick() {
     if (piped() && token_ && loaded_) {
         if (jumping_ && now >= jumpBy_) landed();   // a libmpv nem jelezte az ugrás végét: a film nem ragadhat állva
         loopTick();
+        if (endCheck_ != clock::time_point{} && !jumping_ && !paused_) {
+            if (prop("eof-reached") == "yes") atEnd();
+            else if (now >= endCheck_) endCheck_ = {};
+        }
         if (endWaits_ && !paused_ && (h_.audio.done() || now >= jumpBy_)) {
             endWaits_ = false;
             quiet();
@@ -325,27 +359,11 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
         if (!flag) compareEnd();   // bárki indította el: a vonal csak álló képen él
         position();
     } else if (name == "eof-reached") {
-        if (flag && token_ && loaded_ && !ended_ && lostSource()) {
-            const uint64_t t = token_;
-            token_ = 0;
-            quiet();
-            cmd({ "stop" });
-            idle();
-            h_.finished();
-            event(t, "\"event\":\"error\",\"code\":\"read\",\"position\":" + num(lastPos_));
-        } else if (flag && token_ && loaded_ && !ended_ && loopB_ >= 0 && loopIn_) {   // a részlet a film végéig tart
-            if (!jumping_) jump(num(loopA_), "absolute+exact", !still());
-        } else if (flag && token_ && loaded_ && !ended_) {
-            ended_ = true;
-            rouse();
-            if (piped()) {   // a libmpv mindent átadott, de a vége még a csőben és a láncban van
-                h_.audio.finish();
-                endWaits_ = true;
-                jumpBy_ = clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * chain_) + 1000);
-            } else {
-                event(token_, "\"event\":\"ended\"");
-            }
-        } else if (!flag && ended_) {   // visszatekerés a végéről
+        // Csövön menő hangnál a végén folytatva egy elavult „nem” is jöhet: a mostani állapot számít
+        const bool flag = piped() ? prop("eof-reached") == "yes" : p.format == aq_mpv::kFlag && p.data && *static_cast<int*>(p.data);
+        if (flag) {
+            if (token_ && loaded_ && !ended_) atEnd();
+        } else if (ended_) {   // visszatekerés a végéről
             ended_ = false;
             rouse();
             if (!piped()) set("pause", "no");   // csövön menő hangnál az ugrás vége indítja
@@ -1093,6 +1111,7 @@ void Film::setChainDelay(double seconds) {
 void Film::jump(const std::string& to, const std::string& how, bool play) {
     jumpPlay_ = play;
     endWaits_ = false;
+    endCheck_ = {};
     if (jumping_) {   // egy ugrás már úton van: a végén a legutóbb kért hely következik
         if (how.rfind("absolute", 0) == 0) {
             nextTo_ = to;
@@ -1121,11 +1140,10 @@ void Film::landed() {
     h_.audio.arm();
     paused_ = false;   // a libmpv visszajelzése még úton van
     set("pause", "no");
-    if (ended_) {      // a végén maradt: a maradék hang várakozási ideje újraindul
-        h_.audio.finish();
-        endWaits_ = true;
-        jumpBy_ = clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * chain_) + 1000);
-    }
+    // A film végén folytatva, vagy közvetlenül a vége elé ugorva a libmpv nem küld új „vége” üzenetet: egy ideig mi kérdezzük (tick)
+    ended_ = false;
+    if (prop("eof-reached") == "yes") atEnd();
+    else endCheck_ = clock::now() + std::chrono::seconds(2);
 }
 
 /**

@@ -314,6 +314,8 @@ private:
     uint64_t askedFor_ = 0;
     // csövön menő hangnál: egy ugrás van úton, és utána menni fog-e; közben csak a legutóbb kért hely várakozik
     bool jumping_ = false, jumpPlay_ = false, endWaits_ = false;
+    clock::time_point endCheck_{};    // egy ugrás után eddig kérdezzük, hogy a film a végén jár-e
+    void atEnd();
     double loopA_ = -1, loopB_ = -1;  // részlet ismétlése (a libmpv sajátja a cső ürítését kihagyná)
     bool loopIn_ = false;             // a film a B előtt járt: ha eléri, az A-ra ugrik; a B mögé tekerve nem
     std::string nextTo_, nextHow_;

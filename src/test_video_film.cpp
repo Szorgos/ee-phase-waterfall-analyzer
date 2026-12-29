@@ -1038,6 +1038,26 @@ static void testEndPause() {
     w.run(200);
     CHECK(w.count("ended") == 1, "a maradék hang végén pontosan egy ended jön (%d)", w.count("ended"));
 
+    // Menet közben visszatekerve a végéről: a film megy tovább, és nem jelez véget
+    w.events.clear();
+    done = false;
+    w.cmd("\"action\":\"seek\",\"position\":3590");
+    w.run();
+    m.change("time-pos", "3599.9");
+    m.change("eof-reached", "yes");
+    w.run();
+    w.cmd("\"action\":\"seek\",\"position\":50");
+    done = true;
+    w.run(1300);
+    CHECK(w.count("ended") == 0 && m.get("pause") == "no", "menet közben visszatekerve megy tovább, vége-jelzés nélkül");
+
+    // Egy ugrás után a libmpv nem mindig szól újra a végről: az állapotát is nézzük
+    w.cmd("\"action\":\"seek\",\"position\":3599");
+    w.run();
+    { std::lock_guard<std::mutex> l(m.m); m.props["eof-reached"] = "yes"; }   // üzenet nélkül
+    w.run(200);
+    CHECK(w.count("ended") == 1, "a vége üzenet nélkül is kiderül (%d)", w.count("ended"));
+
     // Tekerés visszafelé szünetben a várakozás alatt: nincs ended, és szünetben marad
     w.events.clear();
     done = false;
