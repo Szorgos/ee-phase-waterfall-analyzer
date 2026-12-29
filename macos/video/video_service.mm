@@ -45,6 +45,7 @@ double now() { return std::chrono::duration<double>(std::chrono::steady_clock::n
 class Picture {
 public:
     std::function<void(IOSurface*)> show;
+    std::function<void(int page, IOSurface*)> showPage;
     std::function<void(const std::string&)> log;
 
     ~Picture() { stop(); }
@@ -76,6 +77,21 @@ public:
     void size(int w, int h) {
         { std::lock_guard<std::mutex> l(m_); wantW_ = w; wantH_ = h; wake_ = true; }
         cv_.notify_all();
+    }
+
+    /** Az Előtte / Utána egyik lapja a mostani képről, külön pufferbe; legfeljebb waitMs-ig vár. A képméretezésnek nem számít. */
+    bool grab(int page, int waitMs) {
+        std::unique_lock<std::mutex> l(m_);
+        if (!ok_ || quit_) return false;
+        page_ = page;
+        pageOk_ = false;
+        ++pageSeq_;   // a késve elkészült lap nem válaszolhat egy későbbi kérésre
+        wake_ = true;
+        cv_.notify_all();
+        const bool done = cv_.wait_for(l, std::chrono::milliseconds(waitMs), [this] { return page_ < 0 || quit_; });
+        page_ = -1;
+        ++pageSeq_;
+        return done && pageOk_;
     }
 
 private:
@@ -112,7 +128,8 @@ private:
         int w = 0, h = 0;
         size_t next = 0;
         for (;;) {
-            int wantW = 0, wantH = 0;
+            int wantW = 0, wantH = 0, page = -1;
+            unsigned seq = 0;
             {
                 std::unique_lock<std::mutex> l(m_);
                 cv_.wait(l, [this] { return wake_ || quit_; });
@@ -120,8 +137,15 @@ private:
                 wake_ = false;
                 wantW = scale_.size(wantW_);
                 wantH = scale_.size(wantH_);
+                page = page_;
+                seq = pageSeq_;
             }
             const bool frame = api_.render_context_update(rc) & aq_mpv::kUpdateFrame;
+            if (page >= 0) {
+                const bool ok = drawPage(rc, ctx, page, seq, wantW, wantH);
+                { std::lock_guard<std::mutex> l(m_); if (seq == pageSeq_) { page_ = -1; pageOk_ = ok; } }
+                cv_.notify_all();
+            }
             const bool resized = wantW != w || wantH != h;
             if (!frame && !resized) continue;
             if (wantW < 16 || wantH < 16) {   // nem látszik: a kockát akkor is el kell venni, különben a libmpv várna rá
@@ -145,17 +169,36 @@ private:
                     if (Buffer& b = buffers_[(next + i) % buffers_.size()]; b.surface && !b.surface.inUse) { to = &b; next = (next + i + 1) % buffers_.size(); }
                 if (!to) { to = &buffers_[next]; next = (next + 1) % buffers_.size(); }   // mind a képernyőn van vagy úton: a legrégebbi
                 if (!to->surface) continue;
-                int noWait = 0, noFlip = 0;
-                aq_mpv::GlFbo fbo{ static_cast<int>(to->fbo), w, h, GL_RGBA8 };
-                aq_mpv::RenderParam p[] = { { aq_mpv::kGlFbo, &fbo }, { aq_mpv::kFlipY, &noFlip }, { aq_mpv::kBlockForTargetTime, &noWait }, { 0, nullptr } };
-                api_.render_context_render(rc, p);
-                glFinish();   // a másik folyamat csak kész képet kapjon, és a videókártya ideje is a mérésben legyen
+                draw(rc, to->fbo, w, h);
                 show(to->surface);
             }
             if (!frame || resized) continue;   // az átméretezés foglalása nem számít lassúságnak
             double smaller = 0;
             { std::lock_guard<std::mutex> l(m_); if (scale_.add(now() - began)) smaller = scale_.scale(); }
             if (smaller > 0 && log) log("[Videó] A gép nem győzi a képet: " + std::to_string(static_cast<int>(smaller * 100)) + " százalékos mérettel rajzol.");
+        }
+    }
+
+    void draw(aq_mpv::RenderContext* rc, GLuint target, int w, int h) {
+        int noWait = 0, noFlip = 0;
+        aq_mpv::GlFbo fbo{ static_cast<int>(target), w, h, GL_RGBA8 };
+        aq_mpv::RenderParam p[] = { { aq_mpv::kGlFbo, &fbo }, { aq_mpv::kFlipY, &noFlip }, { aq_mpv::kBlockForTargetTime, &noWait }, { 0, nullptr } };
+        api_.render_context_render(rc, p);
+        glFinish();   // a másik folyamat csak kész képet kapjon, és a videókártya ideje is a mérésben legyen
+    }
+    /** A két lap ugyanakkora: az Utána mindig az utolsó Előtte méretében készül, akkor is, ha közben a rajzolás kisebbre váltott. */
+    bool drawPage(aq_mpv::RenderContext* rc, CGLContextObj ctx, int page, unsigned seq, int w, int h) {
+        if (page == 0) { pageW_ = w; pageH_ = h; }
+        if (pageW_ < 16 || pageH_ < 16 || w < 16 || h < 16) return false;
+        @autoreleasepool {
+            Buffer b;
+            if (!allocate(b, pageW_, pageH_, ctx)) return false;
+            draw(rc, b.fbo, pageW_, pageH_);
+            bool wanted;
+            { std::lock_guard<std::mutex> l(m_); wanted = seq == pageSeq_; }
+            if (wanted) showPage(page, b.surface);   // a határidő után elkészült lapot már senki nem mutatná, csak a memóriát foglalná
+            release(b);                              // a képpuffert a főprogram tartja meg, amíg mutatja
+            return wanted;
         }
     }
 
@@ -210,6 +253,10 @@ private:
     bool quit_ = false, ready_ = false, ok_ = false, wake_ = false;
     int wantW_ = 0, wantH_ = 0;
     aq_mac_video::RenderScale scale_;
+    int page_ = -1;            // az m_ alatt: ezt a lapot kérik (-1: nincs, vagy kész)
+    bool pageOk_ = false;
+    unsigned pageSeq_ = 0;
+    int pageW_ = 0, pageH_ = 0;   // csak a rajzolószál
 };
 
 } // namespace
@@ -226,11 +273,12 @@ private:
     Picture picture_;
     aq_mpv::Api api_;
     std::string library_;
-    int height_;                     // a kép helyének magassága, a felirat emeléséhez
+    int width_, height_;             // a kép helye a lapon; a magasság a felirat emeléséhez is kell
     double lift_;
     uint64_t sized_;                 // melyik filmre indult már a rajzolás méretezése
     std::atomic<bool> drainAsked_, done_, lost_;
     std::atomic<uint64_t> epoch_;
+    std::atomic<double> grabUntil_;  // eddig a queue_ egy lap rajzolására várhat: ez nem lefagyás
 }
 
 - (instancetype)init {
@@ -302,9 +350,10 @@ private:
         id<AqVideoHost> h = [self host];
         self->thumbs_ = std::make_unique<aq_video::Thumbs>(self->api_, [h](const std::string& s) { [h emit:ns(s)]; });
         self->picture_.show = [h](IOSurface* s) { [h frame:s]; };
+        self->picture_.showPage = [h](int page, IOSurface* s) { [h page:page surface:s]; };
         self->picture_.log = [h](const std::string& s) { [h log:ns(s)]; };
         reply(ns("{\"ok\":true,\"mpv\":" + Film::quote(self->film_->prop("mpv-version")) + ",\"decoders\":" + self->film_->decodersJson() +
-                 ",\"features\":" + Film::featuresJson() + "}"));
+                 ",\"features\":" + self->film_->featuresJson() + "}"));
     });
 }
 
@@ -334,6 +383,21 @@ private:
         if (self->thumbs_) self->thumbs_->shot(f.string());
     };
     h.log = [self](const std::string& s) { [[self host] log:ns(s)]; };
+    h.findCrop = [self](uint64_t t) {   // a kis képek példánya keresi; a válasza a fő szálon jön
+        if (!self->thumbs_) return self->film_->cropFound(t, {});
+        self->thumbs_->crop(t, [self](uint64_t token, const aq_video::Crop& c) {
+            const aq_video::Crop found = c;
+            dispatch_async(self->queue_, ^{ if (self->film_) self->film_->cropFound(token, found); });
+        });
+    };
+    // A rajzolószálra vár, az pedig a queue_-ra és a főprogramra soha: a hangút szinkron hívásaival nem akadhat össze
+    h.grab = [self](int page) {
+        self->grabUntil_ = now() + Film::kGrabMs / 1000.0;
+        const bool ok = self->picture_.grab(page, Film::kGrabMs);
+        self->grabUntil_ = 0;
+        return ok;
+    };
+    h.split = [self](double x) { [[self host] split:x]; };
     h.audio.hold = [self] { [self audio:AqVideoAudioHold]; };
     h.audio.arm = [self] { [self audio:AqVideoAudioArm]; };
     h.audio.finish = [self] { [self audio:AqVideoAudioFinish]; };
@@ -356,7 +420,12 @@ private:
             [self tickWhileBusy];
         } else if (op == "cmd") f.command(r);
         else if (op == "lift") { self->lift_ = std::clamp(n("px"), 0.0, 2000.0); f.setLift(self->lift_, self->height_); }
-        else if (op == "rect") { self->height_ = static_cast<int>(n("h")); f.setLift(self->lift_, self->height_); }
+        else if (op == "rect") {
+            const int w = static_cast<int>(n("w")), h = static_cast<int>(n("h"));
+            const bool other = std::exchange(self->width_, w) != w || std::exchange(self->height_, h) != h;
+            f.setLift(self->lift_, h);
+            if (other) f.pictureMoved();
+        } else if (op == "compare") f.compare(r.get("on") && r.get("on")->b, r.get("x") ? r.get("x")->numberOr(0.5) : 0.5);
         else if (op == "subadd") {
             const std::string path = r.get("path") ? r.get("path")->stringOr("") : "";
             const char* a[] = { "sub-add", path.c_str(), "select", nullptr };
@@ -396,7 +465,11 @@ private:
     lost_ = lost;
 }
 - (void)chainDelay:(double)seconds { dispatch_async(queue_, ^{ if (self->film_) self->film_->setChainDelay(seconds); }); }
-- (void)ping:(void (^)(int))reply { dispatch_async(queue_, ^{ reply(getpid()); }); }   // a Film sorából: annak a beragadása is lefagyás
+/** A Film sorából válaszol, mert annak a beragadása is lefagyás. Kivéve, amíg a sor egy lap rajzolására vár: az véges. */
+- (void)ping:(void (^)(int))reply {
+    if (now() < grabUntil_) return reply(getpid());
+    dispatch_async(queue_, ^{ reply(getpid()); });
+}
 @end
 
 int main() {

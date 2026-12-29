@@ -1984,6 +1984,7 @@ struct Core {
         if (!self->window_) return;
         if (!on) [self->window_ setFrameAutosaveName:@"AqulifyMain"];
         [self applyFullscreen:self->fullscreen_.windowChanged(on, [self nowMs])];
+        [self->video_ windowFullscreen:on];
     });
 }
 
