@@ -219,6 +219,25 @@ static void testCommands() {
     w.run(300);
     CHECK(num(w.lastEvent("position"), "position") == 1000, "megérkezés után megint a libmpv helye");
     CHECK(!w.lastEvent("position").get("seeking"), "és a tekerés jelzése eltűnik");
+    Film::slowSeekMs = 30;
+    const auto slow = [&](const std::string& to) {   // a tekerés 60 ms-ig tart
+        m.slowSeek = true;
+        w.cmd("\"action\":\"seek\",\"position\":" + to);
+        w.run(60);
+        { std::lock_guard<std::mutex> l(m.m); m.simple(aq_mpv::kPlaybackRestart); }
+        w.run();
+        m.slowSeek = false;
+    };
+    slow("1100");
+    w.cmd("\"action\":\"seek\",\"position\":1110");
+    w.run();
+    CHECK(m.at("cmd seek 1110.000 absolute+exact") >= 0, "egyetlen lassú tekerés után a következő is pontos");
+    slow("1120");
+    slow("1130");
+    w.cmd("\"action\":\"seek\",\"position\":1000");
+    w.run(300);
+    CHECK(m.at("cmd seek 1130.000 absolute+exact") >= 0 && m.at("cmd seek 1000.000 absolute+keyframes") >= 0, "két lassú után a kulcskockáig ugrik");
+    Film::slowSeekMs = 3000;
     w.cmd("\"action\":\"seek\",\"position\":5", 99);
     CHECK(m.count("cmd seek 5.000") == 0, "más tétel parancsa hatástalan");
     m.change("sub-text", "Első \"sor\"\nmásodik");
@@ -977,6 +996,65 @@ static void testTicking() {
     CHECK(wakes([&] { w.film->reopen(); }), "a rajzoló eszköz megszűnt: az újranyitás elindítja");
 }
 
+static void testLostSound() {
+    std::printf("15b. Film közben elvett hangkimenet: a hang magától visszajön\n");
+    Window w;
+    w.open(w.file("ketsav.mkv"));   // a megszólaló sáv a 2-es
+    fake::Mpv& m = *fake::last;
+    w.run(300);
+    const auto sound = [&] { return m.get("current-tracks/audio/id"); };
+    const auto tries = [&] { return m.count("cmd set aid 2"); };
+    CHECK(sound() == "2" && tries() == 0 && w.logged.empty(), "zavartalan filmnél nem nyúl a hanghoz");
+    w.cmd("\"action\":\"seek\",\"position\":100");
+    w.cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":2");
+    w.run(400);
+    CHECK(sound() == "2" && tries() == 0, "tekerés és sávválasztás: ez sem elveszett hang");
+
+    // a „Minden hang” híd elvette a DAC-ot; az alapértelmezett eszköz már a kábel
+    w.film->set("audio-device", "wasapi/dac");
+    m.loseSound({ "wasapi/dac" });
+    w.run(50);
+    CHECK(sound().empty() && tries() == 0, "a hang elveszett, a kép megy");
+    w.run(400);
+    CHECK(sound() == "2" && tries() == 1 && m.get("audio-device") == "auto" && w.logged.size() == 1, "ugyanaz a sáv szól az alapértelmezett eszközön");
+    w.run(2700);
+    CHECK(tries() == 1, "ha szól, nem próbálkozik tovább");
+
+    // sehol nem nyílik meg: véges számú próba, felváltva a két eszközön; a felhasználó tekerése újraindítja
+    m.loseSound({ "auto" });
+    w.run(3200);
+    CHECK(tries() == 3 && sound().empty(), "sikertelen próba után újra (%d)", tries() - 1);
+    m.taken = { };
+    w.run(2600);
+    CHECK(sound() == "2" && tries() == 4, "amint az eszköz szabad, a hang visszajön");
+    w.cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":-1");
+    w.run(600);
+    CHECK(sound().empty() && tries() == 4, "a felhasználó által kikapcsolt hangot nem hozza vissza");
+
+    // a kimenet már a megnyitáskor foglalt
+    w.open(w.file("masodik.mkv"), 2);
+    m.taken = { "auto" };
+    w.run(50);
+    CHECK(sound().empty(), "a film hang nélkül indul");
+    m.taken = {};
+    w.run(400);
+    CHECK(sound() == "1", "amint a kimenet szabad, a hang megszólal");
+
+    // a választott eszközt kihúzták: a film nem ugrik át magától a másik hangszóróra
+    for (const bool there : { false, true }) {
+        const std::string dev = there ? "{aaaa-1111}" : "{kihuzva}", name = "wasapi/" + dev;
+        w.film->open(J("{\"token\":" + std::string(there ? "4" : "3") + ",\"path\":" + Film::quote(w.file("harmadik.mkv")) + ",\"start\":0,\"paused\":false,\"device\":\"" + dev +
+                       "\",\"aid\":0,\"sid\":0,\"screen\":\"\"}"));
+        m.taken = {};
+        w.run(300);
+        const bool before = m.get("audio-device") == name && sound() == "1";
+        m.loseSound({ name });
+        w.run(400);
+        CHECK(before && m.get("audio-device") == (there ? "auto" : name) && sound() == (there ? "1" : ""),
+              there ? "a foglalt eszköz helyett az alapértelmezetten szól" : "a kihúzott eszköz helyett nem szólal meg máshol");
+    }
+}
+
 static void testSnapshotFull() {
     std::printf("15. A pillanatkép soha nem ír felül meglévő fájlt\n");
     Window w;
@@ -1015,6 +1093,7 @@ int main() {
     testSubtitles();
     testTicking();
     testSnapshotFull();
+    testLostSound();
     testMini();
     std::printf("%s: %d hiba\n", g_fail ? "SIKERTELEN" : "RENDBEN", g_fail);
     return g_fail ? 1 : 0;

@@ -124,6 +124,7 @@ public:
                pagesAt_ != none || clock::now() < linger_;
     }
     bool busy() const { return token_ != 0 || posNext_ != clock::time_point{}; }
+    static inline int slowSeekMs = 3000;   // ennél lassabb tekerés számít lassúnak (a teszt átírja)
     static constexpr int kJumpMs = 10000, kRetryMs = 3000;   // csövön menő hangnál: meddig vár egy ugrásra, és milyen sűrűn hangol újra
     /** Minden leáll; a rajzolókörnyezetet az ablak előtte már megszüntette. */
     void shutdown();
@@ -155,6 +156,7 @@ public:
     /** Az ablak ennyivel később tud csak rajzolni (X11), ezért a hang is ennyivel később jön. Rajzolás közben is hívható. */
     void setDrawDelay(double seconds);
     static constexpr int kGrabMs = 2000;             // ha a rajzolószál bármiért áll, az ablak nem fagyhat le vele
+    static constexpr int kSoundWaitMs = 200, kSoundRetryMs = 2500, kSoundTries = 6;   // elveszett hang: az első próba, a többi, és hány
     static constexpr double kResyncSeconds = 0.06;   // ekkora változástól ugrik; alatta a libmpv magától simul bele
 
     std::string prop(const char* name) const;
@@ -222,6 +224,7 @@ private:
     void sendSubtitle();
     std::string audioTrack(const std::string& file);   // a külön hangfájl lejátszható sávja (üres: nincs)
     std::string ownAudio();
+    void soundAgain();
     void audioAdded(bool ok);
     void dropAudioFiles(const std::string& keep);
     void applyMix();
@@ -269,6 +272,7 @@ private:
     uint64_t token_ = 0, stopping_ = 0;
     std::string path_, title_, decoders_, hwdec_;
     bool startPaused_ = false, slowSeek_ = false, cpuOnly_ = false;
+    int slowSeeks_ = 0;                  // egymás utáni lassú tekerések
     int reopened_ = 0;
     uint64_t loadReply_ = kLoadReply;
     int64_t entry_ = 0;               // a legutóbbi betöltés azonosítója a libmpv-ben (kLoading: még nincs meg; 0: nem ismert)
@@ -277,6 +281,9 @@ private:
     static constexpr int64_t kLoading = -1;
     int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
     int userAid_ = 0;                 // a film saját sávjai közül választott (0: a libmpv választ)
+    std::string device_, soundId_;    // a motor által kért kimenet, és a legutóbb szóló hangsáv (üres: a film még nem szólt)
+    int soundTries_ = 0;              // hányszor próbáltuk visszahozni az elveszett hangot
+    clock::time_point soundBy_{};     // ekkor nézzük meg (újra), szól-e
     std::string audioFile_, audioAsked_;   // a szóló és a most hozzáadott külön hangfájl
     uint64_t audioAskedFor_ = 0;
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;

@@ -283,6 +283,7 @@ void Film::tick() {
         if (token_ && !loaded_) finishLoad();
     }
     if (startBy_ != clock::time_point{} && now >= startBy_) startNow();   // a tekerés vége nem jött meg
+    if (soundBy_ != clock::time_point{} && now >= soundBy_) soundAgain();
     if (piped() && token_ && loaded_) {
         if (jumping_ && now >= jumpBy_) landed();   // a libmpv nem jelezte az ugrás végét: a film nem ragadhat állva
         loopTick();
@@ -358,10 +359,34 @@ void Film::onProperty(const aq_mpv::EventProperty& p) {
     } else if (name == "hwdec-current") {
         if (text != hwdec_) { hwdec_ = text; if (loaded_) sendLoaded(); }
     } else if (name == "current-tracks/sub/id" || name == "current-tracks/audio/id") {
+        if (name[15] == 'a') {
+            if (!text.empty()) soundId_ = text;
+            else if (loaded_ && !soundId_.empty() && !piped() && soundBy_ == clock::time_point{}) soundBy_ = clock::now() + std::chrono::milliseconds(kSoundWaitMs);
+        }
         if (!loaded_) return;
         chooseSubRenderer();
         sendLoaded();   // a felület a tényleges sávot mutatja
     }
+}
+
+/**
+ * A film hangja eltűnt, mert a kimenetét elvették (a „Minden hang” híd vagy más program kizárólagosan megnyitotta, vagy kihúzták):
+ * a libmpv ilyenkor kb. 1 s után végleg hang nélkül játszik tovább. Újra kérjük a hangsávot, felváltva az alapértelmezett és a
+ * motor által kért eszközön; a híd indulásakor az alapértelmezett már a kábel. Ha a választott eszközt kihúzták, csak azon
+ * próbáljuk: a film ne szólaljon meg magától egy másik (hangosabb) hangszórón. Sávváltáskor a sáv közben magától megjön.
+ */
+void Film::soundAgain() {
+    soundBy_ = {};
+    if (!token_ || !loaded_ || soundId_.empty()) return;
+    if (!prop("current-tracks/audio/id").empty()) { soundTries_ = 0; return; }
+    if (soundTries_ >= kSoundTries) return;   // a következő tekerés vagy indítás újra próbálja (command)
+    if (soundTries_ == 0 && h_.log) h_.log("[Videó] A film hangkimenete megszűnt; újranyitás.");
+    // nem vár a libmpv-re: egy sikertelen nyitás neki egy másodperc
+    const bool there = device_ == "auto" || prop("audio-device-list").find("\"" + device_ + "\"") != std::string::npos;
+    cmd({ "set", "audio-device", soundTries_ % 2 || !there ? device_ : "auto" });
+    cmd({ "set", "aid", soundId_ });
+    ++soundTries_;
+    soundBy_ = clock::now() + std::chrono::milliseconds(kSoundRetryMs);
 }
 
 /** A sima szöveges feliratot a lap rajzolja (a gombok fölé tud csúszni); a formázottat és a képest a libmpv a képre. */
@@ -442,8 +467,12 @@ void Film::applySubPos() {
 
 void Film::onRestart() {
     if (token_ == 0) return;
-    // ha ennél a filmnél egy tekerés már lassú volt (nagy kulcskocka-köz, gyenge gép), utána a kulcskockáig ugrunk
-    if (seekAt_ != clock::time_point{} && clock::now() - seekAt_ > std::chrono::milliseconds(1500)) slowSeek_ = true;
+    // Ha ennél a filmnél két egymás utáni tekerés is nagyon lassú volt (nagy kulcskocka-köz, gyenge gép), utána a kulcskockáig
+    // ugrunk. Egyetlen lassú tekerés még nem elég: a kulcskocka akár 10 másodperccel a kért hely előtt lehet.
+    if (seekAt_ != clock::time_point{}) {
+        slowSeeks_ = clock::now() - seekAt_ > std::chrono::milliseconds(slowSeekMs) ? slowSeeks_ + 1 : 0;
+        if (slowSeeks_ >= 2) slowSeek_ = true;
+    }
     seekAt_ = {};
     if (loaded_ && jumping_) landed();
     if (loaded_ && startBy_ != clock::time_point{}) startNow();
@@ -475,6 +504,8 @@ void Film::finishLoad() {
     if (!picture) { noPicture(missing); return; }   // a libmpv ilyenkor csak a hangot játszaná, hiba nélkül
     loadBy_ = {};
     loaded_ = true;
+    // a hangsáv már a betöltés alatt elveszett, mert a kimenet épp foglalt volt
+    if (!piped() && !soundId_.empty() && prop("current-tracks/audio/id").empty()) soundBy_ = clock::now() + std::chrono::milliseconds(kSoundWaitMs);
     rotateShown_ = static_cast<int>(dbl(prop("video-out-params/rotate")));
     if (cropWanted_ && h_.findCrop) h_.findCrop(token_);   // a kis képek példánya keresi, a lejátszást nem lassítja
     // a feliratnál csak itt: a film mellett lévő fájlok később kerülhetnek a listára
@@ -627,7 +658,11 @@ void Film::open(const json::Value& r) {
     sid2_ = -1;
     second_ = false;
     applyDelay();
-    set("audio-device", h_.audioDevice(str("device")));
+    device_ = h_.audioDevice(str("device"));
+    set("audio-device", device_);
+    soundId_.clear();
+    soundTries_ = 0;
+    soundBy_ = {};
     set("aid", track(r.get("aid")));
     set("sid", track(r.get("sid")));
     wantAid_ = r.get("aid") ? static_cast<int>(r.get("aid")->numberOr(0)) : 0;
@@ -643,6 +678,7 @@ void Film::open(const json::Value& r) {
     lastPos_ = std::max(0.0, r.get("start") ? r.get("start")->numberOr(0) : 0);
     set("start", num(lastPos_));
     slowSeek_ = false;
+    slowSeeks_ = 0;
     seekTo_ = -1;
     seekAt_ = {};
     startPaused_ = r.get("paused") && r.get("paused")->b;
@@ -682,6 +718,7 @@ void Film::command(const json::Value& r) {
     rouse();
     if (!loaded_ && (a == "play" || a == "pause")) startPaused_ = a == "pause";   // betöltés közben érkezett
     if (!loaded_ && a == "play") return;
+    if ((a == "play" || a == "seek") && soundTries_ >= kSoundTries) { soundTries_ = 0; soundBy_ = clock::now(); }   // a korábbi próbák nem hozták vissza a hangot
     if (piped() && loaded_ && (a == "play" || a == "pause" || a == "seek")) {
         if (a == "pause") {
             jumpPlay_ = false;
@@ -728,6 +765,7 @@ void Film::setKey(const std::string& k, const json::Value& v) {
     const double d = v.numberOr(0);
     if (k == "aid") {
         userAid_ = static_cast<int>(d);
+        if (d < 0) soundId_.clear();   // a felhasználó kapcsolta ki: ez nem elveszett hang
         set("aid", track(&v));
         if (!audioFile_.empty()) { audioFile_.clear(); dropAudioFiles(""); }   // a film sávja a külön hangfájl helyett
         if (piped()) resync();   // a régi hangsáv maradéka ne szóljon

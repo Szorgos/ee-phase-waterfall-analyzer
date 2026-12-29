@@ -152,6 +152,12 @@ struct Mpv {
         props["track-list/count"] = std::to_string(n + 1);
         return true;
     }
+    std::vector<std::string> taken;   // ezeket az eszközöket más program kizárólagosan fogja: ott a film hangja nem nyílik meg
+    /** Az eszközt elvették a film alól: a libmpv a hangsávot is elengedi, a kép megy tovább. */
+    void loseSound(std::vector<std::string> devices) {
+        { std::lock_guard<std::mutex> l(m); taken = std::move(devices); select(); }
+        notify();
+    }
     /** A választott sávok a "vid", "aid", "sid" szerint; dekóder nélküli sáv nem lehet az. */
     void select() {
         for (const char* k : { "audio", "sub", "video" }) {
@@ -166,6 +172,12 @@ struct Mpv {
                 id = props[t + "id"];
                 codec = props[t + "codec"];
                 props[t + "selected"] = "yes";
+            }
+            if (*k == 'a' && !id.empty() && std::find(taken.begin(), taken.end(), props["audio-device"]) != taken.end()) {
+                put("current-tracks/audio/id", id);   // előbb kiválasztja a sávot, és csak a nyitás kudarca után engedi el
+                id.clear();
+                codec.clear();
+                props["aid"] = "no";
             }
             put(std::string("current-tracks/") + k + "/codec", codec);
             put(std::string("current-tracks/") + k + "/id", id);
@@ -245,6 +257,7 @@ struct Mpv {
             simple(aq_mpv::kPlaybackRestart);
         } else if (a[0] == "set") {
             put(a[1], a[2]);
+            if (a[1] == "aid") select();
         } else if (a[0] == "change-list" && a[2] == "clr") {
             put(a[1], "");
         } else if (a[0] == "change-list" && a[2] == "append") {
