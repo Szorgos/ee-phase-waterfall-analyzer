@@ -17,6 +17,7 @@
 #include <string>
 
 #include "film_audio_pipe.hpp"
+#include "group_process.hpp"
 #include "mini_json.hpp"
 #include "media_session.hpp"
 #include "video_library.hpp"
@@ -92,23 +93,27 @@ NSString* cacheDir() {
     NSMutableArray* waiting_;     // akik a begin válaszára várnak: void (^)(NSString* error)
     std::string dir_, version_, loadError_;
     uint64_t token_;              // a megnyitott film
+    BOOL ended_;                  // a végén áll: az életjel és a kimenet pihen, az újraindulásig (Arm)
 
     // a hangút
     dispatch_queue_t audio_;
+    ee_analyzer::player::FilmOutput* output_;         // nem birtokolt
     std::unique_ptr<aq_video::FilmAudioPipe> pipe_;   // csak az audio_ soron
     uint64_t epoch_;                                  // csak az audio_ soron
 
     // a telepítés
-    NSTask* brew_;
+    std::shared_ptr<aq_mac_video::GroupProcess> brew_;
     BOOL cancelled_;
+    void (^installed_)(const char*);   // a „Telepítés most” válasza; pontosan egyszer hívjuk (answerInstall)
 }
 
-- (instancetype)initWithContainer:(NSView*)container output:(ee_analyzer::player::PlayerOutput*)output emit:(void (^)(NSString*))emit {
+- (instancetype)initWithContainer:(NSView*)container output:(ee_analyzer::player::FilmOutput*)output emit:(void (^)(NSString*))emit {
     if (!(self = [super init])) return nil;
     box_ = container;
     emit_ = [emit copy];
     waiting_ = [NSMutableArray new];
     audio_ = dispatch_queue_create("aqulify.video.audio", DISPATCH_QUEUE_SERIAL);
+    output_ = output;
     pipe_ = std::make_unique<aq_video::FilmAudioPipe>(*output);
     picture_ = [CALayer layer];
     picture_.contentsGravity = kCAGravityResize;
@@ -136,7 +141,7 @@ NSString* cacheDir() {
     [waiting_ addObject:[done copy]];
     if (conn_) return;
     const aq_mac_video::Library lib = aq_mac_video::find();
-    if (lib.state != aq_mac_video::Library::State::Found) return [self started:lib.state == aq_mac_video::Library::State::Unsafe ? @"unsafe" : @"missing" life:life_];
+    if (lib.state != aq_mac_video::Library::State::Found) return [self started:lib.state == aq_mac_video::Library::State::Unsafe ? @"unsafe" : @"missing"];
     dir_ = lib.dir;
     const int life = ++life_;
     started_ = alive_ = now();
@@ -175,23 +180,23 @@ NSString* cacheDir() {
     if (!ok) {
         loadError_ = v.get("error") ? v.get("error")->stringOr("") : "";
         std::cerr << "[Videó] A lejátszókönyvtár nem használható: " << loadError_ << "\n";
-        [self drop];
-        return [self started:@"load_failed" life:life_];
+        return [self drop];
     }
     loadError_.clear();
     version_ = v.get("mpv") ? v.get("mpv")->stringOr("") : "";
     info_ = answer;
     ready_ = YES;
     [self place];
-    [self started:nil life:life];
+    [self started:nil];
 }
-- (void)started:(NSString*)error life:(int)life {
+/** A begin válasza mindenkinek, aki várt rá; a lista előbb kiürül, így senki nem kaphat kétszer választ. */
+- (void)started:(NSString*)error {
     NSArray* w = [waiting_ copy];
     [waiting_ removeAllObjects];
     for (void (^f)(NSString*) in w) f(error);
 }
 
-/** A kapcsolat bontása; a folyamat a filmet leállítja, a rendszer később bezárja. */
+/** A kapcsolat bontása; a folyamat a filmet leállítja, a rendszer később bezárja. Aki még az indulásra várt, választ kap. */
 - (void)drop {
     ++life_;
     [clock_ invalidate];
@@ -201,7 +206,9 @@ NSString* cacheDir() {
     ready_ = NO;
     [c invalidate];
     [self clearPicture];
+    ended_ = NO;
     dispatch_async(audio_, ^{ self->pipe_->close(); });
+    [self started:@"load_failed"];
 }
 
 /** Összeomlott vagy lefagyott: a lap a film hibájaként kapja meg, a főprogramban semmi nem áll meg. */
@@ -211,14 +218,13 @@ NSString* cacheDir() {
     if (t || !ready_) std::cerr << "[Videó] Hiba: " << why << ".\n";   // film nélkül a rendszer bezárhatja a tétlen folyamatot
     token_ = 0;
     [self drop];
-    [self started:@"load_failed" life:life_];
     if (t) [self tell:ns("{\"token\":" + std::to_string(t) + ",\"event\":\"error\",\"code\":\"failed\"}")];
 }
 
 /** Életjel, és a hangút állapota. */
 - (void)beat {
     const int life = life_;
-    if (ready_ && !token_) {
+    if (ready_ && (!token_ || ended_)) {
         [clock_ invalidate];
         clock_ = nil;
         return;
@@ -252,8 +258,10 @@ NSString* cacheDir() {
     if (!json::parse(text.UTF8String, v)) return;
     const std::string e = v.get("event") ? v.get("event")->stringOr("") : "";
     const uint64_t t = v.get("token") ? static_cast<uint64_t>(std::max(0.0, v.get("token")->numberOr(0))) : 0;
-    const BOOL over = t != 0 && (e == "stopped" || e == "error");
+    const BOOL over = t != 0 && (e == "stopped" || e == "error"), end = e == "ended";
+    if (end) dispatch_async(audio_, ^{ self->pipe_->rest(); });   // innen, nem a fő szálon át: egy gyors visszatekerés Arm-ja csak utána jöhet
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (end && t == self->token_) self->ended_ = YES;
         if (over && t == self->token_) {   // egy közben megnyitott másik film útja maradjon nyitva
             self->token_ = 0;
             [self clearPicture];
@@ -288,6 +296,10 @@ NSString* cacheDir() {
     });
 }
 - (void)audio:(AqVideoAudio)what reply:(void (^)(uint64_t))reply {
+    if (what == AqVideoAudioArm) dispatch_async(dispatch_get_main_queue(), ^{   // a film (újra) elindul
+        self->ended_ = NO;
+        if (self->conn_ && self->token_) [self startClock];
+    });
     dispatch_async(audio_, ^{
         if (what == AqVideoAudioHold) self->pipe_->hold();
         else if (what == AqVideoAudioFinish) self->pipe_->finish();
@@ -331,6 +343,15 @@ NSString* cacheDir() {
         return [self tell:ok ? @"{\"event\":\"copied\",\"ok\":true}" : @"{\"event\":\"copied\",\"ok\":false}"];
     } else if (op == "subfile") return [self pickSubtitle];
     if (op == "open") return [self open:text token:static_cast<uint64_t>(std::max(0.0, r.get("token") ? r.get("token")->numberOr(0) : 0))];
+    // csak a lap ismert kérései mehetnek át: fájlt megnyitni (subadd) csak a fájlválasztó adhat
+    bool known = false;
+    for (const char* k : { "cmd", "lift", "compare", "lines", "preview", "learn", "poster" }) known = known || op == k;
+    if (!known) return;
+    const uint64_t t = r.get("token") ? static_cast<uint64_t>(std::max(0.0, r.get("token")->numberOr(0))) : 0;
+    if (!ready_ && op == "cmd" && t != 0 && t == token_ && r.get("action") && r.get("action")->stringOr("") == "stop") {
+        token_ = 0;   // a videófolyamat még indul: a film ne nyíljon meg utólag, és a sor ne várjon hiába
+        return [self tell:ns("{\"token\":" + std::to_string(t) + ",\"event\":\"stopped\"}")];
+    }
     if (ready_) [[conn_ remoteObjectProxy] request:text fifo:@""];
     else if (op == "learn" || op == "poster")   // a kis képek film nélkül is kellenek
         [self connect:^(NSString* error) { if (!error) [[self->conn_ remoteObjectProxy] request:text fifo:@""]; }];
@@ -339,6 +360,7 @@ NSString* cacheDir() {
 - (void)open:(NSString*)text token:(uint64_t)t {
     if (!t) return;
     token_ = t;
+    ended_ = NO;
     [self connect:^(NSString* error) {
         if (self->token_ != t) return;   // közben másik film nyílt, vagy leállt
         if (error) {
@@ -348,12 +370,16 @@ NSString* cacheDir() {
         const int life = self->life_;
         dispatch_async(self->audio_, ^{
             std::string err;
-            const bool ok = self->pipe_->isOpen() || self->pipe_->open(kRate, err);
+            if (self->output_->taken()) self->pipe_->close();   // közben zene szólt: új út kell
+            const bool ok = self->pipe_->isOpen() ? self->pipe_->wake(err) : self->pipe_->open(kRate, err);
             NSString* fifo = @"";
             if (ok) for (const auto& [k, v] : self->pipe_->mpvOptions()) if (k == "ao-pcm-file") fifo = ns(v);
             const double late = ok ? self->pipe_->latencySeconds() + deviceLatency() : 0;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (self->token_ != t || life != self->life_) return;
+                if (self->token_ != t || life != self->life_) {   // közben leállt; ha másik film nyílt, az út már az övé
+                    if (!self->token_) dispatch_async(self->audio_, ^{ self->pipe_->close(); });
+                    return;
+                }
                 if (!ok) {
                     std::cerr << "[Videó] A film hangkimenete nem nyílt meg: " << err << "\n";
                     self->token_ = 0;
@@ -419,15 +445,16 @@ NSString* cacheDir() {
     [self place];
 }
 
-- (void)close {
+- (void)close:(BOOL)quitting {
     [self pageGone];
-    if (NSTask* b = brew_) {   // a telepítés ne maradjon árván, de a kilépés se várjon rá sokáig
+    if (const auto b = brew_) {
         cancelled_ = YES;
-        [b interrupt];
-        for (int i = 0; i < 50 && b.running; ++i) [NSThread sleepForTimeInterval:0.1];
-        if (b.running) [b terminate];
+        b->cancel();   // a teljes folyamatcsoportnak; a határozottabb jelet a saját szála küldi, ha kell
+        if (quitting && !b->waitFor(1500)) b->terminate();
+        brew_ = nullptr;
     }
-    dispatch_sync(audio_, ^{});   // a kimenet lezárása a lejátszó megszűnése előtt
+    [self answerInstall:"cancelled"];
+    if (quitting) dispatch_sync(audio_, ^{});   // a kimenet lezárása a lejátszó megszűnése előtt
 }
 
 // ------------------------------------------------------------------ a könyvtár beszerzése (mac-csomag-mezok-javaslat)
@@ -439,21 +466,22 @@ NSString* cacheDir() {
         return [self connect:^(NSString* error) { reply(ns([self packageInfo:error ? error.UTF8String : ""])); }];
     }
     if (what == "search") return [self connect:^(NSString* e) { result(!e ? "ok" : [e isEqualToString:@"missing"] ? "not_found" : e.UTF8String); }];
-    if (what == "cancel") { if (brew_) { cancelled_ = YES; [brew_ interrupt]; } return reply(@"null"); }   // SIGINT: a Homebrew maga takarít
+    if (what == "cancel") { if (brew_) { cancelled_ = YES; brew_->cancel(); } return reply(@"null"); }   // SIGINT: a Homebrew maga takarít
     if (what == "download") return [self install:result];
     reply(@"null");
 }
 
 - (std::string)packageInfo:(const std::string&)error {
-    const aq_mac_video::Place p = aq_mac_video::places().front();
-    const bool brew = p.source == "homebrew" && aq_mac_video::kNative;
+    const bool brew = aq_mac_video::kNative;   // Intelre a Homebrew nem ad kész csomagot, ott a MacPorts a javasolt
+    aq_mac_video::Place p;
+    for (const auto& x : aq_mac_video::places()) if (x.source == (brew ? "homebrew" : "macports")) p = x;
     const bool manager = ::access((p.prefix + (brew ? "/bin/brew" : "/bin/port")).c_str(), X_OK) == 0;
     const long os = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
     std::string s = "{\"system\":\"mac\",\"file\":\"mpv\",\"bytes\":" + std::to_string(brew ? kBrewBytes : 0) + ",\"helpUrl\":\"\",\"state\":" + q(error.empty() ? "ready" : error == "missing" ? "missing" : "damaged");
     if (error == "unsafe" || error == "load_failed") s += ",\"reason\":" + q(error);
     if (error.empty()) s += ",\"version\":" + q(version_) + ",\"dir\":" + q(dir_);
     s += std::string(",\"cpu\":") + (aq_mac_video::kNative ? "\"arm64\"" : "\"x86_64\"") + ",\"osMajor\":" + std::to_string(os) + ",\"manager\":" + (manager ? "true" : "false");
-    // Intelre a Homebrew nem ad kész csomagot; régebbi macOS-en a parancs hosszú helyi fordításba kezdhet
+    // Régebbi macOS-en a parancs hosszú helyi fordításba kezdhet
     s += std::string(",\"canInstall\":") + (brew && manager && os >= 15 ? "true" : "false");
     if (brew)
         s += ",\"source\":\"Homebrew\",\"license\":\"GPL-2.0+, LGPL-2.1+\",\"pageUrl\":\"https://formulae.brew.sh/formula/mpv\",\"managerUrl\":\"https://brew.sh/\","
@@ -464,47 +492,41 @@ NSString* cacheDir() {
     return s + "}";
 }
 
-/** brew install mpv: rögzített útvonal, héj nélkül. A kimenetből csak a települő csomag neve megy a lapnak. */
+- (void)answerInstall:(const char*)result {
+    void (^f)(const char*) = installed_;
+    installed_ = nil;
+    if (f) f(result);
+}
+
+/** brew install mpv: rögzített útvonal, héj nélkül, saját folyamatcsoportban. A kimenetből csak a települő csomag neve megy a lapnak. */
 - (void)install:(void (^)(const char*))result {
     const std::string brew = aq_mac_video::places().front().prefix + "/bin/brew";
     if (brew_ || !aq_mac_video::kNative || ::access(brew.c_str(), X_OK) != 0) return result("install_failed");
-    NSTask* t = [NSTask new];
-    t.executableURL = [NSURL fileURLWithPath:ns(brew)];
-    t.arguments = @[ @"install", @"mpv" ];
-    NSMutableDictionary* env = [NSProcessInfo.processInfo.environment mutableCopy];
-    env[@"PATH"] = @"/usr/bin:/bin:/usr/sbin:/sbin";
-    env[@"HOMEBREW_NO_COLOR"] = env[@"HOMEBREW_NO_EMOJI"] = env[@"HOMEBREW_NO_ENV_HINTS"] = @"1";
-    t.environment = env;
-    t.standardInput = NSFileHandle.fileHandleWithNullDevice;
-    NSPipe* out = [NSPipe pipe];
-    t.standardOutput = t.standardError = out;
-    __block std::string line;
-    out.fileHandleForReading.readabilityHandler = ^(NSFileHandle* h) {
-        NSData* d = h.availableData;
-        if (!d.length) { h.readabilityHandler = nil; return; }
-        for (const char c : std::string(static_cast<const char*>(d.bytes), d.length)) {
-            if (c != '\n') { if (line.size() < 4096) line += c; continue; }
-            const std::string item = aq_mac_video::brewItem(line);
-            line.clear();
-            if (!item.empty()) dispatch_async(dispatch_get_main_queue(), ^{ self->emit_(ns("{\"event\":\"package\",\"item\":" + q(item) + "}")); });
-        }
+    std::vector<std::string> env;
+    NSDictionary<NSString*, NSString*>* own = NSProcessInfo.processInfo.environment;
+    for (NSString* k in @[ @"HOME", @"USER", @"LOGNAME", @"TMPDIR", @"LANG", @"http_proxy", @"https_proxy", @"all_proxy", @"no_proxy" ])
+        if (NSString* v = own[k]) env.push_back(std::string(k.UTF8String) + "=" + v.UTF8String);
+    for (const char* v : { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOMEBREW_NO_COLOR=1", "HOMEBREW_NO_EMOJI=1", "HOMEBREW_NO_ENV_HINTS=1" }) env.emplace_back(v);
+    __weak AqVideoView* weak = self;
+    const auto line = [weak](const std::string& text) {
+        const std::string item = aq_mac_video::brewItem(text);
+        if (!item.empty()) dispatch_async(dispatch_get_main_queue(), ^{ if (AqVideoView* s = weak) s->emit_(ns("{\"event\":\"package\",\"item\":" + q(item) + "}")); });
     };
-    t.terminationHandler = ^(NSTask* done) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            const BOOL stopped = self->cancelled_;
-            self->brew_ = nil;
-            if (stopped) return result("cancelled");
-            if (done.terminationStatus != 0) {
-                std::cerr << "[Videó] A brew install mpv hibával állt le (kód " << done.terminationStatus << ").\n";
-                return result("install_failed");
-            }
-            self->emit_(@"{\"event\":\"package\",\"checking\":true}");
-            [self connect:^(NSString* e) { result(!e ? "ok" : [e isEqualToString:@"missing"] ? "not_found" : e.UTF8String); }];
-        });
-    };
+    const auto exit = [weak](int code) { dispatch_async(dispatch_get_main_queue(), ^{ [weak installEnded:code]; }); };
     cancelled_ = NO;
-    NSError* err = nil;
-    if (![t launchAndReturnError:&err]) return result("install_failed");
-    brew_ = t;
+    brew_ = aq_mac_video::GroupProcess::start(brew, { "install", "mpv" }, env, line, exit);
+    if (!brew_) return result("install_failed");
+    installed_ = [result copy];
+}
+- (void)installEnded:(int)code {
+    if (!brew_) return;   // a bezárás már felelt helyette
+    brew_ = nullptr;
+    if (cancelled_) return [self answerInstall:"cancelled"];
+    if (code != 0) {
+        std::cerr << "[Videó] A brew install mpv hibával állt le (kód " << code << ").\n";
+        return [self answerInstall:"install_failed"];
+    }
+    emit_(@"{\"event\":\"package\",\"checking\":true}");
+    [self connect:^(NSString* e) { [self answerInstall:!e ? "ok" : [e isEqualToString:@"missing"] ? "not_found" : e.UTF8String]; }];
 }
 @end

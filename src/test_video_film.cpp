@@ -234,6 +234,7 @@ static void testCommands() {
     m.change("eof-reached", "yes");
     w.run();
     CHECK(w.count("ended") == 1 && w.film->token() == 1, "a film vége, az utolsó kép marad");
+    CHECK(w.film->resting() && w.film->busy(), "a végén nincs mire órát járatni");
     w.film->abandon();
     w.run();
     CHECK(w.film->token() == 0 && w.count("stopped") == 0 && !fs::exists(w.dir / "video-fut"), "a lap eltűnésekor csendben leáll");

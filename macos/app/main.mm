@@ -55,6 +55,7 @@
 #include "player_output_coreaudio.hpp"
 #include "preload_copy.hpp"
 #include "player_output_coreaudio_exclusive.hpp"
+#include "output_turns.hpp"
 #include "player_output_select.hpp"
 #include "music_library.hpp"
 #include "library_bridge.hpp"
@@ -377,6 +378,7 @@ struct Core {
     bool playerOwnChain() const {
         return playerExclusive() || (playerShared && playerShared->dspRunning() && filePlayer.isPlaying());
     }
+    player::OutputTurns outputTurns;                    // zene vagy film: egyszerre csak az egyiké a kimenet és a playerDsp
     player::FilePlayer filePlayer{[this] {
         player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
         auto exclOut = std::make_unique<player::CoreAudioExclusiveOutput>();
@@ -384,10 +386,12 @@ struct Core {
         auto sharedOut = std::make_unique<player::CoreAudioPlayerOutput>();
         sharedOut->setDsp(&playerDsp, &engine.playerChain());
         playerShared = sharedOut.get();
-        auto selOut = std::make_unique<player::SelectablePlayerOutput>(std::move(sharedOut), std::move(exclOut));
+        auto selOut = std::make_unique<player::SelectablePlayerOutput>(std::make_unique<player::MusicOutput>(std::move(sharedOut), outputTurns),
+                                                                      std::make_unique<player::MusicOutput>(std::move(exclOut), outputTurns));
         playerSel = selOut.get();
         return selOut;
     }()};
+    player::FilmOutput filmOutput{*playerShared, outputTurns};
     bool inputModWired = [this] {
         filePlayer.setInputModifiedSink(
             [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
@@ -1647,7 +1651,7 @@ struct Core {
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
     core_->videoCtl.stop();   // a félbehagyott film helye megmarad
-    [video_ close];
+    [video_ close:YES];
     core_->playQueue.setVideoOutput(nullptr);
     if (core_->loadWatcher) core_->loadWatcher->stop();   // a híd után, a lejátszó és a motor leállítása előtt
     core_->streamerTarget.reset();   // a híd után (a visszahívásai már nem futnak); a streamer megáll, a sor visszaáll a gépre
@@ -1928,7 +1932,7 @@ struct Core {
         [both addSubview:web_];
         window_.contentView = both;
         __weak WKWebView* page = web_;
-        video_ = [[AqVideoView alloc] initWithContainer:film output:core_->playerShared emit:^(NSString* json) {
+        video_ = [[AqVideoView alloc] initWithContainer:film output:&core_->filmOutput emit:^(NSString* json) {
             [page evaluateJavaScript:[NSString stringWithFormat:@"window.aqVideoEvent && window.aqVideoEvent(%@)", json] completionHandler:nil];
         }];
     } else {
@@ -2033,7 +2037,7 @@ struct Core {
     if (note.object != window_) return;
     WKWebView* web = web_;
     NSWindow* win = window_;
-    [video_ close];
+    [video_ close:NO];
     video_ = nil;
     web_ = nil;
     window_ = nil;

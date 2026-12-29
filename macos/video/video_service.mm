@@ -12,6 +12,8 @@
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/gl3.h>
 
+#import <objc/runtime.h>
+
 #include <dlfcn.h>
 #include <signal.h>
 #include <unistd.h>
@@ -28,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "film_queue.h"
 #include "render_scale.hpp"
 #include "video_film.hpp"
 #include "video_thumbs.hpp"
@@ -259,15 +262,19 @@ private:
     int pageW_ = 0, pageH_ = 0;   // csak a rajzolószál
 };
 
+char kConnectionId;   // a kapcsolathoz rendelt sorszám kulcsa
+
 } // namespace
 
 @interface Service : NSObject <AqVideoService, NSXPCListenerDelegate>
 @end
 
 @implementation Service {
-    dispatch_queue_t queue_;         // a Film szála
+    dispatch_queue_t queue_;         // a Film és a kis képek szála (filmQueue)
     dispatch_source_t timer_;
     NSXPCConnection* host_;          // csak a queue_
+    uint64_t hostId_;                // hányadik kapcsolat; csak a queue_
+    std::atomic<uint64_t> connections_;
     std::unique_ptr<Film> film_;
     std::unique_ptr<aq_video::Thumbs> thumbs_;
     Picture picture_;
@@ -282,7 +289,7 @@ private:
 }
 
 - (instancetype)init {
-    if ((self = [super init])) queue_ = dispatch_queue_create("aqulify.video.film", DISPATCH_QUEUE_SERIAL);
+    if ((self = [super init])) queue_ = filmQueue();
     return self;
 }
 
@@ -291,9 +298,11 @@ private:
     c.exportedObject = self;
     c.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(AqVideoHost)];
     // A főprogram bontott vagy eltűnt: a film ne menjen tovább. Kilépni nem szabad, egy új kapcsolat már úton lehet.
-    const void* which = (__bridge const void*)c;   // csak azonosító: egy régi kapcsolat vége az új filmjét ne állítsa le
+    // Kapcsolatonként saját kiszolgáló és sorszám: egy régi kapcsolat vége az új filmjét nem állíthatja le
+    const uint64_t id = ++connections_;
+    objc_setAssociatedObject(c, &kConnectionId, @(id), OBJC_ASSOCIATION_RETAIN);
     c.invalidationHandler = ^{ dispatch_async(self->queue_, ^{
-        if ((__bridge const void*)self->host_ != which) return;
+        if (self->hostId_ != id) return;
         [self closeFilm];
         self->host_ = nil;
     }); };
@@ -339,6 +348,7 @@ private:
     dispatch_async(queue_, ^{
         [self closeFilm];
         self->host_ = c;
+        self->hostId_ = static_cast<NSNumber*>(objc_getAssociatedObject(c, &kConnectionId)).unsignedLongLongValue;
         const auto fail = [&](const std::string& why) { reply(ns("{\"ok\":false,\"error\":" + Film::quote(why) + "}")); };
         if (const std::string e = [self load:library.UTF8String]; !e.empty()) return fail(e);
         Film::Options o;
@@ -366,7 +376,7 @@ private:
     };
     h.wake = [self] {   // bármely szálról
         if (self->drainAsked_.exchange(true)) return;
-        dispatch_async(self->queue_, ^{ self->drainAsked_ = false; if (self->film_) self->film_->drain(); });
+        dispatch_async(self->queue_, ^{ self->drainAsked_ = false; if (self->film_) self->film_->drain(); if (self->film_ && !self->film_->resting()) [self tickWhileBusy]; });
     };
     h.ensureOutput = [self] { return self->picture_.start(self->api_, self->film_->mpv()); };
     h.setScreen = [](const std::string&) {};   // NINCS MEGVALÓSÍTVA: a kép másik kijelzőn; a kijelzők listája ezért üres
@@ -383,12 +393,9 @@ private:
         if (self->thumbs_) self->thumbs_->shot(f.string());
     };
     h.log = [self](const std::string& s) { [[self host] log:ns(s)]; };
-    h.findCrop = [self](uint64_t t) {   // a kis képek példánya keresi; a válasza a fő szálon jön
+    h.findCrop = [self](uint64_t t) {   // a kis képek példánya keresi; a válasza is ezen a soron jön
         if (!self->thumbs_) return self->film_->cropFound(t, {});
-        self->thumbs_->crop(t, [self](uint64_t token, const aq_video::Crop& c) {
-            const aq_video::Crop found = c;
-            dispatch_async(self->queue_, ^{ if (self->film_) self->film_->cropFound(token, found); });
-        });
+        self->thumbs_->crop(t, [self](uint64_t token, const aq_video::Crop& c) { if (self->film_) self->film_->cropFound(token, c); });
     };
     // A rajzolószálra vár, az pedig a queue_-ra és a főprogramra soha: a hangút szinkron hívásaival nem akadhat össze
     h.grab = [self](int page) {
@@ -417,6 +424,7 @@ private:
         const aq_video::Thumbs::Prop prop = [&f](const char* k) { return f.prop(k); };
         // változhatott a választott felirat: a teljes felirat olvasása ilyenkor leáll
         const auto textTracks = [&] { if (self->thumbs_) self->thumbs_->tracks(prop); };
+        [self tickWhileBusy];   // a végén álló filmnél is újraindul
         if (op == "open") {
             f.set("ao-pcm-file", pipe);
             f.open(r);
@@ -451,14 +459,14 @@ private:
     });
 }
 
-/** Csak film közben jár. */
+/** Csak film közben jár; a végén álló filmnél a következő kérésig szünetel. */
 - (void)tickWhileBusy {
-    if (timer_) return;
+    if (timer_ || !film_ || !film_->busy()) return;
     timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue_);
     dispatch_source_set_timer(timer_, DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(timer_, ^{
         if (self->film_) self->film_->tick();
-        if (self->film_ && self->film_->busy()) return;
+        if (self->film_ && self->film_->busy() && !self->film_->resting()) return;
         dispatch_source_cancel(self->timer_);
         self->timer_ = nil;
     });

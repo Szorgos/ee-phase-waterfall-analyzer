@@ -44,6 +44,10 @@ public:
     /** Új indulás: a cső, a gyűrű és a lánc üres, a következő minta a film mostani helye. Csak álló libmpv mellett. */
     void arm();
     void finish() { audio_.finish(); }
+    /** A film végén: a kimenet lezárul (ne ébressze a gépet), a cső megmarad; a következő arm() újra megnyitja. */
+    void rest();
+    /** A pihenő kimenet újranyitása (az arm() is ezt teszi); false: közben zene szól. */
+    bool wake(std::string& err);
     /** A film vége után a láncból is kiment minden. */
     bool done() const;
     bool lost() const { return audio_.lost(); }
@@ -54,6 +58,7 @@ public:
 
 private:
     void run();
+    bool openOutput(std::string& err);
     bool waitFor(const std::function<bool()>& ready) const;
 
     ee_analyzer::player::PlayerOutput& output_;
@@ -65,6 +70,7 @@ private:
     std::mutex m_;
     std::condition_variable cv_;
     bool quit_ = false, wantArm_ = false;
+    bool resting_ = false;                        // csak a hívó szálé
     std::atomic<uint64_t> calls_{ 0 }, dryAt_{ 0 };   // a hangszál által kiadott keretek; ennyinél ürült ki a gyűrű (0: még nem)
 };
 
