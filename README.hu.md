@@ -87,7 +87,7 @@ Az **Aqulify** ezt egyesíti a modern digitális jelfeldolgozással:
    * **Videólejátszó (Windows és Linux; macOS-en és Raspberry Pi-n kísérleti):** koncertfelvételhez és filmhez. A hangja a teljes DSP-láncon megy át, így a fejhallgatóhoz betöltött beállítás erre is hat; a kép a hang késéséhez igazodik. Két felirat egyszerre, éjszakai mód, képbeállítások, részletismétlés, jelölések, külön hangfájl; kisablak Windowson és Linuxon. Külön videócsomag (libmpv) kell hozzá.
    * **Elalvásidőzítő, részletismétlés és jelölések** zenéhez is, átírható billentyűk.
    * **Megnyitás minden lapról,** filmek a Zenetár mappáiban, „Megnyitás ezzel” a fájlkezelőből (Windows és Linux).
-   * **Rövidebb út böngészős videónál (Windows, macOS 14.2-től):** a lánc magától kis késésre vált.
+   * **Rövidebb út böngészős videónál (Windows, macOS 14.2-től):** a lánc magától kis késésre vált (macOS-en a „Minden hang” mód nem vált rövidre).
 
 6. **Több kimenet – 2–4 hangkártya egyszerre (Linux és macOS):**
    * **Független zónák:** minden kimenet saját, teljes DSP-lánccal szól. Például az egyik DAC-on fejhallgató a saját AutoEq-profiljával, a másikon hangsugárzó szobakorrekcióval (EQ vagy impulzusválasz). A fejlécben a **„Szerkesztett kimenet: 1 | 2 | …”** választóval döntöd el, melyik kimenetet állítod: minden modul (EQ, Konvolver, Crossfeed, Limiter, Bass Enhancer, Mono, Autogain, Magic Touch), minden profil és import arra a kimenetre vonatkozik.
