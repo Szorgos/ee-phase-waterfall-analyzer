@@ -38,7 +38,7 @@ With a modern DAC, probably nothing. If you do hear a difference, it will be sub
 ## Common mistakes
 - **You expect it to make the file hi-res.** It does not add what is not in the recording.
 - **Your computer is slow and the sound stutters.** Choose a lower target or turn it off. Twice the rate is already enough.
-- **The sound lags behind a video.** [All audio (system audio too)](ui:ups.systemAudio) adds about 100–250 ms of delay. Turn
+- **The sound lags behind a video.** [All audio (system audio too)](ui:ups.systemAudio) adds about 100–1100 ms of delay. Turn
   it off for video.
 - **The DAC still shows the original rate.** The system converts it back. Use exclusive mode, or on Linux
   [Follow the source](ui:ao.rateFollow).

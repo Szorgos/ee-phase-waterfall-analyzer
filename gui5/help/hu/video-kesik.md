@@ -27,8 +27,8 @@ Ha filmnél, játéknál vagy hívásnál a hang később jön, mint a kép.
    böngészőnél és ismert videólejátszónál magától kis késésre vált. Más programhoz válaszd a
    [Mindig rövid](ui:sq.cap.mode.short) gombot.
 3. **Linuxon és Raspberry Pi-n:** ha a böngészőben késik a hang, válaszd a „Mindig rövid” gombot.
-4. Nézd meg lejjebb a [Késleltetés](ui:sq.latencySection) résznél az [Élő út](ui:sq.liveMs) értékét. Ez mutatja, mennyit
-   késik más programok hangja. Az **ms** ezredmásodperc.
+4. Nézd meg lejjebb a [Késleltetés](ui:sq.latencySection) résznél az [Élő út összesen](ui:sq.path.total) értékét. Ez mutatja, mennyit
+   késik más programok hangja; alatta látszik, miből áll össze. Az **ms** ezredmásodperc.
 5. Indítsd újra a videót, és nézz egy beszélő arcot.
 
 Zenehallgatáshoz ugyanitt bármikor visszaválthatsz.

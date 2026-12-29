@@ -582,16 +582,17 @@ struct Core {
                       ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                       "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
-                      "\"reason\":\"%s\",\"converter\":\"%s\"}",
+                      "\"reason\":\"%s\",\"converter\":\"%s\"},\"liveOutputMs\":%.1f",
                       lActive ? "true" : "false", lActive ? "true" : "false",
                       lActive ? lSt.engineType : 0,
                       lActive ? lSt.srcRate : 0u,
                       lActive ? lSt.dstRate : 0u,
                       engine.sampleRate(),
-                      lActive ? lSt.latencyMs : 0.0,
+                      // az átlag, amelyet a böngészőbővítmény is kap (avDelayTick); addig a pillanatnyi
+                      !lActive ? 0.0 : avBridgeMs.load(std::memory_order_relaxed) > 0.0 ? avBridgeMs.load(std::memory_order_relaxed) : lSt.latencyMs,
                       lActive ? lSt.driftPpm : 0.0,
                       static_cast<unsigned long long>(lActive ? lSt.underruns : 0),
-                      jsonEscape(lReason).c_str(), lConv);
+                      jsonEscape(lReason).c_str(), lConv, 2.0 * bufMs);   // egy be- és egy kimeneti puffer
         const bool dspBypassed = engine.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
         // Terhelés-tanácsadó (1m): a figyelő json()-ja csak olvas, az állapot a saját ütemén lép (a régi mezők és az új
         // `loadAdvisor` mezők; a célráta a forrásolvasó tényeiből jön)
@@ -797,17 +798,20 @@ struct Core {
             bool known = true;
             if (engine.liveUpsampleActive()) {
                 const auto st = engine.liveUpsampleStatus();
-                if (st.prefilled) avBridge.add(st.latencyMs, st.underruns + st.overruns);
+                if (st.prefilled) avBridge.add(st.latencyMs, st.delayEpoch);
                 p.bridgeMs = avBridge.ms();
+                avBridgeMs.store(p.bridgeMs, std::memory_order_relaxed);
                 known = st.prefilled && p.bridgeMs > 0.0;
             } else {
                 avBridge.reset();
+                avBridgeMs.store(0.0, std::memory_order_relaxed);
             }
             if (known) ms = avdelay::totalMs(p);
         }
         avDelay.update(ms, std::chrono::steady_clock::now());
     }
     pw_latency::BridgeAverage avBridge;   // csak a fő szál
+    std::atomic<double> avBridgeMs{0.0};  // a híd átlagos késése az állapot-JSON-nak (0: még nincs)
     avdelay::Publisher avDelay{ [](const std::string& s) {
         return linux_store::writeAtomic(linux_store::configDir(true) + "/av-delay.txt", std::vector<char>(s.begin(), s.end()));
     } };
@@ -1051,6 +1055,7 @@ struct Core {
         });
     };
     cb.setMeasureMode = [c](aqulify::room::MeasureBypass mode) { c->paramGate.setMode(mode); };
+    cb.irDelayMs = [c](const ParamData& d) { return 1000.0 * c->engine.chain.irDelaySeconds(d); };
     cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
         if (c->playerOwnChain()) return c->playerDsp.monoRuntime(w);

@@ -244,6 +244,8 @@ struct BridgeStatus {
     uint64_t underruns = 0;
     uint64_t overruns = 0;
     uint64_t clipped = 0;
+    /** Változik, ha a késés újra beáll (új beállítás, újratöltés, ki- vagy túlcsordulás): az átlagot ilyenkor elölről kell kezdeni. */
+    uint64_t delayEpoch = 0;
     std::string reason;
 };
 
@@ -463,6 +465,7 @@ public:
         }
         if (!prefilled_.load(std::memory_order_acquire)) {
             if (outRing_.available() >= prefillFrames_) {
+                delayGen_.fetch_add(1, std::memory_order_relaxed);
                 prefilled_.store(true, std::memory_order_release);
             } else {
                 std::memset(stereo, 0, frames * 2 * sizeof(float));
@@ -628,6 +631,7 @@ public:
         st.driftPpm = driftRatio_.load(std::memory_order_relaxed) * 1e6;
         st.underruns = underruns_.load(std::memory_order_relaxed);
         st.overruns = overruns_.load(std::memory_order_relaxed);
+        st.delayEpoch = (delayGen_.load(std::memory_order_relaxed) << 40) + st.underruns + st.overruns;
         st.clipped = statusClipped_.load(std::memory_order_relaxed);
         return st;
     }
@@ -707,6 +711,7 @@ private:
     uint64_t lastUnderrunsSeen_ = 0;
     std::atomic<double> driftRatio_{0.0};
     std::atomic<bool> prefilled_{false};
+    std::atomic<uint64_t> delayGen_{0};   // hányadik előtöltés után szól (nem nullázódik); írja: pullOutput
     std::atomic<uint64_t> underruns_{0};
     std::atomic<uint64_t> overruns_{0};
     // Halmozott, configure()-rel sem nullázódó T2 számlálók és munkaszál CPU-mérő

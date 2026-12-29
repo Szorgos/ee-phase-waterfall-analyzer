@@ -305,6 +305,8 @@ struct BridgeCallbacks {
      * a híd a hangopciók üzemmódjából dönt (felismerés nélkül csak a Mindig rövid korlátoz, livesrc::capWithoutDetection).
      */
     std::function<bool()> liveCapActive;
+    /** A betöltött impulzusválasz saját késése ezzel a beállítással (ms; AetherChain::irDelaySeconds). Ha nincs, 0. */
+    std::function<double(const ParamData&)> irDelayMs;
     std::function<std::string()> liveCapStatus;
     /**
      * Az élő út láncának tényleges késése (ms; AetherChain::audibleDelayMs), ugyanaz, amit a videó és a böngészőbővítmény
@@ -3109,15 +3111,23 @@ private:
         uint32_t ov = 0;
         const ParamData live = qualityLiveParams(saved, sr, &ov);
         const liveq::FirLatency fir = qualityFirLatency(sr);
-        const std::optional<double> running = cb_.liveChainDelayMs ? cb_.liveChainDelayMs() : std::nullopt;
-        const double liveMs = running ? *running : liveq::toMs(liveq::chainLatency(live, sr, fir), sr);
+        // A modulok becsült késése, és amit a hallgató ezen felül kap: az impulzusválasz ideje és a két csatorna közös
+        // késleltetése. Így ugyanaz a szám látszik, mint amennyi a böngészőbővítménynek megy (AetherChain::audibleDelayMs).
+        const auto audible = [&](const ParamData& d, bool playerRank) {
+            if (sr == 0 || sr > audioopt::kMaxDspRate) return 0.0;
+            return liveq::toMs(liveq::chainLatency(d, sr, fir, playerRank), sr) + (cb_.irDelayMs ? cb_.irDelayMs(d) : 0.0) +
+                   (d.has(kFlagOutStage) ? static_cast<double>(std::min(d.chDelayMs[0], d.chDelayMs[1])) : 0.0);
+        };
+        // Windowson és macOS-en a futó láncé (audibleDelayMs), amíg hang megy rajta; különben a beállításból számolt
+        const std::optional<double> running = zone == 0 && cb_.liveChainDelayMs ? cb_.liveChainDelayMs() : std::nullopt;
+        const double liveMs = running ? *running : audible(live, false);
         // A lejátszó saját lánca (kizárólagos mód, ASIO) a teljes beállítással fut; osztott módban a rendszerhang (élő)
         // útján szól
         const bool ownChain = haveOpts && (opts.exclusive || opts.asio);
         ParamData full = saved;
         sanitizeParams(full);
         const double playerMs =
-            ownChain ? liveq::toMs(liveq::chainLatency(full, sr, fir, cb_.playerLongFilter), sr) : liveMs;
+            ownChain ? audible(full, cb_.playerLongFilter) : liveMs;
 
         std::string s = "{\"tier\":\"";
         s += liveq::tierName(tier);

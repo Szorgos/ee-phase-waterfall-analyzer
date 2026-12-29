@@ -1029,6 +1029,7 @@ int main(int argc, char* argv[]) {
         });
     };
     cb.setMeasureMode = [&](aqulify::room::MeasureBypass mode) { paramGate.setMode(mode); };
+    cb.irDelayMs = [&](const ParamData& d) { return 1000.0 * node.chain.irDelaySeconds(d); };
     cb.monoRuntime = [&](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
 #if defined(AQ_HAVE_ALSA)
@@ -2715,7 +2716,7 @@ int main(int argc, char* argv[]) {
                               ownOn ? bst.engineType : 0,
                               ownOn ? bst.srcRate : liveState.srcRate,
                               tgtRate, node.actualGraphRate(),
-                              ownOn ? bst.latencyMs : 0.0,
+                              ownOn ? node.bridgeDelayMs(bst.latencyMs) : 0.0,
                               ownOn ? bst.driftPpm : 0.0,
                               static_cast<unsigned long long>(ownOn ? bst.underruns : 0),
                               jsonEscape(effectiveReason).c_str(), liveDacKnown ? "true" : "false", conv);
@@ -2727,6 +2728,11 @@ int main(int argc, char* argv[]) {
             // Új mező, csak amikor igaz (terv 5.1); a tanácsadó kapcsolójától független.
             if (liveSafetyOff && !liveJson.empty() && liveJson.back() == '}') {
                 liveJson.insert(liveJson.size() - 1, ",\"safetyOff\":true");
+            }
+            {   // a kimenet késése, ahogy a rendszer jelzi (ismeretlen, amíg nincs hangfolyam)
+                char obuf[48];
+                const double outMs = node.outputDelayMs();
+                if (outMs >= 0.0 && std::snprintf(obuf, sizeof(obuf), ",\"liveOutputMs\":%.1f", outMs) > 0) liveJson += obuf;
             }
             const bool dspBypassed = node.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
             // A figyelő json()-ja csak olvas: az állapot a saját ütemén lép, nem a kliensek kérésein. Az érvényben

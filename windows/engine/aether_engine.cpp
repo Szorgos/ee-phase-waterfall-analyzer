@@ -344,6 +344,8 @@ public:
 
     void setParams(const ParamData& p) { params_.write(p); }
     void submitIr(IrData ir) { chain_.submitIr(std::move(ir)); }
+    /** A betöltött impulzusválasz saját késése (ms); a pluginé ugyanez, mert ugyanazt a szűrőt kapja. */
+    double irDelayMs(const ParamData& d) const { return 1000.0 * chain_.irDelaySeconds(d); }
     /** Élő korlát: csak amíg a rendszerhang-híd hangja megy a láncon; a lejátszó a teljes beállítással szól. */
     void setLiveCap(bool on) { chain_.setLiveCap(on); }
     /** A felhasználó választása: a DAC hardveres hangereje (true) vagy a digitális (false). A következő számtól hat. */
@@ -1156,6 +1158,7 @@ int main(int argc, char** argv) {
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
     cb.harmonicsInput = [&]() { return sources.harmonicsInput(); };
     cb.compressorLive = [&]() { return sources.compressorLive(); };
+    cb.irDelayMs = [&](const ParamData& d) { return playerDsp.irDelayMs(d); };
     cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
