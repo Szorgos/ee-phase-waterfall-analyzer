@@ -300,6 +300,13 @@ if(WIN32)
     target_link_libraries(test_video_queue PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9v2b. Tesztalkalmazás: éjszakai mód a valódi láncon (csúcs, bitre azonos visszaállás, foglalás), a kapu és a film
+add_executable(test_night src/test_night.cpp)
+target_link_libraries(test_night PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_night PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9v3. Tesztalkalmazás: a film vezérlése utánzott libmpv-vel
 add_executable(test_video_film src/test_video_film.cpp src/video_film.cpp)
 target_link_libraries(test_video_film PRIVATE aq_player ee_dsp_core Threads::Threads)

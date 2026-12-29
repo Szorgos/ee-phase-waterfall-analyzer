@@ -245,6 +245,8 @@ struct BridgeCallbacks {
     std::function<void(uint64_t client)> videoList;
     std::function<std::string()> videoStateJson;
     std::function<uint64_t()> videoVersion;
+    /** A felhasználó a Kompresszorhoz nyúl (be/ki, beállítás, A/B; bármely kimeneten): a setParams előtt hívódik. */
+    std::function<void()> compressorTouched;
     /**
      * A motor leállítása a felület kérésére (ablak bezárása „Bezárás” választással). Csak a saját gépről érkező
      * kérésre hívódik; a motor a szokásos leállási úton áll le (a lánc alapra áll, a hang nem változik).
@@ -4431,6 +4433,8 @@ private:
         }
 
         if (changed) {
+            if (cb_.compressorTouched && (type == "set_compressor" || type == "set_compressor_compare" || type == "set_module_compressor"))
+                cb_.compressorTouched();
             p.set(kFlagInitialized, true);
             sanitizeParams(p);
             // Változatlan beállításnál nincs újraalkalmazás és nincs mentés (a mentés csak valódi változás után fut)

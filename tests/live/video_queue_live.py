@@ -4,7 +4,7 @@ Videó a lejátszási sorban, élő motorral, utánzott felülettel (a képet ne
 Indítás: AQ_ENGINE_PORT=<saját port> tests/live/multiout_live.sh <build> python3 -I tests/live/video_queue_live.py
 
 Ellenőrzi: videót csak a helyi kulccsal azonosított felület játszhat, az útvonal csak neki megy ki; zene és videó között a
-váltás megvárja a leállást; a saját videó hangja nem rövidíti le a láncot; szünetkor a hosszú láncban maradt hang elhallgat,
+váltás megvárja a leállást; az éjszakai mód csak a futó láncon él; a saját videó hangja nem rövidíti le a láncot; szünetkor a hosszú láncban maradt hang elhallgat,
 de csak akkor, ha más program nem szól; az eltűnt felület videója leállt, a helye megmarad.
 """
 import array, json, math, os, struct, subprocess, sys, threading, time, wave
@@ -212,6 +212,35 @@ check(0.7 < tail < 1.5, "ha más program is szól, a lánc nem ürül (a maradé
 check(level.now() > 0.01, "a másik program hangja megmaradt")
 other.terminate(); other.wait()
 c.send({"type": "set_module_convolver", "val": 0})
+
+print("[3b] Éjszakai mód: csak a futó láncon, a felhasználó beállítása marad")
+c.send({"type": "media", "action": "play"})
+wait_state(c, status="playing", playing=True)
+path = lambda: (c.last.get("status") or {}).get("path") or {}
+
+
+def chain():   # a Kompresszor és a Limiter kapcsolója, ahogy egy most csatlakozó felület látja
+    x = Client()
+    until(lambda: "state" in x.last)
+    x.close()
+    return x.last["state"].get("compressor"), json.dumps(x.last["state"].get("modules"), sort_keys=True)
+
+
+before = chain()
+check("night" in c.last["video_state"].get("features", []) and until(lambda: path().get("limLat") == 0 and path().get("dspTransparent")), "a motor jelzi a képességet; a lánc átlátszó")
+c.send({"type": "video_set", "key": "night", "value": True})
+check(until(lambda: c.last["video_state"].get("prefs") == {"night": True} and c.last["video_state"].get("nightLimiter") is True), "bekapcsolva, a Limitert is ő kapcsolta be")
+check(until(lambda: path().get("limLat", 0) > 0 and path().get("dspTransparent") is False), "a futó láncban szól, a késését a motor jelenti (%s minta)" % path().get("limLat"))
+check(chain() == before, "a felhasználó Kompresszora és Limitere változatlan")
+c.send({"type": "media", "action": "stop"})
+check(until(lambda: path().get("limLat") == 0 and path().get("dspTransparent")), "leállítás után a lánc a régi")
+c.send({"type": "media", "action": "play"})
+wait_state(c, status="playing", playing=True)
+check(until(lambda: path().get("limLat", 0) > 0), "a film újra indul: magától él")
+c.send({"type": "set_compressor", "amount": 40})
+check(until(lambda: c.last["video_state"].get("prefs") == {"night": False} and path().get("limLat") == 0), "a Kompresszor állítására kikapcsol")
+c.send({"type": "media", "action": "pause"})
+wait_state(c, status="paused")
 
 print("[4] Zene a videó után, videó a zene után")
 c.send({"type": "media", "action": "play"})
