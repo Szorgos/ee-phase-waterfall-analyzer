@@ -1,0 +1,86 @@
+# Önálló próbaprogram: egy külön folyamatban futó libmpv képe és hangja macOS-en. Méri, hogy a kép megjelenik-e, és együtt jár-e a hanggal.
+name: Mac-videó próba
+
+on:
+  push:
+    branches: [ video-mac-proba ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-mac-proba
+  cancel-in-progress: true
+
+jobs:
+  kapu:   # olcsó Linux-gép: hiányos vagy hibás anyaggal a Mac-gép el sem indul
+    if: github.repository == 'Szorgos/ee-phase-waterfall-analyzer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Megvan-e minden
+        run: |
+          for f in minta.sh kepolvaso.py ertekelo.py onproba.sh futtat.sh figyel.sh helyben.sh app/epit.sh app/app.mm app/szolg.mm app/kozos.h szintaktika/ellenoriz.sh szintaktika/csonk.h; do
+            test -s "video-mac-proba/$f" || { echo "::error::hiányzik: video-mac-proba/$f"; exit 1; }
+          done
+          for f in video-mac-proba/*.sh video-mac-proba/app/*.sh; do bash -n "$f"; done
+      - name: A mérőeszközök és a forgatókönyv önpróbája
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          bash video-mac-proba/onproba.sh
+          bash video-mac-proba/helyben.sh rovid
+          bash video-mac-proba/szintaktika/ellenoriz.sh
+
+  mac:
+    needs: kapu
+    runs-on: macos-26   # Apple Silicon, alapméretű gép
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      # Előbb a fordítás: ha hibás, nem telik idő a telepítésre
+      - name: Próbaprogram fordítása és aláírása
+        timeout-minutes: 5
+        run: |
+          mkdir -p eredmeny
+          { xcodebuild -version; clang++ --version; xcrun --show-sdk-version; } > eredmeny/fordito.txt 2>&1
+          bash video-mac-proba/figyel.sh 4 eredmeny/forditas.txt -- bash video-mac-proba/app/epit.sh "$RUNNER_TEMP/app" || { tail -n 80 eredmeny/forditas.txt; exit 1; }
+
+      - name: mpv a Homebrew-ból
+        timeout-minutes: 8
+        run: |
+          bash video-mac-proba/figyel.sh 7 eredmeny/brew.txt -- brew install mpv || { tail -n 60 eredmeny/brew.txt; exit 1; }
+          command -v ffmpeg >/dev/null || brew install ffmpeg >> eredmeny/brew.txt 2>&1
+          test -e "$(brew --prefix)/lib/libmpv.2.dylib" || { ls "$(brew --prefix)/lib" | grep -i mpv; echo "::error::nincs libmpv.2.dylib"; exit 1; }
+
+      - name: Forgatókönyv
+        timeout-minutes: 12
+        run: |
+          bash video-mac-proba/futtat.sh "$RUNNER_TEMP/app/AqVideoProba.app/Contents/MacOS/AqVideoProba" \
+            "$(brew --prefix)/lib/libmpv.2.dylib" "$RUNNER_TEMP/app/rossz.dylib" eredmeny 2>&1 | tee eredmeny/futas.txt
+          exit "${PIPESTATUS[0]}"
+
+      - name: Összefoglaló
+        if: always()
+        run: |
+          cat eredmeny/eredmeny.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "Nincs eredménytábla; lásd a mentett naplókat." >> "$GITHUB_STEP_SUMMARY"
+          cp -Rp "$HOME/Library/Logs/DiagnosticReports" eredmeny/minden-hibajelentes 2>/dev/null || true
+          screencapture -x eredmeny/utolso-kep.png 2>/dev/null || true
+          # kis műtermék: a mintafilm bármikor újra előállítható, a képek JPEG-ben mennek
+          rm -f eredmeny/minta.mkv
+          find eredmeny -name '*.png' | while read -r f; do sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm -f "$f"; done
+          du -sh eredmeny
+
+      - name: Minden adat mentése
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-mac-proba
+          path: eredmeny
+          retention-days: 7
+          if-no-files-found: warn
