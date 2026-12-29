@@ -34,6 +34,7 @@ permissions:
 jobs:
   macos-app:
     runs-on: macos-15
+    timeout-minutes: 160   # fordítás 25, tesztek legfeljebb 100 perc; e nélkül egy beragadás 6 óráig tartana
     outputs:
       file: ${{ steps.dmg.outputs.file }}
     steps:
@@ -69,6 +70,7 @@ jobs:
       - name: Fordítás (arm64 és x86_64)
         timeout-minutes: 25
         run: |
+          fail=0   # az egyik fajta hibája mellett a másik is lefordul: egy futásból mindkettő hibái kiderülnek
           for arch in arm64 x86_64; do
             cmake -B build-$arch -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_OSX_ARCHITECTURES=$arch -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
@@ -76,10 +78,11 @@ jobs:
             bash macos/ci/build_watch.sh build-$arch naplok $((22 - SECONDS / 60)) 8 || {
               grep -E -B2 -A12 "error:|Undefined symbols|^ld: " naplok/build-$arch.log | head -n 200
               msg=$(grep -E "error|Error" naplok/build-$arch.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-              echo "::error title=macOS build ($arch)::${msg}"; exit 1; }
+              echo "::error title=macOS build ($arch)::${msg}"; fail=1; continue; }
             grep -E "warning:" naplok/build-$arch.log | grep -E "macos/" | head -n 40 || true
-            test -x build-$arch/Aqulify.app/Contents/MacOS/Aqulify
+            test -x build-$arch/Aqulify.app/Contents/MacOS/Aqulify || fail=1
           done
+          exit $fail
 
       - name: A fordítás naplói (hiba vagy időtúllépés után)
         if: failure() || cancelled()
@@ -90,18 +93,23 @@ jobs:
           path: naplok
           if-no-files-found: ignore
 
+      # Hibás teszt után is elkészül a DMG, hogy a telepítés és a videó próbája ugyanebben a futásban lemenjen; a végén bukik
       - name: Tesztek (arm64 natívan, x86_64 Rosettán)
+        id: tesztek
+        continue-on-error: true
+        timeout-minutes: 100
         env:
           AQ_CP_REQUIRE_SELF: "1"   # test_upnp_cp: az önvezérlésnek (a gép magáncímén) futnia kell
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           fail=0
+          korlat() { perl -e 'alarm shift; exec @ARGV or die' 1500 "$@"; }   # egy beragadt teszt ne vigye el a többit
           for t in test_ringbuffer test_core test_dsp test_eq_precision test_loudness_precision test_harmonics test_dynamics test_change_view test_drag test_wakeups test_quiet test_playback test_multiout test_dsd test_player test_video_queue test_night test_video_film test_video_audio test_video_library test_output_turns test_lyrics test_cue test_shared_player_dsp test_upsample test_hires_b test_src_ref test_watchdog test_report_sender test_mic_basic test_headless_pairing test_bt_bluez test_radio test_upnp test_upnp_cp test_media_server test_streamers test_streamer_target test_rt_load_stats test_overload test_load_watcher test_load_advisor_actions test_load_advisor_engine; do
             echo "::group::$t (arm64)"
-            if ./build-arm64/$t; then echo "$t arm64: OK"; else echo "::error::$t (arm64) sikertelen"; fail=1; fi
+            if korlat ./build-arm64/$t; then echo "$t arm64: OK"; else echo "::error::$t (arm64) sikertelen"; fail=1; fi
             echo "::endgroup::"
             echo "::group::$t (x86_64)"
-            if arch -x86_64 ./build-x86_64/$t; then echo "$t x86_64: OK"; else
+            if korlat arch -x86_64 ./build-x86_64/$t; then echo "$t x86_64: OK"; else
               echo "::error::$t (x86_64) sikertelen"; fail=1
               # hol állt le: a rendszer hibajelentéséből (a hibás utasítás és a visszakövetés)
               sleep 3
@@ -131,6 +139,9 @@ jobs:
           ls -R dist/Aqulify.app/Contents | head -n 40
 
       - name: Indítási füstteszt (motor és híd)
+        id: fustteszt
+        continue-on-error: true
+        timeout-minutes: 10
         run: |
           log="$HOME/Library/Logs/Aqulify/aqulify.log"
           rm -f "$log"
@@ -197,10 +208,18 @@ jobs:
             ${{ steps.dmg.outputs.file }}
             ${{ steps.dmg.outputs.file }}.sha256
 
+      - name: A tesztek eredménye
+        if: steps.tesztek.outcome != 'success' || steps.fustteszt.outcome != 'success'
+        run: |
+          echo "::error title=Tesztek::tesztek: ${{ steps.tesztek.outcome }}, füstteszt: ${{ steps.fustteszt.outcome }} (a részletek a lépéseik naplójában)"
+          exit 1
+
   # Telepítés egy friss gépen, ahogy egy felhasználó teszi (macos/ci/install_check.sh): Apple Silicon és Intel
   macos-install:
     name: Telepítés (${{ matrix.os }})
     needs: macos-app
+    # Önálló futásnál hibás teszt után is, ha a DMG elkészült; kiadásnál csak hibátlan fordításból
+    if: ${{ !cancelled() && needs.macos-app.outputs.file != '' && (needs.macos-app.result == 'success' || github.workflow == 'macOS') }}
     strategy:
       fail-fast: false
       matrix:
@@ -229,3 +248,105 @@ jobs:
           name: macos-install-${{ matrix.os }}
           path: ${{ runner.temp }}/screenshot.png
           if-no-files-found: ignore
+
+  # Film a kész programban, a Homebrew valódi libmpv-jével (macos/ci/video/video_check.py). A kiadásban
+  # (workflow_call) nem fut: egy kísérleti funkció ne tartsa vissza. AQ_MAC_VIDEO=OFF fordításnál kimarad.
+  macos-video:
+    name: Videó (macos-26)
+    needs: macos-app
+    if: ${{ !cancelled() && needs.macos-app.outputs.file != '' && github.workflow == 'macOS' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: DMG letöltése
+        uses: actions/download-artifact@v4
+        with:
+          name: Aqulify-macOS
+          path: dl
+
+      - name: Telepítés
+        id: telepites
+        timeout-minutes: 5
+        run: |
+          mkdir -p eredmeny
+          { sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; system_profiler SPDisplaysDataType SPAudioDataType; } > eredmeny/gep.txt 2>&1
+          mnt=$(mktemp -d "$RUNNER_TEMP/mnt.XXXX")
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "dl/${{ needs.macos-app.outputs.file }}"
+          ditto "$mnt/Aqulify.app" /Applications/Aqulify.app
+          hdiutil detach "$mnt" || hdiutil detach -force "$mnt"
+          xattr -dr com.apple.quarantine /Applications/Aqulify.app || true
+          if [ -d /Applications/Aqulify.app/Contents/XPCServices/io.github.szorgos.Aqulify.video.xpc ]; then echo "video=1" >> "$GITHUB_OUTPUT"
+          else echo "::notice title=Videó::az alkalmazás videó nélkül épült, a próba kimarad"; fi
+          # A rendszer engedélykérése az ablak közepén áll, és itt nincs, aki válaszoljon: a próba ezért az ablakot magát fényképezi
+          swiftc -O macos/ci/video/ablak.swift -o "$RUNNER_TEMP/ablak" ||
+            echo "::warning title=Videó::az ablakkereső nem fordult le; a képek a teljes képernyőről készülnek"
+
+      - name: Könyvtár nélkül
+        if: steps.telepites.outputs.video == '1'
+        continue-on-error: true
+        id: nelkul
+        timeout-minutes: 5
+        run: python3 macos/ci/video/video_check.py 47810 eredmeny/konyvtar-nelkul --csak konyvtar_nelkul
+
+      # A program saját megszakítója (macos/app/group_process.hpp) a valódi brew-n; a következő lépés azt is mutatja, hogy a
+      # félbehagyott telepítés után az újabb sikerül
+      - name: A brew megszakítása
+        if: steps.telepites.outputs.video == '1'
+        continue-on-error: true
+        id: megszakitas
+        timeout-minutes: 3
+        run: |
+          clang++ -std=c++20 -O1 macos/ci/video/brew_megszakitas.cpp -o "$RUNNER_TEMP/brew_megszakitas"
+          kod=0; "$RUNNER_TEMP/brew_megszakitas" /opt/homebrew/bin/brew install mpv > eredmeny/brew-megszakitva.txt 2>&1 || kod=$?
+          tail -n 25 eredmeny/brew-megszakitva.txt
+          if [ $kod = 3 ]; then echo "::warning title=Videó::a brew a megszakítás előtt véget ért, a megszakítás nem ellenőrzött"; exit 0; fi
+          exit $kod
+
+      - name: mpv a Homebrew-ból, mintafilmek
+        if: steps.telepites.outputs.video == '1'
+        timeout-minutes: 8
+        run: |
+          brew install mpv > eredmeny/brew.txt 2>&1 || { tail -n 60 eredmeny/brew.txt; exit 1; }
+          ls -ldL /opt/homebrew /opt/homebrew/lib /opt/homebrew/Cellar /opt/homebrew/Cellar/mpv /opt/homebrew/Cellar/mpv/* /opt/homebrew/lib/libmpv.2.dylib | tee eredmeny/jogok.txt
+          bash macos/ci/video/minta.sh "$RUNNER_TEMP/minta.mkv" 60
+          bash macos/ci/video/minta.sh "$RUNNER_TEMP/rovid.mkv" 6
+
+      - name: Film a programban
+        if: steps.telepites.outputs.video == '1'
+        timeout-minutes: 14
+        run: python3 macos/ci/video/video_check.py 47810 eredmeny/film --csak film,osszeomlas,lefagyas,mas_hang,vege,kilepes
+
+      - name: Összefoglaló
+        if: always() && steps.telepites.outputs.video == '1'
+        run: |
+          for r in konyvtar-nelkul film; do
+            { echo "### $r"; cat "eredmeny/$r/eredmeny.md" 2>/dev/null || echo "Nincs eredménytábla; lásd a mentett naplókat."; echo; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          cp -p "$HOME/Library/Logs/Aqulify/aqulify.log" eredmeny/ 2>/dev/null || true
+          cp -Rp "$HOME/Library/Logs/DiagnosticReports" eredmeny/hibajelentesek 2>/dev/null || true
+          log show --last 15m --style compact --predicate 'process BEGINSWITH "io.github.szorgos.Aqulify" OR (process == "tccd" AND eventMessage CONTAINS "Aqulify")' 2>/dev/null | tail -n 2500 > eredmeny/rendszernaplo.txt || true
+          screencapture -x eredmeny/utolso-kep.png 2>/dev/null || true
+          find eredmeny -name '*.png' | while read -r f; do sips -s format jpeg -s formatOptions 80 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm -f "$f"; done
+          # a program maga csak az általunk előidézett összeomlásnál állhat le, és az sem az övé
+          if ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -E '^Aqulify[-_]'; then echo "::error title=Videó::az Aqulify összeomlott"; exit 1; fi
+
+      - name: Minden adat mentése
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-video
+          path: eredmeny
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: A külön futó részek eredménye
+        if: steps.nelkul.outcome == 'failure' || steps.megszakitas.outcome == 'failure'
+        run: |
+          echo "::error title=Videó::könyvtár nélkül: ${{ steps.nelkul.outcome }}, a brew megszakítása: ${{ steps.megszakitas.outcome }}"
+          exit 1
