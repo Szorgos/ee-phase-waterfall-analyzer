@@ -358,7 +358,7 @@ void applyFullscreen(GtkWindow* win, const aq_window_fullscreen::Step& s) {
     if (s.notifyExit && g_wv) g_wv->eval(aq_window_fullscreen::kExitEventJs);
     g_displayAwake.wanted = g_fullscreen.displayAwake();
 #ifdef AQ_HAVE_VIDEO_WINDOW
-    if (g_video && g_video->onOtherScreen()) g_displayAwake.wanted = g_awakeAsked;   // film a másik kijelzőn
+    if (g_video && g_video->onOtherScreen()) g_displayAwake.wanted = g_awakeAsked || g_video->miniPlaying();   // film a másik kijelzőn vagy a kisablakban
 #endif
     syncDisplayAwake();
 }
@@ -736,6 +736,7 @@ int main(int argc, char** argv) {
             g_video = std::make_unique<aq_video::VideoWindow>(GTK_WIDGET(gtkWin), GTK_WIDGET(view.value()), [](const std::string& ev) {
                 if (g_wv) g_wv->eval("window.aqVideoEvent && window.aqVideoEvent(" + ev + ")");
             });
+            g_video->onMiniPlaying([gtkWin] { applyFullscreen(gtkWin, {}); });
             w.bind("aqVideoNative", [](const std::string& req) -> std::string { return g_video ? g_video->call(req) : "null"; });
             w.bind("aetherPickVideoFile", [gtkWin](const std::string&) -> std::string {
                 return jsonQuoteLinux(pickPathDialogLinux(gtkWin, false, true));

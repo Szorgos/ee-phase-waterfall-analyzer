@@ -22,6 +22,7 @@ BuildRequires:  pkgconfig(gtk+-3.0)
 BuildRequires:  pkgconfig(webkit2gtk-4.1)
 # Videó az ablakban: a kép rajzolása (a libmpv nem kell a fordításhoz, futás közben töltődik be)
 BuildRequires:  pkgconfig(epoxy)
+BuildRequires:  pkgconfig(xcb)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(wayland-egl)
 BuildRequires:  systemd-rpm-macros
