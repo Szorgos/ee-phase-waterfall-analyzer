@@ -1,17 +1,14 @@
 #pragma once
 /**
  * @file video_package_win.hpp
- * @brief A felhasználó által letöltött videócsomag (ZIP) ellenőrzése és beállítása, és a már meglévő könyvtár betöltése. Az
- *        elfogadott csomagok adatai: video_trusted_libs.hpp.
- *
- * Sorrend: a ZIP mérete és összege; csak a libmpv-2.dll kibontása ideiglenes mappába (a Windows saját tar.exe-jével, a ZIP
- * közben zárolva); a DLL összege; próbabetöltés KÜLÖN folyamatban, hogy egy hibás könyvtár ne vigye magával az ablakot;
- * végül átnevezés a helyére. Hibánál a meglévő könyvtár érintetlen marad, és ideiglenes fájl nem marad hátra.
+ * @brief A videókönyvtár az ablakban: a már meglévő példány betöltése, a próbabetöltés, és a lapnak szóló adatok. A letöltött
+ *        csomag ellenőrzése és a helyére tétele: common/video_package.hpp (a telepítővel közös).
  */
 #include <functional>
 #include <span>
 #include <string>
 
+#include "../common/video_package.hpp"
 #include "video_mpv_load.hpp"
 #include "video_trusted_libs.hpp"
 
@@ -31,16 +28,8 @@ struct LibraryPlace { std::wstring dir; bool trial = false; };
 LibLoad loadInstalledLibrary(std::span<const LibraryPlace> places, const std::wstring& marker, std::span<const TrustedLib> trusted,
                              const std::function<bool(const std::wstring& dll, std::string& why)>& trial, aq_mpv::Api& api, std::string& why);
 
-enum class PackageResult { Ok, Wrong, Truncated, Unreadable, WriteFailed, LoadFailed };
 /** A lap ezt a nevet kapja: "ok", "wrong", "truncated", "unreadable", "write_failed", "load_failed". */
 const char* packageResultName(PackageResult r);
-
-/** trial: próbabetöltés (a DLL útvonalával); why: az ok az ablak naplójába, útvonal nélkül. Hosszú művelet: háttérszálon. */
-PackageResult installPackage(const std::wstring& zip, const std::wstring& libraryDir, std::span<const TrustedLib> trusted,
-                             const std::function<bool(const std::wstring& dll, std::string& why)>& trial, std::string& why);
-
-/** A program bezárul: a futó kibontás és próbabetöltés azonnal megszakad (a meglévő könyvtár érintetlen). */
-void cancelPackageWork();
 
 /** A csomag adatai a lapnak (a lista első eleme); state: "missing", "ready", "damaged". Üres listánál "null". */
 std::string packageInfoJson(std::span<const TrustedLib> trusted, const char* state);
