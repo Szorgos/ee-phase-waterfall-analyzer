@@ -408,9 +408,9 @@ describe("5. Ugrás a DSP-lánchoz", () => {
 });
 
 describe("Szóköz a Hangzás nézetben: lejátszás / szünet", () => {
-  const press = async (el: Element) => {
+  const press = async (el: Element, repeat = false) => {
     space.mockClear();
-    const e = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true });
+    const e = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true, repeat });
     await act(async () => void el.dispatchEvent(e));
     return [space.mock.calls.length, e.defaultPrevented];
   };
@@ -420,6 +420,8 @@ describe("Szóköz a Hangzás nézetben: lejátszás / szünet", () => {
     // A feltétel, amelyen a régi kód elbukott: két csukott menü van a lapon
     expect([...document.querySelectorAll('[role="dialog"]')].map((d) => d.hasAttribute("data-closed"))).toEqual([true, true]);
     expect(await press(document.body)).toEqual([1, true]);
+    // Nyomva tartva egyszer vált, és a lap sem görög
+    expect(await press(document.body, true)).toEqual([0, true]);
   });
 
   it("nyitott menünél, nyitott ablaknál, beviteli mezőben és gombon marad a régi: nem kapcsol", async () => {

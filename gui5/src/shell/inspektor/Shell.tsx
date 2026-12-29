@@ -320,7 +320,7 @@ export function InspektorShell({
       if (onSpacePlayPause && action === "play") {
         if (!document.querySelector(open)) {
           e.preventDefault();
-          onSpacePlayPause();
+          if (!e.repeat) onSpacePlayPause();   // nyomva tartva egyszer vált
         }
       }
     };
