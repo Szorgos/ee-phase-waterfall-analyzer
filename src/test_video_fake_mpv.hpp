@@ -80,6 +80,17 @@ struct Mpv {
         props[name] = v;
         changed(name);
     }
+    /** A kirajzolt kép állása: álló képnél egy kockát késik, mint a valódi (staleFrames). */
+    int staleFrames = 0;
+    void geometry(bool seek) {
+        if (seek && staleFrames > 0) { --staleFrames; return; }
+        props["video-out-params/rotate"] = props["video-rotate"].empty() ? "0" : props["video-rotate"];
+        const std::string c = props["video-crop"];
+        props["video-out-params/w"] = "1920";
+        props["video-out-params/h"] = "1080";
+        props["video-out-params/crop-w"] = c.empty() ? "1920" : c.substr(0, c.find('x'));
+        props["video-out-params/crop-h"] = c.empty() ? "1080" : c.substr(c.find('x') + 1, c.find('+') - c.find('x') - 1);
+    }
     void simple(int id, uint64_t userdata = 0, int error = 0) {
         auto i = std::make_unique<Item>();
         i->e.id = id;
@@ -161,6 +172,7 @@ struct Mpv {
         loading.clear();
         select();
         if (picture && props["track-list/0/selected"] == "yes") { props["video-params/w"] = "1920"; props["video-params/gamma"] = "bt.1886"; }
+        geometry(false);
         put("time-pos", props["start"]);
         put("audio-params/channels", "5.1(side)");
         put("eof-reached", "no");
@@ -177,6 +189,7 @@ struct Mpv {
             const double to = std::atof(a[1].c_str()) + (a.size() > 2 && a[2].rfind("relative", 0) == 0 ? std::atof(props["time-pos"].c_str()) : 0.0);
             put("time-pos", std::to_string(to));
             put("eof-reached", "no");
+            geometry(true);
             simple(aq_mpv::kPlaybackRestart);
         } else if (a[0] == "set") {
             put(a[1], a[2]);

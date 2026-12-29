@@ -25,6 +25,9 @@
 
 namespace aq_video {
 
+/** A film képe a fekete csíkok nélkül, a tárolt kép képpontjaiban; w = 0: nincs mit levágni. */
+struct Crop { int x = 0, y = 0, w = 0, h = 0; };
+
 /** Az UTF-8 útvonal a rendszer saját formájában. */
 inline std::filesystem::path u8Path(const std::string& p) { return std::filesystem::path(std::u8string(p.begin(), p.end())); }
 inline std::string u8Text(const std::filesystem::path& p) {
@@ -51,6 +54,15 @@ public:
         std::function<std::string(const std::string& device)> audioDevice;     // a motor eszközneve -> libmpv-eszköznév
         std::function<std::pair<std::filesystem::path, bool>()> shotDir;       // pillanatképek mappája; second: a Képek-e
         std::function<void(const std::filesystem::path& file)> shotSaved;
+        // Nem kötelező: a fekete csíkok megkeresése a háttérben; a válasz a cropFound(). Ha hiányzik, a csíklevágás nem választható
+        std::function<void(uint64_t token)> findCrop;
+        /**
+         * Nem kötelező: az Előtte / Utána kép rajzolása; ha hiányzik, a vonal nem választható. A grab a mostani képet rajzolja a
+         * 0. (Előtte) vagy az 1. (Utána) lapra, és legfeljebb kGrabMs-ig várja; false: nem ment. A split a két lapot mutatja, x-ig (0…1, balról) az
+         * elsőt; negatív x: ismét a film látszik.
+         */
+        std::function<bool(int page)> grab;
+        std::function<void(double x)> split;
         std::function<void(const std::string& text)> log;           // nem kötelező; film neve és útvonal nem kerül bele
         /**
          * Nem kötelező: a hang nem a libmpv kimenetén, hanem csövön megy ki (film_audio_pipe.hpp, macOS). Ilyenkor minden
@@ -115,6 +127,7 @@ public:
     double chainDelay() const { return chain_; }
     /** Az ablak ennyivel később tud csak rajzolni (X11), ezért a hang is ennyivel később jön. Rajzolás közben is hívható. */
     void setDrawDelay(double seconds);
+    static constexpr int kGrabMs = 2000;             // ha a rajzolószál bármiért áll, az ablak nem fagyhat le vele
     static constexpr double kResyncSeconds = 0.06;   // ekkora változástól ugrik; alatta a libmpv magától simul bele
 
     std::string prop(const char* name) const;
@@ -124,7 +137,16 @@ public:
     /** A képességekhez: a felhasználónak fontos kodekek közül a dekódolhatók, JSON-tömbként. */
     std::string decodersJson();
     /** Amit ez az ablak a videó alapjain túl tud (a video_host "features" mezője). "remember": a film megjegyzett beállításai. */
-    static const char* featuresJson() { return "[\"remember\"]"; }
+    std::string featuresJson() const {
+        return std::string("[\"remember\",\"picture\"") + (h_.findCrop ? ",\"crop\"" : "") + (h_.grab && h_.split ? ",\"compare\"" : "") + "]";
+    }
+
+    /** Előtte / Utána vonal az álló képen: balra a kép a színbeállítások nélkül. A válasz a "compare" esemény. */
+    void compare(bool on, double x);
+    /** Változott a kép helye vagy mérete: az Előtte / Utána kép újra elkészül. */
+    void pictureMoved() { if (comparing_) comparePages(true); }
+    /** A findCrop válasza. */
+    void cropFound(uint64_t token, const Crop& c);
 
     static double dbl(const std::string& s);
     static std::string num(double v);
@@ -155,6 +177,14 @@ private:
     void applySubPos();
     void applyMix();
     void applyMirror(bool on);
+    void applyColors(bool on);
+    void applyCrop(const Crop& c);
+    void applyRotation(int degrees);
+    void redrawPaused();
+    void sameFrame();
+    bool geometryShown() const;
+    void comparePages(bool both);
+    void compareEnd();
     std::string delay() const { return num(userDelay_ + draw_ - chain_); }
     void applyDelay() { set("audio-delay", delay()); }
     void setKey(const std::string& key, const ee_analyzer::json::Value& v);
@@ -190,6 +220,15 @@ private:
     bool stillAudio_ = false;
     double subPos_ = 100, lift_ = 0, height_ = 0;
     double chain_ = 0, userDelay_ = 0, draw_ = 0;
+    std::array<double, 4> colors_{ 0, 0, 0, 1 };   // fényerő, kontraszt, telítettség (−50…50), gamma (0,5…2)
+    bool cropWanted_ = false, cropKnown_ = false;
+    Crop found_;                        // amit a keresés ennél a filmnél talált (cropKnown_)
+    Crop crop_;                         // ami most a libmpv-nél van (w = 0: nincs levágás)
+    int rotate_ = 0, rotateShown_ = 0;  // a kért forgatás, és a kirajzolt kép várt állása a film saját forgatásával együtt
+    int redraws_ = 0;                   // álló képnél ennyiszer kérhető még újra ugyanaz a kocka
+    bool comparing_ = false, pagesBoth_ = false;
+    double compareX_ = 0;
+    clock::time_point pagesAt_{};       // ekkor készül el újra az Előtte / Utána kép (0: naprakész)
     std::filesystem::path shotFile_;
     bool shotInPictures_ = false;
     std::array<std::string, 5> answers_;
