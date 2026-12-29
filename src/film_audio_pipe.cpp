@@ -25,7 +25,12 @@ void closeFd(int& fd) {
 }
 std::string why(const char* what) { return std::string(what) + ": " + std::strerror(errno); }
 constexpr size_t kFrameBytes = 2 * sizeof(float);
-constexpr int kFastMs = 5, kSlowMs = 50;   // ilyen sűrűn néz a csőbe film közben, illetve ha 1 s óta semmi nem jött
+constexpr int kFastMs = 5, kSlowMs = 50, kIdleMs = 250;   // ilyen sűrűn néz a csőbe film közben, 1 s és 10 s csend után
+#ifdef AQ_TEST_FIFO_NO_WAKE
+constexpr short kPipeEvents = 0;        // teszt: a poll() a csőnél nem ébreszt, mint macOS-en
+#else
+constexpr short kPipeEvents = POLLIN;
+#endif
 } // namespace
 
 bool FilmAudioPipe::waitFor(const std::function<bool()>& ready) const {
@@ -124,6 +129,7 @@ void FilmAudioPipe::rest() {
 bool FilmAudioPipe::wake(std::string& err) {
     if (resting_ && !openOutput(err)) return false;
     resting_ = false;
+    (void)!::write(wake_[1], "w", 1);   // film jön: az olvasó újra sűrűn nézzen a csőbe
     return true;
 }
 
@@ -169,8 +175,9 @@ void FilmAudioPipe::run() {
     clock::time_point last = clock::now();        // az utolsó adat vagy kérés
     bool more = false;                            // az előbb jött adat: a megtelt csőre váró író azonnal folytatja
     for (;;) {
-        pollfd p[2] = { { rd_, POLLIN, 0 }, { wake_[0], POLLIN, 0 } };
-        if (::poll(p, 2, more ? 1 : clock::now() - last < std::chrono::seconds(1) ? kFastMs : kSlowMs) < 0 && errno != EINTR)
+        pollfd p[2] = { { rd_, kPipeEvents, 0 }, { wake_[0], POLLIN, 0 } };
+        const auto calm = clock::now() - last;
+        if (::poll(p, 2, more ? 1 : calm < std::chrono::seconds(1) ? kFastMs : calm < std::chrono::seconds(10) ? kSlowMs : kIdleMs) < 0 && errno != EINTR)
             std::this_thread::sleep_for(std::chrono::milliseconds(kFastMs));
         char c[16];
         bool asked = false;
