@@ -43,6 +43,7 @@ using namespace ee_analyzer::player;
 namespace fs = std::filesystem;
 
 static int g_fail = 0;
+static int g_skip = 0;   // a gép miatt nem mérhető részek: nem hiba, de nem is siker
 #define CHECK(cond, ...) do { if (!(cond)) { ++g_fail; std::printf("  [HIBA] " __VA_ARGS__); } else { std::printf("  [OK]   " __VA_ARGS__); } std::printf("\n"); } while (0)
 thread_local volatile bool g_rtTrackAlloc = false;
 std::atomic<uint64_t> g_rtAllocCount{0};
@@ -4766,6 +4767,13 @@ struct SourceSim {
     std::atomic<bool> spun{false};
     std::atomic<uint64_t> bytes{0};         // az összes ténylegesen olvasott bájt
     std::atomic<int> reads{0};
+
+    /** A ténylegesen elért sebesség (bájt / s), a várakozásokból mérve; a lejátszó munkája nem számít bele. */
+    double achieved() {
+        std::lock_guard<std::mutex> l(m_);
+        return spent_ > 0.0 ? static_cast<double>(paced_) / spent_ : 0.0;
+    }
+
     preload::Options options() {
         preload::Options o;
         // A gép pillanatnyi memóriája a próbát nem befolyásolhatja
@@ -4774,10 +4782,35 @@ struct SourceSim {
             ++reads;
             bytes += n;
             if (!sleepy.empty() && path == sleepy && !spun.exchange(true)) std::this_thread::sleep_for(std::chrono::milliseconds(spinUpMs));
-            if (bytesPerSec > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(static_cast<double>(n) / bytesPerSec));
+            if (bytesPerSec > 0.0) pace(n);
         };
         return o;
     }
+
+private:
+    /**
+     * A lassú forrás várakozása. Egy virtuális gépen (GitHub, macOS) az alvás rendre több tíz ms-mal túlnyúlik, és olvasásonként
+     * összeadva a forrás a valós idejűnél is lassabb lenne; ezért a túlalvást a következő olvasások várakozása ledolgozza.
+     */
+    void pace(size_t n) {
+        double wait = static_cast<double>(n) / bytesPerSec;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            const double back = std::min(wait, late_);
+            wait -= back;
+            late_ -= back;
+        }
+        const auto t = std::chrono::steady_clock::now();
+        if (wait > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+        std::lock_guard<std::mutex> l(m_);
+        late_ += std::max(0.0, took - wait);
+        spent_ += took;
+        paced_ += n;
+    }
+    std::mutex m_;
+    double late_ = 0.0, spent_ = 0.0;   // s: a még le nem dolgozott túlalvás, és az összes várakozás
+    uint64_t paced_ = 0;
 };
 
 static double msSince(std::chrono::steady_clock::time_point t) {
@@ -4848,9 +4881,16 @@ static void testPreloadSlowSource() {
         }, 20000);
         rt.join();
         const uint64_t und = p.underruns();
-        std::printf("  [mérés] %s: megnyitás %.0f ms, kihagyott blokk %llu (10 ms-os), leghosszabb állapotlekérdezés %.0f ms, szünet %.0f ms\n",
-                    run ? "szünettel" : "végig", openMs, static_cast<unsigned long long>(und), worstPoll, pauseMs);
-        CHECK(ended && und == 0, "a számváltás alatt nincs kihagyás (%llu)", static_cast<unsigned long long>(und));
+        const double rate = src.achieved(), minRate = 1.5 * sr * 8;   // a hang 384 kB/s-ot kér
+        std::printf("  [mérés] %s: megnyitás %.0f ms, kihagyott blokk %llu (10 ms-os), leghosszabb állapotlekérdezés %.0f ms, szünet %.0f ms, a forrás elért sebessége %.0f kB/s\n",
+                    run ? "szünettel" : "végig", openMs, static_cast<unsigned long long>(und), worstPoll, pauseMs, rate / 1000.0);
+        CHECK(ended, "a két szám végigment");
+        if (rate < minRate) {   // a forrást a gép lassította le, a kihagyás itt nem a lejátszóról szólna
+            ++g_skip;
+            std::printf("  [KIMARAD] a gép túl lassú: a forrás %.0f kB/s, a méréshez legalább %.0f kB/s kell\n", rate / 1000.0, minRate / 1000.0);
+            return;
+        }
+        CHECK(und == 0, "a számváltás alatt nincs kihagyás (%llu)", static_cast<unsigned long long>(und));
         if (run == 0) {
             std::vector<float> want = a;
             want.insert(want.end(), b.begin(), b.end());
@@ -5435,6 +5475,13 @@ static void testOpenOptionsSnapshot() {
     fs::remove(path, ec);
 }
 
+/** A záró sor és a visszatérési érték; a kimaradt rész a CI összefoglalójában is látszik. */
+static int finish() {
+    std::printf("\n%s (%d hiba, %d kimaradt rész)\n", g_fail ? "SIKERTELEN" : g_skip ? "NINCS HIBA, DE NEM MINDEN RÉSZ FUTOTT LE" : "MINDEN TESZT SIKERES", g_fail, g_skip);
+    if (g_skip && std::getenv("GITHUB_ACTIONS")) std::printf("::warning::test_player: %d rész kimaradt, mert a gép túl lassú\n", g_skip);
+    return g_fail ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -5453,13 +5500,11 @@ int main(int argc, char** argv) {
     };
     if (argc > 1 && std::strcmp(argv[1], "tulterheles") == 0) {   // csak a [24] (ismétléshez)
         testOverloadedDecoderKeepsControl();
-        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
-        return g_fail ? 1 : 0;
+        return finish();
     }
     if (argc > 1 && std::strcmp(argv[1], "preload") == 0) {   // csak a memóriába töltés (ismétléshez)
         preloadTests();
-        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
-        return g_fail ? 1 : 0;
+        return finish();
     }
     testDecoders();
     testAacLocalDecoders();
@@ -5492,6 +5537,5 @@ int main(int argc, char** argv) {
     testUpsampleTapsDraining();
     preloadTests();
     testOpenOptionsSnapshot();
-    std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
-    return g_fail ? 1 : 0;
+    return finish();
 }
