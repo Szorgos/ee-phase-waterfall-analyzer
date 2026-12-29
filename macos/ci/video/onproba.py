@@ -183,6 +183,8 @@ class UtanzottGep:
             return {"ok": False, "hiba": "a film felső (bíbor) sávja nem látszik"}
         return {"ok": True, "kocka": k} if full or not teljes else {"ok": False, "hiba": "nem tölti ki a képernyőt"}
 
+    def visszakovetes(self, fajl, pid): pass
+
     def cpu(self, pid):
         self.ido += 3.0 if self.p.rossz == "porog" else 0.01
         return self.ido

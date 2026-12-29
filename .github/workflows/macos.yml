@@ -18,6 +18,11 @@ on:
       - "autoeq_index.js"
       - ".github/workflows/macos.yml"
   workflow_dispatch:
+    inputs:
+      dmg_futas:
+        description: "Csak a videópróba, egy korábbi futás DMG-jével (a futás azonosítója); üresen a teljes kör"
+        type: string
+        default: ""
   workflow_call:
     inputs:
       version:
@@ -33,6 +38,7 @@ permissions:
 
 jobs:
   macos-app:
+    if: ${{ !inputs.dmg_futas }}
     runs-on: macos-15
     timeout-minutes: 90   # a fordítás legfeljebb 2 × 25 perc; e nélkül egy beragadás 6 óráig tartana
     outputs:
@@ -297,7 +303,10 @@ jobs:
   macos-video:
     name: Videó (macos-26)
     needs: macos-app
-    if: ${{ !cancelled() && needs.macos-app.outputs.file != '' && github.workflow == 'macOS' }}
+    if: ${{ !cancelled() && (needs.macos-app.outputs.file != '' || inputs.dmg_futas) && github.workflow == 'macOS' }}
+    permissions:
+      contents: read
+      actions: read   # egy korábbi futás DMG-je (dmg_futas)
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -312,6 +321,8 @@ jobs:
         with:
           name: Aqulify-macOS
           path: dl
+          run-id: ${{ inputs.dmg_futas || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Telepítés
         id: telepites
@@ -320,7 +331,7 @@ jobs:
           mkdir -p eredmeny
           { sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; system_profiler SPDisplaysDataType SPAudioDataType; } > eredmeny/gep.txt 2>&1
           mnt=$(mktemp -d "$RUNNER_TEMP/mnt.XXXX")
-          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "dl/${{ needs.macos-app.outputs.file }}"
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" dl/*.dmg
           ditto "$mnt/Aqulify.app" /Applications/Aqulify.app
           hdiutil detach "$mnt" || hdiutil detach -force "$mnt"
           xattr -dr com.apple.quarantine /Applications/Aqulify.app || true
