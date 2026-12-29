@@ -3482,6 +3482,17 @@ static void testMultiOutStorageImpl() {
         CHECK(sameRaw, "K11: multiout.bin v2 visszaolvasás bitre azonos");
     }
 
+    // A jelölések fájlja: rendesen visszajön, 16 MB fölött nem töltjük be
+    {
+        CHECK(linux_store::loadMarks().empty(), "marks.json: hiányzó fájl: üres");
+        const std::string doc = "{\"version\":1,\"items\":[]}";
+        CHECK(linux_store::saveMarks(doc) && linux_store::loadMarks() == doc, "marks.json: mentés és visszaolvasás");
+        fs::resize_file(appDir + "/marks.json", 16u << 20, ec);
+        CHECK(!ec && linux_store::loadMarks().size() == (16u << 20), "marks.json: 16 MB még betöltődik");
+        fs::resize_file(appDir + "/marks.json", (16u << 20) + 1, ec);
+        CHECK(!ec && linux_store::loadMarks().empty(), "marks.json: 16 MB fölött nem töltődik be");
+    }
+
     // 2. 2.5.0-s (v1) fajl visszafele kompatibilis betoltese
     {
         struct OldOutputV1 {

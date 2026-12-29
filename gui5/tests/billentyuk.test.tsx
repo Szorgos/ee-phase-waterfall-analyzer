@@ -56,7 +56,12 @@ describe("a billentyűk tárolója", () => {
     expect(comboOf(ev({ key: "?", shiftKey: true }))).toBe("?");
     expect(comboOf(ev({ key: " ", code: "Space" }))).toBe("Space");
     expect(comboOf(ev({ key: "o", metaKey: true }))).toBe("Mod+O");
+    const mac = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
     expect(comboOf(ev({ key: "¡", code: "Digit1", altKey: true }))).toBe("Alt+1");
+    mac.mockRestore();
+    // magyar kiosztáson az Ö a Digit0, az Ü a Minus helyén van: a jele számít, nem a helye
+    expect(comboOf(ev({ key: "ö", code: "Digit0", altKey: true }))).toBe("Alt+Ö");
+    expect(comboOf(ev({ key: "1", code: "Digit1", altKey: true }))).toBe("Alt+1");
     expect(comboOf(ev({ key: "@", ctrlKey: true, altKey: true, modifierAltGraph: true }))).toBe("@");
     for (const key of ["Shift", "Dead", "AltGraph"]) expect(comboOf(ev({ key }))).toBeNull();
     expect(keyLabel("Alt+Shift+ArrowLeft", "Szóköz")).toBe("Alt+Shift+←");

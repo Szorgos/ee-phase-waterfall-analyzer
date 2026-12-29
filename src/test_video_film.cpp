@@ -778,6 +778,15 @@ static void testAudioFile() {
     w.open(path, 6);
     w.run();
     CHECK(aid() == 1 && str(last("audiotrack"), "path") != b, "közben másik film nyílt: a késve érkező válasz nem számít");
+
+    const auto saved = [&](int token, const std::string& own) {   // a filmhez egy saját sávja is meg van jegyezve
+        w.film->open(J("{\"token\":" + std::to_string(token) + ",\"path\":" + Film::quote(w.file("ketsav.mkv")) + ",\"start\":0,\"device\":\"\",\"aid\":2,\"sid\":0,\"screen\":\"\",\"settings\":{\"aid\":2},\"audioFile\":" + Film::quote(own) + "}"));
+        w.run();
+    };
+    saved(7, b);
+    CHECK(aid() == 3 && !last("audiotrack").get("missing")->b, "megjegyzett saját sáv mellett is a külön hangfájl szól");
+    saved(8, u8Text(w.dir / "nincs-meg.flac"));
+    CHECK(aid() == 2 && last("audiotrack").get("missing")->b, "ha a hangfájl eltűnt, a megjegyzett saját sáv szól");
 }
 
 static void testSubtitles() {

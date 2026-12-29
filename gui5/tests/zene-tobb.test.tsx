@@ -146,6 +146,22 @@ describe("megállás", () => {
     expect(last()).toEqual({ type: "stop_after", mode: "off" });
   });
 
+  it("rádiónál nincs „a szám végén”, csak időzítő; ami zenénél be volt kapcsolva, az a rádió indulásakor egyszer kikapcsol", async () => {
+    caps("stop_after");
+    play();
+    status({ stopAfter: { mode: "item" } });
+    expect(real()).toEqual([]);
+    play({ live: true, duration: 0 });
+    status({ stopAfter: { mode: "item" } });
+    expect(real()).toEqual([{ type: "stop_after", mode: "off" }]);
+    status({});
+    await click("player-extras");
+    expect(q("px-stop-end")).toBeNull();
+    await click("btn-px-time-15");
+    status({ stopAfter: { mode: "time", left: 900 } });
+    expect(real().slice(1)).toEqual([{ type: "stop_after", mode: "time", minutes: 15 }]);   // az időzítő rádiónál is marad
+  });
+
   it("egy perccel előtte bármelyik lapon szól, és kitolható", async () => {
     caps("stop_after");
     play();
