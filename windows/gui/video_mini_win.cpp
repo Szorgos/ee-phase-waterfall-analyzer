@@ -235,7 +235,7 @@ struct MiniWindow::Impl {
             [[fallthrough]];
         case WM_SYSKEYDOWN: case WM_CHAR: case WM_SYSCHAR: {
             const auto f = host.key;
-            if (f(m, wp)) return 0;
+            if (f(m, wp, lp)) return 0;
             break;
         }
         case WM_CLOSE: return press(mini::Button::Back);

@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../windows/common/video_delay.hpp"
+#include "../windows/gui/video_key_win.hpp"
 #include "../windows/gui/video_mini_win.hpp"
 #include "../windows/gui/video_mpv_load.hpp"
 #include "../windows/gui/video_package_win.hpp"
@@ -203,12 +204,13 @@ static void testMini(const fs::path& dir) {
     const HWND owner = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     std::vector<mini::Button> pressed;
     std::vector<WPARAM> keys;
+    std::vector<std::string> events;
     int sizes = 0, layers = 0, drops = 0;
     size_t last = 0;
     const auto make = [&](double ratio) {
         MiniWindow::Host h;
         h.press = [&](mini::Button b) { pressed.push_back(b); };
-        h.key = [&](UINT, WPARAM w) { keys.push_back(w); return true; };
+        h.key = [&](UINT msg, WPARAM w, LPARAM l) { keys.push_back(w); events.push_back(keyEvent(msg, w, l)); return true; };
         h.resized = [&](int, int) { ++sizes; };
         h.layer = [&](std::vector<uint8_t> px, int, int) { ++layers; last = px.size(); };
         h.moved = [&] { ++drops; };
@@ -249,9 +251,22 @@ static void testMini(const fs::path& dir) {
     CHECK(sizes >= 1 && std::abs(m->width() * 3.0 / 4 - m->height()) <= 1, "más arányú film: követi (%d × %d)", m->width(), m->height());
     SendMessageW(w, WM_KEYDOWN, VK_LEFT, 0);
     SendMessageW(w, WM_CHAR, L'm', 0);
+    constexpr LPARAM kHeld = LPARAM{ 1 } << 30;
+    SendMessageW(w, WM_KEYDOWN, VK_LEFT, kHeld | 1);
+    SendMessageW(w, WM_CHAR, L'm', kHeld | 1);
+    SendMessageW(w, WM_CHAR, L'm', 1);
     SendMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
     SendMessageW(w, WM_CLOSE, 0, 0);
-    CHECK(keys == (std::vector<WPARAM>{ VK_LEFT, L'm' }) && pressed.size() == 4 && pressed[2] == mini::Button::Back && pressed[3] == mini::Button::Back && IsWindow(w), "a billentyű a lapé, az Esc és a bezárás a Vissza gomb");
+    CHECK(keys == (std::vector<WPARAM>{ VK_LEFT, L'm', VK_LEFT, L'm', L'm' }) && pressed.size() == 4 && pressed[2] == mini::Button::Back && pressed[3] == mini::Button::Back && IsWindow(w), "a billentyű a lapé, az Esc és a bezárás a Vissza gomb");
+    const auto held = [&](size_t i) { return events.size() == 5 && events[i].find("\"repeat\":true}") != std::string::npos; };
+    const auto fresh = [&](size_t i) { return events.size() == 5 && events[i].find("\"repeat\":false}") != std::string::npos; };
+    CHECK(fresh(0) && fresh(1) && held(2) && held(3) && fresh(4) && events[3].find("\"key\":\"m\"") != std::string::npos && events[2].find("\"key\":\"ArrowLeft\"") != std::string::npos,
+          "a nyomva tartott billentyű ismétlése jelölve van, az új lenyomás nem");
+    SendMessageW(w, WM_CHAR, 0x0171, 0);
+    const auto typed = [](unsigned c) { return keyEvent(WM_CHAR, c, 0); };
+    const auto is = [](const std::string& e, const char* k) { return e.find(std::string("\"key\":\"") + k + "\",") != std::string::npos; };
+    CHECK(is(events.back(), "\xC5\xB1") && is(typed(0xE9), "\xC3\xA9") && is(typed(0x20AC), "\xE2\x82\xAC") && is(typed('m'), "m") && is(typed(' '), " "), "az ékezetes és más nyomtatható karakter UTF-8-ban megy a lapnak");
+    CHECK(typed(0x08).empty() && typed(0x7F).empty() && typed(0x85).empty() && typed(0xD83D).empty() && typed(0xDE00).empty(), "a vezérlőkarakter és a helyettesítő pár fele nem");
     RECT was{};
     GetWindowRect(w, &was);
     SetWindowPos(w, nullptr, was.left - 40, was.top - 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);

@@ -22,6 +22,7 @@
 #include "open_files_win.hpp"
 #include "video_film.hpp"
 #include "video_gpu_win.hpp"
+#include "video_key_win.hpp"
 #include "video_mini_win.hpp"
 #include "video_mpv_load.hpp"
 #include "video_package_win.hpp"
@@ -49,35 +50,6 @@ std::string narrow(const wchar_t* w) {
     std::string s(n > 1 ? static_cast<size_t>(n - 1) : 0, '\0');
     if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
     return s;
-}
-
-/** A "key" esemény a lapnak egy billentyűüzenetből, a módosítókkal; üres: nem továbbítható (a rendszeré vagy a WM_CHAR hozza). */
-std::string keyEvent(UINT m, WPARAM w) {
-    const auto down = [](int vk) { return GetKeyState(vk) < 0; };
-    bool ctrl = down(VK_CONTROL), alt = down(VK_MENU);
-    std::string n;
-    if (m == WM_CHAR) {
-        if (ctrl && !alt) return {};        // a Ctrl-os betűt a WM_KEYDOWN küldi
-        ctrl = alt = false;                 // AltGr: maga a karakter számít
-        if (w >= 0x20 && w < 0x7F) n = std::string(1, static_cast<char>(w));
-    } else if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) {
-        if (alt && (w == VK_F4 || w == VK_SPACE)) return {};
-        switch (w) {
-        case VK_ESCAPE: n = "Escape"; break;
-        case VK_LEFT: n = "ArrowLeft"; break;
-        case VK_RIGHT: n = "ArrowRight"; break;
-        case VK_UP: n = "ArrowUp"; break;
-        case VK_DOWN: n = "ArrowDown"; break;
-        default:
-            if (w >= VK_F1 && w <= VK_F12) n = "F" + std::to_string(w - VK_F1 + 1);
-            else if (ctrl != alt)
-                if (const UINT c = MapVirtualKeyW(static_cast<UINT>(w), MAPVK_VK_TO_CHAR) & 0xFFFF; c > 0x20 && c < 0x7F)
-                    n = std::string(1, static_cast<char>(down(VK_SHIFT) ? c : std::tolower(static_cast<int>(c))));
-        }
-    }
-    if (n.empty()) return {};
-    const auto mod = [](const char* k, bool on) { return std::string(",\"") + k + "\":" + (on ? "true" : "false"); };
-    return "{\"event\":\"key\",\"key\":" + Film::quote(n) + mod("ctrl", ctrl) + mod("shift", down(VK_SHIFT)) + mod("alt", alt) + "}";
 }
 
 /** Egy WebView2-esemény kezelője egy függvényből. */
@@ -342,7 +314,7 @@ struct VideoWindow::Impl {
         if (!s) return DefWindowProcW(h, m, w, l);
         switch (m) {
         case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_CHAR: case WM_SYSCHAR:
-            if (const std::string k = keyEvent(m, w); !k.empty()) { s->emit(k); return 0; }
+            if (const std::string k = keyEvent(m, w, l); !k.empty()) { s->emit(k); return 0; }
             if (m == WM_CHAR || m == WM_SYSCHAR) return 0;   // különben a rendszer hibahangot adna
             break;
         case WM_CLOSE: s->emit("{\"event\":\"key\",\"key\":\"Escape\"}"); return 0;
@@ -624,8 +596,8 @@ struct VideoWindow::Impl {
             if (b == mini::Button::Back) film.mini(false);
             else emit(std::string("{\"event\":\"mini_button\",\"button\":\"") + (b == mini::Button::Sound ? "sound" : "play") + "\"}");
         };
-        h.key = [this](UINT m, WPARAM w) {
-            const std::string k = keyEvent(m, w);
+        h.key = [this](UINT m, WPARAM w, LPARAM l) {
+            const std::string k = keyEvent(m, w, l);
             if (!k.empty()) emit(k);
             return !k.empty() || m == WM_CHAR || m == WM_SYSCHAR;
         };

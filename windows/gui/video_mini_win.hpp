@@ -23,7 +23,7 @@ class MiniWindow {
 public:
     struct Host {
         std::function<void(mini::Button)> press;                                   // megnyomott gomb; Escnél és bezáráskor Back. Az ablakot is megszüntetheti
-        std::function<bool(UINT msg, WPARAM w)> key;                               // más billentyű: a lapé; true: elfogyasztotta
+        std::function<bool(UINT msg, WPARAM w, LPARAM l)> key;                     // más billentyű: a lapé; true: elfogyasztotta
         std::function<void(int w, int h)> resized;                                 // más méretű kép kell
         std::function<void(std::vector<uint8_t> bgra, int w, int h)> layer;        // a gombok rétege; üres: nem látszik
         std::function<void()> moved;                                               // a felhasználó letette: másik kijelzőre is kerülhetett
