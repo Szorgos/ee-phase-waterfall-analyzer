@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Denne pakken er ikke laget av Aqulify.",
   "video.pkg.intro": "Den trengs for å spille av video. Musikk spilles uten den.",
   "video.pkg.source": "Kilde",
+  "video.pkg.sizeAbout": "ca. {mb} MB",
   "video.pkg.sourceName": "mpv-prosjektet",
   "video.pkg.file": "Fil",
   "video.pkg.version": "Versjon",

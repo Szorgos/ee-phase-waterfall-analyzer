@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "이 패키지는 Aqulify가 만든 것이 아닙니다.",
   "video.pkg.intro": "동영상 재생에 필요합니다. 음악은 없어도 재생됩니다.",
   "video.pkg.source": "출처",
+  "video.pkg.sizeAbout": "약 {mb} MB",
   "video.pkg.sourceName": "mpv 프로젝트",
   "video.pkg.file": "파일",
   "video.pkg.version": "버전",

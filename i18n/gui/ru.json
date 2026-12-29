@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Этот пакет создан не Aqulify.",
   "video.pkg.intro": "Он нужен для воспроизведения видео. Музыка играет и без него.",
   "video.pkg.source": "Источник",
+  "video.pkg.sizeAbout": "около {mb} MB",
   "video.pkg.sourceName": "проект mpv",
   "video.pkg.file": "Файл",
   "video.pkg.version": "Версия",

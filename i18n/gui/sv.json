@@ -4685,6 +4685,7 @@
   "video.pkg.notOurs": "Det här paketet görs inte av Aqulify.",
   "video.pkg.intro": "Det behövs för att spela video. Musik spelas utan det.",
   "video.pkg.source": "Källa",
+  "video.pkg.sizeAbout": "ca {mb} MB",
   "video.pkg.sourceName": "mpv-projektet",
   "video.pkg.file": "Fil",
   "video.pkg.version": "Version",
