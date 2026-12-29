@@ -15,7 +15,7 @@ namespace aq_video {
 
 namespace {
 constexpr guint kHideMs = 2500;          // ennyi mozdulatlanság után tűnnek el a gombok
-constexpr gint64 kFirstTouchUs = 150000; // érintésnél az első koppintás csak a gombokat hozza elő
+constexpr guint32 kFirstTouchMs = 40;   // érintésnél az odaérés és a koppintás egyszerre jön: az első csak a gombokat hozza elő
 
 std::filesystem::path placeFile() { return std::filesystem::path(g_get_user_config_dir()) / "aqulify" / "video-mini.json"; }
 
@@ -60,8 +60,8 @@ struct GtkShell final : MiniShell {
         gtk_widget_add_events(win, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
         connect("draw", G_CALLBACK(+[](GtkWidget*, cairo_t* cr, gpointer p) -> gboolean { self(p)->on.draw(cr); return TRUE; }));
         connect("configure-event", G_CALLBACK(+[](GtkWidget*, GdkEventConfigure* e, gpointer p) -> gboolean { self(p)->on.placed({ 0, 0, e->width, e->height }); return FALSE; }));
-        connect("motion-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventMotion* e, gpointer p) -> gboolean { self(p)->on.move(e->x, e->y); return TRUE; }));
-        connect("enter-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventCrossing* e, gpointer p) -> gboolean { self(p)->on.move(e->x, e->y); return FALSE; }));
+        connect("motion-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventMotion* e, gpointer p) -> gboolean { self(p)->on.move(e->x, e->y, e->time); return TRUE; }));
+        connect("enter-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventCrossing* e, gpointer p) -> gboolean { self(p)->on.move(e->x, e->y, e->time); return FALSE; }));
         connect("leave-notify-event", G_CALLBACK(+[](GtkWidget*, GdkEventCrossing* e, gpointer p) -> gboolean { if (e->mode == GDK_CROSSING_NORMAL) self(p)->on.leave(); return FALSE; }));
         connect("button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* e, gpointer p) -> gboolean {
             if (e->button == 1 && e->type == GDK_BUTTON_PRESS) self(p)->on.press(e->x, e->y, e->x_root, e->y_root, e->time);
@@ -138,7 +138,7 @@ struct MiniWindow::Impl {
     double ratio = 16.0 / 9;
     mini::Rect at;                    // a hely és a méret az ablak egységében
     bool shown = false, sized = false;
-    gint64 shownAt = 0;
+    guint32 shownAt = 0;              // annak az eseménynek az ideje, amelyik előhozta a gombokat
     guint hide = 0;
     mini::Button down = mini::Button::Nothing;
     std::vector<uint8_t> film, over;  // a képkocka; a gombok rétege
@@ -158,15 +158,15 @@ struct MiniWindow::Impl {
             }, this);
         if (on == shown) return;
         shown = on;
-        if (on) shownAt = g_get_monotonic_time();
-        else look.hover = mini::Button::Nothing;
+        if (!on) look.hover = mini::Button::Nothing;
         redrawOver();
     }
     void redrawOver() { over.clear(); shell->redraw(); }
 
     mini::Button hit(double x, double y) const { const int s = shell->density(); return mini::hit(mini::layout(pixels(at.w), pixels(at.h), scale()), x * s, y * s); }
 
-    void moved(double x, double y) {
+    void moved(double x, double y, guint32 time) {
+        if (!shown) shownAt = time;
         const mini::Button b = hit(x, y);
         const bool other = b != look.hover;
         look.hover = b;
@@ -176,8 +176,8 @@ struct MiniWindow::Impl {
     }
 
     void pressed(double x, double y, double rootX, double rootY, guint32 time) {
-        const bool first = !shown || g_get_monotonic_time() - shownAt < kFirstTouchUs;
-        moved(x, y);
+        moved(x, y, time);
+        const bool first = time - shownAt < kFirstTouchMs;   // az események saját ideje: ha az ablak közben elakadt, a jó kattintás se vesszen el
         down = first ? mini::Button::Nothing : look.hover;
         if (look.hover == mini::Button::Nothing) shell->drag(mini::edge(at.w, at.h, shell->unit(), x, y), rootX, rootY, time);
     }
@@ -244,7 +244,7 @@ MiniWindow::MiniWindow(GtkWidget* owner, double ratio, mini::Look look, Host hos
     if (!d.shell) d.shell = std::make_unique<GtkShell>();
     ShellEvents& on = d.shell->on;
     on.draw = [&d](cairo_t* cr) { d.draw(cr); };
-    on.move = [&d](double x, double y) { d.moved(x, y); };
+    on.move = [&d](double x, double y, guint32 t) { d.moved(x, y, t); };
     on.leave = [&d] { d.show(false); };
     on.press = [&d](double x, double y, double rx, double ry, guint32 t) { d.pressed(x, y, rx, ry, t); };
     // a gomb, az Esc és a zárás az ablakot is megszüntetheti: utána a d-hez és ehhez a függvényhez már nem nyúlunk

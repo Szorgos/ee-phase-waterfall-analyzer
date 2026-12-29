@@ -16,7 +16,7 @@ namespace aq_video {
 /** Az ablak eseményei; a helyek az ablak saját egységében. A key és a close az ablakot is megszüntetheti. */
 struct ShellEvents {
     std::function<void(cairo_t*)> draw;
-    std::function<void(double x, double y)> move;
+    std::function<void(double x, double y, guint32 time)> move;   // time: az esemény ideje (ms), nem a feldolgozásé
     std::function<void()> leave;
     std::function<void(double x, double y, double rootX, double rootY, guint32 time)> press;   // bal gomb
     std::function<void(double x, double y)> release;
