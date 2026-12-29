@@ -403,6 +403,9 @@ struct Core {
     player::PlaylistStore playlists{[](const std::string& doc) {
         if (!linux_store::savePlaylists(doc)) std::cerr << "[Lejátszó] Figyelem: a playlists.json nem írható.\n";
     }};
+    player::MarkStore marks{[](const std::string& doc) {
+        if (!linux_store::saveMarks(doc)) std::cerr << "[Lejátszó] Figyelem: a marks.json nem írható.\n";
+    }};
     // Dalszöveg a szóló fájl mellől vagy a címkéjéből (saját szálon olvas, a lejátszás nem vár rá)
     lyrics::LyricsService lyricsService;
     // Internetrádió: a felhasználó állomáslistája (radio.json); a vezérlő a lejátszó előtt szűnik meg
@@ -1205,6 +1208,8 @@ struct Core {
     library::attachLibrary(cb, c->musicLibrary, c->playQueue, c->playlists, c->playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
     }, &c->phoneCache);
+    c->marks.load(linux_store::loadMarks());
+    library::attachPlayback(cb, c->musicLibrary, c->playQueue, c->marks);
     c->radioStations.load(linux_store::loadRadio());
     radio::attachRadio(cb, c->radioCtl, c->radioStations);
     // Helyi zene / rádió / UPnP indítása előtt a szóló külső lejátszót (MediaRemote) szüneteltetjük,
