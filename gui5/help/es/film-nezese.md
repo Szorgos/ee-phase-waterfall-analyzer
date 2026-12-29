@@ -9,7 +9,7 @@ keywords: [película, vídeo, subtítulos, pista de audio, imagen, marcador, rep
 phrases: [dos subtítulos a la vez, la película está oscura, bandas negras en la imagen, voces bajas en la película, parar al dormirme, repetir una escena, otro audio para la película, subtítulos más grandes]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 2c4b0b6
-source: 49c93d832ba3
+source: d91766e8d4c1
 ---
 
 **En resumen:** las películas se ven en la página [En reproducción](ui:nav.cover), y tu EQ y tu corrección también actúan sobre su sonido. Todo lo demás está tras los botones de la imagen.
@@ -51,6 +51,11 @@ Solo se ven las filas que tu equipo y el motor admiten.
 - **La banda negra no desaparece.** Si la película es más ancha que la pantalla, la banda no forma parte de ella. En la fila [Relación de aspecto](ui:video.aspect) ayuda [Rellenar](ui:video.aspect.fill), pero recorta los bordes de la imagen.
 - **El segundo subtítulo está arriba.** Si el primero tiene formato o es una imagen, se taparían.
 - **Vuelve a sonar el audio de la película.** El archivo de audio aparte se movió o se eliminó.
+
+## Vídeo en Mac
+- El vídeo en Mac todavía es experimental. Necesita un paquete aparte; la música suena sin él.
+- Si falta el paquete, el botón [Obtener el paquete…](ui:video.pkg.get) muestra qué hacer. Más tarde lo encuentras en [Ajustes](ui:nav.settings) → [Reproductor](ui:dev.tabPlayer).
+- **La película no se inicia y el mensaje habla del crossover.** El crossover activo no actúa sobre el sonido de la película, así que el tweeter recibiría también los graves. Primero conecta un altavoz de rango completo o unos auriculares, y selecciónalos también como salida del sistema. Solo entonces desactiva el crossover.
 
 ## Límites
 - Los marcadores y los ajustes recordados solo existen en este equipo. Las películas abiertas desde una dirección de red no los tienen.

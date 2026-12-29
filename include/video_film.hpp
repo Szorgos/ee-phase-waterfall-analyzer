@@ -40,6 +40,8 @@ public:
         std::function<bool()> ensureOutput;                         // a rajzolás előkészítése; false: nincs hová rajzolni
         // Nem kötelező. A film adatai már ismertek, a kép még nem indult: a rajzolás más videókártyára költözhet; false: nem megy
         std::function<bool(const std::string& codec, int width, int height)> pickOutput;
+        // Nem kötelező. Él-e a rajzoló eszköz; ha megszűnt, a libmpv hibával zárja le a filmet, és azt újra kell nyitni
+        std::function<bool()> outputAlive;
         std::function<std::string()> gpu;                           // nem kötelező: a dekódoló videókártya neve
         // Nem kötelező. Túl sok-e ennyi képpont másodpercenként a videókártya dekóderének: akkor a processzor dekódol
         std::function<bool(double pixelsPerSecond)> tooMuchForGpu;
@@ -134,13 +136,14 @@ public:
 private:
     using clock = std::chrono::steady_clock;
     static constexpr std::array<const char*, 5> kAsk{ "time-pos", "audio-pts", "avsync", "frame-drop-count", "estimated-frame-number" };
-    static constexpr uint64_t kShotReply = 7, kAskReply = 100;
+    static constexpr uint64_t kShotReply = 7, kAskReply = 100, kLoadReply = 1000;   // a kLoadReply fölött minden betöltés más
     static constexpr double kLfeOff = -100;   // a mélysugárzó-csatorna alapállása: nincs a lekeverésben
 
     void onProperty(const aq_mpv::EventProperty& p);
     void onOpened();
     void onRestart();
     void onEnd(const aq_mpv::EventEndFile& e);
+    void load();
     void finishLoad();
     void noPicture(const std::string& missing);
     void sendLoaded();
@@ -185,6 +188,11 @@ private:
     std::string path_, title_, decoders_, hwdec_;
     bool startPaused_ = false, slowSeek_ = false, cpuOnly_ = false;
     int reopened_ = 0;
+    uint64_t loadReply_ = kLoadReply;
+    int64_t entry_ = 0;               // a legutóbbi betöltés azonosítója a libmpv-ben (kLoading: még nincs meg; 0: nem ismert)
+    int64_t started_ = 0;             // amelyik betöltés eseményei most jönnek
+    bool ours() const { return entry_ == 0 || started_ == entry_; }   // különben egy korábbi film késve érkező eseménye
+    static constexpr int64_t kLoading = -1;
     int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
     bool loaded_ = false, ended_ = false, paused_ = false, webSubs_ = false;
     clock::time_point seekAt_{}, stillSince_{}, posNext_{}, loadBy_{};

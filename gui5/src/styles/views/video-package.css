@@ -211,6 +211,52 @@
   background-color: var(--accent);
 }
 
+/* Mac: a csomagkezelő nem ad megbízható százalékot, ezért a sáv csak azt mutatja, hogy dolgozik */
+.aq-vpk-bar[data-unknown="true"] > i {
+  inline-size: 34%;
+  margin-inline-start: 33%;
+  animation: aq-vpk-work 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes aq-vpk-work {
+  from { margin-inline-start: 0; }
+  to { margin-inline-start: 66%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aq-vpk-bar[data-unknown="true"] > i {
+    animation: none;
+  }
+}
+
+.aq-vpk-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+}
+
+.aq-vpk-note {
+  margin: 0 0 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.aq-vpk-note[data-strong="true"] {
+  color: var(--ink);
+}
+
+.aq-vpk code.aq-vpk-cmd {
+  display: block;
+  margin-top: 7px;
+  padding: 8px 11px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-0);
+  user-select: all;
+}
+
 .aq-vpk-or {
   margin: 16px 0 0;
   padding-top: 12px;

@@ -37,6 +37,7 @@ struct Window {
     std::vector<std::string> events;
     std::string screen, device = "auto";
     bool outside = false, output = true;
+    bool alive = false;                  // él-e a rajzoló eszköz
     double gpuLimit = 1e12;              // ennyi képpontot bír másodpercenként a videókártya dekódere
     std::vector<std::string> picks;      // milyen filmhez kért videókártyát
     int finished = 0, changed = 0;
@@ -55,7 +56,8 @@ struct Window {
         Film::Host h;
         h.emit = [this](const std::string& s) { events.push_back(s); };
         h.wake = [] {};
-        h.ensureOutput = [this] { return output; };
+        h.ensureOutput = [this] { return alive = output; };
+        h.outputAlive = [this] { return alive; };
         h.pickOutput = [this](const std::string& c, int x, int y) { picks.push_back(c + " " + std::to_string(x) + "x" + std::to_string(y)); return output; };
         h.gpu = [] { return std::string("Kártya"); };
         h.tooMuchForGpu = [this](double load) { return load > gpuLimit; };
@@ -330,6 +332,69 @@ static void testGpu() {
     CHECK(w.film->reopen() && !w.film->reopen(), "harmadszorra már nem próbálja");
 }
 
+/** A rajzoló eszköz film közben megszűnik: a libmpv a filmet hibával zárja le, és ennek jelzése az újranyitás előtt és után is jöhet. */
+static void testOutputLost() {
+    std::printf("6b. Film közben megszűnő videókártya\n");
+    Window w;
+    const auto start = [&](int token, const char* name = "film.mkv") {
+        w.events.clear();
+        w.open(w.file(name), token);
+        w.run();
+        w.cmd("\"action\":\"seek\",\"position\":33", token);
+        w.run();
+    };
+    const auto going = [&](int token) {
+        return w.film->token() == static_cast<uint64_t>(token) && w.film->loaded() && w.count("error") == 0 && Film::dbl(fake::last->get("start")) == 33 && fake::last->get("pause") == "no";
+    };
+    const auto lose = [&] { w.alive = false; fake::last->outputGone(); };
+
+    start(1);
+    fake::Mpv& m = *fake::last;
+    lose();
+    w.run(50);
+    CHECK(going(1) && m.count("cmd loadfile") == 2, "a film vége ér ide előbb: újranyílik, ugyanonnan megy tovább");
+    lose();
+    CHECK(w.film->reopen(), "az ablak veszi észre előbb");
+    w.run(50);
+    CHECK(going(1) && m.count("cmd loadfile") == 3, "a régi film késve érkező vége nem az újranyitotté");
+    lose();
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "failed" && m.count("cmd loadfile") == 3, "harmadszorra hibával leáll");
+
+    start(2);
+    lose();
+    w.output = false;
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "failed" && w.count("error") == 1, "nincs új eszköz: egyetlen hibajelzés");
+    w.output = true;
+
+    start(3, "elmozditott.mkv");
+    lose();
+    fs::remove(w.dir / "elmozditott.mkv");
+    CHECK(w.film->reopen(), "újranyitás, de a fájl már nincs meg");
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "not_found" && w.count("error") == 1, "az újranyitott film saját hibája nem vész el");
+
+    start(4);
+    fake::last->outputGone();   // az eszköz él: ez tényleg a film hibája
+    w.run();
+    CHECK(w.film->token() == 0 && str(w.lastEvent("error"), "code") == "failed", "élő eszköznél a hiba a filmé");
+
+    start(5);
+    fake::last->outputGone();
+    w.events.clear();
+    w.open(w.file("masik.mkv"), 6);
+    w.run();
+    CHECK(w.film->token() == 6 && w.film->loaded() && w.count("error") == 0, "az előző film késve érkező hibája az új filmet nem állítja le");
+
+    // egy tekerés visszajelzése is késhet: az új film adatai (sávok, kép) ekkor még nem ismertek
+    { std::lock_guard<std::mutex> l(m.m); m.simple(aq_mpv::kPlaybackRestart); }
+    w.events.clear();
+    w.open(w.file("harmadik.mkv"), 7);
+    w.run();
+    CHECK(w.film->token() == 7 && w.film->loaded() && w.count("error") == 0 && w.count("loaded") == 1, "az előző film késve érkező indulása nem az új filmé");
+}
+
 static std::string readFile(const std::string& p) {
     std::ifstream f(u8Path(p), std::ios::binary);
     return { std::istreambuf_iterator<char>(f), {} };
@@ -469,6 +534,7 @@ int main() {
     testDelay();
     testCrash();
     testGpu();
+    testOutputLost();
     testPicture();
     testRemembered();
     testChannels();

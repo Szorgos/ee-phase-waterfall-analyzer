@@ -19,6 +19,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { retryOpen, useVideoStore, videoVisible } from "@/store/videoStore";
 import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
+import { CrossoverStop } from "@/views/nowplaying/CrossoverStop";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { videoErrorText } from "@/views/nowplaying/VideoStage";
 
@@ -54,6 +55,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   const mediaAvailable = usePlayerStore((s) => s.media.available);
   const videoOn = useVideoStore((s) => videoVisible(s.engine, mediaAvailable));
   const openError = useVideoStore((s) => s.openError);
+  const onStage = useVideoStore((s) => s.engine?.error === "crossover") && videoOn;
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -89,10 +91,13 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         )}
       </div>
 
-      {openError && (
+      {/* a keresztváltó hosszabb szövege csak egy helyen: ha a film helyén már ott van, itt nem ismétlődik */}
+      {openError && !(openError === "crossover" && onStage) && (
         <div className="flex flex-col items-start gap-2 text-[12px] text-danger shrink-0" role="alert" data-testid="video-open-error">
           {openError === "no_player" ? (
             <VideoPackageNeed fallback={videoErrorText(openError, undefined, t)} resume={retryOpen()} />
+          ) : openError === "crossover" ? (
+            <CrossoverStop t={t} small />
           ) : (
             videoErrorText(openError, undefined, t)
           )}

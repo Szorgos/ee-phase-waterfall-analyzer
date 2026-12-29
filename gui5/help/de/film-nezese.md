@@ -9,7 +9,7 @@ keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Ti
 phrases: [zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 2c4b0b6
-source: 49c93d832ba3
+source: d91766e8d4c1
 ---
 
 **Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf deren Ton. Alles andere steckt hinter den Knöpfen im Bild.
@@ -51,6 +51,11 @@ Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 - **Der schwarze Balken bleibt.** Ist der Film breiter als der Bildschirm, gehört der Balken nicht zum Film. In der Zeile [Seitenverhältnis](ui:video.aspect) hilft [Füllen](ui:video.aspect.fill), dabei gehen aber die Bildränder verloren.
 - **Der zweite Untertitel steht oben.** Ist der erste formatiert oder ein Bild, würden sich beide verdecken.
 - **Es läuft wieder der Ton des Films.** Die eigene Tondatei wurde verschoben oder gelöscht.
+
+## Video auf dem Mac
+- Video auf dem Mac ist noch experimentell. Es braucht ein eigenes Paket; Musik spielt auch ohne.
+- Fehlt das Paket, zeigt die Schaltfläche [Paket besorgen…](ui:video.pkg.get), was zu tun ist. Später finden Sie es unter [Einstellungen](ui:nav.settings) → [Player](ui:dev.tabPlayer).
+- **Der Film startet nicht, und die Meldung nennt die Frequenzweiche.** Die aktive Frequenzweiche wirkt nicht auf den Filmton, deshalb bekäme der Hochtöner auch die tiefen Töne. Schließen Sie zuerst einen Breitbandlautsprecher oder Kopfhörer an, und wählen Sie ihn auch als Systemausgang. Schalten Sie die Frequenzweiche erst danach aus.
 
 ## Grenzen
 - Lesezeichen und gemerkte Einstellungen gibt es nur auf diesem Computer. Bei Filmen von einer Netzwerkadresse gibt es sie nicht.
