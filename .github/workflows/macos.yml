@@ -34,7 +34,7 @@ permissions:
 jobs:
   macos-app:
     runs-on: macos-15
-    timeout-minutes: 75   # a fordítás legfeljebb 25 perc; e nélkül egy beragadás 6 óráig tartana
+    timeout-minutes: 90   # a fordítás legfeljebb 2 × 25 perc; e nélkül egy beragadás 6 óráig tartana
     outputs:
       tesztek: ${{ steps.tesztek.outcome }}
       file: ${{ steps.dmg.outputs.file }}
@@ -67,8 +67,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rnnoise-model"
           tar -xJf /tmp/rnnoise.tar.xz -C "$RUNNER_TEMP/rnnoise-model" --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h
 
-      # Szokásosan 8-12 perc a két fajta együtt. A felügyelő percenként kiírja, mely fájlok fordulnak, és a beragadt fordítót leállítja
-      - name: Fordítás (arm64 és x86_64)
+      # Előbb a program, aztán a tesztek: egy tesztprogram hibája vagy beragadása így nem viszi el a DMG-t, a telepítés és a videó
+      # próbáját; a feladat a végén bukik. A felügyelő percenként kiírja, mely fájlok fordulnak, és a beragadt fordítót leállítja
+      - name: A program fordítása (arm64 és x86_64)
         timeout-minutes: 25
         run: |
           fail=0   # az egyik fajta hibája mellett a másik is lefordul: egy futásból mindkettő hibái kiderülnek
@@ -76,7 +77,7 @@ jobs:
             cmake -B build-$arch -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_OSX_ARCHITECTURES=$arch -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
               -DAQULIFY_FFTW_SOURCE_DIR="$RUNNER_TEMP/fftw-3.3.10" -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
-            bash macos/ci/build_watch.sh build-$arch naplok $((22 - SECONDS / 60)) 8 || {
+            AQ_CEL=Aqulify bash macos/ci/build_watch.sh build-$arch naplok $((22 - SECONDS / 60)) 8 || {
               grep -E -B2 -A12 "error:|Undefined symbols|^ld: " naplok/build-$arch.log | head -n 200
               msg=$(grep -E "error|Error" naplok/build-$arch.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
               echo "::error title=macOS build ($arch)::${msg}"; fail=1; continue; }
@@ -85,8 +86,21 @@ jobs:
           done
           exit $fail
 
+      - name: A tesztek fordítása (arm64 és x86_64)
+        id: forditas
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          fail=0
+          for arch in arm64 x86_64; do
+            bash macos/ci/build_watch.sh build-$arch naplok/tesztek $((22 - SECONDS / 60)) 6 || {
+              grep -E "^FAILED|error:|Undefined symbols" naplok/tesztek/build-$arch.log | cut -c1-300 | head -n 60
+              echo "::error title=Tesztek fordítása ($arch)::$(grep -E "^FAILED" naplok/tesztek/build-$arch.log | cut -c1-120 | head -n 10 | tr '\n' ' ')"; fail=1; }
+          done
+          exit $fail
+
       - name: A fordítás naplói (hiba vagy időtúllépés után)
-        if: failure() || cancelled()
+        if: ${{ failure() || cancelled() || steps.forditas.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
           retention-days: 7
@@ -196,10 +210,10 @@ jobs:
             ${{ steps.dmg.outputs.file }}
             ${{ steps.dmg.outputs.file }}.sha256
 
-      - name: A füstteszt eredménye
-        if: steps.fustteszt.outcome != 'success'
+      - name: A tesztek fordításának és a füsttesztnek az eredménye
+        if: steps.forditas.outcome != 'success' || steps.fustteszt.outcome != 'success'
         run: |
-          echo "::error title=Füstteszt::${{ steps.fustteszt.outcome }} (a részletek a lépés naplójában)"
+          echo "::error title=Mac::a tesztek fordítása: ${{ steps.forditas.outcome }}, füstteszt: ${{ steps.fustteszt.outcome }} (a részletek a lépések naplójában)"
           exit 1
 
   # A tesztek mindkét fajtán: arm64 natívan, x86_64 Rosettán. Hibájuk a kiadást is megállítja, mert a teljes munkafolyamat bukik
@@ -247,7 +261,7 @@ jobs:
   macos-install:
     name: Telepítés (${{ matrix.os }})
     needs: macos-app
-    # Önálló futásnál hibás füstteszt után is, ha a DMG elkészült; kiadásnál csak hibátlan fordításból
+    # Önálló futásnál hibás teszt után is, ha a DMG elkészült; kiadásnál csak hibátlan fordításból
     if: ${{ !cancelled() && needs.macos-app.outputs.file != '' && (needs.macos-app.result == 'success' || github.workflow == 'macOS') }}
     strategy:
       fail-fast: false
