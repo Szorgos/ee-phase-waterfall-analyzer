@@ -133,7 +133,7 @@ class Gep:
     def visszakovetes(self, fajl, pid):
         """Hol áll a folyamat minden szála (a háttérben fut, 1 s). Rendszergazdaként biztosan belelát."""
         if pid:
-            subprocess.Popen(["bash", "-c", 'sudo -n sample "$1" 1 -file "$2" && sudo -n chmod a+r "$2" || sample "$1" 1 -file "$2"', "_", str(pid), fajl],
+            subprocess.Popen(["bash", "-c", '(lsof -n -P -p "$1"; ps -M -p "$1") > "$2.fajlok" 2>&1 & sudo -n sample "$1" 1 -file "$2" && sudo -n chmod a+r "$2" || sample "$1" 1 -file "$2"', "_", str(pid), fajl],
                              stdout=open(fajl + ".ki", "w"), stderr=subprocess.STDOUT)
 
     def cpu(self, pid):
@@ -277,6 +277,16 @@ class Proba:
         ok = self.var(lambda: m().get("playing") and m().get("kind") != "video", 10)
         self.alszik(1.5)
         return ok and bool(m().get("playing"))
+
+    def resz_inditas(self):
+        """Vizsgálathoz: csak az AQ_FILM elindítása, semmi más."""
+        if not self.nyit():
+            return
+        self.var(lambda: self.h.video().get("ready"), 60)
+        if self.jatszik("A film elindul (%s)" % os.path.basename(os.environ["AQ_FILM"]), 20, os.environ["AQ_FILM"]):
+            self.alszik(3)
+        self.kep_hibanal("vege")
+        self.zar()
 
     def resz_film(self):
         if not self.nyit():

@@ -376,10 +376,27 @@ jobs:
         timeout-minutes: 14
         run: python3 macos/ci/video/video_check.py 47810 eredmeny/film --csak film,osszeomlas,lefagyas,mas_hang,vege,kilepes
 
+      # Csak vizsgálat: hangsáv nélkül a libmpv nem nyitja meg a hangcsövet; a második ugyanaz a film, futó eseményhurokkal
+      - name: Vizsgálat, hangsáv nélkül és NSRunLoop-pal
+        if: always() && inputs.dmg_futas && steps.telepites.outputs.video == '1'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          leall() { killall -TERM Aqulify 2>/dev/null; for i in $(seq 1 20); do pgrep -x Aqulify >/dev/null || return 0; sleep 0.5; done; killall -KILL Aqulify; sleep 1; }
+          leall || true
+          "$(brew --prefix)/bin/ffmpeg" -v error -y -i "$RUNNER_TEMP/minta.mkv" -c:v copy -an "$RUNNER_TEMP/nema.mkv" || ffmpeg -v error -y -i "$RUNNER_TEMP/minta.mkv" -c:v copy -an "$RUNNER_TEMP/nema.mkv"
+          AQ_FILM="$RUNNER_TEMP/nema.mkv" python3 macos/ci/video/video_check.py 47810 eredmeny/hangsav-nelkul --csak inditas || true
+          leall || true
+          x=/Applications/Aqulify.app/Contents/XPCServices/io.github.szorgos.Aqulify.video.xpc
+          /usr/libexec/PlistBuddy -c "Add :XPCService:RunLoopType string NSRunLoop" "$x/Contents/Info.plist"
+          codesign --force --deep --sign - --timestamp=none /Applications/Aqulify.app
+          AQ_FILM="$RUNNER_TEMP/minta.mkv" python3 macos/ci/video/video_check.py 47810 eredmeny/runloop --csak inditas || true
+          leall || true
+
       - name: Összefoglaló
         if: always() && steps.telepites.outputs.video == '1'
         run: |
-          for r in konyvtar-nelkul film; do
+          for r in konyvtar-nelkul film hangsav-nelkul runloop; do
             { echo "### $r"; cat "eredmeny/$r/eredmeny.md" 2>/dev/null || echo "Nincs eredménytábla; lásd a mentett naplókat."; echo; } >> "$GITHUB_STEP_SUMMARY"
           done
           cp -p "$HOME/Library/Logs/Aqulify/aqulify.log" eredmeny/ 2>/dev/null || true
