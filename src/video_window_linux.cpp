@@ -168,6 +168,8 @@ struct VideoWindow::Impl {
     bool miniSent = false;                   // a kocka a fő szálra vár
     GLuint miniTex = 0, miniFbo = 0;         // X11: a kisablak méretű kép az area GL-környezetében
     int miniTw = 0, miniTh = 0;
+    guint miniSettle = 0;
+    unsigned miniTicks = 0;
     std::vector<std::string> dragged;        // az ablak fölött húzott film- és hangfájlok
     bool draggedAny = false;                 // húztak-e egyáltalán fájlt
     guint filmTimer = 0;                     // csak film közben jár
@@ -278,7 +280,8 @@ struct VideoWindow::Impl {
         filmTimer = g_timeout_add(50, +[](gpointer d) -> gboolean {
             auto* s = static_cast<Impl*>(d);
             s->film.tick();
-            s->updateMini();
+            // a kérdezés megvárja a libmpv-t, az pedig X11-en ennek a szálnak a rajzolására várhat: elég másodpercenként négyszer
+            if (++s->miniTicks % 5 == 0 || !s->film.ticking()) s->updateMini();
             if (s->film.ticking()) return G_SOURCE_CONTINUE;
             s->filmTimer = 0;
             return G_SOURCE_REMOVE;
@@ -391,13 +394,27 @@ struct VideoWindow::Impl {
         mini->update(film.loaded() ? film.pictureRatio() : 16.0 / 9, miniLook);
     }
 
+    /**
+     * Ha a fő szál 0,2 másodpercnél tovább nem rajzol, a libmpv lemond az új kockáról: a jelzése megjön, de új kockát már nem mond, és
+     * az utolsó rajzolás a régit mutatja. Szünetben így a régi kép maradna kint, ezért ilyenkor kicsit később újrarajzoljuk.
+     */
+    void redrawMiniLater() {
+        if (!miniSettle)
+            miniSettle = g_timeout_add(60, +[](gpointer d) -> gboolean {
+                auto* s = static_cast<Impl*>(d);
+                s->miniSettle = 0;
+                s->areaMini(true);
+                return G_SOURCE_REMOVE;
+            }, this);
+    }
+
     /** X11: a kocka a kisablakba. A főablak rajzolási körére nem vár: az lehet kis méretre zárva is. */
     void areaMini(bool force) {
         if (!mini || !area || !rc || miniW < 1) return;
         gtk_gl_area_make_current(GTK_GL_AREA(area));
         const bool frame = api.render_context_update(rc) & aq_mpv::kUpdateFrame;
         const gint64 t0 = frameAsked.exchange(0);
-        if (!frame && !force) return;
+        if (!frame && !force) { redrawMiniLater(); return; }
         if (!miniFbo) { glGenTextures(1, &miniTex); glGenFramebuffers(1, &miniFbo); }
         glBindFramebuffer(GL_FRAMEBUFFER, miniFbo);
         if (miniTw != miniW || miniTh != miniH) {
@@ -1097,7 +1114,7 @@ struct VideoWindow::Impl {
         thumbs.reset();
         if (drawHook && G_IS_OBJECT(win)) g_signal_handler_disconnect(win, drawHook);
         drawHook = 0;
-        for (guint* t : { &outTimer, &filmTimer }) if (*t) { g_source_remove(*t); *t = 0; }
+        for (guint* t : { &outTimer, &filmTimer, &miniSettle }) if (*t) { g_source_remove(*t); *t = 0; }
         closeOut();
         closeMini();
         if (film.mpv()) api.set_wakeup_callback(film.mpv(), nullptr, nullptr);

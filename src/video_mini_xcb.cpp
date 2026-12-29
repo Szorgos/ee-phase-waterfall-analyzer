@@ -103,7 +103,7 @@ struct XcbShell final : MiniShell {
         xcb_create_colormap(c, XCB_COLORMAP_ALLOC_NONE, map, scr->root, visual);
         win = xcb_generate_id(c);
         const uint32_t v[] = { 0, 0, XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_BUTTON_PRESS |
-                                     XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_KEY_PRESS, map };
+                                     XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_KEY_PRESS, map };
         const Reply<xcb_generic_error_t> bad(xcb_request_check(c, xcb_create_window_checked(c, depth, win, scr->root, 0, 0, 16, 16, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, visual,
                                                   XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_EVENT_MASK | XCB_CW_COLORMAP, v)));
         if (bad) return false;
@@ -296,8 +296,8 @@ struct XcbShell final : MiniShell {
                 if (other) redraw();
                 break;
             }
+            // a belépés (EnterNotify) nem számít: az XWayland a megnyíló ablaknak a régi egérhelyet is belépésként jelenti
             case XCB_MOTION_NOTIFY: { const auto* v = reinterpret_cast<const xcb_motion_notify_event_t*>(e); on.move(v->event_x, v->event_y); break; }
-            case XCB_ENTER_NOTIFY: { const auto* v = reinterpret_cast<const xcb_enter_notify_event_t*>(e); if (v->mode == XCB_NOTIFY_MODE_NORMAL) on.move(v->event_x, v->event_y); break; }
             case XCB_LEAVE_NOTIFY: if (reinterpret_cast<const xcb_leave_notify_event_t*>(e)->mode == XCB_NOTIFY_MODE_NORMAL) on.leave(); break;
             case XCB_BUTTON_PRESS: { const auto* v = reinterpret_cast<const xcb_button_press_event_t*>(e); if (v->detail == 1) on.press(v->event_x, v->event_y, v->root_x, v->root_y, v->time); break; }
             case XCB_BUTTON_RELEASE: { const auto* v = reinterpret_cast<const xcb_button_release_event_t*>(e); if (v->detail == 1) on.release(v->event_x, v->event_y); break; }
