@@ -4897,6 +4897,8 @@
   "video.readSearch": "Hledat v titulcích",
   "video.readProgress": "Načteno: {p}%",
   "video.readPicture": "Toto jsou obrázkové titulky, nemají čitelný text.",
+  "video.readNone": "Z tohoto filmu nelze načíst celé titulky. U síťových filmů je to tak vždy.",
+  "video.readStopped": "Načítání bylo přerušeno.",
   "video.sub2Top": "Druhé titulky jsou nahoře, protože první jsou formátované.",
   "video.c.white": "bílá",
   "video.c.cream": "krémová",

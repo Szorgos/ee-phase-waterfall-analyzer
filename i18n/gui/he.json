@@ -4897,6 +4897,8 @@
   "video.readSearch": "חיפוש בכתוביות",
   "video.readProgress": "נקרא: {p}%",
   "video.readPicture": "אלה כתוביות תמונה, אין טקסט לקריאה.",
+  "video.readNone": "אי אפשר לקרוא את כל הכתוביות מהסרט הזה. כך זה תמיד בסרטי רשת.",
+  "video.readStopped": "הקריאה נקטעה.",
   "video.sub2Top": "הכתובית השנייה מוצגת למעלה כי הראשונה מעוצבת.",
   "video.c.white": "לבן",
   "video.c.cream": "קרם",

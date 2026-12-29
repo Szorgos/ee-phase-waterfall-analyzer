@@ -4897,6 +4897,8 @@
   "video.readSearch": "Procurar nas legendas",
   "video.readProgress": "Lido: {p}%",
   "video.readPicture": "São legendas em imagem, não há texto para ler.",
+  "video.readNone": "Não é possível ler as legendas completas deste filme. Com filmes de rede é sempre assim.",
+  "video.readStopped": "A leitura foi interrompida.",
   "video.sub2Top": "A segunda legenda aparece em cima porque a primeira está formatada.",
   "video.c.white": "branco",
   "video.c.cream": "creme",

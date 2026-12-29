@@ -322,6 +322,13 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(test_video_film PRIVATE dl)
 endif()
 
+# 9v3b. Tesztalkalmazás: a teljes felirat olvasása a valódi libmpv-vel (ha van a gépen), itt előállított filmeken
+add_executable(test_video_text src/test_video_text.cpp src/video_thumbs.cpp)
+target_link_libraries(test_video_text PRIVATE ee_dsp_core Threads::Threads)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_video_text PRIVATE dl)
+endif()
+
 # 9v5. Tesztalkalmazás: a libmpv megkeresése macOS-en; Linuxon is fut, utánzott mappákkal
 if(UNIX)
     add_executable(test_video_library src/test_video_library.cpp)
