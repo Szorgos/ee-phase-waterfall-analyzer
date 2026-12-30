@@ -23,7 +23,41 @@ uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc) {
     return (uint32_t)missing;
 }
 
-uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int* gap) {
+/* Van-e hibás a mostani blokk csatornái közt */
+static int damaged(const WavpackContext* wpc) {
+    for (int i = 0; i < wpc->num_streams; ++i)
+        if (wpc->streams[i] && wpc->streams[i]->mute_error) return 1;
+    return 0;
+}
+
+/* A könyvtár felejtse el a betöltött blokkot: a következő keresés elölről induljon */
+static void forgetBlock(WavpackContext* wpc) {
+    wpc->streams[0]->wphdr.block_samples = 0;
+    wpc->filepos = 0;
+}
+
+static int seekClean(WavpackContext* wpc, int64_t frame) {
+    /* Hiányban állva a következő blokk már be van töltve, de nincs előkészítve. A könyvtár tekeréskor ezt nem nézi, és a blokkba
+       ugorva az előző, már felszabadított blokk adatából olvasna, vagy némán hagyná az egész blokkot */
+    if (hasBlocks(wpc)) {
+        const WavpackStream* wps = wpc->streams[0];
+        if (!wps->init_done || wps->sample_index < GET_BLOCK_INDEX(wps->wphdr)) forgetBlock(wpc);
+    }
+    if (WavpackSeekSample64(wpc, frame)) return 1;
+    if (hasBlocks(wpc)) forgetBlock(wpc);   /* sikertelen tekerés: a fájlhely és a fejléc félkész állapotban maradt */
+    return 0;
+}
+
+/* A mostani blokk végigbontása a puffer darabjaiban. 1: ép, és a könyvtár megint a from keretnél áll; 0: hibás. */
+static int blockIntact(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int64_t from, int64_t end) {
+    while (wpc->streams[0]->sample_index < end) {
+        const int64_t left = end - wpc->streams[0]->sample_index;
+        if (!WavpackUnpackSamples(wpc, buffer, left > (int64_t)maxFrames ? maxFrames : (uint32_t)left)) return 0;
+    }
+    return !damaged(wpc) && seekClean(wpc, from);
+}
+
+uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int* gap, int64_t* intactEnd) {
     *gap = 0;
     if (!wpc || !buffer || !maxFrames) return 0;
     if (!hasBlocks(wpc)) return WavpackUnpackSamples(wpc, buffer, maxFrames);
@@ -41,26 +75,32 @@ uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t max
     } else {
         rest = start + wps->wphdr.block_samples - pos;
     }
-    if (rest > (int64_t)maxFrames - 1) rest = (int64_t)maxFrames - 1;
+    if (rest > (int64_t)maxFrames - 1) {
+        const int64_t end = pos + rest;
+        /* A könyvtár csak ismert hosszú fájlban tud visszaállni a blokk elejére */
+        if (!*gap && end != *intactEnd && pos <= wpc->total_samples && !damaged(wpc)) {
+            if (!blockIntact(wpc, buffer, maxFrames, pos - 1, end)) {
+                /* A blokk helye megmarad: a hibajelzés a végéig él, ezért a többi adagja is csend lesz */
+                for (int i = 0; i < wpc->num_streams; ++i)
+                    if (wpc->streams[i]) wpc->streams[i]->sample_index = pos - 1 + maxFrames;
+                memset(buffer, 0, (size_t)maxFrames * ch * sizeof(int32_t));
+                *gap = 1;
+                return maxFrames;
+            }
+            *intactEnd = end;
+            n = WavpackUnpackSamples(wpc, buffer, 1);
+            if (!n) return 0;
+        }
+        rest = (int64_t)maxFrames - 1;
+    }
     if (rest > 0) n += WavpackUnpackSamples(wpc, buffer + ch, (uint32_t)rest);
 
     /* Az ellenőrző összeg a blokk végén derül ki: hibás blokkból semmi nem szólhat meg */
     if (!*gap) {
-        for (int i = 0; i < wpc->num_streams; ++i)
-            if (wpc->streams[i] && wpc->streams[i]->mute_error) *gap = 1;
+        *gap = damaged(wpc);
         if (*gap) memset(buffer, 0, (size_t)n * ch * sizeof(int32_t));
     }
     return n;
-}
-
-/* Sikertelen tekerés után a könyvtár a fájlhelyet és a fejlécet félkész állapotban hagyja: a következő keresés elölről induljon */
-static int seekClean(WavpackContext* wpc, int64_t frame) {
-    if (WavpackSeekSample64(wpc, frame)) return 1;
-    if (hasBlocks(wpc)) {
-        wpc->streams[0]->wphdr.block_samples = 0;
-        wpc->filepos = 0;
-    }
-    return 0;
 }
 
 int aqWavpackSeek(WavpackContext* wpc, int64_t frame) {

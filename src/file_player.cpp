@@ -29,6 +29,16 @@ constexpr size_t kChunkFrames = 4096;   // egyszerre ennyi keretet dekódol a sz
 constexpr size_t kFlushChunkFrames = kChunkFrames * 4;   // a szűrő kiürítésekor egy lépés legfeljebb ennyi keret
 /** Részlet ismétlése: a varrat átvezetése, 5 ms. */
 constexpr uint64_t loopFadeFrames(uint32_t rate) { return std::min<uint64_t>(rate / 200, kChunkFrames); }
+/**
+ * Olvasás a dekóderből. A lebegőpontos fájlban (WAV, AIFF, WavPack, APE) nem véges minta is állhat; egyetlen ilyen a szűrők állapotát
+ * végleg elrontaná, ezért nulla lesz belőle. A véges minták bitre változatlanok. A dekódoló szálon fut, nem a valós idejűn.
+ */
+size_t readFinite(AudioDecoder& dec, float* out, size_t frames) {
+    const size_t got = dec.read(out, frames), n = got * dec.channels();
+    for (size_t i = 0; i < n; ++i)
+        if (!std::isfinite(out[i])) out[i] = 0.0f;
+    return got;
+}
 constexpr int kMaxSkip = 16;            // a sorban egymás után legfeljebb ennyi nem nyitható számot ugrik át
 
 std::string fileStem(const std::string& path) {
@@ -1523,7 +1533,7 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
             const auto readAll = [&](float* buf, size_t n) {
                 size_t have = 0;
                 while (have < n) {
-                    const size_t g = s.dec->read(buf + have * ch, n - have);
+                    const size_t g = readFinite(*s.dec, buf + have * ch, n - have);
                     if (g == 0) break;
                     have += g;
                 }
@@ -1556,7 +1566,7 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
             want = static_cast<size_t>(std::min<uint64_t>(want, out - fade - s.srcPos));
         }
     }
-    const size_t got = (looping && s.srcPos + fade >= out) ? 0 : s.dec->read(decodeBuf_.data(), want);
+    const size_t got = (looping && s.srcPos + fade >= out) ? 0 : readFinite(*s.dec, decodeBuf_.data(), want);
     if (got > 0) {
         s.srcPos += got;
         return got;
@@ -1577,7 +1587,7 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
         const size_t retryWant = (s.srcPos + fade < out)
             ? static_cast<size_t>(std::min<uint64_t>(kChunkFrames, out - fade - s.srcPos))
             : static_cast<size_t>(std::min<uint64_t>(kChunkFrames, out - s.srcPos));
-        const size_t again = s.dec->read(decodeBuf_.data(), retryWant);
+        const size_t again = readFinite(*s.dec, decodeBuf_.data(), retryWant);
         if (again == 0) {
             loopA_ = loopB_ = -1.0;
             return 0;

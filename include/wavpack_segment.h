@@ -23,8 +23,10 @@ uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc);
 /**
  * A következő összefüggő rész (egy blokk hátraléka vagy egy hiány), legfeljebb maxFrames keret; 0: a fájl vége.
  * *gap = 1: sérült vagy hiányzó adat, a puffer végig nulla. A puffer maxFrames * csatornaszám elemű.
+ * A maxFrames-nél hosszabb blokkot az első adag előtt végig kibontja, mert a hibája csak a végén derül ki; hogy ez blokkonként
+ * egyszer történjen, az ép blokk vége az *intactEnd-be kerül (kezdőértéke -1, a hívó őrzi).
  */
-uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int* gap);
+uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int* gap, int64_t* intactEnd);
 
 /** Tekerés; sérült vagy hiányzó blokkba is lehet. 0: nem sikerült, 1: kész, 2: a kért helytől a fájl végéig nincs ép blokk. */
 int aqWavpackSeek(WavpackContext* wpc, int64_t frame);

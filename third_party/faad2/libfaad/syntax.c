@@ -450,11 +450,18 @@ static void decode_cpe(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo, bitfi
     hDecoder->fr_ch_ele++;
 }
 
+/* Ennél több elem csak sérült csomagban lehet */
+#define MAX_BLOCK_ELEMENTS 1024
+
 void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
                     bitfile *ld, program_config *pce, drc_info *drc)
 {
     uint8_t id_syn_ele;
     uint8_t ele_this_frame = 0;
+    uint16_t elements = 0;
+#ifdef COUPLING_DEC
+    uint8_t scanned = 0;   /* 1: a csomag csatolócsatornáit a scan_coupling_elements() már beolvasta */
+#endif
 
     hDecoder->fr_channels = 0;
     hDecoder->fr_ch_ele = 0;
@@ -472,12 +479,33 @@ void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
         {
             if ((hInfo->error = scan_coupling_elements(hDecoder, ld)) > 0)
                 return;
+            scanned = 1;
+        } else if (hDecoder->frame == 0) {
+            /* Be nem jelentett csatolócsatorna az első csomagban a célja után is állhat. Az előzetes olvasás hibája itt nem számít:
+               a csomagot a szokásos út bírálja el. */
+            uint8_t i;
+            const uint8_t failed = scan_coupling_elements(hDecoder, ld);
+            for (i = 0; i < MAX_CCE; i++)
+            {
+                if (hDecoder->cce[i] == NULL)
+                    continue;
+                if (failed)
+                    hDecoder->cce[i]->read = hDecoder->cce[i]->usable = 0;
+                else if (hDecoder->cce[i]->read)
+                    scanned = hDecoder->cce_in_stream = 1;
+            }
         }
 #endif
         /* Table 4.4.3: raw_data_block() */
         while ((id_syn_ele = (uint8_t)faad_getbits(ld, LEN_SE_ID
             DEBUGVAR(1,4,"NeAACDecDecode(): id_syn_ele"))) != ID_END)
         {
+            /* ép csomagban ennyi elem nem lehet; sérült adaton a ciklus nem futhat vég nélkül */
+            if (++elements > MAX_BLOCK_ELEMENTS)
+            {
+                hInfo->error = 32;
+                return;
+            }
             switch (id_syn_ele) {
             case ID_SCE:
                 ele_this_frame++;
@@ -512,11 +540,16 @@ void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
 #ifdef COUPLING_DEC
                 {
                     const cce_info *cce = hDecoder->cce[faad_showbits(ld, LEN_TAG) & 15];
-                    if (hDecoder->cce_in_stream && cce != NULL && cce->read)
+                    if (scanned && cce != NULL && cce->read)
                     {
-                        faad_resetbits(ld, cce->end_bits);
+                        /* csak előre: ha sérült adaton a két olvasás eltér, a visszaugrás végtelen ciklus volna */
+                        if (cce->end_bits > faad_get_processed_bits(ld))
+                            faad_resetbits(ld, cce->end_bits);
+                        else
+                            hInfo->error = 32;
                     } else {
-                        /* az első ilyen csomag be nem jelentett csatolócsatornával: innentől minden csomagot átnézünk */
+                        /* az első ilyen csomag be nem jelentett csatolócsatornával: innentől minden csomagot átnézünk;
+                           ha ugyanaz az elem másodszor is jön, a coupling_channel_element() hibát ad */
                         hInfo->error = coupling_channel_element(hDecoder, ld);
                         hDecoder->cce_in_stream = 1;
                     }
@@ -1222,7 +1255,7 @@ static uint8_t scan_coupling_elements(NeAACDecStruct *hDecoder, const bitfile *s
         uint16_t count;
 
         /* a csomag végén túl a bitolvasó nullákat ad: záró jel nélkül itt kell megállni */
-        if (++elements > 256 || faad_get_processed_bits(&ld) > 8 * ld.buffer_size)
+        if (++elements > MAX_BLOCK_ELEMENTS || faad_get_processed_bits(&ld) > 8 * ld.buffer_size)
             return 14;
 
         result = 0;

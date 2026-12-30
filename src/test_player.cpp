@@ -12,7 +12,10 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
+#include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -8368,6 +8371,382 @@ static void testVorbis580() {
         CHECK(drop > 0 && same && peak < refPeak * 1.05f, "elveszett lap, félbemaradt csomaggal: utána szól tovább (%zu keret, csúcs %.3f / %.3f)", x.size() / 2, peak, refPeak);
     }
 }
+/** Időkorlátos futtatás külön szálon; false: a korlátig nem végzett (végtelen ciklus). A szál ilyenkor a program végéig fut. */
+static bool finishesIn(int seconds, std::function<void()> work) {
+    auto done = std::make_shared<std::promise<void>>();
+    auto ready = done->get_future();
+    std::thread([done, work = std::move(work)] { work(); done->set_value(); }).detach();
+    return ready.wait_for(std::chrono::seconds(seconds)) == std::future_status::ready;
+}
+
+/** Egy fájl eleje és vége, közte tetszőlegesen sok nulla bájt, foglalás nélkül. */
+struct HoleSource final : ByteSource {
+    TestBytes head, tail;
+    uint64_t hole;
+    HoleSource(TestBytes h, uint64_t n, TestBytes t) : head(std::move(h)), tail(std::move(t)), hole(n) {}
+    size_t readAt(uint64_t off, void* dst, size_t len) override {
+        if (off >= size()) return 0;
+        len = static_cast<size_t>(std::min<uint64_t>(len, size() - off));
+        std::memset(dst, 0, len);
+        const auto put = [&](const TestBytes& b, uint64_t at) {
+            const uint64_t from = std::max(off, at), to = std::min(off + len, at + b.size());
+            if (from < to) std::memcpy(static_cast<uint8_t*>(dst) + (from - off), b.data() + (from - at), static_cast<size_t>(to - from));
+        };
+        put(head, 0);
+        put(tail, head.size() + hole);
+        return len;
+    }
+    uint64_t size() const override { return head.size() + hole + tail.size(); }
+};
+
+/** 5.8.0: a dekóderek független kódátnézésének találatai, mindegyik a hibát előhozó, itt összerakott fájllal. */
+static void testReview580() {
+    std::printf("[5.8-R] A dekóderek átnézésének javításai\n");
+    const TestDir tmp("aq_atnezes_580");
+
+    // --- 1. AAC csatolócsatorna be nem jelentve (nincs PCE)
+    {
+        using aac580::makeAsc;
+        using aac580::makeM4a;
+        const auto cce = [](aac580::BitWriter& w, bool independent) {   // a 0-s pár mindkét csatornájához, egységnyi erősítéssel
+            w.put(2, 3); w.put(0, 4); w.put(independent, 1); w.put(0, 3); w.put(1, 1); w.put(0, 4); w.put(0, 2); w.put(0, 2); w.put(1, 2);
+            aac580::putChannel(w, 14, 172);
+        };
+        const auto packet = [&](int coupled, bool independent = true) {
+            aac580::BitWriter w;
+            aac580::putCpe(w, 9, 22);
+            for (int i = 0; i < coupled; ++i) cce(w, independent);
+            return aac580::finish(w);
+        };
+        const auto decode = [](const TestBytes& f) { auto d = aac580::openBytes(f); return d ? decodeAll(*d) : std::vector<float>{}; };
+        std::vector<TestBytes> twice(12, packet(1));
+        twice[0] = packet(2);
+        auto x = std::make_shared<std::vector<float>>();
+        const TestBytes file = makeM4a(makeAsc(4, 2), twice, 44100);
+        const bool ends = finishesIn(20, [x, file, decode] { *x = decode(file); });
+        CHECK(ends && !x->empty(), "AAC: az első csomagban kétszer szereplő csatolócsatorna nem fagyaszt le, a többi csomag szól");
+
+        // A csomag a célpárral kezdődik: a csatolt hang az első csomagból sem hiányozhat
+        aac580::BitWriter w;
+        w.put(0, 3); w.put(0, 4);
+        aac580::putChannel(w, 14, 172);
+        const auto base = decode(makeM4a(makeAsc(4, 2), std::vector<TestBytes>(12, packet(0)), 44100));
+        const auto extra = decode(makeM4a(makeAsc(4, 1), std::vector<TestBytes>(12, aac580::finish(w)), 44100));
+        std::vector<float> want = base;
+        for (size_t i = 0; i < want.size() && i / 2 < extra.size(); ++i) want[i] += extra[i / 2];
+        for (const bool independent : { true, false }) {
+            const double diff = aac580::worstDiff(decode(makeM4a(makeAsc(4, 2), std::vector<TestBytes>(12, packet(1, independent)), 44100)), want);
+            CHECK(extra.size() * 2 == base.size() && diff < 2e-6, "AAC: a célja után álló, %s csatolócsatorna már az első csomagban is szól (eltérés %.1e)", independent ? "független" : "függő", diff);
+        }
+
+        // Véletlen bithibák: bármi lehet a hang, de a dekóder mindig végez
+        const bool all = finishesIn(120, [=] {
+            uint32_t r = 580;
+            const auto next = [&r] { r = r * 1664525u + 1013904223u; return r >> 8; };
+            for (int i = 0; i < 150; ++i) {
+                std::vector<TestBytes> p(12, packet(1 + i % 2));
+                if (i % 4 == 3) p[0] = packet(1, false);
+                for (auto& b : p) for (uint32_t k = next() % 4; k > 0; --k) b[next() % b.size()] ^= static_cast<uint8_t>(1u << (next() % 8));
+                decode(makeM4a(makeAsc(4, i % 3 == 0 ? 0 : 2), p, 44100));
+            }
+        });
+        CHECK(all, "AAC: 150 sérült csatolócsatornás fájl, egyik sem fagyaszt le");
+    }
+
+    // --- 1b. AAC MAIN profil: hangos részről halkba tekerve az előrejelző (a fő és a csatolt csatornán is) nem hozhatja át a régi hangot
+    for (const bool coupled : { false, true }) {
+        const auto channel = [](aac580::BitWriter& w, uint32_t gain, bool predict) {      // mint a putChannel, a 9-es vonalon, előrejelzéssel
+            w.put(gain, 8); w.put(0, 1); w.put(0, 2); w.put(0, 1); w.put(3, 6); w.put(predict, 1);
+            if (predict) w.put(7, 4);                                                     // nincs nullázás, mindhárom sáv előrejelzett
+            w.put(0, 4); w.put(2, 5); w.put(7, 4); w.put(1, 5); w.code("0"); w.put(0, 3); w.code("1010"); w.code("0");
+        };
+        std::vector<TestBytes> packets;
+        for (int i = 0; i < 160; ++i) {
+            const uint32_t gain = i < 60 ? 180 : 140;
+            aac580::BitWriter w;
+            w.put(0, 3); w.put(0, 4);
+            channel(w, coupled ? 100 : gain, !coupled);
+            if (coupled) {
+                w.put(2, 3); w.put(0, 4); w.put(1, 1); w.put(0, 3); w.put(0, 1); w.put(0, 4); w.put(0, 2); w.put(1, 2);
+                channel(w, gain, true);
+            }
+            packets.push_back(aac580::finish(w));
+        }
+        TestBytes asc = aac580::makeAsc(4, 1);
+        asc[0] = static_cast<uint8_t>((asc[0] & 7) | (1 << 3));                           // MAIN
+        auto d = aac580::openBytes(aac580::makeM4a(asc, packets, 44100));
+        const auto x = d ? decodeAll(*d) : std::vector<float>{};
+        const auto peak = [](const std::vector<float>& v, size_t from, size_t n) { float p = 0; for (size_t i = from; i < from + n && i < v.size(); ++i) p = std::max(p, std::fabs(v[i])); return p; };
+        std::vector<float> loud(2048);
+        const bool ok = d && x.size() == 159 * 1024 && d->seek(50 * 1024) && d->read(loud.data(), 2048) == 2048 && d->seek(100 * 1024);
+        const auto y = ok ? decodeAll(*d) : std::vector<float>{};
+        const float before = peak(loud, 0, 2048), want = peak(x, 100 * 1024, 20480), got = peak(y, 0, 20480);
+        CHECK(ok && before > 5 * want && want > 0 && got <= 1.1f * want && peak(y, 40960, 8192) > 0, "AAC MAIN, %s csatorna: hangosból halkba tekerve nincs hangosabb zavar (előtte %.4f, várt %.4f, kapott %.4f)",
+              coupled ? "csatolt" : "fő", before, want, got);
+    }
+
+    // --- 2. MP3: megbízható fejléc után egy második Xing-keret a tekerés útjában
+    TestBytes mp3 = readFile(kData + "/player_stereo44.mp3");
+    if (mp3.size() > 128) mp3.resize(mp3.size() - 128);        // az ID3v1 nélkül
+    std::vector<size_t> at;
+    for (size_t p = 0; p + 4 <= mp3.size() && mp3[p] == 0xFF && mp3[p + 1] == 0xFB;) {
+        static constexpr uint32_t kKbps[16] = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };
+        at.push_back(p);
+        p += 144000u * kKbps[mp3[p + 2] >> 4] / 44100u + ((mp3[p + 2] >> 1) & 1u);
+    }
+    if (at.size() > 25 && std::memcmp(&mp3[36], "Xing", 4) == 0 && (mp3[43] & 3) == 3) {
+        TestBytes b = mp3;
+        b.insert(b.begin() + static_cast<std::ptrdiff_t>(at[15]), mp3.begin(), mp3.begin() + static_cast<std::ptrdiff_t>(at[1]));
+        for (int i = 0; i < 4; ++i) b[48 + static_cast<size_t>(i)] = static_cast<uint8_t>(b.size() >> (24 - 8 * i));
+        const size_t lame = 52 + ((mp3[43] & 4) ? 100 : 0) + ((mp3[43] & 8) ? 4 : 0) + 34;
+        uint32_t c = 0;
+        for (size_t i = 0; i < lame; ++i) { c ^= b[i]; for (int k = 0; k < 8; ++k) c = (c & 1) ? (c >> 1) ^ 0xA001u : c >> 1; }
+        b[lame] = static_cast<uint8_t>(c >> 8);
+        b[lame + 1] = static_cast<uint8_t>(c);
+        const std::string f = tmp.write("ket_xing.mp3", b);
+        auto d = openDecoder(f);
+        const auto x = readInChunks(d.get());
+        std::string bad;
+        for (const size_t p : { size_t(30000), size_t(44099), size_t(17000), size_t(100) }) bad += checkSeeks(openDecoder(f).get(), x, { p });   // mindig friss dekóderrel
+        bad += checkSeeks(d.get(), x, { 30000, 0, 44099 });
+        CHECK(d && d->totalFrames() == 44100 && x.size() == 44100 * 2 && bad.empty(), "MP3: második Xing-keret a fájl közepén: a hossz marad, a tekerés pontos%s (%zu keret)", bad.c_str(), x.size() / 2);
+    } else {
+        CHECK(false, "az MP3-tesztfájl szerkezete nem a várt (%zu keret)", at.size());
+    }
+
+    // --- 3. Összefűzött FLAC: a második rész számozása elölről indul; visszatekerés az elsőbe
+    {
+        const TestBytes flac = readFile(kData + "/player_stereo44.flac");
+        const auto ref = readInChunks(openDecoder(kData + "/player_stereo44.flac").get());
+        size_t audio = 4;
+        while (audio + 4 < flac.size()) {
+            const bool last = (flac[audio] & 0x80) != 0;
+            audio += 4 + ((size_t(flac[audio + 1]) << 16) | (size_t(flac[audio + 2]) << 8) | flac[audio + 3]);
+            if (last) break;
+        }
+        std::vector<float> whole = ref;
+        whole.insert(whole.end(), ref.begin(), ref.end());
+        for (const uint32_t total : { 88200u, 0u }) {
+            TestBytes b = flac;
+            b.insert(b.end(), flac.begin() + static_cast<std::ptrdiff_t>(audio), flac.end());
+            b[21] &= 0xF0;                                 // a kiírt hossz
+            for (int i = 0; i < 4; ++i) b[22 + static_cast<size_t>(i)] = static_cast<uint8_t>(total >> (24 - 8 * i));
+            auto d = openDecoder(tmp.write("ketszer.flac", b));
+            const auto x = readInChunks(d.get());
+            const std::string bad = checkSeeks(d.get(), whole, { 20000, 0, 60000, 44100, 44099, 88000, 100 });
+            CHECK(x == whole && bad.empty(), "FLAC: két összefűzött rész, kiírt hossz %u: hiánytalan (%zu keret), tekerés oda-vissza%s", total, x.size() / 2, bad.c_str());
+        }
+    }
+
+    // --- 4. MP3: óriási szakadás nem foglal memóriát, a kicsi helye megmarad
+    {
+        TestBytes frame{ 0xFF, 0xF3, 0x14, 0xC0 };             // 24 kHz, mono, 8 kbit/s: 24 bájtos, néma keret
+        frame.resize(24, 0);
+        TestBytes four;
+        for (int i = 0; i < 4; ++i) four.insert(four.end(), frame.begin(), frame.end());
+        for (const auto& [lost, want] : std::vector<std::pair<uint64_t, uint64_t>>{ { 1000, 1008 }, { 2000000, 8 } }) {
+            auto d = openDecoder("x.mp3", nullptr, false, std::make_shared<HoleSource>(four, lost * 24, four));
+            CHECK(d && d->totalFrames() == want * 576, "MP3: %llu keretnyi szakadás: %llu keret hosszú, várt %llu", static_cast<unsigned long long>(lost),
+                  static_cast<unsigned long long>(d ? d->totalFrames() / 576 : 0), static_cast<unsigned long long>(want));
+        }
+    }
+
+    // --- 5. Sokcsatornás WavPack: a puffernél hosszabb, sérült blokk eleje sem szólalhat meg
+    {
+        constexpr size_t kStreams = 200, kCh = 2 * kStreams, kBlock = 11025;
+        const TestBytes wv = readFile(kData + "/player_stereo44.wv");
+        const auto ref = readInChunks(openDecoder(kData + "/player_stereo44.wv").get());
+        const auto le32 = [](const TestBytes& v, size_t p) { return v[p] | (uint32_t(v[p + 1]) << 8) | (uint32_t(v[p + 2]) << 16) | (uint32_t(v[p + 3]) << 24); };
+        const auto put32 = [](TestBytes& v, size_t p, uint32_t x) { for (size_t i = 0; i < 4; ++i) v[p + i] = static_cast<uint8_t>(x >> (8 * i)); };
+        const auto build = [&](size_t damaged) {               // a sztereó blokk kStreams példányban, közös csatornakiosztással
+            TestBytes out;
+            for (size_t k = 0, p = 0; k < 2; ++k) {
+                const size_t len = 8 + le32(wv, p + 4);
+                for (size_t s = 0; s < kStreams; ++s) {
+                    TestBytes b(wv.begin() + static_cast<std::ptrdiff_t>(p), wv.begin() + static_cast<std::ptrdiff_t>(p + len));
+                    if (s == 0) {
+                        const uint8_t info[8] = { 0x0D, 3, uint8_t((kCh - 1) & 0xFF), uint8_t((kStreams - 1) & 0xFF),
+                                                  uint8_t(((kCh - 1) >> 8) | (((kStreams - 1) >> 4) & 0xF0)), 0, 0, 0 };
+                        b.insert(b.begin() + 32, info, info + 8);
+                    }
+                    put32(b, 4, static_cast<uint32_t>(b.size() - 8));
+                    put32(b, 12, 2 * kBlock);
+                    put32(b, 24, (le32(b, 24) & ~0x1800u) | (s == 0 ? 0x800u : 0u) | (s + 1 == kStreams ? 0x1000u : 0u));
+                    if (k == 0 && s == damaged) b[b.size() - 60] ^= 0x08;   // a blokk végén: az első adag kibontása még hibátlan
+                    uint32_t sum = 0xFFFFFFFFu;                // a blokk összege jó, csak a kibontott hangé nem
+                    for (size_t q = 0; q + 6 < b.size(); q += 2) sum = sum * 3 + b[q] + (uint32_t(b[q + 1]) << 8);
+                    put32(b, b.size() - 4, sum);
+                    out.insert(out.end(), b.begin(), b.end());
+                }
+                p += len;
+            }
+            return out;
+        };
+        // Keretenként: 'n' csupa nulla, 'e' minden csatorna az eredeti, 'x' más
+        const auto play = [&](AudioDecoder* d, size_t from) {
+            std::string r;
+            std::vector<float> buf(1000 * kCh);
+            for (size_t n; d && (n = d->read(buf.data(), 1000)) > 0;)
+                for (size_t i = 0; i < n; ++i) {
+                    const size_t f = from + r.size();
+                    bool zero = true, same = f < ref.size() / 2;
+                    for (size_t c = 0; c < kCh; ++c) { const float v = buf[i * kCh + c]; zero = zero && v == 0.0f; same = same && v == ref[2 * f + (c & 1)]; }
+                    r += same ? 'e' : zero ? 'n' : 'x';
+                }
+            return r;
+        };
+        if (wv.size() > 40 && ref.size() == 44100 * 2 && le32(wv, 20) == kBlock) {
+            auto d = openDecoder("x.wv", nullptr, false, std::make_shared<TestSource>(build(kStreams)));
+            const std::string x = play(d.get(), 0);
+            const std::string y = d && d->seek(3000) ? play(d.get(), 3000) : "";
+            CHECK(d && d->channels() == kCh && x == std::string(2 * kBlock, 'e') && y == std::string(2 * kBlock - 3000, 'e'), "WavPack, %zu csatorna, adagokban olvasott ép blokk: hibátlan, tekerés után is (%zu keret)", kCh, x.size());
+            d = openDecoder("x.wv", nullptr, false, std::make_shared<TestSource>(build(57)));
+            const auto silent = [&](const std::string& r, size_t from) {   // a sérült blokk végéig csend, 5 ms-os átmenet, utána az eredeti
+                size_t bad = r.size() == 2 * kBlock - from ? 0 : 1;
+                for (size_t i = 0; i < r.size(); ++i) {
+                    const size_t f = from + i;
+                    const bool quiet = r[i] == 'n' || (r[i] == 'e' && ref[2 * f] == 0.0f && ref[2 * f + 1] == 0.0f);
+                    bad += f < kBlock ? !quiet : f >= kBlock + 220 && r[i] != 'e';
+                }
+                return bad;
+            };
+            // Hiányzó blokk helyén állva előretekerés a következő, már betöltött blokk belsejébe
+            TestBytes gap = wv;
+            const size_t second = 8 + le32(wv, 4);
+            gap.erase(gap.begin() + static_cast<std::ptrdiff_t>(second), gap.begin() + static_cast<std::ptrdiff_t>(second + 8 + le32(wv, second + 4)));
+            const auto whole = readInChunks(openDecoder("x.wv", nullptr, false, std::make_shared<TestSource>(gap)).get());
+            auto g = openDecoder("x.wv", nullptr, false, std::make_shared<TestSource>(gap));
+            std::vector<float> skip(12000 * 2);
+            const bool inside = g && g->read(skip.data(), 12000) == 12000;
+            const std::string off = checkSeeks(g.get(), whole, { 25000 });
+            CHECK(inside && whole.size() == ref.size() && off.empty(), "WavPack: hiányzó blokk helyéről a következő blokkba tekerve ugyanaz szól, mint folyamatosan%s", off.c_str());
+
+            const size_t bad = silent(play(d.get(), 0), 0), bad2 = d && d->seek(3000) ? silent(play(d.get(), 3000), 3000) : 1;
+            CHECK(bad == 0 && bad2 == 0, "WavPack, %zu csatorna, a blokk 58. párja sérült: a teljes blokk helyén csend, tekerés után is (%zu, %zu hibás keret)", kCh, bad, bad2);
+        } else {
+            CHECK(false, "a WavPack-tesztfájl szerkezete nem a várt");
+        }
+    }
+
+    // --- 6. Nem véges minta a fájlban: a lejátszó nullát ad helyette, minden más bitre az eredeti
+    {
+        std::vector<float> src(4000 * 2);
+        for (size_t i = 0; i < src.size(); ++i) src[i] = static_cast<float>(0.7 * std::sin(0.01 * static_cast<double>(i)));
+        std::vector<float> want = src;
+        const float odd[] = { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() };
+        for (size_t k = 0; k < 3; ++k) { src[1001 + 500 * k] = odd[k]; want[1001 + 500 * k] = 0.0f; }
+        src[3000] = want[3000] = 1e30f;
+        src[3001] = want[3001] = 1e-41f;
+        const std::string path = tmp.write("nan.wav", {});
+        writeWavFloat(path, 48000, 2, src);
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        const bool open = p.open(path);
+        const auto x = pullFrames(p, *out, 3000);
+        CHECK(open && x.size() == 6000 && std::memcmp(x.data(), want.data(), x.size() * sizeof(float)) == 0, "NaN és végtelen a fájlban: a lejátszó kimenetén nulla, a többi minta bitre ugyanaz");
+        p.stop();
+    }
+
+    // --- 7. xHE-AAC, 1560 csomagon át független csomag nélkül: a tekerés nem dekódol a fájl elejétől
+    {
+        constexpr size_t kFrame = 2048, kRepeat = 40, kNear = 40 + 39 * kRepeat;
+        const TestBytes file = readFile(kData + "/aac_xhe_mono44.m4a");
+        size_t off = aac580::boxWord(file, "stco", 8);
+        std::vector<TestBytes> one, packets;
+        for (uint32_t i = 0; i < aac580::boxWord(file, "stsz", 8) && i < 48; ++i) {
+            const size_t n = aac580::boxWord(file, "stsz", 12 + 4 * i);
+            if (off + n > file.size()) break;
+            one.emplace_back(file.begin() + static_cast<std::ptrdiff_t>(off), file.begin() + static_cast<std::ptrdiff_t>(off + n));
+            off += n;
+        }
+        const char kEsds[] = "esds";
+        size_t p = static_cast<size_t>(std::search(file.begin(), file.end(), kEsds, kEsds + 4) - file.begin()) + 8;
+        const auto tag = [&](uint8_t want, size_t skip) {      // leíró: típus, 1–4 bájtos hossz
+            if (p + 6 > file.size() || file[p] != want) return size_t(0);
+            size_t n = 0;
+            for (++p; p < file.size(); ) { const uint8_t c = file[p++]; n = (n << 7) | (c & 0x7F); if (!(c & 0x80)) break; }
+            p += skip;
+            return n;
+        };
+        const size_t ascLen = tag(3, 3) && tag(4, 13) ? tag(5, 0) : 0;
+        if (one.size() == 48 && ascLen > 0 && ascLen < 100 && p + ascLen <= file.size()) {
+            const TestBytes asc(file.begin() + static_cast<std::ptrdiff_t>(p), file.begin() + static_cast<std::ptrdiff_t>(p + ascLen));
+            packets.assign(one.begin(), one.begin() + 40);
+            for (size_t k = 0; k < kRepeat; ++k) packets.insert(packets.end(), one.begin() + 1, one.begin() + 40);
+            packets.insert(packets.end(), one.begin() + 40, one.end());
+            size_t before = 0;
+            for (size_t i = 0; i < 1500; ++i) before += packets[i].size();
+            auto src = std::make_shared<TestSource>(aac580::makeM4a(asc, packets, 44100, kFrame));
+            auto d = openDecoder("x.m4a", nullptr, false, src);
+            const uint64_t start = src->bytesRead;
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool sought = d && d->seek(1500 * kFrame + 100);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            const uint64_t used = src->bytesRead - start;
+            const auto x = sought ? decodeAll(*d) : std::vector<float>{};
+            const size_t quiet = (kNear - 1500) * kFrame - 100;
+            const bool whole = x.size() == quiet + 8 * kFrame;
+            const bool silent = whole && std::all_of(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(quiet), [](float v) { return v == 0.0f; });
+            const double tone = whole ? toneAmp(x, 1, 0, quiet + 4 * kFrame, 3 * kFrame, 440, 44100) : 0;
+            CHECK(used < before / 4 && silent && std::abs(tone - 0.248) < 0.01, "xHE-AAC: messze a legközelebbi független csomag: korlátos tekerés (%llu / %zu bájt, %.0f ms), csend, majd ép hang (%.3f)",
+                  static_cast<unsigned long long>(used), before, ms, tone);
+            const auto y = d && d->seek((kNear + 4) * kFrame) ? decodeAll(*d) : std::vector<float>{};
+            CHECK(y.size() == 4 * kFrame && std::abs(toneAmp(y, 1, 0, 0, 3 * kFrame, 440, 44100) - 0.248) < 0.01, "xHE-AAC: közeli független csomagnál a célnál rögtön ép hang");
+        } else {
+            CHECK(false, "az xHE-AAC-tesztfájl szerkezete nem a várt (%zu csomag, %zu bájtos beállítás)", one.size(), ascLen);
+        }
+    }
+
+    // --- 8. APE: képtelen hangadathossz félbevágott fájlban
+    {
+        TestBytes b = readFile(kData + "/ape_stereo16.ape");
+        const size_t third = b.size() > 100 ? b[84] | (size_t(b[85]) << 8) | (size_t(b[86]) << 16) : 0;   // a 3. keret helye
+        const auto ref = readInChunks(openDecoder(kData + "/player_stereo44.wv").get());
+        if (third > 100 && third + 500 < b.size()) {
+            std::fill(b.begin() + 24, b.begin() + 32, uint8_t(0xFF));
+            b.resize(third + 500);
+            const auto x = readInChunks(openDecoder(tmp.write("kepetelen.ape", b)).get());
+            CHECK(x.size() == 2 * 4096 * 2 && std::equal(x.begin(), x.end(), ref.begin()), "APE: képtelen hangadathossz félbevágott fájlban: az ép keretek végéig szól (%zu keret)", x.size() / 2);
+        } else {
+            CHECK(false, "az APE-tesztfájl szerkezete nem a várt");
+        }
+    }
+
+    // --- 10. MP3 kiemelés: a csendbe forduló hang lecsengésében nincs denormális minta
+    {
+        TestBytes b;
+        for (int f = 0; f < 12; ++f) {
+            BitWriter w;
+            w.put(0xFFFD6401u, 32);
+            if (f < 4) {
+                for (int sb = 0; sb < 8; ++sb) for (int c = 0; c < 2; ++c) w.put(sb == 0 ? 4 : 0, sb < 2 ? 4 : 3);
+                for (int c = 0; c < 2; ++c) w.put(2, 2);
+                for (int c = 0; c < 2; ++c) w.put(9, 6);
+                for (int s = 0; s < 36; s += 3) for (int c = 0; c < 2; ++c) for (int k = 0; k < 3; ++k) w.put(((s + k) / 6) & 1 ? 12 : 2, 4);
+            }
+            w.out.resize(288, 0);
+            b.insert(b.end(), w.out.begin(), w.out.end());
+        }
+        const auto x = readInChunks(openDecoder(tmp.write("lecsenges.mp2", b)).get());
+        const auto tiny = std::count_if(x.begin(), x.end(), [](float v) { return std::fpclassify(v) == FP_SUBNORMAL; });
+        const bool sounds = std::any_of(x.begin(), x.end(), [](float v) { return std::fabs(v) > 0.02f; });
+        CHECK(x.size() == 12 * 1152 * 2 && sounds && tiny == 0, "MP3 kiemelés: a lecsengésben nincs denormális minta (%d)", static_cast<int>(tiny));
+    }
+
+    // --- 11. MP3: keretfejlécnek látszó szemét átugrása nem olvassa újra meg újra a fájlt
+    {
+        TestBytes frame{ 0xFF, 0xFB, 0x90, 0xC0 };             // 44,1 kHz, mono, 128 kbit/s: 417 bájtos, néma keret
+        frame.resize(417, 0);
+        TestBytes b;
+        for (int i = 0; i < 4; ++i) b.insert(b.end(), frame.begin(), frame.end());
+        for (int i = 0; i < 250000; ++i) b.insert(b.end(), frame.begin(), frame.begin() + 4);
+        for (int i = 0; i < 4; ++i) b.insert(b.end(), frame.begin(), frame.end());
+        auto src = std::make_shared<TestSource>(b);
+        auto d = openDecoder("x.mp3", nullptr, false, src);
+        const double ratio = static_cast<double>(src->bytesRead) / static_cast<double>(b.size());
+        CHECK(d && ratio < 1.5, "MP3: hamis fejlécek közt a keresés egyszer olvassa a fájlt (%.2f-szoros)", ratio);
+    }
+}
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -8425,6 +8804,10 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testVorbis580();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "atnezes580") == 0) {  // csak az átnézés javításai
+        testReview580();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -8456,6 +8839,7 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testFlac580();
     testMp3580();
     testVorbis580();
+    testReview580();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

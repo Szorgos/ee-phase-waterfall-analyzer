@@ -19,6 +19,8 @@ constexpr uint32_t kMaxZeroGap = 16;            // ennyi nulla bájt két keret 
 constexpr uint32_t kMaxTagSlack = 4096;         // ennyivel térhet el a fájl a Xing-fejlécben megadott bájtszámtól
 constexpr uint32_t kDecoderDelay = 529;         // a dekóder saját késése, a LAME-mezők ezt nem tartalmazzák
 constexpr uint32_t kMaxSmpbDelay = 1u << 16;
+constexpr size_t kMaxFrames = 1u << 24;         // a jegyzék legfeljebb ennyi keretes (128 MB; 44,1 kHz-en 5 nap)
+constexpr uint64_t kMaxLost = 1u << 20;         // a szakadások helyén összesen ennyi keretet pótolunk (44,1 kHz-en 7,6 óra)
 
 uint32_t be16(const uint8_t* p) { return (uint32_t(p[0]) << 8) | p[1]; }
 uint32_t be32(const uint8_t* p) { return (be16(p) << 16) | be16(p + 2); }
@@ -152,7 +154,7 @@ public:
             part_ = pi;
             skip_ = 0;
             if (pi == parts_.size()) return true;    // a szám vége
-            const Part& p = parts_[pi];
+            const Part p = parts_[pi];                // másolat: az ensure() bővítheti a parts_ tömböt
             const uint64_t raw = target - p.begin + p.delay;
             const uint64_t at = p.first + raw / spf_;
             if (!ensure(at)) {                        // a fejléc több keretet ígért, mint amennyi van
@@ -193,15 +195,21 @@ private:
 
     // ---- olvasás ----
 
-    /** len bájt a megadott helyről az olvasópufferben; nullptr: a hangadatban nincs ennyi. */
+    static constexpr size_t kLookBack = 8192;      // több, mint amennyire a confirmed() előrenéz (három leghosszabb keret)
+
+    /** len bájt (legfeljebb egy keret) a megadott helyről az olvasópufferben; nullptr: a hangadatban nincs ennyi. */
     const uint8_t* at(uint64_t off, size_t len) {
         if (off > end_ || len > end_ - off) return nullptr;
         if (off < bufOff_ || off + len > bufOff_ + bufLen_) {
             if (buf_.empty()) buf_.resize(65536);
-            const size_t want = static_cast<size_t>(std::min<uint64_t>(buf_.size(), end_ - off));
-            bufOff_ = off;
-            bufLen_ = read_(off, buf_.data(), want);
-            if (bufLen_ < len) return nullptr;
+            // Folytatólagos olvasásnál a puffer vége megmarad: a keresés az előrenézés után ide lép vissza, nem kell újra beolvasni
+            const uint64_t bufEnd = bufOff_ + bufLen_;
+            const size_t keep = off >= bufOff_ && off <= bufEnd + kLookBack ? std::min<size_t>(bufLen_, kLookBack) : 0;
+            if (keep) std::memmove(buf_.data(), buf_.data() + (bufLen_ - keep), keep);
+            bufOff_ = keep ? bufEnd - keep : off;
+            bufLen_ = keep;
+            bufLen_ += read_(bufOff_ + keep, buf_.data() + keep, static_cast<size_t>(std::min<uint64_t>(buf_.size() - keep, end_ - bufOff_ - keep)));
+            if (off + len > bufOff_ + bufLen_) return nullptr;
         }
         return buf_.data() + (off - bufOff_);
     }
@@ -271,6 +279,10 @@ private:
     /** A jegyzék bővítése a következő kerettel. false: nincs több. */
     bool scanOne() {
         if (complete_) return false;
+        if (index_.size() >= kMaxFrames) {
+            complete_ = true;
+            return false;
+        }
         uint64_t off = skipZeros(scanPos_);
         Header h;
         bool broken = pendingBreak_;
@@ -319,7 +331,10 @@ private:
         const double exact = next.freeFormat() ? base : static_cast<double>(next.samples()) * next.kbps() * 125.0 / next.rate();
         const double n = std::floor(static_cast<double>(gap) / exact + 0.5);
         if (n < 1 || std::fabs(static_cast<double>(gap) - n * exact) > 4.0) return;
-        for (uint64_t i = 0; i < static_cast<uint64_t>(n); ++i) index_.push_back(entry(0, 0, true));
+        const uint64_t count = static_cast<uint64_t>(n);
+        if (count > kMaxLost - lost_) return;                // ekkora hiányt nem pótolunk: a memória véges
+        lost_ += count;
+        index_.insert(index_.end(), static_cast<size_t>(count), entry(0, 0, true));
     }
 
     void scanAll() {
@@ -386,7 +401,7 @@ private:
                 const uint64_t differ = bytes > left ? bytes - left : left - bytes;
                 tagTrusted_ = sealed && bytes > 0 && differ <= kMaxTagSlack;
             }
-        } else {
+        } else if (!tagTrusted_) {                       // különben a hossz már rögzített: a fejléc kimarad, a hang folyamatos
             parts_.push_back(part);
         }
         pendingBreak_ = !index_.empty();                 // az új fájl nem a régi maradék bájtjaiból dolgozik
@@ -483,9 +498,9 @@ private:
                 const double x = v;
                 s.y = g * (x - zero * s.x) + pole * s.y;
                 s.x = x;
+                if (std::fabs(s.y) < 1e-20) s.y = 0.0;    // denormális számok ellen
                 v = static_cast<float>(s.y);
             }
-            if (std::fabs(s.y) < 1e-20) s.y = 0.0;        // denormális számok ellen
             deemph_[c] = s;
         }
     }
@@ -502,6 +517,7 @@ private:
     std::vector<uint64_t> index_;
     uint64_t scanPos_ = 0;
     uint32_t lastBytes_ = 0;
+    uint64_t lost_ = 0;                       // a szakadások helyén eddig pótolt keretek
     bool complete_ = false, pendingBreak_ = false, ready_ = false;
 
     std::vector<Part> parts_{ Part{} };

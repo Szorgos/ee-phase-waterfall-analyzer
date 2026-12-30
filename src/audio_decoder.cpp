@@ -1352,16 +1352,18 @@ private:
 
     /**
      * Tekerés AAC-ELD és xHE-AAC fájlban: innen kell dekódolni, hogy a célnál már ép hang szóljon. ELD: néhány csomag, mert az SBR
-     * burkolója az előző csomagokéra épülhet. xHE-AAC: a cél előtti második vagy korábbi független csomag; ha nincs, a fájl eleje.
+     * burkolója az előző csomagokéra épülhet. xHE-AAC: a cél előtti második vagy korábbi független csomag, legfeljebb
+     * kMaxXheLookBack csomagra; ha ott nincs, maga a cél: a dekóder a következő független csomagig csendet ad.
      */
     size_t xaacSeekStart(size_t target) {
         if (!xaac_->isUsac()) return target > kEldPreroll ? target - kEldPreroll : 0;
-        for (size_t i = target > 2 ? target - 2 : 0; i > 0; --i) {
+        const size_t stop = target > kMaxXheLookBack ? target - kMaxXheLookBack : 0;
+        for (size_t i = target > 2 ? target - 2 : 0; i > stop; --i) {
             uint8_t first = 0;
             if (packets_[i].byteSize == 0 || !file_.seek(packets_[i].fileOffset, SEEK_SET) || file_.read(&first, 1) != 1) continue;
             if (xaac_->startsHere(&first, 1)) return i;
         }
-        return 0;
+        return stop > 0 ? target : 0;
     }
 
     bool decodePacket(size_t idx) {
@@ -2203,6 +2205,7 @@ private:
     static constexpr size_t kMaxSilenceConcealFrames = 8192;
     uint32_t alacFrames_ = 0;             // egy ALAC-csomag legnagyobb hossza keretben (a fájl beállítása)
     uint32_t alacConsecErrors_ = 0;       // egymást követő hibás ALAC/AAC-csomagok száma
+    static constexpr size_t kMaxXheLookBack = 1024;   // 44,1 kHz-en kb. 48 mp: a tekerés ideje korlátos marad
     static constexpr size_t kEldPreroll = 32;
     NeAACDecHandle aac_ = nullptr;
     std::unique_ptr<XaacFrames> xaac_;    // AAC-ELD és xHE-AAC; ilyenkor az aac_ üres
@@ -2729,7 +2732,7 @@ private:
         uint32_t n = 0;
         if (!ended_) {
             if (rawBuf_.empty()) rawBuf_.resize(static_cast<size_t>(maxSegment_) * ch_);
-            n = aqWavpackReadSegment(wpc_, rawBuf_.data(), maxSegment_, &gap);
+            n = aqWavpackReadSegment(wpc_, rawBuf_.data(), maxSegment_, &gap, &intactEnd_);
             if (n == 0) ended_ = true;
         }
         if (n == 0) {
@@ -2856,6 +2859,7 @@ private:
     std::vector<int32_t> rawBuf_;
     GapFader fader_;
     uint32_t maxSegment_ = 0;
+    int64_t intactEnd_ = -1;  // az adagokban olvasott, már ellenőrzött blokk vége
     uint64_t pos_ = 0;        // a könyvtárból eddig elkért hang vége
     bool ended_ = false;      // a könyvtárban nincs több ép blokk
     ByteCursor cur_;

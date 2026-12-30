@@ -388,7 +388,8 @@ bool parseHeader(const ReadAt& read, uint64_t size, uint64_t at, Header& h) {
         i.isFloat = (h.flags & APE_FORMAT_FLAG_FLOATING_POINT) != 0;
         table = at + descBytes + headBytes;
         entries = tableBytes / 4;
-        dataEnd = table + tableBytes + wavBytes + (uint64_t(le32(d + 28)) << 32) + le32(d + 24);
+        const uint64_t before = table + tableBytes + wavBytes, audio = (uint64_t(le32(d + 28)) << 32) | le32(d + 24);
+        dataEnd = audio > UINT64_MAX - before ? UINT64_MAX : before + audio;   // képtelen hossz nem fordulhat körbe
     } else {
         i.level = le16(d + 6);
         h.flags = le16(d + 8);

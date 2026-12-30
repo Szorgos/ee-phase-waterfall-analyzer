@@ -114,8 +114,9 @@ public:
                 ended_ = true;
                 return true;
             }
-            // Ha a cél sérült keretbe esik, a könyvtár keresése nem talál oda: egyre korábbi kerettől, a kihagyott részt eldobva
-            for (uint64_t back = 0;; back = back ? back * 4 : info_.maxBlock) {
+            // Ha a cél sérült keretbe esik, a könyvtár keresése nem talál oda: egyre korábbi kerettől, a kihagyott részt eldobva.
+            // Összefűzött fájlban ugyanaz a sorszám többször is előfordulhat, ott a keresés rossz részre vinne: az elejétől.
+            for (uint64_t back = 0; !joined_; back = back ? back * 4 : info_.maxBlock) {
                 const uint64_t from = target > back ? target - back : 0;
                 FLAC__stream_decoder_flush(dec_);
                 begin(from);
@@ -127,6 +128,7 @@ public:
             }
             // Végső eset: az elejétől
             begin(0);
+            first_ = 0;                          // a számozás eltolását a place() az elejétől újra megállapítja
             if (!FLAC__stream_decoder_reset(dec_) || !FLAC__stream_decoder_process_until_end_of_metadata(dec_)) return false;
             skip_ = target;
             return true;
@@ -383,8 +385,10 @@ private:
         const bool inside = info_.totalFrames > 0 && at >= 0 && static_cast<uint64_t>(at) + blockFrames_ <= info_.totalFrames;
         if (missing > 0 && ((inside && !atStart) || (static_cast<uint64_t>(missing) <= limit && (info_.totalFrames == 0 ? !atStart : inside))))
             gapLeft_ = static_cast<uint64_t>(missing);
-        else
+        else {
             first_ = blockPos_ - static_cast<int64_t>(pos_);
+            joined_ = joined_ || pos_ > 0;
+        }
         return true;
     }
 
@@ -405,6 +409,7 @@ private:
     bool blockFits_ = false, haveBlock_ = false, placed_ = false;
 
     int64_t first_ = 0;                      // a szám elejének helye a keretek számozásában
+    bool joined_ = false;                    // a számozás menet közben ugrott (összefűzött vagy átszerkesztett fájl)
     uint64_t pos_ = 0;                       // a következő kiadott keret helye a számban
     uint64_t gapLeft_ = 0, skip_ = 0;
     bool ended_ = false, formatChanged_ = false;

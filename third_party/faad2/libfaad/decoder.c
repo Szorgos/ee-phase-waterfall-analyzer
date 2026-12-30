@@ -42,6 +42,9 @@
 #include "filtbank.h"
 #include "drc.h"
 #include "cce.h"
+#ifdef MAIN_DEC
+#include "ic_predict.h"
+#endif
 #ifdef SBR_DEC
 #include "sbr_dec.h"
 #include "sbr_syntax.h"
@@ -591,6 +594,26 @@ void NeAACDecPostSeekReset(NeAACDecHandle hpDecoder, long frame)
 
         if (frame != -1)
             hDecoder->frame = frame;
+
+#ifdef MAIN_DEC
+        /* MAIN profil: az előrejelzők a régi hely hangjából dolgoznának tovább; hangos rész után a halk célnál fél másodpercig
+           hangosabb zavar szólna */
+        {
+            uint8_t i;
+            for (i = 0; i < MAX_CHANNELS; i++)
+            {
+                if (hDecoder->pred_stat[i])
+                    reset_all_predictors(hDecoder->pred_stat[i], hDecoder->frameLength);
+            }
+#ifdef COUPLING_DEC
+            for (i = 0; i < MAX_CCE; i++)
+            {
+                if (hDecoder->cce[i] && hDecoder->cce[i]->pred_stat)
+                    reset_all_predictors(hDecoder->cce[i]->pred_stat, hDecoder->frameLength);
+            }
+#endif
+        }
+#endif
     }
 }
 
