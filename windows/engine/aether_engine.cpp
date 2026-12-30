@@ -90,6 +90,7 @@ namespace ee_analyzer::player {
 using WinPlayerOutput = BasicWinPlayerOutput<WasapiPlayerOutput>;
 }
 #include "updater.hpp"
+#include "volume_store.hpp"
 #include "health_monitor.hpp"
 #include "report_sender.hpp"
 #include "device_format.hpp"
@@ -367,6 +368,8 @@ public:
         applyVolume();
     }
     bool hardwareVolume() const { return hwVolume_.load(); }
+    double volumeLevel() const { return level_.load(); }
+    bool volumeMuted() const { return muted_.load(); }
     /** A digitális hangerő nem halkít (100 %, nincs némítva), vagy az eszköz hardveres hangereje szabályoz. */
     bool volumeUnity() const { return hwVolume_.load() || (!muted_.load() && level_.load() >= 1.0f); }
     /** A beállított lánc nem módosítja a jelet (a beállításból, futó kimenet nélkül is). Bizonytalan olvasásnál hamis. */
@@ -399,6 +402,7 @@ public:
                   << (hwPref_.load() == hwVolume_ ? "" : " (a hardveres hangerő nem érhető el)") << ".\n";
         chain_.setSampleRate(rate);
         chain_.reset();
+        chain_.snapOutputGain();         // az első minta is a beállított hangerőn
         rate_ = rate;
         bits_ = ditherBits;
         chain_.setDeviceDitherBits(ditherBits);
@@ -1141,6 +1145,16 @@ int main(int argc, char** argv) {
     // egy helyi változó
     const auto playerDspOwned = std::make_unique<PlayerDsp>(current);
     PlayerDsp& playerDsp = *playerDspOwned;
+    // A digitális hangerő (%APPDATA%\Aqulify\player-volume.json) a kimenet és a rendszerhang-híd első nyitása előtt áll vissza
+    player::VolumeStore volumeStore([](const std::string& doc) {
+        const bool ok = writeFileAtomic(userFilePath(L"player-volume.json", true), doc);
+        if (!ok) std::cout << "[Beállítások] Figyelem: a player-volume.json nem írható.\n";
+        return ok;
+    });
+    if (const auto v = volumeStore.load(readSmallFile(userFilePath(L"player-volume.json", false), 4096))) {
+        playerDsp.setVolume(v->level, v->muted ? 1 : 0);
+        std::cout << "[Beállítások] A digitális hangerő visszaállt: " << std::lround(v->level * 100.0) << " %" << (v->muted ? ", némítva" : "") << ".\n";
+    }
     auto playerOutOwned = std::make_unique<player::WinPlayerOutput>();
     player::WinPlayerOutput& playerOut = *playerOutOwned;
     playerOut.setExclusiveDsp(&playerDsp);
@@ -1391,8 +1405,10 @@ int main(int argc, char** argv) {
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         // Kiesett kimenetnél (outputHeld) a csúszka a digitális hangerőé marad: az újranyíláskor az lesz érvényes
         const bool excl = playerOut.exclusiveActive() || bridgeExcl || filePlayer.outputHeld();
-        if (excl && !playerDsp.hardwareVolume()) playerDsp.setVolume(level, mute);
-        else setEndpointVolume(level, mute, activeOutputId());
+        if (excl && !playerDsp.hardwareVolume()) {
+            playerDsp.setVolume(level, mute);
+            volumeStore.changed(playerDsp.volumeLevel(), playerDsp.volumeMuted());
+        } else setEndpointVolume(level, mute, activeOutputId());
     };
     // Zene közben a zenetár magától induló bejárása és a frissítéskeresés vár (mindig); a memória védelme az „Audiofil úri huncutság”
     // kapcsolóé. A két háttérmunka előtt jön létre, így utánuk szűnik meg: a szálaik innen kérdezik, mennyit várjanak.
@@ -2202,6 +2218,7 @@ int main(int argc, char** argv) {
                 save = true;
             }
         }
+        volumeStore.poll(force);
         sources.poll();
         // Hosszú híd indult vagy állt le: a hangforrás-figyelő azonnal nézze meg újra, van-e dolga
         static bool shortMattered = false;
