@@ -73,6 +73,8 @@ public:
     bool resolve(const std::string& id, std::string& path) const;
     /** Egy már ismert videó a sorhoz (távolról is kérhető: útvonal nem kell hozzá; a jogot a hívó nézi); false: ismeretlen azonosító. */
     bool item(const std::string& id, QueueItem& out) const;
+    /** Hálózati cím-e (ez csak a program futása alatt él, listába nem menthető). */
+    bool isUrl(const std::string& id) const;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
     /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */
@@ -175,8 +177,8 @@ public:
     void set(const json::Value& msg, bool remote);
     /** A felhasználó a Kompresszorhoz nyúlt: ha épp az éjszakai mód szól, az kikapcsol. A saját beállítása elé hívandó. */
     void compressorTouched();
-    /** A video_state üzenet; útvonal nincs benne, a külön hangfájl neve is csak a helyi felületnek megy (remote: false). A version minden látható változáskor nő (a hely nem számít annak). */
-    std::string stateJson(bool remote = false) const;
+    /** A video_state üzenet; útvonal nincs benne, a külön hangfájl neve is csak a helyi felületnek megy (remote: false); guest: a film, a sávok és a fejezetek címe nélkül. A version minden látható változáskor nő (a hely nem számít annak). */
+    std::string stateJson(bool remote = false, bool guest = false) const;
     uint64_t version() const { return version_.load(); }
 
     /** "video_list" kérés (a híd távolról csak rendszergazdától adja át): a válasz saját szálon készül, és a send visszahívással megy ki. */
@@ -267,6 +269,7 @@ private:
     bool remember_ = false;            // a mostani gazda átveszi a megjegyzett beállításokat: a változásukat is megjegyezzük
     clock::time_point posAt_{}, lastEvent_{}, lostAt_{}, savedAt_{};
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
+    std::string detailsGuest_;         // ugyanez a sávok és a fejezetek címe nélkül
     size_t chapters_ = 0;
     std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
     std::vector<int> textSubs_;        // a szöveges feliratsávok: második feliratnak csak ilyen választható

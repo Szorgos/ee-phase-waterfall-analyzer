@@ -1205,7 +1205,7 @@ struct Core {
         cb.videoHostGone = [c](uint64_t client) { c->videoCtl.hostGone(client); };
         cb.videoSet = [c](const json::Value& msg, bool remote) { c->videoCtl.set(msg, remote); };
         cb.videoList = [c](uint64_t client) { c->videoCtl.sendList(client); };
-        cb.videoStateJson = [c](bool remote) { return c->videoCtl.stateJson(remote); };
+        cb.videoStateJson = [c](bool remote, bool guest) { return c->videoCtl.stateJson(remote, guest); };
         cb.videoVersion = [c] { return c->videoCtl.version(); };
         cb.compressorTouched = [c] { c->videoCtl.compressorTouched(); };
         const aq_mac_video::Library lib = aq_mac_video::find();
