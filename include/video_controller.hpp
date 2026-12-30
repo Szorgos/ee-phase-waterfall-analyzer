@@ -73,6 +73,8 @@ public:
     bool resolve(const std::string& id, std::string& path) const;
     /** Egy már ismert videó a sorhoz (távolról is kérhető: útvonal nem kell hozzá; a jogot a hívó nézi); false: ismeretlen azonosító. */
     bool item(const std::string& id, QueueItem& out) const;
+    /** Hálózati cím-e (ez csak a program futása alatt él, listába nem menthető). */
+    bool isUrl(const std::string& id) const;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
     /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */

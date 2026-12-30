@@ -250,6 +250,11 @@ bool VideoStore::item(const std::string& id, QueueItem& out) const {
     return true;
 }
 
+bool VideoStore::isUrl(const std::string& id) const {
+    std::lock_guard<std::mutex> lk(m_);
+    return std::any_of(items_.begin(), items_.end(), [&](const Entry& e) { return e.url && e.id == id; });
+}
+
 void VideoStore::known(const std::string& id, double& duration, double& position) const {
     std::lock_guard<std::mutex> lk(m_);
     for (const auto& e : items_)

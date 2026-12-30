@@ -174,7 +174,7 @@ struct BridgeCallbacks {
     std::function<bool(const std::string& id, std::string& mime, std::string& bytes)> libraryArt;
     /**
      * Lejátszási sor és listák (2.x, 3b / 3c): a "queue_*" és "playlist_*" üzenetek; a válasz JSON szöveg (üres:
-     * nincs válasz). Ha be van kötve, a "caps" mezőben "queue" és "playlists" is áll; az állapotüzenet "queue" és
+     * nincs válasz). Ha be van kötve, a "caps" mezőben "queue", "playlists" és "playlist_edit" is áll; az állapotüzenet "queue" és
      * "playlists" mezője a queueStatus, illetve a playlistsStatus (üres: kimarad).
      */
     std::function<std::string(const std::string& type, const json::Value& msg, bool remote)> queueRequest;
@@ -4890,7 +4890,7 @@ public:
         if (cb_.libraryRequest) {
             caps += "\"library\"";
             hasCap = true;
-            if (cb_.queueRequest) caps += ",\"queue\",\"playlists\"";
+            if (cb_.queueRequest) caps += ",\"queue\",\"playlists\",\"playlist_edit\"";
             if (cb_.playbackRequest) caps += ",\"loop\",\"stop_after\",\"marks\"";
             if (cb_.phoneTrackRequest) caps += ",\"phone_track\"";
         }
