@@ -504,6 +504,20 @@ __attribute__((noinline)) static void writeBadAddress() {
     *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(8)) = 1;
 }
 
+/** Felülírt mutató utánzata: a címben szöveg áll ("Kovacs"), oda nem mutat memória. A kezelő nem írhatja ki. */
+__attribute__((noinline)) static int readTextAddress() {
+    return *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(0x0000736361766F4BULL));
+}
+
+/** Lefoglalt, de tiltott memória olvasása: a cím itt kiírható. */
+__attribute__((noinline)) static int readForbiddenPage(const std::string& log) {
+    void* p = VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS);
+    char b[64];
+    std::snprintf(b, sizeof(b), "[Gyermek] lap 0x%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p)));
+    appendLine(log, b);
+    return *static_cast<volatile int*>(p);
+}
+
 /** Idegen kezelő utánzata: betelt veremnél 12 KB vermet használ el, mielőtt a miénk sorra kerül. */
 static LONG WINAPI stackHungryHandler(EXCEPTION_POINTERS* ep) {
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
@@ -529,6 +543,16 @@ static void crashNow(const std::string& mode, const std::string& log) {
     logModuleRange(log, mode == "crash-heap" ? L"ntdll.dll" : nullptr);
     if (mode == "crash-av") {
         writeBadAddress();
+    } else if (mode == "crash-av-thread") {
+        std::thread([] {
+            aq::wd::Heartbeat hb("t-writer");
+            hb.beat("t-writer: loop");
+            writeBadAddress();
+        }).join();
+    } else if (mode == "crash-av-text") {
+        appendLine(log, std::to_string(readTextAddress()));
+    } else if (mode == "crash-av-page") {
+        appendLine(log, std::to_string(readForbiddenPage(log)));
     } else if (mode == "crash-wild") {
         void (*volatile nowhere)() = reinterpret_cast<void (*)()>(static_cast<uintptr_t>(0x10));
         nowhere();
@@ -564,7 +588,7 @@ static int runChild(const std::string& mode, const std::string& dir, const std::
     c.version = "0.0.0-test";
     c.platform = "test";
     c.package = "test";
-    c.crashHandlers = (mode == "abort" || mode.rfind("crash-", 0) == 0);
+    c.crashHandlers = (mode == "abort" || mode == "segv" || mode.rfind("crash-", 0) == 0);
     aq::health::Monitor mon;
     if (!mon.start(c)) return 3;
     // Egy soha nem jelző (lastNs == 0) és egy aktív szál a crash.txt age_ms=-1 ellenőrzéséhez
@@ -586,6 +610,15 @@ static int runChild(const std::string& mode, const std::string& dir, const std::
         mon.stopClean();
         return 0;
     }
+#ifndef _WIN32
+    else if (mode == "segv") {
+        std::thread([] {
+            aq::wd::Heartbeat hb("t-writer");
+            hb.beat("t-writer: loop");
+            *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(8)) = 1;
+        }).join();
+    }
+#endif
 #ifdef _WIN32
     crashNow(mode, log);
 #endif
@@ -649,6 +682,11 @@ static void testAbnormalEnd(const std::string& self) {
     CHECK(contains(rep, "thread=never-beat label=never-beat: init age_ms=-1"),
           "soha nem jelző szál (lastNs==0) age_ms=-1 értékkel jelenik meg a crash.txt-ben (nem age_ms=0)");
     CHECK(contains(rep, "utolsó sor a leállás előtt (abort)"), "és a napló utolsó sora");
+#ifndef _WIN32
+    spawnChild(self, "segv", dir, log);
+    startNext(dir, log, true, abnormal, rep);
+    CHECK(contains(rep, "AQ_CRASH signal=11 (SIGSEGV) at=0x8 crashed=t-writer"), "a jelben a hibás cím és az összeomlott szál neve");
+#endif
     // Bekapcsolt beállítás: a jelentés megmarad (a küldés a 3. szakasz)
     startNext(dir, log, true, abnormal, rep);
     CHECK(!abnormal && fs::exists(dir / "previous-run.json"), "bekapcsolt beállításnál a jelentés megmarad a küldésig");
@@ -1684,6 +1722,9 @@ static void testWindowsCrashKinds(const std::string& self) {
     struct Case { const char* mode; const char* what; DWORD code; bool recorded; const char* place; const char* function; };
     const Case cases[] = {
         { "crash-av", "hozzáférési hiba", 0xC0000005, true, "exe+0x", "writeBadAddress" },
+        { "crash-av-thread", "hozzáférési hiba egy figyelt szálon", 0xC0000005, true, "exe+0x", "writeBadAddress" },
+        { "crash-av-text", "felülírt mutató (szöveg a címben)", 0xC0000005, true, "exe+0x", "readTextAddress" },
+        { "crash-av-page", "tiltott lap olvasása", 0xC0000005, true, "exe+0x", "readForbiddenPage" },
         { "crash-wild", "ugrás érvénytelen címre", 0xC0000005, true, "?", "" },
         { "crash-stack-main", "betelt verem, fő szál", 0xC00000FD, true, "exe+0x", "overflowStack" },
         { "crash-stack-thread", "betelt verem, másik szál", 0xC00000FD, true, "exe+0x", "overflowStack" },
@@ -1731,6 +1772,16 @@ static void testWindowsCrashKinds(const std::string& self) {
                       "%s: visszakeresés → %s", c.what, found.substr(0, found.find_first_of("\r\n")).c_str());
             }
             CHECK(contains(crash, "thread=never-beat"), "%s: a szálak listája is kiíródott", c.what);
+            // A művelet, a hibás cím és az összeomlott szál a sor végén
+            const std::string mode = c.mode;
+            std::string page = "?";
+            if (const size_t q = logText.find("[Gyermek] lap "); q != std::string::npos) page = logText.substr(q + 14, logText.find_first_of("\r\n", q) - q - 14);
+            const std::string end = mode == "crash-av" ? " access=write at=0x8 crashed=?" : mode == "crash-av-thread" ? " access=write at=0x8 crashed=t-writer"
+                                  : mode == "crash-av-text" ? " access=read at=unmapped crashed=?" : mode == "crash-av-page" ? " access=read at=" + page + " crashed=?"
+                                  : mode == "crash-wild" ? " access=execute at=0x10 crashed=?" : mode == "crash-stack-thread" || mode == "crash-stack-tight" ? " crashed=t-overflow" : " crashed=?";
+            const std::string got = line.substr(0, line.find_last_not_of("\r") + 1);
+            CHECK(got.size() > end.size() && got.compare(got.size() - end.size(), end.size(), end) == 0 &&
+                      (c.code == 0xC0000005 || !contains(got, "access=")), "%s: a sor vége „%s”", c.what, end.c_str());
         } else {
             CHECK(crash.empty(), "%s: nincs bejegyzés (a rendszer nem hív kezelőt)", c.what);
         }
