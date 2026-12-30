@@ -15,6 +15,8 @@
 #include <random>
 #include <thread>
 
+#include "film_folder.hpp"
+#include "library_bridge.hpp"
 #include "live_source.hpp"
 #include "play_queue.hpp"
 #include "video_controller.hpp"
@@ -654,6 +656,116 @@ static void testLibraryVideo() {
     r.q.command("stop", 0);
 }
 
+/** Egyetlen film indítása: a mappájának többi filmje is a sorba kerül, léptetni lehet, de magától egyik sem indul. */
+static void testBeside() {
+    std::printf("[9c] A film mappája a sorban\n");
+    using player::windowAround;
+    const auto window = [](size_t count, size_t at, size_t max, size_t first, size_t last) { return windowAround(count, at, max) == std::pair{ first, last }; };
+    CHECK(window(5, 4, 200, 0, 5) && window(1500, 0, 1000, 0, 1000) && window(1500, 1400, 1000, 500, 1500) && window(5000, 2000, 1000, 1750, 2750),
+          "nagy mappából a film körüli rész kell, a film mindig benne van");
+    const fs::path dir = g_dir / "sorozat";
+    fs::create_directories(dir / "extra");
+    for (const char* n : { "10. rész.mkv", "2. rész.mkv", "1. rész.mkv", "3. rész.MKV", ".rejtett.mkv", "3. rész.srt", "extra/bonusz.mkv" }) {
+        const std::string s = n;
+        std::ofstream(dir / fs::path(std::u8string(s.begin(), s.end()))) << "x";
+    }
+    fs::create_directories(g_dir / "egyedul");
+    std::ofstream(g_dir / "egyedul" / "film.mkv") << "x";
+    const auto ask = [](const std::string& source, const std::string& key, const std::string& value) { return J("{\"source\":\"" + source + "\",\"" + key + "\":[\"" + media::jsonEscape(value) + "\"]}"); };
+    const auto titles = [](PlayQueue& q) { std::string s; for (const auto& it : q.items()) s += (s.empty() ? "" : "|") + it.title; return s; };
+    const std::string all = "1. rész|2. rész|3. rész|10. rész", second = file("sorozat/2. rész.mkv");
+
+    library::MusicLibrary lib;
+    player::PlaylistStore lists([](const std::string&) {});
+    player::PlayStats stats;
+    std::string videosDoc, queueDoc;
+    {
+        Rig r; r.host();
+        BridgeCallbacks cb;
+        library::attachLibrary(cb, lib, r.q, lists, stats, [](const std::string&) {}, nullptr, &r.store);
+        r.q.setShuffle(true);
+        const std::string reply = cb.queueRequest("queue_play", ask("files", "paths", second), false);
+        CHECK(reply.find("\"items\":[") != std::string::npos && r.videoPlays(r.q.currentIndex()), "a kért film azonnal indul");
+        CHECK(waitUntil([&] { return r.q.size() == 4; }) && titles(r.q) == all && r.q.currentIndex() == 1 && !r.q.shuffle(),
+              "a mappa filmjei számsorrendben köré kerülnek, keverés nélkül (%s)", titles(r.q).c_str());
+        CHECK(r.a.audible && r.a.count("video_open") == 1 && r.q.mediaInfo().canNext, "a film közben megy tovább, és van következő");
+        CHECK(!r.saved("\"path\":\"" + file("sorozat/3. rész.MKV")), "a meg nem nézett részek nem kerülnek a megnyitottak közé");
+        r.a.end();
+        CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 1), "a végén magától nem indul a mappa következő filmje");
+        r.q.command("next", 0);
+        CHECK(r.videoPlays(2) && waitUntil([&] { return r.saved("\"path\":\"" + file("sorozat/3. rész.MKV")); }), "a Következő gombra igen, és onnantól megnyitott film");
+        r.q.command("previous", 0);
+        CHECK(r.videoPlays(1), "az Előző visszalép");
+        r.q.jump(3);
+        CHECK(r.videoPlays(3), "a sorból kattintva is indul");
+        r.q.setRepeat(PlayQueue::Repeat::All);
+        r.a.end();
+        CHECK(r.videoPlays(0), "az egész sor ismétlésénél körbe megy");
+        r.q.setRepeat(PlayQueue::Repeat::Off);
+        r.q.jump(1);
+        r.videoPlays(1);
+        { std::lock_guard<std::mutex> lk(r.docM); videosDoc = r.videosDoc; }
+        queueDoc = r.queueDoc;
+
+        cb.queueRequest("queue_play", ask("files", "paths", file("egyedul/film.mkv")), false);
+        sleepMs(300);
+        CHECK(r.q.size() == 1 && r.videoPlays(0), "egyedül álló filmnél a sor egy film marad");
+        cb.queueRequest("queue_play", J("{\"source\":\"files\",\"paths\":[\"" + media::jsonEscape(second) + "\",\"" + media::jsonEscape(file("film.mkv")) + "\"]}"), false);
+        sleepMs(300);
+        CHECK(r.q.size() == 2 && r.videoPlays(0), "több kért film: csak azok");
+        r.a.end();
+        CHECK(r.videoPlays(1), "és azok ma is egymás után mennek");
+    }
+    {   // újraindítás után: a még nem nézett rész is megvan, és továbbra sem indul magától
+        Rig r; r.host();
+        CHECK(r.store.load(videosDoc) && r.q.restore(queueDoc) && titles(r.q) == all && r.q.doc() == queueDoc, "a sor újraindítás után ugyanaz");
+        r.q.command("play", 0);
+        CHECK(r.videoPlays(1), "onnan indul, ahol tartott");
+        r.a.end();
+        CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 1), "a végén most sem lép magától");
+        r.q.command("next", 0);
+        CHECK(r.videoPlays(2), "a következő rész útvonala is ismert");
+        r.q.command("stop", 0);
+    }
+    {   // lassú meghajtó: a film nem vár rá, és ha közben mást indítottak, nem keveredik bele
+        Rig r; r.host();
+        std::atomic<int> reads{ 0 };
+        const auto slow = [&] { sleepMs(300); ++reads; PlayQueue::Beside b; b.after.push_back(r.v("masik.mp4")); return b; };
+        r.q.play({ r.v("film.mkv") }, 0);
+        const auto t0 = std::chrono::steady_clock::now();
+        r.q.addBeside(slow);
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(100) && r.videoPlays(0) && reads == 0, "a lassú mappa nem tartja fel a filmet");
+        r.q.play({ r.v("árvíz.mkv") }, 0);
+        CHECK(waitUntil([&] { return reads == 1; }) && (sleepMs(100), r.q.size() == 1), "közben indított másik filmhez nem kerül hozzá");
+        r.q.addBeside(slow);
+    }   // a megszűnés megvárja a folyamatban lévő olvasást
+    {   // a zenetárból: azonnal, a lemez olvasása nélkül
+        lib.setRoots({ file("sorozat") });
+        CHECK(lib.waitIdle(20000), "a zenetár készen van");
+        Rig r; r.host();
+        BridgeCallbacks cb;
+        library::attachLibrary(cb, lib, r.q, lists, stats, [](const std::string&) {}, nullptr, &r.store);
+        const std::string id = "v_" + media::hashId(second);
+        const json::Value reply = J(cb.queueRequest("queue_play", ask("videos", "ids", id), false));
+        CHECK(reply.get("items") && reply.get("items")->arr.size() == 4 && titles(r.q) == all && r.videoPlays(1), "már a válaszban ott az egész mappa");
+        fs::remove(dir / fs::path(u8"2. rész.mkv"));
+        r.q.command("stop", 0);
+        const int opened = r.a.count("video_open");
+        lib.setRoots({});
+        const std::string gone = cb.queueRequest("queue_play", ask("videos", "ids", "v_" + media::hashId(file("nincs.mkv"))), false);
+        CHECK(gone.find("\"error\"") != std::string::npos && (sleepMs(200), r.a.count("video_open") == opened), "ismeretlen film helyett nem indul másik");
+    }
+    {   // a kért film nem nyitható: a szomszédja akkor sem indul el helyette
+        Rig r; r.host();
+        std::vector<QueueItem> items = { r.v("rossz.mkv"), r.v("film.mkv") };
+        items[1].beside = true;
+        r.q.play(items, 0);
+        CHECK(waitUntil([&] { return r.status() == "error"; }) && (sleepMs(400), r.a.count("video_open") == 1), "hibás film után sem lép magától");
+        items[0].id = "v_nincs";
+        CHECK(!r.q.play(items, 0) && (sleepMs(200), r.a.count("video_open") == 1), "eltűnt fájl helyett sem indul másik");
+    }
+}
+
 /** Hálózati cím: csak http(s); a tárolóba (lemezre) és a listába nem kerül, a cím kulcsa a címben sem látszik. */
 static void testUrl() {
     std::printf("[8b] Hálózati cím\n");
@@ -1006,6 +1118,7 @@ int main() {
     testSameAgain();
     testStore();
     testLibraryVideo();
+    testBeside();
     testUrl();
     testLiveCap();
     testRemembered();

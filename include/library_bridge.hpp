@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "file_player.hpp"
+#include "film_folder.hpp"
 #include "marks.hpp"
 #include "mini_json.hpp"
 #include "music_library.hpp"
@@ -256,6 +257,32 @@ inline std::vector<player::QueueItem> messageItems(const json::Value& msg, Music
     for (size_t i = 0; i < items.size(); ++i)
         if (!startId.empty() && items[i].id == startId) { start = i; break; }
     return items;
+}
+
+/**
+ * Egyetlen film indítása: ha a film a zenetárban van, a mappájának többi filmje is a sorba kerül, sorrendben (start: a kért film). Nagy
+ * mappából a film körüli kMaxFolderFilms darab. false: nincs a zenetárban, vagy egyedül van; ilyenkor nem változik semmi.
+ */
+inline constexpr size_t kMaxFolderFilms = 1000;
+inline bool addFolderFilms(const Index& idx, const player::VideoStore& videos, std::vector<player::QueueItem>& items, size_t& start) {
+    const auto v = idx.videoById.find(items[0].id);
+    if (v == idx.videoById.end()) return false;
+    for (const Folder& f : idx.folders) {
+        const auto me = std::find(f.videos.begin(), f.videos.end(), v->second);
+        if (me == f.videos.end()) continue;
+        const size_t at = static_cast<size_t>(me - f.videos.begin());
+        const auto [first, last] = player::windowAround(f.videos.size(), at, kMaxFolderFilms);
+        std::vector<player::QueueItem> all;
+        for (size_t i = first; i < last; ++i) {
+            player::QueueItem it;
+            if (i == at) { start = all.size(); all.push_back(items[0]); }
+            else if (videos.item(idx.videos[f.videos[i]].id, it)) { it.beside = true; all.push_back(std::move(it)); }
+        }
+        if (all.size() < 2) return false;
+        items = std::move(all);
+        return true;
+    }
+    return false;
 }
 
 inline std::string playlistsJson(const player::PlaylistStore& lists, MusicLibrary& lib, const player::PlayStats& stats) {
@@ -512,10 +539,15 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                     }
                 }
             }
+            // Egyetlen kért film: a mappájának többi filmje is a sorba kerül (a zenetárból azonnal, különben a lemezről, amíg a film már megy)
+            const std::string source = str("source"), film = items[0].id;
+            const bool lone = doPlay && videos && items.size() == 1 && (source == "files" || source == "videos");
+            const bool readFolder = lone && !addFolderFilms(*lib.snapshot(), *videos, items, start);
             std::string e;
             const bool ok = doPlay ? queue.play(std::move(items), start, &e)
                                    : queue.load(std::move(items), start, &e);
             if (!ok) return fail("queue", e);
+            if (readFolder) queue.addBeside([videos, film] { return videos->beside(film); });
             return queue.json();
         }
         if (type == "queue_jump") {

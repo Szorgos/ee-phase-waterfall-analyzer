@@ -73,6 +73,12 @@ public:
     bool resolve(const std::string& id, std::string& path) const;
     /** Egy már ismert videó a sorhoz (távolról is kérhető: útvonal nem kell hozzá; a jogot a hívó nézi); false: ismeretlen azonosító. */
     bool item(const std::string& id, QueueItem& out) const;
+    /**
+     * A film mappájának többi filmje a lemezről (lassú lehet: a híd szálán ne hívd). Ezek is lejátszhatók, de a „legutóbb megnyitottak” közé
+     * csak elinduláskor kerülnek. Hálózati címnél és olvashatatlan mappánál üres.
+     */
+    PlayQueue::Beside beside(const std::string& id);
+    static constexpr size_t kMaxBeside = 200;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
     /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */
@@ -123,6 +129,7 @@ private:
     Save save_;
     std::function<bool(const std::string&, std::string&)> library_;
     std::vector<Entry> items_;   // elöl a legutóbb használt
+    std::vector<std::pair<std::string, std::string>> beside_;   // a legutóbb kért mappa filmjei: azonosító, útvonal (a sor újraindítás után is ismerje)
     bool resume_ = true;
     bool night_ = false;
     Settings subStyle_;                               // ami eltér az alapértéktől

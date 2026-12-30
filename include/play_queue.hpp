@@ -22,6 +22,8 @@
  *   azonnal leáll; zene előtt a videó leállítást kap, és a zene csak a visszajelzése után indul, a sor saját szálán (a
  *   hívó, pl. a híd szála nem vár). A film vége után, és ha zene után videó következik, szintén a saját szál lép tovább;
  *   a FilePlayer (és a streamer) ilyenkor „nincs következő” választ kap.
+ * - Egyetlen film indításakor a mappájának többi filmje is a sorba kerül (QueueItem::beside). Ezek közt léptetni lehet, de a film
+ *   végén magától egyik sem indul; amit a felhasználó maga tett a sorba, az igen.
  */
 #include <atomic>
 #include <chrono>
@@ -46,6 +48,7 @@ struct QueueItem {
     double duration = 0.0;
     /** A sorban mindig az azonosítóból jön (kindOf): a „v_” kezdetű a VideoStore videója. */
     Kind kind = Kind::Music;
+    bool beside = false;   // nem kérték: a megnyitott film mappájából került a sorba
     static Kind kindOf(const std::string& id) { return id.rfind("v_", 0) == 0 ? Kind::Video : Kind::Music; }
 };
 
@@ -112,6 +115,13 @@ public:
 
     /** Új sor és lejátszás a start indexű tételtől (nem nyitható tételnél a következőtől). Keverésnél a start az első. */
     bool play(std::vector<QueueItem> items, size_t start, std::string* error = nullptr);
+    /** Egy film szomszédai a mappájában, a film előtt és után állók. */
+    struct Beside { std::vector<QueueItem> before, after; };
+    /**
+     * Az imént egyedül elindított film szomszédainak hozzáadása később: a read (a lemezt olvassa) külön szálon fut, a film közben megy.
+     * Ha közben a sor megváltozott, nem történik semmi. Új kérés a még el nem kezdett régit leváltja.
+     */
+    void addBeside(std::function<Beside()> read);
     /** Új sor beállítása a start indexű tételtől, azonnali lejátszás nélkül. */
     bool load(std::vector<QueueItem> items, size_t start, std::string* error = nullptr);
     /** Ugrás a sor egy tételére. */
@@ -253,9 +263,11 @@ private:
 
     /** Az i. tétel után következő indexe (ismétlés szerint); -1: nincs. */
     int nextIndexLocked(size_t i) const;
+    /** Ugyanaz, ha a tétel végén magától indulna: a mappából hozzávett film csak az egész sor ismétlésénél. */
+    int autoNextLocked(size_t i) const;
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
-    /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át). */
+    /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át; 0: egyet sem). */
     bool openIndex(size_t index, int dir, std::string* error);
     /** Az openIndex törzse; gen: ha közben újabb indítás jött, nem csinál semmit. */
     bool openNow(size_t index, int dir, std::string* error, uint64_t gen);
@@ -310,6 +322,14 @@ private:
     std::condition_variable tickCv_;
     bool quit_ = false;
     std::thread tick_;
+
+    void besideLoop();
+    std::mutex besideM_;
+    std::condition_variable besideCv_;
+    std::function<Beside()> besideRead_;
+    uint64_t besideFor_ = 0;                     // az egyedül elindított film jele
+    bool besideQuit_ = false;
+    std::thread beside_;                         // az első kéréskor indul
 };
 
 } // namespace ee_analyzer::player

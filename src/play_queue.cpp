@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <unordered_set>
+#include <utility>
 
 #include "mini_json.hpp"
 
@@ -74,6 +75,12 @@ int PlayQueue::nextIndexLocked(size_t i) const {
     return repeat_ == Repeat::All && !items_.empty() ? 0 : -1;
 }
 
+int PlayQueue::autoNextLocked(size_t i) const {
+    const int j = nextIndexLocked(i);
+    if (j < 0 || static_cast<size_t>(j) == i || repeat_ == Repeat::All) return j;
+    return items_[static_cast<size_t>(j)].item.beside ? -1 : j;
+}
+
 int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item) const {
     std::string id;
     {
@@ -105,6 +112,12 @@ bool PlayQueue::itemFor(uint64_t token, QueueItem& item) const {
 void PlayQueue::setOutput(QueueOutput* out) { out_.store(out); }
 
 PlayQueue::~PlayQueue() {
+    {
+        std::lock_guard<std::mutex> lk(besideM_);
+        besideQuit_ = true;
+    }
+    besideCv_.notify_all();
+    if (beside_.joinable()) beside_.join();
     {
         std::lock_guard<std::mutex> lk(tickM_);
         quit_ = true;
@@ -275,7 +288,7 @@ void PlayQueue::stepFromMusicEnd() {
     {
         std::lock_guard<std::mutex> lk(m_);
         const int i = indexOfLocked(token);
-        next = i < 0 ? -1 : nextIndexLocked(static_cast<size_t>(i));
+        next = i < 0 ? -1 : autoNextLocked(static_cast<size_t>(i));
         if (next < 0 || items_[static_cast<size_t>(next)].item.kind != QueueItem::Kind::Video) return;
     }
     openIndex(static_cast<size_t>(next), +1, nullptr);
@@ -357,9 +370,10 @@ void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
         }
         if (!failed) {
             videoFails_ = 0;
-            next = nextIndexLocked(static_cast<size_t>(i));
+            next = autoNextLocked(static_cast<size_t>(i));
         } else if (!fatal && ++videoFails_ < kMaxSkip) {   // hibás fájl: a következő, egy tétel ismétlésénél is
             next = static_cast<size_t>(i) + 1 < items_.size() ? i + 1 : repeat_ == Repeat::All && items_.size() > 1 ? 0 : -1;
+            if (next >= 0 && repeat_ != Repeat::All && items_[static_cast<size_t>(next)].item.beside) next = -1;
         }
     }
     if (next >= 0) openIndex(static_cast<size_t>(next), +1, nullptr);
@@ -424,7 +438,7 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
         }
         if (!e.empty()) lastError = e;
         skipped.emplace_back(std::move(item), e);
-        if (dir < 0 && index == 0) break;
+        if (dir == 0 || (dir < 0 && index == 0)) break;
         index = dir < 0 ? index - 1 : index + 1;
     }
     if (error) *error = lastError;
@@ -436,14 +450,56 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
     }
     return false;
 }
+void PlayQueue::addBeside(std::function<Beside()> read) {
+    uint64_t uid;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (items_.size() != 1) return;
+        uid = items_[0].uid;
+    }
+    std::lock_guard<std::mutex> lk(besideM_);
+    besideRead_ = std::move(read);
+    besideFor_ = uid;
+    if (!beside_.joinable()) beside_ = std::thread([this] { besideLoop(); });
+    besideCv_.notify_all();
+}
+
+void PlayQueue::besideLoop() {
+    std::unique_lock<std::mutex> l(besideM_);
+    for (;;) {
+        besideCv_.wait(l, [this] { return besideQuit_ || besideRead_; });
+        if (besideQuit_) return;
+        const auto read = std::exchange(besideRead_, nullptr);
+        const uint64_t uid = besideFor_;
+        l.unlock();
+        Beside b = read();
+        if (!b.before.empty() || !b.after.empty()) {
+            std::lock_guard<std::mutex> lk(m_);
+            if (items_.size() == 1 && items_[0].uid == uid) {
+                for (auto* v : { &b.before, &b.after }) for (auto& it : *v) it.beside = true;
+                std::vector<Entry> before = makeEntriesLocked(std::move(b.before)), after = makeEntriesLocked(std::move(b.after));
+                items_.insert(items_.begin(), std::make_move_iterator(before.begin()), std::make_move_iterator(before.end()));
+                items_.insert(items_.end(), std::make_move_iterator(after.begin()), std::make_move_iterator(after.end()));
+                shuffle_ = false;   // a részek sorrendben követik egymást
+                original_.clear();
+                reindexLocked();
+                changedLocked();
+            }
+        }
+        l.lock();
+    }
+}
+
 bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* error) {
     if (items.empty()) {
         if (error) *error = "empty";
         return false;
     }
     if (items.size() > kMaxItems) items.resize(kMaxItems);
+    const bool beside = std::any_of(items.begin(), items.end(), [](const QueueItem& it) { return it.beside; });
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (beside) shuffle_ = false;   // a részek sorrendben követik egymást
         items_ = makeEntriesLocked(std::move(items));
         start = std::min(start, items_.size() - 1);
         original_.clear();
@@ -459,7 +515,7 @@ bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* er
         currentUid_ = items_[start].uid;
         changedLocked();
     }
-    return openIndex(start, +1, error);
+    return openIndex(start, beside ? 0 : +1, error);   // a kért film helyett a mappa másik filmje ne induljon
 }
 
 bool PlayQueue::load(std::vector<QueueItem> items, size_t start, std::string* error) {
@@ -719,6 +775,9 @@ std::string PlayQueue::docLocked(int index) const {
                     "\",\"shuffle\":" + (shuffle_ ? "true" : "false") + ",\"items\":[";
     for (size_t i = 0; i < items_.size(); ++i) s += (i ? "," : "") + itemJson(items_[i].item);
     s += "]";
+    std::string beside;
+    for (size_t i = 0; i < items_.size(); ++i) if (items_[i].item.beside) beside += (beside.empty() ? "" : ",") + std::to_string(i);
+    if (!beside.empty()) s += ",\"beside\":[" + beside + "]";
     if (shuffle_) {
         // a keverés előtti sorrend a tételek indexeivel
         s += ",\"original\":[";
@@ -746,6 +805,10 @@ bool PlayQueue::restore(const std::string& doc) {
     if (doc.empty() || !json::parse(doc, v)) return false;
     const json::Value* arr = v.get("items");
     if (!arr || arr->type != json::Value::Type::Array) return false;
+    std::unordered_set<size_t> beside;
+    if (const json::Value* b = v.get("beside"); b && b->type == json::Value::Type::Array)
+        for (const auto& e : b->arr)
+            if (const double d = e.numberOr(-1.0); d >= 0 && d < static_cast<double>(kMaxItems)) beside.insert(static_cast<size_t>(d));
     std::vector<QueueItem> items;
     for (const auto& e : arr->arr) {
         if (items.size() >= kMaxItems) break;
@@ -757,6 +820,7 @@ bool PlayQueue::restore(const std::string& doc) {
         it.artist = str("artist");
         it.album = str("album");
         if (const json::Value* d = e.get("duration")) it.duration = d->numberOr(0.0);
+        it.beside = beside.count(static_cast<size_t>(&e - arr->arr.data())) > 0;
         items.push_back(std::move(it));
     }
     if (items.empty()) return false;

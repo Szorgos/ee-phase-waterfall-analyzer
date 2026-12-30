@@ -3,6 +3,7 @@
  * @brief Videó a lejátszási sorban, motoroldal (lásd video_controller.hpp).
  */
 #include "video_controller.hpp"
+#include "film_folder.hpp"
 #include "video_types.hpp"
 
 #include <algorithm>
@@ -206,18 +207,19 @@ bool VideoStore::resolve(const std::string& id, std::string& path) const {
         std::lock_guard<std::mutex> lk(m_);
         for (const auto& e : items_)
             if (e.id == id) { path = e.path; return true; }
+        for (const auto& [b, p] : beside_)
+            if (b == id) { path = p; return true; }
     }
     return library_ && library_(id, path);
 }
 
 void VideoStore::started(const std::string& id) {
     std::string path;
-    if (!library_) return;
     {
         std::lock_guard<std::mutex> lk(m_);
         if (findLocked(id)) return;
     }
-    if (!library_(id, path)) return;
+    if (!resolve(id, path)) return;
     std::lock_guard<std::mutex> lk(m_);
     if (findLocked(id)) return;
     Entry e;
@@ -242,12 +244,31 @@ bool VideoStore::item(const std::string& id, QueueItem& out) const {
         }
     lk.unlock();
     std::string path;
-    if (!library_ || !library_(id, path)) return false;
+    if (!resolve(id, path)) return false;
     out = QueueItem{};
     out.id = id;
     out.title = stem(path);
     out.kind = QueueItem::Kind::Video;
     return true;
+}
+
+PlayQueue::Beside VideoStore::beside(const std::string& id) {
+    std::string path;
+    if (!resolve(id, path) || isVideoUrl(path)) return {};
+    const FilmFolder f = filmFolder(path, kMaxBeside);
+    if (f.paths.size() < 2) return {};
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        beside_.clear();
+        for (const auto& p : f.paths) beside_.emplace_back("v_" + media::hashId(p), p);
+        saveLocked();
+    }
+    PlayQueue::Beside b;
+    for (size_t i = 0; i < f.paths.size(); ++i) {
+        QueueItem it;
+        if (i != f.at && item("v_" + media::hashId(f.paths[i]), it)) (i < f.at ? b.before : b.after).push_back(std::move(it));
+    }
+    return b;
 }
 
 void VideoStore::known(const std::string& id, double& duration, double& position) const {
@@ -384,7 +405,9 @@ std::string VideoStore::docLocked() const {
              (e.settings.empty() ? "" : ",\"settings\":" + settingsJson(e.settings)) + (e.audioFile.empty() ? "" : ",\"audioFile\":" + q(e.audioFile)) + "}";
         first = false;
     }
-    return s + "]}";
+    s += "]";
+    for (size_t i = 0; i < beside_.size(); ++i) s += (i ? "," : ",\"beside\":[") + q(beside_[i].second);
+    return s + (beside_.empty() ? "}" : "]}");
 }
 std::string VideoStore::doc() const { std::lock_guard<std::mutex> lk(m_); return docLocked(); }
 
@@ -400,6 +423,10 @@ bool VideoStore::load(const std::string& doc) {
         for (const auto& k : kSubStyle)
             if (const json::Value* x = s->get(k.key))
                 if (std::string j = styleJson(k.key, *x); !j.empty() && j != q(k.def)) subStyle_[k.key] = std::move(j);
+    beside_.clear();
+    if (const json::Value* b = v.get("beside"); b && b->type == json::Value::Type::Array)
+        for (const auto& x : b->arr)
+            if (const std::string p = x.stringOr(""); beside_.size() < kMaxBeside && isFilePath(p) && isVideoPath(p)) beside_.emplace_back("v_" + media::hashId(p), p);
     items_.clear();
     if (!arr || arr->type != json::Value::Type::Array) return true;
     for (const auto& x : arr->arr) {
