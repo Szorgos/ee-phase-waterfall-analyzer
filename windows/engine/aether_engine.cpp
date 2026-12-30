@@ -1907,6 +1907,14 @@ int main(int argc, char** argv) {
         setLiveCapPolicy(o);
         upnpService.apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
         playerDsp.setHardwarePref(o.exclHwVolume && !o.asio);
+        // A kikapcsolás előtt: megosztott módban a digitális hangerő és a motor lánca nem érvényes (hangerő-védelem)
+        if (playerOut.exclusiveActive() && !o.exclusive && !o.asio) {
+            std::wstring id = playerOut.wasapi().targetDeviceId();
+            if (id.empty()) id = win::getDefaultRenderDeviceId();
+            const bool safe = player::sharedFallbackSafe(playerDsp.volumeUnity(), playerDsp.chainTransparent(), sources.pluginServes(id));
+            if (player::pauseBeforeSharedSwitch(filePlayer, true, true, safe))
+                std::cout << "[Lejátszó] Kikapcsolt ASIO / kizárólagos mód: megosztott módban hangosabb lehetne, ezért a szám szünetel.\n";
+        }
         if (o.exclusive != playerOut.wantExclusive()) {
             playerOut.setExclusive(o.exclusive);
             std::cout << "[Lejátszó] Kizárólagos mód: " << (o.exclusive ? "be" : "ki") << ".\n";
