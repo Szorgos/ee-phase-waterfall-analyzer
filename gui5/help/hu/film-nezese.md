@@ -5,8 +5,8 @@ lang: hu
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [film, videó, felirat, hangsáv, kép, jelölés, ismétlés, időzítő, kisablak]
-phrases: [két felirat egyszerre, sötét a film, fekete csík a képen, halk a beszéd a filmben, magától álljon le elalváskor, egy jelenetet ismételni, másik hang a filmhez, nagyobb felirat]
+keywords: [film, sorozat, epizód, évad, videó, felirat, hangsáv, kép, jelölés, ismétlés, időzítő, kisablak]
+phrases: [nem indul el a következő rész, két felirat egyszerre, sötét a film, fekete csík a képen, halk a beszéd a filmben, magától álljon le elalváskor, egy jelenetet ismételni, másik hang a filmhez, nagyobb felirat]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
 ---
@@ -19,6 +19,12 @@ checked: 049115a
 3. Kattints egy gombra, és a lapján állítsd be, amit szeretnél. Az Esc bezárja a lapot.
 
 Csak azok a sorok látszanak, amelyeket a géped és a motor is tud.
+
+## Sorozat nézése
+- **Kattints egy részre:** a mappa többi filmje is bekerül ide: [Lejátszási sor](ui:queue.title), sorrendben.
+- **A rész végén magától indul a következő,** ha a fájlnevekből látszik, hogy ugyanannak a sorozatnak a folytatása: például S01E02, 1x02 vagy „2. rész”. Külön filmeknél a program a végén megáll.
+- **Léptetés bármikor:** a [Következő](ui:np.next) és az [Előző](ui:np.prev) gombbal, vagy a Shift+N és a Shift+P billentyűvel.
+- **A hang és a felirat nyelve megmarad:** amit az egyik résznél választasz, azt a többi is megkapja, ha van benne ilyen sáv.
 
 ## Felirat
 - **Kinézet:** három kész stílus közül választhatsz, vagy a [Saját](ui:video.st.custom) gombbal te állítod be a betűt, a színt, a körvonalat és a hátteret. A kinézet minden filmre érvényes; a formázott felirat megtartja a sajátját.
@@ -49,6 +55,7 @@ A [Jelölés ide](ui:video.markHere) megjegyzi a helyet. A jelölések a [Fejeze
 - Mindet átírhatod a [Beállítások](ui:nav.settings) → [Billentyűk](ui:keys.title) lapon.
 
 ## Gyakori hibák
+- **Nem indul el a következő rész.** A fájlnevekből nem derül ki a sorrend, vagy kimaradt egy rész. A [Következő](ui:np.next) gomb ilyenkor is léptet.
 - **Nem tűnik el a fekete csík.** Ha a film szélesebb a képernyőnél, a csík nem a film része. Ilyenkor a [Képarány](ui:video.aspect) sorban a [Kitöltés](ui:video.aspect.fill) segít, de a kép széléből elvesz.
 - **A második felirat felül van.** Ha az első formázott vagy képes, a kettő takarná egymást.
 - **Ismét a film saját hangja szól.** A külön hangfájlt áthelyezték vagy törölték.

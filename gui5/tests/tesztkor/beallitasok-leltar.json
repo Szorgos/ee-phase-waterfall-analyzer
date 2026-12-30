@@ -575,6 +575,16 @@
    "uzenet": null,
    "megj": "az új billentyűre vár (billentyuk.test.tsx)"
   },
+  "key-queuePrev": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
+  "key-queueNext": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "az új billentyűre vár (billentyuk.test.tsx)"
+  },
   "key-open": {
    "fajta": "gomb",
    "uzenet": null,

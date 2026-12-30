@@ -9,7 +9,7 @@ keywords: [exclusivo, WASAPI, ALSA, hog mode, ASIO, DAC]
 phrases: [el navegador se quedó mudo, otros programas no tienen sonido, usar la tarjeta de sonido en exclusiva, saltar el mezclador del sistema]
 related: [hangeszkoz-puffer, dsd, most-szol-jelut, nem-szol-semmi]
 checked: 15b7bf5
-source: a6bf38ae7db5
+source: 2a782e3aa511
 ---
 
 **En resumen:** el reproductor integrado usa la tarjeta de sonido directamente y en exclusiva, para que el sistema no toque

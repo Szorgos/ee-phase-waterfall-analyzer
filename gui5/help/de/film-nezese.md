@@ -5,11 +5,11 @@ lang: de
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [Film, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Timer, kleines Fenster]
-phrases: [zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
+keywords: [Film, Serie, Folge, Staffel, Video, Untertitel, Tonspur, Bild, Lesezeichen, Wiederholung, Timer, kleines Fenster]
+phrases: [die nächste Folge startet nicht, zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: 4930b78ee414
+source: b1fb4499cbcc
 ---
 
 **Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf deren Ton. Alles andere steckt hinter den Knöpfen im Bild.
@@ -20,6 +20,12 @@ source: 4930b78ee414
 3. Klicken Sie auf einen Knopf und stellen Sie auf seiner Seite ein, was Sie möchten. Esc schließt die Seite.
 
 Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
+
+## Eine Serie ansehen
+- **Klicken Sie auf eine Folge:** Auch die anderen Filme des Ordners kommen der Reihe nach in die [Wiedergabeliste](ui:queue.title).
+- **Am Ende startet die nächste von selbst,** wenn die Dateinamen zeigen, dass sie dieselbe Serie fortsetzt: zum Beispiel S01E02, 1x02 oder „Folge 2“. Bei einzelnen Filmen hält das Programm am Ende an.
+- **Jederzeit weiterschalten:** mit den Knöpfen [Nächster](ui:np.next) und [Vorheriger](ui:np.prev) oder mit Umschalt+N und Umschalt+P.
+- **Die Sprache von Ton und Untertiteln bleibt:** Was Sie bei einer Folge wählen, gilt auch für die anderen, wenn es dort eine solche Spur gibt.
 
 ## Untertitel
 - **Aussehen:** Wählen Sie einen von drei fertigen Stilen, oder stellen Sie mit [Eigener](ui:video.st.custom) Schrift, Farbe, Umriss und Hintergrund selbst ein. Das Aussehen gilt für alle Filme; formatierte Untertitel behalten ihr eigenes.
@@ -50,6 +56,7 @@ Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 - Alle lassen sich auf der Seite [Einstellungen](ui:nav.settings) → [Tastenkürzel](ui:keys.title) ändern.
 
 ## Häufige Fehler
+- **Die nächste Folge startet nicht.** Die Reihenfolge geht aus den Dateinamen nicht hervor, oder eine Folge fehlt. Der Knopf [Nächster](ui:np.next) funktioniert auch dann.
 - **Der schwarze Balken bleibt.** Ist der Film breiter als der Bildschirm, gehört der Balken nicht zum Film. In der Zeile [Seitenverhältnis](ui:video.aspect) hilft [Füllen](ui:video.aspect.fill), dabei gehen aber die Bildränder verloren.
 - **Der zweite Untertitel steht oben.** Ist der erste formatiert oder ein Bild, würden sich beide verdecken.
 - **Es läuft wieder der Ton des Films.** Die eigene Tondatei wurde verschoben oder gelöscht.

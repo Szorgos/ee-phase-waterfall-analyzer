@@ -22,6 +22,8 @@ Ha egy billentyű kényelmetlen, vagy mást szoktál meg, válassz helyette más
 3. Ha a billentyű már foglalt, a program megnevezi, mi használja. A [Legyen ez](ui:keys.take) gombbal az új műveleté lesz, a [Másikat választok](ui:keys.other) gombbal újra próbálkozhatsz.
 4. Az átírt billentyű színes. Mellette egy gomb mutatja az eredetit: arra kattintva visszaáll. Mindet egyszerre a [Minden vissza az eredetire](ui:keys.resetAll) gomb állítja vissza.
 
+A billentyűzet lejátszás, előző és következő gombja is működik, amíg az Aqulify ablaka aktív. Macen, és olyan Linux-asztalon, amely ezeket a gombokat maga kezeli, nem jutnak el a programhoz.
+
 A keresőbe a művelet nevét vagy magát a billentyűt is beírhatod.
 
 ## Gyakori hibák
