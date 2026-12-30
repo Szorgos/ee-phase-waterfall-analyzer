@@ -156,7 +156,7 @@ struct Out final : player::PlayerOutput {
 
 static fs::path g_dir;
 static std::string file(const std::string& name) {
-    const auto u = (g_dir / fs::path(std::u8string(name.begin(), name.end()))).u8string();
+    const auto u = (g_dir / fs::path(std::u8string(name.begin(), name.end()))).make_preferred().u8string();
     return std::string(u.begin(), u.end());
 }
 static void wav(const std::string& name, double seconds) {
@@ -689,6 +689,16 @@ static void testSeries() {
         { "12 hajós", "13 kapitány" }, { "Az erdő", "A folyó" }, { "", "" }, { "Nyár", "Nyár" }, { "S", "1x" }, { "2049", "2050" }, { "99999999999999999999", "x99999999999999999999" } });
     CHECK(bad.empty(), "évszám, felbontás, külön film, furcsa név nem folytatás:%s", bad.c_str());
 
+    CHECK(player::seriesFollows("09 Köd", "10 Haza") && !player::seriesFollows("10 Haza", "11 Szél") && player::seriesFollows("10 Haza", "11 Szél", true) && !player::seriesFollows("10 Haza", "12 Szél", true),
+          "„09 Cím” után „10 Cím”; onnan tovább ott, ahol a mappában vezető nullás sorszám van");
+    const auto part = [](const char* n) {
+        player::Episode e;
+        return player::parseEpisode(n, e) ? e.name + "|" + e.series + "|" + std::to_string(e.season) + "|" + std::to_string(e.first) + "|" + std::to_string(e.last) + (e.bare ? "|csak szám" : "") : std::string("nem rész");
+    };
+    CHECK(part("Kikötő (2019) - S01E02E03 - Köd") == "Kikötő (2019)|kikötő 2019|1|2|3" && part("A.Nagy.KIKOTO.s02e10.1080p") == "A Nagy KIKOTO|a nagy kikoto|2|10|10" &&
+          part("Kikötő – 1. évad 2. rész") == "Kikötő|kikötő|1|2|2" && part("Kikötő_07") == "Kikötő|kikötő|-1|7|7|csak szám" && part("01 - Köd") == "||-1|1|1|csak szám" && part("Nyár (2019)") == "nem rész",
+          "a rész adatai, a sorozat neve eredeti írásmóddal (%s; %s)", part("Kikötő (2019) - S01E02E03 - Köd").c_str(), part("Kikötő – 1. évad 2. rész").c_str());
+
     // a sorban: a sorozat megy tovább, a mellette lévő film nem
     const fs::path dir = g_dir / "evad";
     fs::create_directories(dir);
@@ -715,7 +725,29 @@ static void testSeries() {
     CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 5) && r.q.mediaInfo().canNext, "az utolsó rész után a mappa másik filmje nem indul");
     r.q.command("next", 0);
     CHECK(r.videoPlays(3), "a gombbal az is");
+    r.q.setRepeat(PlayQueue::Repeat::All);
+    r.q.jump(2);
+    r.videoPlays(2);
+    r.a.end();
+    CHECK(r.videoPlays(0), "az egész sor ismétlésénél a sorozat a saját részein megy körbe, az elsőtől");
+    r.q.setRepeat(PlayQueue::Repeat::Off);
     r.q.command("stop", 0);
+
+    // vezető nullás sorszámok: a „10”, „11” kezdetű is rész
+    Rig z; z.host();
+    std::vector<QueueItem> v;
+    for (const char* n : { "09 Köd.mkv", "10 Haza.mkv", "11 Szél.mkv", "Nyár.mkv" }) {
+        const std::string name = n;
+        std::ofstream(dir / fs::path(std::u8string(name.begin(), name.end()))) << "x";
+        v.push_back(z.v("evad/" + name));
+        v.back().beside = v.size() != 2;
+    }
+    z.q.play(v, 1);
+    z.videoPlays(1);
+    z.a.end();
+    CHECK(z.videoPlays(2), "„10” után a „11” magától");
+    z.a.end();
+    CHECK(waitUntil([&] { return z.status() == "ended"; }) && (sleepMs(400), z.a.count("video_open") == 2), "az utolsó után megáll");
 }
 
 /** Sorozat: az egyik részen választott nyelv a többi résznek is szól, ha ahhoz nincs saját; a program újraindítása után is. */
@@ -752,6 +784,12 @@ static void testSeriesVoice() {
         CHECK(own.get("aid")->num == 2 && own.get("sid")->num == -1 && lang(own, "likeAudio").empty() && !own.get("likeSub"), "akinek saját választása van, az azt kapja");
         set("\"key\":\"aid\",\"value\":0");
         CHECK(lang(open(e2), "likeAudio").empty(), "automatikusra állítva nincs mit átvinni");
+        fs::create_directories(g_dir / "egyik");
+        fs::create_directories(g_dir / "masik");
+        const std::string a1 = name("egyik/01 Köd.mkv"), a12 = name("egyik/12 Haza.mkv"), b2 = name("masik/02 Szél.mkv");
+        open(a1);
+        set("\"key\":\"aid\",\"value\":2");
+        CHECK(lang(open(a12), "likeAudio") == "hun/Szinkron" && lang(open(b2), "likeAudio").empty(), "ha a névben csak sorszám van, a mappa jelenti a sorozatot");
         QueueItem net;
         std::string e;
         r.store.addUrl("https://pelda.hu/Titkos%20S01E01.mkv", net, &e);
@@ -763,7 +801,7 @@ static void testSeriesVoice() {
         CHECK(r.ctl.stateJson().find("\"aid\":2") != std::string::npos && r.store.doc().find("Titkos") == std::string::npos, "hálózati film neve nem kerül a lemezre");
     });
     VideoStore bad;
-    CHECK(bad.load("{\"items\":[],\"series\":[{\"title\":5},[],{\"title\":\"A S01E01\",\"audio\":{\"lang\":7}},3]}") && bad.seriesVoice("A S01E02", true).empty(), "elrontott mentés: nem számít");
+    CHECK(bad.load("{\"items\":[],\"series\":[{\"title\":5},[],{\"title\":\"A S01E01\",\"audio\":{\"lang\":7}},3]}") && bad.doc().find("\"lang\":\"\"") != std::string::npos, "elrontott mentés: nem számít");
 }
 
 /** Egyetlen film indítása: a mappájának többi filmje is a sorba kerül, és léptetni lehet köztük. Külön filmek: magától egyik sem indul. */
@@ -799,20 +837,34 @@ static void testBeside() {
         CHECK(waitUntil([&] { return r.q.size() == 4; }) && titles(r.q) == all && r.q.currentIndex() == 1 && !r.q.shuffle(),
               "a mappa filmjei számsorrendben köré kerülnek, keverés nélkül (%s)", titles(r.q).c_str());
         CHECK(r.a.audible && r.a.count("video_open") == 1 && r.q.mediaInfo().canNext, "a film közben megy tovább, és van következő");
-        CHECK(!r.saved("\"path\":\"" + file("sorozat/Film 3-as.MKV")), "a meg nem nézett részek nem kerülnek a megnyitottak közé");
+        CHECK(!r.saved("\"path\":\"" + media::jsonEscape(file("sorozat/Film 3-as.MKV"))), "a meg nem nézett részek nem kerülnek a megnyitottak közé");
         r.a.end();
         CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 1), "a végén magától nem indul a mappa következő filmje");
         r.q.command("next", 0);
-        CHECK(r.videoPlays(2) && waitUntil([&] { return r.saved("\"path\":\"" + file("sorozat/Film 3-as.MKV")); }), "a Következő gombra igen, és onnantól megnyitott film");
+        CHECK(r.videoPlays(2) && waitUntil([&] { return r.saved("\"path\":\"" + media::jsonEscape(file("sorozat/Film 3-as.MKV"))); }), "a Következő gombra igen, és onnantól megnyitott film");
         r.q.command("previous", 0);
         CHECK(r.videoPlays(1), "az Előző visszalép");
         r.q.jump(3);
         CHECK(r.videoPlays(3), "a sorból kattintva is indul");
         r.q.setRepeat(PlayQueue::Repeat::All);
-        r.a.end();
-        CHECK(r.videoPlays(0), "az egész sor ismétlésénél körbe megy");
-        r.q.setRepeat(PlayQueue::Repeat::Off);
         r.q.jump(1);
+        r.videoPlays(1);
+        const int opens = r.a.count("video_open");
+        r.a.end();
+        CHECK(waitUntil([&] { return r.a.count("video_open") == opens + 1; }) && r.videoPlays(1), "az egész sor ismétlésénél az egyedül kért film ismétlődik, a mappa idegen filmje nem indul");
+        QueueItem asked = r.v("film.mkv");
+        r.q.add({ asked }, false);
+        r.a.end();
+        CHECK(r.videoPlays(4), "a sor végére kért film sorra kerül, a mappa filmjei kimaradnak");
+        r.a.end();
+        CHECK(r.videoPlays(1), "és ismétlésnél vissza az első kért filmre");
+        r.q.remove(4);
+        r.q.setRepeat(PlayQueue::Repeat::Off);
+        std::string list;
+        lists.create("Sorból", r.q.items(), list);
+        player::Playlist saved;
+        CHECK(lists.get(list, saved) && saved.items.size() == 4 && std::none_of(saved.items.begin(), saved.items.end(), [](const QueueItem& i) { return i.beside; }),
+              "a sorból mentett lista minden filmje kért tétel");
         r.videoPlays(1);
         { std::lock_guard<std::mutex> lk(r.docM); videosDoc = r.videosDoc; }
         queueDoc = r.queueDoc;
@@ -840,15 +892,38 @@ static void testBeside() {
     {   // lassú meghajtó: a film nem vár rá, és ha közben mást indítottak, nem keveredik bele
         Rig r; r.host();
         std::atomic<int> reads{ 0 };
-        const auto slow = [&] { sleepMs(300); ++reads; PlayQueue::Beside b; b.after.push_back(r.v("masik.mp4")); return b; };
+        const auto slow = [&reads](const std::atomic<bool>&) { sleepMs(300); ++reads; return player::FilmFolder{ { "/a.mkv", "/b.mkv" }, 0 }; };
+        const auto use = [&](const player::FilmFolder&) { PlayQueue::Beside b; b.after.push_back(r.v("masik.mp4")); return b; };
         r.q.play({ r.v("film.mkv") }, 0);
         const auto t0 = std::chrono::steady_clock::now();
-        r.q.addBeside(slow);
+        r.q.addBeside(slow, use);
         CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(100) && r.videoPlays(0) && reads == 0, "a lassú mappa nem tartja fel a filmet");
         r.q.play({ r.v("árvíz.mkv") }, 0);
         CHECK(waitUntil([&] { return reads == 1; }) && (sleepMs(100), r.q.size() == 1), "közben indított másik filmhez nem kerül hozzá");
-        r.q.addBeside(slow);
-    }   // a megszűnés megvárja a folyamatban lévő olvasást
+        r.q.addBeside(slow, use);
+        CHECK(waitUntil([&] { return r.q.size() == 2; }), "a saját filmjéhez igen");
+    }
+    {   // elakadt meghajtó: a sor megszűnése nem várja meg, és a később visszatérő olvasás már nem nyúl hozzá
+        const auto stuck = std::make_shared<std::atomic<int>>(0);
+        const auto used = std::make_shared<std::atomic<int>>(0);
+        std::chrono::steady_clock::time_point t0;
+        {
+            FilePlayer fp{ std::unique_ptr<player::PlayerOutput>(new Out) };
+            PlayQueue q(fp, [](const std::string&, std::string&) { return false; });
+            QueueItem it;
+            it.id = "v_1";
+            q.play({ it }, 0);
+            q.addBeside([stuck](const std::atomic<bool>& cancel) { *stuck = 1; sleepMs(1500); *stuck = cancel ? 3 : 2; return player::FilmFolder{ { "/a.mkv", "/b.mkv" }, 0 }; },
+                        [used](const player::FilmFolder&) { ++*used; return PlayQueue::Beside{}; });
+            waitUntil([&] { return *stuck == 1; });
+            t0 = std::chrono::steady_clock::now();
+        }
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(ms < 1000 && *stuck == 1, "elakadt mappánál a kilépés nem vár (%lld ms)", static_cast<long long>(ms));
+        CHECK(waitUntil([&] { return *stuck > 1; }) && (sleepMs(100), *stuck == 3 && *used == 0), "a szál később magától véget ér, jelzést kapott");
+        std::atomic<bool> cancel{ true };
+        CHECK(player::filmFolder(second, 200, cancel).paths.empty(), "a leállítási jelzésre a mappa olvasása abbamarad");
+    }
     {   // a zenetárból: azonnal, a lemez olvasása nélkül
         lib.setRoots({ file("sorozat") });
         CHECK(lib.waitIdle(20000), "a zenetár készen van");

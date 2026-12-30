@@ -76,14 +76,22 @@ int PlayQueue::nextIndexLocked(size_t i) const {
     return repeat_ == Repeat::All && !items_.empty() ? 0 : -1;
 }
 
-int PlayQueue::autoNextLocked(size_t i) const {
-    const int j = nextIndexLocked(i);
-    return j >= 0 && mayFollowLocked(i, static_cast<size_t>(j)) ? j : -1;
+bool PlayQueue::followsLocked(size_t a, size_t b, bool padded) const {
+    return seriesFollows(items_[a].item.title, items_[b].item.title, padded);   // a film címe a fájl neve
 }
 
-bool PlayQueue::mayFollowLocked(size_t from, size_t to) const {
-    const QueueItem& next = items_[to].item;
-    return from == to || !next.beside || repeat_ == Repeat::All || seriesFollows(items_[from].item.title, next.title);   // a film címe a fájl neve
+int PlayQueue::autoNextLocked(size_t i, bool failed) const {
+    if (repeat_ == Repeat::One && !failed) return static_cast<int>(i);
+    const size_t n = items_.size();
+    const bool padded = std::any_of(items_.begin(), items_.end(), [](const Entry& e) { return paddedNumber(e.item.title); });
+    if (i + 1 < n && followsLocked(i, i + 1, padded)) return static_cast<int>(i) + 1;
+    for (size_t j = i + 1; j < n; ++j) if (!items_[j].item.beside) return static_cast<int>(j);
+    if (repeat_ != Repeat::All) return -1;
+    size_t j = 0;
+    while (j < n && items_[j].item.beside) ++j;
+    if (j == n) j = i;
+    while (j > 0 && items_[j - 1].item.beside && followsLocked(j - 1, j, padded)) --j;
+    return failed && j == i ? -1 : static_cast<int>(j);
 }
 
 int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item) const {
@@ -116,13 +124,24 @@ bool PlayQueue::itemFor(uint64_t token, QueueItem& item) const {
 
 void PlayQueue::setOutput(QueueOutput* out) { out_.store(out); }
 
+struct PlayQueue::BesideWork {
+    std::mutex m;
+    std::condition_variable cv;
+    ReadFolder read;
+    std::function<Beside(const FilmFolder&)> use;
+    uint64_t uid = 0;                 // az egyedül elindított film jele
+    std::atomic<bool> quit{ false };
+    bool done = false;                // a szál véget ért
+    PlayQueue* queue = nullptr;       // csak az m alatt, és csak ha nincs quit
+};
+
 PlayQueue::~PlayQueue() {
-    {
-        std::lock_guard<std::mutex> lk(besideM_);
-        besideQuit_ = true;
+    if (beside_) {
+        std::unique_lock<std::mutex> lk(beside_->m);
+        beside_->quit = true;
+        beside_->cv.notify_all();
+        beside_->cv.wait_for(lk, std::chrono::milliseconds(kBesideStopMs), [this] { return beside_->done; });
     }
-    besideCv_.notify_all();
-    if (beside_.joinable()) beside_.join();
     {
         std::lock_guard<std::mutex> lk(tickM_);
         quit_ = true;
@@ -377,8 +396,7 @@ void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
             videoFails_ = 0;
             next = autoNextLocked(static_cast<size_t>(i));
         } else if (!fatal && ++videoFails_ < kMaxSkip) {   // hibás fájl: a következő, egy tétel ismétlésénél is
-            next = static_cast<size_t>(i) + 1 < items_.size() ? i + 1 : repeat_ == Repeat::All && items_.size() > 1 ? 0 : -1;
-            if (next >= 0 && !mayFollowLocked(static_cast<size_t>(i), static_cast<size_t>(next))) next = -1;
+            next = autoNextLocked(static_cast<size_t>(i), true);
         }
     }
     if (next >= 0) openIndex(static_cast<size_t>(next), +1, nullptr);
@@ -455,44 +473,52 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
     }
     return false;
 }
-void PlayQueue::addBeside(std::function<Beside()> read) {
+void PlayQueue::addBeside(ReadFolder read, std::function<Beside(const FilmFolder&)> use) {
     uint64_t uid;
     {
         std::lock_guard<std::mutex> lk(m_);
         if (items_.size() != 1) return;
         uid = items_[0].uid;
     }
-    std::lock_guard<std::mutex> lk(besideM_);
-    besideRead_ = std::move(read);
-    besideFor_ = uid;
-    if (!beside_.joinable()) beside_ = std::thread([this] { besideLoop(); });
-    besideCv_.notify_all();
+    const bool first = !beside_;
+    if (first) { beside_ = std::make_shared<BesideWork>(); beside_->queue = this; }
+    {
+        std::lock_guard<std::mutex> lk(beside_->m);
+        beside_->read = std::move(read);
+        beside_->use = std::move(use);
+        beside_->uid = uid;
+    }
+    if (first) std::thread(besideLoop, beside_).detach();
+    beside_->cv.notify_all();
 }
 
-void PlayQueue::besideLoop() {
-    std::unique_lock<std::mutex> l(besideM_);
-    for (;;) {
-        besideCv_.wait(l, [this] { return besideQuit_ || besideRead_; });
-        if (besideQuit_) return;
-        const auto read = std::exchange(besideRead_, nullptr);
-        const uint64_t uid = besideFor_;
+void PlayQueue::besideLoop(std::shared_ptr<BesideWork> w) {
+    std::unique_lock<std::mutex> l(w->m);
+    while (!w->quit) {
+        if (!w->read) { w->cv.wait(l); continue; }
+        const auto read = std::exchange(w->read, nullptr);
+        const auto use = std::exchange(w->use, nullptr);
+        const uint64_t uid = w->uid;
         l.unlock();
-        Beside b = read();
-        if (!b.before.empty() || !b.after.empty()) {
-            std::lock_guard<std::mutex> lk(m_);
-            if (items_.size() == 1 && items_[0].uid == uid) {
-                for (auto* v : { &b.before, &b.after }) for (auto& it : *v) it.beside = true;
-                std::vector<Entry> before = makeEntriesLocked(std::move(b.before)), after = makeEntriesLocked(std::move(b.after));
-                items_.insert(items_.begin(), std::make_move_iterator(before.begin()), std::make_move_iterator(before.end()));
-                items_.insert(items_.end(), std::make_move_iterator(after.begin()), std::make_move_iterator(after.end()));
-                shuffle_ = false;   // a részek sorrendben követik egymást
-                original_.clear();
-                reindexLocked();
-                changedLocked();
-            }
-        }
+        const FilmFolder f = read(w->quit);   // elakadt meghajtónál itt állhat, a sor közben megszűnhet
         l.lock();
+        if (!w->quit && f.paths.size() > 1) w->queue->insertBeside(uid, use(f));
     }
+    w->done = true;
+    w->cv.notify_all();
+}
+
+void PlayQueue::insertBeside(uint64_t uid, Beside b) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (items_.size() != 1 || items_[0].uid != uid || (b.before.empty() && b.after.empty())) return;
+    for (auto* v : { &b.before, &b.after }) for (auto& it : *v) it.beside = true;
+    std::vector<Entry> before = makeEntriesLocked(std::move(b.before)), after = makeEntriesLocked(std::move(b.after));
+    items_.insert(items_.begin(), std::make_move_iterator(before.begin()), std::make_move_iterator(before.end()));
+    items_.insert(items_.end(), std::make_move_iterator(after.begin()), std::make_move_iterator(after.end()));
+    shuffle_ = false;   // a részek sorrendben követik egymást
+    original_.clear();
+    reindexLocked();
+    changedLocked();
 }
 
 bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* error) {

@@ -190,7 +190,11 @@ bool PlaylistStore::relocalizeDefaults(const std::vector<std::pair<std::string, 
     return changed;
 }
 
+/** A listába a felhasználó tette: a mappából hozzávett film jele (beside) itt már nem számít. */
+static void asked(std::vector<QueueItem>& items) { for (auto& it : items) it.beside = false; }
+
 std::string PlaylistStore::create(const std::string& name, std::vector<QueueItem> items, std::string& id) {
+    asked(items);
     const std::string n = cleanName(name);
     if (n.empty()) return "name";
     std::lock_guard<std::mutex> lk(m_);
@@ -229,6 +233,7 @@ std::string PlaylistStore::remove(const std::string& id) {
 }
 
 std::string PlaylistStore::add(const std::string& id, std::vector<QueueItem> items, long position) {
+    asked(items);
     std::lock_guard<std::mutex> lk(m_);
     Playlist* l = findLocked(id);
     if (!l) return "unknown";

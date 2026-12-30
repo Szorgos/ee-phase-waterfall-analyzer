@@ -73,11 +73,8 @@ public:
     bool resolve(const std::string& id, std::string& path) const;
     /** Egy már ismert videó a sorhoz (távolról is kérhető: útvonal nem kell hozzá; a jogot a hívó nézi); false: ismeretlen azonosító. */
     bool item(const std::string& id, QueueItem& out) const;
-    /**
-     * A film mappájának többi filmje a lemezről (lassú lehet: a híd szálán ne hívd). Ezek is lejátszhatók, de a „legutóbb megnyitottak” közé
-     * csak elinduláskor kerülnek. Hálózati címnél és olvashatatlan mappánál üres.
-     */
-    PlayQueue::Beside beside(const std::string& id);
+    /** Egy film mappájának (filmFolder) többi filmje tételként. Ezek is lejátszhatók, de a „legutóbb megnyitottak” közé csak elinduláskor kerülnek. */
+    PlayQueue::Beside beside(const FilmFolder& f);
     static constexpr size_t kMaxBeside = 200;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
@@ -105,9 +102,12 @@ public:
         bool off = false;
         bool empty() const { return !off && lang.empty() && title.empty(); }
     };
-    /** Sorozat (sameSeries) részén választott hang vagy felirat: a többi része is ezt kapja, ha ahhoz nincs saját. Üres: nincs választás. Hálózati címnél nem jegyzi meg. */
+    /**
+     * Sorozat (sameSeries) részén választott hang vagy felirat: a többi része is ezt kapja, ha ahhoz nincs saját. Üres: nincs választás. Hálózati címnél nem
+     * jegyzi meg. Ha a fájlnévben csak sorszám van („01 Cím”), a sorozatot a mappa jelenti.
+     */
     void setSeriesVoice(const std::string& id, bool audio, const Voice& v);
-    Voice seriesVoice(const std::string& title, bool audio) const;
+    Voice seriesVoice(const std::string& id, bool audio) const;
     static constexpr size_t kMaxSeries = 50;
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
@@ -140,7 +140,8 @@ private:
     std::function<bool(const std::string&, std::string&)> library_;
     std::vector<Entry> items_;   // elöl a legutóbb használt
     std::vector<std::pair<std::string, std::string>> beside_;   // a legutóbb kért mappa filmjei: azonosító, útvonal (a sor újraindítás után is ismerje)
-    struct Series { std::string title; Voice audio, sub; };
+    struct Series { std::string title, dir; Voice audio, sub; };   // dir: csak ha a névben nincs sorozatnév
+    static bool ofSeries(const Series& s, const std::string& path);
     std::vector<Series> series_;   // elöl a legutóbb használt; title: egy része
     bool resume_ = true;
     bool night_ = false;

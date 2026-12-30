@@ -10,7 +10,7 @@ namespace ee_analyzer::player {
 
 namespace fs = std::filesystem;
 
-FilmFolder filmFolder(const std::string& path, size_t max) {
+FilmFolder filmFolder(const std::string& path, size_t max, const std::atomic<bool>& cancel) {
     constexpr size_t kMaxEntries = 20000;   // óriási mappánál a szomszédok elmaradnak, a film ettől megy
 #ifdef _WIN32
     const size_t cut = path.find_last_of("/\\");
@@ -23,7 +23,7 @@ FilmFolder filmFolder(const std::string& path, size_t max) {
     std::error_code ec;
     size_t seen = 0;
     for (fs::directory_iterator it(fs::path(std::u8string(dir.begin(), dir.end())), ec), end; !ec && it != end; it.increment(ec)) {
-        if (++seen > kMaxEntries) return {};
+        if (cancel.load() || ++seen > kMaxEntries) return {};
         const auto u = it->path().filename().u8string();
         std::string n(u.begin(), u.end());
         std::error_code fe;

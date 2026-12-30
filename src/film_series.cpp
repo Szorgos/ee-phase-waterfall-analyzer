@@ -7,19 +7,14 @@
 namespace ee_analyzer::player {
 namespace {
 
-struct Part {
-    std::string series;                 // a sorszám előtti rész, kisbetűvel, elválasztók nélkül
-    int season = -1, first = -1, last = -1;
-    int year = 0;
-    bool bare = false;                  // csak egy szám a név végén vagy az elején
-};
-
 bool digit(char c) { return c >= '0' && c <= '9'; }
 
-/** Szavakra bontás: betű, szám és ékezetes betű; kisbetűsen (a magyar és a nyugati ékezetesek is). */
-std::vector<std::string> words(const std::string& s) {
+/** Szavakra bontás: betű, szám és ékezetes betű; kisbetűsen (a magyar és a nyugati ékezetesek is). from: a szavak helye az eredetiben. */
+std::vector<std::string> words(const std::string& s, std::vector<size_t>& from) {
     std::vector<std::string> v(1);
+    from.clear();
     for (size_t i = 0; i < s.size(); ++i) {
+        if (v.back().empty()) { from.resize(v.size()); from.back() = i; }
         const unsigned char c = static_cast<unsigned char>(s[i]), n = i + 1 < s.size() ? static_cast<unsigned char>(s[i + 1]) : 0;
         if (c == 0xE2 && n == 0x80) { i += 2; if (!v.back().empty()) v.emplace_back(); continue; }   // gondolatjel, idézőjel
         if (c == 0xC3 && n >= 0x80 && n <= 0x9E && n != 0x97) { v.back() += { s[i], static_cast<char>(n + 0x20) }; ++i; }   // À–Þ
@@ -29,7 +24,20 @@ std::vector<std::string> words(const std::string& s) {
         else if (!v.back().empty()) v.emplace_back();
     }
     if (v.back().empty()) v.pop_back();
+    from.resize(v.size());
     return v;
+}
+
+/** A név eleje n bájtig, a záró elválasztók nélkül; a „Kikoto.Az.Ejszaka” alakban a pont szóköz. */
+std::string shown(const std::string& s, size_t n) {
+    std::string t = s.substr(0, n);
+    for (bool more = true; more;) {
+        more = false;
+        while (!t.empty() && std::string(" ._-([{").find(t.back()) != std::string::npos) { t.pop_back(); more = true; }
+        if (t.size() >= 3 && t.compare(t.size() - 3, 2, "\xE2\x80") == 0) { t.resize(t.size() - 3); more = true; }
+    }
+    if (t.find(' ') == std::string::npos) std::replace_if(t.begin(), t.end(), [](char c) { return c == '.' || c == '_'; }, ' ');
+    return t;
 }
 
 /** Szám a w szó i. helyén, legfeljebb max jegyű; az i mögé lép. -1: nincs, vagy hosszabb. */
@@ -55,7 +63,7 @@ bool before(const std::string& w) {                                             
 bool season(const std::string& w) { return any(w, { "season", "staffel", "saison", "temporada", "stagione" }); }
 
 /** S01E02, S01E02E03, 1x02 egy szóban. */
-bool code(const std::string& w, Part& p) {
+bool code(const std::string& w, Episode& p) {
     size_t i = w[0] == 's' ? 1 : 0;
     const char mid = i ? 'e' : 'x';
     p.season = number(w, i, 2);
@@ -95,11 +103,15 @@ std::string join(const std::vector<std::string>& w, size_t n) {
     return s;
 }
 
-bool parse(const std::string& name, Part& p) {
-    const std::vector<std::string> w = words(name);
-    const auto at = [&](size_t i, int first) { p.series = join(w, i); p.first = p.last = first; return true; };
+/** padded: a vezető nullás sorszámú mappában a „10 Cím” is sorszám. */
+bool parse(const std::string& name, Episode& p, bool padded) {
+    std::vector<size_t> from;
+    const std::vector<std::string> w = words(name, from);
+    p = Episode{};
+    const auto named = [&](size_t i) { p.series = join(w, i); p.name = i ? shown(name, from[i]) : ""; return true; };
+    const auto at = [&](size_t i, int first) { p.first = p.last = first; return named(i); };
     for (size_t i = 0; i < w.size(); ++i) {
-        if (code(w[i], p)) { p.series = join(w, i); return true; }
+        if (code(w[i], p)) return named(i);
         // S01 E02: két szóban
         if (size_t a = 1, b = 1; w[i][0] == 's' && i + 1 < w.size() && w[i + 1][0] == 'e') {
             const int s = number(w[i], a, 2), e = number(w[i + 1], b, 3);
@@ -125,27 +137,34 @@ bool parse(const std::string& name, Part& p) {
         // elöl álló sorszám: „01 Cím”, „1. Cím”, „1 - Cím”; a „12 dühös ember” szám a címben
         size_t i = name.find_first_of("0123456789"), e = name.find_first_not_of("0123456789", i);
         if (e != std::string::npos && name[e] == ' ') ++e;
-        if (w[0][0] == '0' || (e != std::string::npos && (std::string(".)-_").find(name[e]) != std::string::npos || name.compare(e, 2, "\xE2\x80") == 0))) return at(0, n);
+        if (w[0][0] == '0' || (padded && w[0].size() == 2) || (e != std::string::npos && (std::string(".)-_").find(name[e]) != std::string::npos || name.compare(e, 2, "\xE2\x80") == 0))) return at(0, n);
     }
     if (const int n = plain(w[end - 1]); n >= 0) return at(end - 1, n);
     return false;
 }
 
-bool together(const std::string& x, const std::string& y, Part& a, Part& b) {
-    return parse(x, a) && parse(y, b) && a.series == b.series && (a.season < 0) == (b.season < 0) && a.bare == b.bare &&
+bool together(const std::string& x, const std::string& y, bool padded, Episode& a, Episode& b) {
+    padded = padded || paddedNumber(x) || paddedNumber(y);
+    return parse(x, a, padded) && parse(y, b, padded) && a.series == b.series && (a.season < 0) == (b.season < 0) && a.bare == b.bare &&
            !(a.bare && a.year && b.year && a.year != b.year);
 }
 
 } // namespace
 
-bool sameSeries(const std::string& x, const std::string& y) {
-    Part a, b;
-    return together(x, y, a, b);
+bool parseEpisode(const std::string& name, Episode& out) { return parse(name, out, false); }
+
+bool paddedNumber(const std::string& name) {
+    return name.size() > 2 && name[0] == '0' && digit(name[1]) && !digit(name[2]);
 }
 
-bool seriesFollows(const std::string& prev, const std::string& next) {
-    Part a, b;
-    if (!together(prev, next, a, b)) return false;
+bool sameSeries(const std::string& x, const std::string& y, bool padded) {
+    Episode a, b;
+    return together(x, y, padded, a, b);
+}
+
+bool seriesFollows(const std::string& prev, const std::string& next, bool padded) {
+    Episode a, b;
+    if (!together(prev, next, padded, a, b)) return false;
     if (a.season != b.season) return b.season == a.season + 1 && b.first <= 1;
     return b.first == a.last + 1;
 }

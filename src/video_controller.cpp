@@ -8,10 +8,12 @@
 #include "video_types.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 
 namespace ee_analyzer::player {
 
@@ -261,11 +263,7 @@ bool VideoStore::item(const std::string& id, QueueItem& out) const {
     return true;
 }
 
-PlayQueue::Beside VideoStore::beside(const std::string& id) {
-    std::string path;
-    if (!resolve(id, path) || isVideoUrl(path)) return {};
-    const FilmFolder f = filmFolder(path, kMaxBeside);
-    if (f.paths.size() < 2) return {};
+PlayQueue::Beside VideoStore::beside(const FilmFolder& f) {
     {
         std::lock_guard<std::mutex> lk(m_);
         beside_.clear();
@@ -367,25 +365,42 @@ void VideoStore::setAudioFile(const std::string& id, const std::string& path) {
     saveLocked();
 }
 
+/** A film mappája, ha a nevében sorszám van, de sorozatnév nincs; nullopt: nem sorozat része. */
+static std::optional<std::string> seriesDir(const std::string& path) {
+    Episode e;
+    const std::string name = stem(path);
+    const bool two = name.size() > 2 && std::isdigit(static_cast<unsigned char>(name[0])) && std::isdigit(static_cast<unsigned char>(name[1])) && name[2] == ' ';
+    if (!parseEpisode(name, e) && !(two && parseEpisode("0" + name, e))) return {};   // „10 Cím”: a mappa jelenti a sorozatot
+    return e.series.empty() ? path.substr(0, path.size() - fileName(path).size()) : std::string();
+}
+
+bool VideoStore::ofSeries(const Series& s, const std::string& path) {
+    const auto dir = seriesDir(path);
+    return dir && *dir == s.dir && (!dir->empty() || sameSeries(s.title, stem(path)));
+}
+
 void VideoStore::setSeriesVoice(const std::string& id, bool audio, const Voice& v) {
     std::lock_guard<std::mutex> lk(m_);
     const Entry* e = findLocked(id);
-    if (!e || e->url || !sameSeries(e->title, e->title)) return;
-    const std::string title = e->title;
+    const auto dir = e && !e->url ? seriesDir(e->path) : std::nullopt;
+    if (!dir) return;
     Series s;
-    if (const auto it = std::find_if(series_.begin(), series_.end(), [&](const Series& x) { return sameSeries(x.title, title); }); it != series_.end()) {
+    if (const auto it = std::find_if(series_.begin(), series_.end(), [&](const Series& x) { return ofSeries(x, e->path); }); it != series_.end()) {
         s = *it;
         series_.erase(it);
     }
-    s.title = title;
+    s.title = e->title;
+    s.dir = *dir;
     (audio ? s.audio : s.sub) = v;
     if (!s.audio.empty() || !s.sub.empty()) series_.insert(series_.begin(), std::move(s));
     if (series_.size() > kMaxSeries) series_.resize(kMaxSeries);
     saveLocked();
 }
-VideoStore::Voice VideoStore::seriesVoice(const std::string& title, bool audio) const {
+VideoStore::Voice VideoStore::seriesVoice(const std::string& id, bool audio) const {
+    std::string path;
+    if (!resolve(id, path) || isVideoUrl(path)) return {};
     std::lock_guard<std::mutex> lk(m_);
-    for (const auto& s : series_) if (sameSeries(s.title, title)) return audio ? s.audio : s.sub;
+    for (const auto& s : series_) if (ofSeries(s, path)) return audio ? s.audio : s.sub;
     return {};
 }
 
@@ -440,7 +455,7 @@ std::string VideoStore::docLocked() const {
     for (size_t i = 0; i < beside_.size(); ++i) s += (i ? "," : ",\"beside\":[") + q(beside_[i].second);
     if (!beside_.empty()) s += "]";
     for (size_t i = 0; i < series_.size(); ++i)
-        s += (i ? "," : ",\"series\":[") + std::string("{\"title\":") + q(series_[i].title) + ",\"audio\":" + voiceJson(series_[i].audio) + ",\"sub\":" + voiceJson(series_[i].sub) + "}";
+        s += (i ? "," : ",\"series\":[") + std::string("{\"title\":") + q(series_[i].title) + (series_[i].dir.empty() ? "" : ",\"dir\":" + q(series_[i].dir)) + ",\"audio\":" + voiceJson(series_[i].audio) + ",\"sub\":" + voiceJson(series_[i].sub) + "}";
     return s + (series_.empty() ? "}" : "]}");
 }
 std::string VideoStore::doc() const { std::lock_guard<std::mutex> lk(m_); return docLocked(); }
@@ -464,7 +479,7 @@ bool VideoStore::load(const std::string& doc) {
     series_.clear();
     if (const json::Value* a = v.get("series"); a && a->type == json::Value::Type::Array)
         for (const auto& x : a->arr)
-            if (Series s{ text(x.get("title"), 4096), voiceOf(x.get("audio")), voiceOf(x.get("sub")) }; series_.size() < kMaxSeries && !s.title.empty()) series_.push_back(std::move(s));
+            if (Series s{ text(x.get("title"), 4096), text(x.get("dir"), 4096), voiceOf(x.get("audio")), voiceOf(x.get("sub")) }; series_.size() < kMaxSeries && !s.title.empty()) series_.push_back(std::move(s));
     items_.clear();
     if (!arr || arr->type != json::Value::Type::Array) return true;
     for (const auto& x : arr->arr) {
@@ -733,8 +748,8 @@ bool VideoController::open(const std::string& path, const QueueItem& item, uint6
         const auto track = [&](const char* k) { const auto it = settings_.find(k); return it == settings_.end() ? std::string("0") : it->second; };
         // sorozatnál a másik részen választott nyelv, ha ennél a filmnél nincs saját választás; a sávot az ablak keresi meg, mielőtt a film megszólal
         VideoStore::Voice audio, sub;
-        if (remember && !settings_.count("aid") && audioFile_.empty()) audio = store_.seriesVoice(item.title, true);
-        if (remember && !settings_.count("sid")) sub = store_.seriesVoice(item.title, false);
+        if (remember && !settings_.count("aid") && audioFile_.empty()) audio = store_.seriesVoice(item.id, true);
+        if (remember && !settings_.count("sid")) sub = store_.seriesVoice(item.id, false);
         o.msgs.emplace_back(to, "{\"type\":\"video_open\",\"token\":" + std::to_string(token_) + ",\"path\":" + q(path) +
                                     ",\"start\":" + num(start) + ",\"paused\":false,\"device\":" + q(device) +
                                     ",\"aid\":" + track("aid") + ",\"sid\":" + (sub.off ? "-1" : track("sid")) + ",\"screen\":" + q(screen_) +

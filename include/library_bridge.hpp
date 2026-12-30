@@ -547,7 +547,9 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
             const bool ok = doPlay ? queue.play(std::move(items), start, &e)
                                    : queue.load(std::move(items), start, &e);
             if (!ok) return fail("queue", e);
-            if (readFolder) queue.addBeside([videos, film] { return videos->beside(film); });
+            if (std::string path; readFolder && videos->resolve(film, path) && !player::isVideoUrl(path))
+                queue.addBeside([path](const std::atomic<bool>& cancel) { return player::filmFolder(path, player::VideoStore::kMaxBeside, cancel); },
+                                [videos](const player::FilmFolder& f) { return videos->beside(f); });
             return queue.json();
         }
         if (type == "queue_jump") {

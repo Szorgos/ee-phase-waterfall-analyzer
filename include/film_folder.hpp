@@ -3,6 +3,7 @@
  * @file film_folder.hpp
  * @brief Egy film mappája: a mellette lévő filmek, természetes sorrendben.
  */
+#include <atomic>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -24,8 +25,9 @@ struct FilmFolder {
 
 /**
  * A film mappájának filmjei (almappák és rejtett fájlok nélkül), legfeljebb max. Az útvonalak eleje betűre a kért filmé, így az azonosítójuk
- * ugyanaz, mint külön megnyitva. A lemezt olvassa: hálózati meghajtónál lassú lehet, ezért a híd szálán ne hívd.
+ * ugyanaz, mint külön megnyitva. A lemezt olvassa: hálózati meghajtónál lassú lehet, ezért a híd szálán ne hívd. cancel:
+ * igazra váltva két elem között abbahagyja, és üreset ad.
  */
-FilmFolder filmFolder(const std::string& path, size_t max);
+FilmFolder filmFolder(const std::string& path, size_t max, const std::atomic<bool>& cancel);
 
 } // namespace ee_analyzer::player
