@@ -193,7 +193,7 @@ describe("„Bitpontos” jelvény és a kimenet hangereje", () => {
     const win = src("windows/engine/aether_engine.cpp");
     expect(win).toContain('\\"digital\\":true');
     // Hardveres hangerőnél a motor a végpont hangerejét küldi, `digital` nélkül: erre épül a kizárólagos eset
-    expect(win).toContain("(excl || bridgeExcl) && !dop && !playerDsp.hardwareVolume()");
+    expect(win).toContain("(excl || bridgeExcl || held) && !dop && !playerDsp.hardwareVolume()");
     expect(win).toContain("digitalVolume ? playerDsp.volumeJson() : endpointVolumeJson(");
   });
 

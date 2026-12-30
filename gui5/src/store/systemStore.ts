@@ -23,6 +23,7 @@ import { askEngineState } from "@/ws/stateAsks";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { relayErrorText } from "@/utils/engineTexts";
+import { heldOutput, heldOutputText } from "@/utils/heldOutput";
 
 export type ActiveModalId =
   | null
@@ -56,6 +57,8 @@ export interface ToastItem {
   action?: ToastAction;
   tag?: string;
 }
+
+const HELD_OUTPUT_TOAST_TAG = "held-output";
 
 export interface PairRequestData {
   requestId: string;
@@ -565,6 +568,10 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   ingestServerMessage: (msg) => {
     if (msg.type === "status") {
       const st = msg as EngineStatusMessage;
+      const { lastStatus: before, audioOpts } = get();
+      const hwVolume = audioOpts.exclHwVolume === true;
+      const heldBefore = heldOutput(before, hwVolume);
+      const held = heldOutput(st, hwVolume);
       set((prev) => {
         const isV2 = isLoadAdvisorV2(st.loadAdvisor);
         const phase = st.loadAdvisor?.phase;
@@ -580,6 +587,12 @@ export const useSystemStore = create<SystemState>((set, get) => ({
           ...(clearPending ? { laPending: false } : {}),
         };
       });
+      // Csak a bekövetkezéskor szól, nem minden állapotüzenetnél; ha a zene újra szól, az értesítés eltűnik
+      if (held && held.kind !== heldBefore?.kind) {
+        get().showToast(heldOutputText(useAppStore.getState().lang, held), "warn", 9000, undefined, HELD_OUTPUT_TOAST_TAG);
+      } else if (!held && heldBefore) {
+        get().dismissToastsByTag(HELD_OUTPUT_TOAST_TAG);
+      }
       return;
     }
 

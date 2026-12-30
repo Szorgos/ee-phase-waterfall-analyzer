@@ -1,28 +1,18 @@
 import { useState } from "react";
 import { FolderCog, ShieldAlert } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { translate, type LangCode } from "@/i18n";
+import { translate } from "@/i18n";
 import { sliderReset } from "@/components/sliderReset";
 import { useAppStore } from "@/store/appStore";
 import { DEFAULT_AUDIO_OPTS, useSystemStore } from "@/store/systemStore";
 import { useVideoPackageStore } from "@/store/videoPackageStore";
 import { preloadStatusText } from "@/utils/preloadStatus";
+import { asioErrorReason, exclusiveErrorReason, heldOutput, heldOutputText, sharedInstead } from "@/utils/heldOutput";
 import { macFound, macProblem } from "@/views/nowplaying/VideoPackageMac";
 import { QuietRow } from "./QuietRow";
 import { SetCard, SetMore, SetRow, SetSwitch } from "./SettingsRows";
 
-/**
- * Az ASIO-hibakód lefordított oka (`ao.asioErr_<kód>`); ismeretlen kódnál általános
- * szöveg a kóddal (`ao.asioErr_other`), nem a nyers fordítási kulcs.
- */
-export function asioErrorReason(lang: LangCode, code: string): string {
-  const key = `ao.asioErr_${code}`;
-  const translated = translate(lang, key, { code });
-  if (translated !== key) return translated;
-  const fallbackKey = "ao.asioErr_other";
-  const fallback = translate(lang, fallbackKey, { code });
-  return fallback !== fallbackKey ? fallback : code;
-}
+export { asioErrorReason };
 
 /** Csak a maces ablakban: a videóhoz kellő csomag állapota, és ha hiányzik vagy nem használható, a beszerzése. */
 function VideoPackageRow({ t }: { t: (key: string, vars?: Record<string, string | number>) => string }) {
@@ -92,6 +82,8 @@ export function PlayerTab({
   const noPlayer = caps.player !== true;
   const playerDisabled = readOnly || noPlayer;
   const asioPath = lastStatus?.path?.asio;
+  const held = heldOutput(lastStatus, opts.exclHwVolume === true);
+  const sharedReason = sharedInstead(lastStatus);
   const preloadText = preloadStatusText(lang, lastStatus?.preload);
   const hasDop = caps.exclusive === true && caps.dop === true;
   const hasQuiet = caps.quietPlayback === true;
@@ -149,6 +141,13 @@ export function PlayerTab({
               hint={
                 <>
                   {t(exclHintKey)}
+                  {(held?.kind === "exclusive" || sharedReason) && (
+                    <span className="aq-set-warn" data-testid="ao-excl-held">
+                      {held
+                        ? heldOutputText(lang, held)
+                        : t("ao.exclFallback", { reason: exclusiveErrorReason(lang, sharedReason) })}
+                    </span>
+                  )}
                   {isRemote && (
                     <span className="aq-set-warn" title={t("target.remoteForbiddenTooltip")}>
                       <ShieldAlert size={13} aria-hidden="true" /> {t("target.remoteForbiddenTooltip")}
@@ -197,11 +196,9 @@ export function PlayerTab({
                           })}
                         </span>
                       )}
-                      {asioPath?.fallback && asioPath.error && (
-                        <span className="aq-set-warn">
-                          {t("ao.asioFallback", {
-                            reason: asioErrorReason(lang, asioPath.error),
-                          })}
+                      {held?.kind === "asio" && (
+                        <span className="aq-set-warn" data-testid="ao-asio-held">
+                          {heldOutputText(lang, held)}
                         </span>
                       )}
                       <span className="aq-set-credit">{t("ao.asioCredit")}</span>
