@@ -878,7 +878,11 @@ static void testBeside() {
         library::attachLibrary(cb, lib, r.q, lists, stats, [](const std::string&) {}, nullptr, &r.store);
         r.q.setShuffle(true);
         const std::string reply = cb.queueRequest("queue_play", ask("files", "paths", second), false);
-        CHECK(reply.find("\"items\":[") != std::string::npos && r.videoPlays(r.q.currentIndex()), "a kért film azonnal indul");
+        CHECK(reply.find("\"items\":[") != std::string::npos && waitUntil([&] {
+            const auto items = r.q.items();   // a mappa filmjei közben is megjöhetnek: a sorszáma változhat, az azonosítója nem
+            const int i = r.q.currentIndex();
+            return r.a.audible && r.ctl.info().playing && i >= 0 && static_cast<size_t>(i) < items.size() && items[static_cast<size_t>(i)].id == "v_" + media::hashId(second);
+        }), "a kért film azonnal indul");
         CHECK(waitUntil([&] { return r.q.size() == 4; }) && titles(r.q) == all && r.q.currentIndex() == 1 && !r.q.shuffle(),
               "a mappa filmjei számsorrendben köré kerülnek, keverés nélkül (%s)", titles(r.q).c_str());
         CHECK(r.a.audible && r.a.count("video_open") == 1 && r.q.mediaInfo().canNext, "a film közben megy tovább, és van következő");
@@ -936,20 +940,26 @@ static void testBeside() {
     }
     {   // lassú meghajtó: a film nem vár rá, és ha közben mást indítottak, nem keveredik bele
         Rig r; r.host();
-        std::atomic<int> reads{ 0 };
-        const auto slow = [&reads](const std::atomic<bool>&) { sleepMs(300); ++reads; return player::FilmFolder{ { "/a.mkv", "/b.mkv" }, 0 }; };
+        struct Gate { std::atomic<bool> open{ false }; std::atomic<int> reads{ 0 }; };
+        const auto gate = std::make_shared<Gate>();   // a mappa addig „lassú”, amíg a próba ki nem nyitja
+        const auto slow = [gate](const std::atomic<bool>& cancel) {
+            while (!gate->open && !cancel) sleepMs(2);
+            ++gate->reads;
+            return player::FilmFolder{ { "/a.mkv", "/b.mkv" }, 0 };
+        };
         const auto use = [&](const player::FilmFolder&) { PlayQueue::Beside b; b.after.push_back(r.v("masik.mp4")); return b; };
         r.q.play({ r.v("film.mkv") }, 0);
-        const auto t0 = std::chrono::steady_clock::now();
         r.q.addBeside(slow, use);
-        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(100) && r.videoPlays(0) && reads == 0, "a lassú mappa nem tartja fel a filmet");
+        CHECK(r.videoPlays(0) && gate->reads == 0, "a lassú mappa nem tartja fel a filmet");
         r.q.play({ r.v("árvíz.mkv") }, 0);
-        CHECK(waitUntil([&] { return reads == 1; }) && (sleepMs(100), r.q.size() == 1), "közben indított másik filmhez nem kerül hozzá");
+        gate->open = true;
+        CHECK(waitUntil([&] { return gate->reads == 1; }) && (sleepMs(100), r.q.size() == 1), "közben indított másik filmhez nem kerül hozzá");
         r.q.addBeside(slow, use);
         CHECK(waitUntil([&] { return r.q.size() == 2; }), "a saját filmjéhez igen");
     }
     {   // elakadt meghajtó: a sor megszűnése nem várja meg, és a később visszatérő olvasás már nem nyúl hozzá
         const auto stuck = std::make_shared<std::atomic<int>>(0);
+        const auto drive = std::make_shared<std::atomic<bool>>(false);   // igaz: a meghajtó végre válaszol
         const auto used = std::make_shared<std::atomic<int>>(0);
         std::chrono::steady_clock::time_point t0;
         {
@@ -958,13 +968,14 @@ static void testBeside() {
             QueueItem it;
             it.id = "v_1";
             q.play({ it }, 0);
-            q.addBeside([stuck](const std::atomic<bool>& cancel) { *stuck = 1; sleepMs(1500); *stuck = cancel ? 3 : 2; return player::FilmFolder{ { "/a.mkv", "/b.mkv" }, 0 }; },
+            q.addBeside([stuck, drive](const std::atomic<bool>& cancel) { *stuck = 1; while (!*drive) sleepMs(2); *stuck = cancel ? 3 : 2; return player::FilmFolder{ { "/a.mkv", "/b.mkv" }, 0 }; },
                         [used](const player::FilmFolder&) { ++*used; return PlayQueue::Beside{}; });
             waitUntil([&] { return *stuck == 1; });
             t0 = std::chrono::steady_clock::now();
         }
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        CHECK(ms < 1000 && *stuck == 1, "elakadt mappánál a kilépés nem vár (%lld ms)", static_cast<long long>(ms));
+        CHECK(*stuck == 1, "elakadt mappánál a kilépés nem várja meg (%lld ms)", static_cast<long long>(ms));
+        *drive = true;
         CHECK(waitUntil([&] { return *stuck > 1; }) && (sleepMs(100), *stuck == 3 && *used == 0), "a szál később magától véget ér, jelzést kapott");
         std::atomic<bool> cancel{ true };
         CHECK(player::filmFolder(second, 200, cancel).paths.empty(), "a leállítási jelzésre a mappa olvasása abbamarad");
