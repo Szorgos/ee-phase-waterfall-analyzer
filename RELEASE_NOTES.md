@@ -13,12 +13,19 @@ Javító kiadás: a legfontosabb egy összeomlás javítása felmintavételezés
 
 **Javítások**
 - **Összeomlás felmintavételezésnél:** ha a felmintavételezés be volt kapcsolva a libsoxr motorral, és egy szám vége után újat indítottál, a program ASIO-n vagy kizárólagos módban leállhatott. Ritkábban a sor szerkesztése vagy az ismétlés bekapcsolása is kiválthatta a szám végén, bármelyik kimeneten.
+- **ALAC-fájlok:** egyes szabályos, a szokásosnál rövidebb csomagokból álló ALAC-fájloktól a program összeomolhatott, a hosszabbaknál torz volt a hang.
 - **Számváltás felmintavételezésnél:** a régi szám vége már nem szól át az új szám elejére.
 - **Ismétlés:** a hibás hosszúságú fájlok (például egyes MP3-ak) ismétlése nem szakad meg, és a második körtől nincs kattanás.
 - **Film vége:** a film utolsó pillanatában megnyomott szünet nem lépteti tovább a sort.
 - **Jelölések:** a módosítás a párosított telefonokon is azonnal megjelenik.
 - **Kisablak Linuxon:** a kattintásra és a billentyűkre nem vár a következő eseményig.
 - **Profil betöltése:** ha egy szükséges fájl hiányzik, a gomb megmondja az okát.
+
+**Hangerő-védelem (Windows)**
+- **Kiesett ASIO vagy kizárólagos mód:** eddig a zene a Windows szokásos kimenetén szólt tovább, ahol az Aqulifyban beállított halkítás nem hat, így váratlanul hangosabb lehetett. ASIO-nál mostantól a helyén szünetel; kizárólagos módnál csak akkor szól tovább, ha ott biztosan nem hangosabb. A program kiírja az okot, a Lejátszás gomb újrapróbálja.
+- **Kikapcsolás zene közben:** ha te kapcsolod ki az ASIO-t vagy a kizárólagos módot, és a zene hangosabb lehetne, a szám szünetel. A Lejátszás gombbal indul tovább.
+- **A hangerő megmarad:** ASIO-n és kizárólagos módban a program újraindítás után is a beállított hangerőn indul. Eddig teljes hangerőn kezdett.
+- **Halk kezdés:** új lejátszásnál az első pár ezredmásodperc sem hangosabb a beállítottnál (Linuxon és macOS-en is).
 
 **Apró újdonság**
 - **Látod, mit hallasz:** ha az Equalizerben vagy a Convolverben „Eredeti” állásra váltasz, a görbe a 0 dB-es vonalra simul, „Feldolgozott” állásban visszatér. A beállításodat közben halvány, szaggatott vonal mutatja.
