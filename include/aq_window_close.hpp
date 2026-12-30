@@ -14,13 +14,22 @@ namespace aq_window_close {
 /** Ennyi ideje van a lapnak jelezni, hogy a kérdés látszik (ms). */
 constexpr int kAnswerMs = 1500;
 
+enum class Engine {
+    running,
+    stopped,
+    exiting   // a felhasználó a tálcán kilépett: a motor az ablak bezárása után áll le
+};
+
 /**
- * A kérdés a lapnak. Ha a motor nem fut, nincs miről dönteni: a lap elmenti a függő állításokat, és kérdés nélkül zár.
- * Az aqRequestClose nélküli (még töltődő) lap helyett az ablak zár.
+ * A kérdés a lapnak. Ha a motor nem fut vagy épp kilép, nincs miről dönteni: a lap elmenti a függő állításokat, és
+ * kérdés nélkül zár. Az aqRequestClose nélküli (még töltődő) lap helyett az ablak zár.
  */
-constexpr const char* askScript(bool engineRunning) {
-    return engineRunning ? "window.aqRequestClose ? window.aqRequestClose(true) : window.aetherCloseWindow('tray')"
-                         : "window.aqRequestClose ? window.aqRequestClose(false) : window.aetherCloseWindow('tray')";
+constexpr const char* askScript(Engine engine) {
+    switch (engine) {
+        case Engine::stopped: return "window.aqRequestClose ? window.aqRequestClose(false) : window.aetherCloseWindow('tray')";
+        case Engine::exiting: return "window.aqRequestClose ? window.aqRequestClose('exiting') : window.aetherCloseWindow('tray')";
+        default: return "window.aqRequestClose ? window.aqRequestClose(true) : window.aetherCloseWindow('tray')";
+    }
 }
 
 class Controller {
@@ -40,6 +49,15 @@ public:
         return Action::ask;
     }
 
+    /** Kilépés a tálcáról: nincs kérdés, a határidő végén az ablak mindenképp zárul (a látszó kérdés sem tartja nyitva). */
+    Action exit() {
+        if (allowed_) return Action::close;
+        if (exiting_) return Action::wait;
+        exiting_ = waiting_ = true;
+        ++ticket_;
+        return Action::ask;
+    }
+
     /** Az utolsó kérdés sorszáma: egy korábbi kérdés határideje nem zárhatja be az ablakot. */
     int ticket() const { return ticket_; }
 
@@ -51,7 +69,7 @@ public:
     }
 
     /** A lap jelzett (a kérdés látszik), vagy a felhasználó elvetette a kérdést: az ablak nyitva marad. */
-    void answered() { waiting_ = false; }
+    void answered() { waiting_ = exiting_; }
 
     /** A bezárás eldőlt: a következő kérés már zár. */
     void allow() { allowed_ = true; }
@@ -59,6 +77,7 @@ public:
 private:
     bool allowed_ = false;
     bool waiting_ = false;
+    bool exiting_ = false;
     int ticket_ = 0;
 };
 

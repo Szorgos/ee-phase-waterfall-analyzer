@@ -740,7 +740,7 @@ int main(int argc, char* argv[]) {
     // Tálca „Kilépés”: a nyitott felületablak se maradjon motor nélkül. A systemctl stop és a csomagfrissítés
     // újraindítása nem jár ezen az úton, ott az ablak nyitva marad.
     const auto quitFromTray = [] {
-        if (const int n = terminateOwnProcesses("aqulify-gui"))
+        if (const int n = terminateOwnProcesses("aqulify-gui", 500))   // a felület utolsó mentését a motor még megkapja
             std::cout << "[Tálca] Kilépés: bezárási jelzés " << n << " nyitott felületnek.\n";
         if (g_node) g_node->quit();
     };

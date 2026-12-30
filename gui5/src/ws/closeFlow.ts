@@ -46,11 +46,11 @@ export function closeWindowSafely(action: "tray" | "quit"): void {
   if (!sendEngineMessage({ type: "get_eq_response", seq })) finish();
 }
 
-/** Az ablak bezáró gombja: a megjegyzett választás, vagy a kérdés. Ha a motor nem fut, nincs miről dönteni: bezár. */
-export function onCloseRequested(engineRunning?: boolean): void {
+/** Az ablak bezáró gombja: a megjegyzett választás, vagy a kérdés. Ha a motor nem fut vagy kilép, nincs miről dönteni: bezár. */
+export function onCloseRequested(engine?: boolean | "exiting"): void {
   if (closing) return;
   const { closePref, askClose } = useSystemStore.getState();
-  const engineGone = engineRunning === false && useAppStore.getState().connectionPhase !== "connected";
+  const engineGone = engine === "exiting" || (engine === false && useAppStore.getState().connectionPhase !== "connected");
   if (!engineGone && closePref === "ask") {
     askClose();   // a CloseDialog jelez az ablaknak, amikor a kérdés tényleg látszik
     return;

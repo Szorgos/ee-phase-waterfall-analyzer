@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "../common/gui_window.hpp"
 #include "audio_types.hpp"
 #include "video_types.hpp"
 
@@ -110,29 +111,7 @@ inline bool unpack(const COPYDATASTRUCT* c, Request& r) {
     return true;
 }
 
-/** Az ablak ugyanazé a felhasználóé-e, mint ez a folyamat. (A küldő azonosítóját a küldő adja: tájékoztató erejű.) */
-inline bool sameUser(HWND w) {
-    struct User {
-        std::vector<BYTE> b;
-        PSID sid() { return b.empty() ? nullptr : reinterpret_cast<TOKEN_USER*>(b.data())->User.Sid; }
-        explicit User(HANDLE process) {
-            HANDLE t = nullptr;
-            DWORD n = 0;
-            if (!OpenProcessToken(process, TOKEN_QUERY, &t)) return;
-            GetTokenInformation(t, TokenUser, nullptr, 0, &n);
-            b.resize(n);
-            if (n == 0 || !GetTokenInformation(t, TokenUser, b.data(), n, &n)) b.clear();
-            CloseHandle(t);
-        }
-    };
-    DWORD pid = 0;
-    if (!w || !GetWindowThreadProcessId(w, &pid) || !pid) return false;
-    const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!p) return false;
-    User other(p), own(GetCurrentProcess());
-    CloseHandle(p);
-    return other.sid() && own.sid() && EqualSid(other.sid(), own.sid());
-}
+using ee_analyzer::win::sameUser;
 
 /** Átadás a futó ablaknak; true: átvette. */
 inline bool send(HWND target, const std::vector<std::wstring>& files) {

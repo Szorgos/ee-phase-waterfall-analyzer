@@ -2019,7 +2019,7 @@ struct Core {
     if (sender != window_ || !web_) return YES;
     const auto act = close_.request();
     if (act == aq_window_close::Controller::Action::ask) {
-        [web_ evaluateJavaScript:[NSString stringWithUTF8String:aq_window_close::askScript(true)] completionHandler:nil];
+        [web_ evaluateJavaScript:[NSString stringWithUTF8String:aq_window_close::askScript(aq_window_close::Engine::running)] completionHandler:nil];
         __weak AppDelegate* weakSelf = self;
         __weak NSWindow* asked = window_;   // a menüsorból közben új ablak nyílhat, azt ez a határidő nem zárhatja be
         const int ticket = close_.ticket();
