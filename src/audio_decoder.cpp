@@ -339,7 +339,11 @@ public:
     }
     uint32_t sampleRate() const override { return wav_.sampleRate; }
     uint32_t channels() const override { return wav_.channels; }
-    uint32_t bitsPerSample() const override { return wav_.bitsPerSample; }
+    /** ADPCM-nél 0: veszteséges, a 4 bites kódszó nem a minta bitmélysége. */
+    uint32_t bitsPerSample() const override {
+        const auto f = wav_.translatedFormatTag;
+        return f == DR_WAVE_FORMAT_ADPCM || f == DR_WAVE_FORMAT_DVI_ADPCM ? 0u : wav_.bitsPerSample;
+    }
     uint64_t totalFrames() const override { return wav_.totalPCMFrameCount; }
     size_t read(float* out, size_t frames) override { return static_cast<size_t>(drwav_read_pcm_frames_f32(&wav_, frames, out)); }
     bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame); }
@@ -348,6 +352,195 @@ private:
     ByteCursor cur_;
     drwav wav_{};
     bool ok_ = false;
+};
+
+/** Apple QuickTime AIFF-C "ima4" ADPCM dekóder (csatornánként 34 bájtos csomag = 64 PCM keret). */
+class AiffIma4Decoder : public AudioDecoder {
+public:
+    static constexpr uint32_t kMaxChannels = 16;
+    static constexpr size_t   kPacketBytes = 34;
+    static constexpr size_t   kFramesPerPacket = 64;
+    static constexpr uint32_t kMaxChunks = 65536;
+
+    bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
+        if (!file_.open(path, std::move(src))) return false;
+        if (!file_.seek(0, SEEK_END)) return false;
+        fileSize_ = file_.tell();
+        if (fileSize_ < 12 || !file_.seek(0, SEEK_SET)) return false;
+
+        uint8_t top[12];
+        if (file_.read(top, sizeof(top)) != sizeof(top)) return false;
+        if (std::memcmp(top, "FORM", 4) != 0 || std::memcmp(top + 8, "AIFC", 4) != 0) return false;
+
+        bool foundComm = false;
+        bool foundSsnd = false;
+        uint64_t commPackets = 0;
+        uint64_t pos = 12;
+
+        for (uint32_t iter = 0; iter < kMaxChunks && pos + 8 <= fileSize_; ++iter) {
+            if (!file_.seek(pos, SEEK_SET)) break;
+            uint8_t hdr[8];
+            if (file_.read(hdr, sizeof(hdr)) != sizeof(hdr)) break;
+            const uint32_t size = be32(hdr + 4);
+            const uint64_t dataPos = pos + 8;
+
+            if (std::memcmp(hdr, "COMM", 4) == 0 && !foundComm) {
+                if (size < 22 || dataPos + 22 > fileSize_) return false;
+                uint8_t c[22];
+                if (file_.read(c, sizeof(c)) != sizeof(c)) return false;
+                if (std::memcmp(c + 18, "ima4", 4) != 0) return false;
+                channels_ = be16(c + 0);
+                commPackets = be32(c + 2);
+                sampleRate_ = parseExt80(c + 8);
+                if (channels_ == 0 || channels_ > kMaxChannels || sampleRate_ == 0) return false;
+                foundComm = true;
+            } else if (std::memcmp(hdr, "SSND", 4) == 0 && !foundSsnd) {
+                if (size < 8 || dataPos + 8 > fileSize_) return false;
+                uint8_t s[8];
+                if (file_.read(s, sizeof(s)) != sizeof(s)) return false;
+                const uint32_t offset = be32(s + 0);
+                const uint64_t avail = std::min<uint64_t>(static_cast<uint64_t>(size) - 8, fileSize_ - (dataPos + 8));
+                if (offset > avail) return false;
+                ssndDataStart_ = dataPos + 8 + offset;
+                ssndDataSize_ = avail - offset;
+                foundSsnd = true;
+            }
+
+            if (dataPos > fileSize_ - size) break;
+            uint64_t nextPos = dataPos + size;
+            if ((size & 1u) && nextPos < fileSize_) {
+                uint8_t pad = 0;
+                if (file_.seek(nextPos, SEEK_SET) && file_.read(&pad, 1) == 1 && pad == 0) nextPos += 1;
+            }
+            if (nextPos <= pos) break;
+            pos = nextPos;
+        }
+
+        if (!foundComm || !foundSsnd) return false;
+        const uint64_t groupBytes = static_cast<uint64_t>(channels_) * kPacketBytes;
+        const uint64_t maxPackets = ssndDataSize_ / groupBytes;
+        totalPackets_ = std::min<uint64_t>(commPackets, maxPackets);
+        totalFrames_ = totalPackets_ * kFramesPerPacket;
+        packetBuf_.resize(static_cast<size_t>(channels_) * kFramesPerPacket);
+        return seek(0);
+    }
+
+    uint32_t sampleRate() const override { return sampleRate_; }
+    uint32_t channels() const override { return channels_; }
+    uint32_t bitsPerSample() const override { return 0; }   // ADPCM: veszteséges
+    uint64_t totalFrames() const override { return totalFrames_; }
+
+    size_t read(float* out, size_t frames) override {
+        size_t written = 0;
+        while (written < frames && framePos_ < totalFrames_) {
+            if (bufPos_ >= bufLen_) {
+                if (!decodePacketGroup()) break;
+            }
+            const size_t avail = std::min<size_t>(bufLen_ - bufPos_, static_cast<size_t>(totalFrames_ - framePos_));
+            const size_t take = std::min(frames - written, avail);
+            if (take == 0) break;
+            std::memcpy(out + written * channels_, packetBuf_.data() + bufPos_ * channels_,
+                        take * channels_ * sizeof(float));
+            bufPos_ += take;
+            framePos_ += take;
+            written += take;
+        }
+        return written;
+    }
+
+    bool seek(uint64_t frame) override {
+        if (frame > totalFrames_) frame = totalFrames_;
+        const uint64_t pkt = frame / kFramesPerPacket;
+        const size_t rem = static_cast<size_t>(frame % kFramesPerPacket);
+        curPacket_ = pkt;
+        bufPos_ = 0;
+        bufLen_ = 0;
+        framePos_ = frame;
+        const uint64_t byteOff = ssndDataStart_ + pkt * static_cast<uint64_t>(channels_) * kPacketBytes;
+        if (!file_.seek(byteOff, SEEK_SET)) return false;
+        if (rem > 0 && pkt < totalPackets_) {
+            if (!decodePacketGroup()) return false;
+            bufPos_ = rem;
+        }
+        return true;
+    }
+
+private:
+    static uint32_t parseExt80(const uint8_t p[10]) {
+        if (p[0] & 0x80u) return 0;
+        const uint16_t expRaw = static_cast<uint16_t>(((uint16_t(p[0]) & 0x7Fu) << 8) | p[1]);
+        const uint64_t mant = (static_cast<uint64_t>(be32(p + 2)) << 32) | be32(p + 6);
+        if ((expRaw == 0 && mant == 0) || expRaw == 0x7FFFu) return 0;
+        const int exp = static_cast<int>(expRaw) - 16383 - 63;
+        const double val = std::ldexp(static_cast<double>(mant), exp);
+        if (!(val >= 1.0 && val <= 768000.0)) return 0;
+        return static_cast<uint32_t>(val + 0.5);
+    }
+
+    bool decodePacketGroup() {
+        if (curPacket_ >= totalPackets_) return false;
+        static constexpr int32_t kIndexTable[16] = {
+            -1, -1, -1, -1, 2, 4, 6, 8,
+            -1, -1, -1, -1, 2, 4, 6, 8
+        };
+        static constexpr int32_t kStepTable[89] = {
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+            50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
+            337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+            2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+            15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+        };
+
+        uint8_t raw[kMaxChannels * kPacketBytes];
+        const size_t need = static_cast<size_t>(channels_) * kPacketBytes;
+        if (file_.read(raw, need) != need) return false;
+
+        for (uint32_t ch = 0; ch < channels_; ++ch) {
+            const uint8_t* p = raw + ch * kPacketBytes;
+            const uint16_t hdr = be16(p);
+            int32_t predictor = static_cast<int16_t>(hdr & 0xFF80u);
+            int32_t stepIndex = std::clamp<int32_t>(static_cast<int32_t>(hdr & 0x007Fu), 0, 88);
+            size_t outFrame = 0;
+
+            for (size_t i = 0; i < 32; ++i) {
+                const uint8_t b = p[2 + i];
+                const uint8_t nibs[2] = { static_cast<uint8_t>(b & 0x0Fu), static_cast<uint8_t>((b >> 4) & 0x0Fu) };
+                for (int k = 0; k < 2; ++k) {
+                    const uint8_t nib = nibs[k];
+                    const int32_t step = kStepTable[stepIndex];
+                    int32_t diff = step >> 3;
+                    if (nib & 1u) diff += step >> 2;
+                    if (nib & 2u) diff += step >> 1;
+                    if (nib & 4u) diff += step;
+                    if (nib & 8u) predictor -= diff;
+                    else          predictor += diff;
+                    if (predictor >  32767) predictor =  32767;
+                    if (predictor < -32768) predictor = -32768;
+                    stepIndex = std::clamp(stepIndex + kIndexTable[nib], 0, 88);
+                    packetBuf_[outFrame * channels_ + ch] = static_cast<float>(predictor) / 32768.0f;
+                    ++outFrame;
+                }
+            }
+        }
+        bufPos_ = 0;
+        bufLen_ = kFramesPerPacket;
+        ++curPacket_;
+        return true;
+    }
+
+    InFile file_;
+    uint64_t fileSize_ = 0;
+    uint32_t sampleRate_ = 0;
+    uint32_t channels_ = 0;
+    uint64_t ssndDataStart_ = 0;
+    uint64_t ssndDataSize_ = 0;
+    uint64_t totalPackets_ = 0;
+    uint64_t totalFrames_ = 0;
+    uint64_t curPacket_ = 0;
+    uint64_t framePos_ = 0;
+    std::vector<float> packetBuf_;
+    size_t bufPos_ = 0;
+    size_t bufLen_ = 0;
 };
 
 class FlacDecoder : public AudioDecoder {
@@ -3263,8 +3456,14 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
     }
     if (e == "flac") { auto d = std::make_unique<FlacDecoder>(); if (d->open(path, src)) return d; return fail("A FLAC fájl nem nyitható meg."); }
     if (e == "wav") { auto d = std::make_unique<WavDecoder>(); if (d->open(path, src)) return d; return fail("A WAV fájl nem nyitható meg."); }
-    // AIFF / AIFF-C: ugyanaz a dekóder (dr_wav; a tárolót a fájl fejlécéből ismeri fel), 768 kHz-ig
-    if (e == "aif" || e == "aiff" || e == "aifc") { auto d = std::make_unique<WavDecoder>(); if (d->open(path, src)) return d; return fail("Az AIFF fájl nem nyitható meg."); }
+    // AIFF / AIFF-C: ugyanaz a dekóder (dr_wav; a tárolót a fájl fejlécéből ismeri fel), 768 kHz-ig; ima4 esetén AiffIma4Decoder
+    if (e == "aif" || e == "aiff" || e == "aifc") {
+        auto d = std::make_unique<WavDecoder>();
+        if (d->open(path, src)) return d;
+        auto ima = std::make_unique<AiffIma4Decoder>();
+        if (ima->open(path, src)) return ima;
+        return fail("Az AIFF fájl nem nyitható meg.");
+    }
     if (e == "mp3") { auto d = std::make_unique<Mp3Decoder>(); if (d->open(path, probe, src)) return d; return fail("Az MP3 fájl nem nyitható meg."); }
     if (e == "ogg" || e == "oga") {
         auto d = std::make_unique<VorbisDecoder>();

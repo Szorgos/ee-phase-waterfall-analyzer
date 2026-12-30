@@ -6624,6 +6624,337 @@ static void testDecoder571Fixes() {
     fs::remove_all(tmpDir, ec);
 }
 
+static void testWaveAiff580Fixes() {
+    std::printf("[5.8-WA] WAVE és AIFF javítások, ima4 és korlát-ellenőrzések\n");
+    const fs::path tmpDir = aq_test::tempRoot("aq_player") / "aq_wa_580_test";
+    std::error_code ec;
+    fs::remove_all(tmpDir, ec);
+    fs::create_directories(tmpDir);
+
+    auto u8s = [](const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); };
+    auto writeBin = [&](const std::string& name, const std::vector<uint8_t>& bytes) -> std::string {
+        const std::string p = u8s(tmpDir / name);
+        std::ofstream f(p, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return p;
+    };
+    auto decodeAll = [](AudioDecoder& d) -> std::vector<float> {
+        std::vector<float> out, buf(512 * std::max(1u, d.channels()));
+        while (true) {
+            const size_t n = d.read(buf.data(), 512);
+            if (n == 0) break;
+            out.insert(out.end(), buf.begin(), buf.begin() + n * d.channels());
+            if (out.size() > 1000000) break;
+        }
+        return out;
+    };
+    auto pushU16LE = [](std::vector<uint8_t>& v, uint16_t x) {
+        v.push_back(uint8_t(x & 0xFF)); v.push_back(uint8_t((x >> 8) & 0xFF));
+    };
+    auto pushU32LE = [](std::vector<uint8_t>& v, uint32_t x) {
+        v.push_back(uint8_t(x & 0xFF)); v.push_back(uint8_t((x >> 8) & 0xFF));
+        v.push_back(uint8_t((x >> 16) & 0xFF)); v.push_back(uint8_t((x >> 24) & 0xFF));
+    };
+    auto pushU64LE = [&](std::vector<uint8_t>& v, uint64_t x) {
+        pushU32LE(v, uint32_t(x & 0xFFFFFFFFu)); pushU32LE(v, uint32_t(x >> 32));
+    };
+    auto pushU16BE = [](std::vector<uint8_t>& v, uint16_t x) {
+        v.push_back(uint8_t((x >> 8) & 0xFF)); v.push_back(uint8_t(x & 0xFF));
+    };
+    auto pushU32BE = [](std::vector<uint8_t>& v, uint32_t x) {
+        v.push_back(uint8_t((x >> 24) & 0xFF)); v.push_back(uint8_t((x >> 16) & 0xFF));
+        v.push_back(uint8_t((x >> 8) & 0xFF)); v.push_back(uint8_t(x & 0xFF));
+    };
+    auto pushFourCC = [](std::vector<uint8_t>& v, const char s[4]) {
+        v.insert(v.end(), s, s + 4);
+    };
+    // 44100 Hz IEEE 754 80-bit extended (big-endian)
+    static constexpr uint8_t kExt44100[10] = { 0x40, 0x0E, 0xAC, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+    // 1. BW64 + ds64 a fmt után + 24-bites PCM
+    {
+        std::vector<uint8_t> b;
+        pushFourCC(b, "BW64"); pushU32LE(b, 0xFFFFFFFFu); pushFourCC(b, "WAVE");
+        pushFourCC(b, "fmt "); pushU32LE(b, 16);
+        pushU16LE(b, 1); pushU16LE(b, 2); pushU32LE(b, 44100);
+        pushU32LE(b, 44100 * 6); pushU16LE(b, 6); pushU16LE(b, 24);
+        pushFourCC(b, "ds64"); pushU32LE(b, 28);
+        pushU64LE(b, 100); pushU64LE(b, 24); pushU64LE(b, 4); pushU32LE(b, 0);
+        pushFourCC(b, "data"); pushU32LE(b, 0xFFFFFFFFu);
+        for (int i = 0; i < 4 * 2; ++i) { b.push_back(0x00); b.push_back(0x00); b.push_back(0x40); } // +0.5
+        auto d = openDecoder(writeBin("bw64_ds64_after_fmt.wav", b));
+        const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(d && d->channels() == 2 && d->bitsPerSample() == 24 && pcm.size() == 8 && std::fabs(pcm[0] - 0.5f) < 1e-4f,
+              "BW64 + ds64 a fmt után: 2ch 24-bit, 4 keret (+0.5)");
+    }
+
+    // 2. RF64 hiányzó ds64 chunkkal (adatméret fájlméretből)
+    {
+        std::vector<uint8_t> b;
+        pushFourCC(b, "RF64"); pushU32LE(b, 0xFFFFFFFFu); pushFourCC(b, "WAVE");
+        pushFourCC(b, "fmt "); pushU32LE(b, 16);
+        pushU16LE(b, 1); pushU16LE(b, 1); pushU32LE(b, 48000);
+        pushU32LE(b, 96000); pushU16LE(b, 2); pushU16LE(b, 16);
+        pushFourCC(b, "data"); pushU32LE(b, 0xFFFFFFFFu);
+        for (int i = 0; i < 8; ++i) pushU16LE(b, 0x4000u);
+        auto d = openDecoder(writeBin("rf64_no_ds64.wav", b));
+        const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(d && pcm.size() == 8 && std::fabs(pcm[0] - 0.5f) < 1e-4f,
+              "RF64 ds64 nélkül: fájlméretből dekódolható (%zu minta)", pcm.size());
+    }
+
+    // 3. 48 bájtos WAVE_FORMAT_EXTENSIBLE fmt + 0 méretű data + duplikált fmt (első nyer)
+    {
+        std::vector<uint8_t> b;
+        pushFourCC(b, "RIFF"); pushU32LE(b, 0); pushFourCC(b, "WAVE");
+        pushFourCC(b, "fmt "); pushU32LE(b, 48);
+        pushU16LE(b, 0xFFFEu); pushU16LE(b, 2); pushU32LE(b, 44100);
+        pushU32LE(b, 44100 * 4); pushU16LE(b, 4); pushU16LE(b, 16);
+        pushU16LE(b, 30); // cbSize = 30 (22 szabványos + 8 extra)
+        pushU16LE(b, 16); pushU32LE(b, 3);
+        static constexpr uint8_t kPcmGuid[16] = { 1,0,0,0, 0,0, 16,0, 0x80,0, 0,0xAA,0,0x38,0x9B,0x71 };
+        b.insert(b.end(), kPcmGuid, kPcmGuid + 16);
+        for (int i = 0; i < 8; ++i) b.push_back(0);
+        // Második, hibás 1 csatornás fmt chunk (el kell dobni)
+        pushFourCC(b, "fmt "); pushU32LE(b, 16);
+        pushU16LE(b, 1); pushU16LE(b, 1); pushU32LE(b, 8000);
+        pushU32LE(b, 16000); pushU16LE(b, 2); pushU16LE(b, 16);
+        // 0 méretű data chunk, utána 6 sztereó minta
+        pushFourCC(b, "data"); pushU32LE(b, 0);
+        for (int i = 0; i < 6 * 2; ++i) pushU16LE(b, 0x2000u);
+        auto d = openDecoder(writeBin("ext48_zero_twofmt.wav", b));
+        const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(d && d->channels() == 2 && d->sampleRate() == 44100 && pcm.size() == 12 && std::fabs(pcm[0] - 0.25f) < 1e-4f,
+              "48B extensible fmt + 0 data + duplikált fmt: 2ch 44.1kHz, 6 keret");
+    }
+
+    // 4. Érvénytelen PCM bitmélységek elutasítása (WAV 40-bit, AIFF 33/40/64-bit PCM, AIFC fl32 16-bit)
+    {
+        auto makeBadWav = [&](uint16_t bits) {
+            std::vector<uint8_t> b;
+            pushFourCC(b, "RIFF"); pushU32LE(b, 60); pushFourCC(b, "WAVE");
+            pushFourCC(b, "fmt "); pushU32LE(b, 16);
+            pushU16LE(b, 1); pushU16LE(b, 1); pushU32LE(b, 44100);
+            pushU32LE(b, 44100 * (bits / 8)); pushU16LE(b, uint16_t(bits / 8)); pushU16LE(b, bits);
+            pushFourCC(b, "data"); pushU32LE(b, 16);
+            b.resize(b.size() + 16, 0x55);
+            return writeBin("bad_wav_" + std::to_string(bits) + ".wav", b);
+        };
+        auto makeBadAiff = [&](const char* form, uint16_t bits, const char* comp) {
+            std::vector<uint8_t> b;
+            const uint32_t commSz = comp ? 24u : 18u;
+            pushFourCC(b, "FORM"); pushU32BE(b, 4 + 8 + commSz + 8 + 24); pushFourCC(b, form);
+            pushFourCC(b, "COMM"); pushU32BE(b, commSz);
+            pushU16BE(b, 1); pushU32BE(b, 2); pushU16BE(b, bits);
+            b.insert(b.end(), kExt44100, kExt44100 + 10);
+            if (comp) { pushFourCC(b, comp); b.push_back(0); b.push_back(0); }
+            pushFourCC(b, "SSND"); pushU32BE(b, 24); pushU32BE(b, 0); pushU32BE(b, 0);
+            b.resize(b.size() + 16, 0x55);
+            return writeBin(std::string("bad_aiff_") + form + "_" + std::to_string(bits) + ".aif", b);
+        };
+        CHECK(!openDecoder(makeBadWav(40)), "WAV 40-bit PCM elutasítva");
+        CHECK(!openDecoder(makeBadAiff("AIFF", 33, nullptr)), "AIFF 33-bit PCM elutasítva");
+        CHECK(!openDecoder(makeBadAiff("AIFF", 40, nullptr)), "AIFF 40-bit PCM elutasítva");
+        CHECK(!openDecoder(makeBadAiff("AIFF", 64, nullptr)), "AIFF 64-bit PCM elutasítva");
+        CHECK(!openDecoder(makeBadAiff("AIFC", 16, "fl32")), "AIFC fl32, hibás mintaméret és nem kijövő adathossz: elutasítva (zaj szólna)");
+    }
+
+    // 4b. Ami eddig szólt, az ezután is szóljon: 64 bites egész WAV, túl nagy validBitsPerSample, fl32 rossz mintaméret-mezővel
+    {
+        std::vector<uint8_t> b;
+        pushFourCC(b, "RIFF"); pushU32LE(b, 36 + 32); pushFourCC(b, "WAVE");
+        pushFourCC(b, "fmt "); pushU32LE(b, 16);
+        pushU16LE(b, 1); pushU16LE(b, 2); pushU32LE(b, 44100); pushU32LE(b, 44100 * 16); pushU16LE(b, 16); pushU16LE(b, 64);
+        pushFourCC(b, "data"); pushU32LE(b, 32);
+        for (int i = 0; i < 2; ++i) { pushU64LE(b, 0x4000000000000000ull); pushU64LE(b, 0xC000000000000000ull); }
+        auto d = openDecoder(writeBin("pcm64.wav", b));
+        auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(pcm.size() == 4 && pcm[0] == 0.5f && pcm[1] == -0.5f, "WAV 64 bites egész PCM szól (%zu minta)", pcm.size());
+
+        std::vector<uint8_t> e;
+        static constexpr uint8_t kPcmGuid[16] = { 1,0,0,0, 0,0, 16,0, 0x80,0, 0,0xAA,0,0x38,0x9B,0x71 };
+        pushFourCC(e, "RIFF"); pushU32LE(e, 60 + 8); pushFourCC(e, "WAVE");
+        pushFourCC(e, "fmt "); pushU32LE(e, 40);
+        pushU16LE(e, 0xFFFEu); pushU16LE(e, 1); pushU32LE(e, 44100); pushU32LE(e, 88200); pushU16LE(e, 2); pushU16LE(e, 16);
+        pushU16LE(e, 22); pushU16LE(e, 24); pushU32LE(e, 4); e.insert(e.end(), kPcmGuid, kPcmGuid + 16);
+        pushFourCC(e, "data"); pushU32LE(e, 8);
+        for (int i = 0; i < 4; ++i) pushU16LE(e, 0x4000u);
+        d = openDecoder(writeBin("validbits.wav", e));
+        pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(pcm.size() == 4 && pcm[0] == 0.5f, "WAV: a tárolónál nagyobb validBitsPerSample nem hiba");
+
+        std::vector<uint8_t> f;
+        pushFourCC(f, "FORM"); pushU32BE(f, 4 + 8 + 24 + 8 + 16); pushFourCC(f, "AIFC");
+        pushFourCC(f, "COMM"); pushU32BE(f, 24); pushU16BE(f, 1); pushU32BE(f, 2); pushU16BE(f, 16);
+        f.insert(f.end(), kExt44100, kExt44100 + 10); pushFourCC(f, "fl32"); f.push_back(0); f.push_back(0);
+        pushFourCC(f, "SSND"); pushU32BE(f, 16); pushU32BE(f, 0); pushU32BE(f, 0);
+        pushU32BE(f, 0x3F000000u); pushU32BE(f, 0xBF000000u);
+        d = openDecoder(writeBin("fl32_16.aifc", f));
+        pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(pcm.size() == 2 && pcm[0] == 0.5f && pcm[1] == -0.5f, "AIFC fl32 hibás mintaméret-mezővel, kijövő adathosszal szól");
+    }
+
+    // 4c. Üres data után metaadat: nem szólal meg zajként; lezáratlan (csak a hang kezdetéig tartó) fejlécnél a hang szól
+    {
+        auto wav = [&](const char* name, uint32_t riff, bool list) {
+            std::vector<uint8_t> b;
+            pushFourCC(b, "RIFF"); pushU32LE(b, riff); pushFourCC(b, "WAVE");
+            pushFourCC(b, "fmt "); pushU32LE(b, 16);
+            pushU16LE(b, 1); pushU16LE(b, 1); pushU32LE(b, 44100); pushU32LE(b, 88200); pushU16LE(b, 2); pushU16LE(b, 16);
+            pushFourCC(b, "data"); pushU32LE(b, 0);
+            if (list) { pushFourCC(b, "LIST"); pushU32LE(b, 16); b.resize(b.size() + 16, 0x55); b.resize(b.size() + 32, 0x7F); }
+            else for (int i = 0; i < 8; ++i) pushU16LE(b, 0x4000u);
+            auto d = openDecoder(writeBin(name, b));
+            return d ? decodeAll(*d).size() : size_t{ 0 };
+        };
+        CHECK(wav("ures_list.wav", 60, true) == 0, "üres data + LIST + idegen adat a végén: nincs hang");
+        CHECK(wav("ures_list0.wav", 0, true) == 0, "üres data + LIST, 0-s fejlécmérettel: nincs hang");
+        CHECK(wav("lezaratlan.wav", 36, false) == 8, "lezáratlan fejléc (36): a hang a fájl végéig szól");
+    }
+
+    // 5. AIFF-C QuickTime kódok (none, twos, in24, 42n1), rövid/nem-kipárnázott COMM, duplikált COMM/SSND
+    {
+        auto makeAifc = [&](const std::string& name, const char* form, const char* comp, uint16_t bits,
+                            const std::vector<uint8_t>& ssndPayload, bool omitNameByte = false, bool unpaddedName = false,
+                            bool dupCommSsnd = false) {
+            std::vector<uint8_t> b;
+            std::vector<uint8_t> comm;
+            pushU16BE(comm, 1); pushU32BE(comm, 2); pushU16BE(comm, bits);
+            comm.insert(comm.end(), kExt44100, kExt44100 + 10);
+            if (comp) {
+                pushFourCC(comm, comp);
+                if (!omitNameByte) {
+                    if (unpaddedName) { comm.push_back(4); comm.insert(comm.end(), { 't','e','s','t' }); } // 27 bájt (páratlan, pad nélkül!)
+                    else { comm.push_back(0); comm.push_back(0); }
+                }
+            }
+            pushFourCC(b, "FORM"); pushU32BE(b, 0); pushFourCC(b, form);
+            pushFourCC(b, "COMM"); pushU32BE(b, uint32_t(comm.size()));
+            b.insert(b.end(), comm.begin(), comm.end());
+            // unpaddedName esetén szándékosan nem teszünk 0x00 pad bájtot!
+            if (dupCommSsnd) {
+                pushFourCC(b, "COMM"); pushU32BE(b, 18);
+                pushU16BE(b, 2); pushU32BE(b, 1); pushU16BE(b, 16);
+                b.insert(b.end(), kExt44100, kExt44100 + 10);
+            }
+            pushFourCC(b, "SSND"); pushU32BE(b, uint32_t(8 + ssndPayload.size()));
+            pushU32BE(b, 0); pushU32BE(b, 0);
+            b.insert(b.end(), ssndPayload.begin(), ssndPayload.end());
+            if (ssndPayload.size() & 1u) b.push_back(0);
+            if (dupCommSsnd) {
+                pushFourCC(b, "SSND"); pushU32BE(b, 12); pushU32BE(b, 0); pushU32BE(b, 0);
+                b.insert(b.end(), { 0x7F, 0xFF, 0x7F, 0xFF });
+            }
+            const uint32_t fsz = uint32_t(b.size() - 8);
+            b[4] = uint8_t(fsz >> 24); b[5] = uint8_t(fsz >> 16); b[6] = uint8_t(fsz >> 8); b[7] = uint8_t(fsz);
+            return writeBin(name, b);
+        };
+        const std::vector<uint8_t> pcm16be = { 0x40, 0x00, 0xC0, 0x00 }; // +0.5, -0.5
+        const std::vector<uint8_t> pcm24be = { 0x40, 0x00, 0x00, 0xC0, 0x00, 0x00 };
+        const std::vector<uint8_t> pcm24le = { 0x00, 0x00, 0x40, 0x00, 0x00, 0xC0 };
+
+        auto checkTwo = [&](const std::string& path, const char* label) {
+            auto d = openDecoder(path);
+            const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+            CHECK(d && d->channels() == 1 && pcm.size() == 2 &&
+                  std::fabs(pcm[0] - 0.5f) < 1e-4f && std::fabs(pcm[1] + 0.5f) < 1e-4f, "%s", label);
+        };
+        checkTwo(makeAifc("qt_none.aifc", "AIFC", "none", 16, pcm16be), "AIFC kisbetűs 'none' 16-bit");
+        checkTwo(makeAifc("qt_twos.aifc", "AIFC", "twos", 16, pcm16be), "AIFC QuickTime 'twos' 16-bit");
+        checkTwo(makeAifc("qt_in24.aifc", "AIFC", "in24", 16, pcm24be), "AIFC QuickTime 'in24' 24-bit BE");
+        checkTwo(makeAifc("qt_42n1.aifc", "AIFC", "42n1", 24, pcm24le), "AIFC QuickTime '42n1' 24-bit LE");
+        checkTwo(makeAifc("dmg_no_name.aifc", "AIFC", "NONE", 16, pcm16be, true, false, false), "AIFC COMM név-bájt nélkül");
+        checkTwo(makeAifc("dmg_unpadded.aifc", "AIFC", "NONE", 16, pcm16be, false, true, false), "AIFC COMM nem kipárnázott névvel");
+        checkTwo(makeAifc("dmg_short.aifc", "AIFC", nullptr, 16, pcm16be), "AIFC 18 bájtos rövid COMM");
+        checkTwo(makeAifc("dmg_aiff_sowt.aif", "AIFF", "sowt", 16, pcm16be), "AIFF AIFC-stílusú COMM-mal (BE PCM marad)");
+        checkTwo(makeAifc("dmg_dup.aifc", "AIFC", "NONE", 16, pcm16be, false, false, true), "AIFC duplikált COMM és SSND (első nyer)");
+    }
+
+    // 6. Apple QuickTime AIFF-C 'ima4' dekódolás + seek
+    {
+        std::vector<uint8_t> b;
+        pushFourCC(b, "FORM"); pushU32BE(b, 0); pushFourCC(b, "AIFC");
+        pushFourCC(b, "COMM"); pushU32BE(b, 24);
+        pushU16BE(b, 2); pushU32BE(b, 2); pushU16BE(b, 16); // 2 csatorna, 2 csomag = 128 keret
+        b.insert(b.end(), kExt44100, kExt44100 + 10);
+        pushFourCC(b, "ima4"); b.push_back(0); b.push_back(0);
+        pushFourCC(b, "SSND"); pushU32BE(b, 8 + 2 * 2 * 34); pushU32BE(b, 0); pushU32BE(b, 0);
+        // 2 csomag × 2 csatorna × 34 bájt: ch0 predictor=+0x2000 (stepIdx=0), ch1 predictor=-0x2000 (stepIdx=0), 0 nibble-ök
+        for (int pkt = 0; pkt < 2; ++pkt) {
+            b.push_back(0x20); b.push_back(0x00); b.insert(b.end(), 32, 0x00); // ch0
+            b.push_back(0xE0); b.push_back(0x00); b.insert(b.end(), 32, 0x00); // ch1
+        }
+        const uint32_t fsz = uint32_t(b.size() - 8);
+        b[4] = uint8_t(fsz >> 24); b[5] = uint8_t(fsz >> 16); b[6] = uint8_t(fsz >> 8); b[7] = uint8_t(fsz);
+        auto d = openDecoder(writeBin("qt_ima4_2ch.aifc", b));
+        const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        bool seekOk = false;
+        if (d && pcm.size() == 128 * 2) {
+            std::vector<float> sbuf(16 * 2);
+            seekOk = d->seek(70) && d->read(sbuf.data(), 16) == 16 &&
+                     std::fabs(sbuf[0] - pcm[70 * 2]) < 1e-6f && std::fabs(sbuf[1] - pcm[70 * 2 + 1]) < 1e-6f;
+        }
+        CHECK(d && d->channels() == 2 && d->totalFrames() == 128 && d->bitsPerSample() == 0 && pcm.size() == 256 &&
+              pcm[0] > 0.2f && pcm[1] < -0.2f && seekOk,
+              "AIFC QuickTime 'ima4' 2ch dekódolás (128 keret) és seek");
+    }
+
+    // 7. Korlát-ellenőrzések (rosszindulatúan nagy / alulcsorduló hosszok és darabszámok)
+    {
+        // 7a. fmt cbSize > chunkSize - 18 (alulcsordulás / túlolvasás védelem)
+        std::vector<uint8_t> b1;
+        pushFourCC(b1, "RIFF"); pushU32LE(b1, 44); pushFourCC(b1, "WAVE");
+        pushFourCC(b1, "fmt "); pushU32LE(b1, 20);
+        pushU16LE(b1, 0xFFFEu); pushU16LE(b1, 2); pushU32LE(b1, 44100);
+        pushU32LE(b1, 176400); pushU16LE(b1, 4); pushU16LE(b1, 16);
+        pushU16LE(b1, 60000); // cbSize >> 20-18!
+        pushFourCC(b1, "data"); pushU32LE(b1, 4); pushU32LE(b1, 0);
+        CHECK(!openDecoder(writeBin("bounds_fmt_cbsize.wav", b1)), "Korlát: túl nagy fmt cbSize elutasítva");
+
+        // 7b. Túl rövid ds64 (< 24 bájt)
+        std::vector<uint8_t> b2;
+        pushFourCC(b2, "RF64"); pushU32LE(b2, 0xFFFFFFFFu); pushFourCC(b2, "WAVE");
+        pushFourCC(b2, "ds64"); pushU32LE(b2, 8); pushU64LE(b2, 0);
+        pushFourCC(b2, "fmt "); pushU32LE(b2, 16);
+        pushU16LE(b2, 1); pushU16LE(b2, 1); pushU32LE(b2, 44100);
+        pushU32LE(b2, 88200); pushU16LE(b2, 2); pushU16LE(b2, 16);
+        pushFourCC(b2, "data"); pushU32LE(b2, 4); pushU32LE(b2, 0);
+        CHECK(!openDecoder(writeBin("bounds_short_ds64.wav", b2)), "Korlát: 24 bájtnál rövidebb ds64 elutasítva");
+
+        // 7c. AIFC ima4 túl sok csatorna (>16) elutasítva, és hatalmas commPackets (0xFFFFFFFF) SSND-hez vágva
+        std::vector<uint8_t> b3;
+        pushFourCC(b3, "FORM"); pushU32BE(b3, 60); pushFourCC(b3, "AIFC");
+        pushFourCC(b3, "COMM"); pushU32BE(b3, 24);
+        pushU16BE(b3, 65); pushU32BE(b3, 1); pushU16BE(b3, 16);
+        b3.insert(b3.end(), kExt44100, kExt44100 + 10);
+        pushFourCC(b3, "ima4"); b3.push_back(0); b3.push_back(0);
+        pushFourCC(b3, "SSND"); pushU32BE(b3, 16); pushU32BE(b3, 0); pushU32BE(b3, 0);
+        b3.resize(b3.size() + 8, 0);
+        CHECK(!openDecoder(writeBin("bounds_ima4_65ch.aifc", b3)), "Korlát: ima4 65 csatorna elutasítva");
+
+        std::vector<uint8_t> b4;
+        pushFourCC(b4, "FORM"); pushU32BE(b4, 86); pushFourCC(b4, "AIFC");
+        pushFourCC(b4, "COMM"); pushU32BE(b4, 24);
+        pushU16BE(b4, 1); pushU32BE(b4, 0xFFFFFFFFu); pushU16BE(b4, 16);
+        b4.insert(b4.end(), kExt44100, kExt44100 + 10);
+        pushFourCC(b4, "ima4"); b4.push_back(0); b4.push_back(0);
+        pushFourCC(b4, "SSND"); pushU32BE(b4, 8 + 34); pushU32BE(b4, 0); pushU32BE(b4, 0);
+        b4.resize(b4.size() + 34, 0);
+        auto d4 = openDecoder(writeBin("bounds_ima4_huge_pkts.aifc", b4));
+        CHECK(d4 && d4->totalFrames() == 64, "Korlát: ima4 0xFFFFFFFF csomagszám a tényleges SSND-hez vágva (%llu)",
+              static_cast<unsigned long long>(d4 ? d4->totalFrames() : 0));
+
+        // 7d. 70000 üres JUNK chunk: nem fut vég nélkül, elutasítva a 65536-os chunk-korláttal
+        std::vector<uint8_t> b5;
+        b5.reserve(12 + 70000 * 8);
+        pushFourCC(b5, "RIFF"); pushU32LE(b5, 4 + 70000 * 8); pushFourCC(b5, "WAVE");
+        for (int i = 0; i < 70000; ++i) { pushFourCC(b5, "JUNK"); pushU32LE(b5, 0); }
+        CHECK(!openDecoder(writeBin("bounds_many_chunks.wav", b5)), "Korlát: >65536 chunk elutasítva");
+    }
+
+    fs::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -6652,6 +6983,10 @@ int main(int argc, char** argv) {
         preloadTests();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "wa580") == 0) {     // csak a 3. lépés WAVE/AIFF tesztjei
+        testWaveAiff580Fixes();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -6675,6 +7010,7 @@ int main(int argc, char** argv) {
     testDsdDop();
     testDsd580Quality();
     testAac580Fixes();
+    testWaveAiff580Fixes();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

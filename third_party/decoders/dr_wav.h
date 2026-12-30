@@ -3114,6 +3114,28 @@ DRWAV_PRIVATE drwav_bool32 drwav_preinit(drwav* pWav, drwav_read_proc onRead, dr
     return DRWAV_TRUE;
 }
 
+/* Egy üres data után szabályos blokk (LIST, id3...) áll-e: olvasható azonosító és a fájlba beleférő méret. A metaadat így nem szól zajként. */
+DRWAV_PRIVATE drwav_bool32 drwav__is_chunk_at(drwav* pWav, drwav_uint64 pos, drwav_uint64 fileSize)
+{
+    drwav_uint8 h[8];
+    drwav_uint64 size;
+    int i;
+
+    if (fileSize < pos + sizeof(h) || !drwav__seek_from_start(pWav->onSeek, pos, pWav->pUserData)) {
+        return DRWAV_FALSE;
+    }
+    if (pWav->onRead(pWav->pUserData, h, sizeof(h)) != sizeof(h)) {
+        return DRWAV_FALSE;
+    }
+    for (i = 0; i < 4; i += 1) {
+        if (!((h[i] >= 'A' && h[i] <= 'Z') || (h[i] >= 'a' && h[i] <= 'z') || (h[i] >= '0' && h[i] <= '9') || h[i] == ' ' || h[i] == '_')) {
+            return DRWAV_FALSE;
+        }
+    }
+    size = drwav_bytes_to_u32_ex(h + 4, pWav->container);
+    return pos + sizeof(h) + size <= fileSize;
+}
+
 DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc onChunk, void* pChunkUserData, drwav_uint32 flags)
 {
     /* This function assumes drwav_preinit() has been called beforehand. */
@@ -3130,8 +3152,13 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
     drwav_bool8 isProcessingMetadata = DRWAV_FALSE;
     drwav_bool8 foundChunk_fmt  = DRWAV_FALSE;
     drwav_bool8 foundChunk_data = DRWAV_FALSE;
+    drwav_bool8 foundChunk_ds64 = DRWAV_FALSE;  /* RF64/BW64: ds64 előfordulásának jelzése. */
+    drwav_uint64 ds64DataChunkSize = 0;
+    drwav_uint32 riffHeaderSize = 0;
+    drwav_uint32 chunkIterations = 0;
     drwav_bool8 isAIFCFormType = DRWAV_FALSE;   /* Only used with AIFF. */
     drwav_uint64 aiffFrameCount = 0;
+    drwav_bool8 aiffFloatSizeRepaired = DRWAV_FALSE;  /* fl32 / fl64, de a COMM más mintaméretet ír. */
     drwav_int64 fileSize;
     drwav_bool32 hasKnownFileSize = DRWAV_FALSE;
 
@@ -3190,7 +3217,8 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
                 return DRWAV_FALSE;
             }
         }
-    } else if (drwav_fourcc_equal(riff, "RF64")) {
+    } else if (drwav_fourcc_equal(riff, "RF64") || drwav_fourcc_equal(riff, "BW64")) {
+        /* BW64 (EBU Tech 3306 / ITU-R BS.2088) ugyanazt az RF64/ds64 szerkezetet használja. */
         pWav->container = drwav_container_rf64;
     } else if (drwav_fourcc_equal(riff, "FORM")) {
         pWav->container = drwav_container_aiff;
@@ -3208,7 +3236,8 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
         }
 
         if (pWav->container == drwav_container_riff || pWav->container == drwav_container_rifx) {
-            if (drwav_bytes_to_u32_ex(chunkSizeBytes, pWav->container) < 36) {
+            riffHeaderSize = drwav_bytes_to_u32_ex(chunkSizeBytes, pWav->container);
+            if (riffHeaderSize < 36) {
                 /*
                 I've had a report of a WAV file failing to load when the size of the WAVE chunk is not encoded
                 and is instead just set to 0. I'm going to relax the validation here to allow these files to
@@ -3218,9 +3247,8 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
                 /*return DRWAV_FALSE;*/    /* Chunk size should always be at least 36 bytes. */
             }
         } else if (pWav->container == drwav_container_rf64) {
-            if (drwav_bytes_to_u32_le(chunkSizeBytes) != 0xFFFFFFFF) {
-                return DRWAV_FALSE;    /* Chunk size should always be set to -1/0xFFFFFFFF for RF64. The actual size is retrieved later. */
-            }
+            /* RF64/BW64-nél 4 GB alatt és sérült fájlokban nem mindig 0xFFFFFFFF a fejléc mérete. */
+            riffHeaderSize = drwav_bytes_to_u32_le(chunkSizeBytes);
         } else {
             return DRWAV_FALSE; /* Should never hit this. */
         }
@@ -3279,52 +3307,8 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
     }
 
 
-    /* For RF64, the "ds64" chunk must come next, before the "fmt " chunk. */
-    if (pWav->container == drwav_container_rf64) {
-        drwav_uint8 sizeBytes[8];
-        drwav_uint64 bytesRemainingInChunk;
-        drwav_chunk_header header;
-        result = drwav__read_chunk_header(pWav->onRead, pWav->pUserData, pWav->container, &cursor, &header);
-        if (result != DRWAV_SUCCESS) {
-            return DRWAV_FALSE;
-        }
-
-        if (!drwav_fourcc_equal(header.id.fourcc, "ds64")) {
-            return DRWAV_FALSE; /* Expecting "ds64". */
-        }
-
-        bytesRemainingInChunk = header.sizeInBytes + header.paddingSize;
-
-        /* We don't care about the size of the RIFF chunk - skip it. */
-        if (!drwav__seek_forward(pWav->onSeek, 8, pWav->pUserData)) {
-            return DRWAV_FALSE;
-        }
-        bytesRemainingInChunk -= 8;
-        cursor += 8;
-
-
-        /* Next 8 bytes is the size of the "data" chunk. */
-        if (drwav__on_read(pWav->onRead, pWav->pUserData, sizeBytes, sizeof(sizeBytes), &cursor) != sizeof(sizeBytes)) {
-            return DRWAV_FALSE;
-        }
-        bytesRemainingInChunk -= 8;
-        dataChunkSize = drwav_bytes_to_u64(sizeBytes);
-
-
-        /* Next 8 bytes is the same count which we would usually derived from the FACT chunk if it was available. */
-        if (drwav__on_read(pWav->onRead, pWav->pUserData, sizeBytes, sizeof(sizeBytes), &cursor) != sizeof(sizeBytes)) {
-            return DRWAV_FALSE;
-        }
-        bytesRemainingInChunk -= 8;
-        sampleCountFromFactChunk = drwav_bytes_to_u64(sizeBytes);
-
-
-        /* Skip over everything else. */
-        if (!drwav__seek_forward(pWav->onSeek, bytesRemainingInChunk, pWav->pUserData)) {
-            return DRWAV_FALSE;
-        }
-        cursor += bytesRemainingInChunk;
-    }
+    /* RF64/BW64 esetén a "ds64" chunk a fő chunk-ciklusban is feldolgozható, így a hiányzó vagy
+       a "fmt " után megjelenő ds64 is kezelhető. */
 
 
     metadataStartPos = cursor;
@@ -3351,6 +3335,11 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
     for (;;) {  /* For each chunk... */
         drwav_chunk_header header;
         drwav_uint64 chunkSize;
+
+        /* Korlát sérült, végtelenül sok üres chunkot tartalmazó fájlok ellen. */
+        if (++chunkIterations > 65536) {
+            return DRWAV_FALSE;
+        }
 
         result = drwav__read_chunk_header(pWav->onRead, pWav->pUserData, pWav->container, &cursor, &header);
         if (result != DRWAV_SUCCESS) {
@@ -3381,10 +3370,55 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
 
         /* Explicitly handle known chunks first. */
 
+        /* "ds64" (RF64 / BW64). */
+        if (pWav->container == drwav_container_rf64 && drwav_fourcc_equal(header.id.fourcc, "ds64")) {
+            if (foundChunk_ds64) {
+                /* Duplikált ds64: az első érvényes marad, a többit átugorjuk. */
+                drwav_uint64 skip = chunkSize + header.paddingSize;
+                if (drwav__seek_forward(pWav->onSeek, skip, pWav->pUserData) == DRWAV_FALSE) {
+                    break;
+                }
+                cursor += skip;
+                continue;
+            }
+            if (header.sizeInBytes < 24) {
+                return DRWAV_FALSE; /* Túl rövid ds64 chunk. */
+            }
+            {
+                drwav_uint8 ds64Header[24];
+                drwav_uint64 leftover;
+                if (drwav__on_read(pWav->onRead, pWav->pUserData, ds64Header, sizeof(ds64Header), &cursor) != sizeof(ds64Header)) {
+                    return DRWAV_FALSE;
+                }
+                ds64DataChunkSize = drwav_bytes_to_u64(ds64Header + 8);
+                sampleCountFromFactChunk = drwav_bytes_to_u64(ds64Header + 16);
+                foundChunk_ds64 = DRWAV_TRUE;
+
+                leftover = (header.sizeInBytes - sizeof(ds64Header)) + header.paddingSize;
+                if (leftover > 0) {
+                    if (drwav__seek_forward(pWav->onSeek, leftover, pWav->pUserData) == DRWAV_FALSE) {
+                        return DRWAV_FALSE;
+                    }
+                    cursor += leftover;
+                }
+            }
+            continue;
+        }
+
         /* "fmt " */
         if (((pWav->container == drwav_container_riff || pWav->container == drwav_container_rifx || pWav->container == drwav_container_rf64) && drwav_fourcc_equal(header.id.fourcc, "fmt ")) ||
             ((pWav->container == drwav_container_w64) && drwav_guid_equal(header.id.guid, drwavGUID_W64_FMT))) {
             drwav_uint8 fmtData[16];
+
+            if (foundChunk_fmt) {
+                /* Duplikált fmt chunk: az első érvényes nyer, a későbbit átugorjuk. */
+                drwav_uint64 skip = chunkSize + header.paddingSize;
+                if (drwav__seek_forward(pWav->onSeek, skip, pWav->pUserData) == DRWAV_FALSE) {
+                    break;
+                }
+                cursor += skip;
+                continue;
+            }
 
             if (header.sizeInBytes < sizeof(fmtData)) {
                 return DRWAV_FALSE; /* Invalid fmt chunk. */
@@ -3411,8 +3445,12 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
 
             if (header.sizeInBytes > 16) {
                 drwav_uint8 fmt_cbSize[2];
-                int bytesReadSoFar = 0;
+                drwav_uint64 bytesReadSoFar = 0;
                 drwav_uint64 leftoverBytes;
+
+                if (header.sizeInBytes < 18) {
+                    return DRWAV_FALSE;
+                }
 
                 if (pWav->onRead(pWav->pUserData, fmt_cbSize, sizeof(fmt_cbSize)) != sizeof(fmt_cbSize)) {
                     return DRWAV_FALSE;    /* Expecting more data. */
@@ -3423,31 +3461,36 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
 
                 fmt.extendedSize = drwav_bytes_to_u16_ex(fmt_cbSize, pWav->container);
                 if (fmt.extendedSize > 0) {
-                    /* Simple validation. */
-                    if (fmt.formatTag == DR_WAVE_FORMAT_EXTENSIBLE) {
-                        if (fmt.extendedSize != 22) {
-                            return DRWAV_FALSE;
-                        }
+                    /* Alulcsordulás elleni korlát: a cbSize nem nyúlhat túl a fmt chunkon. */
+                    if (bytesReadSoFar + (drwav_uint64)fmt.extendedSize > header.sizeInBytes) {
+                        return DRWAV_FALSE;
                     }
 
                     if (fmt.formatTag == DR_WAVE_FORMAT_EXTENSIBLE) {
+                        /* 48+ bájtos extensible fmt is érvényes: az első 22 bájt a szabványos mező, a többi átugorható. */
                         drwav_uint8 fmtext[22];
 
-                        if (pWav->onRead(pWav->pUserData, fmtext, fmt.extendedSize) != fmt.extendedSize) {
+                        if (fmt.extendedSize < 22) {
+                            return DRWAV_FALSE;
+                        }
+
+                        if (pWav->onRead(pWav->pUserData, fmtext, sizeof(fmtext)) != sizeof(fmtext)) {
                             return DRWAV_FALSE;    /* Expecting more data. */
                         }
 
                         fmt.validBitsPerSample = drwav_bytes_to_u16_ex(fmtext + 0, pWav->container);
                         fmt.channelMask        = drwav_bytes_to_u32_ex(fmtext + 2, pWav->container);
                         drwav_bytes_to_guid(fmtext + 6, fmt.subFormat);
+
+                        cursor += sizeof(fmtext);
+                        bytesReadSoFar += sizeof(fmtext);
                     } else {
                         if (pWav->onSeek(pWav->pUserData, fmt.extendedSize, DRWAV_SEEK_CUR) == DRWAV_FALSE) {
                             return DRWAV_FALSE;
                         }
+                        cursor += fmt.extendedSize;
+                        bytesReadSoFar += fmt.extendedSize;
                     }
-                    cursor += fmt.extendedSize;
-
-                    bytesReadSoFar += fmt.extendedSize;
                 }
 
                 /* Seek past any leftover bytes. For w64 the leftover will be defined based on the chunk size. */
@@ -3456,11 +3499,12 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
                     return DRWAV_FALSE;
                 }
 
-                if (pWav->onSeek(pWav->pUserData, (int)leftoverBytes, DRWAV_SEEK_CUR) == DRWAV_FALSE) {
-                    return DRWAV_FALSE;
+                if (leftoverBytes > 0) {
+                    if (pWav->onSeek(pWav->pUserData, (int)leftoverBytes, DRWAV_SEEK_CUR) == DRWAV_FALSE) {
+                        return DRWAV_FALSE;
+                    }
+                    cursor += leftoverBytes;
                 }
-
-                cursor += leftoverBytes;
             }
 
             if (header.paddingSize > 0) {
@@ -3477,11 +3521,23 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
         /* "data" */
         if (((pWav->container == drwav_container_riff || pWav->container == drwav_container_rifx || pWav->container == drwav_container_rf64) && drwav_fourcc_equal(header.id.fourcc, "data")) ||
             ((pWav->container == drwav_container_w64) && drwav_guid_equal(header.id.guid, drwavGUID_W64_DATA))) {
+            if (foundChunk_data) {
+                /* Duplikált data chunk: az első érvényes marad. */
+                drwav_uint64 skip = chunkSize + header.paddingSize;
+                if (drwav__seek_forward(pWav->onSeek, skip, pWav->pUserData) == DRWAV_FALSE) {
+                    break;
+                }
+                cursor += skip;
+                continue;
+            }
+
             foundChunk_data = DRWAV_TRUE;
 
             pWav->dataChunkDataPos  = cursor;
 
-            if (pWav->container != drwav_container_rf64) {  /* The data chunk size for RF64 will always be set to 0xFFFFFFFF here. It was set to it's true value earlier. */
+            if (pWav->container == drwav_container_rf64 && foundChunk_ds64 && (chunkSize == 0xFFFFFFFF || ds64DataChunkSize != 0)) {
+                dataChunkSize = ds64DataChunkSize;
+            } else {
                 dataChunkSize = chunkSize;
             }
 
@@ -3551,7 +3607,7 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
 
         /* "COMM". AIFF/AIFC only. */
         if (pWav->container == drwav_container_aiff && drwav_fourcc_equal(header.id.fourcc, "COMM")) {
-            drwav_uint8 commData[24];
+            drwav_uint8 commData[22];
             drwav_uint32 commDataBytesToRead;
             drwav_uint16 channels;
             drwav_uint32 frameCount;
@@ -3559,19 +3615,22 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
             drwav_int64  sampleRate;
             drwav_uint16 compressionFormat;
 
-            foundChunk_fmt = DRWAV_TRUE;
-
-            if (isAIFCFormType) {
-                commDataBytesToRead = 24;
-                if (header.sizeInBytes < commDataBytesToRead) {
-                    return DRWAV_FALSE; /* Invalid COMM chunk. */
+            if (foundChunk_fmt) {
+                /* Duplikált COMM chunk: az első érvényes marad, a későbbit átugorjuk. */
+                drwav_uint64 skip = chunkSize + header.paddingSize;
+                if (drwav__seek_forward(pWav->onSeek, skip, pWav->pUserData) == DRWAV_FALSE) {
+                    break;
                 }
-            } else {
-                commDataBytesToRead = 18;
-                if (header.sizeInBytes != commDataBytesToRead) {
-                    return DRWAV_FALSE; /* INVALID COMM chunk. */
-                }
+                cursor += skip;
+                continue;
             }
+
+            if (header.sizeInBytes < 18) {
+                return DRWAV_FALSE; /* Túl rövid COMM chunk. */
+            }
+
+            /* AIFF és AIFC esetén is legalább 18 bájt kötelező; ha >= 22 bájt, a 4 bájtos tömörítési kód is olvasható. */
+            commDataBytesToRead = (header.sizeInBytes >= 22) ? 22 : 18;
 
             if (drwav__on_read(pWav->onRead, pWav->pUserData, commData, commDataBytesToRead, &cursor) != commDataBytesToRead) {
                 return DRWAV_FALSE;
@@ -3587,11 +3646,11 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
                 return DRWAV_FALSE; /* Invalid sample rate. */
             }
 
-            if (isAIFCFormType) {
+            if (isAIFCFormType && commDataBytesToRead >= 22) {
                 const drwav_uint8* type = commData + 18;
 
-                if (drwav_fourcc_equal(type, "NONE")) {
-                    compressionFormat = DR_WAVE_FORMAT_PCM; /* PCM, big-endian. */
+                if (drwav_fourcc_equal(type, "NONE") || drwav_fourcc_equal(type, "none") || drwav_fourcc_equal(type, "twos")) {
+                    compressionFormat = DR_WAVE_FORMAT_PCM; /* PCM, big-endian, előjeles. */
                 } else if (drwav_fourcc_equal(type, "raw ")) {
                     compressionFormat = DR_WAVE_FORMAT_PCM;
 
@@ -3602,30 +3661,53 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
                 } else if (drwav_fourcc_equal(type, "sowt")) {
                     compressionFormat = DR_WAVE_FORMAT_PCM; /* PCM, little-endian. */
                     pWav->aiff.isLE = DRWAV_TRUE;
-                } else if (drwav_fourcc_equal(type, "fl32") || drwav_fourcc_equal(type, "fl64") || drwav_fourcc_equal(type, "FL32") || drwav_fourcc_equal(type, "FL64")) {
+                } else if (drwav_fourcc_equal(type, "in24")) {
+                    compressionFormat = DR_WAVE_FORMAT_PCM; /* QuickTime 24-bit BE PCM. */
+                    sampleSizeInBits  = 24;
+                } else if (drwav_fourcc_equal(type, "in32")) {
+                    compressionFormat = DR_WAVE_FORMAT_PCM; /* QuickTime 32-bit BE PCM. */
+                    sampleSizeInBits  = 32;
+                } else if (drwav_fourcc_equal(type, "42ni") || drwav_fourcc_equal(type, "42n1")) {
+                    compressionFormat = DR_WAVE_FORMAT_PCM; /* QuickTime 24-bit LE PCM. */
+                    sampleSizeInBits  = 24;
+                    pWav->aiff.isLE   = DRWAV_TRUE;
+                } else if (drwav_fourcc_equal(type, "23ni") || drwav_fourcc_equal(type, "23n1")) {
+                    compressionFormat = DR_WAVE_FORMAT_PCM; /* QuickTime 32-bit LE PCM. */
+                    sampleSizeInBits  = 32;
+                    pWav->aiff.isLE   = DRWAV_TRUE;
+                } else if (drwav_fourcc_equal(type, "fl32") || drwav_fourcc_equal(type, "FL32")) {
+                    if (sampleSizeInBits != 32) {
+                        sampleSizeInBits      = 32;   /* A kód neve az irányadó; az adathossz alább dönti el, igaz-e. */
+                        aiffFloatSizeRepaired = DRWAV_TRUE;
+                    }
+                    compressionFormat = DR_WAVE_FORMAT_IEEE_FLOAT;
+                } else if (drwav_fourcc_equal(type, "fl64") || drwav_fourcc_equal(type, "FL64")) {
+                    if (sampleSizeInBits != 64) {
+                        sampleSizeInBits      = 64;
+                        aiffFloatSizeRepaired = DRWAV_TRUE;
+                    }
                     compressionFormat = DR_WAVE_FORMAT_IEEE_FLOAT;
                 } else if (drwav_fourcc_equal(type, "alaw") || drwav_fourcc_equal(type, "ALAW")) {
                     compressionFormat = DR_WAVE_FORMAT_ALAW;
                 } else if (drwav_fourcc_equal(type, "ulaw") || drwav_fourcc_equal(type, "ULAW")) {
                     compressionFormat = DR_WAVE_FORMAT_MULAW;
                 } else if (drwav_fourcc_equal(type, "ima4")) {
-                    compressionFormat = DR_WAVE_FORMAT_DVI_ADPCM;
-                    sampleSizeInBits  = 4;
-
-                    /*
-                    I haven't been able to figure out how to get correct decoding for IMA ADPCM. Until this is figured out
-                    we'll need to abort when we encounter such an encoding. Advice welcome!
-                    */
-                    (void)compressionFormat;
-                    (void)sampleSizeInBits;
-
+                    /* Az Apple QuickTime ima4 dekódolást az AiffIma4Decoder végzi. */
                     return DRWAV_FALSE;
                 } else {
                     return DRWAV_FALSE; /* Unknown or unsupported compression format. Need to abort. */
                 }
             } else {
-                compressionFormat = DR_WAVE_FORMAT_PCM; /* It's a standard AIFF form which is always compressed. */
+                /* Sima AIFF (mindig tömörítetlen big-endian PCM), vagy rövid AIFC COMM: big-endian PCM. */
+                compressionFormat = DR_WAVE_FORMAT_PCM;
             }
+
+            /* Érvénytelen PCM bitmélység (pl. 0, 33, 40, 64 bit PCM) azonnali elutasítása kerekítés előtt. */
+            if (sampleSizeInBits == 0 || (compressionFormat == DR_WAVE_FORMAT_PCM && sampleSizeInBits > 32)) {
+                return DRWAV_FALSE;
+            }
+
+            foundChunk_fmt = DRWAV_TRUE;
 
             /* With AIFF we want to use the explicitly defined frame count rather than deriving it from the size of the chunk. */
             aiffFrameCount = frameCount;
@@ -3649,12 +3731,35 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
                 }
             }
 
-            /* If the form type is AIFC there will be some additional data in the chunk. We need to seek past it. */
-            if (isAIFCFormType) {
-                if (drwav__seek_forward(pWav->onSeek, (chunkSize - commDataBytesToRead), pWav->pUserData) == DRWAV_FALSE) {
+            /* A COMM chunk maradék bájtjainak átugrása (pl. AIFC név-sztring). */
+            if (chunkSize > commDataBytesToRead) {
+                drwav_uint64 leftover = chunkSize - commDataBytesToRead;
+                if (drwav__seek_forward(pWav->onSeek, leftover, pWav->pUserData) == DRWAV_FALSE) {
                     return DRWAV_FALSE;
                 }
-                cursor += (chunkSize - commDataBytesToRead);
+                cursor += leftover;
+            }
+
+            /* Páratlan COMM méretnél a szabványos IFF 0x00 kitöltő bájt átugrása;
+               ha a fájl kihagyta a kitöltést (pl. nem kipárnázott AIFC név) és rögtön ASCII chunk ID jön, visszalépünk. */
+            if (header.paddingSize > 0) {
+                if (!sequential) {
+                    drwav_uint8 padByte = 0;
+                    if (pWav->onRead(pWav->pUserData, &padByte, 1) == 1) {
+                        if (padByte == 0) {
+                            cursor += 1;
+                        } else {
+                            if (drwav__seek_from_start(pWav->onSeek, cursor, pWav->pUserData) == DRWAV_FALSE) {
+                                return DRWAV_FALSE;
+                            }
+                        }
+                    }
+                } else {
+                    if (drwav__seek_forward(pWav->onSeek, header.paddingSize, pWav->pUserData) == DRWAV_FALSE) {
+                        return DRWAV_FALSE;
+                    }
+                    cursor += header.paddingSize;
+                }
             }
 
             /* Don't fall through or else we'll end up treating this chunk as metadata which is incorrect. */
@@ -3667,6 +3772,20 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
             drwav_uint8 offsetAndBlockSizeData[8];
             drwav_uint32 offset;
 
+            if (foundChunk_data) {
+                /* Duplikált SSND chunk: az első érvényes marad, a későbbit átugorjuk. */
+                drwav_uint64 skip = chunkSize + header.paddingSize;
+                if (drwav__seek_forward(pWav->onSeek, skip, pWav->pUserData) == DRWAV_FALSE) {
+                    break;
+                }
+                cursor += skip;
+                continue;
+            }
+
+            if (chunkSize < sizeof(offsetAndBlockSizeData)) {
+                return DRWAV_FALSE; /* Alulcsordulás elleni védelem. */
+            }
+
             foundChunk_data = DRWAV_TRUE;
 
             if (drwav__on_read(pWav->onRead, pWav->pUserData, offsetAndBlockSizeData, sizeof(offsetAndBlockSizeData), &cursor) != sizeof(offsetAndBlockSizeData)) {
@@ -3677,9 +3796,9 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
             offset = drwav_bytes_to_u32_ex(offsetAndBlockSizeData + 0, pWav->container);
             pWav->dataChunkDataPos = cursor + offset;
 
-            /* The data chunk size needs to be reduced by the offset or else seeking will break. */
-            dataChunkSize = chunkSize;
-            if (dataChunkSize  > offset) {
+            /* The data chunk size needs to be reduced by the 8-byte header and offset or else seeking will break. */
+            dataChunkSize = chunkSize - sizeof(offsetAndBlockSizeData);
+            if (dataChunkSize > offset) {
                 dataChunkSize -= offset;
             } else {
                 dataChunkSize = 0;
@@ -3763,6 +3882,22 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
     translatedFormatTag = fmt.formatTag;
     if (translatedFormatTag == DR_WAVE_FORMAT_EXTENSIBLE) {
         translatedFormatTag = drwav_bytes_to_u16_ex(fmt.subFormat + 0, pWav->container);
+        if (fmt.validBitsPerSample > fmt.bitsPerSample) {
+            fmt.validBitsPerSample = fmt.bitsPerSample;   /* Hibás fejléc; a hang ettől lejátszható. */
+        }
+    }
+
+    /* Érvénytelen PCM bitmélység (33, 40 bit...) vagy nem támogatott IEEE float elutasítása. A 64 bites egész WAV érvényes (AIFF-ben a
+       COMM olvasása már elutasította). */
+    if (translatedFormatTag == DR_WAVE_FORMAT_PCM && fmt.bitsPerSample > 32 && fmt.bitsPerSample != 64) {
+        return DRWAV_FALSE;
+    }
+    /* fl32 / fl64 eltérő mintamérettel: csak akkor hihető, ha az adathossz pontosan kijön (különben zaj szólna). */
+    if (aiffFloatSizeRepaired && dataChunkSize != aiffFrameCount * fmt.blockAlign) {
+        return DRWAV_FALSE;
+    }
+    if (translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT && fmt.bitsPerSample != 32 && fmt.bitsPerSample != 64) {
+        return DRWAV_FALSE;
     }
 
     /* We may have moved passed the data chunk. If so we need to move back. If running in sequential mode we can assume we are already sitting on the data chunk. */
@@ -3827,10 +3962,23 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
     */
     if (pWav->onTell != NULL && pWav->onSeek != NULL) {
         if (pWav->onSeek(pWav->pUserData, 0, DRWAV_SEEK_END) == DRWAV_TRUE) {
-            drwav_int64 fileSize;
-            if (pWav->onTell(pWav->pUserData, &fileSize)) {
-                if (dataChunkSize + pWav->dataChunkDataPos > (drwav_uint64)fileSize) {
-                    dataChunkSize = (drwav_uint64)fileSize - pWav->dataChunkDataPos;
+            drwav_int64 endFileSize;
+            if (pWav->onTell(pWav->pUserData, &endFileSize) && endFileSize >= 0) {
+                drwav_uint64 endFileSizeU64 = (drwav_uint64)endFileSize;
+                if (endFileSizeU64 >= pWav->dataChunkDataPos) {
+                    drwav_uint64 remainingFileBytes = endFileSizeU64 - pWav->dataChunkDataPos;
+                    /* Lezáratlan fejléc: a mérete 0, 0xFFFFFFFF, vagy csak a hangadat kezdetéig tart. */
+                    drwav_bool32 isHeaderUnfinished = riffHeaderSize == 0 || riffHeaderSize == 0xFFFFFFFF || (drwav_uint64)riffHeaderSize + 8 <= pWav->dataChunkDataPos;
+                    if (dataChunkSize == 0 && remainingFileBytes > 0 && isHeaderUnfinished &&
+                        (pWav->container == drwav_container_riff || pWav->container == drwav_container_rifx || pWav->container == drwav_container_rf64) &&
+                        !drwav__is_chunk_at(pWav, pWav->dataChunkDataPos, endFileSizeU64)) {
+                        /* Sérült vagy streamelt WAV, ahol a data mérete 0-n maradt: a fájl végéig olvasunk. */
+                        dataChunkSize = remainingFileBytes;
+                    } else if (dataChunkSize > remainingFileBytes) {
+                        dataChunkSize = remainingFileBytes;
+                    }
+                } else {
+                    dataChunkSize = 0;
                 }
             }
         } else {

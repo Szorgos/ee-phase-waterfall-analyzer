@@ -11,7 +11,10 @@
 Változtatás nélkül, a táblázatban és itt jelzett kivételekkel; a megvalósítást a src/decoders_impl.c és a CMake fordítja (egyszer).
 
 `dr_wav.h`: a 8 bites minta 128-as értéke pontosan 0,0 (osztó: 256), és az AIFF-C A-law / mu-law polaritása megegyezik a
-WAV-éval; mindkettő a fájlban eddig is meglévő, kikapcsolt `DR_WAV_LIBSNDFILE_COMPAT` ág.
+WAV-éval; mindkettő a fájlban eddig is meglévő, kikapcsolt `DR_WAV_LIBSNDFILE_COMPAT` ág. Ezen felül: BW64, a `ds64` bárhol állhat vagy
+hiányozhat; a kettőzött `fmt` / `data` / `COMM` / `SSND` közül az első számít; hosszabb `fmt` és rövid vagy kitöltés nélküli `COMM`;
+QuickTime-kódok (`none`, `twos`, `in24`, `in32`, `42ni`, `23ni`); lezáratlan fejlécnél a hang a fájl végéig tart; a 33–63 bites egész PCM hiba;
+legfeljebb 65 536 blokk.
 
 `stb_vorbis.c`: a 2-es típusú maradék hossza és munkaterülete a tényleges csatornaszámmal számol (eddig mindig kettővel), és a
 puffer végén a levágás előjele helyes. E nélkül az 5.1-es fájlokban hangos hiba volt.
