@@ -158,9 +158,14 @@ static int init_dsd_block_fast (WavpackStream *wps, WavpackMetadata *wpmd)
     free_dsd_tables (wps);
     lb_ptr = wps->dsd.lookup_buffer = (unsigned char *)malloc (wps->dsd.history_bins * MAX_BYTES_PER_BIN);
     wps->dsd.value_lookup = (unsigned char **)malloc (sizeof (*wps->dsd.value_lookup) * wps->dsd.history_bins);
-    memset (wps->dsd.value_lookup, 0, sizeof (*wps->dsd.value_lookup) * wps->dsd.history_bins);
     wps->dsd.summed_probabilities = (uint16_t (*)[256])malloc (sizeof (*wps->dsd.summed_probabilities) * wps->dsd.history_bins);
     wps->dsd.probabilities = (unsigned char (*)[256])malloc (sizeof (*wps->dsd.probabilities) * wps->dsd.history_bins);
+
+    // Aqulify: out of memory mutes the block (free_dsd_tables() releases whatever was allocated)
+    if (!wps->dsd.lookup_buffer || !wps->dsd.value_lookup || !wps->dsd.summed_probabilities || !wps->dsd.probabilities)
+        return FALSE;
+
+    memset (wps->dsd.value_lookup, 0, sizeof (*wps->dsd.value_lookup) * wps->dsd.history_bins);
 
     max_probability = *wps->dsd.byteptr++;
 
@@ -337,6 +342,9 @@ static int init_dsd_block_high (WavpackStream *wps, WavpackMetadata *wpmd)
 
     if (!wps->dsd.ptable)
         wps->dsd.ptable = (int32_t *)malloc (PTABLE_BINS * sizeof (*wps->dsd.ptable));
+
+    if (!wps->dsd.ptable)       // Aqulify: out of memory mutes the block
+        return FALSE;
 
     init_ptable (wps->dsd.ptable, rate_i, rate_s);
 

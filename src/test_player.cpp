@@ -8366,6 +8366,46 @@ static void testWavpackDsd580() {
             CHECK(y.size() == ref.size() && std::all_of(y.begin() + 11025 * 2, y.begin() + 22050 * 2, [](float v) { return v == 0.0f; }) &&
                   std::equal(y.begin() + 23000 * 2, y.end(), ref.begin() + 23000 * 2), "DSD-blokk a PCM-fájlban: csend");
         }
+        // Más csatornaszámú blokk a fájl közepén: a hiányzó csatorna 0x00 bájtjai teljes egyenszintet adnának, ezért a blokk néma
+        struct Mix { uint32_t file, block, flags; const char* what; };
+        for (const Mix& m : { Mix{ 2, 1, 0, "monó blokk" }, Mix{ 1, 2, 0, "sztereó blokk" }, Mix{ 6, 2, 0, "sztereó blokk" }, Mix{ 6, 4, 0, "négycsatornás blokksor" },
+                              Mix{ 5, 6, 0, "hatcsatornás blokksor" }, Mix{ 1, 1, 0x40000000u, "monó és „hamis sztereó” egyszerre" } }) {
+            constexpr size_t kHead = 3000, kMid = 196607;   // a leghosszabb elfogadott blokk: a kétszeres írás a puffer végén túlérne
+            const auto y = wvDsdBits(kHead + kMid + kHead, 6);
+            const std::vector<std::vector<uint8_t>> own(y.begin(), y.begin() + m.file);
+            WvDsdBlock b;
+            b.channels = m.file;
+            b.total = kHead + kMid + kHead;
+            TestBytes f = b.make(y, 0, kHead);
+            WvDsdBlock odd = b;
+            odd.index = kHead; odd.channels = m.block; odd.extraFlags |= m.flags;
+            put(f, odd.make(y, kHead, kMid));
+            b.index = kHead + kMid;
+            put(f, b.make(y, kHead + kMid, kHead));
+            CHECK(gapIs(rawAll(write("csatorna.wv", f), 5000), interleave(own), kHead * m.file, (kHead + kMid) * m.file), "%u csatornás DSD-fájlban %s: csend, utána a helyén szól", m.file, m.what);
+        }
+        {
+            // Ugyanez PCM-nél, a hivatalos kódoló monó blokkjával: eddig a második fele csend, az eleje összetolt hang volt
+            const TestBytes f = readFile(kData + "/player_stereo44.wv");
+            TestBytes mono = readFile(kData + "/wv_mono_blokk.wv");
+            const auto blk = blocksOf(f);
+            const auto end = blocksOf(mono);
+            const uint32_t len = mono[20] | (uint32_t(mono[21]) << 8);
+            mono.resize(end.size() > 1 ? end[1] : mono.size());
+            const auto at32 = [&](size_t p, uint32_t v) { for (int k = 0; k < 4; ++k) mono[p + static_cast<size_t>(k)] = static_cast<uint8_t>(v >> (8 * k)); };
+            const size_t size = 8 + (mono[4] | (size_t(mono[5]) << 8));
+            mono.resize(size);
+            at32(12, 44100); at32(16, 11025);
+            uint32_t sum = 0xFFFFFFFFu;
+            for (size_t p = 0; p < size - 6; p += 2) sum = sum * 3 + mono[p] + (uint32_t(mono[p + 1]) << 8);
+            at32(size - 4, sum);
+            TestBytes b(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(blk[1]));
+            put(b, mono);
+            b.insert(b.end(), f.begin() + static_cast<std::ptrdiff_t>(blk[2]), f.end());
+            const auto ref = pcmAll(openDecoder(kData + "/player_stereo44.wv").get()), y = pcmAll(openDecoder(write("pcm_mono.wv", b)).get());
+            CHECK(len == 11025 && y.size() == ref.size() && std::all_of(y.begin() + 11025 * 2, y.begin() + 22050 * 2, [](float v) { return v == 0.0f; }) &&
+                  std::equal(y.begin() + 23000 * 2, y.end(), ref.begin() + 23000 * 2), "sztereó PCM-fájlban monó blokk: csend, utána a helyén szól");
+        }
         // Félbevágott fájl: a hossz a meglévő hangé, nincs utána percekig csend
         {
             const TestBytes f = joined(good);

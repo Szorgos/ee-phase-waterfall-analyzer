@@ -22,6 +22,14 @@ static int wrongKind(const WavpackContext* wpc) {
     return 0;
 }
 
+/* A blokksor csatornái nem adják ki a fájl csatornaszámát: a könyvtár a hiányzót nullával hagyja (DSD-nél az teljes egyenszint) */
+static int wrongChannels(const WavpackContext* wpc) {
+    int channels = 0;
+    for (int i = 0; i < wpc->num_streams; ++i)
+        if (wpc->streams[i]) channels += (wpc->streams[i]->wphdr.flags & MONO_FLAG) ? 1 : 2;
+    return !wpc->reduced_channels && channels != wpc->config.num_channels;
+}
+
 uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc) {
     /* crc_errors: megnyitáskor volt eldobott blokk. Enélkül a nem nullával kezdődő sorszám egy szándékosan elvágott fájl. */
     if (!hasBlocks(wpc) || !wpc->crc_errors || wpc->initial_index <= 0 || wpc->initial_index > AQ_WAVPACK_MAX_GAP) return 0;
@@ -58,7 +66,7 @@ uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t max
 
     /* Az ellenőrző összeg a blokk végén derül ki: hibás blokkból semmi nem szólhat meg */
     if (!*gap) {
-        *gap = wrongKind(wpc);
+        *gap = wrongKind(wpc) || wrongChannels(wpc);
         for (int i = 0; i < wpc->num_streams; ++i)
             if (wpc->streams[i] && wpc->streams[i]->mute_error) *gap = 1;
         if (*gap) memset(buffer, 0, (size_t)n * ch * sizeof(int32_t));
