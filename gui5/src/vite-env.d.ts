@@ -54,7 +54,7 @@ declare global {
     chrome?: { webview?: unknown };
     Capacitor?: unknown;
     // Natív héj által hívott visszahívások
-    aqRequestClose?: () => void;
+    aqRequestClose?: (engineRunning?: boolean) => void; // include/aq_window_close.hpp
     aqSetOccluded?: (hidden: boolean) => void;
     // macOS WKWebView híd
     webkit?: {

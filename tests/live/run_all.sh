@@ -51,6 +51,8 @@ echo; echo "=================== Motor: PipeWire újracsatlakozás (AQ-19)"
 bash "$HERE/reconnect_live.sh" "$BUILD" || fail=1
 echo; echo "=================== Motor: pactl nélküli PipeWire, wpctl és 48 kHz-es DAC (#56)"
 bash "$HERE/nopactl_56_live.sh" "$BUILD" || fail=1
+echo; echo "=================== Ablak: a bezáró gomb elveszett válasz és kilépett motor után"
+bash "$HERE/window_close_live.sh" "$BUILD" || fail=1
 if command -v node >/dev/null 2>&1 && node -e "require('playwright')" 2>/dev/null; then
     run "5.0 felület: kezelőszervek" node "$HERE/gui5_controls_live.js"
     run "5.0 felület: hangkimenet, felmintavételezés és csatornák" node "$HERE/gui5_audio_live.js"

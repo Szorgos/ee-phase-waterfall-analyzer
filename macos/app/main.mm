@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "aq_i18n.hpp"
+#include "aq_window_close.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "audio_options.hpp"
 #include "av_delay_export.hpp"
@@ -925,9 +926,7 @@ struct Core {
     NSWindow* window_;
     WKWebView* web_;
     AqVideoView* video_;   // csak ha a videófolyamat az alkalmazásban van (Core::videoBuiltIn)
-    BOOL closeAllowed_;    // ablak bezárása: a felület válaszolt (vagy nem válaszolt időben)
-    BOOL closePending_;
-    BOOL closeAcked_;
+    aq_window_close::Controller close_;   // ablak bezárása: a felület kérdez, és a válaszára zár
     aq_window_fullscreen::Controller fullscreen_;   // a felület teljes képernyős nézete és a zöld gomb közös állapota
     id<NSObject> displayAwake_;                     // lejátszás közben, teljes képernyőn ébren tartott kijelző
     NSTimer* saveTimer_;
@@ -1877,8 +1876,7 @@ struct Core {
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithUTF8String:aq_window_fullscreen::kPageStartJs]
                                               injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                            forMainFrameOnly:YES]];
-    closeAllowed_ = NO;
-    closePending_ = NO;
+    close_ = {};
     // A felület hibái a naplóba (az ablakban nincs fejlesztői konzol)
     [ucc addScriptMessageHandler:self name:@"aetherLog"];
     [ucc addUserScript:[[WKUserScript alloc]
@@ -2014,29 +2012,26 @@ struct Core {
 }
 
 /**
- * A bezárás gombra a felület kérdez (menüsorra / bezárás); az ablak csak a válasza után zár. Ha a felület 1,5 s
- * alatt nem jelez (nincs betöltve, lefagyott), az ablak magától zárul (a motor fut tovább a menüsorban).
+ * A bezárás gombra a felület kérdez (menüsorra / bezárás), és az ablak a válaszára zár; ha a felület nem jelez, magától
+ * zárul, a motor pedig fut tovább a menüsorban (aq_window_close.hpp). A motor itt ugyanez a folyamat: mindig fut.
  */
 - (BOOL)windowShouldClose:(NSWindow*)sender {
-    if (sender != window_ || closeAllowed_ || !web_) return YES;
-    if (!closePending_) {
-        closePending_ = YES;
-        closeAcked_ = NO;
-        [web_ evaluateJavaScript:@"window.aqRequestClose ? window.aqRequestClose() : window.aetherCloseWindow('tray')"
-               completionHandler:nil];
+    if (sender != window_ || !web_) return YES;
+    const auto act = close_.request();
+    if (act == aq_window_close::Controller::Action::ask) {
+        [web_ evaluateJavaScript:[NSString stringWithUTF8String:aq_window_close::askScript(true)] completionHandler:nil];
         __weak AppDelegate* weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf closeTimeout];
+        __weak NSWindow* asked = window_;   // a menüsorból közben új ablak nyílhat, azt ez a határidő nem zárhatja be
+        const int ticket = close_.ticket();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)aq_window_close::kAnswerMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [weakSelf closeTimeout:ticket window:asked];
         });
     }
-    return NO;
+    return act == aq_window_close::Controller::Action::close;
 }
 
-- (void)closeTimeout {
-    if (closePending_ && !closeAcked_ && window_) {
-        closeAllowed_ = YES;
-        [window_ performClose:nil];
-    }
+- (void)closeTimeout:(int)ticket window:(NSWindow*)asked {
+    if (window_ && window_ == asked && close_.expired(ticket)) [window_ performClose:nil];
 }
 
 /** Bezáráskor a felület leáll (a motor fut tovább a menüsorban), és az alkalmazás eltűnik a Dockból. */
@@ -2061,8 +2056,7 @@ struct Core {
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherSaveFile" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aqVideoNative" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickVideoFile" contentWorld:WKContentWorld.pageWorld];
-    closeAllowed_ = NO;
-    closePending_ = NO;
+    close_ = {};
     web.UIDelegate = nil;
     web.navigationDelegate = nil;
     win.delegate = nil;
@@ -2083,13 +2077,13 @@ struct Core {
     if ([message.name isEqualToString:@"aetherClose"]) {
         NSString* a = [message.body isKindOfClass:[NSString class]] ? (NSString*)message.body : @"";
         if ([a isEqualToString:@"ack"]) {
-            closeAcked_ = YES;
+            close_.answered();   // a kérdés látszik
         } else if ([a isEqualToString:@"cancel"]) {
-            closePending_ = NO;
+            close_.answered();
         } else if ([a isEqualToString:@"quit"]) {
             [NSApp terminate:nil];   // a motor az alkalmazással együtt áll le
         } else {
-            closeAllowed_ = YES;
+            close_.allow();
             dispatch_async(dispatch_get_main_queue(), ^{ [self->window_ performClose:nil]; });
         }
         return;
