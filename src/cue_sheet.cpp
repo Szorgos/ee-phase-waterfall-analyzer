@@ -138,7 +138,7 @@ bool isAudioName(const std::string& name) {
 
 /** Azonos nevű, eltérő kiterjesztésű fájlok közül a veszteségmentes nyer. */
 int extRank(const std::string& ext) {
-    static const char* const order[] = { "flac", "wv", "wav", "aiff", "aif", "aifc", "alac", "caf", "m4a", "dsf", "dff" };
+    static const char* const order[] = { "flac", "wv", "ape", "wav", "aiff", "aif", "aifc", "alac", "caf", "m4a", "dsf", "dff" };
     int i = 0;
     for (const char* e : order) {
         if (ext == e) return i;
@@ -488,7 +488,7 @@ bool splitPath(const std::string& path, std::string& base, uint32_t& n) {
 
 bool mayEmbedSheet(const std::string& path) {
     const std::string e = extOf(path);
-    return e == "flac" || e == "wv" || e == "ogg" || e == "oga" || e == "opus";
+    return e == "flac" || e == "wv" || e == "ape" || e == "ogg" || e == "oga" || e == "opus";
 }
 
 bool isCueFileName(const std::string& name) { return extOf(name) == "cue"; }

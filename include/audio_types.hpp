@@ -8,11 +8,11 @@
 
 namespace ee_analyzer::player {
 
-inline constexpr const char* kAudioExtensions[] = { "flac", "wav", "mp3", "mp2", "ogg", "oga", "m4a", "aac", "alac", "caf", "opus", "wv",
+inline constexpr const char* kAudioExtensions[] = { "flac", "wav", "mp3", "mp2", "ogg", "oga", "m4a", "aac", "alac", "caf", "opus", "wv", "ape",
                                                     "aif", "aiff", "aifc", "dsf", "dff" };
 
 /** Filmek külön hangjaként ezek is előfordulnak; a párbeszéd szűrőjéhez, a dekódolást a videólejátszó végzi. */
-inline constexpr const char* kFilmAudioExtensions[] = { "mka", "ac3", "eac3", "dts", "wma", "ape" };
+inline constexpr const char* kFilmAudioExtensions[] = { "mka", "ac3", "eac3", "dts", "wma" };
 
 inline bool isAudioFile(const std::string& path) {
     const size_t dot = path.find_last_of('.'), slash = path.find_last_of("/\\");

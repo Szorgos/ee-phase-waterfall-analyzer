@@ -585,8 +585,8 @@ static void testRetryAndSkip(const Iface& ifc) {
     fs::create_directories(dir, ec);
     Rig rig;
     rig.paths["a"] = rig.paths["b"] = src;
-    for (const char* n : { "x", "y" }) {   // a renderer Sink-listájában nincs audio/x-ape
-        const std::string p = (dir / (std::string(n) + ".ape")).string();
+    for (const char* n : { "x", "y" }) {   // a renderer Sink-listájában nincs image/jpeg
+        const std::string p = (dir / (std::string(n) + ".jpg")).string();
         writeFile(p, flac);
         rig.paths[n] = p;
     }

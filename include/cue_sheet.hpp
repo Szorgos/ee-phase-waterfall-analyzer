@@ -5,7 +5,7 @@
  *        amely a nagy fájlnak csak az egyik számát adja ki.
  *
  * - Virtuális útvonal: "<lemez.cue>#<N>" (külső CUE), illetve "<lemez.flac>#<N>" (a fájl CUESHEET címkéje;
- *   FLAC, WavPack, Ogg Vorbis, Opus). N a TRACK sorrendje a CUE-ban (1-től); a 0 a lemez elején lévő hosszú rejtett rész („Pregap”).
+ *   FLAC, WavPack, Monkey's Audio, Ogg Vorbis, Opus). N a TRACK sorrendje a CUE-ban (1-től); a 0 a lemez elején lévő hosszú rejtett rész („Pregap”).
  * - Egy CUE-kocka 1/75 s. Egy szám vége és a következő eleje ugyanabból a kockaszámból, ugyanazzal a lefelé kerekítéssel
  *   lesz keretszám, ezért a szomszédos számok között nem marad ki és nem ismétlődik minta.
  * - Csak azt a fájlt bontjuk számokra, amelyikben legalább két szám kezdődik. A hibás CUE (nem növekvő időpont, hiányzó
@@ -82,7 +82,7 @@ inline bool isTrackPath(const std::string& path) {
     uint32_t n = 0;
     return splitPath(path, b, n);
 }
-/** Lehet-e a fájlban CUESHEET címke (a kiterjesztés szerint: .flac, .wv, .ogg, .oga, .opus).
+/** Lehet-e a fájlban CUESHEET címke (a kiterjesztés szerint: .flac, .wv, .ape, .ogg, .oga, .opus).
  *  Csak az ilyen fájl címkéjéből lesznek számok, mert a splitPath is csak ezeket fogadja el. */
 bool mayEmbedSheet(const std::string& path);
 bool isCueFileName(const std::string& name);

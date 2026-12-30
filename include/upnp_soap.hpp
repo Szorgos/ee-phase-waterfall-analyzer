@@ -516,6 +516,7 @@ inline std::string extForMime(const std::string& mime) {
         { "audio/x-alac", "m4a" }, { "audio/alac", "m4a" }, { "audio/x-m4a", "m4a" }, { "audio/m4a", "m4a" },
         { "audio/mp4", "m4a" }, { "audio/x-caf", "caf" },
         { "audio/x-wavpack", "wv" }, { "audio/wavpack", "wv" },
+        { "audio/x-ape", "ape" }, { "audio/ape", "ape" }, { "audio/x-monkeys-audio", "ape" },
         { "audio/dsf", "dsf" }, { "audio/x-dsf", "dsf" }, { "audio/dsd", "dsf" }, { "audio/x-dsd", "dsf" },
         { "audio/dff", "dff" }, { "audio/x-dff", "dff" },
         { "application/vnd.apple.mpegurl", "-" }, { "application/x-mpegurl", "-" }, { "audio/l16", "-" },
@@ -536,6 +537,7 @@ inline std::string sniffExt(const uint8_t* p, size_t n) {
     if (at(0, "DSD ")) return "dsf";
     if (at(0, "caff")) return "caf";
     if (at(0, "wvpk")) return "wv";
+    if (at(0, "MAC ") || at(0, "MACF")) return "ape";
     if (at(4, "ftyp")) return "m4a";
     if (at(0, "OggS")) {
         for (size_t i = 0; i + 8 <= std::min<size_t>(n, 128); ++i)
@@ -552,7 +554,7 @@ inline std::string sinkProtocolInfo() {
     static const char* kMimes[] = {
         "audio/flac", "audio/x-flac", "audio/wav", "audio/x-wav", "audio/wave", "audio/aiff", "audio/x-aiff",
         "audio/mpeg", "audio/ogg", "application/ogg", "audio/opus", "audio/x-alac", "audio/x-m4a", "audio/mp4",
-        "audio/x-caf", "audio/x-wavpack", "audio/dsf", "audio/x-dsf", "audio/dff", "audio/x-dff",
+        "audio/x-caf", "audio/x-wavpack", "audio/x-ape", "audio/dsf", "audio/x-dsf", "audio/dff", "audio/x-dff",
         "audio/aac", "audio/aacp",   // csak élő folyamként (internetrádió), a rádió dekóderével
     };
     std::string s;

@@ -4,6 +4,7 @@
  *        PICTURE) feldolgozása. A könyvtárak megvalósítását a src/decoders_impl.c fordítja.
  */
 #include "audio_decoder.hpp"
+#include "ape_frames.hpp"
 #include "audio_types.hpp"
 #include "cue_sheet.hpp"
 #include "dsd.hpp"
@@ -2781,6 +2782,244 @@ private:
     ByteCursor cur_;
 };
 
+// ---------------------------------------------------------------- Monkey's Audio (.ape)
+
+/** Az üres mezők pótlása egy másik címkéből (a pontosabb címke az első). */
+void fillMissingTags(TrackTags& t, TrackTags&& o) {
+    for (auto [a, b] : { std::pair{ &t.title, &o.title }, { &t.artist, &o.artist }, { &t.album, &o.album }, { &t.albumArtist, &o.albumArtist },
+                         { &t.genre, &o.genre }, { &t.lyrics, &o.lyrics }, { &t.lyricsSynced, &o.lyricsSynced }, { &t.cueSheet, &o.cueSheet } })
+        if (a->empty()) *a = std::move(*b);
+    for (auto [a, b] : { std::pair{ &t.track, &o.track }, { &t.disc, &o.disc }, { &t.year, &o.year } }) if (*a == 0) *a = *b;
+    for (auto [a, b] : { std::pair{ &t.rgTrackGain, &o.rgTrackGain }, { &t.rgTrackPeak, &o.rgTrackPeak }, { &t.rgAlbumGain, &o.rgAlbumGain }, { &t.rgAlbumPeak, &o.rgAlbumPeak } })
+        if (std::isnan(*a)) *a = *b;
+    if (t.art.empty()) { t.art = std::move(o.art); t.artMime = std::move(o.artMime); }
+}
+
+/** APEv2 címke a fájl végén (end: a lábléc utáni hely). Tételenként olvas; a túl nagy és az ismeretlen bináris tételt átugorja. */
+void readApeV2(InFile& in, uint64_t end, TrackTags& t) {
+    const auto u32 = [](const uint8_t* p) { return p[0] | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); };
+    uint8_t foot[32];
+    if (end < 32 || !in.seek(end - 32, SEEK_SET) || in.read(foot, 32) != 32 || std::memcmp(foot, "APETAGEX", 8) != 0) return;
+    const uint64_t size = u32(foot + 12), stop = end - 32;
+    if (size < 32 || size > end) return;
+    uint32_t artType = 0;
+    uint64_t pos = end - size;
+    for (uint32_t i = 0, n = std::min(u32(foot + 16), 1024u); i < n && pos + 10 < stop; ++i) {
+        uint8_t head[8 + 256];
+        if (!in.seek(pos, SEEK_SET)) return;
+        const size_t got = in.read(head, static_cast<size_t>(std::min<uint64_t>(sizeof(head), stop - pos)));
+        const uint8_t* nul = got > 8 ? static_cast<const uint8_t*>(std::memchr(head + 8, 0, got - 8)) : nullptr;
+        if (!nul) return;
+        const uint64_t len = u32(head);
+        const uint32_t kind = (u32(head + 4) >> 1) & 3;             // 0: UTF-8 szöveg, 1: bináris, 2: hivatkozás
+        std::string key(reinterpret_cast<const char*>(head + 8), static_cast<size_t>(nul - head - 8));
+        const uint64_t at = pos + static_cast<uint64_t>(nul + 1 - head);
+        if (len > stop - at) return;
+        pos = at + len;
+        for (char& c : key) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const bool cover = kind == 1 && key.rfind("COVER ART", 0) == 0;
+        if (len == 0 || (!cover && kind != 0) || len > (cover ? kMaxArtBytes + 1024 : std::max<uint64_t>(lyrics::kMaxBytes, cue::kMaxBytes))) continue;
+        std::string v(static_cast<size_t>(len), '\0');
+        if (!in.seek(at, SEEK_SET) || in.read(v.data(), v.size()) != v.size()) return;
+        if (!cover) {
+            v.resize(std::min(v.size(), v.find('\0')));             // több érték közül az első, mint a WavPacknél
+            if (key == "TRACK") key = "TRACKNUMBER";
+            else if (key == "DISC") key = "DISCNUMBER";
+            const std::string c = key + "=" + v;
+            detail::applyVorbisComment(c.data(), c.size(), t);
+            continue;
+        }
+        // Leírás (fájlnév), nulla bájt, kép
+        const size_t z = v.find('\0');
+        const std::string img = z == std::string::npos ? v : v.substr(z + 1);
+        const char* mime = img.rfind("\x89PNG", 0) == 0 ? "image/png" : img.rfind("GIF8", 0) == 0 ? "image/gif" :
+                           img.size() > 12 && img.compare(0, 4, "RIFF") == 0 && img.compare(8, 4, "WEBP") == 0 ? "image/webp" : "image/jpeg";
+        offerArt(t, artType, key == "COVER ART (FRONT)" ? 3 : 0, mime, reinterpret_cast<const uint8_t*>(img.data()), img.size());
+    }
+}
+
+/**
+ * Monkey's Audio. A hang csak akkor adható ki, ha a kerete a végéig ép (ellenőrző összeg), egy keret viszont a legerősebb fokozaton
+ * 27 másodperc is lehet. Ezért a következő keret a mostani lejátszása közben, apránként készül el: így a terhelés egyenletes.
+ */
+class ApeDecoder : public AudioDecoder {
+public:
+    bool open(const std::string& path, bool probe, std::shared_ptr<ByteSource> src) {
+        if (!file_.open(path, std::move(src)) || !file_.seek(0, SEEK_END)) return false;
+        const uint64_t size = file_.tell();
+        reader_ = ape::FrameReader::open([this](uint64_t off, void* dst, size_t n) { return file_.seek(off, SEEK_SET) ? file_.read(dst, n) : size_t(0); }, size);
+        if (!reader_) return false;
+        const auto& i = reader_->info();
+        total_ = i.totalBlocks;
+        fader_.configure(i.sampleRate, i.channels);
+        readTags(size);
+        return probe || prime();
+    }
+
+    uint32_t sampleRate() const override { return reader_->info().sampleRate; }
+    uint32_t channels() const override { return reader_->info().channels; }
+    uint32_t bitsPerSample() const override { return reader_->info().bitsPerSample; }
+    uint64_t totalFrames() const override { return total_; }
+
+    size_t read(float* out, size_t frames) override {
+        if (cur_.index == kNone && !prime()) return 0;              // csak a címkékért nyitott fájlból is lehet olvasni
+        const size_t n = fader_.read(out, frames, [this](GapFader::Block& b) { return loadBlock(b); });
+        pos_ += n;
+        if (n > 0) workAhead(n);
+        return n;
+    }
+
+    bool seek(uint64_t frame) override {
+        if (frame > total_) return false;
+        const uint32_t per = reader_->info().blocksPerFrame;
+        const uint32_t k = static_cast<uint32_t>(std::min<uint64_t>(frame / per, reader_->info().frames - 1));
+        if (cur_.index != k) {
+            if (next_.index != k) start(k);
+            finishNext();
+            std::swap(cur_, next_);
+            next_.index = kNone;
+        }
+        if (next_.index != k + 1) start(k + 1);
+        // Az átmenet a tekerés helyétől függetlenül ugyanaz: a darab a hely előtt kezdődik
+        const uint32_t off = static_cast<uint32_t>(frame - uint64_t(k) * per);
+        handed_ = off - std::min(off, kChunk);
+        const uint32_t from = handed_;
+        GapFader::Block b;
+        fader_.reset();
+        if (takeChunk(b)) fader_.start(b.pcm, b.frames, b.gap, off - from);
+        pos_ = frame;
+        return true;
+    }
+
+private:
+    static constexpr uint32_t kNone = UINT32_MAX;
+    static constexpr uint32_t kChunk = 8192;   // ennyi mintás darabokban megy tovább (legalább az átmenet hossza)
+
+    struct Frame {
+        std::vector<uint8_t> raw;
+        uint32_t index = kNone, blocks = 0;
+        bool ready = false, gap = false;
+    };
+
+    void start(uint32_t index) {
+        next_.index = index < reader_->info().frames ? index : kNone;
+        next_.ready = false;
+        next_.raw.clear();
+        if (next_.index == kNone) return;
+        next_.blocks = reader_->frameBlocks(index);
+        reader_->begin(index);
+    }
+    void stepNext(uint32_t blocks) {
+        const auto s = reader_->step(std::max<uint32_t>(blocks, 1), next_.raw);
+        if (s == ape::FrameReader::Step::More) return;
+        next_.ready = true;
+        next_.gap = s == ape::FrameReader::Step::Bad;
+    }
+    void finishNext() { while (next_.index != kNone && !next_.ready) stepNext(1u << 20); }
+
+    /** Az első keret; ha sérült, a következő pár közt kell ép: különben ez nem lejátszható fájl. */
+    bool prime() {
+        start(0);
+        finishNext();
+        std::swap(cur_, next_);
+        handed_ = 0;
+        bool ok = !cur_.gap;
+        for (uint32_t k = 1; !ok && k < std::min<uint32_t>(reader_->info().frames, 5); ++k) {
+            start(k);
+            finishNext();
+            ok = !next_.gap;
+        }
+        if (ok && next_.index != 1) start(1);
+        if (!ok) cur_.index = kNone;
+        return ok;
+    }
+
+    /** A következő keret annyival halad, hogy a mostani vége előtt kész legyen. */
+    void workAhead(size_t played) {
+        if (next_.index == kNone || next_.ready || cur_.index == kNone) return;
+        const uint64_t end = uint64_t(cur_.index) * reader_->info().blocksPerFrame + cur_.blocks, margin = 2 * uint64_t(kChunk);
+        const uint64_t left = end > pos_ + margin ? end - pos_ - margin : 1;
+        const uint64_t need = next_.blocks - std::min<uint64_t>(next_.blocks, next_.raw.size() / reader_->info().blockAlign);
+        stepNext(static_cast<uint32_t>(std::min<uint64_t>(need, std::max<uint64_t>(played * 2, need * played / left + 1))));
+    }
+
+    bool loadBlock(GapFader::Block& b) {
+        if (cur_.index == kNone) return false;
+        if (handed_ >= cur_.blocks) {
+            if (next_.index == kNone) return false;
+            finishNext();
+            // Félbevágott fájl utolsó, csonka kerete: itt véget ér a szám, a végét nem pótoljuk csenddel
+            if (next_.gap && reader_->info().truncated && next_.index + 1 == reader_->info().frames) return false;
+            std::swap(cur_, next_);
+            handed_ = 0;
+            start(cur_.index + 1);
+        }
+        return takeChunk(b);
+    }
+
+    bool takeChunk(GapFader::Block& b) {
+        const uint32_t left = cur_.blocks - std::min(handed_, cur_.blocks), n = left <= 2 * kChunk ? left : kChunk;
+        if (n == 0) return false;
+        const auto& i = reader_->info();
+        const size_t count = size_t(n) * i.channels;
+        if (b.pcm.size() < count) b.pcm.resize(count);
+        b.frames = n;
+        b.gap = cur_.gap;
+        if (cur_.gap) std::fill_n(b.pcm.data(), count, 0.0f);
+        else convert(cur_.raw.data() + size_t(handed_) * i.blockAlign, b.pcm.data(), count);
+        handed_ += n;
+        return true;
+    }
+
+    void convert(const uint8_t* p, float* out, size_t count) const {
+        const auto& i = reader_->info();
+        if (i.isFloat) { std::memcpy(out, p, count * 4); return; }
+        switch (i.bitsPerSample) {
+        case 8: for (size_t k = 0; k < count; ++k) out[k] = static_cast<float>(int(p[k]) - 128) / 128.0f; break;
+        case 16: for (size_t k = 0; k < count; ++k, p += 2) out[k] = static_cast<float>(static_cast<int16_t>(p[0] | (p[1] << 8))) / 32768.0f; break;
+        case 24:
+            for (size_t k = 0; k < count; ++k, p += 3)
+                out[k] = static_cast<float>(static_cast<int32_t>((uint32_t(p[0]) << 8) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 24)) >> 8) / 8388608.0f;
+            break;
+        default:
+            for (size_t k = 0; k < count; ++k, p += 4) { int32_t v; std::memcpy(&v, p, 4); out[k] = static_cast<float>(v) / 2147483648.0f; }
+        }
+    }
+
+    /** APEv2 a fájl végén, utána ID3v2 az elején, végül ID3v1: a későbbi csak a hiányzó mezőket adja. */
+    void readTags(uint64_t size) {
+        uint8_t v1[128] = {};
+        const bool hasV1 = size >= 128 && file_.seek(size - 128, SEEK_SET) && file_.read(v1, 128) == 128 && std::memcmp(v1, "TAG", 3) == 0;
+        readApeV2(file_, hasV1 ? size - 128 : size, tags_);
+        uint8_t h[10];
+        if (file_.seek(0, SEEK_SET) && file_.read(h, 10) == 10 && std::memcmp(h, "ID3", 3) == 0) {
+            std::vector<uint8_t> b(static_cast<size_t>(std::min<uint64_t>({ size, 10 + uint64_t(synchsafe(h + 6)), 2 * uint64_t(kMaxArtBytes) })));
+            if (file_.seek(0, SEEK_SET) && file_.read(b.data(), b.size()) == b.size()) {
+                TrackTags t;
+                detail::parseId3v2(b.data(), b.size(), t);
+                fillMissingTags(tags_, std::move(t));
+            }
+        }
+        if (hasV1) {
+            TrackTags t;
+            t.title = id3Text(0, v1 + 3, 30);
+            t.artist = id3Text(0, v1 + 33, 30);
+            t.album = id3Text(0, v1 + 63, 30);
+            t.year = detail::leadingNumber(id3Text(0, v1 + 93, 4));
+            if (v1[125] == 0) t.track = v1[126];
+            t.genre = detail::id3v1Genre(v1[127]);
+            fillMissingTags(tags_, std::move(t));
+        }
+        detail::finalizeTags(tags_);
+    }
+
+    InFile file_;
+    std::unique_ptr<ape::FrameReader> reader_;
+    GapFader fader_;
+    Frame cur_, next_;          // cur_: ép (vagy csenddel pótolt) kész keret; next_: a következő, készülőben
+    uint32_t handed_ = 0;       // a cur_ ennyi mintája ment már tovább az átmenetkezelőnek
+    uint64_t total_ = 0, pos_ = 0;
+};
 // ---------------------------------------------------------------- DSD (.dsf / .dff)
 
 class FileDsdRawSource final : public dsd::DsdRawSource {
@@ -3632,13 +3871,14 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
     }
     if (e == "opus") { auto d = std::make_unique<OpusDecoder>(); if (d->open(path, src)) return d; return fail("Az Opus fájl nem nyitható meg."); }
     if (e == "wv") { auto d = std::make_unique<WavpackDecoder>(); if (d->open(path, src)) return d; return fail("A WavPack (.wv) fájl nem nyitható meg."); }
+    if (e == "ape") { auto d = std::make_unique<ApeDecoder>(); if (d->open(path, probe, src)) return d; return fail("A Monkey's Audio (.ape) fájl nem nyitható meg."); }
     if (e == "dsf" || e == "dff") {
         auto d = std::make_unique<DsdDecoder>();
         std::string dsdErr;
         if (d->open(path, dsdErr, probe, src)) return d;
         return fail(dsdErr.empty() ? "A DSD fájl nem nyitható meg." : dsdErr.c_str());
     }
-    return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, DSF, DFF, SACD ISO).");
+    return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, Monkey's Audio, DSF, DFF, SACD ISO).");
 }
 
 } // namespace ee_analyzer::player

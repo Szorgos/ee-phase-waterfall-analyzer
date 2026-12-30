@@ -7,6 +7,7 @@
 | alac/* | https://github.com/macosforge/alac | master; módosítva: `ALACDecoder.cpp`, a csomaghossz ellenőrzése (1–262144, a részleges csomagé is), 32 mintás ráhagyás a belső puffereken, a hang nélkül záruló csomag hiba (eddig az előző csomag hangja maradt a kimenetben), és a hiányzó csatorna 20 biten is csend; `EndianPortable.c`: a bájtsorrend felismerése ARM-os Linuxon is | Apache-2.0 (alac/alac-LICENSE) |
 | opus/* | https://gitlab.xiph.org/xiph (opus, ogg, opusfile) | master | BSD-3-Clause (opus/opus-LICENSE) |
 | wavpack/* | https://github.com/dbry/WavPack | 5.9.0 (2026), változtatás nélkül; a `src/wavpack_segment.c` a belső szerkezeteit (`wavpack_local.h`) is olvassa, frissítéskor ellenőrizendő | BSD-3-Clause (wavpack/wavpack-LICENSE) |
+| mac/* | https://monkeysaudio.com/files/MAC_1374_SDK.zip (SHA-256: f58a62e82105ce6488d95d9beb53e8f6dd89e51a94e573bb759641a175445ad1) | MACLib 13.74 (2026-12-28), csak a dekóder magja; módosítva, lásd lent | BSD-3-Clause (mac/License.txt) |
 
 Változtatás nélkül, a táblázatban és itt jelzett kivételekkel; a megvalósítást a src/decoders_impl.c és a CMake fordítja (egyszer).
 
@@ -22,3 +23,15 @@ puffer végén a levágás előjele helyes. E nélkül az 5.1-es fájlokban hang
 Kivétel: `opus/opus/CMakeLists.txt`, az ARM-os futásidejű CPU-felismerés ága (`dnn_sources_arm_rtcd`) az `OPUS_DNN` feltétel mögé
 került, ahogy az x86-os ág és az ARM NEON ág is. A beágyazott fában nincs `dnn/` mappa, ezért ARM-on (aarch64) a fordítás
 a hiányzó `dnn/arm/arm_dnn_map.c` miatt leállt (COPR, Fedora aarch64).
+
+`mac/`: az SDK `Source/MACLib` és `Source/Shared` mappájából csak a bitolvasó, az előrejelzők, a visszaalakítás és a 3.93 előtti fájlok
+dekódere van itt. Nincs benne a tömörítő, a szálkezelés, a fájlkezelő, a címkeolvasó, a WASAPI, a DLL, az MD5 és a „3rd Party” mappa.
+A fejlécet és a kereteket a saját `src/ape_frames.cpp` kezeli (az `APEDecompressCore.cpp` menetét követi); más fájl a könyvtárat nem
+látja. A `CMakeLists.txt` a miénk. Módosítások az eredetihez képest (a sorvég maradt CRLF):
+
+- `Shared/All.h`, `Shared/NoWindows.h`, `Shared/RollBuffer.h`: a közös rövid segédfüggvények mindig beépülnek (`always_inline`). Így az
+  AVX2-vel fordított fájlból nem kerülhet AVX-utasítás olyan közös függvénybe, amelyet régi processzoron is hívunk.
+- `Shared/All.h`: a `windows.h` neve kisbetűs (Linuxon is fordítunk Windowsra).
+- `Shared/CPUFeatures.cpp`: a processzor felismerése minden clanggal működik (az eredeti a clangot régi GCC-nek nézte).
+- `MACLib/NNFilter.cpp`: az AVX-512-es, a RISC-V és az AltiVec változat kimaradt; elfogyott memóriánál kivétel, nem nullmutató.
+- `MACLib/UnBitArray.cpp`: a `DecodeOverflow` ciklus, nem önmagát hívja (rosszindulatú fájl betelíthette volna a vermet).

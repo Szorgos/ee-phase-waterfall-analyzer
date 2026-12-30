@@ -1,10 +1,10 @@
 #pragma once
 /**
  * @file audio_decoder.hpp
- * @brief Hangfájlok dekódolása a beépített lejátszóhoz (2.x): FLAC, WAV, AIFF, MP3 (és MPEG Layer II), Ogg Vorbis, ALAC és AAC (M4A / CAF / ADTS AAC), Opus, WavPack, DSD (DSF, DSDIFF).
+ * @brief Hangfájlok dekódolása a beépített lejátszóhoz (2.x): FLAC, WAV, AIFF, MP3 (és MPEG Layer II), Ogg Vorbis, ALAC és AAC (M4A / CAF / ADTS AAC), Opus, WavPack, Monkey's Audio, DSD (DSF, DSDIFF).
  *
  * A dekóderek a third_party/decoders és third_party/faad2 könyvtárai (dr_flac, dr_wav, dr_mp3, stb_vorbis, Apple ALAC,
- * FAAD2, libopus, WavPack). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
+ * FAAD2, libopus, WavPack, MACLib). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
  * az átalakítást (sztereóra, a kimenet frekvenciájára) a lejátszó és a rendszer végzi.
  */
 #include <cstddef>
@@ -27,7 +27,7 @@ struct TrackTags {
     std::string art;       // a borító bájtjai
     // Dalszöveg a címkéből, nyersen (lyrics.hpp értelmezi): a lyrics sima vagy LRC-formájú, a lyricsSynced LRC-formájú
     std::string lyrics, lyricsSynced;
-    std::string cueSheet;  // a fájlba ágyazott CUESHEET címke szövege (FLAC, WavPack); üres: nincs (cue_sheet.hpp)
+    std::string cueSheet;  // a fájlba ágyazott CUESHEET címke szövege (FLAC, WavPack, Monkey's Audio); üres: nincs (cue_sheet.hpp)
     // ReplayGain (REPLAYGAIN_* Vorbis / APE / ID3 TXXX, Opusnál R128_* is): dB a -18 LUFS-os referenciához, csúcs
     // lineárisan; NAN: nincs megadva
     float rgTrackGain = NAN, rgTrackPeak = NAN, rgAlbumGain = NAN, rgAlbumPeak = NAN;
@@ -78,7 +78,7 @@ protected:
 bool splitVirtualPath(const std::string& path, std::string& isoPath, uint32_t& trackNo,
                       bool requireFileExists = true);
 
-/** A kiterjesztés alapján támogatott-e (.flac, .wav, .aif, .aiff, .aifc, .mp3, .mp2, .ogg, .oga, .m4a, .aac, .alac, .caf, .opus, .wv, .dsf, .dff, .iso és <iso>#<N>); a tartalmat az openDecoder / probeSacdIso ellenőrzi. */
+/** A kiterjesztés alapján támogatott-e (.flac, .wav, .aif, .aiff, .aifc, .mp3, .mp2, .ogg, .oga, .m4a, .aac, .alac, .caf, .opus, .wv, .ape, .dsf, .dff, .iso és <iso>#<N>); a tartalmat az openDecoder / probeSacdIso ellenőrzi. */
 bool isSupportedFile(const std::string& path);
 
 /**

@@ -25,7 +25,7 @@ Az állapotsor mutatja, milyen címen és porton fut, és melyik vezérlő küld
 
 ### Mit tud
 
-- **Formátumok:** FLAC, WAV, AIFF, ALAC (M4A / CAF), MP3, Ogg Vorbis, Opus, WavPack, DSF, DFF; élő folyamként (internetrádió a vezérlőből) MP3, AAC, Ogg, FLAC. A `GetProtocolInfo` csak ezeket hirdeti.
+- **Formátumok:** FLAC, WAV, AIFF, ALAC (M4A / CAF), MP3, Ogg Vorbis, Opus, WavPack, Monkey's Audio, DSF, DFF; élő folyamként (internetrádió a vezérlőből) MP3, AAC, Ogg, FLAC. A `GetProtocolInfo` csak ezeket hirdeti.
 - **Hi-res és bitpontos:** a szám eredeti mintavétellel és bitmélységgel szól; kizárólagos kimeneten, kikapcsolt EQ-val és fix hangerővel bitpontos. DSD-fájl DoP-pal / natív DSD-ként, ha a DSD natívan be van kapcsolva; különben PCM-re alakítva.
 - **Szünetmentes váltás:** ha a vezérlő megadja a következő számot (`SetNextAVTransportURI`), az Aqulify előre letölti, és azonos mintavételnél mintapontosan, szünet nélkül folytatja.
 - **Tekerés:** `REL_TIME` / `ABS_TIME` (és `TRACK_NR` = 1), mintapontosan, a hálózat nélkül (a szám a memóriában van). Élő folyamban nincs tekerés (`710`).

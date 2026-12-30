@@ -1673,7 +1673,7 @@ int main() {
         const auto file = [&](const wchar_t* n) { const std::wstring p = joinPath(dir, n); writeFileBytes(p, "x", 1); return p; };
         const std::wstring film = file(L"árvíztűrő 2.mkv"), film10 = file(L"árvíztűrő 10.mkv"), song = file(L"dal.FLAC"), text = file(L"jegyzet.txt");
         CHECK(aq_open::wellFormed(film) && aq_open::wellFormed(song) && aq_open::existsFile(film), "film és zene, ékezettel, nagybetűs kiterjesztéssel is");
-        CHECK(!aq_open::wellFormed(text) && !aq_open::wellFormed(L"C:\\zene\\a.ape") && !aq_open::existsFile(joinPath(dir, L"nincs.mkv")) &&
+        CHECK(!aq_open::wellFormed(text) && !aq_open::wellFormed(L"C:\\zene\\a.wma") && !aq_open::existsFile(joinPath(dir, L"nincs.mkv")) &&
               !aq_open::existsFile(joinPath(dir, L"mappa.mkv")), "más típus, a lejátszó által nem ismert zene, hiányzó fájl és mappa nem");
         const std::wstring nas = L"\\\\NAS\\zene\\Előadó\\a.flac";
         CHECK(aq_open::wellFormed(nas) && aq_open::wellFormed(L"\\\\192.168.1.5\\film\\b.mkv"), "hálózati megosztás fájlja igen");

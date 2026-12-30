@@ -342,16 +342,16 @@ static void testDidl() {
               r.broadcast() && r.artist == "Csak szerző",
           "audioBroadcast: élő; dc:creator, ha nincs upnp:artist");
     CHECK(!parseDidl("", r) && !parseDidl("<x/>", r) && !parseDidl("<DIDL-Lite></DIDL-Lite>", r), "üres / nem DIDL");
-    CHECK(extForMime("audio/flac") == "flac" && extForMime("audio/x-dsf") == "dsf" && extForMime("audio/wav") == "wav" &&
+    CHECK(extForMime("audio/flac") == "flac" && extForMime("audio/x-dsf") == "dsf" && extForMime("audio/wav") == "wav" && extForMime("audio/x-ape") == "ape" &&
               extForMime("application/x-mpegurl") == "-" && extForMime("video/mp4").empty(),
           "MIME -> kiterjesztés");
     const uint8_t flac[] = { 'f', 'L', 'a', 'C', 0 }, wav[] = { 'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E' },
-                  dsf[] = { 'D', 'S', 'D', ' ' }, m4a[] = { 0, 0, 0, 0x20, 'f', 't', 'y', 'p' }, mp3[] = { 0xFF, 0xFB, 0x90 };
+                  dsf[] = { 'D', 'S', 'D', ' ' }, m4a[] = { 0, 0, 0, 0x20, 'f', 't', 'y', 'p' }, mp3[] = { 0xFF, 0xFB, 0x90 }, ape[] = { 'M', 'A', 'C', ' ' };
     CHECK(sniffExt(flac, 5) == "flac" && sniffExt(wav, 12) == "wav" && sniffExt(dsf, 4) == "dsf" && sniffExt(m4a, 8) == "m4a" &&
-              sniffExt(mp3, 3) == "mp3",
+              sniffExt(mp3, 3) == "mp3" && sniffExt(ape, 4) == "ape",
           "tartalom szerinti felismerés");
     const std::string sink = sinkProtocolInfo();
-    CHECK(contains(sink, "http-get:*:audio/flac:*") && contains(sink, "http-get:*:audio/x-dsf:*") && !contains(sink, "video/"),
+    CHECK(contains(sink, "http-get:*:audio/flac:*") && contains(sink, "http-get:*:audio/x-dsf:*") && contains(sink, "http-get:*:audio/x-ape:*") && !contains(sink, "video/"),
           "Sink protocolInfo");
 }
 

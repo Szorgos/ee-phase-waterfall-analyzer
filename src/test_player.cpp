@@ -6956,6 +6956,29 @@ static void testWaveAiff580Fixes() {
     fs::remove_all(tmpDir, ec);
 }
 
+// Sztereó: [from, to) csend, a széleken legfeljebb 5 ms-os, a csend felé csak halkuló átmenet, minden más minta bitre az eredeti
+static std::string softGap(const std::vector<float>& x, const std::vector<float>& ref, size_t from, size_t to, uint32_t rate) {
+    if (x.size() != ref.size()) return "más hossz: " + std::to_string(x.size() / 2) + " / " + std::to_string(ref.size() / 2);
+    const size_t total = ref.size() / 2, fade = rate / 200;
+    for (size_t i = from * 2; i < to * 2; ++i) if (x[i] != 0.0f) return "nem csend: " + std::to_string(i / 2);
+    const size_t a = from > fade ? from - fade : 0, b = std::min(total, to + fade);
+    for (size_t i = 0; i < x.size(); ++i)
+        if ((i < a * 2 || i >= b * 2) && x[i] != ref[i]) return "az ép rész változott: " + std::to_string(i / 2);
+    for (int side = 0; side < 2; ++side) {
+        const size_t n = side ? b - to : from - a;
+        double lowest = 1.0;
+        for (size_t k = 0; k < n * 2; ++k) {                       // a széltől a csend felé haladva
+            const size_t i = side ? b * 2 - 1 - k : a * 2 + k;
+            if (std::fabs(ref[i]) < 0.05f) continue;
+            const double g = x[i] / static_cast<double>(ref[i]);
+            if (g > lowest + 1e-4 || g < 0.0) return "nem egyenletes átmenet: " + std::to_string(i / 2);
+            lowest = std::min(lowest, g);
+        }
+        if (n > 0 && lowest > 0.01) return "kemény vágás a(z) " + std::string(side ? "végén" : "elején") + " (" + std::to_string(lowest) + ")";
+    }
+    return {};
+}
+
 /**
  * 5.8.0, 4. lépés: a sérült részek helye és lágy széle (ALAC, WavPack), hosszú ALAC-csomag, hibás mérettábla, .mp2 és RIFF-be
  * csomagolt MPEG hang. Az adat a tests/data saját fájljaiból és itt összerakott bájtokból készül.
@@ -6981,28 +7004,6 @@ static void testDamage580Fixes() {
         std::vector<float> buf(chunk * d->channels());
         for (size_t n; out.size() < 4000000 && (n = d->read(buf.data(), chunk)) > 0;) out.insert(out.end(), buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(n * d->channels()));
         return out;
-    };
-    // Sztereó: [from, to) csend, a széleken legfeljebb 5 ms-os, a csend felé csak halkuló átmenet, minden más minta bitre az eredeti
-    const auto softGap = [](const std::vector<float>& x, const std::vector<float>& ref, size_t from, size_t to, uint32_t rate) -> std::string {
-        if (x.size() != ref.size()) return "más hossz: " + std::to_string(x.size() / 2) + " / " + std::to_string(ref.size() / 2);
-        const size_t total = ref.size() / 2, fade = rate / 200;
-        for (size_t i = from * 2; i < to * 2; ++i) if (x[i] != 0.0f) return "nem csend: " + std::to_string(i / 2);
-        const size_t a = from > fade ? from - fade : 0, b = std::min(total, to + fade);
-        for (size_t i = 0; i < x.size(); ++i)
-            if ((i < a * 2 || i >= b * 2) && x[i] != ref[i]) return "az ép rész változott: " + std::to_string(i / 2);
-        for (int side = 0; side < 2; ++side) {
-            const size_t n = side ? b - to : from - a;
-            double lowest = 1.0;
-            for (size_t k = 0; k < n * 2; ++k) {                       // a széltől a csend felé haladva
-                const size_t i = side ? b * 2 - 1 - k : a * 2 + k;
-                if (std::fabs(ref[i]) < 0.05f) continue;
-                const double g = x[i] / static_cast<double>(ref[i]);
-                if (g > lowest + 1e-4 || g < 0.0) return "nem egyenletes átmenet: " + std::to_string(i / 2);
-                lowest = std::min(lowest, g);
-            }
-            if (n > 0 && lowest > 0.01) return "kemény vágás a(z) " + std::string(side ? "végén" : "elején") + " (" + std::to_string(lowest) + ")";
-        }
-        return {};
     };
 
     // --- 1. ALAC. A tesztfájl 11 csomagja (10 × 4096 + 3140 keret) egymás után áll az mdat-ban.
@@ -7217,6 +7218,221 @@ static void testDamage580Fixes() {
     fs::remove_all(tmpDir, ec);
 }
 
+/**
+ * 5.8.0: Monkey's Audio. A tests/data „ape_*.ape” fájljai a hivatalos kódoló magjával készültek (13.74); a várt hang a
+ * player_stereo44 felvétel eleje, illetve az itt is kiszámolt jel. A keretek a tesztben rövidek (4096 minta).
+ */
+static void testApe580() {
+    std::printf("[5.8-A] Monkey's Audio (.ape)\n");
+    using Bytes = std::vector<uint8_t>;
+    const fs::path tmpDir = aq_test::tempRoot("aq_player") / "aq_ape_580";
+    std::error_code ec;
+    fs::remove_all(tmpDir, ec);
+    fs::create_directories(tmpDir, ec);
+    const auto write = [&](const char* name, const Bytes& b) {
+        const std::string path = (tmpDir / name).string();
+        std::ofstream f(path, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+        return path;
+    };
+    const auto readAll = [](AudioDecoder* d, size_t chunk = 1000) {
+        std::vector<float> out;
+        if (!d) return out;
+        std::vector<float> buf(chunk * d->channels());
+        for (size_t n; out.size() < 4000000 && (n = d->read(buf.data(), chunk)) > 0;) out.insert(out.end(), buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(n * d->channels()));
+        return out;
+    };
+    const auto le32 = [](const Bytes& v, size_t p) { return v[p] | (uint32_t(v[p + 1]) << 8) | (uint32_t(v[p + 2]) << 16) | (uint32_t(v[p + 3]) << 24); };
+    const auto put = [](Bytes& v, size_t p, uint32_t x, int n) { for (int i = 0; i < n; ++i) v[p + static_cast<size_t>(i)] = static_cast<uint8_t>(x >> (8 * i)); };
+    const auto app = [](Bytes& v, uint32_t x, int n) { for (int i = 0; i < n; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i))); };
+
+    const std::string file = kData + "/ape_stereo16.ape";
+    const Bytes ape = readFile(file);
+    std::vector<float> ref = readAll(openDecoder(kData + "/player_stereo44.wv").get());
+    constexpr size_t kPer = 4096, kTotal = 10240, kTable = 52 + 24;   // 3 keret; a tábla a leíró és a fejléc után
+    if (ape.size() < 200 || ref.size() < kTotal * 2 || le32(ape, 8) != 52 || le32(ape, 12) != 24 || le32(ape, 52 + 4) != kPer || le32(ape, 52 + 12) != 3) {
+        CHECK(false, "az APE-tesztfájl hiányzik, vagy a szerkezete nem a várt");
+        return;
+    }
+    ref.resize(kTotal * 2);
+    const auto frameAt = [&](size_t k) { return static_cast<size_t>(le32(ape, kTable + 4 * k)); };
+
+    // --- 1. Ép fájl: bitre azonos, bármilyen adagban, memóriából is; tekerés
+    {
+        auto d = openDecoder(file);
+        const auto x = readAll(d.get());
+        CHECK(d && isSupportedFile("A.APE") && d->sampleRate() == 44100 && d->channels() == 2 && d->bitsPerSample() == 16 && d->totalFrames() == kTotal && x == ref,
+              "16 bites sztereó: bitre az eredeti (%zu keret)", x.size() / 2);
+        struct CountingSource final : ByteSource {
+            Bytes data;
+            uint64_t bytesRead = 0;
+            explicit CountingSource(Bytes b) : data(std::move(b)) {}
+            size_t readAt(uint64_t off, void* dst, size_t len) override {
+                if (off >= data.size()) return 0;
+                len = std::min<size_t>(len, data.size() - static_cast<size_t>(off));
+                std::memcpy(dst, data.data() + off, len);
+                bytesRead += len;
+                return len;
+            }
+            uint64_t size() const override { return data.size(); }
+        };
+        auto m = openDecoder("x.ape", nullptr, false, std::make_shared<CountingSource>(ape));
+        CHECK(readAll(m.get(), 37) == ref, "memóriából, 37 mintás adagokban is ugyanaz");
+        Bytes big = ape;
+        big.resize(8u << 20, 0x5A);
+        auto src = std::make_shared<CountingSource>(big);
+        auto q = openDecoder("x.ape", nullptr, true, src);
+        CHECK(q && q->totalFrames() == kTotal && src->bytesRead < 200000, "a zenetár megnyitása nem olvassa végig a fájlt (%llu bájt)", static_cast<unsigned long long>(src->bytesRead));
+        bool ok = d != nullptr;
+        std::string where;
+        for (const size_t at : { size_t(5000), size_t(0), kPer - 1, kPer, kPer * 2 + 17, size_t(100), kTotal - 1, kTotal, size_t(4100), size_t(8191) }) {
+            const bool sought = d && d->seek(at);
+            const auto y = readAll(sought ? d.get() : nullptr, 777);
+            if (sought && y.size() == (kTotal - at) * 2 && std::equal(y.begin(), y.end(), ref.begin() + static_cast<std::ptrdiff_t>(at * 2))) continue;
+            ok = false;
+            where += " " + std::to_string(at);
+        }
+        CHECK(ok && !d->seek(kTotal + 1), "tekerés tíz helyre, a kerethatárokra is%s", where.c_str());
+    }
+
+    // --- 2. Számformák és csatornasorrend: a jel itt is kiszámolható
+    {
+        const auto wave = [](uint32_t i, uint32_t c) { return static_cast<int32_t>((i * (c + 3) * 977u) % 65536u) - 32768; };
+        struct Case { const char* name; uint32_t ch, bits, frames; std::function<float(uint32_t, uint32_t)> want; };
+        const Case cases[] = {
+            { "ape_6ch24.ape", 6, 24, 400, [&](uint32_t i, uint32_t c) { return static_cast<float>(wave(i, c) * 200 + static_cast<int32_t>(c)) / 8388608.0f; } },
+            { "ape_mono8.ape", 1, 8, 1000, [&](uint32_t i, uint32_t c) { return static_cast<float>(wave(i, c) >> 8) / 128.0f; } },
+            { "ape_int32.ape", 2, 32, 400, [&](uint32_t i, uint32_t c) { return static_cast<float>(wave(i, c) * 60000 + static_cast<int32_t>(i)) / 2147483648.0f; } },
+            { "ape_float32.ape", 2, 32, 400, [&](uint32_t i, uint32_t c) { return static_cast<float>(wave(i, c)) / 8192.0f; } },   // ±4,0-ig: nem vágható
+        };
+        for (const Case& k : cases) {
+            auto d = openDecoder(kData + "/" + k.name);
+            const auto x = readAll(d.get());
+            size_t bad = x.size() == size_t(k.frames) * k.ch ? 0 : 1;
+            for (uint32_t i = 0; bad == 0 && i < k.frames; ++i)
+                for (uint32_t c = 0; c < k.ch; ++c) bad += x[size_t(i) * k.ch + c] != k.want(i, c);
+            CHECK(d && d->channels() == k.ch && d->bitsPerSample() == k.bits && bad == 0, "%s: %u csatorna, %u bit, mintára pontos (%zu keret)", k.name, k.ch, k.bits, x.size() / k.ch);
+        }
+    }
+
+    // --- 3. Sérült keret: csend a helyén, lágy szélek, megtartott hossz; tekerés is
+    // Az utolsó kettőt csak az ellenőrző összeg veszi észre: magának az összegnek egy bitje, illetve a keret vége
+    for (const auto& [k, at0] : std::vector<std::pair<size_t, size_t>>{ { 1, frameAt(1) + 600 }, { 0, frameAt(0) + 600 }, { 2, frameAt(2) + 600 }, { 0, frameAt(0) }, { 1, frameAt(2) - 24 } }) {
+        Bytes b = ape;
+        b[at0] ^= 0x10;
+        const std::string f = write("serult.ape", b);
+        const size_t from = k * kPer, to = std::min(kTotal, from + kPer);
+        auto d = openDecoder(f);
+        const auto x = readAll(d.get());
+        const std::string why = d ? softGap(x, ref, from, to, 44100) : "nem nyílik meg";
+        CHECK(why.empty(), "%zu. keret sérült: a hely megmarad, a szélek lágyak %s", k + 1, why.c_str());
+        auto small = openDecoder(f);
+        CHECK(readAll(small.get(), 41) == x, "az olvasás adagjától nem függ (%zu. keret)", k + 1);
+        for (const size_t at : { from + 2000, from == 0 ? size_t(0) : from - 50 }) {
+            const bool sought = d && d->seek(at);
+            const auto y = readAll(sought ? d.get() : nullptr, 777);
+            CHECK(sought && x.size() == y.size() + at * 2 && std::equal(y.begin(), y.end(), x.begin() + static_cast<std::ptrdiff_t>(at * 2)),
+                  "tekerés a(z) %zu. mintára (%zu. keret sérült)", at, k + 1);
+        }
+    }
+    {
+        Bytes b = ape;
+        for (size_t k = 0; k < 3; ++k) b[frameAt(k) + 600] ^= 0x10;
+        CHECK(!openDecoder(write("mind.ape", b)), "ha egyetlen ép keret sincs, nem nyílik meg");
+        b = ape;
+        put(b, kTable + 4, static_cast<uint32_t>(frameAt(1) + 7), 4);
+        CHECK(readAll(openDecoder(write("tabla.ape", b)).get()) == ref, "hibás hely a keretek táblájában: a hang mégis hiánytalan");
+        // Félbevágott fájl: az ép keretek végéig szól, csend és zaj nélkül
+        for (const auto& [cut, frames] : std::vector<std::pair<size_t, size_t>>{ { frameAt(2) + 500, kPer * 2 }, { frameAt(1) + 500, kPer }, { frameAt(2), kPer * 2 } }) {
+            const auto x = readAll(openDecoder(write("vagott.ape", Bytes(ape.begin(), ape.begin() + static_cast<std::ptrdiff_t>(cut)))).get());
+            CHECK(x.size() == frames * 2 && std::equal(x.begin(), x.end(), ref.begin()), "félbevágott fájl (%zu bájt): %zu keret, várt %zu", cut, x.size() / 2, frames);
+        }
+    }
+
+    // --- 4. Címkék: APEv2 a végén (borító, beágyazott CUE, ReplayGain), ID3v1 utána, ID3v2 az elején
+    {
+        Bytes items, img = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3, 4 };
+        uint32_t count = 0;
+        const auto item = [&](const char* key, const std::string& v, uint32_t flags) {
+            app(items, static_cast<uint32_t>(v.size()), 4); app(items, flags, 4);
+            items.insert(items.end(), key, key + std::strlen(key) + 1);
+            items.insert(items.end(), v.begin(), v.end());
+            ++count;
+        };
+        const std::string sheet = "FILE \"a.ape\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n";
+        item("Title", "Árvíztűrő", 0); item("Artist", std::string("Első\0Második", 13), 0); item("Track", "3/12", 0); item("Disc", "2", 0); item("Year", "1999-05-01", 0);
+        item("Cuesheet", sheet, 0); item("REPLAYGAIN_TRACK_GAIN", "-6.50 dB", 0);
+        item("Cover Art (Front)", std::string("cover.png", 10) + std::string(img.begin(), img.end()), 2);
+        item("Ismeretlen", std::string(70000, '\x7F'), 2);
+        Bytes v1(128, 0), b;
+        const auto set = [&](size_t at, const char* s) { std::memcpy(v1.data() + at, s, std::strlen(s)); };
+        set(0, "TAG"); set(3, "Regi cim"); set(63, "Regi album"); v1[127] = 17;
+        b = { 'I', 'D', '3', 4, 0, 0, 0, 0, 0, 27, 'T', 'P', 'E', '2', 0, 0, 0, 7, 0, 0, 3, 'E', 'g', 'y', 'u', 't', 't', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   // kitöltéssel
+        b.insert(b.end(), ape.begin(), ape.end());
+        b.insert(b.end(), items.begin(), items.end());
+        for (const char* s = "APETAGEX"; *s; ++s) b.push_back(static_cast<uint8_t>(*s));
+        app(b, 2000, 4); app(b, static_cast<uint32_t>(items.size() + 32), 4); app(b, count, 4); app(b, 0, 4); app(b, 0, 4); app(b, 0, 4);
+        const size_t foot = b.size() - 32;
+        b.insert(b.end(), v1.begin(), v1.end());
+        const std::string f = write("cimkes.ape", b);
+        auto d = openDecoder(f);
+        const TrackTags t = d ? d->tags() : TrackTags{};
+        CHECK(t.title == "Árvíztűrő" && t.artist == "Első" && t.track == 3 && t.disc == 2 && t.year == 1999 && t.cueSheet == sheet && std::fabs(t.rgTrackGain + 6.5f) < 1e-4f,
+              "APEv2: cím, előadó, sorszám, lemez, év, CUE, ReplayGain (%s / %s)", t.title.c_str(), t.artist.c_str());
+        CHECK(t.artMime == "image/png" && t.art == std::string(img.begin(), img.end()), "APEv2 borító (%zu bájt)", t.art.size());
+        CHECK(t.albumArtist == "Egyutt", "a hiányzó mező az ID3v2-ből (%s)", t.albumArtist.c_str());
+        CHECK(t.album == "Regi album" && t.genre == "Rock", "a hiányzó mező az ID3v1-ből (%s, %s)", t.album.c_str(), t.genre.c_str());
+        CHECK(readAll(d.get()) == ref, "a címkék nem szólalnak meg, a hang ugyanaz");
+        put(b, foot + 12, 0xFFFFFFF0u, 4);                       // hamis címkeméret
+        put(b, foot + 16, 0xFFFFFFFFu, 4);
+        CHECK(readAll(openDecoder(write("cimke_hibas.ape", b)).get()) == ref, "hibás méretű címke mellett is szól");
+        Bytes c = ape;                                           // egyetlen tétel, 4 GB-os mérettel
+        app(c, 0xFFFFFFFFu, 4); app(c, 0, 4); for (char ch : { 'T', 'i', 't', 'l', 'e', '\0', 'x' }) c.push_back(static_cast<uint8_t>(ch));
+        for (const char* s = "APETAGEX"; *s; ++s) c.push_back(static_cast<uint8_t>(*s));
+        app(c, 2000, 4); app(c, 15 + 32, 4); app(c, 1, 4); app(c, 0, 4); app(c, 0, 4); app(c, 0, 4);
+        CHECK(readAll(openDecoder(write("cimke_nagy.ape", c)).get()) == ref, "óriási címketétel nem foglal memóriát");
+    }
+
+    // --- 5. Hibás fejléc: érthető elutasítás, óriási foglalás nélkül
+    {
+        const struct { const char* what; size_t at; uint32_t v; int n; } bad[] = {
+            { "6000-es fokozat", 52, 6000, 2 }, { "0 csatorna", 52 + 18, 0, 2 }, { "33 csatorna", 52 + 18, 33, 2 }, { "0 keret", 52 + 12, 0, 4 },
+            { "több keret, mint amennyi a táblában van", 52 + 12, 5, 4 }, { "2 milliárd keret", 52 + 12, 0x7FFFFFFF, 4 }, { "4 milliárd mintás keret", 52 + 4, 0xFFFFFFFFu, 4 }, { "0 mintás keret", 52 + 4, 0, 4 },
+            { "a teljesnél hosszabb utolsó keret", 52 + 8, 5000, 4 }, { "0 Hz", 52 + 20, 0, 4 }, { "12 bit", 52 + 16, 12, 2 }, { "óriási leíró", 8, 0xFFFFFFFFu, 4 },
+            { "a fájlnál nagyobb tábla", 16, 0xFFFFFFFCu, 4 },
+        };
+        std::string opened;
+        for (const auto& k : bad) {
+            Bytes b = ape;
+            put(b, k.at, k.v, k.n);
+            if (openDecoder(write("hibas.ape", b)) || openDecoder((tmpDir / "hibas.ape").string(), nullptr, true)) opened += std::string(" ") + k.what;
+        }
+        CHECK(opened.empty(), "13 hibás fejléc elutasítva%s", opened.c_str());
+        CHECK(!openDecoder(write("ures.ape", {})) && !openDecoder(write("jel.ape", { 'M', 'A', 'C', ' ' })) && !openDecoder(write("wav.ape", readFile(kData + "/player_stereo44.wv"))),
+              "üres, csonka és más formátumú fájl elutasítva");
+    }
+
+    // --- 6. Régi fájlverziók: a fejléc és a keretek bejárása, csupa csendből álló, itt összerakott fájlon
+    for (const auto& [version, per] : std::vector<std::pair<uint32_t, uint32_t>>{ { 3890, 9216 }, { 3900, 73728 }, { 3930, 73728 }, { 3970, 294912 } }) {
+        const uint32_t last = 1000;
+        const auto silentCrc = [](size_t bytes) {
+            uint32_t c = 0xFFFFFFFFu;
+            for (size_t i = 0; i < bytes; ++i) for (int k = 0; k < 8; ++k) c = (c >> 1) ^ ((c & 1) ? 0xEDB88320u : 0u);
+            return ((c ^ 0xFFFFFFFFu) >> 1) | 0x80000000u;
+        };
+        Bytes b = { 'M', 'A', 'C', ' ' };
+        app(b, version, 2); app(b, 2000, 2); app(b, 0x22, 2); app(b, 2, 2); app(b, 44100, 4); app(b, 0, 4); app(b, 0, 4); app(b, 2, 4); app(b, last, 4);
+        app(b, 40, 4); app(b, 56, 4);                             // a két keret helye
+        for (const uint32_t blocks : { per, last }) { app(b, silentCrc(size_t(blocks) * 4), 4); app(b, 3, 4); app(b, 0, 4); app(b, 0, 4); }
+        app(b, 0, 4);
+        auto d = openDecoder(write("regi.ape", b));
+        const auto x = readAll(d.get());
+        CHECK(d && d->totalFrames() == per + last && x.size() == size_t(per + last) * 2 && std::all_of(x.begin(), x.end(), [](float v) { return v == 0.0f; }) && d->seek(per + 10) &&
+              readAll(d.get()).size() == (last - 10) * 2, "%u.%02u-es fájlverzió: fejléc, két keret, tekerés (%zu keret)", version / 1000, version / 10 % 100, x.size() / 2);
+    }
+    fs::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -7252,6 +7468,10 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testDamage580Fixes();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "ape580") == 0) {      // csak a Monkey's Audio
+        testApe580();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -7277,6 +7497,7 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testAac580Fixes();
     testWaveAiff580Fixes();
     testDamage580Fixes();
+    testApe580();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

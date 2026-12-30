@@ -54,7 +54,7 @@ anyagtáblájából valók (https://github.com/LCAV/pyroomacoustics, `pyroomacou
 
 | Összetevő | Hol | Verzió | Licenc |
 |---|---|---|---|
-| dr_libs, stb_vorbis, ALAC, Opus/Ogg/opusfile, WavPack | `decoders/` (részletek: `decoders/README.md`) | ott | public domain / MIT-0 / MIT, Apache-2.0, BSD-3-Clause |
+| dr_libs, stb_vorbis, ALAC, Opus/Ogg/opusfile, WavPack, Monkey's Audio | `decoders/` (részletek: `decoders/README.md`) | ott | public domain / MIT-0 / MIT, Apache-2.0, BSD-3-Clause |
 | qrcode-generator | `qrcode-generator/` (a felületbe fordítva) | ott | MIT |
 | three.js | `../windows/third_party/three/` (a 3D vízeséshez) | ott | MIT |
 | webview/webview | `../windows/third_party/webview/` (a Windowsos és a linuxos ablak); helyi kiegészítés: `WEBVIEW_DATA_FOLDER` | 0.12.0 | MIT |
