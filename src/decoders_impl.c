@@ -1,6 +1,4 @@
 /* A beépített lejátszó dekódereinek megvalósítása (egyszer, külön fordítási egységben; third_party/decoders). */
-#define DR_FLAC_IMPLEMENTATION
-#include "dr_flac.h"
 #define DR_WAV_IMPLEMENTATION
 /* A WAV / AIFF dekóder alapból 384 kHz-ig fogad el fájlt; a nagy felbontás 705,6 / 768 kHz-ig */
 #define DRWAV_MAX_SAMPLE_RATE 768000

@@ -4,6 +4,7 @@
  *        újracsatlakozás, szegmentált (HLS) adás. A leírás: radio_stream.hpp.
  */
 #include "radio_stream.hpp"
+#include "flac_stream.hpp"
 #include "hls.hpp"
 #include "mini_json.hpp"
 
@@ -44,7 +45,6 @@
 extern char** environ;
 #endif
 
-#include "dr_flac.h"
 #include "dr_mp3.h"
 #define STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
@@ -776,49 +776,50 @@ private:
 
 class FlacCodec final : public Codec {
 public:
-    explicit FlacCodec(Core& c) : c_(c) {}
-    ~FlacCodec() override { if (f_) drflac_close(f_); }
+    FlacCodec(Core& c, bool ogg) : c_(c), ogg_(ogg) {}
     bool init(Reader& r) {
-        r_ = &r;
         // natív és Ogg FLAC; a Vorbis-megjegyzés (Ogg-láncban számonként új) a „most szól”
-        f_ = drflac_open_with_metadata(&FlacCodec::onRead, &FlacCodec::onSeek, nullptr, &FlacCodec::onMeta, this, nullptr);
-        if (!f_ || f_->channels == 0 || f_->sampleRate == 0) return false;
-        if (!title_.empty()) c_.addTitle(title_);
-        rate = f_->sampleRate;
-        ch = f_->channels;
+        flac::Io io;
+        io.read = [&r](void* dst, size_t n) { return r.read(static_cast<uint8_t*>(dst), n); };
+        player::TrackTags tags;
+        flac::Tags cb;
+        cb.comment = [&tags](const char* text, size_t len) { player::detail::applyVorbisComment(text, len, tags); };
+        f_ = flac::Stream::openLive(std::move(io), ogg_, cb);
+        if (!f_) return false;
+        const std::string title = commentTitle(tags);
+        if (!title.empty()) c_.addTitle(title);
+        rate = f_->info().sampleRate;
+        ch = f_->info().channels;
         name = "flac";
         return true;
     }
     size_t decode(float* out, size_t frames) override {
-        return static_cast<size_t>(drflac_read_pcm_frames_f32(f_, frames, out));
+        size_t got = 0;
+        while (got < frames) {
+            if (off_ >= have_) {
+                bool gap = false;
+                off_ = 0;
+                if (!f_->next(left_, have_, gap)) {
+                    have_ = 0;
+                    formatChanged |= f_->formatChanged();
+                    break;
+                }
+            }
+            const size_t k = std::min(have_ - off_, frames - got);
+            std::memcpy(out + got * ch, left_.data() + off_ * ch, k * ch * sizeof(float));
+            off_ += k;
+            got += k;
+        }
+        return got;
     }
 
 private:
-    static size_t onRead(void* u, void* out, size_t n) {
-        return static_cast<FlacCodec*>(u)->r_->read(static_cast<uint8_t*>(out), n);
-    }
-    static drflac_bool32 onSeek(void* u, int off, drflac_seek_origin o) {
-        Reader* r = static_cast<FlacCodec*>(u)->r_;
-        if (o == DRFLAC_SEEK_SET) return off >= 0 && r->seekRel(static_cast<uint64_t>(off));
-        if (o == DRFLAC_SEEK_CUR) return r->skip(off);
-        return DRFLAC_FALSE;
-    }
-    static void onMeta(void* u, drflac_metadata* m) {
-        auto* self = static_cast<FlacCodec*>(u);
-        if (m->type != DRFLAC_METADATA_BLOCK_TYPE_VORBIS_COMMENT) return;
-        drflac_vorbis_comment_iterator it;
-        drflac_init_vorbis_comment_iterator(&it, m->data.vorbis_comment.commentCount, m->data.vorbis_comment.pComments);
-        drflac_uint32 len = 0;
-        player::TrackTags tags;
-        while (const char* cm = drflac_next_vorbis_comment(&it, &len)) player::detail::applyVorbisComment(cm, len, tags);
-        self->title_ = commentTitle(tags);
-    }
     Core& c_;
-    Reader* r_ = nullptr;
-    drflac* f_ = nullptr;
-    std::string title_;
+    const bool ogg_;
+    std::unique_ptr<flac::Stream> f_;
+    std::vector<float> left_;           // a kibontott keret
+    size_t have_ = 0, off_ = 0;         // a hossza, és ennyi ment már ki belőle
 };
-
 class OpusCodec final : public Codec {
 public:
     explicit OpusCodec(Core& c) : c_(c) {}
@@ -1110,7 +1111,7 @@ std::unique_ptr<Codec> makeCodec(StreamFormat f, Reader& r, Core& c) {
         return d->init(r) ? std::move(d) : nullptr;
     }
     if (f == StreamFormat::Flac) {
-        auto d = std::make_unique<FlacCodec>(c);
+        auto d = std::make_unique<FlacCodec>(c, false);
         return d->init(r) ? std::move(d) : nullptr;
     }
     if (f == StreamFormat::Ogg) {
@@ -1131,7 +1132,7 @@ std::unique_ptr<Codec> makeCodec(StreamFormat f, Reader& r, Core& c) {
         }
         if (at("\x7f" "FLAC", 5)) {
             r.trackOgg(true);
-            auto d = std::make_unique<FlacCodec>(c);
+            auto d = std::make_unique<FlacCodec>(c, true);
             return d->init(r) ? std::move(d) : nullptr;
         }
     }

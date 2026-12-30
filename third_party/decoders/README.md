@@ -2,9 +2,10 @@
 
 | Fájl | Forrás | Commit | Licenc |
 |---|---|---|---|
-| dr_flac.h, dr_wav.h, dr_mp3.h | https://github.com/mackron/dr_libs | dfe8377631000664666519fdb83da193fd8037f4 (2026-08-31) | public domain / MIT-0 (dr_libs-LICENSE); `dr_wav.h` módosítva, lásd lent |
+| dr_wav.h, dr_mp3.h | https://github.com/mackron/dr_libs | dfe8377631000664666519fdb83da193fd8037f4 (2026-08-31) | public domain / MIT-0 (dr_libs-LICENSE); `dr_wav.h` módosítva, lásd lent |
 | stb_vorbis.c | https://github.com/nothings/stb | 2c980bb59875b0d32144a71867fbdebb2f77cd20 (2026-08-02) | MIT / public domain (stb-LICENSE); módosítva, lásd lent |
 | alac/* | https://github.com/macosforge/alac | master; módosítva: `ALACDecoder.cpp`, a csomaghossz ellenőrzése (1–262144, a részleges csomagé is), 32 mintás ráhagyás a belső puffereken, a hang nélkül záruló csomag hiba (eddig az előző csomag hangja maradt a kimenetben), és a hiányzó csatorna 20 biten is csend; `EndianPortable.c`: a bájtsorrend felismerése ARM-os Linuxon is | Apache-2.0 (alac/alac-LICENSE) |
+| flac/* | https://downloads.xiph.org/releases/flac/flac-1.5.0.tar.xz (SHA-256: f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920) | libFLAC 1.5.0, csak a dekóder, változtatás nélkül; lásd lent | BSD-3-Clause (flac/COPYING.Xiph); az `md5.c` és az `md5.h` közkincs |
 | opus/* | https://gitlab.xiph.org/xiph (opus, ogg, opusfile) | master | BSD-3-Clause (opus/opus-LICENSE) |
 | wavpack/* | https://github.com/dbry/WavPack | 5.9.0 (2026), változtatás nélkül; a `src/wavpack_segment.c` a belső szerkezeteit (`wavpack_local.h`) is olvassa, frissítéskor ellenőrizendő | BSD-3-Clause (wavpack/wavpack-LICENSE) |
 | mac/* | https://monkeysaudio.com/files/MAC_1374_SDK.zip (SHA-256: f58a62e82105ce6488d95d9beb53e8f6dd89e51a94e573bb759641a175445ad1) | MACLib 13.74 (2026-12-28), csak a dekóder magja; módosítva, lásd lent | BSD-3-Clause (mac/License.txt) |
@@ -19,6 +20,12 @@ legfeljebb 65 536 blokk.
 
 `stb_vorbis.c`: a 2-es típusú maradék hossza és munkaterülete a tényleges csatornaszámmal számol (eddig mindig kettővel), és a
 puffer végén a levágás előjele helyes. E nélkül az 5.1-es fájlokban hangos hiba volt.
+
+`flac/`: a csomag `src/libFLAC` és `include` mappájából csak a dekóderhez kellő fájlok, az eredeti elrendezésben. Nincs benne a kódoló
+(sem a gyorsított változatai), a metaadat-szerkesztő, a C++ burok és a programok (azok GPL / LGPL licencűek). A `CMakeLists.txt`, a
+`config.h` és az `aq_no_fopen.c` a miénk. A könyvtárat csak a `src/flac_stream.cpp` látja; a nevei rejtettek, így a rendszer
+libFLAC-jával nem keverednek. Az Ogg FLAC az `opus/ogg` mappa liboggjával megy. Egyetlen gyorsított része (BMI2) futás közbeni
+felismeréssel kapcsol be.
 
 Kivétel: `opus/opus/CMakeLists.txt`, az ARM-os futásidejű CPU-felismerés ága (`dnn_sources_arm_rtcd`) az `OPUS_DNN` feltétel mögé
 került, ahogy az x86-os ág és az ARM NEON ág is. A beágyazott fában nincs `dnn/` mappa, ezért ARM-on (aarch64) a fordítás

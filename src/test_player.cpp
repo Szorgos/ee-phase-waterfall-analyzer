@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "audio_decoder.hpp"
@@ -7433,6 +7434,281 @@ static void testApe580() {
     fs::remove_all(tmpDir, ec);
 }
 
+// ---- 5.8.0, 5. lépés: FLAC (libFLAC), MP3 (saját keretkezelő), Ogg Vorbis. Közös segédek.
+
+using TestBytes = std::vector<uint8_t>;
+
+/** Ideiglenes mappa a teszt idejére. */
+struct TestDir {
+    fs::path dir;
+    explicit TestDir(const char* name) : dir(aq_test::tempRoot("aq_player") / name) {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+    }
+    ~TestDir() { std::error_code ec; fs::remove_all(dir, ec); }
+    std::string write(const char* name, const TestBytes& b) const {
+        const std::string path = (dir / name).string();
+        std::ofstream f(path, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+        return path;
+    }
+};
+
+/** A teljes hang, a megadott adagokban olvasva; nullptr: üres. */
+static std::vector<float> readInChunks(AudioDecoder* d, size_t chunk = 1000) {
+    std::vector<float> out;
+    if (!d) return out;
+    std::vector<float> buf(chunk * d->channels());
+    for (size_t n; out.size() < 4000000 && (n = d->read(buf.data(), chunk)) > 0;) out.insert(out.end(), buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(n * d->channels()));
+    return out;
+}
+
+/** Tekerés a megadott helyekre: onnan bitre ugyanaz szól, mint folyamatos olvasásnál. Üres: rendben, különben a hibás helyek. */
+static std::string checkSeeks(AudioDecoder* d, const std::vector<float>& whole, const std::vector<size_t>& places) {
+    std::string bad;
+    for (const size_t at : places) {
+        const bool sought = d && d->seek(at);
+        const auto y = readInChunks(sought ? d : nullptr, 777);
+        const size_t from = at * (d ? d->channels() : 1);
+        if (!sought || y.size() + from != whole.size() || !std::equal(y.begin(), y.end(), whole.begin() + static_cast<std::ptrdiff_t>(from))) bad += " " + std::to_string(at);
+    }
+    return bad;
+}
+
+struct TestSource final : ByteSource {
+    TestBytes data;
+    uint64_t bytesRead = 0;
+    explicit TestSource(TestBytes b) : data(std::move(b)) {}
+    size_t readAt(uint64_t off, void* dst, size_t len) override {
+        if (off >= data.size()) return 0;
+        len = std::min<size_t>(len, data.size() - static_cast<size_t>(off));
+        std::memcpy(dst, data.data() + off, len);
+        bytesRead += len;
+        return len;
+    }
+    uint64_t size() const override { return data.size(); }
+};
+
+/** Bitek írása, a legfelsővel kezdve. */
+struct BitWriter {
+    TestBytes out;
+    int n = 0;
+    void put(uint64_t v, int bits) {
+        for (int i = bits - 1; i >= 0; --i) {
+            if (n == 0) out.push_back(0);
+            out.back() = static_cast<uint8_t>(out.back() | (((v >> i) & 1u) << (7 - n)));
+            n = (n + 1) & 7;
+        }
+    }
+    void align() { n = 0; }
+};
+
+/** Ellenőrző összeg a legfelső bittel kezdve (FLAC: 8 és 16 bit, Ogg: 32 bit). */
+static uint32_t crcMsb(const uint8_t* p, size_t n, uint32_t poly, int bits) {
+    uint32_t c = 0;
+    const uint32_t top = 1u << (bits - 1);
+    for (size_t i = 0; i < n; ++i) {
+        c ^= uint32_t(p[i]) << (bits - 8);
+        for (int k = 0; k < 8; ++k) c = (c & top) ? (c << 1) ^ poly : c << 1;
+    }
+    return bits == 32 ? c : c & ((1u << bits) - 1);
+}
+
+/** Az Ogg-lap ellenőrző összegének beírása (a lap a p helyen kezdődik, size bájt). */
+static void sealOggPage(TestBytes& b, size_t p, size_t size) {
+    std::fill(b.begin() + static_cast<std::ptrdiff_t>(p + 22), b.begin() + static_cast<std::ptrdiff_t>(p + 26), uint8_t(0));
+    const uint32_t c = crcMsb(b.data() + p, size, 0x04C11DB7u, 32);
+    for (int i = 0; i < 4; ++i) b[p + 22 + static_cast<size_t>(i)] = static_cast<uint8_t>(c >> (8 * i));
+}
+
+static TestBytes oggPage(uint8_t flags, uint64_t granule, uint32_t seq, const TestBytes& lacing, const TestBytes& body) {
+    TestBytes b{ 'O', 'g', 'g', 'S', 0, flags };
+    for (int i = 0; i < 8; ++i) b.push_back(static_cast<uint8_t>(granule >> (8 * i)));
+    for (const uint32_t v : { 0x1234u, seq, 0u }) for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
+    b.push_back(static_cast<uint8_t>(lacing.size()));
+    b.insert(b.end(), lacing.begin(), lacing.end());
+    b.insert(b.end(), body.begin(), body.end());
+    sealOggPage(b, 0, b.size());
+    return b;
+}
+/**
+ * 5.8.0: FLAC a libFLAC dekóderével: bitpontosság, sérült keretek, 32 bites forrás 33 bites különbségi csatornával, 8 fölötti
+ * partíciórend, hibás metaadat, Ogg FLAC. Az adat a tests/data felvételéből és itt írt keretekből készül.
+ */
+static void testFlac580() {
+    std::printf("[5.8-F] FLAC: bitpontosság, sérült keretek, 32 bit, Ogg FLAC\n");
+    const TestDir tmp("aq_flac_580");
+    const std::string file = kData + "/player_stereo44.flac";
+    const TestBytes flac = readFile(file);
+    const auto ref = readInChunks(openDecoder(kData + "/player_stereo44.wv").get());   // ugyanaz a felvétel WavPackben
+    // A keretek helye: szinkron, és a fejléc ellenőrző összege is jó
+    std::vector<size_t> at;
+    size_t audio = 4;
+    while (audio + 4 < flac.size()) {
+        const bool last = (flac[audio] & 0x80) != 0;
+        audio += 4 + ((size_t(flac[audio + 1]) << 16) | (size_t(flac[audio + 2]) << 8) | flac[audio + 3]);
+        if (last) break;
+    }
+    for (size_t i = audio; i + 8 < flac.size(); ++i)
+        if (flac[i] == 0xFF && flac[i + 1] == 0xF8)
+            for (size_t n = 5; n <= 7; ++n)
+                if (flac[i + 4] == at.size() && crcMsb(&flac[i], n, 0x07, 8) == flac[i + n]) { at.push_back(i); break; }
+    const size_t kPer = 4096, kTotal = 44100;
+    if (at.size() != 11 || ref.size() != kTotal * 2 || at[0] != audio) {
+        CHECK(false, "a FLAC-tesztfájl szerkezete nem a várt (%zu keret, %zu minta)", at.size(), ref.size());
+        return;
+    }
+
+    // --- 1. Ép fájl: bitre az eredeti, bármilyen adagban, memóriából is; tekerés; a zenetár nem olvas hangot
+    {
+        auto d = openDecoder(file);
+        const auto x = readInChunks(d.get());
+        CHECK(d && d->bitsPerSample() == 16 && d->totalFrames() == kTotal && x == ref, "16 bites sztereó: bitre az eredeti (%zu keret)", x.size() / 2);
+        auto m = openDecoder("x.flac", nullptr, false, std::make_shared<TestSource>(flac));
+        CHECK(readInChunks(m.get(), 37) == ref, "memóriából, 37 mintás adagokban is ugyanaz");
+        const std::string bad = checkSeeks(d.get(), ref, { 30000, 0, 4095, 4096, 4097, 100, kTotal - 1, kTotal, 20480, 43000 });
+        CHECK(bad.empty(), "tekerés tíz helyre%s", bad.c_str());
+        TestBytes big = flac;
+        big.resize(4u << 20, 0x5A);
+        auto src = std::make_shared<TestSource>(big);
+        auto q = openDecoder("x.flac", nullptr, true, src);
+        CHECK(q && q->totalFrames() == kTotal && q->tags().title == "Sztereó FLAC" && src->bytesRead < 100000, "a zenetár megnyitása nem olvassa végig a fájlt (%llu bájt)",
+              static_cast<unsigned long long>(src->bytesRead));
+        const auto mono = readInChunks(openDecoder(kData + "/player_mono48.flac").get());
+        const bool whole = !mono.empty() && std::all_of(mono.begin(), mono.end(), [](float v) { return v * 8388608.0f == std::floor(v * 8388608.0f); });
+        CHECK(whole && mono.size() == 24000, "24 bites forrás: minden minta a 24 bites rácson (%zu)", mono.size());
+    }
+
+    // --- 2. Sérült keret: csend a helyén, lágy szélek, megtartott hossz; tekerés is
+    for (const auto& [k, off, what] : std::vector<std::tuple<size_t, size_t, const char*>>{
+             { 4, 900, "a hangadat" }, { 0, 900, "a hangadat" }, { 10, 900, "a hangadat" }, { 6, 4, "a fejléc" } }) {
+        TestBytes b = flac;
+        b[at[k] + off] ^= 0x04;
+        const size_t from = k * kPer, to = std::min(kTotal, from + kPer);
+        auto d = openDecoder(tmp.write("serult.flac", b));
+        const auto x = readInChunks(d.get());
+        const std::string why = softGap(x, ref, from, to, 44100);
+        CHECK(why.empty(), "%zu. keret, %s sérült: a hely megmarad, a szélek lágyak %s", k + 1, what, why.c_str());
+        std::string bad;
+        for (const size_t p : { from + 2000, from == 0 ? size_t(0) : from - 1000, to == kTotal ? from : to + 500 }) {
+            const bool sought = d && d->seek(p);
+            const auto y = readInChunks(sought ? d.get() : nullptr, 777);
+            if (!sought || y.size() + p * 2 != x.size() || !std::equal(y.begin(), y.end(), x.begin() + static_cast<std::ptrdiff_t>(p * 2))) bad += " " + std::to_string(p);
+        }
+        CHECK(bad.empty(), "tekerés a sérült %zu. keret köré%s", k + 1, bad.c_str());
+    }
+    {
+        TestBytes b = flac;
+        b.erase(b.begin() + static_cast<std::ptrdiff_t>(at[5]), b.begin() + static_cast<std::ptrdiff_t>(at[6]));
+        const std::string why = softGap(readInChunks(openDecoder(tmp.write("hianyzo.flac", b)).get()), ref, 5 * kPer, 6 * kPer, 44100);
+        CHECK(why.empty(), "hiányzó keret: csend a helyén %s", why.c_str());
+        b.assign(flac.begin(), flac.begin() + static_cast<std::ptrdiff_t>(at[8] + 300));
+        const auto x = readInChunks(openDecoder(tmp.write("vagott.flac", b)).get());
+        CHECK(x.size() == 8 * kPer * 2 && std::equal(x.begin(), x.end(), ref.begin()), "félbevágott fájl: az utolsó ép keretig szól (%zu keret)", x.size() / 2);
+        b = flac;
+        b.insert(b.begin() + static_cast<std::ptrdiff_t>(at[3]), 5000, uint8_t(0x55));
+        CHECK(readInChunks(openDecoder(tmp.write("szemet.flac", b)).get()) == ref, "szemét két keret között: a hang hiánytalan");
+    }
+
+    // --- 3. A metaadat hossza túlmutat a fájlon: a hang ettől még megvan
+    {
+        size_t p = 4;
+        while ((flac[p] & 0x7F) != 4 && p < audio) p += 4 + ((size_t(flac[p + 1]) << 16) | (size_t(flac[p + 2]) << 8) | flac[p + 3]);
+        TestBytes b = flac;
+        b[p + 1] = 0xFF;
+        const auto x = readInChunks(openDecoder(tmp.write("metaadat.flac", b)).get());
+        CHECK(p < audio && x == ref, "túl hosszúnak írt címkeblokk: a hang hiánytalan (%zu keret)", x.size() / 2);
+    }
+
+    // --- 4. Saját keretek: 32 bit (33 bites különbségi csatornával) és 1024 partíció
+    const auto header = [](uint32_t bits, uint32_t ch, uint32_t block, uint32_t total) {
+        BitWriter w;
+        w.out = { 'f', 'L', 'a', 'C', 0x80, 0, 0, 34 };
+        w.put(block, 16); w.put(block, 16); w.put(0, 24); w.put(0, 24); w.put(44100, 20); w.put(ch - 1, 3); w.put(bits - 1, 5); w.put(total, 36);
+        w.out.resize(w.out.size() + 16, 0);
+        return w.out;
+    };
+    const auto frame = [](TestBytes& file, uint32_t blockCode, uint32_t assignment, uint32_t bitsCode, uint32_t number, const std::function<void(BitWriter&)>& body) {
+        BitWriter w;
+        w.put(0xFFF8, 16); w.put(blockCode, 4); w.put(9, 4); w.put(assignment, 4); w.put(bitsCode, 3); w.put(0, 1); w.put(number, 8);
+        w.put(crcMsb(w.out.data(), w.out.size(), 0x07, 8), 8);
+        body(w);
+        w.align();
+        w.put(crcMsb(w.out.data(), w.out.size(), 0x8005, 16), 16);
+        file.insert(file.end(), w.out.begin(), w.out.end());
+    };
+    {
+        constexpr uint32_t kBlock = 576;   // 2-es kód
+        const auto left = [](uint32_t i) { return i % 5 == 0 ? INT32_MAX : i % 5 == 1 ? INT32_MIN : static_cast<int32_t>(i * 2654435761u); };
+        const auto right = [](uint32_t i) { return i % 5 == 0 ? INT32_MIN : i % 5 == 1 ? INT32_MAX : static_cast<int32_t>(i * 1103515245u + 12345u); };
+        TestBytes b = header(32, 2, kBlock, 3 * kBlock);
+        for (uint32_t f = 0; f < 3; ++f)      // független csatornák, bal + különbség, közép + különbség
+            frame(b, 2, f == 0 ? 1 : f == 1 ? 8 : 10, 7, f, [&](BitWriter& w) {
+                for (int c = 0; c < 2; ++c) {
+                    w.put(1, 7); w.put(0, 1);  // tömörítetlen alkeret
+                    for (uint32_t i = f * kBlock; i < (f + 1) * kBlock; ++i) {
+                        const int64_t l = left(i), r = right(i), side = l - r;
+                        if (f == 0) w.put(static_cast<uint32_t>(c ? r : l), 32);
+                        else if (c == 1) w.put(static_cast<uint64_t>(side) & 0x1FFFFFFFFull, 33);
+                        else w.put(static_cast<uint32_t>(f == 1 ? l : (l + r) >> 1), 32);
+                    }
+                }
+            });
+        auto d = openDecoder(tmp.write("bit32.flac", b));
+        const auto x = readInChunks(d.get());
+        size_t bad = x.size() == 3 * kBlock * 2 ? 0 : 1;
+        for (uint32_t i = 0; bad == 0 && i < 3 * kBlock; ++i)
+            bad += x[2 * i] != static_cast<float>(left(i)) / 2147483648.0f || x[2 * i + 1] != static_cast<float>(right(i)) / 2147483648.0f;
+        CHECK(d && d->bitsPerSample() == 32 && bad == 0, "32 bites forrás, 33 bites különbségi csatorna: minden minta jó (%zu keret)", x.size() / 2);
+    }
+    {
+        const auto wave = [](uint32_t i) { return static_cast<int32_t>((i * 37u) % 201u) - 100; };
+        TestBytes b = header(16, 1, 4096, 4096);
+        frame(b, 12, 0, 4, 0, [&](BitWriter& w) {
+            w.put(8, 7); w.put(0, 1);          // nulladrendű előrejelzés: maga a jel a maradék
+            w.put(0, 2); w.put(10, 4);         // 1024 partíció, egyenként 4 minta
+            for (uint32_t i = 0; i < 4096; ++i) {
+                if (i % 4 == 0) w.put(5, 4);
+                const int32_t v = wave(i);
+                const uint32_t u = v < 0 ? static_cast<uint32_t>(-2 * v - 1) : static_cast<uint32_t>(2 * v);
+                w.put(1, static_cast<int>(u >> 5) + 1);
+                w.put(u & 31, 5);
+            }
+        });
+        const auto x = readInChunks(openDecoder(tmp.write("particio.flac", b)).get());
+        size_t bad = x.size() == 4096 ? 0 : 1;
+        for (uint32_t i = 0; bad == 0 && i < 4096; ++i) bad += x[i] != static_cast<float>(wave(i)) / 32768.0f;
+        CHECK(bad == 0, "10-es partíciórend: minden minta jó (%zu keret)", x.size());
+    }
+
+    // --- 5. Ogg FLAC: .flac és .ogg néven is, címkével, tekeréssel
+    {
+        TestBytes ogg;
+        uint32_t seq = 0;
+        const auto packet = [&](const TestBytes& p, uint8_t flags, uint64_t granule) {
+            TestBytes lacing(p.size() / 255, 255);
+            lacing.push_back(static_cast<uint8_t>(p.size() % 255));
+            const TestBytes page = oggPage(flags, granule, seq++, lacing, p);
+            ogg.insert(ogg.end(), page.begin(), page.end());
+        };
+        TestBytes first{ 0x7F, 'F', 'L', 'A', 'C', 1, 0, 0, 1, 'f', 'L', 'a', 'C', 0, 0, 0, 34 };
+        first.insert(first.end(), flac.begin() + 8, flac.begin() + 42);
+        packet(first, 2, 0);
+        TestBytes tags{ 0x84, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 'T', 'I', 'T', 'L', 'E', '=', 'O', 'g', 'g' };
+        tags[3] = static_cast<uint8_t>(tags.size() - 4);
+        packet(tags, 0, 0);
+        for (size_t k = 0; k < at.size(); ++k)
+            packet(TestBytes(flac.begin() + static_cast<std::ptrdiff_t>(at[k]), k + 1 < at.size() ? flac.begin() + static_cast<std::ptrdiff_t>(at[k + 1]) : flac.end()),
+                   k + 1 == at.size() ? 4 : 0, std::min(kTotal, (k + 1) * kPer));
+        for (const char* name : { "ogg.flac", "flac.ogg" }) {
+            auto d = openDecoder(tmp.write(name, ogg));
+            const auto x = readInChunks(d.get());
+            const std::string bad = checkSeeks(d.get(), ref, { 30000, 0, 4096, 43999 });
+            CHECK(d && d->tags().title == "Ogg" && d->totalFrames() == kTotal && x == ref && bad.empty(), "Ogg FLAC (%s): bitre az eredeti, címkével; tekerés%s", name, bad.c_str());
+        }
+    }
+}
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -7472,6 +7748,10 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testApe580();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "flac580") == 0) {     // csak a FLAC
+        testFlac580();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -7498,6 +7778,7 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testWaveAiff580Fixes();
     testDamage580Fixes();
     testApe580();
+    testFlac580();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

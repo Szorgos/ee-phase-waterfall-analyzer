@@ -8,6 +8,7 @@
 #include "audio_types.hpp"
 #include "cue_sheet.hpp"
 #include "dsd.hpp"
+#include "flac_stream.hpp"
 #include "gap_fader.hpp"
 #include "lyrics.hpp"
 #include "sacd_iso.hpp"
@@ -31,7 +32,6 @@
 #include <windows.h>
 #endif
 
-#include "dr_flac.h"
 #include "dr_mp3.h"
 #include "dr_wav.h"
 #define STB_VORBIS_HEADER_ONLY
@@ -546,128 +546,79 @@ private:
     size_t bufLen_ = 0;
 };
 
+/** FLAC és Ogg FLAC (flac_stream.hpp). A sérült keret helyén csend, lágy szélekkel; ép fájlnál a hang bitre pontos. */
 class FlacDecoder : public AudioDecoder {
 public:
-    ~FlacDecoder() override { if (flac_) drflac_close(flac_); }
     bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
-        // ID3v2 előtag ellenőrzése (egyes programok ID3v2 címkét tesznek a FLAC fájl elejére; a dr_flac fLaC-t vár)
-        flacOffset_ = 0;
-        fileSize_ = 0;
+        if (!file_.open(path, std::move(src)) || !file_.seek(0, SEEK_END)) return false;
+        const uint64_t size = file_.tell();
         TrackTags id3Tags;
-        if (file_.open(path, src)) {
-            uint8_t hdr[10] = {};
-            if (file_.read(hdr, 10) == 10 && std::memcmp(hdr, "ID3", 3) == 0 &&
-                hdr[3] < 0xFF && hdr[4] < 0xFF &&
-                ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80u) == 0) {
-                if (file_.seek(0, SEEK_END)) fileSize_ = file_.tell();
-                file_.seek(0, SEEK_SET);
-                uint64_t pos = 0;
-                for (int guard = 0; guard < 8 && pos + 10 <= fileSize_; ++guard) {
-                    if (!file_.seek(pos, SEEK_SET) || file_.read(hdr, 10) != 10) break;
-                    if (std::memcmp(hdr, "ID3", 3) != 0 || hdr[3] == 0xFF || hdr[4] == 0xFF ||
-                        ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80u) != 0) break;
-                    const uint64_t tagSize = 10ull + synchsafe(hdr + 6) + ((hdr[5] & 0x10u) ? 10ull : 0ull);
-                    if (pos + tagSize > fileSize_) break;
-                    // Címkék és borító kinyerése az ID3v2-ből (ésszerű méretkorláttal)
-                    if (tagSize <= (16u << 20)) {
-                        std::vector<uint8_t> raw(static_cast<size_t>(tagSize));
-                        std::memcpy(raw.data(), hdr, 10);
-                        if (tagSize == 10 || file_.read(raw.data() + 10, static_cast<size_t>(tagSize - 10)) == tagSize - 10) {
-                            detail::parseId3v2(raw.data(), raw.size(), id3Tags);
-                        }
-                    }
-                    pos += tagSize;
-                }
-                flacOffset_ = pos;
-            }
-            if (flacOffset_ == 0) file_.close();
-        }
+        const uint64_t start = skipId3v2(size, id3Tags);
 
-        if (flacOffset_ > 0) {
-            if (!file_.seek(flacOffset_, SEEK_SET)) return false;
-            flac_ = drflac_open_with_metadata(
-                [](void* u, void* dst, size_t n) { return static_cast<FlacDecoder*>(u)->file_.read(dst, n); },
-                [](void* u, int off, drflac_seek_origin o) -> drflac_bool32 {
-                    auto* self = static_cast<FlacDecoder*>(u);
-                    int64_t target = 0;
-                    if (o == DRFLAC_SEEK_SET) target = static_cast<int64_t>(self->flacOffset_) + off;
-                    else if (o == DRFLAC_SEEK_CUR) target = static_cast<int64_t>(self->file_.tell()) + off;
-                    else target = static_cast<int64_t>(self->fileSize_) + off;
-                    if (target < static_cast<int64_t>(self->flacOffset_) || target > static_cast<int64_t>(self->fileSize_)) return DRFLAC_FALSE;
-                    return self->file_.seek(static_cast<uint64_t>(target), SEEK_SET) ? DRFLAC_TRUE : DRFLAC_FALSE;
-                },
-                [](void* u, drflac_int64* pos) -> drflac_bool32 {
-                    auto* self = static_cast<FlacDecoder*>(u);
-                    const uint64_t p = self->file_.tell();
-                    *pos = p >= self->flacOffset_ ? static_cast<drflac_int64>(p - self->flacOffset_) : 0;
-                    return DRFLAC_TRUE;
-                },
-                &FlacDecoder::onMeta, this, nullptr);
-            // A FLAC saját Vorbis-címkéi és borítója élveznek elsőbbséget; ami ott hiányzik, az ID3v2-ből pótlódik
-            if (tags_.title.empty()) tags_.title = id3Tags.title;
-            if (tags_.artist.empty()) tags_.artist = id3Tags.artist;
-            if (tags_.album.empty()) tags_.album = id3Tags.album;
-            if (tags_.albumArtist.empty()) tags_.albumArtist = id3Tags.albumArtist;
-            if (tags_.track == 0) tags_.track = id3Tags.track;
-            if (tags_.disc == 0) tags_.disc = id3Tags.disc;
-            if (tags_.year == 0) tags_.year = id3Tags.year;
-            if (tags_.genre.empty()) tags_.genre = id3Tags.genre;
-            if (tags_.art.empty() && !id3Tags.art.empty()) { tags_.art = id3Tags.art; tags_.artMime = id3Tags.artMime; }
-            if (tags_.lyrics.empty()) tags_.lyrics = id3Tags.lyrics;
-            if (tags_.lyricsSynced.empty()) tags_.lyricsSynced = id3Tags.lyricsSynced;
-            detail::finalizeTags(tags_);
-            return flac_ && flac_->channels > 0;
-        }
+        flac::Io io;
+        io.size = size;
+        io.read = [this](void* dst, size_t n) { return file_.read(dst, n); };
+        io.seek = [this](uint64_t off) { return file_.seek(off, SEEK_SET); };
+        flac::Tags tags;
+        tags.comment = [this](const char* c, size_t n) { detail::applyVorbisComment(c, n, tags_); };
+        tags.picture = [this](uint32_t type, const std::string& mime, const uint8_t* d, size_t n) { offerArt(tags_, artType_, type, mime, d, n); };
+        flac_ = flac::Stream::openFile(std::move(io), start, tags);
+        if (!flac_) return false;
 
-        if (src) {
-            using Io = DrIo<drflac_seek_origin, DRFLAC_SEEK_SET, DRFLAC_SEEK_CUR>;
-            cur_ = ByteCursor(std::move(src));
-            // A visszahívások közös mutatója ez az objektum (a címkéké is)
-            flac_ = drflac_open_with_metadata(
-                [](void* u, void* dst, size_t n) { return static_cast<FlacDecoder*>(u)->cur_.read(dst, n); },
-                [](void* u, int off, drflac_seek_origin o) -> drflac_bool32 { return Io::seekAt(&static_cast<FlacDecoder*>(u)->cur_, off, o); },
-                [](void* u, drflac_int64* pos) -> drflac_bool32 { *pos = static_cast<drflac_int64>(static_cast<FlacDecoder*>(u)->cur_.tell()); return DRFLAC_TRUE; },
-                &FlacDecoder::onMeta, this, nullptr);
-            detail::finalizeTags(tags_);
-            return flac_ && flac_->channels > 0;
-        }
-#ifdef _WIN32
-        flac_ = drflac_open_file_with_metadata_w(widePath(path).c_str(), &FlacDecoder::onMeta, this, nullptr);
-#else
-        flac_ = drflac_open_file_with_metadata(path.c_str(), &FlacDecoder::onMeta, this, nullptr);
-#endif
+        // A FLAC saját Vorbis-címkéi és borítója élveznek elsőbbséget; ami ott hiányzik, az ID3v2-ből pótlódik
+        if (tags_.title.empty()) tags_.title = id3Tags.title;
+        if (tags_.artist.empty()) tags_.artist = id3Tags.artist;
+        if (tags_.album.empty()) tags_.album = id3Tags.album;
+        if (tags_.albumArtist.empty()) tags_.albumArtist = id3Tags.albumArtist;
+        if (tags_.track == 0) tags_.track = id3Tags.track;
+        if (tags_.disc == 0) tags_.disc = id3Tags.disc;
+        if (tags_.year == 0) tags_.year = id3Tags.year;
+        if (tags_.genre.empty()) tags_.genre = id3Tags.genre;
+        if (tags_.art.empty() && !id3Tags.art.empty()) { tags_.art = id3Tags.art; tags_.artMime = id3Tags.artMime; }
+        if (tags_.lyrics.empty()) tags_.lyrics = id3Tags.lyrics;
+        if (tags_.lyricsSynced.empty()) tags_.lyricsSynced = id3Tags.lyricsSynced;
         detail::finalizeTags(tags_);
-        return flac_ && flac_->channels > 0;
+        fader_.configure(sampleRate(), channels());
+        return true;
     }
-    uint32_t sampleRate() const override { return flac_->sampleRate; }
-    uint32_t channels() const override { return flac_->channels; }
-    uint32_t bitsPerSample() const override { return flac_->bitsPerSample; }
-    uint64_t totalFrames() const override { return flac_->totalPCMFrameCount; }
-    size_t read(float* out, size_t frames) override { return static_cast<size_t>(drflac_read_pcm_frames_f32(flac_, frames, out)); }
-    bool seek(uint64_t frame) override { return drflac_seek_to_pcm_frame(flac_, frame); }
+    uint32_t sampleRate() const override { return flac_->info().sampleRate; }
+    uint32_t channels() const override { return flac_->info().channels; }
+    uint32_t bitsPerSample() const override { return flac_->info().bitsPerSample; }
+    uint64_t totalFrames() const override { return flac_->info().totalFrames; }
+    size_t read(float* out, size_t frames) override {
+        return fader_.read(out, frames, [this](GapFader::Block& b) { return flac_->next(b.pcm, b.frames, b.gap); });
+    }
+    bool seek(uint64_t frame) override {
+        fader_.reset();
+        return flac_->seek(frame);
+    }
 
 private:
-    static void onMeta(void* user, drflac_metadata* m) {
-        auto* self = static_cast<FlacDecoder*>(user);
-        if (m->type == DRFLAC_METADATA_BLOCK_TYPE_VORBIS_COMMENT) {
-            drflac_vorbis_comment_iterator it;
-            drflac_init_vorbis_comment_iterator(&it, m->data.vorbis_comment.commentCount, m->data.vorbis_comment.pComments);
-            drflac_uint32 len = 0;
-            while (const char* c = drflac_next_vorbis_comment(&it, &len)) detail::applyVorbisComment(c, len, self->tags_);
-        } else if (m->type == DRFLAC_METADATA_BLOCK_TYPE_PICTURE && m->data.picture.pPictureData) {
-            offerArt(self->tags_, self->artType_, m->data.picture.type,
-                     std::string(m->data.picture.mime, m->data.picture.mimeLength), m->data.picture.pPictureData,
-                     m->data.picture.pictureDataSize);
+    /** Egyes programok ID3v2 címkét (akár többet) tesznek a FLAC-fájl elejére: a hossza, és a címkéi tartaléknak. */
+    uint64_t skipId3v2(uint64_t size, TrackTags& id3Tags) {
+        uint64_t pos = 0;
+        uint8_t hdr[10];
+        for (int guard = 0; guard < 8 && pos + 10 <= size; ++guard) {
+            if (!file_.seek(pos, SEEK_SET) || file_.read(hdr, 10) != 10) break;
+            if (std::memcmp(hdr, "ID3", 3) != 0 || hdr[3] == 0xFF || hdr[4] == 0xFF || ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80u) != 0) break;
+            const uint64_t tagSize = 10ull + synchsafe(hdr + 6) + ((hdr[5] & 0x10u) ? 10ull : 0ull);
+            if (pos + tagSize > size) break;
+            if (tagSize <= (16u << 20)) {   // címkék és borító, ésszerű méretkorláttal
+                std::vector<uint8_t> raw(static_cast<size_t>(tagSize));
+                std::memcpy(raw.data(), hdr, 10);
+                if (tagSize == 10 || file_.read(raw.data() + 10, static_cast<size_t>(tagSize - 10)) == tagSize - 10)
+                    detail::parseId3v2(raw.data(), raw.size(), id3Tags);
+            }
+            pos += tagSize;
         }
+        return pos;
     }
-    ByteCursor cur_;
-    InFile file_;
-    uint64_t flacOffset_ = 0;
-    uint64_t fileSize_ = 0;
-    drflac* flac_ = nullptr;
+
+    InFile file_;                          // a flac_ ebből olvas
+    std::unique_ptr<flac::Stream> flac_;
+    GapFader fader_;
     uint32_t artType_ = 0;
 };
-
 class Mp3Decoder : public AudioDecoder {
 public:
     ~Mp3Decoder() override { if (ok_) drmp3_uninit(&mp3_); }
@@ -3855,7 +3806,9 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
         if (d->open(path, src)) return d;
         auto dopus = std::make_unique<OpusDecoder>();
         if (dopus->open(path, src)) return dopus;
-        return fail("Az Ogg fájl nem nyitható meg (nem Vorbis vagy Opus adatfolyam).");
+        auto dflac = std::make_unique<FlacDecoder>();
+        if (dflac->open(path, src)) return dflac;
+        return fail("Az Ogg fájl nem nyitható meg (nem Vorbis, Opus vagy FLAC adatfolyam).");
     }
     if (e == "m4a" || e == "alac" || e == "caf") {
         auto d = std::make_unique<Mp4AudioDecoder>();
