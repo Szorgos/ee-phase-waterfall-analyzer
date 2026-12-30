@@ -4899,6 +4899,7 @@ public:
             caps += "\"library\"";
             hasCap = true;
             if (cb_.queueRequest) caps += ",\"queue\",\"playlists\",\"playlist_edit\"";
+            if (cb_.videoList) caps += ",\"films\"";
             if (cb_.playbackRequest) caps += ",\"loop\",\"stop_after\",\"marks\"";
             if (cb_.phoneTrackRequest) caps += ",\"phone_track\"";
         }

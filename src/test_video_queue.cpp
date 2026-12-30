@@ -656,6 +656,15 @@ static void testLibraryVideo() {
     r.store.remember(id, 300, 600);
     CHECK(r.store.resumeAt(id) == 300, "a helye is megjegyezhető");
     r.q.command("stop", 0);
+    waitUntil([&] { return !r.ctl.running(); });
+    r.store.remember(id, 300, 600);
+    r.store.startOver(id);
+    int opens = r.a.count("video_open");
+    r.q.play({ it }, 0);
+    CHECK(waitUntil([&] { return r.a.count("video_open") > opens; }) && J(r.a.last("video_open")).get("start")->num == 0, "elölről kérve a megjegyzett hely nem számít");
+    r.videoPlays(0);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.store.states()[id].watched != 0; }), "a végigment film megnézett lesz");
 }
 
 /** Két fájlnév ugyanannak a sorozatnak egymás utáni része-e. */

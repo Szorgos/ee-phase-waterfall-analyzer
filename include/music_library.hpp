@@ -29,6 +29,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "film_length.hpp"
+
 namespace ee_analyzer::library {
 
 struct Track {
@@ -49,6 +51,14 @@ struct Track {
 struct Video {
     std::string id, path, title;         // cím: a fájl neve kiterjesztés nélkül
 };
+
+/** Amit egy film fájljáról a bejárás után, háttérben olvasunk ki; a gyorsítótárba is kerül. */
+struct FilmInfo {
+    uint64_t size = 0;
+    int64_t mtime = 0;                   // Unix-idő (s): a „felkerülés”
+    double duration = 0.0;               // 0: a fejlécből nem állapítható meg
+};
+using FilmInfos = std::unordered_map<std::string, FilmInfo>;   // útvonal szerint
 
 struct Album {
     std::string id, title, artist;       // artist üres és various = true, ha több előadóé és nincs albumelőadó
@@ -89,6 +99,7 @@ struct Index {
 };
 
 struct CueEntry;   // egy beolvasott CUE a fájl méretével és idejével (music_library.cpp)
+struct FilmReader;  // a filmek fejlécének olvasója (music_library.cpp)
 
 class MusicLibrary {
 public:
@@ -129,6 +140,9 @@ public:
      */
     void setScanStartDelay(std::chrono::milliseconds d) { scanStartDelay_ = d; }
 
+    /** Tesztekhez: a film hosszát olvasó függvény, és meddig vár egy fájlra. A setRoots előtt hívandó. */
+    void setFilmReader(std::function<double(const std::string& path)> f, std::chrono::milliseconds timeout) { filmReader_ = std::move(f); filmTimeout_ = timeout; }
+
     // ---- a protokoll üzenetei (JSON, "type" mezővel)
     /** {"type":"library", rev, scanning, scanned, tracks, albums, folders, skipped, errorCount[, roots, errors]}; a mappák/hibás útvonalak csak helyi kliensnek. */
     /** videos: az összes film száma is ("videos"); csak a saját gépnek és a rendszergazdának jár. */
@@ -152,6 +166,12 @@ public:
     bool trackPath(const std::string& id, std::string& path) const;
     /** A film fájlja (csak indexelt film, a megadott mappákon belül, ahogy a trackPath); false: ismeretlen. */
     bool videoPath(const std::string& id, std::string& path) const;
+    /** A film hossza a fájljából; 0: ismeretlen film, nem állapítható meg, vagy még nem került rá sor. */
+    double filmLength(const std::string& id) const;
+    /** A filmek fájljainak eddig kiolvasott adatai. */
+    FilmInfos films() const;
+    /** Nő, ha új filmek adatai lettek ismertek (kötegenként, nem filmenként). */
+    uint64_t filmsRev() const { return filmsRev_.load(); }
     /** Borító album, mappa vagy szám azonosítójához; false: nincs. */
     bool art(const std::string& id, std::string& mime, std::string& bytes) const;
     /** Okos párosítás (4b): megegyezik-e a telefonos szám egy helyi számmal (cím, előadó, időtartam ±2.5s). */
@@ -174,10 +194,17 @@ private:
     void stopScan();
     void waitHeld();   // a bejáró szál: vár, amíg a holdCheck_ kéri
     std::shared_ptr<Index> scan(const std::vector<std::string>& roots);
+    /** A filmek hossza és ideje a fájlokból, a bejárás után; csak az új és a megváltozott fájlt olvassa. true: van új adat. */
+    bool readFilms();
 
     mutable std::mutex m_;
     std::vector<std::string> roots_;
     std::shared_ptr<const Index> index_ = std::make_shared<Index>();
+    FilmInfos films_;
+    std::atomic<uint64_t> filmsRev_{0};
+    std::function<double(const std::string&)> filmReader_ = [](const std::string& p) { return player::filmLength(p); };
+    std::chrono::milliseconds filmTimeout_{10000};
+    std::shared_ptr<FilmReader> stuck_;              // csak a bejáró szál: az elakadt olvasó
     std::thread thread_;
     std::atomic<bool> scanning_{false}, cancel_{false};
     std::atomic<bool> rescanRequested_{false}, cached_{false};
@@ -200,9 +227,9 @@ private:
 };
 
 /** Gyorsítótár szerializálás JSON formátumba (version: 1). */
-std::string serializeCache(const Index& idx, const std::vector<std::string>& roots);
-/** Gyorsítótár deszerializálás JSON-ból; nullptr, ha sérült vagy nem egyezik a verzió / gyökér. */
-std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std::string>& roots);
+std::string serializeCache(const Index& idx, const std::vector<std::string>& roots, const FilmInfos& films = {});
+/** Gyorsítótár deszerializálás JSON-ból; nullptr, ha sérült vagy nem egyezik a verzió / gyökér. films: a filmek adatai, ha kell. */
+std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std::string>& roots, FilmInfos* films = nullptr);
 /** Teljes Index felépítése meglévő Track listából (gyorsítótár azonnali betöltéséhez). */
 std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& roots, std::vector<Track> tracks, std::vector<std::string> videoPaths = {});
 
