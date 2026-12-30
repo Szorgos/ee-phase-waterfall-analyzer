@@ -402,7 +402,7 @@ export interface EngineStatusMessage {
   loop?: { a: number; b?: number };
   /** Megállás a tétel végén vagy időre (caps „stop_after”); `left` másodperc, csak "time" mellett */
   stopAfter?: { mode: "off" | "item" | "time"; left?: number };
-  queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
+  queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number; /** A szóló film végén magától induló következő rész sorszáma; hiányzik: nem indul semmi */ nextEpisode?: number };
   library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
   radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean; url?: string; browse?: boolean };
@@ -2505,7 +2505,7 @@ export type ClientMessage =
   /** Részlet ismétlése (caps „loop”); a: -1 = vége */
   | { type: "loop_set"; a: number; b?: number }
   /** caps „stop_after”; minutes: 1…240, mostantól */
-  | { type: "stop_after"; mode: "off" | "item" | "time"; minutes?: number }
+  | { type: "stop_after"; mode: "off" | "item" | "time"; minutes?: number; /** "item" mellett: csak a most szóló filmre */ only?: boolean }
   /** Saját jelölések (caps „marks”); a válasz mind a négyre `marks` */
   | { type: "marks_get"; id: string }
   | { type: "mark_add"; id: string; t: number; title: string }

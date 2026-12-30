@@ -21,6 +21,7 @@ import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { queueSize } from "@/utils/queueSize";
 import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
 import { formatDsdName } from "@/utils/dsdName";
 import { playerReasons } from "@/utils/playerReasons";
@@ -76,7 +77,8 @@ export function PlayerBar() {
   const volumeAvailable = usePlayerStore((s) => s.volumeAvailable);
   const volumeLevel = usePlayerStore((s) => s.volumeLevel);
   const volumeMuted = usePlayerStore((s) => s.volumeMuted);
-  const queueHasFilm = usePlayerStore((s) => s.queueItems.some((i) => i.kind === "video"));
+  const queueItems = usePlayerStore((s) => s.queueItems);
+  const queueHasFilm = queueItems.some((i) => i.kind === "video");
   const queueRepeat = usePlayerStore((s) => s.queueRepeat);
   const queueShuffle = usePlayerStore((s) => s.queueShuffle);
   const queueCount = usePlayerStore((s) => s.queueCount);
@@ -274,7 +276,7 @@ export function PlayerBar() {
                         className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
                         onClick={() => queueJump(Math.max(0, queueIndex))}
                       >
-                        {t(queueHasFilm ? "np.resumeItems" : "np.resume", { n: queueCount })}
+                        {queueHasFilm ? t("np.resumeWith", { count: queueSize(t, queueItems, queueCount) }) : t("np.resume", { n: queueCount })}
                       </button>
                     ) : (
                       "Aqulify"

@@ -9,7 +9,7 @@ keywords: [Film, Serie, Folge, Staffel, Video, Untertitel, Tonspur, Bild, Leseze
 phrases: [die nächste Folge startet nicht, zwei Untertitel gleichzeitig, der Film ist zu dunkel, schwarze Balken im Bild, leise Sprache im Film, beim Einschlafen anhalten, eine Szene wiederholen, anderer Ton zum Film, größere Untertitel]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: b1fb4499cbcc
+source: 4bbbbe7155c3
 ---
 
 **Kurz gesagt:** Filme laufen auf der Seite [Aktuelle Wiedergabe](ui:nav.cover), und EQ und Korrektur wirken auch auf deren Ton. Alles andere steckt hinter den Knöpfen im Bild.
@@ -23,7 +23,7 @@ Es sind nur die Zeilen zu sehen, die Ihr Computer und die Engine beherrschen.
 
 ## Eine Serie ansehen
 - **Klicken Sie auf eine Folge:** Auch die anderen Filme des Ordners kommen der Reihe nach in die [Wiedergabeliste](ui:queue.title).
-- **Am Ende startet die nächste von selbst,** wenn die Dateinamen zeigen, dass sie dieselbe Serie fortsetzt: zum Beispiel S01E02, 1x02 oder „Folge 2“. Bei einzelnen Filmen hält das Programm am Ende an.
+- **Am Ende startet die nächste von selbst,** wenn die Dateinamen zeigen, dass sie dieselbe Serie fortsetzt: zum Beispiel S01E02, 1x02 oder „Folge 2“. In den letzten zehn Sekunden zeigt eine Karte in der Bildecke, was kommt. [Jetzt abspielen](ui:video.playNow) startet sie sofort; nach [Abbrechen](ui:common.cancel) hält das Programm am Ende dieser Folge an. Bei einzelnen Filmen hält es am Ende immer an.
 - **Jederzeit weiterschalten:** mit den Knöpfen [Nächster](ui:np.next) und [Vorheriger](ui:np.prev) oder mit Umschalt+N und Umschalt+P.
 - **Die Sprache von Ton und Untertiteln bleibt:** Was Sie bei einer Folge wählen, gilt auch für die anderen, wenn es dort eine solche Spur gibt.
 

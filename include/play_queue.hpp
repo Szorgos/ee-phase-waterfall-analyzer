@@ -165,6 +165,8 @@ public:
      * következő tétel áll meg.
      */
     void setStopAfter(StopAfter mode, double minutes = 0.0);
+    /** A most szóló tétel után semmi nem indul magától; csak erre a tételre és erre az indítására szól. */
+    void stayAfterCurrent();
     /** Az állapotüzenet "stopAfter" mezője: {mode, left?} (left: másodperc); üres: nincs beállítva. */
     std::string stopAfterJson() const;
 
@@ -172,7 +174,10 @@ public:
     media::Info mediaInfo() const;
     /** {"type":"queue", rev, index, repeat, shuffle, items:[…]} (index -1: a lejátszó nem a sorból játszik). */
     std::string json() const;
-    /** Az állapotüzenet "queue" mezője: {rev, index, count, repeat, shuffle}; üres, ha a sor üres. Sorszámváltáskor menti a sort. */
+    /**
+     * Az állapotüzenet "queue" mezője: {rev, index, count, repeat, shuffle, nextEpisode?}; üres, ha a sor üres. Sorszámváltáskor menti a sort.
+     * nextEpisode: a szóló film végén magától induló következő rész sorszáma (cím nélkül: az állapotot minden eszköz megkapja).
+     */
     std::string statusJson();
     /** A mentett sor visszaállítása (lejátszás nélkül). false: hibás vagy üres dokumentum. */
     bool restore(const std::string& doc);
@@ -275,6 +280,7 @@ private:
     int autoNextLocked(size_t i, bool failed = false) const;
     /** A b tétel az a után a sorozat következő része-e; padded: a sorban van vezető nullás sorszám. */
     bool followsLocked(size_t a, size_t b, bool padded) const;
+    bool paddedLocked() const;
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
     /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át; 0: egyet sem). */
@@ -312,6 +318,7 @@ private:
     std::vector<uint64_t> original_;             // keverésnél a keverés előtti sorrend
     uint64_t nextUid_ = 1;                       // a jelek soha nem 0-k (a 0 jel: nem a sorból)
     uint64_t rev_ = 0;                           // a tételek változásainak száma
+    uint64_t stayUid_ = 0;                       // e tétel után nem indul semmi (stayAfterCurrent)
     uint64_t currentUid_ = 0;                    // a legutóbb ismert hallott tétel (lejátszás nélkül a mentett)
     uint64_t savedUid_ = 0;                      // a legutóbb mentett hallott tétel
     Repeat repeat_ = Repeat::Off;

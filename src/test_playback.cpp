@@ -403,6 +403,7 @@ static void testMarks() {
     CHECK(cb.playbackStatus() == ",\"stopAfter\":{\"mode\":\"time\",\"left\":900}", "stop_after: %s", cb.playbackStatus().c_str());
     ask("stop_after", "\"mode\":\"time\",\"minutes\":-3");
     ask("stop_after", "\"mode\":\"valami\"");
+    ask("stop_after", "\"mode\":\"item\",\"only\":true");
     CHECK(has(cb.playbackStatus(), "\"left\":900"), "hibás érték nem változtat");
     ask("stop_after", "\"mode\":\"off\"");
     CHECK(cb.playbackStatus().empty(), "kikapcsolva eltűnik");

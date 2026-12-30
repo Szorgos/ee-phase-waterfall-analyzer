@@ -17,6 +17,7 @@ import { translate, type LangCode } from "@/i18n";
 import { ReasonButton } from "@/components/ReasonButton";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type QueueItem } from "@/store/playerStore";
+import { queueSize } from "@/utils/queueSize";
 import { useSystemStore } from "@/store/systemStore";
 import { Cover } from "./AlbumsPane";
 import { LongList, rowAttrs, type RowSlot } from "./LongList";
@@ -349,7 +350,7 @@ export function QueueFullPane() {
         open={clearConfirmOpen}
         onOpenChange={setClearConfirmOpen}
         title={t("lib.clear")}
-        description={t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })}
+        description={queueSize(t, queueItems)}
         confirmLabel={t("lib.clear")}
         danger
         onConfirm={queueClear}

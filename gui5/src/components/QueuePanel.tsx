@@ -17,6 +17,7 @@ import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { queueSize } from "@/utils/queueSize";
 import { retryOpen, useVideoStore, videoVisible } from "@/store/videoStore";
 import { FilmThumb, ResumeRow } from "@/views/nowplaying/VideoQueue";
 import { CrossoverStop } from "@/views/nowplaying/CrossoverStop";
@@ -74,7 +75,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />
           <span className="text-[13px] font-semibold text-ink truncate" title={t("queue.title")}>{t("queue.title")}</span>
           <span className="font-mono text-[11px] text-ink-subtle tabular-nums shrink-0">
-            {t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })}
+            {queueSize(t, queueItems)}
           </span>
         </div>
 
@@ -268,7 +269,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         open={confirmClearOpen}
         onOpenChange={setConfirmClearOpen}
         title={t("lib.clear")}
-        description={`${t("queue.title")} (${t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })})`}
+        description={`${t("queue.title")} (${queueSize(t, queueItems)})`}
         confirmLabel={t("lib.clear")}
         danger
         onConfirm={queueClear}

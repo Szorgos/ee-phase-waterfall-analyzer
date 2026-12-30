@@ -733,6 +733,42 @@ static void testSeries() {
     r.q.setRepeat(PlayQueue::Repeat::Off);
     r.q.command("stop", 0);
 
+    // a „Következő rész” kártya: csak akkor van mit mutatni, ha magától indulna; a Mégse csak erre az indításra szól
+    const auto card = [&] { const json::Value s = J(r.q.statusJson()); return s.get("nextEpisode") ? static_cast<int>(s.get("nextEpisode")->num) : -1; };
+    r.q.remove(1);   // a hibás rész nélkül: E01, E03, film
+    r.q.play({ items[0], items[2], items[3] }, 0);
+    r.videoPlays(0);
+    CHECK(card() == -1, "kimaradt rész után nincs kártya");
+    QueueItem two = (std::ofstream(dir / fs::path(u8"Kikötő S01E02.mkv")) << "x", r.v("evad/Kikötő S01E02.mkv"));
+    items[1] = two;
+    items[1].beside = true;
+    r.q.play(items, 0);
+    r.videoPlays(0);
+    CHECK(card() == 1 && r.q.statusJson().find("Kik") == std::string::npos, "a következő rész sorszáma, cím nélkül");
+    r.q.setStopAfter(PlayQueue::StopAfter::Item);
+    const int item = card();
+    r.q.setStopAfter(PlayQueue::StopAfter::Time, 30);
+    const int timed = card();
+    r.q.setStopAfter(PlayQueue::StopAfter::Off);
+    r.q.setRepeat(PlayQueue::Repeat::One);
+    const int one = card();
+    r.q.setRepeat(PlayQueue::Repeat::Off);
+    CHECK(item == -1 && timed == -1 && one == -1 && card() == 1, "megállásnál, időzítőnél és egy film ismétlésénél nincs");
+    const int before = r.a.count("video_open");
+    r.q.stayAfterCurrent();
+    CHECK(card() == -1 && r.q.stopAfterJson().empty(), "Mégse: a kártya eltűnik, a beállítások közt nem látszik");
+    r.a.end();
+    CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == before), "és a film végén nem indul a következő");
+    r.q.command("next", 0);
+    CHECK(r.videoPlays(1) && card() == 2, "a következő résznél megint van kártya");
+    r.q.stayAfterCurrent();
+    r.q.jump(1);
+    CHECK(waitUntil([&] { return r.a.count("video_open") == before + 2; }) && r.videoPlays(1) && card() == 2, "újraindítva a Mégse már nem él");
+    r.q.jump(2);
+    r.videoPlays(2);
+    CHECK(card() == -1, "az utolsó résznél nincs");
+    r.q.command("stop", 0);
+
     // vezető nullás sorszámok: a „10”, „11” kezdetű is rész
     Rig z; z.host();
     std::vector<QueueItem> v;
