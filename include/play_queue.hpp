@@ -48,6 +48,14 @@ struct QueueItem {
     Kind kind = Kind::Music;
     static Kind kindOf(const std::string& id) { return id.rfind("v_", 0) == 0 ? Kind::Video : Kind::Music; }
 };
+/** A tétel, ahogy a nem jogosult eszköz látja: a filmnek csak az azonosítója és a hossza marad. */
+inline QueueItem hiddenFilm(QueueItem it) {
+    if (QueueItem::kindOf(it.id) != QueueItem::Kind::Video) return it;
+    it.title = "Film";
+    it.artist.clear();
+    it.album.clear();
+    return it;
+}
 
 /**
  * A sor kimenete (lásd fent). A sor a saját zárja nélkül hívja; a megvalósítás nem hívhatja vissza a sort a saját zárja
@@ -156,7 +164,8 @@ public:
     /** A „most szól” adatai a sor szerinti következő / előző lehetőséggel. */
     media::Info mediaInfo() const;
     /** {"type":"queue", rev, index, repeat, shuffle, items:[…]} (index -1: a lejátszó nem a sorból játszik). */
-    std::string json() const;
+    /** hideFilms: a filmek a helyükön maradnak, de cím nélkül (hiddenFilm), így a sorszám szerinti műveletek jó tételt érintenek. */
+    std::string json(bool hideFilms = false) const;
     /** Az állapotüzenet "queue" mezője: {rev, index, count, repeat, shuffle}; üres, ha a sor üres. Sorszámváltáskor menti a sort. */
     std::string statusJson();
     /** A mentett sor visszaállítása (lejátszás nélkül). false: hibás vagy üres dokumentum. */

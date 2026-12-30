@@ -687,14 +687,14 @@ media::Info PlayQueue::mediaInfo() const {
     return m;
 }
 
-std::string PlayQueue::json() const {
+std::string PlayQueue::json(bool hideFilms) const {
     const uint64_t token = out().currentToken();
     const bool hasTrack = out().hasTrack();
     std::lock_guard<std::mutex> lk(m_);
     std::string s = "{\"type\":\"queue\",\"rev\":" + std::to_string(rev_) + ",\"index\":" +
                     std::to_string(currentIndexLocked(token, hasTrack)) + ",\"repeat\":\"" + repeatName(repeat_) +
                     "\",\"shuffle\":" + (shuffle_ ? "true" : "false") + ",\"items\":[";
-    for (size_t i = 0; i < items_.size(); ++i) s += (i ? "," : "") + itemJson(items_[i].item);
+    for (size_t i = 0; i < items_.size(); ++i) s += (i ? "," : "") + itemJson(hideFilms ? hiddenFilm(items_[i].item) : items_[i].item);
     return s + "]}";
 }
 

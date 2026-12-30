@@ -497,7 +497,8 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
             }
             return fail("playlist", "unsupported");
         }
-        if (type == "queue_get") return queue.json();
+        const auto queueJson = [&] { return queue.json(guest); };   // a vendég a filmek címét nem kapja meg
+        if (type == "queue_get") return queueJson();
         if (type == "queue_play" || type == "queue_load" || type == "queue_set") {
             const bool doPlay = (type == "queue_play");
             size_t start = 0;
@@ -516,13 +517,13 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
             const bool ok = doPlay ? queue.play(std::move(items), start, &e)
                                    : queue.load(std::move(items), start, &e);
             if (!ok) return fail("queue", e);
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_jump") {
             const long i = idx("index");
             std::string e;
             if (i < 0 || !queue.jump(static_cast<size_t>(i), &e)) return fail("queue", e.empty() ? "index" : e);
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_add") {
             size_t start = 0;
@@ -540,33 +541,33 @@ inline void attachLibrary(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQu
                 }
             }
             if (!queue.add(std::move(items), next)) return fail("queue", "full");
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_remove") {
             const long i = idx("index");
             if (i < 0 || !queue.remove(static_cast<size_t>(i))) return fail("queue", "index");
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_move") {
             const long from = idx("from"), to = idx("to");
             if (from < 0 || to < 0 || !queue.move(static_cast<size_t>(from), static_cast<size_t>(to))) return fail("queue", "index");
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_clear") {
             queue.clear();
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_repeat") {
             player::PlayQueue::Repeat r;
             if (!player::PlayQueue::parseRepeat(str("mode"), r)) return fail("queue", "mode");
             queue.setRepeat(r);
-            return queue.json();
+            return queueJson();
         }
         if (type == "queue_shuffle") {
             const json::Value* on = msg.get("on");
             if (!on || on->type != json::Value::Type::Bool) return fail("queue", "on");
             queue.setShuffle(on->b);
-            return queue.json();
+            return queueJson();
         }
         return fail("queue", "unsupported");
     };

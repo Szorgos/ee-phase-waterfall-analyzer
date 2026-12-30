@@ -311,6 +311,13 @@ if(WIN32)
     target_link_libraries(test_video_queue PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9v2c. Tesztalkalmazás: listák és a sor filmmel, a híd üzenetein át (jogok, források, mozgatás, visszavonás)
+add_executable(test_lists src/test_lists.cpp)
+target_link_libraries(test_lists PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_lists PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9v2b. Tesztalkalmazás: éjszakai mód a valódi láncon (csúcs, bitre azonos visszaállás, foglalás), a kapu és a film
 add_executable(test_night src/test_night.cpp)
 target_link_libraries(test_night PRIVATE aq_player ee_dsp_core Threads::Threads)
