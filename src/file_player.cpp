@@ -533,6 +533,13 @@ float FilePlayer::currentGainDb() const {
     return a && a->gain > 0.0f ? 20.0f * std::log10(a->gain) : 0.0f;
 }
 
+bool FilePlayer::sourceRounded() const {
+    if (dopActive_.load() || outputReleased_.load() || state_.load() == State::Idle) return false;
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* a = audibleLocked();
+    return a && a->dec && a->dec->wide();
+}
+
 std::string FilePlayer::dopFallbackReason() const {
     std::lock_guard<std::mutex> lk(m_);
     return dopFallback_;

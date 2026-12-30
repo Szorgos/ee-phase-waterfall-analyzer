@@ -352,6 +352,11 @@ public:
     std::string dopFallbackReason() const;
     /** A hallott szám ReplayGain-erősítése dB-ben (0: nincs változtatás). */
     float currentGainDb() const;
+    /**
+     * A hallott szám mintái már a dekódoláskor kerekedhettek-e (AudioDecoder::wide), vagyis a kimenet akkor sem biztos,
+     * hogy bitpontos, ha utána semmi nem nyúl a jelhez. Hamis, ha nincs szám, a kimenet el van engedve, vagy DoP szól.
+     */
+    bool sourceRounded() const;
 
     /** A hangfolyam mintavétele (a hallott fájlé); 0: nincs szám. */
     uint32_t streamRate() const;

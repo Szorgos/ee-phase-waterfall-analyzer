@@ -46,6 +46,14 @@ public:
     virtual bool seek(uint64_t frame) = 0;
     /** A forrás bitmélysége (a kijelzéshez); 0: ismeretlen vagy veszteséges / nincs értelmezve. */
     virtual uint32_t bitsPerSample() const { return 0; }
+    /**
+     * Széles forrás: a mintája nem biztos, hogy elfér a read() 32 bites lebegőpontos kimenetében (24 bit mantissza), ezért
+     * már a dekódoláskor kerekedhet, és bitpontosság nem állítható róla. A fájl fajtája dönt, nem a tartalma: a legfeljebb
+     * 24 értékes bitet használó 32 bites egész fájl is széles, mert ezt előre nem tudni.
+     */
+    virtual bool wide() const { return exceedsFloat32(bitsPerSample(), false); }
+    /** A wide() feltétele, egy helyen: 24 bitnél több egész, illetve 32 bitnél több lebegőpontos minta. */
+    static constexpr bool exceedsFloat32(uint32_t bits, bool isFloat) { return bits > (isFloat ? 32u : 24u); }
     /** DSD-forrásnál az eredeti 1 bites mintavétel Hz-ben (pl. 2822400); egyébként 0. */
     virtual uint32_t dsdSampleRate() const { return 0; }
     /** Élő hálózati folyam (internetrádió): a „most szól” adatai menet közben változnak (liveInfo). */

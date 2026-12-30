@@ -36,6 +36,7 @@ run "Motor: felmintavételezés az élő úton" python3 -I "$HERE/live_upsample_
 run "Motor: kimenetváltás felmintavételezés közben" python3 -I "$HERE/output_switch_live.py"
 run "Motor: külső lejátszók automatikus szüneteltetése (MPRIS)" python3 -I "$HERE/mpris_autopause_live.py"
 run "Motor: nagy felbontás (352,8–768 kHz)" python3 -I "$HERE/hires_live.py"
+run "Motor: a „Bitpontos” jelzés a forrás bitmélysége szerint" python3 -I "$HERE/bitperfect_live.py"
 NR_DIR=$(mktemp -d)
 PATH="$HERE/fake_netrecv:$PATH" AQ_FAKE_NETRECV_DIR="$NR_DIR" run "Motor: hálózati vevő (hamis program)" python3 -I "$HERE/netrecv_live.py"
 rm -rf "$NR_DIR"

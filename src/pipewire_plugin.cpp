@@ -2698,7 +2698,8 @@ int main(int argc, char* argv[]) {
 #endif
             // Bluetooth-kimeneten nincs bitpontos átvitel (tömörített codec: SBC/AAC/aptX stb.)
             const bool isBtOutput = sinkKind(cachedCurrentSink) == "bluetooth";
-            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !multiAlters));
+            // A 32 bites egész és a 64 bites lebegőpontos forrás már a dekóderben kerekedik (sourceRounded)
+            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !multiAlters && !filePlayer.sourceRounded()));
             const bool dspTransparent = dopActive || !node.chain.modifiesSignalHere(p);
             char buf[720];
             std::snprintf(buf, sizeof(buf),

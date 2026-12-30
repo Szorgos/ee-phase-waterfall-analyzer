@@ -630,8 +630,9 @@ struct Core {
                       "\"keepAwake\":false,\"playerRate\":%u,\"playerGain\":%.2f}",
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
                       100.0 * engine.takeDspPeak(), engine.overruns(),
-                      // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
-                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !multiAlters ? "true" : "false",
+                      // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false; a 32 bites
+                      // egész és a 64 bites lebegőpontos forrás már a dekóderben kerekedik (sourceRounded)
+                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !multiAlters && !filePlayer.sourceRounded() ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();
