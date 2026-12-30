@@ -1521,7 +1521,10 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
     // Végtelen ciklus nem lehet: ha innen sem jön minta, a szám véget ér.
     if (looping) {
         // a valódi vég innentől a B: a következő körökben már van átvezetés
-        if (s.srcPos > *in + 2 * fade) loopB_ = static_cast<double>(s.srcPos) / rate;
+        if (s.srcPos > *in + 2 * fade) {
+            loopB_ = static_cast<double>(s.srcPos) / rate;
+            out = s.srcPos;      // a most következő adag se fusson túl rajta: rövid részletnél az ismétlés véget érne
+        }
         if (!s.dec->seek(*in)) {
             loopA_ = loopB_ = -1.0;
             return 0;

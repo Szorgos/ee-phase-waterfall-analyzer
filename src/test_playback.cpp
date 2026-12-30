@@ -464,6 +464,16 @@ static void testLoopShortHeader() {
     CHECK(step(first + round) <= usual * 1.5 && step(first + 2 * round) <= usual * 1.5, "a második körtől nincs kattanás a varratnál (%.4f, %.4f; máshol legfeljebb %.4f)", step(first + round), step(first + 2 * round), usual);
     CHECK(std::fabs(r.p.position() - 0.8) < 0.02, "a hallott hely a részleten belül: %.3f s", r.p.position());
 
+    // A valódi vég előtt 50 ms-mal kezdődő részlet: egyetlen dekódolási adagnál (4096 keret) rövidebb, és így sem szakad meg
+    Rig r3;
+    CHECK(r3.p.open(flac) && r3.p.setLoop(0.95, 6.0), "rövid valódi részlet: ismétlés 0,95–6,0 s");
+    const size_t in3 = static_cast<size_t>(std::llround(0.95 * kRate));
+    const auto y = r3.take(kRate * 3 / 2);
+    const std::vector<float> one3(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(std::min(y.size(), first * 2)));
+    const std::vector<float> rest3(y.begin() + static_cast<std::ptrdiff_t>(std::min(y.size(), first * 2)), y.end());
+    const size_t bad3 = mismatches(one3, src, 0, in3, actualFrames, 0, false) + mismatches(rest3, src, in3, in3, actualFrames, fade, false);
+    CHECK(y.size() == kRate * 3 && bad3 == 0 && r3.p.isPlaying(), "tíz kör után is szól, a minták a helyükön (%zu eltérés)", bad3);
+
     // Egyetlen minta sem jön a visszaugrás után (A pont a valós adaton túl): végtelen ciklus nélkül lezárul
     Rig r2;
     CHECK(r2.p.open(flac), "pontatlan fejlécű fájl megnyitva az üres visszaugráshoz");
