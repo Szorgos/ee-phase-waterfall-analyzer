@@ -32,6 +32,7 @@
 #include "file_player.hpp"
 #include "play_queue.hpp"
 #include "mini_json.hpp"
+#include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "apo_detect.hpp"
 #include "wasapi_loopback.hpp"
@@ -79,11 +80,14 @@ struct FakeWasapi : PlayerOutput {
     bool dopActive() const { return false; }
     uint32_t currentRate() const { return rate; }
     bool quantExact() const { return true; }
+    int intBits() const { return 0; }
     std::string statusJson(double) const {
         return "\"quantum\":480,\"bufReq\":0,\"bufMs\":10.00,\"totalMs\":10.0,\"load\":0.0,\"peak\":0.0,\"overruns\":0,"
                "\"exclusive\":{\"want\":false,\"active\":false,\"fallback\":\"\",\"hr\":\"0x00000000\",\"format\":\"\",\"exact\":true}";
     }
     bool open(uint32_t r, RenderFn fn, std::string*) override { ++opens; if (refuse) { held = true; return false; } open_ = true; rate = r; render = std::move(fn); return true; }
+    bool wideFirst = false;
+    bool openWide(uint32_t r, bool first, RenderWideFn fn, std::string* e) override { wideFirst = first; return PlayerOutput::openWide(r, first, std::move(fn), e); }
     bool openDop(uint32_t, RenderDopFn, std::string* e) override { ++dopOpens; if (e) *e = "notAllowed"; return false; }
     void close() override { if (open_) ++closes; open_ = false; active = false; }
     bool held = false, refuse = false;        // a hangerő-védelem utánzata: menet közben / nyitáskor
@@ -601,6 +605,145 @@ static void testDsdVolume() {
     std::filesystem::remove(dsf, ec);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Széles forrás (32 bites egész, 64 bites lebegőpontos) pontosan az eszközig: ASIO és kizárólagos WASAPI
+// ---------------------------------------------------------------------------------------------------------------
+/** A valódi lánc; allow = false: soha nem jelzi, hogy érintetlen, vagyis a széles út nélküli kimenet szól. */
+struct ExactGate : ExclusiveDsp {
+    std::unique_ptr<ChainPlayerDsp> own;   // nagy objektum: a kupacon
+    ChainPlayerDsp& chain;
+    bool allow;
+    ExactGate(const ParamData& d, bool on) : own(std::make_unique<ChainPlayerDsp>(d)), chain(*own), allow(on) {}
+    void prepare(uint32_t r, uint32_t b, int d) override { chain.prepare(r, b, d); }
+    void process(float* s, size_t n) override { chain.process(s, n); }
+    void flush() override { chain.flush(); }
+    bool untouched() const noexcept override { return allow && chain.untouched(); }
+};
+
+template <class T>
+static std::string wideWav(const char* name, uint16_t tag, const std::vector<T>& x) {
+    const auto p = std::filesystem::temp_directory_path() / ("aq_winout_" + std::to_string(GetCurrentProcessId()) + "_" + name);
+    std::ofstream f(p, std::ios::binary);
+    const auto n = [&](uint32_t v, int k) { f.write(reinterpret_cast<const char*>(&v), k); };
+    const uint32_t by = sizeof(T), data = static_cast<uint32_t>(x.size() * by);
+    f.write("RIFF", 4); n(36 + data, 4); f.write("WAVEfmt ", 8); n(16, 4); n(tag, 2); n(2, 2); n(44100, 4); n(44100 * 2 * by, 4); n(2 * by, 2); n(by * 8, 2);
+    f.write("data", 4); n(data, 4); f.write(reinterpret_cast<const char*>(x.data()), data);
+    return p.string();
+}
+
+/** A fájl lejátszása ASIO-n; a két csatorna bájtjai felváltva, az eleji csend nélkül. T: a meghajtó mintája. */
+template <class T>
+static std::vector<T> playAsio(const std::string& file, ASIOSampleType type, bool allow, double level, bool* takes = nullptr) {
+    auto st = std::make_shared<DrvState>();
+    st->pcmType = type;
+    auto own = makeOut(st);
+    TestOut* out = own.get();
+    ExactGate dsp(transparentParams(), allow);
+    dsp.chain.setVolume(level, 0);
+    out->setExclusiveDsp(&dsp);
+    out->setAsio(true, "");
+    std::vector<T> got;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(std::move(own)) };
+    if (!p.open(file) || !waitFor([&] { return st->haveCb; })) return got;
+    if (takes) *takes = out->takesExact();
+    const size_t skip = 44100u * FilePlayer::kRateSettleMs / 1000 * 2;
+    long idx = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (p.state() == FilePlayer::State::Playing && std::chrono::steady_clock::now() < until) {
+        if (p.bufferedFrames() < 256 && !p.decodeAtEnd()) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
+        st->cb.bufferSwitch(idx, ASIOTrue);
+        for (size_t i = 0; i < 256; ++i)
+            for (int c = 0; c < 2; ++c) {
+                T v;
+                std::memcpy(&v, st->buf[c][idx].data() + i * sizeof(T), sizeof(T));
+                got.push_back(v);
+            }
+        idx ^= 1;
+        if (p.decodeAtEnd() && p.bufferedFrames() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(st->guardsOk() && p.underruns() == 0, "a meghajtó puffere mögötti bájtok épek, nincs kihagyás");
+    p.stop();
+    got.erase(got.begin(), got.begin() + static_cast<std::ptrdiff_t>(std::min(got.size(), skip)));
+    return got;
+}
+
+static void testExactOutputs() {
+    std::printf("\n[5.8-P4] Széles forrás: a minták pontosan az ASIO- és a kizárólagos WASAPI-kimenetig\n");
+    std::vector<int32_t> src = { INT32_MIN, INT32_MAX, 1, -1, (1 << 24) + 1, -(1 << 24) - 1, 0, INT32_MAX - 1 };
+    uint32_t seed = 1;
+    while (src.size() < 30000) { seed = seed * 1664525u + 1013904223u; src.push_back(static_cast<int32_t>(seed)); }
+    std::vector<double> dbl = { 1.0, -1.0, 1.0 - std::ldexp(1.0, -50), std::ldexp(1.0, -40), 0.0, -0.75 };
+    while (dbl.size() < 30000) dbl.push_back(std::sin(static_cast<double>(dbl.size()) * 0.0371) * 0.93);
+    const std::string i32 = wideWav("i32.wav", 1, src), f64 = wideWav("f64.wav", 3, dbl);
+    const auto starts = [](const auto& got, const auto& want) { return got.size() >= want.size() && std::equal(want.begin(), want.end(), got.begin()); };
+    const auto asFloat = [](double v) { return static_cast<double>(static_cast<float>(v)); };
+    {
+        bool takes = false;
+        const auto now = playAsio<int32_t>(i32, ASIOSTInt32LSB, true, 1.0, &takes);
+        const auto old = playAsio<int32_t>(i32, ASIOSTInt32LSB, false, 1.0);
+        bool today = old.size() >= src.size();
+        for (size_t i = 0; today && i < src.size(); ++i) today = old[i] == pcm::toInt32Code(asFloat(src[i] / 2147483648.0));
+        CHECK(takes && starts(now, src) && today, "ASIO, 32 bites egész: minden minta bitre a fájlé (a float úton kerekedne)");
+        const auto half = playAsio<int32_t>(i32, ASIOSTInt32LSB, true, 0.5), halfOld = playAsio<int32_t>(i32, ASIOSTInt32LSB, false, 0.5);
+        CHECK(half.size() >= src.size() && starts(halfOld, std::vector<int32_t>(half.begin(), half.begin() + static_cast<std::ptrdiff_t>(src.size()))),
+              "ASIO, hangerő 50 %%: bitre a széles út nélküli kimenet");
+    }
+    {
+        bool takes = false;
+        CHECK(starts(playAsio<double>(f64, ASIOSTFloat64LSB, true, 1.0, &takes), dbl) && takes, "ASIO, 64 bites lebegőpontos: minden minta bitre a fájlé");
+        std::vector<double> want;
+        for (const int32_t v : src) want.push_back(v / 2147483648.0);
+        CHECK(starts(playAsio<double>(i32, ASIOSTFloat64LSB, true, 1.0), want), "ASIO, 64 bites lebegőpontos: a 32 bites egész fájl is pontos");
+        std::vector<float> wantF;
+        for (const int32_t v : src) wantF.push_back(static_cast<float>(v / 2147483648.0));
+        CHECK(starts(playAsio<float>(i32, ASIOSTFloat32LSB, true, 1.0, &takes), wantF) && !takes, "ASIO, 32 bites lebegőpontos: marad a float, és a kimenet nem jelez pontos utat");
+    }
+    {
+        // WASAPI: a formátumok sorrendje és egy periódus, eszköz nélkül
+        const auto normal = WasapiPlayerOutput::exclusiveFormats(false), wide = WasapiPlayerOutput::exclusiveFormats(true);
+        CHECK(normal.size() == 5 && wide.size() == 5 && normal[0].isFloat && WasapiPlayerOutput::isInt32(normal[1]) && WasapiPlayerOutput::isInt32(wide[0]) &&
+              wide[1].isFloat && wide[2].valid == 24 && normal[4].bits == 16,
+              "WASAPI: csak a széles számmal induló folyamnál előzi meg a 32 bites egész a lebegőpontost");
+        const WasapiFormat int32 = wide[0], flt = wide[1], int24 = wide[2];
+        const size_t n = 512;
+        const PlayerOutput::RenderWideFn give = [&](float* s, double* x, size_t frames) {
+            for (size_t i = 0; i < frames * 2; ++i) { const double v = src[i] / 2147483648.0; s[i] = static_cast<float>(v); if (x) x[i] = v; }
+            return x != nullptr;
+        };
+        const auto run = [&](const WasapiFormat& f, bool allow, double level) {
+            ExactGate dsp(transparentParams(), allow);
+            dsp.chain.setVolume(level, 0);
+            dsp.prepare(44100, n, f.ditherBits);
+            std::vector<float> tmp(n * 2);
+            std::vector<double> ex(n * 2);
+            std::vector<BYTE> out(n * 8);
+            for (int k = 0; k < 2; ++k)   // az első periódusban a lánc még felúsztat (prepare)
+                WasapiPlayerOutput::renderExclusive(give, &dsp, tmp.data(), WasapiPlayerOutput::isInt32(f) ? ex.data() : nullptr, n, out.data(), f);
+            return out;
+        };
+        CHECK(std::memcmp(run(int32, true, 1.0).data(), src.data(), n * 8) == 0 && run(int32, false, 1.0) != run(int32, true, 1.0),
+              "WASAPI, 32 bites egész: minden minta bitre a fájlé");
+        CHECK(run(int32, true, 0.5) == run(int32, false, 0.5) && run(flt, true, 1.0) == run(flt, false, 1.0) && run(int24, true, 1.0) == run(int24, false, 1.0),
+              "WASAPI: hangerőnél, lebegőpontos és 24 bites formátumnál bitre a széles út nélküli kimenet");
+    }
+    {
+        // A lejátszó csak a széles számmal induló folyamot jelzi; a megosztott (hamis WASAPI) út nem kap pontos mintát
+        const std::string s16 = wideWav("i16.wav", 1, std::vector<int16_t>(8000, 100));
+        for (const auto& [file, want] : { std::pair{ i32, true }, { s16, false }, { f64, true } }) {
+            auto own = std::make_unique<TestOut>(std::make_unique<FakeWasapi>(), std::make_unique<AsioPlayerOutput>());
+            TestOut* out = own.get();
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(std::move(own)) };
+            const bool ok = p.open(file);
+            CHECK(ok && out->wasapi().wideFirst == want && !out->takesExact(), "a hangfolyam %s számmal indul, a kimenet ezt tudja", want ? "széles" : "nem széles");
+        }
+        std::error_code ec;
+        std::filesystem::remove(s16, ec);
+    }
+    std::error_code ec;
+    std::filesystem::remove(i32, ec);
+    std::filesystem::remove(f64, ec);
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify – Windows kimenet-váltó (WASAPI / ASIO) teszt\n");
@@ -788,7 +931,7 @@ int main() {
         CHECK(dsp.dither == 24 && b[0] == 0x00 && b[1] == 0x00 && b[2] == 0x20 && b[3] == 0x00 && b[5] == 0x20,
               "dither %d, első minta %02X %02X %02X (várt 00 00 20)", dsp.dither, b[0], b[1], b[2]);
         CHECK(st->guardsOk() && st->payload == 256 * 3, "24 bites puffer: %zu bájt, őrbájtok sértetlenek", st->payload);
-        CHECK(out->quantExact(), "24 bites egészre bitpontosnak jelzi");
+        CHECK(out->quantExact() && out->directOutput().intBits == 24 && !out->directOutput().measuredExact, "24 bites egészre bitpontosnak jelzi; a jelút 24 egész bitet kap, mérés nélkül");
         out->close();
     }
 
@@ -802,7 +945,7 @@ int main() {
         out->setAsio(true, "");
         std::string err;
         out->open(44100, [](float* s, size_t n) { std::fill(s, s + n * 2, 0.0f); }, &err);
-        CHECK(dsp.dither == 16 && !out->quantExact(), "dither %d, quantExact %d", dsp.dither, out->quantExact() ? 1 : 0);
+        CHECK(dsp.dither == 16 && !out->quantExact() && out->directOutput().intBits == 16, "dither %d, quantExact %d, egész bitek: %d", dsp.dither, out->quantExact() ? 1 : 0, out->directOutput().intBits);
         out->close();
     }
 
@@ -1733,6 +1876,7 @@ int main() {
         out->close();
     }
 
+    testExactOutputs();
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);
     return g_fail ? 1 : 0;
 }

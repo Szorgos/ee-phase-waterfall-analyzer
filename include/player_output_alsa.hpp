@@ -297,6 +297,13 @@ public:
     void setDevice(const std::string& dev) { std::lock_guard<std::mutex> lk(infoMutex_); device_ = dev; }
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
+        return openWide(sampleRate, false, [render = std::move(render)](float* stereo, double*, size_t frames) { render(stereo, frames); return false; }, error);
+    }
+    /**
+     * 32 bites eszközformátumnál a széles forrás mintái pontosan mennek ki, ha a lánc nem nyúlt hozzájuk (pcm::exactToInt32). A 32
+     * bites egész itt mindig az első formátum, ezért a wideFirst nem változtat semmin.
+     */
+    bool openWide(uint32_t sampleRate, bool, RenderWideFn render, std::string* error) override {
         close();
         {
             std::lock_guard<std::mutex> lk(renderMutex_);
@@ -402,6 +409,7 @@ public:
         if (dsp_) dsp_->clearPauseFade();
     }
     bool settlesOnRateChange() const override { return open_.load(); }
+    bool takesExact() const override { return open_.load() && takesExact_.load(); }
 
     /** A DAC / ALSA eszköz által támogatott mintavételi frekvenciák lekérdezése (K11). */
     std::vector<uint32_t> supportedRates() const override {
@@ -444,6 +452,8 @@ public:
 
     bool isOpen() const { return open_.load(); }
     bool quantExact() const { return !quantLoss_.load(); }
+    /** A „Bitpontos” jelzéshez: a megnyitott formátum egész bitjei, és hogy eddig minden minta pontosan elfért-e. */
+    FilePlayer::DirectOutput directOutput() const { return { validBits_.load(), quantExact(), false, takesExact() }; }
     /** A legutóbbi megnyitás leírása (eszköz, formátum) vagy a hiba oka. */
     std::string describe() const { std::lock_guard<std::mutex> lk(infoMutex_); return info_; }
     std::string lastError() const { std::lock_guard<std::mutex> lk(infoMutex_); return error_; }
@@ -709,6 +719,8 @@ private:
             return;
         }
         if (ok && dsp_ && !dopMode_) dsp_->prepare(rate_, static_cast<uint32_t>(period), f.ditherBits);
+        validBits_ = f.valid;
+        takesExact_ = ok && !dopMode_ && f.bits == 32 && f.valid == 32;
         open_ = ok;
         {
             std::lock_guard<std::mutex> lk(initMutex_);
@@ -719,6 +731,7 @@ private:
         std::cout << "[Lejátszó] Közvetlen ALSA-kimenet (kizárólagos" << (dopMode_ ? ", DoP" : "") << "): " << describe() << ".\n";
 
         std::vector<float> buf;
+        std::vector<double> exact;      // egy periódus pontos mintái (csak 32 érvényes bites formátumnál; különben üres)
         std::vector<int32_t> dopBuf;
         // natív DSD: a DoP-szavakból csomagoló (előre lefoglalt pufferekkel, a hangszálon nincs foglalás)
         const size_t nb = static_cast<size_t>(nativeBytes_);
@@ -726,8 +739,12 @@ private:
         if (nativeDsd_) {
             packer.setup(nativeBytes_, nativeBigEndian_, period);
             dopBuf.resize((period * nb / 2 + 1) * 2);
-        } else if (dopMode_) dopBuf.resize(period * 2);
-        else buf.resize(period * 2);
+        } else if (dopMode_) {
+            dopBuf.resize(period * 2);
+        } else {
+            buf.resize(period * 2);
+            if (takesExact_) exact.resize(period * 2);
+        }
         std::vector<uint8_t> out(period * 2 * static_cast<size_t>(f.bits / 8));
         bool running = false, paused = false;
         uint64_t sinceFlush = 0;
@@ -795,13 +812,20 @@ private:
                 convertDop(dopBuf.data(), out.data(), period * 2, f);
                 if (rawTap_) rawTap_(out.data(), period * 2 * static_cast<size_t>(f.bits / 8), f);
             } else {
+                bool haveExact = false;
                 {
                     std::lock_guard<std::mutex> lk(renderMutex_);
-                    if (render_) render_(buf.data(), period);
+                    if (render_) haveExact = render_(buf.data(), exact.empty() ? nullptr : exact.data(), period);
                     else std::fill(buf.begin(), buf.end(), 0.0f);
                 }
-                if (dsp_) dsp_->process(buf.data(), period);
-                if (!pcm::floatToInt(buf.data(), out.data(), period * 2, f.bits, f.valid)) quantLoss_ = true;
+                if (dsp_) {
+                    dsp_->process(buf.data(), period);
+                    haveExact = haveExact && dsp_->untouched();
+                }
+                const bool grid = haveExact ? pcm::exactToInt32(buf.data(), exact.data(), out.data(), period * 2)
+                                            : pcm::floatToInt(buf.data(), out.data(), period * 2, f.bits, f.valid);
+                if (!grid) quantLoss_ = true;
+                if (rawTap_) rawTap_(out.data(), out.size(), f);
             }
             const uint8_t* p = out.data();
             snd_pcm_uframes_t left = period;
@@ -865,17 +889,19 @@ private:
     std::string device_;
     ExclusiveDsp* dsp_ = nullptr;
     AudioDeviceReservation reservation_;
-    RenderFn render_;
+    RenderWideFn render_;
     RenderDopFn renderDop_;
     std::mutex renderMutex_;
     std::thread thread_;
     std::atomic<uint32_t> rate_{0};
     std::atomic<bool> active_{false}, quit_{false}, flushReq_{false}, open_{false}, quantLoss_{false}, dopMode_{false};
+    std::atomic<int> validBits_{32};
     // Őrszem (beépített hibajelentés): a kimeneti szál körönként jelez; csak futó szálnál várunk jelzést. A regisztráció
     // itt, a létrehozó szálon történik: a valós idejű szálon csak atomikus írás van.
     std::atomic<bool> hbRunning_{false};
     aq::wd::Heartbeat hb_{ "player-alsa", &hbRunning_ };
     std::atomic<bool> nativeDsd_{false}, preferNative_{true};
+    std::atomic<bool> takesExact_{false};   // a nyitott PCM-folyam 32 bites egészt ad az eszköznek
     int nativeBytes_ = 4;
     bool nativeBigEndian_ = true;
     std::string nativeName_;

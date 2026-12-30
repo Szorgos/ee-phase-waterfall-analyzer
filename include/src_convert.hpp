@@ -97,7 +97,7 @@ inline bool convert(const std::string& in, uint32_t dstRate, const audioopt::Aud
     std::vector<float> all;   // sztereó kimenet
     const double ratio = static_cast<double>(dstRate) / srcRate;
     for (;;) {
-        const size_t got = dec->read(decodeBuf.data(), kChunkFrames);
+        const size_t got = player::readFinite(*dec, decodeBuf.data(), kChunkFrames);
         if (got == 0) break;
         res.inFrames += got;
         const float* p = decodeBuf.data();

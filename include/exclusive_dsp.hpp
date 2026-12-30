@@ -94,6 +94,18 @@ private:
     uint32_t rtRem_ = 0;
 };
 
+/**
+ * Bitre a bemenet-e a lánc kimenete egy blokkon: in váltakozva (L, R), L / R külön. limit: a lánc vége a nagyobb mintát ide vágja (végtelen:
+ * nem vág); a vágás itt nem számít, mert azt mintánként a pontos minta egyeztetése (pcm::pickExact) úgyis látja. Nem foglal, nem ágazik el.
+ */
+inline bool sameSignal(const float* in, const float* L, const float* R, size_t n, float limit) noexcept {
+    uint32_t diff = 0;
+    const auto bits = [](float x) { uint32_t u; std::memcpy(&u, &x, sizeof u); return u; };
+    const auto cut = [limit](float x) { const float y = x > limit ? limit : x; return y < -limit ? -limit : y; };   // a NaN változatlan
+    for (size_t i = 0; i < n; ++i) diff |= (bits(cut(in[2 * i])) ^ bits(L[i])) | (bits(cut(in[2 * i + 1])) ^ bits(R[i]));
+    return diff == 0;
+}
+
 /** A kizárólagos mód DSP-je (a motor adja): a kimenet szála hívja. */
 class ExclusiveDsp {
 public:
@@ -116,6 +128,11 @@ public:
      * előtt; macOS: a render zárja alatt), hogy a régi hang ne szóljon.
      */
     virtual void flush() {}
+    /**
+     * A legutóbbi process() érintetlenül hagyta-e a mintákat (a kimenet szálán, közvetlenül utána). Csak ilyenkor kerülhet a helyükre a
+     * forrás pontosabb mintája (pcm::exactToInt32). Alapból nem: aki nem tudja, annál a lánc kimenete szól.
+     */
+    virtual bool untouched() const noexcept { return false; }
     /** Késleltetett lánc kimeneti szünet-halkításának indítása / lekérdezése / törlése (bármely szálról). */
     virtual void startPauseFade(uint32_t sampleRate) { (void)sampleRate; }
     virtual bool pauseFadeDone() const { return true; }

@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstdarg>
 #include <condition_variable>
+#include <dlfcn.h>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -25,6 +27,15 @@
 using namespace ee_analyzer;
 using namespace ee_analyzer::player;
 namespace fs = std::filesystem;
+
+/** A „null” eszköz minden formátumot elfogad; ezzel legfeljebb ennyi bites hangkártyát utánoz (0: nincs korlát). */
+static std::atomic<int> g_maxBits{0};
+extern "C" int snd_pcm_hw_params_test_format(snd_pcm_t* pcm, snd_pcm_hw_params_t* hw, snd_pcm_format_t f) {
+    using Fn = int (*)(snd_pcm_t*, snd_pcm_hw_params_t*, snd_pcm_format_t);
+    static const Fn real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "snd_pcm_hw_params_test_format"));
+    if (g_maxBits > 0 && snd_pcm_format_width(f) > g_maxBits) return -EINVAL;
+    return real ? real(pcm, hw, f) : -ENOSYS;
+}
 
 static int g_fail = 0;
 static void CHECK(bool ok, const char* fmt, ...) {
@@ -365,7 +376,287 @@ static void testLongFilterFlush() {
     fs::remove(b);
 }
 
-int main() {
+// ---- 5.8.0, 7. lépés: a széles források (32 bites egész, 64 bites lebegőpontos) pontos útja az eszköz bájtjaiig
+
+/** WAV; tag: 1 egész, 3 lebegőpontos. */
+template <class T>
+static std::string writeWavOf(const std::string& name, uint32_t rate, uint32_t ch, uint32_t tag, const std::vector<T>& x) {
+    const fs::path p = aq_test::tempRoot("aq_alsa") / name;
+    std::ofstream o(p, std::ios::binary);
+    const auto n = [&](uint32_t v, int k) { o.write(reinterpret_cast<const char*>(&v), k); };
+    const uint32_t by = sizeof(T), data = static_cast<uint32_t>(x.size() * by);
+    o.write("RIFF", 4); n(36 + data, 4); o.write("WAVEfmt ", 8); n(16, 4); n(tag, 2); n(ch, 2); n(rate, 4); n(rate * ch * by, 4); n(ch * by, 2); n(by * 8, 2);
+    o.write("data", 4); n(data, 4); o.write(reinterpret_cast<const char*>(x.data()), data);
+    return p.string();
+}
+
+static std::vector<int32_t> wideNoise(size_t samples, uint32_t seed = 1) {
+    std::vector<int32_t> v = { INT32_MIN, INT32_MAX, 1, -1, (1 << 24) + 1, -(1 << 24) - 1, 0, INT32_MIN + 1, INT32_MAX - 1, 0x40000001 };
+    while (v.size() < samples) { seed = seed * 1664525u + 1013904223u; v.push_back(static_cast<int32_t>(seed)); }
+    return v;
+}
+
+/** A valódi lánc; allow = false: a kimenet soha nem kaphat pontos mintát, vagyis a mai (float) út szól. */
+class ExactGate : public ExclusiveDsp {
+public:
+    ExactGate(ChainPlayerDsp& inner, bool allow) : inner_(inner), allow_(allow) {}
+    void prepare(uint32_t rate, uint32_t block, int bits) override { inner_.prepare(rate, block, bits); }
+    void process(float* s, size_t n) override { inner_.process(s, n); }
+    size_t latencySamples() const override { return inner_.latencySamples(); }
+    void flush() override { inner_.flush(); }
+    bool untouched() const noexcept override { return allow_ && inner_.untouched(); }
+    void startPauseFade(uint32_t r) override { inner_.startPauseFade(r); }
+    bool pauseFadeDone() const override { return inner_.pauseFadeDone(); }
+    void clearPauseFade() override { inner_.clearPauseFade(); }
+
+private:
+    ChainPlayerDsp& inner_;
+    bool allow_;
+};
+
+struct ExactRun {
+    std::vector<std::string> files;
+    ParamData params = transparentParams();
+    bool chain = true;                                                     // false: a kimeneten nincs lánc
+    size_t maxFrames = 0;                                                  // az eleji csend után ennyi keret (0: a szám végéig)
+    std::function<void(FilePlayer&, ChainPlayerDsp&)> before;
+    std::function<void(FilePlayer&, ChainPlayerDsp&, size_t)> at;          // minden periódus után, a kimenet szálán (az eddigi keretek)
+};
+
+/** Lejátszás a null eszközre: ami az eszköznek megy (32 bites egész), az eleji csend nélkül. A szám nem ürülhet ki közben. */
+static std::vector<int32_t> playExact(const ExactRun& r, bool allow) {
+    ChainPlayerDsp chain(r.params);
+    if (!chain.waitWorkerIdle()) CHECK(false, "a lánc háttérszála nem készült el");
+    ExactGate dsp(chain, allow);
+    auto* a = new AlsaPlayerOutput("null");
+    if (r.chain) a->setExclusiveDsp(&dsp);
+    std::vector<int32_t> pcm;
+    std::atomic<bool> enough{ false }, wrong{ false };
+    std::atomic<uint64_t> missed{ 0 };   // kihagyás, amíg a teszt gyűjt (utána a null eszköz szabadon fut)
+    size_t skip = 0;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(a) };
+    a->setRawTap([&](const uint8_t* b, size_t bytes, const AlsaFormat& f) {
+        if (f.bits != 32 || f.valid != 32) { wrong = true; return; }
+        const size_t frames = bytes / 8;
+        if (!enough) {
+            missed = p.underruns();
+            const size_t old = pcm.size();
+            pcm.resize(old + frames * 2);
+            std::memcpy(pcm.data() + old, b, bytes);
+            if (skip == 0) skip = size_t(p.streamRate()) * FilePlayer::kRateSettleMs / 1000;
+            const size_t done = pcm.size() / 2;
+            if (r.at && done > skip) r.at(p, chain, done - skip);
+            if (r.maxFrames && done >= skip + r.maxFrames) enough = true;
+        }
+        for (int i = 0; i < 5000 && !enough && p.bufferedFrames() < frames && !p.decodeAtEnd(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    if (r.before) r.before(p, chain);
+    size_t next = 1;
+    p.setNextProvider([&](uint64_t, std::string& path, uint64_t& tok) {
+        if (next >= r.files.size()) return false;
+        path = r.files[next++];
+        tok = next;
+        return true;
+    });
+    std::string err;
+    const bool opened = p.open(r.files[0], &err, 1);
+    const bool ended = opened && waitUntil([&] { return enough || p.state() != FilePlayer::State::Playing; }, 60000);
+    p.stop();
+    if (!opened || !ended || wrong || missed != 0)
+        CHECK(false, "lejátszás: nyitás %d (%s), vége %d, más formátum %d, kihagyás %llu", opened, err.c_str(), ended, wrong.load(), static_cast<unsigned long long>(missed.load()));
+    pcm.erase(pcm.begin(), pcm.begin() + static_cast<std::ptrdiff_t>(std::min(pcm.size(), skip * 2)));
+    return pcm;
+}
+
+/** A float minta mai 32 bites kódja (a floatToInt-tól függetlenül számolva). */
+static int32_t codeOfFloat(float f) {
+    const double v = std::nearbyint(static_cast<double>(f) * 2147483648.0);
+    return v >= 2147483647.0 ? INT32_MAX : v <= -2147483648.0 ? INT32_MIN : static_cast<int32_t>(v);
+}
+static bool startsWith(const std::vector<int32_t>& got, const std::vector<int32_t>& want, size_t from = 0) {
+    return got.size() >= from + want.size() && std::equal(want.begin(), want.end(), got.begin() + static_cast<std::ptrdiff_t>(from));
+}
+
+static void testExactPath() {
+    std::printf("\n[9] Széles forrás: 32 bites egész és 64 bites lebegőpontos minták pontosan az eszközig (null eszköz)\n");
+    // --- egységek
+    {
+        const float f[] = { 0.5f, 0.5f, 1.0f, -1.0f, NAN, HUGE_VALF, -HUGE_VALF, 3e10f, 0.25f, 1.0f, HUGE_VALF, 0.0f };
+        const double e[] = { 0.5 + std::ldexp(1.0, -31), 0.5 + std::ldexp(1.0, -20), 1.0 - std::ldexp(1.0, -31), -1.0, NAN, 1e300, -1e300, 3e10, NAN, 1.0 + std::ldexp(1.0, -40), 1e38, 1e-60 };
+        const int32_t want[] = { (1 << 30) + 1, 1 << 30, INT32_MAX, INT32_MIN, 0, INT32_MAX, INT32_MIN, INT32_MAX, 1 << 29, INT32_MAX, INT32_MAX, 0 };
+        int32_t got[12] = {};
+        pcm::exactToInt32(f, e, reinterpret_cast<uint8_t*>(got), 12);
+        std::string bad;
+        for (int i = 0; i < 12; ++i) if (got[i] != want[i]) bad += " " + std::to_string(i) + ":" + std::to_string(got[i]);
+        CHECK(bad.empty(), "összefésülés: csak az egyező minta pontos; NaN, végtelen, ±teljes kivezérlés átfordulás nélkül%s", bad.c_str());
+    }
+
+    // --- átlátszó lánc: a fájl egészei bitre
+    std::string first;
+    for (const uint32_t rate : { 44100u, 384000u, 768000u }) {
+        const auto src = wideNoise(size_t(rate) / 2 * 2);
+        const std::string f = writeWavOf("i32_" + std::to_string(rate) + ".wav", rate, 2, 1, src);
+        if (first.empty()) first = f;
+        ExactRun r{ { f } };
+        const auto now = playExact(r, true), old = playExact(r, false);
+        bool today = old.size() >= src.size(), near = today && now.size() >= src.size();
+        size_t finer = 0;
+        for (size_t i = 0; near && i < src.size(); ++i) {
+            const float x = static_cast<float>(src[i] / 2147483648.0);
+            today = today && old[i] == codeOfFloat(x);
+            const double half = (std::nextafter(std::fabs(x), 2.0f) - std::fabs(x)) * 2147483648.0 / 2;
+            near = std::fabs(static_cast<double>(now[i]) - old[i]) <= std::max(half, 1.0);
+            finer += now[i] != old[i];
+        }
+        CHECK(startsWith(now, src) && today && near && finer > src.size() / 2,
+              "%u Hz: minden egész minta bitre a fájlé; a mai úttól legfeljebb fél float-lépés (%zu / %zu mintában)", rate, finer, src.size());
+        if (rate == 44100) {
+            r.chain = false;
+            CHECK(startsWith(playExact(r, true), src), "lánc nélküli kimeneten is");
+        } else {
+            fs::remove(f);
+        }
+    }
+    const auto src = wideNoise(44100);
+    {
+        const std::vector<int32_t> mono(src.begin(), src.begin() + 20000);
+        std::vector<int32_t> both;
+        for (const int32_t v : mono) { both.push_back(v); both.push_back(v); }
+        CHECK(startsWith(playExact({ { writeWavOf("mono.wav", 44100, 1, 1, mono) } }, true), both), "monó: mindkét oldalon a fájl egészei");
+    }
+    {
+        std::vector<double> x = { NAN, HUGE_VAL, -HUGE_VAL, 1e300, -1e300, 1.0 + std::ldexp(1.0, -40), -1.0 - std::ldexp(1.0, -40), 1.0, -1.0, 1.0 - std::ldexp(1.0, -31), 1e-320, -0.0, 1.5, -1.5 };
+        for (size_t i = x.size(); i < 30000; ++i) x.push_back(std::sin(static_cast<double>(i) * 0.0371) * 0.93);
+        std::vector<int32_t> want;
+        for (const double v : x) want.push_back(!std::isfinite(static_cast<float>(v)) ? 0 : v >= 1.0 ? INT32_MAX : v <= -1.0 ? INT32_MIN : static_cast<int32_t>(std::min(std::nearbyint(v * 2147483648.0), 2147483647.0)));
+        const std::string f = writeWavOf("f64.wav", 44100, 2, 3, x);
+        ExactRun r{ { f } };
+        const auto now = playExact(r, true);
+        r.chain = false;
+        CHECK(startsWith(now, want) && startsWith(playExact(r, true), want), "64 bites lebegőpontos: a legközelebbi egész; a NaN, a végtelen és a float-ban sem ábrázolható helyén csend, a túlvezérlés a szélső kód");
+        fs::remove(f);
+    }
+
+    // --- ami hozzányúl a jelhez: bitre a mai kimenet
+    const auto sameAsToday = [&](const char* what, const ExactRun& r) {
+        const auto now = playExact(r, true), old = playExact(r, false);
+        const size_t n = std::min(now.size(), old.size());
+        size_t raw = 0, loud = 0;
+        for (size_t i = 0; i < std::min(n, src.size()); ++i) { raw += now[i] == src[i]; loud += now[i] != 0; }
+        CHECK(n >= 20000 && std::equal(now.begin(), now.begin() + static_cast<std::ptrdiff_t>(n), old.begin()),
+              "%s: a kimenet bitre a mai (%zu minta, ebből nem nulla %zu, a fájléval egyezik %zu)", what, n, loud, raw);
+        return now;
+    };
+    {
+        ExactRun r{ { first } };
+        r.before = [](FilePlayer&, ChainPlayerDsp& c) { c.setVolume(0.5, -1); };
+        sameAsToday("hangerő 50 %", r);
+        r.before = [](FilePlayer&, ChainPlayerDsp& c) { c.setVolume(-1.0, 1); };
+        const auto quiet = sameAsToday("némítás", r);
+        CHECK(std::all_of(quiet.begin(), quiet.end(), [](int32_t v) { return v == 0; }), "némítva minden minta nulla");
+        r.before = nullptr;
+        for (const float db : { 3.0f, 0.0f }) {
+            r.params = transparentParams();
+            r.params.set(kFlagEq, true);
+            r.params.numBands = 1;
+            r.params.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+            r.params.bands[0].mode = static_cast<int32_t>(EqFilterMode::ApoDr);
+            r.params.bands[0].freq = 1000.0f; r.params.bands[0].gainDb = db; r.params.bands[0].q = 1.0f;
+            r.params.eqMode = static_cast<int32_t>(EqMode::Iir);
+            sanitizeParams(r.params);
+            sameAsToday(db != 0.0f ? "EQ, +3 dB-es sáv" : "EQ, 0 dB-es sáv (a lánc módosítónak számít)", r);
+        }
+        r.params = transparentParams();
+        r.before = [](FilePlayer& p, ChainPlayerDsp&) {
+            audioopt::AudioOptions o;
+            o.upsampleRule = audioopt::UpsampleRule::Double;
+            p.setUpsampleOptions(o);
+        };
+        sameAsToday("felmintavételezés", r);
+        r.before = nullptr;
+        const std::string six = writeWavOf("hat.wav", 44100, 6, 1, wideNoise(6 * 15000));
+        sameAsToday("5.1", ExactRun{ { six } });
+        fs::remove(six);
+    }
+    {
+        // Hangerő menet közben: addig pontos, utána a mai
+        size_t turned = 0;
+        ExactRun r{ { first } };
+        r.at = [&](FilePlayer&, ChainPlayerDsp& c, size_t frames) { if (frames >= 8000 && c.volumeLevel() == 1.0) { c.setVolume(0.5, -1); turned = frames; } };
+        const auto now = playExact(r, true);
+        const size_t cut = turned * 2;
+        const auto old = playExact(r, false);
+        CHECK(cut > 0 && cut + 8000 < src.size() && std::equal(src.begin(), src.begin() + static_cast<std::ptrdiff_t>(cut), now.begin()) &&
+              std::equal(now.begin() + static_cast<std::ptrdiff_t>(cut), now.begin() + static_cast<std::ptrdiff_t>(src.size()), old.begin() + static_cast<std::ptrdiff_t>(cut)),
+              "hangerő menet közben: a %zu. keretig pontos, utána bitre a mai", turned);
+    }
+    {
+        // Tekerés: onnan pontosan a cél kerete; a lánc az ürítés után 5 ms alatt úszik fel, ezért az első periódus (441 keret) a mai jel
+        size_t from = 0;
+        ExactRun r{ { first } };
+        r.at = [&](FilePlayer& p, ChainPlayerDsp&, size_t frames) { if (!from && frames >= 9000) { from = frames; p.seek(0.1); } };
+        const auto now = playExact(r, true);
+        const size_t cut = from * 2;
+        from = 0;
+        const auto old = playExact(r, false);
+        const std::vector<int32_t> rest(src.begin() + 4410 * 2, src.end());
+        size_t bad = 0, soft = 0;
+        for (size_t i = 0; i < rest.size(); ++i) {
+            if (cut + i >= std::min(now.size(), old.size())) { ++bad; break; }
+            const int32_t k = now[cut + i];
+            if (k == rest[i]) continue;
+            ++soft;
+            bad += i >= 441 * 2 || k != old[cut + i];
+        }
+        CHECK(cut > 0 && cut == from * 2 && std::equal(now.begin(), now.begin() + static_cast<std::ptrdiff_t>(cut), src.begin()) && bad == 0 && soft > 200,
+              "tekerés a %zu. keretnél: a céltól ismét bitre a fájl, a felúsztatás periódusa (%zu eltérő minta) bitre a mai", from, soft);
+    }
+    {
+        // Részlet ismétlése: csak a varrat 5 ms-a float
+        const std::vector<int32_t> longer = wideNoise(44100 * 3 * 2, 7);
+        const std::string f = writeWavOf("kor.wav", 44100, 2, 1, longer);
+        ExactRun r{ { f } };
+        r.maxFrames = 100000;
+        bool on = false;
+        r.at = [&](FilePlayer& p, ChainPlayerDsp&, size_t) { if (!on) { on = true; p.setLoop(0.2, 1.0); } };
+        const auto now = playExact(r, true);
+        on = false;
+        const auto old = playExact(r, false);
+        constexpr size_t kIn = 8820, kOut = 44100, kFade = 220;
+        size_t bad = 0, faded = 0, pos = 0;
+        for (size_t i = 0; i < 100000 && i * 2 + 1 < std::min(now.size(), old.size()); ++i) {
+            const bool fade = pos >= kOut - kFade;
+            for (size_t c = 0; c < 2; ++c) bad += now[i * 2 + c] != (fade ? old[i * 2 + c] : longer[pos * 2 + c]);
+            faded += fade;
+            if (++pos == kOut) pos = kIn;
+        }
+        CHECK(bad == 0 && faded == 2 * kFade, "részlet ismétlése: minden minta pontos, a varrat (%zu keret) bitre a mai", faded);
+        fs::remove(f);
+    }
+    {
+        // Szünetmentes 16 -> 32 -> 16 bit egy hangfolyamon
+        std::vector<int16_t> s16;
+        for (const int32_t v : wideNoise(20000, 3)) s16.push_back(static_cast<int16_t>(v >> 16));
+        const std::string a = writeWavOf("tizenhat.wav", 44100, 2, 1, s16);
+        std::vector<int32_t> want;
+        for (const int16_t v : s16) want.push_back(v * 65536);
+        const std::vector<int32_t> narrow = want;
+        want.insert(want.end(), src.begin(), src.end());
+        want.insert(want.end(), narrow.begin(), narrow.end());
+        CHECK(startsWith(playExact({ { a, first, a } }, true), want), "szünetmentes 16 -> 32 -> 16 bit: végig bitre a fájlok mintái");
+        fs::remove(a);
+    }
+    std::error_code ec;
+    fs::remove(first, ec);
+    fs::remove(aq_test::tempRoot("aq_alsa") / "mono.wav", ec);
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "pontos580") == 0) {   // csak a széles források útja
+        testExactPath();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("[1] Eszköznév -> kártyaszám\n");
     CHECK(alsaCardIndex("hw:1,0") == 1 && alsaCardIndex("plughw:2,0") == 2 && alsaCardIndex("hw:3") == 3,
           "hw:N,M / plughw:N,M / hw:N");
@@ -406,6 +697,48 @@ int main() {
         CHECK(alsa->quantExact(), "a float -> egész átalakítás bitpontos volt");
         p.stop();
         CHECK(!alsa->isOpen(), "leállításkor a közvetlen kimenet bezárul");
+    }
+
+    std::printf("[2b] A „Bitpontos” jelzés a hangkártya formátuma szerint\n");
+    {
+        const fs::path wav24 = aq_test::tempRoot("aq_alsa") / "aq_alsa_24.wav";
+        std::vector<uint8_t> x(static_cast<size_t>(44100) * 6);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<uint8_t>(i % 3 == 2 ? 0x08 : i * 31 + 1);   // 24 bites, kis szintű minták
+        {
+            std::ofstream o(wav24, std::ios::binary);
+            auto u32 = [&](uint32_t v) { o.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](uint16_t v) { o.write(reinterpret_cast<const char*>(&v), 2); };
+            o.write("RIFF", 4); u32(static_cast<uint32_t>(36 + x.size())); o.write("WAVEfmt ", 8); u32(16); u16(1); u16(2); u32(44100);
+            u32(44100 * 6); u16(6); u16(24); o.write("data", 4); u32(static_cast<uint32_t>(x.size()));
+            o.write(reinterpret_cast<const char*>(x.data()), static_cast<std::streamsize>(x.size()));
+        }
+        const fs::path wav32 = writeWavOf("aq_alsa_32.wav", 44100, 2, 1, wideNoise(88200));
+        std::vector<double> x64(88200);
+        for (size_t i = 0; i < x64.size(); ++i) x64[i] = std::sin(static_cast<double>(i) * 0.0371) / 3.0;
+        const fs::path wav64 = writeWavOf("aq_alsa_64.wav", 44100, 2, 3, x64);
+        struct Case { int cardBits; const fs::path& file; int fileBits; bool intact; };
+        const Case cases[] = { { 16, wav, 16, true }, { 16, wav24, 24, false }, { 24, wav24, 24, true }, { 32, wav24, 24, true },
+                               { 32, wav32, 32, true }, { 24, wav32, 32, false }, { 16, wav32, 32, false }, { 32, wav64, 64, false } };
+        for (const Case& c : cases) {
+            g_maxBits = c.cardBits;
+            ChainPlayerDsp dsp(transparentParams());
+            auto* card = new AlsaPlayerOutput("null");
+            card->setExclusiveDsp(&dsp);
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(card) };
+            std::string err;
+            const bool opened = p.open(c.file.string(), &err);
+            const bool played = opened && waitUntil([&] { return card->consumedFrames() > 44100 / 2; });
+            const FilePlayer::DirectOutput d = card->directOutput();
+            CHECK(played && d.intBits == c.cardBits && d.measuredExact == c.intact && p.samplesIntact(&d) == c.intact,
+                  "%d bites fájl %d bites hangkártyán: %s, a mérés szerint is (%s %s)", c.fileBits, c.cardBits, c.intact ? "bitpontos" : "nem bitpontos",
+                  card->describe().c_str(), err.c_str());
+            p.stop();
+        }
+        g_maxBits = 0;
+        std::error_code ec;
+        fs::remove(wav24, ec);
+        fs::remove(wav32, ec);
+        fs::remove(wav64, ec);
     }
 
     std::printf("[3] Visszalépés: a közvetlen eszköz nem nyitható meg\n");
@@ -714,6 +1047,7 @@ int main() {
         fs::remove(wavX, ecX);
     }
 
+    testExactPath();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

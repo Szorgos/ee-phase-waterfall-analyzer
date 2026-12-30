@@ -234,6 +234,7 @@ public:
         }
 
         hb_.beat("coreaudio-hog: render");   // a címke itt; a valós idejű visszahívás csak időbélyeget ír
+        physicalBits_ = physicalBits(dev);
         open_ = true;
         std::cout << "[Lejátszó] Core Audio kizárólagos kimenet (hog mode): "
                   << (devName.empty() ? std::string("alapértelmezett") : devName)
@@ -298,6 +299,8 @@ public:
         if (dsp_) dsp_->clearPauseFade();
     }
     bool settlesOnRateChange() const override { return open_.load(); }
+    /** A „Bitpontos” jelzéshez: az AudioUnit lebegőpontos mintát kap, az egészre alakítást a Core Audio végzi, és nem méri. */
+    FilePlayer::DirectOutput directOutput() const { return { physicalBits_.load(), false, false }; }
 
     /**
      * Túlterhelés-figyelő (1m), T3: elkésett hangperiódusok (a render-visszahívás tovább tartott a periódus idejénél,
@@ -359,6 +362,18 @@ private:
         UInt32 n = 0;
         for (UInt32 i = 0; i < list->mNumberBuffers; ++i) n += list->mBuffers[i].mNumberChannels;
         return n;
+    }
+
+    /** Az eszköz első kimeneti folyamának fizikai formátuma: az egész bitek száma; 0: lebegőpontos; -1: nem olvasható. */
+    static int physicalBits(AudioObjectID dev) {
+        const auto a = addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput);
+        UInt32 size = 0;
+        if (AudioObjectGetPropertyDataSize(dev, &a, 0, nullptr, &size) != noErr || size < sizeof(AudioStreamID)) return -1;
+        std::vector<AudioStreamID> ids(size / sizeof(AudioStreamID));
+        if (AudioObjectGetPropertyData(dev, &a, 0, nullptr, &size, ids.data()) != noErr) return -1;
+        AudioStreamBasicDescription f{};
+        if (!getProp(ids.front(), kAudioStreamPropertyPhysicalFormat, f) || f.mFormatID != kAudioFormatLinearPCM || f.mBitsPerChannel == 0) return -1;
+        return (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0 ? 0 : static_cast<int>(f.mBitsPerChannel);
     }
 
     /** A `mac_engine.mm` `isBlackHole` és `isUsableOutput` logikája (104–113. sor): valódi kimenet, nem BlackHole és nem aggregált. */
@@ -473,6 +488,7 @@ private:
     bool rateChanged_ = false;
     uint32_t rate_ = 44100;
     std::atomic<bool> open_{false};
+    std::atomic<int> physicalBits_{-1};
     std::atomic<bool> active_{false};
     std::atomic<uint64_t> consumed_{0};
     std::mutex renderMutex_;

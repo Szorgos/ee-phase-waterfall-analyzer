@@ -5,13 +5,15 @@
  *
  * A dekóderek a third_party/decoders és third_party/faad2 könyvtárai (libFLAC, dr_wav, dr_mp3, stb_vorbis, Apple ALAC,
  * FAAD2, libxaac, libopus, WavPack, MACLib). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
- * az átalakítást (sztereóra, a kimenet frekvenciájára) a lejátszó és a rendszer végzi.
+ * az átalakítást (sztereóra, a kimenet frekvenciájára) a lejátszó és a rendszer végzi. A 24 bitnél finomabb forrás (32 bites egész,
+ * 64 bites lebegőpontos) mintái kerekítés nélkül is kérhetők (wide, readWide).
  */
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "track_memory.hpp"
 
@@ -42,10 +44,24 @@ public:
     virtual uint64_t totalFrames() const = 0;
     /** Legfeljebb `frames` keret, csatornánként váltakozva (interleaved); 0: a fájl vége (vagy olvasási hiba). */
     virtual size_t read(float* interleaved, size_t frames) = 0;
+    /**
+     * Széles forrásnál (wide) mint a read(), de a minták pontosan (az egész a kettő hatványával osztva). A két olvasás közös helyről
+     * halad, tetszőlegesen váltogatható, és a read() bitre ugyanennek a float-ra kerekített értéke. Élő folyam (internetrádió) és nem
+     * széles forrás itt nem ad hangot (0).
+     */
+    virtual size_t readWide(double* interleaved, size_t frames) { (void)interleaved; (void)frames; return 0; }
     /** Ugrás a megadott keretre; false: nem sikerült (a pozíció ilyenkor határozatlan). */
     virtual bool seek(uint64_t frame) = 0;
     /** A forrás bitmélysége (a kijelzéshez); 0: ismeretlen vagy veszteséges / nincs értelmezve. */
     virtual uint32_t bitsPerSample() const { return 0; }
+    /**
+     * Széles forrás: a mintája nem biztos, hogy elfér a read() 32 bites lebegőpontos kimenetében (24 bit mantissza), ezért ott
+     * kerekedhet; pontosan a readWide() adja. A fájl fajtája dönt, nem a tartalma: a legfeljebb 24 értékes bitet használó 32 bites
+     * egész fájl is széles, mert ezt előre nem tudni.
+     */
+    virtual bool wide() const { return exceedsFloat32(bitsPerSample(), false); }
+    /** A wide() feltétele, egy helyen: 24 bitnél több egész, illetve 32 bitnél több lebegőpontos minta. */
+    static constexpr bool exceedsFloat32(uint32_t bits, bool isFloat) { return bits > (isFloat ? 32u : 24u); }
     /** DSD-forrásnál az eredeti 1 bites mintavétel Hz-ben (pl. 2822400); egyébként 0. */
     virtual uint32_t dsdSampleRate() const { return 0; }
     /** Többcsatornás -> sztereó lekeverés erősítése (alap: 1,0; 5+ csatornás AAC-nél a korábbi FAAD2 DM_MUL: 0,32037724). */
@@ -67,8 +83,40 @@ public:
     virtual std::unique_ptr<AudioDecoder> openNext(const std::string& path) { (void)path; return nullptr; }
 
 protected:
+    /** A read() a readWide()-ból, float-ra kerekítve. */
+    size_t readRounded(float* out, size_t frames) {
+        const size_t ch = channels();
+        if (roundBuf_.size() < frames * ch) roundBuf_.resize(frames * ch);
+        const size_t n = readWide(roundBuf_.data(), frames);
+        for (size_t i = 0; i < n * ch; ++i) out[i] = static_cast<float>(roundBuf_[i]);
+        return n;
+    }
+
     TrackTags tags_;
+
+private:
+    std::vector<double> roundBuf_;
 };
+
+/**
+ * Így olvas a lejátszó. A lebegőpontos fájlban (WAV, AIFF, WavPack, APE) nem véges minta is állhat; egyetlen ilyen a szűrők állapotát
+ * végleg elrontaná, ezért nulla lesz belőle. Minden más minta bitre változatlan.
+ */
+inline size_t readFinite(AudioDecoder& dec, float* out, size_t frames) {
+    const size_t got = dec.read(out, frames), n = got * dec.channels();
+    for (size_t i = 0; i < n; ++i)
+        if (!std::isfinite(out[i])) out[i] = 0.0f;
+    return got;
+}
+/** Ugyanez széles forrásnál: a pontos minták és a float-ra kerekítettjük. A float tartományán kívül eső minta itt is nulla. */
+inline size_t readFiniteWide(AudioDecoder& dec, double* exact, float* rounded, size_t frames) {
+    const size_t got = dec.readWide(exact, frames), n = got * dec.channels();
+    for (size_t i = 0; i < n; ++i) {
+        rounded[i] = static_cast<float>(exact[i]);
+        if (!std::isfinite(rounded[i])) exact[i] = rounded[i] = 0.0f;
+    }
+    return got;
+}
 
 /**
  * Virtuális SACD ISO útvonal szétbontása: "<valódi.iso>#<sorszám>" (1-től számozva).
@@ -118,6 +166,7 @@ enum class ChannelOrder { Vorbis, Alac };
  * (L, R, C, LFE, hátsók/oldalsók). 1–2 csatornánál nem módosít; foglalásmentes.
  */
 void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder);
+void reorderChannelsToWav(double* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder);
 }
 
 } // namespace ee_analyzer::player

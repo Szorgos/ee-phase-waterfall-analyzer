@@ -2,6 +2,11 @@
 // A csomagokba nem kerül be; kizárólag a beépített lejátszó saját openDecoder() kódútját hívja,
 // ReplayGain, dither, DSP és csatorna-átkeverés nélkül.
 //
+// A kimenet az, amit a lejátszó átlátszó lánccal az eszköznek ad: 32 bites lebegőpontos WAV, széles forrásnál (AudioDecoder::wide)
+// pedig a közvetlen kimenet pontos útja, ugyanazzal az egyeztetéssel (pcm_convert.hpp): 32 bites egész forrásnál 32 bites egész
+// (ALSA, WASAPI, ASIO), a 32 bitnél többnél 64 bites lebegőpontos (ASIO Float64). Kettőnél több csatornánál a lejátszó float-ban
+// kever sztereóra, pontos út nincs: ott a széles forrás kimenete is float.
+//
 // Használat:
 //   aqulify-dec [beállítások] --dir <bemeneti mappa> <kimeneti mappa>
 //   aqulify-dec [beállítások] [--single] <bemeneti fájl> <kimenet.wav>
@@ -12,6 +17,7 @@
 //   --dsd-rate N           DSD forrás célmintavétele Hz-ben (alap: 96000; 0 = nincs átalakítás)
 //   --dsd-engine fft64|fftdd  DSD átmintavételező motor (alap: fft64)
 //   --dsd-edge none|odd|lpc   DSD szélkezelés átmintavételezéshez (alap: lpc)
+//   --wide auto|int32|float32  széles forrás kimenete (alap: auto; int32: a 64 bites forrás is 32 bites egészen; float32: kerekítve)
 //   --keep-ext             kimeneti név <fájlnév>.wav a <fájlnév_kit_nélkül>.wav helyett
 //   --all-files            nem csak isAudioFile() kiterjesztésekre próbálja meg az openDecoder()-t
 //   --report <fájl.tsv>    fájlonkénti mérési táblázat (TSV) kiírása --dir módban
@@ -49,6 +55,7 @@
 #include "audio_decoder.hpp"
 #include "audio_options.hpp"
 #include "audio_types.hpp"
+#include "pcm_convert.hpp"
 #include "self_path.hpp"
 #include "src_convert.hpp"
 
@@ -59,6 +66,8 @@ namespace {
 
 constexpr size_t kReadChunkFrames = 4096;
 constexpr uint64_t kMaxWavDataBytes = 0xFFFFFF00ull;
+
+enum class WideOut { Auto, Int32, Float32 };
 
 struct Options {
     bool dirMode = false;
@@ -71,6 +80,7 @@ struct Options {
     uint32_t dsdTargetRate = 96000;
     srcconv::FileEngine dsdEngine = srcconv::FileEngine::Fft64;
     srcconv::EdgeMode dsdEdge = srcconv::EdgeMode::Lpc;
+    WideOut wide = WideOut::Auto;
     std::string reportPath;
     std::string metaOutPath;
 };
@@ -176,19 +186,19 @@ void writeU32Le(uint8_t* p, uint32_t v) {
     p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
 }
 
-// 58 bájtos 32 bites IEEE float WAV fejléc (RIFF + fmt(18) + fact(4) + data)
-void buildFloatWavHeader(uint8_t hdr[58], uint32_t channels, uint32_t rate, uint32_t frames, uint32_t dataBytes) {
+// 58 bájtos WAV fejléc (RIFF + fmt(18) + fact(4) + data); tag: 1 egész, 3 IEEE lebegőpontos
+void buildWavHeader(uint8_t hdr[58], uint16_t tag, uint32_t bits, uint32_t channels, uint32_t rate, uint32_t frames, uint32_t dataBytes) {
     std::memcpy(hdr + 0, "RIFF", 4);
     writeU32Le(hdr + 4, 4u + (8u + 18u) + (8u + 4u) + (8u + dataBytes));
     std::memcpy(hdr + 8, "WAVE", 4);
     std::memcpy(hdr + 12, "fmt ", 4);
     writeU32Le(hdr + 16, 18u);
-    writeU16Le(hdr + 20, 3u);                                  // WAVE_FORMAT_IEEE_FLOAT
+    writeU16Le(hdr + 20, tag);
     writeU16Le(hdr + 22, static_cast<uint16_t>(channels));
     writeU32Le(hdr + 24, rate);
-    writeU32Le(hdr + 28, rate * channels * 4u);
-    writeU16Le(hdr + 32, static_cast<uint16_t>(channels * 4u));
-    writeU16Le(hdr + 34, 32u);
+    writeU32Le(hdr + 28, rate * channels * (bits / 8u));
+    writeU16Le(hdr + 32, static_cast<uint16_t>(channels * (bits / 8u)));
+    writeU16Le(hdr + 34, static_cast<uint16_t>(bits));
     writeU16Le(hdr + 36, 0u);                                  // cbSize = 0
     std::memcpy(hdr + 38, "fact", 4);
     writeU32Le(hdr + 42, 4u);
@@ -216,6 +226,7 @@ int usage() {
                  "  --dsd-rate N              DSD célmintavétel Hz (alap: 96000; 0 = változatlan)\n"
                  "  --dsd-engine fft64|fftdd  DSD átalakító motor (alap: fft64)\n"
                  "  --dsd-edge none|odd|lpc   DSD szélkezelés (alap: lpc)\n"
+                 "  --wide auto|int32|float32 32 és 64 bites forrás kimenete (alap: auto)\n"
                  "  --keep-ext                kimeneti név <fájlnév>.wav\n"
                  "  --all-files               minden nem segédfájlon próbálja az openDecoder()-t\n"
                  "  --report <fájl.tsv>       TSV eredménytábla írása\n");
@@ -351,7 +362,15 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
         return finish(0);
     }
 
-    // Streamelt 32 bites lebegőpontos WAV írása (nincs memória-túlfutás nagy/sérült fájloknál)
+    // Széles forrás a lejátszó pontos útján; különben 32 bites lebegőpontos (lásd a fájl elejét)
+    const bool wide = dec->wide() && ch <= 2 && opt.wide != WideOut::Float32;
+    const bool asInt = wide && (opt.wide == WideOut::Int32 || dec->bitsPerSample() <= 32);
+    const uint32_t outBits = wide && !asInt ? 64u : 32u;
+    const uint16_t outTag = asInt ? 1u : 3u;
+    // A lejátszó lánca 384 kHz-ig ±1,0-nál vág; széles forrásnál itt is
+    const float limit = sr <= audioopt::kMaxDspRate ? 1.0f : HUGE_VALF;
+
+    // Streamelt WAV írása (nincs memória-túlfutás nagy/sérült fájloknál)
     FILE* f = std::fopen(tmpPath.string().c_str(), "wb");
     if (!f) {
         res.status = "WRITE_FAIL";
@@ -360,7 +379,7 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
     }
 
     uint8_t hdr[58] = {};
-    buildFloatWavHeader(hdr, ch, sr, 0, 0);
+    buildWavHeader(hdr, outTag, outBits, ch, sr, 0, 0);
     if (std::fwrite(hdr, 1, sizeof(hdr), f) != sizeof(hdr)) {
         std::fclose(f);
         fs::remove(tmpPath, ec);
@@ -370,14 +389,27 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
     }
 
     std::vector<float> buf(kReadChunkFrames * ch);
+    std::vector<double> exact(wide ? kReadChunkFrames * ch : 0);
+    std::vector<uint8_t> packed(wide ? kReadChunkFrames * ch * (outBits / 8) : 0);
     uint64_t totalDecoded = 0;
     uint64_t dataBytes = 0;
 
     for (;;) {
-        const size_t got = dec->read(buf.data(), kReadChunkFrames);
+        const size_t got = wide ? dec->readWide(exact.data(), kReadChunkFrames) : dec->read(buf.data(), kReadChunkFrames);
         if (got == 0) break;
         const uint64_t chunkSamples = static_cast<uint64_t>(got) * ch;
-        const uint64_t chunkBytes = chunkSamples * 4ull;
+        const uint64_t chunkBytes = chunkSamples * (outBits / 8u);
+        if (wide) {
+            for (size_t i = 0; i < static_cast<size_t>(chunkSamples); ++i) buf[i] = std::clamp(static_cast<float>(exact[i]), -limit, limit);
+            if (asInt) {
+                pcm::exactToInt32(buf.data(), exact.data(), packed.data(), static_cast<size_t>(chunkSamples));
+            } else {
+                for (size_t i = 0; i < static_cast<size_t>(chunkSamples); ++i) {
+                    const double v = pcm::pickExact(buf[i], exact[i]);
+                    std::memcpy(packed.data() + i * 8, &v, 8);
+                }
+            }
+        }
         if (totalDecoded + got > opt.maxFrames || dataBytes + chunkBytes > kMaxWavDataBytes) {
             std::fclose(f);
             fs::remove(tmpPath, ec);
@@ -397,7 +429,8 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
             }
         }
 
-        if (std::fwrite(buf.data(), sizeof(float), static_cast<size_t>(chunkSamples), f) != static_cast<size_t>(chunkSamples)) {
+        const void* bytes = wide ? static_cast<const void*>(packed.data()) : static_cast<const void*>(buf.data());
+        if (std::fwrite(bytes, outBits / 8u, static_cast<size_t>(chunkSamples), f) != static_cast<size_t>(chunkSamples)) {
             std::fclose(f);
             fs::remove(tmpPath, ec);
             res.status = "WRITE_FAIL";
@@ -409,7 +442,7 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
         dataBytes += chunkBytes;
     }
 
-    buildFloatWavHeader(hdr, ch, sr, static_cast<uint32_t>(totalDecoded), static_cast<uint32_t>(dataBytes));
+    buildWavHeader(hdr, outTag, outBits, ch, sr, static_cast<uint32_t>(totalDecoded), static_cast<uint32_t>(dataBytes));
     const bool seekOk = std::fseek(f, 0, SEEK_SET) == 0;
     const bool hdrOk = seekOk && (std::fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr));
     const bool closeOk = std::fclose(f) == 0;
@@ -457,6 +490,7 @@ FileResult runIsolatedChild(const std::string& exePath,
         "--dsd-rate", std::to_string(opt.dsdTargetRate),
         "--dsd-engine", (opt.dsdEngine == srcconv::FileEngine::FftDD ? "fftdd" : "fft64"),
         "--dsd-edge", (opt.dsdEdge == srcconv::EdgeMode::None ? "none" : (opt.dsdEdge == srcconv::EdgeMode::Odd ? "odd" : "lpc")),
+        "--wide", (opt.wide == WideOut::Int32 ? "int32" : (opt.wide == WideOut::Float32 ? "float32" : "auto")),
         "--meta-out", metaFile.string(),
         inFile.string(),
         outFile.string()
@@ -733,6 +767,13 @@ int main(int argc, char** argv) {
             if (std::string(v) == "none") opt.dsdEdge = srcconv::EdgeMode::None;
             else if (std::string(v) == "odd") opt.dsdEdge = srcconv::EdgeMode::Odd;
             else if (std::string(v) == "lpc") opt.dsdEdge = srcconv::EdgeMode::Lpc;
+            else return usage();
+        } else if (a == "--wide") {
+            const char* v = next();
+            if (!v) return usage();
+            if (std::string(v) == "auto") opt.wide = WideOut::Auto;
+            else if (std::string(v) == "int32") opt.wide = WideOut::Int32;
+            else if (std::string(v) == "float32") opt.wide = WideOut::Float32;
             else return usage();
         } else if (a == "--report") {
             const char* v = next();

@@ -3663,6 +3663,34 @@ static void testPcmConvert() {
     CHECK(ok24 && ok24in32, "24 bites hang → 24 és 24/32 bit: minden minta bitpontosan (a határokon is)");
     const bool lossy = pcm::floatToInt(s24.data(), o.data(), s24.size(), 16, 16);
     CHECK(!lossy, "24 bites hang → 16 bit: nem bitpontosként jelezve (a jelút ezt mutatja)");
+
+    // 4. NaN, végtelen és óriási érték: csend, illetve a saját előjelű szélső kód; soha nem fordul át
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    const float odd[] = { nan, -nan, inf, -inf, 3e38f, -3e38f, 1e10f, -1e10f, 1.5f, -1.5f };
+    struct Fmt { int bits, valid; };
+    for (const Fmt f : { Fmt{ 16, 16 }, Fmt{ 24, 24 }, Fmt{ 32, 24 }, Fmt{ 32, 32 } }) {
+        const auto code = [&](size_t i) -> long long { return f.bits == 16 ? rd16(b, i) : f.bits == 24 ? rd24(b, i) : rd32(b, i); };
+        const long long unit = 1LL << (f.bits - f.valid), lowest = -(1LL << (f.bits - 1)), highest = ((1LL << (f.valid - 1)) - 1) * unit;
+        const bool grid = pcm::floatToInt(odd, b, 10, f.bits, f.valid);
+        bool ok = !grid && code(0) == 0 && code(1) == 0;
+        for (size_t i = 2; i < 10; ++i) ok = ok && code(i) == (i % 2 ? lowest : highest);
+        // Véges, a régi képlettel is ábrázolható minták: bitre a régi kód
+        std::vector<float> many(200000);
+        for (size_t i = 0; i < many.size(); ++i) {
+            const uint32_t u = static_cast<uint32_t>(rng());
+            std::memcpy(&many[i], &u, 4);
+            if (!(std::fabs(many[i]) < 1e9f)) many[i] = static_cast<float>(static_cast<int32_t>(u)) / 2147483648.0f;
+        }
+        std::vector<uint8_t> out(many.size() * 4);
+        pcm::floatToInt(many.data(), out.data(), many.size(), f.bits, f.valid);
+        const long long hi = (1LL << (f.valid - 1)) - 1;
+        size_t bad = 0;
+        for (size_t i = 0; i < many.size(); ++i) {
+            const long long want = std::clamp(std::llround(static_cast<double>(many[i]) * std::ldexp(1.0, f.valid - 1)), -hi - 1, hi) * unit;
+            bad += want != (f.bits == 16 ? rd16(out.data(), i) : f.bits == 24 ? rd24(out.data(), i) : rd32(out.data(), i));
+        }
+        CHECK(ok && bad == 0, "%d/%d bit: a NaN csend, a végtelen a szélső kód; %zu véges minta bitre a régi (%zu eltérés)", f.valid, f.bits, many.size(), bad);
+    }
 }
 
 static double computeVendorRefDb(const lsp::freq_curve_t& c, double volumeDb, double freqHz) {

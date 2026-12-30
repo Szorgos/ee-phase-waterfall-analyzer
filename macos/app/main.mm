@@ -369,6 +369,7 @@ struct Core {
     player::ChainPlayerDsp playerDsp{transparentParams()};
     player::SelectablePlayerOutput* playerSel = nullptr;
     player::CoreAudioPlayerOutput* playerShared = nullptr;
+    player::CoreAudioExclusiveOutput* playerHog = nullptr;
     bool playerExclusive() const { return playerSel && playerSel->exclusiveActive(); }
     /**
      * A lejátszó hangja most a saját láncán szól-e (playerDsp): kizárólagos módban, vagy megosztott módban lejátszás
@@ -383,6 +384,7 @@ struct Core {
         player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
         auto exclOut = std::make_unique<player::CoreAudioExclusiveOutput>();
         exclOut->setExclusiveDsp(&playerDsp);
+        playerHog = exclOut.get();
         auto sharedOut = std::make_unique<player::CoreAudioPlayerOutput>();
         sharedOut->setDsp(&playerDsp, &engine.playerChain());
         playerShared = sharedOut.get();
@@ -622,6 +624,10 @@ struct Core {
         const double dspMs = 1000.0 * static_cast<double>(engine.chain.dspLatencySamples(q)) / sr, bufMs = 1000.0 * q / sr;
         int reqBuf = 0;
         { std::lock_guard<std::mutex> lk(audioMutex); reqBuf = audioOpts.bufferFrames; }
+        const bool hog = playerExclusive() && playerHog;
+        player::FilePlayer::DirectOutput direct = hog ? playerHog->directOutput() : player::FilePlayer::DirectOutput{};
+        direct.volumeTouches = playerDsp.volumeTouches();
+        const bool playerIntact = filePlayer.samplesIntact(hog ? &direct : nullptr);
         char pb[512];
         std::snprintf(pb, sizeof(pb),
                       ",\"path\":{\"quantum\":%u,\"bufReq\":%d,\"bufMs\":%.2f,\"eqLat\":%zu,\"limLat\":%zu,\"convLat\":%zu,"
@@ -629,8 +635,9 @@ struct Core {
                       "\"keepAwake\":false,\"playerRate\":%u,\"playerGain\":%.2f}",
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
                       100.0 * engine.takeDspPeak(), engine.overruns(),
-                      // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
-                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !multiAlters ? "true" : "false",
+                      // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false; a lánc mellett a
+                      // lejátszó mintái is számítanak (dekóder, ReplayGain, kizárólagos módban a hangkártya formátuma)
+                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !multiAlters && playerIntact ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();

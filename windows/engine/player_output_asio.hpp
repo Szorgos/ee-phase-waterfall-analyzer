@@ -125,7 +125,14 @@ public:
     }
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error = nullptr) override {
+        return openWide(sampleRate, false, [render = std::move(render)](float* stereo, double*, size_t frames) { render(stereo, frames); return false; }, error);
+    }
+    /** A minta típusát a meghajtó adja: 32 bites egésznél és 64 bites lebegőpontosnál a széles forrás mintái pontosan mennek ki. */
+    bool openWide(uint32_t sampleRate, bool, RenderWideFn render, std::string* error = nullptr) override {
         return startSession(sampleRate, std::move(render), nullptr, false, error);
+    }
+    bool takesExact() const override {
+        return isOpen() && !isNativeDsdActive() && !isDopPcmActive() && (sampleType_ == ASIOSTInt32LSB || sampleType_ == ASIOSTFloat64LSB);
     }
 
     bool openDop(uint32_t dopSampleRate, RenderDopFn render, std::string* error = nullptr) override {
@@ -321,7 +328,7 @@ private:
         return drv;
     }
 
-    bool startSession(uint32_t rate, RenderFn renderPcm, RenderDopFn renderDop, bool dopMode, std::string* error) {
+    bool startSession(uint32_t rate, RenderWideFn renderPcm, RenderDopFn renderDop, bool dopMode, std::string* error) {
         // Egyszerre csak egy ASIO-meghajtó példány lehet nyitva (az ASIO visszahívások globálisak)
         AsioPlayerOutput* expected = nullptr;
         if (!s_activeInstance.compare_exchange_strong(expected, this, std::memory_order_acq_rel)) {
@@ -672,6 +679,7 @@ private:
 
         // Előre lefoglaljuk a munkapuffereket a vezérlőszálon, hogy a bufferSwitch alatt 0 foglalás legyen
         tmpFloat_.assign(static_cast<size_t>(bufSz) * 2, 0.0f);
+        tmpExact_.assign(!dopMode_ && (sampleType_ == ASIOSTInt32LSB || sampleType_ == ASIOSTFloat64LSB) ? static_cast<size_t>(bufSz) * 2 : 0, 0.0);
         tmpDop_.assign(static_cast<size_t>(bufSz) * 2, 0);
 
         std::memset(bufferInfos_, 0, sizeof(bufferInfos_));
@@ -965,12 +973,19 @@ private:
             }
         } else {
             float* st = tmpFloat_.data();
+            double* const ex = tmpExact_.empty() ? nullptr : tmpExact_.data();
+            bool haveExact = false;
             if (render_) {
-                render_(st, n);
+                haveExact = render_(st, ex, n) && ex;
             } else {
                 std::memset(st, 0, n * 2 * sizeof(float));
             }
-            if (sampleType_ == ASIOSTInt32LSB) {
+            if (sampleType_ == ASIOSTInt32LSB && haveExact) {
+                for (size_t i = 0; i < n; ++i) {
+                    pcm::exactToInt32(&st[2 * i],     &ex[2 * i],     dstL + i * 4, 1);
+                    pcm::exactToInt32(&st[2 * i + 1], &ex[2 * i + 1], dstR + i * 4, 1);
+                }
+            } else if (sampleType_ == ASIOSTInt32LSB) {
                 for (size_t i = 0; i < n; ++i) {
                     pcm::floatToInt(&st[2 * i],     dstL + i * 4, 1, 32, 32);
                     pcm::floatToInt(&st[2 * i + 1], dstR + i * 4, 1, 32, 32);
@@ -992,8 +1007,8 @@ private:
                 }
             } else if (sampleType_ == ASIOSTFloat64LSB) {
                 for (size_t i = 0; i < n; ++i) {
-                    const double dL = static_cast<double>(st[2 * i]);
-                    const double dR = static_cast<double>(st[2 * i + 1]);
+                    const double dL = haveExact ? pcm::pickExact(st[2 * i], ex[2 * i]) : static_cast<double>(st[2 * i]);
+                    const double dR = haveExact ? pcm::pickExact(st[2 * i + 1], ex[2 * i + 1]) : static_cast<double>(st[2 * i + 1]);
                     std::memcpy(dstL + i * 8, &dL, 8);
                     std::memcpy(dstR + i * 8, &dR, 8);
                 }
@@ -1015,9 +1030,10 @@ private:
     ASIOCallbacks callbacks_{};
 
     std::vector<float> tmpFloat_;
+    std::vector<double> tmpExact_;      // a széles forrás pontos mintái; csak Int32LSB és Float64LSB formátumnál (különben üres)
     std::vector<int32_t> tmpDop_;
 
-    RenderFn render_;
+    RenderWideFn render_;
     RenderDopFn renderDop_;
     std::mutex renderMutex_;
 
