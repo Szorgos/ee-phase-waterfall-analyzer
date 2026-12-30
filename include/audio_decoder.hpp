@@ -4,7 +4,7 @@
  * @brief Hangfájlok dekódolása a beépített lejátszóhoz (2.x): FLAC, WAV, AIFF, MP3 (és MPEG Layer II), Ogg Vorbis, ALAC és AAC (M4A / CAF / ADTS AAC), Opus, WavPack, Monkey's Audio, DSD (DSF, DSDIFF).
  *
  * A dekóderek a third_party/decoders és third_party/faad2 könyvtárai (dr_flac, dr_wav, dr_mp3, stb_vorbis, Apple ALAC,
- * FAAD2, libopus, WavPack, MACLib). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
+ * FAAD2, libxaac, libopus, WavPack, MACLib). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
  * az átalakítást (sztereóra, a kimenet frekvenciájára) a lejátszó és a rendszer végzi.
  */
 #include <cstddef>

@@ -31,6 +31,7 @@
 #include "test_tmpdir.hpp"
 #include "volume_store.hpp"
 #include "wavpack.h"
+#include "xaac_frames.hpp"
 #ifdef _WIN32
 #include "../windows/engine/player_output_wasapi.hpp"
 #else
@@ -7433,6 +7434,342 @@ static void testApe580() {
     fs::remove_all(tmpDir, ec);
 }
 
+// =========================================================================
+// 5.8.0, 8. lépés: AAC a végéig (csatolócsatorna, 6.1 / 7.1, 7350 Hz, adatelemek; AAC-ELD és xHE-AAC)
+// =========================================================================
+
+namespace aac580 {
+
+using Bytes = std::vector<uint8_t>;
+
+struct BitWriter {
+    Bytes b;
+    size_t bits = 0;
+    void put(uint32_t v, int n) {
+        for (int i = n - 1; i >= 0; --i, ++bits) {
+            if (bits % 8 == 0) b.push_back(0);
+            b.back() = static_cast<uint8_t>(b.back() | (((v >> i) & 1u) << (7 - bits % 8)));
+        }
+    }
+    void code(const char* s) { for (; *s; ++s) put(*s == '1' ? 1u : 0u, 1); }
+    void align() { while (bits % 8 != 0) put(0, 1); }
+};
+
+/** Egy csatorna: hosszú ablak, egyetlen spektrumvonal (line) egységnyi értékkel; width: a sávok szélessége a spektrum elején. */
+void putChannel(BitWriter& w, uint32_t line, uint32_t gain = 180, uint32_t width = 4) {
+    const uint32_t sfb = line / width;
+    w.put(gain, 8);
+    w.put(0, 1); w.put(0, 2); w.put(0, 1); w.put(sfb + 1, 6); w.put(0, 1);   // ics_info
+    if (sfb > 0) { w.put(0, 4); w.put(sfb, 5); }                             // üres sávok
+    w.put(7, 4); w.put(1, 5);                                                // egy sáv a 7-es kódkönyvvel
+    w.code("0");                                                             // skálatényező: a global_gain
+    w.put(0, 3);                                                             // nincs pulse, TNS, gain control
+    for (uint32_t k = sfb * width; k < (sfb + 1) * width; k += 2) {
+        if (k == line) w.code("1000");            // (1, 0), pozitív
+        else if (k + 1 == line) w.code("1010");   // (0, 1), pozitív
+        else w.code("0");                         // (0, 0)
+    }
+}
+void putSce(BitWriter& w, uint32_t line, uint32_t tag = 0, uint32_t width = 4) { w.put(0, 3); w.put(tag, 4); putChannel(w, line, 180, width); }
+void putLfe(BitWriter& w, uint32_t line) { w.put(3, 3); w.put(0, 4); putChannel(w, line); }
+void putCpe(BitWriter& w, uint32_t left, uint32_t right, uint32_t tag = 0) {
+    w.put(1, 3); w.put(tag, 4); w.put(0, 1);
+    putChannel(w, left);
+    putChannel(w, right);
+}
+Bytes finish(BitWriter& w) { w.put(7, 3); w.align(); return w.b; }
+
+/** AudioSpecificConfig rögzített csatornakiosztással, illetve (channelConfig == 0) PCE-vel: egy elöl álló elem és egy csatolócsatorna. */
+Bytes makeAsc(uint32_t sfi, uint32_t channelConfig, bool cpe = true, uint32_t cceTag = 0, bool sbr = false) {
+    BitWriter w;
+    w.put(sbr ? 5 : 2, 5); w.put(sfi, 4); w.put(channelConfig, 4);
+    if (sbr) { w.put(sfi - 3, 4); w.put(2, 5); }   // kétszeres kimenet (22050 -> 44100)
+    w.put(0, 3);
+    if (channelConfig == 0) {
+        w.put(0, 4); w.put(1, 2); w.put(sfi, 4);
+        w.put(1, 4); w.put(0, 4); w.put(0, 4); w.put(0, 2); w.put(0, 3); w.put(1, 4);
+        w.put(0, 3);
+        w.put(cpe ? 1 : 0, 1); w.put(0, 4);
+        w.put(0, 1); w.put(cceTag, 4);
+        w.align();
+        w.put(0, 8);
+    }
+    w.align();
+    return w.b;
+}
+
+/** Kis M4A a csomagokból, vágási adat nélkül. */
+Bytes makeM4a(const Bytes& asc, const std::vector<Bytes>& packets, uint32_t rate, uint32_t delta = 1024) {
+    const auto join = [](std::initializer_list<Bytes> parts) { Bytes r; for (const auto& p : parts) r.insert(r.end(), p.begin(), p.end()); return r; };
+    const auto words = [](std::initializer_list<uint32_t> v) { Bytes r; for (const uint32_t x : v) be32(r, x); return r; };
+    const uint8_t n = static_cast<uint8_t>(asc.size());
+    const Bytes esds = join({ words({ 0 }), { 3, static_cast<uint8_t>(20 + n), 0, 1, 0, 4, static_cast<uint8_t>(15 + n), 0x40, 0x15 }, Bytes(11, 0), { 5, n }, asc });
+    Bytes entry(28, 0);
+    entry[7] = 1; entry[17] = 2; entry[19] = 16;
+    const Bytes mp4a = mp4Box("mp4a", join({ entry, mp4Box("esds", esds) }));
+    const uint32_t count = static_cast<uint32_t>(packets.size());
+    Bytes sizes = words({ 0, 0, count }), data;
+    for (const auto& p : packets) { be32(sizes, static_cast<uint32_t>(p.size())); data.insert(data.end(), p.begin(), p.end()); }
+    const Bytes ftyp = mp4Box("ftyp", { 'M', '4', 'A', ' ', 0, 0, 0, 0 });
+    const Bytes stbl = mp4Box("stbl", join({ mp4Box("stsd", join({ words({ 0, 1 }), mp4a })), mp4Box("stts", words({ 0, 1, count, delta })),
+                                             mp4Box("stsc", words({ 0, 1, 1, count, 1 })), mp4Box("stsz", sizes),
+                                             mp4Box("stco", words({ 0, 1, static_cast<uint32_t>(ftyp.size() + 8) })) }));
+    const Bytes mdia = mp4Box("mdia", join({ mp4Box("mdhd", words({ 0, 0, 0, rate, delta * count, 0 })), mp4Box("minf", stbl) }));
+    return join({ ftyp, mp4Box("mdat", data), mp4Box("moov", mp4Box("trak", mdia)) });
+}
+
+struct MemorySource final : ByteSource {
+    Bytes data;
+    explicit MemorySource(Bytes b) : data(std::move(b)) {}
+    size_t readAt(uint64_t off, void* dst, size_t len) override {
+        if (off >= data.size()) return 0;
+        len = std::min<size_t>(len, data.size() - static_cast<size_t>(off));
+        std::memcpy(dst, data.data() + off, len);
+        return len;
+    }
+    uint64_t size() const override { return data.size(); }
+};
+
+std::unique_ptr<AudioDecoder> openBytes(const Bytes& b) { return openDecoder("x.m4a", nullptr, false, std::make_shared<MemorySource>(b)); }
+
+/** A legnagyobb eltérés; eltérő hossznál 1e9. */
+double worstDiff(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.empty() || a.size() != b.size()) return 1e9;
+    double w = 0;
+    for (size_t i = 0; i < a.size(); ++i) w = std::max(w, std::abs(double(a[i]) - b[i]));
+    return w;
+}
+
+/** A nagyendián 32 bites szám az MP4 első ilyen nevű dobozában (at: a tartalom eleje utáni bájt). */
+uint32_t boxWord(const Bytes& f, const char* name, size_t at) {
+    const auto it = std::search(f.begin(), f.end(), name, name + 4);
+    const size_t p = static_cast<size_t>(it - f.begin()) + 4 + at;
+    return p + 4 > f.size() ? 0u : (uint32_t(f[p]) << 24) | (uint32_t(f[p + 1]) << 16) | (uint32_t(f[p + 2]) << 8) | f[p + 3];
+}
+
+} // namespace aac580
+
+static void testAac580Rest() {
+    using namespace aac580;
+    std::printf("[5.8-C] AAC (FAAD2): csatolócsatorna, 6.1 és 7.1, 7350 Hz, adatelemek\n");
+    constexpr int kPackets = 12;
+    const auto repeat = [](const std::function<void(BitWriter&)>& f) {
+        BitWriter w;
+        f(w);
+        return std::vector<Bytes>(kPackets, finish(w));
+    };
+    const auto decode = [](const Bytes& file, uint32_t* rate = nullptr, uint32_t* ch = nullptr) {
+        auto d = openBytes(file);
+        if (rate) *rate = d ? d->sampleRate() : 0;
+        if (ch) *ch = d ? d->channels() : 0;
+        return d ? decodeAll(*d) : std::vector<float>{};
+    };
+
+    // --- 1. Csatolócsatorna: a kimenet mindenhol a pár hangja és a külön is dekódolt csatolt hang erősítés szerinti összege
+    {
+        struct Case { const char* name; bool independent, afterTns, first, perBand, sign; uint32_t chSelect; const char* gain; float left, right; uint32_t tag; };
+        const Case cases[] = {
+            { "független, közös erősítés",             true,  false, false, false, false, 0, "",       1.0f,  1.0f, 0 },
+            { "független, külön erősítés",             true,  false, false, false, false, 3, "111001", 1.0f,  0.5f, 0 },
+            { "függő, a TNS előtt, a pár előtt áll",   false, false, true,  false, false, 0, "",       1.0f,  1.0f, 0 },
+            { "függő, a TNS után, külön erősítés",     false, true,  false, false, false, 3, "111001", 1.0f,  0.5f, 0 },
+            { "függő, csak a jobb csatornához",        false, false, false, false, false, 1, "",       0.0f,  1.0f, 0 },
+            { "függő, sávonként, ellentétes előjel",   false, true,  false, true,  true,  3, "1010",   1.0f, -1.0f, 0 },
+            { "a kiosztásban nem szereplő: nem szól",  true,  false, false, false, false, 0, "",       0.0f,  0.0f, 5 },
+        };
+        const auto putCce = [](BitWriter& w, const Case& c, bool cpeTarget) {
+            w.put(2, 3); w.put(c.tag, 4); w.put(c.independent, 1); w.put(0, 3);
+            w.put(cpeTarget, 1); w.put(0, 4);
+            if (cpeTarget) w.put(c.chSelect, 2);
+            w.put(c.afterTns, 1); w.put(c.sign, 1); w.put(1, 2);
+            putChannel(w, 14, 172);
+            if (cpeTarget && c.chSelect == 3) {
+                if (!c.independent) w.put(!c.perBand, 1);
+                w.code(c.gain);
+            }
+        };
+        const auto coupled = repeat([](BitWriter& w) { w.put(0, 3); w.put(0, 4); putChannel(w, 14, 172); });
+        const auto pair = repeat([](BitWriter& w) { putCpe(w, 9, 22); });
+        const auto base = decode(makeM4a(makeAsc(4, 2), pair, 44100));
+        const auto extra = decode(makeM4a(makeAsc(4, 1), coupled, 44100));
+        CHECK(base.size() == (kPackets - 1) * 2048u && extra.size() == (kPackets - 1) * 1024u && toneAmp(extra, 1, 0, 4096, 4096, 14.5 * 44100 / 2048, 44100) > 1e-3,
+              "összerakott minták: a pár és a csatolt hang külön szól");
+        const auto expect = [](const std::vector<float>& b, const std::vector<float>& x, float l, float r) {
+            std::vector<float> e = b;
+            if (x.size() * 2 == b.size()) for (size_t i = 0; i < x.size(); ++i) { e[2 * i] += l * x[i]; e[2 * i + 1] += r * x[i]; }
+            return e;
+        };
+        for (const Case& c : cases) {
+            const auto x = decode(makeM4a(makeAsc(4, 0), repeat([&](BitWriter& w) {
+                if (c.first) putCce(w, c, true);
+                putCpe(w, 9, 22);
+                if (!c.first) putCce(w, c, true);
+            }), 44100));
+            const double d = worstDiff(x, expect(base, extra, c.left, c.right));
+            CHECK(d < 2e-6, "csatolócsatorna, %s: eltérés %.1e", c.name, d);
+        }
+        {
+            const auto x = decode(makeM4a(makeAsc(4, 0, false), repeat([&](BitWriter& w) { putSce(w, 9); putCce(w, cases[0], false); }), 44100));
+            const auto one = decode(makeM4a(makeAsc(4, 1), repeat([](BitWriter& w) { putSce(w, 9); }), 44100));
+            std::vector<float> e = one;
+            for (size_t i = 0; i < e.size() && i < extra.size(); ++i) e[i] += extra[i];
+            CHECK(worstDiff(x, e) < 2e-6, "csatolócsatorna egycsatornás célhoz");
+        }
+        for (const bool sbr : { false, true }) {   // 22050 Hz: az első próba kétszerezve fut; SBR-rel a csatolt hang is a kétszerezőn megy át
+            uint32_t rate = 0;
+            const uint32_t out = sbr ? 44100 : 22050;
+            const auto x = decode(makeM4a(makeAsc(7, 0, true, 0, sbr), repeat([&](BitWriter& w) { putCpe(w, 9, 22); putCce(w, cases[1], true); }), 22050), &rate);
+            const auto b = decode(makeM4a(makeAsc(7, 2, true, 0, sbr), pair, 22050));
+            const auto e = decode(makeM4a(makeAsc(7, 1, true, 0, sbr), coupled, 22050));
+            const double d = worstDiff(x, expect(b, e, 1.0f, 0.5f));
+            CHECK(rate == out && d < 2e-6, "csatolócsatorna 22050 Hz-es maggal, %u Hz-es kimenet: eltérés %.1e", rate, d);
+        }
+        {
+            // Sérült erősítés: 2^40-szeres hangerő helyett a csomag helyén csend, a hossz és a többi csomag marad
+            Case bad = cases[3];
+            bad.gain = "1111111111111111010";
+            auto packets = repeat([&](BitWriter& w) { putCpe(w, 9, 22); putCce(w, cases[3], true); });
+            const auto good = decode(makeM4a(makeAsc(4, 0), packets, 44100));
+            BitWriter w;
+            w.put(1, 3); w.put(0, 4); w.put(0, 1); putChannel(w, 9); putChannel(w, 22);
+            w.put(2, 3); w.put(0, 4); w.put(0, 1); w.put(0, 3); w.put(1, 1); w.put(0, 4); w.put(3, 2);
+            w.put(1, 1); w.put(0, 1); w.put(3, 2);
+            putChannel(w, 14, 172); w.put(1, 1); w.code(bad.gain);
+            packets[5] = finish(w);
+            const auto x = decode(makeM4a(makeAsc(4, 0), packets, 44100));
+            float peak = 0, gap = 0, ref = 0;
+            for (const float v : x) peak = std::max(peak, std::abs(v));
+            for (const float v : good) ref = std::max(ref, std::abs(v));
+            for (size_t i = 4 * 2048; i < 5 * 2048 && i < x.size(); ++i) gap = std::max(gap, std::abs(x[i]));
+            CHECK(!x.empty() && x.size() == good.size() && peak <= ref * 1.001f && gap == 0.0f, "sérült csatolási erősítés: csend, nem zaj (csúcs %.3f, ép fájlban %.3f)", peak, ref);
+        }
+    }
+
+    // --- 2. 6.1 és 7.1: minden csatorna a WAV szerinti helyén, a hangja a külön dekódolttal azonos
+    for (const uint32_t config : { 11u, 12u }) {
+        uint32_t rate = 0, ch = 0;
+        const auto x = decode(makeM4a(makeAsc(3, config), repeat([&](BitWriter& w) {
+            putSce(w, 4);
+            putCpe(w, 8, 12, 0);
+            putCpe(w, 16, 20, 1);
+            if (config == 11) putSce(w, 24, 1); else putCpe(w, 24, 28, 2);
+            putLfe(w, 1);
+        }), 48000), &rate, &ch);
+        const std::vector<uint32_t> want = config == 11 ? std::vector<uint32_t>{ 8, 12, 4, 1, 24, 16, 20 } : std::vector<uint32_t>{ 8, 12, 4, 1, 24, 28, 16, 20 };
+        double worst = ch == want.size() ? 0.0 : 1e9;
+        for (size_t c = 0; c < want.size() && worst < 1.0; ++c) {
+            const auto one = decode(makeM4a(makeAsc(3, 1), repeat([&](BitWriter& w) { putSce(w, want[c]); }), 48000));
+            std::vector<float> mine;
+            for (size_t i = c; i < x.size(); i += ch) mine.push_back(x[i]);
+            worst = std::max(worst, worstDiff(mine, one));
+        }
+        CHECK(rate == 48000 && worst < 1e-7, "%u-es csatornakiosztás: %u csatorna, WAV-sorrendben (eltérés %.1e)", config, ch, worst);
+    }
+
+    // --- 3. 7350 Hz: a táblái a 8000 Hz-esek, tehát ugyanaz a hang, de a saját mintavételével
+    {
+        uint32_t rate = 0;
+        const auto packets = repeat([](BitWriter& w) { putSce(w, 30, 0, 12); });
+        const auto a = decode(makeM4a(makeAsc(12, 1), packets, 7350), &rate);
+        const auto b = decode(makeM4a(makeAsc(11, 1), packets, 8000));
+        CHECK(rate == 7350 && !a.empty() && a == b, "7350 Hz: megnyílik (%u Hz, %zu keret)", rate, a.size());
+    }
+
+    // --- 4. Kitöltő elemben álló adat és adatfolyam-elem: átlépi, a hang ugyanaz
+    {
+        const auto plain = decode(makeM4a(makeAsc(4, 2), repeat([](BitWriter& w) { putCpe(w, 9, 22); }), 44100));
+        const auto x = decode(makeM4a(makeAsc(4, 2), repeat([](BitWriter& w) {
+            w.put(4, 3); w.put(0, 4); w.put(1, 1); w.put(5, 8); w.align();
+            for (int i = 0; i < 5; ++i) w.put(0xA5, 8);
+            putCpe(w, 9, 22);
+            w.put(6, 3); w.put(15, 4); w.put(3, 8);          // 17 bájtos kitöltő elem: 10 bájt adat, üres adat, 3 bájt kitöltés
+            w.put(2, 4); w.put(0, 4); w.put(10, 8);
+            for (int i = 0; i < 10; ++i) w.put(0x08, 8);     // félbehagyott olvasásnál ez új hangcsatornának látszana
+            w.put(2, 4); w.put(0, 4); w.put(0, 8);
+            w.put(0, 4); w.put(0, 4); w.put(0, 8); w.put(0, 8);
+        }), 44100));
+        CHECK(!plain.empty() && x == plain, "adatelem a kitöltő elemben: a hang bitre ugyanaz");
+    }
+}
+
+/** A tesztfájlokat a libxaac kódolója írta: 440 Hz, illetve sztereóban balra 440, jobbra 1000 Hz, 0,25-ös csúcs. */
+static void testAac580Xaac() {
+    using namespace aac580;
+    std::printf("[5.8-D] AAC-ELD és xHE-AAC (libxaac)\n");
+    {
+        const Bytes lc = makeAsc(4, 2);
+        const uint8_t eld[] = { 0xF8, 0xEC, 0x41, 0xB7, 0x40, 0x9E, 0x00 }, ld[] = { 0xBA, 0x30, 0x00, 0x00 };
+        CHECK(!XaacFrames::handles(lc.data(), lc.size()) && !XaacFrames::handles(ld, sizeof ld) && XaacFrames::handles(eld, sizeof eld) && !XaacFrames::handles(eld, 1),
+              "a libxaac csak a 39-es és a 42-es típusé, minden más a FAAD2-nél marad");
+    }
+    const auto damage = [](Bytes f, std::initializer_list<uint32_t> packets) {   // a csomagok belseje véletlen adat; az xHE-csomag első bitje (független) törölve
+        for (const uint32_t p : packets) {
+            size_t off = boxWord(f, "stco", 8);
+            for (uint32_t i = 0; i < p; ++i) off += boxWord(f, "stsz", 12 + 4 * i);
+            uint32_t r = 12345 + p;
+            for (uint32_t i = 0; i < boxWord(f, "stsz", 12 + 4 * p); ++i) {
+                r = r * 1664525u + 1013904223u;
+                f[off + i] = static_cast<uint8_t>((r >> 24) & (i == 0 ? 0x7F : 0xFF));
+            }
+        }
+        return f;
+    };
+    const auto peakOf = [](const std::vector<float>& x, size_t from, size_t to) {
+        float p = 0;
+        for (size_t i = from; i < to && i < x.size(); ++i) p = std::max(p, std::abs(x[i]));
+        return p;
+    };
+    {
+        const Bytes file = readFile(kData + "/aac_eld_stereo48.m4a");
+        auto d = openBytes(file);
+        const auto x = d ? decodeAll(*d) : std::vector<float>{};
+        const bool full = d && x.size() == 40000;
+        const double l = full ? toneAmp(x, 2, 0, 4096, 8192, 440, 48000) : 0, r = full ? toneAmp(x, 2, 1, 4096, 8192, 1000, 48000) : 0, cross = full ? toneAmp(x, 2, 0, 4096, 8192, 1000, 48000) : 1;
+        size_t start = 0;
+        while (start < x.size() / 2 && std::abs(x[start * 2]) <= 0.02f) ++start;
+        CHECK(full && d->sampleRate() == 48000 && d->channels() == 2 && d->totalFrames() == 20000 && std::abs(l - 0.247) < 0.005 && std::abs(r - 0.248) < 0.005 && cross < 0.002,
+              "AAC-ELD SBR-rel: 48 kHz sztereó, 20000 keret, a szint a várt (%.3f / %.3f)", l, r);
+        CHECK(full && start < 16, "AAC-ELD: a vágás a szűrők késését is levonja, a hang a %zu. mintánál indul", start);
+        double worst = full ? 0 : 1e9;
+        for (const size_t at : { size_t(12000), size_t(500), size_t(19999), size_t(7000) }) {
+            const auto y = d && d->seek(at) ? decodeAll(*d) : std::vector<float>{};
+            worst = std::max(worst, worstDiff(y, std::vector<float>(x.begin() + static_cast<std::ptrdiff_t>(std::min(x.size(), at * 2)), x.end())));
+        }
+        CHECK(worst < 0.002, "AAC-ELD: tekerés után ugyanaz szól (eltérés %.1e)", worst);
+        auto q = openBytes(damage(file, { 8, 9 }));
+        const auto y = q ? decodeAll(*q) : std::vector<float>{};
+        CHECK(y.size() == x.size() && full && peakOf(y, 0, y.size()) < 1.3f * peakOf(x, 0, x.size()) && toneAmp(y, 2, 0, 12288, 6144, 440, 48000) > 0.24,
+              "AAC-ELD, két sérült csomag: a hossz megmarad, utána ép hang, nincs hangosabb rész (csúcs %.2f, eredetileg %.2f)", peakOf(y, 0, y.size()), peakOf(x, 0, x.size()));
+    }
+    {
+        constexpr size_t kFrame = 2048, kTotal = 48 * kFrame;
+        const Bytes file = readFile(kData + "/aac_xhe_mono44.m4a");
+        auto d = openBytes(file);
+        const auto x = d ? decodeAll(*d) : std::vector<float>{};
+        const bool full = d && x.size() == kTotal;
+        const double a = full ? toneAmp(x, 1, 0, 8192, 8192, 440, 44100) : 0;
+        CHECK(full && d->sampleRate() == 44100 && d->channels() == 1 && std::abs(a - 0.248) < 0.005, "xHE-AAC: 44,1 kHz mono, %zu keret, a szint a várt (%.3f)", x.size(), a);
+        double worst = full ? 0 : 1e9;
+        for (const size_t at : { size_t(45 * kFrame + 100), size_t(20 * kFrame), size_t(0), size_t(3000), kTotal - 1 }) {
+            const auto y = d && d->seek(at) ? decodeAll(*d) : std::vector<float>{};
+            worst = std::max(worst, worstDiff(y, std::vector<float>(x.begin() + static_cast<std::ptrdiff_t>(std::min(x.size(), at)), x.end())));
+        }
+        CHECK(worst < 0.002, "xHE-AAC: tekerés a legközelebbi független csomagtól, ugyanaz szól (eltérés %.1e)", worst);
+        // A 10. csomag sérült: a következő független csomagig (40.) csend, mert a közbülsők a hiányzóra épülnek
+        auto q = openBytes(damage(file, { 10 }));
+        const auto y = q ? decodeAll(*q) : std::vector<float>{};
+        const bool same = full && y.size() == kTotal && std::equal(x.begin(), x.begin() + 9 * kFrame, y.begin());
+        CHECK(same && peakOf(y, 10 * kFrame, 40 * kFrame) == 0.0f && peakOf(y, 0, kTotal) <= 1.2f * peakOf(x, 0, kTotal) && std::abs(toneAmp(y, 1, 0, 44 * kFrame, 3 * kFrame, 440, 44100) - a) < 0.01,
+              "xHE-AAC, sérült csomag: csend a következő független csomagig, a hossz megmarad, utána ép hang (%d, %.3f, %.3f / %.3f, %.3f)",
+              same, peakOf(y, 10 * kFrame, 40 * kFrame), peakOf(y, 0, kTotal), peakOf(x, 0, kTotal), y.size() == kTotal ? toneAmp(y, 1, 0, 44 * kFrame, 3 * kFrame, 440, 44100) : 0.0);
+        // Félbevágott fájl és hibás beállítás: nincs összeomlás, legfeljebb a fájl nem nyílik meg
+        for (const size_t cut : { size_t(400), size_t(700), size_t(9000) }) {
+            auto t = openBytes(Bytes(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(std::min(cut, file.size()))));
+            if (t) decodeAll(*t);
+        }
+    }
+}
+
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -7472,6 +7809,12 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testApe580();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "aac580") == 0) {      // csak az AAC (csatolócsatorna, 6.1/7.1, AAC-ELD, xHE-AAC)
+        testAac580Fixes();
+        testAac580Rest();
+        testAac580Xaac();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -7498,6 +7841,8 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testWaveAiff580Fixes();
     testDamage580Fixes();
     testApe580();
+    testAac580Rest();
+    testAac580Xaac();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

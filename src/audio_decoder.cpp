@@ -11,6 +11,7 @@
 #include "gap_fader.hpp"
 #include "lyrics.hpp"
 #include "sacd_iso.hpp"
+#include "xaac_frames.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -880,7 +881,8 @@ void reorderAacChannelsToWav(float* interleaved, size_t frames, uint32_t ch, con
 }
 
 /**
- * MP4 / M4A / CAF konténer alapú dekóder: támogatja az ALAC ('alac' MP4 és CAF) és az AAC ('mp4a' + 'esds', FAAD2)
+ * MP4 / M4A / CAF konténer alapú dekóder: támogatja az ALAC ('alac' MP4 és CAF) és az AAC ('mp4a' + 'esds': FAAD2, az AAC-ELD és
+ * az xHE-AAC pedig libxaac, lásd xaac_frames.hpp)
  * hangsávokat, külön trak-feldolgozással (fejezet- és borító-sávok nem zavarják), ilst címkékkel és borítóval.
  */
 class Mp4AudioDecoder : public AudioDecoder {
@@ -938,6 +940,7 @@ public:
         dontUpsampleImplicitSbr_ = false;
         aacSbrMode_ = NO_SBR;
         if (!initAac()) return false;
+        if (xaac_) sampleRate_ = channels_ = 0;   // a konténer adata tájékoztató, a valódit az első csomag adja
 
         uint32_t decodedSr = 0, decodedCh = 0;
         size_t firstFrames = 0;
@@ -987,7 +990,7 @@ public:
         sampleRate_ = decodedSr;
         channels_ = decodedCh;
         bitDepth_ = 0;   // veszteséges (AAC)
-        aacPrimePackets_ = firstIdx;   // a FAAD2 első csomagja 0 mintát ad ki (MDCT priming)
+        aacPrimePackets_ = xaac_ ? 0 : firstIdx;   // a FAAD2 első csomagja 0 mintát ad ki (MDCT priming), a libxaacé nem
         aacDefaultFrames_ = static_cast<uint32_t>(firstFrames);
 
         // SBR (HE-AAC) vagy eltérő timescale esetén a csomagok kimeneti keretszámának igazítása,
@@ -1025,7 +1028,7 @@ public:
         // különben az iTunSMPB (HE-AAC-nál is). A FAAD2 az első csomagot (aacPrimePackets_ * firstFrames) elnyeli,
         // míg az SBR QMF szűrőbank +962 (dual-rate) ill. +481 (single-rate) minta késést ad hozzá.
         const int64_t primeSamples = static_cast<int64_t>(aacPrimePackets_) * static_cast<int64_t>(firstFrames);
-        const int64_t sbrDelay = (aacSbrMode_ == SBR_UPSAMPLED) ? 962 : (aacSbrMode_ == SBR_DOWNSAMPLED ? 481 : 0);
+        const int64_t sbrDelay = xaac_ ? static_cast<int64_t>(xaac_->delay()) : (aacSbrMode_ == SBR_UPSAMPLED) ? 962 : (aacSbrMode_ == SBR_DOWNSAMPLED ? 481 : 0);
         const int64_t faadNetShift = primeSamples - sbrDelay;
 
         // iTunSMPB kimeneti rátára skálázott értékei (durva mvhd időalapnál és elst nélküli esetnél is használjuk)
@@ -1206,8 +1209,8 @@ public:
 
         if (codec_ == Codec::Aac) {
             // 2 csomagos elődekódolás (MDCT overlap + esetleges SBR QMF bemelegítés)
-            const size_t preStart = (targetPkt > aacPrimePackets_ + 2) ? (targetPkt - 2) : 0;
-            if (preStart == 0) {
+            const size_t preStart = xaac_ ? xaacSeekStart(targetPkt) : (targetPkt > aacPrimePackets_ + 2) ? (targetPkt - 2) : 0;
+            if (preStart == 0 || xaac_) {
                 if (!initAac()) return false;
             } else {
                 NeAACDecPostSeekReset(aac_, static_cast<long>(preStart + 2));
@@ -1278,10 +1281,16 @@ private:
 
     void closeHandles() {
         if (aac_) { NeAACDecClose(aac_); aac_ = nullptr; }
+        xaac_.reset();
         file_.close();
     }
 
     bool initAac() {
+        if (XaacFrames::handles(cookie_.data(), cookie_.size())) {
+            if (xaac_) return xaac_->reset();
+            xaac_ = XaacFrames::open(cookie_.data(), cookie_.size());
+            return xaac_ != nullptr;
+        }
         if (aac_) { NeAACDecClose(aac_); aac_ = nullptr; }
         aac_ = NeAACDecOpen();
         if (!aac_) return false;
@@ -1298,6 +1307,20 @@ private:
             return false;
         }
         return true;
+    }
+
+    /**
+     * Tekerés AAC-ELD és xHE-AAC fájlban: innen kell dekódolni, hogy a célnál már ép hang szóljon. ELD: néhány csomag, mert az SBR
+     * burkolója az előző csomagokéra épülhet. xHE-AAC: a cél előtti második vagy korábbi független csomag; ha nincs, a fájl eleje.
+     */
+    size_t xaacSeekStart(size_t target) {
+        if (!xaac_->isUsac()) return target > kEldPreroll ? target - kEldPreroll : 0;
+        for (size_t i = target > 2 ? target - 2 : 0; i > 0; --i) {
+            uint8_t first = 0;
+            if (packets_[i].byteSize == 0 || !file_.seek(packets_[i].fileOffset, SEEK_SET) || file_.read(&first, 1) != 1) continue;
+            if (xaac_->startsHere(&first, 1)) return i;
+        }
+        return 0;
     }
 
     bool decodePacket(size_t idx) {
@@ -1322,7 +1345,8 @@ private:
             alacConsecErrors_ = 0;
         } else {
             // Sérült csomag (ALAC és AAC): a hibás csomag helyén korlátos csend, majd folytatás; 50 hiba után megállás
-            if (++alacConsecErrors_ >= kMaxAlacConsecErrors) { stopped_ = true; return false; }
+            // (az xHE-AAC-nál a következő független csomagig kihagyott ép csomagok nem számítanak hibának)
+            if (!(xaac_ && xaac_->skipped()) && ++alacConsecErrors_ >= kMaxAlacConsecErrors) { stopped_ = true; return false; }
             silencePacket(pkt);
             b.gap = true;
         }
@@ -1333,12 +1357,24 @@ private:
 
     bool decodeAacPacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr,
                          size_t* outFrames = nullptr, unsigned char* outSbr = nullptr) {
-        if (idx >= packets_.size() || !file_ || !aac_) return false;
+        if (idx >= packets_.size() || !file_ || (!aac_ && !xaac_)) return false;
         const auto& pkt = packets_[idx];
         if (pkt.byteSize == 0 || pkt.byteSize > (1u << 20)) return false;
         if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
         inBuf_.resize(pkt.byteSize);
         if (file_.read(inBuf_.data(), pkt.byteSize) != pkt.byteSize) return false;
+
+        if (xaac_) {
+            size_t n = 0;
+            if (!xaac_->decode(inBuf_.data(), inBuf_.size(), packetBuf_, n)) return false;
+            // Menet közben a formátum nem változhat: a hossz és a tekerés az első csomagra épül
+            if (channels_ > 0 && (xaac_->channels() != channels_ || xaac_->sampleRate() != sampleRate_)) return false;
+            bufFrames_ = n;
+            if (outSr) *outSr = xaac_->sampleRate();
+            if (outCh) *outCh = xaac_->channels();
+            if (outFrames) *outFrames = n;
+            return true;
+        }
 
         NeAACDecFrameInfo fi{};
         void* pcm = NeAACDecDecode(aac_, &fi, inBuf_.data(), static_cast<unsigned long>(inBuf_.size()));
@@ -1484,7 +1520,7 @@ private:
                 const uint8_t tag = p[q++];
                 size_t len = 0;
                 if (!readDescLen(p, end, q, len) || q + len > end) break;
-                if (tag == 0x05 && len >= 2 && len <= 64) {
+                if (tag == 0x05 && len >= 2 && len <= 1024) {   // az xHE-AAC beállítása hangerő-adatokat is hordoz
                     ascOut.assign(p + q, p + q + len);
                     return true;
                 }
@@ -2126,7 +2162,9 @@ private:
     static constexpr size_t kMaxSilenceConcealFrames = 8192;
     uint32_t alacFrames_ = 0;             // egy ALAC-csomag legnagyobb hossza keretben (a fájl beállítása)
     uint32_t alacConsecErrors_ = 0;       // egymást követő hibás ALAC/AAC-csomagok száma
+    static constexpr size_t kEldPreroll = 32;
     NeAACDecHandle aac_ = nullptr;
+    std::unique_ptr<XaacFrames> xaac_;    // AAC-ELD és xHE-AAC; ilyenkor az aac_ üres
     bool dontUpsampleImplicitSbr_ = false;
     unsigned char aacSbrMode_ = NO_SBR;
     uint32_t aacDefaultFrames_ = 1024;

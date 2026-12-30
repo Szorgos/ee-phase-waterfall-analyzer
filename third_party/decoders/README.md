@@ -8,6 +8,7 @@
 | opus/* | https://gitlab.xiph.org/xiph (opus, ogg, opusfile) | master | BSD-3-Clause (opus/opus-LICENSE) |
 | wavpack/* | https://github.com/dbry/WavPack | 5.9.0 (2026), változtatás nélkül; a `src/wavpack_segment.c` a belső szerkezeteit (`wavpack_local.h`) is olvassa, frissítéskor ellenőrizendő | BSD-3-Clause (wavpack/wavpack-LICENSE) |
 | mac/* | https://monkeysaudio.com/files/MAC_1374_SDK.zip (SHA-256: f58a62e82105ce6488d95d9beb53e8f6dd89e51a94e573bb759641a175445ad1) | MACLib 13.74 (2026-12-28), csak a dekóder magja; módosítva, lásd lent | BSD-3-Clause (mac/License.txt) |
+| xaac/* | https://github.com/ittiam-systems/libxaac (`v0.1.14`, 2fbadd57; SHA-256: f467a6e5bcf3941ce5d1a4d811442835fba7eb3744ae986f3ea37e110584b611) | libxaac 0.1.14, csak a dekóder, C-ben; módosítva, lásd lent | Apache-2.0 (xaac/LICENSE, xaac/NOTICE) |
 
 Változtatás nélkül, a táblázatban és itt jelzett kivételekkel; a megvalósítást a src/decoders_impl.c és a CMake fordítja (egyszer).
 
@@ -35,3 +36,18 @@ látja. A `CMakeLists.txt` a miénk. Módosítások az eredetihez képest (a sor
 - `Shared/CPUFeatures.cpp`: a processzor felismerése minden clanggal működik (az eredeti a clangot régi GCC-nek nézte).
 - `MACLib/NNFilter.cpp`: az AVX-512-es, a RISC-V és az AltiVec változat kimaradt; elfogyott memóriánál kivétel, nem nullmutató.
 - `MACLib/UnBitArray.cpp`: a `DecodeOverflow` ciklus, nem önmagát hívja (rosszindulatú fájl betelíthette volna a vermet).
+
+`xaac/`: a csomag `decoder` és `common` mappájából csak az AAC-dekóder van itt; ezt csak az AAC-ELD és az xHE-AAC használja, a saját
+`src/xaac_frames.cpp` burkán át (más AAC a FAAD2-é). Nincs benne a kódoló, a hangerő-szabályozó rész (`drc_src`), az ARM-assembly és a
+tesztprogram. A csatolt gyorsított függvények helyén minden rendszeren a tiszta C változat fut: ezt az `x86_64` mappa
+`ixheaacd_function_selector_x86_64.c` fájlja köti be (a csomag `generic` nevű megfelelője nem fordul le), a `generic` mappából pedig az
+`ixheaacd_qmf_dec_generic.c` jött. A `CMakeLists.txt` a miénk. Az `ixheaacd_rvlc.h`-ban nincs külön licencmegjegyzés, arra a csomag
+`LICENSE` fájlja vonatkozik; a többi fájlban az Apache-2.0 szerepel. Módosítások az eredetihez képest:
+
+- `ixheaacd_aac_imdct.c`: a közös munkaterület (`ixheaacd_fft5out`) helyi változó, a `rev_dig` állandó: két egyszerre futó dekóder
+  összeírta volna egymás hangját.
+- `ixheaacd_rom.c`, `ixheaacd_info.h`, `ixheaacd_create.c`, `ixheaacd_ext_ch_ele.c`: az `ixheaacd_book` tábla fordításkor kész állandó, nem
+  minden megnyitás tölti újra.
+- `ixheaacd_api.c`: az xHE-AAC-nál is a valóban elolvasott bájtok számát adja vissza; ebből ismeri fel a burok a sérült csomagot.
+- `ixheaacd_qmf_dec_generic.c`: a NEON-os fordítást kizáró feltétel kimaradt, mert az ARM-on is ez fut.
+- Kimaradt fejlécek, amelyekre semmi nem hivatkozik: `ixheaacd_error_handler.h`, `ixheaacd_error_standards.h`, `ixheaacd_process.h`, `ixheaacd_type_def.h`.
