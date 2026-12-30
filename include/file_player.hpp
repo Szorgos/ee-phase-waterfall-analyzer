@@ -71,6 +71,12 @@ public:
         return false;
     }
     virtual void close() = 0;
+    /**
+     * Hangerő-védelem: a kért kimenet (ASIO, kizárólagos mód) nem nyílt meg vagy menet közben kiesett, és a zene csak olyan
+     * úton szólhatna, ahol a digitális hangerő vagy a lánc halkítása nem érvényes. A kimenet ilyenkor magától nem vált át: a
+     * lejátszó a helyén szünetel, a play() újrapróbálja (egy próba gombnyomásonként). Bármely szálról.
+     */
+    virtual bool heldBack() const { return false; }
     /** false: szünet; a kimenet a már átvett, még meg nem szólalt mintákat megtartja (folytatáskor azok szólnak). */
     virtual void setActive(bool active) = 0;
     /** Amíg zárva van, a render nem fut (a lejátszó ilyenkor üríti a puffert tekeréskor). */
@@ -194,6 +200,10 @@ public:
     bool releaseOutput();
     /** A kimenet el van engedve (releaseOutput), a szám a play()-re nyitja újra. */
     bool outputReleased() const { return outputReleased_.load(); }
+    /** A szám azért szünetel, mert a kért kimenet nem nyílt meg (PlayerOutput::heldBack); a play() újrapróbálja. */
+    bool outputHeld() const { return outputHeld_.load() && outputReleased_.load(); }
+    /** A kimenet menet közben kiesett (heldBack): a szóló szám a hallott helyen szünetel, elengedett kimenettel. */
+    void holdOutput();
     State state() const { return state_.load(); }
     double position() const;
     double duration() const;
@@ -452,6 +462,7 @@ private:
     std::atomic<bool> forceNewStream_{false};
     /** A kimenet el van engedve (releaseOutput); a play() a reopenReleasedLocked()-dal nyitja újra. */
     std::atomic<bool> outputReleased_{false};
+    std::atomic<bool> outputHeld_{false};   // az elengedés oka a hangerő-védelem (heldBack); csak outputReleased_ mellett számít
     /** Az elengedett kimenet újranyitása a mostani mintavétellel; false: nem nyílt meg (a lejátszó leáll). */
     bool reopenReleasedLocked();
     /** Egy szám az idővonalon (az idővonal a tekerés / megnyitás óta folyamatos, az első szám kereteiben indul). */

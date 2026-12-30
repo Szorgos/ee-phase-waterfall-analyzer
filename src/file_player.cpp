@@ -920,7 +920,16 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     std::string err;
     leadIn_ = 0;
     leadTotal_ = 0;
+    outputHeld_ = false;
     if (!out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err)) {
+        if (out_->heldBack()) {
+            // Hangerő-védelem: a szám betöltve, a helyén szünetel. Igaz a válasz, hogy a sor ne ugorja át sorban a számokat.
+            outputReleased_ = outputHeld_ = true;
+            state_ = State::Paused;
+            if (error) *error = err;
+            cv_.notify_all();
+            return true;
+        }
         segs_.clear();
         state_ = State::Idle;
         engineInUse_.store(-1, std::memory_order_relaxed);
@@ -1016,13 +1025,23 @@ bool FilePlayer::releaseOutput() {
     return true;
 }
 
+void FilePlayer::holdOutput() {
+    pauseInternal(/*fadeOut=*/false);   // a kimenet áll: nincs mit halkítani
+    if (state_.load() == State::Paused && releaseOutput()) outputHeld_ = true;
+}
+
 bool FilePlayer::reopenReleasedLocked() {
-    outputReleased_ = false;
+    outputReleased_ = outputHeld_ = false;
     std::string err;
     const bool dop = dopActive_.load();
     const bool ok = dop ? out_->openDop(rate_, [this](int32_t* d, size_t n) { renderDop(d, n); }, &err)
                         : out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err);
     if (!ok) {
+        if (out_->heldBack()) {          // hangerő-védelem: a hely megmarad, a következő play() újrapróbálja
+            outputReleased_ = outputHeld_ = true;
+            state_ = State::Paused;
+            return false;
+        }
         stopLocked();
         return false;
     }

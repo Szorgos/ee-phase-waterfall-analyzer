@@ -191,10 +191,18 @@ public:
                 return true;
             }
             noteAsioResult(e, asio_->lastDriverMessage());
-            std::cout << "[Lejátszó] Az ASIO nem indult el (" << e << "); WASAPI-n szól.\n";
+            std::cout << "[Lejátszó] Az ASIO nem indult el (" << e << "); a lejátszás szünetel (nincs önműködő váltás WASAPI-ra).\n";
+            if (error) *error = e.empty() ? "asio" : e;
+        }
+        // Hangerő-védelem: ASIO-n a hangerő digitális, és a lánc a motorban fut; a WASAPI-úton egyik sem érvényes, és az más
+        // eszköz is lehet. Ezért magától soha nem vált: a lejátszó a helyén szünetel (heldBack).
+        if (wantAsio()) {
+            held_ = true;
+            return false;
         }
         active_ = Active::Wasapi;
         if (wasapi_->open(sampleRate, std::move(render), error)) return true;
+        held_ = wasapi_->heldBack();
         active_ = Active::None;
         return false;
     }
@@ -215,6 +223,7 @@ public:
             noteAsioResult(e, asio_->lastDriverMessage());
             // ASIO-t kértek: a WASAPI-DoP-t nem próbáljuk, a lejátszó PCM-re alakít (és azt ASIO-n nyitja)
             if (error) *error = e.empty() ? "format" : e;
+            held_ = true;   // folytatáskor a hely marad; új számnál a lejátszó előbb PCM-ben is megpróbálja
             return false;
         }
         active_ = Active::Wasapi;
@@ -227,7 +236,10 @@ public:
         asio_->close();
         wasapi_->close();
         active_ = Active::None;
+        held_ = false;
     }
+    /** Az utolsó nyitás, vagy menet közben a WASAPI-kimenet, a hangerő-védelem miatt áll (PlayerOutput::heldBack). */
+    bool heldBack() const override { return held_.load() || (active_.load() == Active::Wasapi && wasapi_->heldBack()); }
     void setActive(bool active) override {
         switch (active_.load()) {
         case Active::Asio: asio_->setActive(active); break;
@@ -399,6 +411,7 @@ private:
     load::AtomicCounter asioLatePeriods_;      // T3 az ASIO-ágon
     load::PlatformThreadCpuMeter asioCpuMeter_; // az ASIO-periódusok CPU- és hangideje (szakasz-mód)
     std::atomic<bool> stopAcked_{false};
+    std::atomic<bool> held_{false};            // a legutóbbi open() / openDop() a hangerő-védelem miatt nem nyitott
 
     mutable std::mutex cfgMutex_;
     bool wantAsio_ = false;

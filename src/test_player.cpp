@@ -5676,6 +5676,65 @@ static void testFlushedFilterNewInput(int only = 0) {
     }
 }
 
+/**
+ * [27] Hangerő-védelem a lejátszóban (PlayerOutput::heldBack): ha a kimenet csak hangosabb úton nyílhatna, a szám betöltve
+ * szünetel, a sor nem ugrik, magától nincs újabb próba, a play() újrapróbálja. Más nyitási hibánál a régi viselkedés marad.
+ */
+static void testOutputHeldBack() {
+    std::printf("\n[27] A kért kimenet nem nyílik meg: szünet a helyén (hangerő-védelem)\n");
+    struct GuardedOutput : FakeOutput {
+        std::atomic<bool> refuse{ false }, guard{ true };
+        std::atomic<int> attempts{ 0 };
+        bool open(uint32_t sr, RenderFn r, std::string* err) override {
+            ++attempts;
+            if (refuse) { if (err) *err = "no_driver"; return false; }
+            return FakeOutput::open(sr, std::move(r), err);
+        }
+        bool heldBack() const override { return refuse && guard; }
+    };
+    QueueFiles f;
+    f.add("va", 48000, 2, 48000, 0.4f);
+    f.add("vb", 48000, 2, 48000, 0.3f);
+    f.add("vc", 44100, 2, 44100, 0.2f);
+    auto* out = new GuardedOutput;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    PlayQueue q(p, f.resolve());
+
+    out->refuse = true;
+    std::string err;
+    const bool started = q.play(f.items({ "va", "vb", "vc" }), 0, &err);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(started && q.currentIndex() == 0 && p.state() == FilePlayer::State::Paused && p.outputHeld() && out->attempts == 1 && p.position() == 0.0,
+          "indításkor: az első szám betöltve, szünetel, a sor nem ugrik, egyetlen próba (%d)", out->attempts.load());
+    p.play();
+    CHECK(p.state() == FilePlayer::State::Paused && out->attempts == 2, "play(): egy újabb próba, és szünetel");
+    out->refuse = false;
+    p.play();
+    const std::vector<float> first = pullFrames(p, *out, 24000);
+    const std::vector<float>& a = f.stereo["va"];
+    // folytatáskor 5 ms felúsztatás van, utána a minták pontosan a számé
+    CHECK(p.isPlaying() && !p.outputHeld() && first.size() == 48000 && std::equal(first.begin() + 4000, first.end(), a.begin() + 4000),
+          "a kimenet megnyílt: a szám az elejétől, bitpontosan szól");
+    out->refuse = true;
+    p.pause();
+    p.releaseOutput();
+    const double pos = p.position();
+    p.play();
+    CHECK(p.state() == FilePlayer::State::Paused && p.outputHeld() && std::abs(p.position() - pos) < 1e-3 && std::abs(pos - 0.5) < 1e-3, "elengedés után nem nyílik: a hely megmarad (%.3f s)", p.position());
+    p.seek(0.2);
+    CHECK(std::abs(p.position() - 0.2) < 1e-3 && p.outputHeld(), "szünetelve tekerhető");
+    out->refuse = false;
+    p.play();
+    pullFrames(p, *out, 4800);
+    CHECK(p.isPlaying() && std::abs(p.position() - 0.3) < 1e-3, "az új helyről folytatja (%.3f s)", p.position());
+    p.stop();
+
+    out->refuse = true;                 // közönséges nyitási hiba (nincs eszköz): a régi viselkedés
+    out->guard = false;
+    const bool ok = p.open(f.path["va"], &err);
+    CHECK(!ok && p.state() == FilePlayer::State::Idle && !p.outputHeld(), "más nyitási hibánál változatlan: hibát ad, nincs betöltött szám");
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -5735,6 +5794,7 @@ int main(int argc, char** argv) {
     testPreDspInputModified();
     testUpsampleTapsDraining();
     testFlushedFilterNewInput();
+    testOutputHeldBack();
     preloadTests();
     testOpenOptionsSnapshot();
     return finish();

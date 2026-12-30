@@ -28,7 +28,9 @@
 
 #include "audio_options.hpp"
 #include "exclusive_dsp.hpp"
+#include "chain_player_dsp.hpp"
 #include "file_player.hpp"
+#include "play_queue.hpp"
 #include "mini_json.hpp"
 #include "player_output_win.hpp"
 #include "apo_detect.hpp"
@@ -81,9 +83,11 @@ struct FakeWasapi : PlayerOutput {
         return "\"quantum\":480,\"bufReq\":0,\"bufMs\":10.00,\"totalMs\":10.0,\"load\":0.0,\"peak\":0.0,\"overruns\":0,"
                "\"exclusive\":{\"want\":false,\"active\":false,\"fallback\":\"\",\"hr\":\"0x00000000\",\"format\":\"\",\"exact\":true}";
     }
-    bool open(uint32_t r, RenderFn fn, std::string*) override { ++opens; open_ = true; rate = r; render = std::move(fn); return true; }
+    bool open(uint32_t r, RenderFn fn, std::string*) override { ++opens; if (refuse) { held = true; return false; } open_ = true; rate = r; render = std::move(fn); return true; }
     bool openDop(uint32_t, RenderDopFn, std::string* e) override { ++dopOpens; if (e) *e = "notAllowed"; return false; }
     void close() override { if (open_) ++closes; open_ = false; active = false; }
+    bool held = false, refuse = false;        // a hangerő-védelem utánzata: menet közben / nyitáskor
+    bool heldBack() const override { return held; }
     void setActive(bool a) override { active = a; }
     void lock() override {}
     void unlock() override {}
@@ -235,6 +239,187 @@ static bool waitFor(const std::function<bool()>& f) {
 }
 
 static bool parseStatus(const std::string& fields, json::Value& v) { return json::parse("{" + fields + "}", v); }
+
+// ---------------------------------------------------------------------------------------------------------------
+// [23] Hangerő-védelem: a kért kimenet kiesésekor a zene soha nem szól magától hangosabban
+// ---------------------------------------------------------------------------------------------------------------
+/** A valódi váltó, lejátszó, sor és DSP-lánc; csak az ASIO-meghajtó és a WASAPI-kimenet hamis. Hang nem szól. */
+struct VolumeRig {
+    std::shared_ptr<DrvState> st = std::make_shared<DrvState>();
+    std::shared_ptr<std::atomic<bool>> present = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<int>> tries = std::make_shared<std::atomic<int>>(0);
+    std::unique_ptr<ChainPlayerDsp> dsp;
+    TestOut* out = nullptr;
+    std::unique_ptr<FilePlayer> p;
+    std::vector<std::string> wavs;
+
+    explicit VolumeRig(double level, float preampDb = 0.0f, bool asio = true) {
+        ParamData d = transparentParams();
+        if (preampDb != 0.0f) {
+            d.flags = kFlagEq | kFlagInitialized;
+            d.preampDb = preampDb;
+            d.numBands = 1;
+            d.bands[0].freq = 8000.0f;
+            d.bands[0].gainDb = 1.0f;
+        }
+        dsp = std::make_unique<ChainPlayerDsp>(d);
+        dsp->setVolume(level, 0);
+        st->pcmRates = { 44100, 48000 };
+        auto s = st;
+        auto v = present;
+        auto n = tries;
+        auto o = std::make_unique<TestOut>(std::make_unique<FakeWasapi>(), std::make_unique<AsioPlayerOutput>(std::string(), [s, v, n](std::string* e) -> IASIO* {
+            ++*n;
+            if (!*v) { if (e) *e = "no_driver"; return nullptr; }
+            return new MyFakeAsio(s);
+        }));
+        out = o.get();
+        out->setExclusiveDsp(dsp.get());
+        out->setAsio(asio, "");
+        p = std::make_unique<FilePlayer>(std::move(o));
+    }
+    ~VolumeRig() {
+        p.reset();
+        std::error_code ec;
+        for (const auto& w : wavs) std::filesystem::remove(w, ec);
+    }
+    std::string tone(uint32_t rate, double sec) {
+        const std::string path = (std::filesystem::temp_directory_path() / ("aq_winout_vol_" + std::to_string(GetCurrentProcessId()) + "_" +
+                                                                            std::to_string(reinterpret_cast<uintptr_t>(this)) + "_" + std::to_string(wavs.size()) + ".wav")).string();
+        wavs.push_back(path);
+        const uint32_t n = static_cast<uint32_t>(rate * sec), bytes = n * 8;
+        std::vector<float> x(n * 2);
+        for (uint32_t i = 0; i < n; ++i) x[2 * i] = x[2 * i + 1] = 0.5f * std::sin(0.0627f * static_cast<float>(i));
+        std::ofstream f(path, std::ios::binary);
+        auto u32 = [&](uint32_t y) { f.write(reinterpret_cast<const char*>(&y), 4); };
+        auto u16 = [&](uint16_t y) { f.write(reinterpret_cast<const char*>(&y), 2); };
+        f.write("RIFF", 4); u32(36 + bytes); f.write("WAVEfmt ", 8); u32(16); u16(3); u16(2); u32(rate); u32(rate * 8); u16(8); u16(32);
+        f.write("data", 4); u32(bytes);
+        f.write(reinterpret_cast<const char*>(x.data()), bytes);
+        return path;
+    }
+    /** A motor fő ciklusának ide tartozó része (aether_engine.cpp, saveIfDue). */
+    void engineLoop() {
+        if (out->asioNeedsReopen()) { out->acknowledgeAsioStop(); p->reopenOutput(); }
+        if (p->isPlaying() && out->heldBack()) p->holdOutput();
+    }
+    /** A meghajtó visszahívásai: a DAC-ra adott legnagyobb minta az utolsó 200 periódusban (az indulási csend után). */
+    double asioPeak(int periods = 700) {
+        double pk = 0;
+        for (int i = 0; i < periods; ++i) {
+            if (!st->haveCb || !waitFor([&] { return out->asio().isRunning(); })) return -1;
+            st->cb.bufferSwitch(i & 1, ASIOTrue);
+            for (int c = 0; i >= periods - 200 && c < 2; ++c) {
+                const float* b = reinterpret_cast<const float*>(st->buf[c][i & 1].data());
+                for (long k = 0; k < st->pcmBuf; ++k) pk = std::max(pk, static_cast<double>(std::fabs(b[k])));
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(700));
+        }
+        return pk;
+    }
+    void loseAsio(bool comesBack) {
+        *present = comesBack;
+        st->cb.asioMessage(kAsioResetRequest, 0, nullptr, nullptr);
+        waitFor([&] { return !out->asio().isOpen(); });
+        engineLoop();
+    }
+    /** A megosztott út néma és zárt, a szám szünetel, és magától nem próbálkozik tovább. */
+    bool silentAndHeld() {
+        const int before = tries->load();
+        for (int i = 0; i < 20; ++i) { engineLoop(); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        return p->state() == FilePlayer::State::Paused && p->outputHeld() && out->wasapi().opens == 0 && !out->asio().isOpen() && tries->load() == before;
+    }
+};
+
+static void testVolumeGuard() {
+    std::printf("\n[23] Hangerő-védelem: kieső ASIO / kizárólagos mód mellett a zene magától soha nem szól hangosabban\n");
+    CHECK(sharedFallbackSafe(true, true, false) && sharedFallbackSafe(true, false, true) && sharedFallbackSafe(true, true, true) &&
+              !sharedFallbackSafe(true, false, false) && !sharedFallbackSafe(false, true, true) && !sharedFallbackSafe(false, false, true) &&
+              !sharedFallbackSafe(false, true, false) && !sharedFallbackSafe(false, false, false),
+          "megosztott visszaesés csak 100%% digitális hangerőnél, átlátszó lánccal vagy a végponton futó bővítménnyel");
+
+    struct Level { double volume; float preamp; };
+    for (const Level lv : { Level{ 0.4, 0.0f }, Level{ 1.0, -12.0f }, Level{ 1.0, 0.0f } }) {
+        std::printf("  -- digitális hangerő %.0f %%, EQ-előerősítés %.0f dB\n", lv.volume * 100, lv.preamp);
+        {   // szám közben: a meghajtó resetet kér, és nem nyílik újra
+            VolumeRig g(lv.volume, lv.preamp);
+            g.p->open(g.tone(44100, 30));
+            const double before = g.asioPeak();
+            const double pos = g.p->position();
+            g.loseAsio(false);
+            CHECK(before > 0 && g.silentAndHeld() && std::abs(g.p->position() - pos) < 0.05,
+                  "szám közben kiesik: a helyén szünetel (%.2f s, előtte %.2f s), a WASAPI nem nyílt meg", g.p->position(), pos);
+            const int tries = g.tries->load();
+            g.p->play();
+            CHECK(g.tries->load() > tries && g.tries->load() <= tries + 2 && g.silentAndHeld(), "Lejátszás, még mindig nincs ASIO: újrapróbálja, és szünetel");
+            *g.present = true;
+            g.p->play();
+            const double after = g.asioPeak();
+            CHECK(g.p->state() == FilePlayer::State::Playing && !g.p->outputHeld() && after > 0 && after <= before * 1.001 && g.p->position() >= pos - 0.05,
+                  "Lejátszás, az ASIO visszajött: onnan folytatja, csúcs %.5f (előtte %.5f)", after, before);
+        }
+        {   // szünet és elengedés (rendszerhang-híd, videó) után nem nyílik
+            VolumeRig g(lv.volume, lv.preamp);
+            g.p->open(g.tone(44100, 30));
+            g.asioPeak();
+            g.p->pause();
+            g.p->releaseOutput();
+            const double pos = g.p->position();
+            *g.present = false;
+            g.p->play();
+            CHECK(g.silentAndHeld() && std::abs(g.p->position() - pos) < 0.05, "elengedés utáni folytatás ASIO nélkül: a helyén szünetel");
+        }
+        {   // induláskor és új számnál nem nyílik
+            VolumeRig g(lv.volume, lv.preamp);
+            *g.present = false;
+            std::string err;
+            const bool opened = g.p->open(g.tone(44100, 5), &err);
+            CHECK(opened && err == "no_driver" && g.silentAndHeld() && g.p->position() == 0.0, "az első indításkor nincs ASIO: betöltve, a szám elején szünetel (ok: %s)", err.c_str());
+        }
+    }
+    {   // a sor eltérő mintavételű következő száma: a váltáskor esik ki
+        VolumeRig g(0.4);
+        const std::string a = g.tone(44100, 1.0), b = g.tone(48000, 5);
+        PlayQueue q(*g.p, [&](const std::string& id, std::string& path) { path = id == "a" ? a : b; return true; });
+        std::vector<QueueItem> items(3);
+        items[0].id = "a"; items[1].id = "b"; items[2].id = "a";
+        q.play(items, 0);
+        waitFor([&] { return g.out->asio().isRunning(); });
+        *g.present = false;
+        for (int i = 0; i < 4000 && g.p->isPlaying(); ++i) { if (g.st->haveCb) g.st->cb.bufferSwitch(i & 1, ASIOTrue); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        CHECK(g.silentAndHeld() && q.currentIndex() == 1, "eltérő mintavételű következő szám: annak az elején szünetel, a sor nem ugrik tovább (%d.)", q.currentIndex() + 1);
+        const int tries = g.tries->load();
+        q.next();
+        CHECK(g.silentAndHeld() && q.currentIndex() == 2 && g.tries->load() <= tries + 2, "kézi következő: egy próba, és szünetel");
+        g.p->stop();
+    }
+    {   // ellenpróba: az ASIO újranyílik, szól tovább, ugyanazon a szinten
+        VolumeRig g(0.4);
+        g.p->open(g.tone(44100, 30));
+        const double before = g.asioPeak();
+        g.loseAsio(true);
+        const double after = g.asioPeak();
+        CHECK(g.p->state() == FilePlayer::State::Playing && after > 0 && after <= before * 1.001, "ha az ASIO újranyílik, a zene szól tovább (csúcs %.5f, előtte %.5f)", after, before);
+    }
+    {   // kizárólagos WASAPI: a kimenet menet közben jelzi, hogy csak hangosabban nyílhatna
+        VolumeRig g(0.4, 0.0f, /*asio=*/false);
+        g.out->setExclusive(true);
+        g.p->open(g.tone(44100, 30));
+        std::vector<float> b(512);
+        for (int i = 0; i < 300; ++i) { g.out->wasapi().render(b.data(), 256); std::this_thread::sleep_for(std::chrono::microseconds(300)); }
+        g.engineLoop();
+        const bool playing = g.p->isPlaying();
+        g.out->wasapi().held = true;
+        g.engineLoop();
+        CHECK(playing && g.p->state() == FilePlayer::State::Paused && g.p->outputHeld() && !g.out->wasapi().open_, "kizárólagos WASAPI menet közben kiesik: a helyén szünetel, a kimenet zárva");
+        g.out->wasapi().refuse = true;
+        g.p->play();
+        CHECK(g.p->state() == FilePlayer::State::Paused && g.p->outputHeld(), "Lejátszás, de csak hangosabban nyílhatna: szünetel");
+        g.out->wasapi().refuse = g.out->wasapi().held = false;
+        g.p->play();
+        CHECK(g.p->isPlaying() && !g.p->outputHeld(), "Lejátszás, a kizárólagos mód újra nyílik: szól");
+    }
+}
 
 int main() {
     std::printf("========================================================\n");
@@ -441,7 +626,7 @@ int main() {
         out->close();
     }
 
-    std::printf("\n[5] Nincs ASIO-meghajtó: visszalépés WASAPI-ra, a hiba az állapotban\n");
+    std::printf("\n[5] Nincs ASIO-meghajtó: nincs önműködő váltás WASAPI-ra, a hiba az állapotban\n");
     {
         auto st = std::make_shared<DrvState>();
         auto out = makeOut(st, /*driverPresent=*/false);
@@ -450,8 +635,8 @@ int main() {
         out->setAsio(true, "");
         std::string err;
         const bool ok = out->open(44100, [](float* s, size_t n) { std::fill(s, s + n * 2, 0.0f); }, &err);
-        CHECK(ok && !out->asioActive() && out->wasapi().opens == 1 && out->asioError() == "no_driver",
-              "a zene WASAPI-n szól, asioError='%s'", out->asioError().c_str());
+        CHECK(!ok && out->heldBack() && !out->asioActive() && out->wasapi().opens == 0 && out->asioError() == "no_driver" && err == "no_driver",
+              "a kimenet nem nyílik meg, a WASAPI-t nem próbálja (%d megnyitás), asioError='%s'", out->wasapi().opens, out->asioError().c_str());
         json::Value v;
         const bool parsed = parseStatus(out->statusJson(0.0), v);
         const json::Value* a = parsed ? v.get("asio") : nullptr;
@@ -460,6 +645,8 @@ int main() {
         CHECK(out->supportedRates() == std::vector<uint32_t>({ 44100, 48000 }), "meghajtó nélkül a WASAPI mintavételei");
         out->close();
     }
+
+    testVolumeGuard();
 
     std::printf("\n[6] Mintavételek ASIO-n: a meghajtó szerint\n");
     {
