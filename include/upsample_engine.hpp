@@ -308,6 +308,7 @@ public:
             down_ = nullptr;
         }
         downDrained_ = false;
+        flushed_ = false;
         fftStream_.reset();
         useFft64_ = false;
         split_ = false;
@@ -322,6 +323,7 @@ public:
         if (soxrR_) soxr_clear(soxrR_);
         if (down_) soxr_clear(down_);
         downDrained_ = false;
+        flushed_ = false;
     }
 
     /**
@@ -333,6 +335,8 @@ public:
      * outFrames: ténylegesen előállított kimeneti keretek
      */
     bool process(const float* in, size_t inFrames, float* out, size_t outCapacityFrames, size_t& outFrames) {
+        // Kiürített szűrő: a libsoxr csak alaphelyzetbe állítva fogad új bemenetet, különben NULL címre ír (#161)
+        if (flushed_ && in && inFrames > 0) clear();
         if (!down_) return processMain(in, inFrames, out, outCapacityFrames, outFrames, true);
         // Szűrő a DAC rátáján: az első lépés (felhasználói szűrő) a köztes pufferbe, onnan a második lépés a kimenetre
         if (in && inFrames > 0) downDrained_ = false;
@@ -366,6 +370,7 @@ public:
      * Belső szűrő kiürítése (a forrásfolyam végén).
      */
     bool flush(float* out, size_t outCapacityFrames, size_t& outFrames) {
+        flushed_ = active_;
         if (!down_) return flushMain(out, outCapacityFrames, outFrames, true);
         outFrames = 0;
         if (!active_) return true;
@@ -609,6 +614,7 @@ private:
 
     soxr_t soxr_ = nullptr;
     soxr_t down_ = nullptr;          // szűrő a DAC rátáján: a második (2·srcRate → srcRate) lépés
+    bool flushed_ = false;           // flush() futott az utolsó init() / clear() óta: új bemenet előtt clear() kell
     bool downDrained_ = false;       // kiürítéskor az első lépés már mindent átadott a másodiknak
     std::vector<float> mid_;         // a két lépés közötti (2·srcRate) minták
     srcconv::fft64::StreamResampler fftStream_;

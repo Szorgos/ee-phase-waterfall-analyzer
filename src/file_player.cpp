@@ -763,6 +763,9 @@ void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamSto
     preAsked_ = false;
     pausePending_.store(false, std::memory_order_release);
     settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // kézi számváltás: a puffer ürül és újratölt
+    // Friss szűrő: a régi szám benne maradt vége ne szóljon az új elején, és a kiürített szűrő ne kapjon bemenetet (#161).
+    // A kimenet zárja előtt: a szűrőt csak a dekóder használja (m_ alatt), a hangszál közben a régi pufferből szól.
+    if (upsampleActive_.load()) upsampler_.clear();
     out_->lock();                       // a render most nem fut: a puffer biztonságosan üríthető
     out_->clearDspPauseFade();
     resetFadeRtLocked();
@@ -962,7 +965,8 @@ void FilePlayer::dropPrefetched() {
         const uint64_t boundary = s.end - base_.load();
         if (boundary >= rd_.load() && boundary <= wr_.load()) wr_ = boundary;
         s.end = UINT64_MAX;
-        eof_ = finished_ = draining_ = false;
+        eof_ = finished_ = false;
+        if (draining_.load()) askAfterDrain_ = true;   // a megkezdett kiürítés végigfut, utána kérdezzük a sort
     }
     out_->unlock();
     cv_.notify_all();
@@ -1662,6 +1666,7 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             if (flFrames == 0) {
                 s.end = base_.load() + wr_.load();
                 draining_ = false;
+                if (askAfterDrain_) { askAfterDrain_ = false; if (appendNextLocked()) continue; }
                 eof_ = true;
                 break;
             }
@@ -1683,6 +1688,7 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
                 continue; // szünetmentes átmenet azonos forrással, a szűrő folytonos marad (K7)
             }
             if (upsampleActive_.load()) {
+                askAfterDrain_ = false;
                 draining_ = true;   // a következő körökben a szűrő kiürítése (lásd fent)
                 continue;
             }

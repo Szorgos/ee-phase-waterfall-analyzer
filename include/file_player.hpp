@@ -702,6 +702,9 @@ private:
     std::atomic<bool> upsampleFilterOnly_{false};   // szűrő a DAC rátáján (lásd decideTargetRate)
     mutable std::string upsampleReason_{ "off" };
     UpsampleEngine upsampler_;
+    // A sor a szűrő kiürítése közben változott (dropPrefetched): a kiürítés végén a sort újra meg kell kérdezni,
+    // különben a most hozzáadott szám kimaradna. A félbehagyott kiürítés a szám végét vágná le. (m_ alatt)
+    bool askAfterDrain_ = false;
     std::vector<float> upsampleOutBuf_;
     std::atomic<int> upsampleThreadsUsed_{1};
     // Futó adatfolyam visszaolvasható beállításai (írja: startStreamLocked/stopLocked; olvassa: figyelő szál / vezérlés)

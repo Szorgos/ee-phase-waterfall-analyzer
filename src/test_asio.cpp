@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <random>
@@ -1160,6 +1162,51 @@ static void testK11Heartbeat() {
           "K11: leállítás után nincs beragadás-jelzés");
 }
 
+// ---------------------------------------------------------------------------
+// K13: a szám vége után új szám ugyanazon az ASIO-hangfolyamon, felmintavételezve (hibajelentés #161)
+// ---------------------------------------------------------------------------
+static void testK13NewTrackAfterEnd() {
+    std::printf("\n[K13] ASIO, felmintavételezés: a szám vége után új szám\n");
+    const auto dir = std::filesystem::temp_directory_path();
+    const std::string path = (dir / ("aq_asio_k13_" + std::to_string(GetCurrentProcessId()) + ".wav")).string();
+    {
+        const uint32_t frames = 26460, data = frames * 8;   // 0,6 s, 44,1 kHz, 32 bites lebegőpontos
+        std::ofstream f(path, std::ios::binary);
+        const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + data); f.write("WAVEfmt ", 8); u32(16); u16(3); u16(2); u32(44100); u32(44100 * 8); u16(8); u16(32);
+        f.write("data", 4); u32(data);
+        for (uint32_t i = 0; i < frames; ++i) { const float v = 0.25f * std::sin(0.05f * static_cast<float>(i)); f.write(reinterpret_cast<const char*>(&v), 4); f.write(reinterpret_cast<const char*>(&v), 4); }
+    }
+    auto st = std::make_shared<FakeAsioState>();
+    st->supportedRates = { 44100, 48000, 88200, 96000, 176400, 192000 };
+    st->preferredBufferSize = 1024;
+    auto* out = new AsioPlayerOutput("FakeK13", [st](std::string*) -> IASIO* { return new FakeAsioDriver(st); });
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    audioopt::AudioOptions o;
+    audioopt::applyUpsamplePreset(o, 4);
+    o.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+    o.upsamplePrecision = 32;
+    p.setUpsampleOptions(o);
+    const auto playToEnd = [&] {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        for (long i = 0; p.state() != FilePlayer::State::Ended && std::chrono::steady_clock::now() < until; ++i) {
+            if (out->isRunning()) st->triggerBufferSwitch(i & 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return p.state() == FilePlayer::State::Ended;
+    };
+    const bool opened = p.open(path);
+    const int inits = st->initCalls.load();   // a mintavételek lekérdezése is megnyitja a meghajtót: innen számolunk
+    const bool first = opened && playToEnd();
+    const bool second = p.open(path) && p.state() == FilePlayer::State::Playing && playToEnd();
+    CHECK(first && second && st->initCalls.load() == inits, "K13: a szám vége után az új szám elindul és végigszól ugyanazon a hangfolyamon (első: %d, második: %d, új megnyitás: %d)",
+          first, second, st->initCalls.load() - inits);
+    p.stop();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const char* seedEnv = std::getenv("AQ_CHECK_SEED");
@@ -1177,6 +1224,7 @@ int main() {
     testK9K10RealtimeAndConsumed();
     testSeed40(seed);
     testK11Heartbeat();
+    testK13NewTrackAfterEnd();
 
     // K12: DSD->DSD váltás és lezárás: DoP PCM pufferben soha nem 0x00 (mindig váltakozó 0x05/0xFA + 0xAA),
     // futó ASIO flush() nem töri meg a DoP-jelölőt, close() előtt csendes lezárás fut.
