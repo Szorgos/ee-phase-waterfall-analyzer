@@ -30,6 +30,18 @@
 
 namespace ee_analyzer::player {
 
+/**
+ * Hangerő-védelem, ha a felhasználó maga kapcsolja ki az ASIO-t vagy a kizárólagos módot: a zene megosztott módban csak akkor szól
+ * tovább magától, ha ott biztosan nem hangosabb (sharedFallbackSafe). Különben a szám a helyén szünetel, és a következő play() már
+ * megosztott módban indítja: azt a felhasználó kéri. A beállítás átadása ELŐTT hívandó, különben a kimenet előbb átváltana.
+ * ownChain: a mostani kimenet kizárólagos vagy ASIO; sharedNext: az új beállítással megosztott lenne. Igaz: megállította.
+ */
+inline bool pauseBeforeSharedSwitch(FilePlayer& player, bool ownChain, bool sharedNext, bool sharedSafe) {
+    if (!ownChain || !sharedNext || sharedSafe || !player.hasTrack() || player.outputReleased()) return false;
+    player.pause();           // szünetelő számnál hatástalan
+    return player.releaseOutput();
+}
+
 template <class W>
 class BasicWinPlayerOutput : public PlayerOutput {
 public:

@@ -401,6 +401,46 @@ static void testVolumeGuard() {
         const double after = g.asioPeak();
         CHECK(g.p->state() == FilePlayer::State::Playing && after > 0 && after <= before * 1.001, "ha az ASIO újranyílik, a zene szól tovább (csúcs %.5f, előtte %.5f)", after, before);
     }
+    // A felhasználó szóló zenénél kikapcsolja az ASIO-t vagy a kizárólagos módot (aether_engine.cpp, commitAudioLocked)
+    for (const bool asio : { true, false }) {
+        const char* const what = asio ? "ASIO" : "kizárólagos mód";
+        for (const bool safe : { false, true }) {
+            VolumeRig g(safe ? 1.0 : 0.4, 0.0f, asio);
+            if (!asio) g.out->setExclusive(true);
+            g.p->open(g.tone(44100, 30));
+            std::vector<float> b(512);
+            if (asio) g.asioPeak(400);
+            else for (int i = 0; i < 300; ++i) { g.out->wasapi().render(b.data(), 256); std::this_thread::sleep_for(std::chrono::microseconds(300)); }
+            const int opens = g.out->wasapi().opens;
+            const bool stopped = pauseBeforeSharedSwitch(*g.p, g.out->exclusiveActive(), /*sharedNext=*/true, sharedFallbackSafe(g.dsp->volumeLevel() >= 1.0, true, false));
+            const double pos = g.p->position();
+            const bool closedFirst = !g.out->wasapi().open_ && !g.out->asio().isOpen();
+            g.out->setExclusive(false);
+            g.out->setAsio(false, "");
+            if (asio) g.p->reopenOutput();
+            if (safe) {
+                CHECK(!stopped && g.p->isPlaying() && g.out->wasapi().open_ && g.out->wasapi().active, "%s kikapcsolva 100%%-os hangerőnél: szól tovább megosztott módban", what);
+                continue;
+            }
+            CHECK(stopped && closedFirst && g.p->state() == FilePlayer::State::Paused && !g.p->outputHeld() && g.out->wasapi().opens == opens && !g.out->wasapi().open_,
+                  "%s kikapcsolva 40%%-os hangerőnél: a kimenet előbb bezár, a szám szünetel, megosztottan nem nyílt meg", what);
+            g.p->play();
+            CHECK(g.p->isPlaying() && g.out->wasapi().open_ && g.out->wasapi().opens == opens + 1 && std::abs(g.p->position() - pos) < 0.05,
+                  "%s: a következő Lejátszás megosztott módban, ugyanonnan indítja (%.2f s, előtte %.2f s)", what, g.p->position(), pos);
+        }
+        {   // szünetelő számnál sem nyílhat meg egy pillanatra sem
+            VolumeRig g(0.4, 0.0f, asio);
+            if (!asio) g.out->setExclusive(true);
+            g.p->open(g.tone(44100, 5));
+            g.p->pause();
+            const int opens = g.out->wasapi().opens;
+            pauseBeforeSharedSwitch(*g.p, g.out->exclusiveActive(), true, false);
+            g.out->setExclusive(false);
+            g.out->setAsio(false, "");
+            if (asio) g.p->reopenOutput();
+            CHECK(g.p->state() == FilePlayer::State::Paused && g.out->wasapi().opens == opens && !g.out->wasapi().open_, "%s, szünetelő szám: a kikapcsolás nem nyit megosztott kimenetet", what);
+        }
+    }
     {   // kizárólagos WASAPI: a kimenet menet közben jelzi, hogy csak hangosabban nyílhatna
         VolumeRig g(0.4, 0.0f, /*asio=*/false);
         g.out->setExclusive(true);
