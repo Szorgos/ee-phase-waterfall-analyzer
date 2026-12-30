@@ -52,6 +52,7 @@
 #include "sbr_syntax.h"
 #endif
 #include "mp4.h"
+#include "cce.h"
 
 
 /* static function declarations */
@@ -65,7 +66,10 @@ static uint8_t channel_pair_element(NeAACDecStruct *hDecoder, bitfile *ld,
                                     uint8_t channel, uint8_t *tag);
 #ifdef COUPLING_DEC
 static uint8_t coupling_channel_element(NeAACDecStruct *hDecoder, bitfile *ld);
+static uint8_t scan_coupling_elements(NeAACDecStruct *hDecoder, const bitfile *start);
 #endif
+static uint8_t channel_pair_streams(NeAACDecStruct *hDecoder, bitfile *ld, element *cpe,
+                                    int16_t *spec_data1, int16_t *spec_data2);
 static uint16_t data_stream_element(NeAACDecStruct *hDecoder, bitfile *ld);
 static uint8_t program_config_element(program_config *pce, bitfile *ld);
 static uint8_t fill_element(NeAACDecStruct *hDecoder, bitfile *ld, drc_info *drc
@@ -461,6 +465,15 @@ void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
     if (hDecoder->object_type < ER_OBJECT_START)
     {
 #endif
+#ifdef COUPLING_DEC
+        if (hDecoder->pce_set && hDecoder->pce.num_valid_cc_elements > 0)
+            hDecoder->cce_in_stream = 1;
+        if (hDecoder->cce_in_stream)
+        {
+            if ((hInfo->error = scan_coupling_elements(hDecoder, ld)) > 0)
+                return;
+        }
+#endif
         /* Table 4.4.3: raw_data_block() */
         while ((id_syn_ele = (uint8_t)faad_getbits(ld, LEN_SE_ID
             DEBUGVAR(1,4,"NeAACDecDecode(): id_syn_ele"))) != ID_END)
@@ -491,13 +504,23 @@ void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
                 if (hInfo->error > 0)
                     return;
                 break;
-            case ID_CCE: /* not implemented yet, but skip the bits */
+            case ID_CCE: /* a jele már a célokban van (scan_coupling_elements), itt csak át kell lépni */
 #ifdef DRM
                 hInfo->error = 32;
 #else
                 ele_this_frame++;
 #ifdef COUPLING_DEC
-                hInfo->error = coupling_channel_element(hDecoder, ld);
+                {
+                    const cce_info *cce = hDecoder->cce[faad_showbits(ld, LEN_TAG) & 15];
+                    if (hDecoder->cce_in_stream && cce != NULL && cce->read)
+                    {
+                        faad_resetbits(ld, cce->end_bits);
+                    } else {
+                        /* az első ilyen csomag be nem jelentett csatolócsatornával: innentől minden csomagot átnézünk */
+                        hInfo->error = coupling_channel_element(hDecoder, ld);
+                        hDecoder->cce_in_stream = 1;
+                    }
+                }
 #else
                 hInfo->error = 6;
 #endif
@@ -602,6 +625,7 @@ void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
                 return;
             break;
         case 7: /* 8 channels */
+        case 12:
             decode_sce_lfe(hDecoder, hInfo, ld, ID_SCE);
             if (hInfo->error > 0)
                 return;
@@ -612,6 +636,23 @@ void raw_data_block(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *hInfo,
             if (hInfo->error > 0)
                 return;
             decode_cpe(hDecoder, hInfo, ld, ID_CPE);
+            if (hInfo->error > 0)
+                return;
+            decode_sce_lfe(hDecoder, hInfo, ld, ID_LFE);
+            if (hInfo->error > 0)
+                return;
+            break;
+        case 11: /* 6.1 */
+            decode_sce_lfe(hDecoder, hInfo, ld, ID_SCE);
+            if (hInfo->error > 0)
+                return;
+            decode_cpe(hDecoder, hInfo, ld, ID_CPE);
+            if (hInfo->error > 0)
+                return;
+            decode_cpe(hDecoder, hInfo, ld, ID_CPE);
+            if (hInfo->error > 0)
+                return;
+            decode_sce_lfe(hDecoder, hInfo, ld, ID_SCE);
             if (hInfo->error > 0)
                 return;
             decode_sce_lfe(hDecoder, hInfo, ld, ID_LFE);
@@ -702,8 +743,6 @@ static uint8_t channel_pair_element(NeAACDecStruct *hDecoder, bitfile *ld,
     ALIGN int16_t spec_data1[1024] = {0};
     ALIGN int16_t spec_data2[1024] = {0};
     element cpe = {0};
-    ic_stream *ics1 = &(cpe.ics1);
-    ic_stream *ics2 = &(cpe.ics2);
     uint8_t result;
 
     cpe.channel        = channels;
@@ -713,11 +752,47 @@ static uint8_t channel_pair_element(NeAACDecStruct *hDecoder, bitfile *ld,
         DEBUGVAR(1,39,"channel_pair_element(): element_instance_tag"));
     *tag = cpe.element_instance_tag;
 
-    if ((cpe.common_window = faad_get1bit(ld
+    if ((result = channel_pair_streams(hDecoder, ld, &cpe, spec_data1, spec_data2)) > 0)
+        return result;
+
+#ifdef SBR_DEC
+    /* check if next bitstream element is a fill element */
+    /* if so, read it now so SBR decoding can be done in case of a file with SBR */
+    if (faad_showbits(ld, LEN_SE_ID) == ID_FIL)
+    {
+        faad_flushbits(ld, LEN_SE_ID);
+
+        /* one sbr_info describes a channel_element not a channel! */
+        if ((result = fill_element(hDecoder, ld, hDecoder->drc, hDecoder->fr_ch_ele)) > 0)
+        {
+            return result;
+        }
+    }
+#endif
+
+    /* noiseless coding is done, spectral reconstruction is done now */
+    if ((result = reconstruct_channel_pair(hDecoder, &cpe.ics1, &cpe.ics2, &cpe,
+        spec_data1, spec_data2)) > 0)
+    {
+        return result;
+    }
+
+    return 0;
+}
+
+/* A channel_pair_element() két csatornájának olvasása, a hang visszaállítása nélkül */
+static uint8_t channel_pair_streams(NeAACDecStruct *hDecoder, bitfile *ld, element *cpe,
+                                    int16_t *spec_data1, int16_t *spec_data2)
+{
+    ic_stream *ics1 = &(cpe->ics1);
+    ic_stream *ics2 = &(cpe->ics2);
+    uint8_t result;
+
+    if ((cpe->common_window = faad_get1bit(ld
         DEBUGVAR(1,40,"channel_pair_element(): common_window"))) & 1)
     {
         /* both channels have common ics information */
-        if ((result = ics_info(hDecoder, ics1, ld, cpe.common_window)) > 0)
+        if ((result = ics_info(hDecoder, ics1, ld, cpe->common_window)) > 0)
             return result;
 
         ics1->ms_mask_present = (uint8_t)faad_getbits(ld, 2
@@ -766,14 +841,14 @@ static uint8_t channel_pair_element(NeAACDecStruct *hDecoder, bitfile *ld,
         ics1->ms_mask_present = 0;
     }
 
-    if ((result = individual_channel_stream(hDecoder, &cpe, ld, ics1,
+    if ((result = individual_channel_stream(hDecoder, cpe, ld, ics1,
         0, spec_data1)) > 0)
     {
         return result;
     }
 
 #ifdef ERROR_RESILIENCE
-    if (cpe.common_window && (hDecoder->object_type >= ER_OBJECT_START) &&
+    if (cpe->common_window && (hDecoder->object_type >= ER_OBJECT_START) &&
         (ics1->predictor_data_present))
     {
         if ((
@@ -794,30 +869,8 @@ static uint8_t channel_pair_element(NeAACDecStruct *hDecoder, bitfile *ld,
     }
 #endif
 
-    if ((result = individual_channel_stream(hDecoder, &cpe, ld, ics2,
+    if ((result = individual_channel_stream(hDecoder, cpe, ld, ics2,
         0, spec_data2)) > 0)
-    {
-        return result;
-    }
-
-#ifdef SBR_DEC
-    /* check if next bitstream element is a fill element */
-    /* if so, read it now so SBR decoding can be done in case of a file with SBR */
-    if (faad_showbits(ld, LEN_SE_ID) == ID_FIL)
-    {
-        faad_flushbits(ld, LEN_SE_ID);
-
-        /* one sbr_info describes a channel_element not a channel! */
-        if ((result = fill_element(hDecoder, ld, hDecoder->drc, hDecoder->fr_ch_ele)) > 0)
-        {
-            return result;
-        }
-    }
-#endif
-
-    /* noiseless coding is done, spectral reconstruction is done now */
-    if ((result = reconstruct_channel_pair(hDecoder, ics1, ics2, &cpe,
-        spec_data1, spec_data2)) > 0)
     {
         return result;
     }
@@ -983,95 +1036,227 @@ static uint8_t pulse_data(ic_stream *ics, pulse_info *pul, bitfile *ld)
 }
 
 #ifdef COUPLING_DEC
-/* Table 4.4.8: Currently just for skipping the bits... */
+/* Table 4.4.8 */
+/* Csatolócsatorna olvasása a hDecoder->cce[] megfelelő helyére. Az erősítéslisták: 0. lista: egység, a többi a folyamból. */
 static uint8_t coupling_channel_element(NeAACDecStruct *hDecoder, bitfile *ld)
 {
-    uint8_t c, result = 0;
-    uint8_t ind_sw_cce_flag = 0;
-    uint8_t num_gain_element_lists = 0;
-    uint8_t num_coupled_elements = 0;
+    static const real_t scale_log2[4] = { 0.125f, 0.25f, 0.5f, 1.0f };
+    /* A közös jelnél 60 dB-lel hangosabb csatolás csak sérült adatból jöhet */
+    static const real_t max_gain_log2 = 10.0f;
 
+    uint8_t c, g, sfb, list, result, tag;
+    uint8_t lists = 0, sign;
+    real_t scale;
+    cce_info *cce;
     element el_empty = {0};
-    ic_stream ics_empty = {0};
-    int16_t sh_data[1024];
+    ALIGN int16_t spec_data[1024] = {0};
 
-    c = faad_getbits(ld, LEN_TAG
+    tag = (uint8_t)faad_getbits(ld, LEN_TAG
         DEBUGVAR(1,900,"coupling_channel_element(): element_instance_tag"));
 
-    ind_sw_cce_flag = faad_get1bit(ld
-        DEBUGVAR(1,901,"coupling_channel_element(): ind_sw_cce_flag"));
-    num_coupled_elements = faad_getbits(ld, 3
-        DEBUGVAR(1,902,"coupling_channel_element(): num_coupled_elements"));
-
-    for (c = 0; c < num_coupled_elements + 1; c++)
-    {
-        uint8_t cc_target_is_cpe, cc_target_tag_select;
-
-        num_gain_element_lists++;
-
-        cc_target_is_cpe = faad_get1bit(ld
-            DEBUGVAR(1,903,"coupling_channel_element(): cc_target_is_cpe"));
-        cc_target_tag_select = faad_getbits(ld, 4
-            DEBUGVAR(1,904,"coupling_channel_element(): cc_target_tag_select"));
-
-        if (cc_target_is_cpe)
-        {
-            uint8_t cc_l = faad_get1bit(ld
-                DEBUGVAR(1,905,"coupling_channel_element(): cc_l"));
-            uint8_t cc_r = faad_get1bit(ld
-                DEBUGVAR(1,906,"coupling_channel_element(): cc_r"));
-
-            if (cc_l && cc_r)
-                num_gain_element_lists++;
-        }
-    }
-
-    faad_get1bit(ld
-        DEBUGVAR(1,907,"coupling_channel_element(): cc_domain"));
-    faad_get1bit(ld
-        DEBUGVAR(1,908,"coupling_channel_element(): gain_element_sign"));
-    faad_getbits(ld, 2
-        DEBUGVAR(1,909,"coupling_channel_element(): gain_element_scale"));
-
-    if ((result = individual_channel_stream(hDecoder, &el_empty, ld, &ics_empty,
-        0, sh_data)) > 0)
-    {
-        return result;
-    }
-
-    /* IS not allowed in single channel */
-    if (ics->is_used)
+    cce = cce_get(hDecoder, tag);
+    if (cce == NULL)
+        return 15;
+    /* egy csomagban ugyanaz az elem kétszer: sérült adat */
+    if (cce->read)
         return 32;
 
-    for (c = 1; c < num_gain_element_lists; c++)
-    {
-        uint8_t cge;
+    cce->ind_sw = faad_get1bit(ld
+        DEBUGVAR(1,901,"coupling_channel_element(): ind_sw_cce_flag"));
+    cce->num_targets = (uint8_t)faad_getbits(ld, 3
+        DEBUGVAR(1,902,"coupling_channel_element(): num_coupled_elements")) + 1;
 
-        if (ind_sw_cce_flag)
+    for (c = 0; c < cce->num_targets; c++)
+    {
+        cce->target_is_cpe[c] = faad_get1bit(ld
+            DEBUGVAR(1,903,"coupling_channel_element(): cc_target_is_cpe"));
+        cce->target_tag[c] = (uint8_t)faad_getbits(ld, 4
+            DEBUGVAR(1,904,"coupling_channel_element(): cc_target_tag_select"));
+        cce->target_ch[c] = 2;
+        if (cce->target_is_cpe[c])
         {
-            cge = 1;
-        } else {
-            cge = faad_get1bit(ld
-                DEBUGVAR(1,910,"coupling_channel_element(): common_gain_element_present"));
+            cce->target_ch[c] = (uint8_t)faad_getbits(ld, 2
+                DEBUGVAR(1,905,"coupling_channel_element(): cc_l, cc_r"));
+        }
+        lists += (cce->target_ch[c] == 3) ? 2 : 1;
+    }
+
+    cce->after_tns = faad_get1bit(ld
+        DEBUGVAR(1,907,"coupling_channel_element(): cc_domain"));
+    sign = faad_get1bit(ld
+        DEBUGVAR(1,908,"coupling_channel_element(): gain_element_sign"));
+    scale = scale_log2[faad_getbits(ld, 2
+        DEBUGVAR(1,909,"coupling_channel_element(): gain_element_scale"))];
+
+    memset(&cce->ics, 0, sizeof(ic_stream));
+    if ((result = individual_channel_stream(hDecoder, &el_empty, ld, &cce->ics, 0, spec_data)) > 0)
+        return result;
+
+    /* IS not allowed in single channel */
+    if (cce->ics.is_used)
+        return 32;
+#ifdef LTP_DEC
+    /* a hosszú távú előrejelzés a csatolócsatornában nincs megvalósítva */
+    if (cce->ics.ltp.data_present)
+        return 6;
+#endif
+
+    for (list = 0; list < lists; list++)
+    {
+        int16_t acc = 0;
+        uint8_t common = 1;
+
+        if (list > 0)
+        {
+            if (!cce->ind_sw)
+            {
+                common = faad_get1bit(ld
+                    DEBUGVAR(1,910,"coupling_channel_element(): common_gain_element_present"));
+            }
+            if (common)
+                acc = huffman_scale_factor(ld) - 60;
         }
 
-        if (cge)
+        for (g = 0; g < cce->ics.num_window_groups; g++)
         {
-            huffman_scale_factor(ld);
-        } else {
-            uint8_t g, sfb;
-
-            for (g = 0; g < ics_empty.num_window_groups; g++)
+            /* a 0. sáv a független kapcsolás egyetlen erősítése is, ezért üres spektrumnál is kitöltjük */
+            for (sfb = 0; sfb < max(cce->ics.max_sfb, 1); sfb++)
             {
-                for (sfb = 0; sfb < ics_empty.max_sfb; sfb++)
+                int16_t e;
+                real_t l2;
+
+                cce->gain[list][g][sfb] = 0;
+                if (!common)
                 {
-                    if (ics_empty.sfb_cb[g][sfb] != ZERO_HCB)
-                        huffman_scale_factor(ld);
+                    if (sfb >= cce->ics.max_sfb || cce->ics.sfb_cb[g][sfb] == ZERO_HCB)
+                        continue;
+                    acc += huffman_scale_factor(ld) - 60;
                 }
+                /* előjeles listánál a legalsó bit az előjel, a többi a nagyság */
+                e = (list > 0 && sign) ? (int16_t)(acc >> 1) : acc;
+                l2 = -(real_t)e * scale;
+                if (l2 > max_gain_log2)
+                    return 32;
+                cce->gain[list][g][sfb] = (real_t)pow(2.0, l2);
+                if (list > 0 && sign && (acc & 1))
+                    cce->gain[list][g][sfb] = -cce->gain[list][g][sfb];
             }
         }
     }
 
+#ifdef SBR_DEC
+    /* a független kapcsolású csatorna saját SBR-adata közvetlenül utána áll; más kitöltő elem a szokásos útra tartozik */
+    if (cce->ind_sw && faad_showbits(ld, LEN_SE_ID) == ID_FIL)
+    {
+        bitfile peek = *ld;
+        uint16_t count;
+
+        faad_flushbits(&peek, LEN_SE_ID);
+        count = (uint16_t)faad_getbits(&peek, 4);
+        if (count == 15)
+            count += (uint16_t)faad_getbits(&peek, 8) - 1;
+        if (count > 0 && (faad_showbits(&peek, 4) == EXT_SBR_DATA || faad_showbits(&peek, 4) == EXT_SBR_DATA_CRC))
+        {
+            *ld = peek;
+            if (cce->sbr == NULL)
+            {
+                cce->sbr = sbrDecodeInit(hDecoder->frameLength, ID_SCE,
+                    2*get_sample_rate(hDecoder->sf_index), hDecoder->downSampledSBR);
+            }
+            if (cce->sbr == NULL)
+                return 19;
+            hDecoder->sbr_present_flag = 1;
+            cce->sbr->ret = sbr_extension_data(ld, cce->sbr, count, hDecoder->postSeekResetFlag);
+#if (defined(PS_DEC) || defined(DRM_PS))
+            cce->sbr->ps_used = 0;
+#endif
+        }
+    }
+#endif
+
+    if (ld->error != 0 || faad_get_processed_bits(ld) > 8 * ld->buffer_size)
+        return 14;
+    cce->end_bits = faad_get_processed_bits(ld);
+    cce->read = 1;
+
+    if ((result = cce_reconstruct(hDecoder, cce, spec_data)) > 0)
+        return result;
+
+    /* csak az a csatolócsatorna része a műsornak, amelyet a kiosztás (PCE) felsorol */
+    cce->usable = 1;
+    if (hDecoder->pce_set)
+    {
+        cce->usable = 0;
+        for (c = 0; c < hDecoder->pce.num_valid_cc_elements; c++)
+        {
+            if (hDecoder->pce.valid_cc_element_tag_select[c] == tag)
+                cce->usable = 1;
+        }
+    }
+    return 0;
+}
+
+/* A csomag végigolvasása a csatolócsatornákért, mert azok a céljuk után is állhatnak. A többi elemet csak átlépi: a dekóder
+   állapota rajtuk nem változik. Csak olyan folyamnál fut, amelyben van csatolócsatorna. */
+static uint8_t scan_coupling_elements(NeAACDecStruct *hDecoder, const bitfile *start)
+{
+    bitfile ld = *start;
+    uint16_t elements = 0;
+    uint8_t i, result, id_syn_ele;
+
+    for (i = 0; i < MAX_CCE; i++)
+    {
+        if (hDecoder->cce[i])
+        {
+            hDecoder->cce[i]->read = 0;
+            hDecoder->cce[i]->usable = 0;
+        }
+    }
+
+    while ((id_syn_ele = (uint8_t)faad_getbits(&ld, LEN_SE_ID)) != ID_END)
+    {
+        element ele = {0};
+        ALIGN int16_t spec_data1[1024] = {0};
+        ALIGN int16_t spec_data2[1024] = {0};
+        program_config pce;
+        uint16_t count;
+
+        /* a csomag végén túl a bitolvasó nullákat ad: záró jel nélkül itt kell megállni */
+        if (++elements > 256 || faad_get_processed_bits(&ld) > 8 * ld.buffer_size)
+            return 14;
+
+        result = 0;
+        switch (id_syn_ele)
+        {
+        case ID_SCE:
+        case ID_LFE:
+            faad_getbits(&ld, LEN_TAG);
+            result = individual_channel_stream(hDecoder, &ele, &ld, &ele.ics1, 0, spec_data1);
+            break;
+        case ID_CPE:
+            faad_getbits(&ld, LEN_TAG);
+            result = channel_pair_streams(hDecoder, &ld, &ele, spec_data1, spec_data2);
+            break;
+        case ID_CCE:
+            result = coupling_channel_element(hDecoder, &ld);
+            break;
+        case ID_DSE:
+            data_stream_element(hDecoder, &ld);
+            break;
+        case ID_PCE:
+            program_config_element(&pce, &ld);
+            break;
+        case ID_FIL:
+            count = (uint16_t)faad_getbits(&ld, 4);
+            if (count == 15)
+                count += (uint16_t)faad_getbits(&ld, 8) - 1;
+            for (; count > 0; count--)
+                faad_getbits(&ld, 8);
+            break;
+        }
+        if (result > 0)
+            return result;
+    }
     return 0;
 }
 #endif
@@ -2281,12 +2466,14 @@ static uint16_t extension_payload(bitfile *ld, drc_info *drc, uint16_t count)
                 loopCounter++;
             } while (dataElementLengthPart == 255);
 
-            for (i = 0; i < dataElementLength; i++)
+            /* a mező végig átlépendő (nulla hosszú is lehet), de legfeljebb a kitöltő elem végéig */
+            n = (uint16_t)min((uint32_t)dataElementLength + loopCounter + 1, count);
+            for (i = loopCounter + 1; i < n; i++)
             {
                 /* data_element_byte[i] = */ faad_getbits(ld, 8
                     DEBUGVAR(1,402,"extension_payload(): data_element_byte"));
-                return (dataElementLength+loopCounter+1);
             }
+            return max(n, loopCounter + 1);
         default:
             align = 0;
         }

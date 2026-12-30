@@ -108,6 +108,10 @@ extern "C" {
 
 #define ALLOW_SMALL_FRAMELENGTH
 
+/* Csatolócsatorna (CCE), Aqulify: cce.c; csak a lebegőpontos változathoz */
+#if !defined(FIXED_POINT) && !defined(DRM)
+#define COUPLING_DEC
+#endif
 
 // Define LC_ONLY_DECODER if you want a pure AAC LC decoder (independant of SBR_DEC and PS_DEC)
 //#define LC_ONLY_DECODER

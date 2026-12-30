@@ -41,6 +41,7 @@
 #include "output.h"
 #include "filtbank.h"
 #include "drc.h"
+#include "cce.h"
 #ifdef SBR_DEC
 #include "sbr_dec.h"
 #include "sbr_syntax.h"
@@ -414,8 +415,12 @@ char NeAACDecInit2(NeAACDecHandle hpDecoder,
 
     /* copy the relevant info to the decoder handle */
     *samplerate = mp4ASC.samplingFrequency;
-    if (mp4ASC.channelsConfiguration)
+    if (mp4ASC.channelsConfiguration == 11)
     {
+        *channels = 7;
+    } else if (mp4ASC.channelsConfiguration == 12) {
+        *channels = 8;
+    } else if (mp4ASC.channelsConfiguration) {
         *channels = mp4ASC.channelsConfiguration;
     } else {
         *channels = hDecoder->pce.channels;
@@ -440,7 +445,8 @@ char NeAACDecInit2(NeAACDecHandle hpDecoder,
         hDecoder->forceUpSampling = 0;
 
     /* AAC core decoder samplerate is 2 times as low */
-    if (((hDecoder->sbr_present_flag == 1)&&(!hDecoder->downSampledSBR)) || hDecoder->forceUpSampling == 1)
+    /* kényszerített kétszerezésnél az index már a magé, csak a frekvencia duplázódott: így a 7350 Hz is pontos marad */
+    if (((hDecoder->sbr_present_flag == 1)&&(!hDecoder->downSampledSBR)) && !mp4ASC.forceUpSampling)
     {
         hDecoder->sf_index = get_sr_index(mp4ASC.samplingFrequency / 2);
     }
@@ -556,6 +562,10 @@ void NeAACDecClose(NeAACDecHandle hpDecoder)
     else
 #endif
         filter_bank_end(hDecoder->fb);
+
+#ifdef COUPLING_DEC
+    cce_free(hDecoder);
+#endif
 
     drc_end(hDecoder->drc);
 
@@ -734,6 +744,19 @@ static void create_channel_config(NeAACDecStruct *hDecoder, NeAACDecFrameInfo *h
             hInfo->channel_position[5] = BACK_CHANNEL_LEFT;
             hInfo->channel_position[6] = BACK_CHANNEL_RIGHT;
             hInfo->channel_position[7] = LFE_CHANNEL;
+            break;
+        case 11: /* 6.1: C, L/R, Ls/Rs, Cs, LFE */
+            hInfo->num_front_channels = 3;
+            hInfo->num_side_channels = 2;
+            hInfo->num_back_channels = 1;
+            hInfo->num_lfe_channels = 1;
+            hInfo->channel_position[0] = FRONT_CHANNEL_CENTER;
+            hInfo->channel_position[1] = FRONT_CHANNEL_LEFT;
+            hInfo->channel_position[2] = FRONT_CHANNEL_RIGHT;
+            hInfo->channel_position[3] = SIDE_CHANNEL_LEFT;
+            hInfo->channel_position[4] = SIDE_CHANNEL_RIGHT;
+            hInfo->channel_position[5] = BACK_CHANNEL_CENTER;
+            hInfo->channel_position[6] = LFE_CHANNEL;
             break;
         default: /* channelConfiguration == 0 || channelConfiguration > 7 */
             {
@@ -1034,9 +1057,9 @@ static void* aac_frame_decode(NeAACDecStruct *hDecoder,
         if (hDecoder->channelConfiguration == 0)
             hDecoder->channelConfiguration = channels;
 
-        if (channels == 8) /* 7.1 */
+        if (channels == 8) /* 7.1; a 12-es kiosztás elemei és helyei is ugyanezek */
             hDecoder->channelConfiguration = 7;
-        if (channels == 7) /* not a standard channelConfiguration */
+        if (channels == 7 && hDecoder->channelConfiguration != 11) /* not a standard channelConfiguration */
             hDecoder->channelConfiguration = 0;
     }
 

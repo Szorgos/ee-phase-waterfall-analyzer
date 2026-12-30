@@ -47,6 +47,11 @@ extern "C" {
 #define MAX_LTP_SFB         40
 #define MAX_LTP_SFB_S        8
 
+#ifdef COUPLING_DEC
+#define MAX_CCE             16
+typedef struct cce_info cce_info; /* cce.h */
+#endif
+
 /* used to save the prediction state */
 typedef struct {
     int16_t r[2];
@@ -418,6 +423,12 @@ typedef struct
     int8_t ps_present_flag;
     uint8_t ps_used[MAX_SYNTAX_ELEMENTS];
     uint8_t ps_used_global;
+#endif
+
+#ifdef COUPLING_DEC
+    /* csatolócsatornák, sorszám szerint; csak akkor nem NULL, ha a folyamban van ilyen */
+    cce_info *cce[MAX_CCE];
+    uint8_t cce_in_stream;
 #endif
 
     /* Program Config Element */

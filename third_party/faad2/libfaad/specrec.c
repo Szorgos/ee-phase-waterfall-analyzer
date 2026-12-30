@@ -50,42 +50,38 @@
 #include "drc.h"
 #include "lt_predict.h"
 #include "ic_predict.h"
+#include "cce.h"
 #ifdef SSR_DEC
 #include "ssr.h"
 #include "ssr_fb.h"
 #endif
 
 
-/* static function declarations */
-static uint8_t quant_to_spec(NeAACDecStruct *hDecoder,
-                             ic_stream *ics, int16_t *quant_data,
-                             real_t *spec_data, uint16_t frame_len);
-
 
 #ifdef LD_DEC
 ALIGN static const uint8_t num_swb_512_window[] =
 {
-    0, 0, 0, 36, 36, 37, 31, 31, 0, 0, 0, 0
+    0, 0, 0, 36, 36, 37, 31, 31, 0, 0, 0, 0, 0
 };
 ALIGN static const uint8_t num_swb_480_window[] =
 {
-    0, 0, 0, 35, 35, 37, 30, 30, 0, 0, 0, 0
+    0, 0, 0, 35, 35, 37, 30, 30, 0, 0, 0, 0, 0
 };
 #endif
 
 ALIGN static const uint8_t num_swb_960_window[] =
 {
-    40, 40, 45, 49, 49, 49, 46, 46, 42, 42, 42, 40
+    40, 40, 45, 49, 49, 49, 46, 46, 42, 42, 42, 40, 40
 };
 
 ALIGN static const uint8_t num_swb_1024_window[] =
 {
-    41, 41, 47, 49, 49, 51, 47, 47, 43, 43, 43, 40
+    41, 41, 47, 49, 49, 51, 47, 47, 43, 43, 43, 40, 40
 };
 
 ALIGN static const uint8_t num_swb_128_window[] =
 {
-    12, 12, 12, 14, 14, 14, 15, 15, 15, 15, 15, 15
+    12, 12, 12, 14, 14, 14, 15, 15, 15, 15, 15, 15, 15
 };
 
 ALIGN static const uint16_t swb_offset_1024_96[] =
@@ -231,7 +227,8 @@ ALIGN static const uint16_t *swb_offset_1024_window[] =
     swb_offset_1024_16,      /* 16000 */
     swb_offset_1024_16,      /* 12000 */
     swb_offset_1024_16,      /* 11025 */
-    swb_offset_1024_8        /* 8000  */
+    swb_offset_1024_8,       /* 8000  */
+    swb_offset_1024_8        /* 7350  */
 };
 
 #ifdef LD_DEC
@@ -248,7 +245,8 @@ ALIGN static const uint16_t *swb_offset_512_window[] =
     0,                       /* 16000 */
     0,                       /* 12000 */
     0,                       /* 11025 */
-    0                        /* 8000  */
+    0,                       /* 8000  */
+    0                        /* 7350  */
 };
 
 ALIGN static const uint16_t *swb_offset_480_window[] =
@@ -264,7 +262,8 @@ ALIGN static const uint16_t *swb_offset_480_window[] =
     0,                       /* 16000 */
     0,                       /* 12000 */
     0,                       /* 11025 */
-    0                        /* 8000  */
+    0,                       /* 8000  */
+    0                        /* 7350  */
 };
 #endif
 
@@ -281,7 +280,8 @@ ALIGN static const  uint16_t *swb_offset_128_window[] =
     swb_offset_128_16,       /* 16000 */
     swb_offset_128_16,       /* 12000 */
     swb_offset_128_16,       /* 11025 */
-    swb_offset_128_8         /* 8000  */
+    swb_offset_128_8,        /* 8000  */
+    swb_offset_128_8         /* 7350  */
 };
 
 #define bit_set(A, B) ((A) & (1<<(B)))
@@ -305,7 +305,7 @@ uint8_t window_grouping_info(NeAACDecStruct *hDecoder, ic_stream *ics)
 
     uint8_t sf_index = hDecoder->sf_index;
 
-    if (sf_index >= 12)
+    if (sf_index > 12)
         return 32;
 
     switch (ics->window_sequence) {
@@ -553,9 +553,9 @@ ALIGN static const real_t pow2sf_tab[] = {
   - Within a scalefactor window band, the coefficients are in ascending
     spectral order.
 */
-static uint8_t quant_to_spec(NeAACDecStruct *hDecoder,
-                             ic_stream *ics, int16_t *quant_data,
-                             real_t *spec_data, uint16_t frame_len)
+uint8_t quant_to_spec(NeAACDecStruct *hDecoder,
+                      ic_stream *ics, int16_t *quant_data,
+                      real_t *spec_data, uint16_t frame_len)
 {
     ALIGN static const real_t pow2_table[] =
     {
@@ -1046,9 +1046,28 @@ uint8_t reconstruct_single_channel(NeAACDecStruct *hDecoder, ic_stream *ics,
     }
 #endif
 
+#ifdef COUPLING_DEC
+    /* csatolócsatorna: LFE-hez nem tartozhat */
+    if (hDecoder->element_id[hDecoder->fr_ch_ele] == ID_SCE)
+    {
+        retval = cce_add_spectrum(hDecoder, 0, sce->element_instance_tag, 0, 0, ics, spec_coef);
+        if (retval > 0)
+            return retval;
+    }
+#endif
+
     /* tns decoding */
     tns_decode_frame(ics, &(ics->tns), hDecoder->sf_index, hDecoder->object_type,
         spec_coef, hDecoder->frameLength);
+
+#ifdef COUPLING_DEC
+    if (hDecoder->element_id[hDecoder->fr_ch_ele] == ID_SCE)
+    {
+        retval = cce_add_spectrum(hDecoder, 0, sce->element_instance_tag, 0, 1, ics, spec_coef);
+        if (retval > 0)
+            return retval;
+    }
+#endif
 
     /* drc decoding */
 #ifdef APPLY_DRC
@@ -1151,6 +1170,15 @@ uint8_t reconstruct_single_channel(NeAACDecStruct *hDecoder, ic_stream *ics,
         frame_size *= hDecoder->frameLength*sizeof(real_t);
 
         memcpy(hDecoder->time_out[ch+1], hDecoder->time_out[ch], frame_size);
+    }
+#endif
+
+#ifdef COUPLING_DEC
+    if (hDecoder->element_id[hDecoder->fr_ch_ele] == ID_SCE)
+    {
+        cce_add_time(hDecoder, 0, sce->element_instance_tag, 0, hDecoder->time_out[sce->channel]);
+        if (output_channels > 1)
+            cce_add_time(hDecoder, 0, sce->element_instance_tag, 0, hDecoder->time_out[sce->channel+1]);
     }
 #endif
 
@@ -1301,11 +1329,27 @@ uint8_t reconstruct_channel_pair(NeAACDecStruct *hDecoder, ic_stream *ics1, ic_s
     }
 #endif
 
+#ifdef COUPLING_DEC
+    retval = cce_add_spectrum(hDecoder, 1, cpe->element_instance_tag, 0, 0, ics1, spec_coef1);
+    if (retval == 0)
+        retval = cce_add_spectrum(hDecoder, 1, cpe->element_instance_tag, 1, 0, ics2, spec_coef2);
+    if (retval > 0)
+        return retval;
+#endif
+
     /* tns decoding */
     tns_decode_frame(ics1, &(ics1->tns), hDecoder->sf_index, hDecoder->object_type,
         spec_coef1, hDecoder->frameLength);
     tns_decode_frame(ics2, &(ics2->tns), hDecoder->sf_index, hDecoder->object_type,
         spec_coef2, hDecoder->frameLength);
+
+#ifdef COUPLING_DEC
+    retval = cce_add_spectrum(hDecoder, 1, cpe->element_instance_tag, 0, 1, ics1, spec_coef1);
+    if (retval == 0)
+        retval = cce_add_spectrum(hDecoder, 1, cpe->element_instance_tag, 1, 1, ics2, spec_coef2);
+    if (retval > 0)
+        return retval;
+#endif
 
     /* drc decoding */
 #if APPLY_DRC
@@ -1394,6 +1438,11 @@ uint8_t reconstruct_channel_pair(NeAACDecStruct *hDecoder, ic_stream *ics1, ic_s
     {
         return 23;
     }
+#endif
+
+#ifdef COUPLING_DEC
+    cce_add_time(hDecoder, 1, cpe->element_instance_tag, 0, hDecoder->time_out[cpe->channel]);
+    cce_add_time(hDecoder, 1, cpe->element_instance_tag, 1, hDecoder->time_out[cpe->paired_channel]);
 #endif
 
     return 0;
