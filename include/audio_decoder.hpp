@@ -48,6 +48,10 @@ public:
     virtual uint32_t bitsPerSample() const { return 0; }
     /** DSD-forrásnál az eredeti 1 bites mintavétel Hz-ben (pl. 2822400); egyébként 0. */
     virtual uint32_t dsdSampleRate() const { return 0; }
+    /** Többcsatornás -> sztereó lekeverés erősítése (alap: 1,0; 5+ csatornás AAC-nél a korábbi FAAD2 DM_MUL: 0,32037724). */
+    virtual float downmixGain() const { return 1.0f; }
+    /** 4 csatornás kimenetnél true, ha a csatornasorrend L, R, C, Cs (AAC/ALAC); false, ha FL, FR, RL, RR (FLAC/WAV/Vorbis/Opus). */
+    virtual bool fourChannelIsLrcCs() const { return false; }
     /** Élő hálózati folyam (internetrádió): a „most szól” adatai menet közben változnak (liveInfo). */
     virtual bool isLive() const { return false; }
     /** Élő folyamnál a hallott rész címe, előadója és az állomás neve (szálbiztos). */

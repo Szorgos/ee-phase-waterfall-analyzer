@@ -1744,16 +1744,40 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
 
         if (stereoMixBuf_.size() < got * 2) stereoMixBuf_.resize(got * 2);
         const float* in = decodeBuf_.data();
+        const float dmGain = s.dec->downmixGain();
+        const bool ch4LrcCs = (srcCh == 4) && s.dec->fourChannelIsLrcCs();
         for (size_t i = 0; i < got; ++i, in += srcCh) {
             float l, rr;
             if (srcCh == 1) l = rr = in[0];
             else if (srcCh == 2) { l = in[0]; rr = in[1]; }
-            else {
+            else if (srcCh == 4 && ch4LrcCs) {
+                // 4.0 MPEG/ALAC/AAC (L, R, C, Cs): a középső és a hátsó középső mindkét oldalra kerül, túlvezérlés nélkül
+                constexpr float k = 0.70710678f;
+                constexpr float kCs = 0.5f;
+                constexpr float norm = 1.0f / (1.0f + k + kCs);
+                l = norm * (in[0] + k * in[2] + kCs * in[3]);
+                rr = norm * (in[1] + k * in[2] + kCs * in[3]);
+            } else if (srcCh == 4) {
+                // 4.0 Quad (FL, FR, RL, RR: FLAC, WAV, Vorbis, Opus): túlvezérlés nélkül
+                constexpr float k = 0.70710678f;
+                constexpr float norm = 1.0f / (1.0f + k);
+                l = norm * (in[0] + k * in[2]);
+                rr = norm * (in[1] + k * in[3]);
+            } else if (srcCh == 7) {
+                // 6.1 (L, R, C, LFE, BC, SL, SR): BC mindkét oldalra halkabban, SL balra, SR jobbra
+                constexpr float k = 0.70710678f;
+                constexpr float kBc = 0.5f;
+                l = (in[0] + k * in[2] + kBc * in[4] + k * in[5]) * dmGain;
+                rr = (in[1] + k * in[2] + kBc * in[4] + k * in[6]) * dmGain;
+            } else {
+                // 3, 5, 6 (5.1), 8 (7.1): nem-AAC formátumokon dmGain == 1.0 (bitre azonos a korábbival),
+                // 5+ csatornás AAC-nél dmGain == 0.32037724 (a korábbi FAAD2 DM_MUL hangerővel azonos)
                 constexpr float k = 0.70710678f;
                 l = in[0]; rr = in[1];
                 if (srcCh >= 3) { l += k * in[2]; rr += k * in[2]; }
                 if (srcCh >= 6) { l += k * in[4]; rr += k * in[5]; }
                 else if (srcCh == 5) { l += k * in[3]; rr += k * in[4]; }
+                if (dmGain != 1.0f) { l *= dmGain; rr *= dmGain; }
             }
             stereoMixBuf_[2 * i] = l;
             stereoMixBuf_[2 * i + 1] = rr;

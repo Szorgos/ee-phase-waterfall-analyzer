@@ -15,7 +15,7 @@
  *  - Kimeneti mintavételi frekvencia: 44,1 kHz-es DSD család → 88 200 Hz; 48 kHz-es DSD család → 96 000 Hz.
  *  - Tizedelési arány: D = dsdSampleRate / pcmSampleRate (pl. DSD64 → D = 32, DSD128 → D = 64, DSD256 → D = 128).
  *  - Ablakfüggvény: páratlan hosszúságú (Type-I, 0 késésű) Kaiser-ablakos sinc, célzott zárósáv-csillapítás
- *    A_s ≈ 150 dB (béta = 15,5), 8 bites LUT és összegzés double pontossággal.
+ *    A_s ≈ 178 dB (béta = 18,5), 8 bites LUT és összegzés double pontossággal.
  *  - Áteresztési határ: f_p = 20 000 Hz (áteresztő sávbeli hullámzás < ±0,01 dB).
  *  - Vágási (félmagasságú) frekvencia: f_c = 31 000 Hz; zárósáv kezdete: f_s < 42 000 Hz (< Nyquist: 44 100 Hz).
  *  - Erősítés: DSD bit '1' -> +1, '0' -> -1; a FIR együtthatók összege pontosan 1.0, a kimenet ×2 (+6,02 dB,
@@ -666,7 +666,7 @@ inline double besselI0(double x) {
  *
  * Matematikai modell:
  *  - A szűrő együtthatóit a kód számolja: páratlan aktív hosszúságú (Type-I, pontosan 0 késésű) Kaiser-ablakos
- *    ideális aluláteresztő sinc (f_c = 31 kHz, áteresztés 20 kHz-ig sík, zárósáv ~150 dB -> béta = 15,5).
+ *    ideális aluláteresztő sinc (f_c = 31 kHz, áteresztés 20 kHz-ig sík, zárósáv ~178 dB -> béta = 18,5).
  *  - A szűrő hossza T_bytes * 8 DSD minta (coeffs_[0] = 0, szimmetria-középpont: halfFilterBytes * 8);
  *    egy PCM minta előállításához D / 8 új bájt lép be.
  *  - Minden 8 bitnyi csoporthoz (minden szűrőbájthoz) 256 előre számolt double összeget tárolunk (±1.0 súlyokkal),
@@ -685,11 +685,11 @@ public:
     static constexpr double kOutputGain = 2.0;
 
     /**
-     * Ettől a tizedelési aránytól (DSD256 → 88,2 kHz: 128) kétfokozatú a tizedelés: (A) rövid FIR az 1 bites jelen a
+     * Ettől a tizedelési aránytól (DSD128 → 88,2 kHz: 64) kétfokozatú a tizedelés: (A) rövid FIR az 1 bites jelen a
      * kimenet 8-szorosára (705,6 / 768 kHz), (B) a fenti egyfokozatúval azonos időtartamú és menetű FIR a kimenetre.
-     * DSD256–DSD1024-en a kétfokozatú út kis L1/L2-be férő A-LUT-tal és vektorizálható B-FIR-rel fut.
+     * DSD128–DSD1024-en a kétfokozatú út kis L1/L2-be férő A-LUT-tal és vektorizálható B-FIR-rel fut.
      */
-    static constexpr uint32_t kTwoStageMinDecim = 128;
+    static constexpr uint32_t kTwoStageMinDecim = 64;
     static constexpr uint32_t kFilterHalfPcmSpan = 25u;    // 50 PCM keret (aktív páratlan hossz: 50*D - 1 tap)
     static constexpr uint32_t kStageAHalfGroups = 7u;      // 14 köztes minta (aktív páratlan hossz)
     static constexpr double kStageABeta = 18.5;            // ~178 dB zárósáv az A-fokozatban is
@@ -706,7 +706,7 @@ public:
         if (twoStage_) return initTwoStage();
 
         // Páratlan aktív hosszúságú (Type-I) szimmetrikus FIR:
-        // filterBytes_ = 2 * kFilterHalfPcmSpan * step (42 PCM keret -> DSD64-nél 1344 tap, aktív 1343 tap).
+        // filterBytes_ = 2 * kFilterHalfPcmSpan * step (50 PCM keret -> DSD64-nél 1600 tap, aktív 1599 tap).
         // A szimmetria-középpont pontosan az n = halfFilterBytes_ * 8 egész DSD bit (0,000 minta késés).
         preRollBytes_ = kFilterHalfPcmSpan * bytesPerPcmFrame_;
         postRollBytes_ = preRollBytes_;
@@ -744,7 +744,7 @@ public:
     uint32_t postRollBytes() const { return postRollBytes_; }
     const std::vector<double>& coeffs() const { return coeffs_; }
 
-    /** Kétfokozatú-e (DSD256 és fölötte). */
+    /** Kétfokozatú-e (DSD128 és fölötte). */
     bool twoStage() const { return twoStage_; }
 
     /** Szűrőállapot alaphelyzetbe állítása DSD csenddel (tekerés előtt vagy fájl elején). */
@@ -894,12 +894,12 @@ private:
     }
 
     /**
-     * Kétfokozatú tizedelés (DSD256 / DSD512 / DSD1024). Köztes mintavétel: a kimenet 8-szorosa (705,6 / 768 kHz).
-     *  A: az 1 bites jelen, 2*kStageAHalfGroups köztes minta hosszú Type-I FIR (double bájt-LUT), ~150 dB zárósáv.
-     *  B: a köztes jelen az egyfokozatúval azonos menetű Type-I double FIR (31 kHz, β = 15,5, 42 kimeneti periódus).
+     * Kétfokozatú tizedelés (DSD128 / DSD256 / DSD512 / DSD1024). Köztes mintavétel: a kimenet 8-szorosa (705,6 / 768 kHz).
+     *  A: az 1 bites jelen, 2*kStageAHalfGroups (14) köztes minta hosszú Type-I FIR (double bájt-LUT), ~178 dB zárósáv.
+     *  B: a köztes jelen az egyfokozatúval azonos menetű Type-I double FIR (31 kHz, β = 18,5, 50 kimeneti periódus).
      */
     bool initTwoStage() {
-        bpi_ = bytesPerPcmFrame_ / 8u;                                    // bájt / köztes minta (DSD256: 2, DSD512: 4, DSD1024: 8)
+        bpi_ = bytesPerPcmFrame_ / 8u;                                    // bájt / köztes minta (DSD128: 1, DSD256: 2, DSD512: 4, DSD1024: 8)
         const double ri = 8.0 * static_cast<double>(pcmRate_);           // köztes mintavétel
         const uint32_t aHalfBytes = kStageAHalfGroups * bpi_;
         aBytes_ = 2u * aHalfBytes;
@@ -994,7 +994,7 @@ private:
     std::vector<double> coeffs_;
     std::vector<double> lut_;
     std::vector<uint8_t> history_;
-    // kétfokozatú út (DSD256 / DSD512 / DSD1024)
+    // kétfokozatú út (DSD128 / DSD256 / DSD512 / DSD1024)
     bool twoStage_ = false;
     uint32_t bpi_ = 0, aBytes_ = 0, bTaps_ = 0, aHead_ = 0, bHead_ = 0, byteCount_ = 0;
     std::vector<double> aLut_, bCoeffs_, bHist_;

@@ -495,9 +495,35 @@ static void testDownmix() {
     const float k = 0.70710678f;
     const float wantL = 0.1f + k * 0.3f + k * 0.05f, wantR = 0.2f + k * 0.3f + k * 0.07f;
     CHECK(b.size() == 200 && std::abs(b[0] - wantL) < 1e-6f && std::abs(b[1] - wantR) < 1e-6f,
-          "5.1: bal %.4f (várt %.4f), jobb %.4f (várt %.4f), az LFE kimarad", b[0], wantL, b[1], wantR);
+          "5.1 WAV: bal %.4f (várt %.4f), jobb %.4f (várt %.4f), bitre a régi kimenet, az LFE kimarad", b[0], wantL, b[1], wantR);
     p1.stop();
     p2.stop();
+
+    // 3, 4 (Quad), 5 és 7 (6.1) csatornás WAV lekeverés (3/5/6 ch bitre a régi, 4 ch Quad normalizált, 7 ch BC középen)
+    const auto checkWavMix = [&](const char* tag, uint16_t ch, const std::vector<float>& frame, float expL, float expR) {
+        const std::string path = tmpPath((std::string("aq_player_mix_") + tag + ".wav").c_str());
+        std::vector<float> buf;
+        for (size_t i = 0; i < sr / 20; ++i) buf.insert(buf.end(), frame.begin(), frame.end());
+        writeWavFloat(path, sr, ch, buf);
+        auto* o = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(o) };
+        p.open(path);
+        const std::vector<float> got = pullFrames(p, *o, 64);
+        p.stop();
+        std::error_code ec2;
+        fs::remove(path, ec2);
+        CHECK(got.size() == 128 && std::abs(got[0] - expL) < 1e-6f && std::abs(got[1] - expR) < 1e-6f,
+              "%s (%uch WAV): bal %.4f (várt %.4f), jobb %.4f (várt %.4f)", tag, ch, got.empty() ? 0.0f : got[0], expL,
+              got.size() < 2 ? 0.0f : got[1], expR);
+    };
+    checkWavMix("3ch", 3, { 0.1f, 0.2f, 0.3f }, 0.1f + k * 0.3f, 0.2f + k * 0.3f);
+    checkWavMix("4ch_quad", 4, { 0.1f, 0.2f, 0.3f, 0.4f }, (0.1f + k * 0.3f) / (1.0f + k), (0.2f + k * 0.4f) / (1.0f + k));
+    checkWavMix("5ch", 5, { 0.1f, 0.2f, 0.3f, 0.05f, 0.07f }, 0.1f + k * 0.3f + k * 0.05f, 0.2f + k * 0.3f + k * 0.07f);
+    // 6.1 (L, R, C, LFE, BC, SL, SR): BC mindkét oldalra 0,5-tel, SL balra, SR jobbra, LFE kimarad
+    checkWavMix("7ch_61", 7, { 0.1f, 0.2f, 0.3f, 0.9f, 0.4f, 0.05f, 0.07f },
+                0.1f + k * 0.3f + 0.5f * 0.4f + k * 0.05f,
+                0.2f + k * 0.3f + 0.5f * 0.4f + k * 0.07f);
+
     std::error_code ec;
     fs::remove(mono, ec);
     fs::remove(surround, ec);
@@ -2442,6 +2468,372 @@ static void testDsd580Quality() {
         }
         std::error_code ec;
         fs::remove(p, ec);
+    }
+}
+
+static void testAac580Fixes() {
+    std::printf("\n[AAC-580] elst/iTunSMPB, valódi 5.1 + hangerő-védelem, <=24 kHz LC vs HE-AAC ADTS, sérült csomag, töredezett MP4\n");
+
+    // Minimális legális AAC-LC raw_data_block (1ch mono csend: ID_SCE + ics_info(pred=0) + pulse/tns/gain=0 + ID_END = 4 bájt)
+    const std::vector<uint8_t> kSilentMono = { 0x00u, 0x00u, 0x00u, 0x07u };
+    // Minimális legális 5.1 AAC-LC raw_data_block (ID_SCE + ID_CPE + ID_CPE + ID_LFE + ID_END)
+    std::vector<uint8_t> silent51;
+    {
+        uint32_t acc = 0;
+        int bits = 0;
+        auto put = [&](uint32_t v, int n) {
+            for (int i = n - 1; i >= 0; --i) {
+                acc = (acc << 1) | ((v >> i) & 1u);
+                if (++bits == 8) { silent51.push_back(static_cast<uint8_t>(acc & 0xFFu)); bits = 0; }
+            }
+        };
+        auto putIcs0 = [&]() { put(0, 8); put(0, 1); put(0, 2); put(0, 1); put(0, 6); put(0, 1); put(0, 1); put(0, 1); put(0, 1); };
+        put(0, 3); put(0, 4); putIcs0();
+        put(1, 3); put(0, 4); put(0, 1); putIcs0(); putIcs0();
+        put(1, 3); put(1, 4); put(0, 1); putIcs0(); putIcs0();
+        put(3, 3); put(0, 4); putIcs0();
+        put(7, 3);
+        if (bits > 0) silent51.push_back(static_cast<uint8_t>((acc << (8 - bits)) & 0xFFu));
+    }
+
+    auto makeAdtsFrame = [](uint8_t srIdx, uint8_t chCfg, const std::vector<uint8_t>& payload) {
+        const uint32_t flen = static_cast<uint32_t>(7u + payload.size());
+        std::vector<uint8_t> out(flen);
+        out[0] = 0xFFu;
+        out[1] = 0xF1u;
+        out[2] = static_cast<uint8_t>((1u << 6) | ((srIdx & 0x0Fu) << 2) | ((chCfg >> 2) & 0x01u));
+        out[3] = static_cast<uint8_t>(((chCfg & 0x03u) << 6) | ((flen >> 11) & 0x03u));
+        out[4] = static_cast<uint8_t>((flen >> 3) & 0xFFu);
+        out[5] = static_cast<uint8_t>(((flen & 0x07u) << 5) | 0x1Fu);
+        out[6] = 0xFCu;
+        std::memcpy(out.data() + 7, payload.data(), payload.size());
+        return out;
+    };
+
+    // 1. Alacsony mintavétel (16 kHz AAC-LC ADTS): NEM duplázódhat 32 kHz-re!
+    {
+        const std::string p = tmpPath("aq_aac_16k_lc.aac");
+        std::vector<uint8_t> adts;
+        const auto fr = makeAdtsFrame(8u /* 16000 Hz */, 1u, kSilentMono);
+        for (int i = 0; i < 10; ++i) adts.insert(adts.end(), fr.begin(), fr.end());
+        { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(adts.data()), static_cast<std::streamsize>(adts.size())); }
+        std::string err;
+        auto d = openDecoder(p, &err);
+        CHECK(d && d->sampleRate() == 16000u && d->channels() == 1u,
+              "ADTS 16 kHz AAC-LC: nem duplázódik (%u Hz, várt 16000 Hz)", d ? d->sampleRate() : 0u);
+        std::error_code ec; fs::remove(p, ec);
+    }
+
+    // 2. Valódi 5.1 AAC (downMatrix = 0 -> 6 csatorna)
+    {
+        const std::string p = tmpPath("aq_aac_51.aac");
+        std::vector<uint8_t> adts;
+        const auto fr = makeAdtsFrame(4u /* 44100 Hz */, 6u /* 5.1 */, silent51);
+        for (int i = 0; i < 10; ++i) adts.insert(adts.end(), fr.begin(), fr.end());
+        { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(adts.data()), static_cast<std::streamsize>(adts.size())); }
+        std::string err;
+        auto d = openDecoder(p, &err);
+        CHECK(d && d->channels() == 6u && d->sampleRate() == 44100u &&
+              std::abs(d->downmixGain() - 0.32037724f) < 1e-6f,
+              "ADTS 5.1 AAC: valódi 6 csatorna (kapott: %u ch, %u Hz, dmGain=%.6f)",
+              d ? d->channels() : 0u, d ? d->sampleRate() : 0u, d ? d->downmixGain() : 0.0f);
+        std::error_code ec; fs::remove(p, ec);
+    }
+
+    // 2b. 4.0 AAC (L, R, C, Cs): fourChannelIsLrcCs() == true, a FilePlayer-ben szimmetrikus C/Cs keverés túlvezérlés nélkül
+    {
+        std::vector<uint8_t> silent40;
+        {
+            uint32_t acc = 0; int bits = 0;
+            auto put = [&](uint32_t v, int n) {
+                for (int i = n - 1; i >= 0; --i) {
+                    acc = (acc << 1) | ((v >> i) & 1u);
+                    if (++bits == 8) { silent40.push_back(static_cast<uint8_t>(acc & 0xFFu)); bits = 0; }
+                }
+            };
+            auto putIcs0 = [&]() { put(0, 8); put(0, 1); put(0, 2); put(0, 1); put(0, 6); put(0, 1); put(0, 1); put(0, 1); put(0, 1); };
+            put(0, 3); put(0, 4); putIcs0();                 // ID_SCE (C)
+            put(1, 3); put(0, 4); put(0, 1); putIcs0(); putIcs0(); // ID_CPE (L, R)
+            put(0, 3); put(1, 4); putIcs0();                 // ID_SCE (Cs)
+            put(7, 3);
+            if (bits > 0) silent40.push_back(static_cast<uint8_t>((acc << (8 - bits)) & 0xFFu));
+        }
+        const std::string p = tmpPath("aq_aac_40.aac");
+        std::vector<uint8_t> adts;
+        const auto fr = makeAdtsFrame(4u, 4u /* 4.0: C, L, R, Cs */, silent40);
+        for (int i = 0; i < 10; ++i) adts.insert(adts.end(), fr.begin(), fr.end());
+        { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(adts.data()), static_cast<std::streamsize>(adts.size())); }
+        std::string err;
+        auto d = openDecoder(p, &err);
+        CHECK(d && d->channels() == 4u && d->fourChannelIsLrcCs() && d->downmixGain() == 1.0f,
+              "ADTS 4.0 AAC (L,R,C,Cs): 4 ch, fourChannelIsLrcCs=%d", d ? (d->fourChannelIsLrcCs() ? 1 : 0) : 0);
+        std::error_code ec; fs::remove(p, ec);
+    }
+
+    // 3. Implicit SBR HE-AAC ADTS (22050 Hz core + ID_FIL EXT_SBR_DATA -> 44100 Hz, magas hangok megmaradnak!)
+    {
+        std::vector<uint8_t> sbrPayload;
+        {
+            uint32_t acc = 0; int bits = 0;
+            auto put = [&](uint32_t v, int n) {
+                for (int i = n - 1; i >= 0; --i) {
+                    acc = (acc << 1) | ((v >> i) & 1u);
+                    if (++bits == 8) { sbrPayload.push_back(static_cast<uint8_t>(acc & 0xFFu)); bits = 0; }
+                }
+            };
+            put(0, 3); put(0, 4); put(0, 8); put(0, 1); put(0, 2); put(0, 1); put(0, 6); put(0, 1); put(0, 1); put(0, 1); put(0, 1);
+            put(6, 3); put(6, 4); // ID_FIL, count=6
+            put(0xDu, 4);         // EXT_SBR_DATA
+            put(1u, 1);           // bs_header_flag = 1
+            put(1u, 1); put(5u, 4); put(0u, 4); put(0u, 3); put(0u, 2); put(0u, 1); put(0u, 1);
+            put(0u, 1);           // reserved
+            put(0u, 2); put(0u, 2); put(0u, 1); // FIXFIX, 1 env, freq_res=0
+            put(0u, 2); put(0u, 2); put(0u, 7); put(0u, 5); put(0u, 5);
+            put(7, 3);            // ID_END
+            if (bits > 0) sbrPayload.push_back(static_cast<uint8_t>((acc << (8 - bits)) & 0xFFu));
+        }
+        const std::string p = tmpPath("aq_aac_implicit_sbr.aac");
+        std::vector<uint8_t> adts;
+        const auto fr = makeAdtsFrame(7u /* 22050 Hz core */, 1u, sbrPayload);
+        for (int i = 0; i < 10; ++i) adts.insert(adts.end(), fr.begin(), fr.end());
+        { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(adts.data()), static_cast<std::streamsize>(adts.size())); }
+        std::string err;
+        auto d = openDecoder(p, &err);
+        CHECK(d && d->sampleRate() == 44100u,
+              "ADTS implicit SBR HE-AAC (22050 Hz core): SBR felismerve, 44100 Hz kimenet (kapott: %u Hz)",
+              d ? d->sampleRate() : 0u);
+        std::error_code ec; fs::remove(p, ec);
+    }
+
+    auto box = [](const char* fourcc, const std::vector<uint8_t>& body) {
+        std::vector<uint8_t> b;
+        be32(b, static_cast<uint32_t>(8 + body.size()));
+        b.insert(b.end(), fourcc, fourcc + 4);
+        b.insert(b.end(), body.begin(), body.end());
+        return b;
+    };
+    auto concat = [](std::initializer_list<std::vector<uint8_t>> parts) {
+        std::vector<uint8_t> r;
+        for (const auto& x : parts) r.insert(r.end(), x.begin(), x.end());
+        return r;
+    };
+    const std::vector<uint8_t> esdsBody = {
+        0,0,0,0, 0x03, 22, 0,1, 0, 0x04, 17, 0x40, 0x15, 0,0,0, 0,0,0,0, 0,0,0,0, 0x05, 2, 0x12, 0x08
+    };
+    std::vector<uint8_t> mp4aBody(28, 0);
+    mp4aBody[17] = 1;
+    mp4aBody[24] = 0xAC; mp4aBody[25] = 0x44;
+    {
+        auto esds = box("esds", esdsBody);
+        mp4aBody.insert(mp4aBody.end(), esds.begin(), esds.end());
+    }
+    auto stsdBox = box("stsd", concat({ {0,0,0,0, 0,0,0,1}, box("mp4a", mp4aBody) }));
+    std::vector<uint8_t> mvhdBody(96, 0);
+    mvhdBody[12] = 0; mvhdBody[13] = 0; mvhdBody[14] = 0xAC; mvhdBody[15] = 0x44;
+    std::vector<uint8_t> tkhdBody(84, 0);
+    tkhdBody[15] = 1;
+    std::vector<uint8_t> mdhdBody(24, 0);
+    mdhdBody[12] = 0; mdhdBody[13] = 0; mdhdBody[14] = 0xAC; mdhdBody[15] = 0x44;
+
+    // 4. MP4 elst (üres kezdő edit + elst elsőbbsége iTunSMPB-vel szemben) + 0-bájtos sérült csomag
+    {
+        const int nPkts = 12;
+        std::vector<uint8_t> mdatData;
+        std::vector<uint8_t> stszBody = { 0,0,0,0, 0,0,0,0 };
+        be32(stszBody, nPkts);
+        for (int i = 0; i < nPkts; ++i) {
+            if (i == 5) {
+                be32(stszBody, 0);
+            } else {
+                be32(stszBody, static_cast<uint32_t>(kSilentMono.size()));
+                mdatData.insert(mdatData.end(), kSilentMono.begin(), kSilentMono.end());
+            }
+        }
+        std::vector<uint8_t> sttsBody = { 0,0,0,0, 0,0,0,1 };
+        be32(sttsBody, nPkts); be32(sttsBody, 1024);
+        std::vector<uint8_t> stscBody = { 0,0,0,0, 0,0,0,1, 0,0,0,1 };
+        be32(stscBody, nPkts); be32(stscBody, 1);
+
+        std::vector<uint8_t> elstBody = { 0,0,0,0, 0,0,0,2 };
+        be32(elstBody, 1000); be32(elstBody, 0xFFFFFFFFu); be32(elstBody, 0x00010000u);
+        be32(elstBody, 5000); be32(elstBody, 2048);        be32(elstBody, 0x00010000u);
+
+        const std::string smpb = " 00000000 00000800 00000000 0000000000000BB8 00000000 00000000 00000000 00000000";
+        std::vector<uint8_t> nameBox = box("name", concat({ {0,0,0,0}, std::vector<uint8_t>{'i','T','u','n','S','M','P','B'} }));
+        std::vector<uint8_t> dataBox = box("data", concat({ {0,0,0,1, 0,0,0,0}, std::vector<uint8_t>(smpb.begin(), smpb.end()) }));
+        auto ilstBox = box("ilst", box("----", concat({ nameBox, dataBox })));
+        auto udtaBox = box("udta", box("meta", concat({ {0,0,0,0}, ilstBox })));
+
+        auto buildMp4 = [&](uint32_t dataOff) {
+            std::vector<uint8_t> stcoBody = { 0,0,0,0, 0,0,0,1 };
+            be32(stcoBody, dataOff);
+            auto stbl = box("stbl", concat({ stsdBox, box("stts", sttsBody), box("stsc", stscBody), box("stsz", stszBody), box("stco", stcoBody) }));
+            auto mdia = box("mdia", concat({ box("mdhd", mdhdBody), box("minf", stbl) }));
+            auto trak = box("trak", concat({ box("tkhd", tkhdBody), box("edts", box("elst", elstBody)), mdia }));
+            auto moov = box("moov", concat({ box("mvhd", mvhdBody), trak, udtaBox }));
+            return concat({ box("ftyp", { 'M','4','A',' ', 0,0,0,0 }), moov, box("mdat", mdatData) });
+        };
+        auto pass1 = buildMp4(0);
+        const uint32_t realOff = static_cast<uint32_t>(pass1.size() - mdatData.size());
+        auto mp4 = buildMp4(realOff);
+
+        const std::string p = tmpPath("aq_aac_elst_dmg.m4a");
+        { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(mp4.data()), static_cast<std::streamsize>(mp4.size())); }
+        std::string err;
+        auto d = openDecoder(p, &err);
+        const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        bool leadZero = pcm.size() >= 1000 && std::all_of(pcm.begin(), pcm.begin() + 1000, [](float v) { return v == 0.0f; });
+        CHECK(d && d->totalFrames() == 6000u && pcm.size() == 6000u && leadZero,
+              "MP4 elst (elsőbbség iTunSMPB előtt) + üres edit + 0-bájtos sérült csomag: %zu == 6000 keret, csend=%d",
+              pcm.size(), leadZero ? 1 : 0);
+        std::error_code ec; fs::remove(p, ec);
+    }
+
+    // 5. Töredezett MP4 (moof / traf / tfhd / trun)
+    {
+        const int nPkts = 8;
+        std::vector<uint8_t> mdatData;
+        for (int i = 0; i < nPkts; ++i) mdatData.insert(mdatData.end(), kSilentMono.begin(), kSilentMono.end());
+        auto emptyStbl = box("stbl", concat({
+            stsdBox,
+            box("stts", {0,0,0,0, 0,0,0,0}),
+            box("stsc", {0,0,0,0, 0,0,0,0}),
+            box("stsz", {0,0,0,0, 0,0,0,0, 0,0,0,0}),
+            box("stco", {0,0,0,0, 0,0,0,0})
+        }));
+        std::vector<uint8_t> trexBody(24, 0);
+        trexBody[7] = 1;
+        trexBody[14] = 0x04; trexBody[15] = 0x00;
+        trexBody[19] = static_cast<uint8_t>(kSilentMono.size());
+        auto moov = box("moov", concat({
+            box("mvhd", mvhdBody),
+            box("trak", concat({ box("tkhd", tkhdBody), box("mdia", concat({ box("mdhd", mdhdBody), box("minf", emptyStbl) })) })),
+            box("mvex", box("trex", trexBody))
+        }));
+        auto buildMoof = [&](int32_t dataOff) {
+            std::vector<uint8_t> tfhdBody = { 0, 0x02, 0x00, 0x00, 0,0,0,1 };
+            std::vector<uint8_t> trunBody = { 0, 0x00, 0x00, 0x01 };
+            be32(trunBody, nPkts);
+            be32(trunBody, static_cast<uint32_t>(dataOff));
+            return box("moof", box("traf", concat({ box("tfhd", tfhdBody), box("trun", trunBody) })));
+        };
+        auto moof0 = buildMoof(0);
+        auto moofReal = buildMoof(static_cast<int32_t>(moof0.size() + 8));
+        auto fmp4 = concat({ box("ftyp", { 'i','s','o','m', 0,0,0,0 }), moov, moofReal, box("mdat", mdatData) });
+
+        const std::string p = tmpPath("aq_aac_frag.m4a");
+        { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(fmp4.data()), static_cast<std::streamsize>(fmp4.size())); }
+        std::string err;
+        auto d = openDecoder(p, &err);
+        const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+        CHECK(d && d->sampleRate() == 44100u && pcm.size() == (nPkts - 1) * 1024u,
+              "Töredezett MP4 (moof/traf/trun): megnyitva, %zu keret dekódolva", pcm.size());
+        std::error_code ec; fs::remove(p, ec);
+    }
+
+    // 6. Több médiabejegyzéses elst (nem vágja le a végét), durva mvhd időalap (1000 vs 44100),
+    //    valamint sérült óriási stts és óriási segment_duration (memóriavédelem)
+    {
+        auto buildCustomMp4 = [&](uint32_t mvhdTs, const std::vector<std::pair<uint32_t, uint32_t>>& elstEntries,
+                                  const std::string& smpbStr, uint32_t sttsDelta, bool zeroPkt5) {
+            const int nPkts = 12;
+            std::vector<uint8_t> mdatData;
+            std::vector<uint8_t> stszBody = { 0,0,0,0, 0,0,0,0 };
+            be32(stszBody, nPkts);
+            for (int i = 0; i < nPkts; ++i) {
+                if (zeroPkt5 && i == 5) {
+                    be32(stszBody, 0);
+                } else {
+                    be32(stszBody, static_cast<uint32_t>(kSilentMono.size()));
+                    mdatData.insert(mdatData.end(), kSilentMono.begin(), kSilentMono.end());
+                }
+            }
+            std::vector<uint8_t> sttsBody = { 0,0,0,0, 0,0,0,1 };
+            be32(sttsBody, nPkts); be32(sttsBody, sttsDelta);
+            std::vector<uint8_t> stscBody = { 0,0,0,0, 0,0,0,1, 0,0,0,1 };
+            be32(stscBody, nPkts); be32(stscBody, 1);
+
+            std::vector<uint8_t> elstBody = { 0,0,0,0 };
+            be32(elstBody, static_cast<uint32_t>(elstEntries.size()));
+            for (const auto& [dur, mt] : elstEntries) {
+                be32(elstBody, dur); be32(elstBody, mt); be32(elstBody, 0x00010000u);
+            }
+            std::vector<uint8_t> mv(96, 0);
+            mv[12] = static_cast<uint8_t>((mvhdTs >> 24) & 0xFFu);
+            mv[13] = static_cast<uint8_t>((mvhdTs >> 16) & 0xFFu);
+            mv[14] = static_cast<uint8_t>((mvhdTs >> 8) & 0xFFu);
+            mv[15] = static_cast<uint8_t>(mvhdTs & 0xFFu);
+
+            std::vector<uint8_t> udtaBox;
+            if (!smpbStr.empty()) {
+                auto nameBox = box("name", concat({ {0,0,0,0}, std::vector<uint8_t>{'i','T','u','n','S','M','P','B'} }));
+                auto dataBox = box("data", concat({ {0,0,0,1, 0,0,0,0}, std::vector<uint8_t>(smpbStr.begin(), smpbStr.end()) }));
+                udtaBox = box("udta", box("meta", concat({ {0,0,0,0}, box("ilst", box("----", concat({ nameBox, dataBox }))) })));
+            }
+            auto make = [&](uint32_t dataOff) {
+                std::vector<uint8_t> stcoBody = { 0,0,0,0, 0,0,0,1 };
+                be32(stcoBody, dataOff);
+                auto stbl = box("stbl", concat({ stsdBox, box("stts", sttsBody), box("stsc", stscBody), box("stsz", stszBody), box("stco", stcoBody) }));
+                auto mdia = box("mdia", concat({ box("mdhd", mdhdBody), box("minf", stbl) }));
+                auto trak = box("trak", concat({ box("tkhd", tkhdBody), box("edts", box("elst", elstBody)), mdia }));
+                auto moov = box("moov", concat({ box("mvhd", mv), trak, udtaBox }));
+                return concat({ box("ftyp", { 'M','4','A',' ', 0,0,0,0 }), moov, box("mdat", mdatData) });
+            };
+            auto p1 = make(0);
+            return make(static_cast<uint32_t>(p1.size() - mdatData.size()));
+        };
+
+        // 6a. Két médiabejegyzéses elst -> az elst nem vágja le a végét (teljes sáv = 11 * 1024 = 11264 keret)
+        {
+            const std::string p = tmpPath("aq_aac_elst_2media.m4a");
+            auto mp4 = buildCustomMp4(44100, { { 2000, 1024 }, { 3000, 3024 } }, "", 1024, false);
+            { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(mp4.data()), static_cast<std::streamsize>(mp4.size())); }
+            auto d = openDecoder(p);
+            const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+            CHECK(d && d->totalFrames() == 11264u && pcm.size() == 11264u,
+                  "MP4 két médiabejegyzéses elst: teljes sáv szól (%zu == 11264 keret)", pcm.size());
+            std::error_code ec; fs::remove(p, ec);
+        }
+
+        // 6b. Durva mvhd időalap (1000 Hz: dur=136 -> ~5998 minta) vs pontos 44100 Hz (dur=6000) + iTunSMPB(6000):
+        //     mindkettő pontosan 6000 keretet ad!
+        {
+            const std::string smpb6000 = " 00000000 00000800 00000000 0000000000001770 00000000 00000000 00000000 00000000";
+            const std::string p1000 = tmpPath("aq_aac_elst_ts1000.m4a");
+            const std::string p44100 = tmpPath("aq_aac_elst_ts44100.m4a");
+            auto m1 = buildCustomMp4(1000,  { { 136,  2048 } }, smpb6000, 1024, false);
+            auto m2 = buildCustomMp4(44100, { { 6000, 2048 } }, smpb6000, 1024, false);
+            { std::ofstream f(p1000, std::ios::binary); f.write(reinterpret_cast<const char*>(m1.data()), static_cast<std::streamsize>(m1.size())); }
+            { std::ofstream f(p44100, std::ios::binary); f.write(reinterpret_cast<const char*>(m2.data()), static_cast<std::streamsize>(m2.size())); }
+            auto d1 = openDecoder(p1000);
+            auto d2 = openDecoder(p44100);
+            CHECK(d1 && d2 && d1->totalFrames() == 6000u && d2->totalFrames() == 6000u,
+                  "MP4 durva mvhd=1000 (%llu) == pontos mvhd=44100 (%llu) == 6000 keret",
+                  d1 ? static_cast<unsigned long long>(d1->totalFrames()) : 0ULL,
+                  d2 ? static_cast<unsigned long long>(d2->totalFrames()) : 0ULL);
+            std::error_code ec; fs::remove(p1000, ec); fs::remove(p44100, ec);
+        }
+
+        // 6c. Óriási stts-különbség (0x7FFFFFFF) sérült 0-bájtos csomaggal + óriási segment_duration (0xFFFFFFFF):
+        //     nem foglal korlátlan memóriát, biztonságosan dekódol.
+        {
+            const std::string p = tmpPath("aq_aac_huge_stts_elst.m4a");
+            auto mp4 = buildCustomMp4(1000, { { 0xFFFFFFFFu, 0xFFFFFFFFu }, { 0xFFFFFFFFu, 0 } }, "", 0x7FFFFFFFu, true);
+            { std::ofstream f(p, std::ios::binary); f.write(reinterpret_cast<const char*>(mp4.data()), static_cast<std::streamsize>(mp4.size())); }
+            auto d = openDecoder(p);
+            std::vector<float> buf(4096);
+            size_t got = 0;
+            if (d) {
+                for (int k = 0; k < 20; ++k) {
+                    const size_t n = d->read(buf.data(), 4096);
+                    if (n == 0) break;
+                    got += n;
+                }
+            }
+            CHECK(d != nullptr && got > 0 && got <= 20 * 4096,
+                  "MP4 óriási stts + óriási elst + sérült csomag: nincs OOM, biztonságos olvasás (%zu keret)", got);
+            std::error_code ec; fs::remove(p, ec);
+        }
     }
 }
 
@@ -6282,6 +6674,7 @@ int main(int argc, char** argv) {
     testDecoder571Fixes();
     testDsdDop();
     testDsd580Quality();
+    testAac580Fixes();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

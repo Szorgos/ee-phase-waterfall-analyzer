@@ -584,6 +584,47 @@ private:
     uint64_t total_ = 0;
 };
 
+/** FAAD2 kimeneti csatornák átrendezése WAV/SMPTE sorrendbe a channel_position alapján. */
+void reorderAacChannelsToWav(float* interleaved, size_t frames, uint32_t ch, const unsigned char* pos) {
+    if (!interleaved || frames == 0 || ch < 3 || ch > 8) return;
+    auto rank = [](unsigned char p) -> int {
+        switch (p) {
+        case FRONT_CHANNEL_LEFT:   return 0;
+        case FRONT_CHANNEL_RIGHT:  return 1;
+        case FRONT_CHANNEL_CENTER: return 2;
+        case LFE_CHANNEL:          return 3;
+        case BACK_CHANNEL_LEFT:    return 4;
+        case BACK_CHANNEL_RIGHT:   return 5;
+        case BACK_CHANNEL_CENTER:  return 6;
+        case SIDE_CHANNEL_LEFT:    return 7;
+        case SIDE_CHANNEL_RIGHT:   return 8;
+        default:                   return 9;
+        }
+    };
+    bool anyKnown = false;
+    for (uint32_t c = 0; c < ch; ++c) {
+        if (pos && rank(pos[c]) < 9) { anyKnown = true; break; }
+    }
+    if (!anyKnown) {
+        detail::reorderChannelsToWav(interleaved, frames, ch, detail::ChannelOrder::Alac);
+        return;
+    }
+    uint8_t order[8];
+    for (uint32_t c = 0; c < ch; ++c) order[c] = static_cast<uint8_t>(c);
+    std::stable_sort(order, order + ch, [&](uint8_t a, uint8_t b) {
+        return rank(pos[a]) < rank(pos[b]);
+    });
+    bool identity = true;
+    for (uint32_t c = 0; c < ch; ++c) if (order[c] != c) { identity = false; break; }
+    if (identity) return;
+    float tmp[8];
+    for (size_t f = 0; f < frames; ++f) {
+        float* p = interleaved + f * ch;
+        for (uint32_t c = 0; c < ch; ++c) tmp[c] = p[c];
+        for (uint32_t c = 0; c < ch; ++c) p[c] = tmp[order[c]];
+    }
+}
+
 /**
  * MP4 / M4A / CAF konténer alapú dekóder: támogatja az ALAC ('alac' MP4 és CAF) és az AAC ('mp4a' + 'esds', FAAD2)
  * hangsávokat, külön trak-feldolgozással (fejezet- és borító-sávok nem zavarják), ilst címkékkel és borítóval.
@@ -597,6 +638,7 @@ public:
 
         if (!file_.seek(0, SEEK_END)) return false;
         const uint64_t fileSize = file_.tell();
+        fileSize_ = fileSize;
         if (fileSize <= 8) return false;
         if (!file_.seek(0, SEEK_SET)) return false;
 
@@ -630,24 +672,54 @@ public:
             return seek(0);
         }
 
-        // MP4 AAC (FAAD2)
+        // MP4 AAC (FAAD2): először implicit SBR engedélyezéssel vizsgáljuk az első csomagokat,
+        // hogy a HE-AAC magas hangjai soha ne vesszenek el; csak akkor kapcsoljuk ki a felesleges duplázást,
+        // ha a folyamban tényleg nincs SBR (NO_SBR_UPSAMPLED).
+        dontUpsampleImplicitSbr_ = false;
+        aacSbrMode_ = NO_SBR;
         if (!initAac()) return false;
 
-        // Az első nem üres csomag dekódolása megadja a valós kimeneti rátát, csatornaszámot és SBR-skálát
         uint32_t decodedSr = 0, decodedCh = 0;
         size_t firstFrames = 0;
         size_t firstIdx = 0;
+        bool sawRealSbr = false;
+        bool sawForcedUpsample = false;
         const size_t probeLimit = std::min<size_t>(packets_.size(), 8);
         for (size_t i = 0; i < probeLimit; ++i) {
             uint32_t sr = 0, ch = 0;
             size_t outF = 0;
-            if (!decodeAacPacket(i, &sr, &ch, &outF)) continue;
-            if (outF > 0 && sr > 0 && ch > 0) {
+            unsigned char sbr = NO_SBR;
+            if (!decodeAacPacket(i, &sr, &ch, &outF, &sbr)) continue;
+            if (sbr == SBR_UPSAMPLED || sbr == SBR_DOWNSAMPLED) {
+                sawRealSbr = true;
+                aacSbrMode_ = sbr;
+            } else if (sbr == NO_SBR_UPSAMPLED) {
+                sawForcedUpsample = true;
+            }
+            if (firstFrames == 0 && outF > 0 && sr > 0 && ch > 0) {
                 decodedSr = sr;
                 decodedCh = ch;
                 firstFrames = outF;
                 firstIdx = i;
-                break;
+            }
+        }
+        if (!sawRealSbr && sawForcedUpsample) {
+            dontUpsampleImplicitSbr_ = true;
+            aacSbrMode_ = NO_SBR;
+            if (!initAac()) return false;
+            decodedSr = decodedCh = 0;
+            firstFrames = firstIdx = 0;
+            for (size_t i = 0; i < probeLimit; ++i) {
+                uint32_t sr = 0, ch = 0;
+                size_t outF = 0;
+                if (!decodeAacPacket(i, &sr, &ch, &outF)) continue;
+                if (outF > 0 && sr > 0 && ch > 0) {
+                    decodedSr = sr;
+                    decodedCh = ch;
+                    firstFrames = outF;
+                    firstIdx = i;
+                    break;
+                }
             }
         }
         if (decodedSr == 0 || decodedCh == 0 || firstFrames == 0) return false;
@@ -655,7 +727,8 @@ public:
         sampleRate_ = decodedSr;
         channels_ = decodedCh;
         bitDepth_ = 0;   // veszteséges (AAC)
-        aacPrimePackets_ = firstIdx;   // a FAAD2 első frame <= 1 csomagja(i) 0 mintát adnak ki (MDCT priming)
+        aacPrimePackets_ = firstIdx;   // a FAAD2 első csomagja 0 mintát ad ki (MDCT priming)
+        aacDefaultFrames_ = static_cast<uint32_t>(firstFrames);
 
         // SBR (HE-AAC) vagy eltérő timescale esetén a csomagok kimeneti keretszámának igazítása,
         // a priming csomagok 0 kimeneti kerettel szerepelnek, így a startFrame egzaktul a dekódolt PCM pozíció
@@ -688,13 +761,123 @@ public:
             rawTotalFrames_ = cur;
         }
 
-        // Gapless vágás (iTunSMPB), ha érvényes és beleesik a nyers tartományba
+        // Szünetmentes vágás: az MP4 elst az első (ha pontosan 1 médiabejegyzése van és tartományon belül esik),
+        // különben az iTunSMPB (HE-AAC-nál is). A FAAD2 az első csomagot (aacPrimePackets_ * firstFrames) elnyeli,
+        // míg az SBR QMF szűrőbank +962 (dual-rate) ill. +481 (single-rate) minta késést ad hozzá.
+        const int64_t primeSamples = static_cast<int64_t>(aacPrimePackets_) * static_cast<int64_t>(firstFrames);
+        const int64_t sbrDelay = (aacSbrMode_ == SBR_UPSAMPLED) ? 962 : (aacSbrMode_ == SBR_DOWNSAMPLED ? 481 : 0);
+        const int64_t faadNetShift = primeSamples - sbrDelay;
+
+        // iTunSMPB kimeneti rátára skálázott értékei (durva mvhd időalapnál és elst nélküli esetnél is használjuk)
+        uint64_t smpbDelayOut = aacDelay_;
+        uint64_t smpbValidOut = aacValidFrames_;
+        if (smpbValidOut > 0 && scaleNum == 2 && scaleDen == 1 &&
+            smpbValidOut <= (rawTotalFrames_ * 3ULL) / 4ULL &&
+            smpbValidOut * 2ULL <= rawTotalFrames_ + firstFrames * 4ULL) {
+            smpbDelayOut *= 2ULL;
+            smpbValidOut *= 2ULL;
+        }
+        const uint64_t rawSttsTotalOut = rawTotalFrames_ + static_cast<uint64_t>(primeSamples);
+
+        leadSilenceFrames_ = 0;
         skipStart_ = 0;
         totalFrames_ = rawTotalFrames_;
-        if (aacValidFrames_ > 0 && scaleNum == 1 && scaleDen == 1 &&
-            aacDelay_ < 16384 && aacDelay_ + aacValidFrames_ <= rawTotalFrames_) {
-            skipStart_ = aacDelay_;
-            totalFrames_ = aacValidFrames_;
+
+        bool appliedElst = false;
+        if (!elst_.empty()) {
+            const uint64_t maxLeadFrames = static_cast<uint64_t>(sampleRate_) * 600ULL; // legfeljebb 10 perc kezdő csend
+            const double maxReasonableDur = static_cast<double>(rawTotalFrames_ + firstFrames * 4ULL) +
+                                            static_cast<double>(maxLeadFrames);
+            uint64_t leadSil = 0;
+            int mediaEntryCount = 0;
+            int64_t mediaTime = 0;
+            uint64_t segDur = 0;
+            bool elstValid = true;
+            for (const auto& e : elst_) {
+                if (e.mediaTime < 0) {
+                    if (mediaEntryCount == 0 && e.segmentDuration > 0 && movieTimescale_ > 0) {
+                        const double dLead = static_cast<double>(e.segmentDuration) * static_cast<double>(sampleRate_) /
+                                             static_cast<double>(movieTimescale_);
+                        if (!std::isfinite(dLead) || dLead < 0.0 || dLead > static_cast<double>(maxLeadFrames)) {
+                            elstValid = false;
+                            break;
+                        }
+                        const uint64_t add = static_cast<uint64_t>(std::llround(dLead));
+                        if (add > maxLeadFrames - leadSil) {
+                            elstValid = false;
+                            break;
+                        }
+                        leadSil += add;
+                    }
+                } else {
+                    ++mediaEntryCount;
+                    if (mediaEntryCount == 1) {
+                        mediaTime = e.mediaTime;
+                        segDur = e.segmentDuration;
+                    }
+                }
+            }
+            // Csak pontosan 1 médiabejegyzésnél alkalmazzuk az elst-et; több bejegyzésnél a teljes sáv marad
+            if (elstValid && mediaEntryCount == 1) {
+                const uint32_t mediaTs = trackTimescale_ > 0 ? trackTimescale_ : sampleRate_;
+                const double dMedia = static_cast<double>(mediaTime) * static_cast<double>(sampleRate_) /
+                                      static_cast<double>(mediaTs);
+                if (std::isfinite(dMedia) && dMedia >= 0.0 && dMedia <= maxReasonableDur) {
+                    const int64_t mediaOut = static_cast<int64_t>(std::llround(dMedia));
+                    const int64_t skip = mediaOut - faadNetShift;
+                    const uint64_t skipU = (skip > 0) ? static_cast<uint64_t>(skip) : 0ULL;
+                    uint64_t playFrames = (rawTotalFrames_ > skipU) ? (rawTotalFrames_ - skipU) : 0ULL;
+                    bool durOk = true;
+                    if (segDur > 0 && movieTimescale_ > 0) {
+                        const double dDur = static_cast<double>(segDur) * static_cast<double>(sampleRate_) /
+                                            static_cast<double>(movieTimescale_);
+                        if (!std::isfinite(dDur) || dDur <= 0.0 || dDur > maxReasonableDur) {
+                            durOk = false;
+                        } else {
+                            uint64_t durOut = static_cast<uint64_t>(std::llround(dDur));
+                            // Durva mvhd időalapnál (pl. 600 vagy 1000 Hz) ±1 mvhd-ütem kerekítés lehet:
+                            // ha az iTunSMPB vagy a sáv saját stts-hossza 1 ütemen belül egyezik, a mintapontosat használjuk.
+                            const uint64_t mvhdTick = (movieTimescale_ < sampleRate_)
+                                                          ? ((sampleRate_ + movieTimescale_ - 1u) / movieTimescale_)
+                                                          : 0ULL;
+                            if (mvhdTick > 0) {
+                                auto nearTick = [&](uint64_t a, uint64_t b) {
+                                    return (a >= b ? a - b : b - a) <= mvhdTick;
+                                };
+                                const uint64_t trackNet = (rawSttsTotalOut > static_cast<uint64_t>(mediaOut))
+                                                              ? (rawSttsTotalOut - static_cast<uint64_t>(mediaOut))
+                                                              : 0ULL;
+                                if (smpbValidOut > 0 && nearTick(durOut, smpbValidOut)) {
+                                    durOut = smpbValidOut;
+                                } else if (trackNet > 0 && nearTick(durOut, trackNet)) {
+                                    durOut = trackNet;
+                                }
+                            }
+                            if (durOut > 0 && durOut <= rawTotalFrames_ + firstFrames * 4ULL) {
+                                playFrames = durOut;
+                            } else {
+                                durOk = false;
+                            }
+                        }
+                    }
+                    if (durOk && skipU <= rawTotalFrames_ + firstFrames * 2ULL) {
+                        skipStart_ = skipU;
+                        leadSilenceFrames_ = leadSil;
+                        totalFrames_ = leadSilenceFrames_ + playFrames;
+                        appliedElst = true;
+                    }
+                }
+            }
+        }
+
+        if (!appliedElst && smpbValidOut > 0) {
+            const int64_t skip = static_cast<int64_t>(smpbDelayOut) - faadNetShift;
+            const uint64_t skipU = (skip > 0) ? static_cast<uint64_t>(skip) : 0ULL;
+            if (skipU < rawTotalFrames_ + firstFrames * 2ULL &&
+                skipU + smpbValidOut <= rawTotalFrames_ + firstFrames * 4ULL) {
+                skipStart_ = skipU;
+                totalFrames_ = smpbValidOut;
+            }
         }
 
         if (probe) {
@@ -708,12 +891,21 @@ public:
     uint32_t channels() const override { return channels_; }
     uint32_t bitsPerSample() const override { return codec_ == Codec::Alac ? bitDepth_ : 0; }
     uint64_t totalFrames() const override { return totalFrames_; }
+    float downmixGain() const override { return (codec_ == Codec::Aac && channels_ >= 5) ? 0.32037724f : 1.0f; }
+    bool fourChannelIsLrcCs() const override { return channels_ == 4; }
 
     size_t read(float* out, size_t frames) override {
         if (!file_ || currentFrame_ >= totalFrames_) return 0;
         const size_t limit = static_cast<size_t>(std::min<uint64_t>(frames, totalFrames_ - currentFrame_));
         size_t framesRead = 0;
         while (framesRead < limit) {
+            if (currentFrame_ < leadSilenceFrames_) {
+                const size_t sil = static_cast<size_t>(std::min<uint64_t>(limit - framesRead, leadSilenceFrames_ - currentFrame_));
+                std::fill_n(out + framesRead * channels_, sil * channels_, 0.0f);
+                framesRead += sil;
+                currentFrame_ += sil;
+                continue;
+            }
             if (bufOffset_ < bufFrames_) {
                 const size_t toCopy = std::min(limit - framesRead, bufFrames_ - bufOffset_);
                 std::memcpy(out + framesRead * channels_,
@@ -723,22 +915,40 @@ public:
                 bufOffset_ += toCopy;
                 currentFrame_ += toCopy;
             } else {
-                if (currentPkt_ >= packets_.size()) break;
-                const size_t pktIdx = currentPkt_++;
-                if (!decodePacket(pktIdx)) {
-                    // ALAC sérült csomag: a hibás csomag helyén csend, majd folytatás; tartós hiba esetén megállás
-                    if (codec_ == Codec::Alac) {
-                        if (++alacConsecErrors_ >= kMaxAlacConsecErrors) break;
-                        const auto& pkt = packets_[pktIdx];
-                        const size_t n = pkt.frameCount > 0
-                            ? std::min<size_t>(pkt.frameCount, alacFrames_)
-                            : static_cast<size_t>(alacFrames_);
-                        std::fill_n(packetBuf_.data(), n * channels_, 0.0f);
-                        bufFrames_ = n;
-                        bufOffset_ = 0;
-                        continue;
+                if (currentPkt_ >= packets_.size()) {
+                    // Ha az elst/iTunSMPB hossza a FAAD2 1 csomagos elnyelése miatt a csomagok végén túlnyúlik,
+                    // a fennmaradó kereteket csenddel zárjuk, hogy a hossz pontos maradjon.
+                    if (codec_ == Codec::Aac && currentFrame_ < totalFrames_) {
+                        const size_t rem = limit - framesRead;
+                        std::fill_n(out + framesRead * channels_, rem * channels_, 0.0f);
+                        framesRead += rem;
+                        currentFrame_ += rem;
                     }
                     break;
+                }
+                const size_t pktIdx = currentPkt_++;
+                // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
+                const auto& curPkt = packets_[pktIdx];
+                if (curPkt.byteSize > 0 && (curPkt.byteSize > fileSize_ || curPkt.fileOffset > fileSize_ - curPkt.byteSize)) {
+                    break;
+                }
+                if (!decodePacket(pktIdx)) {
+                    // Sérült csomag (ALAC és AAC): a hibás csomag helyén korlátos csend, majd folytatás; 50 hiba után megállás
+                    if (++alacConsecErrors_ >= kMaxAlacConsecErrors) break;
+                    size_t n = 0;
+                    if (codec_ == Codec::Alac) {
+                        n = curPkt.frameCount > 0
+                            ? std::min<size_t>(curPkt.frameCount, alacFrames_)
+                            : static_cast<size_t>(alacFrames_);
+                    } else {
+                        n = curPkt.frameCount > 0 ? static_cast<size_t>(curPkt.frameCount) : static_cast<size_t>(aacDefaultFrames_);
+                        if (n == 0) n = 1024;
+                        n = std::min<size_t>(n, kMaxSilenceConcealFrames);
+                    }
+                    packetBuf_.assign(n * channels_, 0.0f);
+                    bufFrames_ = n;
+                    bufOffset_ = 0;
+                    continue;
                 }
                 alacConsecErrors_ = 0;
                 bufOffset_ = 0;
@@ -758,7 +968,8 @@ public:
             currentFrame_ = frame;
             return true;
         }
-        const uint64_t rawTarget = frame + skipStart_;
+        const uint64_t mediaFrame = (frame > leadSilenceFrames_) ? (frame - leadSilenceFrames_) : 0ULL;
+        const uint64_t rawTarget = mediaFrame + skipStart_;
         auto it = std::upper_bound(packets_.begin(), packets_.end(), rawTarget,
             [](uint64_t f, const Packet& p) { return f < p.startFrame + p.frameCount; });
         if (it == packets_.end()) it = packets_.end() - 1;
@@ -775,10 +986,17 @@ public:
             for (size_t p = preStart; p < targetPkt; ++p) {
                 decodeAacPacket(p);
             }
-            if (!decodeAacPacket(targetPkt)) return false;
             size_t nextPkt = targetPkt + 1;
-            while (bufFrames_ == 0 && nextPkt < packets_.size()) {
-                if (!decodeAacPacket(nextPkt++)) break;
+            if (!decodeAacPacket(targetPkt)) {
+                size_t n = packets_[targetPkt].frameCount > 0 ? static_cast<size_t>(packets_[targetPkt].frameCount) : static_cast<size_t>(aacDefaultFrames_);
+                if (n == 0) n = 1024;
+                n = std::min<size_t>(n, kMaxSilenceConcealFrames);
+                packetBuf_.assign(n * channels_, 0.0f);
+                bufFrames_ = n;
+            } else {
+                while (bufFrames_ == 0 && nextPkt < packets_.size()) {
+                    if (!decodeAacPacket(nextPkt++)) break;
+                }
             }
             const uint64_t pktStart = packets_[targetPkt].startFrame;
             const uint64_t rel = rawTarget > pktStart ? (rawTarget - pktStart) : 0;
@@ -809,9 +1027,12 @@ private:
 
     struct SttsEntry { uint32_t count = 0, delta = 0; };
     struct StscEntry { uint32_t firstChunk = 0, samplesPerChunk = 0, descIdx = 0; };
+    struct ElstEntry { uint64_t segmentDuration = 0; int64_t mediaTime = 0; };
+    struct TrexDefaults { uint32_t trackId = 0, defaultDur = 0, defaultSize = 0; };
 
     struct Mp4Track {
         Codec codec = Codec::None;
+        uint32_t trackId = 0;
         uint32_t timescale = 0;
         uint32_t sampleRate = 0, channels = 0, bitDepth = 0;
         std::vector<uint8_t> cookie;
@@ -819,6 +1040,13 @@ private:
         std::vector<SttsEntry> stts;
         std::vector<StscEntry> stsc;
         std::vector<uint64_t> chunkOffsets;
+        std::vector<ElstEntry> elst;
+        std::vector<Packet> fragPackets;
+    };
+
+    struct Mp4Context {
+        uint32_t movieTimescale = 0;
+        std::vector<TrexDefaults> trex;
     };
 
     void closeHandles() {
@@ -832,7 +1060,8 @@ private:
         if (!aac_) return false;
         NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(aac_);
         cfg->outputFormat = FAAD_FMT_FLOAT;
-        cfg->downMatrix = 1;
+        cfg->downMatrix = 0;
+        cfg->dontUpSampleImplicitSBR = dontUpsampleImplicitSbr_ ? 1 : 0;
         NeAACDecSetConfiguration(aac_, cfg);
         unsigned long sr = 0;
         unsigned char ch = 0;
@@ -848,7 +1077,8 @@ private:
         return codec_ == Codec::Aac ? decodeAacPacket(idx) : decodeAlacPacket(idx);
     }
 
-    bool decodeAacPacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr, size_t* outFrames = nullptr) {
+    bool decodeAacPacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr,
+                         size_t* outFrames = nullptr, unsigned char* outSbr = nullptr) {
         if (idx >= packets_.size() || !file_ || !aac_) return false;
         const auto& pkt = packets_[idx];
         if (pkt.byteSize == 0 || pkt.byteSize > (1u << 20)) return false;
@@ -859,6 +1089,7 @@ private:
         NeAACDecFrameInfo fi{};
         void* pcm = NeAACDecDecode(aac_, &fi, inBuf_.data(), static_cast<unsigned long>(inBuf_.size()));
         if (fi.error != 0) return false;
+        if (outSbr) *outSbr = fi.sbr;
         if (!pcm || fi.samples == 0 || fi.channels == 0) {
             bufFrames_ = 0;
             if (outFrames) *outFrames = 0;
@@ -867,16 +1098,22 @@ private:
         const size_t nFrames = fi.samples / fi.channels;
         if (channels_ > 0 && fi.channels != channels_) {
             // Ritka csatornaváltás: igazítjuk a puffert
-            packetBuf_.resize(nFrames * channels_, 0.0f);
-            const float* src = static_cast<const float*>(pcm);
+            std::vector<float> tmp(static_cast<const float*>(pcm), static_cast<const float*>(pcm) + fi.samples);
+            if (fi.channels >= 3 && fi.channels <= 8) {
+                reorderAacChannelsToWav(tmp.data(), nFrames, fi.channels, fi.channel_position);
+            }
+            packetBuf_.assign(nFrames * channels_, 0.0f);
             const size_t copyCh = std::min<size_t>(fi.channels, channels_);
             for (size_t f = 0; f < nFrames; ++f) {
-                for (size_t c = 0; c < copyCh; ++c) packetBuf_[f * channels_ + c] = src[f * fi.channels + c];
-                if (fi.channels == 1 && channels_ == 2) packetBuf_[f * 2 + 1] = src[f];
+                for (size_t c = 0; c < copyCh; ++c) packetBuf_[f * channels_ + c] = tmp[f * fi.channels + c];
+                if (fi.channels == 1 && channels_ == 2) packetBuf_[f * 2 + 1] = tmp[f];
             }
         } else {
             const float* src = static_cast<const float*>(pcm);
             packetBuf_.assign(src, src + fi.samples);
+            if (fi.channels >= 3 && fi.channels <= 8) {
+                reorderAacChannelsToWav(packetBuf_.data(), nFrames, fi.channels, fi.channel_position);
+            }
         }
         bufFrames_ = nFrames;
         if (outSr) *outSr = static_cast<uint32_t>(fi.samplerate);
@@ -1182,7 +1419,150 @@ private:
         }
     }
 
-    void walkMp4(uint64_t endPos, std::vector<Mp4Track>& tracks, Mp4Track* cur) {
+    /** Töredezett MP4 (fMP4 / DASH): moof -> traf -> tfhd + trun csomagok kinyerése. */
+    void parseMoof(uint64_t moofStart, uint64_t moofEnd, std::vector<Mp4Track>& tracks, const Mp4Context& ctx) {
+        constexpr uint64_t kMaxBoxRead = 32u << 20;
+        while (file_.tell() + 8 <= moofEnd) {
+            const uint64_t boxStart = file_.tell();
+            uint8_t hdr[8];
+            if (file_.read(hdr, 8) != 8) break;
+            const uint32_t sz32 = be32(hdr);
+            uint64_t boxSize = sz32;
+            uint32_t hdrLen = 8;
+            if (sz32 == 1) {
+                uint8_t hdr64[8];
+                if (file_.read(hdr64, 8) != 8) break;
+                boxSize = be64(hdr64);
+                hdrLen = 16;
+            } else if (sz32 == 0) {
+                boxSize = moofEnd - boxStart;
+            }
+            if (boxSize < hdrLen) break;
+            const uint32_t type = be32(hdr + 4);
+            const uint64_t nextBox = std::min(moofEnd, boxStart + boxSize);
+            if (type == 0x74726166) { // "traf"
+                uint32_t trackId = 0;
+                uint64_t baseDataOffset = moofStart;
+                bool hasBaseOff = false;
+                uint32_t defDur = 0, defSize = 0;
+                uint64_t runningOff = moofStart;
+                bool runningOffSet = false;
+                Mp4Track* target = nullptr;
+
+                while (file_.tell() + 8 <= nextBox) {
+                    const uint64_t sStart = file_.tell();
+                    uint8_t sh[8];
+                    if (file_.read(sh, 8) != 8) break;
+                    const uint32_t ssz32 = be32(sh);
+                    uint64_t sSize = ssz32;
+                    uint32_t sHdr = 8;
+                    if (ssz32 == 1) {
+                        uint8_t sh64[8];
+                        if (file_.read(sh64, 8) != 8) break;
+                        sSize = be64(sh64);
+                        sHdr = 16;
+                    } else if (ssz32 == 0) {
+                        sSize = nextBox - sStart;
+                    }
+                    if (sSize < sHdr) break;
+                    const uint32_t sType = be32(sh + 4);
+                    const uint64_t sNext = std::min(nextBox, sStart + sSize);
+                    const uint64_t sPay = sNext - (sStart + sHdr);
+
+                    if (sType == 0x74666864 && sPay >= 8 && sPay <= 1024) { // "tfhd"
+                        std::vector<uint8_t> buf(static_cast<size_t>(sPay));
+                        if (file_.read(buf.data(), buf.size()) == buf.size()) {
+                            const uint32_t flags = (uint32_t(buf[1]) << 16) | (uint32_t(buf[2]) << 8) | buf[3];
+                            trackId = be32(buf.data() + 4);
+                            size_t pos = 8;
+                            if (flags & 0x000001u) {
+                                if (pos + 8 <= buf.size()) { baseDataOffset = be64(buf.data() + pos); hasBaseOff = true; }
+                                pos += 8;
+                            }
+                            if (flags & 0x000002u) pos += 4; // sample_description_index
+                            if (flags & 0x000008u) {
+                                if (pos + 4 <= buf.size()) defDur = be32(buf.data() + pos);
+                                pos += 4;
+                            }
+                            if (flags & 0x000010u) {
+                                if (pos + 4 <= buf.size()) defSize = be32(buf.data() + pos);
+                                pos += 4;
+                            }
+                            // trex alapértékek, ha a tfhd nem adta meg
+                            for (const auto& tx : ctx.trex) {
+                                if (tx.trackId == trackId) {
+                                    if (defDur == 0) defDur = tx.defaultDur;
+                                    if (defSize == 0) defSize = tx.defaultSize;
+                                    break;
+                                }
+                            }
+                            target = nullptr;
+                            for (auto& tr : tracks) {
+                                if (tr.trackId == trackId) { target = &tr; break; }
+                            }
+                            if (!target && tracks.size() == 1) target = &tracks[0];
+                            if (hasBaseOff || (flags & 0x020000u)) {
+                                runningOff = hasBaseOff ? baseDataOffset : moofStart;
+                                runningOffSet = true;
+                            }
+                        }
+                    } else if (sType == 0x7472756e && target && sPay >= 8 && sPay <= kMaxBoxRead) { // "trun"
+                        std::vector<uint8_t> buf(static_cast<size_t>(sPay));
+                        if (file_.read(buf.data(), buf.size()) == buf.size()) {
+                            const uint32_t flags = (uint32_t(buf[1]) << 16) | (uint32_t(buf[2]) << 8) | buf[3];
+                            const uint32_t count = be32(buf.data() + 4);
+                            size_t pos = 8;
+                            uint64_t curOff = runningOffSet ? runningOff : baseDataOffset;
+                            if (flags & 0x000001u) {
+                                if (pos + 4 <= buf.size()) {
+                                    const int32_t rel = static_cast<int32_t>(be32(buf.data() + pos));
+                                    const int64_t sum = static_cast<int64_t>(baseDataOffset) + rel;
+                                    if (sum >= 0) curOff = static_cast<uint64_t>(sum);
+                                }
+                                pos += 4;
+                            }
+                            if (flags & 0x000004u) pos += 4; // first_sample_flags
+                            const uint32_t fallbackDur = (target->codec == Codec::Alac) ? 4096u : 1024u;
+                            for (uint32_t i = 0; i < count && target->fragPackets.size() < 2000000u; ++i) {
+                                uint32_t sDur = defDur > 0 ? defDur : fallbackDur;
+                                uint32_t sSz = defSize;
+                                if (flags & 0x000100u) {
+                                    if (pos + 4 > buf.size()) break;
+                                    sDur = be32(buf.data() + pos);
+                                    pos += 4;
+                                }
+                                if (flags & 0x000200u) {
+                                    if (pos + 4 > buf.size()) break;
+                                    sSz = be32(buf.data() + pos);
+                                    pos += 4;
+                                }
+                                if (flags & 0x000400u) {
+                                    if (pos + 4 > buf.size()) break;
+                                    pos += 4;
+                                }
+                                if (flags & 0x000800u) {
+                                    if (pos + 4 > buf.size()) break;
+                                    pos += 4;
+                                }
+                                Packet p;
+                                p.fileOffset = curOff;
+                                p.byteSize = sSz;
+                                p.frameCount = sDur > 0 ? sDur : fallbackDur;
+                                target->fragPackets.push_back(p);
+                                curOff += sSz;
+                            }
+                            runningOff = curOff;
+                            runningOffSet = true;
+                        }
+                    }
+                    file_.seek(sNext, SEEK_SET);
+                }
+            }
+            file_.seek(nextBox, SEEK_SET);
+        }
+    }
+
+    void walkMp4(uint64_t endPos, std::vector<Mp4Track>& tracks, Mp4Track* cur, Mp4Context& ctx) {
         constexpr uint64_t kMaxBoxRead = 32u << 20;
         while (file_.tell() + 8 <= endPos) {
             const uint64_t boxStart = file_.tell();
@@ -1206,10 +1586,54 @@ private:
 
             if (type == 0x7472616b) { // "trak": külön sáv (fejezet / borító sáv nem keveredik a hanggal)
                 tracks.emplace_back();
-                walkMp4(nextBox, tracks, &tracks.back());
-            } else if (type == 0x6d6f6f76 || type == 0x6d646961 ||
-                       type == 0x6d696e66 || type == 0x75647461 || type == 0x7374626c) {
-                walkMp4(nextBox, tracks, cur);
+                walkMp4(nextBox, tracks, &tracks.back(), ctx);
+            } else if (type == 0x6d6f6f76 || type == 0x6d646961 || type == 0x65647473 ||
+                       type == 0x6d766578 || type == 0x6d696e66 || type == 0x75647461 || type == 0x7374626c) {
+                walkMp4(nextBox, tracks, cur, ctx);
+            } else if (type == 0x6d6f6f66) { // "moof" (töredezett MP4)
+                parseMoof(boxStart, nextBox, tracks, ctx);
+            } else if (type == 0x6d766864 && payloadSize >= 16 && payloadSize <= 1024) { // "mvhd"
+                std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
+                    const uint8_t ver = buf[0];
+                    if (ver == 0 && buf.size() >= 16) ctx.movieTimescale = be32(buf.data() + 12);
+                    else if (ver == 1 && buf.size() >= 24) ctx.movieTimescale = be32(buf.data() + 20);
+                }
+            } else if (type == 0x746b6864 && cur && payloadSize >= 16 && payloadSize <= 1024) { // "tkhd"
+                std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
+                    const uint8_t ver = buf[0];
+                    if (ver == 0 && buf.size() >= 16) cur->trackId = be32(buf.data() + 12);
+                    else if (ver == 1 && buf.size() >= 24) cur->trackId = be32(buf.data() + 20);
+                }
+            } else if (type == 0x656c7374 && cur && payloadSize >= 8 && payloadSize <= kMaxBoxRead) { // "elst"
+                std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
+                    const uint8_t ver = buf[0];
+                    const uint32_t count = be32(buf.data() + 4);
+                    size_t pos = 8;
+                    const size_t entrySz = (ver == 1) ? 20u : 12u;
+                    for (uint32_t i = 0; i < count && pos + entrySz <= buf.size(); ++i, pos += entrySz) {
+                        ElstEntry e{};
+                        if (ver == 1) {
+                            e.segmentDuration = be64(buf.data() + pos);
+                            e.mediaTime = static_cast<int64_t>(be64(buf.data() + pos + 8));
+                        } else {
+                            e.segmentDuration = be32(buf.data() + pos);
+                            e.mediaTime = static_cast<int32_t>(be32(buf.data() + pos + 4));
+                        }
+                        cur->elst.push_back(e);
+                    }
+                }
+            } else if (type == 0x74726578 && payloadSize >= 24 && payloadSize <= 1024) { // "trex"
+                std::vector<uint8_t> buf(static_cast<size_t>(payloadSize));
+                if (file_.read(buf.data(), buf.size()) == buf.size()) {
+                    TrexDefaults tx{};
+                    tx.trackId = be32(buf.data() + 4);
+                    tx.defaultDur = be32(buf.data() + 12);
+                    tx.defaultSize = be32(buf.data() + 16);
+                    ctx.trex.push_back(tx);
+                }
             } else if (type == 0x6d657461) { // "meta": ISO FullBox (+4 bájt) vagy ritka QuickTime konténer (+0)
                 if (payloadSize >= 8) {
                     const uint64_t metaBody = file_.tell();
@@ -1218,7 +1642,7 @@ private:
                         const uint32_t t0 = be32(peek + 4);
                         const bool nonFull = (t0 == 0x68646c72 || t0 == 0x696c7374 || t0 == 0x6b657973);
                         file_.seek(metaBody + (nonFull ? 0 : 4), SEEK_SET);
-                        walkMp4(nextBox, tracks, cur);
+                        walkMp4(nextBox, tracks, cur, ctx);
                     }
                 }
             } else if (type == 0x6d646864 && cur && payloadSize >= 16 && payloadSize <= 1024) { // "mdhd"
@@ -1314,13 +1738,15 @@ private:
 
     bool parseMp4(uint64_t fileSize) {
         std::vector<Mp4Track> tracks;
-        walkMp4(fileSize, tracks, nullptr);
+        Mp4Context ctx;
+        walkMp4(fileSize, tracks, nullptr, ctx);
 
-        // Az első érvényes hang-sáv kiválasztása (ALAC vagy AAC)
+        // Az első érvényes hang-sáv kiválasztása (ALAC vagy AAC, hagyományos stbl vagy töredezett moof)
         const Mp4Track* chosen = nullptr;
         for (const auto& trk : tracks) {
-            if (trk.codec != Codec::None && !trk.cookie.empty() &&
-                !trk.sampleSizes.empty() && !trk.chunkOffsets.empty() && !trk.stsc.empty()) {
+            const bool hasStbl = !trk.sampleSizes.empty() && !trk.chunkOffsets.empty() && !trk.stsc.empty();
+            const bool hasFrag = !trk.fragPackets.empty();
+            if (trk.codec != Codec::None && !trk.cookie.empty() && (hasStbl || hasFrag)) {
                 chosen = &trk;
                 break;
             }
@@ -1328,69 +1754,88 @@ private:
         if (!chosen) return false;
 
         codec_ = chosen->codec;
+        movieTimescale_ = ctx.movieTimescale;
         trackTimescale_ = chosen->timescale;
         sampleRate_ = chosen->sampleRate;
         channels_ = chosen->channels;
         bitDepth_ = chosen->bitDepth;
         cookie_ = chosen->cookie;
+        elst_ = chosen->elst;
 
         const auto& sampleSizes = chosen->sampleSizes;
         const auto& sttsTable = chosen->stts;
         const auto& stscTable = chosen->stsc;
         const auto& chunkOffsets = chosen->chunkOffsets;
 
-        std::vector<uint32_t> samplesPerChunk(chunkOffsets.size(), 0);
-        for (size_t i = 0; i < stscTable.size(); ++i) {
-            const uint32_t first = stscTable[i].firstChunk > 0 ? stscTable[i].firstChunk - 1 : 0;
-            const uint32_t last = (i + 1 < stscTable.size() && stscTable[i + 1].firstChunk > 0)
-                ? (stscTable[i + 1].firstChunk - 1)
-                : static_cast<uint32_t>(chunkOffsets.size());
-            for (uint32_t c = first; c < last && c < chunkOffsets.size(); ++c) {
-                samplesPerChunk[c] = stscTable[i].samplesPerChunk;
-            }
-        }
-
-        std::vector<uint32_t> packetFrames;
-        for (const auto& e : sttsTable) {
-            if (packetFrames.size() + e.count > sampleSizes.size() + 64) break;
-            packetFrames.insert(packetFrames.end(), e.count, e.delta);
-        }
-
-        const uint32_t defaultDelta = (codec_ == Codec::Aac) ? 1024u : 4096u;
-        size_t pktIdx = 0;
         uint64_t currentFrame = 0;
-        packets_.reserve(sampleSizes.size());
-        for (size_t c = 0; c < chunkOffsets.size(); ++c) {
-            uint64_t off = chunkOffsets[c];
-            const uint32_t count = samplesPerChunk[c];
-            for (uint32_t s = 0; s < count && pktIdx < sampleSizes.size(); ++s, ++pktIdx) {
-                Packet p;
-                p.fileOffset = off;
-                p.byteSize = sampleSizes[pktIdx];
-                p.frameCount = (pktIdx < packetFrames.size() && packetFrames[pktIdx] > 0) ? packetFrames[pktIdx] : defaultDelta;
-                p.startFrame = currentFrame;
-                currentFrame += p.frameCount;
-                off += p.byteSize;
-                packets_.push_back(p);
+        const uint32_t defaultDelta = (codec_ == Codec::Aac) ? 1024u : 4096u;
+        if (!sampleSizes.empty() && !chunkOffsets.empty() && !stscTable.empty()) {
+            std::vector<uint32_t> samplesPerChunk(chunkOffsets.size(), 0);
+            for (size_t i = 0; i < stscTable.size(); ++i) {
+                const uint32_t first = stscTable[i].firstChunk > 0 ? stscTable[i].firstChunk - 1 : 0;
+                const uint32_t last = (i + 1 < stscTable.size() && stscTable[i + 1].firstChunk > 0)
+                    ? (stscTable[i + 1].firstChunk - 1)
+                    : static_cast<uint32_t>(chunkOffsets.size());
+                for (uint32_t c = first; c < last && c < chunkOffsets.size(); ++c) {
+                    samplesPerChunk[c] = stscTable[i].samplesPerChunk;
+                }
             }
+
+            std::vector<uint32_t> packetFrames;
+            for (const auto& e : sttsTable) {
+                if (packetFrames.size() + e.count > sampleSizes.size() + 64) break;
+                packetFrames.insert(packetFrames.end(), e.count, e.delta);
+            }
+
+            size_t pktIdx = 0;
+            packets_.reserve(sampleSizes.size() + chosen->fragPackets.size());
+            for (size_t c = 0; c < chunkOffsets.size(); ++c) {
+                uint64_t off = chunkOffsets[c];
+                const uint32_t count = samplesPerChunk[c];
+                for (uint32_t s = 0; s < count && pktIdx < sampleSizes.size(); ++s, ++pktIdx) {
+                    Packet p;
+                    p.fileOffset = off;
+                    p.byteSize = sampleSizes[pktIdx];
+                    p.frameCount = (pktIdx < packetFrames.size() && packetFrames[pktIdx] > 0) ? packetFrames[pktIdx] : defaultDelta;
+                    p.startFrame = currentFrame;
+                    currentFrame += p.frameCount;
+                    off += p.byteSize;
+                    packets_.push_back(p);
+                }
+            }
+        }
+        // Töredezett MP4 (moof/trun) csomagok hozzáfűzése
+        for (const auto& fp : chosen->fragPackets) {
+            Packet p = fp;
+            if (p.frameCount == 0) p.frameCount = defaultDelta;
+            p.startFrame = currentFrame;
+            currentFrame += p.frameCount;
+            packets_.push_back(p);
         }
         totalFrames_ = currentFrame;
         return !packets_.empty();
     }
 
     InFile file_;
+    uint64_t fileSize_ = 0;
     Codec codec_ = Codec::None;
     ALACDecoder alac_;
     static constexpr uint32_t kMaxAlacFrames = 65536;
     static constexpr uint32_t kMaxAlacConsecErrors = 50;
+    static constexpr size_t kMaxSilenceConcealFrames = 8192;
     uint32_t alacFrames_ = 0;             // egy ALAC-csomag legnagyobb hossza keretben (a fájl beállítása)
-    uint32_t alacConsecErrors_ = 0;       // egymást követő hibás ALAC-csomagok száma
+    uint32_t alacConsecErrors_ = 0;       // egymást követő hibás ALAC/AAC-csomagok száma
     NeAACDecHandle aac_ = nullptr;
+    bool dontUpsampleImplicitSbr_ = false;
+    unsigned char aacSbrMode_ = NO_SBR;
+    uint32_t aacDefaultFrames_ = 1024;
+    uint32_t movieTimescale_ = 0;
     uint32_t trackTimescale_ = 0;
     uint32_t sampleRate_ = 0, channels_ = 0, bitDepth_ = 0;
     uint64_t totalFrames_ = 0, rawTotalFrames_ = 0;
-    uint64_t aacDelay_ = 0, aacValidFrames_ = 0, skipStart_ = 0;
+    uint64_t aacDelay_ = 0, aacValidFrames_ = 0, skipStart_ = 0, leadSilenceFrames_ = 0;
     size_t aacPrimePackets_ = 0;
+    std::vector<ElstEntry> elst_;
     std::vector<Packet> packets_;
     std::vector<uint8_t> cookie_;
     std::vector<uint8_t> inBuf_, pcmRaw_;
@@ -1414,6 +1859,7 @@ public:
         if (!file_.open(path, std::move(src))) return false;
         if (!file_.seek(0, SEEK_END)) return false;
         const uint64_t fileSize = file_.tell();
+        fileSize_ = fileSize;
         if (fileSize < 7) return false;
         file_.seek(0, SEEK_SET);
 
@@ -1437,17 +1883,37 @@ public:
 
         // ADTS keretek indexelése (csak a fejlécek beolvasása, teljes dekódolás nélkül)
         if (!scanAdtsFrames(audioStart, fileSize)) return false;
+        dontUpsampleImplicitSbr_ = false;
         if (!initAac()) return false;
 
-        // Az első nem üres csomagból a valós mintavételi frekvencia, csatornaszám és kerethossz (SBR-nél 2048)
+        // Először implicit SBR engedélyezéssel vizsgáljuk az első csomagokat: ha valódi SBR van, marad;
+        // ha csak felesleges duplázás (NO_SBR_UPSAMPLED), akkor kapcsoljuk be dontUpSampleImplicitSBR-t.
         uint32_t sr = 0, ch = 0;
         size_t pktFrames = 0;
         size_t firstIdx = 0;
+        bool sawRealSbr = false;
+        bool sawForcedUpsample = false;
         const size_t probeLim = std::min<size_t>(packets_.size(), 8);
         for (size_t i = 0; i < probeLim; ++i) {
-            if (decodePacket(i, &sr, &ch, &pktFrames) && pktFrames > 0 && sr > 0 && ch > 0) {
-                firstIdx = i;
-                break;
+            uint32_t psr = 0, pch = 0;
+            size_t pf = 0;
+            unsigned char sbr = NO_SBR;
+            if (!decodePacket(i, &psr, &pch, &pf, &sbr)) continue;
+            if (sbr == SBR_UPSAMPLED || sbr == SBR_DOWNSAMPLED) sawRealSbr = true;
+            else if (sbr == NO_SBR_UPSAMPLED) sawForcedUpsample = true;
+            if (pktFrames == 0 && pf > 0 && psr > 0 && pch > 0) {
+                sr = psr; ch = pch; pktFrames = pf; firstIdx = i;
+            }
+        }
+        if (!sawRealSbr && sawForcedUpsample) {
+            dontUpsampleImplicitSbr_ = true;
+            if (!initAac()) return false;
+            sr = ch = 0; pktFrames = firstIdx = 0;
+            for (size_t i = 0; i < probeLim; ++i) {
+                if (decodePacket(i, &sr, &ch, &pktFrames) && pktFrames > 0 && sr > 0 && ch > 0) {
+                    firstIdx = i;
+                    break;
+                }
             }
         }
         if (sr == 0 || ch == 0 || pktFrames == 0) return false;
@@ -1455,6 +1921,7 @@ public:
         sampleRate_ = sr;
         channels_ = ch;
         primePackets_ = firstIdx;
+        defaultFrames_ = static_cast<uint32_t>(pktFrames);
         uint64_t cur = 0;
         for (size_t i = 0; i < packets_.size(); ++i) {
             auto& p = packets_[i];
@@ -1479,6 +1946,8 @@ public:
     uint32_t sampleRate() const override { return sampleRate_; }
     uint32_t channels() const override { return channels_; }
     uint64_t totalFrames() const override { return totalFrames_; }
+    float downmixGain() const override { return (channels_ >= 5) ? 0.32037724f : 1.0f; }
+    bool fourChannelIsLrcCs() const override { return channels_ == 4; }
 
     size_t read(float* out, size_t frames) override {
         if (!file_ || currentFrame_ >= totalFrames_) return 0;
@@ -1495,7 +1964,23 @@ public:
                 currentFrame_ += toCopy;
             } else {
                 if (currentPkt_ >= packets_.size()) break;
-                if (!decodePacket(currentPkt_++)) break;
+                const size_t pktIdx = currentPkt_++;
+                // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
+                const auto& curPkt = packets_[pktIdx];
+                if (curPkt.byteSize > 0 && (curPkt.byteSize > fileSize_ || curPkt.fileOffset > fileSize_ - curPkt.byteSize)) {
+                    break;
+                }
+                if (!decodePacket(pktIdx)) {
+                    if (++consecErrors_ >= kMaxConsecErrors) break;
+                    size_t n = curPkt.frameCount > 0 ? static_cast<size_t>(curPkt.frameCount) : static_cast<size_t>(defaultFrames_);
+                    if (n == 0) n = 1024;
+                    n = std::min<size_t>(n, kMaxSilenceConcealFrames);
+                    packetBuf_.assign(n * channels_, 0.0f);
+                    bufFrames_ = n;
+                    bufOffset_ = 0;
+                    continue;
+                }
+                consecErrors_ = 0;
                 bufOffset_ = 0;
             }
         }
@@ -1624,7 +2109,8 @@ private:
         if (!aac_) return false;
         NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(aac_);
         cfg->outputFormat = FAAD_FMT_FLOAT;
-        cfg->downMatrix = 1;
+        cfg->downMatrix = 0;
+        cfg->dontUpSampleImplicitSBR = dontUpsampleImplicitSbr_ ? 1 : 0;
         NeAACDecSetConfiguration(aac_, cfg);
 
         std::vector<uint8_t> initBuf;
@@ -1649,7 +2135,8 @@ private:
         return true;
     }
 
-    bool decodePacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr, size_t* outFrames = nullptr) {
+    bool decodePacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr,
+                      size_t* outFrames = nullptr, unsigned char* outSbr = nullptr) {
         if (idx >= packets_.size() || !file_ || !aac_) return false;
         const auto& pkt = packets_[idx];
         if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
@@ -1659,6 +2146,7 @@ private:
         NeAACDecFrameInfo fi{};
         void* pcm = NeAACDecDecode(aac_, &fi, inBuf_.data(), static_cast<unsigned long>(inBuf_.size()));
         if (fi.error != 0) return false;
+        if (outSbr) *outSbr = fi.sbr;
         if (!pcm || fi.samples == 0 || fi.channels == 0) {
             bufFrames_ = 0;
             if (outFrames) *outFrames = 0;
@@ -1666,16 +2154,22 @@ private:
         }
         const size_t nFrames = fi.samples / fi.channels;
         if (channels_ > 0 && fi.channels != channels_) {
-            packetBuf_.resize(nFrames * channels_, 0.0f);
-            const float* src = static_cast<const float*>(pcm);
+            std::vector<float> tmp(static_cast<const float*>(pcm), static_cast<const float*>(pcm) + fi.samples);
+            if (fi.channels >= 3 && fi.channels <= 8) {
+                reorderAacChannelsToWav(tmp.data(), nFrames, fi.channels, fi.channel_position);
+            }
+            packetBuf_.assign(nFrames * channels_, 0.0f);
             const size_t copyCh = std::min<size_t>(fi.channels, channels_);
             for (size_t f = 0; f < nFrames; ++f) {
-                for (size_t c = 0; c < copyCh; ++c) packetBuf_[f * channels_ + c] = src[f * fi.channels + c];
-                if (fi.channels == 1 && channels_ == 2) packetBuf_[f * 2 + 1] = src[f];
+                for (size_t c = 0; c < copyCh; ++c) packetBuf_[f * channels_ + c] = tmp[f * fi.channels + c];
+                if (fi.channels == 1 && channels_ == 2) packetBuf_[f * 2 + 1] = tmp[f];
             }
         } else {
             const float* src = static_cast<const float*>(pcm);
             packetBuf_.assign(src, src + fi.samples);
+            if (fi.channels >= 3 && fi.channels <= 8) {
+                reorderAacChannelsToWav(packetBuf_.data(), nFrames, fi.channels, fi.channel_position);
+            }
         }
         bufFrames_ = nFrames;
         if (outSr) *outSr = static_cast<uint32_t>(fi.samplerate);
@@ -1685,7 +2179,13 @@ private:
     }
 
     InFile file_;
+    uint64_t fileSize_ = 0;
     NeAACDecHandle aac_ = nullptr;
+    static constexpr uint32_t kMaxConsecErrors = 50;
+    static constexpr size_t kMaxSilenceConcealFrames = 8192;
+    bool dontUpsampleImplicitSbr_ = false;
+    uint32_t defaultFrames_ = 1024;
+    uint32_t consecErrors_ = 0;
     uint32_t sampleRate_ = 0, channels_ = 0;
     uint64_t totalFrames_ = 0;
     size_t primePackets_ = 0;
