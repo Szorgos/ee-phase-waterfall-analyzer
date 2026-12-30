@@ -1016,7 +1016,7 @@ public:
 };
 
 /**
- * DSD (.dsf / .dff, beleértve a DST-tömörített .dff-et) fájl megnyitása nyers DSD bájt-olvasásra (DoP-csomagoláshoz).
+ * DSD (.dsf / .dff, beleértve a DST-tömörített .dff-et, és a DSD-módú .wv) fájl megnyitása nyers DSD bájt-olvasásra (DoP-csomagoláshoz).
  * Hibás vagy csonka fájl esetén nullptr-t ad vissza és kitölti az `error`-t.
  */
 std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error = nullptr,

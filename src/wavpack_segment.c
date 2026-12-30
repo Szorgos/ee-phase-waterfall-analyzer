@@ -10,6 +10,26 @@ static int hasBlocks(const WavpackContext* wpc) {
     return wpc && !wpc->stream3 && wpc->streams && wpc->num_streams > 0 && wpc->streams[0];
 }
 
+int aqWavpackIsDsd(const WavpackContext* wpc) {
+    return hasBlocks(wpc) && (wpc->streams[0]->wphdr.flags & DSD_FLAG) != 0;
+}
+
+/* A DSD-blokk bájtokat ad, a PCM-blokk mintákat: ha a fájl közben váltana, az a másik értelmezésben zaj volna */
+static int wrongKind(const WavpackContext* wpc) {
+    const uint32_t want = (wpc->open_flags & OPEN_DSD_NATIVE) ? DSD_FLAG : 0;
+    for (int i = 0; i < wpc->num_streams; ++i)
+        if (wpc->streams[i] && (wpc->streams[i]->wphdr.flags & DSD_FLAG) != want) return 1;
+    return 0;
+}
+
+/* A blokksor csatornái nem adják ki a fájl csatornaszámát: a könyvtár a hiányzót nullával hagyja (DSD-nél az teljes egyenszint) */
+static int wrongChannels(const WavpackContext* wpc) {
+    int channels = 0;
+    for (int i = 0; i < wpc->num_streams; ++i)
+        if (wpc->streams[i]) channels += (wpc->streams[i]->wphdr.flags & MONO_FLAG) ? 1 : 2;
+    return !wpc->reduced_channels && channels != wpc->config.num_channels;
+}
+
 uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc) {
     /* crc_errors: megnyitáskor volt eldobott blokk. Enélkül a nem nullával kezdődő sorszám egy szándékosan elvágott fájl. */
     if (!hasBlocks(wpc) || !wpc->crc_errors || wpc->initial_index <= 0 || wpc->initial_index > AQ_WAVPACK_MAX_GAP) return 0;
@@ -23,8 +43,9 @@ uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc) {
     return (uint32_t)missing;
 }
 
-/* Van-e hibás a mostani blokk csatornái közt */
+/* Nem adható-e ki a mostani blokk: más fajta, hiányos a csatornaszáma, vagy valamelyik csatornája hibás */
 static int damaged(const WavpackContext* wpc) {
+    if (wrongKind(wpc) || wrongChannels(wpc)) return 1;
     for (int i = 0; i < wpc->num_streams; ++i)
         if (wpc->streams[i] && wpc->streams[i]->mute_error) return 1;
     return 0;
@@ -78,7 +99,7 @@ uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t max
     if (rest > (int64_t)maxFrames - 1) {
         const int64_t end = pos + rest;
         /* A könyvtár csak ismert hosszú fájlban tud visszaállni a blokk elejére */
-        if (!*gap && end != *intactEnd && pos <= wpc->total_samples && !damaged(wpc)) {
+        if (!*gap && intactEnd && end != *intactEnd && pos <= wpc->total_samples && !damaged(wpc)) {
             if (!blockIntact(wpc, buffer, maxFrames, pos - 1, end)) {
                 /* A blokk helye megmarad: a hibajelzés a végéig él, ezért a többi adagja is csend lesz */
                 for (int i = 0; i < wpc->num_streams; ++i)

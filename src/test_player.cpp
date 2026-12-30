@@ -9491,6 +9491,426 @@ static void testExactBadge() {
     }
 }
 
+
+// ---------------------------------------------------------------- DSD-módú WavPack (.wv)
+
+/**
+ * Saját 1 bites jel (MSB-first bájtok): másodrendű szigma-delta modulátor egész számokkal, háromszögjellel, ezért minden gépen
+ * ugyanaz. A tests/data/dsd64_*.wv fájlok ebből készültek a hivatalos WavPack 5.9.0 kódolóval.
+ */
+static std::vector<std::vector<uint8_t>> wvDsdBits(size_t bytes, uint32_t channels) {
+    std::vector<std::vector<uint8_t>> out(channels, std::vector<uint8_t>(bytes));
+    constexpr int64_t kFull = 1 << 20;
+    for (uint32_t c = 0; c < channels; ++c) {
+        const int64_t period = 2822 + 611 * static_cast<int64_t>(c);
+        int64_t i1 = 0, i2 = 0;
+        for (size_t n = 0; n < bytes * 8; ++n) {
+            const int64_t ph = (static_cast<int64_t>(n) + period / 4) % period;
+            const int64_t x = (ph < period / 2 ? 4 * ph - period : 3 * period - 4 * ph) * (kFull * 2 / 5) / period;   // csúcs: 0,4
+            const int64_t y = i2 >= 0 ? kFull : -kFull;
+            i1 += x - y;
+            i2 += i1 - y;
+            if (y > 0) out[c][n / 8] = static_cast<uint8_t>(out[c][n / 8] | (0x80u >> (n % 8)));
+        }
+    }
+    return out;
+}
+
+/** Egy WavPack-blokk tömörítetlen DSD-adattal (0-s mód). A mode és a flags a hibás esetekhez írható át. */
+struct WvDsdBlock {
+    uint64_t index = 0, total = 0;
+    uint32_t exponent = 3;          // a bájtok mintavétele: 44 100 (vagy 48 000) * 2^exponent
+    bool family48 = false;
+    uint32_t channels = 2;
+    uint8_t mode = 0;
+    uint32_t extraFlags = 0x80000000u;   // DSD_FLAG
+    bool badCrc = false;
+
+    TestBytes make(const std::vector<std::vector<uint8_t>>& bits, size_t from, size_t n) const {
+        TestBytes out;
+        const auto le = [](TestBytes& v, uint32_t x, int k) { for (int i = 0; i < k; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i))); };
+        for (uint32_t c = 0; c < channels; c += 2) {
+            const bool mono = c + 1 == channels;
+            TestBytes data = { static_cast<uint8_t>(exponent), mode }, body;
+            uint32_t crc = 0xFFFFFFFFu;
+            for (size_t i = from; i < from + n; ++i)
+                for (uint32_t k = c; k < c + (mono ? 1u : 2u); ++k) { data.push_back(bits[k][i]); crc = crc * 3 + bits[k][i]; }
+            if (badCrc) crc ^= 1;
+            if (c == 0 && channels > 2) { body = { 0x0D, 1, static_cast<uint8_t>(channels), static_cast<uint8_t>((1u << channels) - 1) }; }   // csatornaszám és maszk
+            const bool odd = data.size() & 1;
+            body.push_back(static_cast<uint8_t>(0x0E | 0x80 | (odd ? 0x40 : 0)));
+            if (odd) data.push_back(0);
+            le(body, static_cast<uint32_t>(data.size() / 2), 3);
+            body.insert(body.end(), data.begin(), data.end());
+            const uint32_t flags = extraFlags | (mono ? 4u : 0u) | (c == 0 ? 0x800u : 0u) | (c + 2 >= channels ? 0x1000u : 0u) | ((family48 ? 10u : 9u) << 23);
+            for (const char ch : { 'w', 'v', 'p', 'k' }) out.push_back(static_cast<uint8_t>(ch));
+            le(out, static_cast<uint32_t>(body.size() + 24), 4); le(out, 0x410, 2);
+            out.push_back(static_cast<uint8_t>(index >> 32)); out.push_back(static_cast<uint8_t>(total >> 32));
+            le(out, static_cast<uint32_t>(total), 4); le(out, static_cast<uint32_t>(index), 4); le(out, static_cast<uint32_t>(n), 4);
+            le(out, flags, 4); le(out, crc, 4);
+            out.insert(out.end(), body.begin(), body.end());
+        }
+        return out;
+    }
+};
+
+/** A DSD-módú .wv ugyanazokat a biteket és ugyanazt a PCM-et adja, mint a DSF; sérült adat helyén DSD-csend, zaj soha. */
+static void testWavpackDsd580() {
+    std::printf("[5.8-W] DSD-módú WavPack: bitek, PCM, DoP, tekerés, címkék, sérülés\n");
+    const fs::path dir = aq_test::tempRoot("aq_player") / "aq_wvdsd_580";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const auto at = [&](const std::string& name) { const auto s = (dir / name).u8string(); return std::string(s.begin(), s.end()); };
+    const auto write = [&](const std::string& name, const TestBytes& b) {
+        std::ofstream(at(name), std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+        return at(name);
+    };
+    const auto rawAll = [](const std::string& path, size_t chunk = 1000) {   // váltakozó csatornák, MSB-first
+        TestBytes out;
+        auto s = dsd::openDsdRawFile(path);
+        if (!s) return out;
+        TestBytes b(chunk * s->info().channels);
+        for (size_t n; out.size() < 40000000 && (n = s->read(b.data(), chunk)) > 0;) out.insert(out.end(), b.begin(), b.begin() + static_cast<std::ptrdiff_t>(n * s->info().channels));
+        return out;
+    };
+    const auto pcmAll = [](AudioDecoder* d, size_t chunk = 1000) {
+        std::vector<float> out;
+        if (!d) return out;
+        std::vector<float> b(chunk * d->channels());
+        for (size_t n; out.size() < 40000000 && (n = d->read(b.data(), chunk)) > 0;) out.insert(out.end(), b.begin(), b.begin() + static_cast<std::ptrdiff_t>(n * d->channels()));
+        return out;
+    };
+    const auto interleave = [](const std::vector<std::vector<uint8_t>>& bits) {
+        TestBytes out;
+        for (size_t i = 0; i < bits[0].size(); ++i) for (const auto& c : bits) out.push_back(c[i]);
+        return out;
+    };
+    const auto file = [](const std::vector<std::vector<uint8_t>>& bits, WvDsdBlock b, size_t per) {
+        TestBytes out;
+        b.total = bits[0].size();
+        for (size_t p = 0; p < bits[0].size(); p += per) { b.index = p; const auto x = b.make(bits, p, std::min(per, bits[0].size() - p)); out.insert(out.end(), x.begin(), x.end()); }
+        return out;
+    };
+
+    // --- 1. A hivatalos kódolóval tömörített fájlok (gyors és erős mód) és az azonos tartalmú DSF
+    constexpr size_t kBytes = 12000;
+    const auto bits = wvDsdBits(kBytes, 2);
+    writeDsfTestFile(at("ref.dsf"), 2822400, 2, bits, {});
+    const auto refPcm = pcmAll(openDecoder(at("ref.dsf")).get());
+    for (const char* name : { "dsd64_gyors.wv", "dsd64_eros.wv" }) {
+        const std::string path = kData + "/" + name;
+        std::string err;
+        auto d = openDecoder(path, &err);
+        CHECK(d && d->dsdSampleRate() == 2822400 && d->sampleRate() == 88200 && d->channels() == 2 && d->totalFrames() == kBytes / 4,
+              "%s megnyílik: DSD %u Hz, PCM %u Hz, %llu keret %s", name, d ? d->dsdSampleRate() : 0, d ? d->sampleRate() : 0,
+              d ? static_cast<unsigned long long>(d->totalFrames()) : 0ull, err.c_str());
+        CHECK(rawAll(path) == interleave(bits), "%s: minden DSD-bit a forrásé", name);
+        CHECK(!refPcm.empty() && pcmAll(d.get()) == refPcm, "%s: a PCM bitre a DSF-é (%zu keret)", name, refPcm.size() / 2);
+        auto probe = openDecoder(path, nullptr, true);
+        CHECK(probe && probe->totalFrames() == kBytes / 4 && probe->dsdSampleRate() == 2822400, "%s: a zenetár is látja a hosszát", name);
+        struct Mem final : ByteSource {
+            TestBytes b;
+            size_t readAt(uint64_t o, void* dst, size_t n) override { if (o >= b.size()) return 0; n = std::min<size_t>(n, b.size() - static_cast<size_t>(o)); std::memcpy(dst, b.data() + o, n); return n; }
+            uint64_t size() const override { return b.size(); }
+        };
+        auto mem = std::make_shared<Mem>();
+        mem->b = readFile(path);
+        CHECK(pcmAll(openDecoder("mem.wv", nullptr, false, mem).get()) == refPcm, "%s: memóriából is ugyanaz", name);
+    }
+
+    // --- 2. Mintavételek és csatornaszámok, a DSF-fel összevetve; tekerés; az olvasás adagja
+    struct Case { uint32_t rate; uint32_t exponent; bool f48; uint32_t ch; };
+    for (const Case& c : { Case{ 2822400, 3, false, 1 }, Case{ 5644800, 4, false, 2 }, Case{ 11289600, 5, false, 2 }, Case{ 22579200, 6, false, 2 }, Case{ 3072000, 3, true, 2 }, Case{ 2822400, 3, false, 6 } }) {
+        const auto x = wvDsdBits(20001, c.ch);
+        WvDsdBlock b;
+        b.exponent = c.exponent; b.family48 = c.f48; b.channels = c.ch;
+        const std::string wv = write("m.wv", file(x, b, 3000));
+        writeDsfTestFile(at("m.dsf"), c.rate, c.ch, x, {});
+        auto a = openDecoder(wv), e = openDecoder(at("m.dsf"));
+        const auto pa = pcmAll(a.get(), 777), pe = pcmAll(e.get());
+        CHECK(a && a->dsdSampleRate() == c.rate && a->channels() == c.ch && rawAll(wv, 131) == interleave(x) && !pe.empty() && pa == pe,
+              "%u Hz, %u csatorna: a bitek és a PCM a DSF-fel azonosak (%zu keret)", c.rate, c.ch, pa.size() / c.ch);
+        bool ok = a && !pa.empty();
+        const size_t frames = pa.size() / c.ch;
+        for (const size_t f : { frames / 2, size_t(0), frames - 1, frames / 3, frames / 3 + 1 }) {
+            ok = ok && a->seek(f);
+            const auto y = pcmAll(ok ? a.get() : nullptr, 211);
+            ok = ok && y.size() == pa.size() - f * c.ch && std::equal(y.begin(), y.end(), pa.begin() + static_cast<std::ptrdiff_t>(f * c.ch));
+        }
+        CHECK(ok, "%u Hz, %u csatorna: tekerés után ugyanaz szól", c.rate, c.ch);
+    }
+
+    // --- 3. Címkék, borító, ágyazott CUE, zenetár
+    {
+        TestBytes items, b = readFile(kData + "/dsd64_gyors.wv");
+        const auto le = [](TestBytes& v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i))); };
+        uint32_t count = 0;
+        const auto item = [&](const char* key, const std::string& v, uint32_t flags) {
+            le(items, static_cast<uint32_t>(v.size())); le(items, flags);
+            items.insert(items.end(), key, key + std::strlen(key) + 1);
+            items.insert(items.end(), v.begin(), v.end());
+            ++count;
+        };
+        const std::string img("\x89PNG\r\n\x1a\n1234", 12);
+        item("Title", "Hídon", 0); item("Artist", "Próba", 0); item("Album", "DSD", 0); item("Track", "2", 0);
+        item("Cuesheet", "FILE \"c.wv\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Egy\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Ketto\"\n    INDEX 01 00:00:01\n", 0);
+        item("Cover Art (Front)", std::string("cover.png", 10) + img, 2);
+        b.insert(b.end(), items.begin(), items.end());
+        for (const char* s = "APETAGEX"; *s; ++s) b.push_back(static_cast<uint8_t>(*s));
+        le(b, 2000); le(b, static_cast<uint32_t>(items.size() + 32)); le(b, count); le(b, 0); le(b, 0); le(b, 0);
+        fs::create_directories(dir / "tar", ec);
+        const std::string f = write("tar/c.wv", b);
+        auto d = openDecoder(f);
+        const TrackTags t = d ? d->tags() : TrackTags{};
+        CHECK(t.title == "Hídon" && t.artist == "Próba" && t.album == "DSD" && t.track == 2 && t.art == img && t.artMime == "image/png", "címkék és borító (%s)", t.title.c_str());
+        CHECK(pcmAll(d.get()) == refPcm, "a címke nem szólal meg");
+        auto second = openDecoder(f + "#2");
+        const size_t from = 88200 / 75;
+        const auto x = pcmAll(second.get());
+        CHECK(second && second->tags().title == "Ketto" && second->dsdSampleRate() == 2822400 && x.size() == refPcm.size() - from * 2 &&
+              std::equal(x.begin(), x.end(), refPcm.begin() + static_cast<std::ptrdiff_t>(from * 2)), "ágyazott CUE: a 2. szám a helyén kezdődik (%zu keret)", x.size() / 2);
+        library::MusicLibrary lib;
+        lib.setRoots({ at("tar") });
+        const bool done = lib.waitIdle(20000);
+        const auto idx = lib.snapshot();
+        CHECK(done && idx->skipped == 0 && !idx->tracks.empty() && idx->tracks[0].rate == 88200 && idx->tracks[0].channels == 2 && idx->tracks[0].album == "DSD",
+              "a zenetár felveszi (%zu szám, %zu kihagyva)", idx->tracks.size(), static_cast<size_t>(idx->skipped));
+    }
+
+    // --- 4. DoP: ugyanazok a szavak, mint a DSF-ből; tekerés; PCM-visszalépés; formátum-kijelzés
+    {
+        const auto words = [&](const std::string& path, double seekTo, std::string& state) {
+            auto* out = new FakeOutput;
+            out->settle = out->allowDop = true;
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+            p.setDsdDop(true);
+            std::string err;
+            if (!p.open(path, &err)) { state = "nem nyílik: " + err; return std::vector<int32_t>{}; }
+            state = std::string(p.isDopActive() ? "dop" : "pcm") + " " + std::to_string(out->rate) + " " + std::to_string(p.info().fmtDsd) + " " + p.dopFallbackReason();
+            const size_t lead = static_cast<size_t>(p.leadInFrames());
+            if (seekTo > 0) p.seek(seekTo);
+            auto w = pullDopFrames(p, *out, (seekTo > 0 ? 0 : lead) + 2000);
+            p.stop();
+            return w;
+        };
+        for (const double seekTo : { 0.0, 0.0123 }) {
+            std::string a, b;
+            const auto wv = words(kData + "/dsd64_eros.wv", seekTo, a), dsf = words(at("ref.dsf"), seekTo, b);
+            CHECK(a == "dop 176400 2822400 " && a == b && wv.size() >= 4000 && wv == dsf, "DoP %s: szóról szóra a DSF-é (%s, %zu szó)", seekTo > 0 ? "tekerés után" : "az elejétől", a.c_str(), wv.size());
+        }
+        {
+            std::string state;
+            const auto w = words(at("tar/c.wv") + "#2", 0, state);   // a beágyazott CUE 2. száma: 1/75 s = 4704 bájt / csatorna
+            constexpr size_t kFrom = 4704, kLead = 2 * ((176400 * FilePlayer::kRateSettleMs / 1000 + 1) & ~1u);
+            bool same = w.size() >= kLead + 4000;
+            for (size_t i = 0; same && i < 4000; ++i) {
+                const auto& c = bits[i % 2];
+                same = (static_cast<uint32_t>(w[kLead + i]) & 0xFFFFu) == ((uint32_t(c[kFrom + i / 2 * 2]) << 8) | c[kFrom + i / 2 * 2 + 1]);
+            }
+            CHECK(state == "dop 176400 2822400 " && same, "DoP: a CUE 2. száma a helyén kezdődik (%s)", state.c_str());
+        }
+        const auto six = wvDsdBits(4000, 6);
+        WvDsdBlock b;
+        b.channels = 6;
+        std::string state;
+        words(write("hat.wv", file(six, b, 1000)), 0, state);
+        CHECK(state == "pcm 88200 2822400 format", "6 csatorna: PCM-ben szól, nem DoP-ban (%s)", state.c_str());
+        auto* out = new FakeOutput;
+        out->settle = true;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setDsdDop(true);
+        CHECK(p.open(kData + "/dsd64_gyors.wv") && !p.isDopActive() && out->rate == 88200 && p.dopFallbackReason() == "format", "ha a kimenet nem fogad DoP-ot, PCM-ben szól");
+        p.stop();
+    }
+
+    // --- 5. Sérülés: a blokk helyén DSD-csend, minden más bit és a hossz marad
+    const auto gapIs = [](const TestBytes& x, const TestBytes& ref, size_t from, size_t to) {   // bájt, minden csatornával
+        if (x.size() != ref.size()) return false;
+        for (size_t i = 0; i < x.size(); ++i) if (x[i] != (i >= from && i < to ? dsd::kDsdSilenceByte : ref[i])) return false;
+        return true;
+    };
+    const auto blocksOf = [](const TestBytes& f) {
+        std::vector<size_t> at;
+        for (size_t p = 0; p + 32 <= f.size() && std::memcmp(&f[p], "wvpk", 4) == 0; p += 8 + (f[p + 4] | (size_t(f[p + 5]) << 8) | (size_t(f[p + 6]) << 16))) at.push_back(p);
+        return at;
+    };
+    {
+        // A tömörített fájl minden blokkja: elrontott adat, illetve kivágott blokk
+        for (const char* name : { "dsd64_gyors.wv", "dsd64_eros.wv" }) {
+            const TestBytes f = readFile(kData + "/" + name);
+            const auto blk = blocksOf(f);
+            const TestBytes ref = interleave(bits);
+            CHECK(blk.size() >= 3, "%s: %zu blokk", name, blk.size());
+            for (size_t i = 0; blk.size() >= 3 && i < blk.size(); ++i) {
+                const size_t end = i + 1 < blk.size() ? blk[i + 1] : f.size();
+                const auto index = [&](size_t k) { return k < blk.size() ? (f[blk[k] + 16] | (size_t(f[blk[k] + 17]) << 8)) * 2 : ref.size(); };
+                for (const bool cut : { false, true }) {
+                    if (cut && i == 0) continue;   // nyom nélkül hiányzó kezdet: szándékosan elvágott fájl, onnan indul (mint a PCM-es .wv)
+                    TestBytes b = f;
+                    if (cut) b.erase(b.begin() + static_cast<std::ptrdiff_t>(blk[i]), b.begin() + static_cast<std::ptrdiff_t>(end));
+                    else b[blk[i] + (end - blk[i]) / 2] ^= 0x10;
+                    const std::string p = write("s.wv", b);
+                    CHECK(gapIs(rawAll(p, 997), ref, index(i), index(i + 1)), "%s, %zu. blokk %s: a helyén DSD-csend", name, i + 1, cut ? "hiányzik" : "sérült");
+                    auto d = openDecoder(p);
+                    const auto x = pcmAll(d.get());
+                    float peak = 0.0f;
+                    for (const float v : x) peak = std::max(peak, std::fabs(v));
+                    float refPeak = 0.0f;
+                    for (const float v : refPcm) refPeak = std::max(refPeak, std::fabs(v));
+                    CHECK(x.size() == refPcm.size() && peak < refPeak * 1.3f, "%s, %zu. blokk: PCM-ben is megmarad a hossz, zaj nincs (csúcs %.3f / %.3f)", name, i + 1, peak, refPeak);
+                    // Tekerés a hiányba
+                    const size_t mid = (index(i) + index(i + 1)) / 2 / 2 / 4;
+                    const bool sought = d && d->seek(mid);
+                    const auto y = pcmAll(sought ? d.get() : nullptr, 313);
+                    CHECK(sought && y.size() + mid * 2 == x.size() && std::equal(y.begin(), y.end(), x.begin() + static_cast<std::ptrdiff_t>(mid * 2)), "tekerés a hiányba");
+                }
+            }
+        }
+        // Tekerés a hiányból a következő, ép blokkba (DSD és PCM): eddig felszabadított memóriából olvasott, vagy a blokk néma maradt
+        for (const char* name : { "dsd64_gyors.wv", "dsd64_eros.wv", "player_stereo44.wv" }) {
+            const TestBytes f = readFile(kData + "/" + name);
+            const auto blk = blocksOf(f);
+            const bool dsdFile = std::strncmp(name, "dsd", 3) == 0;
+            const auto frameOf = [&](size_t k) { return (f[blk[k] + 16] | (size_t(f[blk[k] + 17]) << 8)) / (dsdFile ? 4u : 1u); };
+            for (const size_t lost : { size_t(0), size_t(1) }) {
+                TestBytes b = f;
+                if (lost == 0) b[blk[0] + 200] ^= 0x10;
+                else b.erase(b.begin() + static_cast<std::ptrdiff_t>(blk[1]), b.begin() + static_cast<std::ptrdiff_t>(blk[2]));
+                const std::string p = write("lyukbol.wv", b);
+                const auto whole = pcmAll(openDecoder(p).get());
+                const size_t from = frameOf(lost), to = frameOf(lost + 1), target = to + (lost + 2 < blk.size() ? frameOf(lost + 2) - to : 400) / 2;
+                for (const int how : { 0, 1, 2 }) {   // olvasással a hiányba, tekeréssel a hiányba, közvetlenül a megnyitás után
+                    auto d = openDecoder(p);
+                    std::vector<float> skip((from + (to - from) / 2) * 2);
+                    bool ok = d != nullptr;
+                    if (ok && how == 0 && !skip.empty()) d->read(skip.data(), skip.size() / 2);
+                    if (ok && how == 1) { ok = d->seek(from + (to - from) / 2); d->read(skip.data(), 1); }
+                    ok = ok && d->seek(target);
+                    const auto y = pcmAll(ok ? d.get() : nullptr);
+                    CHECK(ok && y.size() + target * 2 == whole.size() && std::equal(y.begin(), y.end(), whole.begin() + static_cast<std::ptrdiff_t>(target * 2)),
+                          "%s, %zu. blokk hiányzik: onnan a következőbe tekerve az ép hang szól (%d. mód)", name, lost + 1, how + 1);
+                }
+            }
+        }
+        // Hibás ellenőrző összeg a blokk végén: az eleje sem szólhat meg
+        const auto x = wvDsdBits(9000, 2);
+        WvDsdBlock good, bad;
+        good.total = bad.total = 9000;
+        bad.badCrc = true;
+        const auto put = [](TestBytes& f, const TestBytes& b) { f.insert(f.end(), b.begin(), b.end()); };
+        const auto joined = [&](const WvDsdBlock& second) {
+            TestBytes f;
+            good.index = 0; put(f, good.make(x, 0, 3000));
+            WvDsdBlock s = second;
+            s.index = 3000; put(f, s.make(x, 3000, 3000));
+            good.index = 6000; put(f, good.make(x, 6000, 3000));
+            return f;
+        };
+        CHECK(gapIs(rawAll(write("crc.wv", joined(bad)), 100), interleave(x), 6000, 12000), "hibás ellenőrző összegű blokk: elejétől csend");
+        // PCM-nek jelölt blokk egy DSD-fájlban, és fordítva: a másik értelmezésben zaj volna
+        WvDsdBlock pcm = good;
+        pcm.extraFlags = 0;
+        CHECK(gapIs(rawAll(write("vegyes.wv", joined(pcm))), interleave(x), 6000, 12000), "PCM-blokk a DSD-fájlban: csend");
+        {
+            TestBytes f = readFile(kData + "/player_stereo44.wv");
+            const auto blk = blocksOf(f);
+            const auto ref = pcmAll(openDecoder(kData + "/player_stereo44.wv").get());
+            WvDsdBlock d;
+            d.index = 11025; d.total = 44100;
+            const auto noisy = d.make(wvDsdBits(11025, 2), 0, 11025);
+            TestBytes b(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(blk[1]));
+            put(b, noisy);
+            b.insert(b.end(), f.begin() + static_cast<std::ptrdiff_t>(blk[2]), f.end());
+            const auto y = pcmAll(openDecoder(write("pcm_vegyes.wv", b)).get());
+            CHECK(y.size() == ref.size() && std::all_of(y.begin() + 11025 * 2, y.begin() + 22050 * 2, [](float v) { return v == 0.0f; }) &&
+                  std::equal(y.begin() + 23000 * 2, y.end(), ref.begin() + 23000 * 2), "DSD-blokk a PCM-fájlban: csend");
+        }
+        // Más csatornaszámú blokk a fájl közepén: a hiányzó csatorna 0x00 bájtjai teljes egyenszintet adnának, ezért a blokk néma
+        struct Mix { uint32_t file, block, flags; const char* what; };
+        for (const Mix& m : { Mix{ 2, 1, 0, "monó blokk" }, Mix{ 1, 2, 0, "sztereó blokk" }, Mix{ 6, 2, 0, "sztereó blokk" }, Mix{ 6, 4, 0, "négycsatornás blokksor" },
+                              Mix{ 5, 6, 0, "hatcsatornás blokksor" }, Mix{ 1, 1, 0x40000000u, "monó és „hamis sztereó” egyszerre" } }) {
+            constexpr size_t kHead = 3000, kMid = 196607;   // a leghosszabb elfogadott blokk: a kétszeres írás a puffer végén túlérne
+            const auto y = wvDsdBits(kHead + kMid + kHead, 6);
+            const std::vector<std::vector<uint8_t>> own(y.begin(), y.begin() + m.file);
+            WvDsdBlock b;
+            b.channels = m.file;
+            b.total = kHead + kMid + kHead;
+            TestBytes f = b.make(y, 0, kHead);
+            WvDsdBlock odd = b;
+            odd.index = kHead; odd.channels = m.block; odd.extraFlags |= m.flags;
+            put(f, odd.make(y, kHead, kMid));
+            b.index = kHead + kMid;
+            put(f, b.make(y, kHead + kMid, kHead));
+            CHECK(gapIs(rawAll(write("csatorna.wv", f), 5000), interleave(own), kHead * m.file, (kHead + kMid) * m.file), "%u csatornás DSD-fájlban %s: csend, utána a helyén szól", m.file, m.what);
+        }
+        {
+            // Ugyanez PCM-nél, a hivatalos kódoló monó blokkjával: eddig a második fele csend, az eleje összetolt hang volt
+            const TestBytes f = readFile(kData + "/player_stereo44.wv");
+            TestBytes mono = readFile(kData + "/wv_mono_blokk.wv");
+            const auto blk = blocksOf(f);
+            const auto end = blocksOf(mono);
+            const uint32_t len = mono[20] | (uint32_t(mono[21]) << 8);
+            mono.resize(end.size() > 1 ? end[1] : mono.size());
+            const auto at32 = [&](size_t p, uint32_t v) { for (int k = 0; k < 4; ++k) mono[p + static_cast<size_t>(k)] = static_cast<uint8_t>(v >> (8 * k)); };
+            const size_t size = 8 + (mono[4] | (size_t(mono[5]) << 8));
+            mono.resize(size);
+            at32(12, 44100); at32(16, 11025);
+            uint32_t sum = 0xFFFFFFFFu;
+            for (size_t p = 0; p < size - 6; p += 2) sum = sum * 3 + mono[p] + (uint32_t(mono[p + 1]) << 8);
+            at32(size - 4, sum);
+            TestBytes b(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(blk[1]));
+            put(b, mono);
+            b.insert(b.end(), f.begin() + static_cast<std::ptrdiff_t>(blk[2]), f.end());
+            const auto ref = pcmAll(openDecoder(kData + "/player_stereo44.wv").get()), y = pcmAll(openDecoder(write("pcm_mono.wv", b)).get());
+            CHECK(len == 11025 && y.size() == ref.size() && std::all_of(y.begin() + 11025 * 2, y.begin() + 22050 * 2, [](float v) { return v == 0.0f; }) &&
+                  std::equal(y.begin() + 23000 * 2, y.end(), ref.begin() + 23000 * 2), "sztereó PCM-fájlban monó blokk: csend, utána a helyén szól");
+        }
+        // Félbevágott fájl: a hossz a meglévő hangé, nincs utána percekig csend
+        {
+            const TestBytes f = joined(good);
+            const auto blk = blocksOf(f);
+            const TestBytes cut(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(blk[2] + 1000));
+            const TestBytes ref = interleave(x);
+            auto d = openDecoder(write("vagott.wv", cut));
+            CHECK(d && d->totalFrames() == 6000 / 4 && rawAll(at("vagott.wv")) == TestBytes(ref.begin(), ref.begin() + 12000), "félbevágott fájl: %llu keret", d ? static_cast<unsigned long long>(d->totalFrames()) : 0ull);
+            // A fejléc óriási hosszt ír: a megnyitás gyors, és a valódi hossz érvényes
+            WvDsdBlock huge;
+            huge.total = uint64_t(1) << 38;
+            const auto h = huge.make(x, 0, 9000);
+            d = openDecoder(write("oriasi.wv", h));
+            CHECK(d && d->totalFrames() == 9000 / 4, "hamis, óriási hossz a fejlécben: %llu keret", d ? static_cast<unsigned long long>(d->totalFrames()) : 0ull);
+        }
+        // Hosszabb hiány, mint amennyit a könyvtár pótol: csend, utána a helyén szól tovább
+        {
+            constexpr size_t kHole = 700000;
+            const auto y = wvDsdBits(3000, 1);
+            WvDsdBlock b;
+            b.channels = 1;
+            b.total = kHole + 6000;
+            TestBytes f = b.make(y, 0, 3000);
+            b.index = kHole + 3000;
+            put(f, b.make(y, 0, 3000));
+            const TestBytes got = rawAll(write("lyuk.wv", f), 4096);
+            CHECK(got.size() == b.total && std::equal(y[0].begin(), y[0].end(), got.begin()) && std::equal(y[0].begin(), y[0].end(), got.end() - 3000) &&
+                  std::all_of(got.begin() + 3000, got.end() - 3000, [](uint8_t v) { return v == dsd::kDsdSilenceByte; }), "hosszú hiány: csend, utána a helyén folytatódik (%zu bájt)", got.size());
+        }
+    }
+
+    // --- 6. Ami nem játszható le: érthető hiba
+    {
+        const auto x = wvDsdBits(3000, 2);
+        const auto why = [&](const WvDsdBlock& b) { std::string err; return openDecoder(write("rossz.wv", file(x, b, 3000)), &err) ? std::string("megnyílt") : err; };
+        WvDsdBlock mode, hybrid, slow;
+        mode.mode = 2; hybrid.extraFlags |= 8; slow.exponent = 1;
+        CHECK(why(mode) == "A WavPack-fájl DSD-tömörítése ismeretlen vagy sérült.", "ismeretlen mód: %s", why(mode).c_str());
+        CHECK(why(hybrid) == "A hibrid (veszteséges) DSD-módú WavPack nem támogatott.", "hibrid: %s", why(hybrid).c_str());
+        CHECK(why(slow) == "Nem támogatott DSD mintavételi frekvencia a WavPack-fájlban.", "705,6 kHz-es DSD: %s", why(slow).c_str());
+        std::string err;
+        CHECK(!dsd::openDsdRawFile(kData + "/player_stereo44.wv", &err) && !err.empty(), "PCM-es .wv nem nyers DSD-forrás: %s", err.c_str());
+        CHECK(!openDecoder(write("ures.wv", {}), &err) && err == "A WavPack (.wv) fájl nem nyitható meg.", "üres fájl: %s", err.c_str());
+    }
+}
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -9565,6 +9985,10 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testExactBadge();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "wvdsd580") == 0) {    // csak a DSD-módú WavPack
+        testWavpackDsd580();
+        return finish();
+    }
     testDecoders();
     testWideSource();
     testAacLocalDecoders();
@@ -9603,6 +10027,7 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testWide580Player();
     testWide580Review();
     testExactBadge();
+    testWavpackDsd580();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();
