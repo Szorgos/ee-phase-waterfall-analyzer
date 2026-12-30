@@ -8,8 +8,10 @@ export interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void;
+  onCancel?: () => void;
 }
 
 /**
@@ -22,8 +24,10 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel,
   danger = true,
   onConfirm,
+  onCancel,
 }: ConfirmDialogProps) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string) => translate(lang, key);
@@ -40,8 +44,13 @@ export function ConfirmDialog({
             {description}
           </AlertDialog.Description>
           <div className="flex items-center justify-end gap-2 aq-actions mt-5">
-            <AlertDialog.Close className="aq-btn">
-              {t("common.cancel")}
+            <AlertDialog.Close
+              className="aq-btn"
+              onClick={() => {
+                onCancel?.();
+              }}
+            >
+              {cancelLabel ?? t("common.cancel")}
             </AlertDialog.Close>
             <button
               type="button"

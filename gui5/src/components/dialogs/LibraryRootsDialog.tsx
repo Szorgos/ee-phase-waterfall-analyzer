@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import {
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Network,
   RefreshCw,
   Trash2,
   X,
@@ -20,6 +21,7 @@ import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { libraryErrorText } from "@/utils/libraryErrors";
+import { normalizeLibraryRootPath } from "@/utils/libraryRootPath";
 import {
   hasNativeAudioFilePicker,
   hasNativeFolderPicker,
@@ -30,6 +32,10 @@ import {
 function dirnameOf(filePath: string): string {
   const idx = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
   return idx > 0 ? filePath.slice(0, idx) : filePath;
+}
+
+function rootsEqual(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 /**
@@ -45,6 +51,7 @@ export function LibraryRootsDialog() {
 
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
+  const lastStatus = useSystemStore((s) => s.lastStatus);
 
   const libraryInfo = usePlayerStore((s) => s.libraryInfo);
   const browsePath = usePlayerStore((s) => s.browsePath);
@@ -60,25 +67,95 @@ export function LibraryRootsDialog() {
   const [newPath, setNewPath] = useState("");
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
   const [serverBrowserOpen, setServerBrowserOpen] = useState(false);
+  const [networkHintOpen, setNetworkHintOpen] = useState(false);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const pathInputRef = useRef<HTMLInputElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const syncedRootsRef = useRef<string[]>(libraryInfo.roots);
 
   const open = activeModal === "libraryRoots";
   const isRemoteNonAdmin = activeTargetId !== "local" && !admin;
+  const platform = lastStatus?.platform ?? "";
 
   useEffect(() => {
-    if (open) {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      syncedRootsRef.current = libraryInfo.roots;
       setDraftRoots(libraryInfo.roots);
       setNewPath("");
       setServerBrowserOpen(false);
+      setNetworkHintOpen(false);
+      setConfirmCloseOpen(false);
+      return;
     }
-  }, [open, libraryInfo.roots]);
+    // Nyitott ablak közben érkező motorüzenet: csak akkor frissítünk, ha a tartalom tényleg más és nincs el nem mentett változás
+    if (
+      !rootsEqual(libraryInfo.roots, syncedRootsRef.current) &&
+      rootsEqual(draftRoots, syncedRootsRef.current) &&
+      newPath.trim() === ""
+    ) {
+      syncedRootsRef.current = libraryInfo.roots;
+      setDraftRoots(libraryInfo.roots);
+    }
+  }, [open, libraryInfo.roots, draftRoots, newPath]);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
+  const normalizedInput = normalizeLibraryRootPath(newPath, platform);
+  const inputError =
+    !normalizedInput.ok && normalizedInput.error === "uncShareMissing"
+      ? t("library.errUncShareMissing")
+      : null;
+
+  const hasPendingNewRoot = normalizedInput.ok && !draftRoots.includes(normalizedInput.path);
+  const hasUnsavedChanges =
+    !isRemoteNonAdmin &&
+    (!rootsEqual(draftRoots, libraryInfo.roots) || hasPendingNewRoot);
+
+  const placeholderText =
+    platform === "windows"
+      ? t("library.addPathPlaceholderWin")
+      : platform === "macos"
+        ? t("library.addPathPlaceholderMac")
+        : t("library.addPathPlaceholderLinux");
+
   const addRootPath = (raw: string) => {
-    const cleaned = raw.trim();
-    if (!cleaned) return;
-    setDraftRoots((prev) => (prev.includes(cleaned) ? prev : [...prev, cleaned]));
+    const res = normalizeLibraryRootPath(raw, platform);
+    if (!res.ok) return;
+    setDraftRoots((prev) => (prev.includes(res.path) ? prev : [...prev, res.path]));
     setNewPath("");
+  };
+
+  const handleSave = () => {
+    if (inputError) {
+      // Hibás beírt útvonal (pl. csak gépnév): nem zárjuk be az ablakot, a mező fókuszt kap
+      pathInputRef.current?.focus();
+      return;
+    }
+    const nextRoots =
+      normalizedInput.ok && !draftRoots.includes(normalizedInput.path)
+        ? [...draftRoots, normalizedInput.path]
+        : draftRoots;
+    // A „Mentve” üzenet a motor válaszára jelenik meg (playerStore: library / library_error)
+    saveLibraryRoots(nextRoots);
+    closeModal();
+  };
+
+  const requestClose = () => {
+    if (hasUnsavedChanges) {
+      setConfirmCloseOpen(true);
+      return;
+    }
+    closeModal();
+  };
+
+  const handleNetworkButton = () => {
+    setNetworkHintOpen(true);
+    pathInputRef.current?.focus();
   };
 
   const handleNativeFolder = async () => {
@@ -114,7 +191,7 @@ export function LibraryRootsDialog() {
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={(o) => !o && closeModal()}>
+    <Dialog.Root open={open} onOpenChange={(o) => !o && requestClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="aq-dialog-backdrop" />
         <Dialog.Popup
@@ -276,12 +353,14 @@ export function LibraryRootsDialog() {
               <div className="flex flex-col gap-2 mb-3">
                 <div className="flex items-center gap-1.5">
                   <input
+                    ref={pathInputRef}
                     type="text"
                     className="aq-text-input flex-1 font-mono text-[12px]"
                     value={newPath}
                     disabled={isRemoteNonAdmin}
+                    aria-invalid={inputError ? "true" : undefined}
                     onChange={(e) => setNewPath(e.target.value)}
-                    placeholder={t("library.addPathPlaceholder")}
+                    placeholder={placeholderText}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -301,13 +380,59 @@ export function LibraryRootsDialog() {
                   </button>
                   <ReasonButton
                     className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-                    reason={isRemoteNonAdmin ? t("mcal.err.unauthorized") : newPath.trim() ? null : t("why.folder")}
+                    reason={
+                      isRemoteNonAdmin
+                        ? t("mcal.err.unauthorized")
+                        : inputError
+                          ? inputError
+                          : !normalizedInput.ok
+                            ? t("why.folder")
+                            : null
+                    }
                     onClick={() => addRootPath(newPath)}
                   >
                     <FolderPlus size={12} aria-hidden="true" />
                     <span>{t("library.btnAdd")}</span>
                   </ReasonButton>
                 </div>
+
+                {inputError && (
+                  <div
+                    role="alert"
+                    className="text-[12px] text-danger-text"
+                    data-testid="library-path-error"
+                  >
+                    {inputError}
+                  </div>
+                )}
+
+                {networkHintOpen && (
+                  <div
+                    className="p-2.5 rounded-md border border-border bg-surface-0 text-[12px] text-ink-muted flex flex-col gap-1"
+                    data-testid="library-network-hint"
+                  >
+                    {platform === "windows" ? (
+                      <>
+                        <div>
+                          {t("library.netHintWinPrefix")}{" "}
+                          <code className="font-mono text-ink">{t("library.netExampleWin")}</code>
+                        </div>
+                        <div className="text-[11px] text-ink-subtle">{t("library.netHintWinLogin")}</div>
+                      </>
+                    ) : platform === "macos" ? (
+                      <div>
+                        {t("library.netHintMacPrefix")}{" "}
+                        <code className="font-mono text-ink">/Volumes/…</code>
+                      </div>
+                    ) : (
+                      <div>
+                        {t("library.netHintLinuxPrefix")}{" "}
+                        <code className="font-mono text-ink">/run/media/…</code>,{" "}
+                        <code className="font-mono text-ink">/mnt/…</code>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2">
                   {hasNativeFolderPicker() && (
@@ -345,6 +470,17 @@ export function LibraryRootsDialog() {
                     <Folder size={12} aria-hidden="true" />
                     <span>{t("library.browseBtn")}</span>
                   </button>
+                  <button
+                    type="button"
+                    className="aq-btn h-[28px] text-[12px]"
+                    disabled={isRemoteNonAdmin}
+                    aria-expanded={networkHintOpen}
+                    onClick={handleNetworkButton}
+                    data-testid="btn-library-network-folder"
+                  >
+                    <Network size={12} aria-hidden="true" />
+                    <span>{t("library.btnNetwork")}</span>
+                  </button>
                 </div>
               </div>
 
@@ -354,21 +490,30 @@ export function LibraryRootsDialog() {
             </>
           )}
 
-          <div className="flex justify-end gap-2 aq-actions pt-2 border-t border-border">
-            <Dialog.Close className="aq-btn">{t("lib.cancel")}</Dialog.Close>
-            <button
-              type="button"
-              className="aq-btn aq-btn-primary"
-              disabled={isRemoteNonAdmin}
-              onClick={() => {
-                // A „Mentve” üzenet a motor válaszára jelenik meg (playerStore: library / library_error)
-                saveLibraryRoots(draftRoots);
-                closeModal();
-              }}
-              data-testid="btn-library-roots-save"
-            >
-              {t("library.btnSave")}
-            </button>
+          <div className="flex items-center justify-between gap-2 aq-actions pt-2 border-t border-border">
+            <div className="min-w-0">
+              {hasUnsavedChanges && (
+                <span
+                  className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warn-text"
+                  data-testid="library-unsaved-badge"
+                >
+                  <AlertTriangle size={12} aria-hidden="true" />
+                  <span>{t("library.unsavedChanges")}</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Dialog.Close className="aq-btn">{t("lib.cancel")}</Dialog.Close>
+              <button
+                type="button"
+                className="aq-btn aq-btn-primary"
+                disabled={isRemoteNonAdmin}
+                onClick={handleSave}
+                data-testid="btn-library-roots-save"
+              >
+                {t("library.btnSave")}
+              </button>
+            </div>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>
@@ -385,6 +530,21 @@ export function LibraryRootsDialog() {
           if (removeTarget) {
             setDraftRoots((prev) => prev.filter((r) => r !== removeTarget));
           }
+        }}
+      />
+
+      {/* El nem mentett változások bezáráskori rákérdezése */}
+      <ConfirmDialog
+        open={confirmCloseOpen}
+        onOpenChange={setConfirmCloseOpen}
+        title={t("library.unsavedTitle")}
+        description={t("library.unsavedDesc")}
+        confirmLabel={t("library.btnSave")}
+        cancelLabel={t("library.unsavedDiscard")}
+        danger={false}
+        onConfirm={handleSave}
+        onCancel={() => {
+          closeModal();
         }}
       />
     </Dialog.Root>

@@ -39,7 +39,15 @@ If you have music as files on the computer, on an external drive or on network s
    track with the mouse, or move to it with the keyboard.
 5. If you like the selection, press [Save as playlist](ui:lib.saveAsList).
 
-You can add a new folder in the [Music folders](ui:lib.roots) window.
+You can add a new folder in the [Music & film folders](ui:lib.roots) window.
+
+## Network folder
+1. Open the [Music & film folders](ui:lib.roots) window and press [Network folder…](ui:library.btnNetwork).
+2. **On Windows:** enter the shared folder path, for example `\\SERVER\Folder`. Open it in File Explorer first so Windows
+   remembers your sign-in.
+3. **On Linux and macOS:** connect the network storage in the system first, then enter the mounted folder path
+   (`/run/media/…`, `/mnt/…`, or `/Volumes/…`).
+4. Press [Add](ui:library.btnAdd), then [Save](ui:library.btnSave).
 
 ## The menu and several items at once
 - **Menu:** right-click a folder, album, track or film. The three-dot button and the menu key on the keyboard open the same
@@ -61,7 +69,7 @@ You can add a new folder in the [Music folders](ui:lib.roots) window.
 Your music, in order. Within an album, tracks follow each other without a gap if they have the same sample rate.
 
 ## Common mistakes
-- **A new album doesn't show up.** In the [Music folders](ui:lib.roots) window, press [Rescan](ui:library.btnRescan).
+- **A new album doesn't show up.** In the [Music & film folders](ui:lib.roots) window, press [Rescan](ui:library.btnRescan).
 - **One album shows up in several pieces.** The album or artist name differs between the files. A tag editor program can fix
   this.
 - **The episodes of a series show up as separate films.** The file names have no number the program can recognise. Rename them

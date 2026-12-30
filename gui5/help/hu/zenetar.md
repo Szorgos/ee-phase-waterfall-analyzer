@@ -39,7 +39,15 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
    egérrel egy számra mutatsz, vagy billentyűzettel rálépsz.
 5. Ha tetszik az összeállítás, nyomd meg a [Mentés listaként](ui:lib.saveAsList) gombot.
 
-Új mappát a [Zenei mappák](ui:lib.roots) ablakban adhatsz hozzá.
+Új mappát a [Zene- és filmmappák](ui:lib.roots) ablakban adhatsz hozzá.
+
+## Hálózati mappa
+1. Nyisd meg a [Zene- és filmmappák](ui:lib.roots) ablakot, és nyomd meg a [Hálózati mappa…](ui:library.btnNetwork) gombot.
+2. **Windowson:** írd be a megosztott mappa útját, például `\\GÉPNÉV\Mappa`. Előbb nyisd meg a Fájlkezelőben, hogy a
+   Windows megjegyezze a belépést.
+3. **Linuxon és macOS-en:** előbb csatlakoztasd a hálózati tárolót a rendszerben, majd add meg a csatolt mappa útját
+   (`/run/media/…`, `/mnt/…`, illetve `/Volumes/…`).
+4. Nyomd meg a [Hozzáadás](ui:library.btnAdd), majd a [Mentés](ui:library.btnSave) gombot.
 
 ## Menü és több elem egyszerre
 - **Menü:** kattints jobb gombbal egy mappára, albumra, számra vagy filmre. Ugyanez nyílik a három pontos gombról és a
@@ -61,7 +69,7 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
 A zenéidet, sorban. Egy albumon belül a számok szünet nélkül követik egymást, ha azonos a mintavételük.
 
 ## Gyakori hibák
-- **Nem látszik az új album.** A [Zenei mappák](ui:lib.roots) ablakban nyomd meg az [Újrabejárás](ui:library.btnRescan)
+- **Nem látszik az új album.** A [Zene- és filmmappák](ui:lib.roots) ablakban nyomd meg az [Újrabejárás](ui:library.btnRescan)
   gombot.
 - **Egy album több darabban jelenik meg.** Eltér a fájlokban az album vagy az előadó neve. Egy címkeszerkesztő programmal
   javíthatod.
