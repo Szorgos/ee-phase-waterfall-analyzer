@@ -107,6 +107,16 @@ struct Window {
             if (ms) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         } while (std::chrono::steady_clock::now() < end);
     }
+    /** Addig fut, amíg a film ezt a helyet jelenti (a hely 250 ms-onként frissül; terhelt gépen később), legfeljebb 5 mp-ig. */
+    void runToPosition(double pos) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        const auto seen = [&] {
+            const json::Value v = lastEvent("position");
+            const json::Value* at = v.get("position");
+            return at && std::abs(at->numberOr(-1) - pos) < 0.5;
+        };
+        do run(10); while (!seen() && std::chrono::steady_clock::now() < end);
+    }
     /** Az utolsó ilyen nevű esemény (üres: nincs). */
     json::Value lastEvent(const std::string& name) const {
         for (auto it = events.rbegin(); it != events.rend(); ++it)
@@ -268,7 +278,7 @@ static void testCommands() {
     CHECK(w.shots.size() == 2 && w.shots[0] != w.shots[1] && fs::exists(w.shots[0]) && fs::exists(w.shots[1]) && w.lastEvent("snapshot").get("ok")->b,
           "két pillanatkép ugyanott: két külön fájl");
     m.change("time-pos", "3599");
-    w.run(300);
+    w.runToPosition(3599);
     m.change("eof-reached", "yes");
     w.run();
     CHECK(w.count("ended") == 1 && w.film->token() == 1, "a film vége, az utolsó kép marad");
@@ -279,7 +289,7 @@ static void testCommands() {
     w.open(path, 2);
     w.run();
     m.change("time-pos", "100");
-    w.run(300);
+    w.runToPosition(100);
     fs::remove(u8Path(path));
     m.change("eof-reached", "yes");
     w.run();
