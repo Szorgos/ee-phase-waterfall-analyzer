@@ -1908,6 +1908,41 @@ static void testErrors() {
     fs::remove(bad, ec);
 }
 
+/** ALAC: a csomag hosszát a fájl írja elő; a dekóder ennél többet nem írhat a saját puffereibe. */
+static void testAlacFrameLength() {
+    std::printf("[6b] ALAC: a szokásostól eltérő és hibás csomaghossz\n");
+    std::ifstream in(kData + "/player_stereo44.m4a", std::ios::binary);
+    std::vector<char> src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const unsigned char mark[] = { 0, 0, 0x10, 0, 0, 16 };   // frameLength = 4096, compatibleVersion = 0, bitDepth = 16
+    const auto at = std::search(src.begin(), src.end(), std::begin(mark), std::end(mark),
+                                [](char a, unsigned char b) { return static_cast<unsigned char>(a) == b; });
+    CHECK(at != src.end(), "az ALAC-beállítás megvan a tesztfájlban");
+    if (at == src.end()) return;
+    const size_t pos = static_cast<size_t>(at - src.begin());
+    const std::string path = tmpPath("aq_player_alac_hossz.m4a");
+    const auto openWith = [&](uint32_t frames) {
+        std::vector<char> b = src;
+        for (int i = 0; i < 4; ++i) b[pos + static_cast<size_t>(i)] = static_cast<char>((frames >> (24 - 8 * i)) & 0xFFu);
+        { std::ofstream f(path, std::ios::binary); f.write(b.data(), static_cast<std::streamsize>(b.size())); }
+        return openDecoder(path);
+    };
+    std::vector<float> buf(4096 * 2);
+    for (const uint32_t frames : { 1u, 352u, 1152u }) {
+        auto d = openWith(frames);
+        size_t got = 0, most = 0;
+        for (size_t g; d && got < 200000 && (g = d->read(buf.data(), 4096)) > 0;) { got += g; most = std::max(most, g); }
+        CHECK(most <= 4096, "%u keretes csomag: nincs memórián kívüli írás (%zu keret)", frames, got);
+    }
+    CHECK(!openWith(0) && !openWith(0xFFFFFFFFu), "a nulla és a képtelen csomaghosszt visszautasítja");
+    auto good = openWith(4096);
+    size_t total = 0;
+    for (size_t g; good && (g = good->read(buf.data(), 4096)) > 0;) total += g;
+    CHECK(good && total == good->totalFrames(), "a szokásos csomaghossz változatlanul szól (%zu keret)", total);
+    good.reset();
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 /** TXXX keret (Latin-1): leírás + érték. */
 static std::vector<uint8_t> txxx(const std::string& desc, const std::string& value) {
     std::vector<uint8_t> b = { 0 };
@@ -5687,6 +5722,7 @@ int main(int argc, char** argv) {
     testSmart();
     testPhoneStream();
     testErrors();
+    testAlacFrameLength();
     testDsdDop();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();

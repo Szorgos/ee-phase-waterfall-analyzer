@@ -131,12 +131,16 @@ int32_t ALACDecoder::Init( void * inMagicCookie, uint32_t inMagicCookieSize )
         
         RequireAction( mConfig.compatibleVersion <= kALACVersion, return kALAC_ParamError; );
 
+        // Aqulify: reject impossible packet lengths; the predictor's warm-up may touch up to 31 samples past a very short packet
+        RequireAction( mConfig.frameLength > 0 && mConfig.frameLength <= 65536, return kALAC_ParamError; );
+        const size_t kPredictorSlack = 32;
+
         // allocate mix buffers
-        mMixBufferU = (int32_t *) calloc( mConfig.frameLength * sizeof(int32_t), 1 );
-        mMixBufferV = (int32_t *) calloc( mConfig.frameLength * sizeof(int32_t), 1 );
+        mMixBufferU = (int32_t *) calloc( (size_t) mConfig.frameLength + kPredictorSlack, sizeof(int32_t) );
+        mMixBufferV = (int32_t *) calloc( (size_t) mConfig.frameLength + kPredictorSlack, sizeof(int32_t) );
 
         // allocate dynamic predictor buffer
-        mPredictor = (int32_t *) calloc( mConfig.frameLength * sizeof(int32_t), 1 );
+        mPredictor = (int32_t *) calloc( (size_t) mConfig.frameLength + kPredictorSlack, sizeof(int32_t) );
 
         // "shift off" buffer shares memory with predictor buffer
         mShiftBuffer = (uint16_t *) mPredictor;
@@ -251,6 +255,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				{
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
+					// Aqulify: the mix and predictor buffers hold mConfig.frameLength samples
+					RequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );
 				}
 
 				if ( escapeFlag == 0 )
@@ -402,6 +408,8 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				{
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
+					// Aqulify: the mix and predictor buffers hold mConfig.frameLength samples
+					RequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );
 				}
 
 				if ( escapeFlag == 0 )

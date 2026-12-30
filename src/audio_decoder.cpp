@@ -547,8 +547,12 @@ public:
                 return true;
             }
             if (alac_.Init(cookie_.data(), static_cast<uint32_t>(cookie_.size())) != 0) return false;
-            packetBuf_.resize(4096 * channels_);
-            pcmRaw_.resize(4096 * channels_ * 4);
+            // A csomag hosszát a fájl adja meg (szokásosan 4096 keret): a dekóder a belső puffereit ehhez foglalja, ezért
+            // ennél többet kérni tőle memórián kívüli írás volna
+            alacFrames_ = alac_.mConfig.frameLength;
+            if (alacFrames_ == 0 || alacFrames_ > kMaxAlacFrames) return false;
+            packetBuf_.resize(static_cast<size_t>(alacFrames_) * channels_);
+            pcmRaw_.resize(static_cast<size_t>(alacFrames_) * channels_ * 4);
             return seek(0);
         }
 
@@ -794,15 +798,16 @@ private:
         if (idx >= packets_.size() || !file_) return false;
         const auto& pkt = packets_[idx];
         if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
-        // Az ALAC-dekóder négybájtos olvasása a csomag vége után is olvas néhány bájtot: nullázott ráhagyás kell
-        constexpr size_t kReadAhead = 16;
+        // Az ALAC-dekóder a csomag végét csak az elemek határán nézi: hibás csomagnál egy teljes elemnyit is túlolvashat (két csatorna,
+        // mintánként legfeljebb 73 bit). Ennyi nullázott ráhagyás kell a csomag után.
+        const size_t kReadAhead = static_cast<size_t>(alacFrames_) * 20 + 64;
         inBuf_.resize(static_cast<size_t>(pkt.byteSize) + kReadAhead);
         if (file_.read(inBuf_.data(), pkt.byteSize) != pkt.byteSize) return false;
         std::fill(inBuf_.end() - kReadAhead, inBuf_.end(), static_cast<uint8_t>(0));
         BitBuffer bits;
         BitBufferInit(&bits, inBuf_.data(), pkt.byteSize);
         uint32_t outFrames = 0;
-        if (alac_.Decode(&bits, pcmRaw_.data(), 4096, channels_, &outFrames) != 0) return false;
+        if (alac_.Decode(&bits, pcmRaw_.data(), alacFrames_, channels_, &outFrames) != 0) return false;
         bufFrames_ = outFrames;
         if (bitDepth_ == 16) {
             const int16_t* s16 = reinterpret_cast<const int16_t*>(pcmRaw_.data());
@@ -1280,6 +1285,8 @@ private:
     InFile file_;
     Codec codec_ = Codec::None;
     ALACDecoder alac_;
+    static constexpr uint32_t kMaxAlacFrames = 65536;
+    uint32_t alacFrames_ = 0;             // egy ALAC-csomag legnagyobb hossza keretben (a fájl beállítása)
     NeAACDecHandle aac_ = nullptr;
     uint32_t trackTimescale_ = 0;
     uint32_t sampleRate_ = 0, channels_ = 0, bitDepth_ = 0;
