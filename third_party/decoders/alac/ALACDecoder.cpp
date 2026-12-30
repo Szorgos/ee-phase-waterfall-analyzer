@@ -132,7 +132,7 @@ int32_t ALACDecoder::Init( void * inMagicCookie, uint32_t inMagicCookieSize )
         RequireAction( mConfig.compatibleVersion <= kALACVersion, return kALAC_ParamError; );
 
         // Aqulify: reject impossible packet lengths; the predictor's warm-up may touch up to 31 samples past a very short packet
-        RequireAction( mConfig.frameLength > 0 && mConfig.frameLength <= 65536, return kALAC_ParamError; );
+        RequireAction( mConfig.frameLength > 0 && mConfig.frameLength <= 262144, return kALAC_ParamError; );
         const size_t kPredictorSlack = 32;
 
         // allocate mix buffers
@@ -589,7 +589,9 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 				// frame end, all done so byte align the frame and check for overruns
 				BitBufferByteAlign( bits, false );
 				//Assert( bits->cur == bits->end );
-				goto Exit;
+				// Aqulify: an end tag before the first channel is damage (the output buffer still holds the previous packet)
+				RequireAction( channelIndex > 0, status = kALAC_ParamError; goto Exit; );
+				goto NoMoreChannels;
 			}
 		}
 
@@ -614,6 +616,7 @@ NoMoreChannels:
 				Zero16( fill16, numSamples, numChannels );
 				break;
 			}
+			case 20:	// Aqulify: 20-bit output is packed like 24-bit
 			case 24:
 			{
 				uint8_t *	fill24 = (uint8_t *)sampleBuffer + (channelIndex * 3);

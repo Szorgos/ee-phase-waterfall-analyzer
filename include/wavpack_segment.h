@@ -1,0 +1,34 @@
+#pragma once
+/**
+ * @file wavpack_segment.h
+ * @brief WavPack blokkonkénti olvasása a lejátszónak: megmondja, melyik részt pótolta csend (sérült vagy hiányzó blokk). A könyvtár
+ *        nyilvános felülete ezt nem árulja el, ezért a megvalósítás (src/wavpack_segment.c) a belső állapotát is olvassa.
+ */
+#include <stdint.h>
+#include "wavpack.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** A könyvtár legfeljebb ennyi hiányzó keretet pótol csenddel; mi sem többet (44,1 kHz-en kb. 6 s). */
+#define AQ_WAVPACK_MAX_GAP 262144
+
+/**
+ * Megnyitás után egyszer: ha a fájl első hangblokkja sérült, a könyvtár a következőt venné a szám elejének, és minden előbbre
+ * csúszna. Ilyenkor a hiányzó kezdet hossza visszakerül (olvasáskor csend). Visszatérés: a hiányzó keretek száma, 0: nincs.
+ */
+uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc);
+
+/**
+ * A következő összefüggő rész (egy blokk hátraléka vagy egy hiány), legfeljebb maxFrames keret; 0: a fájl vége.
+ * *gap = 1: sérült vagy hiányzó adat, a puffer végig nulla. A puffer maxFrames * csatornaszám elemű.
+ */
+uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int* gap);
+
+/** Tekerés; sérült vagy hiányzó blokkba is lehet. 0: nem sikerült, 1: kész, 2: a kért helytől a fájl végéig nincs ép blokk. */
+int aqWavpackSeek(WavpackContext* wpc, int64_t frame);
+
+#ifdef __cplusplus
+}
+#endif

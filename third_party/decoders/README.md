@@ -4,9 +4,9 @@
 |---|---|---|---|
 | dr_flac.h, dr_wav.h, dr_mp3.h | https://github.com/mackron/dr_libs | dfe8377631000664666519fdb83da193fd8037f4 (2026-08-31) | public domain / MIT-0 (dr_libs-LICENSE); `dr_wav.h` módosítva, lásd lent |
 | stb_vorbis.c | https://github.com/nothings/stb | 2c980bb59875b0d32144a71867fbdebb2f77cd20 (2026-08-02) | MIT / public domain (stb-LICENSE); módosítva, lásd lent |
-| alac/* | https://github.com/macosforge/alac | master; módosítva: `ALACDecoder.cpp`, a csomaghossz ellenőrzése (1–65536, a részleges csomagé is) és 32 mintás ráhagyás a belső puffereken; `EndianPortable.c`: a bájtsorrend felismerése ARM-os Linuxon is | Apache-2.0 (alac/alac-LICENSE) |
+| alac/* | https://github.com/macosforge/alac | master; módosítva: `ALACDecoder.cpp`, a csomaghossz ellenőrzése (1–262144, a részleges csomagé is), 32 mintás ráhagyás a belső puffereken, a hang nélkül záruló csomag hiba (eddig az előző csomag hangja maradt a kimenetben), és a hiányzó csatorna 20 biten is csend; `EndianPortable.c`: a bájtsorrend felismerése ARM-os Linuxon is | Apache-2.0 (alac/alac-LICENSE) |
 | opus/* | https://gitlab.xiph.org/xiph (opus, ogg, opusfile) | master | BSD-3-Clause (opus/opus-LICENSE) |
-| wavpack/* | https://github.com/dbry/WavPack | 5.9.0 (2026) | BSD-3-Clause (wavpack/wavpack-LICENSE) |
+| wavpack/* | https://github.com/dbry/WavPack | 5.9.0 (2026), változtatás nélkül; a `src/wavpack_segment.c` a belső szerkezeteit (`wavpack_local.h`) is olvassa, frissítéskor ellenőrizendő | BSD-3-Clause (wavpack/wavpack-LICENSE) |
 
 Változtatás nélkül, a táblázatban és itt jelzett kivételekkel; a megvalósítást a src/decoders_impl.c és a CMake fordítja (egyszer).
 

@@ -124,7 +124,7 @@ inline std::string extOf(const std::string& path) {
 inline std::string mimeForExt(const std::string& ext) {
     static const std::pair<const char*, const char*> kMap[] = {
         { "flac", "audio/flac" }, { "wav", "audio/wav" }, { "aif", "audio/aiff" }, { "aiff", "audio/aiff" },
-        { "aifc", "audio/aiff" }, { "mp3", "audio/mpeg" }, { "m4a", "audio/mp4" }, { "mp4", "audio/mp4" },
+        { "aifc", "audio/aiff" }, { "mp3", "audio/mpeg" }, { "mp2", "audio/mpeg" }, { "m4a", "audio/mp4" }, { "mp4", "audio/mp4" },
         { "aac", "audio/aac" }, { "ogg", "audio/ogg" }, { "oga", "audio/ogg" }, { "opus", "audio/ogg" },
         { "wv", "audio/x-wavpack" }, { "caf", "audio/x-caf" }, { "dsf", "audio/x-dsf" }, { "dff", "audio/x-dff" },
         { "ape", "audio/x-ape" }, { "jpg", "image/jpeg" }, { "jpeg", "image/jpeg" }, { "png", "image/png" },

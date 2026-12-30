@@ -7,6 +7,7 @@
 #include "audio_types.hpp"
 #include "cue_sheet.hpp"
 #include "dsd.hpp"
+#include "gap_fader.hpp"
 #include "lyrics.hpp"
 #include "sacd_iso.hpp"
 
@@ -39,6 +40,7 @@
 #include "neaacdec.h"
 #include "opusfile.h"
 #include "wavpack.h"
+#include "wavpack_segment.h"
 #include "dst_decoder.h"
 
 namespace ee_analyzer::player {
@@ -684,6 +686,35 @@ public:
             ok_ = drmp3_init_file_with_metadata(&mp3_, path.c_str(), &Mp3Decoder::onMeta, this, nullptr);
 #endif
         }
+        return finishOpen(probe);
+    }
+
+    /** MPEG hang RIFF / WAVE burokban (.wav, 0x0055: MP3, 0x0050: Layer II): csak a „data” blokk a hangfolyam. */
+    bool openRiff(const std::string& path, bool probe, std::shared_ptr<ByteSource> src) {
+        if (!file_.open(path, std::move(src)) || !findRiffData()) return false;
+        ok_ = drmp3_init(
+            &mp3_, [](void* u, void* dst, size_t n) { return static_cast<Mp3Decoder*>(u)->readRiff(dst, n); },
+            [](void* u, int off, drmp3_seek_origin o) -> drmp3_bool32 {
+                auto* d = static_cast<Mp3Decoder*>(u);
+                const int64_t from = o == DRMP3_SEEK_SET ? 0 : static_cast<int64_t>(o == DRMP3_SEEK_CUR ? d->riffPos_ : d->riffLen_);
+                const int64_t to = from + off;
+                if (to < 0 || static_cast<uint64_t>(to) > d->riffLen_) return DRMP3_FALSE;
+                d->riffPos_ = static_cast<uint64_t>(to);
+                return DRMP3_TRUE;
+            },
+            [](void* u, drmp3_int64* pos) -> drmp3_bool32 { *pos = static_cast<drmp3_int64>(static_cast<Mp3Decoder*>(u)->riffPos_); return DRMP3_TRUE; },
+            &Mp3Decoder::onMeta, this, nullptr);
+        return finishOpen(probe);
+    }
+
+    uint32_t sampleRate() const override { return mp3_.sampleRate; }
+    uint32_t channels() const override { return mp3_.channels; }
+    uint64_t totalFrames() const override { return total_; }
+    size_t read(float* out, size_t frames) override { return static_cast<size_t>(drmp3_read_pcm_frames_f32(&mp3_, frames, out)); }
+    bool seek(uint64_t frame) override { return drmp3_seek_to_pcm_frame(&mp3_, frame); }
+
+private:
+    bool finishOpen(bool probe) {
         if (!ok_ || mp3_.channels == 0) return false;
         // az ID3v1 (a fájl végén, a dr_mp3 ezt jelzi elsőként) csak tartalék: az ID3v2 pontosabb (Unicode, hosszabb)
         if (tags_.title.empty()) tags_.title = v1_.title;
@@ -702,13 +733,40 @@ public:
         drmp3_seek_to_pcm_frame(&mp3_, 0);
         return true;
     }
-    uint32_t sampleRate() const override { return mp3_.sampleRate; }
-    uint32_t channels() const override { return mp3_.channels; }
-    uint64_t totalFrames() const override { return total_; }
-    size_t read(float* out, size_t frames) override { return static_cast<size_t>(drmp3_read_pcm_frames_f32(&mp3_, frames, out)); }
-    bool seek(uint64_t frame) override { return drmp3_seek_to_pcm_frame(&mp3_, frame); }
 
-private:
+    /** A RIFF-blokkok bejárása: MPEG a „fmt ”-ben, és hol a „data”. A hosszakat a fájl méretéhez vágja. */
+    bool findRiffData() {
+        if (!file_.seek(0, SEEK_END)) return false;
+        const uint64_t size = file_.tell();
+        uint8_t h[12] = {};
+        if (!file_.seek(0, SEEK_SET) || file_.read(h, 12) != 12 || std::memcmp(h, "RIFF", 4) != 0 || std::memcmp(h + 8, "WAVE", 4) != 0) return false;
+        bool mpeg = false;
+        uint64_t pos = 12;
+        for (int i = 0; i < 4096 && pos + 8 <= size; ++i) {
+            if (!file_.seek(pos, SEEK_SET) || file_.read(h, 8) != 8) return false;
+            const uint32_t len = h[4] | (uint32_t(h[5]) << 8) | (uint32_t(h[6]) << 16) | (uint32_t(h[7]) << 24);
+            pos += 8;
+            if (std::memcmp(h, "fmt ", 4) == 0) {
+                uint8_t tag[2] = {};
+                if (len < 16 || file_.read(tag, 2) != 2) return false;
+                mpeg = tag[1] == 0 && (tag[0] == 0x55 || tag[0] == 0x50);
+                if (!mpeg) return false;
+            } else if (std::memcmp(h, "data", 4) == 0) {
+                riffOff_ = pos;
+                riffLen_ = len == 0 ? size - pos : std::min<uint64_t>(len, size - pos);   // 0: lezáratlan fejléc, a fájl végéig
+                return mpeg && riffLen_ > 0;
+            }
+            pos += uint64_t(len) + (len & 1u);
+        }
+        return false;
+    }
+    size_t readRiff(void* dst, size_t n) {
+        n = static_cast<size_t>(std::min<uint64_t>(n, riffLen_ - riffPos_));
+        if (n == 0 || !file_.seek(riffOff_ + riffPos_, SEEK_SET)) return 0;
+        const size_t got = file_.read(dst, n);
+        riffPos_ += got;
+        return got;
+    }
     static void onMeta(void* user, const drmp3_metadata* m) {
         auto* self = static_cast<Mp3Decoder*>(user);
         if (m->type == DRMP3_METADATA_TYPE_ID3V2) {
@@ -723,6 +781,8 @@ private:
         }
     }
     ByteCursor cur_;
+    InFile file_;                                      // csak RIFF-buroknál
+    uint64_t riffOff_ = 0, riffLen_ = 0, riffPos_ = 0;   // a „data” helye és hossza, olvasási hely benne
     drmp3 mp3_{};
     TrackTags v1_;
     bool ok_ = false;
@@ -860,9 +920,15 @@ public:
             // ennél többet kérni tőle memórián kívüli írás volna
             alacFrames_ = alac_.mConfig.frameLength;
             if (alacFrames_ == 0 || alacFrames_ > kMaxAlacFrames) return false;
-            packetBuf_.resize(static_cast<size_t>(alacFrames_) * channels_);
+            if (static_cast<uint64_t>(alacFrames_) * channels_ > uint64_t(kMaxAlacFrames) * 8u) return false;
             pcmRaw_.resize(static_cast<size_t>(alacFrames_) * channels_ * 4);
-            return seek(0);
+            fader_.configure(sampleRate_, channels_);
+            // A szám eleje is lehet sérült: akkor nyílik meg, ha az első csomagok között van ép. Az ép csomagot záró jel zárja; ha a
+            // fájl írója kiteszi, a hiánya is sérülést jelent (alacEndTag_).
+            bool any = false;
+            for (size_t i = 0; i < std::min<size_t>(packets_.size(), kMaxAlacConsecErrors) && !alacEndTag_; ++i)
+                any = decodeAlacPacket(i) || any;
+            return any && seek(0);
         }
 
         // MP4 AAC (FAAD2): először implicit SBR engedélyezéssel vizsgáljuk az első csomagokat,
@@ -1077,6 +1143,7 @@ public:
             closeHandles();
             return true;
         }
+        fader_.configure(sampleRate_, channels_);
         return seek(0);
     }
 
@@ -1099,52 +1166,20 @@ public:
                 currentFrame_ += sil;
                 continue;
             }
-            if (bufOffset_ < bufFrames_) {
-                const size_t toCopy = std::min(limit - framesRead, bufFrames_ - bufOffset_);
-                std::memcpy(out + framesRead * channels_,
-                            packetBuf_.data() + bufOffset_ * channels_,
-                            toCopy * channels_ * sizeof(float));
-                framesRead += toCopy;
-                bufOffset_ += toCopy;
-                currentFrame_ += toCopy;
-            } else {
-                if (currentPkt_ >= packets_.size()) {
-                    // Ha az elst/iTunSMPB hossza a FAAD2 1 csomagos elnyelése miatt a csomagok végén túlnyúlik,
-                    // a fennmaradó kereteket csenddel zárjuk, hogy a hossz pontos maradjon.
-                    if (codec_ == Codec::Aac && currentFrame_ < totalFrames_) {
-                        const size_t rem = limit - framesRead;
-                        std::fill_n(out + framesRead * channels_, rem * channels_, 0.0f);
-                        framesRead += rem;
-                        currentFrame_ += rem;
-                    }
-                    break;
+            const size_t want = limit - framesRead;
+            const size_t got = fader_.read(out + framesRead * channels_, want, [this](GapFader::Block& b) { return loadBlock(b); });
+            framesRead += got;
+            currentFrame_ += got;
+            if (got < want) {
+                // Ha az elst/iTunSMPB hossza a FAAD2 1 csomagos elnyelése miatt a csomagok végén túlnyúlik,
+                // a fennmaradó kereteket csenddel zárjuk, hogy a hossz pontos maradjon.
+                if (codec_ == Codec::Aac && currentPkt_ >= packets_.size()) {
+                    const size_t rem = limit - framesRead;
+                    std::fill_n(out + framesRead * channels_, rem * channels_, 0.0f);
+                    framesRead += rem;
+                    currentFrame_ += rem;
                 }
-                const size_t pktIdx = currentPkt_++;
-                // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
-                const auto& curPkt = packets_[pktIdx];
-                if (curPkt.byteSize > 0 && (curPkt.byteSize > fileSize_ || curPkt.fileOffset > fileSize_ - curPkt.byteSize)) {
-                    break;
-                }
-                if (!decodePacket(pktIdx)) {
-                    // Sérült csomag (ALAC és AAC): a hibás csomag helyén korlátos csend, majd folytatás; 50 hiba után megállás
-                    if (++alacConsecErrors_ >= kMaxAlacConsecErrors) break;
-                    size_t n = 0;
-                    if (codec_ == Codec::Alac) {
-                        n = curPkt.frameCount > 0
-                            ? std::min<size_t>(curPkt.frameCount, alacFrames_)
-                            : static_cast<size_t>(alacFrames_);
-                    } else {
-                        n = curPkt.frameCount > 0 ? static_cast<size_t>(curPkt.frameCount) : static_cast<size_t>(aacDefaultFrames_);
-                        if (n == 0) n = 1024;
-                        n = std::min<size_t>(n, kMaxSilenceConcealFrames);
-                    }
-                    packetBuf_.assign(n * channels_, 0.0f);
-                    bufFrames_ = n;
-                    bufOffset_ = 0;
-                    continue;
-                }
-                alacConsecErrors_ = 0;
-                bufOffset_ = 0;
+                break;
             }
         }
         return framesRead;
@@ -1153,11 +1188,11 @@ public:
     bool seek(uint64_t frame) override {
         if (!file_ || packets_.empty()) return false;
         alacConsecErrors_ = 0;
+        stopped_ = false;
+        fader_.reset();
         if (frame > totalFrames_) frame = totalFrames_;
         if (frame == totalFrames_) {
             currentPkt_ = packets_.size();
-            bufOffset_ = 0;
-            bufFrames_ = 0;
             currentFrame_ = frame;
             return true;
         }
@@ -1180,12 +1215,9 @@ public:
                 decodeAacPacket(p);
             }
             size_t nextPkt = targetPkt + 1;
-            if (!decodeAacPacket(targetPkt)) {
-                size_t n = packets_[targetPkt].frameCount > 0 ? static_cast<size_t>(packets_[targetPkt].frameCount) : static_cast<size_t>(aacDefaultFrames_);
-                if (n == 0) n = 1024;
-                n = std::min<size_t>(n, kMaxSilenceConcealFrames);
-                packetBuf_.assign(n * channels_, 0.0f);
-                bufFrames_ = n;
+            const bool gap = !decodeAacPacket(targetPkt);
+            if (gap) {
+                silencePacket(packets_[targetPkt]);
             } else {
                 while (bufFrames_ == 0 && nextPkt < packets_.size()) {
                     if (!decodeAacPacket(nextPkt++)) break;
@@ -1193,16 +1225,17 @@ public:
             }
             const uint64_t pktStart = packets_[targetPkt].startFrame;
             const uint64_t rel = rawTarget > pktStart ? (rawTarget - pktStart) : 0;
-            bufOffset_ = static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_));
+            fader_.start(packetBuf_, bufFrames_, gap, static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_)));
             currentPkt_ = nextPkt;
             currentFrame_ = frame;
             return true;
         }
 
-        if (!decodeAlacPacket(targetPkt)) return false;
+        const bool gap = !decodeAlacPacket(targetPkt);
+        if (gap) silencePacket(packets_[targetPkt]);   // sérült csomagba is lehet tekerni: a helyén csend szól
         const uint64_t pktStart = packets_[targetPkt].startFrame;
         const uint64_t rel = rawTarget > pktStart ? (rawTarget - pktStart) : 0;
-        bufOffset_ = static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_));
+        fader_.start(packetBuf_, bufFrames_, gap, static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_)));
         currentPkt_ = targetPkt + 1;
         currentFrame_ = frame;
         return true;
@@ -1270,6 +1303,33 @@ private:
         return codec_ == Codec::Aac ? decodeAacPacket(idx) : decodeAlacPacket(idx);
     }
 
+    /** Csend a hibás csomag helyére, a csomag (korlátozott) hosszában. */
+    void silencePacket(const Packet& pkt) {
+        const size_t whole = codec_ == Codec::Alac ? alacFrames_ : aacDefaultFrames_ > 0 ? aacDefaultFrames_ : 1024u;
+        const size_t cap = codec_ == Codec::Alac ? alacFrames_ : kMaxSilenceConcealFrames;
+        bufFrames_ = std::min<size_t>(pkt.frameCount > 0 ? pkt.frameCount : whole, cap);
+        packetBuf_.assign(bufFrames_ * channels_, 0.0f);
+    }
+
+    /** A következő csomag; false: a sáv vége, csonka fájl, vagy túl sok egymást követő hiba (a következő tekerésig). */
+    bool loadBlock(GapFader::Block& b) {
+        if (stopped_ || currentPkt_ >= packets_.size()) return false;
+        const Packet pkt = packets_[currentPkt_++];
+        // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
+        if (pkt.byteSize > 0 && (pkt.byteSize > fileSize_ || pkt.fileOffset > fileSize_ - pkt.byteSize)) { stopped_ = true; return false; }
+        if (decodePacket(currentPkt_ - 1)) {
+            alacConsecErrors_ = 0;
+        } else {
+            // Sérült csomag (ALAC és AAC): a hibás csomag helyén korlátos csend, majd folytatás; 50 hiba után megállás
+            if (++alacConsecErrors_ >= kMaxAlacConsecErrors) { stopped_ = true; return false; }
+            silencePacket(pkt);
+            b.gap = true;
+        }
+        b.pcm.swap(packetBuf_);
+        b.frames = bufFrames_;
+        return true;
+    }
+
     bool decodeAacPacket(size_t idx, uint32_t* outSr = nullptr, uint32_t* outCh = nullptr,
                          size_t* outFrames = nullptr, unsigned char* outSbr = nullptr) {
         if (idx >= packets_.size() || !file_ || !aac_) return false;
@@ -1317,20 +1377,66 @@ private:
 
     bool decodeAlacPacket(size_t idx) {
         if (idx >= packets_.size() || !file_) return false;
-        const auto& pkt = packets_[idx];
-        if (!file_.seek(pkt.fileOffset, SEEK_SET)) return false;
+        const Packet& pkt = packets_[idx];
+        return decodeAlacAt(pkt.fileOffset, pkt.byteSize) || (repairAlacSize(idx) && decodeAlacAt(pkt.fileOffset, pkt.byteSize));
+    }
+
+    /**
+     * A mérettábla egy hibás bejegyzése: a csomag hosszabb, mint a tábla szerint, ezért a darab (chunk) többi csomagját is rossz
+     * helyről olvasnánk. Csak akkor javít, ha a csomag a valódi adattal végig dekódolható, és a következő csomag a tábla szerinti
+     * helyen hibás, az eltolt helyen viszont pontosan kijön.
+     */
+    bool repairAlacSize(size_t idx) {
+        if (idx + 1 >= packets_.size()) return false;
+        const Packet pkt = packets_[idx], next = packets_[idx + 1];
+        if (pkt.byteSize == 0 || pkt.byteSize > UINT32_MAX - kMaxAlacSizeError) return false;
+        if (pkt.fileOffset + pkt.byteSize != next.fileOffset || next.fileOffset > fileSize_) return false;
+        const uint32_t window = pkt.byteSize + static_cast<uint32_t>(std::min<uint64_t>(kMaxAlacSizeError, fileSize_ - next.fileOffset));
+        uint32_t used = 0, nextUsed = 0;
+        if (!decodeAlacAt(pkt.fileOffset, window, &used) || used <= pkt.byteSize) return false;
+        const uint32_t shift = used - pkt.byteSize;
+        if (decodeAlacAt(next.fileOffset, next.byteSize, &nextUsed) && nextUsed == next.byteSize) return false;
+        if (!decodeAlacAt(next.fileOffset + shift, next.byteSize, &nextUsed) || nextUsed != next.byteSize) return false;
+        packets_[idx].byteSize = used;
+        uint64_t end = next.fileOffset;
+        for (size_t i = idx + 1; i < packets_.size() && packets_[i].fileOffset == end; ++i) {
+            end += packets_[i].byteSize;
+            packets_[i].fileOffset += shift;
+        }
+        return true;
+    }
+
+    /** Egy ALAC-csomag a packetBuf_-ba. used: a záró jelig felhasznált bájtok, 0: nem volt záró jel. */
+    bool decodeAlacAt(uint64_t offset, uint32_t size, uint32_t* used = nullptr) {
+        if (used) *used = 0;
+        if (size > fileSize_ || offset > fileSize_ - size) return false;
+        // A tömörítetlen csomag mintánként legfeljebb 4 bájt; a kétszerese és 1 MB kísérő adat fölött a méret hibás
+        if (size > uint64_t(alacFrames_) * channels_ * 8u + (1u << 20)) return false;
+        if (!file_.seek(offset, SEEK_SET)) return false;
         // Az ALAC-dekóder a csomag végét csak az elemek határán nézi: hibás csomagnál egy teljes elemnyit is túlolvashat (két csatorna,
         // mintánként legfeljebb 73 bit). Ennyi nullázott ráhagyás kell a csomag után.
         const size_t kReadAhead = static_cast<size_t>(alacFrames_) * 20 + 64;
-        inBuf_.resize(static_cast<size_t>(pkt.byteSize) + kReadAhead);
-        if (file_.read(inBuf_.data(), pkt.byteSize) != pkt.byteSize) return false;
+        inBuf_.resize(static_cast<size_t>(size) + kReadAhead);
+        if (file_.read(inBuf_.data(), size) != size) return false;
         std::fill(inBuf_.end() - kReadAhead, inBuf_.end(), static_cast<uint8_t>(0));
         BitBuffer bits;
-        BitBufferInit(&bits, inBuf_.data(), pkt.byteSize);
+        BitBufferInit(&bits, inBuf_.data(), size);
         uint32_t outFrames = 0;
         if (alac_.Decode(&bits, pcmRaw_.data(), alacFrames_, channels_, &outFrames) != 0) return false;
         // Ha a dekóder túlolvasta a csomagot a nullázott ráhagyásba, a csomag csonka/sérült volt
         if (bits.cur > bits.end || (bits.cur == bits.end && bits.bitIndex > 0)) return false;
+        // A csatornák után záró jelnek (vagy kísérő adatnak) kell jönnie; ha a fájlban eddig volt, a hiánya sérülés: a hang zaj volna
+        const uint8_t tag = bits.cur < bits.end ? BitBufferReadSmall(&bits, 3) : static_cast<uint8_t>(ID_SCE);
+        if (tag == ID_END) {
+            BitBufferByteAlign(&bits, false);
+            if (bits.cur <= bits.end) {
+                alacEndTag_ = true;
+                if (used) *used = static_cast<uint32_t>(bits.cur - inBuf_.data());
+            }
+        } else if (alacEndTag_ && tag != ID_FIL && tag != ID_DSE) {
+            return false;
+        }
+        packetBuf_.resize(static_cast<size_t>(alacFrames_) * channels_);
         bufFrames_ = outFrames;
         if (bitDepth_ == 16) {
             const int16_t* s16 = reinterpret_cast<const int16_t*>(pcmRaw_.data());
@@ -2013,7 +2119,8 @@ private:
     uint64_t fileSize_ = 0;
     Codec codec_ = Codec::None;
     ALACDecoder alac_;
-    static constexpr uint32_t kMaxAlacFrames = 65536;
+    static constexpr uint32_t kMaxAlacFrames = 262144;    // a szabvány nem ad felső határt; ez 44,1 kHz-en kb. 6 s
+    static constexpr uint32_t kMaxAlacSizeError = 4096;   // ennyi bájttal kisebb méretet javít a repairAlacSize
     static constexpr uint32_t kMaxAlacConsecErrors = 50;
     static constexpr size_t kMaxSilenceConcealFrames = 8192;
     uint32_t alacFrames_ = 0;             // egy ALAC-csomag legnagyobb hossza keretben (a fájl beállítása)
@@ -2032,9 +2139,11 @@ private:
     std::vector<Packet> packets_;
     std::vector<uint8_t> cookie_;
     std::vector<uint8_t> inBuf_, pcmRaw_;
-    std::vector<float> packetBuf_;
+    std::vector<float> packetBuf_;        // az utoljára dekódolt csomag, bufFrames_ keret; olvasáskor a fader_ veszi át
+    GapFader fader_;
+    bool stopped_ = false;                // csonka fájl vagy túl sok hiba: tekerésig nincs több hang
+    bool alacEndTag_ = false;             // volt már szabályos záró jel az ALAC-csomagok végén
     size_t currentPkt_ = 0;
-    size_t bufOffset_ = 0;
     size_t bufFrames_ = 0;
     uint64_t currentFrame_ = 0;
     uint32_t artType_ = 0;
@@ -2133,6 +2242,7 @@ public:
             closeHandles();
             return true;
         }
+        fader_.configure(sampleRate_, channels_);
         return seek(0);
     }
 
@@ -2145,48 +2255,18 @@ public:
     size_t read(float* out, size_t frames) override {
         if (!file_ || currentFrame_ >= totalFrames_) return 0;
         const size_t limit = static_cast<size_t>(std::min<uint64_t>(frames, totalFrames_ - currentFrame_));
-        size_t framesRead = 0;
-        while (framesRead < limit) {
-            if (bufOffset_ < bufFrames_) {
-                const size_t toCopy = std::min(limit - framesRead, bufFrames_ - bufOffset_);
-                std::memcpy(out + framesRead * channels_,
-                            packetBuf_.data() + bufOffset_ * channels_,
-                            toCopy * channels_ * sizeof(float));
-                framesRead += toCopy;
-                bufOffset_ += toCopy;
-                currentFrame_ += toCopy;
-            } else {
-                if (currentPkt_ >= packets_.size()) break;
-                const size_t pktIdx = currentPkt_++;
-                // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
-                const auto& curPkt = packets_[pktIdx];
-                if (curPkt.byteSize > 0 && (curPkt.byteSize > fileSize_ || curPkt.fileOffset > fileSize_ - curPkt.byteSize)) {
-                    break;
-                }
-                if (!decodePacket(pktIdx)) {
-                    if (++consecErrors_ >= kMaxConsecErrors) break;
-                    size_t n = curPkt.frameCount > 0 ? static_cast<size_t>(curPkt.frameCount) : static_cast<size_t>(defaultFrames_);
-                    if (n == 0) n = 1024;
-                    n = std::min<size_t>(n, kMaxSilenceConcealFrames);
-                    packetBuf_.assign(n * channels_, 0.0f);
-                    bufFrames_ = n;
-                    bufOffset_ = 0;
-                    continue;
-                }
-                consecErrors_ = 0;
-                bufOffset_ = 0;
-            }
-        }
-        return framesRead;
+        const size_t got = fader_.read(out, limit, [this](GapFader::Block& b) { return loadBlock(b); });
+        currentFrame_ += got;
+        return got;
     }
 
     bool seek(uint64_t frame) override {
         if (!file_ || packets_.empty()) return false;
+        stopped_ = false;
+        fader_.reset();
         if (frame > totalFrames_) frame = totalFrames_;
         if (frame == totalFrames_) {
             currentPkt_ = packets_.size();
-            bufOffset_ = 0;
-            bufFrames_ = 0;
             currentFrame_ = frame;
             return true;
         }
@@ -2210,7 +2290,7 @@ public:
             if (!decodePacket(nextPkt++)) break;
         }
         const uint64_t rel = frame > packets_[targetPkt].startFrame ? (frame - packets_[targetPkt].startFrame) : 0;
-        bufOffset_ = static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_));
+        fader_.start(packetBuf_, bufFrames_, false, static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_)));
         currentPkt_ = nextPkt;
         currentFrame_ = frame;
         return true;
@@ -2223,6 +2303,28 @@ private:
         uint32_t frameCount = 0;
         uint64_t startFrame = 0;
     };
+
+    /** A következő csomag, sérült csomag helyén korlátos csenddel; false: a fájl vége vagy túl sok egymást követő hiba. */
+    bool loadBlock(GapFader::Block& b) {
+        if (stopped_ || currentPkt_ >= packets_.size()) return false;
+        const size_t idx = currentPkt_++;
+        const Packet& pkt = packets_[idx];
+        // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
+        if (pkt.byteSize > 0 && (pkt.byteSize > fileSize_ || pkt.fileOffset > fileSize_ - pkt.byteSize)) { stopped_ = true; return false; }
+        if (decodePacket(idx)) {
+            consecErrors_ = 0;
+        } else {
+            if (++consecErrors_ >= kMaxConsecErrors) { stopped_ = true; return false; }
+            size_t n = pkt.frameCount > 0 ? pkt.frameCount : defaultFrames_;
+            if (n == 0) n = 1024;
+            bufFrames_ = std::min<size_t>(n, kMaxSilenceConcealFrames);
+            packetBuf_.assign(bufFrames_ * channels_, 0.0f);
+            b.gap = true;
+        }
+        b.pcm.swap(packetBuf_);
+        b.frames = bufFrames_;
+        return true;
+    }
 
     void closeHandles() {
         if (aac_) { NeAACDecClose(aac_); aac_ = nullptr; }
@@ -2384,9 +2486,10 @@ private:
     size_t primePackets_ = 0;
     std::vector<Packet> packets_;
     std::vector<uint8_t> inBuf_;
-    std::vector<float> packetBuf_;
+    std::vector<float> packetBuf_;   // az utoljára dekódolt csomag, bufFrames_ keret; olvasáskor a fader_ veszi át
+    GapFader fader_;
+    bool stopped_ = false;           // csonka fájl vagy túl sok hiba: tekerésig nincs több hang
     size_t currentPkt_ = 0;
-    size_t bufOffset_ = 0;
     size_t bufFrames_ = 0;
     uint64_t currentFrame_ = 0;
 };
@@ -2505,6 +2608,7 @@ public:
 
         ch_ = static_cast<uint32_t>(WavpackGetNumChannels(wpc_));
         rate_ = WavpackGetSampleRate(wpc_);
+        aqWavpackKeepDamagedStart(wpc_);   // sérült első blokk: a szám eleje nem csúszhat el
         const int64_t total = WavpackGetNumSamples64(wpc_);
         total_ = total > 0 ? static_cast<uint64_t>(total) : 0;
         bytesPerSample_ = WavpackGetBytesPerSample(wpc_);
@@ -2512,7 +2616,11 @@ public:
         isFloat_ = (WavpackGetMode(wpc_) & MODE_FLOAT) != 0;
 
         readTags();
-        return ch_ > 0 && rate_ > 0;
+        if (ch_ == 0 || rate_ == 0) return false;
+        // Egy adag legfeljebb egy blokk (a könyvtár szerint 131 072 keretig), sok csatornánál kevesebb: a puffer legfeljebb 16 MB
+        maxSegment_ = std::clamp<uint32_t>((4u << 20) / ch_, 1024, 131072);
+        fader_.configure(rate_, ch_);
+        return true;
     }
 
     uint32_t sampleRate() const override { return rate_; }
@@ -2521,11 +2629,46 @@ public:
 
     size_t read(float* interleaved, size_t frames) override {
         if (!wpc_ || frames == 0) return 0;
-        rawBuf_.resize(frames * ch_);
-        const uint32_t unpacked = WavpackUnpackSamples(wpc_, rawBuf_.data(), static_cast<uint32_t>(frames));
-        if (unpacked == 0) return 0;
+        return fader_.read(interleaved, frames, [this](GapFader::Block& b) { return loadBlock(b); });
+    }
 
-        const size_t totalSamples = unpacked * ch_;
+    bool seek(uint64_t frame) override {
+        if (!wpc_) return false;
+        fader_.reset();
+        const int r = aqWavpackSeek(wpc_, static_cast<int64_t>(frame));
+        if (r == 0) return false;
+        pos_ = frame;
+        ended_ = r == 2;
+        return true;
+    }
+
+private:
+    /** A következő blokk, vagy a hiányzó / sérült blokk helyén csend. */
+    bool loadBlock(GapFader::Block& b) {
+        int gap = 0;
+        uint32_t n = 0;
+        if (!ended_) {
+            if (rawBuf_.empty()) rawBuf_.resize(static_cast<size_t>(maxSegment_) * ch_);
+            n = aqWavpackReadSegment(wpc_, rawBuf_.data(), maxSegment_, &gap);
+            if (n == 0) ended_ = true;
+        }
+        if (n == 0) {
+            // Az utolsó blokk sérült: a szám hossza megmarad. A félbevágott fájl végét és a hosszú hiányt nem pótoljuk.
+            if (total_ <= pos_ || total_ - pos_ > AQ_WAVPACK_MAX_GAP || std::strstr(WavpackGetErrorMessage(wpc_), "last block")) return false;
+            n = static_cast<uint32_t>(std::min<uint64_t>(total_ - pos_, maxSegment_));
+            gap = 1;
+        }
+        pos_ += n;
+        b.frames = n;
+        b.gap = gap != 0;
+        const size_t totalSamples = static_cast<size_t>(n) * ch_;
+        if (b.pcm.size() < totalSamples) b.pcm.resize(totalSamples);
+        if (gap) std::fill_n(b.pcm.data(), totalSamples, 0.0f);
+        else convert(b.pcm.data(), totalSamples);
+        return true;
+    }
+
+    void convert(float* interleaved, size_t totalSamples) const {
         if (isFloat_) {
             for (size_t i = 0; i < totalSamples; ++i) {
                 int32_t v = rawBuf_[i];
@@ -2545,15 +2688,8 @@ public:
                 interleaved[i] = static_cast<float>(rawBuf_[i]) * scale;
             }
         }
-        return unpacked;
     }
 
-    bool seek(uint64_t frame) override {
-        if (!wpc_) return false;
-        return WavpackSeekSample64(wpc_, static_cast<int64_t>(frame)) != 0;
-    }
-
-private:
     void readTags() {
         if (!wpc_) return;
         char buf[1024];
@@ -2638,6 +2774,10 @@ private:
     int bitsPerSample_ = 0;
     bool isFloat_ = false;
     std::vector<int32_t> rawBuf_;
+    GapFader fader_;
+    uint32_t maxSegment_ = 0;
+    uint64_t pos_ = 0;        // a könyvtárból eddig elkért hang vége
+    bool ended_ = false;      // a könyvtárban nincs több ép blokk
     ByteCursor cur_;
 };
 
@@ -3455,7 +3595,13 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
         return fail("Az SACD ISO számok a zenetárból (<fájl>.iso#<sorszám>) nyithatók meg.");
     }
     if (e == "flac") { auto d = std::make_unique<FlacDecoder>(); if (d->open(path, src)) return d; return fail("A FLAC fájl nem nyitható meg."); }
-    if (e == "wav") { auto d = std::make_unique<WavDecoder>(); if (d->open(path, src)) return d; return fail("A WAV fájl nem nyitható meg."); }
+    if (e == "wav") {
+        auto d = std::make_unique<WavDecoder>();
+        if (d->open(path, src)) return d;
+        auto mpeg = std::make_unique<Mp3Decoder>();
+        if (mpeg->openRiff(path, probe, src)) return mpeg;
+        return fail("A WAV fájl nem nyitható meg.");
+    }
     // AIFF / AIFF-C: ugyanaz a dekóder (dr_wav; a tárolót a fájl fejlécéből ismeri fel), 768 kHz-ig; ima4 esetén AiffIma4Decoder
     if (e == "aif" || e == "aiff" || e == "aifc") {
         auto d = std::make_unique<WavDecoder>();
@@ -3464,7 +3610,7 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
         if (ima->open(path, src)) return ima;
         return fail("Az AIFF fájl nem nyitható meg.");
     }
-    if (e == "mp3") { auto d = std::make_unique<Mp3Decoder>(); if (d->open(path, probe, src)) return d; return fail("Az MP3 fájl nem nyitható meg."); }
+    if (e == "mp3" || e == "mp2") { auto d = std::make_unique<Mp3Decoder>(); if (d->open(path, probe, src)) return d; return fail("Az MP3 fájl nem nyitható meg."); }
     if (e == "ogg" || e == "oga") {
         auto d = std::make_unique<VorbisDecoder>();
         if (d->open(path, src)) return d;

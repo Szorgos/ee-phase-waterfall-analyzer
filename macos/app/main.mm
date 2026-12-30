@@ -2175,7 +2175,7 @@ struct Core {
     if (pickAudio) {
         if (@available(macOS 11.0, *)) {
             NSArray<NSString*>* exts = @[
-                @"flac", @"wav", @"wv", @"mp3", @"ogg", @"oga", @"opus",
+                @"flac", @"wav", @"wv", @"mp3", @"mp2", @"ogg", @"oga", @"opus",
                 @"m4a", @"aac", @"alac", @"caf", @"aiff", @"aif", @"aifc", @"dsf", @"dff"
             ];
             NSMutableArray<UTType*>* types = [NSMutableArray arrayWithCapacity:exts.count];

@@ -155,6 +155,7 @@ set_target_properties(opus PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(aq_decoders STATIC
     src/decoders_impl.c
+    src/wavpack_segment.c
     third_party/decoders/alac/ALACDecoder.cpp
     third_party/decoders/opus/ogg/bitwise.c
     third_party/decoders/opus/ogg/framing.c

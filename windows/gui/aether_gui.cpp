@@ -439,7 +439,7 @@ std::wstring pickPathDialog(HWND owner, bool pickFolder) {
     }
     if (!pickFolder) {
         const COMDLG_FILTERSPEC spec[] = {
-            { L"Audio (*.flac;*.wav;*.wv;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.alac;*.aiff)", L"*.flac;*.wav;*.wv;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.alac;*.aiff;*.aif;*.ape;*.dsf;*.dff" },
+            { L"Audio (*.flac;*.wav;*.wv;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.alac;*.aiff)", L"*.flac;*.wav;*.wv;*.mp3;*.mp2;*.ogg;*.opus;*.m4a;*.aac;*.alac;*.aiff;*.aif;*.ape;*.dsf;*.dff" },
             { L"*.*", L"*.*" }
         };
         dlg->SetFileTypes(2, spec);

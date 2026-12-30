@@ -1,0 +1,92 @@
+/* WavPack blokkonkénti olvasása a lejátszónak (leírás: include/wavpack_segment.h). A könyvtár belső szerkezeteit csak itt használjuk,
+   ugyanazokkal a fordítási kapcsolókkal, mint a könyvtár (aq_decoders). */
+#include <string.h>
+
+#include "wavpack/src/wavpack_local.h"
+#include "../include/wavpack_segment.h"
+
+/* A 4.0 előtti (régi) formátumnál nincs blokklista */
+static int hasBlocks(const WavpackContext* wpc) {
+    return wpc && !wpc->stream3 && wpc->streams && wpc->num_streams > 0 && wpc->streams[0];
+}
+
+uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc) {
+    /* crc_errors: megnyitáskor volt eldobott blokk. Enélkül a nem nullával kezdődő sorszám egy szándékosan elvágott fájl. */
+    if (!hasBlocks(wpc) || !wpc->crc_errors || wpc->initial_index <= 0 || wpc->initial_index > AQ_WAVPACK_MAX_GAP) return 0;
+    WavpackStream* wps = wpc->streams[0];
+    const int64_t missing = wpc->initial_index;
+    if (!wps->wphdr.block_samples || GET_BLOCK_INDEX(wps->wphdr) != 0) return 0;
+    wpc->initial_index = 0;
+    SET_BLOCK_INDEX(wps->wphdr, missing);
+    wps->sample_index = 0;   /* a blokk eleje előtt állunk: a könyvtár a hiányt csenddel tölti ki */
+    if (wpc->total_samples != -1) wpc->total_samples += missing;
+    return (uint32_t)missing;
+}
+
+uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t maxFrames, int* gap) {
+    *gap = 0;
+    if (!wpc || !buffer || !maxFrames) return 0;
+    if (!hasBlocks(wpc)) return WavpackUnpackSamples(wpc, buffer, maxFrames);
+
+    /* Egy keret után a könyvtár már a következő blokkban áll (vagy az előtte lévő hiányban): a fejléce megmondja, meddig tart */
+    uint32_t n = WavpackUnpackSamples(wpc, buffer, 1);
+    if (!n) return 0;
+    WavpackStream* wps = wpc->streams[0];
+    const size_t ch = (size_t)(wpc->reduced_channels ? wpc->reduced_channels : wpc->config.num_channels);
+    const int64_t start = GET_BLOCK_INDEX(wps->wphdr), pos = wps->sample_index;
+    int64_t rest;
+    if (pos <= start && wps->wphdr.block_samples) {
+        *gap = 1;
+        rest = start - pos;
+    } else {
+        rest = start + wps->wphdr.block_samples - pos;
+    }
+    if (rest > (int64_t)maxFrames - 1) rest = (int64_t)maxFrames - 1;
+    if (rest > 0) n += WavpackUnpackSamples(wpc, buffer + ch, (uint32_t)rest);
+
+    /* Az ellenőrző összeg a blokk végén derül ki: hibás blokkból semmi nem szólhat meg */
+    if (!*gap) {
+        for (int i = 0; i < wpc->num_streams; ++i)
+            if (wpc->streams[i] && wpc->streams[i]->mute_error) *gap = 1;
+        if (*gap) memset(buffer, 0, (size_t)n * ch * sizeof(int32_t));
+    }
+    return n;
+}
+
+/* Sikertelen tekerés után a könyvtár a fájlhelyet és a fejlécet félkész állapotban hagyja: a következő keresés elölről induljon */
+static int seekClean(WavpackContext* wpc, int64_t frame) {
+    if (WavpackSeekSample64(wpc, frame)) return 1;
+    if (hasBlocks(wpc)) {
+        wpc->streams[0]->wphdr.block_samples = 0;
+        wpc->filepos = 0;
+    }
+    return 0;
+}
+
+int aqWavpackSeek(WavpackContext* wpc, int64_t frame) {
+    if (!wpc) return 0;
+    if (seekClean(wpc, frame)) return 1;
+    if (!hasBlocks(wpc) || frame < 0 || wpc->total_samples == -1 || frame >= wpc->total_samples) return 0;
+
+    /* A kért keret sérült vagy hiányzó blokkban van: a következő ép blokk elejét keressük, és a könyvtárat a hiányba állítjuk */
+    for (int64_t step = 1024; step <= AQ_WAVPACK_MAX_GAP; step *= 2) {
+        int64_t at = frame + step;
+        const int last = at >= wpc->total_samples - 1;
+        if (last) at = wpc->total_samples - 1;
+        if (seekClean(wpc, at)) {
+            for (int guard = 0; guard < 4096; ++guard) {
+                WavpackStream* wps = wpc->streams[0];
+                const int64_t start = GET_BLOCK_INDEX(wps->wphdr);
+                if (!wps->wphdr.block_samples || start <= frame) break;   /* sérült blokkra állt: az olvasás a következőnél folytatódik */
+                if (start - 1 <= frame || !seekClean(wpc, start - 1)) {
+                    if (!seekClean(wpc, start)) return 0;
+                    break;
+                }
+            }
+            wpc->streams[0]->sample_index = frame;
+            return 1;
+        }
+        if (last) return 2;
+    }
+    return 0;
+}

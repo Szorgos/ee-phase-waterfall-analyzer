@@ -1,7 +1,7 @@
 #pragma once
 /**
  * @file audio_decoder.hpp
- * @brief Hangfájlok dekódolása a beépített lejátszóhoz (2.x): FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC és AAC (M4A / CAF / ADTS AAC), Opus, WavPack, DSD (DSF, DSDIFF).
+ * @brief Hangfájlok dekódolása a beépített lejátszóhoz (2.x): FLAC, WAV, AIFF, MP3 (és MPEG Layer II), Ogg Vorbis, ALAC és AAC (M4A / CAF / ADTS AAC), Opus, WavPack, DSD (DSF, DSDIFF).
  *
  * A dekóderek a third_party/decoders és third_party/faad2 könyvtárai (dr_flac, dr_wav, dr_mp3, stb_vorbis, Apple ALAC,
  * FAAD2, libopus, WavPack). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
@@ -78,7 +78,7 @@ protected:
 bool splitVirtualPath(const std::string& path, std::string& isoPath, uint32_t& trackNo,
                       bool requireFileExists = true);
 
-/** A kiterjesztés alapján támogatott-e (.flac, .wav, .aif, .aiff, .aifc, .mp3, .ogg, .oga, .m4a, .aac, .alac, .caf, .opus, .wv, .dsf, .dff, .iso és <iso>#<N>); a tartalmat az openDecoder / probeSacdIso ellenőrzi. */
+/** A kiterjesztés alapján támogatott-e (.flac, .wav, .aif, .aiff, .aifc, .mp3, .mp2, .ogg, .oga, .m4a, .aac, .alac, .caf, .opus, .wv, .dsf, .dff, .iso és <iso>#<N>); a tartalmat az openDecoder / probeSacdIso ellenőrzi. */
 bool isSupportedFile(const std::string& path);
 
 /**
