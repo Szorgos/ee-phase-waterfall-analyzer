@@ -123,6 +123,12 @@
       "uj": "meas.page.label",
       "ok": "A terv négy oldala: a nézetcsoportok választója megszűnt, ezért a hozzáférhető neve (Nézetcsoport) sem kell; a helyét a fejlécsor oldalválasztója vette át, annak neve a meas.page.label. A csoportok neve (meas.group.*) a telefonos lenyílóban megmaradt.",
       "dontes": "2026-12-24, a Munkafelügyelő a Mérés négy oldaláról (turbó mód): a Mérés négy oldala az elfogadott terv szerint készül (Eredmény, Elemzés, Lecsengés, Szobarajz), minden mostani vezérlő megmarad."
+    },
+    {
+      "regi": "library.addPathPlaceholder",
+      "uj": "library.addPathPlaceholderWin",
+      "ok": "5.8.0: a beírómező mintaszövege a motor gépéhez igazodik (Windows, Linux, macOS), ezért az egyetlen közös kulcs helyett három van (library.addPathPlaceholderWin / Linux / Mac). A mező a helyén maradt.",
+      "dontes": "2026-12-30, a Munkafelügyelő (turbó mód; ATADO-mappak-580-2026-12-30.md)"
     }
   ]
 }

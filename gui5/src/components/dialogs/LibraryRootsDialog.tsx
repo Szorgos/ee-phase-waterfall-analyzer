@@ -472,7 +472,7 @@ export function LibraryRootsDialog() {
                   </button>
                   <button
                     type="button"
-                    className="aq-btn h-[28px] text-[12px]"
+                    className="aq-btn"
                     disabled={isRemoteNonAdmin}
                     aria-expanded={networkHintOpen}
                     onClick={handleNetworkButton}

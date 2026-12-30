@@ -224,6 +224,12 @@
   ],
   "i18n": [
     {
+      "regi": "library.addPathPlaceholder",
+      "uj": "library.addPathPlaceholderWin",
+      "ok": "5.8.0: a beírómező mintaszövege a motor gépéhez igazodik (Windows, Linux, macOS), ezért az egyetlen közös kulcs helyett három van (library.addPathPlaceholderWin / Linux / Mac). A mező a helyén maradt.",
+      "dontes": "2026-12-30, a Munkafelügyelő (turbó mód; ATADO-mappak-580-2026-12-30.md)"
+    },
+    {
       "regi": "lib.chooseList",
       "uj": "lib.yourLists",
       "ok": "A külön listaválasztó ablak megszűnt: a listák a közös menü „Listához adás” pontjában állnak, „Listáid” cím alatt, elöl az új listával.",

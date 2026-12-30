@@ -126,6 +126,7 @@ describe("1–2. pont: Név és Hálózati mappa útmutató platform szerint", (
   it("Windowson a Hálózati mappa… fókuszálja a mezőt, és UNC példát + Fájlkezelő tanácsot mutat", async () => {
     useSystemStore.setState({ activeModal: "libraryRoots", lastStatus: { platform: "windows" } as never });
     act(() => root.render(<LibraryRootsDialog />));
+    await settle();   // az ablak a kezdő fókuszát megnyitás után állítja be
     const input = q("dialog-library-roots")!.querySelector<HTMLInputElement>('input[type="text"]')!;
     expect(input.placeholder).toContain("\\\\GÉPNÉV\\Mappa");
     expect(q("library-network-hint")).toBeNull();
