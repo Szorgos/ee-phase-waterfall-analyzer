@@ -825,6 +825,10 @@ public:
         rate_ = info.sample_rate;
         ch_ = static_cast<uint32_t>(info.channels);
         total_ = stb_vorbis_stream_length_in_samples(v_);
+        // Az első hanglap mondja meg, honnan indul a számozás: a korábbi minták eldobandók, a vágott folyam később kezdődik
+        shift_ = stb_vorbis_get_start_shift(v_, &firstKnown_);
+        if (shift_ > 0) total_ = total_ > static_cast<uint64_t>(shift_) ? total_ - static_cast<uint64_t>(shift_) : 0;
+        else skip_ = static_cast<uint64_t>(-static_cast<int64_t>(shift_));
         const stb_vorbis_comment c = stb_vorbis_get_comment(v_);
         for (int i = 0; i < c.comment_list_length; ++i)
             if (c.comment_list[i]) detail::applyVorbisComment(c.comment_list[i], std::strlen(c.comment_list[i]), tags_);
@@ -835,15 +839,41 @@ public:
     uint32_t channels() const override { return ch_; }
     uint64_t totalFrames() const override { return total_; }
     size_t read(float* out, size_t frames) override {
-        const int n = stb_vorbis_get_samples_float_interleaved(v_, static_cast<int>(ch_), out, static_cast<int>(frames * ch_));
-        if (n <= 0) return 0;
-        if (ch_ >= 3 && ch_ <= 8) detail::reorderChannelsToWav(out, static_cast<size_t>(n), ch_, detail::ChannelOrder::Vorbis);
-        return static_cast<size_t>(n);
+        size_t done = 0;
+        for (int idle = 0; done < frames;) {
+            const size_t got = decode(out + done * ch_, frames - done);
+            const size_t drop = static_cast<size_t>(std::min<uint64_t>(skip_, got));   // tekerés, illetve a folyam eleje
+            if (drop) {
+                skip_ -= drop;
+                std::memmove(out + done * ch_, out + (done + drop) * ch_, (got - drop) * ch_ * sizeof(float));
+            }
+            done += got - drop;
+            if (got) idle = 0;
+            else if (stb_vorbis_at_end(v_) || ++idle > 1024) break;   // 0 minta a vége előtt: elveszett csomag, utána folytatódik
+        }
+        if (ch_ >= 3 && ch_ <= 8) detail::reorderChannelsToWav(out, done, ch_, detail::ChannelOrder::Vorbis);
+        return done;
     }
-    bool seek(uint64_t frame) override { return stb_vorbis_seek(v_, static_cast<unsigned int>(frame)) != 0; }
+    bool seek(uint64_t frame) override {
+        skip_ = 0;
+        const int64_t at = static_cast<int64_t>(frame) + std::max(shift_, 0);
+        const bool firstPage = shift_ != 0 && at < static_cast<int64_t>(firstKnown_);   // ott a könyvtár még nem ismeri az eltolást
+        if (!firstPage && at <= UINT32_MAX && stb_vorbis_seek(v_, static_cast<unsigned int>(at))) return true;
+        stb_vorbis_seek_start(v_);                       // az elejétől, a cél előtti részt eldobva
+        skip_ = frame + static_cast<uint64_t>(std::max<int64_t>(-static_cast<int64_t>(shift_), 0));
+        return true;
+    }
 
 private:
+    size_t decode(float* out, size_t frames) {
+        const size_t n = std::min<size_t>(frames, static_cast<size_t>(INT32_MAX) / 256);
+        return static_cast<size_t>(std::max(0, stb_vorbis_get_samples_float_interleaved(v_, static_cast<int>(ch_), out, static_cast<int>(n * ch_))));
+    }
+
     std::shared_ptr<ByteSource> src_;   // a v_ ennek a memóriájából olvas
+    int shift_ = 0;                     // az első kibontott minta helye a folyam számozásában
+    unsigned int firstKnown_ = 0;       // az első hanglap végének helye
+    uint64_t skip_ = 0;                 // ennyi minta még eldobandó
     stb_vorbis* v_ = nullptr;
     uint32_t rate_ = 0, ch_ = 0;
     uint64_t total_ = 0;

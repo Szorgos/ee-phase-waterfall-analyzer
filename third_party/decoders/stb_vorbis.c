@@ -295,6 +295,14 @@ extern stb_vorbis * stb_vorbis_open_file_section(FILE *f, int close_handle_on_cl
 // confused.
 #endif
 
+extern int stb_vorbis_get_start_shift(stb_vorbis *f, unsigned int *first_known);
+// Aqulify: the granule position of the first decoded sample, from the first audio page (0 if that page is also the last one).
+// negative: that many samples are to be dropped from the start (Vorbis I A.2); positive: the stream was cut from a longer one.
+// first_known: the granule position at the end of that page. leaves the stream at its start.
+
+extern int stb_vorbis_at_end(stb_vorbis *f);
+// Aqulify: true once the end of the data was hit. a frame of 0 samples before that means lost data: decoding can go on.
+
 extern int stb_vorbis_seek_frame(stb_vorbis *f, unsigned int sample_number);
 extern int stb_vorbis_seek(stb_vorbis *f, unsigned int sample_number);
 // these functions seek in the Vorbis file to (approximately) 'sample_number'.
@@ -819,6 +827,7 @@ struct stb_vorbis
    ProbedPage p_first, p_last;
 
   // memory management
+   void *setup_temp_live[8];   // Aqulify: temporary blocks not freed yet, for vorbis_deinit after a header error
    stb_vorbis_alloc alloc;
    int setup_offset;
    int temp_offset;
@@ -947,9 +956,15 @@ static void *make_block_array(void *mem, int count, int size)
    return p;
 }
 
-static void *setup_malloc(vorb *f, int sz)
+// Aqulify: the sizes come from the file. the parameter was an int, so a negative or large count gave a small block; the limit is
+// generous for any real header. the block is zeroed, because vorbis_deinit also runs after a half read header
+#define STB_VORBIS_MAX_SETUP_ALLOC   (64u << 20)
+
+static void *setup_malloc(vorb *f, size_t size)
 {
-   sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   int sz;
+   if (size > STB_VORBIS_MAX_SETUP_ALLOC) return NULL;
+   sz = ((int) size+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    f->setup_memory_required += sz;
    if (f->alloc.alloc_buffer) {
       void *p = (char *) f->alloc.alloc_buffer + f->setup_offset;
@@ -957,24 +972,38 @@ static void *setup_malloc(vorb *f, int sz)
       f->setup_offset += sz;
       return p;
    }
-   return sz ? malloc(sz) : NULL;
+   return sz ? calloc(1, sz) : NULL;
 }
 
 static void setup_free(vorb *f, void *p)
 {
+   int i;
    if (f->alloc.alloc_buffer) return; // do nothing; setup mem is a stack
+   for (i=0; i < 8; ++i)
+      if (p && f->setup_temp_live[i] == p) f->setup_temp_live[i] = NULL;
    free(p);
 }
 
-static void *setup_temp_malloc(vorb *f, int sz)
+static void *setup_temp_malloc(vorb *f, size_t size)
 {
-   sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   int sz;
+   if (size > STB_VORBIS_MAX_SETUP_ALLOC) return NULL;
+   sz = ((int) size+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    if (f->alloc.alloc_buffer) {
       if (f->temp_offset - sz < f->setup_offset) return NULL;
       f->temp_offset -= sz;
       return (char *) f->alloc.alloc_buffer + f->temp_offset;
    }
-   return malloc(sz);
+   {
+      void *p = malloc(sz ? sz : 8);
+      int i;
+      for (i=0; p && i < 8; ++i)
+         if (f->setup_temp_live[i] == NULL) {
+            f->setup_temp_live[i] = p;
+            break;
+         }
+      return p;
+   }
 }
 
 static void setup_temp_free(vorb *f, void *p, int sz)
@@ -983,7 +1012,7 @@ static void setup_temp_free(vorb *f, void *p, int sz)
       f->temp_offset += (sz+7)&~7;
       return;
    }
-   free(p);
+   setup_free(f, p);
 }
 
 #define CRC32_POLY    0x04c11db7   // from spec
@@ -1465,7 +1494,7 @@ static int start_page_no_capturepattern(vorb *f)
    get32(f);
    // page_segments
    f->segment_count = get8(f);
-   if (!getn(f, f->segments, f->segment_count))
+   if (f->segment_count && !getn(f, f->segments, f->segment_count))  // Aqulify: fread of 0 bytes would count as the end of the file
       return error(f, VORBIS_unexpected_eof);
    // assume we _don't_ know any the sample position of any segments
    f->end_seg_with_known_loc = -2;
@@ -1490,22 +1519,52 @@ static int start_page_no_capturepattern(vorb *f)
       f->p_first.page_end = f->p_first.page_start + len;
       f->p_first.last_decoded_sample = loc0;
    }
-   f->next_seg = 0;
+   f->next_seg = f->segment_count ? 0 : -1;  // Aqulify: a page with no segments; the callers go on to the next one
    return TRUE;
+}
+
+static uint32 vorbis_find_page(stb_vorbis *f, uint32 *end, uint32 *last);
+
+// Aqulify: if there is something else in the place of a page, go on with the next one whose checksum is right. Not after the last
+// page of the stream, and not in push mode, where the caller resynchronises.
+static int capture_page(vorb *f)
+{
+   unsigned int loc;
+   if (IS_PUSH_MODE(f)) return capture_pattern(f);
+   loc = stb_vorbis_get_file_offset(f);
+   if (capture_pattern(f)) return TRUE;
+   if (f->eof || (f->page_flag & PAGEFLAG_last_page)) return FALSE;
+   set_file_offset(f, loc);
+   return vorbis_find_page(f, NULL, NULL) && capture_pattern(f);
 }
 
 static int start_page(vorb *f)
 {
-   if (!capture_pattern(f)) return error(f, VORBIS_missing_capture_pattern);
+   if (!capture_page(f)) return error(f, VORBIS_missing_capture_pattern);
    return start_page_no_capturepattern(f);
+}
+
+static void flush_packet(vorb *f);
+
+// Aqulify: the page starts inside a packet whose beginning was lost: drop the rest of it
+static void skip_continued_packet(vorb *f)
+{
+   f->last_seg = FALSE;
+   f->bytes_in_seg = 0;
+   flush_packet(f);
+   f->previous_length = 0;
+   f->current_loc_valid = FALSE;
 }
 
 static int start_packet(vorb *f)
 {
    while (f->next_seg == -1) {
       if (!start_page(f)) return FALSE;
-      if (f->page_flag & PAGEFLAG_continued_packet)
-         return error(f, VORBIS_continued_packet_flag_invalid);
+      if (f->next_seg == -1) continue;
+      if (f->page_flag & PAGEFLAG_continued_packet) {
+         if (IS_PUSH_MODE(f)) return error(f, VORBIS_continued_packet_flag_invalid);
+         skip_continued_packet(f);
+      }
    }
    f->last_seg = FALSE;
    f->valid_bits = 0;
@@ -1518,14 +1577,16 @@ static int start_packet(vorb *f)
 static int maybe_start_packet(vorb *f)
 {
    if (f->next_seg == -1) {
-      int x = get8(f);
-      if (f->eof) return FALSE; // EOF at page boundary is not an error!
-      if (0x4f != x      ) return error(f, VORBIS_missing_capture_pattern);
-      if (0x67 != get8(f)) return error(f, VORBIS_missing_capture_pattern);
-      if (0x67 != get8(f)) return error(f, VORBIS_missing_capture_pattern);
-      if (0x53 != get8(f)) return error(f, VORBIS_missing_capture_pattern);
+      if (!capture_page(f)) {
+         if (f->eof) return FALSE; // EOF at page boundary is not an error!
+         return error(f, VORBIS_missing_capture_pattern);
+      }
       if (!start_page_no_capturepattern(f)) return FALSE;
-      if (f->page_flag & PAGEFLAG_continued_packet) {
+      if (f->next_seg != -1 && (f->page_flag & PAGEFLAG_continued_packet)) {
+         if (!IS_PUSH_MODE(f)) {
+            skip_continued_packet(f);
+            return start_packet(f);
+         }
          // set up enough state that we can read this packet if we want,
          // e.g. during recovery
          f->last_seg = FALSE;
@@ -1540,10 +1601,14 @@ static int next_segment(vorb *f)
 {
    int len;
    if (f->last_seg) return 0;
-   if (f->next_seg == -1) {
+   while (f->next_seg == -1) {
       f->last_seg_which = f->segment_count-1; // in case start_page fails
       if (!start_page(f)) { f->last_seg = 1; return 0; }
-      if (!(f->page_flag & PAGEFLAG_continued_packet)) return error(f, VORBIS_continued_packet_flag_invalid);
+      if (f->next_seg == -1) continue; // Aqulify: a page with no segments
+      if (!(f->page_flag & PAGEFLAG_continued_packet)) {
+         f->last_seg = 1;  // Aqulify: the end of this packet was lost, and the page starts a new one
+         return error(f, VORBIS_continued_packet_flag_invalid);
+      }
    }
    len = f->segments[f->next_seg++];
    if (len < 255) {
@@ -1583,8 +1648,8 @@ static int get32_packet(vorb *f)
 {
    uint32 x;
    x = get8_packet(f);
-   x += get8_packet(f) << 8;
-   x += get8_packet(f) << 16;
+   x += (uint32) get8_packet(f) << 8;
+   x += (uint32) get8_packet(f) << 16;
    x += (uint32) get8_packet(f) << 24;
    return x;
 }
@@ -3500,6 +3565,7 @@ static int vorbis_finish_frame(stb_vorbis *f, int len, int left, int right)
 
    // truncate a short frame
    if (len < right) right = len;
+   if (right < left) right = left;  // Aqulify: a damaged end position must not give a negative length
 
    f->samples_output += right-left;
 
@@ -4211,8 +4277,16 @@ static void vorbis_deinit(stb_vorbis *p)
 {
    int i,j;
 
+   for (i=0; i < 8; ++i)
+      if (p->setup_temp_live[i]) {
+         // the code words of a sparse codebook are temporary as well
+         for (j=0; p->codebooks && j < p->codebook_count; ++j)
+            if (p->codebooks[j].codewords == p->setup_temp_live[i]) p->codebooks[j].codewords = NULL;
+         free(p->setup_temp_live[i]);
+      }
+
    setup_free(p, p->vendor);
-   for (i=0; i < p->comment_list_length; ++i) {
+   for (i=0; p->comment_list && i < p->comment_list_length; ++i) {
       setup_free(p, p->comment_list[i]);
    }
    setup_free(p, p->comment_list);
@@ -4220,7 +4294,7 @@ static void vorbis_deinit(stb_vorbis *p)
    if (p->residue_config) {
       for (i=0; i < p->residue_count; ++i) {
          Residue *r = p->residue_config+i;
-         if (r->classdata) {
+         if (r->classdata && p->codebooks && r->classbook < p->codebook_count) {
             for (j=0; j < p->codebooks[r->classbook].entries; ++j)
                setup_free(p, r->classdata[j]);
             setup_free(p, r->classdata);
@@ -4665,7 +4739,7 @@ static int get_seek_page_info(stb_vorbis *f, ProbedPage *z)
    z->page_end = z->page_start + 27 + header[26] + len;
 
    // read the last-decoded sample out of the data
-   z->last_decoded_sample = header[6] + (header[7] << 8) + (header[8] << 16) + (header[9] << 24);
+   z->last_decoded_sample = header[6] + (header[7] << 8) + (header[8] << 16) + ((uint32) header[9] << 24);
 
    // restore file state to where we were
    set_file_offset(f, z->page_start);
@@ -4780,6 +4854,7 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
       }
 
       for (;;) {
+         if (!vorbis_find_page(f, NULL, NULL)) goto error;  // Aqulify: there may be junk between the pages
          if (!get_seek_page_info(f, &mid)) goto error;
          if (mid.last_decoded_sample != ~0U) break;
          // (untested) no frames end on this page
@@ -4929,6 +5004,9 @@ int stb_vorbis_seek(stb_vorbis *f, unsigned int sample_number)
       stb_vorbis_get_frame_float(f, &n, NULL);
       assert(sample_number > frame_start);
       assert(f->channel_buffer_start + (int) (sample_number-frame_start) <= f->channel_buffer_end);
+      // Aqulify: checked in release builds as well
+      if (sample_number < frame_start || sample_number - frame_start > (uint32) (f->channel_buffer_end - f->channel_buffer_start))
+         return error(f, VORBIS_seek_failed);
       f->channel_buffer_start += (sample_number - frame_start);
    }
 
@@ -4939,10 +5017,45 @@ int stb_vorbis_seek_start(stb_vorbis *f)
 {
    if (IS_PUSH_MODE(f)) { return error(f, VORBIS_invalid_api_mixing); }
    set_file_offset(f, f->first_audio_page_offset);
+   f->page_flag = 0;  // Aqulify: see capture_page
    f->previous_length = 0;
    f->first_decode = TRUE;
    f->next_seg = -1;
    return vorbis_pump_first_frame(f);
+}
+
+int stb_vorbis_get_start_shift(stb_vorbis *f, unsigned int *first_known)
+{
+   int i, l0, l1, r0, r1, mode, shift = 0, prev = 0;
+   uint32 total = 0;
+   *first_known = 0;
+   if (IS_PUSH_MODE(f)) return error(f, VORBIS_invalid_api_mixing);
+   set_file_offset(f, f->first_audio_page_offset);
+   f->previous_length = 0;
+   f->first_decode = TRUE;
+   f->next_seg = -1;
+   // the length of a packet follows from the block sizes alone, so nothing has to be decoded
+   for (i=0; i < 65536; ++i) {
+      int n;
+      if (!vorbis_decode_initial(f, &l0, &l1, &r0, &r1, &mode)) break;
+      flush_packet(f);
+      n = f->mode_config[mode].blockflag ? f->blocksize_1 : f->blocksize_0;
+      if (prev) total += (prev >> 2) + (n >> 2);
+      prev = n;
+      if (f->last_seg_which == f->end_seg_with_known_loc) {
+         *first_known = f->known_loc_for_packet;
+         if (!(f->page_flag & PAGEFLAG_last_page))
+            shift = (int) (f->known_loc_for_packet - total);
+         break;
+      }
+   }
+   stb_vorbis_seek_start(f);
+   return shift;
+}
+
+int stb_vorbis_at_end(stb_vorbis *f)
+{
+   return f->eof;
 }
 
 unsigned int stb_vorbis_stream_length_in_samples(stb_vorbis *f)
@@ -5034,6 +5147,10 @@ int stb_vorbis_get_frame_float(stb_vorbis *f, int *channels, float ***output)
 
    if (!vorbis_decode_packet(f, &len, &left, &right)) {
       f->channel_buffer_start = f->channel_buffer_end = 0;
+      if (!f->eof) {  // Aqulify: skip the rest of the bad packet, so that the next call starts at a packet
+         flush_packet(f);
+         f->previous_length = 0;
+      }
       return 0;
    }
 

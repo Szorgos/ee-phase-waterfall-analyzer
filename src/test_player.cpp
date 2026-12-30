@@ -7904,6 +7904,133 @@ static void testMp3580() {
         CHECK(b.size() == 12 * 1152 * 2 && peak > 0.02f && a == b, "szabad bitrátájú Layer II: ugyanaz, mint a jelölt 96 kbit/s (%zu keret)", a.size() / 2);
     }
 }
+/** 5.8.0: Ogg Vorbis: kezdő vágás, üres lapok, szemét a lapok között, elveszett lap. Az adat a tests/data felvételének átírt lapjaiból készül. */
+static void testVorbis580() {
+    std::printf("[5.8-V] Ogg Vorbis: a folyam eleje, üres lapok, szemét és elveszett lap\n");
+    const TestDir tmp("aq_vorbis_580");
+    const TestBytes ogg = readFile(kData + "/player_stereo44.ogg");
+    const auto ref = readInChunks(openDecoder(kData + "/player_stereo44.ogg").get());
+    // A csomagok, és hogy a hang hol tart utánuk; utána új lapok, laponként legfeljebb 12 csomaggal
+    std::vector<TestBytes> packets(1);
+    std::vector<size_t> pageAt;
+    for (size_t p = 0; p + 27 < ogg.size() && std::memcmp(&ogg[p], "OggS", 4) == 0;) {
+        pageAt.push_back(p);
+        const size_t ns = ogg[p + 26];
+        size_t q = p + 27 + ns;
+        for (size_t i = 0; i < ns; ++i) {
+            const size_t n = ogg[p + 27 + i];
+            packets.back().insert(packets.back().end(), ogg.begin() + static_cast<std::ptrdiff_t>(q), ogg.begin() + static_cast<std::ptrdiff_t>(q + n));
+            q += n;
+            if (n < 255) packets.emplace_back();
+        }
+        p = q;
+    }
+    packets.pop_back();
+    if (pageAt.size() != 4 || packets.size() < 40 || ref.size() != 44100 * 2) {
+        CHECK(false, "a Vorbis-tesztfájl szerkezete nem a várt (%zu lap, %zu csomag, %zu minta)", pageAt.size(), packets.size(), ref.size() / 2);
+        return;
+    }
+    const auto play = [&](const char* name, const TestBytes& b) { return readInChunks(openDecoder(tmp.write(name, b)).get()); };
+    // Az eredeti lapok; a hanglapok sorszámozott helye eltolható, és eléjük beszúrható bármi
+    const auto rebuild = [&](int64_t shift, const TestBytes& between) {
+        TestBytes b;
+        for (size_t k = 0; k < 4; ++k) {
+            const size_t end = k + 1 < 4 ? pageAt[k + 1] : ogg.size();
+            if (k >= 2) b.insert(b.end(), between.begin(), between.end());
+            const size_t p = b.size();
+            b.insert(b.end(), ogg.begin() + static_cast<std::ptrdiff_t>(pageAt[k]), ogg.begin() + static_cast<std::ptrdiff_t>(end));
+            if (k < 2) continue;
+            uint64_t g = 0;
+            for (int i = 0; i < 8; ++i) g |= uint64_t(b[p + 6 + static_cast<size_t>(i)]) << (8 * i);
+            g = static_cast<uint64_t>(static_cast<int64_t>(g) + shift);
+            for (int i = 0; i < 8; ++i) b[p + 6 + static_cast<size_t>(i)] = static_cast<uint8_t>(g >> (8 * i));
+            sealOggPage(b, p, end - pageAt[k]);
+        }
+        return b;
+    };
+    CHECK(play("ugyanaz.ogg", rebuild(0, {})) == ref, "az átírt lapok szerkezete jó");
+    {
+        auto d = openDecoder(tmp.write("eleje.ogg", rebuild(-100, {})));
+        const auto x = readInChunks(d.get());
+        const bool same = x.size() == ref.size() - 200 && std::equal(x.begin(), x.end(), ref.begin() + 200);
+        const std::string bad = checkSeeks(d.get(), x, { 0, 50, 20000, 37300, 40000, 43000 });
+        CHECK(d && d->totalFrames() == 44000 && same && bad.empty(), "az első lap szerint eldobandó 100 minta nem szól, tekerés%s (%zu keret)", bad.c_str(), x.size() / 2);
+        d = openDecoder(tmp.write("kivagott.ogg", rebuild(50000, {})));
+        const auto y = readInChunks(d.get());
+        const std::string bad2 = checkSeeks(d.get(), ref, { 0, 20000, 40000, 43000 });
+        CHECK(d && d->totalFrames() == 44100 && y == ref && bad2.empty(), "hosszabb felvételből kivágott folyam: jó hossz, tekerés%s", bad2.c_str());
+    }
+    {
+        // Üres lap a csomag közepén is: a csomagok 255 bájtos darabjai külön lapokra kerülnek
+        TestBytes b(ogg.begin(), ogg.begin() + static_cast<std::ptrdiff_t>(pageAt[2]));
+        uint32_t seq = 2;
+        const auto add = [&](const TestBytes& page) { b.insert(b.end(), page.begin(), page.end()); };
+        const auto body = [&](size_t from, size_t to) { return TestBytes(ogg.begin() + static_cast<std::ptrdiff_t>(from), ogg.begin() + static_cast<std::ptrdiff_t>(to)); };
+        for (size_t k = 2; k < 4; ++k) {
+            const size_t p = pageAt[k], ns = ogg[p + 26];
+            size_t q = p + 27 + ns;
+            uint64_t g = 0;
+            for (int i = 0; i < 8; ++i) g |= uint64_t(ogg[p + 6 + static_cast<size_t>(i)]) << (8 * i);
+            for (size_t i = 0; i < ns; ++i) {
+                const size_t n = ogg[p + 27 + i];
+                const bool inside = i > 0 && ogg[p + 27 + i - 1] == 255, last = i + 1 == ns;
+                add(oggPage(static_cast<uint8_t>((inside ? 1 : 0) | (last && k == 3 ? 4 : 0)), last ? g : UINT64_MAX, seq++, { static_cast<uint8_t>(n) }, body(q, q + n)));
+                if (!(last && k == 3)) add(oggPage(0, UINT64_MAX, seq++, {}, {}));
+                q += n;
+            }
+        }
+        const auto x = play("ures.ogg", b);
+        CHECK(x == ref, "üres lapok a csomagok között és belsejében: a hang hiánytalan (%zu keret)", x.size() / 2);
+    }
+    {
+        TestBytes junk(3000, 0x4F);
+        const char fake[] = "OggS\0\0";                          // csonka lapfejléc, hibás összeggel
+        junk.insert(junk.begin() + 1500, fake, fake + 6);
+        auto d = openDecoder(tmp.write("szemet.ogg", rebuild(0, junk)));
+        const auto x = readInChunks(d.get());
+        const std::string bad = checkSeeks(d.get(), ref, { 0, 20000, 40000, 43000 });
+        CHECK(x == ref && bad.empty(), "szemét a lapok között: a hang hiánytalan (%zu keret), tekerés%s", x.size() / 2, bad.c_str());
+    }
+    {
+        // Egy lap elveszett, a következő egy csomag folytatásával kezdődik: a maradék kimarad, utána szól tovább
+        TestBytes b(ogg.begin(), ogg.begin() + static_cast<std::ptrdiff_t>(pageAt[2]));
+        uint32_t seq = 2;
+        const size_t per = 5;
+        TestBytes lacing, data;
+        std::vector<TestBytes> pages;
+        std::vector<bool> cont;
+        bool inside = false;
+        for (size_t i = 3; i < packets.size(); ++i) {
+            packets[i].resize(std::max<size_t>(packets[i].size(), 300), 0);   // a kódolt adat utáni bájtok nem számítanak; így egy csomag két darab
+            for (size_t o = 0; o <= packets[i].size(); o += 255) {
+                const size_t n = std::min<size_t>(255, packets[i].size() - o);
+                if (lacing.empty()) cont.push_back(inside);
+                lacing.push_back(static_cast<uint8_t>(n));
+                data.insert(data.end(), packets[i].begin() + static_cast<std::ptrdiff_t>(o), packets[i].begin() + static_cast<std::ptrdiff_t>(o + n));
+                inside = n == 255;
+                const bool end = i + 1 == packets.size() && n < 255;
+                if (lacing.size() == per || end) {
+                    pages.push_back(oggPage(static_cast<uint8_t>((cont.back() ? 1 : 0) | (end ? 4 : 0)), end ? 44100 : UINT64_MAX, seq++, lacing, data));
+                    lacing.clear();
+                    data.clear();
+                }
+            }
+        }
+        size_t drop = 0;
+        for (size_t k = 8; k + 6 < pages.size() && drop == 0; ++k) if (cont[k + 1]) drop = k;
+        for (size_t k = 0; k < pages.size(); ++k) if (k != drop) b.insert(b.end(), pages[k].begin(), pages[k].end());
+        const auto x = play("elveszett.ogg", b);
+        const size_t tail = 4000;   // a vége ugyanaz, tehát tovább szólt, zaj nélkül
+        float peak = 0.0f, refPeak = 0.0f;
+        for (float v : x) peak = std::max(peak, std::fabs(v));
+        for (float v : ref) refPeak = std::max(refPeak, std::fabs(v));
+        bool same = x.size() > 60000 && x.size() < ref.size();
+        // Az utolsó lap vágása a helyzet ismerete nélkül nem mindig lehetséges, ezért a lecsengést a hang belsejében keressük
+        const auto it = same ? std::search(x.begin(), x.end(), ref.end() - static_cast<std::ptrdiff_t>(2 * tail + 4000), ref.end() - 4000) : x.end();
+        same = same && it != x.end();
+        CHECK(drop > 0 && same && peak < refPeak * 1.05f, "elveszett lap, félbemaradt csomaggal: utána szól tovább (%zu keret, csúcs %.3f / %.3f)", x.size() / 2, peak, refPeak);
+    }
+}
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -7951,6 +8078,10 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testMp3580();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "vorbis580") == 0) {   // csak az Ogg Vorbis
+        testVorbis580();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -7979,6 +8110,7 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testApe580();
     testFlac580();
     testMp3580();
+    testVorbis580();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

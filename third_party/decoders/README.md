@@ -24,7 +24,10 @@ kimenet lebegőpontos (`DR_MP3_FLOAT_OUTPUT`, `src/decoders_impl.c`). Fájlnál 
 vágás és a tekerés a `src/mpeg_stream.cpp`-ben van. A rádió a dr_mp3 saját folyamkezelőjével megy.
 
 `stb_vorbis.c`: a 2-es típusú maradék hossza és munkaterülete a tényleges csatornaszámmal számol (eddig mindig kettővel), és a
-puffer végén a levágás előjele helyes. E nélkül az 5.1-es fájlokban hangos hiba volt.
+puffer végén a levágás előjele helyes. E nélkül az 5.1-es fájlokban hangos hiba volt. Ezen felül („Aqulify” megjegyzéssel): az üres
+lapok átugrása; szemét után a következő, jó ellenőrző összegű lap keresése; az elveszett lap miatt csonka csomag kihagyása (utána
+szól tovább); két új függvény, `stb_vorbis_get_start_shift` (a folyam elejéről eldobandó minták, illetve a kivágott folyam kezdete) és
+`stb_vorbis_at_end`.
 
 `flac/`: a csomag `src/libFLAC` és `include` mappájából csak a dekóderhez kellő fájlok, az eredeti elrendezésben. Nincs benne a kódoló
 (sem a gyorsított változatai), a metaadat-szerkesztő, a C++ burok és a programok (azok GPL / LGPL licencűek). A `CMakeLists.txt`, a
