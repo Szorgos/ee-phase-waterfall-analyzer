@@ -61,10 +61,10 @@ uint32_t get_sample_rate(const uint8_t sr_index)
     static const uint32_t sample_rates[] =
     {
         96000, 88200, 64000, 48000, 44100, 32000,
-        24000, 22050, 16000, 12000, 11025, 8000
+        24000, 22050, 16000, 12000, 11025, 8000, 7350
     };
 
-    if (sr_index < 12)
+    if (sr_index < 13)
         return sample_rates[sr_index];
 
     return 0;
@@ -74,11 +74,11 @@ uint8_t max_pred_sfb(const uint8_t sr_index)
 {
     static const uint8_t pred_sfb_max[] =
     {
-        33, 33, 38, 40, 40, 40, 41, 41, 37, 37, 37, 34
+        33, 33, 38, 40, 40, 40, 41, 41, 37, 37, 37, 34, 34
     };
 
 
-    if (sr_index < 12)
+    if (sr_index < 13)
         return pred_sfb_max[sr_index];
 
     return 0;

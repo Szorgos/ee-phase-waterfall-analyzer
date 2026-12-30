@@ -162,7 +162,9 @@ int8_t AudioSpecificConfigFromBitfile(bitfile *ld,
         return -2;
     }
 
-    if (mp4ASC->channelsConfiguration > 7)
+    /* 11: 6.1, 12: 7.1 hátsó csatornákkal; a többi 7 fölötti kiosztás nincs megvalósítva */
+    if (mp4ASC->channelsConfiguration > 7 && mp4ASC->channelsConfiguration != 11 &&
+        mp4ASC->channelsConfiguration != 12)
     {
         return -3;
     }

@@ -39,6 +39,7 @@ COMPONENTS = [
     ("libopus, libogg, opusfile", "BSD-3-Clause", "", ["third_party/decoders/opus/opus-LICENSE", "third_party/decoders/opus/opus/COPYING"]),
     ("WavPack", "BSD-3-Clause", "", ["third_party/decoders/wavpack/wavpack-LICENSE"]),
     ("Monkey's Audio (a dekóder magja)", "BSD-3-Clause", "", ["third_party/decoders/mac/License.txt"]),
+    ("libxaac (AAC-ELD és xHE-AAC, csak a dekóder)", "Apache-2.0", "", ["third_party/decoders/xaac/NOTICE", "third_party/decoders/xaac/LICENSE"]),
     ("qrcode-generator", "MIT", "", ["third_party/qrcode-generator/LICENSE"]),
     ("three.js", "MIT", "", ["windows/third_party/three/LICENSE"]),
     ("webview/webview (Windows, Linux)", "MIT", "", ["windows/third_party/webview/LICENSE"]),
