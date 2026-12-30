@@ -107,6 +107,13 @@ int leadingNumber(const std::string& s);
 std::string id3v1Genre(int n);
 /** Műfaj szövegként: "(17)" és "17" -> "Rock", "(17)Egyedi" -> "Egyedi", "(RX)" -> "Remix"; a szöveg marad. */
 std::string normalizeGenre(const std::string& raw);
+/** Forrás csatornasorrendje többcsatornás (3–8 ch) dekódereknél. */
+enum class ChannelOrder { Vorbis, Alac };
+/**
+ * 3–8 csatornás váltakozó (interleaved) keretek helyben történő átrendezése WAV/SMPTE sorrendbe
+ * (L, R, C, LFE, hátsók/oldalsók). 1–2 csatornánál nem módosít; foglalásmentes.
+ */
+void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder);
 }
 
 } // namespace ee_analyzer::player

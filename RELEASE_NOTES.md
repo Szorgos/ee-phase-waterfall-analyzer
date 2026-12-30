@@ -14,6 +14,11 @@ Javító kiadás: a legfontosabb egy összeomlás javítása felmintavételezés
 **Javítások**
 - **Összeomlás felmintavételezésnél:** ha a felmintavételezés be volt kapcsolva a libsoxr motorral, és egy szám vége után újat indítottál, a program ASIO-n vagy kizárólagos módban leállhatott. Ritkábban a sor szerkesztése vagy az ismétlés bekapcsolása is kiválthatta a szám végén, bármelyik kimeneten.
 - **ALAC-fájlok:** egyes szabályos, a szokásosnál rövidebb csomagokból álló ALAC-fájloktól a program összeomolhatott, a hosszabbaknál torz volt a hang.
+- **Többcsatornás fájlok:** az Opus-, az Ogg Vorbis- és az ALAC-fájlok csatornái a helyükre kerülnek (eddig például a középső és a jobb oldali felcserélődhetett), és az 5.1-es Ogg Vorbis nem szól torzan, túl hangosan.
+- **WavPack:** ha a zene mellett ott a `.wvc` javítófájl, a program azt is használja, így a hibrid WavPack is veszteségmentesen szól.
+- **FLAC ID3-címkével:** az ilyen fájlok is megnyílnak, a borítójukkal együtt.
+- **Sérült ALAC-fájl:** a hibás rész helyén rövid csend van, és a zene folytatódik.
+- **8 bites WAV és AIFF:** a csend pontosan csend, nincs apró eltolódás. A G.711-es AIFF-C fájlok polaritása is helyes.
 - **Számváltás felmintavételezésnél:** a régi szám vége már nem szól át az új szám elejére.
 - **Ismétlés:** a hibás hosszúságú fájlok (például egyes MP3-ak) ismétlése nem szakad meg, és a második körtől nincs kattanás.
 - **Film vége:** a film utolsó pillanatában megnyomott szünet nem lépteti tovább a sort.

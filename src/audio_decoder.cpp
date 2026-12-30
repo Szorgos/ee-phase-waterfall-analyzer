@@ -354,6 +354,75 @@ class FlacDecoder : public AudioDecoder {
 public:
     ~FlacDecoder() override { if (flac_) drflac_close(flac_); }
     bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
+        // ID3v2 előtag ellenőrzése (egyes programok ID3v2 címkét tesznek a FLAC fájl elejére; a dr_flac fLaC-t vár)
+        flacOffset_ = 0;
+        fileSize_ = 0;
+        TrackTags id3Tags;
+        if (file_.open(path, src)) {
+            uint8_t hdr[10] = {};
+            if (file_.read(hdr, 10) == 10 && std::memcmp(hdr, "ID3", 3) == 0 &&
+                hdr[3] < 0xFF && hdr[4] < 0xFF &&
+                ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80u) == 0) {
+                if (file_.seek(0, SEEK_END)) fileSize_ = file_.tell();
+                file_.seek(0, SEEK_SET);
+                uint64_t pos = 0;
+                for (int guard = 0; guard < 8 && pos + 10 <= fileSize_; ++guard) {
+                    if (!file_.seek(pos, SEEK_SET) || file_.read(hdr, 10) != 10) break;
+                    if (std::memcmp(hdr, "ID3", 3) != 0 || hdr[3] == 0xFF || hdr[4] == 0xFF ||
+                        ((hdr[6] | hdr[7] | hdr[8] | hdr[9]) & 0x80u) != 0) break;
+                    const uint64_t tagSize = 10ull + synchsafe(hdr + 6) + ((hdr[5] & 0x10u) ? 10ull : 0ull);
+                    if (pos + tagSize > fileSize_) break;
+                    // Címkék és borító kinyerése az ID3v2-ből (ésszerű méretkorláttal)
+                    if (tagSize <= (16u << 20)) {
+                        std::vector<uint8_t> raw(static_cast<size_t>(tagSize));
+                        std::memcpy(raw.data(), hdr, 10);
+                        if (tagSize == 10 || file_.read(raw.data() + 10, static_cast<size_t>(tagSize - 10)) == tagSize - 10) {
+                            detail::parseId3v2(raw.data(), raw.size(), id3Tags);
+                        }
+                    }
+                    pos += tagSize;
+                }
+                flacOffset_ = pos;
+            }
+            if (flacOffset_ == 0) file_.close();
+        }
+
+        if (flacOffset_ > 0) {
+            if (!file_.seek(flacOffset_, SEEK_SET)) return false;
+            flac_ = drflac_open_with_metadata(
+                [](void* u, void* dst, size_t n) { return static_cast<FlacDecoder*>(u)->file_.read(dst, n); },
+                [](void* u, int off, drflac_seek_origin o) -> drflac_bool32 {
+                    auto* self = static_cast<FlacDecoder*>(u);
+                    int64_t target = 0;
+                    if (o == DRFLAC_SEEK_SET) target = static_cast<int64_t>(self->flacOffset_) + off;
+                    else if (o == DRFLAC_SEEK_CUR) target = static_cast<int64_t>(self->file_.tell()) + off;
+                    else target = static_cast<int64_t>(self->fileSize_) + off;
+                    if (target < static_cast<int64_t>(self->flacOffset_) || target > static_cast<int64_t>(self->fileSize_)) return DRFLAC_FALSE;
+                    return self->file_.seek(static_cast<uint64_t>(target), SEEK_SET) ? DRFLAC_TRUE : DRFLAC_FALSE;
+                },
+                [](void* u, drflac_int64* pos) -> drflac_bool32 {
+                    auto* self = static_cast<FlacDecoder*>(u);
+                    const uint64_t p = self->file_.tell();
+                    *pos = p >= self->flacOffset_ ? static_cast<drflac_int64>(p - self->flacOffset_) : 0;
+                    return DRFLAC_TRUE;
+                },
+                &FlacDecoder::onMeta, this, nullptr);
+            // A FLAC saját Vorbis-címkéi és borítója élveznek elsőbbséget; ami ott hiányzik, az ID3v2-ből pótlódik
+            if (tags_.title.empty()) tags_.title = id3Tags.title;
+            if (tags_.artist.empty()) tags_.artist = id3Tags.artist;
+            if (tags_.album.empty()) tags_.album = id3Tags.album;
+            if (tags_.albumArtist.empty()) tags_.albumArtist = id3Tags.albumArtist;
+            if (tags_.track == 0) tags_.track = id3Tags.track;
+            if (tags_.disc == 0) tags_.disc = id3Tags.disc;
+            if (tags_.year == 0) tags_.year = id3Tags.year;
+            if (tags_.genre.empty()) tags_.genre = id3Tags.genre;
+            if (tags_.art.empty() && !id3Tags.art.empty()) { tags_.art = id3Tags.art; tags_.artMime = id3Tags.artMime; }
+            if (tags_.lyrics.empty()) tags_.lyrics = id3Tags.lyrics;
+            if (tags_.lyricsSynced.empty()) tags_.lyricsSynced = id3Tags.lyricsSynced;
+            detail::finalizeTags(tags_);
+            return flac_ && flac_->channels > 0;
+        }
+
         if (src) {
             using Io = DrIo<drflac_seek_origin, DRFLAC_SEEK_SET, DRFLAC_SEEK_CUR>;
             cur_ = ByteCursor(std::move(src));
@@ -396,6 +465,9 @@ private:
         }
     }
     ByteCursor cur_;
+    InFile file_;
+    uint64_t flacOffset_ = 0;
+    uint64_t fileSize_ = 0;
     drflac* flac_ = nullptr;
     uint32_t artType_ = 0;
 };
@@ -499,7 +571,9 @@ public:
     uint64_t totalFrames() const override { return total_; }
     size_t read(float* out, size_t frames) override {
         const int n = stb_vorbis_get_samples_float_interleaved(v_, static_cast<int>(ch_), out, static_cast<int>(frames * ch_));
-        return n > 0 ? static_cast<size_t>(n) : 0;
+        if (n <= 0) return 0;
+        if (ch_ >= 3 && ch_ <= 8) detail::reorderChannelsToWav(out, static_cast<size_t>(n), ch_, detail::ChannelOrder::Vorbis);
+        return static_cast<size_t>(n);
     }
     bool seek(uint64_t frame) override { return stb_vorbis_seek(v_, static_cast<unsigned int>(frame)) != 0; }
 
@@ -650,7 +724,23 @@ public:
                 currentFrame_ += toCopy;
             } else {
                 if (currentPkt_ >= packets_.size()) break;
-                if (!decodePacket(currentPkt_++)) break;
+                const size_t pktIdx = currentPkt_++;
+                if (!decodePacket(pktIdx)) {
+                    // ALAC sérült csomag: a hibás csomag helyén csend, majd folytatás; tartós hiba esetén megállás
+                    if (codec_ == Codec::Alac) {
+                        if (++alacConsecErrors_ >= kMaxAlacConsecErrors) break;
+                        const auto& pkt = packets_[pktIdx];
+                        const size_t n = pkt.frameCount > 0
+                            ? std::min<size_t>(pkt.frameCount, alacFrames_)
+                            : static_cast<size_t>(alacFrames_);
+                        std::fill_n(packetBuf_.data(), n * channels_, 0.0f);
+                        bufFrames_ = n;
+                        bufOffset_ = 0;
+                        continue;
+                    }
+                    break;
+                }
+                alacConsecErrors_ = 0;
                 bufOffset_ = 0;
             }
         }
@@ -659,6 +749,7 @@ public:
 
     bool seek(uint64_t frame) override {
         if (!file_ || packets_.empty()) return false;
+        alacConsecErrors_ = 0;
         if (frame > totalFrames_) frame = totalFrames_;
         if (frame == totalFrames_) {
             currentPkt_ = packets_.size();
@@ -808,6 +899,8 @@ private:
         BitBufferInit(&bits, inBuf_.data(), pkt.byteSize);
         uint32_t outFrames = 0;
         if (alac_.Decode(&bits, pcmRaw_.data(), alacFrames_, channels_, &outFrames) != 0) return false;
+        // Ha a dekóder túlolvasta a csomagot a nullázott ráhagyásba, a csomag csonka/sérült volt
+        if (bits.cur > bits.end || (bits.cur == bits.end && bits.bitIndex > 0)) return false;
         bufFrames_ = outFrames;
         if (bitDepth_ == 16) {
             const int16_t* s16 = reinterpret_cast<const int16_t*>(pcmRaw_.data());
@@ -821,6 +914,9 @@ private:
         } else if (bitDepth_ == 32) {
             const int32_t* s32 = reinterpret_cast<const int32_t*>(pcmRaw_.data());
             for (size_t i = 0; i < outFrames * channels_; ++i) packetBuf_[i] = s32[i] / 2147483648.0f;
+        }
+        if (outFrames > 0 && channels_ >= 3 && channels_ <= 8) {
+            detail::reorderChannelsToWav(packetBuf_.data(), outFrames, channels_, detail::ChannelOrder::Alac);
         }
         return true;
     }
@@ -1286,7 +1382,9 @@ private:
     Codec codec_ = Codec::None;
     ALACDecoder alac_;
     static constexpr uint32_t kMaxAlacFrames = 65536;
+    static constexpr uint32_t kMaxAlacConsecErrors = 50;
     uint32_t alacFrames_ = 0;             // egy ALAC-csomag legnagyobb hossza keretben (a fájl beállítása)
+    uint32_t alacConsecErrors_ = 0;       // egymást követő hibás ALAC-csomagok száma
     NeAACDecHandle aac_ = nullptr;
     uint32_t trackTimescale_ = 0;
     uint32_t sampleRate_ = 0, channels_ = 0, bitDepth_ = 0;
@@ -1653,6 +1751,9 @@ public:
             if (ret <= 0) break;
             framesRead += static_cast<size_t>(ret);
         }
+        if (framesRead > 0 && ch_ >= 3 && ch_ <= 8) {
+            detail::reorderChannelsToWav(out, framesRead, ch_, detail::ChannelOrder::Vorbis);
+        }
         return framesRead;
     }
 
@@ -1677,7 +1778,23 @@ public:
 
     bool open(const std::string& path, std::shared_ptr<ByteSource> src) {
         char error[80] = {0};
-        if (src) {
+        // Ha a szám a memóriából szól (ByteSource), de a mellette lévő .wvc javítófájl létezik a lemezen,
+        // fájlból nyitjuk meg, hogy a hibrid veszteségmentes javítás (.wvc) is működjön.
+        auto hasCorrectionFile = [&]() -> bool {
+            if (path.empty()) return false;
+            for (const char* suf : { "c", "C" }) {
+                if (FILE* f = openBinaryFile(path + suf)) {
+                    std::fclose(f);
+                    return true;
+                }
+            }
+            return false;
+        };
+        int flags = OPEN_TAGS | OPEN_WVC;
+#ifdef _WIN32
+        flags |= OPEN_FILE_UTF8;
+#endif
+        if (src && !hasCorrectionFile()) {
             cur_ = ByteCursor(std::move(src));
             static WavpackStreamReader64 io = {
                 [](void* u, void* dst, int32_t n) { return static_cast<int32_t>(static_cast<ByteCursor*>(u)->read(dst, static_cast<size_t>(std::max(n, 0)))); },
@@ -1687,9 +1804,9 @@ public:
                 [](void* u, int c) { return static_cast<ByteCursor*>(u)->seek(-1, SEEK_CUR) ? c : EOF; },
                 [](void* u) { return static_cast<int64_t>(static_cast<ByteCursor*>(u)->size()); }, [](void*) { return 1; }, nullptr, nullptr
             };
-            wpc_ = WavpackOpenFileInputEx64(&io, &cur_, nullptr, error, OPEN_TAGS, 0);
+            wpc_ = WavpackOpenFileInputEx64(&io, &cur_, nullptr, error, flags, 0);
         } else {
-            wpc_ = WavpackOpenFileInput(path.c_str(), error, OPEN_TAGS, 0);
+            wpc_ = WavpackOpenFileInput(path.c_str(), error, flags, 0);
         }
         if (!wpc_) return false;
 
@@ -2447,6 +2564,35 @@ void parseId3v2(const uint8_t* data, size_t size, TrackTags& t) {
             q += id3FieldLen(enc, f + q, fn - q);    // leírás
             if (q < fn) offerArt(t, artType, ptype, mime, f + q, fn - q);
         }
+    }
+}
+
+void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder) {
+    if (!interleaved || frames == 0 || channels < 3 || channels > 8) return;
+    // map[dst] = melyik forráscsatorna kerül a WAV/SMPTE sorrend dst-edik helyére (L, R, C, LFE, hátsók/oldalsók)
+    static constexpr uint8_t kVorbis[6][8] = {
+        { 0, 2, 1, 0, 0, 0, 0, 0 }, // 3ch: L, C, R -> L, R, C
+        { 0, 1, 2, 3, 0, 0, 0, 0 }, // 4ch: FL, FR, RL, RR (azonos)
+        { 0, 2, 1, 3, 4, 0, 0, 0 }, // 5ch: FL, C, FR, RL, RR -> L, R, C, RL, RR
+        { 0, 2, 1, 5, 3, 4, 0, 0 }, // 6ch (5.1): FL, C, FR, RL, RR, LFE -> L, R, C, LFE, RL, RR
+        { 0, 2, 1, 6, 5, 3, 4, 0 }, // 7ch (6.1): FL, C, FR, SL, SR, RC, LFE -> L, R, C, LFE, RC, SL, SR
+        { 0, 2, 1, 7, 5, 6, 3, 4 }, // 8ch (7.1): FL, C, FR, SL, SR, RL, RR, LFE -> L, R, C, LFE, RL, RR, SL, SR
+    };
+    static constexpr uint8_t kAlac[6][8] = {
+        { 1, 2, 0, 0, 0, 0, 0, 0 }, // 3ch: C, L, R -> L, R, C
+        { 1, 2, 0, 3, 0, 0, 0, 0 }, // 4ch: C, L, R, Cs -> L, R, C, Cs
+        { 1, 2, 0, 3, 4, 0, 0, 0 }, // 5ch: C, L, R, Ls, Rs -> L, R, C, Ls, Rs
+        { 1, 2, 0, 5, 3, 4, 0, 0 }, // 6ch (5.1): C, L, R, Ls, Rs, LFE -> L, R, C, LFE, Ls, Rs
+        { 1, 2, 0, 6, 5, 3, 4, 0 }, // 7ch (6.1): C, L, R, Ls, Rs, Cs, LFE -> L, R, C, LFE, Cs, Ls, Rs
+        { 3, 4, 0, 7, 5, 6, 1, 2 }, // 8ch (7.1): C, Lc, Rc, L, R, Ls, Rs, LFE -> L, R, C, LFE, Ls, Rs, Lc, Rc
+    };
+    if (srcOrder == ChannelOrder::Vorbis && channels == 4) return;
+    const uint8_t* map = (srcOrder == ChannelOrder::Vorbis ? kVorbis : kAlac)[channels - 3];
+    float tmp[8];
+    for (size_t f = 0; f < frames; ++f) {
+        float* p = interleaved + f * channels;
+        for (uint32_t c = 0; c < channels; ++c) tmp[c] = p[c];
+        for (uint32_t c = 0; c < channels; ++c) p[c] = tmp[map[c]];
     }
 }
 

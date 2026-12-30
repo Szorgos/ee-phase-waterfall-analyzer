@@ -5832,6 +5832,263 @@ static void testDopAllowed() {
     p.stop();
 }
 
+/** [30] Az 5.7.1 dekóderjavításai, saját előállítású és a tárolóban lévő adatokkal. */
+static void testDecoder571Fixes() {
+    std::printf("\n[30] Dekóderjavítások (csatornasorrend, stb.)\n");
+    // 1. Csatornasorrend (3..8 ch Vorbis/Opus és ALAC -> WAV; 1..2 ch változatlan)
+    {
+        auto checkOrder = [](detail::ChannelOrder ord, uint32_t ch, const std::vector<float>& expected) {
+            std::vector<float> buf(ch * 2);
+            for (uint32_t c = 0; c < ch; ++c) {
+                buf[c] = static_cast<float>(c + 1);
+                buf[ch + c] = static_cast<float>(c + 11);
+            }
+            detail::reorderChannelsToWav(buf.data(), 2, ch, ord);
+            bool ok = true;
+            for (uint32_t c = 0; c < ch; ++c) {
+                if (buf[c] != expected[c] || buf[ch + c] != expected[c] + 10.0f) ok = false;
+            }
+            CHECK(ok, "Csatornasorrend (%s, %u ch) WAV-sorrendbe rendezve",
+                  ord == detail::ChannelOrder::Vorbis ? "Vorbis/Opus" : "ALAC", ch);
+        };
+        checkOrder(detail::ChannelOrder::Vorbis, 1, { 1 });
+        checkOrder(detail::ChannelOrder::Vorbis, 2, { 1, 2 });
+        checkOrder(detail::ChannelOrder::Vorbis, 3, { 1, 3, 2 });
+        checkOrder(detail::ChannelOrder::Vorbis, 4, { 1, 2, 3, 4 });
+        checkOrder(detail::ChannelOrder::Vorbis, 5, { 1, 3, 2, 4, 5 });
+        checkOrder(detail::ChannelOrder::Vorbis, 6, { 1, 3, 2, 6, 4, 5 });
+        checkOrder(detail::ChannelOrder::Vorbis, 7, { 1, 3, 2, 7, 6, 4, 5 });
+        checkOrder(detail::ChannelOrder::Vorbis, 8, { 1, 3, 2, 8, 6, 7, 4, 5 });
+
+        checkOrder(detail::ChannelOrder::Alac, 1, { 1 });
+        checkOrder(detail::ChannelOrder::Alac, 2, { 1, 2 });
+        checkOrder(detail::ChannelOrder::Alac, 3, { 2, 3, 1 });
+        checkOrder(detail::ChannelOrder::Alac, 4, { 2, 3, 1, 4 });
+        checkOrder(detail::ChannelOrder::Alac, 5, { 2, 3, 1, 4, 5 });
+        checkOrder(detail::ChannelOrder::Alac, 6, { 2, 3, 1, 6, 4, 5 });
+        checkOrder(detail::ChannelOrder::Alac, 7, { 2, 3, 1, 7, 6, 4, 5 });
+        checkOrder(detail::ChannelOrder::Alac, 8, { 4, 5, 1, 8, 6, 7, 2, 3 });
+    }
+
+    const fs::path tmpDir = aq_test::tempRoot("aq_player") / "aq_571_fixes";
+    std::error_code ec;
+    fs::remove_all(tmpDir, ec);
+    fs::create_directories(tmpDir, ec);
+    const auto u8s = [](const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); };
+
+    // Egyszerű memóriás ByteSource a tesztekhez
+    struct VecByteSource final : ByteSource {
+        std::vector<uint8_t> data;
+        explicit VecByteSource(std::vector<uint8_t> d) : data(std::move(d)) {}
+        uint64_t size() const override { return data.size(); }
+        size_t readAt(uint64_t offset, void* dst, size_t n) override {
+            if (offset >= data.size()) return 0;
+            const size_t avail = static_cast<size_t>(std::min<uint64_t>(n, data.size() - offset));
+            std::memcpy(dst, data.data() + offset, avail);
+            return avail;
+        }
+        const uint8_t* contiguous() override { return data.data(); }
+    };
+
+    // 2. Ogg Vorbis: sztereó dekódolás véges és túlvezérlésmentes
+    {
+        auto d = openDecoder(kData + "/player_stereo44.ogg");
+        CHECK(d && d->channels() == 2 && d->sampleRate() == 44100, "Vorbis sztereó megnyílik");
+        if (d) {
+            const auto pcm = decodeAll(*d);
+            float peak = 0.0f;
+            bool finite = true;
+            for (float v : pcm) {
+                if (!std::isfinite(v)) finite = false;
+                peak = std::max(peak, std::abs(v));
+            }
+            CHECK(finite && !pcm.empty() && peak <= 1.05f, "Vorbis sztereó véges és túlvezérlésmentes (csúcs %.3f)", peak);
+        }
+    }
+
+    // 3. 8 bites WAV és AIFF csend = 0,0 + AIFF-C G.711 (alaw, ulaw)
+    {
+        auto writeWavRaw = [](const std::string& p, uint16_t fmtTag, uint16_t ch, uint32_t sr, uint16_t bits, const std::vector<uint8_t>& payload) {
+            std::ofstream f(p, std::ios::binary);
+            auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+            const uint32_t sz = static_cast<uint32_t>(payload.size());
+            const uint16_t ba = static_cast<uint16_t>(ch * (bits / 8));
+            f.write("RIFF", 4); u32(36 + sz + (sz & 1)); f.write("WAVEfmt ", 8); u32(16);
+            u16(fmtTag); u16(ch); u32(sr); u32(sr * ba); u16(ba); u16(bits);
+            f.write("data", 4); u32(sz);
+            f.write(reinterpret_cast<const char*>(payload.data()), sz);
+            if (sz & 1) { char z = 0; f.write(&z, 1); }
+        };
+        auto writeAiffRaw = [](const std::string& p, const char* comp4, uint16_t ch, uint32_t frames, uint16_t bits, const std::vector<uint8_t>& payload) {
+            std::vector<uint8_t> comm;
+            auto b16 = [&](std::vector<uint8_t>& v, uint16_t x) { v.push_back(uint8_t(x >> 8)); v.push_back(uint8_t(x)); };
+            auto b32 = [&](std::vector<uint8_t>& v, uint32_t x) { for (int i = 24; i >= 0; i -= 8) v.push_back(uint8_t(x >> i)); };
+            b16(comm, ch); b32(comm, frames); b16(comm, bits);
+            // 8000 Hz 80-bit IEEE extended: 0x400B FA00 0000 0000 0000
+            const uint8_t sr8k[10] = { 0x40, 0x0B, 0xFA, 0x00, 0, 0, 0, 0, 0, 0 };
+            comm.insert(comm.end(), sr8k, sr8k + 10);
+            if (comp4) {
+                comm.insert(comm.end(), comp4, comp4 + 4);
+                comm.push_back(0); comm.push_back(0); // üres Pascal-sztring + pad
+            }
+            std::vector<uint8_t> ssnd(8, 0);
+            ssnd.insert(ssnd.end(), payload.begin(), payload.end());
+            if (ssnd.size() & 1) ssnd.push_back(0);
+            std::vector<uint8_t> out;
+            out.insert(out.end(), {'F','O','R','M', 0,0,0,0});
+            const char* formType = comp4 ? "AIFC" : "AIFF";
+            out.insert(out.end(), formType, formType + 4);
+            out.insert(out.end(), {'C','O','M','M'}); b32(out, static_cast<uint32_t>(comm.size()));
+            out.insert(out.end(), comm.begin(), comm.end());
+            out.insert(out.end(), {'S','S','N','D'}); b32(out, static_cast<uint32_t>(8 + payload.size()));
+            out.insert(out.end(), ssnd.begin(), ssnd.end());
+            const uint32_t formSize = static_cast<uint32_t>(out.size() - 8);
+            for (int i = 0; i < 4; ++i) out[4 + i] = static_cast<uint8_t>(formSize >> (24 - 8 * i));
+            std::ofstream f(p, std::ios::binary);
+            f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        };
+
+        // 8 bites WAV (0x80 = csend -> 0.0f)
+        const std::string wav8 = u8s(tmpDir / "pcm8.wav");
+        writeWavRaw(wav8, 1, 1, 8000, 8, { 0x80, 0x80, 0x00, 0xFF });
+        auto dw8 = openDecoder(wav8);
+        const auto pw8 = dw8 ? decodeAll(*dw8) : std::vector<float>{};
+        CHECK(pw8.size() == 4 && pw8[0] == 0.0f && pw8[1] == 0.0f && pw8[2] == -1.0f,
+              "8 bites WAV: a 128-as csend pontosan 0,0f (mért: %.6f, %.6f)", pw8.size() > 0 ? pw8[0] : -9.f, pw8.size() > 2 ? pw8[2] : -9.f);
+
+        // 8 bites AIFF (0x00 = csend -> 0.0f)
+        const std::string aif8 = u8s(tmpDir / "pcm8.aif");
+        writeAiffRaw(aif8, nullptr, 1, 4, 8, { 0x00, 0x00, 0x80, 0x7F });
+        auto da8 = openDecoder(aif8);
+        const auto pa8 = da8 ? decodeAll(*da8) : std::vector<float>{};
+        CHECK(pa8.size() == 4 && pa8[0] == 0.0f && pa8[1] == 0.0f && pa8[2] == -1.0f,
+              "8 bites AIFF: a 0 csend pontosan 0,0f (mért: %.6f, %.6f)", pa8.size() > 0 ? pa8[0] : -9.f, pa8.size() > 2 ? pa8[2] : -9.f);
+
+        // AIFF-C G.711 (alaw, ulaw) == WAV G.711 (azonos polaritás és mintaértékek)
+        const std::vector<uint8_t> g711 = { 0x55, 0xD5, 0x2A, 0xAA, 0x00, 0x80, 0x7F, 0xFF };
+        for (const auto& [tag, fourcc, name] : std::vector<std::tuple<uint16_t, const char*, const char*>>{
+                 { 6, "alaw", "A-law" }, { 7, "ulaw", "mu-law" } }) {
+            const std::string wp = u8s(tmpDir / (std::string("g711_") + fourcc + ".wav"));
+            const std::string ap = u8s(tmpDir / (std::string("g711_") + fourcc + ".aifc"));
+            writeWavRaw(wp, tag, 1, 8000, 8, g711);
+            writeAiffRaw(ap, fourcc, 1, static_cast<uint32_t>(g711.size()), 16, g711);
+            auto dw = openDecoder(wp), da = openDecoder(ap);
+            const auto pw = dw ? decodeAll(*dw) : std::vector<float>{};
+            const auto pa = da ? decodeAll(*da) : std::vector<float>{};
+            float maxDiff = 9.0f, peak = 0.0f;
+            if (pw.size() == g711.size() && pa.size() == g711.size()) {
+                maxDiff = 0.0f;
+                for (size_t i = 0; i < pw.size(); ++i) {
+                    maxDiff = std::max(maxDiff, std::abs(pw[i] - pa[i]));
+                    peak = std::max(peak, std::abs(pa[i]));
+                }
+            }
+            CHECK(maxDiff < 1e-6f && peak > 0.1f, "AIFF-C G.711 %s egyezik a WAV dekódolásával (eltérés %.2e, csúcs %.3f)",
+                  name, maxDiff, peak);
+        }
+    }
+
+    // 4. WavPack: fájlból és ByteSource-ból (mellette lévő .wvc jelenlétében is)
+    {
+        const std::string wvSrc = kData + "/player_stereo44.wv";
+        const std::string wvCopy = u8s(tmpDir / "test_wvc.wv");
+        const std::string wvcFake = u8s(tmpDir / "test_wvc.wvc");
+        fs::copy_file(wvSrc, wvCopy, fs::copy_options::overwrite_existing, ec);
+        auto origWv = openDecoder(wvCopy);
+        const auto origPcm = origWv ? decodeAll(*origWv) : std::vector<float>{};
+        auto memSrc = std::make_shared<VecByteSource>(readFile(wvCopy));
+        auto memWv = openDecoder(wvCopy, nullptr, false, memSrc);
+        const auto memPcm = memWv ? decodeAll(*memWv) : std::vector<float>{};
+        CHECK(!origPcm.empty() && origPcm == memPcm, "WavPack: ByteSource és fájlból dekódolás bitre azonos");
+        // Ha létezik mellette .wvc, ByteSource esetén is fájlból nyílik és hibátlanul szól
+        { std::ofstream f(wvcFake, std::ios::binary); }
+        auto memWithWvc = openDecoder(wvCopy, nullptr, false, memSrc);
+        const auto wvcPcm = memWithWvc ? decodeAll(*memWithWvc) : std::vector<float>{};
+        CHECK(memWithWvc && wvcPcm == origPcm, "WavPack: mellette lévő .wvc esetén ByteSource mellett is megnyílik");
+    }
+
+    // 5. FLAC ID3v2-címkével az elején: megnyitás, bitpontos PCM, tekerés, borító (fájlból és ByteSource-ból)
+    {
+        const std::string origFlacPath = kData + "/player_stereo44.flac";
+        auto origDec = openDecoder(origFlacPath);
+        const auto origPcm = origDec ? decodeAll(*origDec) : std::vector<float>{};
+
+        std::vector<uint8_t> tit = { 3 };
+        const std::string titStr = "FLAC ID3v2";
+        tit.insert(tit.end(), titStr.begin(), titStr.end());
+        auto id3 = id3Tag23({ id3Frame23("TIT2", tit), id3Frame23("APIC", apic(3, "flac-id3-borito")) });
+        auto flacBytes = readFile(origFlacPath);
+        std::vector<uint8_t> tagged = id3;
+        tagged.insert(tagged.end(), flacBytes.begin(), flacBytes.end());
+        const std::string taggedFlac = u8s(tmpDir / "id3_prefix.flac");
+        { std::ofstream f(taggedFlac, std::ios::binary); f.write(reinterpret_cast<const char*>(tagged.data()), static_cast<std::streamsize>(tagged.size())); }
+
+        for (int viaMem = 0; viaMem < 2; ++viaMem) {
+            std::shared_ptr<ByteSource> src = viaMem ? std::make_shared<VecByteSource>(tagged) : nullptr;
+            auto d = openDecoder(taggedFlac, nullptr, false, src);
+            const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+            const bool pcmOk = d && !origPcm.empty() && pcm == origPcm;
+            bool seekOk = false;
+            if (d && origPcm.size() >= (22050 + 1024) * 2 && d->seek(22050)) {
+                std::vector<float> seg(1024 * 2);
+                const size_t got = d->read(seg.data(), 1024);
+                seekOk = got == 1024 && std::equal(seg.begin(), seg.end(), origPcm.begin() + 22050 * 2);
+            }
+            const bool artOk = d && !d->tags().art.empty();
+            CHECK(pcmOk && seekOk && artOk,
+                  "FLAC ID3v2 előtaggal (%s): PCM=%d, tekerés=%d, borító=%d",
+                  viaMem ? "ByteSource" : "fájl", pcmOk, seekOk, artOk);
+        }
+    }
+
+    // 6. ALAC sérült csomag: csend a hibás csomag helyén + folytatás, és 50 egymást követő hibánál megállás
+    {
+        const std::string origM4a = kData + "/player_stereo44.m4a";
+        auto origDec = openDecoder(origM4a);
+        const auto origPcm = origDec ? decodeAll(*origDec) : std::vector<float>{};
+        auto raw = readFile(origM4a);
+        // Keressük meg az mdat dobozt, és rontsuk el a közepén lévő egyetlen csomagot
+        size_t mdatOff = 0, mdatSize = 0;
+        for (size_t pos = 0; pos + 8 <= raw.size();) {
+            const uint32_t sz = (uint32_t(raw[pos]) << 24) | (uint32_t(raw[pos + 1]) << 16) | (uint32_t(raw[pos + 2]) << 8) | raw[pos + 3];
+            if (sz < 8 || pos + sz > raw.size()) break;
+            if (std::memcmp(raw.data() + pos + 4, "mdat", 4) == 0) { mdatOff = pos + 8; mdatSize = sz - 8; break; }
+            pos += sz;
+        }
+        CHECK(mdatOff > 0 && mdatSize > 1000, "ALAC tesztfájl mdat doboza megvan");
+        if (mdatOff > 0 && mdatSize > 1000 && origDec) {
+            auto dmg = raw;
+            // A közepén 32 bájtot elrontunk (egyetlen ALAC-csomagot érint)
+            const size_t mid = mdatOff + mdatSize / 2;
+            for (size_t i = 0; i < 32 && mid + i < dmg.size(); ++i) dmg[mid + i] ^= 0xFFu;
+            const std::string dmgPath = u8s(tmpDir / "alac_dmg1.m4a");
+            { std::ofstream f(dmgPath, std::ios::binary); f.write(reinterpret_cast<const char*>(dmg.data()), static_cast<std::streamsize>(dmg.size())); }
+            auto d = openDecoder(dmgPath);
+            const auto pcm = d ? decodeAll(*d) : std::vector<float>{};
+            const bool fullLen = d && pcm.size() == origPcm.size();
+            // A fájl eleje és vége ép marad (a sérült csomag után folytatódik a dekódolás!)
+            const bool headOk = fullLen && std::equal(pcm.begin(), pcm.begin() + 4096 * 2, origPcm.begin());
+            const bool tailOk = fullLen && std::equal(pcm.end() - 4096 * 2, pcm.end(), origPcm.end() - 4096 * 2);
+            CHECK(fullLen && headOk && tailOk, "ALAC sérült csomag: teljes hossz (%zu == %zu), eleje=%d, vége=%d",
+                  pcm.size() / 2, origPcm.size() / 2, headOk, tailOk);
+
+            // 50 egymást követő hibás csomag korlát: ha az 1. csomag után minden adat 0xFF, nem fut vég nélkül
+            auto dmgMany = raw;
+            // A 0. csomag után (kb. 12 KB-tól) az mdat maradékát 0xFF-re írjuk
+            const size_t afterFirst = std::min(mdatOff + 16384, mdatOff + mdatSize);
+            std::fill(dmgMany.begin() + afterFirst, dmgMany.begin() + mdatOff + mdatSize, static_cast<uint8_t>(0xFF));
+            const std::string dmgManyPath = u8s(tmpDir / "alac_dmg_many.m4a");
+            { std::ofstream f(dmgManyPath, std::ios::binary); f.write(reinterpret_cast<const char*>(dmgMany.data()), static_cast<std::streamsize>(dmgMany.size())); }
+            auto dm = openDecoder(dmgManyPath);
+            const auto pcmMany = dm ? decodeAll(*dm) : std::vector<float>{};
+            CHECK(dm && pcmMany.size() <= origPcm.size(), "ALAC sorozatos sérült csomag: véges és biztonságosan leáll (%zu keret)", pcmMany.size() / 2);
+        }
+    }
+
+    fs::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -5879,6 +6136,7 @@ int main(int argc, char** argv) {
     testPhoneStream();
     testErrors();
     testAlacFrameLength();
+    testDecoder571Fixes();
     testDsdDop();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
