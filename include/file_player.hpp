@@ -77,6 +77,12 @@ public:
      * lejátszó a helyén szünetel, a play() újrapróbálja (egy próba gombnyomásonként). Bármely szálról.
      */
     virtual bool heldBack() const { return false; }
+    /**
+     * Hangerő-védelem: szólhat-e most a DSD natívan (DoP / natív DSD). Ott a digitális hangerő és a némítás nem hat, ezért
+     * lehalkított vagy némított hangerőnél hamis: a szám PCM-re alakítva szól, a beállított szinten. A lejátszó a szám
+     * betöltésekor kérdezi, mert azonos mintavételű DSD-számok között nincs új megnyitás. Bármely szálról.
+     */
+    virtual bool dopAllowed() const { return true; }
     /** false: szünet; a kimenet a már átvett, még meg nem szólalt mintákat megtartja (folytatáskor azok szólnak). */
     virtual void setActive(bool active) = 0;
     /** Amíg zárva van, a render nem fut (a lejátszó ilyenkor üríti a puffert tekeréskor). */
@@ -561,6 +567,8 @@ private:
     /** Új szám jelzése: a most írt [w, w + written) keretek között kezdődő számok első kerete (kFrameTrackStart). */
     void markTrackStartsLocked(uint64_t w, size_t written);
     void prefillLocked();
+    /** Elengedett DSD-szám folytatása, ha a DSD már nem szólhat natívan (dopAllowed): PCM-ben, ugyanonnan. Hamis: nem szól. */
+    bool reopenReleasedAsPcmLocked();
     /** A fájl végén: a következő szám a sorból (azonos mintavételnél a szakaszok végére, különben a pending_-be). */
     bool appendNextLocked();
     /** A ténylegesen hallott pozíció keretben: a tekerés helye + a kimenet által már megszólaltatott rész. */

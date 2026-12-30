@@ -352,6 +352,13 @@ public:
     void setLiveCap(bool on) { chain_.setLiveCap(on); }
     /** A felhasználó választása: a DAC hardveres hangereje (true) vagy a digitális (false). A következő számtól hat. */
     void setHardwarePref(bool on) { hwPref_ = on; }
+    /**
+     * Natív DSD-n a digitális hangerő és a némítás nem hat: csak 100 %-on, vagy ha az eszköz hardveres hangereje szabályoz. A
+     * hwVolume_ a legutóbbi PCM-nyitásé, ezért itt a mostani választás és eszköz számít.
+     */
+    bool nativeDsdAllowed(const std::wstring& deviceId) const {
+        return (!muted_.load() && level_.load() >= 1.0f) || (hwPref_.load() && endpointHardwareVolume(deviceId));
+    }
     /** Az éppen használt valódi kimeneti végpont azonosítója (üres = rendszer alapértelmezettje; a hídnál a valódi DAC). */
     void setActiveDeviceFn(std::function<std::wstring()> fn) {
         std::lock_guard<std::mutex> lk(devFnMu_);
@@ -1318,6 +1325,7 @@ int main(int argc, char** argv) {
     playerOut.wasapi().setSharedFallbackCheck([&](const std::wstring& id) {
         return player::sharedFallbackSafe(playerDsp.volumeUnity(), playerDsp.chainTransparent(), sources.pluginServes(id));
     });
+    playerOut.setDopCheck([&] { return playerDsp.nativeDsdAllowed(playerOut.wasapi().targetDeviceId()); });
     // A beépített lejátszó céleszköze: a választott (ha csatlakoztatva van), különben amíg a Windows kimenete a kábelen
     // áll, a híd megjegyzett valódi DAC-ja (különben a kábelbe, némán szólna), vagy üres = a rendszer alapértelmezettje
     auto playerTargetId = [&]() -> std::wstring {

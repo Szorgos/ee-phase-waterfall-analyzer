@@ -461,6 +461,146 @@ static void testVolumeGuard() {
     }
 }
 
+static void writeDsf(const std::string& path, uint32_t dsdRate, uint32_t channels,
+                             const std::vector<std::vector<uint8_t>>& chBytesMsb,
+                             const std::vector<uint8_t>& id3Tag) {
+    constexpr uint32_t kBlockSize = 4096;
+    const size_t rawPerCh = chBytesMsb[0].size();
+    const uint64_t sampleCount = static_cast<uint64_t>(rawPerCh) * 8ULL;
+    const size_t numBlocks = (rawPerCh + kBlockSize - 1) / kBlockSize;
+    const uint64_t dataPayloadBytes = static_cast<uint64_t>(numBlocks) * kBlockSize * channels;
+    const uint64_t dataChunkSize = 12ULL + dataPayloadBytes;
+    const uint64_t metaOffset = id3Tag.empty() ? 0ULL : (28ULL + 52ULL + dataChunkSize);
+    const uint64_t totalFileSize = 28ULL + 52ULL + dataChunkSize + id3Tag.size();
+
+    std::vector<uint8_t> out;
+    out.reserve(static_cast<size_t>(totalFileSize));
+    auto w4 = [&](const char* id4) { out.insert(out.end(), id4, id4 + 4); };
+    auto le32 = [&](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    };
+    auto le64 = [&](uint64_t v) {
+        le32(static_cast<uint32_t>(v & 0xFFFFFFFFULL));
+        le32(static_cast<uint32_t>(v >> 32));
+    };
+    w4("DSD "); le64(28); le64(totalFileSize); le64(metaOffset);
+    w4("fmt "); le64(52); le32(1); le32(0); le32(channels == 1 ? 1u : 2u); le32(channels);
+    le32(dsdRate); le32(1); le64(sampleCount); le32(kBlockSize); le32(0);
+    w4("data"); le64(dataChunkSize);
+    for (size_t blk = 0; blk < numBlocks; ++blk) {
+        for (uint32_t c = 0; c < channels; ++c) {
+            for (uint32_t i = 0; i < kBlockSize; ++i) {
+                const size_t idx = blk * kBlockSize + i;
+                const uint8_t b = (idx < rawPerCh) ? dsd::reverseBits8(chBytesMsb[c][idx]) : 0x00u;
+                out.push_back(b);
+            }
+        }
+    }
+    out.insert(out.end(), id3Tag.begin(), id3Tag.end());
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+}
+
+static constexpr double kF = 1000.0;
+static constexpr uint32_t kDsd = 2822400;
+/** 1 kHz-es szinusz, masodfoku szigma-delta bitfolyamkent (MSB elol). */
+static std::vector<uint8_t> dsdTone(double sec, double amp) {
+    const size_t n = static_cast<size_t>(sec * kDsd) / 8; std::vector<uint8_t> out(n);
+    double i1 = 0, i2 = 0, y = 1;
+    size_t t = 0;
+    for (size_t k = 0; k < n; ++k) { uint8_t b = 0; for (int j = 7; j >= 0; --j, ++t) { const double x = amp * std::sin(2 * 3.14159265358979 * kF * double(t) / kDsd); i1 += x - y; i2 += i1 - y; y = i2 >= 0 ? 1 : -1; if (y > 0) b |= uint8_t(1u << j); } out[k] = b; }
+    return out;
+}
+static double amp(const std::vector<double>& x, double rate) {   // a kF osszetevo csucsa, egesz masodpercnyi hanyadon
+    double c = 0, s = 0; const size_t per = size_t(rate / 100.0), n = x.size() / per * per;
+    for (size_t i = 0; i < n; ++i) { const double p = 2 * 3.14159265358979 * kF * double(i) / rate; c += x[i] * std::cos(p); s += x[i] * std::sin(p); }
+    return n ? 2 * std::sqrt(c * c + s * s) / double(n) : -1;
+}
+
+/** Egy DSD-szám kimenete a hamis ASIO-meghajtón: a bal csatorna 1 kHz-es csúcsa (natívnál a bitfolyamé) és a natív bájtok. */
+struct DsdRun { double peak = -1; bool native = false; std::vector<uint8_t> bytes; };
+static DsdRun recordDsd(VolumeRig& g) {
+    DsdRun r;
+    r.native = g.out->asio().isNativeDsdActive();
+    const double rate = r.native ? kDsd : g.out->currentRate(), frames = r.native ? static_cast<double>(g.st->dsdBuf) : static_cast<double>(g.st->pcmBuf);
+    const int skip = static_cast<int>(0.9 * rate / frames) + 1, all = skip + static_cast<int>(0.3 * rate / frames);
+    std::vector<double> x;
+    for (int i = 0; i < all; ++i) {
+        if (!g.st->haveCb || !waitFor([&] { return g.out->asio().isRunning(); })) return r;
+        for (int w = 0; w < 500 && g.p->bufferedFrames() < 4096 && !g.p->decodeAtEnd(); ++w) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        g.st->cb.bufferSwitch(i & 1, ASIOTrue);
+        if (i < skip) continue;
+        const auto& b = g.st->buf[0][i & 1];
+        if (r.native) {
+            for (size_t k = 0; k < g.st->payload; ++k) {
+                r.bytes.push_back(b[k]);
+                for (int j = 7; j >= 0; --j) x.push_back((b[k] >> j) & 1 ? 1.0 : -1.0);
+            }
+        } else {
+            for (long k = 0; k < g.st->pcmBuf; ++k) x.push_back(reinterpret_cast<const float*>(b.data())[k]);
+        }
+    }
+    r.peak = amp(x, rate);
+    return r;
+}
+
+// [24] Natív DSD-n a digitális hangerő és a némítás nem hat: lehalkítva a szám PCM-ben, a beállított szinten szól
+static void testDsdVolume() {
+    std::printf("\n[24] DSD lehalkított vagy némított hangerőnél: PCM-ben, a beállított szinten; 100%%-on natívan, változatlanul\n");
+    const std::string dsf = (std::filesystem::temp_directory_path() / ("aq_winout_dsd_" + std::to_string(GetCurrentProcessId()) + ".dsf")).string();
+    const auto x = dsdTone(3.0, 0.25);
+    writeDsf(dsf, kDsd, 2, { x, x }, {});
+    const auto setup = [&](VolumeRig& g, int mute, bool check = true) {
+        g.st->dsdOk = true;
+        g.st->dsdRates = { static_cast<long>(kDsd) };
+        g.st->pcmRates = { 44100, 48000, 88200, 176400 };
+        g.dsp->setVolume(-1.0, mute);
+        if (check) g.out->setDopCheck([d = g.dsp.get()] { return !d->volumeMuted() && d->volumeLevel() >= 1.0; });
+        g.p->setDsdDop(true);
+    };
+    DsdRun plain, full, low, muted;
+    { VolumeRig g(1.0); setup(g, 0, /*check=*/false); g.p->open(dsf); plain = recordDsd(g); }
+    { VolumeRig g(1.0); setup(g, 0); g.p->open(dsf); full = recordDsd(g); }
+    CHECK(plain.native && full.native && full.bytes.size() > 50000 && full.bytes == plain.bytes, "100%%: natív DSD, bájtra azonos a védelem nélkülivel (%zu bájt)", full.bytes.size());
+    {
+        VolumeRig g(0.4);
+        setup(g, 0);
+        g.p->open(dsf);
+        low = recordDsd(g);
+        CHECK(!low.native && g.p->dopFallbackReason() == "volume" && g.out->wasapi().opens == 0 && std::abs(low.peak - 0.5 * std::pow(10.0, -1.5)) < 1e-4,
+              "-30 dB: PCM-ben, ASIO-n, a beállított szinten (csúcs %.5f, a 100%%-os PCM 0,5)", low.peak);
+    }
+    { VolumeRig g(1.0); setup(g, 1); g.p->open(dsf); muted = recordDsd(g); }
+    CHECK(!muted.native && muted.peak >= 0 && muted.peak < 1e-9, "némítva: csend");
+    {   // a kimenet biztosítéka: a betöltés után változik a hangerő
+        VolumeRig g(1.0);
+        setup(g, 0);
+        std::string err;
+        g.dsp->setVolume(0.4, 0);
+        CHECK(!g.out->openDop(176400, [](int32_t*, size_t) {}, &err) && err == "volume" && !g.out->heldBack(), "az openDop is elutasítja lehalkítva (%s), és nem számít kiesésnek", err.c_str());
+    }
+    {   // natívan indul, szünet és elengedés, közben lehalkítva: folytatás PCM-ben, ugyanonnan
+        VolumeRig g(1.0);
+        setup(g, 0);
+        g.p->open(dsf);
+        const DsdRun before = recordDsd(g);
+        g.p->pause();
+        g.p->releaseOutput();
+        const double pos = g.p->position();
+        g.dsp->setVolume(0.4, 0);
+        g.p->play();
+        const double at = g.p->position();
+        const DsdRun after = recordDsd(g);
+        CHECK(before.native && pos > 0.1 && g.p->state() == FilePlayer::State::Playing && std::abs(at - pos) < 0.01 && !after.native && after.peak > 0 && after.peak < 0.016,
+              "elengedés után lehalkítva folytatva: PCM-ben, ugyanonnan (%.3f s, előtte %.3f s), csúcs %.5f", at, pos, after.peak);
+    }
+    std::error_code ec;
+    std::filesystem::remove(dsf, ec);
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify – Windows kimenet-váltó (WASAPI / ASIO) teszt\n");
@@ -687,6 +827,7 @@ int main() {
     }
 
     testVolumeGuard();
+    testDsdVolume();
 
     std::printf("\n[6] Mintavételek ASIO-n: a meghajtó szerint\n");
     {
@@ -891,7 +1032,9 @@ int main() {
     }
 
     std::printf("\n[11] Őrszem: a rendszerhang-figyelő (loopback) szála jelez; leállítás után nincs beragadás\n");
-    {
+    if (std::getenv("AQ_NO_AUDIO_DEVICE")) {   // olyan gépen, ahol a teszt nem nyithat valódi hangeszközt
+        std::printf("  [KIHAGYVA] AQ_NO_AUDIO_DEVICE: a valódi lehallgatás nem nyílik meg\n");
+    } else {
         auto findHb = [](const char* name) -> const aq::wd::Slot* {
             const aq::wd::Slot* slots = aq::wd::Registry::global().slots();
             for (int i = 0; i < aq::wd::kMaxSlots; ++i)

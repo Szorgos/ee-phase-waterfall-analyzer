@@ -219,8 +219,16 @@ public:
         return false;
     }
 
+    /** Hangerő-védelem: hat-e a hangerő a natív DSD-n is, vagy nincs mit halkítani (PlayerOutput::dopAllowed). Indulás előtt adandó meg. */
+    void setDopCheck(std::function<bool()> check) { dopCheck_ = std::move(check); }
+    bool dopAllowed() const override { return !dopCheck_ || dopCheck_(); }
+
     bool openDop(uint32_t dopSampleRate, RenderDopFn render, std::string* error) override {
         close();
+        if (!dopAllowed()) {      // a lejátszó már a szám betöltésekor kérdezi; ez a biztosíték, ha közben változott
+            if (error) *error = "volume";
+            return false;
+        }
         if (tryAsio()) {
             std::string e;
             if (asio_->openDop(dopSampleRate, render, &e)) {
@@ -423,6 +431,7 @@ private:
     load::AtomicCounter asioLatePeriods_;      // T3 az ASIO-ágon
     load::PlatformThreadCpuMeter asioCpuMeter_; // az ASIO-periódusok CPU- és hangideje (szakasz-mód)
     std::atomic<bool> stopAcked_{false};
+    std::function<bool()> dopCheck_;
     std::atomic<bool> held_{false};            // a legutóbbi open() / openDop() a hangerő-védelem miatt nem nyitott
 
     mutable std::mutex cfgMutex_;

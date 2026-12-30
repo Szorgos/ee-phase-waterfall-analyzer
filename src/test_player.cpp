@@ -5795,6 +5795,43 @@ static void testVolumeStore() {
     fs::remove(file, ec);
 }
 
+/** [29] A DSD natívan csak akkor szólhat, ha a kimenet engedi (dopAllowed); azonos mintavételű számok között sincs kivétel. */
+static void testDopAllowed() {
+    std::printf("\n[29] DSD és a hangerő-védelem: a tiltás a következő számtól PCM-re vált, nyitva maradó hangfolyamnál is\n");
+    struct DopOutput : FakeOutput {
+        std::atomic<bool> allowed{ true };
+        bool dopAllowed() const override { return allowed; }
+    };
+    constexpr uint32_t kRate = 2822400;
+    std::vector<uint8_t> bits(kRate / 8 / 2, 0x69);   // 0,5 s
+    QueueFiles f;
+    for (const char* id : { "da", "db", "dc" }) {
+        f.path[id] = tmpPath((std::string("aq_dop_allowed_") + id + ".dsf").c_str());
+        writeDsfTestFile(f.path[id], kRate, 2, { bits, bits }, {});
+    }
+    auto* out = new DopOutput;
+    out->allowDop = out->settle = true;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    p.setDsdDop(true);
+    PlayQueue q(p, f.resolve());
+    q.play(f.items({ "da", "db", "dc" }), 0);
+    const bool native = p.isDopActive();
+    q.next();
+    CHECK(native && p.isDopActive() && out->opens == 1, "engedve: a kézi következő DSD-szám natívan, ugyanazon a hangfolyamon");
+    out->allowed = false;
+    q.previous();
+    CHECK(!p.isDopActive() && !out->dopMode && p.dopFallbackReason() == "volume" && p.isPlaying() && q.currentIndex() == 0, "tiltva: a kézi számváltás PCM-ben nyit");
+    out->allowed = true;
+    q.play(f.items({ "da", "db" }), 0);
+    const bool again = p.isDopActive();
+    out->allowed = false;
+    q.setRepeat(PlayQueue::Repeat::Off);   // a sor módosítása az előre töltött következő számot eldobja, mint a kézi szerkesztés
+    p.dropPrefetched();
+    for (int i = 0; i < 4000 && q.currentIndex() == 0; ++i) { std::vector<int32_t> b(1024 * 2); out->pullDop(b.data(), 1024); std::this_thread::sleep_for(std::chrono::microseconds(500)); }
+    CHECK(again && q.currentIndex() == 1 && !p.isDopActive() && !out->dopMode && p.isPlaying(), "tiltva: a sor következő DSD-száma sem folytatódik natívan");
+    p.stop();
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -5856,6 +5893,7 @@ int main(int argc, char** argv) {
     testFlushedFilterNewInput();
     testOutputHeldBack();
     testVolumeStore();
+    testDopAllowed();
     preloadTests();
     testOpenOptionsSnapshot();
     return finish();
