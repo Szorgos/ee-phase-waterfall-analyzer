@@ -146,6 +146,8 @@ public:
         pauseFade_.clear();
         chain_.requestFlush();
     }
+    /** 384 kHz fölött a modulok bekapcsolva sem futnak (AetherChain::processChunk). */
+    bool untouched() const noexcept override { return (chain_.passThroughRT() || chain_.dspBypassedForRate()) && pauseFade_.idle(); }
     void startPauseFade(uint32_t sampleRate) override { pauseFade_.start(sampleRate); }
     bool pauseFadeDone() const override { return pauseFade_.isDone(); }
     void clearPauseFade() override { pauseFade_.clear(); }

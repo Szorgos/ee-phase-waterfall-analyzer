@@ -56,9 +56,20 @@ class PlayerOutput {
 public:
     using RenderFn = std::function<void(float* stereo, size_t frames)>;
     using RenderDopFn = std::function<void(int32_t* stereoDop24, size_t frames)>;
+    /** Lásd FilePlayer::renderWide(). exact: nullptr, ha a kimenet nem tud vele mit kezdeni. */
+    using RenderWideFn = std::function<bool(float* stereo, double* exact, size_t frames)>;
     virtual ~PlayerOutput() = default;
     /** Új hangfolyam a megadott mintavételi frekvenciával (2 csatorna, float); inaktív állapotban indul. */
     virtual bool open(uint32_t sampleRate, RenderFn render, std::string* error) = 0;
+    /**
+     * Mint az open(), de a kimenet a float mellett a széles forrás pontos mintáit is elkérheti. Csak az a kimenet írja felül, amelyik
+     * 32 bites egészt ad az eszköznek; a többi a float mintákból szól, mint eddig.
+     */
+    virtual bool openWide(uint32_t sampleRate, RenderWideFn render, std::string* error) {
+        return open(sampleRate, [render = std::move(render)](float* stereo, size_t frames) { render(stereo, nullptr, frames); }, error);
+    }
+    /** Az openWide() folyama most el is tudja vinni a pontos mintákat; ha nem, a lejátszó nem is tárolja őket. Bármely szálról. */
+    virtual bool takesExact() const { return false; }
     /**
      * Natív DSD (DoP 1.1) hangfolyam megnyitása (2 csatorna, 24 bites DoP szavak 32 bites egészben az alsó 24 biten:
      * [23:16]=0x05/0xFA marker, [15:8]=b0, [7:0]=b1; a kimenet 24-in-32 MSB-igazítottan adja át az eszköznek).
@@ -361,7 +372,13 @@ public:
     bool art(const std::string& id, std::string& mime, std::string& bytes) const;
 
     /** A kimenet szála hívja: frames sztereó keret; ha nincs elég adat, csenddel tölt. */
-    void render(float* stereo, size_t frames);
+    void render(float* stereo, size_t frames) { renderWide(stereo, nullptr, frames); }
+    /**
+     * Mint a render(), és ha a blokkban van széles forrásból (32 bites egész, 64 bites lebegőpontos) érintetlenül érkező hang, a pontos
+     * mintái az exact-ba kerülnek (ahol nincs ilyen: NaN); igaz, ha volt. Hamisnál az exact tartalma érdektelen. Az úsztatott blokk
+     * (szünet, folytatás) mindig a float mintákból szól.
+     */
+    bool renderWide(float* stereo, double* exact, size_t frames);
     /** A kimenet szála hívja DoP módban: frames sztereó 24 bites DoP szó; csendnél kDsdSilenceByte (0xAA) csomagolva. */
     void renderDop(int32_t* stereoDop24, size_t frames);
     /** A pufferben lévő, még meg nem szólaltatott keretek (diagnosztika, tesztek). */
@@ -547,8 +564,15 @@ private:
     /** Van-e ismétlendő részlet ebben a számban; in, out: a két pont keretben, a rate mintavételen. */
     bool loopFramesLocked(const Segment& s, uint32_t rate, uint64_t& in, uint64_t& out) const;
     bool loopIsForLocked(const Segment& s) const { return loopA_ >= 0.0 && s.token == loopToken_ && s.path == loopPath_; }
-    /** A következő adag a dekódertől a decodeBuf_-ba; a B pontnál átvezetés, és a dekóder A-ra áll (*jumped; *in: az A kerete). */
-    size_t readPcmLocked(Segment& s, bool* jumped, uint64_t* in);
+    /**
+     * A következő adag a dekódertől a decodeBuf_-ba; a B pontnál átvezetés, és a dekóder A-ra áll (*jumped; *in: az A kerete).
+     * *exact: az adag pontos mintái a decodeWide_-ban vannak, és a decodeBuf_ ezek float-ra kerekítettje.
+     */
+    size_t readPcmLocked(Segment& s, bool* jumped, uint64_t* in, bool* exact);
+    /** A pontos minták a gyűrűbe, a w kerettől; jelölni a hívó dolga (kFrameExact), a wr_ léptetése előtt. */
+    void writeWideLocked(uint64_t w, size_t frames, uint32_t channels);
+    /** A széles gyűrű elengedése; csak zárt kimenetnél. */
+    void dropWideRingLocked();
     /** Új hangfolyam az első szakasszal (megnyitás, illetve eltérő mintavételű / módú következő szám). */
     bool startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged = false);
     /** Új szám a meglévő hangfolyamon (azonos mintavétel, kizárólagos mód); streamStopped: a kimenet állt. */
@@ -600,12 +624,24 @@ private:
     NextProvider next_;
     uint32_t rate_ = 0;
     std::vector<float> decodeBuf_;
+    std::vector<double> decodeWide_;
 
     // gyűrűpuffer (sztereó keretek); írás: dekódoló szál, olvasás: kimenet szála
     std::vector<float> ring_;
     std::vector<uint8_t> modRing_;          // keretenkénti jelzők: kFrameModified, kFrameTrackStart
     static constexpr uint8_t kFrameModified = 1u;     // H4/b: a jel a DSP-lánc előtt már módosult
     static constexpr uint8_t kFrameTrackStart = 2u;   // egy szám legelső kerete
+    static constexpr uint8_t kFrameExact = 4u;        // a wideRing_ ugyanezen helyén a keret pontos mintái állnak
+    /**
+     * Széles forrásnál a float gyűrű mellett a pontos minták, ugyanazokkal a helyekkel. A dekódoló oldal (az m_ alatt) foglalja le az
+     * első ilyen adagnál, és egy hangfolyamon belül nem mozdítja el; nem széles forrásnál üres.
+     *
+     * Átadás a hangszálnak, zár nélkül: az író előbb a mintákat (első alkalommal magát a foglalást is), utána a modRing_ jelzőjét írja,
+     * és csak ezután lépteti a wr_-t (release). A hangszál a wr_-t olvassa először (acquire), és a wideRing_-hez csak a [rd_, wr_)
+     * olyan kereténél nyúl, amelyen ott a kFrameExact: ami azt megelőzte, azt mind látja. Visszafelé ugyanígy: a rd_-t (release) csak
+     * azután lépteti, hogy a mintákat a kimenet pufferébe másolta, az író pedig csak az így elengedett (acquire) helyekre ír.
+     */
+    std::vector<double> wideRing_;
     std::atomic<TrackStartFn> trackStartFn_{nullptr};
     std::atomic<void*> trackStartCtx_{nullptr};
     std::atomic<bool> preDspModified_{false};
@@ -686,6 +722,7 @@ private:
     bool preLockDirty_ = false;                               // a preMu_ alatt: a memLock_ változott
     void* ringLockPtr_ = nullptr;                             // a m_ alatt: a rögzített hangpuffer
     size_t ringLockBytes_ = 0;
+    size_t wideLockBytes_ = 0;                                // a wideRing_-é (0: nincs rögzítve)
     std::atomic<bool> schedAsk_{true};
     std::atomic<uint32_t> sched_{0};                          // a hangszál írja: Kind és a prioritás (<< 8)
     uint64_t preGrowGen_ = 0;                                 // csak a betöltő szál: ennél a kérésnél már próbálta bővíteni

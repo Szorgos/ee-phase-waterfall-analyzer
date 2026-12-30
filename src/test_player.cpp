@@ -8031,6 +8031,453 @@ static void testVorbis580() {
         CHECK(drop > 0 && same && peak < refPeak * 1.05f, "elveszett lap, félbemaradt csomaggal: utána szól tovább (%zu keret, csúcs %.3f / %.3f)", x.size() / 2, peak, refPeak);
     }
 }
+// ---- 5.8.0, 7. lépés: 32 bites egész és 64 bites lebegőpontos minták kerekítés nélkül (AudioDecoder::readWide)
+
+using Openers = std::function<std::unique_ptr<AudioDecoder>()>;
+
+/** Bitre ugyanaz az érték (két NaN is). */
+template <class T>
+static bool sameValue(T a, T b) { return a == b || (a != a && b != b); }
+
+/** A várt pontos minták: szélső értékek, a float rácsa közti egészek, utána álvéletlen. */
+static std::vector<int32_t> wideSignal(size_t samples) {
+    std::vector<int32_t> v = { INT32_MIN, INT32_MAX, 1, -1, (1 << 24) + 1, -(1 << 24) - 1, 0, INT32_MIN + 1, INT32_MAX - 1, 0x40000001, -0x40000001, 129 };
+    uint32_t s = 1;
+    while (v.size() < samples) { s = s * 1664525u + 1013904223u; v.push_back(static_cast<int32_t>(s)); }
+    v.resize(samples);
+    return v;
+}
+static std::vector<double> toExact(const std::vector<int32_t>& v) {
+    std::vector<double> x(v.size());
+    for (size_t i = 0; i < v.size(); ++i) x[i] = v[i] / 2147483648.0;
+    return x;
+}
+
+static std::vector<double> readWideInChunks(AudioDecoder* d, size_t chunk = 1000) {
+    std::vector<double> out;
+    if (!d) return out;
+    std::vector<double> buf(chunk * d->channels());
+    for (size_t n; out.size() < 4000000 && (n = d->readWide(buf.data(), chunk)) > 0;) out.insert(out.end(), buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(n * d->channels()));
+    return out;
+}
+
+/** A széles olvasás a várt értékeket adja, a read() ennek a float-ra kerekítettje, és a kettő közös helyről halad. Üres: rendben. */
+static std::string checkWide(const Openers& open, const std::vector<double>& want, const std::vector<size_t>& places) {
+    const auto differs = [](const auto& got, const std::vector<double>& ref, size_t from) -> std::string {
+        using T = typename std::decay_t<decltype(got)>::value_type;
+        if (got.size() + from != ref.size()) return "hossz " + std::to_string(got.size()) + " / " + std::to_string(ref.size() - from);
+        for (size_t i = 0; i < got.size(); ++i) if (!sameValue(got[i], static_cast<T>(ref[from + i]))) return std::to_string(from + i) + ". minta";
+        return {};
+    };
+    auto d = open();
+    if (!d) return "nem nyílik meg";
+    if (!d->wide()) return "nem széles";
+    const size_t ch = d->channels();
+    if (const auto e = differs(readWideInChunks(d.get()), want, 0); !e.empty()) return "readWide: " + e;
+    if (const auto e = differs(readWideInChunks(open().get(), 37), want, 0); !e.empty()) return "readWide 37-es adagokban: " + e;
+    if (const auto e = differs(readInChunks(open().get()), want, 0); !e.empty()) return "read: " + e;
+    for (const size_t at : places) {
+        if (!d->seek(at)) return "tekerés: " + std::to_string(at);
+        if (const auto e = differs(readWideInChunks(d.get(), 777), want, at * ch); !e.empty()) return "tekerés " + std::to_string(at) + ": " + e;
+    }
+    // Felváltva
+    auto m = open();
+    std::vector<double> w(300 * ch);
+    std::vector<float> f(300 * ch);
+    size_t at = 0;
+    for (int k = 0;; ++k) {
+        const size_t n = k % 2 ? m->read(f.data(), 217) : m->readWide(w.data(), 300);
+        if (n == 0) break;
+        for (size_t i = 0; i < n * ch; ++i, ++at)
+            if (at >= want.size() || !(k % 2 ? sameValue(f[i], static_cast<float>(want[at])) : sameValue(w[i], want[at]))) return "felváltva: " + std::to_string(at) + ". minta";
+    }
+    return at == want.size() ? std::string() : "felváltva: hossz " + std::to_string(at);
+}
+
+static void appendInt(TestBytes& b, uint64_t v, int bytes, bool big) {
+    for (int i = 0; i < bytes; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * (big ? bytes - 1 - i : i))));
+}
+
+/** WAV; tag: 1 egész, 3 lebegőpontos; put: az i. minta bájtjai. */
+static TestBytes wavBytes(uint32_t rate, uint32_t ch, uint32_t bits, uint32_t bytes, uint32_t tag, size_t samples, const std::function<uint64_t(size_t)>& put) {
+    TestBytes b;
+    const auto id = [&](const char* s) { b.insert(b.end(), s, s + 4); };
+    const auto n = [&](uint64_t v, int k) { appendInt(b, v, k, false); };
+    id("RIFF"); n(36 + samples * bytes, 4); id("WAVE"); id("fmt "); n(16, 4); n(tag, 2); n(ch, 2); n(rate, 4); n(rate * ch * bytes, 4); n(ch * bytes, 2); n(bits, 2);
+    id("data"); n(samples * bytes, 4);
+    for (size_t i = 0; i < samples; ++i) n(put(i), static_cast<int>(bytes));
+    return b;
+}
+static TestBytes wav32(uint32_t rate, uint32_t ch, const std::vector<int32_t>& v) {
+    return wavBytes(rate, ch, 32, 4, 1, v.size(), [&](size_t i) { return static_cast<uint32_t>(v[i]); });
+}
+
+static void testWide580Wav() {
+    std::printf("[5.8-P1] Pontos minták: WAV, AIFF, CUE\n");
+    const TestDir tmp("aq_wide_1");
+    const auto v = wideSignal(6000);
+    const auto want = toExact(v);
+    const auto bitsOf = [](double x) { uint64_t u; std::memcpy(&u, &x, 8); return u; };
+    for (const uint32_t ch : { 2u, 1u, 6u }) {
+        const std::string f = tmp.write("i32.wav", wav32(44100, ch, v));
+        const std::string why = checkWide([&] { return openDecoder(f); }, want, { 1, 6000 / ch - 1, 6000 / ch, 517, 0 });
+        CHECK(why.empty(), "WAV, 32 bites egész, %u csatorna: minden minta pontos %s", ch, why.c_str());
+    }
+    {
+        const TestBytes b = wav32(96000, 2, v);
+        const std::string why = checkWide([&] { return openDecoder("x.wav", nullptr, false, std::make_shared<TestSource>(b)); }, want, { 517 });
+        CHECK(why.empty(), "WAV memóriából is %s", why.c_str());
+    }
+    {
+        std::vector<double> x = { 0.1, -0.1, 1.0, -1.0, 1.0 + std::ldexp(1.0, -40), 1.0 - std::ldexp(1.0, -50), 1e300, -1e300, 1e-310, -0.0, HUGE_VAL, -HUGE_VAL, NAN, std::ldexp(1.0, -33) };
+        for (size_t i = x.size(); i < 3000; ++i) x.push_back(std::sin(static_cast<double>(i) * 0.37) * 0.9);
+        const std::string f = tmp.write("f64.wav", wavBytes(48000, 2, 64, 8, 3, x.size(), [&](size_t i) { return bitsOf(x[i]); }));
+        const std::string why = checkWide([&] { return openDecoder(f); }, x, { 700, 0 });
+        CHECK(why.empty(), "WAV, 64 bites lebegőpontos: a NaN, a végtelen és a parányi érték is változatlan %s", why.c_str());
+        const std::string g = tmp.write("i64.wav", wavBytes(48000, 2, 64, 8, 1, 1000, [&](size_t i) { return static_cast<uint64_t>(static_cast<int64_t>(v[i]) * 4294967296LL); }));
+        const std::string why2 = checkWide([&] { return openDecoder(g); }, std::vector<double>(want.begin(), want.begin() + 1000), { 100 });
+        CHECK(why2.empty(), "WAV, 64 bites egész: 53 bitig pontos %s", why2.c_str());
+        const auto aiff = [&](const char* type, uint32_t bits, const std::function<void(TestBytes&)>& body, size_t samples) {
+            TestBytes comm, ssnd(8, 0), b{ 'F', 'O', 'R', 'M' };
+            appendInt(comm, 2, 2, true); appendInt(comm, samples / 2, 4, true); appendInt(comm, bits, 2, true);
+            comm.insert(comm.end(), { 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0 });
+            comm.insert(comm.end(), type, type + 4);
+            comm.insert(comm.end(), { 0, 0 });
+            body(ssnd);
+            appendInt(b, 4 + 8 + comm.size() + 8 + ssnd.size(), 4, true);
+            for (const char c : std::string("AIFCCOMM")) b.push_back(static_cast<uint8_t>(c));
+            appendInt(b, comm.size(), 4, true); b.insert(b.end(), comm.begin(), comm.end());
+            for (const char c : std::string("SSND")) b.push_back(static_cast<uint8_t>(c));
+            appendInt(b, ssnd.size(), 4, true); b.insert(b.end(), ssnd.begin(), ssnd.end());
+            return b;
+        };
+        for (const char* type : { "NONE", "in32", "sowt" }) {
+            const bool big = std::strcmp(type, "sowt") != 0;
+            const std::string a = tmp.write("i32.aifc", aiff(type, 32, [&](TestBytes& s) { for (const int32_t k : v) appendInt(s, static_cast<uint32_t>(k), 4, big); }, v.size()));
+            const std::string e = checkWide([&] { return openDecoder(a); }, want, { 517 });
+            CHECK(e.empty(), "AIFF-C „%s”, 32 bites egész (%s bájtsorrend) %s", type, big ? "nagy-endián" : "kis-endián", e.c_str());
+        }
+        const std::string a = tmp.write("f64.aifc", aiff("fl64", 64, [&](TestBytes& s) { for (const double k : x) appendInt(s, bitsOf(k), 8, true); }, x.size()));
+        const std::string e = checkWide([&] { return openDecoder(a); }, x, { 517 });
+        CHECK(e.empty(), "AIFF-C „fl64” (nagy-endián) %s", e.c_str());
+    }
+    {
+        // 24 bites egész és 32 bites lebegőpontos: a float pontos, nincs széles út
+        auto a = openDecoder(tmp.write("i24.wav", wavBytes(44100, 2, 24, 3, 1, 600, [&](size_t i) { return static_cast<uint64_t>(v[i] >> 8); })));
+        auto b = openDecoder(tmp.write("f32.wav", wavBytes(44100, 2, 32, 4, 3, 600, [](size_t) { return uint64_t(0x3E99999Au); })));
+        double one[2] = {};
+        CHECK(a && b && !a->wide() && !b->wide() && a->readWide(one, 1) == 0 && b->readWide(one, 1) == 0 && !openDecoder(kData + "/player_stereo44.flac")->wide() &&
+              !openDecoder(kData + "/player_stereo44.mp3")->wide() && !openDecoder(kData + "/ape_float32.ape")->wide(),
+              "24 bites, float32-es és veszteséges forrás nem széles");
+    }
+    {
+        // CUE: a számok eleje és vége a széles úton is ugyanott van, a folytatás is (openNext)
+        tmp.write("lemez.wav", wav32(44100, 2, v));
+        const std::string text = "FILE \"lemez.wav\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 00:00:03\n";
+        const std::string cue = tmp.write("lemez.cue", TestBytes(text.begin(), text.end()));
+        constexpr std::ptrdiff_t cut = 3 * 588 * 2;
+        const std::vector<double> w1(want.begin(), want.begin() + cut), w2(want.begin() + cut, want.end());
+        const std::string e1 = checkWide([&] { return openDecoder(cue + "#1"); }, w1, { 0, 1000, 3 * 588 });
+        const std::string e2 = checkWide([&] { return openDecoder(cue + "#2"); }, w2, { 0, 1, 1000 });
+        auto first = openDecoder(cue + "#1");
+        const auto x1 = readWideInChunks(first.get(), 500);
+        auto second = first ? first->openNext(cue + "#2") : nullptr;
+        CHECK(e1.empty() && e2.empty() && second && second->wide() && x1 == w1 && readWideInChunks(second.get(), 333) == w2,
+              "CUE: a darabok határa mintára pontos %s%s", e1.c_str(), e2.c_str());
+    }
+}
+
+/** Sérült keret a széles úton: a hely, a hossz és az átmenet a várt minták float értékéhez képest; a két olvasás és a tekerés egyezik. */
+static std::string checkWideGap(const std::string& file, const std::vector<double>& want, size_t from, size_t to) {
+    auto d = openDecoder(file);
+    if (!d || !d->wide()) return "nem nyílik meg, vagy nem széles";
+    const std::vector<double> x = readWideInChunks(d.get());
+    if (std::string e = softGap(std::vector<float>(x.begin(), x.end()), std::vector<float>(want.begin(), want.end()), from, to, d->sampleRate()); !e.empty()) return e;
+    const size_t fade = d->sampleRate() / 200, a = from > fade ? from - fade : 0, b = std::min(want.size() / 2, to + fade);
+    for (size_t i = 0; i < x.size(); ++i) if ((i < a * 2 || i >= b * 2) && x[i] != want[i]) return "az ép rész nem pontos: " + std::to_string(i / 2);
+    // Az átmeneten belülre nem tekerünk: ott a FLAC, az ALAC és a WavPack a blokk megmaradt részén halkít (a float úton is)
+    std::vector<size_t> places = { from + 100, a > 50 ? a - 50 : 0, to - 1 };
+    if (b + 10 < want.size() / 2) places.push_back(b + 10);
+    return checkWide([&] { return openDecoder(file); }, x, places);
+}
+
+static void testWide580Packed() {
+    std::printf("[5.8-P2] Pontos minták: FLAC, ALAC, WavPack, Monkey's Audio\n");
+    const TestDir tmp("aq_wide_2");
+    {
+        // FLAC: 5 tömörítetlen keret, egyenként 576 minta
+        constexpr uint32_t kBlock = 576, kFrames = 5;
+        const auto v = wideSignal(kBlock * kFrames * 2);
+        for (const uint32_t bits : { 32u, 28u, 24u }) {
+            BitWriter w;
+            w.out = { 'f', 'L', 'a', 'C', 0x80, 0, 0, 34 };
+            w.put(kBlock, 16); w.put(kBlock, 16); w.put(0, 24); w.put(0, 24); w.put(44100, 20); w.put(1, 3); w.put(bits - 1, 5); w.put(kBlock * kFrames, 36);
+            w.out.resize(w.out.size() + 16, 0);
+            TestBytes b = w.out;
+            std::vector<size_t> at;
+            std::vector<double> want;
+            for (const int32_t k : v) want.push_back((k >> (32 - bits)) * std::ldexp(1.0, 1 - static_cast<int>(bits)));
+            for (uint32_t f = 0; f < kFrames; ++f) {
+                BitWriter x;
+                x.put(0xFFF8, 16); x.put(2, 4); x.put(9, 4); x.put(1, 4); x.put(bits == 32 ? 7 : bits == 24 ? 6 : 0, 3); x.put(0, 1); x.put(f, 8);   // 0: a fejléc szerint
+                x.put(crcMsb(x.out.data(), x.out.size(), 0x07, 8), 8);
+                for (uint32_t c = 0; c < 2; ++c) {
+                    x.put(1, 7); x.put(0, 1);
+                    for (uint32_t i = 0; i < kBlock; ++i) x.put(static_cast<uint32_t>(v[(f * kBlock + i) * 2 + c]) >> (32 - bits), static_cast<int>(bits));
+                }
+                x.align();
+                x.put(crcMsb(x.out.data(), x.out.size(), 0x8005, 16), 16);
+                at.push_back(b.size());
+                b.insert(b.end(), x.out.begin(), x.out.end());
+            }
+            const std::string f = tmp.write("pontos.flac", b);
+            if (bits == 24) { auto d = openDecoder(f); CHECK(d && !d->wide() && !readInChunks(d.get()).empty(), "24 bites FLAC: nincs széles út"); continue; }
+            const std::string why = checkWide([&] { return openDecoder(f); }, want, { 0, 575, 576, 1300, kBlock * kFrames - 1, kBlock * kFrames });
+            CHECK(why.empty(), "FLAC, %u bit: minden minta pontos %s", bits, why.c_str());
+            for (const uint32_t k : { 2u, 0u, 4u }) {
+                TestBytes bad = b;
+                bad[at[k] + 300] ^= 0x10;
+                const std::string e = checkWideGap(tmp.write("serult.flac", bad), want, k * kBlock, (k + 1) * kBlock);
+                CHECK(e.empty(), "FLAC, %u bit, %u. keret sérült: csend a helyén, lágy szélek %s", bits, k + 1, e.c_str());
+            }
+        }
+    }
+    {
+        // ALAC (CAF, tömörítetlen elemek): 3 csomag, egyenként 4096 keret; 2 és 3 csatorna (a sorrend is)
+        constexpr uint32_t kPer = 4096, kPackets = 3;
+        for (const uint32_t ch : { 2u, 3u }) {
+            const auto v = wideSignal(size_t(kPer) * kPackets * ch);        // WAV-sorrendben: L, R, C
+            TestBytes b, desc, kuki, pakt, data(4, 0);
+            std::vector<size_t> at;
+            const auto id = [](TestBytes& t, const char* s) { t.insert(t.end(), s, s + 4); };
+            const auto chunk = [&](const char* name, const TestBytes& body) { id(b, name); appendInt(b, body.size(), 8, true); b.insert(b.end(), body.begin(), body.end()); };
+            id(b, "caff"); be32(b, 0x00010000);
+            desc = { 0x40, 0xE5, 0x88, 0x80, 0, 0, 0, 0 };
+            id(desc, "alac"); be32(desc, 4); be32(desc, 0); be32(desc, kPer); be32(desc, ch); be32(desc, 0);
+            be32(kuki, kPer); kuki.insert(kuki.end(), { 0, 32, 40, 10, 14, static_cast<uint8_t>(ch), 0, 255 }); be32(kuki, 0); be32(kuki, 0); be32(kuki, 44100);
+            be32(pakt, 0); be32(pakt, kPackets); be32(pakt, 0); be32(pakt, kPer * kPackets); be32(pakt, 0); be32(pakt, 0);
+            for (uint32_t p = 0; p < kPackets; ++p) {
+                BitWriter w;
+                const auto sample = [&](uint32_t i, uint32_t c) { return static_cast<uint32_t>(v[(size_t(p) * kPer + i) * ch + c]); };
+                if (ch == 3) {                                              // középső: egycsatornás elem
+                    w.put(0, 3); w.put(0, 4); w.put(0, 12); w.put(1, 4);
+                    for (uint32_t i = 0; i < kPer; ++i) w.put(sample(i, 2), 32);
+                }
+                w.put(1, 3); w.put(0, 4); w.put(0, 12); w.put(1, 4);
+                for (uint32_t i = 0; i < kPer; ++i) { w.put(sample(i, 0), 32); w.put(sample(i, 1), 32); }
+                w.put(7, 3);
+                const uint32_t n = static_cast<uint32_t>(w.out.size());
+                for (int s = 21; s >= 0; s -= 7) pakt.push_back(static_cast<uint8_t>(((n >> s) & 0x7Fu) | (s ? 0x80u : 0u)));
+                at.push_back(data.size());
+                data.insert(data.end(), w.out.begin(), w.out.end());
+            }
+            chunk("desc", desc); chunk("kuki", kuki); chunk("pakt", pakt);
+            const size_t body = b.size() + 12;
+            chunk("data", data);
+            const auto want = toExact(v);
+            const std::string f = tmp.write("pontos.caf", b);
+            const std::string why = checkWide([&] { return openDecoder(f); }, want, { 0, kPer - 1, kPer, 9000, kPer * kPackets - 1, kPer * kPackets });
+            CHECK(why.empty(), "ALAC, 32 bit, %u csatorna: minden minta pontos %s", ch, why.c_str());
+            if (ch != 2) continue;
+            for (const uint32_t k : { 1u, 2u }) {
+                TestBytes bad = b;
+                bad[body + at[k] + 1] = 0xFF;                               // a fenntartott bitek nem nullák
+                const std::string e = checkWideGap(tmp.write("serult.caf", bad), want, k * kPer, (k + 1) * kPer);
+                CHECK(e.empty(), "ALAC, 32 bit, %u. csomag sérült: csend a helyén, lágy szélek %s", k + 1, e.c_str());
+            }
+        }
+    }
+    {
+        // WavPack: 3 blokk, egyenként 512 keret (a hivatalos kódolóval, a wideSignal(3072) jelből)
+        const auto want = toExact(wideSignal(3072));
+        const std::string f = kData + "/wv_int32.wv";
+        const std::string why = checkWide([&] { return openDecoder(f); }, want, { 0, 511, 512, 1000, 1535 });
+        CHECK(why.empty(), "WavPack, 32 bit: minden minta pontos %s", why.c_str());
+        TestBytes b = readFile(f);
+        std::vector<size_t> at;
+        for (size_t p = 0; p + 32 <= b.size() && std::memcmp(b.data() + p, "wvpk", 4) == 0;) {
+            at.push_back(p);
+            p += 8 + (b[p + 4] | (size_t(b[p + 5]) << 8) | (size_t(b[p + 6]) << 16));
+        }
+        const bool three = at.size() >= 3;
+        for (const size_t k : { size_t(1), size_t(0), size_t(2) }) {
+            TestBytes bad = b;
+            if (three) bad[at[k] + 700] ^= 0x08;
+            const std::string e = three ? checkWideGap(tmp.write("serult.wv", bad), want, k * 512, (k + 1) * 512) : "nem a várt szerkezet";
+            CHECK(e.empty(), "WavPack, 32 bit, %zu. blokk sérült: csend a helyén, lágy szélek %s", k + 1, e.c_str());
+        }
+    }
+    {
+        // Monkey's Audio: az egyetlen 400 mintás keret, illetve ugyanez háromszor egymás után
+        std::vector<double> one, want;
+        for (uint32_t i = 0; i < 400; ++i)
+            for (uint32_t c = 0; c < 2; ++c) one.push_back(((static_cast<int32_t>((i * (c + 3) * 977u) % 65536u) - 32768) * 60000 + static_cast<int32_t>(i)) / 2147483648.0);
+        const std::string f = kData + "/ape_int32.ape";
+        const std::string why = checkWide([&] { return openDecoder(f); }, one, { 0, 1, 399, 400 });
+        CHECK(why.empty(), "Monkey's Audio, 32 bit: minden minta pontos %s", why.c_str());
+        const TestBytes a = readFile(f);
+        const auto le = [&](size_t p) { return a[p] | (uint32_t(a[p + 1]) << 8) | (uint32_t(a[p + 2]) << 16) | (uint32_t(a[p + 3]) << 24); };
+        constexpr size_t kTable = 52 + 24;
+        const size_t start = a.size() > kTable + 4 ? le(kTable) : 0, table = le(16), len = le(24);   // a tábla és a hangadat hossza (bájt)
+        std::string e = "nem a várt szerkezet";
+        if (start == kTable + table + le(20) && table == 4 && start + len <= a.size() && len % 4 == 0) {
+            TestBytes b(a.begin(), a.begin() + kTable);
+            const auto set = [&](size_t p, uint32_t x) { for (int i = 0; i < 4; ++i) b[p + static_cast<size_t>(i)] = static_cast<uint8_t>(x >> (8 * i)); };
+            set(16, 12); set(24, static_cast<uint32_t>(3 * len));
+            set(52 + 4, 400); set(52 + 12, 3);
+            for (uint32_t k = 0; k < 3; ++k) appendInt(b, start + 8 + k * len, 4, false);
+            b.insert(b.end(), a.begin() + kTable + 4, a.begin() + static_cast<std::ptrdiff_t>(start));
+            for (int k = 0; k < 3; ++k) { b.insert(b.end(), a.begin() + static_cast<std::ptrdiff_t>(start), a.begin() + static_cast<std::ptrdiff_t>(start + len)); want.insert(want.end(), one.begin(), one.end()); }
+            const std::string whole = tmp.write("harom.ape", b);
+            e = checkWide([&] { return openDecoder(whole); }, want, { 0, 399, 400, 777, 1199, 1200 });
+            if (e.empty()) {
+                b[start + 8 + len + 200] ^= 0x10;
+                e = checkWideGap(tmp.write("serult.ape", b), want, 400, 800);
+            }
+        }
+        CHECK(e.empty(), "Monkey's Audio, 32 bit, három keret: a középső sérült, csend a helyén, lágy szélek %s", e.c_str());
+    }
+}
+
+/** Kimenet, amely a pontos mintákat is elkéri (mint a 32 bites ALSA-kimenet); takes = false: a mintái float-ok. */
+class WideOutput : public FakeOutput {
+public:
+    explicit WideOutput(bool takes = true) : takes_(takes) {}
+    bool openWide(uint32_t sr, RenderWideFn r, std::string* e) override {
+        { std::lock_guard<std::mutex> l(m); wide = std::move(r); }
+        return FakeOutput::open(sr, [](float*, size_t) {}, e);
+    }
+    bool takesExact() const override { return takes_; }
+    /** -1: nem fut; különben a renderWide válasza. */
+    int pullWide(float* s, double* x, size_t n) {
+        std::lock_guard<std::mutex> l(m);
+        if (!opened || !active || !wide) return -1;
+        return wide(s, x, n) ? 1 : 0;
+    }
+    RenderWideFn wide;
+
+private:
+    const bool takes_;
+};
+
+/** A minta elárulja a helyét: bal = i * 40503 + 77 (moduló 2^32), jobb = a bal ellentettje eggyel eltolva. */
+static int32_t placed(uint32_t i, uint32_t c) { const uint32_t l = i * 40503u + 77u; return static_cast<int32_t>(c ? ~l : l); }
+
+static void testWide580Player() {
+    std::printf("[5.8-P3] Pontos minták a lejátszóban: gyűrű, szünet, tekerés, ReplayGain, versenyhelyzet\n");
+    const TestDir tmp("aq_wide_3");
+    constexpr uint32_t kFrames = 44100 * 4;
+    std::vector<int32_t> v;
+    for (uint32_t i = 0; i < kFrames; ++i) for (uint32_t c = 0; c < 2; ++c) v.push_back(placed(i, c));
+    const std::string wav = tmp.write("hely.wav", wav32(44100, 2, v));
+    std::vector<float> s(512 * 2);
+    std::vector<double> x(512 * 2);
+
+    {
+        // Külön szálon fogyaszt, közben a vezérlés szünetel, folytat, teker. Minden pontos minta az, aminek a float is a kerekítettje.
+        // Az eleji csend 512-es blokkokban nem jön ki egészre: a csend és a hang határa is egy blokkon belül van.
+        auto* out = new WideOutput;
+        out->settle = true;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        const bool opened = p.open(wav);
+        std::atomic<bool> quit{ false };
+        std::atomic<size_t> exactFrames{ 0 }, bad{ 0 }, faded{ 0 }, jumps{ 0 }, partial{ 0 };
+        const uint64_t allocs0 = g_rtAllocCount.load();
+        std::thread rt([&] {
+            std::vector<float> fs(512 * 2);
+            std::vector<double> fx(512 * 2);
+            uint32_t next = 0;
+            while (!quit) {
+                g_rtTrackAlloc = true;
+                const int have = out->pullWide(fs.data(), fx.data(), 512);
+                g_rtTrackAlloc = false;
+                if (have < 0) { std::this_thread::yield(); continue; }
+                if (have == 0) { faded += std::any_of(fs.begin(), fs.end(), [](float k) { return k != 0.0f; }); }
+                partial += have == 1 && fx[0] != fx[0];
+                for (size_t i = 0; have == 1 && i < 512; ++i) {
+                    if (fx[2 * i] != fx[2 * i]) { bad += fs[2 * i] != 0.0f || fs[2 * i + 1] != 0.0f || fx[2 * i + 1] == fx[2 * i + 1]; continue; }
+                    // 40503 inverze moduló 2^32: a helye a mintából
+                    static constexpr uint32_t kInv = [] { uint32_t k = 1; for (int j = 0; j < 5; ++j) k *= 2u - 40503u * k; return k; }();
+                    const int32_t l = static_cast<int32_t>(fx[2 * i] * 2147483648.0);
+                    const uint32_t at = (static_cast<uint32_t>(l) - 77u) * kInv;
+                    if (at >= kFrames || fx[2 * i] != placed(at, 0) / 2147483648.0 || fx[2 * i + 1] != placed(at, 1) / 2147483648.0 ||
+                        fs[2 * i] != static_cast<float>(fx[2 * i]) || fs[2 * i + 1] != static_cast<float>(fx[2 * i + 1])) ++bad;
+                    if (at != next) ++jumps;
+                    next = at + 1;
+                    ++exactFrames;
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+        });
+        std::string e;
+        for (int k = 0; k < 12; ++k) {
+            const size_t before = exactFrames;
+            for (int i = 0; i < 2000 && exactFrames < before + 3000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (exactFrames < before + 3000) e = "nem jön pontos minta (" + std::to_string(k) + ". kör)";
+            if (k % 3 == 0) { p.pause(); p.play(); }
+            else if (k % 3 == 1) p.seek(0.1 * k);
+            else p.open(wav);
+        }
+        quit = true;
+        rt.join();
+        p.stop();
+        CHECK(opened && e.empty() && bad == 0 && faded >= 4 && partial >= 1 && g_rtAllocCount.load() == allocs0,
+              "%zu pontos keret, mind a helyén; úsztatott blokk %zu, csenddel kezdődő %zu, ugrás %zu, hibás %zu, foglalás a hangszálon %llu %s", exactFrames.load(),
+              faded.load(), partial.load(), jumps.load(), bad.load(), static_cast<unsigned long long>(g_rtAllocCount.load() - allocs0), e.c_str());
+    }
+    // Egy blokk a szám elejéről: van-e pontos minta, és a float-ok
+    const auto firstBlocks = [&](WideOutput* out, const std::string& file, const std::function<void(FilePlayer&)>& set, std::vector<float>& got) {
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        if (set) set(p);
+        got.clear();
+        if (!p.open(file)) return -2;
+        int exact = 0;
+        for (int k = 0; k < 2; ++k) {   // az ape / wv tesztfájlok rövidek
+            waitBuffered(p, 512);
+            exact = std::max(exact, out->pullWide(s.data(), x.data(), 512));
+            got.insert(got.end(), s.begin(), s.end());
+        }
+        return exact;
+    };
+    {
+        std::vector<float> a, b;
+        const int yes = firstBlocks(new WideOutput, wav, nullptr, a), no = firstBlocks(new WideOutput(false), wav, nullptr, b);
+        CHECK(yes == 1 && no == 0 && a == b, "float kimenetnek a lejátszó nem ad és nem is tárol pontos mintát; a float-ok ugyanazok");
+        CHECK(firstBlocks(new WideOutput, tmp.write("hat.wav", wav32(44100, 6, wideSignal(6 * 8000))), nullptr, a) == 0, "5.1: a lekeverésnek nincs pontos mintája");
+        // Rögzített memória: a széles gyűrű is beleszámít (44100 keret: 8 bájt float és 16 bájt double)
+        for (const bool takes : { true, false }) {
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(new WideOutput(takes)) };
+            p.open(wav);
+            const uint64_t want = p.memoryLockInfo().want;
+            CHECK(want == 44100u * (takes ? 24u : 8u), "%s: a hangpuffer %llu bájt", takes ? "pontos kimenet" : "float kimenet", static_cast<unsigned long long>(want));
+        }
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(new WideOutput) };
+        p.open(kData + "/player_stereo44.flac");
+        CHECK(p.memoryLockInfo().want == 44100u * 8u, "nem széles forrásnál a széles gyűrű nem foglalódik le");
+    }
+    {
+        // ReplayGain: APEv2-címke a 32 bites WavPack-fájl végén
+        TestBytes b = readFile(kData + "/wv_int32.wv");
+        const std::string key = "REPLAYGAIN_TRACK_GAIN", val = "-6.00 dB";
+        TestBytes item;
+        appendInt(item, val.size(), 4, false); appendInt(item, 0, 4, false);
+        item.insert(item.end(), key.begin(), key.end()); item.push_back(0); item.insert(item.end(), val.begin(), val.end());
+        b.insert(b.end(), item.begin(), item.end());
+        for (const char c : std::string("APETAGEX")) b.push_back(static_cast<uint8_t>(c));
+        appendInt(b, 2000, 4, false); appendInt(b, item.size() + 32, 4, false); appendInt(b, 1, 4, false); appendInt(b, 0, 4, false); appendInt(b, 0, 8, false);
+        const std::string f = tmp.write("rg.wv", b);
+        const auto src = wideSignal(3072);
+        const float g = std::pow(10.0f, -6.0f / 20.0f);
+        std::vector<float> off, on, plain;
+        const int e0 = firstBlocks(new WideOutput, f, nullptr, off);
+        const int e1 = firstBlocks(new WideOutput, f, [](FilePlayer& p) { p.setReplayGain(1, 0.0f, true); }, on);
+        firstBlocks(new WideOutput(false), f, [](FilePlayer& p) { p.setReplayGain(1, 0.0f, true); }, plain);
+        bool ok = on.size() == 2048 && off.size() == 2048;
+        for (size_t i = 0; ok && i < on.size(); ++i) ok = on[i] == static_cast<float>(src[i] / 2147483648.0) * g && off[i] == static_cast<float>(src[i] / 2147483648.0);
+        CHECK(e0 == 1 && e1 == 0 && ok && on == plain, "ReplayGain: kikapcsolva pontos, bekapcsolva a mai float-szorzat, pontos minta nélkül");
+    }
+}
+
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -8082,6 +8529,12 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testVorbis580();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "pontos580") == 0) {   // csak a 32 bites egész / 64 bites út
+        testWide580Wav();
+        testWide580Packed();
+        testWide580Player();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -8111,6 +8564,9 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testFlac580();
     testMp3580();
     testVorbis580();
+    testWide580Wav();
+    testWide580Packed();
+    testWide580Player();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

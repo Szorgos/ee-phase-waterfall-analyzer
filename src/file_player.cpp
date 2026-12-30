@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <system_error>
 #if defined(__linux__)
 #include <sched.h>
@@ -371,7 +372,10 @@ void FilePlayer::setMemoryLock(bool on) {
 }
 
 void FilePlayer::lockRingLocked() {
-    if (!memLock_.load() || ringLockPtr_) return;
+    if (!memLock_.load()) return;
+    if (!wideRing_.empty() && wideLockBytes_ == 0 && pagelock::lock(wideRing_.data(), wideRing_.size() * sizeof(double)))
+        wideLockBytes_ = wideRing_.size() * sizeof(double);
+    if (ringLockPtr_) return;
     const bool dop = dopActive_.load();
     void* p = dop ? static_cast<void*>(dopRing_.data()) : static_cast<void*>(ring_.data());
     const size_t n = dop ? dopRing_.size() * sizeof(int32_t) : ring_.size() * sizeof(float);
@@ -384,13 +388,15 @@ void FilePlayer::unlockRingLocked() {
     if (ringLockPtr_) pagelock::unlock(ringLockPtr_, ringLockBytes_);
     ringLockPtr_ = nullptr;
     ringLockBytes_ = 0;
+    if (wideLockBytes_) pagelock::unlock(wideRing_.data(), wideLockBytes_);
+    wideLockBytes_ = 0;
 }
 
 FilePlayer::LockInfo FilePlayer::memoryLockInfo() const {
     std::lock_guard<std::mutex> lk(m_);
     LockInfo k;
-    k.want = dopActive_.load() ? dopRing_.size() * sizeof(int32_t) : ring_.size() * sizeof(float);
-    k.locked = ringLockBytes_;
+    k.want = dopActive_.load() ? dopRing_.size() * sizeof(int32_t) : ring_.size() * sizeof(float) + wideRing_.size() * sizeof(double);
+    k.locked = ringLockBytes_ + wideLockBytes_;
     const Segment* a = state_.load() != State::Idle ? audibleLocked() : nullptr;
     if (a && a->mem && a->mem->skip() == preload::Skip::None) {
         k.want += a->mem->size();
@@ -835,6 +841,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
             ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);
             ringCap_ = ringFrames_;
             unlockRingLocked();
+            dropWideRingLocked();
             dopRing_.assign(ringFrames_ * 2, 0);
             lockRingLocked();
             wr_ = rd_ = played_ = base_ = 0;
@@ -915,6 +922,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);   // kb. 1 s
     ringCap_ = ringFrames_;
     unlockRingLocked();
+    dropWideRingLocked();
     ring_.assign(ringFrames_ * 2, 0.0f);
     lockRingLocked();
     modRing_.assign(ringFrames_, 0u);
@@ -925,7 +933,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     leadIn_ = 0;
     leadTotal_ = 0;
     outputHeld_ = false;
-    if (!out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err)) {
+    if (!out_->openWide(rate_, [this](float* s, double* x, size_t n) { return renderWide(s, x, n); }, &err)) {
         if (out_->heldBack()) {
             // Hangerő-védelem: a szám betöltve, a helyén szünetel. Igaz a válasz, hogy a sor ne ugorja át sorban a számokat.
             outputReleased_ = outputHeld_ = true;
@@ -1056,7 +1064,7 @@ bool FilePlayer::reopenReleasedLocked() {
     const bool dop = dopActive_.load();
     if (dop && !out_->dopAllowed()) return reopenReleasedAsPcmLocked();
     const bool ok = dop ? out_->openDop(rate_, [this](int32_t* d, size_t n) { renderDop(d, n); }, &err)
-                        : out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err);
+                        : out_->openWide(rate_, [this](float* s, double* x, size_t n) { return renderWide(s, x, n); }, &err);
     if (!ok) {
         if (out_->heldBack()) {          // hangerő-védelem: a hely megmarad, a következő play() újrapróbálja
             outputReleased_ = outputHeld_ = true;
@@ -1512,10 +1520,37 @@ void FilePlayer::prefillLocked() {
     fillLocked(std::chrono::steady_clock::now() + std::chrono::milliseconds(kPrefillMaxMs), &more);
 }
 
-size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
+void FilePlayer::dropWideRingLocked() {
+    std::vector<double>().swap(wideRing_);
+}
+
+void FilePlayer::writeWideLocked(uint64_t w, size_t frames, uint32_t channels) {
+    if (wideRing_.empty()) {
+        wideRing_.assign(ringFrames_ * 2, 0.0);
+        lockRingLocked();
+    }
+    const double* x = decodeWide_.data();
+    for (size_t i = 0; i < frames; ++i, x += channels) {
+        const size_t idx = static_cast<size_t>((w + i) % ringFrames_) * 2;
+        wideRing_[idx] = x[0];
+        wideRing_[idx + 1] = x[channels - 1];   // monónál ugyanaz mindkét oldalon
+    }
+}
+
+size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in, bool* exact) {
     uint64_t out = 0;
     const uint32_t rate = s.dec->sampleRate(), ch = s.channels;
     size_t want = kChunkFrames;
+    // Pontos minták csak akkor kellenek, ha innen a gyűrűig semmi nem módosít: nincs lekeverés, ReplayGain, átalakított mintavétel
+    const bool wide = ch <= 2 && s.gain == 1.0f && !upsampleActive_.load() && s.dec->wide() && out_->takesExact();
+    const auto readPart = [&](size_t n) {
+        if (!wide) return s.dec->read(decodeBuf_.data(), n);
+        if (decodeWide_.size() < kChunkFrames * ch) decodeWide_.resize(kChunkFrames * ch);
+        const size_t got = s.dec->readWide(decodeWide_.data(), n);
+        for (size_t i = 0; i < got * ch; ++i) decodeBuf_[i] = static_cast<float>(decodeWide_[i]);
+        *exact = got > 0;
+        return got;
+    };
     const uint64_t fade = loopFadeFrames(rate);
     const bool looping = loopFramesLocked(s, rate, *in, out) && s.srcPos < out;
     if (looping) {
@@ -1556,7 +1591,7 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
             want = static_cast<size_t>(std::min<uint64_t>(want, out - fade - s.srcPos));
         }
     }
-    const size_t got = (looping && s.srcPos + fade >= out) ? 0 : s.dec->read(decodeBuf_.data(), want);
+    const size_t got = (looping && s.srcPos + fade >= out) ? 0 : readPart(want);
     if (got > 0) {
         s.srcPos += got;
         return got;
@@ -1577,7 +1612,7 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in) {
         const size_t retryWant = (s.srcPos + fade < out)
             ? static_cast<size_t>(std::min<uint64_t>(kChunkFrames, out - fade - s.srcPos))
             : static_cast<size_t>(std::min<uint64_t>(kChunkFrames, out - s.srcPos));
-        const size_t again = s.dec->read(decodeBuf_.data(), retryWant);
+        const size_t again = readPart(retryWant);
         if (again == 0) {
             loopA_ = loopB_ = -1.0;
             return 0;
@@ -1717,9 +1752,9 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
         }
         const uint64_t cpuStart = decoderCpuMeter_.beginSpan();
         if (decodeBuf_.size() < kChunkFrames * s.channels) decodeBuf_.assign(kChunkFrames * s.channels, 0.0f);
-        bool jumped = false;
+        bool jumped = false, exact = false;
         uint64_t loopIn = 0;
-        const size_t got = readPcmLocked(s, &jumped, &loopIn);
+        const size_t got = readPcmLocked(s, &jumped, &loopIn, &exact);
         if (got == 0) {
             // A szám vége az idővonalon: felmintavételezéskor a libsoxr szűrő késleltetése (soxr_delay)
             // még az előző szám mintáit tartja vissza, így a számhatár ennyivel később lép ki a kimeneten (K6)
@@ -1802,7 +1837,11 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             markTrackStartsLocked(w, outFrames);
             wr_.store(w + outFrames, std::memory_order_release);
         } else {
-            const uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0 || jumped) ? kFrameModified : uint8_t{0};
+            uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0 || jumped) ? kFrameModified : uint8_t{0};
+            if (exact) {
+                writeWideLocked(w, got, srcCh);
+                segMod |= kFrameExact;
+            }
             for (size_t i = 0; i < got; ++i) {
                 const size_t pos = static_cast<size_t>((w + i) % ringFrames_);
                 const size_t idx = pos * 2;
@@ -1825,11 +1864,12 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
     }
     return false;
 }
-void FilePlayer::render(float* stereo, size_t frames) {
+
+bool FilePlayer::renderWide(float* stereo, double* exact, size_t frames) {
     if (state_.load(std::memory_order_acquire) != State::Playing) {
         std::memset(stereo, 0, frames * 2 * sizeof(float));
         reportInputModified(false);
-        return;
+        return false;
     }
     if (schedAsk_.load(std::memory_order_relaxed)) readSchedRT();
     const uint32_t gen = fadeCmdGen_.load(std::memory_order_acquire);
@@ -1879,19 +1919,21 @@ void FilePlayer::render(float* stereo, size_t frames) {
         std::memset(stereo, 0, frames * 2 * sizeof(float));
         if (rtFadeMode_ == FadeCmd::FadeOut) fadeOutDone_.store(true, std::memory_order_release);
         reportInputModified(false);
-        return;
+        return false;
     }
     // A hangfolyam eleji csend (kattanásmentes váltás): a DAC ez alatt áll az új órajelre; a pozíciót nem lépteti
+    size_t silent = 0;
     if (const uint64_t lead = leadIn_.load()) {
         const size_t z = static_cast<size_t>(std::min<uint64_t>(frames, lead));
         std::memset(stereo, 0, z * 2 * sizeof(float));
         leadIn_.store(lead - z);
         if (z == frames) {
             reportInputModified(false);
-            return;
+            return false;
         }
         stereo += 2 * z;
         frames -= z;
+        silent = z;
     }
     const uint64_t r = rd_.load(), w = wr_.load(std::memory_order_acquire);
     const size_t avail = static_cast<size_t>(w - r);
@@ -1900,7 +1942,8 @@ void FilePlayer::render(float* stereo, size_t frames) {
                                   : frames;
     const size_t n = std::min<size_t>(wantFrames, avail);
     uint8_t blkMod = 0u;
-    if (rtFadeMode_ == FadeCmd::None) {
+    const bool plain = rtFadeMode_ == FadeCmd::None;
+    if (plain) {
         // Normál lejátszás: szorzás nélküli, bitpontos másolás
         for (size_t i = 0; i < n; ++i) {
             const size_t pos = static_cast<size_t>((r + i) % ringFrames_);
@@ -1950,6 +1993,20 @@ void FilePlayer::render(float* stereo, size_t frames) {
         }
     }
     if (n < frames) std::memset(stereo + 2 * n, 0, (frames - n) * 2 * sizeof(float));
+    // A pontos minták kimásolása a rd_ léptetése előtt (utána az író felülírhatja a helyüket); nem széles forrásnál ennyi az egész
+    const bool wide = exact && plain && (blkMod & kFrameExact) != 0u;
+    if (wide) {
+        constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+        std::fill(exact, exact + 2 * silent, kNone);
+        double* x = exact + 2 * silent;
+        for (size_t i = 0; i < n; ++i, x += 2) {
+            const size_t pos = static_cast<size_t>((r + i) % ringFrames_);
+            const bool have = (modRing_[pos] & kFrameExact) != 0u;
+            x[0] = have ? wideRing_[pos * 2] : kNone;
+            x[1] = have ? wideRing_[pos * 2 + 1] : kNone;
+        }
+        std::fill(x, x + 2 * (frames - n), kNone);
+    }
     if (blkMod & kFrameTrackStart)
         if (const TrackStartFn fn = trackStartFn_.load(std::memory_order_acquire)) fn(trackStartCtx_.load(std::memory_order_relaxed));
     reportInputModified((blkMod & kFrameModified) != 0u);
@@ -1962,6 +2019,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
         if (n < wantFrames) underruns_.fetch_add(1, std::memory_order_relaxed);   // hangkimaradás (a terhelés-tanácsadónak)
         cv_.notify_all();   // a puffer félig kiürült: a dekódoló szál ne a következő 20 ms-os ébredésre várjon
     }
+    return wide;
 }
 
 void FilePlayer::renderDop(int32_t* stereoDop24, size_t frames) {

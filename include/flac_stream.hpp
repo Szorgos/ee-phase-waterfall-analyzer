@@ -45,8 +45,11 @@ public:
     static std::unique_ptr<Stream> openLive(Io io, bool ogg, const Tags& tags) noexcept;
 
     const Info& info() const { return info_; }
+    /** 24 bitnél több bites fájl: a hangot a nextWide() adja, pontosan (a next() ilyenkor hamis). Élő folyam soha nem ilyen. */
+    bool wide() const { return wide_; }
     /** A következő rész a pcm elejére, csatornánként váltakozva; gap: sérült vagy hiányzó keret helyén csend. false: vége. */
     virtual bool next(std::vector<float>& pcm, size_t& frames, bool& gap) noexcept = 0;
+    virtual bool nextWide(std::vector<double>& pcm, size_t& frames, bool& gap) noexcept = 0;
     /** A következő next() pontosan ettől a kerettől ad hangot. */
     virtual bool seek(uint64_t frame) noexcept = 0;
     /** Élő folyam: menet közben más lett a mintavétel vagy a csatornaszám; ilyenkor a next() false. */
@@ -54,6 +57,7 @@ public:
 
 protected:
     Info info_;
+    bool wide_ = false;
 };
 
 } // namespace ee_analyzer::flac

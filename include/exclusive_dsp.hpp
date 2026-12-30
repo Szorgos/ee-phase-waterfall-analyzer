@@ -116,6 +116,11 @@ public:
      * előtt; macOS: a render zárja alatt), hogy a régi hang ne szóljon.
      */
     virtual void flush() {}
+    /**
+     * A legutóbbi process() érintetlenül hagyta-e a mintákat (a kimenet szálán, közvetlenül utána). Csak ilyenkor kerülhet a helyükre a
+     * forrás pontosabb mintája (pcm::exactToInt32). Alapból nem: aki nem tudja, annál a lánc kimenete szól.
+     */
+    virtual bool untouched() const noexcept { return false; }
     /** Késleltetett lánc kimeneti szünet-halkításának indítása / lekérdezése / törlése (bármely szálról). */
     virtual void startPauseFade(uint32_t sampleRate) { (void)sampleRate; }
     virtual bool pauseFadeDone() const { return true; }

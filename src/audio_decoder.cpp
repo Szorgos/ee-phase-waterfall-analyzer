@@ -349,12 +349,52 @@ public:
     }
     uint64_t totalFrames() const override { return wav_.totalPCMFrameCount; }
     size_t read(float* out, size_t frames) override { return static_cast<size_t>(drwav_read_pcm_frames_f32(&wav_, frames, out)); }
+    bool wide() const override {
+        const uint32_t n = sampleBytes();
+        if (wav_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT) return n == 8;
+        return wav_.translatedFormatTag == DR_WAVE_FORMAT_PCM && wav_.bitsPerSample > 24 && (n == 4 || n == 8);
+    }
+    size_t readWide(double* out, size_t frames) override {
+        if (!wide()) return 0;
+        const size_t ch = wav_.channels, bytes = sampleBytes();
+        const bool isFloat = wav_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT;
+        size_t done = 0;
+        while (done < frames) {
+            const size_t want = std::min<size_t>(frames - done, 1024);
+            if (raw_.size() < want * ch * bytes) raw_.resize(want * ch * bytes);
+            const size_t got = static_cast<size_t>(drwav_read_pcm_frames(&wav_, want, raw_.data()));   // a gép bájtsorrendjében
+            if (got == 0) break;
+            const uint8_t* p = raw_.data();
+            double* o = out + done * ch;
+            for (size_t i = 0; i < got * ch; ++i, p += bytes) {
+                if (isFloat) {
+                    std::memcpy(o + i, p, 8);
+                } else if (bytes == 4) {
+                    int32_t v;
+                    std::memcpy(&v, p, 4);
+                    o[i] = v / 2147483648.0;
+                } else {
+                    int64_t v;
+                    std::memcpy(&v, p, 8);
+                    o[i] = static_cast<double>(v) / 9223372036854775808.0;   // 53 bitig pontos
+                }
+            }
+            done += got;
+        }
+        return done;
+    }
     bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame); }
 
 private:
+    /** Egy minta helye a fájlban (bájt): a 25–31 bites egész 4 bájton áll. */
+    uint32_t sampleBytes() const {
+        return wav_.bitsPerSample % 8 == 0 ? wav_.bitsPerSample / 8u : wav_.channels ? wav_.fmt.blockAlign / wav_.channels : 0u;
+    }
+
     ByteCursor cur_;
     drwav wav_{};
     bool ok_ = false;
+    std::vector<uint8_t> raw_;
 };
 
 /** Apple QuickTime AIFF-C "ima4" ADPCM dekóder (csatornánként 34 bájtos csomag = 64 PCM keret). */
@@ -586,7 +626,12 @@ public:
     uint32_t bitsPerSample() const override { return flac_->info().bitsPerSample; }
     uint64_t totalFrames() const override { return flac_->info().totalFrames; }
     size_t read(float* out, size_t frames) override {
-        return fader_.read(out, frames, [this](GapFader::Block& b) { return flac_->next(b.pcm, b.frames, b.gap); });
+        if (wide()) return readRounded(out, frames);
+        return fader_.of<float>().read(out, frames, [this](auto& b) { return flac_->next(b.pcm, b.frames, b.gap); });
+    }
+    bool wide() const override { return flac_->wide(); }
+    size_t readWide(double* out, size_t frames) override {
+        return fader_.of<double>().read(out, frames, [this](auto& b) { return flac_->nextWide(b.pcm, b.frames, b.gap); });
     }
     bool seek(uint64_t frame) override {
         fader_.reset();
@@ -616,7 +661,7 @@ private:
 
     InFile file_;                          // a flac_ ebből olvas
     std::unique_ptr<flac::Stream> flac_;
-    GapFader fader_;
+    DualGapFader fader_;
     uint32_t artType_ = 0;
 };
 /**
@@ -952,6 +997,7 @@ public:
         detail::finalizeTags(tags_);
 
         if (codec_ == Codec::Alac) {
+            wide_ = bitDepth_ == 32;
             if (channels_ == 0 || sampleRate_ == 0) return false;
             if (probe) {
                 closeHandles();
@@ -1196,20 +1242,25 @@ public:
     float downmixGain() const override { return (codec_ == Codec::Aac && channels_ >= 5) ? 0.32037724f : 1.0f; }
     bool fourChannelIsLrcCs() const override { return channels_ == 4; }
 
-    size_t read(float* out, size_t frames) override {
+    size_t read(float* out, size_t frames) override { return wide_ ? readRounded(out, frames) : readAs(out, frames); }
+    bool wide() const override { return wide_; }
+    size_t readWide(double* out, size_t frames) override { return wide_ ? readAs(out, frames) : 0; }
+
+    template <class Sample>
+    size_t readAs(Sample* out, size_t frames) {
         if (!file_ || currentFrame_ >= totalFrames_) return 0;
         const size_t limit = static_cast<size_t>(std::min<uint64_t>(frames, totalFrames_ - currentFrame_));
         size_t framesRead = 0;
         while (framesRead < limit) {
             if (currentFrame_ < leadSilenceFrames_) {
                 const size_t sil = static_cast<size_t>(std::min<uint64_t>(limit - framesRead, leadSilenceFrames_ - currentFrame_));
-                std::fill_n(out + framesRead * channels_, sil * channels_, 0.0f);
+                std::fill_n(out + framesRead * channels_, sil * channels_, Sample(0));
                 framesRead += sil;
                 currentFrame_ += sil;
                 continue;
             }
             const size_t want = limit - framesRead;
-            const size_t got = fader_.read(out + framesRead * channels_, want, [this](GapFader::Block& b) { return loadBlock(b); });
+            const size_t got = fader_.of<Sample>().read(out + framesRead * channels_, want, [this](auto& b) { return loadBlock<Sample>(b); });
             framesRead += got;
             currentFrame_ += got;
             if (got < want) {
@@ -1217,7 +1268,7 @@ public:
                 // a fennmaradó kereteket csenddel zárjuk, hogy a hossz pontos maradjon.
                 if (codec_ == Codec::Aac && currentPkt_ >= packets_.size()) {
                     const size_t rem = limit - framesRead;
-                    std::fill_n(out + framesRead * channels_, rem * channels_, 0.0f);
+                    std::fill_n(out + framesRead * channels_, rem * channels_, Sample(0));
                     framesRead += rem;
                     currentFrame_ += rem;
                 }
@@ -1267,7 +1318,7 @@ public:
             }
             const uint64_t pktStart = packets_[targetPkt].startFrame;
             const uint64_t rel = rawTarget > pktStart ? (rawTarget - pktStart) : 0;
-            fader_.start(packetBuf_, bufFrames_, gap, static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_)));
+            startFrom<float>(gap, rel);
             currentPkt_ = nextPkt;
             currentFrame_ = frame;
             return true;
@@ -1277,7 +1328,8 @@ public:
         if (gap) silencePacket(packets_[targetPkt]);   // sérült csomagba is lehet tekerni: a helyén csend szól
         const uint64_t pktStart = packets_[targetPkt].startFrame;
         const uint64_t rel = rawTarget > pktStart ? (rawTarget - pktStart) : 0;
-        fader_.start(packetBuf_, bufFrames_, gap, static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_)));
+        if (wide_) startFrom<double>(gap, rel);
+        else startFrom<float>(gap, rel);
         currentPkt_ = targetPkt + 1;
         currentFrame_ = frame;
         return true;
@@ -1350,11 +1402,26 @@ private:
         const size_t whole = codec_ == Codec::Alac ? alacFrames_ : aacDefaultFrames_ > 0 ? aacDefaultFrames_ : 1024u;
         const size_t cap = codec_ == Codec::Alac ? alacFrames_ : kMaxSilenceConcealFrames;
         bufFrames_ = std::min<size_t>(pkt.frameCount > 0 ? pkt.frameCount : whole, cap);
-        packetBuf_.assign(bufFrames_ * channels_, 0.0f);
+        if (wide_) packetWide_.assign(bufFrames_ * channels_, 0.0);
+        else packetBuf_.assign(bufFrames_ * channels_, 0.0f);
+    }
+
+    /** Az utoljára dekódolt csomag a fájl pontosságában. */
+    template <class Sample>
+    std::vector<Sample>& packet() {
+        if constexpr (std::is_same_v<Sample, double>) return packetWide_;
+        else return packetBuf_;
+    }
+
+    /** Tekerés: a hang a most dekódolt csomag rel-edik keretétől folytatódik. */
+    template <class Sample>
+    void startFrom(bool gap, uint64_t rel) {
+        fader_.of<Sample>().start(packet<Sample>(), bufFrames_, gap, static_cast<size_t>(std::min<uint64_t>(rel, bufFrames_)));
     }
 
     /** A következő csomag; false: a sáv vége, csonka fájl, vagy túl sok egymást követő hiba (a következő tekerésig). */
-    bool loadBlock(GapFader::Block& b) {
+    template <class Sample>
+    bool loadBlock(typename BasicGapFader<Sample>::Block& b) {
         if (stopped_ || currentPkt_ >= packets_.size()) return false;
         const Packet pkt = packets_[currentPkt_++];
         // Fizikai fájlcsonkulás (EOF, túlcsordulás nélkül): ne pótoljuk csenddel a hiányzó fájlvéget
@@ -1367,7 +1434,7 @@ private:
             silencePacket(pkt);
             b.gap = true;
         }
-        b.pcm.swap(packetBuf_);
+        b.pcm.swap(packet<Sample>());
         b.frames = bufFrames_;
         return true;
     }
@@ -1478,8 +1545,16 @@ private:
         } else if (alacEndTag_ && tag != ID_FIL && tag != ID_DSE) {
             return false;
         }
-        packetBuf_.resize(static_cast<size_t>(alacFrames_) * channels_);
         bufFrames_ = outFrames;
+        if (wide_) {
+            packetWide_.resize(static_cast<size_t>(alacFrames_) * channels_);
+            const int32_t* s32 = reinterpret_cast<const int32_t*>(pcmRaw_.data());
+            for (size_t i = 0; i < outFrames * channels_; ++i) packetWide_[i] = s32[i] / 2147483648.0;
+            if (outFrames > 0 && channels_ >= 3 && channels_ <= 8)
+                detail::reorderChannelsToWav(packetWide_.data(), outFrames, channels_, detail::ChannelOrder::Alac);
+            return true;
+        }
+        packetBuf_.resize(static_cast<size_t>(alacFrames_) * channels_);
         if (bitDepth_ == 16) {
             const int16_t* s16 = reinterpret_cast<const int16_t*>(pcmRaw_.data());
             for (size_t i = 0; i < outFrames * channels_; ++i) packetBuf_[i] = s16[i] / 32768.0f;
@@ -1489,9 +1564,6 @@ private:
                 const int32_t s = (static_cast<int32_t>(static_cast<int8_t>(p[2])) << 16) | (static_cast<uint32_t>(p[1]) << 8) | p[0];
                 packetBuf_[i] = s / 8388608.0f;
             }
-        } else if (bitDepth_ == 32) {
-            const int32_t* s32 = reinterpret_cast<const int32_t*>(pcmRaw_.data());
-            for (size_t i = 0; i < outFrames * channels_; ++i) packetBuf_[i] = s32[i] / 2147483648.0f;
         }
         if (outFrames > 0 && channels_ >= 3 && channels_ <= 8) {
             detail::reorderChannelsToWav(packetBuf_.data(), outFrames, channels_, detail::ChannelOrder::Alac);
@@ -2182,7 +2254,9 @@ private:
     std::vector<uint8_t> cookie_;
     std::vector<uint8_t> inBuf_, pcmRaw_;
     std::vector<float> packetBuf_;        // az utoljára dekódolt csomag, bufFrames_ keret; olvasáskor a fader_ veszi át
-    GapFader fader_;
+    std::vector<double> packetWide_;      // ugyanez 32 bites ALAC-nál (wide_)
+    bool wide_ = false;
+    DualGapFader fader_;
     bool stopped_ = false;                // csonka fájl vagy túl sok hiba: tekerésig nincs több hang
     bool alacEndTag_ = false;             // volt már szabályos záró jel az ALAC-csomagok végén
     size_t currentPkt_ = 0;
@@ -2659,8 +2733,9 @@ public:
 
         readTags();
         if (ch_ == 0 || rate_ == 0) return false;
+        wide_ = !isFloat_ && bytesPerSample_ == 4 && bitsPerSample_ > 24;
         // Egy adag legfeljebb egy blokk (a könyvtár szerint 131 072 keretig), sok csatornánál kevesebb: a puffer legfeljebb 16 MB
-        maxSegment_ = std::clamp<uint32_t>((4u << 20) / ch_, 1024, 131072);
+        maxSegment_ = std::clamp<uint32_t>((wide_ ? 2u << 20 : 4u << 20) / ch_, 1024, 131072);
         fader_.configure(rate_, ch_);
         return true;
     }
@@ -2671,7 +2746,13 @@ public:
 
     size_t read(float* interleaved, size_t frames) override {
         if (!wpc_ || frames == 0) return 0;
-        return fader_.read(interleaved, frames, [this](GapFader::Block& b) { return loadBlock(b); });
+        if (wide_) return readRounded(interleaved, frames);
+        return fader_.of<float>().read(interleaved, frames, [this](auto& b) { return loadBlock<float>(b); });
+    }
+    bool wide() const override { return wide_; }
+    size_t readWide(double* interleaved, size_t frames) override {
+        if (!wide_ || frames == 0) return 0;
+        return fader_.of<double>().read(interleaved, frames, [this](auto& b) { return loadBlock<double>(b); });
     }
 
     bool seek(uint64_t frame) override {
@@ -2686,7 +2767,8 @@ public:
 
 private:
     /** A következő blokk, vagy a hiányzó / sérült blokk helyén csend. */
-    bool loadBlock(GapFader::Block& b) {
+    template <class Sample>
+    bool loadBlock(typename BasicGapFader<Sample>::Block& b) {
         int gap = 0;
         uint32_t n = 0;
         if (!ended_) {
@@ -2705,9 +2787,14 @@ private:
         b.gap = gap != 0;
         const size_t totalSamples = static_cast<size_t>(n) * ch_;
         if (b.pcm.size() < totalSamples) b.pcm.resize(totalSamples);
-        if (gap) std::fill_n(b.pcm.data(), totalSamples, 0.0f);
+        if (gap) std::fill_n(b.pcm.data(), totalSamples, Sample(0));
         else convert(b.pcm.data(), totalSamples);
         return true;
+    }
+
+    /** 25–32 bites egész: a könyvtár a 32 bites tartomány tetejére igazítva adja. */
+    void convert(double* interleaved, size_t totalSamples) const {
+        for (size_t i = 0; i < totalSamples; ++i) interleaved[i] = rawBuf_[i] / 2147483648.0;
     }
 
     void convert(float* interleaved, size_t totalSamples) const {
@@ -2814,9 +2901,9 @@ public:
 
 private:
     int bitsPerSample_ = 0;
-    bool isFloat_ = false;
+    bool isFloat_ = false, wide_ = false;
     std::vector<int32_t> rawBuf_;
-    GapFader fader_;
+    DualGapFader fader_;
     uint32_t maxSegment_ = 0;
     uint64_t pos_ = 0;        // a könyvtárból eddig elkért hang vége
     bool ended_ = false;      // a könyvtárban nincs több ép blokk
@@ -2902,13 +2989,9 @@ public:
     uint32_t bitsPerSample() const override { return reader_->info().bitsPerSample; }
     uint64_t totalFrames() const override { return total_; }
 
-    size_t read(float* out, size_t frames) override {
-        if (cur_.index == kNone && !prime()) return 0;              // csak a címkékért nyitott fájlból is lehet olvasni
-        const size_t n = fader_.read(out, frames, [this](GapFader::Block& b) { return loadBlock(b); });
-        pos_ += n;
-        if (n > 0) workAhead(n);
-        return n;
-    }
+    size_t read(float* out, size_t frames) override { return wide() ? readRounded(out, frames) : readAs(out, frames); }
+    bool wide() const override { return !reader_->info().isFloat && reader_->info().bitsPerSample > 24; }
+    size_t readWide(double* out, size_t frames) override { return wide() ? readAs(out, frames) : 0; }
 
     bool seek(uint64_t frame) override {
         if (frame > total_) return false;
@@ -2924,10 +3007,9 @@ public:
         // Az átmenet a tekerés helyétől függetlenül ugyanaz: a darab a hely előtt kezdődik
         const uint32_t off = static_cast<uint32_t>(frame - uint64_t(k) * per);
         handed_ = off - std::min(off, kChunk);
-        const uint32_t from = handed_;
-        GapFader::Block b;
         fader_.reset();
-        if (takeChunk(b)) fader_.start(b.pcm, b.frames, b.gap, off - from);
+        if (wide()) startFrom<double>(off);
+        else startFrom<float>(off);
         pos_ = frame;
         return true;
     }
@@ -2935,6 +3017,21 @@ public:
 private:
     static constexpr uint32_t kNone = UINT32_MAX;
     static constexpr uint32_t kChunk = 8192;   // ennyi mintás darabokban megy tovább (legalább az átmenet hossza)
+
+    template <class Sample>
+    size_t readAs(Sample* out, size_t frames) {
+        if (cur_.index == kNone && !prime()) return 0;              // csak a címkékért nyitott fájlból is lehet olvasni
+        const size_t n = fader_.of<Sample>().read(out, frames, [this](auto& b) { return loadBlock<Sample>(b); });
+        pos_ += n;
+        if (n > 0) workAhead(n);
+        return n;
+    }
+    template <class Sample>
+    void startFrom(uint32_t off) {
+        const uint32_t from = handed_;
+        typename BasicGapFader<Sample>::Block b;
+        if (takeChunk<Sample>(b)) fader_.of<Sample>().start(b.pcm, b.frames, b.gap, off - from);
+    }
 
     struct Frame {
         std::vector<uint8_t> raw;
@@ -2984,7 +3081,8 @@ private:
         stepNext(static_cast<uint32_t>(std::min<uint64_t>(need, std::max<uint64_t>(played * 2, need * played / left + 1))));
     }
 
-    bool loadBlock(GapFader::Block& b) {
+    template <class Sample>
+    bool loadBlock(typename BasicGapFader<Sample>::Block& b) {
         if (cur_.index == kNone) return false;
         if (handed_ >= cur_.blocks) {
             if (next_.index == kNone) return false;
@@ -2995,10 +3093,11 @@ private:
             handed_ = 0;
             start(cur_.index + 1);
         }
-        return takeChunk(b);
+        return takeChunk<Sample>(b);
     }
 
-    bool takeChunk(GapFader::Block& b) {
+    template <class Sample>
+    bool takeChunk(typename BasicGapFader<Sample>::Block& b) {
         const uint32_t left = cur_.blocks - std::min(handed_, cur_.blocks), n = left <= 2 * kChunk ? left : kChunk;
         if (n == 0) return false;
         const auto& i = reader_->info();
@@ -3006,24 +3105,24 @@ private:
         if (b.pcm.size() < count) b.pcm.resize(count);
         b.frames = n;
         b.gap = cur_.gap;
-        if (cur_.gap) std::fill_n(b.pcm.data(), count, 0.0f);
+        if (cur_.gap) std::fill_n(b.pcm.data(), count, Sample(0));
         else convert(cur_.raw.data() + size_t(handed_) * i.blockAlign, b.pcm.data(), count);
         handed_ += n;
         return true;
     }
 
-    void convert(const uint8_t* p, float* out, size_t count) const {
+    void convert(const uint8_t* p, double* out, size_t count) const {   // 32 bites egész
+        for (size_t k = 0; k < count; ++k, p += 4) { int32_t v; std::memcpy(&v, p, 4); out[k] = v / 2147483648.0; }
+    }
+    void convert(const uint8_t* p, float* out, size_t count) const {    // legfeljebb 24 bites egész vagy lebegőpontos
         const auto& i = reader_->info();
         if (i.isFloat) { std::memcpy(out, p, count * 4); return; }
         switch (i.bitsPerSample) {
         case 8: for (size_t k = 0; k < count; ++k) out[k] = static_cast<float>(int(p[k]) - 128) / 128.0f; break;
         case 16: for (size_t k = 0; k < count; ++k, p += 2) out[k] = static_cast<float>(static_cast<int16_t>(p[0] | (p[1] << 8))) / 32768.0f; break;
-        case 24:
+        default:   // 24
             for (size_t k = 0; k < count; ++k, p += 3)
                 out[k] = static_cast<float>(static_cast<int32_t>((uint32_t(p[0]) << 8) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 24)) >> 8) / 8388608.0f;
-            break;
-        default:
-            for (size_t k = 0; k < count; ++k, p += 4) { int32_t v; std::memcpy(&v, p, 4); out[k] = static_cast<float>(v) / 2147483648.0f; }
         }
     }
 
@@ -3056,7 +3155,7 @@ private:
 
     InFile file_;
     std::unique_ptr<ape::FrameReader> reader_;
-    GapFader fader_;
+    DualGapFader fader_;
     Frame cur_, next_;          // cur_: ép (vagy csenddel pótolt) kész keret; next_: a következő, készülőben
     uint32_t handed_ = 0;       // a cur_ ennyi mintája ment már tovább az átmenetkezelőnek
     uint64_t total_ = 0, pos_ = 0;
@@ -3793,7 +3892,8 @@ void parseId3v2(const uint8_t* data, size_t size, TrackTags& t) {
     }
 }
 
-void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder) {
+template <class Sample>
+static void reorderToWav(Sample* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder) {
     if (!interleaved || frames == 0 || channels < 3 || channels > 8) return;
     // map[dst] = melyik forráscsatorna kerül a WAV/SMPTE sorrend dst-edik helyére (L, R, C, LFE, hátsók/oldalsók)
     static constexpr uint8_t kVorbis[6][8] = {
@@ -3814,12 +3914,18 @@ void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, 
     };
     if (srcOrder == ChannelOrder::Vorbis && channels == 4) return;
     const uint8_t* map = (srcOrder == ChannelOrder::Vorbis ? kVorbis : kAlac)[channels - 3];
-    float tmp[8];
+    Sample tmp[8];
     for (size_t f = 0; f < frames; ++f) {
-        float* p = interleaved + f * channels;
+        Sample* p = interleaved + f * channels;
         for (uint32_t c = 0; c < channels; ++c) tmp[c] = p[c];
         for (uint32_t c = 0; c < channels; ++c) p[c] = tmp[map[c]];
     }
+}
+void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder) {
+    reorderToWav(interleaved, frames, channels, srcOrder);
+}
+void reorderChannelsToWav(double* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder) {
+    reorderToWav(interleaved, frames, channels, srcOrder);
 }
 
 } // namespace detail

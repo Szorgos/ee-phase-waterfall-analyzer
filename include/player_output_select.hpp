@@ -59,11 +59,21 @@ public:
     }
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
+        return openWith([&](PlayerOutput& o, std::string* e) { return o.open(sampleRate, render, e); }, error);
+    }
+    bool openWide(uint32_t sampleRate, RenderWideFn render, std::string* error) override {
+        return openWith([&](PlayerOutput& o, std::string* e) { return o.openWide(sampleRate, render, e); }, error);
+    }
+    bool takesExact() const override { PlayerOutput* c = cur_.load(); return c && c->takesExact(); }
+
+private:
+    template <class Open>
+    bool openWith(Open&& openOn, std::string* error) {
         const bool wasExclusive = exclusiveActive();
         close();
         if (want_.load() && !blocked_.load() && exclusive_) {
             std::string why;
-            if (exclusive_->open(sampleRate, render, &why)) {
+            if (openOn(*exclusive_, &why)) {
                 cur_ = exclusive_.get();
                 // A tiltás a megnyitás közben is jöhetett: vagy itt látszik, vagy a setExclusiveBlocked látja a nyitott folyamot
                 if (!blocked_.load()) {
@@ -86,11 +96,12 @@ public:
             { std::lock_guard<std::mutex> lk(cbMu_); hook = beforeFallbackToShared_; }
             if (hook) hook();
         }
-        if (!shared_->open(sampleRate, std::move(render), error)) return false;
+        if (!openOn(*shared_, error)) return false;
         cur_ = shared_.get();
         return true;
     }
 
+public:
     bool openDop(uint32_t dopSampleRate, RenderDopFn render, std::string* error) override {
         close();
         if (want_.load() && !blocked_.load() && exclusive_) {

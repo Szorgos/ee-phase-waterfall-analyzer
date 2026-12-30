@@ -5,13 +5,15 @@
  *
  * A dekóderek a third_party/decoders és third_party/faad2 könyvtárai (libFLAC, dr_wav, dr_mp3, stb_vorbis, Apple ALAC,
  * FAAD2, libopus, WavPack, MACLib). A kimenet 32 bites lebegőpontos, a fájl saját csatornaszámával és mintavételi frekvenciájával;
- * az átalakítást (sztereóra, a kimenet frekvenciájára) a lejátszó és a rendszer végzi.
+ * az átalakítást (sztereóra, a kimenet frekvenciájára) a lejátszó és a rendszer végzi. A 24 bitnél finomabb forrás (32 bites egész,
+ * 64 bites lebegőpontos) mintái kerekítés nélkül is kérhetők (wide, readWide).
  */
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "track_memory.hpp"
 
@@ -42,6 +44,16 @@ public:
     virtual uint64_t totalFrames() const = 0;
     /** Legfeljebb `frames` keret, csatornánként váltakozva (interleaved); 0: a fájl vége (vagy olvasási hiba). */
     virtual size_t read(float* interleaved, size_t frames) = 0;
+    /**
+     * Igaz, ha a forrás mintái nem férnek el pontosan a float-ban (24 bitnél több egész, vagy 64 bites lebegőpontos). Megnyitás után
+     * állandó. Élő folyamnál (internetrádió) mindig hamis.
+     */
+    virtual bool wide() const { return false; }
+    /**
+     * Mint a read(), de a minták pontosan (az egész a kettő hatványával osztva); csak wide() mellett ad hangot. A két olvasás közös
+     * helyről halad, tetszőlegesen váltogatható, és a read() bitre ugyanennek a float-ra kerekített értéke.
+     */
+    virtual size_t readWide(double* interleaved, size_t frames) { (void)interleaved; (void)frames; return 0; }
     /** Ugrás a megadott keretre; false: nem sikerült (a pozíció ilyenkor határozatlan). */
     virtual bool seek(uint64_t frame) = 0;
     /** A forrás bitmélysége (a kijelzéshez); 0: ismeretlen vagy veszteséges / nincs értelmezve. */
@@ -67,7 +79,19 @@ public:
     virtual std::unique_ptr<AudioDecoder> openNext(const std::string& path) { (void)path; return nullptr; }
 
 protected:
+    /** A read() a readWide()-ból, float-ra kerekítve. */
+    size_t readRounded(float* out, size_t frames) {
+        const size_t ch = channels();
+        if (roundBuf_.size() < frames * ch) roundBuf_.resize(frames * ch);
+        const size_t n = readWide(roundBuf_.data(), frames);
+        for (size_t i = 0; i < n * ch; ++i) out[i] = static_cast<float>(roundBuf_[i]);
+        return n;
+    }
+
     TrackTags tags_;
+
+private:
+    std::vector<double> roundBuf_;
 };
 
 /**
@@ -118,6 +142,7 @@ enum class ChannelOrder { Vorbis, Alac };
  * (L, R, C, LFE, hátsók/oldalsók). 1–2 csatornánál nem módosít; foglalásmentes.
  */
 void reorderChannelsToWav(float* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder);
+void reorderChannelsToWav(double* interleaved, size_t frames, uint32_t channels, ChannelOrder srcOrder);
 }
 
 } // namespace ee_analyzer::player

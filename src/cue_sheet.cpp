@@ -261,13 +261,11 @@ public:
     uint32_t dsdSampleRate() const override { return disc_->dec->dsdSampleRate(); }
 
     size_t read(float* out, size_t frames) override {
-        const size_t want = static_cast<size_t>(std::min<uint64_t>(frames, len_ - pos_));
-        // A közös dekódert közben a következő szám is vihette (előretöltés); ha nem itt áll, vissza kell állítani
-        if (want == 0 || !align()) return 0;
-        const size_t got = disc_->dec->read(out, want);
-        pos_ += got;
-        disc_->pos += got;
-        return got;
+        return readPart(frames, [&](size_t want) { return disc_->dec->read(out, want); });
+    }
+    bool wide() const override { return disc_->dec->wide(); }
+    size_t readWide(double* out, size_t frames) override {
+        return readPart(frames, [&](size_t want) { return disc_->dec->readWide(out, want); });
     }
 
     bool seek(uint64_t frame) override {
@@ -287,6 +285,17 @@ public:
     }
 
 private:
+    template <class Read>
+    size_t readPart(size_t frames, Read&& read) {
+        const size_t want = static_cast<size_t>(std::min<uint64_t>(frames, len_ - pos_));
+        // A közös dekódert közben a következő szám is vihette (előretöltés); ha nem itt áll, vissza kell állítani
+        if (want == 0 || !align()) return 0;
+        const size_t got = read(want);
+        pos_ += got;
+        disc_->pos += got;
+        return got;
+    }
+
     bool align() {
         const uint64_t want = start_ + pos_;
         if (disc_->pos == want) return true;

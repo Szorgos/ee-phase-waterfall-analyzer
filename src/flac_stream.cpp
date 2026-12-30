@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace ee_analyzer::flac {
 namespace {
@@ -70,12 +71,16 @@ public:
         if (!io_.read || !io_.seek || start >= io_.size) return false;
         uint8_t magic[4] = {};
         if (!readAt(start, magic, 4)) return false;
+        bool ok;
         if (std::memcmp(magic, "OggS", 4) == 0) {
             ogg_ = true;
             base_ = start;
-            return create(&tags);
+            ok = create(&tags);
+        } else {
+            ok = std::memcmp(magic, "fLaC", 4) == 0 && readMetadata(start + 4, tags);
         }
-        return std::memcmp(magic, "fLaC", 4) == 0 && readMetadata(start + 4, tags);
+        wide_ = info_.bitsPerSample > 24;   // itt még egyetlen hangkeret sincs kibontva
+        return ok;
     }
 
     bool initLive(Io io, bool ogg, const Tags& tags) {
@@ -86,25 +91,8 @@ public:
         return io_.read && create(&tags);
     }
 
-    bool next(std::vector<float>& pcm, size_t& frames, bool& gap) noexcept override {
-        try {
-            for (;;) {
-                frames = 0;
-                gap = false;
-                if (!step(pcm, frames, gap)) return false;
-                if (skip_ == 0) return true;
-                const size_t drop = static_cast<size_t>(std::min<uint64_t>(skip_, frames));   // tekerés: a cél előtti rész
-                skip_ -= drop;
-                frames -= drop;
-                if (frames == 0) continue;
-                std::memmove(pcm.data(), pcm.data() + drop * info_.channels, frames * info_.channels * sizeof(float));
-                return true;
-            }
-        } catch (...) {
-            ended_ = true;
-            return false;
-        }
-    }
+    bool next(std::vector<float>& pcm, size_t& frames, bool& gap) noexcept override { return !wide_ && nextPart(pcm, frames, gap); }
+    bool nextWide(std::vector<double>& pcm, size_t& frames, bool& gap) noexcept override { return wide_ && nextPart(pcm, frames, gap); }
 
     bool seek(uint64_t target) noexcept override {
         try {
@@ -138,6 +126,27 @@ public:
     bool formatChanged() const override { return formatChanged_; }
 
 private:
+    template <class Sample>
+    bool nextPart(std::vector<Sample>& pcm, size_t& frames, bool& gap) noexcept {
+        try {
+            for (;;) {
+                frames = 0;
+                gap = false;
+                if (!step(pcm, frames, gap)) return false;
+                if (skip_ == 0) return true;
+                const size_t drop = static_cast<size_t>(std::min<uint64_t>(skip_, frames));   // tekerés: a cél előtti rész
+                skip_ -= drop;
+                frames -= drop;
+                if (frames == 0) continue;
+                std::memmove(pcm.data(), pcm.data() + drop * info_.channels, frames * info_.channels * sizeof(Sample));
+                return true;
+            }
+        } catch (...) {
+            ended_ = true;
+            return false;
+        }
+    }
+
     // ---- metaadat (natív fájl) ----
 
     bool readAt(uint64_t off, void* dst, size_t len) { return io_.seek(off) && io_.read(dst, len) == len; }
@@ -297,25 +306,31 @@ private:
             s->blockPos_ = static_cast<int64_t>(f->header.number.sample_number);
             s->blockFits_ = ch == s->info_.channels && f->header.sample_rate == s->info_.sampleRate && bps >= 4 && bps <= 32;
             if (s->blockFits_) {
-                if (s->block_.size() < size_t(n) * ch) s->block_.resize(size_t(n) * ch);
-                float* out = s->block_.data();
-                const float k = std::ldexp(1.0f, 1 - static_cast<int>(bps));   // 24 bitig pontos
-                if (ch == 2) {
-                    const FLAC__int32 *l = in[0], *r = in[1];
-                    for (uint32_t i = 0; i < n; ++i) {
-                        out[2 * i] = static_cast<float>(l[i]) * k;
-                        out[2 * i + 1] = static_cast<float>(r[i]) * k;
-                    }
-                } else {
-                    for (uint32_t c = 0; c < ch; ++c)
-                        for (uint32_t i = 0; i < n; ++i) out[size_t(i) * ch + c] = static_cast<float>(in[c][i]) * k;
-                }
+                if (s->wide_) store(s->blockWide_, in, n, ch, bps);
+                else store(s->block_, in, n, ch, bps);   // float: 24 bitig pontos
             }
         } catch (...) {
             return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT;
         }
         s->haveBlock_ = n > 0;
         return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
+    }
+
+    template <class Sample>
+    static void store(std::vector<Sample>& block, const FLAC__int32* const* in, uint32_t n, uint32_t ch, uint32_t bps) {
+        if (block.size() < size_t(n) * ch) block.resize(size_t(n) * ch);
+        Sample* out = block.data();
+        const Sample k = std::ldexp(static_cast<Sample>(1), 1 - static_cast<int>(bps));
+        if (ch == 2) {
+            const FLAC__int32 *l = in[0], *r = in[1];
+            for (uint32_t i = 0; i < n; ++i) {
+                out[2 * i] = static_cast<Sample>(l[i]) * k;
+                out[2 * i + 1] = static_cast<Sample>(r[i]) * k;
+            }
+        } else {
+            for (uint32_t c = 0; c < ch; ++c)
+                for (uint32_t i = 0; i < n; ++i) out[size_t(i) * ch + c] = static_cast<Sample>(in[c][i]) * k;
+        }
     }
 
     // ---- lejátszás ----
@@ -326,7 +341,8 @@ private:
         pos_ = pos;
     }
 
-    bool step(std::vector<float>& pcm, size_t& frames, bool& gap) {
+    template <class Sample>
+    bool step(std::vector<Sample>& pcm, size_t& frames, bool& gap) {
         for (;;) {
             if (gapLeft_ > 0) {
                 frames = static_cast<size_t>(std::min<uint64_t>(gapLeft_, kGapChunk));
@@ -334,7 +350,7 @@ private:
                 gapLeft_ -= frames;
                 pos_ += frames;
                 if (skip_ >= frames) { skip_ -= frames; continue; }
-                pcm.assign(frames * info_.channels, 0.0f);
+                pcm.assign(frames * info_.channels, Sample(0));
                 gap = true;
                 return true;
             }
@@ -345,8 +361,9 @@ private:
                 errors_ = false;
                 pos_ += blockFrames_;
                 frames = blockFrames_;
-                if (blockFits_) pcm.swap(block_);
-                else { pcm.assign(frames * info_.channels, 0.0f); gap = true; }   // más csatornaszámú vagy mintavételű keret a fájlban
+                if (!blockFits_) { pcm.assign(frames * info_.channels, Sample(0)); gap = true; }   // más csatornaszámú vagy mintavételű keret a fájlban
+                else if constexpr (std::is_same_v<Sample, double>) pcm.swap(blockWide_);
+                else pcm.swap(block_);
                 return true;
             }
             if (ended_ || !create(nullptr)) return false;
@@ -400,6 +417,7 @@ private:
     bool errors_ = false;                    // hibát jelzett az utolsó kiadott keret óta
 
     std::vector<float> block_;               // a legutóbb kibontott keret
+    std::vector<double> blockWide_;          // ugyanez, ha a fájl széles (wide_)
     uint32_t blockFrames_ = 0;
     int64_t blockPos_ = 0;                   // a sorszáma szerinti hely
     bool blockFits_ = false, haveBlock_ = false, placed_ = false;

@@ -141,6 +141,10 @@ public:
     bool open(uint32_t rate, RenderFn render, std::string* error) override {
         return take([&] { return o_->open(rate, std::move(render), error); });
     }
+    bool openWide(uint32_t rate, RenderWideFn render, std::string* error) override {
+        return take([&] { return o_->openWide(rate, std::move(render), error); });
+    }
+    bool takesExact() const override { return open_ && o_->takesExact(); }
     bool openDop(uint32_t rate, RenderDopFn render, std::string* error) override {
         return take([&] { return o_->openDop(rate, std::move(render), error); });
     }

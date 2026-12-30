@@ -45,4 +45,30 @@ inline bool floatToInt(const float* in, uint8_t* out, size_t samples, int bits, 
     return exact;
 }
 
+/** 1.0 = teljes kivezérlés; 32 bites kód kerekítve, a tartományon kívül a szélső kód (nem fordul át), NaN helyén csend. */
+inline int32_t toInt32Code(double x) {
+    const double v = x * 2147483648.0;
+    if (v >= 2147483647.0) return INT32_MAX;
+    if (v <= -2147483648.0) return INT32_MIN;
+    return v == v ? static_cast<int32_t>(std::llround(v)) : 0;
+}
+
+/**
+ * Széles forrás (32 bites egész, 64 bites lebegőpontos) 32 bites egész kimenetre: out a lánc kimenete, exact a hozzá tartozó pontos
+ * minta (NaN: nincs). A pontos érték csak akkor megy ki, ha a float-ra kerekítve bitre a lánc kimenete, vagyis ha a jelhez semmi nem
+ * nyúlt; minden más mintánál a lánc kimenete szól, mint a floatToInt()-nél. Ezért a szint a lánc kimenetétől legfeljebb fél
+ * float-lépéssel térhet el: ez a hangerő-védelem.
+ * false, ha valamelyik minta nem esett pontosan a rácsra.
+ */
+inline bool exactToInt32(const float* out, const double* exact, uint8_t* dst, size_t samples) {
+    bool grid = true;
+    for (size_t i = 0; i < samples; ++i) {
+        const double v = static_cast<float>(exact[i]) == out[i] ? exact[i] : static_cast<double>(out[i]);
+        const int32_t s = toInt32Code(v);
+        if (s != v * 2147483648.0) grid = false;
+        std::memcpy(dst + i * 4, &s, 4);
+    }
+    return grid;
+}
+
 } // namespace ee_analyzer::pcm
