@@ -75,6 +75,9 @@ public:
     bool item(const std::string& id, QueueItem& out) const;
     /** Hálózati cím-e (ez csak a program futása alatt él, listába nem menthető). */
     bool isUrl(const std::string& id) const;
+    /** Egy film mappájának (filmFolder) többi filmje tételként. Ezek is lejátszhatók, de a „legutóbb megnyitottak” közé csak elinduláskor kerülnek. */
+    PlayQueue::Beside beside(const FilmFolder& f);
+    static constexpr size_t kMaxBeside = 200;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
     /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */
@@ -95,6 +98,19 @@ public:
     /** A filmhez választott külön hangfájl útvonala; üres: a film saját hangja. */
     std::string audioFile(const std::string& id) const;
     void setAudioFile(const std::string& id, const std::string& path);
+    /** Egy választott hangsáv vagy felirat: a nyelve és a neve, mert a sorszáma részenként más lehet. off: kikapcsolt felirat. */
+    struct Voice {
+        std::string lang, title;
+        bool off = false;
+        bool empty() const { return !off && lang.empty() && title.empty(); }
+    };
+    /**
+     * Sorozat (sameSeries) részén választott hang vagy felirat: a többi része is ezt kapja, ha ahhoz nincs saját. Üres: nincs választás. Hálózati címnél nem
+     * jegyzi meg. Ha a fájlnévben csak sorszám van („01 Cím”), a sorozatot a mappa jelenti.
+     */
+    void setSeriesVoice(const std::string& id, bool audio, const Voice& v);
+    Voice seriesVoice(const std::string& id, bool audio) const;
+    static constexpr size_t kMaxSeries = 50;
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
@@ -125,6 +141,10 @@ private:
     Save save_;
     std::function<bool(const std::string&, std::string&)> library_;
     std::vector<Entry> items_;   // elöl a legutóbb használt
+    std::vector<std::pair<std::string, std::string>> beside_;   // a legutóbb kért mappa filmjei: azonosító, útvonal (a sor újraindítás után is ismerje)
+    struct Series { std::string title, dir; Voice audio, sub; };   // dir: csak ha a névben nincs sorozatnév
+    static bool ofSeries(const Series& s, const std::string& path);
+    std::vector<Series> series_;   // elöl a legutóbb használt; title: egy része
     bool resume_ = true;
     bool night_ = false;
     Settings subStyle_;                               // ami eltér az alapértéktől
@@ -272,6 +292,9 @@ private:
     std::string detailsGuest_;         // ugyanez a sávok és a fejezetek címe nélkül
     size_t chapters_ = 0;
     std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
+    struct Track { int id; bool audio; VideoStore::Voice voice; };
+    std::vector<Track> tracks_;        // a hang- és feliratsávok
+    void keepVoiceLocked(const std::string& key);   // a sorozat többi részének
     std::vector<int> textSubs_;        // a szöveges feliratsávok: második feliratnak csak ilyen választható
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
     std::string audioFile_;            // a külön hangfájl útvonala; az állapotba csak a neve kerül

@@ -22,12 +22,15 @@
  *   azonnal leáll; zene előtt a videó leállítást kap, és a zene csak a visszajelzése után indul, a sor saját szálán (a
  *   hívó, pl. a híd szála nem vár). A film vége után, és ha zene után videó következik, szintén a saját szál lép tovább;
  *   a FilePlayer (és a streamer) ilyenkor „nincs következő” választ kap.
+ * - Egyetlen film indításakor a mappájának többi filmje is a sorba kerül (QueueItem::beside). Ezek közt léptetni lehet, de a film
+ *   végén magától csak a sorozat következő része indul (seriesFollows); amit a felhasználó maga tett a sorba, az mindig.
  */
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <string>
@@ -36,6 +39,7 @@
 #include <vector>
 
 #include "file_player.hpp"
+#include "film_folder.hpp"
 #include "play_stats.hpp"
 
 namespace ee_analyzer::player {
@@ -46,6 +50,7 @@ struct QueueItem {
     double duration = 0.0;
     /** A sorban mindig az azonosítóból jön (kindOf): a „v_” kezdetű a VideoStore videója. */
     Kind kind = Kind::Music;
+    bool beside = false;   // nem kérték: a megnyitott film mappájából került a sorba
     static Kind kindOf(const std::string& id) { return id.rfind("v_", 0) == 0 ? Kind::Video : Kind::Music; }
 };
 /** A tétel, ahogy a nem jogosult eszköz látja: a filmnek csak az azonosítója és a hossza marad. */
@@ -120,6 +125,16 @@ public:
 
     /** Új sor és lejátszás a start indexű tételtől (nem nyitható tételnél a következőtől). Keverésnél a start az első. */
     bool play(std::vector<QueueItem> items, size_t start, std::string* error = nullptr);
+    /** Egy film szomszédai a mappájában, a film előtt és után állók. */
+    struct Beside { std::vector<QueueItem> before, after; };
+    using ReadFolder = std::function<FilmFolder(const std::atomic<bool>& cancel)>;
+    /**
+     * Az imént egyedül elindított film szomszédainak hozzáadása később: a read (a lemezt olvassa) külön szálon fut, a film közben megy; utána a
+     * use készít belőle tételeket. Ha közben a sor megváltozott, nem történik semmi. Új kérés a még el nem kezdett régit leváltja.
+     * A read csak a saját adataihoz nyúlhat: ha egy elakadt meghajtón áll, a sor megszűnése nem várja meg.
+     */
+    void addBeside(ReadFolder read, std::function<Beside(const FilmFolder&)> use);
+    static constexpr int kBesideStopMs = 300;    // a megszűnés legfeljebb ennyit vár a mappa olvasására
     /** Új sor beállítása a start indexű tételtől, azonnali lejátszás nélkül. */
     bool load(std::vector<QueueItem> items, size_t start, std::string* error = nullptr);
     /** Ugrás a sor egy tételére. */
@@ -262,9 +277,16 @@ private:
 
     /** Az i. tétel után következő indexe (ismétlés szerint); -1: nincs. */
     int nextIndexLocked(size_t i) const;
+    /**
+     * Ami az i. tétel végén magától indul: a sorozat következő része, különben a következő kért tétel (a mappából hozzávett idegen film soha). Az
+     * egész sor ismétlésénél utána az első kért tétel, sorozatnál az első része. failed: a tétel hibás volt, önmaga ne ismétlődjön.
+     */
+    int autoNextLocked(size_t i, bool failed = false) const;
+    /** A b tétel az a után a sorozat következő része-e; padded: a sorban van vezető nullás sorszám. */
+    bool followsLocked(size_t a, size_t b, bool padded) const;
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
-    /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át). */
+    /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át; 0: egyet sem). */
     bool openIndex(size_t index, int dir, std::string* error);
     /** Az openIndex törzse; gen: ha közben újabb indítás jött, nem csinál semmit. */
     bool openNow(size_t index, int dir, std::string* error, uint64_t gen);
@@ -319,6 +341,11 @@ private:
     std::condition_variable tickCv_;
     bool quit_ = false;
     std::thread tick_;
+
+    struct BesideWork;                           // a mappaolvasó szállal közös; a szál a sor megszűnése után is élhet
+    static void besideLoop(std::shared_ptr<BesideWork> w);
+    void insertBeside(uint64_t uid, Beside b);
+    std::shared_ptr<BesideWork> beside_;         // az első kéréskor indul
 };
 
 } // namespace ee_analyzer::player

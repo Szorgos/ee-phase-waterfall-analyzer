@@ -201,6 +201,27 @@ static void testSources() {
     CHECK(titles(r.ask("{\"type\":\"playlist_create\",\"name\":\"Sorbol\",\"source\":\"queue\"}")) == "dal 2" && !has(r.listsDoc, "halozati"), "a sorból mentett listába hálózati film nem kerül");
 }
 
+static void testBeside() {
+    std::printf("[3b] A mappából hozzávett film a listában már rendes tétel\n");
+    Rig r;
+    player::QueueItem asked, extra;
+    r.videos.item(r.video("dal 3"), asked);
+    r.videos.item(r.video("Titkos hajnal"), extra);
+    extra.beside = true;   // a kért film mappájából került a sorba
+    r.q.load({ asked, extra }, 0);
+    const std::string id = idOf(r.ask("{\"type\":\"playlist_create\",\"name\":\"A\",\"source\":\"queue\"}"));
+    r.ask("{\"type\":\"playlist_add\",\"id\":\"" + id + "\",\"source\":\"queue\"}");
+    player::Playlist p;
+    CHECK(r.q.items()[1].beside && r.lists.get(id, p) && p.items.size() == 4 && std::none_of(p.items.begin(), p.items.end(), [](const auto& it) { return it.beside; }) && !has(r.listsDoc, "beside"),
+          "létrehozáskor és hozzáadáskor sem marad rajta a jel");
+    r.ask("{\"type\":\"queue_load\",\"source\":\"playlist\",\"id\":\"" + id + "\"}");
+    CHECK(r.q.size() == 4 && !r.q.items()[1].beside, "a listából indítva sem: a lista végigmegy");
+    r.ask("{\"type\":\"queue_play\",\"sources\":[{\"source\":\"videos\",\"ids\":[\"" + asked.id + "\"]}]}");
+    CHECK(r.q.size() == 1, "több forrásként kért egyetlen film mellé nem kerül más");
+    r.ask("{\"type\":\"queue_play\",\"source\":\"videos\",\"ids\":[\"" + asked.id + "\"]}");
+    CHECK(r.q.size() == 2, "egyetlen film indításakor a mappája filmjei is a sorba kerülnek");
+}
+
 static void testFilmInList() {
     std::printf("[4] Film a listában: hossz, hely, hiányzó fájl, régi mentés, vendég\n");
     Rig r;
@@ -312,6 +333,7 @@ int main() {
     testAlbumToList();
     testFolder();
     testSources();
+    testBeside();
     testFilmInList();
     testEdit();
     std::error_code ec;

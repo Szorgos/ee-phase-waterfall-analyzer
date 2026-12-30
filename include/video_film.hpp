@@ -284,6 +284,9 @@ private:
     static constexpr int64_t kLoading = -1;
     int wantAid_ = 0, wantSid_ = 0;   // a megnyitáskor kért sáv (0: a libmpv választ); a libmpv a választás előtt nem adja vissza
     int userAid_ = 0;                 // a film saját sávjai közül választott (0: a libmpv választ)
+    struct Like { std::string lang, title; };
+    Like likeAudio_, likeSub_;        // a sorozat másik részén választott nyelv; üres: nincs
+    int likeTrack(const char* type, const Like& like);
     std::string device_, soundId_;    // a motor által kért kimenet, és a legutóbb szóló hangsáv (üres: a film még nem szólt)
     int soundTries_ = 0;              // hányszor próbáltuk visszahozni az elveszett hangot
     clock::time_point soundBy_{};     // ekkor nézzük meg (újra), szól-e
