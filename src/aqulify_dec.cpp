@@ -286,7 +286,7 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
         std::vector<float> buf(kReadChunkFrames * ch);
         uint64_t totalIn = 0;
         for (;;) {
-            const size_t got = dec->read(buf.data(), kReadChunkFrames);
+            const size_t got = player::readFinite(*dec, buf.data(), kReadChunkFrames);
             if (got == 0) break;
             if (totalIn + got > opt.maxFrames) {
                 res.status = "FRAME_LIMIT";
@@ -395,12 +395,12 @@ int decodeSingle(const std::string& inPath, const std::string& outPath, const Op
     uint64_t dataBytes = 0;
 
     for (;;) {
-        const size_t got = wide ? dec->readWide(exact.data(), kReadChunkFrames) : dec->read(buf.data(), kReadChunkFrames);
+        const size_t got = wide ? player::readFiniteWide(*dec, exact.data(), buf.data(), kReadChunkFrames) : player::readFinite(*dec, buf.data(), kReadChunkFrames);
         if (got == 0) break;
         const uint64_t chunkSamples = static_cast<uint64_t>(got) * ch;
         const uint64_t chunkBytes = chunkSamples * (outBits / 8u);
         if (wide) {
-            for (size_t i = 0; i < static_cast<size_t>(chunkSamples); ++i) buf[i] = std::clamp(static_cast<float>(exact[i]), -limit, limit);
+            for (size_t i = 0; i < static_cast<size_t>(chunkSamples); ++i) buf[i] = std::clamp(buf[i], -limit, limit);
             if (asInt) {
                 pcm::exactToInt32(buf.data(), exact.data(), packed.data(), static_cast<size_t>(chunkSamples));
             } else {
