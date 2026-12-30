@@ -7889,8 +7889,19 @@ static void testTerminateOwnProcesses() {
     int st = 0;
     CHECK(waitpid(a, &st, 0) == a && WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "a megnevezett folyamat SIGTERM-mel leállt");
     CHECK(waitpid(b, &st, WNOHANG) == 0, "a más nevű folyamat fut tovább");
-    kill(b, SIGKILL);
-    waitpid(b, &st, 0);
+    const auto waited = [&](int limitMs) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const int n = terminateOwnProcesses(other.c_str(), limitMs);
+        return n == 1 ? std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() : -1.0;
+    };
+    std::thread reaper([&] { int s = 0; waitpid(b, &s, 0); });   // a kilépett gyermek enélkül a folyamatlistában maradna
+    const double quick = waited(20000);
+    reaper.join();
+    CHECK(quick >= 0.0 && quick < 15.0, "a várakozás a kilépésig tart (%.2f s)", quick);
+    const pid_t c = startNamed(other);   // nem takarított gyermek: a határidőig látszik
+    const double slow = waited(300);
+    CHECK(slow >= 0.3 && slow < 15.0, "a várakozásnak vége a határidőnél (%.2f s)", slow);
+    waitpid(c, &st, 0);
 }
 #endif
 

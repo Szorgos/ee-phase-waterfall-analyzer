@@ -254,8 +254,11 @@ export async function pickNativeVideoFile(): Promise<string | null> {
 }
 
 export interface NativeLifecycleHandlers {
-  /** `engineRunning`: az ablak szerint fut-e a motor (macOS-en mindig). A kezelő dolga a jelzés (ackNativeClose). */
-  onRequestClose?: (engineRunning?: boolean) => void;
+  /**
+   * `engine`: az ablak szerint fut-e a motor (macOS-en mindig), vagy épp kilép, mert a felhasználó a tálcán kilépett. A
+   * kezelő dolga a jelzés (ackNativeClose).
+   */
+  onRequestClose?: (engine?: boolean | "exiting") => void;
   onOccludedChange?: (hidden: boolean) => void;
 }
 
@@ -265,9 +268,9 @@ export function bindNativeLifecycle(handlers: NativeLifecycleHandlers): () => vo
   const prevClose = window.aqRequestClose;
   const prevOccluded = window.aqSetOccluded;
 
-  window.aqRequestClose = (engineRunning) => {
+  window.aqRequestClose = (engine) => {
     if (handlers.onRequestClose) {
-      handlers.onRequestClose(engineRunning);
+      handlers.onRequestClose(engine);
     } else {
       closeNativeWindow("quit");
     }

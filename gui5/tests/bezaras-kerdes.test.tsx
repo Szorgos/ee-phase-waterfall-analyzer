@@ -12,6 +12,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { CLOSE_WAIT_MS } from "@/ws/closeFlow";
 import type { ServerMessage } from "@/ws/protocol";
 import { startEngineSession } from "@/ws/session";
+import { useDspStore } from "@/store/dspStore";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,8 +33,8 @@ let acks: number;
 
 const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 /** A bezáró gomb, ahogy az ablak kérdez (include/aq_window_close.hpp) */
-const pressClose = async (engineRunning?: boolean) => {
-  await act(async () => window.aqRequestClose!(engineRunning));
+const pressClose = async (engine?: boolean | "exiting") => {
+  await act(async () => window.aqRequestClose!(engine));
   await wait(0);
 };
 const question = () => document.querySelector<HTMLElement>('[data-testid="dialog-close"]');
@@ -176,5 +177,34 @@ describe("nem futó motor", () => {
     await pressClose(false);
     expect(question()).toBeTruthy();
     expect(answers).toEqual([]);
+  });
+});
+
+describe("kilépés a tálcáról", () => {
+  it.each(["ask", "quit"] as const)("%s beállításnál, futó motorral is kérdés nélkül zár, és a függő állítás kimegy", async (pref) => {
+    useSystemStore.setState({ closePref: pref });
+    useAppStore.setState({ connectionPhase: "connected" });
+    useDspStore.setState({
+      presetsDoc: { version: 1, active: "A", presets: { A: { kind: "manual", bands: [{ type: 1, mode: 0, slope: 0, freq: 100, gain: 2, q: 1, width: 4 }], preamp: 0, eqMode: 0 } } },
+      editZone: 0,
+    });
+    useDspStore.getState().selectPreset("A");
+    useDspStore.getState().updateActiveBands((prev) => prev.map((b) => ({ ...b, gain: -6 })));
+    const savedGain = () => useDspStore.getState().presetsDoc.presets.A!.bands[0]!.gain;
+    expect(savedGain()).toBe(2);
+    await pressClose("exiting");
+    expect(savedGain()).toBe(-6);
+    await wait(CLOSE_WAIT_MS + 50);
+    expect(answers).toEqual(["tray"]);
+    expect(question()).toBeNull();
+  });
+
+  it("a látható kérdés eltűnik, „cancel” nélkül", async () => {
+    await pressClose(true);
+    expect(question()).toBeTruthy();
+    await pressClose("exiting");
+    await wait(CLOSE_WAIT_MS + 50);
+    expect(question()).toBeNull();
+    expect(answers).toEqual(["tray"]);
   });
 });

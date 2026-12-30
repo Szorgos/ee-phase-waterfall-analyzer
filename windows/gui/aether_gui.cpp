@@ -41,6 +41,7 @@ static std::wstring g_browserDataDir;
 #include "external_url_allow.hpp"
 #include "../common/browser_data.hpp"
 #include "../common/eqapo_paths.hpp"
+#include "../common/gui_window.hpp"
 #include "keep_awake.hpp"
 #include "video_package_win.hpp"
 #include "video_window_win.hpp"
@@ -133,17 +134,7 @@ int openInBrowser(const std::wstring& guiFolder) {
 }
 
 /** A már nyitott ablakunk (bármelyik verzióé); nullptr: nincs. */
-HWND findExistingWindow() {
-    HWND w = nullptr;
-    // A címsorban a verzió is ott van: a saját (webview) ablakot a cím eleje azonosítja, bármelyik verzióé
-    while ((w = FindWindowExW(nullptr, w, L"webview", nullptr)) != nullptr) {
-        wchar_t title[64];
-        GetWindowTextW(w, title, 64);
-        if (wcsncmp(title, kTitle, wcslen(kTitle)) != 0) continue;
-        return w;
-    }
-    return nullptr;
-}
+HWND findExistingWindow() { return ee_analyzer::win::nextGuiWindow(nullptr); }
 
 /** Ha már nyitva van egy ablakunk, előtérbe hozzuk. */
 bool activateExistingWindow() {
@@ -391,13 +382,16 @@ LRESULT CALLBACK closeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
-    if (msg == WM_CLOSE && g_view) {
-        const auto act = g_winClose.request();
-        if (act == aq_window_close::Controller::Action::ask) {
-            g_view->eval(aq_window_close::askScript(engineRunning()));
-            SetTimer(hwnd, kCloseTimerId, aq_window_close::kAnswerMs, closeTimer);
+    const bool exiting = msg == ee_analyzer::win::guiExitMessage();   // a tálca „Kilépés” pontja
+    if (exiting && !IsWindowEnabled(hwnd)) return 0;                  // nyitott fájlválasztó alól az ablak nem zárható be
+    if ((msg == WM_CLOSE || exiting) && g_view) {
+        using namespace aq_window_close;
+        const auto act = exiting ? g_winClose.exit() : g_winClose.request();
+        if (act == Controller::Action::ask) {
+            g_view->eval(askScript(exiting ? Engine::exiting : engineRunning() ? Engine::running : Engine::stopped));
+            SetTimer(hwnd, kCloseTimerId, kAnswerMs, closeTimer);
         }
-        if (act != aq_window_close::Controller::Action::close) return 0;
+        if (exiting || act != Controller::Action::close) return 0;
     }
     if (msg == WM_DESTROY) g_video.reset();   // a film és a képréteg az ablak előtt
     const LRESULT r = CallWindowProcW(g_origWndProc, hwnd, msg, wp, lp);

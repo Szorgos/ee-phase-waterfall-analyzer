@@ -9,6 +9,8 @@ Hang és motor nincs. Esetek:
   2. ugyanez, de a lap az újabb kérdésre válaszol
   3. a lap jelez, de nem válaszol: az ablak nyitva marad (a kérdés látszik)
   4. a motor közben kilépett: a lap megtudja, és az első bezárásra zár
+  5. „Kilépés” a tálcáról (SIGTERM): a lap a látható kérdés alatt is menthet még, utána az ablak zárul
+  6. ugyanez néma lappal: az ablak akkor is zárul
 """
 import ctypes
 import ctypes.util
@@ -135,6 +137,35 @@ case("1. eltűnt kérdés, utána néma lap", "if (n === 1) ack();", lost)
 case("2. eltűnt kérdés, az újra megválaszolva", "ack(); if (n === 2) say('tray');", lost)
 case("3. látható kérdés", "ack();", asked)
 case("4. a motor kilépett", "ack(); if (engine === false) say('tray');", engine_gone)
+
+
+
+def tray_exit(proc, win, engine):
+    press_close(win)
+    check(not closes(proc, 1), "a kérdés látszik")
+    engine.settimeout(5)
+    proc.terminate()
+    saved = False
+    try:
+        while not saved:   # az ablak indulásakor és kérdéskor ellenőrzi a portot: azok üres kapcsolatok
+            conn = engine.accept()[0]
+            conn.settimeout(5)
+            saved = conn.recv(100).startswith(b"GET /mentes")
+            conn.close()
+    except OSError:
+        pass
+    check(saved, "a lap a bezárás előtt még üzen a motornak")
+    check(closes(proc, 6) and proc.returncode == 0, "az ablak rendben zárul")
+
+
+def tray_exit_silent(proc, _win, _engine):
+    proc.terminate()
+    proc.terminate()
+    check(closes(proc, 6) and proc.returncode == 0, "az ablak rendben zárul")
+
+
+case("5. kilépés a tálcáról", f"ack(); if (engine === 'exiting') {{ new WebSocket('ws://127.0.0.1:{PORT}/mentes'); setTimeout(() => say('tray'), 300); }}", tray_exit)
+case("6. kilépés a tálcáról, néma lap", "ack();", tray_exit_silent)
 
 print("\n" + ("SIKERTELEN" if failed else "MINDEN TESZT SIKERES") + f" ({failed} hiba)")
 sys.exit(1 if failed else 0)

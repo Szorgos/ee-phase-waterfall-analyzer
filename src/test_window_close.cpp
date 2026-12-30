@@ -38,9 +38,23 @@ int main() {
         c.allow();
         check(c.request() == Action::close, "a válasz után az ablak zárul");
     }
-    check(std::string(aq_window_close::askScript(true)).find("aqRequestClose(true)") != std::string::npos &&
-              std::string(aq_window_close::askScript(false)).find("aqRequestClose(false)") != std::string::npos,
-          "a lap megtudja, fut-e a motor");
+    {   // kilépés a tálcáról
+        Controller c;
+        c.request();
+        const int question = c.ticket();
+        c.answered();
+        check(c.exit() == Action::ask && c.ticket() != question, "kilépés a tálcáról: a látszó kérdés mellett is szól a lapnak");
+        c.answered();
+        check(c.exit() == Action::wait && c.request() == Action::wait, "kilépés közben az ismételt kérés vár");
+        check(!c.expired(question) && c.expired(c.ticket()), "a határidő végén az ablak a lap jelzése után is zárul");
+        check(c.request() == Action::close && c.exit() == Action::close, "utána minden kérés zár");
+    }
+    using aq_window_close::askScript;
+    using aq_window_close::Engine;
+    check(std::string(askScript(Engine::running)).find("aqRequestClose(true)") != std::string::npos &&
+              std::string(askScript(Engine::stopped)).find("aqRequestClose(false)") != std::string::npos &&
+              std::string(askScript(Engine::exiting)).find("aqRequestClose('exiting')") != std::string::npos,
+          "a lap megtudja, fut-e a motor, vagy épp kilép");
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;

@@ -264,13 +264,16 @@ gboolean closeTimeout(gpointer ticket) {
     return G_SOURCE_REMOVE;
 }
 
+void askPage(gpointer window, aq_window_close::Engine engine) {
+    g_closeWindow = GTK_WINDOW(window);
+    if (g_wv) g_wv->eval(aq_window_close::askScript(engine));
+    g_timeout_add(aq_window_close::kAnswerMs, closeTimeout, GINT_TO_POINTER(g_winClose.ticket()));
+}
+
 gboolean onWindowDelete(GtkWidget* window, GdkEvent*, gpointer view) {
+    using aq_window_close::Engine;
     const auto act = g_winClose.request();
-    if (act == aq_window_close::Controller::Action::ask) {
-        g_closeWindow = GTK_WINDOW(window);
-        if (g_wv) g_wv->eval(aq_window_close::askScript(engineReachable()));
-        g_timeout_add(aq_window_close::kAnswerMs, closeTimeout, GINT_TO_POINTER(g_winClose.ticket()));
-    }
+    if (act == aq_window_close::Controller::Action::ask) askPage(window, engineReachable() ? Engine::running : Engine::stopped);
     if (act != aq_window_close::Controller::Action::close) return TRUE;   // a felület válaszáig az ablak nyitva marad
     g_closeWindow = nullptr;
 #ifdef AQ_HAVE_VIDEO_WINDOW
@@ -284,11 +287,10 @@ gboolean onWindowDelete(GtkWidget* window, GdkEvent*, gpointer view) {
     return FALSE;   // a bezárás folytatódik (az ablak megszűnik, a program kilép)
 }
 
-/** SIGTERM / SIGINT: az ablak kérdés nélkül zárul (a motor fut tovább). */
+/** SIGTERM (a tálca „Kilépés” pontja is ezt küldi) / SIGINT: a lap ment, és az ablak kérdés nélkül zárul. */
 gboolean onQuitSignal(gpointer window) {
-    g_winClose.allow();
-    gtk_window_close(GTK_WINDOW(window));
-    return G_SOURCE_REMOVE;
+    if (g_winClose.exit() == aq_window_close::Controller::Action::ask) askPage(window, aq_window_close::Engine::exiting);
+    return G_SOURCE_CONTINUE;   // ismételt jelzés se állítsa le a programot mentés közben
 }
 
 /**
