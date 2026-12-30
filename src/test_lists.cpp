@@ -112,6 +112,23 @@ static void testQueueGuest() {
     CHECK(titles(r.ask("{\"type\":\"queue_get\"}", true)) == "Titkos hajnal", "a rendszergazda jogú telefon látja a címet");
 }
 
+static void testNowPlaying() {
+    std::printf("[1c] A „most szól” mező a vendégnek\n");
+    media::Info m;
+    m.available = m.video = m.playing = true;
+    m.app = "Aqulify";
+    m.title = "Titkos \\ \"kapcsok\" {title}";
+    m.artist = "Titkos E";
+    m.album = "Titkos A";
+    m.duration = 100;
+    const std::string s = media::hideFilm(media::toJson(m));
+    const json::Value a = J(s), b = J(media::toJson(m));
+    CHECK(!has(s, "Titkos") && !has(s, "kapcsok") && a.get("title")->str == "Film" && a.get("artist")->str.empty() && a.get("album")->str.empty() && a.obj.size() == b.obj.size() &&
+          a.get("duration")->num == 100 && a.get("playing")->b, "film: cím nélkül, a többi mező megmarad");
+    m.video = false;
+    CHECK(media::hideFilm(media::toJson(m)) == media::toJson(m) && media::hideFilm("{\"available\":false}") == "{\"available\":false}", "zene és üres sáv: bájtra ugyanaz");
+}
+
 static void testAlbumToList() {
     std::printf("[1b] Album hozzáadása listához, ahogy a felület küldi (az id a lista, az album az ids-ben)\n");
     Rig r;
@@ -291,6 +308,7 @@ int main() {
     for (const char* n : { "Vegyes/dal 2.wav", "Vegyes/dal 10.wav", "Vegyes/Resz 10/ket.wav", "Vegyes/Resz 2/egy.wav", "Csak almappa/Belso/bent.wav" }) wav(g_dir / n);
     for (const char* n : { "Vegyes/dal 3.mkv", "Vegyes/Titkos hajnal.mkv", "Vegyes/Resz 2/masodik.mp4", "Csak almappa/Belso/mozi.mkv" }) film(g_dir / n);
     testQueueGuest();
+    testNowPlaying();
     testAlbumToList();
     testFolder();
     testSources();

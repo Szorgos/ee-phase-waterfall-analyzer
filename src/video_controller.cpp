@@ -579,6 +579,7 @@ void VideoController::stopLocked(Out& o, const char* error) {
     tooLoud_ = false;
     loopA_ = loopB_ = -1.0;
     detailsJson_.clear();
+    detailsGuest_.clear();
     chapters_ = 0;
     settings_.clear();
     audioFile_.clear();
@@ -958,6 +959,7 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
     if (t != token_ || client != client_ || st_ == St::Error) return;
     lastEvent_ = clock::now();
     if (ev == "loaded") {
+        std::string hidden;   // a címek nélküli változat: ugyanaz, üres címekkel
         duration_ = std::max(0.0, number(msg.get("duration")));
         std::string s = ",\"width\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("width")), 0.0, 100000.0))) +
                         ",\"height\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("height")), 0.0, 100000.0))) +
@@ -966,27 +968,33 @@ void VideoController::eventLocked(uint64_t client, const json::Value& msg, Out& 
                         ",\"hwdec\":" + q(text(msg.get("hwdec"), 32)) + (msg.get("gpu") ? ",\"gpu\":" + q(text(msg.get("gpu"), 80)) : "") +
                         ",\"aid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("aid")), 0.0, 9999.0))) +
                         ",\"sid\":" + std::to_string(static_cast<int>(std::clamp(number(msg.get("sid")), 0.0, 9999.0))) + ",\"tracks\":[";
+        hidden = s;
+        const auto both = [&](const std::string& t) { s += t; hidden += t; };
         size_t n = 0;
         textSubs_.clear();
         if (const json::Value* a = msg.get("tracks"); a && a->type == json::Value::Type::Array)
             for (const auto& x : a->arr) {
                 const std::string kind = text(x.get("kind"), 16);
                 if ((kind != "audio" && kind != "sub" && kind != "video") || n >= kMaxTracks) continue;
-                s += (n++ ? ",{" : "{") + std::string("\"id\":") + std::to_string(static_cast<int>(std::clamp(number(x.get("id")), 0.0, 9999.0))) +
-                     ",\"kind\":" + q(kind) + ",\"lang\":" + q(text(x.get("lang"), 16)) + ",\"title\":" + q(text(x.get("title"))) +
-                     ",\"codec\":" + q(text(x.get("codec"), 32)) +
+                both((n++ ? ",{" : "{") + std::string("\"id\":") + std::to_string(static_cast<int>(std::clamp(number(x.get("id")), 0.0, 9999.0))) +
+                     ",\"kind\":" + q(kind) + ",\"lang\":" + q(text(x.get("lang"), 16)) + ",\"title\":\"");
+                s += media::jsonEscape(text(x.get("title")));
+                both("\",\"codec\":" + q(text(x.get("codec"), 32)) +
                      ",\"channels\":" + std::to_string(static_cast<int>(std::clamp(number(x.get("channels")), 0.0, 64.0))) +
-                     (x.get("playable") && !boolean(x.get("playable")) ? ",\"playable\":false}" : "}");
+                     (x.get("playable") && !boolean(x.get("playable")) ? ",\"playable\":false}" : "}"));
                 if (kind == "sub" && !pictureSub(text(x.get("codec"), 32))) textSubs_.push_back(static_cast<int>(std::clamp(number(x.get("id")), 0.0, 9999.0)));
             }
-        s += "],\"chapters\":[";
+        both("],\"chapters\":[");
         chapters_ = 0;
         if (const json::Value* a = msg.get("chapters"); a && a->type == json::Value::Type::Array)
             for (const auto& x : a->arr) {
                 if (chapters_ >= kMaxChapters) break;
-                s += (chapters_++ ? ",{" : "{") + std::string("\"t\":") + num(number(x.get("t"))) + ",\"title\":" + q(text(x.get("title"))) + "}";
+                both((chapters_++ ? ",{" : "{") + std::string("\"t\":") + num(number(x.get("t"))) + ",\"title\":\"");
+                s += media::jsonEscape(text(x.get("title")));
+                both("\"}");
             }
         detailsJson_ = s + "]";
+        detailsGuest_ = hidden + "]";
         if (st_ == St::Opening) {
             store_.started(item_.id);
             st_ = wantPlay_ ? St::Playing : St::Paused;
@@ -1151,7 +1159,7 @@ void VideoController::set(const json::Value& msg, bool remote) {
     run(o);
 }
 
-std::string VideoController::stateJson(bool remote) const {
+std::string VideoController::stateJson(bool remote, bool guest) const {
     std::lock_guard<std::mutex> lk(m_);
     const Host* h = client_ ? const_cast<VideoController*>(this)->hostLocked(client_) : const_cast<VideoController*>(this)->bestHostLocked();
     std::string s = std::string("{\"type\":\"video_state\",\"host\":") + (h ? "true" : "false") + ",\"ready\":" + (h && h->ready ? "true" : "false") +
@@ -1159,11 +1167,11 @@ std::string VideoController::stateJson(bool remote) const {
     if (!error_.empty()) s += ",\"error\":" + q(error_);
     if (!errorCodec_.empty()) s += ",\"codec\":" + q(errorCodec_);
     if (token_ != 0) {
-        s += ",\"id\":" + q(item_.id) + ",\"title\":" + q(item_.title) + ",\"duration\":" + num(duration_) + ",\"position\":" +
+        s += ",\"id\":" + q(item_.id) + ",\"title\":" + q(guest ? hiddenFilm(item_).title : item_.title) + ",\"duration\":" + num(duration_) + ",\"position\":" +
              num(positionLocked()) + ",\"playing\":" + (st_ == St::Playing && advancing_ ? "true" : "false") + ",\"resumedAt\":" + num(startedAt_);
         if (tooLoud_) s += ",\"tooLoud\":true";
         if (const auto it = settings_.find("crop"); !cropJson_.empty() && it != settings_.end() && it->second == "\"auto\"") s += ",\"crop\":" + cropJson_;
-        s += detailsJson_;
+        s += guest ? detailsGuest_ : detailsJson_;
         s += ",\"settings\":" + settingsJson(settings_);
         if (!remote && !audioFile_.empty()) s += ",\"audioFile\":{\"name\":" + q(fileName(audioFile_)) + (audioMissing_ ? ",\"missing\":true}" : ",\"missing\":false}");
         if (h && can(*h, "mini")) s += std::string(",\"mini\":") + (mini_ ? "true" : "false") + (mini_ && !miniTop_ ? ",\"miniTop\":false" : "");

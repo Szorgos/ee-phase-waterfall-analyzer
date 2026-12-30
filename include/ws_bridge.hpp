@@ -251,7 +251,7 @@ struct BridgeCallbacks {
     std::function<void(const json::Value& msg, bool remote)> videoSet;
     /** "video_list" a saját gépről vagy rendszergazda jogú eszközről; a válasz a relay sendTo()-ján jön, amikor kész. */
     std::function<void(uint64_t client)> videoList;
-    std::function<std::string(bool remote)> videoStateJson;   // remote: távoli eszköznek megy
+    std::function<std::string(bool remote, bool guest)> videoStateJson;   // remote: távoli eszköznek megy; guest: nem rendszergazdának, címek nélkül
     std::function<uint64_t()> videoVersion;
     /** A felhasználó a Kompresszorhoz nyúl (be/ki, beállítás, A/B; bármely kimeneten): a setParams előtt hívódik. */
     std::function<void()> compressorTouched;
@@ -1014,6 +1014,7 @@ private:
     };
 
     bool nextPairAdmin_ = false;
+    bool videoAgain_ = false;                // egy eszköz joga változott: a film állapota (a címekkel vagy nélkülük) újra megy
 
     bool isClientAdmin(const Client& c) const {
         if (!c.remote) return true;
@@ -1258,9 +1259,12 @@ private:
                         broadcast(buildStateMessage("ir"));
                     }
                     pollLoadAdvisor();
-                    const std::string status = buildStatusMessage();
+                    std::string media;
+                    const std::string status = buildStatusMessage(&media);
+                    std::string away = status;   // a nem rendszergazda távoli eszközöké: a szóló film címe nélkül
+                    if (const std::string hidden = media::hideFilm(media); hidden != media) away.replace(away.find(media), media.size(), hidden);
                     for (auto& c : clients_)
-                        if (!c->claimPending) queueText(*c, status, true);
+                        if (!c->claimPending) queueText(*c, isClientAdmin(*c) ? status : away, true);
                     lastStatus = now;
                 }
                 // a lejátszási cél változott: a helyi kliensek megkapják (legfeljebb 4-szer másodpercenként)
@@ -1276,11 +1280,12 @@ private:
                 }
                 if (cb_.videoVersion && cb_.videoStateJson && now - lastVideo >= std::chrono::milliseconds(100)) {
                     lastVideo = now;
-                    if (const uint64_t v = cb_.videoVersion(); v != videoSent) {
+                    if (const uint64_t v = cb_.videoVersion(); v != videoSent || videoAgain_) {
                         videoSent = v;
-                        const std::string here = cb_.videoStateJson(false), away = cb_.videoStateJson(true);
+                        videoAgain_ = false;
+                        const std::string here = cb_.videoStateJson(false, false), away = cb_.videoStateJson(true, false), guest = cb_.videoStateJson(true, true);
                         for (auto& c : clients_)
-                            if (!c->claimPending && !c->line) queueText(*c, c->remote ? away : here);
+                            if (!c->claimPending && !c->line) queueText(*c, !c->remote ? here : isClientAdmin(*c) ? away : guest);
                     }
                 }
                 hb.beat("bridge: commands");
@@ -1978,7 +1983,7 @@ private:
                      "\",\"admin\":" + (curIsAdmin() ? "true" : "false") +
                      ",\"owner\":" + (curIsOwner() ? "true" : "false") + "}");
         sendText(buildStateMessage());
-        if (cb_.videoStateJson) sendText(cb_.videoStateJson(cl.remote));
+        if (cb_.videoStateJson) sendText(cb_.videoStateJson(cl.remote, !curIsAdmin()));
         cur_ = nullptr;
         if (cl.remote) broadcastRemoteState();   // a helyi felület látja, hogy az eszköz csatlakozott
         return true;
@@ -2628,6 +2633,7 @@ private:
                     break;
                 }
             }
+            videoAgain_ = true;
             // Az érintett, éppen csatlakozó eszköz azonnal megtudja az új jogot (különben csak újracsatlakozáskor látná)
             for (auto& c : clients_) {
                 if (c->remote && c->deviceId == id)
@@ -4791,7 +4797,8 @@ private:
         eqRespReady_.clear();
     }
 
-    std::string buildStatusMessage() const {
+    /** media: a "media" mező külön is. */
+    std::string buildStatusMessage(std::string* media = nullptr) const {
         std::string s = "{\"type\":\"status\"";
 #ifdef AQULIFY_VERSION
         s += ",\"version\":\"" AQULIFY_VERSION "\"";   // a felület ebből látja, ha a motor más verziójú
@@ -4818,6 +4825,7 @@ private:
         if (cb_.mediaJson) {
             const std::string m = cb_.mediaJson();
             if (!m.empty()) { s += ",\"media\":"; s += m; }
+            if (media) *media = m;
         }
         if (cb_.queueStatus) {
             const std::string q = cb_.queueStatus();

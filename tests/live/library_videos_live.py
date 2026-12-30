@@ -52,7 +52,8 @@ class Client(threading.Thread):
                     self.got.append((m.get("type"), body.decode() if isinstance(body, bytes) else body, m))
                     if m.get("type") == "video_open":
                         ev = lambda **e: self.send(type="video_event", token=m["token"], **e)
-                        ev(event="loaded", duration=600, width=1280, height=720, fps=24, vcodec="h264")
+                        ev(event="loaded", duration=600, width=1280, height=720, fps=24, vcodec="h264", tracks=[{"id": 1, "kind": "audio", "lang": "hu", "title": "Titkos sáv", "codec": "aac", "channels": 2}],
+                           chapters=[{"t": 0, "title": "Titkos kezdet"}, {"t": 60, "title": "Titkos vég"}])
                         ev(event="position", position=0, playing=True)
         except (EOFError, OSError):
             pass
@@ -165,10 +166,25 @@ check((c.ask("video_list", type="video_list") or {}).get("items") == [], "a kér
 p.send(type="queue_play", source="videos", ids=[vid])
 check(until(lambda: h.last("video_open")) and h.last("video_open")["path"] == film, "a rendszergazda távolról elindítja")
 until(lambda: (c.ask("video_list", type="video_list") or {}).get("items"))
+now = lambda x: ((x.last("status") or {}).get("media") or {})
+playing = lambda x: until(lambda: now(x).get("kind") == "video" and (x.last("video_state") or {}).get("chapters"))
+check(playing(p) and now(p)["title"] == "Titkos cím" and p.last("video_state")["title"] == "Titkos cím", "a rendszergazda telefonján a szóló film címe látszik")
 items = c.last("video_list")["items"]
 check(p.ask("video_list", type="video_list")["items"] == items, "a megnyitott filmek listáját a rendszergazda is látja")
 c.send(type="remote_set_admin", id=dev, admin=False)
 until(lambda: any(k == "machine" and m.get("admin") is False for k, _, m in p.got))
+until(lambda: now(p).get("title") == "Film" and p.last("video_state")["title"] == "Film", 4)
+st = p.last("video_state")
+check(now(p).get("title") == "Film" and st["title"] == "Film" and "Titkos" not in json.dumps([st, now(p)]) and [x["t"] for x in st["chapters"]] == [0, 60] and len(st["tracks"]) == 1,
+      "a jog elvétele után a vendég a szóló film, a fejezetek és a sávok címét sem kapja meg, a többit igen")
+c.send(type="remote_new_code")
+time.sleep(0.3)
+code = next(m["code"] for k, _, m in reversed(c.got) if k == "remote" and len(str(m.get("code", ""))) == 6)
+g = Client("/?pair=%s&client=aqulify_remote&name=Masik&app=%s" % (code, "cd" * 16), port=r.get("port", RPORT))
+until(lambda: g.last("video_state") and g.last("status"))
+check(bool(g.last("video_state")) and g.last("video_state")["status"] == "playing" and "Titkos" not in "".join(t for _, t, _ in g.got), "az újonnan csatlakozó vendég egyetlen üzenetben sem kap filmcímet")
+g.ws.s.close()
+check(now(c)["title"] == "Titkos cím" and c.last("video_state")["title"] == "Titkos cím", "a gép felülete közben mindent lát")
 check(p.ask("video_list", type="video_list") == {"type": "video_list", "items": [], "error": "remote"} and
       (p.ask("queue_result", type="queue_play", source="videos", ids=[vid]) or {}).get("error") == "remote", "a vendég a már megnyitott filmeket sem látja, és nem indíthatja")
 check(len(items) == 1 and items[0]["id"] == vid, "elindulás után, és csak az, ott van a megnyitott filmek között")
