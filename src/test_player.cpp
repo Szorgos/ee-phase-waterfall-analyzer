@@ -5482,6 +5482,165 @@ static int finish() {
     return g_fail ? 1 : 0;
 }
 
+/**
+ * [26] Kiürített szűrő után új bemenet (hibajelentés #161). A szám végén a lejátszó kiüríti a felmintavételező szűrőt; a
+ * libsoxr ezután csak alaphelyzetbe állítva fogad bemenetet, különben NULL címre ír. A várt kimenet minden útnál a
+ * külön, friss lejátszóval felvett A és B szám: így a régi szám maradéka és a hangerő-eltérés is kiderül. Tűrés: 1e-9
+ * (a libsoxr belső adagolásától a dupla pontosságú kerekítés eltérhet, mérve 3,5e-16; a 24 bites lépcső 1,2e-7).
+ * eset: 0 = mind; különben csak az adott sorszámú (a hibás kód összeomlik, így a többi út külön futtatható).
+ */
+static void testFlushedFilterNewInput(int only = 0) {
+    std::printf("\n[26] Kiürített felmintavételező szűrő után új szám, sorbővítés, ismétlés (#161)\n");
+    struct Cfg { const char* name; uint32_t src, dst; int engine, threads; };
+    const Cfg cfgs[] = {
+        { "libsoxr, 1 szál", 44100, 176400, 0, 1 }, { "libsoxr, 2 szál", 44100, 176400, 0, 2 },
+        { "FFT64", 44100, 176400, 1, 1 },           { "FFT-DD", 44100, 176400, 2, 1 },
+        { "szűrő a DAC rátáján", 44100, 44100, 0, 1 }, { "lefelé alakítás", 96000, 48000, 0, 1 },
+    };
+    struct RateOutput : FakeOutput {
+        std::vector<uint32_t> rates;
+        std::vector<uint32_t> supportedRates() const override { return rates; }
+    };
+    int id = 0;
+    for (const Cfg& c : cfgs) {
+        audioopt::AudioOptions opts;
+        audioopt::applyUpsamplePreset(opts, 4);
+        opts.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+        opts.upsamplePrecision = 32;
+        opts.upsampleEngine = c.engine;
+        opts.upsampleThreads = c.threads;
+        opts.downsampleEngine = 0;
+        const auto tone = [&](const char* name, double sec, double f, float amp) {
+            std::vector<float> x(static_cast<size_t>(sec * c.src) * 2);
+            for (size_t i = 0; i < x.size() / 2; ++i) x[2 * i] = x[2 * i + 1] = amp * static_cast<float>(std::sin(2 * kPi * f * i / c.src));
+            const std::string path = tmpPath(name);
+            writeWavFloat(path, c.src, 2, x);
+            return path;
+        };
+        // A: rövid (végig a pufferbe fér); H: a puffernél hosszabb, a kiürítése félbemarad; B: halk második szám
+        const std::string a = tone("aq_kiur_a.wav", 0.6, 440, 0.5f), h = tone("aq_kiur_h.wav", 1.05, 440, 0.5f),
+                          l = tone("aq_kiur_l.wav", 4.0, 440, 0.5f), b = tone("aq_kiur_b.wav", 2.0, 1000, 0.1f);
+        const auto make = [&](RateOutput*& out, bool settle) {
+            out = new RateOutput;
+            out->settle = settle;
+            out->rates = c.dst == 176400 ? std::vector<uint32_t>{ 44100, 48000, 88200, 96000, 176400, 192000 } : std::vector<uint32_t>{ 44100, 48000 };
+            auto p = std::make_unique<FilePlayer>(std::unique_ptr<PlayerOutput>(out));
+            p->setUpsampleOptions(opts);
+            return p;
+        };
+        /** A hangfolyam eleji csend nélkül n keret. */
+        const auto take = [&](FilePlayer& p, RateOutput& o, size_t n) {
+            const size_t lead = static_cast<size_t>(p.leadInFrames());
+            std::vector<float> x = pullFrames(p, o, lead + n);
+            x.erase(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(std::min(x.size(), lead * 2)));
+            return x;
+        };
+        const auto whole = [&](const std::string& path) {   // a teljes szám egyedül, friss szűrővel
+            RateOutput* o = nullptr;
+            auto p = make(o, false);
+            p->open(path);
+            std::vector<float> x;
+            while (p->state() == FilePlayer::State::Playing && x.size() < c.dst * 20u) {
+                const std::vector<float> k = pullFrames(*p, *o, 512);
+                x.insert(x.end(), k.begin(), k.end());
+                if (p->decodeAtEnd() && p->bufferedFrames() == 0) break;
+            }
+            x.resize(std::min<size_t>(x.size(), static_cast<size_t>(p->upsampleProcessedFrames()) * 2));
+            return x;
+        };
+        const std::vector<float> A = whole(a), B = whole(b);
+        const size_t nB = c.dst / 2;
+        const auto same = [](const std::vector<float>& got, std::vector<float> want, size_t frames) {
+            want.resize(std::min(want.size(), frames * 2));
+            if (got.size() != want.size() || got.empty()) return false;
+            for (size_t i = 0; i < got.size(); ++i) if (!(std::fabs(static_cast<double>(got[i]) - want[i]) <= 1e-9)) return false;
+            return true;
+        };
+        const auto peak = [](const std::vector<float>& x) { float m = 0; for (float v : x) m = std::max(m, std::fabs(v)); return m; };
+        const auto atEnd = [](FilePlayer& p) { for (int i = 0; i < 3000 && !p.decodeAtEnd(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1)); return p.decodeAtEnd(); };
+        const auto readWavFloat = [](const std::string& path) {   // a writeWavFloat() 44 bájtos fejléce után a minták
+            const std::vector<uint8_t> raw = readFile(path);
+            std::vector<float> x((raw.size() - 44) / 4);
+            std::memcpy(x.data(), raw.data() + 44, x.size() * 4);
+            return x;
+        };
+        const auto cat = [](std::vector<float> x, const std::vector<float>& y) { x.insert(x.end(), y.begin(), y.end()); return x; };
+
+        if (++id; only == 0 || only == id) {   // szám közbeni kézi váltás: a régi szám szűrőben maradt vége nem szól át
+            std::printf("  (%d) %s: szám közbeni váltás\n", id, c.name);
+            RateOutput* o = nullptr;
+            auto p = make(o, true);
+            p->open(l);
+            take(*p, *o, 4096);
+            p->open(b);
+            const std::vector<float> got = take(*p, *o, nB);
+            CHECK(o->opens == 1 && same(got, B, nB), "%s: szám közbeni váltás: az új szám kimenete a sajátja (csúcs %.4f, várt %.4f)", c.name, peak(got), peak(B));
+        }
+        if (++id; only == 0 || only == id) {   // a szám vége után új szám ugyanazon a hangfolyamon
+            std::printf("  (%d) %s: a szám vége után új szám\n", id, c.name);
+            RateOutput* o = nullptr;
+            auto p = make(o, true);
+            p->open(a);
+            const bool drained = atEnd(*p);
+            take(*p, *o, A.size() / 2 + 512);
+            const bool ended = waitState(*p, FilePlayer::State::Ended);
+            p->open(b);
+            const std::vector<float> got = take(*p, *o, nB);
+            CHECK(drained && ended && o->opens == 1 && same(got, B, nB), "%s: a szám vége után az új szám kimenete a sajátja (csúcs %.4f, várt %.4f)", c.name, peak(got), peak(B));
+        }
+        if (++id; only == 0 || only == id) {   // „egy szám ismétlése” a szám végén bekapcsolva: a sor eldobja az előre töltött részt
+            std::printf("  (%d) %s: ismétlés bekapcsolása a szám végén\n", id, c.name);
+            QueueFiles qf;
+            qf.path["ka"] = tone("aq_kiur_ism.wav", 0.6, 440, 0.5f);   // saját másolat: a QueueFiles a végén törli
+            RateOutput* o = nullptr;
+            auto p = make(o, false);
+            PlayQueue q(*p, qf.resolve());
+            q.play(qf.items({ "ka" }), 0);
+            const bool drained = atEnd(*p);
+            q.setRepeat(PlayQueue::Repeat::One);
+            const size_t n = A.size() / 2 + A.size() / 4;
+            const std::vector<float> got = take(*p, *o, n);
+            CHECK(drained && o->opens == 1 && same(got, cat(A, A), n), "%s: a végén bekapcsolt ismétlés: a szám újra, szünet és maradék nélkül", c.name);
+            p->stop();
+        }
+        if (++id; only == 0 || only == id) {   // a sor bővül, miközben a szűrő kiürítése a teli puffer miatt félbemaradt
+            std::printf("  (%d) %s: sorbővítés félbemaradt kiürítés közben\n", id, c.name);
+            // Ha a kiürítés már elkezdődött: H vége, utána B friss szűrővel. Ha még nem (FFT: a puffer előbb betelt): a két
+            // szám szünetmentesen, folytonos szűrővel követi egymást, mint egyetlen fájl.
+            std::vector<float> hb = readWavFloat(h), bx = readWavFloat(b);
+            hb.insert(hb.end(), bx.begin(), bx.end());
+            const std::string joined = tmpPath("aq_kiur_hb.wav");
+            writeWavFloat(joined, c.src, 2, hb);
+            const std::vector<float> H = whole(h), HB = whole(joined);
+            RateOutput* o = nullptr;
+            auto p = make(o, false);
+            std::atomic<bool> offer{ false };
+            p->setNextProvider([&](uint64_t, std::string& path, uint64_t& token) { if (!offer) return false; path = b; token = 2; return true; });
+            p->open(h, nullptr, 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            offer = true;
+            p->dropPrefetched();
+            const size_t n = H.size() / 2 + nB;
+            const std::vector<float> got = take(*p, *o, n);
+            const bool cut = same(got, cat(H, B), n), joinedOk = same(got, HB, n);
+            CHECK(cut || joinedOk, "%s: félbemaradt kiürítés: az első szám vége teljes, utána a második a sajátja (%s)", c.name, cut ? "új szűrővel" : "folytonos szűrővel");
+            p->stop();
+        }
+        if (++id; only == 0 || only == id) {   // részletismétlés a végig dekódolt számon
+            std::printf("  (%d) %s: részletismétlés a szám végén\n", id, c.name);
+            RateOutput* o = nullptr;
+            auto p = make(o, false);
+            p->open(a);
+            const bool drained = atEnd(*p);
+            take(*p, *o, c.dst / 10);
+            const bool set = p->setLoop(0.05, 0.58);
+            take(*p, *o, c.dst * 2);
+            CHECK(drained && set && p->state() == FilePlayer::State::Playing && p->position() <= 0.59, "%s: részletismétlés a szám végén beállítva: 2 s múlva is a részletben (%.3f s)", c.name, p->position());
+            p->stop();
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -5500,6 +5659,10 @@ int main(int argc, char** argv) {
     };
     if (argc > 1 && std::strcmp(argv[1], "tulterheles") == 0) {   // csak a [24] (ismétléshez)
         testOverloadedDecoderKeepsControl();
+        return finish();
+    }
+    if (argc > 1 && std::strcmp(argv[1], "kiurites") == 0) {   // csak a [26]; a 2. paraméter egyetlen eset sorszáma
+        testFlushedFilterNewInput(argc > 2 ? std::atoi(argv[2]) : 0);
         return finish();
     }
     if (argc > 1 && std::strcmp(argv[1], "preload") == 0) {   // csak a memóriába töltés (ismétléshez)
@@ -5535,6 +5698,7 @@ int main(int argc, char** argv) {
     testPauseResumeDeclick();
     testPreDspInputModified();
     testUpsampleTapsDraining();
+    testFlushedFilterNewInput();
     preloadTests();
     testOpenOptionsSnapshot();
     return finish();
