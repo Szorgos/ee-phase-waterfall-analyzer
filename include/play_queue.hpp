@@ -23,7 +23,7 @@
  *   hívó, pl. a híd szála nem vár). A film vége után, és ha zene után videó következik, szintén a saját szál lép tovább;
  *   a FilePlayer (és a streamer) ilyenkor „nincs következő” választ kap.
  * - Egyetlen film indításakor a mappájának többi filmje is a sorba kerül (QueueItem::beside). Ezek közt léptetni lehet, de a film
- *   végén magától egyik sem indul; amit a felhasználó maga tett a sorba, az igen.
+ *   végén magától csak a sorozat következő része indul (seriesFollows); amit a felhasználó maga tett a sorba, az mindig.
  */
 #include <atomic>
 #include <chrono>
@@ -263,8 +263,10 @@ private:
 
     /** Az i. tétel után következő indexe (ismétlés szerint); -1: nincs. */
     int nextIndexLocked(size_t i) const;
-    /** Ugyanaz, ha a tétel végén magától indulna: a mappából hozzávett film csak az egész sor ismétlésénél. */
+    /** Ugyanaz, ha a tétel végén magától indulna. */
     int autoNextLocked(size_t i) const;
+    /** A from tétel után magától indulhat-e a to: a mappából hozzávett film csak a sorozat következő részeként, vagy az egész sor ismétlésénél. */
+    bool mayFollowLocked(size_t from, size_t to) const;
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
     /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át; 0: egyet sem). */

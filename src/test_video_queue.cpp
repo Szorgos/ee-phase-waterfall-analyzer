@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "film_folder.hpp"
+#include "film_series.hpp"
 #include "library_bridge.hpp"
 #include "live_source.hpp"
 #include "play_queue.hpp"
@@ -656,7 +657,67 @@ static void testLibraryVideo() {
     r.q.command("stop", 0);
 }
 
-/** Egyetlen film indítása: a mappájának többi filmje is a sorba kerül, léptetni lehet, de magától egyik sem indul. */
+/** Két fájlnév ugyanannak a sorozatnak egymás utáni része-e. */
+static void testSeries() {
+    std::printf("[9d] Sorozat felismerése a fájlnévből\n");
+    const auto all = [](bool want, std::initializer_list<std::pair<const char*, const char*>> l) {
+        std::string bad;
+        for (const auto& [a, b] : l) if (player::seriesFollows(a, b) != want) bad += std::string(" [") + a + " > " + b + "]";
+        return bad;
+    };
+    std::string bad = all(true, {
+        { "Kikötő S01E02", "Kikötő S01E03" }, { "kikoto.s01e09.A.moló.1080p.WEB.x264-ABC", "Kikoto.S01E10.720p.HDTV" }, { "Kikötő - S1 E2 - Köd", "Kikötő - S1 E3 - Haza" },
+        { "KIKÖTŐ S01E02", "kikötő s01e03" }, { "Kikötő (2019) - S01E02", "Kikötő (2019) - S01E03" },
+        { "Kikötő S01E01E02", "Kikötő S01E03" }, { "Kikötő 1x09", "Kikötő 1x10" }, { "Kikötő S01E10", "Kikötő S02E01" }, { "Kikötő 1x12", "Kikötő 2x01" } });
+    CHECK(bad.empty(), "S01E02, 1x02, dupla rész, évadváltás:%s", bad.c_str());
+    bad = all(true, {
+        { "Kikötő 1. rész", "Kikötő 2. rész" }, { "9. rész - Köd", "10. rész - Haza" }, { "Kikötő 1. évad 2. rész", "Kikötő 1. évad 3. rész" }, { "Kikötő 1. évad 8. rész", "Kikötő 2. évad 1. rész" },
+        { "Harbour Part 1", "Harbour Part 2" }, { "Harbour Season 1 Episode 9", "Harbour Season 1 Episode 10" }, { "Harbour Ep01", "Harbour Ep02" }, { "Hafen Folge 3", "Hafen Folge 4" },
+        { "Harbour cd1", "Harbour cd2" }, { "2. RÉSZ", "3. rész" } });
+    CHECK(bad.empty(), "rész, évad, part, episode:%s", bad.c_str());
+    bad = all(true, {
+        { "Kikötő 01", "Kikötő 02" }, { "Kikötő_09_1080p", "Kikötő_10_720p" }, { "01 - A móló", "02 - Köd a vízen" }, { "01 A móló", "02 Köd" }, { "9. Köd", "10. Haza" },
+        { "3 – Köd", "4 – Haza" }, { "1", "2" }, { "Kikötő 12 (2020)", "Kikötő 13 (2020)" } });
+    CHECK(bad.empty(), "sorszám a végén és az elején:%s", bad.c_str());
+    bad = all(false, {
+        { "Kikötő S01E02", "Kikötő S01E02" }, { "Kikötő S01E02", "Kikötő S01E04" }, { "Kikötő S01E02", "Világítótorony S01E03" }, { "Kikötő S01E02", "Kikötő S02E02" }, { "Kikötő S01E10", "Kikötő S03E01" },
+        { "Kikötő S01E03", "Kikötő S01E02" }, { "Kikötő S01E02", "Kikötő 3. rész" } });
+    CHECK(bad.empty(), "ismétlődő, kimaradt, visszafelé lépő vagy más sorozatbeli rész nem folytatás:%s", bad.c_str());
+    bad = all(false, {
+        { "Nyár (2019)", "Nyár (2020)" }, { "Nyár 2019", "Nyár 2020" }, { "Nyár 720p", "Nyár 1080p" }, { "Nyár 1920x1080", "Nyár 1921x1080" }, { "Torony (1981)", "Torony 2 (1984)" }, { "Torony 2 (1984)", "Torony 3 (1988)" },
+        { "12 hajós", "13 kapitány" }, { "Az erdő", "A folyó" }, { "", "" }, { "Nyár", "Nyár" }, { "S", "1x" }, { "2049", "2050" }, { "99999999999999999999", "x99999999999999999999" } });
+    CHECK(bad.empty(), "évszám, felbontás, külön film, furcsa név nem folytatás:%s", bad.c_str());
+
+    // a sorban: a sorozat megy tovább, a mellette lévő film nem
+    const fs::path dir = g_dir / "evad";
+    fs::create_directories(dir);
+    std::vector<QueueItem> items;
+    Rig r; r.host();
+    for (const char* n : { "Kikötő S01E01.mkv", "Kikötő S01E02 rossz.mkv", "Kikötő S01E03.mkv", "Nyári film.mkv" }) {
+        const std::string s = n;
+        std::ofstream(dir / fs::path(std::u8string(s.begin(), s.end()))) << "x";
+        items.push_back(r.v("evad/" + s));
+        items.back().beside = items.size() > 1;
+    }
+    r.q.play(items, 0);
+    r.videoPlays(0);
+    r.a.end();
+    CHECK(r.videoPlays(2) && r.a.count("video_open") == 3, "a következő rész magától indul, a hibás részt átlépi");
+    r.q.setStopAfter(PlayQueue::StopAfter::Item);
+    r.q.jump(0);
+    r.videoPlays(0);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 4), "„megállás a film végén”: a sorozat sem megy tovább");
+    r.q.jump(2);
+    r.videoPlays(2);
+    r.a.end();
+    CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 5) && r.q.mediaInfo().canNext, "az utolsó rész után a mappa másik filmje nem indul");
+    r.q.command("next", 0);
+    CHECK(r.videoPlays(3), "a gombbal az is");
+    r.q.command("stop", 0);
+}
+
+/** Egyetlen film indítása: a mappájának többi filmje is a sorba kerül, és léptetni lehet köztük. Külön filmek: magától egyik sem indul. */
 static void testBeside() {
     std::printf("[9c] A film mappája a sorban\n");
     using player::windowAround;
@@ -665,7 +726,7 @@ static void testBeside() {
           "nagy mappából a film körüli rész kell, a film mindig benne van");
     const fs::path dir = g_dir / "sorozat";
     fs::create_directories(dir / "extra");
-    for (const char* n : { "10. rész.mkv", "2. rész.mkv", "1. rész.mkv", "3. rész.MKV", ".rejtett.mkv", "3. rész.srt", "extra/bonusz.mkv" }) {
+    for (const char* n : { "Film 10.mkv", "Film 2-es.mkv", "Film 1.mkv", "Film 3-as.MKV", ".rejtett.mkv", "Film 3-as.srt", "extra/bonusz.mkv" }) {
         const std::string s = n;
         std::ofstream(dir / fs::path(std::u8string(s.begin(), s.end()))) << "x";
     }
@@ -673,7 +734,7 @@ static void testBeside() {
     std::ofstream(g_dir / "egyedul" / "film.mkv") << "x";
     const auto ask = [](const std::string& source, const std::string& key, const std::string& value) { return J("{\"source\":\"" + source + "\",\"" + key + "\":[\"" + media::jsonEscape(value) + "\"]}"); };
     const auto titles = [](PlayQueue& q) { std::string s; for (const auto& it : q.items()) s += (s.empty() ? "" : "|") + it.title; return s; };
-    const std::string all = "1. rész|2. rész|3. rész|10. rész", second = file("sorozat/2. rész.mkv");
+    const std::string all = "Film 1|Film 2-es|Film 3-as|Film 10", second = file("sorozat/Film 2-es.mkv");
 
     library::MusicLibrary lib;
     player::PlaylistStore lists([](const std::string&) {});
@@ -689,11 +750,11 @@ static void testBeside() {
         CHECK(waitUntil([&] { return r.q.size() == 4; }) && titles(r.q) == all && r.q.currentIndex() == 1 && !r.q.shuffle(),
               "a mappa filmjei számsorrendben köré kerülnek, keverés nélkül (%s)", titles(r.q).c_str());
         CHECK(r.a.audible && r.a.count("video_open") == 1 && r.q.mediaInfo().canNext, "a film közben megy tovább, és van következő");
-        CHECK(!r.saved("\"path\":\"" + file("sorozat/3. rész.MKV")), "a meg nem nézett részek nem kerülnek a megnyitottak közé");
+        CHECK(!r.saved("\"path\":\"" + file("sorozat/Film 3-as.MKV")), "a meg nem nézett részek nem kerülnek a megnyitottak közé");
         r.a.end();
         CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 1), "a végén magától nem indul a mappa következő filmje");
         r.q.command("next", 0);
-        CHECK(r.videoPlays(2) && waitUntil([&] { return r.saved("\"path\":\"" + file("sorozat/3. rész.MKV")); }), "a Következő gombra igen, és onnantól megnyitott film");
+        CHECK(r.videoPlays(2) && waitUntil([&] { return r.saved("\"path\":\"" + file("sorozat/Film 3-as.MKV")); }), "a Következő gombra igen, és onnantól megnyitott film");
         r.q.command("previous", 0);
         CHECK(r.videoPlays(1), "az Előző visszalép");
         r.q.jump(3);
@@ -748,7 +809,7 @@ static void testBeside() {
         const std::string id = "v_" + media::hashId(second);
         const json::Value reply = J(cb.queueRequest("queue_play", ask("videos", "ids", id), false));
         CHECK(reply.get("items") && reply.get("items")->arr.size() == 4 && titles(r.q) == all && r.videoPlays(1), "már a válaszban ott az egész mappa");
-        fs::remove(dir / fs::path(u8"2. rész.mkv"));
+        fs::remove(dir / fs::path(u8"Film 2-es.mkv"));
         r.q.command("stop", 0);
         const int opened = r.a.count("video_open");
         lib.setRoots({});
@@ -1119,6 +1180,7 @@ int main() {
     testStore();
     testLibraryVideo();
     testBeside();
+    testSeries();
     testUrl();
     testLiveCap();
     testRemembered();

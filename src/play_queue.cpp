@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "film_series.hpp"
 #include "mini_json.hpp"
 
 namespace ee_analyzer::player {
@@ -77,8 +78,12 @@ int PlayQueue::nextIndexLocked(size_t i) const {
 
 int PlayQueue::autoNextLocked(size_t i) const {
     const int j = nextIndexLocked(i);
-    if (j < 0 || static_cast<size_t>(j) == i || repeat_ == Repeat::All) return j;
-    return items_[static_cast<size_t>(j)].item.beside ? -1 : j;
+    return j >= 0 && mayFollowLocked(i, static_cast<size_t>(j)) ? j : -1;
+}
+
+bool PlayQueue::mayFollowLocked(size_t from, size_t to) const {
+    const QueueItem& next = items_[to].item;
+    return from == to || !next.beside || repeat_ == Repeat::All || seriesFollows(items_[from].item.title, next.title);   // a film címe a fájl neve
 }
 
 int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item) const {
@@ -373,7 +378,7 @@ void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
             next = autoNextLocked(static_cast<size_t>(i));
         } else if (!fatal && ++videoFails_ < kMaxSkip) {   // hibás fájl: a következő, egy tétel ismétlésénél is
             next = static_cast<size_t>(i) + 1 < items_.size() ? i + 1 : repeat_ == Repeat::All && items_.size() > 1 ? 0 : -1;
-            if (next >= 0 && repeat_ != Repeat::All && items_[static_cast<size_t>(next)].item.beside) next = -1;
+            if (next >= 0 && !mayFollowLocked(static_cast<size_t>(i), static_cast<size_t>(next))) next = -1;
         }
     }
     if (next >= 0) openIndex(static_cast<size_t>(next), +1, nullptr);
