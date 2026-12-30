@@ -107,6 +107,15 @@ public:
         return wasapi_->quantExact();
     }
 
+    /** A „Bitpontos” jelzéshez. Az ASIO-út nem méri az átalakítást: lebegőpontos forrásnál egész kimeneten nem állítunk pontosságot. */
+    FilePlayer::DirectOutput directOutput() const {
+        if (active_.load() != Active::Asio) return { wasapi_->intBits(), wasapi_->quantExact(), false, wasapi_->takesExact() };
+        const ASIOSampleType t = asio_->sampleType();
+        const int bits = t == ASIOSTInt32LSB ? 32 : t == ASIOSTInt24LSB ? 24 : t == ASIOSTInt16LSB ? 16
+                         : t == ASIOSTFloat32LSB || t == ASIOSTFloat64LSB ? 0 : -1;
+        return { bits, false, false, asio_->takesExact() };
+    }
+
     /** A nyitott kimenet pufferének késése (ms; két periódus van úton). Zárt kimeneten 0. */
     double bufferDelayMs() const {
         if (active_.load() == Active::Asio) {
@@ -178,18 +187,33 @@ public:
 
     // ---- PlayerOutput ----
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
+        return openWide(sampleRate, false, [render = std::move(render)](float* stereo, double*, size_t frames) { render(stereo, frames); return false; }, error);
+    }
+    bool takesExact() const override {
+        switch (active_.load()) {
+        case Active::Asio: return asio_->takesExact();
+        case Active::Wasapi: return wasapi_->takesExact();
+        default: return false;
+        }
+    }
+    bool openWide(uint32_t sampleRate, bool wideFirst, RenderWideFn render, std::string* error) override {
         close();
         if (tryAsio()) {
-            auto wrapped = [this, r = render](float* s, size_t n) {
+            auto wrapped = [this, r = render](float* s, double* exact, size_t n) {
                 const auto t0 = std::chrono::steady_clock::now();
                 const uint64_t cpu0 = asioCpuMeter_.beginSpan();   // 1w: a periódus CPU-ideje (szakasz-mód)
-                if (r) r(s, n);
+                bool haveExact = false;
+                if (r) haveExact = r(s, exact, n);
                 else std::fill(s, s + n * 2, 0.0f);
-                if (dsp_) dsp_->process(s, n);
+                if (dsp_) {
+                    dsp_->process(s, n);
+                    haveExact = haveExact && dsp_->untouched();
+                }
                 noteLoad(t0, n, cpu0);
+                return haveExact;
             };
             std::string e;
-            if (asio_->open(sampleRate, wrapped, &e)) {
+            if (asio_->openWide(sampleRate, wideFirst, wrapped, &e)) {
                 rate_ = sampleRate;
                 loadAvg_ = 0.0f;
                 loadPeak_ = 0.0f;
@@ -213,7 +237,7 @@ public:
             return false;
         }
         active_ = Active::Wasapi;
-        if (wasapi_->open(sampleRate, std::move(render), error)) return true;
+        if (wasapi_->openWide(sampleRate, wideFirst, std::move(render), error)) return true;
         held_ = wasapi_->heldBack();
         active_ = Active::None;
         return false;

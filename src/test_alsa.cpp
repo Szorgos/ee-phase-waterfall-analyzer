@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <condition_variable>
+#include <dlfcn.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +27,15 @@
 using namespace ee_analyzer;
 using namespace ee_analyzer::player;
 namespace fs = std::filesystem;
+
+/** A „null” eszköz minden formátumot elfogad; ezzel legfeljebb ennyi bites hangkártyát utánoz (0: nincs korlát). */
+static std::atomic<int> g_maxBits{0};
+extern "C" int snd_pcm_hw_params_test_format(snd_pcm_t* pcm, snd_pcm_hw_params_t* hw, snd_pcm_format_t f) {
+    using Fn = int (*)(snd_pcm_t*, snd_pcm_hw_params_t*, snd_pcm_format_t);
+    static const Fn real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "snd_pcm_hw_params_test_format"));
+    if (g_maxBits > 0 && snd_pcm_format_width(f) > g_maxBits) return -EINVAL;
+    return real ? real(pcm, hw, f) : -ENOSYS;
+}
 
 static int g_fail = 0;
 static void CHECK(bool ok, const char* fmt, ...) {
@@ -422,12 +432,14 @@ static std::vector<int32_t> playExact(const ExactRun& r, bool allow) {
     if (r.chain) a->setExclusiveDsp(&dsp);
     std::vector<int32_t> pcm;
     std::atomic<bool> enough{ false }, wrong{ false };
+    std::atomic<uint64_t> missed{ 0 };   // kihagyás, amíg a teszt gyűjt (utána a null eszköz szabadon fut)
     size_t skip = 0;
     FilePlayer p{ std::unique_ptr<PlayerOutput>(a) };
     a->setRawTap([&](const uint8_t* b, size_t bytes, const AlsaFormat& f) {
         if (f.bits != 32 || f.valid != 32) { wrong = true; return; }
         const size_t frames = bytes / 8;
         if (!enough) {
+            missed = p.underruns();
             const size_t old = pcm.size();
             pcm.resize(old + frames * 2);
             std::memcpy(pcm.data() + old, b, bytes);
@@ -450,8 +462,8 @@ static std::vector<int32_t> playExact(const ExactRun& r, bool allow) {
     const bool opened = p.open(r.files[0], &err, 1);
     const bool ended = opened && waitUntil([&] { return enough || p.state() != FilePlayer::State::Playing; }, 60000);
     p.stop();
-    if (!opened || !ended || wrong || p.underruns() != 0)
-        CHECK(false, "lejátszás: nyitás %d (%s), vége %d, más formátum %d, kihagyás %llu", opened, err.c_str(), ended, wrong.load(), static_cast<unsigned long long>(p.underruns()));
+    if (!opened || !ended || wrong || missed != 0)
+        CHECK(false, "lejátszás: nyitás %d (%s), vége %d, más formátum %d, kihagyás %llu", opened, err.c_str(), ended, wrong.load(), static_cast<unsigned long long>(missed.load()));
     pcm.erase(pcm.begin(), pcm.begin() + static_cast<std::ptrdiff_t>(std::min(pcm.size(), skip * 2)));
     return pcm;
 }
@@ -579,7 +591,7 @@ static void testExactPath() {
               "hangerő menet közben: a %zu. keretig pontos, utána bitre a mai", turned);
     }
     {
-        // Tekerés: onnan pontosan a cél kerete; a lánc az ürítés után 5 ms alatt úszik fel, az a mai jel
+        // Tekerés: onnan pontosan a cél kerete; a lánc az ürítés után 5 ms alatt úszik fel, ezért az első periódus (441 keret) a mai jel
         size_t from = 0;
         ExactRun r{ { first } };
         r.at = [&](FilePlayer& p, ChainPlayerDsp&, size_t frames) { if (!from && frames >= 9000) { from = frames; p.seek(0.1); } };
@@ -594,10 +606,10 @@ static void testExactPath() {
             const int32_t k = now[cut + i];
             if (k == rest[i]) continue;
             ++soft;
-            bad += i >= 221 * 2 || k != old[cut + i];
+            bad += i >= 441 * 2 || k != old[cut + i];
         }
         CHECK(cut > 0 && cut == from * 2 && std::equal(now.begin(), now.begin() + static_cast<std::ptrdiff_t>(cut), src.begin()) && bad == 0 && soft > 200,
-              "tekerés a %zu. keretnél: a céltól ismét bitre a fájl, a felúsztatott 5 ms (%zu minta) bitre a mai", from, soft);
+              "tekerés a %zu. keretnél: a céltól ismét bitre a fájl, a felúsztatás periódusa (%zu eltérő minta) bitre a mai", from, soft);
     }
     {
         // Részlet ismétlése: csak a varrat 5 ms-a float
@@ -685,6 +697,48 @@ int main(int argc, char** argv) {
         CHECK(alsa->quantExact(), "a float -> egész átalakítás bitpontos volt");
         p.stop();
         CHECK(!alsa->isOpen(), "leállításkor a közvetlen kimenet bezárul");
+    }
+
+    std::printf("[2b] A „Bitpontos” jelzés a hangkártya formátuma szerint\n");
+    {
+        const fs::path wav24 = aq_test::tempRoot("aq_alsa") / "aq_alsa_24.wav";
+        std::vector<uint8_t> x(static_cast<size_t>(44100) * 6);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<uint8_t>(i % 3 == 2 ? 0x08 : i * 31 + 1);   // 24 bites, kis szintű minták
+        {
+            std::ofstream o(wav24, std::ios::binary);
+            auto u32 = [&](uint32_t v) { o.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](uint16_t v) { o.write(reinterpret_cast<const char*>(&v), 2); };
+            o.write("RIFF", 4); u32(static_cast<uint32_t>(36 + x.size())); o.write("WAVEfmt ", 8); u32(16); u16(1); u16(2); u32(44100);
+            u32(44100 * 6); u16(6); u16(24); o.write("data", 4); u32(static_cast<uint32_t>(x.size()));
+            o.write(reinterpret_cast<const char*>(x.data()), static_cast<std::streamsize>(x.size()));
+        }
+        const fs::path wav32 = writeWavOf("aq_alsa_32.wav", 44100, 2, 1, wideNoise(88200));
+        std::vector<double> x64(88200);
+        for (size_t i = 0; i < x64.size(); ++i) x64[i] = std::sin(static_cast<double>(i) * 0.0371) / 3.0;
+        const fs::path wav64 = writeWavOf("aq_alsa_64.wav", 44100, 2, 3, x64);
+        struct Case { int cardBits; const fs::path& file; int fileBits; bool intact; };
+        const Case cases[] = { { 16, wav, 16, true }, { 16, wav24, 24, false }, { 24, wav24, 24, true }, { 32, wav24, 24, true },
+                               { 32, wav32, 32, true }, { 24, wav32, 32, false }, { 16, wav32, 32, false }, { 32, wav64, 64, false } };
+        for (const Case& c : cases) {
+            g_maxBits = c.cardBits;
+            ChainPlayerDsp dsp(transparentParams());
+            auto* card = new AlsaPlayerOutput("null");
+            card->setExclusiveDsp(&dsp);
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(card) };
+            std::string err;
+            const bool opened = p.open(c.file.string(), &err);
+            const bool played = opened && waitUntil([&] { return card->consumedFrames() > 44100 / 2; });
+            const FilePlayer::DirectOutput d = card->directOutput();
+            CHECK(played && d.intBits == c.cardBits && d.measuredExact == c.intact && p.samplesIntact(&d) == c.intact,
+                  "%d bites fájl %d bites hangkártyán: %s, a mérés szerint is (%s %s)", c.fileBits, c.cardBits, c.intact ? "bitpontos" : "nem bitpontos",
+                  card->describe().c_str(), err.c_str());
+            p.stop();
+        }
+        g_maxBits = 0;
+        std::error_code ec;
+        fs::remove(wav24, ec);
+        fs::remove(wav32, ec);
+        fs::remove(wav64, ec);
     }
 
     std::printf("[3] Visszalépés: a közvetlen eszköz nem nyitható meg\n");

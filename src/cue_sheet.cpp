@@ -258,12 +258,12 @@ public:
     uint32_t channels() const override { return disc_->dec->channels(); }
     uint64_t totalFrames() const override { return len_ == kToEnd ? 0 : len_; }
     uint32_t bitsPerSample() const override { return disc_->dec->bitsPerSample(); }
+    bool wide() const override { return disc_->dec->wide(); }
     uint32_t dsdSampleRate() const override { return disc_->dec->dsdSampleRate(); }
 
     size_t read(float* out, size_t frames) override {
         return readPart(frames, [&](size_t want) { return disc_->dec->read(out, want); });
     }
-    bool wide() const override { return disc_->dec->wide(); }
     size_t readWide(double* out, size_t frames) override {
         return readPart(frames, [&](size_t want) { return disc_->dec->readWide(out, want); });
     }

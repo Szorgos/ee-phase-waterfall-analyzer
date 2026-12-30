@@ -63,9 +63,11 @@ public:
     virtual bool open(uint32_t sampleRate, RenderFn render, std::string* error) = 0;
     /**
      * Mint az open(), de a kimenet a float mellett a széles forrás pontos mintáit is elkérheti. Csak az a kimenet írja felül, amelyik
-     * 32 bites egészt ad az eszköznek; a többi a float mintákból szól, mint eddig.
+     * 32 bites egészt (vagy 64 bites lebegőpontost) ad az eszköznek; a többi a float mintákból szól, mint eddig.
+     * wideFirst: a hangfolyam széles számmal indul. A kimenet ilyenkor a pontos formátumot veheti előre, ha többet is tud.
      */
-    virtual bool openWide(uint32_t sampleRate, RenderWideFn render, std::string* error) {
+    virtual bool openWide(uint32_t sampleRate, bool wideFirst, RenderWideFn render, std::string* error) {
+        (void)wideFirst;
         return open(sampleRate, [render = std::move(render)](float* stereo, size_t frames) { render(stereo, nullptr, frames); }, error);
     }
     /** Az openWide() folyama most el is tudja vinni a pontos mintákat; ha nem, a lejátszó nem is tárolja őket. Bármely szálról. */
@@ -363,6 +365,21 @@ public:
     std::string dopFallbackReason() const;
     /** A hallott szám ReplayGain-erősítése dB-ben (0: nincs változtatás). */
     float currentGainDb() const;
+    /** A közvetlen (kizárólagos) kimenet, ahol a lejátszó mintái a saját láncon át a hangkártya formátumára alakulnak. */
+    struct DirectOutput {
+        int intBits = -1;             // a hangkártyának átadott egész bitek; 0: lebegőpontos (a minta változatlan); -1: nem ismert
+        bool measuredExact = false;   // a megnyitás óta minden minta pontosan a rácsra esett (ha a kimenet ezt méri)
+        bool volumeTouches = false;   // a digitális hangerő szorozza a jelet
+        bool takesExact = false;      // a széles forrás pontos mintáit is átadja (PlayerOutput::takesExact)
+    };
+    /**
+     * A „Bitpontos” jelzés lejátszóra eső feltétele, minden platformnak egy helyen: a hallott szám mintái változatlanul
+     * mennek-e a DSP-láncra, direct mellett a hangkártyáig. Hamis: a széles forrás mintája float-ra kerekedik (AudioDecoder::wide,
+     * hacsak a közvetlen kimenet a pontos mintát nem viszi), ReplayGain szól, kettőnél több csatorna keveredik sztereóra, illetve a
+     * hangkártya formátuma vagy a digitális hangerő változtat.
+     * Igaz, ha nincs szám, a kimenet el van engedve, vagy DoP szól. A láncot, a rátaváltást és a DSD → PCM utat nem nézi.
+     */
+    bool samplesIntact(const DirectOutput* direct = nullptr) const;
 
     /** A hangfolyam mintavétele (a hallott fájlé); 0: nincs szám. */
     uint32_t streamRate() const;
@@ -569,6 +586,8 @@ private:
      * *exact: az adag pontos mintái a decodeWide_-ban vannak, és a decodeBuf_ ezek float-ra kerekítettje.
      */
     size_t readPcmLocked(Segment& s, bool* jumped, uint64_t* in, bool* exact);
+    /** Széles forrás, amelynek a mintái pontosan jutnak a gyűrűig: nem élő folyam, nincs lekeverés, ReplayGain, átalakított mintavétel. */
+    bool plainWideLocked(const Segment& s) const;
     /** A pontos minták a gyűrűbe, a w kerettől; jelölni a hívó dolga (kFrameExact), a wr_ léptetése előtt. */
     void writeWideLocked(uint64_t w, size_t frames, uint32_t channels);
     /** A széles gyűrű elengedése; csak zárt kimenetnél. */

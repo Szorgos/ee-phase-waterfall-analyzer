@@ -350,18 +350,18 @@ public:
     uint64_t totalFrames() const override { return wav_.totalPCMFrameCount; }
     size_t read(float* out, size_t frames) override { return static_cast<size_t>(drwav_read_pcm_frames_f32(&wav_, frames, out)); }
     bool wide() const override {
-        const uint32_t n = sampleBytes();
-        if (wav_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT) return n == 8;
-        return wav_.translatedFormatTag == DR_WAVE_FORMAT_PCM && wav_.bitsPerSample > 24 && (n == 4 || n == 8);
+        const uint32_t n = sampleBytes();   // más méretet (szabálytalan fejléc) a readWide() nem olvas
+        return exceedsFloat32(bitsPerSample(), wav_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT) && (n == 4 || n == 8);
     }
     size_t readWide(double* out, size_t frames) override {
         if (!wide()) return 0;
-        const size_t ch = wav_.channels, bytes = sampleBytes();
+        const size_t ch = wav_.channels, bytes = sampleBytes(), frame = frameBytes();
+        if (frame != ch * bytes) return 0;
         const bool isFloat = wav_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT;
         size_t done = 0;
         while (done < frames) {
             const size_t want = std::min<size_t>(frames - done, 1024);
-            if (raw_.size() < want * ch * bytes) raw_.resize(want * ch * bytes);
+            if (raw_.size() < want * frame) raw_.resize(want * frame);
             const size_t got = static_cast<size_t>(drwav_read_pcm_frames(&wav_, want, raw_.data()));   // a gép bájtsorrendjében
             if (got == 0) break;
             const uint8_t* p = raw_.data();
@@ -386,10 +386,10 @@ public:
     bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame); }
 
 private:
-    /** Egy minta helye a fájlban (bájt): a 25–31 bites egész 4 bájton áll. */
-    uint32_t sampleBytes() const {
-        return wav_.bitsPerSample % 8 == 0 ? wav_.bitsPerSample / 8u : wav_.channels ? wav_.fmt.blockAlign / wav_.channels : 0u;
-    }
+    /** Egy keret bájtban, ahogy a dr_wav számolja (drwav_get_bytes_per_pcm_frame): ennyit ír a drwav_read_pcm_frames(). */
+    uint32_t frameBytes() const { return wav_.bitsPerSample % 8 == 0 ? wav_.bitsPerSample * wav_.fmt.channels / 8u : wav_.fmt.blockAlign; }
+    /** Egy minta helye a fájlban (bájt): a 25–31 bites egész 4 bájton áll. 0: a keret nem osztható a csatornák közt (hibás fejléc). */
+    uint32_t sampleBytes() const { return wav_.channels > 0 && frameBytes() % wav_.channels == 0 ? frameBytes() / wav_.channels : 0u; }
 
     ByteCursor cur_;
     drwav wav_{};
@@ -997,7 +997,7 @@ public:
         detail::finalizeTags(tags_);
 
         if (codec_ == Codec::Alac) {
-            wide_ = bitDepth_ == 32;
+            wide_ = exceedsFloat32(bitDepth_, false);
             if (channels_ == 0 || sampleRate_ == 0) return false;
             if (probe) {
                 closeHandles();
@@ -1671,6 +1671,7 @@ private:
         if (file_.read(hdr, 8) != 8) return false;
         std::vector<uint32_t> paktSizes;
         uint64_t dataOffset = 0;
+        uint64_t perPacket = 4096;   // egy csomag hossza keretben; a „desc” adja meg
         while (file_.tell() + 12 <= fileSize) {
             uint8_t chdr[12];
             if (file_.read(chdr, 12) != 12) break;
@@ -1688,6 +1689,7 @@ private:
                     sampleRate_ = static_cast<uint32_t>(sr);
                     const uint32_t fmt = be32(desc + 8);
                     if (fmt != 0x616c6163) return false;
+                    if (const uint32_t n = be32(desc + 20); n > 0) perPacket = n;
                     channels_ = be32(desc + 24);
                     bitDepth_ = be32(desc + 28);
                 }
@@ -1733,7 +1735,7 @@ private:
             Packet p;
             p.fileOffset = curOff;
             p.byteSize = paktSizes[i];
-            p.frameCount = static_cast<uint32_t>(std::min<uint64_t>(4096, rem > 0 ? rem : 4096));
+            p.frameCount = static_cast<uint32_t>(std::min<uint64_t>(perPacket, rem > 0 ? rem : perPacket));
             p.startFrame = curFrame;
             curFrame += p.frameCount;
             if (rem > p.frameCount) rem -= p.frameCount; else rem = 0;
@@ -2733,7 +2735,7 @@ public:
 
         readTags();
         if (ch_ == 0 || rate_ == 0) return false;
-        wide_ = !isFloat_ && bytesPerSample_ == 4 && bitsPerSample_ > 24;
+        wide_ = exceedsFloat32(bitsPerSample(), isFloat_);
         // Egy adag legfeljebb egy blokk (a könyvtár szerint 131 072 keretig), sok csatornánál kevesebb: a puffer legfeljebb 16 MB
         maxSegment_ = std::clamp<uint32_t>((wide_ ? 2u << 20 : 4u << 20) / ch_, 1024, 131072);
         fader_.configure(rate_, ch_);
@@ -2990,7 +2992,7 @@ public:
     uint64_t totalFrames() const override { return total_; }
 
     size_t read(float* out, size_t frames) override { return wide() ? readRounded(out, frames) : readAs(out, frames); }
-    bool wide() const override { return !reader_->info().isFloat && reader_->info().bitsPerSample > 24; }
+    bool wide() const override { return exceedsFloat32(bitsPerSample(), reader_->info().isFloat); }
     size_t readWide(double* out, size_t frames) override { return wide() ? readAs(out, frames) : 0; }
 
     bool seek(uint64_t frame) override {

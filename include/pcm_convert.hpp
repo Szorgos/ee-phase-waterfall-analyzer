@@ -5,7 +5,8 @@
  *        24 bit 32 bites keretben (a felső 24 biten), 32 bit. A Windows-lejátszó kizárólagos módja használja
  *        (player_output_wasapi.hpp); rendszerfüggetlen, hogy a tesztek Linuxon is ellenőrizzék.
  *
- * Kerekítés a legközelebbi egészre; a tartományon kívüli érték a legnagyobb / legkisebb kódra kerül (1.0 → max).
+ * Kerekítés a legközelebbi egészre; a tartományon kívüli érték (a végtelen is) a legnagyobb / legkisebb kódra kerül (1.0 → max), a
+ * NaN helyén csend van.
  * A visszatérési érték jelzi, hogy minden minta pontosan a rácsra esett-e (bitpontos átalakítás).
  */
 #include <cmath>
@@ -22,12 +23,12 @@ namespace ee_analyzer::pcm {
 inline bool floatToInt(const float* in, uint8_t* out, size_t samples, int bits, int valid) {
     const double scale = std::ldexp(1.0, valid - 1);
     const long long hi = (1LL << (valid - 1)) - 1, lo = -(1LL << (valid - 1));
+    const double top = static_cast<double>(hi), bottom = static_cast<double>(lo);
     bool exact = true;
     for (size_t i = 0; i < samples; ++i) {
         const double v = static_cast<double>(in[i]) * scale;
-        long long r = std::llround(v);
-        if (r > hi) r = hi;
-        else if (r < lo) r = lo;
+        // A korlát a kerekítés előtt: a long long-ba nem férő érték és a NaN eredménye gépfüggő (x86-on teljes negatív kivezérlés volt)
+        const long long r = v >= top ? hi : v <= bottom ? lo : v == v ? std::llround(v) : 0;
         if (static_cast<double>(r) != v) exact = false;
         if (bits == 32) {
             const int32_t s = static_cast<int32_t>(r * (1LL << (32 - valid)));   // 24 érvényes bit: a felső bitekre
@@ -54,18 +55,20 @@ inline int32_t toInt32Code(double x) {
 }
 
 /**
- * Széles forrás (32 bites egész, 64 bites lebegőpontos) 32 bites egész kimenetre: out a lánc kimenete, exact a hozzá tartozó pontos
+ * Széles forrás (32 bites egész, 64 bites lebegőpontos) mintája a kimenetre: out a lánc kimenete, exact a hozzá tartozó pontos
  * minta (NaN: nincs). A pontos érték csak akkor megy ki, ha a float-ra kerekítve bitre a lánc kimenete, vagyis ha a jelhez semmi nem
- * nyúlt; minden más mintánál a lánc kimenete szól, mint a floatToInt()-nél. Ezért a szint a lánc kimenetétől legfeljebb fél
- * float-lépéssel térhet el: ez a hangerő-védelem.
- * false, ha valamelyik minta nem esett pontosan a rácsra.
+ * nyúlt; különben a lánc kimenete szól, mint a széles út nélkül. Ezért a szint a lánc kimenetétől legfeljebb fél float-lépéssel
+ * térhet el: ez a hangerő-védelem.
  */
+inline double pickExact(float out, double exact) { return static_cast<float>(exact) == out ? exact : static_cast<double>(out); }
+
+/** A pickExact() 32 bites egész kimenetre. false, ha valamelyik minta nem esett pontosan a rácsra, vagy nem a pontos minta ment ki. */
 inline bool exactToInt32(const float* out, const double* exact, uint8_t* dst, size_t samples) {
     bool grid = true;
     for (size_t i = 0; i < samples; ++i) {
-        const double v = static_cast<float>(exact[i]) == out[i] ? exact[i] : static_cast<double>(out[i]);
+        const double v = pickExact(out[i], exact[i]);
         const int32_t s = toInt32Code(v);
-        if (s != v * 2147483648.0) grid = false;
+        if (s != v * 2147483648.0 || (exact[i] == exact[i] && v != exact[i])) grid = false;
         std::memcpy(dst + i * 4, &s, 4);
     }
     return grid;

@@ -158,6 +158,7 @@ public:
     size_t read(float* interleaved, size_t frames) override;
     bool seek(uint64_t) override { return false; }
     bool isLive() const override { return true; }
+    bool wide() const override;
     void liveInfo(std::string& title, std::string& artist, std::string& album) const override;
 
     RadioStatus status() const;

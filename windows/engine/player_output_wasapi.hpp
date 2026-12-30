@@ -10,7 +10,8 @@
  *
  * Kizárólagos mód (setExclusive, kísérleti): a lejátszó egyedül használja az eszközt, a Windows keverője és az
  * Equalizer APO kimarad. A hangfolyam a fájl mintavételén nyílik; a formátum az első, amelyet az eszköz elfogad:
- * 32 bites float → 32 bites egész → 24 bit 32 bites keretben → 24 bit → 16 bit. A DSP-láncot ilyenkor a motor adja
+ * 32 bites float → 32 bites egész → 24 bit 32 bites keretben → 24 bit → 16 bit. Ha a folyam széles számmal indul (32 bites
+ * egész, 64 bites lebegőpontos), az első a 32 bites egész: azon a mintái pontosan mennek ki. A DSP-láncot ilyenkor a motor adja
  * (ExclusiveDsp), és ez a szál futtatja a puffer kitöltésekor; a kimenet mindig egy teljes periódus (állandó blokk,
  * a konvolver ehhez igazodik). Ha a kizárólagos megnyitás nem sikerül (foglalt eszköz, nem engedélyezett, nem
  * támogatott formátum vagy mintavétel), a kimenet a megosztott módra lép vissza, és ezt az állapot (statusJson) jelzi.
@@ -179,6 +180,8 @@ public:
     }
     /** A legutóbbi kizárólagos megnyitás bitpontos volt-e eddig (nem veszett el bit a kimenet formátumára alakításkor). */
     bool quantExact() const { return !quantLoss_.load(); }
+    /** A nyitott formátum egész bitjei; 0: lebegőpontos. */
+    int intBits() const { return intBits_.load(); }
 
     /**
      * A jelút adatai a felületnek (a "path" objektum mezői, vessző nélkül kezdve): a kért és a tényleges mód, a
@@ -216,12 +219,17 @@ public:
     }
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
+        return openWide(sampleRate, false, [render = std::move(render)](float* stereo, double*, size_t frames) { render(stereo, frames); return false; }, error);
+    }
+    bool takesExact() const override { return exclusiveOn_.load() && takesExact_.load(); }
+    bool openWide(uint32_t sampleRate, bool wideFirst, RenderWideFn render, std::string* error) override {
         close();
         {
             std::lock_guard<std::mutex> lk(renderMutex_);
             render_ = std::move(render);
             renderDop_ = nullptr;
         }
+        wideFirst_ = wideFirst;
         dopMode_ = false;
         rate_ = sampleRate;
         active_ = false;
@@ -348,6 +356,36 @@ public:
         return pcm::floatToInt(in, out, samples, f.bits, f.valid);
     }
 
+    static bool isInt32(const WasapiFormat& f) { return !f.isFloat && f.bits == 32 && f.valid == 32; }
+
+    /** A kizárólagos mód formátumai, a próbálás sorrendjében. */
+    static std::vector<WasapiFormat> exclusiveFormats(bool wideFirst) {
+        std::vector<WasapiFormat> f = {
+            { 32, 32, true, 0, "32 bit float" },
+            { 32, 32, false, 24, "32 bit" },
+            { 32, 24, false, 24, "24/32 bit" },     // 24 érvényes bit 32 bites keretben
+            { 24, 24, false, 24, "24 bit" },
+            { 16, 16, false, 16, "16 bit" },
+        };
+        if (wideFirst) std::swap(f[0], f[1]);
+        return f;
+    }
+
+    /**
+     * Egy kizárólagos PCM-periódus: a lejátszó hangja a láncon át az eszköz formátumára. exact: a pontos minták helye (n keret), vagy
+     * nullptr, ha a formátum nem 32 bites egész. false, ha valamelyik minta nem esett pontosan a rácsra.
+     */
+    static bool renderExclusive(const RenderWideFn& render, ExclusiveDsp* dsp, float* f, double* exact, size_t n, BYTE* data, const WasapiFormat& fmt) {
+        bool haveExact = false;
+        if (render) haveExact = render(f, exact, n);
+        else std::fill(f, f + n * 2, 0.0f);
+        if (dsp) {
+            dsp->process(f, n);
+            haveExact = haveExact && dsp->untouched();
+        }
+        return haveExact ? pcm::exactToInt32(f, exact, data, n * 2) : convert(f, data, n * 2, fmt);
+    }
+
     /**
      * 24 bites DoP szó (az int32_t alsó 24 bitjén: [23:16]=marker, [15:8]=b0, [7:0]=b1) bitpontos átadása a WASAPI
      * kizárólagos pufferébe: 32 bites keretben (24/32 vagy 32/32) a WAVEFORMATEXTENSIBLE előírása szerint MSB-igazítva
@@ -385,6 +423,7 @@ private:
         std::string devName;          // az eszköz neve (a naplóhoz)
         WasapiFormat fmt;
         std::vector<float> tmp;       // kizárólagos PCM módban: a lejátszó és a lánc puffere (float, sztereó)
+        std::vector<double> exact;    // ugyanitt, 32 bites egész formátumnál: a széles forrás pontos mintái
         std::vector<int32_t> tmpDop;  // kizárólagos DoP módban: 24 bites DoP szavak puffere (int32_t, sztereó)
         ~Stream() {
             if (client && started) client->Stop();
@@ -492,15 +531,8 @@ private:
      * (AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED, AUDCLNT_E_UNSUPPORTED_FORMAT, ...).
      */
     bool openExclusive(Stream& s, IMMDevice* dev, HRESULT& hr) {
-        static const WasapiFormat kFormats[] = {
-            { 32, 32, true, 0, "32 bit float" },
-            { 32, 32, false, 24, "32 bit" },
-            { 32, 24, false, 24, "24/32 bit" },     // 24 érvényes bit 32 bites keretben
-            { 24, 24, false, 24, "24 bit" },
-            { 16, 16, false, 16, "16 bit" },
-        };
         hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
-        for (const WasapiFormat& f : kFormats) {
+        for (const WasapiFormat& f : exclusiveFormats(wideFirst_)) {
             WAVEFORMATEXTENSIBLE wf = makeFormat(rate_, f);
             // a periódus: 10 ms vagy az eszköz alapértéke, ha az nagyobb (egy-egy ébredéskor egy teljes periódus megy ki)
             REFERENCE_TIME period = 0;
@@ -530,6 +562,7 @@ private:
                 s.exclusive = true;
                 if (!finishStream(s)) { hr = E_FAIL; return false; }
                 s.tmp.assign(static_cast<size_t>(s.bufferFrames) * 2, 0.0f);
+                if (isInt32(f)) s.exact.assign(static_cast<size_t>(s.bufferFrames) * 2, 0.0);
                 return true;
             }
             // foglalt vagy tiltott eszköz: más formátummal sem fog menni
@@ -633,6 +666,7 @@ private:
                 infoFormat_ = s.fmt.name;
                 infoBuffer_ = s.bufferFrames;
             }
+            takesExact_ = false;
             exclusiveOn_ = true;
             dopOn_ = true;
             return true;
@@ -691,6 +725,8 @@ private:
             infoFormat_ = s.exclusive ? s.fmt.name : "";
             infoBuffer_ = s.bufferFrames;
         }
+        intBits_ = s.fmt.isFloat ? 0 : s.fmt.valid;
+        takesExact_ = s.exclusive && isInt32(s.fmt);
         exclusiveOn_ = s.exclusive;
         dopOn_ = false;
         held_ = false;
@@ -753,13 +789,10 @@ private:
             // DoP módban a DSP-lánc, a digitális hangerő és a mérők (dsp_->process) teljesen kimaradnak
             convertDop(d, data, static_cast<size_t>(n) * 2, s.fmt);
         } else if (s.exclusive) {
-            float* f = s.tmp.data();
-            if (render_) render_(f, n);
-            else std::fill(f, f + static_cast<size_t>(n) * 2, 0.0f);
-            if (dsp_) dsp_->process(f, n);
-            if (!convert(f, data, static_cast<size_t>(n) * 2, s.fmt)) quantLoss_.store(true, std::memory_order_relaxed);
+            if (!renderExclusive(render_, dsp_, s.tmp.data(), s.exact.empty() ? nullptr : s.exact.data(), n, data, s.fmt))
+                quantLoss_.store(true, std::memory_order_relaxed);
         } else {
-            if (render_) render_(reinterpret_cast<float*>(data), n);
+            if (render_) render_(reinterpret_cast<float*>(data), nullptr, n);
             else std::memset(data, 0, n * 8);
         }
         if (FAILED(s.render->ReleaseBuffer(n, 0))) return false;
@@ -878,7 +911,9 @@ private:
     }
 
     uint32_t rate_ = 48000;
-    RenderFn render_;
+    bool wideFirst_ = false;                // a hangfolyam széles számmal indult (openWide)
+    std::atomic<bool> takesExact_{false};   // a nyitott kizárólagos folyam 32 bites egész
+    RenderWideFn render_;
     RenderDopFn renderDop_;
     std::mutex renderMutex_;
     std::thread thread_;
@@ -908,6 +943,7 @@ private:
     std::atomic<bool> exclusiveOnly_{false};   // „Minden hang” híd: nincs megosztott visszalépés
     std::string lastExclOnlyLogged_;           // csak a kimeneti szál írja/olvassa (openStream)
     std::atomic<bool> quantLoss_{false}, reopenReq_{false};
+    std::atomic<int> intBits_{0};
     // a felületnek
     mutable std::mutex infoMutex_;
     std::string infoFallback_, infoFormat_, infoDopFallback_;

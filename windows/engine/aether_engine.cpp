@@ -435,6 +435,9 @@ public:
         if (L_.size() < n) { L_.resize(n); R_.resize(n); }   // nem várt blokkméret (nem fordulhat elő)
         for (size_t i = 0; i < n; ++i) { L_[i] = lr[2 * i]; R_[i] = lr[2 * i + 1]; }
         chain_.process(L_.data(), R_.data(), n);
+        // 384 kHz fölött a modulok bekapcsolva sem futnak, és a lánc nem vág
+        const bool bypassed = chain_.dspBypassedForRate();
+        untouched_ = (bypassed || chain_.passThroughRT()) && player::sameSignal(lr, L_.data(), R_.data(), n, bypassed ? HUGE_VALF : 1.0f);
         for (size_t i = 0; i < n; ++i) { lr[2 * i] = L_[i]; lr[2 * i + 1] = R_[i]; }
         tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
@@ -446,6 +449,7 @@ public:
         _mm_setcsr(oldCsr);
     }
 
+    bool untouched() const noexcept override { return untouched_; }
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
     /** Mennyivel később szól a jel a láncon át (ms; av_delay_export.hpp). */
     double audibleDelayMs() const { return delayMs_.load(std::memory_order_relaxed); }
@@ -495,6 +499,7 @@ private:
     ParamBlock params_;
     std::unique_ptr<SharedTapRing> tap_;
     std::vector<float> L_, R_;
+    bool untouched_ = false;                 // a legutóbbi process() érintetlenül hagyta-e a jelet (csak a kimenet szálán)
     uint32_t appliedSeq_ = 0;
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};
@@ -1661,14 +1666,15 @@ int main(int argc, char** argv) {
         // (kiesett kimenetnél nem: az asio.error / exclusive.fallback az ok a felületnek)
         if (!filePlayer.hasTrack() || (filePlayer.outputReleased() && !held)) return s;
         // A jelút (Hangkimenet, haladó): megosztott módban a Windows hangmotorja keveri a jelet (nem bitpontos);
-        // kizárólagos módban bitpontos, ha sem a lánc, sem a ReplayGain, sem a hangerő, sem a formátum nem változtat rajta
+        // kizárólagos módban bitpontos, ha sem a lánc, sem a dekóder, a ReplayGain, a hangerő vagy a formátum (samplesIntact)
+        // nem változtat rajta
         const uint32_t rate = filePlayer.streamRate();
         const float rg = filePlayer.currentGainDb();
         const double dspMs = excl && !dop && rate ? 1000.0 * static_cast<double>(playerDsp.latencySamples()) / rate : 0.0;
         // Bluetooth-végponton nincs bitpontos átvitel (tömörített codec): ha az aktív kimenet BT, transparent = false
-        const bool transparent = !isCurrentOutputBt() &&
-                                 (dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
-                                          playerOut.quantExact()));
+        player::FilePlayer::DirectOutput direct = playerOut.directOutput();
+        direct.volumeTouches = playerDsp.volumeTouches();
+        const bool transparent = !isCurrentOutputBt() && (dop || (excl && playerDsp.transparent() && filePlayer.samplesIntact(&direct)));
         std::string out = playerOut.statusJson(dspMs);
         const std::string dopFb = filePlayer.dopFallbackReason();
         char pb[384];

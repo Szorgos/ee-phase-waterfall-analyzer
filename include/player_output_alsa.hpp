@@ -297,10 +297,13 @@ public:
     void setDevice(const std::string& dev) { std::lock_guard<std::mutex> lk(infoMutex_); device_ = dev; }
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
-        return openWide(sampleRate, [render = std::move(render)](float* stereo, double*, size_t frames) { render(stereo, frames); return false; }, error);
+        return openWide(sampleRate, false, [render = std::move(render)](float* stereo, double*, size_t frames) { render(stereo, frames); return false; }, error);
     }
-    /** 32 bites eszközformátumnál a széles forrás mintái pontosan mennek ki, ha a lánc nem nyúlt hozzájuk (pcm::exactToInt32). */
-    bool openWide(uint32_t sampleRate, RenderWideFn render, std::string* error) override {
+    /**
+     * 32 bites eszközformátumnál a széles forrás mintái pontosan mennek ki, ha a lánc nem nyúlt hozzájuk (pcm::exactToInt32). A 32
+     * bites egész itt mindig az első formátum, ezért a wideFirst nem változtat semmin.
+     */
+    bool openWide(uint32_t sampleRate, bool, RenderWideFn render, std::string* error) override {
         close();
         {
             std::lock_guard<std::mutex> lk(renderMutex_);
@@ -449,6 +452,8 @@ public:
 
     bool isOpen() const { return open_.load(); }
     bool quantExact() const { return !quantLoss_.load(); }
+    /** A „Bitpontos” jelzéshez: a megnyitott formátum egész bitjei, és hogy eddig minden minta pontosan elfért-e. */
+    FilePlayer::DirectOutput directOutput() const { return { validBits_.load(), quantExact(), false, takesExact() }; }
     /** A legutóbbi megnyitás leírása (eszköz, formátum) vagy a hiba oka. */
     std::string describe() const { std::lock_guard<std::mutex> lk(infoMutex_); return info_; }
     std::string lastError() const { std::lock_guard<std::mutex> lk(infoMutex_); return error_; }
@@ -714,6 +719,7 @@ private:
             return;
         }
         if (ok && dsp_ && !dopMode_) dsp_->prepare(rate_, static_cast<uint32_t>(period), f.ditherBits);
+        validBits_ = f.valid;
         takesExact_ = ok && !dopMode_ && f.bits == 32 && f.valid == 32;
         open_ = ok;
         {
@@ -889,6 +895,7 @@ private:
     std::thread thread_;
     std::atomic<uint32_t> rate_{0};
     std::atomic<bool> active_{false}, quit_{false}, flushReq_{false}, open_{false}, quantLoss_{false}, dopMode_{false};
+    std::atomic<int> validBits_{32};
     // Őrszem (beépített hibajelentés): a kimeneti szál körönként jelez; csak futó szálnál várunk jelzést. A regisztráció
     // itt, a létrehozó szálon történik: a valós idejű szálon csak atomikus írás van.
     std::atomic<bool> hbRunning_{false};

@@ -126,6 +126,10 @@ public:
         for (size_t i = 0; i < n; ++i) { L_[i] = lr[2 * i]; R_[i] = lr[2 * i + 1]; }
         chain_.process(L_.data(), R_.data(), n);
         pauseFade_.applyPlanar(L_.data(), R_.data(), n);
+        // Erre a blokkra, itt rögzítve: a vezérlőszál a process() után már törölheti a halkítást, és egy úsztatás a blokkon belül is véget
+        // érhet. 384 kHz fölött a modulok bekapcsolva sem futnak, és a lánc nem vág (AetherChain::processChunk).
+        const bool bypassed = chain_.dspBypassedForRate();
+        untouched_ = (bypassed || chain_.passThroughRT()) && sameSignal(lr, L_.data(), R_.data(), n, bypassed ? HUGE_VALF : 1.0f);
         // Megosztott kimenetben, átlátszó láncnál a lejátszó mintái maradnak (setSharedOutput)
         const bool keep = shared_.load(std::memory_order_relaxed) && chain_.passThroughRT() && pauseFade_.idle();
         if (!keep)
@@ -146,8 +150,7 @@ public:
         pauseFade_.clear();
         chain_.requestFlush();
     }
-    /** 384 kHz fölött a modulok bekapcsolva sem futnak (AetherChain::processChunk). */
-    bool untouched() const noexcept override { return (chain_.passThroughRT() || chain_.dspBypassedForRate()) && pauseFade_.idle(); }
+    bool untouched() const noexcept override { return untouched_; }
     void startPauseFade(uint32_t sampleRate) override { pauseFade_.start(sampleRate); }
     bool pauseFadeDone() const override { return pauseFade_.isDone(); }
     void clearPauseFade() override { pauseFade_.clear(); }
@@ -204,6 +207,7 @@ private:
     ParamBlock params_;
     StereoTapRing<65536> tap_;
     std::vector<float> L_, R_;
+    bool untouched_ = false;         // a legutóbbi process() érintetlenül hagyta-e a jelet (csak a kimenet szálán)
     uint32_t appliedSeq_ = 0;
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};

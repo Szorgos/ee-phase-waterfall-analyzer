@@ -539,6 +539,22 @@ float FilePlayer::currentGainDb() const {
     return a && a->gain > 0.0f ? 20.0f * std::log10(a->gain) : 0.0f;
 }
 
+bool FilePlayer::samplesIntact(const DirectOutput* direct) const {
+    if (dopActive_.load() || outputReleased_.load() || state_.load() == State::Idle) return true;
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* a = audibleLocked();
+    if (!a || !a->dec) return true;
+    const bool wide = a->dec->wide();
+    if (wide && !(direct && direct->takesExact && plainWideLocked(*a))) return false;
+    if (a->gain != 1.0f || a->channels > 2) return false;
+    if (!direct) return true;
+    if (direct->volumeTouches || direct->intBits < 0) return false;
+    if (direct->intBits == 0) return true;
+    // Egész forrásnál a bitek száma dönt; lebegőpontos, veszteséges vagy átalakított mintavételűnél csak a mérés
+    const uint32_t src = upsampleActive_.load() ? 0u : a->dec->bitsPerSample();
+    return src > 0 && src <= (wide ? 32u : 24u) ? src <= static_cast<uint32_t>(direct->intBits) : direct->measuredExact;
+}
+
 std::string FilePlayer::dopFallbackReason() const {
     std::lock_guard<std::mutex> lk(m_);
     return dopFallback_;
@@ -933,7 +949,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     leadIn_ = 0;
     leadTotal_ = 0;
     outputHeld_ = false;
-    if (!out_->openWide(rate_, [this](float* s, double* x, size_t n) { return renderWide(s, x, n); }, &err)) {
+    if (!out_->openWide(rate_, plainWideLocked(segs_.front()), [this](float* s, double* x, size_t n) { return renderWide(s, x, n); }, &err)) {
         if (out_->heldBack()) {
             // Hangerő-védelem: a szám betöltve, a helyén szünetel. Igaz a válasz, hogy a sor ne ugorja át sorban a számokat.
             outputReleased_ = outputHeld_ = true;
@@ -1064,7 +1080,7 @@ bool FilePlayer::reopenReleasedLocked() {
     const bool dop = dopActive_.load();
     if (dop && !out_->dopAllowed()) return reopenReleasedAsPcmLocked();
     const bool ok = dop ? out_->openDop(rate_, [this](int32_t* d, size_t n) { renderDop(d, n); }, &err)
-                        : out_->openWide(rate_, [this](float* s, double* x, size_t n) { return renderWide(s, x, n); }, &err);
+                        : out_->openWide(rate_, !segs_.empty() && plainWideLocked(*audibleLocked()), [this](float* s, double* x, size_t n) { return renderWide(s, x, n); }, &err);
     if (!ok) {
         if (out_->heldBack()) {          // hangerő-védelem: a hely megmarad, a következő play() újrapróbálja
             outputReleased_ = outputHeld_ = true;
@@ -1524,6 +1540,10 @@ void FilePlayer::dropWideRingLocked() {
     std::vector<double>().swap(wideRing_);
 }
 
+bool FilePlayer::plainWideLocked(const Segment& s) const {
+    return s.channels <= 2 && s.gain == 1.0f && !upsampleActive_.load() && s.dec && s.dec->wide() && !s.dec->isLive();
+}
+
 void FilePlayer::writeWideLocked(uint64_t w, size_t frames, uint32_t channels) {
     if (wideRing_.empty()) {
         wideRing_.assign(ringFrames_ * 2, 0.0);
@@ -1541,8 +1561,7 @@ size_t FilePlayer::readPcmLocked(Segment& s, bool* jumped, uint64_t* in, bool* e
     uint64_t out = 0;
     const uint32_t rate = s.dec->sampleRate(), ch = s.channels;
     size_t want = kChunkFrames;
-    // Pontos minták csak akkor kellenek, ha innen a gyűrűig semmi nem módosít: nincs lekeverés, ReplayGain, átalakított mintavétel
-    const bool wide = ch <= 2 && s.gain == 1.0f && !upsampleActive_.load() && s.dec->wide() && out_->takesExact();
+    const bool wide = plainWideLocked(s) && out_->takesExact();
     const auto readPart = [&](size_t n) {
         if (!wide) return s.dec->read(decodeBuf_.data(), n);
         if (decodeWide_.size() < kChunkFrames * ch) decodeWide_.resize(kChunkFrames * ch);

@@ -25,6 +25,7 @@
 #include "radio_bridge.hpp"
 #include "radio_net.hpp"
 #include "radio_stream.hpp"
+#include "test_flac32.hpp"
 
 using namespace ee_analyzer;
 using namespace ee_analyzer::radio;
@@ -462,6 +463,9 @@ static void testNetwork() {
     const auto flac = readFile(kData + "/player_stereo44.flac");
     const auto aac = readFile(kData + "/player_stereo44.aac");   // saját szinusz (tools/make_aac_test_data.cpp)
     CHECK(!mp3.empty() && !ogg.empty() && !opus.empty() && !flac.empty(), "tesztfájlok (%zu, %zu, %zu, %zu bájt)", mp3.size(), ogg.size(), opus.size(), flac.size());
+    std::vector<int32_t> pcm32(2 * 2 * 44100);
+    for (size_t i = 0; i < pcm32.size(); ++i) pcm32[i] = static_cast<int32_t>(static_cast<uint32_t>(i) * 2654435761u);
+    const std::string flac32 = aq_test::flac32(44100, pcm32);
     std::vector<uint8_t> mp3x3;
     for (int i = 0; i < 3; ++i) mp3x3.insert(mp3x3.end(), mp3.begin(), mp3.end());
     const auto icyBody = icyStream(mp3x3, 4096, [](int i) {
@@ -506,6 +510,9 @@ static void testNetwork() {
             sv.sendStr(s, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
         } else if (path == "/bighead") {
             sv.sendStr(s, "HTTP/1.1 200 OK\r\nX-Pad: " + std::string(40000, 'a') + "\r\n\r\n");
+        } else if (path == "/flac32") {
+            sv.sendStr(s, "HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\n\r\n");
+            sv.sendAll(s, flac32.data(), flac32.size());
         } else if (path == "/ogg" || path == "/opus" || path == "/flac") {
             const auto& body = path == "/ogg" ? ogg : path == "/opus" ? opus : flac;
             sv.sendStr(s, std::string("HTTP/1.1 200 OK\r\nContent-Type: ") + (path == "/flac" ? "audio/flac" : "audio/ogg") + "\r\n\r\n");
@@ -631,6 +638,11 @@ static void testNetwork() {
                 CHECK(loud > 10000, "%s: szól (%zu keret), újracsatlakozás: %llu", o.path, loud, static_cast<unsigned long long>(d->status().reconnects));
             }
         }
+    }
+    {   // a hálózaton érkező 32 bites FLAC mintája is kerekedik a dekódolásnál, a 16 bitesé nem
+        auto wide = RadioDecoder::open(testCfg(srv.url("/flac32")), err);
+        auto plain = RadioDecoder::open(testCfg(srv.url("/flac")), err);
+        CHECK(wide && wide->sampleRate() == 44100 && wide->wide() && plain && !plain->wide(), "32 bites FLAC-folyam: széles forrás, a 16 bites nem (%s)", err.c_str());
     }
     {
         // AAC: a dekódolt jel a kódolt szinusz (bal 440 Hz, jobb 880 Hz), nem csak „valami szól”

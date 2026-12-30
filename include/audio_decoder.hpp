@@ -45,19 +45,23 @@ public:
     /** Legfeljebb `frames` keret, csatornánként váltakozva (interleaved); 0: a fájl vége (vagy olvasási hiba). */
     virtual size_t read(float* interleaved, size_t frames) = 0;
     /**
-     * Igaz, ha a forrás mintái nem férnek el pontosan a float-ban (24 bitnél több egész, vagy 64 bites lebegőpontos). Megnyitás után
-     * állandó. Élő folyamnál (internetrádió) mindig hamis.
-     */
-    virtual bool wide() const { return false; }
-    /**
-     * Mint a read(), de a minták pontosan (az egész a kettő hatványával osztva); csak wide() mellett ad hangot. A két olvasás közös
-     * helyről halad, tetszőlegesen váltogatható, és a read() bitre ugyanennek a float-ra kerekített értéke.
+     * Széles forrásnál (wide) mint a read(), de a minták pontosan (az egész a kettő hatványával osztva). A két olvasás közös helyről
+     * halad, tetszőlegesen váltogatható, és a read() bitre ugyanennek a float-ra kerekített értéke. Élő folyam (internetrádió) és nem
+     * széles forrás itt nem ad hangot (0).
      */
     virtual size_t readWide(double* interleaved, size_t frames) { (void)interleaved; (void)frames; return 0; }
     /** Ugrás a megadott keretre; false: nem sikerült (a pozíció ilyenkor határozatlan). */
     virtual bool seek(uint64_t frame) = 0;
     /** A forrás bitmélysége (a kijelzéshez); 0: ismeretlen vagy veszteséges / nincs értelmezve. */
     virtual uint32_t bitsPerSample() const { return 0; }
+    /**
+     * Széles forrás: a mintája nem biztos, hogy elfér a read() 32 bites lebegőpontos kimenetében (24 bit mantissza), ezért ott
+     * kerekedhet; pontosan a readWide() adja. A fájl fajtája dönt, nem a tartalma: a legfeljebb 24 értékes bitet használó 32 bites
+     * egész fájl is széles, mert ezt előre nem tudni.
+     */
+    virtual bool wide() const { return exceedsFloat32(bitsPerSample(), false); }
+    /** A wide() feltétele, egy helyen: 24 bitnél több egész, illetve 32 bitnél több lebegőpontos minta. */
+    static constexpr bool exceedsFloat32(uint32_t bits, bool isFloat) { return bits > (isFloat ? 32u : 24u); }
     /** DSD-forrásnál az eredeti 1 bites mintavétel Hz-ben (pl. 2822400); egyébként 0. */
     virtual uint32_t dsdSampleRate() const { return 0; }
     /** Többcsatornás -> sztereó lekeverés erősítése (alap: 1,0; 5+ csatornás AAC-nél a korábbi FAAD2 DM_MUL: 0,32037724). */

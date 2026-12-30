@@ -61,8 +61,8 @@ public:
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
         return openWith([&](PlayerOutput& o, std::string* e) { return o.open(sampleRate, render, e); }, error);
     }
-    bool openWide(uint32_t sampleRate, RenderWideFn render, std::string* error) override {
-        return openWith([&](PlayerOutput& o, std::string* e) { return o.openWide(sampleRate, render, e); }, error);
+    bool openWide(uint32_t sampleRate, bool wideFirst, RenderWideFn render, std::string* error) override {
+        return openWith([&](PlayerOutput& o, std::string* e) { return o.openWide(sampleRate, wideFirst, render, e); }, error);
     }
     bool takesExact() const override { PlayerOutput* c = cur_.load(); return c && c->takesExact(); }
 
