@@ -8956,6 +8956,9 @@ static void testWide580Review() {
             dsp->clearPauseFade();
             const bool afterFade = !dsp->untouched();
             const bool again = block() && dsp->untouched();
+            dsp->setVolume(0.5, 0);                          // 384 kHz fölött is hat (hangerő-védelem), ott sem maradhat „érintetlen”
+            const bool quiet = !block() && !dsp->untouched() && !block() && !dsp->untouched();
+            CHECK(quiet, "%u Hz: lehalkítva nem érintetlen", rate);
             CHECK(plain && faded && afterFade && again, "%u Hz: a szünet halkítása alatti blokk nem érintetlen, akkor sem, ha közben törlik", rate);
         }
         // A blokkon belül érkezik a jel az érintetlen állapotba: visszatérő hangerő, illetve az ürítés utáni felúsztatás
@@ -9911,7 +9914,8 @@ static void testWavpackDsd580() {
         CHECK(!openDecoder(write("ures.wv", {}), &err) && err == "A WavPack (.wv) fájl nem nyitható meg.", "üres fájl: %s", err.c_str());
     }
 }
-int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
     std::printf("========================================================\n");

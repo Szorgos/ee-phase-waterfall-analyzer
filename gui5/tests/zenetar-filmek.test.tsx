@@ -62,14 +62,14 @@ afterEach(() => {
 });
 
 describe("filmek a Zenetár mappáiban", () => {
-  it("a csempén szám és film; csak filmes mappán nincs „0 szám” és nincs számindító menü", () => {
+  it("a csempén szám és film; csak filmes mappán nincs „0 szám”; a menü mindegyiken ott van", () => {
     expect(sent).toContainEqual({ type: "library_folder", id: "", videos: true });
     folder({ id: "", name: "", folders: [
       { id: "a", name: "A", tracks: 248, videos: 0 }, { id: "b", name: "B", tracks: 12, videos: 8 },
       { id: "c", name: "C", tracks: 0, videos: 6, videoIds: ["v_1", "v_2", "v_3"] }, { id: "d", name: "D", tracks: 0, videos: 0 }] });
     expect(text(".aq-zt-mdb")).toEqual(["248 szám", "12 szám8 film", "6 film", "0 szám"]);
     expect(all(".aq-zt-mcsempe").map((e) => [e.querySelectorAll('[data-testid="video-thumb"]').length, e.querySelector(".aq-zt-mcsempe-menu") !== null]))
-      .toEqual([[0, true], [0, true], [3, false], [0, true]]);
+      .toEqual([[0, true], [0, true], [3, true], [0, true]]);
   });
 
   it("a megnyitott mappában felül a filmek, a hossz vagy a hátralévő idő; kattintásra az az egy film indul", () => {

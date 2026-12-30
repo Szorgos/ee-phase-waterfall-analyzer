@@ -5,6 +5,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "@/store/appStore";
 import { assignable, comboOf, isListed, KEY_ACTIONS, KEY_DEFAULTS, keyActionOf, keyLabel, setOptionalKeys, STORAGE_KEYS, useKeysStore } from "@/store/keysStore";
+import { useQueueKeys } from "@/components/useQueueKeys";
+import { usePlayerStore } from "@/store/playerStore";
+import { translate } from "@/i18n";
+import { playerReasons } from "@/utils/playerReasons";
+import { queueSize } from "@/utils/queueSize";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import { loadI18nAndRo } from "./measureHarness";
@@ -279,6 +284,67 @@ describe("Beállítások › Billentyűk", () => {
     expect(q("keys-foot")!.textContent).toBe("0 találat");
     click("keys-search-clear");
     expect(box.querySelectorAll(".aq-key").length).toBe(LISTED.length);
+  });
+});
+
+describe("léptetés a sorban", () => {
+  const Keys = () => { useQueueKeys(); return null; };
+  const media = (can: { next: boolean; previous: boolean }) => usePlayerStore.setState((s) => ({ media: { ...s.media, available: true, can: { ...s.media.can, ...can } } }));
+
+  it("az átírható billentyű és a médiagomb is léptet; nyomva tartva egyszer, a sor végén nem", () => {
+    const mediaAction = vi.fn(), togglePlay = vi.fn();
+    const was = usePlayerStore.getState();
+    usePlayerStore.setState({ mediaAction, togglePlay });
+    media({ next: true, previous: true });
+    act(() => root.render(<Keys />));
+    const asked = () => mediaAction.mock.calls.splice(0).map((c) => c[0]);
+    expect(press({ key: "N", shiftKey: true }, document.body).defaultPrevented).toBe(true);
+    press({ key: "P", shiftKey: true }, document.body);
+    expect(asked()).toEqual(["next", "previous"]);
+    press({ key: "MediaTrackNext" }, document.body);
+    press({ key: "MediaTrackNext", repeat: true }, document.body);
+    press({ key: "MediaTrackPrevious" }, document.body);
+    expect(asked()).toEqual(["next", "previous"]);
+    press({ key: "MediaPlayPause" }, document.body);
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+    act(() => useKeysStore.getState().assign("queueNext", "B"));
+    press({ key: "N", shiftKey: true }, document.body);
+    press({ key: "b" }, document.body);
+    expect(asked()).toEqual(["next"]);
+
+    // gépelés közben a betű betű, a médiagomb ott is él
+    const input = document.createElement("input");
+    document.body.append(input);
+    press({ key: "b" }, input);
+    press({ key: "MediaTrackNext" }, input);
+    expect(asked()).toEqual(["next"]);
+    input.remove();
+    // párbeszéd mögött nem, a teljes képernyős filmen igen
+    const dlg = document.createElement("div");
+    dlg.setAttribute("role", "dialog");
+    document.body.append(dlg);
+    press({ key: "b" }, document.body);
+    expect(asked()).toEqual([]);
+    dlg.className = "aq-analog-fs aq-vid-fs";
+    press({ key: "b" }, document.body);
+    expect(asked()).toEqual(["next"]);
+    dlg.remove();
+    media({ next: false, previous: true });
+    press({ key: "b" }, document.body);
+    press({ key: "MediaTrackNext" }, document.body);
+    expect(asked()).toEqual([]);
+    usePlayerStore.setState({ mediaAction: was.mediaAction, togglePlay: was.togglePlay, media: was.media });
+  });
+
+  it("a sor hossza a tartalmához illő szóval", () => {
+    const say = (kinds: string[]) => queueSize((k, v) => translate("hu", k, v), kinds.map((kind) => ({ kind })));
+    expect([say(["video", "video"]), say(["music"]), say(["video", "music", "music"])]).toEqual(["2 film", "1 szám", "3 elem"]);
+  });
+
+  it("a sor végén filmnél filmről szól az ok, zenénél számról", () => {
+    const m = usePlayerStore.getState().media;
+    const why = (film: boolean) => playerReasons((k) => k, { connected: true, media: { ...m, available: true, app: "Aqulify", film, can: { ...m.can, next: false } }, queueIndex: 2, queueCount: 3 }).next;
+    expect([why(true), why(false)]).toEqual(["why.lastFilm", "why.lastTrack"]);
   });
 });
 

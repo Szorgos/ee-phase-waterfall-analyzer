@@ -39,8 +39,10 @@
 #include "aq_i18n.hpp"
 #include "audio_decoder.hpp"
 #include "cue_sheet.hpp"
+#include "film_length.hpp"
 #include "media_session.hpp"
 #include "mini_json.hpp"
+#include "natural_order.hpp"
 #include "sacd_iso.hpp"
 #include "video_types.hpp"
 
@@ -143,32 +145,6 @@ bool isPathWithinRoots(const std::string& realPath, const std::vector<std::strin
         if (!rec && hasPrefix(rootCan)) return true;
     }
     return false;
-}
-
-/** Rendezéshez: kisbetűs, a számokat számként hasonlítja ("2" < "10"), az elöl álló "The " / "A " nélkül nem bonyolítunk. */
-bool naturalLess(const std::string& a, const std::string& b) {
-    size_t i = 0, j = 0;
-    while (i < a.size() && j < b.size()) {
-        const unsigned char ca = static_cast<unsigned char>(a[i]), cb = static_cast<unsigned char>(b[j]);
-        if (std::isdigit(ca) && std::isdigit(cb)) {
-            size_t ei = i, ej = j;
-            while (ei < a.size() && std::isdigit(static_cast<unsigned char>(a[ei]))) ++ei;
-            while (ej < b.size() && std::isdigit(static_cast<unsigned char>(b[ej]))) ++ej;
-            const std::string na = a.substr(i, ei - i), nb = b.substr(j, ej - j);
-            const size_t za = na.find_first_not_of('0'), zb = nb.find_first_not_of('0');
-            const std::string sa = za == std::string::npos ? "0" : na.substr(za), sb = zb == std::string::npos ? "0" : nb.substr(zb);
-            if (sa.size() != sb.size()) return sa.size() < sb.size();
-            if (sa != sb) return sa < sb;
-            i = ei;
-            j = ej;
-            continue;
-        }
-        const int la = std::tolower(ca), lb = std::tolower(cb);
-        if (la != lb) return la < lb;
-        ++i;
-        ++j;
-    }
-    return a.size() - i < b.size() - j;
 }
 
 bool isPermissionError(const std::error_code& ec) {
@@ -459,7 +435,7 @@ void MusicLibrary::setRoots(std::vector<std::string> roots) {
         // Gyorsítótár azonnali betöltése induláskor
         if (loadCache_) {
             const std::string doc = loadCache_();
-            auto cachedIdx = parseCache(doc, roots_);
+            auto cachedIdx = parseCache(doc, roots_, &films_);
             if (cachedIdx && (!cachedIdx->tracks.empty() || !cachedIdx->videos.empty())) {
                 index_ = std::move(cachedIdx);
                 cached_ = true;
@@ -593,10 +569,17 @@ void MusicLibrary::startScan() {
             // A gyorsítótár mentése a „kész” jelzés előtt: aki a bejárás végére vár (waitIdle), már a mentett állapotot látja
             if (saveCache_ && !cancel_.load()) {
                 const auto snap = snapshot();
-                saveCache_(serializeCache(*snap, roots()));
+                saveCache_(serializeCache(*snap, roots(), films()));
             }
             scanning_ = false;
             rev_.fetch_add(1);
+
+            // A filmek hossza a kész zenetár mellett, szintén külön, alacsony elsőbbségű szálon; új bejárás kérésére abbahagyja
+            manual_ = false;
+            holdLeft_ = maxHold_;
+            bool fresh = false;
+            std::thread([&] { lowPriorityThread(); fresh = readFilms(); }).join();
+            if (fresh && saveCache_) saveCache_(serializeCache(*snapshot(), roots(), films()));
 
             // Időszakos ellenőrzés (10 perc) vagy kézi újrabejárás jelzése
             std::unique_lock<std::mutex> lk(cvMutex_);
@@ -609,6 +592,112 @@ void MusicLibrary::startScan() {
         }
         scanning_ = false;
     });
+}
+
+/**
+ * Egy film adatait olvassa saját szálon. Elakadt hálózati meghajtónál az olvasás percekig nem tér vissza: ilyenkor a kérő továbbmegy, a szál
+ * pedig magára marad (csak ezt az objektumot éri el), és magától véget ér, ha a meghajtó válaszol.
+ */
+struct FilmReader {
+    std::mutex m;
+    std::condition_variable cv;
+    std::function<double(const std::string&)> length;
+    std::string path;                // a kért fájl; üres: nincs dolga
+    FilmInfo info;
+    bool ok = false, quit = false;
+
+    static std::shared_ptr<FilmReader> start(std::function<double(const std::string&)> length) {
+        auto r = std::make_shared<FilmReader>();
+        r->length = std::move(length);
+        std::thread([r] { r->run(); }).detach();
+        return r;
+    }
+    void run() {
+        lowPriorityThread();
+        std::unique_lock<std::mutex> lk(m);
+        for (;;) {
+            cv.wait(lk, [this] { return quit || !path.empty(); });
+            if (path.empty()) return;
+            const std::string file = path;
+            lk.unlock();
+            std::error_code ec;
+            FilmInfo f;
+            f.size = fs::file_size(fromUtf8(file), ec);
+            if (!ec) {
+                f.mtime = fileTime(fromUtf8(file));
+                if (f.size != info.size || f.mtime != info.mtime) f.duration = length(file);   // különben a régi hossz érvényes
+                else f.duration = info.duration;
+            }
+            lk.lock();
+            info = f;
+            ok = !ec;
+            path.clear();
+            cv.notify_all();
+        }
+    }
+};
+
+bool MusicLibrary::readFilms() {
+    if (stuck_) {   // az előző kör olvasója még vár a meghajtóra: nem indul mellé másik
+        std::lock_guard<std::mutex> lk(stuck_->m);
+        if (!stuck_->path.empty()) return false;
+    }
+    stuck_.reset();
+    const auto reader = FilmReader::start(filmReader_);
+    const struct Quit { FilmReader& r; ~Quit() { { std::lock_guard<std::mutex> lk(r.m); r.quit = true; } r.cv.notify_all(); } } quit{ *reader };
+    const auto idx = snapshot();
+    FilmInfos known = films(), now;
+    bool changed = false;
+    auto shown = std::chrono::steady_clock::now();
+    const auto publish = [&](const FilmInfos& m) {
+        { std::lock_guard<std::mutex> lk(m_); films_ = m; }
+        filmsRev_.fetch_add(1);
+        shown = std::chrono::steady_clock::now();
+    };
+    for (const Video& v : idx->videos) {
+        waitHeld();
+        if (cancel_.load() || rescanRequested_.load()) break;
+        const auto old = known.find(v.path);
+        const FilmInfo was = old == known.end() ? FilmInfo{} : old->second;
+        std::unique_lock<std::mutex> lk(reader->m);
+        reader->info = was;
+        reader->path = v.path;
+        reader->cv.notify_all();
+        const auto end = std::chrono::steady_clock::now() + filmTimeout_;
+        while (!reader->path.empty() && !cancel_.load() && std::chrono::steady_clock::now() < end) reader->cv.wait_for(lk, std::chrono::milliseconds(50));
+        if (!reader->path.empty()) {   // kilépés, vagy elakadt meghajtó: a többi film a következő körben
+            stuck_ = reader;
+            break;
+        }
+        const FilmInfo f = reader->info;
+        const bool ok = reader->ok;
+        lk.unlock();
+        if (!ok || (old != known.end() && f.size == was.size && f.mtime == was.mtime)) continue;
+        known[v.path] = f;
+        changed = true;
+        if (std::chrono::steady_clock::now() - shown > std::chrono::seconds(3)) publish(known);   // sok filmnél se a végén derüljön ki minden
+    }
+    // ami már nincs a zenetárban, kiesik (félbehagyott körnél nem)
+    if (!stuck_ && !cancel_.load() && !rescanRequested_.load() && known.size() > idx->videos.size()) {
+        for (const Video& v : idx->videos) if (const auto it = known.find(v.path); it != known.end()) now.insert(*it);
+        known.swap(now);
+        changed = true;
+    }
+    if (changed) publish(known);
+    return changed;
+}
+
+FilmInfos MusicLibrary::films() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return films_;
+}
+
+double MusicLibrary::filmLength(const std::string& id) const {
+    std::lock_guard<std::mutex> lk(m_);
+    const auto v = index_->videoById.find(id);
+    if (v == index_->videoById.end()) return 0.0;
+    const auto f = films_.find(index_->videos[v->second].path);
+    return f == films_.end() ? 0.0 : f->second.duration;
 }
 
 bool MusicLibrary::waitIdle(int timeoutMs) const {
@@ -1165,7 +1254,7 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
     return idx;
 }
 
-std::string serializeCache(const Index& idx, const std::vector<std::string>& roots) {
+std::string serializeCache(const Index& idx, const std::vector<std::string>& roots, const FilmInfos& films) {
     std::string s = "{\"version\":1,\"roots\":[";
     for (size_t i = 0; i < roots.size(); ++i) s += (i ? "," : "") + q(roots[i]);
     s += "],\"tracks\":[";
@@ -1193,11 +1282,20 @@ std::string serializeCache(const Index& idx, const std::vector<std::string>& roo
     }
     s += "],\"videos\":[";
     for (size_t i = 0; i < idx.videos.size(); ++i) s += (i ? "," : "") + q(idx.videos[i].path);
-    s += "]}";
-    return s;
+    s += "]";
+    bool any = false;
+    for (const Video& v : idx.videos) {
+        const auto f = films.find(v.path);
+        if (f == films.end()) continue;
+        s += (any ? ",{\"path\":" : ",\"films\":[{\"path\":") + q(v.path) + ",\"size\":" + std::to_string(f->second.size) + ",\"mtime\":" + std::to_string(f->second.mtime);
+        appendNum(s, "duration", f->second.duration);
+        s += "}";
+        any = true;
+    }
+    return s + (any ? "]}" : "}");
 }
 
-std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std::string>& roots) {
+std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std::string>& roots, FilmInfos* films) {
     if (doc.empty() || doc.size() > 64 * 1024 * 1024) return nullptr;
     json::Value rootVal;
     if (!json::parse(doc, rootVal) || rootVal.type != json::Value::Type::Object) return nullptr;
@@ -1267,6 +1365,14 @@ std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std:
         for (const auto& v : a->arr)
             if (v.type == json::Value::Type::String && player::isVideoFile(v.str)) videos.push_back(v.str);
     if (tracks.empty() && videos.empty()) return nullptr;
+    if (const json::Value* a = rootVal.get("films"); films && a && a->type == json::Value::Type::Array) {
+        films->clear();
+        for (const auto& v : a->arr) {
+            const auto n = [&](const char* k) { const json::Value* x = v.get(k); return x ? std::max(0.0, x->numberOr(0.0)) : 0.0; };
+            const std::string path = v.get("path") ? v.get("path")->stringOr("") : "";
+            if (!path.empty()) (*films)[path] = { static_cast<uint64_t>(n("size")), static_cast<int64_t>(n("mtime")), n("duration") };
+        }
+    }
 
     return buildIndexFromTracks(roots, std::move(tracks), std::move(videos));
 }

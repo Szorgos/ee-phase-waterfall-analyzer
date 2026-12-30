@@ -402,8 +402,8 @@ export interface EngineStatusMessage {
   loop?: { a: number; b?: number };
   /** Megállás a tétel végén vagy időre (caps „stop_after”); `left` másodperc, csak "time" mellett */
   stopAfter?: { mode: "off" | "item" | "time"; left?: number };
-  queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
-  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; errorCount?: number; skipped?: number };
+  queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number; /** A szóló film végén magától induló következő rész sorszáma; hiányzik: nem indul semmi */ nextEpisode?: number };
+  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; films?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
   radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean; url?: string; browse?: boolean };
   path?: {
@@ -884,6 +884,22 @@ export interface SmartRuleCondition {
     | "notInLast"
     | "never";
   value?: string | number;
+}
+
+/** Több forrás egy üzenetben (caps „playlist_edit”); `deep`: a mappa almappái, `films`: a mappa filmjei is. */
+export interface LibrarySource {
+  source: "album" | "folder" | "tracks" | "videos" | "playlist";
+  id?: string;
+  ids?: string[];
+  deep?: boolean;
+  films?: boolean;
+}
+
+/** Egy lista utolsó visszavonható változása (caps „playlist_edit”). */
+export interface PlaylistUndo {
+  step: number;
+  op: "add" | "remove" | "move";
+  count: number;
 }
 
 export interface SmartPlaylistRules {
@@ -2501,11 +2517,15 @@ export type ClientMessage =
   | { type: "library_albums"; offset: number; limit: number }
   | { type: "library_album"; id: string }
   | { type: "library_folder"; id: string; videos?: boolean }
+  /** Az összes film, lapozva (caps „films”) */
+  | { type: "library_films"; offset: number; limit: number }
+  /** Filmek megnézettnek jelölése, illetve a jelölés levétele (caps „films”) */
+  | { type: "library_films_watched"; ids: string[]; on: boolean }
   | { type: "video_paths"; ids: string[] }
   /** Részlet ismétlése (caps „loop”); a: -1 = vége */
   | { type: "loop_set"; a: number; b?: number }
   /** caps „stop_after”; minutes: 1…240, mostantól */
-  | { type: "stop_after"; mode: "off" | "item" | "time"; minutes?: number }
+  | { type: "stop_after"; mode: "off" | "item" | "time"; minutes?: number; /** "item" mellett: csak a most szóló filmre */ only?: boolean }
   /** Saját jelölések (caps „marks”); a válasz mind a négyre `marks` */
   | { type: "marks_get"; id: string }
   | { type: "mark_add"; id: string; t: number; title: string }
@@ -2514,10 +2534,12 @@ export type ClientMessage =
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
+  | { type: "queue_play"; sources: LibrarySource[]; start?: string; fromStart?: boolean }
   | { type: "player_open"; path: string }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
-  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks" | "files"; id?: string; ids?: string[]; paths?: string[] }
+  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos"; id?: string; ids?: string[]; paths?: string[] }
+  | { type: "queue_add"; next: boolean; sources: LibrarySource[] }
   | { type: "queue_remove"; index: number }
   | { type: "queue_move"; from: number; to: number }
   | { type: "queue_clear" }
@@ -2531,13 +2553,21 @@ export type ClientMessage =
       source?: "queue" | "album" | "folder" | "tracks";
       id?: string;
       ids?: string[];
+      sources?: LibrarySource[];
+      /** Rövid válasz (`playlist_result`) a teljes lista helyett */
+      brief?: boolean;
       rules?: SmartPlaylistRules;
     }
   | { type: "playlist_update"; id: string; name?: string; rules?: SmartPlaylistRules }
   | { type: "playlist_delete"; id: string }
-  | { type: "playlist_add"; id: string; source: "album" | "folder" | "tracks"; ids?: string[]; position?: number }
-  | { type: "playlist_remove"; id: string; indices: number[] }
+  /** `id` a lista azonosítója, ezért album és mappa csak a `sources` elemeként adható hozzá */
+  | { type: "playlist_add"; id: string; source: "tracks"; ids: string[]; position?: number }
+  | { type: "playlist_add"; id: string; sources: LibrarySource[]; position?: number; rev?: number; brief?: boolean }
+  | { type: "playlist_undo"; id: string; step?: number; brief?: boolean }
+  | { type: "playlist_remove"; id: string; indices: number[]; rev?: number }
   | { type: "playlist_move"; id: string; from: number; to: number }
+  /** caps „playlist_edit”: `before` a mozgatás előtti sorszám (az elemszám: a lista vége) */
+  | { type: "playlist_move"; id: string; indices: number[]; before: number; rev?: number }
   | { type: "radio_list" }
   | { type: "radio_play"; id: string }
   | { type: "radio_stop" }

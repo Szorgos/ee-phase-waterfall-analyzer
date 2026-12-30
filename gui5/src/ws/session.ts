@@ -9,6 +9,7 @@ import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePiStore } from "@/store/piStore";
 import { quietPausedNow, watchQuiet } from "@/store/quietStore";
+import { dropFilmPaging, useFilmStore } from "@/store/filmStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { takeOpenedFiles } from "@/store/openedFiles";
 import { useStreamerStore } from "@/store/streamerStore";
@@ -17,7 +18,7 @@ import { restoreRoomAppliedIfChainMatches, startRoomAppliedPersistence } from "@
 import { useToolsStore } from "@/store/toolsStore";
 import { bindNativeVideo, useVideoStore } from "@/store/videoStore";
 import { AqulifyWsClient } from "@/ws/client";
-import { bindPageLeaveFlush, closeWindowSafely } from "@/ws/closeFlow";
+import { bindCloseQuestion, bindPageLeaveFlush, onCloseRequested } from "@/ws/closeFlow";
 import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
 import { bindNativeLifecycle } from "@/ws/nativeBridge";
 import { createSpectrumGate, silentSpectrum, type SpectrumDetail, type SpectrumGate } from "@/ws/spectrumGate";
@@ -114,6 +115,7 @@ export function getLastEqResponse(): EqResponseMessage | null {
 
 let cleanupRoomPersist: (() => void) | null = null;
 let cleanupPageLeave: (() => void) | null = null;
+let cleanupCloseQuestion: (() => void) | null = null;
 let cleanupDetailed: (() => void) | null = null;
 let cleanupVideo: (() => void) | null = null;
 
@@ -139,6 +141,7 @@ export function startEngineSession(): () => void {
         useStreamerStore.getState().reset();
         useVideoStore.getState().onDisconnected();
         usePlayerStore.getState().markAlbumsStale();
+        dropFilmPaging();   // akkor is, ha épp nem a Filmek fül van nyitva: a kért lapra már nem jön válasz
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
         useMicStore.getState().reset();
         usePiStore.getState().onDisconnected();
@@ -205,15 +208,9 @@ export function startEngineSession(): () => void {
     onOccludedChange: (hidden) => {
       useAppStore.getState().setOccluded(hidden);
     },
-    onRequestClose: () => {
-      const pref = useSystemStore.getState().closePref;
-      if (pref === "tray" || pref === "quit") {
-        closeWindowSafely(pref);
-      } else {
-        useSystemStore.getState().openModal("close");
-      }
-    },
+    onRequestClose: onCloseRequested,
   });
+  cleanupCloseQuestion = bindCloseQuestion();
 
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
@@ -250,6 +247,10 @@ export function stopEngineSession(): void {
   if (cleanupPageLeave) {
     cleanupPageLeave();
     cleanupPageLeave = null;
+  }
+  if (cleanupCloseQuestion) {
+    cleanupCloseQuestion();
+    cleanupCloseQuestion = null;
   }
   if (cleanupDetailed) {
     cleanupDetailed();
@@ -295,5 +296,6 @@ export function changeTargetAndReconnect(targetId: string): void {
   useAppStore.getState().setActiveTargetId(targetId);
   useDspStore.getState().resetEngineState();
   useStreamerStore.getState().reset();
+  useFilmStore.getState().forget();   // az előző gép filmcímei ne látszódjanak az újé helyén
   wsClient?.setTarget(targetId);
 }

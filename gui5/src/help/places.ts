@@ -132,6 +132,7 @@ const STAGE_LABELS: Record<StageMode, string> = {
 const LIBRARY_LABELS: Record<LibrarySubTab, string> = {
   albums: "lib.albums",
   folders: "lib.folders",
+  films: "lib.filmsTitle",
   lists: "lib.lists",
   queue: "lib.queue",
   radio: "lib.radio",

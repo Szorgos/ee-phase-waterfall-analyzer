@@ -102,9 +102,9 @@ const ENGINE_ABLAK = 3500;
 const ENGINE_FUGGVENY: Record<string, string[]> = {
   set_multiout: ["handleSetMultiOut"],
   set_way_eq: ["handleSetWayEq", "parseWayEq"],
-  queue_play: ["messageItems"],
-  queue_load: ["messageItems"],
-  queue_add: ["messageItems"],
+  queue_play: ["messageItems", "sourceItems"],
+  queue_load: ["messageItems", "sourceItems"],
+  queue_add: ["messageItems", "sourceItems"],
   target_pair: ["handleTargetPair"],
   pair_approve: ["handlePairApprove"],
 };
@@ -147,7 +147,8 @@ export function engineProblems(type: string, fields: readonly string[]): string[
   for (const fn of fns) {
     const def = ENGINE_SRC.search(new RegExp(`\\b${fn}\\s*\\(const json::Value&`));
     if (def < 0) out.push(`${type}: a motor forrásában nincs ${fn} függvény`);
-    else windows.push(ENGINE_SRC.slice(def, def + ENGINE_ABLAK));
+    // a megnevezett függvény törzse, a záró kapcsos zárójeléig
+    else windows.push(ENGINE_SRC.slice(def, def + ENGINE_SRC.slice(def).search(/\n\s{0,4}\}\r?\n/)));
   }
   for (const f of fields) {
     const lit = `"${f}"`;

@@ -740,7 +740,7 @@ int main(int argc, char* argv[]) {
     // Tálca „Kilépés”: a nyitott felületablak se maradjon motor nélkül. A systemctl stop és a csomagfrissítés
     // újraindítása nem jár ezen az úton, ott az ablak nyitva marad.
     const auto quitFromTray = [] {
-        if (const int n = terminateOwnProcesses("aqulify-gui"))
+        if (const int n = terminateOwnProcesses("aqulify-gui", 500))   // a felület utolsó mentését a motor még megkapja
             std::cout << "[Tálca] Kilépés: bezárási jelzés " << n << " nyitott felületnek.\n";
         if (g_node) g_node->quit();
     };
@@ -1344,7 +1344,7 @@ int main(int argc, char* argv[]) {
     cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
     cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
     cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
-    cb.videoStateJson = [&](bool remote) { return videoCtl.stateJson(remote); };
+    cb.videoStateJson = [&](bool remote, bool guest) { return videoCtl.stateJson(remote, guest); };
     cb.videoVersion = [&] { return videoCtl.version(); };
     cb.compressorTouched = [&] { videoCtl.compressorTouched(); };
     // Lejátszási listák (3c): a motor tárolja (playlists.json)

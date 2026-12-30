@@ -2,7 +2,7 @@
  * A Zenetár filmjeinek kis képe, sok száz filmes mappában is:
  * - csak a most látszó kártyák képe készül; ami kigördült, kiesik a sorból;
  * - a natív rész egyszerre legfeljebb két kérést kap (zene közben egyet), így mindig a látszók következnek;
- * - amíg film megy, nem készül kép: a gyenge gépnek a lejátszásra kell az ereje.
+ * - amíg film megy, nem készül kép: a gyenge gépnek a lejátszásra kell az ereje. Kivétel a sorozat következő része, egyetlen kép.
  * A film helyét a motor mondja meg az ablaknak (`video_paths` -> `learn`), itt csak azonosítók vannak.
  */
 import { useAppStore } from "@/store/appStore";
@@ -28,6 +28,8 @@ const asked = new Set<string>();
 let askedTimer: ReturnType<typeof setTimeout> | undefined;
 const running = new Map<string, ReturnType<typeof setTimeout>>();
 let hosted = false;
+/** Ennek a filmnek a képe film közben is elkészül (wantPosterNow). */
+let urgent = "";
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const missing = (id: string) => !useVideoStore.getState().posters[id];
@@ -46,11 +48,11 @@ export function pumpPosters(): void {
   if (wanted.size === 0) return;
   timer ??= setTimeout(askPaths, WAIT_MS);
   const film = useVideoStore.getState().engine?.status ?? "idle";
-  if (film !== "idle" && film !== "error") return;
+  const busy = film !== "idle" && film !== "error";
   const limit = usePlayerStore.getState().media.playing ? 1 : 2;
   for (const id of wanted) {
     if (running.size >= limit) return;
-    if (!learned.has(id) || running.has(id) || !missing(id)) continue;
+    if ((busy && id !== urgent) || !learned.has(id) || running.has(id) || !missing(id)) continue;
     running.set(id, setTimeout(() => posterDone(id, false), POSTER_TIMEOUT_MS));
     void nativeVideoCall({ op: "poster", ids: [id] });
   }
@@ -62,6 +64,12 @@ export function wantPoster(id: string, on: boolean): void {
   if (!missing(id) || typeof window.aqVideoNative !== "function" || useAppStore.getState().activeTargetId !== "local") return;
   wanted.add(id);
   pumpPosters();
+}
+
+/** Egy kép film közben: a „Következő rész” kártyáé. */
+export function wantPosterNow(id: string): void {
+  urgent = id;
+  wantPoster(id, true);
 }
 
 /** A natív rész válaszolt (vagy túl sokáig nem): kép nélkül a film csak akkor próbálkozik újra, ha ismét látszóvá válik. */

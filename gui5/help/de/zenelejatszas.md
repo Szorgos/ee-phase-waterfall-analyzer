@@ -9,7 +9,7 @@ keywords: [Bibliothek, Ordner, Album, NAS, FLAC, MP3, Warteschlange]
 phrases: [wo füge ich meine Musik hinzu, eigene Musik abspielen, Ordner hinzufügen, MP3 abspielen, Musik auf externer Festplatte]
 related: [internetradio, nem-szol-semmi, mashogy-szol]
 checked: 15b7bf5
-source: 2b608afa8779
+source: c6caec9890a0
 ---
 
 **Kurz gesagt:** Sagen Sie dem Programm, wo Ihre Musik liegt, und es spielt sie nach Alben geordnet ab.
@@ -22,7 +22,7 @@ Wenn Ihre Musik als Dateien auf dem Computer, einer externen Festplatte oder im 
 Browser oder in einer Musik-App, brauchen Sie das nicht: das Programm verarbeitet deren Ton ohne weiteren Schritt.
 
 ## Schritte
-1. Öffnen Sie den Reiter [Bibliothek](ui:view.library) und drücken Sie [Musikordner](ui:lib.roots).
+1. Öffnen Sie den Reiter [Bibliothek](ui:view.library) und drücken Sie [Musik- & Filmordner](ui:lib.roots).
 2. Drücken Sie [Ordner auf diesem Computer…](ui:library.btnBrowseFolder) und wählen Sie den Ordner. Sehen Sie diese Schaltfläche
    nicht, nutzen Sie [Ordner auf dem Wiedergabegerät…](ui:library.browseBtn).
 3. Drücken Sie [Speichern](ui:library.btnSave). Das Programm geht den Ordner durch; bei einer großen Sammlung dauert das
@@ -40,7 +40,7 @@ Ihre eigene Musik mit den von Ihnen eingeschalteten Klangeinstellungen.
 ## Häufige Fehler
 - **Die Bibliothek ist leer.** Haben Sie keinen Ordner hinzugefügt, sucht das Programm im Musik-Ordner des Systems. Liegt
   Ihre Musik woanders, fügen Sie diesen Ordner hinzu.
-- **Sie haben ein neues Album kopiert und es erscheint nicht.** Drücken Sie im Fenster [Musikordner](ui:lib.roots) auf
+- **Sie haben ein neues Album kopiert und es erscheint nicht.** Drücken Sie im Fenster [Musik- & Filmordner](ui:lib.roots) auf
   [Neu einlesen](ui:library.btnRescan).
 - **Unter macOS lässt sich der Ordner nicht lesen.** Erlauben Sie es hier: Systemeinstellungen → Datenschutz & Sicherheit →
   Dateien und Ordner.

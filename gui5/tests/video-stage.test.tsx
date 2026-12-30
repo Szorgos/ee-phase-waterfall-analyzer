@@ -579,6 +579,130 @@ describe("videó a Most szól nézetben", () => {
     expect(q("video-fullscreen")).toBeNull();
   });
 
+  it.each([true, false])("teljes képernyő: a következő résznél is megmarad, villanás nélkül (a megnyitás ér ide előbb: %s)", (openFirst) => {
+    const media = (playing: boolean) => act(() => usePlayerStore.setState((s) => ({ media: { ...s.media, available: true, playing } })));
+    start();
+    media(true);
+    key("f");
+    act(() => vi.advanceTimersByTime(3100));
+    const dialog = q("video-fullscreen")!;
+    const idle = () => q("video-fullscreen")!.getAttribute("data-idle");
+    expect(idle()).toBe("true");
+    vi.mocked(window.aetherWindowFullscreen!).mockClear();
+    native = [];
+    state({ status: "ended", playing: false });
+    media(false);
+    act(() => vi.advanceTimersByTime(200));
+    const steps = [
+      () => ingest({ type: "video_open", token: 8, path: PATH, start: 0, paused: false, device: "aqulify_sink", aid: 0, sid: 0, screen: "" }),
+      () => state({ token: 8, status: "opening", title: "Hajnali vonat 2", playing: false, tracks: [] }),
+    ];
+    if (!openFirst) steps.reverse();
+    steps[0]!();
+    expect(q("video-fullscreen")).toBe(dialog);
+    act(() => vi.advanceTimersByTime(100));
+    steps[1]!();
+    act(() => vi.advanceTimersByTime(500));
+    state({ token: 8, title: "Hajnali vonat 2" });
+    media(true);
+    act(() => vi.advanceTimersByTime(1500));
+    expect(q("video-fullscreen")).toBe(dialog);   // ugyanaz a réteg, nem épült újra
+    expect(idle()).toBe("true");   // a vezérlősáv nem villant fel
+    expect(window.aetherWindowFullscreen).not.toHaveBeenCalled();
+    expect(native.some((n) => n.op === "rect")).toBe(false);   // a kép helye sem mozdult
+    expect(document.documentElement.getAttribute("data-video")).toBe("full");
+    media(false);   // valódi megállásnál a sáv előjön
+    act(() => vi.advanceTimersByTime(1300));
+    expect(idle()).not.toBe("true");
+    state({ token: 8, status: "error", error: "not_media", playing: false });
+    expect(q("video-fullscreen")).toBeNull();
+  });
+
+  describe("„Következő rész” kártya", () => {
+    const QUEUE = [1, 2, 3].map((n) => ({ id: `v_${n}`, title: `Hajnali vonat S01E0${n}`, kind: "video" as const }));
+    const status = (nextEpisode?: number) => act(() => useSystemStore.setState((s) => ({ lastStatus: { ...s.lastStatus, queue: { index: 0, count: 3, nextEpisode } } as never })));
+    const at = (left: number, playing = true, duration = 1200, title = "Hajnali vonat") => act(() => {
+      usePlayerStore.setState((s) => ({ media: { ...s.media, available: true, title, playing, position: duration - left, positionAtMs: Date.now(), duration } }));
+      vi.advanceTimersByTime(250);
+    });
+    const card = () => q("video-next-part");
+    const begin = (duration = 1200) => {
+      at(duration, true, duration);
+      act(() => usePlayerStore.setState({ queueItems: QUEUE as never }));
+      start({ duration });
+      status(1);
+    };
+    afterEach(() => act(() => { usePlayerStore.setState({ queueItems: [] }); useSystemStore.setState({ lastStatus: null }); }));
+
+    it("az utolsó tíz másodpercben jön elő, számol, és a film végén a következő megnyitásáig ott marad; a felirat kitér előle", () => {
+      begin();
+      at(30);
+      expect(card()).toBeNull();
+      at(9.9);
+      expect(card()!.textContent).toContain("Hajnali vonat S01E02");
+      expect(card()!.textContent).toContain("10 mp múlva indul");
+      expect(document.activeElement).toBe(document.body);   // fókuszt nem kér, a szóköz a lejátszásé marad
+      nativeEvent({ event: "subtitle", token: 7, text: "Holnap?" });
+      expect(q("video-subtitle")!.dataset.beside).toBe("true");
+      act(() => vi.advanceTimersByTime(4000));
+      expect(card()!.textContent).toContain("6 mp múlva indul");
+      state({ duration: 1200, status: "ended", playing: false });
+      expect(card()).not.toBeNull();
+      state({ token: 8, status: "opening", playing: false });
+      expect(card()).toBeNull();
+    });
+
+    it("csak ha magától indulna; szünetben, rövid filmnél és a legvégére tekerve nem villan fel", () => {
+      begin();
+      status(undefined);   // utolsó rész, „Megállás a film végén” vagy elalvásidőzítő: a motor nem ad sorszámot
+      at(8);
+      expect(card()).toBeNull();
+      at(60);
+      status(1);
+      at(2);
+      expect(card()).toBeNull();
+      at(8);
+      expect(card()).not.toBeNull();
+      at(1);
+      expect(card()).not.toBeNull();   // ha már látszik, a végéig marad
+      state({ duration: 1200, status: "paused", playing: false });
+      expect(card()).toBeNull();
+      state({ duration: 1200 });
+      at(60);
+      expect(card()).toBeNull();   // visszatekerve eltűnik
+      state({ duration: 20 });
+      at(8, true, 20);
+      expect(card()).toBeNull();
+    });
+
+    it("részváltás után az előző film végének helye nem hozza elő", () => {
+      begin();
+      at(5, true, 1200, "Hajnali vonat S01E00");
+      expect(card()).toBeNull();
+      at(5);
+      expect(card()).not.toBeNull();
+    });
+
+    it("„Lejátszás most” a következő részre ugrik, a „Mégse” csak erre a filmre szól", () => {
+      begin();
+      at(9);
+      sent = [];
+      click("btn-next-part-now");
+      click("btn-next-part-cancel");
+      expect(sent).toContainEqual({ type: "queue_jump", index: 1 });
+      expect(sent).toContainEqual({ type: "stop_after", mode: "item", only: true });
+      status(undefined);
+      expect(card()).toBeNull();
+    });
+
+    it("teljes képernyőn is ott van", () => {
+      begin();
+      key("f");
+      at(9);
+      expect(q("video-fullscreen")!.contains(card())).toBe(true);
+    });
+  });
+
   it("teljes képernyőn az Esc előbb a feliratmenüt zárja be", () => {
     start();
     key("f");

@@ -126,8 +126,11 @@ class Level(threading.Thread):
 
     def __init__(self):
         super().__init__(daemon=True)
-        self.p = subprocess.Popen(["pw-record", "--target", "dac_a", "-P", "{ stream.capture.sink = true }", "--rate", str(SR),
-                                   "--channels", "1", "--format", "s16", "--latency", "10ms", "--raw", "-"], stdout=subprocess.PIPE)
+        cmd = ["pw-record", "--target", "dac_a", "-P", "{ stream.capture.sink = true }", "--rate", str(SR),
+               "--channels", "1", "--format", "s16", "--latency", "10ms", "--raw", "-"]
+        if "--raw" not in subprocess.run(["pw-record", "--help"], capture_output=True, text=True).stdout:   # pl. PipeWire 1.0 (Ubuntu 24.04)
+            cmd = ["parec", "-d", "dac_a.monitor", f"--rate={SR}", "--channels=1", "--format=s16le", "--latency-msec=10"]
+        self.p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
         self.v = []
         self.start()
 

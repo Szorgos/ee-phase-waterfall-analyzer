@@ -23,7 +23,8 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    # a teljes sor 75 perc alatt már nem fut le (2026-12-29: a korlát állította le, nem hiba)
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
 

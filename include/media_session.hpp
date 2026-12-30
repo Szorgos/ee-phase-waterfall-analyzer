@@ -124,6 +124,25 @@ inline std::string toJson(const Info& m) {
     return s;
 }
 
+/**
+ * A "media" mező (toJson kimenete), ahogy a nem jogosult eszköz kapja: a sorból szóló film címe helyett "Film"; minden más, a zene is változatlan.
+ */
+inline std::string hideFilm(std::string json) {
+    if (json.find(",\"kind\":\"video\"") == std::string::npos) return json;   // a szövegekben az idézőjel \", ez ott nem fordulhat elő
+    size_t at = 0;
+    for (const char* key : { "\"title\":\"", "\"artist\":\"", "\"album\":\"" }) {
+        const size_t from = json.find(key, at);
+        if (from == std::string::npos) return "{\"available\":false}";
+        const size_t a = from + std::char_traits<char>::length(key);
+        size_t b = a;
+        while (b < json.size() && json[b] != '"') b += json[b] == '\\' ? 2 : 1;
+        const std::string shown = key[1] == 't' ? "Film" : "";
+        json.replace(a, std::min(b, json.size()) - a, shown);
+        at = a + shown.size();
+    }
+    return json;
+}
+
 /** Egyszerű, gyors kivonat a borító azonosításához (FNV-1a, 64 bit). */
 inline std::string hashId(const std::string& data) {
     uint64_t h = 1469598103934665603ull;

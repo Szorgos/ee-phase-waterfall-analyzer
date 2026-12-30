@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Power, Minimize2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -6,17 +6,20 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { closeWindowSafely } from "@/ws/closeFlow";
+import { ackNativeClose } from "@/ws/nativeBridge";
 
 /**
  * Ablak bezárása dialógus (F-084):
  * - Tálcára / Menüsorra / Háttérbe vs Bezárás (motor leállítása)
  * - „Mindig ezt válaszd” → `localStorage["aqulify_close_action"]`
+ * - Válasz nélkül eltűnve az ablak nyitva marad (`bindCloseQuestion`, ws/closeFlow.ts)
  * - R12: Motor leállítása (`engine_quit`) megerősítő AlertDialog-gal.
  */
 export function CloseDialog() {
   const lang = useAppStore((s) => s.lang);
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
+  const closeAsks = useSystemStore((s) => s.closeAsks);
   const setClosePref = useSystemStore((s) => s.setClosePref);
   const lastStatus = useSystemStore((s) => s.lastStatus);
 
@@ -25,6 +28,11 @@ export function CloseDialog() {
 
   const open = activeModal === "close";
   const t = (key: string) => translate(lang, key);
+
+  useEffect(() => {
+    if (open) ackNativeClose();
+    else setConfirmQuitOpen(false);
+  }, [open, closeAsks]);
 
   const platform = lastStatus?.platform ?? "";
   const trayLabel =
@@ -36,13 +44,11 @@ export function CloseDialog() {
 
   const handleTray = () => {
     if (remember) setClosePref("tray");
-    closeModal();
     closeWindowSafely("tray");
   };
 
   const handleQuitConfirmed = () => {
     if (remember) setClosePref("quit");
-    closeModal();
     closeWindowSafely("quit");
   };
 

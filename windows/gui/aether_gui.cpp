@@ -34,12 +34,14 @@ static std::wstring g_browserDataDir;
 #include <memory>
 
 #include "aq_i18n.hpp"
+#include "aq_window_close.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "open_files_win.hpp"
 #include "external_url_allow.hpp"
 #include "../common/browser_data.hpp"
 #include "../common/eqapo_paths.hpp"
+#include "../common/gui_window.hpp"
 #include "keep_awake.hpp"
 #include "video_package_win.hpp"
 #include "video_window_win.hpp"
@@ -132,17 +134,7 @@ int openInBrowser(const std::wstring& guiFolder) {
 }
 
 /** A már nyitott ablakunk (bármelyik verzióé); nullptr: nincs. */
-HWND findExistingWindow() {
-    HWND w = nullptr;
-    // A címsorban a verzió is ott van: a saját (webview) ablakot a cím eleje azonosítja, bármelyik verzióé
-    while ((w = FindWindowExW(nullptr, w, L"webview", nullptr)) != nullptr) {
-        wchar_t title[64];
-        GetWindowTextW(w, title, 64);
-        if (wcsncmp(title, kTitle, wcslen(kTitle)) != 0) continue;
-        return w;
-    }
-    return nullptr;
-}
+HWND findExistingWindow() { return ee_analyzer::win::nextGuiWindow(nullptr); }
 
 /** Ha már nyitva van egy ablakunk, előtérbe hozzuk. */
 bool activateExistingWindow() {
@@ -161,9 +153,17 @@ bool handOver(const aq_open::Request& r) {
     return false;
 }
 
+/** Fut-e a motor (vagy még tart a leállása). Ha a jele létezik, de nem nyitható meg (emelt jogú motor), akkor is igen. */
+bool engineRunning() {
+    const HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\AqulifyEngine");
+    if (!m) return GetLastError() != ERROR_FILE_NOT_FOUND;
+    CloseHandle(m);
+    return true;
+}
+
 /** Fájllal indítva a motor még nem biztos, hogy fut: ilyenkor az ablak indítja el, a háttérben. */
 void ensureEngine() {
-    if (const HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\AqulifyEngine")) { CloseHandle(m); return; }
+    if (engineRunning()) return;
     const std::wstring dir = exeDirectory(), exe = dir + L"\\Aqulify.exe";
     std::wstring cmd = L"\"" + exe + L"\" --background";
     STARTUPINFOW si{};
@@ -345,20 +345,15 @@ void applyFullscreen(HWND hwnd, aq_window_fullscreen::Step s) {
 }
 
 // ---------------------------------------------------------------- Ablak bezárása
-// A bezárás gombra a felület kérdez (tálcára / bezárás); az ablak csak a válasza után zár. Ha a felület
-// 1,5 s alatt nem jelez (nincs betöltve, lefagyott), az ablak magától zárul (a motor fut tovább a tálcán).
+// A bezárás gombra a felület kérdez (tálcára / bezárás), és az ablak a válaszára zár; ha a felület nem jelez, magától
+// zárul, a motor pedig fut tovább a tálcán (aq_window_close.hpp).
 constexpr UINT_PTR kCloseTimerId = 0xA0C2;
 WNDPROC g_origWndProc = nullptr;
-bool g_closeAllowed = false;
-bool g_closePending = false;
-bool g_closeAcked = false;
+aq_window_close::Controller g_winClose;
 
 void CALLBACK closeTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
     KillTimer(hwnd, id);
-    if (g_closePending && !g_closeAcked) {
-        g_closeAllowed = true;
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-    }
+    if (g_winClose.expired(g_winClose.ticket())) PostMessageW(hwnd, WM_CLOSE, 0, 0);   // az új kérdés SetTimer-e a régit leváltja
 }
 
 // „Megnyitás ezzel”: a lapra váró fájlok (open_files_win.hpp)
@@ -387,14 +382,16 @@ LRESULT CALLBACK closeWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
-    if (msg == WM_CLOSE && !g_closeAllowed) {
-        if (!g_closePending && g_view) {
-            g_closePending = true;
-            g_closeAcked = false;
-            g_view->eval("window.aqRequestClose ? window.aqRequestClose() : window.aetherCloseWindow('tray')");
-            SetTimer(hwnd, kCloseTimerId, 1500, closeTimer);
+    const bool exiting = msg == ee_analyzer::win::guiExitMessage();   // a tálca „Kilépés” pontja
+    if (exiting && !IsWindowEnabled(hwnd)) return 0;                  // nyitott fájlválasztó alól az ablak nem zárható be
+    if ((msg == WM_CLOSE || exiting) && g_view) {
+        using namespace aq_window_close;
+        const auto act = exiting ? g_winClose.exit() : g_winClose.request();
+        if (act == Controller::Action::ask) {
+            g_view->eval(askScript(exiting ? Engine::exiting : engineRunning() ? Engine::running : Engine::stopped));
+            SetTimer(hwnd, kCloseTimerId, kAnswerMs, closeTimer);
         }
-        return 0;
+        if (exiting || act != Controller::Action::close) return 0;
     }
     if (msg == WM_DESTROY) g_video.reset();   // a film és a képréteg az ablak előtt
     const LRESULT r = CallWindowProcW(g_origWndProc, hwnd, msg, wp, lp);
@@ -551,19 +548,19 @@ void runWindow(const std::wstring& guiFolder) {
         const auto r = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"runas", exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL));
         return r > 32 ? "true" : "false";
     });
-    // Ablak bezárása (lásd closeWndProc): a felület jelzi, hogy kérdez; a válasza "tray", "quit" vagy "cancel"
+    // Ablak bezárása (lásd closeWndProc): a felület jelzi, hogy a kérdés látszik; a válasza "tray", "quit" vagy "cancel"
     w.bind("aetherCloseAck", [](const std::string&) -> std::string {
-        g_closeAcked = true;
+        g_winClose.answered();
         return "null";
     });
     w.bind("aetherCloseWindow", [hwnd](const std::string& req) -> std::string {
         if (req.find("\"cancel\"") != std::string::npos) {
-            g_closePending = false;
+            g_winClose.answered();
             return "null";
         }
         // "quit": a felület már kérte a motortól a leállást (engine_quit); ha nem volt kapcsolat, a tálcaablakán át
         if (req.find("\"quit\"") != std::string::npos) quitEngineWindow();
-        g_closeAllowed = true;
+        g_winClose.allow();
         if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return "null";
     });

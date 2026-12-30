@@ -1,3 +1,44 @@
+### Újdonságok (5.8.0)
+
+**Letöltés (5.8.0):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.8.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/Aqulify-Setup-5.8.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/Aqulify-Setup-5.8.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.8.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/Aqulify-5.8.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/Aqulify-5.8.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.8.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/Aqulify-Linux-5.8.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/Aqulify-Linux-5.8.0.tar.gz.sha256))
+- Fedora: [aqulify-5.8.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/aqulify-5.8.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.8.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/aqulify_5.8.0-1_amd64.deb) · Arch: [aqulify-5.8.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/aqulify-5.8.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.8.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/aqulify_5.8.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.0/aqulify_5.8.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 2.0.0 (változatlan, az 5.7.0-s kiadásban): [Aqulify-Remote-2.0.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Remote-2.0.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Remote-2.0.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Filmek és sorozatok egy helyen, kényelmesebb listák és megbízhatóbb hangerő. Köszönjük az észrevételeket!
+
+**Filmek és sorozatok (Windows és Linux; macOS-en kísérleti)**
+- **Filmek fül a Zenetárban:** egy helyen látod a megadott mappáid filmjeit és sorozatait. Háromféle elrendezésből választhatsz: Polcok, Lista vagy Mappák szerint. Keresni is tudsz köztük, a félbehagyott filmek pedig a Polcok és a Lista nézetben elöl állnak.
+- **Sorozatok:** a program a fájlnevekből ismeri fel őket (például S01E02, 1x02 vagy „2. rész”), és évadonként mutatja a részeket. Látod, mi következik, és onnan folytathatod, ahol tartasz.
+- **Magától indul a következő rész,** ha a fájlnevekből látszik a sorrend. A teljes képernyő megmarad, és a választott hang- és feliratnyelv is, ha a következő részben van ilyen. Ha egy külön filmet indítasz el, utána a mappa másik filmje nem indul el magától.
+- **„Következő rész” kártya:** az utolsó tíz másodpercben a kép sarkában látod, mi jön. A „Lejátszás most” azonnal elindítja; a „Mégse” után a lejátszás ennek a résznek a végén megáll.
+- **Megnézettnek jelölés:** a végignézett filmet a program magától megjelöli. A menüből te is megjelölhetsz egy filmet, egy részt vagy egy egész sorozatot, és a jelölést le is veheted.
+- **Léptetés billentyűről:** Shift+N a következő, Shift+P az előző elem a sorban. A billentyűzet lejátszás, előző és következő gombja is működik, amíg az Aqulify ablaka aktív.
+
+**Zenetár és listák**
+- **Listaszerkesztő:** a saját listáidat húzással vagy az Alt + nyíl billentyűkkel rendezheted, és a mappáidból közvetlenül is bővítheted. A törlést és a többi módosítást a program újraindításáig visszavonhatod (Ctrl+Z). Film is kerülhet a listába, a nem található fájlt pedig a lista jelzi.
+- **Több elem egyszerre:** Ctrl vagy Shift + kattintással több albumot, mappát, számot vagy filmet is kijelölhetsz, és együtt elindíthatod, a sor végére teheted vagy listához adhatod őket.
+- **Jobb gombos menü:** a mappák, az albumok, a számok, a filmek és a listák elemeinek műveletei jobb gombbal is elérhetők.
+- **Zene- és filmmappák:** ez a mappaablak új neve. A „Hálózati mappa…” gomb a rendszeredhez illő példával segít megadni egy hálózati tároló mappáját; a tárolót előbb a rendszerben kell elérhetővé tenni. Ha el nem mentett változással zárnád be az ablakot, a program rákérdez.
+
+**Hangerő-védelem és bitpontosság**
+- **Hangerő 384 kHz fölött:** a program hangereje és a némítás a 705,6 és a 768 kHz-es zenére is hat kizárólagos módban, ASIO-n és közvetlen ALSA-kimeneten. Eddig az ilyen zene itt teljes hangerőn szólt. 100%-on a jel továbbra is érintetlenül megy át.
+- **Szigorúbb „Bitpontos” felirat:** csak akkor jelenik meg, ha a lejátszó sem változtat a mintákon. Nem látszik 32 bites egész és 64 bites lebegőpontos fájlnál, ReplayGain mellett, kettőnél több csatorna lekeverésekor, és kizárólagos kimeneten akkor sem, ha a hangkártya kevesebb bitet fogad, mint amennyi a fájlban van. A hang nem változott, csak a felirat lett pontosabb.
+- **Sérült hangminta:** kizárólagos módban, ASIO-n és közvetlen ALSA-kimeneten a hibás minta helyén csend van; eddig hangos kattanás lehetett.
+
+**Javítások**
+- **Ablak bezárása:** a bezáró gomb akkor is működik, ha a kérdését korábban elvetetted. Ha a motor már nem fut, az ablak kérdés nélkül bezár.
+- **Kilépés a tálcáról (Windows és Linux):** a nyitott ablak is bezárul, és előtte elmenti az utolsó állításaidat.
+- **Album hozzáadása listához:** eddig hibaüzenetet adott, most az album számai bekerülnek a listába.
+- **Telefon rendszergazdai jog nélkül:** a filmek címét nem kapja meg; a sorban, a listákban és a most szóló filmnél a cím helyén „Film” áll.
+
+**Jó tudni**
+- **Windowson frissítés után indítsd újra a gépet.**
+
 ### Újdonságok (5.7.1)
 
 **Letöltés (5.7.1):**

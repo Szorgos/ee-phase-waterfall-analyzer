@@ -151,6 +151,7 @@ public:
         std::function<void()> onTimer;     // ~250 ms
         std::function<std::wstring()> statusText; // tooltip + menü első sora
         std::function<void()> onQuit;             // tálca „Kilépés”, WM_CLOSE, WM_DESTROY: korai rendes-leállás jel
+        std::function<void()> onTrayExit;         // csak a tálcamenü „Kilépés” pontja, az onQuit után: a felület is záruljon
         std::function<void()> onQueryEndSession;  // WM_QUERYENDSESSION: azonnali tiszta-állapot mentés
         std::function<void()> onCancelEndSession; // WM_ENDSESSION(FALSE): megszakított leállítás, figyelés visszaállítása
         std::function<void()> onEndSession;       // WM_ENDSESSION(TRUE): szinkron lezárás
@@ -292,7 +293,11 @@ private:
                     case kCmdOpen: if (cb_.openGui) cb_.openGui(); break;
                     case kCmdAutostart: setAutostart(!autostartEnabled()); break;
                     case kCmdLog: if (cb_.openLog) cb_.openLog(); break;
-                    case kCmdExit: notifyQuit(); DestroyWindow(hwnd_); break;
+                    case kCmdExit:
+                        notifyQuit();
+                        if (cb_.onTrayExit) cb_.onTrayExit();
+                        DestroyWindow(hwnd_);
+                        break;
                 }
                 return 0;
             case WM_TIMER:

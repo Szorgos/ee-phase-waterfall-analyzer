@@ -466,7 +466,7 @@ public:
      * Új hangfolyam: a hangerő rögtön a beállított értéken indul, nem az előzőről (első nyitáskor 100 %-ról) úszik be. Csak
      * álló feldolgozásnál (prepare).
      */
-    void snapOutputGain() { outGainCur_ = outGainTarget_.load(std::memory_order_relaxed); }
+    void snapOutputGain() { outGainTo_ = outGainCur_ = outGainTarget_.load(std::memory_order_relaxed); }
 
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
@@ -768,6 +768,7 @@ private:
         if (dspBypass_) {
             softPos_ = softLen_;   // itt a jel érintetlen, és a visszaváltás már nem profilbetöltés
             softPending_ = false;
+            fadeSamples_ = 0.005f * static_cast<float>(sr);   // a kimeneti hangerő úszásához
             sampleRate_.store(sr);
             return;
         }
@@ -1387,9 +1388,12 @@ private:
 
     void processChunk(float* L, float* R, size_t m) {
         const bool stageHere = !stageOutside_.load(std::memory_order_relaxed);
-        // 384 kHz fölött a modulok (LSP) nem futhatnak: a jel bitpontosan, érintetlenül megy tovább
+        // 384 kHz fölött a modulok (LSP) nem futhatnak: a jel bitpontosan, érintetlenül megy tovább. A kimeneti hangerő és a némítás
+        // viszont ott is hat (hangerő-védelem)
         if (dspBypass_) {
             if (stageHere) applyPostGain(L, R, m);
+            const float vol = outGainTarget_.load(std::memory_order_relaxed);
+            if (vol != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, vol);
             return;
         }
         const ParamData& d = current_;
@@ -1508,13 +1512,21 @@ private:
         return (fade_ == Fade::In && restarted && sinceSwitch_ < chainLatency()) || filterBuildingRT();
     }
 
-    /** A kimeneti hangerő (setOutputGain) alkalmazása, a változás 5 ms alatt úszik. */
+    /**
+     * A kimeneti hangerő (setOutputGain) alkalmazása, a változás 5 ms alatt úszik. A lépés a változáskor számolódik, nem blokkonként:
+     * az 5 ms-nál rövidebb blokkoknál különben csak közelítené a célt, és 100 %-on sokáig nem volna bitpontos.
+     */
     void applyOutputGain(float* L, float* R, size_t m, float target) {
         if (outGainCur_ == target) {
+            outGainTo_ = target;
             for (size_t i = 0; i < m; ++i) { L[i] *= target; R[i] *= target; }
             return;
         }
-        const float step = (target - outGainCur_) / fadeSamples_;
+        if (outGainTo_ != target) {
+            outGainTo_ = target;
+            outGainStep_ = (target - outGainCur_) / fadeSamples_;
+        }
+        const float step = outGainStep_;
         for (size_t i = 0; i < m; ++i) {
             if (outGainCur_ != target) {
                 outGainCur_ += step;
@@ -1856,6 +1868,7 @@ private:
     std::atomic<uint64_t> convGaveUp_{0};   // irVersion + 1, ha abból a szűrőből a legutóbbi építés nem sikerült; 0: nincs ilyen
     std::atomic<uint64_t> convActiveIr_{0}; // a futó példány szűrője (irVersion + 1; 0: nincs példány); írja: a hangszál
     float outGainCur_ = 1.0f;           // a kimeneti hangerő pillanatnyi értéke (setOutputGain)
+    float outGainTo_ = 1.0f, outGainStep_ = 0.0f;   // a folyó úszás célja és mintánkénti lépése
     // Kimeneti fokozat (több kimenet): a limiter előtti szorzó, és keresztváltóban az utaknak átadott beállítás
     float postCur_ = 1.0f, postTo_ = 1.0f, postStep_ = 0.0f;
     uint32_t postLeft_ = 0;

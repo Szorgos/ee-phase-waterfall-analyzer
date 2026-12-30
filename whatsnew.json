@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.8.0",
+      "date": "2026-12-31",
+      "notes": {
+        "hu": [
+          "Nézd a sorozataidat megállás nélkül: egy rész végén magától indul a következő, és megmarad a teljes képernyő meg a választott nyelv. Ha mégsem kéred, a „Következő rész” kártyán leállíthatod.",
+          "Könnyebben megtalálod, mit néznél: a Zenetár új Filmek fülén együtt vannak a filmjeid és a sorozataid. Látod, hol tartasz, mi következik, és mit láttál már. Háromféle elrendezésből választhatsz.",
+          "Gyorsabban összeállnak a listáid: egyszerre több albumot, mappát vagy filmet is kijelölhetsz, és egyszerre listára teheted. A listát húzással rendezheted, és ha véletlenül kiveszel belőle valamit, visszavonhatod.",
+          "Megbízhatóbb hangerő és bezárás: a program hangereje és a némítás már a 384 kHz fölötti zenénél is hat, az ablak és a tálcás Kilépés pedig rendben bezár. Windowson a frissítés után indítsd újra a gépet."
+        ],
+        "en": [
+          "Watch your series without a break: when an episode ends, the next one starts by itself, and full screen and your chosen language stay as they are. If you would rather not go on, you can stop it on the “Next episode” card.",
+          "Find what to watch more easily: the new Films tab in the Library brings your films and series together. You can see where you left off, what comes next and what you have already watched. Choose from three layouts.",
+          "Build your playlists faster: select several albums, folders or films at once and add them to a playlist in one go. Drag to reorder the list, and undo it if you remove something by mistake.",
+          "More reliable volume and closing: the program's volume and mute now also work on music above 384 kHz, and the window and Exit in the tray menu close properly. On Windows, please restart the computer after the update."
+        ],
+        "es": [
+          "Disfruta de tus series sin interrupciones: al terminar un episodio, el siguiente empieza solo, y se mantienen la pantalla completa y el idioma elegido. Si no quieres seguir, puedes detenerlo en la tarjeta «Siguiente episodio».",
+          "Encuentra más fácilmente qué ver: la nueva pestaña Películas de la Biblioteca reúne tus películas y series. Ves por dónde vas, qué viene después y qué has visto ya. Puedes elegir entre tres disposiciones.",
+          "Crea tus listas más rápido: selecciona varios álbumes, carpetas o películas a la vez y añádelos a una lista de una sola vez. Ordena la lista arrastrando y, si quitas algo por error, puedes deshacerlo.",
+          "Volumen y cierre más fiables: el volumen del programa y el silencio ya actúan también en la música de más de 384 kHz, y tanto la ventana como Salir en el menú de la bandeja cierran correctamente. En Windows, reinicia el equipo después de actualizar."
+        ],
+        "fr": [
+          "Regardez vos séries sans interruption : à la fin d’un épisode, le suivant démarre tout seul, et le plein écran comme la langue choisie sont conservés. Si vous préférez en rester là, vous pouvez l’arrêter sur la carte « Épisode suivant ».",
+          "Trouvez plus facilement quoi regarder : le nouvel onglet Films de la Bibliothèque réunit vos films et vos séries. Vous voyez où vous en êtes, ce qui vient ensuite et ce que vous avez déjà vu. Trois présentations au choix.",
+          "Composez vos listes plus vite : sélectionnez plusieurs albums, dossiers ou films à la fois et ajoutez-les à une liste en une seule fois. Réorganisez la liste en faisant glisser les éléments, et annulez une suppression si besoin.",
+          "Volume et fermeture plus fiables : le volume du programme et la coupure du son agissent désormais aussi sur la musique au-delà de 384 kHz, et la fenêtre comme Quitter dans le menu de la zone de notification ferment correctement. Sous Windows, redémarrez l’ordinateur après la mise à jour."
+        ],
+        "zh": [
+          "连续观看剧集：一集结束后会自动播放下一集，并保持全屏和你选择的语言。如果不想继续，可以在“下一集”卡片上停止。",
+          "更容易找到想看的内容：音乐库新增的“影片”标签页把你的影片和剧集放在一起。你可以看到看到了哪里、接下来是哪一集，以及哪些已经看过。有三种布局可选。",
+          "更快整理播放列表：可以同时选择多个专辑、文件夹或影片，一次添加到播放列表。拖动即可调整顺序，误删的内容也可以撤销恢复。",
+          "音量和关闭更可靠：程序音量和静音现在对 384 kHz 以上的音乐同样有效，窗口和托盘菜单中的“退出”也能正常关闭程序。在 Windows 上更新后，请重新启动电脑。"
+        ],
+        "de": [
+          "Schau deine Serien ohne Unterbrechung: Am Ende einer Folge startet die nächste von selbst, und Vollbild und gewählte Sprache bleiben erhalten. Möchtest du nicht weiterschauen, kannst du es auf der Karte „Nächste Folge“ stoppen.",
+          "Du findest leichter, was du sehen möchtest: Der neue Tab Filme in der Bibliothek vereint deine Filme und Serien. Du siehst, wo du stehst, was als Nächstes kommt und was du schon gesehen hast. Drei Ansichten stehen zur Wahl.",
+          "Deine Playlists sind schneller fertig: Wähle mehrere Alben, Ordner oder Filme gleichzeitig aus und füge sie in einem Schritt zu einer Playlist hinzu. Sortieren kannst du durch Ziehen, und das Entfernen lässt sich rückgängig machen.",
+          "Zuverlässigere Lautstärke und sauberes Schließen: Die Lautstärke des Programms und die Stummschaltung wirken jetzt auch bei Musik über 384 kHz, und das Fenster sowie „Beenden“ im Infobereich schließen ordnungsgemäß. Starte den Computer unter Windows nach dem Update bitte neu."
+        ],
+        "it": [
+          "Guarda le tue serie senza interruzioni: alla fine di un episodio il successivo parte da solo, e restano lo schermo intero e la lingua scelta. Se non vuoi continuare, puoi fermarlo sulla scheda «Episodio successivo».",
+          "Trovi più facilmente cosa guardare: la nuova scheda Film della Libreria riunisce i tuoi film e le tue serie. Vedi a che punto sei, cosa viene dopo e cosa hai già visto. Puoi scegliere fra tre disposizioni.",
+          "Crei le tue playlist più in fretta: seleziona più album, cartelle o film insieme e aggiungili a una playlist in un colpo solo. Riordini la lista trascinando, e se togli qualcosa per sbaglio puoi annullare.",
+          "Volume e chiusura più affidabili: il volume del programma e il muto ora agiscono anche sulla musica oltre i 384 kHz, e sia la finestra sia Esci nel menu dell’area di notifica chiudono correttamente. Su Windows, riavvia il computer dopo l’aggiornamento."
+        ],
+        "nl": [
+          "Kijk je series zonder onderbreking: aan het einde van een aflevering start de volgende vanzelf, en het volledige scherm en de gekozen taal blijven behouden. Wil je niet verder kijken, dan stop je het op de kaart ‘Volgende aflevering’.",
+          "Je vindt makkelijker iets om te kijken: het nieuwe tabblad Films in de Bibliotheek brengt je films en series samen. Je ziet waar je gebleven bent, wat er volgt en wat je al hebt gezien. Je kunt kiezen uit drie weergaven.",
+          "Je afspeellijsten zijn sneller klaar: selecteer meerdere albums, mappen of films tegelijk en zet ze in één keer in een afspeellijst. Je ordent de lijst door te slepen, en verwijderen kun je ongedaan maken.",
+          "Betrouwbaarder volume en afsluiten: het volume van het programma en dempen werken nu ook bij muziek boven 384 kHz, en het venster en Afsluiten in het systeemvak sluiten netjes af. Start de computer op Windows na de update opnieuw op."
+        ],
+        "pl": [
+          "Oglądaj seriale bez przerw: po zakończeniu odcinka następny rusza sam, a pełny ekran i wybrany język zostają. Jeśli nie chcesz oglądać dalej, zatrzymasz to na karcie „Następny odcinek”.",
+          "Łatwiej znajdziesz coś do obejrzenia: nowa karta Filmy w Bibliotece zbiera razem twoje filmy i seriale. Widzisz, w którym miejscu przerwano oglądanie, co będzie dalej i co już obejrzano. Do wyboru są trzy układy.",
+          "Szybciej ułożysz swoje listy: zaznacz naraz kilka albumów, folderów lub filmów i dodaj je do listy za jednym razem. Kolejność zmienisz przeciąganiem, a usunięcie możesz cofnąć.",
+          "Pewniejsza głośność i zamykanie: głośność programu i wyciszenie działają teraz także przy muzyce powyżej 384 kHz, a okno i Zakończ w zasobniku zamykają się prawidłowo. W Windows po aktualizacji uruchom komputer ponownie."
+        ],
+        "ru": [
+          "Смотрите сериалы без перерыва: в конце серии следующая запускается сама, а полноэкранный режим и выбранный язык сохраняются. Если продолжать не хочется, остановите показ на карточке «Следующая серия».",
+          "Проще найти, что посмотреть: на новой вкладке «Фильмы» в Медиатеке собраны ваши фильмы и сериалы. Видно, где вы остановились, что дальше и что уже просмотрено. На выбор три варианта отображения.",
+          "Плейлисты собираются быстрее: выделите сразу несколько альбомов, папок или фильмов и добавьте их в плейлист за один раз. Порядок меняется перетаскиванием, а удаление можно отменить.",
+          "Надёжнее громкость и закрытие: громкость программы и отключение звука теперь действуют и на музыку выше 384 кГц, а окно и пункт «Выход» в области уведомлений закрываются как положено. В Windows после обновления перезагрузите компьютер."
+        ],
+        "pt": [
+          "Veja as suas séries sem interrupções: no fim de um episódio, o seguinte começa sozinho, e mantêm-se o ecrã inteiro e o idioma escolhido. Se não quiser continuar, pode pará-lo no cartão «Episódio seguinte».",
+          "Encontre mais facilmente o que ver: o novo separador Filmes da Biblioteca reúne os seus filmes e séries. Vê onde ficou, o que vem a seguir e o que já viu. Pode escolher entre três disposições.",
+          "Crie as suas listas mais depressa: selecione vários álbuns, pastas ou filmes ao mesmo tempo e adicione-os a uma lista de uma só vez. Ordene a lista arrastando e, se remover algo por engano, pode anular.",
+          "Volume e fecho mais fiáveis: o volume do programa e o silenciamento passam a atuar também na música acima de 384 kHz, e tanto a janela como Sair no menu da área de notificação fecham corretamente. No Windows, reinicie o computador depois da atualização."
+        ],
+        "ro": [
+          "Urmărește-ți serialele fără întrerupere: la sfârșitul unui episod, următorul pornește singur, iar ecranul complet și limba aleasă se păstrează. Dacă nu vrei să continui, îl poți opri pe cardul „Episodul următor”.",
+          "Găsești mai ușor ce să vezi: noua filă Filme din Bibliotecă îți adună la un loc filmele și serialele. Vezi unde ai rămas, ce urmează și ce ai văzut deja. Poți alege dintre trei aranjamente.",
+          "Îți faci listele mai repede: selectează mai multe albume, dosare sau filme deodată și adaugă-le într-o listă dintr-o singură mișcare. Ordonezi lista prin tragere, iar ștergerea o poți anula.",
+          "Volum și închidere mai sigure: volumul programului și dezactivarea sunetului acționează acum și la muzica de peste 384 kHz, iar fereastra și Ieșire din zona de notificare se închid corect. Pe Windows, repornește calculatorul după actualizare."
+        ],
+        "el": [
+          "Δείτε τις σειρές σας χωρίς διακοπή: στο τέλος ενός επεισοδίου το επόμενο ξεκινά μόνο του, και διατηρούνται η πλήρης οθόνη και η γλώσσα που επιλέξατε. Αν δεν θέλετε να συνεχίσετε, το σταματάτε στην κάρτα «Επόμενο επεισόδιο».",
+          "Βρίσκετε πιο εύκολα τι να δείτε: η νέα καρτέλα Ταινίες στη Βιβλιοθήκη συγκεντρώνει τις ταινίες και τις σειρές σας. Βλέπετε πού μείνατε, τι ακολουθεί και τι έχετε ήδη δει. Μπορείτε να διαλέξετε ανάμεσα σε τρεις διατάξεις.",
+          "Φτιάχνετε πιο γρήγορα τις λίστες σας: επιλέξτε πολλά άλμπουμ, φακέλους ή ταινίες μαζί και προσθέστε τα σε μια λίστα με μία κίνηση. Αλλάζετε τη σειρά με σύρσιμο, και η αφαίρεση αναιρείται.",
+          "Πιο αξιόπιστη ένταση και κλείσιμο: η ένταση του προγράμματος και η σίγαση επιδρούν πλέον και στη μουσική πάνω από 384 kHz, ενώ το παράθυρο και η Έξοδος στην περιοχή ειδοποιήσεων κλείνουν σωστά. Στα Windows, επανεκκινήστε τον υπολογιστή μετά την ενημέρωση."
+        ],
+        "tr": [
+          "Dizilerini ara vermeden izle: bir bölüm bitince sonraki kendiliğinden başlar, tam ekran ve seçtiğin dil de korunur. Devam etmek istemezsen “Sonraki bölüm” kartından durdurabilirsin.",
+          "Ne izleyeceğini daha kolay bulursun: Kütüphane’deki yeni Filmler sekmesi filmlerini ve dizilerini bir araya getirir. Nerede kaldığını, sırada ne olduğunu ve neleri izlediğini görürsün. Üç farklı düzenden birini seçebilirsin.",
+          "Listelerin daha çabuk hazır olur: aynı anda birden fazla albüm, klasör veya film seçip tek seferde listeye ekleyebilirsin. Listeyi sürükleyerek sıralar, silme işlemini de geri alabilirsin.",
+          "Daha güvenilir ses düzeyi ve kapanış: programın ses düzeyi ve sessize alma artık 384 kHz üzerindeki müzikte de etkili, pencere ve bildirim alanındaki Çıkış da düzgün kapatıyor. Windows’ta güncellemeden sonra bilgisayarı yeniden başlat."
+        ],
+        "fi": [
+          "Katso sarjojasi ilman katkoja: jakson lopussa seuraava alkaa itsestään, ja koko näytön tila ja valitsemasi kieli säilyvät. Jos et halua jatkaa, voit pysäyttää sen kortista ”Seuraava jakso”.",
+          "Löydät helpommin katsottavaa: Kirjaston uudella Elokuvat-välilehdellä ovat yhdessä elokuvasi ja sarjasi. Näet, mihin jäit, mitä seuraavaksi tulee ja mitä olet jo katsonut. Valittavana on kolme asettelua.",
+          "Soittolistasi valmistuvat nopeammin: valitse useita albumeita, kansioita tai elokuvia yhtä aikaa ja lisää ne listaan kerralla. Järjestät listan vetämällä, ja poiston voi kumota.",
+          "Luotettavampi äänenvoimakkuus ja sulkeminen: ohjelman äänenvoimakkuus ja mykistys vaikuttavat nyt myös yli 384 kHz:n musiikkiin, ja ikkuna sekä ilmaisinalueen Lopeta sulkeutuvat oikein. Käynnistä tietokone Windowsissa uudelleen päivityksen jälkeen."
+        ],
+        "da": [
+          "Se dine serier uden afbrydelser: når et afsnit slutter, starter det næste af sig selv, og fuld skærm og det valgte sprog bevares. Vil du ikke se videre, kan du stoppe det på kortet “Næste afsnit”.",
+          "Find lettere noget at se: den nye fane Film i Musikbiblioteket samler dine film og serier. Du ser, hvor langt du er nået, hvad der kommer nu, og hvad du allerede har set. Du kan vælge mellem tre visninger.",
+          "Dine playlister bliver hurtigere færdige: vælg flere album, mapper eller film på én gang, og føj dem til en playliste i ét hug. Du sorterer listen ved at trække, og en sletning kan fortrydes.",
+          "Mere pålidelig lydstyrke og lukning: programmets lydstyrke og “Slå lyd fra” virker nu også på musik over 384 kHz, og vinduet og Afslut i meddelelsesområdet lukker korrekt. Genstart computeren på Windows efter opdateringen."
+        ],
+        "nb": [
+          "Se seriene dine uten avbrudd: når en episode er ferdig, starter den neste av seg selv, og fullskjerm og valgt språk beholdes. Vil du ikke se videre, kan du stoppe det på kortet «Neste episode».",
+          "Finn lettere noe å se på: den nye fanen Filmer i Musikkbiblioteket samler filmene og seriene dine. Du ser hvor langt du har kommet, hva som er neste, og hva du allerede har sett. Du kan velge mellom tre visninger.",
+          "Spillelistene dine blir raskere ferdige: velg flere album, mapper eller filmer samtidig, og legg dem til i en spilleliste i én omgang. Du sorterer listen ved å dra, og en sletting kan angres.",
+          "Mer pålitelig volum og lukking: programmets volum og demping virker nå også på musikk over 384 kHz, og vinduet og Avslutt i systemstatusfeltet lukker som de skal. Start datamaskinen på nytt på Windows etter oppdateringen."
+        ],
+        "sv": [
+          "Se dina serier utan avbrott: när ett avsnitt är slut startar nästa av sig självt, och helskärmen och det valda språket behålls. Vill du inte fortsätta kan du stoppa det på kortet ”Nästa avsnitt”.",
+          "Hitta lättare något att se: den nya fliken Filmer i Musikbiblioteket samlar dina filmer och serier. Du ser var du är, vad som kommer härnäst och vad du redan har sett. Du kan välja mellan tre vyer.",
+          "Dina spellistor blir klara snabbare: markera flera album, mappar eller filmer samtidigt och lägg till dem i en spellista på en gång. Du ordnar listan genom att dra, och en borttagning kan ångras.",
+          "Pålitligare volym och stängning: programmets volym och ljudavstängning fungerar nu även för musik över 384 kHz, och fönstret och Avsluta i meddelandefältet stänger som de ska. Starta om datorn på Windows efter uppdateringen."
+        ],
+        "he": [
+          "צפו בסדרות שלכם ברצף: בסוף פרק הפרק הבא מתחיל מעצמו, והמסך המלא והשפה שבחרתם נשמרים. אם אינכם רוצים להמשיך, אפשר לעצור בכרטיס „הפרק הבא”.",
+          "קל יותר למצוא מה לראות: הלשונית החדשה „סרטים” בספריית המוזיקה מרכזת את הסרטים והסדרות שלכם. רואים היכן עצרתם, מה הבא בתור ומה כבר ראיתם. אפשר לבחור בין שלוש תצוגות.",
+          "הפלייליסטים שלכם מוכנים מהר יותר: אפשר לסמן כמה אלבומים, תיקיות או סרטים יחד ולהוסיף אותם לפלייליסט בבת אחת. מסדרים את הרשימה בגרירה, ואפשר לבטל מחיקה.",
+          "עוצמת קול וסגירה אמינות יותר: עוצמת הקול של התוכנה וההשתקה פועלות כעת גם במוזיקה מעל 384 kHz, והחלון ו„יציאה” באזור ההודעות נסגרים כראוי. ב-Windows, הפעילו מחדש את המחשב אחרי העדכון."
+        ],
+        "ja": [
+          "シリーズを続けて楽しめます。1話が終わると次の話が自動で始まり、全画面表示と選んだ言語もそのまま保たれます。続きを見ないときは、「次のエピソード」カードで止められます。",
+          "見たいものが見つけやすくなりました。ライブラリの新しい「映画」タブに、映画とシリーズがまとまっています。どこまで見たか、次は何か、何を見終えたかが分かります。表示は3種類から選べます。",
+          "プレイリストを手早く作れます。複数のアルバム、フォルダー、映画を同時に選び、まとめてプレイリストに追加できます。並べ替えはドラッグで、削除は元に戻せます。",
+          "音量と終了の動作がより確実になりました。384 kHzを超える音楽でもプログラムの音量とミュートが効き、ウィンドウとトレイの「終了」も正しく閉じます。Windowsでは、更新後にパソコンを再起動してください。"
+        ],
+        "ko": [
+          "시리즈를 끊김 없이 감상하세요. 한 편이 끝나면 다음 편이 저절로 시작되고, 전체 화면과 선택한 언어도 그대로 유지됩니다. 계속 보고 싶지 않다면 ‘다음 에피소드’ 카드에서 멈출 수 있습니다.",
+          "볼 것을 더 쉽게 찾을 수 있습니다. 음악 보관함의 새로운 ‘영화’ 탭에 영화와 시리즈가 함께 모여 있습니다. 어디까지 봤는지, 다음은 무엇인지, 무엇을 이미 봤는지 알 수 있습니다. 세 가지 레이아웃 중에서 고를 수 있습니다.",
+          "재생목록을 더 빨리 만들 수 있습니다. 여러 앨범, 폴더, 영화를 한꺼번에 선택해 한 번에 재생목록에 추가하세요. 끌어서 순서를 바꾸고, 삭제는 실행 취소할 수 있습니다.",
+          "음량과 종료가 더 안정적입니다. 이제 384 kHz를 넘는 음악에도 프로그램 음량과 음소거가 적용되고, 창과 트레이의 ‘종료’도 제대로 닫힙니다. Windows에서는 업데이트 후 컴퓨터를 다시 시작하세요."
+        ],
+        "cs": [
+          "Sledujte své seriály bez přerušení: na konci dílu se další spustí sám a celá obrazovka i zvolený jazyk zůstanou. Pokud pokračovat nechcete, zastavíte to na kartě „Další díl“.",
+          "Snáz najdete, na co se dívat: na nové kartě Filmy v Hudební knihovně máte filmy i seriály pohromadě. Vidíte, kde jste skončili, co následuje a co už jste viděli. Na výběr jsou tři rozvržení.",
+          "Seznamy skladeb sestavíte rychleji: označte najednou několik alb, složek nebo filmů a přidejte je do seznamu jedním krokem. Pořadí změníte přetažením a odebrání můžete vrátit zpět.",
+          "Spolehlivější hlasitost a zavírání: hlasitost programu a ztlumení teď působí i u hudby nad 384 kHz a okno i Ukončit v oznamovací oblasti se zavírají správně. Ve Windows po aktualizaci restartujte počítač."
+        ],
+        "uk": [
+          "Дивіться серіали без перерви: наприкінці серії наступна запускається сама, а повноекранний режим і вибрана мова зберігаються. Якщо продовжувати не хочеться, зупиніть це на картці «Наступна серія».",
+          "Легше знайти, що подивитися: на новій вкладці «Фільми» в Медіатеці зібрано ваші фільми й серіали. Видно, де ви зупинилися, що далі і що вже переглянуто. На вибір три варіанти вигляду.",
+          "Списки відтворення складаються швидше: виділіть одразу кілька альбомів, папок або фільмів і додайте їх до списку за один раз. Порядок змінюється перетягуванням, а видалення можна скасувати.",
+          "Надійніші гучність і закриття: гучність програми та вимкнення звуку тепер діють і на музику понад 384 кГц, а вікно й пункт «Вихід» в області сповіщень закриваються як слід. У Windows після оновлення перезавантажте комп’ютер."
+        ]
+      }
+    },
+    {
       "version": "5.7.1",
       "date": "2026-12-30",
       "notes": {

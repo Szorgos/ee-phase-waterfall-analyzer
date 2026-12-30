@@ -22,12 +22,15 @@
  *   azonnal leáll; zene előtt a videó leállítást kap, és a zene csak a visszajelzése után indul, a sor saját szálán (a
  *   hívó, pl. a híd szála nem vár). A film vége után, és ha zene után videó következik, szintén a saját szál lép tovább;
  *   a FilePlayer (és a streamer) ilyenkor „nincs következő” választ kap.
+ * - Egyetlen film indításakor a mappájának többi filmje is a sorba kerül (QueueItem::beside). Ezek közt léptetni lehet, de a film
+ *   végén magától csak a sorozat következő része indul (seriesFollows); amit a felhasználó maga tett a sorba, az mindig.
  */
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <string>
@@ -36,6 +39,7 @@
 #include <vector>
 
 #include "file_player.hpp"
+#include "film_folder.hpp"
 #include "play_stats.hpp"
 
 namespace ee_analyzer::player {
@@ -46,8 +50,17 @@ struct QueueItem {
     double duration = 0.0;
     /** A sorban mindig az azonosítóból jön (kindOf): a „v_” kezdetű a VideoStore videója. */
     Kind kind = Kind::Music;
+    bool beside = false;   // nem kérték: a megnyitott film mappájából került a sorba
     static Kind kindOf(const std::string& id) { return id.rfind("v_", 0) == 0 ? Kind::Video : Kind::Music; }
 };
+/** A tétel, ahogy a nem jogosult eszköz látja: a filmnek csak az azonosítója és a hossza marad. */
+inline QueueItem hiddenFilm(QueueItem it) {
+    if (QueueItem::kindOf(it.id) != QueueItem::Kind::Video) return it;
+    it.title = "Film";
+    it.artist.clear();
+    it.album.clear();
+    return it;
+}
 
 /**
  * A sor kimenete (lásd fent). A sor a saját zárja nélkül hívja; a megvalósítás nem hívhatja vissza a sort a saját zárja
@@ -112,6 +125,16 @@ public:
 
     /** Új sor és lejátszás a start indexű tételtől (nem nyitható tételnél a következőtől). Keverésnél a start az első. */
     bool play(std::vector<QueueItem> items, size_t start, std::string* error = nullptr);
+    /** Egy film szomszédai a mappájában, a film előtt és után állók. */
+    struct Beside { std::vector<QueueItem> before, after; };
+    using ReadFolder = std::function<FilmFolder(const std::atomic<bool>& cancel)>;
+    /**
+     * Az imént egyedül elindított film szomszédainak hozzáadása később: a read (a lemezt olvassa) külön szálon fut, a film közben megy; utána a
+     * use készít belőle tételeket. Ha közben a sor megváltozott, nem történik semmi. Új kérés a még el nem kezdett régit leváltja.
+     * A read csak a saját adataihoz nyúlhat: ha egy elakadt meghajtón áll, a sor megszűnése nem várja meg.
+     */
+    void addBeside(ReadFolder read, std::function<Beside(const FilmFolder&)> use);
+    static constexpr int kBesideStopMs = 300;    // a megszűnés legfeljebb ennyit vár a mappa olvasására
     /** Új sor beállítása a start indexű tételtől, azonnali lejátszás nélkül. */
     bool load(std::vector<QueueItem> items, size_t start, std::string* error = nullptr);
     /** Ugrás a sor egy tételére. */
@@ -150,14 +173,20 @@ public:
      * következő tétel áll meg.
      */
     void setStopAfter(StopAfter mode, double minutes = 0.0);
+    /** A most szóló tétel után semmi nem indul magától; csak erre a tételre és erre az indítására szól. */
+    void stayAfterCurrent();
     /** Az állapotüzenet "stopAfter" mezője: {mode, left?} (left: másodperc); üres: nincs beállítva. */
     std::string stopAfterJson() const;
 
     /** A „most szól” adatai a sor szerinti következő / előző lehetőséggel. */
     media::Info mediaInfo() const;
     /** {"type":"queue", rev, index, repeat, shuffle, items:[…]} (index -1: a lejátszó nem a sorból játszik). */
-    std::string json() const;
-    /** Az állapotüzenet "queue" mezője: {rev, index, count, repeat, shuffle}; üres, ha a sor üres. Sorszámváltáskor menti a sort. */
+    /** hideFilms: a filmek a helyükön maradnak, de cím nélkül (hiddenFilm), így a sorszám szerinti műveletek jó tételt érintenek. */
+    std::string json(bool hideFilms = false) const;
+    /**
+     * Az állapotüzenet "queue" mezője: {rev, index, count, repeat, shuffle, nextEpisode?}; üres, ha a sor üres. Sorszámváltáskor menti a sort.
+     * nextEpisode: a szóló film végén magától induló következő rész sorszáma (cím nélkül: az állapotot minden eszköz megkapja).
+     */
     std::string statusJson();
     /** A mentett sor visszaállítása (lejátszás nélkül). false: hibás vagy üres dokumentum. */
     bool restore(const std::string& doc);
@@ -251,11 +280,22 @@ private:
         uint64_t uid = 0;
     };
 
-    /** Az i. tétel után következő indexe (ismétlés szerint); -1: nincs. */
-    int nextIndexLocked(size_t i) const;
+    /**
+     * Ami az i. tétel végén magától indul: a sorozat következő része, különben a következő kért tétel (a mappából hozzávett idegen film soha). Az
+     * egész sor ismétlésénél utána az első kért tétel, sorozatnál az első része. failed: a tétel hibás volt, önmaga ne ismétlődjön.
+     */
+    int autoNextLocked(size_t i, bool failed = false) const;
+    /** A b tétel az a után a sorozat következő része-e; padded: a sorban van vezető nullás sorszám. */
+    bool followsLocked(size_t a, size_t b, bool padded) const;
+    bool paddedLocked() const;
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
-    /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át). */
+    /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át; 0: egyet sem). */
+    /**
+     * dir: ha a tétel nem nyitható, merre menjen tovább: +1 / -1 a szomszédra, 0 sehová, kAutoStep arra, ami magától következne
+     * (autoNextLocked): a mappa nem kért filmje ilyenkor sem indulhat.
+     */
+    static constexpr int kAutoStep = 2;
     bool openIndex(size_t index, int dir, std::string* error);
     /** Az openIndex törzse; gen: ha közben újabb indítás jött, nem csinál semmit. */
     bool openNow(size_t index, int dir, std::string* error, uint64_t gen);
@@ -290,6 +330,7 @@ private:
     std::vector<uint64_t> original_;             // keverésnél a keverés előtti sorrend
     uint64_t nextUid_ = 1;                       // a jelek soha nem 0-k (a 0 jel: nem a sorból)
     uint64_t rev_ = 0;                           // a tételek változásainak száma
+    uint64_t stayUid_ = 0;                       // e tétel után nem indul semmi (stayAfterCurrent)
     uint64_t currentUid_ = 0;                    // a legutóbb ismert hallott tétel (lejátszás nélkül a mentett)
     uint64_t savedUid_ = 0;                      // a legutóbb mentett hallott tétel
     Repeat repeat_ = Repeat::Off;
@@ -310,6 +351,11 @@ private:
     std::condition_variable tickCv_;
     bool quit_ = false;
     std::thread tick_;
+
+    struct BesideWork;                           // a mappaolvasó szállal közös; a szál a sor megszűnése után is élhet
+    static void besideLoop(std::shared_ptr<BesideWork> w);
+    void insertBeside(uint64_t uid, Beside b);
+    std::shared_ptr<BesideWork> beside_;         // az első kéréskor indul
 };
 
 } // namespace ee_analyzer::player

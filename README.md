@@ -123,7 +123,7 @@ bash install.sh
 
 ## Limitations, Known Issues & "What It Does Not Do Yet"
 
-Honest status as of **v5.7.1**:
+Honest status as of **v5.8.0**:
 
 - **Windows multi-output:** simultaneous 2–4 DAC outputs and active multi-way crossovers work on Linux and macOS only; Windows support is not implemented yet.
 - **Room measurement & correction (experimental):** verified with automated tests and a simulated microphone. With a real measurement microphone it has been tried **on Windows, in one room, with one USB DAC**; there the effect of the correction was measured again after applying it. Results in other rooms, with other devices, and on Linux, macOS and Raspberry Pi are not verified.
@@ -131,7 +131,7 @@ Honest status as of **v5.7.1**:
 - **Subwoofer alignment (experimental):** tested with simulated measurements only, not yet with a real subwoofer. The main speakers still receive the full low range, so the alignment does not relieve them.
 - **"Filter at DAC rate" upsampling & Raspberry Pi DSD:** the "filter at DAC rate" mode and real-time `DSD1024 -> PCM` throughput on physical Raspberry Pi hardware have not yet been fully benchmarked on real DACs/hardware.
 - **macOS DSD:** on macOS, DSD files always convert to PCM (88.2 / 96 kHz), with the DSP chain applied; native DSD and DoP output are not implemented on macOS yet (DoP is planned; native DSD is not, as Core Audio has no common API for it). Even with DoP, DSD1024 converts to PCM on every platform (its DoP stream is 2.8224 MHz, which no DAC accepts), and DSD512 only passes through if the DAC accepts a 1.4112 MHz stream.
-- **DSP sample-rate ceiling (`384 kHz`):** DSP modules process up to `384 kHz`. At `705.6 / 768 kHz`, audio passes through untouched and bit-perfect (shown in the UI).
+- **DSP sample-rate ceiling (`384 kHz`):** DSP modules process up to `384 kHz`. At `705.6 / 768 kHz`, audio passes through without processing (shown in the UI); it is bit-perfect when the program volume is at 100%.
 - **AutoEq / parametric filter list manual import:** imports parametric filter lists (`Filter N: ON ...`), converts `GraphicEQ` lines into up to 10 parametric bands (when no parametric bands are present), and skips raw CSV frequency-response curves (your own headphone measurement, including left/right columns, can be loaded in the headphone comparison view).
 - **Sound Quality levels (experimental):** the long EQ filter of the built-in player works in exclusive mode on Linux and macOS only (not implemented on Windows); the 30 ms latency cap on the system-audio path and its source detection work on Linux, Windows and macOS 14.2 or later (on macOS, the “All audio” mode does not switch to the short path). Not yet tried on a real DAC or Raspberry Pi.
 - **Network players (experimental):** discovery recognizes UPnP/DLNA and OpenHome devices, while playback uses UPnP/DLNA AVTransport (OpenHome control is not implemented) from the 5.0 interface and has only been tested with simulated players. The player decodes the original file itself, so Aqulify's DSP settings do not apply. Radio cannot be sent to a network player, the cover art URL is sent (`albumArtURI`) and display depends on the player (not tested on a real player), and the selection is not kept after a restart. A track the player rejects is skipped and named in the interface.

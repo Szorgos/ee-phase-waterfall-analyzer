@@ -34,6 +34,7 @@ export function syncNativeTheme(mode: "dark" | "light"): void {
   }
 }
 
+/** Jelzés az ablaknak, hogy a bezárás-kérdés látszik; enélkül 1,5 s múlva magától zárul (include/aq_window_close.hpp). */
 export function ackNativeClose(action?: "ask" | "tray" | "quit"): void {
   if (typeof window === "undefined") return;
   try {
@@ -253,7 +254,11 @@ export async function pickNativeVideoFile(): Promise<string | null> {
 }
 
 export interface NativeLifecycleHandlers {
-  onRequestClose?: () => void;
+  /**
+   * `engine`: az ablak szerint fut-e a motor (macOS-en mindig), vagy épp kilép, mert a felhasználó a tálcán kilépett. A
+   * kezelő dolga a jelzés (ackNativeClose).
+   */
+  onRequestClose?: (engine?: boolean | "exiting") => void;
   onOccludedChange?: (hidden: boolean) => void;
 }
 
@@ -263,10 +268,9 @@ export function bindNativeLifecycle(handlers: NativeLifecycleHandlers): () => vo
   const prevClose = window.aqRequestClose;
   const prevOccluded = window.aqSetOccluded;
 
-  window.aqRequestClose = () => {
-    ackNativeClose();
+  window.aqRequestClose = (engine) => {
     if (handlers.onRequestClose) {
-      handlers.onRequestClose();
+      handlers.onRequestClose(engine);
     } else {
       closeNativeWindow("quit");
     }

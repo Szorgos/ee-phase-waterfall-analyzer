@@ -263,8 +263,16 @@ describe("Listák és Mappák", () => {
     expect(sorok().length).toBeLessThan(60);
     gorget(41 * 3000);
     expect(lathato()[0]).toBe(3000);
-    act(() => muv(3003, "up").click());
+    // a rendezés billentyűről (Alt + nyíl) és a menüből megy; a fókusz a számmal együtt lép
+    const fo = (i: number) => sor(i)!.querySelector<HTMLElement>(".aq-zt-szam-fo")!;
+    act(() => fo(3003).focus());
+    act(() => { fo(3003).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true })); });
     expect(sent.at(-1)).toMatchObject({ from: 3003, to: 3002 });
+    const uj = szamok(5000);
+    [uj[3002], uj[3003]] = [uj[3003]!, uj[3002]!];
+    act(() => usePlayerStore.setState({ currentPlaylist: { id: "p1", name: "Hosszú", items: uj } }));
+    expect(document.activeElement).toBe(fo(3002));
+    act(() => usePlayerStore.setState({ currentPlaylist: { id: "p1", name: "Hosszú", items: szamok(5000) } }));
     act(() => sor(3003)!.querySelector<HTMLElement>(".aq-zt-szam-fo")!.click());
     expect(sent.at(-1)).toMatchObject({ start: "s3003" });
   });

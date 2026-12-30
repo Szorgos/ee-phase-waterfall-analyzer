@@ -24,6 +24,10 @@
    "fajta": "gomb",
    "uzenet": "library_browse"
   },
+  "btn-library-network-folder": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
   "button[button]:Mégse": {
    "fajta": "gomb",
    "uzenet": null

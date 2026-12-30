@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 project(aqulify 
-    VERSION 5.7.1
+    VERSION 5.8.0
     DESCRIPTION "Aqulify - Real-time Phase, Group Delay & Acoustic Waterfall DSP Suite"
     LANGUAGES C CXX
 )
@@ -120,6 +120,8 @@ target_include_directories(test_window_fullscreen PRIVATE ${CMAKE_CURRENT_SOURCE
 if(WIN32)
     target_link_libraries(test_window_fullscreen PRIVATE user32)
 endif()
+add_executable(test_window_close src/test_window_close.cpp)   # az ablak bezárása: mikor kérdez, mikor zár
+target_include_directories(test_window_close PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # 8b. Tesztalkalmazás: szobamérő mag (log sweep, dekonvolúció, simítás, célgörbe, auto-EQ)
 add_executable(test_room src/test_room.cpp)
@@ -235,7 +237,7 @@ target_include_directories(aq_xaac_frames PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_xaac_frames PRIVATE aq_xaac)
 set_target_properties(aq_xaac_frames PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/marks.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/film_folder.cpp src/film_series.cpp src/film_length.cpp src/film_library.cpp src/video_controller.cpp src/playlists.cpp src/marks.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/lyrics.cpp src/mpeg_stream.cpp src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_ape aq_flac aq_xaac_frames aq_faad soxr Threads::Threads)
@@ -332,6 +334,13 @@ add_executable(test_video_queue src/test_video_queue.cpp)
 target_link_libraries(test_video_queue PRIVATE aq_player ee_dsp_core Threads::Threads)
 if(WIN32)
     target_link_libraries(test_video_queue PRIVATE ws2_32 iphlpapi)
+endif()
+
+# 9v2c. Tesztalkalmazás: listák és a sor filmmel, a híd üzenetein át (jogok, források, mozgatás, visszavonás)
+add_executable(test_lists src/test_lists.cpp)
+target_link_libraries(test_lists PRIVATE aq_player ee_dsp_core Threads::Threads)
+if(WIN32)
+    target_link_libraries(test_lists PRIVATE ws2_32 iphlpapi)
 endif()
 
 # 9v2b. Tesztalkalmazás: éjszakai mód a valódi láncon (csúcs, bitre azonos visszaállás, foglalás), a kapu és a film

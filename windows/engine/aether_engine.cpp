@@ -57,6 +57,7 @@
 #include "av_delay_export.hpp"
 #include "../common/win_shared.hpp"
 #include "../common/eqapo_paths.hpp"
+#include "../common/gui_window.hpp"
 #include "../common/plugin_reboot.hpp"
 #include "../common/video_delay.hpp"
 #include "dsp_state.hpp"
@@ -1505,7 +1506,7 @@ int main(int argc, char** argv) {
     cb.videoHostGone = [&](uint64_t client) { videoCtl.hostGone(client); };
     cb.videoSet = [&](const json::Value& msg, bool remote) { videoCtl.set(msg, remote); };
     cb.videoList = [&](uint64_t client) { videoCtl.sendList(client); };
-    cb.videoStateJson = [&](bool remote) { return videoCtl.stateJson(remote); };
+    cb.videoStateJson = [&](bool remote, bool guest) { return videoCtl.stateJson(remote, guest); };
     cb.videoVersion = [&] { return videoCtl.version(); };
     cb.compressorTouched = [&] { videoCtl.compressorTouched(); };
     // Lejátszási listák (3c): a motor tárolja (%APPDATA%\Aqulify\playlists.json)
@@ -2398,6 +2399,10 @@ int main(int argc, char** argv) {
     // Tálca „Kilépés”, WM_CLOSE (telepítő / frissítő / GUI / taskkill) vagy WM_DESTROY: a rendben-leállt jel még
     // az ablak eltűnése előtt lemezre kerül.
     tcb.onQuit = [&] { health.markClean(); };
+    // A nyitott ablak se maradjon motor nélkül. A telepítő, a frissítő, az őrszem és az összeomlás nem jár ezen az úton.
+    tcb.onTrayExit = [] {
+        if (const int n = win::closeGuiForExit()) std::cout << "[Tálca] Kilépés: bezárási kérés " << n << " nyitott felületnek.\n";
+    };
     // Már a WM_QUERYENDSESSION-ben lemezre kerül a tiszta állapot: ha a Windows a WM_ENDSESSION nélkül vagy annak
     // befejezése előtt kilövi a rejtett ablakos folyamatot (pl. „Leállítás mindenképpen”), nem marad fals jel.
     // Megszakított leállításnál (WM_ENDSESSION wParam=FALSE) az őrszem azonnal visszaállítja a futás-jelet.

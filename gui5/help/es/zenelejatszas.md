@@ -9,7 +9,7 @@ keywords: [biblioteca, carpeta, álbum, NAS, FLAC, MP3, cola]
 phrases: [dónde añado mi música, reproducir mi propia música, añadir una carpeta, reproducir mp3, música en disco externo]
 related: [internetradio, nem-szol-semmi, mashogy-szol]
 checked: 15b7bf5
-source: 2b608afa8779
+source: c6caec9890a0
 ---
 
 **En resumen:** dile al programa dónde está tu música y la reproducirá ordenada por álbum.
@@ -22,7 +22,7 @@ Si tu música está guardada en archivos en el ordenador, en un disco externo o 
 navegador o en una app de música, no necesitas esto: el programa trata su sonido sin pasos extra.
 
 ## Pasos
-1. Abre la pestaña [Biblioteca](ui:view.library) y pulsa [Carpetas de música](ui:lib.roots).
+1. Abre la pestaña [Biblioteca](ui:view.library) y pulsa [Carpetas de música y cine](ui:lib.roots).
 2. Pulsa [Carpeta de este equipo…](ui:library.btnBrowseFolder) y elige la carpeta. Si no ves este botón, usa
    [Carpeta del equipo que reproduce…](ui:library.browseBtn).
 3. Pulsa [Guardar](ui:library.btnSave). El programa recorre la carpeta; con una colección grande tarda un poco.
@@ -40,7 +40,7 @@ Tu propia música, con los ajustes de sonido que hayas activado.
 - **La biblioteca está vacía.** Si no añadiste ninguna carpeta, el programa mira en la carpeta Música del sistema. Si tu
   música está en otro sitio, añade esa carpeta.
 - **Copiaste un álbum nuevo y no aparece.** Pulsa [Reexplorar](ui:library.btnRescan) en la ventana
-  [Carpetas de música](ui:lib.roots).
+  [Carpetas de música y cine](ui:lib.roots).
 - **En macOS no se puede leer la carpeta.** Permítelo aquí: Ajustes del Sistema → Privacidad y seguridad → Archivos y
   carpetas.
 - **El almacenamiento en red (NAS) no aparece.** Conéctalo primero en el sistema: como unidad de red en Windows o montado en

@@ -22,6 +22,8 @@ If a key is awkward, or you are used to another one, choose a different key. Thi
 3. If the key is already used, the program names what uses it. [Use this one](ui:keys.take) gives it to the new action, [Choose another](ui:keys.other) lets you try again.
 4. A changed key is coloured. A button next to it shows the original: click it to go back. [Reset all to original](ui:keys.resetAll) restores all of them at once.
 
+The play, previous and next keys of your keyboard also work while the Aqulify window is active. On a Mac, and on Linux desktops that handle these keys themselves, they do not reach the program.
+
 In the search box you can type the name of an action or the key itself.
 
 ## Common problems

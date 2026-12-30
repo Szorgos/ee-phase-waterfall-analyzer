@@ -25,7 +25,7 @@ std::string itemJson(const QueueItem& it) {
 }
 } // namespace
 
-PlaylistStore::PlaylistStore(Save save) : save_(std::move(save)) {}
+PlaylistStore::PlaylistStore(Save save) : save_(std::move(save)), next_(static_cast<uint64_t>(now()) * 1000) {}
 
 std::string PlaylistStore::cleanName(const std::string& name) {
     size_t a = 0, b = name.size();
@@ -107,7 +107,9 @@ bool PlaylistStore::load(const std::string& doc) {
     }
     const json::Value* sd = v.get("seeded");
     std::lock_guard<std::mutex> lk(m_);
+    for (auto& l : lists) l.rev = ++next_;
     lists_ = std::move(lists);
+    steps_.clear();
     seeded_ = sd && sd->type == json::Value::Type::Bool && sd->b;
     ++rev_;
     return true;
@@ -190,7 +192,11 @@ bool PlaylistStore::relocalizeDefaults(const std::vector<std::pair<std::string, 
     return changed;
 }
 
+/** A listába a felhasználó tette: a mappából hozzávett film jele (beside) itt már nem számít. */
+static void asked(std::vector<QueueItem>& items) { for (auto& it : items) it.beside = false; }
+
 std::string PlaylistStore::create(const std::string& name, std::vector<QueueItem> items, std::string& id) {
+    asked(items);
     const std::string n = cleanName(name);
     if (n.empty()) return "name";
     std::lock_guard<std::mutex> lk(m_);
@@ -202,6 +208,7 @@ std::string PlaylistStore::create(const std::string& name, std::vector<QueueItem
     l.created = l.updated = now();
     if (items.size() > kMaxItems) items.resize(kMaxItems);
     l.items = std::move(items);
+    l.rev = ++next_;
     lists_.push_back(std::move(l));
     changedLocked();
     return "";
@@ -224,62 +231,118 @@ std::string PlaylistStore::remove(const std::string& id) {
     auto it = std::find_if(lists_.begin(), lists_.end(), [&](const Playlist& l) { return l.id == id; });
     if (it == lists_.end()) return "unknown";
     lists_.erase(it);
+    std::erase_if(steps_, [&](const Step& s) { return s.list == id; });
     changedLocked();
     return "";
 }
 
-std::string PlaylistStore::add(const std::string& id, std::vector<QueueItem> items, long position) {
-    std::lock_guard<std::mutex> lk(m_);
+Playlist* PlaylistStore::editLocked(const std::string& id, uint64_t rev, std::string& error) {
     Playlist* l = findLocked(id);
-    if (!l) return "unknown";
-    if (l->smart) return "smart";
+    error = !l ? "unknown" : l->smart ? "smart" : rev && rev != l->rev ? "changed" : "";
+    return error.empty() ? l : nullptr;
+}
+
+void PlaylistStore::replaceLocked(Playlist& l, std::vector<QueueItem> items, const char* op, size_t count) {
+    l.items.swap(items);
+    l.rev = ++next_;
+    l.updated = now();
+    steps_.push_back({ l.id, { l.rev, op, count }, std::move(items) });
+    size_t kept = 0;
+    for (const auto& s : steps_) kept += s.before.size();
+    while (steps_.size() > kMaxUndo || (steps_.size() > 1 && kept > kMaxUndoItems)) {
+        kept -= steps_.front().before.size();
+        steps_.erase(steps_.begin());
+    }
+    changedLocked();
+}
+
+std::string PlaylistStore::add(const std::string& id, std::vector<QueueItem> items, long position, uint64_t rev, bool* truncated) {
+    asked(items);
+    std::lock_guard<std::mutex> lk(m_);
+    std::string error;
+    Playlist* l = editLocked(id, rev, error);
+    if (!l) return error;
     if (items.empty()) return "empty";
     if (l->items.size() >= kMaxItems) return "full";
-    if (l->items.size() + items.size() > kMaxItems) items.resize(kMaxItems - l->items.size());
+    if (l->items.size() + items.size() > kMaxItems) {
+        items.resize(kMaxItems - l->items.size());
+        if (truncated) *truncated = true;
+    }
     const size_t at = position < 0 || static_cast<size_t>(position) > l->items.size() ? l->items.size()
                                                                                       : static_cast<size_t>(position);
-    l->items.insert(l->items.begin() + static_cast<std::ptrdiff_t>(at), std::make_move_iterator(items.begin()),
-                    std::make_move_iterator(items.end()));
-    l->updated = now();
-    changedLocked();
+    std::vector<QueueItem> all = l->items;
+    all.insert(all.begin() + static_cast<std::ptrdiff_t>(at), std::make_move_iterator(items.begin()), std::make_move_iterator(items.end()));
+    replaceLocked(*l, std::move(all), "add", items.size());
     return "";
 }
 
-std::string PlaylistStore::removeItems(const std::string& id, std::vector<size_t> indices) {
+std::string PlaylistStore::removeItems(const std::string& id, std::vector<size_t> indices, uint64_t rev) {
     std::lock_guard<std::mutex> lk(m_);
-    Playlist* l = findLocked(id);
-    if (!l) return "unknown";
-    if (l->smart) return "smart";
-    std::sort(indices.begin(), indices.end());
-    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-    size_t removed = 0;
-    for (auto it = indices.rbegin(); it != indices.rend(); ++it)   // hátulról, hogy az indexek ne csússzanak el
-        if (*it < l->items.size()) {
-            l->items.erase(l->items.begin() + static_cast<std::ptrdiff_t>(*it));
-            ++removed;
-        }
+    std::string error;
+    Playlist* l = editLocked(id, rev, error);
+    if (!l) return error;
+    std::vector<char> drop(l->items.size(), 0);
+    for (size_t i : indices) if (i < drop.size()) drop[i] = 1;
+    std::vector<QueueItem> left;
+    left.reserve(l->items.size());
+    for (size_t i = 0; i < drop.size(); ++i) if (!drop[i]) left.push_back(l->items[i]);
+    const size_t removed = l->items.size() - left.size();
     if (!removed) return "index";
-    l->updated = now();
-    changedLocked();
+    replaceLocked(*l, std::move(left), "remove", removed);
     return "";
 }
 
-std::string PlaylistStore::move(const std::string& id, size_t from, size_t to) {
+std::string PlaylistStore::move(const std::string& id, size_t from, size_t to, uint64_t rev) {
+    return moveItems(id, { from }, to > from ? to + 1 : to, rev);   // itt a to a mozgatás utáni hely
+}
+
+std::string PlaylistStore::moveItems(const std::string& id, std::vector<size_t> indices, size_t before, uint64_t rev) {
+    std::lock_guard<std::mutex> lk(m_);
+    std::string error;
+    Playlist* l = editLocked(id, rev, error);
+    if (!l) return error;
+    const size_t n = l->items.size();
+    if (indices.empty() || before > n) return "index";
+    std::vector<char> moved(n, 0);
+    for (size_t i : indices) {
+        if (i >= n) return "index";
+        moved[i] = 1;
+    }
+    std::vector<size_t> order;
+    order.reserve(n);
+    const auto take = [&](size_t a, size_t b, char which) { for (size_t i = a; i < b; ++i) if (moved[i] == which) order.push_back(i); };
+    take(0, before, 0);
+    take(0, n, 1);
+    take(before, n, 0);
+    if (std::is_sorted(order.begin(), order.end())) return "";   // a helyén maradt
+    std::vector<QueueItem> all;
+    all.reserve(n);
+    for (size_t i : order) all.push_back(l->items[i]);
+    replaceLocked(*l, std::move(all), "move", static_cast<size_t>(std::count(moved.begin(), moved.end(), 1)));
+    return "";
+}
+
+bool PlaylistStore::lastChange(const std::string& id, Change& out) const {
+    std::lock_guard<std::mutex> lk(m_);
+    for (auto s = steps_.rbegin(); s != steps_.rend(); ++s)
+        if (s->list == id) { out = s->change; return true; }
+    return false;
+}
+
+std::string PlaylistStore::undo(const std::string& id, uint64_t step) {
     std::lock_guard<std::mutex> lk(m_);
     Playlist* l = findLocked(id);
     if (!l) return "unknown";
-    if (l->smart) return "smart";
-    if (from >= l->items.size() || to >= l->items.size()) return "index";
-    if (from != to) {
-        QueueItem e = std::move(l->items[from]);
-        l->items.erase(l->items.begin() + static_cast<std::ptrdiff_t>(from));
-        l->items.insert(l->items.begin() + static_cast<std::ptrdiff_t>(to), std::move(e));
-        l->updated = now();
-        changedLocked();
-    }
+    const auto s = std::find_if(steps_.rbegin(), steps_.rend(), [&](const Step& x) { return x.list == id; });
+    if (s == steps_.rend()) return "nothing";
+    if (step && step != s->change.step) return "changed";
+    l->items = std::move(s->before);
+    l->rev = ++next_;
+    l->updated = now();
+    steps_.erase(std::next(s).base());
+    changedLocked();
     return "";
 }
-
 bool PlaylistStore::get(const std::string& id, Playlist& out) const {
     std::lock_guard<std::mutex> lk(m_);
     for (const auto& l : lists_)

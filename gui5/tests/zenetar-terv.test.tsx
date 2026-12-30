@@ -143,7 +143,7 @@ describe("Zenetár az elfogadott terv szerint", () => {
     expect(resz().classList.contains("sr-only")).toBe(false);
     expect(q("lib-status-roots")!.parentElement!.getAttribute("data-state")).toBe("error");
     // a három adat neve a képernyőolvasónak megmarad
-    expect(q("lib-status")!.textContent).toContain("Zenei mappák: ");
+    expect(q("lib-status")!.textContent).toContain("Zene- és filmmappák: ");
     expect(q("lib-status")!.textContent).toContain("Bejárás: ");
   });
 
@@ -157,8 +157,8 @@ describe("Zenetár az elfogadott terv szerint", () => {
     expect(q("btn-album-play")!.textContent).toBe("Lejátszás");
     expect(q("btn-album-play")!.getAttribute("title")).toBe("Album lejátszása");
     for (const f of ["A sor végére", "Keverve", "Következőként"]) expect(gomb(f), f).not.toBeNull();
-    // szerkeszthető lista nélkül nincs mihez adni
-    expect(gomb("Listához adás...")).toBeNull();
+    // szerkeszthető lista nélkül is ott van: a menüjében új lista készíthető (rajz: filmek-listak-580)
+    expect(gomb("Listához adás...")).not.toBeNull();
     // a kártyán egy telt gomb van
     expect(kartya.querySelectorAll(".aq-btn-primary").length).toBe(1);
     // a számok darabszáma egyszer szerepel

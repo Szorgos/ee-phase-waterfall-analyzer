@@ -3600,6 +3600,53 @@ static void testOutputGain() {
 }
 
 /**
+ * 384 kHz fölött a modulok nem futnak, de a kizárólagos kimenet digitális hangereje és a némítás ott is hat (hangerő-védelem):
+ * a valódi lejátszóláncon (ChainPlayerDsp), új hangfolyamnál és menet közben is.
+ */
+static void testVolumeAboveDspRate() {
+    std::printf("\n--- Digitális hangerő és némítás 384 kHz fölött ---\n");
+    std::mt19937 rng(12);
+    std::uniform_real_distribution<float> u(-0.9f, 0.9f);
+    constexpr size_t kBlk = 512;
+    for (const uint32_t rate : { 384000u, 705600u, 768000u }) {
+        const auto owner = std::make_unique<player::ChainPlayerDsp>(transparentParams());
+        player::ChainPlayerDsp& dsp = *owner;
+        const auto run = [&](size_t blocks, std::vector<float>& in, std::vector<float>& out) {
+            in.resize(blocks * kBlk * 2);
+            for (auto& v : in) v = u(rng);
+            out = in;
+            for (size_t b = 0; b < blocks; ++b) dsp.process(out.data() + b * kBlk * 2, kBlk);
+        };
+        const auto scaled = [](const std::vector<float>& in, const std::vector<float>& out, size_t from, float g) {
+            for (size_t i = from; i < in.size(); ++i)
+                if (out[i] != in[i] * g) return false;
+            return true;
+        };
+        const float g30 = std::pow(10.0f, (0.3f - 1.0f) * 50.0f / 20.0f);
+        const size_t settle = 40 * kBlk * 2;   // az 5 ms-os úszás (és 384 kHz-en a láncürítés felúsztatása) után
+        std::vector<float> in, out;
+
+        dsp.setVolume(0.3, 0);
+        dsp.prepare(rate, kBlk, 0);
+        run(80, in, out);
+        CHECK(scaled(in, out, settle, g30), "%u Hz, 30%%-on induló hangfolyam: a kimenet a beállított hangerőn", rate);
+        if (rate > 384000) CHECK(scaled(in, out, 0, g30), "%u Hz: már az első minta is halk", rate);
+
+        dsp.setVolume(-1.0, 1);
+        run(80, in, out);
+        CHECK(scaled(in, out, settle, 0.0f), "%u Hz: a némítás menet közben elnémít", rate);
+        bool louder = false;
+        for (size_t i = 0; i < in.size(); ++i) louder = louder || std::fabs(out[i]) > std::fabs(in[i]) * g30 * 1.0001f;
+        CHECK(!louder, "%u Hz: a némítás úszása közben sem szól hangosabban", rate);
+
+        dsp.setVolume(1.0, 0);
+        run(80, in, out);
+        run(20, in, out);
+        CHECK(scaled(in, out, 0, 1.0f), "%u Hz, 100%%: a kimenet bitre a bemenet", rate);
+    }
+}
+
+/**
  * float → egész PCM (pcm_convert.hpp; a Windows-lejátszó kizárólagos módja): bájtsorrend, a 24 bites minta helye a
  * 32 bites keretben, kerekítés, vágás, és hogy a rácson lévő minta (pl. dekódolt 16 bites fájl) bitpontosan megy át.
  */
@@ -8820,6 +8867,7 @@ int main(int argc, char** argv) {
     testOutStage();
     testSplitChannelChain();
     testOutputGain();
+    testVolumeAboveDspRate();
     testPcmConvert();
     testLoudness();
     testStereoTools();

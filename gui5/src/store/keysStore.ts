@@ -9,6 +9,8 @@ import { create } from "zustand";
 
 export const KEY_DEFAULTS = {
   play: "Space",
+  queuePrev: "Shift+P",
+  queueNext: "Shift+N",
   open: "Mod+O",
   seekBack: "ArrowLeft",
   seekForward: "ArrowRight",

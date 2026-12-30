@@ -12,6 +12,7 @@ import {
   CompareLine, CornerCards, DetailsCard, specParts, StepCard, subAtTop, subLook, subScale, SyncState, type T, VideoButtons, VideoPanel, type VideoPanelId, WaitPill,
 } from "@/views/nowplaying/VideoPanels";
 import { CrossoverStop } from "@/views/nowplaying/CrossoverStop";
+import { NextPartCard, useNextPart } from "@/views/nowplaying/NextPart";
 import { VideoPackageNeed } from "@/views/nowplaying/VideoPackage";
 import { StageFullscreen } from "@/views/sound/StageFullscreen";
 import { MiniCard, ScreenCard } from "@/views/nowplaying/VideoScreen";
@@ -272,6 +273,10 @@ export function VideoStage() {
     return () => setKeepDisplayAwake(false);
   }, [ready, outside, playing]);
 
+  // A sor következő filmje nyílik: a teljes képernyő közben is megmarad. A megnyitás hamarabb ér ide, mint a motor új állapota
+  const coming = useVideoStore((s) => s.hereToken > (s.engine?.token ?? 0));
+  const full = fullscreen && !mini && !outside && (ready || engine.status === "opening" || (coming && engine.status !== "idle" && engine.status !== "error"));
+  const next = useNextPart();
   const justStopped = useVideoStore((s) => s.stoppedToken !== 0 && s.stoppedToken === s.engine?.token);
   const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
   const codecGuide = useVideoStore((s) => s.codecGuide);
@@ -297,6 +302,7 @@ export function VideoStage() {
             <ScreenCard>{live && <VideoSurface radius={12} />}</ScreenCard>
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
             <CornerCards t={t} />
+            <NextPartCard t={t} next={next} raised />
             <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
             <div className="aq-vid-controls" data-testid="video-controls">
               <VideoButtons t={t} panel={panel} setPanel={setPanel} />
@@ -307,11 +313,12 @@ export function VideoStage() {
         ) : ready && !fullscreen ? (
           <VideoSurface radius={RADIUS}>
             <CompareLine t={t} />
-            <Subtitle raise={controls ? (stepping ? 2 : 1) : 0} full={false} beside={panel !== null} />
+            <Subtitle raise={controls ? (stepping ? 2 : 1) : 0} full={false} beside={panel !== null || next.left !== null} />
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
             <CornerCards t={t} />
             <WaitPill t={t} />
             {stepping && <StepCard t={t} />}
+            <NextPartCard t={t} next={next} raised={controls} />
             <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
             <div className="aq-vid-controls" data-hidden={!controls} data-testid="video-controls">
               <VideoButtons t={t} panel={panel} setPanel={setPanel} />
@@ -371,19 +378,22 @@ export function VideoStage() {
         )}
       </section>
       {engine.title && <InfoCard engine={engine} />}
-      {ready && fullscreen && !mini && (
-        <VideoFullscreen t={t} panel={panel} setPanel={setPanel} title={engine.title ?? ""} stepping={stepping} details={details} setDetails={setDetails} onClose={closeFullscreen} />
+      {full && (
+        <VideoFullscreen t={t} panel={panel} setPanel={setPanel} title={engine.title ?? ""} next={next} stepping={stepping} details={details} setDetails={setDetails} onClose={closeFullscreen} />
       )}
     </div>
   );
 }
 
+/** Két film között ennyi ideig nem jön elő a vezérlősáv. */
+const FILM_GAP_MS = 1200;
+
 /** Dupla kattintás itt nem a képnek szól */
-const NOT_PICTURE = "button, [data-stage-panel], .aq-vid-details, .aq-vid-controls, .aq-vid-step, .aq-vid-compare";
+const NOT_PICTURE = "button, [data-stage-panel], .aq-vid-details, .aq-vid-controls, .aq-vid-step, .aq-vid-compare, .aq-vid-next";
 
 /** Teljes képernyőn: a közös keret (vezérlősáv, Esc / F11 / Kilépés, elhalványulás), mögötte csak a kép. */
-function VideoFullscreen({ t, panel, setPanel, title, stepping, details, setDetails, onClose }: {
-  t: T; panel: VideoPanelId | null; setPanel: (p: VideoPanelId | null) => void; title: string; stepping: boolean; details: boolean; setDetails: (v: boolean) => void; onClose: () => void;
+function VideoFullscreen({ t, panel, setPanel, title, next, stepping, details, setDetails, onClose }: {
+  t: T; panel: VideoPanelId | null; setPanel: (p: VideoPanelId | null) => void; title: string; next: ReturnType<typeof useNextPart>; stepping: boolean; details: boolean; setDetails: (v: boolean) => void; onClose: () => void;
 }) {
   const [raised, setRaised] = useState(true);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -407,6 +417,7 @@ function VideoFullscreen({ t, panel, setPanel, title, stepping, details, setDeta
       t={t}
       onClose={onClose}
       hold={panel !== null}
+      settleMs={FILM_GAP_MS}
       barExtra={<VideoButtons t={t} panel={panel} setPanel={setPanel} />}
     >
       {({ exit }) => (
@@ -420,11 +431,12 @@ function VideoFullscreen({ t, panel, setPanel, title, stepping, details, setDeta
           <VideoSurface radius={0}>
             <div className="aq-vid-fs-title" data-hidden={!raised} data-testid="video-fs-title"><bdi>{title}</bdi></div>
             <CompareLine t={t} />
-            <Subtitle raise={raised ? (stepping ? 2 : 1) : 0} full beside={panel !== null} />
+            <Subtitle raise={raised ? (stepping ? 2 : 1) : 0} full beside={panel !== null || next.left !== null} />
             {details && <DetailsCard t={t} onClose={() => setDetails(false)} />}
             <CornerCards t={t} />
             <WaitPill t={t} />
             {stepping && raised && <StepCard t={t} />}
+            <NextPartCard t={t} next={next} raised={raised} />
             <VideoPanel t={t} panel={panel} setPanel={setPanel} onDetails={() => setDetails(true)} />
           </VideoSurface>
         </div>

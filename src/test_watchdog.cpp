@@ -41,6 +41,7 @@ inline std::string describe(const uint8_t*, size_t) { return {}; }
 
 #ifdef _WIN32
 #include <windows.h>
+#include "../windows/common/gui_window.hpp"
 #include "../windows/engine/tray.hpp"
 #else
 #include <csignal>
@@ -836,6 +837,7 @@ static void testCleanExitPaths() {
 
 #ifdef _WIN32
     // 8b. Valódi Win32 TrayApp: WM_QUERYENDSESSION + WM_ENDSESSION, WM_CLOSE és kCmdExit
+    int trayExits = 0;   // a felület bezárása: csak a „Kilépés” menüpontra
     auto runTrayCase = [&](const char* tag, const wchar_t* cls, auto sendExit) {
         const fs::path dir = makeTempDir(tag);
         aq::wd::Registry reg;
@@ -852,7 +854,9 @@ static void testCleanExitPaths() {
         int quits = 0;
         int queries = 0;
         int cancels = 0;
+        trayExits = 0;
         ee_analyzer::win::TrayApp::Callbacks tcb;
+        tcb.onTrayExit = [&] { trayExits += quits == 1 ? 1 : 100; };   // a „rendben leállt” jel után
         tcb.onQuit = [&] { ++quits; mon.markClean(); };
         tcb.onQueryEndSession = [&] { ++queries; mon.markShutdownPending(); };
         tcb.onCancelEndSession = [&] { ++cancels; mon.cancelShutdownPending(); };
@@ -903,6 +907,7 @@ static void testCleanExitPaths() {
         SendMessageW(h, WM_ENDSESSION, TRUE, 0);
         CHECK(endSessions == 1, "WM_ENDSESSION(TRUE) pontosan egyszer hívja az onEndSession-t (%d)", endSessions);
         CHECK(!IsWindow(h), "WM_ENDSESSION(TRUE) bezárja az ablakot");
+        CHECK(trayExits == 0, "a Windows leállítása nem kéri a felület bezárását (%d)", trayExits);
     });
 
     runTrayCase("win_query_only", L"AqulifyTestTrayQueryOnly",
@@ -918,6 +923,7 @@ static void testCleanExitPaths() {
         SendMessageW(h, WM_CLOSE, 0, 0);
         CHECK(quits == 1, "WM_CLOSE pontosan egyszer hívja az onQuit-et (%d)", quits);
         CHECK(!IsWindow(h), "WM_CLOSE bezárja az ablakot");
+        CHECK(trayExits == 0, "WM_CLOSE (telepítő, frissítő, felület) nem kéri a felület bezárását (%d)", trayExits);
     });
 
     runTrayCase("win_cmdexit", L"AqulifyTestTrayExit",
@@ -925,7 +931,55 @@ static void testCleanExitPaths() {
         SendMessageW(h, WM_COMMAND, ee_analyzer::win::TrayApp::kCmdExit, 0);
         CHECK(quits == 1, "tálca Kilépés (kCmdExit) pontosan egyszer hívja az onQuit-et (%d)", quits);
         CHECK(!IsWindow(h), "tálca Kilépés bezárja az ablakot");
+        CHECK(trayExits == 1, "tálca Kilépés egyszer kéri a felület bezárását, a tiszta leállás jele után (%d)", trayExits);
     });
+
+    // 8b/2. A felület bezárása kilépéskor, valódi ablakokkal, saját ablakosztállyal (a telepített Aqulify ablakát nem érinti)
+    {
+        namespace w = ee_analyzer::win;
+        static std::atomic<int> asked{ 0 };
+        static std::atomic<bool> obeys{ true };
+        std::atomic<HWND> gui{ nullptr }, other{ nullptr };
+        std::atomic<bool> ready{ false };
+        const wchar_t* cls = L"AqulifyTestGuiWnd";
+        std::thread t([&] {
+            WNDCLASSW wc{};
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = cls;
+            wc.lpfnWndProc = [](HWND h, UINT m, WPARAM wp, LPARAM lp) -> LRESULT {
+                if (m == w::guiExitMessage()) {
+                    ++asked;
+                    if (obeys) SetTimer(h, 1, 50, nullptr);   // a lap mentése
+                    return 0;
+                }
+                if (m == WM_TIMER) { DestroyWindow(h); return 0; }
+                return DefWindowProcW(h, m, wp, lp);
+            };
+            RegisterClassW(&wc);
+            gui = CreateWindowW(cls, L"Aqulify 9.9.9", WS_OVERLAPPEDWINDOW, 0, 0, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+            other = CreateWindowW(cls, L"Másik program", WS_OVERLAPPEDWINDOW, 0, 0, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+            ready = true;
+            MSG msg;
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
+            if (IsWindow(gui)) DestroyWindow(gui);
+            DestroyWindow(other);
+        });
+        while (!ready) Sleep(5);
+        obeys = false;
+        ULONGLONG t0 = GetTickCount64();
+        int n = w::closeGuiForExit(300, cls);
+        ULONGLONG ms = GetTickCount64() - t0;
+        CHECK(n == 1 && asked == 1 && IsWindow(gui), "csak az Aqulify című ablak kap üzenetet (%d, %d)", n, asked.load());
+        CHECK(ms >= 280 && ms < 5000, "a nem záruló ablakra csak a határidőig vár (%llu ms)", static_cast<unsigned long long>(ms));
+        obeys = true;
+        t0 = GetTickCount64();
+        n = w::closeGuiForExit(20000, cls);
+        ms = GetTickCount64() - t0;
+        CHECK(n == 1 && !IsWindow(gui) && ms < 15000, "megvárja, hogy az ablak mentsen és bezáruljon (%llu ms)", static_cast<unsigned long long>(ms));
+        CHECK(IsWindow(other) && w::closeGuiForExit(20000, cls) == 0, "nyitott felület nélkül nem vár, a másik ablak marad");
+        PostThreadMessageW(GetThreadId(t.native_handle()), WM_QUIT, 0, 0);
+        t.join();
+    }
 
     // 8c. Alvás / ébredés üzenetek a valódi TrayApp ablakon: alvásonként egy leállítás és egy újraindítás
     {

@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <unordered_set>
+#include <utility>
 
+#include "film_series.hpp"
 #include "mini_json.hpp"
 
 namespace ee_analyzer::player {
@@ -59,7 +61,7 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
         {
             std::lock_guard<std::mutex> lk(m_);
             const int i = indexOfLocked(after);
-            const int j = i < 0 || stopAfter_ == StopAfter::Item ? -1 : nextIndexLocked(static_cast<size_t>(i));
+            const int j = i < 0 || stopAfter_ == StopAfter::Item ? -1 : autoNextLocked(static_cast<size_t>(i));
             if (j < 0 || items_[static_cast<size_t>(j)].item.kind == QueueItem::Kind::Video) return false;
             id = items_[static_cast<size_t>(j)].item.id;
         }
@@ -68,10 +70,29 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
     tick_ = std::thread([this] { trackLoop(); });
 }
 
-int PlayQueue::nextIndexLocked(size_t i) const {
-    if (repeat_ == Repeat::One) return static_cast<int>(i);
-    if (i + 1 < items_.size()) return static_cast<int>(i) + 1;
-    return repeat_ == Repeat::All && !items_.empty() ? 0 : -1;
+bool PlayQueue::followsLocked(size_t a, size_t b, bool padded) const {
+    return items_[a].item.kind == QueueItem::Kind::Video && items_[b].item.kind == QueueItem::Kind::Video &&
+           seriesFollows(items_[a].item.title, items_[b].item.title, padded);   // a film címe a fájl neve
+}
+
+bool PlayQueue::paddedLocked() const {
+    return std::any_of(items_.begin(), items_.end(), [](const Entry& e) { return paddedNumber(e.item.title); });
+}
+
+int PlayQueue::autoNextLocked(size_t i, bool failed) const {
+    if (stayUid_ != 0 && items_[i].uid == stayUid_) return -1;
+    if (repeat_ == Repeat::One && !failed) return static_cast<int>(i);
+    const size_t n = items_.size();
+    if (i + 1 < n && !items_[i + 1].item.beside) return static_cast<int>(i) + 1;
+    const bool padded = paddedLocked();
+    if (i + 1 < n && followsLocked(i, i + 1, padded)) return static_cast<int>(i) + 1;
+    for (size_t j = i + 1; j < n; ++j) if (!items_[j].item.beside) return static_cast<int>(j);
+    if (repeat_ != Repeat::All) return -1;
+    size_t j = 0;
+    while (j < n && items_[j].item.beside) ++j;
+    if (j == n) j = i;
+    while (j > 0 && items_[j - 1].item.beside && followsLocked(j - 1, j, padded)) --j;
+    return failed && j == i ? -1 : static_cast<int>(j);
 }
 
 int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item) const {
@@ -81,7 +102,7 @@ int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, Que
         if (stopAfter_ == StopAfter::Item) return 0;   // a UPnP következő száma sem indul
         const int i = indexOfLocked(after);
         if (i < 0) return -1;
-        const int next = nextIndexLocked(static_cast<size_t>(i));
+        const int next = autoNextLocked(static_cast<size_t>(i));   // a mappa nem kért filmje a zenét sem állíthatja meg
         if (next < 0) return 0;
         const size_t j = static_cast<size_t>(next);
         if (items_[j].item.kind == QueueItem::Kind::Video) return 0;   // videó: a sor szála indítja, a zene vége után
@@ -104,7 +125,24 @@ bool PlayQueue::itemFor(uint64_t token, QueueItem& item) const {
 
 void PlayQueue::setOutput(QueueOutput* out) { out_.store(out); }
 
+struct PlayQueue::BesideWork {
+    std::mutex m;
+    std::condition_variable cv;
+    ReadFolder read;
+    std::function<Beside(const FilmFolder&)> use;
+    uint64_t uid = 0;                 // az egyedül elindított film jele
+    std::atomic<bool> quit{ false };
+    bool done = false;                // a szál véget ért
+    PlayQueue* queue = nullptr;       // csak az m alatt, és csak ha nincs quit
+};
+
 PlayQueue::~PlayQueue() {
+    if (beside_) {
+        std::unique_lock<std::mutex> lk(beside_->m);
+        beside_->quit = true;
+        beside_->cv.notify_all();
+        beside_->cv.wait_for(lk, std::chrono::milliseconds(kBesideStopMs), [this] { return beside_->done; });
+    }
     {
         std::lock_guard<std::mutex> lk(tickM_);
         quit_ = true;
@@ -275,10 +313,10 @@ void PlayQueue::stepFromMusicEnd() {
     {
         std::lock_guard<std::mutex> lk(m_);
         const int i = indexOfLocked(token);
-        next = i < 0 ? -1 : nextIndexLocked(static_cast<size_t>(i));
+        next = i < 0 ? -1 : autoNextLocked(static_cast<size_t>(i));
         if (next < 0 || items_[static_cast<size_t>(next)].item.kind != QueueItem::Kind::Video) return;
     }
-    openIndex(static_cast<size_t>(next), +1, nullptr);
+    openIndex(static_cast<size_t>(next), kAutoStep, nullptr);
 }
 
 void PlayQueue::setStopAfter(StopAfter mode, double minutes) {
@@ -292,6 +330,12 @@ void PlayQueue::setStopAfter(StopAfter mode, double minutes) {
                       std::chrono::milliseconds(static_cast<int64_t>(std::clamp(minutes, 0.0, kMaxStopMinutes) * 60000.0));
     }
     if (nextChanges) refreshPlayer();   // a már előre dekódolt következő szám sem szólhat meg, illetve újra jöhet
+}
+
+void PlayQueue::stayAfterCurrent() {
+    const uint64_t token = out().currentToken();
+    std::lock_guard<std::mutex> lk(m_);
+    if (const int i = indexOfLocked(token); i >= 0 && items_[static_cast<size_t>(i)].item.kind == QueueItem::Kind::Video) stayUid_ = token;
 }
 
 std::string PlayQueue::stopAfterJson() const {
@@ -357,12 +401,12 @@ void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
         }
         if (!failed) {
             videoFails_ = 0;
-            next = nextIndexLocked(static_cast<size_t>(i));
+            next = autoNextLocked(static_cast<size_t>(i));
         } else if (!fatal && ++videoFails_ < kMaxSkip) {   // hibás fájl: a következő, egy tétel ismétlésénél is
-            next = static_cast<size_t>(i) + 1 < items_.size() ? i + 1 : repeat_ == Repeat::All && items_.size() > 1 ? 0 : -1;
+            next = autoNextLocked(static_cast<size_t>(i), true);
         }
     }
-    if (next >= 0) openIndex(static_cast<size_t>(next), +1, nullptr);
+    if (next >= 0) openIndex(static_cast<size_t>(next), kAutoStep, nullptr);
 }
 
 bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
@@ -398,6 +442,7 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
                 if (player_.hasTrack()) player_.stop();
                 if (QueueOutput* o = out_.load(); o && o->hasTrack()) o->stop();
                 setCurrentUid(uid);   // előbb: a hiba jelzése azonnal is jöhet
+                { std::lock_guard<std::mutex> lk(m_); stayUid_ = 0; }   // új indítás: a korábbi Mégse nem erre szólt
                 videoCurrent_ = true;
                 ok = video->open(path, item, uid, &e);
             }
@@ -424,8 +469,15 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
         }
         if (!e.empty()) lastError = e;
         skipped.emplace_back(std::move(item), e);
-        if (dir < 0 && index == 0) break;
-        index = dir < 0 ? index - 1 : index + 1;
+        if (dir == 0 || (dir < 0 && index == 0)) break;
+        if (dir == kAutoStep) {   // magától: a nem nyitható tétel helyett sem indulhat olyan, amit nem kértek
+            std::lock_guard<std::mutex> lk(m_);
+            const int next = index < items_.size() ? autoNextLocked(index, true) : -1;
+            if (next < 0) break;
+            index = static_cast<size_t>(next);
+        } else {
+            index = dir < 0 ? index - 1 : index + 1;
+        }
     }
     if (error) *error = lastError;
     if (!skipped.empty()) {
@@ -436,14 +488,64 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
     }
     return false;
 }
+void PlayQueue::addBeside(ReadFolder read, std::function<Beside(const FilmFolder&)> use) {
+    uint64_t uid;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (items_.size() != 1) return;
+        uid = items_[0].uid;
+    }
+    const bool first = !beside_;
+    if (first) { beside_ = std::make_shared<BesideWork>(); beside_->queue = this; }
+    {
+        std::lock_guard<std::mutex> lk(beside_->m);
+        beside_->read = std::move(read);
+        beside_->use = std::move(use);
+        beside_->uid = uid;
+    }
+    if (first) std::thread(besideLoop, beside_).detach();
+    beside_->cv.notify_all();
+}
+
+void PlayQueue::besideLoop(std::shared_ptr<BesideWork> w) {
+    std::unique_lock<std::mutex> l(w->m);
+    while (!w->quit) {
+        if (!w->read) { w->cv.wait(l); continue; }
+        const auto read = std::exchange(w->read, nullptr);
+        const auto use = std::exchange(w->use, nullptr);
+        const uint64_t uid = w->uid;
+        l.unlock();
+        const FilmFolder f = read(w->quit);   // elakadt meghajtónál itt állhat, a sor közben megszűnhet
+        l.lock();
+        if (!w->quit && f.paths.size() > 1) w->queue->insertBeside(uid, use(f));
+    }
+    w->done = true;
+    w->cv.notify_all();
+}
+
+void PlayQueue::insertBeside(uint64_t uid, Beside b) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (items_.size() != 1 || items_[0].uid != uid || (b.before.empty() && b.after.empty())) return;
+    for (auto* v : { &b.before, &b.after }) for (auto& it : *v) it.beside = true;
+    std::vector<Entry> before = makeEntriesLocked(std::move(b.before)), after = makeEntriesLocked(std::move(b.after));
+    items_.insert(items_.begin(), std::make_move_iterator(before.begin()), std::make_move_iterator(before.end()));
+    items_.insert(items_.end(), std::make_move_iterator(after.begin()), std::make_move_iterator(after.end()));
+    shuffle_ = false;   // a részek sorrendben követik egymást
+    original_.clear();
+    reindexLocked();
+    changedLocked();
+}
+
 bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* error) {
     if (items.empty()) {
         if (error) *error = "empty";
         return false;
     }
     if (items.size() > kMaxItems) items.resize(kMaxItems);
+    const bool beside = std::any_of(items.begin(), items.end(), [](const QueueItem& it) { return it.beside; });
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (beside) shuffle_ = false;   // a részek sorrendben követik egymást
         items_ = makeEntriesLocked(std::move(items));
         start = std::min(start, items_.size() - 1);
         original_.clear();
@@ -459,7 +561,7 @@ bool PlayQueue::play(std::vector<QueueItem> items, size_t start, std::string* er
         currentUid_ = items_[start].uid;
         changedLocked();
     }
-    return openIndex(start, +1, error);
+    return openIndex(start, beside ? 0 : +1, error);   // a kért film helyett a mappa másik filmje ne induljon
 }
 
 bool PlayQueue::load(std::vector<QueueItem> items, size_t start, std::string* error) {
@@ -687,14 +789,14 @@ media::Info PlayQueue::mediaInfo() const {
     return m;
 }
 
-std::string PlayQueue::json() const {
+std::string PlayQueue::json(bool hideFilms) const {
     const uint64_t token = out().currentToken();
     const bool hasTrack = out().hasTrack();
     std::lock_guard<std::mutex> lk(m_);
     std::string s = "{\"type\":\"queue\",\"rev\":" + std::to_string(rev_) + ",\"index\":" +
                     std::to_string(currentIndexLocked(token, hasTrack)) + ",\"repeat\":\"" + repeatName(repeat_) +
                     "\",\"shuffle\":" + (shuffle_ ? "true" : "false") + ",\"items\":[";
-    for (size_t i = 0; i < items_.size(); ++i) s += (i ? "," : "") + itemJson(items_[i].item);
+    for (size_t i = 0; i < items_.size(); ++i) s += (i ? "," : "") + itemJson(hideFilms ? hiddenFilm(items_[i].item) : items_[i].item);
     return s + "]}";
 }
 
@@ -709,9 +811,14 @@ std::string PlayQueue::statusJson() {
         save_(docLocked(i));
         savedUid_ = currentUid_;
     }
+    std::string next;
+    if (hasTrack && i >= 0 && items_[static_cast<size_t>(i)].item.kind == QueueItem::Kind::Video && stopAfter_ == StopAfter::Off && repeat_ != Repeat::One) {
+        const int j = autoNextLocked(static_cast<size_t>(i));
+        if (j == i + 1 && followsLocked(static_cast<size_t>(i), static_cast<size_t>(j), paddedLocked())) next = ",\"nextEpisode\":" + std::to_string(j);
+    }
     return "{\"rev\":" + std::to_string(rev_) + ",\"index\":" + std::to_string(i) + ",\"count\":" +
            std::to_string(items_.size()) + ",\"repeat\":\"" + repeatName(repeat_) + "\",\"shuffle\":" +
-           (shuffle_ ? "true" : "false") + "}";
+           (shuffle_ ? "true" : "false") + next + "}";
 }
 
 std::string PlayQueue::docLocked(int index) const {
@@ -719,6 +826,9 @@ std::string PlayQueue::docLocked(int index) const {
                     "\",\"shuffle\":" + (shuffle_ ? "true" : "false") + ",\"items\":[";
     for (size_t i = 0; i < items_.size(); ++i) s += (i ? "," : "") + itemJson(items_[i].item);
     s += "]";
+    std::string beside;
+    for (size_t i = 0; i < items_.size(); ++i) if (items_[i].item.beside) beside += (beside.empty() ? "" : ",") + std::to_string(i);
+    if (!beside.empty()) s += ",\"beside\":[" + beside + "]";
     if (shuffle_) {
         // a keverés előtti sorrend a tételek indexeivel
         s += ",\"original\":[";
@@ -746,6 +856,10 @@ bool PlayQueue::restore(const std::string& doc) {
     if (doc.empty() || !json::parse(doc, v)) return false;
     const json::Value* arr = v.get("items");
     if (!arr || arr->type != json::Value::Type::Array) return false;
+    std::unordered_set<size_t> beside;
+    if (const json::Value* b = v.get("beside"); b && b->type == json::Value::Type::Array)
+        for (const auto& e : b->arr)
+            if (const double d = e.numberOr(-1.0); d >= 0 && d < static_cast<double>(kMaxItems)) beside.insert(static_cast<size_t>(d));
     std::vector<QueueItem> items;
     for (const auto& e : arr->arr) {
         if (items.size() >= kMaxItems) break;
@@ -757,6 +871,7 @@ bool PlayQueue::restore(const std::string& doc) {
         it.artist = str("artist");
         it.album = str("album");
         if (const json::Value* d = e.get("duration")) it.duration = d->numberOr(0.0);
+        it.beside = beside.count(static_cast<size_t>(&e - arr->arr.data())) > 0;
         items.push_back(std::move(it));
     }
     if (items.empty()) return false;

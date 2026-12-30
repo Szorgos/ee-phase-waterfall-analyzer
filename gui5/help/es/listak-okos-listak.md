@@ -9,7 +9,7 @@ keywords: [lista de reproducción, playlist, lista inteligente, regla, favoritos
 phrases: [reunir mis favoritos, crear una lista de reproducción, lista automática, canciones que hace mucho que no escucho]
 related: [zenetar, zenelejatszas]
 checked: 15b7bf5
-source: 2a7c8b4bfa0c
+source: 49feb7375ac9
 ---
 
 **En resumen:** una lista normal la llenas tú; una lista inteligente la llena el programa según tus reglas.
@@ -25,10 +25,15 @@ elija por ti.
 ## Una lista normal
 1. Abre la página [Biblioteca](ui:view.library) y luego la pestaña [Listas de reproducción](ui:lib.lists).
 2. Abajo, pulsa [Nueva lista de reproducción](ui:lib.newList) y dale un nombre.
-3. En un álbum, elige [Añadir a lista de reproducción...](ui:lib.addToList) y selecciona la lista.
-4. Haz clic en la lista: se abre a la derecha. Cuando señalas una pista con el ratón (o te mueves con el teclado), aparecen
-   los botones [Subir](ui:lib.moveUp), [Bajar](ui:lib.moveDown) y
-   [Eliminar de la lista de reproducción](ui:lib.removeFromList).
+3. Haz clic derecho en una carpeta, un álbum, una pista o una película, elige [Añadir a lista de reproducción](ui:lib.addTo) y allí la lista.
+4. Haz clic en la lista: se abre a la derecha. Con [Añadir…](ui:lib.addItems) también puedes elegir aquí desde tus carpetas.
+
+## Editar una lista
+- **Orden:** agarra los puntos al principio de una fila y arrástrala a su sitio. Con el teclado: Alt y la flecha arriba o
+  abajo.
+- **Quitar:** con la tecla Supr o con [Eliminar de la lista de reproducción](ui:lib.removeFromList) en el menú de la fila. El archivo se conserva.
+- **Deshacer:** después de quitar, con [Deshacer](ui:ui5.undo) en el mensaje, o en cualquier momento con Ctrl+Z.
+- **Varios a la vez:** Ctrl o Mayús + clic, y luego los arrastras o los quitas juntos.
 
 ## Una lista inteligente
 1. Abajo, pulsa [Nueva lista de reproducción inteligente](ui:lib.newSmart) y dale un nombre.
@@ -48,10 +53,13 @@ elija por ti.
 ## Errores frecuentes
 - **No puedes añadir una pista a una lista inteligente.** Solo las reglas la llenan. Puedes cambiarlas con
   [Reglas](ui:lib.editRules).
+- **Dice que no se encuentra el archivo.** El archivo se movió o su unidad no está conectada. Se omite al reproducir, pero
+  sigue en la lista. Si ya no lo necesitas, [Quitar los que faltan](ui:lib.missingRemove) lo quita.
 - **La lista inteligente está vacía.** Las condiciones son demasiado estrictas o a los archivos les falta ese dato, como el
   género.
 - **Hay pocas pistas.** Una lista nueva tiene un límite de 50. Escribe un número mayor o 0.
 
 ## Límites
 - Las reglas miran los datos guardados en los archivos. Si esos datos están mal, la lista también lo estará.
-- Las listas se crean solo con pistas de la biblioteca, no con emisoras de radio.
+- Las listas se crean con pistas y películas de la biblioteca, no con emisoras de radio.
+- Deshacer funciona hasta que se reinicia el programa.

@@ -51,6 +51,8 @@ export interface StageFullscreenProps {
   barExtra?: ReactNode;
   /** Igaz: a sáv nem halványul el (pl. nyitott lap mellett). */
   hold?: boolean;
+  /** Ennyi ideig a megállt lejátszás is lejátszásnak számít: két film között a vezérlősáv nem villan fel. */
+  settleMs?: number;
   /** A teljes képernyős színpad tartalma; az `exit` függvénnyel (pl. dupla kattintásra) kiléphet. */
   children: ReactNode | ((helpers: { exit: () => void }) => ReactNode);
 }
@@ -75,6 +77,7 @@ export function StageFullscreen({
   onClose,
   barExtra,
   hold = false,
+  settleMs = 0,
   children,
 }: StageFullscreenProps) {
   const connected = useAppStore((s) => s.connectionPhase === "connected");
@@ -163,14 +166,23 @@ export function StageFullscreen({
 
   useEffect(() => (live ? useQuietStore.getState().hold() : undefined), [live]);
 
+  const [late, setLate] = useState(false);   // a lejátszás megállt, de a settleMs még nem telt le
+  const playing = media.playing || late;
+  useEffect(() => {
+    if (!settleMs) return;
+    if (media.playing) return setLate(true);
+    const h = setTimeout(() => setLate(false), settleMs);
+    return () => clearTimeout(h);
+  }, [media.playing, settleMs]);
+
   // Lejátszás közben a kijelző ne sötétüljön el; szünetben és kilépéskor igen
   useEffect(() => {
-    setKeepDisplayAwake(media.playing);
-  }, [media.playing]);
+    setKeepDisplayAwake(playing);
+  }, [playing]);
   useEffect(() => () => setKeepDisplayAwake(false), []);
 
   // Elhalványulás időzítője: 3 s tétlenség után csak lejátszás közben, ha nincs fókusz a vezérlősávon
-  const shouldAutoHide = media.playing && !barFocused && !hold;
+  const shouldAutoHide = playing && !barFocused && !hold;
   const resetIdle = useCallback(() => {
     setIdle(false);
     if (idleTimerRef.current) {

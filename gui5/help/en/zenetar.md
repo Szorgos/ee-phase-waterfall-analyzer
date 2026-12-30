@@ -24,6 +24,7 @@ If you have music as files on the computer, on an external drive or on network s
 - [Albums](ui:lib.albums) – with covers. This is the easiest way to browse.
 - [Folders](ui:lib.folders) – the way they are on the drive. Good when the files have few details. Click a folder and it
   opens; on the right you see its name and where you are. [Back](ui:lib.back) takes you one level up.
+- [Films](ui:lib.filmsTitle) – the films and series in your folders. You only see it if your computer can play films.
 - [Playlists](ui:lib.lists) – your own playlists. Smart playlists are at the top, yours below them. The one you click opens
   on the right.
 - [Queue](ui:lib.queue) – the tracks that play next. A strip above the list shows the whole queue.
@@ -38,15 +39,41 @@ If you have music as files on the computer, on an external drive or on network s
    track with the mouse, or move to it with the keyboard.
 5. If you like the selection, press [Save as playlist](ui:lib.saveAsList).
 
-You can add a new folder in the [Music folders](ui:lib.roots) window.
+You can add a new folder in the [Music & film folders](ui:lib.roots) window.
+
+## Network folder
+1. Open the [Music & film folders](ui:lib.roots) window and press [Network folder…](ui:library.btnNetwork).
+2. **On Windows:** enter the shared folder path, for example `\\SERVER\Folder`. Open it in File Explorer first so Windows
+   remembers your sign-in.
+3. **On Linux and macOS:** connect the network storage in the system first, then enter the mounted folder path
+   (`/run/media/…`, `/mnt/…`, or `/Volumes/…`).
+4. Press [Add](ui:library.btnAdd), then [Save](ui:library.btnSave).
+
+## The menu and several items at once
+- **Menu:** right-click a folder, album, track or film. The three-dot button and the menu key on the keyboard open the same
+  menu.
+- **Selecting:** Ctrl + click selects items one by one, Shift + click selects a whole range. A bar at the bottom then plays
+  them, adds them to the queue or to a playlist. Esc leaves the selection.
+
+## Films
+- **[Shelves](ui:lib.viewShelves):** unfinished films first, then the series and the other films. Click a series to see its episodes
+  and carry on where you left off.
+- **[List](ui:lib.viewList):** every film and series on the left, the chosen one with a large picture on the right.
+- **[By folder](ui:lib.viewFolders):** the way they are on the drive.
+- **Where you are:** the program remembers the films you finish. If you have seen something elsewhere, choose
+  [Mark as watched](ui:lib.markWatched) in its menu; [Mark as not watched](ui:lib.markUnwatched) removes the mark. It works
+  for a whole series too.
+- The program recognises series from the file names, for example: S01E02 or Part 2.
 
 ## What will you hear?
 Your music, in order. Within an album, tracks follow each other without a gap if they have the same sample rate.
 
 ## Common mistakes
-- **A new album doesn't show up.** In the [Music folders](ui:lib.roots) window, press [Rescan](ui:library.btnRescan).
+- **A new album doesn't show up.** In the [Music & film folders](ui:lib.roots) window, press [Rescan](ui:library.btnRescan).
 - **One album shows up in several pieces.** The album or artist name differs between the files. A tag editor program can fix
   this.
+- **The episodes of a series show up as separate films.** The file names have no number the program can recognise. Rename them
+  in the same way, for example: Title S01E02.
 - **Some tracks are missing.** The program skips damaged or unreadable files, and shows how many there were.
 
 ## Limits
