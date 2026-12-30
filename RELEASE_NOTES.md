@@ -1,3 +1,31 @@
+### Újdonságok (5.7.1)
+
+**Letöltés (5.7.1):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.7.1.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/Aqulify-Setup-5.7.1.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/Aqulify-Setup-5.7.1.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.7.1-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/Aqulify-5.7.1-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/Aqulify-5.7.1-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.7.1.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/Aqulify-Linux-5.7.1.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/Aqulify-Linux-5.7.1.tar.gz.sha256))
+- Fedora: [aqulify-5.7.1-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/aqulify-5.7.1-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.7.1-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/aqulify_5.7.1-1_amd64.deb) · Arch: [aqulify-5.7.1-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/aqulify-5.7.1-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.7.1-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/aqulify_5.7.1-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.1/aqulify_5.7.1-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 2.0.0 (változatlan, az 5.7.0-s kiadásban): [Aqulify-Remote-2.0.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Remote-2.0.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.7.0/Aqulify-Remote-2.0.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Javító kiadás: a legfontosabb egy összeomlás javítása felmintavételezésnél. Köszönjük a hibajelentéseket!
+
+**Javítások**
+- **Összeomlás felmintavételezésnél:** ha a felmintavételezés be volt kapcsolva a libsoxr motorral, és egy szám vége után újat indítottál, a program ASIO-n vagy kizárólagos módban leállhatott. Ritkábban a sor szerkesztése vagy az ismétlés bekapcsolása is kiválthatta a szám végén, bármelyik kimeneten.
+- **Számváltás felmintavételezésnél:** a régi szám vége már nem szól át az új szám elejére.
+- **Ismétlés:** a hibás hosszúságú fájlok (például egyes MP3-ak) ismétlése nem szakad meg, és a második körtől nincs kattanás.
+- **Film vége:** a film utolsó pillanatában megnyomott szünet nem lépteti tovább a sort.
+- **Jelölések:** a módosítás a párosított telefonokon is azonnal megjelenik.
+- **Kisablak Linuxon:** a kattintásra és a billentyűkre nem vár a következő eseményig.
+- **Profil betöltése:** ha egy szükséges fájl hiányzik, a gomb megmondja az okát.
+
+**Apró újdonság**
+- **Látod, mit hallasz:** ha az Equalizerben vagy a Convolverben „Eredeti” állásra váltasz, a görbe a 0 dB-es vonalra simul, „Feldolgozott” állásban visszatér. A beállításodat közben halvány, szaggatott vonal mutatja.
+
+**Jó tudni**
+- **Windowson frissítés után indítsd újra a gépet.**
+
 ### Újdonságok (5.7.0)
 
 **Letöltés (5.7.0):**

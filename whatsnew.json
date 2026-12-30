@@ -1,6 +1,127 @@
 {
   "versions": [
     {
+      "version": "5.7.1",
+      "date": "2026-12-30",
+      "notes": {
+        "hu": [
+          "Megbízhatóbb zenehallgatás: kijavítottunk egy hibát, amely miatt a program bekapcsolt felmintavételezésnél leállhatott, amikor egy szám vége után újat indítottál. A régi szám vége sem szól át többé az új elejére.",
+          "Rögtön látod, mit hallasz: ha az Equalizerben „Eredeti” állásra váltasz, a görbe kisimul, „Feldolgozott” állásban pedig visszatér. A beállításodat közben halvány vonal mutatja.",
+          "Szebben záruló filmek és ismétlések: a film utolsó pillanatában megnyomott szünet szünet marad, és a hibás hosszúságú fájlok ismétlése sem szakad meg. Windowson a frissítés után indítsd újra a gépet."
+        ],
+        "en": [
+          "More reliable listening: we fixed a bug that could close the program when upsampling was on and you started a new track after one had ended. The end of the old track no longer carries over into the new one either.",
+          "See at once what you are hearing: when you switch the Equalizer to “Original”, the curve smooths out, and it comes back with “Processed”. A faint line keeps showing your setting.",
+          "Cleaner endings for films and repeats: if you pause in the last moment of a film, it stays paused, and repeating a file with a wrong length no longer breaks off. On Windows, please restart the computer after the update."
+        ],
+        "es": [
+          "Escucha más fiable: hemos corregido un error que podía cerrar el programa si el sobremuestreo estaba activado y empezabas otra pista después de terminar una. El final de la pista anterior tampoco se cuela ya en la nueva.",
+          "Ves al momento lo que oyes: al cambiar el Ecualizador a «Original», la curva se aplana, y vuelve con «Procesado». Una línea tenue sigue mostrando tu ajuste.",
+          "Finales más limpios en películas y repeticiones: si pausas en el último instante de una película, sigue en pausa, y la repetición de un archivo con duración incorrecta ya no se corta. En Windows, reinicia el equipo después de actualizar."
+        ],
+        "fr": [
+          "Une écoute plus fiable : nous avons corrigé une erreur qui pouvait fermer le programme quand le suréchantillonnage était activé et que vous lanciez un nouveau titre après la fin d’un autre. La fin de l’ancien titre ne déborde plus non plus sur le nouveau.",
+          "Voyez tout de suite ce que vous entendez : en passant l’Égaliseur sur « Original », la courbe s’aplatit, puis revient avec « Traité ». Une ligne pâle continue de montrer votre réglage.",
+          "Des fins plus nettes pour les films et les répétitions : une pause au dernier instant d’un film reste une pause, et la répétition d’un fichier à la durée erronée ne s’interrompt plus. Sous Windows, redémarrez l’ordinateur après la mise à jour."
+        ],
+        "zh": [
+          "聆听更可靠：我们修复了一个错误。开启升频采样时，在一首曲目结束后再播放新曲目，程序可能会关闭。上一首的结尾也不会再混入新曲目的开头。",
+          "一眼看出正在听什么：把均衡器切换到“原始”时，曲线会变平；切换到“已处理”时，曲线会恢复。淡淡的线条会一直显示你的设置。",
+          "影片和重复播放的结尾更干净：在影片最后一刻按下暂停，会保持暂停；长度信息有误的文件在重复播放时也不会中断。在 Windows 上更新后，请重新启动电脑。"
+        ],
+        "de": [
+          "Zuverlässigeres Hören: Wir haben einen Fehler behoben, durch den sich das Programm bei eingeschaltetem Upsampling beenden konnte, wenn du nach dem Ende eines Titels einen neuen gestartet hast. Auch das Ende des alten Titels klingt nicht mehr in den neuen hinein.",
+          "Du siehst sofort, was du hörst: Stellst du den Equalizer auf „Original“, glättet sich die Kurve, bei „Verarbeitet“ kommt sie zurück. Eine blasse Linie zeigt weiterhin deine Einstellung.",
+          "Sauberere Enden bei Filmen und Wiederholungen: Eine Pause im letzten Moment eines Films bleibt eine Pause, und die Wiederholung einer Datei mit falscher Längenangabe bricht nicht mehr ab. Starte den Computer unter Windows nach dem Update bitte neu."
+        ],
+        "it": [
+          "Ascolto più affidabile: abbiamo corretto un errore che poteva chiudere il programma con il sovracampionamento attivo, quando avviavi un nuovo brano dopo la fine di un altro. Anche la fine del vecchio brano non si sente più nel nuovo.",
+          "Vedi subito cosa stai ascoltando: passando l’Equalizzatore su «Originale» la curva si appiattisce, e torna con «Elaborato». Una linea tenue continua a mostrare la tua impostazione.",
+          "Finali più puliti per film e ripetizioni: una pausa all’ultimo istante del film resta una pausa, e la ripetizione di un file con durata errata non si interrompe più. Su Windows, riavvia il computer dopo l’aggiornamento."
+        ],
+        "nl": [
+          "Betrouwbaarder luisteren: we hebben een fout verholpen waardoor het programma met upsampling aan kon stoppen als je na het einde van een nummer een nieuw nummer startte. Het einde van het oude nummer klinkt ook niet meer door in het nieuwe.",
+          "Je ziet meteen wat je hoort: zet je de Equalizer op ‘Origineel’, dan wordt de curve vlak, en bij ‘Verwerkt’ komt ze terug. Een vage lijn blijft je instelling tonen.",
+          "Nettere eindes bij films en herhalingen: pauzeer je op het laatste moment van een film, dan blijft die gepauzeerd, en het herhalen van een bestand met een verkeerde lengte breekt niet meer af. Start de computer op Windows na de update opnieuw op."
+        ],
+        "pl": [
+          "Pewniejsze słuchanie: naprawiliśmy błąd, przez który program przy włączonym nadpróbkowaniu mógł się zamknąć, gdy po końcu utworu uruchamiano nowy. Koniec starego utworu nie przechodzi już też na początek nowego.",
+          "Od razu widzisz, co słyszysz: po przełączeniu Korektora na „Oryginał” krzywa się wygładza, a przy „Przetworzony” wraca. Blada linia nadal pokazuje twoje ustawienie.",
+          "Czystsze zakończenia filmów i powtórzeń: pauza w ostatniej chwili filmu pozostaje pauzą, a powtarzanie pliku z błędną długością już się nie urywa. W Windows po aktualizacji uruchom komputer ponownie."
+        ],
+        "ru": [
+          "Более надёжное прослушивание: мы исправили ошибку, из-за которой программа при включённом апсемплинге могла закрыться, если после конца трека запустить новый. Конец старого трека больше не попадает и в начало нового.",
+          "Сразу видно, что вы слышите: если переключить Эквалайзер на «Оригинал», кривая выравнивается, а с «Обработанный» возвращается. Бледная линия по-прежнему показывает вашу настройку.",
+          "Более чистые окончания фильмов и повторов: пауза в последний момент фильма остаётся паузой, а повтор файла с неверной длительностью больше не обрывается. В Windows после обновления перезагрузите компьютер."
+        ],
+        "pt": [
+          "Audição mais fiável: corrigimos um erro que podia fechar o programa com a sobreamostragem ligada, quando se iniciava uma nova faixa depois de outra terminar. O fim da faixa antiga também já não passa para a nova.",
+          "Vê logo o que está a ouvir: ao mudar o Equalizer para «Original», a curva fica plana, e volta com «Processado». Uma linha ténue continua a mostrar a sua definição.",
+          "Finais mais limpos em filmes e repetições: uma pausa no último instante do filme continua em pausa, e a repetição de um ficheiro com duração errada já não é interrompida. No Windows, reinicie o computador depois da atualização."
+        ],
+        "ro": [
+          "Ascultare mai sigură: am corectat o eroare care putea închide programul, cu supraeșantionarea pornită, când porneai o piesă nouă după sfârșitul alteia. Nici finalul piesei vechi nu mai trece în cea nouă.",
+          "Vezi imediat ce auzi: când comuți Equalizerul pe „Original”, curba se netezește, iar la „Procesat” revine. O linie palidă îți arată în continuare setarea.",
+          "Finaluri mai curate la filme și repetări: pauza apăsată în ultima clipă a filmului rămâne pauză, iar repetarea unui fișier cu durată greșită nu se mai întrerupe. Pe Windows, repornește calculatorul după actualizare."
+        ],
+        "el": [
+          "Πιο αξιόπιστη ακρόαση: διορθώσαμε ένα σφάλμα που μπορούσε να κλείσει το πρόγραμμα με ενεργή την υπερδειγματοληψία, όταν ξεκινούσατε νέο κομμάτι μετά το τέλος ενός άλλου. Ούτε το τέλος του παλιού κομματιού περνά πια στο νέο.",
+          "Βλέπετε αμέσως τι ακούτε: όταν γυρίζετε το Equalizer στο «Αρχικό», η καμπύλη ισιώνει, και με το «Επεξεργασμένο» επιστρέφει. Μια αχνή γραμμή δείχνει πάντα τη ρύθμισή σας.",
+          "Πιο καθαρό τέλος σε ταινίες και επαναλήψεις: η παύση στην τελευταία στιγμή της ταινίας μένει παύση, και η επανάληψη ενός αρχείου με λάθος διάρκεια δεν διακόπτεται πια. Στα Windows, επανεκκινήστε τον υπολογιστή μετά την ενημέρωση."
+        ],
+        "tr": [
+          "Daha güvenilir dinleme: yukarı örnekleme açıkken, bir parça bittikten sonra yenisini başlattığında programı kapatabilen bir hatayı düzelttik. Eski parçanın sonu da artık yenisine taşmıyor.",
+          "Ne duyduğunu hemen görürsün: Ekolayzer’i “Orijinal” konumuna alınca eğri düzleşir, “İşlenmiş” konumunda geri gelir. Soluk bir çizgi ayarını göstermeye devam eder.",
+          "Film ve tekrarlarda daha temiz bitişler: filmin son anında basılan duraklatma öyle kalır, süresi yanlış yazılmış bir dosyanın tekrarı da artık kesilmez. Windows’ta güncellemeden sonra bilgisayarı yeniden başlat."
+        ],
+        "fi": [
+          "Luotettavampaa kuuntelua: korjasimme virheen, jonka vuoksi ohjelma saattoi sulkeutua ylinäytteistyksen ollessa päällä, kun aloitit uuden kappaleen edellisen päätyttyä. Vanhan kappaleen loppu ei myöskään enää kuulu uuden alussa.",
+          "Näet heti, mitä kuulet: kun vaihdat Taajuuskorjaimen asentoon ”Alkuperäinen”, käyrä tasoittuu, ja asennossa ”Käsitelty” se palaa. Himmeä viiva näyttää asetuksesi koko ajan.",
+          "Siistimmät loput elokuvissa ja toistoissa: elokuvan viime hetkellä painettu tauko pysyy taukona, eikä väärän pituustiedon sisältävän tiedoston toisto enää katkea. Käynnistä tietokone Windowsissa uudelleen päivityksen jälkeen."
+        ],
+        "da": [
+          "Mere stabil lytning: vi har rettet en fejl, som kunne lukke programmet, når opsampling var slået til, og du startede et nyt nummer, efter at et andet var slut. Slutningen af det gamle nummer går heller ikke længere over i det nye.",
+          "Du ser straks, hvad du hører: når du skifter Equalizeren til “Original”, bliver kurven flad, og med “Behandlet” kommer den tilbage. En svag linje viser stadig din indstilling.",
+          "Pænere slutninger på film og gentagelser: en pause i filmens sidste øjeblik forbliver en pause, og gentagelse af en fil med forkert længde bliver ikke længere afbrudt. Genstart computeren på Windows efter opdateringen."
+        ],
+        "nb": [
+          "Mer pålitelig lytting: vi har rettet en feil som kunne lukke programmet når oppsampling var på og du startet et nytt spor etter at et annet var ferdig. Slutten på det gamle sporet går heller ikke lenger over i det nye.",
+          "Du ser med en gang hva du hører: når du bytter Equalizer til «Original», blir kurven flat, og med «Behandlet» kommer den tilbake. En svak linje viser fortsatt innstillingen din.",
+          "Ryddigere slutt på filmer og gjentakelser: en pause i filmens siste øyeblikk forblir en pause, og gjentakelse av en fil med feil lengde blir ikke lenger avbrutt. Start datamaskinen på nytt på Windows etter oppdateringen."
+        ],
+        "sv": [
+          "Pålitligare lyssning: vi har rättat ett fel som kunde stänga programmet när uppsampling var på och du startade ett nytt spår efter att ett annat tagit slut. Slutet på det gamla spåret hörs inte heller längre i det nya.",
+          "Du ser genast vad du hör: när du ställer Equalizern på ”Original” blir kurvan rak, och med ”Behandlad” kommer den tillbaka. En svag linje visar fortfarande din inställning.",
+          "Renare slut på filmer och upprepningar: en paus i filmens sista ögonblick förblir en paus, och upprepning av en fil med fel längd avbryts inte längre. Starta om datorn på Windows efter uppdateringen."
+        ],
+        "he": [
+          "האזנה אמינה יותר: תיקנו תקלה שיכלה לסגור את התוכנה כשהעלאת קצב הדגימה פעילה והפעלתם רצועה חדשה אחרי שהקודמת הסתיימה. גם סוף הרצועה הישנה כבר לא נשמע בתחילת החדשה.",
+          "רואים מיד מה שומעים: כשמעבירים את האקולייזר ל„מקורי”, העקומה מתיישרת, ועם „מעובד” היא חוזרת. קו חיוור ממשיך להציג את ההגדרה שלכם.",
+          "סיומים נקיים יותר לסרטים ולחזרות: השהיה ברגע האחרון של הסרט נשארת השהיה, וחזרה על קובץ עם אורך שגוי כבר לא נקטעת. ב-Windows, הפעילו מחדש את המחשב אחרי העדכון."
+        ],
+        "ja": [
+          "より安心して聴けます。アップサンプリングをオンにした状態で、曲の終わりの後に新しい曲を再生すると、プログラムが終了することがある不具合を修正しました。前の曲の終わりが次の曲に入り込むこともなくなりました。",
+          "今聴いている音がすぐ分かります。イコライザーを「オリジナル」に切り替えるとカーブが平らになり、「処理後」で元に戻ります。設定した形は薄い線で表示され続けます。",
+          "映画や繰り返しの終わりがきれいになりました。映画の最後の瞬間に押した一時停止はそのまま保たれ、長さの情報が正しくないファイルの繰り返しも途切れません。Windowsでは、更新後にパソコンを再起動してください。"
+        ],
+        "ko": [
+          "더 안정적인 감상: 업샘플링을 켠 상태에서 곡이 끝난 뒤 새 곡을 시작하면 프로그램이 종료될 수 있던 오류를 고쳤습니다. 이전 곡의 끝부분이 새 곡으로 넘어오지도 않습니다.",
+          "지금 듣는 소리를 바로 볼 수 있습니다. 이퀄라이저를 ‘원본’으로 바꾸면 곡선이 평평해지고 ‘처리됨’으로 바꾸면 돌아옵니다. 설정한 모양은 흐린 선으로 계속 보입니다.",
+          "영화와 반복 재생의 끝이 더 깔끔해졌습니다. 영화의 마지막 순간에 누른 일시정지는 그대로 유지되고, 길이 정보가 잘못된 파일의 반복도 끊기지 않습니다. Windows에서는 업데이트 후 컴퓨터를 다시 시작하세요."
+        ],
+        "cs": [
+          "Spolehlivější poslech: opravili jsme chybu, kvůli které se program se zapnutým převzorkováním nahoru mohl ukončit, když jste po konci skladby spustili novou. Konec staré skladby už také nepřechází do nové.",
+          "Hned vidíte, co slyšíte: když přepnete Ekvalizér na „Původní“, křivka se vyrovná, a s „Zpracovaný“ se vrátí. Vaše nastavení dál ukazuje slabá čára.",
+          "Čistší konce filmů a opakování: pauza v poslední chvíli filmu zůstane pauzou a opakování souboru s chybnou délkou se už nepřeruší. Ve Windows po aktualizaci restartujte počítač."
+        ],
+        "uk": [
+          "Надійніше прослуховування: ми виправили помилку, через яку програма з увімкненим апсемплінгом могла закритися, якщо після кінця треку запустити новий. Кінець старого треку також більше не потрапляє в новий.",
+          "Одразу видно, що ви чуєте: якщо перемкнути Еквалайзер на «Оригінал», крива вирівнюється, а з «Оброблений» повертається. Бліда лінія й далі показує ваше налаштування.",
+          "Чистіші закінчення фільмів і повторів: пауза в останню мить фільму лишається паузою, а повтор файлу з хибною тривалістю більше не обривається. У Windows після оновлення перезавантажте комп’ютер."
+        ]
+      }
+    },
+    {
       "version": "5.7.0",
       "date": "2026-12-30",
       "notes": {

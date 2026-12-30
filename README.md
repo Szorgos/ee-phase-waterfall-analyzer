@@ -63,7 +63,7 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 - **Lyrics:** time-synced or plain lyrics from an `.lrc` / `.txt` file next to the track or from its tags, scrolling with the music; nothing is downloaded from the internet.
 - **Single-file albums (CUE):** split into tracks from an external `.cue` or an embedded `CUESHEET` tag; the samples are identical to playing the whole file in one piece (checked in automated tests).
 - **Multiple Outputs & Active Crossover (Linux & macOS):** drive 2–4 DACs simultaneously with independent DSP chains, or split bands with Linkwitz–Riley (12/24/48 dB/oct) crossovers and per-way EQ. **Protect your tweeter:** full-range sound can reach it and destroy it when the program exits, or when the crossover is off (for example after starting with defaults). On macOS the crossover does not apply to the built-in player, which plays full-range on the system's default output. Wire a protection capacitor in front of the tweeter, and try it quietly first. A saved crossover is restored at startup without asking (unless restoring is turned off), and the player's exclusive mode is paused while the crossover is on. Unplugging the main sound card with the crossover on silences every output until the card is back (not yet tried with a real sound card on macOS).
-- **Android Remote (`Aqulify-Remote-1.9.1.apk`, Android 8+):** control playback, library, radio, volume, and DSP over local Wi-Fi (QR pairing, including background and lock-screen media controls) or Bluetooth fallback (Windows, Linux, Pi), or play local music on the phone with an EQ of up to 32 bands and desktop EQ profiles transferred to the phone (DSD files are not supported on the phone yet).
+- **Android Remote (`Aqulify-Remote-2.0.0.apk`, Android 8+):** control playback, library, radio, volume, and DSP over local Wi-Fi (QR pairing, including background and lock-screen media controls) or Bluetooth fallback (Windows, Linux, Pi), or play local music on the phone with an EQ of up to 32 bands and desktop EQ profiles transferred to the phone (DSD files are not supported on the phone yet).
 
 ---
 
@@ -123,7 +123,7 @@ bash install.sh
 
 ## Limitations, Known Issues & "What It Does Not Do Yet"
 
-Honest status as of **v5.7.0**:
+Honest status as of **v5.7.1**:
 
 - **Windows multi-output:** simultaneous 2–4 DAC outputs and active multi-way crossovers work on Linux and macOS only; Windows support is not implemented yet.
 - **Room measurement & correction (experimental):** verified with automated tests and a simulated microphone. With a real measurement microphone it has been tried **on Windows, in one room, with one USB DAC**; there the effect of the correction was measured again after applying it. Results in other rooms, with other devices, and on Linux, macOS and Raspberry Pi are not verified.
