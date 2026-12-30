@@ -112,6 +112,17 @@ static void testQueueGuest() {
     CHECK(titles(r.ask("{\"type\":\"queue_get\"}", true)) == "Titkos hajnal", "a rendszergazda jogú telefon látja a címet");
 }
 
+static void testAlbumToList() {
+    std::printf("[1b] Album hozzáadása listához, ahogy a felület küldi (az id a lista, az album az ids-ben)\n");
+    Rig r;
+    std::string id, album;
+    r.lists.create("Kedvencek", {}, id);
+    for (const auto& a : r.lib.snapshot()->albums) if (a.title == "Vegyes") album = a.id;
+    const std::string s = r.ask("{\"type\":\"playlist_add\",\"id\":\"" + id + "\",\"source\":\"album\",\"ids\":[\"" + album + "\"]}");
+    CHECK(titles(s) == "dal 2,dal 10", "az album számai a listába kerülnek%s%s", titles(s).empty() ? ": " : "", titles(s).empty() ? s.c_str() : "");
+    CHECK(has(r.ask("{\"type\":\"playlist_add\",\"id\":\"" + id + "\",\"source\":\"album\",\"ids\":[\"anincs\"]}"), "\"empty\""), "ismeretlen album: hiba");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_listak_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -120,6 +131,7 @@ int main() {
     for (const char* n : { "Vegyes/dal 2.wav", "Vegyes/dal 10.wav", "Vegyes/Resz 10/ket.wav", "Vegyes/Resz 2/egy.wav", "Csak almappa/Belso/bent.wav" }) wav(g_dir / n);
     for (const char* n : { "Vegyes/dal 3.mkv", "Vegyes/Titkos hajnal.mkv", "Vegyes/Resz 2/masodik.mp4", "Csak almappa/Belso/mozi.mkv" }) film(g_dir / n);
     testQueueGuest();
+    testAlbumToList();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

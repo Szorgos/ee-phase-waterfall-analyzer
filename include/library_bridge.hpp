@@ -251,7 +251,15 @@ inline std::vector<player::QueueItem> messageItems(const json::Value& msg, Music
                 if (e.type == json::Value::Type::String && !e.str.empty() && e.str.size() <= 64 &&
                     ids.size() < player::PlayQueue::kMaxItems)
                     ids.push_back(e.str);
-        return queueSource(*lib.snapshot(), source, str("id"), ids, startId, start);
+        const auto idx = lib.snapshot();
+        if (str("type") == "playlist_add" && source != "tracks") {   // itt az "id" a céllista: az album vagy a mappa az "ids"-ben van
+            for (const auto& id : ids) {
+                auto part = queueSource(*idx, source, id, {}, startId, start);
+                items.insert(items.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+            }
+            return items;
+        }
+        return queueSource(*idx, source, str("id"), ids, startId, start);
     }
     for (size_t i = 0; i < items.size(); ++i)
         if (!startId.empty() && items[i].id == startId) { start = i; break; }
