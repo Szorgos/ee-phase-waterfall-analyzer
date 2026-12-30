@@ -6,6 +6,7 @@ import { type Range } from "@/components/chart/chartRange";
 import { freqTicksForView } from "@/components/chart/chartZoom";
 import { drawExpectedExcursion, drawTargetBands } from "@/components/charts/TargetBandLayer";
 import { CONV_CHART_ID, convPan, convStageView, convZoom, type ConvStageView } from "@/dsp/convolverView";
+import { flattenAt, flattenRunning, nextFlatten, type FlattenState } from "@/dsp/curveFlatten";
 import {
   bandHasGain,
   compileBands,
@@ -34,6 +35,7 @@ import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { headphoneMeasurementShown, useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesColor } from "@/theme/chartSeries";
+import { currentGfx, prefersReducedMotion } from "@/utils/hostEnv";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
 import type { EqCompareCursorReadout } from "./CompareCurves";
@@ -105,6 +107,8 @@ export function EqSpectrumCanvas({
   const rafRef = useRef<number | null>(null);
   /** J1 önjavítás újrabelépés-védelme: képkockánként legfeljebb egy igazítás ütemezhető. */
   const autoFitRafRef = useRef<number | null>(null);
+  /** „Eredeti” állásban a görbe a 0 dB-es vonalra simul; `null`: a következő rajz átmenet nélkül a végállapotot mutatja. */
+  const flattenRef = useRef<FlattenState | null>(null);
   /** Kurzor X pozíciója a vásznon belül (J3 leolvasó vonalhoz). */
   const cursorXRef = useRef<number | null>(null);
   const lastReadoutTsRef = useRef<number>(0);
@@ -119,6 +123,7 @@ export function EqSpectrumCanvas({
 
   const hasEngineState = useDspStore((s) => s.hasEngineState);
   const eqOn = useDspStore((s) => s.modules.eq);
+  const eqCompare = useDspStore((s) => s.ab.eq);
   const eqMode = useDspStore((s) => s.eqMode);
   const quality = useDspStore((s) => s.quality);
   const maxQuality = useDspStore((s) => s.maxQuality);
@@ -323,13 +328,19 @@ export function EqSpectrumCanvas({
     };
   };
 
-  const paint = () => {
+  const paint = (nowMs: number) => {
     rafRef.current = null;
-    if (document.hidden || useAppStore.getState().occluded) return;
+    if (document.hidden || useAppStore.getState().occluded) {
+      flattenRef.current = null;
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    if (rect.width < 10 || rect.height < 10) {
+      flattenRef.current = null;
+      return;
+    }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cw = Math.round(rect.width * dpr);
@@ -356,7 +367,7 @@ export function EqSpectrumCanvas({
     const fd = filterDrawRef.current;
     const st0 = useDspStore.getState();
     // P11: a szűrő változatban nincs sáv, Preamp-vonal, késleltetés / fázis és összevető görbe; a fő görbe „kikapcsolt”
-    // (halvány, szaggatott) rajza azt jelzi, hogy a szűrő most nem szól
+    // (halvány, szaggatott) rajza a kikapcsolt Convolvert jelzi, az „Eredeti” állást a kisimuló görbe
     const st = fd.isFilter
       ? {
           ...st0,
@@ -370,9 +381,23 @@ export function EqSpectrumCanvas({
           compareCurves: [],
           compareDiffMode: false,
           selectedBandIndex: -1,
-          modules: { ...st0.modules, eq: !fd.filterDimmed },
+          modules: { ...st0.modules, eq: st0.modules.convolver },
         }
       : { ...st0, showEqCurve: curveDrawRef.current.showEqCurve };
+    const eqBypassed = !st.modules.eq;
+    // „Eredeti” állás: a görbe a 0 dB-es vonalra simul. Képkockát csak az átmenet idejére kér (R5)
+    const fl = nextFlatten(
+      flattenRef.current,
+      {
+        original: !eqBypassed && (fd.isFilter ? st0.ab.conv : st0.ab.eq),
+        scope: `${st0.hasEngineState}/${eqBypassed}`,
+        animate: !prefersReducedMotion() && currentGfx() !== "low",
+      },
+      nowMs
+    );
+    flattenRef.current = fl;
+    const flat = flattenAt(fl, nowMs);
+    if (flattenRunning(fl, nowMs)) requestPaint();
     const sr = useAppStore.getState().sampleRate ?? 48000;
     const nyquist = sr / 2;
     const cs = getComputedStyle(document.documentElement);
@@ -711,7 +736,7 @@ export function EqSpectrumCanvas({
           if (dbVal < drawnLo) drawnLo = dbVal;
           if (dbVal > drawnHi) drawnHi = dbVal;
         }
-        const y = dbToY(dbVal);
+        const y = dbToY(dbVal * (1 - flat));
         if (!started) {
           ctx.moveTo(x, y);
           started = true;
@@ -840,12 +865,28 @@ export function EqSpectrumCanvas({
     // A várható eredmény mellett az EQ saját görbéje a semleges színt kapja, hogy a kettő ne keveredjen
     const eqLineColor = !fd.isFilter && overlay.mode === "expected" ? inkSubtle : accentColor;
     // Fő EQ görbe + kitöltés (4b #5: kikapcsolt EQ-nál halványított, szaggatott görbe)
-    const eqBypassed = !st.modules.eq;
     if (st.showEqCurve && ptsMag.length > 1) {
       const zeroY = dbToY(0);
+      // „Eredeti” állásban a beállított görbe halványan, szaggatva a helyén marad
+      if (flat > 0) {
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < ptsMag.length; i++) {
+          const [x, y] = ptsMag[i]!;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = eqLineColor;
+        ctx.globalAlpha = 0.42 * flat;
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const ptsLive = flat > 0 ? ptsMag.map(([x], i): [number, number] => [x, dbToY(ptsMagDb[i]! * (1 - flat))]) : ptsMag;
       ctx.beginPath();
       ctx.moveTo(ptsMag[0]![0], zeroY);
-      for (const [x, y] of ptsMag) ctx.lineTo(x, y);
+      for (const [x, y] of ptsLive) ctx.lineTo(x, y);
       ctx.lineTo(ptsMag[ptsMag.length - 1]![0], zeroY);
       ctx.closePath();
       ctx.fillStyle = eqLineColor;
@@ -855,8 +896,8 @@ export function EqSpectrumCanvas({
 
       ctx.save();
       ctx.beginPath();
-      for (let i = 0; i < ptsMag.length; i++) {
-        const [x, y] = ptsMag[i]!;
+      for (let i = 0; i < ptsLive.length; i++) {
+        const [x, y] = ptsLive[i]!;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -920,7 +961,7 @@ export function EqSpectrumCanvas({
     const visMinF = axis.toF(uMin);
     const visMaxF = axis.toF(uMax);
     ctx.save();
-    if (eqBypassed) ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = eqBypassed ? 0.45 : 1 - 0.55 * flat;
     if (!curveDrawRef.current.nodesHidden) activeBands.forEach((b, idx) => {
       if (b.type === 0) return;
       if (b.freq >= visMinF && b.freq <= visMaxF) {
@@ -988,8 +1029,12 @@ export function EqSpectrumCanvas({
   };
 
   const requestPaint = () => {
+    if (document.hidden || useAppStore.getState().occluded) {
+      // Takarásban váltott állás: láthatóvá váláskor a végállapot látszik, nem egy elkésett átmenet
+      flattenRef.current = null;
+      return;
+    }
     if (rafRef.current !== null) return;
-    if (document.hidden || useAppStore.getState().occluded) return;
     rafRef.current = window.requestAnimationFrame(paint);
   };
 
@@ -1044,6 +1089,8 @@ export function EqSpectrumCanvas({
     bands,
     bandsR,
     eqOn,
+    eqCompare,
+    hasEngineState,
     eqMode,
     quality,
     maxQuality,
@@ -1069,6 +1116,7 @@ export function EqSpectrumCanvas({
     targetOverlay,
     stageFilter,
     filterDimmed,
+    convOn,
     convStage,
   ]);
 
