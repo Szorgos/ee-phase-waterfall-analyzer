@@ -36,6 +36,7 @@
 #include "aq_i18n.hpp"
 #include "aq_pi_window.hpp"
 #include "aq_ui_defaults.hpp"
+#include "aq_window_close.hpp"
 #include "aq_window_fullscreen.hpp"
 #include "bridge_key.hpp"
 #include "external_url_allow.hpp"
@@ -243,37 +244,35 @@ void applyTitlebar(bool light) {
  * egy hosszabb rajzolást végez, a WebKit 10 másodperc múlva szándékosan összeomlasztaná (g_error, core dump,
  * hibajelentés); így ehelyett azonnal és csendben leáll.
  */
-// Ablak bezárása: a bezárás gombra a felület kérdez (háttérbe / bezárás), és csak a válasza után zár.
-// Ha a felület 1,5 s alatt nem jelez (nincs betöltve, lefagyott), az ablak magától zárul (a motor fut tovább).
+// Ablak bezárása: a bezárás gombra a felület kérdez (háttérbe / bezárás), és az ablak a válaszára zár; ha a felület
+// nem jelez, magától zárul, a motor pedig fut tovább (aq_window_close.hpp).
 webview::webview* g_wv = nullptr;
-bool g_closeAllowed = false;
-bool g_closePending = false;
-bool g_closeAcked = false;
+aq_window_close::Controller g_winClose;
+GtkWindow* g_closeWindow = nullptr;
 #ifdef AQ_HAVE_VIDEO_WINDOW
 std::unique_ptr<aq_video::VideoWindow> g_video;   // az ablak előtt szűnik meg (onWindowDelete)
 #endif
 
 gboolean closeWindowIdle(gpointer window) {
-    g_closeAllowed = true;
+    g_winClose.allow();
     gtk_window_close(GTK_WINDOW(window));
     return G_SOURCE_REMOVE;
 }
 
-gboolean closeTimeout(gpointer window) {
-    if (g_closePending && !g_closeAcked) closeWindowIdle(window);
+gboolean closeTimeout(gpointer ticket) {
+    if (g_winClose.expired(GPOINTER_TO_INT(ticket)) && g_closeWindow) closeWindowIdle(g_closeWindow);
     return G_SOURCE_REMOVE;
 }
 
 gboolean onWindowDelete(GtkWidget* window, GdkEvent*, gpointer view) {
-    if (!g_closeAllowed) {
-        if (!g_closePending && g_wv) {
-            g_closePending = true;
-            g_closeAcked = false;
-            g_wv->eval("window.aqRequestClose ? window.aqRequestClose() : window.aetherCloseWindow('tray')");
-            g_timeout_add(1500, closeTimeout, window);
-        }
-        return TRUE;   // a felület válaszáig az ablak nyitva marad
+    const auto act = g_winClose.request();
+    if (act == aq_window_close::Controller::Action::ask) {
+        g_closeWindow = GTK_WINDOW(window);
+        if (g_wv) g_wv->eval(aq_window_close::askScript(engineReachable()));
+        g_timeout_add(aq_window_close::kAnswerMs, closeTimeout, GINT_TO_POINTER(g_winClose.ticket()));
     }
+    if (act != aq_window_close::Controller::Action::close) return TRUE;   // a felület válaszáig az ablak nyitva marad
+    g_closeWindow = nullptr;
 #ifdef AQ_HAVE_VIDEO_WINDOW
     g_video.reset();   // a film és a képréteg az ablak előtt
 #endif
@@ -287,7 +286,7 @@ gboolean onWindowDelete(GtkWidget* window, GdkEvent*, gpointer view) {
 
 /** SIGTERM / SIGINT: az ablak kérdés nélkül zárul (a motor fut tovább). */
 gboolean onQuitSignal(gpointer window) {
-    g_closeAllowed = true;
+    g_winClose.allow();
     gtk_window_close(GTK_WINDOW(window));
     return G_SOURCE_REMOVE;
 }
@@ -797,14 +796,14 @@ int main(int argc, char** argv) {
             return "null";
         });
         w.init(aq_window_fullscreen::kPageStartJs);
-        // Ablak bezárása (lásd onWindowDelete): a felület jelzi, hogy kérdez; a válasza "tray", "quit" vagy "cancel"
+        // Ablak bezárása (lásd onWindowDelete): a felület jelzi, hogy a kérdés látszik; a válasza "tray", "quit" vagy "cancel"
         w.bind("aetherCloseAck", [](const std::string&) -> std::string {
-            g_closeAcked = true;
+            g_winClose.answered();
             return "null";
         });
         w.bind("aetherCloseWindow", [gtkWin](const std::string& req) -> std::string {
             if (req.find("\"cancel\"") != std::string::npos) {
-                g_closePending = false;
+                g_winClose.answered();
                 return "null";
             }
             // "quit": a felület már kérte a motortól a leállást (engine_quit); ha nem volt kapcsolat, a systemd-n át

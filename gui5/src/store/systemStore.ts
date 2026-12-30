@@ -303,6 +303,8 @@ export interface SystemState {
 
   // Globális UI elemek
   activeModal: ActiveModalId;
+  /** Hányadszor kérdez az ablak a bezárásról: a kérdés minden kérésre újra jelez neki. */
+  closeAsks: number;
   /** Megjött-e már motorállapot. A motor a `restore` üzenetet ez előtt küldi, így innentől ismert, lesz-e kérdés. */
   engineStateSeen: boolean;
   toasts: ToastItem[];
@@ -323,6 +325,7 @@ export interface SystemState {
 
   // Modálok
   openModal: (id: ActiveModalId) => void;
+  askClose: () => void;
   closeModal: () => void;
   openErrorReport: (mode: ErrorReportState["mode"]) => void;
 
@@ -495,6 +498,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   closePref: readClosePref(),
 
   activeModal: null,
+  closeAsks: 0,
   engineStateSeen: false,
   toasts: [],
 
@@ -539,6 +543,8 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       sendEngineMessage({ type: "get_auto_profile_config" });
     }
   },
+
+  askClose: () => set((prev) => ({ activeModal: "close", closeAsks: prev.closeAsks + 1 })),
 
   closeModal: () => set({ activeModal: null }),
 

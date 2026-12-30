@@ -120,6 +120,8 @@ target_include_directories(test_window_fullscreen PRIVATE ${CMAKE_CURRENT_SOURCE
 if(WIN32)
     target_link_libraries(test_window_fullscreen PRIVATE user32)
 endif()
+add_executable(test_window_close src/test_window_close.cpp)   # az ablak bezárása: mikor kérdez, mikor zár
+target_include_directories(test_window_close PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # 8b. Tesztalkalmazás: szobamérő mag (log sweep, dekonvolúció, simítás, célgörbe, auto-EQ)
 add_executable(test_room src/test_room.cpp)
