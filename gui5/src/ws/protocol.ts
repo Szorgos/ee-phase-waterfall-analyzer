@@ -410,8 +410,11 @@ export interface EngineStatusMessage {
     transparent?: boolean;
     mixer?: boolean;
     dop?: boolean | { active?: boolean; native?: boolean; dsd?: string; format?: string; reason?: string };
-    exclusive?: boolean | { active?: boolean; hwVolume?: boolean; error?: string; rate?: number; bits?: number; truncated?: boolean };
-    asio?: { active?: boolean; driver?: string; format?: string; dsd?: string; error?: string; fallback?: boolean };
+    exclusive?: boolean | { want?: boolean; active?: boolean; fallback?: string; hwVolume?: boolean; error?: string; rate?: number; bits?: number; truncated?: boolean };
+    asio?: { want?: boolean; active?: boolean; driver?: string; format?: string; dsd?: string; error?: string };
+    /** Windows: a hangerőt a program szorozza a jelbe (kieséskor is, amíg a szám a helyén szünetel) */
+    digitalVolume?: boolean;
+    dspTransparent?: boolean;
     player?: { active?: boolean; srcRate?: number; dstRate?: number; resampled?: boolean };
     /** A beépített lejátszó kimenő rátája (a motor `filePlayer.streamRate()` értéke); 0: a lejátszó nem szól */
     playerRate?: number;
