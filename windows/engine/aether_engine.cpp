@@ -1662,15 +1662,15 @@ int main(int argc, char** argv) {
         // (kiesett kimenetnél nem: az asio.error / exclusive.fallback az ok a felületnek)
         if (!filePlayer.hasTrack() || (filePlayer.outputReleased() && !held)) return s;
         // A jelút (Hangkimenet, haladó): megosztott módban a Windows hangmotorja keveri a jelet (nem bitpontos);
-        // kizárólagos módban bitpontos, ha sem a lánc, sem a ReplayGain, sem a hangerő, sem a formátum nem változtat rajta,
-        // és a dekóder sem kerekített (32 bites egész, 64 bites lebegőpontos forrás: sourceRounded)
+        // kizárólagos módban bitpontos, ha sem a lánc, sem a dekóder, a ReplayGain, a hangerő vagy a formátum (samplesIntact)
+        // nem változtat rajta
         const uint32_t rate = filePlayer.streamRate();
         const float rg = filePlayer.currentGainDb();
         const double dspMs = excl && !dop && rate ? 1000.0 * static_cast<double>(playerDsp.latencySamples()) / rate : 0.0;
         // Bluetooth-végponton nincs bitpontos átvitel (tömörített codec): ha az aktív kimenet BT, transparent = false
-        const bool transparent = !isCurrentOutputBt() &&
-                                 (dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
-                                          !filePlayer.sourceRounded() && playerOut.quantExact()));
+        player::FilePlayer::DirectOutput direct = playerOut.directOutput();
+        direct.volumeTouches = playerDsp.volumeTouches();
+        const bool transparent = !isCurrentOutputBt() && (dop || (excl && playerDsp.transparent() && filePlayer.samplesIntact(&direct)));
         std::string out = playerOut.statusJson(dspMs);
         const std::string dopFb = filePlayer.dopFallbackReason();
         char pb[384];

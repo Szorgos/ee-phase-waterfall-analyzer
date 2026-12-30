@@ -6150,7 +6150,7 @@ static void testWideSource() {
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
         std::string err;
-        const bool before = p.sourceRounded();
+        const bool before = p.samplesIntact();
         const bool open = p.open(c.file, &err);
         const std::vector<float> got = open ? pullFrames(p, *out, n / 2) : std::vector<float>{};
         size_t diff = 0;
@@ -6160,13 +6160,13 @@ static void testWideSource() {
         const bool full = got.size() == n;
         const std::string most = diff ? ", legfeljebb " + std::to_string(std::lround(20.0 * std::log10(worst))) + " dBFS" : std::string();
         CHECK(full && (diff == 0) == c.exact, "%s: %zu / %zu kiadott minta tér el a forrástól%s %s", c.name, diff, got.size(), most.c_str(), err.c_str());
-        CHECK(!before && p.sourceRounded() == c.wide, "%s: a jelzés szerint %s", c.name, p.sourceRounded() ? "kerekedhetett" : "érintetlen");
+        CHECK(before && p.samplesIntact() != c.wide, "%s: a jelzés szerint %s", c.name, p.samplesIntact() ? "érintetlen" : "kerekedhetett");
         p.pause();
-        const bool paused = p.sourceRounded();
+        const bool paused = p.samplesIntact();
         p.releaseOutput();
-        const bool released = p.sourceRounded();
+        const bool released = p.samplesIntact();
         p.stop();
-        CHECK(paused == c.wide && !released && !p.sourceRounded(), "%s: szünetben marad, elengedett kimenetnél és leállítás után nincs jelzés", c.name);
+        CHECK(paused != c.wide && released && p.samplesIntact(), "%s: szünetben marad, elengedett kimenetnél és leállítás után nincs kifogás", c.name);
     }
 
     // Szünetmentes váltás: a jelzés a hallott számé, nem a már betöltötté
@@ -6181,9 +6181,9 @@ static void testWideSource() {
             for (int i = 0; i < 4000 && p.info().path != file; ++i) { float blk[512]; waitBuffered(p, 256); out->pull(blk, 256); }
             return p.info().path == file;
         };
-        const bool a = at(p24) && !p.sourceRounded();
-        const bool b = at(p32) && p.sourceRounded();
-        const bool c = at(pf) && !p.sourceRounded();
+        const bool a = at(p24) && p.samplesIntact();
+        const bool b = at(p32) && !p.samplesIntact();
+        const bool c = at(pf) && p.samplesIntact();
         CHECK(a && b && c, "sorban 24 bites, 32 bites, lebegőpontos szám: a jelzés a hallott számot követi (%d %d %d)", a, b, c);
         p.stop();
     }
@@ -6212,6 +6212,39 @@ static void testWideSource() {
         CHECK(alac32 && alac32->bitsPerSample() == 32 && alac32->wide(), "32 bites ALAC: széles");
         CHECK(AudioDecoder::exceedsFloat32(32, false) && AudioDecoder::exceedsFloat32(64, true) && !AudioDecoder::exceedsFloat32(32, true) &&
                   !AudioDecoder::exceedsFloat32(24, false) && !AudioDecoder::exceedsFloat32(0, false), "a feltétel: 24 bitnél több egész, 32 bitnél több lebegőpontos");
+    }
+
+    // ReplayGain, lekeverés és a közvetlen kimenet formátuma
+    {
+        const std::string pRg = tmpPath("szeles_rg.mp3"), p51 = tmpPath("szeles_51.wav");
+        std::vector<uint8_t> tagged = id3Tag23({ id3Frame23("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-6.02 dB")) });
+        const std::vector<uint8_t> mp3 = readFile(kData + "/player_stereo44.mp3");
+        tagged.insert(tagged.end(), mp3.begin(), mp3.end());
+        std::ofstream(pRg, std::ios::binary).write(reinterpret_cast<const char*>(tagged.data()), static_cast<std::streamsize>(tagged.size()));
+        writeWavRaw(p51, 1, 16, sr, 6, i16.data(), i16.size() * 2 / 12 * 12);
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(new FakeOutput) };
+        const auto direct = [&](int bits, bool measured, bool vol = false) {
+            const FilePlayer::DirectOutput d{ bits, measured, vol };
+            return p.samplesIntact(&d);
+        };
+        p.setReplayGain(1, 0.0f, true);
+        const bool plain = p.open(p16) && p.samplesIntact();
+        const bool tag = p.open(pRg) && !p.samplesIntact() && p.currentGainDb() < -6.0f;
+        p.setReplayGain(0, 0.0f, true);
+        CHECK(plain && tag && p.samplesIntact(), "ReplayGain: -6 dB-nél nem érintetlen, címke nélkül és kikapcsolva igen (%d %d)", plain, tag);
+        CHECK(p.open(p51) && !p.samplesIntact(), "5.1 forrás: a sztereóra keverés miatt nem érintetlen");
+
+        struct Row { const char* name; const std::string& file; int bits; bool measured, want; };
+        const Row rows[] = { { "16 bit -> 16 bit", p16, 16, false, true },  { "24 bit -> 16 bit", p24, 16, true, false },
+                             { "24 bit -> 24 bit", p24, 24, false, true },  { "24 bit -> 32 bit float", p24, 0, false, true },
+                             { "24 bit -> ismeretlen", p24, -1, true, false }, { "32 bit float -> 32 bit float", pf, 0, false, true },
+                             { "32 bit float -> 32 bit egész, mérve pontos", pf, 32, true, true },
+                             { "32 bit float -> 32 bit egész, mérve nem", pf, 32, false, false }, { "32 bit egész -> 32 bit egész", p32, 32, true, false } };
+        for (const Row& r : rows) CHECK(p.open(r.file) && direct(r.bits, r.measured) == r.want, "közvetlen kimenet, %s: %s", r.name, r.want ? "érintetlen" : "nem érintetlen");
+        CHECK(p.open(p16) && !direct(16, true, true) && p.samplesIntact(), "közvetlen kimenet: a digitális hangerő miatt nem érintetlen");
+        std::error_code e;
+        p.stop();
+        fs::remove(pRg, e); fs::remove(p51, e);
     }
     std::error_code ec;
     for (const std::string& f : { p32, p64, pf, p24, p16, pLow, pFlac, pCue, pAlac }) fs::remove(f, ec);

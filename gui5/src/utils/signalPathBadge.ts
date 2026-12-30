@@ -23,7 +23,7 @@ const pos = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
  * Átalakítja-e valami a jelet a DSP-láncon KÍVÜL (L10).
  *
  * A motor `path.transparent` mezője csak azt mondja, hogy a lánc nem nyúl a jelhez (`src/pipewire_plugin.cpp`), és a
- * szám mintái a dekódoláskor sem kerekedhettek (`FilePlayer::sourceRounded`), illetve DoP szól; a DSD → PCM
+ * lejátszó mintái is változatlanok (dekóder, ReplayGain; `FilePlayer::samplesIntact`), illetve DoP szól; a DSD → PCM
  * átalakítást, a felmintavételezést és a rátaváltást nem veszi figyelembe. Ezeket a `status` meglévő mezőiből olvassuk ki:
  *   - `media.fmt.dsd` > 0 és nincs DoP / natív DSD (`path.dop.active`): a DSD PCM-re alakul;
  *   - `upsample.active`: a beépített lejátszó felmintavételez (a „szűrő a DAC rátáján” is ide tartozik); csak akkor számít, ha a lejátszó szól (`path.playerRate` > 0);
