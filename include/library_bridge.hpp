@@ -46,6 +46,7 @@
  * A szóló tételről (attachPlayback):
  *   loop_set {a, b?}                     egy részlet ismétlése, másodpercben; b nélkül csak az A pont, a: -1: vége. Állapot: "loop"
  *   stop_after {mode: off|item|time, minutes}  megállás a tétel végén, illetve minutes perc múlva. Állapot: "stopAfter"
+ *   stop_after {mode: item, only: true}  a most szóló film után nem indul a következő rész; csak erre a filmre szól, a "stopAfter"-ben nem látszik
  *   marks_get {id}, mark_add {id, t, title}, mark_rename {id, n, title}, mark_remove {id, n}
  *                                        -> marks {id, items:[{n, t, title}][, error]}; film jelölése távolról csak rendszergazdának
  */
@@ -537,6 +538,7 @@ inline void attachPlayback(BridgeCallbacks& cb, MusicLibrary& lib, player::PlayQ
             const std::string mode = str("mode");
             const double minutes = num("minutes", 0.0);
             if (mode == "off") queue.setStopAfter(Stop::Off);
+            else if (const json::Value* only = msg.get("only"); mode == "item" && only && only->b) queue.stayAfterCurrent();
             else if (mode == "item") queue.setStopAfter(Stop::Item);
             else if (mode == "time" && std::isfinite(minutes) && minutes > 0.0) queue.setStopAfter(Stop::Time, minutes);
             return {};

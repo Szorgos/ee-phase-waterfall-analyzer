@@ -80,10 +80,15 @@ bool PlayQueue::followsLocked(size_t a, size_t b, bool padded) const {
     return seriesFollows(items_[a].item.title, items_[b].item.title, padded);   // a film címe a fájl neve
 }
 
+bool PlayQueue::paddedLocked() const {
+    return std::any_of(items_.begin(), items_.end(), [](const Entry& e) { return paddedNumber(e.item.title); });
+}
+
 int PlayQueue::autoNextLocked(size_t i, bool failed) const {
+    if (stayUid_ != 0 && items_[i].uid == stayUid_) return -1;
     if (repeat_ == Repeat::One && !failed) return static_cast<int>(i);
     const size_t n = items_.size();
-    const bool padded = std::any_of(items_.begin(), items_.end(), [](const Entry& e) { return paddedNumber(e.item.title); });
+    const bool padded = paddedLocked();
     if (i + 1 < n && followsLocked(i, i + 1, padded)) return static_cast<int>(i) + 1;
     for (size_t j = i + 1; j < n; ++j) if (!items_[j].item.beside) return static_cast<int>(j);
     if (repeat_ != Repeat::All) return -1;
@@ -331,6 +336,12 @@ void PlayQueue::setStopAfter(StopAfter mode, double minutes) {
     if (nextChanges) refreshPlayer();   // a már előre dekódolt következő szám sem szólhat meg, illetve újra jöhet
 }
 
+void PlayQueue::stayAfterCurrent() {
+    const uint64_t token = out().currentToken();
+    std::lock_guard<std::mutex> lk(m_);
+    if (const int i = indexOfLocked(token); i >= 0 && items_[static_cast<size_t>(i)].item.kind == QueueItem::Kind::Video) stayUid_ = token;
+}
+
 std::string PlayQueue::stopAfterJson() const {
     std::lock_guard<std::mutex> lk(m_);
     if (stopAfter_ == StopAfter::Off) return "";
@@ -435,6 +446,7 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
                 if (player_.hasTrack()) player_.stop();
                 if (QueueOutput* o = out_.load(); o && o->hasTrack()) o->stop();
                 setCurrentUid(uid);   // előbb: a hiba jelzése azonnal is jöhet
+                { std::lock_guard<std::mutex> lk(m_); stayUid_ = 0; }   // új indítás: a korábbi Mégse nem erre szólt
                 videoCurrent_ = true;
                 ok = video->open(path, item, uid, &e);
             }
@@ -796,9 +808,14 @@ std::string PlayQueue::statusJson() {
         save_(docLocked(i));
         savedUid_ = currentUid_;
     }
+    std::string next;
+    if (hasTrack && i >= 0 && items_[static_cast<size_t>(i)].item.kind == QueueItem::Kind::Video && stopAfter_ == StopAfter::Off && repeat_ != Repeat::One) {
+        const int j = autoNextLocked(static_cast<size_t>(i));
+        if (j == i + 1 && followsLocked(static_cast<size_t>(i), static_cast<size_t>(j), paddedLocked())) next = ",\"nextEpisode\":" + std::to_string(j);
+    }
     return "{\"rev\":" + std::to_string(rev_) + ",\"index\":" + std::to_string(i) + ",\"count\":" +
            std::to_string(items_.size()) + ",\"repeat\":\"" + repeatName(repeat_) + "\",\"shuffle\":" +
-           (shuffle_ ? "true" : "false") + "}";
+           (shuffle_ ? "true" : "false") + next + "}";
 }
 
 std::string PlayQueue::docLocked(int index) const {

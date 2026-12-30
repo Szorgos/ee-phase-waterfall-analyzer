@@ -7,7 +7,9 @@ import { useAppStore } from "@/store/appStore";
 import { assignable, comboOf, isListed, KEY_ACTIONS, KEY_DEFAULTS, keyActionOf, keyLabel, setOptionalKeys, STORAGE_KEYS, useKeysStore } from "@/store/keysStore";
 import { useQueueKeys } from "@/components/useQueueKeys";
 import { usePlayerStore } from "@/store/playerStore";
+import { translate } from "@/i18n";
 import { playerReasons } from "@/utils/playerReasons";
+import { queueSize } from "@/utils/queueSize";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import { loadI18nAndRo } from "./measureHarness";
@@ -332,6 +334,11 @@ describe("léptetés a sorban", () => {
     press({ key: "MediaTrackNext" }, document.body);
     expect(asked()).toEqual([]);
     usePlayerStore.setState({ mediaAction: was.mediaAction, togglePlay: was.togglePlay, media: was.media });
+  });
+
+  it("a sor hossza a tartalmához illő szóval", () => {
+    const say = (kinds: string[]) => queueSize((k, v) => translate("hu", k, v), kinds.map((kind) => ({ kind })));
+    expect([say(["video", "video"]), say(["music"]), say(["video", "music", "music"])]).toEqual(["2 film", "1 szám", "3 elem"]);
   });
 
   it("a sor végén filmnél filmről szól az ok, zenénél számról", () => {

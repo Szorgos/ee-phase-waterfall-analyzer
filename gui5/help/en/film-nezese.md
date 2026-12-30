@@ -22,7 +22,7 @@ You only see the rows that your computer and the engine can handle.
 
 ## Watching a series
 - **Click an episode:** the other films in the folder also go into the [Play queue](ui:queue.title), in order.
-- **The next one starts by itself at the end** if the file names show that it continues the same series: for example S01E02, 1x02 or “Part 2”. With separate films the program stops at the end.
+- **The next one starts by itself at the end** if the file names show that it continues the same series: for example S01E02, 1x02 or “Part 2”. In the last ten seconds a card in the corner of the picture shows what comes next. [Play now](ui:video.playNow) starts it at once; after [Cancel](ui:common.cancel) the program stops at the end of this episode. With separate films it always stops at the end.
 - **Step at any time:** with the [Next](ui:np.next) and [Previous](ui:np.prev) buttons, or with Shift+N and Shift+P.
 - **The language of the sound and the subtitles stays:** what you choose for one episode also applies to the others, if they have such a track.
 

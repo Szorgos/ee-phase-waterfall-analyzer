@@ -9,7 +9,7 @@ keywords: [película, serie, episodio, temporada, vídeo, subtítulos, pista de 
 phrases: [no empieza el siguiente episodio, dos subtítulos a la vez, la película está oscura, bandas negras en la imagen, voces bajas en la película, parar al dormirme, repetir una escena, otro audio para la película, subtítulos más grandes]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: b1fb4499cbcc
+source: 4bbbbe7155c3
 ---
 
 **En resumen:** las películas se ven en la página [En reproducción](ui:nav.cover), y tu EQ y tu corrección también actúan sobre su sonido. Todo lo demás está tras los botones de la imagen.
@@ -23,7 +23,7 @@ Solo se ven las filas que tu equipo y el motor admiten.
 
 ## Ver una serie
 - **Haz clic en un episodio:** las demás películas de la carpeta también pasan a la [Cola de reproducción](ui:queue.title), en orden.
-- **Al final, el siguiente empieza solo** si los nombres de los archivos muestran que continúa la misma serie: por ejemplo, S01E02, 1x02 o «Parte 2». Con películas sueltas, el programa se detiene al final.
+- **Al final, el siguiente empieza solo** si los nombres de los archivos muestran que continúa la misma serie: por ejemplo, S01E02, 1x02 o «Parte 2». En los últimos diez segundos, una tarjeta en la esquina de la imagen muestra lo que viene. [Reproducir ahora](ui:video.playNow) lo inicia enseguida; tras [Cancelar](ui:common.cancel), el programa se detiene al final de este episodio. Con películas sueltas siempre se detiene al final.
 - **Cambia de episodio cuando quieras:** con los botones [Siguiente](ui:np.next) y [Anterior](ui:np.prev), o con Mayús+N y Mayús+P.
 - **El idioma del audio y de los subtítulos se mantiene:** lo que eliges en un episodio vale también para los demás, si tienen una pista así.
 

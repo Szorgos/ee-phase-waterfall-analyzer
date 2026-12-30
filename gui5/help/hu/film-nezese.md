@@ -22,7 +22,7 @@ Csak azok a sorok látszanak, amelyeket a géped és a motor is tud.
 
 ## Sorozat nézése
 - **Kattints egy részre:** a mappa többi filmje is bekerül ide: [Lejátszási sor](ui:queue.title), sorrendben.
-- **A rész végén magától indul a következő,** ha a fájlnevekből látszik, hogy ugyanannak a sorozatnak a folytatása: például S01E02, 1x02 vagy „2. rész”. Külön filmeknél a program a végén megáll.
+- **A rész végén magától indul a következő,** ha a fájlnevekből látszik, hogy ugyanannak a sorozatnak a folytatása: például S01E02, 1x02 vagy „2. rész”. Az utolsó tíz másodpercben a kép sarkában egy kártya mutatja, mi jön. A [Lejátszás most](ui:video.playNow) azonnal indítja, a [Mégse](ui:common.cancel) után a program ennek a résznek a végén megáll. Külön filmeknél a végén mindig megáll.
 - **Léptetés bármikor:** a [Következő](ui:np.next) és az [Előző](ui:np.prev) gombbal, vagy a Shift+N és a Shift+P billentyűvel.
 - **A hang és a felirat nyelve megmarad:** amit az egyik résznél választasz, azt a többi is megkapja, ha van benne ilyen sáv.
 
