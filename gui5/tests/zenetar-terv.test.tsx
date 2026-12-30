@@ -143,7 +143,7 @@ describe("Zenetár az elfogadott terv szerint", () => {
     expect(resz().classList.contains("sr-only")).toBe(false);
     expect(q("lib-status-roots")!.parentElement!.getAttribute("data-state")).toBe("error");
     // a három adat neve a képernyőolvasónak megmarad
-    expect(q("lib-status")!.textContent).toContain("Zenei mappák: ");
+    expect(q("lib-status")!.textContent).toContain("Zene- és filmmappák: ");
     expect(q("lib-status")!.textContent).toContain("Bejárás: ");
   });
 

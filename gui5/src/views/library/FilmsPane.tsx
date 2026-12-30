@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronRight, Eye, EyeOff, Folder, ListPlus, Play, RotateCcw, Search } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Eye, EyeOff, Folder, FolderCog, ListPlus, Play, RotateCcw, Search } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { ActionItems, ActionMenu, contextMenuProps, type ActionMenuEntry } from "@/components/ActionMenu";
 import { formatDuration } from "@/components/PlayerBar";
@@ -20,6 +20,7 @@ import {
 } from "@/store/filmStore";
 import { targetKey, type LibraryTarget } from "@/store/libraryTargets";
 import { usePlayerStore } from "@/store/playerStore";
+import { useSystemStore } from "@/store/systemStore";
 import { filmLeftText } from "@/utils/filmLeft";
 import { FILMS_PAGE, LibraryThumb, More } from "./FolderFilms";
 import { listEntries, menuTargets, SelectBox, SelectionBar, targetEntries, useMenuCtx, useSelection, type Selection } from "./libraryMenu";
@@ -402,6 +403,7 @@ function RailRow({ e, selected, selection, onOpen }: { e: Entry; selected: boole
  */
 export function FilmsPane() {
   const connected = useAppStore((s) => s.connectionPhase === "connected");
+  const openModal = useSystemStore((s) => s.openModal);
   const filmsRev = usePlayerStore((s) => s.libraryInfo.films);
   const libRev = usePlayerStore((s) => s.libraryInfo.rev);
   const { loaded, error, folders, mode, sort, query, load, setQuery, setSort } = useFilmStore();
@@ -476,8 +478,21 @@ export function FilmsPane() {
             <p>{error === "remote" ? t("target.remoteForbiddenToast") : t("lib.filmsError")}</p>
             <button type="button" className="aq-btn" onClick={load}>{t("chart.retry")}</button>
           </div>
+        ) : loaded && films.length === 0 ? (
+          <div className="aq-zt-ures aq-zt-fhiba" data-testid="films-empty">
+            <p>{t("lib.noFilms")}</p>
+            <button
+              type="button"
+              className="aq-btn aq-btn-primary"
+              onClick={() => openModal("libraryRoots")}
+              data-testid="btn-films-empty-roots"
+            >
+              <FolderCog size={13} aria-hidden="true" />
+              <span>{t("lib.roots")}…</span>
+            </button>
+          </div>
         ) : (
-          <p className="aq-zt-ures">{!loaded ? t("lib.loading") : films.length === 0 ? t("lib.noFilms") : t("lib.filmsNone")}</p>
+          <p className="aq-zt-ures">{!loaded ? t("lib.loading") : t("lib.filmsNone")}</p>
         )}
       </div>
     );

@@ -21,7 +21,7 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
 hallgatsz, erre nincs szükséged: azoknak a hangját a program külön lépés nélkül is átveszi.
 
 ## Lépések
-1. Nyisd meg a [Zenetár](ui:view.library) lapot, és nyomd meg a [Zenei mappák](ui:lib.roots) gombot.
+1. Nyisd meg a [Zenetár](ui:view.library) lapot, és nyomd meg a [Zene- és filmmappák](ui:lib.roots) gombot.
 2. Nyomd meg a [Mappa ezen a gépen…](ui:library.btnBrowseFolder) gombot, és válaszd ki a mappát. Ha ez a gomb nem látszik,
    használd a [Mappa a lejátszó gépen…](ui:library.browseBtn) gombot.
 3. Nyomd meg a [Mentés](ui:library.btnSave) gombot. A program végignézi a mappát; nagy gyűjteménynél ez eltart egy ideig.
@@ -37,7 +37,7 @@ A saját zenéidet, a bekapcsolt hangbeállításokkal együtt.
 
 ## Gyakori hibák
 - **Üres a zenetár.** Ha nem adtál meg mappát, a program a rendszer Zene mappáját nézi. Ha máshol tárolod a zenét, add hozzá.
-- **Új albumot másoltál be, és nem látszik.** A [Zenei mappák](ui:lib.roots) ablakban nyomd meg az
+- **Új albumot másoltál be, és nem látszik.** A [Zene- és filmmappák](ui:lib.roots) ablakban nyomd meg az
   [Újrabejárás](ui:library.btnRescan) gombot.
 - **macOS-en nem olvasható a mappa.** Engedélyezd itt: Rendszerbeállítások → Adatvédelem és biztonság → Fájlok és mappák.
 - **A hálózati tároló (NAS) nem látszik.** Előbb a rendszerben kell csatlakoztatni. Windowson hálózati meghajtóként,

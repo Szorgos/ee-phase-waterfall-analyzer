@@ -9,7 +9,7 @@ keywords: [Bibliothek, Album, Ordner, Warteschlange, NAS, neu einlesen]
 phrases: [neues Album wird nicht angezeigt, Titel fehlen, meine Alben durchsuchen, Alben in falscher Reihenfolge, Album ist geteilt]
 related: [zenelejatszas, listak-okos-listak, most-szol-jelut]
 checked: 15b7bf5
-source: 12dc540d8de7
+source: b016224504f0
 ---
 
 **Kurz gesagt:** Hier finden Sie Ihre eigene Musik nach Album und Ordner und stellen zusammen, was als Nächstes spielt.
@@ -41,7 +41,15 @@ Wenn Sie Musik als Dateien auf dem Computer, einer externen Festplatte oder im N
    Sortiertasten erscheinen, wenn Sie mit der Maus auf einen Titel zeigen oder per Tastatur dorthin wechseln.
 5. Gefällt Ihnen die Auswahl, drücken Sie [Als Playlist speichern](ui:lib.saveAsList).
 
-Einen neuen Ordner fügen Sie im Fenster [Musikordner](ui:lib.roots) hinzu.
+Einen neuen Ordner fügen Sie im Fenster [Musik- & Filmordner](ui:lib.roots) hinzu.
+
+## Netzwerkordner
+1. Öffnen Sie das Fenster [Musik- & Filmordner](ui:lib.roots) und drücken Sie [Netzwerkordner…](ui:library.btnNetwork).
+2. **Unter Windows:** geben Sie den Pfad des freigegebenen Ordners ein, zum Beispiel `\\SERVER\Ordner`. Öffnen Sie ihn
+   zuerst im Explorer, damit Windows die Anmeldung speichert.
+3. **Unter Linux und macOS:** verbinden Sie den Netzwerkspeicher zuerst im System und geben Sie dann den Pfad des
+   eingebundenen Ordners ein (`/run/media/…`, `/mnt/…` bzw. `/Volumes/…`).
+4. Drücken Sie [Hinzufügen](ui:library.btnAdd) und dann [Speichern](ui:library.btnSave).
 
 ## Menü und mehrere Einträge auf einmal
 - **Menü:** Klicken Sie mit der rechten Maustaste auf einen Ordner, ein Album, einen Titel oder einen Film. Die Schaltfläche
@@ -63,7 +71,7 @@ Einen neuen Ordner fügen Sie im Fenster [Musikordner](ui:lib.roots) hinzu.
 Ihre Musik in der richtigen Reihenfolge. Innerhalb eines Albums folgen Titel mit gleicher Abtastrate ohne Pause aufeinander.
 
 ## Häufige Fehler
-- **Ein neues Album taucht nicht auf.** Drücken Sie im Fenster [Musikordner](ui:lib.roots) auf
+- **Ein neues Album taucht nicht auf.** Drücken Sie im Fenster [Musik- & Filmordner](ui:lib.roots) auf
   [Neu einlesen](ui:library.btnRescan).
 - **Ein Album erscheint in mehreren Teilen.** Album- oder Künstlername unterscheiden sich zwischen den Dateien. Ein
   Tag-Editor kann das beheben.

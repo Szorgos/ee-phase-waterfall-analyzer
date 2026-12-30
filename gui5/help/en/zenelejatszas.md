@@ -21,7 +21,7 @@ If your music is stored as files on the computer, an external drive or network s
 music app, you don't need this: the program handles their sound without any extra step.
 
 ## Steps
-1. Open the [Library](ui:view.library) tab and press [Music folders](ui:lib.roots).
+1. Open the [Library](ui:view.library) tab and press [Music & film folders](ui:lib.roots).
 2. Press [Folder on this computer…](ui:library.btnBrowseFolder) and choose the folder. If you don't see this button, use
    [Folder on the playing machine…](ui:library.browseBtn).
 3. Press [Save](ui:library.btnSave). The program goes through the folder; with a large collection this takes a while.
@@ -39,7 +39,7 @@ Your own music, with the sound settings you have turned on.
 - **The library is empty.** If you have not added a folder, the program looks in the system's Music folder. If your music is
   somewhere else, add that folder.
 - **You copied a new album and it does not appear.** Press [Rescan](ui:library.btnRescan) in the
-  [Music folders](ui:lib.roots) window.
+  [Music & film folders](ui:lib.roots) window.
 - **On macOS the folder cannot be read.** Allow it here: System Settings → Privacy & Security → Files & Folders.
 - **The network storage (NAS) does not appear.** Connect it in the system first: as a network drive on Windows, or mounted
   in the file system on Linux and Raspberry Pi.

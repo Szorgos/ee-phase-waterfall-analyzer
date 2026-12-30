@@ -9,7 +9,7 @@ keywords: [biblioteca, álbum, carpeta, cola, NAS, reexplorar]
 phrases: [no aparece el álbum nuevo, faltan canciones, buscar mis álbumes, álbumes en orden incorrecto, el álbum sale dividido]
 related: [zenelejatszas, listak-okos-listak, most-szol-jelut]
 checked: 15b7bf5
-source: 12dc540d8de7
+source: b016224504f0
 ---
 
 **En resumen:** aquí encuentras tu propia música por álbum y por carpeta, y preparas lo que suena a continuación.
@@ -41,7 +41,15 @@ Si tienes música en archivos en el ordenador, en un disco externo o en almacena
    con el ratón o moverte con el teclado.
 5. Si te gusta la selección, pulsa [Guardar como lista de reproducción](ui:lib.saveAsList).
 
-Puedes añadir una carpeta nueva en la ventana [Carpetas de música](ui:lib.roots).
+Puedes añadir una carpeta nueva en la ventana [Carpetas de música y cine](ui:lib.roots).
+
+## Carpeta de red
+1. Abre la ventana [Carpetas de música y cine](ui:lib.roots) y pulsa [Carpeta de red…](ui:library.btnNetwork).
+2. **En Windows:** escribe la ruta de la carpeta compartida, por ejemplo `\\SERVIDOR\Carpeta`. Ábrela primero en el
+   Explorador de archivos para que Windows recuerde el inicio de sesión.
+3. **En Linux y macOS:** conecta primero el almacenamiento en red en el sistema y escribe luego la ruta de la carpeta
+   montada (`/run/media/…`, `/mnt/…` o `/Volumes/…`).
+4. Pulsa [Añadir](ui:library.btnAdd) y después [Guardar](ui:library.btnSave).
 
 ## El menú y varios elementos a la vez
 - **Menú:** haz clic derecho en una carpeta, un álbum, una pista o una película. El botón de tres puntos y la tecla de menú
@@ -63,7 +71,7 @@ Puedes añadir una carpeta nueva en la ventana [Carpetas de música](ui:lib.root
 Tu música, en orden. Dentro de un álbum, las pistas se suceden sin pausa si tienen la misma frecuencia de muestreo.
 
 ## Errores frecuentes
-- **Un álbum nuevo no aparece.** En la ventana [Carpetas de música](ui:lib.roots), pulsa [Reexplorar](ui:library.btnRescan).
+- **Un álbum nuevo no aparece.** En la ventana [Carpetas de música y cine](ui:lib.roots), pulsa [Reexplorar](ui:library.btnRescan).
 - **Un álbum aparece en varios trozos.** El nombre del álbum o del artista difiere entre los archivos. Un editor de etiquetas
   puede arreglarlo.
 - **Los episodios de una serie aparecen como películas sueltas.** Los nombres de archivo no tienen un número reconocible.
