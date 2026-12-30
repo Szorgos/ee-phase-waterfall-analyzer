@@ -197,6 +197,18 @@ struct Mpv {
         track(n++, "sub", "subrip", 1, true);
         track(n++, "sub", "ass", 2, false);
         if (has("feliratok")) { track(n++, "sub", "webvtt", 3, false); track(n++, "sub", "hdmv_pgs_subtitle", 4, false); }
+        for (int i = 0; i < n; ++i) { const std::string t = "track-list/" + std::to_string(i) + "/"; props[t + "lang"] = props[t + "title"] = ""; }
+        if (has("nyelvek")) {   // hang: angol, magyar, magyar narrátor; felirat: angol, magyar
+            track(n, "audio", "ac3", 2, false);
+            track(n + 1, "audio", "ac3", 3, false);
+            n += 2;
+            int a = 0, s = 0;
+            for (int i = 0; i < n; ++i) {
+                const std::string t = "track-list/" + std::to_string(i) + "/";
+                if (props[t + "type"] == "audio") { props[t + "lang"] = a ? "hun" : "eng"; props[t + "title"] = a == 2 ? "Narrátor" : ""; ++a; }
+                if (props[t + "type"] == "sub") props[t + "lang"] = s++ ? "hun" : "eng";
+            }
+        }
         props["track-list/count"] = std::to_string(n);
         if (!props["audio-files"].empty()) extraAudio(props["audio-files"]);   // ha nem nyitható meg, a libmpv nélküle folytatja
         props["duration"] = "3600.000";

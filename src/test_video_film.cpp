@@ -551,6 +551,38 @@ static void testRemembered() {
     CHECK(num(w.lastEvent("loaded"), "sid") == 0 && num(w.lastEvent("loaded"), "aid") == 1, "kikapcsolt felirat kikapcsolva marad");
 }
 
+/** Sorozat: a másik részen választott nyelv sávja, akkor is, ha a sorszáma más. */
+static void testLike() {
+    std::printf("8b. A sorozat nyelve\n");
+    Window w;
+    std::ofstream(w.dir / "nyelvek.mkv") << "x";
+    int token = 0;
+    const auto open = [&](int aid, int sid, const std::string& like) {
+        w.film->open(J("{\"token\":" + std::to_string(++token) + ",\"path\":" + Film::quote(w.file("nyelvek.mkv")) + ",\"start\":0,\"device\":\"\",\"aid\":" + std::to_string(aid) +
+                       ",\"sid\":" + std::to_string(sid) + ",\"screen\":\"\"" + like + "}"));
+        w.run();
+        return std::pair{ static_cast<int>(num(w.lastEvent("loaded"), "aid")), static_cast<int>(num(w.lastEvent("loaded"), "sid")) };
+    };
+    using P = std::pair<int, int>;
+    const std::string hu = ",\"likeAudio\":{\"lang\":\"hu\",\"title\":\"\"},\"likeSub\":{\"lang\":\"hun\",\"title\":\"Teljes\"}";
+    CHECK(open(0, 0, "") == P(1, 1), "alapból a libmpv választ");
+    CHECK(open(0, 0, hu) == P(2, 2), "magyar hang és felirat (hu és hun ugyanaz)");
+    fake::Mpv& m = *fake::last;
+    const int second = m.at("cmd loadfile", m.at("cmd loadfile") + 1), chosen = m.at("set aid=2", second);
+    CHECK(second > 0 && chosen > second && chosen < m.at("set pause=no", second), "a hangsáv már az első hang előtt");
+    CHECK(open(0, 0, ",\"likeAudio\":{\"lang\":\"hun\",\"title\":\"Narrátor\"}") == P(3, 1), "két magyar közül az azonos nevű");
+    CHECK(open(0, 0, ",\"likeAudio\":{\"lang\":\"\",\"title\":\"Narrátor\"}") == P(3, 1), "nyelv nélkül a neve dönt");
+    CHECK(open(0, 0, ",\"likeAudio\":{\"lang\":\"deu\",\"title\":\"\"},\"likeSub\":{\"lang\":\"deu\",\"title\":\"\"}") == P(1, 1), "ilyen nyelv nincs: a libmpv választ");
+    CHECK(open(0, 0, "") == P(1, 1), "a következő filmre nem marad ott");
+    open(0, 0, hu);
+    w.cmd("\"action\":\"set\",\"key\":\"aid\",\"value\":1", token);
+    w.cmd("\"action\":\"set\",\"key\":\"sid\",\"value\":1", token);
+    w.run();
+    w.film->reopen();
+    w.run(50);
+    CHECK(m.get("aid") == "1" && m.get("sid") == "1", "újranyitásnál a felhasználó azóta tett választása marad");
+}
+
 static void testColors() {
     std::printf("9. Színek, csíkok, forgatás álló képen\n");
     Window w;
@@ -1212,6 +1244,7 @@ int main() {
     testOutputLost();
     testPicture();
     testRemembered();
+    testLike();
     testColors();
     testColorsSettle();
     testCompare();

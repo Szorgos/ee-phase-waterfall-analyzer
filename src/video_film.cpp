@@ -216,6 +216,7 @@ void Film::onOpened() {
     // megjegyzett hangsáv, ami már nincs meg (kicserélt fájl): a film különben némán menne
     // egyszer számít: egy újranyitásnál már a felhasználó azóta választott sávja az érvényes
     if (const int a = std::exchange(wantAid_, 0); a > 0 && !hasTrack("audio", std::to_string(a))) set("aid", "auto");
+    if (const int a = likeTrack("audio", std::exchange(likeAudio_, {})); a && !extra && !userAid_) { userAid_ = a; set("aid", std::to_string(a)); }
     if (extra) set("aid", std::to_string(extra));   // a külön hangfájl
     else if (!allAudio && sound && prop("aid") == "auto") set("aid", std::to_string(sound));   // különben a libmpv választ
     // Amit vissza kell kérni, ha a kimenet már most sem nyílik meg: a libmpv ilyenkor a sávot be sem jelenti
@@ -233,6 +234,29 @@ bool Film::hasTrack(const char* type, const std::string& id) {
             return *type == 's' || decodable(prop((t + "codec").c_str()));   // a feliratok dekóderei nincsenek a listában
     }
     return false;
+}
+
+/** A film ilyen nyelvű sávja (több közül az azonos nevű, különben az első); nyelv híján az azonos nevű. 0: nincs. */
+int Film::likeTrack(const char* type, const Like& like) {
+    if (like.lang.empty() && like.title.empty()) return 0;
+    const auto same = [](std::string a, std::string b) {   // hu, hun, hu-HU
+        for (auto* s : { &a, &b }) {
+            *s = s->substr(0, s->find_first_of("-_"));
+            for (char& ch : *s) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + 32);
+        }
+        return !a.empty() && (a == b || (a.size() != b.size() && std::min(a.size(), b.size()) == 2 && a.compare(0, 2, b, 0, 2) == 0));
+    };
+    int byLang = 0, byTitle = 0;
+    for (int i = 0, n = static_cast<int>(dbl(prop("track-list/count"))); i < n; ++i) {
+        const std::string t = "track-list/" + std::to_string(i) + "/", id = prop((t + "id").c_str());
+        if (prop((t + "type").c_str()) != type || !hasTrack(type, id)) continue;
+        const bool lang = same(prop((t + "lang").c_str()), like.lang), title = !like.title.empty() && prop((t + "title").c_str()) == like.title;
+        const int k = static_cast<int>(dbl(id));
+        if (lang && title) return k;
+        if (lang && !byLang) byLang = k;
+        if (title && !byTitle) byTitle = k;
+    }
+    return byLang ? byLang : byTitle;
 }
 
 /** Nincs mit mutatni: a film megáll, mielőtt a hangja elindulna. */
@@ -537,6 +561,7 @@ void Film::finishLoad() {
     if (cropWanted_ && h_.findCrop) h_.findCrop(token_);   // a kis képek példánya keresi, a lejátszást nem lassítja
     // a feliratnál csak itt: a film mellett lévő fájlok később kerülhetnek a listára
     if (const int s = std::exchange(wantSid_, 0); s > 0 && !hasTrack("sub", std::to_string(s))) set("sid", "auto");
+    if (const int s = likeTrack("sub", std::exchange(likeSub_, {}))) set("sid", std::to_string(s));   // egyszer: utána a felhasználó választása él
     if (!startPaused_) startSound();
     chooseSubRenderer();
     sendLoaded();
@@ -699,6 +724,13 @@ void Film::open(const json::Value& r) {
     audioFile_ = !str("audioFile").empty() && u8Path(str("audioFile")).is_absolute() ? str("audioFile") : "";
     dropAudioFiles(audioFile_);
     wantSid_ = r.get("sid") ? static_cast<int>(r.get("sid")->numberOr(0)) : 0;
+    const auto like = [&](const char* k) {
+        const json::Value* v = r.get(k);
+        const auto s = [&](const char* n) { return v && v->get(n) ? v->get(n)->stringOr("") : std::string(); };
+        return Like{ s("lang"), s("title") };
+    };
+    likeAudio_ = like("likeAudio");
+    likeSub_ = like("likeSub");
     if (const json::Value* s = r.get("settings"); s && s->type == json::Value::Type::Object)   // ahogy a felhasználó ezt a filmet legutóbb nézte
         for (const auto& [k, v] : s->obj)
             if (k != "aid" && k != "sid") setKey(k, v);

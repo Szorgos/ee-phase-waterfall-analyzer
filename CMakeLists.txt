@@ -212,7 +212,7 @@ if(NOT WIN32)
     target_link_libraries(aq_faad PUBLIC m)
 endif()
 
-add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/video_controller.cpp src/playlists.cpp src/marks.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
+add_library(aq_player STATIC src/audio_decoder.cpp src/cue_sheet.cpp src/sacd_iso.cpp src/file_player.cpp src/preload_copy.cpp src/track_memory.cpp src/page_lock.cpp src/quiet_mode.cpp src/play_queue.cpp src/film_folder.cpp src/film_series.cpp src/film_length.cpp src/film_library.cpp src/video_controller.cpp src/playlists.cpp src/marks.cpp src/play_stats.cpp src/smart_lists.cpp src/music_library.cpp
     src/lyrics.cpp src/radio_stream.cpp src/http_track_decoder.cpp)
 target_include_directories(aq_player PUBLIC ${EE_INCLUDE_DIR})
 target_link_libraries(aq_player PUBLIC aq_decoders aq_faad soxr Threads::Threads)

@@ -272,6 +272,9 @@ export function VideoStage() {
     return () => setKeepDisplayAwake(false);
   }, [ready, outside, playing]);
 
+  // A sor következő filmje nyílik: a teljes képernyő közben is megmarad. A megnyitás hamarabb ér ide, mint a motor új állapota
+  const coming = useVideoStore((s) => s.hereToken > (s.engine?.token ?? 0));
+  const full = fullscreen && !mini && !outside && (ready || engine.status === "opening" || (coming && engine.status !== "idle" && engine.status !== "error"));
   const justStopped = useVideoStore((s) => s.stoppedToken !== 0 && s.stoppedToken === s.engine?.token);
   const failed = engine.status === "error" || (engine.status === "idle" && Boolean(engine.error));
   const codecGuide = useVideoStore((s) => s.codecGuide);
@@ -371,12 +374,15 @@ export function VideoStage() {
         )}
       </section>
       {engine.title && <InfoCard engine={engine} />}
-      {ready && fullscreen && !mini && (
+      {full && (
         <VideoFullscreen t={t} panel={panel} setPanel={setPanel} title={engine.title ?? ""} stepping={stepping} details={details} setDetails={setDetails} onClose={closeFullscreen} />
       )}
     </div>
   );
 }
+
+/** Két film között ennyi ideig nem jön elő a vezérlősáv. */
+const FILM_GAP_MS = 1200;
 
 /** Dupla kattintás itt nem a képnek szól */
 const NOT_PICTURE = "button, [data-stage-panel], .aq-vid-details, .aq-vid-controls, .aq-vid-step, .aq-vid-compare";
@@ -407,6 +413,7 @@ function VideoFullscreen({ t, panel, setPanel, title, stepping, details, setDeta
       t={t}
       onClose={onClose}
       hold={panel !== null}
+      settleMs={FILM_GAP_MS}
       barExtra={<VideoButtons t={t} panel={panel} setPanel={setPanel} />}
     >
       {({ exit }) => (

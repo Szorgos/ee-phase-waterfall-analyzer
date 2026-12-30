@@ -59,6 +59,8 @@ public:
      * akkor kerülnek, amikor a film tényleg elindult (started). Indulás előtt hívandó; a saját zár nélkül hívódik.
      */
     void setLibrary(std::function<bool(const std::string& id, std::string& path)> f) { library_ = std::move(f); }
+    /** A film hossza a zenetárból (0: nem ismert); a saját zár nélkül hívódik. */
+    void setLibraryLength(std::function<double(const std::string& id)> f) { libraryLength_ = std::move(f); }
     /** A film betöltődött: ha még nem volt a listában (a zenetárból jött), bekerül az elejére. */
     void started(const std::string& id);
 
@@ -75,6 +77,9 @@ public:
     bool item(const std::string& id, QueueItem& out) const;
     /** Hálózati cím-e (ez csak a program futása alatt él, listába nem menthető). */
     bool isUrl(const std::string& id) const;
+    /** Egy film mappájának (filmFolder) többi filmje tételként. Ezek is lejátszhatók, de a „legutóbb megnyitottak” közé csak elinduláskor kerülnek. */
+    PlayQueue::Beside beside(const FilmFolder& f);
+    static constexpr size_t kMaxBeside = 200;
     /** A már megnyitott film hossza és megjegyzett helye (mp); ismeretlennél nem ír semmit. */
     void known(const std::string& id, double& duration, double& position) const;
     /** {"type":"video_paths","items":[{id, path}]}: csak a gazdának mehet ki. Hálózati cím és ismeretlen azonosító kimarad. */
@@ -89,12 +94,40 @@ public:
     /** A hely megjegyzése (a határokon kívül: törlése). Kikapcsolt folytatásnál nem csinál semmit. */
     void remember(const std::string& id, double position, double duration);
     void forget(const std::string& id) { remember(id, 0.0, 0.0); }
+    /** A film a végére ért: a helye törlődik, és megnézett lesz (kikapcsolt folytatásnál nem jegyezzük meg). */
+    void finished(const std::string& id);
+    /** A „megnézve” jelölés: tartós, és nem csak a legutóbb megnyitottakra szól. Bekapcsolva a megjegyzett hely törlődik. Hálózati címhez nincs. */
+    void setWatched(const std::vector<std::string>& ids, bool on);
+    static constexpr size_t kMaxWatched = 20000;     // a legrégebbi jelölés esik ki
+    /** A következő megnyitás az elejéről induljon, a megjegyzett hely helyett. Egyszer hat; üres: visszavonva. */
+    void startOver(const std::string& id);
+    /** Megnyitáskor: honnan induljon (resumeAt, vagy 0, ha startOver volt). fromStart: az utóbbi. */
+    double startAt(const std::string& id, bool& fromStart);
+    /** Amit a filmek listája egy filmről tud. rank: 1 a legutóbb megnyitott, 0: nem volt (vagy már kiesett); watched: mikor lett megnézve (0: nem). */
+    struct State { double duration = 0.0, position = 0.0; size_t rank = 0; int64_t watched = 0; };
+    std::map<std::string, State> states() const;
+    /** Nő, ha a states() érdemben változott: megnézve, új hossz, film indult vagy állt le. A hely lejátszás közbeni mentése nem számít. */
+    uint64_t filmsRev() const { return filmsRev_.load(); }
+    void filmStopped() { ++filmsRev_; }
     /** A film megjegyzett beállításai; az alapértékűek hiányoznak. A felhasználó ezeket látja és a lapon visszaállíthatja. */
     Settings settings(const std::string& id) const;
     void setSettings(const std::string& id, const Settings& s);
     /** A filmhez választott külön hangfájl útvonala; üres: a film saját hangja. */
     std::string audioFile(const std::string& id) const;
     void setAudioFile(const std::string& id, const std::string& path);
+    /** Egy választott hangsáv vagy felirat: a nyelve és a neve, mert a sorszáma részenként más lehet. off: kikapcsolt felirat. */
+    struct Voice {
+        std::string lang, title;
+        bool off = false;
+        bool empty() const { return !off && lang.empty() && title.empty(); }
+    };
+    /**
+     * Sorozat (sameSeries) részén választott hang vagy felirat: a többi része is ezt kapja, ha ahhoz nincs saját. Üres: nincs választás. Hálózati címnél nem
+     * jegyzi meg. Ha a fájlnévben csak sorszám van („01 Cím”), a sorozatot a mappa jelenti.
+     */
+    void setSeriesVoice(const std::string& id, bool audio, const Voice& v);
+    Voice seriesVoice(const std::string& id, bool audio) const;
+    static constexpr size_t kMaxSeries = 50;
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
@@ -119,12 +152,21 @@ private:
     };
     std::string docLocked() const;
     void saveLocked() { if (save_) save_(docLocked()); }
+    void watchLocked(const std::string& id, bool on);
     Entry* findLocked(const std::string& id);
 
     mutable std::mutex m_;
     Save save_;
     std::function<bool(const std::string&, std::string&)> library_;
+    std::function<double(const std::string&)> libraryLength_;
+    std::map<std::string, int64_t> watched_;          // azonosító -> mikor (Unix-idő, s)
+    std::string fromStart_;
+    std::atomic<uint64_t> filmsRev_{ 0 };
     std::vector<Entry> items_;   // elöl a legutóbb használt
+    std::vector<std::pair<std::string, std::string>> beside_;   // a legutóbb kért mappa filmjei: azonosító, útvonal (a sor újraindítás után is ismerje)
+    struct Series { std::string title, dir; Voice audio, sub; };   // dir: csak ha a névben nincs sorozatnév
+    static bool ofSeries(const Series& s, const std::string& path);
+    std::vector<Series> series_;   // elöl a legutóbb használt; title: egy része
     bool resume_ = true;
     bool night_ = false;
     Settings subStyle_;                               // ami eltér az alapértéktől
@@ -272,6 +314,9 @@ private:
     std::string detailsGuest_;         // ugyanez a sávok és a fejezetek címe nélkül
     size_t chapters_ = 0;
     std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
+    struct Track { int id; bool audio; VideoStore::Voice voice; };
+    std::vector<Track> tracks_;        // a hang- és feliratsávok
+    void keepVoiceLocked(const std::string& key);   // a sorozat többi részének
     std::vector<int> textSubs_;        // a szöveges feliratsávok: második feliratnak csak ilyen választható
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
     std::string audioFile_;            // a külön hangfájl útvonala; az állapotba csak a neve kerül

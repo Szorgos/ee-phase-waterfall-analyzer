@@ -2,14 +2,20 @@
  * @file test_lists.cpp
  * @brief Lejátszási listák és a sor filmmel, a híd üzenetein át: a valódi zenetár, sor, lista- és filmtár, egy ideiglenes mappán.
  */
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "film_length.hpp"
 #include "library_bridge.hpp"
 
 using namespace ee_analyzer;
@@ -201,6 +207,27 @@ static void testSources() {
     CHECK(titles(r.ask("{\"type\":\"playlist_create\",\"name\":\"Sorbol\",\"source\":\"queue\"}")) == "dal 2" && !has(r.listsDoc, "halozati"), "a sorból mentett listába hálózati film nem kerül");
 }
 
+static void testBeside() {
+    std::printf("[3b] A mappából hozzávett film a listában már rendes tétel\n");
+    Rig r;
+    player::QueueItem asked, extra;
+    r.videos.item(r.video("dal 3"), asked);
+    r.videos.item(r.video("Titkos hajnal"), extra);
+    extra.beside = true;   // a kért film mappájából került a sorba
+    r.q.load({ asked, extra }, 0);
+    const std::string id = idOf(r.ask("{\"type\":\"playlist_create\",\"name\":\"A\",\"source\":\"queue\"}"));
+    r.ask("{\"type\":\"playlist_add\",\"id\":\"" + id + "\",\"source\":\"queue\"}");
+    player::Playlist p;
+    CHECK(r.q.items()[1].beside && r.lists.get(id, p) && p.items.size() == 4 && std::none_of(p.items.begin(), p.items.end(), [](const auto& it) { return it.beside; }) && !has(r.listsDoc, "beside"),
+          "létrehozáskor és hozzáadáskor sem marad rajta a jel");
+    r.ask("{\"type\":\"queue_load\",\"source\":\"playlist\",\"id\":\"" + id + "\"}");
+    CHECK(r.q.size() == 4 && !r.q.items()[1].beside, "a listából indítva sem: a lista végigmegy");
+    r.ask("{\"type\":\"queue_play\",\"sources\":[{\"source\":\"videos\",\"ids\":[\"" + asked.id + "\"]}]}");
+    CHECK(r.q.size() == 1, "több forrásként kért egyetlen film mellé nem kerül más");
+    r.ask("{\"type\":\"queue_play\",\"source\":\"videos\",\"ids\":[\"" + asked.id + "\"]}");
+    CHECK(r.q.size() == 2, "egyetlen film indításakor a mappája filmjei is a sorba kerülnek");
+}
+
 static void testFilmInList() {
     std::printf("[4] Film a listában: hossz, hely, hiányzó fájl, régi mentés, vendég\n");
     Rig r;
@@ -300,6 +327,206 @@ static void testEdit() {
     CHECK(errorOf(ask("undo", "")) == "unknown", "törölt lista lépései is törlődnek");
 }
 
+// ---- a legkisebb fájlok, amelyekben a hossz benne van
+static std::string be(uint64_t v, int n) { std::string s; for (int i = n - 1; i >= 0; --i) s += i < 8 ? static_cast<char>(v >> (8 * i) & 0xFF) : '\0'; return s; }
+static std::string le(uint32_t v) { std::string s; for (int i = 0; i < 4; ++i) s += static_cast<char>(v >> (8 * i) & 0xFF); return s; }
+static std::string el(uint64_t id, int idLen, const std::string& body) { return be(id, idLen) + be(0x0100000000000000ull | body.size(), 8) + body; }
+static std::string mkv(double seconds, const std::string& before = "") {
+    const double ticks = seconds * 1000.0;
+    uint64_t bits;
+    std::memcpy(&bits, &ticks, 8);
+    const std::string info = el(0x1549A966, 4, el(0x2AD7B1, 3, be(1000000, 3)) + el(0x4489, 2, be(bits, 8)));
+    return el(0x1A45DFA3, 4, el(0x4282, 2, "matroska")) + be(0x18538067, 4) + be(0x01FFFFFFFFFFFFFFull, 8) + before + info + el(0x1F43B675, 4, std::string(64, 'k'));   // a Segment mérete nincs megadva
+}
+static std::string box(const char* type, const std::string& body) { return be(body.size() + 8, 4) + type + body; }
+static std::string mp4(uint32_t scale, uint64_t ticks, bool wide) {
+    const std::string mvhd = wide ? be(1ull << 24, 4) + be(0, 16) + be(scale, 4) + be(ticks, 8) : be(0, 12) + be(scale, 4) + be(ticks, 4);
+    return box("ftyp", "isom0000") + be(1, 4) + "mdat" + be(16 + 40, 8) + std::string(40, 'm') + box("moov", box("mvhd", mvhd + std::string(80, '\0')) + box("trak", "x"));
+}
+static std::string avi(uint32_t rate, uint32_t frames, uint32_t firstPart) {
+    const auto chunk = [](const char* id, const std::string& b) { return id + le(static_cast<uint32_t>(b.size())) + b; };
+    const std::string avih = chunk("avih", le(1000000 / rate) + le(0) + le(0) + le(0) + le(firstPart) + std::string(36, '\0'));
+    const std::string strh = chunk("strh", "vidsXVID" + le(0) + le(0) + le(0) + le(1) + le(rate) + le(0) + le(frames) + std::string(20, '\0'));
+    const std::string body = "AVI " + chunk("LIST", "hdrl" + avih + chunk("LIST", "strl" + strh)) + chunk("LIST", "movi" + std::string(50, 'v'));
+    return "RIFF" + le(static_cast<uint32_t>(body.size())) + body;
+}
+static double lengthOf(const std::string& bytes) { std::istringstream in(bytes); return player::filmLength(in); }
+
+static void testLength() {
+    std::printf("[6] A film hossza a fájl fejlécéből\n");
+    CHECK(std::abs(lengthOf(mkv(5400.5)) - 5400.5) < 1e-6 && std::abs(lengthOf(mkv(60, el(0xEC, 1, std::string(300, '\0')))) - 60) < 1e-6, "Matroska, üres rész után is");
+    CHECK(lengthOf(mp4(600, 600 * 2592, false)) == 2592 && lengthOf(mp4(90000, 90000ull * 100000, true)) == 100000, "MP4: a képek után álló fejléc, 32 és 64 bites alak");
+    CHECK(lengthOf(mp4(600, 0xFFFFFFFFull, false)) == 0 && lengthOf(mp4(0, 100, false)) == 0, "MP4: nem megadott hossz és hibás időalap: nem ismert");
+    CHECK(lengthOf(avi(25, 25 * 7200, 25 * 1200)) == 7200, "AVI: 1 GB-nál nagyobb fájlnál is a teljes hossz");
+    CHECK(lengthOf("film") == 0 && lengthOf(std::string(5000, 'x')) == 0 && lengthOf("") == 0, "más tartalom: nem ismert");
+    // sérült fájl: minden levágás és bájtcsere után véges válasz, és soha nem negatív vagy irreális
+    int bad = 0, runs = 0;
+    for (const std::string& good : { mkv(100), mp4(600, 60000, false), mp4(600, 60000, true), avi(25, 2500, 2500) }) {
+        for (size_t n = 0; n < good.size(); ++n, ++runs) { const double d = lengthOf(good.substr(0, n)); if (!(d >= 0 && d < 7 * 86400.0)) ++bad; }
+        for (size_t n = 0; n < good.size(); ++n)
+            for (const char c : { '\0', '\x01', '\x7F', '\xFF' }) { std::string s = good; s[n] = c; ++runs; const double d = lengthOf(s); if (!(d >= 0 && d < 7 * 86400.0)) ++bad; }
+    }
+    CHECK(bad == 0, "sérült fájl: %d változat, mind értelmes válasz", runs);
+}
+
+static bool waitUntil(const std::function<bool()>& p, int ms = 10000) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (!p()) {
+        if (std::chrono::steady_clock::now() > end) return p();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+static void put(const fs::path& p, const std::string& bytes) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << bytes; }
+
+static void testFilms() {
+    std::printf("[7] A filmek egyben: sorozatok, hossz, megnézve\n");
+    const fs::path keep = g_dir;
+    g_dir = keep.parent_path() / (keep.filename().string() + "_filmek");
+    // két évad külön mappában; pontokkal írt nevek; egy mappában sorszámmal kezdődő részek; két külön film; egyedül álló rész; évszámmal különböző azonos nevű filmek
+    for (const char* n : { "Koves rev/1. evad/Koves rev S01E02 Vihar.mkv", "Koves rev/1. evad/Koves rev S01E01 Kikoto.mkv", "Koves rev/Season 2/Koves rev S02E01.mkv",
+                           "Hegyi.vasut.1x01.mkv", "Hegyi.vasut.1x02.mkv", "Kerti mesek/01 Alma.mkv", "Kerti mesek/02 Korte.mkv", "Kerti mesek/10 Szilva.mkv",
+                           "Magas torony.mkv", "Csendes to.mkv", "Magany S01E03.mkv", "Vandor 1 2001.mkv", "Vandor 2 2008.mkv" })
+        put(g_dir / n, mkv(1200));
+    std::string cache;
+    std::string id1;
+    {
+        library::MusicLibrary lib;
+        lib.setCacheStorage([] { return std::string(); }, [&](const std::string& s) { cache = s; });
+        player::VideoStore videos;
+        videos.setLibraryLength([&](const std::string& id) { return lib.filmLength(id); });
+        library::FilmLibrary films(lib, videos);
+        lib.setRoots({ u8(g_dir) });
+        lib.waitIdle(20000);
+        CHECK(waitUntil([&] { return lib.films().size() == 13; }) && films.rev() > 0, "a hosszak a bejárás után, háttérben megjönnek");
+        const auto idx = lib.snapshot();
+        const library::FilmGroups g = library::groupFilms(*idx);
+        std::string seen;
+        for (const auto& s : g.list) {
+            seen += (seen.empty() ? "" : "; ") + s.name + ":";
+            for (size_t v : s.films) seen += " " + std::to_string(g.place[v].season) + "/" + std::to_string(g.place[v].episode);
+        }
+        const bool ok = seen == "Hegyi vasut: 1/1 1/2; Kerti mesek: 0/1 0/2 0/10; Koves rev: 1/1 1/2 2/1";
+        CHECK(ok, "sorozatok, évad és rész szerint; az egyedüli rész és a külön évszámú filmek nem azok%s%s", ok ? "" : ": ", ok ? "" : seen.c_str());
+        json::Value v = J(films.json(0, 1000));
+        const auto item = [&](const std::string& title) { for (const auto& e : v.get("items")->arr) if (e.get("title")->str == title) return e; return json::Value{}; };
+        const auto series = [&](const std::string& name) { for (const auto& e : v.get("series")->arr) if (e.get("name")->str == name) return e; return json::Value{}; };
+        const json::Value first = item("Koves rev S01E01 Kikoto"), second = item("Koves rev S01E02 Vihar"), third = item("Koves rev S02E01");
+        id1 = first.get("id")->str;
+        CHECK(v.get("total")->num == 13 && first.get("duration")->num == 1200 && first.get("added")->num > 1.5e9 && !first.get("watched")->b && !first.get("recent") &&
+              first.get("series")->str == series("Koves rev").get("id")->str && !item("Magas torony").get("series"), "egy film adatai");
+        CHECK(series("Koves rev").get("next")->str == id1 && series("Koves rev").get("seasons")->arr.size() == 2 && series("Koves rev").get("count")->num == 3, "el nem kezdett sorozat: az első rész következik");
+        CHECK(!has(films.json(0, 1000), ".mkv") && !has(films.json(0, 1000), u8(g_dir)), "útvonal és fájlnév nincs a válaszban");
+        const json::Value page = J(films.json(10, 2));
+        CHECK(page.get("items")->arr.size() == 2 && !page.get("series") && page.get("items")->arr[0].get("id")->str == v.get("items")->arr[10].get("id")->str, "lapozás");
+
+        const uint64_t rev = films.rev();
+        videos.setWatched({ id1 }, true);
+        v = J(films.json(0, 1000));
+        CHECK(films.rev() > rev && item("Koves rev S01E01 Kikoto").get("watched")->b && series("Koves rev").get("watched")->num == 1 && series("Koves rev").get("next")->str == second.get("id")->str, "megnézett rész után a következő jön");
+        videos.setWatched({ id1, second.get("id")->str }, true);
+        v = J(films.json(0, 1000));
+        CHECK(series("Koves rev").get("next")->str == third.get("id")->str, "az évad végén a következő évad első része");
+        videos.setWatched({ third.get("id")->str }, true);
+        v = J(films.json(0, 1000));
+        CHECK(!series("Koves rev").get("next") && series("Koves rev").get("watched")->num == 3, "végignézve: nincs következő");
+    }
+    {   // a gyorsítótárból azonnal, a fájlok újraolvasása nélkül
+        library::FilmInfos infos;
+        const auto idx = library::parseCache(cache, { u8(g_dir) }, &infos);
+        CHECK(idx && idx->videos.size() == 13 && infos.size() == 13 && infos.begin()->second.duration == 1200, "a hosszak a gyorsítótárban is ott vannak");
+        put(g_dir / "Magas torony.mkv", mkv(3000) + "tobb");
+        library::MusicLibrary lib;
+        lib.setCacheStorage([&] { return cache; }, [&](const std::string& s) { cache = s; });
+        lib.setScanStartDelay(std::chrono::milliseconds(300));
+        lib.setRoots({ u8(g_dir) });
+        CHECK(lib.filmLength(id1) == 1200, "induláskor rögtön ismert");
+        lib.waitIdle(20000);
+        CHECK(waitUntil([&] { return lib.filmLength("v_" + media::hashId(u8(fs::weakly_canonical(g_dir) / "Magas torony.mkv"))) == 3000; }), "a megváltozott fájl hossza frissül");
+    }
+    {   // elakadt meghajtó: a bejárás kész, a kilépés nem vár, és nem indul mellé új olvasó
+        std::atomic<int> started{ 0 };
+        const auto gate = std::make_shared<std::atomic<bool>>(false);
+        double leave = 0;
+        {
+            library::MusicLibrary lib;
+            lib.setFilmReader([&started, gate](const std::string&) { ++started; while (!*gate) std::this_thread::sleep_for(std::chrono::milliseconds(5)); return 5.0; }, std::chrono::milliseconds(200));
+            lib.setRoots({ u8(g_dir) });
+            CHECK(lib.waitIdle(20000) && lib.snapshot()->videos.size() == 13 && waitUntil([&] { return started == 1; }), "a zenetár a filmek olvasása nélkül is kész");
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            lib.rescan();
+            lib.waitIdle(20000);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            CHECK(started == 1 && lib.films().empty(), "az elakadt olvasó mellé nem indul másik");
+            const auto t0 = std::chrono::steady_clock::now();
+            lib.setRoots({});
+            leave = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        }
+        CHECK(leave < 2.0, "a leállítás nem várja meg (%.2f s)", leave);
+        library::MusicLibrary quick;
+        quick.setFilmReader([gate](const std::string&) { while (!*gate) std::this_thread::sleep_for(std::chrono::milliseconds(5)); return 5.0; }, std::chrono::seconds(60));
+        quick.setRoots({ u8(g_dir) });
+        quick.waitIdle(20000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const auto t0 = std::chrono::steady_clock::now();
+        quick.setRoots({});
+        const double cut = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(cut < 2.0, "olvasás közben sem (%.2f s)", cut);
+        *gate = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // a magukra maradt szálak a változók előtt végezzenek
+    }
+    std::error_code ec;
+    fs::remove_all(g_dir, ec);
+    g_dir = keep;
+}
+
+static void testWatched() {
+    std::printf("[8] Megnézve: magától, kézzel, mentés; lejátszás az elejétől; jogok\n");
+    std::string doc;
+    player::VideoStore s([&](const std::string& d) { doc = d; });
+    player::QueueItem a, b;
+    std::string e;
+    s.add(u8(g_dir / "Vegyes" / "dal 3.mkv"), a, &e);
+    s.add(u8(g_dir / "Vegyes" / "Titkos hajnal.mkv"), b, &e);
+    const auto seen = [&](const std::string& id) { const auto m = s.states(); const auto it = m.find(id); return it != m.end() && it->second.watched != 0; };
+    s.remember(a.id, 500, 1000);
+    CHECK(!seen(a.id) && s.resumeAt(a.id) == 500, "félbehagyott film nem megnézett");
+    const uint64_t rev = s.filmsRev();
+    s.remember(a.id, 510, 1000);
+    CHECK(s.filmsRev() == rev, "a hely mentése lejátszás közben nem jelez változást");
+    s.remember(a.id, 960, 1000);
+    CHECK(seen(a.id) && s.resumeAt(a.id) == 0 && s.filmsRev() > rev, "a stáblistánál megnézett lesz");
+    s.finished(b.id);
+    CHECK(seen(b.id), "a végigment film is");
+    player::VideoStore t;
+    CHECK(t.load(doc) && t.states()[a.id].watched && t.states()[b.id].watched && t.doc() == doc, "mentés és visszatöltés");
+    s.remember(b.id, 300, 1000);
+    s.setWatched({ a.id }, false);
+    s.setWatched({ b.id, "nemfilm" }, true);
+    CHECK(!seen(a.id) && seen(b.id) && s.resumeAt(b.id) == 0 && !has(doc, "nemfilm"), "kézzel ki és be; bekapcsolva a félbehagyott hely törlődik");
+    s.setResume(false);
+    s.setWatched({ b.id }, false);
+    s.finished(b.id);
+    CHECK(!seen(b.id), "kikapcsolt megjegyzésnél magától nem lesz megnézett");
+    s.setResume(true);
+    s.remember(a.id, 400, 1000);
+    bool over = false;
+    s.startOver(a.id);
+    const double other = s.startAt(b.id, over), after = s.startAt(a.id, over);
+    CHECK(other == 0 && after == 400 && !over, "a kérés csak a következő megnyitásra szól");
+    s.startOver(a.id);
+    CHECK(s.startAt(a.id, over) == 0 && over && s.resumeAt(a.id) == 400 && s.startAt(a.id, over) == 400, "elölről: egyszer hat, a megjegyzett helyet nem törli");
+
+    Rig r;
+    const auto lib = [&](const std::string& m, bool remote = false) { const json::Value v = J(m); return r.cb.libraryRequest(v.get("type")->str, v, remote); };
+    const std::string film = r.video("mozi"), mark = "{\"type\":\"library_films_watched\",\"ids\":[\"" + film + "\"],\"on\":true}";
+    CHECK(errorOf(lib("{\"type\":\"library_films\"}", true)) == "remote" && errorOf(lib(mark, true)) == "remote" && !has(lib("{\"type\":\"library_films\"}"), "\"watched\":true"), "a vendég nem kapja meg és nem jelölheti");
+    const std::string before = r.cb.libraryStatus();
+    CHECK(has(lib(mark), "\"ok\":true,\"count\":1") && has(lib("{\"type\":\"library_films\"}"), "\"watched\":true"), "a saját gép jelöli");
+    CHECK(has(before, "\"films\":") && r.cb.libraryStatus() != before && !J(r.cb.libraryStatus()).obj.empty(), "az állapotüzenet számlálója jelzi a változást");
+    CHECK(errorOf(lib("{\"type\":\"library_films_watched\",\"ids\":[\"v_nincs\"],\"on\":true}")) == "unknown", "ismeretlen film nem jelölhető");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
     g_dir = fs::temp_directory_path() / ("aq_listak_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -312,8 +539,12 @@ int main() {
     testAlbumToList();
     testFolder();
     testSources();
+    testBeside();
     testFilmInList();
     testEdit();
+    testLength();
+    testFilms();
+    testWatched();
     std::error_code ec;
     fs::remove_all(g_dir, ec);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
