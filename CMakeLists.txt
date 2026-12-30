@@ -176,6 +176,7 @@ add_library(aq_decoders STATIC
     third_party/decoders/wavpack/src/tag_utils.c
     third_party/decoders/wavpack/src/tags.c
     third_party/decoders/wavpack/src/unpack.c
+    third_party/decoders/wavpack/src/unpack_dsd.c
     third_party/decoders/wavpack/src/unpack_floats.c
     third_party/decoders/wavpack/src/unpack_seek.c
     third_party/decoders/wavpack/src/unpack_utils.c
@@ -193,7 +194,7 @@ target_include_directories(aq_decoders SYSTEM PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/decoders/wavpack/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dst
 )
-target_compile_definitions(aq_decoders PRIVATE OP_DISABLE_HTTP=1 ENABLE_LEGACY=1 HAVE___BUILTIN_CLZ=1)
+target_compile_definitions(aq_decoders PRIVATE OP_DISABLE_HTTP=1 ENABLE_LEGACY=1 ENABLE_DSD=1 HAVE___BUILTIN_CLZ=1)
 set_target_properties(aq_decoders PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
 target_compile_options(aq_decoders PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 target_link_libraries(aq_decoders PUBLIC opus)

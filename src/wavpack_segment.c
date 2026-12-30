@@ -10,6 +10,18 @@ static int hasBlocks(const WavpackContext* wpc) {
     return wpc && !wpc->stream3 && wpc->streams && wpc->num_streams > 0 && wpc->streams[0];
 }
 
+int aqWavpackIsDsd(const WavpackContext* wpc) {
+    return hasBlocks(wpc) && (wpc->streams[0]->wphdr.flags & DSD_FLAG) != 0;
+}
+
+/* A DSD-blokk bájtokat ad, a PCM-blokk mintákat: ha a fájl közben váltana, az a másik értelmezésben zaj volna */
+static int wrongKind(const WavpackContext* wpc) {
+    const uint32_t want = (wpc->open_flags & OPEN_DSD_NATIVE) ? DSD_FLAG : 0;
+    for (int i = 0; i < wpc->num_streams; ++i)
+        if (wpc->streams[i] && (wpc->streams[i]->wphdr.flags & DSD_FLAG) != want) return 1;
+    return 0;
+}
+
 uint32_t aqWavpackKeepDamagedStart(WavpackContext* wpc) {
     /* crc_errors: megnyitáskor volt eldobott blokk. Enélkül a nem nullával kezdődő sorszám egy szándékosan elvágott fájl. */
     if (!hasBlocks(wpc) || !wpc->crc_errors || wpc->initial_index <= 0 || wpc->initial_index > AQ_WAVPACK_MAX_GAP) return 0;
@@ -46,6 +58,7 @@ uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t max
 
     /* Az ellenőrző összeg a blokk végén derül ki: hibás blokkból semmi nem szólhat meg */
     if (!*gap) {
+        *gap = wrongKind(wpc);
         for (int i = 0; i < wpc->num_streams; ++i)
             if (wpc->streams[i] && wpc->streams[i]->mute_error) *gap = 1;
         if (*gap) memset(buffer, 0, (size_t)n * ch * sizeof(int32_t));
@@ -53,13 +66,21 @@ uint32_t aqWavpackReadSegment(WavpackContext* wpc, int32_t* buffer, uint32_t max
     return n;
 }
 
-/* Sikertelen tekerés után a könyvtár a fájlhelyet és a fejlécet félkész állapotban hagyja: a következő keresés elölről induljon */
+/* A könyvtár felejtse el a betöltött blokkot: a következő keresés elölről induljon */
+static void forgetBlock(WavpackContext* wpc) {
+    wpc->streams[0]->wphdr.block_samples = 0;
+    wpc->filepos = 0;
+}
+
 static int seekClean(WavpackContext* wpc, int64_t frame) {
-    if (WavpackSeekSample64(wpc, frame)) return 1;
+    /* Hiányban állva a következő blokk már be van töltve, de nincs előkészítve. A könyvtár tekeréskor ezt nem nézi, és a blokkba
+       ugorva az előző, már felszabadított blokk adatából olvasna, vagy némán hagyná az egész blokkot */
     if (hasBlocks(wpc)) {
-        wpc->streams[0]->wphdr.block_samples = 0;
-        wpc->filepos = 0;
+        const WavpackStream* wps = wpc->streams[0];
+        if (!wps->init_done || wps->sample_index < GET_BLOCK_INDEX(wps->wphdr)) forgetBlock(wpc);
     }
+    if (WavpackSeekSample64(wpc, frame)) return 1;
+    if (hasBlocks(wpc)) forgetBlock(wpc);   /* sikertelen tekerés: a fájlhely és a fejléc félkész állapotban maradt */
     return 0;
 }
 

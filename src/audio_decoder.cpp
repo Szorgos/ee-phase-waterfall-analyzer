@@ -2657,7 +2657,7 @@ public:
         bitsPerSample_ = WavpackGetBitsPerSample(wpc_);
         isFloat_ = (WavpackGetMode(wpc_) & MODE_FLOAT) != 0;
 
-        readTags();
+        readTags(wpc_, tags_);
         if (ch_ == 0 || rate_ == 0) return false;
         // Egy adag legfeljebb egy blokk (a könyvtár szerint 131 072 keretig), sok csatornánál kevesebb: a puffer legfeljebb 16 MB
         maxSegment_ = std::clamp<uint32_t>((4u << 20) / ch_, 1024, 131072);
@@ -2732,7 +2732,9 @@ private:
         }
     }
 
-    void readTags() {
+public:
+    /** A címkék és a borító; a DSD-módú fájl is ezt használja (WavpackDsdRawSource). */
+    static void readTags(WavpackContext* wpc_, TrackTags& tags_) {
         if (!wpc_) return;
         char buf[1024];
         auto getStr = [&](const char* item, std::string& out) {
@@ -2805,6 +2807,7 @@ private:
         detail::finalizeTags(tags_);
     }
 
+private:
     WavpackContext* wpc_ = nullptr;
     uint32_t rate_ = 0, ch_ = 0;
     uint64_t total_ = 0;
@@ -3303,6 +3306,165 @@ private:
     std::vector<uint8_t> dstDecodedBuf_;
 };
 
+/**
+ * DSD-módú WavPack (.wv) nyers bitfolyama, ugyanazon a felületen, mint a DSF / DSDIFF: így a PCM-átalakítás, a DoP és a natív DSD
+ * útja közös velük. A könyvtár a bájtokat mindig MSB-first sorrendben adja, akármi volt az eredeti fájl.
+ * Sérült vagy hiányzó blokk helyén DSD-csend van, a hossz megmarad.
+ */
+class WavpackDsdRawSource final : public dsd::DsdRawSource {
+public:
+    ~WavpackDsdRawSource() override {
+        if (wpc_) WavpackCloseFile(wpc_);
+    }
+
+    /** false és üres error: a fájl nem DSD-módú WavPack. */
+    bool open(const std::string& path, std::string& error, bool probe, std::shared_ptr<ByteSource> source) {
+        if (!file_.open(path, std::move(source))) return false;
+        static WavpackStreamReader64 io = {
+            [](void* u, void* dst, int32_t n) { return static_cast<int32_t>(static_cast<InFile*>(u)->read(dst, static_cast<size_t>(std::max(n, 0)))); },
+            nullptr, [](void* u) { return static_cast<int64_t>(static_cast<InFile*>(u)->tell()); },
+            [](void* u, int64_t pos) { return pos >= 0 && static_cast<InFile*>(u)->seek(static_cast<uint64_t>(pos), SEEK_SET) ? 0 : -1; },
+            [](void* u, int64_t d, int mode) { return static_cast<InFile*>(u)->seek(static_cast<uint64_t>(d), mode) ? 0 : -1; },
+            [](void* u, int c) { return static_cast<InFile*>(u)->seek(static_cast<uint64_t>(-1), SEEK_CUR) ? c : EOF; },
+            [](void* u) {
+                auto* f = static_cast<InFile*>(u);
+                const uint64_t at = f->tell();
+                const int64_t size = f->seek(0, SEEK_END) ? static_cast<int64_t>(f->tell()) : 0;
+                f->seek(at, SEEK_SET);
+                return size;
+            },
+            [](void*) { return 1; }, nullptr, nullptr
+        };
+        char why[80] = {};
+        wpc_ = WavpackOpenFileInputEx64(&io, &file_, nullptr, why, OPEN_TAGS | OPEN_DSD_NATIVE, 0);
+        if (!wpc_) {
+            if (startsWithDsdBlock()) error = "A WavPack-fájl DSD-tömörítése ismeretlen vagy sérült.";
+            return false;
+        }
+        if (!aqWavpackIsDsd(wpc_)) return false;
+        if (WavpackGetMode(wpc_) & MODE_HYBRID) {
+            error = "A hibrid (veszteséges) DSD-módú WavPack nem támogatott.";
+            return false;
+        }
+        aqWavpackKeepDamagedStart(wpc_);   // sérült első blokk: a szám eleje nem csúszhat el
+
+        info_.container = dsd::ContainerType::Dsdiff;   // ugyanaz az elrendezés: bájtonként váltakozó csatornák, MSB-first
+        info_.bitsPerSample = 8;
+        const int channels = WavpackGetNumChannels(wpc_);
+        if (channels < 1 || channels > 8) {
+            error = "Érvénytelen csatornaszám a DSD-módú WavPack-fájlban.";
+            return false;
+        }
+        info_.channels = static_cast<uint32_t>(channels);
+        info_.dsdSampleRate = WavpackGetNativeSampleRate(wpc_);
+        if (!dsd::resolveDsdRates(info_.dsdSampleRate, info_.pcmSampleRate, info_.dopSampleRate)) {
+            error = "Nem támogatott DSD mintavételi frekvencia a WavPack-fájlban.";
+            return false;
+        }
+        const int64_t total = WavpackGetNumSamples64(wpc_);
+        if (total <= 0) {
+            error = "A DSD-módú WavPack-fájl hossza ismeretlen.";
+            return false;
+        }
+        total_ = static_cast<uint64_t>(total);
+        if (!probe) trimMissingEnd();
+        info_.sampleCount = total_ * 8u;
+        return true;
+    }
+
+    void readTags(TrackTags& tags) const { WavpackDecoder::readTags(wpc_, tags); }
+
+    const dsd::DsdFileInfo& info() const override { return info_; }
+    uint64_t totalChannelBytes() const override { return total_; }
+    bool seekByte(uint64_t chByteOffset) override {
+        pos_ = std::min(chByteOffset, total_);
+        return true;
+    }
+
+    size_t read(uint8_t* dstInterleavedMsb, size_t channelBytes) override {
+        const uint32_t ch = info_.channels;
+        size_t done = 0;
+        while (done < channelBytes && pos_ < total_) {
+            if (pos_ < segStart_ || pos_ - segStart_ >= segLen_) loadSegment();
+            const size_t at = static_cast<size_t>(pos_ - segStart_);
+            const size_t take = std::min(channelBytes - done, segLen_ - at);
+            std::memcpy(dstInterleavedMsb + done * ch, seg_.data() + at * ch, take * ch);
+            done += take;
+            pos_ += take;
+        }
+        return done;
+    }
+
+private:
+    // A könyvtár fejlécellenőrzése ennél hosszabb blokkot nem fogad el: egy blokk mindig egyben jön ki, ezért ha a végén derül ki,
+    // hogy hibás (ellenőrző összeg), semmi nem szólt még belőle
+    static constexpr uint32_t kMaxSegment = 3u << 16;
+    static constexpr uint64_t kNowhere = UINT64_MAX;
+
+    /** A pos_ helyétől a következő blokk (hátraléka), vagy ha nincs ott ép adat, csend. A hossza legalább 1. */
+    void loadSegment() {
+        const uint32_t ch = info_.channels;
+        const size_t values = static_cast<size_t>(kMaxSegment) * ch;
+        if (raw_.empty()) {
+            raw_.resize(values);
+            seg_.resize(values);
+        }
+        if (libPos_ != pos_) libPos_ = aqWavpackSeek(wpc_, static_cast<int64_t>(pos_)) == 1 ? pos_ : kNowhere;
+        int gap = 0;
+        uint64_t n = libPos_ == pos_ ? aqWavpackReadSegment(wpc_, raw_.data(), kMaxSegment, &gap) : 0;
+        if (n > 0) {
+            libPos_ += n;
+        } else {                        // a könyvtár a hosszú hiánynál megáll: a következő adagnál újra megkeressük a helyünket
+            n = kMaxSegment;
+            gap = 1;
+            libPos_ = kNowhere;
+        }
+        segStart_ = pos_;
+        segLen_ = static_cast<size_t>(std::min(n, total_ - pos_));
+        if (gap) std::fill_n(seg_.data(), segLen_ * ch, dsd::kDsdSilenceByte);
+        else std::transform(raw_.begin(), raw_.begin() + static_cast<std::ptrdiff_t>(segLen_ * ch), seg_.begin(), [](int32_t v) { return static_cast<uint8_t>(v); });
+    }
+
+    /** Félbevágott fájlnál a fejléc szerinti hossz helyett a meglévő hangé; a sérült utolsó blokk helye viszont megmarad. */
+    void trimMissingEnd() {
+        const auto soundFrom = [this](uint64_t at) { return aqWavpackSeek(wpc_, static_cast<int64_t>(at)) == 1; };
+        if (soundFrom(total_ - 1)) return;
+        uint64_t last = 0, none = total_ - 1;   // last: innen még van ép blokk; none: innen már nincs
+        while (none - last > 1) {
+            const uint64_t mid = last + (none - last) / 2;
+            (soundFrom(mid) ? last : none) = mid;
+        }
+        bool cut = total_ - none > AQ_WAVPACK_MAX_GAP;
+        if (!cut && soundFrom(last)) {          // rövid hiány: félbevágott vagy csak sérült az utolsó blokk?
+            std::vector<int32_t> tmp(info_.channels);
+            int gap = 0;
+            while (aqWavpackReadSegment(wpc_, tmp.data(), 1, &gap) > 0) {}
+            cut = std::strstr(WavpackGetErrorMessage(wpc_), "last block") != nullptr;
+        }
+        if (cut) total_ = none;
+    }
+
+    /** Az első hangot tartalmazó blokk fejléce szerint DSD-módú-e (a hibaüzenethez, ha a könyvtár nem nyitotta meg). */
+    bool startsWithDsdBlock() {
+        std::vector<uint8_t> b(1u << 16);
+        if (!file_.seek(0, SEEK_SET)) return false;
+        b.resize(file_.read(b.data(), b.size()));
+        for (size_t i = 0; i + 32 <= b.size(); ++i)
+            if (std::memcmp(&b[i], "wvpk", 4) == 0 && dsd::readLe32(&b[i + 20]) != 0) return (dsd::readLe32(&b[i + 24]) & 0x80000000u) != 0;
+        return false;
+    }
+
+    InFile file_;
+    WavpackContext* wpc_ = nullptr;
+    dsd::DsdFileInfo info_{};
+    uint64_t total_ = 0, pos_ = 0;       // bájt / csatorna
+    uint64_t libPos_ = kNowhere;         // a könyvtár helye
+    uint64_t segStart_ = 0;
+    size_t segLen_ = 0;
+    std::vector<int32_t> raw_;
+    std::vector<uint8_t> seg_;           // a kibontott blokk: a visszalépő olvasás (szélminta, tekerés) ebből megy
+};
+
 } // namespace
 
 namespace detail {
@@ -3371,6 +3533,25 @@ public:
         tags_.year = trInfo.year;
         detail::finalizeTags(tags_);
 
+        raw_ = std::move(src);
+        if (!probe) {
+            if (!conv_.init(info.dsdSampleRate, info.pcmSampleRate, info.channels)) {
+                error = "A DSD→PCM szűrő inicializálása sikertelen.";
+                return false;
+            }
+            detectEdgeSilence();
+            seek(0);
+        }
+        return true;
+    }
+
+    /** DSD-módú WavPack (.wv). false és üres error: a fájl nem ilyen. */
+    bool openWavpack(const std::string& path, std::string& error, bool probe, std::shared_ptr<ByteSource> source) {
+        auto src = std::make_unique<WavpackDsdRawSource>();
+        if (!src->open(path, error, probe, std::move(source))) return false;
+        const dsd::DsdFileInfo info = src->info();
+        totalFrames_ = info.sampleCount / (info.dsdSampleRate / info.pcmSampleRate);
+        src->readTags(tags_);
         raw_ = std::move(src);
         if (!probe) {
             if (!conv_.init(info.dsdSampleRate, info.pcmSampleRate, info.channels)) {
@@ -3913,7 +4094,14 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
         return fail("Az AAC fájl nem nyitható meg.");
     }
     if (e == "opus") { auto d = std::make_unique<OpusDecoder>(); if (d->open(path, src)) return d; return fail("Az Opus fájl nem nyitható meg."); }
-    if (e == "wv") { auto d = std::make_unique<WavpackDecoder>(); if (d->open(path, src)) return d; return fail("A WavPack (.wv) fájl nem nyitható meg."); }
+    if (e == "wv") {
+        auto d = std::make_unique<WavpackDecoder>();
+        if (d->open(path, src)) return d;
+        auto dsdDec = std::make_unique<DsdDecoder>();   // DSD-módú WavPack: a fenti dekóder nem nyitja meg
+        std::string dsdErr;
+        if (dsdDec->openWavpack(path, dsdErr, probe, src)) return dsdDec;
+        return fail(dsdErr.empty() ? "A WavPack (.wv) fájl nem nyitható meg." : dsdErr.c_str());
+    }
     if (e == "ape") { auto d = std::make_unique<ApeDecoder>(); if (d->open(path, probe, src)) return d; return fail("A Monkey's Audio (.ape) fájl nem nyitható meg."); }
     if (e == "dsf" || e == "dff") {
         auto d = std::make_unique<DsdDecoder>();
@@ -3938,8 +4126,14 @@ std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::strin
         if (!src && error) *error = err;
         return src;
     }
-    auto src = std::make_unique<ee_analyzer::player::FileDsdRawSource>();
     std::string err;
+    if (ee_analyzer::player::lowerExt(path) == "wv") {
+        auto wv = std::make_unique<ee_analyzer::player::WavpackDsdRawSource>();
+        if (wv->open(path, err, false, std::move(source))) return wv;
+        if (error) *error = err.empty() ? "A WavPack-fájl nem DSD-módú." : err;
+        return nullptr;
+    }
+    auto src = std::make_unique<ee_analyzer::player::FileDsdRawSource>();
     if (!src->open(path, err, false, std::move(source))) {
         if (error) *error = err;
         return nullptr;

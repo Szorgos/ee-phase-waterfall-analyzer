@@ -648,7 +648,7 @@ std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& 
     }
     s->token = token;
     s->bypassUpsample = bypassUpsample;
-    const bool nativeDsd = dsdDop_.load() && (isDsdFilePath(path) || (isCue && dec->dsdSampleRate() > 0));
+    const bool nativeDsd = dsdDop_.load() && (isDsdFilePath(path) || dec->dsdSampleRate() > 0);   // CUE-szám és DSD-módú .wv is
     if (nativeDsd && !out_->dopAllowed()) {
         s->dsdRate = dec->dsdSampleRate();
         s->dopFallback = "volume";       // lehalkítva: natívan teljes szinten szólna
