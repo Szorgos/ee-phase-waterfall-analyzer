@@ -648,7 +648,11 @@ std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& 
     }
     s->token = token;
     s->bypassUpsample = bypassUpsample;
-    if (dsdDop_.load() && (isDsdFilePath(path) || (isCue && dec->dsdSampleRate() > 0))) {
+    const bool nativeDsd = dsdDop_.load() && (isDsdFilePath(path) || (isCue && dec->dsdSampleRate() > 0));
+    if (nativeDsd && !out_->dopAllowed()) {
+        s->dsdRate = dec->dsdSampleRate();
+        s->dopFallback = "volume";       // lehalkítva: natívan teljes szinten szólna
+    } else if (nativeDsd) {
         std::string rawErr;
         auto raw = dsd::openDsdRawFile(path, &rawErr, s->mem);
         if (raw) {
@@ -1030,10 +1034,27 @@ void FilePlayer::holdOutput() {
     if (state_.load() == State::Paused && releaseOutput()) outputHeld_ = true;
 }
 
+bool FilePlayer::reopenReleasedAsPcmLocked() {
+    const Segment* a = audibleLocked();
+    if (!a || !a->dec || rate_ == 0) return false;
+    const double pos = static_cast<double>(trackFrame(*a, audibleFrame())) / rate_;
+    auto seg = std::make_unique<Segment>(std::move(segs_[audibleIndexLocked()]));
+    seg->dopRaw.reset();
+    seg->dopFallback = "volume";
+    seg->total = seg->dec->totalFrames();
+    seg->srcPos = 0;
+    seg->jumps.clear();
+    seg->fresh = true;
+    if (!startStreamLocked(std::move(seg), nullptr, /*modeChanged=*/true)) return false;
+    seekLocked(static_cast<uint64_t>(std::llround(pos * rate_)), /*settleLead=*/true);
+    return !outputReleased_.load();
+}
+
 bool FilePlayer::reopenReleasedLocked() {
     outputReleased_ = outputHeld_ = false;
     std::string err;
     const bool dop = dopActive_.load();
+    if (dop && !out_->dopAllowed()) return reopenReleasedAsPcmLocked();
     const bool ok = dop ? out_->openDop(rate_, [this](int32_t* d, size_t n) { renderDop(d, n); }, &err)
                         : out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err);
     if (!ok) {
