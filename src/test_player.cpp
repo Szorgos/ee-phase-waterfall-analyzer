@@ -2302,6 +2302,149 @@ static void testDsdDop() {
     fs::remove(wavPath, ec);
 }
 
+static void testDsd580Quality() {
+    std::printf("\n[DSD-580] Zárósáv (~140+ dB), double LUT pontosság, 0 késés, fájlszéli csendminták és részleges DSF-blokk\n");
+
+    // 1. Zárósáv-csillapítás (>= 135 dB) és 20 kHz-es áteresztő sáv síkság (< 0,02 dB)
+    {
+        dsd::DsdToPcmConverter conv;
+        CHECK(conv.init(2822400, 88200, 1), "DSD64->88200 szűrő inicializálása sikeres");
+        const auto& h = conv.coeffs();
+        auto magDb = [&](double fHz) {
+            double re = 0.0, im = 0.0;
+            const double w = 2.0 * kPi * fHz / 2822400.0;
+            for (size_t n = 0; n < h.size(); ++n) {
+                re += h[n] * std::cos(w * static_cast<double>(n));
+                im -= h[n] * std::sin(w * static_cast<double>(n));
+            }
+            return 20.0 * std::log10(std::max(std::hypot(re, im), 1e-15));
+        };
+        const double h20k = magDb(20000.0);
+        const double h42k = magDb(42000.0);
+        const double h65k = magDb(65300.0);
+        const double h68k = magDb(68200.0);
+        CHECK(std::abs(h20k) < 0.02, "DSD FIR 20 kHz síkság: %.5f dB (< 0,02 dB)", h20k);
+        CHECK(h42k < -135.0 && h65k < -138.0 && h68k < -140.0,
+              "DSD FIR zárósáv: 42k=%.1f dB, 65.3k=%.1f dB, 68.2k=%.1f dB (cél < -135/-138/-140 dB)",
+              h42k, h65k, h68k);
+    }
+
+    // 2. double LUT pontosság: 1 kHz SDM DSD64 összevetése közvetlen double konvolúcióval
+    {
+        dsd::DsdToPcmConverter conv;
+        conv.init(2822400, 88200, 1);
+        const size_t step = conv.bytesPerPcmFrame();
+        const size_t fBytes = conv.filterBytes();
+        const size_t nFrames = 512;
+        const size_t totalBytes = fBytes + nFrames * step;
+
+        // Egyszerű 1. rendű SDM 1 kHz-es szinusz (determinisztikus, gyors)
+        std::vector<uint8_t> dsdBytes(totalBytes, 0);
+        double integ = 0.0;
+        const double phStep = 2.0 * kPi * 1000.0 / 2822400.0;
+        double ph = 0.0;
+        for (size_t b = 0; b < totalBytes; ++b) {
+            uint8_t acc = 0;
+            for (int bit = 0; bit < 8; ++bit) {
+                const double x = 0.4 * std::sin(ph);
+                ph += phStep;
+                const uint8_t v = (integ >= 0.0) ? 1u : 0u;
+                integ += x - (v ? 1.0 : -1.0);
+                acc = static_cast<uint8_t>((acc << 1) | v);
+            }
+            dsdBytes[b] = acc;
+        }
+
+        conv.reset();
+        conv.pushBytesOnly(dsdBytes.data(), fBytes - step);
+        std::vector<float> got(nFrames, 0.0f);
+        conv.process(dsdBytes.data() + (fBytes - step), nFrames, got.data());
+
+        // Közvetlen double referencia-konvolúció ugyanazzal a coeffs() vektorral
+        const auto& h = conv.coeffs();
+        double sumSqErr = 0.0;
+        double maxErr = 0.0;
+        for (size_t f = 0; f < nFrames; ++f) {
+            const size_t winBase = f * step;
+            double ref = 0.0;
+            for (size_t b = 0; b < fBytes; ++b) {
+                const uint8_t byteVal = dsdBytes[winBase + b];
+                for (int bit = 0; bit < 8; ++bit) {
+                    const bool one = ((byteVal >> (7 - bit)) & 1) != 0;
+                    ref += one ? h[b * 8 + bit] : -h[b * 8 + bit];
+                }
+            }
+            ref *= dsd::DsdToPcmConverter::kOutputGain;
+            const double err = static_cast<double>(got[f]) - ref;
+            sumSqErr += err * err;
+            maxErr = std::max(maxErr, std::abs(err));
+        }
+        const double rmsDb = 10.0 * std::log10(std::max(sumSqErr / static_cast<double>(nFrames) / 0.5, 1e-30));
+        CHECK(rmsDb < -150.0 && maxErr < 1.5e-7,
+              "DSD double LUT pontosság: ref-eltérés RMS=%.1f dBFS (< -150), max=%.2e (< 1.5e-7)",
+              rmsDb, maxErr);
+    }
+
+    // 3. Nulla késés (0,000 minta eltolás) DSD64 (egyfokozatú) és DSD512 (kétfokozatú) DSF fájlon
+    auto checkZeroDelay = [&](uint32_t dsdRate, const char* label) {
+        const uint32_t step = (dsdRate / 88200u) / 8u;
+        const size_t nFrames = 256;
+        const size_t centerFrame = 128;
+        std::vector<uint8_t> ch0(nFrames * step, 0x55u);
+        // Egyetlen +1 bit (+2.0 Dirac-impulzus a 0.0 DC 0x55 háttéren) pontosan a centerFrame 0. DSD bitjénél
+        ch0[centerFrame * step] = 0xD5u;
+        const std::string p = tmpPath((std::string("aq_dsd_delay_") + label + ".dsf").c_str());
+        writeDsfTestFile(p, dsdRate, 1, { ch0 }, {});
+        std::string err;
+        auto dec = openDecoder(p, &err, false);
+        CHECK(dec != nullptr, "DSD %s késés-teszt megnyitva: %s", label, err.c_str());
+        if (dec) {
+            const auto pcm = decodeAll(*dec);
+            CHECK(pcm.size() == nFrames, "DSD %s késés-teszt hossz: %zu == %zu", label, pcm.size(), nFrames);
+            if (pcm.size() == nFrames) {
+                // Baseline = -kOutputGain (-2.0); a csúcs pontosan centerFrame-nél, és szimmetrikus!
+                size_t peakIdx = 0;
+                float peakVal = pcm[0];
+                for (size_t i = 1; i < nFrames; ++i) {
+                    if (pcm[i] > peakVal) { peakVal = pcm[i]; peakIdx = i; }
+                }
+                const double sym1 = std::abs(static_cast<double>(pcm[centerFrame - 1]) - static_cast<double>(pcm[centerFrame + 1]));
+                const double sym2 = std::abs(static_cast<double>(pcm[centerFrame - 2]) - static_cast<double>(pcm[centerFrame + 2]));
+                CHECK(peakIdx == centerFrame && sym1 < 1e-5 && sym2 < 1e-5,
+                      "DSD %s 0 késés: csúcs=%zu (várt %zu), szimmetria d1=%.2e d2=%.2e",
+                      label, peakIdx, centerFrame, sym1, sym2);
+            }
+        }
+        std::error_code ec;
+        fs::remove(p, ec);
+    };
+    checkZeroDelay(2822400u, "dsd64");
+    checkZeroDelay(22579200u, "dsd512");
+
+    // 4. Fájl eleje/vége csendminta (0x69, 0x55) és részleges DSF blokk (nem 4096 többszöröse) -> nincs kattanás
+    for (uint8_t pat : { uint8_t{0x69u}, uint8_t{0x55u} }) {
+        // 1500 PCM keret = 6000 bájt (1 teljes 4096-os DSF blokk + 1904 bájt részleges blokk, 0x00 paddinggel a végén)
+        const size_t nBytes = 6000;
+        std::vector<uint8_t> chL(nBytes, pat), chR(nBytes, static_cast<uint8_t>(~pat));
+        const std::string p = tmpPath(pat == 0x69u ? "aq_dsd_edge_69.dsf" : "aq_dsd_edge_55.dsf");
+        writeDsfTestFile(p, 2822400u, 2, { chL, chR }, {});
+        std::string err;
+        auto dec = openDecoder(p, &err, false);
+        CHECK(dec != nullptr, "DSD szél-teszt (0x%02X) megnyitva", pat);
+        if (dec) {
+            const auto pcm = decodeAll(*dec);
+            double maxAbs = 0.0;
+            for (float v : pcm) maxAbs = std::max(maxAbs, std::abs(static_cast<double>(v)));
+            const double maxDb = 20.0 * std::log10(std::max(maxAbs, 1e-12));
+            CHECK(maxAbs < 1e-5,
+                  "DSD szél-teszt (0x%02X, részleges DSF blokk): max=%.2e (%.1f dBFS, cél < -100 dBFS)",
+                  pat, maxAbs, maxDb);
+        }
+        std::error_code ec;
+        fs::remove(p, ec);
+    }
+}
+
 // =========================================================================
 // Felmintavételezés (libsoxr) tesztek: K1, K6, K7, K8, K16
 // =========================================================================
@@ -6138,6 +6281,7 @@ int main(int argc, char** argv) {
     testAlacFrameLength();
     testDecoder571Fixes();
     testDsdDop();
+    testDsd580Quality();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

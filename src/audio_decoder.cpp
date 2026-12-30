@@ -2229,6 +2229,7 @@ public:
                 error = "A DSD→PCM szűrő inicializálása sikertelen.";
                 return false;
             }
+            detectEdgeSilence();
             seek(0);
         }
         return true;
@@ -2263,6 +2264,7 @@ public:
                 error = "A DSD→PCM szűrő inicializálása sikertelen.";
                 return false;
             }
+            detectEdgeSilence();
             seek(0);
         }
         return true;
@@ -2289,9 +2291,15 @@ public:
             if (rawReadPos_ < totalRaw) {
                 const size_t canRead = static_cast<size_t>(std::min<uint64_t>(needBytes, totalRaw - rawReadPos_));
                 got = raw_->read(tmpBytes_.data(), canRead);
+                if (lastByteValidBits_ != 0 && got > 0 && rawReadPos_ + got == totalRaw) {
+                    maskPartialLastByte(tmpBytes_.data() + (got - 1u) * ch, ch);
+                }
             }
             if (got < needBytes) {
-                std::memset(tmpBytes_.data() + got * ch, dsd::kDsdSilenceByte, (needBytes - got) * ch);
+                const uint64_t padBase = (rawReadPos_ + got >= totalRaw)
+                                             ? (rawReadPos_ + got - totalRaw + (lastByteValidBits_ ? 1ULL : 0ULL))
+                                             : 0ULL;
+                fillTailSilence(tmpBytes_.data() + got * ch, needBytes - got, ch, padBase);
             }
             rawReadPos_ += needBytes;
             conv_.process(tmpBytes_.data(), chunk, interleaved + done * ch);
@@ -2305,19 +2313,25 @@ public:
         if (!raw_ || frame > totalFrames_) return false;
         const uint32_t ch = raw_->info().channels;
         const uint32_t step = conv_.bytesPerPcmFrame();
-        const uint32_t half = conv_.halfFilterBytes(); // 14 * step (előnézés = utónézés)
+        const uint32_t pre = conv_.preRollBytes();
+        const uint32_t post = conv_.postRollBytes();
         const uint64_t totalRaw = raw_->totalChannelBytes();
 
-        conv_.reset();
+        conv_.resetWithPattern(headPat0_.data());
         const int64_t centerByte = static_cast<int64_t>(frame) * static_cast<int64_t>(step);
-        const int64_t winStart = centerByte - static_cast<int64_t>(half);
-        const int64_t winEnd = centerByte + static_cast<int64_t>(half);
+        const int64_t winStart = centerByte - static_cast<int64_t>(pre);
+        const int64_t winEnd = centerByte + static_cast<int64_t>(post) - static_cast<int64_t>(step);
 
         if (winStart < 0) {
-            conv_.pushSilenceBytes(static_cast<uint32_t>(-winStart));
+            const int64_t preSil = std::min<int64_t>(-winStart, winEnd - winStart);
+            if (preSil > 0) {
+                conv_.pushRepeatedPattern(headPat0_.data(), headPat1_.data(),
+                                          static_cast<uint32_t>(preSil),
+                                          static_cast<uint64_t>(winStart) & 1ULL);
+            }
         }
         const uint64_t fileStart = (winStart > 0) ? static_cast<uint64_t>(winStart) : 0ULL;
-        const uint64_t fileWantEnd = static_cast<uint64_t>(winEnd);
+        const uint64_t fileWantEnd = (winEnd > 0) ? static_cast<uint64_t>(winEnd) : 0ULL;
         const uint64_t availEnd = std::min(fileWantEnd, totalRaw);
 
         if (availEnd > fileStart) {
@@ -2325,11 +2339,23 @@ public:
             tmpBytes_.resize(toRead * ch);
             raw_->seekByte(fileStart);
             const size_t got = raw_->read(tmpBytes_.data(), toRead);
+            if (lastByteValidBits_ != 0 && got > 0 && fileStart + got == totalRaw) {
+                maskPartialLastByte(tmpBytes_.data() + (got - 1u) * ch, ch);
+            }
             if (got > 0) conv_.pushBytesOnly(tmpBytes_.data(), got);
-            if (got < toRead) conv_.pushSilenceBytes(static_cast<uint32_t>(toRead - got));
+            if (got < toRead) {
+                conv_.pushRepeatedPattern(tailPat0_.data(), tailPat1_.data(),
+                                          static_cast<uint32_t>(toRead - got),
+                                          lastByteValidBits_ ? 1ULL : 0ULL);
+            }
         }
         if (fileWantEnd > availEnd) {
-            conv_.pushSilenceBytes(static_cast<uint32_t>(fileWantEnd - availEnd));
+            const uint64_t padBase = (availEnd >= totalRaw)
+                                         ? (availEnd - totalRaw + (lastByteValidBits_ ? 1ULL : 0ULL))
+                                         : 0ULL;
+            conv_.pushRepeatedPattern(tailPat0_.data(), tailPat1_.data(),
+                                      static_cast<uint32_t>(fileWantEnd - availEnd),
+                                      padBase & 1ULL);
         }
 
         raw_->seekByte(std::min(fileWantEnd, totalRaw));
@@ -2339,11 +2365,98 @@ public:
     }
 
 private:
+    static int popcount8(uint8_t b) {
+        int n = 0;
+        for (int i = 0; i < 8; ++i) n += (b >> i) & 1;
+        return n;
+    }
+
+    /** A fájl elején és végén lévő saját csendminta felismerése csatornánként (kattanásmentes szélkezelés). */
+    void detectEdgeSilence() {
+        const uint32_t ch = raw_->info().channels;
+        const uint64_t totalRaw = raw_->totalChannelBytes();
+        lastByteValidBits_ = static_cast<uint32_t>(raw_->info().sampleCount & 7ULL);
+        headPat0_.assign(ch, dsd::kDsdSilenceByte);
+        headPat1_.assign(ch, dsd::kDsdSilenceByte);
+        tailPat0_.assign(ch, dsd::kDsdSilenceByte);
+        tailPat1_.assign(ch, dsd::kDsdSilenceByte);
+        if (totalRaw == 0) return;
+
+        // 1. Fájl eleji szélminta
+        const size_t nHead = static_cast<size_t>(std::min<uint64_t>(4ULL, totalRaw));
+        std::vector<uint8_t> buf(nHead * ch);
+        raw_->seekByte(0);
+        const size_t gotHead = raw_->read(buf.data(), nHead);
+        if (gotHead >= 1) {
+            for (uint32_t c = 0; c < ch; ++c) {
+                const uint8_t b0 = buf[c];
+                if (gotHead >= 4 &&
+                    buf[c] == buf[2u * ch + c] && buf[ch + c] == buf[3u * ch + c] &&
+                    buf[c] != buf[ch + c] &&
+                    popcount8(buf[c]) + popcount8(buf[ch + c]) == 8) {
+                    headPat0_[c] = buf[c];
+                    headPat1_[c] = buf[ch + c];
+                } else if (popcount8(b0) == 4) {
+                    headPat0_[c] = headPat1_[c] = b0;
+                } else {
+                    const uint8_t sil = (b0 & 0x80u) ? 0xAAu : 0x55u;
+                    headPat0_[c] = headPat1_[c] = sil;
+                }
+            }
+        }
+
+        // 2. Fájl végi szélminta (az utolsó teljes bájtok alapján)
+        const uint64_t fullBytes = (lastByteValidBits_ == 0) ? totalRaw : (totalRaw > 0 ? totalRaw - 1ULL : 0ULL);
+        if (fullBytes > 0) {
+            const size_t nTail = static_cast<size_t>(std::min<uint64_t>(4ULL, fullBytes));
+            buf.resize(nTail * ch);
+            raw_->seekByte(fullBytes - nTail);
+            const size_t gotTail = raw_->read(buf.data(), nTail);
+            if (gotTail >= 1) {
+                for (uint32_t c = 0; c < ch; ++c) {
+                    const uint8_t last = buf[(gotTail - 1u) * ch + c];
+                    if (gotTail >= 4 &&
+                        buf[(gotTail - 4u) * ch + c] == buf[(gotTail - 2u) * ch + c] &&
+                        buf[(gotTail - 3u) * ch + c] == buf[(gotTail - 1u) * ch + c] &&
+                        buf[(gotTail - 2u) * ch + c] != last &&
+                        popcount8(buf[(gotTail - 2u) * ch + c]) + popcount8(last) == 8) {
+                        tailPat0_[c] = buf[(gotTail - 2u) * ch + c];
+                        tailPat1_[c] = last;
+                    } else if (popcount8(last) == 4) {
+                        tailPat0_[c] = tailPat1_[c] = last;
+                    } else {
+                        const uint8_t sil = (last & 0x01u) ? 0x55u : 0xAAu;
+                        tailPat0_[c] = tailPat1_[c] = sil;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Részleges utolsó bájt (sampleCount % 8 != 0) kitöltetlen bitjeinek cseréje a fájl saját csendmintájára. */
+    void maskPartialLastByte(uint8_t* lastFrameBytes, uint32_t ch) const {
+        const uint8_t keepMask = static_cast<uint8_t>(0xFFu << (8u - lastByteValidBits_));
+        const uint8_t fillMask = static_cast<uint8_t>(~keepMask);
+        for (uint32_t c = 0; c < ch; ++c) {
+            lastFrameBytes[c] = static_cast<uint8_t>((lastFrameBytes[c] & keepMask) | (tailPat0_[c] & fillMask));
+        }
+    }
+
+    void fillTailSilence(uint8_t* dst, size_t byteFrames, uint32_t ch, uint64_t startPhase) const {
+        for (size_t i = 0; i < byteFrames; ++i) {
+            const uint8_t* pat = (((startPhase + i) & 1ULL) == 0ULL) ? tailPat0_.data() : tailPat1_.data();
+            std::memcpy(dst + i * ch, pat, ch);
+        }
+    }
+
     std::unique_ptr<dsd::DsdRawSource> raw_;
     dsd::DsdToPcmConverter conv_;
     uint64_t totalFrames_ = 0;
     uint64_t pcmPos_ = 0;
     uint64_t rawReadPos_ = 0;
+    uint32_t lastByteValidBits_ = 0;
+    std::vector<uint8_t> headPat0_, headPat1_;
+    std::vector<uint8_t> tailPat0_, tailPat1_;
     std::vector<uint8_t> tmpBytes_;
 };
 
