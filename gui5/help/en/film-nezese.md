@@ -5,8 +5,8 @@ lang: en
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [film, video, subtitles, audio track, picture, bookmark, repeat, timer, mini window]
-phrases: [two subtitles at once, the film is too dark, black bars on the picture, quiet speech in a film, stop when I fall asleep, repeat a scene, another sound for the film, bigger subtitles]
+keywords: [film, series, episode, season, video, subtitles, audio track, picture, bookmark, repeat, timer, mini window]
+phrases: [the next episode does not start, two subtitles at once, the film is too dark, black bars on the picture, quiet speech in a film, stop when I fall asleep, repeat a scene, another sound for the film, bigger subtitles]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
 ---
@@ -19,6 +19,12 @@ checked: 049115a
 3. Click a button and set what you like on its page. Esc closes the page.
 
 You only see the rows that your computer and the engine can handle.
+
+## Watching a series
+- **Click an episode:** the other films in the folder also go into the [Play queue](ui:queue.title), in order.
+- **The next one starts by itself at the end** if the file names show that it continues the same series: for example S01E02, 1x02 or “Part 2”. With separate films the program stops at the end.
+- **Step at any time:** with the [Next](ui:np.next) and [Previous](ui:np.prev) buttons, or with Shift+N and Shift+P.
+- **The language of the sound and the subtitles stays:** what you choose for one episode also applies to the others, if they have such a track.
 
 ## Subtitles
 - **Look:** choose one of three ready styles, or use [Custom](ui:video.st.custom) to set the font, colour, outline and background yourself. The look applies to every film; styled subtitles keep their own.
@@ -49,6 +55,7 @@ You only see the rows that your computer and the engine can handle.
 - You can change them all on the [Settings](ui:nav.settings) → [Keyboard shortcuts](ui:keys.title) page.
 
 ## Common problems
+- **The next episode does not start.** The order is not clear from the file names, or an episode is missing. The [Next](ui:np.next) button still works then.
 - **The black bar does not go away.** If the film is wider than the screen, the bar is not part of the film. In the [Aspect ratio](ui:video.aspect) row [Fill](ui:video.aspect.fill) helps, but it cuts off the edges of the picture.
 - **The second subtitle is at the top.** If the first one is styled or a picture, the two would cover each other.
 - **The film’s own sound is playing again.** The separate audio file was moved or deleted.

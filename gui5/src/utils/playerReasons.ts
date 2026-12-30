@@ -15,7 +15,7 @@ export function playerReasons(
   return {
     stop: none,
     prev: none ?? (media.can.previous ? null : t("why.noPrev")),
-    next: none ?? (media.can.next ? null : t(last ? "why.lastTrack" : "why.noNext")),
+    next: none ?? (media.can.next ? null : t(!last ? "why.noNext" : media.film ? "why.lastFilm" : "why.lastTrack")),
     // Üres lejátszónál a gomb a sort folytatja, ha van benne szám
     play: s.connected && !media.available && queueCount > 0 ? null : (none ?? (canPlay ? null : t("why.noPlayCtl"))),
   };

@@ -7,6 +7,7 @@ import { PlayerBar } from "@/components/PlayerBar";
 import { StopSoon } from "@/components/PlayExtras";
 import { ToastHost } from "@/components/ToastHost";
 import { TopRightControls } from "@/components/TopRightControls";
+import { useQueueKeys } from "@/components/useQueueKeys";
 import { translate } from "@/i18n";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import { PiShell } from "@/shell/pi/PiShell";
@@ -55,6 +56,7 @@ export function App() {
   }, []);
 
   useNativeFullscreenSync();
+  useQueueKeys();
 
   const keys = useKeysStore((s) => s.keys);
   const navItems: readonly ShellNavItem[] = useMemo(() => {

@@ -9,7 +9,7 @@ keywords: [tecla, atajo, teclado, cambiar, conflicto]
 phrases: [lista de atajos, quiero otra tecla, no funciona la barra espaciadora, qué hace cada tecla, tecla ya en uso]
 related: [megjelenes-nyelv, sor-es-lejatszo]
 checked: 1d5b991
-source: 0b1391e8bb9f
+source: c55f9b817af5
 ---
 
 **En resumen:** aquí ves en un solo lugar qué hace cada tecla, y puedes cambiarlas todas.
@@ -22,6 +22,8 @@ Si una tecla te resulta incómoda o estás acostumbrado a otra, elige una distin
 2. Haz clic en la tecla de una acción y pulsa la nueva. Esc vuelve sin cambiar nada.
 3. Si la tecla ya está en uso, el programa indica qué la usa. Con [Usar esta](ui:keys.take) pasa a la nueva acción, con [Elegir otra](ui:keys.other) puedes volver a intentarlo.
 4. La tecla cambiada aparece en color. A su lado, un botón muestra la original: haz clic en él para recuperarla. [Restablecer todos los originales](ui:keys.resetAll) las recupera todas a la vez.
+
+Las teclas de reproducción, anterior y siguiente del teclado también funcionan mientras la ventana de Aqulify está activa. En Mac, y en los escritorios Linux que gestionan ellos mismos estas teclas, no llegan al programa.
 
 En el buscador puedes escribir el nombre de la acción o la propia tecla.
 

@@ -76,6 +76,7 @@ export function PlayerBar() {
   const volumeAvailable = usePlayerStore((s) => s.volumeAvailable);
   const volumeLevel = usePlayerStore((s) => s.volumeLevel);
   const volumeMuted = usePlayerStore((s) => s.volumeMuted);
+  const queueHasFilm = usePlayerStore((s) => s.queueItems.some((i) => i.kind === "video"));
   const queueRepeat = usePlayerStore((s) => s.queueRepeat);
   const queueShuffle = usePlayerStore((s) => s.queueShuffle);
   const queueCount = usePlayerStore((s) => s.queueCount);
@@ -224,7 +225,7 @@ export function PlayerBar() {
 
   const repeatLabel =
     queueRepeat === "one"
-      ? t("np.repeatOne")
+      ? t(media.film ? "np.repeatOneFilm" : "np.repeatOne")
       : queueRepeat === "all"
         ? t("np.repeatAll")
         : t("np.repeatOff");
@@ -273,7 +274,7 @@ export function PlayerBar() {
                         className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
                         onClick={() => queueJump(Math.max(0, queueIndex))}
                       >
-                        {t("np.resume", { n: queueCount })}
+                        {t(queueHasFilm ? "np.resumeItems" : "np.resume", { n: queueCount })}
                       </button>
                     ) : (
                       "Aqulify"

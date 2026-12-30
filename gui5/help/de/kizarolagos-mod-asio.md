@@ -9,7 +9,7 @@ keywords: [exklusiv, WASAPI, ALSA, hog mode, ASIO, DAC]
 phrases: [Browser ist stumm, andere Programme haben keinen Ton, Soundkarte allein nutzen, Systemmixer umgehen]
 related: [hangeszkoz-puffer, dsd, most-szol-jelut, nem-szol-semmi]
 checked: 15b7bf5
-source: a6bf38ae7db5
+source: 2a782e3aa511
 ---
 
 **Kurz gesagt:** Der eingebaute Player nutzt die Soundkarte direkt und allein, sodass das System den Ton nicht anfasst.

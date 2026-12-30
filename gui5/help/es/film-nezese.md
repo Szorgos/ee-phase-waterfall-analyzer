@@ -5,11 +5,11 @@ lang: es
 group: zene
 order: 7
 platforms: [linux, windows, macos]
-keywords: [película, vídeo, subtítulos, pista de audio, imagen, marcador, repetición, temporizador, ventana pequeña]
-phrases: [dos subtítulos a la vez, la película está oscura, bandas negras en la imagen, voces bajas en la película, parar al dormirme, repetir una escena, otro audio para la película, subtítulos más grandes]
+keywords: [película, serie, episodio, temporada, vídeo, subtítulos, pista de audio, imagen, marcador, repetición, temporizador, ventana pequeña]
+phrases: [no empieza el siguiente episodio, dos subtítulos a la vez, la película está oscura, bandas negras en la imagen, voces bajas en la película, parar al dormirme, repetir una escena, otro audio para la película, subtítulos más grandes]
 related: [billentyuk, video-kesik, sor-es-lejatszo, kompresszor]
 checked: 049115a
-source: 4930b78ee414
+source: b1fb4499cbcc
 ---
 
 **En resumen:** las películas se ven en la página [En reproducción](ui:nav.cover), y tu EQ y tu corrección también actúan sobre su sonido. Todo lo demás está tras los botones de la imagen.
@@ -20,6 +20,12 @@ source: 4930b78ee414
 3. Haz clic en un botón y ajusta en su página lo que quieras. Esc cierra la página.
 
 Solo se ven las filas que tu equipo y el motor admiten.
+
+## Ver una serie
+- **Haz clic en un episodio:** las demás películas de la carpeta también pasan a la [Cola de reproducción](ui:queue.title), en orden.
+- **Al final, el siguiente empieza solo** si los nombres de los archivos muestran que continúa la misma serie: por ejemplo, S01E02, 1x02 o «Parte 2». Con películas sueltas, el programa se detiene al final.
+- **Cambia de episodio cuando quieras:** con los botones [Siguiente](ui:np.next) y [Anterior](ui:np.prev), o con Mayús+N y Mayús+P.
+- **El idioma del audio y de los subtítulos se mantiene:** lo que eliges en un episodio vale también para los demás, si tienen una pista así.
 
 ## Subtítulos
 - **Aspecto:** elige uno de los tres estilos listos, o con [Propio](ui:video.st.custom) ajusta tú la letra, el color, el contorno y el fondo. El aspecto vale para todas las películas; los subtítulos con formato conservan el suyo.
@@ -50,6 +56,7 @@ Solo se ven las filas que tu equipo y el motor admiten.
 - Puedes cambiarlas todas en la página [Ajustes](ui:nav.settings) → [Atajos de teclado](ui:keys.title).
 
 ## Errores frecuentes
+- **No empieza el siguiente episodio.** El orden no se deduce de los nombres de los archivos, o falta un episodio. El botón [Siguiente](ui:np.next) funciona igualmente.
 - **La banda negra no desaparece.** Si la película es más ancha que la pantalla, la banda no forma parte de ella. En la fila [Relación de aspecto](ui:video.aspect) ayuda [Rellenar](ui:video.aspect.fill), pero recorta los bordes de la imagen.
 - **El segundo subtítulo está arriba.** Si el primero tiene formato o es una imagen, se taparían.
 - **Vuelve a sonar el audio de la película.** El archivo de audio aparte se movió o se eliminó.
