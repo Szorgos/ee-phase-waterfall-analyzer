@@ -3,6 +3,7 @@ import { RADIO_BROWSE_REQ, useRadioBrowse } from "@/store/radioBrowseStore";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useLyricsStore } from "@/store/lyricsStore";
+import { useFilmStore } from "@/store/filmStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { EngineStatusMessage, PlaylistUndo, ServerMessage, SmartPlaylistRules } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
@@ -28,7 +29,7 @@ const ALBUMS_MAX_LIMIT = 500;
 /** Futó rácsfrissítés: a már betöltött albumszámot kéri újra, és csak a teljes válasz után cserél (nincs villanás). */
 let albumsRefresh: { want: number; items: AlbumSummary[] } | null = null;
 
-export type LibrarySubTab = "albums" | "folders" | "lists" | "queue" | "radio";
+export type LibrarySubTab = "albums" | "folders" | "films" | "lists" | "queue" | "radio";
 
 /** Külső lejátszó léptetése után legfeljebb ennyi ideig tartjuk meg az előző dalt, amíg az új el nem indul. */
 export const SKIP_HOLD_MS = 8000;
@@ -137,6 +138,8 @@ export interface LibraryInfo {
   folders: number;
   /** Az összes film; hiányzik, ha a motor nem ad filmet */
   videos?: number;
+  /** A filmek adatainak változásszámlálója (caps „films”): ha más, a filmlistát újra kell kérni */
+  films?: number;
   roots: string[];
   errors: LibraryRootError[];
   errorCount: number;
@@ -680,6 +683,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
             tracks: typeof lib.tracks === "number" ? lib.tracks : prev.libraryInfo.tracks,
             albums: typeof lib.albums === "number" ? lib.albums : prev.libraryInfo.albums,
             videos: typeof lib.videos === "number" ? lib.videos : prev.libraryInfo.videos,
+            films: typeof lib.films === "number" ? lib.films : prev.libraryInfo.films,
             errorCount: typeof lib.errorCount === "number" ? lib.errorCount : prev.libraryInfo.errorCount,
             skipped: typeof lib.skipped === "number" ? lib.skipped : prev.libraryInfo.skipped,
           },
@@ -825,6 +829,11 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       return;
     }
 
+    if ((msg.type as string) === "library_films") {
+      useFilmStore.getState().ingest(msg as object);
+      return;
+    }
+
     if (msg.type === "library_folder") {
       const m = msg as unknown as FolderDetail;
       set({
@@ -867,7 +876,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       const m = msg as { error?: string; op?: string };
       if (m.op === "library_browse") {
         set({ browseLoading: false, browseError: m.error || "error" });
-      } else {
+      } else if (!useFilmStore.getState().fail(m.error || "error")) {
         set({ libraryError: m.error || "error" });
         if (rootsSavePending) {
           rootsSavePending = false;

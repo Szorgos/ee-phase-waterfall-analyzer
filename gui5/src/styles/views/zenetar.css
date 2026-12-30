@@ -2935,3 +2935,356 @@
     display: flex;
   }
 }
+
+/* ==========================================================================
+ * Filmek (elfogadott rajz: filmek-listak-580, 2026-12-30): Polcok, Lista, Mappák szerint
+ * ========================================================================== */
+
+.aq-zt-fhiba {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.aq-zt-fhiba > p {
+  margin: 0;
+}
+
+.aq-zt-kereso-film {
+  width: 230px;
+}
+
+.aq-zt-ffal {
+  padding: 14px;
+}
+
+.aq-zt-ffal > section > .aq-zt-filmek {
+  margin-bottom: 12px;
+}
+
+.aq-zt-resz > .aq-zt-resz-jobb {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.aq-zt-resz > .aq-btn.aq-zt-resz-jobb,
+.aq-zt-resz-jobb > .aq-btn:not([aria-haspopup]) {
+  min-height: 26px;
+  padding-inline: 8px;
+}
+
+.aq-zt-resz > .aq-select {
+  --aq-select-h: 26px;
+  border-color: transparent;
+  background-color: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+/* A legkisebb szélesség a FilmsPane.tsx CARD_W-je: ebből számolja, hány kártya fér a polcra */
+.aq-zt-filmek.aq-zt-fnagy {
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+}
+
+.aq-zt-fkartya {
+  min-width: 0;
+  border-radius: var(--r-ctl);
+}
+
+.aq-zt-fkartya > .aq-zt-film {
+  width: 100%;
+  height: 100%;
+}
+
+.aq-zt-fkartya[data-selected="true"] > .aq-zt-film {
+  border-color: color-mix(in oklab, var(--accent) 42%, transparent);
+  background-color: var(--accent-soft);
+}
+
+.aq-zt-fkartya[data-picked] > .aq-zt-film {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.aq-zt-fkartya > .aq-zt-pipa {
+  position: absolute;
+  inset-block-start: 14px;
+  inset-inline-end: 14px;
+}
+
+.aq-zt-fkartya-menu {
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-end: 4px;
+}
+
+.aq-zt-fkartya > .aq-zt-film > small {
+  padding-inline-end: 26px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-zt-film > .aq-zt-fkov {
+  margin-top: -3px;
+  color: var(--accent-text);
+}
+
+/* Sorozat: a kép mögött két lap széle látszik */
+.aq-zt-fkoteg {
+  position: relative;
+  display: block;
+}
+
+.aq-zt-fkoteg[data-stacked] {
+  margin-top: 9px;
+}
+
+.aq-zt-fkoteg[data-stacked]::before,
+.aq-zt-fkoteg[data-stacked]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline: 7px;
+  height: 20px;
+  border-radius: 7px;
+  background-color: var(--border-strong);
+  opacity: 0.75;
+}
+
+.aq-zt-fkoteg[data-stacked]::after {
+  inset-block-start: -8px;
+  inset-inline: 15px;
+  opacity: 0.4;
+}
+
+.aq-zt-fkoteg > .aq-zt-film-kep {
+  z-index: 1;
+}
+
+.aq-zt-fkoteg[data-stacked] + b + small + .aq-zt-fkov {
+  min-height: 1.3em;
+}
+
+.aq-zt-fkartya:has(> .aq-zt-film > .aq-zt-fkoteg[data-stacked]) > .aq-zt-pipa {
+  inset-block-start: 23px;
+}
+
+/* Mappák szerint: a csoport címe a mappa útja */
+.aq-zt-fut {
+  align-items: center;
+  gap: 6px;
+}
+
+.aq-zt-fut > svg {
+  flex: none;
+}
+
+.aq-zt-fut > em {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+/* A megnyitott sorozat kártyája */
+.aq-zt-fkep-nagy {
+  flex: none;
+  width: 100%;
+}
+
+.aq-zt-evadok {
+  flex: none;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 14px 0 4px;
+  overflow-x: auto;
+}
+
+.aq-zt-reszek {
+  margin-top: 8px;
+}
+
+.aq-zt-megnezve {
+  flex: none;
+  margin-inline: 4px 6px;
+  color: var(--ok-text);
+}
+
+/* Lista állás: balra minden egy listában, jobbra a kiválasztott nagyban */
+.aq-zt-flista {
+  position: relative;
+}
+
+.aq-zt-flista > .aq-zt-freszlet {
+  display: none;
+}
+
+.aq-zt-flista[data-open="true"] > .aq-zt-polc {
+  display: none;
+}
+
+.aq-zt-flista[data-open="true"] > .aq-zt-freszlet {
+  display: block;
+}
+
+.aq-zt-freszlet {
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+@container (min-width: 980px) {
+  .aq-zt-ket.aq-zt-flista {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+
+  .aq-zt-flista[data-open] > .aq-zt-polc {
+    display: flex;
+  }
+
+  .aq-zt-flista[data-open] > .aq-zt-freszlet {
+    display: block;
+  }
+
+  /* Széles ablakban a lista mindig ott van mellette: nincs honnan visszalépni */
+  .aq-btn.aq-zt-fvissza {
+    display: none;
+  }
+}
+
+.aq-zt-flista section + section > .aq-zt-resz {
+  margin-top: 14px;
+}
+
+.aq-zt-flista > .aq-zt-kijsav {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  margin: 0;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+}
+
+.aq-zt-fsor {
+  min-height: 52px;
+}
+
+.aq-zt-fsor > .aq-zt-lsor-fo > .aq-zt-film-kep {
+  flex: none;
+  width: 70px;
+}
+
+.aq-zt-fsor .aq-zt-film-kep .aq-vid-thumb > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.aq-zt-fsor-szoveg {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.aq-zt-fsor-szoveg > .aq-zt-lsor-nev {
+  flex: none;
+}
+
+.aq-zt-fsor-szoveg > small {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+
+.aq-zt-ffej {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+}
+
+.aq-zt-ffej > .aq-zt-film-kep {
+  flex: 0 1 430px;
+  min-width: 240px;
+  border-radius: var(--r-ctl);
+}
+
+.aq-zt-ffej > div {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.aq-zt-ffej h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.aq-zt-ffej p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.aq-zt-ffej p.aq-zt-fkovetkezo {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 18px;
+  font-size: 13px;
+}
+
+.aq-zt-fkovetkezo > b {
+  color: var(--ink);
+}
+
+.aq-zt-fgombok {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.aq-zt-fgombok > .aq-btn {
+  min-height: 32px;
+}
+
+.aq-zt-fgombok > .aq-btn.aq-zt-lejatszas {
+  flex: none;
+  min-width: 150px;
+}
+
+.aq-zt-fevad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 10px;
+}
+
+.aq-zt-fevad > .aq-zt-evadok {
+  margin: 0;
+}
+
+.aq-zt-fevad > small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.aq-zt-filmek.aq-zt-freszek {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}

@@ -403,7 +403,7 @@ export interface EngineStatusMessage {
   /** Megállás a tétel végén vagy időre (caps „stop_after”); `left` másodperc, csak "time" mellett */
   stopAfter?: { mode: "off" | "item" | "time"; left?: number };
   queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
-  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; errorCount?: number; skipped?: number };
+  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; videos?: number; films?: number; errorCount?: number; skipped?: number };
   playlists?: { rev?: number; stats?: number };
   radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean; url?: string; browse?: boolean };
   path?: {
@@ -2517,6 +2517,10 @@ export type ClientMessage =
   | { type: "library_albums"; offset: number; limit: number }
   | { type: "library_album"; id: string }
   | { type: "library_folder"; id: string; videos?: boolean }
+  /** Az összes film, lapozva (caps „films”) */
+  | { type: "library_films"; offset: number; limit: number }
+  /** Filmek megnézettnek jelölése, illetve a jelölés levétele (caps „films”) */
+  | { type: "library_films_watched"; ids: string[]; on: boolean }
   | { type: "video_paths"; ids: string[] }
   /** Részlet ismétlése (caps „loop”); a: -1 = vége */
   | { type: "loop_set"; a: number; b?: number }

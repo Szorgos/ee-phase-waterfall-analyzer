@@ -68,7 +68,7 @@ const FilmCard = memo(function FilmCard({ film, lang }: { film: FolderFilm; lang
 });
 
 /** A következő adag kérése, amikor a lista vége a látható rész közelébe ér. */
-function More({ onNear }: { onNear: () => void }) {
+export function More({ onNear }: { onNear: () => void }) {
   const [ref, near] = useNear<HTMLSpanElement>("600px");
   useEffect(() => { if (near) onNear(); }, [near, onNear]);
   return <span ref={ref} aria-hidden="true" />;

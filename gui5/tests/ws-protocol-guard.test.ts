@@ -169,6 +169,8 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "library_albums",
   "library_album",
   "library_folder",
+  "library_films",
+  "library_films_watched",
   // Filmek a Zenetárban: a kis képhez az útvonal, csak a saját ablaknak (jóváhagyva 2026-12-28)
   "video_paths",
   "loop_set",

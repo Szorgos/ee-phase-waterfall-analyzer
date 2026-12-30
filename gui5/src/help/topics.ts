@@ -55,6 +55,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "stage.spectrogram": "elo-spektrogram",
   "library.albums": "zenetar",
   "library.folders": "zenelejatszas",
+  "library.films": "zenetar",
   "library.lists": "listak-okos-listak",
   "library.queue": "sor-es-lejatszo",
   "library.radio": "internetradio",

@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Clapperboard,
   Disc3,
   Folder,
   FolderCog,
@@ -11,10 +12,13 @@ import {
 import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { FILMS_CAP } from "@/store/filmStore";
 import { usePlayerStore, type LibrarySubTab } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { ViewSlots } from "@/types/layout";
 import { AlbumsPane, AlbumTools } from "./library/AlbumsPane";
+import { FilmsPane, FilmTools } from "./library/FilmsPane";
 import { FoldersPane } from "./library/FoldersPane";
 import { LibraryMenuHost } from "./library/libraryMenu";
 import { PlaylistsPane } from "./library/PlaylistsPane";
@@ -25,10 +29,20 @@ import "@/styles/views/zenetar.css";
 const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof Disc3 }> = [
   { id: "albums", labelKey: "lib.albums", icon: Disc3 },
   { id: "folders", labelKey: "lib.folders", icon: Folder },
+  { id: "films", labelKey: "lib.filmsTitle", icon: Clapperboard },
   { id: "lists", labelKey: "lib.lists", icon: ListMusic },
   { id: "queue", labelKey: "lib.queue", icon: ListOrdered },
   { id: "radio", labelKey: "lib.radio", icon: Radio },
 ];
+
+/** A Filmek fül csak ott van, ahol a motor filmlistát is ad; régebbi motornál a filmek a Mappák fülön látszanak. */
+const useHasFilms = () => useDspStore((s) => s.caps.includes(FILMS_CAP));
+/** A megnyitott alnézet: ha a Filmek fül a másik gépen nincs meg, helyette a Mappák nyílik. */
+function useLibTab(): LibrarySubTab {
+  const tab = usePlayerStore((s) => s.libTab);
+  const films = useHasFilms();
+  return tab === "films" && !films ? "folders" : tab;
+}
 
 /**
  * A Zenetár felső sora az elfogadott terv szerint (asztal-A-zenetar-5): balra az öt alnézet füle a darabszámmal,
@@ -39,7 +53,9 @@ const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof
 function LibraryToolbar() {
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
-  const libTab = usePlayerStore((s) => s.libTab);
+  const libTab = useLibTab();
+  const hasFilms = useHasFilms();
+  const filmCount = usePlayerStore((s) => s.libraryInfo.videos ?? 0);
   const setLibTab = usePlayerStore((s) => s.setLibTab);
   const albumCount = usePlayerStore((s) => s.libraryInfo.albums);
   const listCount = usePlayerStore((s) => s.playlists.length);
@@ -52,6 +68,7 @@ function LibraryToolbar() {
   // nullát nem írjuk ki (lehet, hogy még nem érkezett meg)
   const counts: Partial<Record<LibrarySubTab, number>> = {
     albums: albumCount > 0 ? albumCount : undefined,
+    films: filmCount > 0 ? filmCount : undefined,
     lists: listCount > 0 ? listCount : undefined,
     radio: radioCount > 0 ? radioCount : undefined,
     queue: queueCount > 0 ? queueCount : undefined,
@@ -62,7 +79,7 @@ function LibraryToolbar() {
       <div className="aq-zt-fejlec-sor">
         {/* 5 alnézet fül */}
         <div className="aq-seg aq-seg-phone-icons aq-zt-fulek" role="tablist" aria-label={t("view.library")}>
-          {SUBTABS.map((tab) => {
+          {SUBTABS.filter((tab) => tab.id !== "films" || hasFilms).map((tab) => {
             const Icon = tab.icon;
             const active = libTab === tab.id;
             return (
@@ -90,6 +107,7 @@ function LibraryToolbar() {
 
         <div className="aq-zt-eszkozok">
           {libTab === "albums" && <AlbumTools />}
+          {libTab === "films" && <FilmTools />}
           {libTab === "radio" && <RadioTools />}
           <button
             type="button"
@@ -163,7 +181,7 @@ function LibraryStatus() {
 }
 
 function LibraryStage() {
-  const libTab = usePlayerStore((s) => s.libTab);
+  const libTab = useLibTab();
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
 
   const pane = (() => {
@@ -172,6 +190,8 @@ function LibraryStage() {
         return <AlbumsPane />;
       case "folders":
         return <FoldersPane />;
+      case "films":
+        return <FilmsPane />;
       case "lists":
         return <PlaylistsPane />;
       case "queue":
