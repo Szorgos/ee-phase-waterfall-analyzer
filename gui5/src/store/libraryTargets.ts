@@ -16,6 +16,8 @@ export interface LibraryTarget {
   title: string;
   tracks?: number;
   films?: number;
+  /** Több film egy elemként (sorozat, egy mappa filmjei): ezek mennek ki az `id` helyett */
+  ids?: string[];
   /** Saját kulcs ott, ahol ugyanaz az elem többször is szerepelhet (lejátszási lista) */
   key?: string;
 }
@@ -37,7 +39,7 @@ export function targetCounts(targets: readonly LibraryTarget[]): { tracks: numbe
   let tracks = 0, films = 0;
   for (const t of targets) {
     if (t.kind === "track") tracks++;
-    else if (t.kind === "video") films++;
+    else if (t.kind === "video") films += t.ids?.length ?? 1;
     else if (t.kind === "folder" && typeof t.tracks === "number") { tracks += t.tracks; films += t.films ?? 0; }
     else return null;
   }
@@ -53,8 +55,9 @@ export function oldSources(targets: readonly LibraryTarget[]): OldSource[] {
     if (t.kind === "album" || t.kind === "folder") { out.push({ source: t.kind, id: t.id }); continue; }
     const source = t.kind === "video" ? "videos" : "tracks";
     const last = out[out.length - 1];
-    if (last && "ids" in last && last.source === source) last.ids.push(t.id);
-    else out.push({ source, ids: [t.id] });
+    const ids = t.ids ?? [t.id];
+    if (last && "ids" in last && last.source === source) last.ids.push(...ids);
+    else out.push({ source, ids: [...ids] });
   }
   return out;
 }

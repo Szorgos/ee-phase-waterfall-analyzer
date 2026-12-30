@@ -24,9 +24,14 @@ choose.
 ## A normal playlist
 1. Open the [Library](ui:view.library) page, then the [Playlists](ui:lib.lists) tab.
 2. At the bottom, press [New playlist](ui:lib.newList) and give it a name.
-3. On an album, choose [Add to playlist...](ui:lib.addToList) and pick the playlist.
-4. Click the playlist: it opens on the right. When you point at a track with the mouse (or move to it with the keyboard),
-   the [Move up](ui:lib.moveUp), [Move down](ui:lib.moveDown) and [Remove from playlist](ui:lib.removeFromList) buttons appear.
+3. Right-click a folder, album, track or film, choose [Add to playlist](ui:lib.addTo), and pick the playlist there.
+4. Click the playlist: it opens on the right. With [Add…](ui:lib.addItems) you can also pick from your folders here.
+
+## Editing a playlist
+- **Order:** grab the dots at the start of a row and drag it to its place. From the keyboard: Alt and the up or down arrow.
+- **Removing:** with the Delete key, or with [Remove from playlist](ui:lib.removeFromList) in the row's menu. The file is kept.
+- **Undo:** after removing, use [Undo](ui:ui5.undo) in the message, or press Ctrl+Z at any time.
+- **Several items at once:** Ctrl or Shift + click, then drag or remove them together.
 
 ## A smart playlist
 1. At the bottom, press [New smart playlist](ui:lib.newSmart) and give it a name.
@@ -42,9 +47,12 @@ choose.
 
 ## Common mistakes
 - **You can't add a track to a smart playlist.** Only the rules fill it. You can change them with [Rules](ui:lib.editRules).
+- **It says the file is not found.** The file was moved, or its drive is not connected. It is skipped during playback but
+  stays in the playlist. If you no longer need it, [Remove missing](ui:lib.missingRemove) takes it out.
 - **The smart playlist is empty.** The conditions are too strict, or the files lack that detail, such as the genre.
 - **There are few tracks in it.** A new playlist has a limit of 50. Enter a larger number, or 0.
 
 ## Limits
 - The rules look at the details stored in the files. If those are wrong, the playlist will be too.
-- Playlists are made only from tracks in the library, not from radio.
+- Playlists are made from tracks and films in the library, not from radio.
+- Undo works until the program is restarted.

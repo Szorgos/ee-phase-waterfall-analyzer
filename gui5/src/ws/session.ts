@@ -9,6 +9,7 @@ import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePiStore } from "@/store/piStore";
 import { quietPausedNow, watchQuiet } from "@/store/quietStore";
+import { dropFilmPaging, useFilmStore } from "@/store/filmStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { takeOpenedFiles } from "@/store/openedFiles";
 import { useStreamerStore } from "@/store/streamerStore";
@@ -140,6 +141,7 @@ export function startEngineSession(): () => void {
         useStreamerStore.getState().reset();
         useVideoStore.getState().onDisconnected();
         usePlayerStore.getState().markAlbumsStale();
+        dropFilmPaging();   // akkor is, ha épp nem a Filmek fül van nyitva: a kért lapra már nem jön válasz
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
         useMicStore.getState().reset();
         usePiStore.getState().onDisconnected();
@@ -294,5 +296,6 @@ export function changeTargetAndReconnect(targetId: string): void {
   useAppStore.getState().setActiveTargetId(targetId);
   useDspStore.getState().resetEngineState();
   useStreamerStore.getState().reset();
+  useFilmStore.getState().forget();   // az előző gép filmcímei ne látszódjanak az újé helyén
   wsClient?.setTarget(targetId);
 }

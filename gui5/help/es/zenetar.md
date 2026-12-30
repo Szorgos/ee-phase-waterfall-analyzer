@@ -9,7 +9,7 @@ keywords: [biblioteca, álbum, carpeta, cola, NAS, reexplorar]
 phrases: [no aparece el álbum nuevo, faltan canciones, buscar mis álbumes, álbumes en orden incorrecto, el álbum sale dividido]
 related: [zenelejatszas, listak-okos-listak, most-szol-jelut]
 checked: 15b7bf5
-source: 5abb3a05dda1
+source: 12dc540d8de7
 ---
 
 **En resumen:** aquí encuentras tu propia música por álbum y por carpeta, y preparas lo que suena a continuación.
@@ -25,6 +25,7 @@ Si tienes música en archivos en el ordenador, en un disco externo o en almacena
 - [Álbumes](ui:lib.albums) – con carátulas. Es la forma más cómoda de explorar.
 - [Carpetas](ui:lib.folders) – tal como están en el disco. Útil cuando los archivos tienen pocos datos. Haz clic en una
   carpeta para abrirla; a la derecha ves su nombre y dónde estás. [Atrás](ui:lib.back) sube un nivel.
+- [Películas](ui:lib.filmsTitle) – las películas y series de tus carpetas. Solo aparece si tu equipo puede reproducir películas.
 - [Listas de reproducción](ui:lib.lists) – tus propias listas. Las listas inteligentes van arriba y las tuyas debajo. La que
   pulses se abre a la derecha.
 - [Cola](ui:lib.queue) – las pistas que sonarán después. Una franja sobre la lista muestra toda la cola.
@@ -42,6 +43,22 @@ Si tienes música en archivos en el ordenador, en un disco externo o en almacena
 
 Puedes añadir una carpeta nueva en la ventana [Carpetas de música](ui:lib.roots).
 
+## El menú y varios elementos a la vez
+- **Menú:** haz clic derecho en una carpeta, un álbum, una pista o una película. El botón de tres puntos y la tecla de menú
+  del teclado abren el mismo menú.
+- **Seleccionar:** Ctrl + clic selecciona uno a uno, Mayús + clic un tramo entero. Una barra en la parte inferior los
+  reproduce o los añade a la cola o a una lista. Esc sale de la selección.
+
+## Películas
+- **[Estantes](ui:lib.viewShelves):** primero las películas a medias, luego las series y las demás películas. Haz clic en una serie para
+  ver sus episodios y seguir donde lo dejaste.
+- **[Lista](ui:lib.viewList):** a la izquierda todas las películas y series, a la derecha la elegida con una imagen grande.
+- **[Por carpetas](ui:lib.viewFolders):** tal como están en el disco.
+- **Por dónde vas:** el programa recuerda las películas que terminas. Si ya has visto algo en otro sitio, elige en su menú
+  [Marcar como visto](ui:lib.markWatched); [Marcar como no visto](ui:lib.markUnwatched) quita la marca. También sirve para una
+  serie entera.
+- El programa reconoce las series por los nombres de archivo, por ejemplo: S01E02 o Parte 2.
+
 ## ¿Qué vas a oír?
 Tu música, en orden. Dentro de un álbum, las pistas se suceden sin pausa si tienen la misma frecuencia de muestreo.
 
@@ -49,6 +66,8 @@ Tu música, en orden. Dentro de un álbum, las pistas se suceden sin pausa si ti
 - **Un álbum nuevo no aparece.** En la ventana [Carpetas de música](ui:lib.roots), pulsa [Reexplorar](ui:library.btnRescan).
 - **Un álbum aparece en varios trozos.** El nombre del álbum o del artista difiere entre los archivos. Un editor de etiquetas
   puede arreglarlo.
+- **Los episodios de una serie aparecen como películas sueltas.** Los nombres de archivo no tienen un número reconocible.
+  Cámbialos todos de la misma forma, por ejemplo: Título S01E02.
 - **Faltan algunas pistas.** El programa salta los archivos dañados o ilegibles e indica cuántos fueron.
 
 ## Límites

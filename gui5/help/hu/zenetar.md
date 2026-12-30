@@ -24,6 +24,7 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
 - [Albumok](ui:lib.albums) – borítókkal. Ezzel a legkönnyebb böngészni.
 - [Mappák](ui:lib.folders) – ahogy a lemezen vannak. Akkor jó, ha a fájlok adatai hiányosak. Kattints egy mappára, és
   megnyílik; jobbra látod a nevét és azt, hogy hol jársz. A [Vissza](ui:lib.back) gomb egy szinttel feljebb visz.
+- [Filmek](ui:lib.filmsTitle) – a mappáidban lévő filmek és sorozatok. Csak akkor látszik, ha a géped tud filmet lejátszani.
 - [Listák](ui:lib.lists) – a saját listáid. Fent az okos listák állnak, alattuk a tieid. Amelyikre kattintasz, az jobbra
   megnyílik.
 - [Sor](ui:lib.queue) – a most következő számok. A lista fölött egy szalag mutatja az egész sort.
@@ -40,6 +41,22 @@ Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tá
 
 Új mappát a [Zenei mappák](ui:lib.roots) ablakban adhatsz hozzá.
 
+## Menü és több elem egyszerre
+- **Menü:** kattints jobb gombbal egy mappára, albumra, számra vagy filmre. Ugyanez nyílik a három pontos gombról és a
+  billentyűzet menügombjáról is.
+- **Kijelölés:** Ctrl + kattintás egyenként jelöl, Shift + kattintás egy egész szakaszt. A kijelölt elemeket alul egy sáv
+  indítja el, teszi a sorba vagy adja listához. Az Esc kilép.
+
+## Filmek
+- **[Polcok](ui:lib.viewShelves):** elöl a félbehagyott filmek, utánuk a sorozatok és a többi film. Sorozatra kattintva
+  megnyílnak a részei, és onnan folytathatod, ahol tartasz.
+- **[Lista](ui:lib.viewList):** balra minden film és sorozat, jobbra a kiválasztott, nagy képpel.
+- **[Mappák szerint](ui:lib.viewFolders):** ahogy a lemezen vannak.
+- **Hol tartasz:** a végignézett filmet a program magától megjegyzi. Ha máshol már láttál valamit, a menüjében válaszd a
+  [Megnézettnek jelölés](ui:lib.markWatched) pontot; a [Még nem láttam](ui:lib.markUnwatched) leveszi a jelölést. Egész
+  sorozatra is használhatod.
+- A sorozatokat a program a fájlnevekből ismeri fel, például: S01E02 vagy 2. rész.
+
 ## Mit hallasz tőle?
 A zenéidet, sorban. Egy albumon belül a számok szünet nélkül követik egymást, ha azonos a mintavételük.
 
@@ -48,6 +65,8 @@ A zenéidet, sorban. Egy albumon belül a számok szünet nélkül követik egym
   gombot.
 - **Egy album több darabban jelenik meg.** Eltér a fájlokban az album vagy az előadó neve. Egy címkeszerkesztő programmal
   javíthatod.
+- **Egy sorozat részei külön filmként látszanak.** A fájlnevekben nincs felismerhető sorszám. Nevezd át őket egyformán, például:
+  Cím S01E02.
 - **Hiányzik néhány szám.** A sérült vagy nem olvasható fájlokat a program kihagyja, és kiírja, hány ilyen volt.
 
 ## Korlátok

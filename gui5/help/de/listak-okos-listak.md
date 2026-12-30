@@ -9,7 +9,7 @@ keywords: [Playlist, intelligente Playlist, Regel, Favoriten, zufällig]
 phrases: [meine Favoriten sammeln, Playlist erstellen, automatische Playlist, Titel die ich lange nicht gehört habe]
 related: [zenetar, zenelejatszas]
 checked: 15b7bf5
-source: 2a7c8b4bfa0c
+source: 49feb7375ac9
 ---
 
 **Kurz gesagt:** Eine normale Playlist füllen Sie selbst; eine intelligente Playlist füllt das Programm nach Ihren Regeln.
@@ -25,10 +25,17 @@ auswählen soll.
 ## Eine normale Playlist
 1. Öffnen Sie die Seite [Bibliothek](ui:view.library) und dann den Reiter [Playlists](ui:lib.lists).
 2. Drücken Sie unten auf [Neue Playlist](ui:lib.newList) und geben Sie einen Namen ein.
-3. Wählen Sie bei einem Album [Zu Playlist hinzufügen...](ui:lib.addToList) und wählen Sie die Playlist.
-4. Klicken Sie auf die Playlist: sie öffnet sich rechts. Wenn Sie mit der Maus auf einen Titel zeigen (oder mit der Tastatur
-   dorthin wechseln), erscheinen die Schaltflächen [Nach oben](ui:lib.moveUp), [Nach unten](ui:lib.moveDown) und
-   [Aus Playlist entfernen](ui:lib.removeFromList).
+3. Klicken Sie mit der rechten Maustaste auf einen Ordner, ein Album, einen Titel oder einen Film, wählen Sie
+   [Zu Playlist hinzufügen](ui:lib.addTo) und dort die Playlist.
+4. Klicken Sie auf die Playlist: sie öffnet sich rechts. Mit [Hinzufügen…](ui:lib.addItems) können Sie auch hier aus Ihren Ordnern
+   auswählen.
+
+## Eine Playlist bearbeiten
+- **Reihenfolge:** Fassen Sie die Punkte am Zeilenanfang an und ziehen Sie die Zeile an ihren Platz. Mit der Tastatur: Alt und
+  Pfeil nach oben oder unten.
+- **Entfernen:** mit der Entf-Taste oder mit [Aus Playlist entfernen](ui:lib.removeFromList) im Menü der Zeile. Die Datei bleibt erhalten.
+- **Rückgängig:** nach dem Entfernen mit [Rückgängig](ui:ui5.undo) in der Meldung oder jederzeit mit Strg+Z.
+- **Mehrere auf einmal:** Strg oder Umschalt + Klick, danach gemeinsam ziehen oder entfernen.
 
 ## Eine intelligente Playlist
 1. Drücken Sie unten auf [Neue intelligente Playlist](ui:lib.newSmart) und geben Sie einen Namen ein.
@@ -48,9 +55,13 @@ auswählen soll.
 ## Häufige Fehler
 - **Sie können einer intelligenten Playlist keinen Titel hinzufügen.** Nur die Regeln füllen sie. Über
   [Regeln](ui:lib.editRules) können Sie sie ändern.
+- **Es heißt, die Datei wurde nicht gefunden.** Die Datei wurde verschoben, oder ihr Laufwerk ist nicht verbunden. Beim
+  Abspielen wird sie übersprungen, bleibt aber in der Playlist. Brauchen Sie sie nicht mehr, nimmt [Fehlende entfernen](ui:lib.missingRemove)
+  sie heraus.
 - **Die intelligente Playlist ist leer.** Die Bedingungen sind zu streng, oder den Dateien fehlt diese Angabe, etwa das Genre.
 - **Es sind wenige Titel darin.** Eine neue Playlist hat ein Limit von 50. Geben Sie eine größere Zahl oder 0 ein.
 
 ## Grenzen
 - Die Regeln schauen auf die in den Dateien gespeicherten Angaben. Stimmen diese nicht, stimmt auch die Playlist nicht.
-- Playlists entstehen nur aus Titeln in der Bibliothek, nicht aus Radio.
+- Playlists entstehen aus Titeln und Filmen in der Bibliothek, nicht aus Radio.
+- Rückgängig machen geht, bis das Programm neu gestartet wird.
