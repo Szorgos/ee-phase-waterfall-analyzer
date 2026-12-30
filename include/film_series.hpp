@@ -13,5 +13,7 @@ namespace ee_analyzer::player {
  * sorszám van, de az évszámok eltérnek, az külön film. Kimaradt résznél hamis. Bizonytalan esetben is: akkor a film a végén megáll.
  */
 bool seriesFollows(const std::string& prev, const std::string& next);
+/** Ugyanannak a sorozatnak két része-e, bármilyen sorrendben (az évad is lehet más). */
+bool sameSeries(const std::string& a, const std::string& b);
 
 } // namespace ee_analyzer::player

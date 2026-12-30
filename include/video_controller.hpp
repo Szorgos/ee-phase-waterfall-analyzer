@@ -99,6 +99,16 @@ public:
     /** A filmhez választott külön hangfájl útvonala; üres: a film saját hangja. */
     std::string audioFile(const std::string& id) const;
     void setAudioFile(const std::string& id, const std::string& path);
+    /** Egy választott hangsáv vagy felirat: a nyelve és a neve, mert a sorszáma részenként más lehet. off: kikapcsolt felirat. */
+    struct Voice {
+        std::string lang, title;
+        bool off = false;
+        bool empty() const { return !off && lang.empty() && title.empty(); }
+    };
+    /** Sorozat (sameSeries) részén választott hang vagy felirat: a többi része is ezt kapja, ha ahhoz nincs saját. Üres: nincs választás. Hálózati címnél nem jegyzi meg. */
+    void setSeriesVoice(const std::string& id, bool audio, const Voice& v);
+    Voice seriesVoice(const std::string& title, bool audio) const;
+    static constexpr size_t kMaxSeries = 50;
     /** A folytatás ki-be kapcsolása; kikapcsoláskor a megjegyzett helyek is törlődnek. */
     void setResume(bool on);
     bool resume() const;
@@ -130,6 +140,8 @@ private:
     std::function<bool(const std::string&, std::string&)> library_;
     std::vector<Entry> items_;   // elöl a legutóbb használt
     std::vector<std::pair<std::string, std::string>> beside_;   // a legutóbb kért mappa filmjei: azonosító, útvonal (a sor újraindítás után is ismerje)
+    struct Series { std::string title; Voice audio, sub; };
+    std::vector<Series> series_;   // elöl a legutóbb használt; title: egy része
     bool resume_ = true;
     bool night_ = false;
     Settings subStyle_;                               // ami eltér az alapértéktől
@@ -276,6 +288,9 @@ private:
     std::string detailsJson_;          // a "loaded" adatai (ellenőrizve, újraírva)
     size_t chapters_ = 0;
     std::string cropJson_;             // a csíkok keresésének eredménye a gazdától
+    struct Track { int id; bool audio; VideoStore::Voice voice; };
+    std::vector<Track> tracks_;        // a hang- és feliratsávok
+    void keepVoiceLocked(const std::string& key);   // a sorozat többi részének
     std::vector<int> textSubs_;        // a szöveges feliratsávok: második feliratnak csak ilyen választható
     std::map<std::string, std::string> settings_;   // a beállított kulcsok JSON-értéke
     std::string audioFile_;            // a külön hangfájl útvonala; az állapotba csak a neve kerül

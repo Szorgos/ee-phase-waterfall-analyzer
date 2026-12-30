@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -717,6 +718,54 @@ static void testSeries() {
     r.q.command("stop", 0);
 }
 
+/** Sorozat: az egyik részen választott nyelv a többi résznek is szól, ha ahhoz nincs saját; a program újraindítása után is. */
+static void testSeriesVoice() {
+    std::printf("[9e] A sorozat nyelve\n");
+    const auto name = [](const char* n) { std::ofstream(g_dir / fs::path(std::u8string(n, n + std::strlen(n)))) << "x"; return std::string(n); };
+    const std::string e1 = name("Sziget S01E01.mkv"), e2 = name("Sziget S01E02.mkv"), e3 = name("Sziget S02E01.mkv"), other = name("Hegyek S01E01.mkv");
+    std::string saved;
+    const auto run = [&](const std::function<void(Rig&, const std::function<void(const std::string&)>&, const std::function<json::Value(const std::string&)>&)>& body) {
+        Rig r; r.host(",\"features\":[\"remember\"]");
+        if (!saved.empty()) r.store.load(saved);
+        r.a.tracks = ",\"aid\":1,\"sid\":1,\"tracks\":[{\"id\":1,\"kind\":\"audio\",\"lang\":\"eng\"},{\"id\":2,\"kind\":\"audio\",\"lang\":\"hun\",\"title\":\"Szinkron\"},{\"id\":1,\"kind\":\"sub\",\"lang\":\"hun\"}]";
+        body(r, [&](const std::string& s) { r.ctl.set(J("{" + s + "}"), false); },
+             [&](const std::string& n) { r.q.clear(); waitUntil([&] { return r.status() == "idle"; }); r.q.play({ r.v(n) }, 0); r.videoPlays(0); return J(r.a.last("video_open")); });
+        r.q.clear();
+        waitUntil([&] { return r.status() == "idle"; });
+        saved = r.store.doc();
+    };
+    const auto lang = [](const json::Value& o, const char* k) { return o.get(k) ? o.get(k)->get("lang")->str + "/" + o.get(k)->get("title")->str : std::string(); };
+    run([&](Rig&, const auto& set, const auto& open) {
+        CHECK(lang(open(e1), "likeAudio").empty(), "amíg nincs választás, nincs mit átvinni");
+        set("\"key\":\"aid\",\"value\":2");
+        set("\"key\":\"sid\",\"value\":-1");
+        const json::Value o = open(e2);
+        CHECK(lang(o, "likeAudio") == "hun/Szinkron" && !o.get("likeSub") && o.get("aid")->num == 0 && o.get("sid")->num == -1, "a következő rész megkapja a hang nyelvét és nevét, és a felirat kikapcsolva marad");
+        CHECK(lang(open(other), "likeAudio").empty() && open(other).get("sid")->num == 0 && lang(open("film.mkv"), "likeAudio").empty(), "más sorozat és külön film nem");
+    });
+    run([&](Rig& r, const auto& set, const auto& open) {
+        CHECK(lang(open(e3), "likeAudio") == "hun/Szinkron", "újraindítás után, a következő évadnál is él");
+        CHECK(r.store.settings(r.v(e3).id).empty(), "az átvett nyelv nem lesz a rész saját beállítása");
+        set("\"key\":\"sid\",\"value\":1");
+        CHECK(lang(open(e2), "likeSub") == "hun/", "a legutóbbi választás számít");
+        const json::Value own = open(e1);
+        CHECK(own.get("aid")->num == 2 && own.get("sid")->num == -1 && lang(own, "likeAudio").empty() && !own.get("likeSub"), "akinek saját választása van, az azt kapja");
+        set("\"key\":\"aid\",\"value\":0");
+        CHECK(lang(open(e2), "likeAudio").empty(), "automatikusra állítva nincs mit átvinni");
+        QueueItem net;
+        std::string e;
+        r.store.addUrl("https://pelda.hu/Titkos%20S01E01.mkv", net, &e);
+        r.q.clear();
+        waitUntil([&] { return r.status() == "idle"; });
+        r.q.play({ net }, 0);
+        r.videoPlays(0);
+        set("\"key\":\"aid\",\"value\":2");
+        CHECK(r.ctl.stateJson().find("\"aid\":2") != std::string::npos && r.store.doc().find("Titkos") == std::string::npos, "hálózati film neve nem kerül a lemezre");
+    });
+    VideoStore bad;
+    CHECK(bad.load("{\"items\":[],\"series\":[{\"title\":5},[],{\"title\":\"A S01E01\",\"audio\":{\"lang\":7}},3]}") && bad.seriesVoice("A S01E02", true).empty(), "elrontott mentés: nem számít");
+}
+
 /** Egyetlen film indítása: a mappájának többi filmje is a sorba kerül, és léptetni lehet köztük. Külön filmek: magától egyik sem indul. */
 static void testBeside() {
     std::printf("[9c] A film mappája a sorban\n");
@@ -1181,6 +1230,7 @@ int main() {
     testLibraryVideo();
     testBeside();
     testSeries();
+    testSeriesVoice();
     testUrl();
     testLiveCap();
     testRemembered();

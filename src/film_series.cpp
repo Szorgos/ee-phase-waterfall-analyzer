@@ -131,12 +131,21 @@ bool parse(const std::string& name, Part& p) {
     return false;
 }
 
+bool together(const std::string& x, const std::string& y, Part& a, Part& b) {
+    return parse(x, a) && parse(y, b) && a.series == b.series && (a.season < 0) == (b.season < 0) && a.bare == b.bare &&
+           !(a.bare && a.year && b.year && a.year != b.year);
+}
+
 } // namespace
+
+bool sameSeries(const std::string& x, const std::string& y) {
+    Part a, b;
+    return together(x, y, a, b);
+}
 
 bool seriesFollows(const std::string& prev, const std::string& next) {
     Part a, b;
-    if (!parse(prev, a) || !parse(next, b) || a.series != b.series || (a.season < 0) != (b.season < 0) || a.bare != b.bare) return false;
-    if (a.bare && a.year && b.year && a.year != b.year) return false;
+    if (!together(prev, next, a, b)) return false;
     if (a.season != b.season) return b.season == a.season + 1 && b.first <= 1;
     return b.first == a.last + 1;
 }
