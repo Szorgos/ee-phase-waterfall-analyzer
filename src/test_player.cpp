@@ -29,6 +29,7 @@
 #include "playlists.hpp"
 #include "smart_lists.hpp"
 #include "test_tmpdir.hpp"
+#include "volume_store.hpp"
 #ifdef _WIN32
 #include "../windows/engine/player_output_wasapi.hpp"
 #else
@@ -5735,6 +5736,65 @@ static void testOutputHeldBack() {
     CHECK(!ok && p.state() == FilePlayer::State::Idle && !p.outputHeld(), "más nyitási hibánál változatlan: hibát ad, nincs betöltött szám");
 }
 
+/** [28] A digitális hangerő túléli az újraindítást, és az első minta is ezen a szinten megy ki. */
+static void testVolumeStore() {
+    std::printf("\n[28] A digitális hangerő megőrzése két indítás között\n");
+    using Store = player::VolumeStore;
+    using namespace std::chrono_literals;
+    const auto t0 = Store::Clock::now();
+    const std::string file = tmpPath("aq_player_volume.json");
+    int writes = 0;
+    const auto save = [&](const std::string& d) { ++writes; std::ofstream f(file, std::ios::binary); f << d; return f.good(); };
+    const auto text = [&] { const auto b = readFile(file); return std::string(b.begin(), b.end()); };
+    {
+        Store s(save);
+        CHECK(!s.load(""), "nincs mentett érték: marad az alapértelmezett");
+        for (int i = 0; i <= 60; ++i) { s.changed(1.0 - i * 0.01, false, t0 + i * 10ms); s.poll(false, t0 + i * 10ms); }   // húzás
+        CHECK(writes == 0, "a csúszka húzása közben nincs írás");
+        s.poll(false, t0 + 600ms + 599ms);
+        const int early = writes;
+        s.poll(false, t0 + 600ms + 601ms);
+        s.poll(false, t0 + 5000ms);
+        CHECK(early == 0 && writes == 1 && text() == "{\"level\":0.4000,\"muted\":false}", "az utolsó érték 0,6 s nyugalom után egyszer íródik ki (%s)", text().c_str());
+        s.changed(0.4, true, t0 + 6000ms);
+        s.poll(true, t0 + 6000ms);
+        CHECK(writes == 2 && text() == "{\"level\":0.4000,\"muted\":true}", "leálláskor azonnal (némítással)");
+        s.changed(0.4, false, t0 + 7000ms);
+        s.poll(true, t0 + 7000ms);
+    }
+    const auto firstPeak = [](const std::optional<Store::Value>& v) {   // „újraindított motor”: új lánc, visszaállítás, első blokk
+        auto dsp = std::make_unique<ChainPlayerDsp>(transparentParams());
+        if (v) dsp->setVolume(v->level, v->muted ? 1 : 0);
+        dsp->prepare(44100, 64, 0);
+        std::vector<float> x(128, 0.5f);
+        float first = 0, all = 0;
+        for (int b = 0; b < 20; ++b) {
+            std::fill(x.begin(), x.end(), 0.5f);
+            dsp->process(x.data(), 64);
+            for (size_t i = 0; i < x.size(); ++i) { all = std::max(all, std::fabs(x[i])); if (b == 0 && i < 2) first = std::max(first, std::fabs(x[i])); }
+        }
+        return std::pair<float, float>{ first, all };
+    };
+    Store again(save);
+    const auto v = again.load(text());
+    const auto [first, all] = firstPeak(v);
+    const float want = 0.5f * std::pow(10.0f, -30.0f / 20.0f);
+    CHECK(v && std::abs(v->level - 0.4) < 1e-9 && !v->muted && first <= want * 1.0001f && all <= want * 1.0001f && all >= want * 0.999f,
+          "újraindítás után egyetlen minta sem hangosabb a mentett -30 dB-nél: az első %.6f, a legnagyobb %.6f (határ %.6f)", first, all, want);
+    const auto muted = firstPeak(Store::Value{ 0.4, true });
+    CHECK(muted.second == 0.0f, "mentett némításnál az első mintától csend");
+    const int before = writes;
+    again.poll(true, t0 + 9000ms);
+    CHECK(writes == before, "a visszaállított értéket nem írja ki újra");
+    bool bad = true;
+    for (const char* d : { "", "{", "[]", "{}", "{\"level\":\"0.4\"}", "{\"level\":-0.1}", "{\"level\":1.5}", "{\"level\":1e999}", "{\"level\":0.4,\"muted\":3}" }) bad = bad && !Store::parse(d);
+    CHECK(bad && firstPeak(std::nullopt).second == 0.5f, "hibás vagy tartományon kívüli tartalom: nincs érték, a mai viselkedés marad");
+    CHECK(Store::format({ 0.0, false }) == "{\"level\":0.0000,\"muted\":false}" && Store::format({ 1.0, false }) == "{\"level\":1.0000,\"muted\":false}" &&
+              Store::format({ 0.055, false }) == "{\"level\":0.0550,\"muted\":false}", "a kiírt alak pontos");
+    std::error_code ec;
+    fs::remove(file, ec);
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -5795,6 +5855,7 @@ int main(int argc, char** argv) {
     testUpsampleTapsDraining();
     testFlushedFilterNewInput();
     testOutputHeldBack();
+    testVolumeStore();
     preloadTests();
     testOpenOptionsSnapshot();
     return finish();

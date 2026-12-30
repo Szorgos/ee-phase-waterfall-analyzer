@@ -99,6 +99,7 @@ public:
         pauseFade_.clear();
         chain_.setSampleRate(rate);
         chain_.reset();
+        chain_.snapOutputGain();
         chain_.requestFlush();           // új hangfolyam (pl. más formátumú szám): a konvolver előző utózengése se szóljon
         rate_ = rate;
         bits_ = ditherBits;

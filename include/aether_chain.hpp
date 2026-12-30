@@ -462,6 +462,11 @@ public:
      */
     void setOutputGain(float g) { outGainTarget_.store(std::clamp(g, 0.0f, 1.0f), std::memory_order_relaxed); }
     float outputGain() const { return outGainTarget_.load(std::memory_order_relaxed); }
+    /**
+     * Új hangfolyam: a hangerő rögtön a beállított értéken indul, nem az előzőről (első nyitáskor 100 %-ról) úszik be. Csak
+     * álló feldolgozásnál (prepare).
+     */
+    void snapOutputGain() { outGainCur_ = outGainTarget_.load(std::memory_order_relaxed); }
 
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
