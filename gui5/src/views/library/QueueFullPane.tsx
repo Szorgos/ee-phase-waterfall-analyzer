@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref }
 import {
   ArrowDown,
   ArrowUp,
+  ListPlus,
   Play,
   Repeat,
   Repeat1,
@@ -10,15 +11,18 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { contextMenuProps, type ActionMenuEntry } from "@/components/ActionMenu";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { formatDuration } from "@/components/PlayerBar";
 import { PromptDialog } from "@/components/PromptDialog";
 import { translate, type LangCode } from "@/i18n";
 import { ReasonButton } from "@/components/ReasonButton";
 import { useAppStore } from "@/store/appStore";
+import { itemTarget } from "@/store/libraryTargets";
 import { usePlayerStore, type QueueItem } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { Cover } from "./AlbumsPane";
+import { listEntries, useMenuCtx } from "./libraryMenu";
 import { LongList, rowAttrs, type RowSlot } from "./LongList";
 
 /** A sorok magassága (px), a zenetar.css szerint: .aq-zt-szam-nagy, illetve a szóló szám 72 px-es sora 4 px margóval. */
@@ -150,9 +154,26 @@ const QueueRow = memo(function QueueRow({
   const t = (key: string) => translate(lang, key);
   const idx = slot.index;
   const isCurrent = state === "now";
+  const ctx = useMenuCtx();
+  const entries = (): ActionMenuEntry[] => {
+    const tg = itemTarget(item);
+    return [
+      { id: "play", label: t("lib.play"), icon: <Play size={13} />, onSelect: () => onJump(idx) },
+      ...(tg ? [{ id: "addlist", label: t("lib.addTo"), icon: <ListPlus size={13} />, separatorBefore: true, children: listEntries([tg], ctx) }] : []),
+      { id: "up", label: t("lib.moveUp"), icon: <ArrowUp size={13} />, separatorBefore: true, disabled: idx === 0, onSelect: () => onMove(idx, idx - 1) },
+      { id: "down", label: t("lib.moveDown"), icon: <ArrowDown size={13} />, disabled: idx === slot.size - 1, onSelect: () => onMove(idx, idx + 1) },
+      { id: "remove", label: t("lib.remove"), icon: <X size={13} />, separatorBefore: true, onSelect: () => onRemove(idx) },
+    ];
+  };
   const sub = [item.artist, item.album].filter(Boolean).join(" — ");
   return (
-    <div ref={rowRef} className="aq-zt-szam aq-zt-szam-nagy aq-zt-ssor aq-zt-ramutato" data-state={state} {...rowAttrs(slot)}>
+    <div
+      ref={rowRef}
+      className="aq-zt-szam aq-zt-szam-nagy aq-zt-ssor aq-zt-ramutato"
+      data-state={state}
+      {...contextMenuProps(t("lib.more"), entries)}
+      {...rowAttrs(slot)}
+    >
       <button
         type="button"
         className="aq-zt-szam-fo"

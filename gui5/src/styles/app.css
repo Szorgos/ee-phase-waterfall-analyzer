@@ -1603,6 +1603,44 @@ textarea.aq-text-input {
   color: var(--danger);
 }
 
+/* Halk felirat, almenü nyila és csoportcím a menüben */
+.aq-menu-ikon {
+  display: inline-flex;
+  flex: none;
+}
+
+.aq-menu-jobb {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 18px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-subtle);
+}
+
+[dir="rtl"] .aq-menu-nyil {
+  transform: scaleX(-1);
+}
+
+.aq-menu-fej {
+  padding: 5px 10px 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-subtle);
+}
+
+.aq-menu-item[data-popup-open] {
+  background-color: var(--surface-2);
+}
+
+/* Sok saját listánál a menü görget, és nem lóg ki az ablakból */
+.aq-menu-hosszu {
+  max-width: 320px;
+  max-height: min(420px, var(--available-height));
+  overflow-y: auto;
+}
+
 .aq-menu-sep {
   height: 1px;
   margin: 4px 2px;

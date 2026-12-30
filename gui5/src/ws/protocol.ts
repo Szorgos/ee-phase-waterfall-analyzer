@@ -886,6 +886,22 @@ export interface SmartRuleCondition {
   value?: string | number;
 }
 
+/** Több forrás egy üzenetben (caps „playlist_edit”); `deep`: a mappa almappái, `films`: a mappa filmjei is. */
+export interface LibrarySource {
+  source: "album" | "folder" | "tracks" | "videos" | "playlist";
+  id?: string;
+  ids?: string[];
+  deep?: boolean;
+  films?: boolean;
+}
+
+/** Egy lista utolsó visszavonható változása (caps „playlist_edit”). */
+export interface PlaylistUndo {
+  step: number;
+  op: "add" | "remove" | "move";
+  count: number;
+}
+
 export interface SmartPlaylistRules {
   match: "all" | "any";
   sort: "added" | "lastPlayed" | "plays" | "year" | "artist" | "album" | "title" | "duration" | "random";
@@ -2514,10 +2530,12 @@ export type ClientMessage =
   | { type: "library_art"; id: string }
   | { type: "queue_get" }
   | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos" | "url"; url?: string; id?: string; ids?: string[]; start?: string; paths?: string[] }
+  | { type: "queue_play"; sources: LibrarySource[]; start?: string; fromStart?: boolean }
   | { type: "player_open"; path: string }
   | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
   | { type: "queue_jump"; index: number }
-  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks" | "files"; id?: string; ids?: string[]; paths?: string[] }
+  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks" | "files" | "videos"; id?: string; ids?: string[]; paths?: string[] }
+  | { type: "queue_add"; next: boolean; sources: LibrarySource[] }
   | { type: "queue_remove"; index: number }
   | { type: "queue_move"; from: number; to: number }
   | { type: "queue_clear" }
@@ -2531,13 +2549,21 @@ export type ClientMessage =
       source?: "queue" | "album" | "folder" | "tracks";
       id?: string;
       ids?: string[];
+      sources?: LibrarySource[];
+      /** Rövid válasz (`playlist_result`) a teljes lista helyett */
+      brief?: boolean;
       rules?: SmartPlaylistRules;
     }
   | { type: "playlist_update"; id: string; name?: string; rules?: SmartPlaylistRules }
   | { type: "playlist_delete"; id: string }
-  | { type: "playlist_add"; id: string; source: "album" | "folder" | "tracks"; ids?: string[]; position?: number }
-  | { type: "playlist_remove"; id: string; indices: number[] }
+  /** `id` a lista azonosítója, ezért album és mappa csak a `sources` elemeként adható hozzá */
+  | { type: "playlist_add"; id: string; source: "tracks"; ids: string[]; position?: number }
+  | { type: "playlist_add"; id: string; sources: LibrarySource[]; position?: number; rev?: number; brief?: boolean }
+  | { type: "playlist_undo"; id: string; step?: number; brief?: boolean }
+  | { type: "playlist_remove"; id: string; indices: number[]; rev?: number }
   | { type: "playlist_move"; id: string; from: number; to: number }
+  /** caps „playlist_edit”: `before` a mozgatás előtti sorszám (az elemszám: a lista vége) */
+  | { type: "playlist_move"; id: string; indices: number[]; before: number; rev?: number }
   | { type: "radio_list" }
   | { type: "radio_play"; id: string }
   | { type: "radio_stop" }
