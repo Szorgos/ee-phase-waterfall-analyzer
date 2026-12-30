@@ -3,6 +3,8 @@
 /* A WAV / AIFF dekóder alapból 384 kHz-ig fogad el fájlt; a nagy felbontás 705,6 / 768 kHz-ig */
 #define DRWAV_MAX_SAMPLE_RATE 768000
 #include "dr_wav.h"
+/* Lebegőpontos kimenet: a hang nem kerekítődik 16 bitre */
+#define DR_MP3_FLOAT_OUTPUT
 #define DR_MP3_IMPLEMENTATION
 #include "dr_mp3.h"
 #include "stb_vorbis.c"

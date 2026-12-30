@@ -294,6 +294,7 @@ typedef struct
 {
     float mdct_overlap[2][9*32], qmf_state[15*2*32];
     int reserv, free_format_bytes;
+    drmp3_uint32 mdct_short[2];     /* Aqulify: bit b: the overlap of subband b was left by a start or short block (see drmp3_L3_imdct_gr) */
     drmp3_uint8 header[4], reserv_buf[511];
     drmp3dec_scratch scratch;
 } drmp3dec;
@@ -895,7 +896,7 @@ static int drmp3_hdr_padding(const drmp3_uint8 *h)
 }
 
 #ifndef DR_MP3_ONLY_MP3
-static const drmp3_L12_subband_alloc *drmp3_L12_subband_alloc_table(const drmp3_uint8 *hdr, drmp3_L12_scale_info *sci)
+static const drmp3_L12_subband_alloc *drmp3_L12_subband_alloc_table(const drmp3_uint8 *hdr, drmp3_L12_scale_info *sci, int frame_bytes)
 {
     const drmp3_L12_subband_alloc *alloc;
     int mode = DRMP3_HDR_GET_STEREO_MODE(hdr);
@@ -916,9 +917,9 @@ static const drmp3_L12_subband_alloc *drmp3_L12_subband_alloc_table(const drmp3_
         static const drmp3_L12_subband_alloc g_alloc_L2M1[] = { { 0, 4, 3 }, { 16, 4, 8 }, { 32, 3, 12 }, { 40, 2, 7 } };
         int sample_rate_idx = DRMP3_HDR_GET_SAMPLE_RATE(hdr);
         unsigned kbps = drmp3_hdr_bitrate_kbps(hdr) >> (int)(mode != DRMP3_MODE_MONO);
-        if (!kbps) /* free-format */
+        if (!kbps) /* free-format; Aqulify: the table goes by the real bitrate, from the frame size (it was always the one for 192 kbps) */
         {
-            kbps = 192;
+            kbps = (unsigned)(frame_bytes - drmp3_hdr_padding(hdr))*drmp3_hdr_sample_rate_hz(hdr)/144000 >> (int)(mode != DRMP3_MODE_MONO);
         }
 
         alloc = g_alloc_L2M1;
@@ -975,7 +976,7 @@ static void drmp3_L12_read_scale_info(const drmp3_uint8 *hdr, drmp3_bs *bs, drmp
         0,17,18, 3,19,4,5, 6,7, 8, 9,10,11,12,13,14,
         0, 2, 3, 4, 5,6,7, 8,9,10,11,12,13,14,15,16
     };
-    const drmp3_L12_subband_alloc *subband_alloc = drmp3_L12_subband_alloc_table(hdr, sci);
+    const drmp3_L12_subband_alloc *subband_alloc = drmp3_L12_subband_alloc_table(hdr, sci, bs->limit/8 + DRMP3_HDR_SIZE);
 
     int i, k = 0, ba_bits = 0;
     const drmp3_uint8 *ba_code_tab = g_bitalloc_code_tab;
@@ -1783,12 +1784,26 @@ static void drmp3_L3_change_sign(float *grbuf)
             grbuf[i] = -grbuf[i];
 }
 
-static void drmp3_L3_imdct_gr(float *grbuf, float *overlap, unsigned block_type, unsigned n_long_bands)
+/*
+Aqulify: the saved overlap is unwindowed, and the window of the current block was applied to it. That is only right when the previous
+block ended with the matching half window. Around mixed blocks it need not: a start or stop block without the mixed flag has the
+short-type half in subbands 0-1 as well, while the mixed block uses the normal window there. The difference is added afterwards;
+matching blocks give the same bits as before.
+*/
+static void drmp3_L3_imdct_gr(float *grbuf, float *overlap, unsigned block_type, unsigned n_long_bands, drmp3_uint32 *prev_short)
 {
     static const float g_mdct_window[2][18] = {
         { 0.99904822f,0.99144486f,0.97629601f,0.95371695f,0.92387953f,0.88701083f,0.84339145f,0.79335334f,0.73727734f,0.04361938f,0.13052619f,0.21643961f,0.30070580f,0.38268343f,0.46174861f,0.53729961f,0.60876143f,0.67559021f },
         { 1,1,1,1,1,1,0.99144486f,0.92387953f,0.79335334f,0,0,0,0,0,0,0.13052619f,0.38268343f,0.60876143f }
     };
+    const drmp3_uint32 upper = 0xFFFFFFFFu << n_long_bands;
+    const drmp3_uint32 cur = (block_type == DRMP3_SHORT_BLOCK_TYPE || block_type == DRMP3_STOP_BLOCK_TYPE) ? upper : 0;
+    const drmp3_uint32 differ = *prev_short ^ cur;
+    float *out = grbuf, saved[9*32];
+    if (differ)
+    {
+        DRMP3_COPY_MEMORY(saved, overlap, sizeof(saved));
+    }
     if (n_long_bands)
     {
         drmp3_L3_imdct36(grbuf, overlap, g_mdct_window[0], n_long_bands);
@@ -1799,6 +1814,24 @@ static void drmp3_L3_imdct_gr(float *grbuf, float *overlap, unsigned block_type,
         drmp3_L3_imdct_short(grbuf, overlap, 32 - n_long_bands);
     else
         drmp3_L3_imdct36(grbuf, overlap, g_mdct_window[block_type == DRMP3_STOP_BLOCK_TYPE], 32 - n_long_bands);
+    if (differ)
+    {
+        int b, i;
+        for (b = 0; b < 32; b++)
+        {
+            const float *w, *used;
+            if (!((differ >> b) & 1))
+                continue;
+            w = g_mdct_window[(*prev_short >> b) & 1];
+            used = g_mdct_window[(cur >> b) & 1];
+            for (i = 0; i < 9; i++)
+            {
+                out[18*b + i]      += saved[9*b + i]*(w[i] - used[i]);
+                out[18*b + 17 - i] += saved[9*b + i]*(w[9 + i] - used[9 + i]);
+            }
+        }
+    }
+    *prev_short = (block_type == DRMP3_SHORT_BLOCK_TYPE || block_type == 1) ? upper : 0;    /* 1: start block */
 }
 
 static void drmp3_L3_save_reservoir(drmp3dec *h, drmp3dec_scratch *s)
@@ -1858,7 +1891,7 @@ static void drmp3_L3_decode(drmp3dec *h, drmp3dec_scratch *s, drmp3_L3_gr_info *
         }
 
         drmp3_L3_antialias(s->grbuf[ch], aa_bands);
-        drmp3_L3_imdct_gr(s->grbuf[ch], h->mdct_overlap[ch], gr_info->block_type, n_long_bands);
+        drmp3_L3_imdct_gr(s->grbuf[ch], h->mdct_overlap[ch], gr_info->block_type, n_long_bands, &h->mdct_short[ch]);
         drmp3_L3_change_sign(s->grbuf[ch]);
     }
 }

@@ -758,7 +758,10 @@ public:
         return true;
     }
     size_t decode(float* out, size_t frames) override {
-        return static_cast<size_t>(drmp3_read_pcm_frames_f32(&mp3_, frames, out));
+        const size_t n = static_cast<size_t>(drmp3_read_pcm_frames_f32(&mp3_, frames, out));
+        // a tömörítés túllövése nem lehet hangosabb a teljes kivezérlésnél; sérült adatból nem szám is jöhet
+        for (size_t i = 0; i < n * ch; ++i) out[i] = std::isfinite(out[i]) ? std::clamp(out[i], -1.0f, 1.0f) : 0.0f;
+        return n;
     }
     size_t pending() const override { return mp3_.dataSize; }
 

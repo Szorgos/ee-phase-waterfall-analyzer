@@ -7204,9 +7204,8 @@ static void testDamage580Fixes() {
             auto d = openDecoder(f), quick = openDecoder(f, nullptr, true);
             const auto y = readAll(d.get());
             const bool head = d && quick && ref && d->sampleRate() == 44100 && d->channels() == 2 && d->bitsPerSample() == 0 && d->totalFrames() == ref->totalFrames();
-            // Hibás (túl nagy) hosszal a hang utáni LIST-blokk is a folyamban marad: a dr_mp3 ettől az utolsó keretet elhagyja, zaj nem lesz
-            const size_t tail = len == 0xFFFFFFFFu ? 1152 * 2 : 0;
-            const bool same = x.size() > tail && y.size() >= x.size() - tail && y.size() <= x.size() && std::equal(y.begin(), y.end(), x.begin());
+            // Hibás (túl nagy) hosszal a hang utáni LIST-blokk is a folyamban marad: nem szólalhat meg
+            const bool same = !x.empty() && y == x;
             bool sought = d && d->seek(20000);
             const auto z = readAll(sought ? d.get() : nullptr);
             sought = sought && z.size() + 40000 == y.size() && std::equal(z.begin(), z.end(), y.begin() + 40000);
@@ -7709,6 +7708,202 @@ static void testFlac580() {
         }
     }
 }
+/**
+ * 5.8.0: MP3 és Layer II a saját keretkezelővel: címkék a hang előtt és után, összefűzött és sérült fájl, iTunSMPB, pontos tekerés,
+ * kiemelés, vegyes blokkok, szabad bitrátájú Layer II. Az adat a tests/data felvételéből és itt írt keretekből készül.
+ */
+static void testMp3580() {
+    std::printf("[5.8-M] MP3: címkék, vágás, sérült keretek, tekerés, vegyes blokkok\n");
+    const TestDir tmp("aq_mp3_580");
+    const std::string file = kData + "/player_stereo44.mp3";
+    TestBytes mp3 = readFile(file);
+    if (mp3.size() > 128) mp3.resize(mp3.size() - 128);        // az ID3v1 nélkül
+    std::vector<size_t> at;                                    // a keretek helye (44,1 kHz, változó bitráta); az első a Xing-keret
+    for (size_t p = 0; p + 4 <= mp3.size() && mp3[p] == 0xFF && mp3[p + 1] == 0xFB;) {
+        static constexpr uint32_t kKbps[16] = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };
+        at.push_back(p);
+        p += 144000u * kKbps[mp3[p + 2] >> 4] / 44100u + ((mp3[p + 2] >> 1) & 1u);
+    }
+    auto refDec = openDecoder(file);
+    const auto ref = readInChunks(refDec.get());
+    if (at.size() < 20 || std::memcmp(&mp3[36], "Xing", 4) != 0 || ref.size() != 44100 * 2) {
+        CHECK(false, "az MP3-tesztfájl szerkezete nem a várt (%zu keret, %zu minta)", at.size(), ref.size() / 2);
+        return;
+    }
+    const auto play = [&](const char* name, const TestBytes& b) { return readInChunks(openDecoder(tmp.write(name, b)).get()); };
+    const auto join = [](std::initializer_list<TestBytes> parts) { TestBytes b; for (const auto& p : parts) b.insert(b.end(), p.begin(), p.end()); return b; };
+    const auto id3 = [](const char* title, uint8_t flags, size_t pad) {   // ID3v2.4, egy TIT2 keret
+        TestBytes body{ 'T', 'I', 'T', '2', 0, 0, 0, static_cast<uint8_t>(1 + std::strlen(title)), 0, 0, 3 };
+        body.insert(body.end(), title, title + std::strlen(title));
+        body.resize(body.size() + pad, 0);
+        const auto size = static_cast<uint32_t>(body.size());
+        TestBytes b{ 'I', 'D', '3', 4, 0, flags, 0, 0, static_cast<uint8_t>(size >> 7), static_cast<uint8_t>(size & 0x7F) };
+        const TestBytes head = b;
+        b.insert(b.end(), body.begin(), body.end());
+        if (flags & 0x10) { b.insert(b.end(), head.begin(), head.end()); b[b.size() - 10] = '3'; b[b.size() - 9] = 'D'; b[b.size() - 8] = 'I'; }
+        return b;
+    };
+
+    // Layer II folyam: 48 kHz, 96 kbit/s, 288 bájtos keretek; csak a legalsó sáv szól; sztereó és joint keretek váltakoznak
+    const auto layer2 = [](bool freeFormat) {
+        TestBytes out;
+        for (int f = 0; f < 12; ++f) {
+            const bool joint = f % 4 == 1;
+            BitWriter w;
+            w.put(0xFFFD0000u | (freeFormat ? 0x0400u : 0x6400u) | (joint ? 0x40u : 0u), 32);
+            for (int sb = 0; sb < 8; ++sb) for (int c = 0; c < (joint && sb >= 4 ? 1 : 2); ++c) w.put(sb == 0 ? 4 : 0, sb < 2 ? 4 : 3);
+            for (int c = 0; c < 2; ++c) w.put(2, 2);
+            for (int c = 0; c < 2; ++c) w.put(9, 6);
+            for (int s = 0; s < 36; s += 3) for (int c = 0; c < 2; ++c) for (int k = 0; k < 3; ++k) w.put(((s + k) / 6) & 1 ? 12 : 2, 4);
+            w.out.resize(288, 0);
+            out.insert(out.end(), w.out.begin(), w.out.end());
+        }
+        return out;
+    };
+
+    // --- 1. Lebegőpontos kimenet, teljes kivezérlésen belül; tekerés bitre pontosan, a keretek bármely pontjára
+    {
+        const bool fine = std::any_of(ref.begin(), ref.end(), [](float v) { return v * 32768.0f != std::floor(v * 32768.0f); });
+        const bool inside = std::all_of(ref.begin(), ref.end(), [](float v) { return std::fabs(v) <= 1.0f; });
+        CHECK(fine && inside, "a hang nem kerekítődik 16 bitre, és nem megy teljes kivezérlés fölé");
+        const std::string bad = checkSeeks(refDec.get(), ref, { 20000, 0, 1, 46, 47, 48, 1151, 1152, 1200, 5000, 30001, 43999, 44099, 44100 });
+        CHECK(bad.empty(), "tekerés 14 helyre: bitre ugyanaz, mint folyamatosan%s", bad.c_str());
+    }
+
+    // --- 2. Címkék a hang után és előtt: a hang ugyanaz, egyetlen bájtjuk sem szólal meg
+    {
+        // A címkék tartalma itt valódi MP3-keretekből áll: ha a dekóder nem ugorja át őket, megszólalnak
+        const TestBytes frames(mp3.begin() + static_cast<std::ptrdiff_t>(at[1]), mp3.end());
+        const auto put32 = [](TestBytes& b, size_t p, size_t v) { for (size_t i = 0; i < 4; ++i) b[p + i] = static_cast<uint8_t>(v >> (8 * i)); };
+        TestBytes item{ 0, 0, 0, 0, 2, 0, 0, 0, 'A', 'd', 'a', 't', 0 };
+        put32(item, 0, frames.size());
+        TestBytes ape{ 'A', 'P', 'E', 'T', 'A', 'G', 'E', 'X', 0xD0, 7, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0 };
+        put32(ape, 12, 32 + item.size() + frames.size());
+        const TestBytes apeTag = join({ ape, item, frames, ape });
+        TestBytes v1(128, 0);
+        std::memcpy(v1.data(), "TAG", 3);
+        std::memcpy(v1.data() + 3, "\xFF\xFB\x90\x64", 4);     // keretfejlécnek látszó cím
+        const std::string begin = "LYRICSBEGIN", end = "000000LYRICS200";
+        const TestBytes lyrics = join({ TestBytes(begin.begin(), begin.end()), frames, TestBytes(end.begin(), end.end()) });
+        CHECK(play("ape.mp3", join({ mp3, apeTag })) == ref && play("ape_v1.mp3", join({ mp3, apeTag, v1 })) == ref, "APEv2, illetve APEv2 és ID3v1 a végén");
+        TestBytes lyr2 = lyrics;
+        {
+            char n[7];
+            std::snprintf(n, sizeof(n), "%06zu", lyrics.size() - 15);
+            std::memcpy(lyr2.data() + lyr2.size() - 15, n, 6);
+        }
+        CHECK(play("lyrics.mp3", join({ mp3, lyr2, v1 })) == ref, "Lyrics3v2 és ID3v1 a végén");
+        auto d = openDecoder(tmp.write("hatul.mp3", join({ mp3, id3("Hatul", 0x10, 0) })));
+        CHECK(readInChunks(d.get()) == ref && d && d->tags().title == "Hatul", "ID3v2.4 a fájl végén: a címe is megvan (%s)", d ? d->tags().title.c_str() : "");
+        d = openDecoder(tmp.write("ketto.mp3", join({ id3("Elso", 0, 300), id3("Masodik", 0x10, 50), mp3 })));
+        CHECK(readInChunks(d.get()) == ref && d && d->tags().title == "Elso", "két ID3v2 egymás után, az egyik lábléccel");
+        TestBytes shortTag = id3("Rovid", 0, 700);
+        shortTag[8] = 1;                                       // a valódinál kisebb méret: nullák maradnak a hang előtt
+        CHECK(play("rovid.mp3", join({ shortTag, mp3 })) == ref, "túl kicsire írt ID3v2-méret: a vágás akkor is pontos");
+    }
+
+    // --- 3. Szünetmentes vágás: CRC-s Info-keret, iTunSMPB, két összefűzött fájl
+    {
+        TestBytes b = mp3;
+        b[1] = 0xFA;                                           // CRC jelölve, a „Xing” mégis a CRC nélküli helyen áll (LAME)
+        CHECK(play("crc.mp3", b) == ref, "CRC-s Xing-keret: nem szólal meg, és a vágás érvényes");
+        const TestBytes bare(mp3.begin() + static_cast<std::ptrdiff_t>(at[1]), mp3.end());
+        const size_t raw = (at.size() - 1) * 1152;
+        CHECK(play("csupasz.mp3", bare).size() == raw * 2, "fejléc nélkül vágatlan (%zu keret)", raw);
+        char text[128];
+        std::snprintf(text, sizeof(text), " 00000000 00000240 %08X %016X 00000000", static_cast<unsigned>(raw - 576 - 44100), 44100u);
+        TestBytes comm{ 'C', 'O', 'M', 'M', 0, 0, 0, 0, 0, 0, 0, 'e', 'n', 'g', 'i', 'T', 'u', 'n', 'S', 'M', 'P', 'B', 0 };
+        comm.insert(comm.end(), text, text + std::strlen(text));
+        comm[7] = static_cast<uint8_t>(comm.size() - 10);
+        const TestBytes head{ 'I', 'D', '3', 3, 0, 0, 0, 0, 0, static_cast<uint8_t>(comm.size()) };
+        CHECK(comm.size() < 128 && play("smpb.mp3", join({ head, comm, bare })) == ref, "iTunSMPB: ugyanaz a vágás, mint a LAME-fejlécből");
+        auto d = openDecoder(tmp.write("ketszer.mp3", join({ mp3, mp3 })));
+        const auto x = readInChunks(d.get());
+        CHECK(d && d->totalFrames() == 2 * 44100 && x.size() == 4 * 44100 && std::equal(ref.begin(), ref.end(), x.begin()) && std::equal(ref.begin(), ref.end(), x.begin() + 2 * 44100),
+              "két összefűzött fájl: mindkettő végigszól, a varratnál szünet nélkül (%zu keret)", x.size() / 2);
+        const std::string bad = checkSeeks(d.get(), x, { 60000, 44100, 44099, 44200, 10 });
+        CHECK(bad.empty(), "tekerés az összefűzött fájlban%s", bad.c_str());
+    }
+
+    // --- 4. Sérült és széttolt keretek
+    {
+        TestBytes gaps, b;
+        for (size_t k = 0; k < at.size(); ++k) {
+            gaps.insert(gaps.end(), mp3.begin() + static_cast<std::ptrdiff_t>(at[k]), k + 1 < at.size() ? mp3.begin() + static_cast<std::ptrdiff_t>(at[k + 1]) : mp3.end());
+            gaps.insert(gaps.end(), k % 3, 0);
+        }
+        CHECK(play("nullak.mp3", gaps) == ref, "0–2 nulla bájt a keretek között: a hang hiánytalan");
+        // Állandó bitrátájú folyamban (Layer II, 288 bájtos keretek) két keret bitrátája érvénytelen: a helyük megmarad
+        const TestBytes good = layer2(false);
+        TestBytes bad2 = good;
+        for (size_t k = 5; k < 7; ++k) bad2[k * 288 + 2] |= 0xF0;
+        const auto y = play("ep.mp2", good), x = play("hibas.mp2", bad2);
+        const size_t from = 5 * 1152 * 2, to = 7 * 1152 * 2, fade = 240 * 2, later = to + 1152 * 2;   // utána a szűrő fél ezredmásodperc múlva áll be
+        const auto it = [](const std::vector<float>& v, size_t i) { return v.begin() + static_cast<std::ptrdiff_t>(i); };
+        const bool ok = y.size() == 12 * 1152 * 2 && x.size() == y.size() && std::all_of(it(x, from), it(x, to), [](float v) { return v == 0.0f; }) &&
+                        std::equal(x.begin(), it(x, from - fade), y.begin()) && std::equal(it(x, later), x.end(), it(y, later)) && std::fabs(x[from - 1]) < 0.001f && std::fabs(x[to]) < 0.001f;
+        float peak = 0.0f, refPeak = 0.0f;
+        for (float v : x) peak = std::max(peak, std::fabs(v));
+        for (float v : y) refPeak = std::max(refPeak, std::fabs(v));
+        CHECK(ok && peak <= refPeak, "két hibás fejléc: lágy szélű csend a helyükön, a többi változatlan (%zu keret, csúcs %.3f / %.3f)", x.size() / 2, peak, refPeak);
+        b = mp3;
+        b.insert(b.end(), 4096, 0x5A);
+        CHECK(play("farok.mp3", b) == ref, "szemét a hang után: az utolsó keret is megszólal");
+        b.assign(mp3.begin() + static_cast<std::ptrdiff_t>(at[1]), mp3.begin() + static_cast<std::ptrdiff_t>(at[2]));
+        const auto one = play("egy.mp3", b);
+        CHECK(one.size() == 1152 * 2 && std::any_of(one.begin(), one.end(), [](float v) { return std::fabs(v) > 0.05f; }), "egyetlen keretből álló fájl");
+    }
+
+    // --- 5. 50/15 µs-os kiemelés jelzése: a magas hangok visszahalkulnak, semmi nem lesz hangosabb
+    {
+        TestBytes b = mp3;
+        for (const size_t p : at) b[p + 3] = static_cast<uint8_t>((b[p + 3] & 0xFC) | 1);
+        const auto x = play("kiemeles.mp3", b);
+        const auto level = [&](const std::vector<float>& v, int c, double f) { return 20 * std::log10(toneAmp(v, 2, static_cast<size_t>(c), 11025, 11025, f, 44100)); };
+        const auto want = [](double f) { const double w = 2 * kPi * f; return 10 * std::log10((1 + w * w * 225e-12) / (1 + w * w * 2500e-12)); };
+        const bool ok = x.size() == ref.size();
+        const double l = ok ? level(x, 0, 440) - level(ref, 0, 440) : 9, r = ok ? level(x, 1, 1000) - level(ref, 1, 1000) : 9;
+        CHECK(std::fabs(l - want(440)) < 0.02 && std::fabs(r - want(1000)) < 0.02, "kiemelés visszavonva: 440 Hz %.3f dB (várt %.3f), 1 kHz %.3f dB (várt %.3f)", l, want(440), r, want(1000));
+    }
+
+    // --- 6. Vegyes blokk ablaka: egy indító blokk lecsengése a legalsó sávokban nem függhet attól, hogy a következő, néma rövid blokk vegyes-e
+    {
+        const auto stream = [](bool mixedStart, bool mixedShort) {
+            BitWriter w;
+            w.put(0xFFFB90C0u, 32);
+            w.put(0, 9 + 5 + 4);
+            for (int gr = 0; gr < 2; ++gr) {
+                w.put(gr ? 0 : 5, 12); w.put(gr ? 0 : 1, 9); w.put(200, 8); w.put(0, 4); w.put(1, 1);
+                w.put(gr ? 2 : 1, 2); w.put(gr ? mixedShort : mixedStart, 1);
+                w.put(gr ? 0 : 1, 5); w.put(0, 5); w.put(0, 9); w.put(0, 3);
+            }
+            w.put(0, 3 + 2);                                    // egy (1, 1) pár, mindkettő pozitív
+            w.align();
+            w.out.resize(417, 0);
+            for (int i = 0; i < 2; ++i) {                       // két néma keret
+                BitWriter z;
+                z.put(0xFFFB90C0u, 32);
+                z.out.resize(417, 0);
+                w.out.insert(w.out.end(), z.out.begin(), z.out.end());
+            }
+            return w.out;
+        };
+        for (const bool start : { false, true }) {
+            const auto a = play("vegyes.mp3", stream(start, true)), b = play("tiszta.mp3", stream(start, false));
+            double diff = a.size() == b.size() && a.size() == 3 * 1152 ? 0.0 : 9.0, peak = 0.0;
+            for (size_t i = 0; diff < 9.0 && i < a.size(); ++i) { diff = std::max(diff, std::fabs(double(a[i]) - b[i])); peak = std::max(peak, std::fabs(double(b[i]))); }
+            CHECK(peak > 0.005 && peak < 0.9 && diff < peak * 1e-5, "%s indító blokk után a vegyes és a tiszta rövid blokk egyformán cseng le (csúcs %.4f, eltérés %.1e)", start ? "vegyes" : "tiszta", peak, diff);
+        }
+    }
+
+    // --- 7. Layer II szabad bitrátával: a kiosztási tábla a valódi bitráta (96 kbit/s) szerinti, sztereó és joint keretek váltakoznak
+    {
+        const auto a = play("szabad.mp2", layer2(true)), b = play("rendes.mp2", layer2(false));
+        float peak = 0.0f;
+        for (float v : b) peak = std::max(peak, std::fabs(v));
+        CHECK(b.size() == 12 * 1152 * 2 && peak > 0.02f && a == b, "szabad bitrátájú Layer II: ugyanaz, mint a jelölt 96 kbit/s (%zu keret)", a.size() / 2);
+    }
+}
 int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
@@ -7752,6 +7947,10 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
         testFlac580();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "mp3580") == 0) {      // csak az MP3 és a Layer II
+        testMp3580();
+        return finish();
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -7779,6 +7978,7 @@ int main(int argc, char** argv) {    std::setvbuf(stdout, nullptr, _IONBF, 0);  
     testDamage580Fixes();
     testApe580();
     testFlac580();
+    testMp3580();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
     testBeforePlayCallback();

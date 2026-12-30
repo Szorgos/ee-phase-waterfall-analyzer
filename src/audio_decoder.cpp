@@ -11,6 +11,7 @@
 #include "flac_stream.hpp"
 #include "gap_fader.hpp"
 #include "lyrics.hpp"
+#include "mpeg_stream.hpp"
 #include "sacd_iso.hpp"
 
 #include <algorithm>
@@ -32,7 +33,6 @@
 #include <windows.h>
 #endif
 
-#include "dr_mp3.h"
 #include "dr_wav.h"
 #define STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
@@ -619,83 +619,166 @@ private:
     GapFader fader_;
     uint32_t artType_ = 0;
 };
+/**
+ * MP3 és MPEG Layer II (mpeg_stream.hpp). Itt a hangadat határai és a címkék: ID3v2 elöl és hátul, ID3v1, APEv2, Lyrics3. A sérült
+ * keret helyén csend, lágy szélekkel.
+ */
 class Mp3Decoder : public AudioDecoder {
 public:
-    ~Mp3Decoder() override { if (ok_) drmp3_uninit(&mp3_); }
     bool open(const std::string& path, bool probe, std::shared_ptr<ByteSource> src) {
-        if (src) {
-            using Io = DrIo<drmp3_seek_origin, DRMP3_SEEK_SET, DRMP3_SEEK_CUR>;
-            cur_ = ByteCursor(std::move(src));
-            ok_ = drmp3_init(
-                &mp3_, [](void* u, void* dst, size_t n) { return static_cast<Mp3Decoder*>(u)->cur_.read(dst, n); },
-                [](void* u, int off, drmp3_seek_origin o) -> drmp3_bool32 { return Io::seekAt(&static_cast<Mp3Decoder*>(u)->cur_, off, o); },
-                [](void* u, drmp3_int64* pos) -> drmp3_bool32 { *pos = static_cast<drmp3_int64>(static_cast<Mp3Decoder*>(u)->cur_.tell()); return DRMP3_TRUE; },
-                &Mp3Decoder::onMeta, this, nullptr);
-        } else {
-#ifdef _WIN32
-            ok_ = drmp3_init_file_with_metadata_w(&mp3_, widePath(path).c_str(), &Mp3Decoder::onMeta, this, nullptr);
-#else
-            ok_ = drmp3_init_file_with_metadata(&mp3_, path.c_str(), &Mp3Decoder::onMeta, this, nullptr);
-#endif
-        }
-        return finishOpen(probe);
+        if (!file_.open(path, std::move(src)) || !file_.seek(0, SEEK_END)) return false;
+        return openRange(0, file_.tell(), probe);
     }
 
     /** MPEG hang RIFF / WAVE burokban (.wav, 0x0055: MP3, 0x0050: Layer II): csak a „data” blokk a hangfolyam. */
     bool openRiff(const std::string& path, bool probe, std::shared_ptr<ByteSource> src) {
-        if (!file_.open(path, std::move(src)) || !findRiffData()) return false;
-        ok_ = drmp3_init(
-            &mp3_, [](void* u, void* dst, size_t n) { return static_cast<Mp3Decoder*>(u)->readRiff(dst, n); },
-            [](void* u, int off, drmp3_seek_origin o) -> drmp3_bool32 {
-                auto* d = static_cast<Mp3Decoder*>(u);
-                const int64_t from = o == DRMP3_SEEK_SET ? 0 : static_cast<int64_t>(o == DRMP3_SEEK_CUR ? d->riffPos_ : d->riffLen_);
-                const int64_t to = from + off;
-                if (to < 0 || static_cast<uint64_t>(to) > d->riffLen_) return DRMP3_FALSE;
-                d->riffPos_ = static_cast<uint64_t>(to);
-                return DRMP3_TRUE;
-            },
-            [](void* u, drmp3_int64* pos) -> drmp3_bool32 { *pos = static_cast<drmp3_int64>(static_cast<Mp3Decoder*>(u)->riffPos_); return DRMP3_TRUE; },
-            &Mp3Decoder::onMeta, this, nullptr);
-        return finishOpen(probe);
+        uint64_t off = 0, len = 0;
+        return file_.open(path, std::move(src)) && findRiffData(off, len) && openRange(off, off + len, probe);
     }
 
-    uint32_t sampleRate() const override { return mp3_.sampleRate; }
-    uint32_t channels() const override { return mp3_.channels; }
-    uint64_t totalFrames() const override { return total_; }
-    size_t read(float* out, size_t frames) override { return static_cast<size_t>(drmp3_read_pcm_frames_f32(&mp3_, frames, out)); }
-    bool seek(uint64_t frame) override { return drmp3_seek_to_pcm_frame(&mp3_, frame); }
+    uint32_t sampleRate() const override { return mpeg_->sampleRate(); }
+    uint32_t channels() const override { return mpeg_->channels(); }
+    uint64_t totalFrames() const override { return mpeg_->totalFrames(); }
+    size_t read(float* out, size_t frames) override {
+        return fader_.read(out, frames, [this](GapFader::Block& b) { return mpeg_->next(b.pcm, b.frames, b.gap); });
+    }
+    bool seek(uint64_t frame) override {
+        fader_.reset();
+        return mpeg_->seek(frame);
+    }
 
 private:
-    bool finishOpen(bool probe) {
-        if (!ok_ || mp3_.channels == 0) return false;
-        // az ID3v1 (a fájl végén, a dr_mp3 ezt jelzi elsőként) csak tartalék: az ID3v2 pontosabb (Unicode, hosszabb)
-        if (tags_.title.empty()) tags_.title = v1_.title;
-        if (tags_.artist.empty()) tags_.artist = v1_.artist;
-        if (tags_.album.empty()) tags_.album = v1_.album;
-        if (tags_.genre.empty()) tags_.genre = v1_.genre;
+    static constexpr uint64_t kMaxTagBytes = 16u << 20;   // ennél nagyobb címkét csak átugrunk
+
+    bool openRange(uint64_t begin, uint64_t end, bool probe) {
+        TrackTags v1;
+        skipHead(begin, end);
+        skipTail(begin, end, v1);
+        mpeg_ = mpeg::Stream::open([this](uint64_t off, void* dst, size_t n) { return file_.seek(off, SEEK_SET) ? file_.read(dst, n) : 0; },
+                                   begin, end, smpb_, probe);
+        if (!mpeg_) return false;
+        // az ID3v1 (Latin-1, rögzített hosszú mezők) csak tartalék: az ID3v2 pontosabb (Unicode, hosszabb)
+        if (tags_.title.empty()) tags_.title = v1.title;
+        if (tags_.artist.empty()) tags_.artist = v1.artist;
+        if (tags_.album.empty()) tags_.album = v1.album;
+        if (tags_.genre.empty()) tags_.genre = v1.genre;
         detail::finalizeTags(tags_);
-        if (probe) {
-            // zenetár: a hossz csak a Xing / Info fejlécből (a LAME mindig írja); különben ismeretlen, a fájl
-            // végigolvasása nélkül
-            // (ismert hossznál a drmp3_get_pcm_frame_count nem olvas, csak levonja a kódoló elő- és utótöltését)
-            total_ = mp3_.totalPCMFrameCount != DRMP3_UINT64_MAX ? drmp3_get_pcm_frame_count(&mp3_) : 0;
-            return true;
-        }
-        total_ = drmp3_get_pcm_frame_count(&mp3_);   // Xing / Info nélkül a fájl végigolvasása (csak a keretfejlécek)
-        drmp3_seek_to_pcm_frame(&mp3_, 0);
+        fader_.configure(mpeg_->sampleRate(), mpeg_->channels());
         return true;
     }
 
+    bool readAt(uint64_t off, void* dst, size_t n) { return file_.seek(off, SEEK_SET) && file_.read(dst, n) == n; }
+
+    /** Egy teljes ID3v2 címke (fejléccel, a len a lábléc nélkül is jó). */
+    void readId3v2(uint64_t off, uint64_t len) {
+        if (len > kMaxTagBytes) return;
+        std::vector<uint8_t> raw(static_cast<size_t>(len));
+        if (!readAt(off, raw.data(), raw.size())) return;
+        detail::parseId3v2(raw.data(), raw.size(), tags_);
+        if (smpb_.length == 0) findSmpb(raw);
+    }
+
+    /** ID3v2 címkék a hang előtt (több is állhat egymás után). */
+    void skipHead(uint64_t& begin, uint64_t end) {
+        uint8_t h[10];
+        for (int i = 0; i < 8 && end - begin >= 10 && readAt(begin, h, 10); ++i) {
+            if (std::memcmp(h, "ID3", 3) != 0 || h[3] == 0xFF || h[4] == 0xFF || ((h[6] | h[7] | h[8] | h[9]) & 0x80u) != 0) return;
+            const uint64_t len = 10ull + synchsafe(h + 6) + ((h[5] & 0x10u) ? 10u : 0u);
+            if (len > end - begin) return;
+            readId3v2(begin, len);
+            begin += len;
+        }
+    }
+
+    /** Címkék a hang után, hátulról: ID3v1 (és „TAG+”), APEv2, Lyrics3, a fájl végére írt ID3v2.4. */
+    void skipTail(uint64_t begin, uint64_t& end, TrackTags& v1) {
+        for (int i = 0; i < 8; ++i) {
+            const uint64_t len = tailTag(begin, end, v1);
+            if (len == 0 || len > end - begin) return;
+            end -= len;
+        }
+    }
+
+    /** A hangadat végén álló címke hossza; 0: nincs. */
+    uint64_t tailTag(uint64_t begin, uint64_t end, TrackTags& v1) {
+        const uint64_t size = end - begin;
+        uint8_t b[128];
+        if (size >= 128 && readAt(end - 128, b, 128) && std::memcmp(b, "TAG", 3) == 0) {
+            if (v1.title.empty() && v1.artist.empty() && v1.album.empty()) {
+                v1.title = id3Text(0, b + 3, 30);
+                v1.artist = id3Text(0, b + 33, 30);
+                v1.album = id3Text(0, b + 63, 30);
+                v1.genre = detail::id3v1Genre(b[127]);
+            }
+            return size >= 128 + 227 && readAt(end - 128 - 227, b, 4) && std::memcmp(b, "TAG+", 4) == 0 ? 128 + 227 : 128;
+        }
+        if (size >= 32 && readAt(end - 32, b, 32) && std::memcmp(b, "APETAGEX", 8) == 0) {
+            const uint64_t len = b[12] | (uint32_t(b[13]) << 8) | (uint32_t(b[14]) << 16) | (uint32_t(b[15]) << 24);   // a lábléccel, a fejléc nélkül
+            return len >= 32 ? len + ((b[23] & 0x80) ? 32 : 0) : 32;
+        }
+        if (size >= 20 && readAt(end - 10, b, 10) && std::memcmp(b, "3DI", 3) == 0 && ((b[6] | b[7] | b[8] | b[9]) & 0x80u) == 0) {
+            const uint64_t len = 20ull + synchsafe(b + 6);
+            if (len <= size && readAt(end - len, b, 3) && std::memcmp(b, "ID3", 3) == 0) {
+                readId3v2(end - len, len);
+                return len;
+            }
+        }
+        if (size >= 15 + 11 && readAt(end - 15, b, 15) && std::memcmp(b + 6, "LYRICS200", 9) == 0) {
+            uint64_t len = 15;
+            for (int i = 0; i < 6; ++i) {
+                if (b[i] < '0' || b[i] > '9') return 0;
+                b[i] = static_cast<uint8_t>(b[i] - '0');
+            }
+            len += b[0] * 100000u + b[1] * 10000u + b[2] * 1000u + b[3] * 100u + b[4] * 10u + b[5];
+            if (len <= size && readAt(end - len, b, 11) && std::memcmp(b, "LYRICSBEGIN", 11) == 0) return len;
+        } else if (size >= 20 && std::memcmp(b + 6, "LYRICSEND", 9) == 0) {   // 1-es változat: hossz nélkül, legfeljebb 5100 bájt szöveg
+            std::vector<char> text(static_cast<size_t>(std::min<uint64_t>(size, 5100 + 20)));
+            if (!readAt(end - text.size(), text.data(), text.size())) return 0;
+            static const char kBegin[] = "LYRICSBEGIN";
+            const auto it = std::find_end(text.begin(), text.end(), kBegin, kBegin + 11);
+            if (it != text.end()) return static_cast<uint64_t>(text.end() - it);
+        }
+        return 0;
+    }
+
+    /** iTunSMPB megjegyzés (iTunes): " 00000000 00000240 000001D5 00000000000A1B2C …": elő- és utótöltés, hossz. Lehet UTF-16-ban is. */
+    void findSmpb(const std::vector<uint8_t>& tag) {
+        static const char kKey[] = "iTunSMPB";
+        for (const size_t step : { size_t(1), size_t(2) }) {
+            for (size_t i = 0; i + 8 * step < tag.size(); ++i) {
+                size_t k = 0;
+                while (k < 8 && tag[i + k * step] == static_cast<uint8_t>(kKey[k])) ++k;
+                if (k < 8) continue;
+                uint64_t field[4] = {};
+                int n = 0, digits = 0;
+                const size_t stop = std::min(tag.size(), i + 8 * step + 200 * step);
+                for (size_t p = i + 8 * step; p < stop && n < 4; ++p) {
+                    const int c = std::tolower(tag[p]);
+                    const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                    if (v >= 0 && digits < 16) { field[n] = field[n] * 16 + static_cast<uint64_t>(v); ++digits; }
+                    else if (c == ' ' && digits > 0) { ++n; digits = 0; }
+                }
+                if (n == 3 && digits > 0) ++n;
+                if (n == 4 && field[1] <= UINT32_MAX && field[2] <= UINT32_MAX) {
+                    smpb_.delay = static_cast<uint32_t>(field[1]);
+                    smpb_.padding = static_cast<uint32_t>(field[2]);
+                    smpb_.length = field[3];
+                }
+                return;
+            }
+        }
+    }
+
     /** A RIFF-blokkok bejárása: MPEG a „fmt ”-ben, és hol a „data”. A hosszakat a fájl méretéhez vágja. */
-    bool findRiffData() {
+    bool findRiffData(uint64_t& off, uint64_t& dataLen) {
         if (!file_.seek(0, SEEK_END)) return false;
         const uint64_t size = file_.tell();
         uint8_t h[12] = {};
-        if (!file_.seek(0, SEEK_SET) || file_.read(h, 12) != 12 || std::memcmp(h, "RIFF", 4) != 0 || std::memcmp(h + 8, "WAVE", 4) != 0) return false;
+        if (!readAt(0, h, 12) || std::memcmp(h, "RIFF", 4) != 0 || std::memcmp(h + 8, "WAVE", 4) != 0) return false;
         bool mpeg = false;
         uint64_t pos = 12;
         for (int i = 0; i < 4096 && pos + 8 <= size; ++i) {
-            if (!file_.seek(pos, SEEK_SET) || file_.read(h, 8) != 8) return false;
+            if (!readAt(pos, h, 8)) return false;
             const uint32_t len = h[4] | (uint32_t(h[5]) << 8) | (uint32_t(h[6]) << 16) | (uint32_t(h[7]) << 24);
             pos += 8;
             if (std::memcmp(h, "fmt ", 4) == 0) {
@@ -704,43 +787,20 @@ private:
                 mpeg = tag[1] == 0 && (tag[0] == 0x55 || tag[0] == 0x50);
                 if (!mpeg) return false;
             } else if (std::memcmp(h, "data", 4) == 0) {
-                riffOff_ = pos;
-                riffLen_ = len == 0 ? size - pos : std::min<uint64_t>(len, size - pos);   // 0: lezáratlan fejléc, a fájl végéig
-                return mpeg && riffLen_ > 0;
+                off = pos;
+                dataLen = len == 0 ? size - pos : std::min<uint64_t>(len, size - pos);   // 0: lezáratlan fejléc, a fájl végéig
+                return mpeg && dataLen > 0;
             }
             pos += uint64_t(len) + (len & 1u);
         }
         return false;
     }
-    size_t readRiff(void* dst, size_t n) {
-        n = static_cast<size_t>(std::min<uint64_t>(n, riffLen_ - riffPos_));
-        if (n == 0 || !file_.seek(riffOff_ + riffPos_, SEEK_SET)) return 0;
-        const size_t got = file_.read(dst, n);
-        riffPos_ += got;
-        return got;
-    }
-    static void onMeta(void* user, const drmp3_metadata* m) {
-        auto* self = static_cast<Mp3Decoder*>(user);
-        if (m->type == DRMP3_METADATA_TYPE_ID3V2) {
-            detail::parseId3v2(static_cast<const uint8_t*>(m->pRawData), m->rawDataSize, self->tags_);
-        } else if (m->type == DRMP3_METADATA_TYPE_ID3V1 && m->rawDataSize >= 128) {
-            // ID3v1 (Latin-1, rögzített hosszú mezők): tartalék, az open() csak az üres mezőkbe teszi
-            const auto* p = static_cast<const uint8_t*>(m->pRawData);
-            self->v1_.title = id3Text(0, p + 3, 30);
-            self->v1_.artist = id3Text(0, p + 33, 30);
-            self->v1_.album = id3Text(0, p + 63, 30);
-            self->v1_.genre = detail::id3v1Genre(p[127]);
-        }
-    }
-    ByteCursor cur_;
-    InFile file_;                                      // csak RIFF-buroknál
-    uint64_t riffOff_ = 0, riffLen_ = 0, riffPos_ = 0;   // a „data” helye és hossza, olvasási hely benne
-    drmp3 mp3_{};
-    TrackTags v1_;
-    bool ok_ = false;
-    uint64_t total_ = 0;
-};
 
+    InFile file_;                          // az mpeg_ ebből olvas
+    std::unique_ptr<mpeg::Stream> mpeg_;
+    mpeg::Smpb smpb_;
+    GapFader fader_;
+};
 class VorbisDecoder : public AudioDecoder {
 public:
     ~VorbisDecoder() override { if (v_) stb_vorbis_close(v_); }

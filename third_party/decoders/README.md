@@ -2,7 +2,7 @@
 
 | Fájl | Forrás | Commit | Licenc |
 |---|---|---|---|
-| dr_wav.h, dr_mp3.h | https://github.com/mackron/dr_libs | dfe8377631000664666519fdb83da193fd8037f4 (2026-08-31) | public domain / MIT-0 (dr_libs-LICENSE); `dr_wav.h` módosítva, lásd lent |
+| dr_wav.h, dr_mp3.h | https://github.com/mackron/dr_libs | dfe8377631000664666519fdb83da193fd8037f4 (2026-08-31) | public domain / MIT-0 (dr_libs-LICENSE); mindkettő módosítva, lásd lent |
 | stb_vorbis.c | https://github.com/nothings/stb | 2c980bb59875b0d32144a71867fbdebb2f77cd20 (2026-08-02) | MIT / public domain (stb-LICENSE); módosítva, lásd lent |
 | alac/* | https://github.com/macosforge/alac | master; módosítva: `ALACDecoder.cpp`, a csomaghossz ellenőrzése (1–262144, a részleges csomagé is), 32 mintás ráhagyás a belső puffereken, a hang nélkül záruló csomag hiba (eddig az előző csomag hangja maradt a kimenetben), és a hiányzó csatorna 20 biten is csend; `EndianPortable.c`: a bájtsorrend felismerése ARM-os Linuxon is | Apache-2.0 (alac/alac-LICENSE) |
 | flac/* | https://downloads.xiph.org/releases/flac/flac-1.5.0.tar.xz (SHA-256: f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920) | libFLAC 1.5.0, csak a dekóder, változtatás nélkül; lásd lent | BSD-3-Clause (flac/COPYING.Xiph); az `md5.c` és az `md5.h` közkincs |
@@ -17,6 +17,11 @@ WAV-éval; mindkettő a fájlban eddig is meglévő, kikapcsolt `DR_WAV_LIBSNDFI
 hiányozhat; a kettőzött `fmt` / `data` / `COMM` / `SSND` közül az első számít; hosszabb `fmt` és rövid vagy kitöltés nélküli `COMM`;
 QuickTime-kódok (`none`, `twos`, `in24`, `in32`, `42ni`, `23ni`); lezáratlan fejlécnél a hang a fájl végéig tart; a 33–63 bites egész PCM hiba;
 legfeljebb 65 536 blokk.
+
+`dr_mp3.h`: a módosított helyeken „Aqulify” megjegyzés áll. A vegyes blokkok körül az átlapolás az előző blokk ablakát kapja (eddig
+mindig a mostaniét, ezért a legmélyebb sávokban hiba volt); a szabad bitrátájú Layer II kiosztási táblája a valódi bitráta szerinti. A
+kimenet lebegőpontos (`DR_MP3_FLOAT_OUTPUT`, `src/decoders_impl.c`). Fájlnál csak a keretdekódert használjuk: a keretek keresése, a
+vágás és a tekerés a `src/mpeg_stream.cpp`-ben van. A rádió a dr_mp3 saját folyamkezelőjével megy.
 
 `stb_vorbis.c`: a 2-es típusú maradék hossza és munkaterülete a tényleges csatornaszámmal számol (eddig mindig kettővel), és a
 puffer végén a levágás előjele helyes. E nélkül az 5.1-es fájlokban hangos hiba volt.
