@@ -1,23 +1,25 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import {
   ArrowLeft,
+  Check,
   Clapperboard,
   CornerDownRight,
   Folder,
-  ListEnd,
-  ListStart,
+  ListPlus,
   Music,
   Play,
   Shuffle,
 } from "lucide-react";
-import { ActionMenu, type ActionMenuEntry } from "@/components/ActionMenu";
+import { Menu } from "@base-ui/react/menu";
+import { ActionItems, ActionMenu, contextMenuProps } from "@/components/ActionMenu";
 import { formatDuration } from "@/components/PlayerBar";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { usePlayerStore, type QueueItem } from "@/store/playerStore";
-import { useSystemStore } from "@/store/systemStore";
+import { clearSelection, playTargets, startSelection, targetCounts, type LibraryTarget } from "@/store/libraryTargets";
+import { usePlayerStore, type FolderFilm, type QueueItem } from "@/store/playerStore";
 import { useVideoStore } from "@/store/videoStore";
 import { FolderFilms, LibraryThumb } from "./FolderFilms";
+import { listEntries, menuTargets, SelectBox, SelectionBar, targetEntries, useMenuCtx, useSelection, type Selection } from "./libraryMenu";
 import { LongList, rowAttrs, type RowSlot } from "./LongList";
 
 /** A számsor magassága (px), a zenetar.css szerint (.aq-zt-szam-nagy). */
@@ -46,32 +48,58 @@ export function folderSpines(id: string, tracks: number | undefined): Array<{ he
   });
 }
 
+/** Jobb gombos menü a mappa filmjein; a kártyák sorrendje a `films` sorrendje. */
+function FilmMenuArea({ films, label, children }: { films: readonly FolderFilm[]; label: string; children: ReactNode }) {
+  const ctx = useMenuCtx();
+  const under = useRef<FolderFilm | null>(null);
+  const menu = contextMenuProps(label, () => {
+    const f = under.current;
+    // a Lejátszás ugyanaz, mint a kártyára kattintás
+    return f ? targetEntries([{ kind: "video", id: f.id, title: f.title }], ctx, { play: () => usePlayerStore.getState().playFilms([f.id]) }) : [];
+  });
+  const find = (el: EventTarget) => {
+    const card = (el as Element).closest?.(".aq-zt-film");
+    under.current = card ? films[Array.prototype.indexOf.call(card.parentElement!.children, card)] ?? null : null;
+    return under.current !== null;
+  };
+  return (
+    <div
+      onContextMenu={(e) => { if (find(e.target)) menu.onContextMenu(e); }}
+      onKeyDown={(e) => { if (find(e.target)) menu.onKeyDown(e); }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** A mappa egy száma. Saját elem, hogy görgetéskor csak az újonnan látható sorok rajzolódjanak. */
 const FolderTrackRow = memo(function FolderTrackRow({
   track: tr,
   lang,
   folderId,
   playing,
+  target,
+  selection,
   ...slot
-}: RowSlot & { track: QueueItem; lang: LangCode; folderId: string; playing: boolean }) {
+}: RowSlot & { track: QueueItem; lang: LangCode; folderId: string; playing: boolean; target: LibraryTarget; selection: Selection }) {
   const queuePlaySource = usePlayerStore((s) => s.queuePlaySource);
-  const queueAddSource = usePlayerStore((s) => s.queueAddSource);
-  const showToast = useSystemStore((s) => s.showToast);
+  const ctx = useMenuCtx();
   const t = (key: string) => translate(lang, key);
   const play = () => queuePlaySource("folder", { id: folderId, start: tr.id });
-  const add = (next: boolean) => {
-    queueAddSource(next, "tracks", { ids: [tr.id] });
-    showToast(t("lib.queued"), "ok");
+  const entries = () => {
+    const many = menuTargets(selection, target);
+    return targetEntries(many, ctx, { play: many.length === 1 ? play : undefined, onSelect: () => selection.toggle(target) });
   };
-  const entries: ActionMenuEntry[] = [
-    { id: "play", label: t("lib.play"), icon: <Play size={13} />, onSelect: play },
-    { id: "next", label: t("lib.playNext"), icon: <ListStart size={13} />, onSelect: () => add(true) },
-    { id: "last", label: t("lib.playLast"), icon: <ListEnd size={13} />, onSelect: () => add(false) },
-  ];
   const sub = [tr.artist, tr.album].filter(Boolean).join(" — ");
   return (
-    <div className="aq-zt-szam aq-zt-szam-nagy" data-playing={playing ? "true" : undefined} {...rowAttrs(slot)}>
-      <button type="button" className="aq-zt-szam-fo" aria-current={playing ? "true" : undefined} onClick={play}>
+    <div
+      className="aq-zt-szam aq-zt-szam-nagy aq-zt-jelolheto"
+      data-playing={playing ? "true" : undefined}
+      data-picked={selection.has(target) || undefined}
+      {...contextMenuProps(t("lib.more"), entries)}
+      {...rowAttrs(slot)}
+    >
+      <button type="button" className="aq-zt-szam-fo" aria-current={playing ? "true" : undefined} onClick={(e) => { if (!selection.click(e, target)) play(); }}>
         <span className="aq-zt-szam-n">
           <Music size={14} aria-hidden="true" />
         </span>
@@ -80,6 +108,7 @@ const FolderTrackRow = memo(function FolderTrackRow({
           {sub && <small>{sub}</small>}
         </span>
       </button>
+      <SelectBox selection={selection} target={target} />
       {/* ismeretlen hossznál a hely üresen megmarad, hogy az oszlop ne csússzon el */}
       <span className="aq-zt-szam-hossz">{typeof tr.duration === "number" ? formatDuration(tr.duration) : ""}</span>
       <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
@@ -106,13 +135,11 @@ export function FoldersPane() {
   const playFilms = usePlayerStore((s) => s.playFilms);
   const libRev = usePlayerStore((s) => s.libraryInfo.rev);
   const filmOn = useVideoStore((s) => s.engine !== null && s.engine.status !== "idle");
-  const queuePlaySource = usePlayerStore((s) => s.queuePlaySource);
-  const queueAddSource = usePlayerStore((s) => s.queueAddSource);
+  const ctx = useMenuCtx();
   // A szóló szám kiemelése, ugyanúgy, mint az album kártyáján (a sor elemei a zenetári szám azonosítóját viszik)
   const playingTrackId = usePlayerStore((s) =>
     s.media.available && s.queueIndex >= 0 ? (s.queueItems[s.queueIndex]?.id ?? null) : null
   );
-  const showToast = useSystemStore((s) => s.showToast);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -135,18 +162,26 @@ export function FoldersPane() {
   const folders = currentFolder?.folders ?? [];
   const films = currentFolder?.videos ?? [];
   const tracks = currentFolder?.tracks ?? [];
+  // Kijelölhető: az almappák, utánuk a számok, ahogy a képernyőn állnak
+  const targets = useMemo<LibraryTarget[]>(() => [
+    ...(currentFolder?.folders ?? []).map((f): LibraryTarget => ({ kind: "folder", id: f.id, title: f.name, tracks: f.tracks, films: f.videos })),
+    ...(currentFolder?.tracks ?? []).map((x): LibraryTarget => ({ kind: "track", id: x.id, title: x.title })),
+  ], [currentFolder]);
+  const sel = useSelection(`folder:${currentFolder?.id ?? ""}`, targets);
   const hasParent = folderTrail.length > 0;
   const folderId = currentFolder?.id ?? "";
   const folderName = currentFolder?.name || t("lib.folders");
   const open = hasParent || Boolean(folderId);
 
-  const queued = () => showToast(t("lib.queued"), "ok");
   /** „12 szám · 8 film”; csak filmes mappánál nem áll ott „0 szám” */
   const counts = (tr: number | undefined, fi: number | undefined) => ({ tracks: typeof tr === "number" && (tr > 0 || !fi) ? tr : null, films: fi || null });
+  /** A megnyitott mappa maga, az almappáival együtt számolva */
+  const total = targetCounts([...targets, ...films.map((f): LibraryTarget => ({ kind: "video", id: f.id, title: f.title }))]);
+  const here: LibraryTarget = { kind: "folder", id: folderId, title: folderName, tracks: total?.tracks, films: total?.films };
   // Csak filmes mappában a két gomb a filmeké; vegyesben a számoké (a filmek kattintásra egyenként indulnak)
   const filmsOnly = films.length > 0 && tracks.length === 0;
   const playAll = (shuffle: boolean) =>
-    filmsOnly ? playFilms(films.map((f) => f.id), shuffle) : queuePlaySource("folder", { id: folderId, ...(shuffle ? { shuffle: true } : {}) });
+    filmsOnly ? playFilms(films.map((f) => f.id), shuffle) : playTargets([here], shuffle);
 
   return (
     <div className="aq-zt-ket aq-zt-mappak" data-open={open ? "true" : "false"} data-testid="folders-pane">
@@ -157,48 +192,23 @@ export function FoldersPane() {
           <>
             {folders.length > 0 && (
               <div className="aq-zt-mracs">
-                {folders.map((f) => {
+                {folders.map((f, i) => {
                   const n = counts(f.tracks, f.videos);
                   const onlyFilms = n.films !== null && n.tracks === null;
-                  const entries: ActionMenuEntry[] = [
-                    {
-                      id: "play",
-                      label: t("lib.play"),
-                      icon: <Play size={13} />,
-                      onSelect: () => queuePlaySource("folder", { id: f.id }),
-                    },
-                    {
-                      id: "shuffle",
-                      label: t("lib.shuffle"),
-                      icon: <Shuffle size={13} />,
-                      onSelect: () => queuePlaySource("folder", { id: f.id, shuffle: true }),
-                    },
-                    {
-                      id: "next",
-                      label: t("lib.playNext"),
-                      icon: <ListStart size={13} />,
-                      onSelect: () => {
-                        queueAddSource(true, "folder", { id: f.id });
-                        queued();
-                      },
-                    },
-                    {
-                      id: "last",
-                      label: t("lib.playLast"),
-                      icon: <ListEnd size={13} />,
-                      onSelect: () => {
-                        queueAddSource(false, "folder", { id: f.id });
-                        queued();
-                      },
-                    },
-                  ];
+                  const tg = targets[i]!;
+                  const entries = () => targetEntries(menuTargets(sel, tg), ctx, { shuffle: true, onSelect: () => sel.toggle(tg) });
                   return (
-                    <div key={f.id} className="aq-zt-mcsempe aq-zt-ramutato">
+                    <div
+                      key={f.id}
+                      className="aq-zt-mcsempe aq-zt-ramutato aq-zt-jelolheto"
+                      data-picked={sel.has(tg) || undefined}
+                      {...contextMenuProps(t("lib.more"), entries)}
+                    >
                       <button
                         type="button"
                         className="aq-zt-mcsempe-fo"
                         title={f.name}
-                        onClick={() => openFolder(f.id, f.name)}
+                        onClick={(e) => { if (!sel.click(e, tg)) openFolder(f.id, f.name); }}
                       >
                         <span className="aq-zt-mforma" aria-hidden="true">
                           <span className="aq-zt-gerincek" data-film={n.films !== null ? "true" : undefined}>
@@ -216,12 +226,10 @@ export function FoldersPane() {
                           </span>
                         )}
                       </button>
-                      {/* a menü a mappa számait indítja; csak filmes mappában nincs mit */}
-                      {!onlyFilms && (
-                        <span className="aq-zt-mcsempe-menu aq-zt-rejtett">
-                          <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
-                        </span>
-                      )}
+                      <SelectBox selection={sel} target={tg} />
+                      <span className="aq-zt-mcsempe-menu aq-zt-rejtett">
+                        <ActionMenu ariaLabel={t("lib.more")} entries={entries} />
+                      </span>
                     </div>
                   );
                 })}
@@ -230,7 +238,11 @@ export function FoldersPane() {
 
             {folders.length > 0 && (tracks.length > 0 || films.length > 0) && <div className="aq-zt-valaszto" role="separator" />}
 
-            {films.length > 0 && <FolderFilms key={`f-${folderId}`} films={films} lang={lang} />}
+            {films.length > 0 && (
+              <FilmMenuArea films={films} label={t("lib.more")}>
+                <FolderFilms key={`f-${folderId}`} films={films} lang={lang} />
+              </FilmMenuArea>
+            )}
             {films.length > 0 && tracks.length > 0 && (
               <h3 className="aq-zt-resz">{t("lib.tracksTitle")} <small>{t("lib.tracks", { n: tracks.length })}</small></h3>
             )}
@@ -245,12 +257,15 @@ export function FoldersPane() {
                     lang={lang}
                     folderId={folderId}
                     playing={tr.id === playingTrackId}
+                    target={targets[folders.length + slot.index]!}
+                    selection={sel}
                   />
                 )}
               </LongList>
             )}
           </>
         )}
+        <SelectionBar selection={sel} />
       </div>
 
       {open && (
@@ -272,8 +287,14 @@ export function FoldersPane() {
             <i data-resz="elol" />
           </div>
           <h2 className="aq-zt-album-cim">{folderName}</h2>
-          {films.length > 0 && (
-            <p className="aq-zt-mossz" data-testid="folder-counts">{[tracks.length > 0 && t("lib.tracks", { n: tracks.length }), t("lib.films", { n: films.length })].filter(Boolean).join(" · ")}</p>
+          {currentFolder?.videos && (folders.length > 0 || films.length > 0) && total && total.tracks + total.films > 0 && (
+            <p className="aq-zt-mossz" data-testid="folder-counts">
+              {[
+                folders.length > 0 && t("lib.folderCount", { n: folders.length }),
+                total.tracks > 0 && t("lib.tracks", { n: total.tracks }),
+                total.films > 0 && t("lib.films", { n: total.films }),
+              ].filter(Boolean).join(" · ")}
+            </p>
           )}
 
           {/* A mappa útja: csak kijelzés (a visszalépés a „Vissza” gombbal megy, szintenként) */}
@@ -312,6 +333,29 @@ export function FoldersPane() {
                 <Shuffle size={13} aria-hidden="true" />
                 <span>{t("lib.shuffle")}</span>
               </button>
+            </div>
+          )}
+          {folderId && (
+            <div className="aq-zt-album-gombok aq-zt-masodik">
+              <Menu.Root>
+                <Menu.Trigger className="aq-btn">
+                  <ListPlus size={13} aria-hidden="true" />
+                  <span>{t("lib.addTo")}</span>
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Positioner className="aq-popover-positioner" sideOffset={4} align="start">
+                    <Menu.Popup className="aq-menu-popup aq-menu-hosszu">
+                      <ActionItems entries={listEntries([here], ctx)} />
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+              {targets.length > 0 && (
+                <button type="button" className="aq-btn" aria-pressed={sel.active} onClick={() => { if (sel.active) clearSelection(); else startSelection(`folder:${folderId}`); }}>
+                  <Check size={13} aria-hidden="true" />
+                  <span>{t("lib.select")}</span>
+                </button>
+              )}
             </div>
           )}
         </section>

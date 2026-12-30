@@ -47,6 +47,16 @@
   }
  },
  "Zenetár – albumok": {
+  "button[button]:Kijelölés: Album One": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés: Album Two": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
   "button[button]:Album OneArtist One": {
    "fajta": "gomb",
    "uzenet": "library_album"
@@ -65,6 +75,31 @@
   }
  },
  "Zenetár – album részletei": {
+  "button[button]:Kijelölés: Album One": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés: Album Two": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés: First Track": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés: Second Track": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Listához adás...": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a lista kiválasztása a menüben (zenetar-menu.test.tsx)"
+  },
   "button[button]:Album OneArtist One": {
    "fajta": "gomb",
    "uzenet": "library_album"
@@ -125,6 +160,31 @@
   }
  },
  "Zenetár – mappák": {
+  "button[button]:Kijelölés: Sub Folder": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés: First Track": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés: Second Track": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Kijelölés": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés mód ki / be, motorüzenet nélkül (zenetar-menu.test.tsx)"
+  },
+  "button[button]:Listához adás": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a lista kiválasztása a menüben (zenetar-menu.test.tsx)"
+  },
   "btn-folder-up": {
    "fajta": "gomb",
    "uzenet": "library_folder"
@@ -230,35 +290,42 @@
    "fajta": "gomb",
    "uzenet": "queue_play"
   },
-  "button[button]:Feljebb": {
-   "fajta": "kihagy",
+  "button[button]:Átnevezés": {
+   "fajta": "gomb",
    "uzenet": null,
-   "megj": "az első sor nem mozdítható feljebb (helyesen letiltva)"
+   "megj": "a névkérőt nyitja"
   },
-  "button[button]:Lejjebb": {
+  "btn-playlist-add": {
    "fajta": "gomb",
-   "uzenet": "playlist_move"
+   "uzenet": "library_folder",
+   "megj": "a hozzáadás sávját nyitja (zenetar-listaszerkeszto.test.tsx)"
   },
-  "button[button]:Törlés a listából": {
+  "btn-playlist-more": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Kijelölés: First Track": {
    "fajta": "gomb",
-   "uzenet": "playlist_remove"
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja"
+  },
+  "button[button]:Kijelölés: Second Track": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "kijelölés: motorüzenet nélkül, a sávot nyitja"
+  },
+  "button[button]:Továbbiak#2": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a sor menüje: Feljebb, Lejjebb, Törlés a listából is itt van"
+  },
+  "button[button]:Továbbiak#3": {
+   "fajta": "lenyito",
+   "uzenet": null
   },
   "button[button]:2Second TrackArtist Two": {
    "fajta": "gomb",
    "uzenet": "queue_play"
-  },
-  "button[button]:Feljebb#1": {
-   "fajta": "gomb",
-   "uzenet": "playlist_move"
-  },
-  "button[button]:Lejjebb#1": {
-   "fajta": "kihagy",
-   "uzenet": null,
-   "megj": "az utolsó sor nem mozdítható lejjebb (helyesen letiltva)"
-  },
-  "button[button]:Törlés a listából#1": {
-   "fajta": "gomb",
-   "uzenet": "playlist_remove"
   }
  },
  "Zenetár – sor": {

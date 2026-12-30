@@ -15,6 +15,7 @@ vi.mock("@/ws/session", () => ({
 
 import { buildAudioOptsPayload, useSystemStore } from "@/store/systemStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { removeListItems } from "@/store/playlistEdit";
 
 function resetStores() {
   sentMessages.length = 0;
@@ -333,7 +334,8 @@ describe("3b WS-egyezés a 4.0-s felülettel (≥25 művelet)", () => {
     });
 
     sentMessages.length = 0;
-    usePlayerStore.getState().removeFromPlaylist("pl-1", 4);
+    usePlayerStore.setState({ currentPlaylist: { id: "pl-1", name: "Új név", items: Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, title: `t${i}` })) } });
+    removeListItems([4]);
     expect(sentMessages[0]).toEqual({
       type: "playlist_remove",
       id: "pl-1",

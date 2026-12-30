@@ -199,6 +199,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "playlist_add",
   "playlist_remove",
   "playlist_move",
+  "playlist_undo",
   "radio_list",
   "radio_play",
   "radio_stop",

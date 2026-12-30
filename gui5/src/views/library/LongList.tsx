@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type FocusEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -105,6 +106,7 @@ export function LongList<T>({
   rowHeight,
   tall,
   current = -1,
+  onRowKey,
   children,
 }: {
   className: string;
@@ -112,6 +114,8 @@ export function LongList<T>({
   rowHeight: number;
   tall?: TallRow | null;
   current?: number;
+  /** Alt + fel / le és Delete egy soron; igazat ad, ha a műveletet elküldte (a fókusz akkor az elemmel megy) */
+  onRowKey?: (index: number, action: RowAction) => boolean;
   children: (item: T, slot: RowSlot) => ReactNode;
 }) {
   const count = items.length;
@@ -182,7 +186,7 @@ export function LongList<T>({
 
   useEffect(() => {
     if (!windowed) return;
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
       if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") || e.key === "F3") {
         flushSync(() => setAll(true));
       }
@@ -209,6 +213,14 @@ export function LongList<T>({
     if (!action || i < 0) return;
     pending.current = { index: action === "up" ? i - 1 : action === "down" ? i + 1 : i, action, at: Date.now() };
   };
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (!onRowKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.target as Element).closest('[role="menu"], input')) return;
+    const action: RowAction | null = e.altKey ? (e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : null) : e.key === "Delete" ? "remove" : null;
+    const i = rowOf(e.target);
+    if (!action || i < 0) return;
+    e.preventDefault();
+    if (onRowKey(i, action)) pending.current = { index: action === "up" ? i - 1 : action === "down" ? i + 1 : i, action, at: Date.now() };
+  };
   useLayoutEffect(() => {
     const p = pending.current;
     pending.current = null;
@@ -219,7 +231,8 @@ export function LongList<T>({
     const row = list.querySelector(`[data-sor="${Math.min(p.index, items.length - 1)}"]`);
     const target =
       row?.querySelector<HTMLElement>(`[data-muv="${p.action}"]:not(:disabled)`) ??
-      row?.querySelector<HTMLElement>("[data-muv]:not(:disabled)");
+      row?.querySelector<HTMLElement>("[data-muv]:not(:disabled)") ??
+      row?.querySelector<HTMLElement>(".aq-zt-szam-fo");
     target?.focus();
   }, [items]);
 
@@ -242,7 +255,7 @@ export function LongList<T>({
   const body = rows.map((i) => children(items[i]!, slot(i)));
 
   return (
-    <div ref={listRef} className={className} role="list" onFocus={onFocus} onClick={onClick}>
+    <div ref={listRef} className={className} role="list" onFocus={onFocus} onClick={onClick} onKeyDown={onKeyDown}>
       {windowed ? (
         <div ref={innerRef} style={{ position: "relative", flex: "none", height: layout.total, overflowAnchor: "none" }}>
           {body}

@@ -16,6 +16,7 @@ import { useSystemStore } from "@/store/systemStore";
 import type { ViewSlots } from "@/types/layout";
 import { AlbumsPane, AlbumTools } from "./library/AlbumsPane";
 import { FoldersPane } from "./library/FoldersPane";
+import { LibraryMenuHost } from "./library/libraryMenu";
 import { PlaylistsPane } from "./library/PlaylistsPane";
 import { QueueFullPane } from "./library/QueueFullPane";
 import { RadioPane, RadioTools } from "./library/RadioPane";
@@ -188,6 +189,7 @@ function LibraryStage() {
       data-tab={libTab}
     >
       {pane}
+      <LibraryMenuHost />
     </fieldset>
   );
 }

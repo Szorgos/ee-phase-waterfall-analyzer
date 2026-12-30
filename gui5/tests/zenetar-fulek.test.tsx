@@ -231,12 +231,18 @@ describe("Listák", () => {
     const sorok = Array.from(kartya.querySelectorAll(".aq-zt-tsor"));
     expect(sorok).toHaveLength(3);
     expect(sorok[0]!.querySelector("button")!.textContent).toBe("1Hajnali vonatKitalált Trió");
-    // a műveletek a sorban vannak (rámutatásra és fókuszra látszanak), névvel
-    expect((gomb(sorok[0]!, "Feljebb") as HTMLButtonElement).disabled).toBe(true);
-    expect((gomb(sorok[2]!, "Lejjebb") as HTMLButtonElement).disabled).toBe(true);
-    click(gomb(sorok[1]!, "Feljebb"));
+    // a sorműveletek a „…” menüben és billentyűn vannak (rajz: filmek-listak-580); a széleken nincs hova mozgatni
+    const billentyu = (i: number, init: KeyboardEventInit) =>
+      act(() => { sorok[i]!.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+    for (const s of sorok) expect(gomb(s, "Továbbiak")).not.toBeNull();
+    billentyu(0, { key: "ArrowUp", altKey: true });
+    billentyu(2, { key: "ArrowDown", altKey: true });
+    expect(utolso("playlist_move")).toBeUndefined();
+    billentyu(1, { key: "ArrowUp", altKey: true });
     expect(utolso("playlist_move")).toMatchObject({ id: "p1", from: 1, to: 0 });
-    click(gomb(sorok[1]!, "Törlés a listából"));
+    // a következő szerkesztés a motor válasza után mehet
+    act(() => usePlayerStore.getState().ingestServerMessage({ type: "playlist", id: "p1", name: "Vasárnap reggel", items: SZAMOK } as never));
+    billentyu(1, { key: "Delete" });
     expect(utolso("playlist_remove")).toMatchObject({ id: "p1", indices: [1] });
     click(sorok[2]!.querySelector("button"));
     expect(utolso("queue_play")).toMatchObject({ source: "playlist", id: "p1", start: "t3" });
@@ -252,7 +258,8 @@ describe("Listák", () => {
     const kartya = q("playlist-detail-view")!;
     expect(kartya.textContent).toContain("Okos lista: a tartalmát a PC a szabályok szerint számolja.");
     expect(gomb(kartya, "Szabályok")).not.toBeNull();
-    expect(kartya.querySelectorAll(".aq-zt-tsor .aq-zt-muv")).toHaveLength(0);
+    // okos listában nincs fogó és pipa sem
+    expect(kartya.querySelectorAll(".aq-zt-tsor :is(.aq-zt-fogo, [role=checkbox])")).toHaveLength(0);
     expect(q("playlist-row-s1")!.getAttribute("data-selected")).toBe("true");
   });
 });

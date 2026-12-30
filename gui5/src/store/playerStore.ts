@@ -4,7 +4,7 @@ import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useLyricsStore } from "@/store/lyricsStore";
 import { useSystemStore } from "@/store/systemStore";
-import type { EngineStatusMessage, ServerMessage, SmartPlaylistRules } from "@/ws/protocol";
+import type { EngineStatusMessage, PlaylistUndo, ServerMessage, SmartPlaylistRules } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
 /**
@@ -118,6 +118,8 @@ export interface QueueItem {
   artist?: string;
   album?: string;
   duration?: number;
+  /** Félbehagyott film helye (mp); csak listában, caps „playlist_edit” */
+  position?: number;
   available?: boolean;
 }
 
@@ -212,6 +214,8 @@ export interface PlaylistSummary {
   smart?: boolean;
   count?: number;
   duration?: number;
+  /** Hány film van benne (caps „playlist_edit”) */
+  videos?: number;
 }
 
 export interface PlaylistDetail {
@@ -220,6 +224,11 @@ export interface PlaylistDetail {
   smart?: boolean;
   rules?: SmartPlaylistRules;
   items: QueueItem[];
+  /** Az elemek elérhetősége bejárás közben még változhat */
+  scanning?: boolean;
+  /** caps „playlist_edit”: a tartalom változatszáma és az utolsó visszavonható változás */
+  rev?: number;
+  undo?: PlaylistUndo;
 }
 
 export interface RadioStation {
@@ -302,6 +311,22 @@ function pumpArtQueue(): void {
   }
 }
 
+/** Visszavonás egy listában; `brief`: a lista nincs megnyitva, elég a rövid válasz. */
+export function sendPlaylistUndo(id: string, step: number, brief = false): void {
+  usePlayerStore.setState({ listUndoPending: true });
+  sendEngineMessage({ type: "playlist_undo", id, step, ...(brief ? { brief: true } : {}) });
+}
+
+/** Egy válasz jött a sorba tételre: a visszajelzés az utolsó után jelenik meg, és csak akkor „kész”, ha mind sikerült. */
+function queueAddAnswered(count: number, ok: boolean): void {
+  const p = usePlayerStore.getState().queueAddPending;
+  if (!p || (ok && count <= p.count)) return;   // nem erre jött: a sor más okból frissült
+  const failed = p.failed || !ok, left = p.left - 1;
+  usePlayerStore.setState({ queueAddPending: left > 0 ? { left, count, failed } : null });
+  if (left > 0) return;
+  useSystemStore.getState().showToast(translate(useAppStore.getState().lang, failed ? "lib.queueFailed" : "lib.queued"), failed ? "warn" : "ok");
+}
+
 export interface PlayerLibraryState {
   // Lejátszó & hangerő (F-046, F-047)
   media: PlayerMediaSnapshot;
@@ -346,6 +371,19 @@ export interface PlayerLibraryState {
   playlistsRev: number;
   playlists: PlaylistSummary[];
   currentPlaylist: PlaylistDetail | null;
+  /** Folyamatban lévő hozzáadás egy listához (id: null = új lista): a visszajelzés a motor válasza után jelenik meg */
+  listAddPending: { id: string | null; name: string } | null;
+  /** Folyamatban lévő törlés a megnyitott listából; ugyanígy a válasz után szól */
+  listRemovePending: { id: string; count: number } | null;
+  /** Visszavonás úton: ha a motor elutasítja, azt ki kell írni */
+  listUndoPending: boolean;
+  /**
+   * A lista szerkesztése úton (hány válasz hiányzik, mikor indult). Amíg meg nem jön, a sorszámok és a változatszám
+   * régiek: a következő szerkesztés addig nem mehet. `done`: a válasz utáni teendő (a kijelölés követi a mozgatott elemeket).
+   */
+  listEditPending: { left: number; at: number; done?: (items: readonly QueueItem[]) => void } | null;
+  /** Sorba tétel úton: hány válasz hiányzik, és mennyi elem volt a sorban */
+  queueAddPending: { left: number; count: number; failed: boolean } | null;
 
   // Rádió (F-056)
   radioRev: number;
@@ -420,9 +458,7 @@ export interface PlayerLibraryState {
   createPlaylist: (opts: { name: string; source?: "queue" | "album" | "folder" | "tracks"; id?: string; ids?: string[]; rules?: SmartPlaylistRules }) => void;
   updatePlaylist: (id: string, patch: { name?: string; rules?: SmartPlaylistRules }) => void;
   deletePlaylist: (id: string) => void;
-  addToPlaylist: (playlistId: string, source: "album" | "folder" | "tracks", ids?: string[]) => void;
-  removeFromPlaylist: (playlistId: string, index: number) => void;
-  moveInPlaylist: (playlistId: string, from: number, to: number) => void;
+
 
   // Rádió akciók
   requestRadioList: () => void;
@@ -508,6 +544,11 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   playlistsRev: -1,
   playlists: [],
   currentPlaylist: null,
+  listAddPending: null,
+  listRemovePending: null,
+  listUndoPending: false,
+  listEditPending: null,
+  queueAddPending: null,
 
   radioRev: -1,
   radioCatalog: false,
@@ -703,6 +744,12 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
         queueCount: items.length,
         queueItems: items,
       });
+      queueAddAnswered(items.length, true);
+      return;
+    }
+
+    if ((msg.type as string) === "queue_result") {
+      if ((msg as { ok?: boolean }).ok === false) queueAddAnswered(get().queueCount, false);
       return;
     }
 
@@ -854,8 +901,51 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       return;
     }
 
+    if ((msg.type as string) === "playlist_result") {
+      const m = msg as unknown as { ok?: boolean; error?: string; id?: string; name?: string; undo?: PlaylistUndo };
+      const pending = get().listAddPending;
+      const lang = useAppStore.getState().lang;
+      const { showToast } = useSystemStore.getState();
+      if (pending) {
+        set({ listAddPending: null });
+        if (m.ok === false) showToast(translate(lang, m.error === "full" ? "lib.addFull" : "lib.addFailed", { name: pending.name }), "warn");
+        else {
+          const { id, undo } = m;
+          // Új listánál a visszavonás csak kiürítené a listát, ezért ott nem kínáljuk
+          const back = id && undo && pending.id !== null
+            ? { label: translate(lang, "ui5.undo"), onClick: () => sendPlaylistUndo(id, undo.step, true) }
+            : undefined;
+          showToast(translate(lang, "lib.added", { name: m.name || pending.name }), "ok", back ? 8000 : undefined, back);
+        }
+      }
+      const undoing = get().listUndoPending;
+      set({ listUndoPending: false, listEditPending: null });
+      if (m.ok === false) {
+        set({ listRemovePending: null });
+        // Közben más változtatott a listán: a motor semmihez nem nyúlt, a friss lista kell
+        const open = get().currentPlaylist;
+        if (undoing) showToast(translate(lang, "lib.undoFailed"), "warn");
+        else if (m.error === "changed" && open && !pending) showToast(translate(lang, "lib.listChanged"), "warn");
+        if ((undoing || m.error === "changed") && open) sendEngineMessage({ type: "playlist_get", id: open.id });
+      }
+      // A rövid válaszban nincsenek benne az elemek: a felsorolás és a megnyitott lista újra kell
+      if (m.ok !== false) {
+        sendEngineMessage({ type: "playlist_list" });
+        if (m.id && get().currentPlaylist?.id === m.id) sendEngineMessage({ type: "playlist_get", id: m.id });
+      }
+      return;
+    }
+
     if (msg.type === "playlist") {
       const m = msg as unknown as PlaylistDetail;
+      const pending = get().listAddPending;
+      if (pending && (pending.id === null ? !get().playlists.some((p) => p.id === m.id) : m.id === pending.id)) {
+        set({ listAddPending: null });
+        useSystemStore.getState().showToast(translate(useAppStore.getState().lang, "lib.added", { name: m.name || pending.name }), "ok");
+        sendEngineMessage({ type: "playlist_list" });
+        // Másik fülről adtak hozzá: a válasz ne nyissa meg a listát
+        if (get().currentPlaylist?.id !== m.id) return;
+      }
       set({
         currentPlaylist: {
           id: m.id,
@@ -863,8 +953,28 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
           smart: Boolean(m.smart),
           rules: m.rules,
           items: Array.isArray(m.items) ? m.items : [],
+          scanning: Boolean(m.scanning),
+          rev: typeof m.rev === "number" ? m.rev : undefined,
+          undo: m.undo,
         },
       });
+      set({ listUndoPending: false });
+      const edit = get().listEditPending;
+      if (edit && edit.left > 1) set({ listEditPending: { ...edit, left: edit.left - 1 } });
+      else if (edit) {
+        set({ listEditPending: null });
+        edit.done?.(get().currentPlaylist!.items);
+      }
+      const removed = get().listRemovePending;
+      if (removed?.id === m.id) {
+        set({ listRemovePending: null });
+        const lang = useAppStore.getState().lang;
+        const { undo } = m;
+        const back = undo?.op === "remove"
+          ? { label: translate(lang, "ui5.undo"), onClick: () => sendPlaylistUndo(m.id, undo.step) }
+          : undefined;
+        useSystemStore.getState().showToast(translate(lang, "lib.removedN", { n: removed.count }), "ok", back ? 8000 : undefined, back);
+      }
       return;
     }
 
@@ -1187,22 +1297,6 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     sendEngineMessage({ type: "playlist_list" });
   },
 
-  addToPlaylist: (playlistId, source, ids) => {
-    sendEngineMessage({
-      type: "playlist_add",
-      id: playlistId,
-      source,
-      ...(ids ? { ids } : {}),
-    });
-  },
-
-  removeFromPlaylist: (playlistId, index) => {
-    sendEngineMessage({ type: "playlist_remove", id: playlistId, indices: [index] });
-  },
-
-  moveInPlaylist: (playlistId, from, to) => {
-    sendEngineMessage({ type: "playlist_move", id: playlistId, from, to });
-  },
 
   // --- Rádió ---
   requestRadioList: () => {
