@@ -42,7 +42,8 @@ Por lo general ninguna diferencia. La ventaja es saber que nadie convierte el so
 - **El navegador se quedó mudo.** Va incluido en este modo: mientras el reproductor ocupa la tarjeta de sonido, ningún otro
   programa puede sonar por ella.
 - **No arranca.** Otro programa está usando el dispositivo o este no admite la frecuencia del archivo. La música suena
-  entonces de la forma habitual y la ruta de señal muestra el motivo.
+  entonces de la forma habitual. En Windows, si así pudiera sonar más fuerte, queda en pausa; con ASIO siempre queda en
+  pausa. El programa muestra el motivo y el botón de reproducción lo intenta de nuevo.
 - **El control de volumen no hace nada.** En Windows, cambia [Volumen en modo exclusivo](ui:ao.exclVol) a
   [Digital (predeterminado)](ui:ao.exclVolDigital).
 

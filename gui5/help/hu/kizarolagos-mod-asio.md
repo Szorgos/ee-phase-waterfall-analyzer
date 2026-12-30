@@ -39,7 +39,8 @@ Legtöbbször semmi különbséget. A haszna az, hogy biztosan nem alakítja át
 ## Gyakori hibák
 - **Elnémult a böngésző.** Ez vele jár: amíg a lejátszó fogja a hangkártyát, más program nem szól rajta.
 - **Nem indul el.** Egy másik program használja az eszközt, vagy az nem ismeri a fájl mintavételét. Ilyenkor a zene a
-  szokásos módon szól tovább, és a jelút kiírja az okot.
+  szokásos módon szól tovább. Windowson, ha így hangosabb lehetne, inkább szünetel; ASIO-nál mindig szünetel. A program
+  kiírja az okot, a Lejátszás gomb pedig újrapróbálja.
 - **Nem hat a hangerő csúszkája.** Windowson a [Hangerő kizárólagos módban](ui:ao.exclVol) sorban válts
   [Digitális (alapértelmezett)](ui:ao.exclVolDigital) értékre.
 

@@ -43,7 +43,8 @@ Meist keinen Unterschied. Der Vorteil ist, dass Sie wissen, dass unterwegs niema
 - **Der Browser ist stumm.** Das gehört dazu: solange der Player die Soundkarte belegt, kann kein anderes Programm darauf
   spielen.
 - **Es startet nicht.** Ein anderes Programm nutzt das Gerät, oder das Gerät unterstützt die Abtastrate der Datei nicht. Die
-  Musik spielt dann normal weiter, und der Signalweg zeigt den Grund.
+  Musik spielt dann normal weiter. Unter Windows pausiert sie stattdessen, wenn sie so lauter sein könnte; bei ASIO pausiert
+  sie immer. Das Programm zeigt den Grund, und die Taste „Wiedergabe“ versucht es erneut.
 - **Der Lautstärkeregler tut nichts.** Ändern Sie unter Windows [Lautstärke im Exklusivmodus](ui:ao.exclVol) auf
   [Digital (Standard)](ui:ao.exclVolDigital).
 

@@ -13,8 +13,9 @@
 - ASIO-n a DSP-lánc (EQ, konvolver, szobakorrekció) a programban fut, és a hangerő digitális (a lánc végén).
 - A DSD natívan megy át, ha a „DSD natívan” be van kapcsolva és a meghajtó tudja. Ha a meghajtó nem tud natív DSD-t,
   DoP-ban, PCM-keretekben megy; ha azt sem, a lejátszó PCM-re alakít.
-- A jelút („Hangkimenet (haladó)” alján) mutatja a meghajtót és a formátumot. Ha az ASIO nem indult el, a zene
-  WASAPI-n szól tovább, és a jelút megmondja, miért (pl. nincs meghajtó, a DAC nem tudja a mintavételt, foglalt).
+- A jelút („Hangkimenet (haladó)” alján) mutatja a meghajtót és a formátumot. Ha az ASIO nem indult el
+  vagy kiesett, a lejátszás a helyén szünetel, mert WASAPI-n a digitális hangerő nem hatna, és a zene hangosabb lehetne. A felület
+  kiírja az okot (pl. nincs meghajtó, a DAC nem tudja a mintavételt, foglalt); a Lejátszás gomb újrapróbálja.
 - Ha a meghajtó újraindítást kér (pl. a saját paneljén pufferméretet váltottál), a lejátszó magától újranyitja a
   kimenetet.
 

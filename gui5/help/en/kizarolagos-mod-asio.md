@@ -38,7 +38,8 @@ Usually no difference. The benefit is that you know nobody converts the sound on
 ## Common mistakes
 - **The browser went silent.** This comes with it: while the player holds the sound card, no other program can play on it.
 - **It doesn't start.** Another program is using the device, or the device doesn't support the file's sample rate. The music
-  then plays the usual way, and the signal path shows the reason.
+  then plays the usual way. On Windows, if that could be louder, it pauses instead; with ASIO it always pauses. The program
+  shows the reason, and the Play button tries again.
 - **The volume slider does nothing.** On Windows, change [Volume in exclusive mode](ui:ao.exclVol) to
   [Digital (default)](ui:ao.exclVolDigital).
 
