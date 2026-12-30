@@ -25,9 +25,17 @@ Filmek és sorozatok egy helyen, kényelmesebb listák és megbízhatóbb hanger
 - **Jobb gombos menü:** a mappák, az albumok, a számok, a filmek és a listák elemeinek műveletei jobb gombbal is elérhetők.
 - **Zene- és filmmappák:** ez a mappaablak új neve. A „Hálózati mappa…” gomb a rendszeredhez illő példával segít megadni egy hálózati tároló mappáját; a tárolót előbb a rendszerben kell elérhetővé tenni. Ha el nem mentett változással zárnád be az ablakot, a program rákérdez.
 
+**Több fájlformátum, pontosabb hang**
+- **Monkey's Audio (.ape):** ezeket a fájlokat is lejátssza a program, a címkékkel, a borítóval és a beágyazott CUE-listával együtt.
+- **32 bites egész és 64 bites lebegőpontos felvételek:** a minták kerekítés nélkül jutnak a 32 bites egészt fogadó hangkártyáig, ha közvetlen ALSA-kimeneten, Windowson kizárólagos módban vagy ASIO-n hallgatod őket, és semmi (hangerő, EQ, ReplayGain) nem változtat a jelen. A 64 bites lebegőpontos mintát az ilyen kártya a legközelebbi 32 bites értéken kapja meg.
+- **DSD-módú WavPack (.wv):** ugyanúgy szól, mint a többi DSD-fájl, ahol a rendszer engedi, natívan (DoP) is.
+- **AAC-ELD és xHE-AAC:** az ilyen hangot tartalmazó, egy- és kétcsatornás M4A-fájlok is megszólalnak.
+- **Sérült és összefűzött fájlok:** a hibás rész helyén rövid csend van, a szám többi része a helyén marad. Az összefűzött MP3 végig szól.
+- **Tekerés:** MP3-ban pontosan oda ugrik, ahová kéred, és összefűzött FLAC-ban is a jó helyre tér vissza.
+
 **Hangerő-védelem és bitpontosság**
 - **Hangerő 384 kHz fölött:** a program hangereje és a némítás a 705,6 és a 768 kHz-es zenére is hat kizárólagos módban, ASIO-n és közvetlen ALSA-kimeneten. Eddig az ilyen zene itt teljes hangerőn szólt. 100%-on a jel továbbra is érintetlenül megy át.
-- **Szigorúbb „Bitpontos” felirat:** csak akkor jelenik meg, ha a lejátszó sem változtat a mintákon. Nem látszik 32 bites egész és 64 bites lebegőpontos fájlnál, ReplayGain mellett, kettőnél több csatorna lekeverésekor, és kizárólagos kimeneten akkor sem, ha a hangkártya kevesebb bitet fogad, mint amennyi a fájlban van. A hang nem változott, csak a felirat lett pontosabb.
+- **Szigorúbb „Bitpontos” felirat:** csak akkor jelenik meg, ha a lejátszó sem változtat a mintákon. Nem látszik ReplayGain mellett, kettőnél több csatorna lekeverésekor, és kizárólagos kimeneten akkor sem, ha a hangkártya kevesebb bitet fogad, mint amennyi a fájlban van. 32 bites egész és 64 bites lebegőpontos fájlnál csak akkor láthatod, ha a kimenet a mintákat kerekítés nélkül viszi. A hang nem változott, csak a felirat lett pontosabb.
 - **Sérült hangminta:** kizárólagos módban, ASIO-n és közvetlen ALSA-kimeneten a hibás minta helyén csend van; eddig hangos kattanás lehetett.
 
 **Javítások**
