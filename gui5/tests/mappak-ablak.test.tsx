@@ -234,3 +234,89 @@ describe("5. pont: Filmek fül üres állapota", () => {
     expect(useSystemStore.getState().activeModal).toBe("libraryRoots");
   });
 });
+
+describe("2. rész / 1. pont: beírt, de hozzá nem adott útvonal", () => {
+  it("érvényes beírt útvonalnál megjelenik a Még nincs elmentve, és a Mentés Hozzáadás nélkül is felveszi", async () => {
+    useSystemStore.setState({ activeModal: "libraryRoots", lastStatus: { platform: "windows" } as never });
+    usePlayerStore.setState({ libraryInfo: { ...INITIAL_PLAYER.libraryInfo, roots: ["D:\\Zene"] } });
+    act(() => root.render(<LibraryRootsDialog />));
+
+    const input = q("dialog-library-roots")!.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await typeInput(input, '  "//GÉPNÉV/Filmek"  ');
+    expect(q("library-unsaved-badge")).not.toBeNull();
+
+    await click(q("btn-library-roots-save"));
+    expect(useSystemStore.getState().activeModal).toBeNull();
+    const saved = sent.filter((m) => m.type === "library_set_roots").at(-1);
+    expect(saved).toMatchObject({ type: "library_set_roots", roots: ["D:\\Zene", "\\\\GÉPNÉV\\Filmek"] });
+  });
+
+  it("beírt útvonalnál bezáráskor rákérdez, és hibás útvonalnál a Mentés nem zárja be az ablakot, a mező fókuszt kap", async () => {
+    useSystemStore.setState({ activeModal: "libraryRoots", lastStatus: { platform: "windows" } as never });
+    usePlayerStore.setState({ libraryInfo: { ...INITIAL_PLAYER.libraryInfo, roots: ["D:\\Zene"] } });
+    act(() => root.render(<LibraryRootsDialog />));
+
+    const input = q("dialog-library-roots")!.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await typeInput(input, "\\\\GÉPNÉV\\Filmek");
+    // Bezáráskor rákérdez
+    await click(buttonByText("Mégse", q("dialog-library-roots")!));
+    expect(useSystemStore.getState().activeModal).toBe("libraryRoots");
+    expect(buttonByText("Elvetés")).not.toBeNull();
+    await click(buttonByText("Elvetés"));
+    expect(useSystemStore.getState().activeModal).toBeNull();
+
+    // Újranyitás, hibás (csak gépnév) útvonal beírása, Mentés -> nyitva marad, hiba látszik, input fókuszban
+    act(() => useSystemStore.setState({ activeModal: "libraryRoots" }));
+    await settle();
+    const input2 = q("dialog-library-roots")!.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await typeInput(input2, "\\\\GÉPNÉV");
+    input2.blur();
+    await click(q("btn-library-roots-save"));
+
+    expect(useSystemStore.getState().activeModal).toBe("libraryRoots");
+    expect(q("library-path-error")).not.toBeNull();
+    expect(document.activeElement).toBe(input2);
+    expect(sent.filter((m) => m.type === "library_set_roots")).toHaveLength(0);
+  });
+});
+
+describe("2. rész / 2. pont: a szerkesztett lista nem vész el bejövő motorüzenetnél", () => {
+  it("szerkesztés közben érkező új libraryInfo.roots tömb nem törli a módosításokat és a beírt mezőt", async () => {
+    useSystemStore.setState({ activeModal: "libraryRoots", lastStatus: { platform: "windows" } as never });
+    usePlayerStore.setState({ libraryInfo: { ...INITIAL_PLAYER.libraryInfo, roots: ["D:\\Zene"] } });
+    act(() => root.render(<LibraryRootsDialog />));
+
+    const input = q("dialog-library-roots")!.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await typeInput(input, "\\\\GÉPNÉV\\Filmek");
+    await click(buttonByText("Hozzáadás", q("dialog-library-roots")!));
+    await typeInput(input, "\\\\GÉPNÉV\\Sorozatok");
+
+    // A motor új tömbreferenciával küldi újra a mappákat (azonos, majd eltérő tartalommal is)
+    act(() => {
+      usePlayerStore.setState({ libraryInfo: { ...usePlayerStore.getState().libraryInfo, roots: ["D:\\Zene"] } });
+    });
+    await settle();
+    expect(q("dialog-library-roots")!.textContent).toContain("\\\\GÉPNÉV\\Filmek");
+    expect(input.value).toBe("\\\\GÉPNÉV\\Sorozatok");
+
+    act(() => {
+      usePlayerStore.setState({ libraryInfo: { ...usePlayerStore.getState().libraryInfo, roots: ["D:\\Zene", "E:\\Koncert"] } });
+    });
+    await settle();
+    expect(q("dialog-library-roots")!.textContent).toContain("\\\\GÉPNÉV\\Filmek");
+    expect(input.value).toBe("\\\\GÉPNÉV\\Sorozatok");
+  });
+
+  it("ha nincs el nem mentett változás és a motorról tényleg más lista érkezik, frissíti a nézetet", async () => {
+    useSystemStore.setState({ activeModal: "libraryRoots", lastStatus: { platform: "windows" } as never });
+    usePlayerStore.setState({ libraryInfo: { ...INITIAL_PLAYER.libraryInfo, roots: ["D:\\Zene"] } });
+    act(() => root.render(<LibraryRootsDialog />));
+
+    act(() => {
+      usePlayerStore.setState({ libraryInfo: { ...usePlayerStore.getState().libraryInfo, roots: ["D:\\Zene", "E:\\Koncert"] } });
+    });
+    await settle();
+    expect(q("dialog-library-roots")!.textContent).toContain("E:\\Koncert");
+    expect(q("library-unsaved-badge")).toBeNull();
+  });
+});

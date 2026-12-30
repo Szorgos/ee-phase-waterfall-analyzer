@@ -34,6 +34,10 @@ function dirnameOf(filePath: string): string {
   return idx > 0 ? filePath.slice(0, idx) : filePath;
 }
 
+function rootsEqual(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
 /**
  * Zenei mappák (Library Roots) és motor-oldali mappatallózó dialógus (F-058, F-059).
  * - Base UI Dialog (R11)
@@ -66,33 +70,51 @@ export function LibraryRootsDialog() {
   const [networkHintOpen, setNetworkHintOpen] = useState(false);
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const pathInputRef = useRef<HTMLInputElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const syncedRootsRef = useRef<string[]>(libraryInfo.roots);
 
   const open = activeModal === "libraryRoots";
   const isRemoteNonAdmin = activeTargetId !== "local" && !admin;
   const platform = lastStatus?.platform ?? "";
 
   useEffect(() => {
-    if (open) {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      syncedRootsRef.current = libraryInfo.roots;
       setDraftRoots(libraryInfo.roots);
       setNewPath("");
       setServerBrowserOpen(false);
       setNetworkHintOpen(false);
       setConfirmCloseOpen(false);
+      return;
     }
-  }, [open, libraryInfo.roots]);
+    // Nyitott ablak közben érkező motorüzenet: csak akkor frissítünk, ha a tartalom tényleg más és nincs el nem mentett változás
+    if (
+      !rootsEqual(libraryInfo.roots, syncedRootsRef.current) &&
+      rootsEqual(draftRoots, syncedRootsRef.current) &&
+      newPath.trim() === ""
+    ) {
+      syncedRootsRef.current = libraryInfo.roots;
+      setDraftRoots(libraryInfo.roots);
+    }
+  }, [open, libraryInfo.roots, draftRoots, newPath]);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-
-  const hasUnsavedChanges =
-    !isRemoteNonAdmin &&
-    (draftRoots.length !== libraryInfo.roots.length ||
-      draftRoots.some((r, i) => r !== libraryInfo.roots[i]));
 
   const normalizedInput = normalizeLibraryRootPath(newPath, platform);
   const inputError =
     !normalizedInput.ok && normalizedInput.error === "uncShareMissing"
       ? t("library.errUncShareMissing")
       : null;
+
+  const hasPendingNewRoot = normalizedInput.ok && !draftRoots.includes(normalizedInput.path);
+  const hasUnsavedChanges =
+    !isRemoteNonAdmin &&
+    (!rootsEqual(draftRoots, libraryInfo.roots) || hasPendingNewRoot);
 
   const placeholderText =
     platform === "windows"
@@ -106,6 +128,21 @@ export function LibraryRootsDialog() {
     if (!res.ok) return;
     setDraftRoots((prev) => (prev.includes(res.path) ? prev : [...prev, res.path]));
     setNewPath("");
+  };
+
+  const handleSave = () => {
+    if (inputError) {
+      // Hibás beírt útvonal (pl. csak gépnév): nem zárjuk be az ablakot, a mező fókuszt kap
+      pathInputRef.current?.focus();
+      return;
+    }
+    const nextRoots =
+      normalizedInput.ok && !draftRoots.includes(normalizedInput.path)
+        ? [...draftRoots, normalizedInput.path]
+        : draftRoots;
+    // A „Mentve” üzenet a motor válaszára jelenik meg (playerStore: library / library_error)
+    saveLibraryRoots(nextRoots);
+    closeModal();
   };
 
   const requestClose = () => {
@@ -471,11 +508,7 @@ export function LibraryRootsDialog() {
                 type="button"
                 className="aq-btn aq-btn-primary"
                 disabled={isRemoteNonAdmin}
-                onClick={() => {
-                  // A „Mentve” üzenet a motor válaszára jelenik meg (playerStore: library / library_error)
-                  saveLibraryRoots(draftRoots);
-                  closeModal();
-                }}
+                onClick={handleSave}
                 data-testid="btn-library-roots-save"
               >
                 {t("library.btnSave")}
@@ -509,10 +542,7 @@ export function LibraryRootsDialog() {
         confirmLabel={t("library.btnSave")}
         cancelLabel={t("library.unsavedDiscard")}
         danger={false}
-        onConfirm={() => {
-          saveLibraryRoots(draftRoots);
-          closeModal();
-        }}
+        onConfirm={handleSave}
         onCancel={() => {
           closeModal();
         }}
