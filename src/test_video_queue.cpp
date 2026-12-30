@@ -1005,6 +1005,33 @@ static void testBeside() {
         items[0].id = "v_nincs";
         CHECK(!r.q.play(items, 0) && (sleepMs(200), r.a.count("video_open") == 1), "eltűnt fájl helyett sem indul másik");
     }
+    {   // a sorozat következő része időközben eltűnt: a mappa idegen filmje nem indul, a rákövetkező rész viszont igen
+        Rig r; r.host();
+        const auto named = [&](const char* title, bool gone = false) { QueueItem it = r.v("film.mkv"); it.title = title; it.beside = true; if (gone) it.id = "v_nincs"; return it; };
+        std::vector<QueueItem> items = { named("Rév S01E01"), named("Rév S01E02", true), named("Másik film") };
+        items[0].beside = false;
+        r.q.play(items, 0);
+        CHECK(r.videoPlays(0), "az első rész megy");
+        r.a.end();
+        CHECK(waitUntil([&] { return r.status() == "ended"; }) && (sleepMs(400), r.a.count("video_open") == 1), "eltűnt rész után nem indul a mappa idegen filmje");
+        items[2] = named("Rév S01E03");
+        r.q.play(items, 0);
+        r.videoPlays(0);
+        r.a.end();
+        CHECK(r.videoPlays(2), "eltűnt rész után a sorozat következő meglévő része indul");
+    }
+    {   // két kért szám között a mappa nem kért filmje: a zene megy tovább, és a film sorszáma sem indítja el
+        Rig r; r.host();
+        QueueItem between = r.v("film.mkv");
+        between.beside = true;
+        r.q.play({ Rig::mu("rovid.wav"), between, Rig::mu("hosszu.wav") }, 0);
+        CHECK(r.musicPlays(0) && r.musicPlays(2) && r.a.count("video_open") == 0, "a nem kért film nem állítja meg a zenét");
+        QueueItem song = Rig::mu("rovid.wav");
+        song.title = "01 Dal";
+        between.title = "02 Film";
+        r.q.play({ song, between }, 0);
+        CHECK(r.musicPlays(0) && waitUntil([&] { return !r.fp.isPlaying(); }) && (sleepMs(400), r.a.count("video_open") == 0), "sorszámozott szám után sem indul a mappa filmje");
+    }
 }
 
 /** Hálózati cím: csak http(s); a tárolóba (lemezre) és a listába nem kerül, a cím kulcsa a címben sem látszik. */

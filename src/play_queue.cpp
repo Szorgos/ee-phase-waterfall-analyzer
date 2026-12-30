@@ -61,7 +61,7 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
         {
             std::lock_guard<std::mutex> lk(m_);
             const int i = indexOfLocked(after);
-            const int j = i < 0 || stopAfter_ == StopAfter::Item ? -1 : nextIndexLocked(static_cast<size_t>(i));
+            const int j = i < 0 || stopAfter_ == StopAfter::Item ? -1 : autoNextLocked(static_cast<size_t>(i));
             if (j < 0 || items_[static_cast<size_t>(j)].item.kind == QueueItem::Kind::Video) return false;
             id = items_[static_cast<size_t>(j)].item.id;
         }
@@ -70,14 +70,9 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
     tick_ = std::thread([this] { trackLoop(); });
 }
 
-int PlayQueue::nextIndexLocked(size_t i) const {
-    if (repeat_ == Repeat::One) return static_cast<int>(i);
-    if (i + 1 < items_.size()) return static_cast<int>(i) + 1;
-    return repeat_ == Repeat::All && !items_.empty() ? 0 : -1;
-}
-
 bool PlayQueue::followsLocked(size_t a, size_t b, bool padded) const {
-    return seriesFollows(items_[a].item.title, items_[b].item.title, padded);   // a film címe a fájl neve
+    return items_[a].item.kind == QueueItem::Kind::Video && items_[b].item.kind == QueueItem::Kind::Video &&
+           seriesFollows(items_[a].item.title, items_[b].item.title, padded);   // a film címe a fájl neve
 }
 
 bool PlayQueue::paddedLocked() const {
@@ -88,6 +83,7 @@ int PlayQueue::autoNextLocked(size_t i, bool failed) const {
     if (stayUid_ != 0 && items_[i].uid == stayUid_) return -1;
     if (repeat_ == Repeat::One && !failed) return static_cast<int>(i);
     const size_t n = items_.size();
+    if (i + 1 < n && !items_[i + 1].item.beside) return static_cast<int>(i) + 1;
     const bool padded = paddedLocked();
     if (i + 1 < n && followsLocked(i, i + 1, padded)) return static_cast<int>(i) + 1;
     for (size_t j = i + 1; j < n; ++j) if (!items_[j].item.beside) return static_cast<int>(j);
@@ -106,7 +102,7 @@ int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, Que
         if (stopAfter_ == StopAfter::Item) return 0;   // a UPnP következő száma sem indul
         const int i = indexOfLocked(after);
         if (i < 0) return -1;
-        const int next = nextIndexLocked(static_cast<size_t>(i));
+        const int next = autoNextLocked(static_cast<size_t>(i));   // a mappa nem kért filmje a zenét sem állíthatja meg
         if (next < 0) return 0;
         const size_t j = static_cast<size_t>(next);
         if (items_[j].item.kind == QueueItem::Kind::Video) return 0;   // videó: a sor szála indítja, a zene vége után
@@ -320,7 +316,7 @@ void PlayQueue::stepFromMusicEnd() {
         next = i < 0 ? -1 : autoNextLocked(static_cast<size_t>(i));
         if (next < 0 || items_[static_cast<size_t>(next)].item.kind != QueueItem::Kind::Video) return;
     }
-    openIndex(static_cast<size_t>(next), +1, nullptr);
+    openIndex(static_cast<size_t>(next), kAutoStep, nullptr);
 }
 
 void PlayQueue::setStopAfter(StopAfter mode, double minutes) {
@@ -410,7 +406,7 @@ void PlayQueue::afterVideo(uint64_t token, bool failed, bool fatal) {
             next = autoNextLocked(static_cast<size_t>(i), true);
         }
     }
-    if (next >= 0) openIndex(static_cast<size_t>(next), +1, nullptr);
+    if (next >= 0) openIndex(static_cast<size_t>(next), kAutoStep, nullptr);
 }
 
 bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
@@ -474,7 +470,14 @@ bool PlayQueue::openNow(size_t index, int dir, std::string* error, uint64_t gen)
         if (!e.empty()) lastError = e;
         skipped.emplace_back(std::move(item), e);
         if (dir == 0 || (dir < 0 && index == 0)) break;
-        index = dir < 0 ? index - 1 : index + 1;
+        if (dir == kAutoStep) {   // magától: a nem nyitható tétel helyett sem indulhat olyan, amit nem kértek
+            std::lock_guard<std::mutex> lk(m_);
+            const int next = index < items_.size() ? autoNextLocked(index, true) : -1;
+            if (next < 0) break;
+            index = static_cast<size_t>(next);
+        } else {
+            index = dir < 0 ? index - 1 : index + 1;
+        }
     }
     if (error) *error = lastError;
     if (!skipped.empty()) {

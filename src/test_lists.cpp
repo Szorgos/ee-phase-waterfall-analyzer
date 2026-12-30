@@ -113,6 +113,13 @@ static void testQueueGuest() {
     CHECK(!leak, "a vendég egyik sor-válaszban sem kap filmcímet");
     CHECK(kept, "a film helye megmarad, „Film” címmel; a szám címe látszik");
     CHECK(titles(r.ask("{\"type\":\"queue_remove\",\"index\":0}", true)) == "dal 2", "sorszám szerint a jó elemet törli");
+    r.ask(play);
+    r.ask("{\"type\":\"queue_add\",\"source\":\"tracks\",\"ids\":[\"" + r.track("dal 2.wav") + "\"]}");
+    const std::string film = r.video("Titkos hajnal"), make = "{\"type\":\"playlist_create\",\"name\":\"Sorból\",\"source\":\"queue\"}";
+    r.ask(make, true);
+    CHECK(has(r.listsDoc, r.track("dal 2.wav").c_str()) && !has(r.listsDoc, film.c_str()), "a vendég a sorból csak a zenét mentheti listába, a filmet nem");
+    r.ask(make);
+    CHECK(has(r.listsDoc, film.c_str()), "a saját gép a filmet is");
     *r.cb.senderIsAdmin = true;
     r.ask(play);
     CHECK(titles(r.ask("{\"type\":\"queue_get\"}", true)) == "Titkos hajnal", "a rendszergazda jogú telefon látja a címet");

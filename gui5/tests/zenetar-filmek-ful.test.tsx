@@ -276,6 +276,16 @@ describe("Lista és Mappák szerint", () => {
     expect(sent.at(-1)).toEqual({ type: "queue_play", source: "videos", ids: ["v_b"] });
   });
 
+  it("Lista: az alapból nyitott sorozat részei is kijelölhetők, és kijelölve maradnak", async () => {
+    open();
+    await mode("list");
+    await click(all('[data-testid="films-episode"]')[0], { ctrlKey: true });
+    await click(all('[data-testid="films-episode"]')[2], { ctrlKey: true });
+    expect(q("selection-bar")!.textContent).toContain("2 kijelölve");
+    await click(all("button", q("selection-bar")!).find((b) => b.textContent === "A sor végére"));
+    expect(sent.at(-1)).toEqual({ type: "queue_add", next: false, sources: [{ source: "videos", ids: ["v_r11", "v_r13"] }] });
+  });
+
   it("Mappák szerint: mappánként egy csoport a teljes útjával; a Lejátszás csak az ottani filmeké", async () => {
     open();
     await mode("folders");

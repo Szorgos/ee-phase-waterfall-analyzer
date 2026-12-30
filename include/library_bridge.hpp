@@ -318,7 +318,7 @@ inline std::vector<player::QueueItem> sourceItems(const json::Value& msg, const 
 
 /**
  * Az üzenet tételei: egy forrás, vagy a "sources" lista forrásai sorban. start: a "start" azonosítójú tétel indexe (különben 0). A vendég a
- * filmeket sorba nem teheti: kimaradnak, és ha csak film volt, vagy film lenne a kezdő tétel, a hiba "remote".
+ * filmeket sorba és listába nem teheti: kimaradnak, és ha csak film volt, vagy film lenne a kezdő tétel, a hiba "remote".
  */
 inline std::vector<player::QueueItem> messageItems(const json::Value& msg, MusicLibrary& lib, player::PlayQueue& queue,
                                                    player::PlaylistStore& lists, const player::PlayStats& stats, const SourceUse& use,
@@ -344,10 +344,9 @@ inline std::vector<player::QueueItem> messageItems(const json::Value& msg, Music
     } else {
         items = sourceItems(msg, startId, use.target, lib, queue, lists, stats, use, error);
     }
-    if (use.toList) {
-        // hálózati című filmnek csak a neve mentődne: a címe nem kerülhet lemezre
-        if (use.videos) std::erase_if(items, [&](const player::QueueItem& it) { return isFilm(it) && use.videos->isUrl(it.id); });
-    } else if (use.guest) {
+    // hálózati című filmnek csak a neve mentődne: a címe nem kerülhet lemezre
+    if (use.toList && use.videos) std::erase_if(items, [&](const player::QueueItem& it) { return isFilm(it) && use.videos->isUrl(it.id); });
+    if (use.guest) {
         if (std::erase_if(items, isFilm) && (items.empty() || player::VideoStore::isVideoId(startId))) {
             items.clear();
             error = "remote";

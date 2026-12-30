@@ -280,8 +280,6 @@ private:
         uint64_t uid = 0;
     };
 
-    /** Az i. tétel után következő indexe (ismétlés szerint); -1: nincs. */
-    int nextIndexLocked(size_t i) const;
     /**
      * Ami az i. tétel végén magától indul: a sorozat következő része, különben a következő kért tétel (a mappából hozzávett idegen film soha). Az
      * egész sor ismétlésénél utána az első kért tétel, sorozatnál az első része. failed: a tétel hibás volt, önmaga ne ismétlődjön.
@@ -293,6 +291,11 @@ private:
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
     /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át; 0: egyet sem). */
+    /**
+     * dir: ha a tétel nem nyitható, merre menjen tovább: +1 / -1 a szomszédra, 0 sehová, kAutoStep arra, ami magától következne
+     * (autoNextLocked): a mappa nem kért filmje ilyenkor sem indulhat.
+     */
+    static constexpr int kAutoStep = 2;
     bool openIndex(size_t index, int dir, std::string* error);
     /** Az openIndex törzse; gen: ha közben újabb indítás jött, nem csinál semmit. */
     bool openNow(size_t index, int dir, std::string* error, uint64_t gen);

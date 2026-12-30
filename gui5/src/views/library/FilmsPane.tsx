@@ -397,6 +397,9 @@ function RailRow({ e, selected, selection, onOpen }: { e: Entry; selected: boole
   );
 }
 
+/** Lista: a sorra kattintva megnyíló elem kulcsa; félbehagyott résznél a sorozaté */
+const listKey = (e: Entry) => (e.film && e.series ? `series:${e.series.id}` : e.key);
+
 /**
  * Zenetár → Filmek (elfogadott rajz: filmek-listak-580, 2026-12-30; a tulajdonos: „Legyen választható”): Polcok, Lista és
  * Mappák szerint. Mindhárom ugyanazt a menüt és kijelölést használja, mint a többi fül.
@@ -456,15 +459,23 @@ export function FilmsPane() {
     return [...out.values()];
   }, [mode, folders, view.all, d, lang, t]);
 
+  /** Lista: ami jobb oldalt nyitva van; választás nélkül az első elemé. Félbehagyott résznél a sorozata: ott van a többi rész is */
+  const current = useMemo(() => {
+    const list = [...view.going, ...view.series, ...view.films];
+    if (mode !== "list" || list.length === 0) return null;
+    const wanted = openKey ?? listKey(list[0]!);
+    return view.series.find((e) => e.key === wanted) ?? view.films.find((e) => e.key === wanted) ?? view.series[0] ?? view.films[0] ?? list[0]!;
+  }, [mode, openKey, view]);
+
   // A kijelölés sorrendje a képernyőé; ami két polcon is ott van (félbehagyott film), az egyszer számít
   const targets = useMemo(() => {
     const seen = new Map<string, LibraryTarget>();
     const list = mode === "folders" ? groups.flatMap((g) => g.entries) : [...view.going, ...view.series, ...view.films];
     for (const e of list) if (!seen.has(e.key)) seen.set(e.key, e.target);
-    const s = openKey ? view.series.find((x) => x.key === openKey)?.series : undefined;
-    if (mode === "list" && s) for (const f of d.parts.get(s.id) ?? []) { const tg = filmTarget(f); if (!seen.has(targetKey(tg))) seen.set(targetKey(tg), tg); }
+    const s = current?.film ? undefined : current?.series;
+    if (s) for (const f of d.parts.get(s.id) ?? []) { const tg = filmTarget(f); if (!seen.has(targetKey(tg))) seen.set(targetKey(tg), tg); }
     return [...seen.values()];
-  }, [mode, groups, view, openKey, d]);
+  }, [mode, groups, view, current, d]);
   const selection = useSelection(`films:${mode}`, targets);
   selRef.current = selection;
 
@@ -527,17 +538,12 @@ export function FilmsPane() {
     );
   }
 
-  if (mode === "list") {
-    const all = [...view.going, ...view.series, ...view.films];
-    // Félbehagyott résznél a sorozata nyílik meg: ott van a Folytatás és a többi rész is
-    const keyOf = (e: Entry) => (e.film && e.series ? `series:${e.series.id}` : e.key);
-    const wanted = openKey ?? keyOf(all[0]!);
-    const current = view.series.find((e) => e.key === wanted) ?? view.films.find((e) => e.key === wanted) ?? view.series[0] ?? view.films[0] ?? all[0]!;
-    const first = all.find((e) => keyOf(e) === current.key);
+  if (current) {
+    const first = [...view.going, ...view.series, ...view.films].find((e) => listKey(e) === current.key);
     const part = (title: string, list: Entry[]) => list.length > 0 && (
       <section aria-label={title}>
         <h3 className="aq-zt-resz">{title} <small>{list.length}</small></h3>
-        <Grid entries={list} className="aq-zt-lsorok">{(e) => <RailRow key={e.key} e={e} selected={e === first} selection={selection} onOpen={() => setOpenKey(keyOf(e))} />}</Grid>
+        <Grid entries={list} className="aq-zt-lsorok">{(e) => <RailRow key={e.key} e={e} selected={e === first} selection={selection} onOpen={() => setOpenKey(listKey(e))} />}</Grid>
       </section>
     );
     return (
