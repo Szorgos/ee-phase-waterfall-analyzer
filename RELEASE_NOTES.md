@@ -25,6 +25,7 @@ Javító kiadás: a legfontosabb egy összeomlás javítása felmintavételezés
 - **Kiesett ASIO vagy kizárólagos mód:** eddig a zene a Windows szokásos kimenetén szólt tovább, ahol az Aqulifyban beállított halkítás nem hat, így váratlanul hangosabb lehetett. ASIO-nál mostantól a helyén szünetel; kizárólagos módnál csak akkor szól tovább, ha ott biztosan nem hangosabb. A program kiírja az okot, a Lejátszás gomb újrapróbálja.
 - **Kikapcsolás zene közben:** ha te kapcsolod ki az ASIO-t vagy a kizárólagos módot, és a zene hangosabb lehetne, a szám szünetel. A Lejátszás gombbal indul tovább.
 - **A hangerő megmarad:** ASIO-n és kizárólagos módban a program újraindítás után is a beállított hangerőn indul. Eddig teljes hangerőn kezdett.
+- **Natív DSD:** ha a program hangereje le van halkítva vagy némítva van, a DSD-szám PCM-re alakítva indul, így a beállított hangerőn szól. Eddig ilyenkor teljes hangerőn szólhatott. Natív DSD-hez a program hangereje legyen 100%. A már szóló natív DSD-re a hangerő és a némítás csak a következő számtól hat; addig a DAC-on vagy az erősítőn halkíts.
 - **Halk kezdés:** új lejátszásnál az első pár ezredmásodperc sem hangosabb a beállítottnál (Linuxon és macOS-en is).
 
 **Apró újdonság**
