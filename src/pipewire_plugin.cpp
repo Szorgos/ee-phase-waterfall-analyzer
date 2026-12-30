@@ -2698,7 +2698,18 @@ int main(int argc, char* argv[]) {
 #endif
             // Bluetooth-kimeneten nincs bitpontos átvitel (tömörített codec: SBC/AAC/aptX stb.)
             const bool isBtOutput = sinkKind(cachedCurrentSink) == "bluetooth";
-            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !multiAlters));
+            // A lánc mellett a lejátszó mintái is számítanak (dekóder, ReplayGain; közvetlen ALSA-nál a hangkártya formátuma is)
+            player::FilePlayer::DirectOutput direct;
+            bool isDirect = false;
+#if defined(AQ_HAVE_ALSA)
+            if (playerExclusive() && alsaRaw) {
+                isDirect = true;
+                direct = alsaRaw->directOutput();
+                direct.volumeTouches = playerDsp->volumeTouches();
+            }
+#endif
+            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !multiAlters &&
+                                                                   filePlayer.samplesIntact(isDirect ? &direct : nullptr)));
             const bool dspTransparent = dopActive || !node.chain.modifiesSignalHere(p);
             char buf[720];
             std::snprintf(buf, sizeof(buf),

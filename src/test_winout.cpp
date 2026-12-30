@@ -79,6 +79,7 @@ struct FakeWasapi : PlayerOutput {
     bool dopActive() const { return false; }
     uint32_t currentRate() const { return rate; }
     bool quantExact() const { return true; }
+    int intBits() const { return 0; }
     std::string statusJson(double) const {
         return "\"quantum\":480,\"bufReq\":0,\"bufMs\":10.00,\"totalMs\":10.0,\"load\":0.0,\"peak\":0.0,\"overruns\":0,"
                "\"exclusive\":{\"want\":false,\"active\":false,\"fallback\":\"\",\"hr\":\"0x00000000\",\"format\":\"\",\"exact\":true}";
@@ -788,7 +789,7 @@ int main() {
         CHECK(dsp.dither == 24 && b[0] == 0x00 && b[1] == 0x00 && b[2] == 0x20 && b[3] == 0x00 && b[5] == 0x20,
               "dither %d, első minta %02X %02X %02X (várt 00 00 20)", dsp.dither, b[0], b[1], b[2]);
         CHECK(st->guardsOk() && st->payload == 256 * 3, "24 bites puffer: %zu bájt, őrbájtok sértetlenek", st->payload);
-        CHECK(out->quantExact(), "24 bites egészre bitpontosnak jelzi");
+        CHECK(out->quantExact() && out->directOutput().intBits == 24 && !out->directOutput().measuredExact, "24 bites egészre bitpontosnak jelzi; a jelút 24 egész bitet kap, mérés nélkül");
         out->close();
     }
 
@@ -802,7 +803,7 @@ int main() {
         out->setAsio(true, "");
         std::string err;
         out->open(44100, [](float* s, size_t n) { std::fill(s, s + n * 2, 0.0f); }, &err);
-        CHECK(dsp.dither == 16 && !out->quantExact(), "dither %d, quantExact %d", dsp.dither, out->quantExact() ? 1 : 0);
+        CHECK(dsp.dither == 16 && !out->quantExact() && out->directOutput().intBits == 16, "dither %d, quantExact %d, egész bitek: %d", dsp.dither, out->quantExact() ? 1 : 0, out->directOutput().intBits);
         out->close();
     }
 

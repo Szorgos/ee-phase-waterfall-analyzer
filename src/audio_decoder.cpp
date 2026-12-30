@@ -340,6 +340,7 @@ public:
     uint32_t sampleRate() const override { return wav_.sampleRate; }
     uint32_t channels() const override { return wav_.channels; }
     uint32_t bitsPerSample() const override { return wav_.bitsPerSample; }
+    bool wide() const override { return exceedsFloat32(wav_.bitsPerSample, wav_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT); }
     uint64_t totalFrames() const override { return wav_.totalPCMFrameCount; }
     size_t read(float* out, size_t frames) override { return static_cast<size_t>(drwav_read_pcm_frames_f32(&wav_, frames, out)); }
     bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame); }
@@ -1940,6 +1941,7 @@ private:
     int bytesPerSample_ = 0;
 public:
     uint32_t bitsPerSample() const override { return bitsPerSample_ > 0 ? static_cast<uint32_t>(bitsPerSample_) : 0u; }
+    bool wide() const override { return exceedsFloat32(bitsPerSample(), isFloat_); }
 
 private:
     int bitsPerSample_ = 0;

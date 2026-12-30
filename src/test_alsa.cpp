@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <condition_variable>
+#include <dlfcn.h>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +26,15 @@
 using namespace ee_analyzer;
 using namespace ee_analyzer::player;
 namespace fs = std::filesystem;
+
+/** A „null” eszköz minden formátumot elfogad; ezzel legfeljebb ennyi bites hangkártyát utánoz (0: nincs korlát). */
+static std::atomic<int> g_maxBits{0};
+extern "C" int snd_pcm_hw_params_test_format(snd_pcm_t* pcm, snd_pcm_hw_params_t* hw, snd_pcm_format_t f) {
+    using Fn = int (*)(snd_pcm_t*, snd_pcm_hw_params_t*, snd_pcm_format_t);
+    static const Fn real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "snd_pcm_hw_params_test_format"));
+    if (g_maxBits > 0 && snd_pcm_format_width(f) > g_maxBits) return -EINVAL;
+    return real ? real(pcm, hw, f) : -ENOSYS;
+}
 
 static int g_fail = 0;
 static void CHECK(bool ok, const char* fmt, ...) {
@@ -406,6 +416,41 @@ int main() {
         CHECK(alsa->quantExact(), "a float -> egész átalakítás bitpontos volt");
         p.stop();
         CHECK(!alsa->isOpen(), "leállításkor a közvetlen kimenet bezárul");
+    }
+
+    std::printf("[2b] A „Bitpontos” jelzés a hangkártya formátuma szerint\n");
+    {
+        const fs::path wav24 = aq_test::tempRoot("aq_alsa") / "aq_alsa_24.wav";
+        std::vector<uint8_t> x(static_cast<size_t>(44100) * 6);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<uint8_t>(i % 3 == 2 ? 0x08 : i * 31 + 1);   // 24 bites, kis szintű minták
+        {
+            std::ofstream o(wav24, std::ios::binary);
+            auto u32 = [&](uint32_t v) { o.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](uint16_t v) { o.write(reinterpret_cast<const char*>(&v), 2); };
+            o.write("RIFF", 4); u32(static_cast<uint32_t>(36 + x.size())); o.write("WAVEfmt ", 8); u32(16); u16(1); u16(2); u32(44100);
+            u32(44100 * 6); u16(6); u16(24); o.write("data", 4); u32(static_cast<uint32_t>(x.size()));
+            o.write(reinterpret_cast<const char*>(x.data()), static_cast<std::streamsize>(x.size()));
+        }
+        struct Case { int cardBits; const fs::path& file; int fileBits; bool intact; };
+        const Case cases[] = { { 16, wav, 16, true }, { 16, wav24, 24, false }, { 24, wav24, 24, true }, { 32, wav24, 24, true } };
+        for (const Case& c : cases) {
+            g_maxBits = c.cardBits;
+            ChainPlayerDsp dsp(transparentParams());
+            auto* card = new AlsaPlayerOutput("null");
+            card->setExclusiveDsp(&dsp);
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(card) };
+            std::string err;
+            const bool opened = p.open(c.file.string(), &err);
+            const bool played = opened && waitUntil([&] { return card->consumedFrames() > 44100 / 2; });
+            const FilePlayer::DirectOutput d = card->directOutput();
+            CHECK(played && d.intBits == c.cardBits && d.measuredExact == c.intact && p.samplesIntact(&d) == c.intact,
+                  "%d bites fájl %d bites hangkártyán: %s, a mérés szerint is (%s %s)", c.fileBits, c.cardBits, c.intact ? "bitpontos" : "nem bitpontos",
+                  card->describe().c_str(), err.c_str());
+            p.stop();
+        }
+        g_maxBits = 0;
+        std::error_code ec;
+        fs::remove(wav24, ec);
     }
 
     std::printf("[3] Visszalépés: a közvetlen eszköz nem nyitható meg\n");

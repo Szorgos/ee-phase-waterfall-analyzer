@@ -503,6 +503,7 @@ struct RadioDecoder::Core {
     HttpStream* conn = nullptr;            // az éppen nyitott kapcsolat (a megszakításhoz), m alatt
     bool formatKnown = false;
     uint32_t rate = 0, ch = 0;
+    bool wide = false;                     // volt már 24 bitnél több bites (FLAC) szakasz: a folyam végéig marad
     std::vector<float> fifo;
     size_t capFrames = 0, preFrames = 0;
     uint64_t wr = 0, rd = 0;
@@ -527,6 +528,10 @@ struct RadioDecoder::Core {
         if (titles.empty() && t == title) return;
         titles.emplace_back(wr, t);
         while (titles.size() > 16) titles.pop_front();
+    }
+    void markWide() {
+        std::lock_guard<std::mutex> lk(m);
+        wide = true;
     }
     void push(const float* p, size_t n) {
         std::lock_guard<std::mutex> lk(m);
@@ -787,6 +792,7 @@ public:
         rate = f_->sampleRate;
         ch = f_->channels;
         name = "flac";
+        if (player::AudioDecoder::exceedsFloat32(f_->bitsPerSample, false)) c_.markWide();
         return true;
     }
     size_t decode(float* out, size_t frames) override {
@@ -1810,6 +1816,11 @@ std::unique_ptr<RadioDecoder> RadioDecoder::open(const Config& cfgIn, std::strin
 uint32_t RadioDecoder::sampleRate() const {
     std::lock_guard<std::mutex> lk(core_->m);
     return core_->rate;
+}
+
+bool RadioDecoder::wide() const {
+    std::lock_guard<std::mutex> lk(core_->m);
+    return core_->wide;
 }
 
 uint32_t RadioDecoder::channels() const {

@@ -107,6 +107,15 @@ public:
         return wasapi_->quantExact();
     }
 
+    /** A „Bitpontos” jelzéshez. Az ASIO-út nem méri az átalakítást: lebegőpontos forrásnál egész kimeneten nem állítunk pontosságot. */
+    FilePlayer::DirectOutput directOutput() const {
+        if (active_.load() != Active::Asio) return { wasapi_->intBits(), wasapi_->quantExact(), false };
+        const ASIOSampleType t = asio_->sampleType();
+        const int bits = t == ASIOSTInt32LSB ? 32 : t == ASIOSTInt24LSB ? 24 : t == ASIOSTInt16LSB ? 16
+                         : t == ASIOSTFloat32LSB || t == ASIOSTFloat64LSB ? 0 : -1;
+        return { bits, false, false };
+    }
+
     /** A nyitott kimenet pufferének késése (ms; két periódus van úton). Zárt kimeneten 0. */
     double bufferDelayMs() const {
         if (active_.load() == Active::Asio) {

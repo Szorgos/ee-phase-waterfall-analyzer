@@ -179,6 +179,8 @@ public:
     }
     /** A legutóbbi kizárólagos megnyitás bitpontos volt-e eddig (nem veszett el bit a kimenet formátumára alakításkor). */
     bool quantExact() const { return !quantLoss_.load(); }
+    /** A nyitott formátum egész bitjei; 0: lebegőpontos. */
+    int intBits() const { return intBits_.load(); }
 
     /**
      * A jelút adatai a felületnek (a "path" objektum mezői, vessző nélkül kezdve): a kért és a tényleges mód, a
@@ -691,6 +693,7 @@ private:
             infoFormat_ = s.exclusive ? s.fmt.name : "";
             infoBuffer_ = s.bufferFrames;
         }
+        intBits_ = s.fmt.isFloat ? 0 : s.fmt.valid;
         exclusiveOn_ = s.exclusive;
         dopOn_ = false;
         held_ = false;
@@ -908,6 +911,7 @@ private:
     std::atomic<bool> exclusiveOnly_{false};   // „Minden hang” híd: nincs megosztott visszalépés
     std::string lastExclOnlyLogged_;           // csak a kimeneti szál írja/olvassa (openStream)
     std::atomic<bool> quantLoss_{false}, reopenReq_{false};
+    std::atomic<int> intBits_{0};
     // a felületnek
     mutable std::mutex infoMutex_;
     std::string infoFallback_, infoFormat_, infoDopFallback_;

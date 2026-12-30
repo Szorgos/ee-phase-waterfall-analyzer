@@ -533,6 +533,20 @@ float FilePlayer::currentGainDb() const {
     return a && a->gain > 0.0f ? 20.0f * std::log10(a->gain) : 0.0f;
 }
 
+bool FilePlayer::samplesIntact(const DirectOutput* direct) const {
+    if (dopActive_.load() || outputReleased_.load() || state_.load() == State::Idle) return true;
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* a = audibleLocked();
+    if (!a || !a->dec) return true;
+    if (a->dec->wide() || a->gain != 1.0f || a->channels > 2) return false;
+    if (!direct) return true;
+    if (direct->volumeTouches || direct->intBits < 0) return false;
+    if (direct->intBits == 0) return true;
+    // Egész forrásnál a bitek száma dönt; lebegőpontos, veszteséges vagy átalakított mintavételűnél csak a mérés
+    const uint32_t src = upsampleActive_.load() ? 0u : a->dec->bitsPerSample();
+    return src > 0 && src <= 24 ? src <= static_cast<uint32_t>(direct->intBits) : direct->measuredExact;
+}
+
 std::string FilePlayer::dopFallbackReason() const {
     std::lock_guard<std::mutex> lk(m_);
     return dopFallback_;

@@ -352,6 +352,19 @@ public:
     std::string dopFallbackReason() const;
     /** A hallott szám ReplayGain-erősítése dB-ben (0: nincs változtatás). */
     float currentGainDb() const;
+    /** A közvetlen (kizárólagos) kimenet, ahol a lejátszó mintái a saját láncon át a hangkártya formátumára alakulnak. */
+    struct DirectOutput {
+        int intBits = -1;             // a hangkártyának átadott egész bitek; 0: lebegőpontos (a minta változatlan); -1: nem ismert
+        bool measuredExact = false;   // a megnyitás óta minden minta pontosan a rácsra esett (ha a kimenet ezt méri)
+        bool volumeTouches = false;   // a digitális hangerő szorozza a jelet
+    };
+    /**
+     * A „Bitpontos” jelzés lejátszóra eső feltétele, minden platformnak egy helyen: a hallott szám mintái változatlanul
+     * mennek-e a DSP-láncra, direct mellett a hangkártyáig. Hamis: a dekóder kerekíthetett (AudioDecoder::wide), ReplayGain
+     * szól, kettőnél több csatorna keveredik sztereóra, illetve a hangkártya formátuma vagy a digitális hangerő változtat.
+     * Igaz, ha nincs szám, a kimenet el van engedve, vagy DoP szól. A láncot, a rátaváltást és a DSD → PCM utat nem nézi.
+     */
+    bool samplesIntact(const DirectOutput* direct = nullptr) const;
 
     /** A hangfolyam mintavétele (a hallott fájlé); 0: nincs szám. */
     uint32_t streamRate() const;

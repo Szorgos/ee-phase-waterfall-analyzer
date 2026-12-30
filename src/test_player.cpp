@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -28,6 +29,7 @@
 #include "preload_copy.hpp"
 #include "playlists.hpp"
 #include "smart_lists.hpp"
+#include "test_flac32.hpp"
 #include "test_tmpdir.hpp"
 #include "volume_store.hpp"
 #ifdef _WIN32
@@ -6089,6 +6091,165 @@ static void testDecoder571Fixes() {
     fs::remove_all(tmpDir, ec);
 }
 
+/** WAV a megadott mintabájtokkal; tag: 1 egész, 3 lebegőpontos. */
+static void writeWavRaw(const std::string& path, uint16_t tag, uint16_t bits, uint32_t rate, uint16_t ch, const void* data, size_t bytes) {
+    std::ofstream f(path, std::ios::binary);
+    auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+    auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+    const uint16_t frame = static_cast<uint16_t>(ch * bits / 8);
+    f.write("RIFF", 4); u32(static_cast<uint32_t>(36 + bytes)); f.write("WAVEfmt ", 8); u32(16); u16(tag); u16(ch); u32(rate);
+    u32(rate * frame); u16(frame); u16(bits); f.write("data", 4); u32(static_cast<uint32_t>(bytes));
+    f.write(static_cast<const char*>(data), static_cast<std::streamsize>(bytes));
+}
+
+static void testWideSource() {
+    std::printf("\n[31] Széles forrás: a 32 bites egész és a 64 bites lebegőpontos minta a dekódolásnál kerekedik (nem bitpontos)\n");
+    const uint32_t sr = 48000;
+    const size_t n = sr;   // 1 s sztereó
+    std::mt19937_64 rng(32);
+    std::vector<int32_t> i32(n * 2);
+    std::vector<double> f64(n * 2);
+    std::vector<float> f32(n * 2);
+    std::vector<uint8_t> i24(n * 2 * 3);
+    std::vector<int16_t> i16(n * 2);
+    for (size_t i = 0; i < n * 2; ++i) {
+        i32[i] = static_cast<int32_t>(static_cast<uint32_t>(rng()));
+        f64[i] = static_cast<double>(static_cast<int64_t>(rng())) / 9223372036854775808.0 * 0.9;
+        f32[i] = static_cast<float>(f64[i]);
+        for (int k = 0; k < 3; ++k) i24[i * 3 + static_cast<size_t>(k)] = static_cast<uint8_t>(static_cast<uint32_t>(i32[i]) >> (8 + 8 * k));
+        i16[i] = static_cast<int16_t>(i32[i] >> 16);
+    }
+    std::vector<int32_t> low(i32);   // 32 bites fájl, de csak 24 értékes bittel
+    for (int32_t& v : low) v &= ~0xFF;
+
+    const std::string p32 = tmpPath("szeles_i32.wav"), p64 = tmpPath("szeles_f64.wav"), pf = tmpPath("szeles_f32.wav"), p24 = tmpPath("szeles_i24.wav"),
+                      p16 = tmpPath("szeles_i16.wav"), pLow = tmpPath("szeles_i32_24.wav"), pFlac = tmpPath("szeles_i32.flac"),
+                      pCue = tmpPath("szeles.cue"), pAlac = tmpPath("szeles_alac.m4a");
+    writeWavRaw(p32, 1, 32, sr, 2, i32.data(), i32.size() * 4);
+    writeWavRaw(pLow, 1, 32, sr, 2, low.data(), low.size() * 4);
+    writeWavRaw(p64, 3, 64, sr, 2, f64.data(), f64.size() * 8);
+    writeWavRaw(pf, 3, 32, sr, 2, f32.data(), f32.size() * 4);
+    writeWavRaw(p24, 1, 24, sr, 2, i24.data(), i24.size());
+    writeWavRaw(p16, 1, 16, sr, 2, i16.data(), i16.size() * 2);
+    std::ofstream(pFlac, std::ios::binary) << aq_test::flac32(sr, i32);
+    std::ofstream(pCue, std::ios::binary) << "FILE \"szeles_i32.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:45\n";
+
+    struct Case { const char* name; std::string file; std::function<double(size_t)> src; bool wide, exact; };
+    const auto fromInt = [](const std::vector<int32_t>& v) { return [&v](size_t i) { return v[i] / 2147483648.0; }; };
+    const Case cases[] = {
+        { "32 bites egész WAV", p32, fromInt(i32), true, false },
+        { "32 bites egész FLAC", pFlac, fromInt(i32), true, false },
+        { "32 bites egész WAV, CUE-ból", pCue + "#1", fromInt(i32), true, false },
+        { "64 bites lebegőpontos WAV", p64, [&](size_t i) { return f64[i]; }, true, false },
+        { "32 bites egész WAV, 24 értékes bittel (óvatos jelzés)", pLow, fromInt(low), true, true },
+        { "32 bites lebegőpontos WAV", pf, [&](size_t i) { return static_cast<double>(f32[i]); }, false, true },
+        { "24 bites egész WAV", p24, [&](size_t i) { return (i32[i] >> 8) / 8388608.0; }, false, true },
+        { "16 bites egész WAV", p16, [&](size_t i) { return i16[i] / 32768.0; }, false, true },
+    };
+    for (const Case& c : cases) {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        std::string err;
+        const bool before = p.samplesIntact();
+        const bool open = p.open(c.file, &err);
+        const std::vector<float> got = open ? pullFrames(p, *out, n / 2) : std::vector<float>{};
+        size_t diff = 0;
+        double worst = 0.0;
+        for (size_t i = 0; i < got.size(); ++i)
+            if (const double e = std::abs(static_cast<double>(got[i]) - c.src(i)); e != 0.0) { ++diff; worst = std::max(worst, e); }
+        const bool full = got.size() == n;
+        const std::string most = diff ? ", legfeljebb " + std::to_string(std::lround(20.0 * std::log10(worst))) + " dBFS" : std::string();
+        CHECK(full && (diff == 0) == c.exact, "%s: %zu / %zu kiadott minta tér el a forrástól%s %s", c.name, diff, got.size(), most.c_str(), err.c_str());
+        CHECK(before && p.samplesIntact() != c.wide, "%s: a jelzés szerint %s", c.name, p.samplesIntact() ? "érintetlen" : "kerekedhetett");
+        p.pause();
+        const bool paused = p.samplesIntact();
+        p.releaseOutput();
+        const bool released = p.samplesIntact();
+        p.stop();
+        CHECK(paused != c.wide && released && p.samplesIntact(), "%s: szünetben marad, elengedett kimenetnél és leállítás után nincs kifogás", c.name);
+    }
+
+    // Szünetmentes váltás: a jelzés a hallott számé, nem a már betöltötté
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        PlayQueue q(p, [](const std::string& id, std::string& path) { path = id; return true; });
+        std::vector<QueueItem> items(3);
+        items[0].id = p24; items[1].id = p32; items[2].id = pf;
+        q.play(items, 0);
+        const auto at = [&](const std::string& file) {
+            for (int i = 0; i < 4000 && p.info().path != file; ++i) { float blk[512]; waitBuffered(p, 256); out->pull(blk, 256); }
+            return p.info().path == file;
+        };
+        const bool a = at(p24) && p.samplesIntact();
+        const bool b = at(p32) && !p.samplesIntact();
+        const bool c = at(pf) && p.samplesIntact();
+        CHECK(a && b && c, "sorban 24 bites, 32 bites, lebegőpontos szám: a jelzés a hallott számot követi (%d %d %d)", a, b, c);
+        p.stop();
+    }
+
+    // ALAC és WavPack: a jelzés a fájl bitmélységét követi (32 bites ALAC a tesztfájl fejlécének átírásával)
+    {
+        auto alac16 = openDecoder(kData + "/player_stereo44.m4a"), wv = openDecoder(kData + "/player_stereo44.wv"), mp3 = openDecoder(kData + "/player_stereo44.mp3");
+        CHECK(alac16 && !alac16->wide() && wv && !wv->wide() && mp3 && !mp3->wide(), "16 bites ALAC, %u bites WavPack és MP3: nem széles", wv ? wv->bitsPerSample() : 0u);
+        auto wv32 = openDecoder(kData + "/player_int32.wv");   // 512 sztereó keret: az i. minta i * 2654435761 (32 biten)
+        const std::vector<float> x = wv32 ? decodeAll(*wv32) : std::vector<float>{};
+        size_t diff = 0;
+        double worst = 0.0;
+        for (size_t i = 0; i < x.size(); ++i) {
+            const double e = std::abs(x[i] - static_cast<int32_t>(static_cast<uint32_t>(i) * 2654435761u) / 2147483648.0);
+            diff += e != 0.0;
+            worst = std::max(worst, e);
+        }
+        CHECK(wv32 && wv32->bitsPerSample() == 32 && wv32->wide() && x.size() == 1024 && diff > 0 && worst < 1e-7,
+              "32 bites WavPack: széles, %zu / %zu minta kerekedett", diff, x.size());
+        auto raw = readFile(kData + "/player_stereo44.m4a");
+        const uint8_t mark[] = { 0, 0, 0x10, 0, 0, 16 };   // frameLength = 4096, compatibleVersion = 0, bitDepth = 16
+        const auto pos = std::search(raw.begin(), raw.end(), std::begin(mark), std::end(mark));
+        if (pos != raw.end()) *(pos + 5) = 32;
+        std::ofstream(pAlac, std::ios::binary).write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+        auto alac32 = openDecoder(pAlac, nullptr, /*probe=*/true);
+        CHECK(alac32 && alac32->bitsPerSample() == 32 && alac32->wide(), "32 bites ALAC: széles");
+        CHECK(AudioDecoder::exceedsFloat32(32, false) && AudioDecoder::exceedsFloat32(64, true) && !AudioDecoder::exceedsFloat32(32, true) &&
+                  !AudioDecoder::exceedsFloat32(24, false) && !AudioDecoder::exceedsFloat32(0, false), "a feltétel: 24 bitnél több egész, 32 bitnél több lebegőpontos");
+    }
+
+    // ReplayGain, lekeverés és a közvetlen kimenet formátuma
+    {
+        const std::string pRg = tmpPath("szeles_rg.mp3"), p51 = tmpPath("szeles_51.wav");
+        std::vector<uint8_t> tagged = id3Tag23({ id3Frame23("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-6.02 dB")) });
+        const std::vector<uint8_t> mp3 = readFile(kData + "/player_stereo44.mp3");
+        tagged.insert(tagged.end(), mp3.begin(), mp3.end());
+        std::ofstream(pRg, std::ios::binary).write(reinterpret_cast<const char*>(tagged.data()), static_cast<std::streamsize>(tagged.size()));
+        writeWavRaw(p51, 1, 16, sr, 6, i16.data(), i16.size() * 2 / 12 * 12);
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(new FakeOutput) };
+        const auto direct = [&](int bits, bool measured, bool vol = false) {
+            const FilePlayer::DirectOutput d{ bits, measured, vol };
+            return p.samplesIntact(&d);
+        };
+        p.setReplayGain(1, 0.0f, true);
+        const bool plain = p.open(p16) && p.samplesIntact();
+        const bool tag = p.open(pRg) && !p.samplesIntact() && p.currentGainDb() < -6.0f;
+        p.setReplayGain(0, 0.0f, true);
+        CHECK(plain && tag && p.samplesIntact(), "ReplayGain: -6 dB-nél nem érintetlen, címke nélkül és kikapcsolva igen (%d %d)", plain, tag);
+        CHECK(p.open(p51) && !p.samplesIntact(), "5.1 forrás: a sztereóra keverés miatt nem érintetlen");
+
+        struct Row { const char* name; const std::string& file; int bits; bool measured, want; };
+        const Row rows[] = { { "16 bit -> 16 bit", p16, 16, false, true },  { "24 bit -> 16 bit", p24, 16, true, false },
+                             { "24 bit -> 24 bit", p24, 24, false, true },  { "24 bit -> 32 bit float", p24, 0, false, true },
+                             { "24 bit -> ismeretlen", p24, -1, true, false }, { "32 bit float -> 32 bit float", pf, 0, false, true },
+                             { "32 bit float -> 32 bit egész, mérve pontos", pf, 32, true, true },
+                             { "32 bit float -> 32 bit egész, mérve nem", pf, 32, false, false }, { "32 bit egész -> 32 bit egész", p32, 32, true, false } };
+        for (const Row& r : rows) CHECK(p.open(r.file) && direct(r.bits, r.measured) == r.want, "közvetlen kimenet, %s: %s", r.name, r.want ? "érintetlen" : "nem érintetlen");
+        CHECK(p.open(p16) && !direct(16, true, true) && p.samplesIntact(), "közvetlen kimenet: a digitális hangerő miatt nem érintetlen");
+        std::error_code e;
+        p.stop();
+        fs::remove(pRg, e); fs::remove(p51, e);
+    }
+    std::error_code ec;
+    for (const std::string& f : { p32, p64, pf, p24, p16, pLow, pFlac, pCue, pAlac }) fs::remove(f, ec);
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -6117,7 +6278,12 @@ int main(int argc, char** argv) {
         preloadTests();
         return finish();
     }
+    if (argc > 1 && std::strcmp(argv[1], "szeles") == 0) {   // csak a [31]
+        testWideSource();
+        return finish();
+    }
     testDecoders();
+    testWideSource();
     testAacLocalDecoders();
     testSeek();
     testTags();

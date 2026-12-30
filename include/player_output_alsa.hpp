@@ -444,6 +444,8 @@ public:
 
     bool isOpen() const { return open_.load(); }
     bool quantExact() const { return !quantLoss_.load(); }
+    /** A „Bitpontos” jelzéshez: a megnyitott formátum egész bitjei, és hogy eddig minden minta pontosan elfért-e. */
+    FilePlayer::DirectOutput directOutput() const { return { validBits_.load(), quantExact(), false }; }
     /** A legutóbbi megnyitás leírása (eszköz, formátum) vagy a hiba oka. */
     std::string describe() const { std::lock_guard<std::mutex> lk(infoMutex_); return info_; }
     std::string lastError() const { std::lock_guard<std::mutex> lk(infoMutex_); return error_; }
@@ -709,6 +711,7 @@ private:
             return;
         }
         if (ok && dsp_ && !dopMode_) dsp_->prepare(rate_, static_cast<uint32_t>(period), f.ditherBits);
+        validBits_ = f.valid;
         open_ = ok;
         {
             std::lock_guard<std::mutex> lk(initMutex_);
@@ -871,6 +874,7 @@ private:
     std::thread thread_;
     std::atomic<uint32_t> rate_{0};
     std::atomic<bool> active_{false}, quit_{false}, flushReq_{false}, open_{false}, quantLoss_{false}, dopMode_{false};
+    std::atomic<int> validBits_{32};
     // Őrszem (beépített hibajelentés): a kimeneti szál körönként jelez; csak futó szálnál várunk jelzést. A regisztráció
     // itt, a létrehozó szálon történik: a valós idejű szálon csak atomikus írás van.
     std::atomic<bool> hbRunning_{false};
