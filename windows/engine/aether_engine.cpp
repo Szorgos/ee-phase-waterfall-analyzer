@@ -367,6 +367,16 @@ public:
         applyVolume();
     }
     bool hardwareVolume() const { return hwVolume_.load(); }
+    /** A digitális hangerő nem halkít (100 %, nincs némítva), vagy az eszköz hardveres hangereje szabályoz. */
+    bool volumeUnity() const { return hwVolume_.load() || (!muted_.load() && level_.load() >= 1.0f); }
+    /** A beállított lánc nem módosítja a jelet (a beállításból, futó kimenet nélkül is). Bizonytalan olvasásnál hamis. */
+    bool chainTransparent() const {
+        ParamData pd;
+        uint32_t seq = 0;
+        for (int i = 0; i < 10; ++i)
+            if (params_.tryRead(pd, seq)) return !AetherChain::modifiesSignal(pd);
+        return false;
+    }
     std::string volumeJson() const {
         return ",\"volume\":{\"level\":" + std::to_string(level_.load()) + ",\"muted\":" + (muted_.load() ? "true" : "false") +
                ",\"digital\":true}";
@@ -583,6 +593,7 @@ public:
         // APO (pl. új USB DAC), a plugin egy másik eszközön fut, a zene feldolgozás nélkül szól. Ilyenkor a vízesés a
         // loopbackből kap jelet, és a felület megmondja, mit kell bekapcsolni.
         const bool rawPluginAlive = pluginAliveLocked();
+        pluginSeen_ = rawPluginAlive;
         const bool alive = pluginServesDevice(rawPluginAlive, apoOnDevice_);
         if (alive != pluginActive_) {
             pluginActive_ = alive;
@@ -735,6 +746,11 @@ public:
         }
         std::lock_guard<std::mutex> lk(mutex_);
         return videoApo_ != ApoOnDevice::No && !bridgeActive_ && pluginAliveLocked() ? mapping_.state()->chainDelayMs.load() : 0.0;
+    }
+
+    /** Fut-e a bővítmény, és be van-e kapcsolva ezen a végponton. Zár nélkül (a kimenet szála kérdezi nyitás közben). */
+    bool pluginServes(const std::wstring& deviceId) const {
+        return pluginSeen_.load() && win::apoOnRenderDevice(deviceId) == ApoOnDevice::Yes;
     }
 
     /** Új konvolver IR a GUI-ból: tárolás, mentés a pluginnak, és átadás a közös memórián. */
@@ -974,6 +990,7 @@ private:
     liveq::FirLatency pluginFir_;
     const liveq::FirLatency fir48_ = liveq::firLatencyFor(48000);
     bool pluginActive_ = false;
+    std::atomic<bool> pluginSeen_{false};   // pluginAliveLocked() a legutóbbi poll()-nál (zár nélkül olvasható)
     uint64_t pluginReadPos_ = 0;
     uint64_t loopbackReadPos_ = 0;
     uint64_t lastPluginData_ = 0;
@@ -1284,6 +1301,9 @@ int main(int argc, char** argv) {
         std::wstring id = winLiveBridge.currentOutputId();
         return id.empty() ? playerOut.wasapi().targetDeviceId() : id;
     });
+    playerOut.wasapi().setSharedFallbackCheck([&](const std::wstring& id) {
+        return player::sharedFallbackSafe(playerDsp.volumeUnity(), playerDsp.chainTransparent(), sources.pluginServes(id));
+    });
     // A beépített lejátszó céleszköze: a választott (ha csatlakoztatva van), különben amíg a Windows kimenete a kábelen
     // áll, a híd megjegyzett valódi DAC-ja (különben a kábelbe, némán szólna), vagy üres = a rendszer alapértelmezettje
     auto playerTargetId = [&]() -> std::wstring {
@@ -1369,7 +1389,8 @@ int main(int argc, char** argv) {
     };
     cb.setVolume = [&](double level, int mute) {
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
-        const bool excl = playerOut.exclusiveActive() || bridgeExcl;
+        // Kiesett kimenetnél (outputHeld) a csúszka a digitális hangerőé marad: az újranyíláskor az lesz érvényes
+        const bool excl = playerOut.exclusiveActive() || bridgeExcl || filePlayer.outputHeld();
         if (excl && !playerDsp.hardwareVolume()) playerDsp.setVolume(level, mute);
         else setEndpointVolume(level, mute, activeOutputId());
     };
@@ -1506,6 +1527,11 @@ int main(int argc, char** argv) {
             std::cout << "[Lejátszó] " << path << ": " << error << "\n";
             return false;
         }
+        if (filePlayer.outputHeld()) {
+            winLiveBridge.resumeAfterPlayer();
+            std::cout << "[Lejátszó] Betöltve, szünetel (a kért kimenet nem nyílt meg): " << path << "\n";
+            return true;
+        }
         std::cout << "[Lejátszó] Szól: " << path << "\n";
         return true;
     };
@@ -1519,6 +1545,13 @@ int main(int argc, char** argv) {
         if (!filePlayer.open(path, &error, 0, /*bypassUpsample=*/true)) {
             winLiveBridge.resumeAfterPlayer();
             std::cout << "[Lejátszó/Mérés] " << path << ": " << error << "\n";
+            return false;
+        }
+        if (filePlayer.outputHeld()) {   // a kért kimenet nem nyílt meg: a mérőjel nem szól, a mérés ne várjon rá
+            filePlayer.stop();
+            winLiveBridge.resumeAfterPlayer();
+            error = "output";
+            std::cout << "[Lejátszó/Mérés] A kért kimenet nem nyílt meg, a mérőjel nem indult.\n";
             return false;
         }
         return true;
@@ -1577,7 +1610,8 @@ int main(int argc, char** argv) {
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive();
         const bool dop = playerOut.dopActive() || filePlayer.isDopActive();
-        const bool digitalVolume = (excl || bridgeExcl) && !dop && !playerDsp.hardwareVolume();
+        const bool held = filePlayer.outputHeld();   // a kért kimenet kiesett, a szám a helyén szünetel
+        const bool digitalVolume = (excl || bridgeExcl || held) && !dop && !playerDsp.hardwareVolume();
         s += digitalVolume ? playerDsp.volumeJson() : endpointVolumeJson(activeOutputId());
         {
             const bool uActive = filePlayer.isUpsampleActive();
@@ -1600,7 +1634,8 @@ int main(int argc, char** argv) {
             s += winLiveBridge.statusJson();
         }
         // Elengedett kimenetű (szünetelő, a DAC-ot a hídnak átadott) számnál a jelút a hídé
-        if (!filePlayer.hasTrack() || filePlayer.outputReleased()) return s;
+        // (kiesett kimenetnél nem: az asio.error / exclusive.fallback az ok a felületnek)
+        if (!filePlayer.hasTrack() || (filePlayer.outputReleased() && !held)) return s;
         // A jelút (Hangkimenet, haladó): megosztott módban a Windows hangmotorja keveri a jelet (nem bitpontos);
         // kizárólagos módban bitpontos, ha sem a lánc, sem a ReplayGain, sem a hangerő, sem a formátum nem változtat rajta
         const uint32_t rate = filePlayer.streamRate();
@@ -2180,6 +2215,11 @@ int main(int argc, char** argv) {
             std::cout << "[Lejátszó] Az ASIO-hangfolyam leállt (" << playerOut.asio().lastError() << "); újranyitás.\n";
             playerOut.acknowledgeAsioStop();
             filePlayer.reopenOutput();
+        }
+        // Hangerő-védelem: a kizárólagos kimenet menet közben kiesett, és megosztottan hangosabb lehetne
+        if (filePlayer.isPlaying() && playerOut.heldBack()) {
+            std::cout << "[Lejátszó] A kért kimenet kiesett; a lejátszás a helyén szünetel, a Lejátszás gomb újrapróbálja.\n";
+            filePlayer.holdOutput();
         }
         if (save) {
             if (!win::saveParamFile(snapshot)) std::cout << "[Beállítások] Figyelem: a ProgramData\\Aqulify\\params.bin nem írható.\n";

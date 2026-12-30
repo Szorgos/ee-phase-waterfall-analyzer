@@ -48,6 +48,14 @@
 
 namespace ee_analyzer::player {
 
+/**
+ * Hangerő-védelem: megosztott módra csak akkor eshet vissza a kizárólagos, ha ott biztosan nem szól hangosabban. Megosztott módban a
+ * digitális hangerő nem hat, a láncot pedig csak a cél végponton futó Equalizer APO-bővítmény adja.
+ */
+inline bool sharedFallbackSafe(bool digitalVolumeUnity, bool chainTransparent, bool pluginOnTarget) {
+    return digitalVolumeUnity && (chainTransparent || pluginOnTarget);
+}
+
 /** A kimenet formátuma (kizárólagos módban az eszközé). */
 struct WasapiFormat {
     WORD bits = 32;          // a minta mérete a pufferben
@@ -92,6 +100,17 @@ public:
      */
     void setExclusiveOnly(bool on) { exclusiveOnly_.store(on); }
     bool exclusiveActive() const { return exclusiveOn_.load(); }
+    /**
+     * Hangerő-védelem: a kizárólagos mód kiesésekor a megosztott út csak akkor nyílhat meg, ha a check szerint ott biztosan nem
+     * hangosabb (sharedFallbackSafe). A check a kimenet szálán fut, a hívó közben a nyitásra vár: a lejátszó zárját nem kérheti.
+     */
+    void setSharedFallbackCheck(std::function<bool(const std::wstring& deviceId)> check) { fallbackCheck_ = std::move(check); }
+    /** A nyitást a védelem állította meg, vagy menet közben kHeldAfterMs óta nem tud kizárólagosan újranyílni. */
+    bool heldBack() const override {
+        const uint64_t since = heldSince_.load();
+        return heldAtOpen_.load() || (since != 0 && GetTickCount64() - since >= kHeldAfterMs);
+    }
+    static constexpr uint64_t kHeldAfterMs = 3000;   // eszközváltás után a DAC pár másodpercig foglalt lehet: addig csendben újrapróbál
     /**
      * A legutóbbi nyitásnál miért nem indult a kizárólagos mód ("busy", "format", "notAllowed", "error"; üres: sikerült
      * vagy nem kérték). Sikertelen nyitás után is olvasható (a megosztott visszalépés is meghiúsulhatott).
@@ -213,6 +232,8 @@ public:
         initState_ = 0;
         quantLoss_ = false;
         reopenReq_ = false;
+        heldAtOpen_ = false;
+        heldSince_ = 0;
         overruns_ = 0;
         loadAvg_ = 0.0f;
         loadPeak_ = 0.0f;
@@ -256,6 +277,8 @@ public:
         initState_ = 0;
         quantLoss_ = false;
         reopenReq_ = false;
+        heldAtOpen_ = false;
+        heldSince_ = 0;
         overruns_ = 0;
         loadAvg_ = 0.0f;
         loadPeak_ = 0.0f;
@@ -644,6 +667,15 @@ private:
                     }
                     return false;
                 }
+                if (fallbackCheck_ && !fallbackCheck_(s.devId)) {
+                    if (!held_) std::cout << "[Lejátszó] A kizárólagos mód nem indult el (" << fallback << ", " << hx << ", eszköz: " << s.devName
+                                          << "); megosztott módban hangosabb lehetne, ezért nem vált át.\n";
+                    held_ = true;
+                    std::lock_guard<std::mutex> lk(infoMutex_);
+                    infoFallback_ = fallback;
+                    infoHr_ = why;
+                    return false;
+                }
                 std::cout << "[Lejátszó] A kizárólagos mód nem indult el (" << fallback << ", " << hx
                           << ", eszköz: " << s.devName << "); megosztott módban szól.\n";
             }
@@ -661,6 +693,7 @@ private:
         }
         exclusiveOn_ = s.exclusive;
         dopOn_ = false;
+        held_ = false;
         return true;
     }
 
@@ -742,7 +775,9 @@ private:
         HANDLE mmcss = AvSetMmThreadCharacteristicsW(wantExclusive_ ? L"Pro Audio" : L"Audio", &taskIndex);
         mmcssOn_.store(mmcss != nullptr, std::memory_order_relaxed);
         auto stream = std::make_unique<Stream>();
+        held_ = false;
         const bool ok = openStream(*stream);
+        heldAtOpen_ = !ok && held_;
         {
             std::lock_guard<std::mutex> lk(initMutex_);
             initState_ = ok ? 1 : -1;
@@ -784,7 +819,13 @@ private:
                 dopOn_ = false;
                 if (WaitForSingleObject(wake_, 300) == WAIT_OBJECT_0 && quit_) break;
                 stream = std::make_unique<Stream>();
-                if (!openStream(*stream)) { stream.reset(); continue; }
+                if (!openStream(*stream)) {
+                    stream.reset();
+                    if (!held_) heldSince_ = 0;
+                    else if (heldSince_.load() == 0) heldSince_ = GetTickCount64();
+                    continue;
+                }
+                heldSince_ = 0;
                 follow.opened(stream->devId);
                 written_ = consumed_.load();           // a régi pufferben maradt rész elveszett: a pozíció nem ugrik vissza
                 std::cout << "[Lejátszó] A hangkimenet újranyitva az alapértelmezett lejátszóeszközön: " << stream->devName
@@ -859,6 +900,11 @@ private:
     ExclusiveDsp* dsp_ = nullptr;
     bool dopMode_ = false;
     std::atomic<bool> wantExclusive_{false}, exclusiveOn_{false}, wantDop_{false}, dopOn_{false};
+    // Hangerő-védelem (setSharedFallbackCheck): held_ csak a kimenet szálán; a másik kettőt a motor és a lejátszó olvassa
+    std::function<bool(const std::wstring&)> fallbackCheck_;
+    bool held_ = false;
+    std::atomic<bool> heldAtOpen_{false};
+    std::atomic<uint64_t> heldSince_{0};
     std::atomic<bool> exclusiveOnly_{false};   // „Minden hang” híd: nincs megosztott visszalépés
     std::string lastExclOnlyLogged_;           // csak a kimeneti szál írja/olvassa (openStream)
     std::atomic<bool> quantLoss_{false}, reopenReq_{false};
