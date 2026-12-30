@@ -5,7 +5,8 @@
  *        24 bit 32 bites keretben (a felső 24 biten), 32 bit. A Windows-lejátszó kizárólagos módja használja
  *        (player_output_wasapi.hpp); rendszerfüggetlen, hogy a tesztek Linuxon is ellenőrizzék.
  *
- * Kerekítés a legközelebbi egészre; a tartományon kívüli érték a legnagyobb / legkisebb kódra kerül (1.0 → max).
+ * Kerekítés a legközelebbi egészre; a tartományon kívüli érték (a végtelen is) a legnagyobb / legkisebb kódra kerül (1.0 → max), a
+ * NaN helyén csend van.
  * A visszatérési érték jelzi, hogy minden minta pontosan a rácsra esett-e (bitpontos átalakítás).
  */
 #include <cmath>
@@ -22,12 +23,12 @@ namespace ee_analyzer::pcm {
 inline bool floatToInt(const float* in, uint8_t* out, size_t samples, int bits, int valid) {
     const double scale = std::ldexp(1.0, valid - 1);
     const long long hi = (1LL << (valid - 1)) - 1, lo = -(1LL << (valid - 1));
+    const double top = static_cast<double>(hi), bottom = static_cast<double>(lo);
     bool exact = true;
     for (size_t i = 0; i < samples; ++i) {
         const double v = static_cast<double>(in[i]) * scale;
-        long long r = std::llround(v);
-        if (r > hi) r = hi;
-        else if (r < lo) r = lo;
+        // A korlát a kerekítés előtt: a long long-ba nem férő érték és a NaN eredménye gépfüggő (x86-on teljes negatív kivezérlés volt)
+        const long long r = v >= top ? hi : v <= bottom ? lo : v == v ? std::llround(v) : 0;
         if (static_cast<double>(r) != v) exact = false;
         if (bits == 32) {
             const int32_t s = static_cast<int32_t>(r * (1LL << (32 - valid)));   // 24 érvényes bit: a felső bitekre
