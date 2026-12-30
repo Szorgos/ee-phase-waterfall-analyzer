@@ -11,6 +11,7 @@ Használat:
 
 Amit nem ad meg: ha a cím nem a főprogramban van (pl. sérült memóriánál mindig ntdll.dll), a függvény nem derül ki.
 A fordító által beolvasztott (inline) függvény helyett a befogadó függvény neve látszik.
+A sor végén access= (olvasás / írás / végrehajtás), at= (a hibás memóriacím) és crashed= (az összeomlott szál) áll.
 Kilépési kód: 0 = megvan, 1 = nem található, 2 = hibás bemenet.
 """
 import re

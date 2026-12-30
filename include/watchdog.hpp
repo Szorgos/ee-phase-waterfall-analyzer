@@ -24,12 +24,28 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+// Saját deklaráció, hogy az őrszemet használó fejlécekbe ne kerüljön be a windows.h (mint a crash_stack.hpp-ban)
+extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentThreadId();
+#else
+#include <pthread.h>
+#endif
+
 #include "crash_stack.hpp"
 
 namespace aq::wd {
 
 inline int64_t nowNs() noexcept {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/** A hívó szál azonosítója. Rendszerhívás, foglalás és zár nélkül: a valós idejű szálon és az összeomlás-kezelőben is hívható. */
+inline uintptr_t threadId() noexcept {
+#ifdef _WIN32
+    return static_cast<uintptr_t>(GetCurrentThreadId());
+#else
+    return (uintptr_t)pthread_self();   // Linuxon egész, macOS-en mutató: mindkettőre jó átalakítás
+#endif
 }
 
 constexpr int kMaxSlots = 32;
@@ -40,6 +56,7 @@ struct Slot {
     std::atomic<uint32_t> generation{ 0 };            // minden foglaláskor nő (az újrafelhasznált hely felismerése)
     char name[kNameLen] = {};
     std::atomic<int64_t> lastNs{ 0 };                 // az utolsó szívverés (0: még nem jelzett)
+    std::atomic<uintptr_t> threadId{ 0 };             // aki utoljára jelzett: az összeomlott szál nevéhez (0: még senki)
     std::atomic<const char*> label{ "" };             // az utolsó „most itt tartok” címke (szövegliterál)
     std::atomic<const std::atomic<bool>*> expect{ nullptr };
 };
@@ -59,6 +76,7 @@ public:
             std::memset(s.name, 0, sizeof(s.name));
             std::strncpy(s.name, name ? name : "?", kNameLen - 1);
             s.lastNs.store(0, std::memory_order_relaxed);
+            s.threadId.store(0, std::memory_order_relaxed);
             s.label.store("", std::memory_order_relaxed);
             s.expect.store(expect, std::memory_order_relaxed);
             s.generation.fetch_add(1, std::memory_order_relaxed);
@@ -97,11 +115,14 @@ public:
     void beat(const char* label) noexcept {
         if (!slot_) return;
         slot_->label.store(label, std::memory_order_relaxed);
+        slot_->threadId.store(threadId(), std::memory_order_relaxed);
         slot_->lastNs.store(nowNs(), std::memory_order_release);
     }
     /** Szívverés csak időbélyeggel (valós idejű visszahíváshoz). */
     void beat() noexcept {
-        if (slot_) slot_->lastNs.store(nowNs(), std::memory_order_release);
+        if (!slot_) return;
+        slot_->threadId.store(threadId(), std::memory_order_relaxed);
+        slot_->lastNs.store(nowNs(), std::memory_order_release);
     }
     /** Szívverés megadott időbélyeggel (tesztekhez, injektált órával). */
     void beatAt(int64_t ns, const char* label = nullptr) noexcept {

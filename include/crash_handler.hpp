@@ -9,6 +9,9 @@
  *   Betelt veremhez (0xC00000FD) a szálak tartalék vermet kapnak (crash_stack.hpp).
  *   A bejegyzés végén a hibázó modul és az azon belüli eltolás áll (module=exe+0x…, a főprogram betöltési címe:
  *   base=0x…); ebből a tools/crash_symbol.py a kiadás térképfájljával megadja a függvényt. Útvonal nincs benne.
+ * - Utána: access=read|write|execute (csak Windowson), at=<a hibás memóriacím> és crashed=<az összeomlott szál neve>
+ *   (a szívverés-regiszterből; „?”: nem figyelt szál). A cím csak akkor íródik ki, ha 64 KB alatti (NULL körüli) vagy
+ *   lefoglalt memóriára mutat; különben at=unmapped / other, mert egy felülírt mutató értéke felhasználói adat is lehet.
  *   NINCS MEGVALÓSÍTVA: fail-fast (0xC0000409) – a Windows folyamaton belüli kezelőt ilyenkor nem hív.
  * - A kezelőben CSAK aszinkron-jelzésbiztos művelet van: előre megnyitott fájlleíró, write / WriteFile, kézi
  *   számkiírás; nincs foglalás, printf, iostream, zár. (A tools/check_signal_safe.py ezt a jelölt részt ellenőrzi.)
@@ -144,12 +147,42 @@ inline void dumpThreads() noexcept {
     }
 }
 
-inline void onSignal(int sig) noexcept {
+/** Az összeomlott (hívó) szál neve: " crashed=player-decoder"; több bejegyzésnél a legutóbb jelzőé, "?": nem figyelt szál. */
+inline void putCrashedThread() noexcept {
+    putStr(" crashed=");
+    aq::wd::Registry* reg = registry().load();
+    const uintptr_t self = aq::wd::threadId();
+    const aq::wd::Slot* hit = nullptr;
+    int64_t latest = 0;
+    for (int i = 0; reg && i < aq::wd::kMaxSlots; ++i) {
+        const aq::wd::Slot& s = reg->slots()[i];
+        if (!s.used.load(std::memory_order_acquire) || s.threadId.load(std::memory_order_relaxed) != self) continue;
+        const int64_t last = s.lastNs.load(std::memory_order_relaxed);
+        if (last > latest) { latest = last; hit = &s; }
+    }
+    if (!hit) { putStr("?"); return; }
+    char name[aq::wd::kNameLen];
+    for (size_t k = 0; k < aq::wd::kNameLen; ++k) name[k] = hit->name[k];
+    name[aq::wd::kNameLen - 1] = 0;
+    putStr(name);
+}
+
+constexpr uintptr_t kNullZone = 0x10000;   // NULL + eltolás: ennyi alatt a cím biztosan nem adat
+
+/** at: a hibás memóriacím, ha a rendszer megadta (POSIX: SIGSEGV / SIGBUS). */
+inline void onSignal(int sig, const void* at = nullptr, bool hasAt = false) noexcept {
     putStr("AQ_CRASH signal=");
     putNum(static_cast<unsigned long long>(sig));
     putStr(" (");
     putStr(sigName(sig));
-    putStr(")\n");
+    putStr(")");
+    if (hasAt) {
+        putStr(" at=");
+        if (reinterpret_cast<uintptr_t>(at) < kNullZone) putHex(reinterpret_cast<uintptr_t>(at));
+        else putStr("other");
+    }
+    putCrashedThread();
+    putStr("\n");
     dumpThreads();
 #ifndef _WIN32
     // SA_RESETHAND: a kezelő már az alapértelmezett; az újra kiváltott jelzés a kezelő után leállítja a folyamatot
@@ -158,7 +191,9 @@ inline void onSignal(int sig) noexcept {
 }
 
 inline void onTerminate() noexcept {
-    putStr("AQ_CRASH terminate (uncaught exception or std::terminate)\n");
+    putStr("AQ_CRASH terminate (uncaught exception or std::terminate)");
+    putCrashedThread();
+    putStr("\n");
     std::abort();
 }
 
@@ -215,12 +250,29 @@ inline void putModule(uintptr_t address) noexcept {
     putHex(exe);
 }
 
+/** Hozzáférési hiba: " access=write at=0x8" (a művelet és a hibás memóriacím); más kivételnél semmi. */
+inline void putAccess(const EXCEPTION_RECORD& r) noexcept {
+    if ((r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION && r.ExceptionCode != EXCEPTION_IN_PAGE_ERROR) || r.NumberParameters < 2) return;
+    const ULONG_PTR op = r.ExceptionInformation[0], at = r.ExceptionInformation[1];
+    putStr(op == 0 ? " access=read" : op == 1 ? " access=write" : op == 8 ? " access=execute" : " access=?");
+    putStr(" at=");
+    MEMORY_BASIC_INFORMATION mi;
+    if (at == ~static_cast<ULONG_PTR>(0)) putStr("?");   // nem kanonikus cím: a processzor nem adja meg
+    else if (at < kNullZone) putHex(at);
+    else if (VirtualQuery(reinterpret_cast<const void*>(at), &mi, sizeof(mi)) == sizeof(mi) && mi.State != MEM_FREE) putHex(at);
+    else putStr("unmapped");
+}
+
 inline void recordException(const EXCEPTION_POINTERS* ep) noexcept {
     putStr("AQ_CRASH exception=");
     putHex(ep && ep->ExceptionRecord ? static_cast<unsigned long long>(ep->ExceptionRecord->ExceptionCode) : 0ULL);
     putStr(" address=");
     putHex(ep && ep->ExceptionRecord ? reinterpret_cast<unsigned long long>(ep->ExceptionRecord->ExceptionAddress) : 0ULL);
-    if (ep && ep->ExceptionRecord) putModule(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
+    if (ep && ep->ExceptionRecord) {
+        putModule(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
+        putAccess(*ep->ExceptionRecord);
+    }
+    putCrashedThread();   // a kivételkezelő a hibázó szálon fut
     putStr("\n");
     dumpThreads();
 }
@@ -273,9 +325,13 @@ inline bool install(const std::filesystem::path& crashFile, aq::wd::Registry* re
     ss.ss_size = sizeof(detail::g_altStack);
     sigaltstack(&ss, nullptr);   // verem-túlcsordulás a fő szálon: a kezelő a saját vermén fut
     struct sigaction sa{};
-    sa.sa_handler = [](int sig) { detail::onSignal(sig); };
+    sa.sa_sigaction = [](int sig, siginfo_t* si, void*) {
+        // Csak a rendszer által adott cím számít (SEGV_MAPERR / SEGV_ACCERR, BUS_*); SI_KERNEL-nél a cím nem ismert
+        const bool known = si && (sig == SIGSEGV || sig == SIGBUS) && si->si_code > 0 && si->si_code < 0x80;
+        detail::onSignal(sig, known ? si->si_addr : nullptr, known);
+    };
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_RESETHAND | SA_ONSTACK;
+    sa.sa_flags = SA_RESETHAND | SA_ONSTACK | SA_SIGINFO;
     for (int sig : { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT }) sigaction(sig, &sa, nullptr);
 #endif
     std::set_terminate(&detail::onTerminate);
