@@ -3,6 +3,7 @@ import { CircleAlert, RotateCcw, Search, X } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { assignable, changedCount, comboOf, isListed, KEY_DEFAULTS, type KeyAction, keyLabel, ownerOf, useKeysStore } from "@/store/keysStore";
+import { useSystemStore } from "@/store/systemStore";
 import { SetCard } from "./SettingsRows";
 
 interface KeyRow {
@@ -31,6 +32,7 @@ export function KeysTab() {
   const changed = useKeysStore(changedCount);
   const assign = useKeysStore((s) => s.assign);
   const resetAll = useKeysStore((s) => s.resetAll);
+  const mac = useSystemStore((s) => s.lastStatus?.platform === "macos");   // ott a rendszer nem adja át a médiagombokat az ablaknak
   const [query, setQuery] = useState("");
   const [edit, setEdit] = useState<Editing | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -43,6 +45,7 @@ export function KeysTab() {
         title: t("np.play"),
         rows: [
           { label: t("keys.play"), actions: ["play"] },
+          { label: t("keys.queue"), actions: ["queuePrev", "queueNext"], parts: [t("np.prev"), t("np.next")] },
           { label: t("video.open"), actions: ["open"] },
           { label: t("keys.seek"), actions: ["seekBack", "seekForward"], parts: [t("keys.back"), t("keys.forward")], film: true },
           { label: t("np.volume"), actions: ["volumeUp", "volumeDown"], parts: [t("keys.up"), t("keys.down")], film: true },
@@ -246,6 +249,7 @@ export function KeysTab() {
           </div>
         )}
         <p className="aq-set-note aq-key-foot" role="status" data-testid="keys-foot">{found ? t("keys.found", { n: found.length }) : t("keys.hint")}</p>
+        {!found && !mac && <p className="aq-set-note aq-key-foot" data-testid="keys-media">{t("keys.media")}</p>}
       </SetCard>
     </div>
   );

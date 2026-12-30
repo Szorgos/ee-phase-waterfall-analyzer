@@ -349,7 +349,7 @@ export function QueueFullPane() {
         open={clearConfirmOpen}
         onOpenChange={setClearConfirmOpen}
         title={t("lib.clear")}
-        description={t("queue.tracksCount", { n: queueItems.length })}
+        description={t(queueItems.some((i) => i.kind === "video") ? "queue.itemsCount" : "queue.tracksCount", { n: queueItems.length })}
         confirmLabel={t("lib.clear")}
         danger
         onConfirm={queueClear}

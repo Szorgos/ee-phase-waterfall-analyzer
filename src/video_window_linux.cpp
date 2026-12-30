@@ -121,6 +121,9 @@ std::string keyEvent(const GdkEventKey* e, bool repeat) {
         case GDK_KEY_Right: n = "ArrowRight"; break;
         case GDK_KEY_Up: n = "ArrowUp"; break;
         case GDK_KEY_Down: n = "ArrowDown"; break;
+        case GDK_KEY_AudioNext: n = "MediaTrackNext"; break;
+        case GDK_KEY_AudioPrev: n = "MediaTrackPrevious"; break;
+        case GDK_KEY_AudioPlay: case GDK_KEY_AudioPause: n = "MediaPlayPause"; break;
         default:
             if (e->keyval >= GDK_KEY_F1 && e->keyval <= GDK_KEY_F12) n = "F" + std::to_string(e->keyval - GDK_KEY_F1 + 1);
             else if (u && g_unichar_isprint(u)) { char b[6]; n.assign(b, static_cast<size_t>(g_unichar_to_utf8(u, b))); }

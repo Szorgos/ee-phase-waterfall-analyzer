@@ -35,6 +35,9 @@ inline std::string keyEvent(UINT m, WPARAM w, LPARAM l) {
         case VK_RIGHT: n = "ArrowRight"; break;
         case VK_UP: n = "ArrowUp"; break;
         case VK_DOWN: n = "ArrowDown"; break;
+        case VK_MEDIA_NEXT_TRACK: n = "MediaTrackNext"; break;
+        case VK_MEDIA_PREV_TRACK: n = "MediaTrackPrevious"; break;
+        case VK_MEDIA_PLAY_PAUSE: n = "MediaPlayPause"; break;
         default:
             if (w >= VK_F1 && w <= VK_F12) n = "F" + std::to_string(w - VK_F1 + 1);
             else if (ctrl != alt)
