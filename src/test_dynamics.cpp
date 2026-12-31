@@ -21,6 +21,7 @@
 #include "compressor.hpp"
 #include "dynamics.hpp"
 #include "magic_dsp.hpp"
+#include "night_mode.hpp"
 
 using namespace ee_analyzer;
 using namespace ee_analyzer::dynamics;
@@ -1261,6 +1262,260 @@ static void testUnlockEvent() {
           "-10 -> -32 dB, 28 s múlva: átlag %.1f dB; 0,3 s-os hangos eseménnyel a 17. mp-ben %.1f, 0,5 s-ossal a 16,5.-ben %.1f", plain, ev, two);
 }
 
+// ------------------------------------------------------------------ 14b. Visszatérés halk jelenet után
+
+/** Beszédszerű jel: sávszűrt zaj szótagokra (és néha mondatszünetre) tagolva, a kért teljes RMS-sel. */
+static Vec speechLike(double sr, double sec, double levelDb, unsigned seed) {
+    Vec x = bandNoise(sr, sec, 0.0, seed);
+    std::mt19937 rng(seed + 1000);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    size_t at = 0;
+    while (at < x.size()) {
+        const size_t syl = static_cast<size_t>((0.12 + 0.14 * u(rng)) * sr);
+        const size_t gap = static_cast<size_t>((u(rng) < 0.08 ? 0.3 + 0.3 * u(rng) : 0.02 + 0.08 * u(rng)) * sr);
+        const double amp = dbToAmp(-4.0 + 8.0 * u(rng));
+        for (size_t i = 0; i < syl && at < x.size(); ++i, ++at) {
+            const double env = std::sin(kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(syl));
+            x[at] = static_cast<float>(x[at] * amp * std::max(0.05, env));
+        }
+        for (size_t i = 0; i < gap && at < x.size(); ++i, ++at) x[at] = static_cast<float>(x[at] * amp * 0.05);
+    }
+    const float scale = static_cast<float>(dbToAmp(levelDb - rmsDb(x, 0, x.size())));
+    for (float& v : x) v *= scale;
+    return x;
+}
+
+static void testReturnAfterQuiet() {
+    std::printf("[14b] Halk jelenet után a beszéd 1,5 s-on belül a régi szintjén szól\n");
+    constexpr double sr = 48000.0;
+    const size_t s = static_cast<size_t>(sr);
+    const Vec speech = speechLike(sr, 60.0, -23.0, 201);
+    const Vec quiet = bandNoise(sr, 30.0, -48.0, 202);
+    const Vec again(speech.begin() + static_cast<ptrdiff_t>(30 * s), speech.end());   // ugyanaz a beszéd: a kimenet összemérhető
+    const Vec x = join({ speech, quiet, again });
+
+    for (int mode = 0; mode < 2; ++mode) {
+        const char* name = mode == 0 ? "Esti film" : "Éjszakai mód";
+        Vec L = x, R = x;
+        if (mode == 0) {
+            auto dyn = std::make_unique<Dynamics>();
+            dyn->prepare(sr);
+            dyn->setParams(makePreset(Preset::NightMovie));
+            float refSpeechMin = 0.0f, refEndSpeech = 0.0f, refEndQuiet = 0.0f;
+            for (size_t i = 0; i < x.size(); i += 480) {
+                dyn->process(&L[i], &R[i], std::min<size_t>(480, x.size() - i));
+                if (i > 3 * s && i < 60 * s) refSpeechMin = std::min(refSpeechMin, dyn->meter().refDb);
+                if (i + 480 == 60 * s) refEndSpeech = dyn->meter().refDb;
+                if (i + 480 == 90 * s) refEndQuiet = dyn->meter().refDb;
+            }
+            std::printf("         átlag: beszéd végén %.1f (legkisebb %.1f), halk rész végén %.1f dB\n", refEndSpeech, refSpeechMin, refEndQuiet);
+        } else {
+            runChain(*makeChain(night::apply(transparentParams())), L, R);
+        }
+        const auto dev = [&](double t) {
+            const size_t off = static_cast<size_t>(t * sr), len = s / 2;
+            return rmsDb(L, 90 * s + off, 90 * s + off + len) - rmsDb(L, 30 * s + off, 30 * s + off + len);
+        };
+        std::printf("         %s: eltérés 0,5 s %+.2f | 1 s %+.2f | 1,5 s %+.2f | 2 s %+.2f | 5 s %+.2f | 20 s %+.2f dB\n",
+                    name, dev(0.5), dev(1.0), dev(1.5), dev(2.0), dev(5.0), dev(20.0));
+        CHECK(std::fabs(dev(1.5)) <= 1.5 && std::fabs(dev(2.0)) <= 1.5 && std::fabs(dev(5.0)) <= 1.5 && std::fabs(dev(20.0)) <= 1.5,
+              "%s: 1,5 / 2 / 5 / 20 s-mal a visszatérés után legfeljebb 1,5 dB eltérés", name);
+    }
+
+    // Kattanás: a visszatérés alatt az erősítés mintánként sem ugrik (egyenletes szinuszon mérve)
+    {
+        auto dyn = std::make_unique<Dynamics>();
+        dyn->prepare(sr);
+        dyn->setParams(makePreset(Preset::NightMovie));
+        const Vec y = join({ sineRms(sr, 20.0, 1000.0, -23.0), sineRms(sr, 30.0, 1000.0, -48.0), sineRms(sr, 3.0, 1000.0, -23.0) });
+        Vec L = y, R = y;
+        double prev = 0.0, maxStep = 0.0;
+        for (size_t i = 0; i < y.size(); i += 16) {
+            dyn->process(&L[i], &R[i], 16);
+            const double g = dyn->meter().bandGainDb[0];
+            if (i > 50 * s + s / 10) maxStep = std::max(maxStep, std::fabs(g - prev));
+            prev = g;
+        }
+        CHECK(maxStep < 0.06 && hfPeak8k(L, sr, 50 * s + s / 10) < -60.0 && std::fabs(prev) < 0.5,
+              "visszaállás szinuszon: legnagyobb erősítéslépés %.4f dB / 16 minta, 8 kHz fölötti csúcs %.1f dBFS, végső erősítés %+.2f dB",
+              maxStep, hfPeak8k(L, sr, 50 * s + s / 10), prev);
+    }
+
+    // Az átállás elején (17 s halk rész) visszatérve ugyanígy
+    {
+        const Vec y = join({ speech, bandNoise(sr, 17.0, -48.0, 214), again });
+        Vec L = y, R = y;
+        auto dyn = std::make_unique<Dynamics>();
+        dyn->prepare(sr);
+        dyn->setParams(makePreset(Preset::NightMovie));
+        dyn->process(L.data(), R.data(), L.size());
+        const size_t ref0 = 30 * s + 3 * s / 2, at = 77 * s + 3 * s / 2;
+        const double d = rmsDb(L, at, at + s / 2) - rmsDb(L, ref0, ref0 + s / 2);
+        CHECK(std::fabs(d) <= 1.5, "17 s halk rész után, 1,5 s-mal a visszatérés után: %+.2f dB", d);
+    }
+
+    // Rövid, hangos esemény a halk részben nem rántja vissza az átlagot; tartós visszatérés igen
+    float preQuiet = 0.0f;   // a halk rész előtti átlag (a legutóbbi refAfter futásból)
+    const auto refAfter =[&](int bands, const std::vector<std::pair<double, double>>& events, int action) {
+        auto dyn = std::make_unique<Dynamics>();
+        dyn->prepare(sr);
+        Params p = makePreset(Preset::NightMovie);
+        p.bands = bands;
+        dyn->setParams(p);
+        const auto run = [&](Vec v) {
+            Vec r = v;
+            for (size_t i = 0; i < v.size(); i += 480) dyn->process(&v[i], &r[i], std::min<size_t>(480, v.size() - i));
+        };
+        run(speechLike(sr, 30.0, -23.0, 203));
+        preQuiet = dyn->meter().refDb;
+        run(bandNoise(sr, 30.0, -48.0, 204));
+        if (action == 1) { dyn->resetReference(); run(bandNoise(sr, 5.0, -48.0, 205)); }
+        if (action == 2) { dyn->reset(); run(bandNoise(sr, 5.0, -48.0, 205)); }
+        if (action == 3) dyn->flush();
+        for (const auto& [sec, db] : events) run(db > -40.0 ? bandNoise(sr, sec, db, 206) : bandNoise(sr, sec, db, 207));
+        return dyn->meter();
+    };
+    for (int bands : { 1, 3 }) {
+        const float base = refAfter(bands, { { 3.0, -48.0 } }, 0).refDb;
+        const float bang = refAfter(bands, { { 0.9, -8.0 }, { 3.0, -48.0 } }, 0).refDb;
+        const float clap = refAfter(bands, { { 0.9, -23.0 }, { 3.0, -48.0 } }, 0).refDb;
+        const float two = refAfter(bands, { { 0.4, -8.0 }, { 1.0, -48.0 }, { 0.4, -8.0 }, { 3.0, -48.0 } }, 0).refDb;
+        CHECK(base < -45.0f && bang < -45.0f && clap < -45.0f && two < -45.0f,
+              "%d sáv, halk rész: átlag %.1f dB | 0,9 s robbanás %.1f | 0,9 s taps %.1f | két 0,4 s-os %.1f dB (mind < -45)",
+              bands, base, bang, clap, two);
+        const float back = refAfter(bands, { { 1.5, -23.0 } }, 0).refDb;
+        const float flushed = refAfter(bands, { { 1.5, -23.0 } }, 3).refDb;
+        CHECK(std::fabs(back - preQuiet) < 1.0f && std::fabs(flushed - preQuiet) < 1.0f && back <= preQuiet + 0.1f,
+              "%d sáv: 1,5 s visszatérés után átlag %.1f dB, tekerés (flush) után %.1f dB (a halk rész előtt %.1f, fölé nem megy)",
+              bands, back, flushed, preQuiet);
+        const float newSong = refAfter(bands, { { 3.0, -26.0 } }, 1).refDb;
+        const float wiped = refAfter(bands, { { 3.0, -26.0 } }, 2).refDb;
+        CHECK(newSong < -30.0f && wiped < -30.0f, "%d sáv: új szám (%.1f) és reset (%.1f dB) törli a megjegyzett átlagot", bands, newSong, wiped);
+    }
+
+    // Foglalás nélkül az átállás és a visszaállás alatt is
+    {
+        auto dyn = std::make_unique<Dynamics>();
+        dyn->prepare(sr);
+        dyn->setParams(makePreset(Preset::NoisyPlace));
+        Vec L = join({ speechLike(sr, 10.0, -23.0, 208), bandNoise(sr, 25.0, -48.0, 209), speechLike(sr, 3.0, -23.0, 210) }), R = L;
+        const long before = g_allocs.load();
+        for (size_t i = 0; i < L.size(); i += 480) dyn->process(&L[i], &R[i], std::min<size_t>(480, L.size() - i));
+        const long diff = g_allocs.load() - before;
+        CHECK(diff == 0, "átállás és visszaállás: %ld foglalás", diff);
+    }
+
+    // Zene: hangos–halk(20 s)–hangos; az erősítés változási sebessége (100 ms-os ablakokban, dB/s)
+    for (Preset preset : { Preset::NightMovie, Preset::BackgroundMusic, Preset::NoisyPlace }) {
+        auto dyn = std::make_unique<Dynamics>();
+        dyn->prepare(sr);
+        dyn->setParams(makePreset(preset));
+        Vec L = join({ speechLike(sr, 40.0, -14.0, 211), speechLike(sr, 20.0, -34.0, 212), speechLike(sr, 20.0, -14.0, 213) }), R = L;
+        std::vector<double> g;
+        for (size_t i = 0; i < L.size(); i += 4800) {
+            dyn->process(&L[i], &R[i], std::min<size_t>(4800, L.size() - i));
+            g.push_back(dyn->meter().bandGainDb[0]);
+        }
+        const auto rate = [&](size_t from, size_t to) {
+            double m = 0.0;
+            for (size_t i = from * 10 + 1; i < to * 10; ++i) m = std::max(m, std::fabs(g[i] - g[i - 1]) * 10.0);
+            return m;
+        };
+        std::printf("         zene, mód %d: legnagyobb erősítés-változás hangos %.1f | halk %.1f | visszatérés 0–2 s %.1f | utána %.1f dB/s; erősítés visszatérés után 2 s: %+.1f, 19 s: %+.1f dB\n",
+                    static_cast<int>(preset), rate(10, 40), rate(41, 60), rate(60, 62), rate(62, 80), g[620], g[790]);
+    }
+}
+
+// ------------------------------------------------------------------ 14c. Párbeszéd halk jelenet nélkül
+
+static void testDialogue() {
+    std::printf("[14c] 5 perc párbeszéd (1–4 s mondatok, 0,3–2 s szünet -50 dB-es háttérrel): az átlag nem süllyed\n");
+    constexpr double sr = 48000.0;
+    std::mt19937 rng(301);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    Vec x;
+    std::vector<std::pair<size_t, size_t>> sentences;
+    for (unsigned n = 0; x.size() < static_cast<size_t>(300.0 * sr); ++n) {
+        const Vec say = speechLike(sr, 1.0 + 3.0 * u(rng), -23.0, 400 + n);
+        sentences.emplace_back(x.size(), x.size() + say.size());
+        x.insert(x.end(), say.begin(), say.end());
+        const Vec pause = bandNoise(sr, 0.3 + 1.7 * u(rng), -50.0, 900 + n);
+        x.insert(x.end(), pause.begin(), pause.end());
+    }
+
+    for (int mode = 0; mode < 2; ++mode) {
+        const char* name = mode == 0 ? "Esti film" : "Éjszakai mód";
+        Vec L = x, R = x;
+        float lo = 0.0f, hi = -200.0f;
+        std::unique_ptr<Dynamics> dyn;
+        std::unique_ptr<AetherChain> chain;
+        if (mode == 0) {
+            dyn = std::make_unique<Dynamics>();
+            dyn->prepare(sr);
+            dyn->setParams(makePreset(Preset::NightMovie));
+        } else {
+            chain = makeChain(night::apply(transparentParams()));
+        }
+        for (size_t i = 0; i < x.size(); i += 480) {
+            const size_t m = std::min<size_t>(480, x.size() - i);
+            float ref;
+            if (dyn) {
+                dyn->process(&L[i], &R[i], m);
+                ref = dyn->meter().refDb;
+            } else {
+                Vec a(L.begin() + static_cast<ptrdiff_t>(i), L.begin() + static_cast<ptrdiff_t>(i + m)), b = a;
+                runChain(*chain, a, b);
+                std::copy(a.begin(), a.end(), L.begin() + static_cast<ptrdiff_t>(i));
+                ref = chain->compressorLive().ref;
+            }
+            if (i >= static_cast<size_t>(60.0 * sr)) {
+                lo = std::min(lo, ref);
+                hi = std::max(hi, ref);
+            }
+        }
+        // Az „eleje” a 30–60. mp: az első fél percben az átlag még beáll (az első 3 s-ban a szünet is beleszámít)
+        double base = 0.0, first = 0.0;
+        int nBase = 0, nFirst = 0;
+        std::vector<double> later;
+        for (const auto& [from, to] : sentences) {
+            const double g = rmsDb(L, from, to) - rmsDb(x, from, to);
+            if (to <= static_cast<size_t>(60.0 * sr)) {
+                first += g;
+                ++nFirst;
+                if (from >= static_cast<size_t>(30.0 * sr)) { base += g; ++nBase; }
+            } else later.push_back(g);
+        }
+        base /= nBase;
+        std::printf("         %s: a 30–60. mp mondatainak erősítése %+.2f dB, a teljes első percé %+.2f dB\n", name, base, first / nFirst);
+        double worst = 0.0, sq = 0.0, mean = 0.0;
+        for (double g : later) mean += g - base;
+        mean /= static_cast<double>(later.size());
+        for (double g : later) {
+            worst = std::max(worst, std::fabs(g - base));
+            sq += (g - base - mean) * (g - base - mean);
+        }
+        const double sd = std::sqrt(sq / static_cast<double>(later.size()));
+        CHECK(hi - lo <= 2.0f && worst <= 1.5,
+              "%s: átlag 60 s után %.2f … %.2f dB (ingás %.2f, határ 2) | mondatszint az elejéhez képest: legnagyobb %.2f dB (határ 1,5), átlagos %+.2f, szórás %.2f",
+              name, lo, hi, hi - lo, worst, mean, sd);
+    }
+
+    // Ellenpróba: a valóban halk (tagolt) beszédre hangos rész után továbbra is átáll
+    for (double drop : { 12.0, 15.0, 20.0 }) {
+        auto dyn = std::make_unique<Dynamics>();
+        dyn->prepare(sr);
+        dyn->setParams(makePreset(Preset::NightMovie));
+        Vec y = speechLike(sr, 30.0, -14.0, 302), r = y;
+        dyn->process(y.data(), r.data(), y.size());
+        const float loud = dyn->meter().refDb;
+        Vec q = speechLike(sr, 40.0, -14.0 - drop, 303), qr = q;
+        dyn->process(q.data(), qr.data(), q.size());
+        const float quiet = dyn->meter().refDb;
+        CHECK(loud - quiet >= drop - 3.0, "%.0f dB-lel halkabb beszéd, 40 s múlva: átlag %.1f -> %.1f dB (süllyedés %.1f, legalább %.0f)",
+              drop, loud, quiet, loud - quiet, drop - 3.0);
+    }
+}
+
 static void testChainTransparent() {
     std::printf("[15] A láncban: kikapcsolva és 0 %%-on bitre azonos, késése 0, a helye a Felharmonikusok után\n");
     std::mt19937 rng(9);
@@ -1580,6 +1835,8 @@ int main(int argc, char** argv) {
     testBandsTogether();
     testNoiseBand();
     testUnlockEvent();
+    testReturnAfterQuiet();
+    testDialogue();
     testChainTransparent();
     testChainSwitching();
     testFromZero();
