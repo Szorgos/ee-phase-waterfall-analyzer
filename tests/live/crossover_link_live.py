@@ -11,7 +11,7 @@ import array, json, math, os, signal, subprocess, sys, time, wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from wsclient import WS               # noqa: E402
+from wsclient import WS, pw_dump      # noqa: E402
 
 SR, SRC, REC, WORK = 48000, "aq_link_src", "aq_link_rec", os.environ["AQ_WORK"]
 fails = 0
@@ -37,7 +37,7 @@ def make_source(path, seconds=90):
 
 def links():
     """(kimenő csomópont, port, bejövő csomópont, port, állapot) minden összekötésre."""
-    d = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout)
+    d = pw_dump()
     p = {o["id"]: ((o.get("info") or {}).get("props") or {}) for o in d}
     out = []
     for o in d:

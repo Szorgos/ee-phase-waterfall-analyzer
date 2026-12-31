@@ -216,7 +216,8 @@ static void testPageLock() {
     QuietMode q(p, std::chrono::milliseconds(200), cg.self.string(), cg.base.string());
     q.setEnabled(true);
     p.open(wav);
-    const bool full = waitFor([&] { return Quiet(q).str("memory") == "full"; }, 5000);
+    // A szám közben még töltődhet: a „full” az addig betöltött részre is igaz
+    const bool full = waitFor([&] { return Quiet(q).str("memory") == "full" && Quiet(q).num("lockedMb") >= 2; }, 15000);
     CHECK(full && Quiet(q).str("lockBy") == pagelock::callName() && Quiet(q).num("lockedMb") >= 2, "a hangpuffer és a szám rögzítve: %s", q.json().c_str());
 #if defined(__linux__)
     CHECK(lockedKb() >= 2500, "a rendszer szerint is (VmLck %ld kB)", lockedKb());

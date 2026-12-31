@@ -1366,7 +1366,8 @@ static void testPausedSettings() {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-    g_dir = fs::temp_directory_path() / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    // A zenetár a mappák valódi útvonalával dolgozik; a macOS (/var) és a Windows (RUNNER~1) ideiglenes mappájának két neve van
+    g_dir = fs::canonical(fs::temp_directory_path()) / ("aq_video_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(g_dir);
     wav("rovid.wav", 0.6); wav("rovid2.wav", 0.6); wav("hosszu.wav", 240);
     for (const char* n : { "film.mkv", "masik.mp4", "rossz.mkv", "h265.mkv" }) std::ofstream(g_dir / n) << "x";

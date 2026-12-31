@@ -8372,8 +8372,10 @@ static void testBridgeRemoteMicK2() {
     {
         std::thread ph([&] { phoneSession("\"purpose\":\"path_test\""); });
         wsSendText(s, "{\"type\":\"start_mic_path_test\",\"input_device\":\"remote:" + key + "\",\"channel\":\"both\",\"level_db\":-20}");
-        const std::string res = wsWaitFor(s, "\"mic_path_result\"", 60000);
+        std::vector<std::string> seen;
+        const std::string res = wsWaitFor(s, "\"mic_path_result\"", 60000, &seen);
         ph.join();
+        if (res.empty()) std::printf("  K2/2: az eredményre várva %zu más üzenet jött, az utolsó: %.120s\n", seen.size(), seen.empty() ? "-" : seen.back().c_str());
         CHECK(phoneOk.load(), "K2/2: az ál-telefon munkamenete rendben (útvonal-próba): %s", phoneLog.c_str());
         CHECK(res.find("\"ok\":true") != std::string::npos && res.find("\"reason\":\"verified\"") != std::string::npos &&
                   res.find("\"J8\":{\"value\":") != std::string::npos,
@@ -10293,7 +10295,10 @@ static void testBridgeChangeView() {
         wsSendText(a, "{\"type\":\"subscribe\",\"spectrum\":1,\"fps\":60}");
         CHECK(off(200), "lemondás után a láncon nincs mérőpont");
         wsSendText(a, "{\"type\":\"subscribe\",\"spectrum\":1,\"diff\":\"chain\"}");
-        CHECK(!wsWaitFor(a, "\"diff\":", 1500).empty() && chain->changeView().rt(), "újra kérve megint megy");
+        // Az első találat lehet egy még a lemondás előtt elküldött kép is, ezért a mérőpontra külön várunk
+        bool again = false;
+        for (int i = 0; i < 20 && !again; ++i) again = !wsWaitFor(a, "\"diff\":", 500).empty() && chain->changeView().rt();
+        CHECK(again, "újra kérve megint megy");
         net::closeSocket(a);
         CHECK(off(500), "a kapcsolat szakadása után a mérőpont lekapcsol");
         net::closeSocket(b);

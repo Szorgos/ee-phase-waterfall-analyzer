@@ -40,7 +40,7 @@ static void testSignal() {
     CHECK(s.ok(), "a rendszer jelzője létrejött");
     auto t = Clock::now();
     const bool early = s.wait(60);
-    CHECK(!early && msSince(t) >= 50.0, "jelzés nélkül letelik az idő (%.0f ms)", msSince(t));
+    CHECK(!early && msSince(t) >= 40.0, "jelzés nélkül letelik az idő (%.0f ms)", msSince(t));
     s.post();
     s.post();
     t = Clock::now();

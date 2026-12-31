@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from wsclient import WS, aq_port  # noqa: E402
+from wsclient import WS, aq_port, pw_dump  # noqa: E402
 
 PORT, WORK, SR = aq_port(), os.environ.get("AQ_WORK", "/tmp"), 48000
 fails = 0
@@ -151,7 +151,7 @@ class Level(threading.Thread):
 
 def player_runs():
     """Fut-e a beépített lejátszó hangfolyama."""
-    nodes = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout)
+    nodes = pw_dump()
     return any(((x.get("info") or {}).get("props") or {}).get("media.class") == "Stream/Output/Audio" and x["info"].get("state") == "running"
                and "player" in str(x["info"]["props"].get("node.name", "")) for x in nodes)
 
