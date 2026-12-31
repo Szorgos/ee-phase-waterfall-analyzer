@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [kompresszor, dinamika, halk párbeszéd, hangos robbanás, esti film, háttérzene, zajos hely]
 phrases: [nem értem a párbeszédet a filmben, túl hangosak a robbanások, este halkan néznék filmet, a halk részeket nem hallom]
 related: [autogain, limiter, eredeti-feldolgozott]
-checked: 1eaa9300
+checked: be48442d
 ---
 **Röviden:** a halk részeket felhozza, a hangosakat visszaveszi. Esti filmhez és háttérzenéhez való. Zenehallgatáshoz érdemes
 kikapcsolni, mert a dinamika is a zene része.
@@ -16,6 +16,11 @@ kikapcsolni, mert a dinamika is a zene része.
 ## Mire jó?
 Este halkan nézel filmet: a párbeszéd alig hallatszik, a robbanás viszont túl hangos. A modul a felvétel saját átlagához
 igazodik, ezért egy halk filmnél és egy hangos felvételnél is hasonlóan viselkedik.
+
+## Hosszú halk jelenet után
+Ha sokáig halk rész szól, a modul fokozatosan ahhoz igazodik. Amikor visszatér a korábbi hangerő, a hang kb. másfél
+másodperc alatt áll vissza. A párbeszéd rövid szünetei nem billentik ki. Ugyanez igaz a film alatti
+[Éjszakai mód](ui:video.night) kapcsolóra is.
 
 ## Lépések
 1. Nyisd meg a [Hangzás](ui:view.sound) lapot, és válaszd a [Kompresszor](ui:mod.compressor) modult.

@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [juego de luces, visual, 3D, tubo temporal, túnel, embudo, perlas, tubo de perlas, estéreo, paleta]
 phrases: [visualizador de música 3D, qué significan los ejes, movimiento tranquilo del túnel, movimiento reducido]
 related: [vizeses, analog-nezet, grafikon-kezelese]
-checked: e2153c8f
-source: 70ebbf0265f1
+checked: be48442d
+source: caf4f6aeaa56
 ---
 
 **En resumen:** cinco visuales 3D dibujados a partir del espectro real de audio; no alteran el sonido.
@@ -38,6 +38,8 @@ source: 70ebbf0265f1
    ritmo o en el tiempo que elijas. Los demás visuales tienen velocidad, y Túnel tiene dirección
    ([Se acerca](ui:vis.tunnel.toward) / [Se aleja](ui:vis.tunnel.away)) y movimiento ([Tranquilo](ui:vis.tunnel.calm) /
    [Vivo](ui:vis.tunnel.lively)).
+   Ahí mismo está el [Nivel de calidad](ui:vis.level): un nivel más alto se ve mejor pero carga más la tarjeta gráfica. El
+   ajuste es común con la cascada 3D. Si dibujar resulta demasiado para el equipo, pasa solo a un modo más ligero.
 5. Haz clic en [Pantalla completa](ui:analog.fullscreen.enter) o doble clic en el lienzo para ampliar.
 
 ## Comodidad y movimiento reducido

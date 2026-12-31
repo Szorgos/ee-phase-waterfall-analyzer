@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [fejhallgató, fülhallgató, AutoEq, OPRA, EQ, import]
 phrases: [beállítani a fejhallgatómat, jobb hang a fülesből, kész beállítás a fülhallgatómhoz, melyik beállítás jó a fejhallgatóhoz]
 related: [profil-mentese, video-kesik, torz-vagy-recseg]
-checked: 15b7bf5
+checked: be48442d
 ---
 
 **Röviden:** keresd meg a fejhallgatód típusát, és tölts be hozzá egy kész hangszínbeállítást.
@@ -35,6 +35,7 @@ Fejhallgatóhoz és fülhallgatóhoz. Hangfalhoz nem való, ott a szoba is szám
 
 Ha a típusod nincs meg, próbáld az [OPRA EQ-adatbázis](ui:imp.tabOpra) fület. Ezt az adatbázist egyszer le kell tölteni,
 kb. 12,6 MB.
+Az innen betöltött beállításhoz is megjelenik a mért görbe, ha van azonos nevű fejhallgató mérése; ha nincs, a program kiírja.
 
 A betöltött profilok az [Eszközök](ui:nav.tools) lapon is megjelennek, egy listában. A [Profil keresése…](ui:preset.searchPh) mezővel szűrheted,
 az [Alkalmaz](ui:bj.apply) gombbal pedig visszakapcsolhatsz egy korábbit.

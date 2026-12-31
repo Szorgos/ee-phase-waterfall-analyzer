@@ -1,3 +1,40 @@
+### Újdonságok (5.8.1)
+
+**Letöltés (5.8.1):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.8.1.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-Setup-5.8.1.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-Setup-5.8.1.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.8.1-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-5.8.1-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-5.8.1-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.8.1.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-Linux-5.8.1.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-Linux-5.8.1.tar.gz.sha256))
+- Fedora: [aqulify-5.8.1-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/aqulify-5.8.1-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.8.1-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/aqulify_5.8.1-1_amd64.deb) · Arch: [aqulify-5.8.1-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/aqulify-5.8.1-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.8.1-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/aqulify_5.8.1-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/aqulify_5.8.1-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Beszédesebb fejhallgató-görbék, kényelmesebb esti filmezés és könnyedebb Fényjáték. Köszönjük az észrevételeket!
+
+**Fejhallgató a Hangzás lapon**
+- **Mért görbe a célhoz képest:** ahol a fejhallgató típusához van mérés, a nyers mért görbe és a célgörbe együtt látszik. A Mért, a Cél, az Eltérés (vonalként vagy sávként), az EQ görbe, az EQ után és a Simított külön kapcsolható, az egér alatt pedig a számok is megjelennek.
+- **OPRA-beállításhoz is:** az azonos nevű fejhallgató AutoEq-mérése jelenik meg, a mérő nevével. Ha nincs ilyen mérés, a program kiírja.
+- A mérés egy másik példányon készült, ezért a saját fejhallgatód eltérhet tőle.
+
+**Kompresszor és Éjszakai mód**
+- **Halk jelenet után gyorsan visszaáll a hang:** hosszú halk rész után kb. másfél másodperc alatt tér vissza a rendes szintre. Eddig sokáig halk maradhatott.
+- **Szünetes párbeszéd:** a beszéd rövid szünetei már nem adódnak össze, így a hang nem ingadozik miattuk.
+
+**Fényjáték**
+- **Jóval kisebb terhelés, ugyanaz a kép:** egy beépített videókártyán, teljes képernyőn mérve az Időcső, a Gyöngyök és a Gyöngycső egy képkocka megrajzolása kevesebb mint fele annyi időt vett igénybe, mint eddig. Más gépen a nyereség eltérhet.
+- **Minőségi fokozat:** a Fényjáték beállításai között is választható. Ha a rajz tartósan sok a gépnek, a program magától takarékosabbra vált.
+
+**Feliratok és súgó**
+- Az előcsengésről és a mélyvágás és a mono-keverés FIR módjáról szóló szöveg pontosabban mondja, hogy ezek a lineáris fázisból következnek. A görög, finn, portugál, román és török felületen az előcsengés magyarázata most már teljes.
+
+**Telefonos app: Aqulify Remote 2.0.1**
+- **Nem kell újra párosítani:** a telefon akkor is megtalálja a már párosított gépet, ha a router új címet ad neki. Egyszer megkérdezi, csatlakozzon-e magától az app megnyitásakor; később a Beállításokban átállítható.
+- **Stabilabb kapcsolat:** rövid Wi-Fi-kiesés után magától visszatér.
+- **Album és mappa lejátszási listához:** egy lépésben hozzáadható, a visszajelzés pedig akkor jelenik meg, amikor a gép végrehajtotta.
+- [Aqulify-Remote-2.0.1.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-Remote-2.0.1.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.8.1/Aqulify-Remote-2.0.1.apk.sha256)), Android 8 vagy újabb
+
+**Jó tudni**
+- **Windowson frissítés után indítsd újra a gépet.**
+
 ### Újdonságok (5.8.0)
 
 **Letöltés (5.8.0):**

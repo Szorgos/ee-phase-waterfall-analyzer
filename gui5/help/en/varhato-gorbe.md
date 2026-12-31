@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [expected curve, filter file, convolver, target band, calculated]
 phrases: [what does expected mean on the graph, what will the filter file do in my room, the filter effect is missing from the graph]
 related: [celgorbe-profil, convolver, eredmeny-oldal, grafikon-kezelese]
-checked: 2b20168
+checked: be48442d
 ---
 
 **In short:** from your measurement and the correction, the graph calculates what you would hear in the room. This is a
@@ -29,6 +29,19 @@ measured room, so you can see whether you get closer to the target.
 3. In the same row you can switch what is shown: [Measured](ui:eqTarget.measured), [Target](ui:eqTarget.btn),
    [Expected result](ui:eqTarget.expected), [EQ curve](ui:eqTarget.eqCurve). For headphones the EQ curve and its handles are
    hidden at first.
+
+## With headphones: measured, target and error
+These can then be switched above the graph:
+
+- [Measured (raw)](ui:eqTarget.measuredRaw): the headphone measurement without correction.
+- [Target](ui:eqTarget.btn): the chosen target curve.
+- [Error](ui:eqTarget.diff): how far the measured curve is from the target, drawn as a [Line](ui:eqTarget.diffLine) or an
+  [Area](ui:eqTarget.diffBand).
+- [EQ curve](ui:eqTarget.eqCurveShort) and [After EQ](ui:eqTarget.after): the shape of the correction and the expected result.
+- [Smoothed](ui:eqTarget.smoothed): evens out the small wiggles of the measured curve.
+
+The numbers appear under the mouse pointer, and the source names who measured. With a filter file the result is called
+[Expected result](ui:eqTarget.expected).
 
 ## What does the label mean?
 - [Expected: measured + EQ](ui:eqTarget.expectedBadge) – the measurement and your current EQ bands together.

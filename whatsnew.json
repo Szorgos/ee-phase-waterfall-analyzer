@@ -1,6 +1,127 @@
 {
   "versions": [
     {
+      "version": "5.8.1",
+      "date": "2026-12-31",
+      "notes": {
+        "hu": [
+          "Lásd, merre tér el a fejhallgatód típusa a célhangzástól: ahol van mérés, a Hangzás lapon a mért és a célgörbe együtt látszik, az eltérés vonalként vagy sávként is. A görbéket külön kapcsolhatod, a beállítás várható eredményével együtt.",
+          "Kényelmesebb esti filmezés: hosszú halk jelenet után a hang kb. másfél másodperc alatt visszaáll a rendes szintre, és a szünetes párbeszéd alatt nem ingadozik. A Kompresszorra és az Éjszakai módra is érvényes. (Eddig sokáig halk maradt.)",
+          "Könnyedebb Fényjáték: ugyanaz a kép jóval kevésbé terheli a videókártyát. A beállításai között minőségi fokozatot is választhatsz, lassabb gépen pedig magától takarékosabbra vált."
+        ],
+        "en": [
+          "See where your headphone model differs from the target sound: where a measurement exists, the Sound page shows the measured and target curves together, with the difference as a line or an area. Switch each curve on or off, including the expected result of your setting.",
+          "More comfortable evening films: after a long quiet scene the sound returns to its normal level in about a second and a half, and it no longer wavers during dialogue with pauses. This applies to the Compressor and Night mode. (It used to stay quiet for a long time.)",
+          "A lighter Light show: the same picture now puts far less load on the graphics card. You can also pick a quality level in its settings, and on a slower computer it switches to a lighter mode by itself."
+        ],
+        "es": [
+          "Mira en qué se aparta tu modelo de auriculares del sonido objetivo: si hay medición, la página Sonido muestra juntas la curva medida y la objetivo, con la desviación como línea o banda. Activa cada curva por separado, incluido el resultado esperado de tu ajuste.",
+          "Películas nocturnas más cómodas: tras una escena silenciosa larga, el sonido recupera su nivel normal en un segundo y medio aproximadamente y ya no oscila en los diálogos con pausas. Vale para el Compresor y el Modo nocturno. (Antes seguía bajo mucho tiempo.)",
+          "Un Juego de luces más ligero: la misma imagen carga mucho menos la tarjeta gráfica. Además puedes elegir un nivel de calidad en sus ajustes, y en un equipo más lento pasa solo a un modo más ahorrador."
+        ],
+        "fr": [
+          "Voyez où votre modèle de casque s’écarte du son visé : lorsqu’une mesure existe, la page Son affiche ensemble la courbe mesurée et la cible, avec l’écart en ligne ou en bande. Activez chaque courbe séparément, y compris le résultat attendu de votre réglage.",
+          "Des films du soir plus confortables : après une longue scène calme, le son retrouve son niveau normal en une seconde et demie environ et ne fluctue plus pendant les dialogues entrecoupés. Pour le Compresseur et le Mode nuit. (Avant, il restait longtemps faible.)",
+          "Un Jeu de lumière plus léger : la même image sollicite bien moins la carte graphique. Vous pouvez aussi choisir un niveau de qualité dans ses réglages, et sur un ordinateur plus lent il passe de lui-même à un mode plus économe."
+        ],
+        "zh": [
+          "看清你的耳机型号与目标声音的差别：有测量数据时，“声音”页面会同时显示实测曲线和目标曲线，偏差可显示为线条或色带。每条曲线都可单独开关，包括设置后的预期结果。",
+          "晚上看片更舒适：较长的安静场景之后，声音约一秒半即可恢复正常音量，在有停顿的对白中也不再忽大忽小。压缩器和夜间模式都适用。（此前会长时间偏小。）",
+          "更轻快的灯光秀：同样的画面，显卡负担大幅减轻。还可以在其设置中选择画质档位，在较慢的电脑上会自动切换到更省资源的模式。"
+        ],
+        "de": [
+          "Sieh, wo dein Kopfhörermodell vom Zielklang abweicht: Liegt eine Messung vor, zeigt die Seite Klang Mess- und Zielkurve zusammen, die Abweichung als Linie oder Fläche. Jede Kurve lässt sich einzeln ein- und ausschalten, auch das erwartete Ergebnis deiner Einstellung.",
+          "Angenehmere Filmabende: Nach einer langen leisen Szene ist der Ton in etwa anderthalb Sekunden wieder auf normalem Niveau und schwankt bei Dialogen mit Pausen nicht mehr. Gilt für Kompressor und Nachtmodus. (Bisher blieb er lange leise.)",
+          "Leichteres Lichtspiel: Dasselbe Bild belastet die Grafikkarte deutlich weniger. In den Einstellungen kannst du auch eine Qualitätsstufe wählen, und auf einem langsameren Rechner wird es von selbst sparsamer."
+        ],
+        "it": [
+          "Guarda dove il tuo modello di cuffie si discosta dal suono desiderato: se esiste una misura, la pagina Suono mostra insieme curva misurata e curva target, con lo scarto come linea o banda. Ogni curva si attiva separatamente, compreso il risultato atteso della tua regolazione.",
+          "Film serali più piacevoli: dopo una lunga scena silenziosa il suono torna al livello normale in circa un secondo e mezzo e non oscilla più nei dialoghi con pause. Vale per il Compressore e la Modalità notturna. (Prima restava basso a lungo.)",
+          "Gioco di luci più leggero: la stessa immagine pesa molto meno sulla scheda grafica. Nelle impostazioni puoi anche scegliere un livello di qualità, e su un computer più lento passa da solo a una modalità più parsimoniosa."
+        ],
+        "nl": [
+          "Zie waar je type hoofdtelefoon afwijkt van de doelklank: is er een meting, dan toont de pagina Geluid de gemeten curve en de doelcurve samen, met de afwijking als lijn of vlak. Elke curve zet je apart aan of uit, ook het verwachte resultaat van je instelling.",
+          "Prettiger films kijken ’s avonds: na een lange stille scène is het geluid in ongeveer anderhalve seconde weer op het normale niveau en schommelt het niet meer bij dialogen met pauzes. Geldt voor Compressor en Nachtmodus. (Eerder bleef het lang zacht.)",
+          "Lichtere Lichtshow: hetzelfde beeld belast de videokaart veel minder. In de instellingen kun je ook een kwaliteitsniveau kiezen, en op een tragere computer schakelt hij zelf over op een zuinigere stand."
+        ],
+        "pl": [
+          "Zobacz, czym twój model słuchawek różni się od brzmienia docelowego: gdy istnieje pomiar, strona Dźwięk pokazuje razem krzywą zmierzoną i docelową, a odchyłkę jako linię lub pas. Każdą krzywą włączasz osobno, także oczekiwany wynik ustawienia.",
+          "Wygodniejsze wieczorne seanse: po długiej cichej scenie dźwięk wraca do normalnego poziomu w około półtorej sekundy i nie faluje już przy dialogach z pauzami. Dotyczy Kompresora i Trybu nocnego. (Wcześniej długo pozostawał cichy.)",
+          "Lżejszy Pokaz świateł: ten sam obraz znacznie mniej obciąża kartę graficzną. W ustawieniach możesz też wybrać poziom jakości, a na wolniejszym komputerze sam przechodzi na oszczędniejszy tryb."
+        ],
+        "ru": [
+          "Видно, чем ваша модель наушников отличается от целевого звучания: если есть измерение, на странице «Звук» вместе показаны измеренная и целевая кривые, а отклонение — линией или полосой. Каждую кривую можно включать отдельно, включая ожидаемый результат настройки.",
+          "Смотреть кино вечером удобнее: после долгой тихой сцены звук возвращается к обычному уровню примерно за полторы секунды и не плавает при диалогах с паузами. Это относится к Компрессору и Ночному режиму. (Раньше он долго оставался тихим.)",
+          "Лёгкое Светошоу: та же картинка гораздо меньше нагружает видеокарту. В настройках можно выбрать уровень качества, а на медленном компьютере оно само переходит в более экономный режим."
+        ],
+        "pt": [
+          "Veja onde o seu modelo de auscultadores se afasta do som pretendido: havendo medição, a página Som mostra em conjunto a curva medida e a curva alvo, com o desvio em linha ou faixa. Ligue cada curva em separado, incluindo o resultado esperado do seu ajuste.",
+          "Filmes à noite mais confortáveis: após uma longa cena silenciosa, o som regressa ao nível normal em cerca de um segundo e meio e já não oscila em diálogos com pausas. Aplica-se ao Compressor e ao Modo noturno. (Antes ficava baixo muito tempo.)",
+          "Um Show de luzes mais leve: a mesma imagem exige muito menos da placa gráfica. Também pode escolher um nível de qualidade nas definições, e num computador mais lento muda sozinho para um modo mais económico."
+        ],
+        "ro": [
+          "Vezi unde se abate modelul tău de căști de la sunetul țintă: când există o măsurătoare, pagina Sunet arată împreună curba măsurată și curba țintă, cu abaterea ca linie sau bandă. Poți porni fiecare curbă separat, inclusiv rezultatul așteptat al reglajului.",
+          "Filme de seară mai plăcute: după o scenă lungă și liniștită, sunetul revine la nivelul obișnuit în circa o secundă și jumătate și nu mai oscilează la dialogurile cu pauze. Valabil pentru Compresor și Modul de noapte. (Înainte rămânea mult timp încet.)",
+          "Un Joc de lumini mai ușor: aceeași imagine solicită mult mai puțin placa video. În setări poți alege și un nivel de calitate, iar pe un calculator mai lent trece singur într-un mod mai economic."
+        ],
+        "el": [
+          "Δείτε πού διαφέρει το μοντέλο των ακουστικών σας από τον ήχο-στόχο: όπου υπάρχει μέτρηση, η σελίδα Ήχος δείχνει μαζί τη μετρημένη καμπύλη και την καμπύλη στόχου, με την απόκλιση ως γραμμή ή ζώνη. Κάθε καμπύλη ανοίγει ξεχωριστά, μαζί και το αναμενόμενο αποτέλεσμα.",
+          "Πιο άνετες βραδινές ταινίες: μετά από μια μεγάλη ήσυχη σκηνή ο ήχος επανέρχεται στην κανονική στάθμη σε περίπου ενάμισι δευτερόλεπτο και δεν αυξομειώνεται στους διαλόγους με παύσεις. Ισχύει για τον Συμπιεστή και τη Νυχτερινή λειτουργία. (Πριν έμενε ώρα χαμηλός.)",
+          "Πιο ελαφρύ Παιχνίδι φωτός: η ίδια εικόνα επιβαρύνει πολύ λιγότερο την κάρτα γραφικών. Στις ρυθμίσεις του διαλέγετε και βαθμίδα ποιότητας, ενώ σε πιο αργό υπολογιστή περνά μόνο του σε πιο οικονομική λειτουργία."
+        ],
+        "tr": [
+          "Kulaklık modelinin hedef sesten nerede ayrıldığını gör: ölçüm varsa Ses sayfası ölçülen eğriyle hedef eğriyi birlikte, sapmayı da çizgi veya bant olarak gösterir. Ayarının beklenen sonucu dahil her eğriyi ayrı ayrı açıp kapatabilirsin.",
+          "Akşam film izlemek daha rahat: uzun ve sessiz bir sahneden sonra ses yaklaşık bir buçuk saniyede normal düzeyine döner ve duraklamalı konuşmalarda artık dalgalanmaz. Kompresör ve Gece modu için geçerlidir. (Eskiden uzun süre kısık kalıyordu.)",
+          "Daha hafif Işık gösterisi: aynı görüntü ekran kartını çok daha az yoruyor. Ayarlarından kalite düzeyi de seçebilirsin; yavaş bir bilgisayarda kendiliğinden daha tutumlu moda geçer."
+        ],
+        "fi": [
+          "Näe, missä kuulokemallisi poikkeaa tavoitesoinnista: kun mittaus on olemassa, Ääni-sivu näyttää mitatun käyrän ja tavoitekäyrän yhdessä sekä poikkeaman viivana tai alueena. Jokaisen käyrän saa päälle erikseen, myös säädön odotetun tuloksen.",
+          "Mukavammat elokuvaillat: pitkän hiljaisen kohtauksen jälkeen ääni palaa normaalille tasolle noin puolessatoista sekunnissa eikä enää aaltoile taukoja sisältävässä puheessa. Koskee Kompressoria ja Yötilaa. (Aiemmin ääni pysyi pitkään hiljaisena.)",
+          "Kevyempi Valoshow: sama kuva kuormittaa näytönohjainta selvästi vähemmän. Asetuksista voit myös valita laatutason, ja hitaammalla koneella se siirtyy itse säästeliäämpään tilaan."
+        ],
+        "da": [
+          "Se, hvor din hovedtelefonmodel afviger fra den ønskede klang: findes der en måling, viser siden Lyd den målte kurve og målkurven sammen med afvigelsen som streg eller felt. Hver kurve kan slås til for sig, også det forventede resultat af din indstilling.",
+          "Behageligere filmaftener: efter en lang stille scene er lyden tilbage på normalt niveau på cirka halvandet sekund og svinger ikke længere under dialog med pauser. Gælder Kompressor og Nattilstand. (Før blev den ved med at være lav længe.)",
+          "Lettere Lysshow: det samme billede belaster grafikkortet langt mindre. Du kan også vælge et kvalitetstrin i indstillingerne, og på en langsommere computer skifter det selv til en mere sparsom tilstand."
+        ],
+        "nb": [
+          "Se hvor hodetelefonmodellen din avviker fra lyden du sikter mot: finnes det en måling, viser Lyd-siden målt kurve og målkurve sammen, med avviket som linje eller felt. Hver kurve kan slås på for seg, også det forventede resultatet av innstillingen.",
+          "Behageligere filmkvelder: etter en lang stille scene er lyden tilbake på normalt nivå på rundt halvannet sekund, og den svinger ikke lenger under dialog med pauser. Gjelder Kompressor og Nattmodus. (Før holdt den seg lav lenge.)",
+          "Lettere Lysshow: det samme bildet belaster skjermkortet langt mindre. Du kan også velge et kvalitetstrinn i innstillingene, og på en tregere maskin går det selv over til en mer sparsom modus."
+        ],
+        "sv": [
+          "Se var din hörlursmodell avviker från målklangen: finns det en mätning visar sidan Ljud den uppmätta kurvan och målkurvan tillsammans, med avvikelsen som linje eller fält. Varje kurva slås på för sig, även det förväntade resultatet av din inställning.",
+          "Skönare filmkvällar: efter en lång tyst scen är ljudet tillbaka på normal nivå på ungefär en och en halv sekund och svajar inte längre vid dialog med pauser. Gäller Kompressor och Nattläge. (Tidigare förblev det lågt länge.)",
+          "Lättare Ljusshow: samma bild belastar grafikkortet betydligt mindre. I inställningarna kan du också välja en kvalitetsnivå, och på en långsammare dator går den själv över till ett snålare läge."
+        ],
+        "he": [
+          "רואים במה דגם האוזניות שלכם שונה מהצליל הרצוי: כשיש מדידה, בעמוד „צליל” מוצגים יחד העקומה המדודה ועקומת היעד, והסטייה כקו או כרצועה. כל עקומה אפשר להפעיל בנפרד, כולל התוצאה הצפויה של ההגדרה.",
+          "צפייה נוחה יותר בערב: אחרי סצנה שקטה ארוכה הקול חוזר לעוצמה הרגילה בתוך כשנייה וחצי, ואינו מתנדנד בדיאלוג עם הפסקות. נכון למדחס ולמצב לילה. (קודם הוא נשאר חלש זמן רב.)",
+          "מופע אורות קל יותר: אותה תמונה מעמיסה הרבה פחות על כרטיס המסך. אפשר גם לבחור בהגדרות רמת איכות, ובמחשב איטי יותר הוא עובר מעצמו למצב חסכוני יותר."
+        ],
+        "ja": [
+          "お使いのヘッドホン機種が目標の音とどこで違うかが分かります。測定データがあれば、「サウンド」ページに実測カーブと目標カーブを重ねて表示し、差は線か帯で示せます。設定後の予想結果も含め、カーブは個別に切り替えられます。",
+          "夜の映画がより快適になりました。静かな場面が長く続いた後も、約1秒半で通常の音量に戻り、間のある会話でも音量が揺れません。コンプレッサーとナイトモードの両方が対象です。（以前は長く小さいままでした。）",
+          "ライトショーが軽くなりました。同じ映像のまま、グラフィックカードの負荷が大きく下がります。設定で品質レベルも選べ、性能の低いパソコンでは自動で省力モードに切り替わります。"
+        ],
+        "ko": [
+          "내 헤드폰 모델이 목표 음색과 어디가 다른지 확인하세요. 측정값이 있으면 사운드 페이지에 측정 곡선과 목표 곡선이 함께 표시되고, 차이는 선이나 띠로 볼 수 있습니다. 설정의 예상 결과까지 곡선별로 켜고 끌 수 있습니다.",
+          "저녁 영화 감상이 더 편해졌습니다. 조용한 장면이 길게 이어진 뒤에도 약 1.5초 만에 평소 음량으로 돌아오고, 끊김이 있는 대화에서 음량이 출렁이지 않습니다. 컴프레서와 야간 모드에 모두 적용됩니다. (전에는 오래 작게 남았습니다.)",
+          "더 가벼워진 라이트 쇼: 같은 화면이 그래픽 카드에 훨씬 적은 부담을 줍니다. 설정에서 품질 단계도 고를 수 있고, 느린 컴퓨터에서는 스스로 절약 모드로 바뀝니다."
+        ],
+        "cs": [
+          "Podívejte se, kde se váš model sluchátek liší od cílového zvuku: pokud existuje měření, stránka Zvuk ukáže naměřenou a cílovou křivku společně a odchylku jako čáru nebo pás. Každou křivku zapnete zvlášť, včetně očekávaného výsledku nastavení.",
+          "Pohodlnější večerní filmy: po dlouhé tiché scéně se zvuk asi za jeden a půl sekundy vrátí na běžnou úroveň a při dialozích s pauzami už nekolísá. Platí pro Kompresor i Noční režim. (Dříve zůstával dlouho tichý.)",
+          "Lehčí Světelná show: stejný obraz zatěžuje grafickou kartu mnohem méně. V nastavení si můžete zvolit i stupeň kvality a na pomalejším počítači se sama přepne do úspornějšího režimu."
+        ],
+        "uk": [
+          "Видно, чим ваша модель навушників відрізняється від цільового звучання: якщо є вимірювання, на сторінці «Звук» разом показано виміряну й цільову криві, а відхилення — лінією або смугою. Кожну криву можна вмикати окремо, зокрема очікуваний результат.",
+          "Зручніше дивитися кіно ввечері: після довгої тихої сцени звук повертається до звичайного рівня приблизно за півтори секунди й не коливається під час діалогів із паузами. Це стосується Компресора та Нічного режиму. (Раніше він довго лишався тихим.)",
+          "Легше Світлове шоу: та сама картинка значно менше навантажує відеокарту. У налаштуваннях можна вибрати рівень якості, а на повільнішому комп’ютері воно саме переходить в ощадніший режим."
+        ]
+      }
+    },
+    {
       "version": "5.8.0",
       "date": "2026-12-31",
       "notes": {

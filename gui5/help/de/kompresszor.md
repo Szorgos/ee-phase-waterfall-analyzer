@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [Kompressor, Dynamik, leise Dialoge, laute Explosion, Filmabend, Hintergrundmusik, laute Umgebung]
 phrases: [ich verstehe die Dialoge im Film nicht, die Explosionen sind zu laut, abends leise Film schauen, ich höre die leisen Stellen nicht]
 related: [autogain, limiter, eredeti-feldolgozott]
-checked: 1eaa9300
-source: d3fcdbd21786
+checked: be48442d
+source: 484e97921e76
 ---
 **Kurz gesagt:** Hebt leise Stellen an und dämpft laute. Gedacht für Filmabende und Hintergrundmusik. Zum Musikhören lassen
 Sie ihn besser aus, denn Dynamik gehört zur Musik.
@@ -17,6 +17,11 @@ Sie ihn besser aus, denn Dynamik gehört zur Musik.
 ## Wofür ist das gut?
 Sie schauen abends leise einen Film: Dialoge sind kaum zu verstehen, aber die Explosion ist viel zu laut. Das Modul folgt dem
 Durchschnitt der Aufnahme selbst, verhält sich also bei einem leisen Film ähnlich wie bei einer lauten Aufnahme.
+
+## Nach einer langen leisen Szene
+Dauert eine leise Stelle lange, passt sich das Modul allmählich daran an. Kehrt die frühere Lautstärke zurück, ist der Ton
+in etwa anderthalb Sekunden wieder wie gewohnt. Kurze Pausen im Dialog bringen es nicht aus dem Tritt. Dasselbe gilt für
+den Schalter [Nachtmodus](ui:video.night) beim Film.
 
 ## Schritte
 1. Öffnen Sie die Seite [Klang](ui:view.sound) und wählen Sie das Modul [Kompressor](ui:mod.compressor).

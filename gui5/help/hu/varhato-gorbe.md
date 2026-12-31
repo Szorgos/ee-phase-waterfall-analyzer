@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [várható görbe, szűrőfájl, convolver, célsáv, számított]
 phrases: [mit jelent a várható felirat, mi lesz a szobámban a szűrőfájltól, nem látszik a szűrő hatása a grafikonon]
 related: [celgorbe-profil, convolver, eredmeny-oldal, grafikon-kezelese]
-checked: 2b20168
+checked: be48442d
 ---
 
 **Röviden:** a grafikon a mérésedből és a javításból kiszámolja, mit hallanál a szobában. Ez számítás, nem új mérés.
@@ -28,6 +28,19 @@ hozzáadja a javítást, így látod, közelebb kerülsz-e a célhoz.
 3. Ugyanott kapcsolhatod, mi látszik: [Mért](ui:eqTarget.measured), [Cél](ui:eqTarget.btn),
    [Várható eredmény](ui:eqTarget.expected), [EQ görbéje](ui:eqTarget.eqCurve). Fejhallgatónál az EQ görbéje és a
    húzható pöttyök alapból rejtve vannak.
+
+## Fejhallgatónál: mért, cél és eltérés
+A grafikon fölött ilyenkor ezek kapcsolhatók:
+
+- [Mért (nyers)](ui:eqTarget.measuredRaw): a fejhallgató mérése javítás nélkül.
+- [Cél](ui:eqTarget.btn): a választott célgörbe.
+- [Eltérés](ui:eqTarget.diff): mennyivel tér el a mért görbe a céltól, [Vonal](ui:eqTarget.diffLine) vagy
+  [Sáv](ui:eqTarget.diffBand) formában.
+- [EQ görbe](ui:eqTarget.eqCurveShort) és [EQ után](ui:eqTarget.after): a javítás alakja és a várható eredmény.
+- [Simított](ui:eqTarget.smoothed): a mért görbe apró ingadozásait simítja.
+
+Az egér alatt a számok is látszanak, a forrásnál pedig a mérő neve. Szűrőfájl mellett az eredmény neve
+[Várható eredmény](ui:eqTarget.expected).
 
 ## Mit jelent a felirat?
 - [Várható: mért + EQ](ui:eqTarget.expectedBadge) – a mérés és a mostani EQ-sávjaid együtt.

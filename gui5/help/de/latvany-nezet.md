@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [Lichtspiel, Visualisierung, 3D, Zeitrohr, Tunnel, Trichter, Perlen, Perlenrohr, Stereo, Palette]
 phrases: [3D Musikvisualisierung, was bedeuten die Achsen, ruhige Tunnelbewegung, reduzierte Bewegung]
 related: [vizeses, analog-nezet, grafikon-kezelese]
-checked: e2153c8f
-source: 70ebbf0265f1
+checked: be48442d
+source: caf4f6aeaa56
 ---
 
 **Kurz gesagt:** Fünf 3D-Visualisierungen aus dem echten Audiospektrum; den Klang verändern sie nicht.
@@ -39,6 +39,9 @@ source: 70ebbf0265f1
    haben eine Geschwindigkeit, und Tunnel hat eine Richtung ([Kommt entgegen](ui:vis.tunnel.toward) /
    [Entfernt sich](ui:vis.tunnel.away)) sowie eine Bewegung ([Ruhig](ui:vis.tunnel.calm) /
    [Lebhaft](ui:vis.tunnel.lively)).
+   Dort finden Sie auch die [Qualitätsstufe](ui:vis.level): eine höhere Stufe sieht besser aus, belastet aber die
+   Grafikkarte stärker. Die Einstellung gilt auch für den 3D-Wasserfall. Ist das Zeichnen für den Rechner dauerhaft zu viel,
+   wird es von selbst sparsamer.
 5. Klicken Sie auf [Vollbild](ui:analog.fullscreen.enter) oder doppelklicken Sie auf die Fläche zum Vergrößern.
 
 ## Komfort und reduzierte Bewegung

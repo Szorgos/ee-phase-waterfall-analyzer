@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [compressor, dynamics, quiet dialogue, loud explosion, evening film, background music, noisy place]
 phrases: [I cannot understand the dialogue in the film, the explosions are too loud, I want to watch a film quietly at night, I cannot hear the quiet parts]
 related: [autogain, limiter, eredeti-feldolgozott]
-checked: 1eaa9300
+checked: be48442d
 ---
 **In short:** it brings quiet parts up and loud parts down. It is made for evening films and background music. For listening to
 music, better leave it off, because dynamics are part of the music.
@@ -16,6 +16,11 @@ music, better leave it off, because dynamics are part of the music.
 ## What is it for?
 You watch a film quietly at night: the dialogue is barely audible, but the explosion is too loud. The module follows the average
 of the recording itself, so it behaves similarly with a quiet film and with a loud recording.
+
+## After a long quiet scene
+If a quiet part lasts a long time, the module gradually adapts to it. When the earlier loudness comes back, the sound
+recovers in about a second and a half. Short pauses in dialogue do not throw it off. The same is true of the
+[Night mode](ui:video.night) switch during films.
 
 ## Steps
 1. Open the [Sound](ui:view.sound) page and choose the [Compressor](ui:mod.compressor) module.

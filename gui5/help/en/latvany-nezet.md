@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [light show, visual, 3D, time tube, tunnel, funnel, pearls, pearl tube, stereo, palette]
 phrases: [3D music visualizer, what do the axes mean, calm tunnel motion, reduced motion]
 related: [vizeses, analog-nezet, grafikon-kezelese]
-checked: e2153c8f
+checked: be48442d
 ---
 
 **In short:** five 3D visuals drawn from the real audio spectrum; they do not alter the sound.
@@ -36,6 +36,8 @@ checked: e2153c8f
    the tube turns to the beat, or in the time you set. The other visuals have a speed, and Tunnel has a direction
    ([Incoming](ui:vis.tunnel.toward) / [Receding](ui:vis.tunnel.away)) and motion ([Calm](ui:vis.tunnel.calm) /
    [Lively](ui:vis.tunnel.lively)).
+   The same place has the [Quality level](ui:vis.level): a higher level looks better but loads the graphics card more. This
+   setting is shared with the 3D waterfall. If drawing stays too heavy for the computer, it switches to a lighter mode by itself.
 5. Click [Fullscreen](ui:analog.fullscreen.enter) or double-click the canvas to expand.
 
 ## Comfort and reduced motion

@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [auriculares, cascos, AutoEq, OPRA, EQ, importar]
 phrases: [configurar mis auriculares, mejor sonido en mis auriculares, ajustes listos para cascos, encontrar mi modelo de auriculares]
 related: [profil-mentese, video-kesik, torz-vagy-recseg]
-checked: 15b7bf5
-source: 1e45a72984b5
+checked: be48442d
+source: 3e049713096b
 ---
 
 **En resumen:** busca tu modelo de auriculares y carga un ajuste de sonido ya preparado para él.
@@ -37,6 +37,8 @@ medición de sala.
 
 Si tu modelo no está ahí, prueba la pestaña [Base de datos OPRA EQ](ui:imp.tabOpra). Esta base de datos se descarga una vez,
 unos 12,6 MB.
+Un ajuste cargado desde aquí también muestra la curva medida si se ha medido un auricular del mismo nombre; si no, el
+programa lo indica.
 
 Los perfiles cargados aparecen también en una lista en la página [Herramientas](ui:nav.tools). Fíltrala con
 [Encontrar un perfil…](ui:preset.searchPh) y vuelve a uno anterior con [Aplicar](ui:bj.apply).

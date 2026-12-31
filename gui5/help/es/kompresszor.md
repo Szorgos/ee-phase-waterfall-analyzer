@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [compresor, dinámica, diálogos bajos, explosión fuerte, película nocturna, música de fondo, lugar ruidoso]
 phrases: [no entiendo los diálogos de la película, las explosiones suenan demasiado fuerte, ver una película bajito por la noche, no oigo las partes suaves]
 related: [autogain, limiter, eredeti-feldolgozott]
-checked: 1eaa9300
-source: d3fcdbd21786
+checked: be48442d
+source: 484e97921e76
 ---
 **En resumen:** sube las partes suaves y baja las fuertes. Está pensado para películas por la noche y música de fondo. Para
 escuchar música, mejor déjalo desactivado, porque la dinámica forma parte de la música.
@@ -18,6 +18,11 @@ escuchar música, mejor déjalo desactivado, porque la dinámica forma parte de 
 Ves una película bajito por la noche: apenas se entienden los diálogos, pero la explosión suena demasiado fuerte. El módulo
 sigue la media de la propia grabación, así que se comporta de forma parecida tanto en una película baja como en una grabación
 fuerte.
+
+## Tras una escena silenciosa larga
+Si una parte suave dura mucho, el módulo se va adaptando a ella. Cuando vuelve el volumen anterior, el sonido se recupera
+en un segundo y medio aproximadamente. Las pausas breves del diálogo no lo descolocan. Lo mismo vale para el interruptor
+[Modo nocturno](ui:video.night) durante las películas.
 
 ## Pasos
 1. Abre la página [Sonido](ui:view.sound) y elige el módulo [Compresor](ui:mod.compressor).

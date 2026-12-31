@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [headphones, earphones, AutoEq, OPRA, EQ, import]
 phrases: [set up my headphones, better sound from my headphones, ready made settings for earphones, find my headphone model]
 related: [profil-mentese, video-kesik, torz-vagy-recseg]
-checked: 15b7bf5
+checked: be48442d
 ---
 
 **In short:** find your headphone model and load a ready-made sound setting for it.
@@ -35,6 +35,8 @@ For headphones and earphones. It is not meant for speakers, where the room matte
 
 If your model is not there, try the [OPRA EQ database](ui:imp.tabOpra) tab. This database has to be downloaded once,
 about 12.6 MB.
+A setting loaded from here also gets a measured curve if a headphone of the same name has been measured; if not, the program
+says so.
 
 Loaded profiles also appear in a list on the [Tools](ui:nav.tools) page. Filter it with [Find a profile…](ui:preset.searchPh), and switch back to an earlier one with
 [Apply](ui:bj.apply).

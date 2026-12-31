@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [erwartete Kurve, Filterdatei, Convolver, Zielband, berechnet]
 phrases: [was bedeutet erwartet in der Grafik, was bewirkt die Filterdatei in meinem Raum, die Filterwirkung fehlt in der Grafik]
 related: [celgorbe-profil, convolver, eredmeny-oldal, grafikon-kezelese]
-checked: 2b20168
-source: 59009bc20ea3
+checked: be48442d
+source: 7b9ab68a4732
 ---
 
 **Kurz gesagt:** Aus Ihrer Messung und der Korrektur berechnet die Grafik, was Sie im Raum hören würden. Das ist eine
@@ -31,6 +31,19 @@ Raummessung hinzu, sodass Sie sehen, ob Sie der Zielkurve näherkommen.
 3. In derselben Zeile schalten Sie um, was gezeigt wird: [Gemessen](ui:eqTarget.measured), [Ziel](ui:eqTarget.btn),
    [Erwartetes Ergebnis](ui:eqTarget.expected), [EQ-Kurve](ui:eqTarget.eqCurve). Bei Kopfhörern sind EQ-Kurve und ihre
    Punkte anfangs ausgeblendet.
+
+## Bei Kopfhörern: Messung, Ziel und Abweichung
+Dann lässt sich über der Grafik Folgendes schalten:
+
+- [Gemessen (roh)](ui:eqTarget.measuredRaw): die Messung des Kopfhörers ohne Korrektur.
+- [Ziel](ui:eqTarget.btn): die gewählte Zielkurve.
+- [Abweichung](ui:eqTarget.diff): wie weit die Messkurve vom Ziel entfernt ist, als [Linie](ui:eqTarget.diffLine) oder
+  [Fläche](ui:eqTarget.diffBand).
+- [EQ-Kurve](ui:eqTarget.eqCurveShort) und [Nach EQ](ui:eqTarget.after): die Form der Korrektur und das erwartete Ergebnis.
+- [Geglättet](ui:eqTarget.smoothed): glättet die kleinen Schwankungen der Messkurve.
+
+Unter dem Mauszeiger erscheinen die Zahlen, bei der Quelle steht, wer gemessen hat. Mit einer Filterdatei heißt das Ergebnis
+[Erwartetes Ergebnis](ui:eqTarget.expected).
 
 ## Was bedeutet der Hinweis?
 - [Erwartet: gemessen + EQ](ui:eqTarget.expectedBadge) – die Messung und Ihre aktuellen EQ-Bänder zusammen.

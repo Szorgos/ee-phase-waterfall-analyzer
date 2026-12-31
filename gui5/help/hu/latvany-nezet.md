@@ -8,7 +8,7 @@ platforms: [linux, pi, windows, macos]
 keywords: [fényjáték, látvány, 3D, időcső, alagút, tölcsér, gyöngyök, gyöngycső, sztereó, színvilág]
 phrases: [zenére mozgó 3D kép, mit jelentenek az irányok, szédülés alagút, nyugodt mozgás]
 related: [vizeses, analog-nezet, grafikon-kezelese]
-checked: e2153c8f
+checked: be48442d
 ---
 
 **Röviden:** öt valódi zenei spektrumból rajzolt, 3D-s látvány, amelyek a hangot nem változtatják meg.
@@ -37,6 +37,8 @@ checked: e2153c8f
    állítható: a cső a zene ütemére fordul, vagy a megadott idő alatt. A többi látványnál a sebesség, az Alagútnál az irány
    ([Szembe jön](ui:vis.tunnel.toward) / [Távolodik](ui:vis.tunnel.away)) és a mozgást ([Nyugodt](ui:vis.tunnel.calm) /
    [Élénk](ui:vis.tunnel.lively)).
+   Ugyanitt a [Minőségi fokozat](ui:vis.level) is választható: a magasabb fokozat szebb képet ad, de jobban terheli a
+   videokártyát. Ez a beállítás közös a 3D vízeséssel. Ha a rajz tartósan sok a gépnek, magától takarékosabbra vált.
 5. A [Teljes képernyő](ui:analog.fullscreen.enter) gombbal vagy dupla kattintással nagyíthatod ki.
 
 ## Nyugalom és csökkentett mozgás

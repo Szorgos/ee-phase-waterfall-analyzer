@@ -8,8 +8,8 @@ platforms: [linux, pi, windows, macos]
 keywords: [curva esperada, archivo de filtro, convolucionador, banda objetivo, calculado]
 phrases: [qué significa esperado en el gráfico, qué hará el archivo de filtro en mi sala, falta el efecto del filtro en el gráfico]
 related: [celgorbe-profil, convolver, eredmeny-oldal, grafikon-kezelese]
-checked: 2b20168
-source: 59009bc20ea3
+checked: be48442d
+source: 7b9ab68a4732
 ---
 
 **En resumen:** a partir de tu medición y la corrección, el gráfico calcula lo que oirías en la sala. Es un cálculo, no una
@@ -31,6 +31,19 @@ medida, para que veas si te acercas al objetivo.
 3. En la misma fila puedes alternar qué se muestra: [Medida](ui:eqTarget.measured), [Objetivo](ui:eqTarget.btn),
    [Resultado esperado](ui:eqTarget.expected), [Curva del EQ](ui:eqTarget.eqCurve). Para auriculares la curva del EQ y sus
    puntos están ocultos al principio.
+
+## Con auriculares: medida, objetivo y desviación
+Entonces se puede activar sobre el gráfico:
+
+- [Medido (sin procesar)](ui:eqTarget.measuredRaw): la medición del auricular sin corrección.
+- [Objetivo](ui:eqTarget.btn): la curva objetivo elegida.
+- [Desviación](ui:eqTarget.diff): cuánto se aparta la curva medida del objetivo, como [Línea](ui:eqTarget.diffLine) o
+  [Banda](ui:eqTarget.diffBand).
+- [Curva EQ](ui:eqTarget.eqCurveShort) y [Tras EQ](ui:eqTarget.after): la forma de la corrección y el resultado esperado.
+- [Suavizado](ui:eqTarget.smoothed): alisa las pequeñas oscilaciones de la curva medida.
+
+Bajo el puntero aparecen las cifras, y en la fuente figura quién midió. Con un archivo de filtro el resultado se llama
+[Resultado esperado](ui:eqTarget.expected).
 
 ## ¿Qué significa la etiqueta?
 - [Esperado: medida + EQ](ui:eqTarget.expectedBadge) – la medición y tus bandas actuales de EQ juntas.
