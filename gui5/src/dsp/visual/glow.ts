@@ -2,6 +2,7 @@
  * A Fényjáték ragyogása: a vonalak lebegőpontos képbe rajzolódnak, összeadódó fénnyel, majd egy árnyaló a csúcsokat
  * lágyan visszafogja (nem égnek ki fehérre), és elmosott másolatból halvány ragyogást tesz köréjük.
  * Csak WebGL2-n és lebegőpontos rajzcéllal működik; egyébként a `create()` null, és a rajzolók a sima utat használják.
+ * A rajzcél képpontonként 4 bájtos (R11F_G11F_B10F, alfa nem kell), ha a meghajtó tudja; különben 8 bájtos (RGBA16F).
  *
  * A simítás nagyobb felbontású rajzolással készül, nem többmintás (MSAA) lebegőpontos rajzcéllal, mert az utóbbi egyes
  * meghajtókon négyzetes foltokat hagyhat. Minden bemenet szűrt: egy hibás (NaN, végtelen, negatív) képpontot az elmosás
@@ -24,15 +25,24 @@ void main() {
   gl_FragColor = vec4(tone > 0.5 ? sqrt(1.0 - exp(-1.5 * c)) : c, 1.0);
 }`;
 
+/**
+ * A 15 mintás Gauss-elmosás (szórás: 3 képpont) 9 kiolvasással: a szomszédos mintapárokat a lineáris szűrés egyetlen,
+ * a súlyuk arányában eltolt kiolvasással adja. `[eltolás, súly]`, a középső minta súlya 1, mindegyik mindkét irányban.
+ */
+export function blurTaps(): ReadonlyArray<readonly [number, number]> {
+  const w = (i: number) => Math.exp((-0.5 * i * i) / 9);
+  const taps: [number, number][] = [1, 3, 5].map((i) => [(i * w(i) + (i + 1) * w(i + 1)) / (w(i) + w(i + 1)), w(i) + w(i + 1)]);
+  taps.push([7, w(7)]);
+  return taps;
+}
+
+const TAPS = blurTaps();
 const BLUR = `${SAFE}
 uniform sampler2D src; uniform vec2 dir; varying vec2 vUv;
 void main() {
-  vec3 c = vec3(0.0); float sum = 0.0;
-  for (int i = -7; i <= 7; i++) {
-    float w = exp(-0.5 * float(i * i) / 9.0);
-    c += ok(texture2D(src, vUv + dir * float(i)).rgb) * w; sum += w;
-  }
-  gl_FragColor = vec4(c / sum, 1.0);
+  vec3 c = ok(texture2D(src, vUv).rgb);
+${TAPS.map(([o, w]) => `  c += (ok(texture2D(src, vUv + dir * ${o.toFixed(8)}).rgb) + ok(texture2D(src, vUv - dir * ${o.toFixed(8)}).rgb)) * ${w.toFixed(8)};`).join("\n")}
+  gl_FragColor = vec4(c / ${(1 + 2 * TAPS.reduce((s, [, w]) => s + w, 0)).toFixed(8)}, 1.0);
 }`;
 
 const COMPOSE = `${SAFE}
@@ -48,9 +58,53 @@ void main() {
 /** Ennyi képpont fölött a simító túlrajzolás csökken, hogy nagy kijelzőn se akadjon. */
 const MAX_PIXELS = 4.2e6;
 
-/** Hányszoros szélességben és magasságban rajzolunk a vászonhoz képest (1..2). */
-export function superSample(w: number, h: number): number {
-  return Math.max(1, Math.min(2, Math.sqrt(MAX_PIXELS / Math.max(1, w * h))));
+/** Hányszoros szélességben és magasságban rajzolunk a vászonhoz képest (1..2, de legfeljebb `max`). */
+export function superSample(w: number, h: number, max = 2): number {
+  return Math.max(1, Math.min(2, max, Math.sqrt(MAX_PIXELS / Math.max(1, w * h))));
+}
+
+function makeTarget(T: any, depthBuffer: boolean): any {
+  const opts = { minFilter: T.LinearFilter, magFilter: T.LinearFilter, format: T.RGBAFormat, type: T.HalfFloatType };
+  return new T.WebGLRenderTarget(4, 4, { ...opts, depthBuffer, stencilBuffer: false });
+}
+
+/**
+ * A rajzcél képtárhelyét 4 bájtos R11F_G11F_B10F-re cseréli, és kötve hagyja rajzcélnak. A three.js r128 a lebegőpontos
+ * RGB rajzcélt RGBA-ra cseréli, ezért a tárhelyet közvetlenül kell lefoglalni; a `setSize` eldobja, utána újra kell.
+ * Igaz, ha a tárhely lefoglalódott.
+ */
+function compactStorage(renderer: any, target: any, width: number, height: number): boolean {
+  renderer.setRenderTarget(target);
+  const gl = renderer.getContext?.();
+  const texture = renderer.properties?.get?.(target.texture)?.__webglTexture;
+  if (!gl?.texImage2D || !texture || !renderer.state?.bindTexture) return false;
+  renderer.state.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, width, height, 0, gl.RGB, gl.HALF_FLOAT, null);
+  renderer.state.unbindTexture();
+  return true;
+}
+
+/** Tényleg használható-e a kisebb rajzcél ezen a meghajtón (próbacéllal); bármi kétely esetén nem. */
+export function compactTargetWorks(T: any, renderer: any): boolean {
+  let probe: any = null;
+  try {
+    const gl = renderer.getContext?.();
+    if (!gl?.checkFramebufferStatus) return false;
+    for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++);
+    probe = makeTarget(T, true);
+    return (
+      compactStorage(renderer, probe, 4, 4) &&
+      gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE &&
+      gl.getError() === gl.NO_ERROR
+    );
+  } catch {
+    return false;
+  } finally {
+    if (probe) {
+      renderer.setRenderTarget(null);
+      probe.dispose();
+    }
+  }
 }
 
 export class VisualGlow {
@@ -63,10 +117,11 @@ export class VisualGlow {
   private readonly down: any;
   private readonly blur: any;
   private readonly compose: any;
-  private w = 0;
-  private h = 0;
+  private size = "";
   /** A nagyobb felbontásban vékonyabb vonalak fényerő-kiegyenlítése. */
   lineGain = 1;
+  /** Igaz, ha a 4 bájtos rajzcél van használatban. */
+  readonly compact: boolean;
 
   static create(THREE: ThreeRuntime, renderer: any, bg: readonly [number, number, number]): VisualGlow | null {
     const T = THREE as any;
@@ -81,9 +136,9 @@ export class VisualGlow {
 
   private constructor(T: any, renderer: any, bg: readonly [number, number, number]) {
     this.renderer = renderer;
-    const opts = { minFilter: T.LinearFilter, magFilter: T.LinearFilter, format: T.RGBAFormat, type: T.HalfFloatType };
-    this.full = new T.WebGLRenderTarget(4, 4, { ...opts, depthBuffer: true, stencilBuffer: false });
-    this.small = [0, 1, 2, 3].map(() => new T.WebGLRenderTarget(4, 4, { ...opts, depthBuffer: false, stencilBuffer: false }));
+    this.compact = compactTargetWorks(T, renderer);
+    this.full = makeTarget(T, true);
+    this.small = [0, 1, 2, 3].map(() => makeTarget(T, false));
     const material = (fragmentShader: string, uniforms: Record<string, unknown>) =>
       new T.ShaderMaterial({ vertexShader: VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false });
     this.down = material(DOWN, { src: { value: null }, px: { value: new T.Vector2() }, tone: { value: 1 } });
@@ -104,16 +159,16 @@ export class VisualGlow {
   }
 
   /** A rajzcélok a vászon tényleges képpontszámát követik. A rajzolás előtt kell hívni, mert a `lineGain` is innen jön. */
-  resize(fine: boolean): void {
+  resize(fine: boolean, ssMax = 2): void {
     const canvas = this.renderer.domElement as HTMLCanvasElement;
     const cw = Math.max(16, canvas.width);
     const ch = Math.max(16, canvas.height);
-    const ss = fine ? superSample(cw, ch) : 1;
+    const ss = fine ? superSample(cw, ch, ssMax) : 1;
     const w = Math.round(cw * ss);
     const h = Math.round(ch * ss);
-    if (w === this.w && h === this.h) return;
-    this.w = w;
-    this.h = h;
+    const key = `${w}x${h}/${cw}x${ch}`;
+    if (key === this.size) return;
+    this.size = key;
     this.lineGain = ss;
     this.full.setSize(w, h);
     this.compose.uniforms.tap.value.set(ss > 1 ? 0.25 / cw : 0, ss > 1 ? 0.25 / ch : 0);
@@ -122,12 +177,19 @@ export class VisualGlow {
     this.small[1].setSize(...size(4));
     this.small[2].setSize(...size(16));
     this.small[3].setSize(...size(16));
+    if (!this.compact) return;
+    compactStorage(this.renderer, this.full, w, h);
+    this.small.forEach((t, i) => compactStorage(this.renderer, t, ...size(i < 2 ? 4 : 16)));
   }
 
+  /** Egy teljes képet lefedő menet: minden képpontot felülír, ezért törölni előtte nem kell. */
   private pass(material: any, target: any): void {
     this.quad.material = material;
     this.renderer.setRenderTarget(target);
+    const auto = this.renderer.autoClear;
+    this.renderer.autoClear = false;
     this.renderer.render(this.quadScene, this.quadCam);
+    this.renderer.autoClear = auto;
   }
 
   private blurInto(a: any, b: any): void {

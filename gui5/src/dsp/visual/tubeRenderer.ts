@@ -23,6 +23,12 @@ const RIB_COUNT = Math.ceil(VIS_BINS / RIB_STEP);
 // Szegmensszámok: gyűrűnként (VIS_BINS - 1) + hosszanti szálak (MAX_RINGS - 1) * RIB_COUNT
 const MAX_SEGMENTS = MAX_RINGS * (VIS_BINS - 1) + (MAX_RINGS - 1) * RIB_COUNT;
 
+/** Csak a ténylegesen használt elemek töltődnek fel a videokártyára, nem az egész előre foglalt puffer. */
+function uploadRange(attribute: any, count: number): void {
+  if (attribute.updateRange) attribute.updateRange.count = count;
+  attribute.needsUpdate = true;
+}
+
 export interface TubeDrawParams {
   history: VisualHistoryRing;
   palette: VisualPaletteId;
@@ -220,7 +226,7 @@ export class TubeRenderer {
         bodyCol[i + 2] = bodyCol[i + 2]! * light + lum;
       }
     }
-    this.bodyGeometry.attributes.color.needsUpdate = true;
+    uploadRange(this.bodyGeometry.attributes.color, rings * VIS_BINS * 3);
   }
 
   /** A `group`. gyűrű adatainak helye; az első kéréskor számolja ki a hozzá tartozó szeletekből. */
@@ -356,7 +362,7 @@ export class TubeRenderer {
 
     this.buildBody(rings);
     if (this.surface) this.shadeBody(rings);
-    this.bodyGeometry.attributes.position.needsUpdate = true;
+    uploadRange(this.bodyGeometry.attributes.position, rings * VIS_BINS * 3);
 
     // Szegmensek másolása az előre foglalt pufferbe
     let ptr = 0;
@@ -409,8 +415,8 @@ export class TubeRenderer {
     }
 
     this.geometry.setDrawRange(0, ptr / 3);
-    this.geometry.attributes.position.needsUpdate = true;
-    this.geometry.attributes.color.needsUpdate = true;
+    uploadRange(this.geometry.attributes.position, ptr);
+    uploadRange(this.geometry.attributes.color, ptr);
   }
 
   dispose(): void {

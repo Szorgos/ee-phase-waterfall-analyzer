@@ -6,6 +6,7 @@ import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
 import { BeatEstimator, turnSecForBpm } from "@/dsp/visual/beat";
 import { FunnelRenderer } from "@/dsp/visual/funnelRenderer";
 import { VisualGlow } from "@/dsp/visual/glow";
+import { GpuTimer, QualityGovernor } from "@/dsp/visual/governor";
 import { LabelLayer, scaleLabels } from "@/dsp/visual/labels";
 import { NoteDetector } from "@/dsp/visual/noteDetector";
 import { getPaletteDef, paletteGradientCss, VISUAL_PALETTES } from "@/dsp/visual/palettes";
@@ -53,9 +54,6 @@ const IDLE_AFTER_MS = 12000;
 /** A látvány minden témában sötét alapon van, mint egy vetítővászon: a fény csak így látszik. */
 const DARK_STAGE_BG = "#0e0d0b";
 const DARK_STAGE_RGB = [14 / 255, 13 / 255, 11 / 255] as const;
-/** Ennyi lassú képkocka (30 ms fölötti átlag) után a ragyogás kikapcsol, a rajz marad. */
-const GLOW_SLOW_MS = 30;
-const GLOW_SLOW_FRAMES = 90;
 
 function speedTextKey(speed: number): string {
   if (speed <= 0.75) return "vis.speed.slow";
@@ -107,6 +105,7 @@ export function VisualStage() {
   const setVisualActive = useDspStore((s) => s.setVisualActive);
   const setVisualPalette = useDspStore((s) => s.setVisualPalette);
   const setVisualOption = useDspStore((s) => s.setVisualOption);
+  const setWfOption = useDspStore((s) => s.setWfOption);
   /** Dupla kattintás egy látványbeállítás csúszkáján: vissza az alapértékre. */
   const resetVisual = (
     key: "tunnelSpeed" | "tubeDiameter" | "pearltubeDiameter" | "tubeTurnSec" | "pearltubeTurnSec" | "funnelSpeed" | "pearlsSpeed",
@@ -307,7 +306,8 @@ export function VisualStage() {
     if (THREE) {
       try {
         // Az élsimítást a nagyobb felbontású rajz adja. A kész kép megmarad a vásznon: 30 képnél a kijelző minden
-        // második frissítésekor nincs új rajz, és ilyenkor sem hiányozhat belőle semmi
+        // második frissítésekor nincs új rajz, és ilyenkor sem hiányozhat belőle semmi. Elhagyva a Windows-féle
+        // videokártya-kihasználtság nem csökkent (mérve: Iris Xe, Chrome, 2026-12-31), ezért marad
         renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
         scene = new THREE.Scene();
         glow = VisualGlow.create(THREE, renderer, DARK_STAGE_RGB);
@@ -374,9 +374,17 @@ export function VisualStage() {
     const turnNow: Partial<Record<VisualKind, number>> = {};
     let tubeLen = 6.6;
     let pearlWidth = 7;
-    let glowSlow = false;
-    let slowSumMs = 0;
-    let slowFrames = 0;
+    // Automatikus visszavétel: a választott fokozathoz tartozik, fokozatváltáskor elölről indul
+    let governor: QualityGovernor | null = null;
+    const quality = () => {
+      const lvl = useDspStore.getState().wfLevel;
+      if (!governor || governor.level !== lvl) governor = new QualityGovernor(lvl, Boolean(glow));
+      return governor;
+    };
+    const gpuTimer = GpuTimer.create(renderer.getContext?.());
+    // A kijelző frissítési ideje: a legrövidebb eddig látott képkockaköz (60 Hz alatti kijelzőt nem feltételez)
+    let vsyncMs = 1000 / 60;
+    let lastRaf = 0;
 
     // Előre foglalt munkapufferek (zéró képkockánkénti allokáció)
     let remap: VisualRemapTable | null = null;
@@ -398,7 +406,7 @@ export function VisualStage() {
     let lastStep = 0;
     let wakeUntil = performance.now() + 1400;
     let rafId: number | null = null;
-    const perf = { kind: "tube" as VisualKind, frames: 0, sumMs: 0, avgMs: 0, lastMs: 0, hdr: Boolean(glow), glow: false };
+    const perf = { kind: "tube" as VisualKind, frames: 0, sumMs: 0, avgMs: 0, lastMs: 0, hdr: Boolean(glow), glow: false, step: 0, compact: Boolean(glow?.compact) };
     (window as any).__aqVisualPerf = perf;
 
     const viewOf = (kind: VisualKind): VisualView => viewRef.current ?? useDspStore.getState().visual.views[kind];
@@ -458,8 +466,7 @@ export function VisualStage() {
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (w > 0 && h > 0) {
-        const lvl = useDspStore.getState().wfLevel;
-        const dpr = wfRenderPixelRatio(w, h, window.devicePixelRatio || 1, lvl);
+        const dpr = wfRenderPixelRatio(w, h, window.devicePixelRatio || 1, quality().quality.canvasLevel);
         renderer.setPixelRatio(dpr);
         renderer.setSize(w, h, false);
         applyCamera(useDspStore.getState().visual.active);
@@ -571,7 +578,8 @@ export function VisualStage() {
       for (const k of VISUAL_KINDS) groups[k].visible = k === kind;
       applyCamera(kind);
       const view = viewOf(kind);
-      glow?.resize(dsp.wfLevel > 2);
+      const q = quality();
+      glow?.resize(dsp.wfLevel > 2, q.quality.ssMax);
       const lineGain = glow?.lineGain ?? 1;
 
       // Nyugalom (villogásgátlás): a globális fényerő-szorzó lassan, simítottan követi az átlagos szintet
@@ -622,7 +630,8 @@ export function VisualStage() {
         });
       }
 
-      perf.glow = hdr && dsp.wfLevel > 1 && !glowSlow;
+      perf.glow = hdr && q.quality.glow;
+      perf.step = q.step;
       if (glow) glow.render(scene, camera, perf.glow);
       else renderer.render(scene, camera);
       drawLabels(kind, view);
@@ -673,21 +682,23 @@ export function VisualStage() {
       if (!canAnimate()) return;
       if (isAsleep(now)) return;
 
-      const lvl = useDspStore.getState().wfLevel;
-      const baseInterval = reducedMotionRef.current || lvl <= 2 ? FRAME_ECO_MS : FRAME_FULL_MS;
-      const interval = document.hasFocus() ? baseInterval : Math.max(baseInterval, FRAME_ECO_MS);
+      if (lastRaf && now - lastRaf >= 4) vsyncMs = Math.min(vsyncMs, now - lastRaf);
+      lastRaf = now;
+      const gov = quality();
+      const baseInterval = reducedMotionRef.current || gov.quality.fps === 30 ? FRAME_ECO_MS : FRAME_FULL_MS;
+      const focused = document.hasFocus();
+      const interval = focused ? baseInterval : Math.max(baseInterval, FRAME_ECO_MS);
 
       if (!lastDraw || now - lastDraw >= interval - 2) {
-        // Lassú gépen a ragyogás kikapcsol; csak teljes sebességű, előtérben futó rajzolásnál mérünk
-        if (glow && !glowSlow && lastDraw && interval === FRAME_FULL_MS && now - lastDraw < 250) {
-          slowSumMs += now - lastDraw;
-          if (++slowFrames >= GLOW_SLOW_FRAMES) {
-            glowSlow = slowSumMs / slowFrames > GLOW_SLOW_MS;
-            slowSumMs = 0;
-            slowFrames = 0;
-          }
+        // Csak előtérben futó, folyamatos rajzolásnál mérünk; a kimaradás utáni első kép nem számít
+        const gpuMs = gpuTimer?.poll() ?? null;
+        if (focused && lastDraw && now - lastDraw < 250) {
+          const expected = Math.ceil((interval - 2) / vsyncMs) * vsyncMs;
+          if (gov.frame(now - lastDraw, expected, gpuMs)) resizeRenderer();
         }
+        gpuTimer?.begin();
         drawFrame(now);
+        gpuTimer?.end();
         lastDraw = now;
       }
 
@@ -706,8 +717,7 @@ export function VisualStage() {
     const syncConfig = () => {
       perf.sumMs = 0;
       perf.frames = 0;
-      slowSumMs = 0;
-      slowFrames = 0;
+      quality().resetWindow();
       resizeRenderer();
       lastDraw = 0;
       wake(1400);
@@ -772,6 +782,7 @@ export function VisualStage() {
       pearltube.dispose();
       labelLayer?.dispose();
       glow?.dispose();
+      gpuTimer?.dispose();
       renderer.dispose?.();
       if (!canvas.isConnected || fullscreenRef.current !== mountedFullscreen) {
         renderer.forceContextLoss?.();
@@ -1039,6 +1050,25 @@ export function VisualStage() {
                     />
                   </label>
                 )}
+                {/* Ugyanaz a mentett minőségi fokozat, mint a 3D vízesésnél */}
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex flex-col gap-1.5 text-[12px] text-ink-muted">
+                    <span>{t("vis.level")}</span>
+                    <select
+                      className="aq-select"
+                      value={wfLevel}
+                      onChange={(e) => setWfOption({ wfLevel: Number(e.target.value) as 1 | 2 | 3 | 4 })}
+                      data-testid="select-vis-level"
+                    >
+                      <option value={1}>{t("vis.lv1")}</option>
+                      <option value={2}>{t("wf.lv2")}</option>
+                      <option value={3}>{t("wf.lv3")}</option>
+                      <option value={4}>{t("wf.lv4")}</option>
+                    </select>
+                  </label>
+                  <p className="m-0 text-[11px] leading-snug text-ink-muted">{t("vis.levelNote")}</p>
+                </div>
+
                 <button
                   type="button"
                   className="aq-btn aq-btn-ghost justify-start"
