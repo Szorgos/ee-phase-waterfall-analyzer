@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "목표 곡선 선택",
   "eqTarget.fileTarget": "이 측정의 AutoEq 목표",
   "eqTarget.grpRig": "이 측정에 맞는 목표 (AutoEq)",
-  "eqTarget.srcBoth": "측정 및 목표: AutoEq",
-  "eqTarget.srcMeas": "측정: AutoEq",
+  "eqTarget.srcMeas": "측정: {owner} · AutoEq",
   "eqTarget.srcTarget": "목표: AutoEq",
   "eqTarget.calcNote": "예상 결과는 계산된 값입니다. 측정과 EQ를 더한 것이며 다시 측정하지 않았습니다. 사용 중인 헤드폰은 측정된 제품과 다를 수 있습니다.",
   "eqTarget.recommendedNote": "이 EQ가 어떤 목표에 맞춰 만들어졌는지 확실히 알 수 없습니다. 여기에는 측정 장비에 권장되는 목표 곡선이 표시됩니다.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "아직 저장되지 않음",
   "library.unsavedTitle": "저장되지 않은 변경 사항",
   "library.unsavedDesc": "폴더 목록을 변경했습니다. 닫기 전에 저장할까요?",
-  "library.unsavedDiscard": "버리기"
+  "library.unsavedDiscard": "버리기",
+  "eqTarget.measuredRaw": "측정값 (원시)",
+  "eqTarget.after": "EQ 적용 후",
+  "eqTarget.diff": "편차",
+  "eqTarget.diffStyle": "편차 표시 방식",
+  "eqTarget.diffLine": "선",
+  "eqTarget.diffBand": "영역",
+  "eqTarget.smoothed": "평활화",
+  "eqTarget.eqCurveShort": "EQ 곡선",
+  "eqTarget.srcByName": "측정: {owner} · AutoEq, 같은 이름의 헤드폰",
+  "eqTarget.noMeasSetting": "이 설정에는 측정 곡선이 없습니다.",
+  "opra.measFailed": "EQ는 불러왔지만 이번에는 측정 데이터를 받지 못했습니다."
 }

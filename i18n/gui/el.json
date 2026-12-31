@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "επιλέξτε καμπύλη στόχο",
   "eqTarget.fileTarget": "Στόχος AutoEq για αυτή τη μέτρηση",
   "eqTarget.grpRig": "Κατάλληλοι για αυτή τη μέτρηση (AutoEq)",
-  "eqTarget.srcBoth": "Μέτρηση και στόχος: AutoEq",
-  "eqTarget.srcMeas": "Μέτρηση: AutoEq",
+  "eqTarget.srcMeas": "Μέτρηση: {owner} · AutoEq",
   "eqTarget.srcTarget": "Στόχος: AutoEq",
   "eqTarget.calcNote": "Το αναμενόμενο αποτέλεσμα είναι υπολογισμένο: το άθροισμα της μέτρησης και του EQ, δεν μετρήθηκε ξανά. Τα ακουστικά σας μπορεί να διαφέρουν από το δείγμα που μετρήθηκε.",
   "eqTarget.recommendedNote": "Δεν μπορεί να διαπιστωθεί με βεβαιότητα για ποιον στόχο φτιάχτηκε αυτό το EQ. Εδώ φαίνεται η καμπύλη στόχος που συνιστάται για τη διάταξη μέτρησης.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Δεν έχει αποθηκευτεί ακόμη",
   "library.unsavedTitle": "Μη αποθηκευμένες αλλαγές",
   "library.unsavedDesc": "Τροποποιήσατε τη λίστα φακέλων. Αποθήκευση πριν το κλείσιμο;",
-  "library.unsavedDiscard": "Απόρριψη"
+  "library.unsavedDiscard": "Απόρριψη",
+  "eqTarget.measuredRaw": "Μετρημένο (ακατέργαστο)",
+  "eqTarget.after": "Μετά το EQ",
+  "eqTarget.diff": "Απόκλιση",
+  "eqTarget.diffStyle": "Εμφάνιση απόκλισης",
+  "eqTarget.diffLine": "Γραμμή",
+  "eqTarget.diffBand": "Ζώνη",
+  "eqTarget.smoothed": "Εξομαλυμένο",
+  "eqTarget.eqCurveShort": "Καμπύλη EQ",
+  "eqTarget.srcByName": "Μέτρηση: {owner} · AutoEq, ακουστικά με το ίδιο όνομα",
+  "eqTarget.noMeasSetting": "Δεν υπάρχει μετρημένη καμπύλη για αυτή τη ρύθμιση.",
+  "opra.measFailed": "Το EQ φορτώθηκε, αλλά η μέτρηση δεν ήρθε αυτή τη φορά."
 }

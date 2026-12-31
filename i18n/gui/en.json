@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "choose a target curve",
   "eqTarget.fileTarget": "AutoEq target for this measurement",
   "eqTarget.grpRig": "Matching this measurement (AutoEq)",
-  "eqTarget.srcBoth": "Measurement and target: AutoEq",
-  "eqTarget.srcMeas": "Measurement: AutoEq",
+  "eqTarget.srcMeas": "Measurement: {owner} · AutoEq",
   "eqTarget.srcTarget": "Target: AutoEq",
   "eqTarget.calcNote": "The expected result is calculated: the sum of the measurement and the EQ, not measured again. Your headphones may differ from the measured pair.",
   "eqTarget.recommendedNote": "It cannot be determined for certain which target this EQ was made for. The target curve recommended for the measurement rig is shown here.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Not saved yet",
   "library.unsavedTitle": "Unsaved changes",
   "library.unsavedDesc": "You changed the folder list. Save before closing?",
-  "library.unsavedDiscard": "Discard"
+  "library.unsavedDiscard": "Discard",
+  "eqTarget.measuredRaw": "Measured (raw)",
+  "eqTarget.after": "After EQ",
+  "eqTarget.diff": "Error",
+  "eqTarget.diffStyle": "Error display",
+  "eqTarget.diffLine": "Line",
+  "eqTarget.diffBand": "Area",
+  "eqTarget.smoothed": "Smoothed",
+  "eqTarget.eqCurveShort": "EQ curve",
+  "eqTarget.srcByName": "Measurement: {owner} · AutoEq, headphone of the same name",
+  "eqTarget.noMeasSetting": "There is no measured curve for this setting.",
+  "opra.measFailed": "The EQ is loaded, but the measurement did not arrive this time."
 }

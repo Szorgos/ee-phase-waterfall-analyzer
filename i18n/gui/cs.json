@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "vyberte cílovou křivku",
   "eqTarget.fileTarget": "Cíl AutoEq pro toto měření",
   "eqTarget.grpRig": "Vhodné pro toto měření (AutoEq)",
-  "eqTarget.srcBoth": "Měření a cíl: AutoEq",
-  "eqTarget.srcMeas": "Měření: AutoEq",
+  "eqTarget.srcMeas": "Měření: {owner} · AutoEq",
   "eqTarget.srcTarget": "Cíl: AutoEq",
   "eqTarget.calcNote": "Očekávaný výsledek je vypočtený: je to součet měření a EQ, nebyl znovu změřen. Vaše sluchátka se mohou od měřeného kusu lišit.",
   "eqTarget.recommendedNote": "Nelze s jistotou určit, pro jaký cíl byl tento EQ vytvořen. Zobrazuje se cílová křivka doporučená pro měřicí hlavu.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Zatím neuloženo",
   "library.unsavedTitle": "Neuložené změny",
   "library.unsavedDesc": "Změnili jste seznam složek. Uložit před zavřením?",
-  "library.unsavedDiscard": "Zahodit"
+  "library.unsavedDiscard": "Zahodit",
+  "eqTarget.measuredRaw": "Naměřeno (surové)",
+  "eqTarget.after": "Po EQ",
+  "eqTarget.diff": "Odchylka",
+  "eqTarget.diffStyle": "Zobrazení odchylky",
+  "eqTarget.diffLine": "Čára",
+  "eqTarget.diffBand": "Pás",
+  "eqTarget.smoothed": "Vyhlazené",
+  "eqTarget.eqCurveShort": "Křivka EQ",
+  "eqTarget.srcByName": "Měření: {owner} · AutoEq, sluchátka stejného názvu",
+  "eqTarget.noMeasSetting": "K tomuto nastavení není naměřená křivka.",
+  "opra.measFailed": "EQ je načtený, ale měření se tentokrát nepodařilo získat."
 }

@@ -143,7 +143,7 @@ describe("betöltés az AutoEq-listából", () => {
     expect(readProfileTarget(active())).toEqual({ id: HARMAN_OE, kind: "headphone" });
     expect(readProfileMeasurement(active())).toEqual({ ...OVER, target: HARMAN_OE });
     expect(curves()).toBe("measured target expected");
-    expect(q("curve-source")!.textContent).toBe("Mérés és cél: AutoEq");
+    expect(q("curve-source")!.textContent).toBe("Mérés: oratory1990 · AutoEq");
     expect(q("curve-note")!.textContent).toContain("nem visszamért");
     expect(q("curve-note")!.textContent).not.toContain("ajánlott");
     // A vásznon nem ismétlődik a felirat

@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "ターゲットカーブを選択",
   "eqTarget.fileTarget": "この測定用のAutoEqターゲット",
   "eqTarget.grpRig": "この測定に適したもの (AutoEq)",
-  "eqTarget.srcBoth": "測定とターゲット: AutoEq",
-  "eqTarget.srcMeas": "測定: AutoEq",
+  "eqTarget.srcMeas": "測定: {owner} · AutoEq",
   "eqTarget.srcTarget": "ターゲット: AutoEq",
   "eqTarget.calcNote": "予想される結果は計算値です。測定値とEQを合計したもので、再測定はしていません。お使いのヘッドホンは測定された個体と異なる場合があります。",
   "eqTarget.recommendedNote": "このEQがどのターゲット向けに作られたかは確実には判別できません。ここには測定リグに推奨されるターゲットカーブを表示しています。",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "未保存の変更があります",
   "library.unsavedTitle": "未保存の変更",
   "library.unsavedDesc": "フォルダ一覧を変更しました。閉じる前に保存しますか？",
-  "library.unsavedDiscard": "破棄"
+  "library.unsavedDiscard": "破棄",
+  "eqTarget.measuredRaw": "実測（生データ）",
+  "eqTarget.after": "EQ適用後",
+  "eqTarget.diff": "ズレ",
+  "eqTarget.diffStyle": "ズレの表示方法",
+  "eqTarget.diffLine": "線",
+  "eqTarget.diffBand": "帯",
+  "eqTarget.smoothed": "平滑化",
+  "eqTarget.eqCurveShort": "EQカーブ",
+  "eqTarget.srcByName": "測定：{owner} · AutoEq、同じ名前のヘッドホン",
+  "eqTarget.noMeasSetting": "この設定の測定カーブはありません。",
+  "opra.measFailed": "EQは読み込まれましたが、今回は測定データを取得できませんでした。"
 }

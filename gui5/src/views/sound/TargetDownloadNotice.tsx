@@ -62,6 +62,8 @@ export function TargetDownloadNotice() {
   if (kind !== null && kind !== "room" && !hasCurve && !measMissing && entry) {
     notes.push(meas ? t("eqTarget.noRawNote", { source: meas.source }) : t("eqTarget.noMeasProfile"));
   }
+  // Kész (letöltött) EQ mérés nélkül, cél sem választva: a fenti sorok egyike sem mondaná ki
+  if (kind === null && !meas && !hasCurve && entry?.kind === "autoeq") notes.push(t("eqTarget.noMeasSetting"));
   if (meas?.recommended && targetId === `autoeq:${recommendedTargetName(meas)}`) notes.push(t("eqTarget.recommendedNote"));
   if (meas && !targetId && !loading) notes.push(t("hpc.targetUnknownRig"));
 

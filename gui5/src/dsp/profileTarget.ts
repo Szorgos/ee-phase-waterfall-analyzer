@@ -30,6 +30,8 @@ export interface ProfileMeasurement extends IndexItemLike {
   target?: string;
   /** A betöltéskor beállított cél csak a mérőfejhez ajánlott volt. */
   recommended?: boolean;
+  /** A beállítás nem az AutoEq-é (OPRA): a mérés az azonos nevű fejhallgatóé. */
+  byName?: boolean;
 }
 
 /** AutoEq-útvonal: relatív, visszalépés nélkül (letöltési cím készül belőle). */
@@ -51,6 +53,7 @@ export function readProfileMeasurement(entry: PresetEntry | undefined | null): P
     source: o.source,
     ...(validId(o.target) ? { target: o.target } : {}),
     ...(o.recommended === true ? { recommended: true } : {}),
+    ...(o.byName === true ? { byName: true } : {}),
   };
 }
 

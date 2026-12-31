@@ -9,7 +9,7 @@
  * görbe és a látható sávpontok férjenek el, legalább 2 dB magas tartománnyal.
  */
 import { bandHasGain, compileBands, evalDisplayPoint } from "@/dsp/eqMath";
-import { makeFreqAxis, type FreqAxis } from "@/dsp/freqAxis";
+import { DEFAULT_FREQ_RANGE, makeFreqAxis, type FreqAxis, type FreqRangeId } from "@/dsp/freqAxis";
 import type { EqBandPayload, EqResponseMessage } from "@/ws/protocol";
 
 export const EQ_DB_RANGE_MIN = 1;
@@ -22,6 +22,30 @@ export const EQ_FIT_MARGIN = 0.05;
 export interface EqDbView {
   range: number;
   center: number;
+}
+
+export interface EqChartRangeInput {
+  eqFreqRange: FreqRangeId;
+  /** A felhasználó ebben a munkamenetben maga választott tartományt. */
+  eqFreqRangePicked: boolean;
+  eqZoomX: number;
+  eqDraggingBand: boolean;
+  /** A nagyítás vagy a pöttyhúzás kezdetén látott tengely: közben nem válthat alattuk. */
+  eqHeldAxis: FreqRangeId | null;
+  bands: readonly EqBandPayload[];
+  bandsR: readonly EqBandPayload[];
+  eqSplit: boolean;
+}
+
+/**
+ * Az EQ-grafikon tényleges tengelye. Fejhallgató-mérés mellett az alapértelmezett 1 Hz–24 kHz helyett 20 Hz-től indul
+ * (a mérés is onnan van), kivéve, ha van 20 Hz alatti bekapcsolt sáv.
+ */
+export function eqChartRange(s: EqChartRangeInput, headphoneShown: boolean): FreqRangeId {
+  if ((s.eqZoomX > 1.001 || s.eqDraggingBand) && s.eqHeldAxis) return s.eqHeldAxis;
+  if (!headphoneShown || s.eqFreqRangePicked || s.eqFreqRange !== DEFAULT_FREQ_RANGE) return s.eqFreqRange;
+  const low = (b: EqBandPayload) => b.type !== 0 && b.freq < 20;
+  return s.bands.some(low) || (s.eqSplit && s.bandsR.some(low)) ? s.eqFreqRange : "20-20k";
 }
 
 /** A látható normalizált tengelytartomány (u ∈ [0, 1]) a vízszintes nagyításból és eltolásból. */

@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "Zielkurve wählen",
   "eqTarget.fileTarget": "AutoEq-Ziel für diese Messung",
   "eqTarget.grpRig": "Passend zu dieser Messung (AutoEq)",
-  "eqTarget.srcBoth": "Messung und Ziel: AutoEq",
-  "eqTarget.srcMeas": "Messung: AutoEq",
+  "eqTarget.srcMeas": "Messung: {owner} · AutoEq",
   "eqTarget.srcTarget": "Ziel: AutoEq",
   "eqTarget.calcNote": "Das erwartete Ergebnis ist berechnet: die Summe aus Messung und EQ, nicht nachgemessen. Dein Kopfhörer kann vom gemessenen Exemplar abweichen.",
   "eqTarget.recommendedNote": "Es lässt sich nicht sicher feststellen, für welches Ziel dieser EQ erstellt wurde. Hier ist die für den Messkopf empfohlene Zielkurve zu sehen.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Noch nicht gespeichert",
   "library.unsavedTitle": "Ungespeicherte Änderungen",
   "library.unsavedDesc": "Sie haben die Ordnerliste geändert. Vor dem Schließen speichern?",
-  "library.unsavedDiscard": "Verwerfen"
+  "library.unsavedDiscard": "Verwerfen",
+  "eqTarget.measuredRaw": "Gemessen (roh)",
+  "eqTarget.after": "Nach EQ",
+  "eqTarget.diff": "Abweichung",
+  "eqTarget.diffStyle": "Darstellung der Abweichung",
+  "eqTarget.diffLine": "Linie",
+  "eqTarget.diffBand": "Fläche",
+  "eqTarget.smoothed": "Geglättet",
+  "eqTarget.eqCurveShort": "EQ-Kurve",
+  "eqTarget.srcByName": "Messung: {owner} · AutoEq, Kopfhörer gleichen Namens",
+  "eqTarget.noMeasSetting": "Zu dieser Einstellung gibt es keine Messkurve.",
+  "opra.measFailed": "Der EQ ist geladen, aber die Messung kam diesmal nicht an."
 }

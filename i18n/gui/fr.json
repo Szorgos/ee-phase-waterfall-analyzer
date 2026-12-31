@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "choisissez une courbe cible",
   "eqTarget.fileTarget": "Cible AutoEq pour cette mesure",
   "eqTarget.grpRig": "Adaptée à cette mesure (AutoEq)",
-  "eqTarget.srcBoth": "Mesure et cible : AutoEq",
-  "eqTarget.srcMeas": "Mesure : AutoEq",
+  "eqTarget.srcMeas": "Mesure : {owner} · AutoEq",
   "eqTarget.srcTarget": "Cible : AutoEq",
   "eqTarget.calcNote": "Le résultat attendu est calculé : c’est la somme de la mesure et de l’EQ, il n’a pas été remesuré. Votre casque peut différer de l’exemplaire mesuré.",
   "eqTarget.recommendedNote": "Impossible de déterminer avec certitude pour quelle cible cet EQ a été créé. La courbe affichée est la cible recommandée pour le banc de mesure.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Pas encore enregistré",
   "library.unsavedTitle": "Modifications non enregistrées",
   "library.unsavedDesc": "Vous avez modifié la liste des dossiers. Enregistrer avant de fermer ?",
-  "library.unsavedDiscard": "Ignorer"
+  "library.unsavedDiscard": "Ignorer",
+  "eqTarget.measuredRaw": "Mesuré (brut)",
+  "eqTarget.after": "Après EQ",
+  "eqTarget.diff": "Écart",
+  "eqTarget.diffStyle": "Affichage de l’écart",
+  "eqTarget.diffLine": "Ligne",
+  "eqTarget.diffBand": "Zone",
+  "eqTarget.smoothed": "Lissé",
+  "eqTarget.eqCurveShort": "Courbe EQ",
+  "eqTarget.srcByName": "Mesure : {owner} · AutoEq, casque du même nom",
+  "eqTarget.noMeasSetting": "Il n’y a pas de courbe mesurée pour ce réglage.",
+  "opra.measFailed": "L’EQ est chargé, mais la mesure n’est pas arrivée cette fois."
 }

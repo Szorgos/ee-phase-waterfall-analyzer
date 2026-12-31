@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "välj en målkurva",
   "eqTarget.fileTarget": "AutoEq-mål för den här mätningen",
   "eqTarget.grpRig": "Passar den här mätningen (AutoEq)",
-  "eqTarget.srcBoth": "Mätning och mål: AutoEq",
-  "eqTarget.srcMeas": "Mätning: AutoEq",
+  "eqTarget.srcMeas": "Mätning: {owner} · AutoEq",
   "eqTarget.srcTarget": "Mål: AutoEq",
   "eqTarget.calcNote": "Det förväntade resultatet är beräknat: summan av mätningen och EQ:n, inte uppmätt på nytt. Dina hörlurar kan skilja sig från det uppmätta exemplaret.",
   "eqTarget.recommendedNote": "Det går inte att säkert avgöra vilket mål den här EQ:n är gjord för. Här visas målkurvan som rekommenderas för mätriggen.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Inte sparat ännu",
   "library.unsavedTitle": "Osparade ändringar",
   "library.unsavedDesc": "Du har ändrat mapplistan. Spara innan du stänger?",
-  "library.unsavedDiscard": "Kasta"
+  "library.unsavedDiscard": "Kasta",
+  "eqTarget.measuredRaw": "Uppmätt (rå)",
+  "eqTarget.after": "Efter EQ",
+  "eqTarget.diff": "Avvikelse",
+  "eqTarget.diffStyle": "Visning av avvikelsen",
+  "eqTarget.diffLine": "Linje",
+  "eqTarget.diffBand": "Band",
+  "eqTarget.smoothed": "Utjämnad",
+  "eqTarget.eqCurveShort": "EQ-kurva",
+  "eqTarget.srcByName": "Mätning: {owner} · AutoEq, hörlur med samma namn",
+  "eqTarget.noMeasSetting": "Det finns ingen uppmätt kurva för den här inställningen.",
+  "opra.measFailed": "EQ:n har lästs in, men mätningen kom inte den här gången."
 }

@@ -53,16 +53,17 @@ import { CompressorStage } from "./sound/compressor/CompressorStage";
 import { HarmonicsCards, HarmonicsInspector } from "./sound/harmonics/HarmonicsInspector";
 import { HarmonicsStage } from "./sound/harmonics/HarmonicsStage";
 import { useModuleView } from "./sound/useModuleView";
+import { useEqChartRange } from "./sound/useEqChartRange";
 
 function EqStageCard() {
-  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
+  const chartRange = useEqChartRange();
   const eqZoomX = useDspStore((s) => s.eqZoomX);
   const eqPanCenterU = useDspStore((s) => s.eqPanCenterU);
   const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
   const eqExpanded = useDspStore((s) => s.eqExpanded);
   const [cursor, setCursor] = useState<EqCompareCursorReadout | null>(null);
 
-  const axis = makeFreqAxis(eqFreqRange);
+  const axis = makeFreqAxis(chartRange);
   const { uMin, uMax } = visibleUBounds(eqZoomX, eqPanCenterU);
 
   return (

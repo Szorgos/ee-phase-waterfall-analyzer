@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronRight, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { ReasonButton } from "@/components/ReasonButton";
 import { applyImportedConfig, skippedReasonText } from "@/dsp/importApply";
@@ -25,6 +25,7 @@ import {
   type OpraIndex,
   type OpraProduct,
 } from "@/dsp/opraDb";
+import { attachPairedMeasurement, type PairResult } from "@/store/autoEqCurves";
 import { useSystemStore } from "@/store/systemStore";
 import { openExternalUrl } from "@/ws/nativeBridge";
 
@@ -103,6 +104,10 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
+  /** A legutóbb betöltött beállításhoz tartozó mérés keresésének állása (az EQ-tól függetlenül). */
+  const [pairing, setPairing] = useState<PairResult | "loading" | null>(null);
+  const pairReqRef = useRef(0);
+
   // Helyi másolat beolvasása (hálózat nélkül)
   useEffect(() => {
     if (cacheChecked) return;
@@ -174,6 +179,8 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
     if (!index) return;
     setApplyingId(eq.id);
     setFeedback(null);
+    setPairing(null);
+    const req = ++pairReqRef.current;
     try {
       const parsed = opraEqToImport(eq);
       const note =
@@ -194,6 +201,11 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
       const msg = `${res.savedPresetName ?? presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
       setFeedback({ ok: true, text: msg });
       showToast(msg, note ? "warn" : "ok");
+      setPairing("loading");
+      const vendorName = index.vendorById.get(product.vendorId)?.name ?? "";
+      void attachPairedMeasurement(res.savedPresetName ?? presetName, vendorName, product.name, eq.details).then((r) => {
+        if (pairReqRef.current === req) setPairing(r);
+      });
     } finally {
       setApplyingId(null);
     }
@@ -221,7 +233,15 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
     setProductId(p.id);
     setQuery("");
     setFeedback(null);
+    setPairing(null);
   };
+
+  const PAIR_KEY = {
+    loading: "imp.curvesLoading",
+    paired: "eqTarget.srcByName",
+    none: "eqTarget.noMeasSetting",
+    failed: "opra.measFailed",
+  } as const;
 
   const rowCls =
     "w-full text-start flex items-center justify-between gap-2 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]";
@@ -412,6 +432,14 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
               )}
               <span>{feedback.text}</span>
             </div>
+          )}
+
+          {pairing && (
+            <p className="m-0 px-3 text-[12px] text-ink-muted" role="status" data-testid="opra-measurement">
+              {pairing === "loading"
+                ? t(PAIR_KEY.loading)
+                : t(PAIR_KEY[pairing.kind], pairing.kind === "paired" ? { owner: pairing.owner } : undefined)}
+            </p>
           )}
 
           <div

@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "בחרו עקומת יעד",
   "eqTarget.fileTarget": "יעד AutoEq למדידה זו",
   "eqTarget.grpRig": "מתאימים למדידה זו (AutoEq)",
-  "eqTarget.srcBoth": "מדידה ויעד: AutoEq",
-  "eqTarget.srcMeas": "מדידה: AutoEq",
+  "eqTarget.srcMeas": "מדידה: {owner} · AutoEq",
   "eqTarget.srcTarget": "יעד: AutoEq",
   "eqTarget.calcNote": "התוצאה הצפויה מחושבת: סכום המדידה וה‑EQ, היא לא נמדדה מחדש. האוזניות שלכם עשויות להיות שונות מהדוגמה שנמדדה.",
   "eqTarget.recommendedNote": "אי אפשר לקבוע בוודאות לאיזה יעד נוצר ה‑EQ הזה. כאן מוצגת עקומת היעד המומלצת למתקן המדידה.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "עדיין לא נשמר",
   "library.unsavedTitle": "שינויים שלא נשמרו",
   "library.unsavedDesc": "שינית את רשימת התיקיות. לשמור לפני הסגירה?",
-  "library.unsavedDiscard": "בטל שינויים"
+  "library.unsavedDiscard": "בטל שינויים",
+  "eqTarget.measuredRaw": "נמדד (גולמי)",
+  "eqTarget.after": "אחרי EQ",
+  "eqTarget.diff": "סטייה",
+  "eqTarget.diffStyle": "תצוגת הסטייה",
+  "eqTarget.diffLine": "קו",
+  "eqTarget.diffBand": "רצועה",
+  "eqTarget.smoothed": "מוחלק",
+  "eqTarget.eqCurveShort": "עקומת EQ",
+  "eqTarget.srcByName": "מדידה: {owner} · AutoEq, אוזניות באותו שם",
+  "eqTarget.noMeasSetting": "אין עקומה מדודה להגדרה הזו.",
+  "opra.measFailed": "ה-EQ נטען, אבל המדידה לא הגיעה הפעם."
 }

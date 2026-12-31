@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { targetKindOfId } from "@/dsp/profileTarget";
+import { readProfileMeasurement, targetKindOfId } from "@/dsp/profileTarget";
+import { ownerFromIndexItem } from "@/dsp/rigMap";
 import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -68,6 +69,10 @@ export function CurveSwitches() {
   const libItems = useTargetLibrary((s) => s.items);
   const hpShown = useTargetOverlayStore((s) => headphoneMeasurementShown(s, libItems));
   const hasRoom = useToolsStore((s) => Boolean(s.room.result));
+  const diffStyle = useTargetOverlayStore((s) => s.diffStyle);
+  const smoothed = useTargetOverlayStore((s) => s.smoothed);
+  const entry = useDspStore((s) => (s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined));
+  const convOn = useDspStore((s) => s.modules.convolver);
   const { renderOptions } = useTargetOptions();
   const eq = useEqCurveSwitch();
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -80,14 +85,42 @@ export function CurveSwitches() {
   const targetName = targetId ? (targetLabel(t, targetId, libItems) ?? t("st.targetMissing")) : null;
 
   const targetAutoEq = Boolean(targetId?.startsWith("autoeq:"));
+  const meas = readProfileMeasurement(entry);
+  const byName = Boolean(meas?.byName && meas.path === own?.path);
   const source = roomShown
     ? t("eqTarget.roomMeasTag")
-    : hpShown
-      ? t(targetAutoEq ? "eqTarget.srcBoth" : "eqTarget.srcMeas")
+    : hpShown && own
+      ? t(byName ? "eqTarget.srcByName" : "eqTarget.srcMeas", { owner: ownerFromIndexItem(own) })
       : targetAutoEq
         ? t("eqTarget.srcTarget")
         : null;
-  const sourceTitle = hpShown && own ? `${own.name} · ${t("hpc.sourceAutoEqMeasured", { source: own.source })}` : undefined;
+  const sourceTitle =
+    hpShown && own
+      ? [own.name, t("hpc.sourceAutoEqMeasured", { source: own.source }), targetAutoEq && t("eqTarget.srcTarget")]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
+
+  const hasTarget = Boolean(targetId);
+  const eqSwitch = (
+    <CurveSwitch
+      on={eq.shown}
+      onToggle={eq.toggle}
+      testId="switch-curve-eq"
+      swatch={<Swatch color={measured ? "--ink-subtle" : "--accent-text"} dashed={hpShown} />}
+      label={t(hpShown ? "eqTarget.eqCurveShort" : "eqTarget.eqCurve")}
+    />
+  );
+  const expectedSwitch = measured && (
+    <CurveSwitch
+      on={vis.expected}
+      onToggle={() => setVisibility({ expected: !vis.expected })}
+      testId="switch-curve-expected"
+      swatch={<Swatch color="--accent-text" />}
+      // Konvolúciós szűrő mellett a görbe nem az EQ utáni eredmény
+      label={t(hpShown && !convOn ? "eqTarget.after" : "eqTarget.expected")}
+    />
+  );
 
   return (
     <div className="aq-curve-switches" role="group" aria-label={t("eqTarget.switches")} data-testid="curve-switches">
@@ -96,8 +129,8 @@ export function CurveSwitches() {
           on={vis.measured}
           onToggle={() => setVisibility({ measured: !vis.measured })}
           testId="switch-curve-measured"
-          swatch={<Swatch color="--ink-muted" dashed />}
-          label={t("eqTarget.measured")}
+          swatch={<Swatch color={hpShown ? "--ink" : "--ink-muted"} dashed={!hpShown} />}
+          label={t(hpShown ? "eqTarget.measuredRaw" : "eqTarget.measured")}
         />
       )}
       <div className="aq-curve-switch" data-on={(vis.target && Boolean(targetId)) || undefined} data-attn={(hpShown && !targetId) || undefined}>
@@ -130,22 +163,52 @@ export function CurveSwitches() {
         </span>
         {vis.target && targetId && <Check size={14} className="aq-curve-check" aria-hidden="true" />}
       </div>
-      {measured && (
-        <CurveSwitch
-          on={vis.expected}
-          onToggle={() => setVisibility({ expected: !vis.expected })}
-          testId="switch-curve-expected"
-          swatch={<Swatch color="--accent-text" />}
-          label={t("eqTarget.expected")}
-        />
+      {hpShown ? (
+        <>
+          <div className="aq-curve-switch" data-on={(vis.diff && hasTarget) || undefined}>
+            <ReasonButton
+              className="aq-curve-switch-toggle"
+              aria-pressed={Boolean(vis.diff) && hasTarget}
+              reason={hasTarget ? null : t("why.target")}
+              onClick={() => setVisibility({ diff: !vis.diff })}
+              data-testid="switch-curve-diff"
+            >
+              <Swatch color="--series-5" />
+              <span>{t("eqTarget.diff")}</span>
+            </ReasonButton>
+            <span className="aq-curve-pick">
+              <b>{t(diffStyle === "band" ? "eqTarget.diffBand" : "eqTarget.diffLine")}</b>
+              <ChevronDown size={13} aria-hidden="true" />
+              <select
+                className="aq-select"
+                value={diffStyle}
+                aria-label={t("eqTarget.diffStyle")}
+                onChange={(e) => useTargetOverlayStore.getState().setDiffStyle(e.target.value === "band" ? "band" : "line")}
+                data-testid="select-curve-diff"
+              >
+                <option value="line">{t("eqTarget.diffLine")}</option>
+                <option value="band">{t("eqTarget.diffBand")}</option>
+              </select>
+            </span>
+            {vis.diff && hasTarget && <Check size={14} className="aq-curve-check" aria-hidden="true" />}
+          </div>
+          {eqSwitch}
+          {expectedSwitch}
+          <span className="aq-curve-sep" aria-hidden="true" />
+          <CurveSwitch
+            on={smoothed}
+            onToggle={() => useTargetOverlayStore.getState().setSmoothed(!smoothed)}
+            testId="switch-curve-smoothed"
+            swatch={null}
+            label={t("eqTarget.smoothed")}
+          />
+        </>
+      ) : (
+        <>
+          {expectedSwitch}
+          {eqSwitch}
+        </>
       )}
-      <CurveSwitch
-        on={eq.shown}
-        onToggle={eq.toggle}
-        testId="switch-curve-eq"
-        swatch={<Swatch color={measured ? "--ink-subtle" : "--accent-text"} />}
-        label={t("eqTarget.eqCurve")}
-      />
       {source && (
         <span className="aq-curve-source" title={sourceTitle} data-testid="curve-source">
           {source}

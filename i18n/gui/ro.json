@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "alege o curbă țintă",
   "eqTarget.fileTarget": "Ținta AutoEq pentru această măsurătoare",
   "eqTarget.grpRig": "Potrivite pentru această măsurătoare (AutoEq)",
-  "eqTarget.srcBoth": "Măsurătoare și țintă: AutoEq",
-  "eqTarget.srcMeas": "Măsurătoare: AutoEq",
+  "eqTarget.srcMeas": "Măsurătoare: {owner} · AutoEq",
   "eqTarget.srcTarget": "Țintă: AutoEq",
   "eqTarget.calcNote": "Rezultatul estimat este calculat: suma dintre măsurătoare și EQ, nu a fost remăsurat. Căștile tale pot diferi de exemplarul măsurat.",
   "eqTarget.recommendedNote": "Nu se poate stabili cu certitudine pentru ce țintă a fost făcut acest EQ. Aici apare curba țintă recomandată pentru standul de măsură.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Nesalvat încă",
   "library.unsavedTitle": "Modificări nesalvate",
   "library.unsavedDesc": "Ați modificat lista de foldere. Salvați înainte de închidere?",
-  "library.unsavedDiscard": "Renunță"
+  "library.unsavedDiscard": "Renunță",
+  "eqTarget.measuredRaw": "Măsurat (brut)",
+  "eqTarget.after": "După EQ",
+  "eqTarget.diff": "Abatere",
+  "eqTarget.diffStyle": "Afișarea abaterii",
+  "eqTarget.diffLine": "Linie",
+  "eqTarget.diffBand": "Bandă",
+  "eqTarget.smoothed": "Netezit",
+  "eqTarget.eqCurveShort": "Curbă EQ",
+  "eqTarget.srcByName": "Măsurătoare: {owner} · AutoEq, căști cu același nume",
+  "eqTarget.noMeasSetting": "Nu există curbă măsurată pentru această setare.",
+  "opra.measFailed": "EQ-ul a fost încărcat, dar măsurătoarea nu a sosit de data aceasta."
 }

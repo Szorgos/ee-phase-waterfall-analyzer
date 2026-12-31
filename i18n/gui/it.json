@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "scegli una curva target",
   "eqTarget.fileTarget": "Target AutoEq per questa misura",
   "eqTarget.grpRig": "Adatte a questa misura (AutoEq)",
-  "eqTarget.srcBoth": "Misura e target: AutoEq",
-  "eqTarget.srcMeas": "Misura: AutoEq",
+  "eqTarget.srcMeas": "Misura: {owner} · AutoEq",
   "eqTarget.srcTarget": "Target: AutoEq",
   "eqTarget.calcNote": "Il risultato previsto è calcolato: è la somma della misura e dell’EQ, non è stato rimisurato. Le tue cuffie possono differire dall’esemplare misurato.",
   "eqTarget.recommendedNote": "Non è possibile stabilire con certezza per quale target è stato creato questo EQ. Qui è mostrata la curva target consigliata per il banco di misura.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Non ancora salvato",
   "library.unsavedTitle": "Modifiche non salvate",
   "library.unsavedDesc": "Hai modificato l’elenco delle cartelle. Salvare prima di chiudere?",
-  "library.unsavedDiscard": "Scarta"
+  "library.unsavedDiscard": "Scarta",
+  "eqTarget.measuredRaw": "Misurato (grezzo)",
+  "eqTarget.after": "Dopo EQ",
+  "eqTarget.diff": "Scostamento",
+  "eqTarget.diffStyle": "Visualizzazione dello scostamento",
+  "eqTarget.diffLine": "Linea",
+  "eqTarget.diffBand": "Fascia",
+  "eqTarget.smoothed": "Smussato",
+  "eqTarget.eqCurveShort": "Curva EQ",
+  "eqTarget.srcByName": "Misura: {owner} · AutoEq, cuffia con lo stesso nome",
+  "eqTarget.noMeasSetting": "Per questa impostazione non c’è una curva misurata.",
+  "opra.measFailed": "L’EQ è stato caricato, ma la misura questa volta non è arrivata."
 }

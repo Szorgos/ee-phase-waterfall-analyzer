@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "válassz célgörbét",
   "eqTarget.fileTarget": "AutoEq-cél ehhez a méréshez",
   "eqTarget.grpRig": "Ehhez a méréshez illő (AutoEq)",
-  "eqTarget.srcBoth": "Mérés és cél: AutoEq",
-  "eqTarget.srcMeas": "Mérés: AutoEq",
+  "eqTarget.srcMeas": "Mérés: {owner} · AutoEq",
   "eqTarget.srcTarget": "Cél: AutoEq",
   "eqTarget.calcNote": "A várható eredmény számított: a mérés és az EQ összege, nem visszamért. A te fejhallgatód eltérhet a mért példánytól.",
   "eqTarget.recommendedNote": "Nem állapítható meg biztosan, melyik célra készült ez az EQ. Itt a mérőfejhez ajánlott célgörbe látszik.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Még nincs elmentve",
   "library.unsavedTitle": "El nem mentett változások",
   "library.unsavedDesc": "Módosítottad a mappák listáját. Elmented bezárás előtt?",
-  "library.unsavedDiscard": "Elvetés"
+  "library.unsavedDiscard": "Elvetés",
+  "eqTarget.measuredRaw": "Mért (nyers)",
+  "eqTarget.after": "EQ után",
+  "eqTarget.diff": "Eltérés",
+  "eqTarget.diffStyle": "Az eltérés rajza",
+  "eqTarget.diffLine": "Vonal",
+  "eqTarget.diffBand": "Sáv",
+  "eqTarget.smoothed": "Simított",
+  "eqTarget.eqCurveShort": "EQ görbe",
+  "eqTarget.srcByName": "Mérés: {owner} · AutoEq, azonos nevű fejhallgató",
+  "eqTarget.noMeasSetting": "Ehhez a beállításhoz nincs mért görbe.",
+  "opra.measFailed": "Az EQ betöltődött, de a mérés most nem jött meg."
 }

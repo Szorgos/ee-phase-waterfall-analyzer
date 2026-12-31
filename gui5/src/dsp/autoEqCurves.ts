@@ -18,6 +18,7 @@ import {
   downloadAutoEqMeasurementFile,
   fileTargetName,
   FLAT_TARGET_ID,
+  ownerFromIndexItem,
   rawMeasurementAvailable,
   targetsForRig,
   type AutoEqTargetName,
@@ -54,6 +55,25 @@ export function recommendedTargetName(item: IndexItemLike): AutoEqTargetName | n
   const { rig, form } = classifyIndexItem(item);
   const first = targetsForRig(rig, form)[0];
   return first && first !== FLAT_TARGET_ID ? first : null;
+}
+
+const nameKey = (s: string) => s.toLowerCase().replace(/[\s\-\u2010-\u2015]+/g, "");
+
+/**
+ * Az azonos gyártójú és nevű fejhallgató első, nyers méréssel bíró sora az AutoEq-indexben. Szándékosan csak pontos
+ * egyezés (kis-nagybetű, szóköz és kötőjel nem számít): a hasonló nevű változat más fejhallgató. Ha az OPRA `details`
+ * mezője megnevezi a mérőt („Measured by …”), az ő sora nyer.
+ */
+export function findSameNameMeasurement<T extends IndexItemLike>(
+  index: readonly T[],
+  vendor: string,
+  product: string,
+  details = ""
+): T | null {
+  const key = nameKey(`${vendor} ${product}`);
+  const same = index.filter((it) => nameKey(it.name) === key && rawMeasurementAvailable(it));
+  const named = nameKey(details);
+  return same.find((it) => named.includes(`measuredby${nameKey(ownerFromIndexItem(it))}`)) ?? same[0] ?? null;
 }
 
 /** Letöltés (vagy a helyi másolat). Csak felhasználói kattintásra hívandó; hibára nem dob, az eredmény mondja meg. */

@@ -11,6 +11,7 @@ import { useAppStore } from "@/store/appStore";
 import { DEFAULT_EQ_ZOOM, useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
 import { useEqCurveSwitch } from "./CurveSwitches";
+import { useEqChartRange } from "./useEqChartRange";
 import { EqTargetPopover } from "./EqTargetPopover";
 import { ListenSwitch } from "./ListenSwitch";
 import { PreampControl } from "./PreampControl";
@@ -67,7 +68,8 @@ export function EqHeaderControls() {
   const eqAutoFit = useDspStore((s) => s.eqAutoFit);
   const eqFitAttn = useDspStore((s) => s.eqFitAttn);
   const eqZoomX = useDspStore((s) => s.eqZoomX);
-  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
+  // A választó a tényleges tengelyt mutatja, hogy az 1–24k kiválasztása is hasson
+  const chartRange = useEqChartRange();
   const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
   const eqExpanded = useDspStore((s) => s.eqExpanded);
 
@@ -383,7 +385,7 @@ export function EqHeaderControls() {
                   <MenuRow label={t("zoom.freqRange")}>
                     <select
                       className="aq-select aq-eq-ctl-sm aq-eq-freq-select font-mono tabular-nums"
-                      value={eqFreqRange}
+                      value={chartRange}
                       onChange={(e) => setEqFreqRange(e.target.value as FreqRangeId)}
                       aria-label={t("zoom.freqRange")}
                       data-testid="select-eq-freq-range"

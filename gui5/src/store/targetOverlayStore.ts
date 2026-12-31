@@ -65,7 +65,12 @@ interface PersistedEqTargets {
   visibility: OverlayVisibility;
   /** Fejhallgató-mérés mellett az EQ görbéje és a sávpöttyök is látszanak-e (alapból csak az eredmény). */
   showEqWithMeasurement: boolean;
+  diffStyle: DiffStyle;
+  /** A fejhallgató mérése (és ami belőle számolódik) simítva vagy részletesen. */
+  smoothed: boolean;
 }
+
+export type DiffStyle = "line" | "band";
 
 const VALID_TOLERANCES: readonly TolerancePreset[] = ["tight", "normal", "wide"];
 const VALID_NORMS: readonly TargetNormOption[] = ["band", "1k", "500"];
@@ -104,8 +109,10 @@ function readPersistedTargets(): Omit<PersistedEqTargets, "v"> {
     tolerance: "normal",
     norm: "band",
     tiltDbPerOct: DEFAULT_TARGET_TILT,
-    visibility: { measured: true, target: true, expected: true },
+    visibility: { measured: true, target: true, expected: true, diff: false },
     showEqWithMeasurement: false,
+    diffStyle: "line",
+    smoothed: true,
   };
   const st = getStorage();
   if (!st) return defaults;
@@ -140,8 +147,11 @@ function readPersistedTargets(): Omit<PersistedEqTargets, "v"> {
         measured: obj.visibility?.measured !== false,
         target: obj.visibility?.target !== false,
         expected: obj.visibility?.expected !== false,
+        diff: obj.visibility?.diff === true,
       },
       showEqWithMeasurement: obj.showEqWithMeasurement === true,
+      diffStyle: obj.diffStyle === "band" ? "band" : "line",
+      smoothed: obj.smoothed !== false,
     };
   } catch {
     return defaults;
@@ -226,6 +236,8 @@ export interface TargetOverlayState {
   tiltDbPerOct: number;
   visibility: OverlayVisibility;
   showEqWithMeasurement: boolean;
+  diffStyle: DiffStyle;
+  smoothed: boolean;
   /** A grafikon mérésének fejhallgatója: az aktív profilé; aktív profil nélkül a legutóbb betöltött. */
   ownHeadphone: IndexItemLike | null;
   /** A legutóbb betöltött fejhallgató (`aqulify_hp_own`): mérés nélküli profilhoz a „Cél” menüben felvehető. */
@@ -255,6 +267,8 @@ export interface TargetOverlayState {
   applyProfileSlots: (slots: TargetSlots) => void;
   setVisibility: (patch: Partial<OverlayVisibility>) => void;
   setShowEqWithMeasurement: (v: boolean) => void;
+  setDiffStyle: (v: DiffStyle) => void;
+  setSmoothed: (v: boolean) => void;
   setOwnHeadphone: (item: IndexItemLike | null, curve?: FrCurve | null) => void;
   /** A legutóbb betöltött fejhallgató megjegyzése úgy, hogy a grafikon az aktív profil mérését mutatja tovább. */
   rememberHeadphone: (item: IndexItemLike) => void;
@@ -301,6 +315,8 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
       tiltDbPerOct: s.tiltDbPerOct,
       visibility: s.visibility,
       showEqWithMeasurement: s.showEqWithMeasurement,
+      diffStyle: s.diffStyle,
+      smoothed: s.smoothed,
     });
   };
 
@@ -416,6 +432,18 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
 
     setShowEqWithMeasurement: (v) => {
       set({ showEqWithMeasurement: v });
+      persist();
+      notifyVisualChange();
+    },
+
+    setDiffStyle: (v) => {
+      set({ diffStyle: v });
+      persist();
+      notifyVisualChange();
+    },
+
+    setSmoothed: (v) => {
+      set({ smoothed: v });
       persist();
       notifyVisualChange();
     },
@@ -551,8 +579,10 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
         tolerance: "normal",
         norm: "band",
         tiltDbPerOct: DEFAULT_TARGET_TILT,
-        visibility: { measured: true, target: true, expected: true },
+        visibility: { measured: true, target: true, expected: true, diff: false },
         showEqWithMeasurement: false,
+        diffStyle: "line",
+        smoothed: true,
         lastHeadphone: null,
         ownHeadphone: null,
         ownHpCurve: null,

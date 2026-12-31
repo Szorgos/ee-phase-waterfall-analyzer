@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "виберіть цільову криву",
   "eqTarget.fileTarget": "Ціль AutoEq для цього вимірювання",
   "eqTarget.grpRig": "Підходять до цього вимірювання (AutoEq)",
-  "eqTarget.srcBoth": "Вимірювання і ціль: AutoEq",
-  "eqTarget.srcMeas": "Вимірювання: AutoEq",
+  "eqTarget.srcMeas": "Вимірювання: {owner} · AutoEq",
   "eqTarget.srcTarget": "Ціль: AutoEq",
   "eqTarget.calcNote": "Очікуваний результат розрахований: це сума вимірювання та EQ, повторно його не вимірювали. Ваші навушники можуть відрізнятися від виміряного екземпляра.",
   "eqTarget.recommendedNote": "Неможливо точно визначити, для якої цілі зроблено цей EQ. Тут показано цільову криву, рекомендовану для вимірювального стенда.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Ще не збережено",
   "library.unsavedTitle": "Незбережені зміни",
   "library.unsavedDesc": "Список папок змінено. Зберегти перед закриттям?",
-  "library.unsavedDiscard": "Відхилити"
+  "library.unsavedDiscard": "Відхилити",
+  "eqTarget.measuredRaw": "Виміряно (без обробки)",
+  "eqTarget.after": "Після EQ",
+  "eqTarget.diff": "Відхилення",
+  "eqTarget.diffStyle": "Вигляд відхилення",
+  "eqTarget.diffLine": "Лінія",
+  "eqTarget.diffBand": "Смуга",
+  "eqTarget.smoothed": "Згладжено",
+  "eqTarget.eqCurveShort": "Крива EQ",
+  "eqTarget.srcByName": "Вимірювання: {owner} · AutoEq, навушники з такою самою назвою",
+  "eqTarget.noMeasSetting": "Для цього налаштування немає виміряної кривої.",
+  "opra.measFailed": "EQ завантажено, але вимірювання цього разу отримати не вдалося."
 }

@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "valitse tavoitekäyrä",
   "eqTarget.fileTarget": "AutoEq-tavoite tälle mittaukselle",
   "eqTarget.grpRig": "Tähän mittaukseen sopivat (AutoEq)",
-  "eqTarget.srcBoth": "Mittaus ja tavoite: AutoEq",
-  "eqTarget.srcMeas": "Mittaus: AutoEq",
+  "eqTarget.srcMeas": "Mittaus: {owner} · AutoEq",
   "eqTarget.srcTarget": "Tavoite: AutoEq",
   "eqTarget.calcNote": "Odotettu tulos on laskettu: se on mittauksen ja EQ:n summa, eikä sitä ole mitattu uudelleen. Omat kuulokkeesi voivat poiketa mitatusta kappaleesta.",
   "eqTarget.recommendedNote": "Ei voida varmasti todeta, mitä tavoitetta varten tämä EQ on tehty. Tässä näkyy mittapäälle suositeltu tavoitekäyrä.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Ei vielä tallennettu",
   "library.unsavedTitle": "Tallentamattomia muutoksia",
   "library.unsavedDesc": "Muutit kansiolistaa. Tallennetaanko ennen sulkemista?",
-  "library.unsavedDiscard": "Hylkää"
+  "library.unsavedDiscard": "Hylkää",
+  "eqTarget.measuredRaw": "Mitattu (raaka)",
+  "eqTarget.after": "EQ:n jälkeen",
+  "eqTarget.diff": "Poikkeama",
+  "eqTarget.diffStyle": "Poikkeaman esitystapa",
+  "eqTarget.diffLine": "Viiva",
+  "eqTarget.diffBand": "Alue",
+  "eqTarget.smoothed": "Tasoitettu",
+  "eqTarget.eqCurveShort": "EQ-käyrä",
+  "eqTarget.srcByName": "Mittaus: {owner} · AutoEq, samanniminen kuuloke",
+  "eqTarget.noMeasSetting": "Tälle asetukselle ei ole mitattua käyrää.",
+  "opra.measFailed": "EQ ladattiin, mutta mittausta ei tällä kertaa saatu."
 }

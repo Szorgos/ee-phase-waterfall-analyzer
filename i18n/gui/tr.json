@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "bir hedef eğri seçin",
   "eqTarget.fileTarget": "Bu ölçüm için AutoEq hedefi",
   "eqTarget.grpRig": "Bu ölçüme uygun (AutoEq)",
-  "eqTarget.srcBoth": "Ölçüm ve hedef: AutoEq",
-  "eqTarget.srcMeas": "Ölçüm: AutoEq",
+  "eqTarget.srcMeas": "Ölçüm: {owner} · AutoEq",
   "eqTarget.srcTarget": "Hedef: AutoEq",
   "eqTarget.calcNote": "Beklenen sonuç hesaplanmıştır: ölçüm ile EQ'nun toplamıdır, yeniden ölçülmedi. Kulaklığınız ölçülen örnekten farklı olabilir.",
   "eqTarget.recommendedNote": "Bu EQ'nun hangi hedef için yapıldığı kesin olarak belirlenemiyor. Burada ölçüm düzeneği için önerilen hedef eğri görünüyor.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Henüz kaydedilmedi",
   "library.unsavedTitle": "Kaydedilmemiş değişiklikler",
   "library.unsavedDesc": "Klasör listesini değiştirdiniz. Kapatmadan önce kaydedilsin mi?",
-  "library.unsavedDiscard": "Vazgeç"
+  "library.unsavedDiscard": "Vazgeç",
+  "eqTarget.measuredRaw": "Ölçülen (ham)",
+  "eqTarget.after": "EQ sonrası",
+  "eqTarget.diff": "Sapma",
+  "eqTarget.diffStyle": "Sapmanın gösterimi",
+  "eqTarget.diffLine": "Çizgi",
+  "eqTarget.diffBand": "Alan",
+  "eqTarget.smoothed": "Yumuşatılmış",
+  "eqTarget.eqCurveShort": "EQ eğrisi",
+  "eqTarget.srcByName": "Ölçüm: {owner} · AutoEq, aynı adlı kulaklık",
+  "eqTarget.noMeasSetting": "Bu ayar için ölçülmüş eğri yok.",
+  "opra.measFailed": "EQ yüklendi, ancak ölçüm bu kez alınamadı."
 }

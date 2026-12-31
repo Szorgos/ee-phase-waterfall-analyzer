@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "velg en målkurve",
   "eqTarget.fileTarget": "AutoEq-mål for denne målingen",
   "eqTarget.grpRig": "Passer til denne målingen (AutoEq)",
-  "eqTarget.srcBoth": "Måling og mål: AutoEq",
-  "eqTarget.srcMeas": "Måling: AutoEq",
+  "eqTarget.srcMeas": "Måling: {owner} · AutoEq",
   "eqTarget.srcTarget": "Mål: AutoEq",
   "eqTarget.calcNote": "Det forventede resultatet er beregnet: summen av målingen og EQ-en, ikke målt på nytt. Hodetelefonene dine kan avvike fra det målte eksemplaret.",
   "eqTarget.recommendedNote": "Det kan ikke fastslås sikkert hvilket mål denne EQ-en er laget for. Her vises målkurven som anbefales for måleoppsettet.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Ikke lagret ennå",
   "library.unsavedTitle": "Ulagrede endringer",
   "library.unsavedDesc": "Du har endret mappelisten. Vil du lagre før du lukker?",
-  "library.unsavedDiscard": "Forkast"
+  "library.unsavedDiscard": "Forkast",
+  "eqTarget.measuredRaw": "Målt (rå)",
+  "eqTarget.after": "Etter EQ",
+  "eqTarget.diff": "Avvik",
+  "eqTarget.diffStyle": "Visning av avviket",
+  "eqTarget.diffLine": "Linje",
+  "eqTarget.diffBand": "Bånd",
+  "eqTarget.smoothed": "Utjevnet",
+  "eqTarget.eqCurveShort": "EQ-kurve",
+  "eqTarget.srcByName": "Måling: {owner} · AutoEq, hodetelefon med samme navn",
+  "eqTarget.noMeasSetting": "Det finnes ingen målt kurve for denne innstillingen.",
+  "opra.measFailed": "EQ-en er lastet inn, men målingen kom ikke denne gangen."
 }

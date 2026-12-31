@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "escolha uma curva-alvo",
   "eqTarget.fileTarget": "Alvo do AutoEq para esta medição",
   "eqTarget.grpRig": "Adequado a esta medição (AutoEq)",
-  "eqTarget.srcBoth": "Medição e alvo: AutoEq",
-  "eqTarget.srcMeas": "Medição: AutoEq",
+  "eqTarget.srcMeas": "Medição: {owner} · AutoEq",
   "eqTarget.srcTarget": "Alvo: AutoEq",
   "eqTarget.calcNote": "O resultado esperado é calculado: é a soma da medição e do EQ, não foi medido de novo. Seu fone pode ser diferente do exemplar medido.",
   "eqTarget.recommendedNote": "Não é possível determinar com certeza para qual alvo este EQ foi feito. Aqui é exibida a curva-alvo recomendada para o equipamento de medição.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Ainda não salvo",
   "library.unsavedTitle": "Alterações não salvas",
   "library.unsavedDesc": "Você alterou a lista de pastas. Salvar antes de fechar?",
-  "library.unsavedDiscard": "Descartar"
+  "library.unsavedDiscard": "Descartar",
+  "eqTarget.measuredRaw": "Medido (bruto)",
+  "eqTarget.after": "Após EQ",
+  "eqTarget.diff": "Desvio",
+  "eqTarget.diffStyle": "Apresentação do desvio",
+  "eqTarget.diffLine": "Linha",
+  "eqTarget.diffBand": "Faixa",
+  "eqTarget.smoothed": "Suavizado",
+  "eqTarget.eqCurveShort": "Curva EQ",
+  "eqTarget.srcByName": "Medição: {owner} · AutoEq, auscultador com o mesmo nome",
+  "eqTarget.noMeasSetting": "Não há curva medida para esta definição.",
+  "opra.measFailed": "O EQ foi carregado, mas a medição não chegou desta vez."
 }

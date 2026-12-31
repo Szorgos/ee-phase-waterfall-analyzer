@@ -40,6 +40,8 @@ export interface TargetBandTokens {
   isDark?: boolean;
   /** Az aktív cél színe (`--series-4`): folytonos középvonal és halvány kitöltés. Nélküle semleges, szaggatott. */
   active?: string;
+  /** Fejhallgató-mérés mellett az aktív cél vastag, áttetsző vonal, kitöltés nélkül. */
+  thick?: boolean;
 }
 
 export interface DrawTargetBandsInput {
@@ -95,7 +97,8 @@ export function drawTargetBands(input: DrawTargetBandsInput): number {
     const dash = TARGET_BAND_DASHES[idx] ?? TARGET_BAND_DASHES[0]!;
 
     // 1. Kitöltés kizárólag az aktív sávnál (R20: semleges --ink-muted, kis átlátszósággal)
-    if (band.active) {
+    const thick = Boolean(activeColor && tokens.thick);
+    if (band.active && !thick) {
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(pts[0]!.x, pts[0]!.yHi);
@@ -129,8 +132,8 @@ export function drawTargetBands(input: DrawTargetBandsInput): number {
     // 3. Szaggatott középvonal (minden sávnál eltérő mintával)
     ctx.save();
     ctx.strokeStyle = activeColor ?? tokens.inkMuted;
-    ctx.lineWidth = activeColor ? 1.9 : band.active ? 1.6 : 1.3;
-    ctx.globalAlpha = activeColor ? 1 : band.active ? 0.85 : 0.62;
+    ctx.lineWidth = thick ? 7 : activeColor ? 1.9 : band.active ? 1.6 : 1.3;
+    ctx.globalAlpha = thick ? 0.6 : activeColor ? 1 : band.active ? 0.85 : 0.62;
     ctx.setLineDash(activeColor ? [] : [...dash]);
     ctx.beginPath();
     ctx.moveTo(pts[0]!.x, pts[0]!.yC);

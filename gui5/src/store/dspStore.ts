@@ -122,7 +122,7 @@ import {
   computeOverlayExtent,
   readRoomMeasurementSnapshot,
 } from "@/dsp/eqTargetOverlay";
-import { eqCurveExtent, fitDbView, visibleUBounds } from "@/dsp/eqView";
+import { eqChartRange, eqCurveExtent, fitDbView, visibleUBounds } from "@/dsp/eqView";
 import { loadFreqRange, makeFreqAxis, saveFreqRange, type FreqRangeId } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -677,6 +677,8 @@ export interface DspState {
   eqPanCenterU: number;
   /** Választott frekvenciatartomány (közös a 4 vászonra: EQ, modul, Way EQ, vízesés; alap: 1 Hz–24 kHz log) */
   eqFreqRange: FreqRangeId;
+  eqFreqRangePicked: boolean;
+  eqHeldAxis: FreqRangeId | null;
   /** Mély / Közép / Magas sávcímke-csík az EQ-vászon fölött (alapból be, mentett) */
   showBandLabelsEq: boolean;
   eqExpanded: boolean;
@@ -1652,6 +1654,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   eqZoomX: DEFAULT_EQ_ZOOM,
   eqPanCenterU: 0.5,
   eqFreqRange: loadFreqRange(),
+  eqFreqRangePicked: false,
+  eqHeldAxis: null,
   showBandLabelsEq: readBoolStorage(STORAGE_BAND_LABELS_EQ, true),
   eqExpanded: false,
   compareCurves: [],
@@ -2101,14 +2105,17 @@ export const useDspStore = create<DspState>((set, get) => ({
       patch.eqZoomX !== undefined
         ? { ...patch, eqZoomX: clamp(patch.eqZoomX, 1, 8) }
         : patch;
-    set(nextPatch);
+    // Nagyítás kezdetén a most látott tengelyt tartjuk meg
+    const s = get();
+    const zoomStarts = s.eqZoomX <= 1.001 && (nextPatch.eqZoomX ?? 1) > 1.001;
+    set(zoomStarts ? { ...nextPatch, eqHeldAxis: shownEqRange(s) } : nextPatch);
     // Az „Auto” bekapcsolásakor azonnal igazít (kivéve, ha ugyanez a hívás kifejezett tartományt is ad, pl. „Reset”)
     if (nextPatch.eqAutoFit === true && !wasAuto && nextPatch.eqDbRange === undefined) get().fitEqView();
   },
 
   setEqFreqRange: (range) => {
     saveFreqRange(range);
-    set({ eqFreqRange: range, eqZoomX: 1, eqPanCenterU: 0.5 });
+    set({ eqFreqRange: range, eqFreqRangePicked: true, eqHeldAxis: null, eqZoomX: 1, eqPanCenterU: 0.5 });
     get().autoFitEqView();
   },
 
@@ -2124,7 +2131,9 @@ export const useDspStore = create<DspState>((set, get) => ({
   setEqDraggingBand: (dragging) => {
     const was = get().eqDraggingBand;
     if (was === dragging) return;
-    set({ eqDraggingBand: dragging });
+    // Húzás közben a tengely nem válthat a pötty alatt
+    const hold = dragging && get().eqZoomX <= 1.001 ? { eqHeldAxis: shownEqRange(get()) } : {};
+    set({ eqDraggingBand: dragging, ...hold });
     if (was && !dragging && get().eqAutoFit) {
       get().autoFitEqView();
     }
@@ -2222,7 +2231,7 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   fitEqView: () => {
     const s = get();
-    const axis = makeFreqAxis(s.eqFreqRange);
+    const axis = makeFreqAxis(shownEqRange(s));
     const { uMin, uMax } = visibleUBounds(s.eqZoomX, s.eqPanCenterU);
     const split = s.eqSplit;
     const activeR = split && s.eqActiveChannel === "R";
@@ -2263,8 +2272,16 @@ export const useDspStore = create<DspState>((set, get) => ({
         sampleRate: sr,
         filterResponse: liveFilterResponse(s.modules.convolver, s.ir, s.irCurve, split ? (activeR ? "R" : "L") : "both"),
         soloMeasurement: true,
+        smoothed: ovState.smoothed,
       });
-      const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2, ovState.visibility);
+      const ovExt = computeOverlayExtent(
+        overlay,
+        axis.toF(uMin),
+        axis.toF(uMax),
+        sr / 2,
+        ovState.visibility,
+        ovState.diffStyle
+      );
       if (ovExt && eqHidden) {
         // Az EQ görbéje nincs a képen: a skála csak a látható görbékhez igazodik
         ({ lo, hi } = ovExt);
@@ -3393,6 +3410,11 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 }));
 
+/** Az EQ-grafikon most látható tengelye (lásd eqChartRange). */
+export function shownEqRange(s: DspState): FreqRangeId {
+  return eqChartRange(s, headphoneMeasurementShown(useTargetOverlayStore.getState(), useTargetLibrary.getState().items));
+}
+
 /**
  * A grafikonon most látható cél a profil mezőjének alakjában (G3d). A saját célgörbe fajtájához a céltár kell
  * (a felület saját tárolójából, hálózat nélkül).
@@ -3442,6 +3464,7 @@ export function patchProfileCurves(name: string, item: IndexItemLike, curves: Au
       path: item.path,
       source: item.source,
       ...(curves.exact ? { target: id } : { recommended: true }),
+      ...(known.byName ? { byName: true } : {}),
     },
   };
   // Az ajánlott célt a pontos leváltja (újrapróbálás után); a felhasználó választása marad
@@ -3449,6 +3472,13 @@ export function patchProfileCurves(name: string, item: IndexItemLike, curves: Au
   const guessed = known.recommended && target?.id === `autoeq:${recommendedTargetName(item)}`;
   if (!target || (guessed && curves.exact)) entry.target = { id, kind: autoEqTargetKind(curves.targetName) };
   storeEntry(name, entry);
+}
+
+/** Más forrású (OPRA) beállításhoz név alapján talált AutoEq-mérés a profilba. */
+export function pairProfileMeasurement(name: string, item: IndexItemLike): void {
+  const cur = useDspStore.getState().presetsDoc.presets[name];
+  if (!cur) return;
+  storeEntry(name, { ...cur, measurement: { name: item.name, path: item.path, source: item.source, byName: true } });
 }
 
 /** Mérés felvétele az aktív, mérés nélküli profilhoz (a „Cél” menü gombja). Hamis: nincs olyan profil, amibe kerülhetne. */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { niceTicks, tickLabel } from "@/components/chart/chartModel";
 import { useChartPrefs } from "@/components/chart/chartPrefs";
@@ -21,6 +21,7 @@ import {
 } from "@/dsp/eqTargetOverlay";
 import { EQ_ZOOM_MAX, fitDbView, isCurveOutOfView, visibleUBounds } from "@/dsp/eqView";
 import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
+import { interpolateLogF } from "@/dsp/headphoneTarget";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import {
@@ -28,6 +29,7 @@ import {
   EQ_BAND_UNDO_TOAST_TAG,
   liveEqMode,
   liveFilterResponse,
+  shownEqRange,
   useDspStore,
 } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -39,6 +41,7 @@ import { currentGfx, prefersReducedMotion } from "@/utils/hostEnv";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
 import type { EqCompareCursorReadout } from "./CompareCurves";
+import { useEqChartRange } from "./useEqChartRange";
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -142,6 +145,7 @@ export function EqSpectrumCanvas({
   const eqZoomX = useDspStore((s) => s.eqZoomX);
   const eqPanCenterU = useDspStore((s) => s.eqPanCenterU);
   const eqFreqRange = useDspStore((s) => s.eqFreqRange);
+  const chartRange = useEqChartRange();
   const eqExpanded = useDspStore((s) => s.eqExpanded);
   const compareCurves = useDspStore((s) => s.compareCurves);
   const compareDiffMode = useDspStore((s) => s.compareDiffMode);
@@ -187,8 +191,12 @@ export function EqSpectrumCanvas({
   const eqWithMeasurement = useTargetOverlayStore((s) => s.showEqWithMeasurement);
   const nodesHidden = hpShown && !eqWithMeasurement;
   const showEqCurve = hpShown ? eqWithMeasurement : plainEqCurve;
-  const curveDrawRef = useRef({ curveVis, nodesHidden, showEqCurve });
-  curveDrawRef.current = { curveVis, nodesHidden, showEqCurve };
+  const diffStyle = useTargetOverlayStore((s) => s.diffStyle);
+  const smoothed = useTargetOverlayStore((s) => s.smoothed);
+  const curveDrawRef = useRef({ curveVis, nodesHidden, showEqCurve, diffStyle });
+  curveDrawRef.current = { curveVis, nodesHidden, showEqCurve, diffStyle };
+  /** Az egér alatti leolvasó helye (csak fejhallgató-mérés mellett). */
+  const [hover, setHover] = useState<{ x: number; freq: number; flip: boolean } | null>(null);
   const roomResult = useToolsStore((s) => s.room.result);
   const roomTarget = useToolsStore((s) => s.room.target);
   const roomBassDb = useToolsStore((s) => s.room.bassDb);
@@ -223,6 +231,7 @@ export function EqSpectrumCanvas({
       sampleRate,
       filterResponse: filterIr,
       soloMeasurement: !isFilter,
+      smoothed: isFilter || smoothed,
     });
   }, [
     isFilter,
@@ -240,6 +249,7 @@ export function EqSpectrumCanvas({
     roomTrebleDb,
     roomKneeHz,
     ownHpCurve,
+    smoothed,
     bands,
     bandsR,
     eqSplit,
@@ -281,7 +291,7 @@ export function EqSpectrumCanvas({
 
   // Tartományon kívüli sávok szélső jelölői (J2: 20 Hz–20 kHz nézetben vagy nagyítva se tűnjön el sáv)
   const edgeBands = useMemo(() => {
-    const axis = makeFreqAxis(eqFreqRange);
+    const axis = makeFreqAxis(chartRange);
     const { uMin, uMax } = visibleUBounds(eqZoomX, eqPanCenterU);
     const visMinF = axis.toF(uMin);
     const visMaxF = axis.toF(uMax);
@@ -294,7 +304,7 @@ export function EqSpectrumCanvas({
       else if (b.freq > visMaxF + 1e-3) right.push({ idx, freq: b.freq });
     });
     return { left, right };
-  }, [bands, bandsR, eqSplit, eqActiveChannel, eqFreqRange, eqZoomX, eqPanCenterU]);
+  }, [bands, bandsR, eqSplit, eqActiveChannel, chartRange, eqZoomX, eqPanCenterU]);
 
   // Koordináta-átváltók a mindenkori állapotból
   const getAxisBounds = () => {
@@ -315,7 +325,7 @@ export function EqSpectrumCanvas({
         dbCenter: (cv.y[0] + cv.y[1]) / 2,
       };
     }
-    const axis = makeFreqAxis(s.eqFreqRange);
+    const axis = makeFreqAxis(shownEqRange(s));
     const { uMin, uMax, visSpan, centerU } = visibleUBounds(s.eqZoomX, s.eqPanCenterU);
     return {
       axis,
@@ -568,7 +578,36 @@ export function EqSpectrumCanvas({
     const overlay = targetOverlayRef.current;
     const plotRect = { x: padL, y: padT, w: plotW, h: plotH };
     const vis = fd.isFilter ? { measured: true, target: true, expected: true } : curveDrawRef.current.curveVis;
+    const hp = !fd.isFilter && overlay.measurementSource === "headphone";
+    const diffColor = cs.getPropertyValue("--series-5").trim() || "#ff7fb5";
+    const targetColor = cs.getPropertyValue("--series-4").trim() || undefined;
+    const diffDb = hp && vis.diff ? (overlay.expected?.diffDb ?? null) : null;
+    /** Egy görbe pontjai a rácson, a Nyquist-határig. */
+    const tracePts = (freq: readonly number[], db: readonly number[]): Array<[number, number]> => {
+      const out: Array<[number, number]> = [];
+      for (let i = 0; i < freq.length && freq[i]! <= nyquist; i++) out.push([freqToX(freq[i]!), dbToY(db[i]!)]);
+      return out;
+    };
     if (overlay.mode !== "none") {
+      // Sáv: a mért és a célgörbe közti terület, minden görbe alatt
+      if (diffDb && curveDrawRef.current.diffStyle === "band") {
+        const e = overlay.expected!;
+        const pts = [
+          ...tracePts(e.freq, e.measuredNormDb),
+          ...tracePts(e.freq, overlay.activeBand!.center).reverse(),
+        ];
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL, padT, plotW, plotH);
+        ctx.clip();
+        ctx.beginPath();
+        for (const [x, y] of pts) ctx.lineTo(x, y);
+        ctx.closePath();
+        ctx.fillStyle = diffColor;
+        ctx.globalAlpha = 0.24;
+        ctx.fill();
+        ctx.restore();
+      }
       if (vis.target) drawTargetBands({
         ctx,
         plot: plotRect,
@@ -578,7 +617,8 @@ export function EqSpectrumCanvas({
         tokens: {
           inkMuted,
           isDark: isDarkTheme,
-          active: fd.isFilter ? undefined : cs.getPropertyValue("--series-4").trim() || undefined,
+          active: fd.isFilter ? undefined : targetColor,
+          thick: hp,
         },
         maxFreqHz: nyquist,
       });
@@ -605,9 +645,21 @@ export function EqSpectrumCanvas({
               ctx.lineTo(x, y);
             }
           }
-          ctx.strokeStyle = inkMuted;
+          ctx.strokeStyle = hp ? inkColor : inkMuted;
           ctx.lineWidth = fd.isFilter ? 1.4 : 1.8;
-          if (!fd.isFilter) ctx.setLineDash([6, 4]);
+          if (!fd.isFilter && !hp) ctx.setLineDash([6, 4]);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (diffDb && curveDrawRef.current.diffStyle === "line") {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(padL, padT, plotW, plotH);
+          ctx.clip();
+          ctx.beginPath();
+          for (const [x, y] of tracePts(overlay.expected.freq, diffDb)) ctx.lineTo(x, y);
+          ctx.strokeStyle = diffColor;
+          ctx.lineWidth = 2;
           ctx.stroke();
           ctx.restore();
         }
@@ -890,7 +942,8 @@ export function EqSpectrumCanvas({
       ctx.lineTo(ptsMag[ptsMag.length - 1]![0], zeroY);
       ctx.closePath();
       ctx.fillStyle = eqLineColor;
-      ctx.globalAlpha = eqBypassed ? 0.05 : 0.18;
+      // Fejhallgató-mérés mellett az EQ görbéje szaggatott vonal, kitöltés nélkül
+      ctx.globalAlpha = hp ? 0 : eqBypassed ? 0.05 : 0.18;
       ctx.fill();
       ctx.globalAlpha = 1;
 
@@ -906,7 +959,7 @@ export function EqSpectrumCanvas({
       if (eqBypassed) {
         ctx.globalAlpha = 0.42;
         ctx.setLineDash([6, 4]);
-      }
+      } else if (hp) ctx.setLineDash([6, 4]);
       ctx.stroke();
       ctx.restore();
     }
@@ -942,9 +995,9 @@ export function EqSpectrumCanvas({
       }
     }
 
-    // Kurzor függőleges vonala (J3 összevetésnél)
+    // Kurzor függőleges vonala (J3 összevetésnél és a fejhallgató-leolvasónál)
     const cx = cursorXRef.current;
-    if (cx !== null && cx >= padL && cx <= padL + plotW && st.compareCurves.length > 0) {
+    if (cx !== null && cx >= padL && cx <= padL + plotW && (st.compareCurves.length > 0 || hp)) {
       ctx.save();
       ctx.strokeStyle = inkSubtle;
       ctx.globalAlpha = 0.5;
@@ -955,6 +1008,23 @@ export function EqSpectrumCanvas({
       ctx.lineTo(Math.round(cx) + 0.5, padT + plotH);
       ctx.stroke();
       ctx.restore();
+      const e = overlay.expected;
+      if (hp && e && xToFreq(cx) <= nyquist) {
+        const dots: Array<[boolean, readonly number[] | undefined, string]> = [
+          [vis.measured, e.measuredNormDb, inkColor],
+          [vis.target, overlay.activeBand?.center, targetColor ?? inkMuted],
+          [vis.expected, e.expectedDb, accentColor],
+        ];
+        for (const [on, db, color] of dots) {
+          if (!on || !db) continue;
+          const y = dbToY(interpolateLogF({ freq: e.freq, db: [...db] }, [xToFreq(cx)])[0]!);
+          if (y < padT || y > padT + plotH) continue;
+          ctx.beginPath();
+          ctx.arc(cx, y, 4, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
+      }
     }
 
     // 4. Interaktív sáv-csomópontok + látható sávpontok min/max bevonása a J1 ellenőrzésbe
@@ -996,7 +1066,7 @@ export function EqSpectrumCanvas({
 
     // 5. J1 önjavítás és `data-attn` jelzés (4.x `drawEq` szabálya, kiterjesztve a látható J4 célsávval)
     if (overlay.mode !== "none") {
-      const ovExt = computeOverlayExtent(overlay, visMinF, visMaxF, nyquist, vis);
+      const ovExt = computeOverlayExtent(overlay, visMinF, visMaxF, nyquist, vis, curveDrawRef.current.diffStyle);
       if (ovExt) {
         if (ovExt.lo < drawnLo) drawnLo = ovExt.lo;
         if (ovExt.hi > drawnHi) drawnHi = ovExt.hi;
@@ -1100,6 +1170,7 @@ export function EqSpectrumCanvas({
     selectedBandIndex,
     showEqCurve,
     curveVis,
+    diffStyle,
     nodesHidden,
     showDelay,
     showPhase,
@@ -1108,7 +1179,7 @@ export function EqSpectrumCanvas({
     eqAutoFit,
     eqZoomX,
     eqPanCenterU,
-    eqFreqRange,
+    chartRange,
     eqExpanded,
     compareCurves,
     compareDiffMode,
@@ -1251,17 +1322,16 @@ export function EqSpectrumCanvas({
     const c = toCanvasCoords(e.clientX, e.clientY);
     const drag = dragRef.current;
     if (!drag) {
-      if (
-        useDspStore.getState().compareCurves.length > 0 &&
-        c.x >= c.padL &&
-        c.x <= c.padL + c.plotW
-      ) {
+      const inPlot = c.x >= c.padL && c.x <= c.padL + c.plotW;
+      if ((useDspStore.getState().compareCurves.length > 0 || hpShown) && inPlot) {
         cursorXRef.current = c.x;
         emitCursorReadout(c.x, c.freq);
         requestPaint();
       }
+      setHover(hpShown && inPlot ? { x: c.x, freq: c.freq, flip: c.x > c.padL + c.plotW / 2 } : null);
       return;
     }
+    setHover(null);
 
     if (drag.kind === "node") {
       const nextFreq = Math.round(clamp(c.freq, 10, 24000));
@@ -1506,6 +1576,30 @@ export function EqSpectrumCanvas({
     }
   };
 
+  /** A leolvasó sorai az egér alatti frekvencián (a kapcsolók állásától függetlenül minden meglévő érték). */
+  const readout = (() => {
+    const e = targetOverlay.expected;
+    if (!hover || !hpShown || !e || hover.freq > sampleRate / 2) return null;
+    const num = new Intl.NumberFormat(lang, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      signDisplay: "exceptZero",
+    });
+    const hz = new Intl.NumberFormat(lang, { maximumFractionDigits: hover.freq >= 1000 ? 1 : 0 });
+    const rows: Array<[string, string, readonly number[] | null | undefined, string]> = [
+      ["measured", t("eqTarget.measured"), e.measuredNormDb, "--ink"],
+      ["target", t("eqTarget.btn"), targetOverlay.activeBand?.center, "--series-4"],
+      ["diff", t("eqTarget.diff"), e.diffDb, "--series-5"],
+      ["after", t(convOn ? "eqTarget.expected" : "eqTarget.after"), e.expectedDb, "--accent-text"],
+    ];
+    return {
+      title: hover.freq >= 1000 ? `${hz.format(hover.freq / 1000)} kHz` : `${hz.format(hover.freq)} Hz`,
+      rows: rows.flatMap(([id, label, db, color]) =>
+        db ? [{ id, label, color, value: `${num.format(interpolateLogF({ freq: e.freq, db: [...db] }, [hover.freq])[0]!)} dB` }] : []
+      ),
+    };
+  })();
+
   return (
     <div
       dir="ltr"
@@ -1526,6 +1620,7 @@ export function EqSpectrumCanvas({
             : [
                 targetOverlay.expected && curveVis.measured && "measured",
                 targetOverlay.bands.length > 0 && curveVis.target && "target",
+                hpShown && curveVis.diff && targetOverlay.expected?.diffDb && `diff-${diffStyle}`,
                 targetOverlay.expected && curveVis.expected && "expected",
                 showEqCurve && "eq",
               ]
@@ -1541,6 +1636,7 @@ export function EqSpectrumCanvas({
         onPointerCancel={handlePointerCancel}
         onPointerLeave={() => {
           focusedRef.current = false;
+          setHover(null);
           if (cursorXRef.current !== null) {
             cursorXRef.current = null;
             onCursorReadoutRef.current?.(null);
@@ -1552,6 +1648,23 @@ export function EqSpectrumCanvas({
         onKeyDown={handleKeyDown}
         onContextMenu={(e) => e.preventDefault()}
       />
+
+      {readout && hover && (
+        <div
+          className="aq-eq-readout"
+          data-testid="eq-hp-readout"
+          style={hover.flip ? { right: `calc(100% - ${hover.x - 14}px)` } : { left: hover.x + 14 }}
+        >
+          <b>{readout.title}</b>
+          {readout.rows.map((r) => (
+            <span key={r.id} data-testid={`eq-hp-readout-${r.id}`}>
+              <i style={{ background: `var(${r.color})` }} aria-hidden="true" />
+              <span>{r.label}</span>
+              <span>{r.value}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Tartományon kívüli sávok szélső jelölői (J2: bal és jobb szél, kattintásra kijelölhetők) */}
       {!isFilter && !nodesHidden && edgeBands.left.length > 0 && (

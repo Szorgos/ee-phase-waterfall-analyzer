@@ -4692,8 +4692,7 @@
   "eqTarget.choose": "kies een doelcurve",
   "eqTarget.fileTarget": "AutoEq-doel voor deze meting",
   "eqTarget.grpRig": "Passend bij deze meting (AutoEq)",
-  "eqTarget.srcBoth": "Meting en doel: AutoEq",
-  "eqTarget.srcMeas": "Meting: AutoEq",
+  "eqTarget.srcMeas": "Meting: {owner} · AutoEq",
   "eqTarget.srcTarget": "Doel: AutoEq",
   "eqTarget.calcNote": "Het verwachte resultaat is berekend: de som van de meting en de EQ, niet opnieuw gemeten. Jouw koptelefoon kan afwijken van het gemeten exemplaar.",
   "eqTarget.recommendedNote": "Het is niet met zekerheid vast te stellen voor welk doel deze EQ is gemaakt. Hier zie je de doelcurve die voor de meetopstelling wordt aanbevolen.",
@@ -5073,5 +5072,16 @@
   "library.unsavedChanges": "Nog niet opgeslagen",
   "library.unsavedTitle": "Niet-opgeslagen wijzigingen",
   "library.unsavedDesc": "Je hebt de mappenlijst gewijzigd. Opslaan vóór het sluiten?",
-  "library.unsavedDiscard": "Verwerpen"
+  "library.unsavedDiscard": "Verwerpen",
+  "eqTarget.measuredRaw": "Gemeten (ruw)",
+  "eqTarget.after": "Na EQ",
+  "eqTarget.diff": "Afwijking",
+  "eqTarget.diffStyle": "Weergave van de afwijking",
+  "eqTarget.diffLine": "Lijn",
+  "eqTarget.diffBand": "Band",
+  "eqTarget.smoothed": "Afgevlakt",
+  "eqTarget.eqCurveShort": "EQ-curve",
+  "eqTarget.srcByName": "Meting: {owner} · AutoEq, hoofdtelefoon met dezelfde naam",
+  "eqTarget.noMeasSetting": "Voor deze instelling is er geen gemeten curve.",
+  "opra.measFailed": "De EQ is geladen, maar de meting kwam deze keer niet binnen."
 }
