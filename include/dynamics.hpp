@@ -694,10 +694,10 @@ private:
 
         /** Tartósan visszatért-e a jel a megjegyzett átlag közelébe. A szótagok közti szünet nem nulláz. */
         bool returned(double levelDb, double dtSec) noexcept {
-            const bool near = levelDb > memRef - kReturnNearDb;
-            if (retNearSec <= 0.0 && !near) return false;
+            const bool closeBy = levelDb > memRef - kReturnNearDb;
+            if (retNearSec <= 0.0 && !closeBy) return false;
             retSpanSec += dtSec;
-            if (near) {
+            if (closeBy) {
                 retNearSec += dtSec;
                 retGapSec = 0.0;
                 return retSpanSec >= kReturnSpanSec && retNearSec >= kReturnNearSec;
