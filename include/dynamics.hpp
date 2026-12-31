@@ -38,7 +38,17 @@ constexpr double kRefStartSec = 3.0;      // új felvétel elején eddig minden 
 constexpr double kRefLowHoldSec = 15.0;   // ennyi folyamatos halk jel után kezd áttérni az új szintre
 constexpr double kRefUnlockTauSec = 3.5;  // sima áttérés időállandója (15 s alatt <0,5 dB-re ér)
 constexpr double kRefAboveResetSec = 1.0; // ennyi folyamatos hangos jel nullázza a 15 s-os számlálót
+constexpr double kRefLowLeak = 4.0;       // az átlagot elérő hang ennyiszeres sebességgel törli a halk időt (átállás előtt)
 constexpr double kRefUnlockLeak = 0.25;   // áttérés közben a hangos idő ennyiszeres sebességgel felejtődik
+// Visszatérés halk jelenet után: az átálláskor megjegyzett átlag közelébe tartósan visszatérő jel a régi átlagot kapja vissza
+constexpr double kReturnNearDb = 3.0;     // „közel”: a jel legfeljebb ennyivel halkabb a megjegyzett átlagnál
+constexpr double kReturnMinDropDb = 3.0;  // ennél kisebb süllyedést nem kell visszaállítani
+constexpr double kReturnSpanSec = 1.05;   // az első közeli hang óta ennyi időnek kell eltelnie (1 s-nál rövidebb esemény nem elég),
+constexpr double kReturnNearSec = 0.5;    // ebből összesen ennyi legyen közeli (a szótagok közti szünet nem nulláz),
+constexpr double kReturnGapSec = 0.5;     // de ennél hosszabb szünet után elölről kezdődik
+constexpr double kReturnTauSec = 0.1;     // az átlag visszamenetelének időállandója
+constexpr double kReturnSec = 0.6;        // ennyi ideig tart a visszaállás,
+constexpr double kReturnReleaseSec = 0.15; // és közben az erősítés visszatérése legfeljebb ilyen lassú
 constexpr double kDetTauSec = 0.020;      // 20 ms RMS figyelés
 constexpr double kCurveDeadbandDb = 3.0;  // ±3 dB-en belül nem nyúl hozzá
 constexpr double kNoiseFadeSpanDb = 15.0; // zajhatár fölötti fokozatos átmenet (45 - 30 = 15 dB)
@@ -671,6 +681,31 @@ private:
         double startSec = 0.0;
         bool hasRef = false;
         bool unlocking = false;
+        // A halk jelenet előtti átlag (és súlya), a visszatérés figyelése és a folyamatban lévő visszaállás
+        double memRef = 0.0, memW = 0.0;
+        double retSpanSec = 0.0, retNearSec = 0.0, retGapSec = 0.0, returnSec = 0.0;
+        bool hasMem = false;
+        bool returning = false;
+
+        void forgetReturn() noexcept {
+            retSpanSec = retNearSec = retGapSec = returnSec = 0.0;
+            returning = false;
+        }
+
+        /** Tartósan visszatért-e a jel a megjegyzett átlag közelébe. A szótagok közti szünet nem nulláz. */
+        bool returned(double levelDb, double dtSec) noexcept {
+            const bool near = levelDb > memRef - kReturnNearDb;
+            if (retNearSec <= 0.0 && !near) return false;
+            retSpanSec += dtSec;
+            if (near) {
+                retNearSec += dtSec;
+                retGapSec = 0.0;
+                return retSpanSec >= kReturnSpanSec && retNearSec >= kReturnNearSec;
+            }
+            retGapSec += dtSec;
+            if (retGapSec > kReturnGapSec) forgetReturn();
+            return false;
+        }
 
         void reset() noexcept {
             acc = 0.0;
@@ -681,9 +716,37 @@ private:
             startSec = 0.0;
             hasRef = false;
             unlocking = false;
+            memRef = memW = 0.0;
+            hasMem = false;
+            forgetReturn();
         }
 
-        double update(double levelDb, double dtSec, double aRef, double aUnlock) noexcept {
+        double update(double levelDb, double dtSec, double aRef, double aUnlock, double aReturn) noexcept {
+            if (hasMem && !returning) {
+                if (memRef - ref > kReturnMinDropDb) {
+                    returning = returned(levelDb, dtSec);
+                } else {
+                    forgetReturn();
+                    if (!unlocking) hasMem = false; // az átlag magától visszaért
+                }
+            }
+            if (returning) {
+                // Sima visszamenetel a megjegyzett értékre (fölé soha), a végén az akkori súllyal folytatva
+                ref = aReturn * ref + (1.0 - aReturn) * memRef;
+                returnSec += dtSec;
+                const bool done = returnSec >= kReturnSec;
+                if (done) ref = memRef;
+                w = memW;
+                acc = ref * w;
+                unlocking = false;
+                lowTimeSec = 0.0;
+                aboveTimeSec = 0.0;
+                if (done) {
+                    hasMem = false;
+                    forgetReturn();
+                }
+                return ref;
+            }
             if (levelDb <= kSilenceFloorDb) {
                 return hasRef ? ref : kDefaultRefDb; // csendben áll
             }
@@ -721,6 +784,8 @@ private:
                 w = w * aRef + 1.0;
                 ref = acc / w;
                 aboveTimeSec += dtSec;
+                // Az átlagot elérő hang a halk időt fokozatosan törli: a beszéd rövid szünetei nem adódnak össze átállássá
+                if (levelDb >= ref) lowTimeSec = std::max(0.0, lowTimeSec - kRefLowLeak * dtSec);
                 if (aboveTimeSec >= kRefAboveResetSec) {
                     lowTimeSec = 0.0;
                 }
@@ -730,6 +795,11 @@ private:
                 if (lowTimeSec >= kRefLowHoldSec) {
                     aboveTimeSec = 0.0;
                     unlocking = true;
+                    if (!hasMem || ref > memRef) {
+                        memRef = ref;
+                        memW = w;
+                        hasMem = true;
+                    }
                 }
             }
             return ref;
@@ -744,6 +814,8 @@ private:
         aRel_ = std::exp(-dt / (static_cast<double>(params_.releaseMs) * 1e-3));
         aRef_ = std::exp(-dt / kRefTauSec);
         aUnlock_ = std::exp(-dt / kRefUnlockTauSec);
+        aReturn_ = std::exp(-dt / kReturnTauSec);
+        aReturnRel_ = std::exp(-dt / kReturnReleaseSec);
     }
 
     void designSidechainFilters() noexcept {
@@ -805,7 +877,7 @@ private:
         outAcc_ = 0.0;
         if (!std::isfinite(outEnv_) || outEnv_ < 1e-30) outEnv_ = 1e-30;
         outLevelDb_ = 10.0 * std::log10(outEnv_ + 1e-12);
-        const double wideRefNow = wideRef_.update(wideLevelDb_, stepDtSec_, aRef_, aUnlock_);
+        const double wideRefNow = wideRef_.update(wideLevelDb_, stepDtSec_, aRef_, aUnlock_, aReturn_);
 
         const double masterAmt = static_cast<double>(params_.amountPct) * 0.01;
         bool nowAllZero = true;
@@ -821,7 +893,7 @@ private:
             if (!std::isfinite(bandEnv_[bi]) || bandEnv_[bi] < 1e-30) bandEnv_[bi] = 1e-30;
             bandLevelDb_[bi] = 10.0 * std::log10(bandEnv_[bi] + 1e-12);
 
-            const double refDb = bandRef_[bi].update(bandLevelDb_[bi], stepDtSec_, aRef_, aUnlock_);
+            const double refDb = bandRef_[bi].update(bandLevelDb_[bi], stepDtSec_, aRef_, aUnlock_, aReturn_);
             const double bandAmt = (params_.enabled && params_.bandEnabled[bi])
                                        ? masterAmt * (static_cast<double>(params_.bandAmountPct[bi]) * 0.01)
                                        : 0.0;
@@ -859,7 +931,8 @@ private:
                                       : want[bi];
 
             const double prevG = bandGainDb_[bi];
-            const double c = (wantDb < prevG) ? aAtt_ : aRel_;
+            const double rel = bandRef_[bi].returning ? std::min(aRel_, aReturnRel_) : aRel_;
+            const double c = (wantDb < prevG) ? aAtt_ : rel;
             double nextG = c * prevG + (1.0 - c) * wantDb;
             if (!std::isfinite(nextG) || (std::fabs(wantDb) < 1e-9 && std::fabs(nextG) < 1e-5)) {
                 nextG = 0.0;
@@ -936,7 +1009,7 @@ private:
 
     // Időállandók (stepSamples_ lépésközre)
     double stepDtSec_ = 16.0 / 48000.0;
-    double aDet_ = 0.0, aAtt_ = 0.0, aRel_ = 0.0, aRef_ = 0.0, aUnlock_ = 0.0;
+    double aDet_ = 0.0, aAtt_ = 0.0, aRel_ = 0.0, aRef_ = 0.0, aUnlock_ = 0.0, aReturn_ = 0.0, aReturnRel_ = 0.0;
 
     // Be/kikapcsolás és sávszámváltás átúsztatása
     size_t fadeLen_ = 480;
