@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQカーブ",
   "eqTarget.srcByName": "測定：{owner} · AutoEq、同じ名前のヘッドホン",
   "eqTarget.noMeasSetting": "この設定の測定カーブはありません。",
-  "opra.measFailed": "EQは読み込まれましたが、今回は測定データを取得できませんでした。"
+  "opra.measFailed": "EQは読み込まれましたが、今回は測定データを取得できませんでした。",
+  "eqFor.mark": "{name} · このEQの目標",
+  "eqFor.nocurve": "このEQは{target}ターゲット向けに作られています。そのカーブはここでは利用できません。",
+  "eqFor.unsure": "このEQがどのターゲット向けに作られたかは分かりません。",
+  "eqFor.other": "このEQは{target}ターゲット向けに作られているため、このカーブとは異なる場合があります。",
+  "eqFor.variant": "このEQは別の仕様向けです（{detail}）。測定は基本モデルのものです。",
+  "eqFor.low": "EQは最も低い低音を意図的にそれ以上持ち上げないため、そこではカーブがターゲットを下回ります。",
+  "eqFor.make": "このターゲット向けのEQを作る",
+  "eqFor.sgConsumer": "SoundGuys（一般向け）",
+  "eqFor.sgStudio": "SoundGuys（スタジオ）",
+  "eqFor.df5128": "5128拡散音場",
+  "eqFor.harmanIem": "Harman（インイヤー）",
+  "opra.target": "ターゲット: {name}",
+  "opra.measuredBy": "測定: {owner}"
 }

@@ -161,7 +161,7 @@ describe("betöltés az AutoEq-listából", () => {
     await loadFromList(IEM);
     await curvesDone();
     expect(readProfileTarget(active())).toEqual({ id: `autoeq:file/${IEM.path}`, kind: "iem" });
-    expect(document.querySelector(".aq-curve-pick b")!.textContent).toBe("AutoEq-cél ehhez a méréshez");
+    expect(document.querySelector(".aq-curve-pick b")!.textContent).toBe("AutoEq · ehhez készült az EQ");
     expect(curves()).toBe("measured target expected");
   });
 

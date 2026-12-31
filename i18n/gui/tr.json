@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQ eğrisi",
   "eqTarget.srcByName": "Ölçüm: {owner} · AutoEq, aynı adlı kulaklık",
   "eqTarget.noMeasSetting": "Bu ayar için ölçülmüş eğri yok.",
-  "opra.measFailed": "EQ yüklendi, ancak ölçüm bu kez alınamadı."
+  "opra.measFailed": "EQ yüklendi, ancak ölçüm bu kez alınamadı.",
+  "eqFor.mark": "{name} · EQ bunun için yapıldı",
+  "eqFor.nocurve": "Bu EQ {target} hedefi için yapıldı; eğrisi burada bulunmuyor.",
+  "eqFor.unsure": "Bu EQ'nun hangi hedef için yapıldığını bilmiyoruz.",
+  "eqFor.other": "Bu EQ {target} hedefi için yapıldı, bu yüzden bundan farklı olabilir.",
+  "eqFor.variant": "Bu EQ başka bir sürüm için yapıldı ({detail}); ölçüm temel modele ait.",
+  "eqFor.low": "EQ en derin basları bilerek daha fazla yükseltmez, bu yüzden eğri orada hedefin altında kalır.",
+  "eqFor.make": "Bu hedef için EQ oluştur",
+  "eqFor.sgConsumer": "SoundGuys (tüketici)",
+  "eqFor.sgStudio": "SoundGuys (stüdyo)",
+  "eqFor.df5128": "5128 dağınık alan",
+  "eqFor.harmanIem": "Harman (kulak içi)",
+  "opra.target": "Hedef: {name}",
+  "opra.measuredBy": "Ölçen: {owner}"
 }

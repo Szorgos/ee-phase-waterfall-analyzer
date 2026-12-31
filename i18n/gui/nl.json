@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQ-curve",
   "eqTarget.srcByName": "Meting: {owner} · AutoEq, hoofdtelefoon met dezelfde naam",
   "eqTarget.noMeasSetting": "Voor deze instelling is er geen gemeten curve.",
-  "opra.measFailed": "De EQ is geladen, maar de meting kwam deze keer niet binnen."
+  "opra.measFailed": "De EQ is geladen, maar de meting kwam deze keer niet binnen.",
+  "eqFor.mark": "{name} · hiervoor is de EQ gemaakt",
+  "eqFor.nocurve": "Deze EQ is gemaakt voor de doelcurve {target}; die curve is hier niet beschikbaar.",
+  "eqFor.unsure": "We weten niet voor welke doelcurve deze EQ is gemaakt.",
+  "eqFor.other": "Deze EQ is gemaakt voor de doelcurve {target} en kan daarom van deze afwijken.",
+  "eqFor.variant": "Deze EQ is gemaakt voor een andere uitvoering ({detail}); de meting is van het basismodel.",
+  "eqFor.low": "De EQ versterkt het diepste laag bewust niet verder, daarom blijft de curve daar onder de doelcurve.",
+  "eqFor.make": "EQ maken voor deze doelcurve",
+  "eqFor.sgConsumer": "SoundGuys (consument)",
+  "eqFor.sgStudio": "SoundGuys (studio)",
+  "eqFor.df5128": "5128 diffuus veld",
+  "eqFor.harmanIem": "Harman (in-ear)",
+  "opra.target": "Doel: {name}",
+  "opra.measuredBy": "Gemeten door {owner}"
 }

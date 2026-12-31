@@ -36,6 +36,7 @@ Fejhallgatóhoz és fülhallgatóhoz. Hangfalhoz nem való, ott a szoba is szám
 Ha a típusod nincs meg, próbáld az [OPRA EQ-adatbázis](ui:imp.tabOpra) fület. Ezt az adatbázist egyszer le kell tölteni,
 kb. 12,6 MB.
 Az innen betöltött beállításhoz is megjelenik a mért görbe, ha van azonos nevű fejhallgató mérése; ha nincs, a program kiírja.
+A változatok sorában az is látszik, melyik célhoz készültek, ha az adatbázis megnevezi.
 
 A betöltött profilok az [Eszközök](ui:nav.tools) lapon is megjelennek, egy listában. A [Profil keresése…](ui:preset.searchPh) mezővel szűrheted,
 az [Alkalmaz](ui:bj.apply) gombbal pedig visszakapcsolhatsz egy korábbit.

@@ -50,8 +50,8 @@ const OPRA: OpraDb = {
   eqs: ["a", "b"].map((id) => ({
     id: `eq-${id}`,
     productId: id,
-    author: `Szerző ${id}`,
-    details: "",
+    author: "AutoEQ",
+    details: "Measured by oratory1990",
     link: "",
     gainDb: -3,
     bands: [{ type: "peak_dip", frequency: 1000, gainDb: 3, q: 1 }],

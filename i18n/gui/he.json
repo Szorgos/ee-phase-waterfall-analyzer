@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "עקומת EQ",
   "eqTarget.srcByName": "מדידה: {owner} · AutoEq, אוזניות באותו שם",
   "eqTarget.noMeasSetting": "אין עקומה מדודה להגדרה הזו.",
-  "opra.measFailed": "ה-EQ נטען, אבל המדידה לא הגיעה הפעם."
+  "opra.measFailed": "ה-EQ נטען, אבל המדידה לא הגיעה הפעם.",
+  "eqFor.mark": "{name} · לכך נבנה ה-EQ",
+  "eqFor.nocurve": "ה-EQ הזה נבנה ליעד {target}; העקומה שלו אינה זמינה כאן.",
+  "eqFor.unsure": "איננו יודעים לאיזה יעד נבנה ה-EQ הזה.",
+  "eqFor.other": "ה-EQ הזה נבנה ליעד {target}, ולכן הוא עשוי להיות שונה מזה.",
+  "eqFor.variant": "ה-EQ הזה נבנה לגרסה אחרת ({detail}); המדידה היא של הדגם הבסיסי.",
+  "eqFor.low": "ה-EQ נמנע בכוונה מהגברה נוספת של הבס העמוק ביותר, ולכן העקומה נשארת שם מתחת ליעד.",
+  "eqFor.make": "יצירת EQ ליעד הזה",
+  "eqFor.sgConsumer": "SoundGuys (צרכני)",
+  "eqFor.sgStudio": "SoundGuys (אולפן)",
+  "eqFor.df5128": "שדה מפוזר 5128",
+  "eqFor.harmanIem": "Harman (תוך-אוזן)",
+  "opra.target": "יעד: {name}",
+  "opra.measuredBy": "נמדד על ידי {owner}"
 }

@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQ-Kurve",
   "eqTarget.srcByName": "Messung: {owner} · AutoEq, Kopfhörer gleichen Namens",
   "eqTarget.noMeasSetting": "Zu dieser Einstellung gibt es keine Messkurve.",
-  "opra.measFailed": "Der EQ ist geladen, aber die Messung kam diesmal nicht an."
+  "opra.measFailed": "Der EQ ist geladen, aber die Messung kam diesmal nicht an.",
+  "eqFor.mark": "{name} · dafür wurde der EQ erstellt",
+  "eqFor.nocurve": "Dieser EQ wurde für das Ziel {target} erstellt; dessen Kurve ist hier nicht verfügbar.",
+  "eqFor.unsure": "Wir wissen nicht, für welches Ziel dieser EQ erstellt wurde.",
+  "eqFor.other": "Dieser EQ wurde für das Ziel {target} erstellt und kann deshalb von diesem abweichen.",
+  "eqFor.variant": "Dieser EQ wurde für eine andere Ausführung erstellt ({detail}); die Messung stammt vom Grundmodell.",
+  "eqFor.low": "Den tiefsten Bass hebt der EQ absichtlich nicht weiter an, deshalb bleibt die Kurve dort unter dem Ziel.",
+  "eqFor.make": "EQ für dieses Ziel erstellen",
+  "eqFor.sgConsumer": "SoundGuys (Verbraucher)",
+  "eqFor.sgStudio": "SoundGuys (Studio)",
+  "eqFor.df5128": "Diffusfeld 5128",
+  "eqFor.harmanIem": "Harman (In-Ear)",
+  "opra.target": "Ziel: {name}",
+  "opra.measuredBy": "Gemessen von {owner}"
 }

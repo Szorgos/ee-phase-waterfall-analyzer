@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "Curva EQ",
   "eqTarget.srcByName": "Misura: {owner} · AutoEq, cuffia con lo stesso nome",
   "eqTarget.noMeasSetting": "Per questa impostazione non c’è una curva misurata.",
-  "opra.measFailed": "L’EQ è stato caricato, ma la misura questa volta non è arrivata."
+  "opra.measFailed": "L’EQ è stato caricato, ma la misura questa volta non è arrivata.",
+  "eqFor.mark": "{name} · l’EQ è stato creato per questo",
+  "eqFor.nocurve": "Questo EQ è stato creato per il target {target}; la sua curva qui non è disponibile.",
+  "eqFor.unsure": "Non sappiamo per quale target sia stato creato questo EQ.",
+  "eqFor.other": "Questo EQ è stato creato per il target {target}, quindi può differire da questo.",
+  "eqFor.variant": "Questo EQ è stato creato per un’altra versione ({detail}); la misura è del modello base.",
+  "eqFor.low": "L’EQ di proposito non esalta ulteriormente i bassi più profondi, perciò lì la curva resta sotto il target.",
+  "eqFor.make": "Crea un EQ per questo target",
+  "eqFor.sgConsumer": "SoundGuys (consumer)",
+  "eqFor.sgStudio": "SoundGuys (studio)",
+  "eqFor.df5128": "Campo diffuso 5128",
+  "eqFor.harmanIem": "Harman (in-ear)",
+  "opra.target": "Target: {name}",
+  "opra.measuredBy": "Misurato da {owner}"
 }

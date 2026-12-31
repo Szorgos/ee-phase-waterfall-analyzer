@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "Krzywa EQ",
   "eqTarget.srcByName": "Pomiar: {owner} · AutoEq, słuchawki o tej samej nazwie",
   "eqTarget.noMeasSetting": "Dla tego ustawienia nie ma zmierzonej krzywej.",
-  "opra.measFailed": "EQ został wczytany, ale pomiaru tym razem nie udało się pobrać."
+  "opra.measFailed": "EQ został wczytany, ale pomiaru tym razem nie udało się pobrać.",
+  "eqFor.mark": "{name} · pod ten cel powstał EQ",
+  "eqFor.nocurve": "Ten EQ powstał pod cel {target}; jego krzywa nie jest tu dostępna.",
+  "eqFor.unsure": "Nie wiemy, pod jaki cel powstał ten EQ.",
+  "eqFor.other": "Ten EQ powstał pod cel {target}, więc może się od tego różnić.",
+  "eqFor.variant": "Ten EQ powstał dla innej wersji ({detail}); pomiar dotyczy modelu podstawowego.",
+  "eqFor.low": "EQ celowo nie podbija bardziej najniższego basu, dlatego krzywa pozostaje tam poniżej celu.",
+  "eqFor.make": "Utwórz EQ pod ten cel",
+  "eqFor.sgConsumer": "SoundGuys (konsumencki)",
+  "eqFor.sgStudio": "SoundGuys (studyjny)",
+  "eqFor.df5128": "Pole rozproszone 5128",
+  "eqFor.harmanIem": "Harman (dokanałowe)",
+  "opra.target": "Cel: {name}",
+  "opra.measuredBy": "Pomiar: {owner}"
 }

@@ -24,6 +24,7 @@ import {
   type RigFilterKey,
 } from "@/dsp/rigMap";
 import { readRoomMeasurementSnapshot } from "@/dsp/eqTargetOverlay";
+import type { EqFor } from "@/dsp/eqFor";
 import { roomMeasurementTarget, type ProfileMeasurement, type ProfileTarget } from "@/dsp/profileTarget";
 import { useAppStore } from "@/store/appStore";
 import {
@@ -115,6 +116,8 @@ export interface ApplyImportOptions {
   /** Az EQ-hoz tartozó AutoEq-mérés azonosítója és a cél, amelyikre az EQ készült: a profillal együtt mentődik. */
   measurement?: ProfileMeasurement;
   target?: ProfileTarget;
+  /** Melyik célhoz készült az EQ (kész fejhallgató-EQ-nál). */
+  eqFor?: EqFor;
 }
 
 export interface ApplyImportOutcome {
@@ -554,6 +557,7 @@ export async function applyImportedConfig(
     ...(hasDelay ? { delayLMs: parsed.delayLMs, delayRMs: parsed.delayRMs } : {}),
     ...(opts.measurement ? { measurement: opts.measurement } : {}),
     ...(opts.target ? { target: opts.target } : {}),
+    ...(opts.eqFor ? { eqFor: opts.eqFor } : {}),
   };
   const { savedName } = savePresetDocEntry(opts.presetName, entry);
 

@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQ-käyrä",
   "eqTarget.srcByName": "Mittaus: {owner} · AutoEq, samanniminen kuuloke",
   "eqTarget.noMeasSetting": "Tälle asetukselle ei ole mitattua käyrää.",
-  "opra.measFailed": "EQ ladattiin, mutta mittausta ei tällä kertaa saatu."
+  "opra.measFailed": "EQ ladattiin, mutta mittausta ei tällä kertaa saatu.",
+  "eqFor.mark": "{name} · EQ on tehty tälle",
+  "eqFor.nocurve": "Tämä EQ on tehty tavoitteelle {target}; sen käyrää ei ole saatavilla täällä.",
+  "eqFor.unsure": "Emme tiedä, mille tavoitteelle tämä EQ on tehty.",
+  "eqFor.other": "Tämä EQ on tehty tavoitteelle {target}, joten se voi poiketa tästä.",
+  "eqFor.variant": "Tämä EQ on tehty toiselle versiolle ({detail}); mittaus on perusmallista.",
+  "eqFor.low": "EQ ei tarkoituksella korosta syvimpiä bassoja enempää, siksi käyrä jää siellä tavoitteen alle.",
+  "eqFor.make": "Tee EQ tälle tavoitteelle",
+  "eqFor.sgConsumer": "SoundGuys (kuluttaja)",
+  "eqFor.sgStudio": "SoundGuys (studio)",
+  "eqFor.df5128": "5128-diffuusikenttä",
+  "eqFor.harmanIem": "Harman (in-ear)",
+  "opra.target": "Tavoite: {name}",
+  "opra.measuredBy": "Mittaaja: {owner}"
 }

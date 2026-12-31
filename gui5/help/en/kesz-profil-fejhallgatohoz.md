@@ -37,6 +37,7 @@ If your model is not there, try the [OPRA EQ database](ui:imp.tabOpra) tab. This
 about 12.6 MB.
 A setting loaded from here also gets a measured curve if a headphone of the same name has been measured; if not, the program
 says so.
+The list of versions also shows which target each one was made for, if the database names it.
 
 Loaded profiles also appear in a list on the [Tools](ui:nav.tools) page. Filter it with [Find a profile…](ui:preset.searchPh), and switch back to an earlier one with
 [Apply](ui:bj.apply).

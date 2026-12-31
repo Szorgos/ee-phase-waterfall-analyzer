@@ -13,6 +13,7 @@ Beszédesebb fejhallgató-görbék, kényelmesebb esti filmezés és könnyedebb
 **Fejhallgató a Hangzás lapon**
 - **Mért görbe a célhoz képest:** ahol a fejhallgató típusához van mérés, a nyers mért görbe és a célgörbe együtt látszik. A Mért, a Cél, az Eltérés (vonalként vagy sávként), az EQ görbe, az EQ után és a Simított külön kapcsolható, az egér alatt pedig a számok is megjelennek.
 - **OPRA-beállításhoz is:** az azonos nevű fejhallgató AutoEq-mérése jelenik meg, a mérő nevével. Ha nincs ilyen mérés, a program kiírja.
+- **Látod, melyik célhoz készült a kész EQ:** alapból az a célgörbe látszik; ha nem ismert, vagy a görbéje nem érhető el, a program megmondja, és nem rajzol helyette másikat. Választhatsz másik célt, és egy gombbal saját EQ-t számoltathatsz hozzá. Az OPRA-változatok listájában a cél olvasható néven szerepel.
 - A mérés egy másik példányon készült, ezért a saját fejhallgatód eltérhet tőle.
 
 **Kompresszor és Éjszakai mód**

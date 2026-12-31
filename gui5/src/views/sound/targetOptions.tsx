@@ -15,6 +15,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { RESEARCH_HP_TARGETS, RESEARCH_IEM_TARGETS, useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { useEqFor } from "./useEqFor";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -59,6 +60,8 @@ export function useTargetOptions(): { preferredKind: TargetKind; renderOptions: 
   // adatbázisból készült profilnál fejhallgatós (vagy fülhallgatós). Csak ezek után dönt a szobamérés megléte:
   // korábban egy memóriában maradt szobamérés a fejhallgató-profilnál is a szobai célokat hozta előre.
   const measurement = readProfileMeasurement(entry);
+  const madeFor = useEqFor();
+  const madeForId = madeFor?.state === "ok" ? madeFor.id : undefined;
   const profileKind = readProfileTarget(entry)?.kind ?? (entry?.kind === "autoeq" || measurement ? "hp" : null);
   const preferredKind: TargetKind = (() => {
     if (profileKind && profileKind !== "hp") return profileKind;
@@ -75,6 +78,7 @@ export function useTargetOptions(): { preferredKind: TargetKind; renderOptions: 
     const list: SelectOption[] = [];
     // A mérőfejhez illő célok: előbb az, amelyikre az AutoEq az EQ-t készítette
     const rigIds: string[] = [];
+    if (madeForId?.startsWith("autoeq:")) rigIds.push(madeForId);
     if (measurement?.target) rigIds.push(measurement.target);
     if (ownHeadphone) {
       const { rig, form } = classifyIndexItem(ownHeadphone);
@@ -132,7 +136,7 @@ export function useTargetOptions(): { preferredKind: TargetKind; renderOptions: 
       });
     }
     return list;
-  }, [lang, libItems, measurement?.target, ownHeadphone, slots]);
+  }, [lang, libItems, measurement?.target, madeForId, ownHeadphone, slots]);
 
   const visible = new Set<TargetKind>(showAllKinds ? ["room", "headphone", "iem"] : [preferredKind]);
 
@@ -157,7 +161,7 @@ export function useTargetOptions(): { preferredKind: TargetKind; renderOptions: 
         <optgroup key={g.key} label={g.label}>
           {g.items.map((opt) => (
             <option key={opt.value} value={opt.value}>
-              {opt.label}
+              {opt.value === madeForId ? t("eqFor.mark", { name: opt.label }) : opt.label}
             </option>
           ))}
         </optgroup>

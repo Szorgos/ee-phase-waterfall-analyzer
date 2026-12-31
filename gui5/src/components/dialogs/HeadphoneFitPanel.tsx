@@ -27,6 +27,8 @@ import {
 } from "@/dsp/hpCurveCache";
 import { getHpFitRunner, type HpFitVia } from "@/dsp/hpFitRunner";
 import { applyImportedConfig, type NormalizedImportResult } from "@/dsp/importApply";
+import { targetKindOfId } from "@/dsp/profileTarget";
+import type { FitSeed } from "@/store/eqFitRequest";
 import {
   assignChannelFiles,
   readCurveFile,
@@ -74,7 +76,17 @@ const SHELF_Q = 0.7;
 export const OWN_TARGET_ID = "own-file";
 /** A saját célgörbe-tár elemeinek előtagja a célgörbe-választóban (`lib:<id>`). */
 export const LIB_TARGET_PREFIX = "lib:";
-type PanelTarget = TargetChoice | typeof OWN_TARGET_ID | "" | `lib:${string}`;
+/** A grafikonról hozott cél, amely a mérőfej saját listájában nincs benne. */
+export const GIVEN_TARGET_ID = "given";
+type PanelTarget = TargetChoice | typeof OWN_TARGET_ID | typeof GIVEN_TARGET_ID | "" | `lib:${string}`;
+
+/** A panel kezdő célja a „Cél” menü azonosítójából. */
+function seedTarget(seed: FitSeed, targets: readonly TargetChoice[]): PanelTarget | null {
+  if (seed.id.startsWith(LIB_TARGET_PREFIX)) return seed.id as PanelTarget;
+  const own = targets.find((c) => seed.id === `autoeq:${c}`);
+  if (own) return own;
+  return seed.curve ? GIVEN_TARGET_ID : null;
+}
 
 /**
  * A saját tár görbéi a választóban: kizárólag fejhallgató- és fülhallgató-célok (a szobagörbék soha nem kerülnek ide),
@@ -97,7 +109,7 @@ const OWN_FORMS: readonly FormFactor[] = ["over-ear", "in-ear", "earbud"];
 type LoadState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; curve: FrCurve | null; origin: CurveOrigin | "builtin" | "file" | "library"; savedAt: string }
+  | { status: "ready"; curve: FrCurve | null; origin: CurveOrigin | "builtin" | "file" | "library" | "graph"; savedAt: string }
   | { status: "error"; err: HpLoadErrorInfo };
 
 interface FitState {
@@ -197,8 +209,11 @@ export function HeadphoneFitPanel({
   item,
   onBack,
   onOpenEditor,
+  seed = null,
 }: {
   item: AutoEqIndexItem | null;
+  /** Előre kiválasztott cél (a grafikon alatti „EQ készítése ehhez a célhoz” gombbal nyitva). */
+  seed?: FitSeed | null;
   onBack: () => void;
   /** A célgörbe-szerkesztő megnyitása; visszatéréskor a mentett görbe azonosítójával hívja az `onSaved`-et. */
   onOpenEditor?: (start: TargetEditorStart, onSaved: (id: string) => void) => void;
@@ -229,7 +244,9 @@ export function HeadphoneFitPanel({
   const targets = useMemo(() => targetsForRig(rigInfo.rig, rigInfo.form), [rigInfo]);
   const rigKnown = rigInfo.rig !== "unknown";
 
-  const [target, setTarget] = useState<PanelTarget>(rigKnown ? targets[0]! : "");
+  const [target, setTarget] = useState<PanelTarget>(
+    () => (seed && seedTarget(seed, targets)) || (rigKnown ? targets[0]! : "")
+  );
   const [tilt, setTilt] = useState(TILT_DEFAULT);
   const [bass, setBass] = useState(BASS_DEFAULT);
   const [treble, setTreble] = useState(TREBLE_DEFAULT);
@@ -302,6 +319,8 @@ export function HeadphoneFitPanel({
       setTgt(libCurve ? { status: "ready", curve: libCurve, origin: "library", savedAt: "" } : { status: "idle" });
     } else if (target === FLAT_TARGET_ID) {
       setTgt({ status: "ready", curve: null, origin: "builtin", savedAt: "" });
+    } else if (target === GIVEN_TARGET_ID) {
+      setTgt({ status: "ready", curve: seed?.curve ?? null, origin: "graph", savedAt: "" });
     } else {
       setTgt({ status: "loading" });
       loadAutoEqTarget(target as AutoEqTargetName).then(
@@ -312,7 +331,7 @@ export function HeadphoneFitPanel({
     return () => {
       alive = false;
     };
-  }, [target, tgtReq, ownTarget, libCurve]);
+  }, [target, tgtReq, ownTarget, libCurve, seed]);
 
   const measCurve = meas.status === "ready" ? meas.curve : null;
   // Az AutoEq nyers mérése egycsatornás (átlag); saját fájlnál lehet jobb csatorna is.
@@ -350,6 +369,7 @@ export function HeadphoneFitPanel({
   const targetLabel = (c: PanelTarget): string => {
     if (c === "") return "";
     if (c === FLAT_TARGET_ID) return t("hpc.targetFlat");
+    if (c === GIVEN_TARGET_ID) return seed?.label ?? "";
     if (c.startsWith(LIB_TARGET_PREFIX)) {
       const id = c.slice(LIB_TARGET_PREFIX.length);
       return libItems.find((d) => d.id === id)?.meta.name ?? "";
@@ -363,7 +383,7 @@ export function HeadphoneFitPanel({
     setFeedback(null);
     setOwnRig(rig);
     setOwnForm(form);
-    if (target !== OWN_TARGET_ID) setTarget(rig === "unknown" ? "" : targetsForRig(rig, form)[0]!);
+    if (target !== OWN_TARGET_ID && target !== GIVEN_TARGET_ID) setTarget(rig === "unknown" ? "" : targetsForRig(rig, form)[0]!);
   };
 
   const loadMeasurementFiles = async (list: File[], slot?: OwnChannel) => {
@@ -432,6 +452,7 @@ export function HeadphoneFitPanel({
     if (s.origin === "builtin") return t("hpc.originBuiltin");
     if (s.origin === "file") return t("hpc.originFile");
     if (s.origin === "library") return t("tgt.originLib");
+    if (s.origin === "graph") return "";
     if (s.origin === "download") return t("hpc.originDownload");
     let date = s.savedAt;
     try {
@@ -496,9 +517,12 @@ export function HeadphoneFitPanel({
       };
       const presetName = freePresetName(baseName, useDspStore.getState().presetsDoc, result);
       // A megnevezhető, hangolás nélküli cél a profillal együtt mentődik; hangolt vagy fájlból való célnál a cél üres marad
+      const givenKind = target === GIVEN_TARGET_ID && seed ? targetKindOfId(seed.id, libItems) : null;
       const savedTarget =
         tuned || target === "" || target === OWN_TARGET_ID || target === FLAT_TARGET_ID
           ? null
+          : target === GIVEN_TARGET_ID
+          ? givenKind && { id: seed!.id, kind: givenKind }
           : target.startsWith(LIB_TARGET_PREFIX)
             ? libDoc
               ? { id: `lib:${libDoc.id}`, kind: targetKindFromMeta(libDoc.meta) }
@@ -509,7 +533,10 @@ export function HeadphoneFitPanel({
         kind: own ? "import" : "autoeq",
         presetName,
         ...(item ? { measurement: { name: item.name, path: item.path, source: item.source } } : {}),
-        ...(savedTarget ? { target: savedTarget } : {}),
+        // Az itt számolt EQ célja ismert: a grafikon ezt jelöli meg
+        ...(savedTarget
+          ? { target: savedTarget, ...(item ? { eqFor: { claim: "exact" as const, state: "ok" as const, id: savedTarget.id } } : {}) }
+          : {}),
       });
       if (!res.ok) {
         setFeedback({ ok: false, text: t("hpc.applyFail", { err: res.error ?? "?" }) });
@@ -692,7 +719,7 @@ export function HeadphoneFitPanel({
         {target !== "" && (
           <span data-testid="hpc-src-target">
             {t("hpc.srcTarget", { name: targetLabel(target) })}
-            {tgt.status === "ready" && <> · {originText(tgt)}</>}
+            {tgt.status === "ready" && originText(tgt) && <> · {originText(tgt)}</>}
             {tgt.status === "loading" && <> · {t("hpc.loading")}</>}
           </span>
         )}
@@ -855,6 +882,7 @@ export function HeadphoneFitPanel({
               data-testid="hpc-target-select"
             >
               {!rigKnown && <option value="">{t("hpc.targetPick")}</option>}
+              {target === GIVEN_TARGET_ID && <option value={GIVEN_TARGET_ID}>{targetLabel(GIVEN_TARGET_ID)}</option>}
               {targets.map((c, i) => (
                 <option key={c} value={c}>
                   {i === 0 && rigKnown ? t("hpc.targetRecommended", { name: targetLabel(c) }) : targetLabel(c)}
@@ -896,7 +924,12 @@ export function HeadphoneFitPanel({
                       kind: "seed",
                       name,
                       base: tgt.curve,
-                      source: target === OWN_TARGET_ID ? ownTarget?.fileName ?? "" : target === FLAT_TARGET_ID ? "" : `AutoEq: ${target}`,
+                      source:
+                        target === OWN_TARGET_ID
+                          ? ownTarget?.fileName ?? ""
+                          : target === FLAT_TARGET_ID || target === GIVEN_TARGET_ID
+                            ? ""
+                            : `AutoEq: ${target}`,
                       rig: rigInfo.rig,
                       form: rigInfo.form,
                     },

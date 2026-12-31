@@ -1,5 +1,7 @@
 import { Download } from "lucide-react";
 import { recommendedTargetName } from "@/dsp/autoEqCurves";
+import { readEqFor } from "@/dsp/eqFor";
+import { EqForNote } from "./EqForNote";
 import { readProfileMeasurement, targetKindOfId } from "@/dsp/profileTarget";
 import { AUTOEQ_TARGET_NAMES, rawMeasurementAvailable, type AutoEqTargetName } from "@/dsp/rigMap";
 import { translate } from "@/i18n";
@@ -64,11 +66,14 @@ export function TargetDownloadNotice() {
   }
   // Kész (letöltött) EQ mérés nélkül, cél sem választva: a fenti sorok egyike sem mondaná ki
   if (kind === null && !meas && !hasCurve && entry?.kind === "autoeq") notes.push(t("eqTarget.noMeasSetting"));
-  if (meas?.recommended && targetId === `autoeq:${recommendedTargetName(meas)}`) notes.push(t("eqTarget.recommendedNote"));
-  if (meas && !targetId && !loading) notes.push(t("hpc.targetUnknownRig"));
+  // A forrás célját már ismerjük (vagy tudjuk, hogy nem ismerjük): a régi találgatásos mondatok elmaradnak
+  const judged = readEqFor(entry)?.state !== undefined;
+  if (!judged && meas?.recommended && targetId === `autoeq:${recommendedTargetName(meas)}`) notes.push(t("eqTarget.recommendedNote"));
+  if (!judged && meas && !targetId && !loading) notes.push(t("hpc.targetUnknownRig"));
 
   return (
     <>
+      <EqForNote />
       {downloadText && (
         <div className="aq-target-download" role="status" data-testid="target-download-notice">
           <span className="aq-target-download-text">{downloadText}</span>

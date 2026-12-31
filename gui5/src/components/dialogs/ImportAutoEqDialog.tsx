@@ -50,6 +50,7 @@ import { loadAutoEqCurveSet, type AutoEqCurveSet } from "@/dsp/autoEqCurves";
 import { useAppStore } from "@/store/appStore";
 import { attachAutoEqCurves } from "@/store/autoEqCurves";
 import { useDspStore } from "@/store/dspStore";
+import { useEqFitRequest, type FitSeed } from "@/store/eqFitRequest";
 import { useSystemStore } from "@/store/systemStore";
 import { folderInputAccept } from "@/ws/nativeBridge";
 import {
@@ -115,6 +116,7 @@ export function ImportAutoEqDialog() {
   const curveReqRef = useRef(0);
   // A „saját célhoz igazítás” nézet modellje (null: találatlista)
   const [fitItem, setFitItem] = useState<AutoEqIndexItem | null>(null);
+  const [fitSeed, setFitSeed] = useState<FitSeed | null>(null);
   // Ugyanaz a nézet a felhasználó saját mérésfájljaival (AutoEq-modell nélkül)
   const [ownFit, setOwnFit] = useState(false);
   // A célgörbe-szerkesztő (a tárból vagy az igazításból nyitva); az igazító panel közben rejtve, de csatolva marad.
@@ -131,17 +133,30 @@ export function ImportAutoEqDialog() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Közös scriptek betöltése megnyitáskor (kizárólag lokális fájlokból, nulla háttér-hálózati kérés!)
+  // Megnyitáskor tiszta nézet; a grafikon alatti gombbal nyitva rögtön az igazító, a mérés és a cél kiválasztva
   useEffect(() => {
     if (!open) return;
-    let alive = true;
     setOnlineFeedback(null);
     setCurveState(null);
     setManualFeedback(null);
     setFitItem(null);
+    setFitSeed(null);
     setOwnFit(false);
     setEditor(null);
+  }, [open]);
+  const fitRequest = useEqFitRequest((s) => s.request);
+  useEffect(() => {
+    if (!open || !fitRequest) return;
+    setTab("online");
+    setFitItem(fitRequest.item);
+    setFitSeed(fitRequest.seed);
+    useEqFitRequest.getState().clear();
+  }, [open, fitRequest]);
 
+  // Közös scriptek betöltése megnyitáskor (kizárólag lokális fájlokból, nulla háttér-hálózati kérés!)
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
     setParserState("loading");
     void ensureImportParserLoaded().then((api) => {
       if (!alive) return;
@@ -222,6 +237,7 @@ export function ImportAutoEqDialog() {
         kind: "autoeq",
         presetName,
         measurement: { name: hp.name, path: hp.path, source: hp.source },
+        eqFor: { claim: "exact" },
       });
       if (res.ok) {
         const note = skippedNote(parsed);
@@ -491,8 +507,10 @@ export function ImportAutoEqDialog() {
               <div className={editor ? "hidden" : "contents"}>
                 <HeadphoneFitPanel
                   item={fitItem}
+                  seed={fitSeed}
                   onBack={() => {
                     setFitItem(null);
+                    setFitSeed(null);
                     setOwnFit(false);
                   }}
                   onOpenEditor={(start, onSaved) => setEditor({ start, onSaved })}
@@ -696,6 +714,7 @@ export function ImportAutoEqDialog() {
                               disabled={!canFit || downloadingPath !== null}
                               onClick={() => {
                                 setOnlineFeedback(null);
+                                setFitSeed(null);
                                 setFitItem(hp);
                               }}
                               title={canFit ? t("hpc.fitBtnHint") : t("hpc.noRaw")}

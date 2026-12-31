@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronRight, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { ReasonButton } from "@/components/ReasonButton";
+import { opraDetailsLabel, parseOpraDetails } from "@/dsp/eqFor";
 import { applyImportedConfig, skippedReasonText } from "@/dsp/importApply";
 import {
   buildOpraIndex,
@@ -193,7 +194,17 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
       }
       const presetName = opraPresetName(index.vendorById.get(product.vendorId), product, eq);
       // A kind „autoeq”: letöltött kész fejhallgató-EQ (szerkesztéskor ugyanúgy „– egyedi” másolat lesz belőle).
-      const res = await applyImportedConfig(parsed, { resetOtherModules: false, kind: "autoeq", presetName });
+      const made = parseOpraDetails(eq.author, eq.details);
+      const res = await applyImportedConfig(parsed, {
+        resetOtherModules: false,
+        kind: "autoeq",
+        presetName,
+        eqFor: {
+          claim: made.claim,
+          ...(made.name ? { name: made.name } : {}),
+          ...(made.variant.length > 0 ? { variant: made.variant.join(", ") } : {}),
+        },
+      });
       if (!res.ok) {
         setFeedback({ ok: false, text: t("opra.noBands") + note });
         return;
@@ -203,7 +214,7 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
       showToast(msg, note ? "warn" : "ok");
       setPairing("loading");
       const vendorName = index.vendorById.get(product.vendorId)?.name ?? "";
-      void attachPairedMeasurement(res.savedPresetName ?? presetName, vendorName, product.name, eq.details).then((r) => {
+      void attachPairedMeasurement(res.savedPresetName ?? presetName, vendorName, product.name, eq.details, eq.author).then((r) => {
         if (pairReqRef.current === req) setPairing(r);
       });
     } finally {
@@ -461,7 +472,11 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
                       <div className="text-[13px] font-semibold text-ink truncate" data-testid="opra-eq-author">
                         {eq.author}
                       </div>
-                      {eq.details && <div className="text-ink-muted truncate">{eq.details}</div>}
+                      {eq.details && (
+                        <div className="text-ink-muted truncate" title={eq.details} data-testid="opra-eq-details">
+                          {opraDetailsLabel(t, eq.author, eq.details)}
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-x-1.5 text-[10px] text-ink-subtle">
                         <span className="font-mono">
                           {t("imp.bands", { n: conv.bandsL.length })} · Preamp {eq.gainDb.toFixed(1)} dB

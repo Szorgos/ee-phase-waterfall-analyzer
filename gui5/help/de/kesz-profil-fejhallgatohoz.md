@@ -9,7 +9,7 @@ keywords: [Kopfhörer, Ohrhörer, AutoEq, OPRA, EQ, importieren]
 phrases: [meine Kopfhörer einstellen, besserer Klang mit Kopfhörern, fertige Einstellungen für Ohrhörer, mein Kopfhörermodell finden]
 related: [profil-mentese, video-kesik, torz-vagy-recseg]
 checked: be48442d
-source: 3e049713096b
+source: b223542f1c7c
 ---
 
 **Kurz gesagt:** Suchen Sie Ihr Kopfhörermodell und laden Sie eine fertige Klangeinstellung dafür.
@@ -39,6 +39,7 @@ Ist Ihr Modell nicht dabei, probieren Sie den Reiter [OPRA-EQ-Datenbank](ui:imp.
 heruntergeladen werden, etwa 12,6 MB.
 Auch zu einer hier geladenen Einstellung erscheint eine Messkurve, wenn ein Kopfhörer gleichen Namens gemessen wurde;
 andernfalls sagt das Programm es.
+In der Liste der Varianten steht auch, für welches Ziel sie erstellt wurden, wenn die Datenbank es nennt.
 
 Geladene Profile erscheinen auch in einer Liste auf der Seite [Werkzeuge](ui:nav.tools). Filtern Sie sie mit
 [Profil suchen…](ui:preset.searchPh) und wechseln Sie mit [Anwenden](ui:bj.apply) zu einem früheren zurück.

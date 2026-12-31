@@ -1,7 +1,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { readProfileMeasurement, targetKindOfId } from "@/dsp/profileTarget";
-import { ownerFromIndexItem } from "@/dsp/rigMap";
+import { isFileTargetName, ownerFromIndexItem } from "@/dsp/rigMap";
 import { ReasonButton } from "@/components/ReasonButton";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -10,6 +10,11 @@ import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { headphoneMeasurementShown, useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { targetLabel, useTargetOptions } from "./targetOptions";
+import { useEqFor } from "./useEqFor";
+
+/** A megjelölt cél neve a gombon: a mérésfájl céljának hosszú neve a jelöléssel együtt nem férne ki. */
+const markName = (id: string, name: string) =>
+  id.startsWith("autoeq:") && isFileTargetName(id.slice("autoeq:".length)) ? "AutoEq" : name;
 
 /** Az EQ saját görbéje látszik-e, és a kapcsolója: fejhallgató-mérés mellett külön állása van (alapból ki). */
 export function useEqCurveSwitch(): { shown: boolean; toggle: () => void } {
@@ -82,7 +87,10 @@ export function CurveSwitches() {
   const targetId = slots[slot];
   const roomShown = hasRoom && targetId !== null && targetKindOfId(targetId, libItems) === "room";
   const measured = hpShown || roomShown;
-  const targetName = targetId ? (targetLabel(t, targetId, libItems) ?? t("st.targetMissing")) : null;
+  const madeFor = useEqFor();
+  const plainName = targetId ? (targetLabel(t, targetId, libItems) ?? t("st.targetMissing")) : null;
+  const targetName =
+    plainName && targetId && madeFor?.state === "ok" && madeFor.id === targetId ? t("eqFor.mark", { name: markName(targetId, plainName) }) : plainName;
 
   const targetAutoEq = Boolean(targetId?.startsWith("autoeq:"));
   const meas = readProfileMeasurement(entry);

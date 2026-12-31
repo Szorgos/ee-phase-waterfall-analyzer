@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "Křivka EQ",
   "eqTarget.srcByName": "Měření: {owner} · AutoEq, sluchátka stejného názvu",
   "eqTarget.noMeasSetting": "K tomuto nastavení není naměřená křivka.",
-  "opra.measFailed": "EQ je načtený, ale měření se tentokrát nepodařilo získat."
+  "opra.measFailed": "EQ je načtený, ale měření se tentokrát nepodařilo získat.",
+  "eqFor.mark": "{name} · pro tento cíl byl EQ vytvořen",
+  "eqFor.nocurve": "Tento EQ byl vytvořen pro cíl {target}; jeho křivka tu není k dispozici.",
+  "eqFor.unsure": "Nevíme, pro který cíl byl tento EQ vytvořen.",
+  "eqFor.other": "Tento EQ byl vytvořen pro cíl {target}, takže se od tohoto může lišit.",
+  "eqFor.variant": "Tento EQ byl vytvořen pro jiné provedení ({detail}); měření patří základní verzi.",
+  "eqFor.low": "EQ nejhlubší basy záměrně dál nezesiluje, proto tam křivka zůstává pod cílem.",
+  "eqFor.make": "Vytvořit EQ pro tento cíl",
+  "eqFor.sgConsumer": "SoundGuys (spotřebitelský)",
+  "eqFor.sgStudio": "SoundGuys (studiový)",
+  "eqFor.df5128": "Difuzní pole 5128",
+  "eqFor.harmanIem": "Harman (do uší)",
+  "opra.target": "Cíl: {name}",
+  "opra.measuredBy": "Změřil: {owner}"
 }

@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "Curva EQ",
   "eqTarget.srcByName": "Medição: {owner} · AutoEq, auscultador com o mesmo nome",
   "eqTarget.noMeasSetting": "Não há curva medida para esta definição.",
-  "opra.measFailed": "O EQ foi carregado, mas a medição não chegou desta vez."
+  "opra.measFailed": "O EQ foi carregado, mas a medição não chegou desta vez.",
+  "eqFor.mark": "{name} · o EQ foi feito para este",
+  "eqFor.nocurve": "Este EQ foi feito para o alvo {target}; a sua curva não está disponível aqui.",
+  "eqFor.unsure": "Não sabemos para que alvo este EQ foi feito.",
+  "eqFor.other": "Este EQ foi feito para o alvo {target}, por isso pode diferir deste.",
+  "eqFor.variant": "Este EQ foi feito para outra versão ({detail}); a medição é do modelo base.",
+  "eqFor.low": "O EQ, de propósito, não reforça mais os graves mais profundos, por isso aí a curva fica abaixo do alvo.",
+  "eqFor.make": "Criar um EQ para este alvo",
+  "eqFor.sgConsumer": "SoundGuys (consumo)",
+  "eqFor.sgStudio": "SoundGuys (estúdio)",
+  "eqFor.df5128": "Campo difuso 5128",
+  "eqFor.harmanIem": "Harman (intra-auricular)",
+  "opra.target": "Alvo: {name}",
+  "opra.measuredBy": "Medido por {owner}"
 }

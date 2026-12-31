@@ -9,7 +9,7 @@ keywords: [erwartete Kurve, Filterdatei, Convolver, Zielband, berechnet]
 phrases: [was bedeutet erwartet in der Grafik, was bewirkt die Filterdatei in meinem Raum, die Filterwirkung fehlt in der Grafik]
 related: [celgorbe-profil, convolver, eredmeny-oldal, grafikon-kezelese]
 checked: be48442d
-source: 7b9ab68a4732
+source: be97da32bc1e
 ---
 
 **Kurz gesagt:** Aus Ihrer Messung und der Korrektur berechnet die Grafik, was Sie im Raum hören würden. Das ist eine
@@ -44,6 +44,10 @@ Dann lässt sich über der Grafik Folgendes schalten:
 
 Unter dem Mauszeiger erscheinen die Zahlen, bei der Quelle steht, wer gemessen hat. Mit einer Filterdatei heißt das Ergebnis
 [Erwartetes Ergebnis](ui:eqTarget.expected).
+
+Bei einem fertigen Kopfhörer-EQ wird zunächst das Ziel angezeigt, für das er erstellt wurde. Eine Zeile unter der Grafik
+sagt, wenn es nicht bekannt ist, wenn Sie ein anderes gewählt haben oder wenn der EQ für andere Polster oder eine andere
+Ausführung erstellt wurde; [EQ für dieses Ziel erstellen](ui:eqFor.make) berechnet einen eigenen für das gewählte Ziel.
 
 ## Was bedeutet der Hinweis?
 - [Erwartet: gemessen + EQ](ui:eqTarget.expectedBadge) – die Messung und Ihre aktuellen EQ-Bänder zusammen.

@@ -42,6 +42,10 @@ A grafikon fölött ilyenkor ezek kapcsolhatók:
 Az egér alatt a számok is látszanak, a forrásnál pedig a mérő neve. Szűrőfájl mellett az eredmény neve
 [Várható eredmény](ui:eqTarget.expected).
 
+Kész fejhallgató-EQ-nál alapból az a cél látszik, amelyikhez készült. A grafikon alatti sor szól, ha ez nem ismert, ha mást
+választottál, vagy ha az EQ más fülpárnára vagy kivitelre készült; az „[EQ készítése ehhez a célhoz](ui:eqFor.make)” gombbal
+a választott célhoz számoltathatsz sajátot.
+
 ## Mit jelent a felirat?
 - [Várható: mért + EQ](ui:eqTarget.expectedBadge) – a mérés és a mostani EQ-sávjaid együtt.
 - [Várható: mért + szűrő (számított, nem visszamért)](ui:eqTarget.expectedConv) – a mérés és a betöltött szűrőfájl együtt.

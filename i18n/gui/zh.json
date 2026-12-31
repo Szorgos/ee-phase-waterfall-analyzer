@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQ 曲线",
   "eqTarget.srcByName": "测量：{owner} · AutoEq，同名耳机",
   "eqTarget.noMeasSetting": "此设置没有实测曲线。",
-  "opra.measFailed": "EQ 已加载，但本次未能获取测量数据。"
+  "opra.measFailed": "EQ 已加载，但本次未能获取测量数据。",
+  "eqFor.mark": "{name} · EQ 即按此目标制作",
+  "eqFor.nocurve": "此 EQ 是按 {target} 目标制作的，这里没有它的曲线。",
+  "eqFor.unsure": "无法得知此 EQ 是按哪个目标制作的。",
+  "eqFor.other": "此 EQ 是按 {target} 目标制作的，因此可能与当前目标有偏差。",
+  "eqFor.variant": "此 EQ 是为另一种版本制作的（{detail}）；测量数据来自基本型号。",
+  "eqFor.low": "EQ 有意不再继续提升最低频，因此该处曲线低于目标。",
+  "eqFor.make": "为此目标制作 EQ",
+  "eqFor.sgConsumer": "SoundGuys（消费级）",
+  "eqFor.sgStudio": "SoundGuys（录音室）",
+  "eqFor.df5128": "5128 扩散场",
+  "eqFor.harmanIem": "Harman（入耳式）",
+  "opra.target": "目标：{name}",
+  "opra.measuredBy": "测量：{owner}"
 }

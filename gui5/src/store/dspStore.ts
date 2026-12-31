@@ -137,7 +137,9 @@ import {
   slotsFromProfileTarget,
   type ProfileMeasurement,
   type ProfileTarget,
+  targetKindOfId,
 } from "@/dsp/profileTarget";
+import { readEqFor, type EqFor } from "@/dsp/eqFor";
 import { recommendedTargetName, type AutoEqCurveSet } from "@/dsp/autoEqCurves";
 import { autoEqTargetKind, type IndexItemLike } from "@/dsp/rigMap";
 import {
@@ -1458,6 +1460,7 @@ function docWithEqEdit(s: DspState): PresetsDoc | null {
       // A másolat ugyanahhoz az eszközhöz készül: a cél vele megy (a telefonos app ugyanígy másolja)
       ...(cur.target !== undefined ? { target: cur.target } : {}),
       ...(cur.measurement !== undefined ? { measurement: cur.measurement } : {}),
+      ...(cur.eqFor !== undefined ? { eqFor: cur.eqFor } : {}),
       // A9: a hanglánc is a másolaté (különben a következő betöltésnél eltűnne)
       ...(cur.chain !== undefined ? { chain: cur.chain } : {}),
       kind: "manual",
@@ -3452,33 +3455,52 @@ function storeEntry(name: string, entry: PresetEntry): void {
  * Az AutoEq-listából betöltött profil célja és mérése, amikor a letöltés megjött. Közben átnevezett, törölt vagy másra
  * cserélt profilhoz nem nyúl, és a felhasználó időközben választott célját nem írja felül.
  */
-export function patchProfileCurves(name: string, item: IndexItemLike, curves: AutoEqCurveSet): void {
+export function patchProfileCurves(name: string, item: IndexItemLike, curves: AutoEqCurveSet, eqFor?: EqFor): void {
   const cur = useDspStore.getState().presetsDoc.presets[name];
   const known = readProfileMeasurement(cur);
-  if (!cur || known?.path !== item.path || !curves.targetName) return;
+  if (!cur || known?.path !== item.path || (!curves.targetName && !eqFor)) return;
   const id = `autoeq:${curves.targetName}`;
   const entry: PresetEntry = {
     ...cur,
-    measurement: {
-      name: item.name,
-      path: item.path,
-      source: item.source,
-      ...(curves.exact ? { target: id } : { recommended: true }),
-      ...(known.byName ? { byName: true } : {}),
-    },
+    ...(curves.targetName
+      ? {
+          measurement: {
+            name: item.name,
+            path: item.path,
+            source: item.source,
+            ...(curves.exact ? { target: id } : { recommended: true }),
+            ...(known.byName ? { byName: true } : {}),
+          },
+        }
+      : {}),
+    ...(eqFor ? { eqFor } : {}),
   };
-  // Az ajánlott célt a pontos leváltja (újrapróbálás után); a felhasználó választása marad
   const target = readProfileTarget(cur);
+  // Az ajánlott célt a pontos leváltja (újrapróbálás után); a felhasználó választása marad
   const guessed = known.recommended && target?.id === `autoeq:${recommendedTargetName(item)}`;
-  if (!target || (guessed && curves.exact)) entry.target = { id, kind: autoEqTargetKind(curves.targetName) };
+  if (eqFor?.state === "ok" && eqFor.id) {
+    // Az a cél látszik, amelyikhez az EQ készült
+    const kind = targetKindOfId(eqFor.id, useTargetLibrary.getState().items);
+    if ((!target || guessed) && kind) entry.target = { id: eqFor.id, kind };
+  } else if (curves.targetName && (!eqFor || (eqFor.claim === "exact" && !eqFor.state))) {
+    // Ha a forrás célja nem ellenőrizhető vagy nincs görbéje, másik célt nem teszünk a helyére
+    if (!target || (guessed && curves.exact)) entry.target = { id, kind: autoEqTargetKind(curves.targetName) };
+  }
   storeEntry(name, entry);
 }
 
 /** Más forrású (OPRA) beállításhoz név alapján talált AutoEq-mérés a profilba. */
-export function pairProfileMeasurement(name: string, item: IndexItemLike): void {
+export function pairProfileMeasurement(name: string, item: IndexItemLike, sameVariant = false): void {
   const cur = useDspStore.getState().presetsDoc.presets[name];
   if (!cur) return;
-  storeEntry(name, { ...cur, measurement: { name: item.name, path: item.path, source: item.source, byName: true } });
+  // Ha a mérés éppen annak a változatnak a mérése, nincs miért „más kivitelről” beszélni
+  const eqFor = readEqFor(cur);
+  if (eqFor && sameVariant) delete eqFor.variant;
+  storeEntry(name, {
+    ...cur,
+    measurement: { name: item.name, path: item.path, source: item.source, byName: true },
+    ...(eqFor ? { eqFor } : {}),
+  });
 }
 
 /** Mérés felvétele az aktív, mérés nélküli profilhoz (a „Cél” menü gombja). Hamis: nincs olyan profil, amibe kerülhetne. */

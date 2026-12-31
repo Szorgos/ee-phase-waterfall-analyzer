@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "Courbe EQ",
   "eqTarget.srcByName": "Mesure : {owner} · AutoEq, casque du même nom",
   "eqTarget.noMeasSetting": "Il n’y a pas de courbe mesurée pour ce réglage.",
-  "opra.measFailed": "L’EQ est chargé, mais la mesure n’est pas arrivée cette fois."
+  "opra.measFailed": "L’EQ est chargé, mais la mesure n’est pas arrivée cette fois.",
+  "eqFor.mark": "{name} · l’EQ a été conçu pour elle",
+  "eqFor.nocurve": "Cet EQ a été conçu pour la cible {target} ; sa courbe n’est pas disponible ici.",
+  "eqFor.unsure": "Nous ne savons pas pour quelle cible cet EQ a été conçu.",
+  "eqFor.other": "Cet EQ a été conçu pour la cible {target}, il peut donc s’écarter de celle-ci.",
+  "eqFor.variant": "Cet EQ a été conçu pour une autre version ({detail}) ; la mesure est celle du modèle de base.",
+  "eqFor.low": "L’EQ n’amplifie volontairement pas davantage l’extrême grave : la courbe y reste donc sous la cible.",
+  "eqFor.make": "Créer un EQ pour cette cible",
+  "eqFor.sgConsumer": "SoundGuys (grand public)",
+  "eqFor.sgStudio": "SoundGuys (studio)",
+  "eqFor.df5128": "Champ diffus 5128",
+  "eqFor.harmanIem": "Harman (intra-auriculaire)",
+  "opra.target": "Cible : {name}",
+  "opra.measuredBy": "Mesuré par {owner}"
 }

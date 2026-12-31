@@ -43,6 +43,10 @@ These can then be switched above the graph:
 The numbers appear under the mouse pointer, and the source names who measured. With a filter file the result is called
 [Expected result](ui:eqTarget.expected).
 
+For a ready-made headphone EQ the target it was made for is shown by default. A line under the graph tells you if that is
+not known, if you chose another one, or if the EQ was made for other ear pads or another version;
+[Make an EQ for this target](ui:eqFor.make) calculates one of your own for the chosen target.
+
 ## What does the label mean?
 - [Expected: measured + EQ](ui:eqTarget.expectedBadge) – the measurement and your current EQ bands together.
 - [Expected: measured + filter (calculated, not re-measured)](ui:eqTarget.expectedConv) – the measurement and the loaded

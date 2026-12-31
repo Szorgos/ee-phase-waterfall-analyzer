@@ -3083,6 +3083,17 @@ textarea.aq-text-input {
   color: var(--ink-muted);
 }
 
+/* Az EQ céljának magyarázó sora: a helye mondat és gomb nélkül is ugyanakkora, hogy a grafikon ne ugráljon */
+.aq-curve-note.aq-eqfor-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-height: 46px;
+  padding-block: 6px;
+  flex-shrink: 0;
+}
+
 /* A grafikon görbéinek kapcsolói (mért, cél, várható eredmény, az EQ görbéje) és a mért adat forrása */
 .aq-curve-switches {
   display: flex;

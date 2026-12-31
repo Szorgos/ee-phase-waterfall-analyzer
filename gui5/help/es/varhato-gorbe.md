@@ -9,7 +9,7 @@ keywords: [curva esperada, archivo de filtro, convolucionador, banda objetivo, c
 phrases: [qué significa esperado en el gráfico, qué hará el archivo de filtro en mi sala, falta el efecto del filtro en el gráfico]
 related: [celgorbe-profil, convolver, eredmeny-oldal, grafikon-kezelese]
 checked: be48442d
-source: 7b9ab68a4732
+source: be97da32bc1e
 ---
 
 **En resumen:** a partir de tu medición y la corrección, el gráfico calcula lo que oirías en la sala. Es un cálculo, no una
@@ -44,6 +44,10 @@ Entonces se puede activar sobre el gráfico:
 
 Bajo el puntero aparecen las cifras, y en la fuente figura quién midió. Con un archivo de filtro el resultado se llama
 [Resultado esperado](ui:eqTarget.expected).
+
+En un EQ de auriculares ya hecho se muestra de entrada el objetivo para el que se creó. Una línea bajo el gráfico avisa si
+no se conoce, si has elegido otro o si el EQ se hizo para otras almohadillas u otra versión;
+[Crear un EQ para este objetivo](ui:eqFor.make) calcula uno propio para el objetivo elegido.
 
 ## ¿Qué significa la etiqueta?
 - [Esperado: medida + EQ](ui:eqTarget.expectedBadge) – la medición y tus bandas actuales de EQ juntas.

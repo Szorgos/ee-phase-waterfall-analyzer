@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "EQ görbe",
   "eqTarget.srcByName": "Mérés: {owner} · AutoEq, azonos nevű fejhallgató",
   "eqTarget.noMeasSetting": "Ehhez a beállításhoz nincs mért görbe.",
-  "opra.measFailed": "Az EQ betöltődött, de a mérés most nem jött meg."
+  "opra.measFailed": "Az EQ betöltődött, de a mérés most nem jött meg.",
+  "eqFor.mark": "{name} · ehhez készült az EQ",
+  "eqFor.nocurve": "Ez az EQ a(z) {target} célhoz készült, ennek a görbéje itt nem érhető el.",
+  "eqFor.unsure": "Nem tudjuk, melyik célhoz készült ez az EQ.",
+  "eqFor.other": "Ez az EQ a(z) {target} célhoz készült, ezért ettől eltérhet.",
+  "eqFor.variant": "Ez az EQ más kivitelhez készült ({detail}); a mérés az alapváltozaté.",
+  "eqFor.low": "A legmélyebb hangokat az EQ szándékosan nem emeli tovább, ezért ott a görbe a cél alatt marad.",
+  "eqFor.make": "EQ készítése ehhez a célhoz",
+  "eqFor.sgConsumer": "SoundGuys (fogyasztói)",
+  "eqFor.sgStudio": "SoundGuys (stúdió)",
+  "eqFor.df5128": "5128 diffúz mező",
+  "eqFor.harmanIem": "Harman (fülbe dugható)",
+  "opra.target": "Cél: {name}",
+  "opra.measuredBy": "Mérte: {owner}"
 }

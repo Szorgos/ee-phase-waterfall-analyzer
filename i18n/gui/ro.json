@@ -5086,5 +5086,18 @@
   "eqTarget.eqCurveShort": "Curbă EQ",
   "eqTarget.srcByName": "Măsurătoare: {owner} · AutoEq, căști cu același nume",
   "eqTarget.noMeasSetting": "Nu există curbă măsurată pentru această setare.",
-  "opra.measFailed": "EQ-ul a fost încărcat, dar măsurătoarea nu a sosit de data aceasta."
+  "opra.measFailed": "EQ-ul a fost încărcat, dar măsurătoarea nu a sosit de data aceasta.",
+  "eqFor.mark": "{name} · EQ-ul a fost făcut pentru aceasta",
+  "eqFor.nocurve": "Acest EQ a fost făcut pentru ținta {target}; curba ei nu este disponibilă aici.",
+  "eqFor.unsure": "Nu știm pentru ce țintă a fost făcut acest EQ.",
+  "eqFor.other": "Acest EQ a fost făcut pentru ținta {target}, așa că poate diferi de aceasta.",
+  "eqFor.variant": "Acest EQ a fost făcut pentru altă variantă ({detail}); măsurătoarea este a modelului de bază.",
+  "eqFor.low": "EQ-ul nu amplifică intenționat mai mult bașii cei mai adânci, de aceea curba rămâne acolo sub țintă.",
+  "eqFor.make": "Creează un EQ pentru această țintă",
+  "eqFor.sgConsumer": "SoundGuys (consumator)",
+  "eqFor.sgStudio": "SoundGuys (studio)",
+  "eqFor.df5128": "Câmp difuz 5128",
+  "eqFor.harmanIem": "Harman (intraauriculare)",
+  "opra.target": "Țintă: {name}",
+  "opra.measuredBy": "Măsurat de {owner}"
 }
